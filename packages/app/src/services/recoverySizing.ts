@@ -1051,11 +1051,13 @@ function bandAdvice(
     massPinned: boolean;
     /** Canopies this slot deploys at once — see `deviceInstances`. */
     instances: number;
+    /** Drag area (m^2) of other co-deployed landing canopies left in place. */
+    otherCdA?: number;
     canopies: readonly Preset[];
     fitFor: (preset: Preset) => RecoveryFit;
   },
 ): BandAdvice {
-  const { massKg, rho, boreM, device, otherDevice, currentMass, massPinned, instances, canopies } = opts;
+  const { massKg, rho, boreM, device, otherDevice, currentMass, massPinned, instances, canopies, otherCdA = 0 } = opts;
 
   // --- the size line -------------------------------------------------------
   // Quoted at the Cd the chute in THIS slot FLIES, when the slot holds one — it
@@ -1103,9 +1105,10 @@ function bandAdvice(
   // The size line uses the recovery weight AS THE DESIGN STANDS. A canopy that
   // has not been chosen has no mass to substitute, so there is nothing honest
   // to swap; the candidate list below is where the substitution belongs.
-  // It is PER CANOPY: with `instances` of them open at once each carries its
-  // share of the weight (see `deviceInstances`).
-  const diameter = usableCd ? diameterForRate(massKg / instances, cd, rho, band.target) : null;
+  // Subtract the drag of co-deployed canopies that stay in place, then share
+  // the remaining required drag across this slot's instances (PER CANOPY).
+  const diameter = usableCd ? Math.sqrt(Math.max(0,
+    diameterForRate(massKg, cd, rho, band.target) ** 2 - 4 * otherCdA / (Math.PI * cd)) / instances) : null;
 
   // --- the candidates ------------------------------------------------------
   interface Scored extends RecoveryFit { p: Preset; rate: number }
@@ -1119,7 +1122,7 @@ function bandAdvice(
     const m = massPinned ? massKg
       : cm !== null && currentMass !== null ? massKg + instances * (cm - currentMass) : massKg;
     if (!(m > 0)) continue;
-    const rate = descentRate(m, instances * cdA, rho);
+    const rate = descentRate(m, instances * cdA + otherCdA, rho);
     if (!Number.isFinite(rate) || rate < band.min || rate > band.max) continue;
     scored.push({ p, rate, ...opts.fitFor(p) });
   }
@@ -1239,12 +1242,17 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
   const drogueBoreM = recoveryBayBore(tree, drogue, scope);
 
   const canopies = presets.filter((p) => p.kind === 'Parachute');
+  const otherCdA = (coDeployedMains ?? []).reduce((total, device) => {
+    const diameter = Math.max(0, nnum(device, 'diameter', CANOPY_DIAMETER_FALLBACK));
+    const cd = Math.max(0, nnum(device, 'cd', DEFAULT_CANOPY_CD)) * ventFactor(device);
+    return total + deviceInstances(tree, device) * cd * Math.PI * diameter ** 2 / 4;
+  }, 0);
 
   const mainAdvice = bandAdvice('main', MAIN_BAND, {
     massKg: recovery.mass, rho, boreM, device: main, otherDevice: drogue,
     fitFor: (p) => recoveryFit(tree, main, p, scope),
     currentMass: main ? deviceMass(main) : 0,
-    massPinned: slotMassPinned(tree, main, scope), instances: deviceInstances(tree, main), canopies,
+    massPinned: slotMassPinned(tree, main, scope), instances: deviceInstances(tree, main), canopies, otherCdA,
   });
   const drogueAdvice = bandAdvice('drogue', DROGUE_BAND, {
     massKg: recovery.mass, rho, boreM: drogueBoreM, device: drogue, otherDevice: main,

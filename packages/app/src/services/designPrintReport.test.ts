@@ -32,6 +32,16 @@ const input = { tree, info, units: IMPERIAL_UNITS, radiusMode: 'diameter' as con
   stabilityUnit: 'both' as const, withMotors: true, appVersion: 'test', run, changedSince: ['the design'], };
 function doc(html: string) { return new DOMParser().parseFromString(html, 'text/html').body; }
 
+it('ADV r2 prints unavailable fixed advice with the same reason as the screen', () => {
+  const resolution = testResolution([['fixed', testMotor(false, 5)]], [5]);
+  const body = doc(designPrintHtml({ ...input, run: { ...run, delayResolution: resolution } }));
+  const row = body.querySelector('table[aria-label="Per-mount ejection delays"] tbody tr')!;
+  expect(row.textContent?.match(/Unavailable/g)).toHaveLength(2);
+  expect(body.textContent).toContain('Fixed-delay advice is unavailable unless');
+  expect(body.textContent).toContain('completed flight');
+  expect(body.textContent).toContain('before apogee');
+});
+
 it('J10 prints static fallback provenance beside the flight values', () => {
   const body = doc(designPrintHtml({ ...input, run: { ...run, launchCG: 0.26, launchCP: 0.29,
     launchStaticMarginCal: 1.3, launchGuideDesignValues: ['cg', 'cp', 'stability'] } }));
@@ -491,7 +501,7 @@ it('keeps recorded manual and plugged delays distinct from missing recommendatio
   const rows = [...d.querySelectorAll('table[aria-label="Per-mount ejection delays"] tbody tr')];
   expect(rows).toHaveLength(2);
   expect(rows[0]!.textContent).toContain('plugged — no ejection charge');
-  expect(rows[0]!.querySelectorAll('td')[4]!.textContent).toBe('Unknown');
+  expect(rows[0]!.querySelectorAll('td')[4]!.textContent).toBe('Unavailable');
   expect(rows[1]!.textContent).toContain('manual');
   expect(rows[1]!.querySelector('td:last-child')!.textContent).toBe('3 s');
 });

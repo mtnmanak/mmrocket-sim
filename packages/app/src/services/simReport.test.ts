@@ -150,6 +150,74 @@ it('J1 translates the last-burnout optimum to each fixed-delay mount’s own bur
   expect(run.recommendedDelayS).toBe(8);
   expect(run.comments).not.toContain('Flown delay 8s vs optimal');
   expect(run.comments).toContain('b: flown delay 9s vs optimal 5.0s');
+  expect(run.delayResolution?.mounts.map(m => [m.rawOptimum, m.recommendedDelay])).toEqual([[8, 8], [5, 5]]);
+  expect(run.delayResolution?.mounts.map(m => m.flownDelay)).toEqual([8, 9]);
+});
+
+it.each(['post-ground', 'post-apogee', 'at-apogee', 'aborted', 'exception', 'no-ground', 'no-apogee',
+  'nonfinite-ground', 'nonfinite-apogee', 'apogee-after-ground', 'negative-burnout', 'negative-optimum'] as const)(
+  'ADV r2 withholds fixed advice for %s burnout evidence', evidence => {
+    const result = fakeResult();
+    result.events = result.events.filter(e => e.type !== 'BURNOUT'
+      && !(evidence === 'no-ground' && e.type === 'GROUND_HIT')
+      && !(evidence === 'no-apogee' && e.type === 'APOGEE'));
+    result.events.push({ type: 'BURNOUT', time: 2, motorMountId: 'a' },
+      { type: 'BURNOUT', time: evidence === 'post-ground' ? 120 : evidence === 'post-apogee' ? 8
+        : evidence === 'at-apogee' ? 6.8 : 2, motorMountId: 'b' });
+    if (evidence === 'aborted') result.events.push({ type: 'SIM_ABORT', time: 2.5 });
+    if (evidence === 'exception') result.events.push({ type: 'EXCEPTION', time: 2.5 });
+    if (evidence === 'nonfinite-ground') result.events.find(e => e.type === 'GROUND_HIT')!.time = NaN;
+    if (evidence === 'nonfinite-apogee') result.events.find(e => e.type === 'APOGEE')!.time = NaN;
+    if (evidence === 'apogee-after-ground') result.events.find(e => e.type === 'GROUND_HIT')!.time = 3;
+    if (evidence === 'negative-burnout') result.events.filter(e => e.type === 'BURNOUT').forEach(e => { e.time = -1; });
+    result.summary.optimumDelay = evidence === 'post-ground' ? -113.2 : evidence === 'negative-optimum' ? -1 : 5;
+    const assigned: [string, MountMotor][] = [['a', testMotor(false, 8)], ['b', testMotor(false, 9)]];
+    const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Invalid advice',
+      execMs: 1, primaryMountId: 'a', delayResolution: testResolution(assigned, [8, 9]) });
+    expect(run.optimumDelayS).toBeNull();
+    expect(run.recommendedDelayS).toBeNull();
+    expect(run.delayResolution?.mounts.map(m => [m.rawOptimum, m.recommendedDelay])).toEqual([[null, null], [null, null]]);
+    expect(run.delayResolution?.mounts.map(m => m.flownDelay)).toEqual([8, 9]);
+  });
+
+it('ADV r2 retains valid single fixed advice and the legacy scalar fallback', () => {
+  const result = fakeResult();
+  result.events.find(e => e.type === 'BURNOUT')!.motorMountId = 'a';
+  const input = { result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Valid advice', execMs: 1, primaryMountId: 'a' };
+  const modern = buildSimRun({ ...input, delayResolution: testResolution([['a', testMotor(false, 5)]], [5]) });
+  expect(modern.optimumDelayS).toBe(result.summary.optimumDelay);
+  expect(modern.delayResolution?.mounts[0]?.rawOptimum).toBe(modern.optimumDelayS);
+  expect(modern.delayResolution?.mounts[0]?.recommendedDelay).toBe(modern.recommendedDelayS);
+  expect(buildSimRun(input).optimumDelayS).toBe(modern.optimumDelayS);
+});
+
+it.each(['missing', 'ambiguous'] as const)('ADV r2 keeps single-mount %s advice consistent', evidence => {
+  const result = fakeResult();
+  result.events = result.events.filter(e => e.type !== 'BURNOUT');
+  result.events.push(...(evidence === 'ambiguous' ? [2, 3] : []).map(time => ({ type: 'BURNOUT', time, motorMountId: 'a' })));
+  const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Single advice', execMs: 1,
+    primaryMountId: 'a', delayResolution: testResolution([['a', testMotor(false, 5)]], [5]) });
+  expect(run.optimumDelayS).toBeNull();
+  expect(run.recommendedDelayS).toBeNull();
+  expect(run.delayResolution?.mounts[0]?.rawOptimum).toBeNull();
+  expect(runsToCsv([run])).not.toContain('4.9');
+});
+
+it.each(['missing', 'ambiguous', 'nonfinite'] as const)('ADV S13b-g8 withholds %s fixed-mount optimum evidence', evidence => {
+  const assigned: [string, MountMotor][] = [['a', testMotor(false, 8)], ['b', testMotor(false, 9)]];
+  const result = fakeResult();
+  result.summary.optimumDelay = evidence === 'nonfinite' ? NaN : 5;
+  result.events = [...result.events.filter(e => e.type !== 'BURNOUT'),
+    { type: 'BURNOUT', time: 5, motorMountId: 'b' },
+    ...(evidence === 'ambiguous' ? [2, 3].map(time => ({ type: 'BURNOUT', time, motorMountId: 'a' })) : [])];
+  const resolution = testResolution(assigned, [8, 9]);
+  const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Uncertain burnout',
+    execMs: 1, primaryMountId: 'a', delayResolution: resolution });
+  expect(run.delayResolution?.mounts[0]).toMatchObject({ rawOptimum: null, recommendedDelay: null });
+  expect(run.delayResolution?.mounts[1]).toMatchObject({
+    rawOptimum: evidence === 'nonfinite' ? null : 5, recommendedDelay: evidence === 'nonfinite' ? null : 5,
+  });
+  expect(resolution.mounts.every(m => m.rawOptimum === null && m.recommendedDelay === null)).toBe(true);
 });
 
 it.each([
@@ -190,7 +258,8 @@ it.each(['middle', 'strap'] as const)('r5 excludes every stage carried off by %s
   const assigned: [string, MountMotor][] = ['sustainer', 'a', 'b', 'c'].map(id => [id, testMotor(false, 3)]);
   const result = fakeResult();
   result.summary.optimumDelay = 8;
-  result.events = assigned.map(([id]) => ({ type: 'BURNOUT', time: 2, motorMountId: id }));
+  result.events = [...assigned.map(([id]) => ({ type: 'BURNOUT', time: 2, motorMountId: id })),
+    { type: 'APOGEE', time: 10 }, { type: 'GROUND_HIT', time: 104 }];
   result.branches = [{ name: 'Main', events: result.events, series: result.series }, {
     name: 'Detached', events: [...result.events, { type: 'STAGE_SEPARATION', time: 2, sourceId: separating },
       { type: 'APOGEE', time: 5 }], series: result.series,
@@ -201,6 +270,8 @@ it.each(['middle', 'strap'] as const)('r5 excludes every stage carried off by %s
   const detached = report(separating === 'middle' ? 'a' : 'c');
   expect(detached.optimumDelayS).toBeNull();
   expect(detached.recommendedDelayS).toBeNull();
+  expect(detached.delayResolution?.mounts.find(m => m.mountId === 'c')).toMatchObject({ rawOptimum: null, recommendedDelay: null });
+  expect(detached.delayResolution?.mounts.find(m => m.mountId === 'sustainer')).toMatchObject({ rawOptimum: 8, recommendedDelay: 8 });
   expect(detached.comments).not.toMatch(/flown delay 3s vs optimal/i);
   // Middle separation removes bottom's attached parallel stage too; a parallel
   // separation alone leaves its host serial stage and the sustainer attached.

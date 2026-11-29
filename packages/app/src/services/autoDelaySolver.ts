@@ -71,7 +71,8 @@ export function validDelayResolution(value: unknown): value is DelayResolution {
       && typeof m.branchId === 'string' && typeof m.branchName === 'string'
       && (m.rawOptimum >= 0 || m.caution === LATE_BURNOUT_CAUTION);
     return m.status === 'fixed' && (m.mode === 'manual' ? finite(m.flownDelay) : m.mode === 'plugged' && m.flownDelay === 'plugged')
-      && m.rawOptimum === null && m.recommendedDelay === null
+      && ((m.rawOptimum === null && m.recommendedDelay === null)
+        || (finite(m.rawOptimum) && m.recommendedDelay === Math.max(0, Math.round(m.rawOptimum))))
       && m.burnoutTime === null && m.apogeeTime === null && m.branchId === null && m.branchName === null;
   });
 }

@@ -362,6 +362,12 @@ export function runHasDanger(run: Pick<SimRun, 'simWarnings' | 'comments' | 'com
     || commentsOf(run).some(comment => comment.level === 'warning');
 }
 
+/** Stored cautions must keep the history check from claiming a pass too. */
+export function runHasCaution(run: Pick<SimRun, 'simWarnings' | 'comments' | 'commentLevels'>): boolean {
+  return (run.simWarnings?.some(w => warningTier(w.key) === 'caution') ?? false)
+    || commentsOf(run).some(comment => comment.level === 'caution');
+}
+
 /** One recovery-device deployment (dual deploy: drogue + main = two rows). */
 export interface DeploymentReport {
   /** N027: inferred from flown opening groups, not a hardware strength rating. */
@@ -2366,18 +2372,34 @@ export function buildSimRun(input: {
   const fixedOptimum = (mountId: string): number | null => {
     // The summary describes the main carrier only. A separated motor's
     // inherited burnout does not make that scalar its own ballistic optimum.
-    if (!onMainCarrier(mountId)) return null;
+    const apogee = eventTime(result, 'APOGEE');
+    if (!onMainCarrier(mountId) || result.events.some(e => e.type === 'SIM_ABORT' || e.type === 'EXCEPTION')
+      || tGround === null || !Number.isFinite(tGround) || apogee === null || !Number.isFinite(apogee)
+      || apogee > tGround) return null;
     const burnouts = result.events.filter(e => e.type === 'BURNOUT' && Number.isFinite(e.time));
     const own = [...new Set(burnouts.filter(e => e.motorMountId === mountId).map(e => e.time))];
     if (own.length !== 1 || !Number.isFinite(summary.optimumDelay)) return null;
+    const lastBurnout = Math.max(...burnouts.map(e => e.time));
+    if (own[0]! < 0 || lastBurnout >= apogee) return null;
     // The summary subtracts the last burnout on this branch. Translate its
     // coast back to this mount's burnout without changing a flown delay.
-    return summary.optimumDelay! + Math.max(...burnouts.map(e => e.time)) - own[0]!;
+    const optimum = summary.optimumDelay! + lastBurnout - own[0]!;
+    return Number.isFinite(optimum) && optimum >= 0 ? optimum : null;
   };
   const optimumDelayS = primaryDelay?.mode === 'auto' ? primaryDelay.rawOptimum
     : !onMainCarrier(input.primaryMountId ?? '') ? null
-    : (input.delayResolution?.mounts.length ?? 0) > 1 ? fixedOptimum(input.primaryMountId ?? '') : summary.optimumDelay ?? null;
+    : input.delayResolution ? fixedOptimum(input.primaryMountId ?? '') : summary.optimumDelay ?? null;
   const recommendedDelayS = recommendDelay(optimumDelayS);
+  // Fixed delays are flown unchanged; attach only advice established for this
+  // mount on the main carrier. Detached or ambiguous burnouts stay unavailable.
+  const delayResolution = input.delayResolution ? {
+    ...input.delayResolution,
+    mounts: input.delayResolution.mounts.map(m => {
+      if (m.mode === 'auto') return m;
+      const rawOptimum = fixedOptimum(m.mountId);
+      return { ...m, rawOptimum, recommendedDelay: recommendDelay(rawOptimum) };
+    }),
+  } : undefined;
 
   // Landing drift + peak roll rate come from the symbol-keyed series (Pl /
   // θl / dΦ) — null on an engine artifact that predates that export.
@@ -2681,7 +2703,7 @@ export function buildSimRun(input: {
     motorCase: meta?.motorCase ?? '',
     motorCount: meta?.motorCount ?? 1,
     delayS: motor.ejectionDelay,
-    ...(input.delayResolution ? { delayResolution: input.delayResolution } : {}),
+    ...(delayResolution ? { delayResolution } : {}),
     ...(input.refusedMountIds?.length ? { refusedMountIds: [...input.refusedMountIds] } : {}),
     maxAltitude: summary.maxAltitude,
     ...(advisoryLimits ? { advisoryLimits: { ...advisoryLimits }, maxAirspeedMs } : {}),

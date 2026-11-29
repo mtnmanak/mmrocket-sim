@@ -30,6 +30,13 @@ function manual(motorIdentity: string, flownDelay: number | 'plugged', mountName
   };
 }
 const resolution = (...mounts: ReturnType<typeof manual>[]) => ({ policy: DELAY_POLICY, mounts, probes: 0, elapsedMs: 0 });
+it('ADV S13b-g8 shows valid fixed optima and explains unavailable carrier advice', () => {
+  const fixed = { ...manual('Home/K500', 5), rawOptimum: 6.4, recommendedDelay: 6 };
+  const html = renderToStaticMarkup(<MountDelayReport resolution={{ ...resolution(), mounts: [fixed, manual('Home/K600', 7, 'Detached')] }} />);
+  expect(html).toContain('<td>6.4 s</td><td>6 s</td><td>5 s');
+  expect(html).toContain('Unavailable');
+  expect(html).toContain('completed flight establishes the mount’s own burnout before apogee on the main carrier');
+});
 it('S3a-g7 makes the per-mount delay scroll region keyboard reachable and named', () => {
   const html = renderToStaticMarkup(<MountDelayReport resolution={resolution(manual('Home/K500', 5))} />);
   const wrapper = html.match(/<div[^>]*><table>/)?.[0];

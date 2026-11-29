@@ -105,7 +105,9 @@ describe('RecoverySizingPanel', () => {
     ] });
     await mount({ tree: t });
     expect(host.textContent).toContain('3 landing parachutes deploy together');
-    expect(host.textContent).toContain('considers all 2 instances of the selected main');
+    expect(host.textContent).toContain('combined drag of all landing canopies');
+    expect(host.textContent).toContain('replaces all 2 instances of the selected main');
+    expect(host.querySelector('.recovery-size-note')?.textContent).toContain('together with the other co-deployed landing canopies');
     expect(host.textContent).not.toContain('considers one canopy');
   });
 
