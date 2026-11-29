@@ -10,6 +10,7 @@ import { hasIgnitionSourceStage,
   type ClusterSplit,
 } from '../tree/treeModel.js';
 import { equivalentExitDiameterM, stageMotors } from './nozzleFollow.js';
+import { withFlownNozzleWeights } from './flownNozzles.js';
 import { num, numOpt, numOrNull } from '../tree/nodeNum.js';
 import { noteField, noteText } from './noteField.js';
 import { nozzleForMountedEx, nozzleForMotorId } from './nozzleDb.js';
@@ -765,18 +766,19 @@ export async function runBatchSweep(
     .find(st => st.stageId === stageIdOfTarget)?.stageName ?? 'Stage';
   const handlePool = (base: RocketTree, exclude: string[]) => {
     const pool = new Map<string, OrkRocket>();
-    return (equivM: number | null): OrkRocket => {
+    return (equivM: number | null, weights: ReadonlyMap<string, number> = new Map()): OrkRocket => {
       const usable = equivM !== null && Number.isFinite(equivM) && equivM > 0 && stageIdOfTarget !== '';
       const key = usable ? (equivM as number).toFixed(6) : 'none';
-      const hit = pool.get(key);
+      const poolKey = key + JSON.stringify([...weights]);
+      const hit = pool.get(poolKey);
       if (hit) return hit;
       const t = usable ? applyStageNozzles(base, { [stageIdOfTarget]: equivM as number }) : base;
-      const r = OrkRocket.buildTree(engineTree(t));
+      const r = OrkRocket.buildTree(engineTree(withFlownNozzleWeights(t, weights)));
       r.setRogersModifiedBarrowman(kbf);
       r.setSupersonicAero(model === 'supersonic');
       r.setHybridAero(model === 'hybrid');
       applyOthers(r, exclude);
-      pool.set(key, r);
+      pool.set(poolKey, r);
       return r;
     };
   };
@@ -820,6 +822,29 @@ export async function runBatchSweep(
   })();
   const loadedIdOnTarget = targets.every(m => overrideFor(assignedMotorIds, m.id) === overrideFor(assignedMotorIds, target.id))
     ? overrideFor(assignedMotorIds, target.id) : undefined;
+
+  // The area alone cannot key a mixed-loadout handle: the same sum can have different per-mount shares.
+  const weightsFor = async (base: RocketTree, picks: ReadonlyMap<string, string>, typed: boolean,
+    replacedMountId?: string): Promise<ReadonlyMap<string, number>> => {
+    const excluded: string[] = [];
+    const parts = await Promise.all(motorMounts(base).flatMap(m => {
+      const id = m.id!;
+      const picked = picks.get(id);
+      const kept = !targetIds.includes(id) && overrideFor(assignedMotors, id) !== undefined;
+      if ((!picked && !kept) || refused.has(id)) return [];
+      if (!typed && unlitTarget(id, base, picked ? replacedMountId ?? id : id)) {
+        excluded.push(id);
+        return [];
+      }
+      const motorId = picked ?? overrideFor(assignedMotorIds, id);
+      return [(async () => ({ id, exit:
+        (await (deps.nozzleFor || !motorId?.startsWith('ex:') ? nozzleFor(motorId)
+          : nozzleForMountedEx(motorId, Object.values(input.assignedMountMotors ?? {}))))?.exitDiameterM ?? null }))()];
+    }));
+    const known = parts.every(p => p.exit !== null && Number.isFinite(p.exit) && p.exit > 0);
+    return new Map([...parts.map(p => [p.id, known ? p.exit! ** 2 : 1] as const),
+      ...excluded.map(id => [id, 0] as const)]);
+  };
 
   /** The equivalent stage exit this candidate should fly, or null for none. */
   const exitForCandidate = async (e: MotorDbEntry, count: number): Promise<number | null> =>
@@ -1042,7 +1067,9 @@ export async function runBatchSweep(
       const exitM = await exitForCandidate(entry, firingTargetCount);
       const keyTree = stageIdOfTarget !== '' && (exitM !== null || typedStageExitM !== null)
         ? applyStageNozzles(tree, { [stageIdOfTarget]: exitM }) : tree;
-      const f = await flyLegs(sweepHandle(exitM),
+      const weights = await weightsFor(sweepTree, new Map(targets.map(m => [m.id, entry.motorId])),
+        entry.motorId === loadedIdOnTarget && typedStageExitM !== null);
+      const f = await flyLegs(sweepHandle(exitM, weights),
         targets.map(m => ({
           mountId: m.id,
           entry,
@@ -1216,7 +1243,10 @@ export async function runBatchSweep(
         // aboard the shared Launch runner's probe.
         const appliedWeighed = !!(split.mountGroups && weighed && groups.some((ids, k) => ids.includes(weighed.mountId)
           && isWeighedCandidate(entries[k]!, weighed)));
-        const f = await flyLegs(comboHandle(exitM),
+        const weights = await weightsFor(split.tree,
+          new Map(groups.flatMap((ids, k) => ids.map(id => [id, entries[k]!.motorId] as const))),
+          !!matchesLoaded && typedStageExitM !== null, split.mountGroups ? undefined : target.id);
+        const f = await flyLegs(comboHandle(exitM, weights),
           groups.flatMap((ids, k) => ids.map(id => ({
             mountId: id,
             entry: entries[k]!,

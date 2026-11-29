@@ -1,3 +1,7 @@
+// KS2 inventory review: census unchanged. Burning-share/tail-off disclosure and
+// the ring drawing-only caution add no comparison producer or safety threshold.
+// No tolerance changed; simReport, ringInstanceCounts and physicsRevision tests
+// cover the copy and the affected/unaffected design predicates.
 // ADV inventory review: RecoverySizingPanel 18 -> 17 removes the selected-main
 // ternary's comparison-copy hit while explaining combined co-deployed drag.
 // RecoverySizing tests cover unequal canopies, multiplicity, vent correction,
@@ -1184,3 +1188,8 @@ it('R9 caps impulse percentages and retains small nonzero certified impulse',()=
 // The remaining full-input/nozzle comparison copy adds no measured comparison
 // or safety threshold. BatchSimulate.sweep checks that copy with and without
 // a typed nozzle exit; designPrintReport checks legacy summary delay wording.
+// KS2 r2 inventory review: counts unchanged. Loaded-mount provenance and
+// coincident overridden-ring exclusions compare configuration/geometry, not
+// measured flight values. Typed nozzle shares now use known published exits;
+// unknown exits retain equal shares. Regression cases cover both producers,
+// known-unlit mounts and refused/empty mounts. No tolerance or default changed.

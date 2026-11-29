@@ -1601,6 +1601,10 @@ export function protuberanceDeliveredCd(tree: RocketTree, node: ComponentNode): 
  */
 export { KERNEL_DEFAULT_CD };
 
+// Symbols survive flight-copy spreads but cannot arrive from JSON or leave in a save/share link.
+export const FLIGHT_NOZZLE_WEIGHT = Symbol('flightNozzleWeight');
+export type FlightNozzleNode = ComponentNode & { [FLIGHT_NOZZLE_WEIGHT]?: number };
+
 export function engineTree(tree: RocketTree): RocketTree {
   // Reusable document materials are metadata, never kernel input.
   tree = { ...tree };
@@ -1793,6 +1797,13 @@ export function engineTree(tree: RocketTree): RocketTree {
       } as ComponentNode;
     }
     let next: ComponentNode = n.children ? ({ ...n, children: walk(n.children, n) } as ComponentNode) : n;
+    // A file's string key is never trusted. Only flight-generated symbol metadata crosses the bridge.
+    if ('nozzleExitWeight' in next || FLIGHT_NOZZLE_WEIGHT in next) {
+      next = { ...next };
+      delete next['nozzleExitWeight'];
+      const weight = (n as FlightNozzleNode)[FLIGHT_NOZZLE_WEIGHT];
+      if (weight !== undefined) next['nozzleExitWeight'] = weight;
+    }
     if (n.type === 'launchlug' || n.type === 'railbutton') {
       next = { ...next, angleOffset: reducePi(num(n, 'angleOffset', 0)) };
     }

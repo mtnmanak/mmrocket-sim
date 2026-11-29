@@ -149,6 +149,22 @@ describe('currentSetKeyOf', () => {
 });
 
 describe('provenanceKeyOf', () => {
+  it('S7b-2 passes only installed assignments to nozzle revision provenance', () => {
+    const tree: RocketTree = { components: [{ type: 'stage', nozzleExitDiameter: 0.02, children: [
+      { type: 'podset', instanceCount: 3, children: [{ type: 'innertube', id: 'a', motorMount: true }] },
+      { type: 'innertube', id: 'b', motorMount: true },
+    ] }] };
+    const assigned: [string, MountMotor][] = [['a', motor('A')], ['b', motor('B')]];
+    const input = { physicsKey: 'same', tree, assigned, hardwareDeltaKg: 0, launch: DEFAULT_CONDITIONS,
+      aero: { aeroMode: 'classic' as const, effectiveKbf: true, autoSupersonic: false } };
+    const affected = (a: Parameters<typeof provenanceKeyOf>[0]) =>
+      provenanceKeyOf(a).physicsRevisions?.includes('burning-motor-nozzle-share-v9');
+    expect(affected(input)).toBe(true);
+    expect(affected({ ...input, assigned: assigned.slice(0, 1) })).toBe(false);
+    expect(affected({ ...input, refusedMountIds: ['b'] })).toBe(false);
+    expect(affected({ ...input, assigned: [assigned[0]!, ['b', { ...motor('B'), ignition: { event: 'unknown' as never, delay: 0 } }]] })).toBe(false);
+    expect(affected({ ...input, assigned: [assigned[0]!, ['b', { ...motor('B'), ignition: { event: 'never', delay: 0 } }]] })).toBe(true);
+  });
   it('R7: compares only installed delay policies while retaining refused motors in the persisted key', () => {
     const assigned: [string, MountMotor][] = [['m-sus', testMotor()], ['m-boo', testMotor(false, 5)]];
     const input: Parameters<typeof provenanceKeyOf>[0] = {

@@ -1,8 +1,25 @@
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { nozzleStages } from '../tree/treeModel.js';
+import { numOrNull } from '../tree/nodeNum.js';
 
 const isMount = (n: ComponentNode) =>
   (n.type === 'bodytube' || n.type === 'innertube') && n['motorMount'] === true;
+
+/** One motor state per loaded mount: copies on a single mount burn together. */
+export function affectsBurningNozzles(tree: RocketTree, installedMountIds?: ReadonlySet<string>): boolean {
+  return nozzleStages(tree).some(stage => {
+    const diameter = numOrNull(stage, 'nozzleExitDiameter');
+    if (diameter === null || diameter <= 0) return false;
+    let mounts = 0;
+    const visit = (nodes: ComponentNode[]): void => nodes.forEach(n => {
+      if (n.type === 'stage' || n.type === 'parallelstage') return;
+      if (isMount(n) && n.id && (!installedMountIds || installedMountIds.has(n.id))) mounts++;
+      visit(n.children ?? []);
+    });
+    visit(stage.children ?? []);
+    return mounts > 1;
+  });
+}
 
 /** Conservative tree-only predicate; does not await motors or published exits. */
 export function affectsStrapOnNozzle(tree: RocketTree): boolean {

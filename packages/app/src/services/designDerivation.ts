@@ -208,7 +208,7 @@ export function provenanceKeyOf(a: {
     // simReport's runCarriesNozzleStamp (2026-09-08).
     hasNozzle: motorisedStagesWithNozzle(tree, installedMounts(assigned, a.refusedMountIds)).length > 0,
     requiresPhysicsRevision: requiresPhysicsRevision(tree),
-    physicsRevisions: physicsRevisionsFor(tree),
+    physicsRevisions: physicsRevisionsFor(tree, assigned, a.refusedMountIds),
   });
 }
 

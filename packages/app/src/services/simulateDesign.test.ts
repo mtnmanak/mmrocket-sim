@@ -45,6 +45,22 @@ const state = (tree: RocketTree, mountMotors: Record<string, MountMotor>, over: 
 });
 const c6 = async () => (await loadCatalogueMotor('Estes', 'C6', 5))!;
 
+it('S7b-2 the shared API/headless runner emits the same flight weights as the app projection', async () => {
+  const s = await starter();
+  const mount = motorMounts(s.tree)[0]!;
+  const body = s.tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+  s.tree = addChild(s.tree, body.id!, { ...mount, id: 'second', cluster: '3-ring' });
+  s.mountMotors['second'] = { ...s.mountMotors[mount.id!]!, ignition: { event: 'launch', delay: 1 } };
+  const observed: RocketTree[] = [];
+  const handles = { ...KERNEL_HANDLES, build: (tree: RocketTree) => {
+    observed.push(tree);
+    return KERNEL_HANDLES.build(tree);
+  } };
+  const result = await simulateDesign(s, { handles, aero: CLASSIC, publishedExit: () => 0.01 });
+  expect(motorMounts(observed.at(-1)!).map(n => n['nozzleExitWeight'])).toEqual([0.01 ** 2, 0.01 ** 2]);
+  expect(JSON.stringify(result.state.tree)).not.toContain('nozzleExitWeight');
+}, 60_000);
+
 /** The starter rocket with its C6. */
 async function starter(): Promise<DesignState> {
   const tree = defaultTree();

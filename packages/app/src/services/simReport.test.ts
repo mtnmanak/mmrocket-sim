@@ -82,7 +82,7 @@ it('r2 does not attribute a delayed high-power motor to a branch that ended befo
   expect(run.comments).not.toContain('a booster this size must recover actively');
 });
 
-it('r2 does not append the multi-motor nozzle caveat to an ordinary single-motor stage', () => {
+it('S7b-2 describes burning shares and tail-off for single and multiple motors', () => {
   const run = buildSimRun({ result: fakeResult(), info, motor, launch: DEFAULT_CONDITIONS,
     rocketName: 'Single', execMs: 1, nozzleStages: ['Stage'], aeroModel: 'classic', rogersKbf: true });
   expect(run.comments).toContain('Thrust was corrected');
@@ -90,10 +90,11 @@ it('r2 does not append the multi-motor nozzle caveat to an ordinary single-motor
   const multi = buildSimRun({ result: fakeResult(), info, motor, launch: DEFAULT_CONDITIONS,
     rocketName: 'Multiple', execMs: 1, nozzleStages: ['Stage'], aeroModel: 'classic', rogersKbf: true,
     delayResolution: testResolution([['a', testMotor(false, 5)], ['b', testMotor(false, 5)]], [5, 5]) });
-  expect(multi.comments).toContain('whole stage’s equivalent exit area');
+  expect(multi.comments).toContain('only the share of motors producing thrust');
+  expect(multi.comments).toContain('Tail-off still uses the full geometric exit');
 });
 
-it('r2 restricts the idle-exit caveat to multi-mount stages that actually carry a nozzle', () => {
+it('S7b-2 discloses the same nozzle model for separate nozzled stages', () => {
   const tree: RocketTree = { components: [
     { type: 'stage', id: 's0', name: 'Nozzled single', nozzleExitDiameter: 0.02,
       children: [{ type: 'innertube', id: 'a', motorMount: true }] },
@@ -110,7 +111,7 @@ it('r2 restricts the idle-exit caveat to multi-mount stages that actually carry 
   const nozzled = buildSimRun({ result: fakeResult(), info, motor, launch: DEFAULT_CONDITIONS,
     rocketName: 'Stages', execMs: 1, nozzleStages: ['Nozzled single', 'No nozzle'], aeroModel: 'classic', rogersKbf: true,
     advisoryTree: tree, advisoryMotors: [['a', testMotor()], ['b', testMotor()], ['c', testMotor()]] });
-  expect(nozzled.comments).toContain('whole stage’s equivalent exit area');
+  expect(nozzled.comments).toContain('only the share of motors producing thrust');
 });
 
 it('J1 grades the first opening on airspeed while retaining ground speed', () => {
@@ -293,15 +294,15 @@ it('J1 filters inch-mark shroud warnings but retains a real fin with an inch mar
     .toEqual(['[Warning.THICK_FIN]:  "2" Fins"']);
 });
 
-it('J1 discloses whole-stage exit area during unequal burns in result and exported comments', () => {
+it('S7b-2 discloses burning shares and the remaining tail-off limit in exported comments', () => {
   const run = buildSimRun({ result: fakeResult(), info, motor, launch: DEFAULT_CONDITIONS,
     rocketName: 'Mixed', execMs: 1, nozzleStages: ['Stage'], aeroModel: 'classic', rogersKbf: true,
     advisoryTree: { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.02, children: [
       { type: 'innertube', id: 'a', motorMount: true }, { type: 'innertube', id: 'b', motorMount: true },
     ] }] }, advisoryMotors: [['a', testMotor()], ['b', testMotor()]] });
-  expect(run.comments).toContain('whole stage’s equivalent exit area whenever any motor');
-  expect(run.comments).toContain('unequal burnout');
-  expect(runsToCsv([run])).toContain('motors that never ignite');
+  expect(run.comments).toContain('only the share of motors producing thrust');
+  expect(run.comments).toContain('if an exit is unknown, the typed stage area uses equal shares');
+  expect(runsToCsv([run])).toContain('Tail-off still uses the full geometric exit');
 });
 
 it('J6 formats an uncoercible stored timestamp without constructing a Date', () => {

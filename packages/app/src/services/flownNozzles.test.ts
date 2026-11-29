@@ -3,6 +3,8 @@ import type { IgnitionEvent, RocketTree } from '@online-openrocket/engine';
 import { nozzleLoadAffectsFlight, withFlownNozzles } from './flownNozzles.js';
 import { stageMotors, type StageMotors } from './nozzleFollow.js';
 import { testMotor } from './autoDelay.testSupport.js';
+import { engineTree } from '../tree/treeModel.js';
+import { exportOrk } from './orkFile.js';
 
 const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [
   { type: 'innertube', id: 'm', motorMount: true },
@@ -11,6 +13,79 @@ const loadout: StageMotors[] = [{ stageId: 's', stageName: 'Stage', motors: [
   { mountId: 'm', motorId: 'motor', count: 1, label: 'Motor' },
 ] }];
 const exit = (t: RocketTree) => t.components[0]!['nozzleExitDiameter'];
+
+it('S7b-2 emits published per-copy weights only on the kernel flight copy', () => {
+  const design: RocketTree = { components: [{ type: 'stage', id: 's', children: [
+    { type: 'innertube', id: 'm', motorMount: true },
+    { type: 'innertube', id: 'n', motorMount: true, cluster: '3-ring' },
+  ] }] };
+  const loads = [{ ...loadout[0]!, motors: [...loadout[0]!.motors,
+    { mountId: 'n', motorId: 'ex:short', count: 3, label: 'Short' }] }];
+  const flown = withFlownNozzles(design, loads, id => id.startsWith('ex:') ? 0.01 : 0.02).tree;
+  const mounts = engineTree(flown).components[0]!.children!;
+  expect(mounts.map(n => n['nozzleExitWeight'])).toEqual([0.02 ** 2, 0.01 ** 2]);
+  expect(JSON.stringify(flown)).not.toContain('nozzleExitWeight');
+  expect(JSON.stringify(design)).not.toContain('nozzleExitWeight');
+  // Share links carry this same .ork XML, never the kernel tree.
+  expect(exportOrk({ tree: flown, name: 'Flight copy' })).not.toMatch(/nozzleExitWeight|flightNozzleWeight/);
+  expect(engineTree(JSON.parse(JSON.stringify(flown))).components[0]!.children!
+    .map(n => n['nozzleExitWeight'])).toEqual([undefined, undefined]);
+});
+
+it('S7b-2 ignores a file-supplied weight, but includes known unlit copies in a typed total', () => {
+  const design: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.03, children: [
+    { type: 'innertube', id: 'm', motorMount: true, nozzleExitWeight: 999 },
+    { type: 'innertube', id: 'n', motorMount: true, cluster: '3-ring', nozzleExitWeight: 999 },
+  ] }] };
+  expect(engineTree(design).components[0]!.children!.map(n => n['nozzleExitWeight'])).toEqual([undefined, undefined]);
+  const motor = testMotor(true, 4);
+  const assigned = [['m', motor], ['n', { ...motor, ignition: { event: 'never', delay: 0 } }]] as const;
+  const loads = stageMotors(design, assigned);
+  expect(loads[0]!.motors).toHaveLength(1);
+  expect(loads[0]!.unlitMotors).toHaveLength(1);
+  expect(engineTree(withFlownNozzles(design, loads, () => 0.02).tree)
+    .components[0]!.children!.map(n => n['nozzleExitWeight'])).toEqual([0.02 ** 2, 0.02 ** 2]);
+});
+
+it('S7b-2 typed totals use published areas including known-unlit copies', () => {
+  const design: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.03, children: [
+    { type: 'innertube', id: 'm', motorMount: true },
+    { type: 'innertube', id: 'n', motorMount: true, cluster: '3-ring' },
+  ] }] };
+  const loads: StageMotors[] = [{ ...loadout[0]!, unlitMotors: [
+    { mountId: 'n', motorId: 'idle', count: 3, label: 'Idle' },
+  ] }];
+  for (const idleExit of [0.01, null]) {
+    const flown = withFlownNozzles(design, loads, id => id === 'idle' ? idleExit : 0.02).tree;
+    expect(engineTree(flown).components[0]!.children!.map(n => n['nozzleExitWeight']))
+      .toEqual(idleExit === null ? [1, 1] : [0.02 ** 2, idleExit ** 2]);
+    expect(exit(flown)).toBe(0.03);
+  }
+});
+
+it('S7b-2 excludes automatic unlit exits without falling back to the legacy whole-stage gate', () => {
+  const design: RocketTree = { components: [{ type: 'stage', id: 's', children: [
+    { type: 'innertube', id: 'm', motorMount: true },
+    { type: 'innertube', id: 'n', motorMount: true },
+    { type: 'innertube', id: 'idle', motorMount: true },
+  ] }] };
+  const motor = testMotor(true, 4);
+  const loads = stageMotors(design, [['m', motor], ['n', motor], ['idle', {
+    ...motor, ignition: { event: 'never', delay: 0 },
+  }]]);
+  const flown = withFlownNozzles(design, loads, () => 0.01).tree;
+  expect(engineTree(flown).components[0]!.children!.map(n => n['nozzleExitWeight'])).toEqual([0.01 ** 2, 0.01 ** 2, 0]);
+  expect(exit(flown)).toBeCloseTo(Math.sqrt(2) * 0.01, 12);
+});
+
+it.each([null, 0.03])('S7b-2 uses equal weights when an exit is unknown (%s)', diameter => {
+  const design: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: diameter ?? undefined,
+    children: [{ type: 'innertube', id: 'm' }, { type: 'innertube', id: 'n' }] }] };
+  const loads = [{ ...loadout[0]!, motors: [...loadout[0]!.motors,
+    { mountId: 'n', motorId: 'unknown', count: 3, label: 'Unknown' }] }];
+  const flown = withFlownNozzles(design, loads, id => id === 'unknown' ? null : 0.02).tree;
+  expect(engineTree(flown).components[0]!.children!.map(n => n['nozzleExitWeight'])).toEqual([1, 1]);
+});
 
 describe('flight-only nozzle exits', () => {
   it('J23N r4 warns about missing data only when the nozzle model could use the complete stage', () => {

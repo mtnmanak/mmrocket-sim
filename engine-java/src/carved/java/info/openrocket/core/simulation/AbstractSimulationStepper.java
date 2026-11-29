@@ -121,18 +121,45 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 	 * base during burn). An empty set means fully power-off (coast). Mirrors the
 	 * active-motor / thrust loop used by RK4SimulationStepper.calculateThrust.
 	 */
-	private void applyThrustState(SimulationStatus status, FlightConditions conditions) {
+	protected static void applyThrustState(SimulationStatus status, FlightConditions conditions) {
 		if (conditions == null) {
 			return;
 		}
 		java.util.Set<Integer> thrusting = new java.util.HashSet<>();
+		// [total weighted copies, burning weighted copies, any idle, missing weight].
+		java.util.Map<Integer, double[]> areas = new java.util.HashMap<>();
 		for (MotorClusterState m : status.getActiveMotors()) {
-			if (m.getThrust(status.getSimulationTime()) > 0.0) {
-				thrusting.add(((info.openrocket.core.rocketcomponent.RocketComponent)
-						m.getMount()).getStageNumber());
+			info.openrocket.core.rocketcomponent.RocketComponent mount =
+					(info.openrocket.core.rocketcomponent.RocketComponent) m.getMount();
+			int stage = mount.getStageNumber();
+			boolean burning = m.getThrust(status.getSimulationTime()) > 0.0;
+			if (burning) thrusting.add(stage);
+			double[] area = areas.computeIfAbsent(stage, key -> new double[4]);
+			double weight = mount.getNozzleExitWeight();
+			if (!Double.isFinite(weight) || weight < 0.0 || weight > 1e6) {
+				area[3] = 1.0; // A legacy/mixed caller retains the complete stage's old behavior.
+			} else {
+				double copies = weight * mount.getComponentLocations().length;
+				// Bound both physical multiplicity and the stage sum for raw callers.
+				if (!Double.isFinite(copies) || copies > 1e6 || area[0] + copies > 1e6) {
+					area[3] = 1.0;
+				} else {
+					area[0] += copies;
+					if (burning) area[1] += copies;
+				}
 			}
+			if (!burning) area[2] = 1.0;
 		}
 		conditions.setThrustingStages(thrusting);
+		java.util.Map<Integer, Double> shares = new java.util.HashMap<>();
+		for (java.util.Map.Entry<Integer, double[]> entry : areas.entrySet()) {
+			double[] area = entry.getValue();
+			// Skip division entirely when all burn: exact identity, independent of summation rounding.
+			if (area[3] == 0.0 && area[2] != 0.0 && area[0] > 0.0) {
+				shares.put(entry.getKey(), area[1] / area[0]);
+			}
+		}
+		conditions.setStageBurningShares(shares);
 	}
 
 	/**

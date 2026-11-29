@@ -248,6 +248,16 @@ public abstract class RocketComponent implements ChangeSource, Cloneable, Iterab
 	 * this primitive with the other override fields.
 	 */
 	private double overrideCDReferenceRadius = Double.NaN;
+	// PATCH S7b-2: relative exit area per motor copy, bridge-only flight input.
+	private double nozzleExitWeight = Double.NaN;
+
+	public final double getNozzleExitWeight() {
+		return nozzleExitWeight;
+	}
+
+	public final void setNozzleExitWeight(double weight) {
+		this.nozzleExitWeight = weight;
+	}
 
 	// User-given name of the component
     protected String name = null;

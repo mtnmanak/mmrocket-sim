@@ -33,6 +33,19 @@ import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
 
 const committed = () => readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n');
 
+it('S7b-2 guide qualifies full-stage formulas and explains typed shares', () => {
+  const markdown = readFileSync(SRC, 'utf8');
+  expect(markdown).toContain('This full-stage formula applies while every motor burns');
+  expect(markdown).toContain('While every motor burns, the kernel subtracts the full nozzle-exit area');
+  expect(markdown).toContain('The full stage exit area applies only while all motors burn');
+  expect(markdown).toContain('A typed stage area is divided among all installed motor copies by their published exit areas');
+  expect(markdown).toContain('including motors that never light; if any exit is unknown');
+  expect(markdown).toContain("stored stage total applies to every flight configuration");
+  expect(markdown).toContain("each pod's credit need not follow its own motor's burning state");
+  expect(markdown).toContain('**CD power-on**, which assumes every motor burns');
+  expect(markdown).not.toContain('A stage gets its whole summed area whenever any motor burns');
+});
+
 it('explains following suggestions consistently in both file guidance sections', () => {
   const markdown = readFileSync(SRC, 'utf8');
   const where = markdown.split('**Where the file goes.**')[1].split('\n\n')[0];

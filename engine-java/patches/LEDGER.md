@@ -1,5 +1,58 @@
 # Patch ledger
 
+## Burning nozzle shares and radius-ring instances (KS2, 2026-11-29)
+
+- **S7b-2:** the bridge accepts flight-only `nozzleExitWeight` on motor mounts.
+  RocketComponent stores the primitive without firing events; cloning preserves
+  it. AbstractSimulationStepper computes one weighted burning share per active
+  stage when it sets thrusting state. The denominator includes installed motors
+  before ignition and after burnout, with physical mount multiplicity; pressure
+  thrust and both Barrowman nozzle-relief paths consume that same share. Event
+  thrust now populates that state too. Any absent/invalid weight retains legacy
+  whole-stage behavior. An exactly all-burning stage returns exactly one and
+  skips every new multiplication in both force halves. Preview calls without
+  weights retain their previous full-stage power-on treatment.
+- The app emits squared published exit diameters per motor copy for automatic
+  known exits (including typed totals), equal weights when any exit is unknown, and explicit
+  zero for known-unlit motors excluded from an automatic magnitude. Zero is
+  distinct from missing: otherwise a deliberately excluded motor would trigger
+  the legacy fallback for its entire stage. Symbols keep these weights out of
+  saved JSON and share links; engineTree alone emits bridge string keys and
+  ignores file-supplied string weights. Batch handle keys include the weight
+  vector as well as the stage diameter. The API's shared headless runner uses
+  the same projection. Exported stage diameters are unchanged.
+- **J5-S3:** ComponentFactory applies bounded line instances to CenteringRing
+  and Bulkhead, using the existing 1..64 count and signed separation
+  reader. RingComponent's existing desktop aggregate mass/CG calculation and
+  MassCalculation's once-only total overrides then handle N copies. Couplers
+  and engine blocks remain single-instance thickness rings. Catalogue masses
+  are per copy; new ring/bulkhead My parts use version 4, while older rows retain
+  their saved totals. No Java mass formula or carved source was edited.
+- **Limits:** tail-off still credits the full geometric exit of a burning motor.
+  Pods-only relief is a stage budget allocated geometrically, not one plume
+  located over its own motor. The ring drawing still shows one copy; the import
+  caution and guide distinguish that from the N-copy flight calculation.
+- **Verification pending:** no carve, Gradle, TeaVM build, goldenJvm diff,
+  difftest or post-build corpus flight was run in this delegate lane. The
+  shipped vendor artifact is unchanged. New engine regressions reproduce both
+  defects against it; app projection/catalogue regressions pass. JVM tests in
+  BurningNozzleShareTest and RadiusRingInstancesTest, exact mutation recipes,
+  corpus candidates and build steps are in `.lane/REPORT.md`. This entry does
+  not certify the kernel build or a release gate.
+
+- **Round 2:** revision provenance counts two accepted loaded mounts rather
+  than motor copies (one mount's copies burn together). Typed totals use
+  published exit-squared weights whenever every installed copy has a known
+  exit, including known-unlit copies. Coincident repeated rings with a total
+  mass override do not receive the ring revision stamp. Raw bridge weights
+  above 1e6 are refused; the stepper also bounds weighted physical copies and
+  their stage sum at 1e6, falling back to legacy whole-stage forces if exceeded.
+  This prevents overflow/NaN shares even for direct primitive-setter callers.
+  JVM guards cover individual, multiplicity and summed bounds. The ring JVM
+  fixture now zeroes parent wall thickness without a parent override. Whole-
+  rocket mass/CG and both flight base-drag paths pass against the orchestrator's
+  r1 artifact. Rebuilding these new Java guards remains the orchestrator's task.
+
 ## Live-body shroud normalization and summary airspeed (KS1, 2026-11-28)
 
 - **Why:** J7-K2 camera-shroud ratios used the full stack's body Cd at M0.3

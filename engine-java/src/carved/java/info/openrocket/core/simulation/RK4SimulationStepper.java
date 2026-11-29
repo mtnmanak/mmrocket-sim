@@ -376,6 +376,7 @@ public class RK4SimulationStepper extends AbstractSimulationStepper {
 		DataStore eventStore = new DataStore();
 		eventStore.flightConditions = new FlightConditions(status.getConfiguration());
 		eventStore.flightConditions.setAtmosphericConditions(modelAtmosphericConditions(status));
+		applyThrustState(status, eventStore.flightConditions);
 		double thrust = calculateThrust(status, eventStore);
 		checkNaN(thrust, "event thrust");
 		if (!Double.isFinite(thrust)) {
@@ -503,18 +504,12 @@ public class RK4SimulationStepper extends AbstractSimulationStepper {
 	 * on the stage - so it carries every enclosing assembly's multiplicity exactly
 	 * as the motors' curve thrust does.
 	 * <p>
-	 * Two caveats, recorded rather than modelled (both are in the LEDGER too):
+	 * Remaining caveat (also recorded in the LEDGER):
 	 * <ul>
 	 * <li><b>Tail-off.</b> The full geometric exit area assumes a full-flowing
 	 * nozzle. During tail-off the flow separates and {@code A_e * dP} overstates.
 	 * RASAero applies the full term whenever the motor burns, and reproducing RASAero
 	 * is the point.</li>
-	 * <li><b>Staggered ignition.</b> The stage's WHOLE summed equivalent area is
-	 * charged from the moment its FIRST motor lights, so a cluster whose outboards
-	 * are airstarted later is over-credited until they all light. The drag half has
-	 * exactly the same shape (its gate is the stage's thrusting flag), so the two
-	 * halves stay consistent; correcting it would mean scaling by the burning
-	 * fraction, in both halves at once.</li>
 	 * </ul>
 	 *
 	 * @param status          the current simulation status
@@ -571,6 +566,8 @@ public class RK4SimulationStepper extends AbstractSimulationStepper {
 			// Same expression as the drag half's nozzle area, so the two halves
 			// cannot disagree about what a diameter means.
 			double term = Math.PI * MathUtil.pow2(exitDiameter / 2.0) * deficit;
+			double share = store.flightConditions.getStageBurningShare(stageNumber);
+			if (share != 1.0) term *= share;
 			// One area per INSTANCE of the stage, as the drag half charges it (see
 			// the javadoc). Structural, not arithmetic: a serial stage has exactly
 			// one location, so on every path the app can reach today no operation
