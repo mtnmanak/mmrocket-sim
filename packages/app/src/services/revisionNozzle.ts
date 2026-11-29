@@ -1,6 +1,29 @@
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
-import { nozzleStages } from '../tree/treeModel.js';
+import { findNode, FLIGHT_NOZZLE_WEIGHT, type FlightNozzleNode, nozzleStages } from '../tree/treeModel.js';
 import { numOrNull } from '../tree/nodeNum.js';
+import type { MountMotor } from '../model/design.js';
+import { stageMotors } from './nozzleFollow.js';
+
+/** Capture only a nonuniform split: equal per-copy weights preserve existing saved-run keys. */
+export function nozzleShareKeyOf(
+  tree: RocketTree, assigned: readonly (readonly [string, MountMotor])[], refusedMountIds?: readonly string[],
+): string {
+  const shares = stageMotors(tree, assigned, refusedMountIds).flatMap(stage => {
+    const node = findNode(tree, stage.stageId);
+    const diameter = node && numOrNull(node, 'nozzleExitDiameter');
+    if (diameter == null || diameter <= 0) return [];
+    const parts = [...stage.motors, ...(stage.unlitMotors ?? [])].map(m => ({
+      id: m.mountId, weight: (findNode(tree, m.mountId) as FlightNozzleNode | null)?.[FLIGHT_NOZZLE_WEIGHT],
+    }));
+    // Missing weights invoke the legacy kernel gate. Zero excludes an automatic unlit exit.
+    if (parts.some(p => p.weight === undefined)) return [];
+    const included = parts.filter(p => p.weight! > 0);
+    const first = included[0]?.weight;
+    if (!first || included.every(p => p.weight === first)) return [];
+    return [[stage.stageId, included.map(p => [p.id, p.weight! / first])]];
+  });
+  return shares.length ? JSON.stringify(shares) : '';
+}
 
 const isMount = (n: ComponentNode) =>
   (n.type === 'bodytube' || n.type === 'innertube') && n['motorMount'] === true;

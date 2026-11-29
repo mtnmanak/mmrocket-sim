@@ -1084,7 +1084,7 @@ export async function runBatchSweep(
         })), tree);
       const provenance = provenanceKeyOf({
         physicsKey: physicsKeyOf(keyTree.components),
-        tree: keyTree,
+        tree: withFlownNozzleWeights(keyTree, weights),
         // The plugged exception flew Auto, whose design-page placeholder is 0.
         assigned: f.assigned.map(([id, mm]) => [id, targetIds.includes(id) ? {
           ...mm, spec: f.optimumForPlugged && mm.meta.autoDelay ? { ...spec, ejectionDelay: provisionalDelay(entry, true) } : spec,
@@ -1263,7 +1263,7 @@ export async function runBatchSweep(
         const manuf = [...new Set(entries.map((e) => e.manufacturerAbbrev))].join('+');
         const provenance = provenanceKeyOf({
           physicsKey: physicsKeyOf(keyTree.components),
-          tree: keyTree,
+          tree: withFlownNozzleWeights(keyTree, weights),
           assigned: f.assigned.map(([id, mm]) => {
             const leg = groups.findIndex(ids => ids.includes(id));
             return [id, leg >= 0 && (f.optimumForPlugged || split.mountGroups) ? {

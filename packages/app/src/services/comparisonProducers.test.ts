@@ -1,3 +1,7 @@
+// KS2 r3 inventory review: typed-exit loading/fallback copy adds no measured
+// comparison producer or safety threshold. Relative-area provenance and rebuild
+// keys compare captured inputs, not measured results. Projection, App/headless
+// pending/failure and Batch/Launch parity regressions cover the new wiring.
 // KS2 inventory review: census unchanged. Burning-share/tail-off disclosure and
 // the ring drawing-only caution add no comparison producer or safety threshold.
 // No tolerance changed; simReport, ringInstanceCounts and physicsRevision tests

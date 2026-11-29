@@ -49,7 +49,8 @@
   their stage sum at 1e6, falling back to legacy whole-stage forces if exceeded.
   This prevents overflow/NaN shares even for direct primitive-setter callers.
   JVM guards cover individual, multiplicity and summed bounds. The ring JVM
-  fixture now zeroes parent wall thickness without a parent override. Whole-
+  fixture calls OrkEngine.buildRocket and getStaticInfo to check whole-rocket
+  mass: three total-overridden copies weigh exactly what one does. Whole-
   rocket mass/CG and both flight base-drag paths pass against the orchestrator's
   r1 artifact. Rebuilding these new Java guards remains the orchestrator's task.
 

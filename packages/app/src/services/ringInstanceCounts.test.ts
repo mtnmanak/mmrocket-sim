@@ -34,7 +34,8 @@ it.each(['centeringring', 'bulkhead', 'tubecoupler', 'engineblock'])('J5-S3 pres
   check(part(importOrk(exportOrk({ tree: loaded.tree, name: 'Instances' })).tree));
 });
 
-it.each(['centeringring', 'bulkhead'])('J5-S3 %s spacing remains signed and bounded on import', type => {
+// Characterization of the existing import clamp; kernel signed offsets are guarded by RadiusRingInstancesTest.
+it.each(['centeringring', 'bulkhead'])('J5-S3 characterization (passes on base): %s spacing remains signed and bounded on import', type => {
   for (const spacing of [-0.1, 0, 0.1, -1e6, 1e6]) {
     const xml = `<openrocket version="1.10"><rocket><subcomponents><stage><subcomponents>
       <bodytube><radius>0.03</radius><length>0.5</length><subcomponents><${type}>

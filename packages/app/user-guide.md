@@ -1607,6 +1607,8 @@ Each serial or parallel stage carries its own **nozzle exit diameter**, edited o
 
 **More thrust as the air thins.** A published thrust curve is a **sea-level measurement** — the motor was fired on a stand with the whole atmosphere pressing back on its nozzle exit. As the rocket climbs the air pushes back less, and the motor gains exactly the exit area times the pressure it has lost. That is the *pressure thrust* term, the one RASAero II adds, and the app flies it using your typed exit, or the loaded motors’ published equivalent when the field is blank. The formula, and the sea-level assumption behind it, are in *How It Works: Physics & Math → Motor thrust-curve model*.
 
+For a typed total shared by different motors, Launch also waits for the published exits used to divide that area. If the published data cannot be loaded, the flight reports that it divided the typed area equally per motor copy. This fallback can change thrust and power-on drag while only some motors burn; check the exits on **Motors & Configuration** before relying on that flight. A blank automatic stage uses no nozzle exit when the data cannot be loaded.
+
 Five rules ride with the thrust term, and they are worth knowing before you trust the number:
 
 - **Only while the motor is burning.** Before ignition and after burnout it is exactly zero — the same moments the power-on drag reduction switches on and off, so the two turn on together.

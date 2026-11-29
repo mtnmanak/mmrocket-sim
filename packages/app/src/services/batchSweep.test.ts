@@ -143,6 +143,10 @@ it.each([false, true])('S7b-2 batch weights use published areas even for a typed
   expect(result.rows[0]?.error).toBeUndefined();
   const emitted = builds.mock.calls.map(([t]) => motorMounts(t).map(n => n['nozzleExitWeight']));
   expect(emitted).toContainEqual([0.01 ** 2, 0.02 ** 2]);
+  // KS2 r3: provenance must capture the same published split as ordinary Launch.
+  expect(result.rows[0]!.run!.designKey).toBe(designPageKey(designState(tree, {
+    mount: loadedMotor('a', 'E20'), side: loadedMotor('b', 'E22'),
+  }), id => id === 'a' ? 0.01 : 0.02).designKey);
 }, 60_000);
 
 it.each([0.02, null])('S7b-2 typed batch weights include known-unlit exits (%s)', async idleExit => {
@@ -2994,6 +2998,11 @@ it.each([0, 0.03])('Round 3 matching mixed loadout preserves the typed stage exi
   expect(mixed.exitM).toBe(exit);
   expect(mixed.run!.nozzleStages).toEqual(exit ? ['Sustainer'] : undefined);
   expect(mixed.run!.batchTargetMountIds).toEqual(split.mountGroups!.flat());
+  // KS2 r3: real separate mounts share Launch's published-area provenance too.
+  expect(mixed.run!.designKey).toBe(designPageKey(designState(setup.tree,
+    Object.fromEntries(Object.entries(ids).map(([id, motorId]) => [id,
+      loadedMotor(motorId, motorId === 'a' ? 'E20' : 'E22')]))),
+  id => id === 'a' ? 0.01 : 0.012).designKey);
   expect(result.rows.filter(r => r.combo)[1]!.exitM).toBeCloseTo(Math.sqrt(2 * 0.01 ** 2 + 2 * 0.012 ** 2), 12);
 }, 60_000);
 

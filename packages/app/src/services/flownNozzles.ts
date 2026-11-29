@@ -3,6 +3,7 @@ import { numOrNull } from '../tree/nodeNum.js';
 import { applyStageNozzles, findNode, FLIGHT_NOZZLE_WEIGHT, type FlightNozzleNode } from '../tree/treeModel.js';
 import { equivalentExitDiameterM, type StageMotors } from './nozzleFollow.js';
 import type { AeroState } from './designDerivation.js';
+import { nozzleLoadFailure } from './nozzleDb.js';
 
 export type PublishedExitLookup = (motorId: string) => number | null | undefined;
 
@@ -16,6 +17,10 @@ export function withFlownNozzleWeights<T extends RocketTree>(tree: T, weights: R
   return { ...tree, components: walk(tree.components) };
 }
 
+const typedShareLookup = (node: ComponentNode, motors: StageMotors['motors']): boolean =>
+  (numOrNull(node, 'nozzleExitDiameter') ?? 0) > 0
+  && new Set(motors.map(m => m.motorId || m.identity)).size > 1;
+
 /** A failed catalogue chunk matters only to a stage whose EX exits are usable. */
 export function nozzleLoadAffectsFlight(
   tree: RocketTree, loadout: readonly StageMotors[], lookup: PublishedExitLookup,
@@ -24,10 +29,34 @@ export function nozzleLoadAffectsFlight(
   if (aero.aeroMode === 'classic' && !aero.effectiveKbf) return false;
   return loadout.some(stage => {
     const node = findNode(tree, stage.stageId);
-    return node !== null && numOrNull(node, 'nozzleExitDiameter') === null
-      && stage.motors.some(m => !m.motorId.startsWith('ex:'))
-      && stage.motors.every(m => !m.motorId.startsWith('ex:') || lookup(m.motorId) != null);
+    if (!node) return false;
+    const motors = [...stage.motors, ...(stage.unlitMotors ?? [])];
+    const typed = typedShareLookup(node, motors);
+    const relevant = typed ? motors : stage.motors;
+    return (typed || numOrNull(node, 'nozzleExitDiameter') === null)
+      && relevant.some(m => !m.motorId.startsWith('ex:'))
+      && relevant.every(m => !m.motorId.startsWith('ex:') || lookup(m.motorId) != null);
   });
+}
+
+/** The same failure disclosure for Launch and the shared headless/API runner. */
+export function nozzleLoadCaution(
+  tree: RocketTree, loadout: readonly StageMotors[], lookup: PublishedExitLookup,
+  aero: Pick<AeroState, 'aeroMode' | 'effectiveKbf'>,
+): string | undefined {
+  const affected = loadout.filter(stage => nozzleLoadAffectsFlight(tree, [stage], lookup, aero));
+  if (!affected.length) return undefined;
+  const typed = affected.some(stage => {
+    const node = findNode(tree, stage.stageId);
+    return node && typedShareLookup(node, [...stage.motors, ...(stage.unlitMotors ?? [])]);
+  });
+  return typed
+    ? 'The published nozzle exits could not be loaded, so typed stage areas were divided equally per motor copy; '
+      + 'this can change thrust and power-on drag when only some motors burn. '
+      + (affected.some(stage => numOrNull(findNode(tree, stage.stageId)!, 'nozzleExitDiameter') === null)
+        ? 'Automatic stages used no exit. ' : '')
+      + 'Check Motors & Configuration.'
+    : nozzleLoadFailure;
 }
 
 /** Resolve automatic exits on a flight copy only. Never persist this tree. */
@@ -45,6 +74,7 @@ export function withFlownNozzles<T extends RocketTree>(
     const motors = typed ? [...stage.motors, ...(stage.unlitMotors ?? [])] : stage.motors;
     if (motors.reduce((sum, m) => sum + (findNode(tree, m.mountId) ? m.count : 0), 0) > 1) {
       const exits = motors.map(m => publishedExitM(m.motorId));
+      if (typedShareLookup(node, motors) && exits.some(d => d === undefined)) unresolved = true;
       const known = exits.every(d => d != null && Number.isFinite(d) && d > 0);
       motors.forEach((m, i) => weights.set(m.mountId, known ? exits[i]! ** 2 : 1));
       // These motors remain installed in the kernel, but their exits were excluded from the automatic magnitude.

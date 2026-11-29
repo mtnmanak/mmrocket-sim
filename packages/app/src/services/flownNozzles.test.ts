@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { IgnitionEvent, RocketTree } from '@online-openrocket/engine';
-import { nozzleLoadAffectsFlight, withFlownNozzles } from './flownNozzles.js';
+import { nozzleLoadAffectsFlight, nozzleLoadCaution, withFlownNozzles } from './flownNozzles.js';
+import { flightBuildKeyOf } from './designDerivation.js';
 import { stageMotors, type StageMotors } from './nozzleFollow.js';
 import { testMotor } from './autoDelay.testSupport.js';
 import { engineTree } from '../tree/treeModel.js';
@@ -13,6 +14,45 @@ const loadout: StageMotors[] = [{ stageId: 's', stageName: 'Stage', motors: [
   { mountId: 'm', motorId: 'motor', count: 1, label: 'Motor' },
 ] }];
 const exit = (t: RocketTree) => t.components[0]!['nozzleExitDiameter'];
+
+it('KS2 r3 rebuilds a typed flight when refusing an unknown exit changes only the weights', () => {
+  const design: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.03,
+    children: ['m', 'n', 'bad'].map(id => ({ type: 'innertube', id, motorMount: true })) }] };
+  const loads = [{ ...loadout[0]!, motors: ['m', 'n', 'bad'].map(mountId => ({
+    mountId, motorId: mountId, count: 1, label: mountId,
+  })) }];
+  const lookup = (id: string) => id === 'bad' ? null : id === 'm' ? 0.01 : 0.02;
+  const original = withFlownNozzles(design, loads, lookup).tree;
+  const accepted = withFlownNozzles(design, [{ ...loads[0]!, motors: loads[0]!.motors.slice(0, 2) }], lookup).tree;
+  expect(flightBuildKeyOf(accepted.components)).not.toBe(flightBuildKeyOf(original.components));
+  expect(engineTree(accepted).components[0]!.children!.map(n => n['nozzleExitWeight']))
+    .toEqual([0.01 ** 2, 0.02 ** 2, undefined]);
+});
+
+it('KS2 r3 typed mixed mounts wait for published shares and disclose failed-load equal shares', () => {
+  const design: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.03,
+    children: ['m', 'n'].map(id => ({ type: 'innertube', id, motorMount: true })) }] };
+  const loads = [{ ...loadout[0]!, motors: [...loadout[0]!.motors,
+    { mountId: 'n', motorId: 'other', count: 2, label: 'Other' }] }];
+  const aero = { aeroMode: 'classic' as const, effectiveKbf: true };
+  expect(withFlownNozzles(design, loads, () => undefined).unresolved).toBe(true);
+  expect(withFlownNozzles(design, loads, () => null).unresolved).toBe(false);
+  expect(nozzleLoadAffectsFlight(design, loads, () => null, aero)).toBe(true);
+  expect(nozzleLoadCaution(design, loads, () => null, aero)).toContain('divided equally per motor copy');
+  expect(nozzleLoadCaution(design, loads, () => null, aero)).toContain('thrust and power-on drag');
+  // Include never-igniting installed mounts in a typed total's lookup dependency.
+  const idle = [{ ...loads[0]!, motors: loads[0]!.motors.slice(0, 1), unlitMotors: loads[0]!.motors.slice(1) }];
+  expect(withFlownNozzles(design, idle, () => undefined).unresolved).toBe(true);
+  expect(nozzleLoadAffectsFlight(design, idle, () => null, aero)).toBe(true);
+  for (const unchanged of [loadout, [{ ...loads[0]!, motors: loads[0]!.motors.map(m => ({ ...m, motorId: 'same' })) }]]) {
+    expect(withFlownNozzles(design, unchanged, () => undefined).unresolved).toBe(false);
+    expect(nozzleLoadAffectsFlight(design, unchanged, () => null, aero)).toBe(false);
+  }
+  const off = { components: [{ ...design.components[0]!, nozzleExitDiameter: 0 }] };
+  expect(withFlownNozzles(off, loads, () => undefined).unresolved).toBe(false);
+  expect(nozzleLoadAffectsFlight(off, loads, () => null, aero)).toBe(false);
+  expect(nozzleLoadAffectsFlight(design, loads, () => null, { ...aero, effectiveKbf: false })).toBe(false);
+});
 
 it('S7b-2 emits published per-copy weights only on the kernel flight copy', () => {
   const design: RocketTree = { components: [{ type: 'stage', id: 's', children: [

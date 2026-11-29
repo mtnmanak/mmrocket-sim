@@ -199,11 +199,11 @@ import {
 import { baseLabel, massTextFor, padMassTextFor, statedWeightTextFor } from './services/unitText.js';
 import {
   assignedMotorsOf, currentSetKeyOf, designBuildInputOf, effectiveSupersonicOf, filePrimaryOf, hardwareDeltaKgOf,
-  launchPrimaryOf, legacyPadMassStepOf, mountNamesOf, physicsKeyOf, provenanceKeyOf, refusedMountIdsOf,
+  flightBuildKeyOf, launchPrimaryOf, legacyPadMassStepOf, mountNamesOf, physicsKeyOf, provenanceKeyOf, refusedMountIdsOf,
 } from './services/designDerivation.js';
 import { stageMotors } from './services/nozzleFollow.js';
-import { loadNozzleDb, nozzleDbFailed, nozzleDbRevision, publishedExitSync, subscribeNozzleDb, nozzleLoadFailure, nozzleForMotorId, nozzleForMountedEx } from './services/nozzleDb.js';
-import { nozzleLoadAffectsFlight, withFlownNozzles } from './services/flownNozzles.js';
+import { loadNozzleDb, nozzleDbFailed, nozzleDbRevision, publishedExitSync, subscribeNozzleDb, nozzleForMotorId, nozzleForMountedEx } from './services/nozzleDb.js';
+import { nozzleLoadCaution, withFlownNozzles } from './services/flownNozzles.js';
 import { stableJson, designFingerprint, type DesignSnapshot } from './services/dirtyState.js';
 import { autoDelayHardwareKey, autosavedDesignFile } from './services/autosaveBackup.js';
 import { designStateFromSession, type RankedPadMass } from './services/sessionRestore.js';
@@ -1723,7 +1723,7 @@ export function App() {
       // Refused motors must not contribute exit area to a surviving motor.
       const accepted = withFlownNozzles(flightTree,
         stageMotors(flightTree, assigned, refusedMountIdsOf(result.motorFailures)), publishedExit);
-      if (physicsKeyOf(accepted.tree.components) !== physicsKeyOf(projection.tree.components)) result = build(accepted.tree);
+      if (flightBuildKeyOf(accepted.tree.components) !== flightBuildKeyOf(projection.tree.components)) result = build(accepted.tree);
       projection = accepted;
     }
     return { ...projection, result };
@@ -2421,8 +2421,7 @@ export function App() {
           advisoryLimits: prefs.flightAdvisories,
           built,
           tree: flownTree,
-          ...(nozzleDbFailed() && nozzleLoadAffectsFlight(flightTree, stageMotorLoadout, publishedExit, { aeroMode, effectiveKbf })
-            ? { nozzleCaution: nozzleLoadFailure } : {}),
+          ...(nozzleDbFailed() ? { nozzleCaution: nozzleLoadCaution(flightTree, stageMotorLoadout, publishedExit, { aeroMode, effectiveKbf }) } : {}),
           flightOverrides: launchOverrideSummary?.records ?? [],
           derived: { mounts, stageList, assigned, effectiveSupersonic, primaryMountId },
           launch,

@@ -3,7 +3,8 @@ import { namedBatchMounts } from './batchLoadout.js';
 import { installedMounts } from './flightRunner.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides, FlightTree, MountMotor, SavedConfig } from '../model/design.js';
-import { motorisedStagesWithNozzle, motorMounts, mountName, primaryMountOf, stages } from '../tree/treeModel.js';
+import { FLIGHT_NOZZLE_WEIGHT, type FlightNozzleNode, motorisedStagesWithNozzle, motorMounts, mountName, primaryMountOf, stages } from '../tree/treeModel.js';
+import { nozzleShareKeyOf } from './revisionNozzle.js';
 import type { BuiltDesign, DesignBuildInput } from './buildDesign.js';
 import { padMassSetKey } from './configSync.js';
 import type { AeroMode } from './flightPipeline.js';
@@ -118,6 +119,14 @@ export function physicsKeyOf(components: readonly ComponentNode[]): string {
   return JSON.stringify(components.map(strip));
 }
 
+/** Handle identity also includes transient weights, which are never saved with the design. */
+export function flightBuildKeyOf(components: readonly ComponentNode[]): string {
+  const weights = (nodes: readonly ComponentNode[]): unknown[] => nodes.map(n => [
+    n.id, (n as FlightNozzleNode)[FLIGHT_NOZZLE_WEIGHT], weights(n.children ?? []),
+  ]);
+  return physicsKeyOf(components) + JSON.stringify(weights(components));
+}
+
 /**
  * The mounts the build refused. Launch leaves them off the handle and stores
  * the delay vector of the mounts it flew (flightRunner.installedMounts).
@@ -196,7 +205,10 @@ export function provenanceKeyOf(a: {
   const { tree, assigned } = a;
   return designMatchKeyOf({
     refusedMountIds: a.refusedMountIds,
-    physicsKey: a.physicsKey,
+    // Automatic magnitudes already enter physicsKey. Capture relative shares too,
+    // from this flight's resolved copy, never a later library lookup.
+    physicsKey: a.physicsKey + (a.aero.aeroMode === 'classic' && !a.aero.effectiveKbf
+      ? '' : nozzleShareKeyOf(tree, assigned, a.refusedMountIds)),
     assigned,
     hardwareDeltaKg: a.hardwareDeltaKg,
     launch: a.launch,
