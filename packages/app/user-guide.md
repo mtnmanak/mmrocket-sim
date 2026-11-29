@@ -1830,6 +1830,8 @@ Creating a share link needs Chrome or Edge 103, Firefox 113, or Safari 16.4 (iOS
 
 Copying a share link shows the same export cautions as saving an `.ork`, including Auto delays across the working motor set and saved configurations. Auto becomes a fixed delay in the recipient's design. With no matching flight, that delay is provisional: launch before sharing to keep the delay Auto flies.
 
+thrustcurve.org, the API's first user, offers design links: a saved rocket created there by uploading a design file has a link on its rocket page that opens the design in the app, with no motor.
+
 ### Motor links
 
 A motor link is a design link with a motor added. A site using the app's API can build one from the design link the API returns; thrustcurve.org is the API's first user. A motor link opens a design that has no motors, loads the link's motor in the launch mount, and flies it. Links built from the API carry motor-free designs. Only the active configuration counts: if it already has any motor, including an unresolved reference or an EX motor on any mount, the design opens as a plain share link, with a caution explaining that the link's motor was not used because the design already has motors. No automatic flight runs in that case. Motors in inactive configurations are kept.
