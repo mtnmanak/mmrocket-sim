@@ -12,9 +12,11 @@ export function nozzleShareKeyOf(
     const node = findNode(tree, stage.stageId);
     const diameter = node && numOrNull(node, 'nozzleExitDiameter');
     if (diameter == null || diameter <= 0) return [];
+    // Sorted by mount id: the key, and the first part it normalises by, must not
+    // depend on assignment order (unlitMotors keep insertion order).
     const parts = [...stage.motors, ...(stage.unlitMotors ?? [])].map(m => ({
       id: m.mountId, weight: (findNode(tree, m.mountId) as FlightNozzleNode | null)?.[FLIGHT_NOZZLE_WEIGHT],
-    }));
+    })).sort((a, b) => a.id.localeCompare(b.id));
     // Missing weights invoke the legacy kernel gate. Zero excludes an automatic unlit exit.
     if (parts.some(p => p.weight === undefined)) return [];
     const included = parts.filter(p => p.weight! > 0);

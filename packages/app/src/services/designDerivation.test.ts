@@ -181,6 +181,21 @@ describe('provenanceKeyOf', () => {
     expect(key([0.01, 0.02], assigned, automatic).designKey)
       .not.toBe(key([0.02, 0.01], assigned, automatic).designKey);
   });
+  it('KS2 r3b: the nozzle-share key does not depend on assignment order (never-lit motors included)', () => {
+    const tree: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.03,
+      children: ['a', 'b', 'c'].map(id => ({ type: 'innertube', id, motorMount: true })) }] };
+    const exits: Record<string, number> = { a: 0.01, b: 0.02, c: 0.03 };
+    const motor = (id: string): [string, MountMotor] => [id, { ...testMotor(false, 4), meta: { label: id, motorId: id },
+      ...(id === 'a' ? {} : { ignition: { event: 'never', delay: 0 } }) } as MountMotor];
+    const key = (order: string[]) => {
+      const motors = order.map(motor);
+      const flown = withFlownNozzles(tree, stageMotors(tree, motors), id => exits[id]!).tree;
+      return provenanceKeyOf({ tree: flown, assigned: motors, physicsKey: physicsKeyOf(flown.components),
+        hardwareDeltaKg: 0, launch: DEFAULT_CONDITIONS, aero: AERO }).designKey;
+    };
+    expect(key(['a', 'c', 'b'])).toBe(key(['a', 'b', 'c']));
+    expect(key(['c', 'b', 'a'])).toBe(key(['a', 'b', 'c']));
+  });
   it('S7b-2 passes only installed assignments to nozzle revision provenance', () => {
     const tree: RocketTree = { components: [{ type: 'stage', nozzleExitDiameter: 0.02, children: [
       { type: 'podset', instanceCount: 3, children: [{ type: 'innertube', id: 'a', motorMount: true }] },
