@@ -241,7 +241,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     };
     parts(n => n.type === 'parachute' ? repacks(n)
       : ['streamer', 'shockcord'].includes(n.type) && has(n, 'packedLength', 'packedRadius'),
-    'Packed recovery dimensions are not kept');
+    'Packed recovery dimensions are not kept by other readers; the app preserves them in extra fields');
     parts(n => n.type === 'masscomponent' && (has(n, 'radius') || Boolean(n['massComponentType'])),
       'Mass-object size and type (such as electronics) are not kept');
     parts(n => ['parachute', 'streamer'].includes(n.type) && numOpt(n, 'cd') === 0.75,
@@ -309,6 +309,8 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     }
     for (const n of written.fins) if (planar(n)) recreatedNames.set(n, 'Fins');
     for (const lug of written.lugs) recreatedNames.set(lug, 'Launch lug');
+    for (const hardware of written.hardware) recreatedNames.set(hardware,
+      hardware['rasaeroHardware'] === 'railguide' ? 'RASAero rail guides' : 'RASAero launch shoes');
     for (const n of written.canShoulders) recreatedNames.set(n, 'Fin can shoulder');
     for (const [pod, part] of written.pods) {
       recreatedNames.set(pod, part.kind === 'finCan' ? 'Fin can' : 'Boat tail pod');
@@ -398,7 +400,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     }
     parts(n => n.type === 'launchlug', 'Launch lugs lose placement, spacing, walls and extra instances; only the first lug’s size on each supported sustainer tube is kept, and booster lugs are omitted');
     parts(n => n.type === 'railbutton', 'Rail buttons, including their geometry and drag, are omitted');
-    parts(n => (n.type as string) === 'protuberance', 'Protuberances lose individual dimensions, placement, mass and Cd settings; only grouped frontal areas on sustainer body tubes and two plate angles are kept');
+    parts(n => (n.type as string) === 'protuberance', 'Protuberances lose placement, mass and custom Cd settings; grouped frontal areas on sustainer body tubes and two plate angles are kept, subject to rounding. Imported rail guides and launch shoes return to their hardware fields only as 90-degree flat plates with default Cd (unset or nonpositive), count 2 and positive dimensions and field values after formatting, on a written sustainer tube, fin-can tube or booster body. Each hardware field set holds one guide pair; shoe-pair areas combine');
     parts(n => n.type === 'streamer', 'Streamers and their deployment settings are omitted');
     const chutes = nodes.filter(n => n.type === 'parachute');
     const slotted = new Set(written.recovery.map(slot => slot.chute));

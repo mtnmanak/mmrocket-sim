@@ -463,10 +463,10 @@ describe('RASAero import — supersonic airfoils, launch site, simulations', () 
     expect(r.notes.join(' ')).not.toMatch(/protuberance drag is not modeled/);
   });
 
-  it('leaves a design with no <Protuberance> block untouched', () => {
+  it('adds no general protuberances without a block, independently of launch hardware', () => {
     for (const f of ['RMA53D02 - 2.CDX1', 'Show-off.CDX1', 'Three-stage rocket.CDX1']) {
       const r = importCdx1(fixture(f));
-      expect(flatten(r.tree.components).filter((c) => (c.type as string) === 'protuberance'))
+      expect(flatten(r.tree.components).filter((c) => (c.type as string) === 'protuberance' && !c['rasaeroHardware']))
         .toHaveLength(0);
     }
   });
@@ -478,7 +478,7 @@ describe('RASAero import — supersonic airfoils, launch site, simulations', () 
    */
   it('imports both protuberance kinds from one <Protuberance> block', () => {
     const r = importCdx1(fixture('Complex.Two-Stage.CDX1'));
-    const prots = flatten(r.tree.components).filter((c) => (c.type as string) === 'protuberance');
+    const prots = flatten(r.tree.components).filter((c) => (c.type as string) === 'protuberance' && !c['rasaeroHardware']);
     expect(prots).toHaveLength(2);
     const IN2 = 39.37 * 39.37;
     const base = prots.find((p) => p['dragClass'] === 'streamlinedbase')!;
