@@ -229,7 +229,7 @@ describe('post-separation generated drag provenance', () => {
     const twoStage = { components: [...serial.components, { type: 'stage' }] } as RocketTree;
     const pod = treeWith({ type: 'podset', children: [part] });
     const parallel = treeWith({ type: 'parallelstage', children: [part] });
-    for (const [tree, separating] of [[serial, false], [twoStage, true], [pod, true], [parallel, true]] as const) {
+    for (const [tree, separating] of [[serial, false], [twoStage, true], [pod, false], [parallel, true]] as const) {
       const affected = separating && type !== 'bodytube';
       const key = designMatchKeyOf({ physicsKey: 'same', assigned: [['mount', motor]], hardwareDeltaKg: 0,
         launch: DEFAULT_CONDITIONS, ...classicModel, hasNozzle: false, physicsRevisions: physicsRevisionsFor(tree) });

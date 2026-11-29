@@ -1323,7 +1323,8 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
       let separable = stages(tree).length > 1;
       const visit = (n: ComponentNode): void => {
         if (['protuberance', 'fairing'].includes(n.type)) generatedDrag = true;
-        if (n.type === 'podset' || n.type === 'parallelstage') separable = true;
+        // A pod set is not a stage and never separates; only a strap-on can.
+        if (n.type === 'parallelstage') separable = true;
         n.children?.forEach(visit);
       };
       tree.components.forEach(visit);
