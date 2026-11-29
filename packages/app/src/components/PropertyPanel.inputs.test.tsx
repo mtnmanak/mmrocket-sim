@@ -30,6 +30,52 @@ const infoOf = (massKg: number): ComponentInfo => ({
   length: 0.3, mass: massKg, sectionMass: massKg, cgX: 0.15, positionX: 0,
 } as unknown as ComponentInfo);
 
+it('S3a-b2 r2 gives the rail-button height field and slider the flown minimum', () => {
+  const node: ComponentNode = { id: 'rb', type: 'railbutton', totalHeight: 0.004 };
+  show(treeOf(node), node);
+  const input = host.querySelector<HTMLInputElement>('input[aria-label="Total height (mm)"]')!;
+  const slider = host.querySelector<HTMLInputElement>('input[type="range"][aria-label="Total height (mm)"]')!;
+  expect(Number(slider.min)).toBe(4);
+  act(() => {
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '2');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(input.getAttribute('aria-invalid')).toBe('true');
+  expect(patches).toEqual([]);
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
+  expect(patches.at(-1)?.totalHeight).toBe(0.004);
+});
+
+it.each(['ft', 'in'])('S3a-b2 r3 accepts the unedited minimum height in %s and refuses a smaller draft', unit => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { length: unit } }));
+  const node: ComponentNode = { id: 'rb', type: 'railbutton', totalHeight: 0.004 };
+  show(treeOf(node), node);
+  const input = host.querySelector<HTMLInputElement>(`input[aria-label="Total height (${unit})"]`)!;
+  act(() => { input.focus(); });
+  expect(input.getAttribute('aria-invalid')).not.toBe('true');
+  expect(patches).toEqual([]);
+  const seed = input.value;
+  act(() => { input.blur(); });
+  expect(patches).toEqual([]);
+  act(() => {
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, String(Number(seed) / 2));
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(input.getAttribute('aria-invalid')).toBe('true');
+  expect(patches).toEqual([]);
+  // Retyping the seed stays at the floor within its 12-digit display precision.
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, seed);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(input.getAttribute('aria-invalid')).not.toBe('true');
+  expect(patches.at(-1)?.totalHeight).toBeCloseTo(0.004, 12);
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
+  expect(patches.at(-1)?.totalHeight).toBe(0.004);
+});
+
 /**
  * Renders the panel into the SAME root every time, with no key — the way it
  * sat in App before the audit, and the way it still sits for one component
@@ -63,7 +109,7 @@ it('r2 S4b-b2 discloses an oversized fin without mounting the coordinate table',
   const f: ComponentNode = { type: 'freeformfinset', id: 'huge', thickness: 0.004, crossSection: 'rounded',
     points: Array.from({ length: 12000 }, (_, i) => [i / 120000, Math.sin(Math.PI * i / 11999) * 0.02]) };
   show(treeOf(tube('host', { children: [f] })), f);
-  expect(host.querySelector('.fin-print-scope')?.textContent).toMatch(/3D view.*mesh exports.*still.*simulat/);
+  expect(host.querySelector('.fin-print-scope')?.textContent).toMatch(/3D view.*mesh exports.*Simulation is blocked/);
   expect(host.querySelector('.fin-table')).toBeNull();
 });
 

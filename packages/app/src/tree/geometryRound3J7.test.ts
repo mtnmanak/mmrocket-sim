@@ -43,14 +43,20 @@ it('r3 S4b-b2 checks large fin scaling coordinates without treating budget refus
   expect(scaledFinProblems(tree, 1001).join(' ')).toContain('1000');
 });
 
-it('r3 S4b-b2 diagnoses the actual blocking part beside a retained large fin', () => {
+it('A25:7-2 reports the retained large fin before attempting omission diagnosis', () => {
   const tree = treeOf(largeFin(), { type: 'widget', name: 'Broken widget' } as unknown as ComponentNode);
   expect(finOutlineProblem(tree.components[0]!.children![0]!.points as FinOutlinePoint[])).toContain('too many points');
-  expect(treeProblems(tree)).toEqual([]);
-  const message = explainBuildFailure(tree, 'Unknown component type', t =>
-    !t.components[0]!.children!.some(n => (n.type as string) === 'widget'));
-  expect(message).toContain('Broken widget');
-  expect(message).not.toContain('Retained fin');
+  expect(treeProblems(tree).join(' ')).toMatch(/Retained fin.*5,000/);
+  let trials = 0;
+  const builds = (t: RocketTree) => {
+    trials++;
+    return !t.components[0]!.children!.some(n => (n.type as string) === 'widget');
+  };
+  const message = explainBuildFailure(tree, 'Unknown component type', builds);
+  expect(message).toMatch(/Retained fin.*5,000/);
+  expect(trials).toBe(0);
+  // Ordinary omission diagnosis still names the widget when no count gate applies.
+  expect(explainBuildFailure(treeOf(tree.components[0]!.children![1]!), 'Unknown component type', builds)).toContain('Broken widget');
   const invalid = largeFin();
   (invalid.points as number[][])[6000] = [1001, 0];
   expect(treeProblems(treeOf(invalid)).join(' ')).toContain('coordinate limit');

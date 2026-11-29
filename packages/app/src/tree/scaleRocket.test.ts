@@ -11,6 +11,22 @@ import { sanitizeTree } from './sanitize.js';
 import { OVERRIDE_INCLUDES_MOTOR } from '../services/statedLaunchWeight.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
 
+it('HF17 refuses a coordinate overflow even when the original outline crosses itself', () => {
+  const tree: RocketTree = { components: [{ type: 'freeformfinset', name: 'Legacy fin',
+    points: [[0, 0], [900, 100], [0, 100], [900, 0]] }] };
+  expect(scaledFinProblems(tree, 2).join(' ')).toMatch(/Legacy fin.*coordinate limit/);
+  expect(scaledFinProblems(tree, 1)).toEqual([]);
+});
+
+it.each(['', '  '])('HF17 r2 names a blank legacy fin and checks newly introduced simulator clamps (%j)', name => {
+  const tree: RocketTree = { components: [{ type: 'freeformfinset', name,
+    points: [[0, 0], [1.5, 0.2], [0, 0.2], [1.5, 0]] }] };
+  expect(scaledFinProblems(tree, 1)).toEqual([]);
+  expect(scaledFinProblems(tree, 2).join(' ')).toMatch(/Fin set “Freeform fins”.*simulator would change/);
+  tree.components[0]!.points = [[0, 0], [600, 100], [700, 0]];
+  expect(scaledFinProblems(tree, 2).join(' ')).toMatch(/Fin set “Freeform fins”.*coordinate limit/);
+});
+
 it.each([INITIAL_UNITS, IMPERIAL_UNITS])('pairs post-Scale dimensions and motor-fit notices (%j)', units => {
   const tree: RocketTree = { components: [{ type: 'bodytube', id: 'body', length: 0.5,
     outerRadius: 0.0254, thickness: 0.001, children: [{ type: 'innertube', id: 'mount',

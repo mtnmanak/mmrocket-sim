@@ -23,7 +23,7 @@ export function shroudWidthNotice(node: ComponentNode, bodyRadius: number, units
 export function finMeshOmissionNotice(node: ComponentNode): string | null {
   if (node.type !== 'freeformfinset' || !Array.isArray(node['points']) || node['points'].length <= MAX_FIN_OUTLINE_POINTS) return null;
   return `“${noteField(node.name || 'Freeform fins')}”: this outline exceeds the 5,000-point validation limit. `
-    + 'The fins are omitted from the 3D view and whole-rocket mesh exports but are still included in simulation. '
+    + 'The fins are omitted from the 3D view and whole-rocket mesh exports. Simulation is blocked until the outline is simplified. '
     + 'Simplify a copy before editing or fabrication; these meshes do not represent the complete rocket.';
 }
 

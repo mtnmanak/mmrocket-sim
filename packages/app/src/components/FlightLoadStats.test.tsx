@@ -8,6 +8,26 @@ import { FlightLoadStats } from './FlightLoadStats.js';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+it.each(['°', 'rad'])('HF13 r2 treats sub-microradian numerical drift as zero in %s', angle => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { angle } }));
+  const host = document.createElement('div'), root = createRoot(host);
+  const peak = { value: 0.02, time: 2, altitude: 100, mach: 0.5, aoa: 1e-8 };
+  try {
+    act(() => root.render(<PrefsProvider><FlightLoadStats run={{ when: 0, loads: { maxQAlpha: peak } } as SimRun} /></PrefsProvider>));
+    expect(host.textContent).toContain(angle === 'rad' ? 'α 0 rad' : 'α 0°');
+  } finally { act(() => root.unmount()); localStorage.clear(); }
+});
+
+it.each(['°', 'rad'])('HF13 preserves a small nonzero alpha in %s', angle => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { angle } }));
+  const host = document.createElement('div'), root = createRoot(host);
+  const peak = { value: 0.02, time: 2, altitude: 100, mach: 0.5, aoa: 0.0001 };
+  try {
+    act(() => root.render(<PrefsProvider><FlightLoadStats run={{ when: 0, loads: { maxQAlpha: peak } } as SimRun} /></PrefsProvider>));
+    expect(host.textContent).toContain(angle === 'rad' ? 'α 0.0001 rad' : 'α 0.00573°');
+  } finally { act(() => root.unmount()); localStorage.clear(); }
+});
+
 it('shows the flight window, preferred angle unit, sample details and unavailable old runs', () => {
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { altitude: 'ft', distance: 'km' } }));
   const host = document.createElement('div'), root = createRoot(host);

@@ -3972,7 +3972,12 @@ export function App() {
   // Batch simulate targets the PRIMARY (sustainer) mount; per the owner's rule
   // batch never runs across staged rockets (combinatorics).
   const primaryLabel = primaryMountId ? overrideFor(mountMotors, primaryMountId)?.label : undefined;
-  const assignedCopies = assigned.reduce((sum, [id]) => sum + mountMotorCount(tree, id), 0);
+  const assignedCopies = useMemo(() => assigned.reduce((sum, [id]) => sum + mountMotorCount({ components: tree.components }, id), 0),
+    [assigned, tree.components]);
+  const installedMotorLabel = useMemo(() => installedAssigned.map(([id, mm]) => {
+    const count = mountMotorCount({ components: tree.components }, id);
+    return `${count > 1 ? `${count}× ` : ''}${mm.label}`;
+  }).join(' + ') || undefined, [installedAssigned, tree.components]);
   const displayMountNames = useMemo(() => mountNamesOf(mounts), [mounts]);
   const assignedCount = assigned.length;
   // The strip's Flight item (CFG-SPEC B3): the configuration Launch flies,
@@ -4137,7 +4142,7 @@ export function App() {
         info={built.info}
         cd={designCd}
         recovery={recovery}
-        motorLabel={installedAssigned.map(([id, mm]) => `${mountMotorCount(tree, id) > 1 ? `${mountMotorCount(tree, id)}× ` : ''}${mm.label}`).join(' + ') || undefined}
+        motorLabel={installedMotorLabel}
       />
       {lastRun && <FlightLoadStats run={lastRun} />}
     </div>

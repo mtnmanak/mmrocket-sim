@@ -54,6 +54,36 @@ it('J6 says an internal-part Cd override does not affect flight', () => {
   expect(host.textContent).toContain('outside part or stage');
 });
 
+it.each(['innertube', 'tubecoupler', 'centeringring', 'bulkhead', 'engineblock', 'masscomponent', 'parachute', 'streamer', 'shockcord'])(
+  'S3a-b3 disables the ineffective %s Cd control and keeps the stored value', type => {
+    const node = { id: 'internal', type, overrideCD: 1 } as ComponentNode;
+    mount(node);
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Drag coefficient (Cd) override"]')!;
+    expect(input.closest('fieldset')?.disabled).toBe(true);
+    expect(input.value).toBe('1');
+    expect(node['overrideCD']).toBe(1);
+    expect(patches).toEqual([]);
+  });
+
+it('S3a-b3 r2 keeps internal Cd glossary help active and the subtree checkbox disabled', () => {
+  mount({ id: 'inner', type: 'innertube', overrideCD: 1, children: [{ type: 'masscomponent', id: 'child' }] });
+  const checkbox = boxFor('Cd');
+  expect(checkbox.matches(':disabled')).toBe(true);
+  const help = checkbox.closest('.field-label-help')!.querySelector<HTMLButtonElement>('button')!;
+  expect(help).not.toBeNull();
+  expect(help.matches(':disabled')).toBe(false);
+  expect(help.closest('fieldset[disabled]')).toBeNull();
+  expect(patches).toEqual([]);
+});
+
+it.each(['innertube', 'parachute'])('S3a-b3 r2 gives no ancestor Cd suppression caution for %s', type => {
+  const node = { id: 'inner', type, overrideCD: 1 } as ComponentNode;
+  const tree = treeOf({ ...stage({ overrideCD: 0.45, overrideSubcomponentsCD: true }), children: [node] });
+  act(() => root.render(<PrefsProvider><PropertyPanel tree={tree} node={node} onPatch={p => patches.push(p)} /></PrefsProvider>));
+  expect(host.textContent).toContain('does not affect flight');
+  expect(host.querySelector('.override-suppressed')).toBeNull();
+});
+
 it('J6 shows effective rail-button dimensions for a sub-default total height', () => {
   mount({ id: 'button', type: 'railbutton', totalHeight: 0 });
   expect(host.textContent).toContain('The simulation uses');

@@ -9,6 +9,17 @@ import { editProfileSurface } from '../services/windProfile.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+it.each([10, 0.02])('HF13 r2 uses the same degree precision for relative and compass wind (%s degrees)', degrees => {
+  localStorage.clear();
+  const host = document.createElement('div'), root = createRoot(host);
+  try {
+    act(() => root.render(<PrefsProvider><WindProfileTable levels={[{ altitude: 100, speed: 4, direction: degrees * Math.PI / 180 }]} surfaceFromDeg={180} /></PrefsProvider>));
+    const cells = [...host.querySelectorAll('tbody td')].map(c => c.textContent);
+    expect(cells[2]).toBe(degrees === 10 ? '10°' : '0°');
+    expect(cells[3]).toBe(degrees === 10 ? '190° S' : '180° S');
+  } finally { act(() => root.unmount()); localStorage.clear(); }
+});
+
 it('N032 winds-aloft heights follow Altitude while leaving stored SI levels untouched', () => {
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { altitude: 'km', distance: 'ft' } }));
   const levels = [{ altitude: 1000, speed: 4, direction: 0 }];

@@ -46,6 +46,14 @@ function setup(options: {
 }
 const cleanups: (() => void)[] = [];
 
+it('S11-g1 reloads a controlled page after registration definitively fails', async () => {
+  const store = createSwUpdateStore();
+  const reload = vi.fn();
+  store.registrationUnavailable(reload, () => true);
+  await store.applyUpdate();
+  expect(reload).toHaveBeenCalledOnce();
+});
+
 it('J6 reloads after a definite registration failure, but waits during registration', async () => {
   const store = createSwUpdateStore();
   const reload = vi.fn();

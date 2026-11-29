@@ -4,7 +4,7 @@ import {
 import type { UnitSelection } from '../prefs/units.js';
 import type { MountMotor } from '../model/design.js';
 import { railInterferenceWarnings, wakeShadowWarnings } from '../tree/mountAngle.js';
-import { explainBuildFailure } from '../tree/sanitize.js';
+import { explainBuildFailure, oversizedFinProblems } from '../tree/sanitize.js';
 import { engineTree, flownRecoveryDevices } from '../tree/treeModel.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { writeMountMotor, type FlightHandle } from './flightRunner.js';
@@ -102,7 +102,15 @@ export type DesignBuild<R extends BuildHandle = OrkRocket> = BuiltDesign<R> | { 
 export function buildDesign<R extends BuildHandle>(
   input: DesignBuildInput, handles: HandleFactory<R>,
 ): DesignBuild<R> {
+  return buildWithRefusals(input, handles, new Map());
+}
+
+function buildWithRefusals<R extends BuildHandle>(
+  input: DesignBuildInput, handles: HandleFactory<R>, refused: ReadonlyMap<string, string>,
+): DesignBuild<R> {
   const { tree, assigned, kbf, supersonic, measuredDryMassKg, primaryMountId, currentSetKey } = input;
+  const oversized = oversizedFinProblems(tree);
+  if (oversized.length) return { error: `This design could not be built. ${oversized.join('; ')}.` };
   try {
     handles.reset();
     if (input.lengthUnit) handles.setLengthUnit?.(input.lengthUnit);
@@ -128,6 +136,10 @@ export function buildDesign<R extends BuildHandle>(
     // notice says which and why.
     const motorFailures: { mountId: string; text: string }[] = [];
     for (const [id, mm] of assigned) {
+      if (refused.has(id)) {
+        motorFailures.push({ mountId: id, text: refused.get(id)! });
+        continue;
+      }
       try {
         // The motor and its ignition, through the ONE writer every flight
         // uses too (services/flightRunner.ts). It refuses an ignition event
@@ -192,7 +204,15 @@ export function buildDesign<R extends BuildHandle>(
         // ignition: the bridge's setMotorById (OrkEngine.java applyMotor)
         // installs a fresh motor configuration on the mount, so the second
         // write would otherwise leave it on the kernel's default.
-        writeMountMotor(rocket, hardware.appliedTo, flownSpec(hardware.appliedTo, mm.spec, hardware), mm.ignition);
+        try {
+          writeMountMotor(rocket, hardware.appliedTo, flownSpec(hardware.appliedTo, mm.spec, hardware), mm.ignition);
+        } catch (e) {
+          // The bridge cannot remove the catalogue motor already on this handle.
+          // Keep the assigned record for pad-mass provenance and refusal order.
+          return buildWithRefusals(input, handles, new Map(refused).set(
+            hardware.appliedTo, e instanceof Error ? e.message : String(e),
+          ));
+        }
         info = rocket.staticInfo();
       }
     }

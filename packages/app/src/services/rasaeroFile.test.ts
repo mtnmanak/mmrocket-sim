@@ -19,6 +19,17 @@ import { resolveFlightState } from './flightState.js';
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = (name: string) => readFileSync(join(here, '__fixtures__', name), 'utf8');
 
+it.each(['', '  '])('S7b-g4 names an unnamed booster in charge-separation export notices (%j)', name => {
+  const tree: RocketTree = { components: [0, 1].map(i => ({ type: 'stage', id: `s${i}`, name,
+    separationEvent: 'ejection', children: [
+      ...(i === 0 ? [{ type: 'nosecone' as const, length: 0.15, aftRadius: 0.03 }] : []),
+      { type: 'bodytube', id: `b${i}`, length: 0.5, outerRadius: 0.03, thickness: 0.001 },
+    ] })) };
+  const notes: string[] = [];
+  exportCdx1({ name: 'Timing', tree, motors: { b1: { designation: 'Test', manufacturer: 'AeroTech', delay: 3 } }, notes });
+  expect(notes.find(n => n.includes('separation on the motor’s ejection charge'))).toMatch(/^Stage 2:/);
+});
+
 it.each([undefined, 0, 3, Infinity])('r2 discloses only actual charge-separation loss with booster delay %s', delay => {
   const notes: string[] = [];
   const tree: RocketTree = { components: ['Sustainer', 'Booster'].map((name, i) => ({

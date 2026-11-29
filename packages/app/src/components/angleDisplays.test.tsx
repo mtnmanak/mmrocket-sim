@@ -26,7 +26,7 @@ it('uses radians for view roll, relative rod lean and wind direction, retaining 
     expect(host.textContent).toContain('Weather wind from 90°');
     const cells = host.querySelectorAll('tbody td');
     expect.soft(cells[2]!.textContent).toBe('1.571 rad');
-    expect(cells[3]!.textContent).toContain('180.0°');
+    expect(cells[3]!.textContent).toContain('180°');
   } finally { act(() => root.unmount()); localStorage.clear(); }
 });
 

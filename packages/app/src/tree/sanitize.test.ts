@@ -5,6 +5,32 @@ import {
 } from './sanitize.js';
 import { defaultTree, engineTree, normalizeTree } from './treeModel.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
+import { siToUi } from '../prefs/units.js';
+
+it('S3a-b2 stores and edits the rail-button height the kernel flies', () => {
+  const node: ComponentNode = { type: 'railbutton', totalHeight: 0, baseHeight: 0.002, flangeHeight: 0.002 };
+  const restored = sanitizeTree({ components: [node] }, []);
+  expect(restored.components[0]!['totalHeight']).toBe(0.004);
+  expect(limitPatch(node, { totalHeight: 0 })['totalHeight']).toBe(0.004);
+  expect(limitPatch(node, { totalHeight: 0.011 })['totalHeight']).toBe(0.011);
+});
+
+it('S3c-g8 bounds negative event heights before feet conversion', () => {
+  const tree = sanitizeTree({ components: [{ type: 'stage', separationAltitude: -1e308, children: [
+    { type: 'parachute', deployAltitude: -1e308 },
+  ] }] }, []);
+  for (const v of [tree.components[0]!['separationAltitude'], tree.components[0]!.children![0]!['deployAltitude']]) {
+    expect(Number.isFinite(siToUi('altitude', 'ft', v as number))).toBe(true);
+    expect(v).toBeLessThan(0);
+  }
+});
+
+it.each(['Retained fin', '', '  '])('A25:7-2 names an oversized fin before any quadratic kernel validation (%j)', name => {
+  const points = Array.from({ length: 5001 }, (_, i) => [i / 5001, Math.sin(Math.PI * i / 5000) / 10]);
+  const tree: RocketTree = { components: [{ type: 'freeformfinset', name, points }] };
+  expect(treeProblems(tree).join(' ')).toContain(`“${name.trim() ? name : 'Freeform fins'}”: this outline exceeds the 5,000-point limit for simulation`);
+  expect(tree.components[0]!['points']).toBe(points);
+});
 
 it('r5 preserves negative deployment and separation heights through sanitization', () => {
   const notes: string[] = [];

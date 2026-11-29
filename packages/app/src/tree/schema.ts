@@ -431,9 +431,9 @@ const LIMITS_BY_KEY: Record<string, FieldLimit> = lookupTable<FieldLimit>({
   cant: { kind: 'angle', hmin: -Math.PI / 12, hmax: Math.PI / 12, label: 'cant angle' },
   plateAngle: { kind: 'angle', hmin: 0, hmax: Math.PI / 2 },
   shapeParameter: { kind: 'scalar', hmin: 0, hmax: 1 },
-  // Retain imported negative heights; cap only positive display overflow.
-  deployAltitude: { kind: 'length', hmin: -Number.MAX_VALUE, hmax: MAX_EVENT_ALTITUDE_M },
-  separationAltitude: { kind: 'length', hmin: -Number.MAX_VALUE, hmax: MAX_EVENT_ALTITUDE_M },
+  // Retain negative heights while keeping every display-unit conversion finite.
+  deployAltitude: { kind: 'length', hmin: -MAX_EVENT_ALTITUDE_M, hmax: MAX_EVENT_ALTITUDE_M },
+  separationAltitude: { kind: 'length', hmin: -MAX_EVENT_ALTITUDE_M, hmax: MAX_EVENT_ALTITUDE_M },
   clusterScale: { kind: 'scalar', hmin: 0, hmax: MAX_CLUSTER_SCALE },
   length: LEN, rootChord: LEN, tipChord: LEN, height: LEN, thickness: LEN,
   outerRadius: LEN, innerRadius: LEN, aftRadius: LEN, foreRadius: LEN, radius: LEN,
@@ -466,6 +466,8 @@ const LIMITS_BY_KEY: Record<string, FieldLimit> = lookupTable<FieldLimit>({
  * same reason: a restored session's `type` is whatever string it saved.
  */
 const LIMITS_BY_TYPE: Record<string, Record<string, FieldLimit>> = lookupTable<Record<string, FieldLimit>>({
+  // ComponentFactory sets total before base/flange, whose constructor sum is 4 mm.
+  railbutton: { totalHeight: { ...LEN, hmin: 0.004 } },
   tubehole: {
     holeCount: { kind: 'count', hmin: 1, hmax: 64, why: 'the most drilling marks in one group' },
     holeDiameter: POSITIVE_LEN, holePosition: LEN,
@@ -1042,7 +1044,7 @@ export const FIELDS = lookupTable<FieldDef[]>({
     // The key is `totalHeight`, NOT `height`: componentTable.ts:74-84 dedupes
     // FIELDS keys ACROSS types and `height` is already the fairing's and the
     // protuberance's, so a `height` column here would be silently swallowed.
-    { ...lenMM('totalHeight', 'Total height', 0.5, 25), optional: true },
+    { ...lenMM('totalHeight', 'Total height', 0.5, 25), smin: 4, optional: true },
     { ...lenMM('innerDiameter', 'Inner (waist) diameter', 0.5, 20), optional: true },
     { ...lenMM('baseHeight', 'Base / standoff height', 0.5, 12), optional: true },
     { ...lenMM('flangeHeight', 'Flange height', 0.5, 12), optional: true },

@@ -1,3 +1,12 @@
+// UI v0.222: WindProfile 2 -> 3 shares fmtSi for compass/relative degree
+// precision (HF13); its rendered regression covers 10/190 degrees. Sanitize
+// 40 -> 41 names the 5,000-point simulation refusal (A25:7-2); buildDesign
+// tests cover refusal before any kernel call and retained original points.
+// These are display precision and a work-budget bound, not flight tolerances.
+// UI HF13 follow-up: units 26 -> 27 reuses noticeEqual's existing arithmetic
+// residue rule before retaining a small measured angle. units.test and the
+// existing aligned-fin mountAngle tests distinguish residue from 0.0001 rad;
+// no physical tolerance or interference threshold changes.
 // J9b r2 inventory review: shareLink 2 -> 3 adds a browser-capability message
 // offering the .ork file "instead". Scope exemption: no measured comparison,
 // flight threshold or tolerance changes. shareLink.test exercises missing
@@ -933,6 +942,12 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/shareLink.ts': reviewedCensus.app['services/shareLink.ts'] + 1,
     'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] - 1,
     'services/rasaeroFile.ts': reviewedCensus.app['services/rasaeroFile.ts'],
+    'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
+    'tree/sanitize.ts': reviewedCensus.app['tree/sanitize.ts'] + 1,
+    // UI r2: small-alpha display precision belongs only to Flight loads.
+    // The 1e-6 rad floor is display-only; no flight threshold is changed.
+    // FlightLoadStats tests cover drift and small nonzero angles in both units.
+    'components/FlightLoadStats.tsx': reviewedCensus.app['components/FlightLoadStats.tsx'] + 2,
   } });
 }, 30_000);
 // AS3 inventory review: RecentDesignsDialog 2 -> 1 removes the duplicate deferred

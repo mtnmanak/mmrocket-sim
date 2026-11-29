@@ -33,6 +33,18 @@ import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
 
 const committed = () => readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n');
 
+it('S3a-b2 r3 distinguishes refused rail-button typing from the restore clamp', () => {
+  const markdown = readFileSync(SRC, 'utf8');
+  const height = markdown.split("A rail button's **Total height**")[1].split('\n\n')[0];
+  expect(height).toContain('Typing a smaller value is refused');
+  expect(height).toContain('Restoring a smaller saved value raises it to that minimum');
+  expect(height).not.toContain('Typing or restoring a smaller value raises it');
+  const glossary = markdown.split('**Rail button dimensions**')[1].split('\n\n')[0];
+  expect(glossary).toContain('A saved total height below 4 mm is raised to 4 mm when restored');
+  expect(glossary).toContain('typing below the minimum is refused');
+  expect(glossary).not.toContain('the drawing still uses the stored dimensions');
+});
+
 it('explains following suggestions consistently in both file guidance sections', () => {
   const markdown = readFileSync(SRC, 'utf8');
   const where = markdown.split('**Where the file goes.**')[1].split('\n\n')[0];

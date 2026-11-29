@@ -99,6 +99,23 @@ it('J4 S3c-g5 bounds restored measured CG consistently with file import', () => 
   expect(read.treeRestoreNotes?.join(' ')).toContain('measured CG');
 });
 
+it.each([-0.1, -1e297, -1e307])('HF16 r2 clears negative restored measured CG %s with a caution', cgM => {
+  localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(), measured: { massKg: 1e15, cgM } }));
+  const read = loadSession()!;
+  expect(read.measured).toEqual({ massKg: 1e15, cgM: null });
+  const restored = designStateFromSession(read, { legacyMaxMotorLengthM: null });
+  const note = restored.restoreNotes.find(n => n.includes('measurements'))!;
+  expect(note).toBeDefined();
+  expect(restoreTier(restored, note)).toBe('caution');
+});
+
+it('HF16 r2 clears negative restored mass but retains zero measurements', () => {
+  for (const massKg of [-1, 0]) {
+    localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(), measured: { massKg, cgM: 0 } }));
+    expect(loadSession()!.measured).toEqual({ massKg: massKg < 0 ? null : 0, cgM: 0 });
+  }
+});
+
 it('r4 restores sold-plugged Auto provisional delays safely in active, saved and legacy slots', () => {
   const mm = { ...testMotor(true, 0), meta: { label: 'test', autoDelay: true, availableDelays: ['Infinity'] } };
   const fixed = { ...mm, meta: { ...mm.meta, autoDelay: false } };
@@ -180,9 +197,9 @@ it('r3 retains a named catalogue snapshot for the build to refuse when its mass 
   expect(loadSession()!.mountMotors?.m).toEqual({ ...mm, ignition: { event: 'automatic', delay: 0 } });
 });
 
-it('J6 bounds saved and detached event heights as well as the component defaults', () => {
-  const deployments = { chute: { deployEvent: 'altitude', deployAltitude: 1e308, deployDelay: 0 } };
-  const separations = { stage: { separationEvent: 'launch', separationAltitude: 1e308, separationDelay: 0 } };
+it.each([-1e308, 1e308])('S3c-g8 bounds saved and detached event heights %s as well as the component defaults', altitude => {
+  const deployments = { chute: { deployEvent: 'altitude', deployAltitude: altitude, deployDelay: 0 } };
+  const separations = { stage: { separationEvent: 'launch', separationAltitude: altitude, separationDelay: 0 } };
   localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(), configLayers: 1,
     savedConfigs: [{ id: 'a', motors: {}, deployments, separations }], detachedOverrides: { deployments, separations } }));
   const s = loadSession()!;

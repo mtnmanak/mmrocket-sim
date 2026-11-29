@@ -152,6 +152,13 @@ describe('MeasuredMassBox — the accessible names carry the visible labels', ()
 });
 
 describe('MeasuredMassBox — imperial (oz and in)', () => {
+  it.each(['3e15', '2204622621848776'])('HF16 r2 keeps typed %s lb inside the SI mass limit', async value => {
+    const { MAX_STATED_MASS_KG } = await import('../tree/schema.js');
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ units: { mass: 'lb' } }));
+    show({ massKg: null, cgM: null });
+    type(massBox(), value);
+    expect(changes.at(-1)!.massKg).toBe(MAX_STATED_MASS_KG);
+  });
   const imperial = () => localStorage.setItem(
     PREFS_KEY, JSON.stringify({ units: { mass: 'oz', length: 'in' } }));
 

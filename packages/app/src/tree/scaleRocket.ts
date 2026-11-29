@@ -635,19 +635,26 @@ export function scaledFinProblems(tree: RocketTree, factor: number, units: UnitS
   const visit = (nodes: ComponentNode[]) => {
     for (const n of nodes) {
       if (n.type === 'freeformfinset') {
-        const problem = (points: FinOutlinePoint[]) => {
-          // Retained large outlines still get the linear dimension/snap checks.
-          const invalid = points.length > MAX_FIN_OUTLINE_POINTS
-            ? finCoordinateProblem(points, units) : finOutlineProblem(points, units);
-          if (invalid) return invalid;
+        const simulatorProblem = (points: FinOutlinePoint[]) => {
           const [x0, y0] = points[0] ?? [0, 0];
           const relative = points.map(([x, y]): FinOutlinePoint => [x - x0, y - y0]);
           return kernelFinPoints(relative).some(([x, y], i) => x !== relative[i]![0] || y !== relative[i]![1])
             ? `The simulator would change this outline at its ${noticeQuantity('length', MAX_FIN_POINT_M, units)} limit.` : null;
         };
-        const before = problem(scaleNode(n, 1)['points'] as FinOutlinePoint[]);
-        const why = before ? null : problem(scaleNode(n, factor)['points'] as FinOutlinePoint[]);
-        if (why) problems.push(`Fin set “${noteField(n.name ?? 'Freeform fins')}”: ${why} Choose a smaller factor or edit the outline.`);
+        const problem = (points: FinOutlinePoint[]) => {
+          // Retained large outlines still get the linear dimension/snap checks.
+          const invalid = points.length > MAX_FIN_OUTLINE_POINTS
+            ? finCoordinateProblem(points, units) : finOutlineProblem(points, units);
+          if (invalid) return invalid;
+          return simulatorProblem(points);
+        };
+        const original = scaleNode(n, 1)['points'] as FinOutlinePoint[];
+        const before = problem(original);
+        const scaled = scaleNode(n, factor)['points'] as FinOutlinePoint[];
+        const why = finCoordinateProblem(scaled, units)
+          ?? (simulatorProblem(original) ? null : simulatorProblem(scaled))
+          ?? (before ? null : problem(scaled));
+        if (why) problems.push(`Fin set “${noteField(nameOr(n, 'Freeform fins'))}”: ${why} Choose a smaller factor or edit the outline.`);
       }
       visit(n.children ?? []);
     }

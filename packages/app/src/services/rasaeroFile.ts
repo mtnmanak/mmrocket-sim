@@ -2346,7 +2346,7 @@ export function cdx1SurfaceFinish(tree: RocketTree): { surface: string; note: st
   const different = parts.filter(n => finishOf(n) !== reopened);
   return { surface, note: different.length
     ? `Surface finish is global: ${surface} (the finish covering the largest exterior wetted area, mapped to RASAero’s nearest choice). `
-      + `These parts reopen with a different finish, changing skin friction and flight: ${noteField(different.map(n => n.name ?? n.type).join(', '))}.`
+      + `These parts reopen with a different finish, changing skin friction and flight: ${noteField(different.map(n => nameOr(n, n.type)).join(', '))}.`
     : null };
 }
 
@@ -2355,7 +2355,7 @@ export function cdx1RecoveryDelayNote(tree: RocketTree): string | null {
     ['apogee', 'altitude'].includes(cdx1Event(c)) && nnum(c, 'deployDelay', 0) !== 0);
   return delayed.length === 0 ? null
     : `RASAero cannot store deployment delays: ${delayed.map((c) =>
-      `${noteField(c.name ?? 'Parachute')} (${nnum(c, 'deployDelay', 0)} s)`).join(', ')}. `
+      `${noteField(nameOr(c, 'Parachute'))} (${nnum(c, 'deployDelay', 0)} s)`).join(', ')}. `
       + 'These parachutes open at the deployment event with no delay, earlier than in the app.';
 }
 
@@ -2418,7 +2418,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   for (const chute of cdx1Chutes(tree)) {
     const override = chute.id ? overrideFor(overrides.deployments, chute.id) : undefined;
     if (override && sparsify(deploymentTuple(chute), override)) {
-      notes?.push(`“${noteField(chute.name ?? 'Parachute')}”: the parachute's own setting is not kept; the file carries the configuration's.`);
+      notes?.push(`“${noteField(nameOr(chute, 'Parachute'))}”: the parachute's own setting is not kept; the file carries the configuration's.`);
     }
   }
   motors = exportIgnitions(tree, motors, overrides);
@@ -2427,7 +2427,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   notes?.push(...simulationExtensionLossNotes(tree, '.CDX1'));
   const noteHoles = (nodes: ComponentNode[]) => {
     for (const n of nodes) {
-      if ((n.type as string) === 'tubehole') notes?.push(`Tube hole “${noteField(n.name ?? 'Hole')}” (fabrication only) is omitted; save .ork to keep it.`);
+      if ((n.type as string) === 'tubehole') notes?.push(`Tube hole “${noteField(nameOr(n, 'Hole'))}” (fabrication only) is omitted; save .ork to keep it.`);
       noteHoles(n.children ?? []);
     }
   };
@@ -2551,12 +2551,12 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
       // Never drop fins silently — an aero program with no fins is a
       // radically different rocket.
       throw new Error(fin.type === 'freeformfinset'
-        ? `RASAero fins are trapezoids — the freeform outline of “${noteField(fin.name ?? 'Fins')}” isn't a simple 3/4-point trapezoid. Simplify it or export as .ork/.rkt.`
-        : `RASAero has no ${fin.type === 'ellipticalfinset' ? 'elliptical' : 'tube'} fins — “${noteField(fin.name ?? 'Fins')}” can't be exported. Use trapezoid fins or export as .ork/.rkt.`);
+        ? `RASAero fins are trapezoids — the freeform outline of “${noteField(nameOr(fin, 'Fins'))}” isn't a simple 3/4-point trapezoid. Simplify it or export as .ork/.rkt.`
+        : `RASAero has no ${fin.type === 'ellipticalfinset' ? 'elliptical' : 'tube'} fins — “${noteField(nameOr(fin, 'Fins'))}” can't be exported. Use trapezoid fins or export as .ork/.rkt.`);
     }
     const count = Math.round(nnum(fin, 'finCount', 3));
     if (count < FIN_MIN || count > FIN_MAX) {
-      throw new Error(`RASAero needs 3–8 fins per set (found ${count}). Adjust “${noteField(fin.name ?? 'Fins')}”.`);
+      throw new Error(`RASAero needs 3–8 fins per set (found ${count}). Adjust “${noteField(nameOr(fin, 'Fins'))}”.`);
     }
     const pos = positionOf(fin);
     // Convert any position method to a bottom-referenced offset (of the fin's
@@ -2652,7 +2652,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   // booster, where nose cones are not written at all, it would vanish instead.
   const refuseTailCone = (node: ComponentNode): void => {
     if (isTailCone(node)) {
-      throw new Error(`RASAero has no tail cone — “${noteField(node.name ?? 'Nose cone')}” is flipped to point aft. `
+      throw new Error(`RASAero has no tail cone — “${noteField(nameOr(node, 'Nose cone'))}” is flipped to point aft. `
         + 'Export as .ork or .rkt, or make it a transition.');
     }
   };
@@ -2671,7 +2671,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     for (const n of nodes) {
       if (pod && isTailCone(n)) {
         const strapOn = (pod.type as string) === 'parallelstage';
-        throw new Error(`RASAero has no tail cone — “${noteField(n.name ?? 'Nose cone')}” in ${strapOn ? 'strap-on' : 'pod set'} `
+        throw new Error(`RASAero has no tail cone — “${noteField(nameOr(n, 'Nose cone'))}” in ${strapOn ? 'strap-on' : 'pod set'} `
           + `“${noteField(nameOr(pod, strapOn ? 'Strap-on' : 'Pod set'))}” is flipped to point aft. Export as .ork or .rkt.`);
       }
       refusePodTailCones(n.children ?? [], isAssembly(n.type as string) ? n : pod);
@@ -2913,7 +2913,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     const finParent = finParents[0];
     if (finParent && finParent.type !== 'bodytube') {
       const where = finParent === boattail ? 'boat tail' : finParent === shoulder ? 'shoulder' : finParent.type;
-      throw new Error(`RASAero puts a booster's fins on its body tube — the fins on “${noteField(finParent.name ?? where)}” `
+      throw new Error(`RASAero puts a booster's fins on its body tube — the fins on “${noteField(nameOr(finParent, where))}” `
         + `(stage ${stageSaid}'s ${where}${st.name?.trim() ? '' : ` — RASAero’s Booster ${i}`}) can't be exported there. Move them to the body tube, or export as .ork/.rkt.`);
     }
     // RASAero's booster body is every tube of the stage end to end, and its
@@ -3013,7 +3013,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     const ventFactor = vent && hole > 0 ? 1 - (Math.min(hole, vent.maxHole) / vent.diameter) ** 2 : 1;
     const cdText = fmt(c ? kernelRecoveryCd(c) * ventFactor : 0);
     if (c && evType !== 'None' && cdText === '0') {
-      notes?.push(`${noteField(c.name ?? 'Parachute')}: RASAero writes this drag coefficient as an explicit Cd of 0 after vent adjustment and rounding; it reopens in the app as automatic Cd 0.8, adding parachute drag. Save .ork to keep the intended Cd.`);
+      notes?.push(`${noteField(nameOr(c, 'Parachute'))}: RASAero writes this drag coefficient as an explicit Cd of 0 after vent adjustment and rounding; it reopens in the app as automatic Cd 0.8, adding parachute drag. Save .ork to keep the intended Cd.`);
     }
     return {
       altitude: fmt(c && evType === 'Altitude' ? nnum(c, 'deployAltitude', KERNEL_DEPLOY_ALTITUDE_M) * FT : 0),
@@ -3087,7 +3087,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     const motor = stageSlots[i]?.motor;
     if (st && stageEngines[i] && String(st['separationEvent'] ?? 'ejection') === 'ejection'
       && (motor?.autoDelay || motor?.delay === undefined || motor.delay !== 0 || nnum(st, 'separationDelay', 0) !== 0)) {
-      notes?.push(`${noteField(st.name ?? 'Booster')}: separation on the motor’s ejection charge is saved as 0 s after burnout in RASAero. `
+      notes?.push(`${noteField(nameOr(st, `Stage ${i + 1}`))}: separation on the motor’s ejection charge is saved as 0 s after burnout in RASAero. `
         + `${motor?.delay === Infinity ? 'The plugged motor has no charge, so this stage would not separate on that event in the app; it separates at burnout on reopening.'
           : 'Its charge or separation delay is not kept, so this booster can separate earlier on reopening.'} Save .ork to keep charge-timed staging.`);
     }
