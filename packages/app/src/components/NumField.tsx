@@ -225,11 +225,14 @@ export function NumField({
       // remembered as "1.625", the form the field's own text is read back in
       // (a literal comma + three digits reads as a thousands group there).
       // String() of the parsed number keeps every typed digit.
-      // A draft snapped to a bound is not what was typed: remembering String(v)
-      // would refocus a converted floor as its float noise (-76.00000000000006).
-      // Forget it, so fmtEdit's 12-digit rule formats the exact bound.
-      const snapped = (lowBound !== undefined && v === lowBound) || (max !== undefined && v === max);
-      lastTyped.current = snapped ? null : { text: String(v), value: v };
+      // A draft snapped to a bound (its displayed alias, e.g. "-76" at a
+      // -76.00000000000006 floor or "3.142" at a Math.PI ceiling) is remembered
+      // as the TYPED number with the exact bound as its value: refocus shows
+      // the alias, which snaps again, never the bound's float noise, and never
+      // a 12-digit rounding that can fall just outside the bound.
+      const t = s.trim();
+      const raw = ownText.has(t) ? readDecimal(t, false) : readDecimal(s);
+      lastTyped.current = { text: String(raw !== null && raw !== v ? raw : v), value: v };
       onCommit(v, focused);
     }
     else if (clampToBounds) {

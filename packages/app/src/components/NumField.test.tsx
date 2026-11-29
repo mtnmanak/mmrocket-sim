@@ -651,8 +651,20 @@ describe('S3a-b2 r4 shared minimum aliases', () => {
     expect(commits).toEqual([min]);
     blur();
     focus();
-    expect(input().value.length).toBeLessThanOrEqual(14);
-    expect(Number(input().value)).toBeCloseTo(min, 9);
+    expect(input().value).toBe(fmtFieldValue(min));
+    expect(input().getAttribute('aria-invalid')).not.toBe('true');
+  });
+
+  // The ceiling twin: "3.142" rad at a Math.PI maximum (Rod aim) refocuses as
+  // the typed alias, valid; a 12-digit rounding (3.14159265359) exceeds pi.
+  it.each([Math.PI, siToUi('length', 'in', 0.004) * 1000 / 3])('refocuses a snapped maximum %s as its typed alias', max => {
+    render({ value: max / 2, max }, { controlled: true });
+    focus();
+    type(fmtFieldValue(max));
+    expect(commits).toEqual([max]);
+    blur();
+    focus();
+    expect(input().value).toBe(fmtFieldValue(max));
     expect(input().getAttribute('aria-invalid')).not.toBe('true');
   });
 
