@@ -337,6 +337,7 @@ describe('engineTree — camera shroud (fairing) lowering', () => {
     expect(strake['thickness']).toBeCloseTo(0.025, 9);
     expect(strake['overrideMass']).toBeCloseTo(0.045, 9);
     expect(strake['overrideCDReferenceRadius']).toBe(0.05);
+    expect(strake['overrideCDBodyNormalized']).toBe(true);
     // Hoerner half-round 0.55 on the area the shroud really blocks, over the
     // rocket reference area π·0.05². The area is W·H PLUS the crescent between
     // the shroud's tangent underside and the R = 0.05 arc it sits on:
@@ -932,6 +933,7 @@ describe('engineTree — protuberance lowering', () => {
     ]) {
       const tree = protTree(params);
       expect(findNode(engineTree(tree), 'x1')!['overrideCDReferenceRadius']).toBe(0.1);
+      expect(findNode(engineTree(tree), 'x1')!).not.toHaveProperty('overrideCDBodyNormalized');
     }
   }, 60_000);
 

@@ -238,6 +238,10 @@ public abstract class RocketComponent implements ChangeSource, Cloneable, Iterab
 	 */
 	private boolean overrideCDBodyIncludesBase = true;
 
+	// SYNTHESIZED ONLY BY engineTree; the .ork reader must never set it.
+	// Event-free bridge field; super.clone() carries this primitive, default false.
+	private boolean overrideCDBodyNormalized = false;
+
 	/**
 	 * PATCH (MMRocket Sim, J7-K1): radius used to normalize a generated drag override.
 	 * NaN preserves the live-area meaning of desktop/user overrides. Clones carry
@@ -987,6 +991,16 @@ public abstract class RocketComponent implements ChangeSource, Cloneable, Iterab
 	public final void setOverrideCDBodyIncludesBase(boolean o) {
 		checkState();
 		this.overrideCDBodyIncludesBase = o;
+	}
+
+	public final boolean isOverrideCDBodyNormalized() {
+		mutex.verify();
+		return overrideCDBodyNormalized;
+	}
+
+	public final void setOverrideCDBodyNormalized(boolean normalized) {
+		checkState();
+		this.overrideCDBodyNormalized = normalized;
 	}
 
 	/** PATCH (MMRocket Sim): fixed normalization radius, or NaN for a live-area CD. */

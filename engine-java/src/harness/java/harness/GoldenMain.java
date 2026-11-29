@@ -64,6 +64,64 @@ public final class GoldenMain {
         forceConsistentCpScenarios();
         tumbleReleaseScenarios();
         overrideReferenceAreaScenarios();
+        normalizedShroudSeparationScenarios();
+    }
+
+    // J7-K2: APPEND ONLY. Full-series flight exercises the flag on both branches.
+    private static void normalizedShroudSeparationScenarios() {
+        String carrier = "{\"type\":\"railbutton\",\"launchGuide\":false,\"overrideMass\":0,"
+                + "\"overrideCD\":0.03,\"overrideCDBodyRatio\":0.08,"
+                + "\"overrideCDBodyIncludesBase\":true,\"overrideCDBodyNormalized\":true,"
+                + "\"overrideCDReferenceRadius\":0.05}";
+        String fins = "{\"type\":\"trapezoidfinset\",\"finCount\":3,\"rootChord\":0.1,"
+                + "\"tipChord\":0.05,\"sweep\":0.03,\"height\":0.06,\"thickness\":0.002,"
+                + "\"crossSection\":\"rounded\",\"overrideCD\":0,"
+                + "\"position\":{\"method\":\"bottom\",\"offset\":0}}";
+        int r = api.OrkEngine.buildRocket("{\"components\":["
+                + "{\"type\":\"stage\",\"name\":\"Sustainer\",\"children\":["
+                + "{\"type\":\"nosecone\",\"length\":0.15,\"aftRadius\":0.025,\"overrideMass\":0.1},"
+                + "{\"type\":\"bodytube\",\"length\":0.4,\"outerRadius\":0.025,"
+                + "\"thickness\":0.0005,\"density\":950,\"children\":[" + fins + "," + carrier + "]}]},"
+                + "{\"type\":\"stage\",\"name\":\"Booster\",\"separationEvent\":\"burnout\",\"children\":["
+                + "{\"type\":\"bodytube\",\"id\":\"mount\",\"motorMount\":true,\"length\":0.2,"
+                + "\"outerRadius\":0.05,\"thickness\":0.0005,\"density\":950,"
+                + "\"children\":[" + fins + "," + carrier + "]}]}]}");
+        api.OrkEngine.setMotorById(r, "mount", "Synthetic shroud", 0.024, 0.1,
+                new double[] {0, 0.05, 1, 1.2}, new double[] {0, 30, 30, 0},
+                new double[] {0.1, 0.099, 0.075, 0.07}, 0.05, 1000);
+        java.util.Map<String, Object> result = api.JsonLite.parseObject(api.OrkEngine.simulateJson(r,
+                "{\"series\":\"full\",\"randomSeed\":7,\"windAverage\":0,\"windStdDeviation\":0}"));
+        java.util.List<?> branches = (java.util.List<?>) result.get("branches");
+        if (branches == null || branches.size() != 2) throw new IllegalStateException("shroud: missing branches");
+        for (Object branch : branches) {
+            java.util.Map<String, Object> b = asMap(branch);
+            double separation = Double.NaN;
+            for (Object event : (java.util.List<?>) b.get("events")) {
+                java.util.Map<String, Object> e = asMap(event);
+                if ("STAGE_SEPARATION".equals(e.get("type"))) separation = api.JsonLite.dbl(e, "time", Double.NaN);
+            }
+            if (!Double.isFinite(separation)) throw new IllegalStateException("shroud: no separation event");
+            java.util.Map<String, Object> s = asMap(b.get("series"));
+            java.util.List<?> times = (java.util.List<?>) s.get("time");
+            boolean found = false;
+            for (int i = 0; i < times.size(); i++) {
+                if ((Double) times.get(i) <= separation + 1e-6) continue;
+                Object cd = ((java.util.List<?>) s.get("Cd")).get(i);
+                if (!(cd instanceof Double)) continue;
+                double body = (Double) ((java.util.List<?>) s.get("Cdf")).get(i)
+                        + (Double) ((java.util.List<?>) s.get("Cdp")).get(i)
+                        + (Double) ((java.util.List<?>) s.get("Cdb")).get(i);
+                double area = ((Double) cd - body) * (Double) ((java.util.List<?>) s.get("Ar")).get(i);
+                if (!Double.isFinite(area) || area <= 0) continue;
+                // Altitude at this first post-separation row, not the branch maximum: a long
+                // unrecovered booster coast accumulates JVM/TeaVM rounding beyond the flight tolerance.
+                double altitudeHere = (Double) ((java.util.List<?>) s.get("altitude")).get(i);
+                line("flight.shroud." + b.get("name"), altitudeHere, separation, area);
+                found = true;
+                break;
+            }
+            if (!found) throw new IllegalStateException("shroud: no post-separation drag row");
+        }
     }
 
     // J7-K1: append-only rows for a generated carrier on a narrower live stack.

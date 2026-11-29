@@ -128,7 +128,8 @@ describe('simulateDesign flies the design', () => {
     const summary = await simulateDesign(input, { reportSeries: 'summary' });
     expect(full.result.series['Vs']?.length).toBeGreaterThan(0);
     expect(full.run.loads?.maxQ).toMatchObject({ value: expect.any(Number) });
-    expect(summary.result.series['Vs']).toBeUndefined();
+    expect(summary.result.series['Vs']).toHaveLength(summary.result.series.time.length);
+    expect(summary.result.series['Vs']).toEqual(full.result.series['Vs']);
     expect(summary.result.series['g']).toBeUndefined();
     expect(summary.run.loads).toEqual({ maxQ: null, maxQAlpha: null });
     expect(summary.result.summary).toEqual(full.result.summary);

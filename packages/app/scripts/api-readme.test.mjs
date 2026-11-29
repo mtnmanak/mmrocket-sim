@@ -18,7 +18,9 @@ it('does not claim the Worker runs Mach probes', () => {
   expect(readme).toContain('The Worker runs no Mach probes.');
 });
 
-it('discloses the summary-series recovery-opening ground-speed fallback', () => {
-  expect(readme).toMatch(/Summary series omit local sound speed \(`Vs`\)[^.]*ground-speed fallback/);
-  expect(readme).toContain('wind drift can therefore affect that opening advice');
+it('describes summary airspeed grading and the legacy recovery-opening fallback', () => {
+  expect(readme).toMatch(/Summary series include local sound speed \(`Vs`\)[^.]*graded on airspeed/);
+  expect(readme).toContain('risk of damage to the recovery gear or airframe');
+  expect(readme).toContain('Older results without usable Mach and sound-speed samples retain the ground-speed fallback');
+  expect(readme).toContain('must be repeated before the next API deploy');
 });

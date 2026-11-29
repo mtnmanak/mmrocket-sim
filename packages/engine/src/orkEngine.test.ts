@@ -692,7 +692,7 @@ describe('OrkRocket (real OpenRocket kernel via TeaVM)', () => {
     expect(mp[mp.length - 1]!).toBeLessThan(0.015);
   });
 
-  it('defaults to summary series: the 6 report symbols and nothing more', () => {
+  it('defaults to summary series: the 7 report symbols and nothing more', () => {
     const rocket = OrkRocket.build(REFERENCE_ROCKET);
     rocket.setMotor(C6_MOTOR);
     const result = rocket.simulate({ launchRodLength: 1.0, timeStep: 0.05 });
@@ -703,7 +703,9 @@ describe('OrkRocket (real OpenRocket kernel via TeaVM)', () => {
       'drag', 'mach', 'stability', 'cpLocation', 'cgLocation', 'aoa', 'activeLength',
     ];
     const symbolKeys = Object.keys(result.series).filter((k) => !friendly.includes(k));
-    expect(symbolKeys.sort()).toEqual(['Pl', 'Px', 'Py', 'Vz', 'dΦ', 'θl'].sort());
+    expect(symbolKeys.sort()).toEqual(['Pl', 'Px', 'Py', 'Vs', 'Vz', 'dΦ', 'θl'].sort());
+    expect(result.series['Vs']).toHaveLength(result.series.time.length);
+    expect(result.series['Vs']!.every(v => v !== null && v > 0)).toBe(true);
     expect(result.series['Pl']!.length).toBe(result.series.time.length);
     expect(result.series['Vz']!.length).toBe(result.series.time.length);
     // N042 is friendly geometry, not an extra report symbol; 12 places allow arithmetic rounding.

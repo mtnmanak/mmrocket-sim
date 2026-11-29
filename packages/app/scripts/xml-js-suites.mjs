@@ -44,6 +44,8 @@ export const XML_JS_SUITES = [
   'src/services/rocksimFile.importExport.test.ts',
   'src/tree/shroudConvert.test.ts',
   'src/tree/schemaInertia.test.ts',
+  // KS1: imported overrides use both XML parsers.
+  'src/tree/separationOverrideDrag.test.ts',
   'src/services/finOutline.closure.test.ts',
   'src/services/motorClosureCompatibility.test.ts',
   'src/services/exMotors.closure.test.ts',
@@ -230,6 +232,8 @@ export const XML_JS_SUITES = [
 
 /** Files that call an importer but are NOT run twice, each with the reason. */
 export const XML_JS_EXCLUDED = {
+  'src/tree/referenceRadius.corpus.test.ts': 'measures app/kernel MAXIMUM reference radii after the normal open with bundled '
+    + 'presets; importer parity is covered by the suites above, so repeating 139 corpus builds adds cost without a new oracle',
   'src/components/DesignConfirms.test.tsx': 'renders the design questions with mocked File objects (new File([], "Next.ork")) and '
     + 'never calls an importer or parses XML',
   'src/components/RecentDesignsDialog.test.tsx': 'passes mocked File objects through the chooser callback '
