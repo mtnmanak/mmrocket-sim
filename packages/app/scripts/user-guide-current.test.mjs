@@ -57,7 +57,7 @@ it('S7b-2 guide qualifies full-stage formulas and explains typed shares', () => 
   expect(markdown).toContain('The full stage exit area applies only while all motors burn');
   expect(markdown).toContain('A typed stage area is divided among all installed motor copies by their published exit areas');
   expect(markdown).toContain('including motors that never light; if any exit is unknown');
-  expect(markdown).toContain("stored stage total applies to every flight configuration");
+  expect(markdown).toContain("switching to a configuration with other motors clears it to automatic");
   expect(markdown).toContain("each pod's credit need not follow its own motor's burning state");
   expect(markdown).toContain('**CD power-on**, which assumes every motor burns');
   expect(markdown).not.toContain('A stage gets its whole summed area whenever any motor burns');
