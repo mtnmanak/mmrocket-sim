@@ -902,7 +902,7 @@ afterwards wins. A new **Rail button** from the Add menu starts as a pair placed
 yet, say, or the CG is not on that tube — the app spaces the pair along the tube itself instead;
 press **📍 Auto-place rail buttons** once the design is complete, or type the positions you built.
 
-A rail button's **Total height** is at least 4 mm, matching the simulator's minimum. Typing a smaller value is refused; the previous height stays. Restoring a smaller saved value raises it to that minimum, so the drawn and flown heights agree. The simulator also keeps the base and flange within the total height.
+A rail button's **Total height** is at least 4 mm, matching the simulator's minimum. Retyping the rounded minimum shown in your chosen unit keeps the exact 4 mm height. Typing a smaller value is refused; the previous height stays. Restoring a smaller saved value raises it to that minimum, so the drawn and flown heights agree. The simulator also keeps the base and flange within the total height.
 
 **A lug's or a button's angle decides where it sits, not what it costs you.** Like
 the camera shroud above, a lug and a rail button are charged the same drag wherever

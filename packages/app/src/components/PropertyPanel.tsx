@@ -1122,12 +1122,11 @@ export function PropertyPanel({ tree, node, info, rocketInfo, flight, onPatch, o
     const maxUi = f.unit === 'count'
       ? maxCount
       : inputMaxSi !== undefined ? Math.ceil(toDisplay(inputMaxSi) * 1e4) / 1e4 : undefined;
-    // Match the ceiling's display-rounding allowance at the rail-button floor:
-    // a 12-digit focus seed in feet can round just below the exact conversion.
-    // commitSi still clamps to the exact SI minimum.
+    // Keep the exact rail-button floor: NumField recognizes its displayed
+    // minimum and focus seed without admitting other below-minimum drafts.
     const minUi = f.unit === 'count' ? (f.smin ?? 1)
       : node.type === 'railbutton' && f.key === 'totalHeight' && limit
-        ? Math.floor(toDisplay(limit.hmin) * 1e4) / 1e4 : undefined;
+        ? toDisplay(limit.hmin) : undefined;
 
     const label = asDiameter
       ? f.label.replace(/radius/gi, (m) => (m[0] === 'R' ? 'Diameter' : 'diameter'))

@@ -33,6 +33,11 @@ import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
 
 const committed = () => readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n');
 
+it('S3a-b2 r4 explains retyping the rounded rail-button minimum', () => {
+  const height = readFileSync(SRC, 'utf8').split("A rail button's **Total height**")[1].split('\n\n')[0];
+  expect(height).toContain('Retyping the rounded minimum shown in your chosen unit keeps the exact 4 mm height');
+});
+
 it('S3a-b2 r3 distinguishes refused rail-button typing from the restore clamp', () => {
   const markdown = readFileSync(SRC, 'utf8');
   const height = markdown.split("A rail button's **Total height**")[1].split('\n\n')[0];

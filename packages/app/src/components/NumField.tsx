@@ -139,6 +139,7 @@ export function NumField({
    * its text, are the parent's.
    */
   const [ownText, setOwnText] = useState<ReadonlySet<string>>(NO_TEXT);
+  const [focusSeed, setFocusSeed] = useState<{ text: string; value: number | undefined } | null>(null);
 
   const lowBound = min !== undefined ? min : (allowNegative ? undefined : 0);
   /**
@@ -156,7 +157,14 @@ export function NumField({
     const t = s.trim();
     let v = ownText.has(t) ? readDecimal(t, false) : readDecimal(s);
     if (v === null) return null;
-    if ((capped || !clampToBounds) && lowBound !== undefined && v < lowBound) return null;
+    if ((capped || !clampToBounds) && lowBound !== undefined) {
+      // Only the displayed fractional floor and this field's own seed for
+      // that exact floor are aliases. Other smaller drafts remain refused.
+      // Zero/integer minima already read back exactly; keep them unchanged.
+      if (!Number.isInteger(lowBound) && (v === Number(fmtFieldValue(lowBound, prefs.fieldPrecision))
+        || (focusSeed?.value === lowBound && t === focusSeed.text))) v = lowBound;
+      else if (v < lowBound) return null;
+    }
     if (capped && max !== undefined) {
       // Typing the displayed ceiling must still reach the exact stored limit.
       if (v === Number(fmtFieldValue(max, prefs.fieldPrecision))) v = max;
@@ -217,7 +225,11 @@ export function NumField({
       // remembered as "1.625", the form the field's own text is read back in
       // (a literal comma + three digits reads as a thousands group there).
       // String() of the parsed number keeps every typed digit.
-      lastTyped.current = { text: String(v), value: v };
+      // A draft snapped to a bound is not what was typed: remembering String(v)
+      // would refocus a converted floor as its float noise (-76.00000000000006).
+      // Forget it, so fmtEdit's 12-digit rule formats the exact bound.
+      const snapped = (lowBound !== undefined && v === lowBound) || (max !== undefined && v === max);
+      lastTyped.current = snapped ? null : { text: String(v), value: v };
       onCommit(v, focused);
     }
     else if (clampToBounds) {
@@ -283,7 +295,7 @@ export function NumField({
     // step works off it. Unfocused, the parent's re-render with the committed
     // value is what the box shows — see `focused` above.
     if (focused) {
-      const text = String(next);
+      const text = next === lowBound && !Number.isInteger(next) ? fmtDisplay(next) : String(next);
       setOwnText((prev) => new Set(prev).add(text));
       setDraft(text);
     }
@@ -308,12 +320,14 @@ export function NumField({
           onEditStart?.();
           const seed = fmtEdit(value);
           setFocused(true);
+          setFocusSeed({ text: seed, value });
           setOwnText(new Set([fmtDisplay(value), seed]));
           setDraft(seed);
         }}
         onChange={(e) => change(e.target.value)}
         onBlur={() => {
           setFocused(false); setDraft(null); setOwnText(NO_TEXT);
+          setFocusSeed(null);
           if (!cancelled.current) onEditEnd?.();
         }}
         onKeyDown={(e) => {
