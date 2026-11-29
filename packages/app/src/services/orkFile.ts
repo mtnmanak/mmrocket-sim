@@ -1385,6 +1385,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         n['count'] = count >= 1 && count <= 1000 ? count : 1;
         const cls = text(el, ':scope > dragclass');
         n['dragClass'] = cls === 'streamlined' || cls === 'plate' ? cls : 'streamlinedbase';
+        const hardware = text(el, ':scope > rasaerohardware');
+        if (hardware === 'railguide' || hardware === 'launchshoe') n['rasaeroHardware'] = hardware;
         // Radians on this side of the file boundary; clamped to 0..90°.
         readMountAngle(el, n, notes);
         const ang = num(el, 'plateangle', NaN, notes);
@@ -1466,8 +1468,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         const radEl = el.querySelector(':scope > radiusoffset');
         if (radEl) {
           n['radiusOffset'] = num(el, 'radiusoffset', 0, notes);
-          n['radiusMethod'] = (radEl.getAttribute('method') ?? 'relative').toLowerCase() === 'free'
-            ? 'free' : 'relative';
+          const method = (radEl.getAttribute('method') ?? 'relative').toLowerCase();
+          n['radiusMethod'] = ['free', 'surface', 'coaxial'].includes(method) ? method : 'relative';
         }
         const angEl = el.querySelector(':scope > angleoffset');
         if (angEl) {
@@ -3606,6 +3608,9 @@ export function exportOrk({
         header(depth + 1, node, 'Protuberance');
         position(depth + 1, node, 'middle');
         emit(depth + 1, `<dragclass>${escapeXml(String(node['dragClass'] ?? 'streamlinedbase'))}</dragclass>`);
+        if (node['rasaeroHardware'] === 'railguide' || node['rasaeroHardware'] === 'launchshoe') {
+          emit(depth + 1, `<rasaerohardware>${node['rasaeroHardware']}</rasaerohardware>`);
+        }
         emit(depth + 1, `<width>${n(node, 'width', 0.02)}</width>`);
         emit(depth + 1, `<height>${n(node, 'height', 0.01)}</height>`);
         emit(depth + 1, `<length>${n(node, 'length', 0.06)}</length>`);
@@ -3754,7 +3759,8 @@ export function exportOrk({
         // ComponentAssembly: NO <color>/<linestyle>/<radialdirection> — the
         // desktop savers suppress all three for assemblies.
         emit(depth + 1, `<instancecount>${n(node, 'instanceCount', 2)}</instancecount>`);
-        const rMethod = node['radiusMethod'] === 'free' ? 'free' : 'relative';
+        const method = String(node['radiusMethod'] ?? 'relative').toLowerCase();
+        const rMethod = ['free', 'surface', 'coaxial'].includes(method) ? method : 'relative';
         emit(depth + 1, `<radiusoffset method="${rMethod}">${n(node, 'radiusOffset', 0)}</radiusoffset>`); // metres
         const aMethod = node['angleMethod'] === 'fixed' ? 'fixed' : 'relative';
         // angleOffset is stored in radians → DEGREES on disk (same as cant).

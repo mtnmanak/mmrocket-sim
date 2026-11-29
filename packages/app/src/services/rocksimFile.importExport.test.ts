@@ -2,11 +2,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { OrkRocket, resetEngine, type ComponentNode } from '@online-openrocket/engine';
+import { OrkRocket, resetEngine, type ComponentNode, type RocketTree } from '@online-openrocket/engine';
 import { engineTree } from '../tree/treeModel.js';
 import { kernelNum } from '../tree/kernelDefaults.js';
 import { exportRkt, importRkt, rktComponentInfo } from './rocksimFile.js';
 import { parseXml } from './xmlParse.js';
+import { absoluteStations } from '../tree/position.js';
+import { tierLines } from './importNotes.js';
 
 const xml = (parts: string) => `<RockSimDocument><DesignInformation><RocketDesign><StageCount>1</StageCount>
   <Stage3Parts>${parts}</Stage3Parts></RocketDesign></DesignInformation></RockSimDocument>`;
@@ -289,4 +291,175 @@ describe('RockSim import and save fidelity', () => {
       ${material}<CalcMass>12.3</CalcMass></Streamer>`;
     expect(named(importRkt(xml(tube(part))), 'Strip')['overrideMass']).toBeUndefined();
   });
+});
+
+describe('FMT RockSim regression fixtures', () => {
+const all = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap(n => [n, ...all(n.children ?? [])]);
+const rkt = (parts: string) => `<RockSimDocument><DesignInformation><RocketDesign><StageCount>1</StageCount>
+  <Stage3Parts><BodyTube><Name>Host</Name><Len>900</Len><OD>100</OD><ID>98</ID>
+  <AttachedParts>${parts}</AttachedParts></BodyTube></Stage3Parts></RocketDesign></DesignInformation></RockSimDocument>`;
+
+describe('FMT RockSim fidelity', () => {
+  const r4Mount = (serial: number) => `<BodyTube><Name>Mount ${serial}</Name><SerialNo>${serial}</SerialNo>
+    <Len>150</Len><OD>56</OD><ID>54</ID><IsMotorMount>1</IsMotorMount></BodyTube>`;
+  const r4Engine = (serial: number, code = 'FMT-core') => `<EngineSet><EngineCode>${code}</EngineCode>
+    <EngineMfg>Home</EngineMfg><MountSerialNo>${serial}</MountSerialNo><EngineCount>1</EngineCount>
+    <IgnitionDelay>0</IgnitionDelay><EjectionDelay>5</EjectionDelay></EngineSet>`;
+  const r4Source = (records: string) => rkt(r4Mount(1) + `<ExternalPod><Name>Gone&#10;pod</Name><Removed>1</Removed>
+    <AttachedParts>${r4Mount(2)}${r4Mount(3)}</AttachedParts></ExternalPod>`)
+    .replace('<RockSimDocument>', '<RockSimDocument><FileVersion>4</FileVersion>')
+    .replace('<StageCount>1</StageCount>', '<StageCount>1</StageCount><UseKnownMass>1</UseKnownMass><Stage3Mass>100</Stage3Mass>')
+    .replace('</RockSimDocument>', `${records}</RockSimDocument>`);
+
+  it.each(['direct', 'stage'])('S1b-b2 r4 retains whole-flight evidence counts after pod omission: %s', location => {
+    const sets = r4Engine(1) + r4Engine(2, 'FMT-pod');
+    const result = importRkt(r4Source(`<SimulationResults><Mass0>400</Mass0><TimeToBurnout>4.2</TimeToBurnout>
+      ${location === 'stage' ? `<Stage3Engines>${sets}</Stage3Engines>` : sets}</SimulationResults>`));
+    expect(result.configs).toHaveLength(1);
+    const refs = Object.values(result.configs[0]!.motors);
+    expect(refs).toHaveLength(1);
+    expect(refs[0]).toMatchObject({ designation: 'FMT-core', matchContext: { mountBoreMm: 54 } });
+    expect(refs[0]!.matchContext?.physical).toBeUndefined();
+    expect(refs[0]!.rktBurnTimeS).toBeUndefined();
+    expect(Object.values(result.motors)[0]!.matchContext?.physical).toBeUndefined();
+    expect(Object.values(result.motors)[0]!.rktBurnTimeS).toBeUndefined();
+  });
+
+  it.each([false, true])('S1b-b2 r4 folds core loadouts using only single-motor stored evidence (reverse %s)', reverse => {
+    const beforeRemoval = `<SimulationResults><Mass0>400</Mass0><TimeToBurnout>4.2</TimeToBurnout>
+      <Stage3Engines>${r4Engine(1)}${r4Engine(2, 'FMT-pod')}</Stage3Engines></SimulationResults>`;
+    const afterRemoval = `<SimulationResults><Mass0>200</Mass0><TimeToBurnout>2.7</TimeToBurnout>
+      <Stage3Engines>${r4Engine(1)}</Stage3Engines></SimulationResults>`;
+    const result = importRkt(r4Source(reverse ? afterRemoval + beforeRemoval : beforeRemoval + afterRemoval));
+    expect(result.configs).toHaveLength(1);
+    const refs = Object.values(result.configs[0]!.motors);
+    expect(refs).toHaveLength(1);
+    expect(refs[0]).toMatchObject({ designation: 'FMT-core', rktBurnTimeS: 2.7,
+      matchContext: { physical: { motorMassG: 100, burnTimeS: 2.7 } } });
+    expect(refs[0]!.matchContext?.foldedPhysical).toBeUndefined();
+  });
+
+  it.each(['', '<EngineCode/>', '<EngineCode>  </EngineCode>'])(
+    'S1b-b2 r4 does not report an unlit removed-pod slot: %s', code => {
+    const result = importRkt(r4Source(`<SimulationResults>${r4Engine(1)}
+      <EngineSet>${code}<MountSerialNo>2</MountSerialNo></EngineSet></SimulationResults>`));
+    expect(result.notes.filter(n => n.includes('assigned to mount serial'))).toHaveLength(0);
+    expect(Object.values(result.motors).map(ref => ref.designation)).toEqual(['FMT-core']);
+    expect(result.notes.join(' ')).toMatch(/Gonepod.*Removed=1.*omitted/);
+  });
+
+  it('S1b-b2 r4 reports each real removed assignment once across loose and stored records', () => {
+    const removed = r4Engine(2, 'FMT&#10;pod') + r4Engine(3, 'FMT&#10;pod') + r4Engine(2, 'FMT-other');
+    const records = removed + `<SimulationResults><Stage3Engines>${r4Engine(1)}${removed}</Stage3Engines></SimulationResults>`.repeat(10);
+    const result = importRkt(r4Source(records));
+    const notes = result.notes.filter(n => n.includes('assigned to mount serial'));
+    expect(notes).toHaveLength(3);
+    expect(new Set(notes).size).toBe(3);
+    expect(notes).toEqual(expect.arrayContaining([
+      expect.stringMatching(/FMTpod.*serial “2”.*Gonepod/),
+      expect.stringMatching(/FMTpod.*serial “3”.*Gonepod/),
+      expect.stringMatching(/FMT-other.*serial “2”.*Gonepod/),
+    ]));
+    expect(notes.join('')).not.toMatch(/[\n\r]/);
+    expect(result.configs).toHaveLength(1);
+    expect(Object.values(result.motors).map(ref => ref.designation)).toEqual(['FMT-core']);
+  });
+
+  it.each(['loose', 'simulation', 'core and removed'])('S1b-b2 r3 drops removed-pod motor assignments before fallback: %s', scenario => {
+    const mount = (name: string, serial: number) => `<BodyTube><Name>${name}</Name><SerialNo>${serial}</SerialNo>
+      <Len>150</Len><OD>30</OD><ID>28</ID><IsMotorMount>1</IsMotorMount></BodyTube>`;
+    const engine = (code: string, serial: number) => `<EngineSet><EngineCode>${code}</EngineCode>
+      <MountSerialNo>${serial}</MountSerialNo></EngineSet>`;
+    const sets = engine('H128W', 2) + (scenario === 'core and removed' ? engine('G80', 1) : '');
+    const records = scenario === 'loose' ? sets : `<SimulationResults>${sets}</SimulationResults>`;
+    const source = rkt(mount('Core', 1) + `<ExternalPod><Name>Gone&#10;pod</Name><Removed>1</Removed>
+      <AttachedParts>${mount('Gone mount', 2)}</AttachedParts></ExternalPod>`)
+      .replace('</RockSimDocument>', `${records}</RockSimDocument>`);
+    const result = importRkt(source);
+    const refs = [...Object.values(result.motors), ...result.configs.flatMap(c => Object.values(c.motors))];
+    expect(refs.some(ref => ref.designation === 'H128W')).toBe(false);
+    if (scenario === 'core and removed') {
+      expect(refs.some(ref => ref.designation === 'G80')).toBe(true);
+      expect(result.notes.join(' ')).not.toContain('Launch refused');
+    }
+    expect(result.notes.join(' ')).toMatch(/H128W.*2.*Gonepod.*omitted/s);
+  });
+
+  it.each([1, 2])('S1b-b2 r3 preserves live-mount shared-serial handling with %s surviving mounts', count => {
+    const mount = '<BodyTube><SerialNo>2</SerialNo><Len>100</Len><OD>30</OD><ID>28</ID><IsMotorMount>1</IsMotorMount></BodyTube>';
+    const source = rkt(mount.repeat(count) + `<ExternalPod><Name>Gone</Name><Removed>1</Removed><AttachedParts>${mount}</AttachedParts></ExternalPod>`)
+      .replace('</RockSimDocument>', '<EngineSet><EngineCode>H128W</EngineCode><MountSerialNo>2</MountSerialNo></EngineSet></RockSimDocument>');
+    const result = importRkt(source);
+    expect(Object.values(result.motors).some(ref => ref.designation === 'H128W')).toBe(count === 1);
+    expect(result.notes.join(' ').includes('Launch refused')).toBe(count === 2);
+    expect(result.notes.join(' ')).not.toContain('assigned to mount serial');
+  });
+
+  it.each(['NoseCone', 'Transition', 'SubAssembly', 'FinSet'])('S1b-b2 r3 checks removed pods before attachment diagnostics: %s', host => {
+    const pod = `<ExternalPod><Name>Gone</Name><Removed>1</Removed><AttachedParts>
+      ${fins('Gone fins').replace('</FinSet>', '<AttachedParts><MassObject><Name>Gone payload</Name></MassObject></AttachedParts></FinSet>')}
+      </AttachedParts></ExternalPod>`;
+    const source = host === 'SubAssembly' ? `<SubAssembly>${pod}</SubAssembly>`
+      : `<${host}><Name>Host</Name><Len>100</Len><OD>100</OD><RearDia>80</RearDia><AttachedParts>${pod}</AttachedParts></${host}>`;
+    const result = importRkt(host === 'NoseCone' || host === 'Transition' ? xml(source) : rkt(source));
+    expect(result.notes.join(' ')).toMatch(/Gone.*Removed=1.*omitted/);
+    expect(result.noteTiers?.filter(n => n.kind === 'I03.fin-attached' || n.kind === 'I03.left-out')).toHaveLength(0);
+  });
+
+  it.each([0, 1])('S1b-b2 omits a removed pod and all its children (detachable %s)', detachable => {
+    const pod = (name: string, removed: number) => `<ExternalPod><Name>${name}</Name><Removed>${removed}</Removed>
+      <Detachable>${detachable}</Detachable><AttachedParts><BodyTube><Name>${name} motor</Name><Len>100</Len>
+      <OD>30</OD><IsMotorMount>1</IsMotorMount></BodyTube></AttachedParts></ExternalPod>`;
+    const result = importRkt(rkt(pod('Removed&#10;pod', 1) + pod('Kept', 0)));
+    expect(all(result.tree.components).map(n => n.name)).not.toContain('Removed\npod');
+    expect(all(result.tree.components).map(n => n.name)).not.toContain('Removed\npod motor');
+    expect(all(result.tree.components).map(n => n.name)).toContain('Kept motor');
+    expect(result.notes.join('\n')).toMatch(/Removedpod.*attached.*omitted.*mass.*drag.*motors/s);
+    expect(tierLines(result.notes, result.noteTiers).find(n => n.text.includes('Removed=1'))?.tier).toBe('information');
+  });
+
+  it.each(['top', 'middle', 'bottom', 'absolute'] as const)('S1b-b3 keeps nested coupler children at their absolute fronts and packed sizes: %s', method => {
+    const kids: ComponentNode[] = ['parachute', 'streamer', 'shockcord'].map((type, i) => ({
+      type: type as ComponentNode['type'], id: `recovery${i}`, name: `Recovery ${i}`,
+      diameter: 0.3, stripLength: 0.4, stripWidth: 0.05, cordLength: 0.8,
+      packedLength: 0.0075 + i * 0.001, packedRadius: 0.0075,
+      position: { method, offset: method === 'absolute' ? 0.35 : 0.02 },
+    }));
+    const tree: RocketTree = { name: 'Packing', components: [{ type: 'stage', id: 'stage', children: [
+      { type: 'bodytube', id: 'host', length: 0.9, outerRadius: 0.05, thickness: 0.001, children: [
+        { type: 'tubecoupler', id: 'outer', length: 0.4, outerRadius: 0.048, position: { method: 'top', offset: 0.15 }, children: [
+          { type: 'tubecoupler', id: 'inner', length: 0.2, outerRadius: 0.046,
+            position: { method: 'middle', offset: 0.01 }, children: kids },
+        ] },
+      ] },
+    ] }] };
+    const before = absoluteStations(tree);
+    resetEngine();
+    const originalRocket = OrkRocket.buildTree(engineTree(tree));
+    const originalCGs = kids.map(kid => {
+      const info = originalRocket.componentInfo(kid.id!);
+      return info.positionX + info.cgX;
+    });
+    const saved = exportRkt({ name: 'Packing', tree });
+    const again = importRkt(saved).tree;
+    const after = absoluteStations(again);
+    resetEngine();
+    const reopenedRocket = OrkRocket.buildTree(engineTree(again));
+    for (const original of kids) {
+      const reopened = all(again.components).find(n => n.name === original.name)!;
+      expect(reopened['packedLength']).toBeCloseTo(original['packedLength'] as number, 12);
+      expect(reopened['packedRadius']).toBeCloseTo(original['packedRadius'] as number, 12);
+      expect(after.get(reopened.id!)!.start).toBeCloseTo(before.get(original.id!)!.start, 12);
+      const info = reopenedRocket.componentInfo(reopened.id!);
+      expect(info.positionX + info.cgX).toBeCloseTo(originalCGs[kids.indexOf(original)]!, 9);
+    }
+    const twice = importRkt(exportRkt({ name: 'Packing', tree: again })).tree;
+    for (const original of kids) {
+      const reopened = all(twice.components).find(n => n.name === original.name)!;
+      expect(reopened['packedLength']).toBeCloseTo(original['packedLength'] as number, 12);
+      expect(reopened['packedRadius']).toBeCloseTo(original['packedRadius'] as number, 12);
+    }
+  }, 30_000);
+});
+
 });

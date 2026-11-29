@@ -3,6 +3,24 @@
 // RecoverySizing tests cover unequal canopies, multiplicity, vent correction,
 // catalogue mass substitution and zero residual drag. No safety band changed.
 // Caution/Danger grading and incomplete-loadout display guards add no producer.
+// FMT r3 inventory review: rocksimFile 308 -> 311 adds mount selectors and
+// omission-note copy; formatLoss 9 -> 8 replaces static preservation copy.
+// Scope exemptions: XML syntax and copy. rasaeroFile's net count stays 275;
+// its new formatted-positive hardware checks are covered at zero, negative,
+// tiny-positive and representable values in rasaeroFile.laneAudit, including
+// body, fin-can and booster paths. No flight threshold or tolerance changed.
+// FMT r2 inventory review: rasaeroFile 273 -> 275 adds two EventType XML
+// selectors when checking whether the paired-apogee note governs. Scope
+// exemption: selectors, no measured comparisons or tolerance changes.
+// rasaeroFile.laneAudit covers paired/non-paired slots and note collisions.
+// FMT inventory review (2026-11-28): orkFile 558 -> 560, rocksimFile 305 -> 308,
+// rasaeroFile 276 -> 273, formatLoss 8 -> 9. XML selectors/tags and static
+// omission/approximation copy are scope exemptions, not measured comparisons.
+// The positive hardware-dimension eligibility boundaries (including zero and
+// negative input) are exercised by rasaeroFile.FMT; no tolerance changes.
+// The FMT regressions cover assembly placement, packed-size persistence, removed
+// pods, hardware import/export and raw recovery compatibility. The corpus test
+// measures the authorized added hardware drag through the app Launch path.
 // J9b r2 inventory review: shareLink 2 -> 3 adds a browser-capability message
 // offering the .ork file "instead". Scope exemption: no measured comparison,
 // flight threshold or tolerance changes. shareLink.test exercises missing
@@ -938,7 +956,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/batchSweep.ts': reviewedCensus.app['services/batchSweep.ts'] + 2,
     'services/shareLink.ts': reviewedCensus.app['services/shareLink.ts'] + 1,
     'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] - 1,
-    'services/rasaeroFile.ts': reviewedCensus.app['services/rasaeroFile.ts'],
+    'services/rasaeroFile.ts': 275,
+    'services/orkFile.ts': 560,
+    'services/rocksimFile.ts': 311,
+    'services/formatLoss.ts': 8,
   } });
 }, 30_000);
 // AS3 inventory review: RecentDesignsDialog 2 -> 1 removes the duplicate deferred

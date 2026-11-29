@@ -624,9 +624,24 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       } as ComponentNode);
     }
     readProtuberances(el, tube, name);
-    for (const field of ['RailGuideDiameter', 'RailGuideHeight', 'LaunchShoeArea']) {
-      if (num(el, field, 0) !== 0) cautionNote(notes, 'I03.hardware', `“${noteField(name)}”: ${field} is not imported. This external hardware's drag is omitted, which can raise predicted apogee; add the hardware before flying.`);
+    // Users Manual pp. 19–21: dimensions/area describe ONE item; drag counts TWO.
+    const guideD = num(el, 'RailGuideDiameter', 0) / IN;
+    const guideH = num(el, 'RailGuideHeight', 0) / IN;
+    const shoeArea = num(el, 'LaunchShoeArea', 0) / (IN * IN);
+    const addHardware = (kind: 'railguide' | 'launchshoe', width: number, height: number) => {
+      (tube.children ??= []).push({
+        type: 'protuberance', id: freshId(), name: kind === 'railguide' ? 'RASAero rail guides' : 'RASAero launch shoes',
+        rasaeroHardware: kind, dragClass: 'plate', plateAngle: Math.PI / 2,
+        width, height, length: width, count: 2, mass: 0, position: { method: 'middle', offset: 0 },
+      } as unknown as ComponentNode);
+      cautionNote(notes, 'I04.enum', `“${noteField(name)}”: created two ${kind === 'railguide' ? 'rail guides' : 'launch shoes'} as Protuberance parts, with the file's frontal area. Their drag flies as vertical flat plates (Cd 1.17), an approximation of RASAero's hardware drag. Placement is at the tube's middle and mass is zero because the file gives neither; they do not set rail clearance. Check hardware mass, placement and predicted apogee before flying.`);
+    };
+    if (guideD > 0 && guideH > 0) addHardware('railguide', guideD, guideH);
+    else if (guideD !== 0 || guideH !== 0) {
+      cautionNote(notes, 'I03.hardware', `“${noteField(name)}”: RailGuideDiameter and RailGuideHeight do not both state positive dimensions. Rail guides and their drag are omitted; add the measured hardware before flying or predicted apogee can be too high.`);
     }
+    if (shoeArea > 0) addHardware('launchshoe', Math.sqrt(shoeArea), Math.sqrt(shoeArea));
+    else if (shoeArea !== 0) cautionNote(notes, 'I03.hardware', `“${noteField(name)}”: LaunchShoeArea is not positive. Launch shoes and their drag are omitted; add the measured hardware before flying or predicted apogee can be too high.`);
     return tube;
   };
 
@@ -943,6 +958,19 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       && (text(recovery, ':scope > EventType1') ?? 'None') !== 'None';
     const desktopEnabled = (slot: number) => rawRecovery(`Event${slot}`)?.toLowerCase() === 'true'
       && rawRecovery(`EventType${slot}`) !== 'None';
+    // Keep each slot's diagnostics together, including overlapping numeric and
+    // string compatibility problems, without dropping either consequence.
+    const recoveryEventNotes = new Map<number, string[]>();
+    const recoveryEventNote = (slot: number, message: string) => {
+      const messages = recoveryEventNotes.get(slot) ?? [];
+      messages.push(message);
+      recoveryEventNotes.set(slot, messages);
+    };
+    const pairedApogee = firstEnabled
+      && (text(recovery, ':scope > Event2') ?? 'false').toLowerCase() === 'true'
+      && text(recovery, ':scope > EventType1') === 'Apogee'
+      && text(recovery, ':scope > EventType2') === 'Apogee'
+      && ['Parachute', 'None'].includes(text(recovery, ':scope > DeviceType2') ?? 'Parachute');
     // Desktop parses every supplied double, even in disabled slots, and
     // unboxes all required doubles before creating an enabled parachute.
     const recoveryProblems = [1, 2].map(slot => {
@@ -969,11 +997,32 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
           ? `The app uses ${event !== 'Altitude' ? 'apogee' : noticeQuantity('altitude', num(recovery, `Altitude${slot}`, 500) * 0.3048, units)} deployment, a ${noticeQuantity('length', (appDevice === 'None' ? 0 : num(recovery, `Size${slot}`, 36)) * 0.0254, units)} diameter and ${Number.isFinite(cd) && cd !== 0 ? `Cd ${noticeNumber(cd)}` : 'automatic Cd 0.8'} for this slot.`
           : 'This slot is ignored by the app; no recovery device is added for it.';
         const inputs = fields.map(field => `${field} (“${noteField(rawRecoveryValues(field).find(value => !javaDoubleText(value)) ?? rawRecovery(field) ?? '(missing)')}”)`).join(', ');
-        cautionNote(notes, 'I04.recovery-event', `RASAero recovery ${inputs} missing or unreadable; desktop OpenRocket cannot import this file. ${fallback} Repair the named fields and check recovery before flying.`);
+        recoveryEventNote(slot, `RASAero recovery ${inputs} missing or unreadable; desktop OpenRocket cannot import this file. ${fallback} Repair the named fields and check recovery before flying.`);
       }
       return fields;
     });
+    const validRecovery = recoveryProblems.every(fields => fields.length === 0);
+    const desktopPaired = [1, 2].every(index => desktopEnabled(index)
+      && rawRecovery(`EventType${index}`) === 'Apogee')
+      && ['Parachute', 'None'].includes(rawRecovery('DeviceType2') ?? '');
     for (const slot of [1, 2] as const) {
+      const appEvent = text(recovery, `:scope > EventType${slot}`) ?? 'None';
+      const appDevice = text(recovery, `:scope > DeviceType${slot}`) ?? 'Parachute';
+      const appCreates = (text(recovery, `:scope > Event${slot}`) ?? 'false').toLowerCase() === 'true'
+        && appEvent !== 'None' && (slot === 1 || firstEnabled)
+        && ['Parachute', 'None'].includes(appDevice);
+      const desktopCreates = desktopEnabled(slot) && (slot === 1 || desktopEnabled(1))
+        && ['Parachute', 'None'].includes(rawRecovery(`DeviceType${slot}`) ?? '');
+      // Let the paired warning govern the omissions/event differences it
+      // explains; retain HF14 for other differences such as duplicate sizes.
+      const pairedExplainsSlot = pairedApogee && validRecovery && (!desktopPaired
+        || (slot === 1 && !['Parachute', 'None'].includes(rawRecovery('DeviceType1') ?? '')));
+      const desktopOnlyPair = slot === 2 && desktopPaired && !pairedApogee;
+      if (!pairedExplainsSlot
+        && (appCreates !== desktopCreates || (appCreates && (rawRecovery(`DeviceType${slot}`) !== appDevice
+          || rawRecovery(`EventType${slot}`) !== appEvent || desktopOnlyPair)))) {
+        recoveryEventNote(slot, `RASAero recovery slot ${slot}: the app uses trimmed fields and a missing or empty DeviceType defaults to Parachute. Desktop OpenRocket reads untrimmed recovery values (the last occurrence) and ${!desktopCreates ? 'would omit this device' : !appCreates ? 'would keep this device' : 'can use a different device size or deployment event'}, if the file opens there. The app ${appCreates ? 'keeps this recovery device active' : 'omits this recovery device'}; recovery drag, deployment and landing speed can differ.${desktopOnlyPair ? ` Desktop OR changes slot 2 to Altitude at the file's Altitude2 value “${noteField(rawRecovery('Altitude2') ?? '')}” ft; at 0 ft it may not open before landing.` : ''} Check recovery in both programs before flying.`);
+      }
       if ((text(recovery, `:scope > Event${slot}`) ?? 'false').toLowerCase() !== 'true') continue;
       let eventType = text(recovery, `:scope > EventType${slot}`) ?? 'None';
       if (eventType === 'None') continue;
@@ -987,22 +1036,18 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         continue;
       }
       if (eventType !== 'Apogee' && eventType !== 'Altitude') {
-        cautionNote(notes, 'I04.recovery-event', `RASAero recovery slot ${slot}: unknown event “${noteField(eventType)}”; using apogee, as desktop OpenRocket does. Recovery can open at a different time; check deployment before flying.`);
+        recoveryEventNote(slot, `RASAero recovery slot ${slot}: unknown event “${noteField(eventType)}”; using apogee, as desktop OpenRocket does. Recovery can open at a different time; check deployment before flying.`);
         eventType = 'Apogee';
       }
-      if (slot === 2 && text(recovery, ':scope > EventType2') === 'Apogee' && text(recovery, ':scope > EventType1') === 'Apogee') {
+      if (slot === 2 && pairedApogee) {
         const altitude2 = rawRecovery('Altitude2') ?? '';
         // The shared check requires altitude only for devices desktop creates.
         // Disabled slots and unknown devices may omit it without an exception.
-        const validRecovery = recoveryProblems.every(fields => fields.length === 0);
-        const desktopPaired = [1, 2].every(index => desktopEnabled(index)
-          && rawRecovery(`EventType${index}`) === 'Apogee')
-          && ['Parachute', 'None'].includes(rawRecovery('DeviceType2') ?? '');
         const appFirstDevice = text(recovery, ':scope > DeviceType1') ?? 'Parachute';
         const appDeployment = ['Parachute', 'None'].includes(appFirstDevice)
           ? 'the app keeps both at apogee to preserve saved designs.'
           : 'the app omits the unknown slot 1 device and keeps slot 2 at apogee.';
-        cautionNote(notes, 'I04.recovery-event', `Both RASAero recovery slots say Apogee; ${appDeployment} ${validRecovery
+        recoveryEventNote(slot, `Both RASAero recovery slots say Apogee; ${appDeployment} ${validRecovery
           ? desktopPaired
             ? `${['Parachute', 'None'].includes(rawRecovery('DeviceType1') ?? '') ? '' : 'Desktop OR omits slot 1 because its untrimmed DeviceType1 is not Parachute or None. Do not assume both devices will be present. '}RASAero itself and desktop OR use an Altitude event for slot 2 at the file’s Altitude2 value “${noteField(altitude2)}” ft; desktop OR does this when it can import the file; hand-edited numeric fields can prevent that. Deployment can differ from apogee; at 0 ft it may not open before landing.`
             : 'Desktop OR reads Event, EventType and DeviceType without trimming, using the last occurrence of each: unknown, empty or padded strings can disable or omit a device, or change its deployment event. Do not assume both devices will be present or deploy as in the app. Check both slots in desktop OR if the file opens there.'
@@ -1035,6 +1080,9 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       } else {
         sustainer.children!.push(chute);
       }
+    }
+    for (const messages of recoveryEventNotes.values()) {
+      cautionNote(notes, 'I04.recovery-event', messages.join(' '));
     }
   }
 
@@ -2232,6 +2280,28 @@ const cdx1ExternalChain = (stage: ComponentNode | undefined): ComponentNode[] =>
 const cdx1LugOf = (tube: ComponentNode): ComponentNode | undefined =>
   (tube.children ?? []).find((c) => c.type === 'launchlug');
 
+const cdx1FormatNumber = (v: number): string => {
+  // toFixed is exponential from 1e21, whose exponent's zeros are not decimals (1e+30 wrote "1e+3").
+  const t = v.toFixed(4);
+  const s = t.includes('e') ? t : t.replace(/0+$/, '').replace(/\.$/, '');
+  return s === '-0' ? '0' : s;
+};
+
+/** Exactly the hardware pairs the writer can represent, including its precision. */
+const cdx1HardwareOf = (tubes: ComponentNode[]): { guide: ComponentNode | undefined; shoes: ComponentNode[] } => {
+  const positiveField = (value: number): boolean => Number.isFinite(value) && Number(cdx1FormatNumber(value)) > 0;
+  const parts = tubes.flatMap(t => t.children ?? []).filter(p => (p.type as string) === 'protuberance'
+    && p['dragClass'] === 'plate' && nnum(p, 'plateAngle', 0) === Math.PI / 2
+    && !(nnum(p, 'cdFrontal', 0) > 0) && nnum(p, 'count', 1) === 2
+    && nnum(p, 'width', 0) > 0 && nnum(p, 'height', 0) > 0);
+  const guide = parts.find(p => p['rasaeroHardware'] === 'railguide'
+    && positiveField(nnum(p, 'width', 0) * IN) && positiveField(nnum(p, 'height', 0) * IN));
+  const shoes = parts.filter(p => p['rasaeroHardware'] === 'launchshoe'
+    && positiveField(protuberanceFrontalArea(p) / 2 * IN * IN));
+  // Shoes share one area field. Do not mark them saved if their sum cannot be written.
+  return { guide, shoes: positiveField(shoes.reduce((sum, p) => sum + protuberanceFrontalArea(p) / 2, 0) * IN * IN) ? shoes : [] };
+};
+
 /** What a .CDX1 save carries of a design's parts — see cdx1WrittenParts. */
 export interface Cdx1WrittenParts {
   /** asStageNodes(tree), once, so the sets below and the caller share its stage objects. */
@@ -2244,6 +2314,8 @@ export interface Cdx1WrittenParts {
   fins: Set<ComponentNode>;
   /** The launch lug whose size each written tube carries (its first). */
   lugs: Set<ComponentNode>;
+  /** Imported hardware whose original fields the writer carries. */
+  hardware: Set<ComponentNode>;
   /** Pod sets written, as what. */
   pods: Map<ComponentNode, Exclude<Cdx1PodPart, { kind: 'refused' }>>;
   /** Each booster stage's shoulder and boat tail, as the reader rebuilds and names them. */
@@ -2267,28 +2339,36 @@ export function cdx1WrittenParts(tree: RocketTree): Cdx1WrittenParts {
   const ends = flownTransitionEnds(tree);
   const stages = asStageNodes(tree);
   const out: Cdx1WrittenParts = {
-    stages, exterior: new Set(), canShoulders: new Set(), fins: new Set(), lugs: new Set(), pods: new Map(),
+    stages, exterior: new Set(), canShoulders: new Set(), fins: new Set(), lugs: new Set(), hardware: new Set(), pods: new Map(),
     boosterShoulders: new Map(), boosterBoatTails: new Map(), recovery: cdx1RecoverySlots(tree),
   };
   const finsOn = (p: ComponentNode) => { const f = cdx1FinSetOf(p); if (f) out.fins.add(f); };
   const lugOn = (t: ComponentNode) => { const l = cdx1LugOf(t); if (l) out.lugs.add(l); };
+  const hardwareOn = (tubes: ComponentNode[]) => {
+    const { guide, shoes } = cdx1HardwareOf(tubes);
+    if (guide) out.hardware.add(guide);
+    for (const shoe of shoes) out.hardware.add(shoe);
+  };
   for (const n of cdx1ExternalChain(stages[0])) {
     out.exterior.add(n);
     if (n.type === 'nosecone') continue;
     finsOn(n);
     if (n.type !== 'bodytube') continue;
     lugOn(n);
+    hardwareOn([n]);
     for (const pod of (n.children ?? []).filter((c) => (c.type as string) === 'podset')) {
       const part = cdx1PodPart(n, pod, ends);
       if (part.kind === 'refused') continue;
       out.pods.set(pod, part);
       if (part.kind === 'boatTail') { out.exterior.add(part.boatTail); finsOn(part.boatTail); continue; }
       out.exterior.add(part.can); finsOn(part.can); lugOn(part.can);
+      hardwareOn([part.can]);
       if (part.shoulder) { out.exterior.add(part.shoulder); out.canShoulders.add(part.shoulder); }
     }
   }
   for (const stage of stages.slice(1)) {
     const b = cdx1BoosterParts(stage, ends);
+    hardwareOn(b.tubes);
     for (const t of b.tubes) out.exterior.add(t);
     if (b.shoulder) { out.exterior.add(b.shoulder); out.boosterShoulders.set(stage, b.shoulder); }
     if (b.boattail) { out.exterior.add(b.boattail); out.boosterBoatTails.set(stage, b.boattail); }
@@ -2474,12 +2554,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     return 0;
   });
 
-  const fmt = (v: number): string => {
-    // toFixed is exponential from 1e21, whose exponent's zeros are not decimals (1e+30 wrote "1e+3").
-    const t = v.toFixed(4);
-    const s = t.includes('e') ? t : t.replace(/0+$/, '').replace(/\.$/, '');
-    return s === '-0' ? '0' : s;
-  };
+  const fmt = cdx1FormatNumber;
   const lines: string[] = [];
   const emit = dryRun ? (): void => undefined : (s: string): void => { lines.push(s); };
   /**
@@ -2604,9 +2679,18 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
    * note above), so a booster's protuberances drop — the same way the booster
    * block already drops launch lugs.
    */
+  const writtenHardware = new Set<ComponentNode>();
+  const hardwareXml = (tubes: ComponentNode[]): void => {
+    const { guide, shoes } = cdx1HardwareOf(tubes);
+    if (guide) writtenHardware.add(guide);
+    for (const shoe of shoes) writtenHardware.add(shoe);
+    emit(`<RailGuideDiameter>${fmt(guide ? nnum(guide, 'width', 0) * IN : 0)}</RailGuideDiameter>`);
+    emit(`<RailGuideHeight>${fmt(guide ? nnum(guide, 'height', 0) * IN : 0)}</RailGuideHeight>`);
+    emit(`<LaunchShoeArea>${fmt(shoes.reduce((sum, p) => sum + protuberanceFrontalArea(p) / 2, 0) * IN * IN)}</LaunchShoeArea>`);
+  };
   const protuberanceXml = (node: ComponentNode): void => {
     const IN2 = IN * IN; // in² per m²
-    const prots = (node.children ?? []).filter((c) => (c.type as string) === 'protuberance');
+    const prots = (node.children ?? []).filter((c) => (c.type as string) === 'protuberance' && !writtenHardware.has(c));
     if (prots.length === 0) return;
     // The frontal area the kernel charges (protuberanceFrontalArea): a blank
     // width or height is the app's 20 x 10 mm, which this read as 0 and dropped.
@@ -2772,9 +2856,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
           : nnum(host, 'outerRadius', 0.012)) * 2 * IN)}</InsideDiameter>`);
         emit(`<LaunchLugDiameter>${fmt(lug ? nnum(lug, 'outerRadius', 0.0022) * 2 * IN : 0)}</LaunchLugDiameter>`);
         emit(`<LaunchLugLength>${fmt(lug ? nnum(lug, 'length', 0.05) * IN : 0)}</LaunchLugLength>`);
-        emit('<RailGuideDiameter>0</RailGuideDiameter>');
-        emit('<RailGuideHeight>0</RailGuideHeight>');
-        emit('<LaunchShoeArea>0</LaunchShoeArea>');
+        hardwareXml([canTube]);
         emit(`<Location>${fmt((hostLocM + hostLen) * IN)}</Location>`);
         emit(`<ShoulderLength>${fmt((shoulder ? axialLength(shoulder) : 0) * IN)}</ShoulderLength>`);
         emit(`<Offset>${fmt((bottomOff - canLen) * IN)}</Offset>`);
@@ -2817,9 +2899,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     const lug = cdx1LugOf(node);
     emit(`<LaunchLugDiameter>${fmt(lug ? nnum(lug, 'outerRadius', 0.0022) * 2 * IN : 0)}</LaunchLugDiameter>`);
     emit(`<LaunchLugLength>${fmt(lug ? nnum(lug, 'length', 0.05) * IN : 0)}</LaunchLugLength>`);
-    emit('<RailGuideDiameter>0</RailGuideDiameter>');
-    emit('<RailGuideHeight>0</RailGuideHeight>');
-    emit('<LaunchShoeArea>0</LaunchShoeArea>');
+    hardwareXml([node]);
     emit(`<Location>${fmt(locM * IN)}</Location>`);
     emit('<Color>Black</Color>');
     emit('<BoattailLength>0</BoattailLength>');
@@ -2932,9 +3012,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     emit(`<InsideDiameter>${fmt((shoulder ? foreR(shoulder, 0.012) : nnum(tubes[0]!, 'outerRadius', 0.012)) * 2 * IN)}</InsideDiameter>`);
     emit('<LaunchLugDiameter>0</LaunchLugDiameter>');
     emit('<LaunchLugLength>0</LaunchLugLength>');
-    emit('<RailGuideDiameter>0</RailGuideDiameter>');
-    emit('<RailGuideHeight>0</RailGuideHeight>');
-    emit('<LaunchShoeArea>0</LaunchShoeArea>');
+    hardwareXml(tubes);
     // <Booster><Location> is the SHOULDER START, not the body start. The corpus
     // says so unambiguously — 2,4-D 70.875 with ShoulderLength 10, 38-54 38.5
     // with 4, 50k 48 with 4, Rockoon 26 with 10, and SS Wild Bash's second
@@ -3130,5 +3208,14 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   emit('</Simulation>');
   emit('</SimulationList>');
   emit('</RASAeroDocument>');
+  const noteHardware = (nodes: ComponentNode[]): void => {
+    for (const node of nodes) {
+      if ((node['rasaeroHardware'] === 'railguide' || node['rasaeroHardware'] === 'launchshoe') && !writtenHardware.has(node)) {
+        notes?.push(`“${noteField(node.name ?? 'RASAero hardware')}”: its rail-guide or launch-shoe fields are not kept. Its drag settings, pair count, dimensions after rounding, or supported tube's single guide-pair slot cannot be represented there; only grouped protuberance frontal area on a sustainer body tube can be saved, subject to rounding and two plate-angle slots. Other locations lose any nonzero drag it has. Save .ork to keep the part and check predicted apogee before flying the exported file.`);
+      }
+      noteHardware(node.children ?? []);
+    }
+  };
+  noteHardware(tree.components);
   return dryRun ? '' : lines.join('\n');
 }

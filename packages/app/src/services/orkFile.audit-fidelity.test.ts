@@ -9,6 +9,8 @@ import * as xmlUtil from './xmlUtil.js';
 import { importRkt } from './rocksimFile.js';
 import { importCdx1 } from './rasaeroFile.js';
 import { gzipSync } from 'fflate';
+import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
+import { resolveAssemblyRadius } from '../tree/assembly.js';
 
 const tube = '<bodytube><name>Tube</name><length>0.3</length><radius>0.05</radius><thickness>0.001</thickness></bodytube>';
 const stage = (parts = tube, extra = '') => `<stage>${extra}<subcomponents>${parts}</subcomponents></stage>`;
@@ -289,5 +291,22 @@ describe('lane A audit 2026-10-17 regression guards', () => {
     expect(r.storedSimulations).toHaveLength(1);
     expect(r.storedSimulations![0]).not.toHaveProperty('windAverage');
     expect(r.notes.join('\n')).not.toContain('<wind > speed>');
+  });
+});
+
+describe('S4a-b3 assembly radius fidelity', () => {
+  it.each(['podset', 'parallelstage'] as const)('keeps every desktop radius method on %s', type => {
+    for (const method of ['surface', 'coaxial', 'free', 'relative']) {
+      const pod: ComponentNode = { type, id: 'pod', radiusMethod: method, radiusOffset: 0.017,
+        children: [{ type: 'bodytube', length: 0.2, outerRadius: 0.012 }] };
+      const tree: RocketTree = { name: 'Radius', components: [{ type: 'stage', children: [
+        { type: 'bodytube', length: 0.6, outerRadius: 0.05, children: [pod] },
+      ] }] };
+      const xml = exportOrk({ name: 'Radius', tree });
+      expect(xml).toContain(`<radiusoffset method="${method}">`);
+      const again = importOrk(xml).tree.components[0]!.children![0]!.children![0]!;
+      expect(again['radiusMethod']).toBe(method);
+      expect(resolveAssemblyRadius(again, 0.05)).toBeCloseTo(resolveAssemblyRadius(pod, 0.05), 12);
+    }
   });
 });

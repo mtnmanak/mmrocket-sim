@@ -117,8 +117,14 @@ it('S1b-g10 uses integer stage count for measured mass', () => {
   expect(loaded.measured?.massKg).toBeCloseTo(0.1, 10);
   expect(loaded.notes.join(' ')).not.toContain('1.5-stage');
 });
-it.each(['RailGuideDiameter', 'RailGuideHeight', 'LaunchShoeArea'])('S1c-b2 discloses omitted %s', field => {
+it.each(['RailGuideDiameter', 'RailGuideHeight'])('S1c-b2 discloses an incomplete guide dimension: %s', field => {
   expect(importCdx1(cdx(`<${field}>0.2</${field}>`)).notes.join(' ')).toContain(field);
+});
+it('S1c-b2 imports launch-shoe frontal area as a pair of drag bumps', () => {
+  const loaded = importCdx1(cdx('<LaunchShoeArea>0.2</LaunchShoeArea>'));
+  expect(flat(loaded.tree.components).find(n => n['rasaeroHardware'] === 'launchshoe'))
+    .toMatchObject({ type: 'protuberance', count: 2 });
+  expect(loaded.notes.join(' ')).toContain('launch shoes');
 });
 it.each(['apogee', 'Unknown'])('S1c-b3 discloses unknown recovery event %s and uses apogee', event => {
   const loaded = importCdx1(cdx('', `<Recovery><Event1>True</Event1><EventType1>${event}</EventType1><DeviceType1>Parachute</DeviceType1><Size1>36</Size1><CD1>0.8</CD1><Altitude1>500</Altitude1></Recovery>`));
@@ -253,9 +259,10 @@ it('S1b-b1 imports pod subassemblies as an external chain with fins', () => {
   resetEngine();
   expect(() => OrkRocket.buildTree(engineTree(loaded.tree))).not.toThrow();
 }, 30_000);
-it('S1b-b2 discloses removed pod becoming active', () => {
+it('S1b-b2 omits a removed pod with a named note', () => {
   const loaded = importRkt(rkt(body.replace('</AttachedParts>', '<ExternalPod><Name>Removed pod</Name><Removed>1</Removed><AttachedParts><BodyTube><Len>100</Len><OD>20</OD></BodyTube></AttachedParts></ExternalPod></AttachedParts>')));
-  expect(loaded.notes.join(' ')).toMatch(/Removed pod.*[Rr]emoved.*active/);
+  expect(loaded.notes.join(' ')).toMatch(/Removed pod.*[Rr]emoved.*omitted/);
+  expect(flat(loaded.tree.components).some(n => n.name === 'Removed pod')).toBe(false);
 });
 it('S1b-b3 previews repacking against emitted parent', () => {
   const tree = { components: [{ type: 'stage' as const, children: [{ type: 'bodytube' as const, outerRadius: 0.05, length: 0.5, children: [{ type: 'tubecoupler' as const, outerRadius: 0.01, length: 0.1, children: [{ type: 'parachute' as const, diameter: 0.3, packedLength: 0.0075, packedRadius: 0.0075 }] }] }] }] };

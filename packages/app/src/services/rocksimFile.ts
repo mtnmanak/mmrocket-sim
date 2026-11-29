@@ -749,10 +749,28 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const chainInside = new Set<ComponentNode>();
   /** The stage being read, for a part left out of the stage itself. */
   let stageBeingRead = '';
+  const removedPods = new Set<XmlElement>();
+  const removedMountPods = new Map<string, string>();
+  // Shared by the attachment checks and the fin pre-scan: a removed subtree
+  // has no attachment, fin or motor semantics in the flown design.
+  const omitRemovedPod = (el: XmlElement): boolean => {
+    if (el.tagName !== 'ExternalPod' || num(el, 'Removed', 0) !== 1) return false;
+    if (!removedPods.has(el)) {
+      removedPods.add(el);
+      const name = text(el, ':scope > Name') ?? 'Pod';
+      notes.push(`“${noteField(name)}”: Removed=1; the pod and all attached parts are omitted. Their mass, drag and motors do not count in flight.`);
+      for (const mount of Array.from(el.querySelectorAll('BodyTube'))) {
+        const serial = text(mount, ':scope > SerialNo');
+        if (serial && num(mount, 'IsMotorMount', 0) === 1) removedMountPods.set(serial, name);
+      }
+    }
+    return true;
+  };
   // A part with no name is "an unnamed transition", not a transition called “unnamed”.
   const named = (word: string, n: string | null | undefined): string => (n ? `the ${word} “${noteField(n)}”` : `an unnamed ${word}`);
   /** Whether `parent` (null: the stage itself) can carry what `el` becomes; records the part left out if not. */
   const attachable = (el: XmlElement, parent: ComponentNode | null, chainOwner?: ComponentNode): boolean => {
+    if (omitRemovedPod(el)) return false;
     const kind = PART_KIND[el.tagName];
     if (!kind) return true; // Unknown tags go on to convertPart, which ignores them by name.
     const cls = parent === null && el.tagName === 'BodyTube' ? 'body' : kind.cls;
@@ -815,9 +833,16 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
 
   const convertPart = (el: XmlElement, parent: ComponentNode | null): ComponentNode | null => {
     const tag = el.tagName;
+    if (omitRemovedPod(el)) return null;
     const mk = (type: ComponentNode['type']): ComponentNode => {
       const node: ComponentNode = { type, id: freshId() };
       readCommon(el, node);
+      if (['parachute', 'streamer', 'shockcord'].includes(type)) {
+        for (const [field, packedTag] of [['packedLength', 'mmrsim-packed-length'], ['packedRadius', 'mmrsim-packed-radius']] as const) {
+          const value = num(el, packedTag, NaN) / LEN;
+          if (Number.isFinite(value) && value >= 0) node[field] = value;
+        }
+      }
       readPosition(el, node);
       return node;
     };
@@ -1140,8 +1165,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         const dia = num(el, 'Dia', NaN);
         if (Number.isFinite(dia)) {
           const packed = rktPackedChuteSize(parent, dia / LEN);
-          n['packedRadius'] = packed;
-          n['packedLength'] = packed;
+          n['packedRadius'] ??= packed;
+          n['packedLength'] ??= packed;
         }
         const cd = num(el, 'DragCoefficient', NaN);
         if (Number.isFinite(cd) && cd >= 0 && cd !== 0.75) n['cd'] = cd;
@@ -1255,7 +1280,6 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         // a strap-on booster (ParallelStage).
         const detachable = Math.round(num(el, 'Detachable', 0)) === 1;
         const n = mk(detachable ? 'parallelstage' : 'podset');
-        if (num(el, 'Removed', 0) === 1) cautionNote(notes, 'I06.removed-pod', `“${noteField(n.name ?? 'Pod')}”: Removed=1 is not applied. The pod remains active here, so its mass, drag and motors count in flight. Remove the pod before flying to match its removed state in the file.`);
         n['instanceCount'] = 1;
         n['radiusMethod'] = 'free';
         n['radiusOffset'] = num(el, 'RadialLoc', 0) / LEN;
@@ -1321,6 +1345,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     const pending = Array.from(slotEl?.children ?? []).reverse().map(el => ({ el, inFin: false }));
     while (pending.length) {
       const { el, inFin } = pending.pop()!;
+      if (omitRemovedPod(el)) continue;
       const group = fins.get(el.tagName);
       if (group) {
         refusePartCount(stageCount + ++fileFins);
@@ -1331,7 +1356,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     for (const group of fins.values()) {
       for (const fin of group) {
         const parts = Array.from(fin.children).filter(c => c.tagName === 'AttachedParts')
-          .flatMap(wrap => Array.from(wrap.children));
+          .flatMap(wrap => Array.from(wrap.children)).filter(part => !omitRemovedPod(part));
         if (!parts.length) continue;
         attachedFinCount++;
         if (attachedFinDetails.length >= 3) continue;
@@ -1346,8 +1371,10 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
             names.push(named(word, partName));
           }
           for (const c of Array.from(part.children)) {
-            if (c.tagName === 'AttachedParts') for (const attached of Array.from(c.children)) parts.push(attached);
-            else if (part.tagName === 'ExternalPod' && !POD_FIELDS.has(c.tagName)) parts.push(c);
+            if (c.tagName === 'AttachedParts') for (const attached of Array.from(c.children)) {
+              if (!omitRemovedPod(attached)) parts.push(attached);
+            }
+            else if (part.tagName === 'ExternalPod' && !POD_FIELDS.has(c.tagName) && !omitRemovedPod(c)) parts.push(c);
           }
         }
         attachedFinDetails.push(`${named(PART_KIND[fin.tagName]?.word ?? 'fin set', text(fin, ':scope > Name'))}: ${names.join('; ')}${parts.length > 5 ? `; and ${truncated ? 'at least ' : ''}${parts.length - 5} more parts` : ''}`);
@@ -1520,15 +1547,6 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     || (el.tagName === 'SimulationResultsList' && recordRoots.has(el.parentElement!)));
   const simEls = rawSimEls.filter(s => recordOwner(s.parentElement));
   const simulations = new Set(simEls);
-  const allEngineSets = rawEngineSets.filter(e => {
-    const parent = e.parentElement;
-    if (!parent) return false;
-    if (recordOwner(parent) || simulations.has(parent)) return true;
-    return /^Stage[123]Engines$/.test(parent.tagName)
-      && (recordOwner(parent.parentElement) || simulations.has(parent.parentElement!));
-  });
-  const acceptedSets = new Set(allEngineSets);
-  const simulationSets = new Map(simEls.map(s => [s, Array.from(s.querySelectorAll('EngineSet')).filter(e => acceptedSets.has(e))]));
   // readCommon runs before motorMount is set. Index only eligible mounts once
   // conversion is complete, so a ring sharing a serial cannot hide a mount.
   for (const node of mountsIn(components)) {
@@ -1539,7 +1557,33 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     if (mountSerialToNode.has(serial)) duplicateMountSerials.add(serial);
     mountSerialToNode.set(serial, node);
   }
-  const motorIndex = indexRocksimMotors(doc, design, simulationSets, notes, importedPartElements);
+  const eligibleEngineSets = rawEngineSets.filter(e => {
+    const parent = e.parentElement;
+    if (!parent) return false;
+    if (recordOwner(parent) || simulations.has(parent)) return true;
+    return /^Stage[123]Engines$/.test(parent.tagName)
+      && (recordOwner(parent.parentElement) || simulations.has(parent.parentElement!));
+  });
+  // Stored totals describe the original run, including motors on pods removed
+  // since it flew. Keep those sets as evidence, even though they cannot be loaded.
+  const eligibleSets = new Set(eligibleEngineSets);
+  const rawSimulationSets = new Map(simEls.map(s => [s, Array.from(s.querySelectorAll('EngineSet')).filter(e => eligibleSets.has(e))]));
+  const removedMotorNotes = new Set<string>();
+  const allEngineSets = eligibleEngineSets.filter(e => {
+    const serial = text(e, ':scope > MountSerialNo');
+    // A serial also used by a surviving mount remains subject to the usual
+    // mount/duplicate checks; it cannot identify an omitted assignment.
+    if (!serial || mountSerialToNode.has(serial) || !removedMountPods.has(serial)) return true;
+    const code = text(e, ':scope > EngineCode');
+    if (code) {
+      const note = `Motor “${noteField(code)}” assigned to mount serial “${noteField(serial)}” in removed pod “${noteField(removedMountPods.get(serial)!)}” is omitted; it is not loaded onto a surviving mount.`;
+      if (!removedMotorNotes.has(note)) { removedMotorNotes.add(note); notes.push(note); }
+    }
+    return false;
+  });
+  const acceptedSets = new Set(allEngineSets);
+  const simulationSets = new Map([...rawSimulationSets].map(([s, sets]) => [s, sets.filter(e => acceptedSets.has(e))]));
+  const motorIndex = indexRocksimMotors(doc, design, rawSimulationSets, notes, importedPartElements);
   const designRecoveryNotes: string[] = [];
   const designRecoveryDiagnostics = newDeploymentNotes();
   const designRecovery = readDeploymentEvents(design, recoverySerialToNode, designRecoveryNotes, num, units, duplicateRecoverySerials, designRecoveryDiagnostics);
@@ -3556,6 +3600,19 @@ export function exportRkt(input: RktExportInput): string {
     },
   ) => {
     const { mode, xb: xbEnd } = rocksimXb(node, parent);
+    if (['parachute', 'streamer', 'shockcord'].includes(node.type)) {
+      // RockSim has no packing fields. Keep these app-only dimensions before
+      // changing the parent, including subsequent saves after lifting a part;
+      // other readers still reconstruct their own size.
+      const length = nnum(node, 'packedLength', 0.025);
+      const radius = nnum(node, 'packedRadius', 0.0125);
+      const fallback = node.type === 'parachute'
+        ? rktPackedChuteSize(parent, nnum(node, 'diameter', 0.3) / Math.sqrt(rktRecoveryCount(node))) : null;
+      if (liftedXb.has(node) || length !== (fallback ?? 0.025) || radius !== (fallback ?? 0.0125)) {
+        emit(`<mmrsim-packed-length>${length * LEN}</mmrsim-packed-length>`);
+        emit(`<mmrsim-packed-radius>${radius * LEN}</mmrsim-packed-radius>`);
+      }
+    }
     if ((node.type === 'bodytube' || node.type === 'innertube')
       && (node['boreAssumed'] === true || node['boreAssumed'] === false)) {
       emit(`<mmrsim-bore-assumed>${String(node['boreAssumed'])}</mmrsim-bore-assumed>`);
@@ -3945,7 +4002,7 @@ export function exportRkt(input: RktExportInput): string {
             emitPart(kid, node);
           }
           notes?.push(`“${noteField(node.name ?? 'Tube coupler')}”: its ${kids.length === 1 ? 'part goes' : `${kids.length} parts go`}`
-            + ' into the tube around it at the same front positions — RockSim keeps no parts inside a coupler. Recovery devices can reopen with different packed dimensions and CG; check the save losses.');
+            + ' into the tube around it at the same front positions — RockSim keeps no parts inside a coupler. The app keeps their packed dimensions in extra fields; other readers ignore those fields and can change recovery dimensions and CG. Check the save losses before flying in another program.');
         }
         break;
       }
