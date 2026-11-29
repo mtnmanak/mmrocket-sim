@@ -3,6 +3,7 @@ import { DEPLOY_EVENTS, FIELDS } from '../tree/schema.js';
 import { foldDeployEvent, flownDeployEvent } from '../tree/deployEvent.js';
 import type { IgnitionTuple, SeparationTuple } from '../model/design.js';
 import { INITIAL_UNITS, noticeQuantity } from '../prefs/units.js';
+import { nameOr } from '../tree/treeModel.js';
 
 /**
  * A recovery device whose flight configuration OVERRIDES its own deployment
@@ -80,7 +81,7 @@ export function deployOverrideNote(overrides: readonly DeployOverride[], configN
   }
   const where = configName ? `Flight configuration “${noteField(configName)}”` : 'The flight configuration this file opens with';
   const lines = [...groups.values()].map(({ o, n }) =>
-    `${noteField(o.name)}${n > 1 ? ` (×${n})` : ''} flies at ${describeDeployment(o.flown, altitudeUnit)}, `
+    `${noteField(nameOr({ type: o.kind === 'streamer' ? 'streamer' : 'parachute', name: o.name }, o.kind === 'streamer' ? 'Streamer' : 'Parachute'))}${n > 1 ? ` (×${n})` : ''} flies at ${describeDeployment(o.flown, altitudeUnit)}, `
     + `not at its own setting (${describeDeployment(o.own, altitudeUnit, true)})`);
   // Both settings are shown, and edited, in the Recovery section of Motors &
   // Configuration since CFG-3 (ruling D2a); Design shows them read-only.
@@ -110,6 +111,7 @@ export function flightParameterOverrideNote(
   const where = configName ? `Flight configuration “${noteField(configName)}”` : 'The flight configuration this file opens with';
   const component = kind === 'separation' ? 'stage' : 'mount';
   const panel = kind === 'separation' ? 'Stages section on Motors & Configuration' : 'motor card on Motors & Configuration';
-  return `${where} overrides ${kind} for ${noteField(name)}: it uses ${describe(flown)}, not the ${component}'s own setting (${describe(own, true)}). `
+  const displayName = nameOr({ type: kind === 'separation' ? 'stage' : 'innertube', name }, kind === 'separation' ? 'Stage' : 'Motor mount');
+  return `${where} overrides ${kind} for ${noteField(displayName)}: it uses ${describe(flown)}, not the ${component}'s own setting (${describe(own, true)}). `
     + `The ${panel} shows both; Reset to own setting there returns this configuration to the ${component}'s own setting.`;
 }

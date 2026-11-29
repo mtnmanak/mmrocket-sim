@@ -236,7 +236,7 @@ describe('the design-site longitude check', () => {
   it('fetches the opposite longitude on click and applies its FULL precision only on Apply', async () => {
     await reviewLem();
     expect(q<HTMLInputElement>('input[aria-label="Apply Winds aloft"]')!.checked).toBe(true);
-    expect(q('.wind-profile-table')!.textContent).toContain('90.0° E');
+    expect(q('.wind-profile-table')!.textContent).toContain('90° E');
     await click(button('Fetch for 80.127° W instead'));
     expect(applied).toEqual([]);
     expect(LEM_SITE.longitudeDeg).toBe(80.126879);
@@ -245,8 +245,8 @@ describe('the design-site longitude check', () => {
     expect(q('.weather-chosen')!.textContent).toContain('26.380° N, 80.127° W');
     expect(host.textContent).not.toContain('Check the longitude’s sign.');
     expect(host.textContent).toContain('ground here 4 m');
-    expect(q('.wind-profile-table')!.textContent).toContain('180.0° S');
-    expect(q('.wind-profile-table')!.textContent).not.toContain('90.0° E');
+    expect(q('.wind-profile-table')!.textContent).toContain('180° S');
+    expect(q('.wind-profile-table')!.textContent).not.toContain('90° E');
     for (const url of urls.filter((u) => u.includes('/v1/forecast'))) {
       expect(new URL(url).searchParams.get('hourly')!.split(',')).toEqual([...HOURLY_VARS, ...ALOFT_VARS, ...SKY_VARS]);
     }
@@ -1327,7 +1327,7 @@ describe('winds aloft review', () => {
     await review();
     expect(q<HTMLInputElement>('input[aria-label="Apply Winds aloft"]')!.checked).toBe(true);
     expect(q('.wind-profile')!.textContent).toContain('2 levels to 80 m (262.5 ft) above ground, strongest');
-    expect(q('.wind-profile-table')!.textContent).toContain('10.0° N');
+    expect(q('.wind-profile-table')!.textContent).toContain('10° N');
     expect(urls).toHaveLength(2);
     await click(button('Apply'));
     const { patch, snapshot } = applied[0]!;

@@ -3976,7 +3976,12 @@ export function App() {
   // batch never runs across staged rockets (combinatorics).
   const primaryLabel = primaryMountId && !refusedMountIds.includes(primaryMountId)
     ? overrideFor(mountMotors, primaryMountId)?.label : undefined;
-  const assignedCopies = installedAssigned.reduce((sum, [id]) => sum + mountMotorCount(tree, id), 0);
+  const assignedCopies = useMemo(() => installedAssigned.reduce((sum, [id]) => sum + mountMotorCount({ components: tree.components }, id), 0),
+    [installedAssigned, tree.components]);
+  const installedMotorLabel = useMemo(() => installedAssigned.map(([id, mm]) => {
+    const count = mountMotorCount({ components: tree.components }, id);
+    return `${count > 1 ? `${count}× ` : ''}${mm.label}`;
+  }).join(' + ') || undefined, [installedAssigned, tree.components]);
   const displayMountNames = useMemo(() => mountNamesOf(mounts), [mounts]);
   const assignedCount = assigned.length;
   // The strip's Flight item (CFG-SPEC B3): the configuration Launch flies,
@@ -4142,7 +4147,7 @@ export function App() {
         info={built.info}
         cd={designCd}
         recovery={recovery}
-        motorLabel={installedAssigned.map(([id, mm]) => `${mountMotorCount(tree, id) > 1 ? `${mountMotorCount(tree, id)}× ` : ''}${mm.label}`).join(' + ') || undefined}
+        motorLabel={installedMotorLabel}
       /> : <Note tier="caution" as="p">Complete-loadout mass, CG, CP and stability unavailable: a motor was omitted from the build.
         With all assigned motors, the rocket can have more mass and less stability margin.</Note>}
       {lastRun && <FlightLoadStats run={lastRun} />}

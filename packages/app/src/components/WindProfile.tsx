@@ -35,7 +35,7 @@ export function WindProfileTable({ levels, surfaceFromDeg }: {
         const bearing = ((relative + (surfaceFromDeg ?? 0)) % 360 + 360) % 360;
         return <tr key={l.altitude}><td>{fmtAltitude(prefs.units.altitude, l.altitude)}</td>
           <td>{fmtSi('windspeed', prefs.units.windspeed, l.speed)}</td><td>{fmtSi('angle', prefs.units.angle, l.direction, prefs.units.angle === '°' ? 1 : 3)}{prefs.units.angle === '°' ? '' : ' '}{prefs.units.angle}</td>
-          {surfaceFromDeg !== undefined && <td>{bearing.toFixed(1)}° {compassPoint(bearing)}</td>}</tr>;
+          {surfaceFromDeg !== undefined && <td>{fmtSi('angle', '°', bearing * Math.PI / 180, 1)}° {compassPoint(bearing)}</td>}</tr>;
       })}</tbody>
     </table>
   </div>;

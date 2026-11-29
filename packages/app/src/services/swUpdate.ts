@@ -279,10 +279,10 @@ export function createSwUpdateStore() {
   }
   return {
     start,
-    registrationUnavailable: (reload: () => void, controlled: () => boolean) => {
+    registrationUnavailable: (reload: () => void, _controlled: () => boolean) => {
       if (registered) return;
       // Install only after registration definitively failed, never during its race.
-      apply = () => { if (controlled()) publish('failed'); else reload(); return Promise.resolve(); };
+      apply = () => { reload(); return Promise.resolve(); };
     },
     applyUpdate: () => pendingReload ? resumeReload(true) : apply(),
     deferReload: (repair: (requested: boolean) => Promise<'retry' | 'continue'>) => {

@@ -497,7 +497,7 @@ const CONTAINER_TYPES = new Set(['stage', 'podset', 'parallelstage']);
  * telling them a stage above is standing in for the lot — exactly the
  * "confusion up and down the hierarchical stack" the owner flagged.
  */
-function SubcomponentsToggle({ tree, node, quantity, valueKey, flagKey, onPatch, fmtValue }: {
+function SubcomponentsToggle({ tree, node, quantity, valueKey, flagKey, onPatch, fmtValue, disabled = false }: {
   tree: RocketTree;
   node: ComponentNode;
   quantity: string;
@@ -506,13 +506,14 @@ function SubcomponentsToggle({ tree, node, quantity, valueKey, flagKey, onPatch,
   onPatch: (patch: Partial<ComponentNode>) => void;
   /** Formats the ancestor's figure, so the note states the value that FLIES (D7 §5, P01). */
   fmtValue?: (v: number) => string;
+  disabled?: boolean;
 }) {
   // suppressingAncestor's own reading of an override (audit row 522).
   const active = numOpt(node, valueKey) !== undefined;
   const hasChildren = (node.children?.length ?? 0) > 0;
   const blocker = node.id ? suppressingAncestor(tree, node.id, flagKey, valueKey) : null;
 
-  if (blocker) {
+  if (blocker && !disabled) {
     // Shown whether or not THIS component has a value of its own: its geometry
     // is being stood in for either way, so the explanation is owed regardless.
     return (
@@ -533,6 +534,7 @@ function SubcomponentsToggle({ tree, node, quantity, valueKey, flagKey, onPatch,
     <div className="field-label-help"><label className="override-subs">
       <input
         type="checkbox"
+        disabled={disabled}
         checked={node[flagKey] === true}
         onChange={(e) => onPatch({ [flagKey]: e.target.checked || undefined })}
         aria-label={`Use this ${quantity} override instead of everything inside this component`}
@@ -1122,6 +1124,11 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
     const maxUi = f.unit === 'count'
       ? maxCount
       : inputMaxSi !== undefined ? Math.ceil(toDisplay(inputMaxSi) * 1e4) / 1e4 : undefined;
+    // Keep the exact rail-button floor: NumField recognizes its displayed
+    // minimum and focus seed without admitting other below-minimum drafts.
+    const minUi = f.unit === 'count' ? (f.smin ?? 1)
+      : node.type === 'railbutton' && f.key === 'totalHeight' && limit
+        ? toDisplay(limit.hmin) : undefined;
 
     const label = asDiameter
       ? f.label.replace(/radius/gi, (m) => (m[0] === 'R' ? 'Diameter' : 'diameter'))
@@ -1259,7 +1266,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           step={step}
           allowNegative={allowNegative}
           integer={f.unit === 'count'}
-          min={f.unit === 'count' ? (f.smin ?? 1) : undefined}
+          min={minUi}
           max={maxUi}
           validate={(v) => Number.isFinite(fromDisplay(v)) && (f.key !== 'filletDensity' || v > 0)}
           clampToMax={f.unit === 'count'}
@@ -2242,6 +2249,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             <div className="field-label-help"><label htmlFor={idFor('overrideCD')}>
               Drag coefficient (Cd){node.type.endsWith('finset') ? ' — per fin' : ''}
             </label>{definition('overrideCD', 'Cd override')}</div>
+            <fieldset disabled={['innertube', 'tubecoupler', 'centeringring', 'bulkhead', 'engineblock', 'masscomponent', 'parachute', 'streamer', 'shockcord'].includes(node.type)}
+              style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <NumField
               id={idFor('overrideCD')}
               ariaLabel={`Drag coefficient (Cd) override${node.type.endsWith('finset') ? ' — per fin' : ''}`}
@@ -2253,10 +2262,12 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                 ? { overrideCD: undefined, overrideSubcomponentsCD: undefined }
                 : { overrideCD: v })}
             />
+            </fieldset>
             <SubcomponentsToggle
               tree={tree}
               node={node}
               quantity="Cd"
+              disabled={['innertube', 'tubecoupler', 'centeringring', 'bulkhead', 'engineblock', 'masscomponent', 'parachute', 'streamer', 'shockcord'].includes(node.type)}
               valueKey="overrideCD"
               flagKey="overrideSubcomponentsCD"
               onPatch={onPatch}

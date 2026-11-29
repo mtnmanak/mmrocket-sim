@@ -1,7 +1,7 @@
 import { noteField } from './noteField.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { getCatalogue, matchDbMotor, manufacturerMatches, type MotorDbEntry } from './motorDb.js';
-import { asStageNodes, stageDefaultName } from '../tree/treeModel.js';
+import { asStageNodes, nameOr, stageDefaultName } from '../tree/treeModel.js';
 import { num, numOpt } from '../tree/nodeNum.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import { motorLengthLossNotes } from '../tree/motorLength.js';
@@ -72,7 +72,7 @@ function lostLaunchFields(format: LossyFormat, launch: LaunchConditions): string
 const planar = (n: ComponentNode) => ['trapezoidfinset', 'freeformfinset', 'ellipticalfinset'].includes(n.type);
 const has = (n: ComponentNode, ...keys: string[]) => keys.some(k => n[k] !== undefined && n[k] !== null);
 const nonzero = (n: ComponentNode, ...keys: string[]) => keys.some(k => num(n, k, 0) !== 0);
-const named = (n: ComponentNode) => `“${noteField(n.name ?? n.type)}”`;
+const named = (n: ComponentNode) => `“${noteField(nameOr(n, n.type))}”`;
 function losesTrailingEdge(n: ComponentNode): boolean {
   const te = num(n, 'airfoilTeDiamond', 0);
   if (te === 0 || n['airfoilSection'] === 'hexagonal') return false;

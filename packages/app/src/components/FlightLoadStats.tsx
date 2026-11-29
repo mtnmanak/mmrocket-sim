@@ -11,6 +11,14 @@ export function FlightLoadStats({ run }: { run: SimRun }) {
   const digits = (v: number | null, places: number) => v != null && Number.isFinite(v) ? v.toFixed(places) : '—';
   const at = (p: LoadPeak) => `${digits(p.time, 3)} s; ${p.altitude == null ? '—' : fmtSi('altitude', u.altitude, p.altitude)} ${u.altitude} AGL`;
   const pressure = (v: number) => Number.isFinite(v) ? fmtSig(siToUi('pressure', u.pressure, v), 4, 3) : '—';
+  const alpha = (v: number | null) => {
+    if (v == null || !Number.isFinite(v)) return '—';
+    // Below one microradian, show zero rather than quaternion drift. Larger
+    // sub-resolution readings keep three significant figures in this table.
+    if (Math.abs(v) < 1e-6) return '0';
+    const rounded = fmtSi('angle', u.angle, v, u.angle === '°' ? 1 : 3);
+    return rounded === '0' ? fmtSig(siToUi('angle', u.angle, v), 3, 3) : rounded;
+  };
   const q = run.loads?.maxQ, qa = run.loads?.maxQAlpha;
   const unavailable = run.loads ? 'Unavailable in this flight window' : 'Unavailable — launch again';
   return <div>
@@ -26,7 +34,7 @@ export function FlightLoadStats({ run }: { run: SimRun }) {
       <tr><td className="simdet-label">Max q·α</td>
         <td>{qa ? `${pressure(Number.isFinite(qa.value) ? siToUi('angle', u.angle, qa.value) : NaN)} ${u.pressure}·${u.angle} at ${at(qa)}` : unavailable}</td></tr>
       {qa && <tr><td className="simdet-label">At max q·α</td>
-        <td>Mach {digits(qa.mach, 3)}; α {qa.aoa == null || !Number.isFinite(qa.aoa) ? '—' : fmtSi('angle', u.angle, qa.aoa, u.angle === '°' ? 1 : 3)}{u.angle === '°' ? '' : ' '}{u.angle}</td></tr>}
+        <td>Mach {digits(qa.mach, 3)}; α {alpha(qa.aoa)}{u.angle === '°' ? '' : ' '}{u.angle}</td></tr>}
     </tbody></table>
     <p className="simdet-comments">Normal force on the airframe scales with q·α at small angles of attack.</p>
   </div>;

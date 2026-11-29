@@ -139,6 +139,7 @@ export function NumField({
    * its text, are the parent's.
    */
   const [ownText, setOwnText] = useState<ReadonlySet<string>>(NO_TEXT);
+  const [focusSeed, setFocusSeed] = useState<{ text: string; value: number | undefined } | null>(null);
 
   const lowBound = min !== undefined ? min : (allowNegative ? undefined : 0);
   /**
@@ -156,10 +157,21 @@ export function NumField({
     const t = s.trim();
     let v = ownText.has(t) ? readDecimal(t, false) : readDecimal(s);
     if (v === null) return null;
-    if ((capped || !clampToBounds) && lowBound !== undefined && v < lowBound) return null;
+    // The text this field remembered for a draft it snapped to this exact
+    // bound (see change()) stays that bound's alias even after the displayed
+    // precision changes. The value check retires it when the bound moves.
+    const ownAlias = (bound: number) => lastTyped.current?.value === bound && t === lastTyped.current.text;
+    if ((capped || !clampToBounds) && lowBound !== undefined) {
+      // Only the displayed fractional floor and this field's own seed or
+      // remembered text for that exact floor are aliases. Other smaller drafts
+      // remain refused. Zero/integer minima read back exactly; unchanged.
+      if (!Number.isInteger(lowBound) && (v === Number(fmtFieldValue(lowBound, prefs.fieldPrecision))
+        || (focusSeed?.value === lowBound && t === focusSeed.text) || ownAlias(lowBound))) v = lowBound;
+      else if (v < lowBound) return null;
+    }
     if (capped && max !== undefined) {
       // Typing the displayed ceiling must still reach the exact stored limit.
-      if (v === Number(fmtFieldValue(max, prefs.fieldPrecision))) v = max;
+      if (v === Number(fmtFieldValue(max, prefs.fieldPrecision)) || ownAlias(max)) v = max;
       else if (v > max) return null;
     }
     if (integer && !Number.isInteger(v)) return null;
@@ -217,7 +229,14 @@ export function NumField({
       // remembered as "1.625", the form the field's own text is read back in
       // (a literal comma + three digits reads as a thousands group there).
       // String() of the parsed number keeps every typed digit.
-      lastTyped.current = { text: String(v), value: v };
+      // A draft snapped to a bound (its displayed alias, e.g. "-76" at a
+      // -76.00000000000006 floor or "3.142" at a Math.PI ceiling) is remembered
+      // as the TYPED number with the exact bound as its value: refocus shows
+      // the alias, which snaps again, never the bound's float noise, and never
+      // a 12-digit rounding that can fall just outside the bound.
+      const t = s.trim();
+      const raw = ownText.has(t) ? readDecimal(t, false) : readDecimal(s);
+      lastTyped.current = { text: String(raw !== null && raw !== v ? raw : v), value: v };
       onCommit(v, focused);
     }
     else if (clampToBounds) {
@@ -283,7 +302,7 @@ export function NumField({
     // step works off it. Unfocused, the parent's re-render with the committed
     // value is what the box shows — see `focused` above.
     if (focused) {
-      const text = String(next);
+      const text = next === lowBound && !Number.isInteger(next) ? fmtDisplay(next) : String(next);
       setOwnText((prev) => new Set(prev).add(text));
       setDraft(text);
     }
@@ -308,12 +327,14 @@ export function NumField({
           onEditStart?.();
           const seed = fmtEdit(value);
           setFocused(true);
+          setFocusSeed({ text: seed, value });
           setOwnText(new Set([fmtDisplay(value), seed]));
           setDraft(seed);
         }}
         onChange={(e) => change(e.target.value)}
         onBlur={() => {
           setFocused(false); setDraft(null); setOwnText(NO_TEXT);
+          setFocusSeed(null);
           if (!cancelled.current) onEditEnd?.();
         }}
         onKeyDown={(e) => {

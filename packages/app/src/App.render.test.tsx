@@ -63,6 +63,11 @@ vi.mock('./services/exportAssembly.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./services/exportAssembly.js')>();
   return { ...real, flightExportInput: vi.fn(real.flightExportInput) };
 });
+vi.mock('./tree/treeModel.js', async importOriginal => {
+  const real = await importOriginal<typeof import('./tree/treeModel.js')>();
+  return { ...real, mountMotorCount: vi.fn(real.mountMotorCount) };
+});
+import { mountMotorCount } from './tree/treeModel.js';
 vi.mock('./services/buildAllowance.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./services/buildAllowance.js')>();
   return {
@@ -421,6 +426,18 @@ describe('a keystroke in the Rocket name re-runs none of the five memos row 513 
     provenance: vi.mocked(designMatchKeyOf).mock.calls.length,
     mountSizes: vi.mocked(classLabel).mock.calls.length,
   });
+
+  it('S2-1 reuses assigned-copy counts and installed labels on unrelated renders', async () => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'the starter motor to be autosaved');
+    await settle(50);
+    const before = vi.mocked(mountMotorCount).mock.calls.length;
+    expect(before).toBeGreaterThan(0);
+    await act(async () => button(host, 'Save As / Export').click());
+    expect(vi.mocked(mountMotorCount).mock.calls.length).toBe(before);
+    await act(async () => button(host, 'Save As / Export').click());
+    expect(vi.mocked(mountMotorCount).mock.calls.length).toBe(before);
+  }, 30000);
 
   it('reuses flight export assembly for name and notes edits with 500 stored runs', async () => {
     await seedStarterSession();

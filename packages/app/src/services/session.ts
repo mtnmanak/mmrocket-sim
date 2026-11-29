@@ -841,6 +841,11 @@ function readSession(restoreRoot: boolean): SessionState | null {
       let repaired = false;
       for (const key of ['massKg', 'cgM'] as const) {
         const value = s.measured[key];
+        if (value !== null && Number.isFinite(value) && value < 0) {
+          s.measured[key] = null;
+          repaired = true;
+          continue;
+        }
         if (key === 'cgM' && Number.isFinite(value) && value !== null && value > MAX_DIMENSION_M) {
           s.measured[key] = MAX_DIMENSION_M;
           cautionNote(s.treeRestoreNotes ??= [], 'G04.measurements-reset', 'Stored measured CG was above the length limit and was reduced; check the measurement before flying.');
@@ -856,7 +861,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
           repaired = true;
         }
       }
-      if (repaired) cautionNote(s.treeRestoreNotes ??= [], 'G04.measurements-reset', 'Unreadable measurements were cleared; enter the measured mass and CG again.');
+      if (repaired) cautionNote(s.treeRestoreNotes ??= [], 'G04.measurements-reset', 'Unreadable or negative measurements were cleared; enter the measured mass and CG again before flying.');
     }
     if (s.weather !== undefined) {
       const w = validWeatherSnapshot(s.weather);

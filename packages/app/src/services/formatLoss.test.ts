@@ -249,6 +249,35 @@ const input = (node?: ComponentNode): FormatLossInput => ({
   ] }] }, launch: { ...DEFAULT_CONDITIONS }, motors: {}, configs: [], activeConfigId: null,
   measured: { massKg: null, cgM: null }, flightData: {},
 });
+
+it.each(['', '  '])('S7b-g4 r2 names cleared components in loss previews (%j)', name => {
+  const d = input();
+  d.tree.components.push({ type: 'stage', name, separationEvent: 'never', children: [
+    { type: 'bodytube', length: 0.2, outerRadius: 0.03 },
+  ] });
+  expect(checkFormatLoss('cdx1', d).losses.join(' ')).toContain('Separation “stage”:');
+});
+
+it.each([['rkt', exportRkt], ['cdx1', exportCdx1]] as const)('S7b-g4 r2 names cleared components in the %s writer', (_format, writer) => {
+  for (const name of ['', '  ']) {
+    const d = input({ type: 'tubehole', name } as unknown as ComponentNode);
+    const body = d.tree.components[0]!.children![0]!;
+    body.name = name;
+    body.overrideMass = 1;
+    body.overrideSubcomponentsMass = true;
+    body.children!.push({ type: 'parachute', id: 'chute', name, deployEvent: 'apogee' });
+    d.tree.components.push({ type: 'stage', name, separationEvent: 'never', children: [
+      { type: 'bodytube', length: 0.2, outerRadius: 0.03 },
+    ] });
+    const notes: string[] = [];
+    writer({ name: 'Blank names', tree: d.tree, motors: {}, notes, dryRun: true,
+      overrides: { deployments: { chute: { deployEvent: 'altitude', deployAltitude: 100, deployDelay: 0 } } } });
+    expect.soft(notes.join(' ')).toContain('Tube hole “Hole”');
+    expect.soft(notes.join(' ')).not.toContain('“”');
+    expect.soft(notes.join(' ')).not.toContain('“  ”');
+    expect.soft(notes.join(' ')).toContain(writer === exportRkt ? '“bodytube”: its mass override covers' : '“Parachute”: the parachute');
+  }
+});
 const line = (format: LossyFormat, data: FormatLossInput, text: string) =>
   checkFormatLoss(format, data).losses.some(l => l.includes(text));
 

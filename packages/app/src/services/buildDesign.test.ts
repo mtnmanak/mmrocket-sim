@@ -76,6 +76,50 @@ const SPEC: MotorSpec = {
   cgX: 0.035, ejectionDelay: 5,
 };
 
+it.each([false, true])('HF19 r2 preserves the primary refusal reason and assigned order (later failure %s)', laterFailure => {
+  const { input, mount } = starter({ event: 'automatic', delay: 0 }, null);
+  // The loaded sample fits, but a later near-limit sample overflows after shifting.
+  const mm = input.assigned[0]![1];
+  mm.spec = { ...SPEC, masses: [1, 1e15, 1] };
+  mm.padMassKg = 4;
+  mm.padMassWeighedWith = undefined;
+  const healthy: MountMotor = { ...mm, spec: SPEC, padMassKg: undefined };
+  input.tree.components[0]!.children!.push({ type: 'innertube', id: 'healthy', motorMount: true });
+  input.assigned = [...input.assigned, ['healthy', healthy]];
+  if (laterFailure) {
+    input.tree.components[0]!.children!.push({ type: 'innertube', id: 'refused', motorMount: true });
+    input.assigned = [...input.assigned, ['refused', { ...healthy, spec: { ...SPEC, masses: [1e16, 1, 1] } }]];
+  }
+  const installed = new Map<string, MotorSpec>();
+  const factory = recordingFactory({ massEmpty: 2 });
+  const handles: HandleFactory<BuildHandle> = {
+    reset: () => { installed.clear(); factory.handles.reset(); },
+    build: tree => ({ ...factory.handles.build(tree), setMotorById: (id, spec) => { installed.set(id, spec); } }),
+  };
+  const result = buildDesign(input, handles);
+  expect(result).not.toHaveProperty('error');
+  if ('error' in result) throw new Error(result.error);
+  expect(result.motorFailures.map(f => f.mountId)).toEqual(laterFailure ? [mount, 'refused'] : [mount]);
+  expect(result.motorFailures[0]!.text).toContain('left off');
+  expect([...installed.keys()]).toEqual(['healthy']);
+  expect(result.hardware).toEqual({ state: 'none', why: 'no-motor' });
+});
+
+it.each([5000, 5001])('A25:7-2 enforces the stored-outline budget before invoking the kernel build (%s points)', count => {
+  const { input } = starter({ event: 'automatic', delay: 0 }, null);
+  input.tree.components[0]!.children!.push({ type: 'freeformfinset', name: 'Retained fin',
+    points: Array.from({ length: count }, (_, i) => [i / count, Math.sin(Math.PI * i / (count - 1)) / 10]) });
+  const { handles, calls } = recordingFactory();
+  const result = buildDesign(input, handles);
+  if (count > 5000) {
+    expect(result).toHaveProperty('error', expect.stringMatching(/Retained fin.*5,000/));
+    expect(calls).toEqual([]);
+  } else {
+    expect(result).not.toHaveProperty('error');
+    expect(calls).toContainEqual(['build']);
+  }
+});
+
 it.each([null, 0.05])('J23 discloses loaded motor length and bore, limit %s', limit => {
   const { input } = starter({ event: 'automatic', delay: 0 }, null);
   const node = motorMounts(input.tree)[0]!;

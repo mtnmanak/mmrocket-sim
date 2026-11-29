@@ -3268,7 +3268,7 @@ function subtreeOverrideNotes(stages: readonly ComponentNode[]): string[] {
       const cg = n['overrideSubcomponentsCG'] === true && numOpt(n, 'overrideCGX') !== undefined;
       if ((mass || cg) && (n.children ?? []).length > 0) {
         const both = mass && cg;
-        out.push(`“${noteField(n.name ?? n.type)}”: its ${both ? 'mass and CG overrides cover' : `${mass ? 'mass' : 'CG'} override covers`}`
+        out.push(`“${noteField(nameOr(n, n.type))}”: its ${both ? 'mass and CG overrides cover' : `${mass ? 'mass' : 'CG'} override covers`}`
           + ' the parts inside it, which a .rkt cannot say. RockSim, desktop OpenRocket and this app '
           + (mass ? `add those parts' own mass on top${cg ? ', at their own CG' : ''}` : 'leave those parts at their own CG')
           + ` when the file is opened. Save a .ork file to keep ${both ? 'them' : 'it'}.`);
@@ -3289,7 +3289,7 @@ export function exportRkt(input: RktExportInput): string {
   notes?.push(...simulationExtensionLossNotes(tree, '.rkt'));
   const noteHoles = (nodes: ComponentNode[]) => {
     for (const n of nodes) {
-      if ((n.type as string) === 'tubehole') notes?.push(`Tube hole “${noteField(n.name ?? 'Hole')}” (fabrication only) is omitted; save .ork to keep it.`);
+      if ((n.type as string) === 'tubehole') notes?.push(`Tube hole “${noteField(nameOr(n, 'Hole'))}” (fabrication only) is omitted; save .ork to keep it.`);
       noteHoles(n.children ?? []);
     }
   };
@@ -3335,7 +3335,7 @@ export function exportRkt(input: RktExportInput): string {
         : event === 'apogee' ? 4 : event === 'altitude' ? 5 : null;
       if (type === null || delay < 0 || (event !== 'ejection' && delay !== 0)
         || (event === 'altitude' && altitude <= 0)) {
-        throw new Error(`Recovery device “${noteField(node.name ?? node.type)}”: .rkt cannot faithfully save `
+        throw new Error(`Recovery device “${noteField(nameOr(node, node.type))}”: .rkt cannot faithfully save `
           // In the user's unit, as the import's recovery line quotes it: this
           // printed the stored metres with a hard-coded "m".
           + `${event} deployment${event === 'altitude' ? ` at ${deployAltitudeText(altitude, distanceUnit)}` : ''}`
@@ -3361,7 +3361,7 @@ export function exportRkt(input: RktExportInput): string {
     const collectRadialParts = (nodes: readonly ComponentNode[]) => {
       for (const n of nodes) {
         if (['parachute', 'streamer', 'shockcord', 'masscomponent'].includes(n.type)
-          && nnum(n, 'radialPosition', 0) !== 0) radialParts.push(`“${noteField(n.name ?? n.type)}”`);
+          && nnum(n, 'radialPosition', 0) !== 0) radialParts.push(`“${noteField(nameOr(n, n.type))}”`);
         collectRadialParts(n.children ?? []);
       }
     };
@@ -3743,12 +3743,12 @@ export function exportRkt(input: RktExportInput): string {
         : useKnown ? (opts?.massAt ?? info?.cgX ?? 0) * LEN : 0;
     if (massOv !== undefined && massOv > 0 && cgOv === undefined && !pt
       && node.type !== 'shockcord' && useKnown && (!info || knownCG > 0)) {
-      notes?.push(`“${noteField(node.name ?? dfltName)}”: saving a mass-only override also pins the current computed CG on reopening. `
+      notes?.push(`“${noteField(nameOr(node, dfltName))}”: saving a mass-only override also pins the current computed CG on reopening. `
         + 'Later size edits will not move that balance point until you clear the CG override. Save as .ork to keep CG computed; check mass, CG and stability before flying.');
     }
     if (massOv === undefined && cgOv !== undefined && !unpinnedRecovery && !pt
       && useKnown && (!info || knownMass > 0)) {
-      notes?.push(`“${noteField(node.name ?? dfltName)}”: saving a CG-only override also pins the current computed mass on reopening. `
+      notes?.push(`“${noteField(nameOr(node, dfltName))}”: saving a CG-only override also pins the current computed mass on reopening. `
         + 'Later size or material edits will not change that mass until you clear the mass override. Save as .ork to keep mass computed; check mass, CG and stability before flying.');
     }
     emit(`<KnownCG>${knownCG}</KnownCG>`);
@@ -3850,7 +3850,7 @@ export function exportRkt(input: RktExportInput): string {
           return nnum(node, `${key}Length`, 0) > 0
             && (nnum(node, `${key}Thickness`, 0) !== wall || node[`${key}Capped`] === true);
         })) {
-          notes?.push(`Transition “${noteField(node.name ?? 'Transition')}”: .rkt uses the body wall thickness for both shoulders`
+          notes?.push(`Transition “${noteField(nameOr(node, 'Transition'))}”: .rkt uses the body wall thickness for both shoulders`
             + ' (solid shoulders on a filled part) and cannot keep their end caps. Use .ork to preserve them.');
         }
         common(node, parent, 'Transition');
@@ -3968,7 +3968,7 @@ export function exportRkt(input: RktExportInput): string {
           : node.type === 'centeringring' ? nnum(node, 'innerRadius', Math.min(ctx.mountOuterRadius ?? 0, od))
           : nnum(node, 'innerRadius', Math.max(0, od - kernelNum(node, 'thickness')));
         if (node.type === 'centeringring' && usage === 0 && numOpt(node, 'innerRadius') === 0) {
-          notes?.push(`“${noteField(node.name ?? 'Centering ring')}”: a solid centering ring is saved with inside diameter 0, `
+          notes?.push(`“${noteField(nameOr(node, 'Centering ring'))}”: a solid centering ring is saved with inside diameter 0, `
             + 'which RockSim files use for an automatic hole; it reopens with a hole sized to the motor tube. '
             + 'Save as .ork to keep it solid.');
         }
@@ -4001,7 +4001,7 @@ export function exportRkt(input: RktExportInput): string {
             // coupler's); the station is the lifted one above.
             emitPart(kid, node);
           }
-          notes?.push(`“${noteField(node.name ?? 'Tube coupler')}”: its ${kids.length === 1 ? 'part goes' : `${kids.length} parts go`}`
+          notes?.push(`“${noteField(nameOr(node, 'Tube coupler'))}”: its ${kids.length === 1 ? 'part goes' : `${kids.length} parts go`}`
             + ' into the tube around it at the same front positions — RockSim keeps no parts inside a coupler. The app keeps their packed dimensions in extra fields; other readers ignore those fields and can change recovery dimensions and CG. Check the save losses before flying in another program.');
         }
         break;

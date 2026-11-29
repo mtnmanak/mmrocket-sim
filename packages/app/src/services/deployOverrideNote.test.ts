@@ -17,6 +17,20 @@ it('J4 S7b-g9 rounds separation and ignition note delays', () => {
 const effective = (r: ReturnType<typeof importOrk>) => resolveFlightState(r.tree,
   r.configs.map(c => ({ ...c, motors: {} })), r.chosenConfigId, {}, {}).tree;
 
+it.each(['', '  '])('S7b-g4 r2 names cleared subjects in deployment, separation and ignition notices (%j)', name => {
+  const own = { separationEvent: 'ejection', separationDelay: 0, separationAltitude: 200 };
+  expect(flightParameterOverrideNote('separation', name, own, { ...own, separationDelay: 1 }, null)).toContain('for Stage:');
+  const ignition = { event: 'launch' as const, delay: 0 };
+  expect(flightParameterOverrideNote('ignition', name, ignition, { ...ignition, delay: 1 }, null)).toContain('for Motor mount:');
+});
+
+it.each(['', '  '].flatMap(name => ['parachute', 'streamer'].map(kind => ({ name, kind }))))(
+  'S7b-g4 r2 names a cleared recovery subject directly (%j)', ({ name, kind }) => {
+    const setting = { deployEvent: 'apogee', deployDelay: 0, deployAltitude: 0 };
+    expect(deployOverrideNote([{ name, kind, own: setting, flown: { ...setting, deployDelay: 1 } }], null))
+      .toContain(`${kind === 'parachute' ? 'Parachute' : 'Streamer'} flies at`);
+  });
+
 /**
  * A recovery device whose flight configuration overrides its own deployment
  * (2026-10-10, @atestani's LEM-1-2026 re-saved by Eric in desktop OR 24.12):

@@ -100,6 +100,6 @@ it('r2 S4b-b2 bounds print/cut paths and discloses omitted whole-rocket fins', (
   const notes = meshExportNotes({ components: [fin] });
   expect(notes).toHaveLength(1);
   expect(notes[0]).toMatch(/3D view.*mesh exports/);
-  expect(notes[0]).toMatch(/still.*simulat/);
+  expect(notes[0]).toContain('Simulation is blocked');
   expect(notes[0]).not.toContain('\n');
 });

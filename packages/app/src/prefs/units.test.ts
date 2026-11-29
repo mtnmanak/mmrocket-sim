@@ -61,6 +61,15 @@ describe('unit conversions (factors from desktop UnitGroup 24.12)', () => {
  * not typecheck, so nothing else would have caught it either.
  */
 describe('fmtSi — the app’s single SI display formatter', () => {
+  it('HF13 r2 respects explicit angle precision outside Flight loads', () => {
+    const gap = Math.abs(150 * Math.PI / 180 - (30 * Math.PI / 180 + 2 * Math.PI / 3));
+    expect(fmtSi('angle', '°', gap, 1)).toBe('0');
+    expect(fmtSi('angle', 'rad', gap, 3)).toBe('0');
+    expect(fmtSi('angle', '°', 0.0001, 1)).toBe('0');
+    expect(fmtSi('angle', 'rad', 0.0001, 3)).toBe('0');
+    expect(fmtSi('angle', '°', 0.125 * Math.PI / 180, 0)).toBe('0');
+    expect(fmtSi('angle', '°', 0.02 * Math.PI / 180, 1)).toBe('0');
+  });
   it('walks the magnitude ladder: 3 dp below 1, then 2, then 1, then 0 at 100', () => {
     expect(fmtSi('length', 'm', 0.5)).toBe('0.500');
     expect(fmtSi('length', 'm', 0.999)).toBe('0.999');

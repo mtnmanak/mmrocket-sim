@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NumField } from './NumField.js';
-import { LOCALE_DECIMAL_COMMA, siToUi, uiToSi, UNITS, type Quantity } from '../prefs/units.js';
+import { fmtFieldValue, LOCALE_DECIMAL_COMMA, siToUi, uiToSi, UNITS, type Quantity } from '../prefs/units.js';
 import { PrefsProvider, usePrefs } from '../prefs/PrefsContext.js';
 
 /**
@@ -122,6 +122,29 @@ it('N005 changes resting precision without committing or truncating focused text
   blur();
   expect(input().value).toBe('1.063');
   expect(commits).toEqual([]);
+  localStorage.clear();
+});
+
+it('UI r4d keeps a snapped bound alias valid after the precision preference changes', () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ fieldPrecision: 3 }));
+  let choose!: (p: 3 | 4) => void;
+  let value = 1;
+  function Field() {
+    const { prefs, setPrefs } = usePrefs();
+    choose = (fieldPrecision) => setPrefs({ ...prefs, fieldPrecision });
+    return <NumField value={value} max={Math.PI} onCommit={(v) => { if (v !== null) value = v; commits.push(v); }} />;
+  }
+  commits = [];
+  act(() => root.render(<PrefsProvider><Field /></PrefsProvider>));
+  focus();
+  type('3.142');
+  expect(commits).toEqual([Math.PI]);
+  blur();
+  act(() => choose(4));
+  focus();
+  expect(input().getAttribute('aria-invalid')).not.toBe('true');
+  blur();
+  expect(commits).toEqual([Math.PI]);
   localStorage.clear();
 });
 
@@ -603,6 +626,99 @@ describe('NumField — the on-screen keyboard', () => {
     expect(input().inputMode).toBe('decimal');
     render({ value: 1, min: 0.01 });
     expect(input().inputMode).toBe('decimal');
+  });
+});
+
+describe('S3a-b2 r4 shared minimum aliases', () => {
+  it.each([
+    siToUi('length', 'ft', 0.001), // printer axis
+    siToUi('length', 'in', 0.00002), // printer clearance
+    siToUi('length', 'in', -1000), // ruler offset
+    -30 * Math.PI / 180, // launch rod angle in radians
+    siToUi('pressure', 'inHg', 10000), // launch pressure
+    0.01, // scale factor
+  ])('commits the exact fractional minimum %s from its displayed alias', min => {
+    render({ value: min + 1, min, allowNegative: true }, { controlled: true });
+    type(fmtFieldValue(min));
+    expect(commits).toEqual([min]);
+    expect(input().getAttribute('aria-invalid')).not.toBe('true');
+  });
+
+  it('snaps its own rounded focus seed only when seeded at the exact minimum', () => {
+    const min = siToUi('length', 'ft', 0.004);
+    render({ value: min, min }, { controlled: true });
+    focus();
+    expect(input().getAttribute('aria-invalid')).not.toBe('true');
+    const seed = input().value;
+    type('');
+    type(seed);
+    expect(commits).toEqual([min]);
+    // An unrelated field value's seed must never become a minimum alias.
+    render({ value: min / 2, min });
+    focus();
+    expect(input().getAttribute('aria-invalid')).toBe('true');
+    type('0.01312');
+    expect(commits).toEqual([]);
+  });
+
+  // A snap stores the exact bound, never its float noise as "typed text":
+  // -76 °F typed at the -60 °C floor must refocus as -76, not -76.00000000000006.
+  it.each([
+    -76.00000000000006, // LaunchPanel's -60 °C floor shown in °F
+    213.14999999999998, // the same floor in K
+    siToUi('length', 'in', 0.004), // rail-button total height
+  ])('refocuses a snapped minimum %s without conversion noise', min => {
+    render({ value: min + 10, min, allowNegative: true }, { controlled: true });
+    focus();
+    type(fmtFieldValue(min));
+    expect(commits).toEqual([min]);
+    blur();
+    focus();
+    expect(input().value).toBe(fmtFieldValue(min));
+    expect(input().getAttribute('aria-invalid')).not.toBe('true');
+  });
+
+  // The ceiling twin: "3.142" rad at a Math.PI maximum (Rod aim) refocuses as
+  // the typed alias, valid; a 12-digit rounding (3.14159265359) exceeds pi.
+  it.each([Math.PI, siToUi('length', 'in', 0.004) * 1000 / 3])('refocuses a snapped maximum %s as its typed alias', max => {
+    render({ value: max / 2, max }, { controlled: true });
+    focus();
+    type(fmtFieldValue(max));
+    expect(commits).toEqual([max]);
+    blur();
+    focus();
+    expect(input().value).toBe(fmtFieldValue(max));
+    expect(input().getAttribute('aria-invalid')).not.toBe('true');
+  });
+
+  it('does not reuse a focus seed as an alias after its minimum changes', () => {
+    const min = siToUi('length', 'ft', 0.004);
+    render({ value: min, min });
+    focus();
+    const seed = input().value;
+    rerender({ min: min + 0.001 });
+    type('');
+    type(seed);
+    expect(input().getAttribute('aria-invalid')).toBe('true');
+    expect(commits).toEqual([]);
+  });
+
+  it.each([0, 1, -30, 60])('preserves exact integer/zero minimum %s', min => {
+    render({ value: min, min, allowNegative: true });
+    focus();
+    type(String(min - 0.00001));
+    expect(input().getAttribute('aria-invalid')).toBe('true');
+    expect(commits).toEqual([]);
+    type(String(min));
+    expect(commits).toEqual([min]);
+  });
+
+  it('still applies caller validation after snapping a fractional minimum', () => {
+    const min = siToUi('length', 'in', 0.004);
+    render({ value: min, min, validate: v => v > min });
+    type('0.157');
+    expect(input().getAttribute('aria-invalid')).toBe('true');
+    expect(commits).toEqual([]);
   });
 });
 

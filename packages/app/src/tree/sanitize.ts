@@ -67,7 +67,7 @@ const own = <T>(table: Record<string, T>, key: string): T | undefined =>
 
 /** The part a note or a build error names: its own name, else its type's. */
 function partName(n: ComponentNode): string {
-  return `“${noteField(typeof n.name === 'string' ? n.name : own<string>(DISPLAY_NAME, n.type) ?? n.type)}”`;
+  return `“${noteField(typeof n.name === 'string' && n.name.trim() !== '' ? n.name : own<string>(DISPLAY_NAME, n.type) ?? n.type)}”`;
 }
 
 /**
@@ -550,6 +550,21 @@ export function separationEventOrDefault(raw: string): string {
   return separationEventOf(raw) ?? 'ejection';
 }
 
+/** A linear count gate before the kernel's quadratic outline scan; retain all points. */
+export function oversizedFinProblems(tree: RocketTree): string[] {
+  const problems: string[] = [];
+  const visit = (nodes: ComponentNode[]) => {
+    for (const node of nodes) {
+      if (node.type === 'freeformfinset' && Array.isArray(node['points']) && node['points'].length > MAX_FIN_OUTLINE_POINTS) {
+        problems.push(`${partName(node)}: this outline exceeds the 5,000-point limit for simulation. The original points are kept; simplify a copy before flying or cutting the fin`);
+      }
+      visit(node.children ?? []);
+    }
+  };
+  visit(tree.components);
+  return problems;
+}
+
 /**
  * Everything in `tree` the kernel is known to refuse or that is outside a hard
  * limit, one sentence per problem, naming the part and the field — the
@@ -566,7 +581,7 @@ export function treeProblems(tree: RocketTree, units: UnitSelection = INITIAL_UN
       // kernel's own default planform, which is not a problem.
       if (n.type === 'freeformfinset' && Array.isArray(n['points'])) {
         const points = n['points'] as FinOutlinePoint[];
-        // An editor budget refusal is not evidence that the kernel cannot build it.
+        // Do not run a quadratic intersection scan above the build budget.
         const why = points.length > MAX_FIN_OUTLINE_POINTS
           ? finCoordinateProblem(points, units) : finOutlineProblem(points, units);
         if (why) outlines.push(`${partName(n)}: ${why.replace(/\.$/, '')}`);
@@ -575,7 +590,7 @@ export function treeProblems(tree: RocketTree, units: UnitSelection = INITIAL_UN
     }
   };
   visit(tree.components);
-  return [...found.map((f) => f.problem), ...outlines];
+  return [...found.map((f) => f.problem), ...oversizedFinProblems(tree), ...outlines];
 }
 
 /** `nodes` with `gone` (and everything under it) left out, by identity. */

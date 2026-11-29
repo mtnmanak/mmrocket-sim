@@ -10,13 +10,13 @@ it('S1d-g4 bounds an invisible quoted name after marking, retaining the warning 
   expect(result).toContain('— tail');
   expect(Array.from(result).length).toBeLessThan(250);
 });
-import { noteField, noteText } from '../../app/src/services/noteField.js';
+import { noteField } from '../../app/src/services/noteField.js';
 import { displayEcho } from './filenameEcho.js';
 import { bytesOf } from './fixtures.testSupport.js';
 
-it.each(['\u200dRocket', 'Rocket\u200d', '\u200cRocket', '\u034f', '\u3164'])('S1d-g4 preserves curly warning context across app/API for %s', name => {
+it.each(['\u200dRocket', 'Rocket\u200d', '\u200cRocket', '\u034f', '\u3164'])('A25:1-1 uses the structured spelling inside curly warning names for %s', name => {
   const message = `Part “${name}” needs attention`;
-  expect(warningEcho(message)).toBe(noteText(message));
+  expect(warningEcho(message)).toBe(`Part “${warningName(name)}” needs attention`);
 });
 
 /** Hostile file text is bounded at the API display boundary. */

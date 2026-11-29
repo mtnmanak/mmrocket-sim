@@ -25,6 +25,21 @@ const straight = (params: Record<string, unknown> = {}): ComponentNode => ({
   position: { method: 'bottom', offset: 0 }, ...params,
 } as ComponentNode);
 
+it('HF13 keeps whole-degree alignment advice while retaining the exact rotation', () => {
+  const result = autoAlignFinSets(tree([straight({ id: 'a', finCount: 8 }), straight({ id: 'b', finCount: 8 })]));
+  expect(result.changes[0]).toContain('rotated to 23°');
+  expect(findNode(result.tree, 'b')!['rotation']).toBeCloseTo(Math.PI / 8, 12);
+});
+
+it('HF13 r2 keeps a sub-degree auto-alignment notice at whole-degree precision', () => {
+  const result = autoAlignFinSets(tree([
+    straight({ id: 'a', finCount: 8, rotation: 22.6 * Math.PI / 180 }),
+    straight({ id: 'b', finCount: 8, rotation: 20 * Math.PI / 180 }),
+  ]));
+  expect(result.changes[0]).toContain('rotated to 0°');
+  expect(findNode(result.tree, 'b')!['rotation']).toBeCloseTo(0.125 * Math.PI / 180, 12);
+});
+
 it.each(['rounded', 'airfoil'].flatMap(crossSection => [
   { type: 'trapezoidfinset', height: 0 },
   { type: 'trapezoidfinset', rootChord: 0, tipChord: 0 },
