@@ -1786,7 +1786,8 @@ export function engineTree(tree: RocketTree): RocketTree {
           if (!body.measured || !Number.isFinite(ref) || ref <= 1e-9) return {};
           const todayCd = (cdFrontal * surfaceBumpFrontalArea(mountRadiusOf(parent), W, H))
             / Math.max(aRef, 1e-9);
-          return { overrideCDBodyRatio: todayCd / ref, overrideCDBodyIncludesBase: true };
+          return { overrideCDBodyRatio: todayCd / ref, overrideCDBodyIncludesBase: true,
+            overrideCDBodyNormalized: true };
         })()),
         ...(typeof n['finish'] === 'string' ? { finish: n['finish'] } : {}),
       } as ComponentNode;

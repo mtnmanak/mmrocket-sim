@@ -1,7 +1,9 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
 import { OrkRocket, type ComponentNode, type MotorSpec, type RocketTree } from '@online-openrocket/engine';
 import { engineTree, findNode, referenceArea, referenceRadius } from './treeModel.js';
 import { num, numOpt } from './nodeNum.js';
+import { exportOrk, importOrk } from '../services/orkFile.js';
 
 const MOTOR: MotorSpec = {
   designation: 'Separation test', diameter: 0.024, length: 0.1,
@@ -40,6 +42,38 @@ function design(kind: 'plate' | 'streamlined' | 'streamlinedbase' | 'fairing', s
 }
 
 describe('engineTree carries the design area into a staged flight', () => {
+  it('uses the shroud scalar when the separated body has no reference drag', () => {
+    const tree = design('fairing');
+    for (const n of tree.components[0]!.children!) {
+      if (n.type === 'nosecone' || n.type === 'bodytube') n['overrideCD'] = 0;
+    }
+    const lowered = engineTree(tree);
+    const carrier = findNode(lowered, 'bump')!;
+    expect(carrier['overrideCDBodyNormalized']).toBe(true);
+    expect(num(carrier, 'overrideCDBodyRatio', 0)).toBeGreaterThan(0);
+    const intendedArea = num(carrier, 'overrideCD', 0) * referenceArea(tree);
+    expect(intendedArea).toBeGreaterThan(0);
+    const rocket = OrkRocket.buildTree(lowered);
+    rocket.setMotorById('mount', MOTOR);
+    const result = rocket.simulate({ series: 'full', randomSeed: 7, windAverage: 0, windStdDeviation: 0 });
+    expect(result.events.some(e => e.type === 'SIM_ABORT')).toBe(false);
+    const separation = result.events.find(e => e.type === 'STAGE_SEPARATION')!.time;
+    const branch = result.branches!.find(b => b.name === 'Sustainer')!;
+    const end = Math.min(...branch.events.filter(e => e.type === 'APOGEE' || e.type === 'TUMBLE').map(e => e.time));
+    let rows = 0;
+    branch.series.time.forEach((t, i) => {
+      if (t <= separation + 1e-6 || t >= end) return;
+      const s = branch.series;
+      const body = s['Cdf']![i]! + s['Cdp']![i]! + s['Cdb']![i]!;
+      expect(body).toBe(0);
+      const area = (s['Cd']![i]! - body) * s['Ar']![i]!;
+      // Relative 1e-10 covers only bucket subtraction/runtime arithmetic.
+      expect(area / intendedArea - 1).toBeCloseTo(0, 10);
+      rows++;
+    });
+    expect(rows).toBeGreaterThan(5);
+  }, 60_000);
+
   it('uses a radius and preserves the exact area arithmetic, including the fallback', () => {
     const tiny = { name: 'tiny', components: [{ type: 'stage', children: [
       { type: 'bodytube', outerRadius: 0.0001 },
@@ -60,6 +94,16 @@ describe('engineTree carries the design area into a staged flight', () => {
     expect(carrier['overrideCDReferenceRadius']).toBe(0.05);
     const ratio = numOpt(carrier, 'overrideCDBodyRatio');
     if (kind !== 'plate') expect(ratio).toBeDefined();
+    const bodyReference = (components: ComponentNode[]) => {
+      const bare = structuredClone({ ...tree, components });
+      const clean = (nodes: ComponentNode[]): ComponentNode[] => nodes.filter(n => n.type !== 'fairing')
+        .map(n => ({ ...n, ...(n.children ? { children: clean(n.children) } : {}) }));
+      const s = OrkRocket.buildTree(engineTree({ ...bare, components: clean(bare.components) }))
+        .dragSweep({ machMin: 0.3, machMax: 0.3, machStep: 1, aoaDeg: 0, machAlt: [[0.3, 0]] });
+      return s.powerOff.total[0]!;
+    };
+    const normalization = kind === 'fairing'
+      ? bodyReference(tree.components) / bodyReference([tree.components[0]!]) : 1;
     const rocket = OrkRocket.buildTree(lowered);
     rocket.setMotorById('mount', MOTOR);
     const result = rocket.simulate({ series: 'full', randomSeed: 7, windAverage: 0, windStdDeviation: 0 });
@@ -79,7 +123,8 @@ describe('engineTree carries the design area into a staged flight', () => {
       const body = s['Cdf']![i]! + s['Cdp']![i]! + s['Cdb']![i]!;
       const override = s['Cd']![i]! - body;
       const refBody = body - (carrier['overrideCDBodyIncludesBase'] === false ? s['Cdb']![i]! : 0);
-      const expected = (ratio === undefined ? num(carrier, 'overrideCD', 0) : ratio * refBody) * referenceArea(tree);
+      const expected = (ratio === undefined ? num(carrier, 'overrideCD', 0) : ratio * refBody) * referenceArea(tree)
+        * (t > separation ? normalization : 1);
       expect(override * s['Ar']![i]! / expected - 1, `${kind} t=${t}`).toBeCloseTo(0, 10);
       if (t < separation) before++; else after++;
     });
@@ -91,11 +136,43 @@ describe('engineTree carries the design area into a staged flight', () => {
     const lowered = engineTree(design(kind, false));
     const without = structuredClone(lowered);
     delete findNode(without, 'bump')!['overrideCDReferenceRadius'];
+    delete findNode(without, 'bump')!['overrideCDBodyNormalized'];
     const fly = (tree: RocketTree) => {
       const rocket = OrkRocket.buildTree(tree);
       rocket.setMotorById('mount', MOTOR);
       return rocket.simulate({ series: 'full', randomSeed: 7, windAverage: 0, windStdDeviation: 0 }).series;
     };
     expect(fly(lowered)).toEqual(fly(without));
+  }, 60_000);
+
+  it('keeps an imported .ork-style user override in live-area units after separation', () => {
+    const source = design('plate');
+    const bump = findNode(source, 'bump')!;
+    bump.type = 'railbutton';
+    bump['overrideCD'] = 0.7;
+    bump['launchGuide'] = false;
+    findNode(source, 'mount')!.name = 'Regression mount';
+    const imported = importOrk(exportOrk({ name: 'User override', tree: source })).tree;
+    const lowered = engineTree(imported);
+    const nodes = (parts: ComponentNode[]): ComponentNode[] => parts.flatMap(n => [n, ...nodes(n.children ?? [])]);
+    const carrier = nodes(lowered.components).find(n => n.name === 'Camera')!;
+    expect(carrier).not.toHaveProperty('overrideCDReferenceRadius');
+    expect(carrier).not.toHaveProperty('overrideCDBodyNormalized');
+    expect(carrier).not.toHaveProperty('overrideCDBodyRatio');
+    const rocket = OrkRocket.buildTree(lowered);
+    rocket.setMotorById(nodes(lowered.components).find(n => n.name === 'Regression mount')!.id!, MOTOR);
+    const result = rocket.simulate({ series: 'full', randomSeed: 7, windAverage: 0, windStdDeviation: 0 });
+    const separation = result.events.find(e => e.type === 'STAGE_SEPARATION')!.time;
+    const branch = result.branches!.find(b => b.name === 'Sustainer')!;
+    const end = Math.min(...branch.events.filter(e => e.type === 'APOGEE' || e.type === 'TUMBLE').map(e => e.time));
+    let rows = 0;
+    branch.series.time.forEach((t, i) => {
+      if (t <= separation + 1e-6 || t >= end) return;
+      const s = branch.series;
+      const override = s['Cd']![i]! - s['Cdf']![i]! - s['Cdp']![i]! - s['Cdb']![i]!;
+      expect(override / 0.7 - 1).toBeCloseTo(0, 10);
+      rows++;
+    });
+    expect(rows).toBeGreaterThan(5);
   }, 60_000);
 });

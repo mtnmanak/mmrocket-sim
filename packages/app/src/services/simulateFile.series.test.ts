@@ -9,11 +9,13 @@ beforeAll(() => { setXmlParser(jsXmlParser); });
 afterAll(() => { setXmlParser(null); });
 
 describe('simulateFile reported series at the real kernel', () => {
-  it('keeps full by default and omits Vs for summary without an airspeed limit', async () => {
+  it('keeps full by default and includes Vs for summary without an airspeed limit', async () => {
     const full = await simulateFile(data, 'reference.ork');
     const summary = await simulateFile(data, 'reference.ork', { reportSeries: 'summary' });
     expect(full.result.series['Vs']?.length).toBeGreaterThan(0);
-    expect(summary.result.series['Vs']).toBeUndefined();
+    expect(summary.result.series['Vs']).toHaveLength(summary.result.series.time.length);
+    expect(summary.result.series['Vs']).toEqual(full.result.series['Vs']);
+    expect(summary.result.series['tc']).toBeUndefined();
   }, 60_000);
 
   it('overrides summary for an active airspeed limit and evaluates the caution', async () => {
@@ -33,6 +35,8 @@ describe('simulateFile reported series at the real kernel', () => {
     const out = await simulateFile(data, 'reference.ork', {
       reportSeries: 'summary', advisoryLimits: { maxAirspeedMs: limit },
     });
-    expect(out.result.series['Vs']).toBeUndefined();
+    expect(out.result.series['Vs']).toHaveLength(out.result.series.time.length);
+    expect(out.result.series['ρ']).toBeUndefined();
+    expect(out.result.series['Cdf']).toBeUndefined();
   }, 60_000);
 });

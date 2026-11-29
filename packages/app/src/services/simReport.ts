@@ -481,7 +481,7 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   exportContext?: RunExportContext;
   /** N007/N010: frozen limits; later preference edits cannot rewrite this flight. */
   advisoryLimits?: FlightAdvisories;
-  /** Air-relative peak from Mach × local sound speed; absent on old/summary runs. */
+  /** Air-relative peak from Mach × local sound speed; absent on older runs without Vs. */
   maxAirspeedMs?: number | null;
   /** Imported summary only: no series, safety assessment or replay stamps. */
   importedSummary?: boolean;
@@ -1317,6 +1317,18 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
   // even without fin cant; conservatively flag every nonzero recovery offset.
   { id: 'recovery-radial-mass-v6', description: 'recovery-part placement', affectsTree: hasRecoveryRadialOffset },
   { id: 'geopotential-isa-v7', description: 'atmosphere', affectsModel: usesGeopotentialIsa, atmosphereOnly: true },
+  { id: 'post-separation-generated-drag-v8', description: 'post-separation protuberance and shroud drag',
+    affectsTree: tree => {
+      let generatedDrag = false;
+      let separable = stages(tree).length > 1;
+      const visit = (n: ComponentNode): void => {
+        if (['protuberance', 'fairing'].includes(n.type)) generatedDrag = true;
+        if (n.type === 'podset' || n.type === 'parallelstage') separable = true;
+        n.children?.forEach(visit);
+      };
+      tree.components.forEach(visit);
+      return separable && generatedDrag;
+    } },
 ];
 export const PHYSICS_REVISION = PHYSICS_REVISIONS[PHYSICS_REVISIONS.length - 1]!.id;
 

@@ -120,6 +120,68 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	/** PATCH (MMRocket Sim): see {@link #lastBodyFrictionCD}. Body BASE drag. */
 	private double lastBodyBaseCD = 0;
 
+	// J7-K2: independent scratch calculator; never runs the override calculation.
+	// Keep the reference cache across live configurations, until the design changes.
+	private BarrowmanCalculator bodyReferenceProbe;
+	private BarrowmanCalculator bodyNormalizationOwner;
+	private final Map<String, Double> normalizedBodyScales = new HashMap<>();
+	private double fullBodyReference = Double.NaN;
+
+	protected double bodyReferenceCD(FlightConfiguration configuration) {
+		if (bodyReferenceProbe == null) {
+			bodyReferenceProbe = new BarrowmanCalculator();
+			bodyReferenceProbe.setRogersKbf(rogersKbf);
+			bodyReferenceProbe.setSupersonicAero(supersonicAero);
+		}
+		BarrowmanCalculator probe = bodyReferenceProbe;
+		probe.checkCache(configuration);
+		FlightConditions reference = new FlightConditions(configuration);
+		reference.setMach(0.3);
+		reference.setAOA(0);
+		reference.setAtmosphericConditions(
+				new info.openrocket.core.models.atmosphere.AtmosphericConditions(288.15, 101325));
+		WarningSet scratch = new WarningSet();
+		probe.calculateFrictionCD(configuration, reference, null, scratch);
+		probe.calculatePressureCD(configuration, reference, null, scratch);
+		probe.calculateBaseCD(configuration, reference, null, scratch);
+		return probe.lastBodyFrictionCD + probe.lastBodyPressureCD + probe.lastBodyBaseCD;
+	}
+
+	private double normalizedBodyScale(FlightConfiguration configuration) {
+		if (bodyNormalizationOwner != null) return bodyNormalizationOwner.normalizedBodyScale(configuration);
+		// Do not use modID alone: batched stage mutators can leave it unchanged.
+		List<AxialStage> stages = configuration.getAllStages();
+		boolean all = true;
+		for (AxialStage stage : stages) {
+			if (!configuration.isStageActive(stage.getStageNumber())) { all = false; break; }
+		}
+		if (all) return 1.0;
+		// getRawForceAnalysis builds calcMap without checkCache. Do not void it
+		// from the all-active override path on a fresh calculator's first call.
+		checkCache(configuration);
+		StringBuilder active = new StringBuilder();
+		for (AxialStage stage : stages) {
+			int number = stage.getStageNumber();
+			active.append(number).append(':').append(configuration.isStageActive(number) ? '1' : '0').append(';');
+		}
+		String key = active.toString();
+		Double cached = normalizedBodyScales.get(key);
+		if (cached != null) return cached;
+		if (Double.isNaN(fullBodyReference)) {
+			FlightConfiguration full = configuration.clone();
+			full.setAllStages();
+			full.invalidateStageBounds();
+			fullBodyReference = bodyReferenceCD(full);
+		}
+		double live = bodyReferenceCD(configuration);
+		// NaN signals that the caller must use the carrier's scalar fallback:
+		// a ratio times a zero live reference would otherwise lose all drag.
+		double scale = Double.isFinite(fullBodyReference) && fullBodyReference > 0
+				&& Double.isFinite(live) && live > 0 ? fullBodyReference / live : Double.NaN;
+		normalizedBodyScales.put(key, scale);
+		return scale;
+	}
+
 	private final double stallAngle = 17.5 * Math.PI / 180;
 	// PATCH (OR #3093): no mutable stallMargin; see getStallAngle().
 	
@@ -149,6 +211,20 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			kbf.setRogersKbf(true);
 			supersonic.setRogersKbf(true);
 			supersonic.setSupersonicAero(true);
+			// Both endpoints use ONE reference curve and cache, evaluated with
+			// this Hybrid band's fixed-M0.3 weight, never the current Mach.
+			kbf.bodyNormalizationOwner = this;
+			supersonic.bodyNormalizationOwner = this;
+		}
+
+		@Override
+		protected double bodyReferenceCD(FlightConfiguration configuration) {
+			FlightConditions reference = new FlightConditions(configuration);
+			reference.setMach(0.3);
+			double w = weight(reference);
+			if (w == 0) return kbf.bodyReferenceCD(configuration);
+			if (w == 1) return supersonic.bodyReferenceCD(configuration);
+			return mix(kbf.bodyReferenceCD(configuration), supersonic.bodyReferenceCD(configuration), w);
 		}
 
 		@Override
@@ -1682,6 +1758,16 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 					double ref = lastBodyFrictionCD + lastBodyPressureCD
 							+ (c.isOverrideCDBodyIncludesBase() ? lastBodyBaseCD : 0.0);
 					cd = instanceCount * ratio * ref;
+					if (c.isOverrideCDBodyNormalized()) {
+						double scale = normalizedBodyScale(configuration);
+						if (!Double.isFinite(scale)) {
+							cd = instanceCount * c.getOverrideCD();
+						} else if (scale != 1.0) {
+							// Skip the multiply on the whole design, exactly as J7-K1
+							// skips equal radii. No probe runs on this path either.
+							cd *= scale;
+						}
+					}
 				} else {
 					cd = instanceCount * c.getOverrideCD();
 				}
@@ -1790,6 +1876,9 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		super.voidAerodynamicCache();
 		
 		calcMap = null;
+		bodyReferenceProbe = null;
+		fullBodyReference = Double.NaN;
+		normalizedBodyScales.clear();
 		cacheDiameter = -1;
 		cacheLength = -1;
 	}

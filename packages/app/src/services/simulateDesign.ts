@@ -298,12 +298,12 @@ export interface SimulateDesignOptions {
   minTimeStepS?: number;
   /**
    * Reported flight's series set, default 'full'. 'summary' keeps friendly keys,
-   * activeLength, Pl/θl/Px/Py, dΦ and Vz; it omits ρ,
-   * Vs, g and all other full-only symbols (atmosphere, forces, coefficients, etc.).
-   * The run's load peaks are then null; maxAirspeedMs is unavailable (omitted
-   * without advisory limits, null when other limits are active). A finite positive
+   * activeLength, Pl/θl/Px/Py, dΦ, Vz and Vs; it omits ρ,
+   * g and all other full-only symbols (atmosphere, forces, coefficients, etc.).
+   * The run's load peaks are then null. Mach times Vs supplies airspeed for
+   * opening advice and any recorded airspeed peak. A finite positive
    * advisoryLimits.maxAirspeedMs activates the airspeed check and overrides
-   * 'summary' with 'full', preserving Vs and evaluation of that limit.
+   * 'summary' with 'full'; that existing host policy remains in place.
    * Rod-exit thrust-to-weight uses the same WGS84 model evaluated at the pad
    * latitude and interpolated height rather than reading the kernel's per-step
    * g (which also follows the rocket's drifting latitude); the difference is

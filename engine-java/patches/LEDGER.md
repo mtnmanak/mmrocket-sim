@@ -1,5 +1,43 @@
 # Patch ledger
 
+## Live-body shroud normalization and summary airspeed (KS1, 2026-11-28)
+
+- **Why:** J7-K2 camera-shroud ratios used the full stack's body Cd at M0.3
+  after separation; their live-body curve was consequently scaled by the wrong
+  reference. Rogers protuberance ratios are pure area ratios and need no change.
+- **Change:** bridge-only, event-free `overrideCDBodyNormalized` defaults false
+  and survives primitive cloning. Only engineTree's measured shroud ratio sets
+  it. Barrowman's ratio branch scales it by full/live body Cd at M0.3, zero AoA,
+  288.15 K and 101325 Pa, then retains J7-K1's area correction. A separate
+  calculator calls only the three drag buckets, with scratch warnings; it never
+  enters calculateOverrideCD or mutates the caller's scratch/calculator map.
+  The full reference is lazy and each live active-stage bit string is cached.
+  Aerodynamic/tree invalidation drops both caches. Fully active stage sets return
+  exactly one without probing, and multiplication by one is explicitly skipped.
+  Designs with empty stages probe once, then cache exactly one when the body
+  references match. The key uses the configuration's own stage numbers.
+  The full-reference clone explicitly invalidates bounds/reference caches after
+  activating all stages. The all-active return precedes checkCache so a fresh
+  getForceAnalysis cannot void its in-progress calcMap on that path.
+  Both Hybrid endpoints share one scale/cache, from the band's blended body
+  curve evaluated at fixed M0.3; the current-Mach blend remains unchanged.
+- **Degenerate reference:** a nonfinite or nonpositive full/live body reference
+  uses the carrier's scalar overrideCD, followed by J7-K1's area correction.
+  A ratio times zero cannot preserve a shroud's drag area. Typed/.ork overrides never
+  receive the flag. Attached flights, single-stage flights and static outputs
+  retain their existing arithmetic. This supersedes the shroud residual stated
+  in the J7-K1 entry below. The remaining model limit is the live body's Mach
+  curve: on a clean sustainer shroud drag can fall above Mach 1 to about half
+  its Mach-0.3 size at Mach 2; the guide now states this explicitly.
+- **A25:4-1:** OrkEngine's summary whitelist includes TYPE_SPEED_OF_SOUND (Vs).
+  The shared app/API report already uses Mach times Vs for the first opening;
+  older results retain the existing ground-speed fallback. tc remains excluded.
+- **Verification status:** the orchestrator rebuilt the r2 kernel: golden
+  468 -> 470 lines, 0 existing rows changed; difftest OK 470, 317 bit-identical,
+  153 within tolerance. These are supplied orchestrator results, not a delegate
+  rerun. The r3 scalar fallback/cache hardening needs another rebuild and its
+  mutation checks. See .lane/REPORT.md for outstanding gates and measurements.
+
 ## Generated override reference area after separation (J7-K1, 2026-11-26)
 
 - **Why:** engineTree normalizes bump and camera-shroud scalar/ratio overrides
@@ -149,6 +187,9 @@ git diff --no-index <openrocket-src>/<path> patches/<path>
 - **Change:** `ConcurrentLinkedQueue` → `java.util.LinkedList` (2 tokens: import +
   instantiation). Same FIFO iteration order; the engine is single-threaded in the
   browser and in the harness, so the concurrency property was unused.
+- **J7-K2 r3:** `invalidateStageBounds()` explicitly drops bounds/reference-length
+  caches on the full-design probe clone after setAllStages. It fires no events
+  and changes no stage flags; ordinary flight configurations do not call it.
 
 ### rocketcomponent/ComponentAssembly.java
 - **Why:** `getComponentBounds()` returns `Collections.emptyList()`, and

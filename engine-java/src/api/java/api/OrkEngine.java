@@ -1557,7 +1557,8 @@ public final class OrkEngine {
     /**
      * The symbol series the app's flight report consumes on EVERY run —
      * lateral drift (Pl, thetal, Px, Py), roll rate (dPhi) and VERTICAL
-     * VELOCITY (Vz) — the only symbol keys "summary" mode emits.
+     * VELOCITY (Vz), and local speed of sound (Vs) for Mach-based opening
+     * airspeed -- the only symbol keys "summary" mode emits.
      *
      * Vz is here because the landing and drogue verdicts are judged on the
      * VERTICAL rate, while the friendly "velocity" series is
@@ -1576,7 +1577,8 @@ public final class OrkEngine {
             new java.util.HashSet<>(java.util.Arrays.asList(
                     FlightDataType.TYPE_POSITION_XY, FlightDataType.TYPE_POSITION_DIRECTION,
                     FlightDataType.TYPE_POSITION_X, FlightDataType.TYPE_POSITION_Y,
-                    FlightDataType.TYPE_ROLL_RATE, FlightDataType.TYPE_VELOCITY_Z));
+                    FlightDataType.TYPE_ROLL_RATE, FlightDataType.TYPE_VELOCITY_Z,
+                    FlightDataType.TYPE_SPEED_OF_SOUND));
 
     private static void appendBranchSeries(StringBuilder sb, FlightDataBranch branch, boolean fullSeries) {
         // Primitive snapshots avoid boxing every sample on the JSON path.

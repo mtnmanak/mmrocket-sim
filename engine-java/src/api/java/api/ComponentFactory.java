@@ -665,6 +665,8 @@ final class ComponentFactory {
         if (!Double.isNaN(bodyRatio)) {
             c.setOverrideCDBodyRatio(bodyRatio);
             c.setOverrideCDBodyIncludesBase(bool(node, "overrideCDBodyIncludesBase", true));
+            // SYNTHESIZED ONLY BY engineTree; the .ork reader must never set it.
+            c.setOverrideCDBodyNormalized(bool(node, "overrideCDBodyNormalized", false));
         }
         double referenceRadius = dbl(node, "overrideCDReferenceRadius", Double.NaN);
         if (Double.isFinite(referenceRadius) && referenceRadius > 0) {

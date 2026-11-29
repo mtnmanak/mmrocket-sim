@@ -585,6 +585,12 @@ public class FlightConfiguration implements FlightConfigurableParameter<FlightCo
 		return Math.PI * MathUtil.pow2(getReferenceLength() / 2);
 	}
 
+	/** J7-K2: explicitly invalidate a full-reference clone after batched staging. */
+	public void invalidateStageBounds() {
+		boundsModID = ModID.INVALID;
+		refLengthModID = ModID.INVALID;
+	}
+
 	public FlightConfigurationId getFlightConfigurationID() {
 		return fcid;
 	}

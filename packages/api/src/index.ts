@@ -204,8 +204,8 @@ export const worker = {
       // low rod-exit thrust:weight using the same WGS84 model at pad latitude and
       // interpolated height rather than reading the kernel's per-step g (which also
       // follows the rocket's drifting latitude); the difference is at rounding level.
-      // Summary omits local sound speed (Vs), so opening advice uses the
-      // documented ground-speed fallback. Keep the measured payload budget.
+      // Summary carries local sound speed (Vs): the shared report grades the
+      // first opening on Mach * Vs, with ground speed for older missing series.
       const flight = kernelJob(() => simulateFile(data, filename, {
         network: 'forbid', reportSeries: 'summary', yieldToUi: () => Promise.resolve(),
         kernelDeadHolderMs: 10_000, minTimeStepS: MIN_API_TIME_STEP_S, maxInflatedBytes: MAX_API_INFLATED_BYTES,

@@ -51,7 +51,9 @@ it.each([
     rogersKbf: effectiveKbf, delayS: 5, recommendedDelayS: 5,
   } as unknown as SimRun;
   expect(runMatchesDesign(stored, key)).toBe(accepted);
-  expect(runMatchesDesign(stored, { ...key, physicsRevisions: undefined, requiresPhysicsRevision: true })).toBe(accepted);
+  // A legacy boolean-only caller cannot rule out the later generated-drag
+  // revision. The explicit empty list above still accepts unaffected Classic.
+  expect(runMatchesDesign(stored, { ...key, physicsRevisions: undefined, requiresPhysicsRevision: true })).toBe(false);
   expect(physicsRevisionsMissed(stored, key).map(r => r.id)).toEqual(accepted ? [] : ['geopotential-isa-v7']);
   expect(runMatchesDesign({ ...stored, physicsRevision: PHYSICS_REVISION }, key)).toBe(true);
 });
@@ -194,8 +196,8 @@ describe('ordered physics revision history', () => {
 });
 
 describe('K6 recovery radial placement revision', () => {
-  it('stamps new runs with the atmosphere revision', () => {
-    expect(PHYSICS_REVISION).toBe('geopotential-isa-v7');
+  it('stamps new runs with the latest generated-drag revision', () => {
+    expect(PHYSICS_REVISION).toBe('post-separation-generated-drag-v8');
   });
 
   it.each((['parachute', 'streamer', 'shockcord'] as const).flatMap(type =>
@@ -218,6 +220,28 @@ describe('K6 recovery radial placement revision', () => {
         }
       }
     });
+});
+
+describe('post-separation generated drag provenance', () => {
+  it.each(['protuberance', 'fairing', 'bodytube'] as const)('scopes stale %s runs to separating designs', type => {
+    const part = { type } as ComponentNode;
+    const serial = treeWith(part);
+    const twoStage = { components: [...serial.components, { type: 'stage' }] } as RocketTree;
+    const pod = treeWith({ type: 'podset', children: [part] });
+    const parallel = treeWith({ type: 'parallelstage', children: [part] });
+    for (const [tree, separating] of [[serial, false], [twoStage, true], [pod, true], [parallel, true]] as const) {
+      const affected = separating && type !== 'bodytube';
+      const key = designMatchKeyOf({ physicsKey: 'same', assigned: [['mount', motor]], hardwareDeltaKg: 0,
+        launch: DEFAULT_CONDITIONS, ...classicModel, hasNozzle: false, physicsRevisions: physicsRevisionsFor(tree) });
+      for (const physicsRevision of [undefined, 'geopotential-isa-v7']) {
+        const run = { ...key, physicsRevision, aeroModel: 'classic', rogersKbf: false,
+          delayResolution: testResolution([['mount', motor]], [5]), delayS: 5, recommendedDelayS: 5 } as unknown as SimRun;
+        expect(runMatchesDesign(run, key)).toBe(!affected);
+        expect(changedSinceRun(run, key)).toEqual(affected ? ['the post-separation protuberance and shroud drag physics'] : []);
+        expect(runMatchesDesign({ ...run, physicsRevision: PHYSICS_REVISION }, key)).toBe(true);
+      }
+    }
+  });
 });
 
 describe('v0.144 revisions: roll inertia, strap-on nozzle, pods-only base', () => {
