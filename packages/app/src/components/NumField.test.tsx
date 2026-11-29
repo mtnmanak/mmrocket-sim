@@ -125,6 +125,29 @@ it('N005 changes resting precision without committing or truncating focused text
   localStorage.clear();
 });
 
+it('UI r4d keeps a snapped bound alias valid after the precision preference changes', () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ fieldPrecision: 3 }));
+  let choose!: (p: 3 | 4) => void;
+  let value = 1;
+  function Field() {
+    const { prefs, setPrefs } = usePrefs();
+    choose = (fieldPrecision) => setPrefs({ ...prefs, fieldPrecision });
+    return <NumField value={value} max={Math.PI} onCommit={(v) => { if (v !== null) value = v; commits.push(v); }} />;
+  }
+  commits = [];
+  act(() => root.render(<PrefsProvider><Field /></PrefsProvider>));
+  focus();
+  type('3.142');
+  expect(commits).toEqual([Math.PI]);
+  blur();
+  act(() => choose(4));
+  focus();
+  expect(input().getAttribute('aria-invalid')).not.toBe('true');
+  blur();
+  expect(commits).toEqual([Math.PI]);
+  localStorage.clear();
+});
+
 afterEach(() => {
   act(() => root.unmount());
   host.remove();

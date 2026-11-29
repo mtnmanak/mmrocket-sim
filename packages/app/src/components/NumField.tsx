@@ -157,17 +157,21 @@ export function NumField({
     const t = s.trim();
     let v = ownText.has(t) ? readDecimal(t, false) : readDecimal(s);
     if (v === null) return null;
+    // The text this field remembered for a draft it snapped to this exact
+    // bound (see change()) stays that bound's alias even after the displayed
+    // precision changes. The value check retires it when the bound moves.
+    const ownAlias = (bound: number) => lastTyped.current?.value === bound && t === lastTyped.current.text;
     if ((capped || !clampToBounds) && lowBound !== undefined) {
-      // Only the displayed fractional floor and this field's own seed for
-      // that exact floor are aliases. Other smaller drafts remain refused.
-      // Zero/integer minima already read back exactly; keep them unchanged.
+      // Only the displayed fractional floor and this field's own seed or
+      // remembered text for that exact floor are aliases. Other smaller drafts
+      // remain refused. Zero/integer minima read back exactly; unchanged.
       if (!Number.isInteger(lowBound) && (v === Number(fmtFieldValue(lowBound, prefs.fieldPrecision))
-        || (focusSeed?.value === lowBound && t === focusSeed.text))) v = lowBound;
+        || (focusSeed?.value === lowBound && t === focusSeed.text) || ownAlias(lowBound))) v = lowBound;
       else if (v < lowBound) return null;
     }
     if (capped && max !== undefined) {
       // Typing the displayed ceiling must still reach the exact stored limit.
-      if (v === Number(fmtFieldValue(max, prefs.fieldPrecision))) v = max;
+      if (v === Number(fmtFieldValue(max, prefs.fieldPrecision)) || ownAlias(max)) v = max;
       else if (v > max) return null;
     }
     if (integer && !Number.isInteger(v)) return null;
