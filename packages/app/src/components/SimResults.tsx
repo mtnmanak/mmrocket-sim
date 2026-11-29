@@ -20,7 +20,7 @@ import { Modal } from './Modal.js';
 import { UnitChip } from './UnitChip.js';
 import {
   launchGuideExplanation, aeroModelLabel, commentsOf, deploymentVerdict, openingVerdict, descentVerdict, formatRunLabel, formatRunStability, formatRunWhen, formatRunWhenProse, describeRunChanges,
-  ROLL_RATE_MEANINGFUL_RAD_S, runLabelText, runHasDanger, runStoppedEarly, SAFETY, stabilityState, WIND_BLOWS_TOWARD_DEG,
+  ROLL_RATE_MEANINGFUL_RAD_S, runLabelText, runHasCaution, runHasDanger, runStoppedEarly, SAFETY, stabilityState, WIND_BLOWS_TOWARD_DEG,
   type DeploymentReport, type DeploymentVerdict, type SimRun,
 } from '../services/simReport.js';
 import { clearRuns, deleteRun, restoreRun, runsToCsv, runsToTable } from '../services/simStore.js';
@@ -745,7 +745,7 @@ export function SimHistory({
                 // a truncated flight, and for a rocket that never left the pad
                 // they are all blank (audit 2026-09-30). The batch's grade asks
                 // the same predicate.
-                const unsafe = runStoppedEarly(r)
+                const unsafe = runStoppedEarly(r) || runHasDanger(r)
                   || r.safeLiftoffSpeed === false || deploymentVerdict(r) === false
                   || stabilityState(r.launchStaticMarginCal) === 'under'
                   || r.safeThrustToWeight === false
@@ -753,7 +753,7 @@ export function SimHistory({
                   || (r.deployments ?? []).some((d) => descentVerdict(d) === false)
                   || (r.branches ?? []).some((b) => b.safeLandingRate === false
                     || b.deployments?.some((d) => descentVerdict(d) === false));
-                const caution = !unsafe && (deploymentVerdict(r) === 'caution'
+                const caution = !unsafe && (runHasCaution(r) || deploymentVerdict(r) === 'caution'
                   || (r.deployments ?? []).some((d) => descentVerdict(d) === 'caution')
                   || (r.branches ?? []).some((b) => b.deployments?.some((d) => descentVerdict(d) === 'caution'))
                   || stabilityState(r.launchStaticMarginCal) === 'over');

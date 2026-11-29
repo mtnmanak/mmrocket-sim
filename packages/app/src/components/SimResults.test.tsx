@@ -101,6 +101,21 @@ it('row 127 renders the stored thrust warning as Danger in the launch report', (
   expect(host.textContent).toContain('simulation does not show this turn');
 });
 
+it.each(['ASYMMETRIC_THRUST_CAUTION', 'FILE_INVALID_PARAMETER', 'ASYMMETRIC_THRUST_DANGER'])('ADV S3b-b2 never passes a stored warning %s', key => {
+  render(<SimHistory runs={[{ ...run(), simWarnings: [{ key, message: key, priority: 'NORMAL' }] }]} onRunsChange={() => {}} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show')!.click());
+  const row = host.querySelector('tbody tr')!;
+  expect(row.textContent).not.toContain('Passed checks');
+  expect(row.textContent).toContain(key.endsWith('DANGER') ? 'Failed checks' : 'Caution');
+});
+
+it('ADV S3b-b2 never passes a stored caution comment', () => {
+  render(<SimHistory runs={[{ ...run(), comments: 'Review this flight.', commentLevels: ['caution'] }]} onRunsChange={() => {}} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show')!.click());
+  expect(host.querySelector('tbody tr')!.textContent).toContain('Caution');
+  expect(host.querySelector('tbody tr')!.textContent).not.toContain('Passed checks');
+});
+
 it('J10 labels static substitutes separately from guide-exit measurements', () => {
   const saved: SimRun = { ...run(), launchCG: 0.26, launchCP: 0.29, launchStaticMarginCal: 1.3,
     launchGuideDesignValues: ['cg', 'cp', 'stability'] };
@@ -127,13 +142,13 @@ it('N046 opens a flight warning explanation from its unchanged code and keeps th
 });
 
 it.each(['ASYMMETRIC_THRUST_DANGER', 'NO_RECOVERY_DEVICE', 'TUMBLE_UNDER_THRUST', 'RECOVERY_LAUNCH_ROD'])(
-  'J23 marks stored %s beside the unchanged history checks', key => {
+  'J23 marks stored %s and fails the history checks', key => {
     const saved = run();
     saved.simWarnings = [{ key, message: `[Warning.${key}]` }];
     render(<SimHistory runs={[saved]} onRunsChange={() => {}} />);
     act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show')!.click());
     expect(host.querySelector('tr.motor-row')?.textContent).toContain('⚠ danger');
-    expect(host.querySelector('tr.motor-row')?.textContent).toContain('Passed checks');
+    expect(host.querySelector('tr.motor-row')?.textContent).toContain('Failed checks');
     expect(gradeBatchRun(saved, { minRodExit: null, minThrustToWeight: null, minApogee: null, maxApogee: null,
       autoDelay: false, includeOOP: false, manufacturers: [], classes: [], impulse: [] })).toContain('danger');
   });
@@ -186,12 +201,12 @@ it('A25:6-2 retains a measured deployment caution on a stopped flight', () => {
   expect(cell.className).toBe('stability-warn');
 });
 
-it('J23 marks a recorded report Danger beside unchanged history checks', () => {
+it('J23 marks a recorded report Danger and fails the history checks', () => {
   const saved = { ...run(), simWarnings: [], comments: 'Recorded report danger', commentLevels: ['warning' as const] };
   render(<SimHistory runs={[saved]} onRunsChange={() => {}} />);
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show')!.click());
   expect(host.querySelector('tr.motor-row')?.textContent).toContain('⚠ danger');
-  expect(host.querySelector('tr.motor-row')?.textContent).toContain('Passed checks');
+  expect(host.querySelector('tr.motor-row')?.textContent).toContain('Failed checks');
 });
 
 it('N046 opens a flight warning explanation from its unchanged code and keeps the tier', () => {

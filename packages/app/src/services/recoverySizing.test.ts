@@ -161,6 +161,48 @@ const sizing = (over: Partial<Parameters<typeof recoverySizing>[0]> = {}) => rec
   ...over,
 });
 
+it('ADV S7b-b1 sizes the selected main and candidates with combined co-deployed drag', () => {
+  const tree = tube(0.3, [{ diameter: 1, cd: 0.8, deployEvent: 'apogee' },
+    { diameter: 0.5, cd: 1.2, spillHoleDiameter: 0.1, deployEvent: 'apogee' }]);
+  const candidate: Preset = { kind: 'Parachute', manufacturer: 'Home', partNo: 'main', description: '',
+    diameter: 1.1, dragCoefficient: 0.8, mass: 0.2 };
+  const result = ok(sizing({ tree, recovery: { state: 'ok', mass: 2, multiStage: false },
+    deviceMass: () => 0.1, presets: [candidate] }));
+  const otherCdA = 1.2 * (1 - (0.1 / 0.5) ** 2) * Math.PI * 0.5 ** 2 / 4;
+  const expectedDiameter = Math.sqrt(diameterForRate(2, 0.8, result.rho, MAIN_BAND.target) ** 2 - 4 * otherCdA / (Math.PI * 0.8));
+  expect(result.main.diameter).toBeCloseTo(expectedDiameter, 12);
+  const expectedRate = descentRate(2.1, canopyCdA(candidate)! + otherCdA, result.rho);
+  expect(expectedRate).toBeGreaterThan(MAIN_BAND.min);
+  expect(expectedRate).toBeLessThan(MAIN_BAND.max);
+  expect(result.main.candidates[0]?.rate).toBeCloseTo(expectedRate, 12);
+  tree.components[0]!.children![0]!.children![1]!['deployDelay'] = 1;
+  const separate = ok(sizing({ tree, recovery: { state: 'ok', mass: 2, multiStage: false }, presets: [] }));
+  expect(separate.main.diameter).toBeCloseTo(diameterForRate(2, 0.8, result.rho, MAIN_BAND.target), 12);
+});
+
+it.each([[2, 1], [1, 2], [2, 3]])('ADV S7b-b1 counts main instances %i and companion instances %i', (mainCount, otherCount) => {
+  const tree = tube(0.3);
+  tree.components[0]!.children![0]!.children = [
+    { type: 'podset', id: 'main-pods', instanceCount: mainCount, children: [
+      { type: 'parachute', id: 'main', diameter: 1, cd: 0.8, deployEvent: 'apogee' },
+    ] },
+    { type: 'podset', id: 'other-pods', instanceCount: otherCount, children: [
+      { type: 'parachute', id: 'other', diameter: 0.5, deployEvent: 'apogee' },
+    ] },
+  ];
+  const result = ok(sizing({ tree, presets: [] }));
+  const otherCdA = otherCount * DEFAULT_CANOPY_CD * Math.PI * 0.5 ** 2 / 4;
+  expect(result.coDeployedMainCount).toBe(mainCount + otherCount);
+  expect(result.main.diameter).toBeCloseTo(Math.sqrt(Math.max(0,
+    diameterForRate(WILDMAN_KG, 0.8, result.rho, MAIN_BAND.target) ** 2 - 4 * otherCdA / (Math.PI * 0.8)) / mainCount), 12);
+});
+
+it('ADV S7b-b1 keeps zero remaining drag finite when companion canopies suffice', () => {
+  const tree = tube(0.3, [{ diameter: 2, cd: 0.8, deployEvent: 'apogee' },
+    { diameter: 1, cd: 2, deployEvent: 'apogee' }]);
+  expect(ok(sizing({ tree, recovery: { state: 'ok', mass: 0.1, multiStage: false }, presets: [] })).main.diameter).toBe(0);
+});
+
 describe('the catalogue this rests on', () => {
   it('carries 473 parachutes, 256 of them with a usable Cd', () => {
     // The gate on the whole feature: a canopy with no published Cd would be

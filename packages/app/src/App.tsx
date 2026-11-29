@@ -1787,6 +1787,7 @@ export function App() {
    * or the stored vector can never match (audit 2026-09-30).
    */
   const refusedMountIds = useMemo(() => refusedMountIdsOf(motorFailures), [motorFailures]);
+  const completeLoadout = refusedMountIds.length === 0;
   const installedAssigned = useMemo(() => installedMounts(assigned, refusedMountIds), [assigned, refusedMountIds]);
   const flyThrustWarnings = useMemo(() => asymmetricThrustWarnings(flightTree, installedAssigned), [flightTree, installedAssigned]);
   const stageMotorLoadout = useMemo(() => stageMotors(flightTree, installedAssigned, refusedMountIds),
@@ -1868,12 +1869,12 @@ export function App() {
    * (NumField steps from it when the field is blank).
    */
   const computedPadMassKg = useMemo((): number | null => {
-    if (!built) return null;
+    if (!built || !completeLoadout) return null;
     const failed = new Set(built.motorFailures.map((f) => f.mountId));
     const c = catalogueMotorMass(tree, assigned.filter(([id]) => !failed.has(id)));
     return c === null ? null : built.info.massEmpty + c;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- tree.components deliberately: a rename must not re-run this
-  }, [built, tree.components, assigned]);
+  }, [built, completeLoadout, tree.components, assigned]);
 
   /**
    * The weighed motor, for Batch simulate: the candidate matching it on its
@@ -2509,16 +2510,18 @@ export function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Show charts fills the ref-backed cache before clearing reflying
   [runs, provenanceKey, result, reflightCache, reflying]);
   const recovery = useMemo((): RecoveryMass => (
-    recoveryInput ? recoveryMass({ ...recoveryInput, flightEvents: recoveryEvents, distanceUnit: prefs.units.altitude }) : { state: 'no-motor' }
-  ), [recoveryInput, recoveryEvents, prefs.units.altitude]);
+    !completeLoadout ? { state: 'unavailable', reason: 'motor omitted from build; recovery weight and canopy sizing need the complete loadout' }
+      : recoveryInput ? recoveryMass({ ...recoveryInput, flightEvents: recoveryEvents, distanceUnit: prefs.units.altitude }) : { state: 'no-motor' }
+  ), [completeLoadout, recoveryInput, recoveryEvents, prefs.units.altitude]);
   /**
    * One weight per object that comes down (v0.112 arithmetic; v0.115 panel).
    * Same input, same partition, so the panel's per-stage sections can never
    * disagree with the tile above them about the sustainer.
    */
   const recoveryByStage = useMemo((): RecoveryByStage => (
-    recoveryInput ? recoveryMassByStage({ ...recoveryInput, flightEvents: recoveryEvents, distanceUnit: prefs.units.altitude }) : { state: 'no-motor' }
-  ), [recoveryInput, recoveryEvents, prefs.units.altitude]);
+    !completeLoadout ? { state: 'unavailable', reason: 'motor omitted from build; recovery weight and canopy sizing need the complete loadout' }
+      : recoveryInput ? recoveryMassByStage({ ...recoveryInput, flightEvents: recoveryEvents, distanceUnit: prefs.units.altitude }) : { state: 'no-motor' }
+  ), [completeLoadout, recoveryInput, recoveryEvents, prefs.units.altitude]);
 
   /** The same key, only when there is a rocket and a motor to re-fly it on. */
   const currentMatchKey = useMemo<DesignMatchKey | null>(
@@ -3971,8 +3974,9 @@ export function App() {
   );
   // Batch simulate targets the PRIMARY (sustainer) mount; per the owner's rule
   // batch never runs across staged rockets (combinatorics).
-  const primaryLabel = primaryMountId ? overrideFor(mountMotors, primaryMountId)?.label : undefined;
-  const assignedCopies = assigned.reduce((sum, [id]) => sum + mountMotorCount(tree, id), 0);
+  const primaryLabel = primaryMountId && !refusedMountIds.includes(primaryMountId)
+    ? overrideFor(mountMotors, primaryMountId)?.label : undefined;
+  const assignedCopies = installedAssigned.reduce((sum, [id]) => sum + mountMotorCount(tree, id), 0);
   const displayMountNames = useMemo(() => mountNamesOf(mounts), [mounts]);
   const assignedCount = assigned.length;
   // The strip's Flight item (CFG-SPEC B3): the configuration Launch flies,
@@ -3986,8 +3990,9 @@ export function App() {
     active: liveActiveLayer, working: flightWorking,
     motors: [...assigned].sort(([a], [b]) => Number(b === primaryMountId) - Number(a === primaryMountId))
       .map(([id, mm]) => ({ mount: displayMountNames[id]!,
-        text: motorTooltip(overrideFor(mountMotors, id) ?? mm, catalogue) })),
-  }), [tree.components, liveActiveLayer, flightWorking, assigned, primaryMountId, displayMountNames, mountMotors, catalogue]);
+        text: motorTooltip(overrideFor(mountMotors, id) ?? mm, catalogue)
+          + (refusedMountIds.includes(id) ? ' (omitted from build)' : '') })),
+  }), [tree.components, liveActiveLayer, flightWorking, assigned, primaryMountId, displayMountNames, mountMotors, catalogue, refusedMountIds]);
 
   // Motor-mount sizes (nominal motor diameter each mount accepts), per stage —
   // surfaced in the Rocket panel and Motors panel so the flyer never has to
@@ -4133,12 +4138,13 @@ export function App() {
         <button className="file-btn" aria-expanded={true} ref={hero.focusRef('collapse')}
           onClick={() => hero.setByUser(false)}>▾ Collapse</button>
       </div>
-      <DesignStats
+      {completeLoadout ? <DesignStats
         info={built.info}
         cd={designCd}
         recovery={recovery}
         motorLabel={installedAssigned.map(([id, mm]) => `${mountMotorCount(tree, id) > 1 ? `${mountMotorCount(tree, id)}× ` : ''}${mm.label}`).join(' + ') || undefined}
-      />
+      /> : <Note tier="caution" as="p">Complete-loadout mass, CG, CP and stability unavailable: a motor was omitted from the build.
+        With all assigned motors, the rocket can have more mass and less stability margin.</Note>}
       {lastRun && <FlightLoadStats run={lastRun} />}
     </div>
   ) : null;
@@ -4748,14 +4754,14 @@ export function App() {
                   // A design with no aerodynamic normal force has no margin to
                   // show — see hasAerodynamicForce. Passing null gives the
                   // neutral glyph rather than a green tick.
-                  const hasAero = hasAerodynamicForce(built.info);
+                  const hasAero = completeLoadout && hasAerodynamicForce(built.info);
                   const { glyph, cls, label } = stabilityGlyphClass(
                     hasAero ? shownStability(built.info) : null);
                   return (
                     <span className={`vitals-value ${cls}`}>
                       <span aria-hidden="true">{glyph}</span><span className="sr-only">{label}; stable band 1–3 cal. </span> {hasAero
                         ? formatStability(built.info, prefs.stabilityUnit)
-                        : 'no lift yet'}
+                        : completeLoadout ? 'no lift yet' : 'unavailable — motor omitted from build'}
                     </span>
                   );
                 })()}
@@ -4763,7 +4769,8 @@ export function App() {
               <span className="vitals-item vitals-item-mass" title="Mass, loaded (with motors, and any hardware the weighed pad mass carries)">
                 <span className="vitals-label">Mass</span>
                 <span className="vitals-value">
-                  {fmtSi('mass', prefs.units.mass, built.info.mass)}&nbsp;<UnitChip quantity="mass" />
+                  {completeLoadout ? <>{fmtSi('mass', prefs.units.mass, built.info.mass)}&nbsp;<UnitChip quantity="mass" /></>
+                    : 'unavailable — motor omitted from build'}
                 </span>
               </span>
               {/* RECOVERY WEIGHT, right of the pad weight and on every
@@ -4800,9 +4807,9 @@ export function App() {
                 <span className="vitals-flight-sep">{' · '}</span>
               </>}
               <span className="vitals-motor-label">
-                {primaryLabel ?? <span className="vitals-none">{flightItem.name !== null ? 'no motor' : 'none'}</span>}
+                {primaryLabel ?? <span className="vitals-none">{primaryMountId && refusedMountIds.includes(primaryMountId) ? 'Motor omitted from build' : flightItem.name !== null ? 'no motor' : 'none'}</span>}
               </span>
-              {assignedCopies > 1 && <span className="vitals-motor-count">{` +${assignedCopies - 1}`}</span>}
+              {primaryLabel && assignedCopies > 1 && <span className="vitals-motor-count">{` +${assignedCopies - 1}`}</span>}
               {assigned.length > 0 && (
                 // One click from ANY tab: strip every loaded motor so the
                 // rocket can be viewed/weighed clean (2026-08-05 chat). A
@@ -4933,8 +4940,9 @@ export function App() {
             overrideSummary={launchOverrideSummary} onShowOverride={showFlightOverride}
             tree={tree}
             info={built?.info ?? null}
+            completeLoadout={completeLoadout}
             run={lastRun}
-            motorLabel={primaryLabel
+            motorLabel={primaryMountId && refusedMountIds.includes(primaryMountId) ? 'Motor omitted from build' : primaryLabel
               ? `${primaryLabel}${assignedCopies > 1 ? ` +${assignedCopies - 1}` : ''}`
               : null}
             launch={launch}
@@ -5055,7 +5063,7 @@ export function App() {
                       stageMotors(t, assigned, refusedMountIds), publishedExit).tree, assigned, effectiveKbf, effectiveSupersonic, hybrid: effectiveHybrid,
                     measuredDryMassKg: measured.massKg, primaryMountId, currentSetKey,
                   }), { reset: () => {}, build: KERNEL_HANDLES.build });
-                  if ('error' in b) return null;
+                  if ('error' in b || b.motorFailures.length > 0) return null;
                   return {
                     rocketLength: b.info.length,
                     cg: b.info.cg,
@@ -5146,6 +5154,7 @@ export function App() {
                       hiddenIds={hiddenPartIds}
                       tree={tree}
                       info={built?.info ?? null}
+                      completeLoadout={completeLoadout}
                       motors={motorDims}
                       onPatchNode={(id, patch) => setTree(updateNode(tree, id, patch))}
                       selectedId={selectedId}
@@ -5177,7 +5186,7 @@ export function App() {
                   )
                   : <AftView tree={tree} hiddenIds={hiddenPartIds} motors={motorDims} roll={viewRoll} onRoll={setViewRoll} />}
               </div>
-              {built && <StatsChip info={built.info} drawerOpen={hero.open} tight={hero.tight} />}
+              {built && completeLoadout && <StatsChip info={built.info} drawerOpen={hero.open} tight={hero.tight} />}
               {/* THE DRAWER IS AN OVERLAY ONLY WHERE IT CAN AFFORD TO BE
                   (2026-09-21). At >= 981px the stage has a height and the
                   drawing is lifted clear of the drawer; below that the stage
@@ -5261,7 +5270,7 @@ export function App() {
               rocket on Design (CFG-SPEC B2, ruling D5), collapsed until asked
               for; its open state lasts the session (the sweep costs ~3 aero
               solves per Mach step, so it never opens itself on a reload). */}
-          {built && (
+          {built && (completeLoadout ? (
             <PanelBoundary what="The drag chart" resetKey={built}>
               <DragPanel rocket={built.rocket} supersonicModel={effectiveSupersonic || aeroMode === 'hybrid'} hybridModel={aeroMode === 'hybrid'}
                 effectiveKbf={effectiveKbf}
@@ -5269,7 +5278,8 @@ export function App() {
                 designName={tree.name} fileMachAlt={fileMachAlt}
                 open={dragOpen} onOpenChange={setDragOpen} />
             </PanelBoundary>
-          )}
+          ) : <Note tier="caution" as="p">Drag analysis unavailable: a motor was omitted from the build.
+            Complete-loadout CG and stability cannot be established.</Note>)}
         </main>
 
         <aside className="design-props">
@@ -5293,6 +5303,7 @@ export function App() {
               }}
               info={selectedInfo}
               rocketInfo={built?.info ?? null}
+              completeLoadout={completeLoadout}
               onPatch={(patch) => setTree(updateNode(tree, selectedNode.id!, patch))}
               onPatchAll={(patch) => setTree(updateAllNodes(tree, patch))}
               onAutoAlignFins={(parentId) => {
@@ -5348,6 +5359,7 @@ export function App() {
                 hiddenIds={hiddenPartIds}
                 tree={tree}
                 info={built?.info ?? null}
+                completeLoadout={completeLoadout}
                 motors={motorDims}
                 onPatchNode={(id, patch) => setTree(updateNode(tree, id, patch))}
                 maxHeight={300}

@@ -38,7 +38,9 @@ import { TreeSchematic } from './TreeSchematic.js';
 export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
   onLaunch, simulating, overrideSummary, onShowOverride, recovery, canLaunch, onChangeMotor, onCompare, canCompare,
   staleModel, changedSince, onGetWeather, weather, configs = [], activeConfigId = null,
-  hasWorkingSettings = false, onApplyConfig, onClearConfig, thrustWarnings = [], configurationLoading = false }: LaunchOverrideProps & {
+   hasWorkingSettings = false, onApplyConfig, onClearConfig, thrustWarnings = [], configurationLoading = false,
+   completeLoadout = true }: LaunchOverrideProps & {
+  completeLoadout?: boolean;
   configurationLoading?: boolean;
   thrustWarnings?: readonly EngineWarning[];
   configs?: SavedConfig[];
@@ -98,7 +100,7 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
   weather?: WeatherSnapshot | null;
 }) {
   const { prefs } = usePrefs();
-  const stab = info && hasAerodynamicForce(info)
+  const stab = completeLoadout && info && hasAerodynamicForce(info)
     ? stabilityGlyphClass(shownStability(info)) : null;
   const descent = run ? (run.landingRate ?? run.groundHitVelocity) : null;
   const mixedOptimum = run ? candidateDelayText(run, 'rawOptimum', v => `${v.toFixed(1)} s`) : null;
@@ -140,6 +142,7 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
             <TreeSchematic
               tree={tree}
               info={info}
+              completeLoadout={completeLoadout}
               selectedId={null}
               maxHeight={430}
               vertical
@@ -148,6 +151,10 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
         </div>
 
         <div className="fly-col">
+          {!completeLoadout && <Note tier="caution" as="p">
+            Complete-loadout CG, CP and stability unavailable: a motor was omitted from the build.
+            With all assigned motors, the rocket can have more mass and less stability margin.
+          </Note>}
           <div role="status" className={staleModel ? undefined : 'sr-only'}>{staleModel && (
             // Same rule as the Results tab: a flight kept across a model
             // switch is MARKED, never silently re-read under the new model.

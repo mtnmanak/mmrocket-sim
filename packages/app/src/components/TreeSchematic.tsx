@@ -111,10 +111,12 @@ export function calloutLayout(
   return { cg, cp, margin };
 }
 
-export function TreeSchematic({ tree, info, motors, hiddenIds, onPatchNode, maxHeight = 480, selectedId, onSelect, exportData, onError, vertical, fillHeight, onNaturalHeight, topReserve = 0, roll: rollProp, onRoll }: {
+export function TreeSchematic({ tree, info, motors, completeLoadout = true, hiddenIds, onPatchNode, maxHeight = 480, selectedId, onSelect, exportData, onError, vertical, fillHeight, onNaturalHeight, topReserve = 0, roll: rollProp, onRoll }: {
   hiddenIds?: ReadonlySet<string>;
   tree: RocketTree;
   info: StaticInfo | null;
+  /** False when an assigned motor was refused by the current build. */
+  completeLoadout?: boolean;
   /** Loaded motor case dimensions (m) keyed by mount node id — drawn to
    *  scale; `label` is the designation printed in the case when it fits (S5). */
   motors?: Record<string, { length: number; diameter: number; label?: string }>;
@@ -598,14 +600,14 @@ export function TreeSchematic({ tree, info, motors, hiddenIds, onPatchNode, maxH
   ));
 
   const aero = !!info && hasAerodynamicForce(info);
-  const completeLoadout = !exportData?.omittedMotors?.length;
-  const cgX = info && completeLoadout ? ctx.x0 + info.cg * scale : null;
+  const showLoadout = completeLoadout && !exportData?.omittedMotors?.length;
+  const cgX = info && showLoadout ? ctx.x0 + info.cg * scale : null;
   // No aerodynamic normal force = no CP, only the kernel's 0: drawn, that was a
   // red CP marker and callout at the front of a bare body tube — a violently
   // unstable-looking rocket beside tiles saying "no lift yet" (audit
   // 2026-09-22). The margin text already needed the force; now the CP does too.
-  const cpX = info && aero && completeLoadout ? ctx.x0 + shownCp(info) * scale : null;
-  const stab = info && aero && completeLoadout ? stabilityState(shownStability(info)) : null;
+  const cpX = info && aero && showLoadout ? ctx.x0 + shownCp(info) * scale : null;
+  const stab = info && aero && showLoadout ? stabilityState(shownStability(info)) : null;
   // One builder for both views — components/stabilityWording.ts. The 3D
   // callout printed the bare number until v0.105, so the whole verdict rode on
   // colour there while this view spelled it out.

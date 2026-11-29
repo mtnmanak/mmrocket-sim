@@ -1,3 +1,8 @@
+// ADV inventory review: RecoverySizingPanel 18 -> 17 removes the selected-main
+// ternary's comparison-copy hit while explaining combined co-deployed drag.
+// RecoverySizing tests cover unequal canopies, multiplicity, vent correction,
+// catalogue mass substitution and zero residual drag. No safety band changed.
+// Caution/Danger grading and incomplete-loadout display guards add no producer.
 // J9b r2 inventory review: shareLink 2 -> 3 adds a browser-capability message
 // offering the .ork file "instead". Scope exemption: no measured comparison,
 // flight threshold or tolerance changes. shareLink.test exercises missing
@@ -928,6 +933,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'App.tsx': reviewedCensus.app['App.tsx'] - 2,
     'components/RecentDesignsDialog.tsx': reviewedCensus.app['components/RecentDesignsDialog.tsx'] - 1,
     'components/ScreenModeSwitch.tsx': 1,
+    'components/RecoverySizingPanel.tsx': reviewedCensus.app['components/RecoverySizingPanel.tsx'] - 1,
     'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1,
     'services/batchSweep.ts': reviewedCensus.app['services/batchSweep.ts'] + 2,
     'services/shareLink.ts': reviewedCensus.app['services/shareLink.ts'] + 1,

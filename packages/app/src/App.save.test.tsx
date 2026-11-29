@@ -45,6 +45,7 @@ import { downloadImage, svgToImage } from './services/schematicExport.js';
 import { openPrintDocument } from './services/printDocument.js';
 import * as recentDesigns from './services/recentDesigns.js';
 import * as designBuild from './services/buildDesign.js';
+import * as addComponent from './services/addComponent.js';
 import * as treeModel from './tree/treeModel.js';
 import * as otherMountLoad from './services/otherMountLoad.js';
 import * as formatLoss from './services/formatLoss.js';
@@ -437,6 +438,110 @@ it('J6 excludes a build-refused motor from nozzle follow, the image and its mass
   // J4 S2-b1: with a refused motor the header withholds mass and CG and says why (not "Dry mass": a motor was loaded).
   expect(String(svg)).toContain('Complete-loadout mass, CG and stability unavailable');
   expect(String(svg)).not.toContain('Launch mass');
+  expect([...host.querySelectorAll('h2')].some(h => h.textContent === 'Drag analysis')).toBe(false);
+  expect(host.textContent).toContain('Drag analysis unavailable');
+  expect(host.querySelector('.vitals-item-stability')?.textContent).toContain('unavailable');
+  expect(host.querySelector('.vitals-item-mass')?.textContent).toContain('unavailable');
+  expect(host.querySelector('.vitals-motor-label')?.textContent).toContain('Motor omitted from build');
+  expect(host.querySelector('.stats-chip')).toBeNull();
+  expect(host.querySelectorAll('[data-loadout-figures]')).toHaveLength(0);
+  const expandStats = host.querySelector<HTMLButtonElement>('.stats-drawer-chip');
+  if (expandStats) await act(async () => expandStats.click());
+  expect(host.querySelector('.stats-drawer')?.textContent).toContain('Complete-loadout mass, CG, CP and stability unavailable');
+  expect(host.querySelector('.stats-drawer')?.textContent).not.toContain('CG (loaded)');
+  await act(async () => { button(host, 'Motors & Configuration').click(); });
+  expect(host.querySelector('.motors-schematic [data-loadout-figures]')).toBeNull();
+  await act(async () => { button(host, 'Fly').click(); });
+  expect(host.querySelector('.fly-stability')).toBeNull();
+  expect(host.querySelector('.fly-screen [data-loadout-figures]')).toBeNull();
+  expect(host.querySelector('.fly-motor')?.textContent).not.toContain(motor.label);
+  expect(host.querySelector('.fly-screen')?.textContent).toContain('Motor omitted from build');
+}, 30000);
+
+it('ADV S2-g2 counts only installed copies beside a valid primary motor', async () => {
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!;
+  const parent = treeModel.findParent(tree, mount.id!)!;
+  if (parent === 'stage') throw new Error('Expected a body-mounted starter motor tube');
+  parent.children!.push({ ...mount, id: 'accepted-peer', name: 'Accepted peer' },
+    { ...mount, id: 'refused-peer', name: 'Refused peer' });
+  const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree,
+    mountMotors: { [mount.id!]: motor, 'accepted-peer': motor, 'refused-peer': motor },
+    launch: DEFAULT_CONDITIONS, savedAt: Date.now(), appVersion: APP_VERSION }));
+  const build = designBuild.buildDesign;
+  vi.spyOn(designBuild, 'buildDesign').mockImplementation((input, factory) => {
+    const result = build({ ...input, assigned: input.assigned.filter(([id]) => id !== 'refused-peer') }, factory);
+    return 'error' in result ? result : { ...result, motorFailures: [{ mountId: 'refused-peer', text: 'Rejected test motor' }] };
+  });
+  const host = await mountApp();
+  expect(host.querySelector('.vitals-motor-label')?.textContent).toContain(motor.label);
+  expect(host.querySelector('.vitals-motor-count')?.textContent).toBe(' +1');
+  const recovery = [...host.querySelectorAll('.vitals-item')].find(el => el.querySelector('.vitals-label')?.textContent === 'Recovery')!;
+  expect(recovery.querySelector('.vitals-value')?.textContent).toContain('n/a');
+  expect(recovery.getAttribute('title')).toContain('motor omitted from build');
+  expect(host.querySelector('.recovery-sizing')?.textContent).toContain('motor omitted from build');
+  expect(host.querySelector('.recovery-size-line')).toBeNull();
+  await act(async () => { button(host, 'Fly').click(); });
+  expect(host.querySelector('.fly-motor-name')?.textContent).toBe(`${motor.label} +1`);
+  const flyRecovery = [...host.querySelectorAll('.fly-stat')].find(el => el.textContent?.includes('Recovery weight'))!;
+  expect(flyRecovery.getAttribute('title')).toContain('motor omitted from build');
+  expect(flyRecovery.textContent).toContain('—');
+  await act(async () => { button(host, 'Motors & Configuration').click(); });
+  const padMass = host.querySelector<HTMLInputElement>('input[aria-label^="Weighed pad mass"]')!;
+  expect(padMass.getAttribute('placeholder') ?? '').toBe('');
+}, 30000);
+
+it('ADV r2 keeps refused-primary counts and tooltip honest', async () => {
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!;
+  const parent = treeModel.findParent(tree, mount.id!)!;
+  if (parent === 'stage') throw new Error('Expected a body-mounted tube');
+  parent.children!.push({ ...mount, id: 'peer1', name: 'Accepted one' }, { ...mount, id: 'peer2', name: 'Accepted two' });
+  const db = MOTOR_DB.find(m => m.diameter === 18 && m.delays?.split(',').includes('5'))!;
+  const motor = (await loadCatalogueMotor(db.manufacturerAbbrev, db.designation, 5))!;
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree,
+    mountMotors: { [mount.id!]: motor, peer1: motor, peer2: motor }, launch: DEFAULT_CONDITIONS,
+    savedAt: Date.now(), appVersion: APP_VERSION }));
+  const build = designBuild.buildDesign;
+  vi.spyOn(designBuild, 'buildDesign').mockImplementation((input, factory) => {
+    const result = build({ ...input, assigned: input.assigned.filter(([id]) => id !== mount.id) }, factory);
+    return 'error' in result ? result : { ...result, motorFailures: [{ mountId: mount.id!, text: 'Rejected test motor' }] };
+  });
+  const host = await mountApp();
+  expect(host.querySelector('.vitals-motor-label')?.textContent).toBe('Motor omitted from build');
+  expect(host.querySelector('.vitals-motor-count')).toBeNull();
+  expect(host.querySelector('.vitals-item-flight')?.getAttribute('title')).toContain('omitted from build');
+}, 30000);
+
+it('ADV r2 keeps rail buttons on their fallback placement with an incomplete loadout', async () => {
+  const tree = defaultTree();
+  const id = motorMounts(tree)[0]!.id!;
+  const body = tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+  body.children!.push({ id: 'rail-test', type: 'railbutton', name: 'Test buttons', instanceCount: 2,
+    position: { method: 'top', offset: 0.12 }, instanceSeparation: 0.1 });
+  const db = MOTOR_DB.find(m => m.diameter === 18 && m.delays?.split(',').includes('5'))!;
+  const motor = (await loadCatalogueMotor(db.manufacturerAbbrev, db.designation, 5))!;
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [id]: motor },
+    launch: DEFAULT_CONDITIONS, savedAt: Date.now(), appVersion: APP_VERSION }));
+  const build = designBuild.buildDesign;
+  vi.spyOn(designBuild, 'buildDesign').mockImplementation((input, factory) => {
+    const result = build({ ...input, assigned: [] }, factory);
+    return 'error' in result ? result : { ...result, motorFailures: [{ mountId: id, text: 'Rejected test motor' }] };
+  });
+  const add = vi.spyOn(addComponent, 'addNewComponent');
+  const host = await mountApp();
+  const row = [...host.querySelectorAll<HTMLElement>('.tree-row')].find(el => el.querySelector('.tree-label')?.textContent === 'Test buttons')!;
+  await act(async () => row.click());
+  const auto = [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('Auto-place rail buttons'))!;
+  expect(auto.disabled).toBe(true);
+  expect(auto.title).toContain('motor omitted from build');
+  expect(auto.title).toContain('Keep');
+  const addTo = [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === `+ Add to ${body.name}`)!;
+  await act(async () => addTo.click());
+  const rail = [...host.querySelectorAll<HTMLButtonElement>('.add-menu-item')].find(b => b.textContent?.includes('Rail button'))!;
+  await act(async () => rail.click());
+  expect(add.mock.results.at(-1)?.value.railButtonRule).toMatch(/^tube-/);
 }, 30000);
 
 it.each(['csv', 'xlsx'])('J6 reports a component %s download failure locally', async kind => {

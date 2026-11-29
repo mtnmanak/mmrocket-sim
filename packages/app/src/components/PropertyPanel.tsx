@@ -695,7 +695,7 @@ const COLOR_PRESETS = [
   '#3fa34d', '#2a78d6', '#8e5bd1', '#9a978f', '#7a4a2b',
 ];
 
-export function PropertyPanel({ tree, node, info, rocketInfo, flight, onPatch, onPatchAll, onAutoAlignFins }: {
+export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = true, flight, onPatch, onPatchAll, onAutoAlignFins }: {
   tree: RocketTree;
   node: ComponentNode;
   /**
@@ -713,6 +713,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, flight, onPatch, o
    * per-component figure can supply.
    */
   rocketInfo?: StaticInfo | null;
+  /** Whether whole-rocket placement figures include every assigned motor. */
+  completeLoadout?: boolean;
   onPatch: (patch: Partial<ComponentNode>) => void;
   /** Applies a patch to every component carrying those fields (bulk finish). */
   onPatchAll?: (patch: Partial<ComponentNode>) => void;
@@ -1601,6 +1603,10 @@ export function PropertyPanel({ tree, node, info, rocketInfo, flight, onPatch, o
       {node.type === 'railbutton' && (() => {
         // One-shot AUTO-PLACE: the pair across the CG and an inch off the
         // tail — the rule is services/railButtonPlacement.ts; the words are here.
+        if (!completeLoadout) return <button className="file-btn" style={{ marginTop: 6, width: '100%' }} disabled
+          title="Auto-place unavailable: motor omitted from build, so the loaded CG is unavailable. Keep the current placement or place the buttons by hand; resolve the motor before using Auto-place.">
+          📍 Auto-place rail buttons
+        </button>;
         if (!rocketInfo || !info || !parent || parent === 'stage') return null;
         const at = railButtonPlacement(node, {
           rocketLength: rocketInfo.length, cg: rocketInfo.cg, positionX: info.positionX, parentLength: parentLenSi,

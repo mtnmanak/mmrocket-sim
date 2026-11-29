@@ -48,6 +48,11 @@ const mount = (info: StaticInfo | null, extra: Partial<Props> = {}) => act(() =>
   <TreeSchematic tree={tree} info={info} {...extra} />,
 ));
 
+it('ADV A25:6-1 hides partial-build callouts without needing export metadata', () => {
+  mount(infoOf(2), { completeLoadout: false });
+  expect(host.querySelectorAll('[data-loadout-figures]')).toHaveLength(0);
+});
+
 it('J4 r2 S2-b1 withholds reduced-loadout callouts from the drawing used for image exports', () => {
   mount(infoOf(2), { exportData: { name: 'Omitted', info: infoOf(2), withMotors: true,
     units: INITIAL_UNITS, omittedMotors: ['Mount'], appVersion: 'test' } });

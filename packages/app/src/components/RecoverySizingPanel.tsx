@@ -240,14 +240,15 @@ function ObjectSection({ label, sizing, note, catalogueReady, catalogueFailed, f
       </p>
 
       {sizing.coDeployedMainCount && <p className="recovery-sizing-hint">
-        {sizing.coDeployedMainCount} landing parachutes deploy together. The main size below considers{' '}
-        {sizing.main.instances > 1 ? `all ${sizing.main.instances} instances of the selected main` : 'the selected main'};
-        it does not include the combined drag of the other landing canopies. No co-deployed landing canopy is treated as a drogue.
+        {sizing.coDeployedMainCount} landing parachutes deploy together. The main size and catalogue rates include the combined drag of all landing canopies.
+        Each suggestion replaces{' '}{sizing.main.instances > 1 ? `all ${sizing.main.instances} instances of the selected main` : 'the selected main'};
+        the other canopies stay as designed. A zero size means their drag already meets the target. No co-deployed landing canopy is treated as a drogue.
       </p>}
       {[sizing.main, sizing.drogue].map((advice) => (
         <BandSection
           key={advice.role}
           advice={advice}
+          withOtherCanopies={advice.role === 'main' && (sizing.coDeployedMainCount ?? 0) > advice.instances}
           catalogueReady={catalogueReady}
           catalogueFailed={catalogueFailed}
           boreM={advice.boreM}
@@ -324,9 +325,10 @@ function Shell({ summary, children }: { summary: string; children: React.ReactNo
 const RATE_PARTS = /^(\S+) \S+ \((\S+) (\S+)\)(?: \(defined as (\S+) (\S+)\))?$/;
 
 function BandSection({
-  advice, catalogueReady, catalogueFailed, boreM, roughLength, rate, lenSym, velSym, massSym,
+  advice, withOtherCanopies, catalogueReady, catalogueFailed, boreM, roughLength, rate, lenSym, velSym, massSym,
 }: {
   advice: BandAdvice;
+  withOtherCanopies: boolean;
   catalogueReady: boolean;
   catalogueFailed: boolean;
   boreM: number | null;
@@ -396,7 +398,8 @@ function BandSection({
                 or "about 14 in" reads as the whole answer. */}
             {advice.instances > 1 && (
               <> Per canopy: the design opens {advice.instances} of this {advice.role}, one in each pod
-                it rides in, and every rate below is for all {advice.instances}.</>
+                it rides in, and every rate below is for all {advice.instances}{withOtherCanopies
+                  ? ' together with the other co-deployed landing canopies' : ''}.</>
             )}
           </p>
         </>

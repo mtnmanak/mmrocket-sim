@@ -53,6 +53,12 @@ const RUN = {
 } as SimRun;
 
 describe('FlyScreen', () => {
+  it('ADV A25:6-1 hides partial-build stability and drawing markers', () => {
+    mount({ completeLoadout: false });
+    expect(host.querySelector('.fly-stability')).toBeNull();
+    expect(host.querySelectorAll('[data-loadout-figures]')).toHaveLength(0);
+    expect(host.textContent).toContain('Complete-loadout CG, CP and stability unavailable');
+  });
   it('r3 shows both recorded mixed optimum delays on Fly', () => {
     mount({ run: { ...RUN, motorConfig: 'mixed 2+2', batchMounts: [
       { mountId: 'a', mountName: 'Pair A', motor: 'A', role: 'candidate', count: 2 },
