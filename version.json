@@ -1,5 +1,5 @@
 {
-  "version": "0.221",
-  "released": "2026-11-28",
-  "note": "A blank nozzle exit now flies the motor’s published nozzle on every launch, and a RASAero 0 means no nozzle; protuberance and camera-shroud drag keeps its area after separation."
+  "version": "0.222",
+  "released": "2026-11-29",
+  "note": "RASAero rail guides and launch shoes add drag; nozzle effects follow only the motors burning; a camera shroud keeps its drag after separation; centering rings and bulkheads fly every copy."
 }

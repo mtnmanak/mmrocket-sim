@@ -219,6 +219,7 @@ describe('changelog areas worked out from two diameters', () => {
 
   /** Percentages and "times" in a sentence that names an area which compare no two diameters. */
   const NOT_FROM_DIAMETERS: { version: string; says: string; why: string }[] = [
+    { version: '0.222', says: 'from about 0.4 to 4.7 times the figure before launch', why: 'measured shroud drag ratios after separation (v0.221 known limit, J7-K1 physics verifier), not an area from two diameters' },
     { version: '0.136', says: 'DRAWN 19 PERCENT SHORT ON AREA', why: 'a half ellipse drawn as a sine hump: two outlines on one span' },
     { version: '0.129', says: 'a term worth 5.5 percent of apogee', why: 'a share of apogee, measured on a tester file' },
     { version: '0.122', says: 'over-predicted its flight by nearly 60 percent', why: 'a prediction against a flight' },
