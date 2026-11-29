@@ -1947,6 +1947,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     Object.fromEntries(recoveryNodes.filter((n) => n.id).map((n) => [n.id!, deploymentFor(n, simulation)]));
   const defaultDeployments = deploymentsFor();
   for (const node of recoveryNodes) Object.assign(node, deploymentFor(node));
+  // The mass already covers N devices; expose that fact before catalogue
+  // comparison. Missing per-device fields are still filled before combining.
+  for (const [node, count] of recoveryCounts) node['rktRecoveryCount'] = count;
   applyPresetLinks(pendingLinks, opts?.presets, notes);
   for (const node of zeroDensityParts) zeroBulkDensityNote(notes, node.name ?? node.type, units, node.density);
   for (const node of recoveryNodes) {
@@ -1957,7 +1960,6 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     const diameter = nnum(node, 'diameter', 0.3);
     const length = kernelNum(node, 'stripLength');
     const width = kernelNum(node, 'stripWidth');
-    node['rktRecoveryCount'] = count;
     const statedMass = recoveryStatedMass.get(node);
     const massNote = statedMass
       ? `Cd and packed size are kept; mass override set to ${statedMass.addedFabric ? '' : "RockSim's stated "}${noticeQuantity('mass', nnum(node, 'overrideMass', 0), units)} for all ${count} ${node.type === 'parachute' ? 'canopies' : 'streamers'}`

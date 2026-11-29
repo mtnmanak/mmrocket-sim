@@ -120,6 +120,16 @@ afterEach(() => {
 });
 
 describe('the conflict marker in the property panel — tier (b), the ≠ chip', () => {
+  it('J5-S4 offers the complete cluster mass and clears the marker after use', async () => {
+    await show({ type: 'innertube', id: 'tube', cluster: '4-ring',
+      presetManufacturer: TUBE.manufacturer, presetPartNo: TUBE.partNo, overrideMass: 0.04008 });
+    const use = byLabel('Use catalogue value 40 g for Mass');
+    expect(use).toBeDefined();
+    click(use!);
+    expect(current.overrideMass).toBeCloseTo(0.04, 12);
+    expect(patches.at(-1)).toEqual({ overrideMass: 0.04 });
+    expect(useButtons().some(b => b.getAttribute('aria-label')?.endsWith('for Mass'))).toBe(false);
+  });
   it('J5-M r3 clamps a rescaled catalogue cluster total to the stated mass limit', async () => {
     const row: Preset = { ...TUBE, mass: MAX_STATED_MASS_KG / 2 };
     loadPresets.mockResolvedValue([row]);
