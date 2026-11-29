@@ -120,6 +120,47 @@ import {
 
 afterEach(() => { vi.restoreAllMocks(); });
 
+it('S7b-2 batch handles carry distinct per-mount weights for mixed motor exits', async () => {
+  const tree = clusterRocket('4-ring', 'apogee');
+  const builds = vi.spyOn(OrkRocket, 'buildTree');
+  const split = splitClusterTree(tree, 'mount')!;
+  const candidates = [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')];
+  const result = await sweep(input(tree, { candidates, splits: [split], includeSingles: false, autoDelay: false }),
+    { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles({ a: 0.01, b: 0.02 }) });
+  expect(result.rows.every(row => !row.error)).toBe(true);
+  const emitted = builds.mock.calls.map(([t]) => motorMounts(t).map(n => n['nozzleExitWeight']));
+  expect(emitted).toContainEqual([0.01 ** 2, 0.02 ** 2]);
+  expect(JSON.stringify(tree)).not.toContain('nozzleExitWeight');
+}, 60_000);
+
+it.each([false, true])('S7b-2 batch weights use published areas even for a typed total (%s)', async typed => {
+  const tree = rocket({ sideMount: true, deployEvent: 'apogee', ...(typed ? { nozzleExitDiameter: 0.03 } : {}) });
+  const builds = vi.spyOn(OrkRocket, 'buildTree');
+  const result = await sweep(input(tree, { candidates: [entry('a', 'Acme', 'E20', '5')], autoDelay: false,
+    mounts: [MOUNT, { ...MOUNT, id: 'side' }], assignedMotorIds: { mount: 'a', side: 'b' },
+    assignedMotors: { side: curve('E22') } }),
+  { fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: nozzles({ a: 0.01, b: 0.02 }) });
+  expect(result.rows[0]?.error).toBeUndefined();
+  const emitted = builds.mock.calls.map(([t]) => motorMounts(t).map(n => n['nozzleExitWeight']));
+  expect(emitted).toContainEqual([0.01 ** 2, 0.02 ** 2]);
+  // KS2 r3: provenance must capture the same published split as ordinary Launch.
+  expect(result.rows[0]!.run!.designKey).toBe(designPageKey(designState(tree, {
+    mount: loadedMotor('a', 'E20'), side: loadedMotor('b', 'E22'),
+  }), id => id === 'a' ? 0.01 : 0.02).designKey);
+}, 60_000);
+
+it.each([0.02, null])('S7b-2 typed batch weights include known-unlit exits (%s)', async idleExit => {
+  const tree = rocket({ sideMount: true, deployEvent: 'apogee', nozzleExitDiameter: 0.03 });
+  const builds = vi.spyOn(OrkRocket, 'buildTree');
+  const result = await sweep(input(tree, { candidates: [entry('a', 'Acme', 'E20', '5')], autoDelay: false,
+    mounts: [MOUNT, { ...MOUNT, id: 'side' }], assignedMotorIds: { mount: 'a', side: 'b' },
+    assignedMotors: { side: curve('E22') }, assignedIgnitions: { side: { event: 'never', delay: 0 } } }),
+  { fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: nozzles({ a: 0.01, ...(idleExit === null ? {} : { b: idleExit }) }) });
+  expect(result.rows[0]?.error).toBeUndefined();
+  const emitted = builds.mock.calls.map(([t]) => motorMounts(t).map(n => n['nozzleExitWeight']));
+  expect(emitted).toContainEqual(idleExit === null ? [1, 1] : [0.01 ** 2, idleExit ** 2]);
+}, 60_000);
+
 /** One 45 cm long, 42 mm diameter airframe; options change only what each test is about. */
 function rocket(opts: {
   deployEvent?: string; nozzleExitDiameter?: number; sideMount?: boolean;
@@ -2957,6 +2998,11 @@ it.each([0, 0.03])('Round 3 matching mixed loadout preserves the typed stage exi
   expect(mixed.exitM).toBe(exit);
   expect(mixed.run!.nozzleStages).toEqual(exit ? ['Sustainer'] : undefined);
   expect(mixed.run!.batchTargetMountIds).toEqual(split.mountGroups!.flat());
+  // KS2 r3: real separate mounts share Launch's published-area provenance too.
+  expect(mixed.run!.designKey).toBe(designPageKey(designState(setup.tree,
+    Object.fromEntries(Object.entries(ids).map(([id, motorId]) => [id,
+      loadedMotor(motorId, motorId === 'a' ? 'E20' : 'E22')]))),
+  id => id === 'a' ? 0.01 : 0.012).designKey);
   expect(result.rows.filter(r => r.combo)[1]!.exitM).toBeCloseTo(Math.sqrt(2 * 0.01 ** 2 + 2 * 0.012 ** 2), 12);
 }, 60_000);
 

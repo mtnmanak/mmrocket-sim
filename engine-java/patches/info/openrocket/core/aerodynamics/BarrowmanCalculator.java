@@ -1477,13 +1477,16 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 				if (nozzleDia > 0.0 && stage != null && conditions.isStageThrusting(stage.getStageNumber())) {
 					if (podCredits == null) podCredits = new HashMap<>();
 					if (!podCredits.containsKey(stage)) {
-						podCredits.put(stage, podsOnlyNozzleCredits(configuration, stage, imap));
+						podCredits.put(stage, podsOnlyNozzleCredits(configuration, stage, imap,
+								conditions.getStageBurningShare(stage.getStageNumber())));
 					}
 					Map<SymmetricComponent, Double> credits = podCredits.get(stage);
 					if (credits != null) {
 						area = Math.max(0.0, area - credits.getOrDefault(s, 0.0));
 					} else if (isStageAftBase(s, stage)) {
 						double nozzleArea = Math.PI * pow2(nozzleDia / 2.0);
+						double share = conditions.getStageBurningShare(stage.getStageNumber());
+						if (share != 1.0) nozzleArea *= share;
 						area = Math.max(0.0, area - nozzleArea);
 					}
 				}
@@ -1519,7 +1522,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	 * instance multiply gives min(Ae,S) per stage instance, not per pod.
 	 */
 	private static Map<SymmetricComponent, Double> podsOnlyNozzleCredits(
-			FlightConfiguration configuration, AxialStage stage, InstanceMap imap) {
+			FlightConfiguration configuration, AxialStage stage, InstanceMap imap, double burningShare) {
 		List<RocketComponent> mounts = new ArrayList<>();
 		List<RocketComponent> declaredMounts = new ArrayList<>();
 		for (RocketComponent c : imap.keySet()) {
@@ -1555,6 +1558,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			capacity += base.getValue() * imap.get(base.getKey()).size() / stageInstances;
 		}
 		double exitArea = Math.PI * pow2(stage.getNozzleExitDiameter() / 2.0);
+		if (burningShare != 1.0) exitArea *= burningShare;
 		double fraction = capacity > 0.0 ? Math.min(1.0, exitArea / capacity) : 0.0;
 		for (Map.Entry<SymmetricComponent, Double> base : bases.entrySet()) {
 			base.setValue(base.getValue() * fraction);

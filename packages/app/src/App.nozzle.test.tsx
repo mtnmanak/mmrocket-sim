@@ -27,6 +27,8 @@ import type { BatchSimulate } from './components/BatchSimulate.js';
 import { addChild, addStage, defaultTree, findNode, motorMounts } from './tree/treeModel.js';
 import { APP_VERSION } from './version.js';
 import { addExMotors, deleteExMotor, exToMotorSpec, parseEng } from './services/exMotors.js';
+import { nozzleData } from './services/nozzleData.js';
+import { engineTree } from './tree/treeModel.js';
 
 /**
  * WHAT App HANDS THE NOZZLE RULES (audit 2026-09-22, row 477). Each rule is a
@@ -805,6 +807,60 @@ it('J23-N Launch waits for the nozzle database on a first blank motor load', asy
     await act(async () => { release(); await gate; });
     await waitFor(() => !host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled, 'nozzle database ready');
   } finally { release(); vi.mocked(loadNozzleDb).mockImplementation(real.loadNozzleDb); }
+}, 30000);
+
+it('KS2 r3 Launch waits for typed mixed-motor shares and reports a failed lookup', async () => {
+  resetNozzleDbCache();
+  const real = await vi.importActual<typeof import('./services/nozzleDb.js')>('./services/nozzleDb.js');
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  vi.mocked(loadNozzleDb).mockImplementation(async () => { await gate; return real.loadNozzleDb(); });
+  const loader = vi.spyOn(nozzleData, 'load').mockRejectedValue(new Error('offline chunk'));
+  const tree = withNozzle(defaultTree(), 0.003);
+  const mount = motorMounts(tree)[0]!;
+  const body = tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+  const motor = await c6();
+  seedSession(addChild(tree, body.id!, { ...mount, id: 'second' }), {
+    [mount.id!]: motor,
+    second: { ...motor, meta: { ...motor.meta, motorId: 'other' }, ignition: { event: 'launch', delay: 1 } },
+  });
+  const host = await mountApp();
+  try {
+    expect(host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled).toBe(true);
+    expect(storedRuns()).toHaveLength(0);
+    await act(async () => { release(); await gate; });
+    await waitFor(() => !host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled, 'typed shares lookup settled');
+    await launch(host);
+    expect(storedRuns()[0]!.comments).toContain('divided equally per motor copy');
+    expect(storedRuns()[0]!.comments).toContain('thrust and power-on drag');
+  } finally {
+    release(); loader.mockRestore(); vi.mocked(loadNozzleDb).mockImplementation(real.loadNozzleDb);
+  }
+}, 30000);
+
+it('KS2 r3 App rebuilds typed shares after a refused motor without a published exit', async () => {
+  const tree = withNozzle(defaultTree(), 0.003);
+  const mount = motorMounts(tree)[0]!;
+  const body = tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+  const design = addChild(addChild(tree, body.id!, { ...mount, id: 'second' }), body.id!, { ...mount, id: 'bad' });
+  const motor = await c6();
+  seedSession(design, {
+    [mount.id!]: { ...motor, meta: { ...motor.meta, motorId: 'first' } },
+    second: { ...motor, meta: { ...motor.meta, motorId: 'second' }, ignition: { event: 'launch', delay: 1 } },
+    bad: { ...motor, meta: { ...motor.meta, motorId: 'bad' },
+      spec: { ...motor.spec, masses: motor.spec.masses.map((x, i, all) => i === all.length - 1 ? -0.001 : x) } },
+  });
+  const previousLookup = vi.mocked(publishedExitSync).getMockImplementation()!;
+  vi.mocked(publishedExitSync).mockImplementation(id => id === 'bad' ? null : id === 'first' ? 0.01 : 0.02);
+  try {
+    const host = await mountApp();
+    await waitFor(() => !host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled, 'accepted typed flight');
+    const builtTree = vi.mocked(buildDesign).mock.calls.at(-1)![0].tree;
+    expect(motorMounts(engineTree(builtTree)).map(n => n['nozzleExitWeight']))
+      .toEqual([0.01 ** 2, 0.02 ** 2, undefined]);
+    await launch(host);
+    expect(storedRuns()).toHaveLength(1);
+  } finally { vi.mocked(publishedExitSync).mockImplementation(previousLookup); }
 }, 30000);
 
 it('J23-N visiting Motors keeps Batch mirror skipping available for automatic exits', async () => {

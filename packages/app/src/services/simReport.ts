@@ -5,7 +5,9 @@ import { PREFERRED_OPENING_SPEED_MS, MAX_CAUTION_OPENING_SPEED_MS } from './reco
 import type { RecordedFlightOverride } from './flightOverrideSummary.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { stageMotorInfo as motorInfoOf } from './flightPipeline.js';
-import { hasIgnitionSourceStage, kernelStageIdByNode, motorisedStagesWithNozzle, stageRecoveryById, stages  } from '../tree/treeModel.js';
+import { hasIgnitionSourceStage, kernelStageIdByNode, stageRecoveryById, stages  } from '../tree/treeModel.js';
+import { lineInstanceCount } from '../tree/counts.js';
+import { numOrNull, num } from '../tree/nodeNum.js';
 // Reports and live alerts share the Mach policy (audit 2026-10-11, S7a-7).
 import { MACH_AUTO_THRESHOLD } from './machProbe.js';
 import { storedWarnings } from './storedWarnings.js';
@@ -30,7 +32,7 @@ import { densityAltitudeM, padFieldsAsFlown, usesGeopotentialIsa, type Atmospher
 import { knownIgnitionEvent, knownUnlitIgnition } from './ignitionEvent.js';
 import { flightLoads, type FlightLoads } from './flightLoads.js';
 import { affectsRollInertia, hasRecoveryRadialOffset, hasRollForcing } from './revisionInertia.js';
-import { affectsPodsOnlyBase, affectsStrapOnNozzle } from './revisionNozzle.js';
+import { affectsBurningNozzles, affectsPodsOnlyBase, affectsStrapOnNozzle } from './revisionNozzle.js';
 import { completedRecoveryEvents, type RecoveryEvent } from './recoveryMass.js';
 import { flightLimitAdvice, groundWindAdvice, peakAirspeed, zeroDelayRecoveryAdvice } from './flightAdvisories.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
@@ -1297,7 +1299,7 @@ export interface PhysicsRevision {
   id: string;
   description: string;
   affects?: (n: ComponentNode) => boolean;
-  affectsTree?: (tree: RocketTree) => boolean;
+  affectsTree?: (tree: RocketTree, installedMountIds?: ReadonlySet<string>) => boolean;
   affectsModel?: (model: AtmosphereModel) => boolean;
   atmosphereOnly?: boolean;
   ambiguous?: boolean;
@@ -1336,6 +1338,11 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
       tree.components.forEach(visit);
       return separable && generatedDrag;
     } },
+  { id: 'burning-motor-nozzle-share-v9', description: 'burning-motor nozzle area',
+    affectsTree: affectsBurningNozzles, affectsModel: usesGeopotentialIsa },
+  { id: 'radius-ring-instances-v10', description: 'repeated ring and bulkhead mass',
+    affects: n => (n.type === 'centeringring' || n.type === 'bulkhead') && lineInstanceCount(n) > 1
+      && !(num(n, 'instanceSeparation', 0) === 0 && numOrNull(n, 'overrideMass') !== null) },
 ];
 export const PHYSICS_REVISION = PHYSICS_REVISIONS[PHYSICS_REVISIONS.length - 1]!.id;
 
@@ -1358,9 +1365,12 @@ export function describeRunChanges(changes: readonly string[], since = 'since'):
 /** For a caller with only the boolean, which cannot say which revisions apply. */
 export const KERNEL_PHYSICS_CHANGED = 'the simulator’s physics';
 
-export function physicsRevisionsFor(tree: RocketTree): string[] {
+export function physicsRevisionsFor(
+  tree: RocketTree, assigned?: readonly (readonly [string, MountMotor])[], refusedMountIds?: readonly string[],
+): string[] {
+  const installed = assigned && new Set(installedMounts(assigned, refusedMountIds).map(([id]) => id));
   return PHYSICS_REVISIONS.filter(({ affects, affectsTree }) => {
-    if (affectsTree) return affectsTree(tree);
+    if (affectsTree) return affectsTree(tree, installed);
     const visit = (n: ComponentNode): boolean => (affects?.(n) ?? false) || (n.children ?? []).some(visit);
     return tree.components.some(visit);
   }).map(({ id }) => id);
@@ -2515,18 +2525,6 @@ export function buildSimRun(input: {
   // happened, with both ways back, beats an invented one.
   if (nozzleStages && nozzleStages.length > 0
       && pressureThrustActive({ aeroModel, ...(rogersKbf !== undefined ? { rogersKbf } : {}) })) {
-    let idleExitRisk = (input.delayResolution?.mounts.length ?? 0) > 1;
-    if (input.advisoryTree && input.advisoryMotors) {
-      const installed = installedMounts(input.advisoryMotors, input.refusedMountIds);
-      const stageOf = kernelStageIdByNode(input.advisoryTree);
-      const nozzled = new Set(motorisedStagesWithNozzle(input.advisoryTree, installed).map(s => s.id));
-      const counts = new Map<string, number>();
-      for (const [id] of installed) {
-        const stage = stageOf.get(id);
-        if (stage !== undefined && nozzled.has(stage)) counts.set(stage, (counts.get(stage) ?? 0) + 1);
-      }
-      idleExitRisk = [...counts.values()].some(count => count > 1);
-    }
     say(
       `Thrust was corrected for ambient pressure: ${listAnd(nozzleStages)} `
       + `${nozzleStages.length === 1 ? 'carries' : 'carry'} a nozzle exit diameter, so the motor's `
@@ -2535,10 +2533,9 @@ export function buildSimRun(input: {
       + 'flown thrust and the thrust:weight at rod departure therefore read above the catalogue '
       + "curve: nothing at a sea-level pad, more with height. Set the stage's Nozzle exit diameter to zero, or "
       + 'fly Classic Extended Barrowman, to fly the published curve. A blank nozzle field stays automatic.'
-      + (idleExitRisk
-      ? ' The kernel uses the whole stage’s equivalent exit area whenever any motor on that stage burns. '
-      + 'With delayed ignition or unequal burnout times, it can credit exits that are not flowing and overstate thrust and apogee. '
-      + 'A manually entered stage area can also include motors that never ignite.' : ''));
+      + ' Pressure thrust and power-on base-drag relief use only the share of motors producing thrust at that instant. '
+      + 'Published exits weight each motor copy, including non-igniting copies in a typed total; if an exit is unknown, the typed stage area uses equal shares. '
+      + 'Tail-off still uses the full geometric exit of each burning motor and can overstate thrust and apogee.');
   }
   if (safeLiftoffSpeed === false) {
     const measurement = speed(rodExitVelocity!, SAFETY.minRodExitVelocity);

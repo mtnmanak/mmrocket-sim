@@ -15,7 +15,7 @@ import { hasIgnitionSourceStage, isOnLaunchStage, motorisedStagesWithNozzle, mou
 import { APP_VERSION } from '../version.js';
 import { buildDesign, KERNEL_HANDLES, type BuildHandle, type BuiltDesign, type HandleFactory } from './buildDesign.js';
 import {
-  deriveLaunchInputs, designBuildInputOf, hardwareDeltaKgOf, legacyPadMassStepOf, mountNamesOf, physicsKeyOf, provenanceKeyOf,
+  deriveLaunchInputs, designBuildInputOf, flightBuildKeyOf, hardwareDeltaKgOf, legacyPadMassStepOf, mountNamesOf, provenanceKeyOf,
   refusedMountIdsOf, type AeroState, type Assigned, type DesignState, type LaunchDerivation,
 } from './designDerivation.js';
 import { aeroModelFor, rogersKbfFor, stageMotorInfo } from './flightPipeline.js';
@@ -27,9 +27,9 @@ import { buildSimRun, type DesignMatchKey, type FreshSimRun } from './simReport.
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { padMassTextFor } from './unitText.js';
 import type { WeatherSnapshot } from './weatherSnapshot.js';
-import { nozzleLoadAffectsFlight, withFlownNozzles, type PublishedExitLookup } from './flownNozzles.js';
+import { nozzleLoadCaution, withFlownNozzles, type PublishedExitLookup } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
-import { nozzleForMountedEx, loadNozzleDb, nozzleDbFailed, nozzleLoadFailure, publishedExitSync } from './nozzleDb.js';
+import { nozzleForMountedEx, loadNozzleDb, nozzleDbFailed, publishedExitSync } from './nozzleDb.js';
 
 /**
  * THE LAUNCH, WITH NO REACT MOUNTED (2026-10-01; response-2026-10-01b § 3.2).
@@ -541,7 +541,7 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
   if (built.motorFailures.length) {
     const accepted = withFlownNozzles(storedTree,
       stageMotors(storedTree, derived.assigned, refusedMountIdsOf(built.motorFailures)), lookup).tree;
-    if (physicsKeyOf(accepted.components) !== physicsKeyOf(state.tree.components)) {
+    if (flightBuildKeyOf(accepted.components) !== flightBuildKeyOf(state.tree.components)) {
       state = { ...state, tree: accepted };
       ({ derived, built } = buildOrThrow(state, aero, handles, opts.units));
     }
@@ -576,9 +576,8 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
       advisoryLimits: opts.advisoryLimits,
       built,
       tree: state.tree,
-      ...(nozzleDbFailed() && nozzleLoadAffectsFlight(storedTree,
-        stageMotors(storedTree, derived.assigned, refusedMountIdsOf(built.motorFailures)), lookup, aero)
-        ? { nozzleCaution: nozzleLoadFailure } : {}),
+      ...(nozzleDbFailed() ? { nozzleCaution: nozzleLoadCaution(storedTree,
+        stageMotors(storedTree, derived.assigned, refusedMountIdsOf(built.motorFailures)), lookup, aero) } : {}),
       derived: { ...derived, primaryMountId },
       launch: state.launch,
       aero,

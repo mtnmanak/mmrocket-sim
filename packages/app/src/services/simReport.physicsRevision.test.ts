@@ -196,8 +196,8 @@ describe('ordered physics revision history', () => {
 });
 
 describe('K6 recovery radial placement revision', () => {
-  it('stamps new runs with the latest generated-drag revision', () => {
-    expect(PHYSICS_REVISION).toBe('post-separation-generated-drag-v8');
+  it('stamps new runs with the latest ring-instance revision', () => {
+    expect(PHYSICS_REVISION).toBe('radius-ring-instances-v10');
   });
 
   it.each((['parachute', 'streamer', 'shockcord'] as const).flatMap(type =>
@@ -220,6 +220,42 @@ describe('K6 recovery radial placement revision', () => {
         }
       }
     });
+});
+
+it.each(['centeringring', 'bulkhead', 'tubecoupler', 'engineblock'] as const)(
+  'J5-S3 scopes the revision to repeated radius rings (%s)', type => {
+    for (const instanceCount of [1, 3]) {
+      const cur = { ...classicModel, physicsRevisions: physicsRevisionsFor(treeWith({ type, instanceCount })) };
+      expect(physicsRevisionsMissed({ physicsRevision: 'post-separation-generated-drag-v8' }, cur).map(r => r.id))
+        .toEqual(instanceCount > 1 && (type === 'centeringring' || type === 'bulkhead') ? ['radius-ring-instances-v10'] : []);
+    }
+  });
+
+it('S7b-2 scopes nozzle provenance to two loaded mounts under pressure-thrust models', () => {
+  for (const cluster of ['single', '3-ring']) for (const nozzleExitDiameter of [0, 0.02, undefined]) {
+    for (const second of [false, true]) for (const loaded of [false, true]) for (const refused of [false, true]) {
+      const tree: RocketTree = { components: [{ type: 'stage', nozzleExitDiameter, children: [
+        { type: 'innertube', id: 'mount', motorMount: true, cluster },
+        ...(second ? [{ type: 'innertube' as const, id: 'other', motorMount: true }] : []),
+      ] }] };
+      const assigned: [string, MountMotor][] = [['mount', motor], ...(loaded ? [['other', motor] as [string, MountMotor]] : [])];
+      for (const effectiveKbf of [false, true]) {
+        const cur = { ...classicModel, effectiveKbf,
+          physicsRevisions: physicsRevisionsFor(tree, assigned, refused ? ['other'] : []) };
+        const old = { physicsRevision: 'post-separation-generated-drag-v8', aeroModel: 'classic' as const, rogersKbf: effectiveKbf };
+        expect(physicsRevisionsMissed(old, cur).map(r => r.id))
+          .toEqual(effectiveKbf && second && loaded && !refused && nozzleExitDiameter !== undefined && nozzleExitDiameter > 0
+            ? ['burning-motor-nozzle-share-v9'] : []);
+      }
+    }
+  }
+});
+
+it.each(['centeringring', 'bulkhead'] as const)('J5-S3 excludes only coincident overridden %s copies', type => {
+  for (const instanceSeparation of [undefined, 0, 0.1]) for (const overrideMass of [undefined, 0, 0.06]) {
+    const affected = physicsRevisionsFor(treeWith({ type, instanceCount: 3, instanceSeparation, overrideMass }));
+    expect(affected.includes('radius-ring-instances-v10')).toBe(instanceSeparation === 0.1 || overrideMass === undefined);
+  }
 });
 
 describe('post-separation generated drag provenance', () => {

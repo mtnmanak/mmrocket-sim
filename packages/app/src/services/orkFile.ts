@@ -1748,8 +1748,9 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     cautionNote(notes, 'I06.instances',
       `${instanced.length} component${instanced.length === 1 ? '' : 's'} in this design `
         + `(${noteField([...new Set(instanced.map((nd) => nd.name ?? nd.type))].join(', '))}) `
-        + 'repeat as multiple instances. The file keeps every instance, but the '
-        + 'drawing and the simulation currently show one.',
+        + (instanced.every(nd => nd.type === 'centeringring' || nd.type === 'bulkhead')
+          ? 'repeat as multiple instances. The simulation uses every copy and its spacing; the drawing shows one. Check the physical placement before flying.'
+          : 'repeat as multiple instances. The file keeps every instance, but the drawing and the simulation currently show one.'),
     );
   }
 
@@ -4671,9 +4672,8 @@ function readRingRadii(el: XmlElement, node: ComponentNode, notes: string[]): vo
  * with instancecount 3 came back from a save as a single ring, permanently
  * losing two-thirds of that structural mass from the user's own file. The file
  * now keeps all N. Lugs and rail buttons are drawn, weighed and flown as N
- * since v0.089 (ComponentFactory.applyLineInstances); rings and bulkheads are
- * still PASS-THROUGH — the app simulates and draws ONE — and the import note
- * says so rather than letting the difference stay silent.
+ * since v0.089 (ComponentFactory.applyLineInstances). Rings and bulkheads now
+ * fly N copies too; the import note retains the single-copy drawing limit.
  */
 function readInstances(el: XmlElement, node: ComponentNode, notes: string[]): void {
   const count = Math.round(num(el, 'instancecount', 1, notes));

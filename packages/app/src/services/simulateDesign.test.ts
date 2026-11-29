@@ -22,6 +22,8 @@ import { changedSinceRun, commentsOf, runMatchesDesign } from './simReport.js';
 import {
   APP_DEFAULT_AERO, flyBuiltDesign, simulateDesign, SimulateDesignError, withKernel,
 } from './simulateDesign.js';
+import { nozzleData } from './nozzleData.js';
+import { resetNozzleDbCache } from './nozzleDb.js';
 
 /**
  * THE HEADLESS LAUNCH, on the real kernel (2026-10-01). What simulateDesign
@@ -35,7 +37,7 @@ beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline (test)'); }));
 });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const CLASSIC: AeroState = { aeroMode: 'classic', effectiveKbf: true, autoSupersonic: false };
 const AUTO: AeroState = { aeroMode: 'auto', effectiveKbf: true, autoSupersonic: false };
@@ -44,6 +46,61 @@ const state = (tree: RocketTree, mountMotors: Record<string, MountMotor>, over: 
   activeConfigId: null, unmatchedRefs: {}, ...over,
 });
 const c6 = async () => (await loadCatalogueMotor('Estes', 'C6', 5))!;
+
+it('S7b-2 the shared API/headless runner emits the same flight weights as the app projection', async () => {
+  const s = await starter();
+  const mount = motorMounts(s.tree)[0]!;
+  const body = s.tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+  s.tree = addChild(s.tree, body.id!, { ...mount, id: 'second', cluster: '3-ring' });
+  s.mountMotors['second'] = { ...s.mountMotors[mount.id!]!, ignition: { event: 'launch', delay: 1 } };
+  const observed: RocketTree[] = [];
+  const handles = { ...KERNEL_HANDLES, build: (tree: RocketTree) => {
+    observed.push(tree);
+    return KERNEL_HANDLES.build(tree);
+  } };
+  const result = await simulateDesign(s, { handles, aero: CLASSIC, publishedExit: () => 0.01 });
+  expect(motorMounts(observed.at(-1)!).map(n => n['nozzleExitWeight'])).toEqual([0.01 ** 2, 0.01 ** 2]);
+  expect(JSON.stringify(result.state.tree)).not.toContain('nozzleExitWeight');
+}, 60_000);
+
+it('KS2 r3 a refused unknown nozzle rebuilds the typed handle with accepted published weights', async () => {
+  const s = await starter();
+  s.tree = { ...s.tree, components: [{ ...s.tree.components[0]!, nozzleExitDiameter: 0.003 }] };
+  const mount = motorMounts(s.tree)[0]!;
+  const body = s.tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+  for (const id of ['second', 'bad']) s.tree = addChild(s.tree, body.id!, { ...mount, id });
+  const m = s.mountMotors[mount.id!]!;
+  s.mountMotors[mount.id!] = { ...m, meta: { ...m.meta, motorId: 'first' } };
+  s.mountMotors['second'] = { ...m, meta: { ...m.meta, motorId: 'second' }, ignition: { event: 'launch', delay: 1 } };
+  s.mountMotors['bad'] = { ...m, meta: { ...m.meta, motorId: 'bad' },
+    spec: { ...m.spec, masses: m.spec.masses.map((x, i, all) => i === all.length - 1 ? -0.001 : x) } };
+  const observed: RocketTree[] = [];
+  const handles = { ...KERNEL_HANDLES, build: (tree: RocketTree) => {
+    observed.push(tree); return KERNEL_HANDLES.build(tree);
+  } };
+  const result = await simulateDesign(s, { handles, aero: CLASSIC,
+    publishedExit: id => id === 'bad' ? null : id === 'first' ? 0.01 : 0.02 });
+  expect(result.build.motorFailures.map(f => f.mountId)).toEqual(['bad']);
+  expect(motorMounts(observed.at(-1)!).map(n => n['nozzleExitWeight']))
+    .toEqual([0.01 ** 2, 0.02 ** 2, undefined]);
+}, 60_000);
+
+it('KS2 r3 a failed nozzle chunk reports equal shares for a typed mixed flight', async () => {
+  resetNozzleDbCache();
+  const loader = vi.spyOn(nozzleData, 'load').mockRejectedValue(new Error('offline chunk'));
+  try {
+    const s = await starter();
+    s.tree = { ...s.tree, components: [{ ...s.tree.components[0]!, nozzleExitDiameter: 0.003 }] };
+    const mount = motorMounts(s.tree)[0]!;
+    const body = s.tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+    s.tree = addChild(s.tree, body.id!, { ...mount, id: 'second' });
+    s.mountMotors['second'] = { ...s.mountMotors[mount.id!]!, meta: { label: 'Other', motorId: 'other' },
+      ignition: { event: 'launch', delay: 1 } };
+    const result = await simulateDesign(s, { aero: CLASSIC });
+    expect(result.run.comments).toContain('divided equally per motor copy');
+    expect(result.run.comments).toContain('thrust and power-on drag');
+  } finally { loader.mockRestore(); resetNozzleDbCache(); }
+}, 60_000);
 
 /** The starter rocket with its C6. */
 async function starter(): Promise<DesignState> {

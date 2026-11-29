@@ -47,6 +47,8 @@ export interface StageMotors {
   stageName: string;
   /** In mount order. A cluster, or a mount inside a pod set, is ONE entry with `count` above 1. */
   motors: { mountId: string; motorId: string; count: number; label: string; identity?: string }[];
+  /** Installed but known not to ignite; only a typed exit total includes their shares. */
+  unlitMotors?: StageMotors['motors'];
 }
 
 /**
@@ -67,10 +69,11 @@ export function stageMotors(
   // The nearest serial or parallel stage owns the per-instance exit budget.
   const stageOfNode = kernelStageIdByNode(tree);
   const byStage = new Map<string, StageMotors['motors']>();
+  const unlitByStage = new Map<string, StageMotors['motors']>();
   for (const [mountId, mm] of assigned) {
     if (refusedMountIds.includes(mountId)) continue;
     const stageId = stageOfNode.get(mountId);
-    if (stageId === undefined || knownUnlitIgnition(mm.ignition?.event, !hasIgnitionSourceStage(tree, mountId))) continue;
+    if (stageId === undefined) continue;
     if (mm.ignition && knownIgnitionEvent(mm.ignition.event) === null || !motorWithinRepresentabilityLimits(mm.spec)) continue;
     // An EX motor carries `exMotorId`, never `motorId` (MotorBrowser pins the
     // library entry that way so an .ork export names the right vendor). Reading
@@ -79,7 +82,8 @@ export function stageMotors(
     // exit diameter could never reach the field. Since 2026-09-21 an EX motor
     // can publish an exit of its own, so it has to be in this list to do it.
     const motorId = mm.meta.motorId ?? mm.meta.exMotorId;
-    const list = byStage.get(stageId) ?? [];
+    const groups = knownUnlitIgnition(mm.ignition?.event, !hasIgnitionSourceStage(tree, mountId)) ? unlitByStage : byStage;
+    const list = groups.get(stageId) ?? [];
     list.push({
       mountId,
       motorId: motorId || '',
@@ -88,7 +92,7 @@ export function stageMotors(
       count: nozzleMotorCount(tree, mountId),
       label: mm.label,
     });
-    byStage.set(stageId, list);
+    groups.set(stageId, list);
   }
   const out: StageMotors[] = [];
   let axial = 0;
@@ -101,6 +105,7 @@ export function stageMotors(
       stageId: s.id,
       stageName: nameOr(s, s.type === 'parallelstage' ? 'Strap-on' : `Stage ${axial}`),
       motors: (byStage.get(s.id) ?? []).sort((a, b) => a.mountId.localeCompare(b.mountId)),
+      ...(unlitByStage.has(s.id) ? { unlitMotors: unlitByStage.get(s.id) } : {}),
     });
   });
   return out;

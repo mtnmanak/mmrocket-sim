@@ -11,6 +11,41 @@ const linkedLug = (extra: Partial<ComponentNode> = {}): ComponentNode => ({
   type: 'launchlug', instanceCount: 3, presetManufacturer: lug.manufacturer, presetPartNo: lug.partNo, ...extra,
 });
 
+it.each(['centeringring', 'bulkhead'] as const)('J5-S3 %s catalogue and version-four My parts carry per-copy mass', type => {
+  const row: Preset = { kind: type === 'bulkhead' ? 'BulkHead' : 'CenteringRing', manufacturer: 'Test',
+    partNo: 'Repeated', description: '', mass: 0.002 };
+  const node: ComponentNode = { type, instanceCount: 3, overrideMass: 0.006,
+    presetManufacturer: row.manufacturer, presetPartNo: row.partNo };
+  expect(presetPatch(type, row, { node, presets: [row] }).overrideMass).toBeCloseTo(0.006, 12);
+  expect(holdsCatalogueMass(node, [row])).toBe(true);
+  expect(catalogueDifferences({ ...node, overrideMass: 0.00608 }, row).find(d => d.key === 'overrideMass'))
+    .toMatchObject({ want: 0.006, patch: { overrideMass: 0.006 } });
+  const saved = csvToPresets(presetsToCsv([{ ...componentToPreset(node), partNo: 'Saved ring' }]))[0]!;
+  expect(saved.savedComponentVersion).toBe(4);
+  expect(saved.mass).toBeCloseTo(0.002, 12);
+  const target = { ...node, instanceCount: 5 };
+  expect(presetPatch(type, saved, { node: target, presets: [saved] }).overrideMass).toBeCloseTo(0.01, 12);
+  for (const version of [undefined, 2, 3]) {
+    const old = { ...saved, savedComponentVersion: version, mass: 0.006 };
+    expect(presetPatch(type, old, { node: target, presets: [old] }).overrideMass).toBeCloseTo(0.006, 12);
+  }
+});
+
+it.each(['centeringring', 'bulkhead'] as const)('J5-S3 %s catalogue scaling shares the bridge bounds and per-copy tolerance', type => {
+  const row: Preset = { kind: type === 'bulkhead' ? 'BulkHead' : 'CenteringRing', manufacturer: 'Test',
+    partNo: 'Repeated', description: '', mass: 0.002 };
+  for (const [instanceCount, copies] of [[undefined, 1], [0, 1], [2.6, 3], [100, 64]]) {
+    const node: ComponentNode = { type, instanceCount };
+    expect(presetPatch(type, row, { node, presets: [row] }).overrideMass).toBeCloseTo(0.002 * copies!, 12);
+    // Single parts retain the existing panel difference threshold; J5-S4's per-copy rule starts at N > 1.
+    if (copies! <= 1) continue;
+    expect(catalogueDifferences({ ...node, overrideMass: 0.002 * copies! * (1 + 5e-5) }, row)
+      .some(d => d.key === 'overrideMass')).toBe(false);
+    expect(catalogueDifferences({ ...node, overrideMass: 0.002 * copies! * 1.001 }, row)
+      .some(d => d.key === 'overrideMass')).toBe(true);
+  }
+});
+
 it('J5-S2 picks and recognizes the total catalogue mass of N lugs', () => {
   const node = linkedLug();
   expect(presetPatch('launchlug', lug, { node, presets: [lug] }).overrideMass).toBeCloseTo(0.006, 12);

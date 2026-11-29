@@ -83,6 +83,7 @@ public class FlightConditions implements Cloneable, ChangeSource, Monitorable {
 	 * flight-condition value.
 	 */
 	private Set<Integer> thrustingStages = new HashSet<>();
+	private java.util.Map<Integer, Double> stageBurningShares = new java.util.HashMap<>();
 
 	/**
 	 * Sole constructor. The reference length is initialized to the reference length
@@ -425,6 +426,16 @@ public class FlightConditions implements Cloneable, ChangeSource, Monitorable {
 	 */
 	public void setThrustingStages(Set<Integer> stages) {
 		this.thrustingStages = (stages != null) ? stages : new HashSet<>();
+		stageBurningShares.clear();
+	}
+
+	/** PATCH S7b-2: transient, shared by pressure thrust and both base-drag paths. */
+	public void setStageBurningShares(java.util.Map<Integer, Double> shares) {
+		stageBurningShares = new java.util.HashMap<>(shares);
+	}
+
+	public double getStageBurningShare(int stageNumber) {
+		return isStageThrusting(stageNumber) ? stageBurningShares.getOrDefault(stageNumber, 1.0) : 0.0;
 	}
 
 	/**
@@ -476,6 +487,7 @@ public class FlightConditions implements Cloneable, ChangeSource, Monitorable {
 			cond.atmosphericConditions = atmosphericConditions.clone();
 			// PATCH: deep-copy so a clone can't share/mutate the source's set.
 			cond.thrustingStages = new HashSet<>(thrustingStages);
+			cond.stageBurningShares = new java.util.HashMap<>(stageBurningShares);
 			return cond;
 		} catch (CloneNotSupportedException e) {
 			throw new BugException("clone not supported!", e);

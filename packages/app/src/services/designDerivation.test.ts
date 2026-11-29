@@ -16,6 +16,8 @@ import type { OrkMotorRef } from './orkFile.js';
 import { reconcileLegacyPadMass, type PadMassText } from './padMassReconcile.js';
 import { changedSinceRun, designMatchKeyOf, physicsRevisionsFor, requiresPhysicsRevision, runMatchesDesign, type SimRun } from './simReport.js';
 import type { HardwareMassResult } from './hardwareMass.js';
+import { withFlownNozzles } from './flownNozzles.js';
+import { stageMotors } from './nozzleFollow.js';
 
 /**
  * WHAT A LAUNCH DERIVES BEFORE IT BUILDS (2026-10-01). Each function is the
@@ -149,6 +151,67 @@ describe('currentSetKeyOf', () => {
 });
 
 describe('provenanceKeyOf', () => {
+  it('KS2 r3 captures changing published shares without invalidating homogeneous clustered flights', () => {
+    const tree: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.03,
+      children: ['a', 'b'].map(id => ({ type: 'innertube', id, motorMount: true, cluster: '3-ring' })) }] };
+    const assigned: [string, MountMotor][] = ['a', 'b'].map(id => [id, {
+      ...testMotor(false, 4), meta: { label: id, motorId: id },
+    }]);
+    const key = (exits: number[], motors = assigned, design = tree, aero = AERO) => {
+      const flown = withFlownNozzles(design, stageMotors(design, motors), id => exits[id === 'a' ? 0 : 1]!).tree;
+      return provenanceKeyOf({ tree: flown, assigned: motors, physicsKey: physicsKeyOf(flown.components),
+        hardwareDeltaKg: 0, launch: DEFAULT_CONDITIONS, aero });
+    };
+    const before = key([0.01, 0.02]);
+    const after = key([0.02, 0.01]);
+    expect(after.designKey).not.toBe(before.designKey);
+    expect(key([0.02, 0.04]).designKey).toBe(before.designKey); // Only relative area matters.
+    const legacy = (motors: [string, MountMotor][], design = tree) => designMatchKeyOf({
+      physicsKey: physicsKeyOf(design.components), assigned: motors, hardwareDeltaKg: 0,
+      launch: DEFAULT_CONDITIONS, ...AERO, hasNozzle: true,
+    }).designKey;
+    expect(key([0.01, 0.01]).designKey).toBe(legacy(assigned));
+    expect(key([0.01, 0.02], assigned.slice(0, 1)).designKey).toBe(legacy(assigned.slice(0, 1)));
+    const classic = { ...AERO, effectiveKbf: false };
+    expect(key([0.01, 0.02], assigned, tree, classic).designKey).toBe(legacy(assigned));
+    const off = { components: [{ ...tree.components[0]!, nozzleExitDiameter: 0 }] };
+    expect(key([0.01, 0.02], assigned, off).designKey).toBe(legacy(assigned, off));
+    // Automatic magnitudes can stay equal while published exits exchange mounts.
+    const automatic = { components: [{ ...tree.components[0]!, nozzleExitDiameter: undefined }] };
+    expect(key([0.01, 0.02], assigned, automatic).designKey)
+      .not.toBe(key([0.02, 0.01], assigned, automatic).designKey);
+  });
+  it('KS2 r3b: the nozzle-share key does not depend on assignment order (never-lit motors included)', () => {
+    const tree: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.03,
+      children: ['a', 'b', 'c'].map(id => ({ type: 'innertube', id, motorMount: true })) }] };
+    const exits: Record<string, number> = { a: 0.01, b: 0.02, c: 0.03 };
+    const motor = (id: string): [string, MountMotor] => [id, { ...testMotor(false, 4), meta: { label: id, motorId: id },
+      ...(id === 'a' ? {} : { ignition: { event: 'never', delay: 0 } }) } as MountMotor];
+    const key = (order: string[]) => {
+      const motors = order.map(motor);
+      const flown = withFlownNozzles(tree, stageMotors(tree, motors), id => exits[id]!).tree;
+      return provenanceKeyOf({ tree: flown, assigned: motors, physicsKey: physicsKeyOf(flown.components),
+        hardwareDeltaKg: 0, launch: DEFAULT_CONDITIONS, aero: AERO }).designKey;
+    };
+    expect(key(['a', 'c', 'b'])).toBe(key(['a', 'b', 'c']));
+    expect(key(['c', 'b', 'a'])).toBe(key(['a', 'b', 'c']));
+  });
+  it('S7b-2 passes only installed assignments to nozzle revision provenance', () => {
+    const tree: RocketTree = { components: [{ type: 'stage', nozzleExitDiameter: 0.02, children: [
+      { type: 'podset', instanceCount: 3, children: [{ type: 'innertube', id: 'a', motorMount: true }] },
+      { type: 'innertube', id: 'b', motorMount: true },
+    ] }] };
+    const assigned: [string, MountMotor][] = [['a', motor('A')], ['b', motor('B')]];
+    const input = { physicsKey: 'same', tree, assigned, hardwareDeltaKg: 0, launch: DEFAULT_CONDITIONS,
+      aero: { aeroMode: 'classic' as const, effectiveKbf: true, autoSupersonic: false } };
+    const affected = (a: Parameters<typeof provenanceKeyOf>[0]) =>
+      provenanceKeyOf(a).physicsRevisions?.includes('burning-motor-nozzle-share-v9');
+    expect(affected(input)).toBe(true);
+    expect(affected({ ...input, assigned: assigned.slice(0, 1) })).toBe(false);
+    expect(affected({ ...input, refusedMountIds: ['b'] })).toBe(false);
+    expect(affected({ ...input, assigned: [assigned[0]!, ['b', { ...motor('B'), ignition: { event: 'unknown' as never, delay: 0 } }]] })).toBe(false);
+    expect(affected({ ...input, assigned: [assigned[0]!, ['b', { ...motor('B'), ignition: { event: 'never', delay: 0 } }]] })).toBe(true);
+  });
   it('R7: compares only installed delay policies while retaining refused motors in the persisted key', () => {
     const assigned: [string, MountMotor][] = [['m-sus', testMotor()], ['m-boo', testMotor(false, 5)]];
     const input: Parameters<typeof provenanceKeyOf>[0] = {

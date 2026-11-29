@@ -321,6 +321,7 @@ final class ComponentFactory {
                 ring.setRadialPosition(dbl(node, "radialPosition", 0));
                 ring.setRadialDirection(dbl(node, "radialDirection", 0));
                 ring.setLength(dbl(node, "length", 0.002));
+                applyLineInstances(ring, node);
                 // BOTH radii are set post-attach by applyPostAttachDimensions,
                 // and the centering ring is the ONE ring type whose OUTER radius
                 // has to move as well. RadiusRingComponent.setOuterRadius:66
@@ -340,6 +341,7 @@ final class ComponentFactory {
                 b.setRadialPosition(dbl(node, "radialPosition", 0));
                 b.setRadialDirection(dbl(node, "radialDirection", 0));
                 b.setLength(dbl(node, "length", 0.002));
+                applyLineInstances(b, node);
                 double or = dbl(node, "outerRadius", Double.NaN);
                 if (!Double.isNaN(or)) {
                     b.setOuterRadius(or);
@@ -605,6 +607,11 @@ final class ComponentFactory {
             }
         }
         applyOverrides(c, node);
+        double nozzleWeight = dbl(node, "nozzleExitWeight", Double.NaN);
+        if (c instanceof info.openrocket.core.rocketcomponent.MotorMount
+                && Double.isFinite(nozzleWeight) && nozzleWeight >= 0 && nozzleWeight <= 1e6) {
+            c.setNozzleExitWeight(nozzleWeight);
+        }
         Map<String, Object> position = obj(node, "position");
         // Off-axis assemblies (PodSet/ParallelStage) have no parent here yet, and
         // their setAxialMethod NPEs without one — their position is applied

@@ -33,7 +33,7 @@ export interface Preset {
   material?: { name: string; type: string; density: number };
   lineMaterial?: { name: string; type: string; density: number };
   mass?: number;
-  /** Version 2 saves one tube's mass; version 3 also saves one lug's mass. Older lug rows retain their totals. */
+  /** V2: per tube; v3: per lug too; v4: per radius ring too. Older rows keep their totals. */
   savedComponentVersion?: number;
   [dim: string]: unknown;
 }
@@ -302,7 +302,7 @@ export function componentToPreset(node: ComponentNode): Preset {
   if (!kind) throw new Error('This component type has no part presets.');
   const p: Preset = {
     kind, manufacturer: 'My parts', partNo: '', description: node.name ?? '', savedComponent: true,
-    savedComponentVersion: node.type === 'launchlug' ? 3 : 2,
+    savedComponentVersion: ['centeringring', 'bulkhead'].includes(node.type) ? 4 : node.type === 'launchlug' ? 3 : 2,
   };
   const shape = String(flown(node, 'shape'));
   for (const [key, column, scale = 1] of SAVED_FIELDS[node.type] ?? []) {
@@ -337,11 +337,13 @@ export function componentToPreset(node: ComponentNode): Preset {
 const n = (p: Preset, key: string): number | undefined => numOpt(p, key);
 
 const componentMassCopies = (node: ComponentNode): number => node.type === 'innertube'
-  ? clusterCount(node['cluster'] as string | undefined) : node.type === 'launchlug' ? lineInstanceCount(node) : 1;
+  ? clusterCount(node['cluster'] as string | undefined)
+  : ['launchlug', 'centeringring', 'bulkhead'].includes(node.type) ? lineInstanceCount(node) : 1;
 
-/** Catalogue mass is per part. Saved tube v2 and lug v3 rows are per part; older rows hold totals. */
+/** Catalogue mass is per part. Saved mass versions are explicit by component type. */
 const presetUsesPerPartMass = (p: Preset, node: ComponentNode): boolean => p['savedComponent'] !== true
-  || p.savedComponentVersion === 3 || (node.type === 'innertube' && p.savedComponentVersion === 2);
+  || (['centeringring', 'bulkhead'].includes(node.type) ? p.savedComponentVersion === 4
+    : p.savedComponentVersion === 4 || p.savedComponentVersion === 3 || (node.type === 'innertube' && p.savedComponentVersion === 2));
 
 const presetMassCopies = (p: Preset, node: ComponentNode | undefined): number => {
   if (!node) return 1;
