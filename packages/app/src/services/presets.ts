@@ -6,6 +6,7 @@ import { csvCell, unescapeCsvText } from './csvUtil.js';
 import { lookupTable, parseDecimal } from './xmlUtil.js';
 import { numOpt } from '../tree/nodeNum.js';
 import { clusterCount } from '../tree/cluster.js';
+import { lineInstanceCount } from '../tree/counts.js';
 import { blankValue } from '../tree/schema.js';
 import { shapeIsClippable, shapeParamDefault, shapeUsesParameter } from '../tree/shapeProfile.js';
 // The ONE manufacturer alias table + part-number key, shared with the preset
@@ -32,7 +33,7 @@ export interface Preset {
   material?: { name: string; type: string; density: number };
   lineMaterial?: { name: string; type: string; density: number };
   mass?: number;
-  /** Version 2 saves one tube's mass; unversioned saved components retain their original total. */
+  /** Version 2 saves one tube's mass; version 3 also saves one lug's mass. Older lug rows retain their totals. */
   savedComponentVersion?: number;
   [dim: string]: unknown;
 }
@@ -300,7 +301,8 @@ export function componentToPreset(node: ComponentNode): Preset {
   const kind = KIND_FOR_TYPE[node.type];
   if (!kind) throw new Error('This component type has no part presets.');
   const p: Preset = {
-    kind, manufacturer: 'My parts', partNo: '', description: node.name ?? '', savedComponent: true, savedComponentVersion: 2,
+    kind, manufacturer: 'My parts', partNo: '', description: node.name ?? '', savedComponent: true,
+    savedComponentVersion: node.type === 'launchlug' ? 3 : 2,
   };
   const shape = String(flown(node, 'shape'));
   for (const [key, column, scale = 1] of SAVED_FIELDS[node.type] ?? []) {
@@ -326,7 +328,7 @@ export function componentToPreset(node: ComponentNode): Preset {
   if (node.type === 'parachute') p.lineMaterial = material('lineMaterialName', 'lineDensity', 'LINE');
   if (node['overrideSubcomponentsMass'] !== true) {
     const mass = numOpt(node, 'overrideMass');
-    const copies = node.type === 'innertube' ? clusterCount(node['cluster'] as string | undefined) : 1;
+    const copies = componentMassCopies(node);
     p.mass = mass === undefined ? undefined : mass / copies;
   }
   return p;
@@ -334,10 +336,17 @@ export function componentToPreset(node: ComponentNode): Preset {
 
 const n = (p: Preset, key: string): number | undefined => numOpt(p, key);
 
-/** Catalogue rows and versioned My parts weigh one tube; legacy My parts already hold the saved total. */
-const presetMassCopies = (p: Preset, node: ComponentNode | undefined): number =>
-  node?.type === 'innertube' && (p['savedComponent'] !== true || p.savedComponentVersion === 2)
-    ? clusterCount(node['cluster'] as string | undefined) : 1;
+const componentMassCopies = (node: ComponentNode): number => node.type === 'innertube'
+  ? clusterCount(node['cluster'] as string | undefined) : node.type === 'launchlug' ? lineInstanceCount(node) : 1;
+
+/** Catalogue mass is per part. Saved tube v2 and lug v3 rows are per part; older rows hold totals. */
+const presetUsesPerPartMass = (p: Preset, node: ComponentNode): boolean => p['savedComponent'] !== true
+  || p.savedComponentVersion === 3 || (node.type === 'innertube' && p.savedComponentVersion === 2);
+
+const presetMassCopies = (p: Preset, node: ComponentNode | undefined): number => {
+  if (!node) return 1;
+  return presetUsesPerPartMass(p, node) ? componentMassCopies(node) : 1;
+};
 
 /**
  * Preset → node patch (editor params, SI). Desktop's semantics for dimensions
@@ -551,6 +560,9 @@ export function presetPatch(
       if (out !== undefined && inn !== undefined) set('thickness', (out - inn) / 2);
       break;
     case 'parachute': {
+      // A pick replaces the equivalent RockSim device. Imports skip undefined
+      // patch entries, so a file's combined-device count survives linking.
+      own('rktRecoveryCount', undefined);
       // Every canopy field below is OWNED — desktop's Parachute.loadFromPreset
       // resets each one the row lacks to its default (diameter, Cd → automatic
       // 0.8, line count 6, line length 0.3 m, both materials), and so does this.
@@ -602,6 +614,7 @@ export function presetPatch(
       break;
     }
     case 'streamer': {
+      own('rktRecoveryCount', undefined);
       set('stripLength', n(p, 'length'));
       set('stripWidth', n(p, 'width'));
       // Owned like the canopy's: no rated Cd means the kernel's automatic
@@ -925,15 +938,23 @@ function massRows(node: ComponentNode, presets: readonly Preset[]): readonly Pre
 
 /** Keep a recognized per-tube catalogue weight when editing the cluster count. */
 export function clusterCountPatch(node: ComponentNode, cluster: string, presets: readonly Preset[] | null): Partial<ComponentNode> {
-  const patch: Partial<ComponentNode> = { cluster };
+  return countMassPatch(node, { cluster }, presets);
+}
+
+/** A file can supply a lug count even though lugs have no count field in the editor. */
+export function instanceCountPatch(node: ComponentNode, instanceCount: number, presets: readonly Preset[] | null): Partial<ComponentNode> {
+  return countMassPatch(node, { instanceCount }, presets);
+}
+
+function countMassPatch(node: ComponentNode, patch: Partial<ComponentNode>, presets: readonly Preset[] | null): Partial<ComponentNode> {
   const held = numOpt(node, 'overrideMass');
-  const from = clusterCount(node['cluster'] as string | undefined), to = clusterCount(cluster);
-  if (node.type !== 'innertube' || from === to || held === undefined
+  const from = componentMassCopies(node), to = componentMassCopies({ ...node, ...patch });
+  if (from === to || held === undefined
       || node['overrideSubcomponentsMass'] === true || presets === null) return patch;
-  const perTube = held / from;
-  const row = massRows(node, presets).find(p => (p['savedComponent'] !== true || p.savedComponentVersion === 2)
-    && (matchesMass(perTube, p.mass) || matchesRetiredMass(perTube, p)));
-  if (row) patch['overrideMass'] = perTube * to;
+  const perPart = held / from;
+  const row = massRows(node, presets).find(p => presetUsesPerPartMass(p, node)
+    && (matchesMass(perPart, p.mass) || matchesRetiredMass(perPart, p)));
+  if (row) patch['overrideMass'] = perPart * to;
   return patch;
 }
 
@@ -1075,6 +1096,7 @@ const CATALOGUE_FIELDS: Record<string, CatalogueField> = lookupTable<CatalogueFi
   shapeParameter: { words: 'shape parameter', differs: NEVER },
   clipped: { words: 'clipping', differs: NEVER },
   overrideSubcomponentsMass: { words: 'mass of everything inside', differs: NEVER },
+  rktRecoveryCount: { words: 'recovery device count', differs: NEVER },
 
   length: { words: 'length', differs: ALONG },
   shoulderLength: { words: 'shoulder length', differs: ALONG },
@@ -1225,6 +1247,15 @@ function flown(node: ComponentNode, key: string): number | string | boolean | un
   return blankValue(node.type, key);
 }
 
+// RockSim combines N devices into one equivalent-area recovery part. Its total
+// mass, canopy/vent diameters and line density (or strip width) are not one
+// catalogue device. Skip comparisons rather than offer patches that shrink it.
+const combinedRecovery = (node: ComponentNode): boolean => {
+  const count = numOpt(node, 'rktRecoveryCount');
+  return (node.type === 'parachute' || node.type === 'streamer')
+    && count !== undefined && Number.isSafeInteger(count) && count > 1;
+};
+
 /**
  * Every field where a part linked to the catalogue now differs from its row —
  * by enough to matter, under the one table above — for the property panel's ≠
@@ -1247,17 +1278,17 @@ function flown(node: ComponentNode, key: string): number | string | boolean | un
  * catalogue's stock mass is a different claim about a different number.
  */
 export function catalogueDifferences(node: ComponentNode, row: Preset): CatalogueDifference[] {
-  const patch = presetPatch(node.type, row, undefined, undefined, { saved: true }) as Record<string, unknown>;
+  if (combinedRecovery(node)) return [];
+  const patch = presetPatch(node.type, row, { node, presets: [] }, undefined, { saved: true }) as Record<string, unknown>;
   const out: CatalogueDifference[] = [];
   const isCanopy = node.type === 'parachute';
   const byDensity = weighsByDensity(node, patch);
   const heldMass = numOpt(node, 'overrideMass');
-  // A clustered tube's override weighs every tube; a stock preset weighs one.
-  const clusterMass = node.type === 'innertube' && clusterCount(node['cluster'] as string | undefined) > 1;
+  const copies = presetMassCopies(row, node);
   if (patch['overrideMass'] === undefined && heldMass !== undefined
-    && !clusterMass
     && node['overrideSubcomponentsMass'] !== true && KIND_FOR_TYPE[node.type] === row.kind
-    && matchesRetiredMass(heldMass, row)) {
+    && (matchesRetiredMass(heldMass / copies, row)
+      || (row['savedComponent'] !== true && matchesRetiredMass(heldMass, row)))) {
     out.push({
       key: 'overrideMass', words: wordsFor(node.type, 'overrideMass'),
       have: heldMass, want: 'computed mass',
@@ -1284,10 +1315,17 @@ export function catalogueDifferences(node: ComponentNode, row: Preset): Catalogu
       have = key === 'clipped' ? shapeIsClippable(shape) : shapeParamDefault(shape);
     }
     if (key === 'overrideMass') {
-      if (clusterMass) continue;
       if (node['overrideSubcomponentsMass'] === true) continue;
       have = numOpt(node, 'overrideMass');
       if (have === undefined) continue;
+      // A repeated part's total is compared per copy at catalogue recognition's
+      // 0.01% tolerance. Keep the displayed figures and the applied patch totals.
+      if (copies > 1 && typeof want === 'number') {
+        if (!matchesMass(have / copies, want / copies)) {
+          out.push({ key, words: field.words, have, want, patch: { overrideMass: want } });
+        }
+        continue;
+      }
     }
     // A blank Cd is the AUTOMATIC one, which a rated figure is meant to replace.
     const autoCd = key === 'cd' && have === undefined;
@@ -1514,7 +1552,8 @@ export function applyPresetLinks(
      */
     const conflicts: string[] = [];
     const byDensity = weighsByDensity(node, patch);
-    const conflictPatch = presetPatch(node.type, p, undefined, undefined, { saved: p['savedComponent'] === true });
+    const conflictPatch = combinedRecovery(node) ? {}
+      : presetPatch(node.type, p, undefined, undefined, { saved: p['savedComponent'] === true });
     for (const [key, value] of Object.entries(conflictPatch)) {
       if (value === undefined) continue;
       const savedProfile = p['savedComponent'] === true && (key === 'shapeParameter' || key === 'clipped') && Object.hasOwn(p, key);
@@ -1533,11 +1572,11 @@ export function applyPresetLinks(
       if (have === undefined) continue;
       if (isCanopy && (key === 'cd' || key === 'spillHoleDiameter')
         && !PAIR.every((k) => node[k] !== undefined)) continue;
-      if (key === 'overrideMass' && node['overrideSubcomponentsMass'] === true) continue;
-      if (key === 'overrideMass' && node.type === 'innertube' && clusterCount(node['cluster'] as string | undefined) > 1) continue;
+      if (key === 'overrideMass') continue; // shared per-instance/retired-mass comparison below
       if (DENSITY_KEYS.has(key) && !byDensity) continue;
       if (differsFromCatalogue(field.differs, have, value)) conflicts.push(field.words);
     }
+    if (catalogueDifferences(node, p).some(d => d.key === 'overrideMass')) conflicts.push(wordsFor(node.type, 'overrideMass'));
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined || key === 'name' || (key === 'overrideMass' && !orkRecovery)) continue;
       if (key === 'presetManufacturer' || key === 'presetPartNo') {

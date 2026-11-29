@@ -27,6 +27,9 @@ export const XML_JS_SUITES = [
   'src/services/recoverySizing.test.ts',
   // J5 import/export regressions must agree under the browser and Worker parsers.
   'src/services/laneJ5.test.ts',
+  // J5-S2/S3/S4: repeated-part masses and ring counts survive either XML parser.
+  'src/services/presetInstanceCounts.test.ts',
+  'src/services/ringInstanceCounts.test.ts',
   // J23: motor-fit and flight-disclosure regressions.
   'src/services/flightDisclosures.test.ts',
   'src/services/motorFitWarnings.test.ts',
