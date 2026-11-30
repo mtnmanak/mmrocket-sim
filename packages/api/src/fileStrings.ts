@@ -1,15 +1,48 @@
-import { displayEcho } from './filenameEcho.js';
+import { displayEcho, FILENAME_ECHO_MAX } from './filenameEcho.js';
 import { noteField, noteText } from '../../app/src/services/noteField.js';
 
 /** Per-entry bound: the structured aggregate is rebuilt without a combined cut. */
 export const NOTE_ECHO_MAX = 4000;
 /** Warning messages may contain names without quotes; bound the entire message. */
 export const WARNING_ECHO_MAX = 1000;
-/** Strip file line controls; only structured note boundaries add newlines. */
-export function noteEcho(text: string, max = NOTE_ECHO_MAX): string {
+const marker = (ch: string): string => `[U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`;
+const ignorable = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+const visibleNeighbour = (ch: string | undefined): ch is string => ch !== undefined
+  && !ignorable.test(ch) && /[\p{L}\p{M}\p{N}\p{Extended_Pictographic}]/u.test(ch);
+
+/** Decide visibility once, using immediate raw code points before any trim, cut or escaping. */
+function visibleNotePoints(text: string): string[] {
   const points = Array.from(text);
-  const cut = points.length > max ? points.slice(0, max - 1).join('').replace(/\[(?:U(?:\+(?:[0-9A-F]*))?)?$/, '') + '\u2026' : text;
-  const safe = noteText(cut);
+  return points.map((ch, at) => {
+    if (!ignorable.test(ch)) return ch;
+    const left = points[at - 1], right = points[at + 1];
+    // Keep the shared script/emoji shaping judgement, with visible neighbours
+    // required on BOTH sides. Fillers and bidi controls never supply shaping.
+    const shaping = visibleNeighbour(left) && visibleNeighbour(right)
+      && !/\p{Bidi_Control}|\u034f|\u115f|\u1160|\u17b4|\u17b5|\u3164|\uffa0/u.test(ch)
+      && noteText(left + ch + right).includes(ch);
+    return shaping ? ch : marker(ch);
+  });
+}
+
+function displayNoteName(name: string): string {
+  const points = visibleNotePoints(name);
+  // Select DATA's raw head and tail as tokens, so selection cannot split an
+  // expanded marker or change the neighbours used to decide visibility.
+  const tail = 16;
+  let end = FILENAME_ECHO_MAX - tail - 1;
+  // Keep a retained shaping character's right neighbour with it. Spend one
+  // tail point rather than making the ellipsis its new neighbour.
+  if (ignorable.test(points[end - 1] ?? '')) end++;
+  let start = points.length - (FILENAME_ECHO_MAX - end - 1);
+  if (ignorable.test(points[start] ?? '')) start++;
+  const kept = points.length > FILENAME_ECHO_MAX
+    ? [...points.slice(0, end), '\u2026', ...points.slice(start)] : points;
+  return kept.map(ch => ch.startsWith('[U+') ? ch : displayEcho(ch)).join('');
+}
+
+function boundedEcho(text: string, max: number): string {
+  const safe = noteText(text);
   if (Array.from(safe).length <= max) return safe;
   let shown = '';
   let size = 0;
@@ -19,7 +52,30 @@ export function noteEcho(text: string, max = NOTE_ECHO_MAX): string {
     shown += token;
     size += length;
   }
-  return shown + '\u2026';
+  // Never leave a shaping character beside a newly inserted ellipsis.
+  return shown.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]$/u, '') + '\u2026';
+}
+/** Bound a producer's already-projected name after it adds a duplicate suffix.
+ * This selects display text only; it never decides character visibility again. */
+export function boundWarningName(shown: string): string {
+  if (Array.from(shown).length <= 200) return shown;
+  const tokens = shown.match(/\[U\+[0-9A-F]+\]|[^]/gu) ?? [];
+  let head = '', tail = '';
+  for (const token of tokens) {
+    if (Array.from(head + token).length > 183) break;
+    head += token;
+  }
+  head = head.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]$/u, '');
+  for (const token of [...tokens].reverse()) {
+    if (Array.from(token + tail).length > 16) break;
+    tail = token + tail;
+  }
+  tail = tail.replace(/^[\p{Cf}\p{Default_Ignorable_Code_Point}]/u, '');
+  return head + '\u2026' + tail;
+}
+/** Strip file line controls; only structured note boundaries add newlines. */
+export function noteEcho(text: string, max = NOTE_ECHO_MAX): string {
+  return boundedEcho(visibleNotePoints(text).join(''), max);
 }
 /** Notes have nested groups and line arrays; no importer-specific shape can skip the boundary. */
 export function noteStrings<T>(value: T): T {
@@ -28,7 +84,7 @@ export function noteStrings<T>(value: T): T {
   if (value && typeof value === 'object') {
     const result = Object.fromEntries(Object.entries(value).map(([key, item]) => [key,
       key === 'part' && typeof item === 'string' ? warningName(item)
-        : key === 'configuration' && typeof item === 'string' ? noteEcho(displayEcho(item), 200) : noteStrings(item)]));
+        : key === 'configuration' && typeof item === 'string' ? boundedEcho(displayNoteName(item), 200) : noteStrings(item)]));
     const group = result.group as { heading?: string; lines?: { text: string }[] } | undefined;
     if (typeof result.text === 'string' && Array.isArray(group?.lines)) {
       const raw = value as unknown as { text: string; group: { heading?: string; lines: { text: string }[] } };
@@ -56,19 +112,11 @@ export function noteStrings<T>(value: T): T {
 const NAME_SPAN = /"([^"]*)("|$)|\u201c([^\u201d]*)(\u201d|$)/g;
 /** Project source metadata exactly as quoted warning names will be shown. */
 export function warningName(name: string): string {
-  // Keep delimiters through both passes: markers exposed by the first pass
-  // must also mark adjacent boundary joiners before any carrier uses the name.
-  const project = (value: string) => noteEcho(noteField(noteField(`"${displayEcho(value)}"`)).slice(1, -1), 200);
-  const shown = project(name);
-  // Mount naming collapses whitespace between projections. If that exposes a
-  // context-sensitive invisible character to marking, project it first for every carrier.
-  // Keep ordinary names byte-identical, including their original whitespace.
-  if (/[\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(name)) {
-    const collapsed = shown.trim().replace(/\s+/g, ' ');
-    const stable = project(collapsed);
-    if (stable !== collapsed) return stable;
-  }
-  return shown;
+  const shown = noteField(displayNoteName(name));
+  // Preserve the documented structured-name whitespace collapse when an
+  // invisible character was marked. Visibility was already decided on raw input.
+  if (ignorable.test(name) && shown.includes('[U+')) return boundedEcho(shown.trim().replace(/\s+/g, ' '), 200);
+  return boundedEcho(shown, 200);
 }
 /**
  * Bound each quoted name to the display rule and the whole message to WARNING_ECHO_MAX.
@@ -76,9 +124,22 @@ export function warningName(name: string): string {
  * apostrophe, so single quotes delimit nothing. A name that itself holds a closing
  * quote splits its span, and the part outside is held only by the message bound.
  */
-export function warningEcho(text: string): string {
-  return noteEcho(text.replace(NAME_SPAN, (_span: string, straight: string | undefined, straightEnd: string | undefined,
-    curly: string | undefined, curlyEnd: string | undefined) => straight !== undefined
-    ? `"${noteEcho(noteField(noteField(`"${straight}"`)).slice(1, -1), 200)}${straightEnd ?? ''}`
-    : `\u201c${noteEcho(noteField(noteField(`"${curly ?? ''}"`)).slice(1, -1), 200)}${curlyEnd ?? ''}`), WARNING_ECHO_MAX);
+export function warningEcho(text: string, options: {
+  names?: readonly string[];
+  format?: (shown: string) => string;
+} = {}): string {
+  let shown = '', at = 0;
+  for (const match of text.matchAll(NAME_SPAN)) {
+    shown += visibleNotePoints(text.slice(at, match.index)).join('');
+    const name = match[1] ?? match[3] ?? '';
+    // Match a source snapshot while it is still raw. Never feed its display
+    // spelling back through the neighbour rule when formatting the message.
+    const projected = options.names?.includes(name) ? warningName(name)
+      : boundedEcho(noteField(visibleNotePoints(name).join('')), 200);
+    shown += (match[1] !== undefined ? '"' : '\u201c') + projected + (match[2] ?? match[4] ?? '');
+    at = match.index + match[0].length;
+  }
+  shown += visibleNotePoints(text.slice(at)).join('');
+  const bounded = boundedEcho(shown, WARNING_ECHO_MAX);
+  return options.format ? boundedEcho(options.format(bounded), WARNING_ECHO_MAX) : bounded;
 }

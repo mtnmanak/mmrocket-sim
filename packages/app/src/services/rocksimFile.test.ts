@@ -29,6 +29,84 @@ import { IMPERIAL_UNITS } from '../prefs/units.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
+describe('RKT r2 scalar integer and name siblings', () => {
+  const all = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap(n => [n, ...all(n.children ?? [])]);
+  const read = (parts: string, extra = '', stages = '1', chain = false) => importRkt(`<RockSimDocument><DesignInformation><RocketDesign>
+    <Name>Test rocket</Name><StageCount>${stages}</StageCount><Stage3Parts>${chain ? parts : `<BodyTube><Name>Host</Name><Len>500</Len><OD>60</OD><ID>58</ID>
+    <AttachedParts>${parts}</AttachedParts></BodyTube>`}</Stage3Parts><Stage2Parts/><Stage1Parts/>${extra}</RocketDesign></DesignInformation></RockSimDocument>`);
+  it.each([
+    ['FinSet', 'FinCount', 'finCount', 3], ['CustomFinSet', 'FinCount', 'finCount', 3],
+    ['TubeFinSet', 'TubeCount', 'finCount', 6], ['Parachute', 'ShroudLineCount', 'lineCount', undefined],
+  ] as const)('F5-3 keeps the default for fractional %s %s', (tag, field, key, fallback) => {
+    const result = read(`<${tag}><Name>Fractional part</Name><${field}>4.6</${field}></${tag}>`);
+    expect(all(result.tree.components).find(n => n.name === 'Fractional part')![key]).toBe(fallback);
+    expect(result.notes.some(n => n.includes('Fractional part') && n.includes(field) && n.includes('4.6'))).toBe(true);
+  });
+  it.each(['1.6', '2.9'])('F5-3 keeps one stage for fractional StageCount %s', stages => {
+    const result = read('', '', stages);
+    expect(result.tree.components).toHaveLength(1);
+    expect(result.notes.some(n => n.includes('Test rocket') && n.includes('StageCount') && n.includes(stages))).toBe(true);
+  });
+  it.each([
+    ['NoseCone', 'ShapeCode', '0.6', 'shape', 'ellipsoid'],
+    ['Transition', 'ShapeCode', '1.6', 'shape', 'conical'],
+    ['FinSet', 'ShapeCode', '0.6', 'type', 'trapezoidfinset'],
+    ['FinSet', 'TipShapeCode', '1.6', 'crossSection', undefined],
+    ['BodyTube', 'FinishCode', '0.6', 'finish', undefined],
+    ['NoseCone', 'ConstructionType', '0.2', 'filled', false],
+    ['Transition', 'ConstructionType', '0.2', 'filled', false],
+    ['Ring', 'UsageCode', '0.6', 'type', 'centeringring'],
+    ['MassObject', 'TypeCode', '0.6', 'type', 'masscomponent'],
+    ['ExternalPod', 'Detachable', '0.6', 'type', 'podset'],
+  ] as const)('F5-3 treats fractional %s %s as an unknown code', (tag, field, value, key, expected) => {
+    const result = read(`<${tag}><Name>Code part</Name><${field}>${value}</${field}></${tag}>`, '', '1', tag === 'NoseCone' || tag === 'Transition');
+    expect(all(result.tree.components).find(n => n.name === 'Code part')![key]).toBe(expected);
+  });
+  it('F5-3 treats fractional location and recovery-density codes as unknown', () => {
+    const result = read('<MassObject><Name>Location</Name><LocationMode>1.6</LocationMode><Xb>40</Xb></MassObject>'
+      + '<Parachute><Name>Density</Name><DensityType>0.2</DensityType><Density>2</Density><Thickness>5</Thickness></Parachute>');
+    expect(all(result.tree.components).find(n => n.name === 'Location')!.position).toEqual({ method: 'top', offset: 0.04 });
+    expect(all(result.tree.components).find(n => n.name === 'Density')!['surfaceDensity']).toBe(20);
+  });
+  it('F5-3 refuses a fractional canopy side count with the part, field and value', () => {
+    const result = read('<Parachute><Name>Fractional canopy</Name><SideCount>3.6</SideCount><Dia>600</Dia></Parachute>');
+    expect(all(result.tree.components).find(n => n.name === 'Fractional canopy')!['diameter']).toBe(0.6);
+    expect(result.notes.some(n => n.includes('Fractional canopy') && n.includes('SideCount') && n.includes('3.6'))).toBe(true);
+    expect(result.notes.some(n => n.includes('polygon'))).toBe(false);
+  });
+  it.each([0.2, 1.6, 4.2, 4.6])('F5-3 refuses fractional deployment Type %s', type => {
+    const result = read('<Parachute><Name>Main</Name><SerialNo>12</SerialNo></Parachute>',
+      `<SimulationEventList><SimulationEvent><PartSerialNo>12</PartSerialNo><Type>${type}</Type><DeployAltitude>100</DeployAltitude></SimulationEvent></SimulationEventList>`);
+    expect(all(result.tree.components).find(n => n.name === 'Main')!['deployEvent']).toBe('ejection');
+    expect(result.notes.some(n => n.includes('does not recognise') && n.includes(String(type)))).toBe(true);
+  });
+  it('F5-3 only recognises the exact every-delay sentinel', () => {
+    const xml = '<RockSimDocument><DesignInformation><RocketDesign><StageCount>1</StageCount><Stage3Parts><BodyTube>'
+      + '<SerialNo>7</SerialNo><IsMotorMount>1</IsMotorMount><OD>30</OD><ID>29</ID><Len>500</Len></BodyTube></Stage3Parts>'
+      + '<SimulationResults><Stage3Engines><EngineSet><MountSerialNo>7</MountSerialNo><EngineCode>C6</EngineCode><EngineMfg>Estes</EngineMfg>'
+      + '<EngineCount>1</EngineCount><EjectionDelay>-0.8</EjectionDelay></EngineSet></Stage3Engines></SimulationResults></RocketDesign></DesignInformation></RockSimDocument>';
+    const result = importRkt(xml);
+    const ref = Object.values(result.configs[0]!.motors)[0]!;
+    expect(ref.delay).toBe(Infinity);
+    expect(ref.rktEveryDelay).not.toBe(true);
+  });
+  it.each(['', ' \t '])('S7b-g4 gives blank names usable save names and loss labels (%j)', name => {
+    const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [{ type: 'bodytube', id: 'b', name, children: [
+      { type: 'parachute', id: 'p', name, deployEvent: 'apogee' }, { type: 'fairing', id: 'f', name },
+    ] }] }] };
+    const notes: string[] = [];
+    const xml = exportRkt({ name: 'Blank names', tree, notes });
+    expect(xml).toContain('<Name>Body tube</Name>');
+    expect(xml).toContain('<Name>Parachute</Name>');
+    expect(xml).toContain('<Name>Camera shroud (mass only)</Name>');
+    expect(rktSaveLosses(tree)).not.toMatch(/“\s*”/);
+    // The per-configuration recovery summary shares the label fallback.
+    const reopened = read(`<Parachute><Name>${name}</Name><SerialNo>12</SerialNo></Parachute>`,
+      '<SimulationResults><Stage3Engines><EngineSet><EngineCode>C6</EngineCode><EngineMfg>Estes</EngineMfg><MountSerialNo>0</MountSerialNo><EjectionDelay>3</EjectionDelay></EngineSet></Stage3Engines></SimulationResults>');
+    expect(Object.values(reopened.configNotes ?? {}).flat().join('\n')).toContain('parachute at the ejection charge');
+  });
+});
+
 describe('H6 r3 automatic rings in filled tapered hosts', () => {
   it.each(['nosecone', 'transition'] as const)('keeps kernel OD in a filled %s', type => {
     for (const ringType of ['bulkhead', 'centeringring', 'engineblock', 'tubecoupler'] as const) {

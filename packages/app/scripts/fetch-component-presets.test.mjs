@@ -221,6 +221,22 @@ describe('byNtfsName', () => {
 });
 
 describe('main', () => {
+  it.each(['', '<Components/>', '<Components></Components>'])('S2-1 refuses an emptied component source with its own materials (%j)', async section => {
+    const dir = mkdtempSync(join(tmpdir(), 'presets-emptied-'));
+    const outPath = join(dir, 'presets.json');
+    const held = '{"presets":["previous unique parts"]}\n';
+    writeFileSync(outPath, held);
+    try {
+      const code = await main({ outPath, desktopDir: '', fetchImpl: async url => url.includes('api.github.com')
+        ? { ok: true, json: async () => ['a', 'b'].map(name => ({ type: 'file', name: `${name}.orc`, download_url: `https://raw/${name}.orc` })) }
+        : { ok: true, text: async () => url.endsWith('/a.orc')
+          ? `<OpenRocketComponent><Materials><Material><Name>paper</Name><Type>BULK</Type><Density>950</Density></Material></Materials>${section}</OpenRocketComponent>`
+          : '<OpenRocketComponent><Components><BodyTube><Manufacturer>Quest</Manufacturer><PartNumber>test</PartNumber><Length>0.1</Length></BodyTube></Components></OpenRocketComponent>' } });
+      expect(code).toBe(2);
+      expect(readFileSync(outPath, 'utf8')).toBe(held);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('preserves output when legitimate materials-only sources yield no component population', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'presets-materials-only-'));
     const outPath = join(dir, 'presets.json');

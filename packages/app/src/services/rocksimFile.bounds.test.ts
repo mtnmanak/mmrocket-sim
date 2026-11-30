@@ -56,9 +56,11 @@ it('E3 drops all serial evidence when a nested field could conceal a duplicate',
 it('A25:3-1 checks a padded parent once despite repeated serial fields', () => {
   const doc = parseXml(`<Design><BodyTube><IsMotorMount>1</IsMotorMount>${'<Pad/>'.repeat(1500)}${'<SerialNo>7</SerialNo>'.repeat(300)}</BodyTube></Design>`, 'bad');
   const tube = doc.querySelector('BodyTube')!;
-  const query = vi.spyOn(tube, 'querySelector');
+  // RKT r2: last-field selection enumerates direct matches once, rather than
+  // selecting the first. Keep the one-query budget with the same padded input.
+  const query = vi.spyOn(tube, 'querySelectorAll');
   const index = indexRocksimMotors(doc, doc.documentElement, new Map());
-  expect(index.mountsBySerial.has('7')).toBe(true);
+  expect(index.mountsBySerial.get('7')).toBe(tube);
   expect(query.mock.calls.filter(([selector]) => selector === ':scope > IsMotorMount')).toHaveLength(1);
 });
 

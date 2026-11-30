@@ -354,6 +354,12 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     if (!unreadable.has(tag)) unreadable.set(tag, noteField(raw, 40) || '(blank)');
     return fb;
   };
+  const integer = (el: XmlElement, tag: string, fb: number, part: string): number => {
+    const value = num(el, tag, fb);
+    if (!Number.isFinite(value) || Number.isInteger(value)) return value;
+    cautionNote(notes, 'I04.invalid-number', `“${noteField(part)}”: ${tag} ${value} is not an integer; the default is kept. Check the part and flight settings before flying.`);
+    return fb;
+  };
   /** Parts whose <PartMfg>/<PartNo> may name a catalogue row - resolved after the tree is built. */
   const pendingLinks: PendingPresetLink[] = [];
   const recoveryCounts = new Map<ComponentNode, number>();
@@ -393,7 +399,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         recoveryStatedMass.set(node, { originalG: calcMassG, addedFabric });
       }
     } else if (count !== 1) cautionNote(notes, 'I03.recovery-count',
-      `${noteField(node.name ?? node.type)}: ${tag} ${count} is not a positive whole count; read as 1. Check recovery before flying.`);
+      `${noteField(nameOr(node, node.type))}: ${tag} ${count} is not a positive whole count; read as 1. Check recovery before flying.`);
   };
   /** Nodes that kept a measured mass or CG desktop OpenRocket would discard. */
   const keptWithoutCGFlag = new Set<ComponentNode>();
@@ -416,8 +422,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const fileRocketName = text(design, ':scope > Name');
   const name = fileRocketName ?? 'Imported RockSim rocket';
   const statedStageCount = num(design, 'StageCount', 1);
-  const stageCount = Math.max(1, Math.min(3, Math.floor(statedStageCount)));
-  if (!Number.isInteger(statedStageCount)) cautionNote(notes, 'I04.stage-count', `The file's StageCount is not an integer; using ${stageCount} stage${stageCount === 1 ? '' : 's'}. Check the imported stages before flying.`);
+  const stageCount = Number.isInteger(statedStageCount) ? Math.max(1, Math.min(3, statedStageCount)) : 1;
+  if (!Number.isInteger(statedStageCount)) cautionNote(notes, 'I04.stage-count', `“${noteField(name)}”: StageCount ${statedStageCount} is not an integer; using the default of 1 stage. Check the imported stages before flying.`);
   /** The name the stage built from RockSim's slot `i` (0 = Stage3Parts, the sustainer) takes. */
   const stageName = (i: number): string => (i === 0 ? 'Sustainer' : stageCount === 2 || i === 1 ? 'Booster' : `Booster ${i}`);
 
@@ -524,12 +530,12 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     const density = num(el, 'Density', NaN);
     if (densityType === 0 && density > 0) node.density = density;
     if (densityType !== 0 && BULK_MATERIAL_TYPES.has(node.type)) {
-      cautionNote(notes, 'I03.nonbulk-material', `“${noteField(node.name ?? node.type)}”: the file's ${densityType === 1 ? 'surface' : densityType === 2 ? 'line' : 'unrecognized'} density cannot be converted reliably to this part's bulk density. `
+      cautionNote(notes, 'I03.nonbulk-material', `“${noteField(nameOr(node, node.type))}”: the file's ${densityType === 1 ? 'surface' : densityType === 2 ? 'line' : 'unrecognized'} density cannot be converted reliably to this part's bulk density. `
         + 'The app uses a catalogue bulk density when available, otherwise its default Cardboard density; any active mass override is kept. Check the part\'s mass and CG before flying.');
     }
     const mat = text(el, ':scope > Material');
     if (mat) node['materialName'] = mat;
-    const finish = FINISH_FROM_CODE[String(Math.round(num(el, 'FinishCode', NaN)))];
+    const finish = FINISH_FROM_CODE[String(num(el, 'FinishCode', NaN))];
     if (finish && finish !== 'normal') node['finish'] = finish;
     // Measured mass and measured CG are read INDEPENDENTLY (issue 2026-08-23a):
     // "I think the correct behavior is that UseKnownMass and UseKnownCG are
@@ -595,18 +601,18 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
    */
   const readRecoveryMaterial = (el: XmlElement, node: ComponentNode, kind: 'surface' | 'line') => {
     const rawDensityType = num(el, 'DensityType', 0);
-    const densityType = Math.round(rawDensityType);
+    const densityType = rawDensityType;
     const density = num(el, 'Density', NaN);
     if (!(Number.isFinite(density) && density >= 0)) return;
     if (kind === 'line' && rawDensityType === 0) {
-      cautionNote(notes, 'I04.cord-density', `“${noteField(node.name ?? node.type)}”: the app's conversion of this cord's bulk-typed density uses thickness (or keeps the default material if thickness is unusable); desktop OpenRocket reads the density as kg/m without thickness. ${node['overrideMass'] !== undefined ? 'The active mass override is preserved; density conversion does not change that mass unless the override is removed.' : 'The cord mass can differ between the programs.'} Check cord material, mass, CG and stability before flying.`);
+      cautionNote(notes, 'I04.cord-density', `“${noteField(nameOr(node, node.type))}”: the app's conversion of this cord's bulk-typed density uses thickness (or keeps the default material if thickness is unusable); desktop OpenRocket reads the density as kg/m without thickness. ${node['overrideMass'] !== undefined ? 'The active mass override is preserved; density conversion does not change that mass unless the override is removed.' : 'The cord mass can differ between the programs.'} Check cord material, mass, CG and stability before flying.`);
     }
     if (rawDensityType !== 0 && rawDensityType !== 1 && rawDensityType !== 2
       && (kind === 'line' || densityType !== 0)) {
       const interpretation = densityType === 0 ? 'bulk density with thickness'
         : densityType === 2 && kind === 'line' ? 'line density' : 'surface density';
       const desktop = kind === 'line' ? 'the bulk conversion without thickness for cords' : 'bulk density with thickness';
-      cautionNote(notes, 'I04.enum', `“${noteField(node.name ?? node.type)}”: the unrecognized recovery density type is treated as ${interpretation} here; desktop OpenRocket uses ${desktop} instead. Check material, mass and descent speed before flying.`);
+      cautionNote(notes, 'I04.enum', `“${noteField(nameOr(node, node.type))}”: the unrecognized recovery density type is treated as ${interpretation} here; desktop OpenRocket uses ${desktop} instead. Check material, mass and descent speed before flying.`);
     }
     let si: number;
     if (densityType === 0) {
@@ -641,7 +647,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   };
 
   const readPosition = (el: XmlElement, node: ComponentNode) => {
-    const mode = Math.round(num(el, 'LocationMode', 0));
+    const mode = num(el, 'LocationMode', 0);
     const xb = num(el, 'Xb', 0) / LEN;
     const method: ComponentPosition['method'] =
       mode === 1 ? 'absolute' : mode === 2 ? 'bottom' : 'top';
@@ -852,7 +858,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         n['length'] = num(el, 'Len', 70) / LEN;
         n['aftRadius'] = num(el, 'BaseDia', 24) / RAD;
         n['thickness'] = num(el, 'WallThickness', 2) / LEN;
-        const shapeCode = Math.round(num(el, 'ShapeCode', 1));
+        const shapeCode = num(el, 'ShapeCode', 1);
         n['shape'] = NOSE_SHAPES[String(shapeCode)] ?? 'ellipsoid';
         if (!NOSE_SHAPES[String(shapeCode)]) cautionNote(notes, 'I04.enum', `Unknown RockSim nose shape code ${shapeCode}; imported as Ellipsoid. Substituted geometry changes mass and aerodynamics; check the shape before flying.`);
         readShapeParameter(num, el, n);
@@ -861,7 +867,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         // (applyPresetLinks) fills only what a file left unset — so a hollow part left
         // unset took the catalogue's `filled: true`, 19.6 g → 107.8 g on a Rocketarium
         // HIPS nose.
-        n['filled'] = Math.round(num(el, 'ConstructionType', 1)) === 0;
+        n['filled'] = num(el, 'ConstructionType', 1) === 0;
         readShoulder(el, n, 'shoulder', 'ShoulderLen', 'ShoulderOD');
         // RockSim's <BaseExtensionLen>: a cylinder at BaseDia, aft of the cone.
         // The file's own <Station> chain proves it — 4in WM Extreme.rkt has
@@ -884,14 +890,14 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         n['foreRadius'] = num(el, 'FrontDia', 24) / RAD;
         n['aftRadius'] = num(el, 'RearDia', 24) / RAD;
         n['thickness'] = num(el, 'WallThickness', 2) / LEN;
-        const shapeCode = Math.round(num(el, 'ShapeCode', 0));
+        const shapeCode = num(el, 'ShapeCode', 0);
         n['shape'] = NOSE_SHAPES[String(shapeCode)] ?? 'conical';
         if (!NOSE_SHAPES[String(shapeCode)]) cautionNote(notes, 'I04.enum', `Unknown RockSim transition shape code ${shapeCode}; imported as Conical. Substituted geometry changes mass and aerodynamics; check the shape before flying.`);
         // Desktop reads it for transitions too (TransitionHandler.java:102-107,
         // the exact mirror of NoseConeHandler.java:96-107); this branch never did.
         readShapeParameter(num, el, n);
         // Either way, for the reason on the NoseCone branch above.
-        n['filled'] = Math.round(num(el, 'ConstructionType', 1)) === 0;
+        n['filled'] = num(el, 'ConstructionType', 1) === 0;
         readShoulder(el, n, 'foreShoulder', 'FrontShoulderLen', 'FrontShoulderDia');
         readShoulder(el, n, 'aftShoulder', 'RearShoulderLen', 'RearShoulderDia');
         convertAttached(el, n);
@@ -926,7 +932,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         return n;
       }
       case 'Ring': {
-        const usage = Math.round(num(el, 'UsageCode', 0));
+        const usage = num(el, 'UsageCode', 0);
         const id = num(el, 'ID', 0);
         // A BULKHEAD WITH A HOLE is a centering ring with that bore (format
         // audit row 26). RockSim weighs a <UsageCode>1 ring with the <ID> the
@@ -945,7 +951,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         const n = mk(type);
         if (holed) {
           n['holedBulkhead'] = true;
-          holedBulkheads.push({ node: n, name: n.name ?? 'Bulkhead', idMm: id });
+          holedBulkheads.push({ node: n, name: nameOr(n, 'Bulkhead'), idMm: id });
         }
         n['length'] = num(el, 'Len', 2) / LEN;
         const od = num(el, 'OD', 0);
@@ -974,7 +980,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       case 'FinSet':
       case 'CustomFinSet': {
-        const shapeCode = tag === 'CustomFinSet' ? 2 : Math.round(num(el, 'ShapeCode', 0));
+        const shapeCode = tag === 'CustomFinSet' ? 2 : num(el, 'ShapeCode', 0);
         if (![0, 1, 2].includes(shapeCode)) cautionNote(notes, 'I04.enum', `Unknown RockSim fin shape code ${shapeCode}; imported as a trapezoid. Substituted geometry changes mass and aerodynamics; check the fin outline before flying.`);
         // RockSim allows a FinSet inside a Transition's AttachedParts, but the
         // kernel (like desktop OpenRocket) accepts ONLY freeform fins there —
@@ -988,9 +994,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         const type = onTransition || shapeCode === 2 ? 'freeformfinset'
           : shapeCode === 1 ? 'ellipticalfinset' : 'trapezoidfinset';
         const n = mk(type);
-        n['finCount'] = Math.round(num(el, 'FinCount', 3));
+        n['finCount'] = integer(el, 'FinCount', 3, nameOr(n, n.type));
         n['thickness'] = num(el, 'Thickness', 3) / LEN;
-        const tipShapeCode = Math.round(num(el, 'TipShapeCode', 0));
+        const tipShapeCode = num(el, 'TipShapeCode', 0);
         const cs = CROSS_SECTIONS[String(tipShapeCode)];
         if (!cs) cautionNote(notes, 'I04.fin-section', `Unknown RockSim fin section code ${tipShapeCode} — imported as Square, as in desktop OR; this changes fin drag and mass, so check the fin cross-section.`);
         if (cs && cs !== 'square') n['crossSection'] = cs;
@@ -1050,7 +1056,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           // did not (only a synthesised zero-tip-chord case was caught). Now they do.
           const parsed = parsePointList(text(el, ':scope > PointList') ?? '');
           if (parsed.unreadable > 0) {
-            const note = `Fin set “${noteField(n.name ?? 'freeform')}”: ${unreadableFinPoints(parsed.unreadable)}`;
+            const note = `Fin set “${noteField(nameOr(n, 'freeform'))}”: ${unreadableFinPoints(parsed.unreadable)}`;
             if (!notes.includes(note)) cautionNote(notes, 'I05.fin-points', note);
           }
           const outlineProblem = parsed.problem ?? finOutlineProblem(parsed.pts, units);
@@ -1065,7 +1071,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
             // see nor edit. The same outline, stated, flies the same numbers
             // and makes this note's "keeps a default outline" true on screen.
             n['points'] = KERNEL_DEFAULT_FIN_POINTS.map(([x, y]) => [x, y]);
-            const note = `Fin set “${noteField(n.name ?? 'freeform')}”: its outline was not used — ${outlineProblem} The set keeps a default outline; redraw it in the fin editor.`;
+            const note = `Fin set “${noteField(nameOr(n, 'freeform'))}”: its outline was not used — ${outlineProblem} The set keeps a default outline; redraw it in the fin editor.`;
             if (!notes.includes(note)) cautionNote(notes, 'I05.fin-outline', note);
           }
         }
@@ -1140,7 +1146,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       case 'TubeFinSet': {
         const n = mk('tubefinset');
-        n['finCount'] = Math.round(num(el, 'TubeCount', 6));
+        n['finCount'] = integer(el, 'TubeCount', 6, nameOr(n, n.type));
         n['length'] = num(el, 'Len', 100) / LEN;
         n['outerRadius'] = num(el, 'OD', 24) / RAD;
         // Desktop sets the wall ONLY when <ID> is actually present
@@ -1159,6 +1165,10 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         const n = mk('parachute');
         readRecoveryCount(el, n, 'ChuteCount');
         n['diameter'] = num(el, 'Dia', 300) / LEN;
+        const sides = integer(el, 'SideCount', 0, nameOr(n, 'Parachute'));
+        if (sides >= 3) cautionNote(notes, 'I03.polygon-canopy', `“${noteField(nameOr(n, 'Parachute'))}”: the file gives this canopy ${sides} sides. `
+          + "The app, like desktop OpenRocket, flies it as a circle of its stated diameter. RockSim may compute a polygon canopy's area differently. "
+          + 'Check canopy area, Cd and descent speed before relying on the flight.');
         // RockSim stores no packed size; desktop makes one up the moment <Dia>
         // is read (rktPackedChuteSize), and so does this — the kernel's own
         // 25 mm x 12.5 mm stays only where the file gives no diameter.
@@ -1172,7 +1182,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (Number.isFinite(cd) && cd >= 0 && cd !== 0.75) n['cd'] = cd;
         // Zero explicitly means no lines, not the kernel's six-line default
         // (audit 2026-10-11, S1b-5); absent/unreadable counts keep that default.
-        const lines = Math.round(num(el, 'ShroudLineCount', NaN));
+        const lines = integer(el, 'ShroudLineCount', NaN, nameOr(n, 'Parachute'));
         if (lines >= 0) {
           n['lineCount'] = lines;
           n['lineLength'] = num(el, 'ShroudLineLen', 300) / LEN;
@@ -1213,7 +1223,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         return n;
       }
       case 'MassObject': {
-        const isCord = Math.round(num(el, 'TypeCode', 0)) === 1;
+        const isCord = num(el, 'TypeCode', 0) === 1;
         const n = mk(isCord ? 'shockcord' : 'masscomponent');
         if (isCord) {
           n['cordLength'] = num(el, 'Len', 300) / LEN;
@@ -1278,7 +1288,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         // Desktop PodHandler semantics: single instance, FREE radius from
         // the parent centerline, RadialAngle in radians; a Detachable pod is
         // a strap-on booster (ParallelStage).
-        const detachable = Math.round(num(el, 'Detachable', 0)) === 1;
+        const detachable = num(el, 'Detachable', 0) === 1;
         const n = mk(detachable ? 'parallelstage' : 'podset');
         n['instanceCount'] = 1;
         n['radiusMethod'] = 'free';
@@ -1314,7 +1324,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           }
         });
         n.children = chain;
-        notes.push(`External pod “${noteField(n.name ?? 'Pod')}” imported as ${detachable ? 'a strap-on booster (parallel stage)' : 'a pod set'}.`);
+        notes.push(`External pod “${noteField(nameOr(n, 'Pod'))}” imported as ${detachable ? 'a strap-on booster (parallel stage)' : 'a pod set'}.`);
         return n;
       }
       default:
@@ -1419,24 +1429,47 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   // station inside the aft body tube). Desktop's reader ignores the flag there
   // and adds the tube to the outside of the rocket as one more body tube, which
   // makes the rocket longer than it is; this one puts it inside the nearest
-  // body tube in front of it, position as read, and says so. With no body tube
+  // body tube in front of it, keeping its source station, and says so. With no body tube
   // in front of it, it is a body tube, as desktop reads it (its attached parts
   // were already held to an inner tube's rules, so a fin there was left out).
   const placeChainInnerTubes = (chain: ComponentNode[]): void => {
-    for (let i = 0; i < chain.length; i++) {
-      const n = chain[i]!;
-      if (!chainInside.has(n)) continue;
-      const host = chain.slice(0, i).reverse().find((c) => c.type === 'bodytube');
-      if (!host) {
+    // Resolve no-host fallbacks first: they become real outer chain members.
+    // Hosted inner tubes contribute no length to the source stage/pod frame.
+    let priorBody = false;
+    for (const n of chain) {
+      if (chainInside.has(n) && !priorBody) {
         n.type = 'bodytube';
         radialByNode.delete(n);
-        continue;
       }
+      if (n.type === 'bodytube') priorBody = true;
+    }
+    const starts = new Map<ComponentNode, number>();
+    let chainLength = 0;
+    for (const n of chain) {
+      starts.set(n, chainLength);
+      if (['nosecone', 'bodytube', 'transition'].includes(n.type)) {
+        chainLength += axialLength(n);
+        // The later chain pass inserts this cylinder ahead of the next host.
+        // Shoulders overlap the next part; they do not advance the chain.
+        if (n.type === 'nosecone') chainLength += nnum(n, PENDING_BASE_EXT, 0);
+      }
+    }
+    for (let i = 0; i < chain.length; i++) {
+      const n = chain[i]!;
+      if (!chainInside.has(n) || n.type === 'bodytube') continue;
+      const host = chain.slice(0, i).reverse().find((c) => c.type === 'bodytube');
+      if (!host) continue;
+      const pos = positionOf(n);
+      const hostStart = starts.get(host)!;
+      // Mode 0 is relative to the source parent's front; mode 2 to its aft.
+      // Absolute positions already use the whole rocket frame and stay intact.
+      if (pos.method === 'top') n.position = { ...pos, offset: pos.offset - hostStart };
+      else if (pos.method === 'bottom') n.position = { ...pos, offset: pos.offset + chainLength - hostStart - axialLength(host) };
       chain.splice(i--, 1);
       (host.children ??= []).push(n);
-      notes.push(`The file marks the tube “${noteField(n.name ?? 'unnamed')}” as inside the rocket but lists it among the `
+      notes.push(`The file marks the tube “${noteField(nameOr(n, 'unnamed'))}” as inside the rocket but lists it among the `
         + `stage’s outer parts, which cannot hold it; the app put it inside the body tube in front of it, `
-        + `“${noteField(host.name ?? 'unnamed')}”, at the position the file gives it. Desktop OR adds it to the outside of the `
+        + `“${noteField(nameOr(host, 'unnamed'))}”, at the position the file gives it. Desktop OR adds it to the outside of the `
         + 'rocket as another body tube.');
     }
   };
@@ -1781,7 +1814,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       for (const g of groups.values()) {
         if (g.length < 2 || !g.some((t) => radialByNode.has(t))) continue;
-        const where = noteField(parentNode.name ?? parentNode.type);
+        const where = noteField(nameOr(parentNode, parentNode.type));
         // "Motor tubes" only when they are: LEM-M2B.ork's two nose-cone tubes,
         // written out and read back, were called that with no mount among them.
         const kind = g.some((t) => t['motorMount'] === true) ? 'motor tubes' : 'tubes';
@@ -1956,7 +1989,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
               const overlap = finBudgetLimited
                 ? 'has an overlapping axial span; the outline check was skipped to bound the work'
                 : 'overlaps it in the fin-clearance check';
-              cautionNote(notes, 'I21.fin-rotated', `“${noteField(me.name ?? me.type)}” sits at the same angle as “${noteField(clash.name ?? clash.type)}” and ${overlap}. The saved angles are kept; both sets count in flight and may double the fins at that angle. Check the sets and stability before flying.`);
+              cautionNote(notes, 'I21.fin-rotated', `“${noteField(nameOr(me, me.type))}” sits at the same angle as “${noteField(nameOr(clash, clash.type))}” and ${overlap}. The saved angles are kept; both sets count in flight and may double the fins at that angle. Check the sets and stability before flying.`);
               continue;
             }
             // The count that is DRAWN AND FLOWN (finCountOf, 1..8): this pass
@@ -1971,7 +2004,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
             const turn = 2 * Math.PI;
             const turned = ((rotation - rotOf(me)) % turn + turn) % turn;
             me['rotation'] = rotation;
-            cautionNote(notes, 'I21.fin-rotated', `“${noteField(me.name ?? me.type)}” sat at the same angle as “${noteField(clash.name ?? clash.type)}” — rotated ${noticeQuantity('angle', turned, units)} to interleave (fine-tune via the set's Rotation field).`);
+            cautionNote(notes, 'I21.fin-rotated', `“${noteField(nameOr(me, me.type))}” sat at the same angle as “${noteField(nameOr(clash, clash.type))}” — rotated ${noticeQuantity('angle', turned, units)} to interleave (fine-tune via the set's Rotation field).`);
           }
         }
       }
@@ -1995,7 +2028,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   // comparison. Missing per-device fields are still filled before combining.
   for (const [node, count] of recoveryCounts) node['rktRecoveryCount'] = count;
   applyPresetLinks(pendingLinks, opts?.presets, notes);
-  for (const node of zeroDensityParts) zeroBulkDensityNote(notes, node.name ?? node.type, units, node.density);
+  for (const node of zeroDensityParts) zeroBulkDensityNote(notes, nameOr(node, node.type), units, node.density);
   for (const node of recoveryNodes) {
     const count = recoveryCounts.get(node);
     if (count === undefined) continue;
@@ -2017,13 +2050,13 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       if (numOpt(node, 'spillHoleDiameter') !== undefined) {
         node['spillHoleDiameter'] = nnum(node, 'spillHoleDiameter', 0) * Math.sqrt(count);
       }
-      cautionNote(notes, 'I03.recovery-count', `${noteField(node.name ?? 'Parachute')}: the file's ${count} × ${noticeQuantity('length', diameter, units)} canopies `
-        + `are read as one equivalent ${noticeQuantity('length', diameter * Math.sqrt(count), units)} canopy of equal total area. `
+      cautionNote(notes, 'I03.recovery-count', `${noteField(nameOr(node, 'Parachute'))}: the file's ${count} × ${noticeQuantity('length', diameter, units)} canopies `
+        + `are flown as circles and combined into one equivalent ${noticeQuantity('length', diameter * Math.sqrt(count), units)} circular canopy, keeping the total area of those circles. `
         + massNote
         + 'Separate-canopy inflation and interaction are not simulated.');
     } else {
       node['stripWidth'] = width * count;
-      cautionNote(notes, 'I03.recovery-count', `${noteField(node.name ?? 'Streamer')}: the file's ${count} streamers are read as one equivalent strip `
+      cautionNote(notes, 'I03.recovery-count', `${noteField(nameOr(node, 'Streamer'))}: the file's ${count} streamers are read as one equivalent strip `
         + `${noticeQuantity('length', length, units)} × ${noticeQuantity('length', width * count, units)} of equal total area. `
         + massNote
         + 'Interaction between separate streamers is not simulated.');
@@ -2054,7 +2087,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       const tube = {
         type: 'bodytube',
         id: freshId(),
-        name: `${n.name ?? 'Nose cone'} base extension`,
+        name: `${nameOr(n, 'Nose cone')} base extension`,
         length: len,
         outerRadius: or, // BaseDia/2 — the extension has no diameter of its own
         // A SOLID cone (ConstructionType 0 → filled) has a SOLID extension,
@@ -2187,7 +2220,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     const pinned = numOpt(flown, 'overrideMass');
     if (est === undefined || pinned === undefined || pinned >= 0.1 * est || noticeEqual(pinned, 0.1 * est)) continue;
     const material = flownMaterial(flown, 'density', 'materialName', KERNEL_DEFAULT_MATERIALS.bulk);
-    const note = `Fin set “${noteField(n.name ?? 'fins')}”: RockSim recorded ${noticeQuantity('mass', pinned, units, { against: 0.1 * est })} for it, less than a tenth of the ${noticeQuantity('mass', est, units)} the app estimates from its outline, thickness and ${noteField(material.name)} density, tabs left out. That may be a RockSim weighing error. The app still uses the file's number, as desktop OR does. A fin mass that far off puts the CG in the wrong place, so the stability margin the app shows can be wrong. If your fins weigh more, enter their measured mass in Mass (all fins combined) under Overrides, or clear the mass and CG from component top overrides to use the app's own calculation. Check mass, CG and stability before flying.`;
+    const note = `Fin set “${noteField(nameOr(n, 'fins'))}”: RockSim recorded ${noticeQuantity('mass', pinned, units, { against: 0.1 * est })} for it, less than a tenth of the ${noticeQuantity('mass', est, units)} the app estimates from its outline, thickness and ${noteField(material.name)} density, tabs left out. That may be a RockSim weighing error. The app still uses the file's number, as desktop OR does. A fin mass that far off puts the CG in the wrong place, so the stability margin the app shows can be wrong. If your fins weigh more, enter their measured mass in Mass (all fins combined) under Overrides, or clear the mass and CG from component top overrides to use the app's own calculation. Check mass, CG and stability before flying.`;
     if (!notes.includes(note)) cautionNote(notes, 'I18.airfoil-mass-implausible', note);
   }
   if (pinnedMassObjects) {
@@ -2544,7 +2577,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     const quoted = s.name ? ` (“${noteField(s.name)}”)` : '';
     return s.number === null ? `The motors listed outside the file's simulations${quoted}` : `Simulation ${s.number}${quoted}`;
   };
-  const bottomName = components[bottomIdx]?.name ?? 'the bottom stage';
+  const bottomName = noteField(nameOr(components[bottomIdx], 'the bottom stage'));
   /**
    * The sentence saying which simulation was opened, as it reads when `c` is
    * the one. For the reader's own pick it is exactly the three cases this
@@ -2607,7 +2640,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     inheritedRecoveryNotes.push(inheritedNotes);
     const summary = recoveryNodes.map((n) => {
       const d = c.deployments[n.id!] ?? deploymentFor(n);
-      return noteField(n.name ?? n.type) + ' ' + (d.deployEvent === 'altitude'
+      return noteField(nameOr(n, n.type)) + ' ' + (d.deployEvent === 'altitude'
         ? 'at ' + deployAltitudeText(d.deployAltitude!, distanceUnit) + ' descending' : d.deployEvent === 'apogee'
           ? 'at apogee' : 'at the ejection charge') + (d.deployDelay ? ' + ' + d.deployDelay + ' s' : '');
     });
@@ -2816,7 +2849,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       // LOADED rocket's CG, and the motor (which can move the CG past the
       // device) is not known while the file is read (closure review r2: an
       // unloaded CG named the wrong direction). Say both cases plainly.
-      const lines = light.map(({ node, estimate, pinned }) => `“${noteField(node.name ?? node.type)}”: the mass pinned from RockSim's CalcMass for ${nnum(node, 'rktRecoveryCount', 1)} ${node.type === 'parachute' ? 'canopies' : 'streamers'} is ${noticeQuantity('mass', pinned, units, { against: 0.1 * estimate })}, `
+      const lines = light.map(({ node, estimate, pinned }) => `“${noteField(nameOr(node, node.type))}”: the mass pinned from RockSim's CalcMass for ${nnum(node, 'rktRecoveryCount', 1)} ${node.type === 'parachute' ? 'canopies' : 'streamers'} is ${noticeQuantity('mass', pinned, units, { against: 0.1 * estimate })}, `
         + `less than a tenth of the ${noticeQuantity('mass', estimate, units)} the app calculates from its dimensions and materials`);
       cautionNote(notes, 'I18.recovery-mass-pinned', `${lines.join('; ')}. `
         + 'Too little recovery mass puts the CG in the wrong place: for a device ahead of the CG with the motor loaded, the CG sits too far aft and the shown stability margin is smaller than the rocket really has; for a device behind it, the CG sits too far forward and the margin shown is larger than the rocket really has. '
@@ -2884,7 +2917,7 @@ function rktEjectionDelay(engineSet: XmlElement, num: NumReader): number | 'plug
   const raw = text(engineSet, ':scope > EjectionDelay');
   if (raw !== null && /^\+?inf/i.test(raw)) return 'plugged';
   const v = num(engineSet, 'EjectionDelay', 0);
-  if (Math.round(v) === -1) return 'every';
+  if (v === -1) return 'every';
   return v < 0 ? 'plugged' : v;
 }
 
@@ -2997,7 +3030,7 @@ const readDeploymentEvents = (
     if (!serial || serial === '0' || seen.has(serial) || ambiguous.has(serial)) continue;
     const node = serialToNode.get(serial);
     if (!node || (node.type !== 'parachute' && node.type !== 'streamer')) continue;
-    if (Math.round(num(ev, 'Type', 0)) === 0) continue;
+    if (num(ev, 'Type', 0) === 0) continue;
     if (ambiguousSerials?.has(serial)) {
       cautionNote(ownNotes(serial), 'I11.ambiguous-recovery', `Duplicate component serial “${noteField(serial)}” makes this recovery assignment ambiguous; its trigger was ignored. The affected devices keep their design or default deployment, which can open at a different time. Set recovery on each device before flying.`);
       ambiguous.add(serial);
@@ -3009,7 +3042,7 @@ const readDeploymentEvents = (
         const value = parseDecimal(raw);
         return value !== 0 && !(field.tagName === 'TestType' && value === 28);
       }));
-    if (num(ev, 'ProEvent', 0) !== 0 || hasProCondition) diagnostics.pro.set(serial, noteField(node.name ?? node.type));
+    if (num(ev, 'ProEvent', 0) !== 0 || hasProCondition) diagnostics.pro.set(serial, noteField(nameOr(node, node.type)));
     const t = rktTrigger(ev, num);
     if (t === null) continue;
     if (typeof t === 'number') {
@@ -3019,12 +3052,12 @@ const readDeploymentEvents = (
       continue;
     }
     if (t.deployAltitude !== undefined && t.deployAltitude > MAX_EVENT_ALTITUDE_M) {
-      cautionNote(ownNotes(serial), 'I04.limits', `${noteField(node.name ?? node.type)}: deployment altitude ${noticeQuantity('altitude', t.deployAltitude, units)} exceeds the displayable range; set to ${noticeQuantity('altitude', MAX_EVENT_ALTITUDE_M, units)}. Check the deployment before flying.`);
+      cautionNote(ownNotes(serial), 'I04.limits', `${noteField(nameOr(node, node.type))}: deployment altitude ${noticeQuantity('altitude', t.deployAltitude, units)} exceeds the displayable range; set to ${noticeQuantity('altitude', MAX_EVENT_ALTITUDE_M, units)}. Check the deployment before flying.`);
       t.deployAltitude = MAX_EVENT_ALTITUDE_M;
     }
     seen.set(serial, t);
-    if (t.missingAltitude || (t.deployEvent === 'apogee' && Math.round(num(ev, 'Type', 0)) === 5)) {
-      cautionNote(ownNotes(serial), 'I11.altitude-trigger', `${noteField(node.name ?? node.type)} at apogee (the file asks for an altitude but names none). Check deployment before flying.`);
+    if (t.missingAltitude || (t.deployEvent === 'apogee' && num(ev, 'Type', 0) === 5)) {
+      cautionNote(ownNotes(serial), 'I11.altitude-trigger', `${noteField(nameOr(node, node.type))} at apogee (the file asks for an altitude but names none). Check deployment before flying.`);
     }
   }
   writeDeploymentNotes(diagnostics, notes);
@@ -3046,7 +3079,7 @@ interface RktTrigger {
  * the same way and compared.
  */
 function rktTrigger(ev: XmlElement, num: NumReader): RktTrigger | number | null {
-  const type = Math.round(num(ev, 'Type', 0));
+  const type = num(ev, 'Type', 0);
   switch (type) {
     case 0:
       return null;
@@ -3713,7 +3746,7 @@ export function exportRkt(input: RktExportInput): string {
       emit('<DensityType>0</DensityType>');
       emit(`<Material>${esc(typeof node['materialName'] === 'string' ? (node['materialName'] as string) : 'custom')}</Material>`);
     }
-    emit(`<Name>${esc(node.name ?? dfltName)}</Name>`);
+    emit(`<Name>${esc(nameOr(node, dfltName))}</Name>`);
     // The catalogue row this part came from, when it came from one - RockSim's
     // own convention (it writes "Custom" otherwise), and what our importer reads
     // back into a catalogue link.
@@ -4192,7 +4225,7 @@ export function exportRkt(input: RktExportInput): string {
         // streamlined and the other is not, so the kernel's own CG leads; half
         // the length is the symmetric case, for a caller with no compInfo.
         const shroudLen = nnum(node, 'length', 0.08);
-        common(node, parent, `${node.name ?? 'Camera shroud'} (mass only)`, {
+        common(node, parent, `${nameOr(node, 'Camera shroud')} (mass only)`, {
           knownMass: nnum(node, 'mass', 0.03) * MASS, useKnownCG: true,
           point: { cg: (node.id ? overrideFor(compInfo, node.id)?.cgX : undefined) ?? shroudLen / 2, length: shroudLen },
         });
@@ -4335,6 +4368,12 @@ export function exportRkt(input: RktExportInput): string {
       return nodes.some((n) => n.id === id || inStage(n.children ?? []));
     })(stagesIn[i]!.children ?? []))));
   const hasMotors = stageMotors.some((s) => s.length > 0);
+  if (recoveryCopies.some(({ node }) => {
+    const own = deploymentTuple(node);
+    const active = hasMotors && node.id ? overrideFor(overrides.deployments, node.id) : undefined;
+    return foldDeployEvent(own.deployEvent) !== 'ejection' || own.deployDelay !== 0
+      || (active !== undefined && (foldDeployEvent(active.deployEvent) !== 'ejection' || active.deployDelay !== 0));
+  })) notes?.push('Desktop OpenRocket does not read .rkt deployment settings: it will open every recovery device at the motor\'s ejection charge, with no added delay, once a motor is assigned. RockSim reads the saved deployment settings. Check deployment in the receiving program before flying; save .ork to keep it in desktop OpenRocket.');
   if (!hasMotors && recoveryCopies.some(({ node }) => {
     const override = node.id ? overrideFor(overrides.deployments, node.id) : undefined;
     return override && sparsify(deploymentTuple(node), override);

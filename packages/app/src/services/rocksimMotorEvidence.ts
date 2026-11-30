@@ -8,8 +8,14 @@ export const MAX_RKT_SERIAL_LENGTH = 256;
 export const MAX_RKT_SERIAL_RECORDS = 8192;
 export const MAX_RKT_SERIAL_CHARACTERS = 1024 * 1024;
 
+const lastField = (el: XmlElement | null, tag: string): XmlElement | undefined => {
+  const fields = el?.querySelectorAll(`:scope > ${tag}`);
+  return fields?.[fields.length - 1];
+};
+const scalarText = (el: XmlElement | undefined): string | undefined =>
+  el && el.children.length === 0 ? el.textContent?.trim() : undefined;
 const value = (el: XmlElement | null, tag: string): number => {
-  const raw = el?.querySelector(`:scope > ${tag}`)?.textContent?.trim();
+  const raw = scalarText(lastField(el, tag));
   return raw ? parseDecimal(raw) : NaN;
 };
 
@@ -33,9 +39,13 @@ export function indexRocksimMotors(
   let records = 0;
   let characters = 0;
   let omitted = false;
-  for (const el of design.querySelectorAll('SerialNo')) {
+  const serialOwners = new Set<XmlElement>();
+  for (const el of Array.from(design.querySelectorAll('SerialNo')).reverse()) {
     if (importedParts && (!el.parentElement || !importedParts.has(el.parentElement))) continue;
     if (el.parentElement?.tagName === 'SerialNo') continue;
+    const owner = el.parentElement;
+    if (!owner || serialOwners.has(owner)) continue;
+    serialOwners.add(owner);
     // Never read descendant text: nested serials otherwise share and amplify it.
     if (el.children.length > 0) { omitted = true; continue; }
     const serial = el.textContent?.trim() ?? '';
@@ -74,8 +84,8 @@ function mountFacts(mount: XmlElement | null, index: RocksimMotorIndex) {
   if (!facts) {
     const fields = new Map<string, number>();
     for (const child of mount.children) {
-      if (['ID', 'IsMotorMount'].includes(child.tagName) && !fields.has(child.tagName)) {
-        const raw = child.textContent?.trim();
+      if (['ID', 'IsMotorMount'].includes(child.tagName)) {
+        const raw = scalarText(child);
         fields.set(child.tagName, raw ? parseDecimal(raw) : NaN);
       }
     }
@@ -109,7 +119,7 @@ export function rocksimMotorEvidence(engineSet: XmlElement, index: RocksimMotorI
   const context: MotorMatchContext = { source: 'rocksim' };
   // A resolved node has identity even when its serial is absent or duplicated.
   // Explicit null means resolution failed; only standalone callers use raw serials.
-  const serial = engineSet.querySelector(':scope > MountSerialNo')?.textContent?.trim();
+  const serial = scalarText(lastField(engineSet, 'MountSerialNo'));
   const mount = resolvedMount !== undefined ? resolvedMount : serial === undefined ? null : index.mountsBySerial.get(serial) ?? null;
   const facts = mountFacts(mount, index);
   const bore = facts?.bore ?? NaN;

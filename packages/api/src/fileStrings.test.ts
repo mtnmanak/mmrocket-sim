@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { authenticatedWorker as worker } from './auth.testSupport.js';
 import * as headless from '../../app/src/headless/index.js';
-import { noteEcho, noteStrings, warningEcho, warningName } from './fileStrings.js';
+import { boundWarningName, noteEcho, noteStrings, warningEcho, warningName } from './fileStrings.js';
+import * as fileStrings from './fileStrings.js';
 
 it('S1d-g4 bounds an invisible quoted name after marking, retaining the warning tail', () => {
   const result = warningEcho('Check "' + '\u034f'.repeat(180) + '" — tail');
@@ -13,6 +14,106 @@ it('S1d-g4 bounds an invisible quoted name after marking, retaining the warning 
 import { noteField } from '../../app/src/services/noteField.js';
 import { displayEcho } from './filenameEcho.js';
 import { bytesOf } from './fixtures.testSupport.js';
+
+it('S1-1 keeps the documented part/text whitespace distinction while exposing a combining mark in both', () => {
+  const name = '\u00a0\u034fA';
+  const text = `Part “${name}” needs attention.`;
+  const result = noteStrings({ text, group: { lines: [{ part: name, text }] } });
+  expect(result.group.lines[0]!.part).toBe('[U+034F]A');
+  expect(result.group.lines[0]!.text).toBe('Part “\u00a0[U+034F]A” needs attention.');
+  expect(result.text).toBe(result.group.lines[0]!.text);
+});
+
+const rawNeighbourCases: [string, string[]][] = [
+  ['Rocket\u200d', ['[U+200D]']],
+  ['Rocket\u200d\u3000', ['[U+200D]']],
+  ['Rocket\u200d\u3000\u200d\u3000', ['[U+200D]', '[U+200D]']],
+  ['Rocket\u200d\u3000\u200d\u3000\u200d\u3000', ['[U+200D]', '[U+200D]', '[U+200D]']],
+  ['می\u200cروم', []],
+  ['م\u200dی', []],
+  ['👨\u200d🚀', []],
+  ['\u{1f3f4}\u{e0067}\u{e0062}\u{e007f}', ['[U+E0067]', '[U+E0062]', '[U+E007F]']],
+  ['A\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069B',
+    ['[U+061C]', '[U+200E]', '[U+200F]', '[U+202A]', '[U+202B]', '[U+202C]', '[U+202D]', '[U+202E]', '[U+2066]', '[U+2067]', '[U+2068]', '[U+2069]']],
+  ['é\u3164', ['[U+3164]']],
+  ['م\u200d\u3000ی', ['[U+200D]']],
+  ['م\u200d\u200cی', ['[U+200D]', '[U+200C]']],
+];
+it.each(rawNeighbourCases)('RKT r3 uses raw immediate neighbours consistently in every name carrier for %j', (name, markers) => {
+  const line = `Part “${name}” needs attention.`;
+  const result = noteStrings({ text: line, group: { lines: [{ part: name, text: line, configuration: name }] } });
+  const entry = result.group.lines[0]!;
+  for (const shown of [warningName(name), warningEcho(line), warningEcho(`Part "${name}" needs attention.`),
+    noteEcho(name), noteEcho(line), result.text, entry.part, entry.text, entry.configuration]) {
+    expect(shown.match(/\[U\+[0-9A-F]+\]/g) ?? []).toEqual(markers);
+    if (markers.length) expect(shown).not.toMatch(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/u);
+    else expect(shown).toContain(name);
+  }
+});
+
+const cutShapingName = 'x'.repeat(181) + '\u0645\u200d\u06cc' + 'z'.repeat(30);
+it.each([...rawNeighbourCases.map(([name]) => name), cutShapingName,
+  ...[182, 197, 198, 997, 998, 3997, 3998].map(at => 'x'.repeat(at) + '\u0645\u200d\u06cc' + 'z'.repeat(30)),
+  'x'.repeat(210) + '\u0645\u200d\u06cc' + 'z'.repeat(14),
+])('RKT r4 keeps every projection stable when applied twice: %j', name => {
+  const shown = warningName(name);
+  expect(warningName(shown)).toBe(shown);
+  expect(warningEcho(`Part "${shown}"`)).toBe(`Part "${shown}"`);
+  expect(noteEcho(noteEcho(name))).toBe(noteEcho(name));
+  const entry = { part: name, configuration: name, text: `Part “${name}”` };
+  expect(noteStrings(noteStrings(entry))).toEqual(noteStrings(entry));
+  const group = { text: entry.text, group: { lines: [entry] } };
+  expect(noteStrings(noteStrings(group))).toEqual(noteStrings(group));
+  const warning = warningEcho(entry.text);
+  expect(warningEcho(warning)).toBe(warning);
+});
+
+it('RKT r4 bounds generated mount suffixes without projecting their names again', () => {
+  for (const raw of [cutShapingName, 'A\u200b'.repeat(150), 'x'.repeat(181) + 'A\u202e' + 'tail'.repeat(30)]) {
+    const mounts = headless.mountNamesOf([{ type: 'innertube', id: 'a', name: raw },
+      { type: 'innertube', id: 'b', name: raw }], warningName);
+    for (const [index, name] of Object.values(mounts).entries()) {
+      const bounded = boundWarningName(name);
+      expect(Array.from(bounded).length).toBeLessThanOrEqual(200);
+      expect(bounded).toMatch(new RegExp(` ${index + 1}$`));
+      expect(warningName(bounded)).toBe(bounded);
+      expect(bounded).not.toMatch(/\[(?:U(?:\+[0-9A-F]*)?)?…/u);
+    }
+  }
+});
+
+it('RKT r3 decides shaping before a display-name cut changes a raw neighbour', () => {
+  const name = 'x'.repeat(181) + 'م\u200dی' + 'z'.repeat(30);
+  for (const shown of [warningName(name), noteStrings({ configuration: name }).configuration,
+    warningEcho(`Part “${name}”`), noteEcho(name)]) {
+    expect(shown).toContain('\u200d');
+    expect(shown).not.toContain('[U+200D]');
+  }
+});
+
+it.each([
+  ['Rocket\u200d\u3000', '[U+200D]'],
+  ['A\u202eB', '[U+202E]'],
+  ['\u00a0\u034fA', '[U+034F]'],
+  ['é\u3164', '[U+3164]'],
+])('A25:1-1 / S1d-g4 exposes the invisible character in every note/warning carrier for %j', (name, marker) => {
+  const line = `Part “${name}” needs attention.`;
+  const result = noteStrings({ text: line, group: { lines: [{ part: name, text: line }] } });
+  for (const shown of [warningName(name), warningEcho(line), noteEcho(line), result.text,
+    result.group.lines[0]!.part, result.group.lines[0]!.text, noteStrings({ configuration: name }).configuration]) {
+    expect(shown).toContain(marker);
+    expect(shown).not.toMatch(/\u200d|\u202e|\u034f|\u3164/u);
+  }
+});
+
+it('S1d-g4 keeps a retained bidi marker complete at the DATA head boundary', () => {
+  const name = 'x'.repeat(182) + '\u202e' + 'tail'.repeat(30);
+  for (const shown of [warningName(name), noteStrings({ configuration: name }).configuration]) {
+    expect(shown).toContain('[U+202E]');
+    expect(Array.from(shown).length).toBeLessThanOrEqual(200);
+    expect(shown).not.toMatch(/\[(?:U(?:\+[0-9A-F]*)?)?…/u);
+  }
+});
 
 it.each(['\u200dRocket', 'Rocket\u200d', '\u200cRocket', '\u034f', '\u3164'])('A25:1-1 uses the structured spelling inside curly warning names for %s', name => {
   const message = `Part “${name}” needs attention`;
@@ -92,6 +193,38 @@ describe('file-derived names and notes are safe at the API edge', () => {
     expect(points(out.mounts[0]!.stageName)).toBeLessThanOrEqual(200);
   });
 
+  it('RKT r4 /describe projects real mount and stage shaping names once from raw input', async () => {
+    const xml = reference().replace('<name>Inner Tube</name>', `<name>${cutShapingName}</name>`)
+      .replace(/(<stage>\s*<name>)Sustainer/, `$1${cutShapingName}`);
+    const projection = vi.spyOn(fileStrings, 'warningName');
+    try {
+      const response = await post('/describe', 'shaping-names.ork', ork(xml));
+      expect(response.status).toBe(200);
+      const out = await response.json() as { mounts: { name: string; stageName: string }[] };
+      const mount = out.mounts[0]!;
+      expect(projection.mock.calls).toEqual([[cutShapingName], [cutShapingName]]);
+      expect(mount.name).toBe(mount.stageName);
+      expect(mount.name).toBe(warningName(cutShapingName));
+      expect(mount.name).toContain('\u200d');
+      expect(mount.name).not.toContain('[U+200D]');
+    } finally { projection.mockRestore(); }
+  });
+
+  it('RKT r4 /describe keeps duplicate mount names numbered and bounded', async () => {
+    const xml = reference().replace('<name>Inner Tube</name>', `<name>${cutShapingName}</name>`)
+      .replace(/(<innertube\b[\s\S]*?<\/innertube>)/, '$1$1');
+    const response = await post('/describe', 'duplicate-shaping.ork', ork(xml));
+    expect(response.status).toBe(200);
+    const out = await response.json() as { mounts: { name: string }[] };
+    expect(out.mounts).toHaveLength(2);
+    for (const [index, mount] of out.mounts.entries()) {
+      expect(points(mount.name)).toBeLessThanOrEqual(200);
+      expect(mount.name).toMatch(new RegExp(` ${index + 1}$`));
+      expect(mount.name).not.toContain('[U+200D]');
+      expect(warningName(mount.name)).toBe(mount.name);
+    }
+  });
+
   it('/experimental/fly motors[].mount', async () => {
     const xml = reference().replace('<name>Inner Tube</name>', `<name>${LONG}</name>`);
     const out = await (await post('/experimental/fly', 'mount.ork', ork(xml))).json() as { motors: { mount: string }[] };
@@ -116,7 +249,7 @@ describe('file-derived names and notes are safe at the API edge', () => {
   }, 60_000);
 });
 
-it.each(['Booster\u200b', 'A\u201cB', 'A\u200b\u201cB', '\u200d\u200bé', 'é\u200b\u200d', '\u200d\u201cA',
+it.each([cutShapingName, 'Booster\u200b', 'A\u201cB', 'A\u200b\u201cB', '\u200d\u200bé', 'é\u200b\u200d', '\u200d\u201cA',
   '\u00a0\u200dA', 'é\u3000\u200dA', '\u00a0\u034fA', 'é\u3000\u034fA', '\u00a0\ufe0fA', '\u00a0\u3164A'])('non-regression guard for component-name carriers and display title for %j', async name => {
   const out = await headless.simulateFile(bytesOf('reference.ork'), 'reference.ork', { reportSeries: 'summary' });
   const mount = out.flight.delayResolution.mounts[0]!;
@@ -127,11 +260,13 @@ it.each(['Booster\u200b', 'A\u201cB', 'A\u200b\u201cB', '\u200d\u200bé', 'é\u2
   out.build.motorFailures.push({ mountId: mount.mountId, text: 'Refused.' });
   out.run.simWarnings = [{ key: 'Other', message: `Part "${name}"`, sources: [{ name }] }];
   const normal = await headless.describeFile(bytesOf('reference.ork'), 'reference.ork');
-  normal.mounts[0]!.name = name;
+  // The real service projects mount names through the host's mountName option.
+  normal.mounts[0]!.name = warningName(name);
   normal.mounts[0]!.stageName = name;
   normal.name = name;
   const fly = vi.spyOn(headless, 'simulateFile').mockResolvedValue(out);
   const describe = vi.spyOn(headless, 'describeFile').mockResolvedValue(normal);
+  const projection = vi.spyOn(fileStrings, 'warningName');
   try {
     const result = await (await post('/experimental/fly', 'names.ork', bytesOf('reference.ork'))).json() as {
       motors: { mount: string }[]; motorFailures: { mount: string }[];
@@ -151,7 +286,8 @@ it.each(['Booster\u200b', 'A\u201cB', 'A\u200b\u201cB', '\u200d\u200bé', 'é\u2
     // Ruling 113-14a: standalone design titles retain the display echo.
     expect(described.name).toBe(displayEcho(name));
     expect(described.name).not.toBe(expected);
-  } finally { fly.mockRestore(); describe.mockRestore(); }
+    if (name === cutShapingName) expect(projection.mock.calls.every(([input]) => input !== expected)).toBe(true);
+  } finally { projection.mockRestore(); fly.mockRestore(); describe.mockRestore(); }
 }, 60_000);
 
 it.each(['\u200d\u200bé', 'é\u200b\u200d', '\u200c\u201cA', 'A\u201d\u200c',
@@ -246,18 +382,18 @@ it.each(['/describe', '/experimental/fly'])('sanitises %s error messages and nes
 it('strips short unsafe note characters and replaces short unsafe name characters', async () => {
   const short = 'left\u202eright\u0000';
   expect(noteStrings({ text: short })).toEqual({ text: 'left[U+202E]right' });
-  expect(noteStrings({ part: short })).toEqual({ part: 'left?right?' });
+  expect(noteStrings({ part: short })).toEqual({ part: 'left[U+202E]right?' });
   const normal = await headless.describeFile(bytesOf('reference.ork'), 'reference.ork');
   normal.notes.import.text = short;
   normal.notes.analysis.push(short);
   normal.notes.export.push(short);
-  normal.mounts[0]!.name = short;
+  normal.mounts[0]!.name = warningName(short);
   normal.mounts[0]!.stageName = short;
   const spy = vi.spyOn(headless, 'describeFile').mockResolvedValue(normal);
   try {
     const out = await (await post('/describe', 'safe.ork', bytesOf('reference.ork'))).json() as typeof normal;
-    expect(out.mounts[0]!.name).toBe('left?right?');
-    expect(out.mounts[0]!.stageName).toBe('left?right?');
+    expect(out.mounts[0]!.name).toBe('left[U+202E]right?');
+    expect(out.mounts[0]!.stageName).toBe('left[U+202E]right?');
     expect(out.notes.import.text).toBe('left[U+202E]right');
     expect(out.notes.analysis).toContain('left[U+202E]right');
     expect(out.notes.export).toContain('left[U+202E]right');
@@ -293,7 +429,7 @@ it('J23-L4 r3 keeps warning limits on flight comments absent from static warning
     const response = await post('/experimental/fly', 'safe.ork', bytesOf('reference.ork'));
     expect(response.status).toBe(200);
     const out = await response.json() as { notes: { flight: { text: string }[] } };
-    expect(out.notes.flight.map(entry => entry.text)).toEqual(comments.map(warningEcho));
+    expect(out.notes.flight.map(entry => entry.text)).toEqual(comments.map(text => warningEcho(text)));
     expect(points(out.notes.flight[0]!.text)).toBeLessThanOrEqual(1000);
     expect(out.notes.flight[1]!.text).toContain('[U+201C]');
   } finally { spy.mockRestore(); }

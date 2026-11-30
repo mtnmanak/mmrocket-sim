@@ -167,6 +167,35 @@ const tubes = (doc: Document) => [...doc.querySelectorAll('BodyTube')].filter((e
 const xmlOf = (doc: Document) => new XMLSerializer().serializeToString(doc);
 
 describe('RockSim recovery and cluster export', () => {
+  it.each(['parachute', 'streamer'] as const)('E3-1 warns once about desktop recovery for a %s in the save and preview', type => {
+    const tree = clusterTree();
+    const recovery = chute(tree);
+    recovery.type = type;
+    const notes: string[] = [];
+    const xml = exportRkt({ name: 'Dual deploy', tree, motors: { mount: motor }, notes });
+    const loss = 'Desktop OpenRocket does not read .rkt deployment settings: it will open every recovery device at the motor\'s ejection charge, with no added delay, once a motor is assigned. RockSim reads the saved deployment settings. Check deployment in the receiving program before flying; save .ork to keep it in desktop OpenRocket.';
+    expect(notes.filter(n => n === loss)).toHaveLength(1);
+    const preview = checkFormatLoss('rkt', { tree, motors: { mount: motor }, configs: [], activeConfigId: null,
+      launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null }, flightData: {} });
+    expect(preview.losses.filter(n => n === loss)).toHaveLength(1);
+    expect(all(importRkt(xml).tree.components).filter(n => n.type === type)
+      .every(n => n['deployEvent'] === 'altitude')).toBe(true);
+    Object.assign(recovery, { deployEvent: 'ejection', deployDelay: 0 });
+    const plain: string[] = [];
+    exportRkt({ name: 'Ejection', tree, notes: plain });
+    expect(plain).not.toContain(loss);
+    recovery['deployEvent'] = 'EJECTION';
+    exportRkt({ name: 'Case-folded ejection', tree, notes: plain });
+    expect(plain).not.toContain(loss);
+    const overridden: string[] = [];
+    exportRkt({ name: 'Override', tree, motors: { mount: motor }, notes: overridden, dryRun: true,
+      overrides: { deployments: { [recovery.id!]: { deployEvent: 'apogee', deployDelay: 0, deployAltitude: 200 } } } });
+    expect(overridden.filter(n => n === loss)).toHaveLength(1);
+    recovery['deployDelay'] = 2;
+    exportRkt({ name: 'Delayed', tree, notes: plain });
+    expect(plain.filter(n => n === loss)).toHaveLength(1);
+  });
+
   it('emits every child and event serial, with correct units and no invented flight results; two cycles preserve kernel mass/CG', () => {
     let tree = clusterTree();
     const initial = OrkRocket.buildTree(engineTree(tree)).staticInfo();
