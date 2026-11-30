@@ -7,6 +7,7 @@ import { centeringRingBore, ringOuterRadius, type SolidContext } from '../tree/s
 import { noseEnds } from '../tree/tailCone.js';
 import { INITIAL_UNITS, noticeQuantity, fmtSig, siToUi, type UnitSelection } from '../prefs/units.js';
 import { escapeXml } from './xmlUtil.js';
+import { nameOr } from '../tree/treeModel.js';
 
 export const PAPER_TEMPLATE_TYPES = new Set(['centeringring', 'bulkhead', 'transition', 'nosecone']);
 export interface PaperTemplateGeometry {
@@ -64,7 +65,7 @@ export function paperTemplateGeometry(node: ComponentNode, ctx: SolidContext, un
     // eslint-disable-next-line no-restricted-syntax -- Reject non-finite authored numbers before kernelNum substitutes its default.
     if (typeof node[key] === 'number' && !Number.isFinite(node[key])) throw new Error('Check the finite dimensions before printing.');
   }
-  const g: PaperTemplateGeometry = { name: node.name ?? node.type, kind: 'disc', width: 0, height: 0,
+  const g: PaperTemplateGeometry = { name: nameOr(node, node.type), kind: 'disc', width: 0, height: 0,
     path: '', circles: [], stations: [], dimensions: [], notes: [] };
   if (node.type === 'centeringring' || node.type === 'bulkhead') {
     const { outer: r, bore } = paperRingDimensions(node, ctx);

@@ -73,6 +73,11 @@ final class ComponentFactory {
                 // Nose cones use the AFT shoulder (into the tube behind them).
                 double shR = dbl(node, "shoulderRadius", Double.NaN);
                 if (!Double.isNaN(shR)) {
+                    // Unlike desktop's XML loader (clamping=false), these shoulder
+                    // radius setters clamp to the adjoining body radius (also both
+                    // transition shoulders below). Only degenerate designs with an
+                    // oversized shoulder differ; valid fitting shoulders are unchanged.
+                    // Keep this normalization: no physics change is intended here.
                     nose.setAftShoulderRadius(shR);
                 }
                 double shL = dbl(node, "shoulderLength", Double.NaN);

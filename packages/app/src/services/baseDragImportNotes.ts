@@ -4,7 +4,7 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { numOpt } from '../tree/nodeNum.js';
 import { kernelNum } from '../tree/kernelDefaults.js';
 import { absoluteStations, type AbsoluteStation } from '../tree/position.js';
-import { suppressingAncestor } from '../tree/treeModel.js';
+import { nameOr, suppressingAncestor } from '../tree/treeModel.js';
 
 const hint = /base[\s-]*(?:drag|cone)|\bBD\b|drag[\s-]*cone|\bvirtual\b/i;
 const aftRadius = (n: ComponentNode): number | undefined =>
@@ -84,7 +84,7 @@ export function retainBaseDragDeclaration(tree: RocketTree, description: string)
 /** Live design advisory; importers retain provenance but do not also display it. */
 export function baseDragImportNotes(tree: RocketTree): string[] {
   return baseDragCandidates(tree).map(({ node: n, evidence }) =>
-    `Possible base-drag model: “${noteField(n.name ?? n.type)}” is an aft ${n.type}
+    `Possible base-drag model: “${noteField(nameOr(n, n.type))}” is an aft ${n.type}
 with ${evidence}. If this is a virtual part rather than part of the real rocket, its aerodynamic contribution
 can move the center of pressure (CP) aft and so can overstate the stability margin:
 the app shows more stability margin than the rocket really has.

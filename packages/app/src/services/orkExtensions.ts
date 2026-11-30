@@ -2,6 +2,15 @@ import { noteField } from './noteField.js';
 import type { RocketTree } from '@online-openrocket/engine';
 import { parseXml, type XmlElement } from './xmlParse.js';
 import { cautionNote } from './importNotes.js';
+import { replayXml, xmlRawText } from './xmlUtil.js';
+
+/** Shared with launch selection: configuration keys retain their whitespace. */
+export function simulationScalarText(sim: XmlElement, selector: string, notes?: string[]): string | null {
+  return xmlRawText(sim, selector, field => {
+    const note = `Invalid <${noteField(field.tagName)}> value in a simulation; the previous or default setting was kept.`;
+    if (notes && !notes.includes(note)) cautionNote(notes, 'I04.enum', note);
+  });
+}
 
 /** Separate from the inflated-file cap: retained opaque payload survives autosave.
  * Count UTF-8 bytes across ALL simulations, not characters or per-extension sizes. */
@@ -146,14 +155,14 @@ export function preserveSimulationExtensions(
     const normalized = id.replace(/^net\.sf\.openrocket\./, 'info.openrocket.core.');
     if (normalized === 'info.openrocket.core.simulation.extension.impl.ScriptingExtension') {
       // ConfigHandler's later entries replace earlier entries of the same key.
-      const entries = Array.from(ext.querySelectorAll(':scope > entry')).reverse();
-      const languageEntry = entries.find(e => e.getAttribute('key') === 'language');
-      const language = languageEntry?.getAttribute('type') === 'string'
-        ? languageEntry.textContent?.trim() || 'JavaScript' : 'JavaScript';
+      const entries = Array.from(ext.querySelectorAll(':scope > entry'));
+      const invalid = () => cautionNote(notes, 'I04.enum', 'An unreadable simulation extension setting was ignored when describing the extension. Its original XML is kept; the app does not run it.');
+      const language = replayXml(ext, entries.filter(e => e.getAttribute('key') === 'language'), 'JavaScript', (raw, field) =>
+        field.getAttribute('type') === 'string' ? raw.trim() : undefined, invalid);
       kinds.add(`${noteField(language, 100)} script`);
-      const enabledEntry = entries.find(e => e.getAttribute('key') === 'enabled');
-      if (enabledEntry?.getAttribute('type') === 'boolean'
-        && enabledEntry.textContent?.trim().toLowerCase() === 'true') enabled++;
+      const isEnabled = replayXml(ext, entries.filter(e => e.getAttribute('key') === 'enabled'), false, (raw, field) =>
+        field.getAttribute('type') === 'boolean' && /^(true|false)$/i.test(raw.trim()) ? raw.trim().toLowerCase() === 'true' : undefined, invalid);
+      if (isEnabled) enabled++;
     } else if (normalized === 'info.openrocket.core.simulation.extension.impl.JavaCode') kinds.add('Java code');
     // Own keys only: a file-sourced id like "constructor" must not read Object.prototype.
     else if (Object.hasOwn(EXAMPLE_NAMES, normalized)) kinds.add(EXAMPLE_NAMES[normalized]!);
@@ -163,12 +172,14 @@ export function preserveSimulationExtensions(
     + `(${[...kinds].join(', ')}): the app keeps them when you save as .ork but does not run them; flights here run without them.`
     + (enabled ? ` ${enabled} script${enabled === 1 ? ' is' : 's are'} enabled in the file: desktop OpenRocket would run `
       + `them if trusted on that computer; the app's numbers may differ.` : ''));
-  const firstId = sims[0]?.querySelector(':scope > conditions > configid')?.textContent || null;
+  // IDs and names keep their whitespace; only leaf scalars belong to the simulation.
+  const scalarText = (sim: XmlElement, selector: string): string | null => simulationScalarText(sim, selector, notes);
+  const firstId = sims[0] ? scalarText(sims[0], ':scope > conditions > configid') || null : null;
   const groups = sims.map((sim, i): ExtensionSimulation => ({
-    configId: sim.querySelector(':scope > conditions > configid')?.textContent || chosenConfigId,
-    ...(!hasConfigurations && (sim.querySelector(':scope > conditions > configid')?.textContent || null) === firstId
+    configId: scalarText(sim, ':scope > conditions > configid') || chosenConfigId,
+    ...(!hasConfigurations && (scalarText(sim, ':scope > conditions > configid') || null) === firstId
       ? { defaultSimulation: true } : {}),
-    name: sim.querySelector(':scope > name')?.textContent ?? null,
+    name: scalarText(sim, ':scope > name'),
     xml: retained[i]!,
   }));
   // Retain non-extension siblings sharing an id as separate simulations too:

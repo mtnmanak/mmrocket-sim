@@ -9,6 +9,7 @@ import type { SessionState } from './services/session.js';
 import { APP_VERSION } from './version.js';
 import { addExMotors, parseEng } from './services/exMotors.js';
 import { escapeXml } from './services/xmlUtil.js';
+import { exportOrk } from './services/orkFile.js';
 import { num } from './tree/nodeNum.js';
 import { resolveImportMotors } from './services/importApply.js';
 import { sessionDebugLog } from './services/sessionDebugLog.js';
@@ -344,8 +345,10 @@ it('expands a clean newer-format import after a prior import warning was collaps
   expect(host.querySelector('[aria-label="Notices"]')!.textContent).toContain('Warning: this file uses format 1.11');
 }, 20000);
 it('retires warning severity after the last other-maker caution is answered', async () => {
-  // The file carries launch conditions, so no retained-launch caution (C-F6-2) keeps the severity up.
-  await open('Ask motor', '', '<simulations><simulation status="notsimulated"><name>A</name><conditions><configid>a</configid></conditions></simulation></simulations>');
+  // Complete launch conditions keep a separate retained-field caution out of this motor-only test.
+  const simulations = exportOrk({ name: 'Launch', tree: defaultTree(), launch: DEFAULT_CONDITIONS })
+    .match(/<simulations>[\s\S]*?<\/simulations>/)![0].replace(/<configid>[^<]*<\/configid>/g, '<configid>a</configid>');
+  await open('Ask motor', '', simulations);
   await act(async () => button('Apply').click());
   await waitFor(() => !host.querySelector('[aria-label="Choose motors for this file"]'));
   const notice = host.querySelector('[aria-label="Notices"]')!;

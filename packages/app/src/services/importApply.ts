@@ -162,6 +162,7 @@ export function retainedLaunchNote(
     }
   } else if (format === 'ork') {
     if (!fromFile && kept.length) message = `This .ork carries no simulation launch conditions — the Launch panel keeps the settings you had for ${kept.map(k => launchFieldLabels[k]).join(', ')}. Those settings will be used for the next flight.`;
+    else if (kept.length) message = `This .ork carries no ${kept.map(k => launchFieldLabels[k]).join(', ')} — the Launch panel keeps the settings you had for those fields. Those settings will be used for the next flight.`;
   } else if (kept.length) {
     message = `This .CDX1 carries no ${kept.map(k => launchFieldLabels[k]).join(', ')} — the Launch panel keeps the settings you had for those fields.`;
   }

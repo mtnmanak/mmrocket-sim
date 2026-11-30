@@ -22,6 +22,7 @@ import { lookupTable } from '../services/xmlUtil.js';
 import { projectSchematicGeometry } from './schematicGeometry.js';
 import { hiddenPartIds } from './partVisibility.js';
 import { hasSurfaceSize, isFinSet } from './mountAngle.js';
+import { nameOr } from './treeModel.js';
 
 /**
  * THE 2D SIDE VIEW'S LAYOUT — pure, and apart from the component that draws it
@@ -518,7 +519,7 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
   let anon = 0;
   const partKey = (n: ComponentNode, scope: string) => `${scope}${n.id ?? `@${anon++}`}`;
   const partOf = (n: ComponentNode, grip: boolean): ShapePart | undefined =>
-    (n.id ? { id: n.id, name: n.name ?? DISPLAY_NAME[n.type], grip } : undefined);
+    (n.id ? { id: n.id, name: nameOr(n, DISPLAY_NAME[n.type]), grip } : undefined);
 
   // The part's drawn extent, unioned across instances (cluster copies, pod
   // rings) as the shapes are placed.
@@ -530,7 +531,7 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
     };
     const cur = extents.get(n.id);
     extents.set(n.id, {
-      name: n.name ?? DISPLAY_NAME[n.type],
+      name: nameOr(n, DISPLAY_NAME[n.type]),
       ...(cur
         ? {
           x0: Math.min(cur.x0, box.x0), y0: Math.min(cur.y0, box.y0),
@@ -1019,7 +1020,7 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
           const ry = Math.max(1, rx * Math.abs(Math.sin(angle)));
           noteHover(child, cx - rx, cy - ry, cx + rx, cy + ry);
           overlay.push({ key: `${key}:hole${i}`, layer: 'overlay', tag: 'g', part: part && { ...part, grip: false }, sel: true,
-            title: `${child.name ?? 'Vent / marking hole'} — fabrication only`,
+            title: `${nameOr(child, 'Vent / marking hole')} — fabrication only`,
             attrs: { 'data-part': 'tube-hole', cx, cy, fill: 'none', stroke: '#000', strokeWidth: 1,
               ...(Math.sin(angle) < 0 ? { strokeDasharray: '2 2' } : {}) },
             children: [{ key: `${key}:hole${i}:ring`, layer: 'overlay', tag: 'path', attrs: {
@@ -1240,7 +1241,7 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
             ctx.x0 + (start + len) * ctx.scale, oy + r * ctx.scale);
           overlay.push({
             key: `${key}:inner${j}`, layer: 'overlay', tag: 'rect', part, sel: true,
-            title: child.name ?? DISPLAY_NAME[child.type],
+            title: nameOr(child, DISPLAY_NAME[child.type]),
             attrs: {
               x: ctx.x0 + start * ctx.scale,
               y: oy - r * ctx.scale,

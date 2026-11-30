@@ -153,7 +153,7 @@ it.each(['identity hit', 'collision'])('keeps the embedded file type after an EX
     expect(actual.meta.motorId).toBe(remappedId);
     const saved = importOrk(exportOrk({ name: 'Saved again', tree: plan.snapshot.tree,
       motors: { [savedMount]: toOrkMotor(actual, undefined, loadExMotors) } }));
-    expect(Object.values(saved.motors)[0]!.motorType).toBe(id === 'b' ? 'single' : 'reload');
+    expect(Object.values(saved.motors)[0]!.motorType).toBe(id === 'b' ? undefined : 'reload');
     expect(actual.meta.orkMotorId).toBe(id === 'b' ? 'ex:another-motor' : remappedId);
   }
 });

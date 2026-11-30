@@ -72,6 +72,12 @@ it('r5 motor links warn on estimated room without an explicit limit', () => {
 });
 
 describe('motor link plan', () => {
+  it.each(['', '   '])('r3 supplies a label for a blank launch-stage name %j', name => {
+    const check = input();
+    check.tree = { components: [{ ...tree.components[0]!, name, children: [tube('m'), tube('empty')] }] };
+    check.mountIds = ['m', 'empty'];
+    expect(planMotorLink(check).notes[0]!.text).toContain('only the launch-stage motor');
+  });
   it('r2 skips the width Caution for an importer-assumed bore', () => {
     const check = input();
     check.tree = { components: [{ type: 'stage', id: 's', children: [{ ...tube('m', 0.0127), boreAssumed: true }] }] };

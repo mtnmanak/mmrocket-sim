@@ -15,6 +15,7 @@ import { noseEnds } from './tailCone.js';
 import { num } from './nodeNum.js';
 import { hiddenPartIds } from './partVisibility.js';
 import { hasSurfaceSize, isFinSet } from './mountAngle.js';
+import { nameOr } from './treeModel.js';
 
 /** A loaded motor seen from aft: the Launch colour, as the side view's case
  *  and the 3D motor (AftView draws it see-through, keyed on this value). */
@@ -153,7 +154,7 @@ export function aftLayout(
           outer.push({
             key: keyFor(child), kind: 'fin', y: cy, z: cz, angle, from, to,
             thick, fill: colorOf(child, '#b9b7b0'), stroke: '#7a786f',
-            title: `${child.name ?? 'Fins'} ×${count}`,
+            title: `${nameOr(child, 'Fins')} ×${count}`,
           });
         }
         reach(cy, cz, to);
@@ -166,7 +167,7 @@ export function aftLayout(
           const d = pRadius + rt;
           outer.push({
             key: keyFor(child), kind: 'circle', y: cy + d * Math.cos(angle), z: cz + d * Math.sin(angle), r: rt,
-            fill: 'none', stroke: '#7a786f', title: `${child.name ?? 'Tube fins'} ×${count}`,
+            fill: 'none', stroke: '#7a786f', title: `${nameOr(child, 'Tube fins')} ×${count}`,
           });
         }
         reach(cy, cz, pRadius + 2 * rt);
@@ -180,7 +181,7 @@ export function aftLayout(
           key: keyFor(child), kind: 'shroud', y: cy, z: cz, angle: num(child, 'angleOffset', 0) + frameRoll,
           baseR: pRadius, height: hgt, width: wid, conformal: isConformal(child),
           fill: colorOf(child, '#c8c5be'), stroke: '#7a786f',
-          title: child.name ?? 'Camera shroud',
+          title: nameOr(child, 'Camera shroud'),
         });
         reach(cy, cz, Math.hypot(pRadius + hgt, shroudHalfWidth(pRadius, wid, isConformal(child))));
       } else if ((t as string) === 'protuberance') {
@@ -200,7 +201,7 @@ export function aftLayout(
           key: keyFor(child), kind: 'shroud', y: cy, z: cz, angle: num(child, 'angleOffset', 0) + frameRoll,
           baseR: pRadius, height: hgt, width: wid, conformal: false,
           fill: colorOf(child, '#c8c5be'), stroke: '#7a786f',
-          title: `${child.name ?? 'Protuberance'}${count > 1 ? ` ×${count}` : ''}`,
+          title: `${nameOr(child, 'Protuberance')}${count > 1 ? ` ×${count}` : ''}`,
         });
         reach(cy, cz, Math.hypot(pRadius + hgt, shroudHalfWidth(pRadius, wid, false)));
       } else if (t === 'launchlug' || t === 'railbutton') {
@@ -209,7 +210,7 @@ export function aftLayout(
         const a = num(child, 'angleOffset', 0) + frameRoll;
         // Line instances stack in this end-on projection — one shape, so the
         // title carries the count instead.
-        const stackTitle = `${child.name ?? t}${lineInstanceCount(child) > 1 ? ` ×${lineInstanceCount(child)}` : ''}`;
+        const stackTitle = `${nameOr(child, t)}${lineInstanceCount(child) > 1 ? ` ×${lineInstanceCount(child)}` : ''}`;
         if (t === 'railbutton') {
           // END-ON, A BUTTON IS NOT A CIRCLE (v0.103). It is OD wide
           // tangentially and TOTAL HEIGHT tall radially, and those are two
@@ -265,7 +266,7 @@ export function aftLayout(
           inner.push({
             key: keyFor(child), kind: 'circle', y: cy + oy + off.y, z: cz + oz + off.z, r,
             fill: 'none', stroke: colorOf(child, '#9a978f'), dash: '3 2',
-            title: child.name ?? 'Inner tube',
+            title: nameOr(child, 'Inner tube'),
           });
           if (motor) {
             onMotor?.(child.id!, cy + oy + off.y, cz + oz + off.z);
@@ -288,7 +289,7 @@ export function aftLayout(
         inner.push({
           key: keyFor(child), kind: 'circle', y: cy, z: cz, r,
           fill: 'none', stroke: colorOf(child, '#9a978f'), dash: '2 3',
-          title: child.name ?? t,
+          title: nameOr(child, t),
         });
         if (t === 'tubecoupler') {
           walkChildren(child, r, cy, cz, start, len, undefined, frameRoll);
@@ -334,7 +335,7 @@ export function aftLayout(
       if (r > 0) {
         hulls.push({
           key: keyFor(n), kind: 'circle', y: cy, z: cz, r,
-          fill: colorOf(n, '#e7e5e0'), stroke: '#7a786f', title: n.name ?? n.type,
+          fill: colorOf(n, '#e7e5e0'), stroke: '#7a786f', title: nameOr(n, n.type),
         });
         reach(cy, cz, r);
         // Body-tube mounts (minimum/sub-minimum builds) draw their motor too —

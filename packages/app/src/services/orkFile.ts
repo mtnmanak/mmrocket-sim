@@ -1,4 +1,4 @@
-import { MAX_DIMENSION_M, MAX_STATED_MASS_KG } from '../tree/schema.js';
+import { canonicalEnum, ENUM_LIMITS, FIELDS, MAX_DIMENSION_M, MAX_STATED_MASS_KG } from '../tree/schema.js';
 import { recoverAssumedBores } from './assumedBore.js';
 import { noteField } from './noteField.js';
 import { boundedWarningEvidence, readableWarning, restoredWarnings, storedWarnings, validStoredWarnings, storedWarningLimitNote } from './storedWarnings.js';
@@ -6,7 +6,7 @@ import { finRootChord } from '../tree/finTab.js';
 import { readDesignProvenance, writeDesignProvenance } from './designProvenance.js';
 import { importedEjectionDelay } from './ejectionDelay.js';
 import { cleanDocumentMaterials, readDocumentMaterials } from './documentMaterials.js';
-import { extensionXmlBySimulation, hasSimulationExtensions, preserveSimulationExtensions, preservedSimulationExtensions } from './orkExtensions.js';
+import { extensionXmlBySimulation, hasSimulationExtensions, preserveSimulationExtensions, preservedSimulationExtensions, simulationScalarText } from './orkExtensions.js';
 import { tubeHoleMarks } from '../tree/tubeHoles.js';
 import { captureStageMass, completeStageMass, replaceStageMass } from './stageMassOverrides.js';
 import { configUuid, MAX_ORK_CONFIGURATIONS, snapshotLoadedConfig } from './configSnapshot.js';
@@ -22,7 +22,7 @@ import {
   flownMaxFlightTimeS, DEFAULT_MAX_FLIGHT_TIME_S, MAX_FLIGHT_TIME_S_RANGE, LATITUDE_DEG_RANGE, LONGITUDE_DEG_RANGE,
   PANEL_TIME_STEP_FLOOR_S, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE, WIND_MS_RANGE, type LaunchConditions,
 } from './launchConditions.js';
-import { asStageNodes, freshId, nozzleStages } from '../tree/treeModel.js';
+import { asStageNodes, freshId, nameOr, nozzleStages } from '../tree/treeModel.js';
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
 import { shapeIsClippable, shapeParamDefault } from '../tree/shapeProfile.js';
 import { finOutlineProblem } from '../tree/finOutline.js';
@@ -38,7 +38,7 @@ import { reducePi } from '../tree/mountAngle.js';
 import { foldDeployEvent } from '../tree/deployEvent.js';
 import { axialLength, positionOf } from '../tree/position.js';
 import { rocketLength } from '../tree/scaleRocket.js';
-import { MAX_FIN_POINTS, MAX_NESTING, TOO_DEEP_NESTING, TOO_MANY_FIN_POINTS, decodeXml, escapeXml, escapeXmlAttr, lookupTable, parseDecimal, unreadableFinPoints, xmlText as text } from './xmlUtil.js';
+import { MAX_FIN_POINTS, MAX_NESTING, TOO_DEEP_NESTING, TOO_MANY_FIN_POINTS, decodeXml, escapeXml, escapeXmlAttr, lookupTable, parseDecimal, replayXml, unreadableFinPoints, xmlRawText } from './xmlUtil.js';
 import { gunzipCapped, unzipMember } from './zipMember.js';
 import { applyPresetLinks, ORK_PRESET_KEYS, type PendingPresetLink, type Preset } from './presets.js';
 import { ORK_PRESET_IMPORT_STATE, presetImportState, presetOverrideFields } from './orkPresetState.js';
@@ -481,6 +481,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
 
   const ignored = new Set<string>();
   const notes: string[] = encodingNote ? [encodingNote] : [];
+  const text = (el: XmlElement, selector: string): string | null => scalarText(el, selector, notes);
   // Format 1.10 is the newest the app understands (and the format we write).
   const newerFormat = fileVersion > 110;
   if (newerFormat) {
@@ -512,23 +513,18 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   // build is 60 g heavy" readout, and a negative or unparseable number would
   // make that readout lie.
   const measuredNum = (tag: string): number | null => {
-    const raw = text(rocketEl, `:scope > ${tag}`);
-    if (raw === null) return null;
-    const v = parseDecimal(raw);
-    if (Number.isFinite(v) && v > 0) {
+    return replayXml<number | null>(rocketEl, `:scope > ${tag}`, null, raw => {
+      const v = parseDecimal(raw);
+      if (!(Number.isFinite(v) && v > 0)) return undefined;
       if (tag === 'measuredmass' && v > MAX_STATED_MASS_KG) {
         invalidNumberNote(rocketEl, tag, notes, 'over the limit; set to the mass limit; check the measurement before flying');
         return MAX_STATED_MASS_KG;
-      }
-      if (tag === 'measuredcg' && v > MAX_DIMENSION_M) {
+      } else if (tag === 'measuredcg' && v > MAX_DIMENSION_M) {
         invalidNumberNote(rocketEl, tag, notes, 'over the limit; set to the length limit; check the measurement before flying');
         return MAX_DIMENSION_M;
       }
       return v;
-    }
-    // A discarded weighed figure must be visible (audit 2026-10-11, S1a-3).
-    invalidNumberNote(rocketEl, tag, notes);
-    return null;
+    }, () => invalidNumberNote(rocketEl, tag, notes));
   };
   const measuredMassKg = measuredNum('measuredmass');
   const measuredCgM = measuredNum('measuredcg');
@@ -545,13 +541,14 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   // Lines resolve here; cords resolve after the stages are known, before preset checks.
   const autoRecoveryLengths = new Map<string, 'lineLength' | 'cordLength'>();
   const recoveryLength = (el: XmlElement, node: ComponentNode, tag: string, key: 'lineLength' | 'cordLength'): number | undefined => {
-    if (text(el, `:scope > ${tag}`)?.trim().toLowerCase() === 'auto') {
+    const value = specialNum(el, tag, 0.3, 'auto', notes, LENGTH);
+    if (value === 'auto') {
       autoRecoveryLengths.set(node.id!, key);
       if (key === 'cordLength') return undefined; // No numeric placeholder reaches a consumer.
       const diameter = applyFieldLimit(fieldLimit('parachute', 'diameter')!, nodeNum(node, 'diameter', 0.3));
       return applyFieldLimit(fieldLimit('parachute', 'lineLength')!, diameter * 1.5);
     }
-    return num(el, tag, 0.3, notes, LENGTH);
+    return value;
   };
   const autoInferred: { name: string; radius: number }[] = [];
   // Carries the radius each name ACTUALLY got, not just the name: the fallback
@@ -584,16 +581,16 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       // 12.5 mm — which a mass component's 5 mm fallback above is not.
       noCavity = autoFallback): number => {
     // Empty elements are invalid values, not missing dimensions (audit 2026-10-11, S1a-4).
-    const field = el.querySelector(`:scope > ${tag}`);
-    if (!field) return fallback;
-    const raw = field.textContent ?? '';
+    const fields = Array.from(el.querySelectorAll(`:scope > ${tag}`));
+    if (!fields.length) return fallback;
+    let raw = replayXml<string | undefined>(el, fields, undefined, candidate =>
+      Number.isFinite(automaticDimensionNumber(candidate)) || candidate.trim().toLowerCase() === 'auto' ? candidate : undefined,
+    (_field, previous) => invalidNumberNote(el, tag, notes, tag === 'packedradius' ? fallbackAction(fallback, LENGTH)
+      : previous === undefined ? 'using an automatic radius' : 'keeping the previous radius'));
+    if (raw === undefined && tag === 'packedradius') return fallback;
+    raw ??= 'auto';
     const last = automaticDimensionNumber(raw);
     if (Number.isFinite(last)) return last; // plain number, or `auto <lastvalue>`
-    if (raw.trim().toLowerCase() !== 'auto') {
-      // Desktop leaves malformed centreline radii automatic (audit 2026-10-11, S1a-4).
-      invalidNumberNote(el, tag, notes, tag === 'packedradius' ? fallbackAction(fallback, LENGTH) : 'using an automatic radius');
-      if (tag === 'packedradius') return fallback;
-    }
     const label = text(el, ':scope > name') ?? el.tagName;
     const r = resolve(el);
     if (r > 0) {
@@ -618,7 +615,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
    * mass component's does, else the kernel's 12.5 mm.
    */
   const readPackedSize = (el: XmlElement, n: ComponentNode): void => {
-    if (text(el, ':scope > packedlength') !== null) n['packedLength'] = num(el, 'packedlength', 0.025, notes, LENGTH);
+    if (el.querySelector(':scope > packedlength')) n['packedLength'] = num(el, 'packedlength', 0.025, notes, LENGTH);
     if (el.querySelector(':scope > packedradius')) {
       n['packedRadius'] = autoDim(el, 'packedradius', 0.0125, autoRadii.packed, 0.0125);
     }
@@ -691,11 +688,11 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   // one) flagged legacy, for App to check against the loaded motor before it
   // is applied. Never written again, only read.
   for (const el of Array.from(rocketEl.querySelectorAll(':scope > measuredpadmass'))) {
-    let v = parseDecimal(el.textContent);
-    if (!Number.isFinite(v) || v <= 0) {
-      invalidNumberNote(rocketEl, 'measuredpadmass', notes);
-      continue;
-    }
+    let v = replayXml(el, [el], NaN, raw => {
+      const value = parseDecimal(raw);
+      return Number.isFinite(value) && value > 0 ? value : undefined;
+    }, () => invalidNumberNote(rocketEl, 'measuredpadmass', notes));
+    if (!Number.isFinite(v)) continue;
     const id = el.getAttribute('configid');
     const target = id === null
       ? (configs.find((c) => c.isDefault) ?? configs[0])
@@ -718,12 +715,21 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   }
 
   // The chosen configuration's child of `el` by tag name. Attribute-less
-  // legacy blocks use their first child when no configuration id exists.
+  // Legacy blocks use their last child when no configuration id exists.
+  const duplicateBlocks = new WeakMap<XmlElement, Set<string>>();
+  const configBlocks = (el: XmlElement, tag: string, id: string | null): XmlElement[] => {
+    const blocks = Array.from(el.children).filter(c => c.tagName === tag && (id === null || c.getAttribute('configid') === id));
+    const key = JSON.stringify([tag, id]);
+    const seen = duplicateBlocks.get(el) ?? new Set<string>();
+    if (blocks.length > 1 && !seen.has(key)) {
+      seen.add(key);
+      duplicateBlocks.set(el, seen);
+      cautionNote(notes, 'I08.duplicate-config', `Duplicate <${noteField(tag)}> blocks for configuration “${noteField(id ?? '(legacy)')}” were read in file order, as desktop OpenRocket reads them. Later motor, deployment and stage-mass blocks replace earlier blocks; ignition and separation fields update the preceding settings. Check these settings before flying.`);
+    }
+    return blocks;
+  };
   const configScoped = (el: XmlElement, tag: string): XmlElement | null =>
-    chosenConfigId === null
-      ? el.querySelector(`:scope > ${tag}`)
-      : Array.from(el.children).find(
-          (c) => c.tagName === tag && c.getAttribute('configid') === chosenConfigId) ?? null;
+    configBlocks(el, tag, chosenConfigId).at(-1) ?? null;
 
   /**
    * Record EVERY configuration's <deploymentconfiguration> for this recovery
@@ -734,14 +740,13 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   const noteLowerStageDeployment = (node: ComponentNode, event: string): void => {
     if (!ownFile && event.toLowerCase() === 'lowerstageseparation') {
       outsideTreeEnums.set(`${String(node.id)}\u0000deployment\u0000${event}`,
-        `“${noteField(String(node.name ?? 'Recovery device'))}”: deployment event lowerstageseparation is not supported; the app uses the motor ejection charge instead of lower-stage separation. Recovery can open at a different time from desktop OR. Check deployment before flying.`);
+        `“${noteField(nameOr(node, 'Recovery device'))}”: deployment event lowerstageseparation is not supported; the app uses the motor ejection charge instead of lower-stage separation. Recovery can open at a different time from desktop OR. Check deployment before flying.`);
     }
   };
   const captureDeployments = (el: XmlElement, node: ComponentNode): void => {
     noteLowerStageDeployment(node, String(node['deployEvent'] ?? 'ejection'));
     for (const c of configs) {
-      const block = Array.from(el.children).find(
-        (x) => x.tagName === 'deploymentconfiguration' && x.getAttribute('configid') === c.id);
+      const block = configBlocks(el, 'deploymentconfiguration', c.id).at(-1);
       // Defaults stay on the component; only a differing whole tuple is owned
       // by a configuration (audit 2026-10-11, FC-2).
       if (!block) continue;
@@ -749,8 +754,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       for (const src of block ? [el, block] : [el]) {
         const event = text(src, ':scope > deployevent');
         if (event) o.deployEvent = event;
-        if (text(src, ':scope > deployaltitude') !== null) o.deployAltitude = num(src, 'deployaltitude', o.deployAltitude, notes, ALTITUDE, true);
-        if (text(src, ':scope > deploydelay') !== null) o.deployDelay = num(src, 'deploydelay', o.deployDelay, notes, undefined, true);
+        if (src.querySelector(':scope > deployaltitude')) o.deployAltitude = num(src, 'deployaltitude', o.deployAltitude, notes, ALTITUDE, true);
+        if (src.querySelector(':scope > deploydelay')) o.deployDelay = num(src, 'deploydelay', o.deployDelay, notes, undefined, true);
       }
       const own: DeploymentTuple = { deployEvent: String(node['deployEvent'] ?? 'ejection'),
         deployAltitude: nodeNum(node, 'deployAltitude', 200), deployDelay: nodeNum(node, 'deployDelay', 0) };
@@ -776,15 +781,15 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       for (const src of srcs) {
         const event = text(src, ':scope > deployevent');
         if (event) d.deployEvent = event;
-        if (text(src, ':scope > deployaltitude') !== null) d.deployAltitude = num(src, 'deployaltitude', d.deployAltitude, scratch, undefined, true);
-        if (text(src, ':scope > deploydelay') !== null) d.deployDelay = num(src, 'deploydelay', d.deployDelay, scratch, undefined, true);
+        if (src.querySelector(':scope > deployaltitude')) d.deployAltitude = num(src, 'deployaltitude', d.deployAltitude, scratch, undefined, true);
+        if (src.querySelector(':scope > deploydelay')) d.deployDelay = num(src, 'deploydelay', d.deployDelay, scratch, undefined, true);
       }
       return d;
     };
     const own = resolve([el]);
     const flown = resolve([el, block]);
     if (!sameDeployment(own, flown)) {
-      deployOverrides.push({ name: String(node['name'] ?? kind), kind, own, flown });
+      deployOverrides.push({ name: nameOr(node, kind), kind, own, flown });
     }
   };
 
@@ -796,27 +801,16 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
    */
   const captureSeparations = (el: XmlElement, node: ComponentNode): void => {
     for (const c of configs) {
-      const block = Array.from(el.children).find(
-        (x) => x.tagName === 'separationconfiguration' && x.getAttribute('configid') === c.id);
-      if (!block) continue;
+      const blocks = configBlocks(el, 'separationconfiguration', c.id);
+      if (!blocks.length) continue;
       const o: SeparationTuple = { separationEvent: 'ejection', separationDelay: 0, separationAltitude: 200 };
       // Like deployment, a partial block inherits each bare field (audit 2026-10-11, S1a-1).
-      for (const src of block ? [el, block] : [el]) {
-        const event = text(src, ':scope > separationevent');
-        if (event) {
-          // Unknown events leave the inherited stage event in place, as desktop
-          // does. Never pass an unknown enum outside the sanitized tree.
-          const known = separationEventOf(event);
-          if (known !== null) o.separationEvent = known;
-          if (known === null && src !== el && event !== text(el, ':scope > separationevent')) {
-            outsideTreeEnums.set(`${String(node.id)}\u0000separation\u0000${event}`,
-              `“${noteField(String(node.name ?? 'Stage'))}”: unknown separation event “${noteField(event)}” was ignored; the stage's event was kept (${noteField(o.separationEvent)}). Check separation before flying.`);
-          }
-        }
-        if (text(src, ':scope > separationdelay') !== null) {
+      for (const src of [el, ...blocks]) {
+        o.separationEvent = scalarText(src, ':scope > separationevent', notes, o.separationEvent)!;
+        if (src.querySelector(':scope > separationdelay')) {
           o.separationDelay = num(src, 'separationdelay', o.separationDelay, notes, undefined, true);
         }
-        if (text(src, ':scope > separationaltitude') !== null) {
+        if (src.querySelector(':scope > separationaltitude')) {
           o.separationAltitude = num(src, 'separationaltitude', o.separationAltitude, notes, ALTITUDE, true);
         }
       }
@@ -854,31 +848,35 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         else invalidIgnitions();
       }
     } catch { invalidIgnitions(); }
-    if (hasInvalidIgnitions) cautionNote(notes, 'I11.ignition-event', `“${noteField(node.name ?? 'Mount')}”: invalid mmrignitions data was ignored; the affected configuration keeps the mount's ignition setting. A motor loaded later can light at a different time. Check ignition before flying.`);
+    if (hasInvalidIgnitions) cautionNote(notes, 'I11.ignition-event', `“${noteField(nameOr(node, 'Mount'))}”: invalid mmrignitions data was ignored; the affected configuration keeps the mount's ignition setting. A motor loaded later can light at a different time. Check ignition before flying.`);
     // Motor overhang (m): aft protrusion past the mount — min-diameter practice.
     const overhang = num(mountEl, 'overhang', 0, notes);
     if (overhang !== 0) node['motorOverhang'] = overhang;
     const readIgnition = (src: XmlElement, base: IgnitionTuple, designation: string): IgnitionTuple => {
-      const rawEvent = text(src, ':scope > ignitionevent');
-      const knownEvent = knownIgnitionEvent(rawEvent);
-      if (rawEvent !== null && knownEvent === null && !unknownIgnitions.has(`${designation}|${rawEvent}`)) {
-        unknownIgnitions.add(`${designation}|${rawEvent}`);
-        cautionNote(notes, 'I11.ignition-event', `Motor ${noteField(designation)}: the file's ignition event “${noteField(rawEvent)}” is not one OpenRocket`
-          + ' knows, so it lights on Automatic. Desktop OpenRocket ignores it too, with a warning.');
-      }
-      return { event: rawEvent === null ? base.event : knownEvent ?? 'automatic',
-        delay: text(src, ':scope > ignitiondelay') === null ? base.delay : num(src, 'ignitiondelay', base.delay, notes, undefined, true) };
+      const event = replayXml(src, ':scope > ignitionevent', base.event, raw => knownIgnitionEvent(raw) ?? undefined,
+        (field, previous) => {
+          const rawEvent = field.textContent?.trim() ?? '';
+          if (unknownIgnitions.has(`${designation}|${rawEvent}`)) return;
+          unknownIgnitions.add(`${designation}|${rawEvent}`);
+          cautionNote(notes, 'I11.ignition-event', `Motor ${noteField(designation)}: the file's ignition event “${noteField(rawEvent)}” is not one OpenRocket`
+            + ` knows, so it ${previous === 'automatic' ? 'lights on Automatic' : 'keeps its previous ignition event'}. Desktop OpenRocket ignores it too, with a warning.`);
+        });
+      return { event,
+        delay: num(src, 'ignitiondelay', base.delay, notes, undefined, true) };
     };
     let ownIgnition = readIgnition(mountEl, { event: 'automatic', delay: 0 },
-      text(configScoped(mountEl, 'motor') ?? mountEl, ':scope > designation') ?? String(node['name'] ?? 'mount'));
+      text(configScoped(mountEl, 'motor') ?? mountEl, ':scope > designation') ?? nameOr(node, 'mount'));
     const motorIgnitions = new Map<string, IgnitionTuple>();
     // getMotorConfig returns the mount default when this mount has no motor for the id.
     for (const block of Array.from(mountEl.children)) {
       const id = block.getAttribute('configid');
       if (block.tagName === 'motor' && id) motorIgnitions.set(id, { ...ownIgnition });
       if (block.tagName !== 'ignitionconfiguration') continue;
-      if (!id || motorIgnitions.has(id) || ownFile) continue;
-      ownIgnition = readIgnition(block, ownIgnition, String(node['name'] ?? 'mount'));
+      if (!id) continue;
+      const previous = motorIgnitions.get(id);
+      if (previous || ownFile) motorIgnitions.set(id,
+        readIgnition(block, previous ?? ownIgnition, nameOr(node, 'mount')));
+      else ownIgnition = readIgnition(block, ownIgnition, nameOr(node, 'mount'));
     }
     if (node.id) ignitionDefaults[node.id] = ownIgnition;
     // ONE configuration's motor+ignition off this mount. Plugged motors (no
@@ -886,8 +884,10 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     // (Motor.PLUGGED_DELAY). Represent as Infinity — the kernel treats a
     // +Inf ejection delay as "never fires", matching the desktop.
     const resolveRef = (motorEl: XmlElement, ignition: IgnitionTuple): OrkMotorRef => {
-      const exIdElement = motorEl.querySelector(`:scope > ${EX_MOTOR_ID_TAG}`);
-      const delayText = text(motorEl, ':scope > delay');
+      // A present but unreadable EX id must stay an explicitly missing EX
+      // reference, never fall through to matching a catalogue motor by name.
+      const exMotorId = scalarText(motorEl, `:scope > ${EX_MOTOR_ID_TAG}`, notes,
+        motorEl.querySelector(`:scope > ${EX_MOTOR_ID_TAG}`) ? '' : null);
       // Pre-1.4 digests use the old algorithm — never carry them (see
       // digestsTrusted above). <type>/<manufacturer> are version-independent.
       const digest = digestsTrusted ? text(motorEl, ':scope > digest') : null;
@@ -916,17 +916,28 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       // said so. Named once per motor and text, whichever configuration carries
       // it, for the reason the ignition note above is: no later step says it.
       // The plugged note for the opened configuration follows as for `none`.
-      const delayValue = delayText === null || delayText === 'none' ? NaN : parseDecimal(delayText);
-      const delayKey = `${designation}|${String(delayText)}`; // "|null" for no <delay>, apart from a blank one
-      if (delayText !== 'none' && Number.isNaN(delayValue) && !unreadDelays.has(delayKey)) {
-        unreadDelays.add(delayKey);
-        cautionNote(notes, 'I11.delay-plugged', `Motor ${noteField(designation)}: ${delayText === null ? 'the file gives no ejection delay'
-          : `the file's ejection delay “${noteField(delayText)}” is not a number`}, so it is read as plugged (no`
-          + ' ejection charge), as desktop OpenRocket reads it. If the motor has a delay, set it on Motors & Configuration.');
-      }
+      const delayFields = Array.from(motorEl.querySelectorAll(':scope > delay'));
+      const invalidDelay = (field: XmlElement | null, previous: { text: string | null; value: number }) => {
+        const raw = field?.textContent?.trim() || null;
+        const delayKey = `${designation}|${String(raw)}`; // "|null" for no <delay>, apart from a blank one
+        if (!unreadDelays.has(delayKey)) {
+          unreadDelays.add(delayKey);
+          if (!Number.isNaN(previous.value)) invalidNumberNote(motorEl, 'delay', notes, 'keeping the previous ejection delay; check recovery before flying');
+          else cautionNote(notes, 'I11.delay-plugged', `Motor ${noteField(designation)}: ${raw === null ? 'the file gives no ejection delay'
+            : `the file's ejection delay “${noteField(raw)}” is not a number`}, so it is read as plugged (no`
+            + ' ejection charge), as desktop OpenRocket reads it. If the motor has a delay, set it on Motors & Configuration.');
+        }
+      };
+      const delay = replayXml(motorEl, delayFields, { text: null as string | null, value: NaN }, raw => {
+        const text = raw.trim();
+        const value = text === 'none' ? Infinity : parseDecimal(text);
+        return Number.isNaN(value) ? undefined : { text, value };
+      }, invalidDelay);
+      if (!delayFields.length) invalidDelay(null, delay);
+      const { text: delayText, value: delayValue } = delay;
       return {
         designation,
-        ...(exIdElement ? { exMotorId: exIdElement.textContent?.trim() ?? '' } : {}),
+        ...(exMotorId !== null ? { exMotorId } : {}),
         matchContext: { source: 'ork' },
         manufacturer: text(motorEl, ':scope > manufacturer') ?? 'unknown',
         diameter: num(motorEl, 'diameter', 0, notes, MOTOR_DIMENSIONS),
@@ -950,16 +961,14 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     // configuration's (audit 2026-09-22).
     if (node.id) {
       for (const cfg of configs) {
-        const byId = (tag: string) => Array.from(mountEl.children).find(
-          (c) => c.tagName === tag && c.getAttribute('configid') === cfg.id);
+        const byId = (tag: string) => configBlocks(mountEl, tag, cfg.id).at(-1);
         const cfgMotorEl = byId('motor');
         // N4: the app's own per-config ignition attribute first;
         // N3: a native block counts only with a motor in this configuration, or in the app's own files (desktop's
         // getMotorConfig reading), over the ignition captured when that motor was read.
-        const block = cfgMotorEl || ownFile ? byId('ignitionconfiguration') : undefined;
+        byId('ignitionconfiguration'); // report duplicates; their setters were replayed above
         const base = motorIgnitions.get(cfg.id) ?? ownIgnition;
-        const ignition = appIgnitions.get(cfg.id) ?? (block ? readIgnition(block, base,
-          text(cfgMotorEl ?? mountEl, ':scope > designation') ?? String(node['name'] ?? 'mount')) : base);
+        const ignition = appIgnitions.get(cfg.id) ?? base;
         // An unloaded mount can still own ignition parameters (audit 2026-10-11, FC-2).
         if (sparsify(ownIgnition, ignition)) (cfg.ignitions ??= {})[node.id] = ignition;
         if (!cfgMotorEl) continue; // no motor for this config here — empty
@@ -1008,7 +1017,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       const nm = text(el, ':scope > name');
       if (nm) node.name = nm;
       // C-B8: desktop RocketComponent comments preserve whitespace and line breaks.
-      const comment = el.querySelector(':scope > comment')?.textContent;
+      const comment = rawText(el, ':scope > comment', notes);
       if (comment) node['comment'] = comment;
       // <preset type manufacturer partno digest/> - desktop's RocketComponentSaver
       // writes it on any part picked from its catalogue, and writes every
@@ -1016,7 +1025,9 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       // that order: resolved after the tree is built (applyPresetLinks), the
       // catalogue fills only what the file left unset — and nothing at all in
       // a file this app wrote, whose blanks are the user's.
-      const presetEl = el.querySelector(':scope > preset');
+      const presetEl = replayXml<XmlElement | null>(el, ':scope > preset', null, (_raw, field) =>
+        field.getAttribute('manufacturer')?.trim() && field.getAttribute('partno')?.trim() ? field : undefined,
+      () => invalidNumberNote(el, 'preset', notes), true);
       const pMfr = presetEl?.getAttribute('manufacturer');
       const pNo = presetEl?.getAttribute('partno');
       if (pMfr && pNo) {
@@ -1030,11 +1041,10 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
           if (digest) node[ORK_PRESET_KEYS.digest] = digest;
         }
       }
-      const density = matDensity(el, notes);
-      if (density !== undefined) node.density = density;
+      const material = ['parachute', 'streamer', 'shockcord'].includes(el.tagName) ? null : readMaterial(el, 'bulk', notes);
+      if (material && material.density > 0) node.density = material.density;
       if (zeroBulkMaterial(el)) zeroDensityParts.push(node);
-      const matName = matName_(el, 'bulk');
-      if (matName) node['materialName'] = matName;
+      if (material?.name) node['materialName'] = material.name;
       const fin = text(el, ':scope > finish');
       if (fin && fin !== 'normal') node['finish'] = fin;
       readOverrides(el, node, notes);
@@ -1060,11 +1070,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         // from the part behind it, or, on a tail cone, from the part ahead.
         n['aftRadius'] = autoDim(el, 'aftradius', 0.012, flipped ? autoRadii.fore : autoRadii.aft);
         // Desktop writes <thickness>filled</thickness> for solid components.
-        if (text(el, ':scope > thickness')?.toLowerCase() === 'filled') {
-          n['filled'] = true;
-        } else {
-          n['thickness'] = num(el, 'thickness', 0.002, notes, LENGTH);
-        }
+        readThickness(el, n, notes, LENGTH);
         n['shape'] = text(el, ':scope > shape') ?? 'ogive';
         n['shapeParameter'] = num(el, 'shapeparameter', shapeParamDefault(String(n['shape'])), notes);
         // Zero is stated geometry, not a gap for catalogue enrichment.
@@ -1089,11 +1095,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (el.querySelector(':scope > aftradius')) {
           n['aftRadius'] = autoDim(el, 'aftradius', 0.009, autoRadii.aft);
         }
-        if (text(el, ':scope > thickness')?.toLowerCase() === 'filled') {
-          n['filled'] = true;
-        } else {
-          n['thickness'] = num(el, 'thickness', 0.002, notes, LENGTH);
-        }
+        readThickness(el, n, notes, LENGTH);
         n['shape'] = text(el, ':scope > shape') ?? 'conical';
         n['shapeParameter'] = num(el, 'shapeparameter', shapeParamDefault(String(n['shape'])), notes);
         // <shapeclipped>: clipped vs full profile (ellipsoid/power/haack).
@@ -1129,11 +1131,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         // A SOLID tube is <thickness>filled</thickness>, as a nose cone or
         // transition is (format audit row 27). num() read that word as NaN and
         // kept the 0.5 mm fallback: a dowel flew, and saved, as a thin shell.
-        if (text(el, ':scope > thickness')?.toLowerCase() === 'filled') {
-          n['filled'] = true;
-        } else {
-          n['thickness'] = num(el, 'thickness', 0.002, notes, LENGTH);
-        }
+        readThickness(el, n, notes, LENGTH);
         readMotor(el, n);
         const boreAssumed = text(el, ':scope > mmrsim-bore-assumed');
         if (boreAssumed === 'true' || boreAssumed === 'false') n['boreAssumed'] = boreAssumed === 'true';
@@ -1145,7 +1143,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       case 'trapezoidfinset': {
         const n = base('trapezoidfinset', true);
-        n['finCount'] = Math.round(num(el, 'fincount', 3, notes));
+        n['finCount'] = int(el, 'fincount', 3, notes);
         n['rootChord'] = num(el, 'rootchord', 0.05, notes, LENGTH);
         n['tipChord'] = num(el, 'tipchord', 0.03, notes, LENGTH);
         n['sweep'] = num(el, 'sweeplength', 0.02, notes, LENGTH);
@@ -1162,7 +1160,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       case 'freeformfinset': {
         const n = base('freeformfinset', true);
-        n['finCount'] = Math.round(num(el, 'fincount', 3, notes));
+        n['finCount'] = int(el, 'fincount', 3, notes);
         n['thickness'] = num(el, 'thickness', 0.003, notes, LENGTH);
         const cantDegF = num(el, 'cant', 0, notes);
         if (cantDegF !== 0) n['cant'] = (cantDegF * Math.PI) / 180;
@@ -1220,7 +1218,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       case 'ellipticalfinset': {
         const n = base('ellipticalfinset', true);
-        n['finCount'] = Math.round(num(el, 'fincount', 3, notes));
+        n['finCount'] = int(el, 'fincount', 3, notes);
         n['rootChord'] = num(el, 'rootchord', 0.05, notes, LENGTH);
         n['height'] = num(el, 'height', 0.03, notes, LENGTH);
         n['thickness'] = num(el, 'thickness', 0.003, notes, LENGTH);
@@ -1235,7 +1233,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       case 'tubefinset': {
         const n = base('tubefinset', true);
-        n['finCount'] = Math.round(num(el, 'fincount', 6, notes));
+        n['finCount'] = int(el, 'fincount', 6, notes);
         n['length'] = num(el, 'length', 0.1, notes, LENGTH);
         const r = num(el, 'radius', NaN, notes);
         if (!Number.isNaN(r)) n['outerRadius'] = r;
@@ -1251,15 +1249,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         n['thickness'] = num(el, 'thickness', 0.0005, notes, LENGTH);
         // Cluster (desktop stores rotation in DEGREES; we keep radians).
         const cluster = text(el, ':scope > clusterconfiguration');
-        // Stop an unknown pattern at the file boundary (2026-09-21). The
-        // kernel refuses one outright (ComponentFactory.java:277), so a design
-        // carrying it would import, draw, and then fail to build with an error
-        // the user cannot connect to anything on screen. Fall back to a single
-        // mount and SAY SO — the same answer rasaeroFile.ts:321 gives an
-        // unknown <Surface>.
-        if (cluster && cluster !== 'single' && !Object.hasOwn(CLUSTER_POINTS, cluster)) {
-          cautionNote(notes, 'I06.cluster', `Motor mount “${noteField(n['name'] ?? 'inner tube')}”: cluster pattern “${noteField(cluster)}” is not one this app knows, so the mount was imported as a single tube.`);
-        } else if (cluster && cluster !== 'single') {
+        if (cluster && cluster !== 'single') {
           n['cluster'] = cluster;
           n['clusterScale'] = num(el, 'clusterscale', 1, notes);
           n['clusterRotation'] = (num(el, 'clusterrotation', 0, notes) * Math.PI) / 180;
@@ -1381,7 +1371,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         n['height'] = pos('height', 0.01, LENGTH);
         n['length'] = pos('length', 0.06, LENGTH);
         n['mass'] = pos('mass', 0);
-        const count = Math.round(pos('count', 1));
+        const count = int(el, 'count', 1, notes);
         n['count'] = count >= 1 && count <= 1000 ? count : 1;
         const cls = text(el, ':scope > dragclass');
         n['dragClass'] = cls === 'streamlined' || cls === 'plate' ? cls : 'streamlinedbase';
@@ -1406,7 +1396,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         // Anything unparseable is dropped rather than stored as NaN — a NaN Cd
         // reaches the descent solver and poisons the whole trajectory.
         readAutoCd(el, n, notes);
-        n['lineCount'] = Math.round(num(el, 'linecount', 6, notes));
+        n['lineCount'] = int(el, 'linecount', 6, notes);
         n['lineLength'] = recoveryLength(el, n, 'linelength', 'lineLength');
         readSoftMaterial(el, n, 'surface', 'surfaceDensity', 'surfaceMaterialName', notes);
         readSoftMaterial(el, n, 'line', 'lineDensity', 'lineMaterialName', notes, ':scope > linematerial');
@@ -1464,20 +1454,22 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         // nose/body/fin chain imports via convertChildren (the caller recurses).
         const asmType: ComponentType = tag === 'podset' ? 'podset' : 'parallelstage';
         const n = base(asmType, true); // name + overrides + axialoffset/position
-        n['instanceCount'] = Math.round(num(el, 'instancecount', 2, notes));
-        const radEl = el.querySelector(':scope > radiusoffset');
-        if (radEl) {
-          n['radiusOffset'] = num(el, 'radiusoffset', 0, notes);
-          const method = (radEl.getAttribute('method') ?? 'relative').toLowerCase();
-          n['radiusMethod'] = ['free', 'surface', 'coaxial'].includes(method) ? method : 'relative';
-        }
-        const angEl = el.querySelector(':scope > angleoffset');
-        if (angEl) {
-          n['angleOffset'] = num(el, 'angleoffset', 0, notes) * Math.PI / 180;
-          if (asmType === 'parallelstage') {
-            n['angleMethod'] = (angEl.getAttribute('method') ?? 'relative').toLowerCase() === 'fixed'
-              ? 'fixed' : 'relative';
-          }
+        n['instanceCount'] = int(el, 'instancecount', 2, notes);
+        const radius = replayXml<{ value: number; method: string } | null>(el, ':scope > radiusoffset', null, (raw, field) => {
+          const value = parseDecimal(raw);
+          if (!Number.isFinite(value)) return undefined;
+          const method = field.getAttribute('method')?.trim() ?? 'surface';
+          return { value, method: ['free', 'surface', 'coaxial', 'relative'].includes(method) ? method : 'surface' };
+        }, () => invalidNumberNote(el, 'radiusoffset', notes, 'keeping the previous or default radius position'));
+        if (radius) { n['radiusOffset'] = radius.value; n['radiusMethod'] = radius.method; }
+        const angle = replayXml<{ value: number; method: string } | null>(el, ':scope > angleoffset', null, (raw, field) => {
+          const value = parseDecimal(raw);
+          return Number.isFinite(value) ? { value: value * Math.PI / 180,
+            method: (field.getAttribute('method') ?? 'relative').toLowerCase() === 'fixed' ? 'fixed' : 'relative' } : undefined;
+        }, () => invalidNumberNote(el, 'angleoffset', notes, 'keeping the previous or default angle'));
+        if (angle) {
+          n['angleOffset'] = angle.value;
+          if (asmType === 'parallelstage') n['angleMethod'] = angle.method;
         }
         if (asmType === 'parallelstage') {
           stageIds.set(el, n.id!);
@@ -1512,8 +1504,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
             holeDiameter: num(el, 'diameter', 0.003, notes, LENGTH),
             holePosition: num(el, 'axialposition', 0.025, notes, LENGTH),
             angleOffset: num(el, 'angle', 0, notes) * Math.PI / 180,
-            holeCount: num(el, 'count', 1, notes),
-            ...(el.querySelector(':scope > comment') ? { comment: el.querySelector(':scope > comment')!.textContent ?? '' } : {}),
+            holeCount: int(el, 'count', 1, notes),
+            ...(rawText(el, ':scope > comment', notes) ? { comment: rawText(el, ':scope > comment', notes) } : {}),
             ...(text(el, ':scope > color') ? { color: text(el, ':scope > color') } : {}),
           } as ComponentNode);
         }
@@ -1547,7 +1539,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       name: text(stageEl, ':scope > name') ?? (i === 0 ? 'Sustainer' : `Booster ${i}`),
     };
     stageIds.set(stageEl, stage.id!);
-    const comment = stageEl.querySelector(':scope > comment')?.textContent;
+    const comment = rawText(stageEl, ':scope > comment', notes);
     if (comment) stage['comment'] = comment;
     // A stage carries mass/CG/Cd overrides like any other component. NOT via
     // base(), which would clobber the Sustainer/Booster name fallback above and
@@ -1580,8 +1572,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     // App extension: a COMPLETE snapshot per stage/configuration, so an
     // empty block clears bare overrides. Desktop keeps the bare active values.
     for (const c of configs) {
-      const block = Array.from(stageEl.children).find(x =>
-        x.tagName === 'stagemassconfiguration' && x.getAttribute('configid') === c.id);
+      const block = configBlocks(stageEl, 'stagemassconfiguration', c.id).at(-1);
       if (!block) continue;
       const value: ComponentNode = { type: 'stage' };
       readOverrides(block, value, notes);
@@ -1630,13 +1621,13 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
           separationEvent: separationEventOf(String(node['separationEvent'] ?? 'ejection')) ?? 'ejection',
           separationDelay: nodeNum(node, 'separationDelay', 0), separationAltitude: nodeNum(node, 'separationAltitude', 200),
         };
-        const t = flightParameterOverrideNote('separation', String(node['name'] ?? 'Stage'), own, separation, noteName, units?.altitude ?? opts?.distanceUnit);
+        const t = flightParameterOverrideNote('separation', nameOr(node, 'Stage'), own, separation, noteName, units?.altitude ?? opts?.distanceUnit);
         overrideNotes.push(t);
         overrideTiers.set(t, !sparsify(flownSeparation(own), flownSeparation(separation)) ? 'information' : 'caution');
       }
       const ignition = node.id ? noteConfig?.ignitions?.[node.id] : undefined;
       if (ignition) {
-        const t = flightParameterOverrideNote('ignition', String(node['name'] ?? 'Motor mount'),
+        const t = flightParameterOverrideNote('ignition', nameOr(node, 'Motor mount'),
           ignitionDefaults[node.id!]!, ignition, noteName);
         overrideNotes.push(t);
         overrideTiers.set(t, !sparsify(flownIgnition(ignitionDefaults[node.id!]!), flownIgnition(ignition)) ? 'information' : 'caution');
@@ -1836,9 +1827,9 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     ownFile,
     orkRecovery: true,
   });
-  for (const node of zeroDensityParts) zeroBulkDensityNote(notes, String(node.name ?? node.type), units, node.density);
+  for (const node of zeroDensityParts) zeroBulkDensityNote(notes, nameOr(node, node.type), units, node.density);
   const launch = readLaunchConditions(doc, notes, chosenConfigId, opts?.distanceUnit, units);
-  const { simEls, simEl } = simulationForConfig(doc, chosenConfigId);
+  const { simEls, simEl } = simulationForConfig(doc, chosenConfigId, notes);
   const siteOf = (sim: XmlElement) => {
     const conditions = sim.querySelector(':scope > conditions');
     return {
@@ -1884,7 +1875,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         const key = autoRecoveryLengths.get(node.id ?? '');
         if (key) {
           const length = nodeNum(node, key, 0.3);
-          resolved.push(`“${noteField(node.name ?? node.type)}”: ${key === 'lineLength' ? 'shroud-line' : 'shock-cord'} length ${noticeQuantity('length', length, units)}`);
+          resolved.push(`“${noteField(nameOr(node, node.type))}”: ${key === 'lineLength' ? 'shroud-line' : 'shock-cord'} length ${noticeQuantity('length', length, units)}`);
         }
         resolve(node.children ?? []);
       }
@@ -1898,18 +1889,18 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
           : '') });
   }
   const storedSimulations = readStoredSimulations(simEls, notes);
-  const desktopPredictions = readDesktopPredictions(simEls, root?.getAttribute('creator'));
+  const desktopPredictions = readDesktopPredictions(simEls, root?.getAttribute('creator'), notes);
   // Dry saves need a simulation to carry launch conditions, not a panel row.
   // Keep configurations owning extensions too, including the untagged fallback.
   const emptyDefault = isLoneEmptyConfig(configs, id => {
     const c = configs.find(c => c.id === id)!;
     return Object.keys(c.deployments).length > 0 || Object.keys(c.separations).length > 0
       || Object.keys(c.ignitions ?? {}).length > 0 || hasSimulationExtensions(tree, id)
-      || simEls.some(sim => simulationConfigId(sim) === id && sim.querySelector(':scope > flightdata'));
+      || simEls.some(sim => simulationConfigId(sim, notes) === id && sim.querySelector(':scope > flightdata'));
   });
   // Definitions stay document-local. Only an accepted, current open persists them.
   const exIds = readArchivedExMotors(rocketEl, notes);
-  const savedExNotes = rocketEl.querySelector(`:scope > ${EX_MOTOR_NOTES_TAG}`)?.textContent;
+  const savedExNotes = rawText(rocketEl, `:scope > ${EX_MOTOR_NOTES_TAG}`, notes);
   if (savedExNotes) {
     const lines = savedExNotes.split('\n');
     let size = 0;
@@ -2017,26 +2008,17 @@ const IMPORTED_PRESSURE_HPA_RANGE: readonly [number, number] = PAD_PRESSURE_HPA_
  * case where it is not (review of 2026-09-23).
  */
 function averageWindFromRad(condEl: XmlElement, notes: string[]): number {
-  let dir = Math.PI / 2;
-  const turn = (v: number) => { if (v < 0) dir += Math.PI; };
-  const set = (el: XmlElement) => {
-    const v = parseDecimal(el.textContent);
-    if (Number.isFinite(v)) dir = v;
-    else invalidNumberNote(el.parentElement!, el.tagName, notes, 'ignoring this direction and keeping the previous wind direction');
-  };
-  for (const el of Array.from(condEl.children)) {
+  const fields = Array.from(condEl.children).flatMap(el => {
     const tag = el.tagName.toLowerCase();
-    if (tag === 'windaverage') turn(parseDecimal(el.textContent));
-    else if (tag === 'winddirection') set(el);
-    else if (tag === 'wind' && el.getAttribute('model') === 'average') {
-      for (const c of Array.from(el.children)) {
-        const t = c.tagName.toLowerCase();
-        if (t === 'speed') turn(parseDecimal(c.textContent));
-        else if (t === 'direction') set(c);
-      }
-    }
-  }
-  return dir;
+    if (tag === 'windaverage' || tag === 'winddirection') return [el];
+    return tag === 'wind' && el.getAttribute('model') === 'average'
+      ? Array.from(el.children).filter(c => c.tagName === 'speed' || c.tagName === 'direction') : [];
+  });
+  return replayXml(condEl, fields, Math.PI / 2, (raw, field, previous) => {
+    const value = parseDecimal(raw);
+    if (!Number.isFinite(value)) return undefined;
+    return field.tagName === 'speed' || field.tagName === 'windaverage' ? previous + (value < 0 ? Math.PI : 0) : value;
+  }, field => invalidNumberNote(field.parentElement!, field.tagName, notes, 'ignoring this value and keeping the previous wind direction'));
 }
 
 /** Fly the selected desktop profile; retain below-pad levels for interpolation.
@@ -2098,11 +2080,11 @@ function readWindProfile(cond: XmlElement, launch: Partial<LaunchConditions>, no
 }
 
 /** IDs are opaque keys: whitespace distinguishes configurations, as in attributes. */
-function simulationConfigId(sim: XmlElement): string | null {
-  return sim.querySelector(':scope > conditions > configid')?.textContent || null;
+function simulationConfigId(sim: XmlElement, notes?: string[]): string | null {
+  return simulationScalarText(sim, ':scope > conditions > configid', notes);
 }
 
-function simulationForConfig(doc: XmlDocument, chosenConfigId?: string | null) {
+function simulationForConfig(doc: XmlDocument, chosenConfigId?: string | null, notes?: string[]) {
   // A .ork carries one <simulation> per flight configuration, and they are NOT
   // in configuration order. Taking the first one applied whichever site that
   // simulation was set up for — one real file's other five simulations declare
@@ -2115,7 +2097,7 @@ function simulationForConfig(doc: XmlDocument, chosenConfigId?: string | null) {
     throw new Error(`This .ork file declares ${simEls.length.toLocaleString('en-US')} simulations, past the ${MAX_ORK_SIMULATIONS.toLocaleString('en-US')} the app will open. Reduce the simulations in OpenRocket and save it again.`);
   }
   const forChosen = chosenConfigId
-    ? simEls.find((s) => simulationConfigId(s) === chosenConfigId)
+    ? simEls.find((s) => simulationConfigId(s, notes) === chosenConfigId)
     : undefined;
   const simEl = forChosen ?? simEls[0];
   return { simEls, simEl };
@@ -2124,11 +2106,11 @@ function simulationForConfig(doc: XmlDocument, chosenConfigId?: string | null) {
 function readLaunchConditions(
   doc: XmlDocument, notes: string[], chosenConfigId?: string | null, altitudeUnit?: string, units: UnitSelection = INITIAL_UNITS,
 ): Partial<LaunchConditions> | undefined {
-  const { simEl } = simulationForConfig(doc, chosenConfigId);
+  const { simEl } = simulationForConfig(doc, chosenConfigId, notes);
   const condEl = simEl?.querySelector(':scope > conditions');
   if (!condEl) return undefined;
   const launch: Partial<LaunchConditions> = {
-    launchGuideAllowance: text(condEl, ':scope > launchguideallowance') !== 'false',
+    launchGuideAllowance: text(condEl, ':scope > launchguideallowance', notes) !== 'false',
   };
   const maxTime = num(condEl, 'maxtime', DEFAULT_MAX_FLIGHT_TIME_S, notes, 'seconds');
   if (condEl.querySelector(':scope > maxtime')) launch.maxFlightTimeS = importLaunchValue(maxTime, MAX_FLIGHT_TIME_S_RANGE,
@@ -2163,7 +2145,7 @@ function readLaunchConditions(
   }
 
   const windEls = Array.from(condEl.querySelectorAll(':scope > wind'));
-  const windModelType = text(condEl, ':scope > windmodeltype');
+  const windModelType = text(condEl, ':scope > windmodeltype', notes);
   // <windmodeltype> names the model the simulation ACTUALLY used. OpenRocket
   // 24.12 writes a <wind model="multilevel"> block whenever any level exists,
   // active or not, so scanning the blocks cried wolf on ordinary files: both
@@ -2236,7 +2218,7 @@ function readLaunchConditions(
   // simulation opens at aim 0 but LEM-IV.ork's one MultiLevel simulation,
   // which opens at 173° (its rail leans downwind of the profile's ground
   // wind) on a vertical rod — so no local file's flight moves.
-  const iw = text(condEl, ':scope > launchintowind');
+  const iw = text(condEl, ':scope > launchintowind', notes);
   const intoWind = iw === null || iw.trim().toLowerCase() === 'true';
   const averageFrom = averageWindFromRad(condEl, notes);
   let aim = 0;
@@ -2278,16 +2260,19 @@ function readLaunchConditions(
   // identically, kernelSimOptions omits both, and conditionsKeyOf never hashes
   // longitude.
   if (launch.longitudeDeg === KERNEL_DEFAULT_LONGITUDE_DEG
-    && condEl.querySelector(':scope > launchlongitude')?.getAttribute('typed') !== 'true') {
+    && !replayXml(condEl, ':scope > launchlongitude', false, (raw, field) =>
+      Number.isFinite(parseDecimal(raw)) ? field.getAttribute('typed') === 'true' : undefined)) {
     launch.longitudeDeg = null;
   }
 
   const atmEl = condEl.querySelector(':scope > atmosphere');
   if (atmEl) {
-    if (atmEl.getAttribute('model') === 'isa') {
+    if (atmEl.getAttribute('model') !== 'extendedisa') {
       // ISA standard: null means "blank = standard" in LaunchConditions.
       launch.temperatureC = null;
       launch.pressureHPa = null;
+      if (atmEl.getAttribute('model') !== 'isa') cautionNote(notes, 'I04.enum',
+        `Unknown or missing atmospheric model “${noteField(atmEl.getAttribute('model') ?? '(missing)')}”: using ISA, as desktop OpenRocket does. The file's temperature and pressure were ignored; drag and flight height can differ from those weather values. Check Launch conditions before flying.`);
     } else {
       // A stated atmosphere is believed only inside the envelope the panel
       // enforces on a typed value. Outside it the number is a UNIT MISTAKE in
@@ -2459,18 +2444,13 @@ function readLaunchConditions(
   //
   // ALWAYS written when there are conditions, so an opened file never inherits
   // the previous design's model (`importedLaunch` drops it for a file with none).
-  const gmText = text(condEl, ':scope > geodeticmethod');
+  const gmText = text(condEl, ':scope > geodeticmethod', notes);
   const gm = gmText?.toLowerCase();
   if (gm === 'flat' || gm === 'spherical' || gm === 'wgs84') {
     launch.geodeticMethod = gm;
   } else {
     launch.geodeticMethod = ourOwnFile ? 'spherical' : 'flat';
-    const opensOn = ourOwnFile ? 'Spherical Earth' : 'Flat Earth, as desktop OpenRocket opens it';
-    if (gmText !== null) {
-      cautionNote(notes, 'I24.geodetic-unknown', `This design's simulation names the geodetic model “${noteField(gmText)}”, which neither this app `
-        + `nor desktop OpenRocket knows. It opens on ${opensOn}; Geodetic calculations, in the Launch `
-        + 'panel, changes it.');
-    } else if (!ourOwnFile) {
+    if (!ourOwnFile && !condEl.querySelector(':scope > geodeticmethod')) {
       notes.push('This design\'s simulation names no geodetic model, so it opens on Flat Earth, the model '
         + 'desktop OpenRocket gives such a file, which leaves out the Coriolis effect. To include it, '
         + 'choose Spherical Earth under Geodetic calculations in the Launch panel.');
@@ -2713,7 +2693,7 @@ export function validDesktopPredictions(value: unknown): value is DesktopStoredP
 }
 
 /** Tier 3 stored predictions: no provenance stamps or simulation inputs. */
-function readDesktopPredictions(simEls: XmlElement[], creator: string | null | undefined): DesktopStoredPrediction[] {
+function readDesktopPredictions(simEls: XmlElement[], creator: string | null | undefined, notes: string[]): DesktopStoredPrediction[] {
   const desktop = creator?.trim().match(/^OpenRocket(?:\s+(.+))?$/);
   if (creator && !desktop) return [];
   return simEls.flatMap((sim): DesktopStoredPrediction[] => {
@@ -2730,7 +2710,7 @@ function readDesktopPredictions(simEls: XmlElement[], creator: string | null | u
       if (Number.isFinite(value)) data[key] = value;
     }
     if (!Object.keys(data).length) return [];
-    return [{ name: text(sim, ':scope > name') ?? '', configId: simulationConfigId(sim),
+    return [{ name: text(sim, ':scope > name', notes) ?? '', configId: simulationConfigId(sim, notes),
       ...(status ? { status } : {}), ...(desktop?.[1] ? { sourceVersion: desktop[1] } : {}), data }];
   });
 }
@@ -2755,8 +2735,11 @@ export interface OrkStoredSimulation {
 function readStoredSimulations(simEls: XmlElement[], notes: string[]): OrkStoredSimulation[] {
   const stored: OrkStoredSimulation[] = [];
   for (const sim of simEls) {
-    const tag = sim.querySelector(':scope > aeromodel');
-    const aeroModel = tag?.textContent?.trim();
+    const model = replayXml<{ field: XmlElement; value: OrkExportFlightData['aeroModel'] } | null>(sim, ':scope > aeromodel', null,
+      (raw, field) => isAeroModel(raw.trim()) ? { field, value: raw.trim() as OrkExportFlightData['aeroModel'] } : undefined,
+      () => invalidNumberNote(sim, 'aeromodel', notes));
+    const tag = model?.field;
+    const aeroModel = model?.value;
     const summary = sim.querySelector(':scope > flightdata');
     if (!isAeroModel(aeroModel) || !tag || !summary) continue;
     const data: OrkExportFlightData = { aeroModel };
@@ -2767,15 +2750,24 @@ function readStoredSimulations(simEls: XmlElement[], notes: string[]): OrkStored
       if (Number.isFinite(value)) data[key] = value;
     }
     if (!flightDataAttrs(data)) continue;
-    const warnings = sim.querySelector(':scope > simwarnings');
     // "Warnings unavailable" must not read as "no warnings" (D7 §5, I28): the
     // note names the run, and says what its empty report does NOT mean.
-    const simName = text(sim, ':scope > name');
+    const simName = text(sim, ':scope > name', notes);
     const unreadable = `Saved simulation warnings${simName ? ` for “${noteField(simName)}”` : ''} could not all be read.`;
     const missingEvidence = 'This does not mean the flight had no warnings.';
-    if (warnings?.getAttribute('version') === '1') {
+    let unreadableWarnings = false;
+    // Future extension versions are opaque, as before; only v1 is our setter.
+    const warningFields = Array.from(sim.querySelectorAll(':scope > simwarnings')).filter(field => field.getAttribute('version') === '1');
+    const warnings = replayXml<{ parsed: unknown } | null>(sim, warningFields, null, raw => {
+      try { return { parsed: JSON.parse(raw) as unknown }; } catch { return undefined; }
+    }, (_field, previous) => {
+      unreadableWarnings = true;
+      cautionNote(notes, 'I28.stored-warnings', `${unreadable} ${previous ? 'The previous readable warnings were kept.' : 'No warnings could be read.'} ${missingEvidence}`);
+    });
+    if (!warnings && unreadableWarnings) data.simWarnings = storedWarnings([null] as unknown as EngineWarning[]);
+    if (warnings) {
       try {
-        const parsed: unknown = JSON.parse(warnings.textContent ?? '');
+        const parsed = warnings.parsed;
         // Keep readable evidence with an unavailable marker for damaged entries.
         // Optional new fields survive; the display validates them before use.
         if (validStoredWarnings(parsed)) {
@@ -2802,8 +2794,8 @@ function readStoredSimulations(simEls: XmlElement[], notes: string[]): OrkStored
     const band = tag.getAttribute('band')?.trim().split(/\s+/).map((v) => parseDecimal(v));
     if (aeroModel === 'hybrid' && validHybridBand(band)) data.hybridBand = band;
     const status = sim.getAttribute('status')?.trim();
-    stored.push({ name: text(sim, ':scope > name') ?? '',
-      configId: simulationConfigId(sim), ...(status ? { status } : {}), data });
+    stored.push({ name: text(sim, ':scope > name', notes) ?? '',
+      configId: simulationConfigId(sim, notes), ...(status ? { status } : {}), data });
   }
   return stored;
 }
@@ -3037,7 +3029,7 @@ export function exportOrk({
   };
 
   const header = (depth: number, node: ComponentNode, fallback: string) => {
-    emit(depth, `<name>${escapeXml(node.name ?? fallback)}</name>`);
+    emit(depth, `<name>${escapeXml(nameOr(node, fallback))}</name>`);
     emit(depth, `<id>${uuid()}</id>`);
     if (typeof node['comment'] === 'string' && node['comment']) emit(depth, `<comment>${escapeXml(node['comment'])}</comment>`);
     presetLink(depth, node);
@@ -3375,7 +3367,7 @@ export function exportOrk({
             const marks = tubeHoleMarks(hole);
             const mark = marks[0]!;
             emit(depth + 2, '<hole>');
-            emit(depth + 3, `<name>${escapeXml(hole.name ?? 'Vent / marking hole')}</name>`);
+            emit(depth + 3, `<name>${escapeXml(nameOr(hole, 'Vent / marking hole'))}</name>`);
             emit(depth + 3, `<diameter>${mark.diameter}</diameter>`);
             emit(depth + 3, `<axialposition>${mark.station}</axialposition>`);
             emit(depth + 3, `<angle>${n(hole, 'angleOffset', 0) * 180 / Math.PI}</angle>`);
@@ -3888,7 +3880,7 @@ export function exportOrk({
   for (let i = 0; i < stageNodes.length; i++) {
     const st = stageNodes[i]!;
     emit(3, '<stage>');
-    emit(4, `<name>${escapeXml(st.name ?? (i === 0 ? 'Sustainer' : `Booster ${i}`))}</name>`);
+    emit(4, `<name>${escapeXml(nameOr(st, i === 0 ? 'Sustainer' : `Booster ${i}`))}</name>`);
     emit(4, `<id>${uuid()}</id>`);
     if (typeof st['comment'] === 'string' && st['comment']) emit(4, `<comment>${escapeXml(st['comment'])}</comment>`);
     // The stage's own overrides, in the desktop's element order. Emits nothing
@@ -4159,15 +4151,18 @@ function readOverrides(el: XmlElement, node: ComponentNode, notes: string[]): vo
   if (!Number.isNaN(ocd)) node['overrideCD'] = ocd;
   // "Override for all subcomponents": per-quantity flags (24.x format);
   // legacy files carry a single <overridesubcomponents> covering all.
-  const legacyAll = text(el, ':scope > overridesubcomponents')?.toLowerCase() === 'true';
-  if (legacyAll || text(el, ':scope > overridesubcomponentsmass')?.toLowerCase() === 'true') {
-    node['overrideSubcomponentsMass'] = true;
-  }
-  if (legacyAll || text(el, ':scope > overridesubcomponentscg')?.toLowerCase() === 'true') {
-    node['overrideSubcomponentsCG'] = true;
-  }
-  if (legacyAll || text(el, ':scope > overridesubcomponentscd')?.toLowerCase() === 'true') {
-    node['overrideSubcomponentsCD'] = true;
+  const flags: Record<string, string[]> = {
+    overridesubcomponents: ['overrideSubcomponentsMass', 'overrideSubcomponentsCG', 'overrideSubcomponentsCD'],
+    overridesubcomponentsmass: ['overrideSubcomponentsMass'], overridesubcomponentscg: ['overrideSubcomponentsCG'],
+    overridesubcomponentscd: ['overrideSubcomponentsCD'],
+  };
+  const value = replayXml<Record<string, boolean>>(el, Array.from(el.children).filter(field => Object.hasOwn(flags, field.tagName)), {}, (raw, field, previous) => {
+    if (!/^(true|false)$/i.test(raw.trim())) return undefined;
+    return { ...previous, ...Object.fromEntries(flags[field.tagName]!.map(key => [key, raw.trim().toLowerCase() === 'true'])) };
+  }, field => invalidNumberNote(el, field.tagName, notes));
+  for (const [key, enabled] of Object.entries(value)) {
+    if (enabled) node[key] = true;
+    else delete node[key];
   }
 }
 
@@ -4187,14 +4182,8 @@ function ringRadiusNumber(value: string): number {
  * being thrown away on import.
  */
 function autoNum(el: XmlElement, tag: string, notes: string[]): number | undefined {
-  const field = el.querySelector(`:scope > ${tag}`);
-  if (!field) return undefined;
-  const t = (field.textContent ?? '').trim();
-  if (t.toLowerCase() === 'auto') return undefined;
-  const v = ringRadiusNumber(t);
-  if (Number.isFinite(v)) return v;
-  invalidNumberNote(el, tag, notes);
-  return undefined;
+  const value = specialNum(el, tag, NaN, 'auto', notes);
+  return value === 'auto' || Number.isNaN(value) ? undefined : value;
 }
 
 /**
@@ -4343,15 +4332,17 @@ function makeAutoRadii(rocketEl: XmlElement): AutoRadii {
    * every 23.09+ file importing bit-identically to before this existed.
    */
   const stated = (el: XmlElement, tag: string): number | null => {
-    const t = text(el, `:scope > ${tag}`);
-    if (t === null) return null;
     // parseDecimal, like num() below: the neighbour's radius must read the
     // way the neighbour's own node reads it.
     const ringRadius = (tag === 'outerradius' || tag === 'innerradius')
       && ['centeringring', 'bulkhead', 'tubecoupler', 'engineblock'].includes(el.tagName);
     const automatic = SYMMETRIC_TAGS.has(el.tagName) && ['radius', 'aftradius', 'foreradius'].includes(tag);
-    const v = ringRadius ? ringRadiusNumber(t) : automatic ? automaticDimensionNumber(t) : parseDecimal(t);
-    return Number.isFinite(v) ? v : null;
+    return replayXml<number | null>(el, `:scope > ${tag}`, null, raw => {
+      const t = raw.trim();
+      if ((ringRadius || automatic) && t.toLowerCase() === 'auto') return null;
+      const v = ringRadius ? ringRadiusNumber(t) : automatic ? automaticDimensionNumber(t) : parseDecimal(t);
+      return Number.isFinite(v) ? v : undefined;
+    });
   };
 
   // The two walks below are LOOPS with a per-element memo, not recursion.
@@ -4450,13 +4441,14 @@ function makeAutoRadii(rocketEl: XmlElement): AutoRadii {
     // BodyTube.getInnerRadius is 0, which MassObject.getAutoRadius takes
     // as no answer and keeps the device's own radius — what autoDim does
     // with a 0. The word `filled` read as no wall gave the full radius.
-    if (text(tube, ':scope > thickness')?.toLowerCase() === 'filled') return 0;
+    const thickness = specialNum(tube, 'thickness', 0.002, 'filled');
+    if (thickness === 'filled') return 0;
     const r = dimension(tube, 'outerRadius', resolved(stated(tube, 'radius'), () => {
       if (!tube.querySelector(':scope > radius')) return 0.012;
       const b = bodyTube(tube);
       return b > 0 ? b : DEFAULT_AUTO_RADIUS;
     }));
-    const wall = dimension(tube, 'thickness', stated(tube, 'thickness') ?? 0.002);
+    const wall = dimension(tube, 'thickness', thickness);
     return r > 0 ? Math.max(r - wall, 0) : UNRESOLVED;
   };
   /**
@@ -4534,11 +4526,12 @@ function makeAutoRadii(rocketEl: XmlElement): AutoRadii {
  * and a NaN drag coefficient reaches the descent solver.
  */
 function readAutoCd(el: XmlElement, node: ComponentNode, notes: string[]): void {
-  const t = text(el, ':scope > cd');
-  if (t === null || /^auto$/i.test(t)) return;
-  const v = parseDecimal(t);
-  if (Number.isFinite(v) && v >= 0) node['cd'] = v;
-  else invalidNumberNote(el, 'cd', notes);
+  const value = replayXml<number | null>(el, ':scope > cd', null, raw => {
+    if (/^auto$/i.test(raw.trim())) return null;
+    const v = parseDecimal(raw);
+    return Number.isFinite(v) && v >= 0 ? v : undefined;
+  }, () => invalidNumberNote(el, 'cd', notes));
+  if (value !== null) node['cd'] = value;
 }
 
 const invalidNumberNotes = new WeakMap<string[], Set<string>>();
@@ -4567,6 +4560,25 @@ function invalidNumberNote(el: XmlElement, tag: string, notes: string[], action 
  */
 type NumDefault = readonly ['length' | 'motorDimensions' | 'altitude' | 'mass', UnitSelection] | 'degrees' | 'seconds' | 'unused';
 
+/** Replay numeric and keyword setters together; malformed occurrences change neither. */
+function specialNum<T extends string>(el: XmlElement, tag: string, fallback: number, keyword: T,
+    notes?: string[], shown?: NumDefault): number | T {
+  return replayXml<number | T>(el, `:scope > ${tag}`, fallback, raw => {
+    if (raw.trim().toLowerCase() === keyword) return keyword;
+    const parsed = parseDecimal(raw);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }, (_field, value) => {
+    if (notes) invalidNumberNote(el, tag, notes, typeof value === 'string'
+      ? `keeping the previous ${keyword} setting` : fallbackAction(value, shown, true));
+  });
+}
+
+function readThickness(el: XmlElement, node: ComponentNode, notes: string[], shown: NumDefault): void {
+  const value = specialNum(el, 'thickness', 0.002, 'filled', notes, shown);
+  if (value === 'filled') node['filled'] = true;
+  else node['thickness'] = value;
+}
+
 function fallbackAction(fallback: number, shown?: NumDefault, retained = false): string {
   if (Array.isArray(shown) && shown[0] === 'motorDimensions' && fallback === 0) return 'this dimension does not restrict the motor match. Check the matched motor before flying';
   if (!Number.isFinite(fallback) || shown === 'unused') return 'the value was not used';
@@ -4575,76 +4587,147 @@ function fallbackAction(fallback: number, shown?: NumDefault, retained = false):
   return `${retained ? 'keeping the previous or default value' : 'using the default'} (${shown ? noticeQuantity(shown[0], fallback, shown[1], { parenthesized: true }) : fallback})`;
 }
 
-function num(el: XmlElement, tag: string, fallback: number, notes: string[], shown?: NumDefault, retained = false): number {
-  const field = el.querySelector(`:scope > ${tag}`);
-  if (!field) return fallback;
-  const t = (field.textContent ?? '').trim();
-  // Other automatic dimensions use autoDim/autoNum; tube fins leave bare
-  // auto to the kernel. Ordinary numeric fields must be one decimal value.
-  const automatic = el.tagName === 'tubefinset' && tag === 'radius';
-  if (automatic && t.toLowerCase() === 'auto') return fallback;
-  const v = parseDecimal(t);
-  if (Number.isFinite(v)) {
-    // Named configuration heights live outside the tree sanitizer too.
-    const key = tag === 'deployaltitude' ? 'deployAltitude' : tag === 'separationaltitude' ? 'separationAltitude' : null;
-    const limit = key ? fieldLimit(key === 'deployAltitude' ? 'parachute' : 'stage', key) : undefined;
-    if (limit) {
-      const bounded = applyFieldLimit(limit, v);
-      if (bounded !== v) noteInvalidNumber(notes, `The file's <${tag}> was outside the displayable altitude range; it was limited. Check deployment and separation before flying.`);
-      return bounded;
+function num(el: XmlElement, tag: string, fallback: number, notes: string[], shown?: NumDefault, retained = false, integer = false): number {
+  return replayXml(el, `:scope > ${tag}`, fallback, raw => {
+    const t = raw.trim();
+    // Other automatic dimensions use autoDim/autoNum; tube fins leave bare
+    // auto to the kernel. Ordinary numeric fields must be one decimal value.
+    const automatic = el.tagName === 'tubefinset' && tag === 'radius';
+    if (automatic && t.toLowerCase() === 'auto') return fallback;
+    const parsed = parseDecimal(t);
+    // IntSetter uses Integer.parseInt, including Java's signed 32-bit range.
+    const v = integer && (!/^[+-]?\d+$/.test(t) || parsed < -2147483648 || parsed > 2147483647) ? NaN : parsed;
+    if (Number.isFinite(v)) {
+      // Named configuration heights live outside the tree sanitizer too.
+      const key = tag === 'deployaltitude' ? 'deployAltitude' : tag === 'separationaltitude' ? 'separationAltitude' : null;
+      const limit = key ? fieldLimit(key === 'deployAltitude' ? 'parachute' : 'stage', key) : undefined;
+      if (limit) {
+        const bounded = applyFieldLimit(limit, v);
+        if (bounded !== v) noteInvalidNumber(notes, `The file's <${tag}> was outside the displayable altitude range; it was limited. Check deployment and separation before flying.`);
+        return bounded;
+      }
+      return v;
     }
-    return v;
-  }
-  const label = numberOwner(el);
-  const note = `“${noteField(label)}”: invalid <${tag}> value; ${fallbackAction(fallback, shown, retained)}.`;
-  noteInvalidNumber(notes, note);
-  return fallback;
+    return undefined;
+  }, (_field, value) => {
+    const label = numberOwner(el);
+    const note = `“${noteField(label)}”: invalid <${tag}> value; ${fallbackAction(value, shown, retained)}.`;
+    noteInvalidNumber(notes, note);
+  });
+}
+
+function int(el: XmlElement, tag: string, fallback: number, notes: string[]): number {
+  return num(el, tag, fallback, notes, undefined, false, true);
+}
+
+const SCALAR_ENUM_KEYS = lookupTable<string>({
+  shape: 'shape', finish: 'finish', crosssection: 'crossSection', masscomponenttype: 'massComponentType',
+  airfoilsection: 'airfoilSection', fairingforeshape: 'fairingForeShape', fairingaftshape: 'fairingAftShape',
+  dragclass: 'dragClass',
+});
+const SCALAR_ENUMS = lookupTable<readonly string[]>({
+  finish: FIELDS.nosecone.find(field => field.key === 'finish')?.options?.map(([value]) => value) ?? [],
+  deployevent: ['ejection', 'apogee', 'altitude', 'launch', 'never', 'lowerstageseparation'],
+  separationevent: ['ejection', 'burnout', 'upperignition', 'ignition', 'launch', 'apogee', 'altitudeascending', 'altitudedescending', 'never'],
+  ignitionevent: ['automatic', 'launch', 'ejectioncharge', 'burnout', 'never'],
+  referencetype: ['maximum', 'nosecone', 'custom'], geodeticmethod: ['flat', 'spherical', 'wgs84'],
+  windmodeltype: ['average', 'multilevel'], type: ['single', 'reload', 'hybrid', 'unknown'],
+  clusterconfiguration: ['single', ...Object.keys(CLUSTER_POINTS)],
+  fairingshape: ['streamlined', 'halfround', 'box'], rasaerohardware: ['railguide', 'launchshoe'],
+});
+const BOOLEAN_TAGS = new Set(['isflipped', 'shapeclipped', 'aftshouldercapped', 'foreshouldercapped',
+  'caseairframe', 'mmrsim-bore-assumed', 'holedbulkhead', 'conformal', 'launchguideallowance', 'launchintowind',
+  BASE_DRAG_DECLARATION_TAG]);
+// Keep each field's existing spelling policy. In particular, a deployment
+// event must never validate after underscore removal and then store the raw
+// text: the deployment bridge only folds case and would fly ejection instead.
+const CANONICAL_SCALAR_ENUMS = new Set(['airfoilsection', 'separationevent', 'ignitionevent']);
+const EXACT_SCALAR_ENUMS = new Set(['clusterconfiguration', 'fairingshape', 'fairingforeshape', 'fairingaftshape',
+  'dragclass', 'rasaerohardware', 'referencetype', 'type']);
+
+/** All importer text reads use the same replay as numeric and atomic setters. */
+function scalarText(el: XmlElement, selector: string, notes?: string[], fallback: string | null = null): string | null {
+  const tag = selector.split('>').at(-1)!.trim();
+  const key = SCALAR_ENUM_KEYS[tag];
+  const values = SCALAR_ENUMS[tag] ?? (key ? ENUM_LIMITS[el.tagName]?.[key]?.values
+    ?? FIELDS[el.tagName as ComponentType]?.find(f => f.key === key)?.options?.map(([v]) => v) : undefined);
+  return replayXml<string | null>(el, selector, fallback, raw => {
+    const t = raw.trim();
+    if (BOOLEAN_TAGS.has(tag)) return /^(true|false)$/i.test(t) ? t.toLowerCase() : undefined;
+    if (!values) return t;
+    const known = CANONICAL_SCALAR_ENUMS.has(tag) ? canonicalEnum(values, t)
+      : values.find(v => v === (EXACT_SCALAR_ENUMS.has(tag) ? t : t.toLowerCase()));
+    return known == null ? undefined : tag === 'deployevent' ? t : known;
+  }, (field, previous) => {
+    if (!notes) return;
+    const raw = field.textContent?.trim() ?? '';
+    let note = `“${noteField(numberOwner(el))}”: invalid <${tag}> value “${noteField(raw)}”; keeping the previous or default setting. Check the imported settings before flying.`;
+    if (tag === 'separationevent') note = `“${noteField(['stage', 'parallelstage', 'boosterset', 'separationconfiguration'].includes(numberOwner(el)) ? 'Stage' : numberOwner(el))}”: unknown separation event “${noteField(raw)}” was ignored; the stage's event was kept (${noteField(previous ?? 'ejection')}). Check separation before flying.`;
+    if (tag === 'clusterconfiguration') note = `Motor mount “${noteField(numberOwner(el))}”: cluster pattern “${noteField(raw)}” is not one this app knows, so the mount keeps its previous pattern or a single tube.`;
+    if (tag === 'airfoilsection' && previous === null) note = `“${noteField(numberOwner(el))}”: supersonic airfoil section “${noteField(raw)}” is not one the simulation knows — it now uses the classic cross-section drag.`;
+    if (tag === 'crosssection' && previous === null) note = `“${noteField(numberOwner(el))}”: Cross section “${noteField(raw)}” is not one the simulation knows — it now uses a square cross-section, which is what the simulation was already using.`;
+    if (tag === 'geodeticmethod') {
+      let root = el;
+      while (root.parentElement) root = root.parentElement;
+      const opensOn = previous ? `the previous ${noteField(previous)} model`
+        : isAppCreator(root.getAttribute('creator')) ? 'Spherical Earth' : 'Flat Earth, as desktop OpenRocket opens it';
+      note = `This design's simulation names the geodetic model “${noteField(raw)}”, which neither this app `
+        + `nor desktop OpenRocket knows. It opens on ${opensOn}; Geodetic calculations, in the Launch panel, changes it.`;
+    }
+    if (tag === 'ignitionevent') note = `Motor ${noteField(numberOwner(el))}: the file's ignition event “${noteField(raw)}” is not one OpenRocket knows, so it ${previous === null ? 'lights on Automatic' : 'keeps its previous ignition event'}. Desktop OpenRocket ignores it too, with a warning.`;
+    if (!notes.includes(note)) cautionNote(notes, tag === 'ignitionevent' ? 'I11.ignition-event'
+      : tag === 'separationevent' ? 'I21.separation-event' : tag === 'geodeticmethod' ? 'I24.geodetic-unknown'
+        : tag === 'crosssection' && previous === null ? 'I04.limits' : 'I04.enum', note);
+  });
+}
+
+// Diagnostic/automatic-radius lookups have no note sink; actual setters do.
+function text(el: XmlElement, selector: string, notes?: string[]): string | null {
+  return scalarText(el, selector, notes);
+}
+
+function rawText(el: XmlElement, selector: string, notes: string[]): string | null {
+  return xmlRawText(el, selector, field => {
+    const note = `“${noteField(numberOwner(el))}”: invalid <${noteField(field.tagName)}> value; keeping the previous or default text.`;
+    if (!notes.includes(note)) cautionNote(notes, 'I04.enum', note);
+  }, selector === ':scope > comment');
 }
 
 function zeroBulkMaterial(el: XmlElement): boolean {
-  const m = el.querySelector(':scope > material');
-  return !!m && (m.getAttribute('type') ?? 'bulk') === 'bulk' && parseDecimal(m.getAttribute('density')) === 0
-    && !Number.isFinite(parseDecimal(text(el, ':scope > overridemass')))
+  const material = readMaterial(el, 'bulk');
+  return material?.density === 0
+    && !Number.isFinite(num(el, 'overridemass', NaN, []))
     && !['podset', 'parallelstage', 'boosterset', 'parachute', 'streamer', 'shockcord',
       'masscomponent', 'fairing', 'protuberance'].includes(el.tagName);
 }
 
-function matDensity(el: XmlElement, notes: string[]): number | undefined {
-  if (['parachute', 'streamer', 'shockcord'].includes(el.tagName)) return undefined;
-  const m = el.querySelector(':scope > material');
-  if (!m) return undefined;
-  if ((m.getAttribute('type') ?? 'bulk') !== 'bulk') {
-    cautionNote(notes, 'I21.material-type', `“${noteField(text(el, ':scope > name') ?? el.tagName)}”: material type “${noteField(m.getAttribute('type') ?? '')}” is not bulk and was ignored. Check the selected material and part mass before flying.`);
-    return undefined;
-  }
-  const d = parseDecimal(m.getAttribute('density'));
-  if (m.hasAttribute('density') && !(Number.isFinite(d) && d >= 0)) invalidNumberNote(el, 'material density', notes);
-  return Number.isFinite(d) && d > 0 ? d : undefined;
-}
-
-/** Material NAME if it's a real name (not the "custom" placeholder). */
-function matName_(el: XmlElement, type: string, selector = ':scope > material'): string | undefined {
-  if (type === 'bulk' && ['parachute', 'streamer', 'shockcord'].includes(el.tagName)) return undefined;
-  const m = el.querySelector(selector);
-  if (!m || (m.getAttribute('type') ?? type) !== type) return undefined;
-  const name = m.textContent?.trim();
-  return name && name.toLowerCase() !== 'custom' ? name : undefined;
+/** A material setter owns its density, name and group together. */
+function readMaterial(el: XmlElement, kind: 'bulk' | 'surface' | 'line', notes?: string[],
+    selector = ':scope > material', invalidAction?: string): { density: number; name?: string; group?: string } | null {
+  return replayXml<{ density: number; name?: string; group?: string } | null>(el, selector, null, (raw, field) => {
+    if ((field.getAttribute('type') ?? kind) !== kind) return undefined;
+    const density = parseDecimal(field.getAttribute('density'));
+    if (!(Number.isFinite(density) && density >= 0)) return undefined;
+    const name = raw.trim();
+    const group = field.getAttribute('group');
+    return { density, ...(name.toLowerCase() !== 'custom' ? { name } : {}), ...(group ? { group } : {}) };
+  }, (field, previous) => {
+    if (!notes) return;
+    if ((field.getAttribute('type') ?? kind) !== kind) {
+      const specification = field.tagName === 'filletmaterial' ? 'fillet material type' : 'material type';
+      const note = `“${noteField(numberOwner(el))}”: ${specification} “${noteField(field.getAttribute('type') ?? '')}” on “${noteField(field.textContent ?? '')}” is not ${kind} and was ignored. The previous or default material is used instead and will be saved; check ${kind === 'bulk' ? 'part' : 'recovery'} mass before flying.`;
+      if (!notes.includes(note)) cautionNote(notes, 'I21.material-type', note);
+    } else invalidNumberNote(el, `${field.tagName} density`, notes, previous ? 'keeping the previous material' : invalidAction);
+  });
 }
 
 /** Surface/line material density+name for recovery devices and cords. */
 function readSoftMaterial(el: XmlElement, node: ComponentNode, kind: 'surface' | 'line',
     densityKey: string, nameKey: string, notes: string[], selector = ':scope > material'): void {
-  const m = el.querySelector(selector);
+  const m = readMaterial(el, kind, notes, selector);
   if (!m) return;
-  if ((m.getAttribute('type') ?? kind) !== kind) {
-    cautionNote(notes, 'I21.material-type', `“${noteField(node.name ?? node.type)}”: ${m.tagName} “${noteField(m.textContent ?? '')}” has type “${noteField(m.getAttribute('type') ?? '')}”, not ${kind}, and was ignored. The selected or default ${kind === 'surface' ? 'fabric' : 'cord'} material is used instead and will be saved; check recovery mass before flying.`);
-    return;
-  }
-  const d = parseDecimal(m.getAttribute('density'));
-  if (Number.isFinite(d) && d >= 0) node[densityKey] = d;
-  else if (m.hasAttribute('density')) invalidNumberNote(el, `${m.tagName} density`, notes);
-  const name = matName_(el, kind, selector);
-  if (name) node[nameKey] = name;
+  node[densityKey] = m.density;
+  if (m.name) node[nameKey] = m.name;
 }
 
 /**
@@ -4676,7 +4759,7 @@ function readRingRadii(el: XmlElement, node: ComponentNode, notes: string[]): vo
  * fly N copies too; the import note retains the single-copy drawing limit.
  */
 function readInstances(el: XmlElement, node: ComponentNode, notes: string[]): void {
-  const count = Math.round(num(el, 'instancecount', 1, notes));
+  const count = int(el, 'instancecount', 1, notes);
   if (count > 1) node['instanceCount'] = count;
   const sep = num(el, 'instanceseparation', 0, notes);
   if (sep !== 0) node['instanceSeparation'] = sep;
@@ -4688,7 +4771,7 @@ function readInstances(el: XmlElement, node: ComponentNode, notes: string[]): vo
  * openable there). Absent tags leave the classic cross-section behavior.
  */
 function readAirfoil(el: XmlElement, node: ComponentNode, notes: string[], units: UnitSelection): void {
-  const section = text(el, ':scope > airfoilsection');
+  const section = text(el, ':scope > airfoilsection', notes);
   if (section) node['airfoilSection'] = section;
   const led = num(el, 'airfoillediamond', 0, notes);
   if (led > 0) node['airfoilLeDiamond'] = led;
@@ -4716,22 +4799,16 @@ function readFillet(el: XmlElement, node: ComponentNode, notes: string[], units:
   if (r > 0) node['filletRadius'] = r;
   // Keep the chosen material even with fillets disabled; increasing the
   // radius after reopening must use the density the user already selected.
-  const m = el.querySelector(':scope > filletmaterial');
+  const m = readMaterial(el, 'bulk', notes, ':scope > filletmaterial',
+    `using the default fillet density (${zeroDensityStandIn(units, true)}), which changes fin mass`);
   if (!m) return;
-  if ((m.getAttribute('type') ?? 'bulk') !== 'bulk') {
-    cautionNote(notes, 'I21.material-type', `“${noteField(text(el, ':scope > name') ?? el.tagName)}”: fillet material type “${noteField(m.getAttribute('type') ?? '')}” is not bulk and was ignored. Check the selected fillet material and fin mass before flying.`);
-    return;
-  }
-  const d = parseDecimal(m.getAttribute('density'));
+  const d = m.density;
   if (Number.isFinite(d) && d > 0) node['filletDensity'] = d;
   else if (d === 0) {
-    if (r > 0 && numOpt(node, 'overrideMass') === undefined) zeroBulkDensityNote(notes, `${text(el, ':scope > name') ?? el.tagName} fillets`, units);
+    if (r > 0 && numOpt(node, 'overrideMass') === undefined) zeroBulkDensityNote(notes, `${text(el, ':scope > name', notes) ?? el.tagName} fillets`, units);
   }
-  else if (m.hasAttribute('density')) invalidNumberNote(el, 'filletmaterial density', notes, `using the default fillet density (${zeroDensityStandIn(units, true)}), which changes fin mass`);
-  const group = m.getAttribute('group');
-  if (group) node['filletMaterialGroup'] = group;
-  const name = (m.textContent ?? '').trim();
-  if (name && name.toLowerCase() !== 'custom') node['filletMaterialName'] = name;
+  if (m.group) node['filletMaterialGroup'] = m.group;
+  if (m.name) node['filletMaterialName'] = m.name;
 }
 
 /**
@@ -4770,7 +4847,7 @@ function readRadialPlacement(el: XmlElement, node: ComponentNode, notes: string[
   if (pos !== 0) node['radialPosition'] = pos;
   if (dir !== 0) node['radialDirection'] = (dir * Math.PI) / 180;
   if (pos !== 0 && ['tubecoupler', 'centeringring', 'bulkhead', 'engineblock'].includes(node.type)) {
-    cautionNote(notes, 'I21.radial-offset', `“${noteField(node.name ?? node.type)}”: its radial offset is kept when saving .ork, but the app and desktop OpenRocket both fly this part on the centerline, so the offset does not affect the simulated inertia.`);
+    cautionNote(notes, 'I21.radial-offset', `“${noteField(nameOr(node, node.type))}”: its radial offset is kept when saving .ork, but the app and desktop OpenRocket both fly this part on the centerline, so the offset does not affect the simulated inertia.`);
   }
 }
 
@@ -4780,14 +4857,13 @@ function readFinRotation(el: XmlElement, node: ComponentNode, notes: string[]): 
 }
 
 function readAngularSetters(el: XmlElement, node: ComponentNode, notes: string[], tags: string[], key: string): void {
-  for (const setter of Array.from(el.children)) {
-    if (!tags.includes(setter.tagName)) continue;
-    const value = parseDecimal(setter.textContent);
-    if (Number.isFinite(value)) {
-      if (key === 'rotation' && value === 0) delete node[key];
-      else node[key] = value * Math.PI / 180;
-    }
-    else invalidNumberNote(el, setter.tagName, notes, 'keeping the previous or default angle');
+  const value = replayXml<number | null>(el, Array.from(el.children).filter(field => tags.includes(field.tagName)), null, raw => {
+    const v = parseDecimal(raw);
+    return Number.isFinite(v) ? v * Math.PI / 180 : undefined;
+  }, setter => invalidNumberNote(el, setter.tagName, notes, 'keeping the previous or default angle'));
+  if (value !== null) {
+    if (key === 'rotation' && value === 0) delete node[key];
+    else node[key] = value;
   }
 }
 
@@ -4823,24 +4899,28 @@ function readFinTabs(el: XmlElement, node: ComponentNode, notes: string[]): void
   if (h <= 0 || len <= 0) return;
   node['tabHeight'] = h;
   node['tabLength'] = len;
-  const positions = Array.from(el.querySelectorAll(':scope > tabposition'));
   const span = finRootChord(node) - len;
   let front = span / 2;
-  for (const last of positions) {
+  for (const last of Array.from(el.querySelectorAll(':scope > tabposition'))) {
     const rel = (last.getAttribute('relativeto') ?? '').trim();
     const method = rel.includes('front') || rel === 'top' ? 'top'
       : rel.includes('end') || rel === 'bottom' ? 'bottom'
       : rel.includes('center') || rel === 'middle' ? 'middle' : null;
     if (!method) {
-      cautionNote(notes, 'I21.axial-position', `“${noteField(node.name ?? node.type)}”: fin tab position has a missing or unsupported relative method “${noteField(rel)}”; that setter was ignored. Check the tab placement against the built fin.`);
+      cautionNote(notes, 'I21.axial-position', `“${noteField(nameOr(node, node.type))}”: fin tab position has a missing or unsupported relative method “${noteField(rel)}”; that setter was ignored. Check the tab placement against the built fin.`);
       continue;
     }
     const origin = method === 'top' ? 0 : method === 'bottom' ? span : span / 2;
+    // Desktop FinTabPositionSetter changes the reference method separately,
+    // before its numeric setter. Rebase first so even a failed number keeps
+    // the same physical tab position (the existing desktop-parity exception).
     node['tabOffsetMethod'] = method;
-    node['tabOffset'] = front - origin;
-    const v = parseDecimal(last.textContent);
-    if (!Number.isFinite(v)) invalidNumberNote(el, 'tabposition', notes, 'keeping the previous or default tab position');
-    else { node['tabOffset'] = v; front = origin + v; }
+    const offset = replayXml(el, [last], front - origin, raw => {
+      const v = parseDecimal(raw);
+      return Number.isFinite(v) ? v : undefined;
+    }, () => invalidNumberNote(el, 'tabposition', notes, 'keeping the previous or default tab position'));
+    node['tabOffset'] = offset;
+    front = origin + offset;
   }
 }
 
@@ -4863,12 +4943,12 @@ function deployEventXml(node: ComponentNode): string {
  */
 function readDeployment(el: XmlElement, node: ComponentNode, configEl: XmlElement | null = null, notes: string[], units: UnitSelection): void {
   for (const src of configEl ? [el, configEl] : [el]) {
-    const event = text(src, ':scope > deployevent');
+    const event = text(src, ':scope > deployevent', notes);
     if (event) node['deployEvent'] = event;
-    if (text(src, ':scope > deployaltitude') !== null) {
+    if (src.querySelector(':scope > deployaltitude')) {
       node['deployAltitude'] = num(src, 'deployaltitude', nodeNum(node, 'deployAltitude', 200), notes, ['altitude', units], true);
     }
-    if (text(src, ':scope > deploydelay') !== null) {
+    if (src.querySelector(':scope > deploydelay')) {
       node['deployDelay'] = num(src, 'deploydelay', nodeNum(node, 'deployDelay', 0), notes, undefined, true);
     }
   }
@@ -4880,14 +4960,9 @@ function readSeparation(el: XmlElement, node: ComponentNode, configEl: XmlElemen
   let delay = 0;
   let altitude = 200;
   for (const src of configEl ? [el, configEl] : [el]) {
-    const raw = text(src, ':scope > separationevent');
-    if (raw) {
-      const known = separationEventOf(raw);
-      if (known !== null) event = known;
-      else cautionNote(notes, 'I21.separation-event', `“${noteField(String(node.name ?? 'Stage'))}”: unknown separation event “${noteField(raw)}” was ignored; the stage's event was kept (${noteField(event)}). Check separation before flying.`);
-    }
-    if (text(src, ':scope > separationdelay') !== null) delay = num(src, 'separationdelay', delay, notes, undefined, true);
-    if (text(src, ':scope > separationaltitude') !== null) altitude = num(src, 'separationaltitude', altitude, notes, ['altitude', units], true);
+    event = scalarText(src, ':scope > separationevent', notes, event)!;
+    if (src.querySelector(':scope > separationdelay')) delay = num(src, 'separationdelay', delay, notes, undefined, true);
+    if (src.querySelector(':scope > separationaltitude')) altitude = num(src, 'separationaltitude', altitude, notes, ['altitude', units], true);
   }
   if (event !== 'ejection') node['separationEvent'] = event;
   if (delay !== 0) node['separationDelay'] = delay;
@@ -4899,22 +4974,15 @@ const AXIAL_METHODS: readonly string[] = ['top', 'middle', 'bottom', 'absolute']
 
 function readPosition(el: XmlElement, notes: string[]): ComponentPosition | undefined {
   // Desktop applies both modern and legacy setters in document order.
-  let position: ComponentPosition | undefined;
   let invalidMethodNoted = false;
-  for (const off of Array.from(el.children)) {
-    if (off.tagName !== 'axialoffset' && off.tagName !== 'position') continue;
+  return replayXml<ComponentPosition | undefined>(el, Array.from(el.children).filter(field => field.tagName === 'axialoffset' || field.tagName === 'position'), undefined, (raw, off) => {
     const method = [off.getAttribute('method'), off.getAttribute('type')].map(m => m?.trim()).find(m => m !== undefined && AXIAL_METHODS.includes(m));
     if (!method) {
-      if (!invalidMethodNoted) cautionNote(notes, 'I21.axial-position', `“${noteField(text(el, ':scope > name') ?? el.tagName)}”: invalid or missing axial position method, or a method unsupported by the app; the previous or default position was kept. Check part placement before flying.`);
+      if (!invalidMethodNoted) cautionNote(notes, 'I21.axial-position', `“${noteField(text(el, ':scope > name', notes) ?? el.tagName)}”: invalid or missing axial position method, or a method unsupported by the app; the previous or default position was kept. Check part placement before flying.`);
       invalidMethodNoted = true;
-      continue;
+      return undefined;
     }
-    const offset = parseDecimal(off.textContent);
-    if (!Number.isFinite(offset)) {
-      invalidNumberNote(el, off.tagName, notes, 'keeping the previous or default position');
-      continue;
-    }
-    position = { method: method as ComponentPosition['method'], offset };
-  }
-  return position;
+    const offset = parseDecimal(raw);
+    return Number.isFinite(offset) ? { method: method as ComponentPosition['method'], offset } : undefined;
+  }, off => invalidNumberNote(el, off.tagName, notes, 'keeping the previous or default position'));
 }

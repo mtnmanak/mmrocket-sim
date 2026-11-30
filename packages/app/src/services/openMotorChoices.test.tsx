@@ -150,7 +150,7 @@ describe('ask at open choices', () => {
     expect(xml).not.toContain('<digest>');
   });
 
-  it.each(['maker', 'designation', 'diameter'] as const)('an EX chooser replacement with a different %s uses its own type', async changed => {
+  it.each(['maker', 'designation', 'diameter'] as const)('an EX chooser replacement with a different %s omits an unverified type', async changed => {
     const ex = parseEng('I300T 38 200 6 0.1 0.2 Cesaroni\n0 0\n0.5 300\n1 0\n')[0]!;
     const source = { ...ref, manufacturer: changed === 'maker' ? 'Loki' : 'Cesaroni',
       designation: changed === 'designation' ? 'I400T' : 'I300T',
@@ -158,7 +158,7 @@ describe('ask at open choices', () => {
     const group = { key: 'g', ref: source, candidates: [], carriedBy: [], locations: [{ configId: null, mountId: 'm', ref: source }] };
     const next = await applyOpenMotorChoices({ tree: defaultTree(), mountMotors: {}, savedConfigs: [], unmatchedRefs: {} },
       null, [group], { g: { kind: 'ex', motor: ex } }, fetchSpec);
-    expect(toOrkMotor(next.mountMotors.m!, undefined, () => [ex])).toMatchObject({ type: 'single' });
+    expect(toOrkMotor(next.mountMotors.m!, undefined, () => [ex])).not.toHaveProperty('type');
     expect(toOrkMotor(next.mountMotors.m!, undefined, () => [ex])).not.toHaveProperty('digest');
   });
 

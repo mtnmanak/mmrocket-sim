@@ -20,6 +20,27 @@
 // Scope exemption: format interpretation, no numerical threshold or tolerance.
 // rocksimRecoveryCount covers unchanged circular diameter and the new Caution;
 // rocksimAttachRules covers source front/aft frames. Other census counts stay put.
+// ORK r4 inventory: orkFile 550 -> 551, designProvenance 5 -> 6 and
+// orkExtensions 18 -> 19. Reviewed all changed parser selectors, enum tables,
+// material/keyword guards and static retained-value notices. The new matches
+// are XML syntax/repair advice, exempt from physical comparison boundaries.
+// orkScalarReplay covers every converted tag in both parsers, including
+// blank/nested/unknown values; no physical threshold or tolerance changed.
+// Compatibility receipts keep the existing cross-section/geodetic wording,
+// unit-aware fillet default, empty-EX refusal and opaque future warning formats.
+// The final +4 from the first r4 draft is syntax/static advice, not thresholds.
+// ORK r3 inventory: orkFile 555 -> 550 consolidates thickness selectors and
+// numeric replay/receipt branches. Reviewed the added keyword/measurement
+// guards, atomic placement and typed-longitude selection: parser validity
+// checks and static repair advice, with no flight threshold/tolerance change.
+// orkFile r3 regressions cover blanks, special values, descendants, method
+// pairs, weighed figures and hole counts under both XML parsers.
+// ORK audit inventory: orkFile 560 -> 555 removes six XML-selector literals
+// (four override flags, a selected-config lookup, one designation lookup)
+// and adds one duplicate-configuration receipt. These are syntax and static
+// file-repair advice, not measured comparisons. orkFile.lane tests replay,
+// integer parsing, unknown atmospheres and malformed scalar fields; no
+// physics threshold or tolerance changes.
 // KS2 r3 inventory review: typed-exit loading/fallback copy adds no measured
 // comparison producer or safety threshold. Relative-area provenance and rebuild
 // keys compare captured inputs, not measured results. Projection, App/headless
@@ -999,7 +1020,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/shareLink.ts': reviewedCensus.app['services/shareLink.ts'] + 1,
     'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] - 1,
     'services/rasaeroFile.ts': 277,
-    'services/orkFile.ts': 560,
+    'services/orkFile.ts': 551,
+    'services/designProvenance.ts': 6,
+    'services/orkExtensions.ts': 19,
     'services/rocksimFile.ts': 311,
     'services/rocksimMotorEvidence.ts': 3,
     'services/formatLoss.ts': 8,

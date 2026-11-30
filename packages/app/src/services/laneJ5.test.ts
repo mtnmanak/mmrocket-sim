@@ -563,8 +563,8 @@ it('r4 S1b-g4 parses candidate coordinates once across distinct loadouts', () =>
   setXmlParser(xml => {
     const doc = parser(xml);
     for (const el of Array.from(doc.querySelectorAll('SimulationResults'))) {
-      const query = el.querySelector;
-      el.querySelector = selector => {
+      const query = el.querySelectorAll;
+      el.querySelectorAll = selector => {
         if (/^:scope > Launch(?:Latitude|Longitude)$/.test(selector)) queries++;
         return query.call(el, selector);
       };
@@ -588,8 +588,8 @@ it('r4 S1b-g6 parses design recovery events once across distinct loadouts', () =
   setXmlParser(xml => {
     const doc = parser(xml);
     for (const el of Array.from(doc.querySelectorAll('RocketDesign > SimulationEventList > SimulationEvent'))) {
-      const query = el.querySelector;
-      el.querySelector = selector => {
+      const query = el.querySelectorAll;
+      el.querySelectorAll = selector => {
         if (selector === ':scope > PartSerialNo') queries++;
         return query.call(el, selector);
       };

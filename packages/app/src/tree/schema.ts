@@ -507,8 +507,8 @@ export function fieldLimit(type: EditorComponentType, key: string): FieldLimit |
 }
 
 /**
- * `value` brought inside `limit`: a count rounded to a whole number first (the
- * .ork reader and the panel both round), then clamped. Identity for a value
+ * `value` brought inside `limit`: a count rounded to a whole number first, then
+ * clamped. The panel rounds; the .ork reader rejects fractional counts. Identity for a value
  * already inside — and for anything that is not a finite number, which every
  * reader already treats as absent (nodeNum.num).
  */

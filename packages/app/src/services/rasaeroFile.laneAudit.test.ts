@@ -197,14 +197,14 @@ describe('FMT RASAero fidelity', () => {
     if (field === 'dragClass') expect(Number(parseXml(saved, 'RASAero').querySelector('StreamlinedWithBaseDrag')?.textContent)).toBeGreaterThan(0);
   });
 
-  it('HF14 r3 cautions on desktop-only pairing in slot 2', () => {
+  it('HF14 r3 uses the last duplicate event for both tools\' pairing', () => {
     const slots = [1, 2].map(slot => `<Event${slot}>True</Event${slot}>
       ${slot === 1 ? '<EventType1>Altitude</EventType1>' : ''}<EventType${slot}>Apogee</EventType${slot}>
       <DeviceType${slot}>Parachute</DeviceType${slot}><Altitude${slot}>0</Altitude${slot}>
       <Size${slot}>36</Size${slot}><CD${slot}>0.8</CD${slot}>`).join('');
     const result = importCdx1(fmtXml(`<Recovery>${slots}</Recovery>`, ''));
     const notes = result.noteTiers?.filter(n => n.kind === 'I04.recovery-event');
-    expect(notes).toHaveLength(2);
+    expect(notes).toHaveLength(1);
     expect(notes?.find(n => n.text.includes('slot 2'))?.text).toMatch(/Altitude2.*0.*may not open before landing/);
     expect(all(result.tree.components).find(n => n.name === 'Main')?.['deployEvent']).toBe('apogee');
   });
@@ -312,18 +312,17 @@ describe('FMT RASAero fidelity', () => {
       .toEqual(paired ? ['apogee', 'apogee'] : [scenario === 'unknown event' ? 'apogee' : 'altitude']);
   });
 
-  it.each([1, 2])('HF14 r2 retains a paired-slot %s size mismatch not explained by HF4', slot => {
+  it.each([1, 2])('HF14 r2 takes the last paired-slot %s device without a false size-mismatch receipt', slot => {
     const slots = [1, 2].map(index => `<Event${index}>true</Event${index}><EventType${index}>Apogee</EventType${index}>
       <DeviceType${index}>Parachute</DeviceType${index}><Altitude${index}>0</Altitude${index}>
       <Size${index}>36</Size${index}><CD${index}>0.8</CD${index}>`).join('');
     const result = importCdx1(fmtXml(`<Recovery>${slots}<DeviceType${slot}>None</DeviceType${slot}></Recovery>`, ''));
     const notes = result.noteTiers?.filter(n => n.kind === 'I04.recovery-event');
-    expect(notes).toHaveLength(slot === 1 ? 2 : 1);
-    expect(notes?.map(n => n.text).join(' ')).toContain(`RASAero recovery slot ${slot}: the app uses trimmed fields`);
-    expect(notes?.map(n => n.text).join(' ')).toContain('different device size or deployment event');
+    expect(notes).toHaveLength(1);
+    expect(notes?.map(n => n.text).join(' ')).not.toContain('the app uses trimmed fields');
     expect(notes?.map(n => n.text).join(' ')).toContain('at 0 ft it may not open before landing');
     expect(all(result.tree.components).filter(n => n.type === 'parachute').map(n => n['diameter']))
-      .toEqual([36 / 39.37, 36 / 39.37]);
+      .toEqual(slot === 1 ? [0, 36 / 39.37] : [36 / 39.37, 0]);
   });
 });
 

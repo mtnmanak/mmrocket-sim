@@ -9,7 +9,7 @@ import { solidContextFor } from './solidContext.js';
 import { profileRadius } from './shapeProfile.js';
 import { noseEnds } from './tailCone.js';
 import { resolveTransitionRadii } from './transitionRadii.js';
-import { ancestorsOf, findNode } from './treeModel.js';
+import { ancestorsOf, findNode, nameOr } from './treeModel.js';
 import { lookupTable } from '../services/xmlUtil.js';
 
 /**
@@ -341,7 +341,7 @@ export function estimateMotorRoom(tree: RocketTree, mountId: string): MotorRoom 
       }
       if (contact > limit) {
         limit = contact;
-        limitedBy = node.name ?? DISPLAY[node.type] ?? node.type;
+        limitedBy = nameOr(node, DISPLAY[node.type] ?? node.type);
       }
       continue;
     }
@@ -355,7 +355,7 @@ export function estimateMotorRoom(tree: RocketTree, mountId: string): MotorRoom 
     if (end > limit) {
       limit = end;
       // A holed bulkhead is named as the bulkhead it is.
-      limitedBy = node.name ?? DISPLAY[node.type === 'centeringring' ? 'bulkhead' : node.type] ?? node.type;
+      limitedBy = nameOr(node, DISPLAY[node.type === 'centeringring' ? 'bulkhead' : node.type] ?? node.type);
     }
   }
 

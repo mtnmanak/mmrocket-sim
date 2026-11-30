@@ -1,6 +1,9 @@
 import type { RocketTree } from '@online-openrocket/engine';
 import type { DesignProvenance, DesignRevision, FlightTree } from '../model/design.js';
 import type { XmlElement } from './xmlParse.js';
+import { replayXml } from './xmlUtil.js';
+import { noteField } from './noteField.js';
+import { cautionNote } from './importNotes.js';
 
 const PROVENANCE_TAG = 'mmrsimprovenance';
 export const PROVENANCE_FIELDS = {
@@ -66,27 +69,28 @@ export function readDesignProvenance(rocket: XmlElement, notes: string[]): Desig
   const raw: DesignProvenance = {};
   for (const [key, tag] of Object.entries(NATIVE_FIELDS)) {
     // XML line ends are LF; happy-dom keeps a raw CR that Chrome and the JS parser normalise.
-    const value = rocket.querySelector(`:scope > ${tag}`)?.textContent?.replace(/\r\n?/g, '\n');
+    const value = replayXml<string | null>(rocket, `:scope > ${tag}`, null, raw => {
+      const value = raw.replace(/\r\n?/g, '\n');
+      return value && (tag !== 'designtype' || DESIGN_TYPES.includes(value)) ? value : undefined;
+    }, () => cautionNote(notes, 'I04.enum', `Invalid <${noteField(tag)}> design note; the previous or default value was kept.`), tag === 'comment');
     if (value) Object.assign(raw, { [key]: value });
   }
-  const extra = rocket.querySelector(`:scope > ${PROVENANCE_TAG}`);
-  if (extra) {
+  const extra = replayXml<DesignProvenance | null>(rocket, `:scope > ${PROVENANCE_TAG}`, null, (text, field) => {
     try {
-      if (extra.getAttribute('version') !== '1') throw new Error('Unknown version');
-      const value: unknown = JSON.parse(extra.textContent ?? '');
+      if (field.getAttribute('version') !== '1') return undefined;
+      const value: unknown = JSON.parse(text);
       const clean = cleanDesignProvenance(value);
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Unreadable record');
       const custom = value as Record<string, unknown>;
-      if (clean?.kitManufacturer) raw.kitManufacturer = clean.kitManufacturer;
-      if (clean?.kitPartNumber) raw.kitPartNumber = clean.kitPartNumber;
-      if (clean?.revisions) raw.revisions = clean.revisions;
-      const expected = { ...(raw.kitManufacturer ? { kitManufacturer: raw.kitManufacturer } : {}),
-        ...(raw.kitPartNumber ? { kitPartNumber: raw.kitPartNumber } : {}), ...(raw.revisions ? { revisions: raw.revisions } : {}) };
+      const expected = { ...(clean?.kitManufacturer ? { kitManufacturer: clean.kitManufacturer } : {}),
+        ...(clean?.kitPartNumber ? { kitPartNumber: clean.kitPartNumber } : {}), ...(clean?.revisions ? { revisions: clean.revisions } : {}) };
       if (!sameData(custom, expected)) notes.push('Unreadable app-specific design notes were removed; desktop fields were kept.');
+      return expected;
     } catch {
-      notes.push('The app-specific design notes could not be read; desktop fields were kept.');
+      return undefined;
     }
-  }
+  }, () => notes.push('The app-specific design notes could not be read; desktop fields were kept.'));
+  if (extra) Object.assign(raw, extra);
   return cleanDesignProvenance(raw);
 }
 

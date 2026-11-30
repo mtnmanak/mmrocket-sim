@@ -44,6 +44,18 @@ const simulations = (xml: string) => Array.from(parseXml(xml.replace(/^<\?xml[^?
 afterEach(() => vi.unstubAllGlobals());
 
 describe('opaque desktop simulation extensions', () => {
+  it('ORK r2 associates extensions with last scalar IDs and names without descendant text', () => {
+    const opened = importOrk(fixture('<simulation><name>Old</name><name> Last  </name>'
+      + '<conditions><configid>B</configid><configid> A </configid></conditions>' + air + '</simulation>'));
+    expect.soft(preservedSimulationExtensions(opened.tree)).toMatchObject([{ configId: ' A ', name: ' Last  ' }]);
+    const nested = importOrk(fixture('<simulation><name>Mis<x>leading</x></name>'
+      + '<conditions><configid>B<x>ad</x></configid></conditions>' + air + '</simulation>'));
+    expect.soft(preservedSimulationExtensions(nested.tree)).toMatchObject([{ configId: nested.chosenConfigId, name: null }]);
+    const noConfigs = importOrk(fixture('<simulation><conditions><configid>B</configid><configid>A</configid></conditions>'
+      + air + '</simulation>' + sim('A', ''), false));
+    expect(preservedSimulationExtensions(noConfigs.tree)).toHaveLength(2);
+    expect(preservedSimulationExtensions(noConfigs.tree).every(g => g.defaultSimulation)).toBe(true);
+  });
   // happy-dom 20 rejects all CDATA; the JS project tests the valid XML that
   // native browser DOMParser accepts. Do not weaken the production parser.
   it.skipIf(currentXmlParser() === browserXmlParser)('preserves CDATA containing fake closing tags', () => {

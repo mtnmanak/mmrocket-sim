@@ -4737,7 +4737,7 @@ describe('what a Save .ork hands the writer for each motor', () => {
       autoDelay: true, autoDelayFrom: 'provisional', ...ignition,
     };
     // Loki's, by the pinned library id; no digest, which is over desktop's own file.
-    const exOut = { designation: 'X99', manufacturer: 'Loki', type: 'reload', ...size, delay: 4, ...ignition,
+    const exOut = { designation: 'X99', manufacturer: 'Loki', ...size, delay: 4, ...ignition,
       exMotorId: 'ex:loki-x99', exMotorSpec: ex.spec };
     expect(written.motors).toEqual({ [core]: autoOut, 'pod-mmt': exOut });
     expect(written.configs).toEqual([

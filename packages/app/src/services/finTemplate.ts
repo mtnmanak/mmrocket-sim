@@ -5,6 +5,7 @@ import { kernelNum, KERNEL_DEFAULT_FIN_POINTS } from '../tree/kernelDefaults.js'
 import { num, numOpt } from '../tree/nodeNum.js';
 import { finCutContours, type SolidContext } from '../tree/solidMesh.js';
 import { escapeXml as esc } from './xmlUtil.js';
+import { nameOr } from '../tree/treeModel.js';
 
 /**
  * True-scale SVG fin templates — print at 100% (or feed to a laser cutter)
@@ -142,7 +143,7 @@ export function finTemplateSvg(
   const thicknessM = numOpt(node, 'thickness');
   const thickness = thicknessM === undefined ? null : thicknessM * 1000;
   const cross = typeof node['crossSection'] === 'string' ? (node['crossSection'] as string) : 'square';
-  const name = node.name ?? 'Fin set';
+  const name = nameOr(node, 'Fin set');
 
   // The label block is built BEFORE the page is sized, because it is part of
   // what the page has to be wide enough to hold.

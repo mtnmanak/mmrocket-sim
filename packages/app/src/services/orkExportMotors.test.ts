@@ -17,7 +17,7 @@ import { displayDesignation, manufacturerMatches, matchDbMotor, MOTOR_DB } from 
 import { bundledOnlyFetchSpec, bundledSimFiles, pickDigestFile } from './thrustcurve.js';
 import type { MotorMeta } from './simReport.js';
 import { typedPadMass } from './padMassReconcile.js';
-import { parseEng } from './exMotors.js';
+import { exToDbEntry, exToMotorSpec, parseEng } from './exMotors.js';
 
 /**
  * THE .ork EXPORT MAPPING FOR MOTORS, ON ITS OWN (audit 2026-09-30, item 23).
@@ -394,10 +394,25 @@ describe('toOrkMotor — identity, type and pad mass', () => {
     expect(toOrkMotor(motor({ meta: { orkDigest: 'old-digest' } }), undefined, noLibrary)).not.toHaveProperty('digest');
   });
 
-  it('an EX replacement uses its own type rather than the old file type', () => {
+  it('an EX replacement omits an unverified type', () => {
     const mm = exMotor(fileMotorIdentity(ref({ designation: 'X99', manufacturer: 'Loki', motorType: 'single', digest: 'old-digest' })));
-    expect(toOrkMotor(mm, undefined, library)).toMatchObject({ manufacturer: 'Acme', type: 'reload' });
+    expect(toOrkMotor(mm, undefined, library)).toMatchObject({ manufacturer: 'Acme' });
+    expect(toOrkMotor(mm, undefined, library)).not.toHaveProperty('type');
     expect(toOrkMotor(mm, undefined, library)).not.toHaveProperty('digest');
+  });
+
+  it('E2-1 omits the browser placeholder type for a picked Cesaroni reload EX motor', () => {
+    const ex = parseEng('I300T 38 200 6 0.1 0.2 Cesaroni\n0 0\n0.5 300\n1 0\n')[0]!;
+    const row = exToDbEntry(ex);
+    const mm = motor({ spec: exToMotorSpec(ex, 6), meta: { manufacturer: 'EX', type: row.type,
+      motorId: row.motorId, exMotorId: ex.motorId } });
+    const tree = defaultTree(), mount = motorMounts(tree)[0]!.id!;
+    const saved = toOrkMotor(mm, undefined, () => [ex]);
+    expect(saved).not.toHaveProperty('type');
+    const xml = exportOrk({ name: 'Picked EX', tree, motors: { [mount]: saved } });
+    expect(xml).not.toContain('<type>');
+    expect(xml).not.toContain('<digest>');
+    expect(Object.values(importOrk(xml).motors)[0]).toMatchObject({ designation: 'I300T', manufacturer: 'Cesaroni' });
   });
 
   it('keeps the file type for its single matching imported EX motor without a digest', async () => {
@@ -427,16 +442,17 @@ describe('toOrkMotor — identity, type and pad mass', () => {
     // A same-maker replacement retains stale source fields but owns another ID.
     const replacement = { ...loaded, spec: { ...loaded.spec, designation: 'I400T' },
       meta: { ...loaded.meta, motorId: 'ex:cesaroni-i400t' } };
-    expect(toOrkMotor(replacement, undefined, () => [ex])).toMatchObject({ type: 'single' });
+    expect(toOrkMotor(replacement, undefined, () => [ex])).not.toHaveProperty('type');
     const otherMaker = { ...loaded, spec: { ...loaded.spec, exDefinition: { ...ex, realManufacturer: 'Loki' } } };
-    expect(toOrkMotor(otherMaker, undefined, () => [ex])).toMatchObject({ manufacturer: 'Loki', type: 'single' });
+    expect(toOrkMotor(otherMaker, undefined, () => [ex])).toMatchObject({ manufacturer: 'Loki' });
+    expect(toOrkMotor(otherMaker, undefined, () => [ex])).not.toHaveProperty('type');
   });
 
   it('keeps a legacy EX type when its recorded real maker still matches', () => {
     const mm = exMotor({ type: 'SU', exMotorId: 'ex:loki-x99', orkManufacturer: 'Loki Research', orkType: 'reload', orkDigest: 'legacy-digest' });
     expect(toOrkMotor(mm, undefined, library)).toMatchObject({ manufacturer: 'Loki', type: 'reload' });
     expect(toOrkMotor(mm, undefined, library)).not.toHaveProperty('digest');
-    expect(toOrkMotor({ ...mm, meta: { ...mm.meta, orkMotorId: '' } }, undefined, library).type).toBe('single');
+    expect(toOrkMotor({ ...mm, meta: { ...mm.meta, orkMotorId: '' } }, undefined, library).type).toBeUndefined();
   });
 
   it('keeps an embedded EX type without a named maker, but rejects another embedded motor', async () => {
@@ -452,7 +468,7 @@ describe('toOrkMotor — identity, type and pad mass', () => {
     const reopened = (await matchImportedMotor(Object.values(importOrk(xml).motors)[0]!)).motor!;
     expect(toOrkMotor(reopened, undefined, noLibrary).type).toBe('reload');
     const wrong = (await matchImportedMotor({ ...source, designation: 'Different motor' })).motor!;
-    expect(toOrkMotor(wrong, undefined, noLibrary).type).toBe('single');
+    expect(toOrkMotor(wrong, undefined, noLibrary).type).toBeUndefined();
   });
 
   it('checks the maker even when a stale record still carries the original maker', () => {

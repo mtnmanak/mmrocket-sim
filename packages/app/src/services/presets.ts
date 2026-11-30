@@ -5,6 +5,7 @@ import type { ComponentNode, ComponentType } from '@online-openrocket/engine';
 import { csvCell, unescapeCsvText } from './csvUtil.js';
 import { lookupTable, parseDecimal } from './xmlUtil.js';
 import { numOpt } from '../tree/nodeNum.js';
+import { nameOr } from '../tree/treeModel.js';
 import { clusterCount } from '../tree/cluster.js';
 import { lineInstanceCount } from '../tree/counts.js';
 import { blankValue } from '../tree/schema.js';
@@ -1600,6 +1601,8 @@ export function applyPresetLinks(
       // new catalogue pick may replace it; stated radii are still compared above.
       if ((node.type === 'centeringring' || node.type === 'bulkhead')
         && (key === 'outerRadius' || key === 'innerRadius')) continue;
+      if (opts?.orkRecovery && (node.type === 'tubecoupler' || node.type === 'engineblock')
+        && key === 'outerRadius') continue;
       if (stated(key) === undefined) {
         node[key] = value;
         if (key === 'overrideMass' && orkRecovery) delete node['overrideSubcomponentsMass'];
@@ -1607,7 +1610,7 @@ export function applyPresetLinks(
       }
     }
     linked += 1;
-    if (conflicts.length) conflictLines.push(`${noteField(node.name ?? node.type)}: ${[...new Set(conflicts)].join(', ')}`);
+    if (conflicts.length) conflictLines.push(`${noteField(nameOr(node, node.type))}: ${[...new Set(conflicts)].join(', ')}`);
     const took = filled.size ? ` — took ${[...filled].join(', ')} from the catalogue` : '';
     // Said out loud, because a silently missing Cd is how the 0.8 default gets
     // blamed on the catalogue instead of on the pairing rule.
@@ -1619,7 +1622,7 @@ export function applyPresetLinks(
     // a canopy that states both halves is missing nothing.
     if (filled.size || (declined && !PAIR.every((k) => node[k] !== undefined))) changedFlight = true;
     const replaced = replacedVent ? ' — replaced the file’s spill hole with the catalogue’s to keep its drag coefficient and vent together' : '';
-    lines.push(`${noteField(node.name ?? node.type)} → ${noteField(p.manufacturer)} ${noteField(p.partNo)}${took}${declined}${replaced}`);
+    lines.push(`${noteField(nameOr(node, node.type))} → ${noteField(p.manufacturer)} ${noteField(p.partNo)}${took}${declined}${replaced}`);
   }
   // One line per part matched in a foreign file; none from a file this app wrote.
   if (lines.length > 0) {

@@ -30,6 +30,21 @@ const xml = (t = tree(), notes?: string[]) => exportOrk({ name: t.name!, tree: t
 const bytes = (s: string) => new TextEncoder().encode(s).buffer;
 afterEach(() => localStorage.clear());
 
+it('ORK r2 reads the last provenance scalars without descendant text', () => {
+  const open = (fields: string) => importOrk(bytes(`<openrocket version="1.10"><rocket><name>Notes</name>${fields}`
+    + '<subcomponents><stage><subcomponents><bodytube><length>0.3</length></bodytube>'
+    + '</subcomponents></stage></subcomponents></rocket></openrocket>'));
+  expect.soft(open('<designer>First</designer><designer> Last  </designer>'
+    + '<comment>Old</comment><comment>Final\nline  </comment>'
+    + '<mmrsimprovenance version="1">{"kitManufacturer":"Old"}</mmrsimprovenance>'
+    + '<mmrsimprovenance version="1">{"kitManufacturer":"New"}</mmrsimprovenance>').tree.provenance)
+    .toEqual({ designer: ' Last  ', comment: 'Final\nline  ', kitManufacturer: 'New' });
+  const nested = open('<designer>Mis<x>leading</x></designer>'
+    + '<mmrsimprovenance version="1">{"kitManufacturer":<x>"Wrong"</x>}</mmrsimprovenance>');
+  expect.soft(nested.tree.provenance).toBeUndefined();
+  expect.soft(nested.notes.join(' ')).toContain('app-specific design notes could not be read');
+});
+
 it.each(['rounded', 'airfoil'])('design metadata preserves the real C6 flight report with %s freeform fins', async crossSection => {
   vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline (test)'); }));
   try {

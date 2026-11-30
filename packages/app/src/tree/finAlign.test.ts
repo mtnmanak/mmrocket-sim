@@ -53,6 +53,10 @@ it.each(['rounded', 'airfoil'].flatMap(crossSection => [
 });
 
 describe('autoAlignFinSets (issue 2026-08-05e: one-click interleave)', () => {
+  it.each(['', '   '])('r3 supplies a label for a blank fin name %j', name => {
+    const res = autoAlignFinSets(tree([tubes(), straight({ name })]));
+    expect(res.changes[0]).toContain('“trapezoidfinset” rotated');
+  });
   it('formats alignment results in radians without changing rotations', () => {
     const input = tree([straight({ id: 'a', finCount: 4 }), straight({ id: 'b', finCount: 4 })]);
     const res = autoAlignFinSets(input, { ...INITIAL_UNITS, angle: 'rad' });
