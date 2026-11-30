@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Window } from 'happy-dom';
+import { parse } from 'acorn';
+import { BROWSER_REQUIREMENTS, INSECURE_CONTEXT_REQUIREMENTS } from './services/browserSupport.js';
+import { checkServedHeaders } from '../scripts/served-headers.mjs';
 
 /**
  * NEVER A SILENTLY-BLANK PAGE, FROM THE FIRST BYTE (audit 2026-09-30).
@@ -25,7 +28,7 @@ afterEach(async () => {
   for (const w of open.splice(0)) await w.happyDOM.close();
 });
 
-function boot(): Window {
+function boot(prepare?: (win: Window) => void): Window {
   const win = new Window({
     url: 'https://mmrsim.example/',
     // The only code evaluated is this repo's own index.html, so happy-dom's
@@ -37,6 +40,10 @@ function boot(): Window {
     },
   });
   open.push(win);
+  // happy-dom's standalone Window omits structuredClone; model a supported browser by default.
+  Object.defineProperty(win, 'structuredClone', { configurable: true, value: structuredClone });
+  Object.defineProperty(win, 'isSecureContext', { configurable: true, value: true });
+  prepare?.(win);
   expect(html, 'the app is started by one module script').toMatch(APP_SCRIPT);
   win.document.write(html.replace(APP_SCRIPT, ''));
   return win;
@@ -54,6 +61,27 @@ function failScript(win: Window, attrs: Record<string, string>): void {
 }
 
 describe('index.html — the startup-failure painter', () => {
+  it('S6-4 runs an ES5 runtime gate before modern modules and carries its CSP hash', () => {
+    const gate = html.match(/<script data-browser-gate>([\s\S]*?)<\/script>/);
+    expect(gate).not.toBeNull();
+    expect(() => parse(gate![1]!, { ecmaVersion: 5 })).not.toThrow();
+    expect(html.indexOf('data-browser-gate')).toBeLessThan(html.indexOf('data-startup-painter'));
+    expect(checkServedHeaders(html, readFileSync(new URL('../public/_headers', import.meta.url), 'utf8'))).toEqual([]);
+  });
+
+  it.each(['old', 'insecure'] as const)('S6-4 shows %s requirements before a module parse error', kind => {
+    const win = boot(w => {
+      Object.defineProperty(w, 'isSecureContext', { configurable: true, value: kind !== 'insecure' });
+      Object.defineProperty(w, 'structuredClone', { configurable: true, value: undefined });
+    });
+    const expected = kind === 'insecure' ? INSECURE_CONTEXT_REQUIREMENTS : BROWSER_REQUIREMENTS;
+    expect(win.document.querySelector('#root [role="alert"]')?.textContent).toBe(expected);
+    const err = new win.SyntaxError('Unexpected token .');
+    win.dispatchEvent(new win.ErrorEvent('error', { error: err, message: err.message }));
+    expect(fallback(win)).toBeNull();
+    expect(win.document.getElementById('root')!.textContent).toBe(expected);
+  });
+
   it('runs before the app: it is a classic inline script ahead of the module script', () => {
     const at = html.indexOf('data-startup-painter');
     expect(at, 'the painter script').toBeGreaterThan(-1);

@@ -1611,8 +1611,15 @@ export function engineTree(tree: RocketTree): RocketTree {
   delete (tree as RocketTree & { documentMaterials?: unknown }).documentMaterials;
   // N045: remove annotations before reference-area and body-CD probes as well as the kernel build.
   // A malformed saved mark carrying children must not resize another part's drag reference.
-  const withoutMarks = (nodes: ComponentNode[]): ComponentNode[] => nodes.filter(n => (n.type as string) !== 'tubehole').map(n =>
-    n.children ? { ...n, children: withoutMarks(n.children) } : n);
+  const withoutMarks = (nodes: ComponentNode[]): ComponentNode[] => nodes.filter(n => (n.type as string) !== 'tubehole').map(n => {
+    const next: ComponentNode = { ...n, ...(n.children ? { children: withoutMarks(n.children) } : {}) };
+    // Private drag metadata is generated below, never trusted from stored input or body-CD probes.
+    delete next['overrideCDReferenceRadius'];
+    delete next['overrideCDBodyNormalized'];
+    delete next['overrideCDBodyRatio'];
+    delete next['overrideCDBodyIncludesBase'];
+    return next;
+  });
   tree = { ...tree, components: withoutMarks(tree.components) };
   // Rocket reference diameter = the airframe's max diameter (kernel rule).
   const aRef = referenceArea(tree);

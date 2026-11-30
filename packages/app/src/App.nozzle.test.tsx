@@ -12,10 +12,13 @@ import type { MountMotor } from './model/design.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
 import { fmtSi } from './prefs/units.js';
 import { loadCatalogueMotor } from './services/motorMatch.js';
+import { MOTOR_DB } from './services/motorDb.js';
+import { defaultDelay } from './services/thrustcurve.js';
 import { exportOrk } from './services/orkFile.js';
 import { exportCdx1 } from './services/rasaeroFile.js';
 import type { SaveOutcome } from './services/saveFile.js';
 import type { SessionState } from './services/session.js';
+import * as sessionService from './services/session.js';
 import { PHYSICS_REVISION, type SimRun } from './services/simReport.js';
 import { loadNozzleDb, nozzleForMotorId, publishedExitSync, resetNozzleDbCache } from './services/nozzleDb.js';
 import { buildDesign } from './services/buildDesign.js';
@@ -788,6 +791,26 @@ it('J23-N blank different-motor CDX1 configurations each fly their own published
   }
   expect(exits[0]).not.toBe(exits[1]);
 }, 60000);
+
+it('S5-1 autosaves edits with only an orphaned motor after the nozzle lookup settles', async () => {
+  resetNozzleDbCache();
+  const curves = JSON.parse(readFileSync(join(here, 'data/motorCurves.json'), 'utf8')) as { curves: Record<string, unknown[]> };
+  const row = MOTOR_DB.find(m => curves.curves[m.motorId]?.length && Number.isFinite(defaultDelay(m)))!;
+  const motor = (await loadCatalogueMotor(row.manufacturerAbbrev, row.designation, defaultDelay(row) ?? 0))!;
+  const tree = defaultTree();
+  for (const mount of motorMounts(tree)) mount['motorMount'] = false;
+  seedSession(tree, { 'deleted-mount': motor });
+  const save = vi.spyOn(sessionService, 'saveSessionDebounced');
+  try {
+    const host = await mountApp();
+    expect(motorMounts(storedSession().tree)).toHaveLength(0);
+    await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Orphan edit');
+    await waitFor(() => save.mock.calls.some(([state]) => state.tree.name === 'Orphan edit'), 'edited autosave', 1500);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(storedSession().tree.name).toBe('Orphan edit');
+    expect(storedSession().mountMotors!['deleted-mount']).toEqual(motor);
+  } finally { save.mockRestore(); }
+}, 30_000);
 
 it('J23-N Launch waits for the nozzle database on a first blank motor load', async () => {
   resetNozzleDbCache();

@@ -3,15 +3,15 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse } from 'postcss';
-import { BROWSER_REQUIREMENTS, supportsBrowserRuntime } from './browserSupport.js';
+import { BROWSER_REQUIREMENTS, browserRequirementMessage, INSECURE_CONTEXT_REQUIREMENTS, supportsBrowserRuntime } from './browserSupport.js';
 
-afterEach(() => { vi.doUnmock('../main.js'); vi.doUnmock('./browserSupport.js'); vi.resetModules(); document.body.innerHTML = ''; });
+afterEach(() => { vi.unstubAllGlobals(); vi.doUnmock('../main.js'); vi.doUnmock('./browserSupport.js'); vi.resetModules(); document.body.innerHTML = ''; });
 
 it.each([false, true])('evaluates the app only when its runtime APIs are supported: %s', async supported => {
   vi.resetModules();
   const evaluated = vi.fn();
   vi.doMock('../main.js', () => { evaluated(); return {}; });
-  vi.doMock('./browserSupport.js', () => ({ BROWSER_REQUIREMENTS, supportsBrowserRuntime: () => supported }));
+  vi.doMock('./browserSupport.js', () => ({ BROWSER_REQUIREMENTS, browserRequirementMessage: () => BROWSER_REQUIREMENTS, supportsBrowserRuntime: () => supported }));
   document.body.innerHTML = '<div id="root"></div>';
   await import('../bootstrap.js');
   if (supported) await vi.waitFor(() => expect(evaluated).toHaveBeenCalledOnce());
@@ -23,6 +23,41 @@ it.each([false, true])('evaluates the app only when its runtime APIs are support
     expect(message.style.color).toBe('#03254f');
     expect(message.style.backgroundColor).toBe('#f6faff');
   }
+});
+
+it('S6-3 explains insecure HTTP without evaluating the app or suggesting an update', async () => {
+  vi.stubGlobal('isSecureContext', false);
+  vi.stubGlobal('crypto', {});
+  expect(supportsBrowserRuntime()).toBe(false);
+  expect(browserRequirementMessage()).toBe(INSECURE_CONTEXT_REQUIREMENTS);
+  vi.resetModules();
+  const evaluated = vi.fn();
+  vi.doMock('../main.js', () => { evaluated(); return {}; });
+  document.body.innerHTML = '<div id="root"></div>';
+  await import('../bootstrap.js');
+  expect(evaluated).not.toHaveBeenCalled();
+  expect(document.getElementById('root')?.textContent).toBe(INSECURE_CONTEXT_REQUIREMENTS);
+  expect(INSECURE_CONTEXT_REQUIREMENTS).toMatch(/https.*localhost/i);
+  expect(INSECURE_CONTEXT_REQUIREMENTS).not.toMatch(/update/i);
+});
+
+it('S6-3 keeps the browser-update explanation for missing APIs in a secure context', () => {
+  vi.stubGlobal('isSecureContext', true);
+  vi.stubGlobal('crypto', {});
+  expect(supportsBrowserRuntime()).toBe(false);
+  expect(browserRequirementMessage()).toBe(BROWSER_REQUIREMENTS);
+});
+
+it('S6-4 preserves the early classic gate message without app evaluation or duplicate alerts', async () => {
+  vi.resetModules();
+  const evaluated = vi.fn();
+  vi.doMock('../main.js', () => { evaluated(); return {}; });
+  document.body.innerHTML = '<div id="root"><p data-browser-requirements role="alert">Early requirements</p></div>';
+  await import('../bootstrap.js');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(evaluated).not.toHaveBeenCalled();
+  expect(document.querySelectorAll('#root [role="alert"]')).toHaveLength(1);
+  expect(document.getElementById('root')?.textContent).toBe('Early requirements');
 });
 
 it('accepts the complete runtime and refuses each missing API before app evaluation', () => {

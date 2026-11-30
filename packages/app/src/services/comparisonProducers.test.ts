@@ -971,6 +971,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'components/RecoverySizingPanel.tsx': reviewedCensus.app['components/RecoverySizingPanel.tsx'] - 1,
     'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1,
     'services/batchSweep.ts': reviewedCensus.app['services/batchSweep.ts'] + 2,
+    // S6-3: "over HTTPS" is connection guidance, not a measured comparison.
+    // browserSupport.test covers insecure HTTP versus missing APIs on secure origins.
+    'services/browserSupport.ts': 1,
     'services/shareLink.ts': reviewedCensus.app['services/shareLink.ts'] + 1,
     'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] - 1,
     'services/rasaeroFile.ts': 275,

@@ -898,6 +898,34 @@ describe('containment matches the kernel', () => {
  * app suite).
  */
 describe('engineTree — protuberance lowering', () => {
+  it('S6-2 strips stored private drag metadata before probes and keeps generated carriers', () => {
+    const source = defaultTree();
+    const body = source.components[0]!.children!.find(n => n.type === 'bodytube')!;
+    body.children!.push({ type: 'protuberance', id: 'private-bump', dragClass: 'streamlinedbase',
+      width: 0.005, height: 0.002, length: 0.01 } as unknown as ComponentNode,
+    { type: 'fairing', id: 'private-shroud', width: 0.005, height: 0.002, length: 0.01 });
+    body['overrideCD'] = 0.5;
+    const clean = engineTree(source);
+    const privateFields = { overrideCDReferenceRadius: 1000, overrideCDBodyRatio: 1e9,
+      overrideCDBodyNormalized: true, overrideCDBodyIncludesBase: true };
+    const inject = (nodes: ComponentNode[]): void => {
+      for (const n of nodes) { Object.assign(n, privateFields); inject(n.children ?? []); }
+    };
+    inject(source.components);
+    const projected = engineTree(source);
+    expect(projected).toEqual(clean);
+    expect(body).toMatchObject(privateFields); // Input stays available to undo/save.
+    expect(findNode(projected, body.id!)!['overrideCD']).toBe(0.5);
+    for (const id of ['private-bump', 'private-shroud']) {
+      expect(findNode(projected, id)!['overrideCDReferenceRadius']).toBeGreaterThan(0);
+      expect(findNode(projected, id)!['overrideCDBodyRatio']).toBeGreaterThan(0);
+      expect(findNode(projected, id)!['overrideCDBodyIncludesBase']).toBe(true);
+    }
+    expect(findNode(projected, 'private-shroud')!['overrideCDBodyNormalized']).toBe(true);
+    const drag = (t: RocketTree) => OrkRocket.buildTree(t).dragSweep({ machMin: 0.3, machMax: 0.8, machStep: 0.5 });
+    expect(drag(projected)).toEqual(drag(clean));
+  }, 60_000);
+
   const protTree = (params: Record<string, unknown>): RocketTree => ({
     name: 'p',
     components: [{

@@ -96,6 +96,25 @@
   </head>
   <body>
     <div id="root"></div>
+    <script data-browser-gate>
+      // ES5 syntax: this must explain requirements before modern modules can fail to parse.
+      (function () {
+        var insecure = window.isSecureContext === false;
+        var supported = !insecure && typeof Object.hasOwn === 'function'
+          && typeof Array.prototype.at === 'function' && typeof window.structuredClone === 'function'
+          && window.crypto && typeof window.crypto.randomUUID === 'function';
+        if (supported) return;
+        var message = document.createElement('p');
+        message.setAttribute('data-browser-requirements', '');
+        message.setAttribute('role', 'alert');
+        message.textContent = insecure
+          ? 'The app needs a secure connection. Serve this page over HTTPS or from localhost to open the app.'
+          : 'The app needs Safari 15.4, Firefox 95, Chrome 98 or Edge 98 or later. Update your browser to open the app.';
+        message.style.cssText = 'max-width:36em;margin:48px auto;padding:20px 24px;'
+          + 'background:#f6faff;color:#03254f;font-family:Arial,sans-serif;line-height:1.5';
+        document.getElementById('root').appendChild(message);
+      })();
+    </script>
     <script data-startup-painter>
       // NEVER A SILENTLY-BLANK PAGE, FROM THE FIRST BYTE (audit 2026-09-30).
       // main.tsx paints a failure into #root, but it runs only after the whole
