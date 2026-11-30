@@ -50,11 +50,21 @@ export function exportMotorsMap(input: {
   tree: FlightTree;
   activeConfigId: string | null;
   exLibrary: ExLibrary;
+  /** CDX1 engine strings must describe only motors included in the built weight. */
+  refusedMountIds?: readonly string[];
 }, flown: FlownAutoDelays = {}): Record<string, OrkExportMotor> {
   const { assigned, unmatchedRefs, tree, activeConfigId, exLibrary } = input;
   // Loaded motors first: on a tied primary, keep the pad mass shown on its card.
-  return orkMotorSet({ records: Object.fromEntries(assigned), refs: unmatchedRefs, tree, flown,
+  const motors = orkMotorSet({ records: Object.fromEntries(assigned), refs: unmatchedRefs, tree, flown,
     configKey: activeConfigId ?? '', exLibrary, first: 'records' });
+  const loaded = new Set(assigned.map(([id]) => id));
+  for (const [id, motor] of Object.entries(motors)) {
+    // Preserve the full .ork/.rkt identity. Only the CDX1 writer reads this
+    // eligibility marker; its engine names and weight must use one population.
+    const cdx1Omission = !loaded.has(id) ? 'unmatched' : input.refusedMountIds?.includes(id) ? 'refused' : null;
+    if (cdx1Omission) Object.assign(motor, { cdx1Omission });
+  }
+  return motors;
 }
 
 interface ExportFlightState extends Pick<FlightDataForExportInput,

@@ -2689,7 +2689,7 @@ export function App() {
    * typed or cleared on the card supersedes it (typedPadMass).
    */
   const exportMotorsMap = (flown: FlownAutoDelays = {}) => assembleExportMotors({
-    assigned, unmatchedRefs, tree, activeConfigId, exLibrary: loadExMotorIdentities,
+    assigned, unmatchedRefs, tree, activeConfigId, refusedMountIds, exLibrary: loadExMotorIdentities,
   }, flown);
 
   /**
