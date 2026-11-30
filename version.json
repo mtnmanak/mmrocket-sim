@@ -1,5 +1,5 @@
 {
-  "version": "0.222",
-  "released": "2026-11-29",
-  "note": "RASAero rail guides and launch shoes add drag; nozzle effects follow only the motors burning; a camera shroud keeps its drag after separation; centering rings and bulkheads fly every copy."
+  "version": "0.223",
+  "released": "2026-11-30",
+  "note": "Motor matching prefers a file's exact motor name; autosave no longer stops after a deleted motor mount; file import and export fixes from three audits."
 }
