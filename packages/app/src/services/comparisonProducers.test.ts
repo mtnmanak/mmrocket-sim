@@ -1,3 +1,7 @@
+// MOT F6-2 inventory review: motorMatch 1 -> 4 adds the file diameter,
+// catalogue diameter and absolute difference to a bounded-fallback caution.
+// motorMatch.test covers 1.5/just-over-1.5/5/just-over-5 mm, length at/past
+// 5 mm, ambiguous rows and both unit systems. No flight tolerance changed.
 // KS2 r3 inventory review: typed-exit loading/fallback copy adds no measured
 // comparison producer or safety threshold. Relative-area provenance and rebuild
 // keys compare captured inputs, not measured results. Projection, App/headless

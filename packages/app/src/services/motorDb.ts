@@ -899,12 +899,15 @@ export function matchDbMotor(
   context?: MotorMatchContext,
   units: UnitSelection = INITIAL_UNITS,
   outcome?: { conflict?: boolean },
+  identity: { digestOwners?: readonly string[]; diameterToleranceMm?: number; lengthMm?: number; unique?: boolean } = {},
 ): DbMotorMatch | null {
   if (outcome) outcome.conflict = false;
   const want = designation.trim().toLowerCase();
   if (!want) return null;
-  const fits = (m: MotorDbEntry): boolean => (diameterMm === undefined || Math.abs(m.diameter - diameterMm) <= 1.5)
+  const fits = (m: MotorDbEntry): boolean => (diameterMm === undefined || Math.abs(m.diameter - diameterMm) <= (identity.diameterToleranceMm ?? 1.5))
+    && (identity.lengthMm === undefined || Math.abs(m.length - identity.lengthMm) <= 5)
     && !(Number.isFinite(context?.mountBoreMm) && m.diameter > context!.mountBoreMm! + 1.5);
+  if (identity.diameterToleranceMm !== undefined) motors = motors.filter(fits);
   const evidenceId = evidenceGatedMotorId(want, manufacturer);
   const evidenced = evidenceId && motors.find(m => m.motorId === evidenceId);
   // Never fall back to another historical identity after folded results disagree.
@@ -925,7 +928,9 @@ export function matchDbMotor(
       ? E31_CORROBORATED
       : `RockSim used K700BB for both Blue Baboon and Black Bear. The single-motor file’s stored motor mass and burn time fit the ${noticeQuantity('mass', 2.088, units)} Black Bear, so the app loaded it; check the motor.` };
   }
-  const whole = rankMatches(want, diameterMm, motors, manufacturer, () => true, context);
+  const rank = (name: string, maker: string | undefined, admit: (m: MotorDbEntry) => boolean) =>
+    rankMatches(name, diameterMm, motors, maker, admit, context, identity);
+  const whole = rank(want, manufacturer, () => true);
   if (whole && want === 'g80' && (!manufacturer?.trim() || /^(unknown|custom)$/i.test(manufacturer.trim()))) {
     const target = motors.find(m => m.motorId === MOTOR_MATCH_POLICY.aeroTechG80);
     if (target && fits(target) && equivalentG80(whole.motor, target)) whole.curveEquivalent = target;
@@ -958,10 +963,10 @@ export function matchDbMotor(
   const exact = motors.filter(m => impulsePrefixOf(m) === ns && fits(m) && namesByCommonAndPropellant(named, m));
   const complete = /[- _]\d+[a-z]?$/i.test(named);
   if (complete && exact.length === 1) {
-    return rankMatches(named, diameterMm, motors, undefined, m => m === exact[0], context);
+    return rank(named, undefined, m => m === exact[0]);
   }
-  return rankMatches(named, diameterMm, motors, manufacturer, (m) => impulsePrefixOf(m) === ns, context)
-    ?? rankMatches(named, diameterMm, motors, manufacturer, (m) => impulseAgrees(m, ns), context);
+  return rank(named, manufacturer, (m) => impulsePrefixOf(m) === ns)
+    ?? rank(named, manufacturer, (m) => impulseAgrees(m, ns));
 }
 
 /** matchDbMotor for one spelling of the reference, over the rows `admit` lets in. */
@@ -972,6 +977,7 @@ function rankMatches(
   manufacturer: string | undefined,
   admit: (m: MotorDbEntry) => boolean,
   context?: MotorMatchContext,
+  identity: { digestOwners?: readonly string[]; diameterToleranceMm?: number; unique?: boolean } = {},
 ): DbMotorMatch | null {
   const looseWant = loose(want);
   // A catalogue designation begins the reference. One with no digit in it —
@@ -1024,7 +1030,7 @@ function rankMatches(
     return standing(m) > 0 && common !== '' && (common === want || prefixWithoutSplit(common, want));
   });
   const scored = motors
-    .filter((m) => (diameterMm === undefined || Math.abs(m.diameter - diameterMm) <= 1.5) && admit(m))
+    .filter((m) => (diameterMm === undefined || Math.abs(m.diameter - diameterMm) <= (identity.diameterToleranceMm ?? 1.5)) && admit(m))
     .map((m) => { const s = standing(m); return { m, tier: tierOf(m), maker: s > 0, direct: s }; })
     .filter(({ m, tier, maker }) => tier >= 0 && (tier < 4 || maker)
       // Capacity disambiguates the reviewed J360SK collision. A global filter
@@ -1050,20 +1056,33 @@ function rankMatches(
     && (s.tier <= 1 ? ownBest >= 4 : ownBest === Infinity && byPropellantName.has(s.m)));
   const candidates = keep ? scored.filter((s) => s.maker) : scored;
   if (candidates.length === 0) return null;
+  // A relaxed dimension match is safe only when it leaves one possible row,
+  // including rows with nearly identical impulse that are not listed as rivals.
+  if (identity.unique && candidates.length !== 1) return null;
   const delayNamed = context?.explicitDelay === 'plugged' ? 'p'
     : context?.explicitDelay !== undefined ? String(context.explicitDelay)
       : want.split(SEPARATORS).slice(1).map((t) => t === 'p' ? 'p' : /^(\d+)[a-z]?$/.exec(t)?.[1]).find(Boolean);
   const fitsDelay = (m: MotorDbEntry): boolean =>
     delayNamed !== undefined && (m.delays ?? '').split(',').map((d) => d.trim().toLowerCase()).includes(delayNamed);
-  const keyed = candidates.map(({ m, tier, maker, direct }) => ({ m, tier, maker, direct, delay: fitsDelay(m), named: !byCommon.has(m) }));
+  const keyed = candidates.map(({ m, tier, maker, direct }) => ({ m, tier, maker, direct, delay: fitsDelay(m), named: !byCommon.has(m),
+    raw: m.designation.trim().toLowerCase() === want }));
   keyed.sort((a, b) => a.tier - b.tier
     || Number(b.maker) - Number(a.maker)
     || Number(b.delay) - Number(a.delay)
     || Number(b.named) - Number(a.named)
     || b.direct - a.direct
+    || Number(b.raw) - Number(a.raw)
     || Number(isAvailable(b.m)) - Number(isAvailable(a.m)));
-  const best = keyed[0]!;
-  const rivals = keyed.slice(1)
+  let best = keyed[0]!;
+  // Digest ownership chooses between otherwise equivalent name/maker/delay
+  // matches from the same maker, before raw spelling and availability. Unreadable/unknown/shared
+  // digests establish no unique identity and leave the usual ranking intact.
+  const owners = keyed.filter(k => k.tier === best.tier && k.maker === best.maker && k.delay === best.delay
+    && k.named === best.named && k.direct === best.direct
+    && manufacturerMatches(k.m.manufacturerAbbrev, best.m.manufacturerAbbrev) && identity.digestOwners?.includes(k.m.motorId));
+  if (owners.length === 1) best = owners[0]!;
+  const digestPicked = owners.length === 1;
+  const rivals = keyed.filter(k => k !== best && !digestPicked && k.raw === best.raw)
     .filter((k) => k.tier === best.tier && k.maker === best.maker && k.delay === best.delay && k.named === best.named
       && (Math.abs(k.m.diameter - best.m.diameter) > 1.5
         || Math.abs(k.m.totImpulseNs - best.m.totImpulseNs) > 0.03 * Math.max(k.m.totImpulseNs, best.m.totImpulseNs)))
@@ -1072,7 +1091,7 @@ function rankMatches(
   // named propellant; its 38 mm J360 has none in the catalogue. Capacity is
   // not identity: a 54 mm mount can carry the 38 mm motor in an adapter.
   if (/^j360[- _]*sk$/i.test(want) && best.m.manufacturerAbbrev === 'Cesaroni') {
-    for (const k of keyed.slice(1)) if (k.m.manufacturerAbbrev === 'Cesaroni'
+    for (const k of keyed.filter(k => k !== best)) if (k.m.manufacturerAbbrev === 'Cesaroni'
       && k.m.commonName === 'J360' && !rivals.includes(k.m)) rivals.push(k.m);
   }
   // A common name followed by letters nothing reads is taken only when it can
@@ -1120,7 +1139,9 @@ function rankMatches(
  *
  *   0. the designation exactly, raw or display, or once the separators that
  *      stand between letters are dropped ({@link looseDesignation}, which
- *      keeps one between two digits or before a plugged “P”) — Loki's “M900-LR”
+ *      keeps one between two digits or before a plugged “P”). Among otherwise
+ *      equal candidates, unique bundled-digest ownership takes priority, then
+ *      raw-exact spelling, then availability — Loki's “M900-LR”
  *      is a RockSim file's “M900LR”. That alone moves 393 lookups across the
  *      1,070-file corpus (the owner's RockSim collection, the tester uploads,
  *      the fixtures), 387 of them Loki's: 385 matched nothing, and in the

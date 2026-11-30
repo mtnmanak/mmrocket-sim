@@ -167,6 +167,8 @@ export interface MotorMatchDeps {
   findDb?: typeof findDbMotor;
   /** Keep match tiers, rivals and curve-equivalence policy on the chosen rows (2026-10-01). */
   catalogue?: MotorDbEntry[];
+  /** Positive bundled-curve ownership, injectable without a network or a fixed catalogue. */
+  digestOwners?: typeof bundledDigestOwners;
   exMotors?: ExMotor[];
   /**
    * `digest` is the file's own motor `<digest>`, when it has one: the curve
@@ -271,24 +273,33 @@ export async function matchImportedMotor(
   ref: OrkMotorRef,
   deps: MotorMatchDeps = {},
 ): Promise<MotorMatchResult> {
+  const digestOwners = ref.exMotorId === undefined && ref.digest
+    ? await (deps.digestOwners ?? bundledDigestOwners)(ref.digest) : [];
   // An open resolves each motor's row, then waits for its curve, and an
   // automatic catalogue check can install during that wait — the same race
   // as the starter's (loadCatalogueMotor): the opened motor landed with the
   // pre-check row. Only the live catalogue moves; a caller's own does not,
   // and an embedded EX reference never looks at the catalogue at all.
   const live = deps.catalogue || ref.exMotorId !== undefined ? null : getCatalogue();
-  const before = live && JSON.stringify(resolveDbRow(ref, deps));
-  const first = await matchImportedMotorOnce(ref, deps);
-  if (!live || getCatalogue() === live || JSON.stringify(resolveDbRow(ref, deps)) === before) return first;
-  return matchImportedMotorOnce(ref, deps);
+  const before = live && JSON.stringify(resolveDbRow(ref, deps, digestOwners));
+  const first = await matchImportedMotorOnce(ref, deps, digestOwners);
+  if (!live || getCatalogue() === live || JSON.stringify(resolveDbRow(ref, deps, digestOwners)) === before) return first;
+  return matchImportedMotorOnce(ref, deps, digestOwners);
 }
 
 /** The catalogue row a reference resolves to, and how (null `how` when the caller injected findDb). */
-function resolveDbRow(ref: OrkMotorRef, deps: MotorMatchDeps): { how: DbMotorMatch | null; dbMatch: MotorDbEntry | null; conflict: boolean } {
+export function resolveDbRow(ref: OrkMotorRef, deps: MotorMatchDeps = {}, digestOwners: readonly string[] = []): { how: DbMotorMatch | null; dbMatch: MotorDbEntry | null; conflict: boolean } {
   // RockSim refs carry no motor diameter (0) — match by designation only.
   const diameterMm = ref.diameter > 0 ? ref.diameter * 1000 : undefined;
   const outcome: { conflict?: boolean } = {};
-  const how = deps.findDb ? null : matchDbMotor(ref.designation, diameterMm, deps.catalogue, ref.manufacturer, ref.matchContext, deps.units, outcome);
+  let how = deps.findDb ? null : matchDbMotor(ref.designation, diameterMm, deps.catalogue, ref.manufacturer, ref.matchContext, deps.units, outcome, { digestOwners });
+  if (!deps.findDb && !how && !outcome.conflict && diameterMm !== undefined) {
+    how = matchDbMotor(ref.designation, diameterMm, deps.catalogue, ref.manufacturer, ref.matchContext, deps.units, outcome,
+      { digestOwners, diameterToleranceMm: 5, ...(ref.length > 0 ? { lengthMm: ref.length * 1000 } : {}), unique: true });
+    if (how) how.reason = [how.reason,
+      `The file gives a motor diameter of ${noticeQuantity('motorDimensions', ref.diameter, deps.units ?? INITIAL_UNITS)}, but this catalogue motor is ${noticeQuantity('motorDimensions', how.motor.diameter / 1000, deps.units ?? INITIAL_UNITS)} — a difference of ${noticeQuantity('motorDimensions', Math.abs(how.motor.diameter - diameterMm) / 1000, deps.units ?? INITIAL_UNITS)}. A different motor can change thrust, mass and flight results.`]
+      .filter(Boolean).join(' ');
+  }
   const dbMatch = deps.findDb
     ? (ref.matchContext ? deps.findDb(ref.designation, diameterMm, undefined, ref.manufacturer, ref.matchContext)
       : deps.findDb(ref.designation, diameterMm, undefined, ref.manufacturer))
@@ -299,6 +310,7 @@ function resolveDbRow(ref: OrkMotorRef, deps: MotorMatchDeps): { how: DbMotorMat
 async function matchImportedMotorOnce(
   ref: OrkMotorRef,
   deps: MotorMatchDeps,
+  digestOwners: readonly string[],
 ): Promise<MotorMatchResult> {
   const fetchSpec = deps.fetchSpec ?? ((motor, delay, digest) => fetchMotorSpec(motor, delay, undefined, { digest, units: deps.units }));
 
@@ -331,7 +343,7 @@ async function matchImportedMotorOnce(
     }
   }
 
-  const resolved = resolveDbRow(ref, deps);
+  const resolved = resolveDbRow(ref, deps, digestOwners);
   if (resolved.conflict) {
     return { note: `Motor ${noteField(ref.designation, 160)}: folded simulations supply motor mass and burn-time evidence that does not agree on a motor. No motor was loaded; check the original simulations and choose the motor.`, missing: 'database' };
   }
@@ -392,7 +404,7 @@ async function matchImportedMotorOnce(
       // catalogue spellings must survive; Save/share/recovery are synchronous.
       if (identity.orkDigest) {
         const loadedRow = dbMatch;
-        const owners = await bundledDigestOwners(identity.orkDigest);
+        const owners = digestOwners;
         const equivalent = (id: string): boolean => {
           if (id === loadedRow.motorId) return true;
           const owner = getCatalogue().find(m => m.motorId === id) ?? MOTOR_DB.find(m => m.motorId === id);

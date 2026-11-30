@@ -7,7 +7,7 @@ import { ownEntry } from './ownEntry.js';
 import { hasSimulationExtensions } from './orkExtensions.js';
 import { restoreConfigLabels } from './motorLabels.js';
 import { restoreExMotors, type ExMotor } from './exMotors.js';
-import type { RepairedMotorSpec } from './thrustcurve.js';
+import { bundledDigestOwners, type RepairedMotorSpec } from './thrustcurve.js';
 import { launchFieldLabels } from './formatLoss.js';
 import type { RocketTree } from '@online-openrocket/engine';
 import type { MountMotor, SavedConfig } from '../model/design.js';
@@ -18,8 +18,8 @@ import type { NoticeSeverity } from '../components/NoticeBar.js';
 import { designFingerprint, type DesignSnapshot } from './dirtyState.js';
 import { LEGACY_PAD_MASS_KEY } from './hardwareMass.js';
 import type { Sequencer } from './latestWins.js';
-import { matchImportedMotor, withMountCount, type MotorMatchResult } from './motorMatch.js';
-import { getCatalogue, matchDbMotor } from './motorDb.js';
+import { matchImportedMotor, resolveDbRow, withMountCount, type MotorMatchResult } from './motorMatch.js';
+import { getCatalogue } from './motorDb.js';
 import {
   fmtStepS, type MeasuredFigures, type OrkFlightConfig, type OrkImportResult, type OrkMotorRef,
   type OrkTreeImportResult,
@@ -197,14 +197,13 @@ export async function resolveImportMotors(
   match: (ref: OrkMotorRef) => Promise<MotorMatchResult> = matchImportedMotor,
 ): Promise<ResolvedImportMotors> {
   let catalogue = getCatalogue();
+  const owners = new Map<string, readonly string[]>();
   const row = (ref: OrkMotorRef) => {
-    const outcome: { conflict?: boolean } = {};
-    const match = matchDbMotor(ref.designation, ref.diameter > 0 ? ref.diameter * 1000 : undefined,
-      undefined, ref.manufacturer, ref.matchContext, undefined, outcome);
-    return JSON.stringify({ match, conflict: outcome.conflict === true });
+    return JSON.stringify(resolveDbRow(ref, {}, ref.digest ? owners.get(ref.digest) : undefined));
   };
   const matches: { ref: OrkMotorRef; before: string | undefined; apply: (result: MotorMatchResult) => void }[] = [];
   const resolve = async (ref: OrkMotorRef, apply: (result: MotorMatchResult) => void) => {
+    if (ref.exMotorId === undefined && ref.digest && !owners.has(ref.digest)) owners.set(ref.digest, await bundledDigestOwners(ref.digest));
     const before = ref.exMotorId === undefined ? row(ref) : undefined;
     apply(await match(ref));
     if (ref.exMotorId === undefined) matches.push({ ref, before, apply });

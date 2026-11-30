@@ -18,6 +18,7 @@ import {
 import { createSequencer } from './latestWins.js';
 import { updateNode } from '../tree/treeModel.js';
 import { retireLoadoutNote } from './motorAssignment.js';
+import { bundledSimFiles } from './thrustcurve.js';
 
 /**
  * What an Open, a configuration switch and ✕ New put on screen (audit
@@ -235,6 +236,37 @@ describe('resolveImportMotors — the awaits of an open', () => {
       }
       expect(match.mock.calls.filter(([r]) => r.exMotorId !== undefined)).toHaveLength(1);
       expect(match).toHaveBeenCalledTimes(5);
+    } finally { setCatalogueOverlay(null); }
+  });
+
+  it('fingerprints the digest-selected row when a later mount changes the catalogue', async () => {
+    let original = MOTOR_DB[0]!;
+    let digest: string | undefined;
+    for (const row of MOTOR_DB) {
+      digest = (await bundledSimFiles(row.motorId)).flatMap(f => f.digests ?? [])[0];
+      if (digest) { original = row; break; }
+    }
+    expect(digest).toBeDefined();
+    const owner = { ...original, manufacturerAbbrev: 'AeroTech', designation: 'HP-C999MOT', commonName: 'C999MOT' };
+    const raw = { ...owner, motorId: 'mot:fingerprint:raw', designation: 'C999MOT' };
+    const other = { ...owner, designation: 'D999MOT', commonName: 'D999MOT' };
+    const install = (after: typeof owner) => setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE,
+      fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length + 1, added: [raw], removed: [], rejected: [],
+      changed: [{ motorId: original.motorId, before: original, after, fields: ['designation', 'commonName', 'manufacturerAbbrev'] }] });
+    const reference: OrkMotorRef = { designation: raw.designation, manufacturer: raw.manufacturerAbbrev,
+      diameter: raw.diameter / 1000, length: raw.length / 1000, delay: 5, digest };
+    const imported: ImportedDesign = { name: 'digest rows', tree: podTree(), notes: [], motors: { first: reference, second: reference } };
+    const match = vi.fn(async (r: OrkMotorRef) => {
+      const result = await matchImportedMotor(r, { exMotors: [], fetchSpec: async m => motor(m.designation).spec });
+      if (match.mock.calls.length === 2) install(other);
+      return result;
+    });
+    try {
+      install(owner);
+      const out = await resolveImportMotors(imported, match);
+      expect(out.working.first!.motor?.meta.motorId).toBe(raw.motorId);
+      expect(out.working.second!.motor?.meta.motorId).toBe(raw.motorId);
+      expect(match).toHaveBeenCalledTimes(4);
     } finally { setCatalogueOverlay(null); }
   });
 

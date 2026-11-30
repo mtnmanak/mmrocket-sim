@@ -107,7 +107,7 @@
     "services/motorDb.ts": 1,
     "services/motorFitWarnings.ts": 3,
     "services/motorLinkOpen.ts": 3,
-    "services/motorMatch.ts": 1,
+    "services/motorMatch.ts": 4,
     "services/motorMass.ts": 1,
     "services/noteExplanations.ts": 50,
     "services/notices.ts": 3,
