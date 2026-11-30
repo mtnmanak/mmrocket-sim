@@ -354,14 +354,15 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     parts(n => planar(n) && losesTrailingEdge(n) && n['airfoilSection'] !== 'doublewedge', 'Fin trailing edge is not kept');
     parts(n => n['motorMount'] === true || n['caseAirframe'] === true || nonzero(n, 'motorOverhang'),
       'Motor mounts lose their identity, location, overhang and case-as-airframe setting');
+    const savedMotor = (m: OrkExportMotor) => !('cdx1Omission' in m && m.cdx1Omission);
     const launchDelayNoted = (m: OrkExportMotor) => Boolean(rasaeroManufacturerAbbrev(m.manufacturer))
       && (knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic') === 'automatic' && (m.ignitionDelay ?? 0) !== 0
       && nodesOf({ components: stages.slice(-1) }).some(n => overrideFor(input.motors, n.id ?? '') === m);
     const stageMotors = stages.map(s => nodesOf({ components: [s] }).flatMap(n => {
       const motor = overrideFor(input.motors, n.id ?? '');
-      return motor ? [motor] : [];
+      return motor && savedMotor(motor) ? [motor] : [];
     }));
-    for (const m of motors) {
+    for (const m of motors.filter(savedMotor)) {
       add(!rasaeroManufacturerAbbrev(m.manufacturer), `Motor “${noteField(m.designation)}” is omitted: its manufacturer has no supported RASAero engine abbreviation.`);
       add(m.delay !== undefined || Boolean(m.autoDelay), `Motor “${noteField(m.designation)}”: selected ejection delay (including plugged/Auto) is not kept; the reader chooses its own delay.`);
       const ignition = knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic';
@@ -395,7 +396,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       const bottom = nodesOf({ components: [stages[2]] });
       add(bottom.some(n => {
         const m = overrideFor(input.motors, n.id ?? '');
-        return m !== undefined && !launchDelayNoted(m) && (m.ignitionDelay ?? 0) !== 0;
+        return m !== undefined && savedMotor(m) && !launchDelayNoted(m) && (m.ignitionDelay ?? 0) !== 0;
       }), 'Bottom-stage ignition delay is not kept; Booster2 has no ignition-delay field.');
     }
     parts(n => n.type === 'launchlug', 'Launch lugs lose placement, spacing, walls and extra instances; only the first lug’s size on each supported sustainer tube is kept, and booster lugs are omitted');

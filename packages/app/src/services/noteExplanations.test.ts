@@ -3,6 +3,12 @@ import { expect, it } from 'vitest';
 import { explanationFor, importNoteCode, NOTE_EXPLANATIONS, staticWarningCode } from './noteExplanations.js';
 import { WARNING_LABEL } from './simWarnings.js';
 
+it('RAS r2 F4-3 requires a separate design copy before deleting an excluded booster', () => {
+  const remedy = explanationFor('I12.booster-excluded').remedy;
+  expect(remedy).toContain('separate copy of the design');
+  expect(remedy).toContain('removes it from every flight configuration');
+});
+
 it('OR2611-1 explains fixed recovery lengths and the main-body measurement in plain words', () => {
   const help = explanationFor('I07.auto-recovery-length');
   expect(help.meaning).toContain('fixed numbers');

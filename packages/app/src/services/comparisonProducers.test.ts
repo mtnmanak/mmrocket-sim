@@ -1,3 +1,12 @@
+// RAS r2 inventory review: rasaeroFile 278 -> 277 removes the misleading
+// "default instead" literal. Numeric replay and int32 syntax/range guards
+// introduce no comparison-copy producer or flight tolerance. M3 covers
+// duplicate setters, nested numeric content, int32 overflow and valid syntax.
+// RAS inventory review (2026-11-30): rasaeroFile 275 -> 278 adds the engine
+// XML selector and the omitted <LERadius> caution with its unit formatter.
+// Scope exemptions: selector syntax and loss disclosure, no flight threshold
+// or tolerance changes. rasaeroFile.M3 covers positive, zero, negative and
+// retained airfoil radii, plus an unreadable engine's later mass correction.
 // KS2 r3 inventory review: typed-exit loading/fallback copy adds no measured
 // comparison producer or safety threshold. Relative-area provenance and rebuild
 // keys compare captured inputs, not measured results. Projection, App/headless
@@ -973,7 +982,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/batchSweep.ts': reviewedCensus.app['services/batchSweep.ts'] + 2,
     'services/shareLink.ts': reviewedCensus.app['services/shareLink.ts'] + 1,
     'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] - 1,
-    'services/rasaeroFile.ts': 275,
+    'services/rasaeroFile.ts': 277,
     'services/orkFile.ts': 560,
     'services/rocksimFile.ts': 311,
     'services/formatLoss.ts': 8,

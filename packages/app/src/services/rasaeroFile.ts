@@ -448,7 +448,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
    */
   const unreadable = new Map<string, string>();
   /**
-   * `xmlNum` with the substitution made VISIBLE. xmlNum cannot tell "the field
+   * A numeric setter replay with the substitution made VISIBLE. xmlNum cannot tell "the field
    * is absent" from "the field is there and unreadable" — both land on the
    * caller's fallback, and this importer's fallbacks are real-looking
    * dimensions, not sentinels (Diameter 4 in, Length 12 in, Chord 4 in,
@@ -463,16 +463,23 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
    * unreadable is collected here and reported once per tag at the end, the
    * same `notes` mechanism every other lossy branch in this importer uses.
    */
-  const num = (el: XmlElement, tag: string, fb: number): number => {
-    const element = el.querySelector(`:scope > ${tag}`);
-    if (!element) return fb;
-    const raw = element.textContent?.trim() ?? '';
-    // parseDecimal, the parser xmlNum itself uses: with `Number(raw)` here a
-    // "0x10" would pass this test and still fall back below, silently.
-    if (!Number.isFinite(parseDecimal(raw)) && !unreadable.has(tag)) {
-      unreadable.set(tag, noteField(raw, 40) || '(blank)');
+  const num = (el: XmlElement, tag: string, fb: number, integer = false): number => {
+    let value = fb;
+    // Replay direct fields in order, retaining the previous valid setter.
+    // Keep the last-valid/leaf-only read and its receipt together so they
+    // cannot inspect different occurrences (including an unreadable last one).
+    for (const element of el.querySelectorAll(`:scope > ${tag}`)) {
+      const nested = element.children.length > 0;
+      const raw = nested ? '(element content)' : element.textContent?.trim() ?? '';
+      const parsed = nested ? NaN : parseDecimal(raw);
+      // Java Integer.parseInt accepts signed decimal integers in int range,
+      // never fractions, integer-valued decimals, or exponent notation.
+      const valid = Number.isFinite(parsed) && (!integer
+        || (/^[+-]?\d+$/.test(raw) && parsed >= -2147483648 && parsed <= 2147483647));
+      if (valid) value = parsed;
+      else if (!unreadable.has(tag)) unreadable.set(tag, noteField(raw, 40) || '(blank)');
     }
-    return xmlNum(el, tag, fb);
+    return value;
   };
   const surfaceStr = text(design, ':scope > Surface');
   const surfaceKey = Object.keys(SURFACE_TO_FINISH).find(key => key.toLowerCase() === surfaceStr?.toLowerCase());
@@ -500,7 +507,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       type: onTransition ? 'freeformfinset' : 'trapezoidfinset',
       id: freshId(),
       name: 'Fins',
-      finCount: Math.max(1, Math.round(num(finEl, 'Count', 3))),
+      finCount: Math.max(1, num(finEl, 'Count', 3, true)),
       thickness: num(finEl, 'Thickness', 0.125) / IN,
       // RASAero fin Location = front edge from the tube's BOTTOM.
       position: { method: 'bottom', offset: rootChord - locIn / IN },
@@ -546,6 +553,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       const cs = CROSS_SECTIONS[sectionName.toLowerCase()];
       fin['crossSection'] = cs ?? (sectionName ? 'airfoil' : 'square');
       if (!cs && sectionName) cautionNote(notes, 'I04.fin-section', `Unknown RASAero fin section “${noteField(sectionName)}” — imported as Airfoil (pointed); this changes fin drag and mass, so check the fin cross-section.`);
+      const ler = num(finEl, 'LERadius', 0);
+      if (ler > 0) cautionNote(notes, 'I04.fin-section', `“${noteField(nameOr(fin, 'Fins'))}”: <LERadius> ${noticeQuantity('length', ler / IN, units)} is not used for the “${noteField(sectionName || 'Square')}” fin section. Its leading-edge bluntness drag is not flown; check the fin section before trusting the flight.`);
     }
     (parentNode.children ??= []).push(fin);
   };
@@ -698,7 +707,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
           shape: mapped.shape,
         };
         const power = num(el, 'PowerLaw', NaN);
-        const param = mapped.shape === 'power' && !Number.isNaN(power) ? power : mapped.param;
+        const param = shapeKey === 'Power Law' && !Number.isNaN(power) ? power : mapped.param;
         if (param !== undefined) nose['shapeParameter'] = param;
         const blunt = num(el, 'BluntRadius', 0);
         if (blunt > 0) {
@@ -1069,7 +1078,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       // which sets CD literally: real RASAero mains use 0 for an unset Cd.
       // Flying those as zero drag would remove the main's recovery drag.
       if (cd === 0) {
-        cautionNote(notes, 'I04.recovery-cd', `The RASAero file gives ${noteField(chute.name ?? 'Parachute')} a drag coefficient of 0, which RASAero uses for an unset value; the app uses its automatic Cd of 0.8; enter the canopy's Cd if you know it.`,
+        cautionNote(notes, 'I04.recovery-cd', `The RASAero file gives ${noteField(nameOr(chute, 'Parachute'))} a drag coefficient of 0, which RASAero uses for an unset value; the app uses its automatic Cd of 0.8; enter the canopy's Cd if you know it.`,
           { part: chute.name });
       }
       if (eventType === 'Altitude') {
@@ -1275,7 +1284,9 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     if (!Number.isFinite(value)) return null;
     if (value < 0) {
       // A negative dimension is refused, never converted to durable OFF.
-      unreadable.set(tag, noteField(el.querySelector(`:scope > ${tag}`)?.textContent?.trim() ?? '', 40));
+      const selected = Array.from(el.querySelectorAll(`:scope > ${tag}`))
+        .filter(field => field.children.length === 0 && Number.isFinite(parseDecimal(field.textContent))).at(-1);
+      unreadable.set(tag, noteField(selected?.textContent?.trim() ?? '', 40));
       return null;
     }
     return value;
@@ -1608,6 +1619,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
      *  it — nothing is mounted there, so the figure is right for what flies, but
      *  the user has to know it is not a dry airframe mass. */
     const motorless: string[] = [];
+    let backedOut = false;
     /** The overridden stage mass the CG pass divides by; undefined = not overridden. */
     const overrideMassKg: (number | undefined)[] = [];
 
@@ -1664,7 +1676,12 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         const hasCg = cg[i] > 0 && (i === 0 || cgAbove > 0);
         if (!hasWt && !hasCg) continue;
 
-        const slot = motor[i];
+        const rawEngine = text(overrideSim, `:scope > ${['SustainerEngine', 'Booster1Engine', 'Booster2Engine'][i]!}`);
+        // A named but unreadable engine has no mounted reference either. Keep
+        // its designation solely to reconcile the stated figures on a later pick.
+        const unreadEngine = motor[i] === null && rawEngine && !rawEngine.includes('NoThrust')
+          ? rawEngine.replace(/\s+\([^()]*\)$/, '').trim() : null;
+        const slot = unreadEngine ? 'absent' : motor[i];
         if (slot === 'unknown') {
           // The entry exists but publishes no loaded weight, and the download may
           // still supply one — so this motor could be mounted with a real mass we
@@ -1688,7 +1705,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         /**
          * The designation whose weight the stated figures still carry, or null.
          *
-         * `slot === 'absent'` ALONE (2026-09-08, from review). It was gated on
+         * A missing or unreadable named motor, independently of `hasWt`. It was gated on
          * `hasWt` too, which tied the mark to the mass half — but the CG half is
          * motor-inclusive in exactly the same way and lands on its own path
          * below, so a stage stating a CG and no usable weight got a launch CG
@@ -1699,10 +1716,10 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
          * actually landed.
          */
         const unbacked = slot === 'absent'
-          ? (chosen?.motors[aftTube(st)?.id ?? '']?.designation ?? null)
+          ? (chosen?.motors[aftTube(st)?.id ?? '']?.designation ?? unreadEngine)
           : null;
         if (slot === 'absent' && hasWt) {
-          motorless.push(`${stageName(i)}: “${noteField(unbacked ?? '?')}” isn’t in the motor database, so `
+          motorless.push(`${stageName(i)}: ${unreadEngine ? `the motor entry “${noteField(rawEngine!)}” could not be read` : `“${noteField(unbacked ?? '?')}” isn’t in the motor database`}, so `
             + `no motor is loaded on it and the stated ${lbTxt(wt[i])} is used as it stands — `
             + 'it still includes that motor’s weight.');
         }
@@ -1739,6 +1756,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
               // this closes (+79 % on the pad). Nothing else in the app writes
               // this key, and no stage with a catalogued motor ever carries it.
               if (unbacked !== null) st[OVERRIDE_INCLUDES_MOTOR] = unbacked;
+              if (m) backedOut = true;
               massDetail[i] = `${lbTxt(wt[i])}${m ? ` − ${noteField(m.label)} ${lbTxt(m.massKg)}` : ''}`
                 + `${above > 0 ? ` − ${lbTxt(above)} above` : ''} = ${lbTxt(dry)}`;
             } else {
@@ -1795,6 +1813,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         // this CG override is a LAUNCH CG and still holds that motor's moment.
         // Idempotent — the mass branch usually set it already.
         if (unbacked !== null) st[OVERRIDE_INCLUDES_MOTOR] = unbacked;
+        if (m) backedOut = true;
         cgDetail[i] = `CG ${inTxt(stageCg)}${i > 0 ? ' from its own front' : ''}`;
       }
     }
@@ -1813,15 +1832,15 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       return [s.id!, snapshot];
     }));
-    return { values, massDetail, cgDetail, skipped, motorless, overrideMassKg };
+    return { values, massDetail, cgDetail, skipped, motorless, overrideMassKg, backedOut };
   };
   // Keep each simulation's cautions beside its figures, so a later switch
   // cannot silently install a rejected weight (audit 2026-10-11, S1c-3).
   const overrideNotes = ({ skipped, motorless }: { skipped: string[]; motorless: string[] }): string[] => [
     ...(skipped.length ? ['NOT applied from the RASAero simulation, because the numbers don’t support an override '
       + `— these stages keep the computed ${noticeQuantity('length', 0.002, units, { preserveSmall: false })}-wall mass and CG: ${skipped.join(' ')}`] : []),
-    ...(motorless.length ? ['Applied WITH the motor still included, because the file names a motor that isn’t in '
-      + `the database — nothing is loaded on those stages, so the figure is right for the rocket as it `
+    ...(motorless.length ? ['Applied WITH the motor still included, because the file’s motor could not be loaded '
+      + `— nothing is loaded on those stages, so the figure is right for the rocket as it `
       + `stands here: ${motorless.join(' ')} If you load that motor later — Browse motor database takes `
       + 'an .eng or .rse file — the app takes its weight back out of the stage mass and CG first, so it '
       + 'is never counted twice.'] : []),
@@ -1837,7 +1856,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       if (i === 0 || (text(sim, `:scope > IncludeBooster${i}`) ?? 'false').toLowerCase() === 'true') continue;
       const note = `${noteField(nameOr(stage, `Stage ${i + 1}`))} is excluded in RASAero simulation ${simNumbers.get(c.id)!}. `
         + 'In the app it flies along unpowered, adding drag and mass, so the flight differs from RASAero. '
-        + 'To match RASAero, delete that stage in the Design tab.';
+        + 'To match RASAero, save a separate copy of the design, then delete that stage in the Design tab of the copy. Deleting it in this design removes it from every flight configuration.';
       excludedStageNotes.add(note);
       c.stageMassNotes.push(note);
     }
@@ -1898,7 +1917,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   // downstream of it, so it outranks the 2 mm-wall caveat below.
   if (unreadable.size > 0) {
     cautionNote(notes, 'I04.unreadable-numbers', `Could not read ${unreadable.size} number${unreadable.size === 1 ? '' : 's'} in this file, `
-      + 'so the import used its own default instead — check these dimensions before trusting any '
+      + 'so the import kept the previous valid value or its default — check these fields before trusting any '
       + `result: ${[...unreadable].map(([tag, raw]) => `<${tag}> “${noteField(raw)}”`).join(', ')}. `
       + 'A comma decimal separator (“2,5” for 2.5) is the usual cause: RASAero II writes numbers in '
       + 'the format of the machine it ran on. Re-saving the file on a machine set to a period '
@@ -1959,7 +1978,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   });
   if (appliedParts.length > 0) {
     const simTxt = chosenSimNr !== undefined ? `simulation ${chosenSimNr}` : 'the RASAero simulation';
-    cautionNote(notes, 'I17.stage-overrides', `Applied from ${simTxt}, as stage overrides with the motor backed out (desktop OpenRocket `
+    cautionNote(notes, 'I17.stage-overrides', `Applied from ${simTxt}, as stage overrides${selected.backedOut ? ' with the motor backed out where its weight and moment were known' : ''} (desktop OpenRocket `
       + `uses this method when it can import the file; hand-edited numeric fields can prevent that): ${appliedParts.join('; ')}. Each replaces the computed mass or CG for that whole `
       + `stage — clear it under Overrides to go back to the ${noticeQuantity('length', 0.002, units)}-wall geometry.`);
   }
@@ -2070,6 +2089,8 @@ export interface Cdx1ExportEngine {
   /** Fixed/provisional charge delay, used to translate charge-relative staging. */
   delay?: number;
   autoDelay?: boolean;
+  /** A motor absent from the loaded weight must never be written as an engine. */
+  cdx1Omission?: 'unmatched' | 'refused';
 }
 
 export interface Cdx1ExportInput {
@@ -2093,9 +2114,9 @@ export interface Cdx1ExportInput {
    */
   machAlt?: MachAltTable;
   /**
-   * Assigned motors keyed by mount node id — App's exportMotorsMap() works
-   * verbatim. Only read when engine export is enabled (CDX1_ENGINE_EXPORT):
-   * each stage's sole physical motor becomes its Engine string.
+   * Export motors keyed by mount node id. App's exportMotorsMap() marks
+   * unresolved/refused motors for omission: only motors included in the
+   * loaded weight may become an Engine string (CDX1_ENGINE_EXPORT).
    */
   motors?: Record<string, Cdx1ExportEngine>;
   /** Engine-string override for tests and file generation; defaults to the
@@ -2463,8 +2484,13 @@ export function cdx1EngineSlots({ tree, motors, engineExport, notes }: Pick<Cdx1
     const seek = (nodes: ComponentNode[]) => {
       for (const n of nodes) {
         if (n.id && Object.hasOwn(motors, n.id) && motors[n.id]) {
-          found ??= motors[n.id];
-          motorCount += mountMotorCount(tree, n.id);
+          const candidate = motors[n.id]!;
+          if (candidate.cdx1Omission) {
+            notes?.push(`Motor “${noteField(candidate.designation)}” on “${noteField(nameOr(st, `Stage ${stIdx + 1}`))}”: its engine is not saved in .CDX1 because ${candidate.cdx1Omission === 'refused' ? 'the build refused it' : 'the file reference has no loaded motor'}. The launch weight does not include it; naming it would make the receiving program subtract its mass again. Resolve the motor before exporting it.`);
+          } else {
+            found ??= candidate;
+            motorCount += mountMotorCount(tree, n.id);
+          }
         }
         seek(n.children ?? []);
       }
@@ -2521,7 +2547,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     if (stageEngines.slice(i + 1).some(Boolean)) continue;
     const stage = stagesIn[i];
     const entries = (nodes: ComponentNode[]): Cdx1ExportEngine[] => nodes.flatMap(n => [
-      ...(n.id && motors?.[n.id] ? [motors[n.id]!] : []), ...entries(n.children ?? []),
+      ...(n.id && motors?.[n.id] && !motors[n.id]!.cdx1Omission ? [motors[n.id]!] : []), ...entries(n.children ?? []),
     ]);
     for (const motor of entries(stage?.children ?? [])) {
       if (slot.engine && knownIgnitionEvent(motor.ignitionEvent) === 'burnout') notes?.push(`Motor “${noteField(motor.designation)}” reopens at launch with no delay because there is no exported lower engine; its burnout trigger is not kept. This can turn an unlit motor into a lit motor and change the flight. Save .ork to keep the timing.`);
@@ -3211,7 +3237,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   const noteHardware = (nodes: ComponentNode[]): void => {
     for (const node of nodes) {
       if ((node['rasaeroHardware'] === 'railguide' || node['rasaeroHardware'] === 'launchshoe') && !writtenHardware.has(node)) {
-        notes?.push(`“${noteField(node.name ?? 'RASAero hardware')}”: its rail-guide or launch-shoe fields are not kept. Its drag settings, pair count, dimensions after rounding, or supported tube's single guide-pair slot cannot be represented there; only grouped protuberance frontal area on a sustainer body tube can be saved, subject to rounding and two plate-angle slots. Other locations lose any nonzero drag it has. Save .ork to keep the part and check predicted apogee before flying the exported file.`);
+        notes?.push(`“${noteField(nameOr(node, 'RASAero hardware'))}”: its rail-guide or launch-shoe fields are not kept. Its drag settings, pair count, dimensions after rounding, or supported tube's single guide-pair slot cannot be represented there; only grouped protuberance frontal area on a sustainer body tube can be saved, subject to rounding and two plate-angle slots. Other locations lose any nonzero drag it has. Save .ork to keep the part and check predicted apogee before flying the exported file.`);
       }
       noteHardware(node.children ?? []);
     }

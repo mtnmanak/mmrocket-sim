@@ -350,6 +350,36 @@ it('M3 saves real cumulative weights and CGs through the staged CDX1 Save action
   }
 }, 30_000);
 
+it('RAS r2 E4-1 omits a build-refused engine from CDX1 save and names it in the loss preview', async () => {
+  const tree = defaultTree();
+  const id = motorMounts(tree)[0]!.id!;
+  const row = (await Promise.all(MOTOR_DB.filter(m => m.manufacturerAbbrev === 'Estes')
+    .map(async m => await bundleHasCurve(m.motorId) ? m : null))).find(m => m !== null)!;
+  const motor = (await loadCatalogueMotor(row.manufacturerAbbrev, row.designation, 0))!;
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [id]: motor }, launch: DEFAULT_CONDITIONS,
+    savedAt: Date.now(), appVersion: APP_VERSION }));
+  const build = designBuild.buildDesign;
+  let dryMassKg = 0;
+  vi.spyOn(designBuild, 'buildDesign').mockImplementation((input, factory) => {
+    const result = build({ ...input, assigned: [] }, factory);
+    if (!('error' in result)) dryMassKg = result.info.mass;
+    return 'error' in result ? result : { ...result, motorFailures: [{ mountId: id, text: 'Rejected test motor' }] };
+  });
+  const host = await mountApp();
+  await saveAs(host, 'Save .CDX1', false);
+  await waitFor(() => !!host.querySelector('[role="dialog"]'), 'CDX1 loss preview');
+  const preview = host.querySelector('[role="dialog"]')!;
+  expect(preview.textContent).toContain(motor.spec.designation);
+  expect(preview.textContent).toMatch(/engine is not saved.*build refused it/);
+  await act(async () => { button(preview, 'Save .CDX1 anyway').click(); });
+  await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'refused-engine CDX1 save');
+  const xml = await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).text();
+  expect(xml).not.toContain('<SustainerEngine>');
+  expect(dryMassKg).toBeGreaterThan(0);
+  // Four decimal places in pounds allow less than 0.1 g of output rounding.
+  expect(Number(/<SustainerLaunchWt>([^<]+)/.exec(xml)![1]) / 2.20462262).toBeCloseTo(dryMassKg, 4);
+}, 30_000);
+
 it.each([1, 2])('M3 allows a failed-build CDX1 save only with one stage (%i stages)', async count => {
   const tree = defaultTree();
   tree.components = asStageNodes(tree);
