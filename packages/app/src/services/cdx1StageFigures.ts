@@ -22,8 +22,12 @@ export function cdx1StageFigures(
     walk(components);
     // Do not reset the engine here: the Design page's live handle still belongs to it.
     const rocket = OrkRocket.buildTree({ ...tree, components });
-    for (const [id, spec] of Object.entries(motors)) if (ids.has(id)) rocket.setMotorById(id, spec);
-    const info = rocket.staticInfo();
-    return { mass: info.mass, cg: info.cg };
+    try {
+      for (const [id, spec] of Object.entries(motors)) if (ids.has(id)) rocket.setMotorById(id, spec);
+      const info = rocket.staticInfo();
+      return { mass: info.mass, cg: info.cg };
+    } finally {
+      rocket.release();
+    }
   });
 }

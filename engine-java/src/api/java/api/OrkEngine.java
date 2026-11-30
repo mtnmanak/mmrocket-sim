@@ -63,6 +63,7 @@ import info.openrocket.core.util.WorldCoordinate;
 public final class OrkEngine {
 
     private static final Map<Integer, Object> HANDLES = new HashMap<>();
+    private static final Map<Integer, List<Integer>> DERIVED_HANDLES = new HashMap<>();
     private static int nextHandle = 1; // MONOTONIC: reset() never rewinds it - see unknownOrStale()
 
     private OrkEngine() {}
@@ -82,6 +83,31 @@ public final class OrkEngine {
         return h;
     }
 
+    private static int register(Object o, int parentHandle) {
+        int h = register(o);
+        DERIVED_HANDLES.computeIfAbsent(parentHandle, k -> new java.util.ArrayList<>()).add(h);
+        return h;
+    }
+
+    /** Frees only this rocket and every handle derived from it. Idempotent after reset. */
+    @JSExport
+    public static void releaseRocket(int rocketHandle) {
+        Object o = HANDLES.get(rocketHandle);
+        if (o == null) return;
+        if (!(o instanceof RocketCtx)) {
+            throw new IllegalArgumentException("Expected a rocket handle: " + rocketHandle);
+        }
+        List<Integer> pending = new java.util.ArrayList<>();
+        pending.add(rocketHandle);
+        for (int i = 0; i < pending.size(); i++) {
+            int handle = pending.get(i);
+            List<Integer> children = DERIVED_HANDLES.remove(handle);
+            if (children != null) pending.addAll(children);
+            HANDLES.remove(handle);
+        }
+        // nextHandle remains monotonic, so stale handles can never alias a new object.
+    }
+
     private static Object get(int handle) {
         Object o = HANDLES.get(handle);
         if (o == null) {
@@ -99,6 +125,7 @@ public final class OrkEngine {
     @JSExport
     public static void reset() {
         HANDLES.clear();
+        DERIVED_HANDLES.clear();
         // nextHandle is deliberately NOT rewound (audit 2026-09-22) - see unknownOrStale().
     }
 
@@ -338,7 +365,7 @@ public final class OrkEngine {
         nose.setThickness(thickness);
         setBulkMaterial(nose, materialDensity);
         ctx.stage.addChild(nose);
-        return register(nose);
+        return register(nose, rocketHandle);
     }
 
     /** Returns component handle (children like fins/mounts attach to it). */
@@ -349,7 +376,7 @@ public final class OrkEngine {
         BodyTube tube = new BodyTube(length, outerRadius, thickness);
         setBulkMaterial(tube, materialDensity);
         ctx.stage.addChild(tube);
-        return register(tube);
+        return register(tube, rocketHandle);
     }
 
     @JSExport
@@ -360,7 +387,7 @@ public final class OrkEngine {
         fins.setThickness(thickness);
         setBulkMaterial(fins, materialDensity);
         parent.addChild(fins);
-        return register(fins);
+        return register(fins, parentHandle);
     }
 
     /** Motor mount tube. Returns mount handle for setMotor(). */
@@ -375,7 +402,7 @@ public final class OrkEngine {
         setBulkMaterial(tube, materialDensity);
         parent.addChild(tube);
         tube.setMotorMount(true);
-        return register(tube);
+        return register(tube, parentHandle);
     }
 
     @JSExport
@@ -387,7 +414,7 @@ public final class OrkEngine {
             chute.setCD(dragCoefficient);
         }
         parent.addChild(chute);
-        return register(chute);
+        return register(chute, parentHandle);
     }
 
     // ---------- Motor ----------
@@ -1683,8 +1710,8 @@ public final class OrkEngine {
      * kept by a stale closure - silently addressed whatever was built next under
      * the same number (measured: a stale handle reported the NEW design's length).
      * The counter is now monotonic for the life of the module, so every number
-     * below it was issued, and since nothing frees a single handle, an issued
-     * number that is missing can only have been freed by reset(). 2^31 handles
+     * below it was issued, and a missing issued handle was released or reset.
+     * Release also frees the rocket's derived handles. 2^31 handles
      * would wrap; a session builds thousands.
      * <p>
      * Placed at the end of the file, with the edits above kept line-for-line, so
@@ -1693,7 +1720,7 @@ public final class OrkEngine {
     private static IllegalArgumentException unknownOrStale(int handle) {
         if (0 < handle && handle < nextHandle) {
             return new IllegalArgumentException("stale engine handle " + handle
-                    + ": the engine was reset after it was built - rebuild the rocket");
+                    + ": released or reset after it was built - rebuild the rocket");
         }
         return new IllegalArgumentException("Unknown handle: " + handle);
     }

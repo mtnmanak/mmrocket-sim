@@ -1126,26 +1126,31 @@ export function bodyDragReference(tree: RocketTree): BodyDragReference {
   let probed: BodyDragReference | null = null;
   probing = true;
   try {
-    const sweep = OrkRocket.buildTree(engineTree(stripped)).dragSweep({
-      machMin: PROTUBERANCE_REF_MACH, machMax: PROTUBERANCE_REF_MACH, machStep: 1, aoaDeg: 0,
-    });
-    const total = sweep.powerOff.total[0];
-    const base = sweep.powerOff.base[0];
-    // A body with no drag at all is not a body — an airframe that stripped
-    // down to nothing, or a kernel that returned an empty sweep. Take the
-    // fallback rather than quietly zeroing the protuberance's contribution.
-    // A non-finite kernel value arrives as JSON `null` (OrkEngine.nums() writes
-    // that for NaN and Infinity), which Number.isFinite rejects.
-    if (Number.isFinite(base) && (total as number) > 0) {
-      probed = {
-        // The clamp is belt-and-braces: `base` is one of the four addends of
-        // `total` (friction + pressure + base + overrideCD), so this goes
-        // negative only for a sweep no real body can produce.
-        noBase: Math.max(0, total! - base!),
-        withBase: total!,
-        mach: PROTUBERANCE_REF_MACH,
-        measured: true,
-      };
+    const rocket = OrkRocket.buildTree(engineTree(stripped));
+    try {
+      const sweep = rocket.dragSweep({
+        machMin: PROTUBERANCE_REF_MACH, machMax: PROTUBERANCE_REF_MACH, machStep: 1, aoaDeg: 0,
+      });
+      const total = sweep.powerOff.total[0];
+      const base = sweep.powerOff.base[0];
+      // A body with no drag at all is not a body — an airframe that stripped
+      // down to nothing, or a kernel that returned an empty sweep. Take the
+      // fallback rather than quietly zeroing the protuberance's contribution.
+      // A non-finite kernel value arrives as JSON `null` (OrkEngine.nums() writes
+      // that for NaN and Infinity), which Number.isFinite rejects.
+      if (Number.isFinite(base) && (total as number) > 0) {
+        probed = {
+          // The clamp is belt-and-braces: `base` is one of the four addends of
+          // `total` (friction + pressure + base + overrideCD), so this goes
+          // negative only for a sweep no real body can produce.
+          noBase: Math.max(0, total! - base!),
+          withBase: total!,
+          mach: PROTUBERANCE_REF_MACH,
+          measured: true,
+        };
+      }
+    } finally {
+      rocket.release();
     }
   } catch {
     // A design the kernel refuses has no drag curve, CG or CP either — the

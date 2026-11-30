@@ -21,6 +21,28 @@ const masses: AuditMasses = { body: 0.1 };
 const kinds = (tree: RocketTree, baseline: AuditMasses = masses) =>
   preflightAudit(tree, baseline).findings.map(f => f.kind);
 
+it.each([false, true])('S4a-2 releases the audit diagnostic after a failed read=%s', failedRead => {
+  const tree = design(part({ overrideMass: 2 }));
+  const live = OrkRocket.buildTree(engineTree(tree));
+  const liveInfo = live.staticInfo();
+  const builds = vi.spyOn(OrkRocket, 'buildTree');
+  const read = failedRead ? vi.spyOn(OrkRocket.prototype, 'componentInfo').mockImplementationOnce(() => {
+    throw new Error('Cannot read diagnostic');
+  }) : undefined;
+  try {
+    const baseline = readAuditMasses(tree);
+    if (failedRead) expect(baseline.body).toBeNull();
+    else expect(baseline.body).toBeGreaterThan(0);
+    expect(builds).toHaveBeenCalledTimes(1);
+    expect(() => builds.mock.results[0]!.value.staticInfo()).toThrow(/stale engine handle/);
+    expect(live.staticInfo()).toEqual(liveInfo);
+  } finally {
+    read?.mockRestore();
+    builds.mockRestore();
+    live.release();
+  }
+});
+
 it('J4 r3 does not flag a measured elastic density under the upstream name', () => {
   const cord: ComponentNode = { type: 'shockcord', id: 'cord', lineMaterialName: 'Elastic cord (flat 19 mm, 3/4 in)', lineDensity: 0.0123 };
   expect(preflightAudit(design(part({ children: [cord] })), masses).findings.some(f => f.reason.includes('suspect low density'))).toBe(false);
@@ -278,7 +300,7 @@ describe('computed mass evidence is read-only', () => {
     const before = structuredClone(tree);
     const build = vi.fn((copy: RocketTree) => {
       expect(findNode(copy, 'body')!['overrideMass']).toBeUndefined();
-      return { componentInfo: () => ({ mass: 0.1 }) };
+      return { componentInfo: () => ({ mass: 0.1 }), release: vi.fn() };
     });
     expect(readAuditMasses(tree, build)).toEqual({ body: 0.1 });
     expect(build).toHaveBeenCalledTimes(1);
@@ -286,7 +308,7 @@ describe('computed mass evidence is read-only', () => {
     readAuditMasses(design(), build);
     expect(build).toHaveBeenCalledTimes(1);
     expect(readAuditMasses(tree, () => { throw new Error('cannot build'); })).toEqual({ body: null });
-    expect(readAuditMasses(tree, () => ({ componentInfo: () => { throw new Error('cannot read'); } }))).toEqual({ body: null });
+    expect(readAuditMasses(tree, () => ({ componentInfo: () => { throw new Error('cannot read'); }, release: vi.fn() }))).toEqual({ body: null });
   });
 
   it.each(['rounded', 'airfoil'])('reads all freeform fins together with %s profile, leaving the flown handle intact', profile => {
