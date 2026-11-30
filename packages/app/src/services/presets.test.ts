@@ -7,8 +7,23 @@ import {
 import presetsJson from '../data/presets.json';
 import { numOpt } from '../tree/nodeNum.js';
 import { centeringRingBore, ringOuterRadius } from '../tree/solidMesh.js';
+import { aftLayout } from '../tree/aftLayout.js';
+import { layoutSchematic } from '../tree/schematicLayout.js';
 
 const db = (presetsJson as { presets: Preset[] }).presets;
+it.each(['', ' \t '])('ORK r2 labels blank-named parts in layouts and preset receipts (%j)', name => {
+  const part: ComponentNode = { type: 'innertube', id: 'mount', name, length: 0.1, outerRadius: 0.01 };
+  const tree = { components: [{ type: 'bodytube' as const, id: 'body', length: 0.3, outerRadius: 0.03, children: [part] }] };
+  expect.soft(aftLayout(tree, 0).inner.find(s => s.key === 'mount')?.title).toBe('Inner tube');
+  expect.soft(layoutSchematic(tree, { scale: 1000, cy: 100, x0: 0, roll: 0, idPrefix: 'blank' })
+    .shapes.find(s => s.part?.id === 'mount')?.part?.name).toBe('Inner tube');
+  const row: Preset = { kind: 'BodyTube', manufacturer: 'Test', partNo: 'Tube', description: '', outsideDiameter: 0.04 };
+  const notes: string[] = [];
+  expect(applyPresetLinks([{ node: part, manufacturer: row.manufacturer, partNo: row.partNo }], [row], notes)).toBe(1);
+  expect.soft(notes.find(n => n.includes('matched the parts catalogue'))).toContain('innertube → Test Tube');
+  expect.soft(notes.find(n => n.includes('catalogue row'))).toContain('innertube: outer radius');
+  expect(part.name).toBe(name);
+});
 it('J4 S7c-1 screens stored and direct malformed aliases before linking a design', () => {
   const p = { kind: 'BodyTube', manufacturer: 'Home', partNo: 'T', description: '', outsideDiameter: 0.05,
     altPartNos: [{ toString: 0 }, 'alias'] };

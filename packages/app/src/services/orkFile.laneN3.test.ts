@@ -141,10 +141,12 @@ it('C-F2-1 ignores an unknown block separation event and inherits the stage even
   expect(r.notes.join('\n')).toContain('foo');
   expect(r.notes.join('\n')).toContain('kept');
 });
-it('C-F2-2 describes the effective recovery fallback while retaining the file value', () => {
+it('C-F2-2 describes the effective recovery fallback and refuses unknown file enums', () => {
   expect(describeDeployment({ deployEvent: 'foo\nFORGED', deployDelay: 2, deployAltitude: 200 })).toContain('Motor ejection');
   expect(describeDeployment({ deployEvent: 'foo\nFORGED', deployDelay: 2, deployAltitude: 200 })).not.toContain('\n');
-  expect(part(importOrk(file('<parachute><deployevent>foo</deployevent></parachute>')))['deployEvent']).toBe('foo');
+  const opened = importOrk(file('<parachute><deployevent>foo</deployevent></parachute>'));
+  expect(part(opened)['deployEvent']).toBeUndefined();
+  expect(opened.notes.join(' ')).toContain('deployevent');
 });
 it('C-F2-3 does not invent motor dimensions that constrain a match', () => {
   const motor = MOTOR_DB.find(m => m.diameter > 24 && findDbMotor(m.designation, undefined, undefined, m.manufacturerAbbrev)?.motorId === m.motorId)!;

@@ -346,13 +346,14 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     // xmlNum's own three steps (xmlText, parseDecimal, the finite test), with
     // the failure recorded — inlined rather than wrapped, so a field costs one
     // selector query, not two: the import is query-bound on a deep tree.
-    const element = el.querySelector(`:scope > ${tag}`);
-    if (!element) return fb;
-    const raw = element.textContent?.trim() ?? '';
-    const v = parseDecimal(raw);
-    if (Number.isFinite(v)) return v;
-    if (!unreadable.has(tag)) unreadable.set(tag, noteField(raw, 40) || '(blank)');
-    return fb;
+    let value = fb;
+    for (const element of Array.from(el.querySelectorAll(`:scope > ${tag}`))) {
+      const raw = element.textContent?.trim() ?? '';
+      const v = element.children.length ? NaN : parseDecimal(raw);
+      if (Number.isFinite(v)) { value = v; continue; }
+      if (!unreadable.has(tag)) unreadable.set(tag, noteField(raw, 40) || '(blank)');
+    }
+    return value;
   };
   /** Parts whose <PartMfg>/<PartNo> may name a catalogue row - resolved after the tree is built. */
   const pendingLinks: PendingPresetLink[] = [];

@@ -60,7 +60,8 @@ describe('H5b import fidelity', () => {
     const notes = r.noteTiers?.filter(n => n.kind === 'I04.recovery-event').map(n => n.text).join(' ');
     if (extra.includes('Size')) expect(notes).toContain('desktop OpenRocket cannot import');
     else expect(notes).not.toContain('use an Altitude event');
-    expect(all(r.tree.components).filter(n => n.type === 'parachute')).toHaveLength(2);
+    // Shared scalar reads now take the last device: unknown Drogue omits slot 2, as desktop does.
+    expect(all(r.tree.components).filter(n => n.type === 'parachute')).toHaveLength(extra.includes('DeviceType') ? 1 : 2);
   });
   it.each(['DeviceType', 'Event'])('HF4 r3 allows absent unused altitude with untrimmed %s', field => {
     for (const slot of [1, 2]) {

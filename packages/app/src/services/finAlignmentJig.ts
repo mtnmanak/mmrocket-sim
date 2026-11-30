@@ -7,6 +7,7 @@ import { escapeXml } from './xmlUtil.js';
 import { WRAP_FINS } from './tubeWrapGuide.js';
 import type { FinTemplateBackground } from './finTemplate.js';
 import { isFinSet } from '../tree/mountAngle.js';
+import { nameOr } from '../tree/treeModel.js';
 
 type Point = [number, number];
 export interface FinJigGeometry {
@@ -61,7 +62,7 @@ export function finAlignmentJigSvg(
   const g = finAlignmentJigGeometry(tube, fin, clearance, units);
   const dim = (m: number) => `${fmtSig(siToUi('length', units.length, m), 3, 3)} ${units.length}`;
   const labels = [
-    `${rocketName} — ${fin.name ?? 'Fin set'}: fin alignment jig`,
+    `${rocketName} — ${nameOr(fin, 'Fin set')}: fin alignment jig`,
     `Tube OD ${dim(g.tubeRadius * 2)} · ${g.slots.length} fins · slot width ${dim(g.slotWidth)}`,
     `Slot width = fin thickness + ${dim(clearance)} total clearance (across both sides).`,
     `Viewed from aft · zero angle at top · first fin ${fmtSi('angle', units.angle, g.slots[0]!.angle, 2)} ${units.angle}`,

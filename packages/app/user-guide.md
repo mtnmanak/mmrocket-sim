@@ -1678,6 +1678,14 @@ Finally, save your work, move it between tools, and use the app with no network.
 
 ## File formats
 
+When a `.ork` file omits some launch conditions, the Launch panel keeps your previous settings for those fields; the import note names them. Check them before flying. A missing or unknown atmosphere model uses ISA, with a caution, rather than the file's stated temperature and pressure.
+
+For ordinary part fields in `.ork` and `.rkt`, repeated numbers are read in file order; a later valid number replaces an earlier one, while an unreadable number is ignored. In `.ork`, this includes blank occurrences, automatic dimensions and lengths, solid-part thickness, weighed mass and balance figures, and deployment, separation and ignition numbers. An invalid occurrence keeps the preceding valid setting and adds an import note. The same rule applies to `.ork` material names and densities together, menu choices such as fin cross section and deployment event, and simulation configuration identifiers. Malformed later fields cannot silently replace those settings; check the import notes before flying. A placement method stays with its successfully read number; fin-tab reference changes keep the same physical position if their number cannot be read, as on desktop OpenRocket. Numeric fields containing nested elements are refused, including nested text that spells `auto` or `filled`; text and identifier fields also refuse nested elements. Fin counts, line counts, instance counts and vent / marking hole counts in `.ork` files must be written as whole integers, so a fractional count keeps the previous or default count with a caution. Repeated `.ork` configuration blocks also produce a caution: later motor and deployment blocks replace earlier blocks, while ignition and separation fields update the preceding settings. Check the resulting motors and deployment before flying.
+
+An automatic outer radius on a catalogue-linked `.ork` tube coupler or engine block stays automatic, fitting the parent bore rather than taking the catalogue diameter. Saving keeps that automatic setting.
+
+For an imported EX motor selected in the browser, `.ork` saves leave the motor type unspecified unless the original matching `.ork` supplied it. This lets desktop OpenRocket match the installed original `.eng` or `.rse` without a guessed single-use type excluding a reload motor.
+
 The app reads and writes several formats. What survives a round-trip depends on how much each format can represent:
 
 | Format | Import | Export | Notes |

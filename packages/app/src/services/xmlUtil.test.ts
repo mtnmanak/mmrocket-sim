@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
-import { decodeXml, escapeXml, escapeXmlAttr, inlineXmlCdata, parseDecimal, xmlNum, xmlText } from './xmlUtil.js';
+import { decodeXml, escapeXml, escapeXmlAttr, inlineXmlCdata, parseDecimal, replayXml, xmlNum, xmlRawText, xmlText } from './xmlUtil.js';
 import { InflatedFileTooLargeError } from './zipMember.js';
 import { exportOrk } from './orkFile.js';
 import { exportRkt } from './rocksimFile.js';
@@ -152,6 +152,44 @@ describe('xmlText', () => {
 describe('xmlNum', () => {
   const doc = (xml: string): Element =>
     new DOMParser().parseFromString(xml, 'text/xml').documentElement;
+
+  it('r4 replays an entire setter and never parses blank or descendant text', () => {
+    const parsed: string[] = [], invalid: string[] = [];
+    const root = doc('<r><a method="top">2</a><a method="bottom">bad</a><a/>'
+      + '<a>3<x>4</x></a><a method="middle">5</a></r>');
+    const result = replayXml(root, ':scope > a', { method: 'default', value: 1 }, (raw, field) => {
+      parsed.push(raw);
+      const value = parseDecimal(raw);
+      return Number.isFinite(value) ? { method: field.getAttribute('method')!, value } : undefined;
+    }, (_field, previous) => invalid.push(`${previous.method}:${previous.value}`));
+    expect(result).toEqual({ method: 'middle', value: 5 });
+    expect(parsed).toEqual(['2', 'bad', '5']);
+    expect(invalid).toEqual(['top:2', 'top:2', 'top:2']);
+  });
+
+  it('r4 retains successful false/null values and leaf labels after malformed repeats', () => {
+    expect(replayXml<boolean | null>(doc('<r><a>false</a><a>bad</a></r>'), ':scope > a', true,
+      raw => raw === 'false' ? false : undefined)).toBe(false);
+    expect(replayXml<number | null>(doc('<r><a>auto</a><a/></r>'), ':scope > a', 1,
+      raw => raw === 'auto' ? null : undefined)).toBeNull();
+    const notes: string[] = [];
+    expect(xmlText(doc('<r><name>Good</name><name/><name>Mis<x>leading</x></name></r>'), ':scope > name', field => notes.push(field.tagName))).toBe('Good');
+    expect(notes).toEqual(['name', 'name']);
+    // Comment whitespace is literal content, as desktop preserves it; an
+    // empty comment is still a failed setter and retains earlier content.
+    expect(xmlRawText(doc('<r><comment>\n</comment><comment/></r>'), ':scope > comment', undefined, true)).toBe('\n');
+  });
+
+  it('F5-1 takes the last valid scalar and ignores an invalid later number', () => {
+    expect(xmlNum(doc('<r><length>0.3</length><length>0.5</length></r>'), 'length', 1)).toBe(0.5);
+    expect(xmlNum(doc('<r><length>0.3</length><length>bad</length></r>'), 'length', 1)).toBe(0.3);
+    expect(xmlText(doc('<r><name>first</name><name>last</name></r>'), ':scope > name')).toBe('last');
+  });
+
+  it('F5-2 refuses numeric descendants, preserving plain text and CDATA', () => {
+    expect(xmlNum(doc('<r><length>0.5<x>1</x></length></r>'), 'length', 1)).toBe(1);
+    expect(xmlNum(doc(inlineXmlCdata('<r><length><![CDATA[0.5]]></length></r>')), 'length', 1)).toBe(0.5);
+  });
 
   it('reads a DIRECT child only, never a nested one', () => {
     // `:scope >` matters: a <length> inside a child component must not be read

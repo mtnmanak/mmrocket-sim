@@ -4,6 +4,7 @@ import { boosterBranches } from '@online-openrocket/engine';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { INITIAL_UNITS, noticeEqual, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
+import { nameOr } from '../tree/treeModel.js';
 
 // N004: NAR Model Rocket Safety Code §9 (Launch Site), NAR High Power Rocket
 // Safety Code §9 (Flight Safety): no launch above 20 mph. Tripoli Unified
@@ -53,7 +54,7 @@ export function zeroDelayRecoveryAdvice(
       if (!root && ['stage', 'parallelstage', 'podset'].includes(node.type)) continue;
       if (['parachute', 'streamer'].includes(node.type) && flownDeployEvent(node['deployEvent']) === 'ejection') {
         const extra = typeof node['deployDelay'] === 'number' && Number.isFinite(node['deployDelay']) && node['deployDelay'] > 0 ? ` after another ${node['deployDelay']} s` : '';
-        devices.push(`${noteField(node.name ?? 'Recovery device')}${extra}`);
+        devices.push(`${noteField(nameOr(node, 'Recovery device'))}${extra}`);
       }
       walk(node.children ?? []);
     }
@@ -174,7 +175,7 @@ export function flightLimitAdvice(result: FlightResult, rawLimits: FlightAdvisor
           }
         }
       }
-      check(`${noteField(matches[0]!.name ?? 'Recovery device')} deployment`, altitude);
+      check(`${noteField(nameOr(matches[0]!, 'Recovery device'))} deployment`, altitude);
     }
   }
   return notes;

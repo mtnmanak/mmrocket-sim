@@ -190,10 +190,34 @@ function decodeUtf8(bytes: Uint8Array): { xml: string; note?: string } {
   }
 }
 
-/** Trimmed text of the first selector match; null when absent or empty. */
-export function xmlText(el: XmlElement, selector: string): string | null {
-  const t = el.querySelector(selector)?.textContent;
-  return t == null || t.trim() === '' ? null : t.trim();
+/**
+ * Replay scalar setters in document order. Undefined is a parse failure; a
+ * successful value (including null, false or an atomic record) replaces the
+ * entire preceding setter. Never parse blank text or concatenate descendants.
+ * A selector may name aliases; querySelectorAll keeps their document order.
+ */
+export function replayXml<T>(el: XmlElement, selector: string | readonly XmlElement[], fallback: T,
+    parse: (raw: string, field: XmlElement, previous: T) => T | undefined,
+    invalid?: (field: XmlElement, previous: T) => void, allowEmpty = false): T {
+  let value = fallback;
+  const fields = typeof selector === 'string' ? Array.from(el.querySelectorAll(selector)) : selector;
+  for (const field of fields) {
+    const raw = field.textContent ?? '';
+    const parsed = field.children.length || (!allowEmpty && !raw.trim()) ? undefined : parse(raw, field, value);
+    if (parsed === undefined) invalid?.(field, value);
+    else value = parsed;
+  }
+  return value;
+}
+
+/** Leaf text; ids and comments retain whitespace, display labels may trim it. */
+export function xmlRawText(el: XmlElement, selector: string, invalid?: (field: XmlElement) => void, whitespaceIsText = false): string | null {
+  return replayXml<string | null>(el, selector, null, raw => raw.length ? raw : undefined, invalid, whitespaceIsText);
+}
+
+/** Trimmed text of the last successful scalar setter. */
+export function xmlText(el: XmlElement, selector: string, invalid?: (field: XmlElement) => void): string | null {
+  return replayXml<string | null>(el, selector, null, raw => raw.trim(), invalid);
 }
 
 
@@ -215,10 +239,10 @@ export function parseDecimal(s: string | null | undefined): number {
 
 /** Numeric content of a DIRECT child tag, with fallback. */
 export function xmlNum(el: XmlElement, tag: string, fb: number): number {
-  const t = xmlText(el, `:scope > ${tag}`);
-  if (t === null) return fb;
-  const v = parseDecimal(t);
-  return Number.isFinite(v) ? v : fb;
+  return replayXml(el, `:scope > ${tag}`, fb, raw => {
+    const v = parseDecimal(raw);
+    return Number.isFinite(v) ? v : undefined;
+  });
 }
 
 /**

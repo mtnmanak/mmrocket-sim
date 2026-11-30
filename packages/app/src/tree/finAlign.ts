@@ -3,7 +3,7 @@ import { fmtSi, INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
 import { finCountOf } from './counts.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { axialLength, drawnSpan, positionOf, startFromPosition } from './position.js';
-import { updateNode } from './treeModel.js';
+import { nameOr, updateNode } from './treeModel.js';
 import { num } from './nodeNum.js';
 import { isFinSet } from './mountAngle.js';
 import { resolveTransitionRadii } from './transitionRadii.js';
@@ -154,7 +154,7 @@ export function autoAlignFinSets(tree: RocketTree, units: UnitSelection = INITIA
         if (bestClear > currentClear + 1e-6) {
           patches.set(me.id, bestRot);
           changes.push(
-            `“${noteField(me.name ?? me.type)}” rotated to ${angle(bestRot)} `
+            `“${noteField(nameOr(me, me.type))}” rotated to ${angle(bestRot)} `
             + `(was ${angle(current)}) for the widest fin clearance.`,
           );
         }

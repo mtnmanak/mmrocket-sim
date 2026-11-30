@@ -10,6 +10,7 @@ import type { FinTemplateBackground } from './finTemplate.js';
 import { escapeXml } from './xmlUtil.js';
 import { tubeHoleMarks, TUBE_HOLE_ADVICE, type TubeHoleMark } from '../tree/tubeHoles.js';
 import { hasSurfaceSize, isFinSet } from '../tree/mountAngle.js';
+import { nameOr } from '../tree/treeModel.js';
 
 export const WRAP_FINS: ReadonlySet<string> = new Set(['trapezoidfinset', 'ellipticalfinset', 'freeformfinset']);
 
@@ -49,7 +50,7 @@ export function tubeWrapGeometry(tree: RocketTree, tube: ComponentNode): TubeWra
   const holes: TubeWrapGeometry['holes'] = [];
   for (let child of tube.children ?? []) {
     if ((child.type as string) === 'tubehole') {
-      for (const mark of tubeHoleMarks(child)) holes.push({ ...mark, x: radius * mark.angle, label: child.name ?? 'Vent / marking hole' });
+      for (const mark of tubeHoleMarks(child)) holes.push({ ...mark, x: radius * mark.angle, label: nameOr(child, 'Vent / marking hole') });
       continue;
     }
     const isFin = WRAP_FINS.has(child.type);
@@ -63,10 +64,10 @@ export function tubeWrapGeometry(tree: RocketTree, tube: ComponentNode): TubeWra
     const start = axialStart(child, rootLength, tubeStart, length) - tubeStart;
     const root = { start, end: start + rootLength };
     const cant = isFin && Math.abs(num(child, 'cant', 0)) > 1e-9;
-    if (cant) notes.push(`${noteField(child.name ?? 'Fin set')} has cant: lines show the reference angles; slot outlines are omitted. Check the fitted fin before cutting.`);
+    if (cant) notes.push(`${noteField(nameOr(child, 'Fin set'))} has cant: lines show the reference angles; slot outlines are omitted. Check the fitted fin before cutting.`);
     const tab = isFin && !cant && tube['filled'] !== true ? finTabSpan(child, rootLength, radius) : null;
     const thickness = isFin ? kernelNum(child, 'thickness') : 0;
-    if (tab && !(thickness > 0)) notes.push(`${noteField(child.name ?? 'Fin set')} has no positive thickness: slot outlines are omitted.`);
+    if (tab && !(thickness > 0)) notes.push(`${noteField(nameOr(child, 'Fin set'))} has no positive thickness: slot outlines are omitted.`);
     const slot = tab && thickness > 0
       ? { start: start + tab.x0, end: start + tab.x1, width: thickness } : null;
     const count = isFin ? finCountOf(child) : lineInstanceCount(child);
@@ -78,7 +79,7 @@ export function tubeWrapGeometry(tree: RocketTree, tube: ComponentNode): TubeWra
       if (circumference - radius * angle < 1e-9) angle = 0;
       const instanceStart = isFin ? 0 : i * num(child, 'instanceSeparation', 0);
       lines.push({
-        label: `${child.name ?? (isFin ? 'Fin set' : child.type === 'launchlug' ? 'Launch lug' : 'Rail button')} ${i + 1}`,
+        label: `${nameOr(child, isFin ? 'Fin set' : child.type === 'launchlug' ? 'Launch lug' : 'Rail button')} ${i + 1}`,
         kind: isFin ? 'fin' : 'guide', angle, x: radius * angle,
         root: { start: root.start + instanceStart, end: root.end + instanceStart }, slot,
       });
@@ -91,7 +92,7 @@ export function tubeWrapGeometry(tree: RocketTree, tube: ComponentNode): TubeWra
   if (holes.some(hole => hole.station - hole.diameter / 2 < 0 || hole.station + hole.diameter / 2 > length)) {
     notes.push('Some hole marks extend past this tube. Check their position and diameter before drilling.');
   }
-  return { name: tube.name ?? 'Body tube', diameter: radius * 2, circumference, length, lines, holes, notes: [...new Set(notes)] };
+  return { name: nameOr(tube, 'Body tube'), diameter: radius * 2, circumference, length, lines, holes, notes: [...new Set(notes)] };
 }
 
 export interface TubeWrapPage {

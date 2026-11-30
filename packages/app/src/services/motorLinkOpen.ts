@@ -1,6 +1,6 @@
 import type { RocketTree } from '@online-openrocket/engine';
 import type { NoteTier } from '../components/Note.js';
-import { launchMountOf, stageIndexOf, stages } from '../tree/treeModel.js';
+import { launchMountOf, nameOr, stageIndexOf, stages } from '../tree/treeModel.js';
 import { motorLabel, type MotorDbEntry } from './motorDb.js';
 import type { DelayHint, MotorLinkParams } from './motorLink.js';
 import { noteField } from './noteField.js';
@@ -47,7 +47,7 @@ export function planMotorLink(input: {
   // The flight warning strip owns motor-fit advice on every entry path.
   const emptyOthers = input.mountIds.filter(id => id !== mountId && !input.loadedMountIds?.includes(id)).length;
   if (emptyOthers > 0) notes.push({ tier: 'information',
-    text: copy.others(noteField(stages(tree)[stageIndexOf(tree, mountId)]?.name ?? 'launch-stage'), emptyOthers) });
+    text: copy.others(noteField(nameOr(stages(tree)[stageIndexOf(tree, mountId)], 'launch-stage')), emptyOthers) });
   return { kind: 'fly', mountId, motor, delay, autoDelay, notes };
 }
 

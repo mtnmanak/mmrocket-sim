@@ -4696,3 +4696,28 @@ describe('a dry-run export raises and notes exactly what a real one does (B4)', 
     expect(exportRkt({ name: 'R', tree })).toContain('<RockSimDocument>');
   });
 });
+
+describe('ORK lane shared-reader regressions', () => {
+  const flat = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap(n => [n, ...flat(n.children ?? [])]);
+  const saved = () => exportRkt({ name: 'Scalar reader', tree: { components: [{ type: 'stage', children: [
+    { type: 'bodytube', name: 'Scalar tube', length: 0.2, outerRadius: 0.03, thickness: 0.001 },
+  ] }] } });
+  const tube = (xml: string) => flat(importRkt(xml).tree.components).find(n => n.name === 'Scalar tube')!;
+
+  describe('shared RockSim scalar reader', () => {
+    it('F5-1 keeps the last valid repeated length, including before an invalid occurrence', () => {
+      const xml = saved();
+      for (const tail of ['', '<Len>bad</Len>']) {
+        const changed = xml.replace(/<Len>[^<]*<\/Len>/, `<Len>300</Len><Len>500</Len>${tail}`);
+        expect(tube(changed)['length']).toBeCloseTo(0.5);
+        if (tail) expect(importRkt(changed).notes.join(' ')).toContain('Len');
+      }
+    });
+
+    it('F5-2 refuses numeric descendant text and names the unreadable field', () => {
+      const xml = saved().replace(/<Len>[^<]*<\/Len>/, '<Len>500<x>1</x></Len>');
+      expect(tube(xml)['length']).not.toBeCloseTo(5.001);
+      expect(importRkt(xml).notes.join(' ')).toContain('Len');
+    });
+  });
+});

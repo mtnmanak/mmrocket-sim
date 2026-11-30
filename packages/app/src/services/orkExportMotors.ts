@@ -108,7 +108,7 @@ export function toOrkMotor(mm: MountMotor, flownS: number | undefined, exLibrary
   const auto = mm.meta?.autoDelay === true;
   const soldPlugged = !!mm.meta?.availableDelays?.length && mm.meta.availableDelays.every(d => !Number.isFinite(d));
   const provisionalDelay = auto && soldPlugged ? Infinity : mm.spec?.ejectionDelay ?? Infinity;
-  const loadedType = mm.meta?.type === 'SU' ? 'single'
+  const loadedType = ex ? undefined : mm.meta?.type === 'SU' ? 'single'
     : mm.meta?.type === 'reload' ? 'reload'
     : mm.meta?.type === 'hybrid' ? 'hybrid'
     : undefined;

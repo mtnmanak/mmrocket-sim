@@ -1531,7 +1531,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                 if (offer?.kind === 'split' && offer.split) {
                   const vol = toPrinterVolume(printer);
                   if (!vol) return;
-                  const name = node.name ?? offer.split.label;
+                  const name = nameOr(node, offer.split.label);
                   const pack = await buildPrintPack(offer.split, name, vol, printerName(printer), prefs.units);
                   // A successful retry supersedes the earlier failure (audit 2026-10-11, S3a-3).
                   setExportNote(null);
@@ -1565,7 +1565,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   // Loaded on click: stlExport imports the whole three.js
                   // namespace, and this panel renders on the design screen.
                   const { solidToStl, STL_MIME } = await import('../services/stlExport.js');
-                  const stl = solidToStl(solid.mesh, node.name ?? solid.label);
+                  const stl = solidToStl(solid.mesh, nameOr(node, solid.label));
                   await downloadBlob(new Blob([stl as BlobPart], { type: STL_MIME }),
                     `${safeName(node.name ?? solid.label, safeName(solid.label))}-print.stl`, 'STL 3D print');
                 }

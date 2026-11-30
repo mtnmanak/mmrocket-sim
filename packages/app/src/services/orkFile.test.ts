@@ -4,6 +4,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { INITIAL_UNITS, noticeQuantity } from '../prefs/units.js';
+import { importedLaunch, retainedLaunchNote } from './importApply.js';
+import type { FlightTree } from '../model/design.js';
+import { preservedSimulationExtensions } from './orkExtensions.js';
+import { currentXmlParser, browserXmlParser, setXmlParser } from './xmlParse.js';
+import { BASE_DRAG_DECLARATION } from './baseDragImportNotes.js';
 
 it('r5 retains negative default and named configuration event heights', () => {
   const imported = importOrk(MULTI.replaceAll(/<deployaltitude>[^<]+/g, '<deployaltitude>-10')
@@ -4168,10 +4173,10 @@ describe('.ork numeric field syntax', () => {
 
 
 describe('Round 1 catalogue-linked automatic rings', () => {
-  it.each(['centeringring', 'bulkhead'] as const)('S7c-1 imports desktop automatic %s without catalogue radii', async type => {
+  it.each(['centeringring', 'bulkhead', 'tubecoupler', 'engineblock'] as const)('S7c-1 imports desktop automatic %s without catalogue radii', async type => {
     const rows = await loadPresets();
-    const row = rows.find(p => p.kind === (type === 'centeringring' ? 'CenteringRing' : 'BulkHead') && p.partNo === 'CR5060-W')
-      ?? rows.find(p => p.kind === (type === 'centeringring' ? 'CenteringRing' : 'BulkHead'))!;
+    const kind = { centeringring: 'CenteringRing', bulkhead: 'BulkHead', tubecoupler: 'TubeCoupler', engineblock: 'EngineBlock' }[type];
+    const row = rows.find(p => p.kind === kind && p.partNo === 'CR5060-W') ?? rows.find(p => p.kind === kind)!;
     const xml = '<openrocket version="1.10" creator="OpenRocket 24.12"><rocket><name>Auto</name>'
       + '<subcomponents><stage><name>S</name><subcomponents><bodytube><name>B</name>'
       + '<length>0.3</length><radius>0.03245</radius><thickness>0.0005</thickness><subcomponents>'
@@ -4186,5 +4191,529 @@ describe('Round 1 catalogue-linked automatic rings', () => {
     expect(ring['outerRadius']).toBeUndefined();
     expect(ring['innerRadius']).toBeUndefined();
     expect(imported.notes.join(' ')).not.toMatch(/took [^.]*radius/);
+    const explicit = importOrk(xml.replace('<outerradius>auto</outerradius>', '<outerradius>0.02</outerradius>'), { presets: rows });
+    expect(flatten(explicit.tree.components).find(n => n.type === type)!['outerRadius']).toBeCloseTo(0.02);
+    expect(exportOrk({ ...imported, launch: undefined })).toContain('<outerradius>auto</outerradius>');
+  });
+});
+
+describe('ORK lane shared-reader regressions', () => {
+  const flat = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap(n => [n, ...flat(n.children ?? [])]);
+  const wrap = (parts: string, conditions = '', stage = '') => `<openrocket version="1.10"><rocket><name>Audit</name>
+    <motorconfiguration configid="one" default="true"/><subcomponents><stage>${stage}<subcomponents>
+    <bodytube><length>0.3</length><radius>0.03</radius><subcomponents>${parts}</subcomponents></bodytube>
+    </subcomponents></stage></subcomponents></rocket>${conditions ? `<simulations><simulation><conditions>
+    <configid>one</configid>${conditions}</conditions></simulation></simulations>` : ''}</openrocket>`;
+  const first = (parts: string, type: string) => flat(importOrk(wrap(parts)).tree.components).find(n => n.type === type)!;
+
+  describe('ORK audit import regressions', () => {
+    it('r3 replays blank numeric fields in bare and named deployment, separation and ignition', () => {
+      const repeated = (tag: string, value: number) => `<${tag}>${value}</${tag}><${tag}/>`;
+      const r = importOrk(wrap(`<parachute>${repeated('deployaltitude', 500)}${repeated('deploydelay', 3)}
+        <deploymentconfiguration configid="one">${repeated('deployaltitude', 600)}${repeated('deploydelay', 4)}</deploymentconfiguration>
+        </parachute><parallelstage>${repeated('separationaltitude', 400)}${repeated('separationdelay', 2)}
+        <separationconfiguration configid="one">${repeated('separationaltitude', 450)}${repeated('separationdelay', 5)}</separationconfiguration>
+        <subcomponents><bodytube/></subcomponents></parallelstage><innertube><motormount>
+        ${repeated('ignitiondelay', 6)}<motor configid="one"><designation>X</designation><delay>4</delay></motor>
+        <ignitionconfiguration configid="one">${repeated('ignitiondelay', 7)}</ignitionconfiguration></motormount></innertube>
+        <shockcord><packedlength>0.04</packedlength><packedlength/></shockcord>`));
+      const nodes = flat(r.tree.components);
+      expect(nodes.find(n => n.type === 'parachute')).toMatchObject({ deployAltitude: 500, deployDelay: 3 });
+      expect(Object.values(r.configs[0]!.deployments)).toEqual([{ deployEvent: 'ejection', deployAltitude: 600, deployDelay: 4 }]);
+      expect(nodes.find(n => n.type === 'parallelstage')).toMatchObject({ separationAltitude: 400, separationDelay: 2 });
+      expect(Object.values(r.configs[0]!.separations)).toEqual([{ separationEvent: 'ejection', separationAltitude: 450, separationDelay: 5 }]);
+      expect(Object.values(r.motors)[0]).toMatchObject({ ignitionDelay: 7 });
+      expect(Object.values(r.tree.ignitionDefaults!)[0]).toMatchObject({ delay: 6 });
+      expect(nodes.find(n => n.type === 'shockcord')!['packedLength']).toBeCloseTo(0.04);
+      for (const tag of ['deployaltitude', 'deploydelay', 'separationaltitude', 'separationdelay', 'ignitiondelay', 'packedlength']) {
+        expect(r.notes.join(' ')).toContain(`invalid <${tag}>`);
+      }
+    });
+
+    it.each(['podset', 'parallelstage', 'boosterset'].flatMap(tag => ['radius', 'angle'].map(kind => [tag, kind])))('r3 keeps %s %s method/value pairs from the same valid setter', (tag, kind) => {
+      for (const invalid of ['bad', '', '0<x>.1</x>']) {
+        const r = importOrk(wrap(`<${tag}><radiusoffset method="relative">0.02</radiusoffset>
+          ${kind === 'radius' ? `<radiusoffset method="free">${invalid}</radiusoffset>` : ''}<angleoffset method="fixed">30</angleoffset>
+          ${kind === 'angle' ? `<angleoffset method="relative">${invalid}</angleoffset>` : ''}<subcomponents><bodytube/></subcomponents></${tag}>`));
+        const node = flat(r.tree.components).find(n => n.type === (tag === 'podset' ? tag : 'parallelstage'))!;
+        expect(node).toMatchObject({ radiusMethod: 'relative', radiusOffset: 0.02 });
+        expect(node['angleOffset']).toBeCloseTo(Math.PI / 6);
+        if (tag !== 'podset') expect(node['angleMethod']).toBe('fixed');
+        expect(r.notes.join(' ')).toContain(`invalid <${kind}offset>`);
+      }
+    });
+
+    it.each(['nosecone', 'transition', 'bodytube'])('r3 replays filled and numeric %s thickness, refusing descendants', tag => {
+      for (const [fields, filled, thickness] of [
+        ['<thickness>filled</thickness><thickness>bad</thickness>', true, undefined],
+        ['<thickness>0.003</thickness><thickness>filled</thickness><thickness/>', true, undefined],
+        ['<thickness>filled</thickness><thickness>0.004</thickness><thickness>bad</thickness>', false, 0.004],
+        ['<thickness>0.003</thickness><thickness>fill<x>ed</x></thickness>', false, 0.003],
+      ] as const) {
+        const r = importOrk(wrap(`<${tag}><name>Thickness test</name>${fields}</${tag}>`));
+        const node = flat(r.tree.components).find(n => n.name === 'Thickness test')!;
+        expect(node['filled'] === true).toBe(filled);
+        if (thickness !== undefined) expect(node['thickness']).toBeCloseTo(thickness);
+        expect(r.notes.join(' ')).toContain('invalid <thickness>');
+      }
+    });
+
+    it.each([['parachute', 'linelength', 'lineLength'], ['shockcord', 'cordlength', 'cordLength']] as const)(
+      'r3 replays %s automatic lengths and refuses descendant keywords', (tag, field, key) => {
+        for (const fields of [`<${field}>auto</${field}><${field}>bad</${field}>`,
+          `<${field}>0.8</${field}><${field}>auto</${field}><${field}/>`]) {
+          const r = importOrk(wrap(`<${tag}>${fields}</${tag}>`));
+          expect(r.notes.join(' ')).toContain('automatic recovery lengths');
+          expect(r.notes.join(' ')).toContain(`invalid <${field}>`);
+        }
+        const r = importOrk(wrap(`<${tag}><${field}>auto</${field}><${field}>0.8</${field}>
+          <${field}>a<x>ut</x>o</${field}></${tag}>`));
+        expect(flat(r.tree.components).find(n => n.type === tag)![key]).toBeCloseTo(0.8);
+        expect(r.notes.join(' ')).not.toContain('automatic recovery lengths');
+        expect(r.notes.join(' ')).toContain(`invalid <${field}>`);
+      });
+
+    it('r3 uses replayed solid thickness when resolving packed automatic radii', () => {
+      const r = importOrk(wrap('<masscomponent><packedradius>auto</packedradius></masscomponent>').replace(
+        '<radius>0.03</radius>', '<radius>0.03</radius><thickness>filled</thickness><thickness>bad</thickness>'));
+      expect(flat(r.tree.components).find(n => n.type === 'masscomponent')!['radius']).toBeCloseTo(0.0125);
+    });
+
+    it.each(['measuredmass', 'measuredcg', 'measuredpadmass'])('r3 replays %s without concatenating descendants', tag => {
+      const field = (value: string) => `<${tag}${tag === 'measuredpadmass' ? ' configid="one"' : ''}>${value}</${tag}>`;
+      for (const previous of ['', field('0.4')]) {
+        for (const invalid of ['0.5<x>1</x>', '']) {
+          const r = importOrk(wrap('<innertube><motormount><motor configid="one"><designation>X</designation><delay>4</delay></motor></motormount></innertube>')
+            .replace('<name>Audit</name>', `<name>Audit</name>${previous}${field(invalid)}`));
+          const value = tag === 'measuredpadmass' ? r.configs[0]!.padMassKg
+            : r.measured?.[tag === 'measuredmass' ? 'massKg' : 'cgM'];
+          expect(value ?? null).toBe(previous ? 0.4 : null);
+          expect(r.notes.join(' ')).toContain(`invalid <${tag}>`);
+        }
+      }
+    });
+
+    it('r3 rejects fractional tube-hole counts with a note and keeps a preceding integer', () => {
+      for (const fields of ['<count>3.6</count>', '<count>3</count><count>3.6</count>']) {
+        const r = importOrk(wrap('').replace('<radius>0.03</radius>', `<radius>0.03</radius>
+          <mmrsim-tube-holes><hole>${fields}</hole></mmrsim-tube-holes>`));
+        expect(flat(r.tree.components).find(n => String(n.type) === 'tubehole')!['holeCount']).toBe(fields.includes('<count>3</count>') ? 3 : 1);
+        expect(r.notes.join(' ')).toContain('invalid <count>');
+      }
+    });
+
+    it('r3 keeps the longitude blank marker with its successfully parsed value', () => {
+      const r = importOrk(wrap('', '<launchlongitude typed="true">-80.6</launchlongitude><launchlongitude/>'));
+      expect(r.launch?.longitudeDeg).toBeCloseTo(-80.6);
+      expect(r.notes.join(' ')).toContain('invalid <launchlongitude>');
+    });
+
+    it.each(['podset', 'parallelstage', 'boosterset'])('F1-2 defaults missing/unknown %s radius methods to surface', tag => {
+      for (const method of ['', ' method="bogus"', ' method="relative"']) {
+        const node = first(`<${tag}><radiusoffset${method}>0.01</radiusoffset><subcomponents><bodytube/></subcomponents></${tag}>`,
+          tag === 'boosterset' ? 'parallelstage' : tag);
+        expect(node['radiusMethod']).toBe(method.includes('relative') ? 'relative' : 'surface');
+        expect(node['radiusOffset']).toBeCloseTo(0.01);
+      }
+    });
+
+    it.each(['mass', 'cg', 'cd'])('F1-3 replays legacy and modern %s flags in document order', quantity => {
+      const key = { mass: 'overrideSubcomponentsMass', cg: 'overrideSubcomponentsCG', cd: 'overrideSubcomponentsCD' }[quantity]!;
+      const legacy = '<overridesubcomponents>TRUE</overridesubcomponents>';
+      const modern = `<overridesubcomponents${quantity}>false</overridesubcomponents${quantity}>`;
+      for (const [flags, expected] of [[legacy + modern, false], [modern + legacy, true],
+        [legacy + `<overridesubcomponents${quantity}>invalid</overridesubcomponents${quantity}>`, true]] as const) {
+        expect(first(`<innertube>${flags}</innertube>`, 'innertube')[key] ?? false).toBe(expected);
+      }
+    });
+
+    it('F2-2 replaces duplicate motors and deployment, layers separation and ignition, and reopens unchanged', () => {
+      const motor = (name: string) => `<motor configid="one"><designation>${name}</designation><delay>5</delay></motor>`;
+      const ignition = (fields: string) => `<ignitionconfiguration configid="one">${fields}</ignitionconfiguration>`;
+      const parts = `<innertube><motormount><ignitionevent>launch</ignitionevent><ignitiondelay>4</ignitiondelay>
+        ${motor('Old')}${ignition('<ignitionevent>never</ignitionevent>')}${motor('New')}
+        ${ignition('<ignitionevent>burnout</ignitionevent>')}${ignition('<ignitiondelay>2</ignitiondelay>')}
+        </motormount></innertube><parachute><deployaltitude>250</deployaltitude>
+        <deploymentconfiguration configid="one"><deployevent>altitude</deployevent><deploydelay>3</deploydelay></deploymentconfiguration>
+        <deploymentconfiguration configid="one"><deployevent>apogee</deployevent></deploymentconfiguration></parachute>
+        <parallelstage><separationevent>never</separationevent>
+        <separationconfiguration configid="one"><separationevent>burnout</separationevent></separationconfiguration>
+        <separationconfiguration configid="one"><separationdelay>2</separationdelay></separationconfiguration>
+        <subcomponents><bodytube/></subcomponents></parallelstage>`;
+      let result = importOrk(wrap(parts));
+      expect(result.notes.join(' ')).toMatch(/Duplicate.*motor.*one/);
+      expect(result.notes.join(' ')).toMatch(/Duplicate.*deploymentconfiguration/);
+      expect(result.notes.join(' ')).toMatch(/Duplicate.*separationconfiguration/);
+      expect(result.notes.join(' ')).toMatch(/Duplicate.*ignitionconfiguration/);
+      for (let pass = 0; pass < 2; pass++) {
+        expect(Object.values(result.motors)[0]).toMatchObject({ designation: 'New', ignitionEvent: 'burnout', ignitionDelay: 2 });
+        expect(Object.values(result.configs[0]!.deployments)).toEqual([{ deployEvent: 'apogee', deployAltitude: 250, deployDelay: 0 }]);
+        expect(Object.values(result.configs[0]!.separations)).toEqual([{ separationEvent: 'burnout', separationDelay: 2, separationAltitude: 200 }]);
+        result = importOrk(exportOrk({ ...result, launch: undefined, activeConfigId: result.chosenConfigId }));
+      }
+    });
+
+    it('F2-2 a later motor resets an earlier ignition override', () => {
+      const r = importOrk(wrap(`<innertube><motormount><ignitionevent>launch</ignitionevent><ignitiondelay>4</ignitiondelay>
+        <motor configid="one"><designation>Old</designation><delay>5</delay></motor>
+        <ignitionconfiguration configid="one"><ignitionevent>never</ignitionevent><ignitiondelay>2</ignitiondelay></ignitionconfiguration>
+        <motor configid="one"><designation>New</designation><delay>5</delay></motor></motormount></innertube>`));
+      expect(Object.values(r.motors)[0]).toMatchObject({ designation: 'New', ignitionEvent: 'launch', ignitionDelay: 4 });
+    });
+
+    it('F2-2 replaces repeated stage-mass snapshots', () => {
+      const result = importOrk(wrap('', '', `<stagemassconfiguration configid="one"><overridemass>1</overridemass></stagemassconfiguration>
+        <stagemassconfiguration configid="one"><overridemass>2</overridemass></stagemassconfiguration>`));
+      expect(result.tree.components[0]!['overrideMass']).toBe(2);
+      expect(result.notes.join(' ')).toMatch(/Duplicate.*stagemassconfiguration/);
+    });
+
+    it.each(['', ' model="unknown"'])('F2-3 uses ISA for atmosphere%s', model => {
+      const r = importOrk(wrap('', `<atmosphere${model}><basetemperature>300</basetemperature><basepressure>90000</basepressure></atmosphere>`));
+      expect(r.launch).toMatchObject({ temperatureC: null, pressureHPa: null });
+      expect(r.notes.join(' ')).toMatch(/atmospher.*ISA/i);
+      expect(kernelSimOptions({ ...DEFAULT_CONDITIONS, ...r.launch }).pressure).toBeUndefined();
+    });
+
+    it('F5-1 replays valid numeric scalars and keeps the last valid value after invalid text', () => {
+      const r = importOrk(wrap('<innertube><length>0.3</length><length>0.5</length><length>invalid</length></innertube>'));
+      expect(flat(r.tree.components).find(n => n.type === 'innertube')!['length']).toBeCloseTo(0.5);
+      expect(r.notes.join(' ')).toContain('invalid <length>');
+      expect(first('<innertube><length>0.3</length><length>0.5</length></innertube>', 'innertube')['length']).toBeCloseTo(0.5);
+      expect(first('<tubecoupler><outerradius>0.01</outerradius><outerradius>auto</outerradius></tubecoupler>', 'tubecoupler')['outerRadius']).toBeUndefined();
+    });
+
+    it.each(['length', 'outerradius'])('F5-2 rejects element descendants inside numeric %s', tag => {
+      const r = importOrk(wrap(`<tubecoupler><${tag}>0.5<x>1</x></${tag}></tubecoupler>`));
+      const node = flat(r.tree.components).find(n => n.type === 'tubecoupler')!;
+      expect(node[tag === 'length' ? 'length' : 'outerRadius']).not.toBe(0.51);
+      expect(r.notes.join(' ')).toContain(`invalid <${tag}>`);
+    });
+
+    it('F5-1/F5-2 replays motor delay scalars and refuses descendant delay text', () => {
+      const mount = (delays: string) => `<innertube><motormount><motor configid="one"><designation>X</designation>${delays}</motor></motormount></innertube>`;
+      const good = importOrk(wrap(mount('<delay>4</delay><delay>6</delay><delay>bad</delay>')));
+      expect(Object.values(good.motors)[0]!.delay).toBe(6);
+      expect(good.notes.join(' ')).toContain('invalid <delay>');
+      const bad = importOrk(wrap(mount('<delay>0.5<x>1</x></delay>')));
+      expect(Object.values(bad.motors)[0]!.delay).toBe(Infinity);
+      expect(bad.notes.join(' ')).toContain('is not a number');
+    });
+
+    it.each([
+      ['trapezoidfinset', 'fincount', 'finCount', 3], ['ellipticalfinset', 'fincount', 'finCount', 3],
+      ['freeformfinset', 'fincount', 'finCount', 3], ['tubefinset', 'fincount', 'finCount', 6],
+      ['parachute', 'linecount', 'lineCount', 6], ['podset', 'instancecount', 'instanceCount', 2],
+      ['parallelstage', 'instancecount', 'instanceCount', 2], ['centeringring', 'instancecount', 'instanceCount', 1],
+      ['bulkhead', 'instancecount', 'instanceCount', 1], ['launchlug', 'instancecount', 'instanceCount', 1],
+      ['railbutton', 'instancecount', 'instanceCount', 1],
+      ['protuberance', 'count', 'count', 1],
+    ] as const)('F5-3 rejects non-integer text for %s/%s', (type, tag, key, fallback) => {
+      for (const value of ['3.6', '4.0', '4e0', '2147483648', '4']) {
+        const r = importOrk(wrap(`<${type}><${tag}>${value}</${tag}></${type}>`));
+        const nodes = flat(r.tree.components).filter(n => n.type === type);
+        expect(nodes[0]![key] ?? 1).toBe(value === '4' ? 4 : fallback);
+        expect(r.notes.join(' ').includes(`invalid <${tag}>`)).toBe(value !== '4');
+      }
+    });
+
+    it('F6-3 names each retained field when conditions are partial', () => {
+      const fromFile = { launchRodLengthM: 2 };
+      const next = importedLaunch(DEFAULT_CONDITIONS, fromFile);
+      expect(next.windAverage).toBe(DEFAULT_CONDITIONS.windAverage);
+      const note = retainedLaunchNote('ork', DEFAULT_CONDITIONS, fromFile);
+      expect(note).toContain('keeps the settings you had');
+      expect(note).toContain('Wind');
+      expect(note).toContain('Rod angle, Wind avg, Wind gusts σ, Site altitude, Temperature, Station pressure, Latitude');
+      expect(note).not.toContain('Rod length');
+      for (const reset of ['Time step', 'Maximum flight time', 'Geodetic calculations', 'Allow for lug and rail-button positions']) {
+        expect(note).not.toContain(reset);
+      }
+      expect(note).not.toContain('no simulation launch conditions');
+      expect(note).toContain('before flying');
+    });
+
+    it('S7b-g4 supplies a readable fallback for blank stage names', () => {
+      const r = importOrk(wrap('<parallelstage><name> </name><separationevent>bogus</separationevent><subcomponents><bodytube/></subcomponents></parallelstage>'));
+      expect(r.notes.join(' ')).toContain('“Stage”: unknown separation');
+      const xml = exportOrk({ name: 'Blank', tree: { components: [{ type: 'stage', name: ' ', children: [
+        { type: 'bodytube', name: '', length: 0.3, outerRadius: 0.03 },
+      ] }] } });
+      expect(xml).not.toMatch(/<name>\s*<\/name>/);
+    });
+  });
+});
+
+describe('ORK r4 scalar setter replay', () => {
+  const wrap = (parts: string, rocket = '', sims = '') => `<openrocket version="1.10"><rocket><name>Replay</name>${rocket}
+    <subcomponents><stage><subcomponents><bodytube><length>0.5</length><radius>0.05</radius><thickness>0.001</thickness>
+    <subcomponents>${parts}</subcomponents></bodytube></subcomponents></stage></subcomponents></rocket>${sims}</openrocket>`;
+  const part = (xml: string) => importOrk(wrap(xml));
+  const node = (r: ReturnType<typeof importOrk>) => r.tree.components[0]!.children![0]!.children![0]!;
+
+  it.each(['airfoil', 'rounded'])('r4 review retains %s after an unknown cross section', value => {
+    const r = part(`<freeformfinset><crosssection>${value}</crosssection><crosssection>bad</crosssection></freeformfinset>`);
+    expect(node(r)['crossSection']).toBe(value);
+    expect(r.notes.join(' ')).toMatch(/cross.section|crosssection/i);
+  });
+
+  it('r4 review retains apogee after an unknown deployment event', () => {
+    const r = part('<parachute><deployevent>apogee</deployevent><deployevent>bad</deployevent></parachute>');
+    expect(node(r)['deployEvent']).toBe('apogee');
+    expect(r.notes.join(' ')).toMatch(/deployevent|deployment event/i);
+  });
+
+  it.each([
+    ['innertube', 'bulk', 1000, 'density', 'materialName'],
+    ['parachute', 'surface', 0.1, 'surfaceDensity', 'surfaceMaterialName'],
+    ['shockcord', 'line', 0.01, 'lineDensity', 'lineMaterialName'],
+  ] as const)('r4 review retains the whole %s material setter', (tag, type, density, densityKey, nameKey) => {
+    const r = part(`<${tag}><material type="${type}" density="${density}">Good</material>
+      <material type="${type}" density="bad">Bad</material></${tag}>`);
+    expect(node(r)[densityKey]).toBe(density);
+    expect(node(r)[nameKey]).toBe('Good');
+    expect(r.notes.join(' ')).toContain('material density');
+  });
+
+  it('r4 review uses the same leaf config id for launch selection and extensions', () => {
+    const simulation = (id: string, rod: number) => `<simulation><conditions>${id}<launchrodlength>${rod}</launchrodlength></conditions>
+      <extension extensionid="test"/></simulation>`;
+    const r = importOrk(wrap('', '<motorconfiguration configid="A" default="true"/>', '<simulations>'
+      + simulation('<configid><x>A</x></configid>', 1) + simulation('<configid>A</configid>', 5) + '</simulations>'));
+    expect(r.launch!.launchRodLengthM).toBe(5);
+    expect(preservedSimulationExtensions(r.tree).map(g => g.configId)).toEqual(['A', 'A']);
+    expect(r.notes.join(' ')).toContain('configid');
+  });
+
+  type Opened = ReturnType<typeof importOrk>;
+  interface ScalarCase {
+    tag: string;
+    valid: string;
+    invalid?: string;
+    attrs?: string;
+    invalidAttrs?: string;
+    open: (fields: string) => Opened;
+    read: (r: Opened) => unknown;
+    expected?: unknown;
+  }
+  const cases: ScalarCase[] = [];
+  const component = (type: string, fields: string) => part(`<${type}>${fields}</${type}>`);
+  const addPart = (type: string, tag: string, key: string, valid: string, extra = '', attrs = '', expected?: unknown) => cases.push({
+    tag, valid, attrs, open: fields => component(type, extra + fields), read: r => node(r)[key], ...(expected !== undefined ? { expected } : {}),
+  });
+
+  // All ordinary/integer tag readers, including app extensions. Repeated uses of
+  // a tag on different component classes have separate rows where parsing differs.
+  const numbers = [
+    ['innertube', 'length', 'length', '0.17'], ['innertube', 'outerradius', 'outerRadius', '0.02'],
+    ['innertube', 'thickness', 'thickness', '0.0012'], ['innertube', 'radialposition', 'radialPosition', '0.003'],
+    ['innertube', 'radialdirection', 'radialDirection', '20'], ['innertube', 'maxmotorlength', 'maxMotorLength', '0.1'],
+    ['innertube', 'clusterscale', 'clusterScale', '1.3'], ['innertube', 'clusterrotation', 'clusterRotation', '20'],
+    ['nosecone', 'shapeparameter', 'shapeParameter', '0.7'],
+    ['nosecone', 'aftshoulderradius', 'shoulderRadius', '0.01'],
+    ['nosecone', 'aftshoulderlength', 'shoulderLength', '0.02'],
+    ['nosecone', 'aftshoulderthickness', 'shoulderThickness', '0.001'],
+    ['transition', 'foreshoulderradius', 'foreShoulderRadius', '0.01'],
+    ['transition', 'foreshoulderlength', 'foreShoulderLength', '0.02'],
+    ['transition', 'foreshoulderthickness', 'foreShoulderThickness', '0.001'],
+    ['freeformfinset', 'fincount', 'finCount', '4'], ['freeformfinset', 'cant', 'cant', '2'],
+    ['freeformfinset', 'rotation', 'rotation', '20'], ['freeformfinset', 'angleoffset', 'rotation', '20'],
+    ['trapezoidfinset', 'rootchord', 'rootChord', '0.06'], ['trapezoidfinset', 'tipchord', 'tipChord', '0.04'],
+    ['trapezoidfinset', 'sweeplength', 'sweep', '0.01'], ['trapezoidfinset', 'height', 'height', '0.04'],
+    ['trapezoidfinset', 'tabheight', 'tabHeight', '0.01'], ['trapezoidfinset', 'tablength', 'tabLength', '0.02'],
+    ['freeformfinset', 'airfoillediamond', 'airfoilLeDiamond', '0.003'],
+    ['freeformfinset', 'airfoiltediamond', 'airfoilTeDiamond', '0.004'],
+    ['freeformfinset', 'finleradius', 'finLeRadius', '0.0002'], ['freeformfinset', 'filletradius', 'filletRadius', '0.003'],
+    ['railbutton', 'outerdiameter', 'outerDiameter', '0.01'], ['railbutton', 'innerdiameter', 'innerDiameter', '0.005'],
+    ['railbutton', 'baseheight', 'baseHeight', '0.003'], ['railbutton', 'flangeheight', 'flangeHeight', '0.003'],
+    ['railbutton', 'screwheight', 'screwHeight', '0.001'], ['railbutton', 'height', 'totalHeight', '0.012'],
+    ['centeringring', 'instancecount', 'instanceCount', '3'], ['centeringring', 'instanceseparation', 'instanceSeparation', '0.01'],
+    ['parachute', 'packedlength', 'packedLength', '0.08'], ['parachute', 'diameter', 'diameter', '0.4'],
+    ['parachute', 'linecount', 'lineCount', '8'], ['parachute', 'deployaltitude', 'deployAltitude', '500'],
+    ['parachute', 'deploydelay', 'deployDelay', '2'], ['parachute', 'spillholediameter', 'spillHoleDiameter', '0.04'],
+    ['streamer', 'striplength', 'stripLength', '0.8'], ['streamer', 'stripwidth', 'stripWidth', '0.08'],
+    ['masscomponent', 'mass', 'mass', '0.03'], ['parallelstage', 'nozzleexitdiameter', 'nozzleExitDiameter', '0.01'],
+    ['parallelstage', 'separationdelay', 'separationDelay', '2'], ['parallelstage', 'separationaltitude', 'separationAltitude', '500'],
+    ['protuberance', 'width', 'width', '0.03'], ['protuberance', 'count', 'count', '3'],
+    ['protuberance', 'plateangle', 'plateAngle', '0.5'], ['protuberance', 'cdfrontal', 'cdFrontal', '0.7'],
+    ['innertube', 'overridemass', 'overrideMass', '0.04'], ['innertube', 'overridecg', 'overrideCGX', '0.03'],
+    ['innertube', 'overridecd', 'overrideCD', '0.4'],
+  ] as const;
+  for (const [type, tag, key, valid] of numbers) addPart(type, tag, key, valid,
+    tag.startsWith('cluster') ? '<clusterconfiguration>double</clusterconfiguration>'
+      : tag.startsWith('tab') ? '<tabheight>0.005</tabheight><tablength>0.01</tablength>' : '', '',
+    ['radialDirection', 'clusterRotation', 'cant', 'rotation'].includes(key) ? Number(valid) * Math.PI / 180 : Number(valid));
+  for (const [type, tag, key] of [
+    ['nosecone', 'aftradius', 'aftRadius'], ['transition', 'foreradius', 'foreRadius'],
+    ['masscomponent', 'packedradius', 'radius'], ['centeringring', 'outerradius', 'outerRadius'],
+    ['centeringring', 'innerradius', 'innerRadius'], ['tubefinset', 'radius', 'outerRadius'],
+  ] as const) addPart(type, tag, key, '0.02', '', '', 0.02);
+  for (const [type, tag, key, valid] of [
+    ['nosecone', 'thickness', 'filled', 'filled'], ['parachute', 'linelength', 'lineLength', 'auto'],
+    ['shockcord', 'cordlength', 'cordLength', 'auto'], ['parachute', 'cd', 'cd', '0.9'],
+  ] as const) addPart(type, tag, key, valid, '', '', valid === 'filled' ? true : valid === 'auto' ? undefined : Number(valid));
+
+  for (const [type, tag, key, valid] of [
+    ['freeformfinset', 'crosssection', 'crossSection', 'airfoil'], ['freeformfinset', 'airfoilsection', 'airfoilSection', 'hexagonal'],
+    ['nosecone', 'shape', 'shape', 'ellipsoid'], ['nosecone', 'finish', 'finish', 'smooth'],
+    ['masscomponent', 'masscomponenttype', 'massComponentType', 'altimeter'],
+    ['parachute', 'deployevent', 'deployEvent', 'apogee'], ['parallelstage', 'separationevent', 'separationEvent', 'burnout'],
+    ['innertube', 'clusterconfiguration', 'cluster', 'double'], ['fairing', 'fairingshape', 'fairingShape', 'box'],
+    ['fairing', 'fairingforeshape', 'fairingForeShape', 'box'], ['fairing', 'fairingaftshape', 'fairingAftShape', 'streamlined'],
+    ['protuberance', 'dragclass', 'dragClass', 'plate'], ['protuberance', 'rasaerohardware', 'rasaeroHardware', 'railguide'],
+    ['nosecone', 'isflipped', 'flipped', 'true'], ['nosecone', 'aftshouldercapped', 'shoulderCapped', 'true'],
+    ['transition', 'foreshouldercapped', 'foreShoulderCapped', 'true'], ['transition', 'shapeclipped', 'clipped', 'false'],
+    ['centeringring', 'holedbulkhead', 'holedBulkhead', 'true'], ['fairing', 'conformal', 'conformal', 'false'],
+    ['innertube', 'overridesubcomponentsmass', 'overrideSubcomponentsMass', 'true'],
+    ['innertube', 'overridesubcomponentscg', 'overrideSubcomponentsCG', 'true'],
+    ['innertube', 'overridesubcomponentscd', 'overrideSubcomponentsCD', 'true'],
+    ['innertube', 'overridesubcomponents', 'overrideSubcomponentsMass', 'true'],
+    ['bodytube', 'caseairframe', 'caseAirframe', 'true'], ['bodytube', 'mmrsim-bore-assumed', 'boreAssumed', 'true'],
+  ] as const) addPart(type, tag, key, valid, '', '', valid === 'true' ? true : valid === 'false' ? false : valid);
+
+  for (const [type, tag, kind, density, keys] of [
+    ['innertube', 'material', 'bulk', '1000', ['density', 'materialName']],
+    ['parachute', 'material', 'surface', '0.1', ['surfaceDensity', 'surfaceMaterialName']],
+    ['parachute', 'linematerial', 'line', '0.01', ['lineDensity', 'lineMaterialName']],
+    ['freeformfinset', 'filletmaterial', 'bulk', '1200', ['filletDensity', 'filletMaterialName', 'filletMaterialGroup']],
+  ] as const) cases.push({ tag, valid: 'Good', attrs: ` type="${kind}" density="${density}" group="Custom"`,
+    invalidAttrs: ` type="${kind}" density="bad" group="Plastics"`,
+    open: fields => component(type, fields), read: r => keys.map(key => node(r)[key]),
+    expected: [Number(density), 'Good', ...(tag === 'filletmaterial' ? ['Custom'] : [])] });
+  for (const [tag, attrs, key, extra] of [
+    ['radiusoffset', ' method="relative"', 'radiusOffset', ''],
+    ['angleoffset', ' method="fixed"', 'angleOffset', ''],
+    ['axialoffset', ' method="top"', 'position', ''], ['position', ' type="top"', 'position', ''],
+    ['tabposition', ' relativeto="top"', 'tabOffset', '<tabheight>0.005</tabheight><tablength>0.01</tablength>'],
+  ] as const) cases.push({ tag, attrs, invalidAttrs: attrs.replace('relative', 'free').replace('fixed', 'relative'), valid: '0.02',
+    open: fields => component(tag === 'tabposition' ? 'trapezoidfinset' : 'parallelstage', extra + fields),
+    read: r => [node(r)[key], node(r)['radiusMethod'], node(r)['angleMethod'], node(r)['tabOffsetMethod']] });
+
+  for (const [tag, key] of [['axialposition', 'holePosition'], ['angle', 'angleOffset'], ['count', 'holeCount']] as const) cases.push({
+    tag, valid: tag === 'count' ? '3' : '0.02', open: fields => component('bodytube', `<mmrsim-tube-holes><hole>${fields}</hole></mmrsim-tube-holes>`),
+    read: r => node(r).children?.[0]?.[key],
+  });
+  addPart('freeformfinset', 'mmrbasedragdeclaration', BASE_DRAG_DECLARATION, 'true', '', '', true);
+  cases.push({ tag: 'overrideincludesmotor', valid: 'Good', invalid: '<x>Bad</x>',
+    open: fields => importOrk(wrap('')
+      .replace('<stage>', '<stage><overridemass>0.5</overridemass>' + fields)),
+    read: r => r.tree.components[0]!['overrideIncludesMotor'],
+  });
+  for (const tag of ['motorloadoutrefusal', 'name']) cases.push({ tag, valid: 'Good', invalid: '<x>Bad</x>',
+    open: fields => importOrk(wrap('', `<motorconfiguration configid="A" default="true">${fields}</motorconfiguration>`)),
+    read: r => tag === 'name' ? r.configs[0]?.name : r.configs[0]?.motorLoadoutRefusal,
+  });
+  cases.push({ tag: 'preset', attrs: ' manufacturer="Maker" partno="P1"', invalidAttrs: ' manufacturer="Maker"', valid: '',
+    open: fields => component('innertube', fields), read: r => [node(r)['orkPresetManufacturer'], node(r)['orkPresetPartNo']],
+  });
+  cases[cases.length - 1]!.expected = ['Maker', 'P1'];
+  for (const tag of ['aeromodel', 'simwarnings', 'mmrexmotornotes']) cases.push({
+    tag, valid: tag === 'aeromodel' ? 'classic' : tag === 'simwarnings' ? '[]' : 'Good',
+    attrs: tag === 'simwarnings' ? ' version="1"' : '', invalid: tag === 'mmrexmotornotes' ? '<x>Bad</x>' : 'bad',
+    open: fields => tag === 'mmrexmotornotes' ? importOrk(wrap('', fields)) : importOrk(wrap('', '', '<simulations><simulation>'
+      + '<conditions/><flightdata maxaltitude="123"/>' + (tag === 'simwarnings' ? '<aeromodel>classic</aeromodel>' : '') + fields + '</simulation></simulations>')),
+    read: r => tag === 'mmrexmotornotes' ? r.notes.filter(n => n === 'Good') : r.storedSimulations,
+  });
+  for (const [key, valid, type] of [['language', 'Groovy', 'string'], ['enabled', 'true', 'boolean']] as const) cases.push({
+    tag: 'entry', valid, invalid: key === 'language' ? '<x>Bad</x>' : 'bad', attrs: ` key="${key}" type="${type}"`,
+    open: fields => importOrk(wrap('', '', '<simulations><simulation><conditions/><extension extensionid="info.openrocket.core.simulation.extension.impl.ScriptingExtension">'
+      + fields + '</extension></simulation></simulations>')),
+    read: r => r.notes.filter(n => n.startsWith('This file contains')),
+  });
+
+  for (const tag of ['name', 'comment', 'color']) cases.push({ tag, valid: 'Good', invalid: '<x>Bad</x>',
+    open: fields => tag === 'color' ? component('bodytube', '<mmrsim-tube-holes><hole>' + fields + '</hole></mmrsim-tube-holes>') : component('innertube', fields),
+    read: r => tag === 'color' ? node(r).children?.[0]?.['color'] : node(r)[tag] });
+  for (const tag of ['designer', 'kitname', 'comment', 'revision', 'designtype', 'mmrsimprovenance', 'measuredmass', 'measuredcg', 'measuredpadmass', 'referencetype']) {
+    const key = ({ kitname: 'kitName', designtype: 'designType' } as Record<string, string>)[tag] ?? tag;
+    cases.push({ tag, valid: tag === 'designtype' ? 'kitbash' : tag === 'referencetype' ? 'custom' : tag === 'mmrsimprovenance'
+      ? '{"kitManufacturer":"Good"}' : tag.startsWith('measured') ? '0.5' : 'Good',
+    attrs: tag === 'mmrsimprovenance' ? ' version="1"' : '', invalid: tag.startsWith('measured') || ['designtype', 'mmrsimprovenance', 'referencetype'].includes(tag) ? 'bad' : '<x>Bad</x>',
+    open: fields => importOrk(wrap('', '<motorconfiguration configid="A" default="true"/>' + fields)),
+    read: r => tag === 'referencetype' ? r.notes.filter(note => note.includes("file's reference type")) : tag === 'measuredpadmass' ? r.configs[0]?.padMassKg
+      : tag === 'measuredmass' ? r.measured?.massKg : tag === 'measuredcg' ? r.measured?.cgM
+        : tag === 'mmrsimprovenance' ? (r.tree as FlightTree).provenance?.kitManufacturer : (r.tree as FlightTree).provenance?.[key as keyof FlightTree['provenance']] });
+  }
+
+  const launchFields = [
+    ['maxtime', 'maxFlightTimeS', '120'], ['launchrodlength', 'launchRodLengthM', '2'],
+    ['launchrodangle', 'launchRodAngleDeg', '5'], ['launchroddirection', 'launchRodAimDeg', '80'],
+    ['windaverage', 'windAverage', '3'], ['windturbulence', 'windStdDev', '0.1'], ['winddirection', 'launchRodAimDeg', '0.5'],
+    ['launchaltitude', 'launchAltitudeM', '150'], ['launchlatitude', 'latitudeDeg', '40'], ['launchlongitude', 'longitudeDeg', '-80.6'],
+    ['timestep', 'timeStepS', '0.03'], ['geodeticmethod', 'geodeticMethod', 'wgs84'],
+    ['launchguideallowance', 'launchGuideAllowance', 'false'], ['launchintowind', 'launchRodAimDeg', 'false'],
+    ['windmodeltype', 'windAverage', 'average'],
+  ] as const;
+  for (const [tag, key, valid] of launchFields) cases.push({ tag, valid, attrs: tag === 'launchlongitude' ? ' typed="true"' : '',
+    open: fields => importOrk(wrap('', '', '<simulations><simulation><conditions><launchintowind>false</launchintowind>'
+      + '<windaverage>2</windaverage>' + fields + '</conditions></simulation></simulations>')), read: r => r.launch?.[key] });
+  for (const [tag, key, valid, block] of [
+    ['speed', 'windAverage', '3', 'wind model="average"'], ['standarddeviation', 'windStdDev', '0.3', 'wind model="average"'],
+    ['direction', 'launchRodAimDeg', '0.4', 'wind model="average"'],
+    ['basetemperature', 'temperatureC', '295', 'atmosphere model="extendedisa"'], ['basepressure', 'pressureHPa', '100000', 'atmosphere model="extendedisa"'],
+  ] as const) cases.push({ tag, valid, open: fields => importOrk(wrap('', '', `<simulations><simulation><conditions><launchintowind>false</launchintowind><${block}>${fields}</${block.split(' ')[0]}></conditions></simulation></simulations>`)),
+    read: r => r.launch?.[key] });
+
+  const motorOpen = (fields: string, mountFields = '') => component('innertube', `<motormount>${mountFields}<motor configid="A">${fields}</motor></motormount>`);
+  for (const tag of ['designation', 'manufacturer', 'digest', 'type', 'mmrexmotorid', 'diameter', 'length', 'delay']) cases.push({
+    tag, valid: tag === 'type' ? 'reload' : ['diameter', 'length'].includes(tag) ? '0.02' : tag === 'delay' ? '5' : 'Good',
+    invalid: ['diameter', 'length', 'delay', 'type'].includes(tag) ? 'bad' : '<x>Bad</x>',
+    open: fields => motorOpen(fields), read: r => Object.values(r.motors)[0],
+  });
+  for (const tag of ['ignitionevent', 'ignitiondelay', 'overhang']) cases.push({ tag, valid: tag === 'ignitionevent' ? 'launch' : '0.2',
+    open: fields => motorOpen('<designation>Good</designation><delay>5</delay>', fields),
+    read: r => tag === 'overhang' ? node(r)['motorOverhang'] : Object.values(r.motors)[0] });
+
+  for (const tag of ['configid', 'name']) cases.push({ tag, valid: tag === 'configid' ? ' A ' : ' Good ', invalid: '<x>Bad</x>',
+    open: fields => importOrk(wrap('', '<motorconfiguration configid=" A " default="true"/>', '<simulations><simulation>'
+      + (tag === 'name' ? fields + '<conditions><configid> A </configid>' : '<conditions>' + fields)
+      + '<launchrodlength>5</launchrodlength></conditions><extension extensionid="test"/></simulation></simulations>')),
+    read: r => preservedSimulationExtensions(r.tree).map(g => [g.configId, g.name]) });
+
+  it.each([
+    ['parachute', 'deployevent', 'apogee', 'a_po_gee', 'deployEvent'],
+    ['innertube', 'clusterconfiguration', 'double', 'DOUBLE', 'cluster'],
+    ['fairing', 'fairingforeshape', 'box', 'b_ox', 'fairingForeShape'],
+    ['nosecone', 'shape', 'ogive', 'e_llipsoid', 'shape'],
+    ['nosecone', 'finish', 'rough', 's_m_o_o_t_h', 'finish'],
+    ['innertube', 'finish', 'rough', 's_m_o_o_t_h', 'finish'],
+    ['masscomponent', 'masscomponenttype', 'payload', 'alt_i_meter', 'massComponentType'],
+  ])('r4 rejects unsupported enum spellings for %s <%s>', (type, tag, valid, invalid, key) => {
+    const opened = component(type!, `<${tag}>${valid}</${tag}><${tag}>${invalid}</${tag}>`);
+    expect(node(opened)[key!]).toBe(valid);
+    expect(opened.notes.join(' ')).toContain(invalid!);
+  });
+  it('r4 keeps cluster and geodetic spelling policies instead of widening them', () => {
+    const mount = component('innertube', '<clusterconfiguration>DOUBLE</clusterconfiguration>');
+    expect(node(mount)['cluster']).toBeUndefined();
+    expect(mount.notes.join(' ')).toContain('DOUBLE');
+    const opened = importOrk(wrap('', '', '<simulations><simulation><conditions><geodeticmethod>spherical</geodeticmethod>'
+      + '<geodeticmethod>W_G_S84</geodeticmethod></conditions></simulation></simulations>'));
+    expect(opened.launch?.geodeticMethod).toBe('spherical');
+    expect(opened.notes.join(' ')).toContain('W_G_S84');
+  });
+
+  const parserCases = [[currentXmlParser() === browserXmlParser ? 'DOM' : 'JS', currentXmlParser()]] as const;
+  for (const [parserName, parser] of parserCases) it.each(cases)(`r4 ${parserName} setter replay <$tag>`, c => {
+    const previousParser = currentXmlParser();
+    setXmlParser(parser);
+    try {
+      const field = (raw: string, attrs = c.attrs ?? '') => `<${c.tag}${attrs}>${raw}</${c.tag}>`;
+      const valid = field(c.valid);
+      const baseline = c.read(c.open(valid));
+      if (Object.hasOwn(c, 'expected')) expect(baseline, c.tag).toEqual(c.expected);
+      // A usable valid fixture must actually set something; undefined is valid
+      // only for explicitly automatic or sparse/default properties.
+      if (!['cd', 'windmodeltype', 'mmrexmotorid'].includes(c.tag) && c.valid !== 'auto') expect(baseline, c.tag).not.toBeUndefined();
+      const bad = field(c.invalid ?? 'bad', c.invalidAttrs ?? c.attrs ?? '');
+      for (const input of [valid + bad, bad + valid, valid + field('', c.tag === 'preset' ? c.invalidAttrs : c.attrs), valid + field('<x>bad</x>')]) {
+        const opened = c.open(input);
+        // Random component ids do not participate in a motor setter's value.
+        const comparable = (value: unknown): unknown => value && typeof value === 'object'
+          ? JSON.parse(JSON.stringify(value, (key, v: unknown) => key === 'mountId' ? undefined : v)) as unknown : value;
+        expect(comparable(c.read(opened)), `${c.tag}: ${input}`).toEqual(comparable(baseline));
+        expect(opened.notes.length, `${c.tag}: missing invalid-value note`).toBeGreaterThan(c.open(valid).notes.length);
+      }
+    } finally { setXmlParser(previousParser); }
   });
 });

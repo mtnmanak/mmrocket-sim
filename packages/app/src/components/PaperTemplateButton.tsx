@@ -5,6 +5,7 @@ import { noticeQuantity } from '../prefs/units.js';
 import { paperTemplateGeometry, paperTemplatePages } from '../services/paperTemplates.js';
 import { openPrintDocument, printDocument } from '../services/printDocument.js';
 import { solidContextFor } from '../tree/solidContext.js';
+import { nameOr } from '../tree/treeModel.js';
 import { Note } from './Note.js';
 
 export function PaperTemplateButton({ tree, node }: { tree: RocketTree; node: ComponentNode }) {
@@ -17,7 +18,7 @@ export function PaperTemplateButton({ tree, node }: { tree: RocketTree; node: Co
       try {
         const geometry = paperTemplateGeometry(node, solidContextFor(tree, node), prefs.units, tree);
         const pages = paperTemplatePages(geometry, tree.name ?? 'Rocket', prefs.units);
-        openPrintDocument(printDocument(`${node.name ?? node.type} — paper template`,
+        openPrintDocument(printDocument(`${nameOr(node, node.type)} — paper template`,
           `<main class="template-scroll">${pages.map(p => `<section class="template-page">${p.svg}</section>`).join('')}</main>`, true));
         setError(null);
       } catch (e) { setError(`Could not prepare this template: ${e instanceof Error ? e.message : String(e)}`); }
