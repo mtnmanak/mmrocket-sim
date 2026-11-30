@@ -2395,15 +2395,19 @@ export function buildSimRun(input: {
   const fixedOptimum = (mountId: string): number | null => {
     // The summary describes the main carrier only. A separated motor's
     // inherited burnout does not make that scalar its own ballistic optimum.
-    const apogee = eventTime(result, 'APOGEE');
-    if (!onMainCarrier(mountId) || result.events.some(e => e.type === 'SIM_ABORT' || e.type === 'EXCEPTION')
-      || tGround === null || !Number.isFinite(tGround) || apogee === null || !Number.isFinite(apogee)
-      || apogee > tGround) return null;
+    if (!onMainCarrier(mountId)) return null;
     const burnouts = result.events.filter(e => e.type === 'BURNOUT' && Number.isFinite(e.time));
     const own = [...new Set(burnouts.filter(e => e.motorMountId === mountId).map(e => e.time))];
     if (own.length !== 1 || !Number.isFinite(summary.optimumDelay)) return null;
     const lastBurnout = Math.max(...burnouts.map(e => e.time));
-    if (own[0]! < 0 || lastBurnout >= apogee) return null;
+    if (own[0]! < 0 || summary.optimumDelay! < 0) return null;
+    // A single mount needs no burnout translation. Its established ballistic
+    // scalar remains valid even when the reported flight stops before landing.
+    if (input.delayResolution?.mounts.length === 1 && own[0] === lastBurnout) return summary.optimumDelay!;
+    const apogee = eventTime(result, 'APOGEE');
+    if (result.events.some(e => e.type === 'SIM_ABORT' || e.type === 'EXCEPTION')
+      || tGround === null || !Number.isFinite(tGround) || apogee === null || !Number.isFinite(apogee)
+      || apogee > tGround || lastBurnout >= apogee) return null;
     // The summary subtracts the last burnout on this branch. Translate its
     // coast back to this mount's burnout without changing a flown delay.
     const optimum = summary.optimumDelay! + lastBurnout - own[0]!;

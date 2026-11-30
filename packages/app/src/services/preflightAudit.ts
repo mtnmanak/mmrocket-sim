@@ -60,11 +60,12 @@ function comparableMass(tree: RocketTree, node: ComponentNode): boolean {
 }
 
 /** Diagnostic handle only: no reset, motors, flag changes or writes to the flown
- * handle. One extra build when comparable overrides exist, reclaimed at the next
- * normal engine reset. Do not use componentInfo on the flown handle as a baseline:
+ * handle. One extra build when comparable overrides exist, released after the
+ * diagnostic reads. Do not use componentInfo on the flown handle as a baseline:
  * its mass already includes the override (OrkEngine.getComponentInfo). */
 export function readAuditMasses(tree: RocketTree, build: (tree: RocketTree) => {
   componentInfo(id: string): { mass: number };
+  release(): void;
 } = OrkRocket.buildTree): AuditMasses {
   const candidates = allParts(tree).filter(node => comparableMass(tree, node));
   if (!candidates.length) return {};
@@ -77,11 +78,15 @@ export function readAuditMasses(tree: RocketTree, build: (tree: RocketTree) => {
     // Clear app overrides BEFORE lowering: shrouds and drag bumps synthesize
     // their actual own weight during engineTree and must keep that weight.
     const diagnostic = build(engineTree({ ...tree, components: copy(tree.components) }));
-    for (const node of candidates) {
-      try {
-        const mass = diagnostic.componentInfo(node.id!).mass;
-        masses[node.id!] = Number.isFinite(mass) && mass > 0 ? mass : null;
-      } catch { /* This part's baseline remains unknown. */ }
+    try {
+      for (const node of candidates) {
+        try {
+          const mass = diagnostic.componentInfo(node.id!).mass;
+          masses[node.id!] = Number.isFinite(mass) && mass > 0 ? mass : null;
+        } catch { /* This part's baseline remains unknown. */ }
+      }
+    } finally {
+      diagnostic.release();
     }
   } catch { /* The comparison cannot be built; tree-only checks still run. */ }
   return masses;

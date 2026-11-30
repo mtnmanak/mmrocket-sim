@@ -120,6 +120,46 @@ import {
 
 afterEach(() => { vi.restoreAllMocks(); });
 
+it.each(['finished', 'cancelled', 'error', 'setup-error'] as const)(
+  'S4a-2 releases every Batch-owned handle when %s and preserves the live design', async outcome => {
+    const tree = clusterRocket('4-ring', 'apogee');
+    const live = OrkRocket.buildTree(tree);
+    const liveLength = live.staticInfo().length;
+    // input() builds the caller's static-info fixture; Batch never owns it.
+    const sweepInput = input(tree, {
+      candidates: [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')],
+      splits: [splitClusterTree(tree, 'mount')!], autoDelay: false,
+    });
+    const builds = vi.spyOn(OrkRocket, 'buildTree');
+    if (outcome === 'setup-error') {
+      vi.spyOn(OrkRocket.prototype, 'setSupersonicAero').mockImplementationOnce(() => { throw new Error('Setup failed'); });
+    }
+    const ctrl = new AbortController();
+    let yields = 0;
+    const run = runBatchSweep(sweepInput, { signal: ctrl.signal }, {
+      fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }),
+      nozzleFor: nozzles({ a: 0.01, b: 0.02 }),
+      yieldToUi: async () => {
+        yields++;
+        if (outcome === 'cancelled' && yields === 2) ctrl.abort();
+        if (outcome === 'error') throw new Error('Yield failed');
+      },
+    });
+    if (outcome === 'error' || outcome === 'setup-error') {
+      await expect(run).rejects.toThrow(outcome === 'error' ? 'Yield failed' : 'Setup failed');
+    }
+    else {
+      const result = await run;
+      expect(result.stopped).toBe(outcome === 'cancelled');
+      expect(result.rows.every(row => !row.error)).toBe(true);
+    }
+    expect(builds.mock.results.length).toBeGreaterThan(0);
+    for (const build of builds.mock.results) {
+      expect(() => (build.value as OrkRocket).staticInfo()).toThrow(/stale engine handle/);
+    }
+    expect(live.staticInfo().length).toBeCloseTo(liveLength, 12);
+  }, 60_000);
+
 it('S7b-2 batch handles carry distinct per-mount weights for mixed motor exits', async () => {
   const tree = clusterRocket('4-ring', 'apogee');
   const builds = vi.spyOn(OrkRocket, 'buildTree');

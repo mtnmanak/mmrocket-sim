@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OrkRocket, resetEngine, type RocketTree } from './orkEngine.js';
+import * as ork from '../vendor/orkengine.mjs';
 
 /**
  * STALE ENGINE HANDLES — audit 2026-09-22 (engine half).
@@ -20,6 +21,30 @@ const rocket = (bodyLength: number): RocketTree => ({
     { type: 'bodytube', length: bodyLength, outerRadius: 0.02, thickness: 0.001 },
   ],
 } as unknown as RocketTree);
+
+it('S4a-2 releases only the owned rocket and all its derived component handles', () => {
+  const owned = ork.newRocket();
+  const body = ork.addBodyTube(owned, 0.4, 0.02, 0.001, 500);
+  const mount = ork.addInnerTube(body, 0.1, 0.01, 0.001, 500);
+  const fins = ork.addTrapezoidFins(body, 3, 0.08, 0.04, 0.03, 0.04, 0.002, 500);
+  const chute = ork.addParachute(body, 0.3, 0.8);
+  const nose = ork.addNoseCone(owned, 0.15, 0.02, 0.002, 'ogive', 500);
+  const live = OrkRocket.buildTree(rocket(0.9));
+  ork.releaseRocket(owned);
+  expect(() => ork.getStaticInfo(owned)).toThrow(/stale engine handle/);
+  for (const handle of [body, mount, fins, chute, nose]) {
+    expect(() => ork.addParachute(handle, 0.3, 0.8)).toThrow(/stale engine handle/);
+  }
+  // Cleanup is safe after a design edit has already reset the engine.
+  ork.releaseRocket(owned);
+  const next = OrkRocket.buildTree(rocket(0.2));
+  expect(() => ork.getStaticInfo(owned)).toThrow(/stale engine handle/);
+  expect(live.staticInfo().length).toBeCloseTo(1.05, 12);
+  next.release();
+  expect(() => next.staticInfo()).toThrow(/stale engine handle/);
+  resetEngine();
+  live.release();
+});
 
 describe('a handle held across resetEngine()', () => {
   it('throws "stale engine handle" instead of addressing the next rocket built', () => {

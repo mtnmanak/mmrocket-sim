@@ -674,6 +674,20 @@ export async function runBatchSweep(
   hooks: BatchSweepHooks,
   deps: Partial<BatchSweepDeps> = {},
 ): Promise<{ rows: BatchRow[]; stopped: boolean }> {
+  const ownedHandles = new Set<OrkRocket>();
+  try {
+    return await runOwnedBatchSweep(input, hooks, deps, ownedHandles);
+  } finally {
+    for (const handle of ownedHandles) handle.release();
+  }
+}
+
+async function runOwnedBatchSweep(
+  input: BatchSweepInput,
+  hooks: BatchSweepHooks,
+  deps: Partial<BatchSweepDeps>,
+  ownedHandles: Set<OrkRocket>,
+): Promise<{ rows: BatchRow[]; stopped: boolean }> {
   const configuration = input.configuration === undefined ? undefined : structuredClone(input.configuration);
   // Empirical flight-data collection (open-items §4): keep the receipt from sweep start for both passes.
   const weatherSnapshot = structuredClone(input.weatherSnapshot ?? null);
@@ -751,11 +765,10 @@ export async function runBatchSweep(
    * would see two different results for the same motor and lose trust."
    *
    * The nozzle is geometry, so it cannot be set per flight the way a motor
-   * can — it needs its own engine handle. Handles are therefore POOLED on the
-   * equivalent exit diameter: a 54 mm sweep has a handful of distinct exits
-   * across ~180 candidates, so this is a few builds (0.8 ms each) against
-   * 600 ms a flight. Never call resetEngine() in here: it frees every handle
-   * including the design's.
+   * can — it needs its own engine handle. Handles are pooled by equivalent
+   * exit diameter AND per-mount weights: unequal weight arrangements must
+   * remain distinct. Batch releases its own handles on completion, Stop or
+   * error. Never call resetEngine() here: it frees the live design's handles.
    */
   const stageIdOfTarget = stageIdByNode(tree).get(target.id) ?? '';
   // Which stages carry a parachute or streamer, for the report's "never opened" (K3); a cluster split
@@ -774,6 +787,7 @@ export async function runBatchSweep(
       if (hit) return hit;
       const t = usable ? applyStageNozzles(base, { [stageIdOfTarget]: equivM as number }) : base;
       const r = OrkRocket.buildTree(engineTree(withFlownNozzleWeights(t, weights)));
+      ownedHandles.add(r);
       r.setRogersModifiedBarrowman(kbf);
       r.setSupersonicAero(model === 'supersonic');
       r.setHybridAero(model === 'hybrid');

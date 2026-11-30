@@ -35,7 +35,9 @@ it('ADV S13b-g8 shows valid fixed optima and explains unavailable carrier advice
   const html = renderToStaticMarkup(<MountDelayReport resolution={{ ...resolution(), mounts: [fixed, manual('Home/K600', 7, 'Detached')] }} />);
   expect(html).toContain('<td>6.4 s</td><td>6 s</td><td>5 s');
   expect(html).toContain('Unavailable');
-  expect(html).toContain('completed flight establishes the mount’s own burnout before apogee on the main carrier');
+  expect(html).toContain('an established ballistic optimum and one known burnout on the main carrier');
+  expect(html).toContain('A single-mount flight can keep this advice without landing.');
+  expect(html).toContain('Multi-mount advice also needs a completed flight with burnout before apogee.');
 });
 it('S3a-g7 makes the per-mount delay scroll region keyboard reachable and named', () => {
   const html = renderToStaticMarkup(<MountDelayReport resolution={resolution(manual('Home/K500', 5))} />);

@@ -181,15 +181,24 @@ it.each(['post-ground', 'post-apogee', 'at-apogee', 'aborted', 'exception', 'no-
     expect(run.delayResolution?.mounts.map(m => m.flownDelay)).toEqual([8, 9]);
   });
 
-it('ADV r2 retains valid single fixed advice and the legacy scalar fallback', () => {
+it.each(['completed', 'no-ground', 'no-apogee', 'aborted', 'exception'])(
+  'S4a-1 retains established single fixed advice for a %s flight', evidence => {
   const result = fakeResult();
   result.events.find(e => e.type === 'BURNOUT')!.motorMountId = 'a';
+  if (evidence !== 'completed' && evidence !== 'no-apogee') result.events = result.events.filter(e => e.type !== 'GROUND_HIT');
+  if (evidence === 'no-apogee') result.events = result.events.filter(e => e.type !== 'APOGEE');
+  if (evidence === 'aborted' || evidence === 'exception') {
+    result.events.push({ type: evidence === 'aborted' ? 'SIM_ABORT' : 'EXCEPTION', time: 8 });
+  }
   const input = { result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Valid advice', execMs: 1, primaryMountId: 'a' };
   const modern = buildSimRun({ ...input, delayResolution: testResolution([['a', testMotor(false, 5)]], [5]) });
   expect(modern.optimumDelayS).toBe(result.summary.optimumDelay);
   expect(modern.delayResolution?.mounts[0]?.rawOptimum).toBe(modern.optimumDelayS);
   expect(modern.delayResolution?.mounts[0]?.recommendedDelay).toBe(modern.recommendedDelayS);
   expect(buildSimRun(input).optimumDelayS).toBe(modern.optimumDelayS);
+  const csv = runsToCsv([modern]).split('\n').map(line => line.split(','));
+  expect(csv[1]![csv[0]!.indexOf('Optimal delay (s)')]).toBe(String(modern.optimumDelayS));
+  expect(csv[1]![csv[0]!.indexOf('Recommended delay (s)')]).toBe(String(modern.recommendedDelayS));
 });
 
 it.each(['missing', 'ambiguous'] as const)('ADV r2 keeps single-mount %s advice consistent', evidence => {

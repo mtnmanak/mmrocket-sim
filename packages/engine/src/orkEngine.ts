@@ -819,6 +819,11 @@ export class OrkRocket {
     return new OrkRocket(handle, -1);
   }
 
+  /** Frees this rocket and its derived handles; safe to repeat after reset. */
+  release(): void {
+    ork.releaseRocket(this.handle);
+  }
+
   /** Attaches a motor to the mount with the given node id (buildTree rockets). */
   setMotorById(componentId: string, motor: MotorSpec): void {
     // Reject a malformed curve at the package boundary. A NaN in `masses` used

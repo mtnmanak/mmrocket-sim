@@ -37,7 +37,9 @@ it('ADV r2 prints unavailable fixed advice with the same reason as the screen', 
   const body = doc(designPrintHtml({ ...input, run: { ...run, delayResolution: resolution } }));
   const row = body.querySelector('table[aria-label="Per-mount ejection delays"] tbody tr')!;
   expect(row.textContent?.match(/Unavailable/g)).toHaveLength(2);
-  expect(body.textContent).toContain('Fixed-delay advice is unavailable unless');
+  expect(body.textContent).toContain('Fixed-delay advice needs an established ballistic optimum and one known burnout on the main carrier.');
+  expect(body.textContent).toContain('A single-mount flight can keep this advice without landing.');
+  expect(body.textContent).toContain('Multi-mount advice also needs a completed flight with burnout before apogee.');
   expect(body.textContent).toContain('completed flight');
   expect(body.textContent).toContain('before apogee');
 });

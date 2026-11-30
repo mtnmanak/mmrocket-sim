@@ -29,7 +29,8 @@ export function MountDelayReport({ resolution, run, mountOrder }: {
   return <section aria-label="Per-mount ejection delays">
     <p className="simdet-delay">Auto targets each mount’s recovery-free branch apogee, rounded to a whole second.</p>
     {resolution.mounts.some(m => m.mode !== 'auto' && m.rawOptimum === null) && <p className="simdet-delay">
-      Fixed-delay advice is unavailable unless a completed flight establishes the mount’s own burnout before apogee on the main carrier.
+      Fixed-delay advice needs an established ballistic optimum and one known burnout on the main carrier.
+      A single-mount flight can keep this advice without landing. Multi-mount advice also needs a completed flight with burnout before apogee.
       A separated carrier or an ambiguous burnout needs its own ballistic flight; the main carrier’s optimum cannot set its charge.
     </p>}
     <div style={{ overflowX: 'auto' }} tabIndex={0} role="region" aria-label="Ejection delays by mount">
