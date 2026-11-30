@@ -25,18 +25,18 @@ const straight = (params: Record<string, unknown> = {}): ComponentNode => ({
   position: { method: 'bottom', offset: 0 }, ...params,
 } as ComponentNode);
 
-it('HF13 keeps whole-degree alignment advice while retaining the exact rotation', () => {
+it('S6-1 shows one decimal for alignment advice while retaining the exact rotation', () => {
   const result = autoAlignFinSets(tree([straight({ id: 'a', finCount: 8 }), straight({ id: 'b', finCount: 8 })]));
-  expect(result.changes[0]).toContain('rotated to 23°');
+  expect(result.changes[0]).toContain('rotated to 22.5°');
   expect(findNode(result.tree, 'b')!['rotation']).toBeCloseTo(Math.PI / 8, 12);
 });
 
-it('HF13 r2 keeps a sub-degree auto-alignment notice at whole-degree precision', () => {
+it('S6-1 shows a sub-degree auto-alignment at one-decimal precision', () => {
   const result = autoAlignFinSets(tree([
     straight({ id: 'a', finCount: 8, rotation: 22.6 * Math.PI / 180 }),
     straight({ id: 'b', finCount: 8, rotation: 20 * Math.PI / 180 }),
   ]));
-  expect(result.changes[0]).toContain('rotated to 0°');
+  expect(result.changes[0]).toContain('rotated to 0.1°');
   expect(findNode(result.tree, 'b')!['rotation']).toBeCloseTo(0.125 * Math.PI / 180, 12);
 });
 

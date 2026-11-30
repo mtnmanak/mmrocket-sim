@@ -33,7 +33,7 @@ describe('row 122: served headers match the app and its deployed scripts', () =>
 
   it('pins exactly the inline script hashes and allows only self and the beacon script origin', () => {
     const hashes = inlineScriptHashes(html);
-    expect(hashes).toHaveLength(3);
+    expect(hashes).toHaveLength(4); // S6-4 adds the ES5 browser-requirements gate.
     expect(new Set(csp.get('script-src'))).toEqual(new Set([
       "'self'", 'https://static.cloudflareinsights.com', ...hashes.map((hash) => `'${hash}'`),
     ]));

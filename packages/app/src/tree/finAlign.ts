@@ -92,7 +92,7 @@ function minClearance(rotA: number, countA: number, rotB: number, countB: number
 
 export function autoAlignFinSets(tree: RocketTree, units: UnitSelection = INITIAL_UNITS, parentId?: string): FinAlignResult {
   const unit = units.angle;
-  const angle = (rad: number) => `${fmtSi('angle', unit, rad, unit === '°' ? 0 : 3)}${unit === '°' ? '' : ' '}${unit}`;
+  const angle = (rad: number) => `${fmtSi('angle', unit, rad, unit === '°' ? 1 : 3)}${unit === '°' ? '' : ' '}${unit}`;
   const patches = new Map<string, number>();
   const changes: string[] = [];
   const budget: FinComparisonBudget = { comparisons: 0, limit: MAX_FIN_ALIGN_COMPARISONS };

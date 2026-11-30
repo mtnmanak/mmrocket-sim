@@ -1629,10 +1629,15 @@ export function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- external library revision
   [mountMotors, exLibraryRevision]);
   useEffect(() => {
+    // Live motors (re)start the load whenever the loadout changes, so a failed chunk is retried.
     if (assigned.length || savedConfigs.some(c => Object.keys(c.motors).length)) void loadNozzleDb();
   }, [assigned, savedConfigs]);
   const exportNozzlePending = [...Object.values(mountMotors), ...savedConfigs.flatMap(c => Object.values(c.motors))]
     .some(m => m.meta.motorId && !m.meta.motorId.startsWith('ex:') && publishedExitSync(m.meta.motorId) === undefined);
+  useEffect(() => {
+    // S5-1: orphaned motor records (kept for undo) also block autosave until the DB settles, so they start the load too.
+    if (exportNozzlePending) void loadNozzleDb();
+  }, [exportNozzlePending]);
 
   // THE NOZZLE EXIT DIAMETER FOLLOWS THE MOTOR (Eric, 2026-09-13) — the rule,
   // and why it is decided here rather than in NozzleField, are in
