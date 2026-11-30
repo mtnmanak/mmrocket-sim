@@ -50,6 +50,45 @@ vi.mock('node:child_process', recorded('child_process'));
 
 const builder = () => import('./build-nozzle-db.mjs');
 
+describe('drawing catalogue raw designation precedence', () => {
+  const raw = {
+    motorId: 'plain', designation: 'I999W', commonName: 'I999', diameter: 54,
+    caseInfo: 'RMS-54/852', type: 'reload', availability: 'OOP',
+  };
+  const display = { ...raw, motorId: 'display', designation: 'HP-I999W', availability: 'regular' };
+
+  it.each(['I999W', 'i999w'])('prefers raw %s over an available display-only match', async (designation) => {
+    const { findMotor } = await builder();
+    for (const catalogue of [[display, raw], [raw, display]]) {
+      expect(findMotor(catalogue, designation, 54, 'RMS-54-852 High Power')).toMatchObject({
+        entry: { motorId: 'plain' }, caseAgrees: true, ambiguous: false,
+      });
+    }
+  });
+
+  it('keeps single-use type and case agreement ahead of raw spelling', async () => {
+    const { findMotor } = await builder();
+    expect(findMotor([raw, { ...display, type: 'SU' }], 'I999W', 54, '54mm', true))
+      .toMatchObject({ entry: { motorId: 'display' }, ambiguous: false });
+    expect(findMotor([{ ...raw, caseInfo: 'RMS-54/1706' }, display], 'I999W', 54, 'RMS-54-852 High Power'))
+      .toMatchObject({ entry: { motorId: 'display' }, caseAgrees: true, ambiguous: false });
+    expect(findMotor([{ ...raw, diameter: 56 }, display], 'I999W', 54, 'RMS-54-852 High Power'))
+      .toMatchObject({ entry: { motorId: 'display' }, ambiguous: false });
+  });
+
+  it('retains availability and ambiguity for otherwise equal raw matches', async () => {
+    const { findMotor } = await builder();
+    expect(findMotor([raw, { ...raw, motorId: 'available', availability: 'regular' }], 'I999W', 54, 'RMS-54/852'))
+      .toMatchObject({ entry: { motorId: 'available' }, ambiguous: true });
+    expect(findMotor([raw, display], 'I999', 54, 'RMS-54/852'))
+      .toMatchObject({ entry: { motorId: 'display' }, ambiguous: true });
+    expect(findMotor([raw, display], 'I999W-L', 54, 'RMS-54/852'))
+      .toMatchObject({ entry: { motorId: 'display' }, ambiguous: true });
+    expect(findMotor([raw, display], 'HP-I999W', 54, 'RMS-54/852'))
+      .toMatchObject({ entry: { motorId: 'display' }, ambiguous: false });
+  });
+});
+
 describe('importing the builder', () => {
   it('reads no data, writes nothing and runs nothing: no docs/, no motors.json, no nozzles.json', async () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation((code) => {

@@ -380,13 +380,17 @@ export function findMotor(aerotech, designation, diameterMm, caseFolder, preferS
       // whose catalogue `caseInfo` is null. Deriving it from the motor's own
       // type is the real reason, and `dmsAreSingleUse` below asserts it.
       const typeMiss = preferSingleUse && m.type !== 'SU' ? 1 : 0;
-      scored.push({ m, rank, typeMiss, caseMiss: m.caseInfo && caseKey(m.caseInfo) === wantCase ? 0 : 1 });
+      // Raw spelling breaks an otherwise equal name/type/case tie before availability.
+      const rawMiss = rawD === want ? 0 : 1;
+      scored.push({ m, rank, typeMiss, caseMiss: m.caseInfo && caseKey(m.caseInfo) === wantCase ? 0 : 1, rawMiss });
     }
     if (!scored.length) continue;
     scored.sort((a, b) => a.rank - b.rank || a.typeMiss - b.typeMiss || a.caseMiss - b.caseMiss
+      || a.rawMiss - b.rawMiss
       || Number(b.m.availability !== 'OOP') - Number(a.m.availability !== 'OOP'));
     const top = scored[0];
-    const tied = scored.filter((s) => s.rank === top.rank && s.typeMiss === top.typeMiss && s.caseMiss === top.caseMiss);
+    const tied = scored.filter((s) => s.rank === top.rank && s.typeMiss === top.typeMiss
+      && s.caseMiss === top.caseMiss && s.rawMiss === top.rawMiss);
     return { entry: top.m, via: cand, caseAgrees: top.caseMiss === 0, ambiguous: tied.length > 1 };
   }
   return null;

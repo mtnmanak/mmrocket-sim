@@ -4,12 +4,13 @@ import { findDbMotor, getCatalogue, MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay
 import type { OrkMotorRef } from './orkFile.js';
 import {
   baseDesignation, stripDelay, loadCatalogueMotor, matchImportedMotor, mountMotorFromDb, refToExportMotor,
-  withMountCount,
+  withMountCount, resolveDbRow,
 } from './motorMatch.js';
 import { exToMotorSpec, parseEng, type ExMotor } from './exMotors.js';
 import { toOrkMotor } from './orkExportMotors.js';
 import { savedConfigLabel } from '../model/design.js';
-import { NoPublishedCurveError } from './thrustcurve.js';
+import { bundledSimFiles, NoPublishedCurveError } from './thrustcurve.js';
+import { INITIAL_UNITS, IMPERIAL_UNITS, noticeQuantity } from '../prefs/units.js';
 
 /** A .ork <motor> block as the importer hands it over. SI: metres, seconds. */
 const ref = (over: Partial<OrkMotorRef> = {}): OrkMotorRef => ({
@@ -51,6 +52,141 @@ it('puts the mount count after the real closing quote when a file name contains 
 const spec = (designation: string, ejectionDelay: number): MotorSpec => ({
   designation, diameter: 0.018, length: 0.07,
   times: [0, 1], thrusts: [0, 0], masses: [0.02, 0.01], cgX: 0.035, ejectionDelay,
+});
+
+describe('file motor row identity (F6-1 / F6-2)', () => {
+  const plain = dbEntry({ motorId: 'plain', designation: 'C6', availability: 'OOP' });
+  const display = dbEntry({ motorId: 'display', designation: 'HP-C6', manufacturerAbbrev: 'AeroTech' });
+  const pair = [display, { ...plain, manufacturerAbbrev: 'AeroTech' }];
+  const file = ref({ manufacturer: 'AeroTech' });
+  const fetchSpec = vi.fn(async (m: MotorDbEntry, delay: number) => spec(m.designation, delay));
+
+  it('ranks a raw-exact designation above an available display-only spelling', async () => {
+    const result = await matchImportedMotor(file, { catalogue: pair, fetchSpec });
+    expect(result.motor?.meta.motorId).toBe(plain.motorId);
+    expect(result.openNote).toBeUndefined();
+    expect(resolveDbRow(file, { catalogue: pair }).dbMatch?.motorId).toBe(plain.motorId);
+  });
+
+  it.each(['display first', 'raw first'])('excludes a display-only row with different impulse from raw-exact rivals: %s', async order => {
+    // A 20% impulse difference exceeds the 3% rival threshold; equal impulses
+    // would hide a missing raw-spelling check in the rival filter.
+    const raw = { ...pair[1]!, totImpulseNs: 8 };
+    const displayOnly = { ...display, totImpulseNs: 10 };
+    const catalogue = order === 'display first' ? [displayOnly, raw] : [raw, displayOnly];
+    const resolved = resolveDbRow(file, { catalogue });
+    expect(resolved.dbMatch?.motorId).toBe(raw.motorId);
+    expect(resolved.how?.rivals).toEqual([]);
+    const result = await matchImportedMotor(file, { catalogue, fetchSpec });
+    expect(result.motor?.meta.motorId).toBe(raw.motorId);
+    expect(result.openNote).toBeUndefined();
+  });
+
+  it.each(['plain', 'display'])('uses the unique equivalent digest owner %s, including before fetching the curve', async motorId => {
+    const digest = '0123456789abcdef0123456789abcdef';
+    const fetch = vi.fn(async (m: MotorDbEntry, delay: number) => spec(m.designation, delay));
+    const result = await matchImportedMotor({ ...file, digest }, { catalogue: pair, fetchSpec: fetch, digestOwners: async () => [motorId] });
+    expect(fetch.mock.calls[0]![0].motorId).toBe(motorId);
+    expect(result.motor?.meta.motorId).toBe(motorId);
+    expect(result.motor?.meta.orkDigest).toBe(digest);
+    expect(resolveDbRow({ ...file, digest }, { catalogue: pair }, [motorId]).dbMatch?.motorId).toBe(motorId);
+  });
+
+  it('resolves a digest from the shipped bundle before curve fetching, without pinning a data row', async () => {
+    let owner: MotorDbEntry | undefined;
+    let digest: string | undefined;
+    for (const row of MOTOR_DB) {
+      digest = (await bundledSimFiles(row.motorId)).flatMap(f => f.digests ?? [])[0];
+      if (digest) { owner = row; break; }
+    }
+    expect(owner).toBeDefined();
+    expect(digest).toBeDefined();
+    const catalogue = [{ ...display, motorId: owner!.motorId }, pair[1]!];
+    const fetch = vi.fn(async (m: MotorDbEntry, delay: number) => spec(m.designation, delay));
+    const result = await matchImportedMotor({ ...file, digest }, { catalogue, fetchSpec: fetch });
+    expect(fetch.mock.calls[0]![0].motorId).toBe(owner!.motorId);
+    expect(result.motor?.meta.orkDigest).toBe(digest);
+  });
+
+  it.each([[], ['plain', 'display'], ['unrelated']].map(owners => ({ owners })))('does not let an unknown, shared or foreign digest override ranking: %j', async ({ owners }) => {
+    const unrelated = dbEntry({ motorId: 'unrelated', designation: 'D12' });
+    const result = await matchImportedMotor({ ...file, digest: 'synthetic' }, {
+      catalogue: [...pair, unrelated], fetchSpec, digestOwners: async () => owners,
+    });
+    expect(result.motor?.meta.motorId).toBe(plain.motorId);
+  });
+
+  it('does not let a digest change makers when the file names none', async () => {
+    const own = { ...plain, availability: 'regular' };
+    const foreign = { ...plain, motorId: 'foreign', manufacturerAbbrev: 'OtherMaker' };
+    const result = await matchImportedMotor(ref({ manufacturer: '', digest: 'synthetic' }), {
+      catalogue: [own, foreign], fetchSpec, digestOwners: async () => [foreign.motorId],
+    });
+    expect(result.motor?.meta.motorId).toBe(own.motorId);
+    expect(result.motor?.meta.orkDigest).toBeUndefined();
+  });
+
+  it('uses a unique digest to disambiguate the same maker\'s common-name candidates', async () => {
+    const catalogue = [{ ...pair[1]!, designation: 'C6W' }, { ...display, designation: 'C6T' }];
+    const result = await matchImportedMotor({ ...file, digest: 'synthetic' }, {
+      catalogue, fetchSpec, digestOwners: async () => [display.motorId],
+    });
+    expect(result.motor?.meta.motorId).toBe(display.motorId);
+  });
+
+  it('never lists the digest-selected J360 row as its own historical rival', () => {
+    const catalogue = ['first', 'second'].map(motorId => dbEntry({ motorId, designation: 'J360SK',
+      commonName: 'J360', manufacturerAbbrev: 'Cesaroni' }));
+    const result = resolveDbRow(ref({ designation: 'J360SK', manufacturer: 'Cesaroni' }), { catalogue }, ['second']);
+    expect(result.dbMatch?.motorId).toBe('second');
+    expect(result.how?.rivals.map(m => m.motorId)).toEqual(['first']);
+  });
+
+  it.each([1.5, 1.5001, 2, 5])('loads a unique diameter match at a %s mm difference, disclosing the relaxed match', async delta => {
+    const result = await matchImportedMotor(ref({ diameter: (18 + delta) / 1000 }), { catalogue: [plain], fetchSpec });
+    expect(result.motor?.meta.motorId).toBe(plain.motorId);
+    if (delta > 1.5) {
+      expect(result.openNote).toContain('difference of');
+      expect(result.openNote).toContain('flight results');
+      expect(result.openNote).toContain('Check it is the motor you fly');
+      expect(result.motor?.openNote).toBe(result.openNote);
+    } else expect(result.openNote).toBeUndefined();
+  });
+
+  it.each([INITIAL_UNITS, IMPERIAL_UNITS])('formats the relaxed-match diameter and difference in selected units: %j', async units => {
+    const result = await matchImportedMotor(ref({ diameter: 0.020 }), { catalogue: [plain], fetchSpec, units });
+    expect(result.openNote).toContain(`diameter of ${noticeQuantity('motorDimensions', 0.020, units)}`);
+    expect(result.openNote).toContain(`motor is ${noticeQuantity('motorDimensions', 0.018, units)}`);
+    expect(result.openNote).toContain(`difference of ${noticeQuantity('motorDimensions', 0.002, units)}`);
+  });
+
+  it.each([
+    { diameter: 0.023001 }, { diameter: 0.020, length: 0.075001 },
+  ])('refuses a fallback outside either 5 mm dimension window: %j', async dimensions => {
+    const result = await matchImportedMotor(ref(dimensions), { catalogue: [plain], fetchSpec });
+    expect(result.motor).toBeUndefined();
+    expect(result.missing).toBe('database');
+  });
+
+  it('accepts the inclusive 5 mm length boundary on a relaxed diameter', async () => {
+    const result = await matchImportedMotor(ref({ diameter: 0.020, length: 0.075 }), { catalogue: [plain], fetchSpec });
+    expect(result.motor?.meta.motorId).toBe(plain.motorId);
+  });
+
+  it('refuses ambiguous relaxed matches even if their impulse and diameter are identical', async () => {
+    const result = await matchImportedMotor(ref({ diameter: 0.020 }), {
+      catalogue: [plain, { ...plain, motorId: 'twin', availability: 'regular' }], fetchSpec,
+    });
+    expect(result.motor).toBeUndefined();
+    expect(result.missing).toBe('database');
+  });
+
+  it('keeps EX references out of digest ownership lookup', async () => {
+    const digestOwners = vi.fn(async () => ['display']);
+    const result = await matchImportedMotor({ ...file, exMotorId: 'ex:missing', digest: 'synthetic' }, { digestOwners });
+    expect(result.motor).toBeUndefined();
+    expect(digestOwners).not.toHaveBeenCalled();
+  });
 });
 
 describe('stripDelay — the one delay-strip rule (label, catalogue match, overlay)', () => {
@@ -386,7 +522,9 @@ describe('matchImportedMotor against the shipped catalog', () => {
       expect(d12.openNote).toBeDefined();
       expect(d12.openNote).not.toMatch(/\.0000/);
       expect(d12.openNote).toContain('Jambol D12 (18 mm');
-      const h45 = await open(rkt('H45W', 'unknown', 10));
+      // A bare common name is still ambiguous; raw-exact H45W now resolves
+      // ahead of the display-only HP-H45W spelling (F6-1).
+      const h45 = await open(rkt('H45', 'unknown', 10));
       expect(h45.openNote).toMatch(/loaded as AeroTech HP-H45W \(38 mm \[1\.496 in\], 320 Ns/);
       expect(h45.openNote).toContain('Another motor matches it as well: AeroTech H45W (38 mm [1.496 in], 289 Ns');
     });
