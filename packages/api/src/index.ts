@@ -8,7 +8,7 @@ import {
 import { displayEcho, filenameEcho } from './filenameEcho.js';
 import { knownUnlitIgnition } from '../../app/src/services/ignitionEvent.js';
 import { hasIgnitionSourceStage } from '../../app/src/tree/treeModel.js';
-import { noteEcho, noteStrings, warningEcho, warningName } from './fileStrings.js';
+import { boundWarningName, noteEcho, noteStrings, warningEcho, warningName } from './fileStrings.js';
 import { stampedJson } from './stamp.js';
 import { declaredBodySize, MAX_API_BODY_BYTES, BodyReservation, BodyTimeout, BodyTooLarge, readBody, ServerBusy } from './body.js';
 import { checkKey, type Env } from './auth.js';
@@ -81,7 +81,7 @@ function summary(out: TimedSimulateFileResult) {
     partial: aborts.length > 0 || incomplete,
     aborts,
     // No node id: ids come from a module counter, so they would differ per isolate history.
-    motorFailures: out.build.motorFailures.map(({ mountId, text }) => ({ mount: mountNames[mountId] === undefined ? undefined : warningName(mountNames[mountId]), text: noteEcho(text) })),
+    motorFailures: out.build.motorFailures.map(({ mountId, text }) => ({ mount: mountNames[mountId] === undefined ? undefined : boundWarningName(mountNames[mountId]), text: noteEcho(text) })),
     appVersion: out.appVersion,
     apogeeM: maxAltitude,
     maxVelocityMs: maxVelocity,
@@ -91,37 +91,38 @@ function summary(out: TimedSimulateFileResult) {
       const motor = state.mountMotors[mount.mountId];
       // A flown mount with no motor entry (no known input) is left out, not a 500 after the flight.
       if (!motor || (ignited.size > 0 ? !ignited.has(mount.mountId) : knownUnlitIgnition(motor.ignition?.event, !hasIgnitionSourceStage(state.tree, mount.mountId)))) return [];
+      const name = mountNames[mount.mountId];
       return [{
-        mount: warningName(mountNames[mount.mountId] ?? mount.mountName), designation: displayEcho(motor.spec.designation),
+        mount: name === undefined ? warningName(mount.mountName) : boundWarningName(name), designation: displayEcho(motor.spec.designation),
         manufacturer: displayEcho(motor.meta.manufacturer ?? ''),
         count: mountMotorCount(state.tree, mount.mountId), delayS: mount.flownDelay,
       }];
     }),
     warnings: (out.run.simWarnings ?? []).map(warning => {
-      // Match original snapshots before either carrier is bounded or sanitized.
-      // Both carriers then use the same name, including its retained tail.
-      let message = warning.message;
-      for (const source of warning.sources ?? []) {
-        if (source?.name) message = message.replaceAll(`"${source.name}"`, () => `"${warningName(source.name)}"`);
-      }
-      const safe = { ...warning, message: warningEcho(message),
+      const safe = { ...warning,
         ...(warning.sources ? { sources: warning.sources.map(source => source ? { ...source, name: warningName(source.name) } : null) } : {}) };
-      const text = formatWarning(safe);
-      return { ...safe, message: warningEcho(`${text.label}${text.detail ? ` — ${text.detail}` : ''}`) };
+      const message = warningEcho(warning.message, {
+        names: (warning.sources ?? []).flatMap(source => source?.name ? [source.name] : []),
+        format: shown => {
+          const text = formatWarning({ ...safe, message: shown });
+          return `${text.label}${text.detail ? ` — ${text.detail}` : ''}`;
+        },
+      });
+      return { ...safe, message };
     }),
-    notes: noteStrings({ api: floor
+    notes: { ...noteStrings({ api: floor
       ? [noticeNumber(floor.appStepS, 6) === noticeNumber(floor.flownStepS, 6)
         ? `This API flies at a time step of at least ${noticeNumber(floor.flownStepS, 6)} s; the app uses a slightly finer step for this design.`
         : `This API flies at a time step of at least ${noticeNumber(floor.flownStepS, 6)} s; in the app this design flies at ${noticeNumber(floor.appStepS, 6)} s.`] : [],
-      import: out.importNote, padMass: out.padMassNote, flight: commentsOf(out.run)
-        .map(entry => ({ ...entry, text: warningEcho(entry.text) })) }),
+      import: out.importNote, padMass: out.padMassNote }),
+      flight: commentsOf(out.run).map(entry => ({ ...noteStrings({ ...entry, text: '' }), text: warningEcho(entry.text) })) },
   };
 }
 
 /** The /describe v1 contract (S5): the service's result, with the fragment's full app link; stampedJson adds the stamp. */
 function described(out: DescribeFileResult) {
-  const notes = noteStrings({ ...out.notes,
-    analysis: out.notes.analysis.map((text, i) => i < out.analysisWarningCount ? warningEcho(text) : text) });
+  const notes = noteStrings({ ...out.notes, analysis: out.notes.analysis.slice(out.analysisWarningCount) });
+  notes.analysis = [...out.notes.analysis.slice(0, out.analysisWarningCount).map(text => warningEcho(text)), ...notes.analysis];
   const { group: _group, ...importNote } = notes.import;
   return {
     api: '1',
@@ -129,7 +130,8 @@ function described(out: DescribeFileResult) {
     sourceFormat: out.sourceFormat,
     analysis: out.analysis,
     launchMount: out.launchMount,
-    mounts: out.mounts.map(mount => ({ ...mount, name: warningName(mount.name), stageName: warningName(mount.stageName) })),
+    // Mount names were projected from raw names before duplicate numbering.
+    mounts: out.mounts.map(mount => ({ ...mount, name: boundWarningName(mount.name), stageName: warningName(mount.stageName) })),
     fragment: out.fragment,
     link: `${APP_URL}/${out.fragment}`,
     notes: { ...notes, import: importNote },

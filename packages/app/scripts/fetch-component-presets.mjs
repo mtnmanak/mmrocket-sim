@@ -434,16 +434,17 @@ export function parseOrc(xml, fileName, globalMaterials) {
   };
 
   // --- Components section ---
+  const materialsOnly = new Set(['generic_materials.orc', 'materials.orc']).has(fileName) && materials.size > 0;
   const componentsBlock = extractBlock(xml, 'Components');
   if (componentsBlock === null) {
     warnings.push(`${fileName}: no <Components> section found`);
-    return { presets, skippedComponents, warnings, skippedFiles: materials.size === 0 ? 1 : 0 };
+    return { presets, skippedComponents, warnings, skippedFiles: materialsOnly ? 0 : 1 };
   }
 
   if (elementBlocks(componentsBlock).next().done) {
     warnings.push(`${fileName}: empty <Components> section`);
-    // A materials-only file (generic_materials.orc ships an empty <Components>) is a source, not a failure.
-    return { presets, skippedComponents, warnings, skippedFiles: materials.size === 0 ? 1 : 0 };
+    // Only known materials-only sources may omit their component population.
+    return { presets, skippedComponents, warnings, skippedFiles: materialsOnly ? 0 : 1 };
   }
 
   // Top-level children of <Components> are the presets themselves.

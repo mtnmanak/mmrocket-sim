@@ -2,6 +2,54 @@
 import { expect, it } from 'vitest';
 import { importRkt } from './rocksimFile.js';
 import { findNode } from '../tree/treeModel.js';
+import { parseXml } from './xmlParse.js';
+import { indexRocksimMotors, rocksimBurnTime, rocksimMotorEvidence } from './rocksimMotorEvidence.js';
+
+const evidenceFixture = (edit: (xml: string) => string = xml => xml) => {
+  const doc = parseXml(edit(`<RockSimDocument><FileVersion>4</FileVersion><RocketDesign>
+    <StageCount>1</StageCount><UseKnownMass>1</UseKnownMass><Stage3Mass>100</Stage3Mass>
+    <BodyTube><SerialNo>7</SerialNo><ID>54</ID><IsMotorMount>1</IsMotorMount></BodyTube>
+    <SimulationResults><Mass0>200</Mass0><TimeToBurnout>2</TimeToBurnout>
+    <EngineSet><MountSerialNo>7</MountSerialNo><EngineCount>1</EngineCount><IgnitionDelay>0</IgnitionDelay></EngineSet>
+    </SimulationResults></RocketDesign></RockSimDocument>`), 'Invalid fixture');
+  const design = doc.querySelector('RocketDesign')!;
+  const sim = doc.querySelector('SimulationResults')!;
+  const set = doc.querySelector('EngineSet')!;
+  const index = indexRocksimMotors(doc, design, new Map([[sim, [set]]]));
+  return { index, set, mount: doc.querySelector('BodyTube')! };
+};
+
+it.each([
+  ['FileVersion', '3', '4'], ['StageCount', '2', '1'], ['UseKnownMass', '0', '1'],
+  ['Stage3Mass', '50', '100'], ['ID', '29', '54'], ['IsMotorMount', '0', '1'],
+  ['EngineCount', '2', '1'], ['IgnitionDelay', '1', '0'], ['Mass0', '300', '200'],
+  ['TimeToBurnout', '3', '2'], ['SerialNo', '8', '7'], ['MountSerialNo', '8', '7'],
+])('RKT r2 F5-1 uses the last %s for motor evidence', (tag, first, last) => {
+  const { index, set } = evidenceFixture(xml => xml.replace(`<${tag}>${last}</${tag}>`, `<${tag}>${first}</${tag}><${tag}>${last}</${tag}>`));
+  expect(rocksimMotorEvidence(set, index)).toEqual({ source: 'rocksim', mountBoreMm: 54,
+    physical: { provenance: 'rocksim-single-stage-single-motor-known-dry-mass', loadedMassG: 200, dryMassG: 100, motorMassG: 100, burnTimeS: 2 } });
+  expect(rocksimBurnTime(set, index)).toBe(2);
+});
+
+it.each(['FileVersion', 'StageCount', 'UseKnownMass', 'Stage3Mass', 'ID', 'IsMotorMount',
+  'EngineCount', 'IgnitionDelay', 'Mass0', 'TimeToBurnout', 'SerialNo', 'MountSerialNo'])('RKT r2 F5-2 refuses nested %s evidence, including a final repeated value', tag => {
+  const { index, set, mount } = evidenceFixture(xml => xml.replace(new RegExp(`<${tag}>([^<]*)</${tag}>`),
+    (_, value: string) => `<${tag}>${value}</${tag}><${tag}><nested>${value}</nested></${tag}>`));
+  const result = rocksimMotorEvidence(set, index);
+  if (tag === 'ID') expect(result.mountBoreMm).toBeUndefined();
+  else expect(result.physical).toBeUndefined();
+  if (['IsMotorMount', 'SerialNo', 'MountSerialNo'].includes(tag)) expect(result.mountBoreMm).toBeUndefined();
+  if (['StageCount', 'EngineCount', 'IgnitionDelay', 'TimeToBurnout'].includes(tag)) expect(rocksimBurnTime(set, index)).toBeUndefined();
+  // A resolved node must obey the same cached ID/IsMotorMount refusal.
+  if (['ID', 'IsMotorMount'].includes(tag)) expect(rocksimMotorEvidence(set, index, mount).mountBoreMm).toBeUndefined();
+});
+
+it('RKT r2 F5-1 does not index superseded serials or superseded nested values', () => {
+  const { index, set } = evidenceFixture(xml => xml.replace('<SerialNo>7</SerialNo>',
+    '<SerialNo>8</SerialNo><SerialNo><nested>bad</nested></SerialNo><SerialNo>7</SerialNo>'));
+  expect([...index.mountsBySerial.keys()]).toEqual(['7']);
+  expect(rocksimMotorEvidence(set, index).mountBoreMm).toBe(54);
+});
 
 it.each(['duplicate', 'missing', 'empty-collision'])('J4 r3 resolved XML mount survives %s serials', scenario => {
   const body = (name: string, serial: string, bore: number) => `<BodyTube><Name>${name}</Name>${serial}<OD>60</OD><ID>${bore}</ID><Len>500</Len><IsInsideTube>1</IsInsideTube><RadialLoc>40</RadialLoc><IsMotorMount>1</IsMotorMount></BodyTube>`;

@@ -22,6 +22,23 @@ const chute = (count: string, known = '') => `<Parachute><Name>Recovery</Name><D
   <DensityType>1</DensityType><Density>0.0067</Density><ShroudLineCount>6</ShroudLineCount>
   <ShroudLineLen>300</ShroudLineLen><ShroudLineMassPerMM>0.0018</ShroudLineMassPerMM>${known}</Parachute>`;
 
+it.each([3, 6, 8])('F3-1 discloses a %i-sided canopy without changing its flown circle', sides => {
+  for (const count of [1, 2]) {
+    const part = chute(String(count)).replace('<SideCount>0</SideCount>', `<SideCount>${sides}</SideCount>`);
+    const r = importRkt(xml(part));
+    expect(device(r)['diameter']).toBeCloseTo(0.3 * Math.sqrt(count), 12);
+    const notes = r.noteTiers!.filter(n => n.kind === 'I03.polygon-canopy');
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({ tier: 'caution' });
+    expect(notes[0]!.text).toContain('Recovery');
+    expect(notes[0]!.text).toContain(`${sides} sides`);
+    expect(notes[0]!.text).toContain('circle of its stated diameter');
+    expect(notes[0]!.text).toContain("RockSim may compute a polygon canopy's area differently");
+    expect(r.notes.join(' ')).not.toContain('equal total area');
+  }
+  expect(importRkt(xml(chute('1'))).noteTiers!.some(n => n.kind === 'I03.polygon-canopy')).toBe(false);
+});
+
 describe('row 132 recovery CalcMass plausibility', () => {
   const part = (type: 'parachute' | 'streamer', count: number, fields = '') => type === 'parachute'
     ? chute(String(count), fields).replace('<DensityType>1', '<DensityType>0')

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { OrkRocket, resetEngine, type ComponentNode } from '@online-openrocket/engine';
 import { importRkt } from './rocksimFile.js';
 import { engineTree } from '../tree/treeModel.js';
+import { absoluteStations } from '../tree/position.js';
 
 /**
  * PARTS THE FILE ATTACHES WHERE NOTHING CAN BUILD THEM (batch 6). RockSim lets a
@@ -45,6 +46,60 @@ const builds = (tree: Parameters<typeof engineTree>[0]): number => {
 };
 
 describe('.rkt parts attached where the kernel cannot build them', () => {
+  it.each([0, 50])('F3-2 r3 preserves all location modes with a %i mm nose base extension', extension => {
+    for (const mode of [0, 1, 2]) {
+      const loose = mount.replace('<LocationMode>2</LocationMode>', `<LocationMode>${mode}</LocationMode>`)
+        .replace('<Xb>0</Xb>', `<Xb>${mode === 0 ? 200 : mode === 1 ? 273 : 30}</Xb>`);
+      const xml = rkt(`${tube('Host')}${loose}`).replace('</NoseCone>',
+        `<BaseExtensionLen>${extension}</BaseExtensionLen><ShoulderLen>40</ShoulderLen><ShoulderOD>38</ShoulderOD></NoseCone>`);
+      const r = importRkt(xml);
+      const moved = named(r.tree, 'Mount')[0]!;
+      const expected = mode === 0 ? 0.2 : mode === 1 ? 0.273 : (400 + extension - 70 - 30) / 1000;
+      expect(named(r.tree, 'Host')[0]!.children).toContain(moved);
+      expect(absoluteStations(r.tree).get(moved.id!)!.start).toBeCloseTo(expected, 12);
+      resetEngine();
+      expect(OrkRocket.buildTree(engineTree(r.tree)).componentInfo(moved.id!).positionX).toBeCloseTo(expected, 12);
+    }
+  });
+
+  it.each([0, 1, 2])('F3-2 preserves a loose mount station in LocationMode %i, including a trailing outer part', mode => {
+    const xb = mode === 0 ? 200 : mode === 1 ? 273 : 30;
+    const loose = mount.replace('<Name>Mount</Name>', '<Name>Loose mount</Name>')
+      .replace('<LocationMode>2</LocationMode>', `<LocationMode>${mode}</LocationMode>`)
+      .replace('<Xb>0</Xb>', `<Xb>${xb}</Xb>`);
+    const tail = '<Transition><Name>Tail</Name><Len>100</Len><FrontDia>40</FrontDia><RearDia>30</RearDia></Transition>';
+    const r = importRkt(rkt(`${tube('Host')}<SubAssembly><AttachedParts>${loose}</AttachedParts></SubAssembly>${tail}`));
+    const moved = named(r.tree, 'Loose mount')[0]!;
+    const expected = mode === 0 ? 0.2 : mode === 1 ? 0.273 : 0.5 - 0.07 - 0.03;
+    expect(named(r.tree, 'Host')[0]!.children).toContain(moved);
+    expect(moved.motorMount).toBe(true);
+    expect(absoluteStations(r.tree).get(moved.id!)!.start).toBeCloseTo(expected, 12);
+    resetEngine();
+    const rocket = OrkRocket.buildTree(engineTree(r.tree));
+    expect(rocket.componentInfo(moved.id!).positionX).toBeCloseTo(expected, 12);
+  });
+
+  it.each([0, 1])('F3-2 preserves front/rear/absolute frames in a pod chain (Detachable %i)', detachable => {
+    for (const extension of [0, 50]) for (const mode of [0, 1, 2]) {
+      const loose = mount.replace('<LocationMode>2</LocationMode>', `<LocationMode>${mode}</LocationMode>`)
+        .replace('<Xb>0</Xb>', `<Xb>${mode === 0 ? 200 : mode === 1 ? 273 : 30}</Xb>`);
+      const pod = `<ExternalPod><Name>Pod</Name><Detachable>${detachable}</Detachable><LocationMode>0</LocationMode><Xb>50</Xb>
+        <RadialLoc>60</RadialLoc><AttachedParts><NoseCone><Len>100</Len><BaseDia>40</BaseDia>
+        <BaseExtensionLen>${extension}</BaseExtensionLen><ShoulderLen>40</ShoulderLen><ShoulderOD>38</ShoulderOD></NoseCone>
+        ${tube('Host')}<SubAssembly><AttachedParts>${loose}</AttachedParts></SubAssembly>
+        <Transition><Len>100</Len><FrontDia>40</FrontDia><RearDia>30</RearDia></Transition></AttachedParts></ExternalPod>`;
+      const r = importRkt(rkt(tube('Core', pod)));
+      const moved = named(r.tree, 'Mount')[0]!;
+      const stations = absoluteStations(r.tree);
+      const podStart = stations.get(named(r.tree, 'Pod')[0]!.id!)!.start;
+      const expected = mode === 1 ? 0.273 : podStart + (mode === 0 ? 0.2 : 0.4 + extension / 1000);
+      expect(named(r.tree, 'Host')[0]!.children).toContain(moved);
+      expect(stations.get(moved.id!)!.start).toBeCloseTo(expected, 12);
+      resetEngine();
+      expect(OrkRocket.buildTree(engineTree(r.tree)).componentInfo(moved.id!).positionX).toBeCloseTo(expected, 12);
+    }
+  });
+
   it('leaves out a transition inside a body tube (Semroc-Taurus.rkt) and builds the rest', () => {
     const r = importRkt(rkt(tube('Main Body tube', `${transition('Pod Nose')}${fins}${mount}`)));
     expect(named(r.tree, 'Pod Nose')).toHaveLength(0);

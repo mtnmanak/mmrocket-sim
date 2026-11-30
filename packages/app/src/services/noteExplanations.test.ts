@@ -9,6 +9,13 @@ it('RAS r2 F4-3 requires a separate design copy before deleting an excluded boos
   expect(remedy).toContain('removes it from every flight configuration');
 });
 
+it('F3-1 explains circular polygon-canopy interpretation and its descent consequence', () => {
+  const explanation = explanationFor('I03.polygon-canopy');
+  expect(explanation.meaning).toContain('circle of its stated diameter');
+  expect(explanation.meaning).toContain('RockSim may compute the polygon area differently');
+  expect(explanation.remedy).toContain('area, Cd and descent speed');
+});
+
 it('OR2611-1 explains fixed recovery lengths and the main-body measurement in plain words', () => {
   const help = explanationFor('I07.auto-recovery-length');
   expect(help.meaning).toContain('fixed numbers');

@@ -28,7 +28,9 @@ it('uses the same clamp after decoding a share link', async () => {
   expect(r.noteTiers).toContainEqual(expect.objectContaining({ tier: 'caution', text: expect.stringContaining('-2') }));
 });
 
-it.each([['-3', Infinity], ['-0.5', Infinity], ['-1.4', 'every'], ['-2.5', Infinity], ['-1e999', 0]])('keeps base RockSim delay convention for %s', (delay, expected) => {
+// RKT r2: -1.4 used to round into -1. Only the exact sentinel means every;
+// all other finite negative delays follow the existing plugged fallback.
+it.each([['-3', Infinity], ['-0.5', Infinity], ['-1.4', Infinity], ['-2.5', Infinity], ['-1e999', 0], ['-1', 'every'], ['-0.8', Infinity]])('RKT r2 recognises only the exact RockSim delay sentinel for %s', (delay, expected) => {
   const xml = (d: number | string) => `<RockSimDocument><DesignInformation><RocketDesign><Name>Delay</Name><StageCount>1</StageCount>
     <Stage3Parts><BodyTube><Name>Mount</Name><SerialNo>1</SerialNo><OD>24</OD><ID>22</ID><Len>300</Len><IsMotorMount>1</IsMotorMount></BodyTube></Stage3Parts>
     </RocketDesign></DesignInformation><SimulationResultsList><SimulationResults><Stage3Engines><EngineSet><EngineCode>C6</EngineCode>
@@ -37,7 +39,10 @@ it.each([['-3', Infinity], ['-0.5', Infinity], ['-1.4', 'every'], ['-2.5', Infin
   const r = importRkt(xml(delay));
   const motor = Object.values(r.configs[0]!.motors)[0]!;
   if (expected === 'every') expect(motor.rktEveryDelay).toBe(true);
-  else expect(motor.delay).toBe(expected);
+  else {
+    expect(motor.delay).toBe(expected);
+    expect(motor.rktEveryDelay).not.toBe(true);
+  }
   expect(r.notes.join('\n')).not.toMatch(/0 s.*burnout/);
   expect(Object.values(importRkt(xml(-2)).configs[0]!.motors)[0]!.delay).toBe(Infinity);
   expect(Object.values(importRkt(xml(-1)).configs[0]!.motors)[0]!.rktEveryDelay).toBe(true);

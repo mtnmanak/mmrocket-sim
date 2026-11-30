@@ -11,6 +11,15 @@
 // Scope exemptions: selector syntax and loss disclosure, no flight threshold
 // or tolerance changes. rasaeroFile.M3 covers positive, zero, negative and
 // retained airfoil radii, plus an unreadable engine's later mass correction.
+// RKT r2 inventory review: rocksimMotorEvidence 4 -> 3 moves the nested-scalar
+// boundary into scalarText; the comparison is XML structure, not a flight limit.
+// The r2 evidence matrix covers every repeated/nested measurement and serial.
+// noteExplanations 51 -> 50 removes the obsolete stage-count "range" wording;
+// fractional stage counts now keep one stage. No measured threshold changed.
+// RKT inventory review: noteExplanations 50 -> 51 adds polygon-area disclosure.
+// Scope exemption: format interpretation, no numerical threshold or tolerance.
+// rocksimRecoveryCount covers unchanged circular diameter and the new Caution;
+// rocksimAttachRules covers source front/aft frames. Other census counts stay put.
 // KS2 r3 inventory review: typed-exit loading/fallback copy adds no measured
 // comparison producer or safety threshold. Relative-area provenance and rebuild
 // keys compare captured inputs, not measured results. Projection, App/headless
@@ -992,7 +1001,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/rasaeroFile.ts': 277,
     'services/orkFile.ts': 560,
     'services/rocksimFile.ts': 311,
+    'services/rocksimMotorEvidence.ts': 3,
     'services/formatLoss.ts': 8,
+    'services/noteExplanations.ts': 50,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     'tree/sanitize.ts': reviewedCensus.app['tree/sanitize.ts'] + 1,
     // UI r2: small-alpha display precision belongs only to Flight loads.
