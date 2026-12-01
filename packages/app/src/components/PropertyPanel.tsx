@@ -511,7 +511,8 @@ function SubcomponentsToggle({ tree, node, quantity, valueKey, flagKey, onPatch,
   // suppressingAncestor's own reading of an override (audit row 522).
   const active = numOpt(node, valueKey) !== undefined;
   const hasChildren = (node.children?.length ?? 0) > 0;
-  const blocker = node.id ? suppressingAncestor(tree, node.id, flagKey, valueKey) : null;
+  const blocker = useMemo(() => node.id ? suppressingAncestor(tree, node.id, flagKey, valueKey) : null,
+    [tree, node.id, flagKey, valueKey]);
 
   if (blocker && !disabled) {
     // Shown whether or not THIS component has a value of its own: its geometry
@@ -898,7 +899,13 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   const placed = new Set<string>([...fields.map((f) => f.key), 'overrideMass']);
   if (node.type === 'parachute' || node.type === 'streamer') placed.add('surfaceDensity');
   if (node.type === 'parachute' || node.type === 'shockcord') placed.add('lineDensity');
-  const parent = findParent(tree, node.id!);
+  const parent = useMemo(() => findParent(tree, node.id!), [tree, node.id]);
+  const drawnFairingParent = useMemo(() => node.type === 'fairing'
+    ? findParent(resolveTransitionRadii(tree), node.id!) : null, [tree, node.id, node.type]);
+  const fairingArea = useMemo(() => node.type === 'fairing' ? fairingFrontalArea(tree, node) : 0, [tree, node]);
+  const deliveredFairingCd = useMemo(() => node.type === 'fairing' ? fairingDeliveredCd(tree, node) : 0, [tree, node]);
+  const fairingCdBlocker = useMemo(() => node.type === 'fairing' && node.id
+    ? suppressingAncestor(tree, node.id, 'overrideSubcomponentsCD', 'overrideCD') : null, [tree, node.id, node.type]);
   const wrapTube = node.type === 'bodytube' ? node
     : WRAP_FINS.has(node.type) && parent && parent !== 'stage' && parent.type === 'bodytube' ? parent : null;
   const positionable = POSITIONABLE.has(node.type) && parent !== 'stage';
@@ -921,11 +928,11 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
    * and that tube's own ancestors (tree/solidContext.ts).
    */
   const printer = prefs.printer;
-  const couplerFitNote = couplerRingFitNote(tree, node, prefs.units);
-  const noParentBore = (node.type === 'bulkhead' || node.type === 'centeringring'
+  const couplerFitNote = useMemo(() => couplerRingFitNote(tree, node, prefs.units), [tree, node, prefs.units]);
+  const noParentBore = useMemo(() => (node.type === 'bulkhead' || node.type === 'centeringring'
     || node.type === 'engineblock' || node.type === 'tubecoupler')
     && numOpt(node, 'outerRadius') === undefined
-    && solidContextFor(tree, node).parentInnerRadius === 0;
+    && solidContextFor(tree, node).parentInnerRadius === 0, [tree, node]);
   const noBoreNote = 'The parent has no bore at this position, so the app cannot size this part. '
     + 'No cut or print file can be made from an automatic diameter here. Move the part to a hollow section or fabricate it separately using measured dimensions.';
   const offer = useMemo(
@@ -1974,9 +1981,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         // part and the crescent split the area it returns.
         const W = num(node, 'width', 0.025);
         const H = num(node, 'height', 0.02);
-        const area = fairingFrontalArea(tree, node);
+        const area = fairingArea;
         const flat = Math.max(0, W) * Math.max(0, H);
-        const drawnParent = findParent(resolveTransitionRadii(tree), node.id!);
+        const drawnParent = drawnFairingParent;
         const bodyR = drawnParent && drawnParent !== 'stage' ? drawnRadius(drawnParent) : 0;
         const widthNotice = shroudWidthNotice(node, bodyR, prefs.units);
         const crescent = area - flat;
@@ -1989,15 +1996,13 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         // flying, and saying "+0.03593 on the rocket's CD, at every Mach" with
         // no qualifier is exactly the kind of number-stated-as-fact this panel
         // has printed wrongly before.
-        const cdBlocker = node.id
-          ? suppressingAncestor(tree, node.id, 'overrideSubcomponentsCD', 'overrideCD')
-          : null;
+        const cdBlocker = fairingCdBlocker;
         return (
           <p className="comp-stats" style={{ marginTop: 6 }}>
             {widthNotice && <><strong>{widthNotice}</strong><br /></>}
             {noticeQuantity('area', area, prefs.units)} frontal
             {' × '}Cd {fairingCd(node).toFixed(3)}
-            {' = '}<strong>+{fairingDeliveredCd(tree, node).toFixed(5)}</strong> on the
+            {' = '}<strong>+{deliveredFairingCd.toFixed(5)}</strong> on the
             rocket&rsquo;s CD{followsBody ? <> at Mach {body.mach}. In flight the shroud’s drag scales with the body’s Mach curve.</> : ', at every Mach.'}
             {crescent > 1e-12 && bodyR > 0 ? (
               <>
