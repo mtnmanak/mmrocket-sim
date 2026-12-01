@@ -53,6 +53,7 @@ export function ConfigOverview({ configs, activeConfigId, tree, onApply, onShowP
   const mountNames = useMemo(() => mountNamesOf(motorMounts(tree)), [tree]);
   const partName = (part: Part) => part.family === 'ignition' ? mountNames[part.node.id!] ?? 'a removed mount' : nameOr(part.node, DISPLAY_NAME[part.node.type]);
   const parts = useMemo(() => configurationParts(tree), [tree]);
+  const configLabels = useMemo(() => new Map(configs.map(config => [config, savedConfigLabel(config, tree)])), [configs, tree]);
   return <details className="panel config-overview">
     <summary>All configurations</summary>
     {configs.length === 0 ? <p className="comp-stats">No saved configurations.</p> :
@@ -68,7 +69,7 @@ export function ConfigOverview({ configs, activeConfigId, tree, onApply, onShowP
             // name is not a button, and a cell goes to that part's row (review
             // of b9-int, finding 2). The choosers never re-apply it either.
             const active = config.id === activeConfigId;
-            const label = savedConfigLabel(config, tree);
+            const label = configLabels.get(config)!;
             return <tr key={config.id} aria-current={active ? 'true' : undefined}>
               <th scope="row">{active ? <span>{label}</span>
                 : <button className="file-btn" aria-label={`Apply ${label} — configuration ${index + 1}`}

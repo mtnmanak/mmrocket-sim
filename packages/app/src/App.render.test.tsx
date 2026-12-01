@@ -10,8 +10,9 @@ import { App } from './App.js';
 import * as mountAngle from './tree/mountAngle.js';
 import { testMotor, testResolution } from './services/autoDelay.testSupport.js';
 import { catalogueSuffixPair } from './services/motorLabels.testSupport.js';
-import { DEFAULT_CONDITIONS } from './components/LaunchPanel.js';
+import { DEFAULT_CONDITIONS, hasLaunchGuides, rodLengthHelp } from './components/LaunchPanel.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
+import { INITIAL_UNITS, noticeQuantity } from './prefs/units.js';
 import { findAllowance, solePinnedStage } from './services/buildAllowance.js';
 import * as buildAllowance from './services/buildAllowance.js';
 import { buildDesign, KERNEL_HANDLES } from './services/buildDesign.js';
@@ -29,7 +30,11 @@ import { resolveFlightState } from './services/flightState.js';
 import { designMatchKeyOf, type SimRun } from './services/simReport.js';
 import { flightExportInput } from './services/exportAssembly.js';
 import * as simStore from './services/simStore.js';
-import { addChild, addStage, defaultTree, findNode, makeNode, motorMounts, updateNode } from './tree/treeModel.js';
+import { addChild, addStage, defaultTree, fairingDeliveredCd, fairingFrontalArea, findNode, findParent, hasIgnitionSourceStage, hasParallelStage, makeNode, motorMounts, nozzleStages, stageIndexOf, suppressingAncestor, updateNode } from './tree/treeModel.js';
+import { solidContextFor } from './tree/solidContext.js';
+import { couplerRingFitNote } from './components/ringFit.js';
+import { savedConfigLabel } from './model/design.js';
+import { zeroDelayRecoveryAdvice } from './services/flightAdvisories.js';
 import type { MountMotor } from './model/design.js';
 import { APP_VERSION } from './version.js';
 import { designPrintHtml } from './services/designPrintReport.js';
@@ -65,7 +70,28 @@ vi.mock('./services/exportAssembly.js', async (importOriginal) => {
 });
 vi.mock('./tree/treeModel.js', async importOriginal => {
   const real = await importOriginal<typeof import('./tree/treeModel.js')>();
-  return { ...real, mountMotorCount: vi.fn(real.mountMotorCount) };
+  return { ...real, mountMotorCount: vi.fn(real.mountMotorCount), findNode: vi.fn(real.findNode),
+    findParent: vi.fn(real.findParent), stageIndexOf: vi.fn(real.stageIndexOf),
+    fairingFrontalArea: vi.fn(real.fairingFrontalArea), fairingDeliveredCd: vi.fn(real.fairingDeliveredCd),
+    suppressingAncestor: vi.fn(real.suppressingAncestor),
+    motorMounts: vi.fn(real.motorMounts), nozzleStages: vi.fn(real.nozzleStages),
+    hasIgnitionSourceStage: vi.fn(real.hasIgnitionSourceStage), hasParallelStage: vi.fn(real.hasParallelStage) };
+});
+vi.mock('./tree/solidContext.js', async importOriginal => {
+  const real = await importOriginal<typeof import('./tree/solidContext.js')>();
+  return { ...real, solidContextFor: vi.fn(real.solidContextFor) };
+});
+vi.mock('./components/ringFit.js', async importOriginal => {
+  const real = await importOriginal<typeof import('./components/ringFit.js')>();
+  return { ...real, couplerRingFitNote: vi.fn(real.couplerRingFitNote) };
+});
+vi.mock('./components/LaunchPanel.js', async importOriginal => {
+  const real = await importOriginal<typeof import('./components/LaunchPanel.js')>();
+  return { ...real, hasLaunchGuides: vi.fn(real.hasLaunchGuides) };
+});
+vi.mock('./services/flightAdvisories.js', async importOriginal => {
+  const real = await importOriginal<typeof import('./services/flightAdvisories.js')>();
+  return { ...real, zeroDelayRecoveryAdvice: vi.fn(real.zeroDelayRecoveryAdvice) };
 });
 import { mountMotorCount } from './tree/treeModel.js';
 vi.mock('./services/buildAllowance.js', async (importOriginal) => {
@@ -111,15 +137,26 @@ vi.mock('./services/exMotors.js', async (importOriginal) => {
  */
 type SchematicProps = Parameters<typeof import('./components/TreeSchematic.js').TreeSchematic>[0];
 let heroSchematic: SchematicProps | null = null;
+let latestSchematic: SchematicProps | null = null;
 vi.mock('./components/TreeSchematic.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./components/TreeSchematic.js')>();
   return {
     ...real,
     TreeSchematic: (p: SchematicProps) => {
+      latestSchematic = p;
       if (p.fillHeight) heroSchematic = p;
       return <real.TreeSchematic {...p} />;
     },
   };
+});
+type RunDetailsProps = Parameters<typeof import('./components/SimResults.js').SimRunDetails>[0];
+let runDetails: RunDetailsProps | null = null;
+vi.mock('./components/SimResults.js', async importOriginal => {
+  const real = await importOriginal<typeof import('./components/SimResults.js')>();
+  return { ...real, SimRunDetails: (p: RunDetailsProps) => {
+    runDetails = p;
+    return <real.SimRunDetails {...p} />;
+  } };
 });
 /**
  * The batch dialog, passed through the same way, so a test can read what App
@@ -230,6 +267,8 @@ const starterStored = (): boolean => {
 
 beforeEach(() => {
   heroSchematic = null;
+  latestSchematic = null;
+  runDetails = null;
   batchDialog = null;
   localStorage.clear();
   setCatalogueOverlay(null);
@@ -404,6 +443,302 @@ it.each([360, 1200])('shows file-owned desktop predictions on Results at %i px w
   });
   expect(document.activeElement).toBe(panel.querySelector('summary'));
   expect(panel.querySelector('details')?.open).toBe(true);
+});
+
+describe('A30-6 structural walks on unrelated renders', () => {
+  it('r2 defers Motors-only walks during Design edits and refreshes them when Motors opens', async () => {
+    const { mount } = await seedStarterSession();
+    // App's stage-list memo passes a components-only subtree. Export/autosave
+    // callers legitimately walk the full tree after a Design edit.
+    const counts = () => [vi.mocked(nozzleStages).mock.calls.filter(([t]) => Object.keys(t).length === 1).length,
+      vi.mocked(hasLaunchGuides).mock.calls.length, vi.mocked(zeroDelayRecoveryAdvice).mock.calls.length];
+    const initial = counts();
+    const host = await mountApp();
+    const before = counts();
+    expect(before[0]).toBe(initial[0]);
+    const some = Array.prototype.some;
+    let radialScans = 0;
+    const scan = vi.spyOn(Array.prototype, 'some').mockImplementation(function (this: unknown[], predicate, thisArg) {
+      if (String(predicate).includes('hasRadial')) radialScans++;
+      return some.call(this, predicate, thisArg);
+    });
+    try {
+      await act(async () => heroSchematic!.onPatchNode!(mount, { cluster: '3-ring' }));
+      expect.soft(counts()).toEqual(before);
+      expect.soft(radialScans).toBe(0);
+      await openTab(host, 'Motors & Configuration');
+      expect(counts()[0]).toBeGreaterThan(before[0]!);
+      expect(host.querySelector('.motors-schematic')!.textContent).toContain('cluster / pod layout');
+    } finally { scan.mockRestore(); }
+  }, 30000);
+
+  it.each(['centeringring', 'fairing'] as const)('r3 reuses selected Design %s tree walks and ring-fit advice over two roll events', async type => {
+    const { tree } = await seedStarterSession();
+    const ring = makeNode(type);
+    const body = tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+    await seedStarterSession({ edit: () => addChild(tree, body.id!, ring) });
+    const host = await mountApp();
+    await act(async () => heroSchematic!.onSelect!(ring.id!));
+    await settle(50);
+    const counts = () => [findNode, findParent, stageIndexOf, couplerRingFitNote].map(fn => vi.mocked(fn).mock.calls.length);
+    const before = counts();
+    before.forEach(n => expect(n).toBeGreaterThan(0));
+    // Export spies on findParent miss calls internal to treeModel. Observe
+    // each walk's public entry point, including fabrication and suppression.
+    const panelCounts = () => [solidContextFor, fairingFrontalArea, fairingDeliveredCd, suppressingAncestor]
+      .map(fn => vi.mocked(fn).mock.calls.length);
+    const panelBefore = panelCounts();
+    if (type === 'centeringring') expect(panelBefore[0]).toBeGreaterThan(0);
+    expect(panelBefore[3]).toBeGreaterThan(0);
+    if (type === 'fairing') {
+      expect(panelBefore[1]).toBeGreaterThan(0);
+      expect(panelBefore[2]).toBeGreaterThan(0);
+    }
+    for (const angle of [30, 60]) {
+      await act(async () => heroSchematic!.onRoll!(angle));
+      expect(heroSchematic!.roll).toBe(angle);
+    }
+    expect.soft(counts()).toEqual(before);
+    expect(panelCounts()).toEqual(panelBefore);
+    await act(async () => heroSchematic!.onPatchNode!(ring.id!, { name: 'Renamed ring' }));
+    expect(counts().every((n, i) => n > before[i]!)).toBe(true);
+    if (type === 'centeringring') expect(panelCounts()[0]).toBeGreaterThan(panelBefore[0]!);
+    expect(panelCounts()[3]).toBeGreaterThan(panelBefore[3]!);
+    if (type === 'fairing') {
+      expect(panelCounts()[1]).toBeGreaterThan(panelBefore[1]!);
+      expect(panelCounts()[2]).toBeGreaterThan(panelBefore[2]!);
+    }
+    expect(host.querySelector<HTMLInputElement>('.design-props input')!.value).toBe('Renamed ring');
+  }, 30000);
+
+  it('r4 refreshes an unchanged selected ring when only its parent bore and length change', async () => {
+    const ring: ComponentNode = { ...makeNode('centeringring'), length: 0.003,
+      position: { method: 'top', offset: 0.1 } };
+    delete ring['outerRadius'];
+    const { tree } = await seedStarterSession();
+    const body = tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+    await seedStarterSession({ edit: () => updateNode(tree, body.id!,
+      { outerRadius: 0.03, thickness: 0.001, length: 0.4, children: [...body.children ?? [], ring] }) });
+    const host = await mountApp();
+    await act(async () => heroSchematic!.onSelect!(ring.id!));
+    const selected = findNode(heroSchematic!.tree, ring.id!)!;
+    const panel = () => host.querySelector('.design-props')!;
+    const offset = () => panel().querySelector<HTMLInputElement>('input[type="range"][aria-label="Position offset"]')!;
+    expect(panel().textContent).not.toContain('The parent has no bore at this position');
+    const oldMax = offset().max;
+    await act(async () => heroSchematic!.onPatchNode!(body.id!, { thickness: 0.03, length: 0.8 }));
+    expect(findNode(heroSchematic!.tree, ring.id!)).toBe(selected);
+    expect(panel().textContent).toContain('The parent has no bore at this position');
+    expect(Number(offset().max)).toBeCloseTo(2 * Number(oldMax), 8);
+    await act(async () => heroSchematic!.onPatchNode!(body.id!, { thickness: 0.001, length: 0.4 }));
+    expect(findNode(heroSchematic!.tree, ring.id!)).toBe(selected);
+    expect(panel().textContent).not.toContain('The parent has no bore at this position');
+    expect(offset().max).toBe(oldMax);
+  }, 30000);
+
+  it('r4 refreshes coupler-fit advice for an unchanged selected ring after parent-only edits', async () => {
+    const ring: ComponentNode = { ...makeNode('centeringring'), length: 0.003, innerRadius: 0.01,
+      position: { method: 'top', offset: 0.1 } };
+    delete ring['outerRadius'];
+    const coupler: ComponentNode = { ...makeNode('tubecoupler'), length: 0.3,
+      position: { method: 'top', offset: 0 }, children: [{ ...makeNode('innertube'),
+        length: 0.3, outerRadius: 0.0101, position: { method: 'top', offset: 0 } }] };
+    const { tree } = await seedStarterSession();
+    const body = tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+    await seedStarterSession({ edit: () => updateNode(tree, body.id!,
+      { outerRadius: 0.03, thickness: 0.001, length: 0.4, children: [ring, coupler] }) });
+    const host = await mountApp();
+    await act(async () => heroSchematic!.onSelect!(ring.id!));
+    const selected = findNode(heroSchematic!.tree, ring.id!)!;
+    const panel = () => host.querySelector('.design-props')!;
+    const note = 'The tube cannot pass through the stated hole.';
+    expect(panel().textContent).toContain(note);
+    // Close the parent's bore, making the stated ring hole unusable, then reopen it.
+    for (const [thickness, warns] of [[0.03, false], [0.001, true]] as const) {
+      await act(async () => heroSchematic!.onPatchNode!(body.id!, { thickness }));
+      expect(findNode(heroSchematic!.tree, ring.id!)).toBe(selected);
+      expect(panel().textContent!.includes(note)).toBe(warns);
+    }
+  }, 30000);
+
+  it('r4 refreshes unchanged selected fairing area, tube size, Cd and blocker after parent-only edits', async () => {
+    const fairing = makeNode('fairing');
+    const { tree } = await seedStarterSession();
+    const body = tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+    await seedStarterSession({ edit: () => updateNode(tree, body.id!,
+      { outerRadius: 0.03, thickness: 0.001, children: [...body.children ?? [], fairing] }) });
+    const host = await mountApp();
+    await act(async () => heroSchematic!.onSelect!(fairing.id!));
+    const selected = findNode(heroSchematic!.tree, fairing.id!)!;
+    const stats = () => [...host.querySelectorAll('.design-props .comp-stats')]
+      .find(el => el.textContent!.includes('frontal'))!.textContent!;
+    const before = stats();
+    const beforeArea = noticeQuantity('area', fairingFrontalArea(heroSchematic!.tree, selected), INITIAL_UNITS);
+    const beforeCd = fairingDeliveredCd(heroSchematic!.tree, selected).toFixed(5);
+    expect(before).toContain(`${beforeArea} frontal`);
+    expect(before).toContain(`+${beforeCd}`);
+    expect(before).not.toContain('None of it is reaching the flight right now');
+    await act(async () => heroSchematic!.onPatchNode!(body.id!,
+      { outerRadius: 0.06, overrideCD: 0.5, overrideSubcomponentsCD: true }));
+    expect(findNode(heroSchematic!.tree, fairing.id!)).toBe(selected);
+    const area = noticeQuantity('area', fairingFrontalArea(heroSchematic!.tree, selected), INITIAL_UNITS);
+    const cd = fairingDeliveredCd(heroSchematic!.tree, selected).toFixed(5);
+    expect(area).not.toBe(beforeArea);
+    expect(cd).not.toBe(beforeCd);
+    expect(stats()).toContain(`${area} frontal`);
+    expect(stats()).toContain(`+${cd}`);
+    expect(stats()).toContain(`over a ${noticeQuantity('length', 0.12, INITIAL_UNITS)} tube`);
+    expect(stats()).toContain('None of it is reaching the flight right now');
+    await act(async () => heroSchematic!.onPatchNode!(body.id!,
+      { outerRadius: 0.03, overrideCD: undefined, overrideSubcomponentsCD: false }));
+    expect(findNode(heroSchematic!.tree, fairing.id!)).toBe(selected);
+    expect(stats()).toBe(before);
+  }, 30000);
+
+  it('r3 refreshes Motors launch-guide controls and rod help when components change', async () => {
+    const { tree } = await seedStarterSession();
+    const body = tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+    // Keep the starting tree guide-free regardless of the starter contents.
+    const withoutGuides = (nodes: ComponentNode[]): ComponentNode[] => nodes
+      .filter(n => n.type !== 'launchlug' && n.type !== 'railbutton')
+      .map(n => ({ ...n, children: withoutGuides(n.children ?? []) }));
+    const guideFree = { ...tree, components: withoutGuides(tree.components) };
+    await seedStarterSession({ edit: () => guideFree });
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    const help = () => [...host.querySelectorAll('[title]')].map(el => el.getAttribute('title'));
+    expect(host.querySelector('.launch-guide-toggle')).toBeNull();
+    expect(help()).toContain(rodLengthHelp(false));
+    const children = findNode(guideFree, body.id!)!.children!;
+    await act(async () => latestSchematic!.onPatchNode!(body.id!, { children: [...children, makeNode('launchlug')] }));
+    expect(host.querySelector('.launch-guide-toggle')).not.toBeNull();
+    expect(help()).toContain(rodLengthHelp(true));
+    expect(help()).not.toContain(rodLengthHelp(false));
+    await act(async () => latestSchematic!.onPatchNode!(body.id!, { children }));
+    expect(host.querySelector('.launch-guide-toggle')).toBeNull();
+    expect(help()).toContain(rodLengthHelp(false));
+    expect(help()).not.toContain(rodLengthHelp(true));
+  }, 30000);
+
+  it('r2 refreshes an unnamed active configuration label when Design changes mount copies', async () => {
+    const { tree, mount, c6 } = await seedStarterSession();
+    const chute = makeNode('parachute');
+    const body = tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+    const config = { id: 'unnamed', name: null, isDefault: true, motors: { [mount]: c6 },
+      deployments: { [chute.id!]: { deployEvent: 'launch', deployAltitude: 200, deployDelay: 0 } } };
+    await seedStarterSession({ edit: () => addChild(tree, body.id!, chute),
+      over: { savedConfigs: [config], activeConfigId: config.id, configLayers: 1 } });
+    const host = await mountApp();
+    await act(async () => heroSchematic!.onSelect!(chute.id!));
+    const label = () => host.querySelector('.design-props .design-flight-setting')!.textContent!;
+    expect(label()).toContain(savedConfigLabel(config, heroSchematic!.tree));
+    const oldLabel = savedConfigLabel(config, heroSchematic!.tree);
+    await act(async () => heroSchematic!.onPatchNode!(mount, { cluster: '3-ring' }));
+    const newLabel = savedConfigLabel(config, heroSchematic!.tree);
+    expect(newLabel).not.toBe(oldLabel);
+    expect(label()).toContain(newLabel);
+    expect(label()).not.toContain(oldLabel);
+  }, 30000);
+
+  const walks = () => ({
+    nodes: vi.mocked(findNode).mock.calls.length,
+    nozzles: vi.mocked(nozzleStages).mock.calls.length,
+    mounts: vi.mocked(motorMounts).mock.calls.length,
+    ignition: vi.mocked(hasIgnitionSourceStage).mock.calls.length,
+    recovery: vi.mocked(zeroDelayRecoveryAdvice).mock.calls.length,
+    guides: vi.mocked(hasLaunchGuides).mock.calls.length,
+    copies: vi.mocked(mountMotorCount).mock.calls.length,
+    parallel: vi.mocked(hasParallelStage).mock.calls.length,
+  });
+
+  it.each([false, true])('reuses nozzle lists and radial-layout scans across Motors roll changes (saved configuration %s)', async saved => {
+    const { mount, c6 } = await seedStarterSession({ edit: t => podTree(t) });
+    const session = JSON.parse(localStorage.getItem(SESSION_KEY)!);
+    session.mountMotors[mount] = { ...c6, spec: { ...c6.spec, ejectionDelay: 0 } };
+    if (saved) {
+      session.savedConfigs = [{ id: 'roll-config', name: null, isDefault: true, motors: session.mountMotors }];
+      session.activeConfigId = 'roll-config';
+    }
+    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    await settle(50);
+    const before = walks();
+    for (const n of Object.values(before)) expect(n).toBeGreaterThan(0);
+    // Observe the local recursive predicate without replacing its answer.
+    const some = Array.prototype.some;
+    let radialScans = 0;
+    const scan = vi.spyOn(Array.prototype, 'some').mockImplementation(function (this: unknown[], predicate, thisArg) {
+      if (String(predicate).includes('hasRadial')) radialScans++;
+      return some.call(this, predicate, thisArg);
+    });
+    try {
+      for (const angle of [30, 60]) {
+        await act(async () => latestSchematic!.onRoll!(angle));
+        expect(latestSchematic!.roll).toBe(angle);
+      }
+      expect.soft(walks()).toEqual(before);
+      expect.soft(radialScans).toBe(0);
+    } finally { scan.mockRestore(); }
+    expect(host.querySelector('.motors-schematic')!.textContent).toContain('cluster / pod layout');
+    // A new components array must refresh both the lists and the caption.
+    await act(async () => latestSchematic!.onPatchNode!(latestSchematic!.tree.components[0]!.id!,
+      { children: defaultTree().components[0]!.children }));
+    expect(walks().nozzles).toBeGreaterThan(before.nozzles);
+    expect(host.querySelector('.motors-schematic')!.textContent).toContain('fin count and clocking');
+  }, 30000);
+
+  it('reuses refused-motor names on roll changes and refreshes renamed mounts', async () => {
+    const { mount } = await seedStarterSession();
+    const originalBuild = (await vi.importActual<typeof import('./services/buildDesign.js')>('./services/buildDesign.js')).buildDesign;
+    vi.mocked(buildDesign).mockImplementation((...args) => {
+      const built = originalBuild(...args);
+      return { ...built, motorFailures: [{ mountId: mount, text: 'Kernel refused this motor (test)' }] };
+    });
+    try {
+      const host = await mountApp();
+      expect(heroSchematic!.exportData!.omittedMotors).toHaveLength(1);
+      await openTab(host, 'Motors & Configuration');
+      await settle(50);
+      const before = walks().nodes;
+      for (const angle of [30, 60]) await act(async () => latestSchematic!.onRoll!(angle));
+      expect(walks().nodes).toBe(before);
+      await act(async () => latestSchematic!.onPatchNode!(mount, { name: 'Renamed refused mount' }));
+      await openTab(host, 'Design');
+      expect(heroSchematic!.exportData!.omittedMotors).toEqual(['Renamed refused mount']);
+    } finally { vi.mocked(buildDesign).mockImplementation(originalBuild); }
+  }, 30000);
+
+  it('reuses mount order on unrelated Results renders, with and without series', async () => {
+    const { tree } = await seedStarterSession({ edit: t => podTree(t) });
+    const expectedOrder = motorMounts(tree).map(m => m.id!);
+    const host = await mountApp();
+    await act(async () => host.querySelector<HTMLButtonElement>('.vitals-launch')!.click());
+    await waitFor(() => host.textContent!.includes('Launch report'), 'launch report');
+    for (const reload of [false, true]) {
+      let current = host;
+      if (reload) {
+        const run = runDetails!.run;
+        await unmountAll();
+        runDetails = null;
+        const load = vi.spyOn(simStore, 'loadRuns').mockReturnValueOnce([run]);
+        try { current = await mountApp(); } finally { load.mockRestore(); }
+      }
+      await openTab(current, 'Results');
+      if (reload) {
+        const history = [...current.querySelectorAll('h2')].find(h => h.textContent?.startsWith('Saved simulations'))!.closest<HTMLElement>('.panel')!;
+        await act(async () => button(history, 'Show').click());
+        await act(async () => history.querySelector<HTMLTableRowElement>('tr.motor-row')!.click());
+      }
+      expect(runDetails!.hasSeries ?? false).toBe(!reload);
+      expect(runDetails!.mountOrder).toEqual(expectedOrder);
+      const order = runDetails!.mountOrder;
+      const before = walks().mounts;
+      await act(async () => button(current, 'Save As / Export').click());
+      expect(walks().mounts).toBe(before);
+      expect(runDetails!.mountOrder).toBe(order);
+    }
+  }, 30000);
 });
 
 /**

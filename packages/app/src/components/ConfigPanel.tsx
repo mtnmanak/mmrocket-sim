@@ -73,20 +73,23 @@ export function ConfigPanel({ configs, activeConfigId, hasMotors, tree, motors, 
     if (resetting) setResetting(false);
   }
   const active = configs.find(c => c.id === activeConfigId);
+  const configLabels = useMemo(() => new Map(configs.map(c => [c, savedConfigLabel(c, tree)])), [configs, tree]);
   const thrustWarnings = useMemo(() => {
     if (!tree) return [];
     const flight = resolveFlightState(tree, configs, activeConfigId, detachedOverrides, motors ?? active?.motors ?? {});
     return asymmetricThrustWarnings(flight.tree,
       Object.entries(flight.mountMotors).filter(([id]) => !refusedMountIds?.includes(id)));
   }, [tree, configs, activeConfigId, detachedOverrides, motors, active, refusedMountIds]);
-  const overrides = activeFlightOverrides(configs, activeConfigId, detachedOverrides);
+  const overrides = useMemo(() => activeFlightOverrides(configs, activeConfigId, detachedOverrides),
+    [configs, activeConfigId, detachedOverrides]);
   const hasOverrides = Object.values(overrides).some(map => Object.keys(map ?? {}).length > 0);
   const working = isWorkingSettings({ active: !!active, hasMotors,
     hasUnmatched: Object.keys(unmatchedRefs ?? {}).length > 0, hasOverrides });
-  const summary = tree ? describeFlightOverrides(tree, overrides, motors ?? active?.motors ?? {},
-    active ? savedConfigLabel(active, tree) : null, prefs.units.altitude) : null;
+  const summary = useMemo(() => tree ? describeFlightOverrides(tree, overrides, motors ?? active?.motors ?? {},
+    active ? configLabels.get(active)! : null, prefs.units.altitude) : null,
+  [tree, overrides, motors, active, configLabels, prefs.units.altitude]);
   const noSaved = noSavedConfigurationsText({ configs: configs.length, working, hasMotors });
-  const labelOf = (c: SavedConfig) => `${savedConfigLabel(c, tree)} — configuration ${configs.indexOf(c) + 1}`;
+  const labelOf = (c: SavedConfig) => `${configLabels.get(c)!} — configuration ${configs.indexOf(c) + 1}`;
   const editingConfig = configs.find(c => c.id === editing);
   const deletingConfig = configs.find(c => c.id === deleting);
   const atLimit = configs.length >= MAX_ORK_CONFIGURATIONS;
@@ -94,7 +97,7 @@ export function ConfigPanel({ configs, activeConfigId, hasMotors, tree, motors, 
   const motorLabel = (c: SavedConfig) => [...Object.values(c.motors).map(m => m.label), ...(c.unmatched ?? [])].join(', ') || 'No motors';
   // N011: sort a copy; file order breaks ties and remains the creation-order choice.
   const displayed = sort === 'creation' ? configs : [...configs].sort((a, b) => {
-    const key = sort.startsWith('motor') ? motorLabel : (c: SavedConfig) => savedConfigLabel(c, tree);
+    const key = sort.startsWith('motor') ? motorLabel : (c: SavedConfig) => configLabels.get(c)!;
     const compared = key(a).localeCompare(key(b), undefined, { numeric: true, sensitivity: 'base' });
     return sort.endsWith('-desc') ? -compared : compared;
   });
@@ -109,7 +112,7 @@ export function ConfigPanel({ configs, activeConfigId, hasMotors, tree, motors, 
             if (!e.target.value) onClear();
             else { const c = configs.find(row => row.id === e.target.value); if (c) onApply(c); }
           }}>
-          {displayed.map(c => <option key={c.id} value={c.id}>{savedConfigLabel(c, tree)}{c.isDefault ? ' — file default' : ''}</option>)}
+          {displayed.map(c => <option key={c.id} value={c.id}>{configLabels.get(c)!}{c.isDefault ? ' — file default' : ''}</option>)}
           {working && <option value="__working__" disabled>Working settings (not saved)</option>}
           <option value="">None (no motors)</option>
         </select>

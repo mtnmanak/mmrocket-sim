@@ -1482,6 +1482,7 @@ export function App() {
   // so a real 40-component design is materially worse.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- tree.components deliberately: a rename must not re-run this
   const mounts = useMemo(() => motorMounts(tree), [tree.components]);
+  const mountOrder = useMemo(() => mounts.map(m => m.id!), [mounts]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- tree.components deliberately: a rename must not re-run this
   const stageList = useMemo(() => stages(tree), [tree.components]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- tree.components deliberately: a rename must not re-run this
@@ -1500,6 +1501,18 @@ export function App() {
     else next.delete(id);
     return next;
   });
+  const stageNozzles = useMemo(() => tab === 'motors' ? stageList.map(st => nozzleStages({ components: [st] })
+    .filter(s => s.id && (nozzleEditableIds.has(s.id) || nozzleHeld.has(s.id))))
+    : [], [tab, stageList, nozzleEditableIds, nozzleHeld]);
+  const hasRadialLayout = useMemo(() => {
+    if (tab !== 'motors') return false;
+    const hasRadial = (nodes: ComponentNode[]): boolean => nodes.some(n =>
+      (n.type === 'innertube' && typeof n['cluster'] === 'string' && n['cluster'] !== 'single')
+      || n.type === 'podset' || n.type === 'parallelstage'
+      || hasRadial(n.children ?? []));
+    return hasRadial(tree.components);
+  }, [tab, tree.components]);
+  const hasLaunchGuide = useMemo(() => tab === 'motors' && hasLaunchGuides({ components: tree.components }), [tab, tree.components]);
   // "Staged" for the batch-sim gate: a serial stage OR a separating parallel
   // booster — both make the flight multi-branch (batch across them explodes
   // combinatorially, per the owner's rule). A non-separating pod alone is fine.
@@ -1527,7 +1540,8 @@ export function App() {
   const liveConfigs = useMemo(() => withActiveConfigSynced(savedConfigs, activeConfigId, mountMotors, unmatchedRefs),
     [savedConfigs, activeConfigId, mountMotors, unmatchedRefs]);
   const liveActiveLayer = liveConfigs.find(c => c.id === activeConfigId);
-  const overrideConfigLabel = liveActiveLayer ? savedConfigLabel(liveActiveLayer, tree) : null;
+  const overrideConfigLabel = useMemo(() => liveActiveLayer ? savedConfigLabel(liveActiveLayer, tree) : null,
+    [liveActiveLayer, tree]);
   // The detached working settings own an override layer whenever no
   // configuration is active and saved ones exist, or they hold an override:
   // ONE owner rule for the scope choices, beginFlightEdit and editIgnition, so
@@ -3885,6 +3899,12 @@ export function App() {
         && resolutionMatchesPolicy(delayRun.delayResolution, flownDelayMounts);
       return [m.id!, { mNode, count, countNote, autoBox, delayRun, delayCurrent, stageIndex: stageIndexOf(tree, m.id!) }];
   })), [mounts, tree, runs, provenanceKey, flownDelayMounts]);
+  const zeroDelayAdvice = useMemo(() => new Map((tab === 'motors' ? mounts : []).map(m => {
+    const mm = overrideFor(flightState.mountMotors, m.id!);
+    const advice = mm && !knownUnlitIgnition(mm.ignition?.event, !hasIgnitionSourceStage(flightTree, m.id!))
+      ? zeroDelayRecoveryAdvice(flightTree, m.id!, mm.spec.ejectionDelay, mm.meta.autoDelay) : null;
+    return [m.id!, advice];
+  })), [tab, mounts, flightState.mountMotors, flightTree]);
   const motorDims = useMemo(
     () => Object.fromEntries(installedAssigned.map(([id, mm]) => [
       id, { length: mm.spec.length, diameter: mm.spec.diameter, label: mm.label },
@@ -3921,13 +3941,16 @@ export function App() {
   // dimensions, mass, CG/CP/margin in the user's units.
   const unresolvedMounts = mounts.filter(mount => mount.id && overrideFor(unmatchedRefs, mount.id)
     && !assigned.some(([id]) => id === mount.id));
+  const omittedMotors = useMemo(() => motorFailures.map(f =>
+    noteField(mountName(findNode({ components: tree.components }, f.mountId)))),
+  [motorFailures, tree.components]);
   const viewExportData = {
     name: tree.name ?? 'Rocket',
     info: built?.info ?? null,
     units: prefs.units,
     withMotors: installedAssigned.length > 0,
     appVersion: APP_VERSION,
-    omittedMotors: motorFailures.map(f => noteField(mountName(findNode(tree, f.mountId)))),
+    omittedMotors,
     unresolvedMotors: unresolvedMounts.map(mount => noteField(mountName(mount))),
   };
 
@@ -5384,17 +5407,13 @@ export function App() {
                 rocket, and the roll slider it shares with the side view gives
                 it a job on a plain 3FNC too (owner, 2026-08-30). */}
             {(() => {
-              const hasRadial = (nodes: ComponentNode[]): boolean => nodes.some((n) =>
-                (n.type === 'innertube' && typeof n['cluster'] === 'string' && n['cluster'] !== 'single')
-                || n.type === 'podset' || n.type === 'parallelstage'
-                || hasRadial(n.children ?? []));
               return (
                 <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', marginTop: 8 }}>
                   <div className="rocket-stage" style={{ flex: '0 1 300px' }}>
                     <AftView tree={tree} hiddenIds={hiddenPartIds} motors={motorDims} roll={viewRoll} onRoll={setViewRoll} />
                   </div>
                   <p className="comp-stats" style={{ margin: '4px 0', maxWidth: 260 }}>
-                    {hasRadial(tree.components)
+                    {hasRadialLayout
                       ? `Aft view — the cluster / pod layout seen from behind, at the
                          current layout, rotation and spacing settings.`
                       : `Aft view — the rocket from behind: fin count and clocking as they
@@ -5415,8 +5434,7 @@ export function App() {
             )}
             {stageList.map((st, stIdx) => {
               const stMounts = mounts.filter((m) => mountCardData.get(m.id!)?.stageIndex === stIdx);
-              const stNozzles = nozzleStages({ ...tree, components: [st] })
-                .filter((s) => s.id && (nozzleEditableIds.has(s.id) || nozzleHeld.has(s.id)));
+              const stNozzles = stageNozzles[stIdx]!;
               // A stage with no mount still lists a nozzle value it carries, so
               // its one editor can clear it (CFG-SPEC A4).
               if (stMounts.length === 0 && stNozzles.length === 0) return null;
@@ -5517,9 +5535,9 @@ export function App() {
                       onLoad={loadOtherMounts} onUndo={undoOtherMounts} onDismiss={dismissOtherMounts} />}
                   </div>
                   <div className="zero-delay-recovery" role="status">
-                    {mm && !knownUnlitIgnition(mm.ignition?.event, !hasIgnitionSourceStage(flightTree, m.id!)) && zeroDelayRecoveryAdvice(flightTree, m.id!, mm.spec.ejectionDelay, mm.meta.autoDelay) && (
+                    {zeroDelayAdvice.get(m.id!) && (
                       <Note tier="caution" as="p" className="comp-stats">
-                        {zeroDelayRecoveryAdvice(flightTree, m.id!, mm.spec.ejectionDelay, mm.meta.autoDelay)}
+                        {zeroDelayAdvice.get(m.id!)}
                       </Note>
                     )}
                   </div>
@@ -5707,7 +5725,7 @@ export function App() {
             })()}
           </div>
 
-          <LaunchPanel flownAtmosphere={flownAtmosphere} overrideSummary={launchOverrideSummary} onShowOverride={showFlightOverride} hasLaunchGuide={hasLaunchGuides(tree)} value={launch} onChange={editLaunch} onLaunch={onLaunch} simulating={simulating}
+          <LaunchPanel flownAtmosphere={flownAtmosphere} overrideSummary={launchOverrideSummary} onShowOverride={showFlightOverride} hasLaunchGuide={hasLaunchGuide} value={launch} onChange={editLaunch} onLaunch={onLaunch} simulating={simulating}
             longitudeReview={longitudeReview} onLongitudeReview={setLongitudeReview}
             canLaunch={!!built && !!primaryMountId && !nozzlePending}
             lastRun={simCostRef}
@@ -5829,7 +5847,7 @@ export function App() {
             <>
               <PanelBoundary what="This flight's report" resetKey={lastRun}>
                 <FlightStats run={lastRun} />
-                <SimRunDetails run={lastRun} hasSeries changedSince={changedSince} mountOrder={motorMounts(tree).map(m => m.id!)} />
+                <SimRunDetails run={lastRun} hasSeries changedSince={changedSince} mountOrder={mountOrder} />
               </PanelBoundary>
               <PanelBoundary what="The flight plots" resetKey={shownResult}>
                 <FlightCharts result={shownResult} onFullSeries={fetchFullSeriesResult}
@@ -5856,7 +5874,7 @@ export function App() {
             <>
               <PanelBoundary what="This flight's report" resetKey={reportRun}>
                 <FlightStats run={reportRun} />
-                <SimRunDetails run={reportRun} changedSince={inspectedSummary ? null : changedSince} mountOrder={motorMounts(tree).map(m => m.id!)} />
+                <SimRunDetails run={reportRun} changedSince={inspectedSummary ? null : changedSince} mountOrder={mountOrder} />
               </PanelBoundary>
               {!inspectedSummary && lastRun && (
               <div className="panel placeholder empty-state">

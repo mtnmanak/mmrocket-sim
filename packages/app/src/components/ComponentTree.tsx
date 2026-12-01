@@ -5,7 +5,7 @@ import type { ComponentNode, ComponentType, RocketTree } from '@online-openrocke
 import { allowedChildren, DISPLAY_NAME } from '../tree/schema.js';
 import { Icon } from './Icon.js';
 import { Note } from './Note.js';
-import { findParent, nameOr, stageIndexOf, type ParentId } from '../tree/treeModel.js';
+import { findNode, findParent, nameOr, stageIndexOf, type ParentId } from '../tree/treeModel.js';
 import { lookupTable } from '../services/xmlUtil.js';
 import { hiddenPartIds } from '../tree/partVisibility.js';
 
@@ -169,16 +169,7 @@ export function ComponentTree({
     setAddOpen(null);
   }
 
-  const selectedNode = selectedId
-    ? (function find(nodes: ComponentNode[]): ComponentNode | null {
-        for (const n of nodes) {
-          if (n.id === selectedId) return n;
-          const hit = find(n.children ?? []);
-          if (hit) return hit;
-        }
-        return null;
-      })(tree.components)
-    : null;
+  const selectedNode = useMemo(() => selectedId ? findNode(tree, selectedId) : null, [tree, selectedId]);
 
   /**
    * Every place the current selection can add INTO: the selected component
@@ -187,37 +178,40 @@ export function ComponentTree({
    * "Add to Sustainer".
    */
   interface AddTarget { id: ParentId; label: string; types: ComponentType[] }
-  const targets: AddTarget[] = [];
-  if (selectedNode) {
-    const selAddable = allowedChildren(selectedNode.type);
-    if (selAddable.length > 0) {
-      targets.push({
-        id: selectedNode.id!,
-        label: nameOr(selectedNode, DISPLAY_NAME[selectedNode.type]),
-        types: selAddable,
-      });
-    }
-    if (selectedNode.type !== 'stage') {
-      const parent = findParent(tree, selectedNode.id!);
-      if (parent && parent !== 'stage' && parent.type !== 'stage' && parent.id) {
+  const targets = useMemo(() => {
+    const targets: AddTarget[] = [];
+    if (selectedNode) {
+      const selAddable = allowedChildren(selectedNode.type);
+      if (selAddable.length > 0) {
         targets.push({
-          id: parent.id,
-          label: nameOr(parent, DISPLAY_NAME[parent.type]),
-          types: allowedChildren(parent.type),
+          id: selectedNode.id!,
+          label: nameOr(selectedNode, DISPLAY_NAME[selectedNode.type]),
+          types: selAddable,
         });
       }
-      const stage = tree.components[stageIndexOf(tree, selectedNode.id!)];
-      if (stage?.id) {
-        targets.push({
-          id: stage.id,
-          label: nameOr(stage, 'Stage'),
-          types: allowedChildren('stage'),
-        });
+      if (selectedNode.type !== 'stage') {
+        const parent = findParent(tree, selectedNode.id!);
+        if (parent && parent !== 'stage' && parent.type !== 'stage' && parent.id) {
+          targets.push({
+            id: parent.id,
+            label: nameOr(parent, DISPLAY_NAME[parent.type]),
+            types: allowedChildren(parent.type),
+          });
+        }
+        const stage = tree.components[stageIndexOf(tree, selectedNode.id!)];
+        if (stage?.id) {
+          targets.push({
+            id: stage.id,
+            label: nameOr(stage, 'Stage'),
+            types: allowedChildren('stage'),
+          });
+        }
       }
+    } else {
+      targets.push({ id: 'stage', label: '', types: allowedChildren('stage') });
     }
-  } else {
-    targets.push({ id: 'stage', label: '', types: allowedChildren('stage') });
-  }
+    return targets;
+  }, [tree, selectedNode]);
 
   const menu = (list: ComponentType[], parentId: ParentId) => (
     <div className="add-menu">

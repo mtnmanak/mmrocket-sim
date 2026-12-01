@@ -82,7 +82,7 @@ export function ConfigPartEditors({ tree, overrides, ownerKey, configLabel, deta
 }) {
   const parts = useMemo(() => configurationParts(tree), [tree]);
   const stageNames = useMemo(() => enclosingStages(tree), [tree]);
-  const multiStage = stages(tree).length > 1 || hasParallelStage(tree);
+  const multiStage = useMemo(() => stages(tree).length > 1 || hasParallelStage(tree), [tree]);
   const overrideLabel = overrideScopeText(configLabel, detached);
   const headings = useRef(new Map<PartFamily, HTMLHeadingElement>());
   const where = configLabel !== null ? 'in this configuration' : 'in the working settings';
