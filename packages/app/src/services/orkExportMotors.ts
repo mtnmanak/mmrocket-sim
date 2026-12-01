@@ -89,20 +89,18 @@ export function toOrkMotor(mm: MountMotor, flownS: number | undefined, exLibrary
   const designation = mm.spec?.designation ?? mm.label ?? 'Unknown EX motor';
   // A substitution can retain the file's digest/type. Desktop prefers a digest
   // even over a different maker/designation. Match the resolved row, not the
-  // file's spelling. Legacy records retain identity while their maker matches;
-  // import substitutions remove that maker, and explicit picks replace metadata.
+  // file's spelling. Without a bound motor ID, an older stored identity cannot
+  // be confirmed: omit it so desktop resolves the loaded maker and designation.
   const sameMaker = !!mm.meta?.orkManufacturer && !!mm.meta.manufacturer
     && manufacturerMatches(mm.meta.orkManufacturer, mm.meta.manufacturer);
-  const sameMotor = !ex && (mm.meta?.orkMotorId !== undefined
-    ? mm.meta.orkMotorId === mm.meta.motorId && (!mm.meta.orkManufacturer || sameMaker)
-    : sameMaker);
+  const sameMotor = !ex && mm.meta?.orkMotorId !== undefined
+    && mm.meta.orkMotorId === mm.meta.motorId && (!mm.meta.orkManufacturer || sameMaker);
   // Open and the chooser bind an EX ID only when it matches the file's motor.
-  // Legacy EX records use their real maker, just as catalogue records do.
+  // An unconfirmed legacy EX record cannot retain the file's type either.
   const sameExMaker = !!mm.meta?.orkManufacturer && !!exFields?.manufacturer
     && manufacturerMatches(mm.meta.orkManufacturer, exFields.manufacturer);
-  const sameExMotor = ex && (mm.meta.orkMotorId !== undefined
-    ? mm.meta.orkMotorId === mm.meta.motorId && (!mm.meta.orkManufacturer || sameExMaker)
-    : sameExMaker);
+  const sameExMotor = ex && mm.meta.orkMotorId !== undefined
+    && mm.meta.orkMotorId === mm.meta.motorId && (!mm.meta.orkManufacturer || sameExMaker);
   // <type> uses desktop Motor.Type names. Retain a compatible file value
   // when its identity matches; omit it when neither source knows the type.
   const auto = mm.meta?.autoDelay === true;

@@ -129,7 +129,8 @@ describe('toOrkMotor — an EX motor’s manufacturer', () => {
 
 describe('toOrkMotor — identity, type and pad mass', () => {
   it('writes the file’s own manufacturer and digest, but corrects a conflicting catalogue type', () => {
-    expect(toOrkMotor(motor({ meta: fileMotorIdentity(ref({ designation: 'C6', manufacturer: 'Estes Industries', motorType: 'reload', digest: 'abc' })) }),
+    expect(toOrkMotor(motor({ meta: { ...fileMotorIdentity(ref({ designation: 'C6', manufacturer: 'Estes Industries', motorType: 'reload', digest: 'abc' })),
+      motorId: 'confirmed-row', orkMotorId: 'confirmed-row' } }),
       undefined, noLibrary)).toMatchObject({ manufacturer: 'Estes Industries', type: 'single', digest: 'abc' });
   });
 
@@ -187,9 +188,9 @@ describe('toOrkMotor — identity, type and pad mass', () => {
   it('keeps an unchanged motor digest through a save and reopen, including a changed delay', () => {
     const tree = defaultTree();
     const mount = motorMounts(tree)[0]!.id!;
-    const mm = motor({ spec: { ejectionDelay: 7 }, meta: fileMotorIdentity(ref({
+    const mm = motor({ spec: { ejectionDelay: 7 }, meta: { ...fileMotorIdentity(ref({
       designation: 'C6', manufacturer: 'Estes Industries', motorType: 'single', digest: 'exact-file-digest',
-    })) });
+    })), motorId: 'confirmed-row', orkMotorId: 'confirmed-row' } });
     const xml = exportOrk({ name: 'Unchanged motor', tree, motors: { [mount]: toOrkMotor(mm, undefined, noLibrary) } });
     expect(Object.values(importOrk(xml).motors)[0]).toMatchObject({
       designation: 'C6', manufacturer: 'Estes Industries', motorType: 'single', digest: 'exact-file-digest', delay: 7,
@@ -373,9 +374,35 @@ describe('toOrkMotor — identity, type and pad mass', () => {
     expect(toOrkMotor(loaded, undefined, noLibrary).digest).toBe(source.digest);
   });
 
-  it('keeps a legacy session identity when its original maker still matches', () => {
-    expect(toOrkMotor(motor({ meta: { orkManufacturer: 'Estes Industries', orkType: 'reload', orkDigest: 'legacy-digest' } }),
-      undefined, noLibrary)).toMatchObject({ manufacturer: 'Estes Industries', type: 'single', digest: 'legacy-digest' });
+  it('drops unconfirmed legacy identity even when its original maker still matches', () => {
+    const saved = toOrkMotor(motor({ meta: { orkManufacturer: 'Estes Industries', orkType: 'reload', orkDigest: 'legacy-digest' } }),
+      undefined, noLibrary);
+    expect(saved).toMatchObject({ manufacturer: 'Estes', type: 'single' });
+    expect(saved).not.toHaveProperty('digest');
+  });
+
+  it('drops a substituted legacy motor digest and file type without changing the loaded spec', async () => {
+    const row = MOTOR_DB.find(m => m.type === 'SU')!;
+    const other = MOTOR_DB.find(m => m.motorId !== row.motorId && m.manufacturerAbbrev === row.manufacturerAbbrev)!;
+    const digest = (await bundledSimFiles(row.motorId)).flatMap(f => f.digests ?? [])[0]!;
+    expect(digest).toBeDefined();
+    const loaded = motor({ spec: { designation: other.designation },
+      meta: { motorId: other.motorId, manufacturer: other.manufacturerAbbrev,
+        type: 'SU', orkManufacturer: row.manufacturerAbbrev, orkType: 'reload', orkDigest: digest } });
+    const spec = loaded.spec;
+    const saved = toOrkMotor(loaded, undefined, noLibrary);
+    expect(saved).toMatchObject({ designation: spec.designation, manufacturer: other.manufacturerAbbrev, type: 'single' });
+    expect(saved).not.toHaveProperty('digest');
+    expect(loaded.spec).toBe(spec);
+    expect(loaded.meta.orkMotorId).toBeUndefined();
+  });
+
+  it('drops an unconfirmed legacy EX file type even when its real maker matches', () => {
+    const saved = toOrkMotor(exMotor({ orkManufacturer: 'Acme', orkType: 'reload', orkDigest: 'legacy-ex-digest' }),
+      undefined, library);
+    expect(saved.manufacturer).toBe('Acme');
+    expect(saved).not.toHaveProperty('type');
+    expect(saved).not.toHaveProperty('digest');
   });
 
   it.each(['unknown', 'custom', 'Unknown', 'CUSTOM', ' custom '])('the XML writer omits sentinel maker %j without losing the reference digest', manufacturer => {
@@ -448,9 +475,10 @@ describe('toOrkMotor — identity, type and pad mass', () => {
     expect(toOrkMotor(otherMaker, undefined, () => [ex])).not.toHaveProperty('type');
   });
 
-  it('keeps a legacy EX type when its recorded real maker still matches', () => {
+  it('omits a legacy EX type without a bound ID even when its recorded real maker still matches', () => {
     const mm = exMotor({ type: 'SU', exMotorId: 'ex:loki-x99', orkManufacturer: 'Loki Research', orkType: 'reload', orkDigest: 'legacy-digest' });
-    expect(toOrkMotor(mm, undefined, library)).toMatchObject({ manufacturer: 'Loki', type: 'reload' });
+    expect(toOrkMotor(mm, undefined, library)).toMatchObject({ manufacturer: 'Loki' });
+    expect(toOrkMotor(mm, undefined, library)).not.toHaveProperty('type');
     expect(toOrkMotor(mm, undefined, library)).not.toHaveProperty('digest');
     expect(toOrkMotor({ ...mm, meta: { ...mm.meta, orkMotorId: '' } }, undefined, library).type).toBeUndefined();
   });

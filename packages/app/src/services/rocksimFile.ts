@@ -23,7 +23,7 @@ import { finRootChord, finTabFront } from '../tree/finTab.js';
 import { finCountOf } from '../tree/counts.js';
 import { airfoilFinMassEstimate } from '../tree/finMassEstimate.js';
 import { MAX_FIN_ALIGN_COMPARISONS, spansOverlap } from '../tree/finAlign.js';
-import { isFinSet } from '../tree/mountAngle.js';
+import { isFinSet, reducePi } from '../tree/mountAngle.js';
 import { axialLength, positionOf, resolveAbsolutePositions, startFromPosition } from '../tree/position.js';
 import { MAX_FIN_POINTS, MAX_NESTING, TOO_DEEP_NESTING, TOO_MANY_FIN_POINTS, decodeXml, escapeXml as esc, inlineXmlCdata, lookupTable, parseDecimal, unreadableFinPoints, xmlText as text } from './xmlUtil.js';
 import { gunzipCapped, unzipMember, MAX_ZIP_MEMBER_BYTES } from './zipMember.js';
@@ -4134,7 +4134,9 @@ export function exportRkt(input: RktExportInput): string {
         // read straight back by importt/LaunchLugHandler.java:76). Omitted
         // until v0.103, so a lug the user had angled came back out at RockSim's
         // 0 and every .rkt this app wrote lost that half of the placement.
-        emit(`<RadialAngle>${nnum(node, 'angleOffset', 0)}</RadialAngle>`);
+        const angle = nnum(node, 'angleOffset', 0);
+        // Desktop clamps the lug setter; write the equivalent angle the app flies.
+        emit(`<RadialAngle>${Math.abs(angle) > Math.PI ? reducePi(angle) : angle}</RadialAngle>`);
         emit('</LaunchLug>');
         break;
       }
