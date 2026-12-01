@@ -1,3 +1,13 @@
+// MTC r5 inventory review: motorMatch 6 -> 7 adds "rather than" to the
+// length disagreement note. It now requires a fitting considered alternative;
+// motorMatch.test covers delay-ranked/OOP candidates, no-fit silence, the
+// unchanged inclusive 5 mm boundary, both EX paths and escaped names/units.
+// No flight, selection or validation tolerance changed.
+// MTC r4 inventory review: motorMatch 4 -> 6 adds file and loaded-row length
+// disclosure, using the existing motor-dimension formatter. motorMatch.test
+// checks both sides of the inclusive 5 mm window, unusable lengths, digest
+// priority and both unit systems. This is an identity notice, not a changed
+// physics or validation tolerance.
 // MOT F6-2 inventory review: motorMatch 1 -> 4 adds the file diameter,
 // catalogue diameter and absolute difference to a bounded-fallback caution.
 // motorMatch.test covers 1.5/just-over-1.5/5/just-over-5 mm, length at/past
@@ -1027,6 +1037,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/rocksimMotorEvidence.ts': 3,
     'services/formatLoss.ts': 8,
     'services/noteExplanations.ts': 50,
+    'services/motorMatch.ts': 7,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     'tree/sanitize.ts': reviewedCensus.app['tree/sanitize.ts'] + 1,
     // UI r2: small-alpha display precision belongs only to Flight loads.

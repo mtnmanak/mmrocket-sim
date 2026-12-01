@@ -22,7 +22,7 @@ for (const side of ['baseline', 'current']) {
   // from the frozen tree alone.
   const launch = side === 'current' || baselineHas('packages/app/src/services/launchConditions.ts')
     ? `${src}/services/launchConditions.ts` : `${src}/components/LaunchPanel.tsx`;
-  libraries[side] = { ...await mod('orkFile'), ...await mod('rocksimFile'), ...await mod('rasaeroFile'), ...await mod('motorDb'), ...await mod('motorMatch'), ...await mod('zipMember'), ...await mod('xmlUtil'), ...await mod('importApply'),
+  libraries[side] = { ...await mod('orkFile'), ...await mod('rocksimFile'), ...await mod('rasaeroFile'), ...await mod('motorDb'), ...await mod('motorMatch'), ...await mod('thrustcurve'), ...await mod('zipMember'), ...await mod('xmlUtil'), ...await mod('importApply'),
     ...await import(pathToFileURL(launch).href) };
 }
 for (const file of JSON.parse(readFileSync(process.env.MATCHER_LIST, 'utf8'))) {
@@ -87,7 +87,11 @@ for (const file of JSON.parse(readFileSync(process.env.MATCHER_LIST, 'utf8'))) {
       };
       for (const [ci, cfg] of (imported.configs ?? []).entries()) {
         for (const [ri, ref] of Object.values(cfg.motors).entries()) {
-          const how = lib.matchDbMotor(ref.designation, ref.diameter > 0 ? ref.diameter * 1000 : undefined, undefined, ref.manufacturer, ref.matchContext);
+          const owners = ref.digest && ref.exMotorId === undefined && lib.bundledDigestOwners
+            ? await lib.bundledDigestOwners(ref.digest) : [];
+          const how = lib.resolveDbRow ? lib.resolveDbRow(ref, {}, owners).how
+            : lib.matchDbMotor(ref.designation, ref.diameter > 0 ? ref.diameter * 1000 : undefined,
+              undefined, ref.manufacturer, ref.matchContext);
           const result = await cachedMatch(ref);
           refs.push({ config: cfg.id, configOrdinal: ci, motorOrdinal: ri, ref: { ...ref, mountId: undefined }, id: result.motor?.meta.motorId ?? how?.motor.motorId ?? null,
             designation: lib.MOTOR_DB.find(m => m.motorId === result.motor?.meta.motorId)?.designation ?? how?.motor.designation,
