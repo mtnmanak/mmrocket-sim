@@ -1144,7 +1144,8 @@ function rankMatches(
 /** Identity differences, not a new ranking: keep the pick and disclose alternatives. */
 function materiallyDifferentMotor(a: MotorDbEntry, b: MotorDbEntry): boolean {
   // Most shipped lengths are whole mm and masses whole g. Allow rounding:
-  // desktop's 5 mm length window; masses must differ by both 1 g and 5%.
+  // the 5 mm window of desktop's motor search (which desktop does not apply
+  // when it opens a file); masses must differ by both 1 g and 5%.
   // Missing measurements or labels do not establish a different motor.
   const apart = (x: number, y: number, absolute: number, relative = 0): boolean =>
     Number.isFinite(x) && Number.isFinite(y) && x > 0 && y > 0
