@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MotorSpec } from '@online-openrocket/engine';
-import { findDbMotor, getCatalogue, MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, type MotorDbEntry } from './motorDb.js';
+import { findDbMotor, getCatalogue, matchDbMotor, MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, type MotorDbEntry } from './motorDb.js';
+import { MOTOR_MATCH_POLICY as P } from './motorMatchPolicy.js';
 import type { OrkMotorRef } from './orkFile.js';
 import {
   baseDesignation, stripDelay, loadCatalogueMotor, matchImportedMotor, mountMotorFromDb, refToExportMotor,
@@ -34,7 +35,7 @@ it.each(['K700', 'K700-P', 'K700-10', 'K700P', 'K700-P-14', 'K700-14P'])('disclo
   const rows = getCatalogue().filter(m => m.manufacturerAbbrev === 'AMW' && m.commonName === 'K700');
   expect(rows.length).toBeGreaterThan(1);
   const picked = findDbMotor(designation, undefined, undefined, 'AMW')!;
-  const result = await matchImportedMotor(ref({ designation, manufacturer: 'AMW', diameter: 0 }), {
+  const result = await matchImportedMotor(ref({ designation, manufacturer: 'AMW', diameter: 0, length: 0 }), {
     fetchSpec: async m => ({ designation: m.designation, diameter: m.diameter / 1000, length: m.length / 1000,
       cgX: m.length / 2000, ejectionDelay: 5, times: [0, 1], thrusts: [0, 1], masses: [1, 0.5] }),
   });
@@ -52,6 +53,388 @@ it('puts the mount count after the real closing quote when a file name contains 
 const spec = (designation: string, ejectionDelay: number): MotorSpec => ({
   designation, diameter: 0.018, length: 0.07,
   times: [0, 1], thrusts: [0, 0], masses: [0.02, 0.01], cgX: 0.035, ejectionDelay,
+});
+
+describe('same-impulse motor rivals (A30-4)', () => {
+  const first = dbEntry({ motorId: 'first', designation: 'C6W', manufacturerAbbrev: 'AeroTech',
+    length: 100, propWeightG: 100, totalWeightG: 200, propInfo: 'White Lightning' });
+  const other = { ...first, motorId: 'other', designation: 'C6T' };
+  const file = ref({ manufacturer: 'AeroTech', length: 0 });
+  const fetchSpec = async (m: MotorDbEntry, delay: number) => spec(m.designation, delay);
+
+  it.each([
+    { length: 106 }, { propWeightG: 94 }, { totalWeightG: 189 },
+    { propInfo: 'Blue Thunder' }, { type: 'reload' },
+  ])('discloses an equal-impulse alternative differing in %j without changing the pick', async difference => {
+    const alternative = { ...other, ...difference };
+    const catalogue = [first, alternative];
+    const resolved = resolveDbRow(file, { catalogue });
+    expect(resolved.dbMatch?.motorId).toBe(first.motorId);
+    expect(resolved.how?.rivals).toEqual([alternative]);
+    const result = await matchImportedMotor(file, { catalogue, fetchSpec });
+    expect(result.motor?.meta.motorId).toBe(first.motorId);
+    expect(result.openNote).toContain('Another motor matches');
+    expect(result.openNote).toContain(alternative.designation);
+    expect(result.openNote).toContain('Different motors can change thrust, mass and flight results.');
+    expect(result.motor?.openNote).toBe(result.openNote);
+  });
+
+  it.each([
+    { length: 105 }, { propWeightG: 95 }, { totalWeightG: 190 },
+    { propInfo: ' white-lightning ', type: 'su' },
+    { length: 0, propWeightG: 0, totalWeightG: 0, propInfo: undefined, type: '' },
+    { length: NaN, propWeightG: NaN, totalWeightG: NaN },
+  ])('does not turn rounding, spelling or absent measurements into rivals: %j', difference => {
+    expect(resolveDbRow(file, { catalogue: [first, { ...other, ...difference }] }).how?.rivals).toEqual([]);
+  });
+
+  it.each([
+    { length: 105.0001 }, { propWeightG: 94.9999 }, { totalWeightG: 189.9999 },
+  ])('includes differences just beyond the material boundary: %j', difference => {
+    const alternative = { ...other, ...difference };
+    expect(resolveDbRow(file, { catalogue: [first, alternative] }).how?.rivals).toEqual([alternative]);
+  });
+
+  it.each([1, 1.0001])('uses a 1 g rounding floor for small published masses: %s g', delta => {
+    for (const field of ['propWeightG', 'totalWeightG'] as const) {
+      const a = { ...first, [field]: 10 };
+      const b = { ...other, [field]: 10 - delta };
+      expect(resolveDbRow(file, { catalogue: [a, b] }).how?.rivals).toEqual(delta > 1 ? [b] : []);
+    }
+  });
+
+  it('keeps a unique digest authoritative over materially different rivals', async () => {
+    const alternative = { ...other, length: 130, propInfo: 'Blue Thunder' };
+    const result = await matchImportedMotor({ ...file, digest: 'synthetic' }, {
+      catalogue: [first, alternative], fetchSpec, digestOwners: async () => [alternative.motorId],
+    });
+    expect(result.motor?.meta.motorId).toBe(alternative.motorId);
+    expect(result.openNote).toBeUndefined();
+  });
+});
+
+describe('file motor length preference (A30-4 round 2)', () => {
+  const first = dbEntry({ motorId: 'long', designation: 'C6W', length: 100 });
+  const short = dbEntry({ motorId: 'short', designation: 'C6T', length: 70 });
+  const catalogue = [first, short];
+  const file = ref({ length: 0.07 });
+  const fetchSpec = async (m: MotorDbEntry, delay: number) => spec(m.designation, delay);
+
+  it.each([65, 70, 75])('uses a unique length match at %s mm without listing the excluded row', async lengthMm => {
+    const input = { ...file, length: lengthMm / 1000 };
+    const resolved = resolveDbRow(input, { catalogue });
+    expect(resolved.dbMatch?.motorId).toBe(short.motorId);
+    expect(resolved.how?.rivals).toEqual([]);
+    const result = await matchImportedMotor(input, { catalogue, fetchSpec });
+    expect(result.motor?.meta.motorId).toBe(short.motorId);
+    expect(result.openNote).toContain("file's motor length");
+    expect(result.openNote).not.toContain('Check the motor you intend to fly.');
+    expect(result.openNote?.match(/Check it is the motor you fly/g)).toHaveLength(1);
+    expect(result.openNote).not.toContain('C6W');
+    expect(result.openNote).not.toContain('The file gives this motor as');
+  });
+
+  it('never overrides the unique digest owner with length', async () => {
+    const result = await matchImportedMotor({ ...file, digest: 'synthetic' }, {
+      catalogue, fetchSpec, digestOwners: async () => [first.motorId],
+    });
+    expect(result.motor?.meta.motorId).toBe(first.motorId);
+    expect(result.openNote).toBeUndefined();
+  });
+
+  it.each([
+    { length: 0.095, shown: false }, { length: 0.105, shown: false },
+    { length: 0.0949999, shown: true }, { length: 0.1050001, shown: true },
+    { length: 0, shown: false }, { length: NaN, shown: false },
+    { length: Infinity, shown: false }, { length: -0.1, shown: false },
+  ].flatMap(test => [INITIAL_UNITS, IMPERIAL_UNITS].map(units => ({ ...test, units }))))('discloses only usable file lengths more than 5 mm from the loaded row with a fitting candidate: $length', async ({ length, shown, units }) => {
+    const alternative = { ...short, delays: '7', length: Number.isFinite(length) && length > 0 ? length * 1000 : 70 };
+    const result = await matchImportedMotor(ref({ length, matchContext: { source: 'ork', explicitDelay: 5 } }), {
+      catalogue: [first, alternative], fetchSpec, units,
+    });
+    expect(result.motor?.meta.motorId).toBe(first.motorId);
+    expect(result.openNote?.includes('The file gives this motor as') ?? false).toBe(shown);
+  });
+
+  it.each([0, NaN, Infinity, -1])('does not report disagreement with a missing catalogue length: %s', async length => {
+    const result = await matchImportedMotor(ref({ designation: first.designation, length: 0.1 }), {
+      catalogue: [{ ...first, length }, { ...short, length: 100 }], fetchSpec,
+    });
+    expect(result.motor?.meta.motorId).toBe(first.motorId);
+    expect(result.openNote).toBeUndefined();
+  });
+
+  it('formats both length values with the selected units and escapes both designations', async () => {
+    const row = { ...first, designation: 'C6\u201d\n<forged>' };
+    const alternative = { ...short, designation: 'C6T\u201d\n<other>', length: 430, delays: '7' };
+    const result = await matchImportedMotor(ref({ length: 0.43, matchContext: { source: 'ork', explicitDelay: 5 } }), {
+      catalogue: [row, alternative], fetchSpec, units: IMPERIAL_UNITS,
+    });
+    expect(result.openNote).toContain(noticeQuantity('motorDimensions', 0.43, IMPERIAL_UNITS));
+    expect(result.openNote).toContain(noticeQuantity('motorDimensions', 0.1, IMPERIAL_UNITS));
+    expect(result.openNote).toContain('[U+201D]');
+    expect(result.openNote).not.toContain('\n<forged>');
+    expect(result.openNote).not.toContain('\n<other>');
+    expect(result.openNote).toContain('C6T[U+201D]');
+  });
+
+  it('names the fitting OOP K700 even when delay ranking prevents length choosing it', async () => {
+    const loaded = { ...first, manufacturerAbbrev: 'AMW', commonName: 'K700', designation: '1660K700-P',
+      length: 491, delays: '5' };
+    const alternative = { ...short, manufacturerAbbrev: 'AMW', commonName: 'K700', designation: 'BB-54-1400',
+      length: 430, delays: '10', availability: 'OOP' };
+    const input = ref({ designation: 'K700', manufacturer: 'AMW', length: 0.43, matchContext: { source: 'ork', explicitDelay: 5 } });
+    const result = await matchImportedMotor(input, { catalogue: [loaded, alternative], fetchSpec });
+    expect(result.motor?.meta.motorId).toBe(loaded.motorId);
+    expect(resolveDbRow(input, { catalogue: [loaded, alternative] }).how?.rivals).toEqual([]);
+    expect(result.openNote).toContain(`The file gives this motor as ${noticeQuantity('motorDimensions', 0.43, INITIAL_UNITS)} long, which fits BB-54-1400 rather than the loaded 1660K700-P (${noticeQuantity('motorDimensions', 0.491, INITIAL_UNITS)}).`);
+  });
+
+  it('replaces the bare-K700 policy warning with the length sentence when a considered row fits', async () => {
+    const loaded = { ...first, motorId: P.blackBearK700, manufacturerAbbrev: 'AMW', commonName: 'K700', designation: '1660K700-P',
+      length: 491, delays: '5' };
+    const alternative = { ...short, manufacturerAbbrev: 'AMW', commonName: 'K700', designation: 'BB-54-1400',
+      length: 430, delays: '10', availability: 'OOP' };
+    const input = ref({ designation: 'K700', manufacturer: 'AMW', length: 0.43, matchContext: { source: 'ork', explicitDelay: 5 } });
+    const how = resolveDbRow(input, { catalogue: [loaded, alternative] }).how;
+    expect(how?.motor.motorId).toBe(P.blackBearK700);
+    expect(how?.lengthAlternative?.motorId).toBe(alternative.motorId);
+    expect(how?.reason ?? '').not.toContain('kept');
+    const result = await matchImportedMotor(input, { catalogue: [loaded, alternative], fetchSpec });
+    expect(result.openNote).toContain('which fits BB-54-1400');
+    expect(result.openNote).not.toContain('the app kept Black Bear');
+  });
+
+  it('says nothing about length when no candidate fits the file', async () => {
+    const result = await matchImportedMotor(ref({ length: 0.43 }), { catalogue, fetchSpec });
+    expect(result.motor?.meta.motorId).toBe(first.motorId);
+    expect(result.openNote).not.toContain('The file gives this motor as');
+  });
+
+  it.each([
+    { manufacturerAbbrev: 'Other' }, { commonName: 'D10', designation: 'D10T' }, { diameter: 30 },
+  ])('does not search outside the resolver candidate set: %j', async excluded => {
+    const result = await matchImportedMotor(file, { catalogue: [first, { ...short, ...excluded }], fetchSpec });
+    expect(result.motor?.meta.motorId).toBe(first.motorId);
+    expect(result.openNote).toBeUndefined();
+  });
+
+  it('keeps catalogue order when two lengths fit within 5 mm', () => {
+    const rows = [{ ...first, length: 75 }, short];
+    expect(resolveDbRow(file, { catalogue: rows }).dbMatch?.motorId).toBe(first.motorId);
+  });
+
+  it('keeps an outside-window best when two other tied rows fit', () => {
+    const resolved = resolveDbRow(file, { catalogue: [first, short, { ...short, motorId: 'third', length: 74 }] });
+    expect(resolved.dbMatch?.motorId).toBe(first.motorId);
+    expect(resolved.how?.reason).toBeUndefined();
+  });
+
+  it('does not override tier alone', () => {
+    const resolved = resolveDbRow({ ...file, manufacturer: 'AeroTech' }, { catalogue: [
+      { ...first, manufacturerAbbrev: 'AeroTech', designation: 'HP-C6' },
+      { ...short, manufacturerAbbrev: 'AeroTech' },
+    ] });
+    expect(resolved.how?.tier).toBe(0);
+    expect(resolved.dbMatch?.motorId).toBe(first.motorId);
+    expect(resolved.how?.reason).toBeUndefined();
+  });
+
+  it('does not override named designation standing alone', () => {
+    const resolved = resolveDbRow({ ...file, designation: 'C6-5' }, { catalogue: [
+      { ...first, designation: 'C6' }, short,
+    ] });
+    expect(resolved.how?.tier).toBe(1);
+    expect(resolved.dbMatch?.motorId).toBe(first.motorId);
+    expect(resolved.how?.reason).toBeUndefined();
+  });
+
+  it('does not override direct maker standing alone', () => {
+    const resolved = resolveDbRow({ ...file, manufacturer: 'Kosdon' }, { catalogue: [
+      { ...first, manufacturerAbbrev: 'Kosdon' }, { ...short, manufacturerAbbrev: 'KBA' },
+    ] });
+    expect(resolved.how?.tier).toBe(1);
+    expect(resolved.dbMatch?.motorId).toBe(first.motorId);
+    expect(resolved.how?.reason).toBeUndefined();
+  });
+
+  it.each([0, NaN, Infinity, -0.07, 0.0649999, 0.0750001, 0.2])('keeps the existing pick without a usable unique length: %s m', length => {
+    expect(resolveDbRow({ ...file, length }, { catalogue }).dbMatch?.motorId).toBe(first.motorId);
+  });
+
+  it('does not override exact raw spelling even when its length disagrees', () => {
+    // Both are tier 0: HP-C6 displays as C6. Only the raw-spelling key
+    // separates them, so a tier-only guard cannot make this test pass.
+    const resolved = resolveDbRow({ ...file, manufacturer: 'AeroTech' }, { catalogue: [
+      { ...first, designation: 'C6', manufacturerAbbrev: 'AeroTech' },
+      { ...short, designation: 'HP-C6', manufacturerAbbrev: 'AeroTech' },
+    ] });
+    expect(resolved.how?.tier).toBe(0);
+    expect(resolved.dbMatch?.motorId).toBe(first.motorId);
+  });
+
+  it('prefers the file length over production status', () => {
+    expect(resolveDbRow(file, { catalogue: [first, { ...short, availability: 'OOP' }] }).dbMatch?.motorId).toBe(short.motorId);
+  });
+
+  it('loads the out-of-production K700 identified by the file at 430 mm', async () => {
+    const rows = [
+      dbEntry({ motorId: P.blackBearK700, designation: '1660K700-P', commonName: 'K700', manufacturerAbbrev: 'AMW', diameter: 54, length: 491 }),
+      dbEntry({ motorId: P.blueBaboonK700, designation: 'BB-54-1400', commonName: 'K700', manufacturerAbbrev: 'AMW', diameter: 54, length: 430, availability: 'OOP' }),
+    ];
+    const result = await matchImportedMotor(ref({ designation: 'K700', manufacturer: 'AMW', diameter: 0.054, length: 0.430 }), { catalogue: rows, fetchSpec });
+    expect(result.motor?.meta.motorId).toBe(P.blueBaboonK700);
+    expect(result.openNote).toContain("file's motor length");
+    expect(result.openNote).not.toContain('kept');
+    expect(result.openNote).not.toContain('does not establish');
+  });
+
+  it.each([
+    { designation: 'K700', manufacturer: 'AMW', motorId: P.blackBearK700, raw: '1660K700-P' },
+    { designation: 'G69', manufacturer: 'Cesaroni', motorId: P.skidmarkG69, raw: '117G69-14A' },
+    { designation: 'K700BB', manufacturer: 'AMW', motorId: P.blueBaboonK700, raw: 'BB-54-1400' },
+  ])('keeps the $designation policy unless a length sentence replaces it', async ({ designation, manufacturer, motorId, raw }) => {
+    const rows = [dbEntry({ motorId, designation: raw, commonName: designation, manufacturerAbbrev: manufacturer, length: 100 })];
+    const baseline = resolveDbRow(ref({ designation, manufacturer, length: 0 }), { catalogue: rows }).how?.reason;
+    expect(baseline).toContain('kept');
+    // No other row can fit the file's length, so no length sentence can replace
+    // the warning: it stays whether the length agrees or contradicts the row.
+    for (const length of [0, NaN, Infinity, -1, 0.095, 0.1, 0.105, 0.07, 0.0949999, 0.1050001]) {
+      const input = ref({ designation, manufacturer, length });
+      expect(resolveDbRow(input, { catalogue: rows }).how?.reason).toBe(baseline);
+      expect(matchDbMotor(designation, 18, rows, manufacturer, undefined, undefined, undefined,
+        { lengthMm: length * 1000 })?.reason).toBe(baseline);
+      expect((await matchImportedMotor(input, { catalogue: rows, fetchSpec })).openNote).toContain(baseline!);
+    }
+  });
+
+  it.each([70, 94.9999, 95, 100, 103, 105, 105.0001])('lists only rivals fitting an agreeing file length: %s mm', length => {
+    const alternative = { ...short, length, propInfo: 'different propellant' };
+    const got = resolveDbRow(ref({ length: 0.1 }), { catalogue: [{ ...first, propInfo: 'White Lightning' }, alternative] });
+    expect(got.dbMatch?.motorId).toBe(first.motorId);
+    expect(got.how?.rivals).toEqual(Math.abs(length - 100) <= 5 ? [alternative] : []);
+  });
+
+  it.each([0, 0.2])('retains rivals when file length is absent or contradicts the loaded row: %s m', length => {
+    expect(resolveDbRow(ref({ length }), { catalogue }).how?.rivals).toEqual([short]);
+  });
+
+  it.each([70, 103])('applies the file length to cross-tier J360SK alternatives: %s mm', length => {
+    const loaded = dbEntry({ designation: 'J360SK', commonName: 'J360', manufacturerAbbrev: 'Cesaroni', diameter: 54, length: 100 });
+    const alternative = { ...loaded, motorId: 'alternative', designation: 'J360', diameter: 38, length };
+    const got = resolveDbRow(ref({ designation: 'J360SK', manufacturer: 'Cesaroni', diameter: 0, length: 0.1 }),
+      { catalogue: [loaded, alternative] });
+    expect(got.dbMatch?.motorId).toBe(loaded.motorId);
+    expect(got.how?.rivals).toEqual(length === 103 ? [alternative] : []);
+  });
+
+  it('does not override the file maker', () => {
+    expect(resolveDbRow(file, { catalogue: [first, { ...short, manufacturerAbbrev: 'AeroTech' }] }).dbMatch?.motorId).toBe(first.motorId);
+  });
+
+  it('does not override a matching delay', () => {
+    expect(resolveDbRow({ ...file, matchContext: { source: 'ork', explicitDelay: 5 } },
+      { catalogue: [first, { ...short, delays: '3,7' }] }).dbMatch?.motorId).toBe(first.motorId);
+  });
+
+  it.each([0, NaN])('does not invent a unique fit from a missing catalogue length: %s', length => {
+    // A 0 mm row would be the ONLY row within 5 mm of the positive file length.
+    const resolved = resolveDbRow({ ...file, length: 0.001 }, { catalogue: [
+      first, short, { ...short, motorId: 'missing', length },
+    ] });
+    expect(resolved.dbMatch?.motorId).toBe(first.motorId);
+    expect(resolved.how?.reason).toBeUndefined();
+  });
+
+  it.each(['', 'AMW'])('preserves the length reason without a kept policy for K700 maker %s', manufacturer => {
+    const rows = [
+      dbEntry({ motorId: 'initial', designation: 'K700W', commonName: 'K700', manufacturerAbbrev: 'AeroTech', length: 100 }),
+      dbEntry({ motorId: P.blackBearK700, designation: '1660K700-P', commonName: 'K700', manufacturerAbbrev: 'AMW', length: 70 }),
+    ];
+    if (manufacturer) rows[0] = { ...rows[0]!, manufacturerAbbrev: 'AMW' };
+    const resolved = resolveDbRow({ ...file, designation: 'K700', manufacturer }, { catalogue: rows });
+    expect(resolved.dbMatch?.motorId).toBe(P.blackBearK700);
+    expect(resolved.how?.reason).toContain("file's motor length");
+    expect(resolved.how?.reason).not.toContain('kept');
+    expect(resolved.how?.reason).not.toContain('bare AMW');
+  });
+
+  it.each([
+    { designation: 'G69', manufacturer: 'Cesaroni', motorId: P.skidmarkG69, raw: '117G69-14A' },
+    { designation: 'K700BB', manufacturer: 'CTI', motorId: P.blueBaboonK700, raw: 'BB-54-1400' },
+  ])('preserves the length reason for sibling policy $designation', ({ designation, manufacturer, motorId, raw }) => {
+    const rows = [first, short].map((m, i) => ({ ...m, manufacturerAbbrev: manufacturer === 'CTI' ? 'AMW' : manufacturer,
+      motorId: i ? motorId : 'initial', designation: i ? raw : `${designation}X`, commonName: designation }));
+    const resolved = resolveDbRow({ ...file, designation, manufacturer }, { catalogue: rows });
+    expect(resolved.dbMatch?.motorId).toBe(motorId);
+    expect(resolved.how?.reason).toContain("file's motor length");
+    expect(resolved.how?.reason).not.toContain('kept');
+  });
+
+  it('does not claim a makerless unchanged K700 was named as AMW', () => {
+    const rows = [dbEntry({ motorId: P.blackBearK700, designation: '1660K700-P', commonName: 'K700', manufacturerAbbrev: 'AMW' })];
+    expect(resolveDbRow({ ...file, designation: 'K700', manufacturer: '', length: 0 }, { catalogue: rows }).how?.reason).toBeUndefined();
+  });
+
+  it('retains the makerless G80 curve equivalence despite a disagreeing primary length', () => {
+    const rows = [
+      dbEntry({ motorId: P.estesG80, designation: 'G80', commonName: 'G80', diameter: 29 }),
+      dbEntry({ motorId: P.aeroTechG80, designation: 'G80T', commonName: 'G80', diameter: 29, manufacturerAbbrev: 'AeroTech' }),
+    ];
+    const got = resolveDbRow(ref({ designation: 'G80', manufacturer: '', diameter: 0.029, length: 0.2 }), { catalogue: rows });
+    expect(got.how?.curveEquivalent?.motorId).toBe(P.aeroTechG80);
+  });
+
+  it('lists no rivals ranked against the original row once the G80 curve equivalent loads', async () => {
+    const original = dbEntry({ motorId: P.estesG80, designation: 'G80', commonName: 'G80', diameter: 29, length: 128 });
+    const target = { ...original, motorId: P.aeroTechG80, manufacturerAbbrev: 'AeroTech', designation: 'G80T', length: 124 };
+    const other = { ...original, motorId: 'roadrunner-g80', manufacturerAbbrev: 'Roadrunner', length: 180, propWeightG: 200 };
+    const input = ref({ designation: 'G80', manufacturer: '', diameter: 0.029, delay: 7 });
+    expect(resolveDbRow(input, { catalogue: [original, target, other] }).how?.rivals.map(m => m.motorId)).toContain(other.motorId);
+    const fetch = vi.fn(async (m: MotorDbEntry, delay: number) => ({ ...spec(m.designation, delay),
+      diameter: m.diameter / 1000, length: m.length / 1000 }));
+    const result = await matchImportedMotor(input, { catalogue: [original, target, other], fetchSpec: fetch, digestOwners: async () => [] });
+    expect(result.motor?.meta.motorId).toBe(target.motorId);
+    expect(result.openNote).toContain("Estes' G80 has no published thrust curve");
+    expect(result.openNote).not.toContain('Another motor matches');
+  });
+
+  it.each([false, true])('names the fitting original G80 after successfully loading its curve equivalent unless a digest establishes it: %s', async digestPicked => {
+    const original = dbEntry({ motorId: P.estesG80, designation: 'G80', commonName: 'G80', diameter: 29, length: 128 });
+    const target = { ...original, motorId: P.aeroTechG80, manufacturerAbbrev: 'AeroTech', designation: 'G80T', length: 124 };
+    const input = ref({ designation: 'G80', manufacturer: '', diameter: 0.029, length: 0.132, delay: 7,
+      ...(digestPicked ? { digest: 'synthetic' } : {}) });
+    const fetch = vi.fn(async (m: MotorDbEntry, delay: number) => ({ ...spec(m.designation, delay),
+      diameter: m.diameter / 1000, length: m.length / 1000 }));
+    const result = await matchImportedMotor(input, { catalogue: [original, target], fetchSpec: fetch,
+      digestOwners: async () => digestPicked ? [original.motorId] : [] });
+    expect(fetch).toHaveBeenCalledWith(target, 7, input.digest);
+    expect(result.motor?.meta.motorId).toBe(target.motorId);
+    expect(result.openNote).toContain("Estes' G80 has no published thrust curve");
+    if (digestPicked) expect(result.openNote).not.toContain('The file gives this motor as');
+    else expect(result.openNote).toContain(`The file gives this motor as ${noticeQuantity('motorDimensions', 0.132, INITIAL_UNITS)} long, which fits G80 rather than the loaded G80T (${noticeQuantity('motorDimensions', 0.124, INITIAL_UNITS)}).`);
+  });
+
+  it('retains a complete impulse-prefix identity despite a disagreeing primary length', () => {
+    const rows = [
+      dbEntry({ motorId: 'exact', manufacturerAbbrev: 'Cesaroni', designation: '217H135-12A', commonName: 'H135', propInfo: 'White', totImpulseNs: 217 }),
+      dbEntry({ motorId: 'own', manufacturerAbbrev: 'AeroTech', designation: 'H135W', commonName: 'H135', propInfo: 'White Lightning', totImpulseNs: 217 }),
+    ];
+    const lookup = (lengthMm?: number) => matchDbMotor('217-H135-WH-12A', 18, rows, 'AeroTech', undefined, undefined, undefined, { lengthMm });
+    expect(lookup()?.motor.motorId).toBe('exact');
+    expect(lookup(200)?.motor.motorId).toBe('exact');
+  });
+
+  it('keeps embedded EX identity ahead of a matching catalogue length', async () => {
+    const result = await matchImportedMotor({ ...file, exMotorId: 'ex:missing' }, { catalogue, fetchSpec });
+    expect(result.motor).toBeUndefined();
+    expect(result.missing).toBe('curve');
+  });
+
+  it('does not override an injected explicit choice', async () => {
+    const result = await matchImportedMotor(file, { catalogue, findDb: () => first, fetchSpec });
+    expect(result.motor?.meta.motorId).toBe(first.motorId);
+  });
 });
 
 describe('file motor row identity (F6-1 / F6-2)', () => {
@@ -494,6 +877,7 @@ describe('matchImportedMotor against the shipped catalog', () => {
       const res = await open(rkt('H123-SK', 'CTI'));
       expect(res.openNote).toBe('Motor “H123-SK” loaded as Cesaroni H123-12A (29 mm [1.142 in], 176.5 Ns, Skidmark). '
         + 'Another motor matches it as well: Cesaroni H123-14A (38 mm [1.496 in], 232.4 Ns, Skidmark). '
+        + 'Different motors can change thrust, mass and flight results. '
         + 'Check it is the motor you fly, or pick another via Browse motor database.');
       // The file's own maker IS the row's, so it is kept for Save.
       expect(res.motor?.meta.orkManufacturer).toBe('CTI');
@@ -661,6 +1045,8 @@ it('an embedded EX import uses its file designation and the selected delay in it
   expect(got.motor?.label).toBe('F67-9');
   expect(got.note).toContain('EX F67-9 (loaded');
   expect(got.motor?.spec).toEqual(exToMotorSpec(ex, 9));
+  expect(got.openNote).toBeUndefined();
+  expect(got.motor?.openNote).toBe(got.openNote);
 });
 
 describe('imported EX library matching — @atestani, TRF #162, 2026-10-06', () => {
@@ -697,6 +1083,14 @@ describe('imported EX library matching — @atestani, TRF #162, 2026-10-06', () 
     expect(result.motor?.meta.motorId).toBe(same.motorId);
     expect(result.motor?.meta.exMotorId).toBeUndefined();
     expect(getLibrary).not.toHaveBeenCalled();
+  });
+
+  it('keeps a library EX length disagreement silent without a catalogue alternative', async () => {
+    const ex = { ...enerjet(), length: 100 };
+    const result = await matchImportedMotor(fileRef(), { catalogue: [], exMotors: [ex], fetchSpec });
+    expect(result.motor?.meta.exMotorId).toBe(ex.motorId);
+    expect(result.openNote).toBeUndefined();
+    expect(result.motor?.openNote).toBe(result.openNote);
   });
 
   it.each([true, false])('does not choose between two imports, catalogue present: %s', async (withCatalogue) => {
@@ -881,6 +1275,20 @@ describe('matchImportedMotor while the catalogue changes under it', () => {
     expect(fetchSpec).toHaveBeenCalledOnce();
   });
 
+  it('a check that adds only a rival refreshes the note without replacing the picked motor', async () => {
+    const before = c6();
+    const alternative = { ...before, motorId: 'new-rival', propInfo: 'Other propellant' };
+    const { fetchSpec, release } = deferred();
+    const pending = matchImportedMotor(ref(), { fetchSpec, exMotors: [] });
+    setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(),
+      liveCount: MOTOR_DB.length + 1, added: [alternative], removed: [], rejected: [], changed: [] });
+    release();
+    const result = await pending;
+    expect(result.motor?.meta.motorId).toBe(before.motorId);
+    expect(result.openNote).toContain('Other propellant');
+    expect(fetchSpec).toHaveBeenCalledTimes(2);
+  });
+
   it('an unchanged catalogue: exactly one curve load', async () => {
     const { fetchSpec, release } = deferred();
     const pending = matchImportedMotor(ref(), { fetchSpec, exMotors: [] });
@@ -896,5 +1304,21 @@ describe('matchImportedMotor while the catalogue changes under it', () => {
     release();
     expect((await pending).motor?.meta.propellant).toBe(c6().propInfo);
     expect(fetchSpec).toHaveBeenCalledOnce();
+  });
+
+  it('refreshes a length note when a newly fitting candidate is excluded from rivals by delay', async () => {
+    const before = c6();
+    const lengthMm = before.length + 100;
+    const alternative = { ...before, motorId: 'new-length-alternative', designation: `${before.designation}X`,
+      length: lengthMm, delays: '10' };
+    const { fetchSpec, release } = deferred();
+    const pending = matchImportedMotor(ref({ length: lengthMm / 1000, matchContext: { source: 'ork', explicitDelay: 5 } }), { fetchSpec, exMotors: [] });
+    setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(),
+      liveCount: MOTOR_DB.length + 1, added: [alternative], removed: [], rejected: [], changed: [] });
+    release();
+    const result = await pending;
+    expect(result.motor?.meta.motorId).toBe(before.motorId);
+    expect(result.openNote).toContain(`which fits ${alternative.designation} rather than the loaded ${before.designation}`);
+    expect(fetchSpec).toHaveBeenCalledTimes(2);
   });
 });

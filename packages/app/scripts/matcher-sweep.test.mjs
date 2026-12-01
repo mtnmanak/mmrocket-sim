@@ -8,6 +8,52 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { readVerifiedInput } from './matcher-sweep.input.mjs';
+import { matchDbMotor, MOTOR_DB } from '../src/services/motorDb.js';
+import { matchImportedMotor, resolveDbRow } from '../src/services/motorMatch.js';
+
+it.each(['length', 'baseline', 'digest'])('census metadata describes the importer row with %s evidence', async evidence => {
+  const base = { ...MOTOR_DB[0], manufacturerAbbrev: 'Estes', designation: 'C6W', commonName: 'C6',
+    diameter: 18, length: 100, motorId: 'long', availability: 'regular', delays: '5' };
+  const catalogue = [base, { ...base, designation: 'C6T', motorId: 'short', length: 70 }];
+  const ref = { designation: 'C6', manufacturer: 'Estes', diameter: 0.018, length: 0.07, delay: 5,
+    ...(evidence === 'digest' ? { digest: 'synthetic' } : {}) };
+  const lib = {
+    MOTOR_DB: catalogue,
+    matchDbMotor: (name, diameter, _rows, maker, context) => matchDbMotor(name, diameter, catalogue, maker, context),
+    resolveDbRow: (ref, _deps, owners) => resolveDbRow(ref, { catalogue }, owners),
+    bundledDigestOwners: async digest => {
+      expect(digest).toBe('synthetic');
+      return ['long'];
+    },
+  };
+  if (evidence === 'baseline') {
+    delete lib.resolveDbRow;
+    delete lib.bundledDigestOwners;
+    ref.digest = 'old-baseline-digest';
+  }
+  const cachedMatch = ref => matchImportedMotor(evidence === 'baseline' ? { ...ref, length: 0 } : ref, { catalogue,
+    digestOwners: async () => evidence === 'digest' ? ['long'] : [], fetchSpec: async m => ({
+    designation: m.designation, diameter: 0.018, length: m.length / 1000, cgX: 0.035,
+    ejectionDelay: 5, times: [0, 1], thrusts: [0, 1], masses: [0.02, 0.01],
+  }) });
+  // Execute the worker's actual inventory loop without starting its corpus/process lifecycle.
+  const worker = readFileSync(new URL('./matcher-sweep.worker.mjs', import.meta.url), 'utf8');
+  const loop = worker.slice(worker.indexOf('      for (const [ci, cfg]'), worker.indexOf('      const groupKey'));
+  expect(loop).toContain('refs.push(');
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+  const refs = [];
+  await new AsyncFunction('lib', 'imported', 'cachedMatch', 'refs', loop)(lib, { configs: [{ id: 'one', motors: { mount: ref } }] }, cachedMatch, refs);
+  expect(refs).toHaveLength(1);
+  expect(refs[0].id).toBe(evidence === 'length' ? 'short' : 'long');
+  if (evidence === 'length') {
+    expect(refs[0].reason).toContain("file's motor length");
+    expect(refs[0].rivals).toEqual([]);
+  } else {
+    expect(refs[0].reason).toBeUndefined();
+    expect(refs[0].rivals).toEqual(evidence === 'digest' ? [] : ['short']);
+    expect(refs[0].designation).toBe('C6W');
+  }
+});
 
 it('refuses corpus bytes changed after manifest creation or between baseline and current reads', () => {
   const dir = mkdtempSync(join(tmpdir(), 'matcher-input-'));

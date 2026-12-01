@@ -848,12 +848,19 @@ export interface DbMotorMatch {
    * only row of that common name, followed by letters nothing could read.
    */
   tier: number;
+  /** Length changed the otherwise tied pick; historical "kept" copy does not apply. */
+  lengthPicked?: true;
+  /** A unique digest owner established the row, so length adds no identity warning. */
+  digestPicked?: true;
+  /** A considered row fitting the file length, even if another identity key ranks it lower. */
+  lengthAlternative?: MotorDbEntry;
   /**
    * Other rows that matched exactly as well — same tier, same standing with the
    * file's manufacturer, same fit to the delay it names — and are a different
-   * motor (over 1.5 mm or 3 % of total impulse apart). The pick among them fell
-   * to production status and catalogue order, which is a guess, and the open
-   * says so (motorMatch). The reviewed J360SK collision also includes a
+   * motor (materially different dimensions, impulse, mass or propellant/type).
+   * A unique matching file length can settle an otherwise equal ranking;
+   * otherwise production status and catalogue order decide, which is a guess,
+   * and the open says so (motorMatch). The reviewed J360SK collision also includes a
    * plausible candidate from another tier, whose catalogue propellant is absent.
    */
   rivals: MotorDbEntry[];
@@ -905,7 +912,7 @@ export function matchDbMotor(
   const want = designation.trim().toLowerCase();
   if (!want) return null;
   const fits = (m: MotorDbEntry): boolean => (diameterMm === undefined || Math.abs(m.diameter - diameterMm) <= (identity.diameterToleranceMm ?? 1.5))
-    && (identity.lengthMm === undefined || Math.abs(m.length - identity.lengthMm) <= 5)
+    && (identity.diameterToleranceMm === undefined || identity.lengthMm === undefined || Math.abs(m.length - identity.lengthMm) <= 5)
     && !(Number.isFinite(context?.mountBoreMm) && m.diameter > context!.mountBoreMm! + 1.5);
   if (identity.diameterToleranceMm !== undefined) motors = motors.filter(fits);
   const evidenceId = evidenceGatedMotorId(want, manufacturer);
@@ -935,15 +942,24 @@ export function matchDbMotor(
     const target = motors.find(m => m.motorId === MOTOR_MATCH_POLICY.aeroTechG80);
     if (target && fits(target) && equivalentG80(whole.motor, target)) whole.curveEquivalent = target;
   }
+  const policyReason = (reason: string) => {
+    // Drop a policy warning only when a length sentence replaces it: the length
+    // picked the row, or a considered row fits the file length (motorLengthNote
+    // names it). A contradicting length with no fitting row keeps the warning.
+    if (whole && !whole.lengthPicked && !whole.lengthAlternative) {
+      whole.reason = [whole.reason, reason].filter(Boolean).join(' ');
+    }
+  };
   if (whole && want === 'g69' && manufacturerMatches(manufacturer ?? '', 'Cesaroni') && whole.motor.motorId === MOTOR_MATCH_POLICY.skidmarkG69) {
-    whole.reason = 'A bare Cesaroni G69 can mean the discontinued G69 Classic (132.997 N·s in RockSim), absent from this catalogue. The app kept the catalogue’s Skidmark (121.1 N·s, 11.897 N·s less); this does not confirm the motor’s identity.';
+    policyReason('A bare Cesaroni G69 can mean the discontinued G69 Classic (132.997 N·s in RockSim), absent from this catalogue. The app kept the catalogue’s Skidmark (121.1 N·s, 11.897 N·s less); this does not confirm the motor’s identity.');
   }
   if (whole && /^k700[- _]*bb$/i.test(want) && whole.motor.motorId === MOTOR_MATCH_POLICY.blueBaboonK700) {
-    whole.reason = 'RockSim used K700BB for both Blue Baboon and Black Bear. The file does not establish Black Bear; the app kept Blue Baboon. Check the motor.';
+    policyReason('RockSim used K700BB for both Blue Baboon and Black Bear. The file does not establish Black Bear; the app kept Blue Baboon. Check the motor.');
   }
   if (whole && /^k700(?:[- _]*p)?(?:[- _]+\d+(?:\.\d+)?p?)?$/.test(want)
+      && manufacturerMatches(manufacturer ?? '', 'AMW')
       && whole.motor.motorId === MOTOR_MATCH_POLICY.blackBearK700) {
-    whole.reason = 'A bare AMW K700 can mean Black Bear or Blue Baboon. The file does not establish the propellant; the app kept Black Bear. Check the motor.';
+    policyReason('A bare AMW K700 can mean Black Bear or Blue Baboon. The file does not establish the propellant; the app kept Black Bear. Check the motor.');
   }
   if (whole) return whole;
   // RockSim's own form for a Cesaroni reload puts the total impulse first,
@@ -977,7 +993,7 @@ function rankMatches(
   manufacturer: string | undefined,
   admit: (m: MotorDbEntry) => boolean,
   context?: MotorMatchContext,
-  identity: { digestOwners?: readonly string[]; diameterToleranceMm?: number; unique?: boolean } = {},
+  identity: { digestOwners?: readonly string[]; diameterToleranceMm?: number; lengthMm?: number; unique?: boolean } = {},
 ): DbMotorMatch | null {
   const looseWant = loose(want);
   // A catalogue designation begins the reference. One with no digit in it —
@@ -1082,23 +1098,64 @@ function rankMatches(
     && manufacturerMatches(k.m.manufacturerAbbrev, best.m.manufacturerAbbrev) && identity.digestOwners?.includes(k.m.motorId));
   if (owners.length === 1) best = owners[0]!;
   const digestPicked = owners.length === 1;
-  const rivals = keyed.filter(k => k !== best && !digestPicked && k.raw === best.raw)
+  // Length is a preference among rows tied on the identity rank keys.
+  // Keep digest ownership and raw spelling authoritative; production status
+  // decides only when the file does not uniquely identify a length.
+  // absent, ambiguous or disagreeing lengths never refuse a primary match.
+  let lengthPicked = false;
+  if (!digestPicked && Number.isFinite(identity.lengthMm) && identity.lengthMm! > 0) {
+    const lengthMatches = keyed.filter(k => k.tier === best.tier && k.maker === best.maker && k.delay === best.delay
+      && k.named === best.named && k.direct === best.direct && k.raw === best.raw
+      && Number.isFinite(k.m.length) && k.m.length > 0 && Math.abs(k.m.length - identity.lengthMm!) <= 5);
+    if (lengthMatches.length === 1 && lengthMatches[0] !== best) {
+      best = lengthMatches[0]!;
+      lengthPicked = true;
+    }
+  }
+  const loadedLengthAgrees = Number.isFinite(identity.lengthMm) && identity.lengthMm! > 0
+    && Math.abs(best.m.length - identity.lengthMm!) <= 5;
+  const rivalFitsLength = (m: MotorDbEntry): boolean => !loadedLengthAgrees || Math.abs(m.length - identity.lengthMm!) <= 5;
+  const rivals = keyed.filter(k => k !== best && !digestPicked && k.raw === best.raw && rivalFitsLength(k.m))
     .filter((k) => k.tier === best.tier && k.maker === best.maker && k.delay === best.delay && k.named === best.named
       && (Math.abs(k.m.diameter - best.m.diameter) > 1.5
-        || Math.abs(k.m.totImpulseNs - best.m.totImpulseNs) > 0.03 * Math.max(k.m.totImpulseNs, best.m.totImpulseNs)))
+        || Math.abs(k.m.totImpulseNs - best.m.totImpulseNs) > 0.03 * Math.max(k.m.totImpulseNs, best.m.totImpulseNs)
+        || materiallyDifferentMotor(k.m, best.m)))
     .map((k) => k.m);
   // J360SK is a historical cross-tier collision: CTI's 54 mm Skidmark has
   // named propellant; its 38 mm J360 has none in the catalogue. Capacity is
   // not identity: a 54 mm mount can carry the 38 mm motor in an adapter.
   if (/^j360[- _]*sk$/i.test(want) && best.m.manufacturerAbbrev === 'Cesaroni') {
     for (const k of keyed.filter(k => k !== best)) if (k.m.manufacturerAbbrev === 'Cesaroni'
-      && k.m.commonName === 'J360' && !rivals.includes(k.m)) rivals.push(k.m);
+      && k.m.commonName === 'J360' && rivalFitsLength(k.m) && !rivals.includes(k.m)) rivals.push(k.m);
   }
   // A common name followed by letters nothing reads is taken only when it can
   // mean one motor: the maker's only row of that name. Two, and it is a guess
   // — even two with the same impulse: AMW's K700 is Black Bear and Blue Baboon.
   if (best.tier === 4 && keyed.some((k) => k !== best && k.tier === 4)) return null;
-  return { motor: best.m, tier: best.tier, rivals };
+  const lengthAlternative = !digestPicked && Number.isFinite(identity.lengthMm) && identity.lengthMm! > 0
+    ? keyed.find(k => k.m.motorId !== best.m.motorId && Number.isFinite(k.m.length) && k.m.length > 0
+      && Math.abs(k.m.length - identity.lengthMm!) <= 5)?.m : undefined;
+  return { motor: best.m, tier: best.tier, rivals,
+    ...(digestPicked ? { digestPicked: true } : {}),
+    ...(lengthAlternative ? { lengthAlternative } : {}),
+    ...(lengthPicked ? { lengthPicked: true, reason: "The file's motor length chose this motor from otherwise equally ranked catalogue entries." } : {}) };
+}
+
+/** Identity differences, not a new ranking: keep the pick and disclose alternatives. */
+function materiallyDifferentMotor(a: MotorDbEntry, b: MotorDbEntry): boolean {
+  // Most shipped lengths are whole mm and masses whole g. Allow rounding:
+  // desktop's 5 mm length window; masses must differ by both 1 g and 5%.
+  // Missing measurements or labels do not establish a different motor.
+  const apart = (x: number, y: number, absolute: number, relative = 0): boolean =>
+    Number.isFinite(x) && Number.isFinite(y) && x > 0 && y > 0
+    && Math.abs(x - y) > Math.max(absolute, relative * Math.max(x, y));
+  const differentLabel = (x: string | undefined, y: string | undefined): boolean =>
+    !!x && !!y && normName(x) !== '' && normName(y) !== '' && normName(x) !== normName(y);
+  return apart(a.length, b.length, 5)
+    || apart(a.propWeightG, b.propWeightG, 1, 0.05)
+    || apart(a.totalWeightG, b.totalWeightG, 1, 0.05)
+    || differentLabel(a.propInfo, b.propInfo)
+    || differentLabel(a.type, b.type);
 }
 
 /**
