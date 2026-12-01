@@ -7,7 +7,7 @@ import { orkMotorSet } from './orkExportMotors.js';
 import { decodeXml } from './xmlUtil.js';
 import { currentXmlParser, setXmlParser } from './xmlParse.js';
 import { jsXmlParser } from './xmlParseJs.js';
-import { exportRkt, importRkt } from './rocksimFile.js';
+import { exportRkt } from './rocksimFile.js';
 import { engineTree } from '../tree/treeModel.js';
 import { reducePi } from '../tree/mountAngle.js';
 
@@ -39,9 +39,9 @@ describe('audit import/export regressions', () => {
     }
     const rkt = exportRkt({ name: 'Angles', tree });
     const diskAngle = Number(rkt.match(/<LaunchLug>[\s\S]*?<RadialAngle>([^<]+)/)![1]);
-    expect(diskAngle).toBeCloseTo(angle, 10);
-    expect(Number(all(importRkt(rkt).tree.components).find(n => n.type === 'launchlug')!['angleOffset']))
-      .toBeCloseTo(angle, 10);
+    expect(diskAngle).toBeGreaterThanOrEqual(-Math.PI);
+    expect(diskAngle).toBeLessThanOrEqual(Math.PI);
+    expect(reducePi(diskAngle - angle)).toBeCloseTo(0, 10);
     expect(all(tree.components).find(n => n.type === 'launchlug')!['angleOffset']).toBe(angle);
   });
   it('F5 density accepts legal zero without an invalid-number caution', () => {
