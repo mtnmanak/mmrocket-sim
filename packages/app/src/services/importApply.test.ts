@@ -6,7 +6,7 @@ import { designFingerprint, isDirty, type DesignSnapshot } from './dirtyState.js
 import { LEGACY_PAD_MASS_KEY, motorIdentity, motorSetIdentity } from './hardwareMass.js';
 import { MOTOR_DB, MOTOR_DB_DATE, getCatalogue, setCatalogueOverlay } from './motorDb.js';
 import { savedConfigLabel } from '../model/design.js';
-import { matchImportedMotor, mountMotorFromDb, type MotorMatchResult } from './motorMatch.js';
+import { matchImportedMotor, mountMotorFromDb, resolveDbRow, type MotorMatchResult } from './motorMatch.js';
 import { parseEng } from './exMotors.js';
 import type { OrkFlightConfig, OrkMotorRef } from './orkFile.js';
 import { padMassSetKey } from './configSync.js';
@@ -100,6 +100,24 @@ const resolvedAll = (imported: ImportedDesign): ResolvedImportMotors => ({
   working: Object.fromEntries(Object.entries(imported.motors).map(([id, r]) => [id, { motor: motor(r.designation), note: '' }])),
   configs: Object.fromEntries((imported.configs ?? []).filter((c) => c.id !== imported.chosenConfigId)
     .map((c) => [c.id, Object.fromEntries(Object.entries(c.motors).map(([id, r]) => [id, motor(r.designation)]))])),
+});
+
+it('A30-11 carries a runtime OOP/current pair through the import plan', async () => {
+  const old = MOTOR_DB.find(m => m.availability === 'OOP' && [resolveDbRow({ designation: m.designation,
+    manufacturer: m.manufacturerAbbrev, diameter: m.diameter / 1000, length: m.length / 1000, delay: 10 },
+  { catalogue: MOTOR_DB }).how].filter(how => how?.motor.motorId === m.motorId)[0]?.productionAlternatives?.length)!;
+  expect(old).toBeDefined();
+  const input: OrkMotorRef = { designation: old.designation, manufacturer: old.manufacturerAbbrev,
+    diameter: old.diameter / 1000, length: old.length / 1000, delay: 10 };
+  const current = resolveDbRow(input, { catalogue: MOTOR_DB }).how!.productionAlternatives![0]!;
+  const matched = await matchImportedMotor(input, { catalogue: MOTOR_DB,
+    fetchSpec: async m => ({ ...motor(m.designation).spec, diameter: m.diameter / 1000, length: m.length / 1000 }) });
+  expect(matched.motor?.meta.motorId).toBe(old.motorId);
+  const imported: ImportedDesign = { name: old.designation, tree: podTree(), motors: { mmt: input }, notes: [] };
+  const plan = planImport(imported, { working: { mmt: matched }, configs: {} }, { launch: LAUNCH, text: TEXT });
+  const line = plan.note.group?.lines.find(line => line.kind === 'I12.motor-unconfirmed');
+  expect(line).toMatchObject({ tier: 'caution' });
+  expect(line?.text).toContain(`in-production ${current.designation}`);
 });
 
 it('keeps excluded-booster producer codes through import, session JSON and a configuration switch', () => {

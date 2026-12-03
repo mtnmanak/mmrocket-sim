@@ -6,6 +6,8 @@ import { useCatalogue } from './useCatalogue.js';
 import type { MotorMeta } from '../services/simReport.js';
 import { loadCatalogueMotor } from '../services/motorMatch.js';
 import { findDbMotor, fitsMount } from '../services/motorDb.js';
+import { MOTOR_PICKER_LABEL } from '../services/motorPickerLabel.js';
+export { MOTOR_PICKER_LABEL } from '../services/motorPickerLabel.js';
 
 /**
  * Motor selection: a short list of common motors for one-click loading, and
@@ -177,7 +179,7 @@ export function MotorPicker({ mountDiameterMm, maxMotorLengthM, selectedLabel, o
         title="Full thrustcurve.org database, plus import of your own EX/research motors from RASP (.eng) or RockSim (.rse) files — single files or a whole folder"
         onClick={() => setBrowsing(true)}
       >
-        🔎 Browse motors / import EX (.eng, .rse)…
+        🔎 {MOTOR_PICKER_LABEL}
       </button>
       {browsing && (
         <MotorBrowser

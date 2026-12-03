@@ -9,6 +9,7 @@ import { gunzipCapped, unzipMember } from '../src/services/zipMember.ts';
 import { matcherBoosterEnabled, simulationNumbers } from './matcher-inventory.mjs';
 import { matcherEngineName } from './matcher-engine-name.mjs';
 import { readVerifiedInput } from './matcher-sweep.input.mjs';
+import { G80_EQUIVALENT } from '../src/services/motorMatchPolicy.ts';
 const root = process.cwd().replaceAll('\\', '/');
 const emit = row => appendFileSync(process.env.MATCHER_OUT, JSON.stringify(row) + '\n');
 writeFileSync(`${process.env.MATCHER_OUT}.pid`, String(process.pid));
@@ -89,10 +90,13 @@ for (const file of JSON.parse(readFileSync(process.env.MATCHER_LIST, 'utf8'))) {
         for (const [ri, ref] of Object.values(cfg.motors).entries()) {
           const owners = ref.digest && ref.exMotorId === undefined && lib.bundledDigestOwners
             ? await lib.bundledDigestOwners(ref.digest) : [];
-          const how = lib.resolveDbRow ? lib.resolveDbRow(ref, {}, owners).how
+          let how = lib.resolveDbRow ? lib.resolveDbRow(ref, {}, owners).how
             : lib.matchDbMotor(ref.designation, ref.diameter > 0 ? ref.diameter * 1000 : undefined,
               undefined, ref.manufacturer, ref.matchContext);
           const result = await cachedMatch(ref);
+          if (how?.curveEquivalent && result.motor?.meta.motorId === how.curveEquivalent.motorId) {
+            how = { motor: how.curveEquivalent, tier: how.tier, rivals: [], reason: G80_EQUIVALENT };
+          }
           refs.push({ config: cfg.id, configOrdinal: ci, motorOrdinal: ri, ref: { ...ref, mountId: undefined }, id: result.motor?.meta.motorId ?? how?.motor.motorId ?? null,
             designation: lib.MOTOR_DB.find(m => m.motorId === result.motor?.meta.motorId)?.designation ?? how?.motor.designation,
             tier: how?.tier, rivals: how?.rivals.map(m => m.motorId), reason: how?.reason,

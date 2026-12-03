@@ -1,5 +1,6 @@
 import { noteField, noteText } from './noteField.js';
-import { INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/units.js';
+import { MOTOR_PICKER_LABEL } from './motorPickerLabel.js';
+import { INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import type { MotorSpec } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
 import {
@@ -298,7 +299,7 @@ export function resolveDbRow(ref: OrkMotorRef, deps: MotorMatchDeps = {}, digest
     how = matchDbMotor(ref.designation, diameterMm, deps.catalogue, ref.manufacturer, ref.matchContext, deps.units, outcome,
       { digestOwners, diameterToleranceMm: 5, ...length, unique: true });
     if (how) how.reason = [how.reason,
-      `The file gives a motor diameter of ${noticeQuantity('motorDimensions', ref.diameter, deps.units ?? INITIAL_UNITS)}, but this catalogue motor is ${noticeQuantity('motorDimensions', how.motor.diameter / 1000, deps.units ?? INITIAL_UNITS)} — a difference of ${noticeQuantity('motorDimensions', Math.abs(how.motor.diameter - diameterMm) / 1000, deps.units ?? INITIAL_UNITS)}. A different motor can change thrust, mass and flight results.`]
+      `The file gives a motor diameter of ${noticeQuantity('motorDimensions', ref.diameter, deps.units ?? INITIAL_UNITS)}, but this catalogue motor is ${noticeQuantity('motorDimensions', how.motor.diameter / 1000, deps.units ?? INITIAL_UNITS)} — a difference of ${noticeQuantity('motorDimensions', Math.abs(how.motor.diameter - diameterMm) / 1000, deps.units ?? INITIAL_UNITS)}. Different motors can change thrust, mass and flight results.`]
       .filter(Boolean).join(' ');
   }
   const dbMatch = deps.findDb
@@ -375,7 +376,7 @@ async function matchImportedMotorOnce(
     }
   }
   const exCandidatesNote = exMatches.length > 1
-    ? ` Your imported EX motors include ${exMatches.length} that match it (${exMatches.map(ex => `${noteField(ex.realManufacturer.trim())} ${noteField(exToDbEntry(ex).designation)} [${noteField(ex.motorId)}]`).join('; ')}); pick one via Browse motor database.`
+    ? ` Your imported EX motors include ${exMatches.length} that match it (${exMatches.map(ex => `${noteField(ex.realManufacturer.trim())} ${noteField(exToDbEntry(ex).designation)} [${noteField(ex.motorId)}]`).join('; ')}); pick one via “${MOTOR_PICKER_LABEL}”.`
     : '';
   /** Why the curve could not be had, when it could not. */
   let failure: unknown = null;
@@ -391,11 +392,11 @@ async function matchImportedMotorOnce(
         spec = await fetchSpec(target, matchedDelay, ref.digest);
         // Compare length with the row whose curve actually loaded, retaining
         // the original choice as evidence when substitution changes the length.
-        const lengthAlternative = !how.digestPicked ? [dbMatch, how.lengthAlternative].find(m => m && m.motorId !== target.motorId
+        const lengthAlternatives = !how.digestPicked ? [dbMatch, ...(how.lengthAlternatives ?? [])].filter(m => m.motorId !== target.motorId
           && Number.isFinite(ref.length) && ref.length > 0 && Number.isFinite(m.length) && m.length > 0
-          && Math.abs(m.length - ref.length * 1000) <= 5) : undefined;
+          && Math.abs(m.length - ref.length * 1000) <= 5) : [];
         dbMatch = target;
-        how = { motor: target, tier: how.tier, rivals: [], lengthAlternative, reason: G80_EQUIVALENT };
+        how = { motor: target, tier: how.tier, rivals: [], lengthAlternatives, reason: G80_EQUIVALENT };
       } else spec = await fetchSpec(dbMatch, matchedDelay, ref.digest);
       // The file's maker is written back beside the row's designation only when
       // it IS the row's maker (review of audit 2026-09-23): "Cesaroni Technology
@@ -464,7 +465,7 @@ async function matchImportedMotorOnce(
   if (dbMatch) {
     if (failure instanceof NoPublishedCurveError || await knownNoPublishedCurve(dbMatch.motorId)) {
       return {
-        note: `Motor “${noteField(ref.designation)}” is in the motor database but has no thrust curve — thrustcurve.org publishes none for it. Import its .eng/.rse via Browse motor database.${exCandidatesNote}`,
+        note: `Motor “${noteField(ref.designation)}” is in the motor database but has no thrust curve — thrustcurve.org publishes none for it. Import its .eng/.rse via “${MOTOR_PICKER_LABEL}”.${exCandidatesNote}`,
         missing: 'curve',
       };
     }
@@ -474,7 +475,7 @@ async function matchImportedMotorOnce(
     };
   }
   return { note: `Motor “${noteField(ref.designation)}” ${isE31Conflict(ref.designation)
-    ? E31_CONFLICT : 'matched no motor in the motor database — pick one via Browse motor database.'}${exCandidatesNote}`, missing: 'database' };
+    ? E31_CONFLICT : `matched no motor in the motor database — pick one via “${MOTOR_PICKER_LABEL}”.`}${exCandidatesNote}`, missing: 'database' };
 }
 
 /** A manufacturer a file actually names — not empty, and not our reader's or writer's sentinel. */
@@ -515,10 +516,39 @@ export function withMountCount(note: string, mounts: number): string {
   return mounts > 1 ? note.replace(/^(Motor \u201C[^\u201D]*\u201D)/, `$1 (${mounts} mounts)`) : note;
 }
 
-function motorLengthNote(ref: OrkMotorRef, db: MotorDbEntry, alternative: MotorDbEntry | undefined, units: UnitSelection): string | undefined {
+function motorLengthNote(ref: OrkMotorRef, db: MotorDbEntry, alternatives: MotorDbEntry[], units: UnitSelection): string | undefined {
   if (!(Number.isFinite(ref.length) && ref.length > 0 && Number.isFinite(db.length) && db.length > 0)
-      || Math.abs(ref.length * 1000 - db.length) <= 5 || !alternative) return undefined;
-  return `The file gives this motor as ${noticeQuantity('motorDimensions', ref.length, units)} long, which fits ${noteField(alternative.designation)} rather than the loaded ${noteField(db.designation)} (${noticeQuantity('motorDimensions', db.length / 1000, units)}). Different motors can change thrust, mass and flight results.`;
+      || Math.abs(ref.length * 1000 - db.length) <= 5 || !alternatives.length) return undefined;
+  const shown = alternatives.slice(0, 2).map(m => noteField(m.designation)).join('; ');
+  const more = alternatives.length > 2 ? `; and ${alternatives.length - 2} other${alternatives.length === 3 ? '' : 's'}` : '';
+  return `The file gives this motor as ${noticeQuantity('motorDimensions', ref.length, units)} long, which fits ${shown}${more} rather than the loaded ${noteField(db.designation)} (${noticeQuantity('motorDimensions', db.length / 1000, units)}). Different motors can change thrust, mass and flight results.`;
+}
+
+function productionMotorNote(db: MotorDbEntry, alternatives: MotorDbEntry[], units: UnitSelection): string | undefined {
+  if (isAvailable(db) || !alternatives.length) return undefined;
+  const shown = alternatives.slice(0, 2).map(m => {
+    const differences: string[] = [];
+    const usable = (a: number, b: number) => Number.isFinite(a) && a > 0 && Number.isFinite(b) && b > 0;
+    if (usable(m.length, db.length) && Math.abs(m.length - db.length) > 5) {
+      differences.push(noticeQuantity('motorDimensions', m.length / 1000, units, { parenthesized: true }),
+        `${noticeQuantity('motorDimensions', Math.abs(m.length - db.length) / 1000, units, { parenthesized: true })} ${m.length < db.length ? 'shorter' : 'longer'}`);
+    }
+    if (usable(m.totalWeightG, db.totalWeightG)
+        && Math.abs(m.totalWeightG - db.totalWeightG) > Math.max(1, 0.05 * Math.max(m.totalWeightG, db.totalWeightG))) {
+      differences.push(`${noticeQuantity('mass', Math.abs(m.totalWeightG - db.totalWeightG) / 1000, units, { parenthesized: true })} ${m.totalWeightG < db.totalWeightG ? 'less' : 'more'} total mass`);
+    }
+    if (usable(m.totImpulseNs, db.totImpulseNs)
+        && Math.abs(m.totImpulseNs - db.totImpulseNs) > 0.03 * Math.max(m.totImpulseNs, db.totImpulseNs)) {
+      differences.push(`${noticeNumber(Math.abs(m.totImpulseNs - db.totImpulseNs), 1)} Ns ${m.totImpulseNs < db.totImpulseNs ? 'less' : 'more'} total impulse`);
+    }
+    const delays = (text: string | undefined) => [...new Set((text ?? '').split(',').map(d => d.trim().toLowerCase()).filter(Boolean))].sort().join(',');
+    if (m.delays?.trim() && db.delays?.trim() && delays(m.delays) !== delays(db.delays)) {
+      differences.push(`delays offered: ${noteField(m.delays)}`);
+    }
+    return `${noteField(m.designation)}${differences.length ? ` (${differences.join(', ')})` : ''}`;
+  });
+  const more = alternatives.length > 2 ? `; and ${alternatives.length - 2} other${alternatives.length === 3 ? '' : 's'}` : '';
+  return `${noteField(db.manufacturerAbbrev)} also makes the in-production ${shown.join('; ')}${more}; pick ${alternatives.length === 1 ? 'it' : 'one'} via “${MOTOR_PICKER_LABEL}” if that is the motor you fly. Different motors can change thrust, mass and flight results.`;
 }
 
 /**
@@ -549,9 +579,11 @@ export function unconfirmedMatchNote(
   const unread = firm?.tier === 4;
   const oopGuess = namedMaker(ref) === null && !isAvailable(db) && (firm?.tier ?? 0) > 0;
   const rivals = firm?.rivals ?? [];
-  const lengthNote = motorLengthNote(ref, db, firm?.lengthAlternative, units);
-  if (!other && !unread && !oopGuess && rivals.length === 0 && !firm?.reason && !lengthNote) return undefined;
-  const named = [db, ...rivals];
+  const lengthNote = motorLengthNote(ref, db, firm?.lengthAlternatives ?? [], units);
+  const productionNote = productionMotorNote(db, (firm?.productionAlternatives ?? [])
+    .filter(m => !lengthNote || !firm?.lengthAlternatives?.slice(0, 2).some(named => named.motorId === m.motorId)), units);
+  if (!other && !unread && !oopGuess && rivals.length === 0 && !firm?.reason && !lengthNote && !productionNote) return undefined;
+  const named = [db, ...rivals, ...(firm?.productionAlternatives ?? []), ...(firm?.lengthAlternatives ?? [])];
   const row = describeRow(db, named, units);
   const opened = other
     ? `Motor “${noteField(ref.designation)}”: the file names ${noteField(namedMaker(ref)!)}, but it loaded as ${row} — the motor the database matched to it.`
@@ -566,5 +598,11 @@ export function unconfirmedMatchNote(
     : /^j360[- _]*sk$/i.test(ref.designation.trim())
       ? ` Another catalogue motor is a plausible alternative for this incomplete identity: ${shown.join('; ')}${more}.`
       : ` ${rivals.length === 1 ? 'Another motor matches' : `${rivals.length} other motors match`} it as well: ${shown.join('; ')}${more}. Different motors can change thrust, mass and flight results.`;
-  return `${opened}${also}${firm?.reason ? ` ${firm.reason}` : ''}${lengthNote ? ` ${lengthNote}` : ''} Check it is the motor you fly, or pick another via Browse motor database.`;
+  const consequence = 'Different motors can change thrust, mass and flight results.';
+  const parts = [also, firm?.reason, lengthNote, productionNote].filter((s): s is string => !!s);
+  // Remove only our trailing sentence, preserving the same words inside file text.
+  const details = parts.map(s => (s.endsWith(consequence) ? s.slice(0, -consequence.length) : s).trim()).filter(Boolean).join(' ');
+  const remedy = !productionNote || other || unread || oopGuess || rivals.length || firm?.reason || lengthNote
+    ? ` Check it is the motor you fly, or pick another via “${MOTOR_PICKER_LABEL}”.` : '';
+  return `${opened}${details ? ` ${details}` : ''}${parts.some(s => s.endsWith(consequence)) ? ` ${consequence}` : ''}${remedy}`;
 }

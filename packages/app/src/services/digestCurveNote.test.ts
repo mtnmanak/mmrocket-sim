@@ -81,7 +81,7 @@ describe('digestCurveNote with injected files', () => {
     expect(await digestCurveNote(ref(named.digests![0]), motor, async () => files)).toBe(
       `Motor “G10”: flown with the thrust curve this design was saved with in desktop OR (${describe(named)}), `
       + `not the curve the app picks for the Maker G10 (${describe(usual)}). `
-      + 'Picking the motor again in “Browse motor database” flies the app’s pick.');
+      + 'Picking the motor again in “Browse motors / import EX (.eng, .rse)…” flies the app’s pick.');
   });
 
   it('is silent with no digest', async () => {

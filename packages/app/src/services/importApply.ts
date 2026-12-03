@@ -1,4 +1,5 @@
 import { noteField, noteText } from './noteField.js';
+import { MOTOR_PICKER_LABEL } from './motorPickerLabel.js';
 import { motorFitWarnings, refreshFileMotorIds } from './motorFitWarnings.js';
 import { lookupTable } from './xmlUtil.js';
 import { noticeEqual, noticeNumber, type UnitSelection } from '../prefs/units.js';
@@ -900,9 +901,9 @@ export function planConfigSwitch(
       ? Object.entries(cfg.unmatchedRefs).map(([id, ref]) => {
         const reason = ownEntry(cfg.motorLoadNotes, id);
         return typeof reason === 'string' ? `At file import: ${noteText(reason)}`
-          : `Motor “${noteField(ref.designation)}” could not be loaded when the file was opened — the original reason was not saved. Pick one via Browse motor database.`;
+          : `Motor “${noteField(ref.designation)}” could not be loaded when the file was opened — the original reason was not saved. Pick one via “${MOTOR_PICKER_LABEL}”.`;
       })
-      : cfg.unmatched.map(d => `Motor “${noteField(d)}” could not be loaded when the file was opened — the original reason was not saved. Pick one via Browse motor database.`);
+      : cfg.unmatched.map(d => `Motor “${noteField(d)}” could not be loaded when the file was opened — the original reason was not saved. Pick one via “${MOTOR_PICKER_LABEL}”.`);
     note = withSpent([...failures.map(t => caution('I12.motor-not-loaded', t)),
     ...unconfirmed], 'warn');
   } else {

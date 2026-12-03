@@ -442,7 +442,7 @@ describe('the batch dialog', () => {
     expect(note, 'the stage-weight note').toBeTruthy();
     expect(note!.textContent).toContain('N5800-CS');
     expect(note!.textContent).toMatch(/every apogee here reads low/);
-    expect(note!.textContent).toMatch(/Browse motor database/);
+    expect(note!.textContent).toMatch(/Browse motors \/ import EX \(.eng, .rse\)…/);
   });
 
   // v0.118: the weighed pad mass rides on the one motor it was weighed with,

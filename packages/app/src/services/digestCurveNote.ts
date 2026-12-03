@@ -1,4 +1,5 @@
 import { noteField } from './noteField.js';
+import { MOTOR_PICKER_LABEL } from './motorPickerLabel.js';
 import type { OrkMotorRef } from './orkFile.js';
 import {
   bundledSimFiles, fileImpulseNs, flownCurve, fliesTheSame, pickDigestFile, pickSampleFile,
@@ -59,5 +60,5 @@ export async function digestCurveNote(
   if (!named || !usual || named === usual || fliesTheSame(named, usual)) return undefined;
   return `Motor “${noteField(ref.designation)}”: flown with the thrust curve this design was saved with in desktop OR `
     + `(${describe(named)}), not the curve the app picks for the ${noteField(motor.manufacturerAbbrev)} ${noteField(motor.designation)} `
-    + `(${describe(usual)}). Picking the motor again in “Browse motor database” flies the app’s pick.`;
+    + `(${describe(usual)}). Picking the motor again in “${MOTOR_PICKER_LABEL}” flies the app’s pick.`;
 }
