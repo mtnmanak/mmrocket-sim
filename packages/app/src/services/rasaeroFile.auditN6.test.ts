@@ -127,7 +127,8 @@ describe('N6 RASAero import regressions', () => {
   it.each(['0', '500', '750&#10;&#x202e;'])('C-F4-4 quotes Altitude2 %s for paired apogee slots', altitude => {
     const second = slot(2).replace('<Altitude2>500', `<Altitude2>${altitude}`);
     const cs = chutes(slot(1), second);
-    expect(cs.map(c => c['deployEvent'])).toEqual(['apogee', 'apogee']);
+    expect(cs.map(c => c['deployEvent'])).toEqual(['apogee', altitude === '500' ? 'altitude' : 'apogee']);
+    if (altitude === '500') expect(cs[1]!['deployAltitude']).toBeCloseTo(500 / 3.28084, 6);
     const r = importCdx1(design(tube, recovery(slot(1), second)));
     const note = r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text;
     // Hostile text: the line break is dropped and the bidi control shown as a visible marker (lane N2's note rules).
@@ -136,8 +137,50 @@ describe('N6 RASAero import regressions', () => {
       expect(note).toContain('750[U+202E]');
     } else expect(note).toContain(`Altitude2 value “${altitude}” ft`);
     expect(note).not.toMatch(/[\n\u202e]/u);
+    if (altitude === '500') expect(note).not.toContain('at 0 ft it may not open before landing');
+    if (altitude === '0') expect(note).toContain('at 0 ft it may not open before landing');
     expect(explanationFor('I04.recovery-event').meaning).toContain('Altitude2');
     expect(explanationFor('I04.recovery-event').meaning).not.toContain('Altitude 0 ft');
+  });
+  it.each(['-100', '0', '', 'bad'])('F4-4 keeps apogee for unusable Altitude2 %s', altitude => {
+    const r = importCdx1(design(tube, recovery(slot(1), slot(2).replace('<Altitude2>500', `<Altitude2>${altitude}`))));
+    expect(nodes(r.tree.components).filter(n => n.type === 'parachute').map(c => c['deployEvent'])).toEqual(['apogee', 'apogee']);
+    expect(r.noteTiers?.some(n => n.kind === 'I04.recovery-event')).toBe(true);
+    expect(r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text).toContain('not a readable positive height');
+  });
+  it.each(['bad', ''])('F4-4 r2 quotes the Altitude2 actually used before a repeated %j tag', last => {
+    const r = importCdx1(design(tube, recovery(slot(1), slot(2) + `<Altitude2>${last}</Altitude2>`)));
+    const main = nodes(r.tree.components).filter(n => n.type === 'parachute')[1]!;
+    expect(main['deployEvent']).toBe('altitude');
+    expect(main['deployAltitude']).toBeCloseTo(500 / 3.28084, 6);
+    const note = r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text;
+    expect(note).toContain('using the file\'s Altitude2 value “500” ft');
+    expect(note).not.toContain(`using the file's Altitude2 value “${last}” ft`);
+  });
+  it.each(['500.0', '5e2', '+500', ' 500.00 '])('F4-4 r3 quotes the raw readable Altitude2 token %j', raw => {
+    const second = slot(2).replace('<Altitude2>500</Altitude2>', `<Altitude2>${raw}</Altitude2>`)
+      + '<Altitude2>bad</Altitude2><Altitude2/><Altitude2><Value>900</Value></Altitude2>';
+    const r = importCdx1(design(tube, recovery(slot(1), second)));
+    const main = nodes(r.tree.components).filter(n => n.type === 'parachute')[1]!;
+    expect(main['deployEvent']).toBe('altitude');
+    expect(main['deployAltitude']).toBeCloseTo(500 / 3.28084, 6);
+    expect(r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text)
+      .toContain(`using the file's Altitude2 value “${raw}” ft`);
+  });
+  it('F4-4 r3 quotes the last readable Altitude2 token when the height changes', () => {
+    const r = importCdx1(design(tube, recovery(slot(1), slot(2) + '<Altitude2>7e2</Altitude2><Altitude2>bad</Altitude2>')));
+    const main = nodes(r.tree.components).filter(n => n.type === 'parachute')[1]!;
+    expect(main['deployAltitude']).toBeCloseTo(700 / 3.28084, 6);
+    expect(r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text)
+      .toContain('using the file\'s Altitude2 value “7e2” ft');
+  });
+  it('F4-4 saves the converted main as an explicit altitude event', () => {
+    const r = importCdx1(design(tube, recovery(slot(1), slot(2))));
+    const saved = exportCdx1({ name: 'Pair', tree: r.tree, motors: {} });
+    expect(saved).toContain('<EventType2>Altitude</EventType2>');
+    const main = nodes(importCdx1(saved).tree.components).filter(n => n.type === 'parachute')[1]!;
+    expect(main['deployEvent']).toBe('altitude');
+    expect(main['deployAltitude']).toBeCloseTo(500 / 3.28084, 6);
   });
   it.each(['apogee', undefined])('round trips two %s chutes and discloses external format loss', event => {
     const tree = importCdx1(design(tube, recovery(slot(1), slot(2)))).tree;
@@ -162,7 +205,11 @@ describe('N6 RASAero import regressions', () => {
         expect(notes).toContain('desktop OpenRocket cannot import this file');
         expect(notes).toContain(`${field}${i}`);
         expect(notes).toContain('app');
-        expect(notes).toContain('apogee');
+        expect(notes).toContain(i === 2 && field !== 'Altitude' ? 'changes slot 2 to Altitude' : 'apogee');
+        if (i === 2 && field !== 'Altitude') {
+          expect(notes).toContain('The app uses 152.4 m (500 ft) deployment');
+          expect(notes).not.toContain('The app uses apogee deployment');
+        }
         expect(notes).not.toContain('use an Altitude event');
       }
     }

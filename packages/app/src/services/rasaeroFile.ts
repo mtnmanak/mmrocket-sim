@@ -980,6 +980,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       && text(recovery, ':scope > EventType1') === 'Apogee'
       && text(recovery, ':scope > EventType2') === 'Apogee'
       && ['Parachute', 'None'].includes(text(recovery, ':scope > DeviceType2') ?? 'Parachute');
+    const pairedAltitude = pairedApogee ? num(recovery, 'Altitude2', NaN) : NaN;
+    const movePairedMain = pairedApogee && pairedAltitude > 0;
     // Desktop parses every supplied double, even in disabled slots, and
     // unboxes all required doubles before creating an enabled parachute.
     const recoveryProblems = [1, 2].map(slot => {
@@ -1003,7 +1005,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         const cd = appEnabled && (appDevice === 'Parachute' || appDevice === 'None')
           ? num(recovery, `CD${slot}`, NaN) : NaN;
         const fallback = appEnabled && (appDevice === 'Parachute' || appDevice === 'None')
-          ? `The app uses ${event !== 'Altitude' ? 'apogee' : noticeQuantity('altitude', num(recovery, `Altitude${slot}`, 500) * 0.3048, units)} deployment, a ${noticeQuantity('length', (appDevice === 'None' ? 0 : num(recovery, `Size${slot}`, 36)) * 0.0254, units)} diameter and ${Number.isFinite(cd) && cd !== 0 ? `Cd ${noticeNumber(cd)}` : 'automatic Cd 0.8'} for this slot.`
+          ? `The app uses ${slot === 2 && movePairedMain ? noticeQuantity('altitude', pairedAltitude / FT, units) : event !== 'Altitude' ? 'apogee' : noticeQuantity('altitude', num(recovery, `Altitude${slot}`, 500) * 0.3048, units)} deployment, a ${noticeQuantity('length', (appDevice === 'None' ? 0 : num(recovery, `Size${slot}`, 36)) * 0.0254, units)} diameter and ${Number.isFinite(cd) && cd !== 0 ? `Cd ${noticeNumber(cd)}` : 'automatic Cd 0.8'} for this slot.`
           : 'This slot is ignored by the app; no recovery device is added for it.';
         const inputs = fields.map(field => `${field} (“${noteField(rawRecoveryValues(field).find(value => !javaDoubleText(value)) ?? rawRecovery(field) ?? '(missing)')}”)`).join(', ');
         recoveryEventNote(slot, `RASAero recovery ${inputs} missing or unreadable; desktop OpenRocket cannot import this file. ${fallback} Repair the named fields and check recovery before flying.`);
@@ -1050,15 +1052,23 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       if (slot === 2 && pairedApogee) {
         const altitude2 = rawRecovery('Altitude2') ?? '';
+        // Match num's last-readable, leaf-only selection, preserving the
+        // spelling of the token that supplied the deployed height.
+        const usedAltitude2 = Array.from(recovery.querySelectorAll(':scope > Altitude2'))
+          .filter(field => field.children.length === 0 && Number.isFinite(parseDecimal(field.textContent)))
+          .at(-1)?.textContent ?? '';
         // The shared check requires altitude only for devices desktop creates.
         // Disabled slots and unknown devices may omit it without an exception.
         const appFirstDevice = text(recovery, ':scope > DeviceType1') ?? 'Parachute';
-        const appDeployment = ['Parachute', 'None'].includes(appFirstDevice)
-          ? 'the app keeps both at apogee to preserve saved designs.'
-          : 'the app omits the unknown slot 1 device and keeps slot 2 at apogee.';
+        if (movePairedMain) eventType = 'Altitude';
+        const appDeployment = (['Parachute', 'None'].includes(appFirstDevice)
+          ? '' : 'the app omits the unknown slot 1 device; ')
+          + (movePairedMain
+            ? `the app changes slot 2 to Altitude at ${noticeQuantity('altitude', pairedAltitude / FT, units)} using the file's Altitude2 value “${noteField(usedAltitude2)}” ft.`
+            : 'the app keeps supported devices at apogee because Altitude2 is not a readable positive height.');
         recoveryEventNote(slot, `Both RASAero recovery slots say Apogee; ${appDeployment} ${validRecovery
           ? desktopPaired
-            ? `${['Parachute', 'None'].includes(rawRecovery('DeviceType1') ?? '') ? '' : 'Desktop OR omits slot 1 because its untrimmed DeviceType1 is not Parachute or None. Do not assume both devices will be present. '}RASAero itself and desktop OR use an Altitude event for slot 2 at the file’s Altitude2 value “${noteField(altitude2)}” ft; desktop OR does this when it can import the file; hand-edited numeric fields can prevent that. Deployment can differ from apogee; at 0 ft it may not open before landing.`
+            ? `${['Parachute', 'None'].includes(rawRecovery('DeviceType1') ?? '') ? '' : 'Desktop OR omits slot 1 because its untrimmed DeviceType1 is not Parachute or None. Do not assume both devices will be present. '}RASAero itself and desktop OR use an Altitude event for slot 2 at the file’s Altitude2 value “${noteField(altitude2)}” ft; desktop OR does this when it can import the file; hand-edited numeric fields can prevent that.${movePairedMain ? '' : ' Deployment can differ from apogee; at 0 ft it may not open before landing.'}`
             : 'Desktop OR reads Event, EventType and DeviceType without trimming, using the last occurrence of each: unknown, empty or padded strings can disable or omit a device, or change its deployment event. Do not assume both devices will be present or deploy as in the app. Check both slots in desktop OR if the file opens there.'
           : 'Recovery fields are missing or unreadable; desktop OpenRocket cannot import this file. Repair the named recovery fields before opening it there.'} Check recovery before flying in those tools.`);
       }

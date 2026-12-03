@@ -25,6 +25,11 @@ it('S1-1 keeps the documented part/text whitespace distinction while exposing a 
 });
 
 const rawNeighbourCases: [string, string[]][] = [
+  ['\u{1f469}\u{1f3fd}\u200d\u{1f680}', []],
+  ['\u{1f3f3}\ufe0f\u200d\u{1f308}', []],
+  ['\u2764\ufe0f\u200d\u{1f525}', []],
+  ['A\ufe0f\u200d\u{1f680}', ['[U+FE0F]', '[U+200D]']],
+  ['\u{1f680}\u200d\ufe0fA', ['[U+200D]', '[U+FE0F]']],
   ['Rocket\u200d', ['[U+200D]']],
   ['Rocket\u200d\u3000', ['[U+200D]']],
   ['Rocket\u200d\u3000\u200d\u3000', ['[U+200D]', '[U+200D]']],
@@ -52,6 +57,19 @@ it.each(rawNeighbourCases)('RKT r3 uses raw immediate neighbours consistently in
 });
 
 const cutShapingName = 'x'.repeat(181) + '\u0645\u200d\u06cc' + 'z'.repeat(30);
+it.each(['\u{1f469}\u{1f3fd}\u200d\u{1f680}', '\u{1f3f3}\ufe0f\u200d\u{1f308}', '\u2764\ufe0f\u200d\u{1f525}'])(
+  'IMP r2 keeps ordinary emoji unmarked at name-cut boundaries: %s', emoji => {
+    const names = [
+      ...Array.from({ length: 25 }, (_, i) => 'x'.repeat(178 + i) + emoji + 'y'.repeat(40)),
+      ...Array.from({ length: 18 }, (_, i) => 'x'.repeat(220) + emoji + 'y'.repeat(i)),
+    ];
+    for (const name of names) for (const shown of [warningName(name), boundWarningName(name), noteEcho(name, 200)]) {
+      expect(shown, name).not.toContain('[U+');
+      expect(Array.from(shown).length).toBeLessThanOrEqual(200);
+      expect(warningName(shown), name).not.toContain('[U+');
+      expect(noteEcho(shown)).toBe(shown);
+    }
+  });
 it.each([...rawNeighbourCases.map(([name]) => name), cutShapingName,
   ...[182, 197, 198, 997, 998, 3997, 3998].map(at => 'x'.repeat(at) + '\u0645\u200d\u06cc' + 'z'.repeat(30)),
   'x'.repeat(210) + '\u0645\u200d\u06cc' + 'z'.repeat(14),

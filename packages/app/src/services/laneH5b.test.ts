@@ -77,7 +77,8 @@ describe('H5b import fidelity', () => {
         expect(notes).not.toContain('desktop OpenRocket cannot import');
         expect(notes?.includes('use an Altitude event')).toBe(field === 'DeviceType' && slot === 1);
         const expectedCount = field !== 'DeviceType' && replacement.endsWith('/>') ? (slot === 1 ? 0 : 1) : 2;
-        expect(all(r.tree.components).filter(n => n.type === 'parachute').map(n => n['deployEvent'])).toEqual(Array(expectedCount).fill('apogee'));
+        expect(all(r.tree.components).filter(n => n.type === 'parachute').map(n => n['deployEvent']))
+          .toEqual(field === 'DeviceType' && slot === 1 ? ['apogee', 'altitude'] : Array(expectedCount).fill('apogee'));
       }
     }
   });
@@ -102,7 +103,7 @@ describe('H5b import fidelity', () => {
     const note = r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text;
     expect(note).toContain('when it can import the file');
     expect(note).toContain('hand-edited numeric fields can prevent that');
-    expect(all(r.tree.components).filter(n => n.type === 'parachute').map(n => n['deployEvent'])).toEqual(['apogee', 'apogee']);
+    expect(all(r.tree.components).filter(n => n.type === 'parachute').map(n => n['deployEvent'])).toEqual(['apogee', 'altitude']);
   });
   it.each(['DeviceType', 'EventType', 'Event'])('HF4 r2 checks untrimmed %s strings in either slot', field => {
     for (const slot of [1, 2]) {
@@ -121,7 +122,7 @@ describe('H5b import fidelity', () => {
   it('HF4 r2 qualifies paired recovery for a Java-incompatible body length', () => {
     const r = importCdx1(cdx(body.replace('<Length>20', '<Length>&#160;20'), `<Recovery>${recoverySlot(1)}${recoverySlot(2)}</Recovery>`));
     expect(r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text).toContain('when it can import the file');
-    expect(all(r.tree.components).filter(n => n.type === 'parachute').map(n => n['deployEvent'])).toEqual(['apogee', 'apogee']);
+    expect(all(r.tree.components).filter(n => n.type === 'parachute').map(n => n['deployEvent'])).toEqual(['apogee', 'altitude']);
   });
   it('HF4 qualifies desktop stage override claims for permissively parsed weights', () => {
     const r = importCdx1(cdx(body, '<SimulationList><Simulation><SustainerEngine>M787  (KIP)</SustainerEngine><SustainerLaunchWt>&#160;10</SustainerLaunchWt><SustainerCG>15</SustainerCG></Simulation></SimulationList>'));
@@ -134,7 +135,7 @@ describe('H5b import fidelity', () => {
     expect(notes).toContain(`DeviceType${slot}`);
     expect(notes).toContain('desktop OpenRocket cannot import');
     expect(notes).not.toContain('use an Altitude event');
-    expect(all(r.tree.components).filter(n => n.type === 'parachute').map(n => n['deployEvent'])).toEqual(['apogee', 'apogee']);
+    expect(all(r.tree.components).filter(n => n.type === 'parachute').map(n => n['deployEvent'])).toEqual(['apogee', 'altitude']);
   });
   it.each(['Size', 'CD', 'Altitude'])('HF4 discloses empty %s2 in a disabled slot', field => {
     const r = importCdx1(cdx(body, `<Recovery>${recoverySlot(1)}<Event2>false</Event2><${field}2/></Recovery>`));
@@ -151,7 +152,7 @@ describe('H5b import fidelity', () => {
         expect(notes).toContain(`${field}${slot}`);
         expect(notes).toContain('desktop OpenRocket cannot import');
         expect(notes).not.toContain('use an Altitude event');
-        expect(all(r.tree.components).filter(n => n.type === 'parachute').map(n => n['deployEvent'])).toEqual(['apogee', 'apogee']);
+        expect(all(r.tree.components).filter(n => n.type === 'parachute').map(n => n['deployEvent'])).toEqual(['apogee', 'altitude']);
       }
     }
   });

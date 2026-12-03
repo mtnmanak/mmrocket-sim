@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { OrkRocket, resetEngine, type ComponentNode, type RocketTree } from '@online-openrocket/engine';
 import { engineTree } from '../tree/treeModel.js';
-import { kernelNum } from '../tree/kernelDefaults.js';
+import { kernelNum, KERNEL_DEFAULT_MATERIALS } from '../tree/kernelDefaults.js';
 import { exportRkt, importRkt, rktComponentInfo } from './rocksimFile.js';
 import { parseXml } from './xmlParse.js';
 import { absoluteStations } from '../tree/position.js';
@@ -46,7 +46,7 @@ describe('RockSim import and save fidelity', () => {
     const lineCord = importRkt(xml(tube('<MassObject><TypeCode>1</TypeCode><DensityType>2</DensityType><Density>0.02</Density></MassObject>')));
     expect(lineCord.noteTiers?.some(n => n.kind === 'I04.cord-density')).toBe(false);
   });
-  it.each([1, 2, 3, -1, 1.5])('C-F3-1 discloses non-bulk density type %i on every structural kind', type => {
+  it.each([1, 2, 3, -1, 1.5])('C-F3-1 discloses non-bulk density type %i without usable geometry', type => {
     const tags = ['NoseCone', 'Transition', 'BodyTube', 'Ring', 'LaunchLug', 'FinSet', 'CustomFinSet', 'TubeFinSet'];
     for (const tag of tags) {
       const part = `<${tag}><Name>Part&#10;name</Name><DensityType>${type}</DensityType><Density>0.3</Density>
@@ -74,15 +74,140 @@ describe('RockSim import and save fidelity', () => {
     }
   });
 
-  it('C-F3-1 describes the catalogue bulk-density fallback when the part is linked', () => {
+  it('C-F3-1 keeps the converted file density ahead of a linked catalogue density', () => {
     const r = importRkt(xml(tube('', '<ID>48</ID><DensityType>1</DensityType><Density>0.3</Density>'
       + '<PartMfg>Example</PartMfg><PartNo>Tube</PartNo>')), { presets: [{
       kind: 'BodyTube', manufacturer: 'Example', partNo: 'Tube', description: 'Tube',
       material: { type: 'BULK', name: 'Bulk material', density: 1234 },
     }] });
-    expect(named(r, 'Host').density).toBe(1234);
-    expect(r.noteTiers?.find(n => n.kind === 'I03.nonbulk-material')?.text).toMatch(/catalogue bulk density.*otherwise.*Cardboard/);
+    expect(named(r, 'Host').density).toBeCloseTo(3000, 9);
+    expect(r.noteTiers?.find(n => n.kind === 'I03.nonbulk-material')?.text).toMatch(/converted.*surface density.*wall thickness.*mass.*CG/);
   });
+
+  it.each(['FinSet', 'CustomFinSet'])('F3-1 converts %s surface density and saves it as bulk', tag => {
+    const r = importRkt(xml(tube(fins('G10', 3, 0, tag).replace('<Thickness>3', '<Thickness>1.7')
+      .replace(`</${tag}>`, `<TipShapeCode>1</TipShapeCode></${tag}>`)
+      .replace(`</${tag}>`, `<DensityType>1</DensityType><Density>0.313745</Density><Material>G10</Material></${tag}>`))));
+    const part = named(r, 'G10');
+    expect(part.density).toBeCloseTo(3.13745 / 0.0017, 9);
+    const rocket = OrkRocket.buildTree(engineTree(r.tree));
+    const mass = rocket.componentInfo(part.id!).mass;
+    expect(mass).toBeGreaterThan(0);
+    const defaultTree = structuredClone(r.tree);
+    const defaultPart = all(defaultTree.components).find(n => n.name === 'G10')!;
+    delete defaultPart.density;
+    resetEngine();
+    const defaultMass = OrkRocket.buildTree(engineTree(defaultTree)).componentInfo(defaultPart.id!).mass;
+    expect(mass / defaultMass).toBeCloseTo(part.density! / KERNEL_DEFAULT_MATERIALS.bulk.density, 8);
+    const saved = save(r);
+    const doc = parseXml(saved, 'saved');
+    const el = Array.from(doc.querySelectorAll('Name')).find(n => n.textContent === 'G10')!.parentElement!;
+    expect(el.querySelector(':scope > DensityType')!.textContent).toBe('0');
+    expect(Number(el.querySelector(':scope > Density')!.textContent)).toBeCloseTo(part.density!, 9);
+    const again = importRkt(saved);
+    resetEngine();
+    expect(OrkRocket.buildTree(engineTree(again.tree)).componentInfo(named(again, 'G10').id!).mass).toBeCloseTo(mass, 9);
+  });
+
+  it.each([0, 1, 2, 3, 4])('F3-1 converts fixed ring cross-sections for UsageCode %s', usage => {
+    const r = importRkt(xml(tube(`<Ring><Name>Ring</Name><UsageCode>${usage}</UsageCode><OD>20</OD><ID>10</ID><Len>2</Len>
+      <DensityType>2</DensityType><Density>0.06</Density></Ring>`)));
+    expect(named(r, 'Ring').density).toBeCloseTo(0.06 / (Math.PI * (0.01 ** 2 - 0.005 ** 2)), 9);
+  });
+
+  it.each(['BodyTube', 'LaunchLug', 'TubeFinSet', 'Ring'])('F3-1 r2 keeps surface density undefined for solid %s', tag => {
+    const part = `<${tag}><Name>Solid tube</Name><Len>30</Len><OD>20</OD><ID>0</ID><UsageCode>4</UsageCode>
+      <DensityType>1</DensityType><Density>0.3</Density></${tag}>`;
+    const r = importRkt(xml(tag === 'BodyTube' ? part : tube(part)));
+    expect(named(r, 'Solid tube').density).toBeUndefined();
+    expect(r.noteTiers?.find(n => n.kind === 'I03.nonbulk-material')?.text).toContain('cannot be converted reliably');
+  });
+
+  it.each(['NoseCone', 'Transition'])('F3-1 r2 does not treat solid %s WallThickness as a shell', tag => {
+    const r = importRkt(xml(`<${tag}><Name>Solid shell</Name><Len>30</Len><OD>20</OD>
+      <ConstructionType>0</ConstructionType><WallThickness>1</WallThickness>
+      <DensityType>1</DensityType><Density>0.3</Density></${tag}>`));
+    expect(named(r, 'Solid shell').density).toBeUndefined();
+    expect(r.noteTiers?.find(n => n.kind === 'I03.nonbulk-material')?.text).toContain('cannot be converted reliably');
+  });
+
+  it.each(['BodyTube', 'LaunchLug', 'TubeFinSet', 'Ring'])('F3-1 r2 converts solid %s line density using the full disc', tag => {
+    const part = `<${tag}><Name>Solid line part</Name><Len>30</Len><OD>20</OD><ID>0</ID><UsageCode>1</UsageCode>
+      <DensityType>2</DensityType><Density>0.06</Density></${tag}>`;
+    const r = importRkt(xml(tag === 'BodyTube' ? part : tube(part)));
+    expect(named(r, 'Solid line part').density).toBeCloseTo(0.06 / (Math.PI * 0.01 ** 2), 9);
+  });
+
+  it.each([0, 1, 2, 3, 4])('F3-1 r4 converts a bored ring surface density by kind for UsageCode %s', usage => {
+    const r = importRkt(xml(tube(`<Ring><Name>Tube ring</Name><UsageCode>${usage}</UsageCode><OD>20</OD><ID>18</ID><Len>30</Len>`
+      + '<DensityType>1</DensityType><Density>0.3</Density></Ring>')));
+    const expectedDensity = usage <= 1 ? 100 : 3000; // 3 kg/m2 / 30 mm plate or 1 mm wall.
+    expect(named(r, 'Tube ring').density).toBeCloseTo(expectedDensity, 9);
+    expect(r.noteTiers?.find(n => n.kind === 'I03.nonbulk-material')?.text).toContain(usage <= 1
+      ? 'surface density using its stated plate thickness'
+      : 'surface density using the wall thickness from its stated outside and inside diameters');
+    expect(named(importRkt(save(r)), 'Tube ring').density).toBeCloseTo(expectedDensity, 9);
+  });
+
+  it('F3-1 r4 describes a tube wall as derived from its stated diameters', () => {
+    const r = importRkt(xml(tube('', '<ID>48</ID><DensityType>1</DensityType><Density>0.3</Density>')));
+    expect(named(r, 'Host').density).toBeCloseTo(3000, 9);
+    expect(r.noteTiers?.find(n => n.kind === 'I03.nonbulk-material')?.text)
+      .toContain('surface density using the wall thickness from its stated outside and inside diameters');
+  });
+
+  it('F3-1 r3 keeps plate thickness for a solid bulkhead surface density', () => {
+    const r = importRkt(xml(tube('<Ring><Name>Solid plate</Name><UsageCode>1</UsageCode><OD>20</OD><ID>0</ID><Len>2</Len>'
+      + '<DensityType>1</DensityType><Density>0.3</Density></Ring>')));
+    expect(named(r, 'Solid plate').density).toBeCloseTo(1500, 9);
+    expect(r.noteTiers?.find(n => n.kind === 'I03.nonbulk-material')?.text).toContain('surface density using its stated plate thickness');
+  });
+
+  it.each([2, 3])('F3-1 r3 keeps surface fallback without a bore for UsageCode %s', usage => {
+    const r = importRkt(xml(tube(`<Ring><Name>Solid tube ring</Name><UsageCode>${usage}</UsageCode><OD>20</OD><ID>0</ID><Len>30</Len>`
+      + '<DensityType>1</DensityType><Density>0.3</Density></Ring>')));
+    expect(named(r, 'Solid tube ring').density).toBeUndefined();
+    expect(r.noteTiers?.find(n => n.kind === 'I03.nonbulk-material')?.text).toContain('cannot be converted reliably');
+  });
+
+  it('F3-1 r3 does not treat an automatic sleeve bore as a fixed solid line cross-section', () => {
+    const r = importRkt(xml(tube('<Ring><Name>Auto sleeve</Name><UsageCode>3</UsageCode><OD>20</OD><ID>0</ID><Len>30</Len>'
+      + '<DensityType>2</DensityType><Density>0.06</Density></Ring>')));
+    expect(named(r, 'Auto sleeve').density).toBeUndefined();
+    expect(r.noteTiers?.find(n => n.kind === 'I03.nonbulk-material')?.text).toContain('cannot be converted reliably');
+  });
+
+  it.each(['', '<Thickness>0</Thickness>', '<Thickness>-1</Thickness>', '<Thickness>bad</Thickness>'])(
+    'F3-1 keeps the fallback and Caution for unusable fin thickness: %s', thickness => {
+      const r = importRkt(xml(tube(fins('Unknown').replace('<Thickness>3</Thickness>', thickness)
+        .replace('</FinSet>', '<DensityType>1</DensityType><Density>0.3</Density></FinSet>'))));
+      expect(named(r, 'Unknown').density).toBeUndefined();
+      expect(r.noteTiers?.find(n => n.kind === 'I03.nonbulk-material')?.text).toContain('cannot be converted reliably');
+    });
+
+  it('F3-1 does not guess line cross-sections for tapered fins or an automatic ring bore', () => {
+    const r = importRkt(xml(tube(fins('Tapered').replace('</FinSet>', '<DensityType>2</DensityType><Density>0.1</Density></FinSet>')
+      + '<Ring><Name>Auto bore</Name><OD>20</OD><ID>0</ID><Len>2</Len><DensityType>2</DensityType><Density>0.1</Density></Ring>')));
+    for (const name of ['Tapered', 'Auto bore']) expect(named(r, name).density).toBeUndefined();
+    expect(r.noteTiers?.filter(n => n.kind === 'I03.nonbulk-material')).toHaveLength(2);
+  });
+
+  it.each(['BodyTube', 'LaunchLug', 'TubeFinSet', 'Ring'])('F3-1 converts %s line density by its annular cross-section', tag => {
+    const part = `<${tag}><Name>Line part</Name><Len>30</Len><OD>20</OD><ID>18</ID><UsageCode>4</UsageCode>
+      <DensityType>2</DensityType><Density>0.06</Density></${tag}>`;
+    const r = importRkt(xml(tag === 'BodyTube' ? part : tube(part)));
+    expect(named(r, 'Line part').density).toBeCloseTo(0.06 / (Math.PI * (0.01 ** 2 - 0.009 ** 2)), 9);
+    expect(r.noteTiers?.find(n => n.kind === 'I03.nonbulk-material')?.text).toMatch(/converted.*line density.*cross-section/);
+    expect(named(importRkt(save(r)), 'Line part').density).toBeCloseTo(named(r, 'Line part').density!, 9);
+  });
+
+  it.each(['NoseCone', 'Transition', 'BodyTube', 'Ring', 'LaunchLug', 'TubeFinSet'])(
+    'F3-1 converts %s surface density using its stated thickness', tag => {
+      const part = `<${tag}><Name>Surface part</Name><Len>2</Len><OD>20</OD><ID>18</ID><WallThickness>1</WallThickness>
+        <DensityType>1</DensityType><Density>0.3</Density></${tag}>`;
+      const r = importRkt(xml(['NoseCone', 'Transition', 'BodyTube'].includes(tag) ? part : tube(part)));
+      expect(named(r, 'Surface part').density).toBeCloseTo(tag === 'Ring' ? 1500 : 3000, 9);
+    });
 
   it.each([0, 1])('C-F3-4 retains desktop and previous app relative pod angles (detachable %i)', detachable => {
     const children = fins('Fins', 1, 0.6) + fins('Tube fins', 1, 0.9, 'TubeFinSet')

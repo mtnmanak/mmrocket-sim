@@ -1029,11 +1029,20 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/browserSupport.ts': 1,
     'services/shareLink.ts': reviewedCensus.app['services/shareLink.ts'] + 1,
     'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] - 1,
-    'services/rasaeroFile.ts': 277,
+    // IMP F4-4: two altitude notices name the paired main's converted height.
+    // auditN6 covers positive, zero, negative, missing/unreadable heights and
+    // malformed other fields. No comparison or validation tolerance changed.
+    // IMP r3: 279 -> 280 adds a direct Altitude2 XML selector for its raw
+    // last-readable token. Syntax/receipt only; raw spelling, repeated invalid
+    // tags and nested-element regressions cover it. No threshold changed.
+    'services/rasaeroFile.ts': 280,
     'services/orkFile.ts': 551,
     'services/designProvenance.ts': 6,
     'services/orkExtensions.ts': 19,
-    'services/rocksimFile.ts': 311,
+    // IMP r4: 311 -> 312 adds "outside and inside diameters" to the wall
+    // conversion notice. This names source geometry, not a comparison limit;
+    // importExport tests cover plate kinds, all three tube-ring kinds and ID 0.
+    'services/rocksimFile.ts': 312,
     'services/rocksimMotorEvidence.ts': 3,
     'services/formatLoss.ts': 8,
     'services/noteExplanations.ts': 50,
