@@ -531,8 +531,35 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     const density = num(el, 'Density', NaN);
     if (densityType === 0 && density > 0) node.density = density;
     if (densityType !== 0 && BULK_MATERIAL_TYPES.has(node.type)) {
-      cautionNote(notes, 'I03.nonbulk-material', `“${noteField(nameOr(node, node.type))}”: the file's ${densityType === 1 ? 'surface' : densityType === 2 ? 'line' : 'unrecognized'} density cannot be converted reliably to this part's bulk density. `
-        + 'The app uses a catalogue bulk density when available, otherwise its default Cardboard density; any active mass override is kept. Check the part\'s mass and CG before flying.');
+      // RockSimCommonConstants: surface g/cm2 / 0.1 = kg/m2;
+      // line kg/m needs no unit conversion. Use only stated geometry, never
+      // a guessed wall or a catalogue dimension that may describe another part.
+      const od = num(el, 'OD', NaN) / LEN;
+      const id = num(el, 'ID', NaN) / LEN;
+      // Engine blocks, sleeves and couplers use radial wall thickness and
+      // need a stated bore. Centering rings and bulkheads use axial plate
+      // thickness, including when the file states a hole through the plate.
+      const ringTube = el.tagName === 'Ring' && [2, 3, 4].includes(num(el, 'UsageCode', 0));
+      const tube = ['BodyTube', 'LaunchLug', 'TubeFinSet'].includes(el.tagName) || ringTube;
+      const plate = el.tagName === 'Ring' && !ringTube;
+      // Centering rings with ID 0 use an automatic bore in the kernel.
+      const fixedBore = id > 0 || (id === 0 && node.type !== 'centeringring');
+      const annulus = (tube || plate) && od > id && fixedBore ? Math.PI * (od ** 2 - id ** 2) / 4 : NaN;
+      const fin = ['FinSet', 'CustomFinSet'].includes(el.tagName);
+      const shell = ['NoseCone', 'Transition'].includes(el.tagName) && num(el, 'ConstructionType', 1) !== 0;
+      const thickness = fin ? num(el, 'Thickness', NaN) / LEN
+        : shell ? num(el, 'WallThickness', NaN) / LEN
+          : plate ? num(el, 'Len', NaN) / LEN : tube && annulus > 0 && id > 0 ? (od - id) / 2 : NaN;
+      const bulk = densityType === 1 && thickness > 0 ? density / 0.1 / thickness
+        : densityType === 2 && annulus > 0 ? density / annulus : NaN;
+      if (Number.isFinite(bulk) && bulk > 0) {
+        node.density = bulk;
+        cautionNote(notes, 'I03.nonbulk-material', `“${noteField(nameOr(node, node.type))}”: the app converted the file's ${densityType === 1 ? 'surface density using ' + (fin ? 'its stated fin thickness' : plate ? 'its stated plate thickness' : shell ? 'its stated wall thickness' : 'the wall thickness from its stated outside and inside diameters') : 'line density using its stated cross-section area'} to bulk density. `
+          + 'Desktop OpenRocket does not make this conversion, so part mass and CG can differ between the programs. Any active mass override is kept. Check the part\'s mass and CG before flying.');
+      } else {
+        cautionNote(notes, 'I03.nonbulk-material', `“${noteField(nameOr(node, node.type))}”: the file's ${densityType === 1 ? 'surface' : densityType === 2 ? 'line' : 'unrecognized'} density cannot be converted reliably to this part's bulk density. `
+          + 'The app uses a catalogue bulk density when available, otherwise its default Cardboard density; any active mass override is kept. Check the part\'s mass and CG before flying.');
+      }
     }
     const mat = text(el, ':scope > Material');
     if (mat) node['materialName'] = mat;

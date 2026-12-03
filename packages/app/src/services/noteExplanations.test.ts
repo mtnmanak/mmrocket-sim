@@ -3,6 +3,15 @@ import { expect, it } from 'vitest';
 import { explanationFor, importNoteCode, NOTE_EXPLANATIONS, staticWarningCode } from './noteExplanations.js';
 import { WARNING_LABEL } from './simWarnings.js';
 
+it('IMP explains converted structural densities and the positive paired-main altitude', () => {
+  const density = explanationFor('I03.nonbulk-material').meaning;
+  expect(density).toContain('converted to bulk density');
+  expect(density).toContain('stated thickness or fixed cross-section');
+  const recovery = explanationFor('I04.recovery-event').meaning;
+  expect(recovery).toContain('readable and positive');
+  expect(recovery).toContain('otherwise supported devices stay at apogee');
+});
+
 it('RAS r2 F4-3 requires a separate design copy before deleting an excluded booster', () => {
   const remedy = explanationFor('I12.booster-excluded').remedy;
   expect(remedy).toContain('separate copy of the design');
@@ -49,8 +58,8 @@ it('explains the retained recovery mass pin and how to correct it', () => {
 
 it('HF4 r5 explains supported apogee devices and omitted unknown devices', () => {
   const meaning = explanationFor('I04.recovery-event').meaning;
-  expect(meaning).toContain('supported devices at apogee');
-  expect(meaning).toContain('unknown devices are omitted');
+  expect(meaning).toContain('otherwise supported devices stay at apogee');
+  expect(meaning).toContain('Unknown devices are omitted');
   expect(meaning).not.toContain('keeps two Apogee slots');
 });
 

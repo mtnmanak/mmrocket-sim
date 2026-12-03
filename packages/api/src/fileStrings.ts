@@ -7,8 +7,9 @@ export const NOTE_ECHO_MAX = 4000;
 export const WARNING_ECHO_MAX = 1000;
 const marker = (ch: string): string => `[U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`;
 const ignorable = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
-const visibleNeighbour = (ch: string | undefined): ch is string => ch !== undefined
-  && !ignorable.test(ch) && /[\p{L}\p{M}\p{N}\p{Extended_Pictographic}]/u.test(ch);
+const visibleNeighbour = (ch: string | undefined, before?: string): ch is string => ch !== undefined
+  && (ch === '\ufe0f' && /\p{Extended_Pictographic}/u.test(before ?? '')
+    || !ignorable.test(ch) && /[\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Emoji_Modifier}]/u.test(ch));
 
 /** Decide visibility once, using immediate raw code points before any trim, cut or escaping. */
 function visibleNotePoints(text: string): string[] {
@@ -16,11 +17,12 @@ function visibleNotePoints(text: string): string[] {
   return points.map((ch, at) => {
     if (!ignorable.test(ch)) return ch;
     const left = points[at - 1], right = points[at + 1];
+    if (ch === '\ufe0f' && /\p{Extended_Pictographic}/u.test(left ?? '')) return ch;
     // Keep the shared script/emoji shaping judgement, with visible neighbours
     // required on BOTH sides. Fillers and bidi controls never supply shaping.
-    const shaping = visibleNeighbour(left) && visibleNeighbour(right)
+    const shaping = visibleNeighbour(left, points[at - 2]) && visibleNeighbour(right)
       && !/\p{Bidi_Control}|\u034f|\u115f|\u1160|\u17b4|\u17b5|\u3164|\uffa0/u.test(ch)
-      && noteText(left + ch + right).includes(ch);
+      && noteText((points[at - 2] ?? '') + left + ch + right).includes(ch);
     return shaping ? ch : marker(ch);
   });
 }
@@ -31,11 +33,11 @@ function displayNoteName(name: string): string {
   // expanded marker or change the neighbours used to decide visibility.
   const tail = 16;
   let end = FILENAME_ECHO_MAX - tail - 1;
-  // Keep a retained shaping character's right neighbour with it. Spend one
-  // tail point rather than making the ellipsis its new neighbour.
-  if (ignorable.test(points[end - 1] ?? '')) end++;
+  // Keep a retained shaping run's right neighbour with it. Spend tail
+  // points rather than making the ellipsis its new neighbour.
+  while (ignorable.test(points[end - 1] ?? '')) end++;
   let start = points.length - (FILENAME_ECHO_MAX - end - 1);
-  if (ignorable.test(points[start] ?? '')) start++;
+  while (ignorable.test(points[start] ?? '')) start++;
   const kept = points.length > FILENAME_ECHO_MAX
     ? [...points.slice(0, end), '\u2026', ...points.slice(start)] : points;
   return kept.map(ch => ch.startsWith('[U+') ? ch : displayEcho(ch)).join('');
@@ -70,7 +72,7 @@ export function boundWarningName(shown: string): string {
     if (Array.from(token + tail).length > 16) break;
     tail = token + tail;
   }
-  tail = tail.replace(/^[\p{Cf}\p{Default_Ignorable_Code_Point}]/u, '');
+  tail = tail.replace(/^[\p{Cf}\p{Default_Ignorable_Code_Point}]+/u, '');
   return head + '\u2026' + tail;
 }
 /** Strip file line controls; only structured note boundaries add newlines. */

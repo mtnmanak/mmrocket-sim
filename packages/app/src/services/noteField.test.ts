@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { noteField, noteText } from './noteField.js';
+import { matchImportedMotor } from './motorMatch.js';
 
 it.each(['\u3164', '\u034f'])('S1d-g4 exposes an otherwise invisible name %s', ch => {
   const mark = `[U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`;
@@ -30,7 +31,41 @@ it('preserves ordinary punctuation and linguistic joiners, marking ASCII camoufl
   const names = 'Eric\'s Rocket, BT-80 2.6", Goblin’s Nose «‹‘’›», 👨‍🚀, می‌روم';
   expect(noteField(names)).toBe(names);
   expect(noteField('C\u200c6 C\u200d6')).toBe('C[U+200C]6 C[U+200D]6');
-  expect(noteField('\u200dC C\u200d')).toBe('\u200dC C\u200d');
+  expect(noteField('\u200dC C\u200d')).toBe('[U+200D]C C[U+200D]');
+});
+
+it.each(['\u200c', '\u200d'])('marks edge joiner %s beside ASCII, script and emoji', ch => {
+  const mark = `[U+${ch.codePointAt(0)!.toString(16).toUpperCase()}]`;
+  for (const name of ['C6', 'می', '🚀']) {
+    expect(noteField(ch + name)).toBe(mark + name);
+    expect(noteField(name + ch)).toBe(name + mark);
+    expect(noteText(`Loaded “${ch}${name}${ch}”`)).toBe(`Loaded “${mark}${name}${mark}”`);
+  }
+  expect(noteField(`می${ch}روم`)).toBe(`می${ch}روم`);
+  expect(noteField(`👨${ch}🚀`)).toBe(`👨${ch}🚀`);
+  expect(noteField(ch + ch)).toBe(mark + mark);
+  expect(noteField(`می ${ch}روم`)).toBe(`می ${mark}روم`);
+  expect(noteField(`می\n${ch}روم`)).toBe(`می${mark}روم`);
+  expect(noteField(`می${ch}\nروم`)).toBe(`می${mark}روم`);
+  expect(noteField(`می\udc00${ch}روم`)).toBe(`می${mark}روم`);
+});
+
+it('11-01 E-3 exposes an edge joiner in the real unmatched-motor note', async () => {
+  const result = await matchImportedMotor({ designation: '\u200dC6', manufacturer: '', diameter: 0, length: 0, delay: 0 });
+  expect(result.motor).toBeUndefined();
+  expect(result.note).toContain('Motor “[U+200D]C6” matched no motor');
+});
+
+it.each(['\u{1f469}\u{1f3fd}\u200d\u{1f680}', '\u{1f3f3}\ufe0f\u200d\u{1f308}', '\u2764\ufe0f\u200d\u{1f525}'])(
+  '11-01 E-3 r2 preserves ordinary RGI emoji %s', name => {
+    expect(noteField(name)).toBe(name);
+    expect(noteText(`Loaded “${name}”`)).toBe(`Loaded “${name}”`);
+  });
+
+it.each(['\u200c', '\u200d'])('11-01 E-3 r2 rejects unattached selectors beside joiner %s', ch => {
+  const mark = ch === '\u200c' ? '[U+200C]' : '[U+200D]';
+  expect(noteField(`A\ufe0f${ch}\u{1f680}`)).toBe(`A[U+FE0F]${mark}\u{1f680}`);
+  expect(noteField(`\u{1f680}${ch}\ufe0fA`)).toBe(`\u{1f680}${mark}[U+FE0F]A`);
 });
 
 it('cuts before escaping so markers are always complete', () => {

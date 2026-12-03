@@ -177,9 +177,10 @@ it.each(['\u034f', '\ufe0f', '\u{e0100}', '\u180b', '\u180f', '\u115f', '\u1160'
   expect(noteText('❤\ufe0f')).toBe('❤\ufe0f');
   expect(noteText('👩\u200d🚀')).toBe('👩\u200d🚀');
 });
-it('S1d-1 marks mixed invisible runs while preserving emoji selectors and joiners', () => {
+it('S1d-1 marks mixed invisible runs and preserves emoji selectors as the API does', () => {
   expect(noteText('C\u200d\u034f6')).toBe('C[U+200D][U+034F]6');
   expect(noteText('C\u034f\u200d6')).toBe('C[U+034F][U+200D]6');
+  // A selector immediately after a pictograph can supply its shaping neighbour.
   expect(noteText('👩\ufe0f\u200d🚀')).toBe('👩\ufe0f\u200d🚀');
 });
 it.each(['\u034f', '\ufe0f', '\u{e0100}'])('S1d-1 marks field edges and quoted ASCII camouflage %s', ch => {
