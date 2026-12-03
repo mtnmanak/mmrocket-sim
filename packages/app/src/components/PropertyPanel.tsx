@@ -14,7 +14,7 @@ import { DesignFlightSetting, DesignNozzleSetting, type DesignFlightContext } fr
 const FLIGHT_SETTING_KEYS: ReadonlySet<string> = new Set([
   'deployAltitude', 'deployDelay', 'separationAltitude', 'separationDelay',
 ]);
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ComponentInfo, ComponentNode, ComponentPosition, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { FinPointsEditor, type FinPoint } from './FinPointsEditor.js';
 import { NumField } from './NumField.js';
@@ -698,6 +698,10 @@ const COLOR_PRESETS = [
   '#3fa34d', '#2a78d6', '#8e5bd1', '#9a978f', '#7a4a2b',
 ];
 
+// Its render plans a wrap by walking the tree. Roll changes neither prop;
+// context updates (such as units) still reach the menu through React.memo.
+const MemoTubeWrapMenu = memo(TubeWrapMenu);
+
 export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = true, flight, onPatch, onPatchAll, onAutoAlignFins }: {
   tree: RocketTree;
   node: ComponentNode;
@@ -891,6 +895,12 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
     return `${rowName} in the catalogue: ${figure}. This part: ${have}.`;
   };
   const fields = FIELDS[node.type] ?? [];
+  // Reflect the kernel's existing Cardboard fallback without writing
+  // defaults on selection. A custom density keeps the Custom option.
+  // Keep the synthetic node stable for MaterialSelect's design inventory memo.
+  const filletNode = useMemo(() => FIELDS[node.type]?.some(f => f.key === 'filletDensity')
+    && numOpt(node, 'filletDensity') === undefined && !node['filletMaterialName']
+    ? { ...node, filletMaterialName: 'Cardboard' } : node, [node]);
   /**
    * The fields this panel draws a box for, where a conflict marker sits beside
    * the value; a difference anywhere else (a coupler's outside diameter, a
@@ -906,6 +916,25 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   const deliveredFairingCd = useMemo(() => node.type === 'fairing' ? fairingDeliveredCd(tree, node) : 0, [tree, node]);
   const fairingCdBlocker = useMemo(() => node.type === 'fairing' && node.id
     ? suppressingAncestor(tree, node.id, 'overrideSubcomponentsCD', 'overrideCD') : null, [tree, node.id, node.type]);
+  const protuberanceCdBlocker = useMemo(() => (node.type as string) === 'protuberance' && node.id
+    ? suppressingAncestor(tree, node.id, 'overrideSubcomponentsCD', 'overrideCD') : null, [tree, node.id, node.type]);
+  const deliveredProtuberanceCd = useMemo(() => (node.type as string) === 'protuberance'
+    ? protuberanceDeliveredCd(tree, node) : 0, [tree, node]);
+  // The helper caches measured bodies only. Reuse an unmeasured probe here
+  // until the tree changes, and defer it until the selected part needs it.
+  const needsBodyReference = node.type === 'fairing' || ((node.type as string) === 'protuberance'
+    && protuberanceExplicitCd(node) === null
+    && (protuberanceClass(node) === 'streamlined' || protuberanceClass(node) === 'streamlinedbase'));
+  const panelBody = useMemo(() => needsBodyReference ? bodyDragReference(tree) : null, [tree, needsBodyReference]);
+  const selectedProtuberanceCd = useMemo(() => (node.type as string) === 'protuberance'
+    ? protuberanceCd(tree, node) : 0, [tree, node]);
+  // Keep these walks behind the same picker/field gates as their consumers.
+  const presetParentRadius = useMemo(() => showPresets && node.type === 'parachute' && node.id
+    ? massObjectParentRadius(tree, node.id) : undefined, [tree, node.id, node.type, showPresets]);
+  const motorRoom = useMemo(() => node['motorMount'] === true && node.id
+    && FIELDS[node.type]?.some(f => f.key === 'maxMotorLength') ? estimateMotorRoom(tree, node.id) : null, [tree, node]);
+  const tabFit = useMemo(() => (node.type === 'trapezoidfinset' || node.type === 'freeformfinset'
+    || node.type === 'ellipticalfinset') ? finTabFit(node, parent) : null, [node, parent]);
   const wrapTube = node.type === 'bodytube' ? node
     : WRAP_FINS.has(node.type) && parent && parent !== 'stage' && parent.type === 'bodytube' ? parent : null;
   const positionable = POSITIONABLE.has(node.type) && parent !== 'stage';
@@ -1032,7 +1061,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
    * every fin on the inline stack, however many tubes or stages away — cut
    * only at pod sets and parallel stages, whose sub-chains rotate as a unit.
    */
-  const snapTargets = (() => {
+  const snapTargets = useMemo(() => {
     if (typeof parent === 'string' || !parent || !node.id) return null;
     // The node's whole ANGULAR FRAME, not just its siblings. The owner's report
     // (2026-08-31b): a pre-existing rail button on the tube above the fin can
@@ -1056,7 +1085,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
       inlineTitle: `Put this in line with the nearest fin (${show(onFin)}). A camera shroud here has the fin in shot, and puts that fin in a wake the app does not model; a rail button here fouls the rail.`,
       betweenTitle: `Put this midway between two fins (${show(between)}) — clear of both.`,
     };
-  })();
+  }, [tree, node, parent, prefs.units.angle]);
 
   const definition = (key: string, label: string) => <GlossaryHelp term={fieldTerm(node.type, key)} label={label} />;
 
@@ -1462,7 +1491,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         }} />
       )}
       {wrapTube && (
-        <TubeWrapMenu key={node.id} tree={tree} tube={wrapTube} />
+        <MemoTubeWrapMenu key={node.id} tree={tree} tube={wrapTube} />
       )}
       {wrapTube && WRAP_FINS.has(node.type) && (
         <FinAlignmentJigMenu key={`jig-${node.id ?? ''}`} tree={tree} tube={wrapTube} fin={node} />
@@ -1643,7 +1672,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
       })()}
       {showPresets && (
         <PresetPicker type={node.type} node={node}
-          parentRadius={node.type === 'parachute' && node.id ? massObjectParentRadius(tree, node.id) : undefined}
+          parentRadius={presetParentRadius}
           onApply={applyPreset} onClose={() => {
           setShowPresets(false);
           // Its CSV import may have added the very row this part names.
@@ -1682,7 +1711,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               definition={definition(f.key, 'Max motor length')}
               inputId={node.id ? `design-motor-length-${node.id}` : undefined}
               mountName={mountName(node)} value={motorLengthLimit(node)}
-              room={node.id ? estimateMotorRoom(tree, node.id) : null} noBore={noBoreReason(node)}
+              room={motorRoom} noBore={noBoreReason(node)}
               onCommit={(value) => onPatch({ maxMotorLength: value })} /> : null;
           }
           // Where these are edited moved to Motors & Configuration (ruling
@@ -1820,10 +1849,6 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             );
           }
           if (f.key === 'filletDensity') {
-            // Reflect the kernel's existing Cardboard fallback without writing
-            // defaults on selection. A custom density keeps the Custom option.
-            const filletNode = numOpt(node, 'filletDensity') === undefined && !node['filletMaterialName']
-              ? { ...node, filletMaterialName: 'Cardboard' } : node;
             return (
               <Fragment key={f.key}>
                 <MaterialSelect label="Fillet material" list={BULK_MATERIALS}
@@ -1918,15 +1943,13 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         // still shows the 0, so the sentence has to account for it.
         const zeroed = !explicit && node['cdFrontal'] === 0;
         const streamlined = !explicit && (cls === 'streamlined' || cls === 'streamlinedbase');
-        const body = streamlined ? bodyDragReference(tree) : null;
-        const cdBlocker = node.id
-          ? suppressingAncestor(tree, node.id, 'overrideSubcomponentsCD', 'overrideCD')
-          : null;
+        const body = streamlined ? panelBody : null;
+        const cdBlocker = protuberanceCdBlocker;
         return (
           <p className="comp-stats" style={{ marginTop: 6 }}>
             {noticeQuantity('area', protuberanceFrontalArea(node), prefs.units)} frontal
-            {' × '}Cd {protuberanceCd(tree, node).toFixed(3)}
-            {' = '}<strong>+{protuberanceDeliveredCd(tree, node).toFixed(5)}</strong> on the
+            {' × '}Cd {selectedProtuberanceCd.toFixed(3)}
+            {' = '}<strong>+{deliveredProtuberanceCd.toFixed(5)}</strong> on the
             rocket&rsquo;s CD
             {/* "at every Mach" is TRUE for the flat classes and FALSE for the
                 two streamlined ones since v0.103: those hand the kernel the area
@@ -1987,7 +2010,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         const bodyR = drawnParent && drawnParent !== 'stage' ? drawnRadius(drawnParent) : 0;
         const widthNotice = shroudWidthNotice(node, bodyR, prefs.units);
         const crescent = area - flat;
-        const body = bodyDragReference(tree);
+        const body = panelBody!;
         const followsBody = body.measured && Number.isFinite(body.withBase) && body.withBase > 1e-9;
         // An ancestor with "Use instead of everything inside" ticked on its Cd
         // replaces this component's contribution wholesale — the kernel skips a
@@ -2031,7 +2054,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         || node.type === 'ellipticalfinset') && (() => {
         // Tab depth to the motor tube, or the wall; a new tab 60 % of the root
         // chord (tree/fitHelpers.ts).
-        const tab = finTabFit(node, parent);
+        const tab = tabFit;
         if (!tab) return null;
         return (
           <button
