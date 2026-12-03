@@ -7,6 +7,7 @@ import { engineTree } from '../tree/treeModel.js';
 import { kernelNum } from '../tree/kernelDefaults.js';
 import { exportRkt, importRkt, rktComponentInfo } from './rocksimFile.js';
 import { parseXml } from './xmlParse.js';
+import { reducePi } from '../tree/mountAngle.js';
 import { absoluteStations } from '../tree/position.js';
 import { tierLines } from './importNotes.js';
 
@@ -25,6 +26,273 @@ const fins = (name: string, count = 2, angle = 0, tag = 'FinSet') => `<${tag}><N
   <FinCount>${count}</FinCount><TubeCount>${count}</TubeCount><RootChord>60</RootChord><TipChord>30</TipChord>
   <SemiSpan>30</SemiSpan><Len>60</Len><OD>10</OD><ID>9</ID><Thickness>3</Thickness>
   <PointList>0,0|30,30|60,0|</PointList><RadialAngle>${angle}</RadialAngle></${tag}>`;
+
+describe('A30-8 RockSim pod child angle frames', () => {
+  const pod = (angle: number, parts: string, detachable = 0) => `<ExternalPod><RadialAngle>${angle}</RadialAngle>
+    <RadialLoc>50</RadialLoc><Detachable>${detachable}</Detachable><AttachedParts>${tube(parts)}</AttachedParts></ExternalPod>`;
+  const file = (parts: string) => xml(tube(parts));
+  const lug = (angle: number) => `<LaunchLug><OD>5</OD><ID>4</ID><Len>40</Len><RadialAngle>${angle}</RadialAngle></LaunchLug>`;
+  const finPart = (tag: string, angle: number, shape = 0, section = 2) => `<${tag}><FinCount>3</FinCount><TubeCount>3</TubeCount>
+    <ShapeCode>${shape}</ShapeCode><RootChord>60</RootChord><TipChord>30</TipChord><SemiSpan>30</SemiSpan><Thickness>3</Thickness><TipShapeCode>${section}</TipShapeCode>
+    <PointList>0,0|30,30|60,0|</PointList><OD>10</OD><ID>9</ID><Len>60</Len><RadialAngle>${angle}</RadialAngle></${tag}>`;
+
+  // Desktop LaunchLugHandler clamps on read; PodHandler subtracts the pod
+  // angle through LaunchLug.setAngleOffset, which clamps again (not wraps).
+  const desktopLugAngle = (podAngle: number, lugAngle: number) => {
+    const clamp = (angle: number) => Math.max(-Math.PI, Math.min(Math.PI, angle));
+    return clamp(clamp(lugAngle) - podAngle);
+  };
+
+  it.each([[0, 0], [1, 0], [0, -2.8], [1, 2.8]].flatMap(([detachable, start]) =>
+    [0, 0.2].map(local => [detachable!, start!, local] as const)))('writes three absolute lug angles and reopens relative angles (detachable %s, start %s, local %s)', (detachable, start, local) => {
+    const imported = importRkt(file(pod(0, lug(local), detachable)));
+    const assembly = all(imported.tree.components).find(n => n.type === (detachable ? 'parallelstage' : 'podset'))!;
+    assembly['instanceCount'] = 3;
+    assembly['angleOffset'] = start;
+    const before = structuredClone(imported.tree);
+    const saved = exportRkt({ name: 'Three pods', tree: imported.tree });
+    const doc = parseXml(saved, 'Invalid test export');
+    const angles = Array.from(doc.querySelectorAll('LaunchLug > RadialAngle')).map(el => Number(el.textContent));
+    const podAngles = Array.from(doc.querySelectorAll('ExternalPod > RadialAngle')).map(el => Number(el.textContent));
+    expect(angles).toHaveLength(3);
+    expect(podAngles).toHaveLength(3);
+    angles.forEach((angle, i) => {
+      expect(podAngles[i]).toBeCloseTo(reducePi(start + i * 2 * Math.PI / 3), 12);
+      expect(angle).toBeCloseTo(reducePi(start + i * 2 * Math.PI / 3 + local), 12);
+      expect(desktopLugAngle(podAngles[i]!, angle)).toBeCloseTo(local, 12);
+    });
+    expect(imported.tree).toEqual(before);
+    const reopened = all(importRkt(saved).tree.components).filter(n => n.type === 'launchlug');
+    expect(reopened).toHaveLength(3);
+    for (const child of reopened) expect(child['angleOffset']).toBeCloseTo(local, 12);
+  });
+
+  it.each([
+    ['FinSet', 0, 2, 'airfoil'], ['FinSet', 1, 1, 'rounded'],
+    ['CustomFinSet', 2, 2, 'airfoil'], ['TubeFinSet', 0, 2, undefined],
+  ] as const)('reads and writes desktop absolute %s angles (shape %s, section %s)', (tag, shape, section, crossSection) => {
+    const angle = 2.4;
+    const relative = 1.2;
+    const imported = importRkt(file(pod(angle, finPart(tag, reducePi(angle + relative), shape, section))));
+    const fin = all(imported.tree.components).find(n => n.type.endsWith('finset'))!;
+    expect(fin['rotation']).toBeCloseTo(relative, 12);
+    if (crossSection) expect(fin['crossSection']).toBe(crossSection);
+    const saved = exportRkt({ name: 'Fin pod', tree: imported.tree });
+    expect(Number(parseXml(saved, 'Invalid test export').querySelector(`${tag} > RadialAngle`)!.textContent))
+      .toBeCloseTo(reducePi(angle + relative), 12);
+  });
+
+  it.each([0, 1])('converts nested pod angles once per assembly and restores the outer frame (nested detachable %s)', detachable => {
+    const imported = importRkt(file(pod(1, pod(1.5, lug(1.7), detachable) + lug(1.3))));
+    const nodes = all(imported.tree.components);
+    const assemblies = nodes.filter(n => n.type === 'podset' || n.type === 'parallelstage');
+    expect(assemblies[1]!.type).toBe(detachable ? 'parallelstage' : 'podset');
+    expect(assemblies[0]!['angleOffset']).toBeCloseTo(1, 12);
+    expect(assemblies[1]!['angleOffset']).toBeCloseTo(0.5, 12);
+    expect(nodes.find(n => n.type === 'launchlug')!['angleOffset']).toBeCloseTo(0.2, 12);
+    expect(nodes.filter(n => n.type === 'launchlug')[1]!['angleOffset']).toBeCloseTo(0.3, 12);
+    assemblies[0]!['instanceCount'] = 2;
+    assemblies[1]!['instanceCount'] = 2;
+    const saved = exportRkt({ name: 'Nested', tree: imported.tree });
+    const doc = parseXml(saved, 'Invalid test export');
+    const podAngles = Array.from(doc.querySelectorAll('ExternalPod > RadialAngle')).map(el => Number(el.textContent));
+    const expectedPods = [1, 1.5, 1.5 + Math.PI, 1 + Math.PI, 1.5 + Math.PI, 1.5 + 2 * Math.PI].map(reducePi);
+    expect(podAngles).toHaveLength(expectedPods.length);
+    podAngles.forEach((angle, i) => expect(angle).toBeCloseTo(expectedPods[i]!, 12));
+    const actual = Array.from(doc.querySelectorAll('LaunchLug > RadialAngle')).map(el => Number(el.textContent));
+    const expected = [1.7, 1.7 + Math.PI, 1.3, 1.7 + Math.PI, 1.7 + 2 * Math.PI, 1.3 + Math.PI].map(reducePi);
+    expect(actual).toHaveLength(expected.length);
+    actual.forEach((angle, i) => expect(angle).toBeCloseTo(expected[i]!, 12));
+    const reread = all(importRkt(saved).tree.components).filter(n => n.type === 'launchlug');
+    expect(reread).toHaveLength(6);
+    reread.forEach((child, i) => expect(child['angleOffset']).toBeCloseTo(i % 3 === 2 ? 0.3 : 0.2, 12));
+  });
+
+  it.each(['FinSet', 'CustomFinSet', 'TubeFinSet'])('keeps sibling %s rotations differing by a full turn inside a pod', tag => {
+    const imported = importRkt(file(pod(0, fins('First', 3, 0, tag) + fins('Second', 3, 1, tag))));
+    const sets = all(imported.tree.components).filter(n => n.type.endsWith('finset'));
+    sets[1]!['rotation'] = 2 * Math.PI;
+    const saved = exportRkt({ name: 'Equivalent fin rotations', tree: imported.tree });
+    expect(saved).toContain('<!-- MMRocket Sim: keep fin rotations -->');
+    const reopened = importRkt(saved);
+    const reread = all(reopened.tree.components).filter(n => n.type.endsWith('finset'));
+    expect(reread).toHaveLength(2);
+    for (const fin of reread) expect(reducePi(fin['rotation'] as number)).toBeCloseTo(0, 12);
+    expect(reopened.noteTiers?.find(n => n.kind === 'I21.fin-rotated')?.text).toContain('The saved angles are kept');
+  });
+
+  it.each([-1, 1])('preserves crossing lugs in desktop by choosing an equivalent pod frame (sign %s)', sign => {
+    const local = sign * Math.PI / 2;
+    const otherLocal = sign * 5 * Math.PI / 6;
+    const imported = importRkt(file(pod(0, lug(local) + lug(otherLocal) + finPart('CustomFinSet', 0.4))));
+    const assembly = all(imported.tree.components).find(n => n.type === 'podset')!;
+    assembly['instanceCount'] = 3;
+    const before = structuredClone(imported.tree);
+    const saved = exportRkt({ name: 'Crossing lugs', tree: imported.tree });
+    const doc = parseXml(saved, 'Invalid test export');
+    const pods = Array.from(doc.querySelectorAll('ExternalPod'));
+    expect(pods).toHaveLength(3);
+    pods.forEach((copy, i) => {
+      const writtenPod = Number(copy.querySelector('RadialAngle')!.textContent);
+      const wrapped = reducePi(i * 2 * Math.PI / 3);
+      const expected = Math.abs(wrapped + local) > Math.PI ? wrapped - sign * 2 * Math.PI : wrapped;
+      expect(writtenPod).toBeCloseTo(expected, 12);
+      const angles = Array.from(copy.querySelectorAll('LaunchLug > RadialAngle')).map(el => Number(el.textContent));
+      expect(angles).toHaveLength(2);
+      angles.forEach((angle, index) => expect(desktopLugAngle(writtenPod, angle)).toBeCloseTo(index ? otherLocal : local, 12));
+      expect(Number(copy.querySelector('CustomFinSet > RadialAngle')!.textContent)).toBeCloseTo(reducePi(0.4 + writtenPod), 12);
+    });
+    const reopened = all(importRkt(saved).tree.components);
+    reopened.filter(n => n.type === 'launchlug').forEach((child, i) => expect(child['angleOffset']).toBeCloseTo(i % 2 ? otherLocal : local, 12));
+    const reopenedFins = reopened.filter(n => n.type === 'freeformfinset');
+    expect(reopenedFins).toHaveLength(3);
+    reopenedFins.forEach(child => expect(child['rotation']).toBeCloseTo(0.4, 12));
+    expect(imported.tree).toEqual(before);
+  });
+
+  it.each([1, 3].flatMap(count => [3 * Math.PI / 2, 2 * Math.PI].map(local => [count, local] as const)))(
+  'normalizes typed lug angles before selecting and emitting pod frames (count %s, local %s)', (count, local) => {
+    const imported = importRkt(file(pod(0, lug(0))));
+    const nodes = all(imported.tree.components);
+    nodes.find(n => n.type === 'podset')!['instanceCount'] = count;
+    nodes.find(n => n.type === 'launchlug')!['angleOffset'] = local;
+    const before = structuredClone(imported.tree);
+    const saved = exportRkt({ name: 'Typed lug angle', tree: imported.tree });
+    const pods = Array.from(parseXml(saved, 'Invalid test export').querySelectorAll('ExternalPod'));
+    expect(pods).toHaveLength(count);
+    for (const copy of pods) {
+      const writtenPod = Number(copy.querySelector('RadialAngle')!.textContent);
+      const writtenLug = Number(copy.querySelector('LaunchLug > RadialAngle')!.textContent);
+      expect(desktopLugAngle(writtenPod, writtenLug)).toBeCloseTo(reducePi(local), 12);
+    }
+    all(importRkt(saved).tree.components).filter(n => n.type === 'launchlug')
+      .forEach(child => expect(child['angleOffset']).toBeCloseTo(reducePi(local), 12));
+    expect(imported.tree).toEqual(before);
+  });
+
+  it.each([0, 2 * Math.PI])('keeps both compatible lugs when an equivalent pod frame lands on the pi boundary (typed turn %s)', turn => {
+    const podAngle = -2 * Math.PI / 3;
+    const locals = [-Math.PI / 3, -Math.PI / 2];
+    const imported = importRkt(file(pod(podAngle, locals.map(local => lug(reducePi(podAngle + local))).join(''))));
+    const firstLug = all(imported.tree.components).find(n => n.type === 'launchlug')!;
+    firstLug['angleOffset'] = locals[0]! + turn;
+    const saved = exportRkt({ name: 'Boundary lug frame', tree: imported.tree });
+    const doc = parseXml(saved, 'Invalid test export');
+    const writtenPod = Number(doc.querySelector('ExternalPod > RadialAngle')!.textContent);
+    const writtenLugs = Array.from(doc.querySelectorAll('LaunchLug > RadialAngle')).map(el => Number(el.textContent));
+    expect(writtenPod).toBeCloseTo(podAngle + 2 * Math.PI, 12);
+    expect(writtenLugs).toHaveLength(2);
+    writtenLugs.forEach((angle, i) => expect(desktopLugAngle(writtenPod, angle)).toBeCloseTo(locals[i]!, 12));
+    all(importRkt(saved).tree.components).filter(n => n.type === 'launchlug')
+      .forEach((child, i) => expect(child['angleOffset']).toBeCloseTo(locals[i]!, 12));
+  });
+
+  // Desktop's clamp reads +pi and -pi as the same direction; compare by angle.
+  const sameDirection = (a: number, b: number) => expect(Math.abs(reducePi(a - b))).toBeLessThan(1e-9);
+
+  it.each([[2 * Math.PI / 3, [Math.PI / 3, Math.PI / 2], -4 * Math.PI / 3], [-2 * Math.PI / 3, [-Math.PI / 3, -Math.PI / 2], 4 * Math.PI / 3]] as const)(
+  'keeps both compatible lugs on either pi boundary (pod %s, locals %s)', (podAngle, locals, expectedPod) => {
+    const imported = importRkt(file(pod(podAngle, lug(0) + lug(0))));
+    // Set the locals exactly: values read back from a file can be an ulp inside the boundary.
+    all(imported.tree.components).filter(n => n.type === 'launchlug').forEach((child, i) => { child['angleOffset'] = locals[i]; });
+    const saved = exportRkt({ name: 'Boundary lug frame', tree: imported.tree });
+    const doc = parseXml(saved, 'Invalid test export');
+    const writtenPod = Number(doc.querySelector('ExternalPod > RadialAngle')!.textContent);
+    const writtenLugs = Array.from(doc.querySelectorAll('LaunchLug > RadialAngle')).map(el => Number(el.textContent));
+    expect(writtenPod).toBeCloseTo(expectedPod, 12);
+    writtenLugs.forEach((angle, i) => expect(desktopLugAngle(writtenPod, angle)).toBeCloseTo(locals[i]!, 12));
+  });
+
+  it.each([Math.PI, -Math.PI].flatMap(pi => [[pi, Math.PI / 2], [Math.PI / 2, pi]]))(
+  'fits a lug at pi with either sign when choosing the pod frame (locals %s, %s)', (...locals) => {
+    const podAngle = 2 * Math.PI / 3;
+    const imported = importRkt(file(pod(podAngle, lug(0) + lug(0))));
+    all(imported.tree.components).filter(n => n.type === 'launchlug').forEach((child, i) => { child['angleOffset'] = locals[i]; });
+    const saved = exportRkt({ name: 'Default lug in a pod', tree: imported.tree });
+    const doc = parseXml(saved, 'Invalid test export');
+    const writtenPod = Number(doc.querySelector('ExternalPod > RadialAngle')!.textContent);
+    const writtenLugs = Array.from(doc.querySelectorAll('LaunchLug > RadialAngle')).map(el => Number(el.textContent));
+    expect(writtenPod).toBeCloseTo(podAngle - 2 * Math.PI, 12);
+    expect(writtenLugs).toHaveLength(2);
+    writtenLugs.forEach((angle, i) => sameDirection(desktopLugAngle(writtenPod, angle), locals[i]!));
+    all(importRkt(saved).tree.components).filter(n => n.type === 'launchlug')
+      .forEach((child, i) => sameDirection(child['angleOffset'] as number, locals[i]!));
+  });
+
+  it.each([0, -2 * Math.PI / 3, 2 * Math.PI / 3])('keeps the default positive pi lug on app round trip (pod %s)', angle => {
+    const imported = importRkt(file(pod(angle, lug(0))));
+    all(imported.tree.components).find(n => n.type === 'launchlug')!['angleOffset'] = Math.PI;
+    const saved = exportRkt({ name: 'Default lug angle', tree: imported.tree });
+    const reopened = all(importRkt(saved).tree.components).find(n => n.type === 'launchlug')!;
+    expect(reopened['angleOffset']).toBeCloseTo(Math.PI, 12);
+  });
+
+  it.each([-Math.PI, Math.PI, 3 * Math.PI / 2, 2 * Math.PI])('keeps the existing standalone lug wrap (local %s)', local => {
+    const imported = importRkt(file(lug(local)));
+    const saved = exportRkt({ name: 'Standalone lug', tree: imported.tree });
+    const writtenLug = Number(parseXml(saved, 'Invalid test export').querySelector('LaunchLug > RadialAngle')!.textContent);
+    expect(writtenLug).toBeCloseTo(Math.abs(local) > Math.PI ? reducePi(local) : local, 12);
+  });
+
+  it.each([[-Math.PI / 2, Math.PI / 2], [Math.PI / 2, -Math.PI / 2]])(
+  'falls back to the wrapped pod frame when no equivalent fits every lug (locals %s, %s)', (...locals) => {
+    const podAngle = -2 * Math.PI / 3;
+    const imported = importRkt(file(pod(podAngle, locals.map(local => lug(reducePi(podAngle + local))).join(''))));
+    const saved = exportRkt({ name: 'Incompatible lug frames', tree: imported.tree });
+    const doc = parseXml(saved, 'Invalid test export');
+    const writtenPod = Number(doc.querySelector('ExternalPod > RadialAngle')!.textContent);
+    const writtenLugs = Array.from(doc.querySelectorAll('LaunchLug > RadialAngle')).map(el => Number(el.textContent));
+    expect(writtenPod).toBeCloseTo(podAngle, 12);
+    expect(writtenLugs).toHaveLength(2);
+    writtenLugs.forEach((angle, i) =>
+      expect(desktopLugAngle(writtenPod, angle)).toBeCloseTo(locals[i]! < 0 ? Math.PI : locals[i]!, 12));
+    all(importRkt(saved).tree.components).filter(n => n.type === 'launchlug')
+      .forEach((child, i) => expect(child['angleOffset']).toBeCloseTo(locals[i]!, 12));
+  });
+
+  it.each([0, 1])('chooses nested pod frames independently of outer lugs (detachable %s)', detachable => {
+    const outer = -2 * Math.PI / 3;
+    const local = -Math.PI / 2;
+    const imported = importRkt(file(pod(outer, pod(0, lug(Math.PI / 2), detachable) + lug(reducePi(outer + local)))));
+    const saved = exportRkt({ name: 'Independent frames', tree: imported.tree });
+    const doc = parseXml(saved, 'Invalid test export');
+    const podAngles = Array.from(doc.querySelectorAll('ExternalPod > RadialAngle')).map(el => Number(el.textContent));
+    const lugAngles = Array.from(doc.querySelectorAll('LaunchLug > RadialAngle')).map(el => Number(el.textContent));
+    expect(podAngles[0]).toBeCloseTo(outer + 2 * Math.PI, 12);
+    expect(podAngles[1]).toBeCloseTo(0, 12);
+    expect(desktopLugAngle(podAngles[0]!, lugAngles[1]!)).toBeCloseTo(local, 12);
+    expect(desktopLugAngle(podAngles[1]!, lugAngles[0]!)).toBeCloseTo(Math.PI / 2, 12);
+    const reread = all(importRkt(saved).tree.components).filter(n => n.type === 'launchlug');
+    expect(reread[0]!['angleOffset']).toBeCloseTo(Math.PI / 2, 12);
+    expect(reread[1]!['angleOffset']).toBeCloseTo(local, 12);
+  });
+
+  it('converts zero and absent child angles rather than leaving them relative', () => {
+    const imported = importRkt(file(pod(1, finPart('FinSet', 0).replace('<RadialAngle>0</RadialAngle>', '')
+      + lug(0).replace('<RadialAngle>0</RadialAngle>', ''))));
+    const nodes = all(imported.tree.components);
+    const fin = nodes.find(n => n.type === 'trapezoidfinset')!;
+    expect(fin['rotation']).toBeCloseTo(-1, 12);
+    expect(nodes.find(n => n.type === 'launchlug')!['angleOffset']).toBeCloseTo(-1, 12);
+    fin['rotation'] = 0;
+    const saved = exportRkt({ name: 'Zero relative fin', tree: imported.tree });
+    expect(Number(parseXml(saved, 'Invalid test export').querySelector('FinSet > RadialAngle')!.textContent)).toBeCloseTo(1, 12);
+  });
+
+  it('keeps inner-tube radial direction and sibling parts outside pods unchanged', () => {
+    const inner = '<BodyTube><Name>Inner</Name><OD>10</OD><ID>9</ID><Len>60</Len><RadialLoc>5</RadialLoc><RadialAngle>0.4</RadialAngle></BodyTube>';
+    const imported = importRkt(file(pod(1, lug(1.2) + inner) + lug(0.7)));
+    const nodes = all(imported.tree.components);
+    expect(nodes.find(n => n.name === 'Inner')!['radialDirection']).toBeCloseTo(0.4, 12);
+    const lugs = nodes.filter(n => n.type === 'launchlug');
+    expect(lugs[0]!['angleOffset']).toBeCloseTo(0.2, 12);
+    expect(lugs[1]!['angleOffset']).toBeCloseTo(0.7, 12);
+    const saved = exportRkt({ name: 'Scope', tree: imported.tree });
+    const reopened = all(importRkt(saved).tree.components);
+    expect(reopened.find(n => n.name === 'Inner')!['radialDirection']).toBeCloseTo(0.4, 12);
+    expect(reopened.filter(n => n.type === 'launchlug')[1]!['angleOffset']).toBeCloseTo(0.7, 12);
+  });
+});
 
 describe('RockSim import and save fidelity', () => {
   it('round 4 sanitizes both names in the unmarked fin de-collision Caution', () => {
@@ -84,7 +352,7 @@ describe('RockSim import and save fidelity', () => {
     expect(r.noteTiers?.find(n => n.kind === 'I03.nonbulk-material')?.text).toMatch(/catalogue bulk density.*otherwise.*Cardboard/);
   });
 
-  it.each([0, 1])('C-F3-4 retains desktop and previous app relative pod angles (detachable %i)', detachable => {
+  it.each([0, 1])('A30-8 converts absolute RockSim pod angles to local angles (detachable %i)', detachable => {
     const children = fins('Fins', 1, 0.6) + fins('Tube fins', 1, 0.9, 'TubeFinSet')
       + '<LaunchLug><Name>Lug</Name><RadialAngle>1.1</RadialAngle></LaunchLug>'
       + '<BodyTube><Name>Offset tube</Name><IsInsideTube>1</IsInsideTube><RadialLoc>10</RadialLoc><RadialAngle>0.8</RadialAngle></BodyTube>'
@@ -92,9 +360,9 @@ describe('RockSim import and save fidelity', () => {
       + tube(fins('Nested fin', 1, 1.4)) + '</AttachedParts></ExternalPod>';
     const r = importRkt(xml(tube(`<ExternalPod><Name>Pod</Name><Detachable>${detachable}</Detachable>
       <RadialAngle>0.4</RadialAngle><RadialLoc>50</RadialLoc><AttachedParts>${tube(children)}</AttachedParts></ExternalPod>`)));
-    for (const [name, field, value] of [['Fins', 'rotation', 0.6], ['Tube fins', 'rotation', 0.9],
-      ['Lug', 'angleOffset', 1.1], ['Offset tube', 'radialDirection', 0.8], ['Nested', 'angleOffset', 1.2],
-      ['Nested fin', 'rotation', 1.4]] as const) expect(named(r, name)[field]).toBeCloseTo(value, 12);
+    for (const [name, field, value] of [['Fins', 'rotation', 0.2], ['Tube fins', 'rotation', 0.5],
+      ['Lug', 'angleOffset', 0.7], ['Offset tube', 'radialDirection', 0.8], ['Nested', 'angleOffset', 0.8],
+      ['Nested fin', 'rotation', 0.2]] as const) expect(named(r, name)[field]).toBeCloseTo(value, 12);
     const saved = save(r);
     const doc = parseXml(saved, 'saved');
     for (const [name, angle] of [['Fins', 0.6], ['Tube fins', 0.9], ['Lug', 1.1], ['Offset tube', 0.8],
@@ -103,8 +371,8 @@ describe('RockSim import and save fidelity', () => {
       expect(Number(el.querySelector(':scope > RadialAngle')?.textContent)).toBeCloseTo(angle, 12);
     }
     const again = importRkt(saved);
-    expect(named(again, 'Fins')['rotation']).toBeCloseTo(0.6, 12);
-    expect(named(again, 'Nested fin')['rotation']).toBeCloseTo(1.4, 12);
+    expect(named(again, 'Fins')['rotation']).toBeCloseTo(0.2, 12);
+    expect(named(again, 'Nested fin')['rotation']).toBeCloseTo(0.2, 12);
   });
 
   it('E-E3-1 warns only when measured-box mass is actually written', () => {
