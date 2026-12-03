@@ -207,7 +207,7 @@ Historical capture: `reference.ork` at app 0.195, before v1 (the fragment and li
   "fragment": "#d=1.vVjbbuM2EH3fryD0khZ…",
   "link": "https://mmrsim.mountainmanrockets.com/#d=1.vVjbbuM2EH3fryD0kh…",
   "notes": {
-    "import": { "text": "Loaded “Reference Rocket”.\nMotor “C6” loaded as Estes C6 … Check it is the motor you fly, or pick another via Browse motor database.", "severity": "warn" },
+    "import": { "text": "Loaded “Reference Rocket”.\nMotor “C6” loaded as Estes C6 … Check it is the motor you fly, or pick another via “Browse motors / import EX (.eng, .rse)…”.", "severity": "warn" },
     "analysis": [],
     "export": ["Motor selections were removed from the link: 1 on the opened motor set and 1 across 1 saved configuration (unmatched references included). Each selected motor's ejection delay went with it; mount ignition settings are kept."]
   },

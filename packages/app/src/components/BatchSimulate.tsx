@@ -1,4 +1,5 @@
 import { Note } from './Note.js';
+import { MOTOR_PICKER_LABEL } from '../services/motorPickerLabel.js';
 import { MotorFitMark, ThrustBalanceMark } from './ThrustBalanceNotes.js';
 import { LaunchOverrideWarning, type LaunchOverrideProps } from './LaunchOverrideWarning.js';
 import type { FlightOverrideSummary } from '../services/flightOverrideSummary.js';
@@ -927,7 +928,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
               + 'nothing is loaded on the stage and its weight was never taken out. Every row below '
               + 'flies that weight ON TOP of its own candidate, so every apogee here reads low, every '
               + 'rod speed reads low, and the optimum delays belong to a heavier rocket. Load a motor on '
-              + 'the design page first — Browse motor database takes an .eng or .rse file — and the app '
+              + `the design page first — ${MOTOR_PICKER_LABEL} takes an .eng or .rse file — and the app `
               + 'takes the stated weight back out before you sweep.'}
           </p>
         )}

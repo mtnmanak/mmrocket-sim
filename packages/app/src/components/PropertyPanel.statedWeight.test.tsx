@@ -84,7 +84,7 @@ describe('PropertyPanel — a stage still holding the file’s stated launch wei
     const text = note!.textContent!;
     expect(text).toContain('RASAero file');
     expect(text).toContain('M787');       // the motor whose weight is inside them
-    expect(text).toContain('Browse motor database');
+    expect(text).toContain('Browse motors / import EX (.eng, .rse)…');
     // House voice: it explains, it does not sell.
     expect(text).not.toMatch(/\bwe\b/i);
   });

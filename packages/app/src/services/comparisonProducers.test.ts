@@ -1,3 +1,10 @@
+// MTI r2 inventory review: motorMatch 10 -> 11 adds total-impulse difference
+// disclosure above 3% of the larger known value. Tests cover the exact boundary,
+// just above it with synthetic rows; this changes no selected motor.
+// MTI A30-11 inventory review: motorMatch 7 -> 10 adds current-version length
+// and total-mass comparisons (shorter/longer, less/more) to disclosure only.
+// motorMatch.test covers the inclusive 5 mm and 1 g/5% boundaries, missing
+// measurements and both unit systems. No selection or flight tolerance changed.
 // MTC r5 inventory review: motorMatch 6 -> 7 adds "rather than" to the
 // length disagreement note. It now requires a fitting considered alternative;
 // motorMatch.test covers delay-ranked/OOP candidates, no-fit silence, the
@@ -1046,7 +1053,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/rocksimMotorEvidence.ts': 3,
     'services/formatLoss.ts': 8,
     'services/noteExplanations.ts': 50,
-    'services/motorMatch.ts': 7,
+    'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     'tree/sanitize.ts': reviewedCensus.app['tree/sanitize.ts'] + 1,
     // UI r2: small-alpha display precision belongs only to Flight loads.

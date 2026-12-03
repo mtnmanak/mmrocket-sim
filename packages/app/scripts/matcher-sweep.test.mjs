@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { readVerifiedInput } from './matcher-sweep.input.mjs';
 import { matchDbMotor, MOTOR_DB } from '../src/services/motorDb.js';
 import { matchImportedMotor, resolveDbRow } from '../src/services/motorMatch.js';
+import { G80_EQUIVALENT, MOTOR_MATCH_POLICY as P } from '../src/services/motorMatchPolicy.js';
 
 it.each(['length', 'baseline', 'digest'])('census metadata describes the importer row with %s evidence', async evidence => {
   const base = { ...MOTOR_DB[0], manufacturerAbbrev: 'Estes', designation: 'C6W', commonName: 'C6',
@@ -42,7 +43,7 @@ it.each(['length', 'baseline', 'digest'])('census metadata describes the importe
   expect(loop).toContain('refs.push(');
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
   const refs = [];
-  await new AsyncFunction('lib', 'imported', 'cachedMatch', 'refs', loop)(lib, { configs: [{ id: 'one', motors: { mount: ref } }] }, cachedMatch, refs);
+  await new AsyncFunction('lib', 'imported', 'cachedMatch', 'refs', 'G80_EQUIVALENT', loop)(lib, { configs: [{ id: 'one', motors: { mount: ref } }] }, cachedMatch, refs, G80_EQUIVALENT);
   expect(refs).toHaveLength(1);
   expect(refs[0].id).toBe(evidence === 'length' ? 'short' : 'long');
   if (evidence === 'length') {
@@ -53,6 +54,64 @@ it.each(['length', 'baseline', 'digest'])('census metadata describes the importe
     expect(refs[0].rivals).toEqual(evidence === 'digest' ? [] : ['short']);
     expect(refs[0].designation).toBe('C6W');
   }
+});
+
+it.each([true, false])('records the G80 substitution reason only after a successful curve load: %s', async loaded => {
+  const original = { ...MOTOR_DB[0], motorId: P.estesG80, manufacturerAbbrev: 'Estes', designation: 'G80', commonName: 'G80', diameter: 29 };
+  const target = { ...original, motorId: P.aeroTechG80, manufacturerAbbrev: 'AeroTech', designation: 'G80T' };
+  const rival = { ...original, motorId: 'rival', manufacturerAbbrev: 'Other', length: original.length + 10 };
+  const catalogue = [original, target, rival];
+  const ref = { designation: 'G80', manufacturer: '', diameter: 0.029, length: 0, delay: 7 };
+  const lib = { MOTOR_DB: catalogue, resolveDbRow: ref => resolveDbRow(ref, { catalogue }) };
+  const how = lib.resolveDbRow(ref).how;
+  expect(how.curveEquivalent.motorId).toBe(target.motorId);
+  expect(how.rivals.length).toBeGreaterThan(0);
+  const cachedMatch = loaded ? ref => matchImportedMotor(ref, { catalogue, exMotors: [], fetchSpec: async m => ({
+    designation: m.designation, diameter: 0.029, length: m.length / 1000, cgX: 0.035,
+    ejectionDelay: 7, times: [0, 1], thrusts: [0, 1], masses: [0.02, 0.01],
+  }) }) : async () => ({ note: 'curve unavailable', missing: 'curve' });
+  const worker = readFileSync(new URL('./matcher-sweep.worker.mjs', import.meta.url), 'utf8');
+  const loop = worker.slice(worker.indexOf('      for (const [ci, cfg]'), worker.indexOf('      const groupKey'));
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+  const refs = [];
+  await new AsyncFunction('lib', 'imported', 'cachedMatch', 'refs', 'G80_EQUIVALENT', loop)(lib,
+    { configs: [{ id: 'one', motors: { mount: ref } }] }, cachedMatch, refs, G80_EQUIVALENT);
+  expect(refs[0].id).toBe(loaded ? target.motorId : original.motorId);
+  expect(refs[0].reason).toBe(loaded ? G80_EQUIVALENT : how.reason);
+  expect(refs[0].loaded).toBe(loaded);
+  expect(refs[0].rivals).toEqual(loaded ? [] : how.rivals.map(m => m.motorId));
+});
+
+it('catalogue census has a maintained runner with its command and population', () => {
+  const runner = readFileSync(new URL('./matcher-sweep.catalogue-run.mjs', import.meta.url), 'utf8');
+  expect(runner).toContain('--experimental-loader ./packages/app/scripts/matcher-sweep.loader.mjs');
+  expect(runner).toContain('Unit: unique (maker or makerless, lower-case designation) keys');
+  expect(runner).toContain('...catalogueRivalCensus(before, after)');
+  expect(runner).toContain("process.argv[2] ?? join(tmpdir(), 'catalogue-rivals.json')");
+  expect(runner).not.toContain('.lane/');
+});
+
+it('catalogue census includes makerless length lookups and counts keys separately from requests', async () => {
+  const { catalogueRivalCensus } = await import('./matcher-sweep.catalogue.mjs');
+  const row = { ...MOTOR_DB[0], designation: 'C6W', commonName: 'C6', manufacturerAbbrev: 'Estes', diameter: 18, length: 70 };
+  const rival = { ...row, motorId: 'rival', length: 74 };
+  const before = { MOTOR_DB: [row], displayDesignation: name => name,
+    matchDbMotor: () => ({ motor: row, rivals: [] }) };
+  const calls = [];
+  const after = { ...before, MOTOR_DB: [row, rival], matchDbMotor: (name, diameter, catalogue, maker, _context, _units, _outcome, identity) => {
+    expect(catalogue).toBe(after.MOTOR_DB);
+    calls.push({ name, diameter, maker, length: identity.lengthMm });
+    return { motor: row, rivals: maker === undefined && identity.lengthMm ? [rival] : [] };
+  } };
+  const result = catalogueRivalCensus(before, after);
+  expect(calls).toHaveLength(24); // two names, two makers, two diameters, three lengths (absent/70/74)
+  expect(result.lookups).toBe(24);
+  expect(result.designationKeys).toBe(4);
+  expect(result.keysGainingRivals).toBe(2);
+  expect(result.lookupsGainingRivals).toBe(8);
+  expect(result.scopes['makerless/with-length'].lookupsGainingRivals).toBe(8);
+  expect(result.scopes['named/no-length'].lookupsGainingRivals).toBe(0);
+  expect(result.changedPicks).toEqual([]);
 });
 
 it('refuses corpus bytes changed after manifest creation or between baseline and current reads', () => {

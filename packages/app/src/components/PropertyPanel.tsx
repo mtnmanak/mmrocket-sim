@@ -2171,7 +2171,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             “{node[OVERRIDE_INCLUDES_MOTOR] as string}” it names — that
             motor matched no motor in the motor database when the file was imported, so nothing
             could take it out. Load a motor of that name and the app takes its weight back out
-            first, and any other motor clears these figures instead; Browse motor database on
+            first, and any other motor clears these figures instead; “Browse motors / import EX (.eng, .rse)…” on
             Motors &amp; Configuration takes an .eng or .rse file. Type your own figure here instead and {statedLaunchCopy.mine} —{' '}
             {statedLaunchCopy.enter}.
           </Note>

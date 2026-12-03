@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
-import { MotorPicker } from './MotorPicker.js';
+import { MotorPicker, MOTOR_PICKER_LABEL } from './MotorPicker.js';
 import * as motorLoad from '../services/motorLoad.js';
 
 /**
@@ -55,6 +55,11 @@ const quickPicks = (): HTMLSelectElement | null =>
     HTMLSelectElement | null;
 
 const options = (): string[] => [...(quickPicks()?.options ?? [])].map((o) => o.textContent ?? '');
+
+it('renders the exported label used by motor import notes', () => {
+  render({ boreMm: 18, showQuickPicks: false });
+  expect(host.querySelector('button.file-btn')?.textContent?.trim()).toBe(`🔎 ${MOTOR_PICKER_LABEL}`);
+});
 
 it.each(['failure', 'cancel', 'changed delay'])('r5 reports browser selection loading until %s', async outcome => {
   let fail!: (error: Error) => void;

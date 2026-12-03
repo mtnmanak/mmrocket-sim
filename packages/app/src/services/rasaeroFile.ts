@@ -1,4 +1,5 @@
 import { noteField } from './noteField.js';
+import { MOTOR_PICKER_LABEL } from './motorPickerLabel.js';
 import { recordCurrentPlacement } from './legacyPositionCheck.js';
 import { MAX_MACH_ALT_ROWS } from './machAltLimits.js';
 import { cautionNote, noteFlags } from './importNotes.js';
@@ -1851,7 +1852,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       + `— these stages keep the computed ${noticeQuantity('length', 0.002, units, { preserveSmall: false })}-wall mass and CG: ${skipped.join(' ')}`] : []),
     ...(motorless.length ? ['Applied WITH the motor still included, because the file’s motor could not be loaded '
       + `— nothing is loaded on those stages, so the figure is right for the rocket as it `
-      + `stands here: ${motorless.join(' ')} If you load that motor later — Browse motor database takes `
+      + `stands here: ${motorless.join(' ')} If you load that motor later — ${MOTOR_PICKER_LABEL} takes `
       + 'an .eng or .rse file — the app takes its weight back out of the stage mass and CG first, so it '
       + 'is never counted twice.'] : []),
   ];

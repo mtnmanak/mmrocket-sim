@@ -12,6 +12,7 @@ import { toOrkMotor } from './orkExportMotors.js';
 import { savedConfigLabel } from '../model/design.js';
 import { bundledSimFiles, NoPublishedCurveError } from './thrustcurve.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS, noticeQuantity } from '../prefs/units.js';
+import { MOTOR_PICKER_LABEL } from '../components/MotorPicker.js';
 
 /** A .ork <motor> block as the importer hands it over. SI: metres, seconds. */
 const ref = (over: Partial<OrkMotorRef> = {}): OrkMotorRef => ({
@@ -53,6 +54,166 @@ it('puts the mount count after the real closing quote when a file name contains 
 const spec = (designation: string, ejectionDelay: number): MotorSpec => ({
   designation, diameter: 0.018, length: 0.07,
   times: [0, 1], thrusts: [0, 0], masses: [0.02, 0.01], cgX: 0.035, ejectionDelay,
+});
+
+describe('in-production motor notice (A30-11)', () => {
+  const old = dbEntry({ motorId: 'old', manufacturerAbbrev: 'AeroTech', designation: 'C6W',
+    length: 100, totalWeightG: 200, propInfo: 'White Lightning', availability: 'OOP' });
+  const current = { ...old, motorId: 'current', designation: 'HP-C6W', length: 80, availability: 'regular' };
+  const file = ref({ designation: old.designation, manufacturer: old.manufacturerAbbrev, length: old.length / 1000 });
+  const fetchSpec = async (m: MotorDbEntry, delay: number) => spec(m.designation, delay);
+
+  it('finds a shipped OOP/current pair at runtime and keeps the digest-owned original', async () => {
+    const a = MOTOR_DB.find(m => m.availability === 'OOP' && [resolveDbRow(ref({ designation: m.designation,
+      manufacturer: m.manufacturerAbbrev, diameter: m.diameter / 1000, length: m.length / 1000 }),
+    { catalogue: MOTOR_DB }).how].filter(how => how?.motor.motorId === m.motorId)[0]?.productionAlternatives?.length)!;
+    expect(a).toBeDefined();
+    const input = ref({ designation: a.designation, manufacturer: a.manufacturerAbbrev,
+      diameter: a.diameter / 1000, length: a.length / 1000, digest: 'owned' });
+    const b = resolveDbRow(input, { catalogue: MOTOR_DB }, [a.motorId]).how!.productionAlternatives![0]!;
+    const result = await matchImportedMotor(input, {
+      catalogue: MOTOR_DB, fetchSpec, digestOwners: async () => [a.motorId],
+    });
+    expect(result.motor?.meta.motorId).toBe(a.motorId);
+    expect(result.openNote).toContain(`also makes the in-production ${b.designation}`);
+    if (Number.isFinite(a.length) && a.length > 0 && Number.isFinite(b.length) && b.length > 0
+        && Math.abs(a.length - b.length) > 5) {
+      expect(result.openNote).toContain(noticeQuantity('motorDimensions', b.length / 1000, INITIAL_UNITS, { parenthesized: true }));
+    }
+    expect(result.motor?.openNote).toBe(result.openNote);
+  });
+
+  it.each([INITIAL_UNITS, IMPERIAL_UNITS])('formats dimensions and the length difference in the chosen units: %j', async units => {
+    const result = await matchImportedMotor(file, { catalogue: [old, current], fetchSpec, units });
+    expect(result.motor?.meta.motorId).toBe(old.motorId);
+    expect(result.openNote).toContain(`${noticeQuantity('motorDimensions', 0.08, units, { parenthesized: true })}, ${noticeQuantity('motorDimensions', 0.02, units, { parenthesized: true })} shorter`);
+    expect(result.openNote).toContain(`pick it via “${MOTOR_PICKER_LABEL}” if that is the motor you fly`);
+    expect(result.openNote).not.toContain('Browse motor database');
+    const massive = await matchImportedMotor(file, { catalogue: [old, { ...current, totalWeightG: 220 }], fetchSpec, units });
+    expect(massive.openNote).toContain(`${noticeQuantity('mass', 0.02, units, { parenthesized: true })} more total mass`);
+  });
+
+  it.each(['production', 'length'] as const)('disambiguates the loaded row against a named %s alternative', async kind => {
+    const { unconfirmedMatchNote } = await import('./motorMatch.js');
+    const loaded = { ...old, designation: 'HP-C6W' };
+    const alternative = { ...current, designation: 'C6W' };
+    const note = unconfirmedMatchNote({ ...file, designation: loaded.designation,
+      length: kind === 'length' ? alternative.length / 1000 : loaded.length / 1000 }, loaded, {
+      motor: loaded, tier: 0, rivals: [],
+      ...(kind === 'production' ? { productionAlternatives: [alternative] } : { lengthAlternatives: [alternative] }),
+    });
+    expect(note).toContain('loaded as AeroTech HP-C6W (');
+    expect(note).toContain(kind === 'production' ? 'also makes the in-production C6W (' : 'which fits C6W rather than the loaded HP-C6W');
+  });
+
+  it.each([false, true])('finds current versions outside the relaxed retry length filter (digest-owned: %s)', async owned => {
+    const input = { ...file, diameter: 0.020, ...(owned ? { digest: 'owned' } : {}) };
+    const result = await matchImportedMotor(input, { catalogue: [old, current], fetchSpec,
+      digestOwners: async () => owned ? [old.motorId] : [] });
+    expect(result.motor?.meta.motorId).toBe(old.motorId);
+    expect(result.openNote).toContain('The file gives a motor diameter');
+    expect(result.openNote).toContain('also makes the in-production HP-C6W');
+    expect(result.openNote?.match(/[Dd]ifferent motors? can change thrust, mass and flight results\./g)).toHaveLength(1);
+  });
+
+  it.each([
+    { length: 105, totalWeightG: 190, delays: '7,3,5', absent: ['longer', 'total mass', 'delays offered'] },
+    { length: 105.001, totalWeightG: 189.999, delays: '3,7', present: ['longer', 'less total mass', 'delays offered: 3,7'] },
+    { totalWeightG: 211, present: ['more total mass'] },
+    { totalWeightG: 0, length: NaN, delays: undefined, absent: ['total mass', 'shorter', 'delays offered'] },
+  ])('reports only meaningful differences: %j', async ({ absent = [], present = [], ...over }) => {
+    const result = await matchImportedMotor(file, { catalogue: [old, { ...current, length: old.length, ...over }], fetchSpec });
+    expect(result.openNote).toContain('in-production');
+    for (const text of absent) expect(result.openNote).not.toContain(text);
+    for (const text of present) expect(result.openNote).toContain(text);
+  });
+
+  it.each([1, 1.001])('uses both the 1 g and 5 percent mass thresholds: %s', async delta => {
+    const small = { ...old, totalWeightG: 10 };
+    const result = await matchImportedMotor(file, { catalogue: [small, { ...current, totalWeightG: 10 - delta }], fetchSpec });
+    expect(result.openNote?.includes('less total mass')).toBe(delta > 1);
+  });
+
+  it.each([
+    { availability: 'OOP' }, { manufacturerAbbrev: 'Other' }, { commonName: 'C7', designation: 'HP-C7W' },
+    { designation: 'HP-C6T' }, { diameter: 29 }, { type: 'hybrid' }, { propInfo: 'Blue Thunder' },
+  ])('does not offer a different motor as the current version: %j', async over => {
+    const result = await matchImportedMotor(file, { catalogue: [old, { ...current, ...over }], fetchSpec });
+    expect(result.motor?.meta.motorId).toBe(old.motorId);
+    expect(result.openNote).toBeUndefined();
+  });
+
+  it('does not add the notice to an in-production load', async () => {
+    const catalogue = [old, current, { ...current, motorId: 'occasional', designation: 'C6W-7', availability: 'occasional' }];
+    const input = { ...file, designation: current.designation };
+    expect(resolveDbRow(input, { catalogue }).how?.productionAlternatives).toBeUndefined();
+    const result = await matchImportedMotor(input, { catalogue, fetchSpec });
+    expect(result.motor?.meta.motorId).toBe(current.motorId);
+    expect(result.openNote).toBeUndefined();
+  });
+
+  it.each([2, 3, 4])('bounds multiple candidates and escapes catalogue text: %s', async count => {
+    const maker = 'AeroTech\n<maker>';
+    const catalogue = [{ ...old, manufacturerAbbrev: maker }, ...Array.from({ length: count }, (_, i) => ({
+      ...current, motorId: `new-${i}`, manufacturerAbbrev: maker, designation: `HP-C6W-${i + 1}\n`, delays: '3,7\n<delay>',
+    }))];
+    const result = await matchImportedMotor({ ...file, manufacturer: maker }, { catalogue, fetchSpec });
+    expect(result.openNote).toContain('HP-C6W-1');
+    expect(result.openNote).toContain('HP-C6W-2');
+    if (count > 2) expect(result.openNote).toContain(`and ${count - 2} other${count === 3 ? '' : 's'};`);
+    expect(result.openNote).not.toContain('and 1 others');
+    expect(result.openNote).toContain(`pick one via “${MOTOR_PICKER_LABEL}” if that is the motor you fly`);
+    expect(result.openNote).not.toContain('HP-C6W-3');
+    expect(result.openNote).not.toContain('\n<maker>');
+    expect(result.openNote).not.toContain('\n<delay>');
+    expect(result.openNote).not.toContain('\n');
+  });
+
+  it.each([0.08, 0.1])('names a production alternative once with one consequence at file length %s', async length => {
+    const input = { ...file, length, ...(length === 0.1 ? { designation: 'C6', manufacturer: '' } : {}) };
+    const result = await matchImportedMotor(input, { catalogue: [old, current], fetchSpec });
+    expect(result.motor?.meta.motorId).toBe(old.motorId);
+    expect(result.openNote?.match(/HP-C6W/g)).toHaveLength(1);
+    expect(result.openNote?.match(/Different motors can change thrust, mass and flight results\./g)).toHaveLength(1);
+    expect(result.openNote).toContain('Check it is the motor you fly');
+  });
+
+  it.each(['other', 'unread', 'oopGuess', 'rival', 'reason', 'length', 'none'])('retains a general remedy with another warning: %s', async warning => {
+    const { unconfirmedMatchNote } = await import('./motorMatch.js');
+    const input = { ...file, ...(warning === 'other' ? { manufacturer: 'Other' } : {}),
+      ...(warning === 'oopGuess' ? { manufacturer: '' } : {}), ...(warning === 'length' ? { length: 0.08 } : {}) };
+    const note = unconfirmedMatchNote(input, old, { motor: old, tier: warning === 'unread' ? 4 : 2,
+      rivals: warning === 'rival' ? [{ ...current, motorId: 'rival', designation: 'C6T' }] : [],
+      ...(warning === 'reason' ? { reason: 'Check the recorded identity.' } : {}),
+      ...(warning === 'length' ? { lengthAlternatives: [{ ...current, motorId: 'length', designation: 'C6V' }] } : {}),
+      productionAlternatives: [current] });
+    expect(note?.includes('Check it is the motor you fly')).toBe(warning !== 'none');
+    expect(note?.match(/Different motors can change thrust, mass and flight results\./g)).toHaveLength(1);
+  });
+
+  it('preserves catalogue text when deduplicating consequence sentences', async () => {
+    const { unconfirmedMatchNote } = await import('./motorMatch.js');
+    const designation = 'HP-C6W Different motors can change thrust, mass and flight results.';
+    const note = unconfirmedMatchNote(file, old, { motor: old, tier: 0, rivals: [],
+      productionAlternatives: [{ ...current, designation }] });
+    expect(note).toContain(`in-production ${designation} (`);
+  });
+
+  it('keeps a production alternative only counted rather than named by the length note', async () => {
+    const { unconfirmedMatchNote } = await import('./motorMatch.js');
+    const note = unconfirmedMatchNote({ ...file, length: 0.08 }, old, { motor: old, tier: 0, rivals: [],
+      lengthAlternatives: [{ ...current, motorId: 'a', designation: 'C6A' },
+        { ...current, motorId: 'b', designation: 'C6B' }, current], productionAlternatives: [current] });
+    expect(note).toContain('which fits C6A; C6B; and 1 other');
+    expect(note).toContain(`also makes the in-production ${current.designation}`);
+  });
+
+  it.each([0.03, 0.03001])('names total impulse only beyond a 3 percent difference: %s', async difference => {
+    const result = await matchImportedMotor(file, { catalogue: [{ ...old, totImpulseNs: 100 },
+      { ...current, totImpulseNs: 100 * (1 - difference) }], fetchSpec });
+    expect(result.openNote?.includes('less total impulse')).toBe(difference > 0.03);
+  });
+
 });
 
 describe('same-impulse motor rivals (A30-4)', () => {
@@ -128,6 +289,7 @@ describe('file motor length preference (A30-4 round 2)', () => {
     const result = await matchImportedMotor(input, { catalogue, fetchSpec });
     expect(result.motor?.meta.motorId).toBe(short.motorId);
     expect(result.openNote).toContain("file's motor length");
+    expect(result.openNote).toContain('Different motors can change thrust, mass and flight results.');
     expect(result.openNote).not.toContain('Check the motor you intend to fly.');
     expect(result.openNote?.match(/Check it is the motor you fly/g)).toHaveLength(1);
     expect(result.openNote).not.toContain('C6W');
@@ -198,7 +360,7 @@ describe('file motor length preference (A30-4 round 2)', () => {
     const input = ref({ designation: 'K700', manufacturer: 'AMW', length: 0.43, matchContext: { source: 'ork', explicitDelay: 5 } });
     const how = resolveDbRow(input, { catalogue: [loaded, alternative] }).how;
     expect(how?.motor.motorId).toBe(P.blackBearK700);
-    expect(how?.lengthAlternative?.motorId).toBe(alternative.motorId);
+    expect(how?.lengthAlternatives?.map(m => m.motorId)).toEqual([alternative.motorId]);
     expect(how?.reason ?? '').not.toContain('kept');
     const result = await matchImportedMotor(input, { catalogue: [loaded, alternative], fetchSpec });
     expect(result.openNote).toContain('which fits BB-54-1400');
@@ -228,6 +390,26 @@ describe('file motor length preference (A30-4 round 2)', () => {
     const resolved = resolveDbRow(file, { catalogue: [first, short, { ...short, motorId: 'third', length: 74 }] });
     expect(resolved.dbMatch?.motorId).toBe(first.motorId);
     expect(resolved.how?.reason).toBeUndefined();
+  });
+
+  it.each([2, 3, 4])('names fitting length alternatives with a two-name limit: %s', async count => {
+    const alternatives = Array.from({ length: count }, (_, i) => ({ ...short, motorId: `fit-${i}`, designation: `C6T-${i + 1}` }));
+    const result = await matchImportedMotor(file, { catalogue: [first, ...alternatives], fetchSpec });
+    expect(result.motor?.meta.motorId).toBe(first.motorId);
+    expect(result.openNote).toContain('which fits C6T-1; C6T-2');
+    expect(result.openNote).toContain(count > 2 ? `and ${count - 2} other${count === 3 ? '' : 's'} rather than` : 'C6T-2 rather than');
+    expect(result.openNote?.split('which fits')[1]).not.toContain('C6T-3');
+  });
+
+  it.each(['tier', 'named', 'direct'] as const)('searches the full admitted set for length alternatives across %s ranking', async scope => {
+    const input = { ...file, manufacturer: scope === 'direct' ? 'Kosdon' : 'AeroTech',
+      designation: scope === 'named' ? 'C6-5' : 'C6' };
+    const loaded = { ...first, manufacturerAbbrev: input.manufacturer,
+      designation: scope === 'tier' ? 'HP-C6' : scope === 'named' ? 'C6' : 'C6W' };
+    const fitting = { ...short, manufacturerAbbrev: scope === 'direct' ? 'KBA' : 'AeroTech' };
+    const result = await matchImportedMotor(input, { catalogue: [loaded, fitting], fetchSpec });
+    expect(result.motor?.meta.motorId).toBe(loaded.motorId);
+    expect(result.openNote).toContain(`which fits ${fitting.designation} rather than`);
   });
 
   it('does not override tier alone', () => {
@@ -402,17 +584,18 @@ describe('file motor length preference (A30-4 round 2)', () => {
   it.each([false, true])('names the fitting original G80 after successfully loading its curve equivalent unless a digest establishes it: %s', async digestPicked => {
     const original = dbEntry({ motorId: P.estesG80, designation: 'G80', commonName: 'G80', diameter: 29, length: 128 });
     const target = { ...original, motorId: P.aeroTechG80, manufacturerAbbrev: 'AeroTech', designation: 'G80T', length: 124 };
+    const other = { ...original, motorId: 'other-g80', manufacturerAbbrev: 'Roadrunner', designation: 'G80R', length: 132 };
     const input = ref({ designation: 'G80', manufacturer: '', diameter: 0.029, length: 0.132, delay: 7,
       ...(digestPicked ? { digest: 'synthetic' } : {}) });
     const fetch = vi.fn(async (m: MotorDbEntry, delay: number) => ({ ...spec(m.designation, delay),
       diameter: m.diameter / 1000, length: m.length / 1000 }));
-    const result = await matchImportedMotor(input, { catalogue: [original, target], fetchSpec: fetch,
+    const result = await matchImportedMotor(input, { catalogue: [original, target, other], fetchSpec: fetch,
       digestOwners: async () => digestPicked ? [original.motorId] : [] });
     expect(fetch).toHaveBeenCalledWith(target, 7, input.digest);
     expect(result.motor?.meta.motorId).toBe(target.motorId);
     expect(result.openNote).toContain("Estes' G80 has no published thrust curve");
     if (digestPicked) expect(result.openNote).not.toContain('The file gives this motor as');
-    else expect(result.openNote).toContain(`The file gives this motor as ${noticeQuantity('motorDimensions', 0.132, INITIAL_UNITS)} long, which fits G80 rather than the loaded G80T (${noticeQuantity('motorDimensions', 0.124, INITIAL_UNITS)}).`);
+    else expect(result.openNote).toContain(`The file gives this motor as ${noticeQuantity('motorDimensions', 0.132, INITIAL_UNITS)} long, which fits G80; G80R rather than the loaded G80T (${noticeQuantity('motorDimensions', 0.124, INITIAL_UNITS)}).`);
   });
 
   it('retains a complete impulse-prefix identity despite a disagreeing primary length', () => {
@@ -666,7 +849,7 @@ describe('matchImportedMotor — catalogue matching', () => {
       fetchSpec: async () => { throw new NoPublishedCurveError('C6'); },
     });
     expect(res.note).toBe('Motor “C6” is in the motor database but has no thrust curve — thrustcurve.org publishes'
-      + ' none for it. Import its .eng/.rse via Browse motor database.');
+      + ` none for it. Import its .eng/.rse via “${MOTOR_PICKER_LABEL}”.`);
     expect(res.missing).toBe('curve');
   });
 
@@ -859,28 +1042,32 @@ describe('matchImportedMotor against the shipped catalog', () => {
     const open = (r: OrkMotorRef) => matchImportedMotor(r, { fetchSpec: async (m) => spec(m.designation, r.delay) });
 
     it('another maker’s motor than the file names — and a Save writes the row’s maker', async () => {
-      // Wildman_2stage.rkt: Cesaroni catalogues no K1075, and RockSim 11's own
-      // motor list has K1075SK under Animal Motor Works only.
-      const res = await open(rkt('K1075-SK', 'Cesaroni Technology Inc.', Infinity));
-      expect(res.motor?.meta.manufacturer).toBe('AMW');
-      expect(res.openNote).toBe('Motor “K1075-SK”: the file names Cesaroni Technology Inc., but it loaded as '
-        + 'AMW 2245K1075-P (54 mm [2.126 in], 2245.1 Ns, Skidmark) — the motor the database matched to it. '
-        + 'Check it is the motor you fly, or pick another via Browse motor database.');
+      const row = dbEntry({ manufacturerAbbrev: 'AeroTech', designation: 'C6W', totImpulseNs: 10 });
+      const res = await matchImportedMotor(rkt('C6W', 'Other maker', Infinity), {
+        catalogue: [row], fetchSpec: async m => spec(m.designation, Infinity),
+      });
+      expect(res.motor?.meta.manufacturer).toBe(row.manufacturerAbbrev);
+      expect(res.openNote).toBe('Motor “C6W”: the file names Other maker, but it loaded as '
+        + 'AeroTech C6W (18 mm [0.709 in], 10 Ns) — the motor the database matched to it. '
+        + `Check it is the motor you fly, or pick another via “${MOTOR_PICKER_LABEL}”.`);
       // The motor carries it, so applying its configuration says it again.
       expect(res.motor?.openNote).toBe(res.openNote);
-      // Not “Cesaroni Technology Inc.” beside “2245K1075-P”: that pair names no
-      // motor, and desktop OpenRocket filters on the maker strictly.
+      // Saving must use the loaded row's maker rather than the unconfirmed one.
       expect(res.motor?.meta.orkManufacturer).toBeUndefined();
     });
 
     it('one of two motors that match equally well', async () => {
-      const res = await open(rkt('H123-SK', 'CTI'));
-      expect(res.openNote).toBe('Motor “H123-SK” loaded as Cesaroni H123-12A (29 mm [1.142 in], 176.5 Ns, Skidmark). '
-        + 'Another motor matches it as well: Cesaroni H123-14A (38 mm [1.496 in], 232.4 Ns, Skidmark). '
+      const row = dbEntry({ manufacturerAbbrev: 'AeroTech', designation: 'C6W', totImpulseNs: 10 });
+      const rival = { ...row, motorId: 'rival', designation: 'C6T', diameter: 24, totImpulseNs: 12 };
+      const res = await matchImportedMotor(rkt('C6', 'AT'), {
+        catalogue: [row, rival], fetchSpec: async m => spec(m.designation, 7),
+      });
+      expect(res.openNote).toBe('Motor “C6” loaded as AeroTech C6W (18 mm [0.709 in], 10 Ns). '
+        + 'Another motor matches it as well: AeroTech C6T (24 mm [0.945 in], 12 Ns). '
         + 'Different motors can change thrust, mass and flight results. '
-        + 'Check it is the motor you fly, or pick another via Browse motor database.');
+        + `Check it is the motor you fly, or pick another via “${MOTOR_PICKER_LABEL}”.`);
       // The file's own maker IS the row's, so it is kept for Save.
-      expect(res.motor?.meta.orkManufacturer).toBe('CTI');
+      expect(res.motor?.meta.orkManufacturer).toBe('AT');
     });
 
     it('an out-of-production motor for a file that names no maker', async () => {
@@ -1100,7 +1287,7 @@ describe('imported EX library matching — @atestani, TRF #162, 2026-10-06', () 
     const result = await matchImportedMotor(fileRef(), { ...deps, exMotors: [ex, { ...ex, motorId: ex.motorId + '~2' }] });
     expect(result.motor?.spec).toEqual(before.motor?.spec);
     expect(result.motor?.meta).toEqual(before.motor?.meta);
-    const sentence = ' Your imported EX motors include 2 that match it (Enerjet F67 [ex:enerjet-f67]; Enerjet F67 [ex:enerjet-f67~2]); pick one via Browse motor database.';
+    const sentence = ` Your imported EX motors include 2 that match it (Enerjet F67 [ex:enerjet-f67]; Enerjet F67 [ex:enerjet-f67~2]); pick one via “${MOTOR_PICKER_LABEL}”.`;
     if (withCatalogue) {
       // The EX sentence closes the note's first line; fileRef's digest names
       // none of the F67's bundled files, which the note's later line says.
@@ -1286,6 +1473,28 @@ describe('matchImportedMotor while the catalogue changes under it', () => {
     const result = await pending;
     expect(result.motor?.meta.motorId).toBe(before.motorId);
     expect(result.openNote).toContain('Other propellant');
+    expect(fetchSpec).toHaveBeenCalledTimes(2);
+  });
+
+  it('a check that adds a current version refreshes the note for a digest-owned OOP motor', async () => {
+    const original = MOTOR_DB[0]!;
+    const before = { ...original, availability: 'OOP', designation: 'C6W', commonName: 'C6' };
+    changing(before);
+    const alternative = { ...before, motorId: 'new-current-version', designation: 'HP-C6W', availability: 'occasional' };
+    const { fetchSpec, release } = deferred();
+    const pending = matchImportedMotor(ref({ designation: before.designation, manufacturer: before.manufacturerAbbrev,
+      diameter: before.diameter / 1000, length: before.length / 1000, digest: 'owned' }), {
+      fetchSpec, exMotors: [], digestOwners: async () => [before.motorId],
+    });
+    // Let digest ownership settle and the first curve load start before the check.
+    await vi.waitFor(() => expect(fetchSpec).toHaveBeenCalledOnce());
+    setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(),
+      liveCount: MOTOR_DB.length + 1, added: [alternative], removed: [], rejected: [],
+      changed: [{ motorId: before.motorId, before: original, after: before, fields: ['availability', 'designation', 'commonName'] }] });
+    release();
+    const result = await pending;
+    expect(result.motor?.meta.motorId).toBe(before.motorId);
+    expect(result.openNote).toContain('also makes the in-production HP-C6W');
     expect(fetchSpec).toHaveBeenCalledTimes(2);
   });
 
