@@ -3454,11 +3454,12 @@ describe('.ork <preset> — the catalogue link round-trips', () => {
     const linkedHere = importOrk(ring, { presets });
     expect(flatten(linkedHere.tree.components).find((c) => c.type === 'centeringring')!['presetPartNo'])
       .toBe('CR-3.90-54mm');
-    expect(save(linkedHere.tree), 'the desktop link did not survive a save').toContain(desktop);
-    expect(save(importOrk(ring).tree), 'the desktop link did not survive a save').toContain(desktop);
+    const marked = desktop.replace('/>', ' mmrsim-kept="1"/>');
+    expect(save(linkedHere.tree), 'the desktop link did not survive a save').toContain(marked);
+    expect(save(importOrk(ring).tree), 'the desktop link did not survive a save').toContain(marked);
   });
 
-  it('an unchanged desktop link to a part this catalogue lacks keeps its identity', async () => {
+  it('an unmarked app link to a missing catalogue part keeps identity only with explicit mass', async () => {
     // SS Wild Bash 20260623v0.ork carries a Rail-Buttons.com RB1515S; the
     // app has no rail-button catalogue, so it cannot link it — but desktop can.
     const desktop = '<preset type="RAIL_BUTTON" manufacturer="Rail-Buttons.com" partno="RB1515S" digest="30ddc4df54063b9aacb3b58b916581c4"/>';
@@ -3472,7 +3473,10 @@ describe('.ork <preset> — the catalogue link round-trips', () => {
     const opened = importOrk(xml, { presets: await loadPresets() });
     const button = flatten(opened.tree.components).find((c) => c.type === 'railbutton')!;
     expect(button['presetPartNo']).toBeUndefined(); // not linked here
-    expect(save(opened.tree)).toContain(desktop);
+    // This fixture is app-written and unmarked, so its blank mass has no proof.
+    expect(save(opened.tree)).toContain(desktop.replace(/digest="[^"]*"/, 'digest=""'));
+    button['overrideMass'] = 0.02;
+    expect(save(opened.tree)).toContain(desktop.replace('/>', ' mmrsim-kept="1"/>'));
   });
 
   describe('a new pick or Detach retires desktop’s link with the old one', () => {
@@ -3483,7 +3487,7 @@ describe('.ork <preset> — the catalogue link round-trips', () => {
         .replace(/(<parachute>\s*<name>Main<\/name>\s*<id>[^<]*<\/id>)/, `$1${desktop}`);
       const presets = await loadPresets();
       const opened = importOrk(xml, { presets });
-      expect(save(opened.tree)).toContain(desktop);
+      expect(save(opened.tree)).toContain(desktop.replace('/>', ' mmrsim-kept="1"/>'));
       return { opened, presets, chute: chuteIn(opened.tree) };
     };
 

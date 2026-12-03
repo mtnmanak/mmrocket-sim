@@ -472,7 +472,9 @@ describe('PropertyPanel — clearing a field', () => {
     expect(patches.at(-1)).toHaveProperty(key, undefined);
     Object.assign(part, patches.at(-1));
     const xml = exportOrk({ name: opened.name, tree: opened.tree });
-    expect(xml).toContain('manufacturer="Maker" partno="Part" digest=""');
+    // Desktop rail-button presets set mass, but do not set Cd.
+    const expectedDigest = type === 'railbutton' && key === 'overrideCD' ? 'desktop-digest' : '';
+    expect(xml).toContain(`manufacturer="Maker" partno="Part" digest="${expectedDigest}"`);
   });
 });
 
