@@ -936,7 +936,8 @@ describe('RockSim export → import round trip', () => {
     expect(pods[0]!['radiusMethod']).toBe('free');
     expect(pods[0]!['radiusOffset']).toBeCloseTo(0.05, 9);
     expect(pods[0]!['angleOffset']).toBeCloseTo(Math.PI / 4, 9);
-    expect(pods[1]!['angleOffset']).toBeCloseTo(Math.PI / 4 + Math.PI, 9);
+    // Each emitted pod uses the same wrapped frame as its angle-positionable children.
+    expect(pods[1]!['angleOffset']).toBeCloseTo(Math.PI / 4 - Math.PI, 9);
     expect(pods[0]!.children?.[0]?.type).toBe('bodytube');
     expect(pods[0]!.children?.[0]?.['outerRadius']).toBeCloseTo(0.012, 9);
   });

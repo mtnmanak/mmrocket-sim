@@ -865,6 +865,26 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     }
   };
 
+  // RockSim pod descendants use absolute angles (desktop PodHandler).
+  // InnerTube is not AnglePositionable: its radialDirection stays in its
+  // own frame. A nested assembly converts its descendants before this walk,
+  // so adjust that assembly itself, then stop at its boundary.
+  const relativePodAngles = (nodes: ComponentNode[], angle: number): void => {
+    for (const node of nodes) {
+      if (node.type === 'podset' || node.type === 'parallelstage') {
+        node['angleOffset'] = nnum(node, 'angleOffset', 0) - angle;
+        continue;
+      }
+      if (node.type.endsWith('finset')) {
+        node['rotation'] = reducePi(nnum(node, 'rotation', 0) - angle);
+      } else if (node.type === 'launchlug') {
+        const local = reducePi(nnum(node, 'angleOffset', 0) - angle);
+        node['angleOffset'] = local === -Math.PI ? Math.PI : local;
+      }
+      relativePodAngles(node.children ?? [], angle);
+    }
+  };
+
   const convertPart = (el: XmlElement, parent: ComponentNode | null): ComponentNode | null => {
     const tag = el.tagName;
     if (omitRemovedPod(el)) return null;
@@ -1352,6 +1372,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           }
         });
         n.children = chain;
+        relativePodAngles(chain, ra);
         notes.push(`External pod “${noteField(nameOr(n, 'Pod'))}” imported as ${detachable ? 'a strap-on booster (parallel stage)' : 'a pod set'}.`);
         return n;
       }
@@ -3868,6 +3889,9 @@ export function exportRkt(input: RktExportInput): string {
     emit('</BodyTube>');
   };
 
+  // Inherited by ordinary descendants; each pod instance replaces it with
+  // its absolute angle, then restores the enclosing frame for siblings.
+  let podAngle: number | null = null;
   const emitPart = (node: ComponentNode, parent: ComponentNode | null) => {
     // common() takes `parent` for the middle-position conversion — passed on
     // every call, never held in a variable the children re-set (see rocksimXb).
@@ -4102,8 +4126,9 @@ export function exportRkt(input: RktExportInput): string {
         if (nnum(node, 'cant', 0) !== 0) {
           emit(`<CantAngle>${nnum(node, 'cant', 0)}</CantAngle>`);
         }
-        if (nnum(node, 'rotation', 0) !== 0) {
-          emit(`<RadialAngle>${nnum(node, 'rotation', 0)}</RadialAngle>`);
+        const rotation = podAngle === null ? nnum(node, 'rotation', 0) : reducePi(nnum(node, 'rotation', 0) + podAngle);
+        if (rotation !== 0) {
+          emit(`<RadialAngle>${rotation}</RadialAngle>`);
         }
         emit(isCustom ? '</CustomFinSet>' : '</FinSet>');
         break;
@@ -4122,7 +4147,17 @@ export function exportRkt(input: RktExportInput): string {
           return { ...c, ...(ends.fore !== undefined ? { foreRadius: ends.fore } : {}),
             ...(ends.aft !== undefined ? { aftRadius: ends.aft } : {}) };
         }) }, parentR);
-        const angle0 = nnum(node, 'angleOffset', 0);
+        const enclosingPodAngle = podAngle;
+        const angle0 = nnum(node, 'angleOffset', 0) + (enclosingPodAngle ?? 0);
+        const lugAngles: number[] = [];
+        const collectLugAngles = (part: ComponentNode) => {
+          // Nested assemblies choose their own frame. Of the children this
+          // writer carries, only launch lugs have a clamping desktop setter.
+          if (part.type === 'podset' || part.type === 'parallelstage') return;
+          if (part.type === 'launchlug') lugAngles.push(reducePi(nnum(part, 'angleOffset', 0)));
+          for (const child of part.children ?? []) collectLugAngles(child);
+        };
+        for (const child of node.children ?? []) collectLugAngles(child);
         const at = massAt(node);
         for (let i = 0; i < count; i++) {
           emit('<ExternalPod>');
@@ -4141,13 +4176,27 @@ export function exportRkt(input: RktExportInput): string {
           emit(`<Detachable>${node.type === 'parallelstage' ? 1 : 0}</Detachable>`);
           emit('<Removed>0</Removed>');
           emit(`<RadialLoc>${centerR * LEN}</RadialLoc>`);
-          emit(`<RadialAngle>${angle0 + (2 * Math.PI * i) / count}</RadialAngle>`);
+          // Desktop clamps a lug both before and after subtracting the pod
+          // angle. Prefer the wrapped pod angle, then an equivalent full turn
+          // that keeps every lug's absolute angle within the clamp bounds. A lug
+          // at +/-pi fits a frame with either sign (the same direction; reducePi
+          // turns the app's default +pi into -pi), tried only when no frame fits
+          // the lugs as stored, so the app's own round trip keeps their sign.
+          const wrapped = reducePi(angle0 + (2 * Math.PI * i) / count);
+          const candidates = [wrapped, wrapped - 2 * Math.PI, wrapped + 2 * Math.PI];
+          const inBounds = (angle: number) => angle >= -Math.PI - 1e-9 && angle <= Math.PI + 1e-9;
+          podAngle = candidates.find(candidate => lugAngles.every(local => inBounds(candidate + local)))
+            ?? candidates.find(candidate => lugAngles.every(local => inBounds(candidate + local)
+              || (Math.abs(Math.abs(local) - Math.PI) <= 1e-9 && inBounds(candidate - local))))
+            ?? wrapped;
+          emit(`<RadialAngle>${podAngle}</RadialAngle>`);
           emit('<AttachedParts>');
           // `folded` tubes went out inside their cone's <BaseExtensionLen>.
           for (const kid of node.children ?? []) { if (folded.has(kid)) continue; emitPart(kid, node); }
           emit('</AttachedParts>');
           emit('</ExternalPod>');
         }
+        podAngle = enclosingPodAngle;
         break;
       }
       case 'launchlug': {
@@ -4161,9 +4210,14 @@ export function exportRkt(input: RktExportInput): string {
         // read straight back by importt/LaunchLugHandler.java:76). Omitted
         // until v0.103, so a lug the user had angled came back out at RockSim's
         // 0 and every .rkt this app wrote lost that half of the placement.
-        const angle = nnum(node, 'angleOffset', 0);
+        const angle = podAngle === null ? nnum(node, 'angleOffset', 0) : reducePi(nnum(node, 'angleOffset', 0)) + podAngle;
         // Desktop clamps the lug setter; write the equivalent angle the app flies.
-        emit(`<RadialAngle>${Math.abs(angle) > Math.PI ? reducePi(angle) : angle}</RadialAngle>`);
+        // Match the pod frame's tolerance: a rounding overshoot at pi must
+        // clamp to that boundary, rather than wrap to the opposite side.
+        const writtenAngle = podAngle !== null && Math.abs(angle) <= Math.PI + 1e-9
+          ? Math.max(-Math.PI, Math.min(Math.PI, angle))
+          : Math.abs(angle) > Math.PI ? reducePi(angle) : angle;
+        emit(`<RadialAngle>${writtenAngle}</RadialAngle>`);
         emit('</LaunchLug>');
         break;
       }
@@ -4186,8 +4240,9 @@ export function exportRkt(input: RktExportInput): string {
         emit(`<OD>${tubeR * RAD}</OD>`);
         emit(`<ID>${tubeIR * RAD}</ID>`);
         emit(`<Len>${nnum(node, 'length', 0.1) * LEN}</Len>`);
-        if (nnum(node, 'rotation', 0) !== 0) {
-          emit(`<RadialAngle>${nnum(node, 'rotation', 0)}</RadialAngle>`);
+        const rotation = podAngle === null ? nnum(node, 'rotation', 0) : reducePi(nnum(node, 'rotation', 0) + podAngle);
+        if (rotation !== 0) {
+          emit(`<RadialAngle>${rotation}</RadialAngle>`);
         }
         emit('</TubeFinSet>');
         break;
@@ -4305,7 +4360,7 @@ export function exportRkt(input: RktExportInput): string {
   // at the same rotation; ordinary exports retain their existing text.
   const repeatedFinAngles = (nodes: ComponentNode[]): boolean => {
     const fins = nodes.filter(n => n.type.endsWith('finset'));
-    return fins.some((n, i) => fins.slice(0, i).some(p => Math.abs(nnum(n, 'rotation', 0) - nnum(p, 'rotation', 0)) < 1e-6))
+    return fins.some((n, i) => fins.slice(0, i).some(p => Math.abs(reducePi(nnum(n, 'rotation', 0) - nnum(p, 'rotation', 0))) < 1e-6))
       || nodes.some(n => repeatedFinAngles(n.children ?? []));
   };
   if (repeatedFinAngles(stagesIn)) emit('<!-- MMRocket Sim: keep fin rotations -->');
