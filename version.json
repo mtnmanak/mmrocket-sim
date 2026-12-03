@@ -1,5 +1,5 @@
 {
-  "version": "0.224",
-  "released": "2026-11-30",
-  "note": "Motor matching uses the length a file gives for its motor and names motors that differ; .rkt lug angles; less repeated work behind the roll slider."
+  "version": "0.225",
+  "released": "2026-12-02",
+  "note": "Parts inside RockSim pods keep their angles; a note names the current version of an out-of-production motor; RockSim surface and line densities; RASAero second recovery altitude."
 }
