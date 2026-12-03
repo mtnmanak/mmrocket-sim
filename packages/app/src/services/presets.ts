@@ -1438,7 +1438,7 @@ export function applyPresetLinks(
      */
     ownFile?: boolean;
     /** Foreign .ork recovery: take missing mass and the whole auto-Cd pair.
-     * Cd follows our catalogue policy; desktop OR's auto Cd is still 0.8. */
+     * Cd follows our catalogue policy; desktop OR's auto Cd is 0.8 unless its linked preset supplies a Cd. */
     orkRecovery?: boolean;
   },
 ): number {

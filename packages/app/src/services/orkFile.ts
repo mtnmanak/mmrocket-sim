@@ -41,7 +41,7 @@ import { rocketLength } from '../tree/scaleRocket.js';
 import { MAX_FIN_POINTS, MAX_NESTING, TOO_DEEP_NESTING, TOO_MANY_FIN_POINTS, decodeXml, escapeXml, escapeXmlAttr, lookupTable, parseDecimal, replayXml, unreadableFinPoints, xmlRawText } from './xmlUtil.js';
 import { gunzipCapped, unzipMember } from './zipMember.js';
 import { applyPresetLinks, ORK_PRESET_KEYS, type PendingPresetLink, type Preset } from './presets.js';
-import { ORK_PRESET_IMPORT_STATE, presetImportState, presetOverrideFields } from './orkPresetState.js';
+import { ORK_PRESET_IMPORT_STATE, ORK_PRESET_KEPT_ATTRIBUTE, presetImportState, presetOverrideFields } from './orkPresetState.js';
 import { includedMotorFigures, OVERRIDE_INCLUDES_MOTOR, STATED_STAGE_FIGURES } from './statedLaunchWeight.js';
 import {
   isaPressurePa, isaTemperatureK, PAD_PRESSURE_HPA_RANGE, PAD_TEMP_C_RANGE, padAir, SITE_ALTITUDE_M_RANGE,
@@ -498,6 +498,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   const outsideTreeEnums = new Map<string, string>();
   /** Parts whose <preset> names a catalogue row - resolved after the tree is built. */
   const pendingLinks: PendingPresetLink[] = [];
+  const keptPresetLinks = new WeakSet<ComponentNode>();
   const zeroDensityParts: ComponentNode[] = [];
   const motors: Record<string, OrkMotorRef> = {};
 
@@ -1038,7 +1039,10 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
           node[ORK_PRESET_KEYS.manufacturer] = pMfr;
           node[ORK_PRESET_KEYS.partNo] = pNo;
           const digest = presetEl?.getAttribute('digest');
-          if (digest) node[ORK_PRESET_KEYS.digest] = digest;
+          if (digest) {
+            node[ORK_PRESET_KEYS.digest] = digest;
+            if (ownFile && presetEl?.getAttribute(ORK_PRESET_KEPT_ATTRIBUTE) === '1') keptPresetLinks.add(node);
+          }
         }
       }
       const material = ['parachute', 'streamer', 'shockcord'].includes(el.tagName) ? null : readMaterial(el, 'bulk', notes);
@@ -1820,13 +1824,24 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   // stamp, read as the time-step clamp reads it (readLaunchConditions).
   for (const { node } of pendingLinks) {
     const fields = presetOverrideFields(node.type);
-    if (fields.length) node[ORK_PRESET_IMPORT_STATE] = Object.fromEntries(fields.map(key =>
-      [key, typeof node[key] === 'number' && Number.isFinite(node[key])]));
+    if (fields.length) node[ORK_PRESET_IMPORT_STATE] = {
+      ...Object.fromEntries(fields.map(key => [key, numOpt(node, key) !== undefined])),
+      // Only this part's marked digest can carry desktop-blank proof across an app save.
+      trustedBlanks: !ownFile || keptPresetLinks.has(node),
+    };
   }
   applyPresetLinks(pendingLinks, opts?.presets, notes, {
     ownFile,
     orkRecovery: true,
   });
+  // Clearing a catalogue-filled value must retire identity just like a file-carried one.
+  for (const { node } of pendingLinks) {
+    const imported = presetImportState(node);
+    if (!imported) continue;
+    for (const key of presetOverrideFields(node.type)) {
+      imported[key] ||= numOpt(node, key) !== undefined;
+    }
+  }
   for (const node of zeroDensityParts) zeroBulkDensityNote(notes, nameOr(node, node.type), units, node.density);
   const launch = readLaunchConditions(doc, notes, chosenConfigId, opts?.distanceUnit, units);
   const { simEls, simEl } = simulationForConfig(doc, chosenConfigId, notes);
@@ -2976,7 +2991,7 @@ export function exportOrk({
    * <preset type manufacturer partno digest/>, straight after <id> and so
    * before every explicit value — on load desktop applies its preset first and
    * each element after it, so explicit values stand. Clearing a file-carried
-   * parachute Cd or parachute/rail-button override cannot undo a preset: the
+   * parachute Cd or mass, or rail-button mass, cannot undo a preset: the
    * digest is then cleared so desktop cannot silently restore that value.
    * Desktop's loader switches its preset
    * clearing off for the whole of a component's load (24.12
@@ -2984,12 +2999,11 @@ export function exportOrk({
    * desktop's EDITOR that lets go of a link when a value changes, never a
    * file. Without this a link did not survive a save, a reopen or a share
    * link (format audit, `RocketComponent:preset`: "exp=omitted, rt=no").
-   * Checked against the installed desktop 24.12 JAR and its own catalogue
-   * (2026-10-01): every <preset> in ninja_4in_54mm-MMT.ork (5), SS Wild Bash
-   * 20260623v0.ork (13) and goblin-256.ork (2), opened here and saved, re-links
-   * in desktop with the structure mass unchanged; and, measured by the review
-   * of this change, still re-links with a line count or a ring thickness
-   * changed here, keeping the changed value.
+   * Historical desktop 24.12 checks (2026-10-01) confirmed digest lookup and
+   * explicit-value precedence, including changed line counts/ring thickness.
+   * Untouched desktop blanks keep identity only with import proof. The per-part
+   * mmrsim-kept marker carries that proof across app saves; desktop ignores it
+   * on load and drops it on save (ComponentPresetSetter/RocketComponentSaver).
    *
    * THE DIGEST. Desktop takes a row only when its digest matches the file's
    * (24.12 ComponentPresetSetter; the type branch beside it never fires), and
@@ -2998,7 +3012,7 @@ export function exportOrk({
    * densities, its manufacturer spellings — which this app's catalogue does not
    * reproduce (merged sources, corrected densities, curated part numbers). So:
    *  - a link that came FROM an .ork keeps desktop's digest (ORK_PRESET_KEYS)
-   *    unless the user cleared a value the imported file carried;
+   *    when preset-controlled fields are explicit or proven untouched blanks;
    *  - a link made here carries `digest=""`, desktop's own "no digest" (a
    *    ComponentPreset's initial value): desktop opens the file, keeps every
    *    explicit value, and reports the one warning "No matching
@@ -3019,13 +3033,17 @@ export function exportOrk({
       ? [desktopMfr, desktopNo, str(ORK_PRESET_KEYS.digest) ?? '']
       : [str('presetManufacturer'), str('presetPartNo'), ''];
     if (!mfr || !partNo) return;
-    // Only retire an imported link when a file-carried value was cleared.
-    // An unchanged blank (or a legacy node without import state) keeps identity.
+    // Explicit values follow the preset and win. Parachute auto Cd and absent
+    // mass cannot undo a preset. Rail-button presets supply mass, but no CD.
+    // Legacy records and unmarked app files cannot prove an untouched blank.
+    const restoredFields = node.type === 'parachute' ? ['cd', 'overrideMass']
+      : node.type === 'railbutton' ? ['overrideMass'] : [];
     const imported = presetImportState(node);
-    const restoresUnset = imported && Object.entries(imported)
-      .some(([key, present]) => present && numOpt(node, key) === undefined);
+    const restoresUnset = restoredFields.some(key => numOpt(node, key) === undefined
+      && !(imported?.['trustedBlanks'] === true && imported[key] === false));
+    const keptDigest = restoresUnset ? '' : digest;
     emit(depth, `<preset type="${type}" manufacturer="${escapeXmlAttr(mfr)}" partno="${escapeXmlAttr(partNo)}"`
-      + ` digest="${escapeXmlAttr(restoresUnset ? '' : digest)}"/>`);
+      + ` digest="${escapeXmlAttr(keptDigest)}"${keptDigest ? ` ${ORK_PRESET_KEPT_ATTRIBUTE}="1"` : ''}/>`);
   };
 
   const header = (depth: number, node: ComponentNode, fallback: string) => {
