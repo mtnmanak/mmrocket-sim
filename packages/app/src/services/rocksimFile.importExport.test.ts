@@ -108,6 +108,48 @@ describe('A30-8 RockSim pod child angle frames', () => {
     reread.forEach((child, i) => expect(child['angleOffset']).toBeCloseTo(i % 3 === 2 ? 0.3 : 0.2, 12));
   });
 
+  it.each(['FinSet', 'CustomFinSet', 'TubeFinSet'].flatMap(tag =>
+    [0, 0.86].flatMap(angle => [0, 1].map(detachable => [tag, angle, detachable] as const))))(
+  'A30-13 de-collides unmarked %s full-turn siblings inside a pod (angle %s, detachable %s)', (tag, angle, detachable) => {
+    // At 0.86 rad these equivalent directions wrap onto opposite sides of pi
+    // through floating-point subtraction. Comparing the reduced values raw
+    // misses the collision even though their circular difference is tiny.
+    const first = angle - Math.PI;
+    const imported = importRkt(file(pod(angle, fins('First', 3, first, tag)
+      + fins('Second', 3, first + 2 * Math.PI, tag), detachable)));
+    const sets = all(imported.tree.components).filter(n => n.type.endsWith('finset'));
+    expect(sets).toHaveLength(2);
+    expect(sets.map(n => n.name)).toEqual(['First', 'Second']);
+    expect(reducePi(sets[0]!['rotation'] as number)).toBeCloseTo(-Math.PI, 12);
+    expect(Math.abs(reducePi((sets[1]!['rotation'] as number) - (sets[0]!['rotation'] as number))))
+      .toBeCloseTo(Math.PI / 3, 12);
+    expect(imported.noteTiers?.filter(n => n.kind === 'I21.fin-rotated')).toHaveLength(1);
+    expect(imported.noteTiers?.find(n => n.kind === 'I21.fin-rotated')?.text).toContain('to interleave');
+  });
+
+  it.each(['FinSet', 'CustomFinSet', 'TubeFinSet'])('A30-13 also de-collides equivalent unmarked %s rotations outside pods', tag => {
+    const imported = importRkt(file(fins('First', 3, 0.4, tag) + fins('Second', 3, 0.4 + 2 * Math.PI, tag)));
+    const sets = all(imported.tree.components).filter(n => n.type.endsWith('finset'));
+    expect(sets).toHaveLength(2);
+    expect(sets[0]!['rotation']).toBeCloseTo(0.4, 12);
+    expect(Math.abs(reducePi((sets[1]!['rotation'] as number) - (sets[0]!['rotation'] as number))))
+      .toBeCloseTo(Math.PI / 3, 12);
+    expect(imported.noteTiers?.filter(n => n.kind === 'I21.fin-rotated')).toHaveLength(1);
+  });
+
+  // Review r1 (agy): every case above lists the smaller angle first, so a one-sided wrap (d + 2pi only) would pass.
+  it.each(['FinSet', 'CustomFinSet', 'TubeFinSet'].flatMap(tag => [null, 0.86].map(angle => [tag, angle] as const)))(
+  'A30-13 de-collides unmarked %s full-turn siblings listed larger angle first (pod angle %s)', (tag, angle) => {
+    const base = angle === null ? 0.4 : angle - Math.PI;
+    const body = fins('First', 3, base + 2 * Math.PI, tag) + fins('Second', 3, base, tag);
+    const imported = importRkt(file(angle === null ? body : pod(angle, body, 0)));
+    const sets = all(imported.tree.components).filter(n => n.type.endsWith('finset'));
+    expect(sets.map(n => n.name)).toEqual(['First', 'Second']);
+    expect(Math.abs(reducePi((sets[1]!['rotation'] as number) - (sets[0]!['rotation'] as number))))
+      .toBeCloseTo(Math.PI / 3, 12);
+    expect(imported.noteTiers?.filter(n => n.kind === 'I21.fin-rotated')).toHaveLength(1);
+  });
+
   it.each(['FinSet', 'CustomFinSet', 'TubeFinSet'])('keeps sibling %s rotations differing by a full turn inside a pod', tag => {
     const imported = importRkt(file(pod(0, fins('First', 3, 0, tag) + fins('Second', 3, 1, tag))));
     const sets = all(imported.tree.components).filter(n => n.type.endsWith('finset'));
