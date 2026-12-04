@@ -238,6 +238,13 @@ describe('parseRse (RockSim)', () => {
 });
 
 describe('exToDbEntry', () => {
+  it.each(['eng', 'rse', 'snapshot'] as const)('EXF carries %s into browser metadata', source => {
+    const original = parseEng(ENG)[0]!;
+    const motor = { ...original, source,
+      ...(source === 'snapshot' ? { flightSnapshot: exToMotorSpec(original, 0) } : {}) };
+    expect(exToDbEntry(motor).exSource).toBe(source);
+  });
+
   it('computes impulse, class, burn time; manufacturer shows EX', () => {
     const [m] = parseRse(RSE);
     const entry = exToDbEntry(m!);
