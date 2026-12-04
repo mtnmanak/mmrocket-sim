@@ -1,5 +1,5 @@
 {
-  "version": "0.225",
-  "released": "2026-12-02",
-  "note": "Parts inside RockSim pods keep their angles; a note names the current version of an out-of-production motor; RockSim surface and line densities; RASAero second recovery altitude."
+  "version": "0.226",
+  "released": "2026-12-03",
+  "note": "Filter imported motors by file type; overlapping RockSim fin sets written a full turn apart."
 }

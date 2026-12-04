@@ -40,6 +40,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.226",
+    "date": "2026-12-03",
+    "title": "Filter imported motors by file type; overlapping RockSim fin sets written a full turn apart",
+    "summary": [
+      "In the motor browser, the EX chip (your imported motors) now comes first in Makers. Turn it on and a File type row shows the types this mount has (.eng, .rse, saved design), each with its count, so you can list only the motors you imported from .eng files, for example. An imported motor you pick names its file type. Requested by benrussell11 on the feedback tracker.",
+      "A RockSim .rkt not saved by the app, with two overlapping fin sets on the same part whose angles are written a full turn apart (10° and 370°, say), now opens with the second set turned by half the first set’s fin spacing, as two sets written at the same angle already did. None of the 13 tester .rkt files or 843 RockSim library designs that open changes.",
+      "Nothing else in this release changes what flies."
+    ],
+    "items": [
+      "CORRECTIONS. None for earlier notes.",
+      "IMPORTED MOTORS BY FILE TYPE. Motors you import from .eng or .rse files sit under the maker EX. The EX chip now comes first in the Makers row of the motor browser whenever this mount has imported motors (it was sorted by count, so a short import list sat near the end), and Batch simulate’s maker chips follow the same order. Turning EX on adds a File type row under Makers: .eng, .rse (RockSim .txt motor files count as .rse) and saved design (a motor restored from a saved design whose original file type is unknown). Each chip shows how many imported motors of that type fit this mount’s diameter, and only types with at least one are shown. Picking one or more lists only the imported motors of those types; motors of other makers you have also picked still show. The choice is remembered with the other filters, applies only while EX is on, and is cleared when you import motors, so a new import is not hidden; all beside the row clears it. An imported motor you pick now names its file type next to its maker, for example “(Home, imported from .rse)”. Requested by benrussell11 on the feedback tracker (issue #9). Nothing that flies, and nothing saved in a design file or share link, changes.",
+      "ROCKSIM FIN SETS A FULL TURN APART. When a .rkt that the app did not write has two fin sets on the same part (a body tube, transition or nose cone) at the same angle, where their fins overlap, the app turns the second one by half the first set’s fin spacing and says so in a note, because RockSim files often store sets that are meant to sit between each other at the same angle. Two such sets whose angles were written a full turn apart (10° and 370°, say) were not recognised as being at the same angle, so they opened on top of each other; they are now turned like any other such pair. Files the app saved keep their angles as saved. Measured: none of the 13 tester .rkt files and none of the 843 designs in a 939-file RockSim library that open changes."
+    ]
+  },
+  {
     "version": "0.225",
     "date": "2026-12-02",
     "title": "Parts inside RockSim pods keep their angles; a note names the current version of an out-of-production motor; RockSim surface and line densities; RASAero second recovery altitude",
