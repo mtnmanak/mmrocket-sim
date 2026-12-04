@@ -26,7 +26,9 @@ const golden = JSON.parse(readFileSync(join(here, '__fixtures__/xml-parity/chrom
  */
 /** The hostile rows that carry a DOCTYPE (xmlParseParity.ts). */
 const DOCTYPE_ROWS = ['bareDoctype', 'publicDoctypeNoSubset', 'doctypeInternalEntity', 'externalEntity',
-  'dtdAfter4k', 'dtdGtInSystemId'] as const;
+  'dtdAfter4k'] as const;
+/** A DOCTYPE row Chrome now refuses as a parse error (Chrome 158, A30-14, 2026-12-03): pinned below. */
+const DOCTYPE_PARSE_ERROR_ROWS = ['dtdGtInSystemId'] as const;
 
 const JS_DIFFERS_FROM_CHROME: Readonly<Record<string, string>> = {
   // A DOCTYPE is NOT a difference since v0.150 (Tier 0 row 59, Eric
@@ -41,6 +43,11 @@ const JS_DIFFERS_FROM_CHROME: Readonly<Record<string, string>> = {
   deep5000: 'Chrome refuses 5,000 levels of nesting; the JS parser has no cap (server package)',
   // Both refuse it; the words differ (the test 'the billion-laughs row' below).
   billionLaughs: 'Chrome refuses the entity bomb as a parse error; the JS parser refuses its DOCTYPE',
+  // Chrome 158 (golden regenerated 2026-12-03, board A30-14) moved three rows; Chrome 155 refused the first two and
+  // reached the DOCTYPE backstop on the third. The JS parser did not move: it stays the stricter one.
+  xml11CtrlRef: 'Chrome 158 reads XML 1.1 &#1; as U+0001; the JS parser refuses the XML 1.1 declaration',
+  loneSurrogate: 'Chrome 158 reads a lone surrogate as U+FFFD; the JS parser refuses it',
+  dtdGtInSystemId: 'Both refuse it: Chrome 158 as a parse error, the JS parser with DOCTYPE_REFUSAL',
 };
 
 /**
@@ -60,11 +67,11 @@ const JS_DIFFERS_FROM_CHROME: Readonly<Record<string, string>> = {
  */
 const HAPPY_DOM_DIFFERS_FROM_CHROME = [
   // accepts what Chrome refuses
-  'undefinedEntity', 'bareAmp', 'dupAttr', 'rawCtrlChar', 'textAfterRoot', 'xml11CtrlRef', 'nulRef', 'surrogateRef',
+  'undefinedEntity', 'bareAmp', 'dupAttr', 'rawCtrlChar', 'textAfterRoot', 'nulRef', 'surrogateRef',
   'loneSurrogate', 'uFFFE', 'cdataEndInText', 'doubleHyphenComment', 'digitName', 'xmlnsRebindXml', 'colonStartName',
   'version20',
   // refuses what Chrome accepts
-  'cdata', 'cdataWithAmp', 'singleQuotedDecl', 'doctypeInternalEntity', 'externalEntity', 'dtdAfter4k', 'dtdGtInSystemId',
+  'cdata', 'cdataWithAmp', 'singleQuotedDecl', 'doctypeInternalEntity', 'externalEntity', 'dtdAfter4k',
   // reads it differently
   'crlfText', 'newlineAttr',
   // overflows its own stack (Chrome refuses)
@@ -108,6 +115,16 @@ describe(`hostile XML, against Chrome ${golden.chrome}`, () => {
     }
   });
 
+  it('a DOCTYPE Chrome refuses as a parse error: both parsers still refuse it, each its own way', () => {
+    // Chrome 158 refuses '>' inside a SYSTEM literal while parsing, before the browser parser's DOCTYPE backstop;
+    // the JS gate refuses the DOCTYPE first. An importer never sees either: parseXml's scan refuses a DOCTYPE first.
+    const got = runHostile(jsXmlParser);
+    for (const k of DOCTYPE_PARSE_ERROR_ROWS) {
+      expect(golden.hostile[k], k).toBe('REFUSED');
+      expect(got[k], k).toBe(`THREW ${DOCTYPE_REFUSAL}`);
+    }
+  });
+
   it('the billion-laughs row: both parsers refuse it, each its own way', () => {
     // Chrome's reader refuses the bomb itself, as a parse error (its entity
     // expansion limit), before the browser parser's DOCTYPE backstop runs; the
@@ -120,7 +137,7 @@ describe(`hostile XML, against Chrome ${golden.chrome}`, () => {
   it('each named difference goes the stated way: the JS parser refuses, except the depth it does not cap', () => {
     const got = runHostile(jsXmlParser);
     for (const k of Object.keys(JS_DIFFERS_FROM_CHROME)) {
-      if (k === 'billionLaughs') continue; // both refuse: pinned in its own test above
+      if (k === 'billionLaughs' || (DOCTYPE_PARSE_ERROR_ROWS as readonly string[]).includes(k)) continue; // both refuse: pinned above
       if (k === 'deep5000') {
         expect(golden.hostile[k]).toBe('REFUSED');
         expect(got[k]).toMatchObject({ root: 'a' });
