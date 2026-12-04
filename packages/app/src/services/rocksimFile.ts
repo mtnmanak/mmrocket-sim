@@ -2032,7 +2032,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         for (let i = 1; i < finSets.length; i++) {
           const me = finSets[i]!;
           const clash = finSets.slice(0, i).find((other, j) =>
-            Math.abs(rotOf(other) - rotOf(me)) < 1e-6 && meet(j, i));
+            Math.abs(reducePi(rotOf(other) - rotOf(me))) < 1e-6 && meet(j, i));
           if (clash) {
             if (appWritten) {
               const overlap = finBudgetLimited
