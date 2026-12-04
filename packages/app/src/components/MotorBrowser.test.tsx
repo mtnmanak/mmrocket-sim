@@ -13,7 +13,7 @@ import { withAuto, withDelay, withPlugged } from '../services/mountDelayEdits.js
 import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, displayDesignation, sortMotors, type MotorDbEntry } from '../services/motorDb.js';
 import { exportOrk, importOrk } from '../services/orkFile.js';
 import { resetThrustcurveBackoffForTests } from '../services/thrustcurveTraffic.js';
-import { loadExMotors, parseEng } from '../services/exMotors.js';
+import { exToMotorSpec, loadExMotors, parseEng } from '../services/exMotors.js';
 import * as thrustcurve from '../services/thrustcurve.js';
 import { catalogueFetch, daysAfter, manifestOf, publication } from '../services/catalogueFixture.testSupport.js';
 import { runDate } from '../services/simReport.js';
@@ -387,7 +387,7 @@ it('W2-WARN previews catalogue and custom zero-delay recovery as Caution while a
 
 describe('storage hardening: motor filters', () => {
   it('round-trips every valid stored filter', () => {
-    const filters = { manufacturers: ['Estes'], classes: [24], impulse: ['D'], propellants: ['Black Powder'],
+    const filters = { manufacturers: ['Estes'], exSources: ['eng'], classes: [24], impulse: ['D'], propellants: ['Black Powder'],
       includeOOP: true, fitsOnly: true, showAll: false, burnMin: 0.1, burnMax: 3,
       impulseMin: 1, impulseMax: 50, sortKey: 'length', sortDir: 1 };
     const h = openBrowser({ mountDiameterMm: 24, filters });
@@ -424,7 +424,7 @@ describe('storage hardening: motor filters', () => {
     expect(header.getAttribute('aria-sort')).toBe('descending');
     click(header);
     expect(JSON.parse(localStorage.getItem(FILTERS_KEY)!)).toEqual({
-      manufacturers: [], classes: [], impulse: [], propellants: [], includeOOP: false,
+      manufacturers: [], exSources: [], classes: [], impulse: [], propellants: [], includeOOP: false,
       fitsOnly: false, showAll: true, burnMin: null, burnMax: null, impulseMin: 0, impulseMax: null,
       sortKey: 'totImpulseNs', sortDir: 1,
     });
@@ -607,6 +607,139 @@ K550W 54 410 0-6-10 0.919744 1.48736 AT
    3.38 449.371
    3.4 0.0
 `;
+
+describe('EXF imported file-type chips', () => {
+  const eng = 'EXFeng 29 100 6 0.05 0.1 Home\n0 0\n0.5 40\n1 0\n';
+  const rse = `<engine-database><engine-list>
+    <engine mfg="Home" code="EXFrse" dia="29" len="100" initWt="100" propWt="50" delays="6">
+      <data><eng-data t="0" f="0"/><eng-data t="0.5" f="50"/><eng-data t="1" f="0"/></data>
+    </engine></engine-list></engine-database>`;
+  const group = (h: Harness) => h.host.querySelector('[aria-label="Imported file types"]');
+  const chip = (h: Harness, label: string) => [...group(h)!.querySelectorAll('button')]
+    .find(b => b.textContent?.includes(label))!;
+  const exChip = (h: Harness) => [...h.host.querySelectorAll('[aria-label="Manufacturers"] button')]
+    .find(b => /\bEX\b/.test(b.textContent ?? ''))!;
+  const stored = () => JSON.parse(localStorage.getItem(FILTERS_KEY)!);
+  afterEach(() => localStorage.clear());
+
+  it('shows only offered types with EX on, counts them like Makers, and filters independently', async () => {
+    const h = openBrowser({ mountDiameterMm: 29 });
+    onTestFinished(() => closeBrowser(h));
+    await importFiles(h, [{ name: 'one.eng', text: eng }, { name: 'two.rse', text: rse }]);
+    expect(group(h)).toBeNull();
+    expect(h.host.querySelector('[aria-label="Manufacturers"] button')).toBe(exChip(h));
+    click(exChip(h));
+    expect(chip(h, '.eng').textContent).toBe('.eng 1');
+    expect(chip(h, '.rse').textContent).toBe('.rse 1');
+    const counts = [...group(h)!.querySelectorAll('.motor-chip-count')].map(c => Number(c.textContent));
+    expect(counts.reduce((a, b) => a + b, 0)).toBe(Number(exChip(h).querySelector('.motor-chip-count')!.textContent));
+    expect(group(h)!.textContent).not.toContain('saved design');
+    click(chip(h, '.eng'));
+    expect(bodyRows(h).map(r => r.cells[0]?.textContent)).toEqual(['EXFeng']);
+    expect(stored().exSources).toEqual(['eng']);
+    click([...group(h)!.querySelectorAll('button')].find(b => b.textContent === 'all')!);
+    expect(bodyRows(h)).toHaveLength(2);
+    expect(stored().exSources).toEqual([]);
+  });
+
+  it('ignores a remembered type while EX is off, then restores it across reopenings', async () => {
+    let h = openBrowser({ mountDiameterMm: 29, filters: { exSources: ['eng'] } });
+    await importFiles(h, [{ name: 'one.eng', text: eng }, { name: 'two.rse', text: rse }]);
+    click(exChip(h));
+    click(chip(h, '.eng'));
+    click(exChip(h));
+    expect(group(h)).toBeNull();
+    expect(rowFor(h, 'Home (EX)', 'EXFrse')).toBeDefined();
+    act(() => h.root.unmount());
+    h.host.remove();
+    h = openBrowser({ mountDiameterMm: 29 });
+    onTestFinished(() => closeBrowser(h));
+    expect(group(h)).toBeNull();
+    expect(rowFor(h, 'Home (EX)', 'EXFrse')).toBeDefined();
+    click(exChip(h));
+    expect(chip(h, '.eng').getAttribute('aria-pressed')).toBe('true');
+    expect(bodyRows(h)).toHaveLength(1);
+  });
+
+  it('loads an old filters object without a type and rejects malformed stored types', () => {
+    const motor = parseEng(eng)[0]!;
+    localStorage.setItem('online-openrocket.ex-motors.v1', JSON.stringify([motor]));
+    for (const exSources of [undefined, 'eng', ['bogus'], ['eng', 3]]) {
+      const h = openBrowser({ mountDiameterMm: 29, filters: { manufacturers: ['EX'], exSources } });
+      expect(bodyRows(h)).toHaveLength(1);
+      click(exChip(h));
+      expect(stored().exSources).toEqual([]);
+      act(() => h.root.unmount());
+      h.host.remove();
+    }
+  });
+
+  it('keeps an unavailable remembered type dormant on this mount', () => {
+    const narrow = parseEng(eng)[0]!;
+    const wide = { ...narrow, motorId: 'ex:wide', source: 'rse' as const, diameter: 54 };
+    localStorage.setItem('online-openrocket.ex-motors.v1', JSON.stringify([narrow, wide]));
+    const h = openBrowser({ mountDiameterMm: 29, filters: { manufacturers: ['EX'], exSources: ['rse'] } });
+    onTestFinished(() => closeBrowser(h));
+    expect(group(h)!.textContent).not.toContain('.rse');
+    expect(bodyRows(h)).toHaveLength(1);
+    click(chip(h, '.eng'));
+    expect(stored().exSources).toEqual(['rse', 'eng']);
+  });
+
+  it('clears file types on import so a new RockSim .txt motor is visible', async () => {
+    const h = openBrowser({ mountDiameterMm: 29 });
+    onTestFinished(() => closeBrowser(h));
+    await importFiles(h, [{ name: 'one.eng', text: eng }]);
+    click(exChip(h));
+    click(chip(h, '.eng'));
+    await importFiles(h, [{ name: 'two.txt', text: rse }]);
+    expect(stored().exSources).toEqual([]);
+    click(exChip(h));
+    expect(chip(h, '.rse').getAttribute('aria-pressed')).toBe('false');
+    expect(rowFor(h, 'Home (EX)', 'EXFrse')).toBeDefined();
+  });
+
+  it('counts saved designs and mount-fitting types under both OOP settings, and names each source', () => {
+    const original = parseEng(eng)[0]!;
+    const snapshot = { ...original, motorId: 'ex:saved', designation: 'EXFsaved', source: 'snapshot',
+      flightSnapshot: { ...exToMotorSpec(original, 6), designation: 'EXFsaved' } };
+    const motors = [original, snapshot,
+      { ...original, motorId: 'ex:rse', designation: 'EXFrse', source: 'rse' },
+      // A second .eng: a count of 2 separates counting from mere presence (review r1).
+      { ...original, motorId: 'ex:eng2', designation: 'EXFeng2' },
+      { ...original, motorId: 'ex:wide', diameter: 54 }];
+    for (const includeOOP of [false, true]) {
+      localStorage.setItem('online-openrocket.ex-motors.v1', JSON.stringify(motors));
+      const h = openBrowser({ mountDiameterMm: 29, filters: { manufacturers: ['EX'], includeOOP } });
+      expect(exChip(h).querySelector('.motor-chip-count')!.textContent).toBe('4');
+      expect([...group(h)!.querySelectorAll('.motor-chip-count')].map(c => c.textContent)).toEqual(['2', '1', '1']);
+      expect(chip(h, 'saved design').getAttribute('title')).toContain('original file type is unknown');
+      for (const [name, wording] of [['EXFeng', 'imported from .eng'], ['EXFrse', 'imported from .rse'],
+        ['EXFsaved', 'restored from a saved design; original file type unknown']]) {
+        click(rowFor(h, 'Home (EX)', name!)!);
+        expect(h.host.querySelector('.motor-load-row .motor-db-meta')!.textContent).toBe(`(Home, ${wording})`);
+      }
+      click(chip(h, 'saved design'));
+      expect(bodyRows(h).map(r => r.cells[0]?.textContent)).toEqual(['EXFsaved']);
+      closeBrowser(h);
+    }
+  });
+
+  it('names only the file type when an imported motor has no maker (agy review r1)', () => {
+    const original = parseEng(eng)[0]!;
+    const saved = { ...original, motorId: 'ex:nomaker', designation: 'EXFnomaker', realManufacturer: '', source: 'snapshot',
+      flightSnapshot: { ...exToMotorSpec(original, 6), designation: 'EXFnomaker' } };
+    const blank = { ...original, motorId: 'ex:blank', designation: 'EXFblank', realManufacturer: '   ', source: 'rse' };
+    localStorage.setItem('online-openrocket.ex-motors.v1', JSON.stringify([saved, blank]));
+    const h = openBrowser({ mountDiameterMm: 29, filters: { manufacturers: ['EX'] } });
+    onTestFinished(() => closeBrowser(h));
+    for (const [name, wording] of [['EXFnomaker', 'restored from a saved design; original file type unknown'],
+      ['EXFblank', 'imported from .rse']]) {
+      click(bodyRows(h).find(r => r.cells[0]?.textContent === name)!);
+      expect(h.host.querySelector('.motor-load-row .motor-db-meta')!.textContent).toBe(`(${wording})`);
+    }
+  });
+});
 
 describe('MotorBrowser — the delay a fresh pick starts at (audit 2026-09-22)', () => {
   let h: Harness;

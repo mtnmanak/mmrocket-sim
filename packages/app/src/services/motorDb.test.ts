@@ -8,7 +8,32 @@ import {
   manufacturerMatches, manufacturersForMount, matchDbMotor, nearestCommonClass, PROPELLANT_CODES,
   propellantsForMount, rangesForMount, sortMotors,
 } from './motorDb.js';
-import type { MotorFilter } from './motorDb.js';
+import type { MotorDbEntry, MotorFilter } from './motorDb.js';
+
+describe('EXF imported file types', () => {
+  it('filters EX by source without affecting catalogue motors or an empty selection', () => {
+    const catalogue = { ...MOTOR_DB[0]!, diameter: 18, availability: 'regular' };
+    const imported = (['eng', 'rse', 'snapshot'] as const).map(exSource => ({
+      ...catalogue, motorId: `ex:${exSource}`, manufacturerAbbrev: 'EX', exSource,
+    }));
+    const motors = [catalogue, ...imported];
+    const filter: MotorFilter = { manufacturers: new Set(), classes: new Set(), boreMm: 18,
+      includeOOP: false, text: '', exSources: new Set(['eng']) };
+    expect(filterMotors(filter, motors)).toEqual([catalogue, imported[0]]);
+    expect(filterMotors({ ...filter, exSources: new Set() }, motors)).toEqual(motors);
+    expect(filterMotors({ ...filter, manufacturers: new Set(['EX', catalogue.manufacturerAbbrev]),
+      exSources: new Set(['rse', 'snapshot']) }, motors)).toEqual([catalogue, ...imported.slice(1)]);
+  });
+
+  it('puts a small EX library first and keeps every other maker in count/name order', () => {
+    const imported: MotorDbEntry = { ...MOTOR_DB[0]!, motorId: 'ex:small', manufacturerAbbrev: 'EX',
+      diameter: 18, availability: 'regular', exSource: 'eng' };
+    const catalogue = manufacturersForMount(54, false);
+    expect(catalogue.filter(m => m.count > 1).length).toBeGreaterThan(2);
+    expect(manufacturersForMount(54, false, [...MOTOR_DB, imported]))
+      .toEqual([{ abbrev: 'EX', count: 1 }, ...catalogue]);
+  });
+});
 
 it('r5 original file motors bypass bore only and obey every other filter', () => {
   const motor = { ...MOTOR_DB[0]!, diameter: 54, length: 124, burnTimeS: 2, totImpulseNs: 100, impulseClass: 'G', availability: 'OOP' };

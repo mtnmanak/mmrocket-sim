@@ -614,6 +614,7 @@ export function exToDbEntry(m: ExMotor): MotorDbEntry {
     motorId: m.motorId,
     manufacturerAbbrev: 'EX',
     realManufacturer: m.realManufacturer,
+    exSource: m.source,
     designation: snapshot?.designation ?? m.designation,
     commonName: snapshot?.designation ?? m.designation,
     impulseClass: impulseClassOf(impulse),

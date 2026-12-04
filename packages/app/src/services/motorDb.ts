@@ -23,6 +23,8 @@ export interface MotorDbEntry extends TcMotor {
   type: string;
   /** Imported maker for display; manufacturerAbbrev stays EX for identity and filters. */
   realManufacturer?: string;
+  /** Original import file type, for EX browser filters only. */
+  exSource?: 'eng' | 'rse' | 'snapshot';
 }
 
 export function displayMotorManufacturer(m: { manufacturerAbbrev?: string; realManufacturer?: string }): string {
@@ -373,6 +375,8 @@ export function fitsMount(
 }
 
 export interface MotorFilter {
+  /** Selected EX import types; empty/absent = all. Catalogue rows are unaffected. */
+  exSources?: Set<NonNullable<MotorDbEntry['exSource']>>;
   /** Selected manufacturer abbrevs; empty set = all. */
   manufacturers: Set<string>;
   /** Selected diameter classes; empty set = all fitting classes. */
@@ -478,6 +482,8 @@ export function filterMotors(filter: MotorFilter, motors: MotorDbEntry[] = getCa
     if (!fitting.has(cls) && !filter.fileMotorIds?.includes(m.motorId)) return false;
     if (filter.classes.size > 0 && !filter.classes.has(cls)) return false;
     if (filter.manufacturers.size > 0 && !filter.manufacturers.has(m.manufacturerAbbrev)) return false;
+    if (m.manufacturerAbbrev === 'EX' && filter.exSources?.size
+      && !filter.exSources.has(m.exSource ?? 'snapshot')) return false;
     if (!filter.includeOOP && !isAvailable(m)) return false;
     if (filter.impulse && filter.impulse.size > 0 && !filter.impulse.has(impulseLetter(m))) return false;
     if (filter.propellants && filter.propellants.size > 0
@@ -1315,7 +1321,8 @@ export function manufacturersForMount(
   }
   return [...counts.entries()]
     .map(([abbrev, count]) => ({ abbrev, count }))
-    .sort((a, b) => b.count - a.count || a.abbrev.localeCompare(b.abbrev));
+    .sort((a, b) => Number(b.abbrev === 'EX') - Number(a.abbrev === 'EX')
+      || b.count - a.count || a.abbrev.localeCompare(b.abbrev));
 }
 
 /**

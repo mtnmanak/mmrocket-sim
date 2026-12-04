@@ -31,6 +31,7 @@ import { UnitChip } from './UnitChip.js';
 import type { MotorMeta } from '../services/simReport.js';
 import { runDate } from '../services/simReport.js';
 import { catalogueCheckedAt } from '../services/catalogueClient.js';
+import { noteField } from '../services/noteField.js';
 
 /**
  * Full-database motor browser: manufacturer + diameter-class toggles (motors
@@ -43,6 +44,14 @@ import { catalogueCheckedAt } from '../services/catalogueClient.js';
 
 const FILTERS_KEY = 'online-openrocket.motor-filters.v1';
 const ROW_CAP = 400;
+type ExSource = NonNullable<MotorDbEntry['exSource']>;
+const EX_SOURCES: { source: ExSource; label: string; title: string; detail: string }[] = [
+  { source: 'eng', label: '.eng', title: 'Motors imported from RASP .eng files', detail: 'imported from .eng' },
+  { source: 'rse', label: '.rse', title: 'Motors imported from RockSim .rse or .txt files', detail: 'imported from .rse' },
+  { source: 'snapshot', label: 'saved design',
+    title: 'A motor restored from a saved design whose original file type is unknown',
+    detail: 'restored from a saved design; original file type unknown' },
+];
 const SORT_KEYS = {
   designation: true, manufacturerAbbrev: true, diameter: true, length: true,
   burnTimeS: true, totImpulseNs: true, avgThrustN: true, totalWeightG: true,
@@ -50,6 +59,7 @@ const SORT_KEYS = {
 
 interface StoredFilters {
   manufacturers: string[];
+  exSources: ExSource[];
   classes: number[];
   /** Impulse letters, e.g. ["H","I"]; empty = all. */
   impulse: string[];
@@ -71,6 +81,7 @@ interface StoredFilters {
 
 const DEFAULT_FILTERS: StoredFilters = {
   manufacturers: [],
+  exSources: [],
   classes: [],
   impulse: [],
   propellants: [],
@@ -105,6 +116,9 @@ function loadFilters(): StoredFilters {
     // Every persisted field needs a reader, including future optional fields.
     return {
       manufacturers: strings(stored['manufacturers'], DEFAULT_FILTERS.manufacturers),
+      exSources: Array.isArray(stored['exSources'])
+        && stored['exSources'].every((s: unknown) => EX_SOURCES.some(({ source }) => source === s))
+        ? stored['exSources'] as ExSource[] : DEFAULT_FILTERS.exSources,
       classes: numbers(stored['classes'], DEFAULT_FILTERS.classes),
       impulse: strings(stored['impulse'], DEFAULT_FILTERS.impulse),
       propellants: strings(stored['propellants'], DEFAULT_FILTERS.propellants),
@@ -175,13 +189,14 @@ export function ImpulseBadge({ letter }: { letter: string }) {
  * set it) and a ✓ carries it without colour; the ✓ is hidden from the reader,
  * which already hears "pressed".
  */
-function FilterChip({ on, onToggle, children }: {
+function FilterChip({ on, onToggle, children, title }: {
   on: boolean;
   onToggle: () => void;
   children: ReactNode;
+  title?: string;
 }) {
   return (
-    <button className={`series-chip ${on ? 'series-chip-on' : ''}`} aria-pressed={on} onClick={onToggle}>
+    <button className={`series-chip ${on ? 'series-chip-on' : ''}`} aria-pressed={on} onClick={onToggle} title={title}>
       {on && <span aria-hidden="true">✓ </span>}
       {children}
     </button>
@@ -381,6 +396,15 @@ export function MotorBrowser({ mountDiameterMm, maxMotorLengthM, onSelect, onClo
     [mountDiameterMm, filters.includeOOP, allMotors],
   );
 
+  // Use the same mount and availability cuts as Makers, without other chips.
+  const exSources = useMemo(() => {
+    const fitting = filterMotors({ manufacturers: new Set(['EX']), classes: new Set(),
+      boreMm: mountDiameterMm, includeOOP: filters.includeOOP, text: '' }, allMotors);
+    return EX_SOURCES.map(type => ({ ...type,
+      count: fitting.filter(m => (m.exSource ?? 'snapshot') === type.source).length,
+    })).filter(type => type.count > 0);
+  }, [mountDiameterMm, filters.includeOOP, allMotors]);
+
   /**
    * The chips that APPLY: the persisted selection, intersected with what this
    * mount offers as chips (audit 2026-09-22) — the rule the diameter classes
@@ -398,11 +422,13 @@ export function MotorBrowser({ mountDiameterMm, maxMotorLengthM, onSelect, onClo
     const props = new Set(propellants.map((p) => p.name));
     return {
       manufacturers: filters.manufacturers.filter((m) => makers.has(m)),
+      exSources: filters.manufacturers.includes('EX') && makers.has('EX')
+        ? filters.exSources.filter(s => exSources.some(type => type.source === s)) : [],
       classes: filters.classes.filter((c) => fittingClasses.includes(c)),
       impulse: filters.impulse.filter((l) => letters.has(l)),
       propellants: filters.propellants.filter((p) => props.has(p)),
     };
-  }, [filters, manufacturers, impulseClasses, propellants, fittingClasses]);
+  }, [filters, manufacturers, impulseClasses, propellants, fittingClasses, exSources]);
 
   /** Narrowing filters folded away under "All filters" while it is closed — counted on its button. */
   const hiddenCount = filters.showAll ? 0
@@ -412,6 +438,7 @@ export function MotorBrowser({ mountDiameterMm, maxMotorLengthM, onSelect, onClo
   const rows = useMemo(() => {
     const filtered = filterMotors({
       manufacturers: new Set(shown.manufacturers),
+      exSources: new Set(shown.exSources),
       classes: new Set(shown.classes),
       impulse: new Set(shown.impulse),
       propellants: new Set(shown.propellants),
@@ -472,7 +499,7 @@ export function MotorBrowser({ mountDiameterMm, maxMotorLengthM, onSelect, onClo
       const tooLongNow = maxMotorLengthM !== null
         && parsed.some((m) => m.length / 1000 > maxMotorLengthM + 1e-9);
       setFilters(current => ({
-        ...current, ...FOLDED_CLEAR, manufacturers: [], classes: [], impulse: [],
+        ...current, ...FOLDED_CLEAR, manufacturers: [], exSources: [], classes: [], impulse: [],
         fitsOnly: current.fitsOnly && !tooLongNow,
       }));
     }
@@ -682,6 +709,21 @@ export function MotorBrowser({ mountDiameterMm, maxMotorLengthM, onSelect, onClo
               <button className="file-btn" onClick={() => setFilters({ ...filters, manufacturers: [] })}>all</button>
             )}
           </div>
+
+          {shown.manufacturers.includes('EX') && (
+            <div className="motor-chip-row" role="group" aria-label="Imported file types">
+              <span className="motor-chip-caption">File type</span>
+              {exSources.map(({ source, label, count, title }) => (
+                <FilterChip key={source} title={title} on={shown.exSources.includes(source)}
+                  onToggle={() => setFilters({ ...filters, exSources: toggle(filters.exSources, source) })}>
+                  {label} <span className="motor-chip-count">{count}</span>
+                </FilterChip>
+              ))}
+              {shown.exSources.length > 0 && (
+                <button className="file-btn" onClick={() => setFilters({ ...filters, exSources: [] })}>all</button>
+              )}
+            </div>
+          )}
 
           <div className="motor-chip-row" role="group" aria-label="Diameter classes">
             <span className="motor-chip-caption">Diameter</span>
@@ -943,7 +985,9 @@ export function MotorBrowser({ mountDiameterMm, maxMotorLengthM, onSelect, onClo
                   <>
                     {' '}
                     <span className="motor-db-meta">
-                      ({exMotors.find((m) => m.motorId === picked.motorId)?.realManufacturer ?? 'imported'})
+                      ({[noteField((exMotors.find((m) => m.motorId === picked.motorId)?.realManufacturer ?? '').trim()),
+                        EX_SOURCES.find(type => type.source === (picked.exSource ?? 'snapshot'))!.detail]
+                        .filter(Boolean).join(', ')})
                     </span>
                     {' '}
                     <button className="fin-row-del" title="Remove this imported motor"
