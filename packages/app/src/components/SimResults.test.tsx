@@ -378,17 +378,21 @@ it('N032 reads all report altitudes in feet and landing drift in kilometres with
   expect(saved).toEqual(before);
 });
 
-it.each([0, 1.25, undefined])('shows recorded gust sigma %s in details and saved-run row', windSigma => {
-  const stored = { ...run(), windSigma };
+it.each([0, 0.75, undefined])('labels the recorded gust setting %s in details and saved-run row', windSigma => {
+  const windLevels = windSigma === 0.75 ? [
+    { altitude: -100, speed: 4, direction: -Math.PI / 4, standardDeviation: 0.5 },
+    { altitude: 100, speed: 4, direction: Math.PI / 4, standardDeviation: 1 },
+  ] : undefined;
+  const stored = { ...run(), windSigma, windLevels };
   render(<SimRunDetails run={stored} />);
   act(() => (Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Show all details')!).click());
-  const row = Array.from(host.querySelectorAll('tr')).find(r => r.cells[0]?.textContent === 'Wind gusts σ at pad')!;
+  const row = Array.from(host.querySelectorAll('tr')).find(r => r.cells[0]?.textContent === 'Wind gust setting at pad')!;
   expect(row).toBeDefined();
   expect(row.cells[1]?.textContent).toContain(windSigma === undefined ? '—' : fmtSi('windspeed', units.INITIAL_UNITS.windspeed, windSigma));
   render(<SimHistory runs={[stored]} onRunsChange={() => {}} />);
   act(() => (Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Show')!).click());
   const headers = Array.from(host.querySelectorAll('th')).map(h => h.textContent);
-  const at = headers.findIndex(h => h?.startsWith('Wind gusts σ'));
+  const at = headers.findIndex(h => h?.startsWith('Wind gust setting at pad'));
   expect(at).toBeGreaterThan(-1);
   expect(host.querySelector('tbody tr')?.querySelectorAll('td')[at]?.textContent)
     .toBe(windSigma === undefined ? '—' : fmtSi('windspeed', units.INITIAL_UNITS.windspeed, windSigma));

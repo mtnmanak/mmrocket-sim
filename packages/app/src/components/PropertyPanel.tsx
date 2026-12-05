@@ -29,7 +29,7 @@ import {
 } from '../tree/treeModel.js';
 import { anchorStarts, axialLength, offsetForStart, positionOf, snapStart, startFromPosition } from '../tree/position.js';
 import { filletMaterialPatch, numericFieldRules } from '../tree/numericFieldRules.js';
-import { betweenFinAnglesAmong, finAnglesAmong, frameContaining, nearestAngle } from '../tree/mountAngle.js';
+import { finSnapAngles } from '../tree/mountAngle.js';
 import { shroudEnds } from '../tree/shroud.js';
 import { drawnRadius } from '../tree/schematicLayout.js';
 import { resolveTransitionRadii } from '../tree/transitionRadii.js';
@@ -1057,33 +1057,21 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
    * editable, and matches what the panel already does elsewhere ("→ all" on
    * finish, "Fit tab to motor tube", "🧭 Auto-align fin sets").
    *
-   * Candidates come from the node's whole ANGULAR FRAME (frameContaining) —
-   * every fin on the inline stack, however many tubes or stages away — cut
-   * only at pod sets and parallel stages, whose sub-chains rotate as a unit.
+   * Candidates include the inline stack and centered pods and boosters, in
+   * the same angular frame as the rail and wake checks.
    */
   const snapTargets = useMemo(() => {
     if (typeof parent === 'string' || !parent || !node.id) return null;
-    // The node's whole ANGULAR FRAME, not just its siblings. The owner's report
-    // (2026-08-31b): a pre-existing rail button on the tube above the fin can
-    // got no snap buttons, while a freshly added one did — because Add attaches
-    // under the selected tube, so new parts were born siblings of the fins and
-    // old parts were not. The fin's plane runs the length of the stack; which
-    // tube carries the part is irrelevant. frameContaining cuts only at pod
-    // sets and parallel stages, whose sub-chains rotate as a unit.
-    const members = frameContaining(tree, node.id) ?? (parent.children ?? []);
-    const cur = num(node, 'angleOffset', 0);
-    const onFin = nearestAngle(finAnglesAmong(members), cur);
-    const between = nearestAngle(betweenFinAnglesAmong(members), cur);
-    if (onFin === null || between === null) return null;
+    const targets = finSnapAngles(tree, node.id, num(node, 'angleOffset', 0));
+    if (!targets) return null;
     const show = (rad: number) => {
       const sym = prefs.units.angle;
       return `${Number(siToUi('angle', sym, rad).toFixed(2))} ${sym}`;
     };
     return {
-      inline: onFin,
-      between,
-      inlineTitle: `Put this in line with the nearest fin (${show(onFin)}). A camera shroud here has the fin in shot, and puts that fin in a wake the app does not model; a rail button here fouls the rail.`,
-      betweenTitle: `Put this midway between two fins (${show(between)}) — clear of both.`,
+      ...targets,
+      inlineTitle: `Put this in line with the nearest fin (${show(targets.inline)}). A camera shroud here has the fin in shot, and puts that fin in a wake the app does not model; a rail button here fouls the rail.`,
+      betweenTitle: `Put this midway between two fins (${show(targets.between)}) — clear of both.`,
     };
   }, [tree, node, parent, prefs.units.angle]);
 

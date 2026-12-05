@@ -59,7 +59,7 @@ it('appends batch tail columns shared by CSV and XLSX, preserving all previous p
     'Max dynamic pressure (Pa)', 'Time at max Q (s)', 'Altitude at max Q (m)', 'Max q·α (Pa·rad)',
     'Max q·α (Pa·deg)', 'Time at max q·α (s)', 'Altitude at max q·α (m)', 'Mach at max q·α',
     'Angle of attack at max q·α (rad)', 'Angle of attack at max q·α (deg)', 'Hybrid band lower (Mach)',
-    'Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status', 'Wind gusts σ at pad (m/s)',
+    'Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status', 'Wind gust setting at pad (m/s)',
   ]);
   expect(table.headers.slice(-4)).toEqual(['Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources']);
   expect(table.rows.map(r => r.slice(-4, -2))).toEqual([['MMT 1', 'K1499N in MMT 2'], ['', ''], ['', '']]);

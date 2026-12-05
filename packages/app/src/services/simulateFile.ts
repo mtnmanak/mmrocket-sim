@@ -84,7 +84,10 @@ export interface SimulateFileResult extends SimulateDesignResult {
 }
 
 export interface TimedSimulateFileResult extends SimulateFileResult {
-  /** Present only when the host's floor raised the step the app would fly after import. */
+  /**
+   * Present when the host raised the browser's Time step setting after import.
+   * Both values are requested integration ceilings.
+   */
   timeStepFloor?: { appStepS: number; flownStepS: number };
   /** Wall time, not CPU: includes event-loop waiting and any host-side lock contention. */
   timing: { parseMs: number; flyMs: number; totalMs: number };

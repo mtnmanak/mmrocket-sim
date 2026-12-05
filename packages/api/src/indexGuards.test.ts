@@ -252,11 +252,23 @@ it.each([0.005, 0.01, 0.05, 0.1])('flies at the API floor for an own-file step o
   expect(out.apogeeM).toBeCloseTo(node.result.summary.maxAltitude, 8);
   expect(out.flightTimeS).toBeCloseTo(node.result.summary.flightTime, 8);
   expect(out.notes.api).toEqual(step < 0.05
-    ? ['This API flies at a time step of at least 0.05 s; in the app this design flies at 0.01 s.'] : []);
+    ? ['The API raised Time step to its minimum setting of 0.05 s. The browser sets it to 0.01 s. The solver can take shorter steps.'] : []);
   for (const text of [out.notes.import.text, ...out.notes.import.group.lines.map(line => line.text)]) {
-    expect(text).not.toContain('Flights here now use a 0.01 s');
+    expect(text).not.toContain('The simulation time step setting is now 0.01 s');
   }
-  if (step === 0.005) expect(out.notes.import.text).toMatch(/0\.005 s[\s\S]*0\.01 s/);
+  if (step === 0.005) {
+    expect(out.notes.import.text).toContain('asks for a 0.005 s time step');
+    expect(out.notes.import.text).toContain('The browser’s Time step is set to 0.01 s');
+  }
+}, 60_000);
+
+it('distinguishes API and browser Time step settings at the same display precision', async () => {
+  const response = await worker.fetch(request(timeStepBody(0.04999999)), undefined, ctx);
+  expect(response.status).toBe(200);
+  const out = await response.json() as { notes: { api: string[] } };
+  expect(out.notes.api).toEqual([
+    'The API raised Time step to its minimum setting of 0.05 s. The browser uses a slightly finer setting. The solver can take shorter steps.',
+  ]);
 }, 60_000);
 
 it('passes the ten-second watchdog through simulateFile and returns unwrapped 503 without Retry-After', async () => {

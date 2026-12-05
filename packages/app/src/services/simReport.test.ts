@@ -1988,7 +1988,7 @@ describe('runsToCsv', () => {
     expect(hc[configAt + 2]).toBe('Winds aloft (levels)');
     expect(hc[configAt + 3]).toBe('Rail for 15.0 m/s (m)');
     expect(hc[configAt + 4]).toBe('Max dynamic pressure (Pa)');
-    expect(hc.slice(-9)).toEqual(['Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status', 'Wind gusts σ at pad (m/s)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources']);
+    expect(hc.slice(-9)).toEqual(['Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status', 'Wind gust setting at pad (m/s)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources']);
     expect(cells(row!).slice(-7, -1)).toEqual(['not recorded', 'Unknown', '0', '', '', 'primary mount/group']);
     expect(cells(row!)[hc.indexOf('Flight config')]).toBe('Club field C6');
     // A run stored before the field existed exports an empty trailing cell.

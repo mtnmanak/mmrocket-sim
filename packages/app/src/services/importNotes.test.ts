@@ -379,7 +379,7 @@ describe('the open itself (importApply.ts: motor-match, pad mass, retained condi
     expect(tierOf(kept.note.group.lines, /^From a \.rkt the app reads only the launch site/)).toBe('caution');
     const stated = planImport(design({ motors: {}, launch: { timeStepS: 0.02 } }), { working: {}, configs: {} },
       { launch: { ...DEFAULT_CONDITIONS, timeStepS: 0.05 }, text });
-    expect(tierOf(stated.note.group.lines, /^Flights here now use a 0\.02 s/)).toBe('information');
+    expect(tierOf(stated.note.group.lines, /^The simulation time step setting is now 0\.02 s/)).toBe('information');
     const reset = planImport(design({ motors: {} }), { working: {}, configs: {} },
       { launch: { ...DEFAULT_CONDITIONS, timeStepS: 0.02 }, text });
     expect(tierOf(reset.note.group.lines, /^The simulation time step is back to/)).toBe('caution');

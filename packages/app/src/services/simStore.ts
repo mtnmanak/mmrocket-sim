@@ -11,7 +11,7 @@ import { createWarningMergeBudget, mergeImportedWarnings, mergeStoredWarnings, s
 import { warningKeysCell } from './simWarnings.js';
 import { INITIAL_UNITS, noticeQuantity, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { normalizeFlightAdvisories } from '../prefs/flightAdvisories.js';
-import { validWindLevels, validWindProfileSource } from './windProfile.js';
+import { PAD_GUST_SETTING_LABEL, validWindLevels, validWindProfileSource } from './windProfile.js';
 import { batchLoadoutText, batchOtherMountsText, candidateDelayText, flownLoadoutText, namedBatchMounts, validBatchMounts } from './batchLoadout.js';
 import { noteText } from './noteField.js';
 import { guideExitValueSources } from './guideExitValues.js';
@@ -585,7 +585,7 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   [railNeededHeader(railThreshold, sym('velocity', 'm/s'), sym('length', 'm'), 'travel'), (r) => railExportCell(r, 'travel')],
   ['Overrides', (r) => runOverrideText(r, u?.altitude ?? 'm')],
   ['Status', (r) => runStatus(r, provenance).label],
-  [`Wind gusts σ at pad (${sym('windspeed', 'm/s')})`, (r) => cv('windspeed', r.windSigma, 1)],
+  [`${PAD_GUST_SETTING_LABEL} (${sym('windspeed', 'm/s')})`, (r) => cv('windspeed', r.windSigma, 1)],
   // Append to preserve existing spreadsheet column positions.
   ['Batch candidate mount', r => r.batch === true && validBatchMounts(r.batchMounts)
     ? namedBatchMounts(r.batchMounts).filter(m => m.role === 'candidate').map(m => noteText(m.mountName)).join('; ') : ''],

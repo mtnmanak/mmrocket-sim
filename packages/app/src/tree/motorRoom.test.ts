@@ -35,6 +35,8 @@ it('does not stop a long mount at the base of the reducer it penetrates', () => 
 });
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { estimateMotorRoom, noBoreReason } from './motorRoom.js';
+import { motorFitWarnings } from '../services/motorFitWarnings.js';
+import { balanceMotor } from '../services/asymmetricThrust.testSupport.js';
 import { defaultParams } from './schema.js';
 
 /**
@@ -58,6 +60,81 @@ const treeWith = (mountChildren: Record<string, unknown>[], mountExtra: Record<s
 } as unknown as RocketTree);
 
 describe('estimateMotorRoom', () => {
+  it.each([-0.5e-9, 0, 0.5e-9])('ignores a bulkhead flush with the mount aft end (%s m)', delta => {
+    const r = estimateMotorRoom(treeWith([
+      { type: 'bulkhead', id: 'near', name: 'Aft bulkhead', length: 0.01,
+        position: { method: 'bottom', offset: delta } },
+      { type: 'bulkhead', id: 'far', name: 'Forward bulkhead', length: 0.01,
+        position: { method: 'bottom', offset: -0.1 } },
+    ], { motorOverhang: 0.02 }), 'mt')!;
+    expect(r.lengthM).toBeCloseTo(0.12, 10);
+    expect(r.limitedBy).toBe('Forward bulkhead');
+  });
+
+  it('still counts a bulkhead whose aft face is more than 1 nm forward of the mount aft end', () => {
+    const r = estimateMotorRoom(treeWith([
+      { type: 'bulkhead', id: 'block', name: 'Real stop', length: 0.01,
+        position: { method: 'bottom', offset: -2e-9 } },
+    ], { motorOverhang: 0.02 }), 'mt')!;
+    expect(r.lengthM).toBeCloseTo(0.020000002, 11);
+    expect(r.limitedBy).toBe('Real stop');
+  });
+
+  it.each(['bulkhead', 'centeringring'])('excludes a %s exactly 1 nm forward in station coordinates', type => {
+    const r = estimateMotorRoom(treeWith([
+      { type, id: 'near', length: 0.01, holedBulkhead: type === 'centeringring', innerRadius: 0.004,
+        position: { method: 'bottom', offset: -1e-9 } },
+    ], { position: { method: 'top', offset: 0 } }), 'mt')!;
+    expect(r.lengthM).toBeCloseTo(0.30, 10);
+    expect(r.limitedBy).toBe('the front of the airframe');
+  });
+
+  it('keeps a flush engine block as the stop, leaving just the overhang', () => {
+    const r = estimateMotorRoom(treeWith([
+      { type: 'engineblock', id: 'block', name: 'Thrust ring', length: 0.01,
+        position: { method: 'bottom', offset: 0 } },
+    ], { motorOverhang: 0.02 }), 'mt')!;
+    expect(r.lengthM).toBeCloseTo(0.02, 10);
+    expect(r.limitedBy).toBe('Thrust ring');
+  });
+
+  it('returns null for Estimate but warns when a recess leaves no motor room', () => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', id: 'mt', length: 0.6, outerRadius: 0.03, motorOverhang: -0.02, children: [
+        { type: 'bulkhead', id: 'block', length: 0.01, position: { method: 'top', offset: 0.57 } },
+      ] },
+    ] }] };
+    const r = estimateMotorRoom(t, 'mt');
+    expect(r).toBeNull();
+    const motor = balanceMotor();
+    motor.spec.length = 0.2;
+    expect(motorFitWarnings(t, [['mt', motor]])).toEqual([
+      expect.objectContaining({ key: 'MOTOR_TOO_LONG', message: expect.stringContaining('estimated room') }),
+    ]);
+  });
+
+  it.each(['bulkhead', 'centeringring'].flatMap(type => [0.1, -0.1].map(separation => ({ type, separation }))))(
+    'checks every $type copy spaced $separation m when estimating from aft', ({ type, separation }) => {
+    const r = estimateMotorRoom(treeWith([
+      { type, id: 'block', name: 'Repeated bulkhead', length: 0.01, outerRadius: 0.014,
+        holedBulkhead: type === 'centeringring', innerRadius: 0.004,
+        position: { method: 'top', offset: separation > 0 ? 0.04 : 0.34 },
+        instanceCount: 2, instanceSeparation: separation },
+    ], { position: { method: 'top', offset: 0.15 } }), 'mt')!;
+    expect(r.lengthM).toBeCloseTo(separation > 0 ? 0.15 : 0.05, 10);
+    expect(r.limitedBy).toBe('Repeated bulkhead');
+  });
+
+  it('passes through a descendant bulkhead copy whose hole fits the motor', () => {
+    const r = estimateMotorRoom(treeWith([
+      { type: 'centeringring', id: 'block', length: 0.01, outerRadius: 0.014,
+        holedBulkhead: true, innerRadius: 0.0137, instanceCount: 2, instanceSeparation: -0.1,
+        position: { method: 'top', offset: 0.34 } },
+    ], { position: { method: 'top', offset: 0.15 }, thickness: 0.001 }), 'mt')!;
+    expect(r.lengthM).toBeCloseTo(0.45, 10);
+    expect(r.limitedBy).toBe('the front of the airframe');
+  });
+
   it('runs PAST the mount tube when nothing is in the way', () => {
     // Owner ruling 2026-09-01b: "motors are allowed to be longer than the
     // motor mount tube. The motor mount tube merely provides a framework for
@@ -202,8 +279,8 @@ describe('estimateMotorRoom', () => {
   it('returns null for an unknown mount, and for one with no room left', () => {
     expect(estimateMotorRoom(treeWith([]), 'nope')).toBeNull();
     expect(estimateMotorRoom(treeWith([
-      { id: 'bh', type: 'bulkhead', length: 0.30, position: { method: 'top', offset: 0 } },
-    ]), 'mt')).toBeNull();
+      { id: 'bh', type: 'bulkhead', length: 0.29, position: { method: 'top', offset: 0 } },
+    ], { motorOverhang: -0.02 }), 'mt')).toBeNull();
   });
 
   /**

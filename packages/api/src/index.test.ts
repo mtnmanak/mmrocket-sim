@@ -173,11 +173,11 @@ describe('S1 in real workerd', () => {
       expect(Math.abs(result.apogeeM - floored)).toBeLessThan(Math.abs(result.apogeeM - raw));
     }
     expect(result.notes.api).toEqual(step < 0.05
-      ? ['This API flies at a time step of at least 0.05 s; in the app this design flies at 0.01 s.'] : []);
+      ? ['The API raised Time step to its minimum setting of 0.05 s. The browser sets it to 0.01 s. The solver can take shorter steps.'] : []);
     for (const text of [result.notes.import.text, ...result.notes.import.group.lines.map(line => line.text)]) {
-      expect(text).not.toContain('Flights here now use a 0.01 s');
+      expect(text).not.toContain('The simulation time step setting is now 0.01 s');
     }
-    if (step === 0.005) expect(result.notes.import.text).toMatch(/0\.005 s[\s\S]*0\.01 s/);
+    if (step === 0.005) expect(result.notes.import.text).toContain('The browser’s Time step is set to 0.01 s');
   }, 60_000);
 
   it('says when a desktop digest names no bundled curve, as the app\'s open words it', async () => {

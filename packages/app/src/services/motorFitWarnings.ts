@@ -2,7 +2,7 @@ import type { EngineWarning, RocketTree } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
 import { INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { motorLengthLimit } from '../tree/motorLength.js';
-import { estimateMotorRoom } from '../tree/motorRoom.js';
+import { measureMotorRoom } from '../tree/motorRoom.js';
 import { mountBore } from '../tree/scaleRocket.js';
 import { findNode, motorMounts, mountName, updateNode } from '../tree/treeModel.js';
 import { fitsMount } from './motorDb.js';
@@ -18,7 +18,7 @@ export function motorFitWarnings(tree: RocketTree, motors: readonly (readonly [s
     if (!mount) continue;
     const name = `“${noteField(mountName(mount))}”: ${noteField(motor.label)}`;
     const limit = motorLengthLimit(mount);
-    const room = limit ?? estimateMotorRoom(tree, id)?.lengthM;
+    const room = limit ?? measureMotorRoom(tree, id)?.lengthM;
     if (room !== undefined && motor.spec.length > room + 1e-9) warnings.push({
       key: 'MOTOR_TOO_LONG', priority: 'NORMAL',
       message: noteText(`${name}: Motor length ${dimension(motor.spec.length, room)} exceeds ${limit === null ? 'estimated room' : 'Max motor length'} ${dimension(room)}. `

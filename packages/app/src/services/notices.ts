@@ -180,7 +180,7 @@ export function designNotices(input: NoticeInput, dismiss: NoticeDismissers): No
   // One-time, on the first load after upgrading: the restored session carried
   // a time step finer than the default, inherited from some file opened long
   // ago and invisible until this build. Say so rather than letting the number
-  // in the new field differ from what the user was silently flying.
+  // in the new field differ from the saved setting without explanation.
   if (input.timeStepMigrated) {
     out.push({
       id: 'timestep-migrated',
@@ -193,7 +193,7 @@ export function designNotices(input: NoticeInput, dismiss: NoticeDismissers): No
       // the last thing that can — and promises nothing when it did not:
       // "if you want it back" with no number and 0.05 in every field was a
       // promise the migrated tester could not act on.
-      text: 'Your saved session was flying a finer simulation time step than the default,'
+      text: 'Your saved session had a finer simulation time step setting than the default,'
         + ' inherited from a design file — it is now set to 0.05 s, the default.'
         + (input.timeStepMigratedFrom !== null
           ? (fmtStepS(input.timeStepMigratedFrom, 0.05).startsWith('just ')

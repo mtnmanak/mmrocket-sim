@@ -112,8 +112,8 @@ function summary(out: TimedSimulateFileResult) {
     }),
     notes: { ...noteStrings({ api: floor
       ? [noticeNumber(floor.appStepS, 6) === noticeNumber(floor.flownStepS, 6)
-        ? `This API flies at a time step of at least ${noticeNumber(floor.flownStepS, 6)} s; the app uses a slightly finer step for this design.`
-        : `This API flies at a time step of at least ${noticeNumber(floor.flownStepS, 6)} s; in the app this design flies at ${noticeNumber(floor.appStepS, 6)} s.`] : [],
+        ? `The API raised Time step to its minimum setting of ${noticeNumber(floor.flownStepS, 6)} s. The browser uses a slightly finer setting. The solver can take shorter steps.`
+        : `The API raised Time step to its minimum setting of ${noticeNumber(floor.flownStepS, 6)} s. The browser sets it to ${noticeNumber(floor.appStepS, 6)} s. The solver can take shorter steps.`] : [],
       import: out.importNote, padMass: out.padMassNote }),
       flight: commentsOf(out.run).map(entry => ({ ...noteStrings({ ...entry, text: '' }), text: warningEcho(entry.text) })) },
   };

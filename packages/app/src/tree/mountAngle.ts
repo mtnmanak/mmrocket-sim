@@ -5,6 +5,7 @@ import { num, numOpt } from './nodeNum.js';
 import { kernelNum, KERNEL_DEFAULT_FIN_POINTS } from './kernelDefaults.js';
 import { absoluteStations, axialLength, positionOf, startFromPosition } from './position.js';
 import { assemblyInstanceCount, finCountOf } from './counts.js';
+import { isAssembly, resolveAssemblyRadius } from './assembly.js';
 // mountRadiusOf, not a fourth copy of "how wide is the tube under this part".
 // It is the expression all three views and engineTree already use, fallbacks
 // included (treeModel.ts l. 806), and the wake window below is a fraction of
@@ -17,6 +18,7 @@ import { mountRadiusOf, nameOr } from './treeModel.js';
 import { lookupTable } from '../services/xmlUtil.js';
 import { enclosesArea } from './polygon.js';
 import { finOnMount, flatMount, profileMount } from './finRoot.js';
+import { finPlanformPoints } from './solidMesh.js';
 import { tubeFinRadius, tubeFinWall } from './tubefins.js';
 import { noseEnds } from './tailCone.js';
 import { displayTransitionEnds, resolveTransitionRadii } from './transitionRadii.js';
@@ -32,12 +34,32 @@ import { displayTransitionEnds, resolveTransitionRadii } from './transitionRadii
  * else in line with them (especially fins) or there would be no way to slide
  * the rocket onto the launch rail."*
  *
- * FRAME TRAP, and it is the reason everything here takes a PARENT rather than a
- * tree: a pod set or a parallel stage rotates its whole sub-chain, so a fin
- * inside a pod and a rail button on the core airframe are not measured from the
- * same zero. Angles are only ever compared between siblings on one parent.
+ * A pod set or a parallel stage rotates its whole sub-chain. The rail and
+ * wake checks and the snap buttons apply that rotation before comparing
+ * parts on a shared axis.
  */
 
+function freeformPoints(n: ComponentNode): readonly (readonly [number, number])[] | null {
+  const points = n['points'] ?? KERNEL_DEFAULT_FIN_POINTS;
+  if (!(kernelNum(n, 'thickness') > 0) || !Array.isArray(points) || points.length < 3
+    || !points.every(p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return null;
+  return points;
+}
+
+function mountedOutline(n: ComponentNode, parent: ComponentNode | undefined, points: readonly (readonly [number, number])[]) {
+  const radius = mountRadiusOf(parent);
+  if (!parent) return finOnMount(points, 0, flatMount(radius, 0));
+  const length = axialLength(parent);
+  const ends = parent.type === 'nosecone' ? noseEnds(parent, radius)
+    : parent.type === 'transition' ? displayTransitionEnds(parent) : null;
+  const mount = parent.type === 'transition' || ends
+    ? profileMount(typeof parent['shape'] === 'string' ? parent['shape'] : parent.type === 'nosecone' ? 'ogive' : 'conical',
+      numOpt(parent, 'shapeParameter'), length, ends?.fore ?? num(parent, 'foreRadius', radius),
+      ends?.aft ?? num(parent, 'aftRadius', radius), parent['clipped'] as boolean | undefined)
+    : flatMount(radius, length);
+  const front = startFromPosition(positionOf(n), axialLength(n), length);
+  return finOnMount(points, front, mount);
+}
 
 export const isFinSet = (n: ComponentNode, parent?: ComponentNode): boolean => {
   if (n.type === 'tubefinset') {
@@ -48,26 +70,27 @@ export const isFinSet = (n: ComponentNode, parent?: ComponentNode): boolean => {
   }
   if (n.type.endsWith('finset') && !(kernelNum(n, 'thickness') > 0)) return false;
   if (n.type === 'freeformfinset') {
-    const points = n['points'] ?? KERNEL_DEFAULT_FIN_POINTS;
-    if (!Array.isArray(points) || points.length < 3 || !points.every(p => Array.isArray(p) && p.length >= 2
-      && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return false;
-    if (!parent) return enclosesArea(points);
-    const length = axialLength(parent);
-    const radius = mountRadiusOf(parent);
-    const ends = parent.type === 'nosecone' ? noseEnds(parent, radius)
-      : parent.type === 'transition' ? displayTransitionEnds(parent) : null;
-    const mount = parent.type === 'transition' || ends
-      ? profileMount(typeof parent['shape'] === 'string' ? parent['shape'] : parent.type === 'nosecone' ? 'ogive' : 'conical',
-        numOpt(parent, 'shapeParameter'), length, ends?.fore ?? num(parent, 'foreRadius', radius),
-        ends?.aft ?? num(parent, 'aftRadius', radius), parent['clipped'] as boolean | undefined)
-      : flatMount(radius, length);
-    const front = startFromPosition(positionOf(n), axialLength(n), length);
-    return finOnMount(points, front, mount).lobes.some(enclosesArea);
+    const points = freeformPoints(n);
+    return points !== null && (parent ? mountedOutline(n, parent, points).lobes.some(enclosesArea) : enclosesArea(points));
   }
   if (n.type === 'ellipticalfinset' && !(kernelNum(n, 'rootChord') > 0)) return false;
   if (n.type === 'trapezoidfinset' && !(kernelNum(n, 'rootChord') + kernelNum(n, 'tipChord') > 0)) return false;
   return n.type.endsWith('finset') && kernelNum(n, 'height') > 0;
 };
+
+/** Outermost radius of the exposed fin, independent of its cross-section. */
+function finReach(n: ComponentNode, parent: ComponentNode | undefined, radius: number): number | null {
+  if (n.type === 'tubefinset') return isFinSet(n, parent) ? radius + 2 * tubeFinRadius(n, radius) : null;
+  const points = n.type === 'freeformfinset' ? freeformPoints(n) : isFinSet(n, parent) ? finPlanformPoints(n) : null;
+  if (!points) return null;
+  const { r0, lobes } = mountedOutline(n, parent, points);
+  let reach: number | null = null;
+  for (const lobe of lobes) {
+    if (!enclosesArea(lobe)) continue;
+    for (const [, y] of lobe) reach = Math.max(reach ?? 0, r0 + y);
+  }
+  return reach;
+}
 
 export function hasSurfaceSize(n: ComponentNode): boolean {
   // Flight inputs clamp a bump count to at least one; its drawings do too.
@@ -76,6 +99,12 @@ export function hasSurfaceSize(n: ComponentNode): boolean {
     return axialLength(n) > 0 && kernelNum(n, 'height') > 0 && kernelNum(n, 'width') > 0;
   }
   return n.type !== 'launchlug' || (axialLength(n) > 0 && kernelNum(n, 'outerRadius') > 0);
+}
+
+/** RASAero hardware carries drag dimensions but its file supplies no placement. */
+function isRasaeroHardware(n: ComponentNode): boolean {
+  return (n.type as string) === 'protuberance'
+    && (n['rasaeroHardware'] === 'railguide' || n['rasaeroHardware'] === 'launchshoe');
 }
 
 /**
@@ -104,15 +133,11 @@ export function angleGap(a: number, b: number): number {
  * lines this file reasons about (a fin's plane, the launch rail) run the full
  * length of the assembled rocket standing on the pad. What breaks the frame is
  * an ASSEMBLY: a pod set or a parallel stage rotates its whole sub-chain, so
- * its contents form their own frame and are never compared with the core's.
+ * its contents form their own frame. The rail check joins frames on a shared
+ * axis after applying the assembly's roll.
  *
- * This walker is shared by the snap buttons and the rail-interference check —
- * ON PURPOSE. v0.088 shipped them computing "in line with a fin" over two
- * different frames (buttons: siblings only; warnings: the stage chain), and the
- * owner promptly found the seam: a pre-existing rail button on the tube above
- * the fin can got no snap buttons at all, while a freshly added one — born a
- * sibling of the fins, because Add attaches under the selected tube — did.
- * One definition, or the two drift apart again.
+ * The motor-room estimate keeps every assembly separate so it checks only the
+ * mount's own airframe.
  */
 export interface AngularFrame {
   members: ComponentNode[];
@@ -142,6 +167,45 @@ function collectFrame(nodes: ComponentNode[]): AngularFrame {
   return { members, assemblies };
 }
 
+const RADIAL_TOLERANCE_M = 1e-9;
+
+interface FrameMember {
+  node: ComponentNode;
+  parent?: ComponentNode;
+  roll: number;
+  centeredAssembly?: boolean;
+}
+
+/** Merge every centered copy into the parent frame, retaining each part's local mounting geometry. */
+function collectSharedAxisFrame(roots: ComponentNode[], compare: () => boolean) {
+  const members: FrameMember[] = [];
+  const offAxis = new Set<ComponentNode>();
+  const walk = (nodes: ComponentNode[], roll: number, parent?: ComponentNode): boolean => {
+    for (const node of nodes) {
+      if (!compare()) return false;
+      if (isAssembly(node.type)) {
+        const centeredAssembly = Math.abs(resolveAssemblyRadius(node, mountRadiusOf(parent))) <= RADIAL_TOLERANCE_M;
+        members.push({ node, parent, roll, centeredAssembly });
+        if (centeredAssembly) {
+          const base = roll + num(node, 'angleOffset', 0);
+          const count = assemblyInstanceCount(node);
+          for (let i = 0; i < count; i++) {
+            if (!walk(node.children ?? [], base + (2 * Math.PI * i) / count, node)) return false;
+          }
+        } else {
+          offAxis.add(node);
+        }
+      } else {
+        members.push({ node, parent, roll });
+        if (!walk(node.children ?? [], roll, node)) return false;
+      }
+    }
+    return true;
+  };
+  walk(roots, 0);
+  return { members, offAxis };
+}
+
 /** The frame CONTAINING the given node: the inline stack, or its assembly. */
 export function frameContaining(tree: RocketTree, id: string): ComponentNode[] | null {
   tree = resolveTransitionRadii(tree);
@@ -166,16 +230,26 @@ function parentsAmong(members: ComponentNode[]): Map<ComponentNode, ComponentNod
   return new Map(members.flatMap(parent => (parent.children ?? []).map(child => [child, parent] as const)));
 }
 
-export function finAnglesAmong(members: ComponentNode[]): number[] {
+interface FinClock { count: number; rotation: number }
+
+function anglesForFins(clocks: FinClock[], between = false): number[] {
   const out: number[] = [];
-  const parents = parentsAmong(members);
-  for (const k of members) {
-    if (!isFinSet(k, parents.get(k))) continue;
-    const n = finCountOf(k);
-    const rot = num(k, 'rotation', 0);
-    for (let i = 0; i < n; i++) out.push(reducePi(rot + (2 * Math.PI * i) / n));
+  for (const { count, rotation } of clocks) {
+    // A single fin's only midpoint is opposite the fin.
+    const offset = between ? 1 : 0;
+    for (let i = 0; i < count; i++) out.push(reducePi(rotation + ((2 * i + offset) * Math.PI) / count));
   }
   return out;
+}
+
+function finClocksAmong(members: ComponentNode[]): FinClock[] {
+  const parents = parentsAmong(members);
+  return members.filter(node => isFinSet(node, parents.get(node)))
+    .map(node => ({ count: finCountOf(node), rotation: num(node, 'rotation', 0) }));
+}
+
+export function finAnglesAmong(members: ComponentNode[]): number[] {
+  return anglesForFins(finClocksAmong(members));
 }
 
 /**
@@ -205,19 +279,13 @@ export function finAnglesOn(parent: ComponentNode): number[] {
  * button that does nothing.
  */
 export function betweenFinAnglesAmong(members: ComponentNode[]): number[] {
-  const out: number[] = [];
-  const parents = parentsAmong(members);
-  for (const k of members) {
-    if (!isFinSet(k, parents.get(k))) continue;
-    const n = finCountOf(k);
-    const rot = num(k, 'rotation', 0);
-    // A single fin has no "between two fins"; its opposite side is the closest
-    // thing, and that is what (2i+1)π/N gives for N = 1.
-    for (let i = 0; i < n; i++) out.push(reducePi(rot + ((2 * i + 1) * Math.PI) / n));
-  }
-  const fins = finAnglesAmong(members);
-  const clear = out.filter((m) => fins.every((f) => angleGap(m, f) > IN_LINE_TOLERANCE));
-  return clear.length ? clear : out;
+  const clocks = finClocksAmong(members);
+  return clearMidpoints(anglesForFins(clocks, true), anglesForFins(clocks));
+}
+
+function clearMidpoints(midpoints: number[], fins: number[], compare?: () => boolean): number[] {
+  const clear = midpoints.filter(m => fins.every(f => (!compare || compare()) && angleGap(m, f) > IN_LINE_TOLERANCE));
+  return clear.length ? clear : midpoints;
 }
 
 /** TEST-ONLY, for the same reason as {@link finAnglesOn} above. */
@@ -234,6 +302,34 @@ export function nearestAngle(candidates: number[], from: number): number | null 
     if (g < bestGap) { bestGap = g; best = c; }
   }
   return best;
+}
+
+/** Snap in the selected part's local clock, using its first copy when repeated. */
+export function finSnapAngles(tree: RocketTree, id: string, from: number): { inline: number; between: number } | null {
+  const frames = [resolveTransitionRadii(tree).components];
+  const budget = warningBudget(() => 0);
+  while (frames.length) {
+    const { members, offAxis } = collectSharedAxisFrame(frames.pop()!, budget.compare);
+    if (budget.limited) return null;
+    const selected = members.find(({ node }) => node.id === id);
+    if (!selected) {
+      for (const node of offAxis) frames.push(node.children ?? []);
+      continue;
+    }
+    // A selected assembly's own fins turn with its angleOffset, so they are never a target for it (they would move with
+    // every click). Other parts in the shared frame still snap to them.
+    const own = new Set<ComponentNode>();
+    const mark = (ns: ComponentNode[]) => { for (const n of ns) { own.add(n); mark(n.children ?? []); } };
+    mark(selected.node.children ?? []);
+    const clocks = members.filter(({ node, parent }) => !own.has(node) && isFinSet(node, parent))
+      .map(({ node, roll }) => ({ count: finCountOf(node), rotation: roll - selected.roll + num(node, 'rotation', 0) }));
+    const fins = [...new Set(anglesForFins(clocks))];
+    const midpoints = [...new Set(anglesForFins(clocks, true))];
+    const inline = nearestAngle(fins, from);
+    const between = nearestAngle(clearMidpoints(midpoints, fins, budget.compare), from);
+    return budget.limited || inline === null || between === null ? null : { inline, between };
+  }
+  return null;
 }
 
 /**
@@ -272,7 +368,7 @@ const nameOf = nameOr;
  * warnings use.
  */
 export function railInterferenceWarnings(tree: RocketTree, units: UnitSelection = INITIAL_UNITS): string[] {
-  return [...new Set(railInterferenceFindings(tree, units).map((f) => f.text))];
+  return railInterferenceFindings(tree, units).map(f => f.text);
 }
 
 /**
@@ -306,14 +402,24 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
   const deg = (rad: number) => angle(rad, units);
   tree = resolveTransitionRadii(tree);
   const out: RailFinding[] = [];
-  const seen = new Set<string>();
+  const byText = new Map<string, { finding: RailFinding; ids: Set<string> }>();
   const budget = warningBudget(() => out.length);
   const addFinding = (finding: RailFinding) => {
-    if (!seen.has(finding.text)) { seen.add(finding.text); out.push(finding); }
+    let entry = byText.get(finding.text);
+    if (!entry) {
+      entry = { finding: { text: finding.text, parts: [] }, ids: new Set() };
+      byText.set(finding.text, entry);
+      out.push(entry.finding);
+    }
+    for (const part of finding.parts) {
+      if (entry.ids.has(part.id)) continue;
+      entry.ids.add(part.id);
+      entry.finding.parts.push(part);
+    }
   };
   // ASSEMBLIES BELONG HERE, and they are the biggest things on the list. A pod
   // set or a parallel booster hangs off the airframe at its own `angleOffset`
-  // in the PARENT's frame — collectFrame pushes the assembly NODE into
+  // in the PARENT's frame — collectSharedAxisFrame pushes the assembly NODE into
   // `members` for exactly that reason — but until v0.104 the classifier below
   // tested railbutton, then isFinSet, then this set, so an assembly matched
   // none of the three and was dropped. With the app's own defaults that is a
@@ -323,10 +429,6 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
   // for the full length of the airframe — a rocket that cannot go on the rail —
   // while the same function warned about a 4 mm launch lug in the same place.
   const SURFACE = new Set(['launchlug', 'fairing', 'protuberance', 'podset', 'parallelstage']);
-  // An assembly is INSTANCED around the body the way a fin set is (schema.ts
-  // ASSEMBLY_FIELDS gives it both `angleOffset` and `instanceCount`), so every
-  // instance has to be tested, not just the node's own angle.
-  const INSTANCED = new Set(['podset', 'parallelstage']);
   // Fallback names, the same courtesy WAKE_SOURCE_NAME does below: an unnamed
   // part appears in quotes inside the sentence, and `podset` is not a word the
   // app shows anywhere (DISPLAY_NAME calls it "Pod set"). Kept local rather
@@ -340,39 +442,44 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
     parallelstage: 'Booster',
   });
 
+  interface RailButton { angle: number; name: string; id: string; radius: number }
+  interface RailFin { angle: number; owner: string; id: string; reach: number }
+
   const checkFrame = (roots: ComponentNode[]) => {
     if (budget.limited) return;
-    // The SAME frame walker the snap buttons use — see collectFrame.
-    const { members, assemblies } = collectFrame(roots);
     const frame = {
-      buttons: [] as { angle: number; name: string; id: string }[],
-      fins: [] as { angle: number; owner: string; id: string }[],
+      buttons: [] as RailButton[],
+      fins: [] as RailFin[],
       others: [] as { angle: number; name: string; id: string }[],
     };
-    const parents = parentsAmong(members);
-    for (const n of members) {
-      if (!hasSurfaceSize(n)) continue;
+    const { members, offAxis } = collectSharedAxisFrame(roots, budget.compare);
+    if (budget.limited) return;
+    for (const { node: n, parent, roll, centeredAssembly } of members) {
+      if (centeredAssembly || !hasSurfaceSize(n) || (isRasaeroHardware(n) && numOpt(n, 'angleOffset') === undefined)) continue;
+      const radius = mountRadiusOf(parent);
       if (n.type === 'railbutton') {
-        frame.buttons.push({ angle: reducePi(num(n, 'angleOffset', 0)), name: nameOf(n, 'Rail button'), id: n.id ?? '' });
-      } else if (isFinSet(n, parents.get(n))) {
-        const c = finCountOf(n);
-        const rot = num(n, 'rotation', 0);
-        for (let i = 0; i < c; i++) {
-          frame.fins.push({ angle: reducePi(rot + (2 * Math.PI * i) / c), owner: nameOf(n, 'Fins'), id: n.id ?? '' });
-        }
-      } else if (SURFACE.has(n.type as string)) {
-        const base = num(n, 'angleOffset', 0);
-        // Default 2 to match defaultParams('podset'/'parallelstage'); a
-        // non-assembly surface part has no instanceCount and takes the 1.
-        const c = INSTANCED.has(n.type as string)
-          ? assemblyInstanceCount(n)
-          : 1;
-        for (let i = 0; i < c; i++) {
-          frame.others.push({
-            angle: reducePi(base + (2 * Math.PI * i) / c),
-            name: nameOf(n, SURFACE_NAME[n.type as string] ?? n.type),
-            id: n.id ?? '',
-          });
+        frame.buttons.push({ angle: reducePi(roll + num(n, 'angleOffset', 0)), name: nameOf(n, 'Rail button'),
+          id: n.id ?? '', radius });
+      } else {
+        const reach = finReach(n, parent, radius);
+        if (reach !== null) {
+          const c = finCountOf(n);
+          const rot = roll + num(n, 'rotation', 0);
+          for (let i = 0; i < c; i++) {
+            if (!budget.compare()) return;
+            frame.fins.push({ angle: reducePi(rot + (2 * Math.PI * i) / c), owner: nameOf(n, 'Fins'), id: n.id ?? '', reach });
+          }
+        } else if (SURFACE.has(n.type as string)) {
+          const base = roll + num(n, 'angleOffset', 0);
+          const c = isAssembly(n.type) ? assemblyInstanceCount(n) : 1;
+          for (let i = 0; i < c; i++) {
+            if (!budget.compare()) return;
+            frame.others.push({
+              angle: reducePi(base + (2 * Math.PI * i) / c),
+              name: nameOf(n, SURFACE_NAME[n.type as string] ?? n.type),
+              id: n.id ?? '',
+            });
+          }
         }
       }
     }
@@ -387,9 +494,9 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
     for (const b of frame.buttons) {
       for (const f of frame.fins) {
         if (!budget.compare()) return;
+        if (f.reach < b.radius - RADIAL_TOLERANCE_M) continue;
         const g = angleGap(b.angle, f.angle);
-        if (g <= IN_LINE_TOLERANCE) {
-          if (!budget.report(b.name, f.owner)) return;
+        if (g <= IN_LINE_TOLERANCE && budget.report(b.name, f.owner)) {
           addFinding({ text: `“${noteField(b.name)}” at ${deg(b.angle)} is in line with a fin of “${noteField(f.owner)}” (${deg(g)} apart) — the rail runs down that line, so the fin fouls it. Move one of them.`,
             parts: [{ id: b.id, name: b.name }, { id: f.id, name: f.owner }] });
         }
@@ -414,7 +521,7 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
           parts: [{ id: frame.buttons[0]!.id, name: frame.buttons[0]!.name }, { id: odd.id, name: odd.name }] });
       }
     }
-    for (const a of assemblies) checkFrame(a);
+    for (const node of offAxis) checkFrame(node.children ?? []);
   };
 
   // ONE frame for the whole inline stack, all stages together. The rail is
@@ -545,20 +652,27 @@ export function wakeShadowWarnings(tree: RocketTree, units: UnitSelection = INIT
 
   const checkFrame = (roots: ComponentNode[]) => {
     if (budget.limited) return;
-    // The SAME frame walker the snap buttons and the rail check use, recursing
-    // into assemblies separately for the same reason: a pod set rotates its
-    // whole sub-chain, so a core-airframe shroud and a pod's fins are not
-    // measured from one zero and must never be compared.
-    const { members, assemblies } = collectFrame(roots);
+    const { members, offAxis } = collectSharedAxisFrame(roots, budget.compare);
+    if (budget.limited) return;
     const sources: Source[] = [];
     const downstream: Downstream[] = [];
-    const parents = parentsAmong(members);
 
-    for (const n of members) {
+    for (const { node: n, parent, roll } of members) {
       if (!hasSurfaceSize(n)) continue;
       const st = n.id ? stations.get(n.id) : undefined;
       if (!st) continue;
       if (WAKE_SOURCES.has(n.type as string)) {
+        if (isRasaeroHardware(n) && st.parent) {
+          // A new position reference can preserve the importer's assumed station.
+          const parentStation = st.parent.id ? stations.get(st.parent.id) : undefined;
+          const parentLength = axialLength(st.parent);
+          const length = axialLength(n);
+          const assumedStart = startFromPosition({ method: 'middle', offset: 0 }, length, parentLength);
+          const pos = positionOf(n);
+          const localStart = parentStation ? st.start - parentStation.start
+            : pos.method === 'absolute' ? undefined : startFromPosition(pos, length, parentLength);
+          if (localStart !== undefined && Math.abs(localStart - assumedStart) <= 1e-9) continue;
+        }
         const height = kernelNum(n, 'height');
         const width = kernelNum(n, 'width');
         // No height off the surface, no bluff wake to reason about — and the
@@ -566,22 +680,17 @@ export function wakeShadowWarnings(tree: RocketTree, units: UnitSelection = INIT
         if (!(height > 0)) continue;
         sources.push({
           name: nameOf(n, WAKE_SOURCE_NAME[n.type as string] ?? (n.type as string)),
-          angle: reducePi(num(n, 'angleOffset', 0)),
+          angle: reducePi(roll + num(n, 'angleOffset', 0)),
           height,
           window: wakeWindow(width, mountRadiusOf(st.parent)),
           end: st.end,
         });
-      } else if (isFinSet(n, parents.get(n)) && n.type !== 'tubefinset') {
+      } else if (isFinSet(n, parent) && n.type !== 'tubefinset') {
         // Tube fins are excluded deliberately. `finAnglesAmong` happily returns
         // 6 instances for a tube fin ring, but a ring of tubes is a duct, not a
         // plate standing in a wake, and nothing in the corpus bears on what a
         // bump upstream of one does. Silence is the honest answer there.
-        const c = finCountOf(n);
-        const rot = num(n, 'rotation', 0);
-        // The kernel's own instance spacing (FinSet.getInstanceAngles) — the
-        // expression finAnglesAmong uses, and the one all three views mirror.
-        const angles: number[] = [];
-        for (let i = 0; i < c; i++) angles.push(reducePi(rot + (2 * Math.PI * i) / c));
+        const angles = anglesForFins([{ count: finCountOf(n), rotation: roll + num(n, 'rotation', 0) }]);
         downstream.push({ owner: nameOf(n, 'Fins'), leading: st.start, angles });
       }
     }
@@ -627,7 +736,7 @@ export function wakeShadowWarnings(tree: RocketTree, units: UnitSelection = INIT
       }
     }
 
-    for (const a of assemblies) checkFrame(a);
+    for (const node of offAxis) checkFrame(node.children ?? []);
   };
 
   checkFrame(tree.components);

@@ -327,6 +327,29 @@ describe('.ork tree import', () => {
 });
 
 describe('.ork tree round trip', () => {
+  it('preserves a RASAero proxy’s unset clock angle and stated angles, including rounded zero', () => {
+    const xml = automaticRecoveryXml().replace('<parachute>', '<protuberance><rasaerohardware>railguide</rasaerohardware>'
+      + '<axialoffset method="middle">0</axialoffset><angleoffset method="relative">0</angleoffset></protuberance><parachute>');
+    const opened = importOrk(xml);
+    const proxy = recoveryParts(opened.tree)[0]!;
+    const roundTrip = () => recoveryParts(importOrk(exportOrk({ name: opened.name, tree: opened.tree })).tree)[0]!;
+    expect(proxy['rasaeroHardware']).toBe('railguide');
+    expect(proxy['angleOffset']).toBeUndefined();
+    expect(roundTrip()['angleOffset']).toBeUndefined();
+    for (const angle of [0, Math.PI / 2]) {
+      proxy['angleOffset'] = angle;
+      const reopened = roundTrip();
+      expect(reopened['angleOffset']).toBe(angle);
+      expect(reopened.position).toEqual({ method: 'middle', offset: 0 });
+    }
+    proxy['angleOffset'] = 1e-7;
+    expect(roundTrip()['angleOffset']).toBe(0);
+    proxy.position = { method: 'top', offset: 0.1 };
+    delete proxy['angleOffset'];
+    expect(roundTrip()).toMatchObject({ rasaeroHardware: 'railguide', position: proxy.position });
+    expect(roundTrip()['angleOffset']).toBeUndefined();
+  });
+
   it('kitchen sink: export -> import preserves structure, params and positions', () => {
     const original = importOrk(golden('kitchensink.ork'));
     const xml = exportOrk({
@@ -2690,6 +2713,7 @@ describe('the file’s simulation time step', () => {
     const r = importOrk(ours);
     expect(r.launch!.timeStepS).toBeCloseTo(PANEL_TIME_STEP_FLOOR_S, 12);
     expect(r.notes.join(' ')).toMatch(/0\.0001 s time step/);
+    expect(r.notes.join(' ')).toContain('The browser’s Time step is set to 0.01 s');
   });
 
   // The clamp note used to say "You can set it back to 0.005 s" — but the
@@ -2705,7 +2729,7 @@ describe('the file’s simulation time step', () => {
     // and the 0.05 an import starts at — and naming only the first left the
     // flown 0.05 in the same sentence with nothing to explain it.
     expect(joined).toMatch(/minimum of the Time step field/);
-    expect(joined).toMatch(/flown at 0\.05 s instead, the step an imported design starts at/);
+    expect(joined).toContain('The browser’s Time step is set to 0.05 s instead, the step an imported design starts at');
   });
 
   // <timestep> is a raw double: 0.037000000000000005 is a representable value

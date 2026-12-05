@@ -11,7 +11,7 @@ import { railNeededLine } from '../services/railNeeded.js';
 import { FlightLoadStats } from './FlightLoadStats.js';
 import { LOAD_WINDOW } from '../services/flightLoads.js';
 import { MACH_AUTO_THRESHOLD } from '../services/machProbe.js';
-import { windProfileSummary } from '../services/windProfile.js';
+import { PAD_GUST_SETTING_LABEL, windProfileSummary } from '../services/windProfile.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity, fmtAltitude, fmtSi } from '../prefs/units.js';
@@ -484,7 +484,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
                 bad={run.weathercockRisk === 'high'} />
               <Row label="Winds aloft" value={run.windLevels?.length ? windProfileSummary(run.windLevels, alt) : run.importedSummary ? '—' : "Surface wind only"} />
               <Row label="Wind average" value={fmtSi('windspeed', prefs.units.windspeed, run.windAvg)} quantity="windspeed" />
-              <Row label="Wind gusts σ at pad" value={fmtSi('windspeed', prefs.units.windspeed, run.windSigma ?? NaN)} quantity="windspeed" />
+              <Row label={PAD_GUST_SETTING_LABEL} value={fmtSi('windspeed', prefs.units.windspeed, run.windSigma ?? NaN)} quantity="windspeed" />
               {/* The air this run flew, as the Launch panel's readout showed it at
                   launch (SimRun.densityAltitudeM). Stored runs are untrusted
                   JSON and older ones lack the field: no number, no row. */}
@@ -731,7 +731,7 @@ export function SimHistory({
                 <th scope="col">Safe</th>
                 <th scope="col">Status</th>
                 <th scope="col">Winds aloft</th>
-                <th scope="col">Wind gusts σ at pad (<UnitChip quantity="windspeed" />)</th>
+                <th scope="col">{PAD_GUST_SETTING_LABEL} (<UnitChip quantity="windspeed" />)</th>
                 <th scope="col">When</th>
                 <th scope="col"></th>
               </tr>

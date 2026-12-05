@@ -46,3 +46,18 @@ for (const { file, expected } of [
     expect(room?.lengthM).toBeCloseTo(expected, 9);
   });
 }
+
+for (const { file, expected } of [
+  { file: 'LEM-1.ork', expected: 0.11938 },
+  { file: 'LEM-1-2026.ork', expected: 0.111506 },
+]) {
+  const path = join(CORPUS ?? '', 'atestani files', file);
+  it.skipIf(!CORPUS || !existsSync(path))(`ignores the aft bulkhead flush with the motor mount in ${file}`, () => {
+    const tree = importOrk(readFileSync(path)).tree;
+    const mountId = mountIn(tree.components)!;
+    const stations = absoluteStations(tree);
+    const mountAft = stations.get(mountId)!.end;
+    expect([...stations.values()].some(({ node, end }) => node.type === 'bulkhead' && Math.abs(end - mountAft) <= 1e-9)).toBe(true);
+    expect(estimateMotorRoom(tree, mountId)?.lengthM).toBeCloseTo(expected, 6);
+  });
+}

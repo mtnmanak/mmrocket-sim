@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { PropertyPanel } from './PropertyPanel.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
-import { betweenFinAnglesAmong, finAnglesAmong, frameContaining } from '../tree/mountAngle.js';
+import { finSnapAngles } from '../tree/mountAngle.js';
 import { massObjectParentRadius } from '../tree/solidContext.js';
 import { estimateMotorRoom } from '../tree/motorRoom.js';
 import { bodyDragReference, protuberanceCd, protuberanceDeliveredCd, suppressingAncestor, updateNode } from '../tree/treeModel.js';
@@ -18,8 +18,7 @@ import { INITIAL_UNITS, noticeQuantity } from '../prefs/units.js';
 // real geometry. Spying on findParent misses calls inside its own module.
 vi.mock('../tree/mountAngle.js', async importOriginal => {
   const real = await importOriginal<typeof import('../tree/mountAngle.js')>();
-  return { ...real, frameContaining: vi.fn(real.frameContaining),
-    finAnglesAmong: vi.fn(real.finAnglesAmong), betweenFinAnglesAmong: vi.fn(real.betweenFinAnglesAmong) };
+  return { ...real, finSnapAngles: vi.fn(real.finSnapAngles) };
 });
 vi.mock('../tree/solidContext.js', async importOriginal => {
   const real = await importOriginal<typeof import('../tree/solidContext.js')>();
@@ -124,25 +123,19 @@ describe('A30-7 PropertyPanel render walks', () => {
     // retain identity when these fins change. A parent-only cache is stale.
     tree.components[0]!.children!.push(tube([fins()], { id: 'fin-can' }));
     show(tree, node);
-    const before = vi.mocked(frameContaining).mock.calls.length;
+    const before = vi.mocked(finSnapAngles).mock.calls.length;
     expect(before).toBeGreaterThan(0);
-    const onFinBefore = vi.mocked(finAnglesAmong).mock.calls.length;
-    const betweenBefore = vi.mocked(betweenFinAnglesAmong).mock.calls.length;
-    expect(onFinBefore).toBeGreaterThan(0);
-    expect(betweenBefore).toBeGreaterThan(0);
     const title = button('on a fin').title;
+    const betweenTitle = button('between fins').title;
     rollTwice();
-    expect.soft(vi.mocked(frameContaining).mock.calls.length).toBe(before);
-    expect.soft(vi.mocked(finAnglesAmong).mock.calls.length).toBe(onFinBefore);
-    expect.soft(vi.mocked(betweenFinAnglesAmong).mock.calls.length).toBe(betweenBefore);
+    expect.soft(vi.mocked(finSnapAngles).mock.calls.length).toBe(before);
     const edited = treeOf(body);
     edited.components[0]!.children!.push(tube([{ ...fins(), rotation: Math.PI / 6 }], { id: 'fin-can' }));
     expect(edited.components[0]!.children![0]).toBe(body);
     show(edited, node);
-    expect(vi.mocked(frameContaining).mock.calls.length).toBeGreaterThan(before);
-    expect(vi.mocked(finAnglesAmong).mock.calls.length).toBeGreaterThan(onFinBefore);
-    expect(vi.mocked(betweenFinAnglesAmong).mock.calls.length).toBeGreaterThan(betweenBefore);
+    expect(vi.mocked(finSnapAngles).mock.calls.length).toBeGreaterThan(before);
     expect(button('on a fin').title).not.toBe(title);
+    expect(button('between fins').title).not.toBe(betweenTitle);
     act(() => button('on a fin').click());
     expect(patches.at(-1)!.angleOffset).toBeCloseTo(Math.PI / 6, 10);
   });
@@ -151,7 +144,7 @@ describe('A30-7 PropertyPanel render walks', () => {
     const node: ComponentNode = { id: 'button', type: 'railbutton', angleOffset: 0 };
     const tree = treeOf(tube([node, fins()]));
     show(tree, node);
-    // Keep the tree identity: nearestAngle reads the passed selected node too.
+    // Keep the tree identity to exercise the selected node's current angle.
     show(tree, { ...node, angleOffset: 2 });
     act(() => button('on a fin').click());
     expect(patches.at(-1)!.angleOffset).toBeCloseTo(2 * Math.PI / 3, 10);
