@@ -3,7 +3,7 @@ import { throwIfAborted } from './abortSignal.js';
 import { motorWithinRepresentabilityLimits } from './exMotors.js';
 import { ownEntry } from './ownEntry.js';
 import type {
-  FlightResult, MotorSpec, OrkRocket, SimulationOptions,
+  FlightResult, MotorSpec, OrkRocket, RocketTree, SimulationOptions,
 } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
 import { flownSpec, type HardwareMassResult } from './hardwareMass.js';
@@ -184,6 +184,8 @@ function writeMountDelay(
 }
 
 export interface LaunchInput extends AssignedMotors {
+  /** The flown tree supplies the source stage for ignition-triggered Auto policies. */
+  tree?: RocketTree;
   /** Reported flight's series set; full by default. Probes keep their summary default. */
   reportSeries?: 'full' | 'summary';
   mountNames?: Record<string, string>;
@@ -286,7 +288,7 @@ async function flyFromCleanHandle(
   let solverMs = 0;
   for (;;) {
     const delayResolution = await solveAutoDelays({
-      mounts: delayMountsOf(input.assigned, input.mountNames), budget,
+      mounts: delayMountsOf(input.assigned, input.mountNames, input.tree), budget,
       signal: input.signal, yieldToUi: input.yieldToUi,
       probe: (delays) => {
         for (const [id, delay] of delays) writeMountDelay(rocket, input, id, delay);
@@ -317,6 +319,7 @@ async function flyFromCleanHandle(
 }
 
 export interface ReflyInput extends AssignedMotors {
+  tree?: RocketTree;
   /** Set only after checking the stored run against the current motor provenance. */
   motorIdentityVerified?: boolean;
   delayResolution?: DelayResolution;
@@ -358,7 +361,7 @@ export function reflyRun(rocket: FlightHandle, input: ReflyInput): FlightResult 
   }
   applyAssignedMotors(rocket, input);
   try {
-    if (!canReplayDelays(input.delayResolution, installed.assigned, primaryMountId, delayS, input.motorIdentityVerified)) {
+    if (!canReplayDelays(input.delayResolution, installed.assigned, primaryMountId, delayS, input.motorIdentityVerified, input.tree)) {
       throw new Error('Saved mount delays are incomplete or no longer match. Launch again.');
     }
     if (input.delayResolution !== undefined) {

@@ -103,7 +103,7 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
   const stab = completeLoadout && info && hasAerodynamicForce(info)
     ? stabilityGlyphClass(shownStability(info)) : null;
   const descent = run ? (run.landingRate ?? run.groundHitVelocity) : null;
-  const mixedOptimum = run ? candidateDelayText(run, 'rawOptimum', v => `${v.toFixed(1)} s`) : null;
+  const mountOptimum = run ? candidateDelayText(run, 'rawOptimum', v => `${v.toFixed(1)} s`) : null;
 
   const stat = (label: string, value: string, unit?: string, opts?: { muted?: boolean; title?: string }) => (
     <div className="fly-stat" title={opts?.title}>
@@ -183,8 +183,8 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
           <div className="fly-stats">
             {stat('Apogee', run ? fmtSi('altitude', prefs.units.altitude, run.maxAltitude) : '—',
               run ? prefs.units.altitude : undefined)}
-            {stat('Optimum delay', mixedOptimum ?? (typeof run?.optimumDelayS === 'number' && Number.isFinite(run.optimumDelayS) ? run.optimumDelayS.toFixed(1) : '—'),
-              !mixedOptimum && Number.isFinite(run?.optimumDelayS) ? 's' : undefined)}
+            {stat('Optimum delay', mountOptimum ?? (typeof run?.optimumDelayS === 'number' && Number.isFinite(run.optimumDelayS) ? run.optimumDelayS.toFixed(1) : '—'),
+              !mountOptimum && Number.isFinite(run?.optimumDelayS) ? 's' : undefined)}
             {stat('Descent', descent != null ? fmtSi('velocity', prefs.units.velocity, descent) : '—',
               descent != null ? prefs.units.velocity : undefined)}
             {stat('Max velocity', run ? fmtSi('velocity', prefs.units.velocity, run.maxVelocity) : '—',

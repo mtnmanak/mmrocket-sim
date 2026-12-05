@@ -297,6 +297,11 @@ const nozzles = (exits: Record<string, number>): BatchSweepDeps['nozzleFor'] =>
   async (id) => (id !== undefined && exits[id] !== undefined ? ({ exitDiameterM: exits[id] } as NozzleEntry) : null);
 const noYield = async () => {};
 
+function exportedMountCells(run: SimRun) {
+  const table = runsToTable([run]);
+  return ['Batch candidate mount', 'Batch other mounts'].map(label => table.rows[0]![table.headers.indexOf(label)]);
+}
+
 it.each([false, true])('136 mixed-only sweeps fetch specs and solve charge delays without single rows (auto=%s)', async autoDelay => {
   const tree = clusterRocket('4-ring');
   const split = splitClusterTree(tree, 'mount')!;
@@ -311,14 +316,23 @@ it.each([false, true])('136 mixed-only sweeps fetch specs and solve charge delay
   expect(result.rows[0]!.run!.motorConfig).toBe('mixed 2+2');
   expect(result.rows[0]!.run!.delayResolution!.mounts.every(m => m.status === 'resolved')).toBe(true);
   expect(result.rows[0]!.optimumForPlugged).toBe(true);
-  const exported = runsToTable([result.rows[0]!.run!]);
-  const delayCell = String(exported.rows[0]![exported.headers.indexOf('Delay (s)')]);
-  const optimumCell = String(exported.rows[0]![exported.headers.indexOf('Optimal delay (s)')]);
-  const recommendedCell = String(exported.rows[0]![exported.headers.indexOf('Recommended delay (s)')]);
-  for (const m of result.rows[0]!.run!.delayResolution!.mounts) {
-    expect(delayCell).toContain(`${m.mountName}: ${m.flownDelay}`);
-    expect(optimumCell).toContain(`${m.mountName}:`);
-    expect(recommendedCell).toContain(`${m.mountName}: ${m.recommendedDelay}`);
+  const run = result.rows[0]!.run!;
+  const exported = runsToTable([run]);
+  const [csvHeaders, csvValues] = runsToCsv([run]).split('\n').map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
+  for (const [header, detail, field] of [
+    ['Delay (s)', 'Delay by mount (s)', 'flownDelay'],
+    ['Optimal delay (s)', 'Optimal delay by mount (s)', 'rawOptimum'],
+    ['Recommended delay (s)', 'Recommended delay by mount (s)', 'recommendedDelay'],
+  ] as const) {
+    expect(typeof exported.rows[0]![exported.headers.indexOf(header)]).toBe('number');
+    const recorded = run.delayResolution!.mounts;
+    const exact = field !== 'rawOptimum';
+    for (const m of recorded) {
+      expect(csvValues![csvHeaders!.indexOf(header)]).toContain(`${m.mountName}:${exact ? ` ${m[field]}` : ''}`);
+    }
+    const detailColumn = exported.headers.indexOf(detail);
+    if (recorded.every(m => m[field] === recorded[0]![field])) expect(detailColumn).toBe(-1);
+    else expect(exported.rows[0]![detailColumn]).toBe(csvValues![csvHeaders!.indexOf(header)]);
   }
   expect(fetchSpec).toHaveBeenCalledTimes(2);
   expect(progress.mock.calls[0]![0]).toMatchObject({ done: 0, total: 1 });
@@ -371,6 +385,44 @@ function input(tree: RocketTree, over: Partial<BatchSweepInput> = {}): BatchSwee
 
 const sweep = (inp: BatchSweepInput, deps: Partial<BatchSweepDeps>, signal = new AbortController().signal) =>
   runBatchSweep(inp, { signal }, { yieldToUi: noYield, ...deps });
+
+it('S3a-12 refuses mixed splits that would drop a loaded descendant mount', async () => {
+  const tree = clusterRocket('4-ring', 'apogee');
+  const cluster = tree.components[0]!.children![1]!.children!.find(m => m.id === 'mount')!;
+  cluster.children = [{ type: 'innertube', id: 'child', name: 'Nested mount', motorMount: true,
+    outerRadius: 0.011, thickness: 0.001, length: 0.07 }];
+  const split = splitClusterTree(tree, 'mount')!;
+  const inp = input(tree, { splits: [split], mounts: [MOUNT, { ...MOUNT, id: 'child' }],
+    candidates: [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')],
+    assignedMotors: { child: curve('E20') }, autoDelay: false });
+  const deps = { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles({}) };
+  await expect(sweep(inp, deps)).rejects.toThrow('Mixed batches cannot keep the motors nested inside the cluster');
+  const singles = await sweep({ ...inp, splits: [] }, deps);
+  expect(singles.rows[0]!.run?.batchMounts?.find(m => m.mountId === 'child')?.role).toBe('kept');
+}, 30_000);
+
+it.each([[24, 8], [1601, 9]])('S3a-12 uses the row and clock thresholds with %i planned rows', async (total, interval) => {
+  const tree = clusterRocket('4-ring', 'apogee');
+  const candidates = Array.from({ length: total }, (_, i) => entry(`failed-${i}`, 'Acme', `E${20 + i}`, '5'));
+  let time = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => time);
+  const snapshots: number[] = [];
+  try {
+    const { rows } = await runBatchSweep(input(tree, { candidates }), {
+      signal: new AbortController().signal,
+      onProgress: ({ done }) => {
+        if (done === interval - 1) time = 249;
+        if (done === interval + 1) time = 250;
+        if (done === 2 * interval) time = 500;
+      },
+      onRows: published => snapshots.push(published.length),
+    }, { yieldToUi: noYield, fetchSpec: async () => { throw new Error('Curve unavailable'); }, nozzleFor: nozzles({}) });
+    expect(rows).toHaveLength(total);
+    expect(snapshots).toEqual([1, interval + 2, 2 * interval + 2, total]);
+  } finally {
+    clock.mockRestore();
+  }
+});
 
 it('J10 a single-target sweep retains its typed nozzle exit', async () => {
   const tree = rocket({ nozzleExitDiameter: 0.01, sideMount: true, deployEvent: 'apogee' });
@@ -541,7 +593,7 @@ it('Round 5 reserves split-group names against kept design mounts on every discl
     expect(run.batchMounts!.filter(m => m.role === 'candidate').map(m => m.mountName)).toEqual(candidateNames);
     if (row.combo) expect(run.delayResolution!.mounts.filter(m => m.mountId !== 'side').map(m => m.mountName)).toEqual(candidateNames);
     expect(batchLoadoutText(run)).toContain('in Cluster (pair A)');
-    expect(runsToTable([run]).rows[0]!.slice(-4, -2)).toEqual([candidateNames.join('; '), 'E20 in Cluster (pair A)']);
+    expect(exportedMountCells(run)).toEqual([candidateNames.join('; '), 'E20 in Cluster (pair A)']);
     expect(runsToCsv([run])).toContain(`${candidateNames.join('; ')},E20 in Cluster (pair A)`);
   }
 }, 60_000);
@@ -596,7 +648,7 @@ it('Round 7 preserves typographic quotes in frozen records and both export colum
     ['3” MMT', '“Candidate”'], ['54mm “main” tube', '“Kept”'],
   ]);
   expect(batchLoadoutText(run)).toBe('“Candidate” in 3” MMT; “Kept” in 54mm “main” tube');
-  expect(runsToTable([run]).rows[0]!.slice(-4, -2)).toEqual(['3” MMT', '“Kept” in 54mm “main” tube']);
+  expect(exportedMountCells(run)).toEqual(['3” MMT', '“Kept” in 54mm “main” tube']);
   expect(runsToCsv([run])).toContain('3” MMT,\u201cKept\u201d in 54mm “main” tube');
 }, 60_000);
 
@@ -2852,7 +2904,7 @@ it('124 sweeps every target with its own ignition, sums nozzle counts and freeze
   expect(row.run!.batchTargetMountIds).toEqual(setup.targetMountIds);
   expect(row.run!.batchMounts?.map(m => [m.mountId, m.role])).toEqual(setup.mounts.map(m => [m.id, 'candidate']));
   expect(fly.mock.calls[0]![1].assigned.map(([id, m]) => [id, m.ignition])).toEqual(Object.entries(ignitions));
-  expect(runsToTable([row.run!]).rows[0]?.slice(-4, -2)).toEqual(['MMT 1; MMT 2; MMT 3; MMT 4', '']);
+  expect(exportedMountCells(row.run!)).toEqual(['MMT 1; MMT 2; MMT 3; MMT 4', '']);
   expect(batchLoadoutText(row.run!)).toBe('E20 in MMT 1, MMT 2, MMT 3, MMT 4');
   const table = runsToTable([row.run!]);
   expect(table.rows[0]![table.headers.indexOf('Motors (cluster)')]).toBe(4);
@@ -2981,6 +3033,21 @@ it('Round 2 empty targets retain own ignition defaults', async () => {
     { fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: nozzles({}) });
   expect(out.rows[0]!.error).toBeUndefined();
   expect(fly.mock.calls[0]![1].assigned.find(([id]) => id === 'ring1')![1].ignition).toEqual({ event: 'launch', delay: 1 });
+}, 30000);
+
+it.each(['never', 'burnout', 'ejectioncharge'] as const)('S3a-3 keeps an unlit %s background motor aboard without probing', async event => {
+  const setup = separateRing();
+  const out = await sweep(input(setup.tree, { ...setup, targetMountIds: [setup.target.id],
+    candidates: [entry('a', 'Acme', 'E20', '5')], autoDelay: false,
+    assignedMotors: { ring3: curve('E22') }, assignedAutoDelays: { ring3: true },
+    assignedIgnitions: { ring3: { event, delay: 0 } },
+  }), { fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: nozzles({}) });
+  expect(out.rows[0]!.error).toBeUndefined();
+  expect(out.rows[0]!.run!.delayResolution).toMatchObject({ probes: 0 });
+  expect(out.rows[0]!.run!.delayResolution!.mounts.find(m => m.mountId === 'ring3')).toMatchObject({
+    mode: 'manual', flownDelay: curve('E22').ejectionDelay, rawOptimum: null,
+  });
+  expect(out.rows[0]!.run!.batchMounts?.find(m => m.mountId === 'ring3')).toMatchObject({ role: 'kept', ignition: 'never' });
 }, 30000);
 
 it.each(['never', 'burnout', 'ejectioncharge'] as const)('Round 2 Auto excludes an unlit %s target from solving', async event => {

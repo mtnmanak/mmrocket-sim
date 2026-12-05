@@ -282,7 +282,7 @@ describe('the batch dialog', () => {
     mount({}, { ...separateMounts([75, 38, 29]), assignedMotors: { side1: motor(2) },
       assignedIgnitions: { side1: { event: 'never', delay: 0 } } });
     const line = [...host.querySelectorAll('p')].find(p => p.textContent?.includes('Candidates fly in'))!;
-    expect(line.textContent).toBe('Candidates fly in MMT 1 only. MMT 2 keeps X2 (never ignites) for every flight. MMT 3 stays empty.');
+    expect(line.textContent).toBe('Next sweep: Candidates fly in MMT 1 only. MMT 2 keeps X2 (never ignites) for every flight. MMT 3 stays empty.');
     expect(line.classList.contains('message-caution')).toBe(false);
   });
   it('Round 2 numbers duplicate tree names consistently without picker size labels', () => {
@@ -297,7 +297,7 @@ describe('the batch dialog', () => {
     expect(host.textContent).toContain('Inner Tube 1 is a single tube');
     expect(host.querySelector('option[value="side1"]')?.textContent).toBe('Inner Tube (⌀ 75 mm)');
   });
-  it('explains a 3-ring using the Design layout label, and omits the line for supported or single mounts', () => {
+  it('explains unavailable mixed batches for 3-ring and single layouts, and leaves supported mounts clear', () => {
     const tree = structuredClone(TREE);
     tree.components[0]!.children![0]!.children![0]!.cluster = '3-ring';
     mount({}, { tree });
@@ -309,7 +309,7 @@ describe('the batch dialog', () => {
     tree.components[0]!.children![0]!.children![0]!.cluster = 'single';
     mount({}, { tree, mounts: [{ ...MOUNTS[0]!, motorCount: 1 }] });
     expect(host.textContent).not.toContain('Candidates fly in');
-    expect(host.textContent).not.toContain('Mixed batches (2+2, 3+3) need');
+    expect(host.textContent).toContain('Mixed batches (2+2, 3+3) need a 4-ring or 6-ring cluster');
   });
 
   it('keeps batch criteria free of motor-browser bound sizing', () => {
@@ -467,14 +467,14 @@ describe('the batch dialog', () => {
     expect(host.querySelector('.batch-weighed')).toBeNull();
     mount({}, { weighed: WEIGHED });
     const text = host.querySelector('.batch-weighed')?.textContent ?? '';
-    expect(text).toBe(`Weighed pad mass: ${first.commonName} flies with 182 g (6.42 oz) of hardware (adapter, retainer, closure), as on the design page — expect its apogee to read a little lower than another candidate of the same impulse. Every other candidate flies at its catalogue weight; only that motor was weighed.`);
+    expect(text).toBe(`Next sweep: Weighed pad mass: ${first.commonName} flies with 182 g (6.42 oz) of hardware (adapter, retainer, closure), as on the design page — expect its apogee to read a little lower than another candidate of the same impulse. Every other candidate flies at its catalogue weight; only that motor was weighed.`);
     expect(text).not.toMatch(new RegExp(`${first.commonName}-\\d`));
   });
 
   it('the note says the weighed motor is not among the candidates when none matches', () => {
     mount({}, { weighed: { ...WEIGHED, identity: 'AeroTech/J540R', name: 'J540R' } });
     expect(host.querySelector('.batch-weighed')?.textContent).toBe(
-      'Weighed pad mass: J540R, the motor it was weighed with, is not among these candidates, so every row flies at its catalogue weight.');
+      'Next sweep: Weighed pad mass: J540R, the motor it was weighed with, is not among these candidates, so every row flies at its catalogue weight.');
   });
 
   it('the note says the weighed mount keeps its hardware when another mount is the target', () => {
@@ -484,7 +484,7 @@ describe('the batch dialog', () => {
     ];
     mount({}, { mounts, weighed: { ...WEIGHED, mountId: 'centre' } });
     expect(host.querySelector('.batch-weighed')?.textContent).toBe(
-      `Weighed pad mass: ${first.commonName} on Centre 29 mm keeps its 182 g (6.42 oz) of hardware in every flight; the candidates on this mount fly at their catalogue weight.`);
+      `Next sweep: Weighed pad mass: ${first.commonName} on Centre 29 mm keeps its 182 g (6.42 oz) of hardware in every flight; the candidates on this mount fly at their catalogue weight.`);
   });
 
   it('the note never names a mount "undefined" when the weighed one is not among the options (audit 2026-09-30)', () => {
@@ -493,7 +493,7 @@ describe('the batch dialog', () => {
     // same, and printed "on undefined" for a weighed mount it was not handed.
     mount({}, { weighed: { ...WEIGHED, mountId: 'gone' } });
     expect(host.querySelector('.batch-weighed')?.textContent).toBe(
-      `Weighed pad mass: ${first.commonName} on another mount keeps its 182 g (6.42 oz) of hardware in every flight; the candidates on this mount fly at their catalogue weight.`);
+      `Next sweep: Weighed pad mass: ${first.commonName} on another mount keeps its 182 g (6.42 oz) of hardware in every flight; the candidates on this mount fly at their catalogue weight.`);
   });
 
   /**
@@ -522,16 +522,10 @@ describe('the batch dialog', () => {
    * note's job is to explain the PARTIAL coverage instead — about a third of a
    * 54 mm sweep has a published exit and the rest do not.
    */
-  it('says each candidate flies its own published exit, and marks the rows', () => {
+  it('describes the typed exit as a setting for the next sweep', () => {
     mount({}, { tree: NOZZLE_TREE });
     const text = host.querySelector('.batch-nozzle')?.textContent ?? '';
-    expect(text).toContain('its OWN published exit');
-    expect(text).toContain('matching the nozzle value the design page would use');
-    // Partial coverage has to be named, or it reads as an inconsistency.
-    expect(text).toContain('· nozzle');
-    expect(text).toContain('no published exit');
-    // And a typed exit still wins for the motor it was typed for.
-    expect(text).toContain('The exit you typed under Sustainer');
+    expect(text).toContain('Next sweep: the matching loaded motors will use the same nozzle value you typed under Sustainer');
     // The old claim must be gone, not merely softened.
     expect(text).not.toContain('reads LOWER here');
     expect(text).not.toContain("does not apply this design's nozzle");
@@ -685,10 +679,15 @@ describe('batchSummary', () => {
       .toContain('simulated 5 flights;');
   });
 
-  it('groups thousands the way the button does', () => {
+  it('S3a-7 counts attempts and successful flights separately, with grouped thousands', () => {
     expect(batchSummary({ ...base, total: 8515, candidates: 130, planned: 8515, accepted: 1203, errors: 1040 }))
-      .toBe('Finished — simulated 8,515 flights; 1,203 met your criteria, 1,040 could not be flown. '
+      .toBe('Finished — attempted 8,515 flights. 7,475 flew, 1,203 met your criteria, 1,040 could not be flown. '
         + 'Download the results as CSV or XLSX above.');
+  });
+
+  it('S3a-7 counts zero flights when every curve failed to load', () => {
+    expect(batchSummary({ ...base, total: 3, accepted: 0, errors: 3, downloadable: false }))
+      .toBe('Finished — attempted 3 motors. 0 flew, 0 met your criteria, 3 could not be flown.');
   });
 
   it('is honest when nothing met the criteria', () => {

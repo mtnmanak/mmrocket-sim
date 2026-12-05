@@ -951,6 +951,7 @@ export interface DesignMatchInput {
   refusedMountIds?: readonly string[];
   /** App's `physicsKey`: the physics-relevant tree, names and colours stripped. */
   physicsKey: string;
+  tree?: RocketTree;
   /** App's `assigned`: every in-tree mount with a motor. */
   assigned: readonly (readonly [string, MountMotor])[];
   /** The weighed hardware the primary carries (kg); 0 when there is none. */
@@ -968,12 +969,12 @@ export interface DesignMatchInput {
 
 /** Expected policy vector shared by design matching and export eligibility. */
 export function expectedDelayMountsOf(
-  assigned: DesignMatchInput['assigned'], refusedMountIds?: readonly string[],
+  assigned: DesignMatchInput['assigned'], refusedMountIds?: readonly string[], tree?: RocketTree,
 ): DelayMount[] {
   const installed = new Set(installedMounts(assigned, refusedMountIds).map(([id]) => id));
   // Refused fixed mounts did not fly. A refused Auto mount cannot settle:
   // keep it expected so an older fixed flight cannot clear the whole vector.
-  return delayMountsOf(assigned.filter(([id, mm]) => installed.has(id) || mm.meta.autoDelay));
+  return delayMountsOf(assigned.filter(([id, mm]) => installed.has(id) || mm.meta.autoDelay), undefined, tree);
 }
 
 /**
@@ -985,7 +986,7 @@ export function expectedDelayMountsOf(
  */
 export function designMatchKeyOf(input: DesignMatchInput): DesignMatchKey {
   return {
-    delayMounts: expectedDelayMountsOf(input.assigned, input.refusedMountIds),
+    delayMounts: expectedDelayMountsOf(input.assigned, input.refusedMountIds, input.tree),
     designKey: shortHash(input.physicsKey),
     motorSetKey: motorSetKeyOf(input.assigned, input.hardwareDeltaKg),
     motorDataKey: motorDataKeyOf(input.assigned),
@@ -2530,7 +2531,9 @@ export function buildSimRun(input: {
   if (nozzleStages && nozzleStages.length > 0
       && pressureThrustActive({ aeroModel, ...(rogersKbf !== undefined ? { rogersKbf } : {}) })) {
     say(
-      `Thrust was corrected for ambient pressure: ${listAnd(nozzleStages)} `
+      input.batch === true && ignited.size === 0
+      ? `Nozzle exit configured for ${listAnd(nozzleStages.map(stage => noteField(stage)))}. Corrections apply while motors on the stage produce thrust.`
+      : `Thrust was corrected for ambient pressure: ${listAnd(nozzleStages)} `
       + `${nozzleStages.length === 1 ? 'carries' : 'carry'} a nozzle exit diameter, so the motor's `
       + 'published sea-level curve gains the exit area times the pressure the rocket has climbed out '
       + 'of, for as long as it burns — the same correction RASAero makes while the motor burns. The '
@@ -2655,12 +2658,16 @@ export function buildSimRun(input: {
   if (chargeMounts ? chargeMounts.length > 0 && chargeMounts.every(m => m.flownDelay === 'plugged') : !Number.isFinite(motor.ejectionDelay)) {
     // Plugged motor: no charge to compare against the optimum — instead note
     // the optimum for anyone flying this motor WITH eject another day.
+    const mount = primaryDelay && chargeMounts?.some(m => m.mountId !== primaryDelay.mountId)
+      ? ` for ${noteField(primaryDelay.mountName)}` : '';
     say(optimumDelayS !== null && Number.isFinite(optimumDelayS)
-      ? `Plugged motor (no ejection charge) — recovery must deploy on apogee/altitude electronics. If flown with motor eject instead, the optimal delay is ${optimumDelayS.toFixed(1)}s.`
+      ? `Plugged motor (no ejection charge) — recovery must deploy on apogee/altitude electronics. If flown with motor eject instead, the optimal delay${mount} is ${optimumDelayS.toFixed(1)}s.`
       : 'Plugged motor (no ejection charge) — recovery must deploy on apogee/altitude electronics.');
   } else if (Number.isFinite(motor.ejectionDelay) && optimumDelayS !== null && Number.isFinite(optimumDelayS)
       && Math.abs(motor.ejectionDelay - optimumDelayS) > 1.5) {
-    say(`Flown delay ${motor.ejectionDelay}s vs optimal ${optimumDelayS.toFixed(1)}s.`);
+    const label = primaryDelay && input.delayResolution?.mounts.some(m => m.mountId !== primaryDelay.mountId)
+      ? `${noteField(primaryDelay.mountName)}: flown` : 'Flown';
+    say(`${label} delay ${motor.ejectionDelay}s vs optimal ${optimumDelayS.toFixed(1)}s.`);
   }
   for (const m of chargeMounts ?? []) {
     if (m.mountId === input.primaryMountId || m.flownDelay === 'plugged') continue;

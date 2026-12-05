@@ -212,6 +212,8 @@ savedConfigs: readonly SavedConfig[] = []): SummaryImportPlan {
 }
 
 export interface FlightDataForExportInput {
+  /** Stage structure shared by the configurations being exported. */
+  tree?: RocketTree;
   /** FC-4: qualify against this owner's effective inputs, including null/detached. */
   configurationState?: (id: string | null, refusedMountIds?: readonly string[]) => {
     designKey: string; hasNozzle?: boolean; requiresPhysicsRevision?: boolean; physicsRevisions?: readonly string[];
@@ -341,7 +343,7 @@ function describedMotors(r: SimRun, input: FlightDataForExportInput, includeMode
   // Unknown ignition events are refused in every configuration by the shared
   // expected-vector rule.
   const refused = active ? input.refusedMountIds : r.refusedMountIds;
-  if (!resolutionMatchesPolicy(resolution, expectedDelayMountsOf(cfgMotors, refused))) return null;
+  if (!resolutionMatchesPolicy(resolution, expectedDelayMountsOf(cfgMotors, refused, input.tree))) return null;
   return { motors: cfgMotors, resolution };
 }
 
@@ -381,7 +383,7 @@ export function flightDataForExport(
     // result of a configuration with it. So for a configuration with a
     // refused motor the file names the delays its Auto flew (flownAutoDelays)
     // and carries no flight data.
-    if (!resolutionMatchesPolicy(resolution, delayMountsOf(motors))) continue;
+    if (!resolutionMatchesPolicy(resolution, delayMountsOf(motors, undefined, input.tree))) continue;
     if (!motors.every(([id, mm]) => {
       const named = mm.meta.autoDelay ? ownEntry(ownEntry(autoDelays, r.flightConfigId!), id) ?? mm.spec.ejectionDelay : mm.spec.ejectionDelay;
       return readDelay(resolution.mounts.find((m) => m.mountId === id)!.flownDelay) === named;

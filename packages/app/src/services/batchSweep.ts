@@ -33,7 +33,7 @@ import { CATALOGUE_LINK_KEYS } from './presets.js';
 import { KERNEL_DEFAULT_MATERIALS } from '../tree/kernelDefaults.js';
 import { positionOf } from '../tree/position.js';
 import type { WeatherSnapshot } from './weatherSnapshot.js';
-import { batchMatchingMounts, batchTargetIgnition } from './batchMountDisclosure.js';
+import { batchMatchingMounts, batchTargetIgnition, retainedClusterChildMounts } from './batchMountDisclosure.js';
 export { batchTargetIgnition } from './batchMountDisclosure.js';
 import { knownUnlitIgnition } from './ignitionEvent.js';
 
@@ -714,6 +714,9 @@ async function runOwnedBatchSweep(
   const targetMotorCount = targets.reduce((sum, m) => sum + m.motorCount, 0);
   const firingTargetCount = targets.reduce((sum, m) => sum + (unlitTarget(m.id) ? 0 : m.motorCount), 0);
   const refused = new Set((input.refusedMountIds ?? []).filter(id => !targetIds.includes(id)));
+  if (splits.some(split => !split.mountGroups) && retainedClusterChildMounts(tree, target.id, assignedMotors, input.refusedMountIds).length) {
+    throw new Error('Mixed batches cannot keep the motors nested inside the cluster.');
+  }
   const { signal } = hooks;
   if (candidates.some((m) => !m.motorId.startsWith('ex:')) && !deps.fetchSpec) await requireCurveBundle(candidates);
   const retainedHardware = input.retainedHardware ?? weighed;
@@ -956,9 +959,10 @@ async function runOwnedBatchSweep(
     const assigned: [string, MountMotor][] = Object.entries(assignedMotors)
       .filter(([id]) => liveMountIds.has(id) && !refused.has(id) && id !== replacedMountId && !legs.some((l) => l.mountId === id))
       .map(([id, spec]) => {
+        const keptAuto = overrideFor(input.assignedAutoDelays, id) === true && !unlitTarget(id, probeTree);
         const label = motorLabel(motorLabelEntry({ spec,
           meta: { ...overrideFor(input.assignedMountMotors, id)?.meta, label: '', motorId: overrideFor(assignedMotorIds, id) } }), spec.ejectionDelay,
-        { autoDelay: overrideFor(input.assignedAutoDelays, id) === true });
+        { autoDelay: keptAuto });
         return [id, {
           spec, label,
           meta: {
@@ -968,7 +972,7 @@ async function runOwnedBatchSweep(
             label,
             motorId: overrideFor(assignedMotorIds, id),
             ...(overrideFor(assignedMotorIds, id)?.startsWith('ex:') ? { exMotorId: overrideFor(assignedMotorIds, id) } : {}),
-            autoDelay: overrideFor(input.assignedAutoDelays, id) === true,
+            autoDelay: keptAuto,
           },
           ignition: targetIgnition(id),
         }];
@@ -995,7 +999,7 @@ async function runOwnedBatchSweep(
       if (mm.meta.autoDelay && soldDelays?.length && soldDelays.every(d => !Number.isFinite(d))) pluggedLegs.add(id);
     }
     const flight = await flyLaunch(rocket, {
-      assigned, refusedMountIds: [...refused], hardware: undefined, primaryMountId: legs[0]!.mountId,
+      assigned, tree: probeTree, refusedMountIds: [...refused], hardware: undefined, primaryMountId: legs[0]!.mountId,
       mountNames: Object.fromEntries([...mounts.map((m) => [m.id, m.label]),
         ...motorMounts(probeTree).filter(m => !mounts.some(original => original.id === m.id))
           .map(m => [m.id, displayNames.get(m.id!) ?? mountName(m)])]),
@@ -1136,10 +1140,8 @@ async function runOwnedBatchSweep(
         execMs: f.execMs,
         aeroModel: f.aeroModel,
         rogersKbf: f.rogersKbf,
-        // Stamped only when this row actually flew a nozzle, the same way the
-        // design page stamps it — it is what the launch report keys its
-        // pressure-thrust note off, and what marks the row in the table.
-        // OFF has no nozzle effects to stamp (audit 2026-10-11, S7a-1).
+        // The report and table use the configured positive exit stamp.
+        // The stamp can still be present when no motor ignites.
         ...(exitM !== null && exitM > 0 ? { nozzleStages: [stageNameOfTarget] } : {}),
         recoveryStages,
         recoveryByStage,

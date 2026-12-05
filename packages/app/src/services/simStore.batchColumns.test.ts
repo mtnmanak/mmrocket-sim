@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it } from 'vitest';
+import { strFromU8, unzipSync } from 'fflate';
 import { addRuns, loadRuns, runsToCsv, runsToTable } from './simStore.js';
 import type { BatchMountRecord, SimRun } from './simReport.js';
+import { testMotor, testResolution } from './autoDelay.testSupport.js';
+import { tableToXlsx } from './xlsx.js';
 
 afterEach(() => localStorage.clear());
 it.each(['INCOMPLETE_FLIGHT', 'SIM_ABORT'])('J23 exports no passing verdict for %s', key => {
@@ -19,6 +22,46 @@ const mounts: BatchMountRecord[] = [
 ];
 const row = (id: string, fields: Partial<SimRun> = {}) => ({ id, when: 0, motor: 'M1780NT', rocket: 'Batch',
   manufacturer: 'Test', comments: '', delayS: 5, ...fields }) as SimRun;
+
+it.each(['batch', 'launch', 'archived', 'one-target batch'])('S3a-1 exports distinct delay fields for %s', kind => {
+  const batch = kind === 'batch' || kind === 'one-target batch';
+  const batchMounts = kind === 'batch' ? mounts.map(m => ({ ...m, role: 'candidate' as const, motor: mounts[0]!.motor }))
+    : kind === 'archived' ? undefined : mounts;
+  const delayResolution = testResolution([['a', testMotor(false, 5)], ['b', testMotor(false, 3)]], [5, 3]);
+  Object.assign(delayResolution.mounts[0]!, { mountName: 'MMT 1', rawOptimum: 6.4, recommendedDelay: 6 });
+  Object.assign(delayResolution.mounts[1]!, { mountName: 'MMT 2', rawOptimum: 2.7, recommendedDelay: 3 });
+  const run = row('staggered', { batch, batchMounts, delayResolution, optimumDelayS: 6.4, recommendedDelayS: 6 });
+  const table = runsToTable([run]);
+  const [csvHeaders, csvValues] = runsToCsv([run]).split('\n').map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
+  for (const [header, details, primary, qualified] of [
+    ['Delay (s)', 'Delay by mount (s)', 5, 'MMT 1: 5; MMT 2: 3'],
+    ['Optimal delay (s)', 'Optimal delay by mount (s)', 6.4, 'MMT 1: 6.4; MMT 2: 2.7'],
+    ['Recommended delay (s)', 'Recommended delay by mount (s)', 6, 'MMT 1: 6; MMT 2: 3'],
+  ] as const) {
+    const expected = kind === 'one-target batch' ? `MMT 1: ${primary}` : qualified;
+    expect(csvValues![csvHeaders!.indexOf(header)]).toBe(expected);
+    expect(table.rows[0]![table.headers.indexOf(header)]).toBe(primary);
+    if (kind === 'one-target batch') expect(table.headers).not.toContain(details);
+    else expect(table.rows[0]![table.headers.indexOf(details)]).toBe(expected);
+  }
+  if (kind === 'one-target batch') {
+    const xml = strFromU8(unzipSync(tableToXlsx(table.headers, table.rows))['xl/worksheets/sheet1.xml']!);
+    expect(xml).toMatch(/<c r="L2" s="\d+"><v>5<\/v><\/c>/);
+  }
+});
+
+it('S3a-1 keeps equal mount delays numeric in the workbook', () => {
+  const batchMounts = mounts.map(m => ({ ...m, role: 'candidate' as const, count: 2 }));
+  const run = row('equal', { batch: true, motorConfig: 'mixed 2+2', batchMounts, optimumDelayS: 5, recommendedDelayS: 5,
+    delayResolution: testResolution([['a', testMotor()], ['b', testMotor()]], [5, 5]) });
+  const table = runsToTable([run]);
+  for (const header of ['Delay (s)', 'Optimal delay (s)', 'Recommended delay (s)']) {
+    expect(table.rows[0]![table.headers.indexOf(header)]).toBe(5);
+  }
+  const xml = strFromU8(unzipSync(tableToXlsx(table.headers, table.rows))['xl/worksheets/sheet1.xml']!);
+  expect(xml).toMatch(/<c r="L2" s="\d+"><v>5<\/v><\/c>/);
+  expect(table.headers).not.toContain('Delay by mount (s)');
+});
 
 it('r2 exports the scope of the installed count without changing its numeric column', () => {
   const table = runsToTable([row('launch', { motorCount: 2, batchMounts: mounts }),

@@ -77,7 +77,7 @@ it.each(['spacing', 'radius', 'parent', 'cluster', 'copies', 'bore'] as const)('
   if (defect === 'parent') tree.components[0]!.children!.push({ type: 'bodytube', id: 'body2', children: [nodes.pop()!] } as ComponentNode);
   expect(batchRingSplits(tree, mounts).halves).toBeNull();
   expect(batchMountDisclosure(tree, mounts, mounts[0]!, {}, {}, {}, {}, mounts.map(m => m.id)).mixedUnavailable)
-    .toContain('these 4 mounts are not evenly spaced around one ring');
+    .toContain('four or six single inner tubes evenly spaced on one ring');
 });
 
 it.each([[0.00049, true], [0.00051, false]] as const)('125 enforces the half-millimetre radius and bore limits (%s m)', (difference, eligible) => {

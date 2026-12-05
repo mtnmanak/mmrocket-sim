@@ -19,7 +19,7 @@ import { escapeXml } from './xmlUtil.js';
 import { printDocument } from './printDocument.js';
 import { couplerRingFitNote } from '../components/ringFit.js';
 import { noteText } from './noteField.js';
-import { delayReportMotorNames, flownLoadoutText, validBatchMounts } from './batchLoadout.js';
+import { delayReportMotorNames, flownLoadoutText, SAME_MOTOR_CONFIG_LABEL, validBatchMounts } from './batchLoadout.js';
 import { formatDelayAverage, formatDelayBand, publishedDelayAverage, publishedDelayBand, PRINTED_AVERAGE_NOTE, PUBLISHED_DELAYS_URL } from './publishedDelays.js';
 
 export interface DesignPrintInput {
@@ -126,10 +126,12 @@ export function designPrintHtml(input: DesignPrintInput): string {
     const installed = validBatchMounts(run.batchMounts)
       ? run.batchMounts.filter(m => m.role !== 'empty') : null;
     const unlit = installed?.filter(m => m.ignition === 'never').reduce((sum, m) => sum + m.count, 0) ?? 0;
+    const motorConfig = run.motorConfig === 'single' ? SAME_MOTOR_CONFIG_LABEL : noteText(run.motorConfig ?? '');
+    const motorConfigSuffix = motorConfig ? ` (${motorConfig})` : '';
     body.push(p(flightCardHeader(run)), p(`Run ID: ${run.id}`),
       // A batch row that records its flown loadout says it once, in the heading (closure review r4).
-      ...(loadoutBatch(run) ? [p(`${runConfigurationHeading(run, u.altitude)}${run.motorConfig ? ` (${run.motorConfig})` : ''}`)]
-        : [p(`Configuration: ${recordedConfiguration(run) ?? 'Unknown'}${run.motorConfig ? ` (${run.motorConfig})` : ''}`),
+      ...(loadoutBatch(run) ? [p(`${runConfigurationHeading(run, u.altitude)}${motorConfigSuffix}`)]
+        : [p(`Configuration: ${recordedConfiguration(run) ?? 'Unknown'}${motorConfigSuffix}`),
           p(runConfigurationHeading(run, u.altitude))]),
       p(`Motor count (${motorCountScope}): ${run.motorCount ?? 'Unknown'}`),
       p(installed ? `Complete flight motor count: ${installed.reduce((sum, m) => sum + m.count, 0)} (installed, including ${unlit} that never ignite).`

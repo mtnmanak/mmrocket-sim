@@ -66,11 +66,14 @@ const info: StaticInfo = {
   warnings: 0, warningTexts: [],
 };
 
-it('r2 shows both mixed groups in the saved-history flown delay cell', () => {
-  const saved = { ...run(), motorConfig: 'mixed 2+2', batchMounts: [
+it.each([false, true])('S3a-1 names both saved-history flown delays, archived=%s', archived => {
+  const delayResolution = testResolution([['a', testMotor()], ['b', testMotor()]], [9, 10]);
+  delayResolution.mounts[0]!.mountName = 'Pair A';
+  delayResolution.mounts[1]!.mountName = 'Pair B';
+  const saved = { ...run(), motorConfig: archived ? undefined : 'mixed 2+2', batchMounts: archived ? undefined : [
     { mountId: 'a', mountName: 'Pair A', role: 'candidate' as const, motor: 'A', count: 2 },
     { mountId: 'b', mountName: 'Pair B', role: 'candidate' as const, motor: 'B', count: 2 },
-  ], delayResolution: testResolution([['a', testMotor()], ['b', testMotor()]], [9, 10]) } as SimRun;
+  ], delayResolution } as SimRun;
   render(<SimHistory runs={[saved]} onRunsChange={() => {}} />);
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show')!.click());
   expect(host.querySelector('tbody tr')!.querySelectorAll('td')[3]!.textContent).toBe('Pair A: 9s; Pair B: 10s');
@@ -536,6 +539,22 @@ it('shows frozen batch loadout without an unrecorded-configuration tooltip', () 
   expect(cell.title).toBe('');
   render(<SimRunDetails run={saved} />);
   expect(host.textContent).toContain('Batch · Flew: M1780NT in MMT 1; K1499N in MMT 2');
+});
+
+it('W1B r4 names the candidate delay beside the kept motor in Saved simulations', () => {
+  const delayResolution = testResolution([['a', testMotor()], ['b', testMotor()]], [5, 3]);
+  const saved: SimRun = { ...run(), batch: true, delayS: 5, optimumDelayS: 5, delayResolution, batchMounts: [
+    { mountId: 'a', mountName: 'Core', role: 'candidate', motor: 'Candidate motor', count: 1 },
+    { mountId: 'b', mountName: 'Outboard', role: 'kept', motor: 'Kept motor', count: 1 },
+  ] };
+  render(<SimHistory runs={[saved]} onRunsChange={() => {}} />);
+  openTable();
+  const table = host.querySelector('.motor-table')!;
+  const headers = [...table.querySelectorAll('thead th')].map(th => th.textContent);
+  const cells = table.querySelector('tbody tr')!.children;
+  expect(cells[headers.indexOf('Configuration')]?.textContent).toContain('Kept motor in Outboard');
+  expect(cells[headers.indexOf('Delay')]?.textContent).toBe('Core: 5s');
+  expect(cells[headers.findIndex(header => header?.includes('Opt. delay'))]?.textContent).toBe('Core: 5.0s');
 });
 
 it('RES-1 shows configuration and provenance status separately from Safe, lazily', () => {

@@ -5,6 +5,35 @@ import { compileGuide } from '../../../scripts/build-user-guide.mjs';
 const html = () => [...compileGuide().ts.matchAll(/"html": (".*")/g)]
   .map((match) => JSON.parse(match[1])).join('\n');
 
+it('W1B describes the recorded Batch setup, run evidence and save outcome', () => {
+  const rendered = html();
+  for (const phrase of [
+    'Only rows saved when the sweep ended have an',
+    'Mounts refused at build time are left empty unless selected as targets',
+    'A motor set to <strong>Never</strong> or waiting for a lower stage that does not exist stays at its provisional delay',
+    'shows a configured stage exit',
+    'Saved simulations</strong>, Fly and the optional <strong>Optimal delay</strong> tile name the recorded mounts',
+  ]) {
+    expect(rendered.includes(phrase), phrase).toBe(true);
+  }
+});
+
+it('W1B r3 qualifies the Batch loadout and mixed-ring rules in the guide and glossary', () => {
+  const rendered = html();
+  expect(rendered.includes('inside the cluster that the build accepted')).toBe(true);
+  const loadout = rendered.match(/<p[^>]*>Mounts with the same displayed name are numbered.*?<\/p>/s)?.[0];
+  const batch = rendered.match(/<p id="glossary-batch-simulation"[^>]*>.*?<\/p>/s)?.[0];
+  const cluster = rendered.match(/<p id="glossary-cluster"[^>]*>.*?<\/p>/s)?.[0];
+  for (const paragraph of [loadout, batch]) {
+    expect(paragraph).toContain('Flown loadout unavailable');
+    expect(paragraph).toContain('compact group labels');
+  }
+  for (const entry of [batch, cluster]) {
+    expect(entry).toContain('same body tube or inner tube as parent');
+    expect(entry).toContain('to sweep only the ring');
+  }
+});
+
 it('R2-8 introduces the motor catalogue and browser before explaining its three dates', () => {
   const rendered = html();
   const explanation = rendered.indexOf('The catalogue line reads');

@@ -3,17 +3,18 @@ import { validDelayResolution, type MountDelayRecord } from './autoDelaySolver.j
 import { boundedLoadoutMotorNames, motorEntryForIdentity, labelCatalogue } from './motorLabels.js';
 import { noteText } from './noteField.js';
 
+const boundedMountText = (v: unknown): v is string => typeof v === 'string' && v.length <= 1024 && noteText(v).length <= 1024;
+
 /** Persisted evidence is accepted whole or discarded; never infer missing roles. */
 export function validBatchMounts(value: unknown): value is BatchMountRecord[] {
   if (!Array.isArray(value) || value.length > 64) return false;
   const seen = new Set<string>();
-  const text = (v: unknown): v is string => typeof v === 'string' && v.length <= 1024 && noteText(v).length <= 1024;
   return value.every((m: unknown) => {
     if (!m || typeof m !== 'object') return false;
     const r = m as BatchMountRecord;
-    if (!text(r.mountId) || !r.mountId || seen.has(r.mountId) || !text(r.mountName) || !noteText(r.mountName).trim()
+    if (!boundedMountText(r.mountId) || !r.mountId || seen.has(r.mountId) || !boundedMountText(r.mountName) || !noteText(r.mountName).trim()
       || !['candidate', 'kept', 'empty'].includes(r.role)
-      || (r.role === 'empty' ? r.motor !== null : !text(r.motor) || !noteText(r.motor).trim())
+      || (r.role === 'empty' ? r.motor !== null : !boundedMountText(r.motor) || !noteText(r.motor).trim())
       || !Number.isInteger(r.count) || r.count < 1 || r.count > 1000
       || (r.ignition !== undefined && (r.ignition !== 'never' || r.role === 'empty'))) return false;
     seen.add(r.mountId);
@@ -77,16 +78,34 @@ export function flownLoadoutText(run: LoadoutRun): string | null {
   return batchLoadoutText(run);
 }
 
-/** Mixed candidates have one delay per recorded mount, including split groups. */
-export function candidateDelayText(run: Pick<SimRun, 'motorConfig' | 'batchMounts' | 'delayResolution'>,
-  field: 'flownDelay' | 'rawOptimum' | 'recommendedDelay', format: (value: number) => string): string | null {
-  if (!run.motorConfig?.startsWith('mixed') || !validBatchMounts(run.batchMounts)
-    || !validDelayResolution(run.delayResolution)) return null;
-  return run.batchMounts.filter(m => m.role === 'candidate').map(m => {
-    const value = run.delayResolution!.mounts.find(d => d.mountId === m.mountId)?.[field];
-    return `${noteText(m.mountName)}: ${value === 'plugged' ? 'P' : value == null ? 'unavailable' : format(value)}`;
+/** Qualify delays against the recorded loadout shown beside them. */
+export function candidateDelayText(run: Pick<SimRun, 'batch' | 'motorConfig' | 'batchMounts' | 'delayResolution'>,
+  field: 'flownDelay' | 'rawOptimum' | 'recommendedDelay', format: (value: number) => string,
+  differingOnly = false): string | null {
+  if (!validDelayResolution(run.delayResolution)) return null;
+  // Older runs can name their delay mounts without recording loadout roles.
+  let shown: readonly { mountId: string; mountName: string }[] = run.delayResolution.mounts;
+  let soleCandidateWithKeptMotor = false;
+  if (validBatchMounts(run.batchMounts)) {
+    const installed = namedBatchMounts(run.batchMounts).filter(m => m.role !== 'empty');
+    const batch = run.batch === true || run.motorConfig?.startsWith('mixed') || run.motorConfig === 'single';
+    shown = batch ? installed.filter(m => m.role === 'candidate') : installed;
+    soleCandidateWithKeptMotor = batch && shown.length === 1
+      && installed.some(m => m.role === 'kept' && m.ignition !== 'never');
+  } else if (shown.length > 64
+    || !run.delayResolution.mounts.every(m => [m.mountId, m.mountName, m.motorIdentity].every(boundedMountText))) {
+    return null;
+  }
+  if (shown.length < 2 && !soleCandidateWithKeptMotor) return null;
+  const delays = new Map(run.delayResolution.mounts.map(d => [d.mountId, d[field]]));
+  const scoped = shown.map(m => ({ name: noteText(m.mountName).trim() || noteText(m.mountId), value: delays.get(m.mountId) ?? null }));
+  if (differingOnly && scoped.every(m => m.value === scoped[0]?.value)) return null;
+  return scoped.map(({ name, value }) => {
+    return `${name}: ${value === 'plugged' ? 'P' : value == null ? 'unavailable' : format(value)}`;
   }).join('; ');
 }
+
+export const SAME_MOTOR_CONFIG_LABEL = 'Same motor in every target';
 const legacyLabels = new WeakMap<LoadoutRun, { evidence: LoadoutRun['delayResolution']; text: string | null }>();
 
 /** Delay vectors use solver order; frozen batch names belong to mount ids. */

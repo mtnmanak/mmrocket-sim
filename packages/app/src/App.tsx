@@ -1552,9 +1552,6 @@ export function App() {
   const detachedHoldsOverrides = holdsOverrides(detachedOverrides);
   const overrideScopeLabel = overrideScopeText(overrideConfigLabel, detachedOwnsOverrides);
   const flightOwnerKey = activeLayer?.id ?? 'working';
-  const launchOverrideSummary = useMemo(() => describeFlightOverrides(
-    tree, activeOverrides, mountMotors, overrideConfigLabel, prefs.units.altitude,
-  ), [tree, activeOverrides, mountMotors, overrideConfigLabel, prefs.units.altitude]);
   // `edit`: the Launch warning's Show lands on the row's Edit… button (CFG-SPEC A2);
   // the All configurations table lands on the row itself.
   // `nozzle`: Design's read-only Nozzle exit line lands on that stage's field (CFG-SPEC A4).
@@ -1806,6 +1803,9 @@ export function App() {
    * or the stored vector can never match (audit 2026-09-30).
    */
   const refusedMountIds = useMemo(() => refusedMountIdsOf(motorFailures), [motorFailures]);
+  const launchOverrideSummary = useMemo(() => describeFlightOverrides(
+    tree, activeOverrides, mountMotors, overrideConfigLabel, prefs.units.altitude, [], refusedMountIds,
+  ), [tree, activeOverrides, mountMotors, overrideConfigLabel, prefs.units.altitude, refusedMountIds]);
   const completeLoadout = refusedMountIds.length === 0;
   const installedAssigned = useMemo(() => installedMounts(assigned, refusedMountIds), [assigned, refusedMountIds]);
   const flyThrustWarnings = useMemo(() => asymmetricThrustWarnings(flightTree, installedAssigned), [flightTree, installedAssigned]);
@@ -1825,7 +1825,7 @@ export function App() {
    * 2026-09-30).
    */
   const flownDelayMounts = useMemo(
-    () => delayMountsOf(installedMounts(assigned, refusedMountIds)), [assigned, refusedMountIds]);
+    () => delayMountsOf(installedMounts(assigned, refusedMountIds), undefined, flightTree), [assigned, refusedMountIds, flightTree]);
   /**
    * The hardware this build carries (kg), 0 when none: a provenance term
    * (simReport's motorSetKeyOf) so a pad-mass edit marks the shown flight stale.
@@ -2575,8 +2575,8 @@ export function App() {
     // was never in its delay vector (flightRunner.installedMounts).
     return runMatchesDesign(run, currentMatchKey)
       && canReplayDelays(run.delayResolution, installedMounts(assigned, refusedMountIds), recordedPrimaryMountId(run, primaryMountId), run.delayS,
-        true);
-  }, [currentMatchKey, built, primaryMountId, reflightCache, assigned, refusedMountIds]);
+        true, flightTree);
+  }, [currentMatchKey, built, primaryMountId, reflightCache, assigned, refusedMountIds, flightTree]);
 
   /**
    * The newest stored run this design could still reproduce — what the
@@ -2621,7 +2621,7 @@ export function App() {
       // would otherwise be silently one model behind.
       const current = { supersonic: effectiveSupersonic, kbf: effectiveKbf, hybrid: effectiveHybrid };
       const res = reflyRun(built.rocket, {
-        assigned, hardware: built.hardware, refusedMountIds, primaryMountId: recordedPrimaryMountId(run, primaryMountId),
+        assigned, tree: flightTree, hardware: built.hardware, refusedMountIds, primaryMountId: recordedPrimaryMountId(run, primaryMountId),
         delayS: run.delayS, delayResolution: run.delayResolution,
         motorIdentityVerified: true,
         simOptions: kernelSimOptions(replayLaunchFor(run, launch), { aeroMode: effectiveHybrid ? 'hybrid' : effectiveSupersonic ? 'supersonic' : 'classic', effectiveKbf }),
@@ -2635,7 +2635,7 @@ export function App() {
     } finally {
       setReflying(null);
     }
-  }, [built, primaryMountId, assigned, refusedMountIds, launch, effectiveSupersonic, effectiveKbf, effectiveHybrid, cacheFlight, canShowCharts, flightHoldsHandle]);
+  }, [built, primaryMountId, assigned, refusedMountIds, flightTree, launch, effectiveSupersonic, effectiveKbf, effectiveHybrid, cacheFlight, canShowCharts, flightHoldsHandle]);
 
   /**
    * Re-flies the LAST launch with `series: 'full'` for the flight-data CSV.
@@ -2672,7 +2672,7 @@ export function App() {
       // two can differ — and a CSV that re-flew on today's model would be a
       // different flight from the plots it sits under, under the same name.
       return reflyRun(built.rocket, {
-        assigned, hardware: built.hardware, refusedMountIds, primaryMountId: recordedPrimaryMountId(lastRun, primaryMountId),
+        assigned, tree: flightTree, hardware: built.hardware, refusedMountIds, primaryMountId: recordedPrimaryMountId(lastRun, primaryMountId),
         // Auto delay flew the rounded optimum, recorded on the run.
         delayS: lastRun.delayS, delayResolution: lastRun.delayResolution,
         motorIdentityVerified: true,
@@ -2685,7 +2685,7 @@ export function App() {
     } finally {
       fullSeriesHolds.current -= 1;
     }
-  }, [built, primaryMountId, lastRun, assigned, refusedMountIds, launch, effectiveSupersonic, effectiveKbf, effectiveHybrid, provenanceKey, flightHoldsHandle]);
+  }, [built, primaryMountId, lastRun, assigned, refusedMountIds, flightTree, launch, effectiveSupersonic, effectiveKbf, effectiveHybrid, provenanceKey, flightHoldsHandle]);
 
   // ---- design file I/O (.ork native, .rkt RockSim) ----
   /**
@@ -4623,11 +4623,11 @@ export function App() {
       {showBatch && built && mounts.length > 0 && !isStaged && (
         <BatchSimulate
           configurationForMount={(targetId, targetIds) => ({
-            flightOverrides: recordFlightOverrides(tree, activeOverrides, mountMotors, targetId, targetIds),
+            flightOverrides: recordFlightOverrides(tree, activeOverrides, mountMotors, targetId, targetIds, refusedMountIds),
           })}
           overrideSummaryForMount={(targetId, targetIds) => describeFlightOverrides(tree, activeOverrides,
             mountMotors,
-            overrideConfigLabel, prefs.units.altitude, targetIds ?? (targetId === undefined ? [] : [targetId]))}
+            overrideConfigLabel, prefs.units.altitude, targetIds ?? (targetId === undefined ? [] : [targetId]), refusedMountIds)}
           onShowOverride={showFlightOverride}
           // The Saved simulations export's key, so both exports agree on Status.
           provenance={provenanceKey}
@@ -5607,6 +5607,7 @@ export function App() {
                   )}
                   {mm?.meta.autoDelay === true && <p className="field-hint">{autoDelayCardText(
                     delayRun?.delayResolution?.mounts.find((d) => d.mountId === m.id), delayCurrent,
+                    knownUnlitIgnition(mm.ignition.event, !hasIgnitionSourceStage(flightTree, m.id!)) ? mm.spec.ejectionDelay : undefined,
                   )}</p>}
                   {/* FC-5: keep the same ignition controls visible for every loaded
                       motor, so an inherited default can also be inspected and edited. */}

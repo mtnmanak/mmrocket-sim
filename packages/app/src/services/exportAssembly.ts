@@ -95,7 +95,7 @@ export function flightExportInput(input: ExportFlightState, hardwareCache: Expor
   };
   for (const id of hardwareCache.keys()) if (!savedConfigs.some(c => c.id === id)) hardwareCache.delete(id);
   return {
-    runs, importedDocument, savedConfigs, activeConfigId, assigned, refusedMountIds,
+    runs, importedDocument, savedConfigs, activeConfigId, assigned, refusedMountIds, tree,
     mountIds: mounts.map((m) => m.id).filter((id): id is string => typeof id === 'string'),
     designKey: provenanceKey.designKey,
     configurationState: (id, ownerRefusals) => {

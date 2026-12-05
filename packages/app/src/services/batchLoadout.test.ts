@@ -7,6 +7,26 @@ import { runConfigurationHeading, runConfigurationLabel } from './runConfigurati
 import { designationForMotorIdentity } from './motorLabels.js';
 import { MOTOR_DB, motorLabel } from './motorDb.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
+
+it.each(['missing', 'invalid', 'unlit kept motor'] as const)('leaves one shown delay unqualified with %s loadout evidence', kind => {
+  const batchMounts = kind === 'missing' ? undefined : kind === 'invalid' ? []
+    : [mount(1, 'candidate'), { ...mount(2, 'kept'), ignition: 'never' as const }];
+  const assigned = kind === 'unlit kept motor'
+    ? [['m1', testMotor(false, 5)], ['m2', testMotor(false, 7)]] as const
+    : [['m1', testMotor(false, 5)]] as const;
+  const delayResolution = testResolution(assigned.map(([id, motor]) => [id, motor]), [5, 7]);
+  expect(candidateDelayText({ batch: true, batchMounts, delayResolution }, 'flownDelay', String)).toBeNull();
+});
+
+it.each(['mountId', 'mountName', 'motorIdentity', 'scrubbed name', 'mount count'] as const)(
+  'W1B r3 bounds legacy delay evidence by %s', field => {
+    const count = field === 'mount count' ? 65 : 2;
+    const delayResolution = testResolution(Array.from({ length: count }, (_, i) => [`m${i}`, testMotor(false, 5)]),
+      Array(count).fill(5));
+    if (field === 'scrubbed name') delayResolution.mounts[0]!.mountName = '\u202e'.repeat(200);
+    else if (field !== 'mount count') delayResolution.mounts[0]![field] = 'x'.repeat(1025);
+    expect(candidateDelayText({ batchMounts: [], delayResolution }, 'flownDelay', String)).toBeNull();
+  });
 import type { BatchMountRecord } from './simReport.js';
 
 const mount = (n: number, role: BatchMountRecord['role'] = 'kept', motor: string | null = 'K1499N', count = 1): BatchMountRecord =>
@@ -42,7 +62,7 @@ describe('batch loadout evidence', () => {
     expect(candidateDelayText(run, 'flownDelay', String)).toBe('75mm MMT 1: 9; 75mm MMT 2: 10');
     expect(candidateDelayText(run, 'rawOptimum', String)).toContain('MMT 2: 10');
     expect(candidateDelayText(run, 'recommendedDelay', String)).toContain('MMT 2: 10');
-    expect(candidateDelayText({ ...run, motorConfig: 'single' }, 'flownDelay', String)).toBeNull();
+    expect(candidateDelayText({ ...run, motorConfig: 'single' }, 'flownDelay', String)).toBe('75mm MMT 1: 9; 75mm MMT 2: 10');
   });
   it('124 names every candidate when an entire matching set is swept', () => {
     const batchMounts = four.map(m => ({ ...m, role: 'candidate' as const, motor: 'M1780NT' }));

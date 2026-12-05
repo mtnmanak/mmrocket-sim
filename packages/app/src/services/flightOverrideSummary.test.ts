@@ -293,7 +293,8 @@ describe('launch override summary', () => {
     expect(describeFlightOverrides(tree, overrides, {}, 'Test', 'm')).toBeNull();
     const s = describeFlightOverrides(tree, overrides, { mount: motor, gone: motor }, 'Test', 'm')!;
     expect(s.text).toContain('overrides motor mount:');
-    expect(s.text).toContain('Never');
+    expect(s.text).toContain('it does not ignite');
+    expect(s.shortText).toContain('it does not ignite');
     expect(s.text).not.toContain('delay 1 s');
     expect(s.text).toContain("Automatic (launch / lower stage's ejection)");
     expect(s.text).not.toContain('delay 0 s');

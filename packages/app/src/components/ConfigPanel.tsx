@@ -86,8 +86,8 @@ export function ConfigPanel({ configs, activeConfigId, hasMotors, tree, motors, 
   const working = isWorkingSettings({ active: !!active, hasMotors,
     hasUnmatched: Object.keys(unmatchedRefs ?? {}).length > 0, hasOverrides });
   const summary = useMemo(() => tree ? describeFlightOverrides(tree, overrides, motors ?? active?.motors ?? {},
-    active ? configLabels.get(active)! : null, prefs.units.altitude) : null,
-  [tree, overrides, motors, active, configLabels, prefs.units.altitude]);
+    active ? configLabels.get(active)! : null, prefs.units.altitude, [], refusedMountIds) : null,
+  [tree, overrides, motors, active, configLabels, prefs.units.altitude, refusedMountIds]);
   const noSaved = noSavedConfigurationsText({ configs: configs.length, working, hasMotors });
   const labelOf = (c: SavedConfig) => `${configLabels.get(c)!} — configuration ${configs.indexOf(c) + 1}`;
   const editingConfig = configs.find(c => c.id === editing);

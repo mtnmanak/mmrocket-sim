@@ -59,11 +59,15 @@ describe('FlyScreen', () => {
     expect(host.querySelectorAll('[data-loadout-figures]')).toHaveLength(0);
     expect(host.textContent).toContain('Complete-loadout CG, CP and stability unavailable');
   });
-  it('r3 shows both recorded mixed optimum delays on Fly', () => {
-    mount({ run: { ...RUN, motorConfig: 'mixed 2+2', batchMounts: [
+  it.each(['mixed', 'launch', 'archived'])('S3c-6 shows both recorded optimum delays on Fly (%s)', kind => {
+    const motorConfig = kind === 'mixed' ? 'mixed 2+2' : undefined;
+    const delayResolution = testResolution([['a', testMotor()], ['b', testMotor()]], [4, 7]);
+    delayResolution.mounts[0]!.mountName = 'Pair A';
+    delayResolution.mounts[1]!.mountName = 'Pair B';
+    mount({ run: { ...RUN, motorConfig, batchMounts: kind === 'archived' ? undefined : [
       { mountId: 'a', mountName: 'Pair A', motor: 'A', role: 'candidate', count: 2 },
-      { mountId: 'b', mountName: 'Pair B', motor: 'B', role: 'candidate', count: 2 },
-    ], delayResolution: testResolution([['a', testMotor()], ['b', testMotor()]], [4, 7]) } });
+      { mountId: 'b', mountName: 'Pair B', motor: 'B', role: motorConfig ? 'candidate' : 'kept', count: 2 },
+    ], delayResolution } });
     expect(host.textContent).toContain('Pair A: 4.0 s; Pair B: 7.0 s');
     const optimum = [...host.querySelectorAll('.fly-stat')].find(el => el.querySelector('.stat-label')?.textContent === 'Optimum delay');
     expect(optimum?.querySelector('.stat-unit')).toBeNull();

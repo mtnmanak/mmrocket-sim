@@ -3,7 +3,7 @@ import { probeFlight, testMotor, testResolution } from './autoDelay.testSupport.
 import { addRun, loadRuns } from './simStore.js';
 import { motorDataKeyOf, type SimRun, buildSimRun } from './simReport.js';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { FlightResult, IgnitionEvent, MotorSpec, OrkRocket } from '@online-openrocket/engine';
+import type { FlightResult, IgnitionEvent, MotorSpec, OrkRocket, RocketTree } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
 import { DEFAULT_CONDITIONS, kernelSimOptions } from '../components/LaunchPanel.js';
 import { defaultTree, engineTree, flownRecoveryDevices, motorMounts } from '../tree/treeModel.js';
@@ -271,6 +271,47 @@ describe('Auto atmosphere upgrade (OR #2731)', () => {
 });
 
 describe('complete per-mount Launch protocol', () => {
+  it('S3a-3 flies with a Never mount installed at its provisional delay and can replay it', async () => {
+    const { handle, calls } = recordingHandle();
+    const base = staged(false);
+    const input: LaunchInput = { ...base, assigned: base.assigned.map(([id, motor]) => id === 'booster'
+      ? [id, { ...motor, meta: { ...motor.meta, autoDelay: true }, ignition: { event: 'never', delay: 0 } }]
+      : [id, motor]) };
+    const flight = await flyLaunch(handle, input);
+    expect(flight.delayResolution.probes).toBe(0);
+    expect(flight.delayResolution.mounts.find(m => m.mountId === 'booster')).toMatchObject({
+      mode: 'manual', flownDelay: SPEC.ejectionDelay, rawOptimum: null,
+    });
+    expect(calls).toContainEqual(['ignition', 'booster', 'never', 0]);
+    expect(() => reflyRun(handle, { ...input, delayResolution: flight.delayResolution, delayS: flight.flownDelayS,
+      fly: { supersonic: false, kbf: false }, restore: { supersonic: false, kbf: false } })).not.toThrow();
+  });
+
+  it.each(['burnout', 'ejectioncharge'] as const)('S3a-3 uses source-less %s at the provisional delay and can replay it', async event => {
+    const { handle, calls } = recordingHandle();
+    const base = staged(false);
+    const tree: RocketTree = { components: [{ type: 'stage', id: 'single', children: [
+      { type: 'innertube', id: 'sustainer', motorMount: true },
+      { type: 'innertube', id: 'booster', motorMount: true },
+    ] }] };
+    const input = { ...base, tree, assigned: base.assigned.map(([id, motor]) => id === 'booster'
+      ? [id, { ...motor, meta: { ...motor.meta, autoDelay: true }, ignition: { event, delay: 0 } }] as const
+      : [id, motor] as const) };
+    const flight = await flyLaunch(handle, input);
+    expect(flight.delayResolution.probes).toBe(0);
+    expect(flight.delayResolution.mounts.find(m => m.mountId === 'booster')).toMatchObject({
+      mode: 'manual', flownDelay: SPEC.ejectionDelay, rawOptimum: null,
+    });
+    expect(calls).toContainEqual(['ignition', 'booster', event, 0]);
+    expect(() => reflyRun(handle, { ...input, delayResolution: flight.delayResolution, delayS: flight.flownDelayS,
+      fly: { supersonic: false, kbf: false }, restore: { supersonic: false, kbf: false } })).not.toThrow();
+    const withSource = await flyLaunch(handle, { ...input, tree: { components: [
+      { ...tree.components[0]!, children: [{ type: 'innertube', id: 'booster', motorMount: true }] },
+      { type: 'stage', id: 'lower', children: [{ type: 'innertube', id: 'sustainer', motorMount: true }] },
+    ] } });
+    expect(withSource.delayResolution.probes).toBeGreaterThan(0);
+    expect(withSource.delayResolution.mounts.find(m => m.mountId === 'booster')?.mode).toBe('auto');
+  });
   function setup() {
     const specs = new Map<string, MotorSpec>();
     const snapshots: { probe: boolean; delays: number[]; supersonic: boolean }[] = [];

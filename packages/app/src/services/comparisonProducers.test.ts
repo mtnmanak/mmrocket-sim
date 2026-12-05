@@ -1017,6 +1017,9 @@ it('does not hide a nonfinite impulse integral as threshold roundoff', () => {
 // J23N r4: rasaeroFile 278 -> 277 removes "under" from the stale clear-to-OFF
 // instruction. Scope exemption: static control advice; MESOS import-note test
 // now checks explicit 0 and blank/automatic guidance. No threshold changed.
+// W1B r2: BatchSimulate 24 -> 23 removes "outside" from mount-picker guidance.
+// The rendered omission test verifies the picker copy. The change concerns
+// which mounts are included in the sweep.
 it('requires inventory review and a boundary case or scope exemption for new producers', () => {
   const appCensus: Record<string, number> = { ...reviewedCensus.app };
   delete appCensus['services/motorLinkOpen.ts'];
@@ -1029,7 +1032,6 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'components/RecentDesignsDialog.tsx': reviewedCensus.app['components/RecentDesignsDialog.tsx'] - 1,
     'components/ScreenModeSwitch.tsx': 1,
     'components/RecoverySizingPanel.tsx': reviewedCensus.app['components/RecoverySizingPanel.tsx'] - 1,
-    'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1,
     'services/batchSweep.ts': reviewedCensus.app['services/batchSweep.ts'] + 2,
     // S6-3: "over HTTPS" is connection guidance, not a measured comparison.
     // browserSupport.test covers insecure HTTP versus missing APIs on secure origins.
