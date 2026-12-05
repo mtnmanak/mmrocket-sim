@@ -32,6 +32,18 @@ it('J1 labels all frozen Launch mounts and legacy clusters in plot/report identi
     .toBe('Rocket · M1780NT in Core; K1499N ×3 in Ring');
 });
 
+it('r3 saves the all-unlit Launch stamp when the 65-mount vector is omitted', () => {
+  const batchMounts = Array.from({ length: 65 }, (_, i): NonNullable<SimRun['batchMounts']>[number] => ({
+    mountId: `mount-${i}`, mountName: `Mount ${i}`, role: 'kept', motor: 'Example', count: 1, ignition: 'never',
+  }));
+  const result = fakeResult();
+  result.events = [{ type: 'SIM_ABORT', cause: 'NO_LIFTOFF', time: 0 }];
+  const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Unlit', execMs: 1,
+    motorCountScope: 'complete-flight', batchMounts, launchAllUnlit: true });
+  expect(run).not.toHaveProperty('batchMounts');
+  expect(run.launchAllUnlit).toBe(true);
+});
+
 it('r2 ignores a charged peer that never reached its delayed ignition', () => {
   const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [
     { type: 'innertube', id: 'a', motorMount: true }, { type: 'innertube', id: 'b', motorMount: true },
@@ -1988,8 +2000,8 @@ describe('runsToCsv', () => {
     expect(hc[configAt + 2]).toBe('Winds aloft (levels)');
     expect(hc[configAt + 3]).toBe('Rail for 15.0 m/s (m)');
     expect(hc[configAt + 4]).toBe('Max dynamic pressure (Pa)');
-    expect(hc.slice(-9)).toEqual(['Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status', 'Wind gusts σ at pad (m/s)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources']);
-    expect(cells(row!).slice(-7, -1)).toEqual(['not recorded', 'Unknown', '0', '', '', 'primary mount/group']);
+    expect(hc.slice(-11)).toEqual(['Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status', 'Wind gusts σ at pad (m/s)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Motor metadata scope', 'Deployment velocity source']);
+    expect(cells(row!).slice(-9, -3)).toEqual(['not recorded', 'Unknown', '0', '', '', 'primary mount/group']);
     expect(cells(row!)[hc.indexOf('Flight config')]).toBe('Club field C6');
     // A run stored before the field existed exports an empty trailing cell.
     const old = buildSimRun({

@@ -1036,6 +1036,15 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/browserSupport.ts': 1,
     'services/shareLink.ts': reviewedCensus.app['services/shareLink.ts'] + 1,
     'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] - 1,
+    // W1C S7a-11: use each carrying branch's recorded time boundary to label
+    // any later curve-based projection. The lone-burn test splits at the branch
+    // end and the delayed-ignition test covers a completed landing. Thresholds
+    // for the thrust warning itself retain their established values.
+    'services/asymmetricThrust.ts': reviewedCensus.app['services/asymmetricThrust.ts'] + 2,
+    // W1C print rows add an HTML row literal and label installed count scope
+    // when mount records are unavailable. These are disclosure and markup
+    // with no measured threshold. Batch print and export cases verify both.
+    'services/designPrintReport.ts': reviewedCensus.app['services/designPrintReport.ts'] + 3,
     // IMP F4-4: two altitude notices name the paired main's converted height.
     // auditN6 covers positive, zero, negative, missing/unreadable heights and
     // malformed other fields. No comparison or validation tolerance changed.
@@ -1052,7 +1061,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/rocksimFile.ts': 312,
     'services/rocksimMotorEvidence.ts': 3,
     'services/formatLoss.ts': 8,
-    'services/noteExplanations.ts': 50,
+    'services/noteExplanations.ts': 49,
     'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     'tree/sanitize.ts': reviewedCensus.app['tree/sanitize.ts'] + 1,

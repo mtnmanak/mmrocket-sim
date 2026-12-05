@@ -33,7 +33,7 @@ export function comparable(run: FreshSimRun) {
 export function idFree(run: FreshSimRun) {
   expect(typeof run.motorDataKey).toBe('string');
   const {
-    designKey: _d, motorSetKey: _m, motorDataKey: _md, motorDataKeys: _mds, delayResolution, ...rest
+    designKey: _d, motorSetKey: _m, motorDataKey: _md, motorDataKeys: _mds, delayMountId, delayResolution, ...rest
   } = comparable(run);
   const ids = new Map<string, number>();
   const renumber = (id: string): number => {
@@ -45,6 +45,7 @@ export function idFree(run: FreshSimRun) {
     // J1 Launch also freezes loadout evidence. Preserve every field while
     // normalizing per-parse ids with the same map used by recovery events.
     ...(rest.batchMounts ? { batchMounts: rest.batchMounts.map(m => ({ ...m, mountId: renumber(m.mountId) })) } : {}),
+    ...(delayMountId ? { delayMountId: renumber(delayMountId) } : {}),
     ...(rest.branches ? { branches: rest.branches.map(branch => ({ ...branch,
       ...(branch.stageId === undefined ? {} : { stageId: renumber(branch.stageId) }),
     })) } : {}),

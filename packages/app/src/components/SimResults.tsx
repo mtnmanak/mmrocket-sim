@@ -1,5 +1,5 @@
 import { recordedConfiguration, runConfigurationHeading, runConfigurationLabel, runStatus } from '../services/runConfiguration.js';
-import { batchLoadoutText, candidateDelayText, flownLoadoutText } from '../services/batchLoadout.js';
+import { batchLoadoutText, candidateDelayText, completeFlightMotorCount, flownLoadoutText, missingLaunchLoadoutDelayText, separatelyScopedMotorMetadata, unavailableBatchDelayText } from '../services/batchLoadout.js';
 import { guideExitValueLabel } from '../services/guideExitValues.js';
 import type { DesignMatchKey } from '../services/simReport.js';
 import { deploymentRole, openingPolicy } from '../services/simReport.js';
@@ -21,7 +21,7 @@ import { UnitChip } from './UnitChip.js';
 import {
   launchGuideExplanation, aeroModelLabel, commentsOf, deploymentVerdict, openingVerdict, descentVerdict, formatRunLabel, formatRunStability, formatRunWhen, formatRunWhenProse, describeRunChanges,
   ROLL_RATE_MEANINGFUL_RAD_S, runLabelText, runHasCaution, runHasDanger, runStoppedEarly, SAFETY, stabilityState, WIND_BLOWS_TOWARD_DEG,
-  type DeploymentReport, type DeploymentVerdict, type SimRun,
+  STORED_DEPLOYMENT_SPEED_LABEL, type DeploymentReport, type DeploymentVerdict, type SimRun,
 } from '../services/simReport.js';
 import { clearRuns, deleteRun, restoreRun, runsToCsv, runsToTable } from '../services/simStore.js';
 import { formatWarning } from '../services/simWarnings.js';
@@ -232,6 +232,9 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
   const mass = prefs.units.mass;
   const acc = prefs.units.acceleration;
   const stoppedEarly = runStoppedEarly(run);
+  const scopedMetadata = separatelyScopedMotorMetadata(run);
+  const unavailableDelay = unavailableBatchDelayText(run) ?? missingLaunchLoadoutDelayText(run);
+  const motorMetadataLabel = (label: string) => scopedMetadata ? `${label} (reported motor)` : label;
   const visibleCheck = <T,>(value: T): T | null => stoppedEarly
     && value !== false && value !== 'caution' && value !== 'under' && value !== 'over' ? null : value;
   const safeDeployment = visibleCheck(deploymentVerdict(run));
@@ -283,8 +286,9 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
           ? 'Raw per-timestep flight data downloads under Flight plots, below.'
           : 'Re-fly this design to download its raw flight data — time series aren’t saved with run history.'}
       </p>
-      <MountDelayReport resolution={run.delayResolution} run={run} mountOrder={mountOrder} />
-      {!run.delayResolution && (run.optimumDelayS != null || run.recommendedDelayS != null) && (
+      {unavailableDelay ? <p className="simdet-delay">{unavailableDelay}</p>
+        : <MountDelayReport resolution={run.delayResolution} run={run} mountOrder={mountOrder} />}
+      {!unavailableDelay && !run.delayResolution && (run.optimumDelayS != null || run.recommendedDelayS != null) && (
         <p className="simdet-delay">
           Legacy summary optimum <strong>{s(run.optimumDelayS, 1)} s</strong>
           {run.recommendedDelayS != null && (
@@ -429,9 +433,10 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
                   <Row label="Altitude at deployment"
                     value={run.altitudeAtDeployment === null ? '—' : fmtSi('altitude', alt, run.altitudeAtDeployment)}
                     quantity="altitude" />
-                  <Row label="Velocity at deployment"
+                  <Row label={run.importedSummary ? STORED_DEPLOYMENT_SPEED_LABEL : 'Velocity at deployment'}
                     value={typeof run.velocityAtDeployment !== 'number' || !Number.isFinite(run.velocityAtDeployment) ? '—' : fmtSi('velocity', vel, Math.abs(run.velocityAtDeployment))}
-                    quantity="velocity" bad={openingVerdict(run.velocityAtDeployment) === false} warn={openingVerdict(run.velocityAtDeployment) === 'caution'} />
+                    quantity="velocity" bad={!run.importedSummary && openingVerdict(run.velocityAtDeployment) === false}
+                    warn={!run.importedSummary && openingVerdict(run.velocityAtDeployment) === 'caution'} />
                 </>
               )}
               <Row label="Landing descent rate"
@@ -492,11 +497,11 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
                 <Row label="Density altitude" value={fmtAltitude(prefs.units.altitude, run.densityAltitudeM)}
                   quantity="altitude" />
               )}
-              <Row label="Motor diameter" value={Number.isFinite(run.motorDiameterMm) ? noticeQuantity('motorDimensions', run.motorDiameterMm! / 1000, prefs.units) : '—'} />
-              <Row label="Manufacturer" value={run.manufacturer || '—'} />
-              <Row label="Motor type" value={run.motorType || '—'} />
-              <Row label="Propellant" value={run.propellant || '—'} />
-              <Row label="Motor case" value={run.motorCase || '—'} />
+              <Row label={motorMetadataLabel('Motor diameter')} value={Number.isFinite(run.motorDiameterMm) ? noticeQuantity('motorDimensions', run.motorDiameterMm! / 1000, prefs.units) : '—'} />
+              <Row label={motorMetadataLabel('Manufacturer')} value={run.manufacturer || '—'} />
+              <Row label={motorMetadataLabel('Motor type')} value={run.motorType || '—'} />
+              <Row label={motorMetadataLabel('Propellant')} value={run.propellant || '—'} />
+              <Row label={motorMetadataLabel('Motor case')} value={run.motorCase || '—'} />
               {/* Installed candidate motors for multi-mount batches; otherwise
                   every motor firing together — a cluster times any pod set or
                   strap-on ring (mountMotorCount). "(cluster)" read wrong once
@@ -506,7 +511,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
                 : run.batch === true && Array.isArray(run.batchTargetMountIds) && run.batchTargetMountIds.length > 1
                   ? `${run.motorCount} installed in candidate mounts`
                   : run.batch === true || run.motorConfig ? `${run.motorCount} in candidate group`
-                    : run.batchMounts ? `${run.motorCount} installed in complete flight`
+                    : completeFlightMotorCount(run) ? `${run.motorCount} installed in complete flight`
                       : `${run.motorCount} in primary mount/group`} />
             </tbody>
           </table>
@@ -526,7 +531,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
  * ("3× H128W + 3× H255-14A") names none of them and keeps its prefix.
  * @internal Exported for services/batchSweep.test.ts; no other module imports it.
  */
-export function historyMotorLabel(r: Pick<SimRun, 'manufacturer' | 'motor' | 'motorConfig' | 'batch' | 'batchMounts' | 'delayResolution'>): string {
+export function historyMotorLabel(r: Pick<SimRun, 'manufacturer' | 'motor' | 'motorConfig' | 'batch' | 'batchMounts' | 'delayResolution' | 'motorCountScope' | 'batchLoadoutUnavailable'>): string {
   const frozen = flownLoadoutText(r);
   if (frozen) return frozen;
   // A run with no motor reads as the run label does (formatRunLabel): "Unknown
@@ -544,7 +549,7 @@ export function historyMotorLabel(r: Pick<SimRun, 'manufacturer' | 'motor' | 'mo
 
 export function SimHistory({
   runs, onRunsChange, onSelect, selectedId,
-  canShowCharts, onShowCharts, reflyingId, flightRunning, hasChartsFor, designName, provenance = null,
+  canShowCharts, onShowCharts, reflyingId, flightRunning, hasChartsFor, designName, documentGeneration, provenance = null,
 }: {
   provenance?: DesignMatchKey | null;
   runs: SimRun[];
@@ -573,6 +578,7 @@ export function SimHistory({
   hasChartsFor?: (run: SimRun) => boolean;
   /** Stamped into the export filenames, as every other export here does. */
   designName?: string;
+  documentGeneration?: number;
 }) {
   const { prefs, setPrefs } = usePrefs();
   const [open, setOpen] = useState(false);
@@ -592,6 +598,13 @@ export function SimHistory({
    */
   const [confirmClear, setConfirmClear] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const exportSequence = useRef({ value: 0 });
+  const hasRuns = runs.length > 0;
+  useLayoutEffect(() => {
+    const sequence = exportSequence.current;
+    setExportError(null);
+    return () => { sequence.value++; };
+  }, [designName, documentGeneration, hasRuns]);
   // No provenance work while collapsed, and no repeat comparisons for unrelated renders.
   const statuses = useMemo(() => open
     ? new Map(runs.map(run => [run, runStatus(run, provenance)])) : null, [open, runs, provenance]);
@@ -629,6 +642,7 @@ export function SimHistory({
   if (runs.length === 0) return <div className="panel" style={{ marginTop: 10 }}><div hidden />{undoLine}</div>;
 
   const exportTable = async (format: 'csv' | 'xlsx') => {
+    const sequence = ++exportSequence.current.value;
     setExportError(null);
     try {
       if (format === 'csv') {
@@ -640,7 +654,7 @@ export function SimHistory({
           stampedName(designName, 'run-table', 'xlsx'));
       }
     } catch (e) {
-      setExportError(`Run-table export failed: ${noteText(e instanceof Error ? e.message : String(e))}`);
+      if (sequence === exportSequence.current.value) setExportError(`Run-table export failed: ${noteText(e instanceof Error ? e.message : String(e))}`);
     }
   };
 
@@ -708,7 +722,14 @@ export function SimHistory({
           </p>
           <div className="modal-actions">
             <button className="file-btn modal-danger"
-              onClick={() => { restoreUndoFocus.current = true; setConfirmClear(false); setUndo(null); onRunsChange(clearRuns()); }}>
+              onClick={() => {
+                exportSequence.current.value++;
+                setExportError(null);
+                restoreUndoFocus.current = true;
+                setConfirmClear(false);
+                setUndo(null);
+                onRunsChange(clearRuns());
+              }}>
               Delete all {runs.length}
             </button>
             <button className="file-btn" onClick={() => setConfirmClear(false)}>Cancel</button>

@@ -51,7 +51,7 @@ const HIGH_SPEED_DEPLOYMENT = highSpeedDeployment(INITIAL_UNITS);
 export const WARNING_LABEL: Record<string, string> = lookupTable({
   MOTOR_TOO_LONG: 'Motor longer than available room',
   MOTOR_TOO_WIDE: 'Motor wider than mount',
-  ASYMMETRIC_THRUST_LONE: 'One off-axis motor burns alone',
+  ASYMMETRIC_THRUST_LONE: 'Off-axis lone burn',
   ASYMMETRIC_THRUST_DANGER: 'Unbalanced thrust',
   ASYMMETRIC_THRUST_CAUTION: 'Unbalanced thrust',
   ASYMMETRIC_THRUST_UNKNOWN: 'Thrust balance unknown',

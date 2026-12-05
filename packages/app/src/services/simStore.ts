@@ -12,7 +12,7 @@ import { warningKeysCell } from './simWarnings.js';
 import { INITIAL_UNITS, noticeQuantity, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { normalizeFlightAdvisories } from '../prefs/flightAdvisories.js';
 import { validWindLevels, validWindProfileSource } from './windProfile.js';
-import { batchLoadoutText, batchOtherMountsText, candidateDelayText, flownLoadoutText, namedBatchMounts, validBatchMounts } from './batchLoadout.js';
+import { batchLoadoutText, batchOtherMountsText, candidateDelayText, completeFlightMotorCount, flownLoadoutText, namedBatchMounts, oversizedBatchMounts, separatelyScopedMotorMetadata, validBatchMounts } from './batchLoadout.js';
 import { noteText } from './noteField.js';
 import { guideExitValueSources } from './guideExitValues.js';
 
@@ -68,7 +68,7 @@ export function loadRuns(): SimRun[] {
         || !r.launchGuideDesignValues.every(key => key === 'cg' || key === 'cp' || key === 'stability')) {
         delete r.launchGuideDesignValues;
       }
-      for (const key of ['motorSetKey', 'designKey', 'conditionsKey', 'motorConfig', 'flightConfig', 'flightConfigId', 'motorType', 'propellant', 'motorCase', 'motorDesignation', 'importedRunId'] as const) {
+      for (const key of ['motorSetKey', 'designKey', 'conditionsKey', 'motorConfig', 'flightConfig', 'flightConfigId', 'motorType', 'propellant', 'motorCase', 'motorDesignation', 'importedRunId', 'delayMountId'] as const) {
         if (typeof r[key] !== 'string') delete r[key];
       }
       for (const key of ['rocket', 'motor', 'manufacturer'] as const) {
@@ -94,7 +94,16 @@ export function loadRuns(): SimRun[] {
       if (r.maxFlightTimeS !== undefined && (!Number.isFinite(r.maxFlightTimeS)
         || r.maxFlightTimeS < MAX_FLIGHT_TIME_S_RANGE[0] || r.maxFlightTimeS > MAX_FLIGHT_TIME_S_RANGE[1])) delete r.maxFlightTimeS;
       if (r.exportContext !== undefined && !validRunExportContext(r.exportContext)) delete r.exportContext;
+      if (r.motorCountScope !== 'complete-flight') delete r.motorCountScope;
+      if (r.batchLoadoutUnavailable !== true) delete r.batchLoadoutUnavailable;
+      if (oversizedBatchMounts(r.batchMounts)) {
+        if (r.batch === true) r.batchLoadoutUnavailable = true;
+        else if (!r.importedSummary) r.motorCountScope = 'complete-flight';
+      }
+      if (r.launchAllUnlit !== true || r.motorCountScope !== 'complete-flight' || r.batch === true || r.importedSummary) delete r.launchAllUnlit;
       if (r.batchMounts !== undefined && !validBatchMounts(r.batchMounts)) delete r.batchMounts;
+      if (r.inactiveStagesFlown !== undefined && (!Array.isArray(r.inactiveStagesFlown)
+        || !r.inactiveStagesFlown.every(name => typeof name === 'string' && name.trim()))) delete r.inactiveStagesFlown;
       if (r.windSigma !== undefined && (!Number.isFinite(r.windSigma) || r.windSigma < 0)) delete r.windSigma;
       if (r.lastBurnoutOptimalDelayS !== undefined && r.lastBurnoutOptimalDelayS !== null
         && !Number.isFinite(r.lastBurnoutOptimalDelayS)) delete r.lastBurnoutOptimalDelayS;
@@ -593,8 +602,12 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   ['Motor count scope', r => r.importedSummary ? 'not recorded'
     : r.batch === true && (r.batchTargetMountIds?.length ?? 0) > 1 ? 'installed in candidate mounts'
     : r.batch === true || r.motorConfig ? 'candidate group'
-    : validBatchMounts(r.batchMounts) ? 'installed in complete flight' : 'primary mount/group'],
+    : completeFlightMotorCount(r) ? 'installed in complete flight' : 'primary mount/group'],
   ['Guide-exit value sources', guideExitValueSources],
+  ['Motor metadata scope', r => separatelyScopedMotorMetadata(r)
+    ? `Reported motor${r.motor ? `: ${noteText(r.motor)}` : ''}` : ''],
+  ['Deployment velocity source', r => r.importedSummary && Number.isFinite(r.velocityAtDeployment)
+    ? 'Imported summary (basis and device unknown)' : ''],
   ];
 }
 

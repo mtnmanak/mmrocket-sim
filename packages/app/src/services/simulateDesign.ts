@@ -3,7 +3,7 @@ import { boundedLoadoutMotorNames, motorLabelEntry } from './motorLabels.js';
 import { installedMounts } from './flightRunner.js';
 import { knownUnlitIgnition } from './ignitionEvent.js';
 import { recordFlightOverrides, type RecordedFlightOverride } from './flightOverrideSummary.js';
-import { activeFlightOverrides, resolveFlightState } from './flightState.js';
+import { activeFlightOverrides, inactiveStageNames, resolveFlightState } from './flightState.js';
 import type { FlightResult, OrkRocket, RocketTree } from '@online-openrocket/engine';
 import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import { effectiveAero } from '../prefs/aeroChoice.js';
@@ -141,6 +141,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const labelled = input.working
     ? withActiveConfigSynced(savedConfigs, activeConfigId, input.working.motors, input.working.unmatchedRefs) : savedConfigs;
   const activeConfig = activeConfigId === null ? undefined : labelled.find(c => c.id === activeConfigId);
+  const inactiveStagesFlown = inactiveStageNames(tree, activeConfig);
   const flightConfig = activeConfig ? savedConfigLabel(activeConfig, tree) : assigned.length ? 'working settings' : 'none';
   const refusedMountIds = refusedMountIdsOf(built.motorFailures);
   // The keys and their order are onLaunch's at 78d3015; optional host signal,
@@ -210,6 +211,9 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     result: res,
     delayResolution, primaryMountId: reportedId,
     batchMounts: frozenMounts,
+    motorCountScope: 'complete-flight',
+    ...(firing.length === 0 ? { launchAllUnlit: true } : {}),
+    inactiveStagesFlown,
     // Which of the configuration's motors did not fly: once another
     // configuration is active, nothing else can say (orkFlightData).
     refusedMountIds,
@@ -217,11 +221,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     motor: { ...primary.spec, ejectionDelay: reportedDelay === 'plugged' ? Infinity : reportedDelay ?? flownDelay },
     meta: {
       ...primary.meta,
-      // What the kernel flew on the primary mount — the cluster times any
-      // enclosing pod set or strap-on ring (audit 2026-09-22, row 351: a
-      // motor in a three-pod set was recorded as one). The report's
-      // Motors row says "firing together"; the CSV column keeps its old
-      // 'Motors (cluster)' header so a sheet keyed on it still reads.
+      // Every installed copy across all mounts, including unlit motors.
       motorCount: installed.reduce((sum, [id]) => sum + mountMotorCount(tree, id), 0),
     },
     launch: launchForReport,

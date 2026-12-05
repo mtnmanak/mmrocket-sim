@@ -355,13 +355,13 @@ it.each([-1, '2', {}, Infinity])('invalid stored last deployment ground speed %j
 it('appends gust sigma to CSV/XLSX headers in wind units, leaving legacy cells blank', () => {
   const list = [mkRun('calm', { windSigma: 0 }), mkRun('gusty', { windSigma: 1 }), mkRun('old', { conditionsKey: '{"windStdDev":9}' })];
   const table = runsToTable(list, IMPERIAL_UNITS);
-  expect(table.headers.slice(-5)).toEqual(['Wind gusts σ at pad (mph)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources']);
-  expect(table.rows.map(row => row.slice(-5, -2))).toEqual([[0, '', ''], [2.2, '', ''], ['', '', '']]);
+  expect(table.headers.slice(-7)).toEqual(['Wind gusts σ at pad (mph)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Motor metadata scope', 'Deployment velocity source']);
+  expect(table.rows.map(row => row.slice(-7, -4))).toEqual([[0, '', ''], [2.2, '', ''], ['', '', '']]);
   const csv = runsToCsv(list, IMPERIAL_UNITS).split('\n');
   const source = 'CG: unavailable; CP: unavailable; Static margin: unavailable';
-  expect(csv[0]?.endsWith('Wind gusts σ at pad (mph),Batch candidate mount,Batch other mounts,Motor count scope,Guide-exit value sources')).toBe(true);
-  expect(csv[2]?.endsWith(`,2.2,,,primary mount/group,${source}`)).toBe(true);
-  expect(csv[3]?.endsWith(`,,,,primary mount/group,${source}`)).toBe(true);
+  expect(csv[0]?.endsWith('Wind gusts σ at pad (mph),Batch candidate mount,Batch other mounts,Motor count scope,Guide-exit value sources,Motor metadata scope,Deployment velocity source')).toBe(true);
+  expect(csv[2]?.endsWith(`,2.2,,,primary mount/group,${source},,`)).toBe(true);
+  expect(csv[3]?.endsWith(`,,,,primary mount/group,${source},,`)).toBe(true);
 });
 
 it.each([null, -1, '2', {}, Infinity])('invalid stored gust sigma %j becomes unknown', windSigma => {

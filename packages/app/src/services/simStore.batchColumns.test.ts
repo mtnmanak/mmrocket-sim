@@ -20,6 +20,23 @@ const mounts: BatchMountRecord[] = [
 const row = (id: string, fields: Partial<SimRun> = {}) => ({ id, when: 0, motor: 'M1780NT', rocket: 'Batch',
   manufacturer: 'Test', comments: '', delayS: 5, ...fields }) as SimRun;
 
+it('S3b-b3 exports the numeric deployment speed and qualifies an imported source', () => {
+  const table = runsToTable([row('import', { importedSummary: true, velocityAtDeployment: 25 }),
+    row('native', { velocityAtDeployment: 25 }), row('unavailable', { importedSummary: true })]);
+  const at = (name: string) => table.headers.indexOf(name);
+  expect(table.rows.map(r => r[at('Velocity at deployment (m/s)')])).toEqual([25, 25, '']);
+  expect(table.rows.map(r => r[at('Deployment velocity source')]))
+    .toEqual(['Imported summary (basis and device unknown)', '', '']);
+});
+
+it('S7a-1 exports no provisional delay for an all-unlit Launch or an unavailable Batch loadout', () => {
+  const table = runsToTable([row('launch', { delayS: 7, batchMounts: [{ ...mounts[0]!, ignition: 'never' }] }),
+    row('batch', { delayS: 7, batch: true, batchLoadoutUnavailable: true, batchTargetMountIds: ['a'] }),
+    row('lit', { delayS: 7, batchMounts: [mounts[0]!] })]);
+  const delay = table.headers.indexOf('Delay (s)');
+  expect(table.rows.map(r => r[delay])).toEqual(['Did not ignite', 'Per-mount delays unavailable', 7]);
+});
+
 it('r2 exports the scope of the installed count without changing its numeric column', () => {
   const table = runsToTable([row('launch', { motorCount: 2, batchMounts: mounts }),
     row('legacy', { motorCount: 1 }), row('batch', { batch: true, motorCount: 2 }), row('import', { importedSummary: true })]);
@@ -40,9 +57,46 @@ it('round trips complete batch evidence and drops a bad vector without repairing
   expect(loaded[1]?.batchMounts).toEqual(mounts);
 });
 
+it('S7a-8 preserves Launch count scope and declares missing loadouts across storage and exports', () => {
+  const batchMounts = [mounts[0]!, ...Array.from({ length: 64 }, (_, i) => ({ ...mounts[1]!, mountId: `b${i}` }))];
+  addRuns([row('launch', { motorCount: 65, batchMounts, motorCountScope: 'complete-flight' }),
+    row('batch', { batch: true, motorCount: 1, batchMounts, flightConfig: 'Old partial label' })]);
+  const saved = loadRuns();
+  expect(saved.map(r => r.batchMounts)).toEqual([undefined, undefined]);
+  const table = runsToTable(saved);
+  const at = (name: string) => table.headers.indexOf(name);
+  expect(table.rows.map(r => r[at('Designation')])).toEqual(Array(2).fill('Complete motor loadout unavailable'));
+  expect(table.rows.map(r => r[at('Motor count scope')])).toEqual(['installed in complete flight', 'candidate group']);
+  expect(table.rows[0]?.[at('Motors (cluster)')]).toBe(65);
+});
+
+it('r3 round-trips the delay disclosure for a Launch over the mount cap', () => {
+  const batchMounts = Array.from({ length: 65 }, (_, i): BatchMountRecord => ({
+    ...mounts[0]!, mountId: `mount-${i}`, ignition: 'never',
+  }));
+  addRuns([row('all-unlit', { delayS: 7, motorCountScope: 'complete-flight', launchAllUnlit: true }),
+    row('legacy-oversized', { delayS: 7, batchMounts })]);
+  const saved = loadRuns();
+  expect(saved.map(r => r.batchMounts)).toEqual([undefined, undefined]);
+  for (const runs of [[saved[0]!, row('raw-oversized', { delayS: 7, batchMounts })], saved]) {
+    const table = runsToTable(runs);
+    expect(table.rows.map(r => r[table.headers.indexOf('Delay (s)')])).toEqual(['Did not ignite', 'Delay unavailable']);
+  }
+});
+
+it('S3b-g2 scopes Launch catalogue fields beside the complete loadout', () => {
+  const table = runsToTable([row('mixed', { batchMounts: mounts, motorDiameterMm: 75, motorCase: 'Case A' }),
+    row('uniform', { batchMounts: mounts.map(m => ({ ...m, motor: 'M1780NT' })) })]);
+  const at = (name: string) => table.headers.indexOf(name);
+  expect(table.rows[0]?.[at('Designation')]).toContain('K1499N in MMT 2');
+  expect(table.rows[0]?.[at('Diameter (mm)')]).toBe(75);
+  expect(table.rows[0]?.[at('Case')]).toBe('Case A');
+  expect(table.rows.map(r => r[at('Motor metadata scope')])).toEqual(['Reported motor: M1780NT', '']);
+});
+
 it('appends batch tail columns shared by CSV and XLSX, preserving all previous positions', () => {
   const table = runsToTable([row('batch', { batch: true, batchMounts: mounts }), row('ordinary', { batchMounts: mounts }), row('legacy', { batch: true })]);
-  expect(table.headers.slice(0, -4)).toEqual([
+  expect(table.headers.slice(0, -6)).toEqual([
     'Designation', 'Apogee (ft)', 'Velocity (mph)', 'Manufacturer', 'Diameter (mm)', 'Type', 'Propellant', 'Case',
     'T:W', 'Guide (mph)', 'Accel (Gs)', 'Delay (s)', 'Pad Weight (g)', 'Recovery Weight (g)', 'Date', 'Rocket',
     'Max altitude (m)', 'Max velocity (m/s)', 'Max Mach', 'Max acceleration (m/s2)', 'Max roll rate (r/s)',
@@ -61,22 +115,22 @@ it('appends batch tail columns shared by CSV and XLSX, preserving all previous p
     'Angle of attack at max q·α (rad)', 'Angle of attack at max q·α (deg)', 'Hybrid band lower (Mach)',
     'Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status', 'Wind gusts σ at pad (m/s)',
   ]);
-  expect(table.headers.slice(-4)).toEqual(['Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources']);
-  expect(table.rows.map(r => r.slice(-4, -2))).toEqual([['MMT 1', 'K1499N in MMT 2'], ['', ''], ['', '']]);
+  expect(table.headers.slice(-6)).toEqual(['Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Motor metadata scope', 'Deployment velocity source']);
+  expect(table.rows.map(r => r.slice(-6, -4))).toEqual([['MMT 1', 'K1499N in MMT 2'], ['', ''], ['', '']]);
   expect(table.rows[0]?.[table.headers.indexOf('Motors (cluster)')]).toBe(1);
   expect(table.rows[0]?.[table.headers.indexOf('Flight config')]).toBe('Batch · M1780NT in MMT 1; K1499N in MMT 2');
   expect(table.rows[2]?.[table.headers.indexOf('Flight config')]).toBe('');
   const csv = runsToCsv([row('batch', { batch: true, batchMounts: mounts })]).split('\n');
   expect(csv[0]).toBe(table.headers.join(','));
-  expect(csv[1]?.endsWith(',MMT 1,K1499N in MMT 2,candidate group,CG: unavailable; CP: unavailable; Static margin: unavailable')).toBe(true);
+  expect(csv[1]?.endsWith(',MMT 1,K1499N in MMT 2,candidate group,CG: unavailable; CP: unavailable; Static margin: unavailable,,')).toBe(true);
 });
 
 it('Round 2 keeps duplicate mount numbering across both export columns and rejects truthy flags', () => {
   const batchMounts = [mounts[0]!, mounts[1]!, { ...mounts[1]!, mountId: 'c' }, { ...mounts[1]!, mountId: 'd' }]
     .map(m => ({ ...m, mountName: 'Inner Tube' }));
   const table = runsToTable([row('batch', { batch: true, batchMounts }), row('bad-flag', { batch: 'true' as never, batchMounts })]);
-  expect(table.rows[0]?.slice(-4, -2)).toEqual(['Inner Tube 1', 'K1499N in Inner Tube 2, Inner Tube 3, Inner Tube 4']);
-  expect(table.rows[1]?.slice(-4, -2)).toEqual(['', '']);
+  expect(table.rows[0]?.slice(-6, -4)).toEqual(['Inner Tube 1', 'K1499N in Inner Tube 2, Inner Tube 3, Inner Tube 4']);
+  expect(table.rows[1]?.slice(-6, -4)).toEqual(['', '']);
   const csv = runsToCsv([row('batch', { batch: true, batchMounts })]);
   expect(csv).toContain('Inner Tube 1,"K1499N in Inner Tube 2, Inner Tube 3, Inner Tube 4"');
 });

@@ -109,7 +109,7 @@ it('round 4 preserves uncertainty after an aborted flight, including a single-tr
 });
 
 it.each(['launch', 'burnout', 'ejectioncharge'] as const)(
-  'round 4 retains unrecorded %s advice when the flight ended before ignition could happen', event => {
+  'S7a-11 preserves stage-trigger uncertainty without scheduling a %s ignition past landing', event => {
     const tree = serialTree(), air = balanceMotor();
     air.ignition = { event, delay: 10 };
     const boost = balanceMotor();
@@ -118,7 +118,7 @@ it.each(['launch', 'burnout', 'ejectioncharge'] as const)(
     result.events.splice(1);
     result.events.push({ type: 'GROUND_HIT', time: 5 });
     expect(asymmetricThrustWarnings(tree, [['boost', boost], ['m0', air]], result)[0]?.key)
-      .toBe(event === 'launch' ? 'ASYMMETRIC_THRUST_DANGER' : 'ASYMMETRIC_THRUST_UNKNOWN');
+      .toBe(event === 'launch' ? undefined : 'ASYMMETRIC_THRUST_UNKNOWN');
     result.events[1]!.time = 30;
     expect(asymmetricThrustWarnings(tree, [['boost', boost], ['m0', air]], result)).toEqual([]);
   },

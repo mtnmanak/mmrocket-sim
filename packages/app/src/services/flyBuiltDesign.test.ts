@@ -19,7 +19,7 @@ import {
 import { aeroModelFor, rogersKbfFor, stageMotorInfo } from './flightPipeline.js';
 import { flyLaunch, installedMounts, type FlightHandle } from './flightRunner.js';
 import { catalogueMotorMass, type HardwareMassResult } from './hardwareMass.js';
-import { planImport, resolveImportMotors } from './importApply.js';
+import { planConfigSwitch, planImport, resolveImportMotors } from './importApply.js';
 import { DEFAULT_CONDITIONS, flownMaxFlightTimeS, kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { loadCatalogueMotor } from './motorMatch.js';
 import { importOrk } from './orkFile.js';
@@ -29,6 +29,8 @@ import { flyBuiltDesign, type BuiltLaunchInput } from './simulateDesign.js';
 import { statedWeightTextFor } from './unitText.js';
 import { testResolution } from './autoDelay.testSupport.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
+import { runConfigurationHeading } from './runConfiguration.js';
+import { addRuns, loadRuns, runsToTable } from './simStore.js';
 
 /**
  * WHAT THE LAUNCH BUTTON HANDS THE KERNEL AND THE REPORT (2026-10-01).
@@ -297,6 +299,22 @@ describe('flyBuiltDesign hands flyLaunch what onLaunch handed it', () => {
 describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
   beforeEach(() => { vi.mocked(buildSimRun).mockImplementation(() => ({ id: 'stub' }) as FreshSimRun); });
 
+  it('r3 freezes that all 65 Launch mounts were unlit independently of the loadout', async () => {
+    const input = recorded({ activeConfigId: null });
+    const mounts: ComponentNode[] = Array.from({ length: 65 }, (_, i) => ({
+      type: 'innertube', id: `mount-${i}`, motorMount: true,
+    }));
+    const stage: ComponentNode = { type: 'stage', id: 'stage', children: [{ type: 'bodytube', children: mounts }] };
+    input.tree = { components: [stage] };
+    const assigned: [string, MountMotor][] = mounts.map(m => [m.id!, mm('Example', { ignition: { event: 'never', delay: 0 } })]);
+    input.derived = { ...input.derived, mounts, stageList: [stage], assigned, primaryMountId: mounts[0]!.id! };
+    vi.mocked(flyLaunch).mockResolvedValueOnce({ result: { summary: {}, events: [], series: {} } as unknown as FlightResult,
+      flownDelayS: 7, usedSupersonic: false, execMs: 1, delayResolution: testResolution(assigned, assigned.map(() => 7)) });
+    await flyBuiltDesign(input);
+    expect(runArg().meta?.motorCount).toBe(65);
+    expect(runArg().launchAllUnlit).toBe(true);
+  });
+
   it('J1 reports a firing booster when the installed primary is Never and keeps that unlit fact frozen', async () => {
     const input = recorded();
     input.derived.assigned[0]![1].ignition = { event: 'never', delay: 0 };
@@ -321,6 +339,8 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       advisoryMotors: installedMounts(assigned, refusedMountIdsOf(built.motorFailures)),
       result: flight.result,
       delayResolution: flight.delayResolution, primaryMountId,
+      inactiveStagesFlown: [],
+      motorCountScope: 'complete-flight',
       batchMounts: [
         { mountId: 'm-sus', mountName: 'Pod MMT', role: 'candidate', motor: 'H128', count: 2 },
         { mountId: 'm-boo', mountName: 'Motor mount', role: 'kept', motor: 'J350', count: 1 },
@@ -469,6 +489,7 @@ async function referenceLaunch(x: {
     advisoryMotors: installed,
     result: res,
     delayResolution, primaryMountId: leadId, batchMounts,
+    motorCountScope: 'complete-flight',
     info: built.info,
     motor: { ...primary.spec, ejectionDelay: leadDelay === 'plugged' ? Infinity : leadDelay },
     meta: {
@@ -623,7 +644,7 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
    * has the primary first, so "the first assigned record" would pass them all
    * while the report named the booster's motor over the sustainer's flight.
    */
-  it('a two-stage design whose booster motor was picked first: the report names the sustainer’s', async () => {
+  it('names the lead motor consistently and records a switched configuration’s ignored booster flag (S7e-b1)', async () => {
     const base = defaultTree();
     const sustainer = motorMounts(base)[0]!.id!;
     const { tree: staged, newId } = addStage(base);
@@ -641,6 +662,29 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     const { out } = await bothWays(state, CLASSIC);
     expect(out.run.motor).toBe(c6.spec.designation);
     expect(out.run.boosterMotors).toEqual([b6.label]);
+
+    const allActive = { id: 'all', name: 'All active', isDefault: true, motors: state.mountMotors };
+    const target = { ...allActive, id: 'sustainer', name: 'Sustainer only', isDefault: false,
+      stageActiveness: { [newId]: false } };
+    const plan = planConfigSwitch({ ...state, unmatchedRefs: {}, activeConfigId: allActive.id, savedConfigs: [allActive, target] },
+      target, statedWeightTextFor(INITIAL_UNITS));
+    const next = { ...state, ...plan };
+    const prepared = prepare(next, CLASSIC);
+    const switched = await flyBuiltDesign({ tree: plan.tree, built: prepared.built,
+      derived: { ...prepared.d, primaryMountId: prepared.d.primaryMountId! }, provenance: prepared.provenance,
+      aero: CLASSIC, launch: state.launch, activeConfigId: plan.activeConfigId, savedConfigs: plan.savedConfigs,
+      onSupersonicUpgrade: () => {} });
+    expect([...switched.flight.result.events, ...(switched.flight.result.branches ?? []).flatMap(b => b.events)])
+      .toContainEqual(expect.objectContaining({ type: 'IGNITION', motorMountId: 'boo-mmt' }));
+    expect(switched.run.maxAltitude).toBeCloseTo(out.run.maxAltitude!, 6);
+    target.stageActiveness[newId] = true;
+    addRuns([switched.run]);
+    const saved = loadRuns()[0]!;
+    expect(saved.inactiveStagesFlown).toEqual(['Booster']);
+    const disclosure = 'All stages are included in the simulation, including “Booster”';
+    expect(runConfigurationHeading(saved, 'm')).toContain(disclosure);
+    const table = runsToTable([saved]);
+    expect(table.rows[0]![table.headers.indexOf('Flight config')]).toContain(disclosure);
   }, 30000);
 
   it('a two-configuration .ork: the active configuration is named on the run', async () => {

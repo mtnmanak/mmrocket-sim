@@ -51,12 +51,13 @@ it('Round 6 preserves each colliding EX motor name from sweep through both repor
     ['a', 'EX K500 (1)'], ['b', 'EX K500 (2)'],
   ]);
   expect(run.delayResolution?.mounts.map(m => m.mountId)).toEqual(['b', 'a']);
+  expect(run.delayMountId).toBe('a');
   const label = 'Batch · EX K500 (1) in Mount A; EX K500 (2) in Mount B';
   expect(runConfigurationLabel(run)).toBe(label);
   const tabular = runsToTable([run]);
   expect(tabular.rows[0]?.[tabular.headers.indexOf('Flight config')]).toBe(label);
-  expect(tabular.headers.slice(-4)).toEqual(['Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources']);
-  expect(tabular.rows[0]?.slice(-4, -2)).toEqual(['Mount A', 'EX K500 (2) in Mount B']);
+  expect(tabular.headers.slice(-6)).toEqual(['Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Motor metadata scope', 'Deployment velocity source']);
+  expect(tabular.rows[0]?.slice(-6, -4)).toEqual(['Mount A', 'EX K500 (2) in Mount B']);
   expect(runsToCsv([run])).toContain('Mount A,EX K500 (2) in Mount B');
 
   const host = document.createElement('div');

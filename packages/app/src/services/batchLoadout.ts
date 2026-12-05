@@ -3,9 +3,16 @@ import { validDelayResolution, type MountDelayRecord } from './autoDelaySolver.j
 import { boundedLoadoutMotorNames, motorEntryForIdentity, labelCatalogue } from './motorLabels.js';
 import { noteText } from './noteField.js';
 
+const MAX_RECORDED_MOUNTS = 64;
+export const LOADOUT_UNAVAILABLE = 'Complete motor loadout unavailable';
+
+export function oversizedBatchMounts(value: unknown): boolean {
+  return Array.isArray(value) && value.length > MAX_RECORDED_MOUNTS;
+}
+
 /** Persisted evidence is accepted whole or discarded; never infer missing roles. */
 export function validBatchMounts(value: unknown): value is BatchMountRecord[] {
-  if (!Array.isArray(value) || value.length > 64) return false;
+  if (!Array.isArray(value) || oversizedBatchMounts(value)) return false;
   const seen = new Set<string>();
   const text = (v: unknown): v is string => typeof v === 'string' && v.length <= 1024 && noteText(v).length <= 1024;
   return value.every((m: unknown) => {
@@ -60,30 +67,79 @@ export function mountLoadoutText(mounts: readonly BatchMountRecord[]): string {
   }).join('; ');
 }
 
-type LoadoutRun = Pick<SimRun, 'batch' | 'batchMounts' | 'delayResolution'>;
+type LoadoutRun = Pick<SimRun, 'batch' | 'batchMounts' | 'delayResolution' | 'motorCountScope' | 'batchLoadoutUnavailable'>
+  & Partial<Pick<SimRun, 'manufacturer'>>;
 
-/** Launch's scalar delay belongs to its recorded lead, which may replace an unlit primary. */
-export function recordedPrimaryMountId(run: Pick<SimRun, 'batch' | 'batchMounts'>, fallback: string): string {
-  if (run.batch === true || !validBatchMounts(run.batchMounts)) return fallback;
+/** Use the actual source of the scalar delay, including a non-primary Batch target. */
+export function recordedPrimaryMountId(run: Pick<SimRun, 'batch' | 'batchMounts' | 'delayMountId'>, fallback: string): string {
+  if (run.delayMountId) return run.delayMountId;
+  if (!validBatchMounts(run.batchMounts)) return fallback;
   const lead = run.batchMounts.filter(m => m.role === 'candidate');
   return lead.length === 1 ? lead[0]!.mountId : fallback;
+}
+
+export function completeFlightMotorCount(run: Pick<SimRun, 'batch' | 'batchMounts' | 'motorCountScope'>): boolean {
+  return run.batch !== true && (run.motorCountScope === 'complete-flight'
+    || validBatchMounts(run.batchMounts) || oversizedBatchMounts(run.batchMounts));
+}
+
+export function unlitMountIds(run?: Pick<SimRun, 'batchMounts'>): Set<string> {
+  return new Set(validBatchMounts(run?.batchMounts)
+    ? run.batchMounts.filter(m => m.ignition === 'never').map(m => m.mountId) : []);
+}
+
+/** Catalogue fields describe one reported motor on a mixed complete loadout. */
+export function separatelyScopedMotorMetadata(run: LoadoutRun & Pick<SimRun, 'motorConfig' | 'boosterMotors'>): boolean {
+  if (run.batch === true || run.motorConfig) return false;
+  if (validBatchMounts(run.batchMounts)) return new Set(run.batchMounts.map(m => m.motor)).size > 1;
+  return completeFlightMotorCount(run) || Boolean(run.boosterMotors?.length);
 }
 
 /** Frozen installed loadout, also captured by Launch; never read today's picker. */
 export function flownLoadoutText(run: LoadoutRun): string | null {
   if (run.batch === true) return batchLoadoutText(run);
-  if (run.batchMounts?.length === 1 && run.batchMounts[0]?.count === 1 && run.batchMounts[0].ignition === undefined) return null;
-  if (validBatchMounts(run.batchMounts)) return mountLoadoutText(run.batchMounts);
-  return batchLoadoutText(run);
+  if (!validBatchMounts(run.batchMounts)) return completeFlightMotorCount(run) ? LOADOUT_UNAVAILABLE : null;
+  const only = run.batchMounts.length === 1 ? run.batchMounts[0] : undefined;
+  return only?.count === 1 && only.ignition === undefined ? null : mountLoadoutText(run.batchMounts);
 }
 
-/** Mixed candidates have one delay per recorded mount, including split groups. */
-export function candidateDelayText(run: Pick<SimRun, 'motorConfig' | 'batchMounts' | 'delayResolution'>,
+/** Without the frozen loadout, a fixed delay cannot establish that a mount ignited. */
+export function unavailableBatchDelayText(run: Pick<SimRun, 'batch' | 'motorConfig' | 'batchMounts' | 'batchLoadoutUnavailable'>): string | null {
+  return (run.batch === true || run.motorConfig?.startsWith('mixed'))
+    && (run.batchLoadoutUnavailable === true || oversizedBatchMounts(run.batchMounts)) ? 'Per-mount delays unavailable' : null;
+}
+
+type LaunchDelayEvidence = Pick<SimRun, 'batch' | 'batchMounts' | 'motorCountScope' | 'launchAllUnlit'>;
+
+/** A missing complete Launch loadout cannot establish a flown delay. */
+export function missingLaunchLoadoutDelayText(run: LaunchDelayEvidence): string | null {
+  if (!completeFlightMotorCount(run) || validBatchMounts(run.batchMounts)) return null;
+  return run.launchAllUnlit === true ? 'Did not ignite' : 'Delay unavailable';
+}
+
+/** Name each swept mount whenever a scalar would hide differing or unlit evidence. */
+export function candidateDelayText(run: LaunchDelayEvidence & Pick<SimRun, 'motorConfig' | 'delayResolution' | 'batchLoadoutUnavailable'>,
   field: 'flownDelay' | 'rawOptimum' | 'recommendedDelay', format: (value: number) => string): string | null {
-  if (!run.motorConfig?.startsWith('mixed') || !validBatchMounts(run.batchMounts)
-    || !validDelayResolution(run.delayResolution)) return null;
-  return run.batchMounts.filter(m => m.role === 'candidate').map(m => {
-    const value = run.delayResolution!.mounts.find(d => d.mountId === m.mountId)?.[field];
+  const mixed = run.motorConfig?.startsWith('mixed');
+  if (!mixed && run.batch !== true) {
+    if (field !== 'flownDelay') return null;
+    const missing = missingLaunchLoadoutDelayText(run);
+    if (missing) return missing;
+    return validBatchMounts(run.batchMounts)
+      && run.batchMounts.some(m => m.motor !== null)
+      && run.batchMounts.every(m => m.motor === null || m.ignition === 'never') ? 'Did not ignite' : null;
+  }
+  const unavailable = unavailableBatchDelayText(run);
+  if (unavailable || !validBatchMounts(run.batchMounts)) return unavailable;
+  const candidates = run.batchMounts.filter(m => m.role === 'candidate');
+  const unlit = candidates.some(m => m.ignition === 'never');
+  if (!mixed && !unlit && candidates.length === 1) return null;
+  const delays = validDelayResolution(run.delayResolution) ? new Map(run.delayResolution.mounts.map(d => [d.mountId, d[field]])) : null;
+  if (!unlit && !delays) return null;
+  if (!mixed && !unlit && new Set(candidates.map(m => delays?.get(m.mountId))).size < 2) return null;
+  return namedBatchMounts(run.batchMounts).filter(m => m.role === 'candidate').map(m => {
+    if (m.ignition === 'never') return `${noteText(m.mountName)}: did not ignite`;
+    const value = delays?.get(m.mountId);
     return `${noteText(m.mountName)}: ${value === 'plugged' ? 'P' : value == null ? 'unavailable' : format(value)}`;
   }).join('; ');
 }
@@ -107,14 +163,18 @@ export function delayReportMotorNames(mounts: readonly MountDelayRecord[], run: 
 
 export function batchLoadoutText(run: LoadoutRun): string | null {
   if (run.batch !== true) return null;
+  if (run.batchLoadoutUnavailable || oversizedBatchMounts(run.batchMounts)) return LOADOUT_UNAVAILABLE;
   if (validBatchMounts(run.batchMounts)) {
     // A homogeneous sweep can now target several mounts; separate-ring mixes
     // also need their tube names. Legacy split-cluster group labels already
     // carry their counts and retain their compact configuration heading.
     const severalTargets = run.batchMounts.length > 1 && (run.batchMounts.every(m => m.motor === run.batchMounts![0]!.motor)
       || run.batchMounts.every(m => m.count === 1));
-    return severalTargets || run.batchMounts.some(m => m.role !== 'candidate')
-      ? mountLoadoutText(namedBatchMounts(run.batchMounts)) : null;
+    const only = run.batchMounts.length === 1 ? run.batchMounts[0]! : undefined;
+    const maker = only?.role === 'candidate' && typeof run.manufacturer === 'string' ? noteText(run.manufacturer).trim() : '';
+    const prefix = maker && !only?.motor?.startsWith(`${maker} `) ? `${maker} ` : '';
+    return severalTargets || (only && only.count > 1) || run.batchMounts.some(m => m.role !== 'candidate' || m.ignition === 'never')
+      ? prefix + mountLoadoutText(namedBatchMounts(run.batchMounts)) : null;
   }
   const cached = legacyLabels.get(run);
   if (cached && cached.evidence === run.delayResolution) return cached.text;
@@ -125,7 +185,7 @@ export function batchLoadoutText(run: LoadoutRun): string | null {
 
 function legacyLoadoutText(legacy: LoadoutRun['delayResolution']): string | null {
   // Check size limits before resolving identities or constructing any display text.
-  if (!legacy || !Array.isArray(legacy.mounts) || legacy.mounts.length < 2 || legacy.mounts.length > 64
+  if (!legacy || !Array.isArray(legacy.mounts) || legacy.mounts.length < 2 || oversizedBatchMounts(legacy.mounts)
     || !legacy.mounts.every(m => m && [m.mountId, m.mountName, m.motorIdentity]
       .every(v => typeof v === 'string' && v.length <= 1024 && noteText(v).trim())) || !validDelayResolution(legacy)) return null;
   const catalogue = labelCatalogue();

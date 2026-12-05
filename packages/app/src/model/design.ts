@@ -152,7 +152,7 @@ export interface SavedConfig {
   stageMassNotes?: string[];
   /** Producer codes parallel to stageMassNotes; absent on older sessions. */
   stageMassNoteKinds?: string[];
-  /** File stage activeness keyed by node id; kept through save and session restore. */
+  /** File stage activeness by node id. Preserved for round trips and disclosed when ignored in simulation. */
   stageActiveness?: Record<string, boolean>;
   /** The .ork configid — stable through save, so desktop round-trips keep it. */
   id: string;

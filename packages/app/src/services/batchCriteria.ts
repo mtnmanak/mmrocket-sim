@@ -143,7 +143,7 @@ export function batchUnavailableReason(
  * simply vanished and the Stop button turned back into Simulate. A disappearing
  * progress bar is not an announcement.
  *
- * `total` is what this run flew (fewer than `planned` when it was stopped);
+ * `total` counts attempted rows, including those that could not fly.
  * `candidates` and `planned` are the sweep it started — its candidate count and
  * the flights the button named. It counts in the button's noun
  * (batchButtonLabel): motors while every flight is one candidate, FLIGHTS once
@@ -160,10 +160,10 @@ export function batchSummary(
 ): string {
   const head = stopped ? 'Stopped early' : 'Finished';
   const noun = includeSingles && planned === candidates ? 'motor' : 'flight';
-  const flown = `${group(total)} ${noun}${total === 1 ? '' : 's'}`;
-  const errs = errors > 0 ? `, ${group(errors)} could not be flown` : '';
-  const tail = downloadable ? '. Download the results as CSV or XLSX above.' : '.';
-  return `${head} — simulated ${flown}; ${group(accepted)} met your criteria${errs}${tail}`;
+  const count = (n: number) => `${group(n)} ${noun}${n === 1 ? '' : 's'}`;
+  const errs = errors > 0 ? ` Tried ${count(total)}, and ${group(errors)} could not be flown.` : '';
+  const tail = downloadable ? ' Download the results as CSV or XLSX above.' : '';
+  return `${head} — simulated ${count(total - errors)}; ${group(accepted)} met your criteria.${errs}${tail}`;
 }
 
 /** Thousands separators, pinned to en-US so these labels are deterministic. */
@@ -172,8 +172,9 @@ const group = (n: number) => n.toLocaleString('en-US');
 /** Describe the same searching-flight subset that the time estimate prices. */
 export function batchDelayProbeText({ flights, solverFlights }: BatchPace): string {
   if (solverFlights === 0) return '';
-  if (solverFlights === flights) return ' · 2 sims each (delay probe + final)';
-  return ` · ${group(solverFlights)} of ${group(flights)} flights ${solverFlights === 1 ? 'runs' : 'run'} 2 sims (delay probe + final)`;
+  const subset = solverFlights === flights ? 'Every flight searches'
+    : `${group(solverFlights)} of ${group(flights)} flights ${solverFlights === 1 ? 'searches' : 'search'}`;
+  return ` · ${subset} for a delay (probe count varies)`;
 }
 
 /**

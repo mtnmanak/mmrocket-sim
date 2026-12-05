@@ -16,7 +16,7 @@ import { noteField, noteText } from './noteField.js';
 import { nozzleForMountedEx, nozzleForMotorId } from './nozzleDb.js';
 import { displayDesignation, displayMotorManufacturer, fitsMount, motorLabel, isHighPower, type MotorDbEntry } from './motorDb.js';
 import { boundedLoadoutMotorNames, loadoutMotorNames, motorLabelEntry } from './motorLabels.js';
-import { mountLoadoutText, namedBatchMounts } from './batchLoadout.js';
+import { mountLoadoutText, namedBatchMounts, validBatchMounts } from './batchLoadout.js';
 import { defaultDelay, delayOptions, fetchMotorSpec, requireCurveBundle, type TcMotor } from './thrustcurve.js';
 import { motorIdentity, shiftMotorMass } from './hardwareMass.js';
 import { buildSimRun, type BatchMountRecord, type MotorMeta, type SimRun } from './simReport.js';
@@ -604,7 +604,7 @@ export interface BatchSweepInput {
   units?: UnitSelection;
   advisoryLimits?: FlightAdvisories;
   /** Base setup; every swept mount keeps its own ignition. */
-  configuration?: Pick<SimRun, 'flightConfig' | 'flightConfigId' | 'flightOverrides'>;
+  configuration?: Pick<SimRun, 'flightConfig' | 'flightConfigId' | 'flightOverrides' | 'inactiveStagesFlown'>;
   /** The editing tree — the sweep builds its OWN engine handles from it, so
    *  the design's shared handle is never touched. */
   tree: RocketTree;
@@ -920,7 +920,8 @@ async function runOwnedBatchSweep(
     const motorNames = boundedLoadoutMotorNames(motors);
     if (!motorNames) return undefined;
     let index = 0;
-    return records.map(m => ({ ...m, motor: m.motor === null ? null : noteText(motorNames[index++]!) }));
+    const labelled = records.map(m => ({ ...m, motor: m.motor === null ? null : noteText(motorNames[index++]!) }));
+    return validBatchMounts(labelled) ? labelled : undefined;
   };
 
   /**
@@ -1114,8 +1115,9 @@ async function runOwnedBatchSweep(
         weatherSnapshot,
         advisoryLimits, advisoryTree: keyTree, advisoryMotors: f.assigned,
         flightOverrides: configuration?.flightOverrides, batch: true,
+        inactiveStagesFlown: configuration?.inactiveStagesFlown,
         flightConfig: batchMounts ? mountLoadoutText(batchMounts) : 'Batch loadout not recorded',
-        batchMounts,
+        batchMounts, batchLoadoutUnavailable: !batchMounts,
         result: f.res,
         delayResolution: f.delayResolution, primaryMountId: f.primaryMountId,
         info,
@@ -1299,8 +1301,9 @@ async function runOwnedBatchSweep(
             ? applyStageNozzles(split.tree, { [stageIdOfTarget]: exitM }) : split.tree,
           advisoryMotors: f.assigned,
           flightOverrides: configuration?.flightOverrides, batch: true,
+          inactiveStagesFlown: configuration?.inactiveStagesFlown,
           flightConfig: batchMounts ? mountLoadoutText(batchMounts) : 'Batch loadout not recorded',
-          batchMounts,
+          batchMounts, batchLoadoutUnavailable: !batchMounts,
           result: f.res,
           delayResolution: f.delayResolution, primaryMountId: f.primaryMountId,
           info,

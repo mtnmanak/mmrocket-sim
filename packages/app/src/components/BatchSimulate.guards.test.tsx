@@ -240,14 +240,14 @@ describe('the batch dialog', () => {
       .find(node => node.textContent?.includes('candidate motors'))!.textContent!;
     expect(meta).toContain(`${flights} candidate motors`);
     if (searching === flights) {
-      expect(meta).toContain('2 sims each (delay probe + final)');
+      expect(meta).toContain('Every flight searches for a delay (probe count varies)');
     } else if (searching > 0) {
       expect(meta).toContain(searching === 1
-        ? '1 of 2 flights runs 2 sims (delay probe + final)'
-        : `${en(searching)} of ${en(flights)} flights run 2 sims (delay probe + final)`);
-      expect(meta).not.toContain('2 sims each');
+        ? '1 of 2 flights searches for a delay (probe count varies)'
+        : `${en(searching)} of ${en(flights)} flights search for a delay (probe count varies)`);
+      expect(meta).not.toContain('Every flight searches');
     } else {
-      expect(meta).not.toContain('delay probe');
+      expect(meta).not.toContain('for a delay (probe count varies)');
     }
     const estimate = batchEstimate({ flights, solverFlights: searching });
     expect(primaryText()).toBe(`Simulate ${en(flights)} motors${estimate ? ` · ${estimate}` : ''}`);

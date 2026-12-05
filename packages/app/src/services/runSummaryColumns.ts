@@ -75,6 +75,7 @@ export function summaryCell(column: RunColumn, run: SimRun, units: UnitSelection
   if (column.id === 'maxQAlpha') return fmtSi('pressure', units.pressure, siToUi('angle', units.angle, value));
   const text = column.quantity ? fmtSi(column.quantity, units[column.quantity], value)
     : column.id === 'optimumDelayS' ? `${value.toFixed(1)}s` : String(Math.round(value * 1000) / 1000);
+  if (column.id === 'velocityAtDeployment' && run.importedSummary) return `${text} (imported, opening order unknown)`;
   const source = column.guideValue ? guideExitValueSource(run, column.guideValue) : 'flight sample';
   return source === 'design estimate; no guide-exit sample' ? `${text} (${source})` : text;
 }

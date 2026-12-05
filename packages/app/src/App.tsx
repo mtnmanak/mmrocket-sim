@@ -25,7 +25,7 @@ import { prepareOrkExport, exportMotorsMap as assembleExportMotors,
 import { OpenMotorDialog } from './components/OpenMotorDialog.js';
 import { acceptedOtherMakerNotes, applyOpenMotorChoices, collectOpenMotorIdentities, commitOpenMotorChoices, refreshOpenMotorFileIds, type OpenMotorIdentity, type OpenMotorState } from './services/openMotorChoices.js';
 import { activeFlightOverrides, holdsOverrides, overrideFor, resolveFlightState, resetOverride, setOverride, sparsify,
-  workingSettingsOwnOverrides, isWorkingSettings } from './services/flightState.js';
+  workingSettingsOwnOverrides, isWorkingSettings, inactiveStageNames } from './services/flightState.js';
 import type { ComponentFlightTuple } from './services/flightOverrideText.js';
 import { deploymentTuple } from './services/foreignConfigLayers.js';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple } from './model/design.js';
@@ -4622,9 +4622,13 @@ export function App() {
           Reported 2026-09-01b on two single-stage .ork files that carry no motor. */}
       {showBatch && built && mounts.length > 0 && !isStaged && (
         <BatchSimulate
-          configurationForMount={(targetId, targetIds) => ({
-            flightOverrides: recordFlightOverrides(tree, activeOverrides, mountMotors, targetId, targetIds),
-          })}
+          configurationForMount={(targetId, targetIds) => {
+            const inactiveStagesFlown = inactiveStageNames(flightTree, activeLayer);
+            return {
+              flightOverrides: recordFlightOverrides(tree, activeOverrides, mountMotors, targetId, targetIds),
+              ...(inactiveStagesFlown.length ? { inactiveStagesFlown } : {}),
+            };
+          }}
           overrideSummaryForMount={(targetId, targetIds) => describeFlightOverrides(tree, activeOverrides,
             mountMotors,
             overrideConfigLabel, prefs.units.altitude, targetIds ?? (targetId === undefined ? [] : [targetId]))}
@@ -5941,6 +5945,7 @@ export function App() {
           <PanelBoundary what="The run history" resetKey={runs}>
             <SimHistory
               provenance={provenanceKey}
+              documentGeneration={documentGeneration.current}
               runs={runs}
               onRunsChange={recordRuns}
               selectedId={reportRun?.id ?? null}

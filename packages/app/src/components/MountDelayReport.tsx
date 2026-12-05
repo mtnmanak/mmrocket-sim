@@ -1,7 +1,7 @@
 import { Note } from './Note.js';
 import { validDelayResolution, type MountDelayRecord } from '../services/autoDelaySolver.js';
 import { formatDelayAverage, formatDelayBand, publishedDelayAverage, publishedDelayBand, PRINTED_AVERAGE_NOTE, PUBLISHED_DELAYS_URL } from '../services/publishedDelays.js';
-import { delayReportMotorNames } from '../services/batchLoadout.js';
+import { delayReportMotorNames, unlitMountIds } from '../services/batchLoadout.js';
 import type { SimRun } from '../services/simReport.js';
 import { noteText } from '../services/noteField.js';
 
@@ -18,10 +18,11 @@ export function MountDelayReport({ resolution, run, mountOrder }: {
   resolution: unknown; run?: Pick<SimRun, 'batch' | 'batchMounts'>; mountOrder?: readonly string[];
 }) {
   if (!validDelayResolution(resolution)) return null;
+  const unlit = unlitMountIds(run);
   // Published measurements (2026-09-08) and separately labelled printed
   // averages (2026-11-15), only at the exact catalogue motor and flown setting.
-  const bands = resolution.mounts.map((m) => publishedDelayBand(m.motorIdentity, m.flownDelay));
-  const averages = resolution.mounts.map((m, i) => bands[i] ? null : publishedDelayAverage(m.motorIdentity, m.flownDelay));
+  const bands = resolution.mounts.map((m) => unlit.has(m.mountId) ? null : publishedDelayBand(m.motorIdentity, m.flownDelay));
+  const averages = resolution.mounts.map((m, i) => unlit.has(m.mountId) || bands[i] ? null : publishedDelayAverage(m.motorIdentity, m.flownDelay));
   const anyBand = bands.some((b) => b !== null);
   const anyAverage = averages.some(a => a !== null);
   const anyPublished = anyBand || anyAverage;
@@ -39,7 +40,11 @@ export function MountDelayReport({ resolution, run, mountOrder }: {
         <thead><tr><th scope="col">Mount</th><th scope="col">Motor</th><th scope="col">Branch</th><th scope="col">Mode</th>
           <th scope="col">Ballistic optimum</th><th scope="col">Recommended</th><th scope="col">Flown delay</th>
           {anyPublished && <th scope="col">Published test delays</th>}</tr></thead>
-        <tbody>{resolution.mounts.map((m, i) => <tr key={m.mountId}>
+        <tbody>{resolution.mounts.map((m, i) => unlit.has(m.mountId) ? <tr key={m.mountId}>
+          <th scope="row">{m.mountName}</th><td>{noteText(motorNames?.get(m.mountId) ?? '—')}</td>
+          <td>—</td><td>{m.mode}</td><td>Unavailable</td><td>Unavailable</td><td>Did not ignite</td>
+          {anyPublished && <td>—</td>}
+        </tr> : <tr key={m.mountId}>
           <th scope="row">{m.mountName}</th><td>{noteText(motorNames?.get(m.mountId) ?? '—')}</td><td>{m.branchName ?? '—'}</td><td>{m.exception ? 'Auto (hypothetical charge)' : m.mode}</td>
           <td>{m.rawOptimum === null ? 'Unavailable' : `${m.rawOptimum.toFixed(1)} s`}</td>
           <td>{m.recommendedDelay === null ? 'Unavailable' : `${m.recommendedDelay} s`}</td>
