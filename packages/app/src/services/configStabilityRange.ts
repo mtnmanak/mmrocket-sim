@@ -7,7 +7,7 @@ import { attachedSet } from './importApply.js';
 import { applyStageMass } from './stageMassOverrides.js';
 import { resolveFlightState } from './flightState.js';
 import { reconcileAllIncludedMotors } from './statedLaunchWeight.js';
-import { hasAerodynamicForce, shownStability, stabilityPercent } from './simReport.js';
+import { hasAerodynamicForce, hasLoadedCg, shownStability, stabilityPercent } from './simReport.js';
 
 export interface StabilityRangeInput {
   tree: RocketTree;
@@ -85,6 +85,7 @@ export function prepareStabilityCases(input: StabilityRangeInput): StabilityCase
 export function stabilityRange(cases: StabilityCaseResult[], builds = 0): StabilityRange {
   const results = cases.map(c => {
     if (!c.info || c.unavailable) return c;
+    if (!hasLoadedCg(c.info)) return { ...c, unavailable: 'No defined center of gravity or static margin.' };
     const cal = shownStability(c.info);
     return hasAerodynamicForce(c.info) && Number.isFinite(cal)
       ? { ...c, cal, pct: stabilityPercent(c.info) }

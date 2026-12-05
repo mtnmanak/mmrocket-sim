@@ -5,6 +5,37 @@ import { compileGuide } from '../../../scripts/build-user-guide.mjs';
 const html = () => [...compileGuide().ts.matchAll(/"html": (".*")/g)]
   .map((match) => JSON.parse(match[1])).join('\n');
 
+it('S7b-2 describes Launch estimates and Batch blanks in the stability glossary', () => {
+  const row = html().match(/<tr><td><code>S<\/code><\/td>.*?<\/tr>/)?.[0];
+  expect(row).toContain('When Launch has no usable guide-exit sample');
+  expect(row).toContain('New Batch flights leave these values blank');
+});
+
+it('BH-5 describes the complete Batch download count in the motor-mount section', () => {
+  const paragraph = html().match(/<p>Every mount also takes.*?<\/p>/)?.[0];
+  expect(paragraph).toContain('When a Batch row keeps any motor outside the candidate mounts, the downloaded count covers the complete installed loadout.');
+});
+
+it('S8-b2 describes measured bore limits for both Batch selectors', () => {
+  const rendered = html();
+  const owned = rendered.match(/<p><strong>Fly only my motors<\/strong> uses.*?<\/p>/)?.[0];
+  const matching = rendered.match(/<p>Choose the mount in the.*?<\/p>/)?.[0];
+  expect(owned).toContain('uses the smallest measured bore among the targets, if any');
+  expect(owned).toContain('fit each target’s measured bore, where available, and maximum motor length');
+  expect(matching).toContain('too wide for a target’s measured bore or too long for its maximum motor length');
+});
+
+it('S8-b1 explains zero mass beside the Design stats and keeps the diagnostics introduction', () => {
+  const rendered = html();
+  const stats = rendered.indexOf('A true-scale side view drawn from the tree.');
+  const zeroMass = rendered.indexOf('A design with zero loaded mass');
+  expect(stats).toBeGreaterThanOrEqual(0);
+  expect(zeroMass).toBeGreaterThan(stats);
+  expect(zeroMass).toBeLessThan(rendered.indexOf('<strong>Dimensional rulers</strong>'));
+  expect(/Stability diagnostics<\/h3>\s*<p>These are diagnostics/.test(rendered)).toBe(true);
+  expect(rendered.includes('Auto-place is also disabled when the loaded mass is zero')).toBe(true);
+});
+
 it('R2-8 introduces the motor catalogue and browser before explaining its three dates', () => {
   const rendered = html();
   const explanation = rendered.indexOf('The catalogue line reads');

@@ -542,7 +542,7 @@ describe('calloutGadget — the offset CG/CP gadget', () => {
     const g = calloutGadget(infoOf(), MAX_R, LEN)!;
     expect(g.off).toBeCloseTo(MAX_R + MARKER_R * 2.2, 12);
     expect(g.r).toBeCloseTo(MARKER_R * 0.55, 12);
-    expect(g.cg.pos).toEqual([0.2, 0, g.off]);
+    expect(g.cg!.pos).toEqual([0.2, 0, g.off]);
     expect(g.cp!.pos).toEqual([0.28, 0, g.off]);
     // Margin readout sits midway between the spheres, on the same column.
     expect(g.margin!.pos[0]).toBeCloseTo(0.24, 12);
@@ -584,9 +584,18 @@ describe('calloutGadget — the offset CG/CP gadget', () => {
     // The kernel's cp 0 on a bare body tube: the gadget dropped the margin
     // there and still hung a CP sphere level with the nose tip.
     const g = calloutGadget(infoOf({ cp: 0, cna: 0 }), MAX_R, LEN)!;
-    expect(g.cg.pos).toEqual([0.2, 0, g.off]);
+    expect(g.cg!.pos).toEqual([0.2, 0, g.off]);
     expect(g.cp).toBeNull();
     expect(g.margin).toBeNull();
+  });
+
+  it('S8-b1 keeps the CP callout and hides the CG and margin at zero mass', () => {
+    const info = infoOf({ mass: 0 });
+    const g = calloutGadget(info, MAX_R, LEN)!;
+    expect(g.cg).toBeNull();
+    expect(g.cp?.pos[0]).toBe(info.cp);
+    expect(g.margin).toBeNull();
+    expect(axisMarkers(info)).toEqual({ cg: null, cp: info.cp });
   });
 });
 

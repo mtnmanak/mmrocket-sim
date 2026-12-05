@@ -2,12 +2,13 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { couplerRingFitNote } from '../components/ringFit.js';
 import { kernelNum } from '../tree/kernelDefaults.js';
 import { numOpt } from '../tree/nodeNum.js';
+import { lineInstanceCount } from '../tree/counts.js';
 import { outerProfile } from '../tree/shapeProfile.js';
 import { centeringRingBore, ringOuterRadius, type SolidContext } from '../tree/solidMesh.js';
 import { noseEnds } from '../tree/tailCone.js';
 import { INITIAL_UNITS, noticeQuantity, fmtSig, siToUi, type UnitSelection } from '../prefs/units.js';
 import { escapeXml } from './xmlUtil.js';
-import { nameOr } from '../tree/treeModel.js';
+import { enclosingCopyCount, nameOr } from '../tree/treeModel.js';
 
 export const PAPER_TEMPLATE_TYPES = new Set(['centeringring', 'bulkhead', 'transition', 'nosecone']);
 export interface PaperTemplateGeometry {
@@ -69,6 +70,8 @@ export function paperTemplateGeometry(node: ComponentNode, ctx: SolidContext, un
     path: '', circles: [], stations: [], dimensions: [], notes: [] };
   if (node.type === 'centeringring' || node.type === 'bulkhead') {
     const { outer: r, bore } = paperRingDimensions(node, ctx);
+    const count = lineInstanceCount(node) * enclosingCopyCount(tree, node.id);
+    if (count > 1) g.notes.push(`Cut ${count} copies from this template.`);
     g.width = 2 * r; g.height = 2 * r;
     g.circles = [r];
     g.dimensions.push(['Outside diameter', 2 * r]);

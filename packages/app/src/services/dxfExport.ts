@@ -1,4 +1,4 @@
-import type { ComponentNode } from '@online-openrocket/engine';
+import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { fmtSig, noticeNumber, INITIAL_UNITS } from '../prefs/units.js';
 import { couplerRingFitNote } from '../components/ringFit.js';
 import {
@@ -8,6 +8,8 @@ import { asciiOnly } from './textFold.js';
 import { kernelNum } from '../tree/kernelDefaults.js';
 import { num, numOpt } from '../tree/nodeNum.js';
 import { axialLength } from '../tree/position.js';
+import { lineInstanceCount } from '../tree/counts.js';
+import { enclosingCopyCount } from '../tree/treeModel.js';
 import { finRootChord, finTabSpan } from '../tree/finTab.js';
 
 /**
@@ -145,7 +147,7 @@ interface DrawingUnits {
   dimDp: number;
   /** Decimals for the fixed TABLES figures (dash pattern, style height). */
   tableDp: number;
-  sym: string;
+  sym: DxfUnit;
   word: string;
 }
 
@@ -259,6 +261,8 @@ function bounds(ents: Ent[]): { minX: number; minY: number; maxX: number; maxY: 
 }
 
 /** Stack the label block under the geometry, left-aligned with it. */
+const MAX_TEXT_LENGTH = 255;
+
 function labelEnts(geom: Ent[], lines: string[]): Ent[] {
   const b = bounds(geom);
   return lines.map((s, i) => ({
@@ -266,7 +270,7 @@ function labelEnts(geom: Ent[], lines: string[]): Ent[] {
     layer: 'TEXT' as const,
     at: { x: b.minX, y: b.minY - LABEL_GAP - (i + 1) * LINE_STEP },
     h: TEXT_H,
-    s: ascii(s).slice(0, 255),
+    s: ascii(s).slice(0, MAX_TEXT_LENGTH),
   }));
 }
 
@@ -275,12 +279,20 @@ function labelEnts(geom: Ent[], lines: string[]): Ent[] {
  * sensible plate representation. Geometry is in METERS — the writer alone
  * converts it; `u` only words the label block.
  */
-function partProfile(node: ComponentNode, ctx: SolidContext, rocketName: string, u: DrawingUnits, advice?: string): Part | null {
+function partProfile(node: ComponentNode, ctx: SolidContext, rocketName: string, u: DrawingUnits, tree?: RocketTree): Part | null {
+  const advice = tree ? couplerRingFitNote(tree, node, { ...INITIAL_UNITS, length: u.sym }) : undefined;
   const name = node.name ?? '';
   const dim = (meters: number): string => dimVal(u, meters);
   const U = u.sym;
-  const head = (label: string, count?: number): string =>
-    `${rocketName} - ${name || label}${count ? ` (cut ${count})` : ''}`;
+  const head = (label: string, count?: number): string => {
+    const title = `${rocketName} - ${name || label}`;
+    if (!count) return title;
+    const quantity = ` (cut ${count})`;
+    return ascii(title).slice(0, MAX_TEXT_LENGTH - quantity.length) + quantity;
+  };
+  const ringCount = node.type === 'centeringring' || node.type === 'bulkhead'
+    ? lineInstanceCount(node) * enclosingCopyCount(tree, node.id) : 1;
+  const ringQuantity = ringCount > 1 ? ringCount : undefined;
   const foot = `1:1 in ${u.word} - cut the CUT layer only (REFERENCE/TEXT are marks, not cuts)`;
 
   switch (node.type) {
@@ -342,7 +354,7 @@ function partProfile(node: ComponentNode, ctx: SolidContext, rocketName: string,
       const cross = typeof node['crossSection'] === 'string' ? (node['crossSection'] as string) : 'square';
       const label = node.type === 'trapezoidfinset' ? 'Trapezoidal fin'
         : node.type === 'ellipticalfinset' ? 'Elliptical fin' : 'Freeform fin';
-      const count = Math.round(num(node, 'finCount', 3));
+      const count = Math.round(num(node, 'finCount', 3)) * enclosingCopyCount(tree, node.id);
       const dims = `root ${dim(rootX1 - rootX0)} ${U} | span ${dim(span)} ${U}`
         + ` | stock thickness ${dim(thickness)} ${U} | ${cross} cross-section`
         + (tabDepth > EPS
@@ -393,7 +405,7 @@ function partProfile(node: ComponentNode, ctx: SolidContext, rocketName: string,
         + (known ? '' : ` | BORE ASSUMED: ${why} — set to half the OD`);
       // R12 TEXT strings are limited to 255 characters; keep the caution readable.
       const caution = advice ? (`Caution: ${advice}`.match(/.{1,110}(?:\s|$)/g) ?? []).map(s => s.trim()) : [];
-      return { label, ents: [...geom, ...labelEnts(geom, [head(label), dims, foot, ...caution])] };
+      return { label, ents: [...geom, ...labelEnts(geom, [head(label, ringQuantity), dims, foot, ...caution])] };
     }
 
     case 'bulkhead': {
@@ -404,7 +416,7 @@ function partProfile(node: ComponentNode, ctx: SolidContext, rocketName: string,
       const dims = `OD ${dim(R * 2)} ${U} | stock thickness ${dim(axialLength(node))} ${U}`
         + ' | centre marked on REFERENCE for the eyebolt'
         + (assumed ? OD_ASSUMED : '');
-      return { label, ents: [...geom, ...labelEnts(geom, [head(label), dims, foot])] };
+      return { label, ents: [...geom, ...labelEnts(geom, [head(label, ringQuantity), dims, foot])] };
     }
 
     case 'tubecoupler':
@@ -618,11 +630,10 @@ export function componentDxf(
   ctx: SolidContext,
   rocketName: string,
   unit: DxfUnit = 'mm',
-  tree?: import('@online-openrocket/engine').RocketTree,
+  tree?: RocketTree,
 ): { text: string; label: string } | null {
   const u = DRAWING_UNITS[unit];
-  const advice = tree ? couplerRingFitNote(tree, node, { ...INITIAL_UNITS, length: unit }) : undefined;
-  const part = partProfile(node, ctx, ascii(rocketName || 'Rocket'), u, advice);
+  const part = partProfile(node, ctx, ascii(rocketName || 'Rocket'), u, tree);
   if (!part) return null;
   return { text: writeDxf(part.ents, u), label: part.label };
 }

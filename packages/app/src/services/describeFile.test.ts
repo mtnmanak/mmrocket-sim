@@ -55,6 +55,25 @@ beforeEach(() => { fetchSpy.mockClear(); vi.stubGlobal('fetch', fetchSpy); });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); expect(fetchSpy).not.toHaveBeenCalled(); });
 
 describe('describeFile: dry statics on the shipped data, no flight', () => {
+  it('S8-b1 reports no dry CG or stability for a zero-mass design', async () => {
+    const xml = referenceXml().replace('<stage>', '<stage><overridemass>0</overridemass>'
+      + '<massoverridden>true</massoverridden><overridesubcomponentsmass>true</overridesubcomponentsmass>');
+    const out = await describeFile(ork(xml), 'massless.ork');
+    expect(out.analysis.dryMassKg).toBe(0);
+    expect(out.analysis.cpM).not.toBeNull();
+    expect(out.analysis.dryCgM).toBeNull();
+    expect(out.analysis.stabilityCalibers).toBeNull();
+    expect(out.notes.analysis.join(' ')).toMatch(/zero dry mass/i);
+  });
+
+  it('S8-b2 preserves per-mount bore provenance', async () => {
+    const rasaero = await describeFile(bytes('Show-off.CDX1'), 'Show-off.CDX1');
+    expect(rasaero.mounts.length).toBeGreaterThan(0);
+    expect(rasaero.mounts.every(m => m.boreAssumed === true)).toBe(true);
+    const measured = await describeFile(bytes('reference.ork'), 'reference.ork');
+    expect(measured.mounts[0]?.boreAssumed).toBe(false);
+  });
+
   it('J23-L4 counts the leading kernel warning notes separately from app analysis', async () => {
     const real = KERNEL_HANDLES.build;
     vi.spyOn(KERNEL_HANDLES, 'build').mockImplementation(engine => {

@@ -1,10 +1,10 @@
 import type { ComponentInfo, ComponentNode, RocketTree } from '@online-openrocket/engine';
-import { clusterCount } from '../tree/cluster.js';
 import { numOpt } from '../tree/nodeNum.js';
+import { lineInstanceCount } from '../tree/counts.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import { DISPLAY_NAME, FIELDS, type FieldDef } from '../tree/schema.js';
 import { shroudEnds } from '../tree/shroud.js';
-import { asStageNodes, flownInstanceCount, kernelStageIdByNode, nameOr } from '../tree/treeModel.js';
+import { asStageNodes, copiesInside, kernelStageIdByNode, nameOr } from '../tree/treeModel.js';
 import { siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { csvCell } from './csvUtil.js';
 import type { Cell } from './xlsx.js';
@@ -25,7 +25,8 @@ import type { Cell } from './xlsx.js';
  * table listed a two-pod set at 10.53 g where the kernel flies 21.05 g, and
  * filed a strap-on's parts under the core stage they separate from. Each row
  * now says how many copies fly (`Copies flown`: every enclosing pod set's and
- * strap-on's count, and a clustered mount's pattern for what is inside it),
+ * strap-on's count, a clustered mount's pattern for what is inside it, and
+ * the imported line count of a centering ring or bulkhead),
  * both mass columns count all of them, and the Stage column is the kernel's
  * own (`kernelStageIdByNode`: a strap-on's parts belong to the strap-on).
  */
@@ -192,7 +193,7 @@ export function componentTable(
         material(surface ? 'surfaceMaterialName' : n.type === 'shockcord' ? 'lineMaterialName' : 'materialName'),
         info ? uiLen(info.positionX) : '',
         info ? uiLen(info.length) : ownLength !== undefined ? uiLen(ownLength) : '',
-        mult,
+        mult * (n.type === 'centeringring' || n.type === 'bulkhead' ? lineInstanceCount(n) : 1),
         info ? uiMass(info.mass * mult) : '',
         info && section != null && section > info.mass * mult + 1e-9 ? uiMass(section) : '',
         info ? uiLen(info.cgX) : '',
@@ -212,18 +213,6 @@ export function componentTable(
   }
 
   return { headers, rows };
-}
-
-/**
- * How many copies of each child the kernel builds inside `n`: a pod set's or
- * strap-on's instance count (read as the kernel reads it), a clustered mount's
- * pattern — `MassCalculation.calculateStructure` builds the children once per
- * `getInstanceCount()` — and one for everything else that can hold children.
- */
-function copiesInside(n: ComponentNode): number {
-  if (n.type === 'podset' || n.type === 'parallelstage') return flownInstanceCount(n);
-  if (n.type === 'innertube') return clusterCount(n['cluster'] as string | undefined);
-  return 1;
 }
 
 /** RFC-4180 CSV of the component table. */

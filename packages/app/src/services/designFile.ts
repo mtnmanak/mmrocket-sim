@@ -9,7 +9,7 @@ import { importCdx1Flown } from './rasaeroFile.js';
 import { importRkt } from './rocksimFile.js';
 import { decodeXml } from './xmlUtil.js';
 import { gunzipCapped, InflatedFileTooLargeError, unzipMember } from './zipMember.js';
-import { XmlBudgetExceededError } from './xmlParse.js';
+import { xmlLocalName, XmlBudgetExceededError } from './xmlParse.js';
 import { cautionNote, noteFlags } from './importNotes.js';
 import { noteField } from './noteField.js';
 import { CHUNK_LOAD_GUIDANCE, isChunkLoadError } from './lazyLoadFailure.js';
@@ -125,6 +125,10 @@ export function contentFormatBytes(bytes: Uint8Array): DesignFormat | null {
   return contentFormat(sniff);
 }
 
+// XML 1.0 NameStartChar and NameChar, including supplementary code points.
+const XML_NAME_START = String.raw`:_A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u{10000}-\u{EFFFF}`;
+const XML_ROOT_NAME = new RegExp(String.raw`^<([${XML_NAME_START}][\u0300-\u036F${XML_NAME_START}0-9.\u00B7\u203F-\u2040-]*)(?=[\t\n\r />]|$)`, 'u');
+
 function sniffContent(xml: string): { format: DesignFormat | null; incomplete: boolean } {
   let at = 0;
   for (;;) {
@@ -135,9 +139,13 @@ function sniffContent(xml: string): { format: DesignFormat | null; incomplete: b
     if (end < 0) return { format: null, incomplete: true };
     at = end + endToken.length;
   }
-  const root = /^<([\w:.-]+)(?=[\s/>])/.exec(xml.slice(at))?.[1];
-  return { format: root === 'openrocket' ? 'ork' : root === 'RockSimDocument' ? 'rkt' : root === 'RASAeroDocument' ? 'cdx1' : null,
-    incomplete: at === xml.length || /^<([\w:.-]*)$/.test(xml.slice(at)) || ['<', '<!', '<!-', '<?'].includes(xml.slice(at)) };
+  const tail = xml.slice(at);
+  const root = XML_ROOT_NAME.exec(tail)?.[1];
+  // OpenRocket checks the qualified name. RockSim and RASAero use XML type selectors.
+  const local = root === undefined ? undefined : xmlLocalName(root);
+  return { format: root === 'openrocket' ? 'ork' : local === 'RockSimDocument' ? 'rkt' : local === 'RASAeroDocument' ? 'cdx1' : null,
+    incomplete: tail === '' || (root !== undefined && root.length + 1 === tail.length)
+      || ['<', '<!', '<!-', '<?'].includes(tail) };
 }
 
 /**

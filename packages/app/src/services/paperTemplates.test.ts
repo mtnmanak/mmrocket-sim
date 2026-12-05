@@ -6,6 +6,15 @@ import { INITIAL_UNITS, IMPERIAL_UNITS, siToUi, uiToSi } from '../prefs/units.js
 const node = (type: string, fields = {}): ComponentNode => ({ type, name: 'Part <&>', ...fields } as ComponentNode);
 
 describe('C-A7 paper geometry', () => {
+  it.each(['centeringring', 'bulkhead'])('S13b-g8 carries the repeated %s cut quantity on the paper template', type => {
+    const part = node(type, { id: 'part', outerRadius: 0.025, innerRadius: 0.01, instanceCount: 3 });
+    const g = paperTemplateGeometry(part, {});
+    expect(paperTemplatePages(g, 'Rocket', INITIAL_UNITS)[0]!.svg).toContain('Cut 3 copies from this template.');
+    const tree = { components: [node('stage', { children: [node('podset', { instanceCount: 2, children: [part] })] })] };
+    const inPods = paperTemplateGeometry(part, {}, INITIAL_UNITS, tree);
+    expect(paperTemplatePages(inPods, 'Rocket', INITIAL_UNITS)[0]!.svg).toContain('Cut 6 copies from this template.');
+  });
+
   it.each([
     ['mm', '0.15 mm'], ['cm', '0.015 cm'], ['m', '0.00015 m'],
     ['in', '0.00591 in'], ['ft', '0.000492 ft'],

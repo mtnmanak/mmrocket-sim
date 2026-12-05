@@ -6,7 +6,7 @@ import { RULER_LEFT, RULER_TOP } from './TreeSchematic.js';
 import { ROLL_COL } from './RollControl.js';
 import { fmtSi, type Quantity } from '../prefs/units.js';
 import {
-  formatRunStability, formatStability, hasAerodynamicForce, shownCp, shownStability,
+  formatRunStability, formatStability, hasAerodynamicForce, hasLoadedCg, shownCp, shownStability,
   stabilityPercent, stabilityState,
   type SimRun, type StabilityUnit,
 } from '../services/simReport.js';
@@ -69,12 +69,15 @@ export function DesignStats({ info, motorLabel, cd, recovery }: {
   const { prefs } = usePrefs();
   const len = prefs.units.length;
   const mass = prefs.units.mass;
+  const dryCgAvailable = info.massEmpty > 0 && Number.isFinite(info.cgEmpty);
   // No aerodynamic normal force -> the CP and the margin are artefacts, not
   // answers (see hasAerodynamicForce). Report them as unavailable rather than
   // printing a number the design does not support.
   const aero = hasAerodynamicForce(info);
-  const { glyph, cls, label: stabilityLabel } = stabilityGlyphClass(aero ? shownStability(info) : null);
-  const pct = aero ? stabilityPercent(info) : null;
+  const loadedCg = hasLoadedCg(info);
+  const marginAvailable = aero && loadedCg;
+  const { glyph, cls, label: stabilityLabel } = stabilityGlyphClass(marginAvailable ? shownStability(info) : null);
+  const pct = marginAvailable ? stabilityPercent(info) : null;
   // Only worth showing when the clocking actually changes the answer: three or
   // more fins measure identically swept or not.
   const planeDiffers = info.cpWorst !== undefined
@@ -109,8 +112,10 @@ export function DesignStats({ info, motorLabel, cd, recovery }: {
         {motorLabel && <Tile label="Motor" value={motorLabel} />}
       </div>
       <div className="stat-row">
-        <Tile label="CG (empty)" value={fmtSi('length', len, info.cgEmpty, 3)} quantity="length" />
-        <Tile label="CG (loaded)" value={fmtSi('length', len, info.cg, 3)} quantity="length" />
+        <Tile label="CG (empty)" value={dryCgAvailable ? fmtSi('length', len, info.cgEmpty, 3) : '—'}
+          quantity={dryCgAvailable ? 'length' : undefined} />
+        <Tile label="CG (loaded)" value={loadedCg ? fmtSi('length', len, info.cg, 3) : '—'}
+          quantity={loadedCg ? 'length' : undefined} />
         <Tile
           label="CP"
           value={aero ? fmtSi('length', len, shownCp(info), 3) : '—'}
@@ -118,8 +123,8 @@ export function DesignStats({ info, motorLabel, cd, recovery }: {
         />
         <Tile
           label="Stability"
-          value={<><span aria-hidden="true">{glyph}</span><span className="sr-only">{stabilityLabel} </span> {aero ? shownStability(info).toFixed(2) : 'no lift yet'}</>}
-          unit={aero ? 'cal' : undefined}
+          value={loadedCg ? <><span aria-hidden="true">{glyph}</span><span className="sr-only">{stabilityLabel} </span> {aero ? shownStability(info).toFixed(2) : 'no lift yet'}</> : '—'}
+          unit={marginAvailable ? 'cal' : undefined}
           className={cls}
         />
         {/* The All-stats drawer is the "everything" view, so it shows BOTH
@@ -128,7 +133,7 @@ export function DesignStats({ info, motorLabel, cd, recovery }: {
         <Tile
           label="Stability (of length)"
           value={pct === null ? '—' : pct.toFixed(1)}
-          unit="%"
+          unit={loadedCg ? '%' : undefined}
           className={cls}
         />
         {/* The single-plane figure, kept because the swept one deliberately
@@ -257,7 +262,8 @@ export function StatsChip({ info, drawerOpen = false, tight = false }: {
   const { prefs } = usePrefs();
   const len = prefs.units.length;
   const aero = hasAerodynamicForce(info);
-  const { glyph, cls, label: stabilityLabel } = stabilityGlyphClass(aero ? shownStability(info) : null);
+  const loadedCg = hasLoadedCg(info);
+  const { glyph, cls, label: stabilityLabel } = stabilityGlyphClass(aero && loadedCg ? shownStability(info) : null);
   const [chip, setChip] = useState(loadChipState);
   const ref = useRef<HTMLDivElement | null>(null);
   // Drag bookkeeping: pointer-to-chip offset at grab, and whether the pointer
@@ -523,7 +529,7 @@ export function StatsChip({ info, drawerOpen = false, tight = false }: {
         ? (
           <div className="stats-chip-row">
             <span className={`stats-chip-value ${cls}`}>
-              <span aria-hidden="true">{glyph}</span><span className="sr-only">{stabilityLabel} </span> {aero ? formatStability(info, prefs.stabilityUnit) : 'no lift'}
+              {loadedCg ? <><span aria-hidden="true">{glyph}</span><span className="sr-only">{stabilityLabel} </span> {aero ? formatStability(info, prefs.stabilityUnit) : 'no lift'}</> : '—'}
             </span>
           </div>
         )
@@ -531,11 +537,11 @@ export function StatsChip({ info, drawerOpen = false, tight = false }: {
           <>
             {row('Length', `${fmtSi('length', len, info.length, 3)} ${len}`)}
             {row('Mass loaded', `${fmtSi('mass', prefs.units.mass, info.mass)} ${prefs.units.mass}`)}
-            {row('CG', `${fmtSi('length', len, info.cg, 3)} ${len}`)}
+            {row('CG', loadedCg ? `${fmtSi('length', len, info.cg, 3)} ${len}` : '—')}
             {/* The same "no force, no CP" rule as the drawer's CP tile — this
                 row printed the kernel's 0 as "CP 0.000" (audit 2026-09-22). */}
             {row('CP', aero ? `${fmtSi('length', len, shownCp(info), 3)} ${len}` : '—')}
-            {row('Stability', <><span aria-hidden="true">{glyph}</span><span className="sr-only">{stabilityLabel} </span> {aero ? formatStability(info, prefs.stabilityUnit) : 'no lift yet'}</>, cls)}
+            {row('Stability', loadedCg ? <><span aria-hidden="true">{glyph}</span><span className="sr-only">{stabilityLabel} </span> {aero ? formatStability(info, prefs.stabilityUnit) : 'no lift yet'}</> : '—', cls)}
           </>
         )}
     </div>

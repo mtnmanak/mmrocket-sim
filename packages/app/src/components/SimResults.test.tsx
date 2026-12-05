@@ -798,6 +798,12 @@ describe('SimRunDetails — the Motors row (audit 2026-09-22, row 351)', () => {
     showAll();
     expect(motorsCell()).toBe('4 in candidate group');
   });
+
+  it('S13b-g7 uses the candidate-group label when target IDs repeat', () => {
+    render(<SimRunDetails run={{ ...run(), batch: true, batchTargetMountIds: ['a', 'a'], motorCount: 2 }} />);
+    showAll();
+    expect(motorsCell()).toBe('2 in candidate group');
+  });
 });
 
 describe('SimRunDetails — the landing bearing (audit 2026-09-30)', () => {

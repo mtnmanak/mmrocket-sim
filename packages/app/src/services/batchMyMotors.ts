@@ -26,7 +26,7 @@ export function batchMyCandidates(ids: readonly string[], motors: MotorDbEntry[]
   for (const id of ids) {
     const m = byId.get(id);
     if (!m) { excluded.push(`${noteText(id)}: unavailable in the catalogue or imported EX library`); continue; }
-    const wide = targets.find(t => !fitsMount(t.diameterMm, m));
+    const wide = targets.find(t => !t.boreAssumed && !fitsMount(t.diameterMm, m));
     const long = targets.find(t => t.maxMotorLengthM !== null && m.length / 1000 > t.maxMotorLengthM + 1e-9);
     if (wide) excluded.push(`${noteText(names.get(id)!)}: too wide for ${noteText(wide.label)} (${noticeQuantity('motorDimensions', wide.diameterMm / 1000, units, { against: m.diameter / 1000 })} bore)`);
     else if (long) excluded.push(`${noteText(names.get(id)!)}: too long for ${noteText(long.label)} (max ${noticeQuantity('motorDimensions', long.maxMotorLengthM!, units, { against: m.length / 1000 })})`);

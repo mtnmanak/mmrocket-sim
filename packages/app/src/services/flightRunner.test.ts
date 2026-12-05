@@ -151,6 +151,21 @@ const staged = (autoDelay: boolean): LaunchInput => ({
   onSupersonicUpgrade: () => {},
 });
 
+it('S7a-b1 leaves a Never motor installed without asking for its Auto delay', async () => {
+  const recorded = recordingHandle();
+  const launch = staged(false);
+  const result = await flyLaunch(recorded.handle, {
+    ...launch, primaryMountId: 'booster', isOnLaunchStage: () => true,
+    assigned: [
+      ['sustainer', mm({ ignition: { event: 'never', delay: 0 }, meta: { label: 'H128-10', autoDelay: true } })],
+      ['booster', mm()],
+    ],
+  });
+  expect(result.delayResolution.probes).toBe(0);
+  expect(result.delayResolution.mounts.find(m => m.mountId === 'sustainer')).toMatchObject({ flownDelay: 10, status: 'fixed' });
+  expect(recorded.calls).toContainEqual(['ignition', 'sustainer', 'never', 0]);
+});
+
 it('flies and cancels with a floor-browser signal lacking throwIfAborted', async () => {
   const { handle, calls } = recordingHandle();
   const legacy = { aborted: false, reason: new Error('Stopped before flight') };

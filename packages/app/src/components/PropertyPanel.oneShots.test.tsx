@@ -118,11 +118,11 @@ describe('📍 Auto-place rail buttons', () => {
     { id: 'b1', type: 'bodytube', length: 1, outerRadius: 0.027, thickness: 0.001, children: [button] },
   ]);
   const RB = { id: 'rb', type: 'railbutton', outerDiameter: 0.0097, angleOffset: 0 };
-  const place = (btn: Record<string, unknown>, rocketInfo: unknown, positionX: number | null = 0.6) => {
+  const place = (btn: Record<string, unknown>, rocketInfo: { length: number; cg: number }, positionX: number | null = 0.6) => {
     const tree = rocket(btn);
     render(tree, find(tree, 'rb'), {
       info: { length: 0, mass: 0.002, sectionMass: 0.002, cgX: 0, ...(positionX === null ? {} : { positionX }) },
-      rocketInfo,
+      rocketInfo: { ...rocketInfo, mass: 0.1 },
     });
     return press(/Auto-place rail buttons/);
   };
@@ -184,7 +184,7 @@ describe('📍 Auto-place rail buttons', () => {
 
   it('is not offered without the rocket figures or the part figures', () => {
     const tree = rocket({ ...RB, position: { method: 'middle', offset: 0 } });
-    render(tree, find(tree, 'rb'), { rocketInfo: { length: 1.1, cg: 0.55 } });
+    render(tree, find(tree, 'rb'), { rocketInfo: { length: 1.1, mass: 0.1, cg: 0.55 } });
     expect(button(/Auto-place rail buttons/)).toBeNull();
     render(tree, find(tree, 'rb'), { info: { length: 0, mass: 0, sectionMass: 0, cgX: 0, positionX: 0.6 } });
     expect(button(/Auto-place rail buttons/)).toBeNull();
@@ -410,7 +410,7 @@ it.each(['m', 'in'])('keeps disabled rail-button placement beyond the shown tube
   ]);
   render(tree, rb, {
     info: { length: 0, mass: 0.002, sectionMass: 0.002, cgX: 0, positionX: 0.3556 },
-    rocketInfo: { length: 0.6096, cg: 0.355595 },
+    rocketInfo: { length: 0.6096, mass: 0.1, cg: 0.355595 },
   });
   const b = button(/Auto-place rail buttons/)!;
   expect(b.disabled).toBe(true);

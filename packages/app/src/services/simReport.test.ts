@@ -2098,6 +2098,20 @@ describe('the launch stability rows all come from one instant', () => {
     launch: DEFAULT_CONDITIONS, rocketName: 'Fixture', execMs: 1,
   });
 
+  it('S7b-2 leaves Batch guide-exit values unavailable without flight samples', () => {
+    const result = neverCleared();
+    result.series.cgLocation = result.series.time.map(() => null as unknown as number);
+    const run = buildSimRun({
+      result, info, motor, meta: { label: 'C6-5' }, batch: true,
+      launch: DEFAULT_CONDITIONS, rocketName: 'Fixture', execMs: 1,
+    });
+    expect(run.launchCG).toBeNull();
+    expect(run.launchCP).toBeNull();
+    expect(run.launchStaticMarginCal).toBeNull();
+    expect(run.staticMarginOk).toBeNull();
+    expect(run.launchGuideDesignValues).toEqual([]);
+  });
+
   it('with no rod-clear sample, falls back to the roll-swept CP and margin, not the theta = 0 plane', () => {
     const cpWorst = info.cg - 5.346 * info.refDiameter;
     const run = buildWith({

@@ -53,6 +53,7 @@ import { knownUnlitIgnition } from '../services/ignitionEvent.js';
 import { noteText } from '../services/noteField.js';
 import { batchMyCandidates, loadBatchMyMotors, saveBatchMyMotors } from '../services/batchMyMotors.js';
 import { ImpulseBadge } from './MotorBrowser.js';
+import { motorBoreLimitMm } from '../services/assumedBore.js';
 
 /**
  * Batch simulation: fly EVERY motor that fits the mount (after filters)
@@ -220,10 +221,12 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const targetIds = useMemo(() => targets.map(m => m.id), [targets]);
   // Every sweep keeps each mount's own ignition, including one-mount sweeps (ruling 157).
   const overrideSummary = overrideSummaryForMount?.(allMatching ? undefined : sel.id, allMatching ? targetIds : undefined);
-  const mountDiameterMm = sel.diameterMm;
-  // Diameter-class fit is monotonic: the smallest picker bore limits every target.
-  const diameterMount = targets.reduce((a, b) => b.diameterMm < a.diameterMm ? b : a, sel);
-  const targetDiameterMm = diameterMount.diameterMm;
+  const mountDiameterMm = motorBoreLimitMm(sel.diameterMm, sel.boreAssumed);
+  // The smallest measured bore limits the candidate across all targets.
+  const diameterMount = targets.reduce((a, b) =>
+    motorBoreLimitMm(b.diameterMm, b.boreAssumed) < motorBoreLimitMm(a.diameterMm, a.boreAssumed) ? b : a, sel);
+  const targetDiameterMm = motorBoreLimitMm(diameterMount.diameterMm, diameterMount.boreAssumed);
+  const hasEstimatedBore = targets.some(m => m.boreAssumed);
   const limitingMount = targets.reduce((a, b) => b.maxMotorLengthM !== null
     && (a.maxMotorLengthM === null || b.maxMotorLengthM < a.maxMotorLengthM) ? b : a, sel);
   const maxMotorLengthM = limitingMount.maxMotorLengthM;
@@ -566,7 +569,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     candidates, groups: ticked, autoDelay: criteria.autoDelay, deploysOnCharge, includeSingles: effectiveIncludeSingles,
     targetsCanIgnite: firingCount > 0,
     othersAuto: Object.keys(assignedMotors).some((id) => !targetIds.includes(id) && !refusedMountIds?.includes(id)
-      && motorMounts(tree).some(m => m.id === id) && assignedAutoDelays?.[id] === true),
+      && motorMounts(tree).some(m => m.id === id) && assignedAutoDelays?.[id] === true && canIgnite(id)),
   });
   // How long that takes, and whether it is more than one sweep will fly. Past
   // BATCH_MAX_FLIGHTS the button is disabled and says why — refused, never
@@ -604,11 +607,12 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
         onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
           <h2 style={{ flex: 1 }}>
-            Batch simulate — every motor that fits
+            {hasEstimatedBore ? 'Batch simulate motors' : 'Batch simulate — every motor that fits'}
             {motorCount > 1 && <span className="motor-db-meta"> each candidate installs ×{motorCount} {targets.length > 1 ? `in these ${targets.length} mounts` : 'on this mount'}; {firingCount} can fire</span>}
           </h2>
           <button className="file-btn" onClick={close} disabled={running}>✕ Close</button>
         </div>
+        {hasEstimatedBore && <p className="motor-db-meta">A target has an estimated bore. Only measured bores limit motor diameter. Check the physical fit before flying.</p>}
 
         <div className="motor-filter-block">
           <div className="motor-filter-row">

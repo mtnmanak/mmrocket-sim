@@ -440,12 +440,18 @@ export function ancestorsOf(tree: RocketTree, id: string): ComponentNode[] {
  * case by case, in `mountMotorCount.kernel.test.ts`.
  */
 export function mountMotorCount(tree: RocketTree, mountId: string): number {
-  let k = clusterCount(findNode(tree, mountId)?.['cluster'] as string | undefined);
-  for (const a of ancestorsOf(tree, mountId)) {
-    if (a.type === 'podset' || a.type === 'parallelstage') k *= flownInstanceCount(a);
-    if (a.type === 'innertube') k *= clusterCount(a['cluster'] as string | undefined);
-  }
-  return k;
+  return clusterCount(findNode(tree, mountId)?.['cluster'] as string | undefined) * enclosingCopyCount(tree, mountId);
+}
+
+/** Copies of each child the kernel builds inside this parent. */
+export function copiesInside(parent: ComponentNode): number {
+  if (parent.type === 'podset' || parent.type === 'parallelstage') return flownInstanceCount(parent);
+  if (parent.type === 'innertube') return clusterCount(parent['cluster'] as string | undefined);
+  return 1;
+}
+
+export function enclosingCopyCount(tree: RocketTree | undefined, id: string | undefined): number {
+  return tree && id ? ancestorsOf(tree, id).reduce((count, parent) => count * copiesInside(parent), 1) : 1;
 }
 
 /**

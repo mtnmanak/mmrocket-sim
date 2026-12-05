@@ -25,6 +25,7 @@ import {
 } from '../services/thrustcurve.js';
 import { loadMotorForMount } from '../services/motorLoad.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
+import { motorBoreLimitMm } from '../services/assumedBore.js';
 import { noticeQuantity, siToUi } from '../prefs/units.js';
 import { NumField } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
@@ -203,12 +204,13 @@ function FilterChip({ on, onToggle, children, title }: {
   );
 }
 
-export function MotorBrowser({ mountDiameterMm, maxMotorLengthM, onSelect, onClose, loadedMotors, recoveryAdviceFor, beginSelection, fileMotorIds }: {
+export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, onSelect, onClose, loadedMotors, recoveryAdviceFor, beginSelection, fileMotorIds }: {
   beginSelection?: () => (() => boolean) & { settled?: () => void };
   /** Motors carried by the opened file on this mount, even when too wide. */
   fileMotorIds?: readonly string[];
   recoveryAdviceFor?: (delay: number, auto: boolean) => string | null;
   mountDiameterMm: number;
+  boreAssumed?: boolean;
   /** Mount max motor length (SI m); null = no limit. */
   maxMotorLengthM: number | null;
   onSelect: (label: string, spec: MotorSpec, meta: MotorMeta) => void;
@@ -375,35 +377,36 @@ export function MotorBrowser({ mountDiameterMm, maxMotorLengthM, onSelect, onClo
     return () => { live = false; };
   }, [catalogue, overlay?.fetchedAt]);
 
+  const boreLimitMm = motorBoreLimitMm(mountDiameterMm, boreAssumed);
   const fittingClasses = useMemo(
-    () => classesFittingMount(mountDiameterMm, allMotors),
-    [mountDiameterMm, allMotors]);
+    () => classesFittingMount(boreLimitMm, allMotors),
+    [boreLimitMm, allMotors]);
   const impulseClasses = useMemo(
-    () => impulseClassesForMount(mountDiameterMm, filters.includeOOP, allMotors),
-    [mountDiameterMm, filters.includeOOP, allMotors],
+    () => impulseClassesForMount(boreLimitMm, filters.includeOOP, allMotors),
+    [boreLimitMm, filters.includeOOP, allMotors],
   );
   const propellants = useMemo(
-    () => propellantsForMount(mountDiameterMm, filters.includeOOP, allMotors),
-    [mountDiameterMm, filters.includeOOP, allMotors],
+    () => propellantsForMount(boreLimitMm, filters.includeOOP, allMotors),
+    [boreLimitMm, filters.includeOOP, allMotors],
   );
   /** What this mount's motors actually span — the placeholders say so. */
   const ranges = useMemo(
-    () => rangesForMount(mountDiameterMm, filters.includeOOP, allMotors),
-    [mountDiameterMm, filters.includeOOP, allMotors],
+    () => rangesForMount(boreLimitMm, filters.includeOOP, allMotors),
+    [boreLimitMm, filters.includeOOP, allMotors],
   );
   const manufacturers = useMemo(
-    () => manufacturersForMount(mountDiameterMm, filters.includeOOP, allMotors),
-    [mountDiameterMm, filters.includeOOP, allMotors],
+    () => manufacturersForMount(boreLimitMm, filters.includeOOP, allMotors),
+    [boreLimitMm, filters.includeOOP, allMotors],
   );
 
   // Use the same mount and availability cuts as Makers, without other chips.
   const exSources = useMemo(() => {
     const fitting = filterMotors({ manufacturers: new Set(['EX']), classes: new Set(),
-      boreMm: mountDiameterMm, includeOOP: filters.includeOOP, text: '' }, allMotors);
+      boreMm: boreLimitMm, includeOOP: filters.includeOOP, text: '' }, allMotors);
     return EX_SOURCES.map(type => ({ ...type,
       count: fitting.filter(m => (m.exSource ?? 'snapshot') === type.source).length,
     })).filter(type => type.count > 0);
-  }, [mountDiameterMm, filters.includeOOP, allMotors]);
+  }, [boreLimitMm, filters.includeOOP, allMotors]);
 
   /**
    * The chips that APPLY: the persisted selection, intersected with what this
@@ -447,13 +450,13 @@ export function MotorBrowser({ mountDiameterMm, maxMotorLengthM, onSelect, onClo
       maxLengthM: filters.fitsOnly ? maxMotorLengthM : null,
       burnS: { min: filters.burnMin, max: filters.burnMax },
       impulseNs: { min: filters.impulseMin, max: filters.impulseMax },
-      boreMm: mountDiameterMm,
+      boreMm: boreLimitMm,
       fileMotorIds,
       includeOOP: filters.includeOOP,
       text,
     }, allMotors);
     return sortMotors(filtered, filters.sortKey, filters.sortDir);
-  }, [filters, shown, text, mountDiameterMm, allMotors, maxMotorLengthM, fileMotorIds]);
+  }, [filters, shown, text, boreLimitMm, allMotors, maxMotorLengthM, fileMotorIds]);
 
   // Single files or a whole EX-motor folder (2026-08-05e): every .eng/.rse
   // found is parsed and added to the persistent library; unreadable files are
@@ -655,6 +658,7 @@ export function MotorBrowser({ mountDiameterMm, maxMotorLengthM, onSelect, onClo
                 : overlay ? ' · up to date' : ''}
               {overlay ? ` · this browser last looked ${formatDate(overlay.fetchedAt)}` : ''}
               {' '}· mount ⌀ {dimUi(mountDiameterMm).toFixed(1)} {motorSym}
+              {boreAssumed && ' (estimated bore, diameter filter off)'}
             </span>
           </h2>
           <button className="file-btn" disabled={checking || offline}

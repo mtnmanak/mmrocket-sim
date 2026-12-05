@@ -12,7 +12,8 @@ import { warningKeysCell } from './simWarnings.js';
 import { INITIAL_UNITS, noticeQuantity, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { normalizeFlightAdvisories } from '../prefs/flightAdvisories.js';
 import { validWindLevels, validWindProfileSource } from './windProfile.js';
-import { batchLoadoutText, batchOtherMountsText, candidateDelayText, flownLoadoutText, namedBatchMounts, validBatchMounts } from './batchLoadout.js';
+import { batchLoadoutText, batchOtherMountsText, candidateDelayText, flownLoadoutText, hasMultipleBatchTargets, keptBatchMotorLabels, namedBatchMounts,
+  validBatchMounts, validBatchTargetMountIds } from './batchLoadout.js';
 import { noteText } from './noteField.js';
 import { guideExitValueSources } from './guideExitValues.js';
 
@@ -95,6 +96,7 @@ export function loadRuns(): SimRun[] {
         || r.maxFlightTimeS < MAX_FLIGHT_TIME_S_RANGE[0] || r.maxFlightTimeS > MAX_FLIGHT_TIME_S_RANGE[1])) delete r.maxFlightTimeS;
       if (r.exportContext !== undefined && !validRunExportContext(r.exportContext)) delete r.exportContext;
       if (r.batchMounts !== undefined && !validBatchMounts(r.batchMounts)) delete r.batchMounts;
+      if (r.batchTargetMountIds !== undefined && !validBatchTargetMountIds(r.batchTargetMountIds)) delete r.batchTargetMountIds;
       if (r.windSigma !== undefined && (!Number.isFinite(r.windSigma) || r.windSigma < 0)) delete r.windSigma;
       if (r.lastBurnoutOptimalDelayS !== undefined && r.lastBurnoutOptimalDelayS !== null
         && !Number.isFinite(r.lastBurnoutOptimalDelayS)) delete r.lastBurnoutOptimalDelayS;
@@ -535,10 +537,11 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   ['Safe deployment', (r) => { const v = deploymentVerdict(r); return v === 'caution' ? 'caution' : flightFlag(r, v); }],
   ['Static margin OK', (r) => flightFlag(r, r.staticMarginOk)],
   ['Weathercock risk', (r) => r.weathercockRisk ?? ''],
-  ['Motors (cluster)', (r) => r.motorCount === undefined ? (r.importedSummary ? '' : 1)
-    : Number.isFinite(r.motorCount) ? r.motorCount : ''],
+  ['Motors (cluster)', (r) => completeBatchCount(r) ?? (r.motorCount === undefined ? (r.importedSummary ? '' : 1)
+    : Number.isFinite(r.motorCount) ? r.motorCount : '')],
   ['Motor config', (r) => r.motorConfig ?? ''],
-  ['Other motors', (r) => (r.boosterMotors ?? []).join('; ')],
+  ['Other motors', (r) => (r.boosterMotors ?? (r.batch === true && validBatchMounts(r.batchMounts)
+    ? keptBatchMotorLabels(r.batchMounts) : [])).join('; ')],
   [`Booster apogee (${sym('altitude', 'm')})`, (r) => cv('altitude', r.branches?.[0]?.apogee ?? null)],
   [`Booster landing rate (${sym('velocity', 'm/s')})`, (r) => cv('velocity', r.branches?.[0]?.landingRate ?? null)],
   ['Booster landing OK', (r) => flightFlag(r, r.branches?.[0]?.safeLandingRate ?? null)],
@@ -591,11 +594,19 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
     ? namedBatchMounts(r.batchMounts).filter(m => m.role === 'candidate').map(m => noteText(m.mountName)).join('; ') : ''],
   ['Batch other mounts', batchOtherMountsText],
   ['Motor count scope', r => r.importedSummary ? 'not recorded'
-    : r.batch === true && (r.batchTargetMountIds?.length ?? 0) > 1 ? 'installed in candidate mounts'
+    : completeBatchCount(r) !== null ? 'installed in complete flight'
+    : hasMultipleBatchTargets(r) ? 'installed in candidate mounts'
     : r.batch === true || r.motorConfig ? 'candidate group'
     : validBatchMounts(r.batchMounts) ? 'installed in complete flight' : 'primary mount/group'],
   ['Guide-exit value sources', guideExitValueSources],
   ];
+}
+
+function completeBatchCount(run: SimRun): number | null {
+  const mounts = run.batchMounts;
+  return run.batch === true && !run.importedSummary && validBatchMounts(mounts) && mounts.some(m => m.role === 'kept')
+    ? mounts.reduce((total, mount) => total + (mount.role === 'empty' ? 0 : mount.count), 0)
+    : null;
 }
 
 function round(v: number | null, digits = 2): string | number {

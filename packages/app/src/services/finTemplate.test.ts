@@ -1,8 +1,14 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import type { ComponentNode } from '@online-openrocket/engine';
+import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { finCutOutline } from '../tree/solidMesh.js';
 import { finOutline, finTemplatePixelSize, finTemplateSvg, tabOutline } from './finTemplate.js';
+
+it('S13b-g8 labels the total number of fins in repeated pods', () => {
+  const fin = { id: 'fin', type: 'freeformfinset', points: [[0, 0], [0.02, 0.03], [0.06, 0]], finCount: 3 } as ComponentNode;
+  const tree: RocketTree = { components: [{ type: 'stage', children: [{ type: 'podset', instanceCount: 2, children: [fin] }] }] };
+  expect(finTemplateSvg(fin, 'Rocket', {}, 'transparent', undefined, tree)).toContain('(cut 6)');
+});
 
 describe('fin outlines', () => {
   it('trapezoid: root at y=0, tip offset by sweep', () => {

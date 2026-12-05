@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
+import type { StaticInfo } from '@online-openrocket/engine';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DesignStats, FlightStats, RESULT_TILE_METRICS } from './StatTiles.js';
@@ -214,5 +215,24 @@ it('K1 labels an unflown Design recovery estimate', () => {
       estimate: true, note: 'Separation is assumed; confirm with a flight.' }} /></PrefsProvider>));
     expect(host.textContent).toContain('Recovery weight (estimate)');
     expect(host.innerHTML).toContain('Separation is assumed; confirm with a flight.');
+  } finally { act(() => root.unmount()); }
+});
+
+it('S8-b1 keeps the loaded CG visible while the zero-mass airframe has no dry CG', () => {
+  const host = document.createElement('div'); const root = createRoot(host);
+  const info: StaticInfo = { mass: 1, massEmpty: 0, cg: 0.5, cgEmpty: 0.3, length: 1, lengthAerodynamic: 1,
+    refDiameter: 0.1, cp: 0.6, cna: 1, stabilityCalibers: 1, warningTexts: [], warnings: 0,
+    rotationalInertia: 1, longitudinalInertia: 1, rotationalInertiaEmpty: 0, longitudinalInertiaEmpty: 0 };
+  try {
+    act(() => root.render(<PrefsProvider><DesignStats info={info} /></PrefsProvider>));
+    const tiles = [...host.querySelectorAll('.stat-tile')];
+    const value = (label: string) => tiles.find(tile => tile.textContent?.startsWith(label))?.querySelector('.stat-value')?.textContent;
+    expect(value('CG (empty)')).toBe('—');
+    expect(value('CG (loaded)')).toContain('500');
+    act(() => root.render(<PrefsProvider><DesignStats info={{ ...info, mass: 0 }} /></PrefsProvider>));
+    expect(value('CG (loaded)')).toBe('—');
+    expect(value('Stability')).toBe('—');
+    expect(value('Stability (of length)')).toBe('—');
+    expect(value('CP')).toContain('600');
   } finally { act(() => root.unmount()); }
 });

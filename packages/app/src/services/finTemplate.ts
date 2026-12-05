@@ -1,11 +1,11 @@
-import type { ComponentNode } from '@online-openrocket/engine';
+import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { fmtSig, INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { finRootChord, finTabSpan } from '../tree/finTab.js';
 import { kernelNum, KERNEL_DEFAULT_FIN_POINTS } from '../tree/kernelDefaults.js';
 import { num, numOpt } from '../tree/nodeNum.js';
 import { finCutContours, type SolidContext } from '../tree/solidMesh.js';
 import { escapeXml as esc } from './xmlUtil.js';
-import { nameOr } from '../tree/treeModel.js';
+import { enclosingCopyCount, nameOr } from '../tree/treeModel.js';
 
 /**
  * True-scale SVG fin templates — print at 100% (or feed to a laser cutter)
@@ -91,7 +91,7 @@ export type FinTemplateBackground = 'white' | 'transparent';
  */
 export function finTemplateSvg(
   node: ComponentNode, rocketName: string, ctx: SolidContext = {},
-  background: FinTemplateBackground = 'transparent', units: UnitSelection = INITIAL_UNITS,
+  background: FinTemplateBackground = 'transparent', units: UnitSelection = INITIAL_UNITS, tree?: RocketTree,
 ): string {
   if (node.type === 'freeformfinset' && (node['points'] === undefined || node['points'] === null)) {
     node = { ...node, points: KERNEL_DEFAULT_FIN_POINTS.map(([x, y]) => [x, y]) };
@@ -139,7 +139,7 @@ export function finTemplateSvg(
   /** Gap from the ruler's right end to the "50 mm" caption. */
   const CAPTION_GAP = 2;
 
-  const count = num(node, 'finCount', 3);
+  const count = num(node, 'finCount', 3) * enclosingCopyCount(tree, node.id);
   const thicknessM = numOpt(node, 'thickness');
   const thickness = thicknessM === undefined ? null : thicknessM * 1000;
   const cross = typeof node['crossSection'] === 'string' ? (node['crossSection'] as string) : 'square';

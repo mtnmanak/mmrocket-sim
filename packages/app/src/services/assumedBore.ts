@@ -1,5 +1,15 @@
-import type { RocketTree } from '@online-openrocket/engine';
+import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { numOpt } from '../tree/nodeNum.js';
+
+/** A filled tube or a case airframe uses geometry independent of wall thickness. */
+export function hasAssumedMotorBore(mount: ComponentNode): boolean {
+  return mount['boreAssumed'] === true && mount['filled'] !== true && mount['caseAirframe'] !== true;
+}
+
+/** An estimated wall gives no diameter limit for motor selection. */
+export function motorBoreLimitMm(diameterMm: number, boreAssumed?: boolean): number {
+  return boreAssumed ? Infinity : diameterMm;
+}
 
 /** Released RASAero imports invented a 2 mm wall before recording its origin. */
 export function recoverAssumedBores(tree: RocketTree, rasaeroOrigin: boolean): RocketTree {

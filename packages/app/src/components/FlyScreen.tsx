@@ -15,7 +15,7 @@ import { motorLabel } from '../services/motorDb.js';
 import { fmtSi } from '../prefs/units.js';
 import { recoveryMassTitle, type RecoveryMass } from '../services/recoveryMass.js';
 import {
-  formatRunWhenProse, formatStability, hasAerodynamicForce, describeRunChanges, shownStability, type SimRun,
+  formatRunWhenProse, formatStability, hasAerodynamicForce, hasLoadedCg, describeRunChanges, shownStability, type SimRun,
 } from '../services/simReport.js';
 import type { WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { Icon } from './Icon.js';
@@ -100,7 +100,7 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
   weather?: WeatherSnapshot | null;
 }) {
   const { prefs } = usePrefs();
-  const stab = completeLoadout && info && hasAerodynamicForce(info)
+  const stab = completeLoadout && info && hasAerodynamicForce(info) && hasLoadedCg(info)
     ? stabilityGlyphClass(shownStability(info)) : null;
   const descent = run ? (run.landingRate ?? run.groundHitVelocity) : null;
   const mixedOptimum = run ? candidateDelayText(run, 'rawOptimum', v => `${v.toFixed(1)} s`) : null;

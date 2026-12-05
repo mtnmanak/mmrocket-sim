@@ -7,7 +7,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { IgnitionEvent, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { AERO_NAME, PrefsProvider, type AeroChoice } from '../prefs/PrefsContext.js';
-import { MOTOR_DB, filterMotors, sortMotors } from '../services/motorDb.js';
+import { MOTOR_DB, diameterClass, filterMotors, sortMotors } from '../services/motorDb.js';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from './LaunchPanel.js';
 import { BatchSimulate } from './BatchSimulate.js';
 import { batchEstimate, batchSummary, batchUnavailableReason } from '../services/batchCriteria.js';
@@ -173,6 +173,16 @@ describe('the batch dialog', () => {
       label: `MMT ${i + 1}`, diameterMm, motorCount: 1 }));
     return { tree, mounts };
   };
+  it.each([false, true])('S8-b2 filters the Batch catalogue only for a measured bore (assumed=%s)', boreAssumed => {
+    const setup = separateMounts([36]);
+    Object.assign(setup.tree.components[0]!.children![0]!.children![0]!, { outerRadius: 0.02, thickness: 0.002 });
+    mount({}, { ...setup, mounts: [{ ...setup.mounts[0]!, boreAssumed }] });
+    const expected = filterMotors({ boreMm: boreAssumed ? Infinity : 36,
+      manufacturers: new Set(), classes: new Set(), includeOOP: false, text: '' }, MOTOR_DB);
+    expect(expected.some(m => diameterClass(m.diameter) === 38 && m.diameter <= 39)).toBe(boreAssumed);
+    expect(host.textContent).toContain(`${expected.length} candidate motors`);
+    expect(host.textContent?.includes('estimated bore')).toBe(boreAssumed);
+  });
   it.each(['never', 'burnout', 'ejectioncharge'] as const)(
     'A25:4-3 / A25:6-3 discloses a single unlit cluster with %s ignition', event => {
       mount({}, { assignedIgnitions: { mount: { event, delay: 0 } } });
@@ -224,6 +234,12 @@ describe('the batch dialog', () => {
     const primary = [...host.querySelectorAll('button')].find(b => b.textContent?.trim().startsWith('Simulate '))!;
     expect(primary.textContent).toContain(batchEstimate({ flights: count, solverFlights: 0 }));
     expect(batchEstimate({ flights: count, solverFlights: 0 })).not.toBe(batchEstimate({ flights: count, solverFlights: count }));
+  });
+  it('S7a-b1 does not count delay probes for an unlit kept Auto motor', () => {
+    const setup = separateMounts([24, 38]);
+    mount({}, { ...setup, assignedMotors: { side1: motor(2) }, assignedAutoDelays: { side1: true },
+      assignedIgnitions: { mount: { event: 'never', delay: 0 }, side1: { event: 'never', delay: 0 } } });
+    expect(host.textContent).not.toContain('delay probe + final');
   });
   it.each([false, true])('DP1 excludes refused and missing kept Auto mounts from probes and time estimates, target Never=%s', never => {
     const setup = separateMounts([24, 38]);

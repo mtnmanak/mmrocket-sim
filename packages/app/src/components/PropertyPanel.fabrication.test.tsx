@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
+import type { ComponentInfo, ComponentNode, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { PropertyPanel } from './PropertyPanel.js';
 import { TreeSchematic } from './TreeSchematic.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
@@ -22,8 +22,8 @@ const tree = { name: 'Rocket', components: [{ type: 'stage', id: 'stage', childr
 let root: Root, host: HTMLDivElement;
 /** Text in any alert region: the regions stay mounted, empty, between messages. */
 const alertTexts = () => [...host.querySelectorAll('[role="alert"]')].map((a) => a.textContent ?? '').filter(Boolean);
-const mount = (node = fins, design = tree) => act(() => root.render(
-  <PrefsProvider><PropertyPanel tree={design} node={node} onPatch={() => {}} /></PrefsProvider>,
+const mount = (node = fins, design = tree, info?: ComponentInfo) => act(() => root.render(
+  <PrefsProvider><PropertyPanel tree={design} node={node} info={info} onPatch={() => {}} /></PrefsProvider>,
 ));
 const trigger = () => [...host.querySelectorAll('button')].find(b => b.textContent!.includes('Fin alignment jig'))!;
 const popup = () => host.querySelector('[role="group"][aria-label="Fin alignment jig — file format"]');
@@ -34,6 +34,37 @@ const pick = async (label: string) => {
 };
 beforeEach(() => { localStorage.clear(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); localStorage.clear(); vi.clearAllMocks(); });
+
+it.each(['centeringring', 'bulkhead'] as const)('S13b-2 labels the aggregate %s mass', type => {
+  const part = { ...makeNode(type), instanceCount: 3 };
+  const info = { length: 0.005, mass: 0.03, sectionMass: 0.03, cgX: 0.0025, positionX: 0.1 } as ComponentInfo;
+  mount(part, tree, info);
+  expect(host.querySelector('.comp-stats')?.textContent).toContain('(all 3 copies)');
+});
+
+it('S8-b1 disables rail-button auto-placement when loaded CG is unavailable', () => {
+  const button = { ...makeNode('railbutton'), position: { method: 'top', offset: 0 } } as ComponentNode;
+  const design = { ...tree, components: [{ ...tree.components[0]!, children: [
+    { ...tube, length: 0.6, children: [button] },
+  ] }] };
+  const info = { length: 0.01, positionX: 0 } as ComponentInfo;
+  const rocketInfo = { length: 0.6, cg: 0.2 } as StaticInfo;
+  const onPatch = vi.fn();
+  const render = (mass: number) => act(() => root.render(
+    <PrefsProvider><PropertyPanel tree={design} node={button} info={info}
+      rocketInfo={{ ...rocketInfo, mass }} onPatch={onPatch} /></PrefsProvider>,
+  ));
+  const autoPlace = () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Auto-place rail buttons'))!;
+  render(0);
+  expect(autoPlace().disabled).toBe(true);
+  expect(autoPlace().title).toContain('zero loaded mass');
+  act(() => autoPlace().click());
+  expect(onPatch).not.toHaveBeenCalled();
+  render(0.1);
+  expect(autoPlace().disabled).toBe(false);
+  act(() => autoPlace().click());
+  expect(onPatch).toHaveBeenCalledWith(expect.objectContaining({ instanceCount: 2 }));
+});
 
 it('J10 describes each disconnected fin region as its own DXF contour', () => {
   mount();

@@ -59,6 +59,7 @@ export function MeasuredMassBox({
   const lenSym = prefs.units.length;
 
   const { massKg, cgM } = measured;
+  const computedCgAvailable = bareMassKg > 0 && Number.isFinite(bareCgM);
   const solution = massKg !== null && cgM !== null
     ? solveBallast({
       computedMassKg: bareMassKg,
@@ -129,7 +130,7 @@ export function MeasuredMassBox({
             })}
             nullable
             step={niceStep(siToUi('length', lenSym, 0.005))}
-            placeholder={fmtSi('length', lenSym, bareCgM, 3)}
+            placeholder={computedCgAvailable ? fmtSi('length', lenSym, bareCgM, 3) : undefined}
             ariaLabel="Measured CG from nose tip — the balance point, motor removed"
           />
         </div>
@@ -149,8 +150,8 @@ export function MeasuredMassBox({
         <div>
           <dt>Computed CG</dt>
           <dd>
-            {len(bareCgM)}
-            {cgM !== null && (
+            {computedCgAvailable ? len(bareCgM) : '—'}
+            {cgM !== null && computedCgAvailable && (
               <span className="measured-delta"> {noticeQuantity('length', cgM - bareCgM, prefs.units, { signed: true })}</span>
             )}
           </dd>

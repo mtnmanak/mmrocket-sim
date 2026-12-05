@@ -3,6 +3,15 @@ import { validDelayResolution, type MountDelayRecord } from './autoDelaySolver.j
 import { boundedLoadoutMotorNames, motorEntryForIdentity, labelCatalogue } from './motorLabels.js';
 import { noteText } from './noteField.js';
 
+export function validBatchTargetMountIds(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(id => typeof id === 'string' && id.length > 0)
+    && new Set(value).size === value.length;
+}
+
+export function hasMultipleBatchTargets(run: Pick<SimRun, 'batch' | 'batchTargetMountIds'>): boolean {
+  return run.batch === true && validBatchTargetMountIds(run.batchTargetMountIds) && run.batchTargetMountIds.length > 1;
+}
+
 /** Persisted evidence is accepted whole or discarded; never infer missing roles. */
 export function validBatchMounts(value: unknown): value is BatchMountRecord[] {
   if (!Array.isArray(value) || value.length > 64) return false;
@@ -19,6 +28,11 @@ export function validBatchMounts(value: unknown): value is BatchMountRecord[] {
     seen.add(r.mountId);
     return true;
   }) && value.some(m => m.role === 'candidate');
+}
+
+export function keptBatchMotorLabels(records: readonly BatchMountRecord[] | undefined): string[] {
+  return (records ?? []).flatMap(m => m.role === 'kept' && m.motor !== null && m.ignition !== 'never'
+    ? [`${m.count > 1 ? `${m.count}× ` : ''}${noteText(m.motor)}`] : []);
 }
 
 /** Number duplicate display names in design order, before any role filtering. */

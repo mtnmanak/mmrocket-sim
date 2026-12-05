@@ -18,6 +18,22 @@ interface Ent { type: string; groups: Pair[] }
 const node = (type: string, params: Record<string, unknown> = {}): ComponentNode =>
   ({ type, ...params } as unknown as ComponentNode);
 
+it.each(['centeringring', 'bulkhead'])('S13b-g8 gives the cut quantity for a repeated %s', type => {
+  const part = node(type, { id: 'part', name: 'Repeated', outerRadius: 0.02, innerRadius: 0.012, length: 0.003, instanceCount: 3 });
+  const result = componentDxf(part, {}, 'Rocket');
+  expect(result?.text).toContain('Rocket - Repeated (cut 3)');
+  const longName = componentDxf(part, {}, 'Rocket'.repeat(90));
+  expect(longName?.text).toContain(' (cut 3)');
+  const tree = { components: [node('stage', { children: [node('podset', { instanceCount: 2, children: [part] })] })] };
+  expect(componentDxf(part, {}, 'Rocket', 'mm', tree)?.text).toContain('Rocket - Repeated (cut 6)');
+});
+
+it('S13b-g8 multiplies the DXF fin count by enclosing copies', () => {
+  const fin = node('freeformfinset', { id: 'fin', points: [[0, 0], [0.02, 0.03], [0.06, 0]], finCount: 3 });
+  const tree = { components: [node('stage', { children: [node('podset', { instanceCount: 2, children: [fin] })] })] };
+  expect(componentDxf(fin, {}, 'Rocket', 'mm', tree)?.text).toContain(' (cut 6)');
+});
+
 it.each([
   ['mm', '0.05 mm', '0.15 mm'],
   ['in', '0.00197 in', '0.00591 in'],

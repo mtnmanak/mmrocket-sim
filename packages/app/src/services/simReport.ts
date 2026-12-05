@@ -201,6 +201,11 @@ export function hasAerodynamicForce(info: Pick<StaticInfo, 'cna' | 'cnaWorst'>):
   return Number.isFinite(cna) && Math.abs(cna) > 1e-8;
 }
 
+/** A zero-mass loadout has no center of gravity, even if the kernel supplies a coordinate. */
+export function hasLoadedCg(info: Pick<StaticInfo, 'mass' | 'cg'>): boolean {
+  return info.mass > 0 && Number.isFinite(info.cg);
+}
+
 /**
  * WHICH CP THE APP SHOWS — the forward one, swept over all roll angles.
  *
@@ -2263,13 +2268,15 @@ export function buildSimRun(input: {
   // angle (hasAerodynamicForce) a CP and a margin are artefacts, so there are
   // none — the design page says "no lift yet" (audit 2026-09-30; the schematic
   // export's header had the same fix, row 396 of 2026-09-22).
-  const staticLift = hasAerodynamicForce(info);
-  const launchCG = sampleAt(series.cgLocation, iRodClear) ?? info.cg ?? null;
+  // Batch's editor build can have a different motor loadout from the flight.
+  const useDesignEstimate = input.batch !== true;
+  const staticLift = useDesignEstimate && hasAerodynamicForce(info);
+  const launchCG = sampleAt(series.cgLocation, iRodClear) ?? (useDesignEstimate ? info.cg ?? null : null);
   const launchCP = sampleAt(series.cpLocation, iRodClear) ?? (staticLift ? shownCp(info) : null);
   const launchStaticMarginCal = sampleAt(series.stability, iRodClear)
     ?? (staticLift ? shownStability(info) : null);
-  const launchGuideDesignValues = (['cg', 'cp', 'stability'] as const).filter(key =>
-    sampleAt(key === 'cg' ? series.cgLocation : key === 'cp' ? series.cpLocation : series.stability, iRodClear) === null);
+  const launchGuideDesignValues = useDesignEstimate ? (['cg', 'cp', 'stability'] as const).filter(key =>
+    sampleAt(key === 'cg' ? series.cgLocation : key === 'cp' ? series.cpLocation : series.stability, iRodClear) === null) : [];
   // The flight-series margin (calibers, at launch) rescaled onto the same
   // denominator the design views use, so the Results tab can honour the
   // stability-unit preference without re-deriving anything.
