@@ -4,6 +4,8 @@ import { authenticatedWorker as worker } from './auth.testSupport.js';
 import * as headless from '../../app/src/headless/index.js';
 import { boundWarningName, noteEcho, noteStrings, warningEcho, warningName } from './fileStrings.js';
 import * as fileStrings from './fileStrings.js';
+import * as flightRunner from '../../app/src/services/flightRunner.js';
+import { parseEng } from '../../app/src/services/exMotors.js';
 
 it('S1d-g4 bounds an invisible quoted name after marking, retaining the warning tail', () => {
   const result = warningEcho('Check "' + '\u034f'.repeat(180) + '" — tail');
@@ -195,6 +197,111 @@ function clean(value: unknown): void {
 }
 const reference = () => strFromU8(unzipSync(bytesOf('reference.ork'))['rocket.ork']!);
 const ork = (xml: string) => zipSync({ 'rocket.ork': strToU8(xml) });
+
+/** Count source reads via either indexed decoding or string iteration, including eager spreads. */
+async function countSourceReads<T>(source: string, run: () => T | Promise<T>) {
+  const fromSource = (value: string) => value.length > 10_000 && value.includes(source);
+  const codePointAt = String.prototype.codePointAt;
+  const iterate = String.prototype[Symbol.iterator];
+  let reads = 0;
+  Object.assign(String.prototype, {
+    codePointAt(this: string, at: number) {
+      if (fromSource(this)) reads++;
+      return codePointAt.call(this, at);
+    },
+    [Symbol.iterator](this: string) {
+      const iterator = iterate.call(this);
+      if (!fromSource(this)) return iterator;
+      const next = iterator.next.bind(iterator);
+      iterator.next = () => {
+        const step = next();
+        if (!step.done) reads++;
+        return step;
+      };
+      return iterator;
+    },
+  });
+  try { return { result: await run(), reads }; }
+  finally { Object.assign(String.prototype, { codePointAt, [Symbol.iterator]: iterate }); }
+}
+
+it('S8-1 projects multi-megabyte file text with bounded source reads', async () => {
+  const head = 'A'.repeat(183), tail = '🚀'.repeat(16);
+  const name = head + 'M'.repeat(2 * 1024 * 1024) + tail;
+  const { result, reads } = await countSourceReads('M'.repeat(512), () =>
+    [warningName(name), noteEcho(name, 200), warningEcho(`Check "${name}" now`, { names: [name] })]);
+  expect(reads).toBeLessThan(1400); // Three projections, with up to two reads per point plus shaping neighbours.
+  expect(result).toEqual([head + '…' + tail, head + 'M'.repeat(16) + '…', `Check "${head}…${tail}" now`]);
+});
+
+it('S8-1 bounds source reads for a shared note field', async () => {
+  const name = '🚀'.repeat(200) + 'M'.repeat(2 * 1024 * 1024);
+  const { result, reads } = await countSourceReads('M'.repeat(512), () => noteField(name, 200));
+  expect(reads).toBeLessThanOrEqual(201);
+  expect(result).toBe('🚀'.repeat(200));
+});
+
+function embeddedMounts(names: string[], mountRadius = 0.0095) {
+  const [motor] = parseEng('Test-C 18 70 5 0.01 0.025 Fixture\n0 0\n0.1 20\n1 0');
+  const xml = reference()
+    .replace('<rocket>', `<rocket><mmrexmotors version="1">${JSON.stringify([motor])}</mmrexmotors>`)
+    .replace(/<innertube\b[\s\S]*?<\/innertube>/, tube => names.map((name, index) => tube
+      .replace('<name>Inner Tube</name>', `<name>${name}</name>`)
+      .replace(/<id>[^<]*<\/id>/, `<id>test-mount-${index}</id>`)
+      .replace('<outerradius>0.0095</outerradius>', `<outerradius>${mountRadius}</outerradius>`)
+      .replace(/<digest>[^<]*<\/digest>/, '')
+      .replace(/<manufacturer>[^<]*<\/manufacturer>/, '<manufacturer>Fixture</manufacturer>')
+      .replace(/<designation>[^<]*<\/designation>/, `<designation>${motor!.designation}</designation><mmrexmotorid>${motor!.motorId}</mmrexmotorid>`))
+      .join(''));
+  return ork(xml);
+}
+
+it('S8-1 fly bounds the source reads in fit warnings and flight mount names', async () => {
+  const invisible = '\u034f'.repeat(20_000);
+  const name = `Motor ${invisible} tube`;
+  const body = embeddedMounts([name], 0.008);
+  const { result: response, reads } = await countSourceReads(invisible.slice(0, 512),
+    () => post('/experimental/fly', 'long-fit-name.ork', body));
+  expect(response.status, await response.clone().text()).toBe(200);
+  const out = await response.json() as { motors: { mount: string }[]; warnings: { key: string; message: string }[] };
+  expect(reads).toBeLessThan(3000);
+  expect(out.motors.map(m => m.mount)).toEqual([warningName(name)]);
+  expect(out.warnings.find(w => w.key === 'MOTOR_TOO_WIDE')?.message).toContain(warningName(name));
+});
+
+it('S8-2 keeps the same four distinct labels for described, flown and refused mounts', async () => {
+  const body = embeddedMounts(['X', 'X', 'Y', 'Y'].map(letter => 'A'.repeat(183) + letter + 'Z'.repeat(16)));
+  const described = await post('/describe', 'duplicate-pairs.ork', body);
+  expect(described.status, await described.clone().text()).toBe(200);
+  const { mounts } = await described.json() as { mounts: { key: string; name: string }[] };
+  const labels = mounts.map(m => m.name);
+  expect(labels).toHaveLength(4);
+  expect(new Set(labels).size).toBe(4);
+  expect(labels.every(label => points(label) <= 200)).toBe(true);
+  expect(new Set(mounts.map(m => m.key)).size).toBe(4);
+
+  async function fly() {
+    const response = await post('/experimental/fly', 'duplicate-pairs.ork', body);
+    expect(response.status, await response.clone().text()).toBe(200);
+    return await response.json() as { motors: { mount: string }[]; motorFailures: { mount: string; text: string }[] };
+  }
+  expect((await fly()).motors.map(m => m.mount)).toEqual(labels);
+
+  const write = flightRunner.writeMountMotor;
+  const seen = new Set<string>();
+  let refused: string | undefined;
+  const spy = vi.spyOn(flightRunner, 'writeMountMotor').mockImplementation((rocket, id, spec, ignition) => {
+    seen.add(id);
+    if (seen.size === 4) refused ??= id;
+    if (id === refused) throw new Error('Synthetic motor refusal');
+    write(rocket, id, spec, ignition);
+  });
+  try {
+    const out = await fly();
+    expect(out.motors.map(m => m.mount)).toEqual(labels.slice(0, 3));
+    expect(out.motorFailures).toEqual([{ mount: labels[3], text: expect.stringContaining('Synthetic motor refusal') }]);
+  } finally { spy.mockRestore(); }
+});
 
 describe('file-derived names and notes are safe at the API edge', () => {
   it('keeps quote and invisible-character markers on a real imported motor note', async () => {

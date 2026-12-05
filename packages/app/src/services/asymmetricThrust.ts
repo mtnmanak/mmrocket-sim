@@ -110,6 +110,7 @@ const reaches = (fraction: number, threshold: number) => fraction >= threshold *
 /** Advice only: never changes the engine inputs or a run's acceptance criteria. */
 export function asymmetricThrustWarnings(
   tree: RocketTree, motors: readonly (readonly [string, MountMotor])[], result?: FlightResult,
+  displayMountNames?: Record<string, string>,
 ): EngineWarning[] {
   const mounts = new Set(motorMounts(tree).map(m => m.id));
   const installed = new Map(motors.filter(([id, m]) => {
@@ -191,8 +192,8 @@ export function asymmetricThrustWarnings(
     }
     return times.length > 0 && Math.min(...times) + motor.ignition.delay > end;
   };
-  const mountNames = new Map(namedBatchMounts(motorMounts(tree).map(m => ({ id: m.id!, mountName: mountName(m) })))
-    .map(m => [m.id, m.mountName]));
+  const mountNames = displayMountNames ?? Object.fromEntries(
+    namedBatchMounts(motorMounts(tree).map(m => ({ id: m.id!, mountName: mountName(m) }))).map(m => [m.id, m.mountName]));
   aftLayout(tree, 0, dimensions, undefined, (id, y, z) => {
     const motor = installed.get(id)!;
     const recorded = recordedIgnition(id);
@@ -207,7 +208,7 @@ export function asymmetricThrustWarnings(
     }
     const separations = events.filter(e => e.type === 'STAGE_SEPARATION'
       && e.sourceId !== undefined && carryingStages.has(e.sourceId) && Number.isFinite(e.time)).map(e => e.time);
-    allSites.push({ mountId: id, name: mountNames.get(id) ?? mountName(findNode(tree, id)), y, z, spec: motor.spec, ignition,
+    allSites.push({ mountId: id, name: Object.hasOwn(mountNames, id) ? mountNames[id]! : mountName(findNode(tree, id)), y, z, spec: motor.spec, ignition,
       ...(separations.length ? { separation: Math.min(...separations) } : {}) });
   });
   // One serial stage and all of its parallel stages share a whole-burn grid,

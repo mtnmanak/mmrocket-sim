@@ -2122,6 +2122,8 @@ export function buildSimRun(input: {
   units?: UnitSelection;
   advisoryLimits?: FlightAdvisories;
   advisoryTree?: RocketTree;
+  displayMountName?: (name: string) => string;
+  advisoryMountNames?: Record<string, string>;
   advisoryMotors?: readonly (readonly [string, MountMotor])[];
   delayResolution?: DelayResolution;
   /** SimRun.refusedMountIds: stamped only when the build refused a mount. */
@@ -2263,12 +2265,13 @@ export function buildSimRun(input: {
   // angle (hasAerodynamicForce) a CP and a margin are artefacts, so there are
   // none — the design page says "no lift yet" (audit 2026-09-30; the schematic
   // export's header had the same fix, row 396 of 2026-09-22).
-  const staticLift = hasAerodynamicForce(info);
-  const launchCG = sampleAt(series.cgLocation, iRodClear) ?? info.cg ?? null;
+  // Batch's static analysis belongs to the editor's installed loadout.
+  const staticLift = !input.batch && hasAerodynamicForce(info);
+  const launchCG = sampleAt(series.cgLocation, iRodClear) ?? (input.batch ? null : info.cg ?? null);
   const launchCP = sampleAt(series.cpLocation, iRodClear) ?? (staticLift ? shownCp(info) : null);
   const launchStaticMarginCal = sampleAt(series.stability, iRodClear)
     ?? (staticLift ? shownStability(info) : null);
-  const launchGuideDesignValues = (['cg', 'cp', 'stability'] as const).filter(key =>
+  const launchGuideDesignValues = input.batch ? [] : (['cg', 'cp', 'stability'] as const).filter(key =>
     sampleAt(key === 'cg' ? series.cgLocation : key === 'cp' ? series.cpLocation : series.stability, iRodClear) === null);
   // The flight-series margin (calibers, at launch) rescaled onto the same
   // denominator the design views use, so the Results tab can honour the
@@ -2700,9 +2703,9 @@ export function buildSimRun(input: {
   const maxFlightTimeS = flownMaxFlightTimeS({ maxFlightTimeS: input.maxFlightTimeS ?? launch.maxFlightTimeS });
   const stopWarnings = abortWarnings(result, maxFlightTimeS);
   const fitWarnings = input.advisoryTree ? motorFitWarnings(input.advisoryTree,
-    (input.advisoryMotors ?? []).filter(([id]) => !input.refusedMountIds?.includes(id)), units) : [];
+    (input.advisoryMotors ?? []).filter(([id]) => !input.refusedMountIds?.includes(id)), units, input.displayMountName) : [];
   const thrustWarnings = input.advisoryTree ? asymmetricThrustWarnings(input.advisoryTree,
-    (input.advisoryMotors ?? []).filter(([id]) => !input.refusedMountIds?.includes(id)), result) : [];
+    (input.advisoryMotors ?? []).filter(([id]) => !input.refusedMountIds?.includes(id)), result, input.advisoryMountNames) : [];
   return {
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
     when: Date.now(),

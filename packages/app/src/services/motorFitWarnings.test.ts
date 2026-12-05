@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { motorFitWarnings } from './motorFitWarnings.js';
 import { balanceMotor, balanceTree } from './asymmetricThrust.testSupport.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS } from '../prefs/units.js';
@@ -18,6 +18,17 @@ import { importCdx1 } from './rasaeroFile.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { exportRkt, importRkt } from './rocksimFile.js';
 import { discardSession, flushSession, loadSession, saveSessionDebounced } from './session.js';
+
+it('S8-1 formats the mount name only when it emits a fit warning', () => {
+  const tree = balanceTree(1);
+  const motor = balanceMotor();
+  const name = vi.fn(() => 'Display mount');
+  expect(motorFitWarnings(tree, [['m0', motor]], INITIAL_UNITS, name)).toEqual([]);
+  expect(name).not.toHaveBeenCalled();
+  motor.spec.diameter = 0.1;
+  expect(motorFitWarnings(tree, [['m0', motor]], INITIAL_UNITS, name)[0]?.message).toContain('“Display mount”');
+  expect(name).toHaveBeenCalledTimes(1);
+});
 
 it.each(['motorId', 'exMotorId'] as const)('J23-L2 r3 current autosaves never invent %s file provenance', key => {
   const tree = defaultTree(), mount = motorMounts(tree)[0]!, wide = balanceMotor();

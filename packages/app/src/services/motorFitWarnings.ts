@@ -10,18 +10,22 @@ import { noteField, noteText } from './noteField.js';
 
 /** Advice only: the kernel has no motor/airframe collision model. */
 export function motorFitWarnings(tree: RocketTree, motors: readonly (readonly [string, MountMotor])[],
-  units: UnitSelection = INITIAL_UNITS): EngineWarning[] {
+  units: UnitSelection = INITIAL_UNITS, displayMountName = noteField): EngineWarning[] {
   const warnings: EngineWarning[] = [];
   const dimension = (m: number, against?: number) => noticeQuantity('motorDimensions', m, units, { against });
   for (const [id, motor] of motors) {
     const mount = findNode(tree, id);
     if (!mount) continue;
-    const name = `“${noteField(mountName(mount))}”: ${noteField(motor.label)}`;
+    let name: string | undefined;
+    const label = () => {
+      name ??= `“${displayMountName(mountName(mount))}”: ${noteField(motor.label)}`;
+      return name;
+    };
     const limit = motorLengthLimit(mount);
     const room = limit ?? estimateMotorRoom(tree, id)?.lengthM;
     if (room !== undefined && motor.spec.length > room + 1e-9) warnings.push({
       key: 'MOTOR_TOO_LONG', priority: 'NORMAL',
-      message: noteText(`${name}: Motor length ${dimension(motor.spec.length, room)} exceeds ${limit === null ? 'estimated room' : 'Max motor length'} ${dimension(room)}. `
+      message: noteText(`${label()}: Motor length ${dimension(motor.spec.length, room)} exceeds ${limit === null ? 'estimated room' : 'Max motor length'} ${dimension(room)}. `
         + (limit === null ? 'The modelled motor room is an estimate; check the real clearance. ' : 'Check the real clearance. ')
         + 'The motor may hit parts inside the rocket; the simulation does not model this collision.'),
     });
@@ -29,7 +33,7 @@ export function motorFitWarnings(tree: RocketTree, motors: readonly (readonly [s
     const assumedBore = mount['boreAssumed'] === true && mount['filled'] !== true && mount['caseAirframe'] !== true;
     if (!assumedBore && !fitsMount(bore * 1000, { diameter: motor.spec.diameter * 1000 })) warnings.push({
       key: 'MOTOR_TOO_WIDE', priority: 'NORMAL',
-      message: noteText(`${name}: motor diameter ${dimension(motor.spec.diameter, bore)} exceeds the mount bore ${dimension(bore)}. `
+      message: noteText(`${label()}: motor diameter ${dimension(motor.spec.diameter, bore)} exceeds the mount bore ${dimension(bore)}. `
         + 'The real rocket could not be built this way. The simulation still flies this motor and does not model the interference.'),
     });
   }

@@ -1070,6 +1070,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
 // Inventory review (2026-11-02, integration of lanes N1-N9): counts where several lanes touched one file are the
 // merged totals of additions each lane reviewed in its own note below — noteExplanations.ts 34 (N2, N3, N5, N6 help
 // entries: static text, no thresholds) and orkFile.ts 529 (N2, N3, N4, N7). No comparison was added at integration.
+// S8-3 inventory review: API index.ts 14 -> 16 covers the fixed flight-time
+// policy wording and its seconds formatter. maxFlightTime.test covers the
+// refusal at the default limit without an override note. No threshold changed.
 // Inventory review (2026-11-02, N1 round 2): API index.ts 12 -> 14. The new
 // limiter-outage text ("limit") describes access, not a numerical quantity;
 // the other hit is the RATE_LIMITER type-index string: scope exemptions.

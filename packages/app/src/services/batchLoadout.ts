@@ -22,7 +22,9 @@ export function validBatchMounts(value: unknown): value is BatchMountRecord[] {
 }
 
 /** Number duplicate display names in design order, before any role filtering. */
-export function namedBatchMounts<T extends { mountName: string }>(mounts: readonly T[], clean = noteText): T[] {
+export function namedBatchMounts<T extends { mountName: string }>(
+  mounts: readonly T[], clean = noteText, boundNumberedName: (name: string) => string = name => name,
+): T[] {
   const names = mounts.map(m => clean(m.mountName).trim().replace(/\s+/g, ' '));
   const totals = new Map<string, number>();
   for (const name of names) totals.set(name, (totals.get(name) ?? 0) + 1);
@@ -32,9 +34,9 @@ export function namedBatchMounts<T extends { mountName: string }>(mounts: readon
     const name = names[i]!;
     let index = (seen.get(name) ?? 0) + 1;
     if (totals.get(name)! === 1) return { ...m, mountName: name };
-    while (reserved.has(`${name} ${index}`)) index++;
+    let mountName = boundNumberedName(`${name} ${index}`);
+    while (reserved.has(mountName)) mountName = boundNumberedName(`${name} ${++index}`);
     seen.set(name, index);
-    const mountName = `${name} ${index}`;
     reserved.add(mountName);
     return { ...m, mountName };
   });

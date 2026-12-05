@@ -60,6 +60,7 @@ export interface DescribeFileOptions {
   designName?: (name: string) => string;
   /** Host display rule applied before duplicate mount names are numbered. */
   mountName?: (name: string) => string;
+  boundNumberedMountName?: (name: string) => string;
   /** Let an API host sanitize entries before rebuilding the displayed import note. */
   includeImportNoteGroup?: boolean;
 }
@@ -286,7 +287,8 @@ export async function describeFile(
   const imported = await openHeadlessDesign(data, fileName, {
     network: 'forbid', maxInflatedBytes: opts.maxInflatedBytes, signal: opts.signal, aero, designName: opts.designName,
   });
-  const plan = await planHeadlessImport(imported, { network: 'forbid', signal: opts.signal });
+  const plan = await planHeadlessImport(imported, { network: 'forbid', signal: opts.signal,
+    mountName: opts.mountName, boundNumberedMountName: opts.boundNumberedMountName });
   const opened = plan.snapshot;
   // The configuration the open selected, projected as a flight would read it,
   // with NO motor set: the same deployments/separations/ignitions, the same mass.
@@ -346,7 +348,7 @@ export async function describeFile(
   }
   const stageList = stages(tree);
   const mountNodes = motorMounts(tree);
-  const names = mountNamesOf(mountNodes, opts.mountName);
+  const names = mountNamesOf(mountNodes, opts.mountName, opts.boundNumberedMountName);
   const mounts = mountNodes.map((m, i): DescribedMount => {
     const stageIndex = stageIndexOf(tree, m.id!);
     const node = findNode(tree, m.id!) ?? m;

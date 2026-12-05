@@ -410,7 +410,8 @@ export interface ImportPlan {
 export function planImport(
   imported: ImportedDesign,
   resolved: ResolvedImportMotors,
-  ctx: { launch: LaunchConditions; text: StatedWeightText; units?: UnitSelection; headless?: boolean },
+  ctx: { launch: LaunchConditions; text: StatedWeightText; units?: UnitSelection; headless?: boolean;
+    mountName?: (name: string) => string; boundNumberedMountName?: (name: string) => string },
 ): ImportPlan {
   const massText = ctx.text.mass;
   // The configuration to show: the reader's, unless it cannot leave the pad
@@ -537,7 +538,8 @@ export function planImport(
           const ref = cfgUnmatchedRefs[primary];
           cfgUnmatchedRefs[primary] = { ...ref, padMassKg };
           if (cfg.id === chosenId) {
-            const named = namedBatchMounts(motorMounts(importedTree).map(m => ({ id: m.id!, mountName: mountName(m) })))
+            const named = namedBatchMounts(motorMounts(importedTree).map(m => ({ id: m.id!, mountName: mountName(m) })),
+              ctx.mountName, ctx.boundNumberedMountName)
               .find(m => m.id === primary)?.mountName ?? mountName(findNode(importedTree, primary));
             cautionNote(notes, 'I16.pad-mass-inactive', `The file's weighed pad mass (${massText(padMassKg)}) belongs to the motor on “${noteField(named)}”`
               + ` (${noteField(ref.designation)}), which could not be loaded. It is kept so the file saves unchanged,`
@@ -605,7 +607,7 @@ export function planImport(
       cautionNote(notes, 'I12.loadout-refused', noteText(config.motorLoadoutRefusal));
     }
   }
-  for (const warning of motorFitWarnings(importedTree, Object.entries(nextMotors), ctx.units)) {
+  for (const warning of motorFitWarnings(importedTree, Object.entries(nextMotors), ctx.units, ctx.mountName)) {
     cautionNote(notes, 'I12.motor-fit', warning.message);
   }
   importedTree = refreshFileMotorIds(importedTree, [nextMotors, ...nextConfigs.map(c => c.motors)]);

@@ -85,6 +85,7 @@ export interface DesignBuildInput {
    */
   lengthUnit?: string;
   units?: UnitSelection;
+  displayMountName?: (name: string) => string;
 }
 
 export interface BuiltDesign<R extends BuildHandle = OrkRocket> {
@@ -244,7 +245,7 @@ function buildWithRefusals<R extends BuildHandle>(
     // Importers retain declarations on parts; this strip is the sole display.
     const baseDragWarnings = baseDragImportNotes(tree);
     if (baseDragWarnings.length) info.warningTexts = [...info.warningTexts, ...baseDragWarnings];
-    info.warningTexts = [...info.warningTexts, ...motorFitWarnings(tree, accepted, input.units)
+    info.warningTexts = [...info.warningTexts, ...motorFitWarnings(tree, accepted, input.units, input.displayMountName)
       .map(w => `[Warning.${w.key}] ${w.message}`)];
     return { rocket, info, motorFailures, flownRecovery, hardware };
   } catch (e) {

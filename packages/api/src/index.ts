@@ -7,6 +7,7 @@ import {
 } from '../../app/src/headless/index.js';
 import { displayEcho, filenameEcho } from './filenameEcho.js';
 import { knownUnlitIgnition } from '../../app/src/services/ignitionEvent.js';
+import { AutoDelayCarrierIncompleteError } from '../../app/src/services/autoDelaySolver.js';
 import { hasIgnitionSourceStage } from '../../app/src/tree/treeModel.js';
 import { boundWarningName, noteEcho, noteStrings, warningEcho, warningName } from './fileStrings.js';
 import { stampedJson } from './stamp.js';
@@ -20,6 +21,7 @@ setXmlParser(createJsXmlParser(API_XML_LIMITS));
 
 const MAX_API_INFLATED_BYTES = 16 * 1024 * 1024;
 const MIN_API_TIME_STEP_S = 0.05;
+const MAX_API_FLIGHT_TIME_S = 1200;
 const APP_URL = 'https://mmrsim.mountainmanrockets.com';
 let kernelUnavailableLogged = false;
 
@@ -62,7 +64,7 @@ function summary(out: TimedSimulateFileResult) {
   // simulateDesign returns editor state; use the same projection as its flight.
   const state = resolveFlightState(out.state.tree, out.state.savedConfigs, out.state.activeConfigId,
     out.state.detachedOverrides ?? {}, out.state.mountMotors);
-  const mountNames = mountNamesOf(motorMounts(state.tree), warningName);
+  const mountNames = mountNamesOf(motorMounts(state.tree), warningName, boundWarningName);
   const floor = out.timeStepFloor;
   const ignited = new Set([...out.result.events, ...boosterBranches(out.result).flatMap(b => b.events)]
     .filter(e => e.type === 'IGNITION' && e.motorMountId).map(e => e.motorMountId!));
@@ -81,7 +83,7 @@ function summary(out: TimedSimulateFileResult) {
     partial: aborts.length > 0 || incomplete,
     aborts,
     // No node id: ids come from a module counter, so they would differ per isolate history.
-    motorFailures: out.build.motorFailures.map(({ mountId, text }) => ({ mount: mountNames[mountId] === undefined ? undefined : boundWarningName(mountNames[mountId]), text: noteEcho(text) })),
+    motorFailures: out.build.motorFailures.map(({ mountId, text }) => ({ mount: mountNames[mountId], text: noteEcho(text) })),
     appVersion: out.appVersion,
     apogeeM: maxAltitude,
     maxVelocityMs: maxVelocity,
@@ -91,9 +93,8 @@ function summary(out: TimedSimulateFileResult) {
       const motor = state.mountMotors[mount.mountId];
       // A flown mount with no motor entry (no known input) is left out, not a 500 after the flight.
       if (!motor || (ignited.size > 0 ? !ignited.has(mount.mountId) : knownUnlitIgnition(motor.ignition?.event, !hasIgnitionSourceStage(state.tree, mount.mountId)))) return [];
-      const name = mountNames[mount.mountId];
       return [{
-        mount: name === undefined ? warningName(mount.mountName) : boundWarningName(name), designation: displayEcho(motor.spec.designation),
+        mount: mountNames[mount.mountId] ?? warningName(mount.mountName), designation: displayEcho(motor.spec.designation),
         manufacturer: displayEcho(motor.meta.manufacturer ?? ''),
         count: mountMotorCount(state.tree, mount.mountId), delayS: mount.flownDelay,
       }];
@@ -131,7 +132,7 @@ function described(out: DescribeFileResult) {
     analysis: out.analysis,
     launchMount: out.launchMount,
     // Mount names were projected from raw names before duplicate numbering.
-    mounts: out.mounts.map(mount => ({ ...mount, name: boundWarningName(mount.name), stageName: warningName(mount.stageName) })),
+    mounts: out.mounts.map(mount => ({ ...mount, stageName: warningName(mount.stageName) })),
     fragment: out.fragment,
     link: `${APP_URL}/${out.fragment}`,
     notes: { ...notes, import: importNote },
@@ -190,7 +191,7 @@ export const worker = {
         // assumption holds. No flight, auto-delay solve or Mach probe.
         const description = kernelJob(() => describeFile(data, filename, {
           kernelDeadHolderMs: 10_000, maxInflatedBytes: MAX_API_INFLATED_BYTES, designName: displayEcho,
-          includeImportNoteGroup: true, mountName: warningName,
+          includeImportNoteGroup: true, mountName: warningName, boundNumberedMountName: boundWarningName,
         }));
         ctx.waitUntil(description.catch(() => undefined));
         return stampedJson(described(await description));
@@ -211,7 +212,8 @@ export const worker = {
       const flight = kernelJob(() => simulateFile(data, filename, {
         network: 'forbid', reportSeries: 'summary', yieldToUi: () => Promise.resolve(),
         kernelDeadHolderMs: 10_000, minTimeStepS: MIN_API_TIME_STEP_S, maxInflatedBytes: MAX_API_INFLATED_BYTES,
-        maxFlightTimeS: 1200,
+        maxFlightTimeS: MAX_API_FLIGHT_TIME_S,
+        mountName: warningName, boundNumberedMountName: boundWarningName,
         // The design's name, as every response shows it: bounded and made safe like the filename echo.
         designName: displayEcho,
       }));
@@ -252,7 +254,10 @@ export const worker = {
       if (e instanceof SimulateDesignError) {
         const codes = { file: 'FILE_TOO_LARGE', parse: 'INVALID_FILE', build: 'DESIGN_BUILD_FAILED',
           'no-motor': 'NO_MOTOR', flight: 'FLIGHT_FAILED' } as const;
-        return stampedJson({ error: { code: codes[e.kind], message: e.kind === 'build' ? warningEcho(e.message) : noteEcho(e.message),
+        const message = e.kind === 'flight' && e.cause instanceof AutoDelayCarrierIncompleteError
+          ? `Auto delay did not settle for ${warningName(e.cause.mountName)}: the carrier flight aborted or ended before landing. This API uses a fixed Maximum flight time of ${noticeNumber(MAX_API_FLIGHT_TIME_S, 6)} s. Open the file in ${APP_URL} to review the flight, adjust the time limit if it was reached, or choose a fixed delay.`
+          : e.message;
+        return stampedJson({ error: { code: codes[e.kind], message: e.kind === 'build' ? warningEcho(message) : noteEcho(message),
           ...(e.importNote ? { importNote: noteStrings(e.importNote) } : {}) } },
         { status: e.kind === 'file' ? 413 : e.kind === 'parse' ? 400 : 422 });
       }

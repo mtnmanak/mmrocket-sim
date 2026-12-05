@@ -414,6 +414,25 @@ it('r3-2 raw EX collisions receive stable id suffixes regardless of ordering', (
   expect(batchMotorNames([...motors].reverse())).toEqual(names);
 });
 
+it.each(['single', 'mixed'] as const)('S3a-b2 a %s no-liftoff row has no editor-loadout values at guide exit', async mode => {
+  const tree = clusterRocket('4-ring');
+  const mixed = mode === 'mixed';
+  const weak = entry('a', 'Fixture', 'Weak-A', '5');
+  const options = input(tree, {
+    candidates: mixed ? [weak, entry('b', 'Fixture', 'Weak-B', '5')] : [weak],
+    splits: mixed ? [splitClusterTree(tree, 'mount')!] : [], includeSingles: !mixed, autoDelay: false,
+  });
+  const out = await sweep(options, {
+    fetchSpec: fetchFrom({ a: curve('Weak-A', 0.001), b: curve('Weak-B', 0.002) }), nozzleFor: nozzles({}),
+  });
+  expect(out.rows).toHaveLength(1);
+  const row = out.rows[0]!;
+  expect(row.error).toBeUndefined();
+  expect(row.combo === true).toBe(mixed);
+  expect(row.run?.simWarnings?.some(w => w.message.includes('burned out without lifting'))).toBe(true);
+  expect(row.run).toMatchObject({ launchCG: null, launchCP: null, launchStaticMarginCal: null });
+}, 60_000);
+
 it('J23 keeps the single-mount ignition delay and matches Launch', async () => {
   const candidate = entry('a', 'Acme', 'E20', '5');
   const fly = vi.spyOn(flightRunner, 'flyLaunch');

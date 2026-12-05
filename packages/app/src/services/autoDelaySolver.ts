@@ -116,6 +116,15 @@ function refuse(mounts: readonly DelayMount[], reason: string): never {
   throw new Error(`Auto delay did not settle for ${mounts.map((m) => noteField(m.mountName)).join(', ')}: ${reason}. Choose a fixed delay and Launch again.`);
 }
 
+export class AutoDelayCarrierIncompleteError extends Error {
+  readonly mountName: string;
+  constructor(mountName: string) {
+    super(`Auto delay did not settle for ${noteField(mountName)}: the carrier flight aborted or ended before landing; check Maximum flight time and increase it if the flight reached that limit. Choose a fixed delay and Launch again.`);
+    this.name = 'AutoDelayCarrierIncompleteError';
+    this.mountName = mountName;
+  }
+}
+
 /** Highest completed altitude peak in the carrier's trace, including inherited ascent. */
 function targetFor(result: FlightResult, mount: DelayMount): Omit<MountDelayRecord, keyof DelayMount | 'flownDelay'> {
   const branches = result.delayProbe?.version === 1 ? result.delayProbe.branches : undefined;
@@ -125,7 +134,7 @@ function targetFor(result: FlightResult, mount: DelayMount): Omit<MountDelayReco
   const b = carriers[0]!;
   const ground = b.events.find((e) => e.type === 'GROUND_HIT')?.time;
   if (!finite(ground) || b.events.some((e) => e.type === 'SIM_ABORT' || e.type === 'EXCEPTION')) {
-    return refuse([mount], 'the carrier flight aborted or ended before landing; check Maximum flight time and increase it if the flight reached that limit');
+    throw new AutoDelayCarrierIncompleteError(mount.mountName);
   }
   if (b.events.some((e) => e.type === 'RECOVERY_DEVICE_DEPLOYMENT')) return refuse([mount], 'recovery was active in the target probe');
   if ((branches.indexOf(b) > 0 && !b.parentId)

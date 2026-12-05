@@ -35,8 +35,9 @@ it('126 uses browser diameter fit, source bore class, and the exact mount length
   const plan = otherMountPlan(design, { source: motor }, 'source');
   expect(fitsMount(54, { diameter: 75 })).toBe(false);
   expect(plan.targets.map(t => t.id)).toEqual(['exact', 'unlimited']);
-  expect(plan.skipped).toEqual([{ name: 'short', reason: 'short', limit: motor.spec.length - 1e-8 }, { name: 'narrow', reason: 'narrow' },
-    { name: 'other bore', reason: 'bore' }, { name: 'zero', reason: 'short', limit: 0 }]);
+  expect(plan.skipped).toEqual([{ id: 'short', name: 'short', reason: 'short', limit: motor.spec.length - 1e-8 },
+    { id: 'narrow', name: 'narrow', reason: 'narrow' }, { id: 'other bore', name: 'other bore', reason: 'bore' },
+    { id: 'zero', name: 'zero', reason: 'short', limit: 0 }]);
 });
 
 it('126 compares catalogue/EX identity, flown spec and delay, independently of object key order', () => {
@@ -161,7 +162,7 @@ it('round 3 uses the browser length slack and rejects a genuinely longer motor',
   expect(plan.skipped).toMatchObject([{ name: 'short', reason: 'short', limit: 0.4 - 2e-9 }]);
 });
 
-it('round 3 uses rounded bores consistently for eligibility and offer invalidation', () => {
+it('uses exact bores consistently for eligibility and offer invalidation', () => {
   const design = tree([mount('target', 0.0773), mount('outside', 0.0776)]);
   design.components[0]!.children![0] = mount('source', 0.0764);
   const initial = otherMountShape(design, 'source');
@@ -169,9 +170,6 @@ it('round 3 uses rounded bores consistently for eligibility and offer invalidati
     targets: [{ id: 'target' }], skipped: [{ name: 'outside', reason: 'bore' }],
   });
   design.components[0]!.children![1] = mount('target', 0.07749);
-  expect(otherMountShape(design, 'source')).toBe(initial);
-  expect(otherMountPlan(design, { source: motor }, 'source').targets.map(t => t.id)).toEqual(['target']);
-  design.components[0]!.children![1] = mount('target', 0.0776);
   expect(otherMountShape(design, 'source')).not.toBe(initial);
   expect(otherMountPlan(design, { source: motor }, 'source').targets).toEqual([]);
 });
