@@ -21,7 +21,7 @@ import { rulerLayout } from '../services/rulerTicks.js';
 import { NumField } from './NumField.js';
 import { MAX_DIMENSION_M } from '../tree/schema.js';
 import {
-  formatStability, hasAerodynamicForce, shownCp, shownStability, stabilityState,
+  formatStability, hasAerodynamicForce, hasLoadedCg, shownCp, shownStability, stabilityState,
   type StabilityState,
 } from '../services/simReport.js';
 import { stabilityReadout } from './stabilityWording.js';
@@ -601,13 +601,13 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
 
   const aero = !!info && hasAerodynamicForce(info);
   const showLoadout = completeLoadout && !exportData?.omittedMotors?.length;
-  const cgX = info && showLoadout ? ctx.x0 + info.cg * scale : null;
+  const cgX = info && showLoadout && hasLoadedCg(info) ? ctx.x0 + info.cg * scale : null;
   // No aerodynamic normal force = no CP, only the kernel's 0: drawn, that was a
   // red CP marker and callout at the front of a bare body tube — a violently
   // unstable-looking rocket beside tiles saying "no lift yet" (audit
   // 2026-09-22). The margin text already needed the force; now the CP does too.
   const cpX = info && aero && showLoadout ? ctx.x0 + shownCp(info) * scale : null;
-  const stab = info && aero && showLoadout ? stabilityState(shownStability(info)) : null;
+  const stab = info && aero && cgX !== null ? stabilityState(shownStability(info)) : null;
   // One builder for both views — components/stabilityWording.ts. The 3D
   // callout printed the bare number until v0.105, so the whole verdict rode on
   // colour there while this view spelled it out.

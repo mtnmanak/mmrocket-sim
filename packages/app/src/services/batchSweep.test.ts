@@ -88,7 +88,7 @@ import { diffCatalogue } from './catalogueOverlay.js';
 import type { NozzleEntry } from './nozzleDb.js';
 import { defaultDelay, delayOptions, fetchMotorSpec } from './thrustcurve.js';
 import { changedSinceRun, commentLevelsAlign, commentsOf, motorDataKeyOf, motorSetKeyOf, recommendDelay, runMatchesDesign, storedSimCost } from './simReport.js';
-import { deriveLaunchInputs, designBuildInputOf, hardwareDeltaKgOf, physicsKeyOf, provenanceKeyOf, type DesignState } from './designDerivation.js';
+import { assignedMotorsOf, deriveLaunchInputs, designBuildInputOf, hardwareDeltaKgOf, physicsKeyOf, provenanceKeyOf, type DesignState } from './designDerivation.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
 import { flownSpec, LEGACY_PAD_MASS_KEY, motorIdentity } from './hardwareMass.js';
 import { padMassSetKey } from './configSync.js';
@@ -371,6 +371,139 @@ function input(tree: RocketTree, over: Partial<BatchSweepInput> = {}): BatchSwee
 
 const sweep = (inp: BatchSweepInput, deps: Partial<BatchSweepDeps>, signal = new AbortController().signal) =>
   runBatchSweep(inp, { signal }, { yieldToUi: noYield, ...deps });
+
+it.each(['never', 'burnout', 'ejectioncharge'] as const)('S7a-g3 excludes a kept mount with default %s ignition from its stage exit', async event => {
+  const tree = { ...rocket({ sideMount: true }), ignitionDefaults: { side: { event, delay: 0 } } };
+  const result = await sweep(input(tree, {
+    candidates: [entry('cat', 'Acme', 'E22', '5')], autoDelay: false,
+    mounts: [MOUNT, { ...MOUNT, id: 'side', label: 'Side' }],
+    assignedMotors: { side: curve('E20') }, assignedMotorIds: { side: 'kept' },
+  }), { fetchSpec: fetchFrom({ cat: curve('E22') }), nozzleFor: nozzles({ cat: 0.04, kept: 0.03 }) });
+  expect(result.rows[0]?.exitM).toBeCloseTo(0.04, 12);
+  expect(result.rows[0]?.run?.batchMounts?.find(m => m.mountId === 'side')?.ignition).toBe('never');
+}, 60_000);
+
+it('S7a-g3 runs both Classic Extended Barrowman Batch passes without the nozzle chunk', async () => {
+  const tree = clusterRocket('4-ring');
+  tree.components[0]!.children![1]!.children!.push({
+    type: 'innertube', id: 'side', length: 0.2, outerRadius: 0.0125, thickness: 0.0005, motorMount: true,
+  });
+  const result = await sweep(input(tree, {
+    model: 'eb', autoDelay: false,
+    launch: { ...DEFAULT_CONDITIONS, maxFlightTimeS: 5 },
+    mounts: [MOUNT, { ...MOUNT, id: 'side', label: 'Kept' }],
+    assignedMotors: { side: curve('E20') }, assignedMotorIds: { side: 'kept' },
+    candidates: [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')],
+    splits: [splitClusterTree(tree, 'mount')!],
+  }), {
+    fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }),
+    nozzleFor: async () => { throw new Error('Nozzle chunk did not load'); },
+  });
+  expect(result.rows).toHaveLength(3);
+  expect(result.rows.every(row => row.run && row.exitM === null && !row.run.nozzleStages)).toBe(true);
+  expect(result.rows.every(row => row.run?.batchMounts?.some(m => m.mountId === 'side' && m.role === 'kept' && m.ignition !== 'never'))).toBe(true);
+}, 60_000);
+
+it('S7a-g3 keeps a Classic EB Batch flight current with a published exit', async () => {
+  const tree = rocket();
+  const launch = { ...DEFAULT_CONDITIONS, maxFlightTimeS: 5 };
+  const candidate = entry('cat', 'Acme', 'E22', '5');
+  const motor = loadedMotor('cat', 'E22');
+  const assigned: [string, MountMotor][] = [['mount', motor]];
+  const flownTree = withFlownNozzles(tree, stageMotors(tree, assigned), () => 0.04).tree;
+  expect(physicsKeyOf(flownTree.components)).not.toBe(physicsKeyOf(tree.components));
+  const current = provenanceKeyOf({
+    tree: flownTree, assigned, physicsKey: physicsKeyOf(flownTree.components), hardwareDeltaKg: 0, launch,
+    aero: { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false },
+  });
+  const { rows } = await sweep(input(tree, {
+    launch, model: 'eb', autoDelay: false, candidates: [candidate],
+    assignedMountMotors: { mount: motor }, assignedMotors: { mount: motor.spec }, assignedMotorIds: { mount: 'cat' },
+  }), { fetchSpec: fetchFrom({ cat: motor.spec }), nozzleFor: nozzles({ cat: 0.04 }) });
+  expect(rows[0]?.exitM).toBeNull();
+  expect(rows[0]?.run?.designKey).toBe(current.designKey);
+  expect(changedSinceRun(rows[0]!.run!, current)).not.toContain('the design');
+}, 60_000);
+
+it('S7a-g3 keys three Classic EB exits like Launch when Batch puts kept motors first', async () => {
+  const tree = rocket({ sideMount: true });
+  const tubes = tree.components[0]!.children![1]!.children!;
+  tubes.push({ ...tubes.find(tube => tube.id === 'side')!, id: 'third' });
+  const mounts = [MOUNT, { ...MOUNT, id: 'side', label: 'Side' }, { ...MOUNT, id: 'third', label: 'Third' }];
+  const launch = { ...DEFAULT_CONDITIONS, maxFlightTimeS: 5 };
+  const mountMotors = {
+    mount: loadedMotor('a', 'E20'), side: loadedMotor('b', 'E22'), third: loadedMotor('c', 'E24'),
+  };
+  const exits = new Map([['a', 0.010], ['b', 0.011], ['c', 0.014]]);
+  const assigned = assignedMotorsOf(mountMotors, motorMounts(tree));
+  const flownTree = withFlownNozzles(tree, stageMotors(tree, assigned), id => exits.get(id) ?? null).tree;
+  const current = provenanceKeyOf({
+    tree: flownTree, assigned, physicsKey: physicsKeyOf(flownTree.components), hardwareDeltaKg: 0, launch,
+    aero: { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false },
+  });
+  const fly = vi.spyOn(flightRunner, 'flyLaunch');
+  const { rows } = await sweep(input(tree, {
+    launch, mounts, model: 'eb', autoDelay: false, candidates: [entry('a', 'Acme', 'E20', '5')],
+    assignedMountMotors: mountMotors, assignedMotorIds: batchMotorIds(mountMotors),
+    assignedMotors: Object.fromEntries(assigned.map(([id, motor]) => [id, motor.spec])),
+  }), { fetchSpec: fetchFrom({ a: mountMotors.mount.spec }), nozzleFor: nozzles(Object.fromEntries(exits)) });
+  expect(fly.mock.calls[0]?.[1].assigned.map(([id]) => id)).toEqual(['side', 'third', 'mount']);
+  expect(rows[0]?.exitM).toBeNull();
+  const run = rows[0]!.run!;
+  expect(run.designKey).toBe(current.designKey);
+  expect(changedSinceRun(run, current)).not.toContain('the design');
+}, 60_000);
+
+it('S7a-g3 keys a Classic EB mixed flight like Launch with the same separate mounts', async () => {
+  const setup = separateRing();
+  const split = batchRingSplits(setup.tree, setup.mounts).halves!;
+  const launch = { ...DEFAULT_CONDITIONS, maxFlightTimeS: 5 };
+  const exits = { a: 0.01, b: 0.012 };
+  const fly = vi.spyOn(flightRunner, 'flyLaunch');
+  const { rows } = await sweep(input(setup.tree, {
+    ...setup, launch, model: 'eb', autoDelay: false, includeSingles: false, splits: [split],
+    candidates: [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')],
+  }), { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles(exits) });
+  expect(rows).toHaveLength(2);
+  expect(fly).toHaveBeenCalledTimes(rows.length);
+  rows.forEach((row, i) => {
+    const assigned = fly.mock.calls[i]![1].assigned.map(([id, motor]): [string, MountMotor] => [id, motor]);
+    const tree = withFlownNozzles(setup.tree, stageMotors(setup.tree, assigned), id => id === 'a' ? exits.a : exits.b).tree;
+    const key = provenanceKeyOf({
+      tree, assigned, physicsKey: physicsKeyOf(tree.components), hardwareDeltaKg: 0, launch,
+      aero: { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false },
+    });
+    expect(row.exitM).toBeNull();
+    expect(row.run?.designKey).toBe(key.designKey);
+  });
+}, 60_000);
+
+it('BH-11 refuses a staged Batch before building its sweep handles', async () => {
+  const tree = rocket();
+  tree.components.push({ type: 'stage', id: 'bottom', children: [
+    { type: 'bodytube', id: 'lower-tube', length: 0.2, outerRadius: 0.05 },
+  ] });
+  await expect(sweep(input(tree), {})).rejects.toThrow(/one stage/i);
+});
+
+it('BH-5 exports every installed motor and lists kept motors that ignite', async () => {
+  const s = separateRing();
+  const target = s.mounts[0]!;
+  const kept = s.mounts.slice(1);
+  const { rows } = await sweep(input(s.tree, {
+    target, mounts: s.mounts, autoDelay: false, candidates: [entry('a', 'Acme', 'E20', '5')],
+    assignedMotors: Object.fromEntries(kept.map(m => [m.id, curve('E22')])),
+    assignedMotorIds: Object.fromEntries(kept.map(m => [m.id, 'kept'])),
+  }), { fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: nozzles({}) });
+  const run = rows[0]?.run;
+  expect(run).toBeDefined();
+  expect(run?.boosterMotors).toHaveLength(3);
+  expect(run?.boosterMotors?.every(label => label.includes('E22'))).toBe(true);
+  const table = runsToTable([run!]);
+  expect(table.rows[0]?.[table.headers.indexOf('Motors (cluster)')]).toBe(4);
+  expect(table.rows[0]?.[table.headers.indexOf('Motor count scope')]).toBe('installed in complete flight');
+  expect(String(table.rows[0]?.[table.headers.indexOf('Other motors')]).split('; ')).toHaveLength(3);
+}, 60_000);
 
 it('J10 a single-target sweep retains its typed nozzle exit', async () => {
   const tree = rocket({ nozzleExitDiameter: 0.01, sideMount: true, deployEvent: 'apogee' });
@@ -942,6 +1075,18 @@ it('rail-needed sweep timing control: three fixed-delay motors, one flight each'
 }, 30000);
 
 describe('per-mount policy plumbing', () => {
+  it('S7a-b1 retains a Never motor on Auto without probing its delay', async () => {
+    const tree = rocket({ sideMount: true });
+    const { rows } = await sweep(input(tree, {
+      autoDelay: false, candidates: [entry('a', 'Acme', 'E20', '5')],
+      mounts: [MOUNT, { ...MOUNT, id: 'side', label: 'Side' }],
+      assignedMotors: { side: curve('E22') }, assignedAutoDelays: { side: true },
+      assignedIgnitions: { side: { event: 'never', delay: 0 } },
+    }), { fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: nozzles({}) });
+    expect(rows[0]?.run?.delayResolution).toMatchObject({ probes: 0 });
+    expect(rows[0]?.run?.batchMounts?.find(m => m.mountId === 'side')).toMatchObject({ role: 'kept', ignition: 'never' });
+  }, 60_000);
+
   function fakeTelemetry() {
     const baseline = OrkRocket.buildTree(engineTree(rocket()));
     baseline.setMotorById('mount', curve('E20'));
@@ -2562,6 +2707,14 @@ describe('152 identical-tube mirror reduction', () => {
     motorMounts(s.tree)[1]!['color'] = '#abcdef';
     expect(batchMirrorReason(s.tree, s.targetMountIds, {}, settings)).toBeNull();
   });
+  it('BH-9 accepts roundoff in tube geometry without changing the symmetry criteria', () => {
+    const s = setup();
+    const tube = motorMounts(s.tree)[1]!;
+    tube['radialPosition'] = 0.05656839999999999;
+    const ring = motorMounts(s.tree);
+    ring.filter(t => t !== tube).forEach(t => { t['radialPosition'] = 0.0565684; });
+    expect(batchMirrorReason(s.tree, s.targetMountIds, {}, settings)).toBeNull();
+  });
   it.each(([
     ['component kind', (s: ReturnType<typeof setup>) => { motorMounts(s.tree)[1]!.type = 'bodytube'; }, 'same body tube'],
     ['inner diameter', (s: ReturnType<typeof setup>) => { motorMounts(s.tree)[1]!['thickness'] = 0.0006; }, 'inner diameters'],
@@ -2808,6 +2961,9 @@ it('Round 5 refuses an oversized candidate on a narrower matching target before 
   expect(refused.rows[0]!.run).toBeUndefined();
   expect(refused.rows[0]!.error).toContain('Motor diameter does not fit Narrow MMT');
   expect(fly).not.toHaveBeenCalled();
+  const assumed = await sweep({ ...inp, mounts: [mounts[0]!, { ...mounts[1]!, boreAssumed: true }] }, deps);
+  expect(assumed.rows[0]!.error).toBeUndefined();
+  expect(assumed.rows[0]!.run!.batchMounts?.find(m => m.mountId === 'side')?.role).toBe('candidate');
   const off = await sweep({ ...inp, targetMountIds: undefined }, deps);
   expect(off.rows[0]!.error).toBeUndefined();
   expect(off.rows[0]!.run!.batchMounts?.find(m => m.mountId === 'side')?.role).toBe('empty');

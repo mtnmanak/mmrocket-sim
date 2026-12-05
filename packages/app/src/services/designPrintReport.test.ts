@@ -43,6 +43,29 @@ it.each([
   expect(body.querySelector('[aria-label="Per-mount ejection delays"]')).toBeNull();
 });
 
+it('S13b-g7 prints the count scope for a multiple-mount candidate', () => {
+  const body = doc(designPrintHtml({ ...input, run: {
+    ...run, batch: true, batchTargetMountIds: ['a', 'b', 'c', 'd'], motorCount: 4,
+  } }));
+  expect(body.textContent).toContain('Motor count (installed in candidate mounts): 4');
+});
+
+it('S8-b1 prints CP while the zero-mass design has no CG or margin', () => {
+  const body = doc(designPrintHtml({ ...input, run: null, withMotors: false, info: { ...info, mass: 0, massEmpty: 0 } }));
+  expect(body.textContent).toContain('CP 6.693 in from nose tip');
+  expect(body.textContent).toContain('CG and margin unavailable');
+});
+
+it.each(['centeringring', 'bulkhead'])('S13b-2 prints the imported %s copy count', type => {
+  const design = importOrk(`<openrocket version="1.10"><rocket><subcomponents><stage><subcomponents>
+    <bodytube><radius>0.03</radius><length>0.5</length><subcomponents><${type}><name>Repeated</name>
+    <length>0.005</length><instancecount>3</instancecount><instanceseparation>0.1</instanceseparation>
+    </${type}></subcomponents></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`);
+  const body = doc(designPrintHtml({ ...input, tree: design.tree }));
+  const part = [...body.querySelectorAll<HTMLTableRowElement>('tbody tr')].find(r => r.cells[0]?.textContent?.startsWith('Repeated'));
+  expect(part?.cells[3]?.textContent).toBe('3');
+});
+
 it('ADV r2 prints unavailable fixed advice with the same reason as the screen', () => {
   const resolution = testResolution([['fixed', testMotor(false, 5)]], [5]);
   const body = doc(designPrintHtml({ ...input, run: { ...run, delayResolution: resolution } }));

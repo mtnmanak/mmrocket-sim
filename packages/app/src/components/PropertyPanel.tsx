@@ -37,12 +37,14 @@ import { finMeshOmissionNotice, shroudWidthNotice } from '../services/meshExport
 import { finTabFit, shoulderFit } from '../tree/fitHelpers.js';
 import { ventLimit } from '../tree/canopyVent.js';
 import { num, numOpt } from '../tree/nodeNum.js';
+import { lineInstanceCount } from '../tree/counts.js';
 import { effectiveRailButtonHeights } from '../tree/numericFieldRules.js';
 import { isChunkLoadError } from './View3DBoundary.js';
 import { CHUNK_LOAD_GUIDANCE } from '../services/lazyLoadFailure.js';
 import { KERNEL_DEFAULT_MATERIALS, kernelDefault, kernelNum } from '../tree/kernelDefaults.js';
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
 import { RAIL_BUTTON_AFT_GAP, railButtonPlacement } from '../services/railButtonPlacement.js';
+import { hasLoadedCg } from '../services/simReport.js';
 
 /**
  * Selects whose displayed value is not simply "the stored key or a default",
@@ -1347,6 +1349,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
     );
   };
 
+  const ringCopies = node.type === 'centeringring' || node.type === 'bulkhead' ? lineInstanceCount(node) : 1;
   return (
     <div className="panel">
       <h2 className="field-label-help">{DISPLAY_NAME[node.type]} <GlossaryHelp term={componentTerm(node.type)} label={DISPLAY_NAME[node.type]} /></h2>
@@ -1355,6 +1358,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           this component: {fmtSi('length', lengthSym, info.length, 3)} {lengthSym}
           {' · '}{fmtSi('mass', massSym, info.mass)} {massSym}
           {node.type.endsWith('finset') ? ' (all fins)' : ''}
+          {ringCopies > 1 ? ` (all ${ringCopies} copies)` : ''}
           {info.sectionMass > info.mass + 1e-9 && (
             <> · {fmtSi('mass', massSym, info.sectionMass)} {massSym} with children</>
           )}
@@ -1452,7 +1456,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           let svg: string;
           try {
             svg = finTemplateSvg(node, tree.name ?? 'Rocket', solidContextFor(tree, node),
-              format === 'svg-transparent' ? 'transparent' : 'white', prefs.units);
+              format === 'svg-transparent' ? 'transparent' : 'white', prefs.units, tree);
           } catch {
             setExportNote('Could not export this fin template. Check the outline in the fin editor before exporting.');
             return;
@@ -1651,6 +1655,12 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           📍 Auto-place rail buttons
         </button>;
         if (!rocketInfo || !info || !parent || parent === 'stage') return null;
+        if (!hasLoadedCg(rocketInfo)) return <button className="file-btn" style={{ marginTop: 6, width: '100%' }} disabled
+          title={rocketInfo.mass === 0
+            ? 'A design with zero loaded mass has no CG. Place the buttons by hand.'
+            : 'The loaded CG is unavailable. Place the buttons by hand.'}>
+          📍 Auto-place rail buttons
+        </button>;
         const at = railButtonPlacement(node, {
           rocketLength: rocketInfo.length, cg: rocketInfo.cg, positionX: info.positionX, parentLength: parentLenSi,
         });

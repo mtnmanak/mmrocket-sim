@@ -51,11 +51,11 @@ it('J4 r3 names a whitespace-only blocking stage consistently', () => {
   expect(host.textContent).toContain('Pin “Stage” to my measured mass & CG');
 });
 
-const show = (measured: MeasuredFigures, block?: { blockedBy: { name?: string; kind?: 'mass' | 'cg' }; onPinStage?: () => void }) =>
+const show = (measured: MeasuredFigures, block?: { blockedBy: { name?: string; kind?: 'mass' | 'cg' }; onPinStage?: () => void }, bareMassKg = 1) =>
   act(() => root.render(
     <PrefsProvider>
       <MeasuredMassBox
-        bareMassKg={1}
+        bareMassKg={bareMassKg}
         bareCgM={0.5}
         rocketLengthM={1}
         hasAllowance={false}
@@ -73,6 +73,13 @@ const field = (label: string) =>
   [...host.querySelectorAll('input')].find((i) => i.getAttribute('aria-label')?.startsWith(label))!;
 const massBox = () => field('Measured mass');
 const cgBox = () => field('Measured CG from nose tip');
+
+it('S8-b1 leaves the computed CG and delta unavailable for zero computed mass', () => {
+  show({ massKg: 1, cgM: 0.6 }, undefined, 0);
+  const cg = [...host.querySelectorAll('.measured-compare dt')].find(term => term.textContent === 'Computed CG');
+  expect(cg?.nextElementSibling?.textContent?.trim()).toBe('—');
+  expect(cgBox().placeholder).toBe('');
+});
 
 /** Native setter + input event — how React sees a real keystroke. */
 const type = (input: HTMLInputElement, text: string) => act(() => {

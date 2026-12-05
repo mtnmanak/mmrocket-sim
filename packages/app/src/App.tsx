@@ -150,7 +150,7 @@ import {
 import {
   AERO_MODEL_CHANGED, aeroModelLabel, changedSinceRun, commentsOf,
   currentModelLabel, formatRunLabel, formatRunWhenProse, formatStability, describeRunChanges,
-  hasAerodynamicForce, shownStability, runMatchesDesign, runMatchesModel,
+  hasAerodynamicForce, hasLoadedCg, shownStability, runMatchesDesign, runMatchesModel,
   storedSimCost,
   type DesignMatchKey, type MotorMeta, type SimRun,
 } from './services/simReport.js';
@@ -189,6 +189,7 @@ import { meshExportNotes } from './services/meshExportNotes.js';
 import { addNewComponent } from './services/addComponent.js';
 import { convertShrouds, type ShroudCandidate } from './tree/shroudConvert.js';
 import { mountBore } from './tree/scaleRocket.js';
+import { hasAssumedMotorBore } from './services/assumedBore.js';
 import { designNotices, type HeldNote } from './services/notices.js';
 import { groupOf, groupText, highestTier, tierLines, withoutLines, noteFlags, type ImportNote, type NoteGroup } from './services/importNotes.js';
 import { motorFitWarnings } from './services/motorFitWarnings.js';
@@ -4641,14 +4642,16 @@ export function App() {
           // (the owner's Darkstar) needs the RING selectable, not just the primary.
           mounts={namedBatchMounts(mounts.map(m => ({ node: m, mountName: mountName(m) }))).map(({ node: m, mountName: displayName }) => {
             const { mNode, count: motorCount } = mountCardData.get(m.id!)!;
+            const boreAssumed = !!mNode && hasAssumedMotorBore(mNode);
             // Every motor a candidate fires on this mount: the cluster times any
             // enclosing pod set or strap-on ring (audit 2026-09-22, row 351). It
             // feeds the candidate's equivalent stage exit (exitForCandidate), so
             // the cluster alone gave three pods one pod's nozzle.
             return {
               id: m.id!,
-              label: `${displayName} (⌀ ${classLabel(diameterClass(mountDiaMm(mNode)))} mm${motorCount > 1 ? ` ×${motorCount}` : ''})`,
+              label: `${displayName} (⌀ ${classLabel(diameterClass(mountDiaMm(mNode)))} mm${boreAssumed ? ' estimated' : ''}${motorCount > 1 ? ` ×${motorCount}` : ''})`,
               diameterMm: mountDiaMm(mNode),
+              boreAssumed,
               motorCount,
               maxMotorLengthM: motorLengthLimit(mNode),
             };
@@ -4791,13 +4794,14 @@ export function App() {
                   // show — see hasAerodynamicForce. Passing null gives the
                   // neutral glyph rather than a green tick.
                   const hasAero = completeLoadout && hasAerodynamicForce(built.info);
+                  const hasCg = hasLoadedCg(built.info);
                   const { glyph, cls, label } = stabilityGlyphClass(
-                    hasAero ? shownStability(built.info) : null);
+                    hasAero && hasCg ? shownStability(built.info) : null);
                   return (
                     <span className={`vitals-value ${cls}`}>
-                      <span aria-hidden="true">{glyph}</span><span className="sr-only">{label}; stable band 1–3 cal. </span> {hasAero
+                      <span aria-hidden="true">{glyph}</span><span className="sr-only">{label}; stable band 1–3 cal. </span> {hasAero && hasCg
                         ? formatStability(built.info, prefs.stabilityUnit)
-                        : completeLoadout ? 'no lift yet' : 'unavailable — motor omitted from build'}
+                        : completeLoadout ? (hasCg ? 'no lift yet' : 'unavailable — no center of gravity') : 'unavailable — motor omitted from build'}
                     </span>
                   );
                 })()}
@@ -5521,6 +5525,7 @@ export function App() {
                       return knownUnlitIgnition(ignition?.event, !hasIgnitionSourceStage(flightTree, m.id!)) ? null : zeroDelayRecoveryAdvice(flightTree, m.id!, delay, auto);
                     }}
                     mountDiameterMm={mountDiaMm(mNode)}
+                    boreAssumed={!!mNode && hasAssumedMotorBore(mNode)}
                     fileMotorIds={Array.isArray(mNode?.['fileMotorIds']) ? mNode['fileMotorIds'].filter((id): id is string => typeof id === 'string') : undefined}
                     maxMotorLengthM={motorLengthLimit(mNode)}
                     selectedLabel={mm?.label ?? ''}

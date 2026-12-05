@@ -4,6 +4,7 @@ import { INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/unit
 import { motorLengthLimit } from '../tree/motorLength.js';
 import { estimateMotorRoom } from '../tree/motorRoom.js';
 import { mountBore } from '../tree/scaleRocket.js';
+import { hasAssumedMotorBore } from './assumedBore.js';
 import { findNode, motorMounts, mountName, updateNode } from '../tree/treeModel.js';
 import { fitsMount } from './motorDb.js';
 import { noteField, noteText } from './noteField.js';
@@ -26,8 +27,7 @@ export function motorFitWarnings(tree: RocketTree, motors: readonly (readonly [s
         + 'The motor may hit parts inside the rocket; the simulation does not model this collision.'),
     });
     const bore = mountBore(mount);
-    const assumedBore = mount['boreAssumed'] === true && mount['filled'] !== true && mount['caseAirframe'] !== true;
-    if (!assumedBore && !fitsMount(bore * 1000, { diameter: motor.spec.diameter * 1000 })) warnings.push({
+    if (!hasAssumedMotorBore(mount) && !fitsMount(bore * 1000, { diameter: motor.spec.diameter * 1000 })) warnings.push({
       key: 'MOTOR_TOO_WIDE', priority: 'NORMAL',
       message: noteText(`${name}: motor diameter ${dimension(motor.spec.diameter, bore)} exceeds the mount bore ${dimension(bore)}. `
         + 'The real rocket could not be built this way. The simulation still flies this motor and does not model the interference.'),

@@ -94,6 +94,20 @@ it('S3b-g2 scopes Launch catalogue fields beside the complete loadout', () => {
   expect(table.rows.map(r => r[at('Motor metadata scope')])).toEqual(['Reported motor: M1780NT', '']);
 });
 
+it('S13b-g7 drops invalid saved target IDs and keeps real multi-mount scope', () => {
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([
+    row('string', { batch: true, batchTargetMountIds: 'ab' as never }),
+    row('mixed', { batch: true, batchTargetMountIds: ['a', 7] as never }),
+    row('duplicate', { batch: true, batchTargetMountIds: ['a', 'a'] }),
+    row('valid', { batch: true, batchTargetMountIds: ['a', 'b'] }),
+  ]));
+  const loaded = loadRuns();
+  expect(loaded.map(r => r.batchTargetMountIds)).toEqual([undefined, undefined, undefined, ['a', 'b']]);
+  const table = runsToTable(loaded);
+  expect(table.rows.map(r => r[table.headers.indexOf('Motor count scope')]))
+    .toEqual(['candidate group', 'candidate group', 'candidate group', 'installed in candidate mounts']);
+});
+
 it('appends batch tail columns shared by CSV and XLSX, preserving all previous positions', () => {
   const table = runsToTable([row('batch', { batch: true, batchMounts: mounts }), row('ordinary', { batchMounts: mounts }), row('legacy', { batch: true })]);
   expect(table.headers.slice(0, -6)).toEqual([
@@ -117,12 +131,13 @@ it('appends batch tail columns shared by CSV and XLSX, preserving all previous p
   ]);
   expect(table.headers.slice(-6)).toEqual(['Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Motor metadata scope', 'Deployment velocity source']);
   expect(table.rows.map(r => r.slice(-6, -4))).toEqual([['MMT 1', 'K1499N in MMT 2'], ['', ''], ['', '']]);
-  expect(table.rows[0]?.[table.headers.indexOf('Motors (cluster)')]).toBe(1);
+  expect(table.rows[0]?.[table.headers.indexOf('Motors (cluster)')]).toBe(2);
+  expect(table.rows[0]?.[table.headers.indexOf('Other motors')]).toBe('K1499N');
   expect(table.rows[0]?.[table.headers.indexOf('Flight config')]).toBe('Batch · M1780NT in MMT 1; K1499N in MMT 2');
   expect(table.rows[2]?.[table.headers.indexOf('Flight config')]).toBe('');
   const csv = runsToCsv([row('batch', { batch: true, batchMounts: mounts })]).split('\n');
   expect(csv[0]).toBe(table.headers.join(','));
-  expect(csv[1]?.endsWith(',MMT 1,K1499N in MMT 2,candidate group,CG: unavailable; CP: unavailable; Static margin: unavailable,,')).toBe(true);
+  expect(csv[1]?.endsWith(',MMT 1,K1499N in MMT 2,installed in complete flight,CG: unavailable; CP: unavailable; Static margin: unavailable,,')).toBe(true);
 });
 
 it('Round 2 keeps duplicate mount numbering across both export columns and rejects truthy flags', () => {

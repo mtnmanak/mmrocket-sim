@@ -1,7 +1,7 @@
 import type { StaticInfo } from '@online-openrocket/engine';
 import { fmtSi, type UnitSelection } from '../prefs/units.js';
 import { escapeXml } from './xmlUtil.js';
-import { formatStability, hasAerodynamicForce, shownCp } from './simReport.js';
+import { formatStability, hasAerodynamicForce, hasLoadedCg, shownCp } from './simReport.js';
 import { downloadBlob as saveBlob } from './saveFile.js';
 
 /**
@@ -56,14 +56,17 @@ export function dataHeaderLines(d: ExportData): string[] {
     // normal force at any roll angle the CP and the margin are artefacts, not
     // answers (hasAerodynamicForce): a bare tube printed "CP 0 mm, margin
     // -6.25 cal". The header now says "no lift yet", as the tiles do.
-    if (!incomplete) lines.push(hasAerodynamicForce(i)
-      ? `CG ${fmtSi('length', u.length, i.cg, 3)} ${u.length}, `
-        + `CP ${fmtSi('length', u.length, shownCp(i), 3)} ${u.length} from nose tip, `
-        // A printed template is read away from the app, so it carries BOTH
-        // forms rather than following the on-screen preference.
-        + `margin ${formatStability(i, 'both')}`
-      : `CG ${fmtSi('length', u.length, i.cg, 3)} ${u.length} from nose tip, `
-        + 'no CP or margin — no lift yet');
+    if (!incomplete) {
+      const cp = hasAerodynamicForce(i) ? `CP ${fmtSi('length', u.length, shownCp(i), 3)} ${u.length} from nose tip` : null;
+      if (hasLoadedCg(i)) {
+        const cg = `CG ${fmtSi('length', u.length, i.cg, 3)} ${u.length}`;
+        // A printed template carries both margin units.
+        lines.push(cp ? `${cg}, ${cp}, margin ${formatStability(i, 'both')}`
+          : `${cg} from nose tip, no CP or margin — no lift yet`);
+      } else {
+        lines.push(`${cp ?? 'no CP — no lift yet'}, CG and margin unavailable`);
+      }
+    }
   }
   lines.push(`MMRocket Sim v${d.appVersion} — ${new Date().toISOString().slice(0, 10)}`);
   return lines;

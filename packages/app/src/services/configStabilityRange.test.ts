@@ -46,17 +46,19 @@ describe('configuration stability range (N024)', () => {
     expect(cases[2]!.unavailable).toMatch(/unresolved motor/i);
   });
   it('uses the worst-plane margin, excludes absent force, and names the minimum', () => {
-    const base = { cp: 0.5, cpWorst: 0.3, cg: 0.2, refDiameter: 0.05, length: 1,
+    const base = { cp: 0.5, cpWorst: 0.3, cg: 0.2, mass: 1, refDiameter: 0.05, length: 1,
       stabilityCalibers: 6, stabilityCalibersWorst: 2, cna: 4, cnaWorst: 3 } as StaticInfo;
     const range = stabilityRange([
       { id: 'empty', label: 'Empty', info: { ...base, stabilityCalibersWorst: 3 } },
       { id: 'loaded', label: 'Heavy motor', info: base },
       { id: 'no-lift', label: 'Bare tube', info: { ...base, cna: 0, cnaWorst: 0 } },
+      { id: 'zero-mass', label: 'Mass override', info: { ...base, mass: 0 } },
     ]);
     expect(range.min?.cal).toBe(2);
     expect(range.max?.cal).toBe(3);
     expect(range.min?.label).toBe('Heavy motor');
     expect(range.cases[2]!.unavailable).toMatch(/normal force/i);
+    expect(range.cases[3]!.unavailable).toMatch(/center of gravity/i);
     expect(range.complete).toBe(false);
   });
   it('caches static results, invalidates motor mass and aero changes, and cancels between cases', async () => {

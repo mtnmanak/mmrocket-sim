@@ -1,11 +1,13 @@
 import type { AeroDiagnostics, StaticInfo } from '@online-openrocket/engine';
+import { hasLoadedCg } from './simReport.js';
 
 /** N022: retain the kernel's reported CP and worst-plane convention, in SI. */
-export function rollPlaneAnalysis(diagnostics: AeroDiagnostics, info: Pick<StaticInfo, 'cg' | 'refDiameter' | 'length'>) {
+export function rollPlaneAnalysis(diagnostics: AeroDiagnostics, info: Pick<StaticInfo, 'cg' | 'mass' | 'refDiameter' | 'length'>) {
   const defined = ([x, , , cna]: AeroDiagnostics['cp']) => x !== null && Number.isFinite(x)
     && cna !== null && Number.isFinite(cna) && Math.abs(cna) > 1e-8;
   const cp = diagnostics.cpByTheta.map((plane) => defined(plane) ? plane[0] : null);
-  const margin = cp.map((x) => x !== null && Number.isFinite(info.cg)
+  const loadedCg = hasLoadedCg(info);
+  const margin = cp.map((x) => x !== null && loadedCg
     && Number.isFinite(info.refDiameter) && info.refDiameter > 0 ? (x - info.cg) / info.refDiameter : null);
   const definedCp = cp.filter((x) => x !== null);
   // N022: a billionth of body length is below meaningful geometric precision,

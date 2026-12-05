@@ -5,7 +5,7 @@ import { OrbitControls as ThreeOrbitControls } from 'three-stdlib';
 import { OrbitControls } from '@react-three/drei';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RocketTree } from '@online-openrocket/engine';
+import type { RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { downloadImage } from '../services/schematicExport.js';
 import { Rocket3D } from './Rocket3D.js';
@@ -207,6 +207,20 @@ it('H1 follows the centre of a newly opened longer document without remounting',
   expect((r3fState as ReturnType<typeof fakeRenderer>).camera.position.x).toBeCloseTo(before.x + 1, 12);
 });
 
+it('S8-b1 shows only the available axis markers in the legend', () => {
+  const info = { mass: 0, cg: 0.2, cp: 0.3, cna: 2 } as StaticInfo;
+  const render = (mass: number) => act(() => root.render(
+    <PrefsProvider><Rocket3D tree={TREE} info={{ ...info, mass }} /></PrefsProvider>,
+  ));
+  const legend = () => [...host.querySelectorAll('p')].find(p => p.textContent?.includes('drag to rotate'))?.textContent;
+  render(0);
+  expect(legend()).toContain('● CP');
+  expect(legend()).not.toContain('● CG');
+  render(0.1);
+  expect(legend()).toContain('● CG');
+  expect(legend()).toContain('● CP');
+});
+
 /** Starts an 8K export and returns it, the encode still running. */
 const startExport = () => {
   let done!: Promise<void>;
@@ -216,7 +230,7 @@ const startExport = () => {
 
 describe('the 3D image export', () => {
   it('J4 r4 retains both live marker systems for an unresolved imported reference', () => {
-    const info = { cg: 0.2, cp: 0.3, cna: 2, stabilityCalibers: 2, refDiameter: 0.05, length: 0.4 } as never;
+    const info = { mass: 0.1, cg: 0.2, cp: 0.3, cna: 2, stabilityCalibers: 2, refDiameter: 0.05, length: 0.4 } as never;
     act(() => root.render(<PrefsProvider><Rocket3D tree={TREE} info={info}
       exportData={{ name: 'T', unresolvedMotors: ['Mount'] } as never} /></PrefsProvider>));
     const labels = (children: ReactNode): string[] => Children.toArray(children).flatMap(child => {

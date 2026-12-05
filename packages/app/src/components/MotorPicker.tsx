@@ -46,10 +46,11 @@ const QUICK_PICKS: ReadonlyArray<{ mfr: string; des: string; delay: number }> = 
 
 const pickLabel = (p: { mfr: string; des: string; delay: number }): string => `${p.mfr} ${p.des}-${p.delay}`;
 
-export function MotorPicker({ mountDiameterMm, maxMotorLengthM, selectedLabel, onSelect, beginSelection, loadedMotors, showQuickPicks, primaryControlId, recoveryAdviceFor, fileMotorIds }: {
+export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, selectedLabel, onSelect, beginSelection, loadedMotors, showQuickPicks, primaryControlId, recoveryAdviceFor, fileMotorIds }: {
   fileMotorIds?: readonly string[];
   recoveryAdviceFor?: (delay: number, auto: boolean) => string | null;
   mountDiameterMm: number;
+  boreAssumed?: boolean;
   /** Mount max motor length (SI m); null = no limit. */
   maxMotorLengthM: number | null;
   selectedLabel: string;
@@ -84,8 +85,8 @@ export function MotorPicker({ mountDiameterMm, maxMotorLengthM, selectedLabel, o
    */
   const picks = useMemo(() => QUICK_PICKS.filter((p) => {
     const db = findDbMotor(p.des, undefined, catalogue, p.mfr);
-    return db !== null && fitsMount(mountDiameterMm, db, catalogue);
-  }), [catalogue, mountDiameterMm]);
+    return db !== null && (boreAssumed || fitsMount(mountDiameterMm, db, catalogue));
+  }), [catalogue, mountDiameterMm, boreAssumed]);
   const offerPicks = showQuickPicks && picks.length > 0;
   const picksId = primaryControlId ?? ownPicksId;
 
@@ -186,6 +187,7 @@ export function MotorPicker({ mountDiameterMm, maxMotorLengthM, selectedLabel, o
           beginSelection={beginSelection}
           fileMotorIds={fileMotorIds}
           mountDiameterMm={mountDiameterMm}
+          boreAssumed={boreAssumed}
           maxMotorLengthM={maxMotorLengthM}
           onSelect={selectFromBrowser}
           onClose={() => setBrowsing(false)}

@@ -1,5 +1,5 @@
 import { recordedConfiguration, runConfigurationHeading, runConfigurationLabel, runStatus } from '../services/runConfiguration.js';
-import { batchLoadoutText, candidateDelayText, completeFlightMotorCount, flownLoadoutText, missingLaunchLoadoutDelayText, separatelyScopedMotorMetadata, unavailableBatchDelayText } from '../services/batchLoadout.js';
+import { batchLoadoutText, candidateDelayText, completeFlightMotorCount, flownLoadoutText, hasMultipleBatchTargets, missingLaunchLoadoutDelayText, separatelyScopedMotorMetadata, unavailableBatchDelayText } from '../services/batchLoadout.js';
 import { guideExitValueLabel } from '../services/guideExitValues.js';
 import type { DesignMatchKey } from '../services/simReport.js';
 import { deploymentRole, openingPolicy } from '../services/simReport.js';
@@ -508,7 +508,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
                   the count took in the pods (audit 2026-09-22, row 351). */}
               <Row label="Motors" value={run.motorCount === undefined ? (run.importedSummary ? '—' : '1 in primary mount/group')
                 : !Number.isFinite(run.motorCount) ? '—'
-                : run.batch === true && Array.isArray(run.batchTargetMountIds) && run.batchTargetMountIds.length > 1
+                : hasMultipleBatchTargets(run)
                   ? `${run.motorCount} installed in candidate mounts`
                   : run.batch === true || run.motorConfig ? `${run.motorCount} in candidate group`
                     : completeFlightMotorCount(run) ? `${run.motorCount} installed in complete flight`

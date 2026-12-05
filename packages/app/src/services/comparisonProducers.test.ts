@@ -1029,7 +1029,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'components/RecentDesignsDialog.tsx': reviewedCensus.app['components/RecentDesignsDialog.tsx'] - 1,
     'components/ScreenModeSwitch.tsx': 1,
     'components/RecoverySizingPanel.tsx': reviewedCensus.app['components/RecoverySizingPanel.tsx'] - 1,
-    'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1,
+    // S8-b2 labels estimated bores and selects the narrowest measured target.
+    // Motor-selection tests retain the existing measured diameter limit.
+    'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 2,
     'services/batchSweep.ts': reviewedCensus.app['services/batchSweep.ts'] + 2,
     // S6-3: "over HTTPS" is connection guidance, not a measured comparison.
     // browserSupport.test covers insecure HTTP versus missing APIs on secure origins.
@@ -1045,20 +1047,26 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // when mount records are unavailable. These are disclosure and markup
     // with no measured threshold. Batch print and export cases verify both.
     'services/designPrintReport.ts': reviewedCensus.app['services/designPrintReport.ts'] + 3,
+    // S8-b4 counts XML root-name syntax, with mismatched-suffix coverage.
+    'services/designFile.ts': reviewedCensus.app['services/designFile.ts'] + 1,
+    // S8-b1 replaces a header concatenation with a shared mass-availability check.
+    'services/schematicExport.ts': reviewedCensus.app['services/schematicExport.ts'] - 1,
     // IMP F4-4: two altitude notices name the paired main's converted height.
     // auditN6 covers positive, zero, negative, missing/unreadable heights and
     // malformed other fields. No comparison or validation tolerance changed.
     // IMP r3: 279 -> 280 adds a direct Altitude2 XML selector for its raw
     // last-readable token. Syntax/receipt only; raw spelling, repeated invalid
     // tags and nested-element regressions cover it. No threshold changed.
-    'services/rasaeroFile.ts': 280,
+    // S8-b4 adds prefixed-root fallback selectors. The inventory counts selector combinators.
+    'services/rasaeroFile.ts': 281,
     'services/orkFile.ts': 551,
     'services/designProvenance.ts': 6,
     'services/orkExtensions.ts': 19,
     // IMP r4: 311 -> 312 adds "outside and inside diameters" to the wall
     // conversion notice. This names source geometry, not a comparison limit;
     // importExport tests cover plate kinds, all three tube-ring kinds and ID 0.
-    'services/rocksimFile.ts': 312,
+    // S8-b4 adds explicit, conformance-covered RockSim root fallback selectors.
+    'services/rocksimFile.ts': 314,
     'services/rocksimMotorEvidence.ts': 3,
     'services/formatLoss.ts': 8,
     'services/noteExplanations.ts': 49,

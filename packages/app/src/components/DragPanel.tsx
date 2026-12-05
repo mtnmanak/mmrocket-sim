@@ -19,7 +19,7 @@ import { panelHeight, panZoomPlugin, plotIsZoomed, resetPlots } from '../chartPa
 import { formatReadout, tooltipPlugin } from '../chartTooltip.js';
 import { chartSummary, nameChartCanvas } from '../chartSummary.js';
 import { downloadBlob, stampedName } from '../services/fileName.js';
-import { aeroModelLabel, hasAerodynamicForce, shownCp } from '../services/simReport.js';
+import { aeroModelLabel, hasAerodynamicForce, hasLoadedCg, shownCp } from '../services/simReport.js';
 import { CP_AOA_DEGREES, dragTableCsv, sweepCp, type DragTableMeta } from '../services/dragTable.js';
 import { GestureHints } from './FlightCharts.js';
 import { rollPlaneAnalysis } from '../services/rollPlaneAnalysis.js';
@@ -261,9 +261,10 @@ function RollPlaneChart({ rocket, info, aoaDeg, cpView, lenUnit, machTop, modelL
       <Note as="p" tier="information" className="motor-db-meta">
         <strong>Sampling:</strong> {conditions}, 360 planes at {angleLabel(1, angleUnit)} steps. Angle of attack follows the CP chart above.
         {' '}Air: sea level at {noticeQuantity('temperature', 293.15, prefs.units)}, independent of the drag sweep&apos;s Conditions choice.
-        {' '}Launch CG: {noticeQuantity('length', info.cg, prefs.units)} from nose;
+        {' '}Launch CG: {hasLoadedCg(info) ? `${noticeQuantity('length', info.cg, prefs.units)} from nose` : 'unavailable'};
         {' '}launch mass: {noticeQuantity('mass', info.mass, prefs.units)}.
-        {' '}The margin uses this launch CG at every plane; CG changes as propellant burns.
+        {' '}{hasLoadedCg(info) ? 'The margin uses this launch CG at every plane; CG changes as propellant burns.'
+          : 'The roll-plane margin needs a defined launch CG.'}
         {' '}This is a diagnostic view; no flight changes. Roll-plane angle is the direction around the body, not roll rate.
         {aoaDeg > 0 && <> Above the fins&apos; stall angle the CP is not validated; the selector stops at {angleLabel(20, angleUnit)}.</>}
       </Note>

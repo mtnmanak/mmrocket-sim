@@ -13,13 +13,13 @@ import { guideExitValueSources } from './guideExitValues.js';
 import { formatWarning } from './simWarnings.js';
 import { loadoutBatch, recordedConfiguration, runConfigurationHeading } from './runConfiguration.js';
 import { dataHeaderLines, EXPORT_VARS } from './schematicExport.js';
-import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, formatStability, hasAerodynamicForce, describeRunChanges,
+import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, formatStability, hasAerodynamicForce, hasLoadedCg, describeRunChanges,
   runLabelText, STORED_DEPLOYMENT_SPEED_LABEL, type DeploymentReport, type SimRun, type StabilityUnit } from './simReport.js';
 import { escapeXml } from './xmlUtil.js';
 import { printDocument } from './printDocument.js';
 import { couplerRingFitNote } from '../components/ringFit.js';
 import { noteText } from './noteField.js';
-import { completeFlightMotorCount, delayReportMotorNames, flownLoadoutText, missingLaunchLoadoutDelayText, unavailableBatchDelayText, unlitMountIds, validBatchMounts } from './batchLoadout.js';
+import { completeFlightMotorCount, delayReportMotorNames, flownLoadoutText, hasMultipleBatchTargets, missingLaunchLoadoutDelayText, unavailableBatchDelayText, unlitMountIds, validBatchMounts } from './batchLoadout.js';
 import { formatDelayAverage, formatDelayBand, publishedDelayAverage, publishedDelayBand, PRINTED_AVERAGE_NOTE, PUBLISHED_DELAYS_URL } from './publishedDelays.js';
 
 export interface DesignPrintInput {
@@ -100,7 +100,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
 <td>${e([dimensions, ...finDimensions, ...ringDimensions].filter(Boolean).join('; ') || 'Unknown')}${ringCaution}</td><td>${e(row[7])}</td><td>${e(row[8] === '' ? 'Unknown' : row[8])}</td></tr>`;
   }).join('');
   const header = dataHeaderLines({ name: tree.name ?? 'Rocket', info, units: u, withMotors: input.withMotors, appVersion: input.appVersion });
-  if (info && hasAerodynamicForce(info)) header[3] = header[3]!.replace(/margin .*/, `margin ${formatStability(info, input.stabilityUnit)}`);
+  if (info && hasAerodynamicForce(info) && hasLoadedCg(info)) header[3] = header[3]!.replace(/margin .*/, `margin ${formatStability(info, input.stabilityUnit)}`);
   const failures = input.motorFailures ?? [];
   const omitted = (id: string) => `${mountName(nodes.find(n => n.id === id))} (${id})`;
   // C-A6: a partial build is valid, but cannot describe the complete assigned loadout.
@@ -122,7 +122,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
   else {
     const stability = formatRunStability(run.launchStaticMarginCal, run.launchStaticMarginPct, input.stabilityUnit);
     const motorCountScope = run.importedSummary ? 'scope not recorded'
-      : run.batch === true && (run.batchTargetMountIds?.length ?? 0) > 1 ? 'installed in candidate mounts'
+      : hasMultipleBatchTargets(run) ? 'installed in candidate mounts'
       : run.batch === true || run.motorConfig ? 'candidate group'
         : completeFlightMotorCount(run) ? 'complete flight, installed' : 'primary mount/group';
     const installed = validBatchMounts(run.batchMounts)
@@ -137,7 +137,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
       p(installed ? `Complete flight motor count: ${installed.reduce((sum, m) => sum + m.count, 0)} (installed, including ${unlit} that never ignite).`
         : completeFlightMotorCount(run) && Number.isFinite(run.motorCount) ? `Complete flight motor count: ${run.motorCount!} (installed).`
           : 'Complete flight motor count: Unknown (not recorded).'),
-      ...((run.boosterMotors ?? []).map(m => p(`Other motor: ${m}`))),
+      ...(loadoutBatch(run) && installed ? [] : (run.boosterMotors ?? []).map(m => p(`Other motor: ${m}`))),
       p(`Aerodynamics: ${aeroModelLabel(run.aeroModel, run.rogersKbf)}`));
     if (run.importedSummary) body.push(note('Imported summary. Design match and safety are unknown; only the file’s recorded predictions are shown.', 'caution'));
     else if (input.changedSince === null) body.push(note('Design match unknown. These stored results cannot establish a match with the current design.', 'caution'));

@@ -14,6 +14,8 @@ import { exportOrk } from './orkFile.js';
 import { resolveFlightState } from './flightState.js';
 import { gzipSync, zipSync } from 'fflate';
 import { designFileBase, openedDesignFileRef } from './designFileName.js';
+import { currentXmlParser, setXmlParser } from './xmlParse.js';
+import { jsXmlParser } from './xmlParseJs.js';
 
 it('r3 distinguishes a missing parts chunk from a damaged design file', () => {
   const text = designFileOpenFailure('Flight.ork', new TypeError('Failed to fetch dynamically imported module: /old-presets.js'));
@@ -26,6 +28,38 @@ it('r3 distinguishes a missing parts chunk from a damaged design file', () => {
 it.each([17000, 16373, 16378])('J6 routes content past a long or window-split prolog (%i bytes)', async length => {
   const raw = new TextEncoder().encode('<!--' + 'x'.repeat(length) + '--><openrocket version="1.10"><rocket><name>Long prolog</name><subcomponents><stage><subcomponents><bodytube/></subcomponents></stage></subcomponents></rocket></openrocket>');
   expect((await parseDesignFile(raw.buffer, 'Payload.rkt', { presets: [] })).sourceFormat).toBe('ork');
+});
+
+async function parsePrefixedDesign(xml: string, filename: string, prefix: string) {
+  const previous = currentXmlParser();
+  // Happy DOM's XML parser rejects non-ASCII prefixes. Use the shipped Worker parser for them.
+  if (prefix === 'é') setXmlParser(jsXmlParser);
+  try {
+    return await parseDesignFile(new TextEncoder().encode(xml).buffer, filename, { presets: [] });
+  } finally {
+    setXmlParser(previous);
+  }
+}
+
+it.each([['rocket.rkt', 'r'], ['rocket.ork', 'r'], ['rocket.rkt', 'é'], ['rocket.ork', 'é']])(
+  'S8-b4 routes RockSim %s with prefix %s by content', async (filename, prefix) => {
+  const xml = `<${prefix}:RockSimDocument xmlns:${prefix}="urn:rocksim"><DesignInformation><RocketDesign>`
+    + '<Name>Prefixed</Name><Stage3Parts><BodyTube><OD>50</OD><Len>300</Len></BodyTube></Stage3Parts>'
+    + `</RocketDesign></DesignInformation></${prefix}:RockSimDocument>`;
+  const result = await parsePrefixedDesign(xml, filename, prefix);
+  expect(result.sourceFormat).toBe('rkt');
+  expect(result.name).toBe('Prefixed');
+});
+
+it.each([['rocket.CDX1', 'r'], ['rocket.ork', 'r'], ['rocket.CDX1', 'é'], ['rocket.ork', 'é']])(
+  'S8-b4 routes RASAero %s with prefix %s by content', async (filename, prefix) => {
+  const xml = `<${prefix}:RASAeroDocument xmlns:${prefix}="urn:rasaero"><RocketDesign><Comments>Prefixed</Comments>`
+    + '<NoseCone><Length>10</Length><Diameter>2</Diameter><Shape>Conical</Shape></NoseCone>'
+    + '<BodyTube><Length>20</Length><Diameter>2</Diameter></BodyTube></RocketDesign>'
+    + `<LaunchSite><Altitude>1000</Altitude></LaunchSite></${prefix}:RASAeroDocument>`;
+  const result = await parsePrefixedDesign(xml, filename, prefix);
+  expect(result.sourceFormat).toBe('cdx1');
+  expect(result.launch?.launchAltitudeM).toBeCloseTo(1000 / 3.28084, 6);
 });
 
 it('sniffs a bounded view then decodes the inflated bytes once without copying', async () => {

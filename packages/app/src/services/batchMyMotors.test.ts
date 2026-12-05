@@ -7,6 +7,16 @@ import * as unitsModule from '../prefs/units.js';
 
 afterEach(() => { localStorage.clear(); vi.restoreAllMocks(); });
 
+it('S8-b2 checks owned motors against measured target bores only', () => {
+  const motor = { ...MOTOR_DB[0]!, diameter: 38 };
+  const assumed = { id: 'a', label: 'Estimated', diameterMm: 24, boreAssumed: true, motorCount: 1, maxMotorLengthM: null };
+  expect(batchMyCandidates([motor.motorId], [motor], [assumed], INITIAL_UNITS).candidates).toEqual([motor]);
+  const measured = { ...assumed, id: 'b', label: 'Measured', boreAssumed: false };
+  const result = batchMyCandidates([motor.motorId], [motor], [assumed, measured], INITIAL_UNITS);
+  expect(result.candidates).toEqual([]);
+  expect(result.excluded[0]).toContain('too wide for Measured');
+});
+
 it('r2-7 deduplicates stored motor ids before they become candidates', () => {
   const motor = MOTOR_DB[0]!;
   localStorage.setItem(BATCH_MY_MOTORS_KEY, JSON.stringify([motor.motorId, motor.motorId, 'ex:owned', 'ex:owned']));

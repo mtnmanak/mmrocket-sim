@@ -41,7 +41,7 @@ import {
   type BackedOutMotor, cgFromCombined, OVERRIDE_INCLUDES_MOTOR, STATED_STAGE_FIGURES, stageCgWithoutMotor, stageLength,
   stageMassWithoutMotor, includedMotorFigures, type StatedStageFigures,
 } from './statedLaunchWeight.js';
-import { parseXml, preflightXml, type XmlElement, type XmlDocument } from './xmlParse.js';
+import { parseXml, preflightXml, xmlLocalName, type XmlElement } from './xmlParse.js';
 import type { FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple } from '../model/design.js';
 import type { LayeredOrkFlightConfig, LayeredOrkImportResult } from './orkFile.js';
 import { overrideFor, resolveFlightState, sparsify } from './flightState.js';
@@ -287,8 +287,7 @@ export type MachAltTable = [number, number][];
  * not tidiness — the engine's interpolator walks the rows assuming each Mach
  * appears once and ascending. First row wins for a repeated Mach.
  */
-function readMachAltTable(doc: XmlDocument, notes: string[]): MachAltTable | undefined {
-  const el = doc.querySelector('RASAeroDocument > MachAlt');
+function readMachAltTable(el: XmlElement | null, notes: string[]): MachAltTable | undefined {
   if (!el) return undefined;
   const byMach = new Map<number, number>();
   let dropped = 0;
@@ -423,11 +422,18 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   refuseOversizedForeignXml(xml, 'cdx1');
   // Through the parser seam (xmlParse.ts); same message as before it.
   const doc = parseXml(xml, 'Not a valid RASAero file (XML parse error)');
-  const design = doc.querySelector('RASAeroDocument > RocketDesign');
+  const root = doc.documentElement;
+  const localRoot = xmlLocalName(root.tagName) === 'RASAeroDocument';
+  const documentDesign = doc.querySelector('RASAeroDocument > RocketDesign');
+  const rootFallback = !documentDesign && localRoot;
+  const design = documentDesign ?? (rootFallback ? root.querySelector(':scope > RocketDesign') : null);
   if (!design) throw new Error('Not a RASAero design file (missing RocketDesign)');
+  const auxiliary = (tag: string) => doc.querySelector(`RASAeroDocument > ${tag}`)
+    ?? (localRoot ? root.querySelector(`:scope > ${tag}`) : null);
 
   const notes: string[] = decoded.note ? [decoded.note] : [];
-  if (doc.querySelectorAll('RASAeroDocument > RocketDesign').length > 1) {
+  const designs = rootFallback ? root.querySelectorAll(':scope > RocketDesign') : doc.querySelectorAll('RASAeroDocument > RocketDesign');
+  if (designs.length > 1) {
     cautionNote(notes, 'I22.multiple-designs', 'This file contains multiple RASAero designs. The app opened one design; check the parts and flight settings before flying.');
   }
   const units = opts?.units ?? { ...INITIAL_UNITS, altitude: opts?.distanceUnit ?? INITIAL_UNITS.altitude };
@@ -957,7 +963,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   }
 
   // ---- recovery: two indexed slots on <Recovery> ----
-  const recovery = doc.querySelector('RASAeroDocument > Recovery');
+  const recovery = auxiliary('Recovery');
   if (recovery) {
     // Compatibility checks must retain empty elements and Unicode whitespace;
     // xmlText intentionally normalizes both for the app's own import defaults.
@@ -1108,7 +1114,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
 
   // ---- launch site: feet / °F / in-Hg / mph → SI (desktop LaunchSiteHandler) ----
   let launch: Partial<LaunchConditions> | undefined;
-  const site = doc.querySelector('RASAeroDocument > LaunchSite');
+  const site = auxiliary('LaunchSite');
   if (site) {
     launch = {};
     // Each value is clamped into the Launch panel's own bounds, with a note in
@@ -1921,7 +1927,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     && stages.every((_, i) => overrideMassKg[i] !== undefined && cgDetail[i] !== undefined);
 
   // ---- design-level conditions table (Mach -> altitude) ----
-  const machAlt = readMachAltTable(doc, notes);
+  const machAlt = readMachAltTable(auxiliary('MachAlt'), notes);
 
   // ---- what RASAero can't tell us (be honest, don't invent) ----
   // Leads the honesty block: a substituted dimension changes every number

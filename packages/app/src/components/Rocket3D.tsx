@@ -11,7 +11,7 @@ import {
 import { safeName } from '../services/fileName.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import {
-  formatStability, hasAerodynamicForce, shownCp, shownStability, stabilityState,
+  formatStability, hasAerodynamicForce, hasLoadedCg, shownCp, shownStability, stabilityState,
   type StabilityState, type StabilityUnit,
 } from '../services/simReport.js';
 import { stabilityReadout } from './stabilityWording.js';
@@ -119,7 +119,7 @@ export interface CalloutGadget {
   off: number;
   /** Gadget sphere radius — smaller than the on-axis markers. */
   r: number;
-  cg: { pos: [number, number, number]; text: string; color: string };
+  cg: { pos: [number, number, number]; text: string; color: string } | null;
   /** Null when the design generates no aerodynamic normal force — see
    *  hasAerodynamicForce: there is no CP to mark, only the kernel's 0. */
   cp: { pos: [number, number, number]; text: string; color: string } | null;
@@ -167,11 +167,13 @@ export function calloutGadget(
   // 2026-09-22 this dropped only the margin and still drew that CP sphere —
   // a violently unstable-looking rocket while the tiles said "no lift yet".
   const aero = hasAerodynamicForce(info);
-  const state = aero ? stabilityState(shownStability(info)) : null;
+  const cg = hasLoadedCg(info);
+  if (!aero && !cg) return null;
+  const state = aero && cg ? stabilityState(shownStability(info)) : null;
   return {
     off,
     r: markerR * 0.55,
-    cg: { pos: [info.cg, 0, off], text: 'CG', color: CG_COLOR },
+    cg: cg ? { pos: [info.cg, 0, off], text: 'CG', color: CG_COLOR } : null,
     cp: aero ? { pos: [shownCp(info), 0, off], text: 'CP', color: CP_COLOR } : null,
     // Glyph and word, not colour alone — the same string the 2D schematic
     // builds (TreeSchematic's marginText). `formatStability` returns a bare
@@ -196,7 +198,7 @@ export function calloutGadget(
 export function axisMarkers(info: StaticInfo | null): { cg: number | null; cp: number | null } {
   if (!info) return { cg: null, cp: null };
   return {
-    cg: Number.isFinite(info.cg) ? info.cg : null,
+    cg: hasLoadedCg(info) ? info.cg : null,
     cp: Number.isFinite(info.cp) && hasAerodynamicForce(info) ? shownCp(info) : null,
   };
 }
@@ -698,7 +700,7 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
               so it never swallows OrbitControls' events. */}
           {gadget && (
             <group>
-              {gadget.cp && Math.abs(gadget.cg.pos[0] - gadget.cp.pos[0]) > 1e-9 && (
+              {gadget.cg && gadget.cp && Math.abs(gadget.cg.pos[0] - gadget.cp.pos[0]) > 1e-9 && (
                 <mesh position={[(gadget.cg.pos[0] + gadget.cp.pos[0]) / 2, 0, gadget.off]}
                   rotation={[0, 0, -Math.PI / 2]} renderOrder={11}>
                   <cylinderGeometry args={[gadget.r * 0.12, gadget.r * 0.12,
@@ -706,12 +708,12 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
                   <meshBasicMaterial color={CG_GLOW} depthTest={false} transparent />
                 </mesh>
               )}
-              <MarkerBall position={gadget.cg.pos} r={gadget.r} color={CG_COLOR} glow={CG_GLOW} order={12} />
+              {gadget.cg && <MarkerBall position={gadget.cg.pos} r={gadget.r} color={CG_COLOR} glow={CG_GLOW} order={12} />}
               {gadget.cp && (
                 <MarkerBall position={gadget.cp.pos} r={gadget.r} color={CP_COLOR} glow={CP_GLOW} order={12.5} />
               )}
-              <CalloutLabel text={gadget.cg.text} color={gadget.cg.color} place="above"
-                position={gadget.cg.pos} height={markerR * 1.2} gap={gadget.r * 1.5} />
+              {gadget.cg && <CalloutLabel text={gadget.cg.text} color={gadget.cg.color} place="above"
+                position={gadget.cg.pos} height={markerR * 1.2} gap={gadget.r * 1.5} />}
               {gadget.cp && (
                 <CalloutLabel text={gadget.cp.text} color={gadget.cp.color} place="below"
                   position={gadget.cp.pos} height={markerR * 1.2} gap={gadget.r * 1.5} />
@@ -737,8 +739,10 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
         {markers.axis && (
           // The key sits on the page, not the scene: theme inks that clear 3:1
           // there (the CP dot is the orange graphic, not the 2.95:1 brand orange).
-          <> · <span style={{ color: 'var(--text-muted)' }}>●</span> CG
-            {axis.cp !== null && <> · <span style={{ color: 'var(--accent-graphic)' }}>●</span> CP</>}</>
+          <>
+            {axis.cg !== null && <> · <span style={{ color: 'var(--text-muted)' }}>●</span> CG</>}
+            {axis.cp !== null && <> · <span style={{ color: 'var(--accent-graphic)' }}>●</span> CP</>}
+          </>
         )}
       </p>
     </div>

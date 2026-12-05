@@ -86,6 +86,11 @@ export interface XmlDocument {
   querySelectorAll(selectors: string): XmlList;
 }
 
+/** XML readers that match local names share this rule with the root sniffer. */
+export function xmlLocalName(qualifiedName: string): string {
+  return qualifiedName.slice(qualifiedName.indexOf(':') + 1);
+}
+
 /** The one error a parser throws for input that is not well-formed XML (or
  *  that the JS path refuses: a DOCTYPE, an XML version other than 1.0). The
  *  importers turn it into their own user-facing message through `parseXml`. */

@@ -166,6 +166,11 @@ describe('TreeSchematic — fillHeight (the hero canvas)', () => {
 });
 
 describe('TreeSchematic — CG/CP callouts', () => {
+  it('S8-b1 keeps the CP callout alone at zero mass', () => {
+    mount({ ...infoOf(1.52), mass: 0 });
+    expect(texts().map(t => t.textContent)).toEqual(['CP']);
+  });
+
   it('stable rocket: dashed leaders, dots, labels and a green margin text', () => {
     mount(infoOf(1.52));
     const g = calloutGroup()!;

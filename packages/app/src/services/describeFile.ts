@@ -6,6 +6,7 @@ import type { NoticeSeverity } from '../components/NoticeBar.js';
 import { motorLengthLimit } from '../tree/motorLength.js';
 import { mountBore } from '../tree/scaleRocket.js';
 import { findNode, launchMountOf, motorMounts, mountMotorCount, nameOr, stageIndexOf, stages } from '../tree/treeModel.js';
+import { hasAssumedMotorBore } from './assumedBore.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
 import { CD_REFERENCE_MACH, designCdOf } from './designCd.js';
 import { currentSetKeyOf, designBuildInputOf, effectiveSupersonicOf, mountNamesOf } from './designDerivation.js';
@@ -70,8 +71,10 @@ export interface DescribedMount {
   name: string;
   stageIndex: number;
   stageName: string;
-  /** The fit diameter (scaleRocket.mountBore): bore, or outside for a case airframe; 0 for a solid tube. */
+  /** The model diameter (scaleRocket.mountBore): bore, or outside for a case airframe; 0 for a solid tube. */
   diameterM: number;
+  /** True when the bore comes from an assumed wall thickness. */
+  boreAssumed: boolean;
   /** The mount's stored maximum motor length; null = unset (0 is a real limit). */
   maxMotorLengthM: number | null;
   /** Motors one motor here becomes in flight: cluster × enclosing pods/strap-ons/inner clusters. */
@@ -330,11 +333,12 @@ export async function describeFile(
   const force = hasAerodynamicForce(info);
   if (!force) notes.push('No part of the design produces aerodynamic normal force, so it has no centre of pressure and no stability margin to report.');
   const cpM = force ? finiteOrNull(shownCp(info)) : null;
-  const stabilityCalibers = force && cpM !== null ? finiteOrNull(shownStability(info)) : null;
+  const dryCgM = dryMassKg > 0 ? finiteOrNull(info.cgEmpty) : null;
+  const stabilityCalibers = dryCgM !== null && cpM !== null ? finiteOrNull(shownStability(info)) : null;
   if (force && cpM === null) notes.push('The kernel returned no finite centre of pressure.');
-  if (force && cpM !== null && stabilityCalibers === null) notes.push('The kernel returned no finite stability margin.');
-  const dryCgM = finiteOrNull(info.cgEmpty);
-  if (dryCgM === null) notes.push('The kernel returned no finite dry CG (a massless design has none).');
+  if (dryCgM !== null && cpM !== null && stabilityCalibers === null) notes.push('The kernel returned no finite stability margin.');
+  if (dryMassKg === 0) notes.push('The design has zero dry mass, so its dry centre of gravity and stability margin are unavailable.');
+  else if (dryCgM === null) notes.push('The kernel returned no finite dry CG.');
   const cdValue = finiteOrNull(cd);
   if (cdError !== null) notes.push(`The drag estimate is unavailable: ${cdError}`);
   else if (cdValue === null) notes.push('The kernel returned no finite drag coefficient.');
@@ -356,6 +360,7 @@ export async function describeFile(
       stageIndex,
       stageName: nameOr(stageList[stageIndex], stageIndex === 0 ? 'Sustainer' : `Booster ${stageIndex}`),
       diameterM: mountBore(node),
+      boreAssumed: hasAssumedMotorBore(node),
       maxMotorLengthM: motorLengthLimit(node),
       count: mountMotorCount(tree, m.id!),
     };

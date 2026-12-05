@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import type { MountMotor } from '../model/design.js';
 import { withAuto, withDelay, withPlugged } from '../services/mountDelayEdits.js';
-import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, displayDesignation, sortMotors, type MotorDbEntry } from '../services/motorDb.js';
+import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, diameterClass, displayDesignation, isAvailable, sortMotors, type MotorDbEntry } from '../services/motorDb.js';
 import { exportOrk, importOrk } from '../services/orkFile.js';
 import { resetThrustcurveBackoffForTests } from '../services/thrustcurveTraffic.js';
 import { exToMotorSpec, loadExMotors, parseEng } from '../services/exMotors.js';
@@ -182,6 +182,7 @@ interface Harness {
 }
 
 function openBrowser(props: { mountDiameterMm: number; maxMotorLengthM?: number | null; filters?: Record<string, unknown>;
+  boreAssumed?: boolean;
   fileMotorIds?: string[];
   onClose?: () => void; recoveryAdviceFor?: (delay: number, auto: boolean) => string | null }): Harness {
   if (props.filters) localStorage.setItem(FILTERS_KEY, JSON.stringify(props.filters));
@@ -194,6 +195,7 @@ function openBrowser(props: { mountDiameterMm: number; maxMotorLengthM?: number 
   act(() => root.render(
     <PrefsProvider>
       <MotorBrowser mountDiameterMm={props.mountDiameterMm} maxMotorLengthM={props.maxMotorLengthM ?? null}
+        boreAssumed={props.boreAssumed}
         fileMotorIds={props.fileMotorIds}
         recoveryAdviceFor={props.recoveryAdviceFor}
         onSelect={(label, spec, meta) => {
@@ -232,6 +234,18 @@ const rowFor = (h: Harness, mfr: string, designation: string) => bodyRows(h).fin
 });
 const delaySelect = (h: Harness) => h.host.querySelector<HTMLSelectElement>('.motor-load-row select');
 const click = (el: Element) => act(() => { (el as HTMLElement).click(); });
+
+it.each([false, true])('S8-b2 filters the wider motor only for a measured browser bore (assumed=%s)', boreAssumed => {
+  // A 40 mm tube with an assumed 2 mm wall reports 36 mm. A thinner actual wall can fit a 38 mm motor.
+  const h = openBrowser({ mountDiameterMm: 36, boreAssumed });
+  try {
+    const motor = MOTOR_DB.find(m => diameterClass(m.diameter) === 38 && m.diameter <= 39 && isAvailable(m))!;
+    const designation = displayDesignation(motor.designation, motor.manufacturerAbbrev);
+    search(h, designation);
+    expect(bodyRows(h).some(row => row.cells[0]?.textContent?.includes(designation))).toBe(boreAssumed);
+    expect(h.host.textContent?.includes('estimated bore')).toBe(boreAssumed);
+  } finally { closeBrowser(h); }
+});
 /** Lets pending promises (a lazy JSON chunk, a file read) settle inside act. */
 /** Captured before any test fakes the clock: the catalogue check hashes its files with Web Crypto, which answers in real time. */
 const realSetTimeout = globalThis.setTimeout;

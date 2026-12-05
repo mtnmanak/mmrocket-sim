@@ -31,6 +31,15 @@ const infoFor = (id: string): ComponentInfo | null => (id === 'n' ? {
 const prefs = { units: INITIAL_UNITS, radiusMode: 'diameter' as const };
 
 describe('componentTable', () => {
+  it.each(['centeringring', 'bulkhead'] as const)('S13b-2 counts a %s and multiplies its aggregate mass by the parents alone', type => {
+    const ring: ComponentNode = { type, id: 'n', name: 'Repeated', instanceCount: 3 };
+    const pod: ComponentNode = { type: 'podset', instanceCount: 2, children: [ring] };
+    const table = componentTable({ components: [{ type: 'stage', children: [pod] }] }, prefs, infoFor);
+    const part = table.rows.find(r => r[0] === 'Repeated')!;
+    expect(part[table.headers.indexOf('Copies flown')]).toBe(6);
+    expect(part[table.headers.indexOf('Mass (g)')]).toBe(100);
+  });
+
   it.each(['parachute', 'streamer'] as const)('B153 r2 labels mixed-case deployment for %s', type => {
     const input: RocketTree = { components: [{ type: 'stage', children: [
       { type, name: 'Main', deployEvent: 'Altitude' },

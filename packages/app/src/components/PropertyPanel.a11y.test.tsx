@@ -208,7 +208,7 @@ describe('auto-place rail buttons targets the CG the kernel flies', () => {
       <PrefsProvider>
         <PropertyPanel tree={tree} node={node}
           info={info(method) as never}
-          rocketInfo={{ length: 1.1, cg: 0.55 } as never}
+          rocketInfo={{ length: 1.1, mass: 0.1, cg: 0.55 } as never}
           onPatch={(p) => patches.push(p as Record<string, unknown>)} />
       </PrefsProvider>,
     ));

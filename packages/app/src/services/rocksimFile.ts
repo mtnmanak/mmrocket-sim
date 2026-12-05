@@ -41,7 +41,7 @@ import { physicalEvidenceFits, type MotorMatchContext } from './motorMatchPolicy
 import { indexRocksimMotors, rocksimBurnTime, rocksimMotorEvidence } from './rocksimMotorEvidence.js';
 import { defaultDelay } from './thrustcurve.js';
 import { deployAltitudeText } from '../components/recoveryContext.js';
-import { declaresDoctype, parseXml, preflightXml, XmlDoctypeRefused, type XmlElement } from './xmlParse.js';
+import { declaresDoctype, parseXml, preflightXml, xmlLocalName, XmlDoctypeRefused, type XmlElement } from './xmlParse.js';
 import { importLaunchValue } from './launchConditions.js';
 import { SITE_ALTITUDE_M_RANGE } from './atmosphere.js';
 import { checkFileLongitude, fileLongitudeNote } from './longitudeCheck.js';
@@ -301,13 +301,18 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   refuseOversizedForeignXml(xml, 'rkt');
   // Through the parser seam (xmlParse.ts); same message as before it.
   const doc = parseXml(xml, 'Not a valid RockSim file (XML parse error)');
-  const design = doc.querySelector('RockSimDocument > DesignInformation > RocketDesign');
+  const root = doc.documentElement;
+  const documentDesign = doc.querySelector('RockSimDocument > DesignInformation > RocketDesign');
+  const rootFallback = !documentDesign && xmlLocalName(root.tagName) === 'RockSimDocument';
+  const design = documentDesign ?? (rootFallback ? root.querySelector(':scope > DesignInformation > RocketDesign') : null);
   if (!design) throw new Error('Not a RockSim design file (missing RocketDesign)');
   const appWritten = xml.includes('<!-- MMRocket Sim: keep fin rotations -->');
 
   const notes: string[] = encodingNote ? [encodingNote] : [];
   const zeroDensityParts: ComponentNode[] = [];
-  if (doc.querySelectorAll('RockSimDocument > DesignInformation > RocketDesign').length > 1) {
+  const designs = rootFallback ? root.querySelectorAll(':scope > DesignInformation > RocketDesign')
+    : doc.querySelectorAll('RockSimDocument > DesignInformation > RocketDesign');
+  if (designs.length > 1) {
     cautionNote(notes, 'I22.multiple-designs', 'This file contains multiple RockSim designs. The app opened one design; check the parts and flight settings before flying.');
   }
   // Simulations repeat recovery/child data in comparison keys. Bound that

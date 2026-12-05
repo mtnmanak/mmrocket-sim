@@ -3,6 +3,7 @@ import { noteField } from './noteField.js';
 import { throwIfAborted } from './abortSignal.js';
 import type { MountMotor } from '../model/design.js';
 import { motorIdentity } from './hardwareMass.js';
+import { knownUnlitIgnition } from './ignitionEvent.js';
 
 export const DELAY_POLICY = 'carrier-ballistic-v1';
 export const LATE_BURNOUT_CAUTION = "Burnout comes after this branch's ballistic apogee, so 0 s — the earliest possible charge — is used.";
@@ -41,7 +42,8 @@ export function delayMountsOf(assigned: readonly (readonly [string, MountMotor])
   return assigned.map(([id, mm]) => ({
     mountId: id, mountName: Object.hasOwn(names, id) ? names[id]! : id,
     motorIdentity: mm.meta.motorId ?? motorIdentity(mm.meta, mm.spec.designation),
-    mode: mm.meta.autoDelay === true ? 'auto' : mm.spec.ejectionDelay === Infinity ? 'plugged' : 'manual',
+    mode: mm.meta.autoDelay === true && !knownUnlitIgnition(mm.ignition?.event, false)
+      ? 'auto' : mm.spec.ejectionDelay === Infinity ? 'plugged' : 'manual',
     delay: mm.spec.ejectionDelay,
   }));
 }
