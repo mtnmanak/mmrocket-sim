@@ -96,17 +96,23 @@ it.each([25, 29])('S3b-b3 shows an imported deployment speed of %s m/s without o
   expect(row?.lastElementChild?.className).toBe('');
 });
 
-it('S3b-g2 identifies the motor described by mixed Launch metadata', () => {
-  render(<SimRunDetails run={{ ...run(), motorCount: 4, batchMounts: [
-    { mountId: 'a', mountName: 'Core', role: 'candidate', motor: 'Core motor', count: 1 },
-    { mountId: 'b', mountName: 'Ring', role: 'kept', motor: 'Ring motor', count: 3 },
-  ] }} />);
+it('S3b-g2 qualifies catalogue labels when mixed legacy Launch evidence cannot identify the reported motor', () => {
+  render(<SimRunDetails run={{ ...run(), motor: '', boosterMotors: ['Ring motor'] }} />);
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
   const labels = [...host.querySelectorAll('.simdet-label')].map(r => r.textContent);
+  expect(labels).not.toContain('Reported motor');
   for (const label of ['Motor diameter', 'Manufacturer', 'Motor type', 'Propellant', 'Motor case']) {
     expect(labels).toContain(`${label} (reported motor)`);
   }
-  expect(host.textContent).toContain('4 installed in complete flight');
+});
+
+it('attributes a Launch with one recorded mount', () => {
+  render(<SimRunDetails run={{ ...run(), batchMounts: [
+    { mountId: 'a', mountName: 'Core', role: 'candidate', motor: 'Core motor', count: 1 },
+  ] }} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+  const reported = [...host.querySelectorAll('tr')].find(r => r.cells[0]?.textContent === 'Reported motor');
+  expect(reported?.cells[1]?.textContent).toBe('Core motor in Core');
 });
 
 /**
@@ -543,8 +549,8 @@ it('S7a-1 Saved simulations reports that an all-unlit Launch did not ignite', ()
 
 it.each([
   [{ batch: true, batchLoadoutUnavailable: true }, 'Per-mount delays unavailable'],
-  [{ motorCountScope: 'complete-flight' }, 'Delay unavailable'],
-  [{ motorCountScope: 'complete-flight', launchAllUnlit: true }, 'Did not ignite'],
+  [{ completeMotorCount: true }, 'Delay unavailable'],
+  [{ completeMotorCount: true, launchAllUnlit: true }, 'Did not ignite'],
 ] as const)('S7a-11 a missing loadout cannot establish a displayed flown delay (%j)', (evidence, disclosure) => {
   const delayResolution = testResolution([['a', testMotor(false, 7)]], [7]);
   render(<SimRunDetails run={{ ...run(), ...evidence, delayS: 7, delayResolution }} />);
@@ -872,9 +878,49 @@ describe('SimRunDetails — the Motors row (audit 2026-09-22, row 351)', () => {
     // with one motor in each of three pods used to read "3 (cluster)".
     render(<SimRunDetails run={{ ...run(), motorCount: 3 }} />);
     showAll();
-    expect(motorsCell()).toBe('3 in primary mount/group');
+    expect(motorsCell()).toBe('3 (scope unknown)');
     render(<SimRunDetails run={{ ...run(), motorCount: 1 }} />);
-    expect(motorsCell()).toBe('1 in primary mount/group');
+    expect(motorsCell()).toBe('1 (scope unknown)');
+  });
+
+  it('r2 distinguishes an unavailable Launch breakdown from malformed Batch targets', () => {
+    render(<SimRunDetails run={{ ...run(), motorCount: 65, completeMotorCount: true }} />);
+    showAll();
+    expect(motorsCell()).toBe('65 installed in complete flight');
+    const malformed = { ...run(), batch: true, batchTargetMountIds: 'a,b', motorCount: 4 } as unknown as SimRun;
+    render(<SimRunDetails run={malformed} />);
+    expect(motorsCell()).toBe('4 in candidate group');
+  });
+
+  it.each([
+    { breakdown: 'valid', mountName: 'Sustainer', attribution: 'Estes C6 in Sustainer', completeMotorCount: true },
+    { breakdown: 'legacy valid', mountName: 'Sustainer', attribution: 'Estes C6 in Sustainer', completeMotorCount: undefined },
+    { breakdown: 'rejected', mountName: 'x'.repeat(1025), attribution: 'C6 (Estes) · mount unavailable', completeMotorCount: true },
+  ] as const)('W1F r3 attributes multi-mount Launch details with a $breakdown breakdown', ({ mountName, attribution, completeMotorCount }) => {
+    const launch = { ...run(), motor: 'C6', manufacturer: 'Estes', motorDiameterMm: 18, motorCount: 2, completeMotorCount, batchMounts: [
+      { mountId: 'a', mountName, motor: 'Estes C6', role: 'candidate', count: 1 },
+      { mountId: 'b', mountName: 'Booster', motor: 'AeroTech G40W', role: 'kept', count: 1 },
+    ] } as SimRun;
+    render(<SimRunDetails run={launch} />);
+    showAll();
+    const reported = [...host.querySelectorAll('tr')].find(r => r.cells[0]?.textContent === 'Reported motor');
+    expect(reported?.cells[1]?.textContent).toBe(attribution);
+    expect(reported?.nextElementSibling?.querySelector('td')?.textContent).toBe('Motor diameter');
+    expect(motorsCell()).toBe('2 installed in complete flight');
+  });
+
+  it.each([undefined, true] as const)('uses the same catalogue attribution for a Launch with peers and no mount breakdown (count stamp %s)', completeMotorCount => {
+    const launch = { ...run(), motor: 'C6', manufacturer: 'Estes', motorDiameterMm: 18,
+      motorCount: 2, boosterMotors: ['G40W'], completeMotorCount };
+    render(<SimRunDetails run={launch} />);
+    showAll();
+    const reported = [...host.querySelectorAll('tr')].find(r => r.cells[0]?.textContent === 'Reported motor');
+    expect(reported?.cells[1]?.textContent).toBe('C6 (Estes) · mount unavailable');
+    const labels = [...host.querySelectorAll('.simdet-label')].map(r => r.textContent);
+    for (const label of ['Motor diameter', 'Manufacturer', 'Motor type', 'Propellant', 'Motor case']) {
+      expect(labels).toContain(label);
+      expect(labels).not.toContain(`${label} (reported motor)`);
+    }
   });
 
   it('Round 2 reports multi-mount candidate counts as installed motors', () => {

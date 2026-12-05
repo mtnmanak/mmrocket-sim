@@ -4,7 +4,8 @@ import { motorFitWarnings } from './motorFitWarnings.js';
 import { balanceMotor, balanceTree } from './asymmetricThrust.testSupport.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS } from '../prefs/units.js';
 import { preflightAudit } from './preflightAudit.js';
-import { staticWarningTier, warningTier } from './simWarnings.js';
+import { formatWarning, staticWarningTier, warningTier } from './simWarnings.js';
+import { storedWarnings } from './storedWarnings.js';
 import { applyImportPlan, planConfigSwitch, planImport } from './importApply.js';
 import { addExMotors, parseEng } from './exMotors.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
@@ -208,6 +209,19 @@ it('r2 leaves incomplete recovered motor validation to the existing refusal path
 });
 
 afterEach(() => localStorage.clear());
+
+it('reformats saved length and width cautions when motor dimension units change', () => {
+  const tree = balanceTree(1), motor = balanceMotor();
+  motorMounts(tree)[0]!['maxMotorLength'] = 0.05;
+  motor.spec.length = 0.2;
+  motor.spec.diameter = 0.1;
+  const metric = { ...INITIAL_UNITS, motorDimensions: 'mm' } as const;
+  const imperial = { ...INITIAL_UNITS, motorDimensions: 'in' } as const;
+  const warnings = storedWarnings(motorFitWarnings(tree, [['m0', motor]], metric))!;
+  const saved = JSON.parse(JSON.stringify(warnings)) as typeof warnings;
+  expect(saved.map(w => formatWarning(w, imperial).detail)).toEqual(
+    motorFitWarnings(tree, [['m0', motor]], imperial).map(w => w.message));
+});
 
 it.each([null, 0.05])('J23 warns at Caution for motor length with limit %s, using preferred units', limit => {
   const tree = balanceTree(1);

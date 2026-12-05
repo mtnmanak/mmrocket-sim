@@ -88,6 +88,30 @@ it('returns an abort event without its kernel node ids', async () => {
   } finally { spy.mockRestore(); }
 }, 60_000);
 
+it('W1F r3 omits motors after an explicit no-ignition abort and keeps the legacy fallback', async () => {
+  const fly = headless.simulateFile;
+  let explicitAbort = true;
+  const spy = vi.spyOn(headless, 'simulateFile').mockImplementation(async (...args) => {
+    const out = await fly(...args);
+    out.result.events = explicitAbort ? [{ type: 'SIM_ABORT', time: 0, cause: 'NO_MOTORS_FIRED' }] : [];
+    out.result.branches = [];
+    return out;
+  });
+  try {
+    const post = () => worker.fetch(request(bytesOf('reference.ork'), 'reference.ork'), undefined, ctx);
+    const aborted = await post();
+    expect(aborted.status, await aborted.clone().text()).toBe(200);
+    const result = await aborted.json() as { outcome: string; aborts: { reason: string }[]; motors: unknown[] };
+    expect(result.outcome).toBe('aborted');
+    expect(result.aborts.map(a => a.reason)).toEqual(['NO_MOTORS_FIRED']);
+    expect(result.motors).toHaveLength(0);
+    explicitAbort = false;
+    const legacy = await post();
+    expect(legacy.status, await legacy.clone().text()).toBe(200);
+    expect((await legacy.json() as { motors: unknown[] }).motors).toHaveLength(1);
+  } finally { spy.mockRestore(); }
+}, 60_000);
+
 it('refuses 9 MiB bodies and declared sizes above 8 MiB with app guidance', async () => {
   for (const input of [request(new Uint8Array(9 * 1024 * 1024)),
     request('x', 'test.ork', { 'Content-Length': String(8 * 1024 * 1024 + 1) })]) {

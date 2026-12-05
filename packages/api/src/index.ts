@@ -6,7 +6,7 @@ import {
   simulateFile, SimulateDesignError, type TimedSimulateFileResult, describeFile, type DescribeFileResult, SHARE_TOO_LARGE_ERROR_NAME,
 } from '../../app/src/headless/index.js';
 import { displayEcho, filenameEcho } from './filenameEcho.js';
-import { knownUnlitIgnition } from '../../app/src/services/ignitionEvent.js';
+import { hasNoMotorsFiredAbort, knownUnlitIgnition } from '../../app/src/services/ignitionEvent.js';
 import { hasIgnitionSourceStage } from '../../app/src/tree/treeModel.js';
 import { boundWarningName, noteEcho, noteStrings, warningEcho, warningName } from './fileStrings.js';
 import { stampedJson } from './stamp.js';
@@ -66,6 +66,7 @@ function summary(out: TimedSimulateFileResult) {
   const floor = out.timeStepFloor;
   const ignited = new Set([...out.result.events, ...boosterBranches(out.result).flatMap(b => b.events)]
     .filter(e => e.type === 'IGNITION' && e.motorMountId).map(e => e.motorMountId!));
+  const noIgnition = ignited.size === 0 && hasNoMotorsFiredAbort(out.result.events);
   const { maxAltitude, maxVelocity, maxMachNumber, flightTime } = out.result.summary;
   const aborts = [
     { name: out.state.tree.name ?? 'Rocket', events: out.result.events },
@@ -87,7 +88,7 @@ function summary(out: TimedSimulateFileResult) {
     maxVelocityMs: maxVelocity,
     maxMach: maxMachNumber,
     flightTimeS: flightTime,
-    motors: out.flight.delayResolution.mounts.flatMap((mount) => {
+    motors: noIgnition ? [] : out.flight.delayResolution.mounts.flatMap((mount) => {
       const motor = state.mountMotors[mount.mountId];
       // A flown mount with no motor entry (no known input) is left out, not a 500 after the flight.
       if (!motor || (ignited.size > 0 ? !ignited.has(mount.mountId) : knownUnlitIgnition(motor.ignition?.event, !hasIgnitionSourceStage(state.tree, mount.mountId)))) return [];

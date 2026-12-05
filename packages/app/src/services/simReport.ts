@@ -1,12 +1,12 @@
-import { noteField } from './noteField.js';
-import { flownLoadoutText, validBatchMounts } from './batchLoadout.js';
+import { noteField, noteText } from './noteField.js';
+import { flownLoadoutText, hasLegacyLaunchPeers, validBatchMounts } from './batchLoadout.js';
 import { NO_LIFTOFF_ABORT_DETAIL } from './guideExitValues.js';
 import { noticeEqual, INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { PREFERRED_OPENING_SPEED_MS, MAX_CAUTION_OPENING_SPEED_MS } from './recoveryLimits.js';
 import type { RecordedFlightOverride } from './flightOverrideSummary.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { stageMotorInfo as motorInfoOf } from './flightPipeline.js';
-import { hasIgnitionSourceStage, kernelStageIdByNode, stageRecoveryById, stages  } from '../tree/treeModel.js';
+import { hasIgnitionSourceStage, kernelStageIdByNode, stageRecoveryById, stages, type FlownRecoveryDevice } from '../tree/treeModel.js';
 import { lineInstanceCount } from '../tree/counts.js';
 import { numOrNull, num } from '../tree/nodeNum.js';
 // Reports and live alerts share the Mach policy (audit 2026-10-11, S7a-7).
@@ -30,7 +30,7 @@ import { motorFitWarnings } from './motorFitWarnings.js';
 import { asymmetricThrustWarnings } from './asymmetricThrust.js';
 import { AERO_NAME, aeroOptionLabel } from '../prefs/aeroChoice.js';
 import { densityAltitudeM, padFieldsAsFlown, usesGeopotentialIsa, type AtmosphereModel } from './atmosphere.js';
-import { knownIgnitionEvent, knownUnlitIgnition } from './ignitionEvent.js';
+import { hasNoMotorsFiredAbort, knownIgnitionEvent, knownUnlitIgnition } from './ignitionEvent.js';
 import { flightLoads, type FlightLoads } from './flightLoads.js';
 import { affectsRollInertia, hasRecoveryRadialOffset, hasRollForcing } from './revisionInertia.js';
 import { affectsBurningNozzles, affectsPodsOnlyBase, affectsStrapOnNozzle } from './revisionNozzle.js';
@@ -68,7 +68,7 @@ export interface MotorMeta {
   propellant?: string;
   /** Reload case (e.g. "Pro29-6GXL"); empty for single-use. */
   motorCase?: string;
-  /** Installed candidate motors for multi-mount batches; otherwise motors on the primary mount (cluster × enclosing pods/strap-ons). */
+  /** Installed motor copies in the population this report describes. */
   motorCount?: number;
   /**
    * Over 80 N average thrust or 160 Ns total impulse (isHighPower). Drives the
@@ -332,7 +332,7 @@ export function descentVerdict(d: Pick<DeploymentReport, 'descentRate' | 'isLand
 }
 
 /** Re-grade recorded speeds so saved runs also follow K16, including boosters. */
-export function deploymentVerdict(run: Pick<SimRun, 'deployments' | 'branches' | 'velocityAtDeployment' | 'importedSummary'>): DeploymentVerdict {
+export function deploymentVerdict(run: Pick<SimRun, 'deployments' | 'branches' | 'velocityAtDeployment' | 'importedSummary' | 'missedRecoveryDeployment'>): DeploymentVerdict {
   // .ork summaries record one scalar speed, not every device/branch opening.
   // It cannot establish an aggregate verdict, even when that speed is safe.
   if (run.importedSummary) return null;
@@ -342,7 +342,7 @@ export function deploymentVerdict(run: Pick<SimRun, 'deployments' | 'branches' |
     .concat((run.branches ?? []).flatMap((b) => (b.deployments ?? [])
       .map((d) => openingVerdict(d.velocityAtDeployment, deploymentRole(d)))));
   if (states.includes(false)) return false;
-  if (states.includes('caution')) return 'caution';
+  if (states.includes('caution') || run.missedRecoveryDeployment === true) return 'caution';
   return states.includes(null) ? null : true;
 }
 
@@ -455,22 +455,6 @@ export interface DeploymentReport {
   spillHoleDiameter: number | null;
 }
 
-/**
- * What the kernel was actually handed for each recovery device, keyed by the
- * device NAME the kernel reports in its deployment events.
- *
- * Built from the ENGINE tree rather than the design tree on purpose: if the two
- * ever diverge, the report must show what flew.
- */
-export interface FlownRecoveryDevice {
-  cd: number | null;
-  cdNominal: number | null;
-  /** The flown `cd` is the kernel's automatic 0.80, not a typed number. */
-  cdAutomatic?: boolean;
-  diameter: number | null;
-  spillHoleDiameter: number | null;
-}
-
 /** One separated stage's own flight (staged rockets; branch 0 excluded). */
 export interface BranchReport {
   stageId?: string;
@@ -529,12 +513,12 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   motorCase?: string;
   /**
    * Installed motors in candidate mounts for batches; all installed copies for
-   * new Launch runs. Legacy ordinary runs may count only the
-   * primary mount/group (cluster times enclosing pods/strap-ons).
+   * new Launch runs. Older Launch runs without frozen evidence can hold either
+   * the whole-flight total or a primary mount/group count.
    */
   motorCount?: number;
-  /** Launch's count scope survives even when the full mount record cannot. */
-  motorCountScope?: 'complete-flight';
+  /** The Launch count covers the whole flight independently of mount details. */
+  completeMotorCount?: true;
   /** Launch recorded every installed motor as unlit, independent of mount detail. */
   launchAllUnlit?: true;
   /** Ejection delay the sim flew with (s). */
@@ -577,6 +561,8 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   burnoutMassSettled?: boolean;
   /** Completed flight's separation/burnout evidence, retained after series are discarded. */
   recoveryEvents?: RecoveryEvent[];
+  /** A fitted, enabled device did not open before its branch landed. */
+  missedRecoveryDeployment?: true;
   /**
    * Angle of attack (RADIANS) at launch guide exit. The crosswind, not the
    * design, is what separates the CP below from the Design tab's: at zero wind
@@ -1019,15 +1005,18 @@ export function designMatchKeyOf(input: DesignMatchInput): DesignMatchKey {
 }
 
 /** The launch report's compact identity, taken from the flight as flown. */
-export function formatRunLabel(run: Pick<SimRun, 'rocket' | 'motor' | 'manufacturer' | 'importedSummary' | 'motorConfig' | 'motorCount' | 'motorCountScope' | 'boosterMotors' | 'batch' | 'batchMounts' | 'batchLoadoutUnavailable' | 'delayResolution'>): string {
+export function formatRunLabel(run: Pick<SimRun, 'rocket' | 'motor' | 'manufacturer' | 'importedSummary' | 'motorConfig' | 'motorCount' | 'completeMotorCount' | 'boosterMotors' | 'batch' | 'batchMounts' | 'batchLoadoutUnavailable' | 'delayResolution'>): string {
   // A stored run can lack any of the three (loadRuns blanks a non-string one);
   // the print card's rule (designPrintReport.flightCardHeader): a missing rocket
   // is left out and a missing motor reads "Unknown motor", for every run.
   const rocket = runLabelText(run.rocket), motor = runLabelText(run.motor), maker = runLabelText(run.manufacturer);
   const frozen = flownLoadoutText(run);
+  const missingBreakdown = !frozen && hasLegacyLaunchPeers(run);
   const count = Number.isFinite(run.motorCount) ? run.motorCount! : 1;
-  const lead = `${!run.motorConfig?.startsWith('mixed') && count > 1 ? `${count}× ` : ''}${motor || 'Unknown motor'}${maker ? ` (${maker})` : ''}`;
-  return `${rocket ? `${rocket} · ` : ''}${frozen ?? [lead, ...(run.boosterMotors ?? [])].join(' + ')}`;
+  const lead = `${!missingBreakdown && !run.motorConfig?.startsWith('mixed') && count > 1 ? `${count}× ` : ''}${motor || 'Unknown motor'}${maker ? ` (${maker})` : ''}`;
+  const loadout = frozen ?? [lead, ...(run.boosterMotors ?? [])].join(' + ');
+  const heading = `${rocket ? `${rocket} · ` : ''}${loadout}`;
+  return missingBreakdown ? `${noteText(heading)} · mount breakdown unavailable` : heading;
 }
 
 /** A stored run's rocket, motor or manufacturer as a label reads it: a non-blank string, else ''. */
@@ -1781,7 +1770,7 @@ function extractDeployments(
   groundHit: number | null,
   /** The GROUND_HIT event's TIME. See tSettled below for why it is not the last sample. */
   tGroundHit: number | null,
-  flown?: Record<string, FlownRecoveryDevice>,
+  recoveryFor: (event: FlightEvent) => FlownRecoveryDevice | undefined,
 ): DeploymentReport[] {
   // A charge that fires at or after the ground hit opened nothing in flight: it made
   // a row reading 0 m/s and, as the LAST deployment, took the landing descent
@@ -1858,8 +1847,7 @@ function extractDeployments(
       ? (groundHit !== null && Number.isFinite(groundHit) ? groundHit : null)
       : at(series.time, series.velocity, tSettled);
     const groundSpeed = groundSpeedRaw === null ? null : Math.abs(groundSpeedRaw);
-    // Own keys only: a device named `constructor` must not read Object.
-    const f = flown && Object.hasOwn(flown, device) ? flown[device] : undefined;
+    const f = recoveryFor(ev);
     return {
       device,
       time: ev.time,
@@ -2147,8 +2135,9 @@ export function buildSimRun(input: {
   motorConfig?: string;
   flightConfig?: string;
   inactiveStagesFlown?: string[];
-  motorCountScope?: SimRun['motorCountScope'];
   launchAllUnlit?: boolean;
+  completeMotorCount?: true;
+  unresolvedMotors?: readonly string[];
   /** Frozen SI tuples; absent on old/imported runs. No component ids. */
   flightOverrides?: RecordedFlightOverride[];
   /** Candidate sweep based on the recorded configuration. */
@@ -2161,7 +2150,7 @@ export function buildSimRun(input: {
   motorDataKey?: string;
   motorDataKeys?: Record<string, string>;
   /** What the kernel was handed for each recovery device — see FlownRecoveryDevice. */
-  flownRecovery?: Record<string, FlownRecoveryDevice>;
+  flownRecovery?: readonly FlownRecoveryDevice[];
   /**
    * Names of the stages that carry a parachute or streamer
    * (`stagesWithRecoveryDevice`), so a separated stage whose device never
@@ -2294,9 +2283,27 @@ export function buildSimRun(input: {
   // Per-device deployment reports (dual deploy: drogue at apogee, main at
   // altitude). Descent rate under a device = velocity just before the NEXT
   // deployment; the last device's descent rate is the landing rate.
+  const recoveryByComponent = new Map<string, FlownRecoveryDevice>();
+  const recoveryByName = new Map<string, FlownRecoveryDevice | undefined>();
+  for (const device of flownRecovery ?? []) {
+    if (device.id) recoveryByComponent.set(device.id, device);
+    recoveryByName.set(device.name, recoveryByName.has(device.name) ? undefined : device);
+  }
+  const recoveryFor = (event: FlightEvent) => event.sourceId ? recoveryByComponent.get(event.sourceId)
+    : event.source ? recoveryByName.get(event.source) : undefined;
+  const missedRecoveryOn = (events: FlightEvent[], touchdown: number | null, onCarrier: (id: string) => boolean) => {
+    if (touchdown === null || !Number.isFinite(touchdown)) return [];
+    const openings = events.filter(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT' && e.time < touchdown);
+    const openedIds = new Set(openings.map(e => e.sourceId).filter(Boolean));
+    const legacyNames = new Set(openings.filter(e => !e.sourceId).map(e => e.source));
+    // An unidentified opening could be any fitted device on this carrier.
+    if (legacyNames.has(undefined)) return [];
+    return (flownRecovery ?? []).filter(device => device.deployEvent !== 'never' && device.id && onCarrier(device.id)
+      && !openedIds.has(device.id) && !legacyNames.has(device.name));
+  };
   const deployments = extractDeployments(result.events, series,
     Number.isFinite(summary.groundHitVelocity) ? summary.groundHitVelocity : null,
-    tGround, flownRecovery);
+    tGround, recoveryFor);
 
   /**
    * The FIRST deployment's own opening speed, to match `altitudeAtDeployment`
@@ -2316,15 +2323,19 @@ export function buildSimRun(input: {
   // Booster branches (staged flights): each separated stage flies its OWN
   // descent — apogee, recovery (or tumble), and landing verdict per stage.
   const branches: BranchReport[] = [];
-  const ignited = new Set([...result.events, ...boosterBranches(result).flatMap(b => b.events)]
+  const detachedCarriers = boosterBranches(result);
+  const mountStages = input.advisoryTree ? kernelStageIdByNode(input.advisoryTree) : undefined;
+  const missedRecovery: { device: FlownRecoveryDevice; branch?: string }[] = [];
+  const ignited = new Set([...result.events, ...detachedCarriers.flatMap(b => b.events)]
     .filter(e => e.type === 'IGNITION' && e.motorMountId).map(e => e.motorMountId!));
-  const didNotIgnite = (id: string, mm: MountMotor) => ignited.size > 0 ? !ignited.has(id) : knownUnlitIgnition(mm.ignition.event,
+  const noIgnition = ignited.size === 0 && hasNoMotorsFiredAbort(result.events);
+  const didNotIgnite = (id: string, mm: MountMotor) => ignited.size > 0 ? !ignited.has(id) : noIgnition || knownUnlitIgnition(mm.ignition.event,
     input.advisoryTree ? !hasIgnitionSourceStage(input.advisoryTree, id) : false);
   const recoveryById = input.recoveryByStage ?? (input.advisoryTree ? stageRecoveryById(input.advisoryTree) : undefined);
   const motorsByStageId = input.advisoryTree && input.advisoryMotors
     ? motorInfoOf(input.advisoryTree, installedMounts(input.advisoryMotors, input.refusedMountIds)
       .filter(([id, mm]) => !didNotIgnite(id, mm)), stages(input.advisoryTree), true) : undefined;
-  for (const b of boosterBranches(result)) {
+  for (const b of detachedCarriers) {
     const stageId = b.events.find(e => e.type === 'STAGE_SEPARATION')?.sourceId;
     const facts = stageId && motorsByStageId ? motorsByStageId[stageId] : stageMotorInfo?.[b.name];
     const recoveryStageId = b.events.find(e => e.type === 'STAGE_SEPARATION' && e.sourceId
@@ -2333,10 +2344,15 @@ export function buildSimRun(input: {
       : recoveryStages ? recoveryStages.includes(b.name) : undefined;
     const alt = b.series.altitude.filter((v): v is number => v !== null && Number.isFinite(v));
     const groundEv = b.events.find((e) => e.type === 'GROUND_HIT');
+    if (stageId && mountStages?.has(stageId)) {
+      for (const device of missedRecoveryOn(b.events, groundEv?.time ?? null, id => mountStages.get(id) === stageId)) {
+        missedRecovery.push({ device, branch: b.name });
+      }
+    }
     const vHit = groundEv ? at(b.series.time, b.series.velocity, groundEv.time) : null;
     const landing = vHit !== null && Number.isFinite(vHit) ? Math.abs(vHit) : null;
     const bDeployments = extractDeployments(
-      b.events, b.series, landing, groundEv?.time ?? null, flownRecovery);
+      b.events, b.series, landing, groundEv?.time ?? null, recoveryFor);
     const bLanding = !groundEv ? null : bDeployments.length > 0
       ? (bDeployments[bDeployments.length - 1]!.descentRate ?? landing)
       : (verticalRateAt(b.series,
@@ -2377,10 +2393,8 @@ export function buildSimRun(input: {
   const safeLandingRate = landingRate === null ? null : (landingRate <= SAFETY.maxLandingRate || noticeEqual(landingRate, SAFETY.maxLandingRate));
 
   const primaryDelay = input.delayResolution?.mounts.find((m) => m.mountId === input.primaryMountId);
-  const detachedCarriers = boosterBranches(result);
   const detachedStages = new Set(detachedCarriers.flatMap(b => b.events
     .filter(e => e.type === 'STAGE_SEPARATION' && e.sourceId).map(e => e.sourceId!)));
-  const mountStages = input.advisoryTree ? kernelStageIdByNode(input.advisoryTree) : undefined;
   // Serial separation removes that stage, every serial stage below it and
   // their attached parallel stages. Parallel separation removes its subtree.
   if (input.advisoryTree) {
@@ -2397,8 +2411,9 @@ export function buildSimRun(input: {
   }
   const carriersKnown = detachedCarriers.every(b => b.events.some(e => e.type === 'STAGE_SEPARATION'
     && e.sourceId && mountStages?.has(e.sourceId)));
-  const onMainCarrier = (mountId: string) => detachedCarriers.length === 0
-    || carriersKnown && !!mountStages?.has(mountId) && !detachedStages.has(mountStages.get(mountId)!);
+  const onMainCarrier = (componentId: string) => detachedCarriers.length === 0
+    || carriersKnown && !!mountStages?.has(componentId) && !detachedStages.has(mountStages.get(componentId)!);
+  for (const device of missedRecoveryOn(result.events, tGround, onMainCarrier)) missedRecovery.push({ device });
   // A fixed primary in a mixed-burnout flight has no carrier-ballistic probe.
   // The kernel's last-burnout scalar is not that mount's optimum.
   const fixedOptimum = (mountId: string): number | null => {
@@ -2446,7 +2461,8 @@ export function buildSimRun(input: {
     ? (rodExitVelocity >= SAFETY.minRodExitVelocity || noticeEqual(rodExitVelocity, SAFETY.minRodExitVelocity)) : null;
   const safeThrustToWeight = thrustToWeightAtRod !== null
     ? thrustToWeightAtRod >= SAFETY.minThrustToWeight : null;
-  const safeDeployment = deploymentVerdict({ deployments, branches, velocityAtDeployment });
+  const missedRecoveryDeployment = missedRecovery.length ? true : undefined;
+  const safeDeployment = deploymentVerdict({ deployments, branches, velocityAtDeployment, missedRecoveryDeployment });
   const staticMarginOk = launchStaticMarginCal !== null
     ? launchStaticMarginCal >= SAFETY.minStaticMargin
       && launchStaticMarginCal <= SAFETY.maxStaticMargin
@@ -2503,6 +2519,13 @@ export function buildSimRun(input: {
   const rodGuidance = noticeQuantity('velocity', SAFETY.minRodExitVelocity, units, { defined: { value: SAFETY.minRodExitVelocity, symbol: 'm/s' } });
   const windAdvice = groundWindAdvice(launch.windAverage, units);
   if (windAdvice) say(windAdvice, 'caution');
+  for (const { device, branch } of missedRecovery) {
+    const prefix = branch ? `${noteField(branch)}: ` : '';
+    say(`${prefix}“${noteField(device.name)}” did not open in flight. The landing rate reflects the devices that opened in time. Check its deployment settings.`, 'caution');
+  }
+  if (input.unresolvedMotors?.length) {
+    say(`Unresolved motors were left out of this flight (${input.unresolvedMotors.map(m => `“${noteField(m)}”`).join(', ')}). Check the motor assignments before relying on this result.`, 'caution');
+  }
   for (const note of flightLimitAdvice(result, advisoryLimits, flightConfig ?? 'Working settings', input.advisoryTree, units)) say(note.text, note.level);
   if (input.advisoryTree) for (const [id, mm] of input.advisoryMotors ?? []) {
     if (didNotIgnite(id, mm) || input.refusedMountIds?.includes(id)) continue;
@@ -2656,7 +2679,7 @@ export function buildSimRun(input: {
   }
   const chargeStages = input.advisoryTree ? kernelStageIdByNode(input.advisoryTree) : undefined;
   const chargeStage = input.primaryMountId ? chargeStages?.get(input.primaryMountId) : undefined;
-  const chargeMounts = input.delayResolution?.mounts.filter(m => {
+  const chargeMounts = noIgnition ? [] : input.delayResolution?.mounts.filter(m => {
     if (chargeStage !== undefined && chargeStages?.get(m.mountId) !== chargeStage) return false;
     const assigned = input.advisoryMotors?.find(([id]) => id === m.mountId)?.[1];
     return !assigned ? ignited.size === 0 || ignited.has(m.mountId) : !didNotIgnite(m.mountId, assigned);
@@ -2667,7 +2690,7 @@ export function buildSimRun(input: {
     say(optimumDelayS !== null && Number.isFinite(optimumDelayS)
       ? `Plugged motor (no ejection charge) — recovery must deploy on apogee/altitude electronics. If flown with motor eject instead, the optimal delay is ${optimumDelayS.toFixed(1)}s.`
       : 'Plugged motor (no ejection charge) — recovery must deploy on apogee/altitude electronics.');
-  } else if (Number.isFinite(motor.ejectionDelay) && optimumDelayS !== null && Number.isFinite(optimumDelayS)
+  } else if (!noIgnition && Number.isFinite(motor.ejectionDelay) && optimumDelayS !== null && Number.isFinite(optimumDelayS)
       && Math.abs(motor.ejectionDelay - optimumDelayS) > 1.5) {
     say(`Flown delay ${motor.ejectionDelay}s vs optimal ${optimumDelayS.toFixed(1)}s.`);
   }
@@ -2725,6 +2748,7 @@ export function buildSimRun(input: {
     propellant: meta?.propellant ?? '',
     motorCase: meta?.motorCase ?? '',
     motorCount: meta?.motorCount ?? 1,
+    ...(input.completeMotorCount ? { completeMotorCount: true as const } : {}),
     delayS: motor.ejectionDelay,
     ...(delayResolution ? { delayResolution } : {}),
     ...(input.refusedMountIds?.length ? { refusedMountIds: [...input.refusedMountIds] } : {}),
@@ -2747,6 +2771,7 @@ export function buildSimRun(input: {
     burnoutMass,
     burnoutMassSettled: true,
     recoveryEvents: completedRecoveryEvents(result),
+    ...(missedRecoveryDeployment ? { missedRecoveryDeployment } : {}),
     rodExitAoa,
     launchCG,
     launchCP,
@@ -2800,7 +2825,6 @@ export function buildSimRun(input: {
     ...(motorConfig !== undefined ? { motorConfig } : {}),
     ...(flightConfig !== undefined ? { flightConfig } : {}),
     ...(input.inactiveStagesFlown?.length ? { inactiveStagesFlown: [...input.inactiveStagesFlown] } : {}),
-    ...(input.motorCountScope ? { motorCountScope: input.motorCountScope } : {}),
     ...(input.launchAllUnlit ? { launchAllUnlit: true } : {}),
     ...(input.flightOverrides !== undefined ? { flightOverrides: structuredClone(input.flightOverrides) } : {}),
     ...(input.batch ? { batch: true } : {}),

@@ -4,6 +4,7 @@ import type { EngineWarning } from '@online-openrocket/engine';
 import { lookupTable } from './xmlUtil.js';
 import type { NoteTier } from '../components/Note.js';
 import { INITIAL_UNITS, fmtSi, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
+import { motorFitWarningDetail } from './motorFitWarnings.js';
 
 /**
  * Plain-language presentation of the kernel's simulation warnings.
@@ -58,17 +59,8 @@ export const WARNING_LABEL: Record<string, string> = lookupTable({
   // Flight-event warnings (BasicEventSimulationEngine / RK4SimulationStepper)
   NO_RECOVERY_DEVICE: 'No recovery device — the rocket comes down ballistic',
   RECOVERY_LAUNCH_ROD: 'Recovery device deployed while still on the launch guide',
-  // THE KERNEL'S OWN THRESHOLD, SAID (audit 2026-09-22). It fires above a fixed
-  // 20 m/s (BasicEventSimulationEngine `getRocketVelocity().length() > 20`,
-  // 65.6 ft/s), while the launch report's Safe deployment check allows up to
-  // 70 ft/s and cautions to 90 (simReport SAFETY). The old label, "opened at high
-  // speed — risk of a zippered tube or torn chute", put a 20-21.3 m/s opening
-  // beside "Safe deployment: yes" in one report. It now names the THRESHOLD as
-  // the difference — and only that. For the first device the two read the very
-  // same number (simReport extractDeployments takes series.velocity, the
-  // kernel's TYPE_VELOCITY_TOTAL, the |getRocketVelocity()| this tests); a
-  // wording that blamed airspeed against ground speed was false for every
-  // single-deploy flight and every drogue (audit 2026-09-22 review).
+  // BasicEventSimulationEngine measures total ground speed. The report checks
+  // the first opening on airspeed and later openings on descent when available.
   RECOVERY_HIGH_SPEED: HIGH_SPEED_DEPLOYMENT,
   HighSpeedDeployment: HIGH_SPEED_DEPLOYMENT,
   LargeAOA: 'Large angle of attack — the rocket flew notably sideways to its path',
@@ -138,7 +130,7 @@ export interface FormattedWarning {
 
 /** One warning in current units; unknown/legacy payloads keep their raw text. */
 export function formatWarning(w: EngineWarning, units: UnitSelection = INITIAL_UNITS): FormattedWarning {
-  const typedDetail = quantityDetail(w, units);
+  const typedDetail = motorFitWarningDetail(w, units) ?? quantityDetail(w, units);
   const actual = w.key === 'HighSpeedDeployment' && w.quantity?.kind === 'velocity'
     && w.quantity.value > 20 && typedDetail !== null ? w.quantity.value : undefined;
   const label = warningLabel(w.key, units);
@@ -159,8 +151,8 @@ export function formatWarning(w: EngineWarning, units: UnitSelection = INITIAL_U
 
 function highSpeedDeployment(units: UnitSelection): string {
   const speed = (si: number) => noticeQuantity('velocity', si, units, { defined: { value: Math.round(si / 0.3048), symbol: 'ft/s' } });
-  return `Recovery device opened faster than the simulator’s fixed ${noticeQuantity('velocity', 20, units, { digits: units.velocity === 'ft/s' ? 1 : undefined, otherDigits: units.velocity === 'm/s' ? 1 : undefined, defined: { value: 20, symbol: 'm/s' } })} — a stricter flag than the report’s Safe deployment check, which prefers ${speed(PREFERRED_OPENING_SPEED_MS)} `
-    + `or less and cautions up to ${speed(MAX_CAUTION_OPENING_SPEED_MS)}; the speed at opening`;
+  return `Recovery device opened faster than the simulator’s fixed ${noticeQuantity('velocity', 20, units, { digits: units.velocity === 'ft/s' ? 1 : undefined, otherDigits: units.velocity === 'm/s' ? 1 : undefined, defined: { value: 20, symbol: 'm/s' } })} over the ground. The report uses airspeed for the first opening when available (ground speed otherwise) and descent rate for later openings (ground speed when that rate is unavailable). It prefers ${speed(PREFERRED_OPENING_SPEED_MS)} `
+    + `or less and cautions up to ${speed(MAX_CAUTION_OPENING_SPEED_MS)}. Ground speed at opening`;
 }
 
 function warningLabel(key: string, units: UnitSelection): string | undefined {

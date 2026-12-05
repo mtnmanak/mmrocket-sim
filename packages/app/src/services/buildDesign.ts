@@ -5,11 +5,10 @@ import type { UnitSelection } from '../prefs/units.js';
 import type { MountMotor } from '../model/design.js';
 import { railInterferenceWarnings, wakeShadowWarnings } from '../tree/mountAngle.js';
 import { explainBuildFailure, oversizedFinProblems } from '../tree/sanitize.js';
-import { engineTree, flownRecoveryDevices } from '../tree/treeModel.js';
+import { engineTree, flownRecoveryDevices, type FlownRecoveryDevice } from '../tree/treeModel.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { writeMountMotor, type FlightHandle } from './flightRunner.js';
 import { flownSpec, hardwareMass, LEGACY_PAD_MASS_KEY, type HardwareMassResult } from './hardwareMass.js';
-import type { FlownRecoveryDevice } from './simReport.js';
 import { baseDragImportNotes } from './baseDragImportNotes.js';
 import { motorFitWarnings } from './motorFitWarnings.js';
 
@@ -91,7 +90,7 @@ export interface BuiltDesign<R extends BuildHandle = OrkRocket> {
   rocket: R;
   info: StaticInfo;
   motorFailures: { mountId: string; text: string }[];
-  flownRecovery: Record<string, FlownRecoveryDevice>;
+  flownRecovery: FlownRecoveryDevice[];
   /** What the weighed pad mass derived, and on which mount it is carried. */
   hardware: HardwareMassResult;
 }

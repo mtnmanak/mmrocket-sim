@@ -2269,19 +2269,18 @@ describe('flownRecoveryDevices resolves the automatic parachute Cd', () => {
   } as RocketTree);
 
   it('reports 0.80, flagged automatic, when no Cd is typed', () => {
-    const d = flownRecoveryDevices(engineTree(chute())).Main!;
-    expect(d.cd).toBe(0.8);
-    expect(d.cdAutomatic).toBe(true);
+    const [d] = flownRecoveryDevices(engineTree(chute()));
+    expect(d).toMatchObject({ name: 'Main', cd: 0.8, cdAutomatic: true });
   });
 
   it('leaves a typed coefficient alone and does not call it automatic', () => {
-    const d = flownRecoveryDevices(engineTree(chute({ cd: 2.2 }))).Main!;
+    const d = flownRecoveryDevices(engineTree(chute({ cd: 2.2 })))[0]!;
     expect(d.cd).toBe(2.2);
     expect(d.cdAutomatic).toBe(false);
   });
 
   it('scales the automatic value by a vent, and still says it was automatic', () => {
-    const d = flownRecoveryDevices(engineTree(chute({ spillHoleDiameter: 0.12192 }))).Main!;
+    const d = flownRecoveryDevices(engineTree(chute({ spillHoleDiameter: 0.12192 })))[0]!;
     // 0.8 * (1 - (0.12192/0.6)^2)
     expect(d.cd).toBeCloseTo(0.8 * (1 - (0.12192 / 0.6) ** 2), 12);
     expect(d.cdNominal).toBe(0.8);
@@ -2293,15 +2292,15 @@ describe('flownRecoveryDevices resolves the automatic parachute Cd', () => {
     // flies the kernel default, so the report carries that, not null.
     const flown = kernelDefault('parachute', 'diameter')!;
     expect(flown).toBeGreaterThan(0);
-    expect(flownRecoveryDevices(engineTree(chute({ diameter: undefined }))).Main!.diameter).toBe(flown);
-    expect(flownRecoveryDevices(engineTree(chute({ diameter: NaN }))).Main!.diameter).toBe(flown);
+    expect(flownRecoveryDevices(engineTree(chute({ diameter: undefined })))[0]!.diameter).toBe(flown);
+    expect(flownRecoveryDevices(engineTree(chute({ diameter: NaN })))[0]!.diameter).toBe(flown);
     // A stated one is what flies; a STREAMER has no diameter at all.
-    expect(flownRecoveryDevices(engineTree(chute())).Main!.diameter).toBe(0.6);
-    expect(flownRecoveryDevices(engineTree(chute({ diameter: undefined }, 'streamer'))).Main!.diameter).toBeNull();
+    expect(flownRecoveryDevices(engineTree(chute()))[0]!.diameter).toBe(0.6);
+    expect(flownRecoveryDevices(engineTree(chute({ diameter: undefined }, 'streamer')))[0]!.diameter).toBeNull();
   });
 
   it('leaves a STREAMER null — its automatic Cd is computed from the strip, not a constant', () => {
-    const d = flownRecoveryDevices(engineTree(chute({}, 'streamer'))).Main!;
+    const d = flownRecoveryDevices(engineTree(chute({}, 'streamer')))[0]!;
     expect(d.cd).toBeNull();
     expect(d.cdAutomatic).toBe(false);
   });

@@ -66,14 +66,9 @@ describe('formatWarning', () => {
    * "Safe deployment: yes" and that warning in one report. The label now states
    * the kernel's threshold and makes no verdict.
    *
-   * THE THRESHOLD IS THE WHOLE DIFFERENCE (audit 2026-09-22 review). A first
-   * rewording said the report judged "airspeed" and this flag "the speed over
-   * the ground" — but for the first device the report reads the kernel's own
-   * TYPE_VELOCITY_TOTAL, the very |getRocketVelocity()| the flag tests, so the
-   * two quoted the same 21.3 m/s beside each other. The label may not explain
-   * the gap by what was measured.
+   * The report uses airspeed when it has data and groundspeed as a fallback.
    */
-  it('states the kernel’s own 20 m/s threshold beside the report’s tiers, and nothing else', () => {
+  it('states the kernel’s 20 m/s ground-speed threshold beside the report’s opening-speed tiers', () => {
     const fps = (ms: number) => Math.round(ms / 0.3048);
     for (const key of ['HighSpeedDeployment', 'RECOVERY_HIGH_SPEED']) {
       const label = WARNING_LABEL[key]!;
@@ -81,15 +76,21 @@ describe('formatWarning', () => {
       // The report's own tiers, quoted from SAFETY rather than typed twice.
       expect(label).toContain(`prefers 21.3 m/s (${fps(SAFETY.maxDeploymentVelocity)} ft/s) or less`);
       expect(label).toContain(`up to 27.4 m/s (${fps(SAFETY.warnDeploymentVelocity)} ft/s)`);
-      expect(label).not.toMatch(/airspeed|over the ground|wind/i);
+      expect(label).toMatch(/over the ground/);
+      expect(label).toMatch(/airspeed.*when available/);
       // The kernel's speed is appended as the detail, so the label ENDS on the
       // words that speed belongs to.
-      expect(label).toMatch(/the speed at opening$/);
+      expect(label).toMatch(/Ground speed at opening$/);
       expect(label).not.toMatch(/zipper|torn/);
     }
     expect(20 / 0.3048).toBeCloseTo(65.6, 1);
     // The gap the old wording fell into: the report's preferred limit sits above it.
     expect(SAFETY.maxDeploymentVelocity).toBeGreaterThan(20);
+  });
+
+  it.each(['HighSpeedDeployment', 'RECOVERY_HIGH_SPEED'])('r2 formats the later-opening speed fallback for %s', key => {
+    const { label } = formatWarning({ key, message: 'Kernel flag' });
+    expect(label).toContain('descent rate for later openings (ground speed when that rate is unavailable)');
   });
 
   it('non-HIGH priorities (and absent priority) are not styled as failures', () => {

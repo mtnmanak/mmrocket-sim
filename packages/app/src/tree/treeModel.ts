@@ -1884,33 +1884,23 @@ export function engineTree(tree: RocketTree): RocketTree {
   return { ...tree, components: walk(tree.components) };
 }
 
-/**
- * What the kernel was handed for each recovery device, keyed by device name.
- *
- * Takes the ENGINE tree — the exact object passed to `OrkRocket.buildTree` —
- * so the launch report states what actually flew. The kernel's deployment
- * events are keyed by the component's name, which is what makes the join work.
- *
- * A duplicate name is dropped rather than guessed at: two devices called the
- * same thing cannot be told apart in the events either, and showing one
- * device's coefficient beside the other's descent rate would be worse than
- * showing none.
- */
-export function flownRecoveryDevices(
-  engine: RocketTree,
-): Record<string, {
-    cd: number | null; cdNominal: number | null; cdAutomatic: boolean;
-    diameter: number | null; spillHoleDiameter: number | null;
-  }> {
-  // No prototype: the key is a device NAME. On a plain object a chute called
-  // `constructor` found Object already there, was taken for a duplicate and
-  // deleted, and lost its Cd and diameter from the report (audit 2026-09-22).
-  const out = Object.create(null) as Record<string, ReturnType<typeof flownRecoveryDevices>[string]>;
-  const dupes = new Set<string>();
+export interface FlownRecoveryDevice {
+  id?: string;
+  name: string;
+  deployEvent?: string;
+  cd: number | null;
+  cdNominal: number | null;
+  cdAutomatic?: boolean;
+  diameter: number | null;
+  spillHoleDiameter: number | null;
+}
+
+/** Capture what the kernel was handed, retaining every device's identity. */
+export function flownRecoveryDevices(engine: RocketTree): FlownRecoveryDevice[] {
+  const out: FlownRecoveryDevice[] = [];
   const walk = (ns: ComponentNode[]): void => {
     for (const n of ns) {
-      if ((n.type === 'parachute' || n.type === 'streamer') && n.name) {
-        if (out[n.name] !== undefined) dupes.add(n.name);
+      if (n.type === 'parachute' || n.type === 'streamer') {
         // A PARACHUTE WITH NO Cd TYPED IS NOT A PARACHUTE WITH NO Cd IN
         // FLIGHT. ComponentFactory calls setCD only for a finite `cd`, so an
         // absent key leaves `cdAutomatic` true and the canopy flies 0.80 —
@@ -1921,7 +1911,10 @@ export function flownRecoveryDevices(
         // length and material density and is not resolvable from here.
         const isChute = n.type === 'parachute';
         const typed = numOrNull(n, 'cd');
-        out[n.name] = {
+        out.push({
+          id: n.id,
+          name: n.name || (isChute ? 'Parachute' : 'Streamer'),
+          ...(typeof n['deployEvent'] === 'string' ? { deployEvent: n['deployEvent'].toLowerCase() } : {}),
           cd: typed ?? (isChute ? KERNEL_DEFAULT_CD : null),
           cdNominal: numOrNull(n, 'cdNominal') ?? typed ?? (isChute ? KERNEL_DEFAULT_CD : null),
           cdAutomatic: isChute && (typed === null || n['cdAuto'] === true),
@@ -1929,13 +1922,12 @@ export function flownRecoveryDevices(
           // non-finite one, flies ComponentFactory's default. A streamer has none.
           diameter: isChute ? kernelNum(n, 'diameter') : null,
           spillHoleDiameter: numOrNull(n, 'spillHoleDiameter'),
-        };
+        });
       }
       walk(n.children ?? []);
     }
   };
   walk(engine.components);
-  for (const d of dupes) delete out[d];
   return out;
 }
 

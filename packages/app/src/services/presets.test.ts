@@ -726,22 +726,22 @@ describe('the launch report states the Cd each device FLEW (2026-09-03b)', () =>
         { type: 'parachute', id: 'd', name: 'Drogue', diameter: 0.6096, cd: 1.5, spillHoleDiameter: 0.12192 },
       ] },
     ] }] } as unknown as Parameters<typeof engineTree>[0];
-    const flown = flownRecoveryDevices(engineTree(tree));
+    const [main, drogue] = flownRecoveryDevices(engineTree(tree));
 
     // Unvented: what the kernel got IS the design's number.
     // cdAutomatic false: this one was TYPED, so the column prints 2.20 with
     // no "(auto)" beside it (2026-09-21).
-    expect(flown['Main']).toEqual({
-      cd: 2.2, cdNominal: 2.2, cdAutomatic: false, diameter: 2.1336, spillHoleDiameter: null,
+    expect(main).toEqual({
+      id: 'm', name: 'Main', cd: 2.2, cdNominal: 2.2, cdAutomatic: false, diameter: 2.1336, spillHoleDiameter: null,
     });
     // Vented: the kernel takes the reduction in the coefficient (it has no vent
     // concept), and the pre-vent figure is kept so the report can show both.
-    expect(flown['Drogue']!.cd).toBeCloseTo(1.44, 9);
-    expect(flown['Drogue']!.cdNominal).toBe(1.5);
-    expect(flown['Drogue']!.spillHoleDiameter).toBeCloseTo(0.12192, 9);
+    expect(drogue!.cd).toBeCloseTo(1.44, 9);
+    expect(drogue!.cdNominal).toBe(1.5);
+    expect(drogue!.spillHoleDiameter).toBeCloseTo(0.12192, 9);
   });
 
-  it('drops a duplicated device name rather than attributing one chute to the other', async () => {
+  it('retains separate identities for duplicate device names', async () => {
     const { engineTree, flownRecoveryDevices } = await import('../tree/treeModel.js');
     const tree = { name: 'T', components: [{ type: 'stage', id: 's', children: [
       { type: 'bodytube', id: 'b', length: 0.5, outerRadius: 0.05, thickness: 0.001, density: 1800, children: [
@@ -751,11 +751,9 @@ describe('the launch report states the Cd each device FLEW (2026-09-03b)', () =>
       ] },
     ] }] } as unknown as Parameters<typeof engineTree>[0];
     const flown = flownRecoveryDevices(engineTree(tree));
-    // The kernel's events are keyed by name too, so a duplicate is genuinely
-    // ambiguous — showing one device's number beside the other's descent rate
-    // would be worse than showing none.
-    expect(flown['Chute']).toBeUndefined();
-    expect(flown['Other']!.cd).toBe(1.5);
+    expect(flown.map(d => [d.id, d.name, d.cd])).toEqual([
+      ['a', 'Chute', 2.2], ['b2', 'Chute', 0.8], ['c', 'Other', 1.5],
+    ]);
   });
 });
 

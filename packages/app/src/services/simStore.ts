@@ -12,9 +12,10 @@ import { warningKeysCell } from './simWarnings.js';
 import { INITIAL_UNITS, noticeQuantity, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { normalizeFlightAdvisories } from '../prefs/flightAdvisories.js';
 import { validWindLevels, validWindProfileSource } from './windProfile.js';
-import { batchLoadoutText, batchOtherMountsText, candidateDelayText, completeFlightMotorCount, flownLoadoutText, hasMultipleBatchTargets,
-  keptBatchMotorLabels, namedBatchMounts, oversizedBatchMounts, separatelyScopedMotorMetadata, validBatchMounts, validBatchTargetMountIds } from './batchLoadout.js';
-import { noteText } from './noteField.js';
+import { batchLoadoutText, batchOtherMountsText, candidateDelayText, completeFlightMotorCount, flownLoadoutText, keptBatchMotorLabels,
+  launchMountCountsMatch, motorCountScope, mountLoadoutText, namedBatchMounts, oversizedBatchMounts, reportedLaunchMotor,
+  validBatchMounts, validBatchTargetMountIds } from './batchLoadout.js';
+import { noteField, noteText } from './noteField.js';
 import { guideExitValueSources } from './guideExitValues.js';
 
 /**
@@ -95,17 +96,18 @@ export function loadRuns(): SimRun[] {
       if (r.maxFlightTimeS !== undefined && (!Number.isFinite(r.maxFlightTimeS)
         || r.maxFlightTimeS < MAX_FLIGHT_TIME_S_RANGE[0] || r.maxFlightTimeS > MAX_FLIGHT_TIME_S_RANGE[1])) delete r.maxFlightTimeS;
       if (r.exportContext !== undefined && !validRunExportContext(r.exportContext)) delete r.exportContext;
-      if (r.motorCountScope !== 'complete-flight') delete r.motorCountScope;
+      if (r.completeMotorCount !== true) delete r.completeMotorCount;
       if (r.batchLoadoutUnavailable !== true) delete r.batchLoadoutUnavailable;
-      if (oversizedBatchMounts(r.batchMounts)) {
-        if (r.batch === true) r.batchLoadoutUnavailable = true;
-        else if (!r.importedSummary) r.motorCountScope = 'complete-flight';
+      if (r.batch === true && oversizedBatchMounts(r.batchMounts)) r.batchLoadoutUnavailable = true;
+      if (r.batchMounts !== undefined && !validBatchMounts(r.batchMounts)) {
+        if (completeFlightMotorCount(r) || launchMountCountsMatch(r)) r.completeMotorCount = true;
+        delete r.batchMounts;
       }
-      if (r.launchAllUnlit !== true || r.motorCountScope !== 'complete-flight' || r.batch === true || r.importedSummary) delete r.launchAllUnlit;
-      if (r.batchMounts !== undefined && !validBatchMounts(r.batchMounts)) delete r.batchMounts;
+      if (r.launchAllUnlit !== true || !completeFlightMotorCount(r)) delete r.launchAllUnlit;
       if (r.inactiveStagesFlown !== undefined && (!Array.isArray(r.inactiveStagesFlown)
         || !r.inactiveStagesFlown.every(name => typeof name === 'string' && name.trim()))) delete r.inactiveStagesFlown;
       if (r.batchTargetMountIds !== undefined && !validBatchTargetMountIds(r.batchTargetMountIds)) delete r.batchTargetMountIds;
+      if (r.missedRecoveryDeployment !== true) delete r.missedRecoveryDeployment;
       if (r.windSigma !== undefined && (!Number.isFinite(r.windSigma) || r.windSigma < 0)) delete r.windSigma;
       if (r.lastBurnoutOptimalDelayS !== undefined && r.lastBurnoutOptimalDelayS !== null
         && !Number.isFinite(r.lastBurnoutOptimalDelayS)) delete r.lastBurnoutOptimalDelayS;
@@ -406,7 +408,9 @@ export function restoreRun(run: SimRun, beforeId: string | null): SimRun[] {
     undoPair.add(id);
   }
   let at = beforeId === null ? list.length : list.findIndex((r) => r.id === beforeId);
-  if (at === -1) at = list.findIndex((r) => r.when < run.when);
+  if (at === -1 && Number.isFinite(run.when)) {
+    at = list.findIndex((r) => Number.isFinite(r.when) && r.when < run.when);
+  }
   list.splice(at === -1 ? list.length : at, 0, run);
   return persist(list, 0, undoPair);
 }
@@ -468,7 +472,7 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
       : railNeededResultCell(needed, r.railProfile, sym('length', 'm'), measure);
   };
   return [
-  ['Designation', (r) => flownLoadoutText(r) ?? r.motor],
+  ['Designation', exportDesignation],
   [`Apogee (${sym('altitude', 'ft')})`, (r) => apogee(r.maxAltitude)],
   ['Velocity (mph)', (r) => round(scaled(r.maxVelocity, MPH), 1)],
   ['Manufacturer', (r) => r.manufacturer],
@@ -546,14 +550,14 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   ['Safe deployment', (r) => { const v = deploymentVerdict(r); return v === 'caution' ? 'caution' : flightFlag(r, v); }],
   ['Static margin OK', (r) => flightFlag(r, r.staticMarginOk)],
   ['Weathercock risk', (r) => r.weathercockRisk ?? ''],
-  ['Motors (cluster)', (r) => completeBatchCount(r) ?? (r.motorCount === undefined ? (r.importedSummary ? '' : 1)
+  ['Motor count', (r) => completeBatchCount(r) ?? (r.motorCount === undefined ? (r.importedSummary ? '' : 1)
     : Number.isFinite(r.motorCount) ? r.motorCount : '')],
   ['Motor config', (r) => r.motorConfig ?? ''],
   ['Other motors', (r) => (r.boosterMotors ?? (r.batch === true && validBatchMounts(r.batchMounts)
     ? keptBatchMotorLabels(r.batchMounts) : [])).join('; ')],
-  [`Booster apogee (${sym('altitude', 'm')})`, (r) => cv('altitude', r.branches?.[0]?.apogee ?? null)],
-  [`Booster landing rate (${sym('velocity', 'm/s')})`, (r) => cv('velocity', r.branches?.[0]?.landingRate ?? null)],
-  ['Booster landing OK', (r) => flightFlag(r, r.branches?.[0]?.safeLandingRate ?? null)],
+  [`First booster apogee (${sym('altitude', 'm')})`, (r) => cv('altitude', r.branches?.[0]?.apogee ?? null)],
+  [`First booster landing rate (${sym('velocity', 'm/s')})`, (r) => cv('velocity', r.branches?.[0]?.landingRate ?? null)],
+  ['First booster landing OK', (r) => flightFlag(r, r.branches?.[0]?.safeLandingRate ?? null)],
   [`Wind avg (${sym('windspeed', 'm/s')})`, (r) => cv('windspeed', r.windAvg, 1)],
   // Under Auto, different rows can have flown different models — without this
   // column the comparison table can't tell them apart.
@@ -602,16 +606,17 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   ['Batch candidate mount', r => r.batch === true && validBatchMounts(r.batchMounts)
     ? namedBatchMounts(r.batchMounts).filter(m => m.role === 'candidate').map(m => noteText(m.mountName)).join('; ') : ''],
   ['Batch other mounts', batchOtherMountsText],
-  ['Motor count scope', r => r.importedSummary ? 'not recorded'
-    : completeBatchCount(r) !== null ? 'installed in complete flight'
-    : hasMultipleBatchTargets(r) ? 'installed in candidate mounts'
-    : r.batch === true || r.motorConfig ? 'candidate group'
-    : completeFlightMotorCount(r) ? 'installed in complete flight' : 'primary mount/group'],
+  ['Motor count scope', r => completeBatchCount(r) !== null ? 'installed in complete flight' : motorCountScope(r)],
   ['Guide-exit value sources', guideExitValueSources],
-  ['Motor metadata scope', r => separatelyScopedMotorMetadata(r)
-    ? `Reported motor${r.motor ? `: ${noteText(r.motor)}` : ''}` : ''],
   ['Deployment velocity source', r => r.importedSummary && Number.isFinite(r.velocityAtDeployment)
     ? 'Imported summary (basis and device unknown)' : ''],
+  ['Reported motor', reportedLaunchMotor],
+  ['First booster branch', firstBoosterBranch],
+  ['All booster landings OK', r => {
+    const branches = r.branches ?? [];
+    return flightFlag(r, branches.some(b => b.safeLandingRate === false) ? false
+      : branches.length && branches.every(b => b.safeLandingRate === true) ? true : null);
+  }],
   ];
 }
 
@@ -620,6 +625,26 @@ function completeBatchCount(run: SimRun): number | null {
   return run.batch === true && !run.importedSummary && validBatchMounts(mounts) && mounts.some(m => m.role === 'kept')
     ? mounts.reduce((total, mount) => total + (mount.role === 'empty' ? 0 : mount.count), 0)
     : null;
+}
+
+function exportDesignation(run: SimRun): string {
+  if (run.batch !== true && validBatchMounts(run.batchMounts) && run.batchMounts.length > 1
+    && run.batchMounts.filter(m => m.role === 'candidate').length === 1) {
+    return mountLoadoutText(namedBatchMounts(run.batchMounts).map(m => m.role === 'candidate'
+      ? { ...m, mountName: `${m.mountName} (reported motor)` } : m));
+  }
+  return flownLoadoutText(run) ?? run.motor;
+}
+
+function firstBoosterBranch(run: SimRun): string {
+  const first = run.branches?.[0];
+  if (typeof first?.name !== 'string') return '';
+  const name = noteText(first.name);
+  const sameName = run.branches!.slice(1).filter(b => typeof b?.name === 'string' && noteText(b.name) === name);
+  if (sameName.length === 0) return name;
+  const stage = typeof first.stageId === 'string' ? noteField(first.stageId, 256).trim() : '';
+  return stage && !sameName.some(b => typeof b.stageId === 'string' && noteField(b.stageId, 256).trim() === stage)
+    ? `${name} (stage ${stage})` : `${name} (recorded branch 1)`;
 }
 
 function round(v: number | null, digits = 2): string | number {

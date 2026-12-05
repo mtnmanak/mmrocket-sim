@@ -1,5 +1,5 @@
 import { recordedConfiguration, runConfigurationHeading, runConfigurationLabel, runStatus } from '../services/runConfiguration.js';
-import { batchLoadoutText, candidateDelayText, completeFlightMotorCount, flownLoadoutText, hasMultipleBatchTargets, missingLaunchLoadoutDelayText, separatelyScopedMotorMetadata, unavailableBatchDelayText } from '../services/batchLoadout.js';
+import { batchLoadoutText, candidateDelayText, flownLoadoutText, missingLaunchLoadoutDelayText, motorCountScope, reportedLaunchMotor, separatelyScopedMotorMetadata, unavailableBatchDelayText } from '../services/batchLoadout.js';
 import { guideExitValueLabel } from '../services/guideExitValues.js';
 import type { DesignMatchKey } from '../services/simReport.js';
 import { deploymentRole, openingPolicy } from '../services/simReport.js';
@@ -234,10 +234,13 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
   const stoppedEarly = runStoppedEarly(run);
   const scopedMetadata = separatelyScopedMotorMetadata(run);
   const unavailableDelay = unavailableBatchDelayText(run) ?? missingLaunchLoadoutDelayText(run);
-  const motorMetadataLabel = (label: string) => scopedMetadata ? `${label} (reported motor)` : label;
   const visibleCheck = <T,>(value: T): T | null => stoppedEarly
     && value !== false && value !== 'caution' && value !== 'under' && value !== 'over' ? null : value;
   const safeDeployment = visibleCheck(deploymentVerdict(run));
+  const motorScope = motorCountScope(run);
+  const reportedMotor = open ? reportedLaunchMotor(run) : '';
+  const motorMetadataLabel = (label: string) => scopedMetadata && !reportedMotor
+    ? `${label} (reported motor)` : label;
   const limits = normalizeFlightAdvisories(run.advisoryLimits);
   const limitQuantity = (kind: 'velocity' | 'altitude', value: number) =>
     noticeQuantity(kind, value, prefs.units, { digits: 3, otherDigits: 3, grouped: true });
@@ -497,22 +500,15 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
                 <Row label="Density altitude" value={fmtAltitude(prefs.units.altitude, run.densityAltitudeM)}
                   quantity="altitude" />
               )}
+              {reportedMotor && <Row label="Reported motor" value={reportedMotor} />}
               <Row label={motorMetadataLabel('Motor diameter')} value={Number.isFinite(run.motorDiameterMm) ? noticeQuantity('motorDimensions', run.motorDiameterMm! / 1000, prefs.units) : '—'} />
               <Row label={motorMetadataLabel('Manufacturer')} value={run.manufacturer || '—'} />
               <Row label={motorMetadataLabel('Motor type')} value={run.motorType || '—'} />
               <Row label={motorMetadataLabel('Propellant')} value={run.propellant || '—'} />
               <Row label={motorMetadataLabel('Motor case')} value={run.motorCase || '—'} />
-              {/* Installed candidate motors for multi-mount batches; otherwise
-                  every motor firing together — a cluster times any pod set or
-                  strap-on ring (mountMotorCount). "(cluster)" read wrong once
-                  the count took in the pods (audit 2026-09-22, row 351). */}
-              <Row label="Motors" value={run.motorCount === undefined ? (run.importedSummary ? '—' : '1 in primary mount/group')
-                : !Number.isFinite(run.motorCount) ? '—'
-                : hasMultipleBatchTargets(run)
-                  ? `${run.motorCount} installed in candidate mounts`
-                  : run.batch === true || run.motorConfig ? `${run.motorCount} in candidate group`
-                    : completeFlightMotorCount(run) ? `${run.motorCount} installed in complete flight`
-                      : `${run.motorCount} in primary mount/group`} />
+              <Row label="Motors" value={run.importedSummary || !Number.isFinite(run.motorCount === undefined ? 1 : run.motorCount) ? '—'
+                : `${run.motorCount ?? 1} ${motorScope === 'scope unknown' ? '(scope unknown)'
+                  : motorScope === 'candidate group' ? 'in candidate group' : motorScope}`} />
             </tbody>
           </table>
           </div>
@@ -531,7 +527,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
  * ("3× H128W + 3× H255-14A") names none of them and keeps its prefix.
  * @internal Exported for services/batchSweep.test.ts; no other module imports it.
  */
-export function historyMotorLabel(r: Pick<SimRun, 'manufacturer' | 'motor' | 'motorConfig' | 'batch' | 'batchMounts' | 'delayResolution' | 'motorCountScope' | 'batchLoadoutUnavailable'>): string {
+export function historyMotorLabel(r: Pick<SimRun, 'manufacturer' | 'motor' | 'motorConfig' | 'batch' | 'batchMounts' | 'delayResolution' | 'completeMotorCount' | 'batchLoadoutUnavailable'>): string {
   const frozen = flownLoadoutText(r);
   if (frozen) return frozen;
   // A run with no motor reads as the run label does (formatRunLabel): "Unknown

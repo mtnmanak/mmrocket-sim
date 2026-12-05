@@ -19,6 +19,7 @@ import { addRuns, loadRuns } from '../services/simStore.js';
 import { importedSummaryRuns } from '../services/orkFlightData.js';
 import { asymmetricThrustWarnings } from '../services/asymmetricThrust.js';
 import { balanceMotor, balanceTree } from '../services/asymmetricThrust.testSupport.js';
+import { motorFitWarnings } from '../services/motorFitWarnings.js';
 
 /**
  * THE DIALOG AROUND A SWEEP — what BatchSimulate does with the rows, the
@@ -348,6 +349,11 @@ it.each(['before', 'stopped', 'empty', 'quota', 'overflow', 'running', 'escape',
       expect(buttons().filter(b => b.textContent === 'Open')).toHaveLength(BATCH_TABLE_ROWS - 1);
       expect(bodyRows()[0]!.textContent).toContain('Motor 500');
       expect(bodyRows()[0]!.querySelector('button')).toBeNull();
+    }
+    if (mode === 'quota') {
+      const caution = host.querySelector('.batch-retention');
+      expect(caution?.textContent).toContain('Browser storage refused the save for 1 accepted run.');
+      expect(caution?.textContent).toContain('download one before closing');
     }
     if (mode === 'escape') act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     else if (mode === 'backdrop') {
@@ -840,6 +846,22 @@ it.each(['MOTOR_TOO_LONG', 'MOTOR_TOO_WIDE'])('J23 marks a %s Batch row at Cauti
   expect(verdict.textContent).toContain('motor fit');
   expect(verdict.querySelector('details.message-caution')).not.toBeNull();
   expect(verdict.textContent).not.toContain('⚠ danger');
+});
+
+it('W1F r3 renders Batch motor-fit cautions in their newly selected units', async () => {
+  const warned = row('warned', 'Long wide motor', 300);
+  const tree = balanceTree(1), motor = balanceMotor();
+  motor.spec.length = 0.1016;
+  motor.spec.diameter = 0.0508;
+  tree.components[0]!.children![0]!.children![0]!['maxMotorLength'] = 0.0254;
+  warned.run!.simWarnings = motorFitWarnings(tree, [['m0', motor]]);
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { motorDimensions: 'in' } }));
+  sweep.mockResolvedValue({ rows: [warned], stopped: false });
+  mount();
+  await start();
+  const fit = bodyRows()[0]!.querySelector('td:last-child details.message-caution p')?.textContent;
+  expect(fit).toMatch(/Motor length [\d.]+ in \([\d.]+ mm\) exceeds Max motor length/);
+  expect(fit).toMatch(/motor diameter [\d.]+ in \([\d.]+ mm\) exceeds the mount bore/);
 });
 
 it.each([

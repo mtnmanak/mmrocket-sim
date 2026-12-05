@@ -85,7 +85,7 @@ afterEach(() => { vi.unstubAllGlobals(); });
 // ---------------------------------------------------------------------------
 
 /** A handle that answers every flight from `mach`, and logs nothing it is not asked. */
-function recordingHandle(mach: number): FlightHandle {
+function recordingHandle(mach: number, events: FlightResult['events'] = []): FlightHandle {
   return {
     setMotorById: () => {},
     setMotorIgnitionById: (_id: string, _e: IgnitionEvent) => {},
@@ -93,7 +93,7 @@ function recordingHandle(mach: number): FlightHandle {
     setSupersonicAero: () => {},
     setRogersModifiedBarrowman: () => {},
     simulate: () => ({
-      summary: { maxMachNumber: mach, optimumDelay: 6, maxAltitude: 321 }, events: [], series: {},
+      summary: { maxMachNumber: mach, optimumDelay: 6, maxAltitude: 321 }, events, series: {},
     }) as unknown as FlightResult,
   };
 }
@@ -143,7 +143,7 @@ function recorded(over: { mach?: number; aeroMode?: AeroState['aeroMode']; super
     rocket: { ...recordingHandle(over.mach ?? 0.4), staticInfo: () => ({}) as StaticInfo },
     info: { mass: 1.5 } as StaticInfo,
     motorFailures: [{ mountId: 'm-ref', text: 'refused' }],
-    flownRecovery: { chute: { name: 'Chute' } } as unknown as BuiltDesign['flownRecovery'],
+    flownRecovery: [{ id: 'chute', name: 'Chute', cd: null, cdNominal: null, diameter: null, spillHoleDiameter: null }],
     hardware,
   };
   const configs: SavedConfig[] = [
@@ -340,11 +340,11 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       result: flight.result,
       delayResolution: flight.delayResolution, primaryMountId,
       inactiveStagesFlown: [],
-      motorCountScope: 'complete-flight',
       batchMounts: [
         { mountId: 'm-sus', mountName: 'Pod MMT', role: 'candidate', motor: 'H128', count: 2 },
         { mountId: 'm-boo', mountName: 'Motor mount', role: 'kept', motor: 'J350', count: 1 },
       ],
+      completeMotorCount: true,
       refusedMountIds: refusedMountIdsOf(built.motorFailures),
       info: built.info,
       motor: { ...primary.spec, ejectionDelay: flight.flownDelayS },
@@ -356,7 +356,7 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       boosterMotors: ['J350-14'],
       aeroModel: aeroModelFor(aero.aeroMode, flight.usedSupersonic),
       rogersKbf: rogersKbfFor(aero.effectiveKbf, flight.usedSupersonic),
-      flightConfig: activeConfig ? savedConfigLabel(activeConfig, tree) : assigned.length ? 'working settings' : 'none',
+      flightConfig: activeConfig ? '[2× H128-10, J350-14]' : assigned.length ? 'working settings' : 'none',
       ...(activeConfigId !== null ? { flightConfigId: activeConfigId } : {}),
       flightOverrides: input.flightOverrides,
       designKey: input.provenance.designKey,
@@ -384,7 +384,7 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       // The pieces a stub would most easily get wrong, named.
       expect(runArg().aeroModel).toBe(mach > 0.9 ? 'auto-supersonic' : 'classic');
       expect(runArg().meta?.motorCount).toBe(3);
-      expect(runArg().flightConfig).toBe(savedConfigLabel(input.savedConfigs[0]!, input.tree));
+      expect(runArg().flightConfig).toBe('[2× H128-10, J350-14]');
       expect(runArg().flightConfigId).toBe('c1');
       expect(runArg().nozzleStages).toEqual(['Sustainer']);
       expect(runArg().boosterMotors).toEqual(['J350-14']);
@@ -403,6 +403,63 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
     const input = recorded({ activeConfigId: 'c2' });
     await flyBuiltDesign(input);
     expect(runArg().flightConfig).toBe('Windy day');
+  });
+
+  it('labels the unnamed configuration from ignited motors and names unresolved assignments separately', async () => {
+    const input = recorded();
+    input.tree = structuredClone(input.tree);
+    input.tree.components[1]!.children![0]!.children!.push({ type: 'innertube', id: 'm-unresolved', motorMount: true });
+    input.derived.mounts = motorMounts(input.tree);
+    const [[id, unlit], [boosterId, booster], [refusedId, refused]] = input.derived.assigned as [
+      [string, MountMotor], [string, MountMotor], [string, MountMotor],
+    ];
+    unlit.ignition = { event: 'never', delay: 0 };
+    input.working = { motors: { [id]: unlit, [boosterId]: booster, [refusedId]: refused },
+      unmatchedRefs: { 'm-unresolved': { designation: 'Unresolved Z999', manufacturer: 'Unknown', diameter: 0.018, length: 0.07, delay: 5 } } };
+    await flyBuiltDesign(input);
+    expect(runArg().flightConfigId).toBe('c1');
+    expect(runArg().flightConfig).toBe('[J350-14]');
+    expect(runArg()).toHaveProperty('unresolvedMotors', ['Unresolved Z999']);
+  });
+
+  it('r2 leaves a delayed launch motor out of the flown label when no motor ignited', async () => {
+    const input = recorded();
+    input.derived.assigned[0]![1].ignition = { event: 'launch', delay: 5 };
+    Object.assign(input.built.rocket, recordingHandle(0, [{ type: 'SIM_ABORT', time: 0, cause: 'NO_MOTORS_FIRED' }]));
+    await flyBuiltDesign(input);
+    expect(runArg().flightConfig).toBe('No motors');
+    expect(runArg().batchMounts?.map(m => m.ignition)).toEqual(['never', 'never']);
+  });
+
+  it('r2 trusts recorded ignition IDs over the configured ignition and uses that motor’s scalars', async () => {
+    const input = recorded();
+    const booster = input.derived.assigned[1]![1];
+    booster.spec = { ...booster.spec, diameter: 0.054 };
+    booster.meta = { ...booster.meta, manufacturer: 'Test booster maker' };
+    Object.assign(input.built.rocket, recordingHandle(0.4, [{ type: 'IGNITION', time: 0, motorMountId: 'm-boo' }]));
+    await flyBuiltDesign(input);
+    expect(runArg().flightConfig).toBe('[J350-14]');
+    expect(runArg().primaryMountId).toBe('m-boo');
+    expect(runArg().motor.diameter).toBe(0.054);
+    expect(runArg().meta?.manufacturer).toBe('Test booster maker');
+  });
+
+  it('r2 ignores unmatched references to deleted mounts kept for Undo', async () => {
+    const input = recorded();
+    input.working = { motors: Object.fromEntries(input.derived.assigned), unmatchedRefs: {
+      deleted: { designation: 'Z999', manufacturer: 'Unknown', diameter: 0.018, length: 0.07, delay: 5 },
+    } };
+    await flyBuiltDesign(input);
+    expect(runArg()).not.toHaveProperty('unresolvedMotors');
+    expect(runArg().flightConfig).not.toContain('Z999');
+  });
+
+  it.each([null, '\n'])('r2 freezes the generated label when the original name is %j', async name => {
+    const input = recorded({ mach: 1.2, aeroMode: 'auto' });
+    input.savedConfigs[0]!.name = name;
+    input.onSupersonicUpgrade = () => { input.savedConfigs[0]!.name = 'Renamed during flight'; };
+    await flyBuiltDesign(input);
+    expect(runArg().flightConfig).toBe('[2× H128-10, J350-14]');
   });
 
   it('RES-1 freezes identity and override tuples before the first flight await', async () => {
@@ -488,8 +545,8 @@ async function referenceLaunch(x: {
     advisoryTree: tree,
     advisoryMotors: installed,
     result: res,
-    delayResolution, primaryMountId: leadId, batchMounts,
-    motorCountScope: 'complete-flight',
+    delayResolution, primaryMountId: leadId, batchMounts, completeMotorCount: true,
+    ...(firing.length === 0 ? { launchAllUnlit: true } : {}),
     info: built.info,
     motor: { ...primary.spec, ejectionDelay: leadDelay === 'plugged' ? Infinity : leadDelay },
     meta: {
@@ -505,7 +562,8 @@ async function referenceLaunch(x: {
       .map(([id, mm]) => `${mountMotorCount(tree, id) > 1 ? `${mountMotorCount(tree, id)}× ` : ''}${mm.label}`),
     aeroModel: aeroModelFor(aeroMode, usedSupersonic),
     rogersKbf: rogersKbfFor(effectiveKbf, usedSupersonic),
-    flightConfig: activeConfig ? savedConfigLabel(activeConfig, tree) : assigned.length ? 'working settings' : 'none',
+    flightConfig: activeConfig ? savedConfigLabel({ ...activeConfig, motors: Object.fromEntries(firing),
+      unmatched: undefined, unmatchedRefs: undefined }, tree) : assigned.length ? 'working settings' : 'none',
     ...(activeConfigId !== null ? { flightConfigId: activeConfigId } : {}),
     // RES-1 changes report metadata only; the flight oracle stays unchanged.
     flightOverrides: x.flightOverrides,

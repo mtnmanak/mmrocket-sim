@@ -28,7 +28,7 @@ import { exToDbEntry, loadExMotors } from '../services/exMotors.js';
 import { runHasDanger, SAFETY, type DesignMatchKey, type SimRun } from '../services/simReport.js';
 import { railNeededCell, railNeededHeader } from '../services/railNeeded.js';
 import {
-  addRuns, runCapNote, runsEvictedByLastWrite, runsToCsv, runsToTable, runsUnsavedByLastWrite,
+  addRuns, persistFailed, runCapNote, runsEvictedByLastWrite, runsToCsv, runsToTable, runsUnsavedByLastWrite,
 } from '../services/simStore.js';
 import { XLSX_MIME } from '../services/xlsx.js';
 import { TimeStepCaution, type LaunchConditions } from './LaunchPanel.js';
@@ -301,7 +301,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
    * keeps describing that run while the filters above it change.
    */
   const [finished, setFinished] = useState<{
-    total: number; candidates: number; planned: number; stopped: boolean; evicted: number; unsaved: number; includeSingles: boolean;
+    total: number; candidates: number; planned: number; stopped: boolean; evicted: number; unsaved: number; storageRefused: number; includeSingles: boolean;
   } | null>(null);
   /** Why a sweep ended without finishing — something threw outside any one flight. */
   const [failure, setFailure] = useState<string | null>(null);
@@ -440,10 +440,11 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
       // used to happen in silence (audit 2026-09-22) — and a sweep that accepts
       // more than 500 does not fit at all. The line below says both, apart.
       const stored = accepted.length > 0 ? addRuns(accepted) : null;
+      const storageRefused = stored && persistFailed() ? accepted.length : 0;
       const acceptedIds = new Set(accepted.map(run => run.id));
       setSavedRuns(new Map((stored ?? []).filter(run => acceptedIds.has(run.id)).map(run => [run.id, run])));
       setFinished({ total: out.length, candidates: candidates.length, planned: totalFlights, stopped, includeSingles: effectiveIncludeSingles,
-        evicted: stored ? runsEvictedByLastWrite() : 0, unsaved: stored ? runsUnsavedByLastWrite() : 0 });
+        evicted: stored ? runsEvictedByLastWrite() : 0, unsaved: stored ? runsUnsavedByLastWrite() : 0, storageRefused });
       if (stored) onRunsChange(stored);
     } catch (e) {
       if (!unmounted.current) setFailure(e instanceof Error ? e.message : String(e));
@@ -997,10 +998,12 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
               retention loss, so it is the Caution here — its own block, in
               this status region so it is still announced, leading with the
               loss rather than trailing the summary. */}
-          {finished && !running && (finished.evicted > 0 || finished.unsaved > 0) && (
+          {finished && !running && (finished.evicted > 0 || finished.unsaved > 0 || finished.storageRefused > 0) && (
             <Note as="p" tier="caution" className="comp-stats batch-retention" style={{ margin: '6px 0 0' }}>
-              {runCapNote(finished.evicted, finished.unsaved)}
-              {finished.unsaved > 0 && ' The CSV and XLSX above still carry every accepted run: download one before closing.'}
+              {finished.storageRefused > 0
+                ? `Browser storage refused the save for ${finished.storageRefused} accepted ${finished.storageRefused === 1 ? 'run' : 'runs'}.`
+                : runCapNote(finished.evicted, finished.unsaved)}
+              {(finished.unsaved > 0 || finished.storageRefused > 0) && ' The CSV and XLSX above still carry every accepted run: download one before closing.'}
             </Note>
           )}
         </div>
@@ -1105,7 +1108,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                       {error ? `error: ${error}` : failed.includes('danger') ? `⚠ ${failed.join(', ')}` : failed.length ? `✗ ${failed.join(', ')}` : '✓ accepted'}
                       {run && !failed.includes('danger') && runHasDanger(run) && <span className="stability-bad"> · ⚠ danger</span>}
                       <ThrustBalanceMark warnings={run?.simWarnings ?? []} />
-                      <MotorFitMark warnings={run?.simWarnings ?? []} />
+                      <MotorFitMark warnings={run?.simWarnings ?? []} units={prefs.units} />
                     </td>
                   </tr>
                 ))}

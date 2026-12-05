@@ -61,10 +61,10 @@ describe('batch loadout evidence', () => {
       .toBe('K1499N ×3 in 75mm MMT 1');
   });
   it('S7a-8 keeps complete-flight counts out of the lead motor multiplier when labels are unavailable', () => {
-    const run = { rocket: 'Large ring', motor: 'A', manufacturer: 'Acme', motorCount: 65, motorCountScope: 'complete-flight' as const,
+    const run = { rocket: 'Large ring', motor: 'A', manufacturer: 'Acme', motorCount: 65, completeMotorCount: true as const,
       batchMounts: Array.from({ length: 65 }, (_, i) => mount(i, i === 0 ? 'candidate' : 'kept')),
       boosterMotors: ['B'] };
-    expect(formatRunLabel(run)).toBe('Large ring · Complete motor loadout unavailable');
+    expect(formatRunLabel(run)).toBe('Large ring · A (Acme) · mount breakdown unavailable');
   });
   it('S7b-4 replays a matching Batch loadout swept on the second mount', () => {
     const assigned: [string, ReturnType<typeof testMotor>][] = [['m1', testMotor(false, 5)], ['m2', testMotor(false, 7)]];

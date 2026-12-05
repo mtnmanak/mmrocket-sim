@@ -39,9 +39,39 @@ it('r3 saves the all-unlit Launch stamp when the 65-mount vector is omitted', ()
   const result = fakeResult();
   result.events = [{ type: 'SIM_ABORT', cause: 'NO_LIFTOFF', time: 0 }];
   const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Unlit', execMs: 1,
-    motorCountScope: 'complete-flight', batchMounts, launchAllUnlit: true });
+    completeMotorCount: true, batchMounts, launchAllUnlit: true });
+  expect(run.completeMotorCount).toBe(true);
   expect(run).not.toHaveProperty('batchMounts');
   expect(run.launchAllUnlit).toBe(true);
+});
+
+it('W1F r3 discloses a missing legacy Launch breakdown in the chart label', () => {
+  expect(formatRunLabel({ rocket: 'Rocket', motor: 'C6', manufacturer: 'Estes', motorCount: 2, boosterMotors: ['G40W'] }))
+    .toBe('Rocket · C6 (Estes) + G40W · mount breakdown unavailable');
+});
+
+it.each([
+  { delay: 0, advice: [/Configuration caution:.*zero-second delay/, /Flown delay 0s vs optimal/] },
+  { delay: Infinity, advice: [/Plugged motor \(no ejection charge\)/, /recovery must deploy on apogee\/altitude electronics/] },
+])('W1F r3 omits charge advice when no motor fired with delay $delay', ({ delay, advice }) => {
+  const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [
+    { type: 'innertube', id: 'a', motorMount: true }, { type: 'parachute', deployEvent: 'ejection' },
+  ] }] };
+  const result = fakeResult();
+  result.events = [];
+  const input: Parameters<typeof buildSimRun>[0] = {
+    result, info, motor: { ...motor, ejectionDelay: delay }, launch: DEFAULT_CONDITIONS, rocketName: 'Delayed launch',
+    execMs: 1, advisoryTree: tree, advisoryMotors: [['a', {
+      ...testMotor(false, delay), ignition: { event: 'launch', delay: 5 },
+    }]],
+  };
+  const legacy = buildSimRun(input);
+  result.events = [{ type: 'SIM_ABORT', time: 0, cause: 'NO_MOTORS_FIRED' }];
+  const aborted = buildSimRun(input);
+  for (const text of advice) {
+    expect(legacy.comments).toMatch(text);
+    expect(aborted.comments).not.toMatch(text);
+  }
 });
 
 it('r2 ignores a charged peer that never reached its delayed ignition', () => {
@@ -1063,7 +1093,7 @@ describe('buildSimRun — staged branches (Release C)', () => {
 
   it('serializes booster columns into the CSV', () => {
     const csv = runsToCsv([buildSimRun(stagedInput(true, false))]);
-    expect(csv.split('\n')[0]).toContain('Booster landing rate (m/s)');
+    expect(csv.split('\n')[0]).toContain('First booster landing rate (m/s)');
     expect(csv).toContain('C6-0');
   });
 });
@@ -1707,6 +1737,87 @@ describe('dual deployment attribution', () => {
   });
 
   describe('the Cd each device flew (2026-09-03b)', () => {
+    const sameNamedChutes = engineTree({ components: [{ type: 'stage', id: 'stage', children: [
+      { type: 'parachute', id: 'd', name: 'Parachute', cd: 1.3, diameter: 0.6 },
+      { type: 'parachute', id: 'm', name: 'Parachute', cd: 2.2, diameter: 1.2 },
+    ] }] } as RocketTree);
+
+    it('joins same-named deployment events by their source IDs', () => {
+      const result = dualDeployResult(19.5, 5);
+      result.events = result.events.map(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT'
+        ? { ...e, source: 'Parachute', sourceId: e.source === 'Main' ? 'm' : 'd' } : e);
+      const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'DD', execMs: 1,
+        flownRecovery: flownRecoveryDevices(sameNamedChutes) });
+      expect(run.deployments.map(d => [d.cd, d.diameter])).toEqual([[1.3, 0.6], [2.2, 1.2]]);
+    });
+
+    it('names a fitted late main and cautions even if the earlier canopy opens and lands gently', () => {
+      const result = dualDeployResult(19.5, 5);
+      result.events = result.events.map(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT'
+        ? e.source === 'Main' ? { ...e, time: 91, sourceId: 'm' } : { ...e, sourceId: 'd' } : e)
+        .sort((a, b) => a.time - b.time);
+      const tree = structuredClone(sameNamedChutes);
+      tree.components[0]!.children![1]!.name = 'Main';
+      const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'DD', execMs: 1,
+        flownRecovery: flownRecoveryDevices(tree) });
+      expect(run.deployments).toHaveLength(1);
+      expect(run.deployments[0]).toMatchObject({ openingOk: true, isLanding: true });
+      expect(run.safeLandingRate).toBe(true);
+      expect(deploymentVerdict(run)).toBe('caution');
+      expect(commentsOf(run)).toContainEqual(expect.objectContaining({ level: 'caution', text: expect.stringContaining('“Main” did not open in flight') }));
+    });
+
+    it('r2 grades a landed booster’s fitted devices using its own stage and touchdown', () => {
+      const result = dualDeployResult(19.5, 5);
+      result.events = result.events.map(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT'
+        ? { ...e, source: 'Parachute', sourceId: e.source === 'Main' ? 'm' : 'd' } : e);
+      const split = { type: 'STAGE_SEPARATION', time: 3, sourceId: 'booster' };
+      const booster = { name: 'Booster', series: result.series, events: [split,
+        { type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 7, source: 'Booster drogue', sourceId: 'bd' },
+        { type: 'GROUND_HIT', time: 29.8 },
+        { type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 30, source: 'Booster main', sourceId: 'bm' },
+      ] };
+      result.branches = [{ name: 'Sustainer', series: result.series, events: [...result.events, split] }, booster];
+      const tree: RocketTree = { components: [...sameNamedChutes.components,
+        { type: 'stage', id: 'booster', children: [
+          { type: 'parachute', id: 'bd', name: 'Booster drogue' },
+          { type: 'parachute', id: 'bm', name: 'Booster main', deployEvent: 'altitude' },
+          { type: 'parachute', id: 'backup', name: 'Booster backup', deployEvent: 'never' },
+        ] },
+      ] };
+      const report = () => buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'DD', execMs: 1,
+        advisoryTree: tree, flownRecovery: flownRecoveryDevices(tree) });
+      const landed = report();
+      expect(landed.branches?.[0]?.deployments.map(d => d.device)).toEqual(['Booster drogue']);
+      expect(landed.missedRecoveryDeployment).toBe(true);
+      expect(deploymentVerdict(landed)).toBe('caution');
+      expect(commentsOf(landed).filter(c => c.text.includes('did not open in flight'))).toEqual([
+        expect.objectContaining({ level: 'caution', text: expect.stringContaining('Booster: “Booster main” did not open in flight') }),
+      ]);
+      booster.events = booster.events.filter(e => e.type !== 'GROUND_HIT' && e.sourceId !== 'bm');
+      expect(report().missedRecoveryDeployment).toBeUndefined();
+    });
+
+    it.each(['never', 'NEVER'])('r2 omits the missed opening caution for a device set to %s', deployEvent => {
+      const result = dualDeployResult(19.5, 5);
+      result.events = result.events.filter(e => e.source !== 'Main').map(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT'
+        ? { ...e, sourceId: 'd' } : e);
+      const tree = structuredClone(sameNamedChutes);
+      Object.assign(tree.components[0]!.children![1]!, { name: 'Disabled backup', deployEvent });
+      const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'DD', execMs: 1,
+        flownRecovery: flownRecoveryDevices(tree) });
+      expect(deploymentVerdict(run)).toBe(true);
+      expect(run.missedRecoveryDeployment).toBeUndefined();
+      expect(run.comments).not.toContain('Disabled backup');
+    });
+
+    it('r2 writes the unresolved motor caution into the final flight comments', () => {
+      const run = buildSimRun({ result: dualDeployResult(19.5, 5), info, motor, launch: DEFAULT_CONDITIONS,
+        rocketName: 'DD', execMs: 1, unresolvedMotors: ['Z999'] });
+      expect(commentsOf(run)).toContainEqual(expect.objectContaining({ level: 'caution',
+        text: expect.stringContaining('Unresolved motors were left out of this flight (“Z999”)') }));
+    });
+
     // The descent verdict rests entirely on this number, and until v0.099 the
     // report named the device but never the figure — which cost two round trips
     // with the owner in one day, both of the form "which Cd did that run use?".
@@ -1714,10 +1825,10 @@ describe('dual deployment attribution', () => {
       result: dualDeployResult(19.5, landRate), info, motor,
       meta: { label: 'J350-auto', manufacturer: 'AT' },
       launch: DEFAULT_CONDITIONS, rocketName: 'DD', execMs: 1,
-      flownRecovery: {
-        Drogue: { cd: 1.44, cdNominal: 1.5, diameter: 0.6096, spillHoleDiameter: 0.12192 },
-        Main: { cd: 2.2, cdNominal: 2.2, diameter: 2.1336, spillHoleDiameter: null },
-      },
+      flownRecovery: [
+        { name: 'Drogue', cd: 1.44, cdNominal: 1.5, diameter: 0.6096, spillHoleDiameter: 0.12192 },
+        { name: 'Main', cd: 2.2, cdNominal: 2.2, diameter: 2.1336, spillHoleDiameter: null },
+      ],
     });
 
     it('attaches the flown coefficient to the right device', () => {
@@ -1748,10 +1859,10 @@ describe('dual deployment attribution', () => {
         result: dualDeployResult(19.5, 9.0), info, motor,
         meta: { label: 'J350-auto', manufacturer: 'AT' },
         launch: DEFAULT_CONDITIONS, rocketName: 'DD', execMs: 1,
-        flownRecovery: {
-          Drogue: { cd: 0.8, cdNominal: 0.8, cdAutomatic: true, diameter: 0.6096, spillHoleDiameter: null },
-          Main: { cd: 0.8, cdNominal: 0.8, cdAutomatic: true, diameter: 2.1336, spillHoleDiameter: null },
-        },
+        flownRecovery: [
+          { name: 'Drogue', cd: 0.8, cdNominal: 0.8, cdAutomatic: true, diameter: 0.6096, spillHoleDiameter: null },
+          { name: 'Main', cd: 0.8, cdNominal: 0.8, cdAutomatic: true, diameter: 2.1336, spillHoleDiameter: null },
+        ],
       });
       const [drogue] = run.deployments;
       expect(drogue!.cd).toBe(0.8);
@@ -2000,8 +2111,8 @@ describe('runsToCsv', () => {
     expect(hc[configAt + 2]).toBe('Winds aloft (levels)');
     expect(hc[configAt + 3]).toBe('Rail for 15.0 m/s (m)');
     expect(hc[configAt + 4]).toBe('Max dynamic pressure (Pa)');
-    expect(hc.slice(-11)).toEqual(['Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status', 'Wind gusts σ at pad (m/s)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Motor metadata scope', 'Deployment velocity source']);
-    expect(cells(row!).slice(-9, -3)).toEqual(['not recorded', 'Unknown', '0', '', '', 'primary mount/group']);
+    expect(hc.slice(-13)).toEqual(['Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status', 'Wind gusts σ at pad (m/s)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK']);
+    expect(cells(row!).slice(-11, -5)).toEqual(['not recorded', 'Unknown', '0', '', '', 'scope unknown']);
     expect(cells(row!)[hc.indexOf('Flight config')]).toBe('Club field C6');
     // A run stored before the field existed exports an empty trailing cell.
     const old = buildSimRun({

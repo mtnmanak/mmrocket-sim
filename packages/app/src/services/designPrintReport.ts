@@ -19,7 +19,7 @@ import { escapeXml } from './xmlUtil.js';
 import { printDocument } from './printDocument.js';
 import { couplerRingFitNote } from '../components/ringFit.js';
 import { noteText } from './noteField.js';
-import { completeFlightMotorCount, delayReportMotorNames, flownLoadoutText, hasMultipleBatchTargets, missingLaunchLoadoutDelayText, unavailableBatchDelayText, unlitMountIds, validBatchMounts } from './batchLoadout.js';
+import { completeFlightMotorCount, delayReportMotorNames, flownLoadoutText, missingLaunchLoadoutDelayText, motorCountScope, unavailableBatchDelayText, unlitMountIds, validBatchMounts } from './batchLoadout.js';
 import { formatDelayAverage, formatDelayBand, publishedDelayAverage, publishedDelayBand, PRINTED_AVERAGE_NOTE, PUBLISHED_DELAYS_URL } from './publishedDelays.js';
 
 export interface DesignPrintInput {
@@ -121,10 +121,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
   if (!run) body.push(p('No flight selected. Open a saved simulation or launch a flight, then print again.'));
   else {
     const stability = formatRunStability(run.launchStaticMarginCal, run.launchStaticMarginPct, input.stabilityUnit);
-    const motorCountScope = run.importedSummary ? 'scope not recorded'
-      : hasMultipleBatchTargets(run) ? 'installed in candidate mounts'
-      : run.batch === true || run.motorConfig ? 'candidate group'
-        : completeFlightMotorCount(run) ? 'complete flight, installed' : 'primary mount/group';
+    const countScope = run.importedSummary ? 'scope not recorded' : motorCountScope(run);
     const installed = validBatchMounts(run.batchMounts)
       ? run.batchMounts.filter(m => m.role !== 'empty') : null;
     const unlit = installed?.filter(m => m.ignition === 'never').reduce((sum, m) => sum + m.count, 0) ?? 0;
@@ -133,9 +130,10 @@ export function designPrintHtml(input: DesignPrintInput): string {
       ...(loadoutBatch(run) ? [p(`${runConfigurationHeading(run, u.altitude)}${run.motorConfig ? ` (${run.motorConfig})` : ''}`)]
         : [p(`Configuration: ${recordedConfiguration(run) ?? 'Unknown'}${run.motorConfig ? ` (${run.motorConfig})` : ''}`),
           p(runConfigurationHeading(run, u.altitude))]),
-      p(`Motor count (${motorCountScope}): ${run.motorCount ?? 'Unknown'}`),
+      p(`Motor count (${countScope}): ${run.motorCount ?? 'Unknown'}`),
       p(installed ? `Complete flight motor count: ${installed.reduce((sum, m) => sum + m.count, 0)} (installed, including ${unlit} that never ignite).`
-        : completeFlightMotorCount(run) && Number.isFinite(run.motorCount) ? `Complete flight motor count: ${run.motorCount!} (installed).`
+        : completeFlightMotorCount(run) && Number.isFinite(run.motorCount)
+          ? `Complete flight motor count: ${run.motorCount!} (installed). Mount breakdown unavailable.`
           : 'Complete flight motor count: Unknown (not recorded).'),
       ...(loadoutBatch(run) && installed ? [] : (run.boosterMotors ?? []).map(m => p(`Other motor: ${m}`))),
       p(`Aerodynamics: ${aeroModelLabel(run.aeroModel, run.rogersKbf)}`));

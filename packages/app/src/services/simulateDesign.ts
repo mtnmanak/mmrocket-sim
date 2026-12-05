@@ -1,7 +1,7 @@
-import { noteText } from './noteField.js';
+import { noteField, noteText } from './noteField.js';
 import { boundedLoadoutMotorNames, motorLabelEntry } from './motorLabels.js';
 import { installedMounts } from './flightRunner.js';
-import { knownUnlitIgnition } from './ignitionEvent.js';
+import { hasNoMotorsFiredAbort, knownUnlitIgnition } from './ignitionEvent.js';
 import { recordFlightOverrides, type RecordedFlightOverride } from './flightOverrideSummary.js';
 import { activeFlightOverrides, inactiveStageNames, resolveFlightState } from './flightState.js';
 import type { FlightResult, OrkRocket, RocketTree } from '@online-openrocket/engine';
@@ -9,7 +9,6 @@ import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/de
 import { effectiveAero } from '../prefs/aeroChoice.js';
 import { DEFAULT_PREFS } from '../prefs/preferences.js';
 import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
-import { withActiveConfigSynced } from './configSync.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { hasIgnitionSourceStage, isOnLaunchStage, motorisedStagesWithNozzle, mountMotorCount, stageRecoveryById, stagesWithRecoveryDevice  } from '../tree/treeModel.js';
 import { APP_VERSION } from '../version.js';
@@ -93,11 +92,8 @@ export interface BuiltLaunchInput<R extends BuildHandle = OrkRocket> {
   activeConfigId: string | null;
   savedConfigs: SavedConfig[];
   /**
-   * The working set as it flies (App: `mountMotors`, `unmatchedRefs`). An
-   * unnamed configuration is labelled by its motors, and the active row's
-   * stored motors are written back only on a switch, None or a save — so the
-   * run's label is taken from the row synced with these, the list App's
-   * chooser and Batch read (review of b9-int, finding 1). Absent: as stored.
+   * The active row is written back on switch or save. Read unresolved
+   * references from the working set when it is available.
    */
   working?: { motors: Record<string, MountMotor>; unmatchedRefs: Record<string, OrkMotorRef> };
   /** Captured against the own-settings tree before resolving the flight. */
@@ -138,11 +134,13 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const { mounts, stageList, assigned, effectiveSupersonic, primaryMountId } = derived;
   const { aeroMode, effectiveKbf } = aero;
   const flightOverrides = input.flightOverrides === undefined ? undefined : structuredClone(input.flightOverrides);
-  const labelled = input.working
-    ? withActiveConfigSynced(savedConfigs, activeConfigId, input.working.motors, input.working.unmatchedRefs) : savedConfigs;
-  const activeConfig = activeConfigId === null ? undefined : labelled.find(c => c.id === activeConfigId);
+  const activeConfig = activeConfigId === null ? undefined : savedConfigs.find(c => c.id === activeConfigId);
   const inactiveStagesFlown = inactiveStageNames(tree, activeConfig);
-  const flightConfig = activeConfig ? savedConfigLabel(activeConfig, tree) : assigned.length ? 'working settings' : 'none';
+  const configName = activeConfig?.name ? noteText(activeConfig.name) : activeConfig ? '' : undefined;
+  const refs = input.working?.unmatchedRefs ?? activeConfig?.unmatchedRefs;
+  const unresolvedMotors = (refs && Object.keys(refs).length ? Object.entries(refs)
+    .filter(([id]) => mounts.some(m => m.id === id)).map(([, ref]) => ref.designation)
+    : input.working ? [] : activeConfig?.unmatched ?? []).map(label => noteField(label, 256));
   const refusedMountIds = refusedMountIdsOf(built.motorFailures);
   // The keys and their order are onLaunch's at 78d3015; optional host signal,
   // clock and yield are spread only when given, so App's runner input is unchanged.
@@ -183,8 +181,13 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const installed = installedMounts(assigned, refusedMountIds);
   const ignitionIds = new Set([...(res.events ?? []), ...(res.branches ?? []).flatMap(b => b.events)]
     .filter(e => e.type === 'IGNITION' && e.motorMountId).map(e => e.motorMountId));
-  const didNotIgnite = (id: string, mm: MountMotor) => ignitionIds.size > 0 ? !ignitionIds.has(id) : knownUnlitIgnition(mm.ignition.event, !hasIgnitionSourceStage(tree, id));
+  const noMotorsFired = hasNoMotorsFiredAbort(res.events);
+  const didNotIgnite = (id: string, mm: MountMotor) => ignitionIds.size > 0 ? !ignitionIds.has(id)
+    : noMotorsFired || knownUnlitIgnition(mm.ignition.event, !hasIgnitionSourceStage(tree, id));
   const firing = installed.filter(([id, mm]) => !didNotIgnite(id, mm));
+  const flightConfig = configName === undefined ? (assigned.length ? 'working settings' : 'none')
+    : configName || noteText(savedConfigLabel({ ...activeConfig!, name: null, motors: Object.fromEntries(firing),
+      unmatched: undefined, unmatchedRefs: undefined }, tree));
   const reportedId = firing.some(([id]) => id === primaryMountId) ? primaryMountId : firing[0]?.[0] ?? primaryMountId;
   const primary: MountMotor = installed.find(([id]) => id === reportedId)![1];
   const reportedDelay = delayResolution.mounts.find(m => m.mountId === reportedId)?.flownDelay;
@@ -211,9 +214,10 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     result: res,
     delayResolution, primaryMountId: reportedId,
     batchMounts: frozenMounts,
-    motorCountScope: 'complete-flight',
+    completeMotorCount: true,
     ...(firing.length === 0 ? { launchAllUnlit: true } : {}),
     inactiveStagesFlown,
+    ...(unresolvedMotors.length ? { unresolvedMotors } : {}),
     // Which of the configuration's motors did not fly: once another
     // configuration is active, nothing else can say (orkFlightData).
     refusedMountIds,
@@ -221,7 +225,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     motor: { ...primary.spec, ejectionDelay: reportedDelay === 'plugged' ? Infinity : reportedDelay ?? flownDelay },
     meta: {
       ...primary.meta,
-      // Every installed copy across all mounts, including unlit motors.
+      // Installed copies across all stages and mounts, including unlit motors and pod copies.
       motorCount: installed.reduce((sum, [id]) => sum + mountMotorCount(tree, id), 0),
     },
     launch: launchForReport,

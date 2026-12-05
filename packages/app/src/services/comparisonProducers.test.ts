@@ -1051,6 +1051,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/designFile.ts': reviewedCensus.app['services/designFile.ts'] + 1,
     // S8-b1 replaces a header concatenation with a shared mass-availability check.
     'services/schematicExport.ts': reviewedCensus.app['services/schematicExport.ts'] - 1,
+    // S7a-b6: Fit kind selectors and the shared wording move measurements to
+    // display time. Saved-warning unit switches and the unchanged fit boundary
+    // are covered in motorFitWarnings.test.ts.
+    'services/motorFitWarnings.ts': 7,
     // IMP F4-4: two altitude notices name the paired main's converted height.
     // auditN6 covers positive, zero, negative, missing/unreadable heights and
     // malformed other fields. No comparison or validation tolerance changed.
