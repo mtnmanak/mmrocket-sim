@@ -10,8 +10,9 @@ import type { MountMotor, SavedConfig } from './model/design.js';
 import { DEFAULT_CONDITIONS } from './services/launchConditions.js';
 import type { SessionState } from './services/session.js';
 import { APP_VERSION } from './version.js';
-import { getCatalogue } from './services/motorDb.js';
+import * as motorDb from './services/motorDb.js';
 import { loadMotorForMount } from './services/motorLoad.js';
+import { usableMotorMasses } from './services/motorMass.js';
 import { bundleHasCurve, defaultDelay } from './services/thrustcurve.js';
 import { INITIAL_UNITS } from './prefs/units.js';
 import type { TreeHistory } from './hooks/useTreeHistory.js';
@@ -50,8 +51,11 @@ HTMLCanvasElement.prototype.getContext = (() => context) as unknown as HTMLCanva
 class NoPath { moveTo() {} lineTo() {} closePath() {} rect() {} arc() {} addPath() {} }
 (globalThis as unknown as { Path2D: unknown }).Path2D ??= NoPath;
 const key = 'online-openrocket.session.v1';
-const db = (await Promise.all(getCatalogue().filter(m => m.diameter >= 74 && m.diameter <= 76)
-  .map(async m => await bundleHasCurve(m.motorId) ? m : null))).find(m => m !== null)!;
+async function offlineMotor(diameter: (mm: number) => boolean) {
+  const candidates = motorDb.getCatalogue().filter(m => diameter(m.diameter) && usableMotorMasses(m.totalWeightG, m.propWeightG));
+  return (await Promise.all(candidates.map(async m => await bundleHasCurve(m.motorId) ? m : null))).find(m => m !== null)!;
+}
+const db = await offlineMotor(mm => mm >= 74 && mm <= 76);
 const catalogueMotor = await loadMotorForMount(db, defaultDelay(db) ?? 0, { units: INITIAL_UNITS });
 let picked: typeof catalogueMotor;
 let host: HTMLDivElement;
@@ -114,6 +118,75 @@ it('126 offers the other three mounts after a pick, loads once and undoes only t
   await click('Undo'); act(flush);
   expect(Object.keys(stored().mountMotors!)).toEqual(['1']);
   expect(stored().mountMotors!['1']!.spec).toEqual(picked.spec);
+});
+
+it('S2-10 updates the offer and undo receipt after a duplicate on another stage is renamed', async () => {
+  const design = tree([mount('1'), mount('2', 0.075, { name: 'Duplicate' }), mount('3', 0.038, { name: 'Narrow' })]);
+  design.components.unshift({ type: 'stage', id: 'earlier', children: [
+    mount('earlier-mount', 0.075, { name: 'Duplicate' }), mount('earlier-narrow', 0.038, { name: 'Narrow' }),
+  ] });
+  await open(design);
+  await pick();
+  expect(offer()?.textContent).toContain('Duplicate 2 will use');
+  expect(offer()?.textContent).toContain('Narrow 2 (too narrow');
+  await act(async () => held.history!.setTree(updateNode(
+    updateNode(held.history!.tree, 'earlier-mount', { name: 'Other' }), 'earlier-narrow', { name: 'Other narrow' })));
+  expect(offer()?.textContent).toContain('Duplicate will use');
+  expect(offer()?.textContent).toContain('Narrow (too narrow');
+  await click('Load into 1 mount'); act(flush);
+  expect(Object.keys(stored().mountMotors!)).toEqual(['1', '2']);
+  await act(async () => held.history!.setTree(updateNode(held.history!.tree, 'earlier-mount', { name: 'Duplicate' })));
+  expect(offer()?.textContent).toContain('Duplicate 2:');
+  await click('Undo'); act(flush);
+  expect(Object.keys(stored().mountMotors!)).toEqual(['1']);
+});
+
+it('BH-3 passes the exact bore to the picker and retires an offer when fit changes within one rounded size', async () => {
+  const motor = await offlineMotor(mm => mm === 38);
+  picked = await loadMotorForMount(motor, defaultDelay(motor) ?? 0, { units: INITIAL_UNITS });
+  await open(tree([mount('1', 0.038), mount('2', 0.0371), mount('3', 0.036576)]));
+  expect(held.picks.get('cfg-mount-3-motor')!.mountDiameterMm).toBeCloseTo(36.576, 9);
+  await pick();
+  expect(offer()?.textContent).toContain('other 1 mount that fits');
+  expect(offer()?.textContent).toContain('MMT 3 (too narrow');
+  await act(async () => held.history!.setTree(updateNode(held.history!.tree, '2', { outerRadius: 0.036576 / 2 + 0.001 })));
+  expect(offer()).toBeNull();
+});
+
+it('BH-3 offline test picks skip uncached and unusable-mass catalogue rows', async () => {
+  const usable = await offlineMotor(mm => mm === 38);
+  const rows = [{ ...usable, motorId: 'missing-fixture-curve' }, { ...usable, totalWeightG: 0 }, usable];
+  const catalogue = vi.spyOn(motorDb, 'getCatalogue').mockReturnValue(rows);
+  try { expect(await offlineMotor(mm => mm === 38)).toBe(usable); }
+  finally { catalogue.mockRestore(); }
+});
+
+it.each([
+  { sourceBore: 0.038, peerBore: 0.0371, editId: '2', newBore: 0.0373 },
+  { sourceBore: 0.054, peerBore: 0.054, editId: '3', newBore: 0.0371 },
+])('BH-3 keeps loaded Undo after a fit-equivalent bore edit on mount $editId', async ({ sourceBore, peerBore, editId, newBore }) => {
+  const motor = await offlineMotor(mm => mm === 38);
+  picked = await loadMotorForMount(motor, defaultDelay(motor) ?? 0, { units: INITIAL_UNITS });
+  await open(tree([mount('1', sourceBore), mount('2', peerBore), mount('3', 0.0369)]));
+  await pick();
+  await click('Load into 1 mount');
+  await act(async () => held.history!.setTree(updateNode(held.history!.tree, editId, { outerRadius: newBore / 2 + 0.001 })));
+  await click('Undo'); act(flush);
+  expect(Object.keys(stored().mountMotors!)).toEqual(['1']);
+});
+
+it('BH-3 clears loaded Undo when a bore edit makes the loaded peer too narrow', async () => {
+  const motor = await offlineMotor(mm => mm === 38);
+  picked = await loadMotorForMount(motor, defaultDelay(motor) ?? 0, { units: INITIAL_UNITS });
+  await open(tree([mount('1', 0.038), mount('2', 0.0371)]));
+  await pick();
+  await click('Load into 1 mount'); act(flush);
+  expect(offer()?.textContent).toContain('Undo');
+  expect(Object.keys(stored().mountMotors!)).toEqual(['1', '2']);
+  await act(async () => held.history!.setTree(updateNode(held.history!.tree, '2', { outerRadius: 0.036576 / 2 + 0.001 })));
+  expect(offer()).toBeNull();
+  act(flush);
+  expect(Object.keys(stored().mountMotors!)).toEqual(['1', '2']);
 });
 
 it('126 lists narrow, short and different-bore skips, and names every replacement', async () => {

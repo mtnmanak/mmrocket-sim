@@ -17,7 +17,8 @@ it.each([INITIAL_UNITS, IMPERIAL_UNITS])('126 formats skipped motor dimensions i
   const motor = { ...testMotor(), label: 'Motor\n\u202eName', spec: { ...testMotor().spec, diameter: 0.054, length: 0.405 } };
   const onLoad = vi.fn(), onUndo = vi.fn(), onDismiss = vi.fn();
   const plan = { targets: [{ id: '2', name: 'Mount\n\u202e2', replaces: 'Other\n\u202eMotor' }],
-    skipped: [{ name: 'Narrow\n\u202e', reason: 'narrow' as const }, { name: 'Short\n\u202e', reason: 'short' as const, limit: 0.405 - 2e-9 }] };
+    skipped: [{ id: 'narrow', name: 'Narrow\n\u202e', reason: 'narrow' as const },
+      { id: 'short', name: 'Short\n\u202e', reason: 'short' as const, limit: 0.405 - 2e-9 }] };
   act(() => root.render(<PrefsProvider><OtherMountOffer motor={motor} plan={plan} loaded={false}
     onLoad={onLoad} onUndo={onUndo} onDismiss={onDismiss} /></PrefsProvider>));
   expect(host.textContent).toContain(`too narrow for ⌀${noticeQuantity('motorDimensions', 0.054, units)}`);

@@ -7,7 +7,10 @@ import { PrefsProvider } from './prefs/PrefsContext.js';
 import { DEFAULT_CONDITIONS } from './services/launchConditions.js';
 import type { SessionState } from './services/session.js';
 import { APP_VERSION } from './version.js';
-import { addExMotors, parseEng } from './services/exMotors.js';
+import { addExMotors, exToDbEntry, parseEng } from './services/exMotors.js';
+import * as catalogue from './components/useCatalogue.js';
+import { BATCH_CONFIRM_ABOVE_FLIGHTS } from './services/batchCriteria.js';
+import { MOTOR_PICKER_LABEL } from './services/motorPickerLabel.js';
 import { escapeXml } from './services/xmlUtil.js';
 import { exportOrk } from './services/orkFile.js';
 import { num } from './tree/nodeNum.js';
@@ -17,11 +20,29 @@ import { defaultTree, motorMounts } from './tree/treeModel.js';
 import type { ComponentProps } from 'react';
 import type { BatchSimulate } from './components/BatchSimulate.js';
 
-const batchCapture = vi.hoisted(() => ({ props: [] as ComponentProps<typeof BatchSimulate>[] }));
-vi.mock('./components/BatchSimulate.js', async original => ({ ...await original<typeof import('./components/BatchSimulate.js')>(), BatchSimulate: (props: ComponentProps<typeof BatchSimulate>) => {
-  batchCapture.props.push(props);
-  return <div role="dialog" aria-label="Batch test capture" />;
-} }));
+const batchCapture = vi.hoisted(() => ({ live: false, props: [] as ComponentProps<typeof BatchSimulate>[] }));
+vi.mock('./components/BatchSimulate.js', async original => {
+  const real = await original<typeof import('./components/BatchSimulate.js')>();
+  return { ...real, BatchSimulate: (props: ComponentProps<typeof BatchSimulate>) => {
+    batchCapture.props.push(props);
+    return batchCapture.live ? <real.BatchSimulate {...props} /> : <div role="dialog" aria-label="Batch test capture" />;
+  } };
+});
+
+function fixtureMotor(diameterMm: number) {
+  const [fixture] = parseEng(`Test-D${diameterMm} ${diameterMm} 50 5 0.01 0.03 Fixture\n0 0\n0.1 20\n1 0`);
+  return exToDbEntry(fixture!);
+}
+
+async function openMount(boreMm: number) {
+  await act(async () => root.unmount());
+  const tree = defaultTree();
+  Object.assign(motorMounts(tree)[0]!, { outerRadius: boreMm / 2000 + 0.001, thickness: 0.001 });
+  localStorage.setItem(sessionKey, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now() }));
+  root = createRoot(host);
+  await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
+  await act(async () => button('Motors & Configuration').click());
+}
 
 it('S2-g9 preserves derived batch records across unrelated App renders', async () => {
   await act(async () => root.unmount());
@@ -34,7 +55,51 @@ it('S2-g9 preserves derived batch records across unrelated App renders', async (
   expect(before).toBeDefined();
   await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
   const after = batchCapture.props.at(-1)!;
+  expect(after.mounts).toBe(before.mounts);
   for (const key of ['assignedMotors', 'assignedMotorIds', 'assignedAutoDelays', 'assignedIgnitions'] as const) expect(after[key], key).toBe(before[key]);
+}, 30_000);
+
+it.each([[18, 16.8, 17], [38, 36.576, 37]])('S2-b1 Batch filters class %i through App at a %f mm bore', async (diameter, bore, fittingBore) => {
+  const useCatalogue = vi.spyOn(catalogue, 'useCatalogue').mockReturnValue([fixtureMotor(diameter)]);
+  batchCapture.live = true;
+  try {
+    for (const [boreMm, count] of [[bore, 0], [fittingBore, 1]] as const) {
+      await openMount(boreMm);
+      await act(async () => button('Batch simulate motors…').click());
+      expect(host.querySelector('.motor-load-row')?.textContent).toContain(`${count} candidate motors`);
+    }
+  } finally { useCatalogue.mockRestore(); }
+}, 30_000);
+
+it('S2-g6 keeps the real Batch confirmation armed after an unrelated App render', async () => {
+  const motor = fixtureMotor(18);
+  const motors = Array.from({ length: BATCH_CONFIRM_ABOVE_FLIGHTS + 1 }, (_, i) => ({ ...motor, motorId: `fixture-${i}` }));
+  const useCatalogue = vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(motors);
+  batchCapture.live = true;
+  try {
+    await openMount(18);
+    await act(async () => button('Batch simulate motors…').click());
+    const submit = () => host.querySelector<HTMLButtonElement>('.batch-launch-group .launch-btn')!;
+    const confirmation = () => host.querySelector('.batch-confirm-alert')?.textContent;
+    expect(submit().disabled).toBe(false);
+    await act(async () => submit().click());
+    expect(confirmation()).toBeTruthy();
+    const renders = batchCapture.props.length;
+    await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
+    expect(batchCapture.props.length).toBeGreaterThan(renders);
+    expect(confirmation()).toBeTruthy();
+  } finally { useCatalogue.mockRestore(); }
+}, 30_000);
+
+it('BH-3 Motor Picker keeps a class 38 motor out of ordinary Browser results at 36.576 mm', async () => {
+  const useCatalogue = vi.spyOn(catalogue, 'useCatalogue').mockReturnValue([fixtureMotor(29), fixtureMotor(38)]);
+  try {
+    await openMount(36.576);
+    await act(async () => button(`🔎 ${MOTOR_PICKER_LABEL}`).click());
+    const results = host.querySelector('.motor-browser tbody');
+    expect(results?.textContent).toContain('Test-D29');
+    expect(results?.textContent).not.toContain('Test-D38');
+  } finally { useCatalogue.mockRestore(); }
 }, 30_000);
 
 it('H1 closes a batch dialog opened while a replacement design is loading', async () => {
@@ -87,6 +152,8 @@ async function waitFor(predicate: () => boolean) {
 }
 
 beforeEach(async () => {
+  batchCapture.live = false;
+  batchCapture.props.length = 0;
   localStorage.clear();
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true }));
   localStorage.setItem(sessionKey, JSON.stringify({

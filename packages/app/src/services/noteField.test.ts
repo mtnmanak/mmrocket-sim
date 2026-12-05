@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { noteField, noteText } from './noteField.js';
 import { matchImportedMotor } from './motorMatch.js';
 
@@ -20,6 +20,36 @@ it('cleans the same unsafe set as API notes before file spans acquire note separ
 it('keeps ordinary Unicode and long spans verbatim without changing matching or file identities', () => {
   const text = 'Motor C6 \u00e9 \ud83d\ude80 ' + 'x'.repeat(5000);
   expect(noteField(text)).toBe(text);
+});
+
+it('S8-1 stops reading a 20,005-point name at the default field bound', () => {
+  const run = '\u200b'.repeat(20_000);
+  const name = 'Mount' + run;
+  const iterate = String.prototype[Symbol.iterator];
+  let reads = 0;
+  const spy = vi.spyOn(String.prototype, Symbol.iterator).mockImplementation(function (this: string) {
+    const iterator = iterate.call(this);
+    if (this !== name && this !== run) return iterator;
+    const next = iterator.next.bind(iterator);
+    iterator.next = () => {
+      const step = next();
+      if (!step.done) reads++;
+      return step;
+    };
+    return iterator;
+  });
+  let cleaned: string;
+  try { cleaned = noteField(name); }
+  finally { spy.mockRestore(); }
+  expect(reads).toBeGreaterThan(0);
+  expect(reads).toBeLessThanOrEqual(8192);
+  expect(cleaned).toBe('Mount' + '[U+200B]'.repeat(8191));
+});
+
+it('S8-1 keeps supplementary characters whole at the default display limit', () => {
+  const prefix = 'x'.repeat(65534);
+  expect(noteField(prefix + '🚀tail')).toBe(prefix + '🚀');
+  expect(noteField(prefix + 'x🚀')).toBe(prefix + 'x');
 });
 
 it('marks invisible format characters and quotes so names cannot forge delimiters', () => {

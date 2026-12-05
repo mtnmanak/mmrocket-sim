@@ -141,8 +141,10 @@ export function hardwareDeltaKgOf(built: Pick<BuiltDesign, 'hardware'> | null): 
 }
 
 /** What the report's delay table and the Auto-delay refusal call each mount: the card heading's own fallback. */
-export function mountNamesOf(mounts: readonly ComponentNode[], clean?: (name: string) => string): Record<string, string> {
-  return Object.fromEntries(namedBatchMounts(mounts.map(m => ({ id: m.id!, mountName: mountName(m) })), clean)
+export function mountNamesOf(
+  mounts: readonly ComponentNode[], clean?: (name: string) => string, boundNumberedName?: (name: string) => string,
+): Record<string, string> {
+  return Object.fromEntries(namedBatchMounts(mounts.map(m => ({ id: m.id!, mountName: mountName(m) })), clean, boundNumberedName)
     .map(m => [m.id, m.mountName]));
 }
 

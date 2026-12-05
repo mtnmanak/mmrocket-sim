@@ -2216,6 +2216,17 @@ describe('the launch stability rows all come from one instant', () => {
     r.series.cpLocation = nulls; r.series.stability = nulls;
     return r;
   };
+
+  it('S3a-b2 leaves a Batch abort without guide-exit values instead of using the installed loadout', () => {
+    const result = neverCleared();
+    result.events = [{ type: 'SIM_ABORT', time: 2, cause: 'NO_LIFTOFF' }];
+    const run = buildSimRun({ result, info, motor, batch: true,
+      launch: DEFAULT_CONDITIONS, rocketName: 'Fixture', execMs: 1 });
+    expect(run.launchMass).toBe(result.series.mass[0]);
+    expect(run).toMatchObject({ launchCG: null, launchCP: null, launchStaticMarginCal: null,
+      launchStaticMarginPct: null, launchGuideDesignValues: [] });
+    expect(runsToCsv([run])).toContain('CG: unavailable; CP: unavailable; Static margin: unavailable');
+  });
   const buildWith = (over: Partial<StaticInfo>) => buildSimRun({
     result: neverCleared(), info: { ...info, ...over }, motor, meta: { label: 'C6-5' },
     launch: DEFAULT_CONDITIONS, rocketName: 'Fixture', execMs: 1,

@@ -2113,6 +2113,8 @@ export function buildSimRun(input: {
   units?: UnitSelection;
   advisoryLimits?: FlightAdvisories;
   advisoryTree?: RocketTree;
+  displayMountName?: (name: string) => string;
+  advisoryMountNames?: Record<string, string>;
   advisoryMotors?: readonly (readonly [string, MountMotor])[];
   delayResolution?: DelayResolution;
   /** SimRun.refusedMountIds: stamped only when the build refused a mount. */
@@ -2732,9 +2734,9 @@ export function buildSimRun(input: {
   const maxFlightTimeS = flownMaxFlightTimeS({ maxFlightTimeS: input.maxFlightTimeS ?? launch.maxFlightTimeS });
   const stopWarnings = abortWarnings(result, maxFlightTimeS);
   const fitWarnings = input.advisoryTree ? motorFitWarnings(input.advisoryTree,
-    (input.advisoryMotors ?? []).filter(([id]) => !input.refusedMountIds?.includes(id)), units) : [];
+    (input.advisoryMotors ?? []).filter(([id]) => !input.refusedMountIds?.includes(id)), units, input.displayMountName) : [];
   const thrustWarnings = input.advisoryTree ? asymmetricThrustWarnings(input.advisoryTree,
-    (input.advisoryMotors ?? []).filter(([id]) => !input.refusedMountIds?.includes(id)), result) : [];
+    (input.advisoryMotors ?? []).filter(([id]) => !input.refusedMountIds?.includes(id)), result, input.advisoryMountNames) : [];
   return {
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
     when: Date.now(),

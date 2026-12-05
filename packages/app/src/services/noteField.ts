@@ -1,7 +1,16 @@
 const marker = (ch: string): string => `[U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`;
+const DEFAULT_FIELD_LIMIT = 65536; // The saved EX note display can use a line this long.
+
+export function cleanNoteControls(text: string): string {
+  return text.replace(/\t/g, ' ').replace(/[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029\ud800-\udfff]/gu, '');
+}
 
 /** Also used at the API boundary, after producers have added their delimiters. */
 export function noteText(text: string): string {
+  return formatNote(text, false, Infinity);
+}
+
+function formatNote(text: string, escapeQuotes: boolean, limit: number): string {
   // As at the API boundary, shaping needs visible immediate raw code points
   // on BOTH sides, before removing line controls can create new neighbours.
   const visible = (c: string | undefined, before?: string) => c !== undefined
@@ -15,23 +24,62 @@ export function noteText(text: string): string {
     const ascii = (c: string | undefined) => c !== undefined && /[\x00-\x7f]/.test(c);
     return visible(left, preceding.at(-2)) && visible(right) && !(ascii(left) && ascii(right)) ? ch : marker(ch);
   });
-  return joiners.replace(/\t/g, ' ').replace(/[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029\ud800-\udfff]/gu, '')
-    .replace(/\u{1f3f4}[\u{e0020}-\u{e007e}]+\u{e007f}|[\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu, (ch, at: number, source: string) => {
-      if (ch.startsWith('\u{1f3f4}')) return ch;
+  const source = cleanNoteControls(joiners);
+  const special = /\u{1f3f4}[\u{e0020}-\u{e007e}]+\u{e007f}|[\p{Cf}\p{Default_Ignorable_Code_Point}]+|\[U\+[0-9A-F]{4,6}\]|[\u201c\u201d]/gu;
+  let result = '';
+  let start = 0;
+  const appendPlain = (end: number) => {
+    let cut = Math.min(end, start + limit - result.length);
+    if (cut < end && /[\ud800-\udbff]/.test(source[cut - 1] ?? '')) cut--;
+    result += source.slice(start, cut);
+    return cut === end;
+  };
+  for (const match of source.matchAll(special)) {
+    const [ch] = match;
+    const at = match.index;
+    if (!appendPlain(at) || result.length === limit) return result;
+    start = at + ch.length;
+    if (/^[\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(ch)) {
       // Joiners and selectors belong in scripts and emoji. Treat a mixed run
       // as one span so invisible neighbours cannot hide ASCII camouflage.
-      const left = source[at - 1], right = source[at + ch.length];
+      const left = source[at - 1], right = source[start];
       const asciiChar = (c: string | undefined) => c !== undefined && /[\x00-\x7f]/.test(c);
       const edge = (c: string | undefined) => c === undefined || /[\u201c\u201d]/.test(c);
       const ascii = (edge(left) && edge(right)) || (asciiChar(left) && (asciiChar(right) || edge(right)))
         || (edge(left) && asciiChar(right));
       // Remaining joiners were already checked against their raw neighbours.
-      return Array.from(ch, c => (!/[\u200c\u200d]/u.test(c) && (ascii || /\p{Cf}/u.test(c))) ? marker(c) : c).join('');
-    });
+      for (const point of ch) {
+        const shown = !/[\u200c\u200d]/u.test(point) && (ascii || /\p{Cf}/u.test(point)) ? marker(point) : point;
+        if (result.length + shown.length > limit) return result;
+        result += shown;
+        if (result.length === limit) return result;
+      }
+    } else {
+      const shown = escapeQuotes && /^[\u201c\u201d]$/u.test(ch) ? marker(ch) : ch;
+      if (result.length + shown.length > limit) return result;
+      result += shown;
+    }
+  }
+  appendPlain(source.length);
+  return result;
 }
 
 /** File spans must be single-line and cannot close the producer's quote pair. */
-export function noteField(text: string, max = Infinity): string {
-  const cut = Number.isFinite(max) ? Array.from(text).slice(0, max).join('') : text;
-  return noteText(cut).replace(/[\u201c\u201d]/gu, marker);
+export function noteField(text: string, max?: number): string {
+  let cut = text;
+  const sourceLimit = max ?? DEFAULT_FIELD_LIMIT;
+  // Bound file fields before cleaning so each escape marker stays intact.
+  if (Number.isFinite(sourceLimit) && text.length > sourceLimit) {
+    let remaining = Math.trunc(sourceLimit);
+    if (remaining < 0) for (const _ of text) remaining++;
+    let end = 0;
+    if (remaining > 0) {
+      for (const ch of text) {
+        end += ch.length;
+        if (--remaining === 0) break;
+      }
+    }
+    cut = text.slice(0, end);
+  }
+  return formatNote(cut, true, max === undefined ? DEFAULT_FIELD_LIMIT : Infinity);
 }

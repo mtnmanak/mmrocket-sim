@@ -72,6 +72,8 @@ import { nozzleForMountedEx, loadNozzleDb, nozzleDbFailed, publishedExitSync } f
 
 /** App's state as one Launch reads it, with the design already built. */
 export interface BuiltLaunchInput<R extends BuildHandle = OrkRocket> {
+  mountName?: (name: string) => string;
+  boundNumberedMountName?: (name: string) => string;
   /** Frozen onto this run when automatic exit data failed to load. */
   nozzleCaution?: string;
   /** Reported series set; see SimulateDesignOptions.reportSeries. App leaves this absent. */
@@ -142,13 +144,14 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     .filter(([id]) => mounts.some(m => m.id === id)).map(([, ref]) => ref.designation)
     : input.working ? [] : activeConfig?.unmatched ?? []).map(label => noteField(label, 256));
   const refusedMountIds = refusedMountIdsOf(built.motorFailures);
+  const mountNames = mountNamesOf(mounts, input.mountName, input.boundNumberedMountName);
   // The keys and their order are onLaunch's at 78d3015; optional host signal,
   // clock and yield are spread only when given, so App's runner input is unchanged.
   const flight = await flyLaunch(built.rocket, {
     assigned,
     // What the report's delay table and the Auto-delay refusal call each
     // mount: the card heading's own fallback, never the internal id.
-    mountNames: mountNamesOf(mounts),
+    mountNames,
     refusedMountIds,
     hardware: built.hardware,
     primaryMountId,
@@ -191,10 +194,9 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const reportedId = firing.some(([id]) => id === primaryMountId) ? primaryMountId : firing[0]?.[0] ?? primaryMountId;
   const primary: MountMotor = installed.find(([id]) => id === reportedId)![1];
   const reportedDelay = delayResolution.mounts.find(m => m.mountId === reportedId)?.flownDelay;
-  const recordedNames = mountNamesOf(mounts);
   const installedNames = boundedLoadoutMotorNames(installed.map(([, mm]) => motorLabelEntry(mm)));
   const frozenMounts = installedNames ? installed.map(([id, mm], i) => ({
-    mountId: id, mountName: recordedNames[id]!, role: id === reportedId ? 'candidate' as const : 'kept' as const,
+    mountId: id, mountName: mountNames[id]!, role: id === reportedId ? 'candidate' as const : 'kept' as const,
     motor: installedNames[i]!, count: mountMotorCount(tree, id),
     ...(didNotIgnite(id, mm) ? { ignition: 'never' as const } : {}),
   })) : undefined;
@@ -211,6 +213,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     advisoryLimits,
     advisoryTree: tree,
     advisoryMotors: installed,
+    ...(input.mountName ? { displayMountName: input.mountName, advisoryMountNames: mountNames } : {}),
     result: res,
     delayResolution, primaryMountId: reportedId,
     batchMounts: frozenMounts,
@@ -294,6 +297,9 @@ export async function flyBuiltDesign<R extends BuildHandle>(
 export const APP_DEFAULT_AERO: AeroState = { ...effectiveAero(DEFAULT_PREFS, null), autoSupersonic: false };
 
 export interface SimulateDesignOptions {
+  /** Host display rules for fit warnings and numbered names in flight reports. */
+  mountName?: BuiltLaunchInput['mountName'];
+  boundNumberedMountName?: BuiltLaunchInput['boundNumberedMountName'];
   /** File-owned EX snapshots on the headless path; no browser library required. */
   publishedExit?: PublishedExitLookup;
   /** API-only dead-holder detection; unsafe with browser macrotask yields. Absent: wait indefinitely. */
@@ -507,10 +513,10 @@ export async function simulateDesign(state: DesignState, opts: SimulateDesignOpt
 }
 
 function buildOrThrow(
-  state: DesignState, aero: AeroState, handles: HandleFactory<OrkRocket>, units?: UnitSelection,
+  state: DesignState, aero: AeroState, handles: HandleFactory<OrkRocket>, opts: SimulateDesignOptions,
 ): { derived: LaunchDerivation; built: BuiltDesign } {
   const derived = deriveLaunchInputs(state, aero);
-  const built = buildDesign(designBuildInputOf({
+  const buildInput = designBuildInputOf({
     tree: state.tree,
     assigned: derived.assigned,
     effectiveKbf: aero.effectiveKbf,
@@ -519,8 +525,9 @@ function buildOrThrow(
     measuredDryMassKg: state.measured.massKg,
     primaryMountId: derived.primaryMountId,
     currentSetKey: derived.currentSetKey,
-    units,
-  }), handles);
+    units: opts.units,
+  });
+  const built = buildDesign({ ...buildInput, displayMountName: opts.mountName }, handles);
   if ('error' in built) throw new SimulateDesignError('build', built.error);
   return { derived, built };
 }
@@ -541,13 +548,13 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
     ? nozzleForMountedEx(id, Object.values(state.mountMotors))?.exitDiameterM ?? null : publishedExitSync(id));
   state = { ...state, tree: withFlownNozzles(storedTree,
     stageMotors(storedTree, deriveLaunchInputs(state, aero).assigned), lookup).tree };
-  let { derived, built } = buildOrThrow(state, aero, handles, opts.units);
+  let { derived, built } = buildOrThrow(state, aero, handles, opts);
   if (built.motorFailures.length) {
     const accepted = withFlownNozzles(storedTree,
       stageMotors(storedTree, derived.assigned, refusedMountIdsOf(built.motorFailures)), lookup).tree;
     if (flightBuildKeyOf(accepted.components) !== flightBuildKeyOf(state.tree.components)) {
       state = { ...state, tree: accepted };
-      ({ derived, built } = buildOrThrow(state, aero, handles, opts.units));
+      ({ derived, built } = buildOrThrow(state, aero, handles, opts));
     }
   }
   // THE LEGACY PAD-MASS SETTLE. App's reconcile effect runs after the first
@@ -561,7 +568,7 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
   });
   if (step) {
     state = applyLegacyPadMassStep(state, step);
-    ({ derived, built } = buildOrThrow(state, aero, handles, opts.units));
+    ({ derived, built } = buildOrThrow(state, aero, handles, opts));
   }
   // The Launch gate (App: the button is disabled with no primary mount).
   const { primaryMountId } = derived;
@@ -575,6 +582,8 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
   let flown: Awaited<ReturnType<typeof flyBuiltDesign>>;
   try {
     flown = await flyBuiltDesign({
+      mountName: opts.mountName,
+      boundNumberedMountName: opts.boundNumberedMountName,
       ...(opts.reportSeries ? { reportSeries: opts.reportSeries } : {}),
       units: opts.units,
       advisoryLimits: opts.advisoryLimits,

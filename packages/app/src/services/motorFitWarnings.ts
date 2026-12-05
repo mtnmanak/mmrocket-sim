@@ -13,7 +13,7 @@ type FitKind = 'estimated-room' | 'length-limit' | 'bore';
 type FitEvidence = { kind: FitKind; actualM: number; limitM: number };
 
 function fitDetail(fit: FitEvidence, mount: string, motor: string, units: UnitSelection): string {
-  const name = `“${noteField(mount)}”: ${noteField(motor)}`;
+  const name = `“${mount}”: ${motor}`;
   const actual = noticeQuantity('motorDimensions', fit.actualM, units, { against: fit.limitM });
   const limit = noticeQuantity('motorDimensions', fit.limitM, units);
   if (fit.kind === 'bore') return noteText(`${name}: motor diameter ${actual} exceeds the mount bore ${limit}. `
@@ -32,22 +32,25 @@ export function motorFitWarningDetail(warning: EngineWarning, units: UnitSelecti
     : warning.key === 'MOTOR_TOO_LONG' && (fit.kind === 'estimated-room' || fit.kind === 'length-limit');
   const [mount, motor] = Array.isArray(warning.sources) ? warning.sources : [];
   return kindMatches && typeof mount?.name === 'string' && typeof motor?.name === 'string'
-    && Number.isFinite(fit.actualM) && Number.isFinite(fit.limitM) ? fitDetail(fit as FitEvidence, mount.name, motor.name, units) : null;
+    && Number.isFinite(fit.actualM) && Number.isFinite(fit.limitM)
+    ? fitDetail(fit as FitEvidence, noteField(mount.name), noteField(motor.name), units) : null;
 }
 
 /** Advice only: the kernel has no motor/airframe collision model. */
 export function motorFitWarnings(tree: RocketTree, motors: readonly (readonly [string, MountMotor])[],
-  units: UnitSelection = INITIAL_UNITS): EngineWarning[] {
+  units: UnitSelection = INITIAL_UNITS, displayMountName = noteField): EngineWarning[] {
   const warnings: (EngineWarning & { motorFit: FitEvidence })[] = [];
   for (const [id, motor] of motors) {
     const mount = findNode(tree, id);
     if (!mount) continue;
+    let labels: [mount: string, motor: string] | undefined;
     const add = (kind: FitKind, actualM: number, limitM: number) => {
       const motorFit = { kind, actualM, limitM };
-      const mountLabel = mountName(mount);
+      labels ??= [displayMountName(mountName(mount)), noteField(motor.label)];
+      const [mountLabel, motorLabel] = labels;
       warnings.push({ key: kind === 'bore' ? 'MOTOR_TOO_WIDE' : 'MOTOR_TOO_LONG', priority: 'NORMAL',
-        message: fitDetail(motorFit, mountLabel, motor.label, units), motorFit,
-        sources: [{ name: noteField(mountLabel) }, { name: noteField(motor.label) }] });
+        message: fitDetail(motorFit, mountLabel, motorLabel, units), motorFit,
+        sources: [{ name: mountLabel }, { name: motorLabel }] });
     };
     const limit = motorLengthLimit(mount);
     const room = limit ?? estimateMotorRoom(tree, id)?.lengthM;

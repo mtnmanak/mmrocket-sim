@@ -77,11 +77,23 @@ function peers(tree: RocketTree, sourceId: string) {
   return stage === undefined ? [] : motorMounts(tree).filter(m => stages.get(m.id!) === stage);
 }
 
-/** Ignore automatic nozzle following, but retire an offer whose mounts or fit changed. */
-export function otherMountShape(tree: RocketTree, sourceId: string): string {
+function boreSkipReason(boreMm: number, sourceBoreMm: number, motorDiameterMm: number) {
+  if (!fitsMount(boreMm, { diameter: motorDiameterMm })) return 'narrow';
+  if (diameterClass(boreMm) !== diameterClass(sourceBoreMm)
+    && Math.abs(boreMm - sourceBoreMm) > MOUNT_TOLERANCE_MM) return 'bore';
+  return null;
+}
+
+/** Pending offers track exact bores. Loaded receipts track whether each bore still fits the pick. */
+export function otherMountShape(tree: RocketTree, sourceId: string, loadedMotorDiameterMm?: number): string {
   const stages = kernelStageIdByNode(tree);
-  return JSON.stringify(peers(tree, sourceId).map(m => [m.id, stages.get(m.id!), mountName(m),
-    Math.round(mountBore(m) * 1000), motorLengthLimit(m)]));
+  const mounts = peers(tree, sourceId);
+  const source = mounts.find(m => m.id === sourceId);
+  const sourceBoreMm = source ? mountBore(source) * 1000 : 0;
+  return JSON.stringify(mounts.map(m => [m.id, stages.get(m.id!), mountName(m),
+    loadedMotorDiameterMm === undefined || !source ? mountBore(m)
+      : boreSkipReason(mountBore(m) * 1000, sourceBoreMm, loadedMotorDiameterMm) === null,
+    motorLengthLimit(m)]));
 }
 
 export function otherMountPlan(tree: RocketTree, motors: Record<string, MountMotor>, sourceId: string, refs: Record<string, OrkMotorRef> = {}) {
@@ -90,20 +102,18 @@ export function otherMountPlan(tree: RocketTree, motors: Record<string, MountMot
   const mounts = peers(tree, sourceId);
   const sourceMount = mounts.find(m => m.id === sourceId);
   const targets: { id: string; name: string; replaces?: string; loadLabel?: string }[] = [];
-  const skipped: { name: string; reason: 'narrow' | 'bore' | 'short'; limit?: number }[] = [];
+  const skipped: { id: string; name: string; reason: 'narrow' | 'bore' | 'short'; limit?: number }[] = [];
   if (!source || !sourceMount) return { targets, skipped };
-  const sourceBore = Math.round(mountBore(sourceMount) * 1000);
-  const sourceClass = diameterClass(sourceBore);
+  const sourceBore = mountBore(sourceMount) * 1000;
   for (const mount of mounts) {
     const id = mount.id!;
     if (id === sourceId) continue;
     const name = names[id]!;
-    const bore = Math.round(mountBore(mount) * 1000);
+    const bore = mountBore(mount) * 1000;
     const limit = motorLengthLimit(mount);
-    if (!fitsMount(bore, { diameter: source.spec.diameter * 1000 })) skipped.push({ name, reason: 'narrow' });
-    else if (diameterClass(bore) !== sourceClass
-      && Math.abs(bore - sourceBore) > MOUNT_TOLERANCE_MM) skipped.push({ name, reason: 'bore' });
-    else if (limit !== null && source.spec.length > limit + 1e-9) skipped.push({ name, reason: 'short', limit });
+    const boreSkip = boreSkipReason(bore, sourceBore, source.spec.diameter * 1000);
+    if (boreSkip) skipped.push({ id, name, reason: boreSkip });
+    else if (limit !== null && source.spec.length > limit + 1e-9) skipped.push({ id, name, reason: 'short', limit });
     else {
       const old = overrideFor(motors, id);
       const ref = overrideFor(refs, id);

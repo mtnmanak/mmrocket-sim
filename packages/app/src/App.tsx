@@ -106,7 +106,7 @@ import { View3DBoundary, isChunkLoadError } from './components/View3DBoundary.js
 import { CHUNK_LOAD_GUIDANCE } from './services/lazyLoadFailure.js';
 import { PanelBoundary } from './components/PanelBoundary.js';
 import { designationForMotorIdentity, motorTooltip, restoreConfigLabels, restoreMotorLabels } from './services/motorLabels.js';
-import { namedBatchMounts, recordedPrimaryMountId } from './services/batchLoadout.js';
+import { recordedPrimaryMountId } from './services/batchLoadout.js';
 import { MOTOR_DB_DATE, getCatalogue, getCatalogueOverlay, subscribeCatalogue, type CatalogueOverlay, classLabel, diameterClass } from './services/motorDb.js';
 import { useCatalogue } from './components/useCatalogue.js';
 import { loadCatalogueMotor, matchImportedMotor } from './services/motorMatch.js';
@@ -580,6 +580,7 @@ export function App() {
   // the shipped bundle answers with no network.
   const [otherMountOffer, setOtherMountOffer] = useState<{
     sourceId: string; configId: string | null; shape: string;
+    loadedMotorDiameterMm?: number;
     plan: ReturnType<typeof otherMountPlan>;
     before?: { motors: Record<string, MountMotor>; refs: Record<string, OrkMotorRef>; configs: SavedConfig[];
       fileNote: HeldNote | null; repairNotice: Notice | null };
@@ -2284,7 +2285,7 @@ export function App() {
       shape: otherMountShape(treeRef.current, sourceId) });
   };
   const otherMountOfferApplies = useMemo(() => otherMountOffer !== null && otherMountOffer.configId === activeConfigId
-    && otherMountOffer.shape === otherMountShape(tree, otherMountOffer.sourceId)
+    && otherMountOffer.shape === otherMountShape(tree, otherMountOffer.sourceId, otherMountOffer.loadedMotorDiameterMm)
     && otherMountStagesHold(tree, otherMountOffer.stages ?? []), [otherMountOffer, activeConfigId, tree]);
   useEffect(() => {
     if (otherMountOffer && !otherMountOfferApplies) setOtherMountOffer(null);
@@ -2303,7 +2304,9 @@ export function App() {
       fileNote: fileNoteState, repairNotice: motorLoadoutRepair };
     const beforeTree = treeRef.current;
     for (const target of plan.targets) assignMotor(target.id, source.label, source.spec, source.meta, true);
-    setOtherMountOffer({ ...otherMountOffer, before, shape: otherMountShape(treeRef.current, sourceId),
+    const loadedMotorDiameterMm = source.spec.diameter * 1000;
+    setOtherMountOffer({ ...otherMountOffer, before, loadedMotorDiameterMm,
+      shape: otherMountShape(treeRef.current, sourceId, loadedMotorDiameterMm),
       stages: otherMountStageChanges(beforeTree, treeRef.current) });
   };
   const undoOtherMounts = () => {
@@ -3979,7 +3982,8 @@ export function App() {
   // next change to the kernel's default wall or the caseAirframe rule would
   // have re-opened that split here, in the motor browser and the batch runner.
   const mountDiaMm = (m: ReturnType<typeof findNode>) =>
-    (m ? Math.round(mountBore(m) * 1000) : 18);
+    (m ? mountBore(m) * 1000 : 18);
+  const mountSizeLabel = (diameterMm: number) => classLabel(diameterClass(Math.round(diameterMm)));
   /**
    * Motor diameter (m) per mount id, memoized.
    *
@@ -4011,6 +4015,26 @@ export function App() {
     return `${count > 1 ? `${count}× ` : ''}${mm.label}`;
   }).join(' + ') || undefined, [installedAssigned, tree.components]);
   const displayMountNames = useMemo(() => mountNamesOf(mounts), [mounts]);
+  const batchMounts = useMemo(() => showBatch ? mounts.map(mount => {
+    const id = mount.id!;
+    const diameterMm = mountDiaMm(mount);
+    const boreAssumed = hasAssumedMotorBore(mount);
+    // Batch flies every motor in the cluster and its enclosing pods or strap-on ring.
+    const motorCount = mountMotorCount({ components: tree.components }, id);
+    return {
+      id,
+      label: `${displayMountNames[id]!} (⌀ ${mountSizeLabel(diameterMm)} mm${boreAssumed ? ' estimated' : ''}${motorCount > 1 ? ` ×${motorCount}` : ''})`,
+      diameterMm,
+      boreAssumed,
+      motorCount,
+      maxMotorLengthM: motorLengthLimit(mount),
+    };
+  }) : [], [displayMountNames, mounts, showBatch, tree.components]);
+  const otherMountDisplayPlan = otherMountOffer?.plan;
+  const namedOtherMountPlan = otherMountDisplayPlan && {
+    targets: otherMountDisplayPlan.targets.map(target => ({ ...target, name: displayMountNames[target.id] ?? target.name })),
+    skipped: otherMountDisplayPlan.skipped.map(target => ({ ...target, name: displayMountNames[target.id] ?? target.name })),
+  };
   const assignedCount = assigned.length;
   // The strip's Flight item (CFG-SPEC B3): the configuration Launch flies,
   // then its motor; the tooltip names the configuration and every loaded motor.
@@ -4035,7 +4059,7 @@ export function App() {
     const stIdx = stageIndexOf(tree, m.id!);
     return {
       id: m.id!,
-      size: classLabel(diameterClass(mountDiaMm(node))),
+      size: mountSizeLabel(mountDiaMm(node)),
       stage: nameOr(stageList[stIdx], `Stage ${stIdx + 1}`),
       // Every motor the mount fires, pods and strap-ons included (audit
       // 2026-09-22, row 351) — the same count the mass figures carry.
@@ -4640,22 +4664,7 @@ export function App() {
           tree={flightTree}
           // Every mount is batchable — a cluster ring around a central mount
           // (the owner's Darkstar) needs the RING selectable, not just the primary.
-          mounts={namedBatchMounts(mounts.map(m => ({ node: m, mountName: mountName(m) }))).map(({ node: m, mountName: displayName }) => {
-            const { mNode, count: motorCount } = mountCardData.get(m.id!)!;
-            const boreAssumed = !!mNode && hasAssumedMotorBore(mNode);
-            // Every motor a candidate fires on this mount: the cluster times any
-            // enclosing pod set or strap-on ring (audit 2026-09-22, row 351). It
-            // feeds the candidate's equivalent stage exit (exitForCandidate), so
-            // the cluster alone gave three pods one pod's nozzle.
-            return {
-              id: m.id!,
-              label: `${displayName} (⌀ ${classLabel(diameterClass(mountDiaMm(mNode)))} mm${boreAssumed ? ' estimated' : ''}${motorCount > 1 ? ` ×${motorCount}` : ''})`,
-              diameterMm: mountDiaMm(mNode),
-              boreAssumed,
-              motorCount,
-              maxMotorLengthM: motorLengthLimit(mNode),
-            };
-          })}
+          mounts={batchMounts}
           // The mount with a motor when there is one; otherwise the first mount,
           // because a design with nothing loaded is the normal starting point.
           initialMountId={primaryMountId ?? mounts[0]!.id!}
@@ -5490,7 +5499,7 @@ export function App() {
                         (audit 2026-09-30). */}
                     <span className="mount-card-title" style={{ flex: 1, fontWeight: 600 }}>
                       {displayMountNames[m.id!]}
-                      <span className="mount-size-inline">⌀&nbsp;{classLabel(diameterClass(mountDiaMm(mNode)))}&nbsp;mm</span>
+                      <span className="mount-size-inline">⌀&nbsp;{mountSizeLabel(mountDiaMm(mNode))}&nbsp;mm</span>
                       {countNote && ` (${countNote})`}
                     </span>
                     {mm && (
@@ -5539,8 +5548,8 @@ export function App() {
                     primaryControlId={`cfg-mount-${m.id!}-motor`}
                   />
                   <div className="other-mount-offer-status" role="status">
-                    {otherMountOfferApplies && otherMountOffer && otherMountOffer.sourceId === m.id && mm && <OtherMountOffer
-                      motor={mm} plan={otherMountOffer.plan} loaded={!!otherMountOffer.before}
+                    {otherMountOfferApplies && otherMountOffer && namedOtherMountPlan && otherMountOffer.sourceId === m.id && mm && <OtherMountOffer
+                      motor={mm} plan={namedOtherMountPlan} loaded={!!otherMountOffer.before}
                       onLoad={loadOtherMounts} onUndo={undoOtherMounts} onDismiss={dismissOtherMounts} />}
                   </div>
                   <div className="zero-delay-recovery" role="status">
