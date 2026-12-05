@@ -5,7 +5,7 @@ import {
 } from '@online-openrocket/engine';
 import { hasIgnitionSourceStage,
   applyStageNozzles, clearStageNozzles, engineTree, findNode, isOnLaunchStage, mountMotorCount, motorMounts, stageIdByNode,
-  stagesWithRecoveryDevice, mountName,
+  stagesWithRecoveryDevice, flownRecoveryDevices, mountName,
   stageRecoveryById,
   type ClusterSplit,
 } from '../tree/treeModel.js';
@@ -35,7 +35,7 @@ import { positionOf } from '../tree/position.js';
 import type { WeatherSnapshot } from './weatherSnapshot.js';
 import { batchMatchingMounts, batchTargetIgnition } from './batchMountDisclosure.js';
 export { batchTargetIgnition } from './batchMountDisclosure.js';
-import { knownUnlitIgnition } from './ignitionEvent.js';
+import { hasNoMotorsFiredAbort, knownUnlitIgnition } from './ignitionEvent.js';
 
 /**
  * THE BATCH SWEEP — every flight Batch Simulate flies, out of the component.
@@ -778,22 +778,24 @@ async function runOwnedBatchSweep(
   const stageNameOfTarget = stageMotors(tree, [])
     .find(st => st.stageId === stageIdOfTarget)?.stageName ?? 'Stage';
   const handlePool = (base: RocketTree, exclude: string[]) => {
-    const pool = new Map<string, OrkRocket>();
-    return (equivM: number | null, weights: ReadonlyMap<string, number> = new Map()): OrkRocket => {
+    const pool = new Map<string, { rocket: OrkRocket; flownRecovery: ReturnType<typeof flownRecoveryDevices> }>();
+    return (equivM: number | null, weights: ReadonlyMap<string, number> = new Map()) => {
       const usable = equivM !== null && Number.isFinite(equivM) && equivM > 0 && stageIdOfTarget !== '';
       const key = usable ? (equivM as number).toFixed(6) : 'none';
       const poolKey = key + JSON.stringify([...weights]);
       const hit = pool.get(poolKey);
       if (hit) return hit;
       const t = usable ? applyStageNozzles(base, { [stageIdOfTarget]: equivM as number }) : base;
-      const r = OrkRocket.buildTree(engineTree(withFlownNozzleWeights(t, weights)));
+      const engine = engineTree(withFlownNozzleWeights(t, weights));
+      const r = OrkRocket.buildTree(engine);
       ownedHandles.add(r);
       r.setRogersModifiedBarrowman(kbf);
       r.setSupersonicAero(model === 'supersonic');
       r.setHybridAero(model === 'hybrid');
       applyOthers(r, exclude);
-      pool.set(poolKey, r);
-      return r;
+      const record = { rocket: r, flownRecovery: flownRecoveryDevices(engine) };
+      pool.set(poolKey, record);
+      return record;
     };
   };
   const sweepHandle = handlePool(sweepTree, targetIds);
@@ -897,6 +899,7 @@ async function runOwnedBatchSweep(
     const motors: Parameters<typeof loadoutMotorNames>[0][number][] = [];
     const ignitionIds = new Set([...(result?.events ?? []), ...(result?.branches ?? []).flatMap(b => b.events)]
       .filter(e => e.type === 'IGNITION' && e.motorMountId).map(e => e.motorMountId));
+    const noMotorsFired = hasNoMotorsFiredAbort(result?.events);
     const records = motorMounts(flownTree).map(m => {
       const id = m.id!;
       const candidate = installedIds.includes(id) ? candidateEntries.get(id) : undefined;
@@ -911,7 +914,7 @@ async function runOwnedBatchSweep(
         role: candidate !== undefined ? 'candidate' as const : kept ? 'kept' as const : 'empty' as const,
         motor: candidate || loaded ? '' : null,
         count: mountMotorCount(flownTree, id),
-        ...((kept || candidate !== undefined) && (ignitionIds.size > 0 ? !ignitionIds.has(id) : knownUnlitIgnition(
+        ...((kept || candidate !== undefined) && (ignitionIds.size > 0 ? !ignitionIds.has(id) : noMotorsFired || knownUnlitIgnition(
           targetIgnition(candidate !== undefined ? candidateIgnitionSourceId ?? id : id).event,
           !hasIgnitionSourceStage(flownTree, id)))
           ? { ignition: 'never' as const } : {}),
@@ -1083,7 +1086,8 @@ async function runOwnedBatchSweep(
         ? applyStageNozzles(tree, { [stageIdOfTarget]: exitM }) : tree;
       const weights = await weightsFor(sweepTree, new Map(targets.map(m => [m.id, entry.motorId])),
         entry.motorId === loadedIdOnTarget && typedStageExitM !== null);
-      const f = await flyLegs(sweepHandle(exitM, weights),
+      const { rocket, flownRecovery } = sweepHandle(exitM, weights);
+      const f = await flyLegs(rocket,
         targets.map(m => ({
           mountId: m.id,
           entry,
@@ -1143,6 +1147,7 @@ async function runOwnedBatchSweep(
         ...(exitM !== null && exitM > 0 ? { nozzleStages: [stageNameOfTarget] } : {}),
         recoveryStages,
         recoveryByStage,
+        flownRecovery,
         ...(comboActive ? { motorConfig: 'single' } : {}),
         designKey: provenance.designKey,
         motorSetKey: provenance.motorSetKey,
@@ -1260,7 +1265,8 @@ async function runOwnedBatchSweep(
         const weights = await weightsFor(split.tree,
           new Map(groups.flatMap((ids, k) => ids.map(id => [id, entries[k]!.motorId] as const))),
           !!matchesLoaded && typedStageExitM !== null, split.mountGroups ? undefined : target.id);
-        const f = await flyLegs(comboHandle(exitM, weights),
+        const { rocket, flownRecovery } = comboHandle(exitM, weights);
+        const f = await flyLegs(rocket,
           groups.flatMap((ids, k) => ids.map(id => ({
             mountId: id,
             entry: entries[k]!,
@@ -1320,6 +1326,7 @@ async function runOwnedBatchSweep(
           ...(exitM !== null && exitM > 0 ? { nozzleStages: [stageNameOfTarget] } : {}),
           recoveryStages,
           recoveryByStage,
+          flownRecovery,
           motorConfig: configTag,
           designKey: provenance.designKey,
           motorSetKey: provenance.motorSetKey,

@@ -62,6 +62,44 @@ export function mountLoadoutText(mounts: readonly BatchMountRecord[]): string {
 
 type LoadoutRun = Pick<SimRun, 'batch' | 'batchMounts' | 'delayResolution'>;
 
+/** Older Launch rows can still prove their total when only display bounds failed. */
+export function launchMountCountsMatch(run: Pick<SimRun, 'batch' | 'batchMounts' | 'motorConfig' | 'motorCount' | 'importedSummary'>): boolean {
+  if (run.batch === true || run.motorConfig || run.importedSummary || !Array.isArray(run.batchMounts)
+    || !Number.isSafeInteger(run.motorCount)) return false;
+  const ids = new Set<string>();
+  let total = 0;
+  let leads = 0;
+  for (const mount of run.batchMounts) {
+    if (!mount || typeof mount.mountId !== 'string' || !mount.mountId || ids.has(mount.mountId)
+      || (mount.role !== 'candidate' && mount.role !== 'kept')
+      || !Number.isSafeInteger(mount.count) || mount.count < 1) return false;
+    ids.add(mount.mountId);
+    total += mount.count;
+    if (mount.role === 'candidate') leads++;
+  }
+  return leads === 1 && total === run.motorCount;
+}
+
+/** Launch totals survive even when the bounded mount breakdown does not. */
+export function motorCountScope(run: Pick<SimRun, 'importedSummary' | 'batch' | 'motorConfig' | 'batchTargetMountIds' | 'batchMounts' | 'completeMotorCount'>): string {
+  if (run.importedSummary) return 'not recorded';
+  if (run.batch === true && Array.isArray(run.batchTargetMountIds) && run.batchTargetMountIds.length > 1) return 'installed in candidate mounts';
+  if (run.batch === true || run.motorConfig) return 'candidate group';
+  return run.completeMotorCount === true || validBatchMounts(run.batchMounts)
+    ? 'installed in complete flight' : 'scope unknown';
+}
+
+/** The recorded Launch motor whose metadata and delay the report shows. */
+export function reportedLaunchMotor(run: Pick<SimRun, 'batch' | 'importedSummary' | 'batchMounts' | 'completeMotorCount' | 'motor' | 'manufacturer'>): string {
+  if (run.batch === true || run.importedSummary) return '';
+  if (validBatchMounts(run.batchMounts)) {
+    const lead = namedBatchMounts(run.batchMounts).filter(m => m.role === 'candidate');
+    if (lead.length === 1) return `${noteText(lead[0]!.motor!)} in ${noteText(lead[0]!.mountName)}`;
+  }
+  return run.completeMotorCount === true && run.motor
+    ? `${noteText(run.motor)}${run.manufacturer ? ` (${noteText(run.manufacturer)})` : ''} · mount unavailable` : '';
+}
+
 /** Launch's scalar delay belongs to its recorded lead, which may replace an unlit primary. */
 export function recordedPrimaryMountId(run: Pick<SimRun, 'batch' | 'batchMounts'>, fallback: string): string {
   if (run.batch === true || !validBatchMounts(run.batchMounts)) return fallback;
@@ -70,11 +108,21 @@ export function recordedPrimaryMountId(run: Pick<SimRun, 'batch' | 'batchMounts'
 }
 
 /** Frozen installed loadout, also captured by Launch; never read today's picker. */
-export function flownLoadoutText(run: LoadoutRun): string | null {
+export function flownLoadoutText(run: LoadoutRun & Pick<SimRun, 'completeMotorCount' | 'motor' | 'manufacturer'>): string | null {
   if (run.batch === true) return batchLoadoutText(run);
-  if (run.batchMounts?.length === 1 && run.batchMounts[0]?.count === 1 && run.batchMounts[0].ignition === undefined) return null;
-  if (validBatchMounts(run.batchMounts)) return mountLoadoutText(run.batchMounts);
-  return batchLoadoutText(run);
+  if (validBatchMounts(run.batchMounts)) {
+    const first = run.batchMounts[0]!;
+    return run.batchMounts.length === 1 && first.count === 1 && first.ignition === undefined
+      ? null : mountLoadoutText(run.batchMounts);
+  }
+  if (run.completeMotorCount !== true) return null;
+  const motor = noteText(run.motor || 'Unknown motor');
+  return `${motor}${run.manufacturer ? ` (${noteText(run.manufacturer)})` : ''} · mount breakdown unavailable`;
+}
+
+/** Peers establish a mixed Launch, while the recorded total has unknown scope. */
+export function hasLegacyLaunchPeers(run: Pick<SimRun, 'batch' | 'batchMounts' | 'motorConfig' | 'importedSummary' | 'boosterMotors'>): boolean {
+  return run.batch !== true && !run.motorConfig && !run.importedSummary && !!run.boosterMotors?.length && !validBatchMounts(run.batchMounts);
 }
 
 /** Mixed candidates have one delay per recorded mount, including split groups. */

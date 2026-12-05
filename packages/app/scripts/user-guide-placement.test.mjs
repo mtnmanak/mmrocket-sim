@@ -68,3 +68,17 @@ it('keeps flight angle preferences with the existing AoA glossary text', () => {
   expect(entry).toContain('Angle of attack in Flight loads, the flight charts, custom plots and launch-guide-exit report follows');
   expect(entry).toContain('recorded flight data stays in radians');
 });
+
+it('W1F r2 describes missed deployments in the aggregate and saved-run indicator', () => {
+  const rendered = html();
+  const row = rendered.match(/<tr>\s*<td>Safe deployment<\/td>(.*?)<\/tr>/s)?.[1];
+  expect(row).toContain('The recovery table\'s <strong>Verdict</strong> grades each device that opened');
+  expect(row).toContain('also includes missed deployments');
+  const history = rendered.match(/<p id="glossary-saved-run-run-history"[^>]*>(.*?)<\/p>/s)?.[1];
+  expect(history).toContain('for a caution-band opening, a missed deployment');
+});
+
+it('W1F r3 qualifies the glossary’s passing deployment verdict', () => {
+  const glossary = html().match(/<p id="glossary-safe-deployment"[^>]*>(.*?)<\/p>/s)?.[1];
+  expect(glossary).toMatch(/Safe deployment reads <strong>✓ yes<\/strong> if every opening passes and no fitted device missed its deployment/);
+});

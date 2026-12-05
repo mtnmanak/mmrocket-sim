@@ -19,7 +19,7 @@ import { escapeXml } from './xmlUtil.js';
 import { printDocument } from './printDocument.js';
 import { couplerRingFitNote } from '../components/ringFit.js';
 import { noteText } from './noteField.js';
-import { delayReportMotorNames, flownLoadoutText, validBatchMounts } from './batchLoadout.js';
+import { delayReportMotorNames, flownLoadoutText, motorCountScope, validBatchMounts } from './batchLoadout.js';
 import { formatDelayAverage, formatDelayBand, publishedDelayAverage, publishedDelayBand, PRINTED_AVERAGE_NOTE, PUBLISHED_DELAYS_URL } from './publishedDelays.js';
 
 export interface DesignPrintInput {
@@ -121,8 +121,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
   if (!run) body.push(p('No flight selected. Open a saved simulation or launch a flight, then print again.'));
   else {
     const stability = formatRunStability(run.launchStaticMarginCal, run.launchStaticMarginPct, input.stabilityUnit);
-    const motorCountScope = run.importedSummary ? 'scope not recorded'
-      : run.batch === true || run.motorConfig ? 'candidate group' : run.batchMounts ? 'complete flight, installed' : 'primary mount/group';
+    const countScope = run.importedSummary ? 'scope not recorded' : motorCountScope(run);
     const installed = validBatchMounts(run.batchMounts)
       ? run.batchMounts.filter(m => m.role !== 'empty') : null;
     const unlit = installed?.filter(m => m.ignition === 'never').reduce((sum, m) => sum + m.count, 0) ?? 0;
@@ -131,9 +130,9 @@ export function designPrintHtml(input: DesignPrintInput): string {
       ...(loadoutBatch(run) ? [p(`${runConfigurationHeading(run, u.altitude)}${run.motorConfig ? ` (${run.motorConfig})` : ''}`)]
         : [p(`Configuration: ${recordedConfiguration(run) ?? 'Unknown'}${run.motorConfig ? ` (${run.motorConfig})` : ''}`),
           p(runConfigurationHeading(run, u.altitude))]),
-      p(`Motor count (${motorCountScope}): ${run.motorCount ?? 'Unknown'}`),
+      p(`Motor count (${countScope}): ${run.motorCount ?? 'Unknown'}`),
       p(installed ? `Complete flight motor count: ${installed.reduce((sum, m) => sum + m.count, 0)} (installed, including ${unlit} that never ignite).`
-        : 'Complete flight motor count: Unknown (not recorded).'),
+        : run.completeMotorCount === true ? 'Mount breakdown unavailable.' : 'Complete flight motor count: Unknown (not recorded).'),
       ...((run.boosterMotors ?? []).map(m => p(`Other motor: ${m}`))),
       p(`Aerodynamics: ${aeroModelLabel(run.aeroModel, run.rogersKbf)}`));
     if (run.importedSummary) body.push(note('Imported summary. Design match and safety are unknown; only the file’s recorded predictions are shown.', 'caution'));

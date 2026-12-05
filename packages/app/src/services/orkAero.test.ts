@@ -317,7 +317,7 @@ describe('.ork aero provenance', () => {
     const revived = loadRuns()[0]!;
     expect(revived).toMatchObject(data);
     const table = runsToTable([revived]);
-    for (const column of ['Date', 'Diameter (mm)', 'Delay (s)', 'Execution time (ms)', 'Motors (cluster)']) {
+    for (const column of ['Date', 'Diameter (mm)', 'Delay (s)', 'Execution time (ms)', 'Motor count']) {
       expect(table.rows[0]![table.headers.indexOf(column)]).toBe('');
     }
     expect(importOrk(write(summaryOf(revived))).storedSimulations?.[0]?.data).toMatchObject(data);
@@ -363,7 +363,7 @@ describe('.ork aero provenance', () => {
     // This fixture's comment has a comma; quote-aware cells keep the later
     // provenance columns aligned with their headers.
     const csv = runsToCsv([revived]).split('\n')[1]!.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/);
-    for (const column of ['Date', 'Diameter (mm)', 'Delay (s)', 'Execution time (ms)', 'Motors (cluster)',
+    for (const column of ['Date', 'Diameter (mm)', 'Delay (s)', 'Execution time (ms)', 'Motor count',
       'Winds aloft (levels)', 'Wind avg (m/s)', 'Designation', 'Velocity (mph)', 'Accel (Gs)', 'Lift-off speed OK',
       'Rail for 15.0 m/s (m)', 'Max dynamic pressure (Pa)', 'Time at max Q (s)', 'Altitude at max Q (m)',
       'Max q·α (Pa·rad)', 'Max q·α (Pa·deg)', 'Time at max q·α (s)', 'Altitude at max q·α (m)',

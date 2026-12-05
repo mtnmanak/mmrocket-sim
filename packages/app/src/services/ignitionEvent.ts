@@ -1,4 +1,4 @@
-import type { IgnitionEvent } from '@online-openrocket/engine';
+import type { FlightEvent, IgnitionEvent } from '@online-openrocket/engine';
 
 /**
  * The five ignition events the kernel knows: `OrkEngine.java`
@@ -32,4 +32,9 @@ export function knownIgnitionEvent(raw: string | null | undefined): IgnitionEven
 export function knownUnlitIgnition(raw: string | null | undefined, withoutSourceStage: boolean): boolean {
   const event = knownIgnitionEvent(raw);
   return event === 'never' || withoutSourceStage && (event === 'burnout' || event === 'ejectioncharge');
+}
+
+/** The main branch explicitly recorded a flight abort without ignition. */
+export function hasNoMotorsFiredAbort(events: readonly FlightEvent[] | undefined): boolean {
+  return events?.some(event => event.type === 'SIM_ABORT' && event.cause === 'NO_MOTORS_FIRED') ?? false;
 }

@@ -1,4 +1,5 @@
 import type { EngineWarning } from '@online-openrocket/engine';
+import type { UnitSelection } from '../prefs/units.js';
 import { formatWarning } from '../services/simWarnings.js';
 import { Note, NoteLabel, noteClass } from './Note.js';
 
@@ -15,8 +16,8 @@ export function ThrustBalanceNotes({ warnings }: { warnings: readonly EngineWarn
 }
 
 /** Ruling 153/156: a motor that does not fit its mount is marked on its Batch row, beside the verdict, without changing it. */
-export function MotorFitMark({ warnings }: { warnings: readonly EngineWarning[] }) {
-  const shown = fitWarnings(warnings).map(w => formatWarning(w));
+export function MotorFitMark({ warnings, units }: { warnings: readonly EngineWarning[]; units?: UnitSelection }) {
+  const shown = fitWarnings(warnings).map(w => formatWarning(w, units));
   if (!shown.length) return null;
   const text = shown.map(w => `${w.label}. ${w.detail ?? ''}`).join(' ');
   return <details className={noteClass('caution')}>

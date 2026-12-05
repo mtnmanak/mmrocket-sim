@@ -775,9 +775,34 @@ describe('SimRunDetails — the Motors row (audit 2026-09-22, row 351)', () => {
     // with one motor in each of three pods used to read "3 (cluster)".
     render(<SimRunDetails run={{ ...run(), motorCount: 3 }} />);
     showAll();
-    expect(motorsCell()).toBe('3 in primary mount/group');
+    expect(motorsCell()).toBe('3 (scope unknown)');
     render(<SimRunDetails run={{ ...run(), motorCount: 1 }} />);
-    expect(motorsCell()).toBe('1 in primary mount/group');
+    expect(motorsCell()).toBe('1 (scope unknown)');
+  });
+
+  it('r2 distinguishes an unavailable Launch breakdown from malformed Batch targets', () => {
+    render(<SimRunDetails run={{ ...run(), motorCount: 65, completeMotorCount: true }} />);
+    showAll();
+    expect(motorsCell()).toBe('65 installed in complete flight');
+    const malformed = { ...run(), batch: true, batchTargetMountIds: 'a,b', motorCount: 4 } as unknown as SimRun;
+    render(<SimRunDetails run={malformed} />);
+    expect(motorsCell()).toBe('4 in candidate group');
+  });
+
+  it.each([
+    { breakdown: 'valid', mountName: 'Sustainer', attribution: 'Estes C6 in Sustainer' },
+    { breakdown: 'rejected', mountName: 'x'.repeat(1025), attribution: 'C6 (Estes) · mount unavailable' },
+  ])('W1F r3 attributes multi-mount Launch details with a $breakdown breakdown', ({ mountName, attribution }) => {
+    const launch = { ...run(), motor: 'C6', manufacturer: 'Estes', motorDiameterMm: 18, motorCount: 2, completeMotorCount: true, batchMounts: [
+      { mountId: 'a', mountName, motor: 'Estes C6', role: 'candidate', count: 1 },
+      { mountId: 'b', mountName: 'Booster', motor: 'AeroTech G40W', role: 'kept', count: 1 },
+    ] } as SimRun;
+    render(<SimRunDetails run={launch} />);
+    showAll();
+    const reported = [...host.querySelectorAll('tr')].find(r => r.cells[0]?.textContent === 'Reported motor');
+    expect(reported?.cells[1]?.textContent).toBe(attribution);
+    expect(reported?.nextElementSibling?.querySelector('td')?.textContent).toBe('Motor diameter');
+    expect(motorsCell()).toBe('2 installed in complete flight');
   });
 
   it('Round 2 reports multi-mount candidate counts as installed motors', () => {

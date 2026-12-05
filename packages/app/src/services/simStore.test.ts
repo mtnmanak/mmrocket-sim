@@ -44,7 +44,7 @@ it.each(['SIM_ABORT', 'INCOMPLETE_FLIGHT'])('A25:6-2 exports measured failures a
       branches: [{ name: 'Booster', apogee: 100, tumbles: false, deployments: [], landingRate: 10, safeLandingRate: passing }],
       simWarnings: [{ key, message: 'Flight stopped.' }] });
     const table = runsToTable([saved]);
-    for (const label of ['Lift-off speed OK', 'Thrust:weight OK', 'Landing rate OK', 'Static margin OK', 'Safe deployment', 'Booster landing OK']) {
+    for (const label of ['Lift-off speed OK', 'Thrust:weight OK', 'Landing rate OK', 'Static margin OK', 'Safe deployment', 'First booster landing OK']) {
       expect(table.rows[0]![table.headers.indexOf(label)], label).toBe(passing ? '' : 'NO');
     }
   }
@@ -110,7 +110,7 @@ it.each(['windAvg', 'motorCount'])('removes coercible history sibling %s but kee
 it('exports an unreadable motor count as blank while preserving legacy absence', () => {
   localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([mkRun('bad', { motorCount: true } as never), mkRun('legacy')]));
   const table = runsToTable(loadRuns());
-  const column = table.headers.indexOf('Motors (cluster)');
+  const column = table.headers.indexOf('Motor count');
   expect(table.rows[0]![column]).toBe('');
   expect(table.rows[1]![column]).toBe(1);
 });
@@ -355,13 +355,13 @@ it.each([-1, '2', {}, Infinity])('invalid stored last deployment ground speed %j
 it('appends gust sigma to CSV/XLSX headers in wind units, leaving legacy cells blank', () => {
   const list = [mkRun('calm', { windSigma: 0 }), mkRun('gusty', { windSigma: 1 }), mkRun('old', { conditionsKey: '{"windStdDev":9}' })];
   const table = runsToTable(list, IMPERIAL_UNITS);
-  expect(table.headers.slice(-5)).toEqual(['Wind gusts σ at pad (mph)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources']);
-  expect(table.rows.map(row => row.slice(-5, -2))).toEqual([[0, '', ''], [2.2, '', ''], ['', '', '']]);
+  expect(table.headers.slice(-8, -3)).toEqual(['Wind gusts σ at pad (mph)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources']);
+  expect(table.rows.map(row => row.slice(-8, -5))).toEqual([[0, '', ''], [2.2, '', ''], ['', '', '']]);
   const csv = runsToCsv(list, IMPERIAL_UNITS).split('\n');
   const source = 'CG: unavailable; CP: unavailable; Static margin: unavailable';
-  expect(csv[0]?.endsWith('Wind gusts σ at pad (mph),Batch candidate mount,Batch other mounts,Motor count scope,Guide-exit value sources')).toBe(true);
-  expect(csv[2]?.endsWith(`,2.2,,,primary mount/group,${source}`)).toBe(true);
-  expect(csv[3]?.endsWith(`,,,,primary mount/group,${source}`)).toBe(true);
+  expect(csv[0]).toContain(',Wind gusts σ at pad (mph),Batch candidate mount,Batch other mounts,Motor count scope,Guide-exit value sources,');
+  expect(csv[2]?.endsWith(`,2.2,,,scope unknown,${source},,,`)).toBe(true);
+  expect(csv[3]?.endsWith(`,,,,scope unknown,${source},,,`)).toBe(true);
 });
 
 it.each([null, -1, '2', {}, Infinity])('invalid stored gust sigma %j becomes unknown', windSigma => {

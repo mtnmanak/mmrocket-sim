@@ -88,6 +88,7 @@ import { diffCatalogue } from './catalogueOverlay.js';
 import type { NozzleEntry } from './nozzleDb.js';
 import { defaultDelay, delayOptions, fetchMotorSpec } from './thrustcurve.js';
 import { changedSinceRun, commentLevelsAlign, commentsOf, motorDataKeyOf, motorSetKeyOf, recommendDelay, runMatchesDesign, storedSimCost } from './simReport.js';
+import * as simReport from './simReport.js';
 import { deriveLaunchInputs, designBuildInputOf, hardwareDeltaKgOf, physicsKeyOf, provenanceKeyOf, type DesignState } from './designDerivation.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
 import { flownSpec, LEGACY_PAD_MASS_KEY, motorIdentity } from './hardwareMass.js';
@@ -493,6 +494,22 @@ it('r3-2 raw EX collisions receive stable id suffixes regardless of ordering', (
   expect(batchMotorNames([...motors].reverse())).toEqual(names);
 });
 
+it.each([true, false])('W1F r3 labels the installed Batch motor with a no-ignition abort: %s', async aborted => {
+  const fly = flightRunner.flyLaunch;
+  vi.spyOn(flightRunner, 'flyLaunch').mockImplementation(async (...args) => {
+    const flight = await fly(...args);
+    return { ...flight, result: { ...flight.result, branches: [],
+      events: aborted ? [{ type: 'SIM_ABORT', time: 0, cause: 'NO_MOTORS_FIRED' }] : [] } };
+  });
+  const { rows } = await sweep(input(rocket(), { autoDelay: false, candidates: [entry('a', 'Acme', 'E20', '5')],
+    assignedIgnitions: { mount: { event: 'launch', delay: 5 } },
+  }), { fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: nozzles({}) });
+  expect(rows[0]?.error).toBeUndefined();
+  expect(rows[0]?.run?.batchMounts?.[0]?.role).toBe('candidate');
+  expect(rows[0]?.run?.batchMounts?.[0]?.ignition).toBe(aborted ? 'never' : undefined);
+  expect(rows[0]?.run?.flightConfig?.includes('(never ignites)')).toBe(aborted);
+});
+
 it('129 every batch candidate and split uses and records Maximum flight time', async () => {
   const tree = clusterRocket('4-ring');
   const split = splitClusterTree(tree, 'mount');
@@ -541,7 +558,7 @@ it('Round 5 reserves split-group names against kept design mounts on every discl
     expect(run.batchMounts!.filter(m => m.role === 'candidate').map(m => m.mountName)).toEqual(candidateNames);
     if (row.combo) expect(run.delayResolution!.mounts.filter(m => m.mountId !== 'side').map(m => m.mountName)).toEqual(candidateNames);
     expect(batchLoadoutText(run)).toContain('in Cluster (pair A)');
-    expect(runsToTable([run]).rows[0]!.slice(-4, -2)).toEqual([candidateNames.join('; '), 'E20 in Cluster (pair A)']);
+    expect(runsToTable([run]).rows[0]!.slice(-7, -5)).toEqual([candidateNames.join('; '), 'E20 in Cluster (pair A)']);
     expect(runsToCsv([run])).toContain(`${candidateNames.join('; ')},E20 in Cluster (pair A)`);
   }
 }, 60_000);
@@ -596,7 +613,7 @@ it('Round 7 preserves typographic quotes in frozen records and both export colum
     ['3” MMT', '“Candidate”'], ['54mm “main” tube', '“Kept”'],
   ]);
   expect(batchLoadoutText(run)).toBe('“Candidate” in 3” MMT; “Kept” in 54mm “main” tube');
-  expect(runsToTable([run]).rows[0]!.slice(-4, -2)).toEqual(['3” MMT', '“Kept” in 54mm “main” tube']);
+  expect(runsToTable([run]).rows[0]!.slice(-7, -5)).toEqual(['3” MMT', '“Kept” in 54mm “main” tube']);
   expect(runsToCsv([run])).toContain('3” MMT,\u201cKept\u201d in 54mm “main” tube');
 }, 60_000);
 
@@ -1090,6 +1107,20 @@ describe('per-mount policy plumbing', () => {
     });
   });
 });
+
+it('r2 hands the built recovery snapshot to both Batch report producers', async () => {
+  const tree = clusterRocket('4-ring', 'never');
+  const split = splitClusterTree(tree, 'mount')!;
+  const report = vi.spyOn(simReport, 'buildSimRun');
+  const { rows } = await sweep(input(tree, { autoDelay: false, splits: [split],
+    candidates: [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')],
+  }), { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles({}) });
+  expect(rows.map(r => r.combo)).toEqual([false, false, true]);
+  expect(report.mock.calls).toHaveLength(3);
+  for (const [args] of report.mock.calls) {
+    expect(args.flownRecovery).toEqual([expect.objectContaining({ id: 'chute', deployEvent: 'never', cd: 0.8 })]);
+  }
+}, 30000);
 
 it('Batch builds and flies the switched recovery tree and retains the existing plugged policy', async () => {
   const config = (deployEvent: string, deployAltitude = 200) => ({
@@ -2852,13 +2883,13 @@ it('124 sweeps every target with its own ignition, sums nozzle counts and freeze
   expect(row.run!.batchTargetMountIds).toEqual(setup.targetMountIds);
   expect(row.run!.batchMounts?.map(m => [m.mountId, m.role])).toEqual(setup.mounts.map(m => [m.id, 'candidate']));
   expect(fly.mock.calls[0]![1].assigned.map(([id, m]) => [id, m.ignition])).toEqual(Object.entries(ignitions));
-  expect(runsToTable([row.run!]).rows[0]?.slice(-4, -2)).toEqual(['MMT 1; MMT 2; MMT 3; MMT 4', '']);
+  expect(runsToTable([row.run!]).rows[0]?.slice(-7, -5)).toEqual(['MMT 1; MMT 2; MMT 3; MMT 4', '']);
   expect(batchLoadoutText(row.run!)).toBe('E20 in MMT 1, MMT 2, MMT 3, MMT 4');
   const table = runsToTable([row.run!]);
-  expect(table.rows[0]![table.headers.indexOf('Motors (cluster)')]).toBe(4);
+  expect(table.rows[0]![table.headers.indexOf('Motor count')]).toBe(4);
   const printed = designPrintHtml({ tree: setup.tree, info: inp.info, units: INITIAL_UNITS,
     radiusMode: 'diameter', withMotors: true, appVersion: 'test', run: row.run!, changedSince: [] });
-  expect(printed).toContain('Motor count (candidate group): 4');
+  expect(printed).toContain('Motor count (installed in candidate mounts): 4');
   expect(printed).toContain('Complete flight motor count: 4');
   expect(printed).toContain('E20 in MMT 1, MMT 2, MMT 3, MMT 4');
   expect(row.run!.delayResolution!.mounts).toHaveLength(4);

@@ -1036,6 +1036,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/browserSupport.ts': 1,
     'services/shareLink.ts': reviewedCensus.app['services/shareLink.ts'] + 1,
     'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] - 1,
+    // S7a-b6: Fit kind selectors and the shared wording move measurements to
+    // display time. Saved-warning unit switches and the unchanged fit boundary
+    // are covered in motorFitWarnings.test.ts.
+    'services/motorFitWarnings.ts': 7,
     // IMP F4-4: two altitude notices name the paired main's converted height.
     // auditN6 covers positive, zero, negative, missing/unreadable heights and
     // malformed other fields. No comparison or validation tolerance changed.

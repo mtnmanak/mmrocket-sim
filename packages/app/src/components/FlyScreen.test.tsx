@@ -91,11 +91,11 @@ describe('FlyScreen', () => {
     localStorage.clear();
   });
 
-  it('J6 names every flown mount in a changed-flight note', () => {
+  it('W1F r3 lists recorded peers without multiplying the lead in the stale-flight banner', () => {
     mount({ run: { ...RUN, motor: 'M1780NT', manufacturer: 'AeroTech', motorCount: 2,
       boosterMotors: ['K1499N', 'K1499N'], delayS: 14 }, changedSince: ['wind'] });
-    expect(host.querySelector('.fly-stale')?.textContent).toContain('2×');
-    expect(host.querySelector('.fly-stale')?.textContent).toContain('K1499N + K1499N');
+    expect(host.querySelector('.fly-stale strong')?.textContent)
+      .toBe('AeroTech M1780NT-14 + K1499N + K1499N · mount breakdown unavailable');
   });
 
   it('J6 discloses a stopped flight beside its pad-side figures', () => {

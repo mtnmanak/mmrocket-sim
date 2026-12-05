@@ -265,7 +265,7 @@ it('reads default and explicitly closed freeform outlines without treating exten
 });
 
 it.each([
-  [{}, 'primary mount/group'],
+  [{}, 'scope unknown'],
   [{ batch: true }, 'candidate group'],
   [{ batch: true, motorConfig: 'mixed 2+2' }, 'candidate group'],
   [{ motorConfig: 'single' }, 'candidate group'],
@@ -283,7 +283,7 @@ it.each([
 
 it.each([false, true])('does not invent a missing motor count (imported=%s)', importedSummary => {
   const d = doc(designPrintHtml({ ...input, run: { ...run, importedSummary, motorCount: undefined } }));
-  expect(d.textContent).toContain(`Motor count (${importedSummary ? 'scope not recorded' : 'primary mount/group'}): Unknown`);
+  expect(d.textContent).toContain(`Motor count (${importedSummary ? 'scope not recorded' : 'scope unknown'}): Unknown`);
   expect(d.textContent).toContain('Complete flight motor count: Unknown (not recorded).');
 });
 
@@ -451,7 +451,7 @@ it('prints the recorded delays for each mount and branch rather than one cluster
     'Mount', 'Motor', 'Recorded motor identity', 'Branch', 'Mode', 'Ballistic optimum', 'Recommended', 'Flown delay']);
   expect(values[0]).toEqual(['Primary mount (primary)', 'unknown motor (1)', 'Recorded motor A', 'Core branch (core)', 'auto', '7 s', '7 s', '7 s']);
   expect(values[1]).toEqual(['Secondary <mount> (secondary)', 'unknown motor (2)', 'Recorded motor B', 'Separated <branch> (detached)', 'auto', '3 s', '3 s', '3 s']);
-  expect(d.textContent).toContain('Motor count (primary mount/group): 4');
+  expect(d.textContent).toContain('Motor count (scope unknown): 4');
   expect(d.textContent).not.toContain('99 s');
   expect(delayTable!.textContent).not.toContain('Today');
   expect(JSON.stringify(selected)).toBe(before);

@@ -1,12 +1,13 @@
 import { savedConfigLabel, type SavedConfig } from '../model/design.js';
 import { recordedConfiguration, runConfigurationLabel } from '../services/runConfiguration.js';
-import { batchLoadoutText, candidateDelayText, flownLoadoutText } from '../services/batchLoadout.js';
+import { batchLoadoutText, candidateDelayText, flownLoadoutText, hasLegacyLaunchPeers } from '../services/batchLoadout.js';
 import { noSavedConfigurationsText } from '../services/flightState.js';
 import { LaunchOverrideWarning, type LaunchOverrideProps } from './LaunchOverrideWarning.js';
 import { GroundWindNote } from './GroundWindNote.js';
 import { windProfileSummary } from '../services/windProfile.js';
 import type { EngineWarning, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { formatWarning } from '../services/simWarnings.js';
+import { noteText } from '../services/noteField.js';
 import { Note } from './Note.js';
 import { ThrustBalanceNotes } from './ThrustBalanceNotes.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
@@ -319,7 +320,10 @@ function flownMotorLabel(run: SimRun): string {
   }
   // A stored run's missing motor is read back as '' (loadRuns): no delay is hung on a bare '—'.
   const designation = run.motorDesignation || run.motor;
-  if (!designation) return `${run.manufacturer ? `${run.manufacturer} ` : ''}—`;
-  return `${run.motorCount && run.motorCount > 1 ? `${run.motorCount}× ` : ''}${run.manufacturer ? `${run.manufacturer} ` : ''}${motorLabel(
-    { designation, manufacturerAbbrev: run.manufacturer }, run.delayS)}${others}`;
+  const missingBreakdown = hasLegacyLaunchPeers(run);
+  const lead = `${run.manufacturer ? `${run.manufacturer} ` : ''}${designation ? motorLabel(
+    { designation, manufacturerAbbrev: run.manufacturer }, run.delayS) : '—'}`;
+  if (missingBreakdown) return `${noteText(`${lead}${others}`)} · mount breakdown unavailable`;
+  if (!designation) return lead;
+  return `${run.motorCount && run.motorCount > 1 ? `${run.motorCount}× ` : ''}${lead}${others}`;
 }

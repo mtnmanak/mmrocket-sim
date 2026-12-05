@@ -8,30 +8,54 @@ import { findNode, motorMounts, mountName, updateNode } from '../tree/treeModel.
 import { fitsMount } from './motorDb.js';
 import { noteField, noteText } from './noteField.js';
 
+type FitKind = 'estimated-room' | 'length-limit' | 'bore';
+type FitEvidence = { kind: FitKind; actualM: number; limitM: number };
+
+function fitDetail(fit: FitEvidence, mount: string, motor: string, units: UnitSelection): string {
+  const name = `“${noteField(mount)}”: ${noteField(motor)}`;
+  const actual = noticeQuantity('motorDimensions', fit.actualM, units, { against: fit.limitM });
+  const limit = noticeQuantity('motorDimensions', fit.limitM, units);
+  if (fit.kind === 'bore') return noteText(`${name}: motor diameter ${actual} exceeds the mount bore ${limit}. `
+    + 'The real rocket could not be built this way. The simulation still flies this motor and does not model the interference.');
+  const estimated = fit.kind === 'estimated-room';
+  return noteText(`${name}: Motor length ${actual} exceeds ${estimated ? 'estimated room' : 'Max motor length'} ${limit}. `
+    + (estimated ? 'The modelled motor room is an estimate; check the real clearance. ' : 'Check the real clearance. ')
+    + 'The motor may hit parts inside the rocket; the simulation does not model this collision.');
+}
+
+/** Older warnings keep their original message when no valid SI evidence was saved. */
+export function motorFitWarningDetail(warning: EngineWarning, units: UnitSelection): string | null {
+  if (!('motorFit' in warning) || warning.motorFit === null || typeof warning.motorFit !== 'object') return null;
+  const fit = warning.motorFit as Partial<FitEvidence>;
+  const kindMatches = warning.key === 'MOTOR_TOO_WIDE' ? fit.kind === 'bore'
+    : warning.key === 'MOTOR_TOO_LONG' && (fit.kind === 'estimated-room' || fit.kind === 'length-limit');
+  const [mount, motor] = Array.isArray(warning.sources) ? warning.sources : [];
+  return kindMatches && typeof mount?.name === 'string' && typeof motor?.name === 'string'
+    && Number.isFinite(fit.actualM) && Number.isFinite(fit.limitM) ? fitDetail(fit as FitEvidence, mount.name, motor.name, units) : null;
+}
+
 /** Advice only: the kernel has no motor/airframe collision model. */
 export function motorFitWarnings(tree: RocketTree, motors: readonly (readonly [string, MountMotor])[],
   units: UnitSelection = INITIAL_UNITS): EngineWarning[] {
-  const warnings: EngineWarning[] = [];
-  const dimension = (m: number, against?: number) => noticeQuantity('motorDimensions', m, units, { against });
+  const warnings: (EngineWarning & { motorFit: FitEvidence })[] = [];
   for (const [id, motor] of motors) {
     const mount = findNode(tree, id);
     if (!mount) continue;
-    const name = `“${noteField(mountName(mount))}”: ${noteField(motor.label)}`;
+    const add = (kind: FitKind, actualM: number, limitM: number) => {
+      const motorFit = { kind, actualM, limitM };
+      const mountLabel = mountName(mount);
+      warnings.push({ key: kind === 'bore' ? 'MOTOR_TOO_WIDE' : 'MOTOR_TOO_LONG', priority: 'NORMAL',
+        message: fitDetail(motorFit, mountLabel, motor.label, units), motorFit,
+        sources: [{ name: noteField(mountLabel) }, { name: noteField(motor.label) }] });
+    };
     const limit = motorLengthLimit(mount);
     const room = limit ?? estimateMotorRoom(tree, id)?.lengthM;
-    if (room !== undefined && motor.spec.length > room + 1e-9) warnings.push({
-      key: 'MOTOR_TOO_LONG', priority: 'NORMAL',
-      message: noteText(`${name}: Motor length ${dimension(motor.spec.length, room)} exceeds ${limit === null ? 'estimated room' : 'Max motor length'} ${dimension(room)}. `
-        + (limit === null ? 'The modelled motor room is an estimate; check the real clearance. ' : 'Check the real clearance. ')
-        + 'The motor may hit parts inside the rocket; the simulation does not model this collision.'),
-    });
+    if (room !== undefined && motor.spec.length > room + 1e-9) {
+      add(limit === null ? 'estimated-room' : 'length-limit', motor.spec.length, room);
+    }
     const bore = mountBore(mount);
     const assumedBore = mount['boreAssumed'] === true && mount['filled'] !== true && mount['caseAirframe'] !== true;
-    if (!assumedBore && !fitsMount(bore * 1000, { diameter: motor.spec.diameter * 1000 })) warnings.push({
-      key: 'MOTOR_TOO_WIDE', priority: 'NORMAL',
-      message: noteText(`${name}: motor diameter ${dimension(motor.spec.diameter, bore)} exceeds the mount bore ${dimension(bore)}. `
-        + 'The real rocket could not be built this way. The simulation still flies this motor and does not model the interference.'),
-    });
+    if (!assumedBore && !fitsMount(bore * 1000, { diameter: motor.spec.diameter * 1000 })) add('bore', motor.spec.diameter, bore);
   }
   return warnings;
 }

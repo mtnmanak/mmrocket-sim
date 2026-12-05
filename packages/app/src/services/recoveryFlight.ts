@@ -9,8 +9,9 @@ export function matchingRecoveryEvents(
 ): readonly RecoveryEvent[] | undefined {
   // Keep recorded separations/burnouts across atmosphere-only revisions;
   // all design, model, motor, delay, nozzle and tree-revision checks still apply.
-  const run = runs.filter((r) => !r.importedSummary && runMatchesDesign(r, key, { includeModelRevisions: false }))
-    .reduce<SimRun | undefined>((latest, r) => !latest || r.when > latest.when ? r : latest, undefined);
+  const matching = runs.filter((r) => !r.importedSummary && runMatchesDesign(r, key, { includeModelRevisions: false }));
+  const run = matching.filter((r) => Number.isFinite(r.when))
+    .reduce<SimRun | undefined>((latest, r) => !latest || r.when > latest.when ? r : latest, undefined) ?? matching[0];
   if (!run) return undefined;
   const flight = flightFor(run.id);
   if (flight) return completedRecoveryEvents(flight);
