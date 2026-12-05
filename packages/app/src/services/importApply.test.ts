@@ -575,6 +575,17 @@ describe('planConfigSwitch — one switch, applied and noted', () => {
     nozzles: { s2: 0.02 },
   };
 
+  it('S7e-b1 warns when switching from an all-active configuration to sustainer only', () => {
+    const target = { ...B, name: 'Sustainer only', stageActiveness: { s1: true, s2: false } };
+    const plan = planConfigSwitch({ savedConfigs: [A, target], activeConfigId: A.id,
+      mountMotors: A.motors, unmatchedRefs: {}, tree: tree() }, target, TEXT);
+    expect(plan.note.severity).toBe('warn');
+    expect(plan.note.group?.lines).toContainEqual(expect.objectContaining({
+      kind: 'I06.stage-activeness', text: 'All stages are included in the simulation, including “Booster”, which this configuration marks inactive.',
+    }));
+    expect(plan.mountMotors.m2).toBeDefined();
+  });
+
   it('B2 uses the panel label when applying an unnamed configuration', () => {
     const unnamed = { ...A, name: null };
     const plan = planConfigSwitch({ savedConfigs: [unnamed], activeConfigId: null,

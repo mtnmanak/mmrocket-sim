@@ -14,12 +14,12 @@ import { formatWarning } from './simWarnings.js';
 import { loadoutBatch, recordedConfiguration, runConfigurationHeading } from './runConfiguration.js';
 import { dataHeaderLines, EXPORT_VARS } from './schematicExport.js';
 import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, formatStability, hasAerodynamicForce, describeRunChanges,
-  runLabelText, type DeploymentReport, type SimRun, type StabilityUnit } from './simReport.js';
+  runLabelText, STORED_DEPLOYMENT_SPEED_LABEL, type DeploymentReport, type SimRun, type StabilityUnit } from './simReport.js';
 import { escapeXml } from './xmlUtil.js';
 import { printDocument } from './printDocument.js';
 import { couplerRingFitNote } from '../components/ringFit.js';
 import { noteText } from './noteField.js';
-import { delayReportMotorNames, flownLoadoutText, validBatchMounts } from './batchLoadout.js';
+import { completeFlightMotorCount, delayReportMotorNames, flownLoadoutText, missingLaunchLoadoutDelayText, unavailableBatchDelayText, unlitMountIds, validBatchMounts } from './batchLoadout.js';
 import { formatDelayAverage, formatDelayBand, publishedDelayAverage, publishedDelayBand, PRINTED_AVERAGE_NOTE, PUBLISHED_DELAYS_URL } from './publishedDelays.js';
 
 export interface DesignPrintInput {
@@ -122,7 +122,9 @@ export function designPrintHtml(input: DesignPrintInput): string {
   else {
     const stability = formatRunStability(run.launchStaticMarginCal, run.launchStaticMarginPct, input.stabilityUnit);
     const motorCountScope = run.importedSummary ? 'scope not recorded'
-      : run.batch === true || run.motorConfig ? 'candidate group' : run.batchMounts ? 'complete flight, installed' : 'primary mount/group';
+      : run.batch === true && (run.batchTargetMountIds?.length ?? 0) > 1 ? 'installed in candidate mounts'
+      : run.batch === true || run.motorConfig ? 'candidate group'
+        : completeFlightMotorCount(run) ? 'complete flight, installed' : 'primary mount/group';
     const installed = validBatchMounts(run.batchMounts)
       ? run.batchMounts.filter(m => m.role !== 'empty') : null;
     const unlit = installed?.filter(m => m.ignition === 'never').reduce((sum, m) => sum + m.count, 0) ?? 0;
@@ -133,25 +135,31 @@ export function designPrintHtml(input: DesignPrintInput): string {
           p(runConfigurationHeading(run, u.altitude))]),
       p(`Motor count (${motorCountScope}): ${run.motorCount ?? 'Unknown'}`),
       p(installed ? `Complete flight motor count: ${installed.reduce((sum, m) => sum + m.count, 0)} (installed, including ${unlit} that never ignite).`
-        : 'Complete flight motor count: Unknown (not recorded).'),
+        : completeFlightMotorCount(run) && Number.isFinite(run.motorCount) ? `Complete flight motor count: ${run.motorCount!} (installed).`
+          : 'Complete flight motor count: Unknown (not recorded).'),
       ...((run.boosterMotors ?? []).map(m => p(`Other motor: ${m}`))),
       p(`Aerodynamics: ${aeroModelLabel(run.aeroModel, run.rogersKbf)}`));
     if (run.importedSummary) body.push(note('Imported summary. Design match and safety are unknown; only the file’s recorded predictions are shown.', 'caution'));
     else if (input.changedSince === null) body.push(note('Design match unknown. These stored results cannot establish a match with the current design.', 'caution'));
     else if (input.changedSince.length) body.push(note(`${describeRunChanges(input.changedSince, 'since this flight')}. Its results describe the earlier rocket and conditions.`, 'caution'));
     else body.push(p('This flight matches the current design, motors, conditions and model.'));
-    if (validDelayResolution(run.delayResolution)) {
+    const unavailableDelay = unavailableBatchDelayText(run) ?? missingLaunchLoadoutDelayText(run);
+    if (unavailableDelay) body.push(note(unavailableDelay, 'caution'));
+    else if (validDelayResolution(run.delayResolution)) {
       const motorNames = delayReportMotorNames(run.delayResolution.mounts, run, motorMounts(tree).map(m => m.id!));
-      const bands = run.delayResolution.mounts.map(m => publishedDelayBand(m.motorIdentity, m.flownDelay));
-      const averages = run.delayResolution.mounts.map((m, i) => bands[i] ? null : publishedDelayAverage(m.motorIdentity, m.flownDelay));
+      const unlitMounts = unlitMountIds(run);
+      const bands = run.delayResolution.mounts.map(m => unlitMounts.has(m.mountId) ? null : publishedDelayBand(m.motorIdentity, m.flownDelay));
+      const averages = run.delayResolution.mounts.map((m, i) => unlitMounts.has(m.mountId) || bands[i] ? null : publishedDelayAverage(m.motorIdentity, m.flownDelay));
       const anyBand = bands.some(b => b !== null);
       const anyAverage = averages.some(a => a !== null);
       const anyPublished = anyBand || anyAverage;
       const rows = run.delayResolution.mounts.map((m, i) => {
+        const mount = `<tr><th scope="row">${e(`${m.mountName} (${m.mountId})`)}</th><td>${e(noteText(motorNames?.get(m.mountId) ?? '—'))}</td>`;
+        if (unlitMounts.has(m.mountId)) return `${mount}<td>${e(m.motorIdentity)}</td><td>—</td><td>${e(m.mode)}</td><td>Unavailable</td><td>Unavailable</td><td>Did not ignite</td>${anyPublished ? '<td>—</td>' : ''}</tr>`;
         const flown = m.flownDelay === 'plugged' ? 'plugged — no ejection charge' : sec(m.flownDelay);
         const marks = (m.exception === 'plugged-on-charge' ? ' · hypothetical charge (motor sold plugged)' : '')
           + (m.mode === 'auto' && m.rawOptimum !== null && m.rawOptimum < 0 ? ' · limited by burnout' : '');
-        return `<tr><th scope="row">${e(`${m.mountName} (${m.mountId})`)}</th><td>${e(noteText(motorNames?.get(m.mountId) ?? '—'))}</td><td>${e(m.motorIdentity)}</td>
+        return `${mount}<td>${e(m.motorIdentity)}</td>
 <td>${e(m.branchName === null || m.branchId === null ? 'Unknown' : `${m.branchName} (${m.branchId})`)}</td>
 <td>${e(m.exception ? 'Auto (hypothetical charge)' : m.mode)}</td><td>${e(m.rawOptimum === null ? 'Unavailable' : sec(m.rawOptimum))}</td>
 <td>${e(m.recommendedDelay === null ? 'Unavailable' : sec(m.recommendedDelay))}</td><td>${e(flown + marks)}${m.caution ? note(m.caution, 'caution') : ''}</td>${anyPublished ? `<td>${e(bands[i] ? formatDelayBand(bands[i]) : averages[i] ? formatDelayAverage(averages[i]) : '—')}</td>` : ''}</tr>`;
@@ -188,7 +196,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
     body.push(`<div class="summary">${results.map(p).join('')}</div>`, '<h2>Recovery</h2>');
     const deployment = (d: DeploymentReport) => p(`${d.device}: opens at ${sec(d.time)}, ${val('altitude', d.altitude)}; opening speed ${val('velocity', d.velocityAtDeployment)}; descent ${val('velocity', d.descentRate)}; ground speed ${val('velocity', d.groundSpeed)}; Cd ${d.cd ?? 'Unknown'}; diameter ${val('length', d.diameter, 3)}.`);
     if (run.deployments?.length) body.push(...run.deployments.map(deployment));
-    else if (run.importedSummary) body.push(p(`Recorded summary deployment ground speed: ${val('velocity', run.velocityAtDeployment)}; device and opening order not recorded. This cannot establish a device's air-relative opening speed.`));
+    else if (run.importedSummary) body.push(p(`${STORED_DEPLOYMENT_SPEED_LABEL}: ${val('velocity', run.velocityAtDeployment)}. This cannot establish a device's air-relative opening speed.`));
     else body.push(p(`Recovery device details unavailable. First recorded deployment: ${val('altitude', run.altitudeAtDeployment)}; opening speed ${val('velocity', run.velocityAtDeployment)}.`));
     for (const branch of run.branches ?? []) body.push(p(`${branch.name}: ${branch.motorLabel ?? 'motor unknown'}; apogee ${val('altitude', branch.apogee)}; recovery mass ${val('mass', branch.recoveryMass)}; landing descent ${val('velocity', branch.landingRate)}${branch.tumbles ? '; tumble recovery' : ''}.`), ...branch.deployments.map(deployment));
     body.push(...commentsOf(run).map(c => note(c.text, c.level === 'warning' ? 'danger' : c.level === 'caution' ? 'caution' : 'information')));

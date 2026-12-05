@@ -45,6 +45,70 @@ it('r3 catches run-table workbook allocation failures', () => {
   workbook.mockRestore();
 });
 
+it.each(['clear', 'clear pending', 'rename', 'retry', 'replace', 'replace pending'] as const)('S3b-g8 dismisses stale history export results after %s', async action => {
+  const saved = run();
+  let rejectExport!: (e: Error) => void;
+  const download = vi.spyOn(fileName, 'downloadBlob')
+    .mockRejectedValueOnce(new Error('old failure'))
+    .mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectExport = reject; }))
+    .mockResolvedValue(undefined);
+  function History() {
+    const [runs, setRuns] = useState([saved]);
+    const [name, setName] = useState('First design');
+    const [generation, setGeneration] = useState(0);
+    return <><button onClick={() => setRuns([{ ...saved, id: 'new' }])}>Add another</button>
+      <button onClick={() => setName('New design')}>Rename</button>
+      <button onClick={() => setGeneration(n => n + 1)}>Replace design</button>
+      <SimHistory runs={runs} designName={name} documentGeneration={generation} onRunsChange={setRuns} /></>;
+  }
+  const click = (label: string) => [...host.querySelectorAll('button')].find(b => b.textContent?.includes(label))!.click();
+  render(<History />);
+  await act(async () => click('Run table (.csv)'));
+  expect(host.textContent).toContain('old failure');
+  if (action === 'rename') {
+    act(() => click('Rename'));
+    expect(host.textContent).not.toContain('old failure');
+  }
+  if (action !== 'clear' && action !== 'replace') act(() => click('Run table (.csv)'));
+  if (action === 'clear' || action === 'clear pending') {
+    act(() => click('Clear all'));
+    act(() => click('Delete all 1'));
+    act(() => click('Add another'));
+  } else if (action === 'replace' || action === 'replace pending') {
+    act(() => click('Replace design'));
+  } else if (action === 'rename') {
+    // Change back to the original name to start a new export scope.
+    render(<SimHistory runs={[saved]} designName="First design" onRunsChange={() => {}} />);
+  } else await act(async () => click('Run table (.xlsx)'));
+  if (action !== 'clear' && action !== 'replace') await act(async () => rejectExport(new Error('late failure')));
+  expect(host.textContent).not.toContain('old failure');
+  expect(host.textContent).not.toContain('late failure');
+  download.mockRestore();
+});
+
+it.each([25, 29])('S3b-b3 shows an imported deployment speed of %s m/s without opening-speed grading', deploymentVelocity => {
+  const imported = importedSummaryRuns({ name: 'Example', storedSimulations: [{ name: 'Saved', configId: null,
+    data: { deploymentVelocity } }] })[0]!;
+  render(<SimRunDetails run={imported} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+  const row = [...host.querySelectorAll('tr')].find(r => r.firstElementChild?.textContent === 'Stored deployment speed (basis and device unknown)');
+  expect(row?.lastElementChild?.textContent).toContain(String(deploymentVelocity));
+  expect(row?.lastElementChild?.className).toBe('');
+});
+
+it('S3b-g2 identifies the motor described by mixed Launch metadata', () => {
+  render(<SimRunDetails run={{ ...run(), motorCount: 4, batchMounts: [
+    { mountId: 'a', mountName: 'Core', role: 'candidate', motor: 'Core motor', count: 1 },
+    { mountId: 'b', mountName: 'Ring', role: 'kept', motor: 'Ring motor', count: 3 },
+  ] }} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+  const labels = [...host.querySelectorAll('.simdet-label')].map(r => r.textContent);
+  for (const label of ['Motor diameter', 'Manufacturer', 'Motor type', 'Propellant', 'Motor case']) {
+    expect(labels).toContain(`${label} (reported motor)`);
+  }
+  expect(host.textContent).toContain('4 installed in complete flight');
+});
+
 /**
  * Two things this file pins, both of them copy the user reads on the busiest
  * tab in the app:
@@ -453,6 +517,39 @@ const openTable = () => act(() => {
   Array.from(host.querySelectorAll('button'))
     .find((b) => (b.textContent ?? '') === 'Show')
     ?.click();
+});
+
+it('S3b-b3 qualifies stored deployment speeds in Saved simulations', () => {
+  const saved = { ...run(), velocityAtDeployment: 25 };
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ runColumns: ['velocityAtDeployment'] }));
+  render(<SimHistory runs={[{ ...saved, id: 'import', importedSummary: true }, saved]} onRunsChange={() => {}} />);
+  openTable();
+  const column = [...host.querySelectorAll('th')].findIndex(h => h.textContent?.startsWith('First deployment speed'));
+  expect(column).toBeGreaterThan(0);
+  const cells = [...host.querySelectorAll('tbody tr')].map(r => r.children[column]?.textContent);
+  expect(cells).toEqual(['25.0 (imported, opening order unknown)', '25.0']);
+});
+
+it('S7a-1 Saved simulations reports that an all-unlit Launch did not ignite', () => {
+  const saved: SimRun = { ...run(), delayS: 7, batchMounts: [
+    { mountId: 'a', mountName: 'A', role: 'candidate', motor: 'E20', count: 1, ignition: 'never' },
+  ] };
+  render(<SimHistory runs={[saved]} onRunsChange={() => {}} />);
+  openTable();
+  const column = [...host.querySelectorAll('th')].findIndex(h => h.textContent === 'Delay');
+  expect(column).toBeGreaterThan(0);
+  expect(host.querySelector('tbody tr')?.children[column]?.textContent).toBe('Did not ignite');
+});
+
+it.each([
+  [{ batch: true, batchLoadoutUnavailable: true }, 'Per-mount delays unavailable'],
+  [{ motorCountScope: 'complete-flight' }, 'Delay unavailable'],
+  [{ motorCountScope: 'complete-flight', launchAllUnlit: true }, 'Did not ignite'],
+] as const)('S7a-11 a missing loadout cannot establish a displayed flown delay (%j)', (evidence, disclosure) => {
+  const delayResolution = testResolution([['a', testMotor(false, 7)]], [7]);
+  render(<SimRunDetails run={{ ...run(), ...evidence, delayS: 7, delayResolution }} />);
+  expect(host.textContent).toContain(disclosure);
+  expect(host.querySelector('[aria-label="Per-mount ejection delays"]')).toBeNull();
 });
 
 it('N058 persists the summary chooser, keeps default columns and blanks old unknown values', () => {

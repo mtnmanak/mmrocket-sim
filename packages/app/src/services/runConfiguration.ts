@@ -1,8 +1,15 @@
 import { changedSinceRun, listAnd, type DesignMatchKey, type SimRun } from './simReport.js';
 import { describeRecordedOverride } from './flightOverrideSummary.js';
-import { batchLoadoutText } from './batchLoadout.js';
+import { batchLoadoutText, LOADOUT_UNAVAILABLE } from './batchLoadout.js';
+import { noteField } from './noteField.js';
 
-type ConfigurationRecord = Pick<SimRun, 'flightConfig' | 'flightConfigId' | 'flightOverrides' | 'batch' | 'batchMounts' | 'delayResolution' | 'importedSummary' | 'importedConfigVerified'>;
+type ConfigurationRecord = Pick<SimRun, 'flightConfig' | 'flightConfigId' | 'flightOverrides' | 'batch' | 'batchMounts' | 'delayResolution' | 'importedSummary' | 'importedConfigVerified' | 'inactiveStagesFlown' | 'batchLoadoutUnavailable'>;
+
+export function inactiveStagesDisclosure(names?: readonly string[]): string {
+  if (!names?.length) return '';
+  const stages = listAnd(names.map(name => `“${noteField(name)}”`));
+  return `All stages are included in the simulation, including ${stages}, which this configuration marks inactive.`;
+}
 
 /** Old imports may have put the simulation name here, even with an unmatched ID. */
 export function recordedConfiguration(run: ConfigurationRecord): string | undefined {
@@ -27,10 +34,16 @@ export const loadoutBatch = (run: ConfigurationRecord) => run.batch === true && 
 
 function recordedBatchLoadout(run: ConfigurationRecord): string | undefined {
   const loadout = batchLoadoutText(run) ?? recordedConfiguration(run);
-  return loadout === 'Batch loadout not recorded' ? undefined : loadout;
+  return loadout === 'Batch loadout not recorded' || loadout === LOADOUT_UNAVAILABLE ? undefined : loadout;
 }
 
 export function runConfigurationLabel(run: ConfigurationRecord): string {
+  const label = configurationLabel(run);
+  const stages = inactiveStagesDisclosure(run.inactiveStagesFlown);
+  return stages ? `${label} · ${stages}` : label;
+}
+
+function configurationLabel(run: ConfigurationRecord): string {
   if (loadoutBatch(run)) return `Batch · ${recordedBatchLoadout(run) ?? 'loadout not recorded'}`;
   const loadout = batchLoadoutText(run);
   if (loadout) return `Batch · ${loadout}`;
@@ -47,6 +60,12 @@ export function runOverrideText(run: ConfigurationRecord, unit: string): string 
 }
 
 export function runConfigurationHeading(run: ConfigurationRecord, unit: string): string {
+  const heading = configurationReportHeading(run, unit);
+  const stages = inactiveStagesDisclosure(run.inactiveStagesFlown);
+  return stages ? `${heading} · ${stages}` : heading;
+}
+
+function configurationReportHeading(run: ConfigurationRecord, unit: string): string {
   if (loadoutBatch(run)) {
     const loadout = recordedBatchLoadout(run);
     // The overrides it flew are said here as on every other heading: no other part of the

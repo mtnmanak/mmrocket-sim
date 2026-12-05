@@ -1,4 +1,5 @@
-import type { ComponentNode } from '@online-openrocket/engine';
+import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
+import { findNode, nameOr } from '../tree/treeModel.js';
 import { snapshotLoadedConfig } from './configSnapshot.js';
 import { ownEntry } from './ownEntry.js';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SavedConfig,
@@ -16,6 +17,16 @@ export function sparsify<T extends FlightTuple>(defaultTuple: T, tuple: T): T | 
 
 export function overrideFor<T>(overrides: OverrideMap<T>, id: string): T | undefined {
   return ownEntry(overrides, id);
+}
+
+/** Current stages which the file marks inactive but the simulator includes. */
+export function inactiveStageNames(tree: RocketTree, config: Pick<SavedConfig, 'stageActiveness'> | undefined): string[] {
+  return Object.entries(config?.stageActiveness ?? {}).flatMap(([id, active]) => {
+    if (active !== false) return [];
+    const stage = findNode(tree, id);
+    if (stage?.type === 'stage') return [nameOr(stage, 'Stage')];
+    return stage?.type === 'parallelstage' ? [nameOr(stage, 'Booster')] : [];
+  });
 }
 
 /** Reset drops ownership rather than copying today's default into the configuration. */

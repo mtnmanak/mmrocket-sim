@@ -541,7 +541,7 @@ it('Round 5 reserves split-group names against kept design mounts on every discl
     expect(run.batchMounts!.filter(m => m.role === 'candidate').map(m => m.mountName)).toEqual(candidateNames);
     if (row.combo) expect(run.delayResolution!.mounts.filter(m => m.mountId !== 'side').map(m => m.mountName)).toEqual(candidateNames);
     expect(batchLoadoutText(run)).toContain('in Cluster (pair A)');
-    expect(runsToTable([run]).rows[0]!.slice(-4, -2)).toEqual([candidateNames.join('; '), 'E20 in Cluster (pair A)']);
+    expect(runsToTable([run]).rows[0]!.slice(-6, -4)).toEqual([candidateNames.join('; '), 'E20 in Cluster (pair A)']);
     expect(runsToCsv([run])).toContain(`${candidateNames.join('; ')},E20 in Cluster (pair A)`);
   }
 }, 60_000);
@@ -596,7 +596,7 @@ it('Round 7 preserves typographic quotes in frozen records and both export colum
     ['3” MMT', '“Candidate”'], ['54mm “main” tube', '“Kept”'],
   ]);
   expect(batchLoadoutText(run)).toBe('“Candidate” in 3” MMT; “Kept” in 54mm “main” tube');
-  expect(runsToTable([run]).rows[0]!.slice(-4, -2)).toEqual(['3” MMT', '“Kept” in 54mm “main” tube']);
+  expect(runsToTable([run]).rows[0]!.slice(-6, -4)).toEqual(['3” MMT', '“Kept” in 54mm “main” tube']);
   expect(runsToCsv([run])).toContain('3” MMT,\u201cKept\u201d in 54mm “main” tube');
 }, 60_000);
 
@@ -1387,7 +1387,8 @@ describe('the sweep, flown on the real kernel', () => {
     // The run history prints `<manufacturer> <motor>`; a label that already
     // names every maker must not get them all a second time in front of it.
     for (const c of combos) expect(historyMotorLabel(c.run!)).toBe(c.label);
-    expect(historyMotorLabel(rows.find((r) => !r.combo)!.run!)).toBe('Acme E20');
+    expect(rows.filter(r => !r.combo).map(r => historyMotorLabel(r.run!)).sort())
+      .toEqual(['Acme E20 ×6 in Motor mount', 'Bolt E20 ×6 in Motor mount']);
   }, 60000);
 
   /**
@@ -2852,13 +2853,13 @@ it('124 sweeps every target with its own ignition, sums nozzle counts and freeze
   expect(row.run!.batchTargetMountIds).toEqual(setup.targetMountIds);
   expect(row.run!.batchMounts?.map(m => [m.mountId, m.role])).toEqual(setup.mounts.map(m => [m.id, 'candidate']));
   expect(fly.mock.calls[0]![1].assigned.map(([id, m]) => [id, m.ignition])).toEqual(Object.entries(ignitions));
-  expect(runsToTable([row.run!]).rows[0]?.slice(-4, -2)).toEqual(['MMT 1; MMT 2; MMT 3; MMT 4', '']);
+  expect(runsToTable([row.run!]).rows[0]?.slice(-6, -4)).toEqual(['MMT 1; MMT 2; MMT 3; MMT 4', '']);
   expect(batchLoadoutText(row.run!)).toBe('E20 in MMT 1, MMT 2, MMT 3, MMT 4');
   const table = runsToTable([row.run!]);
   expect(table.rows[0]![table.headers.indexOf('Motors (cluster)')]).toBe(4);
   const printed = designPrintHtml({ tree: setup.tree, info: inp.info, units: INITIAL_UNITS,
     radiusMode: 'diameter', withMotors: true, appVersion: 'test', run: row.run!, changedSince: [] });
-  expect(printed).toContain('Motor count (candidate group): 4');
+  expect(printed).toContain('Motor count (installed in candidate mounts): 4');
   expect(printed).toContain('Complete flight motor count: 4');
   expect(printed).toContain('E20 in MMT 1, MMT 2, MMT 3, MMT 4');
   expect(row.run!.delayResolution!.mounts).toHaveLength(4);
@@ -2940,6 +2941,10 @@ it('124 resolves Auto separately on every target, and fixed-delay targets retain
   const run = fixed.rows[0]!.run!;
   expect(run.batchMounts?.find(m => m.mountId === 'ring3')?.ignition).toBe('never');
   expect(batchLoadoutText(run)).toContain('never ignites');
+  const exported = runsToTable([run]);
+  for (const label of ['Delay (s)', 'Optimal delay (s)', 'Recommended delay (s)']) {
+    expect(exported.rows[0]![exported.headers.indexOf(label)]).toContain('did not ignite');
+  }
   expect(run.delayResolution!.mounts).toHaveLength(4);
   expect(run.delayResolution!.mounts.every(m => m.mode === 'manual' && m.status === 'fixed')).toBe(true);
 }, 30000);
@@ -2996,6 +3001,7 @@ it.each(['never', 'burnout', 'ejectioncharge'] as const)('Round 2 Auto excludes 
   const printed = designPrintHtml({ tree: setup.tree, info: input(setup.tree).info, units: INITIAL_UNITS,
     radiusMode: 'diameter', withMotors: true, appVersion: 'test', run: out.rows[0]!.run!, changedSince: [] });
   expect(printed).toContain('including 1 that never ignite');
+  expect(printed).toContain('<td>Did not ignite</td>');
   const primary = await sweep(input(setup.tree, { ...setup, candidates: [entry('a', 'Acme', 'E20', '5')],
     assignedIgnitions: { ring0: { event, delay: 0 } } }),
     { fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: nozzles({}) });

@@ -11,7 +11,7 @@ import {
 } from '../services/batchCriteria.js';
 // App retains this re-export until its owning lane updates the import (audit 2026-10-11, S3a-7).
 export { batchUnavailableReason } from '../services/batchCriteria.js';
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { MountMotor } from '../model/design.js';
 import type { WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { useBackdropClose, useDialog } from './useDialog.js';
@@ -48,7 +48,7 @@ import { safeName } from '../services/fileName.js';
 import { downloadBlob } from '../services/saveFile.js';
 import { batchMatchingMounts, batchMountDisclosure, batchTargetIgnition, batchTargetsDefault } from '../services/batchMountDisclosure.js';
 import { batchRingSplits, batchRingSubset } from '../services/batchRing.js';
-import { batchLoadoutText, candidateDelayText } from '../services/batchLoadout.js';
+import { batchLoadoutText, candidateDelayText, unlitMountIds } from '../services/batchLoadout.js';
 import { knownUnlitIgnition } from '../services/ignitionEvent.js';
 import { noteText } from '../services/noteField.js';
 import { batchMyCandidates, loadBatchMyMotors, saveBatchMyMotors } from '../services/batchMyMotors.js';
@@ -116,12 +116,13 @@ const PAIRS_NAME = 'mixed 4+2 / 2+2+2';
  */
 export const PLUGGED_DELAY_MARK = ' · opt., hypothetical charge';
 
-export function batchDelayCell(run: Pick<SimRun, 'delayS' | 'motorConfig' | 'batchMounts' | 'delayResolution'> | undefined, optimumForPlugged?: boolean): ReactNode {
-  const hypothetical = run?.delayResolution?.mounts.filter(m => m.exception === 'plugged-on-charge');
+export function batchDelayCell(run: (Pick<SimRun, 'delayS'> & Parameters<typeof candidateDelayText>[0]) | undefined, optimumForPlugged?: boolean): ReactNode {
+  const unlit = unlitMountIds(run);
+  const hypothetical = run?.delayResolution?.mounts.filter(m => m.exception === 'plugged-on-charge' && !unlit.has(m.mountId));
   return <>
     {run ? candidateDelayText(run, 'flownDelay', v => `${v}s`) ?? (Number.isFinite(run.delayS) ? `${run.delayS}s` : 'P') : '—'}
     {hypothetical?.length ? <div className="motor-db-meta">Hypothetical charge: {hypothetical.map(m => `${noteText(m.mountName)}: ${m.flownDelay}s`).join('; ')}</div>
-      : optimumForPlugged && <span className="motor-db-meta">{PLUGGED_DELAY_MARK}</span>}
+      : optimumForPlugged && unlit.size === 0 && <span className="motor-db-meta">{PLUGGED_DELAY_MARK}</span>}
   </>;
 }
 
@@ -130,7 +131,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
    *  the design's shared handle is never touched (no restore, no stale
    *  motors left on unassigned mounts). */
   tree: RocketTree;
-  configurationForMount?: (candidateMountId: string | undefined, targetMountIds?: readonly string[]) => Pick<SimRun, 'flightConfig' | 'flightConfigId' | 'flightOverrides'>;
+  configurationForMount?: (candidateMountId: string | undefined, targetMountIds?: readonly string[]) => Pick<SimRun, 'flightConfig' | 'flightConfigId' | 'flightOverrides' | 'inactiveStagesFlown'>;
   overrideSummaryForMount?: (candidateMountId: string | undefined, targetMountIds?: readonly string[]) => FlightOverrideSummary | null;
   onShowOverride?: LaunchOverrideProps['onShowOverride'];
   /** App's current comparison key (`provenanceKey`), so this window's CSV /
@@ -302,6 +303,12 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   /** Why a sweep ended without finishing — something threw outside any one flight. */
   const [failure, setFailure] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const exportSequence = useRef({ value: 0 });
+  useLayoutEffect(() => {
+    const sequence = exportSequence.current;
+    setExportError(null);
+    return () => { sequence.value++; };
+  }, [rocketName]);
   // Stop, and unmount: the ONE cancel signal. It reaches every download, so
   // Stop no longer waits out a fetch, and the sweep checks it between flights.
   // The controller is per-run and is replaced at every start, because an
@@ -385,6 +392,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     setRunning(true);
     setFinished(null);
     setFailure(null);
+    exportSequence.current.value++;
+    setExportError(null);
     setRows([]);
     setSavedRuns(new Map());
     setSweepMountId(mountId);
@@ -475,9 +484,12 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
       ext === 'csv' ? 'Comma-separated values' : 'Excel workbook');
   };
   const exportTable = async (download: () => Promise<void>) => {
+    const sequence = ++exportSequence.current.value;
     setExportError(null);
     try { await download(); }
-    catch (e) { setExportError(`Batch-table export failed: ${noteText(e instanceof Error ? e.message : String(e))}`); }
+    catch (e) {
+      if (sequence === exportSequence.current.value) setExportError(`Batch-table export failed: ${noteText(e instanceof Error ? e.message : String(e))}`);
+    }
   };
   // Export ordering (the owner's spec): group by motor config — single-motor rows
   // first, then each mixed config — every group keeping the
@@ -972,7 +984,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                 includeSingles: finished.includeSingles,
                 stopped: finished.stopped,
                 accepted: sorted.filter((r) => r.run && r.failed.length === 0).length,
-                errors: sorted.filter((r) => r.error).length,
+                errors: sorted.filter((r) => !r.run).length,
                 downloadable: sorted.some((r) => r.run),
               })}
             </p>

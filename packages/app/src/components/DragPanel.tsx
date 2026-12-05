@@ -1,6 +1,6 @@
 import { Note } from './Note.js';
 import { ISA_RADIUS_M, ISA_TOP_M, usesGeopotentialIsa } from '../services/atmosphere.js';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { noteText } from '../services/noteField.js';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
@@ -572,6 +572,7 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
 }) {
   const [ownOpen, setOwnOpen] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const exportSequence = useRef({ value: 0 });
   const open = openProp ?? ownOpen;
   const setOpen = (next: boolean) => { setOwnOpen(next); onOpenChange?.(next); };
   const { prefs, setPrefs } = usePrefs();
@@ -679,6 +680,11 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
    * only WHEN the sweep runs moved.
    */
   const sweepInputs = `${open ? 1 : 0}|${machTop}|${machAlt ? JSON.stringify(machAlt) : ''}|${cpAoa}`;
+  useLayoutEffect(() => {
+    const sequence = exportSequence.current;
+    setExportError(null);
+    return () => { sequence.value++; };
+  }, [designName, rocket, sweepInputs]);
   const [settled, setSettled] = useState({ rocket, inputs: sweepInputs });
   const pending = open && settled.rocket !== rocket && settled.inputs === sweepInputs;
   const sweepRocket = pending ? settled.rocket : rocket;
@@ -867,6 +873,7 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
               // Held for the moment an edit's sweep is waiting (sweepRocket): the
               // table on screen is the last design's, and a file must not be.
               disabled={pending} onClick={() => { void (async () => {
+                const sequence = ++exportSequence.current.value;
                 setExportError(null);
                 try { await exportCsv(sweep, {
               design: designName || 'Rocket',
@@ -884,7 +891,7 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
               // for the angle (services/dragTable.ts). At 0 the file is unchanged.
               aoaCp: aoaCpSweep ? { aoaDeg: cpAoa, sweep: aoaCpSweep } : null,
                 }); } catch (e) {
-                  setExportError(`Drag-table export failed: ${noteText(e instanceof Error ? e.message : String(e))}`);
+                  if (sequence === exportSequence.current.value) setExportError(`Drag-table export failed: ${noteText(e instanceof Error ? e.message : String(e))}`);
                 }
               })(); }}>⬇ Drag table (.csv)</button>
           </div>

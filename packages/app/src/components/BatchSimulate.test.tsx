@@ -211,15 +211,15 @@ describe('the batch dialog', () => {
       .find(input => input.closest('label')?.textContent?.includes('optimal delay per motor'))!;
     act(() => toggle.click());
     expect(toggle.checked).toBe(false);
-    expect(host.textContent).toContain('2 sims each (delay probe + final)');
+    expect(host.textContent).toContain('Every flight searches for a delay (probe count varies)');
     mount({}, { ...separateMounts([24, 38]),
       assignedIgnitions: { mount: { event: 'never', delay: 0 } }, assignedAutoDelays: { side1: true } });
-    expect(host.textContent).not.toContain('delay probe + final');
+    expect(host.textContent).not.toContain('for a delay (probe count varies)');
   });
   it('i1 neither announces nor prices probes when every target is Never', () => {
     const extra = separateMounts([75, 75]);
     mount({}, { ...extra, assignedIgnitions: { mount: { event: 'never', delay: 0 }, side1: { event: 'never', delay: 0 } } });
-    expect(host.textContent).not.toContain('delay probe + final');
+    expect(host.textContent).not.toContain('for a delay (probe count varies)');
     const count = filterMotors({ boreMm: 75, manufacturers: new Set(), classes: new Set(), includeOOP: false, text: '' }, MOTOR_DB).length;
     const primary = [...host.querySelectorAll('button')].find(b => b.textContent?.trim().startsWith('Simulate '))!;
     expect(primary.textContent).toContain(batchEstimate({ flights: count, solverFlights: 0 }));
@@ -246,7 +246,7 @@ describe('the batch dialog', () => {
       mount({}, { ...setup, assignedIgnitions, assignedMotors: { [id]: motor(2) },
         assignedAutoDelays: { [id]: true }, refusedMountIds: id === 'side1' ? [id] : [] });
       toggleOff();
-      expect(host.textContent).not.toContain('delay probe + final');
+      expect(host.textContent).not.toContain('for a delay (probe count varies)');
       expect(buttonText()).toBe(fixedEstimate);
     }
   });
@@ -687,7 +687,7 @@ describe('batchSummary', () => {
 
   it('groups thousands the way the button does', () => {
     expect(batchSummary({ ...base, total: 8515, candidates: 130, planned: 8515, accepted: 1203, errors: 1040 }))
-      .toBe('Finished — simulated 8,515 flights; 1,203 met your criteria, 1,040 could not be flown. '
+      .toBe('Finished — simulated 7,475 flights; 1,203 met your criteria. Tried 8,515 flights, and 1,040 could not be flown. '
         + 'Download the results as CSV or XLSX above.');
   });
 

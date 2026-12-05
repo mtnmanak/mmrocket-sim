@@ -1444,6 +1444,7 @@ describe('the table', () => {
     expect(bodyRows()).toHaveLength(BATCH_TABLE_ROWS + 3);
     expect(bodyRows().slice(-3).map((tr) => tr.querySelector('td:last-child')!.textContent))
       .toEqual(['error: no thrust curve', 'error: no thrust curve', 'error: no thrust curve']);
+    expect(host.querySelector('.batch-finished')?.textContent).toContain(`simulated ${BATCH_TABLE_ROWS + 50} motors;`);
     expect(host.querySelector('.batch-finished')?.textContent).toContain('3 could not be flown');
     // The note speaks only of the flown rows, which is what the exports carry.
     expect(host.querySelector('.batch-cap')?.textContent)

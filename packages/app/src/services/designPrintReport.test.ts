@@ -32,6 +32,17 @@ const input = { tree, info, units: IMPERIAL_UNITS, radiusMode: 'diameter' as con
   stabilityUnit: 'both' as const, withMotors: true, appVersion: 'test', run, changedSince: ['the design'], };
 function doc(html: string) { return new DOMParser().parseFromString(html, 'text/html').body; }
 
+it.each([
+  [{ batch: true, batchLoadoutUnavailable: true }, 'Per-mount delays unavailable'],
+  [{ motorCountScope: 'complete-flight' }, 'Delay unavailable'],
+  [{ motorCountScope: 'complete-flight', launchAllUnlit: true }, 'Did not ignite'],
+] as const)('S7a-11 a missing loadout cannot establish a printed flown delay (%j)', (evidence, disclosure) => {
+  const delayResolution = testResolution([['a', testMotor(false, 7)]], [7]);
+  const body = doc(designPrintHtml({ ...input, run: { ...run, ...evidence, delayS: 7, delayResolution } }));
+  expect(body.textContent).toContain(disclosure);
+  expect(body.querySelector('[aria-label="Per-mount ejection delays"]')).toBeNull();
+});
+
 it('ADV r2 prints unavailable fixed advice with the same reason as the screen', () => {
   const resolution = testResolution([['fixed', testMotor(false, 5)]], [5]);
   const body = doc(designPrintHtml({ ...input, run: { ...run, delayResolution: resolution } }));
@@ -202,15 +213,14 @@ it('S7c-2 prints canopy and line materials with their distinct density units', (
 
 it.each([
   [INITIAL_UNITS, '15.0 m/s'], [IMPERIAL_UNITS, '49.2 ft/s'],
-])('keeps imported deployment ground speed separate from first-device opening evidence in %s', (units, speed) => {
+])('shows imported deployment speed with unknown basis and device in %s', (units, speed) => {
   const [selected] = importedSummaryRuns({ name: 'Dual deployment', storedSimulations: [
     { name: 'Imported flight', configId: null, data: { maxAltitude: 300, deploymentVelocity: 15 } },
   ] });
   const before = JSON.stringify(selected);
   const d = doc(designPrintHtml({ ...input, units, run: selected! }));
   const recovery = [...d.querySelectorAll('h2')].find(h => h.textContent === 'Recovery')!.nextElementSibling!;
-  expect(recovery.textContent).toContain(`Recorded summary deployment ground speed: ${speed}`);
-  expect(recovery.textContent).toContain('device and opening order not recorded');
+  expect(recovery.textContent).toContain(`Stored deployment speed (basis and device unknown): ${speed}`);
   expect(recovery.textContent).not.toMatch(/First recorded deployment|opening speed \d/);
   expect(recovery.textContent).toContain("cannot establish a device's air-relative opening speed");
   expect(JSON.stringify(selected)).toBe(before);

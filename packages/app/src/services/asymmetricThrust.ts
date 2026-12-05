@@ -1,4 +1,5 @@
 import type { ComponentNode, EngineWarning, FlightResult, MotorSpec, RocketTree } from '@online-openrocket/engine';
+import { boosterBranches } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
 import { aftLayout } from '../tree/aftLayout.js';
 import { findNode, motorMounts, mountName, nameOr, stages } from '../tree/treeModel.js';
@@ -6,6 +7,7 @@ import { noteField } from './noteField.js';
 import { fmtSig } from '../prefs/units.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { namedBatchMounts } from './batchLoadout.js';
+import { branchLandings } from './flightAdvisories.js';
 
 export interface ThrustSite {
   mountId: string;
@@ -107,7 +109,7 @@ export function longestLoneBurn(sites: readonly ThrustSite[], peak = thrustImbal
 /** Only absorb arithmetic roundoff at the defined inclusive thresholds. */
 const reaches = (fraction: number, threshold: number) => fraction >= threshold * (1 - 1e-12);
 
-/** Advice only: never changes the engine inputs or a run's acceptance criteria. */
+/** Advice based on the recorded flight and motor curves, with no changes to engine inputs. */
 export function asymmetricThrustWarnings(
   tree: RocketTree, motors: readonly (readonly [string, MountMotor])[], result?: FlightResult,
 ): EngineWarning[] {
@@ -154,18 +156,39 @@ export function asymmetricThrustWarnings(
   };
   const recordedIgnition = (id: string) => events.filter(e => e.type === 'IGNITION'
     && e.motorMountId === id && Number.isFinite(e.time)).map(e => e.time);
-  const flightEnd = (id: string) => {
-    const probe = result?.delayProbe?.branches.find(b => b.mountIds.includes(id));
-    const named = result?.branches?.filter(b => b.name === stageOf.get(id)?.name) ?? [];
-    const branch = probe ?? (named.length === 1 ? named[0] : undefined);
-    const data = branch ?? result;
-    return [...(data?.series?.time ?? []), ...(data?.events ?? []).map(e => e.time)]
-      .reduce((end, t) => Number.isFinite(t) ? Math.max(end, t) : end, branch ? 0 : result?.summary?.flightTime ?? 0);
+  // The first separation on a detached branch created it. Later separations
+  // create child branches, even if the stages have the same name.
+  const boosters = result ? boosterBranches(result) : [];
+  const landings = branchLandings(result ? [result, ...boosters] : []);
+  const detached = boosters.map(branch => ({
+    branch, sourceId: branch.events.find(e => e.type === 'STAGE_SEPARATION')?.sourceId,
+  }));
+  const unidentifiedBranch = detached.some(b => b.sourceId === undefined);
+  const separationSources = new Set(events.filter(e => e.type === 'STAGE_SEPARATION').map(e => e.sourceId));
+  const carryingBranch = (stage: ComponentNode | undefined) => {
+    for (let owner = stage; owner && owner !== serial[0]; owner = parent.get(owner)) {
+      const matches = owner.id === undefined ? [] : detached.filter(b => b.sourceId === owner.id);
+      if (matches.length === 1) return matches[0]!.branch;
+      if (matches.length || unidentifiedBranch || separationSources.has(owner.id)) return undefined;
+    }
+    return result;
   };
-  const aborted = events.some(e => e.type === 'SIM_ABORT');
+  const flightBoundary = (stage: ComponentNode | undefined, id?: string) => {
+    const probe = id === undefined ? undefined : result?.delayProbe?.branches.find(b => b.mountIds.includes(id));
+    const carrier = carryingBranch(stage);
+    const data = probe ?? carrier;
+    const stop = data?.events?.find(e => (e.type === 'GROUND_HIT' || e.type === 'SIM_ABORT') && Number.isFinite(e.time));
+    const landing = carrier && landings.get(carrier);
+    const inheritedLanding = landing?.inherited ? landing.time : undefined;
+    const end = inheritedLanding ?? stop?.time ?? data?.series?.time?.at(-1)
+      ?? (data === result || (probe && probe.parentId === undefined) ? result?.summary?.flightTime : undefined);
+    return { end: Number.isFinite(end) ? end! : Infinity, landed: inheritedLanding !== undefined || stop?.type === 'GROUND_HIT', aborted: stop?.type === 'SIM_ABORT',
+      unresolved: result !== undefined && data === undefined };
+  };
+  const boundaries = new Map([...installed.keys()].map(id => [id, flightBoundary(stageOf.get(id), id)]));
   const endedBeforeIgnition = (id: string): boolean => {
     const motor = installed.get(id)!, event = trigger(id);
-    const end = flightEnd(id);
+    const { end } = boundaries.get(id)!;
     if (event === 'launch') return motor.ignition.delay > end;
     // Burnout/ejection in the stage immediately below can trigger this stage.
     // A recorded trigger is authoritative; otherwise use a lit motor's curve
@@ -195,10 +218,14 @@ export function asymmetricThrustWarnings(
     .map(m => [m.id, m.mountName]));
   aftLayout(tree, 0, dimensions, undefined, (id, y, z) => {
     const motor = installed.get(id)!;
-    const recorded = recordedIgnition(id);
-    if (result && !recorded.length && !aborted && !endedBeforeIgnition(id)) return;
+    const { end, landed, aborted } = boundaries.get(id)!;
+    const recorded = recordedIgnition(id).filter(time => !landed || time <= end);
+    const launchClock = trigger(id) === 'launch';
+    // A pending stage trigger can still warrant unknown-timing advice. A
+    // launch-clock ignition after a recorded landing contributes no burn.
+    if (result && !recorded.length && (landed && launchClock || !aborted && !endedBeforeIgnition(id))) return;
     const ignition = recorded.length ? Math.min(...recorded)
-      : trigger(id) === 'launch' ? motor.ignition.delay : null;
+      : launchClock && (!result || motor.ignition.delay > end) ? motor.ignition.delay : null;
     const carryingStages = new Set<string>();
     // A parent strap-on takes every nested assembly with it when it separates.
     // Serial stages already have independent balance groups below.
@@ -252,6 +279,9 @@ export function asymmetricThrustWarnings(
     const unknown = !relative && timedSets.length > 0 && radius > 0 && reaches(boundOffset / radius, 0.05)
       && reaches(boundOffset, MIN_THRUST_OFFSET_M);
     const { fraction, time, firing, offset } = measuredWorst;
+    const carrier = sites.find(site => stageOf.get(site.mountId) === stage);
+    const { end, unresolved } = carrier ? boundaries.get(carrier.mountId)! : flightBoundary(stage);
+    const branchUnknown = 'The app cannot match this stage to a recorded flight branch.';
     // Relative samples include each mount's event delay. Name the first
     // motor's ignition as the origin, rather than the unknown trigger time.
     const origin = relative ? Math.min(...measured.map(s => s.ignition!)) : 0;
@@ -264,6 +294,8 @@ export function asymmetricThrustWarnings(
         priority: danger ? 'HIGH' : 'NORMAL',
         message: `${prefix}At its worst, ${fmtSig(displayTime, 3, 2)} s after ${relative ? 'ignition' : 'launch'}, `
           + `the net thrust moment reaches ${fmtSig(percent, 3, 1)} % of peak total thrust times mount radius. Firing then: ${firing.map(name => noteField(name)).join(', ')}.`
+          + (unresolved ? ` This peak is estimated from the motor curves. ${branchUnknown}`
+            : time > end ? ' This peak is projected from the motor curves beyond the recorded flight.' : '')
           + (danger ? ' A real rocket turns toward the weaker side and can fly far off course or cartwheel.'
             : ' A real rocket can turn off course; check that the motors are matched.')
           + ' The simulation does not show this turn: it treats all thrust as acting along the centreline, so its flight path and apogee assume a straight climb.'
@@ -274,11 +306,19 @@ export function asymmetricThrustWarnings(
         message: `${prefix}Thrust balance cannot be fully checked.${unknownText} A real rocket with unbalanced thrust can turn off course or cartwheel. The simulation does not show this turn: it treats all thrust as acting along the centreline.`,
       });
     }
-    if (lone) warnings.push({ key: 'ASYMMETRIC_THRUST_LONE', priority: 'NORMAL',
-      message: `${prefix}“${noteField(lone.name)}” burns alone off-axis for ${fmtSig(lone.end - lone.start, 3, 2)} s `
-        + `(${fmtSig(lone.start - origin, 3, 2)}–${fmtSig(lone.end - origin, 3, 2)} s after ${relative ? 'ignition' : 'launch'}). `
-        + 'A real rocket can turn off course during this lone-burn phase. The simulation does not show this turn; check motor burn times and ignition settings.',
-    });
+    if (lone) {
+      const name = `“${noteField(lone.name)}”`;
+      const interval = (start: number, stop: number) => `${fmtSig(stop - start, 3, 2)} s `
+        + `(${fmtSig(start - origin, 3, 2)}–${fmtSig(stop - origin, 3, 2)} s after ${relative ? 'ignition' : 'launch'})`;
+      const flown = !unresolved && lone.start < end ? `${name} burns alone off-axis for ${interval(lone.start, Math.min(lone.end, end))}. ` : '';
+      const projected = lone.end > end
+        ? `Motor curves project ${name} firing alone off-axis for ${interval(Math.max(lone.start, end), lone.end)} beyond the recorded flight. ` : '';
+      const uncertain = unresolved ? `Motor curves suggest ${name} could fire alone off-axis for ${interval(lone.start, lone.end)}. ${branchUnknown} ` : '';
+      warnings.push({ key: 'ASYMMETRIC_THRUST_LONE', priority: 'NORMAL',
+        message: prefix + flown + projected + uncertain
+          + 'A real rocket can turn off course during this lone-burn phase. The simulation does not show this turn; check motor burn times and ignition settings.',
+      });
+    }
   }
   return warnings;
 }

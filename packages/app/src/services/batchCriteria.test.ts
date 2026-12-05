@@ -6,8 +6,13 @@ import { batchDelayProbeText, gradeBatchRun, type Criteria } from './batchCriter
 import type { SimRun } from './simReport.js';
 
 it('i1 uses a singular verb for one searching flight', () => {
-  expect(batchDelayProbeText({ flights: 2, solverFlights: 1 })).toBe(' · 1 of 2 flights runs 2 sims (delay probe + final)');
-  expect(batchDelayProbeText({ flights: 3, solverFlights: 2 })).toBe(' · 2 of 3 flights run 2 sims (delay probe + final)');
+  expect(batchDelayProbeText({ flights: 2, solverFlights: 1 })).toBe(' · 1 of 2 flights searches for a delay (probe count varies)');
+  expect(batchDelayProbeText({ flights: 3, solverFlights: 2 })).toBe(' · 2 of 3 flights search for a delay (probe count varies)');
+});
+
+it('S7d-b3 counts simulated runs separately from failed attempts', () => {
+  expect(batchSummary({ total: 3, candidates: 3, planned: 3, stopped: false, accepted: 2, errors: 1, downloadable: false }))
+    .toBe('Finished — simulated 2 motors; 2 met your criteria. Tried 3 motors, and 1 could not be flown.');
 });
 
 it('r2 explicit Batch guidance criteria override only the matching Danger', () => {

@@ -30,7 +30,8 @@ import {
   reconcileAllIncludedMotors, type AttachedMotor, type StatedWeightText,
 } from './statedLaunchWeight.js';
 import { stageMotors, type StageMotors } from './nozzleFollow.js';
-import { resolveFlightState } from './flightState.js';
+import { inactiveStageNames, resolveFlightState } from './flightState.js';
+import { inactiveStagesDisclosure } from './runConfiguration.js';
 import {
   appendNotes, carryFlags, cautionNote, groupText, noteFlags, renameNote, tierLines, type ImportNote, type NoteGroup,
 } from './importNotes.js';
@@ -871,16 +872,17 @@ export function planConfigSwitch(
   // The reconcile's own sentences ride whichever note is written, rather than
   // a second note that would overwrite the first: the mass that just
   // changed by tens of pounds belongs in the box the switch already writes.
+  const stageDisclosure = inactiveStagesDisclosure(inactiveStageNames(next, cfg));
   const withSpent = (lines: ImportNote[], sev: NoticeSeverity): ConfigSwitchPlan['note'] => {
     // These are the import's decisions, even if the user has since edited a
     // snapshot or resolved its motor (audit 2026-10-11, S1c-3). Preserve the
     // reader's code; older sessions only carried the I17 override notes.
-    const all = [...lines, ...fitNotes,
+    const all = [...lines, ...(stageDisclosure ? [{ kind: 'I06.stage-activeness', tier: 'caution', text: stageDisclosure } as const] : []), ...fitNotes,
       ...(cfg.stageMassNotes ?? []).map((n, i): ImportNote => ({ kind: cfg.stageMassNoteKinds?.[i] ?? 'I17.override-not-applied', tier: 'caution', text: `At file import: ${noteText(n)}` })),
       ...tierLines(spent.notes, noteFlags(spent.notes))];
     const group: NoteGroup = { lines: all };
     return { text: groupText(group), group,
-      severity: (spent.severity === 'warn' || cfg.stageMassNotes?.length || fitNotes.length) && sev === 'info' ? 'warn' as const : sev };
+      severity: (stageDisclosure || spent.severity === 'warn' || cfg.stageMassNotes?.length || fitNotes.length) && sev === 'info' ? 'warn' as const : sev };
   };
   const caution = (kind: string, text: string): ImportNote => ({ kind, tier: 'caution', text });
   // The loadout exactly as App will compute it once this is written: the

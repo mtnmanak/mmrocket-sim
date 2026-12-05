@@ -249,6 +249,63 @@ describe('row 127 thrust balance', () => {
     expect(warning.message).toContain('[U+202E]');
     expect(warning.message).not.toMatch(/[\n\u202e]/u);
   });
+  it('S7a-11 labels a future lone burn as projected after an early stop', () => {
+    const flights = entries([balanceMotor(100, 2), balanceMotor(100, 4)]);
+    const result = { series: { time: [0, 1] }, events: [
+      { type: 'IGNITION', motorMountId: 'm0', time: 0 }, { type: 'IGNITION', motorMountId: 'm1', time: 0 },
+    ] } as unknown as FlightResult;
+    const warnings = asymmetricThrustWarnings(balanceTree(2), flights, result);
+    expect(warnings.find(w => w.key === 'ASYMMETRIC_THRUST_LONE')?.message)
+      .toContain('Motor curves project');
+    expect(warnings.find(w => w.key === 'ASYMMETRIC_THRUST_LONE')?.message).not.toContain('burns alone');
+  });
+  it('S7a-g4 does not schedule a delayed ignition after a recorded landing', () => {
+    const delayed = { ...balanceMotor(), ignition: { event: 'launch' as const, delay: 3 } };
+    const result = { series: { time: [0, 1] }, events: [{ type: 'GROUND_HIT', time: 1 }] } as unknown as FlightResult;
+    expect(asymmetricThrustWarnings(balanceTree(2), [['m1', delayed]], result)).toEqual([]);
+  });
+  it.each(['Booster', 'Sustainer', null])('S7a-11 resolves detached branches by separation source (%s)', boosterName => {
+    const tree = balanceTree(1);
+    tree.components[0]!.name = boosterName ?? 'Sustainer';
+    tree.components.unshift({ type: 'stage', id: 'main', name: 'Sustainer', children: [] });
+    const separation = { type: 'STAGE_SEPARATION', sourceId: boosterName === null ? undefined : 'stage', time: 0.5 };
+    const main = { name: 'Sustainer', series: { time: [0, 20] }, events: [separation, { type: 'GROUND_HIT', time: 20 }] };
+    const result = { ...main, branches: [main,
+      { name: tree.components[1]!.name, series: { time: [0, 1] }, events: [
+        { type: 'IGNITION', motorMountId: 'm0', time: 0 }, separation,
+      ] },
+    ] } as unknown as FlightResult;
+    const lone = asymmetricThrustWarnings(tree, [['m0', balanceMotor(100, 4)]], result).find(w => w.key === 'ASYMMETRIC_THRUST_LONE');
+    if (boosterName === null) {
+      expect(lone?.message).toContain('cannot match this stage to a recorded flight branch');
+      expect(lone?.message).not.toContain('burns alone');
+      return;
+    }
+    expect(lone?.message).toContain('burns alone off-axis for 1 s (0–1 s after launch)');
+    expect(lone?.message).toContain('firing alone off-axis for 3 s (1–4 s after launch) beyond the recorded flight');
+  });
+  it('r3 excludes pending ignition on a detached branch that inherits touchdown', () => {
+    const tree = balanceTree(1);
+    tree.components.unshift({ type: 'stage', id: 'main', name: 'Sustainer', children: [] });
+    const separation = { type: 'STAGE_SEPARATION', sourceId: 'stage', time: 2 };
+    const main = { name: 'Sustainer', series: { time: [0, 1, 2] }, events: [{ type: 'GROUND_HIT', time: 1 }, separation] };
+    const result = { ...main, branches: [main, { name: 'Booster', series: { time: [0, 1, 2] }, events: [separation] }] } as unknown as FlightResult;
+    const delayed = { ...balanceMotor(), ignition: { event: 'launch' as const, delay: 3 } };
+    expect(asymmetricThrustWarnings(tree, [['m0', delayed]], result)).toEqual([]);
+  });
+  it('S7a-11 retains projected Danger when the detached branch aborts before a delayed ignition', () => {
+    const tree = balanceTree(1);
+    tree.components[0]!.name = 'Stage';
+    tree.components.unshift({ type: 'stage', id: 'main', name: 'Stage', children: [] });
+    const separation = { type: 'STAGE_SEPARATION', sourceId: 'stage', time: 0.5 };
+    const main = { name: 'Stage', series: { time: [0, 20] }, events: [separation, { type: 'GROUND_HIT', time: 20 }] };
+    const result = { ...main, branches: [main, { name: 'Stage', series: { time: [0, 1] },
+      events: [separation, { type: 'SIM_ABORT', time: 1 }] }] } as unknown as FlightResult;
+    const delayed = { ...balanceMotor(), ignition: { event: 'launch' as const, delay: 2 } };
+    expect(asymmetricThrustWarnings(tree, [['m0', delayed]], result)).toContainEqual(expect.objectContaining({
+      key: 'ASYMMETRIC_THRUST_DANGER', message: expect.stringContaining('This peak is projected'),
+    }));
+  });
   it('discloses unknown timing before flight, uses recorded ignition, and excludes motors that never lit', () => {
     const air = { ...balanceMotor(), ignition: { event: 'burnout' as const, delay: 0 } };
     const motors = entries([air, air]);

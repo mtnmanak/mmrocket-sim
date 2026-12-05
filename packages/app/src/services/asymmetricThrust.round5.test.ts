@@ -69,8 +69,18 @@ it.each([[1000, 20, undefined], [300, 100, 'ASYMMETRIC_THRUST_DANGER']] as const
       const result = { events: [{ type: 'IGNITION', motorMountId: 'm0', time: 0 },
         { type: event, time: 2.0025 }], branches: [] } as unknown as FlightResult;
       const warnings = asymmetricThrustWarnings(axialCore(), motors, result);
+      if (event === 'GROUND_HIT') {
+        expect(warnings).toEqual([]);
+        continue;
+      }
       expect(warnings.map(w => w.key)).toEqual(key ? [key, 'ASYMMETRIC_THRUST_LONE'] : []);
-      expect(warnings).toEqual(asymmetricThrustWarnings(axialCore(), motors));
+      const expected = asymmetricThrustWarnings(axialCore(), motors).map(w => ({ ...w,
+        message: w.key === 'ASYMMETRIC_THRUST_LONE'
+          ? w.message.replace('“Mount 2” burns alone', 'Motor curves project “Mount 2” firing alone')
+            .replace('(3–5 s after launch).', '(3–5 s after launch) beyond the recorded flight.')
+          : w.message.replace('Firing then: Mount 2.', 'Firing then: Mount 2. This peak is projected from the motor curves beyond the recorded flight.'),
+      }));
+      expect(warnings).toEqual(expected);
     }
   },
 );

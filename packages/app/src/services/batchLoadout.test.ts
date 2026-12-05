@@ -7,7 +7,7 @@ import { runConfigurationHeading, runConfigurationLabel } from './runConfigurati
 import { designationForMotorIdentity } from './motorLabels.js';
 import { MOTOR_DB, motorLabel } from './motorDb.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
-import type { BatchMountRecord } from './simReport.js';
+import { formatRunLabel, type BatchMountRecord } from './simReport.js';
 
 const mount = (n: number, role: BatchMountRecord['role'] = 'kept', motor: string | null = 'K1499N', count = 1): BatchMountRecord =>
   ({ mountId: `m${n}`, mountName: `75mm MMT ${n}`, role, motor, count });
@@ -34,7 +34,7 @@ describe('batch loadout evidence', () => {
     const run = { batchMounts: [mount(1, 'kept'), mount(2, 'candidate')] };
     expect(canReplayDelays(delayResolution, assigned, 'm1', 5, true)).toBe(false);
     expect(canReplayDelays(delayResolution, assigned, recordedPrimaryMountId(run, 'm1'), 5, true)).toBe(true);
-    expect(recordedPrimaryMountId({ ...run, batch: true }, 'm1')).toBe('m1');
+    expect(recordedPrimaryMountId({ ...run, batch: true }, 'm1')).toBe('m2');
   });
   it('J1 preserves both mixed groups’ flown, optimum and recommended delays', () => {
     const delayResolution = testResolution([['m1', testMotor()], ['m2', testMotor()]], [9, 10]);
@@ -42,7 +42,35 @@ describe('batch loadout evidence', () => {
     expect(candidateDelayText(run, 'flownDelay', String)).toBe('75mm MMT 1: 9; 75mm MMT 2: 10');
     expect(candidateDelayText(run, 'rawOptimum', String)).toContain('MMT 2: 10');
     expect(candidateDelayText(run, 'recommendedDelay', String)).toContain('MMT 2: 10');
-    expect(candidateDelayText({ ...run, motorConfig: 'single' }, 'flownDelay', String)).toBeNull();
+  });
+  it('S7a-1 keeps each lit same-motor target’s flown, optimum and recommended delay', () => {
+    const delayResolution = testResolution([['m1', testMotor()], ['m2', testMotor()]], [9, 10]);
+    const run = { batch: true, motorConfig: 'single', batchMounts: [mount(1, 'candidate'), mount(2, 'candidate')], delayResolution };
+    for (const field of ['flownDelay', 'rawOptimum', 'recommendedDelay'] as const) {
+      expect(candidateDelayText(run, field, String), field).toBe('75mm MMT 1: 9; 75mm MMT 2: 10');
+    }
+  });
+  it('S7a-1 and S7a-9 label a lone unlit cluster and omit its provisional delay', () => {
+    const run = { batch: true, manufacturer: 'Acme', batchMounts: [{ ...mount(1, 'candidate', 'K1499N', 3), ignition: 'never' as const }],
+      delayResolution: testResolution([['m1', testMotor(false, 5)]], [5]) };
+    expect(batchLoadoutText(run)).toBe('Acme K1499N (never ignites) ×3 in 75mm MMT 1');
+    expect(candidateDelayText(run, 'flownDelay', String)).toBe('75mm MMT 1: did not ignite');
+  });
+  it('S7a-9 includes the installed count of a lit single-mount cluster', () => {
+    expect(batchLoadoutText({ batch: true, batchMounts: [mount(1, 'candidate', 'K1499N', 3)] }))
+      .toBe('K1499N ×3 in 75mm MMT 1');
+  });
+  it('S7a-8 keeps complete-flight counts out of the lead motor multiplier when labels are unavailable', () => {
+    const run = { rocket: 'Large ring', motor: 'A', manufacturer: 'Acme', motorCount: 65, motorCountScope: 'complete-flight' as const,
+      batchMounts: Array.from({ length: 65 }, (_, i) => mount(i, i === 0 ? 'candidate' : 'kept')),
+      boosterMotors: ['B'] };
+    expect(formatRunLabel(run)).toBe('Large ring · Complete motor loadout unavailable');
+  });
+  it('S7b-4 replays a matching Batch loadout swept on the second mount', () => {
+    const assigned: [string, ReturnType<typeof testMotor>][] = [['m1', testMotor(false, 5)], ['m2', testMotor(false, 7)]];
+    const delayResolution = testResolution(assigned, [5, 7]);
+    const run = { batch: true, delayMountId: 'm2', batchMounts: [mount(1), mount(2, 'candidate')] };
+    expect(canReplayDelays(delayResolution, assigned, recordedPrimaryMountId(run, 'm1'), 7, true)).toBe(true);
   });
   it('124 names every candidate when an entire matching set is swept', () => {
     const batchMounts = four.map(m => ({ ...m, role: 'candidate' as const, motor: 'M1780NT' }));

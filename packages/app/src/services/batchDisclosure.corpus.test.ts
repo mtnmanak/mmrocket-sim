@@ -75,8 +75,10 @@ it.skipIf(!file)('discloses the owner’s four separate mounts on two real batch
     expect(text).toBe(row.entry.motorId === baseline.motorId
       ? `Batch · K1499N in ${target.label}, ${others.map(m => m.label).join(', ')}`
       : `Batch · M1780NT in ${target.label}; K1499N in ${others.map(m => m.label).join(', ')}`);
-    const expectedTail = [target.label, `K1499N in ${others.map(m => m.label).join(', ')}`];
-    expect(runsToTable([run]).rows[0]?.slice(-4, -2)).toEqual(expectedTail);
+    const expectedTail = [target.label, `${baseline.designation} in ${others.map(m => m.label).join(', ')}`];
+    const table = runsToTable([run]);
+    expect(['Batch candidate mount', 'Batch other mounts'].map(header => table.rows[0]?.[table.headers.indexOf(header)]))
+      .toEqual(expectedTail);
     expect(runsToCsv([run])).toContain(`,"${expectedTail[1]}"`);
   }
 }, 120_000);

@@ -1,10 +1,37 @@
 import { noteField } from './noteField.js';
-import type { ComponentNode, FlightResult, FlightSeries, RocketTree } from '@online-openrocket/engine';
+import type { ComponentNode, FlightEvent, FlightResult, FlightSeries, RocketTree } from '@online-openrocket/engine';
 import { boosterBranches } from '@online-openrocket/engine';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { INITIAL_UNITS, noticeEqual, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import { nameOr } from '../tree/treeModel.js';
+
+/** Read landings in branch order so a branch can inherit its parent's touchdown. */
+export function branchLandings<T extends { events?: readonly FlightEvent[] }>(branches: readonly T[]) {
+  const landings = new Map<T, { time: number; inherited: boolean }>();
+  for (const [index, branch] of branches.entries()) {
+    const ground = branch.events?.find(e => e.type === 'GROUND_HIT')?.time;
+    if (ground !== undefined) {
+      landings.set(branch, { time: ground, inherited: false });
+      continue;
+    }
+    const split = branch.events?.find(e => e.type === 'STAGE_SEPARATION');
+    if (!split) continue;
+    // The birth separation is on the parent and child. The child inherits
+    // landed=true, but the source-less GROUND_HIT event is not copied.
+    const parents = branches.slice(0, index).filter(parent => parent.events?.some(e =>
+      e.type === 'STAGE_SEPARATION' && e.time === split.time
+      && (split.sourceId !== undefined ? e.sourceId === split.sourceId
+        : split.source !== undefined && e.source === split.source)));
+    if (parents.length > 0 && parents.every(parent => {
+      const time = landings.get(parent)?.time;
+      return time !== undefined && time <= split.time;
+    })) {
+      landings.set(branch, { time: split.time, inherited: true });
+    }
+  }
+  return landings;
+}
 
 // N004: NAR Model Rocket Safety Code §9 (Launch Site), NAR High Power Rocket
 // Safety Code §9 (Flight Safety): no launch above 20 mph. Tripoli Unified

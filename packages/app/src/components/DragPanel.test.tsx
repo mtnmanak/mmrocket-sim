@@ -104,6 +104,15 @@ describe('DragPanel — sweep conditions', () => {
     expect(host.textContent).not.toContain('Drag-table export failed');
     expect(download).toHaveBeenCalledTimes(2);
   });
+  it('S3b-g8 ignores failed drag exports from a previous design', async () => {
+    mount(); openPanel();
+    let rejectDownload!: (e: Error) => void;
+    vi.spyOn(saveFile, 'downloadBlob').mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectDownload = reject; }));
+    act(() => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Drag table (.csv)'))!.click());
+    mount(undefined, 'Another design');
+    await act(async () => rejectDownload(new Error('old design download failed')));
+    expect(host.textContent).not.toContain('old design download failed');
+  });
   const condSelect = () => host.querySelector('select[aria-label="Sweep conditions"]') as HTMLSelectElement;
   const altInput = () => host.querySelector('input[aria-label^="Sweep altitude"]') as HTMLInputElement | null;
   const setSelect = (el: HTMLSelectElement, value: string) => act(() => {

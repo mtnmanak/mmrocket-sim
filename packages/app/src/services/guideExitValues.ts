@@ -4,17 +4,22 @@ export type GuideExitValue = 'cg' | 'cp' | 'stability';
 const FIELD = { cg: 'launchCG', cp: 'launchCP', stability: 'launchStaticMarginCal' } as const;
 const LABEL = { cg: 'CG', cp: 'CP', stability: 'Static margin' } as const;
 
+export const NO_LIFTOFF_ABORT_DETAIL = 'The motor burned out without lifting the rocket — it needs more thrust, or the design needs to be lighter.';
+const DESIGN_ESTIMATE = 'design estimate; no guide-exit sample';
+
 /** Missing provenance on older runs cannot establish a flight sample. */
 export function guideExitValueSource(run: SimRun, key: GuideExitValue): string {
   if (!Number.isFinite(run[FIELD[key]])) return 'unavailable';
-  if (!Array.isArray(run.launchGuideDesignValues)) return 'source not recorded';
-  return run.launchGuideDesignValues.includes(key)
-    ? 'design estimate; no guide-exit sample' : 'flight sample';
+  if (Array.isArray(run.launchGuideDesignValues)) return run.launchGuideDesignValues.includes(key) ? DESIGN_ESTIMATE : 'flight sample';
+  // Older runs kept the app's abort warning instead of the engine event.
+  // Only the main flight's specific no-liftoff cause establishes a substitute.
+  return run.simWarnings?.some(w => w.key === 'SIM_ABORT' && w.message.startsWith('The flight stopped')
+    && w.message.endsWith(NO_LIFTOFF_ABORT_DETAIL)) ? DESIGN_ESTIMATE : 'source not recorded';
 }
 
 export function guideExitValueLabel(run: SimRun, key: GuideExitValue): string {
   const source = guideExitValueSource(run, key);
-  return source !== 'design estimate; no guide-exit sample'
+  return source === 'flight sample' || source === 'unavailable'
     ? `${LABEL[key]} at launch guide exit` : `${LABEL[key]} (${source})`;
 }
 

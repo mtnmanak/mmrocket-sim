@@ -1,5 +1,6 @@
 import { noteField } from './noteField.js';
-import { flownLoadoutText } from './batchLoadout.js';
+import { flownLoadoutText, validBatchMounts } from './batchLoadout.js';
+import { NO_LIFTOFF_ABORT_DETAIL } from './guideExitValues.js';
 import { noticeEqual, INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { PREFERRED_OPENING_SPEED_MS, MAX_CAUTION_OPENING_SPEED_MS } from './recoveryLimits.js';
 import type { RecordedFlightOverride } from './flightOverrideSummary.js';
@@ -34,7 +35,7 @@ import { flightLoads, type FlightLoads } from './flightLoads.js';
 import { affectsRollInertia, hasRecoveryRadialOffset, hasRollForcing } from './revisionInertia.js';
 import { affectsBurningNozzles, affectsPodsOnlyBase, affectsStrapOnNozzle } from './revisionNozzle.js';
 import { completedRecoveryEvents, type RecoveryEvent } from './recoveryMass.js';
-import { flightLimitAdvice, groundWindAdvice, peakAirspeed, zeroDelayRecoveryAdvice } from './flightAdvisories.js';
+import { branchLandings, flightLimitAdvice, groundWindAdvice, peakAirspeed, zeroDelayRecoveryAdvice } from './flightAdvisories.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 
 export interface BatchMountRecord {
@@ -340,6 +341,8 @@ export function deploymentVerdict(run: Pick<SimRun, 'deployments' | 'branches' |
   return states.includes(null) ? null : true;
 }
 
+export const STORED_DEPLOYMENT_SPEED_LABEL = 'Stored deployment speed (basis and device unknown)';
+
 /**
  * Did the kernel stop this flight before it finished — on the main flight or
  * any booster's branch? buildSimRun folds each SIM_ABORT, and a branch without
@@ -521,10 +524,14 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   motorCase?: string;
   /**
    * Installed motors in candidate mounts for batches; all installed copies for
-   * new Launch runs carrying frozen evidence. Legacy ordinary runs count the
+   * new Launch runs. Legacy ordinary runs may count only the
    * primary mount/group (cluster times enclosing pods/strap-ons).
    */
   motorCount?: number;
+  /** Launch's count scope survives even when the full mount record cannot. */
+  motorCountScope?: 'complete-flight';
+  /** Launch recorded every installed motor as unlit, independent of mount detail. */
+  launchAllUnlit?: true;
   /** Ejection delay the sim flew with (s). */
   delayS: number;
 
@@ -684,6 +691,8 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
    * NOT motorConfig, which means cluster combination.
    */
   flightConfig?: string;
+  /** Stage names captured at run time when the selected configuration marks them inactive. */
+  inactiveStagesFlown?: string[];
   /** Imported label matched a configuration ID in the source file. Older imports lack this evidence. */
   importedConfigVerified?: true;
   /** Frozen SI tuples; absent on old/imported runs. No component ids. */
@@ -692,6 +701,10 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   batch?: boolean;
   /** Frozen installed loadout: batch rows (v0.200+) and new Launch runs. */
   batchMounts?: BatchMountRecord[];
+  /** A Batch producer could not retain the complete installed mount record. */
+  batchLoadoutUnavailable?: true;
+  /** Mount whose charge delay supplied the scalar on the run. */
+  delayMountId?: string;
   /** Physical target set of a multi-mount batch; absent on legacy split-cluster rows. */
   batchTargetMountIds?: string[];
   /**
@@ -1001,7 +1014,7 @@ export function designMatchKeyOf(input: DesignMatchInput): DesignMatchKey {
 }
 
 /** The launch report's compact identity, taken from the flight as flown. */
-export function formatRunLabel(run: Pick<SimRun, 'rocket' | 'motor' | 'manufacturer' | 'importedSummary' | 'motorConfig' | 'motorCount' | 'boosterMotors' | 'batch' | 'batchMounts' | 'delayResolution'>): string {
+export function formatRunLabel(run: Pick<SimRun, 'rocket' | 'motor' | 'manufacturer' | 'importedSummary' | 'motorConfig' | 'motorCount' | 'motorCountScope' | 'boosterMotors' | 'batch' | 'batchMounts' | 'batchLoadoutUnavailable' | 'delayResolution'>): string {
   // A stored run can lack any of the three (loadRuns blanks a non-string one);
   // the print card's rule (designPrintReport.flightCardHeader): a missing rocket
   // is left out and a missing motor reads "Unknown motor", for every run.
@@ -1890,25 +1903,11 @@ function abortWarnings(result: FlightResult, maxFlightTimeS: number): EngineWarn
     ...boosterBranches(result).map((b) => ({ name: b.name, events: b.events ?? [], series: b.series })),
   ];
   const out: EngineWarning[] = [];
-  const landedAt: (number | undefined)[] = [];
+  const landings = branchLandings(branches);
   for (const [index, b] of branches.entries()) {
-    let ground = b.events.find(e => e.type === 'GROUND_HIT')?.time;
-    const split = b.events.find(e => e.type === 'STAGE_SEPARATION');
-    if (index > 0 && ground === undefined && split) {
-      // The birth separation is recorded on both parent and child. A child
-      // inherits landed=true, but the source-less GROUND_HIT is not copied.
-      const parents = branches.slice(0, index).flatMap((parent, i) => parent.events.some(e =>
-        e.type === 'STAGE_SEPARATION' && e.time === split.time
-        && (split.sourceId !== undefined ? e.sourceId === split.sourceId
-          : split.source !== undefined && e.source === split.source)) ? [i] : []);
-      if (parents.length > 0 && parents.every(i => landedAt[i] !== undefined && landedAt[i]! <= split.time)) {
-        ground = split.time;
-      }
-    }
-    landedAt.push(ground);
     const abort = b.events.find((e) => e.type === 'SIM_ABORT');
     if (!abort) {
-      if (ground === undefined) out.push(incompleteFlightWarning(b.name, b.series.time.at(-1), index > 0, maxFlightTimeS));
+      if (!landings.has(b)) out.push(incompleteFlightWarning(b.name, b.series.time.at(-1), index > 0, maxFlightTimeS));
       continue;
     }
     const when = Number.isFinite(abort.time) ? ` at T+${abort.time.toFixed(2)} s` : '';
@@ -1959,8 +1958,7 @@ const ABORT_CAUSES: Record<string, string> = {
   NO_CONFIGURED_IGNITION: 'No motor was set to ignite at liftoff — check the ignition settings on'
     + ' each stage.',
   NO_MOTORS_FIRED: 'No motor ignited.',
-  NO_LIFTOFF: 'The motor burned out without lifting the rocket — it needs more thrust, or the'
-    + ' design needs to be lighter.',
+  NO_LIFTOFF: NO_LIFTOFF_ABORT_DETAIL,
   ACTIVE_LENGTH_ZERO: 'The active airframe has zero length.',
   NO_CP: 'The centre of pressure could not be calculated for this airframe.',
   ACTIVE_MASS_ZERO: 'The active stages weigh nothing.',
@@ -2143,11 +2141,15 @@ export function buildSimRun(input: {
   rogersKbf?: boolean;
   motorConfig?: string;
   flightConfig?: string;
+  inactiveStagesFlown?: string[];
+  motorCountScope?: SimRun['motorCountScope'];
+  launchAllUnlit?: boolean;
   /** Frozen SI tuples; absent on old/imported runs. No component ids. */
   flightOverrides?: RecordedFlightOverride[];
   /** Candidate sweep based on the recorded configuration. */
   batch?: boolean;
   batchMounts?: BatchMountRecord[];
+  batchLoadoutUnavailable?: boolean;
   flightConfigId?: string;
   designKey?: string;
   motorSetKey?: string;
@@ -2790,9 +2792,14 @@ export function buildSimRun(input: {
     ...(rogersKbf !== undefined ? { rogersKbf } : {}),
     ...(motorConfig !== undefined ? { motorConfig } : {}),
     ...(flightConfig !== undefined ? { flightConfig } : {}),
+    ...(input.inactiveStagesFlown?.length ? { inactiveStagesFlown: [...input.inactiveStagesFlown] } : {}),
+    ...(input.motorCountScope ? { motorCountScope: input.motorCountScope } : {}),
+    ...(input.launchAllUnlit ? { launchAllUnlit: true } : {}),
     ...(input.flightOverrides !== undefined ? { flightOverrides: structuredClone(input.flightOverrides) } : {}),
     ...(input.batch ? { batch: true } : {}),
-    ...(input.batchMounts ? { batchMounts: input.batchMounts } : {}),
+    ...(validBatchMounts(input.batchMounts) ? { batchMounts: input.batchMounts } : {}),
+    ...(input.batchLoadoutUnavailable ? { batchLoadoutUnavailable: true } : {}),
+    ...(input.primaryMountId ? { delayMountId: input.primaryMountId } : {}),
     // Provenance for the .ork <flightdata> guard. Absent inputs stay absent
     // rather than storing empty strings — "unknown" and "known to be empty"
     // must not read the same on the way back out.
