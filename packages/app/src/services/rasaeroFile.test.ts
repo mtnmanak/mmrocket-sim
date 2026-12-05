@@ -2879,6 +2879,7 @@ describe('S1b-4 RASAero pod geometry', () => {
     ] }] },
   ] } } as Parameters<typeof exportCdx1>[0]);
   const tube = { type: 'bodytube', length: 0.1, outerRadius: 0.04 };
+  const fins = { type: 'trapezoidfinset', finCount: 3, rootChord: 0.06, tipChord: 0.03, height: 0.03, thickness: 0.003 };
   it.each([
     { instanceCount: 2, radiusMethod: 'relative', radiusOffset: 0 },
     {},
@@ -2896,6 +2897,47 @@ describe('S1b-4 RASAero pod geometry', () => {
     expect(() => exportCdx1(design({ ...inline, children: [{ type: 'nosecone' }, tube] })))
       .toThrow(/cannot represent pod set/);
     expect(exportCdx1(design({ ...inline, children: [tube] }))).toContain('<FinCan>');
+  });
+  it('S13b-g5 writes a restored one-instance coaxial pod as a fin can', () => {
+    expect(exportCdx1(design({ instanceCount: 1, radiusMethod: 'coaxial', radiusOffset: 0.02,
+      children: [tube] }))).toContain('<FinCan>');
+  });
+  it.each([
+    [tube, 'FinCan'],
+    [{ type: 'transition', length: 0.06, foreRadius: 0.03, aftRadius: 0.02, shape: 'conical' }, 'BoatTail'],
+  ])('S13b-g5 writes a rotated circular free pod (%j) as %s', (part, tag) => {
+    expect(exportCdx1(design({ instanceCount: 1, radiusMethod: 'free', radiusOffset: 0,
+      angleOffset: Math.PI / 6, children: [part] }))).toContain(`<${tag}>`);
+  });
+  it.each(['coaxial', 'free'])('S13b-g5 refuses a rotated %s fin can in the CDX1 save check', radiusMethod => {
+    const { tree } = design({ name: 'Rotated can', instanceCount: 1, radiusMethod, radiusOffset: 0,
+      angleOffset: Math.PI / 6, children: [{ ...tube, children: [fins] }] });
+    const report = checkFormatLoss('cdx1', { tree, motors: {}, launch: DEFAULT_CONDITIONS, configs: [], activeConfigId: null,
+      measured: { massKg: null, cgM: null }, flightData: {} });
+    expect(report.refused).toEqual(expect.stringMatching(/rotated pod.*Rotated can/));
+  });
+  it.each(['coaxial', 'free'])('S13b-g5 treats a full turn as zero for a %s fin can', radiusMethod => {
+    const pod = { instanceCount: 1, radiusMethod, radiusOffset: 0, children: [{ ...tube, children: [fins] }] };
+    const zero = exportCdx1(design(pod));
+    expect(zero).toContain('<FinCan>');
+    expect(exportCdx1(design({ ...pod, angleOffset: 2 * Math.PI }))).toBe(zero);
+  });
+  it.each([
+    ['tubehole', /Tube hole.*omitted/i],
+    ['railbutton', /Rail buttons.*omitted/i],
+  ] as const)('S13b-g5 writes a rotated free can with an omitted %s and reports the omission', (type, note) => {
+    const input = design({ instanceCount: 1, radiusMethod: 'free', radiusOffset: 0,
+      angleOffset: Math.PI / 6, children: [{ ...tube, children: [{ type, id: 'omitted' }] }] });
+    const report = checkFormatLoss('cdx1', { tree: input.tree, motors: {}, launch: DEFAULT_CONDITIONS, configs: [], activeConfigId: null,
+      measured: { massKg: null, cgM: null }, flightData: {} });
+    expect(report.refused).toBeNull();
+    expect(report.losses).toContainEqual(expect.stringMatching(note));
+    expect(exportCdx1(input)).toContain('<FinCan>');
+  });
+  it('S13b-g5 refuses a rotated coaxial can even with circular-only contents', () => {
+    const input = design({ name: 'Circular coaxial can', instanceCount: 1, radiusMethod: 'coaxial', radiusOffset: 0,
+      angleOffset: Math.PI / 6, children: [tube] });
+    expect(() => exportCdx1(input)).toThrow(/rotated pod.*Circular coaxial can/);
   });
 });
 

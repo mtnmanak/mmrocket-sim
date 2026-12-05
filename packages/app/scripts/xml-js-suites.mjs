@@ -42,6 +42,8 @@ export const XML_JS_SUITES = [
   'src/services/ejectionDelay.test.ts',
   'src/services/rocksimRecoveryCount.test.ts',
   'src/services/rocksimFile.importExport.test.ts',
+  // S13b-3: the file picker passes the legacy pod-frame choice to either parser.
+  'src/App.otherMountLoad.test.tsx',
   'src/tree/shroudConvert.test.ts',
   'src/tree/schemaInertia.test.ts',
   // KS1: imported overrides use both XML parsers.

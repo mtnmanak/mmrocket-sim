@@ -2,6 +2,8 @@ import type { BatchMountRecord, SimRun } from './simReport.js';
 import { validDelayResolution, type MountDelayRecord } from './autoDelaySolver.js';
 import { boundedLoadoutMotorNames, motorEntryForIdentity, labelCatalogue } from './motorLabels.js';
 import { noteText } from './noteField.js';
+import type { ComponentNode } from '@online-openrocket/engine';
+import { mountName } from '../tree/treeModel.js';
 
 /** Persisted evidence is accepted whole or discarded; never infer missing roles. */
 export function validBatchMounts(value: unknown): value is BatchMountRecord[] {
@@ -38,6 +40,12 @@ export function namedBatchMounts<T extends { mountName: string }>(mounts: readon
     reserved.add(mountName);
     return { ...m, mountName };
   });
+}
+
+/** The numbered mount card headings, with an optional display sanitizer for API callers. */
+export function mountNamesOf(mounts: readonly ComponentNode[], clean?: (name: string) => string): Record<string, string> {
+  return Object.fromEntries(namedBatchMounts(mounts.map(m => ({ id: m.id!, mountName: mountName(m) })), clean)
+    .map(m => [m.id, m.mountName]));
 }
 
 /** Format already-named mounts; role subsets must never allocate names again. */

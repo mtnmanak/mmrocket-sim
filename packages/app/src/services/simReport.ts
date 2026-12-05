@@ -34,7 +34,7 @@ import { flightLoads, type FlightLoads } from './flightLoads.js';
 import { affectsRollInertia, hasRecoveryRadialOffset, hasRollForcing } from './revisionInertia.js';
 import { affectsBurningNozzles, affectsPodsOnlyBase, affectsStrapOnNozzle } from './revisionNozzle.js';
 import { completedRecoveryEvents, type RecoveryEvent } from './recoveryMass.js';
-import { flightLimitAdvice, groundWindAdvice, peakAirspeed, zeroDelayRecoveryAdvice } from './flightAdvisories.js';
+import { flightLimitAdvice, groundWindAdvice, peakAirspeed, pluggedChargeFlightAdvice, zeroDelayRecoveryAdvice } from './flightAdvisories.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 
 export interface BatchMountRecord {
@@ -632,6 +632,8 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
    * export; an empty array means the flight genuinely raised none.
    */
   simWarnings?: EngineWarning[];
+  /** Missed deployment or ignition messages for inline Batch rows. */
+  pluggedChargeConsequences?: string[];
   /**
    * Landing drift: lateral distance from the pad at touchdown (m, last Pl
    * sample) and its compass bearing (° clockwise from north, from θl).
@@ -2495,6 +2497,11 @@ export function buildSimRun(input: {
   const windAdvice = groundWindAdvice(launch.windAverage, units);
   if (windAdvice) say(windAdvice, 'caution');
   for (const note of flightLimitAdvice(result, advisoryLimits, flightConfig ?? 'Working settings', input.advisoryTree, units)) say(note.text, note.level);
+  const pluggedCharge = input.advisoryTree && pluggedChargeFlightAdvice(input.advisoryTree,
+    installedMounts(input.advisoryMotors ?? [], input.refusedMountIds), result, input.delayResolution);
+  const chargeWarnings: EngineWarning[] = pluggedCharge?.cause
+    ? [{ key: 'PLUGGED_CHARGE_MISSING', priority: 'NORMAL', message: pluggedCharge.cause }] : [];
+  if (pluggedCharge) for (const consequence of pluggedCharge.consequences) say(consequence, 'warning');
   if (input.advisoryTree) for (const [id, mm] of input.advisoryMotors ?? []) {
     if (didNotIgnite(id, mm) || input.refusedMountIds?.includes(id)) continue;
     const flown = input.delayResolution?.mounts.find(m => m.mountId === id)?.flownDelay;
@@ -2771,10 +2778,11 @@ export function buildSimRun(input: {
     // before this a design that never left the pad came back with apogee 0, an
     // empty warning list and nothing anywhere saying why. On the beta test
     // corpus 17 of the 72 flyable designs end this way, almost all .CDX1.
-    ...(result.warnings !== undefined || stopWarnings.length > 0 || thrustWarnings.length > 0 || fitWarnings.length > 0
-      ? { simWarnings: storedWarnings([...stopWarnings, ...thrustWarnings, ...fitWarnings, ...(result.warnings ?? []).filter(w =>
+    ...(result.warnings !== undefined || pluggedCharge || stopWarnings.length > 0 || thrustWarnings.length > 0 || fitWarnings.length > 0
+      ? { simWarnings: storedWarnings([...stopWarnings, ...chargeWarnings, ...thrustWarnings, ...fitWarnings, ...(result.warnings ?? []).filter(w =>
         w.key !== 'THICK_FIN' || keepWarning(w.message))]) }
       : {}),
+    ...(pluggedCharge ? { pluggedChargeConsequences: pluggedCharge.consequences } : {}),
     landingDistanceM: drift.distanceM,
     landingBearingDeg: drift.bearingDeg,
     maxRollRateRadS,

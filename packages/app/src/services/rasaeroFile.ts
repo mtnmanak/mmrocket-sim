@@ -21,6 +21,7 @@ import { flownTransitionEnds } from '../tree/transitionRadii.js';
 import { outerProfile } from '../tree/shapeProfile.js';
 import { signedArea } from '../tree/polygon.js';
 import { finCountOf, lineInstanceCount } from '../tree/counts.js';
+import { reducePi } from '../tree/mountAngle.js';
 import { refuseTooManyParts, sanitizeTree } from '../tree/sanitize.js';
 import { refuseOversizedForeignXml } from './foreignPartPrecount.js';
 import { num as nnum, numOpt } from '../tree/nodeNum.js';
@@ -2251,15 +2252,22 @@ export type Cdx1PodPart =
   | { kind: 'refused'; error: string };
 
 function cdx1PodPart(host: ComponentNode, pod: ComponentNode, ends: TransitionEnds): Cdx1PodPart {
-  if (flownInstanceCount(pod) !== 1 || pod['radiusMethod'] !== 'free' || nnum(pod, 'radiusOffset', 0) !== 0) {
+  const onAxis = pod['radiusMethod'] === 'coaxial'
+    || (pod['radiusMethod'] === 'free' && nnum(pod, 'radiusOffset', 0) === 0);
+  if (flownInstanceCount(pod) !== 1 || !onAxis) {
     return { kind: 'refused', error: 'RASAero has no off-axis or repeated pods — export as .ork or .rkt to keep their geometry.' };
   }
   const kids = pod.children ?? [];
+  const rotated = reducePi(nnum(pod, 'angleOffset', 0)) !== 0;
+  const refuseRotation = (): Cdx1PodPart => ({ kind: 'refused',
+    error: `RASAero cannot keep the angle of rotated pod “${noteField(nameOr(pod, 'Pod set'))}”. Save as .ork to keep its orientation.` });
+  if (rotated && pod['radiusMethod'] === 'coaxial') return refuseRotation();
   const canTube = kids.find((c) => c.type === 'bodytube');
   const shoulder = kids[0] !== canTube && kids[0]?.type === 'transition' ? kids[0] : undefined;
   if (canTube && nnum(canTube, 'outerRadius', 0.012) >= nnum(host, 'outerRadius', 0.012)
     && (kids.length === 1 || (kids.length === 2 && shoulder
     && (ends(shoulder).fore ?? 0) <= (ends(shoulder).aft ?? 0)))) {
+    if (rotated && cdx1FinSetOf(canTube)) return refuseRotation();
     return { kind: 'finCan', can: canTube, ...(shoulder ? { shoulder } : {}) };
   }
   const bt = kids.length === 1 && kids[0]!.type === 'transition' ? kids[0]! : undefined;
@@ -2267,6 +2275,7 @@ function cdx1PodPart(host: ComponentNode, pod: ComponentNode, ends: TransitionEn
     if (String(bt['shape'] ?? 'conical') !== 'conical') {
       return { kind: 'refused', error: 'RASAero boat tails must be conical — change the shape or export as .ork/.rkt.' };
     }
+    if (rotated && cdx1FinSetOf(bt)) return refuseRotation();
     return { kind: 'boatTail', boatTail: bt };
   }
   return { kind: 'refused', error: `RASAero cannot represent pod set “${noteField(nameOr(pod, 'Pod set'))}” as a fin can or boat tail. `

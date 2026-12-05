@@ -10,7 +10,7 @@ import type { MountMotor, SavedConfig } from './model/design.js';
 import { DEFAULT_CONDITIONS } from './services/launchConditions.js';
 import type { SessionState } from './services/session.js';
 import { APP_VERSION } from './version.js';
-import { getCatalogue } from './services/motorDb.js';
+import { diameterClass, filterMotors, getCatalogue } from './services/motorDb.js';
 import { loadMotorForMount } from './services/motorLoad.js';
 import { bundleHasCurve, defaultDelay } from './services/thrustcurve.js';
 import { INITIAL_UNITS } from './prefs/units.js';
@@ -68,6 +68,77 @@ const tree = (mounts = [mount('1'), mount('2'), mount('3'), mount('4')]): Rocket
 const record = (extra: Partial<MountMotor> = {}): MountMotor => ({ ...catalogueMotor,
   ignition: { event: 'automatic', delay: 0 }, ...extra });
 const stored = () => JSON.parse(localStorage.getItem(key)!, (_key, value: unknown) => value === 'Infinity' ? Infinity : value) as SessionState;
+
+it('S1c-b6 passes the measured fit boundary to the motor picker and keeps file choices', async () => {
+  const candidate = getCatalogue().find(m => diameterClass(m.diameter) === 54)!;
+  await open(tree([mount('1', 0.0526, { fileMotorIds: [candidate.motorId] }), mount('2', 0.053)]));
+  const one = held.picks.get('cfg-mount-1-motor')!;
+  const two = held.picks.get('cfg-mount-2-motor')!;
+  const offered = (boreMm: number, fileMotorIds?: readonly string[]) => filterMotors({
+    boreMm, includeOOP: true, fileMotorIds, classes: new Set(), manufacturers: new Set(), text: '',
+  }, [candidate]);
+  expect(one.mountDiameterMm).toBeCloseTo(52.6);
+  expect(offered(one.mountDiameterMm)).toEqual([]);
+  expect(offered(one.mountDiameterMm, one.fileMotorIds)).toEqual([candidate]);
+  expect(offered(two.mountDiameterMm)).toEqual([candidate]);
+});
+
+it('BH-2 warns on a plugged pick when a recovery device needs its charge', async () => {
+  const design = tree([mount('1')]);
+  design.components[0]!.children![0]!.children!.push({
+    type: 'parachute', id: 'drogue', name: 'Drogue', deployEvent: 'ejection',
+  });
+  await open(design);
+  const advice = held.picks.get('cfg-mount-1-motor')!.recoveryAdviceFor!;
+  expect(advice(Infinity, false)).toMatch(/plugged.*no ejection charge.*Drogue/i);
+  expect(advice(Infinity, true)).toBeNull();
+});
+
+it('BH-2 shows the same Caution when the mount card is switched to plugged', async () => {
+  const design = tree([mount('1')]);
+  design.components[0]!.children![0]!.children!.push({
+    type: 'parachute', id: 'drogue', name: 'Drogue', deployEvent: 'ejection',
+  });
+  await open(design, { '1': record({ spec: { ...catalogueMotor.spec, ejectionDelay: 5 },
+    meta: { ...catalogueMotor.meta, autoDelay: false, availableDelays: [5] } }) });
+  const note = () => host.querySelector('.zero-delay-recovery .message-caution')?.textContent;
+  const pluggedLabel = [...host.querySelectorAll('label')].find(label => label.textContent?.trim() === 'plugged')!;
+  expect(pluggedLabel.title).toContain('same recovery assembly');
+  expect(pluggedLabel.title).toMatch(/upper-stage motor.*will not ignite/);
+  const plugged = pluggedLabel.querySelector('input')!;
+  expect(plugged.checked).toBe(false);
+  expect(note()).toBeUndefined();
+  const pickAdvice = held.picks.get('cfg-mount-1-motor')!.recoveryAdviceFor!(Infinity, false);
+  expect(pickAdvice).toMatch(/plugged.*Drogue/);
+  await act(async () => plugged.click());
+  expect(plugged.checked).toBe(true);
+  expect(note()).toContain(pickAdvice);
+  await act(async () => plugged.click());
+  expect(note()).toBeUndefined();
+});
+
+it.each([true, false])('S13b-3 opens unmarked RockSim pod angles through the file picker (keep local: %s)', async keepLocal => {
+  const confirm = vi.fn(() => keepLocal);
+  vi.stubGlobal('confirm', confirm);
+  await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
+  const source = `<RockSimDocument><DesignInformation><RocketDesign><Name>Legacy Pod</Name><StageCount>1</StageCount>
+    <Stage3Parts><BodyTube><OD>50</OD><ID>48</ID><Len>300</Len><AttachedParts><ExternalPod>
+      <RadialAngle>${Math.PI / 3}</RadialAngle><RadialLoc>50</RadialLoc><AttachedParts>
+        <BodyTube><OD>24</OD><ID>22</ID><Len>70</Len><AttachedParts>
+          <LaunchLug><OD>5</OD><ID>4</ID><Len>20</Len><RadialAngle>${Math.PI / 9}</RadialAngle></LaunchLug>
+        </AttachedParts></BodyTube>
+      </AttachedParts></ExternalPod></AttachedParts></BodyTube></Stage3Parts>
+    </RocketDesign></DesignInformation></RockSimDocument>`;
+  const picker = host.querySelector<HTMLInputElement>('input[aria-label="Open a design file"]')!;
+  Object.defineProperty(picker, 'files', { value: [new File([source], 'legacy.rkt')] });
+  await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
+  await vi.waitFor(() => { act(flush); expect(stored().tree.name).toBe('Legacy Pod'); });
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('keep angles relative to each pod'));
+  const lug = stored().tree.components[0]!.children![0]!.children![0]!.children![0]!.children![0]!;
+  expect(lug.type).toBe('launchlug');
+  expect(lug['angleOffset']).toBeCloseTo(keepLocal ? Math.PI / 9 : -2 * Math.PI / 9);
+});
+
 function flush() { window.dispatchEvent(new Event('pagehide')); }
 const offer = () => host.querySelector('.other-mount-offer');
 const fileNotice = () => {

@@ -1044,15 +1044,28 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // tags and nested-element regressions cover it. No threshold changed.
     'services/rasaeroFile.ts': 280,
     'services/orkFile.ts': 551,
+    // W1E r3 S1c-b6 / S5-b4: the casing-fit predicate uses noticeEqual at the
+    // existing 1 mm allowance. MotorBrowser and otherMountLoad test a wall-derived bore.
+    'services/motorDb.ts': 2,
+    // W1E r2 S5-b4: noticeEqual keeps the existing 1 mm peer boundary inclusive
+    // despite subtraction roundoff. otherMountLoad tests the boundary and an overage.
+    // W1E r4 S5-b4 restores integer bore grouping and drops its noticeEqual call.
+    // otherMountLoad.test covers rounded peers and the independent measured casing-fit boundary.
     'services/designProvenance.ts': 6,
     'services/orkExtensions.ts': 19,
     // IMP r4: 311 -> 312 adds "outside and inside diameters" to the wall
     // conversion notice. This names source geometry, not a comparison limit;
     // importExport tests cover plate kinds, all three tube-ring kinds and ID 0.
-    'services/rocksimFile.ts': 312,
+    // W1E S13b-3 adds the unmarked pod angle frame receipt and its explanation.
+    // The matches describe a format choice, with no new physical tolerance.
+    // rocksimFile.importExport exercises both frames and the marked re-open.
+    // W1E r2 S13b-4 adds the design-order occurrence to duplicate pod names.
+    // The count identifies a component and is not a physical comparison.
+    'services/rocksimFile.ts': 314,
     'services/rocksimMotorEvidence.ts': 3,
     'services/formatLoss.ts': 8,
-    'services/noteExplanations.ts': 50,
+    // BH-2 adds one static explanation for the missing-charge warning.
+    'services/noteExplanations.ts': 52,
     'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     'tree/sanitize.ts': reviewedCensus.app['tree/sanitize.ts'] + 1,

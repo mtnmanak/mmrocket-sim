@@ -7,16 +7,20 @@ import { mountBore } from '../tree/scaleRocket.js';
 import { findNode, motorMounts, mountName, updateNode } from '../tree/treeModel.js';
 import { fitsMount } from './motorDb.js';
 import { noteField, noteText } from './noteField.js';
+import { mountNamesOf } from './batchLoadout.js';
 
 /** Advice only: the kernel has no motor/airframe collision model. */
 export function motorFitWarnings(tree: RocketTree, motors: readonly (readonly [string, MountMotor])[],
   units: UnitSelection = INITIAL_UNITS): EngineWarning[] {
   const warnings: EngineWarning[] = [];
+  const designMounts = motorMounts(tree);
+  const mounts = new Map(designMounts.map(node => [node.id, node]));
+  const names = mountNamesOf(designMounts);
   const dimension = (m: number, against?: number) => noticeQuantity('motorDimensions', m, units, { against });
   for (const [id, motor] of motors) {
-    const mount = findNode(tree, id);
+    const mount = mounts.get(id) ?? findNode(tree, id);
     if (!mount) continue;
-    const name = `“${noteField(mountName(mount))}”: ${noteField(motor.label)}`;
+    const name = `“${noteField(Object.hasOwn(names, id) ? names[id]! : mountName(mount))}”: ${noteField(motor.label)}`;
     const limit = motorLengthLimit(mount);
     const room = limit ?? estimateMotorRoom(tree, id)?.lengthM;
     if (room !== undefined && motor.spec.length > room + 1e-9) warnings.push({

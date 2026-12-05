@@ -1090,6 +1090,9 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                       {run && !failed.includes('danger') && runHasDanger(run) && <span className="stability-bad"> · ⚠ danger</span>}
                       <ThrustBalanceMark warnings={run?.simWarnings ?? []} />
                       <MotorFitMark warnings={run?.simWarnings ?? []} />
+                      {run?.simWarnings?.filter(w => w.key === 'PLUGGED_CHARGE_MISSING').map(w =>
+                        <Note key={w.key} as="p" tier="caution">{w.message}</Note>)}
+                      {run?.pluggedChargeConsequences?.map((text, i) => <Note key={i} as="p" tier="danger">{text}</Note>)}
                     </td>
                   </tr>
                 ))}

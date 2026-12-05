@@ -14,7 +14,7 @@ const digest = (node: ComponentNode) => exportOrk({ name: 'Linked',
   tree: { components: [{ type: 'stage', children: [node] }] },
 }).match(/<preset[^>]* digest="([^"]*)"/)?.[1];
 
-const save = (nodes: ComponentNode[]) => exportOrk({ name: 'Linked',
+const save = (nodes: ComponentNode[], notes?: string[]) => exportOrk({ name: 'Linked', notes,
   tree: { components: [{ type: 'stage', children: nodes }] },
 });
 const tag = (node: ComponentNode) => save([node]).match(/<preset\b[^>]*>/)?.[0];
@@ -141,17 +141,21 @@ describe('per-part preset proof', () => {
   it('trusts only the marker on the individual preset, not the file or a sibling', () => {
     const xml = `<openrocket version="1.10" creator="MMRocket Sim"><rocket><name>Linked</name>
       <subcomponents><stage><subcomponents>
-      <parachute><preset type="PARACHUTE" manufacturer="Maker" partno="Part" digest="desktop-digest" mmrsim-kept="1"/>
+      <parachute><name>Trusted chute</name><preset type="PARACHUTE" manufacturer="Maker" partno="Part" digest="desktop-digest" mmrsim-kept="1"/>
       <cd>auto</cd></parachute>
-      <parachute><preset type="PARACHUTE" manufacturer="Maker" partno="Part" digest="desktop-digest"/>
+      <parachute><name>Legacy chute</name><preset type="PARACHUTE" manufacturer="Maker" partno="Part" digest="desktop-digest"/>
       <cd>auto</cd></parachute>
       </subcomponents></stage></subcomponents></rocket></openrocket>`;
     const parts = importOrk(xml).tree.components[0]!.children!;
-    const exported = save(parts);
+    const notes: string[] = [];
+    const exported = save(parts, notes);
     const tags = exported.match(/<preset\b[^>]*>/g)!;
     expect(tags.map(value => value.match(/ digest="([^"]*)"/)?.[1])).toEqual(['desktop-digest', '']);
     expect(tags[0]).toContain('mmrsim-kept="1"');
     expect(tags[1]).not.toContain('mmrsim-kept');
+    expect(notes.filter(note => note.includes('catalogue match'))).toEqual([
+      expect.stringMatching(/Legacy chute.*OpenRocket.*catalogue match/),
+    ]);
     expect(digest(importOrk(xml.replace('mmrsim-kept="1"', '')).tree.components[0]!.children![0]!)).toBe('');
   });
 

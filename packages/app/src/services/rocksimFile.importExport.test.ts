@@ -10,6 +10,8 @@ import { parseXml } from './xmlParse.js';
 import { reducePi } from '../tree/mountAngle.js';
 import { absoluteStations } from '../tree/position.js';
 import { tierLines } from './importNotes.js';
+import { checkFormatLoss } from './formatLoss.js';
+import { DEFAULT_CONDITIONS } from './launchConditions.js';
 
 const xml = (parts: string) => `<RockSimDocument><DesignInformation><RocketDesign><StageCount>1</StageCount>
   <Stage3Parts>${parts}</Stage3Parts></RocketDesign></DesignInformation></RockSimDocument>`;
@@ -35,6 +37,21 @@ describe('A30-8 RockSim pod child angle frames', () => {
   const finPart = (tag: string, angle: number, shape = 0, section = 2) => `<${tag}><FinCount>3</FinCount><TubeCount>3</TubeCount>
     <ShapeCode>${shape}</ShapeCode><RootChord>60</RootChord><TipChord>30</TipChord><SemiSpan>30</SemiSpan><Thickness>3</Thickness><TipShapeCode>${section}</TipShapeCode>
     <PointList>0,0|30,30|60,0|</PointList><OD>10</OD><ID>9</ID><Len>60</Len><RadialAngle>${angle}</RadialAngle></${tag}>`;
+
+  it('S13b-3 discloses an unmarked frame and lets legacy exports keep their written local angles', () => {
+    const source = file(pod(Math.PI / 3, finPart('FinSet', Math.PI / 9) + lug(Math.PI / 9)));
+    const rotation = (r: ReturnType<typeof importRkt>) => all(r.tree.components).find(n => n.type === 'trapezoidfinset')?.['rotation'];
+    const defaultOpen = importRkt(source);
+    expect(defaultOpen.notes).toContainEqual(expect.stringMatching(/pod.*angle frame.*older app exports/i));
+    expect(rotation(defaultOpen)).toBeCloseTo(-2 * Math.PI / 9);
+    const legacy = importRkt(source, { rktPodAngleFrame: 'local' });
+    expect(rotation(legacy)).toBeCloseTo(Math.PI / 9);
+    expect(all(legacy.tree.components).find(n => n.type === 'launchlug')?.['angleOffset']).toBeCloseTo(Math.PI / 9);
+    const current = exportRkt({ name: 'Legacy', tree: legacy.tree });
+    const reopened = importRkt(current, { rktPodAngleFrame: 'local' });
+    expect(reopened.notes).not.toContainEqual(expect.stringMatching(/^.*angle frame.*older app exports/i));
+    expect(rotation(reopened)).toBeCloseTo(Math.PI / 9);
+  });
 
   // Desktop LaunchLugHandler clamps on read; PodHandler subtracts the pod
   // angle through LaunchLug.setAngleOffset, which clamps again (not wraps).
@@ -280,7 +297,9 @@ describe('A30-8 RockSim pod child angle frames', () => {
   'falls back to the wrapped pod frame when no equivalent fits every lug (locals %s, %s)', (...locals) => {
     const podAngle = -2 * Math.PI / 3;
     const imported = importRkt(file(pod(podAngle, locals.map(local => lug(reducePi(podAngle + local))).join(''))));
-    const saved = exportRkt({ name: 'Incompatible lug frames', tree: imported.tree });
+    const notes: string[] = [];
+    const saved = exportRkt({ name: 'Incompatible lug frames', tree: imported.tree, notes });
+    expect(notes).toContainEqual(expect.stringMatching(/Pod.*launch lug angles.*desktop OpenRocket.*\.ork/));
     const doc = parseXml(saved, 'Invalid test export');
     const writtenPod = Number(doc.querySelector('ExternalPod > RadialAngle')!.textContent);
     const writtenLugs = Array.from(doc.querySelectorAll('LaunchLug > RadialAngle')).map(el => Number(el.textContent));
@@ -290,6 +309,19 @@ describe('A30-8 RockSim pod child angle frames', () => {
       expect(desktopLugAngle(writtenPod, angle)).toBeCloseTo(locals[i]! < 0 ? Math.PI : locals[i]!, 12));
     all(importRkt(saved).tree.components).filter(n => n.type === 'launchlug')
       .forEach((child, i) => expect(child['angleOffset']).toBeCloseTo(locals[i]!, 12));
+  });
+
+  it('S13b-4 distinguishes identically named affected pods in the RockSim save check', () => {
+    const angle = -2 * Math.PI / 3;
+    const repeated = pod(angle, [-Math.PI / 2, Math.PI / 2].map(local => lug(reducePi(angle + local))).join(''))
+      .replace('<ExternalPod>', '<ExternalPod><Name>Guide pod</Name>');
+    const { tree } = importRkt(file(repeated.repeat(2)));
+    const report = checkFormatLoss('rkt', { tree, motors: {}, launch: DEFAULT_CONDITIONS, configs: [], activeConfigId: null,
+      measured: { massKg: null, cgM: null }, flightData: {} });
+    expect(report.refused).toBeNull();
+    expect(report.losses.filter(note => note.includes('launch lug angles'))).toEqual([
+      expect.stringMatching(/“Guide pod”.*pod 1/), expect.stringMatching(/“Guide pod”.*pod 2/),
+    ]);
   });
 
   it.each([0, 1])('chooses nested pod frames independently of outer lugs (detachable %s)', detachable => {

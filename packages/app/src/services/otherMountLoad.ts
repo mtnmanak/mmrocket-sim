@@ -81,7 +81,7 @@ function peers(tree: RocketTree, sourceId: string) {
 export function otherMountShape(tree: RocketTree, sourceId: string): string {
   const stages = kernelStageIdByNode(tree);
   return JSON.stringify(peers(tree, sourceId).map(m => [m.id, stages.get(m.id!), mountName(m),
-    Math.round(mountBore(m) * 1000), motorLengthLimit(m)]));
+    mountBore(m) * 1000, motorLengthLimit(m)]));
 }
 
 export function otherMountPlan(tree: RocketTree, motors: Record<string, MountMotor>, sourceId: string, refs: Record<string, OrkMotorRef> = {}) {
@@ -92,17 +92,19 @@ export function otherMountPlan(tree: RocketTree, motors: Record<string, MountMot
   const targets: { id: string; name: string; replaces?: string; loadLabel?: string }[] = [];
   const skipped: { name: string; reason: 'narrow' | 'bore' | 'short'; limit?: number }[] = [];
   if (!source || !sourceMount) return { targets, skipped };
+  // Preserve the offer's peer grouping. Check the actual casing against the measured bore separately.
   const sourceBore = Math.round(mountBore(sourceMount) * 1000);
   const sourceClass = diameterClass(sourceBore);
   for (const mount of mounts) {
     const id = mount.id!;
     if (id === sourceId) continue;
     const name = names[id]!;
-    const bore = Math.round(mountBore(mount) * 1000);
+    const bore = mountBore(mount) * 1000;
+    const peerBore = Math.round(bore);
     const limit = motorLengthLimit(mount);
     if (!fitsMount(bore, { diameter: source.spec.diameter * 1000 })) skipped.push({ name, reason: 'narrow' });
-    else if (diameterClass(bore) !== sourceClass
-      && Math.abs(bore - sourceBore) > MOUNT_TOLERANCE_MM) skipped.push({ name, reason: 'bore' });
+    else if (diameterClass(peerBore) !== sourceClass
+      && Math.abs(peerBore - sourceBore) > MOUNT_TOLERANCE_MM) skipped.push({ name, reason: 'bore' });
     else if (limit !== null && source.spec.length > limit + 1e-9) skipped.push({ name, reason: 'short', limit });
     else {
       const old = overrideFor(motors, id);

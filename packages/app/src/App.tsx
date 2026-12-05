@@ -66,7 +66,7 @@ import {
 } from './services/buildAllowance.js';
 import { limitPatch } from './tree/sanitize.js';
 import { MotorPicker } from './components/MotorPicker.js';
-import { zeroDelayRecoveryAdvice } from './services/flightAdvisories.js';
+import { pluggedMotorPickAdvice, zeroDelayRecoveryAdvice } from './services/flightAdvisories.js';
 import { openModalCount, useMenuPopup } from './components/useDialog.js';
 import { NumField } from './components/NumField.js';
 import { PropertyPanel } from './components/PropertyPanel.js';
@@ -3607,6 +3607,10 @@ export function App() {
       // match below will fly (`fetchMotorSpec`, its default), loaded here first.
       const imported = await openDesignFile(buffer, file.name, { units: prefs.units, presets, distanceUnit: prefs.units.altitude,
         horizontalDistanceUnit: prefs.units.distance,
+        rktPodAngleFrame: () => openSeq.isCurrent(openId) && window.confirm(
+          'This .rkt does not record how it measures angles inside pods. If you saved it in MMRocket Sim before v0.225, '
+          + 'choose OK to keep angles relative to each pod. Choose Cancel to open it using standard RockSim angles.',
+        ) ? 'local' : 'absolute',
         aeroChoice: aeroOverride ?? aeroChoiceOf(prefs),
         flownSpec: (motor, delay) => fetchMotorSpec(motor, delay, undefined, { units: prefs.units }) });
       // A multi-configuration .ork used to stop here and ask which one to
@@ -3899,12 +3903,14 @@ export function App() {
         && resolutionMatchesPolicy(delayRun.delayResolution, flownDelayMounts);
       return [m.id!, { mNode, count, countNote, autoBox, delayRun, delayCurrent, stageIndex: stageIndexOf(tree, m.id!) }];
   })), [mounts, tree, runs, provenanceKey, flownDelayMounts]);
-  const zeroDelayAdvice = useMemo(() => new Map((tab === 'motors' ? mounts : []).map(m => {
+  const chargeAdvice = useMemo(() => new Map((tab === 'motors' ? mounts : []).map(m => {
     const mm = overrideFor(flightState.mountMotors, m.id!);
-    const advice = mm && !knownUnlitIgnition(mm.ignition?.event, !hasIgnitionSourceStage(flightTree, m.id!))
-      ? zeroDelayRecoveryAdvice(flightTree, m.id!, mm.spec.ejectionDelay, mm.meta.autoDelay) : null;
+    if (!mm || knownUnlitIgnition(mm.ignition?.event, !hasIgnitionSourceStage(flightTree, m.id!))) return [m.id!, null];
+    const advice = mm.spec.ejectionDelay === Infinity && !mm.meta.autoDelay
+      ? pluggedMotorPickAdvice(flightTree, m.id!, assigned)
+      : zeroDelayRecoveryAdvice(flightTree, m.id!, mm.spec.ejectionDelay, mm.meta.autoDelay);
     return [m.id!, advice];
-  })), [tab, mounts, flightState.mountMotors, flightTree]);
+  })), [tab, mounts, flightState.mountMotors, flightTree, assigned]);
   const motorDims = useMemo(
     () => Object.fromEntries(installedAssigned.map(([id, mm]) => [
       id, { length: mm.spec.length, diameter: mm.spec.diameter, label: mm.label },
@@ -3978,7 +3984,8 @@ export function App() {
   // next change to the kernel's default wall or the caseAirframe rule would
   // have re-opened that split here, in the motor browser and the batch runner.
   const mountDiaMm = (m: ReturnType<typeof findNode>) =>
-    (m ? Math.round(mountBore(m) * 1000) : 18);
+    (m ? mountBore(m) * 1000 : 18);
+  const mountSizeLabel = (m: ReturnType<typeof findNode>) => classLabel(diameterClass(Math.round(mountDiaMm(m))));
   /**
    * Motor diameter (m) per mount id, memoized.
    *
@@ -4034,7 +4041,7 @@ export function App() {
     const stIdx = stageIndexOf(tree, m.id!);
     return {
       id: m.id!,
-      size: classLabel(diameterClass(mountDiaMm(node))),
+      size: mountSizeLabel(node),
       stage: nameOr(stageList[stIdx], `Stage ${stIdx + 1}`),
       // Every motor the mount fires, pods and strap-ons included (audit
       // 2026-09-22, row 351) — the same count the mass figures carry.
@@ -4643,7 +4650,7 @@ export function App() {
             // the cluster alone gave three pods one pod's nozzle.
             return {
               id: m.id!,
-              label: `${displayName} (⌀ ${classLabel(diameterClass(mountDiaMm(mNode)))} mm${motorCount > 1 ? ` ×${motorCount}` : ''})`,
+              label: `${displayName} (⌀ ${mountSizeLabel(mNode)} mm${motorCount > 1 ? ` ×${motorCount}` : ''})`,
               diameterMm: mountDiaMm(mNode),
               motorCount,
               maxMotorLengthM: motorLengthLimit(mNode),
@@ -5482,7 +5489,7 @@ export function App() {
                         (audit 2026-09-30). */}
                     <span className="mount-card-title" style={{ flex: 1, fontWeight: 600 }}>
                       {displayMountNames[m.id!]}
-                      <span className="mount-size-inline">⌀&nbsp;{classLabel(diameterClass(mountDiaMm(mNode)))}&nbsp;mm</span>
+                      <span className="mount-size-inline">⌀&nbsp;{mountSizeLabel(mNode)}&nbsp;mm</span>
                       {countNote && ` (${countNote})`}
                     </span>
                     {mm && (
@@ -5514,7 +5521,10 @@ export function App() {
                       // N003: replacement resets the motor's ignition; only mount/config layers survive.
                       const ignition = overrideFor(activeOverrides.ignitions, m.id!)
                         ?? overrideFor((tree as FlightTree).ignitionDefaults, m.id!);
-                      return knownUnlitIgnition(ignition?.event, !hasIgnitionSourceStage(flightTree, m.id!)) ? null : zeroDelayRecoveryAdvice(flightTree, m.id!, delay, auto);
+                      if (knownUnlitIgnition(ignition?.event, !hasIgnitionSourceStage(flightTree, m.id!))) return null;
+                      return delay === Infinity && !auto
+                        ? pluggedMotorPickAdvice(flightTree, m.id!, assigned)
+                        : zeroDelayRecoveryAdvice(flightTree, m.id!, delay, auto);
                     }}
                     mountDiameterMm={mountDiaMm(mNode)}
                     fileMotorIds={Array.isArray(mNode?.['fileMotorIds']) ? mNode['fileMotorIds'].filter((id): id is string => typeof id === 'string') : undefined}
@@ -5535,9 +5545,9 @@ export function App() {
                       onLoad={loadOtherMounts} onUndo={undoOtherMounts} onDismiss={dismissOtherMounts} />}
                   </div>
                   <div className="zero-delay-recovery" role="status">
-                    {zeroDelayAdvice.get(m.id!) && (
+                    {chargeAdvice.get(m.id!) && (
                       <Note tier="caution" as="p" className="comp-stats">
-                        {zeroDelayAdvice.get(m.id!)}
+                        {chargeAdvice.get(m.id!)}
                       </Note>
                     )}
                   </div>
@@ -5573,7 +5583,7 @@ export function App() {
                           />
                         </div>
                         <label className="motor-inline-label" style={{ whiteSpace: 'nowrap' }}
-                          title="No ejection charge (removed for electronic deployment, or a factory -P motor). Recovery needs another motor's charge in the same stage or apogee/altitude electronics; otherwise recovery will not deploy.">
+                          title="This motor has no ejection charge. Recovery set to Motor ejection charge needs another motor's charge in the same recovery assembly or it will not deploy. Set the deployment trigger to match if you use apogee or altitude electronics. An upper-stage motor that depends on this charge will not ignite without it.">
                           <input
                             type="checkbox"
                             checked={!mm.meta.autoDelay && mm.spec.ejectionDelay === Infinity}
