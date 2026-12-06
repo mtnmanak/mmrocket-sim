@@ -97,6 +97,41 @@ describe('gzip optional header work stays linear', () => {
   });
 });
 
+it.each(['reserved flags', 'header checksum', 'trailer checksum'] as const)(
+  'S1a-b8 refuses gzip members with damaged %s even after a valid member', field => {
+    const data = strToU8('<openrocket/>');
+    const ordinary = gzipSync(data, { mtime: 0 });
+    const header = ordinary.slice(0, 10);
+    header[3] = 2; // FHCRC
+    const member = new Uint8Array(ordinary.length + 2);
+    member.set(header);
+    member.set(gzipSync(header, { mtime: 0 }).subarray(-8, -6), 10);
+    member.set(ordinary.subarray(10), 12);
+    expect(gunzipCapped(member, '.ork')).toEqual(data);
+
+    const damageAt = field === 'reserved flags' ? 3 : field === 'header checksum' ? 10 : member.length - 8;
+    member[damageAt] = member[damageAt]! ^ (field === 'reserved flags' ? 0x20 : 1);
+    const combined = new Uint8Array(ordinary.length + member.length);
+    combined.set(ordinary);
+    combined.set(member, ordinary.length);
+    const message = field === 'trailer checksum' ? 'does not match its own checksum' : field;
+    for (const bytes of [member, combined]) {
+      expect.soft(() => gunzipCapped(bytes, '.ork')).toThrow(message);
+    }
+  },
+);
+
+it.each([0x20, 0x40, 0x80])('S1a-b8 refuses reserved gzip flag %i without FHCRC', flag => {
+  const member = gzipSync(strToU8('<openrocket/>'), { mtime: 0 });
+  const combined = new Uint8Array(member.length * 2);
+  combined.set(member);
+  member[3] = flag;
+  combined.set(member, member.length);
+  for (const bytes of [member, combined]) {
+    expect.soft(() => gunzipCapped(bytes, '.ork')).toThrow('reserved flags');
+  }
+});
+
 it('does not pass ZIP local headers, extra fields or data descriptors to the inflater', () => {
   const data = strToU8('<openrocket/>');
   const chunks: Uint8Array[] = [];
@@ -172,7 +207,8 @@ function centralRecord(zip: Uint8Array, name: string): number {
 function zip64CountBomb(): Uint8Array {
   const f = new Uint8Array(98);
   u32(f, 0, 0x06064b50); // [0,56) zip64 end-of-central-directory record
-  u32(f, 32, 0xffffffff); //   total entries (the low 32 bits are what is read)
+  u32(f, 4, 44); // record size excluding signature and size field
+  u32(f, 32, 0xffffffff); // total entries
   u32(f, 48, 0); //            central directory offset
   u32(f, 56, 0x07064b50); // [56,76) zip64 locator
   u32(f, 64, 0); //            offset of the zip64 end record
@@ -217,6 +253,7 @@ function zip64Archive(name: string, data: Uint8Array, compressed: Uint8Array, me
   const cdOffset = local.length + compressed.length;
   const end64 = new Uint8Array(56);
   u32(end64, 0, 0x06064b50);
+  u32(end64, 4, 44); // record size excluding signature and size field
   u32(end64, 24, 1);
   u32(end64, 32, 1);
   u32(end64, 40, central.length);
@@ -238,6 +275,74 @@ function zip64Archive(name: string, data: Uint8Array, compressed: Uint8Array, me
 }
 
 describe('the central-directory walk is bounded', () => {
+  it.each(['wrong comment length', 'invalid directory bounds', 'empty directory', 'overstated entry count'] as const)(
+    'S1a-b7 ignores a ZIP end record in a comment with %s', reason => {
+      const data = strToU8('<openrocket/>');
+      const zip = zipSync({ 'rocket.ork': data });
+      const end = zip.length - 22;
+      const central = centralRecord(zip, 'rocket.ork');
+      const directorySize = end - central;
+      // For the overstated count, leave room for a second entry but no record.
+      const prefix = reason === 'wrong comment length' ? directorySize
+        : reason === 'overstated entry count' ? 46 : 0;
+      const comment = new Uint8Array(prefix + 22);
+      u32(comment, prefix, 0x06054b50);
+      if (reason === 'wrong comment length') {
+        // This directory passes the span and walk checks. Choosing it uses a bad local-header offset.
+        comment.set(zip.subarray(central, end));
+        u32(comment, 42, zip.length);
+        u16(comment, prefix + 8, 1);
+        u16(comment, prefix + 10, 1);
+        u32(comment, prefix + 12, directorySize);
+        u32(comment, prefix + 16, zip.length);
+        u16(comment, prefix + 20, 1);
+      } else if (reason === 'empty directory') {
+        u32(comment, prefix + 16, zip.length);
+      } else if (reason === 'overstated entry count') {
+        u16(comment, prefix + 8, 2);
+        u16(comment, prefix + 10, 2);
+        u32(comment, prefix + 12, zip.length + prefix - central);
+        u32(comment, prefix + 16, central);
+      }
+      const withComment = new Uint8Array(zip.length + comment.length);
+      withComment.set(zip);
+      withComment.set(comment, zip.length);
+      u16(withComment, zip.length - 2, comment.length);
+      expect(unzipMember(withComment, '.ork', '.ork')).toEqual(data);
+    });
+
+  it.each([
+    { extraName: 'decals/a.png', first: true },
+    { extraName: 'readme.txt', first: false },
+  ])('S1a-b7 ignores a comment end record that leaves directory bytes after $extraName', ({ extraName, first }) => {
+    const design = strToU8('<openrocket/>');
+    const extra = strToU8('not a design');
+    const zip = zipSync(first ? { [extraName]: extra, 'rocket.ork': design } : { 'rocket.ork': design, [extraName]: extra });
+    const directoryOffset = centralRecord(zip, extraName);
+    const commentEndRecord = zip.length;
+    const withComment = new Uint8Array(zip.length + 22);
+    withComment.set(zip);
+    u16(withComment, zip.length - 2, 22);
+    u32(withComment, commentEndRecord, 0x06054b50);
+    u16(withComment, commentEndRecord + 8, 1);
+    u16(withComment, commentEndRecord + 10, 1);
+    u32(withComment, commentEndRecord + 12, commentEndRecord - directoryOffset);
+    u32(withComment, commentEndRecord + 16, directoryOffset);
+    expect(unzipMember(withComment, '.ork', '.ork')).toEqual(design);
+  });
+
+  it.each([
+    ['record offset', 20 + 22 - 12],
+    ['entry count', 98 - 32 - 4],
+    ['directory size', 98 - 40 - 4],
+    ['directory offset', 98 - 48 - 4],
+  ] as const)('S1a-g5 reads the high word of the ZIP64 %s', (_field, highWordFromEnd) => {
+    const data = strToU8('<openrocket/>');
+    const zip = zip64Archive('rocket.ork', data, data, 0);
+    u32(zip, zip.length - highWordFromEnd, 1);
+    expect(() => unzipMember(zip, '.ork', '.ork')).toThrow();
+  });
+
   it('S1a-g5 reads entry-level ZIP64 without a ZIP64 end record', () => {
     const data = strToU8('<openrocket/>');
     const full = zip64Archive('rocket.ork', data, data, 0);
@@ -247,6 +352,7 @@ describe('the central-directory walk is bounded', () => {
     const end = classic.length - 22;
     u16(classic, end + 8, 1);
     u16(classic, end + 10, 1);
+    u32(classic, end + 12, 46 + 'rocket.ork'.length + 28);
     u32(classic, end + 16, 30 + 'rocket.ork'.length + data.length);
     expect(unzipMember(classic, '.ork', '.ork')).toEqual(data);
   });
@@ -616,5 +722,42 @@ describe('optional inflated-byte cap', () => {
     expect(gunzipCapped(gzip, '.ork', 1025).length).toBe(1025);
     expect(unzipMember(zip, '.ork', '.ork').length).toBe(1025);
     expect(gunzipCapped(gzip, '.ork').length).toBe(1025);
+  });
+});
+
+/**
+ * APPNOTE 4.3.13 (W2L r3 review, fixed by Claude): an optional digital-signature
+ * record may close the central directory. The exact-end walk must allow one
+ * well-formed record; the base opened such a file.
+ */
+describe('central-directory digital signature', () => {
+  const withSignature = (sigData: Uint8Array): Uint8Array => {
+    const zip = zipSync({ 'rocket.ork': strToU8('<openrocket/>') });
+    const eocd = zip.length - 22;
+    const record = new Uint8Array(6 + sigData.length);
+    u32(record, 0, 0x05054b50);
+    u16(record, 4, sigData.length);
+    record.set(sigData, 6);
+    const out = new Uint8Array(zip.length + record.length);
+    out.set(zip.subarray(0, eocd), 0);
+    out.set(record, eocd);
+    out.set(zip.subarray(eocd), eocd + record.length);
+    const view = new DataView(out.buffer);
+    view.setUint32(eocd + record.length + 12, view.getUint32(eocd + record.length + 12, true) + record.length, true);
+    return out;
+  };
+  it.each([0, 5])('opens a design whose directory ends with a %d-byte signature record', n => {
+    const bytes = withSignature(new Uint8Array(n).fill(7));
+    expect(new TextDecoder().decode(unzipMember(bytes, '.ork', '.ork'))).toBe('<openrocket/>');
+  });
+  it('still refuses bytes after the signature record', () => {
+    const bytes = withSignature(new Uint8Array(2));
+    // Claim two more directory bytes than the record covers: the walk no longer ends exactly.
+    const view = new DataView(bytes.buffer);
+    const eocd = bytes.length - 22;
+    const size = view.getUint32(eocd + 12, true);
+    view.setUint32(eocd + 12, size - 2, true);
+    view.setUint32(eocd + 16, view.getUint32(eocd + 16, true) + 2, true);
+    expect(() => unzipMember(bytes, '.ork', '.ork')).toThrow();
   });
 });

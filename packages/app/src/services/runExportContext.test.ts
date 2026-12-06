@@ -22,6 +22,19 @@ it('r3 preserves saved-run export context with an older absent-before weather re
 
 beforeEach(() => localStorage.clear());
 
+it('S7d-b6 restores an earlier run with omitted automatic temperature and pressure', () => {
+  const context = runExportContext(DEFAULT_CONDITIONS);
+  const launch = { ...context.launch };
+  delete launch.temperatureC;
+  delete launch.pressureHPa;
+  const old = { ...context, launch };
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([{ id: 'older', exportContext: old }]));
+  expect(loadRuns()[0]?.exportContext).toEqual(old);
+  for (const key of ['temperatureC', 'pressureHPa']) {
+    expect(validRunExportContext({ ...old, launch: { ...launch, [key]: 'auto' } })).toBe(false);
+  }
+});
+
 it('129 keeps a valid recorded flight limit and rejects unreadable limit metadata', () => {
   const context = runExportContext({ ...DEFAULT_CONDITIONS, maxFlightTimeS: 3600 });
   expect(validRunExportContext(context)).toBe(true);

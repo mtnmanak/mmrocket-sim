@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
+import { zipSync } from 'fflate';
 import { decodeXml, escapeXml, escapeXmlAttr, inlineXmlCdata, parseDecimal, replayXml, xmlNum, xmlRawText, xmlText } from './xmlUtil.js';
 import { InflatedFileTooLargeError } from './zipMember.js';
-import { exportOrk } from './orkFile.js';
+import { exportOrk, importOrk } from './orkFile.js';
 import { exportRkt } from './rocksimFile.js';
 import { exportCdx1 } from './rasaeroFile.js';
 import type { RocketTree } from '@online-openrocket/engine';
@@ -12,6 +13,25 @@ it('S1b-g8 accepts the escaped-size boundary and refuses one character below it'
   const escaped = '<a>' + '&amp;'.repeat(10) + '</a>';
   expect(inlineXmlCdata(xml, escaped.length)).toBe(escaped);
   expect(() => inlineXmlCdata(xml, escaped.length - 1)).toThrow(InflatedFileTooLargeError);
+});
+
+it('S1a-12 caps the rewritten XML in UTF-8 bytes, including Unicode outside CDATA', () => {
+  const xml = '<a><!-- 漢🙂 --><![CDATA[é&<<<<<<<<]]></a>';
+  const escaped = '<a><!-- 漢🙂 -->é&amp;' + '&lt;'.repeat(8) + '</a>';
+  const byteLength = (s: string) => new TextEncoder().encode(s).length;
+  const cap = byteLength(escaped) - 1;
+  expect(byteLength(xml)).toBeLessThan(cap);
+  expect(escaped.length).toBeLessThan(cap);
+  expect(inlineXmlCdata(xml, cap + 1)).toBe(escaped);
+  expect(() => inlineXmlCdata(xml, cap)).toThrow(InflatedFileTooLargeError);
+});
+
+it('S1a-12 applies the byte limit after accounting for all CDATA sections', () => {
+  const xml = '<a><!-- 漢🙂 --><![CDATA[é&<<<<<<<<]]><![CDATA[尾]]></a>';
+  const escaped = '<a><!-- 漢🙂 -->é&amp;' + '&lt;'.repeat(8) + '尾</a>';
+  const cap = new TextEncoder().encode(escaped).length;
+  expect(inlineXmlCdata(xml, cap)).toBe(escaped);
+  expect(() => inlineXmlCdata(xml, cap - 1)).toThrow(InflatedFileTooLargeError);
 });
 
 it.each(['<a>ordinary text longer than the cap</a>', '<a><!-- <![CDATA[ ignored ]] > --></a>', '<a><?test <![CDATA[ ignored ]] > ?></a>'])('S1b-g8 does not cap XML with no escaped CDATA: %s', xml => {
@@ -341,9 +361,48 @@ describe('decodeXml — the encoding a file declares, not always UTF-8', () => {
     expect(decodeXml(bytesOf(utf16(doc, false))).xml).toBe(doc);
   });
 
+  it.each([
+    { littleEndian: true, bom: [0xff, 0xfe] },
+    { littleEndian: false, bom: [0xfe, 0xff] },
+    { littleEndian: true, bom: [] },
+    { littleEndian: false, bom: [] },
+  ])('S1a-9 warns when UTF-16 text is repaired (little endian: $littleEndian, BOM: $bom)', ({ littleEndian, bom }) => {
+    const fromUtf16 = (doc: string) => bytesOf(bom, utf16(doc, littleEndian));
+    const name = 'Damaged\uD800 name';
+    const replacedName = 'Damaged\uFFFD name';
+    const bytes = fromUtf16(`<openrocket version="1.10"><rocket><name>${name}</name>
+      <motorconfiguration configid="a" default="true"/>
+      <subcomponents><stage><name>Sustainer</name><subcomponents><bodytube>
+      <length>0.3</length><radius>0.025</radius><thickness>0.001</thickness>
+      <motormount><motor configid="a"><designation>${name}</designation><delay>4</delay></motor></motormount>
+      </bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`);
+    expect(decodeXml(fromUtf16(`<a>${replacedName}</a>`))).toEqual({ xml: `<a>${replacedName}</a>` });
+    for (const input of [bytes, zipSync({ 'rocket.ork': bytes })]) {
+      const imported = importOrk(input);
+      expect(imported.name).toBe(replacedName);
+      expect(Object.values(imported.motors)[0]?.designation).toBe(replacedName);
+      expect(imported.notes.join(' ')).toMatch(/UTF-16.*replaced/);
+    }
+  });
+
   it('ignores a UTF-16 label on a file written in single bytes, as .NET can write it', () => {
     const b = bytesOf('<?xml version="1.0" encoding="utf-16"?><a>', [...new TextEncoder().encode(DEG)], '</a>');
     expect(decodeXml(b).xml).toBe(`<?xml version="1.0" encoding="utf-16"?><a>${DEG}</a>`);
+  });
+
+  it('S1a-9 reports damaged XML in a declared Shift_JIS encoding', () => {
+    const head = '<?xml version="1.0" encoding="shift_jis"?><a>';
+    expect(decodeXml(bytesOf(head, [0x82, 0xa0], '</a>'))).toEqual({ xml: `${head}\u3042</a>` });
+    const repaired = decodeXml(bytesOf(head, [0x82], '</a>'));
+    expect(repaired.xml).toBe(`${head}\uFFFD</a>`);
+    expect(repaired.note).toContain('Unreadable characters were replaced.');
+  });
+
+  it.each([{ bom: [] }, { bom: [0xef, 0xbb, 0xbf] }])('S1a-9 reports replacements in declared UTF-8 (BOM: $bom)', ({ bom }) => {
+    const head = '<?xml version="1.0" encoding="UTF-8"?><a>';
+    const repaired = decodeXml(bytesOf(bom, head, [0xb0], '</a>'));
+    expect(repaired.xml).toBe(`${head}\uFFFD</a>`);
+    expect(repaired.note).toBe('1 character in this file could not be read and was replaced while reading it as UTF-8. Check the part and material names.');
   });
 
   it('keeps reading, and says how many characters it replaced, when the bytes are not UTF-8', () => {

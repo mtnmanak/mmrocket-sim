@@ -19,8 +19,8 @@ import { Gunzip, Inflate, strFromU8 } from 'fflate';
  * Three properties do the work, and all three matter:
  *
  *  - the central directory is walked HERE, bounded, not by fflate's
- *    `unzipSync`. Its enumeration loop trusts the entry count a zip64 end
- *    record declares (32 bits of it) and keeps going after the buffer ends —
+ *    `unzipSync`. That reader's enumeration loop trusts the entry count a zip64
+ *    end record declares (32 bits of it) and keeps going after the buffer ends —
  *    reads past the end return 0, so it never errors. The 8 September version
  *    of this file called that pass "free" because its filter returned false;
  *    it was not. A 98-byte crafted .ork declaring 2^32 entries grew the heap
@@ -101,6 +101,7 @@ const SIG_EOCD = 0x06054b50;
 const SIG_ZIP64_LOCATOR = 0x07064b50;
 const SIG_ZIP64_EOCD = 0x06064b50;
 const SIG_CENTRAL = 0x02014b50;
+const SIG_DIGITAL_SIGNATURE = 0x05054b50;
 const SIG_LOCAL = 0x04034b50;
 
 // Little-endian readers. A read past the end yields 0 (`undefined | 0`), the
@@ -125,48 +126,72 @@ interface ZipEntry {
   localHeader: number;
 }
 
-/**
- * Walk the central directory, mirroring fflate 0.8.3 `unzipSync` record for
- * record (end-record search, zip64 locator, `z64hs` extra field, the UTF-8
- * name flag) so every real archive enumerates exactly as it did — but bounded:
- * the declared count is refused before the walk, and each record is checked
- * against the end of the file before it is read.
- */
 function readCentralDirectory(d: Uint8Array, kind: string): ZipEntry[] {
   const damaged = (why: string) => new Error(`Not a readable ${kind} archive — ${why}.`);
-  // The end record sits in the last 22 bytes plus at most a 65,535-byte comment.
-  let e = d.length - 22;
-  for (; b4(d, e) !== SIG_EOCD; --e) {
-    if (e <= 0 || d.length - e > 65558) throw damaged('it has no end-of-directory record');
-  }
-  let count = b2(d, e + 8);
-  let offset = b4(d, e + 16);
-  if (e >= 20 && b4(d, e - 20) === SIG_ZIP64_LOCATOR) {
-    const ze = b4(d, e - 12);
-    if (ze + 56 <= d.length && b4(d, ze) === SIG_ZIP64_EOCD) {
-      count = b4(d, ze + 32);
-      offset = b4(d, ze + 48);
+  // A comment can contain the signature. Require the recorded comment length
+  // and directory span to agree before walking any entries.
+  const first = Math.max(0, d.length - 22 - 65535);
+  let error: Error | undefined;
+  let empty = false;
+  for (let e = d.length - 22; e >= first; e--) {
+    if (b4(d, e) !== SIG_EOCD || e + 22 + b2(d, e + 20) !== d.length) continue;
+    let count = b2(d, e + 8);
+    let size = b4(d, e + 12);
+    let offset = b4(d, e + 16);
+    let end = e;
+    const locator = e - 20;
+    if (locator >= 0 && b4(d, locator) === SIG_ZIP64_LOCATOR) {
+      const ze = b8(d, locator + 8);
+      if (ze + 56 <= locator && b4(d, ze) === SIG_ZIP64_EOCD && ze + 12 + b8(d, ze + 4) === locator) {
+        count = b8(d, ze + 32);
+        size = b8(d, ze + 40);
+        offset = b8(d, ze + 48);
+        end = ze;
+      }
+    }
+    if (count > MAX_ZIP_ENTRIES) {
+      error ??= new Error(`This archive lists ${count.toLocaleString('en-US')} entries, past the `
+        + `${MAX_ZIP_ENTRIES.toLocaleString('en-US')} this app will read — that is not a rocket design.`);
+    } else if (count * CD_RECORD_BYTES > d.length) {
+      error ??= damaged(`its directory lists ${count} entries, more than ${d.length} bytes can hold`);
+    } else if (count && b4(d, offset) !== SIG_CENTRAL) {
+      error ??= damaged(`directory entry 1 of ${count} is missing`);
+    } else if (offset + size !== end || count * CD_RECORD_BYTES > size || (count === 0 && size !== 0)
+      || (end === e && count !== b2(d, e + 10))) {
+      error ??= damaged('its central directory has invalid bounds');
+    } else if (count === 0) {
+      empty = true;
+    } else {
+      // A plausible record in the comment can still point to a damaged directory.
+      try {
+        return readDirectoryEntries(d, count, offset, end, damaged);
+      } catch (cause) {
+        if (!(cause instanceof Error)) throw cause;
+        error ??= cause;
+      }
     }
   }
-  if (count > MAX_ZIP_ENTRIES) {
-    throw new Error(`This archive lists ${count.toLocaleString('en-US')} entries, past the `
-      + `${MAX_ZIP_ENTRIES.toLocaleString('en-US')} this app will read — that is not a rocket design.`);
-  }
-  if (count * CD_RECORD_BYTES > d.length) {
-    throw damaged(`its directory lists ${count} entries, more than ${d.length} bytes can hold`);
-  }
+  if (empty) return [];
+  throw error ?? damaged('it has no end-of-directory record');
+}
+
+/**
+ * Walk the central directory within the validated span. ZIP64 extra fields
+ * and the UTF-8 name flag follow fflate's entry reader.
+ */
+function readDirectoryEntries(d: Uint8Array, count: number, offset: number, end: number, damaged: (why: string) => Error): ZipEntry[] {
   const entries: ZipEntry[] = [];
   let o = offset;
   for (let i = 0; i < count; i++) {
-    if (o + CD_RECORD_BYTES > d.length || b4(d, o) !== SIG_CENTRAL) {
+    if (o + CD_RECORD_BYTES > end || b4(d, o) !== SIG_CENTRAL) {
       throw damaged(`directory entry ${i + 1} of ${count} is missing`);
     }
     const nameStart = o + CD_RECORD_BYTES;
     const extraStart = nameStart + b2(d, o + 28);
     const extraEnd = extraStart + b2(d, o + 30);
     const next = extraEnd + b2(d, o + 32); // + the entry comment
-    if (next > d.length) {
-      throw damaged(`directory entry ${i + 1} of ${count} runs past the end of the file`);
+    if (next > end) {
+      throw damaged(`directory entry ${i + 1} of ${count} runs past the end of the central directory`);
     }
     let size = b4(d, o + 20);
     let originalSize = b4(d, o + 24);
@@ -203,6 +228,11 @@ function readCentralDirectory(d: Uint8Array, kind: string): ZipEntry[] {
     });
     o = next;
   }
+  // APPNOTE 4.3.13: an optional digital-signature record (PK\5\5, a 2-byte
+  // size, then that many bytes) may close the central directory. Allow one
+  // well-formed record, then require the walk to end exactly at the span end.
+  if (o + 6 <= end && b4(d, o) === SIG_DIGITAL_SIGNATURE) o += 6 + b2(d, o + 4);
+  if (o !== end) throw damaged('its central directory has invalid bounds');
   return entries;
 }
 
@@ -417,6 +447,13 @@ export function gunzipCapped(bytes: Uint8Array, kind: string, maxBytes = MAX_ZIP
     if (end - 8 < from.at + 10 || b4(bytes, end - 4) !== inflated.length || b4(bytes, end - 8) !== crc32(inflated)) {
       throw damaged(`${members.length > 1 ? `part ${i + 1} of ${members.length} ` : ''}`
         + 'does not match its own checksum — the file is cut short or corrupted');
+    }
+    const flags = bytes[from.at + 3]!;
+    if (flags & 0xe0) throw damaged('gzip header sets reserved flags');
+    const headerEnd = gzipHeaderEnd(bytes, from.at);
+    if (headerEnd >= end - 8) throw damaged('gzip header is incomplete');
+    if (flags & 2 && b2(bytes, headerEnd - 2) !== (crc32(bytes.subarray(from.at, headerEnd - 2)) & 0xffff)) {
+      throw damaged('gzip header checksum does not match');
     }
   }
   return out;

@@ -383,6 +383,49 @@ describe('flightXlsx', () => {
     expect(names).not.toContain('Velocity components');
   });
 
+  it('S7c-b9 gives an escape-shaped stage tab, legend entry and chart ranges the same name', () => {
+    const flight = stagedFlight();
+    flight.branches![0]!.name = 'BT-x0041_'; // the normalized name is already taken
+    flight.branches![1]!.name = 'BT_x0041_';
+    const files = unzipSync(flightXlsx(flight));
+    const names = tabNames(files);
+    expect(names.slice(0, 2)).toEqual(['BT-x0041_', 'BT-x0041__2']);
+    expect(names.every(name => !/_x[\da-f]{4}_/i.test(name))).toBe(true);
+    const chart = strFromU8(files['xl/charts/chart1.xml']!);
+    expect(chart).toContain('<c:v>BT-x0041__2</c:v>');
+    expect(chart).toContain("<c:f>'BT-x0041__2'!$A$2:$A$5</c:f>");
+    expect(chart).toContain("<c:f>'BT-x0041__2'!$B$2:$B$5</c:f>");
+    for (const [path, bytes] of Object.entries(files)) {
+      if (!path.startsWith('xl/charts/chart')) continue;
+      for (const match of strFromU8(bytes).matchAll(/<c:f>'([^']+)'!/g)) expect(names.slice(0, 2)).toContain(match[1]);
+    }
+  });
+
+  it.each([
+    { names: ['BT_x0041', 'BT_x0041'], allocated: ['BT_x0041', 'BT-x0041_2'] },
+    { names: ['Booster', 'Booster'], allocated: ['Booster', 'Booster_2'] },
+    { names: ['Booster', 'BT_X0041_'], allocated: ['Booster', 'BT_X0041_'] },
+  ])('S7c-b9 keeps allocated stage tabs, legends and chart ranges aligned for $names', ({ names, allocated }) => {
+    const flight = stagedFlight();
+    flight.branches![0]!.name = names[0]!;
+    flight.branches![1]!.name = names[1]!;
+    const files = unzipSync(flightXlsx(flight));
+    expect(tabNames(files).slice(0, 2)).toEqual(allocated);
+    for (const [path, bytes] of Object.entries(files)) {
+      if (!path.startsWith('xl/charts/chart')) continue;
+      for (const [, name] of strFromU8(bytes).matchAll(/<c:f>'([^']+)'!/g)) expect(allocated).toContain(name);
+    }
+    const altitude = strFromU8(files['xl/charts/chart1.xml']!);
+    const series = [...altitude.matchAll(/<c:ser>(.*?)<\/c:ser>/gs)].map((match) => match[1]!);
+    expect(series).toHaveLength(2);
+    for (const [i, name] of allocated.entries()) {
+      const last = i === 0 ? 4 : 5;
+      expect(series[i]).toContain(`<c:tx><c:v>${name}</c:v></c:tx>`);
+      expect(series[i]).toContain(`<c:f>'${name}'!$A$2:$A$${last}</c:f>`);
+      expect(series[i]).toContain(`<c:f>'${name}'!$B$2:$B$${last}</c:f>`);
+    }
+  });
+
   it('staged flights: a long group label gives way, the stage name never does', () => {
     // Excel caps a sheet name at 31 characters and xlsx.ts slices the TAIL,
     // so an untrimmed "Force & moment coeffs — Sustainer" (33) lost the stage

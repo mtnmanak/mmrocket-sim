@@ -3,15 +3,22 @@ import type { LaunchConditions } from './launchConditions.js';
 import { validWeatherSnapshot, type WeatherSnapshot } from './weatherSnapshot.js';
 import { validWindLevels, validWindProfileSource } from './windProfile.js';
 
+type AutomaticAir = Pick<LaunchConditions, 'temperatureC' | 'pressureHPa'>;
+
 /** Empirical flight-data collection (open-items §4): provenance only, never a physics or .ork input. */
 export interface RunExportContext {
   appVersion: string;
-  launch: LaunchConditions;
+  // Older runs can omit these fields after undoing a weather receipt.
+  launch: Omit<LaunchConditions, keyof AutomaticAir> & Partial<AutomaticAir>;
   weather: WeatherSnapshot | null;
 }
 
 export function runExportContext(launch: LaunchConditions, weather: WeatherSnapshot | null = null): RunExportContext {
-  return structuredClone({ appVersion: APP_VERSION, launch, weather });
+  return structuredClone({
+    appVersion: APP_VERSION,
+    launch: { ...launch, temperatureC: launch.temperatureC ?? null, pressureHPa: launch.pressureHPa ?? null },
+    weather,
+  });
 }
 
 export function validRunExportContext(value: unknown): value is RunExportContext {
@@ -22,10 +29,7 @@ export function validRunExportContext(value: unknown): value is RunExportContext
   for (const key of ['launchRodLengthM', 'launchRodAngleDeg', 'windAverage', 'windStdDev', 'launchAltitudeM', 'latitudeDeg']) {
     if (typeof launch[key] !== 'number' || !Number.isFinite(launch[key])) return false;
   }
-  for (const key of ['temperatureC', 'pressureHPa']) {
-    if (launch[key] !== null && (typeof launch[key] !== 'number' || !Number.isFinite(launch[key]))) return false;
-  }
-  for (const key of ['longitudeDeg', 'launchRodAimDeg', 'timeStepS', 'maxFlightTimeS']) {
+  for (const key of ['temperatureC', 'pressureHPa', 'longitudeDeg', 'launchRodAimDeg', 'timeStepS', 'maxFlightTimeS']) {
     if (launch[key] != null && (typeof launch[key] !== 'number' || !Number.isFinite(launch[key]))) return false;
   }
   if (launch['launchGuideAllowance'] !== undefined && typeof launch['launchGuideAllowance'] !== 'boolean') return false;

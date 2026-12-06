@@ -7,7 +7,7 @@ import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import type { SimRun } from './simReport.js';
 import { buildFlightDataBundle, flightDataBundleContents } from './flightDataBundle.js';
 import { runExportContext } from './runExportContext.js';
-import type { WeatherSnapshot } from './weatherSnapshot.js';
+import { undoApply, validWeatherSnapshot, type WeatherSnapshot } from './weatherSnapshot.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import type { WindProfileSource } from './windProfile.js';
 import { exportConfigs } from './exportAssembly.js';
@@ -25,6 +25,27 @@ const input = () => ({ design: { name: 'Test', tree: defaultTree(),
 const filesOf = (x = input()) => unzipSync(buildFlightDataBundle(x).bytes);
 
 describe('flight-data bundle', () => {
+  it.each([false, true])('S7d-b6 retains launch provenance after legacy weather Undo (old capture: %s)', oldCapture => {
+    const x = input();
+    const receipt = validWeatherSnapshot({
+      v: 1, provider: 'open-meteo', endpoint: 'forecast', model: 'best_match',
+      place: { label: 'Pad', latitudeDeg: 40, longitudeDeg: -119, method: 'coordinates' },
+      grid: { latitudeDeg: 40, longitudeDeg: -119 }, demElevationM: null, forAltitudeM: 0,
+      timezone: 'UTC', validUnix: 1700000000, retrievedAt: '2023-11-14T22:13:20Z',
+      fetched: { temperatureC: 20, pressureHPa: 1000, windSpeedMs: null, windGustMs: null, windFromDeg: null },
+      applied: { temperatureC: 20, pressureHPa: 1000 }, before: {},
+    });
+    expect(receipt).not.toBeNull();
+    const launch = undoApply({ ...x.design.launch, temperatureC: 20, pressureHPa: 1000 }, receipt!);
+    const captured = runExportContext(launch);
+    const exportContext = oldCapture ? { ...captured, launch } : captured;
+    const files = filesOf({ ...x, run: { ...x.run, exportContext } });
+    const context = JSON.parse(strFromU8(files['launch-and-weather.json']!));
+    expect(context).toMatchObject({ launch: { launchAltitudeM: launch.launchAltitudeM }, weather: null });
+    if (!oldCapture) expect(context.launch).toMatchObject({ temperatureC: null, pressureHPa: null });
+    expect(JSON.parse(strFromU8(files['manifest.json']!)).launchAndWeather).toBe('recorded with selected run');
+  });
+
   it('reports nozzle differences passed through the shared Save assembler', () => {
     const x = input();
     const stage = x.design.tree.components[0]!;
