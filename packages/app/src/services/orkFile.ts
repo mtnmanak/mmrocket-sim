@@ -6,7 +6,7 @@ import { finRootChord } from '../tree/finTab.js';
 import { readDesignProvenance, writeDesignProvenance } from './designProvenance.js';
 import { importedEjectionDelay } from './ejectionDelay.js';
 import { cleanDocumentMaterials, readDocumentMaterials } from './documentMaterials.js';
-import { extensionXmlBySimulation, hasSimulationExtensions, preserveSimulationExtensions, preservedSimulationExtensions, simulationScalarText } from './orkExtensions.js';
+import { extensionXmlBySimulation, hasSimulationExtensions, preserveSimulationExtensions, preservedSimulationExtensions, simulationConfigId } from './orkExtensions.js';
 import { tubeHoleMarks } from '../tree/tubeHoles.js';
 import { captureStageMass, completeStageMass, replaceStageMass } from './stageMassOverrides.js';
 import { configUuid, MAX_ORK_CONFIGURATIONS, snapshotLoadedConfig } from './configSnapshot.js';
@@ -20,7 +20,7 @@ import type { ComponentNode, ComponentPosition, ComponentType, EngineWarning, Mo
 import {
   canonicalRodAimDeg, DEFAULT_TIME_STEP_S, flownGeodeticMethod, importLaunchValue, KERNEL_DEFAULT_LONGITUDE_DEG,
   flownMaxFlightTimeS, DEFAULT_MAX_FLIGHT_TIME_S, MAX_FLIGHT_TIME_S_RANGE, LATITUDE_DEG_RANGE, LONGITUDE_DEG_RANGE,
-  PANEL_TIME_STEP_FLOOR_S, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE, WIND_MS_RANGE, type LaunchConditions,
+  PANEL_TIME_STEP_CEILING_S, PANEL_TIME_STEP_FLOOR_S, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE, WIND_MS_RANGE, type LaunchConditions,
 } from './launchConditions.js';
 import { asStageNodes, freshId, nameOr, nozzleStages } from '../tree/treeModel.js';
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
@@ -2002,6 +2002,15 @@ export const fmtStepS = (s: number, against?: number): string => {
     ? `just ${s < against ? 'below' : 'above'} ${value}` : value;
 };
 
+export function oversizedTimeStepText(step: number): string {
+  const value = fmtStepS(step, PANEL_TIME_STEP_CEILING_S);
+  return value.startsWith('just ')
+    ? `a time step just above the ${fmtStepS(PANEL_TIME_STEP_CEILING_S)} s maximum`
+    : `a time step of ${value} s`;
+}
+
+export const ORK_PARTIAL_MOTOR_FLIGHT_NOTE = 'This .ork leaves out an app flight because its configuration also names a motor the app could not load. The motor reference is still saved.';
+
 /**
  * The envelope an imported `<atmosphere>` is believed inside: EXACTLY the
  * bounds the Temperature and Station pressure fields enforce on a human —
@@ -2096,11 +2105,6 @@ function readWindProfile(cond: XmlElement, launch: Partial<LaunchConditions>, no
   // NaN is reserved for an unusable profile; the inactive average block cannot
   // supply a bearing for a profile rotated in a different frame.
   return referenceFrom;
-}
-
-/** IDs are opaque keys: whitespace distinguishes configurations, as in attributes. */
-function simulationConfigId(sim: XmlElement, notes?: string[]): string | null {
-  return simulationScalarText(sim, ':scope > conditions > configid', notes);
 }
 
 function simulationForConfig(doc: XmlDocument, chosenConfigId?: string | null, notes?: string[]) {
@@ -2379,10 +2383,10 @@ function readLaunchConditions(
 
   let step = num(condEl, 'timestep', NaN, notes);
   if (Number.isFinite(step) && step > 0) {
-    // Eight relative ULPs at a floor are serialization/arithmetic residue,
+    // Small differences at a field boundary are serialization/arithmetic residue,
     // not a request for a different integration ceiling.
-    for (const floor of [PANEL_TIME_STEP_FLOOR_S, MIN_IMPORTED_TIME_STEP_S]) {
-      if (noticeEqual(step, floor)) step = floor;
+    for (const bound of [PANEL_TIME_STEP_FLOOR_S, MIN_IMPORTED_TIME_STEP_S, PANEL_TIME_STEP_CEILING_S]) {
+      if (noticeEqual(step, bound)) step = bound;
     }
     // The file's step is a CEILING on an adaptive step, not the step itself —
     // the RK4 stepper already shortens it wherever the flight is changing fast,
@@ -2412,8 +2416,11 @@ function readLaunchConditions(
     // keep the panel's hard floor: a step the field cannot show or re-enter
     // never reaches the engine.
     const floorS = ourOwnFile ? PANEL_TIME_STEP_FLOOR_S : MIN_IMPORTED_TIME_STEP_S;
-    launch.timeStepS = Math.max(step, floorS);
-    if (step < PANEL_TIME_STEP_FLOOR_S) {
+    launch.timeStepS = Math.min(PANEL_TIME_STEP_CEILING_S, Math.max(step, floorS));
+    if (step > PANEL_TIME_STEP_CEILING_S) {
+      cautionNote(notes, 'I24.timestep',
+        `This design's simulation asks for ${oversizedTimeStepText(step)}. The browser’s Time step is set to ${fmtStepS(PANEL_TIME_STEP_CEILING_S)} s, the field maximum.`);
+    } else if (step < PANEL_TIME_STEP_FLOOR_S) {
       // Below the panel's floor there is no "set it back" — NumField refuses
       // anything under 0.01 — so a note promising restoration would promise
       // the impossible. Say what the file asked for and why it stops here.
@@ -2512,6 +2519,8 @@ export interface OrkExportMotor {
   padMassKg?: number;
   /** An unmatched reference's RockSim "every delay" (OrkMotorRef.rktEveryDelay): .rkt writes −1. */
   rktEveryDelay?: true;
+  /** A file reference that was preserved without a loaded motor. Used only by the writer. */
+  unresolvedReference?: true;
   /**
    * The motor is on Auto (optimal) delay (MotorMeta.autoDelay), which neither
    * format can hold. A .rkt writes RockSim's "every delay" (−1) for a motor
@@ -2944,6 +2953,7 @@ export function exportOrk({
       : writeConfigs[0]!.id);
   const lines: string[] = [];
   const emit = (depth: number, s: string) => lines.push('  '.repeat(depth) + s);
+  const configsWithUnresolvedMotors = new Set<string>();
 
   const material = (depth: number, node: ComponentNode, kind: 'bulk' | 'surface' | 'line' = 'bulk') => {
     if (kind === 'bulk') {
@@ -3236,6 +3246,7 @@ export function exportOrk({
     emit(depth + 1, `<overhang>${overhangM}</overhang>`);
     for (const c of withMotor) {
       const m = c.motors[nodeId!]!;
+      if (m.unresolvedReference) configsWithUnresolvedMotors.add(c.id);
       emit(depth + 1, `<motor configid="${escapeXmlAttr(c.id)}">`);
       if (m.exMotorId !== undefined) emit(depth + 2, `<${EX_MOTOR_ID_TAG}>${escapeXml(m.exMotorId)}</${EX_MOTOR_ID_TAG}>`);
       // Desktop element order (RocketComponentSaver): type, manufacturer,
@@ -4009,8 +4020,11 @@ export function exportOrk({
       // App flights have passed the caller's design/motor/conditions checks.
       // Imported historical summaries retain OUTDATED in desktop's loader:
       // preserving numbers does not assert they match the current design.
-      const fd = (flightData && Object.hasOwn(flightData, c.id) ? flightData[c.id] : undefined)
+      const candidate = (flightData && Object.hasOwn(flightData, c.id) ? flightData[c.id] : undefined)
         ?? (c.id === defaultId ? flightDataDefault : undefined);
+      const partial = candidate && !candidate.importedSummary && configsWithUnresolvedMotors.has(c.id);
+      const fd = partial ? undefined : candidate;
+      if (partial && !notes?.includes(ORK_PARTIAL_MOTOR_FLIGHT_NOTE)) notes?.push(ORK_PARTIAL_MOTOR_FLIGHT_NOTE);
       const fdAttrs = flightDataAttrs(fd);
       // The app flew all stages, so its results cannot validate an inactive-stage configuration.
       const hasInactiveStage = numberedStages.some((s) => c.stageActiveness?.[s.id!] === false);

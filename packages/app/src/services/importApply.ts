@@ -11,7 +11,7 @@ import { restoreExMotors, type ExMotor } from './exMotors.js';
 import { bundledDigestOwners, type RepairedMotorSpec } from './thrustcurve.js';
 import { launchFieldLabels } from './formatLoss.js';
 import type { RocketTree } from '@online-openrocket/engine';
-import type { MountMotor, SavedConfig } from '../model/design.js';
+import type { FlightTree, MountMotor, SavedConfig } from '../model/design.js';
 import { savedConfigLabel } from '../model/design.js';
 import { namedBatchMounts } from './batchLoadout.js';
 import { DEFAULT_MAX_FLIGHT_TIME_S, DEFAULT_TIME_STEP_S, flownMaxFlightTimeS, type LaunchConditions } from './launchConditions.js';
@@ -30,7 +30,8 @@ import {
   reconcileAllIncludedMotors, type AttachedMotor, type StatedWeightText,
 } from './statedLaunchWeight.js';
 import { stageMotors, type StageMotors } from './nozzleFollow.js';
-import { inactiveStageNames, resolveFlightState } from './flightState.js';
+import { inactiveStageNames, resolveFlightState, sparsify } from './flightState.js';
+import { resolveRktStaging, type RktImportResult } from './rocksimFile.js';
 import { inactiveStagesDisclosure } from './runConfiguration.js';
 import {
   appendNotes, carryFlags, cautionNote, groupText, noteFlags, renameNote, tierLines, type ImportNote, type NoteGroup,
@@ -75,6 +76,7 @@ import {
  */
 export type ImportedDesign = Pick<OrkTreeImportResult, 'name' | 'hasRocketName' | 'tree' | 'motors' | 'notes' | 'noteTiers' | 'expand' | 'launch' | 'launchSiteRefused' | 'measured' | 'longitudeCheck' | 'embeddedExMotors'>
   & Partial<Pick<OrkImportResult, 'configs' | 'chosenConfigId' | 'configSources' | 'configNotes' | 'configLaunch' | 'configLabelNotes' | 'storedSimulations' | 'desktopPredictions' | 'newerFormat'>>
+  & Pick<RktImportResult, 'rktStaging'>
   // RASAero files carry a Mach-Alt table; the drag panel offers it as a
   // sweep condition so a user can reproduce tunnel-matched Reynolds.
   & {
@@ -402,6 +404,23 @@ export interface ImportPlan {
   shrouds: ShroudCandidate[];
 }
 
+/** Apply RockSim-derived tuples to fresh motor/reference maps and the sparse config layer. */
+export function applyRktIgnitions(tree: FlightTree, derived: NonNullable<SavedConfig['ignitions']>,
+  motors: Record<string, MountMotor>, unmatchedRefs?: Record<string, OrkMotorRef>, overrides?: SavedConfig['ignitions'],
+): NonNullable<SavedConfig['ignitions']> {
+  const ignitions = lookupTable({ ...overrides });
+  for (const [id, ignition] of Object.entries(derived)) {
+    const fallback = ownEntry(tree.ignitionDefaults, id);
+    if (!fallback || sparsify(fallback, ignition)) ignitions[id] = ignition;
+    else delete ignitions[id];
+    const motor = ownEntry(motors, id);
+    if (motor) motors[id] = { ...motor, ignition };
+    const ref = ownEntry(unmatchedRefs, id);
+    if (ref && unmatchedRefs) unmatchedRefs[id] = { ...ref, ignitionEvent: ignition.event, ignitionDelay: ignition.delay };
+  }
+  return ignitions;
+}
+
 /**
  * Everything an open decides once its motors are resolved. `launch` is the
  * panel's conditions as they stand AFTER the last await (App's launch mirror),
@@ -470,7 +489,8 @@ export function planImport(
     else { openNotes.push(openNote); infoNotes.push(infoNote); }
   }
   // Loaded but not what the file confirmed — substituted (D7 I12).
-  for (const t of unconfirmedNotes(openNotes)) cautionNote(notes, 'I12.motor-unconfirmed', t);
+  const unconfirmed = unconfirmedNotes(openNotes);
+  for (const t of unconfirmed) cautionNote(notes, 'I12.motor-unconfirmed', t);
   // Stage B: every configuration in the file becomes a ready-to-apply
   // preset, matched in the same pass. Only the APPLIED config's notes
   // surface — a preset's failures are reported if/when it is applied.
@@ -480,9 +500,13 @@ export function planImport(
   // applies only nozzle and mass state; flight layers remain independent.
   // `let`, because the stated-launch-weight reconcile below may rewrite a
   // stage's overrides once the applied configuration's motors are known.
+  const noteCountBeforeRepair = notes.length;
   let importedTree = normalizeTree(imported.tree, notes, { units: ctx.units });
+  const treeRepaired = notes.length > noteCountBeforeRepair;
   if (pick) importedTree = configOntoTree(importedTree, pick.cfg);
   const nextConfigs: SavedConfig[] = [];
+  let padMassTrouble = false;
+  let stagingTrouble = false;
   for (const cfg of imported.configs ?? []) {
     const cfgMotors: Record<string, MountMotor> = lookupTable({});
     const unmatched: string[] = [];
@@ -524,6 +548,7 @@ export function planImport(
       const primary = primaryMountOf(importedTree, Object.keys(cfg.motors));
       if (!primary) {
         if (cfg.id === chosenId) {
+          padMassTrouble = true;
           cautionNote(notes, 'I16.pad-mass-dropped', `This file's weighed pad mass (${massText(padMassKg)}) has no motor to attach to in configuration`
             + ` “${noteField(cfg.name ?? cfg.id)}” and was not kept — re-enter it under the motor you weigh with.`);
         }
@@ -539,6 +564,7 @@ export function planImport(
           const ref = cfgUnmatchedRefs[primary];
           cfgUnmatchedRefs[primary] = { ...ref, padMassKg };
           if (cfg.id === chosenId) {
+            padMassTrouble = true;
             const named = namedBatchMounts(motorMounts(importedTree).map(m => ({ id: m.id!, mountName: mountName(m) })),
               ctx.mountName, ctx.boundNumberedMountName)
               .find(m => m.id === primary)?.mountName ?? mountName(findNode(importedTree, primary));
@@ -553,8 +579,26 @@ export function planImport(
         }
       }
     }
+    const staged = imported.rktStaging && resolveRktStaging(imported.rktStaging, cfg, cfgMotors);
+    let ignitions = cfg.ignitions;
+    if (staged) {
+      ignitions = applyRktIgnitions(importedTree, staged.ignitions, cfgMotors, cfgUnmatchedRefs, ignitions);
+      if (cfg.id === chosenId) {
+        Object.assign(nextMotors, cfgMotors);
+        Object.assign(nextUnmatchedRefs, cfgUnmatchedRefs);
+        const index = notes.findIndex(n => staged.previousNotes.includes(n));
+        for (const previous of staged.previousNotes) {
+          const at = notes.indexOf(previous);
+          if (at >= 0) notes.splice(at, 1);
+        }
+        notes.splice(index < 0 ? notes.length : index, 0, ...staged.notes);
+        const flags = noteFlags(staged.notes);
+        carryFlags(notes, flags);
+        stagingTrouble = flags.some(line => line.tier === 'caution');
+      }
+    }
     nextConfigs.push({
-      ...(cfg.ignitions ? { ignitions: cfg.ignitions } : {}),
+      ...(ignitions ? { ignitions } : {}),
       id: cfg.id, name: cfg.name, isDefault: cfg.isDefault, motors: cfgMotors,
       ...(cfg.motorLoadoutRefusal ? { motorLoadoutRefusal: cfg.motorLoadoutRefusal } : {}),
       ...(cfg.stageMassOverrides ? { stageMassOverrides: cfg.stageMassOverrides } : {}),
@@ -593,28 +637,19 @@ export function planImport(
   // every design that never came from a RASAero file naming an unknown
   // motor.
   //
-  // COUNTED FIRST, and that is not incidental. `motorTrouble` below is
-  // "did anything push a note beyond the load line and the importer's own?",
-  // and it decides whether the whole box reads as a warning. A stage that
-  // reconciled EXACTLY AS DESIGNED is not a motor needing attention, so
-  // counting after this loop would have made a clean correction paint the
-  // import note orange — the same signal pollution the time-step note is
-  // deliberately counted after (see its comment below). The reconcile's own
-  // severity is ORed in separately, so a reconcile that had to CLEAR an
-  // override still warns. A re-pick is trouble too: the file's own first
-  // choice names a motor this app cannot load.
   for (const config of nextConfigs) {
     if (config.motorLoadoutRefusal && !notes.includes(noteText(config.motorLoadoutRefusal))) {
       cautionNote(notes, 'I12.loadout-refused', noteText(config.motorLoadoutRefusal));
     }
   }
-  for (const warning of motorFitWarnings(importedTree, Object.entries(nextMotors), ctx.units, ctx.mountName,
-    { boundNumberedName: ctx.boundNumberedMountName })) {
+  const fitWarnings = motorFitWarnings(importedTree, Object.entries(nextMotors), ctx.units, ctx.mountName,
+    { boundNumberedName: ctx.boundNumberedMountName });
+  for (const warning of fitWarnings) {
     cautionNote(notes, 'I12.motor-fit', warning.message);
   }
   importedTree = refreshFileMotorIds(importedTree, [nextMotors, ...nextConfigs.map(c => c.motors)]);
-  const motorTrouble = pick !== null || notes.length > 1 + readerNotes.length
-    || nextConfigs.some(c => !!c.motorLoadoutRefusal);
+  const motorTrouble = pick !== null || Object.keys(nextUnmatchedRefs).length !== 0 || unconfirmed.length !== 0
+    || fitWarnings.length !== 0 || padMassTrouble || stagingTrouble || nextConfigs.some(c => !!c.motorLoadoutRefusal);
   // audit 2026-10-11, S7c-1: retained launch settings do not need motor attention.
   // The previous design's conditions stay, off-screen (D7 I24).
   if (keptLaunch) cautionNote(notes, 'I24.launch-retained', keptLaunch);
@@ -631,9 +666,7 @@ export function planImport(
   // FILE carries a sub-default step, so a step typed into the panel was
   // being replaced with nothing on screen to say so. Compared as effective
   // values — blank and 0.05 both fly the default, and that non-change is
-  // not worth a sentence. Counted AFTER motorTrouble, which is computed up at
-  // the reconcile loop and must keep meaning "a motor needs the user's
-  // attention", not this.
+  // not worth a sentence. This change does not require motor attention.
   //
   // Says what will be FLOWN, never "the file sets" — imported.launch.timeStepS
   // is already past the importer's clamp, so a file asking for 0.005 arrives
@@ -692,7 +725,7 @@ export function planImport(
     // when every motor matched. Extensions also warn: omitting their behavior
     // can change the flight's numbers. Other reader notes retain their severity.
     note: { text: notes.join('\n'), severity: imported.newerFormat || hasSimulationExtensions(imported.tree)
-      || motorTrouble || spent.severity === 'warn' ? 'warn' : 'info',
+      || motorTrouble || treeRepaired || spent.severity === 'warn' ? 'warn' : 'info',
       ...(imported.expand ? { expand: true } : {}),
       group: { heading: notes[0]!, lines: tierLines(notes.slice(1), noteFlags(notes)).filter((l) => l.text !== '') } },
     // Hand-rolled shrouds (1-fin freeform sets named like "Camera Shroud")

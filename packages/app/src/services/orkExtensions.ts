@@ -5,11 +5,15 @@ import { cautionNote } from './importNotes.js';
 import { replayXml, xmlRawText } from './xmlUtil.js';
 
 /** Shared with launch selection: configuration keys retain their whitespace. */
-export function simulationScalarText(sim: XmlElement, selector: string, notes?: string[]): string | null {
+function simulationScalarText(sim: XmlElement, selector: string, notes?: string[], whitespaceIsText = false): string | null {
   return xmlRawText(sim, selector, field => {
     const note = `Invalid <${noteField(field.tagName)}> value in a simulation; the previous or default setting was kept.`;
     if (notes && !notes.includes(note)) cautionNote(notes, 'I04.enum', note);
-  });
+  }, whitespaceIsText);
+}
+
+export function simulationConfigId(sim: XmlElement, notes?: string[]): string | null {
+  return simulationScalarText(sim, ':scope > conditions > configid', notes, true);
 }
 
 /** Separate from the inflated-file cap: retained opaque payload survives autosave.
@@ -172,14 +176,11 @@ export function preserveSimulationExtensions(
     + `(${[...kinds].join(', ')}): the app keeps them when you save as .ork but does not run them; flights here run without them.`
     + (enabled ? ` ${enabled} script${enabled === 1 ? ' is' : 's are'} enabled in the file: desktop OpenRocket would run `
       + `them if trusted on that computer; the app's numbers may differ.` : ''));
-  // IDs and names keep their whitespace; only leaf scalars belong to the simulation.
-  const scalarText = (sim: XmlElement, selector: string): string | null => simulationScalarText(sim, selector, notes);
-  const firstId = sims[0] ? scalarText(sims[0], ':scope > conditions > configid') || null : null;
+  const configIds = sims.map(sim => simulationConfigId(sim, notes));
   const groups = sims.map((sim, i): ExtensionSimulation => ({
-    configId: scalarText(sim, ':scope > conditions > configid') || chosenConfigId,
-    ...(!hasConfigurations && (scalarText(sim, ':scope > conditions > configid') || null) === firstId
-      ? { defaultSimulation: true } : {}),
-    name: scalarText(sim, ':scope > name'),
+    configId: configIds[i] ?? chosenConfigId,
+    ...(!hasConfigurations && configIds[i] === configIds[0] ? { defaultSimulation: true } : {}),
+    name: simulationScalarText(sim, ':scope > name', notes),
     xml: retained[i]!,
   }));
   // Retain non-extension siblings sharing an id as separate simulations too:

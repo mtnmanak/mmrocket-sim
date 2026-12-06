@@ -474,7 +474,8 @@ export function App() {
   const flightEdit = useRef<{ owner: 'default' | 'detached' | { configId: string }; committed: boolean; cancel: () => void } | null>(null);
   const motorAnswerRevision = useRef<object>({});
   const restoringMotors = useRef<Record<string, MountMotor> | null>(null);
-  const [openMotorQuestion, setOpenMotorQuestion] = useState<{ identities: OpenMotorIdentity[]; openId: number; generation: number; acceptedLines: string[] } | null>(null);
+  const [openMotorQuestion, setOpenMotorQuestion] = useState<{ identities: OpenMotorIdentity[]; openId: number; generation: number;
+    acceptedLines: string[]; rocksim?: Pick<ImportedDesign, 'rktStaging' | 'configs'> } | null>(null);
   // The design tree and its undo/redo history (hooks/useTreeHistory.ts, audit
   // 2026-09-22 extraction #4). `onRestore` and `blocked` are read at call time,
   // so they may name what is declared further down. A tree off the stack is
@@ -2733,14 +2734,14 @@ export function App() {
     const key = provenanceKeyOf({ tree: resolved, physicsKey: physicsKeyOf(resolved.components),
       assigned, refusedMountIds, hardwareDeltaKg, launch, aero: { aeroMode, effectiveKbf, autoSupersonic } });
     return assembleFlightExportInput({
-    runs, importedDocument, savedConfigs, activeConfigId, assigned, refusedMountIds, mounts, provenanceKey: key,
+    runs, importedDocument, savedConfigs, activeConfigId, assigned, unmatchedRefs, refusedMountIds, mounts, provenanceKey: key,
     aeroMode, effectiveKbf, autoSupersonic, hardwareDeltaKg, tree: exportFlightTree, detachedOverrides, mountMotors, launch,
     measuredDryMassKg: measured.massKg, publishedExit,
     }, exportHardwareCache.current);
   };
   const flightExportInput = useMemo(() => makeFlightExportInput(),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the factory's data inputs, not its per-render identity
-    [runs, importedDocument, savedConfigs, activeConfigId, assigned, refusedMountIds, mounts,
+    [runs, importedDocument, savedConfigs, activeConfigId, assigned, unmatchedRefs, refusedMountIds, mounts,
     aeroMode, effectiveKbf, autoSupersonic, hardwareDeltaKg, exportFlightTree, detachedOverrides, mountMotors, launch, measured.massKg, publishedExit, flightTree.components, stageMotorLoadout]);
   // Share one Auto-delay pass and the per-configuration cache across save,
   // loss previews and autosave. Name and notes edits keep the same inputs.
@@ -2840,8 +2841,9 @@ export function App() {
     await loadNozzleDb();
     const exportInput = makeFlightExportInput();
     const flown = flownAutoDelays(exportInput);
+    const flightNotes: string[] = [];
     return { ...prepareOrkExport({ snapshot, assigned, unmatchedRefs, exLibrary: loadExMotorIdentities,
-      flown, flightData: flightDataForExportPure(exportInput, flown), context }), snapshot };
+      flown, flightData: flightDataForExportPure(exportInput, flown, flightNotes), flightNotes, context }), snapshot };
   };
 
   /**
@@ -3282,6 +3284,7 @@ export function App() {
       const identities = collectOpenMotorIdentities(imported, resolved, plan.snapshot);
       setOpenMotorQuestion(identities.length ? {
         identities, openId, generation: documentGeneration.current, acceptedLines,
+        ...(imported.rktStaging ? { rocksim: { rktStaging: imported.rktStaging, configs: imported.configs } } : {}),
       } : null);
       const storedCount = imported.storedSimulations?.length ?? 0;
       setImportedDocument(summaryDocument(imported));
@@ -4751,8 +4754,9 @@ export function App() {
         <OpenMotorDialog key={openMotorQuestion.openId} identities={openMotorQuestion.identities}
           onLater={() => setOpenMotorQuestion(null)}
           onApply={async choices => {
-            const { identities, generation } = openMotorQuestion;
-            const next = await applyOpenMotorChoices({ tree, mountMotors, savedConfigs, unmatchedRefs }, activeConfigId, identities, choices, undefined, prefs.units);
+            const { identities, generation, acceptedLines, rocksim } = openMotorQuestion;
+            const next = await applyOpenMotorChoices({ tree, mountMotors, savedConfigs, unmatchedRefs },
+              activeConfigId, identities, choices, undefined, prefs.units, rocksim);
             if (documentGeneration.current !== generation) return;
             // The chosen motor and its back-out are one undo step (audit 2026-10-11, S2-2).
             const chosenTree = refreshOpenMotorFileIds(treeRef.current, next, activeConfigId, identities);
@@ -4768,13 +4772,14 @@ export function App() {
             });
             setOpenMotorQuestion(null);
             setFileNoteState(prev => {
-              if (!prev && !fitNotes.length) return null;
+              if (!prev && !fitNotes.length && !next.stagingNotes?.lines.length) return null;
               // @atestani TRF #162, Eric 2026-10-06: edit the CURRENT notice,
               // preserving embedded-EX/storage lines and literal dollars in names.
               // Its group loses the same lines and gains the reconcile's, each
               // keeping its tier (D7 §4).
-              const group = withoutLines(prev ? groupOf(prev) : { lines: [] }, new Set(openMotorQuestion.acceptedLines));
-              const lines = [...group.lines.filter(line => line.kind !== 'I12.motor-fit'), ...fitNotes,
+              const group = withoutLines(prev ? groupOf(prev) : { lines: [] },
+                new Set([...acceptedLines, ...(next.stagingNotes?.previousNotes ?? [])]));
+              const lines = [...group.lines.filter(line => line.kind !== 'I12.motor-fit'), ...(next.stagingNotes?.lines ?? []), ...fitNotes,
                 ...tierLines(spent.notes, noteFlags(spent.notes))];
               const severity = highestTier(lines) === 'information'
                 && !lines.some(line => line.text.startsWith('Warning: this file uses format ')) ? 'info' : 'warn';

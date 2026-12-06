@@ -3,7 +3,8 @@ import type { RocketTree } from '@online-openrocket/engine';
 import { restoredWarnings, storedWarnings } from './storedWarnings.js';
 import { delayMountsOf, readDelay, resolutionMatchesPolicy, type DelayResolution } from './autoDelaySolver.js';
 import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
-import type { OrkImportResult, OrkExportFlightData } from './orkFile.js';
+import type { OrkImportResult, OrkExportFlightData, OrkMotorRef } from './orkFile.js';
+import { ORK_PARTIAL_MOTOR_FLIGHT_NOTE } from './orkFile.js';
 import { expectedDelayMountsOf, motorDataKeyOf, motorDataKeysMatch, runCarriesNozzleStamp, runCarriesPhysicsRevision, runMatchesModel, type SimRun } from './simReport.js';
 import { lookupTable } from './xmlUtil.js';
 import { createWarningMergeBudget, mergeImportedWarnings, summaryOf, summaryFingerprint, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
@@ -230,6 +231,8 @@ export interface FlightDataForExportInput {
   activeConfigId: string | null;
   /** The live working set, used for the ACTIVE configuration. */
   assigned: readonly [string, MountMotor][];
+  /** Working unresolved references take precedence over the stored active set. */
+  unmatchedRefs?: Readonly<Record<string, OrkMotorRef>>;
   /**
    * The build's refusals: mounts of the working set Launch left off the
    * rocket (App's `refusedMountIds`). For the ACTIVE configuration only,
@@ -370,7 +373,7 @@ export function flownAutoDelays(input: FlightDataForExportInput): Record<string,
 }
 
 export function flightDataForExport(
-  input: FlightDataForExportInput, autoDelays = flownAutoDelays(input),
+  input: FlightDataForExportInput, autoDelays = flownAutoDelays(input), notes?: string[],
 ): Record<string, OrkExportFlightData> {
   const out = lookupTable<OrkExportFlightData>({});
   for (const r of input.runs) {
@@ -388,6 +391,14 @@ export function flightDataForExport(
       const named = mm.meta.autoDelay ? ownEntry(ownEntry(autoDelays, r.flightConfigId!), id) ?? mm.spec.ejectionDelay : mm.spec.ejectionDelay;
       return readDelay(resolution.mounts.find((m) => m.mountId === id)!.flownDelay) === named;
     })) continue;
+    const active = r.flightConfigId === input.activeConfigId;
+    const cfg = input.savedConfigs.find(c => c.id === r.flightConfigId);
+    const refs = active ? input.unmatchedRefs : cfg?.unmatchedRefs;
+    if (Object.keys(refs ?? {}).some(id => input.mountIds.includes(id)
+      && !(active ? input.assigned.some(([mount]) => mount === id) : Object.hasOwn(cfg?.motors ?? {}, id)))) {
+      if (notes && !notes.includes(ORK_PARTIAL_MOTOR_FLIGHT_NOTE)) notes.push(ORK_PARTIAL_MOTOR_FLIGHT_NOTE);
+      continue;
+    }
     out[r.flightConfigId] = summaryOf(r);
   }
   // Preserve imported historical summaries only as a fallback for a surviving

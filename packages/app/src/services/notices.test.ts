@@ -247,6 +247,15 @@ describe('designNotices', () => {
   });
 
   describe('a nozzle exit wider than the motors in its stage', () => {
+    it('S7b-8 excludes a refused mount and counts an installed Never-ignition mount', () => {
+      const tree = design(35);
+      tree.components[0]!.children![0]!.children!.push({ type: 'innertube', id: 'other', length: 0.2 });
+      const motor = mm(spec('H128', 29));
+      const assigned: NoticeInput['assigned'] = [['mount', motor], ['other', { ...motor, ignition: { event: 'never', delay: 0 } }]];
+      expect(designNotices(quiet({ tree, assigned }), dismissers())).toEqual([]);
+      const notices = designNotices(quiet({ tree, assigned, motorFailures: [{ mountId: 'other', text: 'Refused' }] }), dismissers());
+      expect(notices.find(n => n.id === 'nozzle-oversize:sus')?.text).toContain('29 mm casing');
+    });
     it('is checked against the design and the motors actually loaded, keyed per stage, as a warning', () => {
       const n = one({ tree: design(60), assigned: [['mount', mm(spec('H128', 29))]] });
       expect(n).toMatchObject({ id: 'nozzle-oversize:sus', severity: 'warn' });
@@ -306,7 +315,7 @@ describe('designNotices', () => {
     }), dismissers());
     expect(out.map((n) => n.id)).toEqual([
       'build-error', 'motor-failed:mount', 'curve-repair:mount', 'stale-session', 'timestep-migrated',
-      'pad-mass-moved', 'nozzle-oversize:sus', 'file-note', 'runs-evicted',
+      'pad-mass-moved', 'file-note', 'runs-evicted',
     ]);
   });
 });

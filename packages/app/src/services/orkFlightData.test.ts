@@ -10,6 +10,7 @@ import { DEFAULT_CONDITIONS } from '../components/LaunchPanel.js';
 import { createLoadedConfig, deleteConfig } from './configSync.js';
 import { orkMotorSet } from './orkExportMotors.js';
 import { runConfigurationHeading, runConfigurationLabel } from './runConfiguration.js';
+import { checkFormatLoss } from './formatLoss.js';
 
 /**
  * SIX INDEPENDENT REFUSAL RULES, none of which had a test until this function
@@ -78,6 +79,58 @@ const base = (over: Partial<FlightDataForExportInput> = {}): FlightDataForExport
 
 const ids = (over: Partial<FlightDataForExportInput> = {}) =>
   Object.keys(flightDataForExport(base(over)));
+
+it('S1a-1 preserves a live unresolved motor reference and omits the partial app flight', () => {
+  const tree = { components: [{ type: 'stage' as const, children: ['m1', 'm2'].map(id => ({
+    type: 'bodytube' as const, id, motorMount: true, length: 0.3, outerRadius: 0.02, thickness: 0.001,
+  })) }] };
+  const unresolved = { designation: 'Unresolved', manufacturer: 'Custom', diameter: 0.029, length: 0.1, delay: 5 };
+  const write = (id: string, importedSummary = false) => {
+    const motors = orkMotorSet({ records: { m1: MOTOR }, refs: { [id]: unresolved }, tree,
+      configKey: 'c1', exLibrary: () => [], first: 'records' });
+    return exportOrk({ name: 'Partial loadout', tree, launch: DEFAULT_CONDITIONS, motors,
+      configs: [{ ...CONFIG, motors }], activeConfigId: 'c1',
+      flightData: { c1: { ...flightDataForExport(base()).c1!, importedSummary } } });
+  };
+  const partial = write('m2');
+  expect(partial).toContain('<designation>Unresolved</designation>');
+  expect(partial).toContain('<simulation status="notsimulated">');
+  expect(partial).not.toContain('<flightdata');
+  expect(write('deleted-mount')).toContain('<simulation status="uptodate">');
+  expect(write('m1')).toContain('<simulation status="uptodate">');
+  expect(write('m2', true)).toContain('<simulation status="outdated">');
+});
+
+it('S1a-1 saves the carried result and checks format loss against the written loadout', () => {
+  const tree = { components: [{ type: 'stage' as const, children: ['m1', 'm2'].map(id => ({
+    type: 'bodytube' as const, id, motorMount: true, length: 0.3, outerRadius: 0.02, thickness: 0.001,
+  })) }] };
+  const unresolved = { designation: 'Unresolved', manufacturer: 'Custom', diameter: 0.029, length: 0.1, delay: 5 };
+  const unmatchedRefs = { m2: unresolved };
+  const input = { ...base({ tree, mountIds: ['m1', 'm2'] }), unmatchedRefs };
+  const launch = DEFAULT_CONDITIONS;
+  const motors = orkMotorSet({ records: CONFIG.motors, refs: unmatchedRefs, tree,
+    configKey: 'c1', exLibrary: () => [], first: 'records' });
+  const settings = { tree, launch, motors, activeConfigId: 'c1', measured: { massKg: null, cgM: null } };
+  const notes: string[] = [];
+  const flightData = flightDataForExport(input, undefined, notes);
+  expect(notes).toEqual([expect.stringContaining('the app could not load')]);
+  for (const format of ['rkt', 'cdx1'] as const) {
+    const loss = (data: typeof flightData) => checkFormatLoss(format, { ...settings, configs: [CONFIG], flightData: data }).losses;
+    expect(loss(flightData)).not.toContain('Flight summaries, their warnings and simulation provenance are not kept.');
+    expect(loss(flightDataForExport(base()))).toContain('Flight summaries, their warnings and simulation provenance are not kept.');
+  }
+  const importedDocument = { name: 'Partial loadout', storedSimulations: [
+    { name: 'Historical', configId: 'c1', data: { ...summaryOf(RUN), maxAltitude: 456 } },
+  ] };
+  const history = flightDataForExport({ ...input, importedDocument });
+  expect(history.c1).toMatchObject({ importedSummary: true, maxAltitude: 456 });
+  const xml = exportOrk({ ...settings, name: importedDocument.name, configs: [{ ...CONFIG, motors }], flightData: history });
+  expect(xml).toContain('<simulation status="outdated">');
+  expect(importOrk(xml).storedSimulations?.[0]?.data.maxAltitude).toBe(456);
+  expect(flightDataForExport({ ...input, unmatchedRefs: { m1: unresolved, deleted: unresolved } }).c1).toEqual(summaryOf(RUN));
+  expect(flightDataForExport({ ...input, activeConfigId: null, savedConfigs: [{ ...CONFIG, unmatchedRefs }] })).toEqual({});
+});
 
 it('143 excludes legacy batch configuration IDs from ork flight data and Auto-delay reuse', () => {
   expect(ids()).toEqual(['c1']);
@@ -401,7 +454,7 @@ describe('flightDataForExport — the baseline qualifies', () => {
     expect(flightDataForExport({ ...input, savedConfigs: [] })).toEqual({});
   });
 
-  it.each([' c1 ', '\tc1\r\n'])('preserves exact configuration IDs through provenance and re-export (%j)', (paddedId) => {
+  it.each([' c1 ', '\tc1\r\n', ' ', '\t\r\n'])('preserves exact configuration IDs through provenance and re-export (%j)', (paddedId) => {
     const configs = [
       { id: paddedId, name: 'Padded', isDefault: false, motors: {} },
       { id: 'c1', name: 'Plain', isDefault: true, motors: {} },
@@ -419,6 +472,12 @@ describe('flightDataForExport — the baseline qualifies', () => {
     const imported = importOrk(xml);
     expect(imported.configs.map((c) => c.id)).toEqual([paddedId, 'c1']);
     expect(imported.launch?.launchAltitudeM).toBe(200); // Second simulation matches the default exactly.
+    const simulations = xml.match(/<simulation status=[\s\S]*?<\/simulation>/g)!;
+    const selectedPadded = importOrk(xml.replace(' default="true"', '')
+      .replace(/(<motorconfiguration configid="[^"]*")>/, '$1 default="true">')
+      .replace(simulations.join('\n    '), [...simulations].reverse().join('\n    ')));
+    expect(selectedPadded.chosenConfigId).toBe(paddedId);
+    expect(selectedPadded.launch?.launchAltitudeM).toBe(100);
     expect(imported.storedSimulations?.map((s) => s.configId)).toEqual([paddedId, 'c1']);
     const runs = importedSummaryRuns(imported);
     expect(runs.map((r) => [r.flightConfigId, r.flightConfig, r.maxAltitude]))

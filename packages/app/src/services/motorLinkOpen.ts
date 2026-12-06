@@ -6,6 +6,7 @@ import type { DelayHint, MotorLinkParams } from './motorLink.js';
 import { noteField } from './noteField.js';
 import { defaultDelay, delayOptions, type TcMotor } from './thrustcurve.js';
 import type { UnitSelection } from '../prefs/units.js';
+import { fmtStepS } from './orkFile.js';
 
 export interface LinkNote { tier: NoteTier; text: string }
 export type MotorLinkPlan =
@@ -44,6 +45,15 @@ export function planMotorLink(input: {
     { tier: 'information', text: copy.unknown(params.motorId ?? '', input.catalogueDate) }] };
   const delay = chooseLinkDelay(motor, params.delayHint);
   const autoDelay = delayOptions(motor).length === 0;
+  const requested = params.delayHint === 'plugged' ? Infinity : params.delayHint;
+  if (requested !== null && (requested !== delay || autoDelay)) {
+    const setting = (seconds: number) => seconds === Infinity ? 'plugged' : `${fmtStepS(seconds)} s`;
+    const consequence = delay === Infinity
+      ? '. The motor is plugged, so it fires no ejection charge. Recovery that depends on its charge will not deploy.'
+      : `, so the app uses ${autoDelay ? 'Auto (optimal)' : setting(delay)}. If recovery uses the motor’s ejection charge, it can open at a different time.`;
+    notes.push({ tier: 'caution',
+      text: `The link requested ${setting(requested)} for ejection delay. This motor does not offer that setting${consequence}` });
+  }
   // The flight warning strip owns motor-fit advice on every entry path.
   const emptyOthers = input.mountIds.filter(id => id !== mountId && !input.loadedMountIds?.includes(id)).length;
   if (emptyOthers > 0) notes.push({ tier: 'information',

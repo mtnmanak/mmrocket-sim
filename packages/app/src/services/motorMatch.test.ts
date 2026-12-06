@@ -56,6 +56,34 @@ const spec = (designation: string, ejectionDelay: number): MotorSpec => ({
   times: [0, 1], thrusts: [0, 0], masses: [0.02, 0.01], cgX: 0.035, ejectionDelay,
 });
 
+it.each([
+  ['5', '10', true, 5, 10, false],
+  ['', '10', true, 0, 10, false],
+  ['5', '', true, 5, 0, true],
+  ['5', '10', false, 5, 5, false],
+] as const)('S7a-b2 resolves RockSim every-delay against a refreshed row (%j to %j, every %s)',
+  async (before, after, every, parsedDelay, expected, auto) => {
+    const row = MOTOR_DB.find(m => /^[A-Z]\d+$/.test(m.designation))!;
+    const install = (delays: string) => setCatalogueOverlay({
+      baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length,
+      added: [], changed: [{ motorId: row.motorId, before: row, after: { ...row, delays }, fields: ['delays'] }],
+      removed: [], rejected: [],
+    });
+    install(before);
+    const fetchSpec = vi.fn(async (motor: MotorDbEntry, delay: number) => {
+      if (fetchSpec.mock.calls.length === 1) install(after);
+      return spec(motor.designation, delay);
+    });
+    try {
+      const result = await matchImportedMotor(ref({ designation: row.designation, manufacturer: row.manufacturerAbbrev,
+        diameter: 0, length: 0, delay: parsedDelay, ...(every ? { rktEveryDelay: true } : {}),
+        ...(every && !before ? { autoDelay: true } : {}) }), { fetchSpec, exMotors: [] });
+      expect(fetchSpec).toHaveBeenCalledTimes(2);
+      expect(result.motor?.spec.ejectionDelay).toBe(expected);
+      expect(result.motor?.meta.autoDelay === true).toBe(auto);
+    } finally { setCatalogueOverlay(null); }
+  });
+
 describe('in-production motor notice (A30-11)', () => {
   const old = dbEntry({ motorId: 'old', manufacturerAbbrev: 'AeroTech', designation: 'C6W',
     length: 100, totalWeightG: 200, propInfo: 'White Lightning', availability: 'OOP' });
@@ -1272,12 +1300,12 @@ describe('imported EX library matching — @atestani, TRF #162, 2026-10-06', () 
     expect(getLibrary).not.toHaveBeenCalled();
   });
 
-  it('keeps a library EX length disagreement silent without a catalogue alternative', async () => {
-    const ex = { ...enerjet(), length: 100 };
+  it.each([[132, true], [132.01, false], [100, false]] as const)(
+    'S7a-4 matches a library EX of length %s mm only within 5 mm of the file', async (length, fits) => {
+    const ex = { ...enerjet(), length };
     const result = await matchImportedMotor(fileRef(), { catalogue: [], exMotors: [ex], fetchSpec });
-    expect(result.motor?.meta.exMotorId).toBe(ex.motorId);
-    expect(result.openNote).toBeUndefined();
-    expect(result.motor?.openNote).toBe(result.openNote);
+    expect(result.motor?.meta.exMotorId).toBe(fits ? ex.motorId : undefined);
+    if (!fits) expect(result.missing).toBe('database');
   });
 
   it.each([true, false])('does not choose between two imports, catalogue present: %s', async (withCatalogue) => {

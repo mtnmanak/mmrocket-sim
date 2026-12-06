@@ -1329,6 +1329,24 @@ describe('the one-time v0.071 time-step migration fires exactly once', () => {
     expect(s.timeStepClampedFromS).toBe(0.01);
   });
 
+  it('S7b-b3 caps an oversized restored step and records the previous setting', () => {
+    saveSessionDebounced({ ...state(), launch: { ...state().launch, timeStepS: 60 } });
+    vi.runAllTimers();
+    const restored = loadSession()!;
+    expect(restored.launch.timeStepS).toBe(1);
+    expect(restored.treeRestoreNotes?.join(' ')).toMatch(/time step of 60 s.*set to 1 s/);
+  });
+
+  it.each([0.9999999999995, 1.0000000000005, 1.000001])('S7b-b3 describes a restored step near the ceiling (%s)', timeStepS => {
+    saveSessionDebounced({ ...state(), launch: { ...state().launch, timeStepS } });
+    vi.runAllTimers();
+    const restored = loadSession()!;
+    expect(restored.launch.timeStepS).toBe(1);
+    const notes = restored.treeRestoreNotes?.filter(n => n.includes('field maximum')) ?? [];
+    expect(notes).toEqual(timeStepS === 1.000001
+      ? [expect.stringMatching(/time step just above the 1 s maximum/)] : []);
+  });
+
   it('leaves no replaced-step value on a session it did not clamp', () => {
     stampFineStep('0.071');
     const s = loadSession()!;

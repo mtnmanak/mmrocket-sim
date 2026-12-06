@@ -24,6 +24,13 @@ describe('EXF imported file types', () => {
     expect(filterMotors({ ...filter, manufacturers: new Set(['EX', catalogue.manufacturerAbbrev]),
       exSources: new Set(['rse', 'snapshot']) }, motors)).toEqual([catalogue, ...imported.slice(1)]);
   });
+  it('S1c-b9 sorts EX motors by the maker displayed in the Mfr column', () => {
+    const sample = MOTOR_DB[0]!;
+    const zulu = { ...sample, designation: 'A1', manufacturerAbbrev: 'EX', realManufacturer: 'Zulu' };
+    const alpha = { ...sample, designation: 'B2', manufacturerAbbrev: 'EX', realManufacturer: 'Alpha' };
+    expect(sortMotors([zulu, alpha], 'manufacturerAbbrev', 1)).toEqual([alpha, zulu]);
+    expect(sortMotors([zulu, alpha], 'manufacturerAbbrev', -1)).toEqual([zulu, alpha]);
+  });
 
   it('puts a small EX library first and keeps every other maker in count/name order', () => {
     const imported: MotorDbEntry = { ...MOTOR_DB[0]!, motorId: 'ex:small', manufacturerAbbrev: 'EX',

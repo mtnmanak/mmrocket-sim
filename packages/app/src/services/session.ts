@@ -8,12 +8,13 @@ import { isAeroModel, validHybridBand } from './aeroProvenance.js';
 import { sanitizeDesignProvenance } from './designProvenance.js';
 import { sanitizeDocumentMaterials } from './documentMaterials.js';
 import type { ComponentNode, MotorSpec } from '@online-openrocket/engine';
-import { DEFAULT_CONDITIONS, flownMaxFlightTimeS, GEODETIC_METHODS, validStoredLaunchNumber, type LaunchConditions } from './launchConditions.js';
+import { DEFAULT_CONDITIONS, flownMaxFlightTimeS, GEODETIC_METHODS, PANEL_TIME_STEP_CEILING_S, validStoredLaunchNumber, type LaunchConditions } from './launchConditions.js';
 import type { FlightTree, FlightOverrides, MountMotor, SavedConfig } from '../model/design.js';
 import { savedConfigLabel } from '../model/design.js';
 import { shortHash, type MotorMeta } from './simReport.js';
 import { APP_VERSION } from '../version.js';
-import { MIN_IMPORTED_TIME_STEP_S, validDesktopPredictions, type MeasuredFigures, type OrkMotorRef } from './orkFile.js';
+import { fmtStepS, MIN_IMPORTED_TIME_STEP_S, oversizedTimeStepText, validDesktopPredictions, type MeasuredFigures, type OrkMotorRef } from './orkFile.js';
+import { noticeEqual } from '../prefs/units.js';
 import { validWeatherSnapshot, type WeatherSnapshot } from './weatherSnapshot.js';
 import { validWindLevels, validWindProfileSource } from './windProfile.js';
 import { lookupTable } from './xmlUtil.js';
@@ -804,6 +805,13 @@ function readSession(restoreRoot: boolean): SessionState | null {
           && (typeof s.launch.timeStepS !== 'number' || !Number.isFinite(s.launch.timeStepS) || s.launch.timeStepS <= 0)) {
         delete s.launch.timeStepS;
         cautionNote(s.treeRestoreNotes ??= [], 'G04.time-step-reset', 'An unreadable time step was reset to the default.');
+      } else if (s.launch.timeStepS != null && noticeEqual(s.launch.timeStepS, PANEL_TIME_STEP_CEILING_S)) {
+        s.launch.timeStepS = PANEL_TIME_STEP_CEILING_S;
+      } else if (s.launch.timeStepS != null && s.launch.timeStepS > PANEL_TIME_STEP_CEILING_S) {
+        const previous = oversizedTimeStepText(s.launch.timeStepS);
+        s.launch.timeStepS = PANEL_TIME_STEP_CEILING_S;
+        cautionNote(s.treeRestoreNotes ??= [], 'G04.time-step-reset',
+          `Your saved session asked for ${previous}. Time step is now set to ${fmtStepS(PANEL_TIME_STEP_CEILING_S)} s, the field maximum.`);
       }
       if (s.launch.windLevels !== undefined && !validWindLevels(s.launch.windLevels)) {
         delete s.launch.windLevels;

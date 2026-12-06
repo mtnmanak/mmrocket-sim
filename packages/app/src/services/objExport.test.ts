@@ -22,6 +22,29 @@ const tree: RocketTree = {
 };
 
 describe('rocketToObj', () => {
+  it('S7c-8 reports the actual length below the 3D view floor', () => {
+    const short: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', id: 'tube', length: 0.03, outerRadius: 0.012, thickness: 0.001 },
+    ] }] };
+    const obj = rocketToObj(short, 'Short');
+    const xs = obj.split('\n').filter(line => line.startsWith('v ')).map(line => Number(line.split(/\s+/)[1]));
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(0.03, 6);
+    expect(obj).toContain('# Overall length: 30.0 mm');
+  });
+  it('S7c-8 includes an aft-offset pod in the exported axial span', () => {
+    const withPod: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', id: 'core', length: 0.3, outerRadius: 0.02, children: [
+        { type: 'podset', id: 'pod', instanceCount: 1, radiusOffset: 0.02,
+          position: { method: 'top', offset: 0.25 }, children: [
+            { type: 'bodytube', id: 'pod-tube', length: 0.15, outerRadius: 0.01 },
+          ] },
+      ] },
+    ] }] };
+    const obj = rocketToObj(withPod, 'Aft pod');
+    const xs = obj.split('\n').filter(line => line.startsWith('v ')).map(line => Number(line.split(/\s+/)[1]));
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(0.4, 6);
+    expect(obj.split('\n')[2]).toBe('# Overall length: 400.0 mm');
+  });
   it('emits a meter-scale OBJ of the visible geometry', () => {
     const obj = rocketToObj(tree, 'ObjTest');
     expect(obj).toContain('# Units: METERS');

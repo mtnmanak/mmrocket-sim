@@ -24,6 +24,7 @@ export function prepareOrkExport(input: {
   exLibrary: ExLibrary;
   flown: FlownAutoDelays;
   flightData: NonNullable<OrkTreeExportInput['flightData']>;
+  flightNotes?: readonly string[];
   context?: 'share';
 }): { design: OrkTreeExportInput; savedConfigs: SavedConfig[]; mark: string } {
   const { snapshot, assigned, unmatchedRefs, exLibrary, flown, flightData, context } = input;
@@ -31,8 +32,9 @@ export function prepareOrkExport(input: {
   const plan = planOrkSave(snapshot, unmatchedRefs);
   const motors = exportMotorsMap({ assigned, unmatchedRefs, tree, activeConfigId, exLibrary }, flown);
   const configs = exportConfigs(plan.savedConfigs, tree, exLibrary, flown);
-  const notes = [...new Set([...Object.values(motors), ...configs.flatMap(c => Object.values(c.motors))]
-    .map(m => autoDelaySaveNote(m, '.ork', context)).filter((n): n is string => n !== null))];
+  const delayNotes = [...Object.values(motors), ...configs.flatMap(c => Object.values(c.motors))]
+    .map(m => autoDelaySaveNote(m, '.ork', context)).filter((n): n is string => n !== null);
+  const notes = [...new Set([...delayNotes, ...(input.flightNotes ?? [])])];
   return { ...plan, design: { name: tree.name ?? 'My Rocket', tree, motors, launch, configs,
     activeConfigId, measured, workingOverrides: detachedOverrides, flightData, notes } };
 }
@@ -68,7 +70,7 @@ export function exportMotorsMap(input: {
 }
 
 interface ExportFlightState extends Pick<FlightDataForExportInput,
-  'runs' | 'importedDocument' | 'activeConfigId' | 'assigned' | 'refusedMountIds' | 'hardwareDeltaKg'> {
+  'runs' | 'importedDocument' | 'activeConfigId' | 'assigned' | 'unmatchedRefs' | 'refusedMountIds' | 'hardwareDeltaKg'> {
   tree: FlightTree;
   savedConfigs: SavedConfig[];
   mounts: ComponentNode[];
@@ -95,7 +97,7 @@ export function flightExportInput(input: ExportFlightState, hardwareCache: Expor
   };
   for (const id of hardwareCache.keys()) if (!savedConfigs.some(c => c.id === id)) hardwareCache.delete(id);
   return {
-    runs, importedDocument, savedConfigs, activeConfigId, assigned, refusedMountIds, tree,
+    runs, importedDocument, savedConfigs, activeConfigId, assigned, unmatchedRefs: input.unmatchedRefs, refusedMountIds, tree,
     mountIds: mounts.map((m) => m.id).filter((id): id is string => typeof id === 'string'),
     designKey: provenanceKey.designKey,
     configurationState: (id, ownerRefusals) => {

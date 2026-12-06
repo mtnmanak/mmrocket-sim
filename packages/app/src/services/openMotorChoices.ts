@@ -3,10 +3,10 @@ import type { MountMotor, SavedConfig } from '../model/design.js';
 import { overrideFor } from './flightState.js';
 import { ownEntry } from './ownEntry.js';
 import { savedConfigLabel } from '../model/design.js';
-import type { ImportedDesign, ResolvedImportMotors } from './importApply.js';
+import { applyRktIgnitions, type ImportedDesign, type ResolvedImportMotors } from './importApply.js';
 import { getCatalogue, type MotorDbEntry } from './motorDb.js';
 import type { OrkMotorRef } from './orkFile.js';
-import { fetchSpecByDigest, fileMotorIdentity, matchingExMotors, mountMotorFromDb, namesOtherMaker, type MotorMatchDeps } from './motorMatch.js';
+import { fetchSpecByDigest, fileMotorIdentity, matchingExMotors, MOTOR_LENGTH_TOLERANCE_MM, mountMotorFromDb, namesOtherMaker, type MotorMatchDeps } from './motorMatch.js';
 import { exToDbEntry, exToMotorSpec, type ExMotor } from './exMotors.js';
 import { defaultDelay, delayOptions } from './thrustcurve.js';
 import { findNode, kernelStageIdByNode, motorMounts, mountName } from '../tree/treeModel.js';
@@ -15,13 +15,38 @@ import { lookupTable } from './xmlUtil.js';
 import type { DesignSnapshot } from './dirtyState.js';
 import type { MotorMatchResult } from './motorMatch.js';
 import { motorFitWarnings, refreshFileMotorIds } from './motorFitWarnings.js';
-import type { ImportNote } from './importNotes.js';
+import { noteFlags, tierLines, type ImportNote } from './importNotes.js';
+import { resolveRktStaging } from './rocksimFile.js';
+
+const liveRow = (motor: MotorDbEntry) => getCatalogue().find(m => m.motorId === motor.motorId) ?? motor;
+
+function stillFitsQuestion(ref: OrkMotorRef, offered: MotorDbEntry, dimensions: Pick<MotorDbEntry, 'diameter' | 'length'>): boolean {
+  // An original offer may already differ from the file's stated dimensions.
+  // Keep it if the live row still fits that evidence or is at least as close.
+  const diameter = ref.diameter * 1000;
+  const length = ref.length * 1000;
+  return (!(diameter > 0) || Math.abs(dimensions.diameter - diameter) <= Math.max(1.5, Math.abs(offered.diameter - diameter)))
+    && (!(length > 0) || Math.abs(dimensions.length - length) <= Math.max(MOTOR_LENGTH_TOLERANCE_MM, Math.abs(offered.length - length)));
+}
+
+const loadedDimensions = (motor: MountMotor) => ({ diameter: motor.spec.diameter * 1000, length: motor.spec.length * 1000 });
+
+export class OpenMotorOffersChanged extends Error {
+  readonly questionKey: string;
+  readonly candidates: MotorDbEntry[];
+
+  constructor(questionKey: string, candidates: MotorDbEntry[]) {
+    super('The motor catalogue changed. Choose from the updated options for this mount.');
+    this.questionKey = questionKey;
+    this.candidates = candidates;
+  }
+}
 
 export interface OpenMotorIdentity {
   key: string;
   ref: OrkMotorRef;
   candidates: MotorDbEntry[];
-  locations: { configId: string | null; mountId: string; ref: OrkMotorRef }[];
+  locations: { configId: string | null; mountId: string; ref: OrkMotorRef; candidates?: readonly MotorDbEntry[] }[];
   carriedBy: string[];
 }
 
@@ -48,8 +73,9 @@ export function refreshOpenMotorFileIds(tree: DesignSnapshot['tree'], state: Ope
   return refreshFileMotorIds(tree, fileSets, false, changedMounts);
 }
 
-const identityKey = (ref: OrkMotorRef) => JSON.stringify([
+const identityKey = (ref: OrkMotorRef, candidates: readonly MotorDbEntry[]) => JSON.stringify([
   ref.manufacturer.trim().toLowerCase(), ref.designation.trim().toLowerCase(),
+  ref.diameter, ref.length, ref.digest ?? '', candidates.map(m => m.motorId),
 ]);
 
 export function acceptedOtherMakerNotes(resolved: ResolvedImportMotors): ResolvedImportMotors {
@@ -71,19 +97,6 @@ export function collectOpenMotorIdentities(
   imported: ImportedDesign, resolved: ResolvedImportMotors, snapshot: DesignSnapshot,
 ): OpenMotorIdentity[] {
   const groups = new Map<string, OpenMotorIdentity>();
-  for (const results of [resolved.working, ...Object.values(resolved.configResults ?? {})]) {
-    for (const result of Object.values(results)) {
-      if (!result.motor || !result.otherMaker) continue;
-      const { ref, candidates } = result.otherMaker;
-      const key = identityKey(ref);
-      const group = groups.get(key);
-      if (group) {
-        for (const row of candidates) {
-          if (!group.candidates.some(m => m.motorId === row.motorId)) group.candidates.push(row);
-        }
-      } else groups.set(key, { key, ref, candidates: [...candidates], locations: [], carriedBy: [] });
-    }
-  }
   const sets: { configId: string | null; motors: Record<string, OrkMotorRef> }[] = (imported.configs ?? []).map(c => ({ configId: c.id, motors: c.motors }));
   if (!imported.chosenConfigId) sets.push({ configId: null, motors: imported.motors });
   const mounts = motorMounts(snapshot.tree);
@@ -93,10 +106,15 @@ export function collectOpenMotorIdentities(
         ? ownEntry(resolved.working, mountId) : ownEntry(ownEntry(resolved.configResults, set.configId!), mountId);
       // @atestani TRF #162, Eric 2026-10-06: a shared name alone does not
       // authorize replacing an embedded EX or a differently resolved motor.
-      if (!result?.otherMaker) continue;
-      const group = groups.get(identityKey(ref));
-      if (!group) continue;
-      group.locations.push({ configId: set.configId, mountId, ref });
+      if (!result?.motor || !result.otherMaker) continue;
+      const { candidates } = result.otherMaker;
+      const key = identityKey(ref, candidates);
+      let group = groups.get(key);
+      if (!group) {
+        group = { key, ref, candidates: [...candidates], locations: [], carriedBy: [] };
+        groups.set(key, group);
+      }
+      group.locations.push({ configId: set.configId, mountId, ref, candidates });
       const config = snapshot.savedConfigs.find(c => c.id === set.configId);
       const number = mounts.findIndex(m => m.id === mountId) + 1;
       const mount = mountName(findNode(snapshot.tree, mountId));
@@ -110,26 +128,52 @@ export function collectOpenMotorIdentities(
 export async function applyOpenMotorChoices(
   state: OpenMotorState & Pick<DesignSnapshot, 'tree'>, activeConfigId: string | null, groups: OpenMotorIdentity[],
   choices: Record<string, OpenMotorChoice>, fetchSpec?: NonNullable<MotorMatchDeps['fetchSpec']>, units: UnitSelection = INITIAL_UNITS,
-): Promise<OpenMotorState & Pick<DesignSnapshot, 'tree'> & { fitNotes: ImportNote[] }> {
+  rocksim?: Pick<ImportedDesign, 'rktStaging' | 'configs'>,
+): Promise<OpenMotorState & Pick<DesignSnapshot, 'tree'> & {
+  fitNotes: ImportNote[]; stagingNotes?: { previousNotes: string[]; lines: ImportNote[] };
+}> {
   const loadSpec = fetchSpec ?? ((motor, delay, digest) => fetchSpecByDigest(motor, delay, digest, units));
   const mountMotors = Object.assign(Object.create(null) as Record<string, MountMotor>, state.mountMotors);
   const unmatchedRefs = { ...state.unmatchedRefs };
   const savedConfigs = state.savedConfigs.map(c => ({ ...c, motors: Object.assign(Object.create(null) as Record<string, MountMotor>, c.motors) }));
   const stageOfMount = kernelStageIdByNode(state.tree);
   const replace = async (motors: Record<string, MountMotor>, mountId: string,
-    ref: OrkMotorRef, choice: OpenMotorChoice) => {
+    ref: OrkMotorRef, choice: OpenMotorChoice, group: OpenMotorIdentity) => {
     const old = overrideFor(motors, mountId);
     if (choice.kind === 'empty') { delete motors[mountId]; return; }
+    const offersChanged = () => {
+      const candidates = group.candidates.flatMap(candidate => {
+        const live = liveRow(candidate);
+        let replacement = false;
+        const fits = group.locations.every(location => {
+          const offered = location.candidates?.find(m => m.motorId === candidate.motorId) ?? candidate;
+          const fitsSet = (set: Record<string, MountMotor>) => {
+            const loaded = overrideFor(set, location.mountId);
+            if (loaded?.meta.motorId === candidate.motorId) return stillFitsQuestion(location.ref, offered, loadedDimensions(loaded));
+            replacement = true;
+            return stillFitsQuestion(location.ref, offered, live);
+          };
+          const config = state.savedConfigs.find(c => c.id === location.configId);
+          return (!config || fitsSet(config.motors)) && (location.configId !== activeConfigId || fitsSet(state.mountMotors));
+        });
+        return fits ? [replacement ? live : candidate] : [];
+      });
+      throw new OpenMotorOffersChanged(group.key, candidates);
+    };
     // @atestani TRF #162, Eric 2026-10-06: accepting the loaded motor only
     // silences its question; its file delay and offline curve are already valid.
     if (choice.kind === 'catalogue' && choice.motor.motorId === old?.meta.motorId) {
+      if (!stillFitsQuestion(ref, choice.motor, loadedDimensions(old))) offersChanged();
       const kept = { ...old };
       delete kept.openNote;
       Object.defineProperty(motors, mountId, { value: kept, enumerable: true, writable: true, configurable: true });
       return;
     }
-    const liveRow = (motor: MotorDbEntry) => getCatalogue().find(m => m.motorId === motor.motorId) ?? motor;
-    let db = choice.kind === 'ex' ? exToDbEntry(choice.motor) : liveRow(choice.motor);
+    const catalogueRow = (offered: MotorDbEntry): MotorDbEntry => {
+      const live = liveRow(offered);
+      return stillFitsQuestion(ref, offered, live) ? live : offersChanged();
+    };
+    let db = choice.kind === 'ex' ? exToDbEntry(choice.motor) : catalogueRow(choice.motor);
     const previousDelay = old?.meta.autoDelay ? defaultDelay(db) ?? 0 : old?.spec.ejectionDelay ?? ref.delay;
     // The chosen EX motor owns its every-delay list, just as it does on open
     // (audit 2026-10-11, S7a-2). Explicit Auto survives the choice as well.
@@ -141,7 +185,7 @@ export async function applyOpenMotorChoices(
     // none of its files and changes nothing.
     let spec = choice.kind === 'ex' ? exToMotorSpec(choice.motor, delay) : await loadSpec(db, delay, ref.digest);
     if (choice.kind === 'catalogue') {
-      const now = liveRow(choice.motor);
+      const now = catalogueRow(choice.motor);
       if (JSON.stringify(now) !== JSON.stringify(db)) {
         db = now;
         delay = delayFor();
@@ -169,11 +213,18 @@ export async function applyOpenMotorChoices(
   for (const group of groups) {
     const choice = ownEntry(choices, group.key);
     if (!choice) throw new Error(`Choose a motor for ${noteField(group.ref.manufacturer ?? '')} ${noteField(group.ref.designation)}.`);
-    for (const { configId, mountId, ref } of group.locations) {
+    for (const { configId, mountId, ref, candidates } of group.locations) {
+      const offered = choice.kind === 'catalogue'
+        ? (candidates ?? group.candidates).find(m => m.motorId === choice.motor.motorId) : undefined;
+      if (choice.kind === 'catalogue' && !offered
+        || choice.kind === 'ex' && candidates && matchingExMotors(ref, [choice.motor]).length !== 1) {
+        throw new Error(`Choose one of the motors offered for ${noteField(ref.manufacturer)} ${noteField(ref.designation)}.`);
+      }
+      const selected = offered ? { kind: 'catalogue' as const, motor: offered } : choice;
       const config = savedConfigs.find(c => c.id === configId);
       if (config) {
         const old = overrideFor(config.motors, mountId);
-        await replace(config.motors, mountId, ref, choice);
+        await replace(config.motors, mountId, ref, selected, group);
         const stageId = stageOfMount.get(mountId);
         // @atestani TRF #162, Eric 2026-10-06: inactive configurations have
         // no nozzle-follow effect. Clear only a nozzle this configuration owns;
@@ -190,15 +241,33 @@ export async function applyOpenMotorChoices(
         }
       }
       if (configId === activeConfigId) {
-        await replace(mountMotors, mountId, ref, choice);
+        await replace(mountMotors, mountId, ref, selected, group);
         delete unmatchedRefs[mountId];
       }
+    }
+  }
+  let stagingNotes: { previousNotes: string[]; lines: ImportNote[] } | undefined;
+  if (rocksim?.rktStaging) for (const source of rocksim.configs ?? []) {
+    const before = state.savedConfigs.find(c => c.id === source.id);
+    const config = savedConfigs.find(c => c.id === source.id);
+    if (before && config) {
+      const staged = resolveRktStaging(rocksim.rktStaging, source, config.motors, before.motors);
+      if (staged) {
+        if (config.unmatchedRefs) config.unmatchedRefs = lookupTable(config.unmatchedRefs);
+        config.ignitions = applyRktIgnitions(state.tree, staged.ignitions, config.motors, config.unmatchedRefs, config.ignitions);
+      }
+    }
+    if (source.id === activeConfigId) {
+      const staged = resolveRktStaging(rocksim.rktStaging, source, mountMotors, state.mountMotors);
+      if (!staged) continue;
+      applyRktIgnitions(state.tree, staged.ignitions, mountMotors, unmatchedRefs);
+      stagingNotes = { previousNotes: staged.previousNotes, lines: tierLines(staged.notes, noteFlags(staged.notes)) };
     }
   }
   const tree = refreshOpenMotorFileIds(state.tree, { mountMotors, savedConfigs, unmatchedRefs }, activeConfigId, groups);
   const fitNotes: ImportNote[] = motorFitWarnings(tree, Object.entries(mountMotors), units)
     .map(w => ({ kind: 'I12.motor-fit', tier: 'caution', text: w.message }));
-  return { mountMotors, savedConfigs, unmatchedRefs, tree, fitNotes };
+  return { mountMotors, savedConfigs, unmatchedRefs, tree, fitNotes, stagingNotes };
 }
 
 /** @atestani TRF #162, Eric 2026-10-06: capture before writing, for one atomic undo step. */

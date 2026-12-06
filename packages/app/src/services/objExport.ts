@@ -13,9 +13,7 @@ import { oneLine } from './textFold.js';
  * is surface geometry, not a guaranteed-watertight solid.
  */
 export function rocketToObj(tree: RocketTree, name: string): string {
-  const built = buildPieces(tree);
-  const pieces = built.pieces.filter(isShellPiece);
-  const { totalLen } = built;
+  const pieces = buildPieces(tree).pieces.filter(isShellPiece);
   if (pieces.length === 0) {
     throw new Error('Nothing to export — the design has no external components.');
   }
@@ -28,6 +26,8 @@ export function rocketToObj(tree: RocketTree, name: string): string {
     group.add(mesh);
   }
   group.updateMatrixWorld(true);
+  const { min, max } = new THREE.Box3().setFromObject(group, true);
+  const axialLength = max.x - min.x;
   const obj = new OBJExporter().parse(group);
   return [
     // oneLine: a name from an imported file or a share link can carry a raw
@@ -36,7 +36,7 @@ export function rocketToObj(tree: RocketTree, name: string): string {
     // wrong vertices. The name stays UTF-8: this is a comment, not a field.
     `# MMRocket Sim — ${oneLine(name)}`,
     '# Units: METERS (rocket axis = +X, nose tip at x=0)',
-    `# Overall length: ${(totalLen * 1000).toFixed(1)} mm`,
+    `# Overall length: ${(axialLength * 1000).toFixed(1)} mm`,
     obj,
   ].join('\n');
 }

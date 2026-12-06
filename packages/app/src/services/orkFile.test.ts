@@ -2686,6 +2686,21 @@ describe('the file’s simulation time step', () => {
     expect(importOrk(withStep('<timestep>0.05</timestep>')).notes.join(' ')).not.toMatch(/time step/);
   });
 
+  it.each([false, true])('S7b-b3 caps a 60 s time step and discloses it (own file: %s)', own => {
+    const foreign = withStep('<timestep>60</timestep>');
+    const result = importOrk(own ? foreign.replace('creator="OpenRocket 24.12"', `creator="${ORK_CREATOR}"`) : foreign);
+    expect(result.launch?.timeStepS).toBe(1);
+    expect(result.notes.join(' ')).toMatch(/time step of 60 s.*set to 1 s/);
+  });
+
+  it.each(['0.9999999999995', '1.0000000000005', '1.000001'])('S7b-b3 describes a step near the ceiling (%s)', step => {
+    const result = importOrk(withStep(`<timestep>${step}</timestep>`));
+    const notices = result.noteTiers?.filter(n => n.kind === 'I24.timestep').map(n => n.text);
+    expect(result.launch?.timeStepS).toBe(1);
+    expect(notices).toEqual(step === '1.000001'
+      ? [expect.stringMatching(/time step just above the 1 s maximum/)] : []);
+  });
+
   // A design saved from here must reproduce the numbers this app showed —
   // including when it is opened in desktop OpenRocket. Before, the export
   // hard-coded 0.05 regardless of what was flown.
