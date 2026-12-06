@@ -2148,15 +2148,16 @@ describe('lane H regressions', () => {
     expect(new TextDecoder().decode(vi.mocked(recentDesigns.rememberRecentDesign).mock.calls[0]![1])).toBe(fixture(RKT));
   }, 30000);
   it('retires the migration caution when the Time step is edited', async () => {
+    const notice = 'Your saved session had a finer simulation time step setting';
     localStorage.setItem(SESSION_KEY, JSON.stringify({ tree: defaultTree(), launch: { ...DEFAULT_CONDITIONS, timeStepS: 0.01 },
       appVersion: '0.070', savedAt: Date.now() }));
     const host = await mountApp();
-    expect(host.textContent).toContain('Your saved session was flying a finer');
+    expect(host.textContent).toContain(notice);
     await openTab(host, 'Motors & Configuration');
     const timeStep = input(host, 'Time step');
     expect(timeStep).toBeDefined();
     await type(timeStep, '0.01');
-    expect(host.querySelector('[aria-label="Notices"]')?.textContent ?? '').not.toContain('Your saved session was flying a finer');
+    expect(host.querySelector('[aria-label="Notices"]')?.textContent ?? '').not.toContain(notice);
   }, 30000);
   it('names an archived EX snapshot in the stale pad-mass clause', async () => {
     const tree = defaultTree(), mount = motorMounts(tree)[0]!.id!;
@@ -2858,7 +2859,7 @@ describe('lane H regressions', () => {
       launch: { ...DEFAULT_CONDITIONS, timeStepS: 0.01 }, appVersion: '0.070', savedAt: Date.now(),
     }));
     const host = await mountApp();
-    const oldNotice = 'Your saved session was flying a finer simulation time step';
+    const oldNotice = 'Your saved session had a finer simulation time step setting';
     expect(host.textContent).toContain(oldNotice);
     await pick(host, new File([fixture(RKT)], 'Replacement.rkt'));
     const discard = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Open without saving'));

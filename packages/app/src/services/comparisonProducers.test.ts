@@ -958,7 +958,7 @@ const cases: BoundaryCase[] = [
   ].filter(Boolean).join(' || ')},
   { id:'C42',run:(_u,d)=>{const p=parseCoordinates(String(90+d)+' 0');return p&&!p.ok?p.error:'';}},
   { id:'C43',run:(u,d)=>importOrk(ork('<timestep>'+(0.01-d/10000)+'</timestep>'),{units:u}).notes.find(n=>n.includes('below the'))??'',sign:-1},
-  { id:'C44',run:(u,d)=>importOrk(ork('<timestep>'+(0.05-d/100)+'</timestep>'),{units:u}).notes.find(n=>n.includes('It is being flown'))??'',sign:-1},
+  { id:'C44',run:(u,d)=>importOrk(ork('<timestep>'+(0.05-d/100)+'</timestep>'),{units:u}).notes.find(n=>n.includes('The browser’s Time step is set'))??'',sign:-1},
   { id:'C45',run:(u,d)=>{
     const imported={name:'Boundary',tree:{components:[]},notes:[],motors:{},sourceFormat:'ork' as const};
     const ctx={launch:{...DEFAULT_CONDITIONS,timeStepS:0.05-d/100},text:statedWeightTextFor(u)};
@@ -1040,6 +1040,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // browserSupport.test covers insecure HTTP versus missing APIs on secure origins.
     'services/browserSupport.ts': 1,
     'services/shareLink.ts': reviewedCensus.app['services/shareLink.ts'] + 1,
+    // S8-b3: the import receipt now names the Time step setting. C43–C46
+    // cover the same bounds and precision without changing either floor.
+    'services/importApply.ts': reviewedCensus.app['services/importApply.ts'] - 1,
     'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] - 1,
     // W1C S7a-11: use each carrying branch's recorded time boundary to label
     // any later curve-based projection. The lone-burn test splits at the branch
@@ -1066,7 +1069,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // tags and nested-element regressions cover it. No threshold changed.
     // S8-b4 adds prefixed-root fallback selectors. The inventory counts selector combinators.
     'services/rasaeroFile.ts': 281,
-    'services/orkFile.ts': 551,
+    // W1G r2 adds a RASAero hardware child selector for the explicit clock-angle
+    // marker. The .ork round-trip test covers absent and stated zero angles.
+    'services/orkFile.ts': 552,
     // W1E r3 S1c-b6 / S5-b4: the casing-fit predicate uses noticeEqual at the
     // existing 1 mm allowance. MotorBrowser and otherMountLoad test a wall-derived bore.
     'services/motorDb.ts': 2,

@@ -1383,6 +1383,9 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (hardware === 'railguide' || hardware === 'launchshoe') n['rasaeroHardware'] = hardware;
         // Radians on this side of the file boundary; clamped to 0..90°.
         readMountAngle(el, n, notes);
+        // Older saves wrote zero even for a proxy with no measured clock angle.
+        if (n['rasaeroHardware'] && n['angleOffset'] === 0
+          && el.querySelector(':scope > rasaerohardware')?.getAttribute('angleset') !== 'true') delete n['angleOffset'];
         const ang = num(el, 'plateangle', NaN, notes);
         n['plateAngle'] = Number.isFinite(ang)
           ? Math.min(Math.PI / 2, Math.max(0, ang))
@@ -2418,18 +2421,18 @@ function readLaunchConditions(
       // below the panel's 0.01 AND lands on the 0.05 an imported design
       // starts at. Say which number came from where.
       if (fmtStepS(step, PANEL_TIME_STEP_FLOOR_S).startsWith('just ')) {
-        cautionNote(notes, 'I24.timestep', `This design's simulation asks for a time step just below the ${fmtStepS(PANEL_TIME_STEP_FLOOR_S)} s minimum of the Time step field. It is being flown at ${fmtStepS(floorS)} s instead; a finer step costs run time.`);
+        cautionNote(notes, 'I24.timestep', `This design's simulation asks for a time step just below the ${fmtStepS(PANEL_TIME_STEP_FLOOR_S)} s minimum of the Time step field. The browser’s Time step is set to ${fmtStepS(floorS)} s instead. A finer step costs run time.`);
       } else cautionNote(notes, 'I24.timestep',
         `This design's simulation asks for a ${fmtStepS(step, PANEL_TIME_STEP_FLOOR_S)} s time step — below the `
         + `${fmtStepS(PANEL_TIME_STEP_FLOOR_S)} s minimum of the Time step field, which matches `
-        + `desktop OpenRocket's own. It is being flown at ${fmtStepS(floorS)} s instead`
+        + `desktop OpenRocket's own. The browser’s Time step is set to ${fmtStepS(floorS)} s instead`
         + (floorS === PANEL_TIME_STEP_FLOOR_S ? '' : ', the step an imported design starts at')
         + ': a finer step costs run time; choose it only when its accuracy matters for this design.');
     } else if (step < MIN_IMPORTED_TIME_STEP_S && !ourOwnFile) {
       if (fmtStepS(step, floorS).startsWith('just ')) {
-        cautionNote(notes, 'I24.timestep', `This design's simulation asks for a time step just below the ${fmtStepS(floorS)} s import minimum. It is being flown at that minimum instead. To choose a finer step, use Time step in the Launch panel; a finer step costs run time.`);
+        cautionNote(notes, 'I24.timestep', `This design's simulation asks for a time step just below the ${fmtStepS(floorS)} s import minimum. The browser’s Time step is set to that minimum. To choose a finer step, use Time step in the Launch panel. A finer step costs run time.`);
       } else cautionNote(notes, 'I24.timestep',
-        `This design's simulation asks for a ${fmtStepS(step, floorS)} s time step. It is being flown at `
+        `This design's simulation asks for a ${fmtStepS(step, floorS)} s time step. The browser’s Time step is set to `
         + `${MIN_IMPORTED_TIME_STEP_S} s instead, which — measured `
         + `against a converged reference on four designs — lands apogee within ${noticeQuantity('altitude', 0.06, units, { digits: 3, otherDigits: 3 })} on a ${noticeQuantity('altitude', 6400, units)} `
         + `flight and raises exactly the same warnings. You can set it back to ${fmtStepS(step, floorS)} s `
@@ -3624,15 +3627,19 @@ export function exportOrk({
         header(depth + 1, node, 'Protuberance');
         position(depth + 1, node, 'middle');
         emit(depth + 1, `<dragclass>${escapeXml(String(node['dragClass'] ?? 'streamlinedbase'))}</dragclass>`);
-        if (node['rasaeroHardware'] === 'railguide' || node['rasaeroHardware'] === 'launchshoe') {
-          emit(depth + 1, `<rasaerohardware>${node['rasaeroHardware']}</rasaerohardware>`);
+        const hardware = node['rasaeroHardware'];
+        const proxy = hardware === 'railguide' || hardware === 'launchshoe';
+        const clockAngle = numOpt(node, 'angleOffset');
+        if (proxy) {
+          const stated = clockAngle !== undefined ? ' angleset="true"' : '';
+          emit(depth + 1, `<rasaerohardware${stated}>${hardware}</rasaerohardware>`);
         }
         emit(depth + 1, `<width>${n(node, 'width', 0.02)}</width>`);
         emit(depth + 1, `<height>${n(node, 'height', 0.01)}</height>`);
         emit(depth + 1, `<length>${n(node, 'length', 0.06)}</length>`);
         emit(depth + 1, `<count>${Math.max(1, Math.round(n(node, 'count', 1)))}</count>`);
         emit(depth + 1, `<plateangle>${n(node, 'plateAngle', Math.PI / 4)}</plateangle>`);
-        emit(depth + 1, `<angleoffset method="relative">${deg(node, 'angleOffset')}</angleoffset>`);
+        if (!proxy || clockAngle !== undefined) emit(depth + 1, `<angleoffset method="relative">${deg(node, 'angleOffset')}</angleoffset>`);
         if (typeof node['cdFrontal'] === 'number' && Number.isFinite(node['cdFrontal'])) {
           emit(depth + 1, `<cdfrontal>${node['cdFrontal'] as number}</cdfrontal>`);
         }

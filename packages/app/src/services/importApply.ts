@@ -647,9 +647,8 @@ export function planImport(
     // panel held, replaced by the default because the file states none, is a
     // replaced flight input (D7 I24).
     if (imported.launch?.timeStepS != null) {
-      if (fmtStepS(nextStepS) === fmtStepS(prevStepS)) notes.push(`The simulation time step changed slightly (now ${fmtStepS(nextStepS)} s).`);
-      else notes.push(`Flights here now use a ${fmtStepS(nextStepS, prevStepS)} s simulation time step, replacing `
-        + `the ${fmtStepS(prevStepS, nextStepS)} s they were using.`);
+      if (fmtStepS(nextStepS) === fmtStepS(prevStepS)) notes.push(`The simulation time step setting changed slightly (now ${fmtStepS(nextStepS)} s).`);
+      else notes.push(`The simulation time step setting is now ${fmtStepS(nextStepS, prevStepS)} s (was ${fmtStepS(prevStepS, nextStepS)} s).`);
     } else {
       if (fmtStepS(DEFAULT_TIME_STEP_S) === fmtStepS(prevStepS)) cautionNote(notes, 'I24.timestep-default', `The simulation time step changed slightly (now ${fmtStepS(DEFAULT_TIME_STEP_S)} s, the default). This file carries none; the previous value belonged to the design it was set for.`);
       else cautionNote(notes, 'I24.timestep-default', `The simulation time step is back to the ${fmtStepS(DEFAULT_TIME_STEP_S, prevStepS)} s default `

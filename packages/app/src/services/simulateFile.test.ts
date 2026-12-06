@@ -93,7 +93,7 @@ describe('simulateFile flies a design file offline, on the shipped data', () => 
     const out = await simulateFile(bytes('reference.ork'), 'reference.ork', { minTimeStepS: 0.05 });
     expect(out.plan.snapshot.launch.timeStepS).toBe(0.05);
     expect(out.timeStepFloor).toEqual({ appStepS: 0.01, flownStepS: 0.05 });
-    expect(out.importNote.text).not.toContain('Flights here now use a 0.01 s');
+    expect(out.importNote.text).not.toContain('The simulation time step setting is now 0.01 s');
     expect(imported.launch).toBe(launch);
     expect(launch.timeStepS).toBe(0.01);
   }, 60_000);

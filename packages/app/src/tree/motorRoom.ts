@@ -1,6 +1,7 @@
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { isAssembly } from './assembly.js';
 import { clusterOffsets } from './cluster.js';
+import { lineInstanceCount } from './counts.js';
 import { frameContaining } from './mountAngle.js';
 import { num, numOpt } from './nodeNum.js';
 import { absoluteStations, axialLength, type AbsoluteStation } from './position.js';
@@ -37,7 +38,7 @@ import { lookupTable } from '../services/xmlUtil.js';
  *   of the motor's (`inTheWay`), so a thrust ring in an outboard tube BESIDE
  *   the mount stops only the outboard motor. A bulkhead with a hole through
  *   it — an eyebolt's, a baffle's — is one too, though a `.rkt` opens it as a
- *   centering ring with that bore (`holedBulkhead`, `stopsMotor`): its hole
+ *   centering ring with that bore (`holedBulkhead`, `isBulkhead`): its hole
  *   counts, so it stops a motor the hole is too small for;
  * - the aft end of a **nose cone**, which a motor cannot enter;
  * - the aft end of a **transition that narrows going forward**, which closes
@@ -116,15 +117,7 @@ export function noBoreReason(mount: ComponentNode): NoBore | null {
 
 
 /**
- * Components a motor case cannot pass through.
- *
- * Keep this list to things whose PURPOSE is to stop a motor. See the note
- * above on why a mass component is not one of them.
- */
-const BLOCKING = new Set(['engineblock', 'bulkhead']);
-
-/**
- * One of those, or a BULKHEAD WITH A HOLE: a `.rkt` bulkhead the file gives a
+ * A solid bulkhead or a BULKHEAD WITH A HOLE: a `.rkt` bulkhead the file gives a
  * hole opens as a centering ring with that bore, so that it weighs what RockSim
  * weighs (rocksimFile.ts, `holedBulkhead`), and it is still a wall. Read as a
  * plain ring, LifeProof Rocket Upward.rkt's aft e-bay bulkhead, with a 6.35 mm
@@ -133,8 +126,8 @@ const BLOCKING = new Set(['engineblock', 'bulkhead']);
  * `inTheWay`, so Glencoe Jupiter C's base plate, a 19.1 mm hole over an 18 mm
  * mount, stops nothing.
  */
-function stopsMotor(n: ComponentNode): boolean {
-  return BLOCKING.has(n.type) || (n.type === 'centeringring' && n['holedBulkhead'] === true);
+function isBulkhead(n: ComponentNode): boolean {
+  return n.type === 'bulkhead' || (n.type === 'centeringring' && n['holedBulkhead'] === true);
 }
 
 const DISPLAY: Record<string, string> = lookupTable({
@@ -146,6 +139,9 @@ const DISPLAY: Record<string, string> = lookupTable({
 
 /** Chain members stack nose-to-tail; everything else sits inside its parent. */
 const CHAIN = new Set(['nosecone', 'bodytube', 'transition']);
+
+// Same 1 nm length tolerance as motorFitWarnings.
+const STATION_TOLERANCE_M = 1e-9;
 
 /**
  * Every component in one stage, with its axial extent measured from that
@@ -238,7 +234,8 @@ function inTheWay(
   tree: RocketTree, mount: ComponentNode, stop: ComponentNode,
   motor: { centres: SectionPoint[]; r: number },
 ): boolean {
-  if (ancestorsOf(tree, stop.id ?? '').some((a) => a.id === mount.id)) return true;
+  // A holed bulkhead can pass the motor even when it sits inside the mount.
+  if (stop.type !== 'centeringring' && ancestorsOf(tree, stop.id ?? '').some((a) => a.id === mount.id)) return true;
   // An explicit radius as the kernel bridge takes it, else the automatic one:
   // the bore it sits in, resolved as the STL and DXF exports size this part.
   const outer = numOpt(stop, 'outerRadius') ?? solidContextFor(tree, stop).parentInnerRadius;
@@ -254,6 +251,12 @@ function inTheWay(
 }
 
 export function estimateMotorRoom(tree: RocketTree, mountId: string): MotorRoom | null {
+  const room = measureMotorRoom(tree, mountId);
+  return room?.lengthM ? room : null;
+}
+
+/** Fit advisories need to distinguish a known zero clearance from an unavailable estimate. */
+export function measureMotorRoom(tree: RocketTree, mountId: string): MotorRoom | null {
   tree = resolveTransitionRadii(tree);
   const mount = findNode(tree, mountId);
   if (!mount) return null;
@@ -308,11 +311,11 @@ export function estimateMotorRoom(tree: RocketTree, mountId: string): MotorRoom 
   for (const { start, end, node } of stations.values()) {
     if (node.id === mountId || !frame.has(node.id)) continue;
     // An open base is not a bulkhead; its taper can still stop the motor.
-    if ((node.type === 'nosecone' || node.type === 'transition') && start < mountAft - 1e-6
-      && (mountAncestors.has(node.id) || end > mine.start + 1e-6)) {
+    if ((node.type === 'nosecone' || node.type === 'transition') && mountAft - start > STATION_TOLERANCE_M
+      && (mountAncestors.has(node.id) || end - mine.start > STATION_TOLERANCE_M)) {
       // The tube protects the motor until its fore end. A shell the tube
       // merely passes through, or one wholly aft of that end, is no stop.
-      if (mine.start <= start + 1e-6) continue;
+      if (mine.start - start <= STATION_TOLERANCE_M) continue;
       let contact = mine.start;
       // A motor cannot enter a nose cone from behind (rule above): a mount that
       // reaches into one from the airframe aft of it holds the motor as far as the
@@ -339,21 +342,27 @@ export function estimateMotorRoom(tree: RocketTree, mountId: string): MotorRoom 
           continue;
         }
       }
-      if (contact > limit) {
+      if (contact - limit > STATION_TOLERANCE_M) {
         limit = contact;
         limitedBy = nameOr(node, DISPLAY[node.type] ?? node.type);
       }
       continue;
     }
-    const blocks = (stopsMotor(node) && inTheWay(tree, mount, node, motor))
+    const bulkhead = isBulkhead(node);
+    const blocks = ((bulkhead || node.type === 'engineblock') && inTheWay(tree, mount, node, motor))
       || node.type === 'nosecone'
       || (node.type === 'transition' && narrowsForward(node));
     if (!blocks) continue;
-    // The blocking face is the component's AFT end — a motor seats right up
-    // against it — and anything aft of where the motor starts is behind it.
-    if (end > mountAft) continue;
-    if (end > limit) {
-      limit = end;
+    // The station map holds instance zero. Bulkheads and holed bulkheads can
+    // also have line copies at signed separations. Check each aft face and
+    // treat bulkhead faces flush with the mount's aft end as outside it.
+    const count = bulkhead ? lineInstanceCount(node) : 1;
+    const separation = num(node, 'instanceSeparation', 0);
+    for (let i = 0; i < count; i++) {
+      const face = end + i * separation;
+      const outside = bulkhead ? face >= mountAft - STATION_TOLERANCE_M : face > mountAft + STATION_TOLERANCE_M;
+      if (outside || face - limit <= STATION_TOLERANCE_M) continue;
+      limit = face;
       // A holed bulkhead is named as the bulkhead it is.
       limitedBy = nameOr(node, DISPLAY[node.type === 'centeringring' ? 'bulkhead' : node.type] ?? node.type);
     }
@@ -372,9 +381,9 @@ export function estimateMotorRoom(tree: RocketTree, mountId: string): MotorRoom 
   const room = mountAft - limit + num(mount, 'motorOverhang', 0);
   // Still the guard that catches the other end: a recess deep enough to close
   // the gap entirely (or a limit aft of the mount) yields no room at all.
-  if (!(room > 0)) return null;
+  if (!Number.isFinite(room)) return null;
   return {
-    lengthM: room,
+    lengthM: room > STATION_TOLERANCE_M ? room : 0,
     limitedBy: limitedBy
       ?? (!assembly ? 'the front of the airframe'
         : assembly.type === 'podset' ? 'the front of the pod' : 'the front of the strap-on'),

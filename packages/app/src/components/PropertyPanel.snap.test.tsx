@@ -87,6 +87,28 @@ describe('snap buttons reach fins on OTHER tubes', () => {
     expect((patches.at(-1)!['angleOffset'] as number)).toBeCloseTo(0, 9);
   });
 
+  it('uses the rotated centered FinCan fins for both snap buttons', () => {
+    const rb = { id: 'rb', type: 'railbutton', outerDiameter: 0.0097, angleOffset: Math.PI };
+    const tree = twoTubes(rb);
+    const up = tree.components[0]!.children![0]!;
+    const canButton = { ...rb, id: 'canButton', angleOffset: 0 } as ComponentNode;
+    up.children!.push({
+      id: 'pod', type: 'podset', radiusMethod: 'free', radiusOffset: 0, angleOffset: Math.PI / 6,
+      children: [{ id: 'can', type: 'bodytube', length: 0.2, outerRadius: 0.03,
+        children: [{ ...FINS, id: 'canFins', finCount: 4, rotation: -Math.PI / 6 }, canButton] }],
+    } as ComponentNode);
+    mount(tree, rb as ComponentNode);
+    const [onFin, between] = snapButtons();
+    act(() => { onFin!.click(); });
+    expect(Math.abs(patches.at(-1)!['angleOffset'] as number)).toBeCloseTo(Math.PI, 9);
+    act(() => { between!.click(); });
+    expect(Math.abs(patches.at(-1)!['angleOffset'] as number)).toBeCloseTo(3 * Math.PI / 4, 9);
+
+    mount(tree, canButton);
+    act(() => { snapButtons()[0]!.click(); });
+    expect(patches.at(-1)!['angleOffset'] as number).toBeCloseTo(-Math.PI / 6, 9);
+  });
+
   it('offers nothing when the rocket has no fins at all — the question has no answer', () => {
     const rb = { id: 'rb', type: 'railbutton', outerDiameter: 0.0097, angleOffset: 0 };
     const finless = {

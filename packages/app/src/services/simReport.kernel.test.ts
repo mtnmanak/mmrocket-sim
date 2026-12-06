@@ -711,7 +711,7 @@ describe('winds aloft through app launch conditions', () => {
     expect(runsToCsv([uniform.run]).split('\n')[0]!.split(',')).toContain('Winds aloft (levels)');
     expect(runsToCsv([uniform.run]).split('\n')[0]!.trim().split(',').slice(-13)).toEqual([
       'Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status',
-      'Wind gusts σ at pad (m/s)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source',
+      'Wind gust setting at pad (m/s)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source',
       'Reported motor', 'First booster branch', 'All booster landings OK',
     ]);
     expect(uniform.run.windSigma).toBe(0);

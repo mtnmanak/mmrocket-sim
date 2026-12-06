@@ -646,14 +646,12 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   loads?: FlightLoads;
 
   windAvg: number;
-  /** Gust sigma at the pad (m/s), frozen at launch; absent on old runs. */
+  /** Gust setting at the pad (m/s), blended by height for a profile and frozen at launch. */
   windSigma?: number;
   /**
-   * Integration time step this flight actually used (s); absent = the engine
-   * default. Recorded because it is the one launch setting that changes how
-   * LONG a flight takes rather than how it flies, so the launch panel needs to
-   * know what a stored `execMs` was measured at before it can estimate the cost
-   * of a different one. {@link storedSimCost} is that reader.
+   * Recorded Time step setting (s). An absent value means the engine default.
+   * The launch panel uses it with the recorded `execMs` to estimate the run
+   * time at a different setting. {@link storedSimCost} is that reader.
    */
   timeStepS?: number;
   /** Full-flight stop limit in seconds; absent on legacy/imported summaries. */

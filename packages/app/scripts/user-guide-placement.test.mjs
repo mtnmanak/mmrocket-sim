@@ -71,6 +71,34 @@ it('BH-2 distinguishes recovery charge ownership from stage separation in the Ej
   expect(entry).toMatch(/<strong>This stage.s ejection charge<\/strong>.*motor in that stage/);
 });
 
+it('describes the wind level seeds and the pad gust setting separately', () => {
+  const rendered = html();
+  for (const phrase of [
+    'Each level gets its own repeatable turbulence seed',
+    'the kernel seeds each level separately',
+    'If two levels straddle the pad, the field blends their settings by height',
+  ]) expect.soft(rendered.includes(phrase), phrase).toBe(true);
+});
+
+it('describes the nominal RK4 step limit and the placement used for rail and wake checks', () => {
+  const rendered = html();
+  expect.soft([...rendered.matchAll(/nominal RK4 step limit/g)]).toHaveLength(4);
+  expect.soft(rendered.match(/<p><strong>If a file asks for a finer step<\/strong>.*?<\/p>/s)?.[0])
+    .toContain('sets the nominal RK4 step limit');
+  expect.soft(rendered.includes('the longest stride')).toBe(false);
+  for (const phrase of [
+    'share the parent’s rail check, shroud-wake check and fin snap angles',
+    'Changing only <strong>Relative to</strong> keeps the same position',
+    'uses 0° until you set an angle',
+  ]) expect.soft(rendered.includes(phrase), phrase).toBe(true);
+});
+
+it('describes both bulkhead exceptions in the Design overview', () => {
+  const overview = html().match(/<p>A motor mount is usually .*?<\/p>/s)?.[0];
+  expect.soft(overview).toContain('a bulkhead flush with the aft end of the mount');
+  expect.soft(overview).toContain('a bulkhead with a hole large enough for the motor');
+});
+
 it('R2-8 introduces the motor catalogue and browser before explaining its three dates', () => {
   const rendered = html();
   const explanation = rendered.indexOf('The catalogue line reads');

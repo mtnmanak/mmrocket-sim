@@ -2,6 +2,8 @@ import { KERNEL_WIND_FROM_RAD, type WindLevel } from '@online-openrocket/engine'
 import type { PlaceMethod } from './openMeteo.js';
 import { noticeQuantity } from '../prefs/units.js';
 
+export const PAD_GUST_SETTING_LABEL = 'Wind gust setting at pad';
+
 /** AGL metres, m/s, and FROM radians clockwise relative to the surface wind. */
 export type RelativeWindLevel = WindLevel & {
   /** Saved only while an edited surface is calm, so zero cannot erase its shape. */
@@ -86,6 +88,8 @@ export function profileSurface(levels: readonly RelativeWindLevel[]) {
     x = nx;
     y = ny;
   }
+  // Blend the level settings by height. The kernel blends wind vectors, so
+  // turning winds can produce smaller gusts than this scalar setting.
   const a = lo.standardDeviation ?? 0, b = hi.standardDeviation ?? 0;
   const sigma = a * (1 - f) + b * f;
   return {
@@ -149,7 +153,8 @@ function rescaleProfileSurface<T extends WindProfileConditions & { windAverage: 
     return { ...after, windLevels: aboveAndBelow.sort((a, b) => a.altitude - b.altitude) };
   }
   // Below-pad desktop levels may veer: their interpolated speed magnitudes
-  // exceed the pad's vector speed. Normalize sigma to its actual pad value.
+  // exceed the pad's vector speed. Match the same blended gust setting the
+  // surface field and saved runs show.
   const surfaceSigma = profileSurface(levels).windStdDev;
   if (surfaceSigma > 0 && surfaceSigma !== after.windStdDev) {
     for (const l of levels) l.standardDeviation *= after.windStdDev / surfaceSigma;

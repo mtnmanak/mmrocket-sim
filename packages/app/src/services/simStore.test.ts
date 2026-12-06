@@ -352,10 +352,10 @@ it.each([-1, '2', {}, Infinity])('invalid stored last deployment ground speed %j
   expect(loaded[1]).not.toHaveProperty('lastDeploymentGroundSpeed');
 });
 
-it('appends gust sigma to CSV/XLSX headers in wind units, leaving legacy cells blank', () => {
+it('appends the pad gust setting to CSV/XLSX in wind units, leaving legacy cells blank', () => {
   const list = [mkRun('calm', { windSigma: 0 }), mkRun('gusty', { windSigma: 1 }), mkRun('old', { conditionsKey: '{"windStdDev":9}' })];
   const table = runsToTable(list, IMPERIAL_UNITS);
-  const suffix = ['Wind gusts σ at pad (mph)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK'];
+  const suffix = ['Wind gust setting at pad (mph)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK'];
   expect(table.headers.slice(-9)).toEqual(suffix);
   expect(table.rows.map(row => row.slice(-9, -6))).toEqual([[0, '', ''], [2.2, '', ''], ['', '', '']]);
   const csv = runsToCsv(list, IMPERIAL_UNITS).split('\n');
@@ -369,7 +369,7 @@ it.each([null, -1, '2', {}, Infinity])('invalid stored gust sigma %j becomes unk
   localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([mkRun('bad', { windSigma: windSigma as number })]));
   expect(loadRuns()[0]).not.toHaveProperty('windSigma');
   const table = runsToTable(loadRuns());
-  expect(table.rows[0]?.[table.headers.indexOf('Wind gusts σ at pad (m/s)')]).toBe('');
+  expect(table.rows[0]?.[table.headers.indexOf('Wind gust setting at pad (m/s)')]).toBe('');
 });
 
 it('persists recorded sigma and keeps old runs unknown', () => {
@@ -413,7 +413,7 @@ it('retains gust sigma and frozen flight advice together while normalizing corru
   expect(loaded[2]).not.toHaveProperty('windSigma');
   expect(loaded[2]).not.toHaveProperty('advisoryLimits');
   const table = runsToTable(loaded);
-  expect(table.rows.map(row => row[table.headers.indexOf('Wind gusts σ at pad (m/s)')])).toEqual(['', 0, '']);
+  expect(table.rows.map(row => row[table.headers.indexOf('Wind gust setting at pad (m/s)')])).toEqual(['', 0, '']);
 });
 
 it.each(['Hybrid', 'none'])('RES-1b exports no configuration attribution for stored imported simulation %s', flightConfig => {

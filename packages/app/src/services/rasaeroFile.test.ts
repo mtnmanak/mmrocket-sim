@@ -8,6 +8,7 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { applyStageNozzles, protuberanceFrontalArea } from '../tree/treeModel.js';
 import { KERNEL_DEFAULT_FIN_POINTS, kernelNum, kernelRecoveryCd } from '../tree/kernelDefaults.js';
 import { flownTransitionEnds } from '../tree/transitionRadii.js';
+import { railInterferenceFindings } from '../tree/mountAngle.js';
 import { CDX1_ENGINE_EXPORT, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, importCdx1, rasaeroManufacturerAbbrev } from './rasaeroFile.js';
 import { DEFAULT_CONDITIONS, kernelSimOptions } from '../components/LaunchPanel.js';
 import { isaPressurePa } from './atmosphere.js';
@@ -224,6 +225,26 @@ describe('RASAero import — overlapping parts become inline pods', () => {
   const stageTubes = (stage: ComponentNode) => (stage.children ?? []).filter((c) => c.type === 'bodytube');
   const podsOn = (node: ComponentNode) =>
     (node.children ?? []).filter((c) => (c.type as string) === 'podset');
+
+  it('checks four over-tube FinCan fins against a host rail button at 180°', () => {
+    const xml = fixture('Complex.Two-Stage.CDX1').replace(/(<FinCan>[\s\S]*?<Count>)5<\/Count>/,
+      (_, prefix: string) => `${prefix}4</Count>`);
+    const { tree } = importCdx1(xml);
+    const host = stageTubes(tree.components[0]!).at(-1)!;
+    const canTube = stageTubes(podsOn(host).find(p => p.name === 'Fin can')!)[0]!;
+    const fins = canTube.children!.find(c => c.type.endsWith('finset'))!;
+    const hostFins = host.children!.find(c => c.type.endsWith('finset'))!;
+    expect(canTube['outerRadius']).toBeGreaterThan(host['outerRadius'] as number);
+    expect(fins['finCount']).toBe(4);
+    expect(hostFins.name).toBe('Fins');
+    expect(fins.name).toBe('Fins');
+    host.children!.push({ type: 'railbutton', id: 'rail', angleOffset: Math.PI });
+    const findings = railInterferenceFindings(tree).filter(f => f.text.includes('a fin of “Fins”'));
+    expect(findings).toHaveLength(1);
+    const ids = findings[0]!.parts.map(p => p.id);
+    expect(ids).toEqual(expect.arrayContaining(['rail', hostFins.id, fins.id]));
+    expect(new Set(ids).size).toBe(ids.length);
+  });
 
   it('slides a fin can over the tube in front of it instead of stacking it', () => {
     const r = importCdx1(fixture('Complex.Two-Stage.CDX1'));

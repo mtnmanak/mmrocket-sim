@@ -222,6 +222,7 @@ describe('designNotices', () => {
       const d = dismissers();
       const n = one({ timeStepMigrated: true, timeStepMigratedFrom: 0.01 }, d);
       expect(n).toMatchObject({ id: 'timestep-migrated', severity: 'info' });
+      expect(n.text).toContain('saved session had a finer simulation time step setting');
       expect(n.text).toContain('it is now set to 0.05 s');
       expect(n.text).toContain('To get the old step back, type 0.01 into the Time step field in the Launch panel.');
       n.onDismiss!();

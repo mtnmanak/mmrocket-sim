@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import {
   angleGap, betweenFinAnglesAmong, betweenFinAnglesOn, finAnglesAmong, finAnglesOn,
-  frameContaining, IN_LINE_TOLERANCE, nearestAngle, railInterferenceFindings, railInterferenceWarnings, reducePi,
+  finSnapAngles, frameContaining, IN_LINE_TOLERANCE, nearestAngle, railInterferenceFindings, railInterferenceWarnings, reducePi,
   wakeShadowWarnings, WAKE_REACH_HEIGHTS,
 } from './mountAngle.js';
 import { defaultParams } from './schema.js';
+import { absoluteStations, offsetForStart, startFromPosition } from './position.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
 import { formatWarningText, staticWarningTier } from '../services/simWarnings.js';
 
@@ -49,12 +50,13 @@ describe('zero-size parts have no clock-angle obstruction', () => {
     const fin: ComponentNode = { type: 'freeformfinset', id: 'fin', crossSection, finCount: 1,
       points: [[0, 0], [0.05, 0], [0.1, 0]], position: { method: 'top', offset: 0.1 } };
     const tail: ComponentNode = { type: 'transition', length: 0.2, shape: 'conical', children: [fin,
-      { type: 'railbutton', id: 'rail', angleOffset: 0 },
       { type: 'fairing', id: 'cam-auto', height: 0.02, width: 0.02, length: 0.04,
         position: { method: 'top', offset: 0 } }] };
+    // The seated outline reaches 20 mm, so it can foul a button on the narrow tube.
     const t: RocketTree = { components: [{ type: 'stage', children: [
       { type: 'bodytube', length: 0.3, outerRadius: 0.03 }, tail,
-      { type: 'bodytube', length: 0.1, outerRadius: 0.01 },
+      { type: 'bodytube', length: 0.1, outerRadius: 0.01,
+        children: [{ type: 'railbutton', id: 'rail', angleOffset: 0 }] },
     ] }] };
     if (check === 'snap') expect(finAnglesAmong(frameContaining(t, 'rail')!)).toHaveLength(1);
     if (check === 'rail') expect(railInterferenceFindings(t).some(f => f.parts.some(p => p.id === 'fin'))).toBe(true);
@@ -65,10 +67,12 @@ describe('zero-size parts have no clock-angle obstruction', () => {
       points: [[0, 0], [0.05, 0], [0.1, 0]], position: { method: 'top', offset: 0.1 } };
     const host: ComponentNode = { type: 'transition', id: 'tail', length: 0.2,
       foreRadius: 0.03, aftRadius: 0.01, shape: 'conical', children: [fin,
-        { type: 'railbutton', id: 'rail', angleOffset: 0 },
         { type: 'fairing', id: 'cam', height: 0.02, width: 0.02, length: 0.04,
           position: { method: 'top', offset: 0 } }] };
-    const t: RocketTree = { components: [{ type: 'stage', children: [host] }] };
+    const t: RocketTree = { components: [{ type: 'stage', children: [host,
+      { type: 'bodytube', length: 0.1, outerRadius: 0.01,
+        children: [{ type: 'railbutton', id: 'rail', angleOffset: 0 }] },
+    ] }] };
     expect(finAnglesAmong(frameContaining(t, 'rail')!)).toHaveLength(1);
     expect(railInterferenceWarnings(t).join(' ')).toContain('fin');
     expect(wakeShadowWarnings(t)).toHaveLength(1);
@@ -209,6 +213,116 @@ describe('where the fins are', () => {
 
 describe('rail interference', () => {
   const warn = (kids: Record<string, unknown>[]) => railInterferenceWarnings(tree(kids));
+
+  it.each(['podset', 'parallelstage'].flatMap(type => ['coaxial', 'free'].map(radiusMethod => ({ type, radiusMethod }))))(
+    'ignores the rail-line clock angle of a centerline $radiusMethod $type', ({ type, radiusMethod }) => {
+    const assembly = { type, id: 'assembly', radiusMethod, radiusOffset: radiusMethod === 'coaxial' ? 0.01 : 0,
+      children: [{ type: 'bodytube', length: 0.2, outerRadius: 0.02 }] };
+    const button = { type: 'railbutton', id: 'rail', angleOffset: 0 };
+    expect(warn([button, assembly])).toEqual([]);
+    expect(warn([button, { ...assembly, radiusMethod: 'free', radiusOffset: 0.05 }])).toHaveLength(1);
+  });
+
+  it('treats cancelling relative offsets as centerline placement', () => {
+    const t = tree([
+      { type: 'railbutton', id: 'rail', angleOffset: 0 },
+      { type: 'podset', id: 'pod', radiusMethod: 'relative', radiusOffset: -0.05,
+        children: [{ type: 'bodytube', length: 0.2, outerRadius: 0.02 }] },
+    ]);
+    t.components[0]!.children![0]!['outerRadius'] = 0.03;
+    expect(railInterferenceFindings(t)).toEqual([]);
+  });
+
+  it('checks coaxial pod fins in the parent rail frame', () => {
+    const button = { type: 'railbutton', id: 'rail', angleOffset: 0 };
+    const can = { type: 'bodytube', length: 0.2, outerRadius: 0.027, children: [FINS3] };
+    const pod = { type: 'podset', id: 'pod', radiusMethod: 'coaxial', instanceCount: 1, children: [can] };
+    const findings = railInterferenceFindings(tree([button, pod]));
+    expect(findings.map(f => f.parts.map(p => p.id))).toEqual([['rail', FINS3.id]]);
+    expect(warn([button, { ...pod, angleOffset: D(60) }])).toEqual([]);
+    expect(warn([button, { ...pod, angleOffset: D(60), instanceCount: 2 }])).toHaveLength(1);
+    expect(warn([button, { ...pod, children: [{ ...can, outerRadius: 0.01 }] }])).toHaveLength(1);
+    expect(warn([button, { ...pod, children: [{ ...can, outerRadius: 0.01,
+      children: [{ ...FINS3, height: 0.01 }] }] }])).toEqual([]);
+  });
+
+  it.each(['rounded', 'airfoil'])('uses the mounted outline of a %s freeform fin on a taper', crossSection => {
+    const button = { type: 'railbutton', id: 'rail', angleOffset: 0 };
+    const warningsAtTipHeight = (height: number) => warn([button, {
+      type: 'podset', id: 'pod', radiusMethod: 'coaxial', instanceCount: 1, children: [{
+        type: 'transition', length: 0.2, shape: 'conical', foreRadius: 0.01, aftRadius: 0.04,
+        children: [{ type: 'freeformfinset', id: 'fin', finCount: 1, crossSection,
+          position: { method: 'top', offset: 0.03 }, points: [[0, 0], [0.015, height], [0.03, 0]] }],
+      }],
+    }]);
+    // The leading root radius is 14.5 mm. A 6 mm tip falls short of the 27 mm rail line.
+    expect(warningsAtTipHeight(0.006)).toEqual([]);
+    expect(warningsAtTipHeight(0.014)).toHaveLength(1);
+  });
+
+  it.each(['trapezoidfinset', 'ellipticalfinset', 'freeformfinset'].flatMap(type =>
+    ['rounded', 'airfoil'].map(crossSection => ({ type, crossSection }))))(
+    'checks the outline reach of a $crossSection $type on a cylindrical can', ({ type, crossSection }) => {
+    const button = { type: 'railbutton', id: 'rail', angleOffset: 0 };
+    const warningsAtTipHeight = (height: number) => warn([button, {
+      type: 'podset', id: 'pod', radiusMethod: 'free', radiusOffset: 0, children: [{
+        type: 'bodytube', length: 0.2, outerRadius: 0.01, children: [{
+          ...FINS3, type, crossSection, height: type === 'freeformfinset' ? 0.04 : height,
+          points: [[0, 0], [0.025, height], [0.05, 0]],
+        }],
+      }],
+    }]);
+    expect(warningsAtTipHeight(0.016)).toEqual([]);
+    expect(warningsAtTipHeight(0.018)).toHaveLength(1);
+  });
+
+  it('checks a centered pod button against the parent button and fins', () => {
+    const pod = { type: 'podset', id: 'pod', radiusMethod: 'coaxial', instanceCount: 1, angleOffset: D(90),
+      children: [{ type: 'bodytube', length: 0.2, outerRadius: 0.027,
+        children: [{ type: 'railbutton', id: 'podRail', angleOffset: 0 }] }] };
+    const findings = railInterferenceFindings(tree([
+      { type: 'railbutton', id: 'rail', angleOffset: 0 },
+      { ...FINS3, rotation: D(90) }, pod,
+    ]));
+    expect(findings.map(f => f.parts.map(p => p.id))).toEqual([
+      ['podRail', FINS3.id], ['rail', 'podRail'],
+    ]);
+  });
+
+  it('never offers a centered pod its own fins as snap targets', () => {
+    const pod = { type: 'podset', id: 'pod', radiusMethod: 'coaxial', instanceCount: 1, angleOffset: D(60),
+      children: [{ type: 'bodytube', length: 0.2, outerRadius: 0.027,
+        children: [{ ...FINS3, id: 'podFins', finCount: 4, rotation: 0 }] }] };
+    // Core fins at 0/120/240: the pod's own fins (60/150/240/330 as it sits) must not count.
+    const snap = finSnapAngles(tree([{ ...FINS3, rotation: 0 }, pod]), 'pod', D(50));
+    expect(snap && asDeg(snap.inline)).toBe(0);
+    expect(snap && asDeg(snap.between)).toBe(60);
+    // A finless core leaves the pod nothing to snap to, rather than its own fins.
+    expect(finSnapAngles(tree([pod]), 'pod', D(50))).toBeNull();
+    // Another part in the shared frame still snaps to the pod's fins.
+    const withRail = tree([{ type: 'railbutton', id: 'rail', angleOffset: D(10) }, pod]);
+    expect(asDeg(finSnapAngles(withRail, 'rail', D(10))!.inline)).toBe(-30); // the pod fin at 330°
+  });
+
+  it.each(['launchlug', 'fairing'])('checks a centered pod %s against the parent button', type => {
+    const pod = { type: 'podset', id: 'pod', radiusMethod: 'coaxial', instanceCount: 1, angleOffset: D(90),
+      children: [{ type: 'bodytube', length: 0.2, outerRadius: 0.027,
+        children: [{ type, id: 'surface', angleOffset: D(-90) }] }] };
+    const findings = railInterferenceFindings(tree([{ type: 'railbutton', id: 'rail', angleOffset: 0 }, pod]));
+    expect(findings.map(f => f.parts.map(p => p.id))).toEqual([['rail', 'surface']]);
+  });
+
+  it.each(['railguide', 'launchshoe'])('ignores a RASAero %s with synthetic placement but keeps the fin conflict', rasaeroHardware => {
+    const bump = { type: 'protuberance', id: 'bump', name: 'Imported hardware', length: 0.02, width: 0.02, height: 0.02,
+      position: { method: 'middle', offset: 0 } };
+    const button = { type: 'railbutton', id: 'rail', angleOffset: 0 };
+    expect(railInterferenceFindings(tree([button, FINS3, { ...bump, rasaeroHardware }]))
+      .flatMap(finding => finding.parts.map(part => part.id))).toEqual(['rail', FINS3.id]);
+    expect(warn([button, FINS3, bump])).toHaveLength(2);
+    expect(warn([button, FINS3, { ...bump, rasaeroHardware, angleOffset: 0 }])).toHaveLength(2);
+    expect(warn([button, FINS3, { ...bump, rasaeroHardware,
+      position: { method: 'top', offset: 0.1 } }])).toHaveLength(1);
+  });
 
   it('E3 bounds rail findings and discloses omitted checks', () => {
     const kids = Array.from({ length: 100 }, (_, i) => [
@@ -601,6 +715,28 @@ describe('a shroud in a fin\'s wake', () => {
     expect.soft(w[0]).toContain("0.087 rad off that fin's line");
     expect.soft(w[0]).not.toContain('°');
   });
+
+  it('checks a host shroud five heights upstream of fins on a rotated centered pod', () => {
+    const t = camTree({ shroud: { angleOffset: D(90) } });
+    const tube = t.components[0]!.children![1]!;
+    const fin = { ...tube.children!.pop()!, finCount: 4, rotation: D(-30),
+      position: { method: 'top', offset: 0 } };
+    const pod = {
+      type: 'podset', id: 'pod', radiusMethod: 'free', radiusOffset: 0, angleOffset: D(30),
+      position: { method: 'top', offset: 0.48 }, children: [
+        { type: 'bodytube', id: 'can', length: 0.2, outerRadius: 0.027, children: [fin] },
+      ],
+    } as ComponentNode;
+    tube.children!.push(pod);
+    const warnings = wakeShadowWarnings(t);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('5 times its own height upstream, 0° off that fin');
+    pod['angleOffset'] = D(75);
+    expect(wakeShadowWarnings(t)).toEqual([]);
+    pod['angleOffset'] = D(30);
+    pod['radiusOffset'] = 0.05;
+    expect(wakeShadowWarnings(t)).toEqual([]);
+  });
   it('flags the shroud the app\'s own "on a fin" button produces', () => {
     const w = wakeShadowWarnings(camTree());
     expect(w).toHaveLength(1);
@@ -694,6 +830,28 @@ describe('a shroud in a fin\'s wake', () => {
     expect(wakeShadowWarnings(camTree({
       shroud: { type: 'launchlug', name: 'Lug', outerRadius: 0.0022, thickness: 0.0003 },
     }))).toHaveLength(0);
+  });
+
+  it.each(['railguide', 'launchshoe'])('checks a RASAero %s wake after the axial placement changes', rasaeroHardware => {
+    const shroud = { type: 'protuberance', width: 0.025, height: 0.02, length: 0.08,
+      position: { method: 'middle', offset: 0 } };
+    expect(wakeShadowWarnings(camTree({ shroud }))).toHaveLength(1);
+    expect(wakeShadowWarnings(camTree({ shroud: { ...shroud, rasaeroHardware } }))).toEqual([]);
+    const positioned = { ...shroud, rasaeroHardware, position: { method: 'top', offset: 0.30 } };
+    expect(wakeShadowWarnings(camTree({ shroud: { ...positioned, angleOffset: undefined } }))).toHaveLength(1);
+    expect(wakeShadowWarnings(camTree({ shroud: { ...positioned, angleOffset: D(60) } }))).toEqual([]);
+  });
+
+  it.each(['top', 'bottom', 'absolute'] as const)('keeps the assumed RASAero wake placement after a %s reference change', method => {
+    const position = { method: 'middle' as const, offset: 0 };
+    const proxy = { type: 'protuberance', rasaeroHardware: 'railguide', position };
+    const original = camTree({ shroud: proxy });
+    const stations = absoluteStations(original);
+    const start = startFromPosition(position, 0.08, 0.7);
+    const offset = method === 'absolute' ? stations.get('cam')!.start : offsetForStart(method, start, 0.08, 0.7);
+    const converted = camTree({ shroud: { ...proxy, position: { method, offset } } });
+    expect(absoluteStations(converted).get('cam')!.start).toBeCloseTo(stations.get('cam')!.start, 12);
+    expect(wakeShadowWarnings(converted)).toEqual([]);
   });
 
   it('says nothing about a TUBE fin ring downstream — a duct, not a plate', () => {
