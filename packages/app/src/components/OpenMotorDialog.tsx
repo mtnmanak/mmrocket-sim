@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Modal } from './Modal.js';
 import { describeRow, matchingExMotors } from '../services/motorMatch.js';
 import { importMotorFiles } from '../services/importMotorFiles.js';
+import { noteFlags } from '../services/importNotes.js';
 import { exToDbEntry, loadExMotors, type ExMotor } from '../services/exMotors.js';
 import type { OpenMotorChoice, OpenMotorIdentity } from '../services/openMotorChoices.js';
 
@@ -17,12 +18,18 @@ export function OpenMotorDialog({ identities, onApply, onLater }: {
   const { prefs } = usePrefs();
   const [choices, setChoices] = useState<Record<string, OpenMotorChoice>>(() =>
     Object.fromEntries(identities.map(g => [g.key, { kind: 'catalogue', motor: g.candidates[0]! }])));
-  const [library, setLibrary] = useState<ExMotor[]>(loadExMotors);
+  const [initialLibrary] = useState(() => {
+    const notes: string[] = [];
+    const motors = loadExMotors(notes, prefs.units);
+    const caution = noteFlags(notes).find(note => note.kind === 'I15.ex-library-unreadable');
+    return { motors, caution };
+  });
+  const [library, setLibrary] = useState(initialLibrary.motors);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(initialLibrary.caution?.text ?? null);
   const [tier, setTier] = useState<NoteTier>('information');
-  const [noticeTier, setNoticeTier] = useState<NoteTier>('information');
+  const [noticeTier, setNoticeTier] = useState<NoteTier>(initialLibrary.caution?.tier ?? 'information');
   const fileInputs = useRef(new Map<string, HTMLInputElement>());
   const pending = useRef(false);
   const importing = useRef<AbortController | null>(null);

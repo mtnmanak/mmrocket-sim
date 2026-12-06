@@ -1,6 +1,7 @@
 import type { StaticInfo } from '@online-openrocket/engine';
 import { fmtSi, type UnitSelection } from '../prefs/units.js';
 import { escapeXml } from './xmlUtil.js';
+import { wrapSvgLabel } from './svgLabels.js';
 import { formatStability, hasAerodynamicForce, hasLoadedCg, shownCp } from './simReport.js';
 import { downloadBlob as saveBlob } from './saveFile.js';
 
@@ -158,15 +159,21 @@ export function schematicSvg(
   // physical size (a 4 m rocket printed 1:1 gets 4 m of banner).
   const fs = Math.max(11, Math.round(viewW * 0.016));
   const lineH = Math.round(fs * 1.45);
+  const left = Math.round(fs * 0.8);
   const lines = dataHeaderLines(d);
   if (clone.querySelector('[data-wall]')) lines.push('Schematic cutaway: wall bands show thickness');
-  const headerH = lineH * (lines.length + 1);
+  const labels = lines.flatMap((line, i) => {
+    const title = i === 0;
+    const size = title ? Math.round(fs * 1.25) : fs;
+    return wrapSvgLabel(line, viewW - 2 * left, size).map(text => ({ text, size, title }));
+  });
+  const headerH = lineH * (labels.length + 1);
   const totalH = viewH + headerH;
 
   const mm = (px: number) => (px / pxPerM) * 1000;
-  const header = lines.map((l, i) =>
-    `<text x="${Math.round(fs * 0.8)}" y="${lineH * (i + 1)}" font-size="${i === 0 ? Math.round(fs * 1.25) : fs}"`
-    + `${i === 0 ? ' font-weight="bold"' : ''}>${escapeXml(l)}</text>`).join('\n');
+  const header = labels.map(({ text, size, title }, i) =>
+    `<text x="${left}" y="${lineH * (i + 1)}" font-size="${size}"`
+    + `${title ? ' font-weight="bold"' : ''}>${escapeXml(text)}</text>`).join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${viewW} ${totalH}"
@@ -238,6 +245,26 @@ export function svgToImage(
   });
 }
 
+function wrapCanvasLine(text: string, c: CanvasRenderingContext2D, width: number): string[] {
+  const lines: string[] = [];
+  let remaining = text;
+  while (c.measureText(remaining).width > width) {
+    let end = 0;
+    let space = 0;
+    for (const ch of remaining) {
+      const next = end + ch.length;
+      if (end > 0 && c.measureText(remaining.slice(0, next)).width > width) break;
+      if (ch === ' ') space = end;
+      end = next;
+    }
+    const cut = space || end;
+    lines.push(remaining.slice(0, cut));
+    remaining = remaining.slice(cut).trimStart();
+  }
+  if (remaining || !lines.length) lines.push(remaining);
+  return lines;
+}
+
 /**
  * Compose a 3D-view snapshot with the data header band above it.
  * The WebGL canvas must have preserveDrawingBuffer for toDataURL/drawImage.
@@ -247,23 +274,31 @@ export function snapshotWithHeader(glCanvas: HTMLCanvasElement, d: ExportData, f
   const fs = Math.max(12, Math.round(w * 0.016));
   const lineH = Math.round(fs * 1.45);
   const lines = dataHeaderLines(d);
-  const headerH = lineH * (lines.length + 1);
 
   const canvas = document.createElement('canvas');
   canvas.width = w;
-  canvas.height = headerH + glCanvas.height;
+  canvas.height = lineH * (lines.length + 1) + glCanvas.height;
   // Null when the browser refuses the canvas — the 7680 px width is the case —
   // named as svgToImage names it. The `!` this replaced surfaced as "Cannot set
   // properties of null (setting 'fillStyle')" (audit 2026-09-30). A rejection,
   // not a throw: the failures after this point all arrive through the promise.
   const c = canvas.getContext('2d');
   if (!c) return Promise.reject(new Error(`the browser refused a ${canvas.width} x ${canvas.height} px canvas`));
+  const x = Math.min(Math.round(fs * 0.8), Math.floor(w / 4));
+  const textWidth = Math.max(1, w - 2 * x);
+  const wrapped = lines.flatMap((text, i) => {
+    const font = `${i === 0 ? 'bold ' : ''}${i === 0 ? Math.round(fs * 1.25) : fs}px Arial, Helvetica, sans-serif`;
+    c.font = font;
+    return wrapCanvasLine(text, c, textWidth).map(line => ({ line, font }));
+  });
+  const headerH = lineH * (wrapped.length + 1);
+  if (canvas.height !== headerH + glCanvas.height) canvas.height = headerH + glCanvas.height;
   c.fillStyle = '#ffffff';
   c.fillRect(0, 0, canvas.width, canvas.height);
   c.fillStyle = '#03254f'; // brand light --mmr-text, as the SVG header
-  lines.forEach((l, i) => {
-    c.font = `${i === 0 ? 'bold ' : ''}${i === 0 ? Math.round(fs * 1.25) : fs}px Arial, Helvetica, sans-serif`;
-    c.fillText(l, Math.round(fs * 0.8), lineH * (i + 1));
+  wrapped.forEach(({ line, font }, i) => {
+    c.font = font;
+    c.fillText(line, x, lineH * (i + 1), textWidth);
   });
   c.drawImage(glCanvas, 0, headerH);
   return encodeCanvas(canvas, format);

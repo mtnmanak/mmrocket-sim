@@ -74,6 +74,21 @@ it('J4 r4 keeps unresolved live figures while stripping them from the exported d
   expect(svg.querySelectorAll('[data-loadout-figures]').length).toBe(3);
 });
 
+it('S7c-b10 wraps a wide design name within the exported schematic', () => {
+  mount(null);
+  const width = 640;
+  const exported = schematicSvg(host.querySelector('svg')!, 100, width, 300, {
+    name: 'W'.repeat(100), info: null, withMotors: false, units: INITIAL_UNITS, appVersion: 'test',
+  });
+  const doc = new DOMParser().parseFromString(exported, 'image/svg+xml');
+  const parts = Array.from(doc.querySelectorAll('text[font-weight="bold"]')).filter(t => t.textContent!.includes('W'));
+  expect(parts.map(t => t.textContent).join('').match(/W/g)).toHaveLength(100);
+  for (const part of parts) {
+    const count = part.textContent!.match(/W/g)!.length;
+    expect(Number(part.getAttribute('x')) + count * Number(part.getAttribute('font-size')) * 0.944).toBeLessThan(width);
+  }
+});
+
 /**
  * The leader-line callout group. Selected by CONTENT, not just by
  * pointer-events: the CG/CP marker groups are pointer-transparent too now

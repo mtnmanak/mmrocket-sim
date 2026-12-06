@@ -173,6 +173,19 @@ describe('the batch dialog', () => {
       label: `MMT ${i + 1}`, diameterMm, motorCount: 1 }));
     return { tree, mounts };
   };
+  it('S1c-12 shows an unreadable EX library caution by the candidate count', () => {
+    const key = 'online-openrocket.ex-motors.v1';
+    const unreadable = '{}';
+    localStorage.setItem(key, unreadable);
+    mount();
+
+    const countRow = host.querySelector('.motor-load-row');
+    expect(countRow?.textContent).toContain('candidate motors');
+    const caution = countRow?.nextElementSibling;
+    expect(caution?.classList.contains('message-caution')).toBe(true);
+    expect(caution?.textContent).toContain('The stored motor library could not be read. Its data was left in this browser.');
+    expect(localStorage.getItem(key)).toBe(unreadable);
+  });
   it.each([false, true])('S8-b2 filters the Batch catalogue only for a measured bore (assumed=%s)', boreAssumed => {
     const setup = separateMounts([36]);
     Object.assign(setup.tree.components[0]!.children![0]!.children![0]!, { outerRadius: 0.02, thickness: 0.002 });

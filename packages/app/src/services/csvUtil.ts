@@ -32,16 +32,20 @@ export function unescapeCsvText(value: string): string {
     ? value.slice(1) : value;
 }
 
-export function csvCell(v: unknown): string {
-  const s = v === undefined || v === null ? '' : String(v);
+/** Text a CSV reader sees after field delimiters and escaped quotes are decoded. */
+export function spreadsheetSafeCsvText(s: string): string {
   // Guard ONLY a non-numeric cell. '-12.5' also leads with a risky character,
   // and this exporter is mostly numbers — accelerations, CG offsets, wind
   // components and every negative detail column would become quoted text that
   // a spreadsheet cannot sum or chart. Number() finite is the discriminator:
   // '-12.5' and '+1' stay numbers, '=SUM(A1)', '@foo', '-1-1' and '\t=…' do not.
-  const inject = FORMULA_LEAD.test(s) && !Number.isFinite(Number(s));
-  const body = inject ? `'${s}` : s;
+  return FORMULA_LEAD.test(s) && !Number.isFinite(Number(s)) ? `'${s}` : s;
+}
+
+export function csvCell(v: unknown): string {
+  const s = v === undefined || v === null ? '' : String(v);
+  const body = spreadsheetSafeCsvText(s);
   // \r joins the quote set for field integrity as well: a bare CR ends a
   // record in some readers (our own parseCsv in presets.ts is one).
-  return inject || /[",\n\r]/.test(body) ? `"${body.replace(/"/g, '""')}"` : body;
+  return body !== s || /[",\n\r]/.test(body) ? `"${body.replace(/"/g, '""')}"` : body;
 }

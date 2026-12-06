@@ -65,7 +65,7 @@ export function readUserMaterials(): { materials: UserMaterial[]; note: string }
   try { raw = localStorage.getItem(USER_MATERIALS_KEY); }
   catch { return { materials: [], note: 'Browser storage is blocked here, so My materials is unavailable.' }; }
   try {
-    if (!raw) return { materials: [], note: '' };
+    if (raw === null) return { materials: [], note: '' };
     const data: unknown = JSON.parse(raw);
     if (!Array.isArray(data)) return { materials: [], note: `My materials could not be read: expected a list. ${unreadableNote(raw)}` };
     const { materials, refused, overflow } = screenUserMaterials(data);
@@ -103,7 +103,7 @@ export function writeUserMaterials(materials: readonly UserMaterial[]): 'saved' 
   let raw: string | null;
   try { raw = localStorage.getItem(USER_MATERIALS_KEY); } catch { return 'failed'; }
   let data: unknown;
-  try { data = raw ? JSON.parse(raw) : []; } catch { data = undefined; }
+  try { data = raw === null ? [] : JSON.parse(raw); } catch { data = undefined; }
   const backedUp = !Array.isArray(data);
   if (backedUp) {
     if (raw === null || !backUpUnreadableStore(USER_MATERIALS_KEY, raw)) return 'unreadable';

@@ -128,6 +128,14 @@ it.each([null, 0.03])('S7b-2 uses equal weights when an exit is unknown (%s)', d
 });
 
 describe('flight-only nozzle exits', () => {
+  it('S7b-11 does not blame the catalogue for a stage with an ID-less motor', () => {
+    const mixed = [{ ...loadout[0]!, motors: [...loadout[0]!.motors,
+      { ...loadout[0]!.motors[0]!, motorId: '', identity: 'legacy', mountId: 'legacy' }] }];
+    const aero = { aeroMode: 'classic', effectiveKbf: true } as const;
+    const lookup = (id: string) => id ? 0.02 : null;
+    expect(exit(withFlownNozzles(tree, mixed, lookup).tree)).toBeUndefined();
+    expect(nozzleLoadCaution(tree, mixed, () => null, aero)).toBeUndefined();
+  });
   it('J23N r4 warns about missing data only when the nozzle model could use the complete stage', () => {
     const aero = { aeroMode: 'classic' as const, effectiveKbf: true, autoSupersonic: false };
     expect(nozzleLoadAffectsFlight(tree, loadout, () => null, aero)).toBe(true);

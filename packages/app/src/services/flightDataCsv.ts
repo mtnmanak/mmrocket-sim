@@ -1,7 +1,7 @@
-import { boosterBranches, type FlightEvent, type FlightResult, type FlightSeries } from '@online-openrocket/engine';
+import type { FlightBranch, FlightEvent, FlightResult, FlightSeries } from '@online-openrocket/engine';
 import { siToUi, UNITS, type Quantity, type UnitSelection } from '../prefs/units.js';
 import type { FlightExportLayout } from './flightExportLayouts.js';
-import { csvCell } from './csvUtil.js';
+import { csvCell, spreadsheetSafeCsvText } from './csvUtil.js';
 import { withLoadSeries } from './flightLoads.js';
 
 /**
@@ -82,7 +82,7 @@ const SYMBOL_SPEC: Record<string, ColSpec> = {
   'dΦ': { name: 'Roll rate', si: 'rad/s' },
   'dθ': { name: 'Pitch rate', si: 'rad/s' },
   'dΨ': { name: 'Yaw rate', si: 'rad/s' },
-  'Θ': { name: 'Vertical orientation — zenith', si: 'rad', quantity: 'angle' },
+  'Θ': { name: 'Elevation above horizon', si: 'rad', quantity: 'angle' },
   'Φ': { name: 'Lateral orientation — azimuth', si: 'rad', quantity: 'angle' },
   mp: { name: 'Motor mass', si: 'kg', quantity: 'mass' },
   Il: { name: 'Longitudinal moment of inertia', si: 'kg·m²' },
@@ -210,7 +210,7 @@ export function seriesColumns(series: FlightSeries, prefix = '', units?: UnitSel
 export function flightDataCsv(result: FlightResult, units?: UnitSelection, layout?: FlightExportLayout): string {
   result = withLoadSeries(result);
   const cols = seriesColumns(result.series, '', units, layout, result.events);
-  for (const b of boosterBranches(result)) {
+  for (const b of exportFlightBranches(result).slice(1)) {
     cols.push(...seriesColumns(b.series, `${b.name} — `, units, layout, b.events));
   }
   const rowCount = Math.max(0, ...cols.map((c) => c.values.length));
@@ -222,4 +222,28 @@ export function flightDataCsv(result: FlightResult, units?: UnitSelection, layou
     }).join(','));
   }
   return lines.join('\n');
+}
+
+/** Give each exported branch a unique label without consuming another stage's name. */
+export function exportFlightBranches(result: FlightResult): FlightBranch[] {
+  const branches = result.branches ?? [];
+  // Include the header separator so a numeric-looking name gets the same
+  // formula protection here as it does in the complete header.
+  const labelKey = (name: string) => spreadsheetSafeCsvText(`${name} — `).toLowerCase();
+  const reserved = new Set(branches.map(b => labelKey(b.name)));
+  const used = new Set<string>();
+  const nextSuffix = new Map<string, number>();
+  return branches.map(branch => {
+    const key = labelKey(branch.name);
+    if (!used.has(key)) {
+      used.add(key);
+      return branch;
+    }
+    let suffix = nextSuffix.get(key) ?? 2;
+    let name: string;
+    do { name = `${branch.name}_${suffix++}`; } while (reserved.has(labelKey(name)) || used.has(labelKey(name)));
+    used.add(labelKey(name));
+    nextSuffix.set(key, suffix);
+    return { ...branch, name };
+  });
 }

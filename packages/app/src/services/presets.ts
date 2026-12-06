@@ -135,24 +135,29 @@ function screenCustomPreset(p: unknown): { preset: Preset; materialRemoved: bool
 }
 
 export function loadCustomPresets(notes?: string[]): Preset[] {
+  const unreadable = () => {
+    notes?.push(CUSTOM_PRESETS_UNREADABLE);
+    return [];
+  };
   try {
     const raw = localStorage.getItem(CUSTOM_KEY);
-    const list: unknown = raw ? JSON.parse(raw) : [];
+    const list: unknown = raw === null ? [] : JSON.parse(raw);
+    if (!Array.isArray(list)) return unreadable();
     const repairedRows: string[] = [];
     const massRows: string[] = [];
-    const presets = Array.isArray(list) ? list.flatMap((p) => {
+    const presets = list.flatMap((p) => {
       const screened = screenCustomPreset(p);
       if (!screened) return [];
       const { preset, materialRemoved, massRemoved } = screened;
       if (materialRemoved) repairedRows.push(`${preset.kind}: ${noteField(preset.manufacturer)} ${noteField(preset.partNo)}`);
       if (massRemoved) massRows.push(`${preset.kind}: ${noteField(preset.manufacturer)} ${noteField(preset.partNo)}`);
       return [preset];
-    }) : [];
+    });
     if (repairedRows.length) notes?.push(`${repairedRows.length} stored preset(s) had unreadable material removed; first: ${repairedRows[0]!}. Their dimensions were kept. Check the part's material after applying it.`);
     if (massRows.length) notes?.push(`${massRows.length} stored preset(s) had an unreadable mass removed; first: ${massRows[0]!}. Check the part's mass after applying it.`);
     return presets;
   } catch {
-    return [];
+    return unreadable();
   }
 }
 
@@ -196,7 +201,7 @@ export function editCustomPresets(remove: (p: Preset) => boolean, add: Preset[] 
   }
   let list: unknown;
   try {
-    list = raw ? JSON.parse(raw) : [];
+    list = raw === null ? [] : JSON.parse(raw);
   } catch {
     list = undefined;
   }

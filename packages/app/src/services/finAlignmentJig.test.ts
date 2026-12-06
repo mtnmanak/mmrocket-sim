@@ -17,6 +17,18 @@ it.each(['rounded', 'airfoil'])('refuses a zero-area %s fin set with positive he
 });
 
 describe('N049 fin alignment jig', () => {
+  it('S7c-b10 wraps a wide design name within the jig page', () => {
+    const svg = finAlignmentJigSvg(tube, fins(), 0, 'W'.repeat(100), { length: 'mm', angle: '°' });
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+    const width = Number.parseFloat(doc.documentElement.getAttribute('width')!);
+    const parts = Array.from(doc.querySelectorAll('text')).filter(t => t.textContent!.includes('W'));
+    expect(parts.map(t => t.textContent).join('').match(/W/g)).toHaveLength(100);
+    for (const part of parts) {
+      const count = part.textContent!.match(/W/g)!.length;
+      expect(Number(part.getAttribute('x')) + count * 3 * 0.944).toBeLessThan(width);
+    }
+    expect(doc.querySelector('#calibration-ruler')).not.toBeNull();
+  });
   it.each([
     ['mm', '0.15 mm', '0.2 mm'],
     ['cm', '0.015 cm', '0.02 cm'],

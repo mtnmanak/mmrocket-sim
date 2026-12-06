@@ -95,6 +95,21 @@ describe('R10 accepted mass residue round trips', () => {
 });
 
 describe('storage hardening: EX motors', () => {
+  it.each(['{broken', '{}', ''])('S1c-12 reports unreadable library bytes without replacing them (%j)', raw => {
+    const key = 'online-openrocket.ex-motors.v1';
+    localStorage.clear();
+    localStorage.setItem(key, raw);
+    try {
+      const notes: string[] = [];
+      expect(loadExMotors(notes)).toEqual([]);
+      expect(notes.join(' ')).toMatch(/motor library could not be read/i);
+      expect(localStorage.getItem(key)).toBe(raw);
+      expect(localStorage.length).toBe(1);
+    } finally { localStorage.clear(); }
+    const notes: string[] = [];
+    expect(loadExMotors(notes)).toEqual([]);
+    expect(notes).toEqual([]);
+  });
   afterEach(() => { localStorage.clear(); });
   it('keeps usable motors beside malformed entries and samples', () => {
     const good = parseEng(ENG)[0]!;
@@ -158,6 +173,8 @@ describe('B5b EX motor regressions', () => {
   it('S1c-6 lists the same impulse and class that a repaired late-start curve flies', async () => {
     for (const auto of ['0', '1']) {
       for (const times of [[1, 2], [2, 1, 3]]) {
+        // Each curve is an independent fixture, with its own library import.
+        localStorage.clear();
         const [m] = parseRse(xml(times.map((_, i) => 100 - i * 25), times, auto));
         addExMotors([m!]);
         const row = exToDbEntry(m!);
@@ -197,15 +214,9 @@ describe('parseEng (RASP)', () => {
     expect(() => parseEng('hello world')).toThrow(/RASP header/);
   });
 
-  // Audit S4-1: desktop's RASPMotorLoader sorts the data (AbstractMotorLoader
-  // sortLists, a stable swap sort) before finalizeThrustCurve trims the zero
-  // tail; the trim here ran in file order and kept a later zero as burnout.
-  it('sorts the data by time before the zero tail is trimmed', () => {
+  it('sorts the data by time before determining the final sample', () => {
     const [m] = parseEng('OOO 18 70 0 0.01 0.02 Test\n1.0 5\n1.5 0\n1.2 0\n');
-    const desktop = [{ time: 0, thrust: 0 }, { time: 1.0, thrust: 5 }, { time: 1.2, thrust: 0 }];
-    expect(m!.samples).toEqual(desktop);
-    expect(m!.samples.at(-1)!.time).toBe(1.2);
-    expect(fileImpulseNs({ samples: m!.samples })).toBeCloseTo(fileImpulseNs({ samples: desktop }), 12);
+    expect(m!.samples.map(p => p.time)).toEqual([0, 1.0, 1.2, 1.5]);
   });
 
   it('a file already in time order reads exactly as before, and its shuffle reads the same', () => {
@@ -222,6 +233,33 @@ describe('parseEng (RASP)', () => {
 });
 
 describe('parseRse (RockSim)', () => {
+  it('S1c-b5 classifies masses by the first retained point in time order', () => {
+    const xml = '<engine code="Mass" dia="29" len="120" initWt="100" propWt="50" auto-calc-mass="0"><data>'
+      + '<eng-data t="1" f="20" m="35"/><eng-data t="0" f="0" m="50"/><eng-data t="2" f="0" m="0"/></data></engine>';
+    const notes: string[] = [];
+    const spec = exToMotorSpec(parseRse(xml, notes)[0]!, 5);
+    expect(spec.times).toEqual([0, 1, 2]);
+    expect(spec.masses[1]).toBeCloseTo(0.085, 12);
+    expect(notes).toEqual([]);
+  });
+
+  it.each(['0', '1'])('S1c-b7 flies constant manual CG with auto-calc-mass=%s', autoMass => {
+    const xml = RSE.replace('auto-calc-mass="0"', `auto-calc-mass="${autoMass}"`).replaceAll('cg="310"', 'cg="155"');
+    localStorage.clear();
+    try {
+      const [motor] = parseRse(xml);
+      addExMotors([motor!]);
+      const reloaded = getExMotor(motor!.motorId)!;
+      expect(exToMotorSpec(reloaded, 5).cgX).toBeCloseTo(0.155, 12);
+    } finally { localStorage.clear(); }
+  });
+
+  it('S1c-b7 names a motor whose varying manual CG uses the midpoint', () => {
+    const notes: string[] = [];
+    const [motor] = parseRse(RSE.replace('cg="310"', 'cg="155"'), notes);
+    expect(exToMotorSpec(motor!, 5).cgX).toBeCloseTo(0.31, 12);
+    expect(notes.join(' ')).toMatch(/M1234-EX.*varies.*midpoint/i);
+  });
   it('parses engine attributes and per-sample masses', () => {
     const [m] = parseRse(RSE);
     expect(m!.designation).toBe('M1234-EX');
@@ -546,9 +584,29 @@ DP-54 54 600 P 1.2 2.6 EX
     expect(parseEng(noComment)[0]!.samples.at(-1)).toEqual({ time: 0.7, thrust: 0 });
   });
 
-  it('keeps one zero after the burn and drops a trailing run of them', () => {
-    const [m] = parseEng(`${ENG}   3.5 0.0\n   3.6 0.0\n`);
-    expect(m!.samples.at(-1)).toEqual({ time: 3.4, thrust: 0 });
+  it('S1c-b8 uses the final zero-thrust time in both formats', () => {
+    const eng = parseEng('Tail 29 120 P 0.05 0.1 Home\n0 0\n1 20\n1.6 0\n2 0')[0]!;
+    const xml = '<engine code="Tail" dia="29" len="120" initWt="100" propWt="50"><data>'
+      + '<eng-data t="0" f="0"/><eng-data t="1" f="20"/><eng-data t="1.6" f="0"/><eng-data t="2" f="0"/></data></engine>';
+    for (const motor of [eng, parseRse(xml)[0]!]) {
+      expect(exToDbEntry(motor).burnTimeS).toBe(2);
+      expect(exToMotorSpec(motor, 5).times).toEqual([0, 1, 1.6, 2]);
+    }
+  });
+
+  it('S1c-b8 discloses a repair that moves the final timestamp', () => {
+    const notes: string[] = [];
+    parseEng('Tail 29 120 P 0.05 0.1 Home\n0 0\n1 20\n2 1\n2 2', notes);
+    expect(notes.join(' ')).toMatch(/Tail.*burnout.*ejection/i);
+  });
+
+  it('S1c-b8 reports when coincident .rse thrust points change burnout', () => {
+    const notes: string[] = [];
+    const xml = '<engine code="Tail" dia="29" len="120" initWt="100" propWt="50"><data>'
+      + '<eng-data t="0" f="0"/><eng-data t="1" f="20"/><eng-data t="2" f="1"/><eng-data t="2" f="2"/></data></engine>';
+    const [motor] = parseRse(xml, notes);
+    expect(exToMotorSpec(motor!, 5).times.at(-1)).toBeGreaterThan(2);
+    expect(notes.join(' ')).toMatch(/Tail.*changed the burnout time.*shift motor ejection/i);
   });
 });
 
@@ -576,6 +634,22 @@ describe('addExMotors — motors that share a maker and name', () => {
     expect(again.motors.map((m) => m.motorId)).toEqual(['ex:amw-k475ww', 'ex:amw-k475ww~2']);
     expect(again.duplicates).toEqual(['K475WW']);
     expect(again.replaced).toEqual(['K475WW', 'K475WW']);
+  });
+
+  it('S1c-b1 preserves variant ids on partial and reversed re-imports', () => {
+    const [zero, plugged] = parseEng(`${twin('0')}${twin('100')}`);
+    addExMotors([zero!, plugged!]);
+    const check = () => {
+      expect(getExMotor('ex:amw-k475ww')?.delays).toBe('0');
+      expect(getExMotor('ex:amw-k475ww~2')?.delays).toBe('100');
+    };
+    addExMotors([plugged!]);
+    check();
+    addExMotors([plugged!, zero!]);
+    check();
+    addExMotors(parseEng(twin('5')));
+    check();
+    expect(getExMotor('ex:amw-k475ww~3')?.delays).toBe('5');
   });
 });
 
@@ -803,11 +877,12 @@ it('fetches current EX masses and geometry even with a stale catalogue row', asy
 describe('lane C EX import regressions', () => {
   afterEach(() => localStorage.clear());
 
-  it.each(['0 0', '0 0\n1 0', '0 10'])('S1c-6/S1c-9 refuses a degenerate .eng and reloads its valid sibling (%s)', points => {
+  it.each([['0 0', 'no thrust data'], ['0 0\n1 0', 'no positive thrust'], ['0 10', 'no thrust data']])(
+    'S1c-6/S1c-9 refuses a degenerate .eng and reloads its valid sibling (%s)', (points, reason) => {
     const notes: string[] = [];
     const parsed = parseEng('E20 29 100 P 0.05 0.1 Home\n' + points + '\n' + ENG, notes);
     expect(parsed.map(m => m.designation)).toEqual(['K550W']);
-    expect(notes.join(' ')).toContain('E20: no thrust data');
+    expect(notes.join(' ')).toContain(`E20: ${reason}`);
     addExMotors(parsed);
     expect(loadExMotors().map(m => m.designation)).toEqual(['K550W']);
     expect(getExMotor('ex:home-e20')).toBeUndefined();
@@ -849,6 +924,18 @@ describe('lane C EX import regressions', () => {
     for (const motor of [eng, rse]) expect(delayOptions(exToDbEntry(motor))).toEqual([5, Infinity]);
   });
 
+  it.each([['-3', []], ['5--3-P', [5, Infinity]], ['1e-1-5', [0.1, 5]]])(
+    'S1c-10 preserves signs in RASP delay field %s', (field, expected) => {
+      const motor = parseEng(ENG.replace('410 0 ', `410 ${field} `))[0]!;
+      expect(delayOptions(exToDbEntry(motor))).toEqual(expected);
+    });
+
+  it.each([['-P', [Infinity]], ['0xE-5-P', [5, Infinity]]])(
+    'retains usable RASP delays when the field has extra punctuation or an invalid token (%s)', (field, expected) => {
+      const motor = parseEng(ENG.replace('410 0 ', `410 ${field} `))[0]!;
+      expect(delayOptions(exToDbEntry(motor))).toEqual(expected);
+    });
+
   it('S1c-g3 skips coincident-only .eng curves', () => {
     const notes: string[] = [];
     expect(parseEng('E20 29 100 P 0.05 0.1 Home\n0 10\n0 10\n' + ENG, notes)).toHaveLength(1);
@@ -885,6 +972,53 @@ describe('lane C EX import regressions', () => {
       expect(write.motors.at(-1)!.motorId).toBe(seed.motorId + '~2000');
       expect(counted.mock.calls.length).toBeLessThan(6000);
     } finally { counted.mockRestore(); }
+  });
+
+  it('S1c-b8 compares 120 stored and 120 incoming same-name variants with linear stringifications', () => {
+    const seed = parseEng('R99 29 100 0 0.05 0.1 Maker\n0 0\n0.5 20\n1.6 0')[0]!;
+    const count = 120;
+    const stored = addExMotors(Array.from({ length: count }, (_, i) => ({ ...seed, length: 100 + i }))).motors;
+    const incoming = stored.map(m => ({ ...m, motorId: seed.motorId, samples: [...m.samples, { time: 2, thrust: 0 }] }));
+    const stringify = JSON.stringify;
+    const counted = vi.spyOn(JSON, 'stringify').mockImplementation(value => {
+      if (counted.mock.calls.length > 4 * (stored.length + incoming.length)) {
+        throw new Error('superlinear re-import comparisons');
+      }
+      return stringify(value);
+    });
+    try {
+      const write = addExMotors(incoming);
+      expect(counted.mock.calls.length).toBeLessThan(4 * (stored.length + incoming.length));
+      expect(write.motors).toHaveLength(2 * count);
+      expect(write.motors.slice(0, count)).toEqual(stored);
+      expect(write.motors.at(-1)!.motorId).toBe(seed.motorId + '~240');
+    } finally { counted.mockRestore(); }
+  });
+
+  it('S1c-b8 keeps a stored snapshot whose loaded endpoint differs from its source', () => {
+    const source = parseEng('R99 29 100 0 0.05 0.1 Maker\n0 0\n0.5 20\n1.6 0')[0]!;
+    const { designation, diameter, length, cgX } = exToMotorSpec(source, 0);
+    const [stored] = addExMotors([{ ...source, flightSnapshot: {
+      designation, diameter, length, cgX, times: [0, 0.5, 2], thrusts: [0, 20, 0], masses: [0.1, 0.08, 0.05],
+    } }]).motors;
+
+    const write = addExMotors([source]);
+    expect(write.replaced).toEqual([]);
+    expect(write.motors).toHaveLength(2);
+    expect(getExMotor(stored!.motorId)).toEqual(stored);
+    expect(write.motors.map(m => exToMotorSpec(m, 0).times.at(-1))).toEqual([2, 1.6]);
+  });
+
+  it('S1c-b8 reuses the matching row without overwriting a different legacy curve sharing its ID', () => {
+    const text = 'R99 29 100 0 0.05 0.1 Maker\n0 0\n0.5 20\n1.6 0\n';
+    const [first] = parseEng(text);
+    const [second] = parseEng(text + '2 0\n');
+    localStorage.setItem('online-openrocket.ex-motors.v1', JSON.stringify([first, second]));
+
+    const write = addExMotors([second!]);
+    expect(write.replaced).toEqual(['R99']);
+    expect(write.motors).toEqual([first, second]);
+    expect(exToMotorSpec(getExMotor(first!.motorId)!, 0).times.at(-1)).toBe(1.6);
   });
 
   it('round2 parses .eng collections larger than 1,024 motors', () => {

@@ -1,0 +1,123 @@
+<?xml version='1.0' encoding='utf-8'?>
+<openrocket version="1.10" creator="MMRocket Sim">
+  <rocket>
+    <name>v0.227 EX sample boundary</name>
+    <id>a45f53aa-a300-4f86-aa89-8d3bc74bfa02</id>
+    <axialoffset method="absolute">0.0</axialoffset>
+    <position type="absolute">0.0</position>
+    <designtype>original</designtype>
+    <mmrexmotornotes>EX motor C6: the loaded curve is invalid; saved its captured source definition.</mmrexmotornotes>
+    <mmrexmotors version="1">[{&quot;motorId&quot;:&quot;ex:test-c6&quot;,&quot;designation&quot;:&quot;C6&quot;,&quot;realManufacturer&quot;:&quot;Test &amp; Maker&quot;,&quot;diameter&quot;:18,&quot;length&quot;:70,&quot;delays&quot;:&quot;3,5,P&quot;,&quot;totalWeightG&quot;:24,&quot;propWeightG&quot;:10,&quot;samples&quot;:__EX_BOUNDARY_SAMPLES__,&quot;exitDiameterM&quot;:0.005,&quot;source&quot;:&quot;rse&quot;,&quot;addedAt&quot;:123}]</mmrexmotors>
+    <motorconfiguration configid="61d3e6a6-19ff-4cb7-800d-b421dabccc70" default="true">
+      <stage number="0" active="true"/>
+    </motorconfiguration>
+    <referencetype>maximum</referencetype>
+    <subcomponents>
+      <stage>
+        <name>Sustainer</name>
+        <id>29d96840-70fb-4a6d-867a-d181321490ff</id>
+        <subcomponents>
+          <nosecone>
+            <name>Nose cone</name>
+            <id>3b8211bf-a81b-4796-b2d7-874589fdf129</id>
+            <finish>normal</finish>
+            <material type="bulk" density="680.0" group="PaperProducts">Cardboard</material>
+            <length>0.07</length>
+            <thickness>0.002</thickness>
+            <shape>ogive</shape>
+            <shapeclipped>false</shapeclipped>
+            <shapeparameter>1</shapeparameter>
+            <aftradius>0.012</aftradius>
+            <aftshoulderradius>0</aftshoulderradius>
+            <aftshoulderlength>0</aftshoulderlength>
+            <aftshoulderthickness>0</aftshoulderthickness>
+            <aftshouldercapped>false</aftshouldercapped>
+            <isflipped>false</isflipped>
+          </nosecone>
+          <bodytube>
+            <name>Body tube</name>
+            <id>1a031bf9-fc6b-41c4-91b1-c4bfae49331f</id>
+            <finish>normal</finish>
+            <material type="bulk" density="950">custom</material>
+            <length>0.3</length>
+            <thickness>0.0003</thickness>
+            <radius>0.012</radius>
+            <subcomponents>
+              <trapezoidfinset>
+                <name>Trapezoidal fins</name>
+                <id>5727c478-e1df-42d5-8900-60258ec12352</id>
+                <instancecount>3</instancecount>
+                <fincount>3</fincount>
+                <radiusoffset method="surface">0.0</radiusoffset>
+                <angleoffset method="relative">0.0</angleoffset>
+                <rotation>0</rotation>
+                <axialoffset method="bottom">0</axialoffset>
+                <position type="bottom">0</position>
+                <finish>normal</finish>
+                <material type="bulk" density="680.0" group="PaperProducts">Cardboard</material>
+                <thickness>0.003</thickness>
+                <crosssection>square</crosssection>
+                <cant>0</cant>
+                <filletradius>0</filletradius>
+                <filletmaterial type="bulk" density="680">Cardboard</filletmaterial>
+                <rootchord>0.05</rootchord>
+                <tipchord>0.03</tipchord>
+                <sweeplength>0.02</sweeplength>
+                <height>0.03</height>
+              </trapezoidfinset>
+              <innertube>
+                <name>Inner tube</name>
+                <id>be998dcd-b5a5-47ed-9429-86b6495af947</id>
+                <axialoffset method="bottom">0</axialoffset>
+                <position type="bottom">0</position>
+                <material type="bulk" density="680.0" group="PaperProducts">Cardboard</material>
+                <length>0.07</length>
+                <radialposition>0</radialposition>
+                <radialdirection>0.0000</radialdirection>
+                <outerradius>0.0095</outerradius>
+                <thickness>0.0005</thickness>
+                <clusterconfiguration>single</clusterconfiguration>
+                <clusterscale>1</clusterscale>
+                <clusterrotation>0</clusterrotation>
+                <motormount>
+                  <ignitionevent>automatic</ignitionevent>
+                  <ignitiondelay>0</ignitiondelay>
+                  <overhang>0</overhang>
+                  <motor configid="61d3e6a6-19ff-4cb7-800d-b421dabccc70">
+                    <mmrexmotorid>ex:test-c6</mmrexmotorid>
+                    <manufacturer>Test &amp; Maker</manufacturer>
+                    <designation>C6</designation>
+                    <diameter>0.018</diameter>
+                    <length>0.07</length>
+                    <delay>5</delay>
+                  </motor>
+                </motormount>
+              </innertube>
+              <parachute>
+                <name>Parachute</name>
+                <id>ca6c56ec-66e6-41e7-858b-5852a127d87b</id>
+                <axialoffset method="top">0.02</axialoffset>
+                <position type="top">0.02</position>
+                <packedlength>0.025</packedlength>
+                <packedradius>0.0125</packedradius>
+                <radialposition>0</radialposition>
+                <radialdirection>0.0000</radialdirection>
+                <cd>auto</cd>
+                <material type="surface" density="0.067" group="Fabrics">Ripstop nylon</material>
+                <deployevent>ejection</deployevent>
+                <deployaltitude>200</deployaltitude>
+                <deploydelay>0</deploydelay>
+                <diameter>0.3</diameter>
+                <linecount>6</linecount>
+                <linelength>0.3</linelength>
+                <linematerial type="line" density="0.0018" group="ThreadsLines">Elastic cord (round 2 mm, 1/16 in)</linematerial>
+              </parachute>
+            </subcomponents>
+          </bodytube>
+        </subcomponents>
+      </stage>
+    </subcomponents>
+  </rocket>
+  <simulations>
+  </simulations>
+</openrocket>

@@ -4,6 +4,7 @@ import { kernelNum } from '../tree/kernelDefaults.js';
 import { num } from '../tree/nodeNum.js';
 import { INITIAL_UNITS, noticeQuantity, fmtSi, fmtSig, siToUi, type UnitSelection } from '../prefs/units.js';
 import { escapeXml } from './xmlUtil.js';
+import { wrapSvgLabel } from './svgLabels.js';
 import { WRAP_FINS } from './tubeWrapGuide.js';
 import type { FinTemplateBackground } from './finTemplate.js';
 import { isFinSet } from '../tree/mountAngle.js';
@@ -61,8 +62,7 @@ export function finAlignmentJigSvg(
 ): string {
   const g = finAlignmentJigGeometry(tube, fin, clearance, units);
   const dim = (m: number) => `${fmtSig(siToUi('length', units.length, m), 3, 3)} ${units.length}`;
-  const labels = [
-    `${rocketName} — ${nameOr(fin, 'Fin set')}: fin alignment jig`,
+  const details = [
     `Tube OD ${dim(g.tubeRadius * 2)} · ${g.slots.length} fins · slot width ${dim(g.slotWidth)}`,
     `Slot width = fin thickness + ${dim(clearance)} total clearance (across both sides).`,
     `Viewed from aft · zero angle at top · first fin ${fmtSi('angle', units.angle, g.slots[0]!.angle, 2)} ${units.angle}`,
@@ -70,8 +70,10 @@ export function finAlignmentJigSvg(
     'Caution: measure the actual tube and fin stock; check the fit before cutting.',
     'Place the jig where every fin engages its slot. It does not set fin cant.',
   ];
-  const width = Math.max(g.outerRadius * 2000 + 20, ...labels.map(l => l.length * 1.65 + 20));
-  const height = g.outerRadius * 2000 + 75;
+  const width = Math.max(g.outerRadius * 2000 + 20, ...details.map(l => l.length * 1.65 + 20));
+  const titles = wrapSvgLabel(`${rocketName} — ${nameOr(fin, 'Fin set')}: fin alignment jig`, width - 20, 3);
+  const labels = [...titles, ...details];
+  const height = g.outerRadius * 2000 + 75 + (titles.length - 1) * 5;
   if (width > 2000 || height > 2000) throw new Error('This jig is too large to export. Check the tube and fin dimensions.');
   const centre: Point = [width / 2, g.outerRadius * 1000 + 10];
   const xy = (p: Point) => `${(centre[0] + p[0] * 1000).toFixed(4)} ${(centre[1] + p[1] * 1000).toFixed(4)}`;

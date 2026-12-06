@@ -1,9 +1,9 @@
 import { pageActivity } from './pageActivity.js';
 import { throwIfAborted } from './abortSignal.js';
 import { noteField, noteText } from './noteField.js';
-import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
+import { INITIAL_UNITS, noticeNumber, type UnitSelection } from '../prefs/units.js';
 import type { NoteTier } from '../components/Note.js';
-import { exLibraryBackupNote, addExMotors, parseMotorFile, refusedExMotorNote, validExMotor, type ExMotor } from './exMotors.js';
+import { exLibraryBackupNote, addExMotors, parseMotorFile, refusedExMotorNote, validImportedExMotor, type ExMotor } from './exMotors.js';
 import { EX_IMPORT_BYTES_NOTE, EX_MOTOR_COUNT_NOTE, EX_NO_MOTOR_FILES_NOTE, MAX_EX_IMPORT_BYTES, MAX_EX_IMPORT_FILES, MAX_EX_IMPORT_MOTORS, MAX_EX_SELECTION_BYTES } from './exMotorLimits.js';
 import { sessionDebugLog } from './sessionDebugLog.js';
 import { decodeXml } from './xmlUtil.js';
@@ -90,7 +90,7 @@ export async function importMotorFiles(files: File[], units: UnitSelection = INI
     const kept = new Set<number>();
     for (const { motor, file, from } of read) {
       const name = motor.designation;
-      if (validExMotor(motor)) { parsed.push(motor); kept.add(from); }
+      if (validImportedExMotor(motor)) { parsed.push(motor); kept.add(from); }
       else refused.push(`${noteField(file)}: ${refusedExMotorNote(name)}`);
     }
     // A file whose every motor was refused says nothing in the "Imported …"
@@ -112,9 +112,17 @@ export async function importMotorFiles(files: File[], units: UnitSelection = INI
       : 'Motor storage is full or blocked; imported motors are available only for this session.');
     const some = (names: string[]) => `${noteField(names.slice(0, 6).join(', '))}${names.length > 6 ? ', …' : ''}`;
     if (write?.duplicates.length) {
-      said.push(`${some(write.duplicates)}: listed more than once with different data — each copy is kept `
-        + 'as its own entry under the same name.');
+      said.push(`${some(write.duplicates)}: motors with the same name and different data were kept as separate entries.`);
     }
+    const burnoutChanges = [...new Set(write?.burnoutChanges.map(({ designation, storedEnd, importedEnd }) => {
+      const storedRounded = noticeNumber(storedEnd), importedRounded = noticeNumber(importedEnd);
+      const [stored, imported] = storedRounded === importedRounded
+        ? [String(storedEnd), String(importedEnd)] : [storedRounded, importedRounded];
+      return `${noteField(designation)} has a different burnout time. The curve ends at ${stored} s in the stored copy, `
+        + `${imported} s in the new import. Motor charge timing follows the end of the curve.`;
+    }))];
+    said.push(...burnoutChanges.slice(0, 6));
+    if (burnoutChanges.length > 6) said.push(`${burnoutChanges.length - 6} more differences in burnout times.`);
     if (write?.replaced.length) {
       said.push(`${write.replaced.length} replaced the library's earlier motor of the same maker and name `
         + `(${some(write.replaced)}).`);

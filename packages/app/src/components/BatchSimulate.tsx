@@ -50,6 +50,7 @@ import { batchMatchingMounts, batchMountDisclosure, batchTargetIgnition, batchTa
 import { batchRingSplits, batchRingSubset } from '../services/batchRing.js';
 import { batchLoadoutText, candidateDelayText, LOADOUT_UNAVAILABLE, SAME_MOTOR_CONFIG_LABEL, unlitMountIds, validBatchMounts } from '../services/batchLoadout.js';
 import { knownUnlitIgnition } from '../services/ignitionEvent.js';
+import { noteFlags } from '../services/importNotes.js';
 import { noteText } from '../services/noteField.js';
 import { batchMyCandidates, loadBatchMyMotors, saveBatchMyMotors } from '../services/batchMyMotors.js';
 import { ImpulseBadge } from './MotorBrowser.js';
@@ -349,7 +350,12 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   // design page and the stale one here: two apogees for one motor, which is
   // the trust problem v0.135 was written to remove (audit 2026-09-22).
   const catalogue = useCatalogue();
-  const allMotors = useMemo(() => [...catalogue, ...loadExMotors().map(exToDbEntry)], [catalogue]);
+  const { allMotors, exLibraryCaution } = useMemo(() => {
+    const notes: string[] = [];
+    const motors = loadExMotors(notes, prefs.units);
+    const exLibraryCaution = noteFlags(notes).find(note => note.kind === 'I15.ex-library-unreadable');
+    return { allMotors: [...catalogue, ...motors.map(exToDbEntry)], exLibraryCaution };
+  }, [catalogue, prefs.units]);
 
   const fittingClasses = useMemo(
     () => classesFittingMount(targetDiameterMm, allMotors), [targetDiameterMm, allMotors]);
@@ -917,6 +923,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
             </div>
           )}
         </div>
+        {exLibraryCaution && <Note as="p" tier={exLibraryCaution.tier}>{exLibraryCaution.text}</Note>}
         {/* Which row carries the weighed hardware, in words. v0.116's batch
             flew every candidate at catalogue weight and said nothing, so the
             weighed motor read higher here than on the design page. Three
