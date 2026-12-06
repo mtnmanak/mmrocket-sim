@@ -159,7 +159,7 @@ describe('a solid tube is solid everywhere the app reads a tube wall', () => {
     expect(odOf(rod({ thickness: 0.001, outerRadius: undefined }))).toBeCloseTo(22, 9);
   });
 
-  it('.rkt never folds a base extension made solid into a hollow cone', () => {
+  it('.rkt keeps the editable filled flag on a base extension behind either kind of cone', () => {
     // A .rkt cone's <BaseExtensionLen> opens as a tube marked rktBaseExtension,
     // folded back on export when unchanged. Ticked Solid behind a hollow cone it
     // is changed: folded, it went out as the hollow cone's extension, and the
@@ -179,13 +179,15 @@ describe('a solid tube is solid everywhere the app reads a tube wall', () => {
     const solid = save({ ...ext, filled: true } as ComponentNode);
     expect(extLen(solid)).toBe(0);
     expect(tubeOf(solid)).toMatch(/<ID>0<\/ID>/);
-    // Behind a SOLID cone a solid extension is the cone's own construction, so
-    // it still folds: the reader's form for a solid cone (a wall as thick as
-    // the radius), ticked Solid as well.
+    // The synthesized extension behind a solid cone still folds. An extension
+    // explicitly ticked Solid needs a tube entry to retain the editable flag.
     const solidCone = { ...cone, filled: true };
+    const synthesized = save({ ...ext, thickness: R } as ComponentNode, solidCone);
+    expect(extLen(synthesized)).toBeCloseTo(50, 9);
+    expect(tubeOf(synthesized)).toBeUndefined();
     const behindSolid = save({ ...ext, thickness: R, filled: true } as ComponentNode, solidCone);
-    expect(extLen(behindSolid)).toBeCloseTo(50, 9);
-    expect(tubeOf(behindSolid)).toBeUndefined();
+    expect(extLen(behindSolid)).toBe(0);
+    expect(tubeOf(behindSolid)).toMatch(/<mmrsim-filled>true<\/mmrsim-filled>/);
   });
 
   it('.ork: a bare automatic packed radius inside it takes the device’s own size, and says so', () => {

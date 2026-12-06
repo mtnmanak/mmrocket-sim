@@ -85,6 +85,19 @@ const BODY = new Set(['NoseCone', 'Transition']);
 const EXTERNAL = new Set(['TubeFinSet', 'LaunchLug', 'ExternalPod']);
 const removedPod = (el: ElementCount) => el.tag === 'ExternalPod' && number(el, 'Removed', 0) === 1;
 
+export interface RktTubeSiblings {
+  count?: number;
+  offAxis?: boolean;
+  /** The current chain's last outer body receives any following inside tubes. */
+  host?: RktTubeSiblings;
+}
+
+export function rktSiblingTubePair(siblings: RktTubeSiblings, offAxis: boolean): boolean {
+  siblings.count = (siblings.count ?? 0) + 1;
+  siblings.offAxis ||= offAxis;
+  return siblings.count >= 2 && siblings.offAxis;
+}
+
 /** Exact count at RockSim's first (pre-grouping) refusal, for proven cases. */
 function rocksimCount(root: ElementCount): number | undefined {
   if (root.tag !== 'RockSimDocument') return;
@@ -93,6 +106,8 @@ function rocksimCount(root: ElementCount): number | undefined {
   if (!design) return;
   const stages = rocksimStageCount(number(design, 'StageCount', 1));
   let count = stages;
+  let extensions = 0;
+  let canRegroup = false;
   let fins = 0;
   let retainedFins = 0;
   for (const slot of ['Stage3Parts', 'Stage2Parts', 'Stage1Parts'].slice(0, stages)) {
@@ -104,7 +119,7 @@ function rocksimCount(root: ElementCount): number | undefined {
       for (const c of el.children) pending.push(c);
     }
   }
-  const visit = (el: ElementCount, parent: string, level: number): boolean => {
+  const visit = (el: ElementCount, parent: string, level: number, siblings: RktTubeSiblings): boolean => {
     if (removedPod(el)) return true;
     const tag = el.tag;
     if (tag === 'SubAssembly') return false; // Flattening has its own independent depth cap.
@@ -118,24 +133,34 @@ function rocksimCount(root: ElementCount): number | undefined {
     if (!holds) return true;
     if (tag === 'ExternalPod') return false; // Direct and wrapped pod chains need the full importer.
     count++;
+    if (parent === 'stage' && tag === 'NoseCone' && number(el, 'BaseExtensionLen', 0) / 1000 > 1e-6) extensions++;
     if (fin || tag === 'TubeFinSet') retainedFins++;
     if (tag !== 'BodyTube' && !BODY.has(tag)) return true; // Leaf handlers never visit AttachedParts.
     const inside = tag === 'BodyTube' ? number(el, 'IsInsideTube', 0) : 0;
     const type = tag === 'BodyTube' ? (parent !== 'stage' || inside === 1 ? 'innertube' : 'bodytube') : tag;
+    const attached: RktTubeSiblings = {};
+    const group = parent === 'stage' ? siblings.host : siblings;
+    if (type === 'innertube' && group) {
+      if (rktSiblingTubePair(group, number(el, 'RadialLoc', 0) / 1000 > 0)) canRegroup = true;
+    } else if (parent === 'stage' && tag === 'BodyTube') {
+      siblings.host = attached;
+    }
     const wrap = child(el, 'AttachedParts');
     if (level >= MAX_NESTING || !wrap) return true;
-    return wrap.children.every(c => visit(c, type, level + 1));
+    return wrap.children.every(c => visit(c, type, level + 1, attached));
   };
   for (const slot of ['Stage3Parts', 'Stage2Parts', 'Stage1Parts'].slice(0, stages)) {
     const wrap = child(design, slot);
-    if (wrap && !wrap.children.every(c => visit(c, 'stage', 1))) {
+    const siblings: RktTubeSiblings = {};
+    if (wrap && !wrap.children.every(c => visit(c, 'stage', 1, siblings))) {
       // Even when retention is unproven, fins alone can exceed the budget.
       refusePartCount(stages + fins);
       return;
     }
   }
-  // Count retained hosts before refusing; fins include those their hosts drop.
-  return count + fins - retainedFins;
+  // Count omitted fins against the raw budget. Check the extended count early
+  // only when tube regrouping cannot make room for the synthesized parts.
+  return Math.max(count + fins - retainedFins, count + (canRegroup ? 0 : extensions));
 }
 
 /** Flat RASAero chains with no conditional/synthesised extra parts. */
@@ -157,10 +182,11 @@ function rasaeroCount(root: ElementCount): number | undefined {
   return count;
 }
 
-export function refuseOversizedForeignXml(xml: string, format: 'rkt' | 'cdx1'): void {
+export function refuseOversizedForeignXml(xml: string, format: 'rkt' | 'cdx1'): boolean {
   if (declaresDoctype(xml)) throw new XmlDoctypeRefused();
   const root = plainElements(xml, format === 'rkt' ? 'RockSimDocument' : 'RASAeroDocument');
-  if (!root) return;
+  if (!root) return false;
   const count = format === 'rkt' ? rocksimCount(root) : rasaeroCount(root);
   if (count !== undefined && count > MAX_DESIGN_PARTS) refusePartCount(count);
+  return count !== undefined;
 }

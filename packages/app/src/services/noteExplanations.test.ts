@@ -67,6 +67,12 @@ it('explains that an invalid later axial setter keeps the previous valid positio
   expect(explanationFor('I21.axial-position').meaning).toContain('previous valid');
 });
 
+it('S1b-b7 names the launch panel and tab in the folded RockSim site remedy', () => {
+  const { remedy } = explanationFor('I24.folded-site');
+  expect(remedy).toContain('Launch conditions');
+  expect(remedy).toContain('Motors & Configuration');
+});
+
 it('explains zero density using the actual value stated by the import note', () => {
   const meaning = explanationFor('I21.zero-bulk-density').meaning;
   expect(meaning).toContain('density stated in the note');

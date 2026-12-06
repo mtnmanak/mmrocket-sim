@@ -210,13 +210,14 @@ describe('FA1 RockSim fin planform clearance', () => {
     freeform('Front Fins', 320, '305,0|423.5,177|341.5,177|0,0')
     + freeform('Rear Fins', 13, '245,0|125.5,177|61.5,148|0,0'));
 
-  it('keeps v0.217 span rotation for unresolved mixed absolute and aft positions', () => {
+  it('keeps mixed absolute and aft fin sets whose held spans are apart', () => {
     const front = freeform('Front Fins', 775, '305,0|423.5,177|341.5,177|0,0')
       .replace('<LocationMode>2</LocationMode>', '<LocationMode>1</LocationMode>');
     const xml = design(front + freeform('Rear Fins', 13, '245,0|125.5,177|61.5,148|0,0'))
       .replace('<BodyTube>', '<NoseCone><Len>400</Len><BaseDia>152</BaseDia></NoseCone><BodyTube>');
     const result = importRkt(xml);
-    expect(fins(result.tree.components)[1]!['rotation']).toBeCloseTo(Math.PI / 3, 10);
+    expect(fins(result.tree.components)[1]!['rotation']).toBeUndefined();
+    expect(noteFlags(result.notes).map(n => n.kind)).not.toContain('I21.fin-rotated');
     for (const n of fins(result.tree.components)) n['rotation'] = 0;
     expect(fins(autoAlignFinSets(result.tree).tree.components)[1]!['rotation']).toBeCloseTo(Math.PI / 3, 10);
   });
@@ -3458,8 +3459,15 @@ describe('RockSim airfoil fin sets take the file’s own computed mass and CG', 
     expect(note!.text).not.toMatch(/forward|more stability margin/);
     expect(note!.text).toContain('A fin mass that far off puts the CG in the wrong place, so the stability margin the app shows can be wrong.');
     expect(note!.text).toContain('Mass (all fins combined)');
-    expect(note!.text).toContain('CG from component top');
+    expect(note!.text).toContain('clear Mass (all fins combined)');
+    expect(note!.text).toContain('Overrides (blank = calculated)');
+    expect(note!.text).not.toContain('CG from component top');
     expect(note!.text).not.toContain('**');
+  });
+
+  it('names both editable fields when both overrides are pinned on underweight fins', () => {
+    const [note] = implausible(design('<CalcMass>0.001</CalcMass><CalcCG>20</CalcCG>'));
+    expect(note?.text).toContain('clear Mass (all fins combined) and CG from component top');
   });
 
   it('does not warn about unpinned or explicitly weighed fins', () => {

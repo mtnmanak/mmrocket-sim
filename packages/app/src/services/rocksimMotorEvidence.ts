@@ -119,7 +119,7 @@ export function rocksimMotorEvidence(engineSet: XmlElement, index: RocksimMotorI
   const context: MotorMatchContext = { source: 'rocksim' };
   // A resolved node has identity even when its serial is absent or duplicated.
   // Explicit null means resolution failed; only standalone callers use raw serials.
-  const serial = scalarText(lastField(engineSet, 'MountSerialNo'));
+  const serial = resolvedMount === undefined ? scalarText(lastField(engineSet, 'MountSerialNo')) : undefined;
   const mount = resolvedMount !== undefined ? resolvedMount : serial === undefined ? null : index.mountsBySerial.get(serial) ?? null;
   const facts = mountFacts(mount, index);
   const bore = facts?.bore ?? NaN;

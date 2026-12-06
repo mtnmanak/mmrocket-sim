@@ -90,7 +90,7 @@ describe('foreign-format pre-count (board Tier 2 part-cap early refusal)', () =>
           return { error: (e as Error).message };
         }
       };
-      const bypass = vi.spyOn(foreignPartPrecount, 'refuseOversizedForeignXml').mockImplementation(() => {});
+      const bypass = vi.spyOn(foreignPartPrecount, 'refuseOversizedForeignXml').mockReturnValue(false);
       let baseline: ReturnType<typeof outcome>;
       try { baseline = outcome(); } finally { bypass.mockRestore(); }
       const parser = currentXmlParser();
@@ -113,7 +113,7 @@ describe('foreign-format pre-count (board Tier 2 part-cap early refusal)', () =>
     const xml = cdxOf(2001).replace('<RASAeroDocument>', '<RASAeroDocument><Unknown><RASAeroDocument>'
       + '<Recovery><Event1>true</Event1><EventType1>Apogee</EventType1></Recovery>'
       + '</RASAeroDocument></Unknown>');
-    const bypass = vi.spyOn(foreignPartPrecount, 'refuseOversizedForeignXml').mockImplementation(() => {});
+    const bypass = vi.spyOn(foreignPartPrecount, 'refuseOversizedForeignXml').mockReturnValue(false);
     let baseline: string;
     try { baseline = refusal(() => importCdx1(xml)).message; } finally { bypass.mockRestore(); }
     const parser = currentXmlParser();

@@ -966,6 +966,31 @@ export function bundledPresetLinkCheck(bundled: readonly Preset[]): (row: Preset
     : undefined;
 }
 
+interface PresetLinkMatch {
+  preset: Preset;
+  customCollision: boolean;
+}
+
+/** Index primary and absorbed part numbers in catalogue order. The first row to answer wins. */
+export function createPresetLinkResolver(presets: readonly Preset[]): (link: PendingPresetLink) => PresetLinkMatch | undefined {
+  const byKey = new Map<string, PresetLinkMatch>();
+  for (const preset of presets) {
+    // Surviving rows still answer to the numbers of the duplicates they absorbed.
+    for (const partNo of partNumbersOf(preset)) {
+      const key = linkKey(preset.kind, preset.manufacturer, partNo);
+      const first = byKey.get(key);
+      if (!first) byKey.set(key, { preset, customCollision: false });
+      else if (first.preset !== preset && customPresetCsvRows.has(first.preset) && customPresetCsvRows.has(preset)) {
+        first.customCollision = true;
+      }
+    }
+  }
+  return ({ node, manufacturer, partNo }) => {
+    const kind = KIND_FOR_TYPE[node.type];
+    return kind ? byKey.get(linkKey(kind, manufacturer, partNo)) : undefined;
+  };
+}
+
 const retiredMasses: Readonly<Record<string, readonly number[]>> = retiredPresetMasses;
 const matchesMass = (held: number, mass: unknown): boolean =>
   typeof mass === 'number' && Number.isFinite(mass) && mass > 0
@@ -1493,38 +1518,21 @@ export function applyPresetLinks(
   },
 ): number {
   if (!presets?.length || pending.length === 0) return 0;
-  const byKey = new Map<string, Preset>();
-  const customCollisions = new Set<string>();
-  for (const p of presets) {
-    // A row can answer to part numbers it has absorbed. The ten RockSim Fruity
-    // Chutes rows were dropped as duplicates on 2026-09-03, but `.rkt` FILES
-    // still name them — Eric's own Wildman carries <PartNo>29185</PartNo> — so
-    // the numbers ride on the surviving row. Dropping a duplicate must never
-    // cost a file its catalogue link.
-    for (const number of partNumbersOf(p)) {
-      const key = linkKey(p.kind, p.manufacturer, number);
-      const first = byKey.get(key);
-      if (!first) byKey.set(key, p);
-      else if (first !== p && customPresetCsvRows.has(first) && customPresetCsvRows.has(p)) {
-        customCollisions.add(key);
-      }
-    }
-  }
+  const resolveLink = createPresetLinkResolver(presets);
   const lines: string[] = [];
   /** Tier (a) of the conflict marker: one line per part whose stated values disagree with its row. */
   const conflictLines: string[] = [];
   /** D7 I19: the catalogue supplied a missing value, or could not apply a Cd/vent pair. */
   let changedFlight = false;
   let linked = 0;
-  for (const { node, manufacturer, partNo } of pending) {
-    const kind = KIND_FOR_TYPE[node.type];
-    if (!kind) continue;
-    const key = linkKey(kind, manufacturer, partNo);
-    const p = byKey.get(key);
-    if (!p) continue;
+  for (const link of pending) {
+    const { node } = link;
+    const match = resolveLink(link);
+    if (!match) continue;
+    const { preset: p, customCollision } = match;
     const patch = opts?.ownFile ? null : presetPatch(node.type, p) as Record<string, unknown>;
     if (patch && Object.keys(patch).length === 0) continue;
-    if (customCollisions.has(key)) {
+    if (customCollision) {
       const csvRow = customPresetCsvRows.get(p)!;
       const description = p.description ? ` (“${noteField(p.description)}”)` : '';
       notes.push(`${noteField(nameOr(node, node.type))} uses the first My parts definition for ${noteField(p.manufacturer)} ${noteField(p.partNo)}${description}. `
