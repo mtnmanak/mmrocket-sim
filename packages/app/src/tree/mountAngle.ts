@@ -18,7 +18,7 @@ import { mountRadiusOf, nameOr } from './treeModel.js';
 import { lookupTable } from '../services/xmlUtil.js';
 import { enclosesArea } from './polygon.js';
 import { finOnMount, flatMount, profileMount } from './finRoot.js';
-import { finPlanformPoints } from './solidMesh.js';
+import { finPlanformPoints } from './finPlanform.js';
 import { tubeFinRadius, tubeFinWall } from './tubefins.js';
 import { noseEnds } from './tailCone.js';
 import { displayTransitionEnds, resolveTransitionRadii } from './transitionRadii.js';
