@@ -205,7 +205,7 @@ export function finCoordinateProblem(
   return null;
 }
 
-export function finOutlineProblem(
+export function finOutlinePrecheck(
   points: readonly FinOutlinePoint[] | undefined | null, units: UnitSelection = INITIAL_UNITS,
 ): string | null {
   if (points && points.length > MAX_FIN_OUTLINE_POINTS) {
@@ -225,6 +225,17 @@ export function finOutlineProblem(
   if (!(root > 0)) {
     return 'The last point must be aft of the first — the fin would have no root chord.';
   }
+  return null;
+}
+
+export function finOutlineProblem(
+  points: readonly FinOutlinePoint[] | undefined | null, units: UnitSelection = INITIAL_UNITS,
+  reserveIntersectionCheck?: (pointCount: number) => string | null,
+): string | null {
+  const problem = finOutlinePrecheck(points, units);
+  if (problem || !points) return problem;
+  const budgetProblem = reserveIntersectionCheck?.(points.length);
+  if (budgetProblem) return budgetProblem;
   const hit = finOutlineIntersection(points);
   if (hit) {
     return `The outline crosses itself — edge ${hit.target + 1}–${hit.target + 2} meets `

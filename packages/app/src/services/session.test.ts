@@ -109,11 +109,11 @@ it.each([-0.1, -1e297, -1e307])('HF16 r2 clears negative restored measured CG %s
   expect(restoreTier(restored, note)).toBe('caution');
 });
 
-it('HF16 r2 clears negative restored mass but retains zero measurements', () => {
-  for (const massKg of [-1, 0]) {
-    localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(), measured: { massKg, cgM: 0 } }));
-    expect(loadSession()!.measured).toEqual({ massKg: massKg < 0 ? null : 0, cgM: 0 });
-  }
+it.each([-1, 0])('S1a-g7 clears a legacy mass of %s kg and a zero CG on autosave restore', massKg => {
+  localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(), measured: { massKg, cgM: 0 } }));
+  const restored = loadSession()!;
+  expect(restored.measured).toEqual({ massKg: null, cgM: null });
+  expect(restored.treeRestoreNotes?.join(' ')).toContain('measurements were cleared');
 });
 
 it('r4 restores sold-plugged Auto provisional delays safely in active, saved and legacy slots', () => {

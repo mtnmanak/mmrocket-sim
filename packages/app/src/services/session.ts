@@ -4,6 +4,7 @@ import { importedEjectionDelay } from './ejectionDelay.js';
 import { noteField } from './noteField.js';
 import { carryFlags, cautionNote, noteFlags } from './importNotes.js';
 import { restoredWarnings } from './storedWarnings.js';
+import { boundedOrkRunId } from './orkSummaryRunId.js';
 import { isAeroModel, validHybridBand } from './aeroProvenance.js';
 import { sanitizeDesignProvenance } from './designProvenance.js';
 import { sanitizeDocumentMaterials } from './documentMaterials.js';
@@ -517,9 +518,15 @@ function readSession(restoreRoot: boolean): SessionState | null {
         if (!Array.isArray(raw) || readable.length !== raw.length) {
           cautionNote(s.treeRestoreNotes ??= [], 'G04.simulations-removed', 'Unreadable imported simulation records were removed.');
         }
+        let repairedRunId = false;
         for (const sim of readable) {
           const data = sim.data;
           if (typeof data.runId !== 'string') delete data.runId;
+          else {
+            const id = boundedOrkRunId(data.runId);
+            repairedRunId ||= id !== data.runId;
+            data.runId = id;
+          }
           if (!isAeroModel(data.aeroModel)) delete data.aeroModel;
           if (!validHybridBand(data.hybridBand)) delete data.hybridBand;
           if (typeof data.rogersKbf !== 'boolean') delete data.rogersKbf;
@@ -528,6 +535,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
             if (data[key] != null && !Number.isFinite(data[key])) delete data[key];
           }
         }
+        if (repairedRunId) cautionNote(s.treeRestoreNotes ??= [], 'I28.stored-runs', 'Oversized saved simulation run IDs were replaced with shorter local IDs. The flight summaries were kept.');
         s.importedDocument.storedSimulations = readable;
       }
     }
@@ -849,7 +857,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
       let repaired = false;
       for (const key of ['massKg', 'cgM'] as const) {
         const value = s.measured[key];
-        if (value !== null && Number.isFinite(value) && value < 0) {
+        if (value !== null && Number.isFinite(value) && value <= 0) {
           s.measured[key] = null;
           repaired = true;
           continue;
@@ -869,7 +877,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
           repaired = true;
         }
       }
-      if (repaired) cautionNote(s.treeRestoreNotes ??= [], 'G04.measurements-reset', 'Unreadable or negative measurements were cleared; enter the measured mass and CG again before flying.');
+      if (repaired) cautionNote(s.treeRestoreNotes ??= [], 'G04.measurements-reset', 'Unreadable, zero or negative measurements were cleared. Enter the measured mass and CG again before flying.');
     }
     if (s.weather !== undefined) {
       const w = validWeatherSnapshot(s.weather);

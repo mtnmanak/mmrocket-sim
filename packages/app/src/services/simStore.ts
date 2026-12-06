@@ -17,6 +17,7 @@ import { batchLoadoutText, batchOtherMountsText, candidateDelayText, completeFli
   SAME_MOTOR_CONFIG_LABEL, validBatchMounts, validBatchTargetMountIds } from './batchLoadout.js';
 import { noteField, noteText } from './noteField.js';
 import { guideExitValueSources } from './guideExitValues.js';
+import { boundedOrkRunId } from './orkSummaryRunId.js';
 
 /**
  * Persisted simulation-run history (localStorage). the owner's flight-day flow:
@@ -65,6 +66,7 @@ export function loadRuns(): SimRun[] {
     const list = parsed.filter((r): r is SimRun =>
       typeof r === 'object' && r !== null && !Array.isArray(r)
       && typeof (r as { id?: unknown }).id === 'string');
+    const runIds = new Set(list.map(r => r.id));
     for (const r of list) {
       if (!Array.isArray(r.launchGuideDesignValues)
         || !r.launchGuideDesignValues.every(key => key === 'cg' || key === 'cp' || key === 'stability')) {
@@ -72,6 +74,16 @@ export function loadRuns(): SimRun[] {
       }
       for (const key of ['motorSetKey', 'designKey', 'conditionsKey', 'motorConfig', 'flightConfig', 'flightConfigId', 'motorType', 'propellant', 'motorCase', 'motorDesignation', 'importedRunId', 'delayMountId'] as const) {
         if (typeof r[key] !== 'string') delete r[key];
+      }
+      if (r.importedSummary === true) {
+        if (r.importedRunId) r.importedRunId = boundedOrkRunId(r.importedRunId);
+        const base = boundedOrkRunId(r.id);
+        if (base !== r.id) {
+          let id = base;
+          for (let suffix = 1; runIds.has(id); suffix++) id = `${base}:${suffix}`;
+          r.id = id;
+          runIds.add(id);
+        }
       }
       for (const key of ['rocket', 'motor', 'manufacturer'] as const) {
         if (r[key] !== undefined && typeof r[key] !== 'string') r[key] = '';

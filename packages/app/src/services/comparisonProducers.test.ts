@@ -1079,8 +1079,15 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // S7b-b3 adds the editor's existing 1 s maximum to import and restore.
     // orkFile and session tests cover 60 s, equality residue and a small overage.
     // S1a-10 centralizes the exact simulation ID selector.
-    'services/orkFile.ts': 556,
+    // W2F reviews the net ORK change after replay, save-status and notice updates.
+    // Its lane regressions cover retained inputs and fit the fin-validation
+    // budget exactly, then cross it in both ORK and RockSim.
+    // W2F r2 adds Save limit notices and formats the retained/default plate
+    // angle. The lane tests cover the outline/simulation limits and the
+    // plate range and positive step parser predicates. No tolerance changed.
+    'services/orkFile.ts': 555,
     'services/session.ts': 10,
+    'services/importFinOutline.ts': 2,
     // W1E r3 S1c-b6 / S5-b4: the casing-fit predicate uses noticeEqual at the
     // existing 1 mm allowance. MotorBrowser and otherMountLoad test a wall-derived bore.
     'services/motorDb.ts': 2,

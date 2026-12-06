@@ -103,6 +103,7 @@ export function MeasuredMassBox({
           <NumField
             id="measured-mass"
             max={siToUi('mass', massSym, MAX_STATED_MASS_KG)}
+            validate={(v) => uiToSi('mass', massSym, v) > 0}
             clampToMax
             value={massKg === null ? undefined : siToUi('mass', massSym, massKg)}
             onCommit={(v) => onChange({
@@ -122,6 +123,7 @@ export function MeasuredMassBox({
           <NumField
             id="measured-cg"
             max={siToUi('length', lenSym, MAX_DIMENSION_M)}
+            validate={(v) => uiToSi('length', lenSym, v) > 0}
             clampToMax
             value={cgM === null ? undefined : siToUi('length', lenSym, cgM)}
             onCommit={(v) => onChange({

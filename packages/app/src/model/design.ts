@@ -31,6 +31,8 @@ export interface FlightOverrides {
  */
 export interface FlightTree extends RocketTree {
   legacyPositionCheck?: { pending: string[]; provenance?: 'current' } | true;
+  /** The source .ork had distinct conditions which a save replaces with shared settings. */
+  distinctOrkLaunch?: true;
   ignitionDefaults?: Record<string, IgnitionTuple>;
   /** Reusable document metadata; parts retain their own flight densities. */
   documentMaterials?: DocumentMaterial[];

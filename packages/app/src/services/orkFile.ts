@@ -16,16 +16,19 @@ import type { StageMassOverride } from './stageMassOverrides.js';
 import { KERNEL_DEFAULT_FIN_POINTS, kernelDefault, kernelNum } from '../tree/kernelDefaults.js';
 import { BASE_DRAG_DECLARATION, BASE_DRAG_DECLARATION_TAG } from './baseDragImportNotes.js';
 import { isAeroModel, validHybridBand, type AeroProvenance } from './aeroProvenance.js';
+import { boundedOrkRunId } from './orkSummaryRunId.js';
 import type { ComponentNode, ComponentPosition, ComponentType, EngineWarning, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import {
   canonicalRodAimDeg, DEFAULT_TIME_STEP_S, flownGeodeticMethod, importLaunchValue, KERNEL_DEFAULT_LONGITUDE_DEG,
   flownMaxFlightTimeS, DEFAULT_MAX_FLIGHT_TIME_S, MAX_FLIGHT_TIME_S_RANGE, LATITUDE_DEG_RANGE, LONGITUDE_DEG_RANGE,
-  PANEL_TIME_STEP_CEILING_S, PANEL_TIME_STEP_FLOOR_S, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE, WIND_MS_RANGE, type LaunchConditions,
+  DEFAULT_CONDITIONS, PANEL_TIME_STEP_CEILING_S, PANEL_TIME_STEP_FLOOR_S, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE, WIND_MS_RANGE,
+  type LaunchConditions,
 } from './launchConditions.js';
 import { asStageNodes, freshId, nameOr, nozzleStages } from '../tree/treeModel.js';
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
 import { shapeIsClippable, shapeParamDefault } from '../tree/shapeProfile.js';
-import { finOutlineProblem } from '../tree/finOutline.js';
+import { importedFinOutlineBudget, savedFinOutlineBudget } from './importFinOutline.js';
+import { degreesFromRadians, radiansFromDegrees } from './fileAngles.js';
 import { applyFieldLimit, fieldLimit } from '../tree/schema.js';
 import {
   refuseTooManyParts, countParts, sanitizeTree, separationEventOf, MAX_DESIGN_PARTS, TOO_MANY_PARTS_ERROR_NAME,
@@ -150,7 +153,7 @@ export interface OrkTreeImportResult {
    */
   noteTiers?: ImportNote[];
   /**
-   * Launch conditions from the file's FIRST <simulation>'s <conditions> —
+   * Launch conditions from the selected simulation's <conditions> —
    * only the fields the file actually carried (temperature/pressure are set
    * to null when the file declares the ISA standard atmosphere, and one of
    * the two is when <atmosphere blank="…"> names it and it is exactly the
@@ -300,6 +303,8 @@ export interface OrkDeployOverride {
  * offer a picker and re-import with `{ configId }`.
  */
 export interface OrkImportResult extends OrkTreeImportResult {
+  /** Rebase only the settings that depend on a retained site altitude. */
+  launchForSite?: (altitudeM: number) => SiteWind | undefined;
   /** Reader site and diagnostics for each simulation, used when motor matching re-picks it. */
   configLaunch?: Record<string, Pick<OrkTreeImportResult, 'launch' | 'launchSiteRefused' | 'longitudeCheck'>>;
   /** Set by lossy readers too, so pre-parsed/headless imports use the same notices. */
@@ -433,6 +438,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     'launchlug', 'railbutton', 'fairing', 'protuberance', 'parachute', 'streamer', 'shockcord', 'masscomponent',
     'podset', 'parallelstage', 'boosterset']);
   let partCount = 0;
+  const configurationMounts: XmlElement[] = [];
   const refusePartCount = () => {
     if (partCount <= MAX_DESIGN_PARTS) return;
     const error = new Error(`This design has more than ${MAX_DESIGN_PARTS.toLocaleString('en-US')} parts, `
@@ -443,6 +449,10 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   const countPart = (el: XmlElement, depth: number): void => {
     partCount++;
     refusePartCount();
+    if (el.tagName === 'bodytube' || el.tagName === 'innertube') {
+      const mount = el.querySelector(':scope > motormount');
+      if (mount) configurationMounts.push(mount);
+    }
     if (el.tagName === 'bodytube') {
       for (const child of el.children) {
         if (child.tagName !== 'mmrsim-tube-holes') continue;
@@ -586,8 +596,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     if (!fields.length) return fallback;
     let raw = replayXml<string | undefined>(el, fields, undefined, candidate =>
       Number.isFinite(automaticDimensionNumber(candidate)) || candidate.trim().toLowerCase() === 'auto' ? candidate : undefined,
-    (_field, previous) => invalidNumberNote(el, tag, notes, tag === 'packedradius' ? fallbackAction(fallback, LENGTH)
-      : previous === undefined ? 'using an automatic radius' : 'keeping the previous radius'));
+    (_field, previous) => invalidNumberNote(el, tag, notes, previous !== undefined ? 'keeping the previous radius'
+      : tag === 'packedradius' ? fallbackAction(fallback, LENGTH) : 'using an automatic radius'));
     if (raw === undefined && tag === 'packedradius') return fallback;
     raw ??= 'auto';
     const last = automaticDimensionNumber(raw);
@@ -655,9 +665,9 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   // Desktop creates configurations when a motor references an undeclared id.
   let excessConfigs = false;
   let inferredConfigs = 0;
-  for (const el of Array.from(rocketEl.getElementsByTagName('motor'))) {
+  for (const mount of configurationMounts) for (const el of mount.children) {
     const id = el.getAttribute('configid');
-    if (!id || el.tagName !== 'motor' || el.parentElement?.tagName !== 'motormount' || configById.has(id)) continue;
+    if (!id || el.tagName !== 'motor' || configById.has(id)) continue;
     if (configs.length >= MAX_ORK_CONFIGURATIONS) { excessConfigs = true; continue; }
     const c: LayeredOrkFlightConfig = { id, name: null, isDefault: false, motors: {}, deployments: {}, separations: {} };
     configById.set(id, c);
@@ -715,17 +725,16 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     }
   }
 
-  // The chosen configuration's child of `el` by tag name. Attribute-less
-  // Legacy blocks use their last child when no configuration id exists.
+  // Null matches any configuration, and an empty id matches unkeyed blocks.
   const duplicateBlocks = new WeakMap<XmlElement, Set<string>>();
   const configBlocks = (el: XmlElement, tag: string, id: string | null): XmlElement[] => {
-    const blocks = Array.from(el.children).filter(c => c.tagName === tag && (id === null || c.getAttribute('configid') === id));
+    const blocks = Array.from(el.children).filter(c => c.tagName === tag && (id === null || (c.getAttribute('configid') ?? '') === id));
     const key = JSON.stringify([tag, id]);
     const seen = duplicateBlocks.get(el) ?? new Set<string>();
     if (blocks.length > 1 && !seen.has(key)) {
       seen.add(key);
       duplicateBlocks.set(el, seen);
-      cautionNote(notes, 'I08.duplicate-config', `Duplicate <${noteField(tag)}> blocks for configuration “${noteField(id ?? '(legacy)')}” were read in file order, as desktop OpenRocket reads them. Later motor, deployment and stage-mass blocks replace earlier blocks; ignition and separation fields update the preceding settings. Check these settings before flying.`);
+      cautionNote(notes, 'I08.duplicate-config', `Duplicate <${noteField(tag)}> blocks for configuration “${noteField(id || '(legacy)')}” were read in file order, as desktop OpenRocket reads them. Later motor, deployment and stage-mass blocks replace earlier blocks; ignition and separation fields update the preceding settings. Check these settings before flying.`);
     }
     return blocks;
   };
@@ -755,8 +764,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       for (const src of block ? [el, block] : [el]) {
         const event = text(src, ':scope > deployevent');
         if (event) o.deployEvent = event;
-        if (src.querySelector(':scope > deployaltitude')) o.deployAltitude = num(src, 'deployaltitude', o.deployAltitude, notes, ALTITUDE, true);
-        if (src.querySelector(':scope > deploydelay')) o.deployDelay = num(src, 'deploydelay', o.deployDelay, notes, undefined, true);
+        if (src.querySelector(':scope > deployaltitude')) o.deployAltitude = num(src, 'deployaltitude', o.deployAltitude, notes, ALTITUDE, { inherited: true });
+        if (src.querySelector(':scope > deploydelay')) o.deployDelay = num(src, 'deploydelay', o.deployDelay, notes, undefined, { inherited: true });
       }
       const own: DeploymentTuple = { deployEvent: String(node['deployEvent'] ?? 'ejection'),
         deployAltitude: nodeNum(node, 'deployAltitude', 200), deployDelay: nodeNum(node, 'deployDelay', 0) };
@@ -782,8 +791,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       for (const src of srcs) {
         const event = text(src, ':scope > deployevent');
         if (event) d.deployEvent = event;
-        if (src.querySelector(':scope > deployaltitude')) d.deployAltitude = num(src, 'deployaltitude', d.deployAltitude, scratch, undefined, true);
-        if (src.querySelector(':scope > deploydelay')) d.deployDelay = num(src, 'deploydelay', d.deployDelay, scratch, undefined, true);
+        if (src.querySelector(':scope > deployaltitude')) d.deployAltitude = num(src, 'deployaltitude', d.deployAltitude, scratch, undefined, { inherited: true });
+        if (src.querySelector(':scope > deploydelay')) d.deployDelay = num(src, 'deploydelay', d.deployDelay, scratch, undefined, { inherited: true });
       }
       return d;
     };
@@ -809,10 +818,10 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       for (const src of [el, ...blocks]) {
         o.separationEvent = scalarText(src, ':scope > separationevent', notes, o.separationEvent)!;
         if (src.querySelector(':scope > separationdelay')) {
-          o.separationDelay = num(src, 'separationdelay', o.separationDelay, notes, undefined, true);
+          o.separationDelay = num(src, 'separationdelay', o.separationDelay, notes, undefined, { inherited: true });
         }
         if (src.querySelector(':scope > separationaltitude')) {
-          o.separationAltitude = num(src, 'separationaltitude', o.separationAltitude, notes, ALTITUDE, true);
+          o.separationAltitude = num(src, 'separationaltitude', o.separationAltitude, notes, ALTITUDE, { inherited: true });
         }
       }
       const own: SeparationTuple = { separationEvent: separationEventOf(String(node['separationEvent'] ?? 'ejection')) ?? 'ejection',
@@ -842,19 +851,21 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       const rows: unknown = JSON.parse(mountEl.getAttribute('mmrignitions') ?? '[]');
       if (!Array.isArray(rows)) invalidIgnitions();
       if (Array.isArray(rows)) for (const row of rows) {
-        if (!Array.isArray(row) || typeof row[0] !== 'string' || typeof row[1] !== 'string'
+        if (!Array.isArray(row) || typeof row[0] !== 'string') { invalidIgnitions(); continue; }
+        if (typeof row[1] !== 'string'
             || typeof row[2] !== 'number' || !Number.isFinite(row[2])) { invalidIgnitions(); continue; }
         const event = knownIgnitionEvent(row[1]);
-        if (event) appIgnitions.set(row[0], { event, delay: row[2] });
-        else invalidIgnitions();
+        if (!event) invalidIgnitions();
+        else if (configById.has(row[0])) appIgnitions.set(row[0], { event, delay: row[2] });
       }
     } catch { invalidIgnitions(); }
     if (hasInvalidIgnitions) cautionNote(notes, 'I11.ignition-event', `“${noteField(nameOr(node, 'Mount'))}”: invalid mmrignitions data was ignored; the affected configuration keeps the mount's ignition setting. A motor loaded later can light at a different time. Check ignition before flying.`);
     // Motor overhang (m): aft protrusion past the mount — min-diameter practice.
     const overhang = num(mountEl, 'overhang', 0, notes);
     if (overhang !== 0) node['motorOverhang'] = overhang;
-    const readIgnition = (src: XmlElement, base: IgnitionTuple, designation: string): IgnitionTuple => {
-      const event = replayXml(src, ':scope > ignitionevent', base.event, raw => knownIgnitionEvent(raw) ?? undefined,
+    const readIgnition = (src: XmlElement, base: IgnitionTuple, designation: string, bare?: XmlElement): IgnitionTuple => {
+      const events = bare ? bare.tagName === 'ignitionevent' ? [bare] : [] : ':scope > ignitionevent';
+      const event = replayXml(src, events, base.event, raw => knownIgnitionEvent(raw) ?? undefined,
         (field, previous) => {
           const rawEvent = field.textContent?.trim() ?? '';
           if (unknownIgnitions.has(`${designation}|${rawEvent}`)) return;
@@ -863,20 +874,30 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
             + ` knows, so it ${previous === 'automatic' ? 'lights on Automatic' : 'keeps its previous ignition event'}. Desktop OpenRocket ignores it too, with a warning.`);
         });
       return { event,
-        delay: num(src, 'ignitiondelay', base.delay, notes, undefined, true) };
+        delay: bare?.tagName === 'ignitionevent' ? base.delay
+          : num(src, 'ignitiondelay', base.delay, notes, undefined, { inherited: true, fields: bare ? [bare] : undefined }) };
     };
-    let ownIgnition = readIgnition(mountEl, { event: 'automatic', delay: 0 },
-      text(configScoped(mountEl, 'motor') ?? mountEl, ':scope > designation') ?? nameOr(node, 'mount'));
+    let ownIgnition: IgnitionTuple = { event: 'automatic', delay: 0 };
+    const mountDesignation = text(configScoped(mountEl, 'motor') ?? mountEl, ':scope > designation') ?? nameOr(node, 'mount');
     const motorIgnitions = new Map<string, IgnitionTuple>();
+    const ignitionAtMotor = new WeakMap<XmlElement, IgnitionTuple>();
     // getMotorConfig returns the mount default when this mount has no motor for the id.
     for (const block of Array.from(mountEl.children)) {
       const id = block.getAttribute('configid');
-      if (block.tagName === 'motor' && id) motorIgnitions.set(id, { ...ownIgnition });
+      if (block.tagName === 'ignitionevent' || block.tagName === 'ignitiondelay') {
+        ownIgnition = readIgnition(mountEl, ownIgnition, mountDesignation, block);
+      }
+      if (block.tagName === 'motor') {
+        ignitionAtMotor.set(block, ownIgnition);
+        if (id && configById.has(id)) motorIgnitions.set(id, ownIgnition);
+      }
       if (block.tagName !== 'ignitionconfiguration') continue;
       if (!id) continue;
+      if (excessConfigs && !configById.has(id)) continue;
       const previous = motorIgnitions.get(id);
-      if (previous || ownFile) motorIgnitions.set(id,
-        readIgnition(block, previous ?? ownIgnition, nameOr(node, 'mount')));
+      if (previous || ownFile) {
+        if (configById.has(id)) motorIgnitions.set(id, readIgnition(block, previous ?? ownIgnition, nameOr(node, 'mount')));
+      }
       else ownIgnition = readIgnition(block, ownIgnition, nameOr(node, 'mount'));
     }
     if (node.id) ignitionDefaults[node.id] = ownIgnition;
@@ -982,9 +1003,15 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     // Ignition: the chosen config's block wins over the bare default
     // (desktop writes defaults bare, overrides in <ignitionconfiguration>).
     const selectedIgnition = node.id && configs.find(c => c.id === chosenConfigId)?.ignitions?.[node.id];
-    const legacyBlock = chosenConfigId === null ? configScoped(mountEl, 'ignitionconfiguration') : null;
-    const ref = resolveRef(motorEl, selectedIgnition || (legacyBlock
-      ? readIgnition(legacyBlock, ownIgnition, text(motorEl, ':scope > designation') ?? 'unknown') : ownIgnition));
+    let motorIgnition = ownIgnition;
+    if (chosenConfigId === null) {
+      motorIgnition = ignitionAtMotor.get(motorEl) ?? ownIgnition;
+      const designation = text(motorEl, ':scope > designation') ?? 'unknown';
+      for (const block of configBlocks(mountEl, 'ignitionconfiguration', '')) {
+        motorIgnition = readIgnition(block, motorIgnition, designation);
+      }
+    }
+    const ref = resolveRef(motorEl, selectedIgnition || motorIgnition);
     if (!Number.isFinite(ref.delay)) {
       // One note per motor, however many mounts carry it — the RockSim
       // reader's rule. A cluster built as separate mounts (PELTZER_Swarm_JR.rkt's
@@ -1008,6 +1035,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     }
   };
 
+  const validateFinOutline = importedFinOutlineBudget();
   const convertElement = (el: XmlElement): ComponentNode | null => {
     const tag = el.tagName;
     const base = (type: ComponentType, withPosition: boolean): ComponentNode => {
@@ -1139,7 +1167,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         readMotor(el, n);
         const boreAssumed = text(el, ':scope > mmrsim-bore-assumed');
         if (boreAssumed === 'true' || boreAssumed === 'false') n['boreAssumed'] = boreAssumed === 'true';
-        const mml = num(el, 'maxmotorlength', -1, notes, 'unused');
+        const mml = num(el, 'maxmotorlength', NaN, notes, LENGTH, { valid: nonnegative });
         if (mml >= 0) n['maxMotorLength'] = mml;
         // Extension tag: sub-minimum flag (motor case is the airframe).
         if (text(el, ':scope > caseairframe')?.toLowerCase() === 'true') n['caseAirframe'] = true;
@@ -1147,27 +1175,27 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       case 'trapezoidfinset': {
         const n = base('trapezoidfinset', true);
-        n['finCount'] = int(el, 'fincount', 3, notes);
+        n['finCount'] = finCount(el, 3, notes);
         n['rootChord'] = num(el, 'rootchord', 0.05, notes, LENGTH);
         n['tipChord'] = num(el, 'tipchord', 0.03, notes, LENGTH);
         n['sweep'] = num(el, 'sweeplength', 0.02, notes, LENGTH);
         n['height'] = num(el, 'height', 0.03, notes, LENGTH);
         n['thickness'] = num(el, 'thickness', 0.003, notes, LENGTH);
         const cantDeg = num(el, 'cant', 0, notes);
-        if (cantDeg !== 0) n['cant'] = (cantDeg * Math.PI) / 180;
+        if (cantDeg !== 0) n['cant'] = radiansFromDegrees(cantDeg);
         const cs = text(el, ':scope > crosssection');
         if (cs && cs !== 'square') n['crossSection'] = cs;
         readAirfoil(el, n, notes, units);
-        readFinTabs(el, n, notes);
+        readFinTabs(el, n, notes, units);
         readFinRotation(el, n, notes);
         return n;
       }
       case 'freeformfinset': {
         const n = base('freeformfinset', true);
-        n['finCount'] = int(el, 'fincount', 3, notes);
+        n['finCount'] = finCount(el, 3, notes);
         n['thickness'] = num(el, 'thickness', 0.003, notes, LENGTH);
         const cantDegF = num(el, 'cant', 0, notes);
-        if (cantDegF !== 0) n['cant'] = (cantDegF * Math.PI) / 180;
+        if (cantDegF !== 0) n['cant'] = radiansFromDegrees(cantDegF);
         const csF = text(el, ':scope > crosssection');
         if (csF && csF !== 'square') n['crossSection'] = csF;
         readAirfoil(el, n, notes, units);
@@ -1209,7 +1237,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         // says so, rather than taking the whole rocket down with it.
         const outlineProblem = ptEls.length > MAX_FIN_POINTS
           ? TOO_MANY_FIN_POINTS
-          : finOutlineProblem(pts, units);
+          : validateFinOutline(pts, units);
         if (!outlineProblem) {
           n['points'] = pts;
         } else {
@@ -1217,27 +1245,27 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
           if (ptEls.length > 0) cautionNote(notes, 'I05.fin-outline', `Fin set “${noteField(n.name ?? 'freeform')}”: its outline was not used — ${outlineProblem} `
             + 'The set keeps a default outline; redraw it in the fin editor.');
         }
-        readFinTabs(el, n, notes);
+        readFinTabs(el, n, notes, units);
         return n;
       }
       case 'ellipticalfinset': {
         const n = base('ellipticalfinset', true);
-        n['finCount'] = int(el, 'fincount', 3, notes);
+        n['finCount'] = finCount(el, 3, notes);
         n['rootChord'] = num(el, 'rootchord', 0.05, notes, LENGTH);
         n['height'] = num(el, 'height', 0.03, notes, LENGTH);
         n['thickness'] = num(el, 'thickness', 0.003, notes, LENGTH);
         const cantDegE = num(el, 'cant', 0, notes);
-        if (cantDegE !== 0) n['cant'] = (cantDegE * Math.PI) / 180;
+        if (cantDegE !== 0) n['cant'] = radiansFromDegrees(cantDegE);
         const csE = text(el, ':scope > crosssection');
         if (csE && csE !== 'square') n['crossSection'] = csE;
         readAirfoil(el, n, notes, units);
-        readFinTabs(el, n, notes);
+        readFinTabs(el, n, notes, units);
         readFinRotation(el, n, notes);
         return n;
       }
       case 'tubefinset': {
         const n = base('tubefinset', true);
-        n['finCount'] = int(el, 'fincount', 6, notes);
+        n['finCount'] = finCount(el, 6, notes);
         n['length'] = num(el, 'length', 0.1, notes, LENGTH);
         const r = num(el, 'radius', NaN, notes);
         if (!Number.isNaN(r)) n['outerRadius'] = r;
@@ -1256,10 +1284,10 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (cluster && cluster !== 'single') {
           n['cluster'] = cluster;
           n['clusterScale'] = num(el, 'clusterscale', 1, notes);
-          n['clusterRotation'] = (num(el, 'clusterrotation', 0, notes) * Math.PI) / 180;
+          n['clusterRotation'] = radiansFromDegrees(num(el, 'clusterrotation', 0, notes));
         }
         // Our extension tag: the mount's physical motor-length limit.
-        const mml = num(el, 'maxmotorlength', -1, notes, 'unused');
+        const mml = num(el, 'maxmotorlength', NaN, notes, LENGTH, { valid: nonnegative });
         if (mml >= 0) n['maxMotorLength'] = mml;
         readRadialPlacement(el, n, notes);
         readMotor(el, n);
@@ -1270,14 +1298,14 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         readRadialPlacement(el, n, notes);
         n['length'] = num(el, 'length', 0.06, notes, LENGTH);
         n['thickness'] = num(el, 'thickness', 0, notes);
-        readRingRadii(el, n, notes);
+        readRingRadii(el, n, notes, units);
         return n;
       }
       case 'centeringring': {
         const n = base('centeringring', true);
         readRadialPlacement(el, n, notes);
         n['length'] = num(el, 'length', 0.002, notes, LENGTH);
-        readRingRadii(el, n, notes);
+        readRingRadii(el, n, notes, units);
         readInstances(el, n, notes);
         // Extension tag: a bulkhead with a hole, which stops a motor (motorRoom.ts).
         if (text(el, ':scope > holedbulkhead')?.toLowerCase() === 'true') n['holedBulkhead'] = true;
@@ -1287,7 +1315,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         const n = base('bulkhead', true);
         readRadialPlacement(el, n, notes);
         n['length'] = num(el, 'length', 0.003, notes, LENGTH);
-        readRingRadii(el, n, notes);
+        readRingRadii(el, n, notes, units);
         readInstances(el, n, notes);
         return n;
       }
@@ -1296,7 +1324,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         readRadialPlacement(el, n, notes);
         n['length'] = num(el, 'length', 0.005, notes, LENGTH);
         n['thickness'] = num(el, 'thickness', 0, notes);
-        readRingRadii(el, n, notes);
+        readRingRadii(el, n, notes, units);
         return n;
       }
       case 'launchlug': {
@@ -1367,16 +1395,12 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
        */
       case 'protuberance': {
         const n = base('protuberance' as ComponentType, true);
-        const pos = (key: string, fb: number, shown?: NumDefault): number => {
-          const v = num(el, key, fb, notes, shown);
-          return Number.isFinite(v) && v >= 0 ? v : fb;
-        };
+        const pos = (key: string, fb: number, shown?: NumDefault): number => num(el, key, fb, notes, shown, { valid: nonnegative });
         n['width'] = pos('width', 0.02, LENGTH);
         n['height'] = pos('height', 0.01, LENGTH);
         n['length'] = pos('length', 0.06, LENGTH);
-        n['mass'] = pos('mass', 0);
-        const count = int(el, 'count', 1, notes);
-        n['count'] = count >= 1 && count <= 1000 ? count : 1;
+        n['mass'] = pos('mass', 0, MASS);
+        n['count'] = int(el, 'count', 1, notes, boundedCount);
         const cls = text(el, ':scope > dragclass');
         n['dragClass'] = cls === 'streamlined' || cls === 'plate' ? cls : 'streamlinedbase';
         const hardware = text(el, ':scope > rasaerohardware');
@@ -1386,11 +1410,9 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         // Older saves wrote zero even for a proxy with no measured clock angle.
         if (n['rasaeroHardware'] && n['angleOffset'] === 0
           && el.querySelector(':scope > rasaerohardware')?.getAttribute('angleset') !== 'true') delete n['angleOffset'];
-        const ang = num(el, 'plateangle', NaN, notes);
-        n['plateAngle'] = Number.isFinite(ang)
-          ? Math.min(Math.PI / 2, Math.max(0, ang))
-          : Math.PI / 4;
-        const cd = num(el, 'cdfrontal', NaN, notes);
+        n['plateAngle'] = num(el, 'plateangle', Math.PI / 4, notes, 'radians',
+          { valid: value => value >= 0 && value <= Math.PI / 2 });
+        const cd = num(el, 'cdfrontal', NaN, notes, undefined, { valid: nonnegative });
         if (Number.isFinite(cd) && cd >= 0) n['cdFrontal'] = cd;
         return n;
       }
@@ -1414,7 +1436,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         captureDeployments(el, n);
         noteDeployOverride(el, n, 'parachute');
         // Our extension tag (desktop warns-and-ignores) — spill hole diameter.
-        const spill = num(el, 'spillholediameter', 0, notes);
+        const spill = num(el, 'spillholediameter', 0, notes, LENGTH, { valid: nonnegative });
         if (spill > 0) n['spillHoleDiameter'] = spill;
         return n;
       }
@@ -1471,7 +1493,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (radius) { n['radiusOffset'] = radius.value; n['radiusMethod'] = radius.method; }
         const angle = replayXml<{ value: number; method: string } | null>(el, ':scope > angleoffset', null, (raw, field) => {
           const value = parseDecimal(raw);
-          return Number.isFinite(value) ? { value: value * Math.PI / 180,
+          return validClockDegrees(value) ? { value: radiansFromDegrees(value),
             method: (field.getAttribute('method') ?? 'relative').toLowerCase() === 'fixed' ? 'fixed' : 'relative' } : undefined;
         }, () => invalidNumberNote(el, 'angleoffset', notes, 'keeping the previous or default angle'));
         if (angle) {
@@ -1480,7 +1502,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         }
         if (asmType === 'parallelstage') {
           stageIds.set(el, n.id!);
-          const nozzle = num(el, 'nozzleexitdiameter', NaN, notes);
+          const nozzle = num(el, 'nozzleexitdiameter', NaN, notes, LENGTH, { valid: nonnegative });
           if (Number.isFinite(nozzle) && nozzle >= 0) n['nozzleExitDiameter'] = nozzle;
           // Same separation read as a booster <stage> — the chosen config's
           // block wins over the bare defaults.
@@ -1506,14 +1528,16 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (child.tagName !== 'mmrsim-tube-holes') continue;
         for (const el of child.children) {
           if (el.tagName !== 'hole') continue;
+          const comment = rawText(el, ':scope > comment', notes);
+          const color = text(el, ':scope > color');
           out.push({ type: 'tubehole' as ComponentType, id: freshId(),
             name: text(el, ':scope > name') ?? 'Vent / marking hole',
             holeDiameter: num(el, 'diameter', 0.003, notes, LENGTH),
             holePosition: num(el, 'axialposition', 0.025, notes, LENGTH),
-            angleOffset: num(el, 'angle', 0, notes) * Math.PI / 180,
+            angleOffset: radiansFromDegrees(num(el, 'angle', 0, notes)),
             holeCount: int(el, 'count', 1, notes),
-            ...(rawText(el, ':scope > comment', notes) ? { comment: rawText(el, ':scope > comment', notes) } : {}),
-            ...(text(el, ':scope > color') ? { color: text(el, ':scope > color') } : {}),
+            ...(comment ? { comment } : {}),
+            ...(color ? { color } : {}),
           } as ComponentNode);
         }
       }
@@ -1553,7 +1577,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     // pull <material>/<finish> onto a stage that has neither.
     readOverrides(stageEl, stage, notes);
     // RASAero power-on base-drag input (metres) — every stage, incl. sustainer.
-    const nozzle = num(stageEl, 'nozzleexitdiameter', NaN, notes);
+    const nozzle = num(stageEl, 'nozzleexitdiameter', NaN, notes, LENGTH, { valid: nonnegative });
     if (Number.isFinite(nozzle) && nozzle >= 0) stage['nozzleExitDiameter'] = nozzle;
     // Our own mark: this stage's mass/CG overrides still contain the weight of
     // the named motor (services/statedLaunchWeight.ts). Only meaningful beside
@@ -1780,8 +1804,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   // Multi-config notes: the chosen configuration's values were applied by
   // the config-scoped reads above — say which one, and how to get another.
   if (configs.length > 1) {
-    const mountMotorEls = Array.from(rocketEl.querySelectorAll('motormount > motor'));
-    if (mountMotorEls.length === 0) {
+    if (!configs.some(c => Object.keys(c.motors).length > 0)) {
       // Declared configs but no <motor> in any mount: the pick changed no
       // motors — claiming one was opened would send the user hunting for a
       // motor that isn't loaded (the mounts are all empty).
@@ -1846,8 +1869,15 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     }
   }
   for (const node of zeroDensityParts) zeroBulkDensityNote(notes, nameOr(node, node.type), units, node.density);
-  const launch = readLaunchConditions(doc, notes, chosenConfigId, opts?.distanceUnit, units);
   const { simEls, simEl } = simulationForConfig(doc, chosenConfigId, notes);
+  const readLaunch = (sim: XmlElement | undefined, messages: string[]) => readLaunchConditions(
+    sim, ownFile, messages, opts?.distanceUnit, units,
+  );
+  const chosenLaunch = readLaunch(simEl, notes);
+  const launch = chosenLaunch?.launch;
+  const chosenLaunchKey = launchKey(chosenLaunch, ownFile);
+  const distinctOrkLaunch = simEls.some(sim => sim !== simEl && launchKey(readLaunch(sim, []), ownFile) !== chosenLaunchKey);
+  const launchForSite = chosenLaunch?.launchForSite;
   const siteOf = (sim: XmlElement) => {
     const conditions = sim.querySelector(':scope > conditions');
     return {
@@ -1885,6 +1915,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     : checkLegacyPositions(importedTree, appFile, notes);
 
   const tree: FlightTree = { ...preserveSimulationExtensions(placedTree, rawExtensions, simEls, chosenConfigId, configs.length > 0, notes),
+    ...(distinctOrkLaunch ? { distinctOrkLaunch: true } : {}),
     ...(Object.keys(ignitionDefaults).length ? { ignitionDefaults } : {}) };
   if (autoRecoveryLengths.size) {
     const resolved: string[] = [];
@@ -1952,20 +1983,12 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     ...(storedSimulations.length ? { storedSimulations } : {}),
     ...(desktopPredictions.length ? { desktopPredictions } : {}),
     ignored: [...ignored], notes, noteTiers: noteFlags(notes), ...(launch ? { launch } : {}),
+    ...(launchForSite ? { launchForSite } : {}),
     ...(measured ? { measured } : {}),
     ...(longitudeCheck ? { longitudeCheck } : {}),
   };
 }
 
-/**
- * Launch conditions from the FIRST <simulation>'s <conditions> (the desktop
- * saves one block per simulation; the app has a single launch panel). Units
- * per the desktop OpenRocketSaver: rod angle in DEGREES, wind speeds m/s,
- * altitude m, temperature KELVIN, pressure PASCAL. <wind model="average"> is
- * the modern form; the bare windaverage/windturbulence pair — turbulence
- * stored as the INTENSITY ratio stddev/average — is the ≤23.09 legacy form
- * the desktop still writes alongside it.
- */
 /**
  * Floor for a `<timestep>` read out of a foreign design file. A distinct NAME
  * from the engine default on purpose — "what a simulation flies when nothing
@@ -2024,36 +2047,54 @@ export const ORK_PARTIAL_MOTOR_FLIGHT_NOTE = 'This .ork leaves out an app flight
 const IMPORTED_TEMP_C_RANGE: readonly [number, number] = PAD_TEMP_C_RANGE;
 const IMPORTED_PRESSURE_HPA_RANGE: readonly [number, number] = PAD_PRESSURE_HPA_RANGE;
 
-/**
- * The direction (rad, the file's "from" convention) of the AVERAGE wind desktop
- * OpenRocket flies from this `<conditions>` — replayed the way its loader
- * reads the file: in document order, each `<windaverage>` and each
- * `<wind model="average">`'s `<speed>` turning the wind round when negative
- * (`PinkNoiseWindModel.setAverage`), each `<winddirection>` and block
- * `<direction>` setting it outright, from the model's own π/2. Desktop's saver
- * writes every direction AFTER its speed, so for any file it wrote this is the
- * last direction stated; a negative speed with no direction after it is the
- * case where it is not (review of 2026-09-23).
- */
-function averageWindFromRad(condEl: XmlElement, notes: string[]): number {
+/** Replay the old and new setters together, including desktop's intensity-preserving speed change. */
+function readAverageWind(condEl: XmlElement, notes: string[], clampGusts: (sd: number) => number) {
+  // PinkNoiseWindModel.getTurbulenceIntensity uses MathUtil.equals(value, 0).
+  const desktopZero = (value: number) => Math.abs(value) < 5e-9;
   const fields = Array.from(condEl.children).flatMap(el => {
     const tag = el.tagName.toLowerCase();
-    if (tag === 'windaverage' || tag === 'winddirection') return [el];
+    if (tag === 'windaverage' || tag === 'winddirection' || tag === 'windturbulence') return [el];
     return tag === 'wind' && el.getAttribute('model') === 'average'
-      ? Array.from(el.children).filter(c => c.tagName === 'speed' || c.tagName === 'direction') : [];
+      ? Array.from(el.children).filter(c => ['speed', 'direction', 'standarddeviation'].includes(c.tagName)) : [];
   });
-  return replayXml(condEl, fields, Math.PI / 2, (raw, field, previous) => {
+  const wind = replayXml(condEl, fields, {
+    speed: NaN, sd: NaN, from: Math.PI / 2, signedSpeed: NaN, hasAbsoluteDeviation: false,
+  }, (raw, field, previous) => {
     const value = parseDecimal(raw);
     if (!Number.isFinite(value)) return undefined;
-    return field.tagName === 'speed' || field.tagName === 'windaverage' ? previous + (value < 0 ? Math.PI : 0) : value;
-  }, field => invalidNumberNote(field.parentElement!, field.tagName, notes, 'ignoring this value and keeping the previous wind direction'));
+    switch (field.tagName.toLowerCase()) {
+      case 'direction': case 'winddirection': return { ...previous, from: value };
+      case 'standarddeviation': return { ...previous, hasAbsoluteDeviation: true, sd: value < 0 ? clampGusts(value) : value };
+      case 'windturbulence': {
+        const sd = value * (Number.isNaN(previous.speed) ? 0 : previous.speed);
+        return Number.isFinite(sd) ? { ...previous, sd: sd < 0 ? clampGusts(sd) : sd } : undefined;
+      }
+      default: {
+        const speed = Math.abs(value);
+        const oldSpeed = Number.isNaN(previous.speed) ? 0 : previous.speed;
+        let sd = previous.sd;
+        if (speed !== oldSpeed && Number.isFinite(sd)) {
+          const intensity = desktopZero(oldSpeed) ? desktopZero(sd) ? 0 : 1 : sd / oldSpeed;
+          sd = intensity * speed;
+          if (!Number.isFinite(sd)) return undefined;
+        }
+        return { ...previous, speed, sd, from: previous.from + (value < 0 ? Math.PI : 0), signedSpeed: value };
+      }
+    }
+  }, field => invalidNumberNote(field.parentElement!, field.tagName, notes, 'keeping the previous wind settings'));
+  // An intensity alone supplies no absolute gust setting to the Launch panel.
+  if (Number.isNaN(wind.speed) && !wind.hasAbsoluteDeviation) wind.sd = NaN;
+  return wind;
 }
 
-/** Fly the selected desktop profile; retain below-pad levels for interpolation.
- * Register: Winds aloft in the app (Eric's weather item 5). */
-function readWindProfile(cond: XmlElement, launch: Partial<LaunchConditions>, notes: string[]): number {
-  const block = Array.from(cond.querySelectorAll(':scope > wind'))
+function multilevelWindBlock(cond: XmlElement | null | undefined): XmlElement | undefined {
+  return Array.from(cond?.querySelectorAll(':scope > wind') ?? [])
     .filter((w) => w.getAttribute('model')?.toLowerCase() === 'multilevel').pop();
+}
+
+/** Fly the selected desktop profile; retain below-pad levels for interpolation. */
+function readWindProfile(cond: XmlElement, launch: Partial<LaunchConditions>, notes: string[], siteAltitudeM: number): number {
+  const block = multilevelWindBlock(cond);
   const rows = Array.from(block?.querySelectorAll(':scope > windlevel') ?? []);
   // Bound retained launch data and kernel wind models (audit 2026-10-11, S1a-6).
   // Refuse the whole profile, never fly a truncated sounding.
@@ -2061,7 +2102,7 @@ function readWindProfile(cond: XmlElement, launch: Partial<LaunchConditions>, no
     cautionNote(notes, 'I25.wind-profile', 'The file’s wind profile exceeds 500 levels and was not used; its surface wind settings are used.');
     return NaN;
   }
-  const offset = block?.getAttribute('altituderef')?.toLowerCase() === 'agl' ? 0 : launch.launchAltitudeM ?? 0;
+  const offset = block?.getAttribute('altituderef')?.toLowerCase() === 'agl' ? 0 : siteAltitudeM;
   const levels = rows.map((row) => {
     const speed = parseDecimal(row.getAttribute('speed'));
     return { altitude: parseDecimal(row.getAttribute('altitude')) - offset,
@@ -2126,23 +2167,42 @@ function simulationForConfig(doc: XmlDocument, chosenConfigId?: string | null, n
   return { simEls, simEl };
 }
 
+type SiteWind = Pick<Partial<LaunchConditions>, 'windLevels' | 'windAverage' | 'windStdDev' | 'launchRodAimDeg'>;
+
+function launchKey(conditions: ReturnType<typeof readLaunchConditions>, ownFile: boolean): string {
+  const source = conditions?.source;
+  return JSON.stringify({
+    ...DEFAULT_CONDITIONS,
+    longitudeDeg: KERNEL_DEFAULT_LONGITUDE_DEG,
+    timeStepS: DEFAULT_TIME_STEP_S,
+    maxFlightTimeS: DEFAULT_MAX_FLIGHT_TIME_S,
+    geodeticMethod: ownFile ? 'spherical' : 'flat',
+    launchGuideAllowance: true,
+    windLevels: undefined,
+    ...source,
+    // At an unresolved site, identical level tables still use different origins.
+    windAltitudeRef: conditions?.launchForSite ? 'msl' : undefined,
+    windFrom: conditions?.windFrom ?? Math.PI / 2,
+    rodDirection: conditions?.rodDirection,
+  });
+}
+
 function readLaunchConditions(
-  doc: XmlDocument, notes: string[], chosenConfigId?: string | null, altitudeUnit?: string, units: UnitSelection = INITIAL_UNITS,
-): Partial<LaunchConditions> | undefined {
-  const { simEl } = simulationForConfig(doc, chosenConfigId, notes);
+  simEl: XmlElement | undefined, ourOwnFile: boolean, notes: string[], altitudeUnit: string | undefined,
+  units: UnitSelection,
+) {
   const condEl = simEl?.querySelector(':scope > conditions');
   if (!condEl) return undefined;
   const launch: Partial<LaunchConditions> = {
     launchGuideAllowance: text(condEl, ':scope > launchguideallowance', notes) !== 'false',
   };
+  const source: Partial<LaunchConditions> = {};
   const maxTime = num(condEl, 'maxtime', DEFAULT_MAX_FLIGHT_TIME_S, notes, 'seconds');
+  source.maxFlightTimeS = maxTime;
   if (condEl.querySelector(':scope > maxtime')) launch.maxFlightTimeS = importLaunchValue(maxTime, MAX_FLIGHT_TIME_S_RANGE,
     { what: 'maximum flight time', field: 'Maximum flight time', show: (x, against) =>
       against !== undefined && !noticeEqual(x, against) && noticeNumber(x, 6) === noticeNumber(against, 6)
         ? `just ${x < against ? 'below' : 'above'} ${noticeNumber(against, 6)} s` : `${noticeNumber(x, 6)} s` }, notes);
-  // A file THIS APP wrote: its <timestep> and its <geodeticmethod> are
-  // settings the user chose here, not a stranger's desktop defaults (below).
-  const ourOwnFile = isAppCreator(doc.documentElement?.getAttribute('creator'));
 
   // Every launch value is believed only inside the bounds the panel enforces on
   // a typed one (audit 2026-09-22) — the rule `<atmosphere>` below has followed
@@ -2158,11 +2218,13 @@ function readLaunchConditions(
   const ms = (x: number, against?: number): string => noticeQuantity('windspeed', x, units, { against });
   const rodLen = num(condEl, 'launchrodlength', NaN, notes);
   if (!Number.isNaN(rodLen)) {
+    source.launchRodLengthM = rodLen;
     launch.launchRodLengthM = importLaunchValue(rodLen, ROD_LENGTH_M_RANGE,
       { what: 'launch rod length', field: 'Rod length', show: (x, against) => noticeQuantity('length', x, units, { against }) }, notes);
   }
   const rodAngle = num(condEl, 'launchrodangle', NaN, notes);
   if (!Number.isNaN(rodAngle)) {
+    source.launchRodAngleDeg = rodAngle;
     launch.launchRodAngleDeg = importLaunchValue(rodAngle, ROD_ANGLE_DEG_RANGE,
       { what: 'launch rod angle', field: 'Rod angle', show: deg }, notes);
   }
@@ -2178,45 +2240,29 @@ function readLaunchConditions(
   const multilevel = windModelType
     ? windModelType.toLowerCase() === 'multilevel'
     : windEls.some((w) => (w.getAttribute('model') ?? '').toLowerCase() === 'multilevel');
-  const windEl = windEls.find((w) => w.getAttribute('model') === 'average');
-  let avg = windEl ? num(windEl, 'speed', NaN, notes) : NaN;
-  if (Number.isNaN(avg)) avg = num(condEl, 'windaverage', NaN, notes);
-  if (avg < 0) {
-    // NOT clamped to zero: desktop's `PinkNoiseWindModel.setAverage` reads a
-    // negative average as that speed with the direction turned round, and so
-    // does the kernel. The speed is what moves a flight, so the magnitude is
-    // the faithful import. Taken before the legacy turbulence product below,
-    // which desktop also forms from the magnitude.
-    //
-    // The note says what it flies as and nothing about direction (review of
-    // 2026-09-23). It used to say the drift pointed the opposite way to the
-    // file's, which is false for every file desktop writes: its loader reads
-    // in order and its saver puts each direction AFTER its speed, so the turn
-    // is undone and the wind flies from the direction stated. Which way the
-    // wind blows in the end is `averageWindFromRad`'s to work out, for the
-    // Rod aim below; the app's own wind always blows from the east.
-    notes.push(`The file's average wind is ${ms(avg)}, which desktop OpenRocket flies as ${ms(-avg)}; `
-      + `it was imported as ${ms(-avg)}.`);
-    avg = -avg;
-  }
-  if (!Number.isNaN(avg)) launch.windAverage = avg;
-  let sd = windEl ? num(windEl, 'standarddeviation', NaN, notes) : NaN;
-  if (Number.isNaN(sd)) {
-    const turb = num(condEl, 'windturbulence', NaN, notes);
-    if (!Number.isNaN(turb) && !Number.isNaN(avg)) sd = turb * avg;
-  }
+  const clampGusts = (sd: number) => importLaunchValue(sd, WIND_MS_RANGE,
+    { what: 'wind gust standard deviation', field: 'Wind gusts σ', show: ms }, notes);
+  const { speed, sd, signedSpeed, from: averageFrom } = readAverageWind(condEl, notes, clampGusts);
+  if (signedSpeed < 0) notes.push(`The file's average wind is ${ms(signedSpeed)}, which desktop OpenRocket flies as ${ms(speed)}; `
+    + `it was imported as ${ms(speed)}.`);
+  if (!Number.isNaN(speed)) launch.windAverage = speed;
   if (!Number.isNaN(sd)) {
-    launch.windStdDev = importLaunchValue(sd, WIND_MS_RANGE,
-      { what: 'wind gust standard deviation', field: 'Wind gusts σ', show: ms }, notes);
+    launch.windStdDev = clampGusts(sd);
   }
 
   const alt = num(condEl, 'launchaltitude', NaN, notes);
   if (!Number.isNaN(alt)) {
+    source.launchAltitudeM = alt;
     launch.launchAltitudeM = importLaunchValue(alt, SITE_ALTITUDE_M_RANGE,
       { what: 'site altitude', field: 'Site altitude', show: m,
         showField: altitudeUnit === undefined ? undefined : (x) => deployAltitudeText(x, altitudeUnit) }, notes);
   }
-  const profileFrom = multilevel ? readWindProfile(condEl, launch, notes) : NaN;
+  const profileFrom = multilevel ? readWindProfile(condEl, launch, notes, launch.launchAltitudeM ?? DEFAULT_CONDITIONS.launchAltitudeM) : NaN;
+  source.windAverage = launch.windAverage ?? DEFAULT_CONDITIONS.windAverage;
+  source.windStdDev = (launch.windLevels ? launch.windStdDev : undefined) ?? (Number.isFinite(sd) ? sd : DEFAULT_CONDITIONS.windStdDev);
+  source.windLevels = launch.windLevels?.map(({ altitude, speed, direction, standardDeviation }) => ({
+    altitude, speed, direction, standardDeviation,
+  }));
 
   // ROD AIM (weather build, step 2): the rod's lean relative to the wind.
   // Desktop stores the rod's COMPASS direction and uses it only when
@@ -2231,7 +2277,7 @@ function readLaunchConditions(
   // The reference is the one used to rotate the selected profile, including
   // its stable frame at a calm pad (`readWindProfile`), else the average wind
   // when there is no usable profile, as desktop's loader leaves
-  // it (`averageWindFromRad`: file order, the last direction stated, turned
+  // it (file order, the last direction stated, turned
   // round by a negative speed with none after it — weather spec A4's "from
   // the direction the file states" for every file desktop writes).
   //
@@ -2243,19 +2289,26 @@ function readLaunchConditions(
   // wind) on a vertical rod — so no local file's flight moves.
   const iw = text(condEl, ':scope > launchintowind', notes);
   const intoWind = iw === null || iw.trim().toLowerCase() === 'true';
-  const averageFrom = averageWindFromRad(condEl, notes);
-  let aim = 0;
-  if (!intoWind) {
-    const rodDeg = num(condEl, 'launchroddirection', 90, notes, 'degrees');
-    let windRad = profileFrom;
-    if (Number.isNaN(windRad)) windRad = averageFrom;
-    const a = canonicalRodAimDeg(rodDeg - (windRad * 180) / Math.PI);
-    if (Number.isFinite(a)) aim = a;
-  }
-  launch.launchRodAimDeg = aim;
+  const windFrom = Number.isNaN(profileFrom) ? averageFrom : profileFrom;
+  const rodDeg = intoWind ? undefined : num(condEl, 'launchroddirection', 90, notes, 'degrees');
+  const aimFrom = (from: number) => {
+    const aim = rodDeg === undefined ? 0 : canonicalRodAimDeg(rodDeg - degreesFromRadians(from));
+    return Number.isFinite(aim) ? aim : 0;
+  };
+  launch.launchRodAimDeg = aimFrom(windFrom);
+  const launchForSite = launch.windLevels && launch.launchAltitudeM === undefined
+    && multilevelWindBlock(condEl)?.getAttribute('altituderef')?.toLowerCase() !== 'agl'
+    ? (altitudeM: number): SiteWind | undefined => {
+      const wind: Partial<LaunchConditions> = {};
+      const from = readWindProfile(condEl, wind, [], altitudeM);
+      if (!wind.windLevels) return undefined;
+      return { windLevels: wind.windLevels, windAverage: wind.windAverage, windStdDev: wind.windStdDev,
+        launchRodAimDeg: aimFrom(from) };
+    } : undefined;
 
   const lat = num(condEl, 'launchlatitude', NaN, notes);
   if (!Number.isNaN(lat)) {
+    source.latitudeDeg = lat;
     launch.latitudeDeg = importLaunchValue(lat, LATITUDE_DEG_RANGE,
       { what: 'launch latitude', field: 'Latitude', show: deg }, notes);
   }
@@ -2265,6 +2318,7 @@ function readLaunchConditions(
   // a Nevada pad surviving into a Florida file. Blank (null) is what a file
   // without one flies, the kernel's default.
   const lon = num(condEl, 'launchlongitude', NaN, notes);
+  if (Number.isFinite(lon)) source.longitudeDeg = lon;
   launch.longitudeDeg = Number.isFinite(lon)
     ? importLaunchValue(lon, LONGITUDE_DEG_RANGE, { what: 'launch longitude', field: 'Longitude', show: deg }, notes)
     : null;
@@ -2321,6 +2375,7 @@ function readLaunchConditions(
       const tK = num(atmEl, 'basetemperature', NaN, notes);
       if (!Number.isNaN(tK)) {
         const c = tK - 273.15;
+        source.temperatureC = c;
         if (noticeEqual(c, Math.min(IMPORTED_TEMP_C_RANGE[1], Math.max(IMPORTED_TEMP_C_RANGE[0], c)))) {
           launch.temperatureC = Math.min(IMPORTED_TEMP_C_RANGE[1], Math.max(IMPORTED_TEMP_C_RANGE[0], c));
         } else {
@@ -2336,6 +2391,7 @@ function readLaunchConditions(
       const pPa = num(atmEl, 'basepressure', NaN, notes);
       if (!Number.isNaN(pPa)) {
         const hPa = pPa / 100;
+        source.pressureHPa = hPa;
         if (noticeEqual(hPa, Math.min(IMPORTED_PRESSURE_HPA_RANGE[1], Math.max(IMPORTED_PRESSURE_HPA_RANGE[0], hPa)))) {
           launch.pressureHPa = Math.min(IMPORTED_PRESSURE_HPA_RANGE[1], Math.max(IMPORTED_PRESSURE_HPA_RANGE[0], hPa));
         } else {
@@ -2373,18 +2429,24 @@ function readLaunchConditions(
         // above (NaN fails the range), and isStd compares tK / pPa, not it.
         // eslint-disable-next-line no-restricted-syntax -- a null test, not a design number (audit row 522)
         if (blank === 'temperature' && typeof launch.temperatureC === 'number'
-          && isStd(tK, isaTemperatureK(siteAltM))) launch.temperatureC = null;
+          && isStd(tK, isaTemperatureK(siteAltM))) {
+          launch.temperatureC = null;
+          source.temperatureC = null;
+        }
         // eslint-disable-next-line no-restricted-syntax -- a null test, not a design number (audit row 522)
         if (blank === 'pressure' && typeof launch.pressureHPa === 'number'
-          && isStd(pPa, isaPressurePa(siteAltM))) launch.pressureHPa = null;
+          && isStd(pPa, isaPressurePa(siteAltM))) {
+          launch.pressureHPa = null;
+          source.pressureHPa = null;
+        }
       }
     }
   }
 
-  let step = num(condEl, 'timestep', NaN, notes);
-  if (Number.isFinite(step) && step > 0) {
-    // Small differences at a field boundary are serialization/arithmetic residue,
-    // not a request for a different integration ceiling.
+  let step = num(condEl, 'timestep', NaN, notes, 'seconds', { valid: v => v > 0 });
+  if (Number.isFinite(step)) {
+    source.timeStepS = step;
+    // Snap serialization and arithmetic residue at each time-step boundary.
     for (const bound of [PANEL_TIME_STEP_FLOOR_S, MIN_IMPORTED_TIME_STEP_S, PANEL_TIME_STEP_CEILING_S]) {
       if (noticeEqual(step, bound)) step = bound;
     }
@@ -2483,7 +2545,10 @@ function readLaunchConditions(
     }
   }
 
-  return Object.keys(launch).length > 0 ? launch : undefined;
+  source.launchGuideAllowance = launch.launchGuideAllowance;
+  source.geodeticMethod = launch.geodeticMethod;
+  return { launch, source, windFrom: relativeWindDirection(windFrom),
+    rodDirection: rodDeg === undefined ? undefined : canonicalRodAimDeg(rodDeg), launchForSite };
 }
 
 // ============================ EXPORT ============================
@@ -2762,6 +2827,7 @@ export interface OrkStoredSimulation {
 /** Untagged files keep their existing behaviour; unknown extensions are ignored. */
 function readStoredSimulations(simEls: XmlElement[], notes: string[]): OrkStoredSimulation[] {
   const stored: OrkStoredSimulation[] = [];
+  let repairedRunId = false;
   for (const sim of simEls) {
     const model = replayXml<{ field: XmlElement; value: OrkExportFlightData['aeroModel'] } | null>(sim, ':scope > aeromodel', null,
       (raw, field) => isAeroModel(raw.trim()) ? { field, value: raw.trim() as OrkExportFlightData['aeroModel'] } : undefined,
@@ -2772,12 +2838,15 @@ function readStoredSimulations(simEls: XmlElement[], notes: string[]): OrkStored
     if (!isAeroModel(aeroModel) || !tag || !summary) continue;
     const data: OrkExportFlightData = { aeroModel };
     const runId = tag.getAttribute('runid');
-    if (runId) data.runId = runId;
     for (const [attr, key] of FLIGHTDATA_ATTRS) {
       const value = parseDecimal(summary.getAttribute(attr));
       if (Number.isFinite(value)) data[key] = value;
     }
     if (!flightDataAttrs(data)) continue;
+    if (runId) {
+      data.runId = boundedOrkRunId(runId);
+      repairedRunId ||= data.runId !== runId;
+    }
     // "Warnings unavailable" must not read as "no warnings" (D7 §5, I28): the
     // note names the run, and says what its empty report does NOT mean.
     const simName = text(sim, ':scope > name', notes);
@@ -2825,6 +2894,7 @@ function readStoredSimulations(simEls: XmlElement[], notes: string[]): OrkStored
     stored.push({ name: text(sim, ':scope > name', notes) ?? '',
       configId: simulationConfigId(sim, notes), ...(status ? { status } : {}), data });
   }
+  if (repairedRunId) cautionNote(notes, 'I28.stored-runs', 'Oversized saved simulation run IDs were replaced with shorter local IDs. The flight summaries were kept.');
   return stored;
 }
 
@@ -2850,6 +2920,7 @@ export function exportOrk({
   flightDataDefault, notes, onOmittedMotor, workingOverrides = {}, newId,
 }: OrkTreeExportInput): string {
   const uuid = newId ?? configUuid;
+  const checkSavedOutline = notes && savedFinOutlineBudget(notes);
   const partCount = countParts(tree.components);
   if (partCount > MAX_DESIGN_PARTS && notes) cautionNote(notes, 'I03.part-limit', `This design has ${partCount.toLocaleString('en-US')} parts; the app cannot reopen this .ork or its share link because its limit is ${MAX_DESIGN_PARTS.toLocaleString('en-US')} parts. Keep the file for desktop OpenRocket, which has no such limit.`);
   // Complete existing owners before minting a custom configuration, including
@@ -2862,10 +2933,13 @@ export function exportOrk({
   // the Readonly here and on writeConfigs makes tsc refuse an index write or a
   // delete through either.
   const motorMap: Readonly<Record<string, OrkExportMotor>> = motors ?? {};
+  if (launch && tree.distinctOrkLaunch === true && notes) {
+    cautionNote(notes, 'export-loss', 'The original .ork used different launch settings across simulations. This save writes the app’s current launch settings to every simulation. Keep the original file to use the original sites and settings in desktop OpenRocket.');
+  }
   if (configs?.some(c => c.stageMassOverrides)) {
     notes?.push('Per-configuration stage mass and CG are saved as an app extension. '
       + 'The app restores them when reopening; OpenRocket desktop uses the active configuration’s '
-      + 'stage overrides for every configuration.');
+      + 'stage overrides for every configuration. Results that used different overrides are saved as outdated.');
   }
   const nozzleList = nozzleStages(tree);
   const lostNozzleStages = new Set<string>();
@@ -3293,7 +3367,7 @@ export function exportOrk({
     // Keep both legal endpoints so +180 degrees retains its canonical spelling.
     const angle = key === 'angleOffset' && (node.type === 'launchlug' || node.type === 'railbutton')
       && Math.abs(raw) > Math.PI ? reducePi(raw) : raw;
-    const written = ((angle * 180) / Math.PI).toFixed(4);
+    const written = degreesFromRadians(angle).toFixed(4);
     return written === '-0.0000' && Math.abs(raw) > Math.PI ? '0.0000' : written;
   };
   // The one node-number reader (tree/nodeNum.ts), under the short name this
@@ -3408,10 +3482,12 @@ export function exportOrk({
             emit(depth + 3, `<name>${escapeXml(nameOr(hole, 'Vent / marking hole'))}</name>`);
             emit(depth + 3, `<diameter>${mark.diameter}</diameter>`);
             emit(depth + 3, `<axialposition>${mark.station}</axialposition>`);
-            emit(depth + 3, `<angle>${n(hole, 'angleOffset', 0) * 180 / Math.PI}</angle>`);
+            emit(depth + 3, `<angle>${degreesFromRadians(n(hole, 'angleOffset', 0))}</angle>`);
             emit(depth + 3, `<count>${marks.length}</count>`);
             for (const key of ['comment', 'color']) {
-              if (typeof hole[key] === 'string') emit(depth + 3, `<${key}>${escapeXml(hole[key] as string)}</${key}>`);
+              const value = hole[key];
+              const escaped = typeof value === 'string' ? escapeXml(value) : '';
+              if (key === 'color' ? escaped.trim() : escaped) emit(depth + 3, `<${key}>${escaped}</${key}>`);
             }
             emit(depth + 2, '</hole>');
           }
@@ -3446,14 +3522,14 @@ export function exportOrk({
         emit(depth + 1, `<fincount>${n(node, 'finCount', 3)}</fincount>`);
         emit(depth + 1, '<radiusoffset method="surface">0.0</radiusoffset>');
         emit(depth + 1, '<angleoffset method="relative">0.0</angleoffset>');
-        emit(depth + 1, `<rotation>${(n(node, 'rotation', 0) * 180) / Math.PI}</rotation>`);
+        emit(depth + 1, `<rotation>${degreesFromRadians(n(node, 'rotation', 0))}</rotation>`);
         position(depth + 1, node, 'bottom');
         finishXml(depth + 1, node);
         material(depth + 1, node);
         emit(depth + 1, `<thickness>${n(node, 'thickness', 0.003)}</thickness>`);
         emit(depth + 1, `<crosssection>${escapeXml(String(node['crossSection'] ?? 'square'))}</crosssection>`);
         airfoilXml(depth + 1, node);
-        emit(depth + 1, `<cant>${(n(node, 'cant', 0) * 180) / Math.PI}</cant>`);
+        emit(depth + 1, `<cant>${degreesFromRadians(n(node, 'cant', 0))}</cant>`);
         finTabsXml(depth + 1, node);
         filletXml(depth + 1, node);
         emit(depth + 1, `<rootchord>${n(node, 'rootChord', 0.05)}</rootchord>`);
@@ -3470,18 +3546,19 @@ export function exportOrk({
         emit(depth + 1, `<fincount>${n(node, 'finCount', 3)}</fincount>`);
         emit(depth + 1, '<radiusoffset method="surface">0.0</radiusoffset>');
         emit(depth + 1, '<angleoffset method="relative">0.0</angleoffset>');
-        emit(depth + 1, `<rotation>${(n(node, 'rotation', 0) * 180) / Math.PI}</rotation>`);
+        emit(depth + 1, `<rotation>${degreesFromRadians(n(node, 'rotation', 0))}</rotation>`);
         position(depth + 1, node, 'bottom');
         finishXml(depth + 1, node);
         material(depth + 1, node);
         emit(depth + 1, `<thickness>${n(node, 'thickness', 0.003)}</thickness>`);
         emit(depth + 1, `<crosssection>${escapeXml(String(node['crossSection'] ?? 'square'))}</crosssection>`);
         airfoilXml(depth + 1, node);
-        emit(depth + 1, `<cant>${(n(node, 'cant', 0) * 180) / Math.PI}</cant>`);
+        emit(depth + 1, `<cant>${degreesFromRadians(n(node, 'cant', 0))}</cant>`);
         finTabsXml(depth + 1, node);
         filletXml(depth + 1, node);
         emit(depth + 1, '<finpoints>');
         const ffPts = (node['points'] as [number, number][] | undefined) ?? [];
+        checkSavedOutline?.(ffPts);
         for (const [px, py] of ffPts) {
           emit(depth + 2, `<point x="${px}" y="${py}"/>`);
         }
@@ -3496,14 +3573,14 @@ export function exportOrk({
         emit(depth + 1, `<fincount>${n(node, 'finCount', 3)}</fincount>`);
         emit(depth + 1, '<radiusoffset method="surface">0.0</radiusoffset>');
         emit(depth + 1, '<angleoffset method="relative">0.0</angleoffset>');
-        emit(depth + 1, `<rotation>${(n(node, 'rotation', 0) * 180) / Math.PI}</rotation>`);
+        emit(depth + 1, `<rotation>${degreesFromRadians(n(node, 'rotation', 0))}</rotation>`);
         position(depth + 1, node, 'bottom');
         finishXml(depth + 1, node);
         material(depth + 1, node);
         emit(depth + 1, `<thickness>${n(node, 'thickness', 0.003)}</thickness>`);
         emit(depth + 1, `<crosssection>${escapeXml(String(node['crossSection'] ?? 'square'))}</crosssection>`);
         airfoilXml(depth + 1, node);
-        emit(depth + 1, `<cant>${(n(node, 'cant', 0) * 180) / Math.PI}</cant>`);
+        emit(depth + 1, `<cant>${degreesFromRadians(n(node, 'cant', 0))}</cant>`);
         finTabsXml(depth + 1, node);
         filletXml(depth + 1, node);
         emit(depth + 1, `<rootchord>${n(node, 'rootChord', 0.05)}</rootchord>`);
@@ -3518,7 +3595,7 @@ export function exportOrk({
         emit(depth + 1, `<fincount>${n(node, 'finCount', 6)}</fincount>`);
         emit(depth + 1, '<radiusoffset method="coaxial">0.0</radiusoffset>');
         emit(depth + 1, '<angleoffset method="fixed">0.0</angleoffset>');
-        emit(depth + 1, `<rotation>${(n(node, 'rotation', 0) * 180) / Math.PI}</rotation>`);
+        emit(depth + 1, `<rotation>${degreesFromRadians(n(node, 'rotation', 0))}</rotation>`);
         position(depth + 1, node, 'bottom');
         finishXml(depth + 1, node);
         material(depth + 1, node);
@@ -3544,7 +3621,7 @@ export function exportOrk({
         // Desktop stores cluster rotation in DEGREES; we keep radians inside.
         emit(depth + 1, `<clusterconfiguration>${escapeXml(typeof node['cluster'] === 'string' ? (node['cluster'] as string) : 'single')}</clusterconfiguration>`);
         emit(depth + 1, `<clusterscale>${n(node, 'clusterScale', 1)}</clusterscale>`);
-        emit(depth + 1, `<clusterrotation>${(n(node, 'clusterRotation', 0) * 180) / Math.PI}</clusterrotation>`);
+        emit(depth + 1, `<clusterrotation>${degreesFromRadians(n(node, 'clusterRotation', 0))}</clusterrotation>`);
         const maxMotorLength = numOpt(node, 'maxMotorLength');
         if (maxMotorLength !== undefined) {
           // Extension tag (desktop warns-and-ignores): the mount's physical
@@ -3799,7 +3876,7 @@ export function exportOrk({
         emit(depth + 1, `<radiusoffset method="${rMethod}">${n(node, 'radiusOffset', 0)}</radiusoffset>`); // metres
         const aMethod = node['angleMethod'] === 'fixed' ? 'fixed' : 'relative';
         // angleOffset is stored in radians → DEGREES on disk (same as cant).
-        emit(depth + 1, `<angleoffset method="${aMethod}">${(n(node, 'angleOffset', 0) * 180) / Math.PI}</angleoffset>`);
+        emit(depth + 1, `<angleoffset method="${aMethod}">${degreesFromRadians(n(node, 'angleOffset', 0))}</angleoffset>`);
         position(depth + 1, node, 'bottom');
         if (t === 'parallelstage') {
           const nozzle = node['nozzleExitDiameter'];
@@ -3835,11 +3912,13 @@ export function exportOrk({
   const exNotes: string[] = [];
   const exArchive = archiveExMotors(writeConfigs.flatMap(c => Object.values(c.motors)), exNotes);
   if ([...exArchive.ids.values()].some(id => id === null)) onOmittedMotor?.();
+  const configsMissingMotor = new Set<string>();
   // Copy only EX maps: never rewrite caller-owned configurations or loaded ids.
   for (const c of writeConfigs) {
     if (!Object.values(c.motors).some(m => exArchive.ids.has(m))) continue;
     c.motors = Object.fromEntries(Object.entries(c.motors).flatMap(([mount, motor]) => {
       const id = exArchive.ids.get(motor);
+      if (id === null) configsMissingMotor.add(c.id);
       return id === null ? [] : [[mount, id === undefined ? motor : { ...motor, exMotorId: id }]];
     }));
   }
@@ -3861,10 +3940,10 @@ export function exportOrk({
   // warns-and-skips, exactly like <fairing> and <nozzleexitdiameter>. Emitted
   // only when set, so a design that never used the box is byte-identical to
   // what this wrote before the feature existed.
-  if (typeof measured?.massKg === 'number' && Number.isFinite(measured.massKg)) {
+  if (typeof measured?.massKg === 'number' && Number.isFinite(measured.massKg) && measured.massKg > 0) {
     emit(2, `<measuredmass>${measured.massKg}</measuredmass>`);
   }
-  if (typeof measured?.cgM === 'number' && Number.isFinite(measured.cgM)) {
+  if (typeof measured?.cgM === 'number' && Number.isFinite(measured.cgM) && measured.cgM > 0) {
     emit(2, `<measuredcg>${measured.cgM}</measuredcg>`);
   }
   // The weighed PAD mass — the rocket ready to fly WITH the motor in — is a
@@ -3973,21 +4052,40 @@ export function exportOrk({
   emit(1, '<simulations>');
   const preservedExtensions = preservedSimulationExtensions(tree);
   const mappedExtensions = new Set<typeof preservedExtensions[number]>();
-  const simulationWrites = writeConfigs.flatMap<{
-    config: typeof writeConfigs[number]; group?: typeof preservedExtensions[number];
-  }>(c => {
+  type SimulationWrite = {
+    config: typeof writeConfigs[number]; group?: typeof preservedExtensions[number]; fd?: OrkExportFlightData; name?: string;
+  };
+  let simulationWrites = writeConfigs.flatMap<SimulationWrite>(c => {
     const groups = preservedExtensions.filter(g => g.defaultSimulation ? c.id === defaultId : g.configId === c.id);
     for (const group of groups) if (launch) mappedExtensions.add(group);
-    return groups.length ? groups.map(group => ({ config: c, group })) : [{ config: c, group: undefined }];
+    let fd = (flightData && Object.hasOwn(flightData, c.id) ? flightData[c.id] : undefined)
+      ?? (c.id === defaultId ? flightDataDefault : undefined);
+    if (fd && !fd.importedSummary) {
+      const partial = configsWithUnresolvedMotors.has(c.id);
+      if (launch && partial && !notes?.includes(ORK_PARTIAL_MOTOR_FLIGHT_NOTE)) notes?.push(ORK_PARTIAL_MOTOR_FLIGHT_NOTE);
+      if (partial || configsMissingMotor.has(c.id)) fd = undefined;
+    }
+    if (!groups.length) return [{ config: c, fd }];
+    const writes: SimulationWrite[] = groups.map(group => ({ config: c, group }));
+    // A configuration-level summary gives no evidence tying it to a named desktop run.
+    if (flightDataAttrs(fd)) writes.push({ config: c, fd, name: fd?.importedSummary ? 'Saved app summary' : 'MMRocket Sim flight' });
+    return writes;
   });
   if (launch && simulationWrites.length > MAX_ORK_SIMULATIONS) {
-    throw new Error(`This design would save ${simulationWrites.length.toLocaleString('en-US')} simulations, past the ${MAX_ORK_SIMULATIONS.toLocaleString('en-US')} the app will open. Reduce the simulations before saving or sharing.`);
+    const required = simulationWrites.filter(write => !write.name).length;
+    if (required > MAX_ORK_SIMULATIONS) {
+      throw new Error(`This design would save ${required.toLocaleString('en-US')} simulations, past the ${MAX_ORK_SIMULATIONS.toLocaleString('en-US')} the app will open. Reduce the simulations before saving or sharing.`);
+    }
+    const omitted = simulationWrites.length - MAX_ORK_SIMULATIONS;
+    let available = MAX_ORK_SIMULATIONS - required;
+    simulationWrites = simulationWrites.filter(write => !write.name || available-- > 0);
+    if (notes) cautionNote(notes, 'export-loss', `${omitted} app flight ${omitted === 1 ? 'result was' : 'results were'} omitted to stay within the ${MAX_ORK_SIMULATIONS.toLocaleString('en-US')}-simulation limit. The original named simulations were kept.`);
   }
   const droppedExtensions = preservedExtensions.filter(g => !mappedExtensions.has(g)).reduce((n, g) => n + g.xml.length, 0);
   if (droppedExtensions && notes) cautionNote(notes, 'export-loss', `${droppedExtensions} simulation extension${droppedExtensions === 1 ? '' : 's'} `
     + 'not saved: the corresponding simulation is no longer present or cannot be mapped to a simulation in this .ork file.');
   if (mappedExtensions.size) notes?.push('Simulation extensions are preserved but were not run by the app. '
-    + 'Saved flight results for simulations with extensions are marked outdated; run them again in desktop OpenRocket.');
+    + 'App results that fit are saved in separate simulations. Run the preserved simulations in desktop OpenRocket to get results for their extensions.');
   if (launch) {
     // One <simulation> per configuration (or per preserved extension owner), in the shape of the
     // desktop's OpenRocketSaver.saveSimulation() so 24.12 opens it cleanly.
@@ -4016,22 +4114,25 @@ export function exportOrk({
     // into-wind lookup, including calm winds and sampled turbulence.
     const manualRod = aimDeg !== 0 || (!!launch.windLevels?.length
       && Number.isFinite(launch.launchRodAngleDeg) && launch.launchRodAngleDeg !== 0);
-    simulationWrites.forEach(({ config: c, group }, i) => {
+    simulationWrites.forEach(({ config: c, group, fd, name }, i) => {
       // App flights have passed the caller's design/motor/conditions checks.
       // Imported historical summaries retain OUTDATED in desktop's loader:
       // preserving numbers does not assert they match the current design.
-      const candidate = (flightData && Object.hasOwn(flightData, c.id) ? flightData[c.id] : undefined)
-        ?? (c.id === defaultId ? flightDataDefault : undefined);
-      const partial = candidate && !candidate.importedSummary && configsWithUnresolvedMotors.has(c.id);
-      const fd = partial ? undefined : candidate;
-      if (partial && !notes?.includes(ORK_PARTIAL_MOTOR_FLIGHT_NOTE)) notes?.push(ORK_PARTIAL_MOTOR_FLIGHT_NOTE);
       const fdAttrs = flightDataAttrs(fd);
       // The app flew all stages, so its results cannot validate an inactive-stage configuration.
       const hasInactiveStage = numberedStages.some((s) => c.stageActiveness?.[s.id!] === false);
-      emit(2, `<simulation status="${fdAttrs ? fd?.importedSummary || hasInactiveStage || group?.xml.length ? 'outdated' : 'uptodate' : 'notsimulated'}">`);
+      const differentStageMass = fdAttrs && c.id !== active?.id && stageNodes.some(st => {
+        const masses = c.stageMassOverrides;
+        if (!st.id || !masses || !Object.hasOwn(masses, st.id)) return false;
+        const value = masses[st.id]!;
+        return value.overrideMass !== numOpt(st, 'overrideMass') || value.overrideCGX !== numOpt(st, 'overrideCGX')
+          || (value.overrideMass !== undefined && (value.overrideSubcomponentsMass === true) !== (st['overrideSubcomponentsMass'] === true))
+          || (value.overrideCGX !== undefined && (value.overrideSubcomponentsCG === true) !== (st['overrideSubcomponentsCG'] === true));
+      });
+      emit(2, `<simulation status="${fdAttrs ? fd?.importedSummary || hasInactiveStage || differentStageMass ? 'outdated' : 'uptodate' : 'notsimulated'}"${name ? ' mmrappflight="true"' : ''}>`);
       // The desktop's sim table shows this name — a renamed configuration
       // reads as itself; unnamed ones get the desktop's own "Simulation N".
-      emit(3, `<name>${escapeXml(group?.name ?? c.name ?? `Simulation ${i + 1}`)}</name>`);
+      emit(3, `<name>${escapeXml(group?.name ?? name ?? c.name ?? `Simulation ${i + 1}`)}</name>`);
       emit(3, '<simulator>RK4Simulator</simulator>');
       emit(3, '<calculator>BarrowmanCalculator</calculator>');
       // Extension tag (desktop warns-and-ignores): SingleSimulationHandler
@@ -4040,7 +4141,7 @@ export function exportOrk({
         const kbf = typeof fd.rogersKbf === 'boolean' ? ` kbf="${String(fd.rogersKbf)}"` : '';
         const band = fd.aeroModel === 'hybrid' && validHybridBand(fd.hybridBand)
           ? ` band="${fd.hybridBand.join(' ')}"` : '';
-        const runId = fd.runId ? ` runid="${escapeXmlAttr(fd.runId)}"` : '';
+        const runId = fd.runId ? ` runid="${escapeXmlAttr(boundedOrkRunId(fd.runId))}"` : '';
         emit(3, `<aeromodel${kbf}${band}${runId}>${fd.aeroModel}</aeromodel>`);
         if (fd.simWarnings !== undefined) {
           emit(3, `<simwarnings version="1">${escapeXml(JSON.stringify(restoredWarnings(fd.simWarnings)))}</simwarnings>`);
@@ -4211,11 +4312,6 @@ function readOverrides(el: XmlElement, node: ComponentNode, notes: string[]): vo
   }
 }
 
-/** Complete decimal grammar shared by ring nodes and packed-child sizing. */
-function ringRadiusNumber(value: string): number {
-  return parseDecimal(value);
-}
-
 /**
  * A radius that OpenRocket may write as a number OR as the literal `auto`
  * (rings, couplers, bulkheads and engine blocks size themselves off the parent
@@ -4226,8 +4322,8 @@ function ringRadiusNumber(value: string): number {
  * becomes the fallback, which is how every explicit ring radius in a .ork was
  * being thrown away on import.
  */
-function autoNum(el: XmlElement, tag: string, notes: string[]): number | undefined {
-  const value = specialNum(el, tag, NaN, 'auto', notes);
+function autoNum(el: XmlElement, tag: string, notes: string[], shown: NumDefault): number | undefined {
+  const value = specialNum(el, tag, NaN, 'auto', notes, shown, nonnegative);
   return value === 'auto' || Number.isNaN(value) ? undefined : value;
 }
 
@@ -4385,8 +4481,8 @@ function makeAutoRadii(rocketEl: XmlElement): AutoRadii {
     return replayXml<number | null>(el, `:scope > ${tag}`, null, raw => {
       const t = raw.trim();
       if ((ringRadius || automatic) && t.toLowerCase() === 'auto') return null;
-      const v = ringRadius ? ringRadiusNumber(t) : automatic ? automaticDimensionNumber(t) : parseDecimal(t);
-      return Number.isFinite(v) ? v : undefined;
+      const v = automatic ? automaticDimensionNumber(t) : parseDecimal(t);
+      return Number.isFinite(v) && (!ringRadius || nonnegative(v)) ? v : undefined;
     });
   };
 
@@ -4603,18 +4699,21 @@ function invalidNumberNote(el: XmlElement, tag: string, notes: string[], action 
  * units, file degrees, or a sentinel that is never used. Without one the
  * fallback prints as the bare number (zero and unitless fallbacks).
  */
-type NumDefault = readonly ['length' | 'motorDimensions' | 'altitude' | 'mass', UnitSelection] | 'degrees' | 'seconds' | 'unused';
+type NumDefault = readonly ['length' | 'motorDimensions' | 'altitude' | 'mass', UnitSelection] | 'degrees' | 'radians' | 'seconds';
 
 /** Replay numeric and keyword setters together; malformed occurrences change neither. */
 function specialNum<T extends string>(el: XmlElement, tag: string, fallback: number, keyword: T,
-    notes?: string[], shown?: NumDefault): number | T {
+    notes?: string[], shown?: NumDefault, valid?: (value: number) => boolean): number | T {
+  let retained = false;
   return replayXml<number | T>(el, `:scope > ${tag}`, fallback, raw => {
-    if (raw.trim().toLowerCase() === keyword) return keyword;
     const parsed = parseDecimal(raw);
-    return Number.isFinite(parsed) ? parsed : undefined;
+    const value = raw.trim().toLowerCase() === keyword ? keyword
+      : Number.isFinite(parsed) && (!valid || valid(parsed)) ? parsed : undefined;
+    if (value !== undefined) retained = true;
+    return value;
   }, (_field, value) => {
     if (notes) invalidNumberNote(el, tag, notes, typeof value === 'string'
-      ? `keeping the previous ${keyword} setting` : fallbackAction(value, shown, true));
+      ? `keeping the previous ${keyword} setting` : fallbackAction(value, shown, retained));
   });
 }
 
@@ -4624,25 +4723,41 @@ function readThickness(el: XmlElement, node: ComponentNode, notes: string[], sho
   else node['thickness'] = value;
 }
 
-function fallbackAction(fallback: number, shown?: NumDefault, retained = false): string {
+function fallbackAction(fallback: number, shown?: NumDefault, retained: boolean | 'inherited' = false): string {
   if (Array.isArray(shown) && shown[0] === 'motorDimensions' && fallback === 0) return 'this dimension does not restrict the motor match. Check the matched motor before flying';
-  if (!Number.isFinite(fallback) || shown === 'unused') return 'the value was not used';
-  if (shown === 'seconds') return `using the default (${noticeNumber(fallback)} s)`;
-  if (shown === 'degrees') return `using the default (${noticeQuantity('angle', fallback * Math.PI / 180, '°')})`;
-  return `${retained ? 'keeping the previous or default value' : 'using the default'} (${shown ? noticeQuantity(shown[0], fallback, shown[1], { parenthesized: true }) : fallback})`;
+  if (!Number.isFinite(fallback)) return 'the value was not used';
+  const action = retained === 'inherited' ? 'keeping the previous or default value'
+    : retained ? 'keeping the previous value' : 'using the default';
+  if (shown === 'seconds') return `${action} (${noticeNumber(fallback)} s)`;
+  if (shown === 'degrees') return `${action} (${noticeQuantity('angle', radiansFromDegrees(fallback), '°')})`;
+  if (shown === 'radians') return `${action} (${noticeQuantity('angle', fallback, '°')})`;
+  return `${action} (${shown ? noticeQuantity(shown[0], fallback, shown[1], { parenthesized: true }) : fallback})`;
 }
 
-function num(el: XmlElement, tag: string, fallback: number, notes: string[], shown?: NumDefault, retained = false, integer = false): number {
-  return replayXml(el, `:scope > ${tag}`, fallback, raw => {
+const nonnegative = (value: number) => value >= 0;
+const boundedCount = (value: number) => value >= 1 && value <= 1000;
+
+function num(el: XmlElement, tag: string, fallback: number, notes: string[], shown?: NumDefault, options?: {
+  inherited?: boolean;
+  integer?: boolean;
+  fields?: XmlElement[];
+  valid?: (value: number) => boolean;
+}): number {
+  let retained: boolean | 'inherited' = options?.inherited ? 'inherited' : false;
+  return replayXml(el, options?.fields ?? `:scope > ${tag}`, fallback, raw => {
     const t = raw.trim();
     // Other automatic dimensions use autoDim/autoNum; tube fins leave bare
     // auto to the kernel. Ordinary numeric fields must be one decimal value.
     const automatic = el.tagName === 'tubefinset' && tag === 'radius';
-    if (automatic && t.toLowerCase() === 'auto') return fallback;
+    if (automatic && t.toLowerCase() === 'auto') {
+      retained = true;
+      return fallback;
+    }
     const parsed = parseDecimal(t);
     // IntSetter uses Integer.parseInt, including Java's signed 32-bit range.
-    const v = integer && (!/^[+-]?\d+$/.test(t) || parsed < -2147483648 || parsed > 2147483647) ? NaN : parsed;
-    if (Number.isFinite(v)) {
+    const v = options?.integer && (!/^[+-]?\d+$/.test(t) || parsed < -2147483648 || parsed > 2147483647) ? NaN : parsed;
+    if (Number.isFinite(v) && (!options?.valid || options.valid(v))) {
+      retained = true;
       // Named configuration heights live outside the tree sanitizer too.
       const key = tag === 'deployaltitude' ? 'deployAltitude' : tag === 'separationaltitude' ? 'separationAltitude' : null;
       const limit = key ? fieldLimit(key === 'deployAltitude' ? 'parachute' : 'stage', key) : undefined;
@@ -4654,15 +4769,16 @@ function num(el: XmlElement, tag: string, fallback: number, notes: string[], sho
       return v;
     }
     return undefined;
-  }, (_field, value) => {
-    const label = numberOwner(el);
-    const note = `“${noteField(label)}”: invalid <${tag}> value; ${fallbackAction(value, shown, retained)}.`;
-    noteInvalidNumber(notes, note);
-  });
+  }, (field, value) => invalidNumberNote(el, field.tagName, notes, fallbackAction(value, shown, retained)));
 }
 
-function int(el: XmlElement, tag: string, fallback: number, notes: string[]): number {
-  return num(el, tag, fallback, notes, undefined, false, true);
+function int(el: XmlElement, tag: string, fallback: number, notes: string[], valid?: (value: number) => boolean): number {
+  return num(el, tag, fallback, notes, undefined, { integer: true, valid });
+}
+
+function finCount(el: XmlElement, fallback: number, notes: string[]): number {
+  const fields = Array.from(el.children).filter(field => field.tagName === 'instancecount' || field.tagName === 'fincount');
+  return num(el, 'fincount', fallback, notes, undefined, { integer: true, fields });
 }
 
 const SCALAR_ENUM_KEYS = lookupTable<string>({
@@ -4784,11 +4900,11 @@ function readSoftMaterial(el: XmlElement, node: ComponentNode, kind: 'surface' |
  * `<innerradius>auto</innerradius>` next to an explicit outer radius became a
  * solid disk. Saving then wrote `auto` back over the author's numbers.
  */
-function readRingRadii(el: XmlElement, node: ComponentNode, notes: string[]): void {
-  const or = autoNum(el, 'outerradius', notes);
-  if (or !== undefined && or >= 0) node['outerRadius'] = or;
-  const ir = autoNum(el, 'innerradius', notes);
-  if (ir !== undefined && ir >= 0) node['innerRadius'] = ir;
+function readRingRadii(el: XmlElement, node: ComponentNode, notes: string[], units: UnitSelection): void {
+  const or = autoNum(el, 'outerradius', notes, ['length', units]);
+  if (or !== undefined) node['outerRadius'] = or;
+  const ir = autoNum(el, 'innerradius', notes, ['length', units]);
+  if (ir !== undefined) node['innerRadius'] = ir;
 }
 
 /**
@@ -4804,7 +4920,7 @@ function readRingRadii(el: XmlElement, node: ComponentNode, notes: string[]): vo
  * fly N copies too; the import note retains the single-copy drawing limit.
  */
 function readInstances(el: XmlElement, node: ComponentNode, notes: string[]): void {
-  const count = int(el, 'instancecount', 1, notes);
+  const count = int(el, 'instancecount', 1, notes, value => value >= 1);
   if (count > 1) node['instanceCount'] = count;
   const sep = num(el, 'instanceseparation', 0, notes);
   if (sep !== 0) node['instanceSeparation'] = sep;
@@ -4818,11 +4934,11 @@ function readInstances(el: XmlElement, node: ComponentNode, notes: string[]): vo
 function readAirfoil(el: XmlElement, node: ComponentNode, notes: string[], units: UnitSelection): void {
   const section = text(el, ':scope > airfoilsection', notes);
   if (section) node['airfoilSection'] = section;
-  const led = num(el, 'airfoillediamond', 0, notes);
+  const led = num(el, 'airfoillediamond', 0, notes, ['length', units], { valid: nonnegative });
   if (led > 0) node['airfoilLeDiamond'] = led;
-  const ted = num(el, 'airfoiltediamond', 0, notes);
+  const ted = num(el, 'airfoiltediamond', 0, notes, ['length', units], { valid: nonnegative });
   if (ted > 0) node['airfoilTeDiamond'] = ted;
-  const ler = num(el, 'finleradius', 0, notes);
+  const ler = num(el, 'finleradius', 0, notes, ['length', units], { valid: nonnegative });
   if (ler > 0) node['finLeRadius'] = ler;
   readFillet(el, node, notes, units);
 }
@@ -4840,7 +4956,7 @@ function readAirfoil(el: XmlElement, node: ComponentNode, notes: string[], units
  * CG as desktop counts it, and the import note that said it did not is gone.
  */
 function readFillet(el: XmlElement, node: ComponentNode, notes: string[], units: UnitSelection): void {
-  const r = num(el, 'filletradius', 0, notes);
+  const r = num(el, 'filletradius', 0, notes, ['length', units], { valid: nonnegative });
   if (r > 0) node['filletRadius'] = r;
   // Keep the chosen material even with fillets disabled; increasing the
   // radius after reopening must use the density the user already selected.
@@ -4890,7 +5006,7 @@ function readRadialPlacement(el: XmlElement, node: ComponentNode, notes: string[
   const pos = num(el, 'radialposition', 0, notes);
   const dir = num(el, 'radialdirection', 0, notes);
   if (pos !== 0) node['radialPosition'] = pos;
-  if (dir !== 0) node['radialDirection'] = (dir * Math.PI) / 180;
+  if (dir !== 0) node['radialDirection'] = radiansFromDegrees(dir);
   if (pos !== 0 && ['tubecoupler', 'centeringring', 'bulkhead', 'engineblock'].includes(node.type)) {
     cautionNote(notes, 'I21.radial-offset', `“${noteField(nameOr(node, node.type))}”: its radial offset is kept when saving .ork, but the app and desktop OpenRocket both fly this part on the centerline, so the offset does not affect the simulated inertia.`);
   }
@@ -4901,10 +5017,15 @@ function readFinRotation(el: XmlElement, node: ComponentNode, notes: string[]): 
   readAngularSetters(el, node, notes, ['rotation', 'angleoffset'], 'rotation');
 }
 
+/** Huge clock angles can absorb the spacing added by each instance at placement. */
+function validClockDegrees(degrees: number): boolean {
+  return Math.abs(degrees) <= 1e6;
+}
+
 function readAngularSetters(el: XmlElement, node: ComponentNode, notes: string[], tags: string[], key: string): void {
   const value = replayXml<number | null>(el, Array.from(el.children).filter(field => tags.includes(field.tagName)), null, raw => {
-    const v = parseDecimal(raw);
-    return Number.isFinite(v) ? v * Math.PI / 180 : undefined;
+    const degrees = parseDecimal(raw);
+    return validClockDegrees(degrees) ? radiansFromDegrees(degrees) : undefined;
   }, setter => invalidNumberNote(el, setter.tagName, notes, 'keeping the previous or default angle'));
   if (value !== null) {
     if (key === 'rotation' && value === 0) delete node[key];
@@ -4938,9 +5059,9 @@ function numberOwner(el: XmlElement): string {
  * files carry TWO tabposition elements (legacy front/center/end + modern
  * top/middle/bottom) — replay them in order, retaining valid numeric offsets.
  */
-function readFinTabs(el: XmlElement, node: ComponentNode, notes: string[]): void {
-  const h = num(el, 'tabheight', 0, notes);
-  const len = num(el, 'tablength', 0, notes);
+function readFinTabs(el: XmlElement, node: ComponentNode, notes: string[], units: UnitSelection): void {
+  const h = num(el, 'tabheight', 0, notes, ['length', units], { valid: nonnegative });
+  const len = num(el, 'tablength', 0, notes, ['length', units], { valid: nonnegative });
   if (h <= 0 || len <= 0) return;
   node['tabHeight'] = h;
   node['tabLength'] = len;
@@ -4991,10 +5112,10 @@ function readDeployment(el: XmlElement, node: ComponentNode, configEl: XmlElemen
     const event = text(src, ':scope > deployevent', notes);
     if (event) node['deployEvent'] = event;
     if (src.querySelector(':scope > deployaltitude')) {
-      node['deployAltitude'] = num(src, 'deployaltitude', nodeNum(node, 'deployAltitude', 200), notes, ['altitude', units], true);
+      node['deployAltitude'] = num(src, 'deployaltitude', nodeNum(node, 'deployAltitude', 200), notes, ['altitude', units], { inherited: true });
     }
     if (src.querySelector(':scope > deploydelay')) {
-      node['deployDelay'] = num(src, 'deploydelay', nodeNum(node, 'deployDelay', 0), notes, undefined, true);
+      node['deployDelay'] = num(src, 'deploydelay', nodeNum(node, 'deployDelay', 0), notes, undefined, { inherited: true });
     }
   }
 }
@@ -5006,8 +5127,8 @@ function readSeparation(el: XmlElement, node: ComponentNode, configEl: XmlElemen
   let altitude = 200;
   for (const src of configEl ? [el, configEl] : [el]) {
     event = scalarText(src, ':scope > separationevent', notes, event)!;
-    if (src.querySelector(':scope > separationdelay')) delay = num(src, 'separationdelay', delay, notes, undefined, true);
-    if (src.querySelector(':scope > separationaltitude')) altitude = num(src, 'separationaltitude', altitude, notes, ['altitude', units], true);
+    if (src.querySelector(':scope > separationdelay')) delay = num(src, 'separationdelay', delay, notes, undefined, { inherited: true });
+    if (src.querySelector(':scope > separationaltitude')) altitude = num(src, 'separationaltitude', altitude, notes, ['altitude', units], { inherited: true });
   }
   if (event !== 'ejection') node['separationEvent'] = event;
   if (delay !== 0) node['separationDelay'] = delay;
@@ -5020,14 +5141,15 @@ const AXIAL_METHODS: readonly string[] = ['top', 'middle', 'bottom', 'absolute']
 function readPosition(el: XmlElement, notes: string[]): ComponentPosition | undefined {
   // Desktop applies both modern and legacy setters in document order.
   let invalidMethodNoted = false;
-  return replayXml<ComponentPosition | undefined>(el, Array.from(el.children).filter(field => field.tagName === 'axialoffset' || field.tagName === 'position'), undefined, (raw, off) => {
+  return replayXml<ComponentPosition | null>(el, Array.from(el.children).filter(field => field.tagName === 'axialoffset' || field.tagName === 'position'), null, (raw, off, previous) => {
+    const offset = parseDecimal(raw);
+    if (!Number.isFinite(offset)) return undefined;
     const method = [off.getAttribute('method'), off.getAttribute('type')].map(m => m?.trim()).find(m => m !== undefined && AXIAL_METHODS.includes(m));
     if (!method) {
       if (!invalidMethodNoted) cautionNote(notes, 'I21.axial-position', `“${noteField(text(el, ':scope > name', notes) ?? el.tagName)}”: invalid or missing axial position method, or a method unsupported by the app; the previous or default position was kept. Check part placement before flying.`);
       invalidMethodNoted = true;
-      return undefined;
+      return previous;
     }
-    const offset = parseDecimal(raw);
-    return Number.isFinite(offset) ? { method: method as ComponentPosition['method'], offset } : undefined;
-  }, off => invalidNumberNote(el, off.tagName, notes, 'keeping the previous or default position'));
+    return { method: method as ComponentPosition['method'], offset };
+  }, off => invalidNumberNote(el, off.tagName, notes, 'keeping the previous or default position')) ?? undefined;
 }

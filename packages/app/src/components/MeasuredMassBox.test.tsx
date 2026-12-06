@@ -89,6 +89,17 @@ const type = (input: HTMLInputElement, text: string) => act(() => {
 });
 
 describe('MeasuredMassBox — metric (the startup default: g and mm)', () => {
+  it('S1a-g7 flags zero measurements and keeps the last positive values', () => {
+    show({ massKg: 1, cgM: 0.5 });
+    for (const input of [massBox(), cgBox()]) {
+      act(() => input.focus());
+      type(input, '0');
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      act(() => input.blur());
+    }
+    expect(changes).toEqual([]);
+  });
+
   it('J4 S3c-g5 caps typed measured CG in the displayed length unit', () => {
     show({ massKg: 1, cgM: null });
     type(cgBox(), '2000000');

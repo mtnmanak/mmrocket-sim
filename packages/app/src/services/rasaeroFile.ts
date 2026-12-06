@@ -47,6 +47,7 @@ import type { FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple } from
 import type { LayeredOrkFlightConfig, LayeredOrkImportResult } from './orkFile.js';
 import { overrideFor, resolveFlightState, sparsify } from './flightState.js';
 import { repairImportedFinOutline } from './importFinOutline.js';
+import { degreesFromRadians, radiansFromDegrees } from './fileAngles.js';
 import { deploymentTuple, exportIgnitions } from './foreignConfigLayers.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import type { Cdx1StageFigures } from './cdx1StageFigures.js';
@@ -592,7 +593,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         dragClass, width: side, height: side, length: side, count: 1, mass: 0,
         position: { method: 'middle', offset: 0 },
       } as unknown as ComponentNode;
-      if (dragClass === 'plate') node['plateAngle'] = (angleDeg * Math.PI) / 180;
+      if (dragClass === 'plate') node['plateAngle'] = radiansFromDegrees(angleDeg);
       // Every part under a tube is appended IN PLACE, as the stage pushes are.
       // A spread copied every sibling at each append, N²/2 for N protuberances,
       // fin cans or recessed boat tails under one tube (audit 2026-09-30:
@@ -2756,7 +2757,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
       if (!(a > 0)) continue;
       if (cls === 'streamlined') noBase += a;
       else if (cls === 'plate') {
-        const deg = Math.round((nnum(p, 'plateAngle', Math.PI / 4) * 180) / Math.PI * 100) / 100;
+        const deg = Math.round(degreesFromRadians(nnum(p, 'plateAngle', Math.PI / 4)) * 100) / 100;
         plates.set(deg, (plates.get(deg) ?? 0) + a);
       } else withBase += a;
     }
