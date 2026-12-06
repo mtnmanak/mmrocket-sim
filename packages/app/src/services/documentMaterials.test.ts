@@ -9,6 +9,7 @@ import { engineTree, makeNode, normalizeTree } from '../tree/treeModel.js';
 import { sanitizeTree } from '../tree/sanitize.js';
 import { cleanDocumentMaterials, sanitizeDocumentMaterials } from './documentMaterials.js';
 import { exportOrk, importOrk } from './orkFile.js';
+import { exportRkt, importRkt } from './rocksimFile.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { checkFormatLoss } from './formatLoss.js';
 import { flushSession, loadSession, saveSessionDebounced } from './session.js';
@@ -202,7 +203,7 @@ it.each(['rkt', 'cdx1'] as const)('R4 names a non-empty document list in the %s 
   expect(checkFormatLoss(format, input).losses.join(' ')).not.toContain('document material');
 });
 
-it.each(['rkt', 'cdx1'] as const)('Round2 loss %s counts only document entries the writer cannot carry', format => {
+it.each(['rkt', 'cdx1'] as const)('%s loses all document entries, even when a part uses the same material', format => {
   const t = tree();
   Object.assign(t.components[0]!.children![1]!, { materialName: 'Kraft|0.5mm', density: 900 });
   Object.assign(t.components[0]!.children![1]!.children![0]!, { filletMaterialName: 'My paste', filletDensity: 1100 });
@@ -219,19 +220,16 @@ it.each(['rkt', 'cdx1'] as const)('Round2 loss %s counts only document entries t
   const report = checkFormatLoss(format, input);
   expect(report.refused).toBeNull();
   expect(report.losses.filter(n => n.includes('document material'))).toEqual([
-    format === 'rkt' ? '1 document material is not saved; use .ork to keep it.'
-      : '5 document materials are not saved; use .ork to keep them.',
+    '5 document materials are not saved; use .ork to keep them.',
   ]);
   t.documentMaterials.push({ kind: 'bulk', name: 'Unused mix', density: 1500 });
   expect(checkFormatLoss(format, input).losses.filter(n => n.includes('document material'))).toEqual([
-    format === 'rkt' ? '2 document materials are not saved; use .ork to keep them.'
-      : '6 document materials are not saved; use .ork to keep them.',
+    '6 document materials are not saved; use .ork to keep them.',
   ]);
   t.documentMaterials.push({ kind: 'bulk', name: 'Kraft 0.5mm', density: 901 },
     { kind: 'line', name: 'My cloth', density: 0.04 });
   expect(checkFormatLoss(format, input).losses.filter(n => n.includes('document material'))).toEqual([
-    format === 'rkt' ? '4 document materials are not saved; use .ork to keep them.'
-      : '8 document materials are not saved; use .ork to keep them.',
+    '8 document materials are not saved; use .ork to keep them.',
   ]);
 });
 
@@ -250,11 +248,29 @@ it.each(['fillet', 'railbutton', 'protuberance', 'wrong slot'] as const)(
     expect(report.losses.filter(n => n.includes('document material'))).toEqual([
       '1 document material is not saved; use .ork to keep it.',
     ]);
-    // The same pair on an emitted body slot really is carried.
+    // An emitted body slot can carry the material without the document entry.
     Object.assign(body, { materialName: 'My paste', density: 1100 });
     if (usage === 'wrong slot') t.documentMaterials[0]!.kind = 'bulk';
-    expect(checkFormatLoss('rkt', input).losses.join(' ')).not.toContain('document material');
+    expect(checkFormatLoss('rkt', input).losses).toContain('1 document material is not saved; use .ork to keep it.');
   });
+
+it('S1b-b9 discloses the grouped material list lost on an .ork to .rkt to .ork round trip', () => {
+  const source = tree();
+  source.documentMaterials = [materials[0]!];
+  Object.assign(source.components[0]!.children![1]!, { materialName: materials[0]!.name, density: materials[0]!.density });
+  const opened = importOrk(xml(source));
+  expect(opened.tree.documentMaterials).toEqual([materials[0]]);
+  const rkt = exportRkt({ name: opened.name, tree: opened.tree, compInfo: {} });
+  const reopened = importRkt(rkt);
+  const roundTrip = importOrk(exportOrk({ name: reopened.name, tree: reopened.tree }));
+  expect(roundTrip.tree.documentMaterials).toBeUndefined();
+  expect(roundTrip.tree.components[0]!.children!.find(n => n.type === 'bodytube')).toMatchObject({
+    materialName: materials[0]!.name, density: materials[0]!.density,
+  });
+  const report = checkFormatLoss('rkt', { tree: opened.tree, motors: {}, launch: DEFAULT_CONDITIONS,
+    configs: [], activeConfigId: null, measured: { massKg: null, cgM: null }, flightData: {} });
+  expect(report.losses).toContain('1 document material is not saved; use .ork to keep it.');
+});
 
 it('Round1 names prototype-related material names survive XML, autosave, share and picker without a repair note', async () => {
   const expected: DocumentMaterial[] = ['__proto__', 'constructor', 'prototype'].map(name => ({ kind: 'bulk', name, density: 900 }));
@@ -290,6 +306,7 @@ it('R6 documents the document list, the picker and the foreign-format loss', () 
   expect(section).toContain("it does not add the app's own named materials to that list");
   expect(section).toContain('including fin fillets, and materials defined in the opened desktop OpenRocket document)');
   expect(section).toContain('`.rkt` and `.CDX1` do not carry the document materials list');
+  expect(section).toContain('The save notice counts every entry in the document list');
   expect(section).toContain('Document entries with a built-in name are omitted at every density.');
   expect(section).toContain('A document name with a pipe replaced by a space is merged with the same part material at the same density.');
   expect(section).toContain('`.rkt` omits fillet materials, rail buttons and protuberances; `.CDX1` carries no materials.');

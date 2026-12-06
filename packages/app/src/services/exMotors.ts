@@ -515,6 +515,8 @@ export const refusedExMotorNote = (designation: string) =>
 
 /** An import's write, and what it did to motors that share a maker and name. */
 export interface ExImport extends ExLibraryWrite {
+  /** Designations retained from this selection, in batch order. */
+  imported: string[];
   /** Designations that replaced a library entry with the same id — a re-import, usually. */
   replaced: string[];
   /** Designations the batch carried more than once with DIFFERENT data, each kept under a numbered id. */
@@ -568,7 +570,8 @@ export function addExMotors(added: ExMotor[]): ExImport {
   }
   const replaced = library.filter((m) => batch.has(m.motorId)).map((m) => m.designation);
   const kept = library.filter((m) => !batch.has(m.motorId));
-  return { ...persist([...kept, ...batch.values()]), replaced, duplicates };
+  const imported = [...batch.values()];
+  return { ...persist([...kept, ...imported]), imported: imported.map(m => m.designation), replaced, duplicates };
 }
 
 export function deleteExMotor(motorId: string): ExLibraryWrite {

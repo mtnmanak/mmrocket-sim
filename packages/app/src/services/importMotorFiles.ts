@@ -103,7 +103,6 @@ export async function importMotorFiles(files: File[], units: UnitSelection = INI
     // fifty files rewrote an ever-growing list fifty times, and one write means
     // one honest answer to "did it save?".
     const repaired = said.length > 0;
-    const imported = parsed.map((m) => m.designation);
     const write = parsed.length ? addExMotors(parsed) : null;
     const unsaved = write !== null && !write.stored;
     if (parsed.length > 0) sessionDebugLog.record('import-complete');
@@ -121,8 +120,11 @@ export async function importMotorFiles(files: File[], units: UnitSelection = INI
     }
     const problems: string[] = [];
     if (write) {
+      const imported = write.imported;
+      const repeats = parsed.length - imported.length;
+      if (repeats) said.push(`Skipped ${repeats} exact repeat${repeats === 1 ? '' : 's'} in this selection.`);
       const list = `${imported.length} EX motor${imported.length === 1 ? '' : 's'} `
-        + `(${noteField(imported.slice(0, 6).join(', '))}${imported.length > 6 ? ', …' : ''})`;
+        + `(${some(imported)})`;
       // Say "survive reloads" only when they do (audit 2026-09-22). A full
       // browser storage used to be swallowed here, and the motors then could
       // not even fly: every reader went back to storage and found nothing.

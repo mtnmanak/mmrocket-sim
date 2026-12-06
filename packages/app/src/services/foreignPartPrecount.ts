@@ -64,18 +64,26 @@ function plainElements(xml: string, documentTag: string): ElementCount | undefin
   return holder.children[0];
 }
 
-function number(el: ElementCount, tag: string, fallback: number): number | undefined {
-  const field = child(el, tag);
-  if (!field) return fallback;
-  if (field.children.length) return;
-  const value = parseDecimal(field.text.trim());
-  return Number.isFinite(value) ? value : fallback;
+/** RockSim replays scalar setters in file order, ignoring unreadable values. */
+function number(el: ElementCount, tag: string, fallback: number): number {
+  let value = fallback;
+  for (const field of el.children) {
+    if (field.tag !== tag || field.children.length) continue;
+    const parsed = parseDecimal(field.text);
+    if (Number.isFinite(parsed)) value = parsed;
+  }
+  return value;
+}
+
+export function rocksimStageCount(declared: number): number {
+  return Number.isInteger(declared) ? Math.max(1, Math.min(3, declared)) : 1;
 }
 
 const INTERNAL = new Set(['BodyTube', 'Ring', 'MassObject', 'Parachute', 'Streamer']);
 const FINS = new Set(['FinSet', 'CustomFinSet']);
 const BODY = new Set(['NoseCone', 'Transition']);
 const EXTERNAL = new Set(['TubeFinSet', 'LaunchLug', 'ExternalPod']);
+const removedPod = (el: ElementCount) => el.tag === 'ExternalPod' && number(el, 'Removed', 0) === 1;
 
 /** Exact count at RockSim's first (pre-grouping) refusal, for proven cases. */
 function rocksimCount(root: ElementCount): number | undefined {
@@ -83,9 +91,7 @@ function rocksimCount(root: ElementCount): number | undefined {
   const info = child(root, 'DesignInformation');
   const design = info && child(info, 'RocketDesign');
   if (!design) return;
-  const declared = number(design, 'StageCount', 1);
-  if (declared === undefined) return;
-  const stages = Math.floor(Math.max(1, Math.min(3, declared)));
+  const stages = rocksimStageCount(number(design, 'StageCount', 1));
   let count = stages;
   let fins = 0;
   let retainedFins = 0;
@@ -93,11 +99,13 @@ function rocksimCount(root: ElementCount): number | undefined {
     const pending = [...(child(design, slot)?.children ?? [])];
     while (pending.length) {
       const el = pending.pop()!;
+      if (removedPod(el)) continue;
       if (FINS.has(el.tag) || el.tag === 'TubeFinSet') fins++;
       for (const c of el.children) pending.push(c);
     }
   }
   const visit = (el: ElementCount, parent: string, level: number): boolean => {
+    if (removedPod(el)) return true;
     const tag = el.tag;
     if (tag === 'SubAssembly') return false; // Flattening has its own independent depth cap.
     const body = BODY.has(tag) || (parent === 'stage' && tag === 'BodyTube');
@@ -113,7 +121,6 @@ function rocksimCount(root: ElementCount): number | undefined {
     if (fin || tag === 'TubeFinSet') retainedFins++;
     if (tag !== 'BodyTube' && !BODY.has(tag)) return true; // Leaf handlers never visit AttachedParts.
     const inside = tag === 'BodyTube' ? number(el, 'IsInsideTube', 0) : 0;
-    if (inside === undefined) return false;
     const type = tag === 'BodyTube' ? (parent !== 'stage' || inside === 1 ? 'innertube' : 'bodytube') : tag;
     const wrap = child(el, 'AttachedParts');
     if (level >= MAX_NESTING || !wrap) return true;
@@ -144,7 +151,8 @@ function rasaeroCount(root: ElementCount): number | undefined {
     if (el.tag === 'NoseCone') continue;
     if (child(el, 'Fin')) count++; // readFin takes only the FIRST direct child.
     if (el.tag === 'BodyTube' && el.children.some(c =>
-      ['Protuberance', 'LaunchLugDiameter', 'LaunchLugLength'].includes(c.tag))) return;
+      ['Protuberance', 'LaunchLugDiameter', 'LaunchLugLength', 'RailGuideDiameter', 'RailGuideHeight', 'LaunchShoeArea']
+        .includes(c.tag))) return;
   }
   return count;
 }

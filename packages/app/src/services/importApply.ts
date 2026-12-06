@@ -440,7 +440,7 @@ export function applyRktIgnitions(tree: FlightTree, derived: NonNullable<SavedCo
 export function planImport(
   imported: ImportedDesign,
   resolved: ResolvedImportMotors,
-  ctx: { launch: LaunchConditions; text: StatedWeightText; units?: UnitSelection; headless?: boolean;
+  ctx: { launch: LaunchConditions; text: StatedWeightText; units?: UnitSelection; headless?: boolean; hostSetsMaxFlightTime?: boolean; minTimeStepS?: number;
     mountName?: (name: string) => string; boundNumberedMountName?: (name: string) => string },
 ): ImportPlan {
   const massText = ctx.text.mass;
@@ -529,6 +529,9 @@ export function planImport(
   }
   const nextConfigs: SavedConfig[] = [];
   let padMassTrouble = false;
+  // A weighing lost from ANY configuration is a Caution the receipt must show
+  // as a warning (W2E S7c-b8); only the selected one is motor trouble.
+  let padMassDropped = false;
   let stagingTrouble = false;
   for (const cfg of imported.configs ?? []) {
     const cfgMotors: Record<string, MountMotor> = lookupTable({});
@@ -562,19 +565,18 @@ export function planImport(
     // against a partial catalogue sum. The v0.116 attribute-less form is
     // keyed 'legacy' and checked by the reconcile effect. Immutable spreads:
     // the chosen configuration shares its records with `nextMotors`, so the
-    // object is replaced in both places, never mutated. A non-chosen
-    // configuration with no primary loses the value silently — a stated limit.
+    // object is replaced in both places, never mutated. Any configuration
+    // without a primary loses the value and is named in the open receipt.
     // A finite weighing only, as the .ork reader keeps (audit row 522): the
     // configuration is an interface, so nodeNum's readers cannot take it.
     if (typeof cfg.padMassKg === 'number' && Number.isFinite(cfg.padMassKg)) {
       const padMassKg = cfg.padMassKg;
       const primary = primaryMountOf(importedTree, Object.keys(cfg.motors));
       if (!primary) {
-        if (cfg.id === chosenId) {
-          padMassTrouble = true;
-          cautionNote(notes, 'I16.pad-mass-dropped', `This file's weighed pad mass (${massText(padMassKg)}) has no motor to attach to in configuration`
-            + ` “${noteField(cfg.name ?? cfg.id)}” and was not kept — re-enter it under the motor you weigh with.`);
-        }
+        if (cfg.id === chosenId) padMassTrouble = true;
+        padMassDropped = true;
+        cautionNote(notes, 'I16.pad-mass-dropped', `This file's weighed pad mass (${massText(padMassKg)}) has no motor to attach to in configuration`
+          + ` “${noteField(cfg.name || cfg.id)}” and was not kept — re-enter it under the motor you weigh with.`);
       } else {
         // THE key rule (configSync.padMassSetKey) — the one the set on screen
         // is keyed by too, or an imported pad mass would read 'stale-set' the
@@ -698,7 +700,9 @@ export function planImport(
   // why it was refused, is that note's job.
   const prevStepS = ctx.launch.timeStepS ?? DEFAULT_TIME_STEP_S;
   const nextStepS = imported.launch?.timeStepS ?? DEFAULT_TIME_STEP_S;
-  if (!noticeEqual(prevStepS, nextStepS)) {
+  // When the host raises the step, its receipt describes the effective setting.
+  const hostRaisesStep = ctx.minTimeStepS !== undefined && nextStepS < ctx.minTimeStepS;
+  if (!hostRaisesStep && !noticeEqual(prevStepS, nextStepS)) {
     // The file's own step is a receipt of a setting it states; a step the
     // panel held, replaced by the default because the file states none, is a
     // replaced flight input (D7 I24).
@@ -714,7 +718,7 @@ export function planImport(
   }
   const prevMaxS = flownMaxFlightTimeS(ctx.launch);
   const nextMaxS = flownMaxFlightTimeS(imported.launch ?? {});
-  if (!noticeEqual(prevMaxS, nextMaxS)) {
+  if (!ctx.hostSetsMaxFlightTime && !noticeEqual(prevMaxS, nextMaxS)) {
     if (imported.launch?.maxFlightTimeS != null) {
       if (noticeNumber(nextMaxS, 6) === noticeNumber(prevMaxS, 6)) notes.push(`The Maximum flight time changed slightly (now ${noticeNumber(nextMaxS, 6)} s).`);
       else notes.push(`Flights here now use a ${noticeNumber(nextMaxS, 6)} s Maximum flight time, replacing the ${noticeNumber(prevMaxS, 6)} s they were using.`);
@@ -749,7 +753,7 @@ export function planImport(
     // when every motor matched. Extensions also warn: omitting their behavior
     // can change the flight's numbers. Other reader notes retain their severity.
     note: { text: notes.join('\n'), severity: imported.newerFormat || hasSimulationExtensions(imported.tree)
-      || motorTrouble || treeRepaired || spent.severity === 'warn' ? 'warn' : 'info',
+      || motorTrouble || padMassDropped || treeRepaired || spent.severity === 'warn' ? 'warn' : 'info',
       ...(imported.expand ? { expand: true } : {}),
       group: { heading: notes[0]!, lines: tierLines(notes.slice(1), noteFlags(notes)).filter((l) => l.text !== '') } },
     // Hand-rolled shrouds (1-fin freeform sets named like "Camera Shroud")

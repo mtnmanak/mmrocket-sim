@@ -11,7 +11,7 @@ import { flownTransitionEnds } from '../tree/transitionRadii.js';
 import { railInterferenceFindings } from '../tree/mountAngle.js';
 import { CDX1_ENGINE_EXPORT, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, importCdx1, rasaeroManufacturerAbbrev } from './rasaeroFile.js';
 import { DEFAULT_CONDITIONS, kernelSimOptions } from '../components/LaunchPanel.js';
-import { isaPressurePa } from './atmosphere.js';
+import { isaPressurePa, PAD_PRESSURE_HPA_RANGE } from './atmosphere.js';
 import { componentsIterated } from './componentsIterated.testSupport.js';
 import { AERO_NAME, type AeroChoice } from '../prefs/aeroChoice.js';
 import { checkFormatLoss } from './formatLoss.js';
@@ -1144,6 +1144,35 @@ describe('RASAero export', () => {
     expect(fins['airfoilTeDiamond']).toBeCloseTo(0.08, 5);
   });
 
+  it.each([undefined, 0])('S1d-b7 discloses when CDX1 fills in a double-wedge trailing edge (%s)', airfoilTeDiamond => {
+    const d = structuredClone(design);
+    const fin = d.tree.components[0]!.children![1]!.children![0] as ComponentNode;
+    Object.assign(fin, { name: 'Wedge', rootChord: 0.1, tipChord: 0.06, airfoilSection: 'doublewedge', airfoilLeDiamond: 0.03, airfoilTeDiamond });
+    const back = importCdx1(exportCdx1(d));
+    expect(flatten(back.tree.components).find(n => n.type === 'trapezoidfinset')?.['airfoilTeDiamond']).toBeCloseTo(0.05, 5);
+    expect(checkFormatLoss('cdx1', { tree: d.tree, launch: DEFAULT_CONDITIONS, motors: {}, configs: [],
+      activeConfigId: null, measured: { massKg: null, cgM: null }, flightData: {} }).losses)
+      .toContain('Doublewedge trailing edge is derived by the reader: “Wedge”.');
+  });
+
+  it('S1d-b7 discloses when CDX1 rounding creates a double-wedge trailing edge', () => {
+    const d = structuredClone(design);
+    const fin = d.tree.components[0]!.children![1]!.children![0] as ComponentNode;
+    Object.assign(fin, { name: 'Wedge', rootChord: 0.09, tipChord: 0.054, airfoilSection: 'doublewedge', airfoilLeDiamond: 0.072 });
+    delete fin.airfoilTeDiamond;
+    const xml = exportCdx1(d);
+    expect(xml).toContain('<Chord>3.5433</Chord>');
+    expect(xml).toContain('<TipChord>2.126</TipChord>');
+    expect(xml).toContain('<FX1>2.8346</FX1>');
+    const back = importCdx1(xml);
+    const te = flatten(back.tree.components).find(n => n.type === 'trapezoidfinset')?.airfoilTeDiamond;
+    expect(te).toBeGreaterThan(0);
+    expect(te).toBeLessThan(0.000002);
+    expect(checkFormatLoss('cdx1', { tree: d.tree, launch: DEFAULT_CONDITIONS, motors: {}, configs: [],
+      activeConfigId: null, measured: { massKg: null, cgM: null }, flightData: {} }).losses)
+      .toContain('Doublewedge trailing edge is derived by the reader: “Wedge”.');
+  });
+
   it('writes FX3 for a hexagonal airfoil and reads it back', () => {
     const d = structuredClone(design);
     const fin = d.tree.components[0]!.children![1]!.children![0] as ComponentNode;
@@ -1176,6 +1205,14 @@ describe('RASAero export', () => {
     expect(back.launch!.launchRodLengthM).toBeCloseTo(3.6576, 4);
     expect(back.launch!.windAverage).toBeCloseTo(4.4704, 4);
   });
+
+  it.each([...PAD_PRESSURE_HPA_RANGE, PAD_PRESSURE_HPA_RANGE[1] - 0.0001])(
+    'S1d-b2 keeps %s hPa in range after save and reopen', pressureHPa => {
+      const launch = { ...DEFAULT_CONDITIONS, pressureHPa };
+      const back = importCdx1(exportCdx1({ ...design, launch }));
+      expect(back.launch?.pressureHPa).toBeCloseTo(pressureHPa, 2);
+      expect(back.noteTiers?.some(n => n.kind === 'I25.pressure')).not.toBe(true);
+    });
 
   // …and a save says what it cannot carry, only when that loses a flight.
   it('says a Rod aim was not saved — only when the tilted rod is aimed off the wind', () => {
@@ -1228,6 +1265,15 @@ describe('RASAero export', () => {
     expect(xml.match(/<Item>/g)).toHaveLength(10); // the file had 60
     const back = importCdx1(xml);
     expect(back.machAlt).toEqual(first.machAlt);
+  });
+
+  it('S1d-b5 preserves distinct close Mach keys and their altitudes through save and reopen', () => {
+    const xml = exportCdx1(design).replace('<MachAlt></MachAlt>',
+      '<MachAlt><Item>0.30001, 1000</Item><Item>0.30004, 2000</Item><Item>1e-8, 500</Item></MachAlt>');
+    const opened = importCdx1(xml);
+    expect(opened.machAlt?.map(([mach]) => mach)).toEqual([1e-8, 0.30001, 0.30004]);
+    const back = importCdx1(exportCdx1({ ...design, machAlt: opened.machAlt }));
+    expect(back.machAlt).toEqual(opened.machAlt);
   });
 
   it('writes the empty <MachAlt> element when the design has no table', () => {

@@ -1051,6 +1051,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // cover the same bounds and precision without changing either floor.
     'services/importApply.ts': reviewedCensus.app['services/importApply.ts'] - 1,
     'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] - 1,
+    // W2E S7c-3: remove the receipt-only approximate-equality check. The floor
+    // now uses the same strict comparison as the kernel path. laneJ5 verifies
+    // the selected site's snapshot, kernel settings and both host receipts.
+    'services/simulateFile.ts': reviewedCensus.app['services/simulateFile.ts'] - 1,
     // W1C S7a-11: use each carrying branch's recorded time boundary to label
     // any later curve-based projection. The lone-burn test splits at the branch
     // end and the delayed-ignition test covers a completed landing. Thresholds

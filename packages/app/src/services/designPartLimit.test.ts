@@ -141,11 +141,27 @@ describe('foreign-format pre-count (board Tier 2 part-cap early refusal)', () =>
     expect(countParts(importRkt(xml.replace('<FinSet/>'.repeat(2001), '<FinSet/>')).tree.components)).toBe(3);
   }, 30_000);
 
-  it('RockSim counts only the first AttachedParts wrapper and clamps stage count as the importer does', () => {
-    const xml = rktOf(2).replace('<StageCount>1', '<StageCount>1.5')
-      .replace('</AttachedParts>', '</AttachedParts><AttachedParts>' + '<MassObject/>'.repeat(2001) + '</AttachedParts>');
+  it('RockSim counts only the first AttachedParts wrapper', () => {
+    const xml = rktOf(2).replace('</AttachedParts>', '</AttachedParts><AttachedParts>' + '<MassObject/>'.repeat(2001) + '</AttachedParts>');
     expect(countParts(importRkt(xml).tree.components)).toBe(2);
   }, 30_000);
+
+  it.each(['<StageCount>2.5</StageCount>', '<StageCount>2</StageCount><StageCount>1</StageCount><StageCount>bad</StageCount>'])(
+    'RockSim ignores oversized dormant stages with %s', stageCount => {
+      const xml = rktOf(2).replace('<StageCount>1</StageCount>', stageCount)
+        .replace('</Stage3Parts>', '</Stage3Parts><Stage2Parts>' + '<BodyTube/>'.repeat(2000) + '</Stage2Parts>');
+      const loaded = importRkt(xml);
+      expect(countParts(loaded.tree.components)).toBe(2);
+      if (stageCount.includes('2.5')) expect(loaded.notes.join(' ')).toContain('using the default of 1 stage');
+    }, 30_000);
+
+  it.each(['<Removed>1</Removed>', '<Removed>0</Removed><Removed>1</Removed><Removed>bad</Removed>'])(
+    'RockSim leaves fins under a removed pod out of the cap (%s)', removed => {
+      const pod = `<ExternalPod>${removed}<AttachedParts>${'<FinSet/>'.repeat(2000)}</AttachedParts></ExternalPod>`;
+      const loaded = importRkt(rktOf(2).replace('<AttachedParts>', `<AttachedParts>${pod}`));
+      expect(countParts(loaded.tree.components)).toBe(2);
+      expect(loaded.notes.join(' ')).toContain('Removed=1');
+    }, 30_000);
 
   it.each(['rkt', 'CDX1'] as const)('%s uncertain retention falls back and still enforces the late cap', format => {
     const xml = format === 'rkt' ? rktOf(2000).replace('<AttachedParts>', '<AttachedParts><SubAssembly><AttachedParts>'
@@ -166,6 +182,15 @@ describe('foreign-format pre-count (board Tier 2 part-cap early refusal)', () =>
       + '<LaunchLugLength>1</LaunchLugLength><Protuberance><StreamlinedNoBaseDrag>0.1</StreamlinedNoBaseDrag>'
       + '</Protuberance></BodyTube>');
     expect(refusal(() => importCdx1(xml)).message).toBe(SENTENCE('2,002'));
+  }, 30_000);
+
+  it.each([
+    ['<RailGuideDiameter>0.2</RailGuideDiameter><RailGuideHeight>0.3</RailGuideHeight>', '2,002'],
+    ['<LaunchShoeArea>0.1</LaunchShoeArea>', '2,002'],
+    ['<RailGuideDiameter>0.2</RailGuideDiameter><RailGuideHeight>0.3</RailGuideHeight><LaunchShoeArea>0.1</LaunchShoeArea>', '2,003'],
+  ])('RASAero includes synthesized hardware in the refusal count (%s)', (hardware, count) => {
+    const xml = cdxOf(2001).replace('</BodyTube>', `${hardware}</BodyTube>`);
+    expect(refusal(() => importCdx1(xml)).message).toBe(SENTENCE(count));
   }, 30_000);
 
   it('unclosed XML with enough apparent parts keeps the parse refusal', () => {
