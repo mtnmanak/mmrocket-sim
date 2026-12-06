@@ -5673,6 +5673,7 @@ export function App() {
                           legacyPending={mm.padMassWeighedWith === LEGACY_PAD_MASS_KEY}
                           onChange={(kg) => setPadMass(m.id!, kg)}
                           computedPadMassKg={computedPadMassKg}
+                          flownPadMassKg={built?.info.mass ?? null}
                           hardware={built?.hardware}
                           nameOfMount={(id) => displayMountNames[id] ?? 'a removed mount'}
                           describeIdentity={describeIdentity}

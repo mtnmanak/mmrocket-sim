@@ -3,8 +3,9 @@ import { Note } from './Note.js';
 import { NumField } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
-import { noticeQuantity, fmtSi, niceStep, siToUi, uiToSi } from '../prefs/units.js';
+import { noticeEqual, noticeQuantity, fmtSi, niceStep, siToUi, uiToSi } from '../prefs/units.js';
 import type { HardwareMassResult, MountChange } from '../services/hardwareMass.js';
+import { noteText } from '../services/noteField.js';
 
 /**
  * "Weighed pad mass with this motor" — the field under the PRIMARY mount's
@@ -32,7 +33,7 @@ import type { HardwareMassResult, MountChange } from '../services/hardwareMass.j
  */
 export function MotorPadMass({
   mountId, motorLabel, mountName, multiMotor, valueKg, legacyPending, onChange,
-  computedPadMassKg, hardware, nameOfMount, describeIdentity, identityKey,
+  computedPadMassKg, flownPadMassKg, hardware, nameOfMount, describeIdentity, identityKey,
 }: {
   mountId: string;
   /** The picker's label with its delay suffix stripped (App's baseLabel: "J460T", not "J460T-10"). */
@@ -58,6 +59,8 @@ export function MotorPadMass({
   onChange: (kg: number | null) => void;
   /** App's memo: massEmpty + Σ catalogue motors, the whole rocket (kg). Null when unknown. */
   computedPadMassKg: number | null;
+  /** Loaded mass of the completed build, including any applied hardware. */
+  flownPadMassKg: number | null;
   /** built?.hardware — the arithmetic's verdict on the value. */
   hardware: HardwareMassResult | undefined;
   /** A mount's display name, for the 'stale-set' clauses. */
@@ -80,7 +83,8 @@ export function MotorPadMass({
 }) {
   const { prefs } = usePrefs();
   const massSym = prefs.units.mass;
-  const mass = (kg: number, parenthesized = false) => noticeQuantity('mass', kg, prefs.units, { parenthesized });
+  const mass = (kg: number, parenthesized = false, against?: number) =>
+    noticeQuantity('mass', kg, prefs.units, { parenthesized, against });
 
   const id = `pad-mass-${mountId}`;
   const lineId = `${id}-line`;
@@ -126,7 +130,8 @@ export function MotorPadMass({
         id={lineId}
         hardware={hardware}
         legacyPending={legacyPending}
-        hasValue={shown !== null}
+        weighedKg={shown}
+        flownPadMassKg={flownPadMassKg}
         multiMotor={multiMotor}
         mass={mass}
         motorLabel={motorLabel}
@@ -185,16 +190,16 @@ function PadMassLine(props: Parameters<typeof padMassLineContent>[0]) {
 }
 
 function padMassLineContent({
-  id, hardware, legacyPending, hasValue, multiMotor, mass, motorLabel, mountName, computedPadMassKg,
+  id, hardware, legacyPending, weighedKg, flownPadMassKg, multiMotor, mass, motorLabel, mountName, computedPadMassKg,
   nameOfMount, describeIdentity,
 }: {
   id: string;
   hardware: HardwareMassResult | undefined;
   legacyPending: boolean;
-  /** The input shows a number (a value, not legacy-pending). */
-  hasValue: boolean;
+  weighedKg: number | null;
+  flownPadMassKg: number | null;
   multiMotor: boolean;
-  mass: (kg: number, parenthesized?: boolean) => string;
+  mass: (kg: number, parenthesized?: boolean, against?: number) => string;
   motorLabel: string;
   mountName: string;
   computedPadMassKg: number | null;
@@ -215,12 +220,12 @@ function padMassLineContent({
   // says so; a build that saw no pad mass while the input shows one cannot
   // happen — App reads the same record the field does — but the guard is
   // cheap and the wrong sentence is the v0.116 class (2026-09-08 review).
-  if (!legacyPending && hasValue && (!hardware || noPadMass)) {
+  if (weighedKg !== null && (!hardware || noPadMass)) {
     return warn(hardware
       ? 'Not applied yet — the next build checks it.'
       : 'Not applied — the design could not be built; fix the error above and the pad mass applies again.');
   }
-  if (legacyPending || !hardware || noPadMass) {
+  if ((legacyPending && hardware?.state !== 'omitted-motors') || !hardware || noPadMass) {
     const onPad = computedPadMassKg == null ? '' : `, ${mass(computedPadMassKg)} on the pad`;
     return plain(`Blank — flying at the catalogue motor weight${onPad}. Weigh the rocket ready to fly, with ${multiMotor ? 'every motor' : 'this motor'} in, and type it here: it is used at once and carries the adapter, retainer and closure the catalogue weight leaves out. Re-weigh for each motor${multiMotor ? ' set' : ''}.`);
   }
@@ -238,6 +243,9 @@ function padMassLineContent({
       return warn(`Not applied — ${why}. Re-weigh with these motors in and type it again, or clear the field.`);
     }
 
+    case 'omitted-motors':
+      return warn(`Launch leaves out the weighed hardware because the build refused a motor on ${hardware.mountIds.map(mount => noteText(nameOfMount(mount))).join(', ')}. The weighing is kept.`);
+
     // The two v0.116 refusal sentences, verbatim. Each names the catalogue
     // motor it subtracted, because "a different motor" is the likeliest cause
     // and the user cannot check that against a number they cannot see.
@@ -246,11 +254,14 @@ function padMassLineContent({
         ? `Weighed pad mass is ${mass(-hardware.deltaKg)} LIGHTER than the dry rocket plus the ${catalogue(hardware)} with mass ${mass(hardware.motorMassKg)} — a typo or a different motor. Nothing is carried.`
         : `That would carry ${mass(hardware.deltaKg)} as hardware — more than the airframe itself. A typo or a different motor; nothing is carried.`);
 
-    case 'ok':
+    case 'ok': {
+      const weighed = weighedKg ?? hardware.dryMassKg + hardware.motorMassKg + hardware.deltaKg;
+      const launch = flownPadMassKg !== null && !noticeEqual(weighed, flownPadMassKg)
+        ? ` The next Launch uses ${mass(flownPadMassKg, false, weighed)} on the pad.` : ' The next Launch flies it.';
       return (
         <Note as="p" role={hardware.large ? 'status' : undefined} tier={hardware.large ? 'caution' : 'information'} id={id} className="comp-stats" style={{ margin: '3px 0 0' }}>
           <span className="measured-delta">{mass(hardware.deltaKg)}</span>
-          {` carried as hardware — adapter, retainer, closure: ${mass(hardware.dryMassKg + hardware.motorMassKg + hardware.deltaKg)} weighed − dry ${mass(hardware.dryMassKg)} ${hardware.drySource === 'measured' ? 'as you measured it' : 'as computed'} − ${catalogue(hardware)} ${mass(hardware.motorMassKg)}.`}
+          {` carried as hardware — adapter, retainer, closure: ${mass(weighed)} weighed − dry ${mass(hardware.dryMassKg)} ${hardware.drySource === 'measured' ? 'as you measured it' : 'as computed'} − ${catalogue(hardware)} ${mass(hardware.motorMassKg)}.`}
           {hardware.mountCount > 1 && ` Carried on ${mountName}.`}
           {hardware.motorCount > 1 && ` (×${hardware.motorCount}, ${mass(hardware.perMotorShiftKg, true)} each)`}
           {hardware.large && ' More than half the motor’s own weight — check the entry.'}
@@ -259,9 +270,11 @@ function padMassLineContent({
               does — naming one motor with "if you change it" would read as the
               sustainer alone. A cluster is one motor type, so the singular holds. */}
           {hardware.mountCount > 1
-            ? ` Weighed with ${motorLabel} and the rest of this motor set; re-weigh if any of them changes. The next Launch flies it.`
-            : ` Weighed with ${motorLabel}; re-weigh if you change it. The next Launch flies it.`}
+            ? ` Weighed with ${motorLabel} and the rest of this motor set; re-weigh if any of them changes.`
+            : ` Weighed with ${motorLabel}; re-weigh if you change it.`}
+          {launch}
         </Note>
       );
+    }
   }
 }

@@ -1020,6 +1020,24 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
     expect(note.textContent).toMatch(/The catalogue lists no motors at all for Klima/);
   });
 
+  it.each([true, false])('S11-b5 discloses a check limited to this tab only when storage fails (%s)', async persisted => {
+    const { OVERLAY_KEY } = await import('../services/catalogueOverlay.js');
+    const set = localStorage.setItem.bind(localStorage);
+    const storage = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (!persisted && key === OVERLAY_KEY) throw new DOMException('Storage full', 'QuotaExceededError');
+      set(key, value);
+    });
+    onTestFinished(() => storage.mockRestore());
+    await stubCatalogue([...MOTOR_DB, { ...MOTOR_DB[0]!, motorId: 'check-tab-only' }]);
+    h = openBrowser({ mountDiameterMm: 29 });
+    click(checkButton(h));
+    const region = h.host.querySelector('.motor-check-status')!;
+    for (let i = 0; i < 200 && !region.querySelector('.file-note'); i++) await settleReal(10);
+    expect(region.textContent).toContain('1 new');
+    expect(localStorage.getItem(OVERLAY_KEY) !== null).toBe(persisted);
+    expect(region.textContent!.includes('available only in this tab until you reload or close it')).toBe(!persisted);
+  });
+
   /**
    * The result was a role="status" box MOUNTED with its text already in it,
    * which this file's own live-region note says is announced unreliably — so a

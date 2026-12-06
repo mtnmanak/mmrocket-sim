@@ -1,4 +1,5 @@
 import { safeName } from './fileName.js';
+import { noteText } from './noteField.js';
 
 /** The file the design came from, or the last successful save in any design format. */
 export interface DesignFileRef {
@@ -85,15 +86,20 @@ export function designFileLabel(ref: DesignFileRef | null, rocketName?: string):
 export function designFileTitle(ref: DesignFileRef | null, rocketName?: string): string {
   if (!ref) return 'This design has not been opened from or saved to a file in this browser. Save .ork offers the rocket name.';
   const loss = ref.format === 'ork' ? '' : ` A ${ref.format === 'rkt' ? 'RockSim' : 'RASAero II'} file does not hold everything an .ork does. Save .ork keeps the full design.`;
-  const changed = designFileBase(ref, rocketName) !== fileStem(ref.name);
+  const stem = fileStem(ref.name);
+  const changed = designFileBase(ref, rocketName) !== stem;
+  const offered = offeredDesignFileName(ref, rocketName, 'ork');
+  const file = noteText(ref.name);
   const suggestion = changed || (ref.via !== 'opened' && followsRocket(ref))
-    ? ` Save .ork offers ${offeredDesignFileName(ref, rocketName, 'ork')}, following the rocket name.` : '';
+    ? ` Save .ork offers ${noteText(offered)}, following the rocket name.`
+    : offered !== ref.name ? ` Save .ork offers ${noteText(offered)}.` : '';
+  const kept = !changed && !followsRocket(ref) && rocketName !== undefined && !matches(stem, rocketName)
+    ? '\nSave keeps the original base name when you rename the rocket.' : '';
   if (ref.via === 'downloaded') {
-    return `Downloaded as ${ref.name}. If your download folder already had a file of that name, the browser may have saved it under another name.${suggestion}${loss}`;
+    return `Downloaded as ${file}. If your download folder already had a file of that name, the browser may have saved it under another name.${suggestion}${loss}${kept}`;
   }
-  if (ref.via === 'opened') return `Opened from ${ref.name}.${suggestion || ' Save .ork offers this name.'}${loss}`;
-  if (suggestion) return `Saved as ${ref.name}.${suggestion}${loss}`;
-  return `Saved as ${ref.name}. Save .ork offers this name.${loss}`;
+  const provenance = ref.via === 'opened' ? 'Opened from' : 'Saved as';
+  return `${provenance} ${file}.${suggestion || ' Save .ork offers this name.'}${loss}${kept}`;
 }
 
 /** The tab names the file itself until a rename changes the offer (a content-sniffed x.rkt stays x.rkt here). */

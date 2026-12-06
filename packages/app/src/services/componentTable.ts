@@ -26,7 +26,7 @@ import type { Cell } from './xlsx.js';
  * filed a strap-on's parts under the core stage they separate from. Each row
  * now says how many copies fly (`Copies flown`: every enclosing pod set's and
  * strap-on's count, a clustered mount's pattern for what is inside it, and
- * the imported line count of a centering ring or bulkhead),
+ * the line count of a centering ring, bulkhead, launch lug or rail button),
  * both mass columns count all of them, and the Stage column is the kernel's
  * own (`kernelStageIdByNode`: a strap-on's parts belong to the strap-on).
  */
@@ -48,9 +48,18 @@ const QUANTITY: Partial<Record<FieldDef['unit'], Quantity>> = {
 const round = (v: number): number => Number(v.toPrecision(6));
 // Lug/button material selectors carry bulk density outside their geometry schemas.
 const bulkDensity = FIELDS.bodytube.find(f => f.key === 'density')!;
+const lineParts = new Set(['centeringring', 'bulkhead', 'launchlug', 'railbutton']);
+const lineFields = [
+  { ...FIELDS.railbutton.find(f => f.key === 'instanceCount')!, label: 'Instances in line' },
+  { ...FIELDS.railbutton.find(f => f.key === 'instanceSeparation')!, label: 'Instance spacing' },
+];
 const fieldsFor = (type: string): FieldDef[] => {
   const fields = FIELDS[type as ComponentNode['type']] ?? [];
-  return type === 'launchlug' || type === 'railbutton' ? [...fields, bulkDensity] : fields;
+  return [
+    ...fields,
+    ...(lineParts.has(type) && type !== 'railbutton' ? lineFields : []),
+    ...(type === 'launchlug' || type === 'railbutton' ? [bulkDensity] : []),
+  ];
 };
 
 export interface ComponentTable {
@@ -163,6 +172,8 @@ export function componentTable(
         if (f.key === 'filletDensity' && !((numOpt(n, 'filletRadius') ?? 0) > 0)) return '';
         const own = fieldsFor(n.type).find((d) => d.key === f.key && fieldHeader(d) === fieldHeader(f));
         if (!own) return '';
+        if (f.key === 'instanceCount' && lineParts.has(n.type)) return lineInstanceCount(n);
+        if (f.key === 'instanceSeparation' && n.type !== 'railbutton' && lineInstanceCount(n) === 1) return '';
         const raw = f.key === 'deployEvent' ? flownDeployEvent(n[f.key])
           : f.key === 'fairingForeShape' ? shroudEnds(n).fore
           : f.key === 'fairingAftShape' ? shroudEnds(n).aft
@@ -193,7 +204,7 @@ export function componentTable(
         material(surface ? 'surfaceMaterialName' : n.type === 'shockcord' ? 'lineMaterialName' : 'materialName'),
         info ? uiLen(info.positionX) : '',
         info ? uiLen(info.length) : ownLength !== undefined ? uiLen(ownLength) : '',
-        mult * (n.type === 'centeringring' || n.type === 'bulkhead' ? lineInstanceCount(n) : 1),
+        mult * (lineParts.has(n.type) ? lineInstanceCount(n) : 1),
         info ? uiMass(info.mass * mult) : '',
         info && section != null && section > info.mass * mult + 1e-9 ? uiMass(section) : '',
         info ? uiLen(info.cgX) : '',

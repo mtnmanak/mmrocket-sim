@@ -63,8 +63,9 @@ export function equivalentG80(from: MotorDbEntry, to: MotorDbEntry): boolean {
   return from.motorId === MOTOR_MATCH_POLICY.estesG80 && to.motorId === MOTOR_MATCH_POLICY.aeroTechG80
     && from.designation === 'G80' && to.designation === 'G80T'
     && from.manufacturerAbbrev === 'Estes' && to.manufacturerAbbrev === 'AeroTech'
-    && ['totImpulseNs', 'burnTimeS', 'avgThrustN', 'maxThrustN'].every(key => {
-      const k = key as 'totImpulseNs' | 'burnTimeS' | 'avgThrustN' | 'maxThrustN';
-      return Number.isFinite(from[k]) && from[k] > 0 && Math.abs(from[k] - to[k]) < 1e-9;
+    && (['totImpulseNs', 'burnTimeS', 'avgThrustN', 'maxThrustN'] as const).every(key => {
+      const a = from[key];
+      const b = to[key];
+      return a != null && b != null && Number.isFinite(a) && a > 0 && Math.abs(a - b) < 1e-9;
     });
 }

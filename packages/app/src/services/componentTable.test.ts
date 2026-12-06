@@ -31,13 +31,28 @@ const infoFor = (id: string): ComponentInfo | null => (id === 'n' ? {
 const prefs = { units: INITIAL_UNITS, radiusMode: 'diameter' as const };
 
 describe('componentTable', () => {
-  it.each(['centeringring', 'bulkhead'] as const)('S13b-2 counts a %s and multiplies its aggregate mass by the parents alone', type => {
-    const ring: ComponentNode = { type, id: 'n', name: 'Repeated', instanceCount: 3 };
+  it('S7c-g2 r3 uses the normalized count for both line instance cells', () => {
+    const lug: ComponentNode = { type: 'launchlug', id: 'n', name: 'Singleton', instanceCount: 0 };
+    const table = componentTable({ components: [{ type: 'stage', children: [lug] }] }, prefs, infoFor);
+    const part = table.rows.find(r => r[0] === 'Singleton')!;
+    expect(part[table.headers.indexOf('Copies flown')]).toBe(1);
+    expect(part[table.headers.indexOf('Instances in line')]).toBe(1);
+  });
+  it.each(['centeringring', 'bulkhead', 'launchlug', 'railbutton'] as const)('counts a line-instanced %s and multiplies its aggregate mass by the parents alone', type => {
+    const ring: ComponentNode = { type, id: 'n', name: 'Repeated', instanceCount: 3, instanceSeparation: 0.02 };
     const pod: ComponentNode = { type: 'podset', instanceCount: 2, children: [ring] };
     const table = componentTable({ components: [{ type: 'stage', children: [pod] }] }, prefs, infoFor);
     const part = table.rows.find(r => r[0] === 'Repeated')!;
     expect(part[table.headers.indexOf('Copies flown')]).toBe(6);
     expect(part[table.headers.indexOf('Mass (g)')]).toBe(100);
+    if (type !== 'railbutton') expect(part[table.headers.indexOf('Instances in line')]).toBe(3);
+    expect(part[table.headers.indexOf(type === 'railbutton' ? 'Distance between buttons (mm)' : 'Instance spacing (mm)')]).toBe(20);
+  });
+
+  it('S7c-g2 r2 preserves explicitly stored spacing for a single rail button', () => {
+    const part: ComponentNode = { type: 'railbutton', name: 'Single', instanceCount: 1, instanceSeparation: 0.02 };
+    const table = componentTable({ components: [{ type: 'stage', children: [part] }] }, prefs);
+    expect(table.rows.find(r => r[0] === 'Single')![table.headers.indexOf('Distance between buttons (mm)')]).toBe(20);
   });
 
   it.each(['parachute', 'streamer'] as const)('B153 r2 labels mixed-case deployment for %s', type => {

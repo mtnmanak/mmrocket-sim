@@ -290,6 +290,22 @@ describe('DXF stream shape', () => {
 });
 
 describe('fin cut profiles', () => {
+  it.each([
+    ['degree sign', 'A'.repeat(234) + '°'],
+    ['diameter signs', '⌀54mm '.repeat(40)],
+  ] as const)('S7c-10 r3 budgets the folded rocket name with %s', (_, rocketName) => {
+    const out = componentDxf({ ...FIN, name: 'Main fins', finCount: 4 }, {}, rocketName)!;
+    const heading = first(entities(parse(out.text)).find(e => e.type === 'TEXT')!, 1);
+    expect(heading).toMatch(/ - Main fins \(cut 4\)$/);
+    expect(heading!.length).toBeLessThanOrEqual(255);
+  });
+  it.each([['Main fins', 'Main fins'], ['   ', 'Trapezoidal fin']])(
+    'S7c-10 r2 keeps the part name or label and cut quantity in an R12 heading (%j)', (name, headingName) => {
+      const out = componentDxf({ ...FIN, name, finCount: 4 }, {}, 'R'.repeat(255))!;
+      const heading = first(entities(parse(out.text)).find(e => e.type === 'TEXT')!, 1);
+      expect(heading).toMatch(new RegExp(` - ${headingName} \\(cut 4\\)$`));
+      expect(heading!.length).toBeLessThanOrEqual(255);
+    });
   it('applies the meters -> millimetres conversion exactly once', () => {
     const ents = entities(parse(dxf(FIN)));
     const verts = ents.filter((e) => e.type === 'VERTEX').map((e) => [real(e, 10), real(e, 20)] as const);
@@ -455,6 +471,14 @@ describe('fin cut profiles', () => {
 });
 
 describe('disc cut profiles', () => {
+  it.each([
+    [0.025, "motor mount equals this ring's 50.0 mm OD and does not fit"],
+    [0, 'the motor mount has no usable diameter'],
+    [5e-10, 'the motor mount has no usable diameter'],
+  ] as const)('S7c-g5 explains why a %s m mount radius leaves a placeholder bore', (mountOuterRadius, reason) => {
+    const ring = node('centeringring', { outerRadius: 0.025 });
+    expect(labelText(ring, { mountOuterRadius })).toContain(`BORE ASSUMED: ${reason}`);
+  });
   it('refuses automatic and stated centered openings for an off-axis or clustered mount', () => {
     const ring = node('centeringring', { length: 0.003 });
     const ctx = { parentInnerRadius: 0.029, mountOuterRadius: 0.01, mountLayoutUnresolved: true };

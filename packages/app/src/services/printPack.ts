@@ -230,7 +230,10 @@ export function printOffer(
     const [mountSize, ringSize] = noticeComparison('length', (mount ?? 0) * 2, od, units);
     const why = mount === undefined
       ? 'no motor mount passes through this ring'
-      : mountSize === ringSize ? `motor mount equals this ring's ${ringSize} OD and does not fit` : mountSize.startsWith('just ') ? `motor mount is just over this ring's ${ringSize} OD and does not fit` : `motor mount ⌀ ${mountSize} does not fit this ring's ${ringSize} OD`;
+      : mount <= 1e-9 ? 'the motor mount has no usable diameter'
+        : Math.abs(mount - od / 2) <= 1e-9 ? `motor mount equals this ring's ${ringSize} OD and does not fit`
+          : mountSize === ringSize || mountSize.startsWith('just ') ? `motor mount is just over this ring's ${ringSize} OD and does not fit`
+            : `motor mount ⌀ ${mountSize} does not fit this ring's ${ringSize} OD`;
     return single(
       `Bore assumed: ${dim(hole)} is a placeholder — ${why}. `
         + 'Measure what goes through it before you print or cut it.',

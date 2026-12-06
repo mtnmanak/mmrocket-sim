@@ -265,8 +265,9 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
     setCheckError(null);
     setCheckNote(null);
     try {
-      const { overlay: o, silent } = await checkForCatalogueUpdates({ force: true, signal: ctrl.signal });
+      const { overlay: o, silent, stored } = await checkForCatalogueUpdates({ force: true, signal: ctrl.signal });
       const lines = describeOverlay(o, prefs.units);
+      if (!stored) lines.push('This browser could not save the check result. Any new changes are available only in this tab until you reload or close it.');
       if (silent.length) {
         lines.push(`The catalogue lists no motors at all for ${silent.join(', ')} — `
           + 'read as a gap in the catalogue, so none of them were marked out of production.');

@@ -3,6 +3,7 @@ import { fmtSi, siToUi } from '../prefs/units.js';
 import { APP_VERSION } from '../version.js';
 import { hasAerodynamicForce } from './simReport.js';
 import { foldTypography, oneLine } from './textFold.js';
+import { csvCell } from './csvUtil.js';
 
 /**
  * THE DRAG TABLE (.csv) — the Drag analysis panel's export, built here as
@@ -100,9 +101,20 @@ export function dragTableCsv(sweep: DragSweep, meta: DragTableMeta): string {
     ['pressure', sweep.powerOff.pressure],
     ['base_power_off', sweep.powerOff.base],
     ['base_power_on', sweep.powerOn.base],
-    ...sweep.components.map((c): [string, number[]] =>
-      [`cd_${oneLine(foldTypography(c.name)).replace(/[,\s]+/g, '_')}`, c.cd]),
   ];
+  const used = new Set(cols.map(([header]) => header));
+  const nextSuffix = new Map<string, number>();
+  for (const c of sweep.components) {
+    const stem = `cd_${oneLine(foldTypography(c.name)).replace(/[,\s]+/g, '_')}`;
+    let heading = stem;
+    if (used.has(heading)) {
+      let suffix = nextSuffix.get(stem) ?? 2;
+      do { heading = `${stem}_${suffix++}`; } while (used.has(heading));
+      nextSuffix.set(stem, suffix);
+    }
+    used.add(heading);
+    cols.push([heading, c.cd]);
+  }
   // Every header line is one line (oneLine: a newline in the design name would
   // break the comment block, and a comma would read as extra CSV
   // cells in naive parsers — the same reason the conditions line avoids its
@@ -134,7 +146,7 @@ export function dragTableCsv(sweep: DragSweep, meta: DragTableMeta): string {
       ? [`# angle of attack: ${cpAoaColumn(meta.lengthUnit, aoa.aoaDeg)} is the CP at ${aoa.aoaDeg} deg`
         + ' angle of attack (same roll plane); every other column is at 0 deg']
       : []),
-    cols.map(([h]) => h).join(','),
+    cols.map(([h]) => csvCell(h)).join(','),
   ];
   for (let i = 0; i < sweep.machs.length; i++) {
     rows.push(cols.map(([, v]) => (v[i] == null ? '' : v[i])).join(','));

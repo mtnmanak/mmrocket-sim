@@ -4494,7 +4494,7 @@ describe('an open and ✕ New leave a design that reads saved', () => {
     await waitFor(() => shownName(host) === RKT_NAME, 'the file to open');
     const label = () => host.querySelector<HTMLElement>('.design-file-name')!;
     expect(label().textContent).toBe(`${fileName} \u2014 RockSim file`);
-    expect(label().title).toContain(`Opened from ${fileName}. Save .ork offers this name.`);
+    expect(label().title).toContain(`Opened from ${fileName}. Save .ork offers Mon fusée (test).ork.`);
     expect(document.title).toBe(`FooBar Test (${fileName}) — MMRocket Sim`);
     await unmountAll();
     host = await mountApp();
@@ -4505,7 +4505,7 @@ describe('an open and ✕ New leave a design that reads saved', () => {
     await saveAs(host, 'Save .ork');
     expect(vi.mocked(saveFile).mock.lastCall?.[1].suggestedName).toBe('Mon fusée (test).ork');
     expect(label().textContent).toBe('Chosen name.ork');
-    expect(label().title).toBe('Saved as Chosen name.ork. Save .ork offers this name.');
+    expect(label().title).toBe('Saved as Chosen name.ork. Save .ork offers this name.\nSave keeps the original base name when you rename the rocket.');
     expect(document.title).toBe('Different rocket (Chosen name.ork) — MMRocket Sim');
     await unmountAll();
     host = await mountApp();

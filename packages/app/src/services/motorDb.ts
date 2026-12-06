@@ -95,6 +95,8 @@ export interface CatalogueOverlay {
    * through it. Re-validated on every restore (catalogueOverlay.ts rescreen).
    */
   snapshot?: CatalogueSnapshotRef;
+  /** Previous curve source for each retained addition missing from the current snapshot. */
+  carriedCurveSnapshots?: Record<string, CatalogueSnapshotRef>;
 }
 
 /**

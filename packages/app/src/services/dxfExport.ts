@@ -281,14 +281,18 @@ function labelEnts(geom: Ent[], lines: string[]): Ent[] {
  */
 function partProfile(node: ComponentNode, ctx: SolidContext, rocketName: string, u: DrawingUnits, tree?: RocketTree): Part | null {
   const advice = tree ? couplerRingFitNote(tree, node, { ...INITIAL_UNITS, length: u.sym }) : undefined;
-  const name = node.name ?? '';
+  const name = ascii(node.name ?? '');
   const dim = (meters: number): string => dimVal(u, meters);
   const U = u.sym;
   const head = (label: string, count?: number): string => {
-    const title = `${rocketName} - ${name || label}`;
-    if (!count) return title;
-    const quantity = ` (cut ${count})`;
-    return ascii(title).slice(0, MAX_TEXT_LENGTH - quantity.length) + quantity;
+    const quantity = count ? ` (cut ${count})` : '';
+    const partName = name || label;
+    const title = ascii(`${rocketName} - ${partName}${quantity}`);
+    if (title.length <= MAX_TEXT_LENGTH) return title;
+    const part = partName.slice(0, MAX_TEXT_LENGTH - quantity.length);
+    const rocketLength = MAX_TEXT_LENGTH - part.length - quantity.length - ' - '.length;
+    const rocket = rocketName.slice(0, Math.max(0, rocketLength)).trimEnd();
+    return `${rocket ? rocket + ' - ' : ''}${part}${quantity}`;
   };
   const ringCount = node.type === 'centeringring' || node.type === 'bulkhead'
     ? lineInstanceCount(node) * enclosingCopyCount(tree, node.id) : 1;
@@ -393,11 +397,13 @@ function partProfile(node: ComponentNode, ctx: SolidContext, rocketName: string,
         const capped = noticeNumber(u.fromM(m), u.dimDp);
         return Number(text) === Number(capped) ? text : capped;
       };
-      const why = found
-        ? fitDim(raw * 2) === fitDim(R * 2)
-          ? `motor mount is just over this ring's ${fitDim(R * 2)} ${U} OD and does not fit`
-          : `motor mount ⌀ ${fitDim(raw * 2)} ${U} does not fit this ring's ${fitDim(R * 2)} ${U} OD`
-        : 'no motor mount passes through this ring';
+      const ringOD = `${fitDim(R * 2)} ${U}`;
+      const why = !found ? 'no motor mount passes through this ring'
+        : raw <= EPS ? 'the motor mount has no usable diameter'
+          : Math.abs(raw - R) <= EPS ? `motor mount equals this ring's ${ringOD} OD and does not fit`
+            : fitDim(raw * 2) === fitDim(R * 2)
+              ? `motor mount is just over this ring's ${ringOD} OD and does not fit`
+              : `motor mount ⌀ ${fitDim(raw * 2)} ${U} does not fit this ring's ${ringOD} OD`;
       // The ring's length is its stock: componentLoop's, the kernel's when absent.
       const dims = `OD ${dim(R * 2)} ${U} | bore ${dim(bore * 2)} ${U}`
         + ` | stock thickness ${dim(axialLength(node))} ${U}`

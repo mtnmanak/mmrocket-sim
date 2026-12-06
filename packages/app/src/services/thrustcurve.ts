@@ -39,7 +39,7 @@ export interface TcMotor {
   /** mm */
   length: number;
   avgThrustN: number;
-  maxThrustN: number;
+  maxThrustN?: number;
   totImpulseNs: number;
   burnTimeS: number;
   totalWeightG: number;
@@ -627,10 +627,15 @@ function activeSnapshot(): CatalogueSnapshotRef | null {
   return validSnapshotRef(snapshot) && snapshot.generated >= MOTOR_DB_DATE ? snapshot : null;
 }
 
+function curveSnapshot(motorId: string): CatalogueSnapshotRef | null {
+  const sources = getCatalogueOverlay()?.carriedCurveSnapshots;
+  const source = sources && Object.hasOwn(sources, motorId) ? sources[motorId] : undefined;
+  return validSnapshotRef(source) && source.generated >= MOTOR_DB_DATE ? source : activeSnapshot();
+}
+
 /**
- * The date of the catalogue this browser has seen, which the no-curve memory
- * keys on: a newer catalogue allows another try for a motor's curve without
- * waiting for the next release.
+ * The date of the catalogue this browser has seen, used for curve freshness
+ * and for no-curve receipts when there is no active snapshot.
  *
  * Under a curated snapshot it is the SNAPSHOT's date (D.7, owner 2026-10-27),
  * never the check's: the automatic check rewrites `fetchedAt` every six hours
@@ -660,7 +665,8 @@ function noCurveEntries(): Map<string, string> {
     const entries = Object.entries(parsed);
     if (entries.length > MAX_NO_CURVES || entries.some(([id, source]) => !id || id.length > 200
       || !(validCatalogueDate(source) || (typeof source === 'string'
-        && /^\d{4}-\d{2}-\d{2}:[0-9a-f]{64}$/.test(source) && validCatalogueDate(source.slice(0, 10)))))) {
+        && /^\d{4}-\d{2}-\d{2}(?:\.[2-9]|\.[1-9]\d+)?:[0-9a-f]{64}$/.test(source)
+        && validCatalogueDate(source.slice(0, 10)))))) {
       throw new Error('invalid entries');
     }
     return new Map(entries as [string, string][]);
@@ -1503,7 +1509,7 @@ export async function curveFiles(
     // motors local rather than issuing a download for every batch candidate.
     if (digest && cached.digests?.includes(digest)) return fromCache(cached, 'flown');
     if (!digest && bundleFailed && shippedMotorIds.has(motorId)) return fromCache(cached, 'unknown', 'failed');
-    const snapshot = activeSnapshot();
+    const snapshot = curveSnapshot(motorId);
     const current = !snapshot || (cached.source ?? cached.motorDigestsSource) === snapshot.curves.sha256;
     if (!digest && current) return fromCache(cached, 'unknown');
     // Not desktop's form (32 lowercase hex, its MD5; digestCurveNote holds
@@ -1540,7 +1546,7 @@ async function curveFilesFromNetwork(motor: TcMotor, ctx: {
   // curve for has no published curve, and thrustcurve.org is not asked; a file
   // that could not be read says only that (audit S5-1). An added motor falls
   // through to the download below either way.
-  const snapshot = activeSnapshot();
+  const snapshot = curveSnapshot(motor.motorId);
   if (snapshot) {
     const shipped = shippedMotorIds.has(motor.motorId);
     const added = !shipped && (getCatalogueOverlay()?.added.some((m) => m.motorId === motor.motorId) ?? false);
@@ -1572,9 +1578,12 @@ async function curveFilesFromNetwork(motor: TcMotor, ctx: {
   if (!bundleFailed && bundleEmpty && await knownNoPublishedCurve(motor.motorId)) {
     throw new NoPublishedCurveError(motor.designation);
   }
-  const requestSnapshot = activeSnapshot();
-  const source = requestSnapshot?.curves.sha256 ?? catalogueDate();
-  const absenceSource = requestSnapshot ? `${requestSnapshot.generated}:${source}` : source;
+  const source = curveSnapshot(motor.motorId)?.curves.sha256 ?? catalogueDate();
+  // A publication permits another upstream try even if this motor still uses
+  // an earlier snapshot for its curated curve and cache provenance.
+  const currentSnapshot = activeSnapshot();
+  const absenceSource = currentSnapshot
+    ? `${currentSnapshot.id}:${currentSnapshot.curves.sha256}` : catalogueDate();
   if (noCurveEntries().get(motor.motorId) === absenceSource) throw new NoPublishedCurveError(motor.designation);
   const limit = deadline(signal, FETCH_TIMEOUT_MS);
   let body: { results?: unknown } | null | undefined;

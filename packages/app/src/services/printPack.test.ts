@@ -167,12 +167,21 @@ describe('printOffer — no printer configured (the compatibility guarantee)', (
     expect(printOffer(plate, { parentInnerRadius: 0.0495, mountOuterRadius: 0.05 }, null).note)
       .toBe('Bore assumed: 49.53 mm (1.95 in) is a placeholder — motor mount ⌀ 100 mm (3.937 in) does not fit this '
         + "ring's 99.06 mm (3.9 in) OD. Measure what goes through it before you print or cut it.");
+    expect(printOffer(plate, { mountOuterRadius: 0 }, null).note).toContain('the motor mount has no usable diameter');
     // Size AND bore assumed: the diameter warning, with the hole named in it.
     expect(printOffer(node('centeringring', { length: 0.003 }), {}, null).note)
       .toBe('Diameter assumed: 24 mm (0.945 in) is a placeholder — the app could not find the tube this part '
         + 'sits in. Measure the bore before you print or cut it. The hole through it is a placeholder too.');
     // ...and a ring the mount passes through says nothing, as before.
     expect(printOffer(plate, { parentInnerRadius: 0.0495, mountOuterRadius: 0.0401574 }, null).note).toBeNull();
+  });
+
+  it.each([
+    [0.025, "motor mount equals this ring's"],
+    [5e-10, 'the motor mount has no usable diameter'],
+  ] as const)('S7c-g5 r3 explains the placeholder for a %s m mount radius', (mountOuterRadius, reason) => {
+    const plate = node('centeringring', { length: 0.0032, outerRadius: 0.025 });
+    expect(printOffer(plate, { mountOuterRadius }, null).note).toContain(`is a placeholder — ${reason}`);
   });
 });
 

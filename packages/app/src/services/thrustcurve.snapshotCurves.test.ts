@@ -78,6 +78,21 @@ const unreadable = (err: Error): boolean => !(err instanceof tc.NoPublishedCurve
   && /^The curated catalogue's curves file, the only source of a curve for .+, could not be read\./.test(err.message);
 
 describe('an added motor', () => {
+  it('S7c-b2 loads a retained motor for the first time from its previous snapshot after restore', async () => {
+    const { checkForCatalogueUpdates, restoreCatalogueOverlay } = await import('./catalogueOverlay.js');
+    const firstDate = daysAfter(db.MOTOR_DB_DATE, 1);
+    const first = await publication(firstDate, [...db.MOTOR_DB, addedMotor], { [addedMotor.motorId]: [file(40)] });
+    const silent = db.MOTOR_DB.filter(m => m.manufacturerAbbrev !== addedMotor.manufacturerAbbrev);
+    const second = await publication(daysAfter(firstDate, 1), silent);
+    await checkForCatalogueUpdates({ force: true, fetchImpl: catalogueFetch(manifestOf(first), [first]) });
+    const fetcher = catalogueFetch(manifestOf(second), [first, second]);
+    await checkForCatalogueUpdates({ force: true, fetchImpl: fetcher });
+    db.setCatalogueOverlay(null);
+    expect(restoreCatalogueOverlay()?.added).toContainEqual(addedMotor);
+    vi.stubGlobal('fetch', fetcher);
+    expect(Math.max(...await thrusts(addedMotor))).toBeCloseTo(40, 9);
+    expect(fetcher.seen.map(r => new URL(r.url).pathname)).toContain('/' + first.entry.curves.path);
+  });
   it('rechecks snapshot eligibility after the bundle recovers without downloading again', async () => {
     const shipped = await vi.importActual<typeof import('../data/motorCurves.json')>('../data/motorCurves.json');
     vi.resetModules();
@@ -469,6 +484,46 @@ describe('the curves file is checked before anything flies from it', () => {
 });
 
 describe('D.7: the no-curve date does not churn under a snapshot', () => {
+  it.each(['next-day', 'same-day'] as const)('S7c-b2 retries the download on a %s publication for a carried motor', async (edition) => {
+    const { checkForCatalogueUpdates, restoreCatalogueOverlay } = await import('./catalogueOverlay.js');
+    const firstDate = daysAfter(db.MOTOR_DB_DATE, 1);
+    const first = await publication(firstDate, [...db.MOTOR_DB, addedMotor]);
+    const silent = db.MOTOR_DB.filter(m => m.manufacturerAbbrev !== addedMotor.manufacturerAbbrev);
+    const second = await publication(edition === 'same-day' ? `${firstDate}.2` : daysAfter(firstDate, 1), silent);
+    if (edition === 'same-day') {
+      expect(second.generated).toBe(first.generated);
+      expect(second.curvesBytes).toEqual(first.curvesBytes);
+      expect(second.entry.motors.sha256).not.toBe(first.entry.motors.sha256);
+    }
+    const firstFetcher = catalogueFetch(manifestOf(first), [first]);
+    await checkForCatalogueUpdates({ force: true, fetchImpl: firstFetcher });
+    const download = vi.fn()
+      .mockImplementationOnce(() => new Response(JSON.stringify({ results: [] })))
+      .mockImplementationOnce(() => new Response(JSON.stringify({ results: [{
+        motorId: addedMotor.motorId, format: 'RASP', source: 'cert',
+        samples: [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 44 }, { time: 1, thrust: 0 }],
+      }] })));
+    const fetchWithDownload = (fetcher: typeof fetch): typeof fetch => (input, init) =>
+      String(input).startsWith(CATALOGUE_BASE) ? fetcher(input, init) : download(input, init);
+    vi.stubGlobal('fetch', fetchWithDownload(firstFetcher));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(tc.fetchMotorSpec(addedMotor, 5)).rejects.toBeInstanceOf(tc.NoPublishedCurveError);
+    }
+    expect(download).toHaveBeenCalledTimes(1);
+
+    const secondFetcher = catalogueFetch(manifestOf(second), [first, second]);
+    await checkForCatalogueUpdates({ force: true, fetchImpl: secondFetcher });
+    db.setCatalogueOverlay(null);
+    expect(restoreCatalogueOverlay()?.added).toContainEqual(addedMotor);
+    vi.stubGlobal('fetch', fetchWithDownload(secondFetcher));
+    expect(Math.max(...await thrusts(addedMotor))).toBeCloseTo(44, 9);
+    expect(Math.max(...await thrusts(addedMotor))).toBeCloseTo(44, 9);
+    expect(download).toHaveBeenCalledTimes(2);
+    expect(secondFetcher.seen.some(r => r.url.endsWith(second.entry.curves.path))).toBe(false);
+    expect(JSON.parse(localStorage.getItem(`tc:samples:v7:${addedMotor.motorId}`)!))
+      .toMatchObject({ origin: 'download', source: first.entry.curves.sha256 });
+  });
+
   it('rewrites of fetchedAt by the automatic check allow no new thrustcurve.org request', async () => {
     // An added motor the file lacks and thrustcurve.org has no curve for.
     const { overlay } = await install({}, { added: [addedMotor] });
@@ -481,15 +536,17 @@ describe('D.7: the no-curve date does not churn under a snapshot', () => {
     }
     expect(tcRequests).toHaveLength(1);
     expect(JSON.parse(localStorage.getItem(NO_CURVE_KEY)!)).toEqual({
-      [addedMotor.motorId]: `${overlay.snapshot!.generated}:${overlay.snapshot!.curves.sha256}`,
+      [addedMotor.motorId]: `${overlay.snapshot!.id}:${overlay.snapshot!.curves.sha256}`,
     });
   });
 
   it('a NEWER snapshot allows one more try (positive control)', async () => {
-    const { overlay } = await install({}, { added: [addedMotor] });
+    await install({}, { added: [addedMotor] });
     await miss(tc.fetchMotorSpec(addedMotor, 5));
-    db.setCatalogueOverlay({ ...overlay, snapshot: { ...overlay.snapshot!, generated: daysAfter(db.MOTOR_DB_DATE, 3) } });
-    await miss(tc.fetchMotorSpec(addedMotor, 5));
+    await install({}, { added: [addedMotor], generated: daysAfter(db.MOTOR_DB_DATE, 3) });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(tc.fetchMotorSpec(addedMotor, 5)).rejects.toBeInstanceOf(tc.NoPublishedCurveError);
+    }
     expect(tcRequests).toHaveLength(2);
   });
 
