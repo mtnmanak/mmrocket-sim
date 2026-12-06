@@ -8,6 +8,7 @@ import { hasAssumedMotorBore } from './assumedBore.js';
 import { findNode, motorMounts, mountName, updateNode } from '../tree/treeModel.js';
 import { fitsMount } from './motorDb.js';
 import { noteField, noteText } from './noteField.js';
+import { mountNamesOf } from './batchLoadout.js';
 
 type FitKind = 'estimated-room' | 'length-limit' | 'bore';
 type FitEvidence = { kind: FitKind; actualM: number; limitM: number };
@@ -38,15 +39,19 @@ export function motorFitWarningDetail(warning: EngineWarning, units: UnitSelecti
 
 /** Advice only: the kernel has no motor/airframe collision model. */
 export function motorFitWarnings(tree: RocketTree, motors: readonly (readonly [string, MountMotor])[],
-  units: UnitSelection = INITIAL_UNITS, displayMountName = noteField): EngineWarning[] {
+  units: UnitSelection = INITIAL_UNITS, displayMountName = noteField,
+  opts?: { boundNumberedName?: (n: string) => string; names?: Record<string, string> },
+): EngineWarning[] {
   const warnings: (EngineWarning & { motorFit: FitEvidence })[] = [];
+  let names: Record<string, string> | undefined;
   for (const [id, motor] of motors) {
     const mount = findNode(tree, id);
     if (!mount) continue;
     let labels: [mount: string, motor: string] | undefined;
     const add = (kind: FitKind, actualM: number, limitM: number) => {
       const motorFit = { kind, actualM, limitM };
-      labels ??= [displayMountName(mountName(mount)), noteField(motor.label)];
+      names ??= opts?.names ?? mountNamesOf(motorMounts(tree), displayMountName, opts?.boundNumberedName);
+      labels ??= [Object.hasOwn(names, id) ? names[id]! : displayMountName(mountName(mount)), noteField(motor.label)];
       const [mountLabel, motorLabel] = labels;
       warnings.push({ key: kind === 'bore' ? 'MOTOR_TOO_WIDE' : 'MOTOR_TOO_LONG', priority: 'NORMAL',
         message: fitDetail(motorFit, mountLabel, motorLabel, units), motorFit,

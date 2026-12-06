@@ -162,16 +162,49 @@ it('round 3 uses the browser length slack and rejects a genuinely longer motor',
   expect(plan.skipped).toMatchObject([{ name: 'short', reason: 'short', limit: 0.4 - 2e-9 }]);
 });
 
-it('uses exact bores consistently for eligibility and offer invalidation', () => {
+it('S5-b4 preserves rounded peer grouping and invalidates stale offers within a rounded millimetre', () => {
   const design = tree([mount('target', 0.0773), mount('outside', 0.0776)]);
   design.components[0]!.children![0] = mount('source', 0.0764);
   const initial = otherMountShape(design, 'source');
+  const loaded = otherMountShape(design, 'source', motor.spec.diameter * 1000);
   expect(otherMountPlan(design, { source: motor }, 'source')).toMatchObject({
     targets: [{ id: 'target' }], skipped: [{ name: 'outside', reason: 'bore' }],
   });
   design.components[0]!.children![1] = mount('target', 0.07749);
   expect(otherMountShape(design, 'source')).not.toBe(initial);
+  expect(otherMountShape(design, 'source', motor.spec.diameter * 1000)).toBe(loaded);
+  expect(otherMountPlan(design, { source: motor }, 'source').targets).toMatchObject([{ id: 'target' }]);
+  design.components[0]!.children![1] = mount('target', 0.0776);
+  expect(otherMountShape(design, 'source')).not.toBe(initial);
+  expect(otherMountShape(design, 'source', motor.spec.diameter * 1000)).not.toBe(loaded);
   expect(otherMountPlan(design, { source: motor }, 'source').targets).toEqual([]);
+});
+
+it('S5-b4 refuses a 16.6 mm peer for an 18 mm motor and accepts the 17 mm boundary', () => {
+  const design = tree([mount('too narrow', 0.0166), mount('boundary', 0.017)]);
+  design.components[0]!.children![0] = mount('source', 0.018);
+  const source = { ...motor, spec: { ...motor.spec, diameter: 0.018 } };
+  expect(otherMountPlan(design, { source }, 'source')).toMatchObject({
+    targets: [{ id: 'boundary' }], skipped: [{ name: 'too narrow', reason: 'narrow' }],
+  });
+});
+
+it('S5-b4 offers a 29 mm motor to a peer with a wall-derived 28 mm bore', () => {
+  const design = tree([{ ...mount('boundary'), outerRadius: 0.015 }, { ...mount('narrow'), outerRadius: 0.01499999 }]);
+  design.components[0]!.children![0] = mount('source', 0.029);
+  const source = { ...motor, spec: { ...motor.spec, diameter: 0.029 } };
+  expect(otherMountPlan(design, { source }, 'source')).toMatchObject({
+    targets: [{ id: 'boundary' }], skipped: [{ name: 'narrow', reason: 'narrow' }],
+  });
+});
+
+it('S5-b4 preserves the rounded 1 mm allowance between different bore classes', () => {
+  const design = tree([mount('boundary', 0.03249), mount('outside', 0.03251)]);
+  design.components[0]!.children![0] = mount('source', 0.0312);
+  const source = { ...motor, spec: { ...motor.spec, diameter: 0.029 } };
+  expect(otherMountPlan(design, { source }, 'source')).toMatchObject({
+    targets: [{ id: 'boundary' }], skipped: [{ name: 'outside', reason: 'bore' }],
+  });
 });
 
 it('round 4 restores raw stage reconciliation fields without reverting children or other stages', () => {

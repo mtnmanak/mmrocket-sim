@@ -10,13 +10,14 @@ import { fileURLToPath } from 'node:url';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import type { MountMotor } from '../model/design.js';
 import { withAuto, withDelay, withPlugged } from '../services/mountDelayEdits.js';
-import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, diameterClass, displayDesignation, isAvailable, sortMotors, type MotorDbEntry } from '../services/motorDb.js';
+import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, diameterClass, displayDesignation, displayMotorManufacturer, isAvailable, sortMotors, type MotorDbEntry } from '../services/motorDb.js';
 import { exportOrk, importOrk } from '../services/orkFile.js';
 import { resetThrustcurveBackoffForTests } from '../services/thrustcurveTraffic.js';
 import { exToMotorSpec, loadExMotors, parseEng } from '../services/exMotors.js';
 import * as thrustcurve from '../services/thrustcurve.js';
 import { catalogueFetch, daysAfter, manifestOf, publication } from '../services/catalogueFixture.testSupport.js';
 import { runDate } from '../services/simReport.js';
+import { mountBore } from '../tree/scaleRocket.js';
 
 /**
  * The motor database's sortable column headers.
@@ -325,6 +326,16 @@ it('J1 saves an unlaunched plugged-only Auto motor as plugged, never a burnout c
   ] }] }, motors: { mount: { designation: 'J1PLUGGED', manufacturer: 'EX', diameter: 0.024,
     length: 0.1, delay: h.specs[0]!.ejectionDelay, autoDelay: true } } });
   expect(Object.values(importOrk(xml).motors)[0]?.delay).toBe(Infinity);
+});
+
+it('S1c-b6 offers a 29 mm motor at the wall-derived 28 mm bore boundary', () => {
+  const motor = MOTOR_DB.find(m => diameterClass(m.diameter) === 29)!;
+  const boreMm = mountBore({ type: 'innertube', outerRadius: 0.015, thickness: 0.001 }) * 1000;
+  const h = openBrowser({ mountDiameterMm: boreMm, filters: { includeOOP: true } });
+  onTestFinished(() => closeBrowser(h));
+  const designation = displayDesignation(motor.designation, motor.manufacturerAbbrev);
+  search(h, designation);
+  expect(rowFor(h, displayMotorManufacturer(motor), designation)).toBeDefined();
 });
 
 it('J23 offers the opened file motor again even though it is wider than this mount', async () => {

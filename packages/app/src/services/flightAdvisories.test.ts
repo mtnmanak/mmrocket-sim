@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import type { RocketTree } from '@online-openrocket/engine';
-import { groundWindAdvice, zeroDelayRecoveryAdvice, peakAirspeed, flightLimitAdvice } from './flightAdvisories.js';
+import { describe, expect, it, vi } from 'vitest';
+import type { FlightResult, RocketTree } from '@online-openrocket/engine';
+import { groundWindAdvice, zeroDelayRecoveryAdvice, peakAirspeed, flightLimitAdvice, pluggedChargeFlightAdvice } from './flightAdvisories.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
-import type { FlightResult } from '@online-openrocket/engine';
+import { probeFlight, testMotor } from './autoDelay.testSupport.js';
+import { motorFitWarnings } from './motorFitWarnings.js';
 
 it.each([
   [INITIAL_UNITS, '8.95 m/s (29.364 ft/s)'],
@@ -34,6 +35,43 @@ const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [
   { type: 'parachute', id: 'chute', name: 'Main', deployEvent: 'ejection' },
   { type: 'podset', id: 'pod', children: [{ type: 'innertube', id: 'pod-mount' }] },
 ] }] };
+
+it('bounds duplicate long upper-stage names in plugged-charge advice', () => {
+  const invisible = '\u034f'.repeat(20_000);
+  const name = `Upper ${invisible} tube`;
+  const ids = ['upper-a', 'upper-b'];
+  const staged: RocketTree = { components: [
+    { type: 'stage', id: 'upper', children: ids.map(id => ({
+      type: 'innertube', id, name, motorMount: true, outerRadius: 0.01, thickness: 0.001,
+    })) },
+    { type: 'stage', id: 'lower', children: [{ type: 'innertube', id: 'booster', motorMount: true }] },
+  ] };
+  const upperMotors = ids.map(id => [id, testMotor(false, 3)] as const);
+  const result = probeFlight();
+  result.events = [{ type: 'BURNOUT', time: 2, motorMountId: 'booster' }, { type: 'GROUND_HIT', time: 11 }];
+  const iterate = String.prototype[Symbol.iterator];
+  let reads = 0;
+  const spy = vi.spyOn(String.prototype, Symbol.iterator).mockImplementation(function (this: string) {
+    const iterator = iterate.call(this);
+    if (this !== name && this !== invisible) return iterator;
+    const next = iterator.next.bind(iterator);
+    iterator.next = () => {
+      const step = next();
+      if (!step.done) reads++;
+      return step;
+    };
+    return iterator;
+  });
+  let advice: ReturnType<typeof pluggedChargeFlightAdvice>;
+  try { advice = pluggedChargeFlightAdvice(staged, [['booster', testMotor(false, Infinity)], ...upperMotors], result); }
+  finally { spy.mockRestore(); }
+  expect(reads).toBeGreaterThan(0);
+  expect(reads).toBeLessThanOrEqual(2 * 8192);
+  const labels = motorFitWarnings(staged, upperMotors).filter(w => w.key === 'MOTOR_TOO_WIDE').map(w => w.sources![0]!.name);
+  expect(labels.map(label => label.slice(-2))).toEqual([' 1', ' 2']);
+  expect(advice?.consequences).toEqual(labels.map(label =>
+    `The motor in “${label}” did not ignite. The rocket carried that motor unburned.`));
+});
 
 describe('zero-delay advice at selection (N003)', () => {
   it('does not claim an infinite deployment delay is readable', () => {

@@ -65,6 +65,12 @@ it('W1B r3 qualifies the Batch loadout and mixed-ring rules in the guide and glo
   }
 });
 
+it('BH-2 distinguishes recovery charge ownership from stage separation in the Ejection charge entry', () => {
+  const entry = html().match(/<p id="glossary-ejection-charge"[^>]*>.*?<\/p>/)?.[0];
+  expect(entry).toMatch(/<strong>Motor ejection charge<\/strong>.*same recovery assembly/);
+  expect(entry).toMatch(/<strong>This stage.s ejection charge<\/strong>.*motor in that stage/);
+});
+
 it('R2-8 introduces the motor catalogue and browser before explaining its three dates', () => {
   const rendered = html();
   const explanation = rendered.indexOf('The catalogue line reads');

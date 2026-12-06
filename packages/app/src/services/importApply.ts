@@ -608,7 +608,8 @@ export function planImport(
       cautionNote(notes, 'I12.loadout-refused', noteText(config.motorLoadoutRefusal));
     }
   }
-  for (const warning of motorFitWarnings(importedTree, Object.entries(nextMotors), ctx.units, ctx.mountName)) {
+  for (const warning of motorFitWarnings(importedTree, Object.entries(nextMotors), ctx.units, ctx.mountName,
+    { boundNumberedName: ctx.boundNumberedMountName })) {
     cautionNote(notes, 'I12.motor-fit', warning.message);
   }
   importedTree = refreshFileMotorIds(importedTree, [nextMotors, ...nextConfigs.map(c => c.motors)]);

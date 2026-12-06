@@ -78,6 +78,18 @@ function summary(out: TimedSimulateFileResult) {
     .map(({ sourceId: _sourceId, motorMountId: _motorMountId, ...event }) => ({ branch: warningName(branch.name), reason: event.cause ?? event.type,
       event: { ...event, ...(event.source !== undefined ? { source: warningName(event.source) } : {}) } })));
   const incomplete = out.run.simWarnings?.some(warning => warning.key === 'INCOMPLETE_FLIGHT') ?? false;
+  const warnings = (out.run.simWarnings ?? []).map(warning => {
+    const safe = { ...warning,
+      ...(warning.sources ? { sources: warning.sources.map(source => source ? { ...source, name: warningName(source.name) } : null) } : {}) };
+    const message = warningEcho(warning.message, {
+      names: (warning.sources ?? []).flatMap(source => source?.name ? [source.name] : []),
+      format: shown => {
+        const text = formatWarning({ ...safe, message: shown });
+        return `${text.label}${text.detail ? ` — ${text.detail}` : ''}`;
+      },
+    });
+    return { ...safe, message };
+  });
   return {
     experimental: true,
     outcome: aborts.length ? 'aborted' : incomplete ? 'incomplete' : 'completed',
@@ -100,24 +112,17 @@ function summary(out: TimedSimulateFileResult) {
         count: mountMotorCount(state.tree, mount.mountId), delayS: mount.flownDelay,
       }];
     }),
-    warnings: (out.run.simWarnings ?? []).map(warning => {
-      const safe = { ...warning,
-        ...(warning.sources ? { sources: warning.sources.map(source => source ? { ...source, name: warningName(source.name) } : null) } : {}) };
-      const message = warningEcho(warning.message, {
-        names: (warning.sources ?? []).flatMap(source => source?.name ? [source.name] : []),
-        format: shown => {
-          const text = formatWarning({ ...safe, message: shown });
-          return `${text.label}${text.detail ? ` — ${text.detail}` : ''}`;
-        },
-      });
-      return { ...safe, message };
-    }),
+    warnings,
     notes: { ...noteStrings({ api: floor
       ? [noticeNumber(floor.appStepS, 6) === noticeNumber(floor.flownStepS, 6)
         ? `This API flies at a time step of at least ${noticeNumber(floor.flownStepS, 6)} s; the app uses a slightly finer step for this design.`
         : `This API flies at a time step of at least ${noticeNumber(floor.flownStepS, 6)} s; in the app this design flies at ${noticeNumber(floor.appStepS, 6)} s.`] : [],
       import: out.importNote, padMass: out.padMassNote }),
-      flight: commentsOf(out.run).map(entry => ({ ...noteStrings({ ...entry, text: '' }), text: warningEcho(entry.text) })) },
+      flight: [
+        ...warnings.filter(warning => warning.key === 'PLUGGED_CHARGE_MISSING')
+          .map(warning => ({ level: 'caution' as const, text: warning.message })),
+        ...commentsOf(out.run).map(entry => ({ ...noteStrings({ ...entry, text: '' }), text: warningEcho(entry.text) })),
+      ] },
   };
 }
 

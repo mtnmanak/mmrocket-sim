@@ -527,7 +527,8 @@ function buildOrThrow(
     currentSetKey: derived.currentSetKey,
     units: opts.units,
   });
-  const built = buildDesign({ ...buildInput, displayMountName: opts.mountName }, handles);
+  const built = buildDesign({ ...buildInput, displayMountName: opts.mountName,
+    boundNumberedMountName: opts.boundNumberedMountName }, handles);
   if ('error' in built) throw new SimulateDesignError('build', built.error);
   return { derived, built };
 }

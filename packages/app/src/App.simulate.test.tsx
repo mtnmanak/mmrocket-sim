@@ -1519,15 +1519,14 @@ async function nativeIgnitionCase(staged = false, { own = false, others = () => 
   return { host, mount, click, select, choose, number, fly };
 }
 
-it('r6 Plugged tooltip preserves another same-stage motor charge as a recovery source', async () => {
+it('r6 Plugged tooltip describes the recovery assembly and alternate electronic triggers', async () => {
   const { host } = await nativeIgnitionCase(false, { motor: mm => ({
     ...mm, spec: { ...mm.spec, ejectionDelay: Infinity }, meta: { ...mm.meta, autoDelay: false },
   }) });
   const label = [...host.querySelectorAll('label')].find(l => l.textContent?.trim() === 'plugged')!;
   expect(label.querySelector<HTMLInputElement>('input')!.checked).toBe(true);
-  expect(label.title).toContain("another motor's charge in the same stage");
-  expect(label.title).toContain('apogee/altitude electronics');
-  expect(label.title).toContain('otherwise recovery will not deploy');
+  expect(label.title).toContain("another motor's charge in the same recovery assembly or it will not deploy");
+  expect(label.title).toContain('apogee or altitude electronics');
 }, 30000);
 
 it('r5 Auto with a plugged provisional delay does not claim the charge is disabled on the mount card', async () => {

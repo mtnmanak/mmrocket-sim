@@ -4,7 +4,7 @@ import { appendNotes, cautionNote, flagNote, noteFlags, tierLines, zeroBulkDensi
 import { KERNEL_DEFAULT_FIN_POINTS, KERNEL_DEFAULT_MATERIALS, kernelNum, kernelRecoveryCd } from '../tree/kernelDefaults.js';
 import { displayTransitionEnds, flownTransitionEnds } from '../tree/transitionRadii.js';
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
-import { INITIAL_UNITS, noticeEqual, noticeQuantity, type UnitSelection } from '../prefs/units.js';
+import { INITIAL_UNITS, noticeEqual, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import type { ComponentNode, ComponentPosition, RocketTree } from '@online-openrocket/engine';
 import { nozzleExportNotes } from './nozzleExport.js';
 import { filletExportNotes } from './filletExport.js';
@@ -212,6 +212,9 @@ export function rktPackedChuteSize(parent: ComponentNode | null | undefined, dia
 
 // ============================ IMPORT ============================
 
+const RKT_ABSOLUTE_POD_ANGLES = '<!-- MMRocket Sim: absolute pod angles -->';
+export type RktPodAngleFrame = 'local' | 'absolute';
+
 export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   units?: UnitSelection;
   presets?: readonly Preset[];
@@ -227,6 +230,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   horizontalDistanceUnit?: string;
   /** Optional host cap; browser imports retain the shared 64 MiB default. */
   maxInflatedBytes?: number;
+  /** Unmarked files can be opened in the frame used by older app exports. */
+  rktPodAngleFrame?: RktPodAngleFrame | (() => RktPodAngleFrame);
 }): LayeredOrkImportResult {
   const units = opts?.units ?? { ...INITIAL_UNITS, altitude: opts?.distanceUnit ?? INITIAL_UNITS.altitude };
   let xml: string;
@@ -307,6 +312,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const design = documentDesign ?? (rootFallback ? root.querySelector(':scope > DesignInformation > RocketDesign') : null);
   if (!design) throw new Error('Not a RockSim design file (missing RocketDesign)');
   const appWritten = xml.includes('<!-- MMRocket Sim: keep fin rotations -->');
+  let podAngleFrame: RktPodAngleFrame | undefined = xml.includes(RKT_ABSOLUTE_POD_ANGLES) ? 'absolute' : undefined;
+  const ambiguousPodFrame = podAngleFrame === undefined;
 
   const notes: string[] = encodingNote ? [encodingNote] : [];
   const zeroDensityParts: ComponentNode[] = [];
@@ -874,6 +881,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   // InnerTube is not AnglePositionable: its radialDirection stays in its
   // own frame. A nested assembly converts its descendants before this walk,
   // so adjust that assembly itself, then stop at its boundary.
+  const hasPodAngles = (nodes: ComponentNode[]): boolean => nodes.some(node =>
+    node.type === 'podset' || node.type === 'parallelstage' || node.type === 'launchlug'
+    || node.type.endsWith('finset') || hasPodAngles(node.children ?? []));
   const relativePodAngles = (nodes: ComponentNode[], angle: number): void => {
     for (const node of nodes) {
       if (node.type === 'podset' || node.type === 'parallelstage') {
@@ -1377,8 +1387,18 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           }
         });
         n.children = chain;
-        relativePodAngles(chain, ra);
-        notes.push(`External pod “${noteField(nameOr(n, 'Pod'))}” imported as ${detachable ? 'a strap-on booster (parallel stage)' : 'a pod set'}.`);
+        const podName = noteField(nameOr(n, 'Pod'));
+        if (ambiguousPodFrame && reducePi(ra) !== 0 && hasPodAngles(chain)) {
+          const choice = opts?.rktPodAngleFrame;
+          podAngleFrame ??= typeof choice === 'function' ? choice() : choice ?? 'absolute';
+          cautionNote(notes, 'I03.pod-angle-frame', `External pod “${podName}” has no recorded angle frame. `
+            + (podAngleFrame === 'local'
+              ? 'The app kept angles relative to the pod, as in older app exports.'
+              : 'The app treated angles as relative to the rocket, as in standard RockSim files. Older app exports used angles relative to the pod.')
+            + ' Check the fin and launch lug directions before flying.');
+        }
+        if (podAngleFrame !== 'local') relativePodAngles(chain, ra);
+        notes.push(`External pod “${podName}” imported as ${detachable ? 'a strap-on booster (parallel stage)' : 'a pod set'}.`);
         return n;
       }
       default:
@@ -3443,10 +3463,18 @@ export function exportRkt(input: RktExportInput): string {
     throw new Error('A .rkt file holds at most 3 stages.');
   }
   notes?.push(...subtreeOverrideNotes(stagesIn));
+  const podLabels = new Map<ComponentNode, { name: string; index: number }>();
+  const podCounts = new Map<string, number>();
   if (notes) {
     const radialParts: string[] = [];
     const collectRadialParts = (nodes: readonly ComponentNode[]) => {
       for (const n of nodes) {
+        if (n.type === 'podset' || n.type === 'parallelstage') {
+          const name = noteField(nameOr(n, n.type === 'parallelstage' ? 'Booster' : 'Pod'));
+          const index = (podCounts.get(name) ?? 0) + 1;
+          podCounts.set(name, index);
+          podLabels.set(n, { name, index });
+        }
         if (['parachute', 'streamer', 'shockcord', 'masscomponent'].includes(n.type)
           && nnum(n, 'radialPosition', 0) !== 0) radialParts.push(`“${noteField(nameOr(n, n.type))}”`);
         collectRadialParts(n.children ?? []);
@@ -3897,6 +3925,7 @@ export function exportRkt(input: RktExportInput): string {
   // Inherited by ordinary descendants; each pod instance replaces it with
   // its absolute angle, then restores the enclosing frame for siblings.
   let podAngle: number | null = null;
+  let stampedPodAngles = false;
   const emitPart = (node: ComponentNode, parent: ComponentNode | null) => {
     // common() takes `parent` for the middle-position conversion — passed on
     // every call, never held in a variable the children re-set (see rocksimXb).
@@ -4139,6 +4168,10 @@ export function exportRkt(input: RktExportInput): string {
         break;
       }
       case 'podset': case 'parallelstage': {
+        if (!stampedPodAngles) {
+          emit(RKT_ABSOLUTE_POD_ANGLES);
+          stampedPodAngles = true;
+        }
         // RockSim pods are single-instance — split N instances into N
         // <ExternalPod>s around the ring (the desktop does the same);
         // parallel stages export as Detachable pods.
@@ -4164,6 +4197,7 @@ export function exportRkt(input: RktExportInput): string {
         };
         for (const child of node.children ?? []) collectLugAngles(child);
         const at = massAt(node);
+        let losesLugAngles = false;
         for (let i = 0; i < count; i++) {
           emit('<ExternalPod>');
           // Each pod its share, as desktop's own split writes it
@@ -4190,16 +4224,24 @@ export function exportRkt(input: RktExportInput): string {
           const wrapped = reducePi(angle0 + (2 * Math.PI * i) / count);
           const candidates = [wrapped, wrapped - 2 * Math.PI, wrapped + 2 * Math.PI];
           const inBounds = (angle: number) => angle >= -Math.PI - 1e-9 && angle <= Math.PI + 1e-9;
-          podAngle = candidates.find(candidate => lugAngles.every(local => inBounds(candidate + local)))
+          const frame = candidates.find(candidate => lugAngles.every(local => inBounds(candidate + local)))
             ?? candidates.find(candidate => lugAngles.every(local => inBounds(candidate + local)
-              || (Math.abs(Math.abs(local) - Math.PI) <= 1e-9 && inBounds(candidate - local))))
-            ?? wrapped;
+              || (Math.abs(Math.abs(local) - Math.PI) <= 1e-9 && inBounds(candidate - local))));
+          losesLugAngles ||= frame === undefined;
+          podAngle = frame ?? wrapped;
           emit(`<RadialAngle>${podAngle}</RadialAngle>`);
           emit('<AttachedParts>');
           // `folded` tubes went out inside their cone's <BaseExtensionLen>.
           for (const kid of node.children ?? []) { if (folded.has(kid)) continue; emitPart(kid, node); }
           emit('</AttachedParts>');
           emit('</ExternalPod>');
+        }
+        const label = podLabels.get(node);
+        if (losesLugAngles && label) {
+          const occurrence = podCounts.get(label.name)! > 1 ? ` (pod ${noticeNumber(label.index)})` : '';
+          notes?.push(`Pod “${label.name}”${occurrence}: `
+            + 'this .rkt can change launch lug angles when opened in desktop OpenRocket. '
+            + 'Use .ork to keep the lug directions and check that they line up with the launch guide.');
         }
         podAngle = enclosingPodAngle;
         break;

@@ -108,6 +108,135 @@ it('re-flies exactly the computed rail and exits within 0.1 m/s of the target', 
 }, 30000);
 
 describe('kernel warnings + drift, end-to-end', () => {
+  it.each([
+    ['ignition', 'automatic'], ['never', 'automatic'], ['ignition', 'ejectioncharge'], ['never', 'ejectioncharge'],
+  ] as const)('BH-2 uses the active core at strap-on burnout (separation: %s, upper ignition: %s)', async (separationEvent, upperIgnition) => {
+    const { OrkRocket, resetEngine } = await import('@online-openrocket/engine');
+    const { testMotor } = await import('./autoDelay.testSupport.js');
+    resetEngine();
+    const upper = tree(false).components;
+    const lower = tree(false).components[1]!;
+    const strapOn = tree(false).components[1]!;
+    upper[1]!.children!.find(c => c.id === 'mount')!.name = 'Upper mount';
+    lower.children!.find(c => c.id === 'mount')!.id = 'lower-mount';
+    strapOn.children!.find(c => c.id === 'mount')!.id = 'strap-mount';
+    upper[1]!.children!.push({ type: 'parallelstage', id: 'strap', instanceCount: 2,
+      radiusMethod: 'relative', radiusOffset: 0, separationEvent: 'never', children: [strapOn] });
+    const design: RocketTree = { components: [
+      { type: 'stage', id: 'upper', children: upper },
+      { type: 'stage', id: 'lower', separationEvent, separationDelay: 0.4, children: [lower] },
+    ] };
+    const fly = (strapDelay: number) => {
+      const rocket = OrkRocket.buildTree(design);
+      rocket.setMotorById('mount', C6);
+      rocket.setMotorIgnitionById('mount', upperIgnition, 0);
+      rocket.setMotorById('lower-mount', { ...C6, ejectionDelay: Infinity });
+      rocket.setMotorIgnitionById('lower-mount', 'launch', 0);
+      rocket.setMotorById('strap-mount', { ...C6, ejectionDelay: strapDelay });
+      rocket.setMotorIgnitionById('strap-mount', 'launch', 0);
+      const result = rocket.simulate({ launchRodLength: 0.2, timeStep: 0.05, randomSeed: 42 });
+      return { result, info: rocket.staticInfo() };
+    };
+    const separates = separationEvent === 'ignition';
+    // Automatic answers to the bottom active core stage, which is the sustainer once the lower stage separates; an
+    // explicit "lower stage ejection charge" still answers to the strap-on's charge.
+    const explicit = upperIgnition === 'ejectioncharge';
+    const { result, info } = fly(Infinity);
+    const { result: charged } = fly(0);
+    const report = (flight = result) => buildSimRun({ result: flight, info, motor: C6, launch: DEFAULT_CONDITIONS,
+      rocketName: 'Strap-on charge test', execMs: 0, advisoryTree: design, advisoryMotors: [
+        ['mount', { ...testMotor(false, 5), ignition: { event: upperIgnition, delay: 0 } }],
+        ['lower-mount', { ...testMotor(false, Infinity), ignition: { event: 'launch', delay: 0 } }],
+        ['strap-mount', { ...testMotor(false, Infinity), ignition: { event: 'launch', delay: 0 } }],
+      ] });
+    const strapBurnout = result.events.find(e => e.type === 'BURNOUT' && e.motorMountId === 'strap-mount')!;
+    const separation = result.events.find(e => e.type === 'STAGE_SEPARATION' && e.sourceId === 'lower');
+    expect(strapBurnout.time).toBeCloseTo(2, 5);
+    if (separates) expect(separation?.time).toBeCloseTo(0.4, 5);
+    else expect(separation).toBeUndefined();
+    expect(result.events.some(e => e.type === 'IGNITION' && e.motorMountId === 'mount')).toBe(false);
+    expect(charged.events.some(e => e.type === 'EJECTION_CHARGE' && e.motorMountId === 'strap-mount')).toBe(true);
+    expect(charged.events.some(e => e.type === 'IGNITION' && e.motorMountId === 'mount')).toBe(explicit || !separates);
+    const expectAdvice = (run: ReturnType<typeof report>, attributed: boolean) => {
+      const cause = run.simWarnings?.find(w => w.key === 'PLUGGED_CHARGE_MISSING');
+      if (attributed) expect(cause?.message).toContain('Upper mount');
+      else expect(cause).toBeUndefined();
+      expect(run.comments).toContain('“Upper mount” did not ignite');
+    };
+    expectAdvice(report(), explicit || !separates);
+    if (separation) {
+      const ambiguous = { ...result, events: result.events.map(event => event === separation
+        ? { ...event, sourceId: undefined } : event) };
+      expectAdvice(report(ambiguous), false);
+    }
+  }, 30000);
+
+  it('BH-2 omits missed deployment advice on a NO_LIFTOFF abort that records burnout', async () => {
+    const { OrkRocket, resetEngine } = await import('@online-openrocket/engine');
+    const { testMotor } = await import('./autoDelay.testSupport.js');
+    resetEngine();
+    const parts = tree(true).components;
+    Object.assign(parts[1]!.children!.find(c => c.type === 'parachute')!,
+      { id: 'chute', name: 'Pad chute', deployEvent: 'ejection' });
+    const design: RocketTree = { components: [{ type: 'stage', id: 'stage', children: parts }] };
+    const plugged = { ...C6, thrusts: C6.thrusts.map(thrust => thrust / 100), ejectionDelay: Infinity };
+    const rocket = OrkRocket.buildTree(design);
+    rocket.setMotorById('mount', plugged);
+    const result = rocket.simulate({ launchRodLength: 0.2, timeStep: 0.05, randomSeed: 42 });
+    expect(result.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'BURNOUT', motorMountId: 'mount' }),
+      expect.objectContaining({ type: 'SIM_ABORT', cause: 'NO_LIFTOFF' }),
+    ]));
+    const run = buildSimRun({ result, info: rocket.staticInfo(), motor: plugged, launch: DEFAULT_CONDITIONS,
+      rocketName: 'Pad abort charge test', execMs: 0, advisoryTree: design, advisoryMotors: [['mount', testMotor(false, Infinity)]] });
+    expect(run.simWarnings?.some(w => w.key === 'PLUGGED_CHARGE_MISSING')).not.toBe(true);
+    expect(run.comments).not.toContain('Pad chute” did not deploy');
+    expect(run.pluggedChargeConsequences).toBeUndefined();
+  }, 30000);
+
+  it.each(['ignition', 'never'])('BH-2 attributes the missing charge only while the stages share a branch (%s)', async separationEvent => {
+    const { OrkRocket, resetEngine } = await import('@online-openrocket/engine');
+    const { testMotor } = await import('./autoDelay.testSupport.js');
+    resetEngine();
+    const booster = tree(true).components[1]!;
+    booster.children!.find(c => c.type === 'innertube')!.id = 'booster-mount';
+    Object.assign(booster.children!.find(c => c.type === 'parachute')!,
+      { id: 'drogue', name: 'Booster drogue', deployEvent: 'ejection' });
+    const design: RocketTree = { components: [
+      { type: 'stage', id: 'upper', name: 'Same stage name', children: tree(false).components },
+      { type: 'stage', id: 'lower', name: 'Same stage name', separationEvent, separationDelay: 0.4, children: [booster] },
+    ] };
+    design.components[0]!.children![1]!.children!.find(c => c.type === 'innertube')!.name = 'Upper mount';
+    const plugged = { ...C6, ejectionDelay: Infinity };
+    const rocket = OrkRocket.buildTree(design);
+    rocket.setMotorById('mount', C6);
+    rocket.setMotorIgnitionById('mount', 'ejectioncharge', 0);
+    rocket.setMotorById('booster-mount', plugged);
+    rocket.setMotorIgnitionById('booster-mount', 'launch', 0);
+    const result = rocket.simulate({ launchRodLength: 0.2, timeStep: 0.05, randomSeed: 42 });
+    const [upper, lower] = result.branches ?? [];
+    if (separationEvent === 'ignition') {
+      const separation = upper!.events.find(e => e.type === 'STAGE_SEPARATION' && e.sourceId === 'lower')!;
+      expect(lower!.events.find(e => e.type === 'BURNOUT' && e.motorMountId === 'booster-mount')!.time)
+        .toBeGreaterThan(separation.time);
+      expect(upper!.events.some(e => e.type === 'BURNOUT' && e.motorMountId === 'booster-mount')).toBe(false);
+    } else {
+      expect(result.events.some(e => e.type === 'STAGE_SEPARATION')).toBe(false);
+    }
+    expect(result.events.some(e => e.type === 'IGNITION' && e.motorMountId === 'mount')).toBe(false);
+    const run = buildSimRun({ result, info: rocket.staticInfo(), motor: plugged,
+      launch: DEFAULT_CONDITIONS, rocketName: 'Separated charge test', execMs: 0, advisoryTree: design,
+      advisoryMotors: [
+        ['mount', { ...testMotor(false, 5), ignition: { event: 'ejectioncharge', delay: 0 } }],
+        ['booster-mount', { ...testMotor(false, Infinity), ignition: { event: 'launch', delay: 0 } }],
+      ] });
+    const message = run.simWarnings?.find(w => w.key === 'PLUGGED_CHARGE_MISSING')?.message;
+    expect(message).toContain('Booster drogue');
+    if (separationEvent === 'ignition') expect(message).not.toContain('Upper mount');
+    else expect(message).toContain('Upper mount');
+    expect(run.comments.includes('did not ignite')).toBe(separationEvent === 'never');
+  }, 30000);
+
   it.each([2, 3])('r5 keeps fixed sustainer advice but rejects a detached bottom in a real %i-stage flight', async count => {
     const { OrkRocket, resetEngine } = await import('@online-openrocket/engine');
     const { testMotor, testResolution } = await import('./autoDelay.testSupport.js');

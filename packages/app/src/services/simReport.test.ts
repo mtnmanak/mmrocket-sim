@@ -18,6 +18,7 @@ import { engineTree, flownRecoveryDevices, stages } from '../tree/treeModel.js';
 import { stageMotorInfo } from './flightPipeline.js';
 import type { MountMotor } from '../model/design.js';
 import { densityAltitudeM } from './atmosphere.js';
+import { formatWarning } from './simWarnings.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS, uiToSi } from '../prefs/units.js';
 import { classifyRecoveryDevices } from './recoverySizing.js';
 
@@ -92,6 +93,71 @@ it('r2 ignores a charged peer that never reached its delayed ignition', () => {
     launch: DEFAULT_CONDITIONS, rocketName: 'Lit peer', execMs: 1, advisoryTree: tree, advisoryMotors: assigned,
     primaryMountId: 'a', delayResolution: testResolution(assigned, [Infinity, 5]) });
   expect(litPeer.comments).not.toContain('recovery must deploy on apogee/altitude electronics');
+});
+
+it('BH-2 names the missing ejection charge and its separate consequences in the shared report', () => {
+  const tree: RocketTree = { components: [
+    { type: 'stage', id: 'upper', children: [{ type: 'innertube', id: 'sustainer', motorMount: true, name: 'Upper mount' }] },
+    { type: 'stage', id: 'lower', children: [
+      { type: 'innertube', id: 'a', motorMount: true }, { type: 'innertube', id: 'b', motorMount: true },
+      { type: 'parachute', id: 'drogue', name: 'Drogue', deployEvent: 'ejection' },
+      { type: 'parachute', id: 'main', name: 'Electronic main', deployEvent: 'apogee' },
+    ] },
+  ] };
+  const assigned: [string, MountMotor][] = [['a', testMotor(false, Infinity)],
+    ['b', testMotor(false, 3)], ['sustainer', testMotor(false, 3)]];
+  const result = fakeResult();
+  result.events = [{ type: 'IGNITION', time: 0, motorMountId: 'a' }, { type: 'BURNOUT', time: 2, motorMountId: 'a' },
+    { type: 'APOGEE', time: 7 }, { type: 'GROUND_HIT', time: 11 }];
+  const report = (delay: number) => buildSimRun({ result, info, motor,
+    launch: DEFAULT_CONDITIONS, rocketName: 'Charge test', execMs: 1, advisoryTree: tree, advisoryMotors: assigned,
+    primaryMountId: 'a', delayResolution: testResolution(assigned, [delay, 3, 3]),
+  });
+  expect(commentsOf(report(Infinity))).toEqual(expect.arrayContaining([
+    expect.objectContaining({ level: 'warning', text: expect.stringMatching(/Drogue.*did not deploy/) }),
+    expect.objectContaining({ level: 'warning', text: expect.stringMatching(/Upper mount.*did not ignite/) }),
+  ]));
+  expect(report(Infinity).pluggedChargeConsequences).toEqual([
+    expect.stringMatching(/Drogue.*did not deploy/), expect.stringMatching(/Upper mount.*did not ignite/),
+  ]);
+  const cause = (delay: number) => report(delay).simWarnings?.find(entry => entry.key === 'PLUGGED_CHARGE_MISSING');
+  expect(formatWarning(cause(Infinity)!)).toMatchObject({
+    tier: 'caution', detail: expect.stringMatching(/plugged.*no ejection charge.*Drogue.*Upper mount/i),
+  });
+  expect(cause(3)).toBeUndefined();
+  result.events.unshift({ type: 'IGNITION', time: 0, motorMountId: 'b' });
+  expect(cause(Infinity)?.message).toMatch(/Drogue.*Upper mount/);
+  result.events.splice(3, 0, { type: 'EJECTION_CHARGE', time: 5, motorMountId: 'b' });
+  expect(cause(Infinity)).toBeUndefined();
+
+  const charge = result.events.splice(3, 1)[0]!;
+  const separation = { type: 'STAGE_SEPARATION', time: 4, sourceId: 'lower' };
+  result.events.splice(3, 0, separation);
+  result.branches = [{ name: 'Upper', events: result.events, series: result.series }, {
+    name: 'Lower', events: [separation, charge], series: result.series,
+  }];
+  expect(cause(Infinity)?.message).toMatch(/Upper mount/);
+  expect(cause(Infinity)?.message).not.toContain('Drogue');
+});
+
+it('preserves absent simulation warnings when a missed ignition has no confirmed charge cause', () => {
+  const tree: RocketTree = { components: [
+    { type: 'stage', id: 'upper', children: [{ type: 'innertube', id: 'sustainer', motorMount: true,
+      outerRadius: 0.02, thickness: 0.001, maxMotorLength: 0.2 }] },
+    { type: 'stage', id: 'lower', children: [{ type: 'innertube', id: 'booster', motorMount: true,
+      outerRadius: 0.02, thickness: 0.001, maxMotorLength: 0.2 }] },
+  ] };
+  const result = fakeResult();
+  result.events = [{ type: 'IGNITION', time: 0, motorMountId: 'booster' },
+    { type: 'STAGE_SEPARATION', time: 2 }, { type: 'BURNOUT', time: 2, motorMountId: 'booster' },
+    { type: 'APOGEE', time: 7 }, { type: 'GROUND_HIT', time: 11 }];
+  const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Charge test', execMs: 1,
+    advisoryTree: tree, advisoryMotors: [['booster', testMotor(false, Infinity)], ['sustainer', testMotor(false, 3)]],
+    advisoryMountNames: { sustainer: 'Displayed upper mount' } });
+  expect(run.pluggedChargeConsequences).toEqual([
+    'The motor in “Displayed upper mount” did not ignite. The rocket carried that motor unburned.',
+  ]);
+  expect(run.simWarnings).toBeUndefined();
 });
 
 it.each(['burnout', 'ejectioncharge'] as const)('r2 omits zero-delay advice for an unlit launch-stage %s mount', event => {

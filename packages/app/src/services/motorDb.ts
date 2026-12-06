@@ -1,4 +1,4 @@
-import { INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/units.js';
+import { INITIAL_UNITS, noticeEqual, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { usableMotorMasses } from './motorMass.js';
 import type { TcMotor } from './thrustcurve.js';
 import type { CatalogueSnapshotRef } from './catalogueClient.js';
@@ -356,9 +356,14 @@ export function allClasses(motors: MotorDbEntry[] = getCatalogue()): number[] {
   return classes.slice();
 }
 
+function classFitsBore(classMm: number, boreMm: number): boolean {
+  const limit = boreMm + MOUNT_TOLERANCE_MM;
+  return classMm <= limit || noticeEqual(classMm, limit);
+}
+
 /** Classes that physically fit a mount with the given bore (inner diameter, mm). */
 export function classesFittingMount(boreMm: number, motors: MotorDbEntry[] = getCatalogue()): number[] {
-  return allClasses(motors).filter((c) => c <= boreMm + MOUNT_TOLERANCE_MM);
+  return allClasses(motors).filter((c) => classFitsBore(c, boreMm));
 }
 
 /**
@@ -371,7 +376,7 @@ export function classesFittingMount(boreMm: number, motors: MotorDbEntry[] = get
 export function fitsMount(
   boreMm: number, m: Pick<MotorDbEntry, 'diameter'>, _motors?: MotorDbEntry[],
 ): boolean {
-  return diameterClass(m.diameter) <= boreMm + MOUNT_TOLERANCE_MM;
+  return classFitsBore(diameterClass(m.diameter), boreMm);
 }
 
 export interface MotorFilter {

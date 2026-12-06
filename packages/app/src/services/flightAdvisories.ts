@@ -1,10 +1,14 @@
 import { noteField } from './noteField.js';
 import type { ComponentNode, FlightEvent, FlightResult, FlightSeries, RocketTree } from '@online-openrocket/engine';
 import { boosterBranches } from '@online-openrocket/engine';
+import type { MountMotor } from '../model/design.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { INITIAL_UNITS, noticeEqual, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
-import { nameOr } from '../tree/treeModel.js';
+import { motorMounts, nameOr, stages } from '../tree/treeModel.js';
+import type { DelayResolution } from './autoDelaySolver.js';
+import { mountNamesOf } from './batchLoadout.js';
+import { knownIgnitionEvent } from './ignitionEvent.js';
 
 /** Read landings in branch order so a branch can inherit its parent's touchdown. */
 export function branchLandings<T extends { events?: readonly FlightEvent[] }>(branches: readonly T[]) {
@@ -90,6 +94,158 @@ export function zeroDelayRecoveryAdvice(
   return devices.length ? `This motor's zero-second delay is set to fire its ejection charge at burnout. It can trigger ${devices.join(', ')} `
     + 'if the charge and any deployment delay complete before landing or a simulation abort and that device has not already deployed. '
     + 'Recovery can open while the rocket is still moving fast, which can tear the device or damage the airframe. Check the delay and deployment settings; selection remains allowed.' : null;
+}
+
+type ChargeMotor = readonly [string, MountMotor];
+type ChargeTarget = { id: string; name: string; kind: 'recovery' | 'ignition'; scope: string; automatic?: boolean };
+
+/** Recovery uses the nearest assembly. Ignition uses the source stage's upper stage. */
+function chargeDependencies(tree: RocketTree, motors: readonly ChargeMotor[], names?: Record<string, string>) {
+  const core = stages(tree);
+  const stageOrder = new Map<string, number>();
+  const upperStages = new Map<string, string>();
+  const owners = new Map<string, { stage: string; assembly: string }>();
+  const targets: ChargeTarget[] = [];
+  const walk = (nodes: ComponentNode[], stage: string, assembly: string): void => {
+    for (const node of nodes) {
+      const ownerStage = node.type === 'parallelstage' && node.id ? node.id : stage;
+      const ownerAssembly = node.type === 'podset' && node.id ? node.id : ownerStage === stage ? assembly : ownerStage;
+      if (ownerStage !== stage) {
+        stageOrder.set(ownerStage, stageOrder.size);
+        upperStages.set(ownerStage, stage);
+      }
+      if (node.id) {
+        owners.set(node.id, { stage: ownerStage, assembly: ownerAssembly });
+        if ((node.type === 'parachute' || node.type === 'streamer') && flownDeployEvent(node['deployEvent']) === 'ejection') {
+          targets.push({ id: node.id, name: noteField(nameOr(node, 'Recovery device')), kind: 'recovery', scope: ownerAssembly });
+        }
+      }
+      walk(node.children ?? [], ownerStage, ownerAssembly);
+    }
+  };
+  for (const [i, stage] of core.entries()) {
+    if (!stage.id) continue;
+    stageOrder.set(stage.id, stageOrder.size);
+    const upper = core[i - 1]?.id;
+    if (upper) upperStages.set(stage.id, upper);
+    walk(stage.children ?? [], stage.id, stage.id);
+  }
+  const upperCoreIds = new Set(core.slice(0, -1).map(stage => stage.id));
+  names ??= mountNamesOf(motorMounts(tree), noteField);
+  for (const [id, motor] of motors) {
+    const stage = owners.get(id)?.stage;
+    if (!stage) continue;
+    const ignition = knownIgnitionEvent(motor.ignition.event);
+    if (ignition === 'ejectioncharge' || (ignition === 'automatic' && upperCoreIds.has(stage))) {
+      targets.push({ id, name: Object.hasOwn(names, id) ? names[id]! : 'Motor mount',
+        kind: 'ignition', scope: stage, automatic: ignition === 'automatic' });
+    }
+  }
+  const sourceScope = (id: string, kind: ChargeTarget['kind']): string | undefined => {
+    const owner = owners.get(id);
+    return kind === 'recovery' ? owner?.assembly : owner && upperStages.get(owner.stage);
+  };
+  return { targets, sourceScope, owners, stageOrder, core };
+}
+
+export function pluggedMotorPickAdvice(tree: RocketTree, id: string, motors: readonly ChargeMotor[]): string | null {
+  const { targets, sourceScope } = chargeDependencies(tree, motors);
+  const affected = targets.filter(target => target.id !== id && sourceScope(id, target.kind) === target.scope);
+  const actions = affected.map(target => `${target.kind === 'recovery' ? 'deploy' : 'ignite the motor in'} “${target.name}”`);
+  return actions.length ? `This motor is plugged and has no ejection charge. Without another charge, the rocket cannot ${actions.join(' or ')}. Check deployment and ignition settings before flying.` : null;
+}
+
+export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly ChargeMotor[],
+  result: FlightResult, delayResolution?: DelayResolution, names?: Record<string, string>,
+): { cause: string | null; consequences: string[] } | null {
+  const flownDelays = new Map(delayResolution?.mounts.map(m => [m.mountId, m.flownDelay]));
+  const plugged = new Set(motors.filter(([id, motor]) =>
+    flownDelays.has(id) ? flownDelays.get(id) === 'plugged' : !motor.meta.autoDelay && motor.spec.ejectionDelay === Infinity,
+  ).map(([id]) => id));
+  if (!plugged.size) return null;
+
+  const { targets, sourceScope, owners, stageOrder, core } = chargeDependencies(tree, motors, names);
+  const stageOf = (id: string) => stageOrder.get(owners.get(id)?.stage ?? '');
+  const coreRanks = core.flatMap(stage => stage.id ? [stageOrder.get(stage.id)!] : []).reverse();
+  // The kernel writes each parent branch before its detached branches. Save
+  // the parent's current lower boundary before splitting it at a separation.
+  const endAtSeparation = new Map<number, number | undefined>();
+  const branches = [result, ...boosterBranches(result)].map(({ events }, index) => {
+    const cuts = events.flatMap((event, i) => event.type === 'STAGE_SEPARATION'
+      ? [{ event, i, stage: stageOrder.get(event.sourceId ?? '') }] : []);
+    // The detached branch records its own separation first. Earlier events
+    // copied from its parent do not establish a charge on the detached branch.
+    const entry = index === 0 ? undefined : cuts[0];
+    const exits = index === 0 ? cuts : cuts.slice(1);
+    const start = index === 0 ? 0 : entry?.stage;
+    const initialEnd = index === 0 ? stageOrder.size : start === undefined ? undefined : endAtSeparation.get(start);
+    let end = initialEnd;
+    const endBeforeEvent = events.map(event => {
+      const activeEnd = end;
+      if (event.type === 'STAGE_SEPARATION' && event !== entry?.event) {
+        const stage = stageOrder.get(event.sourceId ?? '');
+        if (stage !== undefined) endAtSeparation.set(stage, end);
+        end = stage === undefined || end === undefined ? undefined : Math.min(end, stage);
+      }
+      return activeEnd;
+    });
+    const autoUsesCharge = (target: ChargeTarget, event: FlightEvent, i: number) => {
+      if (!target.automatic) return true;
+      const activeEnd = endBeforeEvent[i];
+      if (start === undefined || activeEnd === undefined || coreRanks.length !== core.length) return false;
+      const bottom = (limit: number) => coreRanks.find(stage => stage >= start && stage < limit);
+      const targetStage = stageOrder.get(target.scope);
+      const current = bottom(activeEnd);
+      if (current === undefined || current === targetStage) return false;
+      // A hypothetical charge can be processed after a separation queued at
+      // the same time as burnout. Only attribute it if both orders agree.
+      return event.type !== 'BURNOUT' || !exits.some(cut => cut.i > i && cut.event.time === event.time
+        && (cut.stage === undefined || bottom(Math.min(activeEnd, cut.stage)) === targetStage));
+    };
+    const carries = (source: string, target: string, event: FlightEvent, i: number) => {
+      const a = stageOf(source), b = stageOf(target);
+      if (a === undefined || b === undefined || !Number.isFinite(event.time)) return false;
+      if (index !== 0 && (entry?.stage === undefined || i <= entry.i || event.time < entry.event.time
+        || a < entry.stage || b < entry.stage)) return false;
+      // The kernel numbers stages depth-first and removes this stage and all
+      // higher numbers from the continuing branch. At simultaneous burnout
+      // and separation, the missing charge has no recorded queue position.
+      let known = true;
+      for (const cut of exits) {
+        if (cut.event.time > event.time) continue;
+        if (cut.event.time === event.time && cut.i > i && (event.type === 'EJECTION_CHARGE'
+          || (cut.stage !== undefined && a >= cut.stage && b >= cut.stage))) continue;
+        if (cut.stage === undefined) known = false;
+        else if (a >= cut.stage || b >= cut.stage) return false;
+      }
+      return known ? true : undefined;
+    };
+    return { events, carries, autoUsesCharge, aborted: events.some(event => event.type === 'SIM_ABORT') };
+  });
+  const reaches = (target: ChargeTarget, type: 'BURNOUT' | 'EJECTION_CHARGE', requireTrigger = true) =>
+    branches.some(({ events, carries, autoUsesCharge, aborted }) => (type !== 'BURNOUT' || !aborted) && events.some((event, i) => {
+      const id = event.motorMountId;
+      if (event.type !== type || id === undefined || (type === 'BURNOUT' && !plugged.has(id))
+        || sourceScope(id, target.kind) !== target.scope) return false;
+      const shared = carries(id, target.id, event, i);
+      return requireTrigger ? shared === true && autoUsesCharge(target, event, i) : shared !== false;
+    }));
+  const affected = targets.filter(target => {
+    const acted = branches.some(({ events }) => events.some(e => target.kind === 'recovery'
+      ? e.type === 'RECOVERY_DEVICE_DEPLOYMENT' && e.sourceId === target.id
+      : e.type === 'IGNITION' && e.motorMountId === target.id));
+    // The missed action is observed, so it is reported whenever a plugged burnout could have been its trigger (a branch
+    // known to exclude the target never counts). Naming the plug as the cause needs affirmative ownership, below.
+    return !acted && reaches(target, 'BURNOUT', false) && !reaches(target, 'EJECTION_CHARGE');
+  });
+  if (!affected.length) return null;
+  const attributed = affected.filter(target => reaches(target, 'BURNOUT'));
+  return {
+    cause: attributed.length ? `Plugged motors produced no ejection charge for ${attributed.map(target => `“${target.name}”`).join(', ')}.` : null,
+    consequences: affected.map(target => target.kind === 'recovery'
+      ? `“${target.name}” did not deploy. The rocket can descend too fast.`
+      : `The motor in “${target.name}” did not ignite. The rocket carried that motor unburned.`),
+  };
 }
 
 /** N007: kernel Mach is air-relative. Vs is local sound speed from the flown

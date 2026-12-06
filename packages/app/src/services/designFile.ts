@@ -6,7 +6,7 @@ import type { MotorDbEntry } from './motorDb.js';
 import { importOrk } from './orkFile.js';
 import type { Preset } from './presets.js';
 import { importCdx1Flown } from './rasaeroFile.js';
-import { importRkt } from './rocksimFile.js';
+import { importRkt, type RktPodAngleFrame } from './rocksimFile.js';
 import { decodeXml } from './xmlUtil.js';
 import { gunzipCapped, InflatedFileTooLargeError, unzipMember } from './zipMember.js';
 import { xmlLocalName, XmlBudgetExceededError } from './xmlParse.js';
@@ -97,6 +97,7 @@ export interface DesignFileOptions {
   /** Horizontal distance selection for geographic distance notes (N032); separate from Altitude. */
   horizontalDistanceUnit?: string;
   catalogue?: MotorDbEntry[];
+  rktPodAngleFrame?: RktPodAngleFrame | (() => RktPodAngleFrame);
   aeroChoice?: AeroChoice;
   /** The curve load the flight's motor match uses, for a .CDX1's stated weight. */
   flownSpec?: (row: MotorDbEntry, ejectionDelay: number) => Promise<MotorSpec>;
@@ -206,6 +207,7 @@ async function readDesignFile(data: Uint8Array, format: DesignFormat, opts: Desi
   switch (format) {
     case 'rkt':
       return { ...importRkt(data, { units: opts.units, maxInflatedBytes: opts.maxInflatedBytes, presets: opts.presets, catalogue: opts.catalogue,
+        rktPodAngleFrame: opts.rktPodAngleFrame,
         ...(opts.horizontalDistanceUnit !== undefined ? { horizontalDistanceUnit: opts.horizontalDistanceUnit } : {}),
         ...(opts.distanceUnit !== undefined ? { distanceUnit: opts.distanceUnit } : {}) }), sourceFormat: 'rkt' };
     case 'cdx1':

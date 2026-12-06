@@ -3042,6 +3042,11 @@ export function exportOrk({
     const restoresUnset = restoredFields.some(key => numOpt(node, key) === undefined
       && !(imported?.['trustedBlanks'] === true && imported[key] === false));
     const keptDigest = restoresUnset ? '' : digest;
+    if (digest && !keptDigest) {
+      notes?.push(`“${noteField(nameOr(node, node.type === 'parachute' ? 'Parachute' : 'Rail button'))}”: `
+        + 'This save clears the desktop OpenRocket catalogue match because a blank setting could be filled by the preset. '
+        + 'The app keeps the part number and the current settings.');
+    }
     emit(depth, `<preset type="${type}" manufacturer="${escapeXmlAttr(mfr)}" partno="${escapeXmlAttr(partNo)}"`
       + ` digest="${escapeXmlAttr(keptDigest)}"${keptDigest ? ` ${ORK_PRESET_KEPT_ATTRIBUTE}="1"` : ''}/>`);
   };

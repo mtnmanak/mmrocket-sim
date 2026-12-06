@@ -1052,6 +1052,24 @@ it('W1F r3 renders Batch motor-fit cautions in their newly selected units', asyn
   expect(fit).toMatch(/motor diameter [\d.]+ in \([\d.]+ mm\) exceeds the mount bore/);
 });
 
+it.each([true, false])('BH-2 shows each missed action on the Batch row (known cause: %s)', async knownCause => {
+  const warned = row('warned', 'Plugged motor', 300);
+  const cause = 'Plugged motors produced no ejection charge for “Drogue”, “Upper mount”.';
+  const consequences = ['“Drogue” did not deploy.', 'The motor in “Upper mount” did not ignite.'];
+  Object.assign(warned.run!, { simWarnings: knownCause ? [{ key: 'PLUGGED_CHARGE_MISSING', message: cause }] : [],
+    pluggedChargeConsequences: consequences,
+    comments: [...consequences, 'Landing was too fast.'].join(' | '), commentLevels: ['warning', 'warning', 'warning'] });
+  sweep.mockResolvedValue({ rows: [warned], stopped: false });
+  mount();
+  await start();
+  const verdict = bodyRows()[0]!.querySelector('td:last-child')!;
+  expect(verdict.textContent).toContain('⚠ danger');
+  if (knownCause) expect(verdict.querySelector('.message-caution')?.textContent).toContain(cause);
+  else expect(verdict.querySelector('.message-caution')).toBeNull();
+  const dangers = [...verdict.querySelectorAll('.message-danger')].map(note => note.textContent);
+  expect(dangers).toEqual(consequences.map(text => expect.stringContaining(text)));
+});
+
 it.each([
   { label: 'slow guide exit', patch: { rodExitVelocity: 7.8, safeLiftoffSpeed: false } },
   { label: 'low thrust to weight', patch: { thrustToWeightAtRod: 4.1, safeThrustToWeight: false } },

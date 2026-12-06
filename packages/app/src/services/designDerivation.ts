@@ -1,9 +1,8 @@
 import type { UnitSelection } from '../prefs/units.js';
-import { namedBatchMounts } from './batchLoadout.js';
 import { installedMounts } from './flightRunner.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides, FlightTree, MountMotor, SavedConfig } from '../model/design.js';
-import { FLIGHT_NOZZLE_WEIGHT, type FlightNozzleNode, motorisedStagesWithNozzle, motorMounts, mountName, primaryMountOf, stages } from '../tree/treeModel.js';
+import { FLIGHT_NOZZLE_WEIGHT, type FlightNozzleNode, motorisedStagesWithNozzle, motorMounts, primaryMountOf, stages } from '../tree/treeModel.js';
 import { nozzleShareKeyOf } from './revisionNozzle.js';
 import type { BuiltDesign, DesignBuildInput } from './buildDesign.js';
 import { padMassSetKey } from './configSync.js';
@@ -15,6 +14,8 @@ import { reconcileLegacyPadMass, type LegacyPadMassStep, type PadMassText } from
 import {
   designMatchKeyOf, physicsRevisionsFor, requiresPhysicsRevision, type DesignMatchKey,
 } from './simReport.js';
+
+export { mountNamesOf } from './batchLoadout.js';
 
 /**
  * WHAT A LAUNCH DERIVES FROM THE DESIGN BEFORE IT BUILDS — the memos and inline
@@ -138,14 +139,6 @@ export function refusedMountIdsOf(motorFailures: readonly { mountId: string }[])
 /** The hardware the build carries (kg), 0 when none — a provenance term (simReport's motorSetKeyOf). */
 export function hardwareDeltaKgOf(built: Pick<BuiltDesign, 'hardware'> | null): number {
   return built && built.hardware.state === 'ok' ? built.hardware.deltaKg : 0;
-}
-
-/** What the report's delay table and the Auto-delay refusal call each mount: the card heading's own fallback. */
-export function mountNamesOf(
-  mounts: readonly ComponentNode[], clean?: (name: string) => string, boundNumberedName?: (name: string) => string,
-): Record<string, string> {
-  return Object.fromEntries(namedBatchMounts(mounts.map(m => ({ id: m.id!, mountName: mountName(m) })), clean, boundNumberedName)
-    .map(m => [m.id, m.mountName]));
 }
 
 /**

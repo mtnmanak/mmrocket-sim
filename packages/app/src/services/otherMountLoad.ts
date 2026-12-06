@@ -79,8 +79,10 @@ function peers(tree: RocketTree, sourceId: string) {
 
 function boreSkipReason(boreMm: number, sourceBoreMm: number, motorDiameterMm: number) {
   if (!fitsMount(boreMm, { diameter: motorDiameterMm })) return 'narrow';
-  if (diameterClass(boreMm) !== diameterClass(sourceBoreMm)
-    && Math.abs(boreMm - sourceBoreMm) > MOUNT_TOLERANCE_MM) return 'bore';
+  // Group peers by rounded bore while checking casing fit at the measured bore.
+  const peerBore = Math.round(boreMm), sourceBore = Math.round(sourceBoreMm);
+  if (diameterClass(peerBore) !== diameterClass(sourceBore)
+    && Math.abs(peerBore - sourceBore) > MOUNT_TOLERANCE_MM) return 'bore';
   return null;
 }
 

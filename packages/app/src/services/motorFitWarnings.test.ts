@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
+import type { RocketTree } from '@online-openrocket/engine';
+import { testMotor } from './autoDelay.testSupport.js';
 import { motorFitWarnings } from './motorFitWarnings.js';
 import { balanceMotor, balanceTree } from './asymmetricThrust.testSupport.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS } from '../prefs/units.js';
@@ -321,3 +323,30 @@ it('r5 Launch stores each fit caution once for screen and print reports', async 
   const text = new DOMParser().parseFromString(html, 'text/html').body.textContent!;
   expect(text.split('Motor length 2000').length - 1).toBe(1);
 }, 60_000);
+
+it('BH-10 numbers duplicate mount names across stages even when only one motor warns', () => {
+  const tree: RocketTree = { components: ['first', 'second'].map(id => ({
+    type: 'stage', children: [{
+      type: 'bodytube', id, name: 'Body tube', motorMount: true, outerRadius: 0.012, thickness: 0.001,
+      maxMotorLength: 0.08,
+    }],
+  })) };
+  const warnings = motorFitWarnings(tree, [['second', testMotor(false, 4)]]);
+  expect(warnings.map(warning => warning.key)).toEqual(['MOTOR_TOO_LONG', 'MOTOR_TOO_WIDE']);
+  for (const warning of warnings) expect(warning.message).toContain('“Body tube 2”');
+});
+
+it('numbers mount names that have the same escaped display text', () => {
+  const tree: RocketTree = { components: [{ type: 'stage', children:
+    ['Body “Tube”', 'Body [U+201C]Tube[U+201D]', 'Body “Tube”'].map((name, i) => ({
+      type: 'bodytube', id: `mount-${i}`, name, motorMount: true, outerRadius: 0.012, thickness: 0.001,
+      maxMotorLength: 0.08,
+    })) }] };
+  for (let i = 0; i < 3; i++) {
+    const id = `mount-${i}`;
+    const label = `Body [U+201C]Tube[U+201D] ${i + 1}`;
+    const warnings = motorFitWarnings(tree, [[id, testMotor(false, 4)]]);
+    expect(warnings).toHaveLength(2);
+    for (const warning of warnings) expect(warning.message).toContain(`“${label}”`);
+  }
+});
