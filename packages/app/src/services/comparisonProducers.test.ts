@@ -1090,11 +1090,26 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // rocksimFile.importExport exercises both frames and the marked re-open.
     // W1E r2 S13b-4 adds the design-order occurrence to duplicate pod names.
     // The count identifies a component and is not a physical comparison.
-    'services/rocksimFile.ts': 316,
+    // W2J reviews the shared fin-direction tolerance, placed outline span,
+    // serial and part budgets, catalogue and site comparisons, finite export
+    // timer, and last-valid delay/bore reads. rocksimFile.wave2 covers the
+    // affected boundaries. The folded-site coordinates describe file data.
+    // W2J r2 keeps the raw and post-regroup part budgets distinct, bounds
+    // repeated routing fields, and exercises the radius and folded-site edges.
+    // W2J r3 adds parser occupancy, wall-preservation and cluster-scale
+    // checks, and display comparisons for folded altitudes. The wave2
+    // regressions cover absent/zero ignition, exact-zero and nearby sites,
+    // finite and overflowing cluster scales, and reopening an editable wall.
+    // These are input, schema-representability and display bounds.
+    'services/rocksimFile.ts': 318,
     'services/rocksimMotorEvidence.ts': 3,
     'services/formatLoss.ts': 8,
     // BH-2 adds one static explanation for the missing-charge warning.
-    'services/noteExplanations.ts': 51,
+    // W2J adds static explanations for dropped recovery, fabric fallback,
+    // cord CG and folded launch sites. The text adds no decision threshold.
+    // W2J r2 names the Motors & Configuration tab in the folded-site remedy.
+    // This label is static copy and adds no numeric comparison.
+    'services/noteExplanations.ts': 53,
     'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     'tree/sanitize.ts': reviewedCensus.app['tree/sanitize.ts'] + 1,

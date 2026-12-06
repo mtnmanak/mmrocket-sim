@@ -916,6 +916,21 @@ const linkKey = (kind: string, manufacturer: unknown, partNo: unknown): string =
 const partNumbersOf = (p: Preset): unknown[] =>
   [p.partNo, ...(Array.isArray(p['altPartNos']) ? p['altPartNos'].filter((v): v is string => typeof v === 'string') : [])];
 
+/** Index primary and absorbed part numbers in catalogue order. The first row to answer wins. */
+export function createPresetLinkResolver(presets: readonly Preset[]): (link: PendingPresetLink) => Preset | undefined {
+  const byKey = new Map<string, Preset>();
+  for (const preset of presets) {
+    for (const partNo of partNumbersOf(preset)) {
+      const key = linkKey(preset.kind, preset.manufacturer, partNo);
+      if (!byKey.has(key)) byKey.set(key, preset);
+    }
+  }
+  return ({ node, manufacturer, partNo }) => {
+    const kind = KIND_FOR_TYPE[node.type];
+    return kind ? byKey.get(linkKey(kind, manufacturer, partNo)) : undefined;
+  };
+}
+
 const retiredMasses: Readonly<Record<string, readonly number[]>> = retiredPresetMasses;
 const matchesMass = (held: number, mass: unknown): boolean =>
   typeof mass === 'number' && Number.isFinite(mass) && mass > 0
@@ -1443,34 +1458,16 @@ export function applyPresetLinks(
   },
 ): number {
   if (!presets?.length || pending.length === 0) return 0;
-  const byKey = new Map<string, Preset>();
-  for (const p of presets) {
-    const k = linkKey(p.kind, p.manufacturer, p.partNo);
-    if (!byKey.has(k)) byKey.set(k, p);
-    // A row can answer to part numbers it has absorbed. The ten RockSim Fruity
-    // Chutes rows were dropped as duplicates on 2026-09-03, but `.rkt` FILES
-    // still name them — Eric's own Wildman carries <PartNo>29185</PartNo> — so
-    // the numbers ride on the surviving row. Dropping a duplicate must never
-    // cost a file its catalogue link.
-    const alts = p['altPartNos'];
-    if (Array.isArray(alts)) {
-      for (const alt of alts) {
-        if (typeof alt !== 'string') continue;
-        const ak = linkKey(p.kind, p.manufacturer, alt);
-        if (!byKey.has(ak)) byKey.set(ak, p);
-      }
-    }
-  }
+  const resolveLink = createPresetLinkResolver(presets);
   const lines: string[] = [];
   /** Tier (a) of the conflict marker: one line per part whose stated values disagree with its row. */
   const conflictLines: string[] = [];
   /** D7 I19: the catalogue supplied a missing value, or could not apply a Cd/vent pair. */
   let changedFlight = false;
   let linked = 0;
-  for (const { node, manufacturer, partNo } of pending) {
-    const kind = KIND_FOR_TYPE[node.type];
-    if (!kind) continue;
-    const p = byKey.get(linkKey(kind, manufacturer, partNo));
+  for (const link of pending) {
+    const { node } = link;
+    const p = resolveLink(link);
     if (!p) continue;
     if (opts?.ownFile) {
       node['presetManufacturer'] = p.manufacturer;

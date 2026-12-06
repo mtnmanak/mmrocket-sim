@@ -607,8 +607,9 @@ it('r4 S1b-g6 parses design recovery events once across distinct loadouts', () =
   } finally { setXmlParser(parser); }
 });
 
-it('r5 bounds and caches 10,000 unknown recovery codes across 256 configurations', () => {
-  const count = 10_000;
+it('r5 bounds and caches 7,900 unknown recovery codes across 256 configurations', () => {
+  // Stay just within the serial-record budget while exercising the diagnostic cache.
+  const count = 7_900;
   const events = Array.from({ length: count }, (_, i) => event(i + 100)).join('');
   const simulations = Array.from({ length: 256 }, (_, i) => sim('')
     .replace('<EjectionDelay>4</EjectionDelay>', `<EjectionDelay>${i + 4}</EjectionDelay>`)).join('');
@@ -628,7 +629,7 @@ it('r5 bounds and caches 10,000 unknown recovery codes across 256 configurations
     for (const config of loaded.configs!) {
       const notes = loaded.configNotes![config.id]!.filter(n => n.includes('does not recognise'));
       expect(notes).toHaveLength(1);
-      expect(notes[0]).toContain('(100, 101, 102, 103, 104 and 9995 more codes)');
+      expect(notes[0]).toContain(`(100, 101, 102, 103, 104 and ${count - 5} more codes)`);
       expect(notes[0]!.length).toBeLessThan(350);
       expect(loaded.noteTiers).toContainEqual(expect.objectContaining({ kind: 'I11.unknown-trigger', tier: 'caution' }));
     }

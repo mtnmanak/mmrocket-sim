@@ -24,7 +24,7 @@ import { finCountOf } from '../tree/counts.js';
 import { airfoilFinMassEstimate } from '../tree/finMassEstimate.js';
 import { MAX_FIN_ALIGN_COMPARISONS, spansOverlap } from '../tree/finAlign.js';
 import { isFinSet, reducePi } from '../tree/mountAngle.js';
-import { axialLength, positionOf, resolveAbsolutePositions, startFromPosition } from '../tree/position.js';
+import { absoluteStations, axialLength, positionOf, resolveAbsolutePositions, startFromPosition } from '../tree/position.js';
 import { MAX_FIN_POINTS, MAX_NESTING, TOO_DEEP_NESTING, TOO_MANY_FIN_POINTS, decodeXml, escapeXml as esc, inlineXmlCdata, lookupTable, parseDecimal, unreadableFinPoints, xmlText as text } from './xmlUtil.js';
 import { gunzipCapped, unzipMember, MAX_ZIP_MEMBER_BYTES } from './zipMember.js';
 import { shapeParamDefault } from '../tree/shapeProfile.js';
@@ -34,11 +34,11 @@ import {
   autoDelaySaveNote, MAX_ORK_CONFIGURATIONS, type MeasuredFigures, type OrkExportMotor, type OrkFlightConfig, type OrkImportResult,
   type OrkMotorRef,
 } from './orkFile.js';
-import { applyPresetLinks, type PendingPresetLink, type Preset } from './presets.js';
-import { DISPLAY_NAME, interleaveRotation, MAX_EVENT_ALTITUDE_M } from '../tree/schema.js';
+import { applyPresetLinks, createPresetLinkResolver, type PendingPresetLink, type Preset } from './presets.js';
+import { DISPLAY_NAME, fieldLimit, interleaveRotation, MAX_EVENT_ALTITUDE_M } from '../tree/schema.js';
 import { evidenceGatedMotorId, findDbMotor, type MotorDbEntry } from './motorDb.js';
 import { physicalEvidenceFits, type MotorMatchContext } from './motorMatchPolicy.js';
-import { indexRocksimMotors, rocksimBurnTime, rocksimMotorEvidence } from './rocksimMotorEvidence.js';
+import { indexRocksimMotors, rocksimBurnTime, rocksimMotorEvidence, MAX_RKT_SERIAL_CHARACTERS, MAX_RKT_SERIAL_LENGTH, MAX_RKT_SERIAL_RECORDS } from './rocksimMotorEvidence.js';
 import { defaultDelay } from './thrustcurve.js';
 import { deployAltitudeText } from '../components/recoveryContext.js';
 import { declaresDoctype, parseXml, preflightXml, xmlLocalName, XmlDoctypeRefused, type XmlElement } from './xmlParse.js';
@@ -50,7 +50,7 @@ import type { LayeredOrkFlightConfig, LayeredOrkImportResult } from './orkFile.j
 import { overrideFor, sparsify } from './flightState.js';
 import { deploymentTuple, exportIgnitions } from './foreignConfigLayers.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
-import { refuseOversizedForeignXml } from './foreignPartPrecount.js';
+import { refuseOversizedForeignXml, rktSiblingTubePair, type RktTubeSiblings } from './foreignPartPrecount.js';
 import { readAuditMasses } from './preflightAudit.js';
 
 export const MAX_RKT_SIMULATION_RECORDS = 4096;
@@ -116,6 +116,20 @@ const PENDING_BASE_EXT = '__rktBaseExt';
  * field the unreadable-number note has to be able to name.
  */
 type NumReader = (el: XmlElement, tag: string, fb: number) => number;
+
+function sharedFinPitch(a: ComponentNode, b: ComponentNode): number {
+  // Differences between blade directions are multiples of one turn / lcm(counts).
+  const aCount = finCountOf(a), bCount = finCountOf(b);
+  let x = aCount, y = bCount;
+  while (y !== 0) [x, y] = [y, x % y];
+  return 2 * Math.PI * x / (aCount * bCount);
+}
+
+function shareFinDirection(a: ComponentNode, b: ComponentNode): boolean {
+  const pitch = sharedFinPitch(a, b);
+  const delta = reducePi(nnum(a, 'rotation', 0) - nnum(b, 'rotation', 0));
+  return Math.abs(delta - Math.round(delta / pitch) * pitch) < 1e-6;
+}
 
 const NOSE_SHAPES: Record<string, string> = lookupTable({
   '0': 'conical', '1': 'ogive', '2': 'ellipsoid', '3': 'ellipsoid',
@@ -303,7 +317,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   // anything after it (no later opener can find a "]]>" the first could not),
   // so the rest of the file passes through verbatim, as the regex left it.
   xml = inlineXmlCdata(xml, opts?.maxInflatedBytes ?? MAX_ZIP_MEMBER_BYTES);
-  refuseOversizedForeignXml(xml, 'rkt');
+  const countedLexically = refuseOversizedForeignXml(xml, 'rkt');
   // Through the parser seam (xmlParse.ts); same message as before it.
   const doc = parseXml(xml, 'Not a valid RockSim file (XML parse error)');
   const root = doc.documentElement;
@@ -427,6 +441,24 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const duplicateMountSerials = new Set<string>();
   const recoverySerialToNode = new Map<string, ComponentNode>();
   const duplicateRecoverySerials = new Set<string>();
+  // Cache each routing field once, across the active, removed and recovery maps.
+  // Refusing these files avoids guessing a new mount or silently changing deployment.
+  const routingSerials = new WeakMap<XmlElement, string | null>();
+  let serialRecords = 0;
+  let serialCharacters = 0;
+  const routingSerial = (el: XmlElement, tag: string): string | null => {
+    if (routingSerials.has(el)) return routingSerials.get(el)!;
+    const serial = text(el, `:scope > ${tag}`);
+    if (serial !== null) {
+      if (serial.length > MAX_RKT_SERIAL_LENGTH) throw new Error(`This RockSim file has a ${tag} serial that is too long (limit ${MAX_RKT_SERIAL_LENGTH} characters). The app cannot assign motors or recovery triggers safely. Save it again in RockSim.`);
+      serialCharacters += serial.length;
+      if (++serialRecords > MAX_RKT_SERIAL_RECORDS || serialCharacters > MAX_RKT_SERIAL_CHARACTERS) {
+        throw new Error('This RockSim file exceeds the serial routing limit. The app cannot assign motors or recovery triggers safely. Reduce the parts or simulations in RockSim and save it again.');
+      }
+    }
+    routingSerials.set(el, serial);
+    return serial;
+  };
   /** Off-axis inner tubes: node → cross-section offset (m), for cluster
    *  reconstruction (RockSim has no cluster concept — files carry N separate
    *  tubes at RadialLoc/RadialAngle). */
@@ -532,9 +564,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     if (mfg && partNo && mfg.trim().toLowerCase() !== 'custom' && partNo.trim()) {
       pendingLinks.push({ node, manufacturer: mfg.trim(), partNo: partNo.trim() });
     }
-    const serial = text(el, ':scope > SerialNo');
-    if (serial) {
-      if (node.type === 'parachute' || node.type === 'streamer') {
+    if (node.type === 'parachute' || node.type === 'streamer') {
+      const serial = routingSerial(el, 'SerialNo');
+      if (serial) {
         if (recoverySerialToNode.has(serial)) duplicateRecoverySerials.add(serial);
         recoverySerialToNode.set(serial, node);
       }
@@ -658,7 +690,10 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     if (densityType === 0) {
       // Bulk kg/m³ × thickness (mm → m) = kg/m².
       const thickness = num(el, 'Thickness', 0) / LEN;
-      if (!(thickness > 0)) return;
+      if (!(thickness > 0)) {
+        if (kind === 'surface') cautionNote(notes, 'I04.fabric-density', `“${noteField(nameOr(node, node.type))}”: the bulk density needs a positive fabric thickness. The app uses its default recovery material unless a catalogue link supplies one. Canopy or streamer mass and descent speed can differ. Check recovery material and mass before flying.`);
+        return;
+      }
       si = density * thickness;
     } else if (densityType === 2 && kind === 'line') {
       // LINE density: RockSim's kg/m IS OpenRocket's kg/m -
@@ -784,6 +819,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     'Specular', 'SpecularPower', 'Ambient', 'Diffuse', 'AbientColor', 'AmbientColor', 'DiffuseColor', 'SpecularColor',
     'UseSingleColor', 'DisplayFlags', 'MetricsFlags', 'Color', 'BarrowmanCNa', 'BarrowmanXN',
     'RockSimCNa', 'RockSimXN', 'SimpleColorModel', 'ProduceTemplate', 'TemplateUnits', 'Station', 'Group']);
+  const attachedParts = (el: XmlElement) => Array.from(el.querySelector(':scope > AttachedParts')?.children ?? []);
+  const podChain = (el: XmlElement): XmlElement[] => Array.from(el.children).flatMap(sub =>
+    sub.tagName === 'AttachedParts' ? Array.from(sub.children) : POD_FIELDS.has(sub.tagName) ? [] : [sub]);
   const PARENT_HOLDS = lookupTable<(cls: string) => boolean>({
     bodytube: (cls) => cls !== 'body',
     nosecone: (cls) => cls === 'internal' || cls === 'fin',
@@ -797,31 +835,36 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   let stageBeingRead = '';
   const removedPods = new Set<XmlElement>();
   const removedMountPods = new Map<string, string>();
+  const isRemovedPod = (el: XmlElement): boolean => el.tagName === 'ExternalPod' && num(el, 'Removed', 0) === 1;
   // Shared by the attachment checks and the fin pre-scan: a removed subtree
   // has no attachment, fin or motor semantics in the flown design.
   const omitRemovedPod = (el: XmlElement): boolean => {
-    if (el.tagName !== 'ExternalPod' || num(el, 'Removed', 0) !== 1) return false;
+    if (!isRemovedPod(el)) return false;
     if (!removedPods.has(el)) {
       removedPods.add(el);
       const name = text(el, ':scope > Name') ?? 'Pod';
       notes.push(`“${noteField(name)}”: Removed=1; the pod and all attached parts are omitted. Their mass, drag and motors do not count in flight.`);
       for (const mount of Array.from(el.querySelectorAll('BodyTube'))) {
-        const serial = text(mount, ':scope > SerialNo');
-        if (serial && num(mount, 'IsMotorMount', 0) === 1) removedMountPods.set(serial, name);
+        if (num(mount, 'IsMotorMount', 0) !== 1) continue;
+        const serial = routingSerial(mount, 'SerialNo');
+        if (serial) removedMountPods.set(serial, name);
       }
     }
     return true;
   };
   // A part with no name is "an unnamed transition", not a transition called “unnamed”.
   const named = (word: string, n: string | null | undefined): string => (n ? `the ${word} “${noteField(n)}”` : `an unnamed ${word}`);
+  const holdsPart = (el: XmlElement, parentType: string | null): boolean => {
+    const kind = PART_KIND[el.tagName];
+    if (!kind) return true;
+    return parentType === null ? kind.cls === 'body' || el.tagName === 'BodyTube'
+      : (PARENT_HOLDS[parentType]?.(kind.cls) ?? true);
+  };
   /** Whether `parent` (null: the stage itself) can carry what `el` becomes; records the part left out if not. */
   const attachable = (el: XmlElement, parent: ComponentNode | null, chainOwner?: ComponentNode): boolean => {
     if (omitRemovedPod(el)) return false;
-    const kind = PART_KIND[el.tagName];
-    if (!kind) return true; // Unknown tags go on to convertPart, which ignores them by name.
-    const cls = parent === null && el.tagName === 'BodyTube' ? 'body' : kind.cls;
-    const holds = parent === null ? cls === 'body' : (PARENT_HOLDS[parent.type]?.(cls) ?? true);
-    if (holds) return true;
+    if (holdsPart(el, parent?.type ?? null)) return true;
+    const kind = PART_KIND[el.tagName]!;
     const owner = chainOwner ?? parent;
     const on = owner === null ? (stageBeingRead ? `the stage “${stageBeingRead}”` : 'the stage')
       : named((DISPLAY_NAME[owner.type] ?? owner.type).toLowerCase(), owner.name);
@@ -887,7 +930,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const relativePodAngles = (nodes: ComponentNode[], angle: number): void => {
     for (const node of nodes) {
       if (node.type === 'podset' || node.type === 'parallelstage') {
-        node['angleOffset'] = nnum(node, 'angleOffset', 0) - angle;
+        node['angleOffset'] = reducePi(nnum(node, 'angleOffset', 0) - angle);
         continue;
       }
       if (node.type.endsWith('finset')) {
@@ -977,6 +1020,11 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (wall !== undefined) n['thickness'] = wall;
         const boreAssumed = text(el, ':scope > mmrsim-bore-assumed');
         if (boreAssumed === 'true' || boreAssumed === 'false') n['boreAssumed'] = boreAssumed === 'true';
+        if (!inside && text(el, ':scope > mmrsim-filled') === 'true') {
+          n['filled'] = true;
+          const hollowWall = num(el, 'mmrsim-hollow-wall-mm', NaN) / LEN;
+          if (hollowWall >= 0) n['thickness'] = hollowWall;
+        }
         // Inner tube OR a min-diameter body tube — both are real mounts now
         // (kernel BodyTube implements MotorMount, same as the desktop).
         if (num(el, 'IsMotorMount', 0) === 1) {
@@ -1034,8 +1082,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         // and RadiusRingComponent.setInnerRadius:90-91 returns for unchanged 0.
         // Preserve that convention for existing files; only a positive,
         // readable ID fixes the hole size. Solid rings need an export notice.
-        const readableId = Number.isFinite(parseDecimal(text(el, ':scope > ID')));
-        if (type === 'centeringring' && readableId && id > 0) n['innerRadius'] = id / RAD;
+        if (type === 'centeringring' && id > 0) n['innerRadius'] = id / RAD;
         if ((type === 'engineblock' || type === 'tubecoupler') && od > 0) {
           n['thickness'] = tubeThickness(el) ?? 0.001;
         }
@@ -1291,11 +1338,11 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (isCord) {
           n['cordLength'] = num(el, 'Len', 300) / LEN;
           readRecoveryMaterial(el, n, 'line');
-          // Shock cords keep today's behaviour on the CG: the kernel's 0.025 m
-          // default packed length puts theirs at most 12.5 mm off, and changing
-          // it drags in the cord-mass question (format audit row 19) that is not
-          // this fix.
-          delete n['overrideCGX'];
+          const statedCG = numOpt(n, 'overrideCGX');
+          if (statedCG !== undefined) {
+            cautionNote(notes, 'I18.cord-cg', `“${noteField(nameOr(n, n.type))}”: the file's CG override of ${noticeQuantity('length', statedCG, units)} from the front of the cord was dropped. The app uses the middle of the packed length, which can move the rocket's balance point. Check CG and stability before flying.`);
+            delete n['overrideCGX'];
+          }
           // THE WEIGHED MASS STAYS. The `delete n['overrideMass']` below used to
           // run for BOTH branches, under a comment claiming the file's
           // <KnownMass> had become the component's real mass — true only of the
@@ -1357,7 +1404,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         n['radiusMethod'] = 'free';
         n['radiusOffset'] = num(el, 'RadialLoc', 0) / LEN;
         const ra = num(el, 'RadialAngle', 0);
-        if (ra !== 0) n['angleOffset'] = ra;
+        if (ra !== 0) n['angleOffset'] = reducePi(ra);
         if (detachable) {
           n['angleMethod'] = 'relative';
           n['separationEvent'] = 'ejection';
@@ -1367,13 +1414,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         // inside AttachedParts (desktop handles both) — collect from both, in
         // document order, then convert them ONE LEVEL DOWN: the pod's chain is
         // its children, so it counts against MAX_NESTING like attached parts.
-        const chainEls: XmlElement[] = [];
-        // Scalar pod/common fields are not components. Everything else goes
-        // through the same compatibility/unsupported diagnostics as a stage chain.
-        for (const sub of Array.from(el.children)) {
-          if (sub.tagName === 'AttachedParts') for (const child of Array.from(sub.children)) chainEls.push(child);
-          else if (!POD_FIELDS.has(sub.tagName)) chainEls.push(sub);
-        }
+        const chainEls = podChain(el);
         const chain: ComponentNode[] = [];
         oneLevelDown(chainEls.length > 0, () => {
           for (const sub of chainEls) {
@@ -1411,28 +1452,62 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
 
   // Stage slots are TOP-DOWN: Stage3Parts is the sustainer.
   const slotNames = ['Stage3Parts', 'Stage2Parts', 'Stage1Parts'].slice(0, stageCount);
+  const slots = slotNames.map(slot => Array.from(design.querySelector(`:scope > ${slot}`)?.children ?? []));
+  const finTags = ['FinSet', 'CustomFinSet', 'TubeFinSet'];
+  let preCount = stageCount;
+  if (!countedLexically) {
+    // Count retained parts and base extensions before making nodes. The XML
+    // walk below also bounds fins that the converter will leave out.
+    let retainedFins = 0;
+    let extensions = 0;
+    let canRegroup = false;
+    const countPartsIn = (els: XmlElement[], parentType: string | null, depth: number,
+      siblings: RktTubeSiblings = {}, chain = 1): void => {
+      for (const el of els) {
+        const tag = el.tagName;
+        if (tag === 'SubAssembly') {
+          if (chain <= MAX_NESTING) countPartsIn(attachedParts(el), parentType, depth, siblings, chain + 1);
+          continue;
+        }
+        if (!PART_KIND[tag] || isRemovedPod(el) || !holdsPart(el, parentType)) continue;
+        if (finTags.includes(tag)) { retainedFins++; continue; }
+        preCount++;
+        if (parentType === null && tag === 'NoseCone' && num(el, 'BaseExtensionLen', 0) / LEN > 1e-6) extensions++;
+        if (tag === 'BodyTube') {
+          const inside = parentType !== null || num(el, 'IsInsideTube', 0) === 1;
+          const attached: RktTubeSiblings = {};
+          const group = parentType === null ? siblings.host : siblings;
+          if (inside && group) {
+            if (rktSiblingTubePair(group, num(el, 'RadialLoc', 0) / LEN > 0)) canRegroup = true;
+          } else if (parentType === null) {
+            siblings.host = attached;
+          }
+          if (depth < MAX_NESTING) countPartsIn(attachedParts(el), inside ? 'innertube' : 'bodytube', depth + 1, attached);
+          continue;
+        }
+        if (depth >= MAX_NESTING) continue;
+        if (tag === 'ExternalPod') countPartsIn(podChain(el), null, depth + 1);
+        else if (tag === 'NoseCone' || tag === 'Transition') countPartsIn(attachedParts(el), tag.toLowerCase(), depth + 1);
+      }
+    };
+    slots.forEach(els => countPartsIn(els, null, 1));
+    // Regrouping can reduce the part count before extensions are inserted.
+    refusePartCount(preCount + retainedFins + (canRegroup ? 0 : extensions));
+  }
   let fileFins = 0;
   let attachedFinCount = 0;
   const attachedFinDetails: string[] = [];
-  const components: ComponentNode[] = slotNames.map((slot, i) => {
-    const stage: ComponentNode = {
-      type: 'stage',
-      id: freshId(),
-      name: stageName(i),
-      children: [],
-    };
-    const slotEl = design.querySelector(`:scope > ${slot}`);
+  for (const slotParts of slots) {
     // Tier 2 fin-attached pod note: disclose even under a fin/host that is
     // itself left out. Keep desktop-parity trees; moving a pod is Eric's row 92.
-    const finTags = ['FinSet', 'CustomFinSet', 'TubeFinSet'];
     const fins = new Map(finTags.map(tag => [tag, [] as XmlElement[]]));
-    const pending = Array.from(slotEl?.children ?? []).reverse().map(el => ({ el, inFin: false }));
+    const pending = slotParts.slice().reverse().map(el => ({ el, inFin: false }));
     while (pending.length) {
       const { el, inFin } = pending.pop()!;
       if (omitRemovedPod(el)) continue;
       const group = fins.get(el.tagName);
       if (group) {
-        refusePartCount(stageCount + ++fileFins);
+        refusePartCount(preCount + ++fileFins);
         if (!inFin) group.push(el);
       }
       for (const child of Array.from(el.children).reverse()) pending.push({ el: child, inFin: inFin || !!group });
@@ -1464,8 +1539,11 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         attachedFinDetails.push(`${named(PART_KIND[fin.tagName]?.word ?? 'fin set', text(fin, ':scope > Name'))}: ${names.join('; ')}${parts.length > 5 ? `; and ${truncated ? 'at least ' : ''}${parts.length - 5} more parts` : ''}`);
       }
     }
+  }
+  const components: ComponentNode[] = slots.map((slotParts, i) => {
+    const stage: ComponentNode = { type: 'stage', id: freshId(), name: stageName(i), children: [] };
     stageBeingRead = stage.name ?? '';
-    for (const el of Array.from(slotEl?.children ?? [])) {
+    for (const el of slotParts) {
       if (el.tagName === 'SubAssembly') {
         flattenSubAssembly(el, null, (n) => stage.children!.push(n));
         continue;
@@ -1581,6 +1659,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const matchCluster = (
     pts: { y: number; z: number }[], tubeR: number,
   ): { pattern: string; scale: number; rotation: number; offset: { y: number; z: number } } | null => {
+    if (!(tubeR > 0)) return null;
     const eps = 1e-6;
     const cy = pts.reduce((a, q) => a + q.y, 0) / pts.length;
     const cz = pts.reduce((a, q) => a + q.z, 0) / pts.length;
@@ -1622,7 +1701,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           // round-tripped our own exports, but gave a real RockSim cluster a
           // rotation the kernel and desktop turn the other way.
           const rot = Math.atan2(Math.sin(-phi), Math.cos(-phi)); // normalize (−π, π]
-          return { pattern, scale: sep / (2 * tubeR), rotation: rot, offset };
+          const scale = sep / (2 * tubeR);
+          return scale <= fieldLimit('innertube', 'clusterScale')!.hmax!
+            ? { pattern, scale, rotation: rot, offset } : null;
         }
       }
     }
@@ -1659,7 +1740,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   for (const node of mountsIn(components)) {
     const el = elementByNode.get(node);
     if (!el) continue;
-    const serial = text(el, ':scope > SerialNo');
+    const serial = routingSerial(el, 'SerialNo');
     if (!serial) continue;
     if (mountSerialToNode.has(serial)) duplicateMountSerials.add(serial);
     mountSerialToNode.set(serial, node);
@@ -1677,7 +1758,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const rawSimulationSets = new Map(simEls.map(s => [s, Array.from(s.querySelectorAll('EngineSet')).filter(e => eligibleSets.has(e))]));
   const removedMotorNotes = new Set<string>();
   const allEngineSets = eligibleEngineSets.filter(e => {
-    const serial = text(e, ':scope > MountSerialNo');
+    const serial = routingSerial(e, 'MountSerialNo');
     // A serial also used by a surviving mount remains subject to the usual
     // mount/duplicate checks; it cannot identify an omitted assignment.
     if (!serial || mountSerialToNode.has(serial) || !removedMountPods.has(serial)) return true;
@@ -1693,10 +1774,11 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const motorIndex = indexRocksimMotors(doc, design, rawSimulationSets, notes, importedPartElements);
   const designRecoveryNotes: string[] = [];
   const designRecoveryDiagnostics = newDeploymentNotes();
-  const designRecovery = readDeploymentEvents(design, recoverySerialToNode, designRecoveryNotes, num, units, duplicateRecoverySerials, designRecoveryDiagnostics);
+  const recoverySerial = (el: XmlElement) => routingSerial(el, 'PartSerialNo');
+  const designRecovery = readDeploymentEvents(design, recoverySerialToNode, designRecoveryNotes, num, units, recoverySerial, 'The rocket design', duplicateRecoverySerials, designRecoveryDiagnostics);
   const simulationRecoveryNotes = simEls.map(() => [] as string[]);
   const simulationRecovery = simEls.map((el, i) =>
-    readDeploymentEvents(el, recoverySerialToNode, simulationRecoveryNotes[i]!, num, units, duplicateRecoverySerials));
+    readDeploymentEvents(el, recoverySerialToNode, simulationRecoveryNotes[i]!, num, units, recoverySerial, `Simulation ${i + 1}`, duplicateRecoverySerials));
   const originalSerial = new Map([...recoverySerialToNode].map(([serial, node]) => [node, serial]));
   const deploymentFor = (node: ComponentNode, simulation?: Map<string, RktTrigger>): DeploymentTuple => {
     const serial = originalSerial.get(node) ?? '';
@@ -1711,7 +1793,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   };
   /** The motor mount an engine set's MountSerialNo names, when it names one. */
   const namedMount = (engineSet: XmlElement): ComponentNode | undefined => {
-    const serial = text(engineSet, ':scope > MountSerialNo');
+    const serial = routingSerial(engineSet, 'MountSerialNo');
     const node = serial && !duplicateMountSerials.has(serial) ? mountSerialToNode.get(serial) : undefined;
     return node?.['motorMount'] === true ? node : undefined;
   };
@@ -1746,12 +1828,12 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   }
   /**
    * Engine sets that fly on another mount than their MountSerialNo names, for
-   * readEngineSet: a set whose serial names no motor mount (simSets, below),
+   * readEngineSet: a set whose serial names no motor mount (placeEngineSets),
    * and the stale-serial repair in `groupLoadouts`.
    */
   const movedSets = new Map<XmlElement, ComponentNode>();
   /**
-   * Per stored simulation, its engine sets and the tube each flies on, before
+   * Per loadout, its engine sets and the tube each flies on, before
    * any regrouping. RockSim flies EVERY engine set as a motor, and real files
    * name mounts that do not exist — older ones write −1, others keep a deleted
    * tube's serial. Such a set takes the first mount of its stage that no set of
@@ -1763,15 +1845,14 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
    * 255, five tubes — RockSim flew one (557 m); merged into a cluster, v0.143
    * flew five (1,562 m). Found by the v0.144 corpus.
    */
-  const simSets = simEls.map((sim) => {
-    const sets = simulationSets.get(sim)!;
+  const placeEngineSets = (group: readonly XmlElement[]) => {
+    const sets = group.filter(el => !!text(el, ':scope > EngineCode'));
     // Refused assignments cannot establish different loadouts on real tubes.
-    if (sets.some(el => !!text(el, ':scope > EngineCode') && duplicateMountSerials.has(text(el, ':scope > MountSerialNo') ?? ''))) return [];
+    if (sets.some(el => duplicateMountSerials.has(routingSerial(el, 'MountSerialNo') ?? ''))) return [];
     const taken = new Set(sets.map(namedMount).filter((n): n is ComponentNode => n !== undefined));
     return sets.flatMap((el) => {
       const named = namedMount(el);
       if (named) return [{ el, node: named }];
-      if (!text(el, ':scope > EngineCode')) return [];
       const mounts = mountsIn(components[stageOfSet(el)]?.children ?? []);
       const node = mounts.find((m) => !taken.has(m)) ?? mounts[0];
       if (!node) return [];
@@ -1779,16 +1860,31 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       movedSets.set(el, node);
       return [{ el, node }];
     });
-  });
-  /** One engine set as a comparable string: code, maker and both delays, as numbers. */
+  };
+  const simSets = simEls.map(sim => placeEngineSets(simulationSets.get(sim)!));
+  const looseByMount = new Map<ComponentNode, XmlElement[]>();
+  // Each surviving node accounts for this many source copies after regrouping.
+  const mountCopiesRead = new Map<ComponentNode, number>();
+  for (const { el, node } of placeEngineSets(looseSets)) {
+    const sets = looseByMount.get(node) ?? [];
+    sets.push(el);
+    looseByMount.set(node, sets);
+  }
+  const delaysBySet = new WeakMap<XmlElement, { ejection: number | 'legacy'; ignition: number }>();
+  const engineDelays = (el: XmlElement) => {
+    let delays = delaysBySet.get(el);
+    if (!delays) {
+      delays = { ejection: rktEjectionDelay(el, num), ignition: num(el, 'IgnitionDelay', NaN) };
+      delaysBySet.set(el, delays);
+    }
+    return delays;
+  };
+  /** Keep absent ignition distinct from a stated zero when comparing assignments. */
   const setKey = (el: XmlElement): string => {
-    const norm = (tag: string): string => {
-      const raw = text(el, `:scope > ${tag}`) ?? '';
-      const v = parseDecimal(raw);
-      return Number.isFinite(v) ? String(v) : raw.trim().toLowerCase();
-    };
+    const { ejection, ignition } = engineDelays(el);
+    const ignitionKey = Number.isFinite(ignition) ? ignition : (text(el, ':scope > IgnitionDelay') ?? '').trim().toLowerCase();
     return comparisonText([text(el, ':scope > EngineCode') ?? '', text(el, ':scope > EngineMfg') ?? '',
-      norm('EjectionDelay'), norm('IgnitionDelay')].join('|'));
+      ejection, ignitionKey].join('|'));
   };
   /**
    * How every simulation loads a group of identical tubes, and whether any two
@@ -1801,8 +1897,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
    * simulation 90 (M2050X on two tubes, L1170FJ on the other two) opened as
    * L1170FJ × 4; Cluster Duck.rkt's alternating C6 and C6Q as C6Q × 6. Engine
    * sets outside any simulation — this app's own export before that audit,
-   * which wrote one set for a whole cluster — are left out of the test, so
-   * those files still merge.
+   * which wrote one set for a whole cluster — can still merge. Preserve
+   * distinct loose motor assignments when a stale serial was placed here.
    *
    * A tube holds one motor, so a simulation that names ONE tube in two of its
    * engine sets has a stale serial — 65 simulations in 13 corpus files, most
@@ -1812,9 +1908,24 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
    * none in that simulation: merged, the pair used to fly as two of the last;
    * apart, un-repaired, it would fly one.
    */
+  const looseOccupancyDiffers = (g: ComponentNode[]): boolean => {
+    const loose = g.flatMap(node => looseByMount.get(node) ?? []);
+    if (loose.length < 2) return false; // The old writer used one record for a full cluster.
+    // Mixed named records on a mergeable cluster still reach the usual refusal.
+    if (new Set(loose.map(setKey)).size > 1) return loose.some(el => movedSets.has(el));
+    // Identical records can fill every copy even if their serials repeat.
+    // A partial group stays separate. The duplicate check still refuses excess sets.
+    const copies = g.reduce((sum, node) => sum + (mountCopiesRead.get(node) ?? 1), 0);
+    return loose.length < copies;
+  };
+  // Called only after the candidate subtrees have been found structurally equal.
+  const looseDescendantsDiffer = (g: ComponentNode[]): boolean => g[0]!.children?.some((_, i) => {
+    const children = g.map(node => node.children![i]!);
+    return looseOccupancyDiffers(children) || looseDescendantsDiffer(children);
+  }) ?? false;
   const groupLoadouts = (g: ComponentNode[]): { differ: boolean; moves: Map<XmlElement, ComponentNode> } => {
     const moves = new Map<XmlElement, ComponentNode>();
-    let differ = false;
+    let differ = looseOccupancyDiffers(g);
     for (const sets of simSets) {
       const on = new Map<ComponentNode, XmlElement[]>(g.map((t) => [t, []]));
       for (const { el, node } of sets) on.get(node)?.push(el);
@@ -1834,6 +1945,22 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   };
   // Child order defines the descendant-reference pairing; generated IDs and
   // names do not affect physical equivalence.
+  const presetByNode = new Map(pendingLinks.map(link => [link.node, link]));
+  const presetKey = (node: ComponentNode) => {
+    const link = presetByNode.get(node);
+    return link ? [link.manufacturer, link.partNo] : null;
+  };
+  let resolveTubePreset: ReturnType<typeof createPresetLinkResolver> | undefined;
+  const tubePresetKey = (node: ComponentNode) => {
+    const link = presetByNode.get(node);
+    if (!link) return null;
+    if (opts?.presets?.length) {
+      resolveTubePreset ??= createPresetLinkResolver(opts.presets);
+      const preset = resolveTubePreset(link);
+      if (preset) return preset;
+    }
+    return comparisonJson([link.manufacturer, link.partNo]);
+  };
   const subtreeValue = (node: ComponentNode): unknown => {
     const fields = Object.fromEntries(Object.entries(node)
       .filter(([key]) => !['id', 'name', 'children'].includes(key))
@@ -1842,19 +1969,20 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       ? [deploymentFor(node), ...simulationRecovery.map((sim) => deploymentFor(node, sim))] : [];
     const loads = simSets.map((sets) => sets.filter((s) => (movedSets.get(s.el) ?? s.node) === node)
       .map((s) => setKey(s.el)).sort());
-    const preset = pendingLinks.find((link) => link.node === node);
     return [fields, radialByNode.get(node) ?? null, recovery, recoveryCounts.get(node) ?? 1, loads,
-      preset ? [preset.manufacturer, preset.partNo] : null,
+      presetKey(node),
       (node.children ?? []).map(subtreeValue)];
   };
-  // Keep the number of physical tubes behind a merged mount (audit 2026-10-11,
-  // S1b-2): one set per copy is valid, but excess sets must not overwrite a motor.
-  const mountCopiesRead = new Map<ComponentNode, number>();
   const remapSubtree = (from: ComponentNode, to: ComponentNode): void => {
     mountCopiesRead.set(to, (mountCopiesRead.get(to) ?? 1) + (mountCopiesRead.get(from) ?? 1));
     for (const [serial, node] of mountSerialToNode) if (node === from) mountSerialToNode.set(serial, to);
     for (const sets of simSets) for (const set of sets) if (set.node === from) set.node = to;
     for (const [el, node] of movedSets) if (node === from) movedSets.set(el, to);
+    const loose = looseByMount.get(from);
+    if (loose) {
+      looseByMount.set(to, [...looseByMount.get(to) ?? [], ...loose]);
+      looseByMount.delete(from);
+    }
     (from.children ?? []).forEach((child, i) => remapSubtree(child, to.children![i]!));
   };
   /** The kept tube of each merged cluster: its own RadialLoc is one copy's, not the cluster's place. */
@@ -1912,15 +2040,17 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         const differentOverhang = g.some((t) =>
           Math.abs(nnum2(t, 'motorOverhang') - nnum2(g[0]!, 'motorOverhang')) > 1e-9);
         const childrenKey = (t: ComponentNode): string => comparisonJson((t.children ?? []).map(subtreeValue));
-        const differentChildren = new Set(g.map(childrenKey)).size > 1;
+        const differentChildren = new Set(g.map(childrenKey)).size > 1
+          || (looseSets.length > 1 && looseDescendantsDiffer(g));
+        const differentLinks = new Set(g.map(tubePresetKey)).size > 1;
         const differentConstruction = g.some((t) =>
           !near(nnum2(t, 'thickness'), nnum2(g[0]!, 'thickness'), 0.01, 5e-5)
           || t['materialName'] !== g[0]!['materialName']
           || numOpt(t, 'density') !== numOpt(g[0]!, 'density'));
-        if (differentOverhang || differentChildren || differentConstruction) {
+        if (differentOverhang || differentChildren || differentConstruction || differentLinks) {
           notes.push(`${g.length} similar ${kind} in “${where}” have different `
             + `${differentConstruction ? 'wall thicknesses or materials'
-              : differentOverhang ? 'motor overhangs' : 'child parts or child motor/recovery settings'}; `
+              : differentLinks ? 'catalogue links' : differentOverhang ? 'motor overhangs' : 'child parts or child motor/recovery settings'}; `
             + 'each stays a separate tube with its own parts and settings.');
           continue;
         }
@@ -1952,7 +2082,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           continue;
         }
         const tubeR = nnum(g[0]!, 'outerRadius', 0.0095);
-        const m = matchCluster(g.map((t) => radialByNode.get(t) ?? { y: 0, z: 0 }), tubeR);
+        const m = g.some(t => nnum(t, 'outerRadius', 0.0095) <= 0) ? null
+          : matchCluster(g.map((t) => radialByNode.get(t) ?? { y: 0, z: 0 }), tubeR);
         if (!m) {
           for (const [el, to] of loads.moves) movedSets.set(el, to);
           notes.push(`${g.length} identical off-axis ${kind} in “${where}” don't fit a known cluster pattern — imported as separate tubes, each where the file puts it.`);
@@ -2021,11 +2152,23 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   // axial span. Swept tips can pass above a rear fin without touching it.
   const finBudget: FinComparisonBudget = { comparisons: 0, limit: MAX_FIN_ALIGN_COMPARISONS };
   let finBudgetLimited = false;
+  let finStations: ReturnType<typeof absoluteStations> | undefined;
   const deCollideFins = (nodes: ComponentNode[]) => {
     for (const parentNode of nodes) {
       const kids = parentNode.children ?? [];
-      const finSets = kids.filter((k) => isFinSet(k, parentNode));
-      if (finSets.length >= 2) {
+      const fins = kids.filter(k => k.type.endsWith('finset')).flatMap(node => {
+        const pos = positionOf(node);
+        let local = node;
+        if (pos.method === 'absolute') {
+          finStations ??= absoluteStations({ components });
+          const parentStart = finStations.get(parentNode.id!)?.start ?? 0;
+          local = { ...node, position: { method: 'top', offset: pos.offset - parentStart } };
+        }
+        return isFinSet(local, parentNode) ? [{ node, local }] : [];
+      });
+      if (fins.length >= 2) {
+        const finSets = fins.map(({ node }) => node);
+        const localFins = fins.map(({ local }) => local);
         const pLen = axialLength(parentNode);
         // v0.145's span, HELD (2026-10-01): from the kernel station to the
         // root chord's end, or a freeform set's furthest point. Align fins
@@ -2042,52 +2185,59 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           return [start, start + extent];
         };
         const rotOf = (k: ComponentNode) => nnum(k, 'rotation', 0);
-        const ranges = finSets.map(range);
-        const outlinesMeet = finBudgetLimited ? null : finCollisionFor({ components }, parentNode);
+        const ranges = localFins.map(range);
+        const outlinesMeet = finCollisionFor({ components }, parentNode);
         // Keep the held v0.145 span as a necessary condition: this narrows
         // import repairs and does not turn the Spaceman's overhanging arm.
-        const meet = (j: number, i: number): boolean => {
-          if (!spansOverlap(ranges[j]!, ranges[i]!)) return false;
-          if (finBudgetLimited) return true;
-          const result = outlinesMeet!(finSets[j]!, finSets[i]!, finBudget);
-          if (result !== undefined) return result;
+        const meet = (j: number, i: number): 'outline' | 'span' | undefined => {
+          if (!spansOverlap(ranges[j]!, ranges[i]!)) return undefined;
+          if (finBudgetLimited) return 'span';
+          const result = outlinesMeet(localFins[j]!, localFins[i]!, finBudget);
+          if (result !== undefined) return result ? 'outline' : undefined;
           if (finBudget.comparisons > finBudget.limit) finBudgetLimited = true;
-          return true;
+          return 'span';
         };
         for (let i = 1; i < finSets.length; i++) {
           const me = finSets[i]!;
-          const clash = finSets.slice(0, i).find((other, j) =>
-            Math.abs(reducePi(rotOf(other) - rotOf(me))) < 1e-6 && meet(j, i));
-          if (clash) {
-            if (appWritten) {
-              const overlap = finBudgetLimited
-                ? 'has an overlapping axial span; the outline check was skipped to bound the work'
-                : 'overlaps it in the fin-clearance check';
-              cautionNote(notes, 'I21.fin-rotated', `“${noteField(nameOr(me, me.type))}” sits at the same angle as “${noteField(nameOr(clash, clash.type))}” and ${overlap}. The saved angles are kept; both sets count in flight and may double the fins at that angle. Check the sets and stability before flying.`);
-              continue;
+          const previous = finSets.slice(0, i);
+          const directions = previous.flatMap((clash, j) => {
+            const sameStart = Math.abs(reducePi(rotOf(clash) - rotOf(me))) < 1e-6;
+            return sameStart || shareFinDirection(clash, me) ? [{ j, clash, sameStart }] : [];
+          });
+          // Unmarked files may come from the old writer. Keep its equal-start
+          // repair even if an earlier set shares a blade at a different start.
+          const candidates = appWritten ? directions
+            : [...directions.filter(d => d.sameStart), ...directions.filter(d => !d.sameStart)];
+          for (const { j, clash, sameStart } of candidates) {
+            const overlapMode = meet(j, i);
+            if (!overlapMode) continue;
+            const placement = sameStart ? 'at the same angle as' : 'with at least one fin at the same angle as';
+            if (appWritten || !sameStart) {
+              const overlap = overlapMode === 'outline' ? 'overlaps it in the fin-clearance check'
+                : finBudgetLimited ? 'has an overlapping axial span; the outline check was skipped to bound the work'
+                  : 'has an overlapping axial span; the fin outlines could not be compared';
+              cautionNote(notes, 'I21.fin-rotated', `“${noteField(nameOr(me, me.type))}” sits ${placement} “${noteField(nameOr(clash, clash.type))}” and ${overlap}. The saved angles are kept; both sets count in flight and may double the fins at that angle. Check the sets and stability before flying.`);
+              break;
             }
             // The count that is DRAWN AND FLOWN (finCountOf, 1..8): this pass
             // runs before sanitizeTree clamps the stored one, and the raw count
             // turned a set beside a 12-tube TubeCount 15° where the 8 tubes
             // that fly need 22.5° (seam review of audit 2026-09-22; finAlign.ts
             // made the same change for the one-click pass).
-            const count = finCountOf(clash);
-            const others = i > 65 ? [] : finSets.slice(0, i).filter((_other, j) => meet(j, i));
+            const others = i > 65 ? [] : previous.filter((_other, j) => meet(j, i));
             const rotation = others.length > 1 ? interleaveRotation(others[0]!, me, others.slice(1))
-              : rotOf(me) + Math.PI / count;
+              : rotOf(me) + Math.PI / finCountOf(clash);
             const turn = 2 * Math.PI;
             const turned = ((rotation - rotOf(me)) % turn + turn) % turn;
             me['rotation'] = rotation;
-            cautionNote(notes, 'I21.fin-rotated', `“${noteField(nameOr(me, me.type))}” sat at the same angle as “${noteField(nameOr(clash, clash.type))}” — rotated ${noticeQuantity('angle', turned, units)} to interleave (fine-tune via the set's Rotation field).`);
+            cautionNote(notes, 'I21.fin-rotated', `“${noteField(nameOr(me, me.type))}” sat ${placement} “${noteField(nameOr(clash, clash.type))}” — rotated ${noticeQuantity('angle', turned, units)} to interleave (fine-tune via the set's Rotation field).`);
+            break;
           }
         }
       }
       deCollideFins(kids);
     }
   };
-  deCollideFins(components);
-  if (finBudgetLimited) cautionNote(notes, 'I21.fin-rotated',
-    'Too much fin-outline work to finish checking this import. Remaining fin sets were checked by axial span only and may have been rotated even where their outlines are apart. Saved angles in app-written files are kept. Check fin rotations and physical clearance before flying.');
   const recoveryIn = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap((node) => [
     ...(node.type === 'parachute' || node.type === 'streamer' ? [node] : []),
     ...recoveryIn(node.children ?? []),
@@ -2210,6 +2360,10 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     }
   };
   for (const stage of components) { insertBaseExtensions(stage.children); insertInPods(stage.children); }
+  refuseTooManyParts(components);
+  deCollideFins(components);
+  if (finBudgetLimited) cautionNote(notes, 'I21.fin-rotated',
+    'Too much fin-outline work to finish checking this import. Remaining fin sets were checked by axial span only and may have been rotated even where their outlines are apart. Saved angles in app-written files are kept. Check fin rotations and physical clearance before flying.');
 
   if (ignored.size) {
     cautionNote(notes, 'I03.ignored-components', `Ignored unsupported RockSim components: ${[...ignored].map(n => noteField(n)).join(', ')}.`);
@@ -2276,13 +2430,11 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         + 'length still stops at each unless its hole is wide enough for the motor.'));
   }
   if (airfoilPinned.size) {
-    const n = airfoilPinned.size;
-    cautionNote(notes, 'I18.airfoil-mass-pinned', `${n} airfoil fin set${n === 1 ? '' : 's'} took the mass and balance point RockSim `
-      + `recorded for ${n === 1 ? 'it' : 'them'}. RockSim and OpenRocket weigh an airfoil fin `
-      + "differently — on some files they disagree by a factor of two — so the file's own number "
-      + 'is used, which is what desktop OpenRocket does. It sits in Override mass and Override CG '
-      + "on each set; clear those to go back to the app's own calculation, which then follows any "
-      + 'change you make to the fins.');
+    const both = [...airfoilPinned].filter(n => numOpt(n, 'overrideCGX') !== undefined).length;
+    const massOnly = airfoilPinned.size - both;
+    const explain = 'RockSim and OpenRocket weigh an airfoil fin differently.';
+    if (both) cautionNote(notes, 'I18.airfoil-mass-pinned', `${both} airfoil fin set${both === 1 ? '' : 's'} took the mass and balance point RockSim recorded. ${explain} In Overrides (blank = calculated), clear Mass (all fins combined) and CG from component top on each set to recalculate both after edits.`);
+    if (massOnly) cautionNote(notes, 'I18.airfoil-mass-pinned', `${massOnly} airfoil fin set${massOnly === 1 ? '' : 's'} took the mass RockSim recorded. The balance point is calculated by the app. ${explain} In Overrides (blank = calculated), clear Mass (all fins combined) on each set to recalculate the mass after edits.`);
   }
   const airfoilTree = airfoilPinned.size ? resolveAbsolutePositions(sanitizeTree({ components })) : null;
   for (const n of airfoilPinned) {
@@ -2294,7 +2446,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     const pinned = numOpt(flown, 'overrideMass');
     if (est === undefined || pinned === undefined || pinned >= 0.1 * est || noticeEqual(pinned, 0.1 * est)) continue;
     const material = flownMaterial(flown, 'density', 'materialName', KERNEL_DEFAULT_MATERIALS.bulk);
-    const note = `Fin set “${noteField(nameOr(n, 'fins'))}”: RockSim recorded ${noticeQuantity('mass', pinned, units, { against: 0.1 * est })} for it, less than a tenth of the ${noticeQuantity('mass', est, units)} the app estimates from its outline, thickness and ${noteField(material.name)} density, tabs left out. That may be a RockSim weighing error. The app still uses the file's number, as desktop OR does. A fin mass that far off puts the CG in the wrong place, so the stability margin the app shows can be wrong. If your fins weigh more, enter their measured mass in Mass (all fins combined) under Overrides, or clear the mass and CG from component top overrides to use the app's own calculation. Check mass, CG and stability before flying.`;
+    const overrides = numOpt(flown, 'overrideCGX') === undefined ? 'Mass (all fins combined)' : 'Mass (all fins combined) and CG from component top';
+    const note = `Fin set “${noteField(nameOr(n, 'fins'))}”: RockSim recorded ${noticeQuantity('mass', pinned, units, { against: 0.1 * est })} for it, less than a tenth of the ${noticeQuantity('mass', est, units)} the app estimates from its outline, thickness and ${noteField(material.name)} density, tabs left out. That may be a RockSim weighing error. The app still uses the file's number, as desktop OR does. A fin mass that far off puts the CG in the wrong place, so the stability margin the app shows can be wrong. In Overrides (blank = calculated), enter the measured Mass (all fins combined) or clear ${overrides} to use the app's calculation. Check mass, CG and stability before flying.`;
     if (!notes.includes(note)) cautionNote(notes, 'I18.airfoil-mass-implausible', note);
   }
   if (pinnedMassObjects) {
@@ -2311,6 +2464,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   // back to the first motor mount of the EngineSet's stage.
   /** Refs whose <EjectionDelay> was a RockSim sentinel, for the import note below. */
   const sentinelRefs = new Map<OrkMotorRef, 'plugged' | 'every' | 'every-auto' | 'every-unmatched'>();
+  const pluggedFields = new Map<OrkMotorRef, number | 'legacy'>();
+  const pluggedFieldText = (value: number | 'legacy') => value === 'legacy' ? 'legacy infinity' : String(value).replace(/^-/, '−');
   const statedIgnition = new Map<OrkMotorRef, number>();
   /** Stage index (0 = sustainer) of each mount, for the launch keying below. */
   const stageOfMount = new Map<string, number>();
@@ -2321,7 +2476,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const readEngineSet = (engineSet: XmlElement): OrkMotorRef | null => {
     const code = text(engineSet, ':scope > EngineCode');
     if (!code) return null;
-    const mountSerial = text(engineSet, ':scope > MountSerialNo');
+    const mountSerial = routingSerial(engineSet, 'MountSerialNo');
     // A set the regrouping moved off a tube that already carried one (see
     // groupLoadouts) goes to the twin it was given.
     let mount = movedSets.get(engineSet) ?? (mountSerial ? mountSerialToNode.get(mountSerial) : undefined);
@@ -2333,17 +2488,17 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     // their stored final burnouts differ by 2.99875 s (one RockSim step).
     // Keep the bottom motor automatic (launch), unless it states an air start.
     // Above an unpowered bottom stage, the per-configuration pass uses launch.
-    const ignitionDelay = num(engineSet, 'IgnitionDelay', 0);
+    const { ejection: statedDelay, ignition } = engineDelays(engineSet);
+    const ignitionDelay = Number.isFinite(ignition) ? ignition : 0;
     const isBottomStage = components.length <= 1
       || mountsIn(components[components.length - 1]?.children ?? []).some((m) => m.id === mount!.id);
     const manufacturer = text(engineSet, ':scope > EngineMfg') ?? 'unknown';
     // RockSim's two negative <EjectionDelay> codes are sentinels, not delays —
     // see rktEjectionDelay. Resolved here, so no negative delay leaves the reader.
-    const read = rktEjectionDelay(engineSet, num);
+    const read = statedDelay === RKT_EVERY_DELAY ? 'every'
+      : statedDelay === 'legacy' || statedDelay < 0 ? 'plugged' : Number.isFinite(statedDelay) ? statedDelay : 0;
     const matchContext = rocksimMotorEvidence(engineSet, motorIndex, elementByNode.get(mount) ?? null);
     const every = read === 'every' ? rktEveryDelay(code, manufacturer, matchContext, opts?.catalogue) : null;
-    const rawDelay = text(engineSet, ':scope > EjectionDelay');
-    const statedDelay = parseDecimal(rawDelay);
     const ref: OrkMotorRef = {
       designation: code,
       matchContext,
@@ -2357,15 +2512,18 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       // fixes (2026-09-22) reopened as an ordinary delay and would fire at
       // burnout the day the motor became loadable. The flag gives a .rkt its −1.
       delay: read === 'plugged' ? Infinity : read === 'every' ? (every?.delay ?? Infinity) : read,
-      ...(statedDelay === -2 ? { statedDelay: 'plugged' as const }
-        : Number.isFinite(statedDelay) && statedDelay >= 0 ? { statedDelay } : {}),
+      ...(statedDelay === RKT_PLUGGED_DELAY ? { statedDelay: 'plugged' as const }
+        : statedDelay !== 'legacy' && Number.isFinite(statedDelay) && statedDelay >= 0 ? { statedDelay } : {}),
       mountId: mount.id,
       ...(!isBottomStage ? { ignitionEvent: 'burnout' as const, ignitionDelay }
         : ignitionDelay > 0 ? { ignitionEvent: 'launch' as const, ignitionDelay } : {}),
       ...(every?.autoDelay ? { autoDelay: true as const } : {}),
       ...(read === 'every' ? { rktEveryDelay: true as const } : {}),
     };
-    if (read === 'plugged') sentinelRefs.set(ref, 'plugged');
+    if (read === 'plugged') {
+      sentinelRefs.set(ref, 'plugged');
+      pluggedFields.set(ref, statedDelay);
+    }
     else if (read === 'every') {
       sentinelRefs.set(ref, every === null ? 'every-unmatched' : every.autoDelay ? 'every-auto' : 'every');
     }
@@ -2406,9 +2564,13 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   if (looseSets.length) simGroups.push({ number: null, name: null, sets: looseSets });
   simEls.forEach((s, i) => {
     const sets = simulationSets.get(s)!;
-    if (!sets.some(e => !!text(e, ':scope > EngineCode'))
-      && (simulationRecovery[i]!.size > 0 || simulationRecoveryNotes[i]!.length > 0)) {
-      cautionNote(notes, 'I11.motorless-recovery', `Simulation ${i + 1} recovery settings are not imported because it has no motors. The devices keep their design or default triggers; loading a motor later will use those triggers. Check recovery before flying.`);
+    if (!sets.some(e => !!text(e, ':scope > EngineCode'))) {
+      const diagnostics = noteFlags(simulationRecoveryNotes[i]!);
+      // The return already gathers these tier records from simulationRecoveryNotes.
+      for (const entry of diagnostics) if (entry.kind === 'I11.unmatched-recovery') notes.push(entry.text);
+      if (simulationRecovery[i]!.size > 0 || diagnostics.some(n => n.kind !== 'I11.unmatched-recovery')) {
+        cautionNote(notes, 'I11.motorless-recovery', `Simulation ${i + 1} recovery settings are not imported because it has no motors. The devices keep their design or default triggers; loading a motor later will use those triggers. Check recovery before flying.`);
+      }
     }
     if (sets.length) {
       simGroups.push({ number: i + 1, name: text(s, ':scope > SimulationName'), sets });
@@ -2451,7 +2613,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   };
   /** Per configuration: the simulation it came from (file order, 1-based; null = outside any). */
   const cfgSim = new Map<OrkFlightConfig, { number: number | null; name: string | null }>();
-  const foldedSources = new Map<OrkFlightConfig, string[]>();
+  const foldedSources = new Map<OrkFlightConfig, { label: string; number: number }[]>();
   const foldedDiagnostics = new Map<OrkFlightConfig, string[]>();
   const seenSets = new Map<string, OrkFlightConfig[]>();
   let engineSims = 0;
@@ -2459,8 +2621,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     const missing = g.sets.map(e => missingMotorCounts.get(e)).find(n => n !== undefined);
     const source = `Simulation ${g.number ?? '(outside simulations)'}${g.name?.trim() ? ` (\u201c${noteField(g.name.trim())}\u201d)` : ''}`;
     // Check after the cluster repair moves, including body-tube and lone mounts
-    // it cannot repair (audit 2026-10-11, S1b-2). Loose sets bypass groupLoadouts:
-    // merged copies can share a motor only when its code, maker and delays agree.
+    // it cannot repair (audit 2026-10-11, S1b-2). Merged copies can share a
+    // motor only when its code, maker and delays agree.
     const setsPerMount = new Map<ComponentNode, XmlElement[]>();
     for (const es of g.sets) {
       if (!text(es, ':scope > EngineCode')) continue;
@@ -2475,7 +2637,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       sets.length > (mountCopiesRead.get(mount) ?? 1) || new Set(sets.map(setKey)).size > 1);
     const unsupportedCount = g.sets.filter(es => text(es, ':scope > EngineCode'))
       .map(es => num(es, 'EngineCount', 1)).find(count => count !== 1);
-    const ambiguous = g.sets.some(es => !!text(es, ':scope > EngineCode') && duplicateMountSerials.has(text(es, ':scope > MountSerialNo') ?? ''));
+    const ambiguous = g.sets.some(es => !!text(es, ':scope > EngineCode') && duplicateMountSerials.has(routingSerial(es, 'MountSerialNo') ?? ''));
     const motorLoadoutRefusal = ambiguous
       ? `Launch refused for ${source}: duplicate component serial numbers make the motor assignments ambiguous. No motors from this configuration were loaded. Assign motors to separate mounts before flying.`
       : unsupportedCount !== undefined
@@ -2551,8 +2713,18 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         || Math.abs(burn - ref.rktBurnTimeS) <= Math.max(0.02, 0.02 * Math.max(burn, ref.rktBurnTimeS));
     }));
     if (same) {
+      // The loose sets come first, so only a numbered simulation folds here.
+      const label = `Simulation ${g.number!}${g.name?.trim() ? ` (“${noteField(g.name.trim())}”)` : ''}`;
+      const pluggedNotes = new Set<string>();
       for (const [id, ref] of entries) {
-        const kept = same.motors[id]?.matchContext;
+        const motor = same.motors[id];
+        if (!motor) continue;
+        const sourceField = pluggedFields.get(ref);
+        if (sourceField !== undefined && sourceField !== pluggedFields.get(motor)) {
+          pluggedNotes.add(`${label}: motor “${noteField(ref.designation)}” stated EjectionDelay ${pluggedFieldText(sourceField)} and is also plugged (no ejection charge).`);
+        }
+        if (motor.statedDelay === undefined && ref.statedDelay !== undefined) motor.statedDelay = ref.statedDelay;
+        const kept = motor.matchContext;
         if (kept && kept.mountBoreMm === undefined) kept.mountBoreMm = ref.matchContext?.mountBoreMm;
         const physical = ref.matchContext?.physical;
         if (kept && physical) {
@@ -2563,18 +2735,20 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
             (kept.foldedPhysical ??= []).push(physical);
           }
         }
-        if (same.motors[id] && same.motors[id]!.rktBurnTimeS === undefined && ref.rktBurnTimeS !== undefined) {
-          same.motors[id]!.rktBurnTimeS = ref.rktBurnTimeS;
+        if (motor.rktBurnTimeS === undefined && ref.rktBurnTimeS !== undefined) {
+          motor.rktBurnTimeS = ref.rktBurnTimeS;
         }
       }
-      // Numbered: the unnumbered loose sets are the first group, so only a
-      // simulation after them can fold into one already seen.
-      const label = `Simulation ${g.number!}${g.name?.trim() ? ` (“${noteField(g.name.trim())}”)` : ''}`;
-      foldedSources.get(same)!.push(label);
+      foldedSources.get(same)!.push({ label, number: g.number! });
+      const diagnostics = foldedDiagnostics.get(same)!;
+      diagnostics.push(...pluggedNotes);
       if (g.number !== null) {
-        // Prefixed with the simulation, keeping each line's own tier.
         const own = simulationRecoveryNotes[g.number - 1]!;
-        for (const e of tierLines(own, noteFlags(own))) flagNote(foldedDiagnostics.get(same)!, { ...e, text: `${label}: ${e.text}` });
+        for (const e of tierLines(own, noteFlags(own))) {
+          // Unmatched event text already names its simulation and carries its original tier record.
+          if (e.kind === 'I11.unmatched-recovery') diagnostics.push(e.text);
+          else flagNote(diagnostics, { ...e, text: `${label}: ${e.text}` });
+        }
       }
       continue;
     }
@@ -2739,7 +2913,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     for (const ref of Object.values(c.motors)) {
       const kind = sentinelRefs.get(ref);
       if (!kind) continue;
-      const key = `${kind}|${ref.manufacturer}|${ref.designation}|${ref.delay}`;
+      const key = `${kind}|${ref.manufacturer}|${ref.designation}|${ref.delay}|${pluggedFields.get(ref) ?? ''}`;
       const seen = sentinelNotes.get(key);
       if (seen) seen.mounts++;
       else sentinelNotes.set(key, { ref, mounts: 1 });
@@ -2749,7 +2923,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       const motor = `Motor ${noteField(ref.designation)}${mounts > 1 ? ` (${mounts} mounts)` : ''}`;
       const asks = `${motor}: the file asks for RockSim's “every delay” run (EjectionDelay −1), `;
       if (kind === 'plugged') {
-        out.push(`${motor}: plugged (no ejection charge — RockSim's EjectionDelay −2) — `
+        const field = pluggedFieldText(pluggedFields.get(ref)!);
+        out.push(`${motor}: plugged (no ejection charge, file EjectionDelay ${field}) — `
           + 'make sure recovery deploys on apogee/altitude, not the ejection charge.');
       } else if (kind === 'every') {
         // What the REFERENCE takes, never "loaded": 80 catalogue motors have no
@@ -2791,7 +2966,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const configNotes: Record<string, string[]> = {};
   const configSources: Record<string, string> = {};
   for (const c of configs) {
-    const folded = foldedSources.get(c)!;
+    const folded = foldedSources.get(c)!.map(s => s.label);
     configNotes[c.id] = [openedNoteFor(c), ...recoveryNotesFor(c), ...sentinelNotesFor(c), ...stagingNotes.get(c)!, ...foldedDiagnostics.get(c)!,
       ...(folded.length ? [`Also represents ${folded.join('; ')}: the motors, ignition and recovery settings agree.`] : [])]
       .filter((n): n is string => n !== null);
@@ -2874,6 +3049,35 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           launchSiteRefused = true;
         }
       }
+      const representative = `Simulation ${openedSim ?? 1}`;
+      for (const folded of chosen ? foldedSources.get(chosen)! : []) {
+        const incoming = sites.get(simEls[folded.number - 1]!)!;
+        const coordinatesDiffer = String(incoming.site.latitudeDeg) !== String(site.latitudeDeg)
+          || String(incoming.site.longitudeDeg) !== String(site.longitudeDeg);
+        const altitudeDiffers = incoming.altitude !== alt && !Object.is(incoming.altitude, alt);
+        if (!coordinatesDiffer && !altitudeDiffers) continue;
+        const describe = (coordinates: typeof site, other: typeof site, elevation: number | undefined, against: number | undefined) => {
+          const coordinate = (degrees: number, otherDegrees: number) => {
+            if (!Number.isFinite(degrees)) return 'unset';
+            const display = noticeNumber(degrees, 6);
+            return `${degrees !== otherDegrees && display === noticeNumber(otherDegrees, 6) ? String(degrees) : display}°`;
+          };
+          const altitude = () => {
+            if (elevation === undefined || !Number.isFinite(elevation)) return 'unset';
+            const shown = noticeQuantity('altitude', elevation, units, { against });
+            if (against !== undefined && elevation !== against && shown === noticeQuantity('altitude', against, units)) {
+              return `just ${elevation > against ? 'above' : 'below'} ${shown}`;
+            }
+            return shown;
+          };
+          return [coordinatesDiffer ? `latitude ${coordinate(coordinates.latitudeDeg, other.latitudeDeg)}, longitude ${coordinate(coordinates.longitudeDeg, other.longitudeDeg)}` : '',
+            altitudeDiffers ? `site altitude ${altitude()}` : ''].filter(Boolean).join(', ');
+        };
+        const difference = describe(incoming.site, site, incoming.altitude, launch?.launchAltitudeM ?? alt);
+        const kept = launch ? `kept ${representative}’s ${describe(site, incoming.site, launch.launchAltitudeM, incoming.altitude)}`
+          : `took no launch site from ${representative}, which stated ${describe(site, incoming.site, alt, incoming.altitude)}`;
+        cautionNote(notes, 'I24.folded-site', `${folded.label} stated ${difference}. The shared configuration ${kept}. Check the launch site before flying.`);
+      }
     }
     return { data: { launch, ...(launchSiteRefused ? { launchSiteRefused: true as const } : {}), longitudeCheck }, notes };
   };
@@ -2892,10 +3096,10 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   // same map. No cause is claimed: none of the 843 readable corpus files carries
   // a non-decimal number, so there is no evidence of what writes one.
   if (unreadable.size > 0) {
-    cautionNote(notes, 'I04.unreadable-numbers', `Could not read ${unreadable.size} number${unreadable.size === 1 ? '' : 's'} in this file, `
-      + 'so the import used its own default instead — check these before trusting any result: '
-      + `${[...unreadable].map(([tag, raw]) => `<${tag}> “${noteField(raw)}”`).join(', ')}. `
-      + 'A number here must be a plain decimal with a period (2.5, not 2,5).');
+    cautionNote(notes, 'I04.unreadable-numbers', `Could not read ${unreadable.size} number${unreadable.size === 1 ? '' : 's'} in this file. `
+      + `Check these fields before trusting any result. ${[...unreadable].map(([tag, raw]) => `<${tag}> “${noteField(raw)}”`).join(', ')}. `
+      + 'The importer keeps a readable value for the same field when available and uses its usual fallback otherwise. '
+      + 'Use a plain decimal with a period, such as 2.5.');
   }
 
   // The part limit (board row 84): refused here, before a motor is matched or the kernel builds anything.
@@ -2987,12 +3191,10 @@ const RKT_EVERY_DELAY = -1;
  * it for a plugged motor through v0.137, and Number() of it is not finite, so
  * xmlNum read it back as 0 s — every chute on ejection then deployed at burnout.
  */
-function rktEjectionDelay(engineSet: XmlElement, num: NumReader): number | 'plugged' | 'every' {
+function rktEjectionDelay(engineSet: XmlElement, num: NumReader): number | 'legacy' {
   const raw = text(engineSet, ':scope > EjectionDelay');
-  if (raw !== null && /^\+?inf/i.test(raw)) return 'plugged';
-  const v = num(engineSet, 'EjectionDelay', 0);
-  if (v === -1) return 'every';
-  return v < 0 ? 'plugged' : v;
+  if (raw !== null && /^\+?inf/i.test(raw)) return 'legacy';
+  return num(engineSet, 'EjectionDelay', NaN);
 }
 
 /**
@@ -3089,6 +3291,8 @@ const readDeploymentEvents = (
   notes: string[],
   num: NumReader,
   units: UnitSelection,
+  serialOf: (el: XmlElement) => string | null,
+  source: string,
   ambiguousSerials?: ReadonlySet<string>,
   diagnostics = newDeploymentNotes(),
 ): Map<string, RktTrigger> => {
@@ -3100,11 +3304,20 @@ const readDeploymentEvents = (
     return own;
   };
   for (const ev of Array.from(scope.querySelectorAll(':scope > SimulationEventList > SimulationEvent, :scope > SimulationEvents > SimulationEvent'))) {
-    const serial = text(ev, ':scope > PartSerialNo');
-    if (!serial || serial === '0' || seen.has(serial) || ambiguous.has(serial)) continue;
-    const node = serialToNode.get(serial);
-    if (!node || (node.type !== 'parachute' && node.type !== 'streamer')) continue;
     if (num(ev, 'Type', 0) === 0) continue;
+    const serial = serialOf(ev);
+    if (!serial || serial === '0') {
+      if (!diagnostics.cautions.has('')) cautionNote(ownNotes(''), 'I11.unmatched-recovery',
+        `${source}: an active recovery event has no usable device serial, so the trigger was ignored. Check the intended deployment before flying.`);
+      continue;
+    }
+    if (seen.has(serial) || ambiguous.has(serial)) continue;
+    const node = serialToNode.get(serial);
+    if (!node) {
+      cautionNote(ownNotes(serial), 'I11.unmatched-recovery', `${source}: recovery event serial “${noteField(serial)}” names no recovery device, so the trigger was ignored. Check the intended deployment before flying.`);
+      ambiguous.add(serial);
+      continue;
+    }
     if (ambiguousSerials?.has(serial)) {
       cautionNote(ownNotes(serial), 'I11.ambiguous-recovery', `Duplicate component serial “${noteField(serial)}” makes this recovery assignment ambiguous; its trigger was ignored. The affected devices keep their design or default deployment, which can open at a different time. Set recovery on each device before flying.`);
       ambiguous.add(serial);
@@ -3508,10 +3721,8 @@ export function exportRkt(input: RktExportInput): string {
       if (Math.abs(nnum(b, 'outerRadius', -2) - or) > 1e-9) continue;
       const wantThickness = a['filled'] === true ? or : nnum(a, 'thickness', -2);
       if (Math.abs(nnum(b, 'thickness', -3) - wantThickness) > 1e-9) continue;
-      // A tube ticked Solid (filled) behind a HOLLOW cone is something else too,
-      // whatever wall it still states: the fold hands it the cone's hollow
-      // construction, and the file reopened it hollow.
-      if (b['filled'] === true && a['filled'] !== true) continue;
+      // The folded length cannot retain the tube's editable Solid (filled) flag.
+      if (b['filled'] === true) continue;
       if (numOpt(b, 'density') !== numOpt(a, 'density')
         || b['materialName'] !== a['materialName']
         || (b['finish'] ?? 'normal') !== (a['finish'] ?? 'normal')) continue;
@@ -3908,7 +4119,7 @@ export function exportRkt(input: RktExportInput): string {
     emit('<BodyTube>');
     common(node, parent, `Inner Tube${suffix}`, { copies });
     emit(`<OD>${nnum(node, 'outerRadius', 0.0095) * RAD}</OD>`);
-    emit(`<ID>${(nnum(node, 'outerRadius', 0.0095) - nnum(node, 'thickness', 0.0005)) * RAD}</ID>`);
+    emit(`<ID>${Math.max(0, nnum(node, 'outerRadius', 0.0095) - nnum(node, 'thickness', 0.0005)) * RAD}</ID>`);
     emit(`<Len>${nnum(node, 'length', 0.07) * LEN}</Len>`);
     emit(`<IsMotorMount>${node['motorMount'] === true ? 1 : 0}</IsMotorMount>`);
     emit(`<MotorDia>${motorDia(node, 0.0095)}</MotorDia>`);
@@ -4002,10 +4213,13 @@ export function exportRkt(input: RktExportInput): string {
         emit('<BodyTube>');
         common(node, parent, 'Body tube');
         emit(`<OD>${nnum(node, 'outerRadius', 0.012) * RAD}</OD>`);
-        // A SOLID tube is RockSim's <ID>0</ID> (the importer reads it back as a
-        // wall as thick as the radius, which is the same solid rod).
+        // RockSim sees a solid rod. Keep the flag and hollow wall for app round trips.
         emit(`<ID>${node['filled'] === true ? 0
-          : (nnum(node, 'outerRadius', 0.012) - kernelNum(node, 'thickness')) * RAD}</ID>`);
+          : Math.max(0, nnum(node, 'outerRadius', 0.012) - kernelNum(node, 'thickness')) * RAD}</ID>`);
+        if (node['filled'] === true) {
+          emit('<mmrsim-filled>true</mmrsim-filled>');
+          emit(`<mmrsim-hollow-wall-mm>${kernelNum(node, 'thickness') * LEN}</mmrsim-hollow-wall-mm>`);
+        }
         emit(`<Len>${axialLength(node) * LEN}</Len>`);
         // Min-diameter: RockSim's BodyTube carries the same mount flag.
         emit(`<IsMotorMount>${node['motorMount'] === true ? 1 : 0}</IsMotorMount>`);
@@ -4077,10 +4291,10 @@ export function exportRkt(input: RktExportInput): string {
         // tube's 12 mm with its 0.3 mm wall), which the context leaves
         // unresolved; any other host it cannot resolve keeps the placeholder.
         const kernelHost = parent?.type === 'bodytube' || parent?.type === 'innertube';
-        const parentInner = ctx.parentInnerRadius ?? (solidHost ? 0 : parent
+        const parentInner = Math.max(0, ctx.parentInnerRadius ?? (solidHost ? 0 : parent
           ? kernelHost ? kernelNum(parent, 'outerRadius') - kernelNum(parent, 'thickness')
             : nnum(parent, 'outerRadius', 0.012) - nnum(parent, 'thickness', 0.0005)
-          : 0.012);
+          : 0.012));
         const od = nnum(node, 'outerRadius', parentInner);
         emit(`<OD>${od * RAD}</OD>`);
         const id = node.type === 'bulkhead' ? 0
@@ -4250,7 +4464,7 @@ export function exportRkt(input: RktExportInput): string {
         emit('<LaunchLug>');
         common(node, parent, 'Launch lug');
         emit(`<OD>${nnum(node, 'outerRadius', 0.0022) * RAD}</OD>`);
-        emit(`<ID>${(nnum(node, 'outerRadius', 0.0022) - nnum(node, 'thickness', 0.0003)) * RAD}</ID>`);
+        emit(`<ID>${Math.max(0, nnum(node, 'outerRadius', 0.0022) - nnum(node, 'thickness', 0.0003)) * RAD}</ID>`);
         emit(`<Len>${nnum(node, 'length', 0.05) * LEN}</Len>`);
         // The clock angle around the body, in RADIANS — desktop's own mapping
         // (rocksim/export/LaunchLugDTO.java:39 setRadialAngle(getAngleOffset()),
@@ -4404,10 +4618,10 @@ export function exportRkt(input: RktExportInput): string {
   emit('<DesignInformation>');
   emit('<RocketDesign>');
   // XML comments carry no RockSim fields. Only mark designs with sibling sets
-  // at the same rotation; ordinary exports retain their existing text.
+  // sharing a blade direction; ordinary exports retain their existing text.
   const repeatedFinAngles = (nodes: ComponentNode[]): boolean => {
     const fins = nodes.filter(n => n.type.endsWith('finset'));
-    return fins.some((n, i) => fins.slice(0, i).some(p => Math.abs(reducePi(nnum(n, 'rotation', 0) - nnum(p, 'rotation', 0))) < 1e-6))
+    return fins.some((n, i) => fins.slice(0, i).some(p => shareFinDirection(n, p)))
       || nodes.some(n => repeatedFinAngles(n.children ?? []));
   };
   if (repeatedFinAngles(stagesIn)) emit('<!-- MMRocket Sim: keep fin rotations -->');
@@ -4588,6 +4802,7 @@ export function exportRkt(input: RktExportInput): string {
           : event === 'burnout' ? shared !== null : event === 'ejectioncharge' && shared !== null;
         // Whole microseconds avoid decimal round-trip drift.
         const written = event === 'burnout' && shared !== null ? Math.max(0, Math.round((delay - shared) * 1e6) / 1e6) : delay;
+        if (!Number.isFinite(written)) throw new Error(`Motor “${noteField(m.designation)}”: .rkt cannot represent its ignition delay. Save as .ork to keep the timer or check the ignition settings on Motors & Configuration before flying.`);
         writtenIgnition.set(id, written);
         if (event === 'burnout' && shared !== null && delay < shared) {
           lostIgnition.add(`“${noteField(m.designation)}” lights ${delay} s after the burnout of the stage below, before that stage separates in RockSim (${shared} s after its burnout), so the .rkt lights it at separation (ignition delay 0).`);
