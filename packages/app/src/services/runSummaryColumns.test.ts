@@ -1,6 +1,8 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
 import type { SimRun } from './simReport.js';
+import { loadRuns } from './simStore.js';
 import { DEFAULT_RUN_COLUMNS, normalizeRunColumns, RUN_SUMMARY_COLUMNS, summaryCell, summaryUnitSuffix } from './runSummaryColumns.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
 
@@ -25,8 +27,19 @@ describe('saved-run summary columns (N058)', () => {
       expect(summaryCell(column, run, INITIAL_UNITS)).toContain('(design estimate; no guide-exit sample)');
       expect(summaryCell(column, { ...run, launchGuideDesignValues: [] }, INITIAL_UNITS)).not.toContain('estimate');
       expect(summaryCell(column, { ...run, launchGuideDesignValues: undefined }, INITIAL_UNITS))
-        .toBe(summaryCell(column, { ...run, launchGuideDesignValues: [] }, INITIAL_UNITS));
+        .toBe(`${summaryCell(column, { ...run, launchGuideDesignValues: [] }, INITIAL_UNITS)} (source not recorded)`);
     }
+  });
+  it('S7b-10 qualifies a stored stability percentage when calibers and provenance are missing', () => {
+    const key = 'online-openrocket.sim-runs.v1';
+    localStorage.setItem(key, JSON.stringify([{ id: 'legacy', launchStaticMarginCal: null, launchStaticMarginPct: 3.5 }]));
+    const [run] = loadRuns();
+    localStorage.removeItem(key);
+
+    const percentage = RUN_SUMMARY_COLUMNS.find(c => c.id === 'launchStaticMarginPct')!;
+    const calibers = RUN_SUMMARY_COLUMNS.find(c => c.id === 'launchStaticMarginCal')!;
+    expect(summaryCell(calibers, run!, INITIAL_UNITS)).toBe('');
+    expect(summaryCell(percentage, run!, INITIAL_UNITS)).toBe('3.5 (source not recorded)');
   });
   it('N032 separates apogee, deployment and load heights from landing drift', () => {
     const units = { ...INITIAL_UNITS, altitude: 'ft', distance: 'km' };

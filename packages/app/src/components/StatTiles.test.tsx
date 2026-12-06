@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DesignStats, FlightStats, RESULT_TILE_METRICS } from './StatTiles.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import type { DeploymentReport, SimRun } from '../services/simReport.js';
+import { loadRuns } from '../services/simStore.js';
 import { testMotor, testResolution } from '../services/autoDelay.testSupport.js';
 
 it('r3 shows both mixed optimum delays in the optional optimal-delay tile', () => {
@@ -187,6 +188,15 @@ describe('FlightStats — the aborted flight must not unmount the app', () => {
     act(() => root.unmount());
     host.remove();
     localStorage.clear();
+  });
+
+  it('S7b-10 qualifies the Static margin tile of a stored run with unknown provenance', () => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ resultTiles: ['staticMargin'] }));
+    localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([GOOD]));
+    const [run] = loadRuns();
+    render(<FlightStats run={run!} />);
+    expect(host.querySelector('.stat-label')?.textContent).toBe('Static margin (source not recorded)');
+    expect(host.querySelector('.stat-value')?.textContent).toMatch(/1\.30\s*cal/);
   });
 
   it('renders every tile in the catalog against a null-valued run', () => {

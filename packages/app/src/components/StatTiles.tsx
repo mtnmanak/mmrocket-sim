@@ -12,6 +12,7 @@ import {
 } from '../services/simReport.js';
 import { recoveryMassTitle, type RecoveryMass } from '../services/recoveryMass.js';
 import { CD_REFERENCE_MACH } from '../services/designCd.js';
+import { guideExitValueSource } from '../services/guideExitValues.js';
 import { UnitChip } from './UnitChip.js';
 
 /** Shared tiered styling: under-stable = red, over-stable = yellow caution. */
@@ -557,7 +558,7 @@ interface TileSpec {
   render: (
     run: SimRun,
     u: { alt: string; vel: string; acc: string; mass: string; stability?: StabilityUnit },
-  ) => { value: string; quantity?: Quantity; unit?: string };
+  ) => { value: string; quantity?: Quantity; unit?: string; qualification?: string };
 }
 
 /** What a tile shows when the kernel produced no number for it. */
@@ -667,8 +668,13 @@ export const RESULT_TILE_METRICS: TileSpec[] = [
   },
   {
     id: 'staticMargin', label: 'Static margin',
-    render: (r, u) =>
-      formatRunStability(r.launchStaticMarginCal, r.launchStaticMarginPct, u.stability),
+    render: (r, u) => {
+      const source = guideExitValueSource(r, 'stability');
+      return {
+        ...formatRunStability(r.launchStaticMarginCal, r.launchStaticMarginPct, u.stability),
+        qualification: source === 'flight sample' || source === 'unavailable' ? undefined : source,
+      };
+    },
   },
   {
     id: 'optimalDelay', label: 'Optimal delay',
@@ -703,7 +709,8 @@ export function FlightStats({ run }: { run: SimRun }) {
       <div className="stat-row" style={{ position: 'relative' }}>
         {shown.map((m) => {
           const v = m.render(run, u);
-          return <Tile key={m.id} label={m.label} value={v.value} quantity={v.quantity} unit={v.unit} />;
+          const label = v.qualification ? `${m.label} (${v.qualification})` : m.label;
+          return <Tile key={m.id} label={label} value={v.value} quantity={v.quantity} unit={v.unit} />;
         })}
         {/* A bare ⚙ at 12 px, top-aligned against a row of tall stat tiles, was
             "almost unnoticeable" (the owner, 2026-08-23). It carries its name now,

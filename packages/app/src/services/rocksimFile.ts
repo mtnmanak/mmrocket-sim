@@ -50,7 +50,7 @@ import type { LayeredOrkFlightConfig, LayeredOrkImportResult } from './orkFile.j
 import { overrideFor, sparsify } from './flightState.js';
 import { deploymentTuple, exportIgnitions } from './foreignConfigLayers.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
-import { refuseOversizedForeignXml } from './foreignPartPrecount.js';
+import { refuseOversizedForeignXml, rocksimStageCount } from './foreignPartPrecount.js';
 import { readAuditMasses } from './preflightAudit.js';
 
 export const MAX_RKT_SIMULATION_RECORDS = 4096;
@@ -435,7 +435,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const fileRocketName = text(design, ':scope > Name');
   const name = fileRocketName ?? 'Imported RockSim rocket';
   const statedStageCount = num(design, 'StageCount', 1);
-  const stageCount = Number.isInteger(statedStageCount) ? Math.max(1, Math.min(3, statedStageCount)) : 1;
+  const stageCount = rocksimStageCount(statedStageCount);
   if (!Number.isInteger(statedStageCount)) cautionNote(notes, 'I04.stage-count', `“${noteField(name)}”: StageCount ${statedStageCount} is not an integer; using the default of 1 stage. Check the imported stages before flying.`);
   /** The name the stage built from RockSim's slot `i` (0 = Stage3Parts, the sustainer) takes. */
   const stageName = (i: number): string => (i === 0 ? 'Sustainer' : stageCount === 2 || i === 1 ? 'Booster' : `Booster ${i}`);

@@ -12,6 +12,7 @@ import { screenEntry } from './catalogueOverlay.js';
 import { MOTOR_DB, findDbMotor } from './motorDb.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
 import { planNewDesign, planImport, resolveImportMotors } from './importApply.js';
+import { simulateFile } from './simulateFile.js';
 import { checkFormatLoss } from './formatLoss.js';
 import { MAX_DESIGN_PARTS } from '../tree/sanitize.js';
 import { catalogueDifferences, clusterCountPatch, componentToPreset, csvToPresets, holdsCatalogueMass, loadCustomPresets, presetPatch, presetsToCsv, saveCustomPresets, type Preset } from './presets.js';
@@ -279,6 +280,51 @@ it.each([-100, 0])('S1b-g4 carries the selected simulation site after motor re-p
   expect(planned.snapshot.launch.latitudeDeg).toBe(45);
   expect(planned.snapshot.launch.longitudeDeg).toBe(-120);
   expect(planned.note.text).not.toContain('No launch site was taken');
+});
+it('S7c-3 flies both host limits after a RockSim simulation re-pick', async () => {
+  const site = (lat: number) => `<LaunchLatitude>${lat}</LaunchLatitude><LaunchLongitude>-120</LaunchLongitude><LaunchAltitude>100</LaunchAltitude>`;
+  const xml = rkt(body, '', `<SimulationResultsList>${sim('', 'UnknownMotor', site(40))}${sim('', 'E15', site(45))}</SimulationResultsList>`);
+  const loaded = importRkt(xml);
+  const simulate = vi.spyOn(OrkRocket.prototype, 'simulate');
+  try {
+    const flown = await simulateFile(new TextEncoder().encode(xml), 'two-sim.rkt', {
+      minTimeStepS: 0.1, maxFlightTimeS: 3, launch: { ...DEFAULT_CONDITIONS, timeStepS: 0.075 }, match: async ref => ({
+        motor: ref.designation === 'UnknownMotor' ? undefined : {
+          label: 'E15', spec: { designation: 'E15', diameter: 0.024, length: 0.07, cgX: 0.035,
+            times: [0, 0.1, 1], thrusts: [0, 30, 0], masses: [0.05, 0.049, 0.03], ejectionDelay: 4 },
+          meta: { label: 'E15' }, ignition: { event: 'automatic', delay: 0 },
+        }, note: '',
+      }),
+    });
+    expect(flown.plan.snapshot.activeConfigId).toBe(loaded.configs?.find(c => c.id !== loaded.chosenConfigId)?.id);
+    expect(flown.plan.snapshot.launch.latitudeDeg).toBe(45);
+    expect(flown.plan.snapshot.launch.maxFlightTimeS).toBe(3);
+    expect(simulate).toHaveBeenLastCalledWith(expect.objectContaining({ maxTime: 3, timeStep: 0.1 }));
+    expect(flown.plan.snapshot.launch.timeStepS).toBe(0.1);
+    expect(flown.timeStepFloor).toEqual({ appStepS: 0.05, flownStepS: flown.plan.snapshot.launch.timeStepS });
+    expect(flown.importNote.text).toContain('flown at 3 s');
+    expect(flown.importNote.text).not.toContain('simulation time step is back');
+  } finally { simulate.mockRestore(); }
+}, 30_000);
+
+it('S7c-b8 discloses a dropped weighing on an inactive .ork configuration in the open receipt', async () => {
+  const loaded = importOrk(ork('<bodytube><motormount><motor configid="a"><designation>E15</designation>'
+    + '<diameter>0.024</diameter><length>0.07</length><delay>4</delay></motor></motormount></bodytube>',
+  '<motorconfiguration configid="a" default="true"><name>Flyable default</name></motorconfiguration>'
+    + '<motorconfiguration configid="b"><name>Motorless preset</name></motorconfiguration>'
+    + '<measuredpadmass configid="a">0.5</measuredpadmass><measuredpadmass configid="b">0.6</measuredpadmass>'));
+  expect(loaded.configs.find(c => c.id === 'b')?.padMassKg).toBe(0.6);
+  const resolved = await resolveImportMotors(loaded, async () => ({ motor: {
+    label: 'E15', spec: { designation: 'E15', diameter: 0.024, length: 0.07, cgX: 0.035,
+      times: [0, 1], thrusts: [0, 0], masses: [0.05, 0.03], ejectionDelay: 4 },
+    meta: { label: 'E15' }, ignition: { event: 'automatic', delay: 0 },
+  }, note: '' }));
+  const plan = planImport(loaded, resolved, { launch: DEFAULT_CONDITIONS, text: { mass: kg => `${kg} kg`, length: String } });
+  expect(plan.snapshot.activeConfigId).toBe('a');
+  expect(Object.values(plan.snapshot.mountMotors)[0]?.padMassKg).toBe(0.5);
+  const dropped = plan.note.group.lines.filter(n => n.kind === 'I16.pad-mass-dropped');
+  expect(dropped).toEqual([{ kind: 'I16.pad-mass-dropped', tier: 'caution',
+    text: expect.stringMatching(/0.6 kg.*Motorless preset.*not kept/) }]);
 });
 it.each([5, 28])('S1b-g6 omits overridden design trigger note %s', type => {
   const loaded = importRkt(rkt(body, `<SimulationEventList>${event(type)}</SimulationEventList>`, `<SimulationResultsList>${sim(event(5, 152.4))}</SimulationResultsList>`));

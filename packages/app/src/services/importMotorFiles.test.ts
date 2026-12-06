@@ -140,6 +140,9 @@ it('round2 imports a large folder and deduplicates a second copy of the collecti
   expect(out.write?.stored).toBe(true);
   expect(out.write?.motors).toHaveLength(1100);
   expect(JSON.parse(localStorage.getItem('online-openrocket.ex-motors.v1')!)).toHaveLength(1100);
+  expect(out.notice).toContain('Imported 1100 EX motors');
+  expect(out.notice).toContain('Skipped 1100 exact repeats');
+  expect(out.noticeTier).toBe('information');
 });
 
 it('round2 imports multiple under-limit files whose combined raw count exceeds 1,024', async () => {

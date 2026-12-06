@@ -81,14 +81,14 @@ export interface SimulateFileResult extends SimulateDesignResult {
   plan: ImportPlan;
   /** The import note App shows after the open. */
   importNote: { text: string; severity: NoticeSeverity };
-}
-
-export interface TimedSimulateFileResult extends SimulateFileResult {
   /**
    * Present when the host raised the browser's Time step setting after import.
    * Both values are requested integration ceilings.
    */
   timeStepFloor?: { appStepS: number; flownStepS: number };
+}
+
+export interface TimedSimulateFileResult extends SimulateFileResult {
   /** Wall time, not CPU: includes event-loop waiting and any host-side lock contention. */
   timing: { parseMs: number; flyMs: number; totalMs: number };
 }
@@ -140,17 +140,11 @@ export async function simulateFile(
 ): Promise<TimedSimulateFileResult> {
   const now = opts.now ?? (() => performance.now());
   const started = now();
-  let imported = await openHeadlessDesign(data, fileName, opts);
+  const imported = await openHeadlessDesign(data, fileName, opts);
   const parsed = now();
-  const appStepS = imported.launch?.timeStepS ?? DEFAULT_TIME_STEP_S;
-  const timeStepFloor = opts.minTimeStepS !== undefined && appStepS < opts.minTimeStepS && !noticeEqual(appStepS, opts.minTimeStepS)
-    ? { appStepS, flownStepS: opts.minTimeStepS } : undefined;
-  if (timeStepFloor) {
-    imported = { ...imported, launch: { ...imported.launch, timeStepS: timeStepFloor.flownStepS } };
-  }
   const out = await simulateImported(imported, opts);
   const finished = now();
-  return { ...out, ...(timeStepFloor ? { timeStepFloor } : {}), timing: { parseMs: parsed - started, flyMs: finished - parsed, totalMs: finished - started } };
+  return { ...out, timing: { parseMs: parsed - started, flyMs: finished - parsed, totalMs: finished - started } };
 }
 
 /**
@@ -161,7 +155,8 @@ export async function simulateFile(
  */
 export async function planHeadlessImport(
   imported: ImportedDesign,
-  opts: Pick<SimulateFileOptions, 'signal' | 'match' | 'network' | 'units' | 'launch' | 'mountName' | 'boundNumberedMountName'> = {},
+  opts: Pick<SimulateFileOptions, 'signal' | 'match' | 'network' | 'units' | 'launch' | 'mountName' | 'boundNumberedMountName' | 'minTimeStepS'>
+    & { hostSetsMaxFlightTime?: boolean } = {},
 ): Promise<ImportPlan> {
   const { signal } = opts;
   // 'allow' is the app's own curve path with the caller's signal on the
@@ -187,7 +182,8 @@ export async function planHeadlessImport(
   // merged onto the panel's, the configuration to open, the import note.
   return planImport(imported, resolved, {
     launch: opts.launch ?? DEFAULT_CONDITIONS, text: statedWeightTextFor(opts.units ?? INITIAL_UNITS), units: opts.units, headless: true,
-    mountName: opts.mountName, boundNumberedMountName: opts.boundNumberedMountName,
+    mountName: opts.mountName, boundNumberedMountName: opts.boundNumberedMountName, hostSetsMaxFlightTime: opts.hostSetsMaxFlightTime,
+    minTimeStepS: opts.minTimeStepS,
   });
 }
 
@@ -200,23 +196,29 @@ export async function simulateImported(
   imported: ImportedDesign, opts: SimulateFileOptions = {},
 ): Promise<SimulateFileResult> {
   const limit = opts.maxFlightTimeS === undefined ? undefined : flownMaxFlightTimeS(opts);
-  const changedLimit = limit !== undefined && !noticeEqual(flownMaxFlightTimeS(imported.launch ?? {}), limit);
-  if (opts.maxFlightTimeS !== undefined) {
+  if (limit !== undefined) {
     // The host supplies the flown limit; the panel's intermediate clamp and
     // its edit instructions do not describe this operation.
     const clamps = new Set(imported.noteTiers?.filter(line => line.kind === 'I25.clamped'
       && line.text.includes('Maximum flight time field')).map(line => line.text));
     imported = { ...imported, notes: imported.notes.filter(text => !clamps.has(text)),
-      noteTiers: imported.noteTiers?.filter(line => !clamps.has(line.text)),
-      launch: { ...imported.launch, maxFlightTimeS: limit } };
+      noteTiers: imported.noteTiers?.filter(line => !clamps.has(line.text)) };
   }
-  const plan = await planHeadlessImport(imported, opts);
+  const plan = await planHeadlessImport(imported, { ...opts, hostSetsMaxFlightTime: limit !== undefined });
   const { tree, mountMotors, launch, measured, savedConfigs, activeConfigId } = plan.snapshot;
+  // The plan may choose a different configuration and replace the file's launch settings.
+  const appStepS = launch.timeStepS ?? DEFAULT_TIME_STEP_S;
+  const fileLimit = flownMaxFlightTimeS(launch);
+  if (opts.minTimeStepS !== undefined && appStepS < opts.minTimeStepS) launch.timeStepS = opts.minTimeStepS;
+  if (limit !== undefined) launch.maxFlightTimeS = limit;
+  const flownStepS = launch.timeStepS ?? DEFAULT_TIME_STEP_S;
+  const timeStepFloor = flownStepS > appStepS ? { appStepS, flownStepS } : undefined;
+  const effectiveLimit = flownMaxFlightTimeS(launch);
   const limitNote = (flown: boolean) => {
-    if (!changedLimit) return;
+    if (noticeEqual(fileLimit, effectiveLimit)) return;
     const text = flown
-      ? `This API overrides the file's Maximum flight time; flown at ${noticeNumber(limit!, 6)} s.`
-      : `This API uses a Maximum flight time of ${noticeNumber(limit!, 6)} s instead of the file's setting. The flight was refused.`;
+      ? `This API overrides the file's Maximum flight time; flown at ${noticeNumber(effectiveLimit, 6)} s.`
+      : `This API uses a Maximum flight time of ${noticeNumber(effectiveLimit, 6)} s instead of the file's setting. The flight was refused.`;
     plan.note = { ...plan.note, text: `${plan.note.text}\n${text}`,
       group: { ...plan.note.group, lines: [...plan.note.group.lines, infoLine(text)] } };
   };
@@ -230,7 +232,7 @@ export async function simulateImported(
         return opts.network === 'allow' ? publishedExitSync(id) : null;
       }) });
     limitNote(true);
-    return { ...out, plan, importNote: plan.note };
+    return { ...out, plan, importNote: plan.note, ...(timeStepFloor ? { timeStepFloor } : {}) };
   } catch (e) {
     // The import note is often the reason ("matched no motor in the motor
     // database"), so a refusal carries it.

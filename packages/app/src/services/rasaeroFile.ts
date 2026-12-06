@@ -71,6 +71,7 @@ import type { Cdx1StageFigures } from './cdx1StageFigures.js';
  */
 
 const IN = 39.37; // inches per meter (the desktop's OPENROCKET_TO_RASAERO_LENGTH)
+const doubleWedgeTrailingEdge = (rootM: number, tipM: number, leM: number): number => (rootM + tipM) / 2 - leM;
 const FT = 3.28084;
 const LB = 2.20462262;
 const MPH = 2.23694; // mph per m/s (the desktop's OPENROCKET_TO_RASAERO_SPEED)
@@ -554,7 +555,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         // <FX3> is a stale UI leftover — measured on a tester file, the true TE
         // (32.669 mm) equals (Chord+TipChord)/2 − FX1 exactly while its FX3
         // (0.465 in) matches nothing.
-        const te = (rootChord + tipChord) / 2 - fx1 / IN;
+        const te = doubleWedgeTrailingEdge(rootChord, tipChord, fx1 / IN);
         if (te > 0) fin['airfoilTeDiamond'] = te;
       }
     } else {
@@ -2334,6 +2335,73 @@ const cdx1FormatNumber = (v: number): string => {
   return s === '-0' ? '0' : s;
 };
 
+const cdx1FinLengthText = (lengthM: number): string => cdx1FormatNumber(lengthM * IN);
+
+/** Trapezoid planform of a fin set (m), or null when it has none. */
+function finPlanform(fin: ComponentNode): { root: number; tip: number; sweep: number; height: number } | null {
+  if (fin.type === 'trapezoidfinset') {
+    return {
+      root: nnum(fin, 'rootChord', 0.05),
+      tip: nnum(fin, 'tipChord', 0.03),
+      // A blank sweep flies the kernel's 20 mm (kernelNum); this wrote 0.
+      sweep: kernelNum(fin, 'sweep'),
+      height: nnum(fin, 'height', 0.03),
+    };
+  }
+  if (fin.type === 'freeformfinset') {
+    // Exact conversion for trapezoid-shaped outlines — including the ones
+    // our own importer synthesizes for fins on transitions/boat tails.
+    // No outline flies FreeformFinSet's own (KERNEL_DEFAULT_FIN_POINTS), a
+    // trapezoid; this read none, and refused the fin set.
+    const pts = Array.isArray(fin['points']) ? fin['points'] as [number, number][] : KERNEL_DEFAULT_FIN_POINTS;
+    const eps = 1e-9;
+    const flat = (v: number) => Math.abs(v) < eps;
+    if (pts.length === 4 && flat(pts[0]![1]) && flat(pts[3]![1])
+        && Math.abs(pts[1]![1] - pts[2]![1]) < eps && pts[1]![1] > 0
+        && pts[2]![0] >= pts[1]![0] - eps) {
+      return {
+        root: pts[3]![0] - pts[0]![0],
+        tip: pts[2]![0] - pts[1]![0],
+        sweep: pts[1]![0] - pts[0]![0],
+        height: pts[1]![1],
+      };
+    }
+    if (pts.length === 3 && flat(pts[0]![1]) && flat(pts[2]![1]) && pts[1]![1] > 0) {
+      return {
+        root: pts[2]![0] - pts[0]![0],
+        tip: 0,
+        sweep: pts[1]![0] - pts[0]![0],
+        height: pts[1]![1],
+      };
+    }
+  }
+  return null;
+}
+
+export function cdx1DoubleWedgeLosesTrailingEdge(fin: ComponentNode, te: number | undefined): boolean {
+  const plan = finPlanform(fin);
+  if (!plan) return false;
+  const leM = nnum(fin, 'airfoilLeDiamond', 0);
+  const reopened = doubleWedgeTrailingEdge(
+    Number(cdx1FinLengthText(plan.root)) / IN,
+    Number(cdx1FinLengthText(plan.tip)) / IN,
+    Number(cdx1FinLengthText(leM)) / IN,
+  );
+  if (!(reopened > 0)) return te !== undefined;
+  // Field presence follows the rounded file. Compare positive values against
+  // the design geometry so ordinary output precision leaves a match quiet.
+  return te === undefined || te === 0 || Math.abs(te - doubleWedgeTrailingEdge(plan.root, plan.tip, leM)) > 1e-9;
+}
+
+function cdx1PressureText(pressureHPa: number): string {
+  const inHg = pressureHPa / INHG;
+  const rounded = cdx1FormatNumber(inHg);
+  const reopenedHPa = Number(rounded) * INHG;
+  const [low, high] = PAD_PRESSURE_HPA_RANGE;
+  // Use more digits if the usual rounding would make a valid pressure unreadable.
+  return pressureHPa >= low && pressureHPa <= high && (reopenedHPa < low || reopenedHPa > high) ? String(inHg) : rounded;
+}
+
 /** Exactly the hardware pairs the writer can represent, including its precision. */
 const cdx1HardwareOf = (tubes: ComponentNode[]): { guide: ComponentNode | undefined; shoes: ComponentNode[] } => {
   const positiveField = (value: number): boolean => Number.isFinite(value) && Number(cdx1FormatNumber(value)) > 0;
@@ -2620,47 +2688,6 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
 
   let locM = 0; // running absolute location (nose tip origin)
 
-  /** Trapezoid planform of a fin set (m), or null when it has none. */
-  const finPlanform = (fin: ComponentNode): { root: number; tip: number; sweep: number; height: number } | null => {
-    if (fin.type === 'trapezoidfinset') {
-      return {
-        root: nnum(fin, 'rootChord', 0.05),
-        tip: nnum(fin, 'tipChord', 0.03),
-        // A blank sweep flies the kernel's 20 mm (kernelNum); this wrote 0.
-        sweep: kernelNum(fin, 'sweep'),
-        height: nnum(fin, 'height', 0.03),
-      };
-    }
-    if (fin.type === 'freeformfinset') {
-      // Exact conversion for trapezoid-shaped outlines — including the ones
-      // our own importer synthesizes for fins on transitions/boat tails.
-      // No outline flies FreeformFinSet's own (KERNEL_DEFAULT_FIN_POINTS), a
-      // trapezoid; this read none, and refused the fin set.
-      const pts = Array.isArray(fin['points']) ? fin['points'] as [number, number][] : KERNEL_DEFAULT_FIN_POINTS;
-      const eps = 1e-9;
-      const flat = (v: number) => Math.abs(v) < eps;
-      if (pts.length === 4 && flat(pts[0]![1]) && flat(pts[3]![1])
-          && Math.abs(pts[1]![1] - pts[2]![1]) < eps && pts[1]![1] > 0
-          && pts[2]![0] >= pts[1]![0] - eps) {
-        return {
-          root: pts[3]![0] - pts[0]![0],
-          tip: pts[2]![0] - pts[1]![0],
-          sweep: pts[1]![0] - pts[0]![0],
-          height: pts[1]![1],
-        };
-      }
-      if (pts.length === 3 && flat(pts[0]![1]) && flat(pts[2]![1]) && pts[1]![1] > 0) {
-        return {
-          root: pts[2]![0] - pts[0]![0],
-          tip: 0,
-          sweep: pts[1]![0] - pts[0]![0],
-          height: pts[1]![1],
-        };
-      }
-    }
-    return null;
-  };
-
   /**
    * `aftOfParentM`: body length aft of `parent` that RASAero measures the fin
    * from too — non-zero only for a booster built from several tubes (see the
@@ -2706,15 +2733,15 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     // desktop exporter write one, and RASAero's parser is rigid.
     emit('<Fin>');
     emit(`<Count>${count}</Count>`);
-    emit(`<Chord>${fmt(plan.root * IN)}</Chord>`);
+    emit(`<Chord>${cdx1FinLengthText(plan.root)}</Chord>`);
     emit(`<Span>${fmt(plan.height * IN)}</Span>`);
     emit(`<SweepDistance>${fmt(plan.sweep * IN)}</SweepDistance>`);
-    emit(`<TipChord>${fmt(plan.tip * IN)}</TipChord>`);
+    emit(`<TipChord>${cdx1FinLengthText(plan.tip)}</TipChord>`);
     emit(`<Thickness>${fmt(nnum(fin, 'thickness', 0.003) * IN)}</Thickness>`);
     emit(`<LERadius>${section ? fmt(nnum(fin, 'finLeRadius', 0) * IN) : '0'}</LERadius>`);
     emit(`<Location>${fmt(locIn)}</Location>`);
     emit(`<AirfoilSection>${section ?? (cs === 'airfoil' ? 'Subsonic NACA' : cs === 'rounded' ? 'Rounded' : 'Square')}</AirfoilSection>`);
-    emit(`<FX1>${section ? fmt(nnum(fin, 'airfoilLeDiamond', 0) * IN) : '0'}</FX1>`);
+    emit(`<FX1>${section ? cdx1FinLengthText(nnum(fin, 'airfoilLeDiamond', 0)) : '0'}</FX1>`);
     emit(`<FX3>${fin['airfoilSection'] === 'hexagonal' ? fmt(nnum(fin, 'airfoilTeDiamond', 0) * IN) : '0'}</FX3>`);
     emit('</Fin>');
   };
@@ -3119,7 +3146,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   const padTempK = padAir(launch ?? {}).temperatureK;
   emit('<LaunchSite>');
   emit(`<Altitude>${fmt((launch?.launchAltitudeM ?? 0) * FT)}</Altitude>`);
-  emit(`<Pressure>${launch ? (launch.pressureHPa != null ? fmt(launch.pressureHPa / INHG) : '0') : '29.92'}</Pressure>`);
+  emit(`<Pressure>${launch ? (launch.pressureHPa != null ? cdx1PressureText(launch.pressureHPa) : '0') : '29.92'}</Pressure>`);
   emit(`<RodAngle>${fmt(launch?.launchRodAngleDeg ?? 0)}</RodAngle>`);
   emit(`<RodLength>${launch?.launchRodLengthM != null ? fmt(launch.launchRodLengthM * FT) : '10'}</RodLength>`);
   emit(`<Temperature>${fmt((padTempK - 273.15) * 9 / 5 + 32)}</Temperature>`);
@@ -3168,7 +3195,8 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   // empty element, which is what RASAero writes for "unset".
   if (machAlt && machAlt.length > 0) {
     emit('<MachAlt>');
-    for (const [mach, altM] of machAlt) emit(`<Item>${fmt(mach)}, ${fmt(altM * FT)}</Item>`);
+    // Mach is the reader's deduplication key. Preserve the full key on save.
+    for (const [mach, altM] of machAlt) emit(`<Item>${mach}, ${fmt(altM * FT)}</Item>`);
     emit('</MachAlt>');
   } else {
     emit('<MachAlt></MachAlt>');

@@ -11,7 +11,7 @@ import { exportIgnitions } from './foreignConfigLayers.js';
 import { DEFAULT_CONDITIONS, DEFAULT_MAX_FLIGHT_TIME_S, DEFAULT_TIME_STEP_S, flownRodAimDeg, type LaunchConditions } from './launchConditions.js';
 import type { MeasuredFigures, OrkExportFlightData, OrkExportMotor } from './orkFile.js';
 import { exportRkt, rktPackedChuteSize, rktRecoveryCount, type RktPartInfo } from './rocksimFile.js';
-import { cdx1EngineSlots, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, rasaeroManufacturerAbbrev } from './rasaeroFile.js';
+import { cdx1DoubleWedgeLosesTrailingEdge, cdx1EngineSlots, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, rasaeroManufacturerAbbrev } from './rasaeroFile.js';
 import { nozzleExportNotes } from './nozzleExport.js';
 import { windProfileSaveNotes } from './windProfile.js';
 import { designProvenanceLossNotes } from './designProvenance.js';
@@ -74,15 +74,10 @@ const has = (n: ComponentNode, ...keys: string[]) => keys.some(k => n[k] !== und
 const nonzero = (n: ComponentNode, ...keys: string[]) => keys.some(k => num(n, k, 0) !== 0);
 const named = (n: ComponentNode) => `“${noteField(nameOr(n, n.type))}”`;
 function losesTrailingEdge(n: ComponentNode): boolean {
-  const te = num(n, 'airfoilTeDiamond', 0);
-  if (te === 0 || n['airfoilSection'] === 'hexagonal') return false;
-  if (n['airfoilSection'] !== 'doublewedge') return true;
-  const pts = n['points'] as [number, number][] | undefined;
-  const root = n.type === 'freeformfinset' && pts?.length ? pts.at(-1)![0] - pts[0]![0] : num(n, 'rootChord', 0.05);
-  const tip = n.type === 'freeformfinset' && pts?.length ? (pts.length === 4 ? pts[2]![0] - pts[1]![0] : 0) : num(n, 'tipChord', 0.03);
-  // Compare the editable geometric inputs, not kernel floats. Four decimal
-  // inches are the writer's precision; this tolerance only removes arithmetic noise.
-  return Math.abs(te - ((root + tip) / 2 - num(n, 'airfoilLeDiamond', 0))) > 1e-9;
+  const te = numOpt(n, 'airfoilTeDiamond');
+  if (n['airfoilSection'] === 'hexagonal') return false;
+  if (n['airfoilSection'] !== 'doublewedge') return (te ?? 0) !== 0;
+  return cdx1DoubleWedgeLosesTrailingEdge(n, te);
 }
 /**
  * WHETHER A READER MATCHING ONLY THE MOTOR'S NAME CAN LAND ON ANOTHER MOTOR —
@@ -124,29 +119,11 @@ function nodesOf(tree: RocketTree): ComponentNode[] {
 export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): FormatLossReport {
   const losses: string[] = [];
   losses.push(...designProvenanceLossNotes(input.tree, format));
-  const documentMaterials = cleanDocumentMaterials((input.tree as FlightTree).documentMaterials);
-  if (documentMaterials.length) {
-    // CDX1 carries no materials. RockSim carries part materials, but omits
-    // fillets, rail buttons and protuberances. Compare fields, not picker options.
-    const key = (kind: string, name: string, density: number) => JSON.stringify([kind, name.replaceAll('|', ' ').trim(), density]);
-    const carried = new Set<string>();
-    if (format === 'rkt') for (const node of nodesOf(input.tree)) {
-      if (['stage', 'railbutton', 'protuberance'].includes(node.type)) continue;
-      const slots: readonly (readonly [string, string, string])[] = node.type === 'parachute'
-        ? [['surface', 'surfaceMaterialName', 'surfaceDensity'], ['line', 'lineMaterialName', 'lineDensity']]
-        : node.type === 'streamer' ? [['surface', 'surfaceMaterialName', 'surfaceDensity']]
-          : node.type === 'shockcord' ? [['line', 'lineMaterialName', 'lineDensity']]
-            : [['bulk', 'materialName', 'density']];
-      for (const [kind, nameKey, densityKey] of slots) {
-        const name = node[nameKey], density = numOpt(node, densityKey);
-        if (typeof name === 'string' && density !== undefined) carried.add(key(kind, name, density));
-      }
-    }
-    const count = documentMaterials.filter(m => !carried.has(key(m.kind, m.name, m.density))).length;
-    if (count) losses.push(count === 1
-      ? '1 document material is not saved; use .ork to keep it.'
-      : `${count} document materials are not saved; use .ork to keep them.`);
-  }
+  // Part materials in RockSim do not preserve the reusable document list.
+  const count = cleanDocumentMaterials((input.tree as FlightTree).documentMaterials).length;
+  if (count) losses.push(count === 1
+    ? '1 document material is not saved; use .ork to keep it.'
+    : `${count} document materials are not saved; use .ork to keep them.`);
   let refused: string | null = null;
   try {
     // Geometry/motor refusals and the writer's existing notes stay owned by the
