@@ -4479,6 +4479,13 @@ describe('ORK r4 scalar setter replay', () => {
   const part = (xml: string) => importOrk(wrap(xml));
   const node = (r: ReturnType<typeof importOrk>) => r.tree.components[0]!.children![0]!.children![0]!;
 
+  it('omits a saved EX motor note whose raw line exceeds 65,536 characters', () => {
+    const text = 'x'.repeat(65537);
+    const { notes } = importOrk(wrap('', `<mmrexmotornotes>${text}</mmrexmotornotes>`));
+    expect(notes).toContain('…1 more notes not shown');
+    expect(notes).not.toContain(text.slice(0, 65536));
+  });
+
   it.each(['airfoil', 'rounded'])('r4 review retains %s after an unknown cross section', value => {
     const r = part(`<freeformfinset><crosssection>${value}</crosssection><crosssection>bad</crosssection></freeformfinset>`);
     expect(node(r)['crossSection']).toBe(value);

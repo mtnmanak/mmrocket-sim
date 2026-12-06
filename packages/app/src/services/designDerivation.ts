@@ -202,9 +202,10 @@ export function provenanceKeyOf(a: {
     refusedMountIds: a.refusedMountIds,
     tree,
     // Automatic magnitudes already enter physicsKey. Capture relative shares too,
-    // from this flight's resolved copy, never a later library lookup.
+    // from this flight's resolved copy, never a later library lookup. Order
+    // assignments by code unit first so collating-equal IDs have a stable order.
     physicsKey: a.physicsKey + (a.aero.aeroMode === 'classic' && !a.aero.effectiveKbf
-      ? '' : nozzleShareKeyOf(tree, assigned, a.refusedMountIds)),
+      ? '' : nozzleShareKeyOf(tree, [...assigned].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0), a.refusedMountIds)),
     assigned,
     hardwareDeltaKg: a.hardwareDeltaKg,
     launch: a.launch,

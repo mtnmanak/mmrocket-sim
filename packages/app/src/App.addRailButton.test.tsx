@@ -5,7 +5,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { App } from './App.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
+import { DEFAULT_CONDITIONS } from './services/launchConditions.js';
+import { RAIL_BUTTON_AFT_GAP } from './services/railButtonPlacement.js';
 import type { SessionState } from './services/session.js';
+import { positionOf, startFromPosition } from './tree/position.js';
 
 /**
  * "+ Add to Body tube" → "• Rail button", in the whole App (Eric, 2026-09-30:
@@ -66,14 +69,15 @@ function expectTreeFocus(host: HTMLElement): void {
   expect(host.querySelectorAll('[role="treeitem"][tabindex="0"]')).toHaveLength(1);
 }
 
-/** The starter rocket with its C6 on, and a Rail button added to its Body tube from the Add menu. */
-async function addRailButton(): Promise<HTMLElement> {
+/** Add to the restored design, or to the starter rocket with its C6 on. */
+async function addRailButton(session?: SessionState): Promise<HTMLElement> {
+  if (session) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
   mounted.push({ root, host });
   await act(async () => { root.render(<PrefsProvider><App /></PrefsProvider>); });
-  await waitFor(() => Object.keys(stored().mountMotors ?? {}).length > 0, 'the starter motor to be autosaved');
+  if (!session) await waitFor(() => Object.keys(stored().mountMotors ?? {}).length > 0, 'the starter motor to be autosaved');
   const row = [...host.querySelectorAll<HTMLElement>('[role="treeitem"]')]
     .find((r) => r.querySelector('.tree-label')?.textContent === 'Body tube')!;
   await act(async () => { row.click(); });
@@ -104,6 +108,18 @@ afterEach(async () => {
 });
 
 describe('a Rail button added from the Add menu', () => {
+  it('places the pair by the tube when the loaded mass is zero', async () => {
+    const length = 0.4;
+    await addRailButton({ tree: { name: 'Zero mass', components: [
+      { type: 'stage', id: 'stage', overrideMass: 0, overrideSubcomponentsMass: true,
+        children: [{ type: 'bodytube', id: 'tube', name: 'Body tube', length, outerRadius: 0.025, thickness: 0.001 }] },
+    ] }, mountMotors: {}, launch: DEFAULT_CONDITIONS, savedAt: Date.now() });
+    const [added] = railButtons();
+    expect(added!['instanceCount']).toBe(2);
+    expect(startFromPosition(positionOf(added!), 0, length)).toBeCloseTo(length / 2, 8);
+    expect(added!['instanceSeparation']).toBeCloseTo(length / 2 - RAIL_BUTTON_AFT_GAP, 8);
+  }, 30000);
+
   it('selects the parent on Undo and the restored part on Redo, with keyboard and properties usable', async () => {
     const host = await addRailButton();
     const selectedLabel = () => host.querySelector('[role="treeitem"][aria-selected="true"] .tree-label')?.textContent;

@@ -5118,7 +5118,7 @@ export function App() {
                       stageMotors(t, assigned, refusedMountIds), publishedExit).tree, assigned, effectiveKbf, effectiveSupersonic, hybrid: effectiveHybrid,
                     measuredDryMassKg: measured.massKg, primaryMountId, currentSetKey,
                   }), { reset: () => {}, build: KERNEL_HANDLES.build });
-                  if ('error' in b || b.motorFailures.length > 0) return null;
+                  if ('error' in b || b.motorFailures.length > 0 || !hasLoadedCg(b.info)) return null;
                   return {
                     rocketLength: b.info.length,
                     cg: b.info.cg,

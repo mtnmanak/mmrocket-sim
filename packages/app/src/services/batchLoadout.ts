@@ -204,6 +204,7 @@ export function candidateDelayText(run: LaunchDelayEvidence & Pick<SimRun, 'dela
   let shown: readonly { mountId: string; mountName: string; ignition?: 'never' }[];
   if (mounts) {
     shown = namedBatchMounts(mounts).filter(m => batch ? m.role === 'candidate' : m.role !== 'empty');
+    if (batch && shown.length > 1 && !resolution) return mode === 'details' ? null : 'Per-mount delays unavailable';
     const unlit = shown.some(m => m.ignition === 'never');
     if (!batch && shown.every(m => m.ignition === 'never')) {
       return field === 'flownDelay' && mode !== 'details' ? 'Did not ignite' : null;

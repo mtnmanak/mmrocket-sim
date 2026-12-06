@@ -1924,8 +1924,9 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     let size = 0;
     let shown = 0;
     for (const line of lines) {
+      if (shown >= 64 || line.length > 65536) break;
       const safe = noteField(line);
-      if (shown >= 64 || size + safe.length > 65536) break;
+      if (size + safe.length > 65536) break;
       notes.push(safe);
       size += safe.length;
       shown++;

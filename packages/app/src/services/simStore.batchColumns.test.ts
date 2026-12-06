@@ -198,8 +198,13 @@ it('r2 exports the scope of the installed count without changing its numeric col
 it('round trips complete batch evidence and drops a bad vector without repairing it', () => {
   addRuns([row('new', { batch: true, batchMounts: mounts }), row('legacy', { batch: true })]);
   expect(loadRuns().map(r => r.batchMounts)).toEqual([mounts, undefined]);
+  const bad = row('bad', { batch: true, batchMounts: [mounts[0]!, { ...mounts[1]!, count: 0 }] });
+  const table = runsToTable([bad, { ...bad, batch: false }]);
+  const columns = ['Designation', 'Batch candidate mount', 'Other motors', 'Motor count scope'];
+  expect(table.rows.map(cells => columns.map(label => cells[table.headers.indexOf(label)])))
+    .toEqual([['M1780NT', '', '', 'candidate group'], ['M1780NT', '', '', 'scope unknown']]);
   localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([
-    row('bad', { batch: true, batchMounts: [mounts[0]!, { ...mounts[1]!, count: 0 }] }), row('good', { batchMounts: mounts }),
+    bad, row('good', { batchMounts: mounts }),
   ]));
   const loaded = loadRuns();
   expect(loaded.map(r => r.id)).toEqual(['bad', 'good']);

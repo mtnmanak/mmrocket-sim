@@ -2175,6 +2175,36 @@ it('J23-N a loaded batch row matches single Launch on a blank automatic stage', 
   expect(tree.components[0]!['nozzleExitDiameter']).toBeUndefined();
 }, 30000);
 
+it('gives Batch and Launch the same nozzle share key for either order of collating-equal mount ids', async () => {
+  const ids = ['z', 'z\u00ad'];
+  const tree = rocket({ sideMount: true, nozzleExitDiameter: 0.03 });
+  motorMounts(tree).forEach((mount, i) => { mount.id = ids[i]!; });
+  const motors = [loadedMotor('a', 'E20'), loadedMotor('b', 'E22')];
+  const exits: Record<string, number> = { a: 0.01, b: 0.02 };
+  const fetchSpec = fetchFrom(Object.fromEntries(motors.map(m => [m.meta.motorId!, m.spec])));
+  const keys = [];
+  for (const order of [[0, 1], [1, 0]]) {
+    const assigned = order.map(i => [ids[i]!, motors[i]!] as const);
+    const mountMotors = Object.fromEntries(assigned);
+    const mounts = assigned.map(([id]) => ({ ...MOUNT, id }));
+    const target = mounts[1]!;
+    const motorId = mountMotors[target.id]!.meta.motorId!;
+    const { rows } = await sweep(input(tree, {
+      mounts, target, candidates: [entry(motorId, 'Acme', mountMotors[target.id]!.spec.designation, '5')],
+      autoDelay: false, assignedMountMotors: mountMotors,
+      assignedMotors: Object.fromEntries(assigned.map(([id, m]) => [id, m.spec])),
+      assignedMotorIds: Object.fromEntries(assigned.map(([id, m]) => [id, m.meta.motorId])),
+    }), { fetchSpec, nozzleFor: nozzles(exits) });
+    expect(rows[0]?.error).toBeUndefined();
+    const launch = await simulateDesign(designState(tree, mountMotors), {
+      aero: provenanceAero, publishedExit: id => exits[id] ?? null, yieldToUi: noYield,
+    });
+    expect(rows[0]?.run?.designKey).toBe(launch.run.designKey);
+    keys.push(launch.run.designKey);
+  }
+  expect(keys[0]).toEqual(keys[1]);
+}, 30000);
+
 it('J23N r5 Batch candidates and companions use the same live EX library definition', async () => {
   const ex = { ...parseEng('G100 18 70 5 0.01 0.025 Home\n0 0\n0.1 100\n1 0\n')[0]!, exitDiameterM: 0.008 };
   const updated = { ...ex, exitDiameterM: 0.012 };

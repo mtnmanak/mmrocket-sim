@@ -42,7 +42,7 @@ describe('batch loadout evidence', () => {
   });
   it('r3 discards malformed mixed delay evidence and labels unavailable fixed advice', () => {
     const run = { motorConfig: 'mixed 2+2', batchMounts: [mount(1, 'candidate'), mount(2, 'candidate')] };
-    expect(candidateDelayText({ ...run, delayResolution: {} as never }, 'flownDelay', String)).toBeNull();
+    expect(candidateDelayText({ ...run, delayResolution: {} as never }, 'flownDelay', String)).toBe('Per-mount delays unavailable');
     const delayResolution = testResolution([['m1', testMotor(false, 5)], ['m2', testMotor(false, 7)]], [5, 7]);
     expect(candidateDelayText({ ...run, delayResolution }, 'rawOptimum', String))
       .toBe('75mm MMT 1: unavailable; 75mm MMT 2: unavailable');
@@ -68,6 +68,10 @@ describe('batch loadout evidence', () => {
     const run = { batch: true, motorConfig: 'single', batchMounts: [mount(1, 'candidate'), mount(2, 'candidate')], delayResolution };
     for (const field of ['flownDelay', 'rawOptimum', 'recommendedDelay'] as const) {
       expect(candidateDelayText(run, field, String), field).toBe('75mm MMT 1: 9; 75mm MMT 2: 10');
+      const withoutVector = { ...run, delayResolution: undefined };
+      expect(candidateDelayText(withoutVector, field, String), field).toBe('Per-mount delays unavailable');
+      expect(candidateDelayText(withoutVector, field, String, 'workbook'), field).toBe('Per-mount delays unavailable');
+      expect(candidateDelayText(withoutVector, field, String, 'details'), field).toBeNull();
     }
     expect(candidateDelayText({ ...run, batch: undefined }, 'flownDelay', String)).toBe('75mm MMT 1: 9; 75mm MMT 2: 10');
   });

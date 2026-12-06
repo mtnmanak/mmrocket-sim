@@ -36,6 +36,17 @@ const site = (y: number, peak = 100, burn = 2): ThrustSite => ({
 });
 
 describe('row 127 thrust balance', () => {
+  it('omits thrust warnings when the delayed off-axis motor never ignites', () => {
+    const motor = balanceMotor();
+    motor.ignition = { event: 'launch', delay: 5 };
+    const tree = balanceTree(2);
+    const motors = entries([motor]);
+    const result = { events: [{ type: 'SIM_ABORT', cause: 'NO_MOTORS_FIRED', time: 0 }],
+      branches: [] } as unknown as FlightResult;
+    expect(asymmetricThrustWarnings(tree, motors)[0]?.message).toContain('Firing then: Mount 1.');
+    expect(asymmetricThrustWarnings(tree, motors, result)).toEqual([]);
+  });
+
   it.each([[1.55, null, [0, 1.2, 2]], [1.49, [1.49, 2], [0, 1, 1.6, 2]], [1.2, [1.2, 2], [0, 1, 1.6, 2]]] as const)(
     'A25:4-2 splits lone-burn intervals at separation %s between samples', (separation, expected, times) => {
       const sites = [site(-0.2), site(0.2)];

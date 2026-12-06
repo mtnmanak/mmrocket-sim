@@ -122,6 +122,8 @@ export function asymmetricThrustWarnings(
   const dimensions = Object.fromEntries([...installed].map(([id, m]) => [id, m.spec]));
   const allSites: ThrustSite[] = [];
   const events = [...(result?.events ?? []), ...(result?.branches ?? []).flatMap(b => b.events)];
+  if (events.some(e => e.type === 'SIM_ABORT' && e.cause === 'NO_MOTORS_FIRED')
+    && !events.some(e => e.type === 'IGNITION')) return [];
   const serial = stages(tree);
   // ParallelStage.isLaunchStage is true even when attached to an upper core stage.
   const stageOf = new Map<string, ComponentNode | undefined>();
