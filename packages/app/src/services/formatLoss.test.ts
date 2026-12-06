@@ -284,8 +284,8 @@ const line = (format: LossyFormat, data: FormatLossInput, text: string) =>
 /**
  * Board Tier 2, "A RASAero save still drops a strap-on, or a pod it cannot
  * write, without a word" (filed at v0.148). Since v0.156 (41cbdbd4) the writer
- * refuses both, and the Save .CDX1 dialog shows the refusal ("Can't save as
- * .CDX1", FormatLossDialog) from this report: nothing of either is dropped
+ * refuses both, and the Save .CDX1 dialog shows the refusal ("Can't save in
+ * RASAero II format (.CDX1)", FormatLossDialog) from this report: nothing of either is dropped
  * silently. Pinned here, on the path the dialog reads.
  */
 describe('a .CDX1 save cannot drop a strap-on or an unwritable pod without a word', () => {

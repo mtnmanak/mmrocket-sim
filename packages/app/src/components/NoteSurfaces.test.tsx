@@ -24,6 +24,20 @@ it.each([false, true])('lossy save/refusal has one operation block; refused=%s',
   expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Save .rkt anyway')).toBe(!refused);
 });
 
+it.each([
+  ['rkt', 1, 'The RockSim file format (.rkt) can\'t store 1 item from this design. If you save as .rkt, these will be lost:'],
+  ['cdx1', 2, 'The RASAero II file format (.CDX1) can\'t store 2 items from this design. If you save as .CDX1, these will be lost:'],
+] as const)('the %s loss dialog names the file format and says how to keep everything', (format, n, sentence) => {
+  const losses = ['Launch settings omitted', 'Fin fillets omitted'].slice(0, n);
+  act(() => root.render(<FormatLossDialog report={{ format, losses, refused: null }} confirm={false} onClose={noop} onSave={noop} onSaveOrk={noop} />));
+  const program = format === 'rkt' ? 'RockSim' : 'RASAero II';
+  const ext = format === 'rkt' ? '.rkt' : '.CDX1';
+  expect(host.querySelector('h2')?.textContent).toBe(`What the ${program} file format (${ext}) can't store`);
+  expect(host.textContent).toContain(sentence);
+  expect(host.textContent).toContain('To keep everything, save as .ork.');
+  expect(host.textContent).not.toContain("can't hold");
+});
+
 it.each([false, true])('New keeps protected replacement quiet; unprotected=%s', unprotected => {
   act(() => root.render(<DesignConfirms tree={{ name: 'Test', components: [] }} unprotected={unprotected}
     lossDialog={null} setLossDialog={noop} saveLossy={noop} confirmNew setConfirmNew={noop} replaceLoss={null}

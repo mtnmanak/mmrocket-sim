@@ -141,7 +141,7 @@ import { onCompletedSave, onExportDownloadFallback, saveFile, saveOutcomeNote, t
 import { tableToXlsx, XLSX_MIME } from './services/xlsx.js';
 import { exportCdx1 } from './services/rasaeroFile.js';
 import { cdx1StageFigures } from './services/cdx1StageFigures.js';
-import { checkFormatLossOf, checkFormatLossSafely, formatExtension, type CheckedFormatLossReport, type FormatLossInput, type FormatLossReport, type LossyFormat } from './services/formatLoss.js';
+import { checkFormatLossOf, checkFormatLossSafely, formatPhrase, lossItems, type CheckedFormatLossReport, type FormatLossInput, type FormatLossReport, type LossyFormat } from './services/formatLoss.js';
 import { gateLossySave, lossySaveStatus, replacementLossNote, type LossySaveMark } from './services/lossySave.js';
 import {
   flushSession, heldSession, loadSession, allowSessionReplacement, sessionUnreadable, onSessionConflictChange, onSessionSaveStateChange, saveSessionDebounced,
@@ -4531,9 +4531,9 @@ export function App() {
           </span>
           {liveLossReport && (liveLossReport.refused || liveLossReport.losses.length > 0) && (
             <button className={`design-loss-warning message-tier message-${liveLossReport.refused ? 'danger' : 'caution'}`} onClick={() => setLossDialog({ report: liveLossReport, confirm: false })}>
-              {liveLossReport.refused ? `\u26a0 Can't be saved as ${formatExtension(liveLossReport.format)}`
-                : liveLossReport.incomplete ? `\u26a0 Couldn't fully check this ${formatExtension(liveLossReport.format)}`
-                : `\u26a0 ${liveLossReport.losses.length} this ${formatExtension(liveLossReport.format)} can't hold`}
+              {liveLossReport.refused ? `\u26a0 This design can't be saved in ${formatPhrase(liveLossReport.format)} — save as .ork`
+                : liveLossReport.incomplete ? `\u26a0 Couldn't fully check what ${formatPhrase(liveLossReport.format)} can store`
+                : `\u26a0 ${formatPhrase(liveLossReport.format, true)} can't store ${lossItems(liveLossReport.losses.length)} from this design — save as .ork to keep everything`}
             </button>
           )}
         </div>

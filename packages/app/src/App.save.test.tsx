@@ -3931,14 +3931,14 @@ describe('only a full-fidelity save clears the unsaved-work guard', () => {
   it('says a failed preview did not finish, without an uncaught timer error', async () => {
     const host = await mountApp(); await waitFor(starterStored, 'starter motor');
     await saveAs(host, 'Save .rkt');
-    expect(host.textContent).toContain("this .rkt can't hold");
+    expect(host.textContent).toContain("The RockSim file format (.rkt) can't store");
     vi.useFakeTimers();
     const motorSet = vi.spyOn(orkExportMotors, 'orkMotorSet').mockImplementation(() => { throw new Error('preview input failed'); });
     await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Preview changed');
     await act(async () => { await vi.advanceTimersByTimeAsync(501); });
     // Neither the stale count nor silence: the header says the check stopped.
-    expect(host.textContent).not.toContain("this .rkt can't hold");
-    expect(host.querySelector('.design-loss-warning')?.textContent).toBe("⚠ Couldn't fully check this .rkt");
+    expect(host.textContent).not.toContain("The RockSim file format (.rkt) can't store");
+    expect(host.querySelector('.design-loss-warning')?.textContent).toBe("⚠ Couldn't fully check what the RockSim file format (.rkt) can store");
     motorSet.mockRestore();
     vi.useRealTimers();
   }, 30_000);
@@ -4077,7 +4077,7 @@ describe('only a full-fidelity save clears the unsaved-work guard', () => {
     await saveAs(host, `Save ${ext}`, false);
     expect(saveFile).not.toHaveBeenCalled();
     let dialog = host.querySelector('[role="dialog"]')!;
-    expect(dialog.getAttribute('aria-label')).toBe(`Save as ${ext}?`);
+    expect(dialog.getAttribute('aria-label')).toBe(`Save in ${ext === '.rkt' ? 'RockSim' : 'RASAero II'} format (${ext})?`);
     expect(dialog.contains(document.activeElement)).toBe(true);
     expect(document.activeElement?.textContent).toBe('Save .ork instead');
     await act(async () => { button(dialog, 'Cancel').click(); });
@@ -4104,7 +4104,7 @@ describe('only a full-fidelity save clears the unsaved-work guard', () => {
     await saveAs(host, `Save ${ext}`, false);
     expect(saveFile).not.toHaveBeenCalled();
     const dialog = host.querySelector('[role="dialog"]')!;
-    expect(dialog.getAttribute('aria-label')).toBe(`Can't save as ${ext}`);
+    expect(dialog.getAttribute('aria-label')).toBe(`Can't save in ${ext === '.rkt' ? 'RockSim' : 'RASAero II'} format (${ext})`);
     expect(dialog.textContent).toContain('at most 3 stages');
     expect(dialog.textContent).not.toContain('anyway');
     await act(async () => { button(dialog, 'Close').click(); });
@@ -4134,7 +4134,7 @@ describe('only a full-fidelity save clears the unsaved-work guard', () => {
     await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Lossy test');
     await saveAs(host, 'Save .rkt', false);
     expect(saveFile).not.toHaveBeenCalled();
-    const dialog = host.querySelector('[role="dialog"][aria-label="Save as .rkt?"]')!;
+    const dialog = host.querySelector('[role="dialog"][aria-label="Save in RockSim format (.rkt)?"]')!;
     expect(dialog).not.toBeNull();
     const listed = [...dialog.querySelectorAll('li')].map(li => li.textContent!);
     expect(listed.length).toBeGreaterThan(0);
@@ -4151,7 +4151,7 @@ describe('only a full-fidelity save clears the unsaved-work guard', () => {
     await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Edited');
     expect(host.querySelector('.design-save-status')?.textContent).toBe('Unsaved changes');
     await settle(650);
-    await act(async () => { button(host, "this .rkt can't hold").click(); });
+    await act(async () => { button(host, "The RockSim file format (.rkt) can't store").click(); });
     expect(host.querySelector('[role="dialog"]')?.textContent).toContain('Save .ork');
     await act(async () => { button(host.querySelector('[role="dialog"]')!, 'Close').click(); });
     await saveAs(host, 'Save .ork');

@@ -48,6 +48,13 @@ export interface FormatLossInput {
   units?: UnitSelection;
 }
 export const formatExtension = (format: LossyFormat): '.rkt' | '.CDX1' => format === 'rkt' ? '.rkt' : '.CDX1';
+/** The program a lossy format belongs to, named beside the extension so a reader connects `.rkt` with a file format. */
+export const formatProgram = (format: LossyFormat): 'RockSim' | 'RASAero II' => format === 'rkt' ? 'RockSim' : 'RASAero II';
+/** "The RockSim file format (.rkt)": the phrase the header badge and its dialog use for a lossy format. */
+export const formatPhrase = (format: LossyFormat, start = false): string =>
+  `${start ? 'The' : 'the'} ${formatProgram(format)} file format (${formatExtension(format)})`;
+/** "1 item" / "N items" for a loss count. */
+export const lossItems = (n: number): string => `${n} ${n === 1 ? 'item' : 'items'}`;
 
 /** The panel labels, also used to explain which previous-site settings an open kept. */
 export const launchFieldLabels: Partial<Record<keyof LaunchConditions, string>> = {

@@ -76,7 +76,7 @@ async function saveCdx1With(launch: LaunchConditions, { aimListed }: { aimListed
   const dialog = host.querySelector('[role="dialog"]');
   expect(dialog).not.toBeNull();
   expect(saveFile).not.toHaveBeenCalled();
-  expect(dialog!.getAttribute('aria-label')).toBe('Save as .CDX1?');
+  expect(dialog!.getAttribute('aria-label')).toBe('Save in RASAero II format (.CDX1)?');
   expect(dialog!.textContent?.includes('RASAero has no rod direction')).toBe(aimListed);
   // Never also in the launch-settings line: the note above is the one place.
   expect(dialog!.textContent).not.toMatch(/Launch settings \([^)]*Rod aim/);
