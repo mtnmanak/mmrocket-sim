@@ -44,6 +44,8 @@ import * as flightRunner from './services/flightRunner.js';
 import { flightDataBundleContents } from './services/flightDataBundle.js';
 import type { FlightDataBundleInput } from './services/flightDataBundle.js';
 import { bundledOnlyFetchSpec, bundledSimFiles } from './services/thrustcurve.js';
+import { runsToTable } from './services/simStore.js';
+import { testMotor } from './services/autoDelay.testSupport.js';
 
 /**
  * THE LAUNCH BUTTON AND THE HEADLESS LAUNCH FLY THE SAME BYTES (2026-10-01;
@@ -1334,6 +1336,27 @@ describe('the Launch button and simulateDesign fly a stored design the same', ()
     expect(app.out.run.motor).toBe(c6m.spec.designation);
     expect(out.run.motor).toBe(c6m.spec.designation);
     expect(out.run.boosterMotors).toEqual([b6.label]);
+  }, 60000);
+
+  it('names a firing clustered mount with a blank restored label in the Launch export', async () => {
+    const base = defaultTree();
+    const sustainer = motorMounts(base)[0]!.id!;
+    const body = base.components[0]!.children!.find(n => n.type === 'bodytube')!;
+    const tree = addChild(base, body.id!, {
+      type: 'innertube', id: 'blank-mount', motorMount: true, cluster: '4-ring',
+      length: 0.07, outerRadius: 0.0095, thickness: 0.0005,
+    });
+    const motor = testMotor(false, 5);
+    const spec = { ...motor.spec, diameter: 0.018, length: 0.065, cgX: 0.0325, masses: [0.025, 0.02, 0.015] };
+    const { app } = await sessionCase({
+      tree, launch: DEFAULT_CONDITIONS, mountMotors: {
+        [sustainer]: { ...motor, spec },
+        'blank-mount': { ...motor, spec: { ...spec, ejectionDelay: 0 }, label: ' \u0001 ', meta: { label: ' \u0001 ' } },
+      },
+    }, CLASSIC);
+    expect(app.out.flight.result.events.some(e => e.type === 'IGNITION' && e.motorMountId === 'blank-mount')).toBe(true);
+    const { headers, rows } = runsToTable([app.persistedRun]);
+    expect(rows[0]![headers.indexOf('Other motors')]).toBe('4× Unknown motor');
   }, 60000);
 });
 

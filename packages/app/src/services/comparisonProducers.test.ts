@@ -1,3 +1,10 @@
+// W2B r2 inventory review: PropertyPanel 94 -> 95 compares the saved material
+// with the same-key entry at click time to detect a concurrent storage edit.
+// The material-panel tests cover both stale Save and stale Update. No flight threshold changes.
+// W2B inventory review: MyMaterialsDialog 3 -> 4 adds a categorical stale-edit
+// message. OpenMotorDialog 2 -> 3 formats the file's stated motor dimensions in
+// the selected units, with no difference threshold. Material and open-motor
+// tests cover the conflict paths. No flight tolerance changes.
 // MTI r2 inventory review: motorMatch 10 -> 11 adds total-impulse difference
 // disclosure above 3% of the larger known value. Tests cover the exact boundary,
 // just above it with synthetic rows; this changes no selected motor.

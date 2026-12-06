@@ -113,6 +113,27 @@ it('S3c-g1 does not report an update after another tab deleted the edited materi
   expect(loadUserMaterials()).toEqual([]);
   expect(host.textContent).toContain('no longer in My materials');
 });
+it('refuses to save an edit over a newer density from another tab', () => {
+  saveUserMaterials([{ kind: 'bulk', name: 'Mix', density: 900 }]); mount();
+  click(button('Edit bulk material Mix'));
+  localStorage.setItem(USER_MATERIALS_KEY, JSON.stringify([{ kind: 'bulk', name: 'Mix', density: 950 }]));
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: USER_MATERIALS_KEY })); });
+  type(input('Material name'), 'Renamed');
+  act(() => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(loadUserMaterials()).toEqual([{ kind: 'bulk', name: 'Mix', density: 950 }]);
+  expect(host.textContent).toContain('changed in another tab');
+  click(button('Cancel'));
+  click(button('Edit bulk material Mix'));
+  expect(Number(input('Density (kg/m³)').value)).toBe(950);
+});
+it('deletes from the current store before the storage event reaches the dialog', () => {
+  saveUserMaterials([{ kind: 'bulk', name: 'Mix', density: 900 }, { kind: 'bulk', name: 'Other', density: 910 }]); mount();
+  click(button('Delete bulk material Mix'));
+  const newer = [{ kind: 'bulk', name: 'Other', density: 950 }, { kind: 'bulk', name: 'Added', density: 960 }];
+  localStorage.setItem(USER_MATERIALS_KEY, JSON.stringify([{ kind: 'bulk', name: 'Mix', density: 900 }, ...newer]));
+  click(button('Delete material'));
+  expect(loadUserMaterials()).toEqual(newer);
+});
 it('renames an unchanged app-seeded density in a decimal-comma locale without accepting a new ambiguous draft', () => {
   locale.decimalComma = true;
   saveUserMaterials([{ kind: 'bulk', name: 'Mix', density: 900.125 }]); mount();

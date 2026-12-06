@@ -227,6 +227,21 @@ it.each([undefined, 0.0038])('S7c-2 keeps same-named canopy and shroud materials
   expect(cells[1]).not.toContain('Line material: Nylon');
 });
 
+it('prints the corrected Paraline width for canopy lines and shock cord', () => {
+  const lineMaterialName = 'Paraline Small IIIA (6.4 mm, 1.4 in)';
+  const recoveryTree: RocketTree = { components: [{ type: 'stage', children: [
+    { type: 'parachute', name: 'Canopy', lineMaterialName },
+    { type: 'shockcord', name: 'Harness', lineMaterialName },
+  ] }] };
+  const body = doc(designPrintHtml({ ...input, tree: recoveryTree }));
+  const rows = [...body.querySelectorAll<HTMLTableRowElement>('tbody tr')];
+  for (const part of ['Canopy', 'Harness']) {
+    const row = rows.find(row => row.cells[0]?.textContent?.startsWith(part));
+    expect(row?.textContent).toContain('Paraline small IIIA (6.4 mm, 1/4 in)');
+    expect(row?.textContent).not.toContain('1.4 in');
+  }
+});
+
 it('S7c-2 prints canopy and line materials with their distinct density units', () => {
   const recoveryTree: RocketTree = { components: [{ type: 'stage', children: [
     { type: 'parachute', name: 'Canopy', surfaceMaterialName: 'Ripstop', surfaceDensity: 0.067,

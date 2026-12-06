@@ -45,10 +45,15 @@ import { noteField } from '../services/noteField.js';
 export interface NozzleCleared { previousLabel: string; previousM: number }
 
 /** One stage's loadout as the follow bookkeeping records it. */
-interface Seen { key: string; label: string; motors: string; installed: string }
+interface Seen { key: string; label: string; installed: string }
 
-const loadoutLabel = (s: StageMotors): string => [...s.motors, ...(s.unlitMotors ?? [])]
-  .map(m => m.count > 1 ? `${m.count} × ${noteField(m.label)}` : noteField(m.label)).filter(Boolean).join(' + ');
+const installedMotors = (s: StageMotors) => [...s.motors, ...(s.unlitMotors ?? [])]
+  .sort((a, b) => a.mountId.localeCompare(b.mountId));
+const motorIdentity = (m: StageMotors['motors'][number]) => [m.mountId, m.motorId, m.count, m.identity];
+const loadoutLabel = (motors: StageMotors['motors']): string => motors.map(m => {
+  const name = noteField(m.label).trim();
+  return name && m.count > 1 ? `${m.count} × ${name}` : name;
+}).filter(Boolean).join(' + ');
 
 /** A resolved value belongs only to the source key it was read from. */
 interface ResolvedNozzle { key: string; entry: Pick<NozzleEntry, 'exitDiameterM'> | null }
@@ -79,6 +84,8 @@ export function useNozzleFollow(opts: {
    * written — App's `onRestore`. See `restoring` below.
    */
   restoring: (t: RocketTree) => void;
+  /** Bind a committed field edit to the installed motors, even during lookup. */
+  recordManualExit: (stageId: string, next: RocketTree) => void;
 } {
   const { loadout, treeRef, writeTree, lookup = nozzleForMotorId } = opts;
   const libraryRevision = useSyncExternalStore(subscribeExMotors, exMotorRevision);
@@ -88,7 +95,6 @@ export function useNozzleFollow(opts: {
   const nozzleKeys = useRef(new Map<string, string>());
   // Keep stamping every new tree for undo, but only read the EX library when
   // the key inputs change (audit 2026-10-11, S3c-2 integration).
-  const motorIdentity = (m: StageMotors['motors'][number]) => [m.mountId, m.motorId, m.count, m.identity];
   const loadoutKey = JSON.stringify(loadout.map(s => [s.stageId, s.motors.map(motorIdentity), s.unlitMotors?.map(motorIdentity)]));
   const { motorKeys, currentKeys, installedKeys } = useMemo(() => {
     const motorKeys = new Map<string, string>();
@@ -103,8 +109,8 @@ export function useNozzleFollow(opts: {
       // is not a motor change. The automatic lookup key above still follows
       // only firing motors and their published exits.
       installedKeys: new Map(loadout.map(s => {
-        const motors = [...s.motors, ...(s.unlitMotors ?? [])].sort((a, b) => a.mountId.localeCompare(b.mountId));
-        return [s.stageId, stageMotorKey({ ...s, motors }, new Map(motors.map(m => [m.motorId, m.motorId])))];
+        const motors = installedMotors(s);
+        return [s.stageId, motors.length ? JSON.stringify(motors.map(motorIdentity)) : ''];
       })),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- loadoutKey covers every key input; libraryRevision invalidates external EX data
@@ -128,6 +134,7 @@ export function useNozzleFollow(opts: {
   const stamps = useRef(new WeakMap<RocketTree, ReadonlyMap<string, Seen>>());
   const [cleared, setCleared] = useState<Record<string, NozzleCleared>>(() => lookupTable({}));
   const [, refreshDecision] = useState(0);
+  const [restoreRevision, refreshRestore] = useState(0);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -149,8 +156,7 @@ export function useNozzleFollow(opts: {
       for (const s of loadout) {
         seen.current.set(s.stageId, {
           key: keys.get(s.stageId)!,
-          label: loadoutLabel(s),
-          motors: stageMotorKey(s, new Map(s.motors.map(m => [m.motorId, m.motorId]))),
+          label: loadoutLabel(installedMotors(s)),
           installed: installedKeys.get(s.stageId)!,
         });
       }
@@ -254,8 +260,8 @@ export function useNozzleFollow(opts: {
           count: m.count,
           exitDiameterM: entries[i]?.exitDiameterM ?? null,
         })));
-        // A library-only correction changes automatic lookup data, not the
-        // mounted loadout for which the user typed this stage's exit.
+        // Ignition and library-only changes affect automatic lookup data. A
+        // typed total belongs to every installed motor, including unlit ones.
         if (was?.installed === current.installed) {
           if (currentValueM === null && publishedM !== null) forgotten.push(s.stageId);
           continue;
@@ -292,7 +298,24 @@ export function useNozzleFollow(opts: {
       refreshDecision((n) => n + 1);
     })();
     // `treeRef`, `writeTree` and `lookup` are stable; the loadout is the trigger.
-  }, [loadout, treeRef, writeTree, lookup, motorKeys, currentKeys, installedKeys]);
+  }, [loadout, treeRef, writeTree, lookup, motorKeys, currentKeys, installedKeys, restoreRevision]);
+  const recordManualExit = useCallback((stageId: string, next: RocketTree) => {
+    const current = seen.current.get(stageId);
+    const was = decided.current.get(stageId);
+    if (current && (was?.key !== current.key || was.installed !== current.installed)) {
+      const decisions = new Map(decided.current);
+      decisions.set(stageId, current);
+      decided.current = decisions;
+      stamps.current.set(next, decisions);
+      refreshDecision(n => n + 1);
+    }
+    setCleared(prev => {
+      if (!Object.hasOwn(prev, stageId)) return prev;
+      const remaining = lookupTable({ ...prev });
+      delete remaining[stageId];
+      return remaining;
+    });
+  }, []);
   /**
    * A CONFIGURATION SWITCH IS NOT A MOTOR CHANGE (audit 2026-09-22). A RASAero
    * simulation states the nozzle of the motor it flies, and the switch writes
@@ -360,10 +383,12 @@ export function useNozzleFollow(opts: {
       next.set(id, v);
     }
     decided.current = next;
+    // Undoing a same-value entry changes ownership without changing the loadout.
+    refreshRestore(n => n + 1);
   }, []);
   const pending = loadout.some((s) => {
     const was = decided.current.get(s.stageId);
     return was !== undefined && (was.key !== currentKeys.get(s.stageId) || was.installed !== installedKeys.get(s.stageId));
   });
-  return { cleared, pending, seed, restoring };
+  return { cleared, pending, seed, restoring, recordManualExit };
 }

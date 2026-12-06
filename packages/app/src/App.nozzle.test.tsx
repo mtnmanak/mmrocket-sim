@@ -288,6 +288,13 @@ function seedSession(tree: RocketTree, motors: Record<string, MountMotor>, over:
 
 const c6 = async () => (await loadCatalogueMotor('Estes', 'C6', 5))!;
 
+const nozzleTestMotor = (motorId: string, label: string): MountMotor => ({
+  label,
+  spec: exToMotorSpec(parseEng('Test18 18 70 5 0.01 0.025 Home\n0 0\n0.1 100\n1 0\n')[0]!, 5),
+  meta: { label, motorId },
+  ignition: { event: 'automatic', delay: 0 },
+});
+
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('online-openrocket.workspace.v1', 'design');
@@ -726,6 +733,65 @@ it('blocks Launch while a motor swap is waiting for its nozzle lookup', async ()
     await waitFor(() => !host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled, 'the nozzle decision');
     expect(input(host, 'Nozzle exit diameter for Sustainer').value).toBe('');
   } finally { vi.mocked(nozzleForMotorId).mockRestore(); }
+}, 30000);
+
+it.each([false, true])('keeps a positive exit committed during a delayed motor swap (same value %s)', async sameValue => {
+  const tree = withNozzle(defaultTree(), 0.012);
+  const mount = motorMounts(tree)[0]!;
+  const original = nozzleTestMotor('original-test', 'Original');
+  const replacement = nozzleTestMotor('replacement-test', 'Replacement');
+  seedSession(tree, { [mount.id!]: original });
+  const host = await mountApp();
+  await openTab(host, 'Motors & Configuration');
+  const exit = () => input(host, 'Nozzle exit diameter for Sustainer');
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const lookup = vi.mocked(nozzleForMotorId);
+  const originalLookup = lookup.getMockImplementation()!;
+  lookup.mockImplementation(async (...args) => {
+    if (args[0] !== replacement.meta.motorId) return originalLookup(...args);
+    await gate;
+    return null;
+  });
+  try {
+    await act(async () => { pickerProps.onSelect(replacement.label, replacement.spec, replacement.meta); });
+    const launchButton = host.querySelector<HTMLButtonElement>('.vitals-launch')!;
+    expect(launchButton.disabled).toBe(true);
+    await type(exit(), sameValue ? '12.0' : '18');
+    await act(async () => { release(); await gate; });
+    await waitFor(() => !launchButton.disabled, 'the nozzle decision');
+    expect(Number(exit().value)).toBe(sameValue ? 12 : 18);
+    expect(host.querySelector('[data-nozzle="cleared"]')).toBeNull();
+
+    const undo = button(host, '↩ Undo');
+    expect(undo.disabled).toBe(false);
+    await act(async () => { undo.click(); });
+    await waitFor(() => exit().value === '', 'Undo to clear the previous motor’s exit');
+    await act(async () => { button(host, 'Redo').click(); });
+    await waitFor(() => Number(exit().value) === (sameValue ? 12 : 18), 'Redo to restore the re-entered exit');
+  } finally {
+    release();
+    lookup.mockImplementation(originalLookup);
+  }
+}, 30000);
+
+it('reports a replaced Never motor as installed when clearing its typed exit', async () => {
+  const tree = withNozzle(defaultTree(), 0.012);
+  const mount = motorMounts(tree)[0]!;
+  const original = nozzleTestMotor('original-test', 'Original');
+  const replacement = nozzleTestMotor('replacement-test', 'Replacement');
+  seedSession(tree, { [mount.id!]: original });
+  const host = await mountApp();
+  await openTab(host, 'Motors & Configuration');
+  const ignition = [...host.querySelectorAll('label')].find(label => label.textContent === 'Ignition')!.control as HTMLSelectElement;
+  await choose(ignition, 'never');
+  expect(ignition.value).toBe('never');
+  expect(Number(input(host, 'Nozzle exit diameter for Sustainer').value)).toBe(12);
+  await act(async () => { pickerProps.onSelect(replacement.label, replacement.spec, replacement.meta); });
+  const cleared = () => host.querySelector('[data-nozzle="cleared"]');
+  await waitFor(() => cleared() !== null, 'the cleared exit notice');
+  expect(cleared()?.textContent).toContain('No motor is set to fire in this stage');
+  expect(cleared()?.textContent).not.toContain('No motor is loaded');
 }, 30000);
 
 it('J23-N changing a typed exit to a published motor leaves automatic blank and flies it', async () => {

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import type { MountMotor } from '../model/design.js';
 import { withAuto, withDelay, withPlugged } from '../services/mountDelayEdits.js';
-import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, diameterClass, displayDesignation, displayMotorManufacturer, fitsMount, impulseLetter, isAvailable, sortMotors, type MotorDbEntry } from '../services/motorDb.js';
+import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, diameterClass, displayDesignation, displayMotorManufacturer, fitsMount, hasMassData, impulseLetter, isAvailable, sortMotors, type MotorDbEntry } from '../services/motorDb.js';
 import { exportOrk, importOrk } from '../services/orkFile.js';
 import { resetThrustcurveBackoffForTests } from '../services/thrustcurveTraffic.js';
 import { exToDbEntry, exToMotorSpec, loadExMotors, parseEng } from '../services/exMotors.js';
@@ -196,6 +196,7 @@ interface Harness {
 function openBrowser(props: { mountDiameterMm: number; maxMotorLengthM?: number | null; filters?: Record<string, unknown>;
   boreAssumed?: boolean;
   fileMotorIds?: string[];
+  beginSelection?: () => () => boolean;
   onClose?: () => void; recoveryAdviceFor?: (delay: number, auto: boolean) => string | null }): Harness {
   if (props.filters) localStorage.setItem(FILTERS_KEY, JSON.stringify(props.filters));
   const host = document.createElement('div');
@@ -208,6 +209,7 @@ function openBrowser(props: { mountDiameterMm: number; maxMotorLengthM?: number 
     <PrefsProvider>
       <MotorBrowser mountDiameterMm={props.mountDiameterMm} maxMotorLengthM={props.maxMotorLengthM ?? null}
         boreAssumed={props.boreAssumed}
+        beginSelection={props.beginSelection}
         fileMotorIds={props.fileMotorIds}
         recoveryAdviceFor={props.recoveryAdviceFor}
         onSelect={(label, spec, meta) => {
@@ -569,6 +571,24 @@ it.each(['motor', 'delay', 'custom delay'])('aborts and unlocks a load when the 
   expect(loadButton(h)!.disabled).toBe(false);
   expect(loadButton(h)!.textContent).toContain('Load motor');
   expect(h.selected).toEqual([]);
+});
+
+it('ignores a catalogue download failure after App retires the selection', async () => {
+  const motor = MOTOR_DB.find(m => diameterClass(m.diameter) === 18 && m.diameter <= 19 && isAvailable(m) && hasMassData(m))!;
+  const name = displayDesignation(motor.designation, motor.manufacturerAbbrev);
+  let fail!: () => void;
+  const spy = vi.spyOn(thrustcurve, 'fetchMotorSpec').mockImplementation(() => new Promise((_resolve, reject) => {
+    fail = () => reject(new Error('Retired curve failed'));
+  }));
+  let mayLand = true;
+  const h = openBrowser({ mountDiameterMm: 24, beginSelection: () => () => mayLand });
+  onTestFinished(() => { closeBrowser(h); spy.mockRestore(); });
+  search(h, name); click(rowFor(h, displayMotorManufacturer(motor), name)!);
+  click(loadButton(h)!);
+  mayLand = false;
+  await act(async () => { fail(); });
+  expect(h.host.textContent).not.toContain('Retired curve failed');
+  expect(loadButton(h)!.disabled).toBe(false);
 });
 
 // S3a-g2 (audit 2026-10-17): even abort-ignoring loads must release busy state safely.

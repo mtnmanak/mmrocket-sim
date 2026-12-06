@@ -1822,7 +1822,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- names and notes do not change the motor loadout
     [flightTree.components, (flightTree as FlightTree).ignitionDefaults, installedAssigned, refusedMountIds]);
   const {
-    cleared: nozzleCleared, pending: nozzleFollowPending, seed: seedNozzleFollow, restoring: restoreNozzleFollow,
+    cleared: nozzleCleared, pending: nozzleFollowPending, seed: seedNozzleFollow, restoring: restoreNozzleFollow, recordManualExit,
   } = useNozzleFollow({ loadout: stageMotorLoadout, treeRef, writeTree, lookup: fieldNozzleFor });
   const nozzlePending = nozzleFollowPending || nozzleDbPending;
   const nozzleSaveTitle = nozzleFollowPending ? 'Wait for the nozzle to update for the new motor before saving or sharing' : undefined;
@@ -4054,7 +4054,7 @@ export function App() {
     [installedAssigned, tree.components]);
   const installedMotorLabel = useMemo(() => installedAssigned.map(([id, mm]) => {
     const count = mountMotorCount({ components: tree.components }, id);
-    return `${count > 1 ? `${count}× ` : ''}${mm.label}`;
+    return `${count > 1 ? `${count}× ` : ''}${noteField(mm.label).trim() || 'Unknown motor'}`;
   }).join(' + ') || undefined, [installedAssigned, tree.components]);
   const displayMountNames = useMemo(() => mountNamesOf(mounts), [mounts]);
   const batchMounts = useMemo(() => showBatch ? mounts.map(mount => {
@@ -5532,7 +5532,13 @@ export function App() {
                           nozzleFor={fieldNozzleFor}
                           motorLabel={loadout?.motors[0]?.label ?? loadout?.unlitMotors?.[0]?.label ?? null}
                           clearedFor={overrideFor(nozzleCleared, nozzleStage.id!) ?? null}
-                          onCommit={(m) => setTree(applyStageNozzles(treeRef.current, { [nozzleStage.id!]: m }))}
+                          onCommit={(m) => {
+                            const next = applyStageNozzles(treeRef.current, { [nozzleStage.id!]: m });
+                            // Re-entering the same exit can change its ownership.
+                            const edited = next === treeRef.current && nozzleFollowPending ? { ...next } : next;
+                            setTree(edited);
+                            if (treeRef.current === edited) recordManualExit(nozzleStage.id!, edited);
+                          }}
                         />
                       </div>;
                     })}

@@ -232,7 +232,8 @@ export function NozzleField({
           <strong>Cleared — the {ui(clearedFor.previousM)} here was for {clearedFor.previousLabel}.</strong>
           {' '}
           {motors.length === 0
-            ? hasUnlitMotors ? null : 'No motor is loaded in this stage, so there is no nozzle.'
+            ? (hasUnlitMotors ? 'No motor is set to fire in this stage, so the nozzle has no effect.'
+              : 'No motor is loaded in this stage, so there is no nozzle.')
             // "No published exit diameter" would be false when the figure could
             // not be LOOKED UP — the note below says that, and what blank does.
             : unavailable ? null

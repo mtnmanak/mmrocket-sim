@@ -8,9 +8,10 @@ import {
   componentToPreset, csvToPresets, editCustomPresets, loadBundledPresets, loadCustomPresets, presetsToCsv, saveCustomPresets, type Preset,
 } from '../services/presets.js';
 import { downloadBlob } from '../services/saveFile.js';
+import * as presets from '../services/presets.js';
 
 vi.mock('../data/presets.json', () => ({ default: { presets: [
-  { kind: 'BodyTube', manufacturer: 'Factory', partNo: 'B1', description: 'Bundled tube', length: 0.2, outsideDiameter: 0.03 },
+  { kind: 'BodyTube', manufacturer: 'Factory', partNo: 'B1', altPartNos: ['BT-1'], description: 'Bundled tube', length: 0.2, outsideDiameter: 0.03 },
 ] } }));
 vi.mock('../services/saveFile.js', () => ({ downloadBlob: vi.fn() }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -41,6 +42,49 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 describe('M2.3 My parts picker', () => {
+  it.each(['B1', 'bt1'])('skips the edited bundled identity or alias %s and imports the remaining rows', async partNo => {
+    await render();
+    await importCsv(presetsToCsv([{ ...CUSTOM, manufacturer: 'Factory', partNo, outsideDiameter: 0.07 }, CUSTOM]));
+    expect(loadCustomPresets()).toEqual([CUSTOM]);
+    expect(host.querySelector('.message-caution')?.textContent).toContain(`Factory ${partNo}`);
+    expect(host.textContent).toContain('Choose a different manufacturer or part number');
+  });
+
+  it('names the shroud-line density field when a parachute CSV row is rejected', async () => {
+    await render();
+    await importCsv('kind,manufacturer,partNo,lineMaterialName,lineMaterialDensity\nParachute,My parts,P1,Nylon,-1\n');
+    expect(loadCustomPresets()).toEqual([]);
+    expect(host.textContent).toContain('Check lineMaterialName and lineMaterialDensity.');
+    expect(host.textContent).not.toContain('Use LINE');
+  });
+
+  it('keeps shroud-line CSV advice when an earlier row had a bad main material', async () => {
+    await render();
+    await importCsv([
+      'kind,manufacturer,partNo,materialName,materialType,materialDensity,lineMaterialName,lineMaterialDensity',
+      'Parachute,My parts,CANOPY,Nylon,SURFACE,-1,,',
+      'Parachute,My parts,SHROUD,Nylon,SURFACE,0.05,Nylon,-1',
+      'Parachute,My parts,OTHER,Nylon,SURFACE,0.05,Nylon,-2',
+    ].join('\n'));
+    expect(loadCustomPresets()).toEqual([]);
+    expect(host.textContent).toContain('3 row(s) skipped.');
+    expect(host.textContent).toContain('Check row CANOPY. Check materialName, materialDensity and materialType.');
+    expect(host.textContent).toContain('Check row SHROUD. Check lineMaterialName and lineMaterialDensity.');
+    expect(host.textContent).not.toContain('Check row OTHER.');
+  });
+
+  it.each([false, true])('shows shroud-line advice with a rejecting catalogue load (valid row %s)', async hasValidRow => {
+    await render();
+    const load = vi.spyOn(presets, 'loadBundledPresets').mockRejectedValue(new Error('Catalogue unavailable'));
+    onTestFinished(() => { load.mockRestore(); });
+    const csv = 'kind,manufacturer,partNo,lineMaterialName,lineMaterialDensity\nParachute,My parts,SHROUD,Nylon,-1\n';
+    await importCsv(csv + (hasValidRow ? 'Parachute,My parts,VALID,Nylon,0.01\n' : ''));
+    expect(host.textContent).toContain('Check row SHROUD. Check lineMaterialName and lineMaterialDensity.');
+    expect(load).toHaveBeenCalledTimes(hasValidRow ? 1 : 0);
+    if (hasValidRow) expect(host.textContent).toContain('Catalogue unavailable');
+    expect(loadCustomPresets()).toEqual([]);
+  });
+
   it('J4 r4 imports valid CSV rows while preserving the stored malformed identity', async () => {
     saveCustomPresets([CUSTOM]);
     await render();
@@ -93,6 +137,16 @@ describe('M2.3 My parts picker', () => {
     expect(rows()[1]!.textContent).toContain('my part');
     expect(rows()[1]!.querySelector('button')?.textContent).toBe('Delete');
     expect(rows()[2]!.textContent).toContain('my part');
+  });
+  it.each(['B1', 'bt1'])('warns and refuses to apply a legacy My part with bundled identity %s', async partNo => {
+    saveCustomPresets([{ ...CUSTOM, manufacturer: 'Factory', partNo, outsideDiameter: 0.07 }]);
+    await render();
+    act(() => toggle().click());
+    act(() => rows()[0]!.click());
+    expect(host.querySelector('.message-caution')?.textContent).toContain('Choose a different manufacturer or part number');
+    expect(apply).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    expect(loadCustomPresets()[0]?.outsideDiameter).toBe(0.07);
   });
   it('persists My parts only across reopening and exports only matching user rows', async () => {
     saveCustomPresets([CUSTOM, { ...CUSTOM, kind: 'NoseCone', partNo: 'N1' }]); await render();

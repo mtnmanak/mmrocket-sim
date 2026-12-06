@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
 import type { ComponentInfo, ComponentNode, RocketTree } from '@online-openrocket/engine';
+import { strFromU8, unzipSync } from 'fflate';
 import { componentCsv, componentTable } from './componentTable.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
 import { importRkt } from './rocksimFile.js';
+import { tableToXlsx } from './xlsx.js';
 
 const tree: RocketTree = {
   name: 'Test Rocket',
@@ -31,6 +33,26 @@ const infoFor = (id: string): ComponentInfo | null => (id === 'n' ? {
 const prefs = { units: INITIAL_UNITS, radiusMode: 'diameter' as const };
 
 describe('componentTable', () => {
+  it('exports corrected Paraline captions in the line and cord cells of CSV and XLSX', () => {
+    const lineMaterialName = 'Paraline Small IIIA (6.4 mm, 1.4 in)';
+    const caption = 'Paraline small IIIA (6.4 mm, 1/4 in)';
+    const input: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'parachute', name: 'Canopy', lineMaterialName },
+      { type: 'shockcord', name: 'Cord', lineMaterialName },
+    ] }] };
+    const table = componentTable(input, prefs);
+    expect(table.rows[0]![table.headers.indexOf('Line material')]).toBe(caption);
+    expect(table.rows[1]![table.headers.indexOf('Material')]).toBe(caption);
+    expect(table.rows[1]![table.headers.indexOf('Line material')]).toBe(caption);
+    const csv = componentCsv(table);
+    const sheet = strFromU8(unzipSync(tableToXlsx(table.headers, table.rows))['xl/worksheets/sheet1.xml']!);
+    for (const exported of [csv, sheet]) {
+      expect(exported.split(caption)).toHaveLength(4);
+      expect(exported).not.toContain('1.4 in');
+    }
+    expect(input.components[0]!.children!.map(part => part['lineMaterialName'])).toEqual([lineMaterialName, lineMaterialName]);
+  });
+
   it('S7c-g2 r3 uses the normalized count for both line instance cells', () => {
     const lug: ComponentNode = { type: 'launchlug', id: 'n', name: 'Singleton', instanceCount: 0 };
     const table = componentTable({ components: [{ type: 'stage', children: [lug] }] }, prefs, infoFor);
@@ -38,6 +60,7 @@ describe('componentTable', () => {
     expect(part[table.headers.indexOf('Copies flown')]).toBe(1);
     expect(part[table.headers.indexOf('Instances in line')]).toBe(1);
   });
+
   it.each(['centeringring', 'bulkhead', 'launchlug', 'railbutton'] as const)('counts a line-instanced %s and multiplies its aggregate mass by the parents alone', type => {
     const ring: ComponentNode = { type, id: 'n', name: 'Repeated', instanceCount: 3, instanceSeparation: 0.02 };
     const pod: ComponentNode = { type: 'podset', instanceCount: 2, children: [ring] };

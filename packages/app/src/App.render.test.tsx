@@ -1294,6 +1294,23 @@ describe('a session\'s pad mass saved under a pod picked first', () => {
  * got a box saying it applied to the top motor only. primaryMount.test.ts held
  * App's call as a string match.
  */
+it('identifies a clustered motor with a blank restored label in All stats', async () => {
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!;
+  mount['cluster'] = '4-ring';
+  const motor = testMotor(false, 5);
+  motor.label = ' ';
+  motor.meta.label = ' ';
+  motor.spec = { ...motor.spec, diameter: 0.018, length: 0.07, cgX: 0.035 };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [mount.id!]: motor },
+    launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now() }));
+  const host = await mountApp();
+  await waitFor(() => !!host.querySelector('.stats-drawer, .stats-drawer-chip'), 'All stats');
+  const chip = host.querySelector<HTMLButtonElement>('.stats-drawer-chip');
+  if (chip) act(() => chip.click());
+  expect(host.querySelector('.stats-drawer')?.textContent).toContain('4× Unknown motor');
+});
+
 describe('the Auto delay box on a motor card', () => {
   it.each(['never', 'burnout', 'ejectioncharge'] as const)('S3a-3 shows the provisional setting after launching with %s', async event => {
     const tree = defaultTree();

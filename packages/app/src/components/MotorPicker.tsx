@@ -114,7 +114,7 @@ export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, sel
       if (!m) throw new Error(`${pickLabel(p)} is not in the motor database.`);
       onSelect(m.label, m.spec, m.meta);
     } catch (e) {
-      if (mine === latest.current) setProblem(e instanceof Error ? e.message : String(e));
+      if (mine === latest.current && mayLand()) setProblem(e instanceof Error ? e.message : String(e));
     } finally {
       mayLand.settled?.();
       if (mine === latest.current) setLoading(null);

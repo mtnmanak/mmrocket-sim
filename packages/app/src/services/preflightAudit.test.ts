@@ -153,6 +153,12 @@ describe('preflight design advice (N028)', () => {
     expect(kinds(good)).toEqual([]);
   });
 
+  it.each(['small', 'Small'])('shows the corrected Paraline size in the line-density caution (%s)', spelling => {
+    const cord = chute({ lineMaterialName: `Paraline ${spelling} IIIA (6.4 mm, 1.4 in)`, lineDensity: 10 });
+    const [finding] = preflightAudit(design(part({ children: [cord] })), masses).findings;
+    expect(finding?.reason).toContain('Paraline small IIIA (6.4 mm, 1/4 in)');
+  });
+
   it('applies the type screen to known families too, without changing named-family findings', () => {
     expect(kinds(design(part({ children: [chute({ surfaceMaterialName: 'Mylar', surfaceDensity: 0.002 })] })))).toEqual(['material-density']);
     expect(kinds(design(part({ children: [chute({ lineMaterialName: 'Thread (heavy-duty)', lineDensity: 2 })] })))).toEqual(['material-density']);

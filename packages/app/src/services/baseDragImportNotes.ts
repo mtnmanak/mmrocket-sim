@@ -21,6 +21,10 @@ export const BASE_DRAG_DECLARATION_TAG = 'mmrbasedragdeclaration';
  */
 function baseDragCandidates(tree: RocketTree, description = '') {
   const declared = /(?:massless|virtual)[^\r\n]{0,80}base[\s-]*drag|base[\s-]*drag[^\r\n]{0,80}(?:massless|virtual)/i.test(description);
+  const serialStageOf = new Map<ComponentNode, ComponentNode>();
+  for (const stage of tree.components) {
+    if (stage.type === 'stage') for (const child of stage.children ?? []) serialStageOf.set(child, stage);
+  }
   const frames = new Map<string | null, AbsoluteStation[]>();
   for (const s of absoluteStations(tree).values()) {
     if (!['nosecone', 'transition', 'bodytube'].includes(s.node.type)) continue;
@@ -32,10 +36,15 @@ function baseDragCandidates(tree: RocketTree, description = '') {
     frames.set(key, chain);
   }
   const candidates: { node: ComponentNode; evidence: string; declared: boolean }[] = [];
-  for (const chain of frames.values()) {
-    if (chain.length < 2) continue;
-    const tail = chain[chain.length - 1]!;
-    const previous = chain[chain.length - 2]!;
+  const tails = [...frames.values()].flatMap(chain => chain.slice(1).flatMap((tail, i) => {
+    const next = chain[i + 2];
+    const stage = serialStageOf.get(tail.node);
+    // A serial joint can become the end of the stack when the booster drops.
+    // Pod and strap-on chains are already evaluated independently.
+    return !next || (stage && serialStageOf.get(next.node) !== stage)
+      ? [{ tail, previous: chain[i]! }] : [];
+  }));
+  for (const { tail, previous } of tails) {
     const n = tail.node;
     if (tail.start < previous.end - 1e-9 || !(tail.end > tail.start)) continue;
     const radius = aftRadius(n), bodyRadius = aftRadius(previous.node);

@@ -107,6 +107,8 @@ export function collectOpenMotorIdentities(
       // @atestani TRF #162, Eric 2026-10-06: a shared name alone does not
       // authorize replacing an embedded EX or a differently resolved motor.
       if (!result?.motor || !result.otherMaker) continue;
+      // Each location must offer the same choices in the same order, including
+      // its already loaded default. Separate different file dimensions as well.
       const { candidates } = result.otherMaker;
       const key = identityKey(ref, candidates);
       let group = groups.get(key);

@@ -511,8 +511,8 @@ describe('PresetPicker — CSV import', () => {
 
     expect(text()).toContain('Imported 5 preset(s)');
     expect(text()).toContain('3 row(s) skipped');
-    expect(text()).toContain('the type its part takes (SURFACE for a parachute or streamer, BULK for anything else)');
-    expect(text()).toContain('(first: TYPO-1)');
+    expect(text()).toContain('Use SURFACE for a parachute canopy or streamer, and BULK for other parts.');
+    expect(text()).toContain('Check row TYPO-1.');
     expect(loadCustomPresets().map((p) => p.partNo)).toEqual(['GOOD-1', 'LOWER-1', 'BLANK-1', 'CHUTE-2', 'CHUTE-3']);
     expect(loadCustomPresets().at(-1)!.lineMaterial).toEqual({ name: 'Kevlar', type: 'LINE', density: 0.0005 });
   });
