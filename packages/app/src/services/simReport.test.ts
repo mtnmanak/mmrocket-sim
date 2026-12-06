@@ -33,6 +33,18 @@ it('J1 labels all frozen Launch mounts and legacy clusters in plot/report identi
     .toBe('Rocket · M1780NT in Core; K1499N ×3 in Ring');
 });
 
+it('S11-4 records a cached curve used by a batch run and leaves refused mounts out', () => {
+  const picked = testMotor();
+  const cached = { ...picked, spec: { ...picked.spec, cachedCurveFallback: 'offline' } };
+  const run = buildSimRun({ result: fakeResult(), info, motor: picked.spec, launch: DEFAULT_CONDITIONS,
+    rocketName: 'Batch', execMs: 1, batch: true, refusedMountIds: ['refused'],
+    advisoryMotors: [['installed', cached], ['refused', { ...cached, spec: { ...cached.spec, designation: 'Refused' } }]],
+  });
+  expect(commentsOf(run).filter(comment => comment.text.includes('cached thrust curve'))).toEqual([
+    { text: expect.stringContaining('while offline'), level: 'caution' },
+  ]);
+});
+
 it('r3 saves the all-unlit Launch stamp when the 65-mount vector is omitted', () => {
   const batchMounts = Array.from({ length: 65 }, (_, i): NonNullable<SimRun['batchMounts']>[number] => ({
     mountId: `mount-${i}`, mountName: `Mount ${i}`, role: 'kept', motor: 'Example', count: 1, ignition: 'never',

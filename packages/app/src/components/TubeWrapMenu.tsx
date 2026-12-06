@@ -8,7 +8,7 @@ import { FIN_TEMPLATE_DPI, finTemplatePixelSize } from '../services/finTemplate.
 import { safeName } from '../services/fileName.js';
 import { svgToImage } from '../services/schematicExport.js';
 import { withDpi } from '../services/rasterDpi.js';
-import { downloadBlob } from '../services/saveFile.js';
+import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
 import { FinTemplateMenu, type FinTemplateFormat } from './FinTemplateMenu.js';
 import { Note } from './Note.js';
 import { TUBE_HOLE_ADVICE } from '../tree/tubeHoles.js';
@@ -25,6 +25,7 @@ export function TubeWrapMenu({ tree, tube }: { tree: RocketTree; tube: Component
   const printAdvice = `Print at 100%, with no fit to page. Measure the ruler on every page: ${noticeQuantity('length', prefs.units.length === 'in' || prefs.units.length === 'ft' ? 0.0508 : 0.05, prefs.units.length === 'in' || prefs.units.length === 'ft' ? 'in' : prefs.units.length)}.`;
 
   const exportWrap = async (format: FinTemplateFormat) => {
+    const receiveFallback = captureExportDownloadFallback();
     setBusy(true); setError(null); setStatus('Preparing tube wrap…');
     try {
       const geometry = tubeWrapGeometry(tree, tube);
@@ -46,7 +47,7 @@ export function TubeWrapMenu({ tree, tube }: { tree: RocketTree; tube: Component
       }
       if (pages.length === 1) {
         await downloadBlob(new Blob([Object.values(files)[0]! as BlobPart], { type: raster ? `image/${format}` : 'image/svg+xml' }),
-          `${stem}.${extension}`, 'Tube marking wrap');
+          `${stem}.${extension}`, 'Tube marking wrap', receiveFallback);
       } else {
         files['README.txt'] = strToU8(`${tree.name ?? 'Rocket'} — ${geometry.name}: tube wrap\n\n${printAdvice}\n`
           + 'Pages fit both A4 and US Letter. Match the printed coordinates in the overlap, keeping the rows and columns in order.\n'
@@ -57,7 +58,7 @@ export function TubeWrapMenu({ tree, tube }: { tree: RocketTree; tube: Component
           + geometry.notes.map(n => `${n === TUBE_HOLE_ADVICE ? '' : 'Caution: '}${n}\n`).join(''));
         const zip = zipSync(files);
         await downloadBlob(new Blob([zip as BlobPart], { type: 'application/zip' }),
-          `${stem}-${pages.length}-pages.zip`, 'Tube marking wrap pages');
+          `${stem}-${pages.length}-pages.zip`, 'Tube marking wrap pages', receiveFallback);
       }
       setStatus(`${pages.length} ${pages.length === 1 ? 'page' : 'pages'} prepared.`);
     } catch (e) {

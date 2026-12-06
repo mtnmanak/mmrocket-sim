@@ -1,6 +1,6 @@
 export interface FatalErrorBarOptions {
   /** W3-DIAG / C-H3 seam: register the tools lane's local download action here. */
-  downloadSessionDebugLog?: () => void | Promise<void>;
+  downloadSessionDebugLog?: () => void | string | Promise<void | string>;
 }
 
 /** W3-DIAG: shared dialogs suspend their backdrop and focus trap while this bar is present. */
@@ -68,7 +68,10 @@ export function installFatalErrorBar(options: FatalErrorBarOptions = {}): (() =>
       download.disabled = true;
       detail.textContent = '';
       // Catch the download's own failure here, without an unhandled-rejection loop.
-      void Promise.resolve().then(() => options.downloadSessionDebugLog?.()).catch((error: unknown) => {
+      void Promise.resolve().then(() => options.downloadSessionDebugLog?.()).then(message => {
+        const currentDetail = bar?.querySelector<HTMLElement>('[role="status"]');
+        if (message && currentDetail) currentDetail.textContent = message;
+      }).catch((error: unknown) => {
         const currentDetail = bar?.querySelector<HTMLElement>('[role="status"]');
         if (currentDetail) currentDetail.textContent = `Debug-log download failed: ${shortMessage(error)}`;
       }).finally(() => {

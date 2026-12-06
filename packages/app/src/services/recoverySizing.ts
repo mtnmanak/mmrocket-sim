@@ -22,6 +22,7 @@ import { sustainerScope } from './recoveryMass.js';
 import { SAFETY } from './simReport.js';
 import { sameDeployment } from './deployOverrideNote.js';
 import { recoveryAssembly } from './flightAdvisories.js';
+import { noteField } from './noteField.js';
 
 /**
  * RECOVERY SIZING — the answer, not the arithmetic.
@@ -295,7 +296,15 @@ export type DeviceRole = 'main' | 'drogue';
 export function classifyRecoveryDevices(
   tree: RocketTree,
   scope?: readonly ComponentNode[],
-): { main: ComponentNode | null; drogue: ComponentNode | null; coDeployedMains?: ComponentNode[] } {
+  apogeeM?: number,
+): {
+  main: ComponentNode | null;
+  drogue: ComponentNode | null;
+  coDeployedMains?: ComponentNode[];
+  earlierCanopies?: ComponentNode[];
+  uncertainCanopies?: ComponentNode[];
+  unconfirmedAltitudeCanopies?: ComponentNode[];
+} {
   const chutes: ComponentNode[] = [];
   const walk = (ns: readonly ComponentNode[] | undefined): void => {
     for (const n of ns ?? []) {
@@ -333,9 +342,31 @@ export function classifyRecoveryDevices(
     && (globalTrigger || (ejection
       ? recoveryAssembly(tree, n.id ?? '')[0] === recoveryAssembly(tree, main!.id ?? '')[0]
       : stageOf.get(n.id ?? '') === stageOf.get(main!.id ?? '')));
-  const drogue = biggest(chutes.filter((n) => n !== main && !coDeploys(n)));
   const coDeployedMains = chutes.filter(n => n !== main && coDeploys(n));
-  return { main, drogue, ...(coDeployedMains.length ? { coDeployedMains } : {}) };
+  const separate = chutes.filter(n => n !== main && !coDeployedMains.includes(n));
+  const mainSetting = setting(main!);
+  const mainEvent = flownDeployEvent(mainSetting.deployEvent);
+  const earlierCanopies: ComponentNode[] = [];
+  const uncertainCanopies: ComponentNode[] = [];
+  const unconfirmedAltitudeCanopies: ComponentNode[] = [];
+  const knownApogee = apogeeM !== undefined && Number.isFinite(apogeeM);
+  for (const n of separate) {
+    const own = setting(n);
+    const event = flownDeployEvent(own.deployEvent);
+    // The kernel queues deployment at least 1 ms after the trigger.
+    const noLongerDelay = Math.max(0.001, own.deployDelay) <= Math.max(0.001, mainSetting.deployDelay);
+    const earlierAltitude = event === 'altitude' && own.deployAltitude >= mainSetting.deployAltitude;
+    if (event === 'launch' && own.deployDelay === 0 && mainEvent !== 'launch') {
+      earlierCanopies.push(n);
+    } else if (mainEvent === 'altitude' && noLongerDelay && (event === 'apogee' || earlierAltitude)) {
+      if (earlierAltitude && own.deployAltitude > mainSetting.deployAltitude
+        && (!knownApogee || own.deployAltitude >= apogeeM)) unconfirmedAltitudeCanopies.push(n);
+      else earlierCanopies.push(n);
+    } else uncertainCanopies.push(n);
+  }
+  return { main, drogue: biggest(separate), ...(coDeployedMains.length ? { coDeployedMains } : {}),
+    ...(earlierCanopies.length ? { earlierCanopies } : {}), ...(uncertainCanopies.length ? { uncertainCanopies } : {}),
+    ...(unconfirmedAltitudeCanopies.length ? { unconfirmedAltitudeCanopies } : {}) };
 }
 
 /**
@@ -550,7 +581,8 @@ function recoveryFitInBay(
     // still send hardware through its ends.
     return !nestedTube || chainMember(chain) !== bayMember || chain.includes(bay);
   };
-  let forwardCavity: { start: number; boreAt: ((x: number) => number) | null; opening: number | null; unknownWall: boolean } | undefined;
+  let forwardCavity: { part: ComponentNode; start: number; shoulderEnd: number;
+    boreAt: ((x: number) => number) | null; opening: number | null; unknownWall: boolean } | undefined;
   if (bay.type === 'bodytube' && bayStart !== undefined) {
     for (const station of stations.values()) {
       const part = station.node;
@@ -560,7 +592,8 @@ function recoveryFitInBay(
       const isNose = part.type === 'nosecone';
       if (isNose && part['flipped'] === true) continue;
       const prefix = isNose ? 'shoulder' : 'aftShoulder';
-      if (!(nnum(part, `${prefix}Length`, 0) > 0) || part[`${prefix}Capped`] === true) continue;
+      const shoulderEnd = nnum(part, `${prefix}Length`, 0);
+      if (!(shoulderEnd > 0) || part[`${prefix}Capped`] === true) continue;
       const shoulderRadius = nnum(part, `${prefix}Radius`, 0);
       if (shoulderRadius <= 0) continue;
       const aft = numOrNull(part, 'aftRadius');
@@ -572,6 +605,7 @@ function recoveryFitInBay(
         numOrNull(part, 'shapeParameter') ?? undefined, partLength, fore, aft,
         typeof part['clipped'] === 'boolean' ? part['clipped'] : undefined);
       forwardCavity = {
+        part, shoulderEnd,
         unknownWall: wallUnknown(part, prefix),
         start: station.start - bayStart,
         boreAt: radius === null ? null : (x) => 2 * (radius(x + partLength) - nnum(part, 'thickness', 0.002)),
@@ -583,9 +617,8 @@ function recoveryFitInBay(
     }
   }
   if (length > bayMax - bayMin + 1e-9) return no('The packed length exceeds the bay length.');
-  const obstacles: [number, number][] = [];
-  const openings: [number, number, number | null, boolean?][] = [];
-  let adjacentIntrusion = false;
+  const obstacles: [number, number, boolean][] = [];
+  const openings: [number, number, number | null, boolean, boolean][] = [];
   const ancestors = new Set<ComponentNode>([bay]);
   let parent = bay.id ? findParent(tree, bay.id) : null;
   while (parent && parent !== 'stage') {
@@ -594,10 +627,11 @@ function recoveryFitInBay(
   }
   const intersects = (a: number, b: number): boolean => a < bayMax - 1e-9 && b > bayMin + 1e-9;
   const addObstacle = (a: number, b: number, child: ComponentNode): void => {
-    obstacles.push([a, b]);
     let owner = child.id ? stations.get(child.id)?.parent ?? null : null;
-    while (owner && owner !== bay) owner = owner.id ? stations.get(owner.id)?.parent ?? null : null;
-    if (owner !== bay) adjacentIntrusion = true;
+    while (owner && owner !== bay && owner !== forwardCavity?.part) {
+      owner = owner.id ? stations.get(owner.id)?.parent ?? null : null;
+    }
+    obstacles.push([a, b, !owner]);
   };
   for (const station of stations.values()) {
     const child = station.node;
@@ -608,15 +642,14 @@ function recoveryFitInBay(
     if (intersects(a, b)) {
       if (OBSTRUCTION_TYPES.has(child.type)) {
         if (child.type === 'tubecoupler' && child['filled'] !== true) {
-          openings.push([a, b, packingBore(tree, child)]);
-          if (stageIndexOf(tree, child.id ?? '') !== bayStage) adjacentIntrusion = true;
+          openings.push([a, b, packingBore(tree, child), false, stageIndexOf(tree, child.id ?? '') !== bayStage]);
         } else {
           addObstacle(a, b, child);
         }
       }
       if (PACKED_TYPES.has(child.type) || child.type === 'masscomponent') {
-        sharedItems.add(nameOr(child, ({ shockcord: 'shock cord', streamer: 'streamer', parachute: 'another parachute',
-          masscomponent: 'mass component' } as Record<string, string>)[child.type]!));
+        sharedItems.add(noteField(nameOr(child, ({ shockcord: 'shock cord', streamer: 'streamer', parachute: 'another parachute',
+          masscomponent: 'mass component' } as Record<string, string>)[child.type]!)));
       }
       if (child['filled'] === true && !OBSTRUCTION_TYPES.has(child.type)
         && !PACKED_TYPES.has(child.type) && child.type !== 'masscomponent') addObstacle(a, b, child);
@@ -638,8 +671,8 @@ function recoveryFitInBay(
         const base = numOrNull(child, isNose ? 'aftRadius' : `${side}Radius`);
         const outer = base === null ? r : Math.min(r, base);
         openings.push([start, end,
-          Math.max(0, 2 * (outer - nnum(child, `${prefix}Thickness`, 0))), wallUnknown(child, prefix)]);
-        if (stageIndexOf(tree, child.id ?? '') !== bayStage) adjacentIntrusion = true;
+          Math.max(0, 2 * (outer - nnum(child, `${prefix}Thickness`, 0))), wallUnknown(child, prefix),
+          stageIndexOf(tree, child.id ?? '') !== bayStage]);
       };
       shoulder(a - fore, a, 'fore');
       shoulder(b, b + aft, 'aft');
@@ -654,29 +687,46 @@ function recoveryFitInBay(
     ...(forwardCavity ? [0, -length] : []),
     ...(cavity ? [0, bayLength - length] : []),
     ...[...obstacles, ...openings].flatMap(([a, b]) => [b, a - length])];
-  const overlaps = (x: number, a: number, b: number): boolean => x < b - 1e-9 && x + length > a + 1e-9;
-  const clears = (x: number): boolean => x >= bayMin - 1e-9 && x + length <= bayMax + 1e-9
-    && !obstacles.some(([a, b]) => overlaps(x, a, b))
-    && !openings.some(([a, b, opening]) => opening !== null && diameter !== null
-      && diameter > opening + 1e-9 && overlaps(x, a, b));
-  let freeStarts = starts.filter(clears);
-  if (!freeStarts.length) return adjacentIntrusion
-    ? unknown('A rigid part from an adjacent bay leaves no free packing span; check the physical assembly.')
-    : no('No uninterrupted span clears the modelled rigid internals, narrowed openings and bay ends.');
-  if (diameter === null || !(diameter > 0)) return unknown('Packed diameter is unpublished.');
+  const crosses = (start: number, end: number, a: number, b: number): boolean =>
+    start < b - 1e-9 && end > a + 1e-9;
+  const clearsRoute = (start: number, end: number, ignoreAdjacent = false): boolean =>
+    !obstacles.some(([a, b, adjacent]) => !(ignoreAdjacent && adjacent) && crosses(start, end, a, b))
+    && !openings.some(([a, b, opening, , adjacent]) => !(ignoreAdjacent && adjacent) && opening !== null && diameter !== null
+      && diameter > opening + 1e-9 && crosses(start, end, a, b));
+  const knownRoute = (start: number, end: number): boolean =>
+    !openings.some(([a, b, opening, unknownWall]) => (opening === null || unknownWall)
+      && crosses(start, end, a, b));
+  const inBay = (x: number): boolean => x >= bayMin - 1e-9 && x + length <= bayMax + 1e-9;
+  const clears = (x: number): boolean => inBay(x) && clearsRoute(x, x + length);
+  const adjacentBay = () => unknown('A rigid part from an adjacent bay blocks packing access; check the physical assembly.');
+  const noSpan = 'No uninterrupted span clears the modelled rigid internals, narrowed openings and bay ends.';
+  let possibleStarts = starts.filter(inBay);
+  if (diameter === null || !(diameter > 0)) {
+    if (possibleStarts.some(clears)) return unknown('Packed diameter is unpublished.');
+    return possibleStarts.some(start => clearsRoute(start, start + length, true)) ? adjacentBay() : no(noSpan);
+  }
+  const forwardRouteEnd = (start: number): number => forwardCavity
+    ? Math.max(start + length, Math.min(bayMax, forwardCavity.shoulderEnd))
+    : start + length;
   if (forwardCavity) {
     const { boreAt, opening } = forwardCavity;
-    freeStarts = freeStarts.filter((start) => start >= 0
+    possibleStarts = possibleStarts.filter((start) => start >= 0
       || ((opening === null || diameter <= opening + 1e-9)
         && (boreAt === null || diameter <= Math.min(boreAt(start), boreAt(0)) + 1e-9)));
-    if (!freeStarts.length) return no('The packed bundle exceeds the adjoining cavity taper or shoulder opening.');
+    if (!possibleStarts.length) return no('The packed bundle exceeds the adjoining cavity taper or shoulder opening.');
   }
-  let knownCavityStarts: Set<number> | undefined;
+  let routeFits = (start: number, ignoreAdjacent: boolean): boolean => clearsRoute(start, forwardRouteEnd(start), ignoreAdjacent);
+  let routeKnown = (start: number): boolean => knownRoute(start, forwardRouteEnd(start))
+    && (start >= 0 || !forwardCavity || (!forwardCavity.unknownWall && forwardCavity.boreAt !== null && forwardCavity.opening !== null));
+  let noRoute = forwardCavity ? 'No packing span in the adjoining cavity can be reached through its shoulder.' : noSpan;
   if (cavity) {
     const aft = nnum(bay, 'aftRadius', nose ? 0.012 : NaN);
     const fore = nnum(bay, 'foreRadius', NaN);
     const ends = nose ? noseEnds(bay, aft) : { fore, aft };
-    if (!Number.isFinite(ends.fore) || !Number.isFinite(ends.aft)) return unknown('The cavity taper is automatic or unknown.');
+    if (!Number.isFinite(ends.fore) || !Number.isFinite(ends.aft)) {
+      if (!possibleStarts.some(start => clearsRoute(start, start + length, true))) return no(noRoute);
+      return unknown('The cavity taper is automatic or unknown.');
+    }
     const radius = profileRadius(String(bay['shape'] ?? (nose ? 'ogive' : 'conical')),
       numOrNull(bay, 'shapeParameter') ?? undefined, bayLength, ends.fore, ends.aft,
       typeof bay['clipped'] === 'boolean' ? bay['clipped'] : undefined);
@@ -711,22 +761,26 @@ function recoveryFitInBay(
         ...(end > 1e-9 && start < bayLength - 1e-9
           ? [2 * innerRadius(Math.max(0, start)), 2 * innerRadius(Math.min(bayLength, end))] : []),
       );
-      knownCavityStarts = new Set();
-      freeStarts = freeStarts.filter((start) => {
-        if (diameter > rangeBore(start, start + length) + 1e-9) return false;
-        const throughFore = diameter <= foreOpening + 1e-9 && diameter <= rangeBore(bayMin, start + length) + 1e-9;
-        const throughAft = diameter <= aftOpening + 1e-9 && diameter <= rangeBore(start, bayMax) + 1e-9;
-        if ((throughFore && foreKnown && (start + length <= bayLength + 1e-9 || aftKnown))
-          || (throughAft && aftKnown && (start >= -1e-9 || foreKnown))) knownCavityStarts!.add(start);
-        return throughFore || throughAft;
-      });
-      if (!freeStarts.length) return no('No open cavity end reaches a span that clears the packed bundle and taper.');
+      const throughFore = (end: number, ignoreAdjacent: boolean): boolean =>
+        diameter <= Math.min(foreOpening, rangeBore(bayMin, end)) + 1e-9 && clearsRoute(bayMin, end, ignoreAdjacent);
+      const throughAft = (start: number, ignoreAdjacent: boolean): boolean =>
+        diameter <= Math.min(aftOpening, rangeBore(start, bayMax)) + 1e-9 && clearsRoute(start, bayMax, ignoreAdjacent);
+      possibleStarts = possibleStarts.filter(start => diameter <= rangeBore(start, start + length) + 1e-9);
+      routeFits = (start, ignoreAdjacent) => throughFore(start + length, ignoreAdjacent) || throughAft(start, ignoreAdjacent);
+      routeKnown = (start) => {
+        const end = start + length;
+        return (foreKnown && (end <= bayLength + 1e-9 || aftKnown) && throughFore(end, false) && knownRoute(bayMin, end))
+          || (aftKnown && (start >= -1e-9 || foreKnown) && throughAft(start, false) && knownRoute(start, bayMax));
+      };
+      noRoute = 'No open cavity end reaches a packing span clear of the taper and rigid internals.';
     }
   }
+  const freeStarts = possibleStarts.filter(start => routeFits(start, false));
+  if (!freeStarts.length) {
+    return possibleStarts.some(start => routeFits(start, true)) ? adjacentBay() : no(noRoute);
+  }
   if (!transition && bore === null) return unknown('The bay opening or shoulder wall is unknown. A blank or zero shoulder wall does not verify a physical opening; measure it before choosing a canopy.');
-  if (!freeStarts.some((x) => (!knownCavityStarts || knownCavityStarts.has(x))
-    && !openings.some(([a, b, opening, unknownWall]) => (opening === null || unknownWall) && overlaps(x, a, b))
-    && (x >= 0 || !forwardCavity || (!forwardCavity.unknownWall && forwardCavity.boreAt !== null && forwardCavity.opening !== null)))) uncertain = true;
+  if (!freeStarts.some(routeKnown)) uncertain = true;
   if (uncertain) return unknown('An internal opening, shoulder wall or position is unknown. A blank or zero shoulder wall does not verify a physical opening; measure it before choosing a canopy.');
   // Clearing the minimum bore throughout this uninterrupted span also bounds
   // pi * packedDiameter^2 * packedLength / 4 by the usable cavity volume.
@@ -844,6 +898,9 @@ export type RecoverySizing =
     main: BandAdvice;
     drogue: BandAdvice;
     coDeployedMainCount?: number;
+    earlierMainCanopies?: string[];
+    uncertainMainCanopies?: string[];
+    unconfirmedAltitudeMainCanopies?: { names: string[]; knownApogee: boolean };
   };
 
 export interface RecoverySizingInput {
@@ -863,6 +920,8 @@ export interface RecoverySizingInput {
   /** Launch conditions, for the site density. */
   launch: Pick<LaunchConditions, 'launchAltitudeM' | 'temperatureC' | 'pressureHPa'>;
   atmosphereModel?: AtmosphereModel;
+  /** Apogee of a matching flight for this recovery group, in metres above launch. */
+  apogeeM?: number;
   /**
    * The stage nodes whose devices and bay this answer is about. Defaults to
    * the stages that come down with the sustainer (`sustainerScope`), which is
@@ -1051,7 +1110,7 @@ function bandAdvice(
     massPinned: boolean;
     /** Canopies this slot deploys at once — see `deviceInstances`. */
     instances: number;
-    /** Drag area (m^2) of other co-deployed landing canopies left in place. */
+    /** Drag area (m^2) of other parachutes expected to be deployed alongside the replacement. */
     otherCdA?: number;
     canopies: readonly Preset[];
     fitFor: (preset: Preset) => RecoveryFit;
@@ -1236,13 +1295,14 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
   // come down together, not over the whole stack. The default is the
   // sustainer's group; the per-stage panel passes each booster group in turn.
   const scope = input.scope ?? sustainerScope(tree);
-  const { main, drogue, coDeployedMains } = classifyRecoveryDevices(tree, scope);
+  const { main, drogue, coDeployedMains, earlierCanopies, uncertainCanopies, unconfirmedAltitudeCanopies } =
+    classifyRecoveryDevices(tree, scope, input.apogeeM);
   // Each canopy has to fit the bay it actually rides in.
   const boreM = recoveryBayBore(tree, main, scope);
   const drogueBoreM = recoveryBayBore(tree, drogue, scope);
 
   const canopies = presets.filter((p) => p.kind === 'Parachute');
-  const otherCdA = (coDeployedMains ?? []).reduce((total, device) => {
+  const otherCdA = [...(coDeployedMains ?? []), ...(earlierCanopies ?? [])].reduce((total, device) => {
     const diameter = Math.max(0, nnum(device, 'diameter', CANOPY_DIAMETER_FALLBACK));
     const cd = Math.max(0, nnum(device, 'cd', DEFAULT_CANOPY_CD)) * ventFactor(device);
     return total + deviceInstances(tree, device) * cd * Math.PI * diameter ** 2 / 4;
@@ -1274,5 +1334,11 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
     drogue: drogueAdvice,
     ...(coDeployedMains ? { coDeployedMainCount: [main!, ...coDeployedMains]
       .reduce((total, device) => total + deviceInstances(tree, device), 0) } : {}),
+    ...(earlierCanopies ? { earlierMainCanopies: earlierCanopies.map(n => noteField(nameOr(n, 'Parachute'))) } : {}),
+    ...(uncertainCanopies ? { uncertainMainCanopies: uncertainCanopies.map(n => noteField(nameOr(n, 'Parachute'))) } : {}),
+    ...(unconfirmedAltitudeCanopies ? { unconfirmedAltitudeMainCanopies: {
+      names: unconfirmedAltitudeCanopies.map(n => noteField(nameOr(n, 'Parachute'))),
+      knownApogee: Number.isFinite(input.apogeeM),
+    } } : {}),
   };
 }

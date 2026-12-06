@@ -3,11 +3,12 @@ import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { RocketTree, StaticInfo } from '@online-openrocket/engine';
-import { buildPieces, pieceMaterial, type MotorDims, type Piece } from '../tree/pieces.js';
+import { buildPieces, isShellPiece, pieceMaterial, type MotorDims, type Piece } from '../tree/pieces.js';
 import {
   downloadImage, IMAGE_FORMAT_EXT, snapshotWithHeader,
   type ExportData, type ImageFormat,
 } from '../services/schematicExport.js';
+import { captureExportDownloadFallback } from '../services/saveFile.js';
 import { safeName } from '../services/fileName.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import {
@@ -231,6 +232,25 @@ export function piecesBounds(pieces: Piece[]): THREE.Box3 {
     box.union(one);
   }
   return box;
+}
+
+/** Diameter about the rocket axis that encloses the exterior shell. */
+export function shellCrossSpan(pieces: readonly Piece[]): number {
+  let radiusSquared = 0;
+  const vertex = new THREE.Vector3();
+  const matrix = new THREE.Matrix4();
+  const rotation = new THREE.Euler();
+  for (const piece of pieces) {
+    if (!isShellPiece(piece)) continue;
+    const positions = piece.geometry.getAttribute('position');
+    matrix.makeRotationFromEuler(rotation.set(...(piece.rotation ?? [0, 0, 0])))
+      .setPosition(...(piece.position ?? [0, 0, 0]));
+    for (let i = 0; i < positions.count; i++) {
+      vertex.fromBufferAttribute(positions, i).applyMatrix4(matrix);
+      radiusSquared = Math.max(radiusSquared, vertex.y ** 2 + vertex.z ** 2);
+    }
+  }
+  return Number.isFinite(radiusSquared) ? 2 * Math.sqrt(radiusSquared) : 0;
 }
 
 /**
@@ -462,6 +482,7 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
   const snapshot = async (format: ImageFormat, widthPx: number, opts?: ImageExportOptions) => {
     const st = r3f.current;
     if (!st || !exportData) return;
+    const receiveFallback = captureExportDownloadFallback();
     const el = st.gl.domElement;
     const cssW = el.clientWidth || el.width || 1;
     const cssH = el.clientHeight || el.height || 1;
@@ -485,7 +506,7 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
     // encode is awaited, so no frame lands mid-capture either way.) A throwaway
     // cannot desync: there is nothing to put back. Building it fresh rather than
     // cloning also guarantees a clean projection (no inherited zoom or view
-    // offset). spanM stays 2*maxR: framing moves the camera, never the rocket.
+    // offset). The measured model span is independent of the camera.
     const src = st.camera as THREE.PerspectiveCamera;
     const box = opts?.fit && src.isPerspectiveCamera ? piecesBounds(pieces) : null;
     const cam: THREE.Camera = box && isFittableBox(box)
@@ -520,7 +541,7 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
         st.gl.setPixelRatio(1);
         st.gl.setSize(widthPx, outH, false);
         st.gl.render(st.scene, cam);
-        encoding = snapshotWithHeader(el, { ...exportData, spanM: 2 * maxR }, format);
+        encoding = snapshotWithHeader(el, { ...exportData, spanM: shellCrossSpan(pieces) }, format);
       } finally {
         if (figures && figuresVisible !== undefined) figures.visible = figuresVisible;
         st.gl.setPixelRatio(pr);
@@ -531,7 +552,7 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
       // safeName, not an inline copy of its regex: the copy had no fallback,
       // so a design named in Cyrillic saved "_-3d.png" and an empty name
       // "-3d.png" (AUDIT row 399, the last of the three copies).
-      await downloadImage(blob, `${safeName(exportData.name)}-3d.${IMAGE_FORMAT_EXT[format]}`);
+      await downloadImage(blob, `${safeName(exportData.name)}-3d.${IMAGE_FORMAT_EXT[format]}`, receiveFallback);
     } catch (e) {
       onError?.(`Image export failed: ${e instanceof Error ? e.message : String(e)} — try a smaller width.`);
     }

@@ -92,6 +92,7 @@ export interface Piece {
   /** Inner tubes — glassier still, so the loaded motor INSIDE them shows
    *  (batch 08-21d: an opaque mount hid the motor entirely). */
   innerGlass?: boolean;
+  motorCase?: boolean;
   /** The part's surface finish (the node's `finish`), for its material only —
    *  `pieceMaterial` maps it. Absent on parts with no finish field. */
   finish?: string;
@@ -139,10 +140,9 @@ const finishOf = (n: ComponentNode): string | undefined =>
  * the EXTERNAL shell only. The 3D view draws the inner tubes too, as glass
  * through the translucent shell, and every export used to carry them: a motor
  * mount buried inside the body tube of a "shell" model (audit 2026-09-22).
- * The loaded motors the view also draws need no filter — they exist only when
- * the view passes `MotorDims`, which no exporter does.
+ * The view passes `MotorDims` and uses this filter for its snapshot span.
  */
-export const isShellPiece = (p: Piece): boolean => !p.innerGlass;
+export const isShellPiece = (p: Piece): boolean => !p.innerGlass && !p.motorCase;
 
 /** Loaded motor case dimensions (m) keyed by mount node id — the same shape
  *  TreeSchematic takes. */
@@ -159,7 +159,7 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
   // The chain being built's axis, as a distance from the CORE axis: 0 on the
   // core, the pod radii summed down to a pod's own chain. Every part below
   // measures its reach from its own chain's axis, and `maxR` is the reach from
-  // the core's — the snapshot's span, the camera's and the markers' stand-off.
+  // the core's — the camera's and the markers' stand-off.
   // Measured from the pod's axis, a pod set on a pod read 40 mm where its
   // tube reaches 50, and a pod's fins read their own height off the pod
   // (audit 2026-09-30, on review). The sum bounds every instance angle, as the
@@ -173,12 +173,13 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
   const place = (
     key: string, geometry: THREE.BufferGeometry, color: string,
     position?: [number, number, number], rotation?: [number, number, number],
-    xform?: THREE.Matrix4, translucent?: boolean | 'glass', node?: ComponentNode,
+    xform?: THREE.Matrix4, appearance?: boolean | 'glass' | 'motor', node?: ComponentNode,
   ) => {
     const finish = node ? finishOf(node) : undefined;
     const flags = {
-      translucent: translucent === true || undefined,
-      innerGlass: translucent === 'glass' || undefined,
+      translucent: appearance === true || undefined,
+      innerGlass: appearance === 'glass' || undefined,
+      ...(appearance === 'motor' ? { motorCase: true } : {}),
       ...(finish !== undefined ? { finish } : {}),
     };
     if (!xform) { pieces.push({ key, geometry, color, position, rotation, ...flags }); return; }
@@ -592,7 +593,7 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
             const mR = motor.diameter / 2;
             const mStart = start + len - motor.length + num(child, 'motorOverhang', 0);
             place(`motor${k++}`, new THREE.CylinderGeometry(mR, mR, motor.length, 32), MAT.motor,
-              [mStart + motor.length / 2, ry + off.y, rz + off.z], [0, 0, -Math.PI / 2], xform);
+              [mStart + motor.length / 2, ry + off.y, rz + off.z], [0, 0, -Math.PI / 2], xform, 'motor');
           }
           const local = new THREE.Matrix4().makeTranslation(0, ry + off.y, rz + off.z);
           addChildren(child, start, len, r, xform ? new THREE.Matrix4().copy(xform).multiply(local) : local);
@@ -657,7 +658,7 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
           const mR = tubeMotor.diameter / 2;
           const mStart = x + len - tubeMotor.length + num(n, 'motorOverhang', 0);
           place(`motor${k++}`, new THREE.CylinderGeometry(mR, mR, tubeMotor.length, 32), MAT.motor,
-            [mStart + tubeMotor.length / 2, 0, 0], [0, 0, -Math.PI / 2], xform);
+            [mStart + tubeMotor.length / 2, 0, 0], [0, 0, -Math.PI / 2], xform, 'motor');
         }
         addChildren(n, x, len, R, xform);
         x += len;

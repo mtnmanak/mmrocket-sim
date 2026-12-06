@@ -8,6 +8,7 @@ import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity, fmtSi, fmtSig, siToUi } from '../prefs/units.js';
 import { loadPresets, type Preset } from '../services/presets.js';
 import type { RecoveryByStage, RecoveryMass } from '../services/recoveryMass.js';
+import type { BranchReport } from '../services/simReport.js';
 import {
   recoverySizing, type BandAdvice, type Candidate, type RecoverySizing,
 } from '../services/recoverySizing.js';
@@ -43,7 +44,7 @@ import { stages } from '../tree/treeModel.js';
  * The arithmetic, the bands and every judgement call live in
  * services/recoverySizing.ts; this file is presentation only.
  */
-export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMass, flownAtmosphere }: {
+export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMass, flownAtmosphere, apogeeM, boosterApogees }: {
   /** The recovery weight, straight from App — never recomputed here. */
   recovery: RecoveryMass;
   /**
@@ -54,6 +55,9 @@ export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMas
   tree: RocketTree;
   launch: LaunchConditions;
   flownAtmosphere?: AtmosphereModel;
+  /** Apogee of the sustainer's group from a matching flight. */
+  apogeeM?: number;
+  boosterApogees?: readonly Pick<BranchReport, 'stageId' | 'apogee'>[];
   /** Kernel mass of a component (kg), or null. See the substitution note in the service. */
   deviceMass: (node: ComponentNode) => number | null;
 }) {
@@ -96,17 +100,20 @@ export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMas
         label: g.stageNames.join(' + '),
         isSustainer: g.isSustainer,
         recovery: g.mass,
+        stageId: g.stageIds[0],
         scope: g.stageIds.length ? stages(tree).filter((s) => g.stageIds.includes(s.id ?? '')) : tree.components,
       }));
     }
-    return [{ key: 'rocket', label: '', isSustainer: true, recovery, scope: undefined }];
+    return [{ key: 'rocket', label: '', isSustainer: true, stageId: undefined, recovery, scope: undefined }];
   }, [byStage, recovery, tree]);
 
   const sizings: RecoverySizing[] = useMemo(
     () => objects.map((o) => recoverySizing({
       recovery: o.recovery, tree, deviceMass, presets: presets ?? [], launch, atmosphereModel, scope: o.scope,
+      apogeeM: o.isSustainer ? apogeeM
+        : boosterApogees?.find(branch => o.stageId && branch.stageId === o.stageId)?.apogee ?? undefined,
     })),
-    [objects, tree, deviceMass, presets, launch, atmosphereModel],
+    [objects, tree, deviceMass, presets, launch, atmosphereModel, apogeeM, boosterApogees],
   );
 
   const sustainer = sizings[0]!;
@@ -217,6 +224,9 @@ function ObjectSection({ label, sizing, note, catalogueReady, catalogueFailed, f
   }
 
   const pctFaster = Math.round((sizing.siteRateFactor - 1) * 100);
+  const mainCompanions = sizing.earlierMainCanopies ? 'the other deployed parachutes'
+    : (sizing.coDeployedMainCount ?? 0) > sizing.main.instances ? 'the other co-deployed landing canopies'
+      : undefined;
   return (
     <>
       {heading}
@@ -240,15 +250,27 @@ function ObjectSection({ label, sizing, note, catalogueReady, catalogueFailed, f
       </p>
 
       {sizing.coDeployedMainCount && <p className="recovery-sizing-hint">
-        {sizing.coDeployedMainCount} landing parachutes deploy together. The main size and catalogue rates include the combined drag of all landing canopies.
+        {sizing.coDeployedMainCount} landing parachutes deploy together. The main size and catalogue rates include the combined drag of all landing canopies that deploy together.
         Each suggestion replaces{' '}{sizing.main.instances > 1 ? `all ${sizing.main.instances} instances of the selected main` : 'the selected main'};
         the other canopies stay as designed. A zero size means their drag already meets the target. No co-deployed landing canopy is treated as a drogue.
+      </p>}
+      {sizing.earlierMainCanopies && <p className="recovery-sizing-hint">
+        The main estimate includes the drag of parachutes expected to open earlier and stay out ({sizing.earlierMainCanopies.join(', ')}).
+      </p>}
+      {sizing.uncertainMainCanopies && <p className="recovery-sizing-hint">
+        Deployment order can vary for {sizing.uncertainMainCanopies.join(', ')}. The main estimate leaves their drag out.
+      </p>}
+      {sizing.unconfirmedAltitudeMainCanopies && <p className="recovery-sizing-hint">
+        The main estimate leaves out {sizing.unconfirmedAltitudeMainCanopies.names.join(', ')} because{' '}
+        {sizing.unconfirmedAltitudeMainCanopies.knownApogee
+          ? 'the known apogee does not exceed the required deployment altitude'
+          : 'there is no matching apogee for this recovery group'}.
       </p>}
       {[sizing.main, sizing.drogue].map((advice) => (
         <BandSection
           key={advice.role}
           advice={advice}
-          withOtherCanopies={advice.role === 'main' && (sizing.coDeployedMainCount ?? 0) > advice.instances}
+          otherCanopies={advice.role === 'main' ? mainCompanions : undefined}
           catalogueReady={catalogueReady}
           catalogueFailed={catalogueFailed}
           boreM={advice.boreM}
@@ -325,10 +347,10 @@ function Shell({ summary, children }: { summary: string; children: React.ReactNo
 const RATE_PARTS = /^(\S+) \S+ \((\S+) (\S+)\)(?: \(defined as (\S+) (\S+)\))?$/;
 
 function BandSection({
-  advice, withOtherCanopies, catalogueReady, catalogueFailed, boreM, roughLength, rate, lenSym, velSym, massSym,
+  advice, otherCanopies, catalogueReady, catalogueFailed, boreM, roughLength, rate, lenSym, velSym, massSym,
 }: {
   advice: BandAdvice;
-  withOtherCanopies: boolean;
+  otherCanopies?: string;
   catalogueReady: boolean;
   catalogueFailed: boolean;
   boreM: number | null;
@@ -398,8 +420,8 @@ function BandSection({
                 or "about 14 in" reads as the whole answer. */}
             {advice.instances > 1 && (
               <> Per canopy: the design opens {advice.instances} of this {advice.role}, one in each pod
-                it rides in, and every rate below is for all {advice.instances}{withOtherCanopies
-                  ? ' together with the other co-deployed landing canopies' : ''}.</>
+                it rides in, and every rate below is for all {advice.instances}{otherCanopies
+                  ? ` together with ${otherCanopies}` : ''}.</>
             )}
           </p>
         </>

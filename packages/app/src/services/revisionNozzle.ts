@@ -4,7 +4,7 @@ import { numOrNull } from '../tree/nodeNum.js';
 import type { MountMotor } from '../model/design.js';
 import { stageMotors } from './nozzleFollow.js';
 
-/** Capture only a nonuniform split: equal per-copy weights preserve existing saved-run keys. */
+/** Capture nonuniform splits and version the older ambiguous key for mixed lit/unlit stages. */
 export function nozzleShareKeyOf(
   tree: RocketTree, assigned: readonly (readonly [string, MountMotor])[], refusedMountIds?: readonly string[],
 ): string {
@@ -14,15 +14,20 @@ export function nozzleShareKeyOf(
     if (diameter == null || diameter <= 0) return [];
     // Sorted by mount id: the key, and the first part it normalises by, must not
     // depend on assignment order (unlitMotors keep insertion order).
-    const parts = [...stage.motors, ...(stage.unlitMotors ?? [])].map(m => ({
+    const unlit = stage.unlitMotors ?? [];
+    const mixedIgnition = stage.motors.length > 0 && unlit.length > 0;
+    const parts = [...stage.motors, ...unlit].map(m => ({
       id: m.mountId, weight: (findNode(tree, m.mountId) as FlightNozzleNode | null)?.[FLIGHT_NOZZLE_WEIGHT],
     })).sort((a, b) => a.id.localeCompare(b.id));
-    // Missing weights invoke the legacy kernel gate. Zero excludes an automatic unlit exit.
-    if (parts.some(p => p.weight === undefined)) return [];
-    const included = parts.filter(p => p.weight! > 0);
-    const first = included[0]?.weight;
-    if (!first || included.every(p => p.weight === first)) return [];
-    return [[stage.stageId, included.map(p => [p.id, p.weight! / first])]];
+    // One firing copy can use the legacy gate, which still differs from the
+    // old equal-weight typed share when another motor never ignites.
+    if (parts.some(p => p.weight === undefined)) {
+      return mixedIgnition ? [[stage.stageId, 'legacy-unlit-share-v2']] : [];
+    }
+    const first = parts.find(p => p.weight! > 0)?.weight;
+    if (!first) return [];
+    if (!mixedIgnition && parts.every(p => p.weight === first)) return [];
+    return [[stage.stageId, parts.map(p => [p.id, p.weight! / first]), ...(mixedIgnition ? ['unlit-share-v2'] : [])]];
   });
   return shares.length ? JSON.stringify(shares) : '';
 }

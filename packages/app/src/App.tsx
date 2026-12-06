@@ -137,7 +137,7 @@ import { loadPresets } from './services/presets.js';
 import { componentCsv, componentTable } from './services/componentTable.js';
 import { CSV_BOM, GLB_MIME, safeName } from './services/fileName.js';
 import { offeredDesignFileName, designFileLabel, designFileTitle, documentTitle, openedDesignFileRef, savedDesignFileRef, type DesignFileRef } from './services/designFileName.js';
-import { onCompletedSave, saveFile, saveOutcomeNote, type SaveOutcome } from './services/saveFile.js';
+import { onCompletedSave, onExportDownloadFallback, saveFile, saveOutcomeNote, type SaveOutcome } from './services/saveFile.js';
 import { tableToXlsx, XLSX_MIME } from './services/xlsx.js';
 import { exportCdx1 } from './services/rasaeroFile.js';
 import { cdx1StageFigures } from './services/cdx1StageFigures.js';
@@ -151,7 +151,7 @@ import {
   AERO_MODEL_CHANGED, aeroModelLabel, changedSinceRun, commentsOf,
   currentModelLabel, formatRunLabel, formatRunWhenProse, formatStability, describeRunChanges,
   hasAerodynamicForce, hasLoadedCg, shownStability, runMatchesDesign, runMatchesModel,
-  storedSimCost,
+  runStoppedEarly, storedSimCost,
   type DesignMatchKey, type MotorMeta, type SimRun,
 } from './services/simReport.js';
 import { Note, type NoteTier } from './components/Note.js';
@@ -1063,11 +1063,11 @@ export function App() {
   const [showExamples, setShowExamples] = useState(false);
   const [recentNote, setRecentNote] = useState<string | null>(null);
   const [earlierSaveNote, setEarlierSaveNote] = useState<{ text: string; tier: NoteTier } | null>(null);
-  const showEarlierSaveNote = (note: { text: string; tier: NoteTier }) => {
+  const showEarlierSaveNote = useCallback((note: { text: string; tier: NoteTier }) => {
     // Keep an unseen warning until dismissed rather than replace it with a plain receipt.
     setEarlierSaveNote(previous => previous && previous.tier !== 'information' && note.tier === 'information'
       ? previous : note);
-  };
+  }, []);
   /**
    * Which OPEN is current. Opening a design is asynchronous — a file read, the
    * preset catalogue, and one thrustcurve.org fetch per unmatched motor with
@@ -1096,6 +1096,10 @@ export function App() {
   };
   // File writes may finish after Open/New or a newer save has taken ownership.
   const documentGeneration = useRef(0);
+  const documentNote = useCallback((generation: number, text: string, severity: NoticeSeverity = 'info', expand?: boolean, tier?: NoteTier) => {
+    if (generation === documentGeneration.current) setFileNote(text, severity, expand, tier);
+    else showEarlierSaveNote({ text, tier: tier ?? (severity === 'error' ? 'danger' : severity === 'warn' ? 'caution' : 'information') });
+  }, [setFileNote, showEarlierSaveNote]);
   const saveCounter = useRef(0);
   const appliedSave = useRef(0);
   const appliedOrkSave = useRef(0);
@@ -1186,6 +1190,10 @@ export function App() {
       invalidateSaved();
     }
   }), [invalidateSaved]);
+  useEffect(() => onExportDownloadFallback(() => {
+    const generation = documentGeneration.current;
+    return message => documentNote(generation, message, 'warn', true, 'caution');
+  }), [documentNote]);
   // A held design may be marked saved without ever reaching storage (for
   // example a share link). Read the hold at unload, including failures after render.
   const quickPicksOffered = useMemo(() => isPristineDefault(tree), [tree]);
@@ -1963,6 +1971,7 @@ export function App() {
   // rename gives `tree` a fresh identity and this whole recursive strip +
   // JSON.stringify re-ran per keystroke to produce the identical string.
   const physicsKey = useMemo(() => physicsKeyOf(flownTree.components), [flownTree.components]);
+  const flightPhysicsKey = useMemo(() => flightBuildKeyOf(flownTree.components), [flownTree.components]);
   // Catalogue relabeling changes only display text. Keep every other motor
   // field (including Auto, ignition and weighing) in the flight-reset key.
   const motorFlightKey = useMemo(() => stableJson(Object.fromEntries(
@@ -1998,7 +2007,7 @@ export function App() {
     // `.current`, one Map for the life of the app. It is named so the rule can
     // see the whole closure — the lint ceiling is 0, so a genuinely missing
     // dep added here later cannot hide behind this one.
-  }, [physicsKey, motorFlightKey, launch, reflightCache]);
+  }, [flightPhysicsKey, motorFlightKey, launch, reflightCache]);
   /**
    * The design on screen, in the three terms the effect above resets on and a
    * fourth — what onLaunch compares the design it flew against before anything
@@ -2023,8 +2032,8 @@ export function App() {
    * Mirrored on every render, not counted by the effect: a click handler reads
    * it, and must not depend on when an effect last ran.
    */
-  const designNow = useRef({ physicsKey, motorFlightKey, launch, hardwareDeltaKg });
-  designNow.current = { physicsKey, motorFlightKey, launch, hardwareDeltaKg };
+  const designNow = useRef({ flightPhysicsKey, motorFlightKey, launch, hardwareDeltaKg });
+  designNow.current = { flightPhysicsKey, motorFlightKey, launch, hardwareDeltaKg };
 
   // The measured cost survives LAUNCH edits by design (see lastSimCost above)
   // but must die with the rocket it timed: flying Mach2.trf.ork (~12 s) and
@@ -2036,7 +2045,7 @@ export function App() {
   // the exact self-defeat the lastSimCost split exists to prevent.
   useEffect(() => {
     setLastSimCost(null);
-  }, [physicsKey, motorFlightKey]);
+  }, [flightPhysicsKey, motorFlightKey]);
 
   /**
    * Power-off total Cd at a fixed subsonic Mach, for the Design tab's stats.
@@ -2425,8 +2434,8 @@ export function App() {
     // the weighed hardware, is one the effect does not clear on (`designNow`):
     // a Measured mass typed meanwhile leaves the screen as it was, any flight
     // shown there marked stale, and this flight lands nothing on it.
-    const flown = { physicsKey, motorFlightKey, launch, hardwareDeltaKg };
-    const stillFlown = () => designNow.current.physicsKey === flown.physicsKey
+    const flown = { flightPhysicsKey, motorFlightKey, launch, hardwareDeltaKg };
+    const stillFlown = () => designNow.current.flightPhysicsKey === flown.flightPhysicsKey
       && designNow.current.motorFlightKey === flown.motorFlightKey && designNow.current.launch === flown.launch
       && designNow.current.hardwareDeltaKg === flown.hardwareDeltaKg;
     setSimulating(true);
@@ -2539,6 +2548,13 @@ export function App() {
     (id) => result?.runId === id ? result.value : reflightCache.get(id)),
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Show charts fills the ref-backed cache before clearing reflying
   [runs, provenanceKey, result, reflightCache, reflying]);
+  const recoveryFlight = useMemo(() => {
+    const run = runs.find(r => !r.importedSummary && runMatchesDesign(r, provenanceKey));
+    if (run && !run.refusedMountIds?.length && Number.isFinite(run.maxAltitude) && !runStoppedEarly(run)) {
+      return run;
+    }
+    return undefined;
+  }, [runs, provenanceKey]);
   const recovery = useMemo((): RecoveryMass => (
     recoveryLoadoutIssue ? { state: 'unavailable', reason: `${recoveryLoadoutIssue}. Recovery weight and canopy sizing need the complete loadout` }
       : recoveryInput ? recoveryMass({ ...recoveryInput, flightEvents: recoveryEvents, distanceUnit: prefs.units.altitude }) : { state: 'no-motor' }
@@ -2803,10 +2819,6 @@ export function App() {
   // outside the design snapshot, so they are dependencies too.
   }, [motorLinkMark, autosavePaused, exportNozzlePending, nozzleFollowPending, designSnapshot, importedDocument, dirtyTick, unmatchedRefs, savedMark, flownSinceSave, weather, flownForAutosave, fileMachAlt, designFile, lossySaved, currentMark, lossyFlights]);
 
-  const documentNote = (generation: number, text: string, severity: NoticeSeverity = 'info', expand?: boolean, tier?: NoteTier) => {
-    if (generation === documentGeneration.current) setFileNote(text, severity, expand, tier);
-    else showEarlierSaveNote({ text, tier: tier ?? (severity === 'error' ? 'danger' : severity === 'warn' ? 'caution' : 'information') });
-  };
   const heroGeneration = documentGeneration.current;
   const setHeroExportFailure = (text: string) => {
     if (heroGeneration === documentGeneration.current) setFileNoteState({ text, severity: 'error', tier: 'danger', inBar: true });
@@ -5428,6 +5440,8 @@ export function App() {
               one-line summary because this column is already the long one. */}
           <RecoverySizingPanel
             flownAtmosphere={flownAtmosphere}
+            apogeeM={recoveryFlight?.maxAltitude}
+            boosterApogees={recoveryFlight?.branches}
             recovery={recovery}
             byStage={recoveryByStage}
             tree={flightTree}

@@ -9,8 +9,16 @@ import type { ComponentNode, RocketTree, StaticInfo } from '@online-openrocket/e
 import { buildPieces } from '../tree/pieces.js';
 import {
   axisMarkers, calloutGadget, exportCamera, fitCameraToBox, FIT_MARGIN, isFittableBox,
-  markerVisibility, piecesBounds, SCENE_INK,
+  markerVisibility, piecesBounds, shellCrossSpan, SCENE_INK,
 } from './Rocket3D.js';
+
+it('S7c-b4 measures asymmetric 3D geometry across the model axis', () => {
+  const body = { key: 'body', color: '', geometry: new THREE.BoxGeometry(0.3, 0.1, 0.1) };
+  const protrusion = { key: 'fin', color: '', geometry: new THREE.BoxGeometry(0.1, 0.02, 0.02),
+    position: [0, 0.07, 0] as [number, number, number] };
+  const inner = { key: 'inner', color: '', geometry: new THREE.BoxGeometry(1, 1, 1), innerGlass: true };
+  expect(shellCrossSpan([body, protrusion, inner])).toBeCloseTo(2 * Math.hypot(0.08, 0.01), 8);
+});
 
 /** The vendored brand primitives (mmr-brand tokens.json `color`). */
 const BRAND_COLOR = (JSON.parse(readFileSync(resolve(__dirname, '../../public/brand/tokens.json'), 'utf8')) as {

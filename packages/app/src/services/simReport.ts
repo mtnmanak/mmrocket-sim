@@ -37,6 +37,7 @@ import { affectsBurningNozzles, affectsPodsOnlyBase, affectsStrapOnNozzle } from
 import { completedRecoveryEvents, type RecoveryEvent } from './recoveryMass.js';
 import { branchLandings, flightLimitAdvice, groundWindAdvice, peakAirspeed, pluggedChargeFlightAdvice, zeroDelayRecoveryAdvice } from './flightAdvisories.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
+import { cachedCurveFallbackNote } from './thrustcurve.js';
 
 export interface BatchMountRecord {
   mountId: string;
@@ -2503,6 +2504,12 @@ export function buildSimRun(input: {
     comments.push(text.replace(/\|/g, '/'));
     levels.push(level);
   };
+  const installedSpecs = input.advisoryMotors
+    ? installedMounts(input.advisoryMotors, input.refusedMountIds).map(([, mm]) => mm.spec)
+    : [input.motor];
+  for (const note of new Set(installedSpecs.map(cachedCurveFallbackNote))) {
+    if (note) say(note, 'caution');
+  }
   const units = input.units ?? INITIAL_UNITS;
   const speed = (si: number, against?: number) => noticeQuantity('velocity', si, units, { against });
   const limitSpeed = (si: number, fps: number) => noticeQuantity('velocity', si, units, { defined: { value: fps, symbol: 'ft/s' } });

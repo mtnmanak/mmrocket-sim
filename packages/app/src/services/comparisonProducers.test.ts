@@ -1027,6 +1027,8 @@ it('does not hide a nonfinite impulse integral as threshold roundoff', () => {
 // W1B r2: BatchSimulate 24 -> 23 removes "outside" from mount-picker guidance.
 // The rendered omission test verifies the picker copy. The change concerns
 // which mounts are included in the sweep.
+// W2K S7b-b2: RecoverySizingPanel 17 -> 18 adds the higher-chute apogee
+// disclosure. recoverySizing.test covers unknown, below, equal and above the trigger.
 it('requires inventory review and a boundary case or scope exemption for new producers', () => {
   expect(comparisonProducerIds).toEqual(Array.from({length:48},(_,i)=>'C'+String(i+1).padStart(2,'0')));
   expect({
@@ -1039,7 +1041,6 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'components/MotorLengthField.tsx': reviewedCensus.app['components/MotorLengthField.tsx'] + 1,
     'components/RecentDesignsDialog.tsx': reviewedCensus.app['components/RecentDesignsDialog.tsx'] - 1,
     'components/ScreenModeSwitch.tsx': 1,
-    'components/RecoverySizingPanel.tsx': reviewedCensus.app['components/RecoverySizingPanel.tsx'] - 1,
     // W2C compares the built launch mass to the scale reading, rejects
     // nonpositive catalogue thrust, and distinguishes equal from oversized
     // ring bores. MotorPadMass, catalogueOverlay and dxfExport pin the cases.

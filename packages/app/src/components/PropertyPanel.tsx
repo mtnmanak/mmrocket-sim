@@ -88,7 +88,7 @@ import { FinAlignmentJigMenu } from './FinAlignmentJigMenu.js';
 import { TUBE_HOLE_ADVICE } from '../tree/tubeHoles.js';
 import { WRAP_FINS } from '../services/tubeWrapGuide.js';
 import { safeName } from '../services/fileName.js';
-import { downloadBlob } from '../services/saveFile.js';
+import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
 import { builtInMaterial, designMaterials, materialCaption, materialNameKey, type MaterialKind } from '../services/designMaterials.js';
 import { loadUserMaterials, materialProblem, USER_MATERIALS_BACKED_UP, USER_MATERIALS_BACKUP_FAILED, USER_MATERIALS_PARTLY_BACKED_UP, USER_MATERIALS_LIMIT, USER_MATERIALS_UNREADABLE, userMaterialKey, writeUserMaterials } from '../services/userMaterials.js';
 import { useUserMaterials } from './useUserMaterials.js';
@@ -1472,6 +1472,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           // page, with that resolution written into the file (rasterDpi.ts)
           // and its name, so an import at that resolution is 1:1.
           let sizeContext = '';
+          const receiveFallback = captureExportDownloadFallback();
           try {
             const { width, height } = finTemplatePixelSize(svg);
             if (rasterLimitProblem(width, height)) {
@@ -1482,7 +1483,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             setExportNote(null);
             await downloadBlob(new Blob([bytes as BlobPart], { type: `image/${format}` }),
               `${stem}-${FIN_TEMPLATE_DPI}dpi.${format === 'png' ? 'png' : 'jpg'}`,
-              `${format === 'png' ? 'PNG' : 'JPG'} cut template`);
+              `${format === 'png' ? 'PNG' : 'JPG'} cut template`, receiveFallback);
           } catch (e) {
             setExportNote(`Could not draw the fin template as an image: ${e instanceof Error ? e.message : String(e)}${sizeContext}`
               + ' — the SVG options still work.');

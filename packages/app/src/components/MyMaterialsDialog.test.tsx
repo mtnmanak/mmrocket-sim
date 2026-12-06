@@ -5,9 +5,11 @@ import { afterEach, onTestFinished, beforeEach, expect, it, vi } from 'vitest';
 import { MyMaterialsDialog } from './MyMaterialsDialog.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { loadUserMaterials, saveUserMaterials, USER_MATERIALS_KEY } from '../services/userMaterials.js';
-import { downloadBlob } from '../services/saveFile.js';
+import { downloadBlob, onExportDownloadFallback } from '../services/saveFile.js';
 
-vi.mock('../services/saveFile.js', () => ({ downloadBlob: vi.fn() }));
+vi.mock('../services/saveFile.js', async original => ({
+  ...(await original<typeof import('../services/saveFile.js')>()), downloadBlob: vi.fn(),
+}));
 const locale = vi.hoisted(() => ({ decimalComma: undefined as boolean | undefined }));
 vi.mock('../prefs/units.js', async importOriginal => {
   const actual = await importOriginal<typeof import('../prefs/units.js')>();
@@ -74,6 +76,29 @@ it('sets the tier for each later message after a successful import', async () =>
   vi.mocked(downloadBlob).mockImplementationOnce(() => { throw new Error('blocked'); });
   await act(async () => button('Export CSV of My materials').click());
   expect([...host.querySelectorAll('.message-caution')].some(n => n.textContent?.includes('could not be downloaded'))).toBe(true);
+});
+it('S1d-b8 r3 shows a My materials folder fallback inside the dialog', async () => {
+  mount();
+  const actual = await vi.importActual<typeof import('../services/saveFile.js')>('../services/saveFile.js');
+  vi.mocked(downloadBlob).mockImplementationOnce(actual.downloadBlob);
+  const elsewhere = vi.fn();
+  const unsubscribe = onExportDownloadFallback(() => elsewhere);
+  vi.stubGlobal('isSecureContext', true);
+  vi.stubGlobal('showSaveFilePicker', async () => ({
+    name: 'my-materials.csv',
+    createWritable: async () => ({ write: async () => { throw new Error('disk full'); }, close: async () => {} }),
+  }));
+  const clickDownload = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    await act(async () => button('Export CSV of My materials').click());
+    expect(clickDownload).toHaveBeenCalledOnce();
+    expect(host.querySelector('[role="dialog"] [role="status"] .message-caution')?.textContent)
+      .toMatch(/disk full.*browser's downloads.*my-materials\.csv/);
+    expect(elsewhere).not.toHaveBeenCalled();
+  } finally {
+    unsubscribe();
+    vi.unstubAllGlobals();
+  }
 });
 const upload = async (csv: string) => {
   const field = host.querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -278,7 +303,7 @@ it('exports CSV through the file saver and shows an actionable empty state', asy
   expect(host.textContent).toContain('No saved materials');
   act(() => { saveUserMaterials([{ kind: 'line', name: '=Cord, "mine"', density: 0.002 }]); });
   click(button('Export CSV of My materials'));
-  expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), 'my-materials.csv');
+  expect(vi.mocked(downloadBlob).mock.lastCall?.slice(0, 2)).toEqual([expect.any(Blob), 'my-materials.csv']);
   const blob = vi.mocked(downloadBlob).mock.calls.at(-1)![0];
   expect(await blob.text()).toContain('"\'=Cord, ""mine"""');
 });

@@ -7,10 +7,12 @@ import { PropertyPanel } from './PropertyPanel.js';
 import { TreeSchematic } from './TreeSchematic.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { makeNode } from '../tree/treeModel.js';
-import { downloadBlob } from '../services/saveFile.js';
+import { downloadBlob, onExportDownloadFallback } from '../services/saveFile.js';
 import { svgToImage } from '../services/schematicExport.js';
 
-vi.mock('../services/saveFile.js', () => ({ downloadBlob: vi.fn() }));
+vi.mock('../services/saveFile.js', async original => ({
+  ...(await original<typeof import('../services/saveFile.js')>()), downloadBlob: vi.fn(),
+}));
 vi.mock('../services/schematicExport.js', async original => ({
   ...(await original<typeof import('../services/schematicExport.js')>()), svgToImage: vi.fn(),
 }));
@@ -144,6 +146,40 @@ it.each([['PNG', 'png'], ['JPG', 'jpeg']] as const)('exports %s at physical 300 
   if (format === 'png') expect(new TextDecoder().decode(bytes.subarray(37, 41))).toBe('pHYs');
   else expect((bytes[14]! << 8) | bytes[15]!).toBe(300);
   expect(vi.mocked(svgToImage).mock.calls[0]![2]).toBe(format);
+});
+
+it.each([
+  { menu: 'Fin template', length: 0.15, extension: '.jpg' },
+  { menu: 'Fin alignment jig', length: 0.15, extension: '.jpg' },
+  { menu: 'Tube wrap', length: 0.15, extension: '.jpg' },
+  { menu: 'Tube wrap', length: 0.5, extension: '.zip' },
+])('S1d-b8 r3 captures the origin of $menu before encoding $extension', async ({ menu, length, extension }) => {
+  const body = { ...tube, length, outerRadius: 0.025 };
+  const design = { ...tree, components: [{ ...tree.components[0]!, children: [body] }] };
+  const oldReceipt = vi.fn();
+  const newReceipt = vi.fn();
+  let receipt = oldReceipt;
+  const unsubscribe = onExportDownloadFallback(() => receipt);
+  const jpg = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' });
+  let finish!: (blob: Blob) => void;
+  vi.mocked(svgToImage).mockResolvedValue(jpg).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  try {
+    mount(menu === 'Tube wrap' ? body : fins, design);
+    act(() => [...host.querySelectorAll('button')].find(b => b.textContent?.includes(menu))!.click());
+    act(() => [...host.querySelectorAll('button')].find(b => b.textContent?.startsWith('JPG image'))!.click());
+    expect(svgToImage).toHaveBeenCalledOnce();
+    expect(downloadBlob).not.toHaveBeenCalled();
+    receipt = newReceipt;
+    await act(async () => { finish(jpg); });
+    expect(downloadBlob).toHaveBeenCalledOnce();
+    const [, filename, , receiveFallback] = vi.mocked(downloadBlob).mock.calls[0]!;
+    expect(filename.endsWith(extension)).toBe(true);
+    receiveFallback?.('Folder write failed');
+    expect(oldReceipt).toHaveBeenCalledWith('Folder write failed');
+    expect(newReceipt).not.toHaveBeenCalled();
+  } finally {
+    unsubscribe();
+  }
 });
 
 it('reports raster failure with an SVG retry and invalid cant beside the control', async () => {

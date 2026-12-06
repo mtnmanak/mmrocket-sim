@@ -574,6 +574,8 @@ export function reconcileIncludedMotor(
     [OVERRIDE_INCLUDES_MOTOR]: _mark, ...unmarked
   } = stage as ComponentNode & Record<string, unknown>;
   const cleared = unmarked as ComponentNode;
+  const stated = numOpt(cleared, 'overrideMass');
+  if (stated === undefined) delete cleared['overrideMass'];
   const recorded = statedFiguresOf(stage);
   if (recorded?.includesMotor && recorded.motor === named && !statedFiguresHold(recorded, numOpt(stage, 'overrideMass'), numOpt(stage, 'overrideCGX'),
     stage['overrideSubcomponentsMass'], stage['overrideSubcomponentsCG'])) {
@@ -584,8 +586,6 @@ export function reconcileIncludedMotor(
   const name = nameOr(stage, 'Stage');
   const who = `“${noteField(named)}”`;
 
-  const stated = cleared['overrideMass'];
-
   // ---- a motor that is NOT the one the mark names (2026-09-08, from review) ----
   // Nothing here can be corrected: the figure holds `named`, whose weight is
   // the one thing this app does not have, and it is about to be flown under a
@@ -593,7 +593,7 @@ export function reconcileIncludedMotor(
   // what subtracting did on PePe2 (+94 %) — and quote the file's own figure in
   // the note so the user can put it back by hand.
   if (!namesSameMotor(motor.designation, named)) {
-    const hasMass = typeof stated === 'number' && stated > 0;
+    const hasMass = stated !== undefined && stated > 0;
     // A finite CG only, as the kernel reads one (audit row 522).
     const hasCg = numOpt(cleared, 'overrideCGX') !== undefined;
     if (!hasMass && !hasCg) {
@@ -608,11 +608,11 @@ export function reconcileIncludedMotor(
     delete bare['overrideSubcomponentsCG'];
     if (cleared['overrideSubcomponentsMass'] === true && (!hasCg || cleared['overrideSubcomponentsCG'] === true)) {
       bare[STATED_STAGE_FIGURES] = { motor: named, mountId,
-        ...(hasMass ? { launchKg: stated as number } : {}),
+        ...(hasMass ? { launchKg: stated } : {}),
         ...(hasCg ? { launchCgM: numOpt(cleared, 'overrideCGX') } : {}) } satisfies StatedStageFigures;
     }
     const what = hasMass
-      ? `the ${text.mass(stated as number)} the RASAero file stated for that stage is a launch weight`
+      ? `the ${text.mass(stated)} the RASAero file stated for that stage is a launch weight`
       : 'the CG the RASAero file stated for that stage is a launch CG';
     return {
       tree: replaceStage(tree, index, bare),
@@ -634,7 +634,7 @@ export function reconcileIncludedMotor(
     };
   }
 
-  if (typeof stated !== 'number' || !(stated > 0)) {
+  if (stated === undefined || !(stated > 0)) {
     // No mass override to correct — cleared by hand, or the file stated a CG
     // and no usable weight. A CG override that is still here IS motor-inclusive
     // (that is what the mark says) and cannot be back-transformed without a

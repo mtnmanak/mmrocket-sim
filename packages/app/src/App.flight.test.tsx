@@ -17,11 +17,13 @@ import { catalogueMotorMass } from './services/hardwareMass.js';
 import { MOTOR_DB, setCatalogueOverlay } from './services/motorDb.js';
 import { discardCatalogueOverlay } from './services/catalogueOverlay.js';
 import { loadCatalogueMotor } from './services/motorMatch.js';
+import * as nozzleDb from './services/nozzleDb.js';
+import * as flownNozzles from './services/flownNozzles.js';
 import { importOrk } from './services/orkFile.js';
 import type { SessionState } from './services/session.js';
 import type { SimRun } from './services/simReport.js';
 import type { FlightTree, MountMotor } from './model/design.js';
-import { addChild, defaultTree, findNode, motorMounts, updateNode } from './tree/treeModel.js';
+import { addChild, defaultTree, findNode, FLIGHT_NOZZLE_WEIGHT, motorMounts, updateNode, type FlightNozzleNode } from './tree/treeModel.js';
 import { APP_VERSION } from './version.js';
 
 /**
@@ -126,6 +128,12 @@ const hasButton = (host: ParentNode, text: string): boolean =>
 
 /** How many runs Saved simulations holds. */
 const runs = (): number => (JSON.parse(localStorage.getItem(RUNS_KEY) ?? '[]') as unknown[]).length;
+
+const syntheticFlightMotor = (): MountMotor => {
+  const motor = testMotor(false, 5);
+  return { ...motor, spec: { ...motor.spec, diameter: 0.018, length: 0.07, cgX: 0.035,
+    times: [0, 0.1, 1, 1.5], thrusts: [0, 12, 5, 0], masses: [0.022, 0.02, 0.016, 0.012] } };
+};
 
 /** The vitals strip's Launch button, pressed. */
 async function launch(host: HTMLElement): Promise<void> {
@@ -895,6 +903,75 @@ describe('motor relabeling preserves flight state', () => {
     expect(hasHeading(host, 'Flight plots')).toBe(false);
     expect(history!.selectedId).toBeNull();
     expect(history!.hasChartsFor?.(run)).toBe(false);
+  }, 30000);
+
+  it('S7b-b2 r3 uses a matching flight apogee for recovery sizing', async () => {
+    const starter = defaultTree();
+    const mount = motorMounts(starter)[0]!;
+    const body = starter.components[0]!.children!.find(n => n.type === 'bodytube')!;
+    const chute = body.children!.find(n => n.type === 'parachute')!;
+    const withMain = updateNode(starter, chute.id!, { deployEvent: 'altitude', deployAltitude: 15, diameter: 0.35 });
+    const tree = addChild(withMain, body.id!, { ...chute, id: 'higher', name: 'Higher chute',
+      deployEvent: 'altitude', deployAltitude: 30, diameter: 0.15 });
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [mount.id!]: syntheticFlightMotor() },
+      launch: { ...DEFAULT_CONDITIONS, timeStepS: 0.025 }, savedAt: Date.now(), appVersion: APP_VERSION }));
+    const host = await mountApp();
+    await openTab(host, 'Design');
+    const sizing = () => host.querySelector('.recovery-sizing')?.textContent;
+    await waitFor(() => sizing()?.includes('there is no matching apogee for this recovery group') === true, 'the no-apogee note');
+    await launch(host);
+    await waitFor(() => runs() === 1, 'the recovery flight');
+    await openHistory(host);
+    expect(history!.runs[0]!.maxAltitude).toBeGreaterThan(30);
+    await openTab(host, 'Design');
+    expect(sizing()).toContain('expected to open earlier and stay out (Higher chute)');
+    await openTab(host, 'Results');
+    await openHistory(host);
+    await act(async () => { history!.onRunsChange([{ ...history!.runs[0]!, designKey: 'old-design' }]); });
+    await openTab(host, 'Design');
+    expect(sizing()).toContain('there is no matching apogee for this recovery group');
+  }, 30000);
+
+  it('S7b-g2 clears live Results when an equal typed exit changes the unlit mount share', async () => {
+    const starter = defaultTree();
+    const lit = motorMounts(starter)[0]!;
+    const body = starter.components[0]!.children!.find(n => n.type === 'bodytube')!;
+    const cluster = updateNode(starter, lit.id!, { cluster: '4-ring' });
+    const tree = addChild(cluster, body.id!, { ...lit, id: 'unlit-mount', name: 'Unlit mount' });
+    const motor = syntheticFlightMotor();
+    const exit = vi.spyOn(nozzleDb, 'publishedExitSync').mockReturnValue(0.01);
+    const resolveNozzles = vi.spyOn(flownNozzles, 'withFlownNozzles');
+    const resolved = () => resolveNozzles.mock.results.at(-1)!.value.tree as RocketTree;
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, aeroModel: 'classic', rogersKbf: true }));
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: {
+      [lit.id!]: motor, 'unlit-mount': { ...motor, ignition: { event: 'never', delay: 0 } },
+    }, launch: { ...DEFAULT_CONDITIONS, timeStepS: 0.025 }, savedAt: Date.now(), appVersion: APP_VERSION }));
+    try {
+      const host = await mountApp();
+      await launch(host);
+      await waitFor(() => runs() === 1, 'the automatic-nozzle flight');
+      expect(hasHeading(host, 'Launch report')).toBe(true);
+      await openHistory(host);
+      expect(history!.runs[0]!.nozzleStages).toEqual(['Sustainer']);
+      const automatic = resolved();
+      await openTab(host, 'Motors & Configuration');
+      const field = input(host, 'Nozzle exit diameter for');
+      expect(field.getAttribute('aria-label')).toContain('(mm)');
+      await act(async () => { field.focus(); });
+      await type(field, '20');
+      await act(async () => { field.blur(); });
+      const typed = resolved();
+      expect([automatic, typed].map(t => t.components[0]!['nozzleExitDiameter'])).toEqual([0.02, 0.02]);
+      const weights = [automatic, typed].map(t => (findNode(t, 'unlit-mount') as FlightNozzleNode)[FLIGHT_NOZZLE_WEIGHT]);
+      expect(weights[0]).toBe(0);
+      expect(weights[1]).toBeGreaterThan(0);
+      await openTab(host, 'Results');
+      expect(hasHeading(host, 'Launch report')).toBe(false);
+      expect(hasHeading(host, 'Flight plots')).toBe(false);
+    } finally {
+      resolveNozzles.mockRestore();
+      exit.mockRestore();
+    }
   }, 30000);
 
   it.each(changes)('rejects a held Launch result after a real %s change', async (change) => {

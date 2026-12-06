@@ -7,7 +7,7 @@ import { FIN_TEMPLATE_DPI, finTemplatePixelSize } from '../services/finTemplate.
 import { safeName } from '../services/fileName.js';
 import { svgToImage } from '../services/schematicExport.js';
 import { assertRasterizable, withDpi } from '../services/rasterDpi.js';
-import { downloadBlob } from '../services/saveFile.js';
+import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
 import { FinTemplateMenu, type FinTemplateFormat } from './FinTemplateMenu.js';
 import { Note } from './Note.js';
 import { NumField } from './NumField.js';
@@ -28,6 +28,7 @@ export function FinAlignmentJigMenu({ tree, tube, fin }: { tree: RocketTree; tub
   const printAdvice = `Print at 100%, with no fit to page. Measure the ruler: ${ruler}. Use paper large enough for the whole jig.`;
 
   const exportJig = async (format: FinTemplateFormat) => {
+    const receiveFallback = captureExportDownloadFallback();
     setBusy(true); setError(null); setStatus('Preparing fin alignment jig…');
     try {
       const svg = finAlignmentJigSvg(tube, fin, clearance, tree.name ?? 'Rocket', prefs.units,
@@ -42,7 +43,7 @@ export function FinAlignmentJigMenu({ tree, tube, fin }: { tree: RocketTree; tub
         blob = new Blob([bytes as BlobPart], { type: `image/${format}` });
       }
       const stem = `${safeName(fin.name ?? 'fins', 'fins')}-alignment-jig${format === 'svg-transparent' ? '-transparent' : ''}${raster ? `-${FIN_TEMPLATE_DPI}dpi` : ''}`;
-      await downloadBlob(blob, `${stem}.${raster ? format === 'png' ? 'png' : 'jpg' : 'svg'}`, 'Fin alignment jig');
+      await downloadBlob(blob, `${stem}.${raster ? format === 'png' ? 'png' : 'jpg' : 'svg'}`, 'Fin alignment jig', receiveFallback);
       setStatus('Fin alignment jig prepared.');
     } catch (e) {
       setStatus(null);

@@ -11,6 +11,7 @@ import { useRulerGuides } from '../hooks/useRulerGuides.js';
 import {
   downloadImage, IMAGE_FORMAT_EXT, schematicSvg, svgToImage, type ExportData,
 } from '../services/schematicExport.js';
+import { captureExportDownloadFallback } from '../services/saveFile.js';
 import { safeName } from '../services/fileName.js';
 import { ImageExportMenu } from './ImageExportMenu.js';
 import { RulerGuides } from './RulerGuides.js';
@@ -923,7 +924,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
               onClick={() => { void (async () => {
                 if (!svgRef.current) return;
                 try {
-                  const data = { ...exportData, spanM: 2 * vHalf };
+                  const data = { ...exportData, spanM: layout.projectedSpanM };
                   // safeName, not an inline copy of its regex: the copy had no
                   // fallback, so a design named in Cyrillic saved "_-2d.svg"
                   // (audit 2026-09-22).
@@ -939,11 +940,12 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
               title="High-resolution 2D image with design data — pick PNG or JPG and a width"
               onPick={async (format, widthPx) => {
                 if (!svgRef.current) return;
+                const receiveFallback = captureExportDownloadFallback();
                 try {
-                  const data = { ...exportData, spanM: 2 * vHalf };
+                  const data = { ...exportData, spanM: layout.projectedSpanM };
                   const svg = schematicSvg(svgRef.current, scale, w, h, data);
                   await downloadImage(await svgToImage(svg, widthPx, format),
-                    `${safeName(data.name)}-2d.${IMAGE_FORMAT_EXT[format]}`);
+                    `${safeName(data.name)}-2d.${IMAGE_FORMAT_EXT[format]}`, receiveFallback);
                 } catch (e) {
                   onError?.(`Image export failed: ${e instanceof Error ? e.message : String(e)}`
                     + ' — try a smaller width, or use ⬇ SVG.');

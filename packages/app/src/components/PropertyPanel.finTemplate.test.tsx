@@ -11,7 +11,9 @@ import { finTemplatePixelSize } from '../services/finTemplate.js';
 import { QUANTITY_LABEL } from '../prefs/units.js';
 import * as dxfExport from '../services/dxfExport.js';
 
-vi.mock('../services/saveFile.js', () => ({ downloadBlob: vi.fn() }));
+vi.mock('../services/saveFile.js', async original => ({
+  ...(await original<typeof import('../services/saveFile.js')>()), downloadBlob: vi.fn(),
+}));
 vi.mock('../services/schematicExport.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../services/schematicExport.js')>()),
   svgToImage: vi.fn(),

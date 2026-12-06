@@ -983,13 +983,13 @@ let overwriting: string | null = null;
  * a design the user already has open — that motor is restored exactly as it
  * was saved. Re-picking the motor is what re-resolves it.
  *
- * The remembered empty-curve answers (`online-openrocket.no-curve.v1`) can
+ * The remembered empty-curve answers (`online-openrocket.no-curve.v*`) can
  * also be learned again. Other keys (prefs, session,
  * sim-runs, custom presets, external motors, motor filters, workspace, batch
  * criteria, tour flag, nav cache) are all `online-openrocket.*` or
  * `mmr-chrome:v1`, and every one of them is the only copy of something.
  */
-const DISPOSABLE_KEY_PREFIXES = ['tc:', 'online-openrocket.no-curve.v1'] as const;
+const DISPOSABLE_KEY_PREFIXES = ['tc:', 'online-openrocket.no-curve.v'] as const;
 
 /**
  * Free re-downloadable cache. Returns how many keys went, so the caller can

@@ -58,6 +58,8 @@ describe('RecoverySizingPanel', () => {
     byStage?: RecoveryByStage;
     tree?: RocketTree;
     launch?: Partial<LaunchConditions>;
+    apogeeM?: number;
+    boosterApogees?: readonly { stageId?: string; apogee: number | null }[];
   } = {}) => {
     await act(async () => {
       root.render(
@@ -66,6 +68,8 @@ describe('RecoverySizingPanel', () => {
             recovery={over.recovery ?? WILDMAN}
             byStage={over.byStage}
             tree={over.tree ?? tree()}
+            apogeeM={over.apogeeM}
+            boosterApogees={over.boosterApogees}
             launch={{ ...DEFAULT_CONDITIONS, ...over.launch }}
             deviceMass={() => 0.25}
           />
@@ -109,6 +113,46 @@ describe('RecoverySizingPanel', () => {
     expect(host.textContent).toContain('replaces all 2 instances of the selected main');
     expect(host.querySelector('.recovery-size-note')?.textContent).toContain('together with the other co-deployed landing canopies');
     expect(host.textContent).not.toContain('considers one canopy');
+  });
+
+  it('S7b-b2 names earlier parachutes in the estimate and discloses uncertain order', async () => {
+    await mount({ tree: tree([
+      { name: 'Landing main', diameter: 1, deployEvent: 'altitude' },
+      { name: 'Apogee chute', diameter: 0.3, deployEvent: 'apogee' },
+      { name: 'Delayed chute', diameter: 0.2, deployEvent: 'apogee', deployDelay: 5 },
+    ]) });
+    expect(host.textContent).toContain('expected to open earlier and stay out (Apogee chute)');
+    expect(host.textContent).toContain('Deployment order can vary for Delayed chute. The main estimate leaves their drag out.');
+  });
+
+  it.each([
+    [undefined, 'there is no matching apogee for this recovery group'],
+    [250, 'the known apogee does not exceed the required deployment altitude'],
+  ] as const)('S7b-b2 r3 explains why the higher chute is excluded at apogee %s', async (apogeeM, reason) => {
+    await mount({ apogeeM, tree: tree([
+      { name: 'Landing main', diameter: 1, deployEvent: 'altitude', deployAltitude: 150 },
+      { name: 'Higher chute', diameter: 0.5, deployEvent: 'altitude', deployAltitude: 300 },
+    ]) });
+    expect(host.textContent).toContain(`The main estimate leaves out Higher chute because ${reason}.`);
+  });
+
+  it.each([250, 350])('S7b-b2 r3 uses the separate booster apogee of %s m', async apogee => {
+    const design = tree();
+    const booster = tree([
+      { id: 'bmain', name: 'Booster main', diameter: 1, deployEvent: 'altitude', deployAltitude: 150 },
+      { id: 'bhigh', name: 'Booster higher chute', diameter: 0.5, deployEvent: 'altitude', deployAltitude: 300 },
+    ]).components[0]!;
+    Object.assign(booster, { id: 's1', name: 'Booster' });
+    booster.children![0]!.id = 'bt1';
+    design.components.push(booster);
+    await mount({ tree: design, apogeeM: 500, boosterApogees: [{ stageId: 's1', apogee }],
+      byStage: { state: 'ok', groups: [
+        { stageIds: ['s0'], stageNames: ['Sustainer'], isSustainer: true, mass: WILDMAN },
+        { stageIds: ['s1'], stageNames: ['Booster'], isSustainer: false, mass: WILDMAN },
+      ] } });
+    expect(host.textContent).toContain(apogee > 300
+      ? 'expected to open earlier and stay out (Booster higher chute)'
+      : 'the known apogee does not exceed the required deployment altitude');
   });
 
   it.each(['ft/s', 'm/s', 'km/h', 'mph', 'kt'])('S7-2 names the band\'s unit once, in its chip (%s)', async (unit) => {
@@ -164,7 +208,9 @@ describe('RecoverySizingPanel', () => {
     await mount({ tree: design });
     const baseline = sizingService.recoverySizing({ tree: tree([
       { cd: 2.2, diameter: 1, deployEvent: 'altitude' },
-      { cd: 0.8, diameter: 0.2, deployEvent: 'apogee' },
+      // The drogue is part of the main's estimate. Hold its Cd fixed while
+      // checking that a selected canopy's invalid Cd still permits replacements.
+      { cd: slot === 'main' ? 0.8 : 0, diameter: 0.2, deployEvent: 'apogee' },
     ]), recovery: WILDMAN, deviceMass: () => 0.25, presets: await loadPresets(), launch: DEFAULT_CONDITIONS });
     expect(baseline.state).toBe('ok');
     if (baseline.state !== 'ok') throw new Error('expected usable baseline');

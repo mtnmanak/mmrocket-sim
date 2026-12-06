@@ -71,6 +71,26 @@ export type SaveOutcome =
   | { kind: 'cancelled' };
 
 const completedSaveListeners = new Set<(destination: object) => void>();
+export type ExportReceipt = (message: string) => void;
+const exportDownloadFallbackListeners = new Set<() => ExportReceipt>();
+
+/** Capture the receipt destination before an export opens its picker. */
+export function onExportDownloadFallback(listener: () => ExportReceipt): () => void {
+  exportDownloadFallbackListeners.add(listener);
+  return () => { exportDownloadFallbackListeners.delete(listener); };
+}
+
+/** Capture before asynchronous preparation when the export can outlive its design. */
+export function captureExportDownloadFallback(): ExportReceipt {
+  const receipts = [...exportDownloadFallbackListeners].flatMap(capture => {
+    try { return [capture()]; } catch { return []; }
+  });
+  return message => {
+    for (const receipt of receipts) {
+      try { receipt(message); } catch { /* a receipt must not interrupt other listeners */ }
+    }
+  };
+}
 
 /**
  * Hears every completed picker write's destination token, from any writer
@@ -207,19 +227,30 @@ export async function saveFile(data: BlobPart, opts: SaveOptions): Promise<SaveO
 /**
  * Save for export handlers; await it so download failures reach their local catch.
  *
- * It does not report the destination or a saved/downloaded success receipt —
- * use `saveFile` when the caller needs those. Its promise does carry failures
- * so charts, tables, libraries and per-component exports can explain them.
+ * The shared export notice reports a chosen-destination fallback. Callers
+ * handle rejected writes locally.
  */
-export async function downloadBlob(blob: Blob, filename: string, description = 'File'): Promise<void> {
+export async function downloadBlob(blob: Blob, filename: string, description = 'File',
+  onFallback: ExportReceipt = captureExportDownloadFallback()): Promise<void> {
   const dot = filename.lastIndexOf('.');
   const ext = dot > 0 ? filename.slice(dot) : '';
-  await saveFile(blob, {
+  const out = await saveFile(blob, {
     suggestedName: filename,
     mime: blob.type || 'application/octet-stream',
     extensions: ext ? [ext] : [],
     description,
   });
+  const message = exportDownloadFallbackNote(out);
+  if (message) {
+    try { onFallback(message); } catch { /* the browser download already started */ }
+  }
+}
+
+/** Receipt for an export that had to change its chosen destination. */
+export function exportDownloadFallbackNote(out: SaveOutcome): string | undefined {
+  if (out.kind !== 'downloaded' || out.fellBack === undefined) return undefined;
+  const reason = out.fellBack ? ` (${noteField(out.fellBack)})` : '';
+  return `Couldn't write to the folder you chose${reason}. Check your browser's downloads for “${noteField(out.name)}”.`;
 }
 
 /**
@@ -259,7 +290,7 @@ export function saveOutcomeNote(
       // The dialog opened and then the write failed — a full disk, a locked
       // file, a revoked permission. Reporting a plain success there would
       // send the user looking in the folder they picked.
-      ? `Couldn't write to the folder you chose (${out.fellBack}) — `
+      ? `Couldn't write to the folder you chose (${noteField(out.fellBack)}) — `
         + `“${noteField(out.name)}” went to your browser's download folder instead.`
       // With the setting on, Firefox asked where, so "the download folder"
       // may not be where it went.

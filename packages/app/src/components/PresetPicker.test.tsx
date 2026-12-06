@@ -18,6 +18,29 @@ it('r3 reports a parts CSV download failure locally', async () => {
   } finally { download.mockRestore(); }
 });
 
+it('S1d-b8 r3 shows a Component presets folder fallback inside the picker', async () => {
+  await render();
+  const elsewhere = vi.fn();
+  const unsubscribe = saveFile.onExportDownloadFallback(() => elsewhere);
+  vi.stubGlobal('isSecureContext', true);
+  vi.stubGlobal('showSaveFilePicker', async () => ({
+    name: 'presets-BodyTube.csv',
+    createWritable: async () => ({ write: async () => { throw new Error('disk full'); }, close: async () => {} }),
+  }));
+  const clickDownload = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === '⬇ CSV')!.click());
+    expect(clickDownload).toHaveBeenCalledOnce();
+    expect(host.querySelector('[role="dialog"] [role="status"] .message-caution')?.textContent)
+      .toMatch(/disk full.*browser's downloads.*presets-BodyTube\.csv/);
+    expect(elsewhere).not.toHaveBeenCalled();
+  } finally {
+    unsubscribe();
+    clickDownload.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 /**
  * The CSV round trip this dialog advertises (⬇ CSV, "Import an edited CSV") is
  * the one path in the app where a spreadsheet's idea of a number reaches a

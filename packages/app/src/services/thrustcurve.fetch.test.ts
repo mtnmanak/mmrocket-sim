@@ -86,19 +86,57 @@ it('does not cache another motor\'s files as no published curve and retries the 
   const tc = await freshModule();
   const fetcher = stubDownload([{ motorId: 'some-other-motor', samples: GOOD_SAMPLES }]);
   await expect(tc.fetchMotorSpec(QUEST_C6, 3)).rejects.not.toBeInstanceOf(tc.NoPublishedCurveError);
-  expect(localStorage.getItem('online-openrocket.no-curve.v1') ?? '').not.toContain(QUEST_C6.motorId);
+  expect(localStorage.getItem('online-openrocket.no-curve.v2') ?? '').not.toContain(QUEST_C6.motorId);
   fetcher.mockResolvedValue(okResponse({ results: [{ motorId: QUEST_C6.motorId, samples: GOOD_SAMPLES }] }));
   await expect(tc.fetchMotorSpec(QUEST_C6, 3)).resolves.toBeDefined();
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
-it('remembers a requested file with fewer than two samples to avoid repeat traffic', async () => {
+it.each([undefined, [GOOD_SAMPLES[0]!]])('S1c-7 treats an incomplete published file as retryable (%j)', async samples => {
   const tc = await freshModule();
-  const fetcher = stubDownload([{ samples: [GOOD_SAMPLES[0]!] }]);
-  await expect(tc.fetchMotorSpec(QUEST_C6, 3)).rejects.toBeInstanceOf(tc.NoPublishedCurveError);
+  const fetcher = stubDownload([{ samples }]);
+  const error = await tc.fetchMotorSpec(QUEST_C6, 3).catch((err: unknown) => err);
+  expect(error).not.toBeInstanceOf(tc.NoPublishedCurveError);
+  expect(error).toMatchObject({ message: expect.stringContaining('cannot be simulated') });
   fetcher.mockResolvedValue(okResponse({ results: [{ motorId: QUEST_C6.motorId, samples: GOOD_SAMPLES }] }));
-  await expect(tc.fetchMotorSpec(QUEST_C6, 3)).rejects.toBeInstanceOf(tc.NoPublishedCurveError);
-  expect(fetcher).toHaveBeenCalledTimes(1);
+  await expect(tc.fetchMotorSpec(QUEST_C6, 3)).resolves.toBeDefined();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it.each([['S1c-5', { bad: true }], ['S1c-8', undefined]])('%s flies usable samples when digest evidence is unavailable', async (_row, digests) => {
+  const tc = await freshModule();
+  const { digestCurveNote } = await import('./digestCurveNote.js');
+  const digest = 'a'.repeat(32);
+  const files = [{ motorId: QUEST_C6.motorId, samples: GOOD_SAMPLES, source: 'cert', format: 'RASP', digests }];
+  vi.stubGlobal('fetch', vi.fn(async () => okResponse({ results: files })));
+  const spec = await tc.fetchMotorSpec(QUEST_C6, 3, undefined, { digest });
+  expect(Math.max(...spec.thrusts)).toBeCloseTo(11.75, 9);
+  const actual = tc.motorCurveFiles(spec);
+  expect(actual).toMatchObject({ origin: 'download', digest: { value: digest, named: 'unknown' } });
+  await expect(digestCurveNote({ designation: QUEST_C6.designation, manufacturer: QUEST_C6.manufacturerAbbrev,
+    diameter: 0.018, length: 0.07, delay: 3, digest }, QUEST_C6, undefined, actual))
+    .resolves.toMatch(/could not be checked.*downloaded curve.*cert RASP/s);
+});
+
+it('S1c-8 r3 preserves evidence of a named unusable file on download and cache lookup', async () => {
+  const tc = await freshModule();
+  const { digestCurveNote } = await import('./digestCurveNote.js');
+  const digest = 'a'.repeat(32);
+  const fetcher = stubDownload([
+    { samples: GOOD_SAMPLES, source: 'cert', format: 'RASP', digests: ['b'.repeat(32)] },
+    { samples: [GOOD_SAMPLES[0]!], source: 'manufacturer', format: 'RASP', digests: [digest] },
+  ]);
+  const ref = { designation: QUEST_C6.designation, manufacturer: QUEST_C6.manufacturerAbbrev,
+    diameter: 0.018, length: 0.07, delay: 3, digest };
+  for (const origin of ['download', 'cache'] as const) {
+    const spec = await tc.fetchMotorSpec(QUEST_C6, 3, undefined, { digest });
+    expect(Math.max(...spec.thrusts)).toBeCloseTo(11.75, 9);
+    const actual = tc.motorCurveFiles(spec);
+    expect(actual).toMatchObject({ origin, digest: { value: digest, named: 'unusable' } });
+    await expect(digestCurveNote(ref, QUEST_C6, undefined, actual))
+      .resolves.toMatch(new RegExp(`found but could not be simulated.*${origin === 'cache' ? 'cached' : 'downloaded'} curve`));
+  }
+  expect(fetcher).toHaveBeenCalledOnce();
 });
 
 /**
@@ -216,7 +254,7 @@ describe('download motor identity', () => {
       { motorId: QUEST_C6.motorId, samples: GOOD_SAMPLES.map(s => ({ ...s, thrust: s.thrust * 2 })) },
     ] })));
     const read = await tc.curveFiles(QUEST_C6, { digest });
-    expect(read.digest?.named).toBe('absent');
+    expect(read.digest?.named).toBe('unknown');
     expect(read.files).toHaveLength(1);
     expect(Math.max(...read.flown.samples!.map(s => s.thrust))).toBeCloseTo(23.5, 9);
     expect(JSON.parse(localStorage.getItem(CACHE_KEY)!).samples).toEqual(read.flown.samples);
@@ -283,7 +321,7 @@ describe('a damaged curve from thrustcurve.org never reaches the kernel as NaN',
     vi.stubGlobal('fetch', vi.fn(async () => okResponse({ results: [null, 7, 'x'] })));
     await expect(tc.fetchMotorSpec(QUEST_C6, 5)).rejects.toThrow(/no files belonging to C6/);
     // …and a sound file beside the junk is still found on a fresh attempt.
-    localStorage.removeItem('online-openrocket.no-curve.v1');
+    localStorage.removeItem('online-openrocket.no-curve.v2');
     const fetcher = vi.fn(async () => okResponse({ results: [null, { motorId: QUEST_C6.motorId, format: 'RASP', samples: GOOD_SAMPLES }] }));
     vi.stubGlobal('fetch', fetcher);
     const spec = await tc.fetchMotorSpec(QUEST_C6, 5);
@@ -399,7 +437,7 @@ describe('"no curve exists" is said only when thrustcurve.org says so', () => {
     localStorage.clear();
     tc = await freshModule();
     const second = stubDownload([{ format: 'RASP', samples: [{ time: 0.1, thrust: 5 }] }]); // one sample cannot fly
-    expect(await failure(tc.fetchMotorSpec(QUEST_C6, 5))).toBeInstanceOf(tc.NoPublishedCurveError);
+    expect(await failure(tc.fetchMotorSpec(QUEST_C6, 5))).not.toBeInstanceOf(tc.NoPublishedCurveError);
     expect(second).toHaveBeenCalledOnce();
   });
 

@@ -460,6 +460,23 @@ it.each(['CSV', 'XLSX'])('r3 keeps a failed batch %s export local and retains th
   expect(host.textContent).not.toContain('Batch-table export failed');
 });
 
+it.each(['CSV', 'XLSX'])('S1d-b8 shows the %s fallback receipt within the Batch dialog', async format => {
+  sweep.mockResolvedValue({ rows: [row('a', 'Acme E20', 300)], stopped: false });
+  mount(); await start();
+  const actual = await vi.importActual<typeof import('../services/saveFile.js')>('../services/saveFile.js');
+  vi.mocked(downloadBlob).mockImplementationOnce(actual.downloadBlob);
+  vi.stubGlobal('isSecureContext', true);
+  vi.stubGlobal('showSaveFilePicker', vi.fn(async () => ({
+    name: 'chosen', createWritable: async () => { throw new Error('disk full'); },
+  })));
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  await act(async () => buttons().find(b => b.textContent?.includes(format))!.click());
+  expect(download).toHaveBeenCalledOnce();
+  const dialog = host.querySelector('[role="dialog"]')!;
+  expect(dialog.querySelector('.batch-export-receipt')?.textContent)
+    .toMatch(new RegExp(`disk full.*browser's downloads.*batch-.*\\.${format.toLowerCase()}`));
+});
+
 it('141 opens the saved combination object and closes on the top saved row in table order', async () => {
   const low = row('low', 'Low', 200), top = { ...row('top', '2× A + 2× B', 400), combo: true };
   const rejected = row('rejected', 'Too low', 1);
