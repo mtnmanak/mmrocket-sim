@@ -1,5 +1,5 @@
 {
-  "version": "0.226",
-  "released": "2026-12-03",
-  "note": "Filter imported motors by file type; overlapping RockSim fin sets written a full turn apart."
+  "version": "0.227",
+  "released": "2026-12-05",
+  "note": "Motor fit uses the measured bore; clearer launch, Batch and export records (audit fixes, part 1)."
 }
