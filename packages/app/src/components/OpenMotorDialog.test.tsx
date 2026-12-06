@@ -51,6 +51,17 @@ it('shows partial recovery at Caution and keeps readable library entries', async
   expect(status.textContent).toContain('rest of the library was kept');
   expect(status.textContent).not.toContain('started a new library');
 });
+it('S1c-12 shows an unreadable EX library caution when choosing motors for a file', () => {
+  const key = 'online-openrocket.ex-motors.v1';
+  const unreadable = '{broken';
+  localStorage.setItem(key, unreadable);
+  render();
+
+  const status = host.querySelector('[role="status"].message-caution');
+  expect(status?.textContent ?? '').toContain('The stored motor library could not be read. Its data was left in this browser.');
+  expect(status?.classList.contains('sr-only')).toBe(false);
+  expect(localStorage.getItem(key)).toBe(unreadable);
+});
 it('establishes a silent outcome region before a motor answer', async () => {
   render();
   const status = host.querySelector('[role="status"]');
@@ -168,7 +179,8 @@ describe('open motor dialog', () => {
   it.each([28.6, 38])('C2 reconciles another section EX choice after a %s mm replacement', async diameter => {
     render();
     await importText(0, enerjetEng);
-    await importText(1, `F67 ${diameter} 127 6 0.043 0.112 Enerjet\n0 0\n0.1 160\n1 0\n;\nF67 28.6 127 6 0.043 0.112 Another maker\n0 0\n0.1 90\n1 0`);
+    const storedEnd = loadExMotors()[0]!.samples.at(-1)!.time;
+    await importText(1, `F67 ${diameter} 127 6 0.043 0.112 Enerjet\n0 0\n0.1 160\n${storedEnd} 0\n;\nF67 28.6 127 6 0.043 0.112 Another maker\n0 0\n0.1 90\n1 0`);
     const checked = host.querySelectorAll('fieldset')[0]!.querySelectorAll('input:checked');
     expect(checked).toHaveLength(1);
     await act(async () => button('Apply').click());

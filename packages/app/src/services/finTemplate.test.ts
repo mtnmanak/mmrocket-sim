@@ -122,6 +122,19 @@ describe('finTemplateSvg — the calibration ruler is never off the page', () =>
     expect(rightmost(svg)).toBeLessThanOrEqual(pageWidth(svg));
   });
 
+  it('S7c-b10 fits wide title glyphs and the cut quantity on the page', () => {
+    const svg = finTemplateSvg(small, 'W'.repeat(100));
+    const texts = [...svg.matchAll(/<text x="([\d.]+)"[^>]*>([^<]*)/g)];
+    const titleLines = texts.filter(m => m[2]!.includes('W'));
+    expect(titleLines.map(m => m[2]).join('').match(/W/g)).toHaveLength(100);
+    for (const m of titleLines) {
+      // Arial's W advances about 0.944 em at the exported font size of 3.2 mm.
+      expect(Number(m[1]) + m[2]!.match(/W/g)!.length * 3.2 * 0.944).toBeLessThan(pageWidth(svg));
+    }
+    expect(texts.map(m => m[2])).toContain('(cut 3)');
+    expect(svg).toContain('x2="65"');
+  });
+
   it('holds the dimensions line too — it is the widest thing on the sheet', () => {
     // 91 characters ≈ 160 mm, against the 110 mm page an 80 mm root produced.
     const svg = finTemplateSvg({

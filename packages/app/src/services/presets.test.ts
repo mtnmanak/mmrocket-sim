@@ -130,6 +130,16 @@ it('E3 accepts exactly 100,000 preset rows, including quoted newlines and a fina
 });
 
 describe('storage hardening: custom presets', () => {
+  it.each(['{broken', '{}', ''])('S1c-12 discloses unreadable My parts storage on read (%j)', raw => {
+    const setItem = vi.fn();
+    vi.stubGlobal('localStorage', { getItem: () => raw, setItem });
+    try {
+      const notes: string[] = [];
+      expect(loadCustomPresets(notes)).toEqual([]);
+      expect(notes.join(' ')).toMatch(/My parts could not be read/);
+      expect(setItem).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
   it.each([{}, null, 'parts', [null, 1, [], {}, { kind: 'BodyTube' }]].map((v) => [v]))('ignores malformed presets (%j)', async (value) => {
     const good: Preset = { kind: 'BodyTube', manufacturer: 'EX', partNo: 'BT-2+', description: 'Tube' };
     const stored = Array.isArray(value) ? [...value, good] : value;

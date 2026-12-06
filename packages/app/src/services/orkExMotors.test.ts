@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { OrkRocket, resetEngine, type ComponentNode, type MotorSpec, type RocketTree } from '@online-openrocket/engine';
 import { defaultTree, engineTree, motorMounts, normalizeTree } from '../tree/treeModel.js';
 import { exToMotorSpec, addExMotors, deleteExMotor, exToDbEntry, getExMotor, loadExMotors, parseEng, parseRse, restoreExMotors, type ExMotor } from './exMotors.js';
@@ -8,7 +11,7 @@ import { MAX_EX_MOTOR_SAMPLES } from './exMotorLimits.js';
 import { exportOrk, importOrk, type OrkExportMotor } from './orkFile.js';
 import { matchImportedMotor, refToExportMotor } from './motorMatch.js';
 import { toOrkMotor } from './orkExportMotors.js';
-import { fetchMotorSpec } from './thrustcurve.js';
+import { fetchMotorSpec, type RepairedMotorSpec } from './thrustcurve.js';
 import { decodeShareFragment, encodeShareFragment } from './shareLink.js';
 import { autosaveToOrk } from './autosaveBackup.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
@@ -321,5 +324,70 @@ describe('hostile EX archives', () => {
     setXmlParser(jsXmlParser);
     try { expect(() => parseRse(xml)).toThrow(/100000 thrust samples/); }
     finally { setXmlParser(parser); }
+  });
+
+  it('S1c-g3 counts a prepended origin against the fresh .rse import limit', () => {
+    const points = Array.from({ length: MAX_EX_MOTOR_SAMPLES }, (_, i) => `<eng-data t="${i + 1}" f="1"/>`).join('');
+    const xml = `<engine code="Limit" dia="18" len="70" initWt="24" propWt="10"><data>${points}</data></engine>`;
+    const parser = currentXmlParser();
+    setXmlParser(jsXmlParser);
+    try {
+      expect(() => parseRse(xml)).toThrow(/100000 thrust samples/);
+      expect(parseRse(xml.replace('<eng-data t="1"', '<eng-data t="0"'))[0]!.samples).toHaveLength(MAX_EX_MOTOR_SAMPLES);
+    } finally { setXmlParser(parser); }
+  });
+
+  it.each([
+    ['unchanged', null],
+    ['missing', 'its library definition is missing or invalid'],
+    ['changed', 'its library definition changed'],
+    ['current only', null],
+  ] as const)('S1c-g3 round-trips the v0.227 source-boundary archive with library %s', async (state, expectedNote) => {
+    // Captured with e9a75b6b's Save path. Expand the one elided sample array
+    // to reproduce the original archive without storing several MiB of XML.
+    const template = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '__fixtures__',
+      'v0227-ex-sample-boundary.xml'), 'utf8');
+    const samples = Array.from({ length: 100_000 }, (_, i) => ({ time: i + 1, thrust: 1 }));
+    const xml = template.replace('__EX_BOUNDARY_SAMPLES__', escapeXml(JSON.stringify(samples)));
+    const opened = importOrk(xml);
+    const [embedded] = opened.embeddedExMotors ?? [];
+    expect(embedded?.motorId).toBe('ex:test-c6');
+    expect(embedded!.samples).toEqual(samples);
+    expect(validArchivedExMotor(embedded)).toBe(true);
+    const mountId = motorMounts(opened.tree)[0]!.id!;
+    const openedRef = Object.values(opened.motors)[0]!;
+    expect(openedRef.mountId).toBe(mountId);
+    expect(openedRef.exMotorMissing).toBeFalsy();
+    const loaded = (await matchImportedMotor(openedRef)).motor!;
+    expect(loaded.meta.exMotorId).toBe('ex:test-c6');
+    expect(loaded.spec.times).toEqual([0, ...samples.map(p => p.time)]);
+    expect(loaded.spec.thrusts).toEqual([0, ...samples.map(p => p.thrust)]);
+
+    restoreExMotors([embedded!], []);
+    const toSave = toOrkMotor(loaded, undefined, loadExMotors);
+    if (state === 'missing' || state === 'changed') deleteExMotor(embedded!.motorId);
+    if (state === 'changed') restoreExMotors([{ ...embedded!, delays: 'P' }], []);
+    if (state === 'current only') {
+      const legacySpec = { ...toSave.exMotorSpec! } as RepairedMotorSpec;
+      delete legacySpec.exDefinition;
+      delete toSave.exDefinition;
+      toSave.exMotorSpec = legacySpec;
+    }
+    const notes: string[] = [];
+    const resaved = exportOrk({ name: opened.name, tree: opened.tree, notes,
+      motors: { [mountId]: toSave } });
+    const saveNotes = notes.join(' ');
+    if (expectedNote) expect(saveNotes).toContain(`${expectedNote}; saved its captured source definition.`);
+    else expect(saveNotes).not.toContain('its library definition');
+    expect(saveNotes).not.toContain('the loaded curve is invalid');
+    expect(saveNotes).not.toContain('no valid loaded snapshot remains');
+    localStorage.clear();
+    const reopened = importOrk(resaved);
+    const reopenedRef = Object.values(reopened.motors)[0]!;
+    expect(reopenedRef.mountId).toBe(motorMounts(reopened.tree)[0]!.id);
+    expect(reopenedRef.exMotorMissing).toBeFalsy();
+    const reloaded = (await matchImportedMotor(reopenedRef)).motor!;
+    expect(reloaded.meta.exMotorId).toBe(loaded.meta.exMotorId);
+    expect(reloaded.spec).toEqual(loaded.spec);
   });
 });

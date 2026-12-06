@@ -5,6 +5,7 @@ import { kernelNum, KERNEL_DEFAULT_FIN_POINTS } from '../tree/kernelDefaults.js'
 import { num, numOpt } from '../tree/nodeNum.js';
 import { finCutContours, type SolidContext } from '../tree/solidMesh.js';
 import { escapeXml as esc } from './xmlUtil.js';
+import { wrapSvgLabel } from './svgLabels.js';
 import { enclosingCopyCount, nameOr } from '../tree/treeModel.js';
 
 /**
@@ -134,7 +135,8 @@ export function finTemplateSvg(
   // Layout: margin, fin (flipped so height grows UP on paper), root line,
   // tab below, then the label block + calibration ruler.
   const M = 15;
-  const labelBlock = 34;
+  const FONT_MM = 3.2;
+  const LABEL_STEP = 5;
   const RULER_MM = 50;
   /** Gap from the ruler's right end to the "50 mm" caption. */
   const CAPTION_GAP = 2;
@@ -149,8 +151,9 @@ export function finTemplateSvg(
   // what the page has to be wide enough to hold.
   const CAPTION = `${RULER_MM} mm`;
   const dim = (mm: number) => mm !== 0 && Math.abs(mm) < 1 ? fmtSig(mm, 3, 1) : mm.toFixed(1);
-  const labelLines = [
-    `${rocketName} — ${name} (cut ${count})`,
+  const title = `${rocketName} — ${name}`;
+  const quantity = `(cut ${count})`;
+  const details = [
     `root ${dim(rootLenM * 1000)} mm · height ${dim(maxY)} mm`
     + `${thickness !== null ? ` · thickness ${dim(thickness)} mm` : ''}`
     + ` · ${cross} cross-section${tab ? ` · tab ${dim(tabDepthMm)} mm deep` : ''}`,
@@ -170,17 +173,20 @@ export function finTemplateSvg(
   // line is clipped far more often than either (91 characters ≈ 160 mm against
   // the 110 mm page an 80 mm root chord produces).
   //
-  // There are no font metrics available to a standalone SVG, so the text width
-  // is an ESTIMATE: 0.55 em of the 3.2 mm label font, a shade above Arial's
-  // ~0.5 em average for the digits, spaces and lowercase these lines are made
-  // of. Erring wide costs paper; erring narrow costs a mis-cut fin set.
-  const GLYPH_MM = 3.2 * 0.55;
-  const labelWidth = Math.max(
+  // Ordinary captions are mostly lowercase and digits. User-supplied titles
+  // can contain wide glyphs throughout, so allow a full em per character.
+  const GLYPH_MM = FONT_MM * 0.55;
+  const contentWidth = Math.max(maxX - minX,
     RULER_MM + CAPTION_GAP + CAPTION.length * GLYPH_MM,
-    ...labelLines.map((l) => l.length * GLYPH_MM),
+    ...details.map(l => l.length * GLYPH_MM),
   );
-  const w = Math.max(maxX - minX, labelWidth) + 2 * M;
-  const h = maxY + belowRootMm + labelBlock + 2 * M;
+  const heading = `${title} ${quantity}`;
+  const titleLines = Array.from(heading).length * FONT_MM <= contentWidth
+    ? [heading] : [...wrapSvgLabel(title, contentWidth, FONT_MM), quantity];
+  const labelLines = [...titleLines, ...details];
+  const w = contentWidth + 2 * M;
+  const extraHeight = (titleLines.length - 1) * LABEL_STEP;
+  const h = maxY + belowRootMm + 34 + extraHeight + 2 * M;
   const X = (v: number) => v - minX + M;
   const Y = (v: number) => M + maxY - v; // flip: y up
 
@@ -202,12 +208,12 @@ export function finTemplateSvg(
 
   // Label block + 50 mm calibration ruler.
   const ty = M + maxY + belowRootMm + 8;
-  lines.push(`<g font-family="sans-serif" font-size="3.2" fill="#333">`);
+  lines.push(`<g font-family="sans-serif" font-size="${FONT_MM}" fill="#333">`);
   labelLines.forEach((l, i) => {
-    lines.push(`<text x="${M}" y="${ty + i * 5}">${esc(l)}</text>`);
+    lines.push(`<text x="${M}" y="${ty + i * LABEL_STEP}">${esc(l)}</text>`);
   });
   lines.push('</g>');
-  const ry = ty + 14;
+  const ry = ty + 14 + extraHeight;
   lines.push(`<g stroke="#000" stroke-width="0.2">`);
   lines.push(`<line x1="${M}" y1="${ry}" x2="${M + RULER_MM}" y2="${ry}"/>`);
   for (let i = 0; i <= RULER_MM / 10; i++) {   // a tick every 10 mm, the last one AT the end

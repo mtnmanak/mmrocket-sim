@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { FlightResult, FlightSeries, FlightSummary } from '@online-openrocket/engine';
+import { OrkRocket, type FlightResult, type FlightSeries, type FlightSummary } from '@online-openrocket/engine';
 import { IMPERIAL_UNITS } from '../prefs/units.js';
 import { flightDataCsv, seriesColumns } from './flightDataCsv.js';
 
@@ -94,6 +94,36 @@ describe('seriesColumns', () => {
 });
 
 describe('flightDataCsv', () => {
+  it('S7c-b1 exports kernel Θ as elevation for vertical and level rod orientations', () => {
+    const rocket = OrkRocket.buildTree({ components: [
+      { type: 'bodytube', length: 0.4, outerRadius: 0.012, thickness: 0.001, children: [
+        { type: 'innertube', id: 'mount', length: 0.1, outerRadius: 0.01, thickness: 0.001, motorMount: true },
+      ] },
+    ] });
+    rocket.setMotorById('mount', { designation: 'Fixture', diameter: 0.018, length: 0.07, cgX: 0.035,
+      times: [0, 0.1, 1], thrusts: [0, 12, 0], masses: [0.024, 0.023, 0.012], ejectionDelay: Infinity });
+    for (const [launchRodAngle, expected] of [[0, 90], [Math.PI / 2, 0]] as const) {
+      const flight = rocket.simulate({ launchRodAngle, launchRodLength: 1, windAverage: 0,
+        windStdDeviation: 0, randomSeed: 42, maxTime: 0.2, series: 'full' });
+      const [head, row] = flightDataCsv(flight, IMPERIAL_UNITS).split('\n');
+      const i = head!.split(',').indexOf('Θ — Elevation above horizon (°)');
+      expect(i).toBeGreaterThanOrEqual(0);
+      expect(row!.split(',')[i]).not.toBe('');
+      expect(Number(row!.split(',')[i])).toBeCloseTo(expected, 6);
+    }
+  });
+
+  it('S7c-b6 distinguishes repeated stage names and preserves an existing suffixed name', () => {
+    const result: FlightResult = { summary, events: [], series: fakeSeries(), branches:
+      ['Sustainer', 'Booster', 'Booster', 'Booster_2'].map((name, i) => ({
+        name, events: [], series: { ...fakeSeries(), altitude: [i, 1, 2] },
+      })) };
+    const [head, row] = flightDataCsv(result).split('\n').map(line => line.split(','));
+    expect(head!.filter(h => h.endsWith('Time (s)'))).toEqual([
+      'Time (s)', 'Booster — Time (s)', 'Booster_3 — Time (s)', 'Booster_2 — Time (s)',
+    ]);
+    expect(row![head!.indexOf('Booster_3 — Altitude (m)')]).toBe('2');
+  });
   it('header count matches every data row; null becomes an empty cell', () => {
     const csv = flightDataCsv({ summary, events: [], series: fakeSeries() });
     const lines = csv.split('\n');
@@ -219,6 +249,22 @@ describe('unit-preference export', () => {
 });
 
 describe('flightDataCsv — spreadsheet safety', () => {
+  it('S7c-b6 distinguishes stage names that collide after formula protection and CSV decoding', () => {
+    const result: FlightResult = { summary, events: [], series: fakeSeries(), branches:
+      ['Sustainer', '=Booster', "'=Booster", "'=Booster_2"].map((name, i) => ({
+        name, events: [], series: { ...fakeSeries(), altitude: [i, 1, 2] },
+      })) };
+    const [header, firstRow] = flightDataCsv(result).split('\n');
+    // These names contain no commas, quotes or line breaks. Decode the field
+    // delimiters while retaining the formula guard as part of the cell text.
+    const headers = header!.split(',').map(field => field.replace(/^"(.*)"$/, '$1'));
+    expect(headers.filter(h => h.endsWith('Time (s)'))).toEqual([
+      'Time (s)', "'=Booster — Time (s)", "'=Booster_3 — Time (s)", "'=Booster_2 — Time (s)",
+    ]);
+    expect(firstRow!.split(',')[headers.indexOf("'=Booster_3 — Altitude (m)")]).toBe('2');
+    expect(header).toContain(`"'=Booster — Time (s)"`);
+  });
+
   it('neutralises a formula-shaped booster stage name in the column headers', () => {
     // The only attacker-supplied text in this export: a booster branch's name
     // is the stage's name, straight off an imported .ork/.rkt/.CDX1. Every

@@ -52,6 +52,8 @@ export interface ExMotor {
    * own mass model off (auto-calc-mass="0") — see rseSampleMassesKg.
    */
   sampleMassesKg?: number[];
+  /** Constant manual center of gravity from the motor's forward end, in metres. */
+  cgXM?: number;
   /**
    * The nozzle EXIT diameter the `.rse` states, in METRES, when the file gives
    * a plausible one. Absent for every `.eng` (the RASP format has no such
@@ -197,9 +199,19 @@ export function exMotorBeyondLimits(v: unknown): boolean {
       || (Array.isArray(snap['masses']) && snap['masses'].some((m: unknown) => over(m, MAX_STATED_MASS_KG)))));
 }
 
-/** Shared archive/library gate: old imports must meet today's checks (audit 2026-10-11, S1c-5). */
+/** A stored source at the raw limit may gain an origin when loaded, as in v0.227. */
 export function validExMotor(v: unknown): v is ExMotor {
-  return validExMotorFields(v) && hasDistinctThrustPoints(v.samples)
+  return validateExMotor(v, false);
+}
+
+export function validImportedExMotor(v: unknown): v is ExMotor {
+  return validateExMotor(v, true);
+}
+
+function validateExMotor(v: unknown, freshImport: boolean): v is ExMotor {
+  if (!validExMotorFields(v)) return false;
+  const curve = flownCurve(v.samples).samples;
+  return (!freshImport || curve.length <= MAX_EX_MOTOR_SAMPLES) && hasDistinctThrustPoints(v.samples, curve)
     && (v.flightSnapshot === undefined || repairableSnapshot(v.flightSnapshot, v));
 }
 
@@ -214,6 +226,7 @@ export function validExMotorFields(v: unknown): v is ExMotor {
     && typeof v['realManufacturer'] === 'string' && typeof v['delays'] === 'string'
     && positive(v['diameter']) && v['diameter'] / 1000 <= MAX_DIMENSION_M
     && positive(v['length']) && v['length'] / 1000 <= MAX_DIMENSION_M
+    && (v['cgXM'] === undefined || (finite(v['cgXM']) && v['cgXM'] >= 0 && v['cgXM'] <= v['length'] / 1000))
     && positive(totalG) && totalG / 1000 <= MAX_STATED_MASS_KG
     && positive(propG) && propG / 1000 <= MAX_STATED_MASS_KG && propG <= totalG
     && (!Array.isArray(v['sampleMassesKg']) || v['sampleMassesKg'].every((m: unknown) => !finite(m) || m <= MAX_STATED_MASS_KG))
@@ -227,8 +240,7 @@ export function validExMotorFields(v: unknown): v is ExMotor {
       && v['exitDiameterM'] >= exitRangeM(v['diameter'])[0] && v['exitDiameterM'] <= exitRangeM(v['diameter'])[1]));
 }
 
-function hasDistinctThrustPoints(samples: { time: number; thrust: number }[]): boolean {
-  const curve = flownCurve(samples).samples;
+function hasDistinctThrustPoints(samples: { time: number; thrust: number }[], curve = flownCurve(samples).samples): boolean {
   return curve.length >= 2 && curve[curve.length - 1]!.time > 0
     && isSampleList(curve)
     && curve.some(p => p.thrust > 0)
@@ -253,9 +265,10 @@ function repairableSnapshot(v: unknown, header?: Pick<ExMotor, 'totalWeightG' | 
 /** Specific per-motor failure after the shared structural gate. */
 export function exMotorFlightProblem(ex: ExMotor): string {
   if (!ex.samples.some(p => p.thrust > 0)) return 'no positive thrust in the source curve';
-  if (!hasDistinctThrustPoints(ex.samples)) return 'source thrust curve has fewer than two distinct thrust points or non-finite integrated impulse';
+  const source = flownCurve(ex.samples).samples;
+  if (!hasDistinctThrustPoints(ex.samples, source)) return 'source thrust curve has fewer than two distinct thrust points or non-finite integrated impulse';
   const s = ex.flightSnapshot;
-  const samples = s ? s.times.map((time, i) => ({ time, thrust: s.thrusts[i]! })) : flownCurve(ex.samples).samples;
+  const samples = s ? s.times.map((time, i) => ({ time, thrust: s.thrusts[i]! })) : source;
   if (!samples.some(p => p.thrust > 0)) return 'no positive thrust';
   if (!Number.isFinite(totals(samples).impulse)) return 'integrated impulse is not finite';
   if (!hasDistinctThrustPoints(samples)) return 'fewer than two distinct thrust points';
@@ -326,10 +339,14 @@ export function loadExMotorIdentities(): Pick<ExMotor, 'motorId' | 'designation'
 
 export function loadExMotors(notes?: string[], units: UnitSelection = INITIAL_UNITS): ExMotor[] {
   if (unstored) return unstored;
+  const unreadable = () => {
+    if (notes) cautionNote(notes, 'I15.ex-library-unreadable', 'The stored motor library could not be read. Its data was left in this browser. Keep the original .eng or .rse files so you can re-import the motors you need.');
+    return [];
+  };
   try {
     const raw = localStorage.getItem(KEY);
-    const list: unknown = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(list)) return [];
+    const list: unknown = raw === null ? [] : JSON.parse(raw);
+    if (!Array.isArray(list)) return unreadable();
     const valid: ExMotor[] = [];
     for (const value of list) {
       if (validExMotor(value)) { valid.push(repairStoredExMotor(value, notes)); continue; }
@@ -349,7 +366,7 @@ export function loadExMotors(notes?: string[], units: UnitSelection = INITIAL_UN
     }
     return valid;
   } catch {
-    return [];
+    return unreadable();
   }
 }
 
@@ -400,7 +417,7 @@ function refusedStoredEntries(ids: ReadonlySet<string>): { kept: unknown[]; back
   let raw: string | null;
   try { raw = localStorage.getItem(KEY); } catch { return { kept: [], backedUp: false }; }
   let list: unknown;
-  try { list = raw ? JSON.parse(raw) : []; } catch { list = undefined; }
+  try { list = raw === null ? [] : JSON.parse(raw); } catch { list = undefined; }
   if (!Array.isArray(list)) {
     return raw !== null && backUpUnreadableStore(KEY, raw) ? { kept: [], backedUp: true } : null;
   }
@@ -462,7 +479,7 @@ function persist(motors: ExMotor[], removed: readonly string[] = []): ExLibraryW
 export function exMotorIdentity(m: ExMotor): string {
   return JSON.stringify([
     m.designation, m.realManufacturer, m.diameter, m.length, m.totalWeightG, m.propWeightG,
-    m.delays, m.samples.map(s => [s.time, s.thrust]), m.sampleMassesKg ?? null, m.exitDiameterM ?? null,
+    m.delays, m.samples.map(s => [s.time, s.thrust]), m.sampleMassesKg ?? null, m.exitDiameterM ?? null, m.cgXM ?? null,
     m.flightSnapshot ? flightIdentity(m.flightSnapshot) : null,
   ]);
 }
@@ -519,8 +536,16 @@ export interface ExImport extends ExLibraryWrite {
   imported: string[];
   /** Designations that replaced a library entry with the same id — a re-import, usually. */
   replaced: string[];
-  /** Designations the batch carried more than once with DIFFERENT data, each kept under a numbered id. */
+  /** Designations for which different definitions were kept under separate ids. */
   duplicates: string[];
+  /** Different burnout times reported for separate entries of the same maker and name. */
+  burnoutChanges: { designation: string; storedEnd: number; importedEnd: number }[];
+}
+
+function flownEnd(motor: ExMotor): number {
+  // A loaded snapshot can have a different endpoint from its source curve.
+  const snapshot = motor.flightSnapshot && repairStoredExMotor(motor).flightSnapshot;
+  return snapshot?.times.at(-1) ?? flownCurve(motor.samples).samples.at(-1)!.time;
 }
 
 /**
@@ -531,47 +556,81 @@ export interface ExImport extends ExLibraryWrite {
  * so the second was unreachable; the tester's 891-motor rasp.eng lists AMW
  * K475WW twice, once with a 0 s delay and once with 100 (no charge). An exact
  * repeat is now dropped, and a different motor under a taken id is kept as
- * `<id>~2`, `~3` … — `~` is a character slug() never writes, and the order is
- * the file's, so re-importing the same file lands on the same ids. A batch
- * motor whose id is already in the library replaces it, as it always did, but
- * the caller is told which.
+ * `<id>~2`, `~3` … — `~` is a character slug() never writes. Exact matches
+ * keep their id, and a changed definition replaces a same-name entry only
+ * when both the library and the import have a single variant of that name
+ * and the flown endpoint stays the same.
  */
 export function addExMotors(added: ExMotor[]): ExImport {
   for (const motor of added) {
     const name = motor.designation;
-    if (!validExMotor(motor)) throw new Error(refusedExMotorNote(name));
+    if (!validImportedExMotor(motor)) throw new Error(refusedExMotorNote(name));
   }
   const library = loadExMotors();
-  const batch = new Map<string, ExMotor>();
+  const usedIds = new Set(library.map(m => m.motorId));
+  const byIdentity = new Map<string, ExMotor>();
+  const byName = new Map<string, { first: ExMotor; count: number; earliestEnd: number; latestEnd: number }>();
+  const nameKey = (m: ExMotor) => JSON.stringify([m.realManufacturer, m.designation]);
+  for (const m of library) {
+    const key = nameKey(m);
+    const variants = byName.get(key);
+    const end = flownEnd(m);
+    if (variants) {
+      variants.count++;
+      variants.earliestEnd = Math.min(variants.earliestEnd, end);
+      variants.latestEnd = Math.max(variants.latestEnd, end);
+    } else {
+      byName.set(key, { first: m, count: 1, earliestEnd: end, latestEnd: end });
+    }
+    const identity = exMotorIdentity(m);
+    if (!byIdentity.has(identity)) byIdentity.set(identity, m);
+  }
+  const incoming = new Map<string, { motor: ExMotor; key: string }>();
+  const nameCounts = new Map<string, number>();
+  for (const motor of added) {
+    const identity = exMotorIdentity(motor);
+    if (incoming.has(identity)) continue;
+    const key = nameKey(motor);
+    incoming.set(identity, { motor, key });
+    nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
+  }
+  // Target the matched row even if an old library has more than one row with its ID.
+  const updates = new Map<ExMotor, ExMotor>();
+  const newEntries: ExMotor[] = [];
   const batchNames = new Set<string>();
   const duplicates: string[] = [];
-  const identities = new Map<string, Set<string>>();
+  const burnoutChanges: ExImport['burnoutChanges'] = [];
   const nextSuffix = new Map<string, number>();
-  for (const m of added) {
-    const seen = identities.get(m.motorId) ?? new Set<string>();
-    const identity = JSON.stringify({ ...m, motorId: '', addedAt: 0 });
-    if (seen.has(identity)) continue;
-    seen.add(identity);
-    identities.set(m.motorId, seen);
-    let id = boundedExId(m.motorId);
-    let n = nextSuffix.get(m.motorId) ?? 2;
-    const sameName = (other: ExMotor) => other.realManufacturer === m.realManufacturer && other.designation === m.designation;
-    // Slugs discard punctuation and non-ASCII text. Re-import a real identity,
-    // but never replace a different maker/name that happens to share its slug.
-    const prior = library.find(other => (other.motorId === id || other.motorId.startsWith(`${id}~`)) && sameName(other));
-    if (prior) id = prior.motorId;
-    const rawName = JSON.stringify([m.realManufacturer, m.designation]);
-    const duplicate = batchNames.has(rawName);
-    batchNames.add(rawName);
-    while (batch.has(id) || library.some(other => other.motorId === id && !sameName(other))) id = boundedExId(m.motorId, `~${n++}`);
-    nextSuffix.set(m.motorId, n);
-    if (duplicate) duplicates.push(m.designation);
-    batch.set(id, id === m.motorId ? m : { ...m, motorId: id });
+  for (const [identity, { motor: m, key }] of incoming) {
+    const variants = byName.get(key);
+    let prior = byIdentity.get(identity);
+    if (!prior && variants) {
+      const importedEnd = flownEnd(m);
+      // One differing stored endpoint suffices for the receipt, even with many variants.
+      const storedEnd = [variants.earliestEnd, variants.latestEnd].find(end => !noticeEqual(end, importedEnd));
+      if (storedEnd !== undefined) {
+        burnoutChanges.push({ designation: m.designation, storedEnd, importedEnd });
+      } else if (variants.count === 1 && nameCounts.get(key) === 1) {
+        prior = variants.first;
+      }
+    }
+    let id = prior?.motorId ?? m.motorId;
+    if (!prior) {
+      let n = nextSuffix.get(m.motorId) ?? 2;
+      while (usedIds.has(id)) id = boundedExId(m.motorId, `~${n++}`);
+      nextSuffix.set(m.motorId, n);
+      usedIds.add(id);
+    }
+    if (batchNames.has(key) || (!prior && variants)) duplicates.push(m.designation);
+    batchNames.add(key);
+    const entry = id === m.motorId ? m : { ...m, motorId: id };
+    if (prior) updates.set(prior, entry);
+    else newEntries.push(entry);
   }
-  const replaced = library.filter((m) => batch.has(m.motorId)).map((m) => m.designation);
-  const kept = library.filter((m) => !batch.has(m.motorId));
-  const imported = [...batch.values()];
-  return { ...persist([...kept, ...imported]), imported: imported.map(m => m.designation), replaced, duplicates };
+  const replaced = library.filter(m => updates.has(m)).map(m => m.designation);
+  const existing = library.map(m => updates.get(m) ?? m);
+  const imported = Array.from(incoming.values(), ({ motor }) => motor.designation);
+  return { ...persist([...existing, ...newEntries]), imported, replaced, duplicates, burnoutChanges };
 }
 
 export function deleteExMotor(motorId: string): ExLibraryWrite {
@@ -600,6 +659,30 @@ function totals(samples: { time: number; thrust: number }[]) {
   for (const s of samples) maxThrust = Math.max(maxThrust, s.thrust);
   const burnTime = samples.length ? samples[samples.length - 1]!.time : 0;
   return { impulse, maxThrust, burnTime };
+}
+
+function noteBurnoutRepair(name: string, originalEnd: number, flownEnd: number, notes?: string[]): void {
+  if (originalEnd !== flownEnd) {
+    notes?.push(`${noteField(name)}: repairing coincident thrust points changed the burnout time. This can shift motor ejection.`);
+  }
+}
+
+/** Preserve a numeric minus or exponent sign for the common delay validator. */
+function raspDelayTokens(field: string): string {
+  const tokens: string[] = [];
+  let start = 0;
+  for (let i = 0; i < field.length; i++) {
+    const ch = field[i];
+    if (ch === '-') {
+      const next = field[i + 1] ?? '';
+      if (i === start && /[\d.]/.test(next)) continue;
+      if (/\d/.test(next) && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)[eE]$/.test(field.slice(start, i))) continue;
+    } else if (ch !== ',') continue;
+    if (i > start) tokens.push(field.slice(start, i));
+    start = i + 1;
+  }
+  if (start < field.length) tokens.push(field.slice(start));
+  return tokens.join(',');
 }
 
 /** Shape an EX motor as a browser/database row, retaining its EX filter identity. */
@@ -649,28 +732,30 @@ export function flightIdentity(s: ExFlightSnapshot): string {
 }
 
 function sourceMotorSpec(ex: ExMotor, ejectionDelay: number): RepairedMotorSpec {
+  const cgX = ex.cgXM ?? ex.length / 2000;
+  const modeledMass = () => ({ ...samplesToMotorSpec(exToDbEntry(ex), ex.samples, ejectionDelay), cgX });
   if (ex.sampleMassesKg?.length === ex.samples.length) {
     const repaired = repairSamples(ex.samples);
     const samples = [...repaired.samples];
     const masses = repaired.keptIndices.map((i) => ex.sampleMassesKg![i]!);
     if (!usableSampleMasses(masses, samples.length, ex.totalWeightG, ex.propWeightG)) {
-      return samplesToMotorSpec(exToDbEntry(ex), ex.samples, ejectionDelay);
+      return modeledMass();
     }
     if (samples[0]!.time > 0) {
       samples.unshift({ time: 0, thrust: 0 });
       masses.unshift(ex.totalWeightG / 1000);
     }
     if (!massesDoNotRise(masses, ex.totalWeightG / 1000)) {
-      return samplesToMotorSpec(exToDbEntry(ex), ex.samples, ejectionDelay);
+      return modeledMass();
     }
     return {
       designation: ex.designation, diameter: ex.diameter / 1000, length: ex.length / 1000,
       times: samples.map(s => s.time), thrusts: samples.map(s => s.thrust), masses,
-      cgX: ex.length / 2000, ejectionDelay,
+      cgX, ejectionDelay,
       ...(repaired.repairs.length ? { curveRepairs: repaired.repairs } : {}),
     };
   }
-  return samplesToMotorSpec(exToDbEntry(ex), ex.samples, ejectionDelay);
+  return modeledMass();
 }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -706,9 +791,8 @@ function massProblem(propG: number, totG: number, units: UnitSelection = INITIAL
  * or more tokens with a numeric diameter and length, which no "time thrust"
  * line can be — not at its first zero-thrust sample (audit 2026-09-22). Ending
  * there cut a two-pulse motor off at the gap and then refused the whole file,
- * reading its second pulse's first sample as a header. Zeros after the LAST
- * burning sample are still trimmed to the first, so a single-pulse motor's
- * burn time is what it always was.
+ * reading its second pulse's first sample as a header. Distinct zero-thrust
+ * points after the last positive sample are kept, as in the RockSim reader.
  *
  * A motor whose header masses are unusable is skipped and named in `notes`;
  * only a file with no usable motor at all is refused.
@@ -747,26 +831,21 @@ export function parseEng(text: string, notes?: string[], units: UnitSelection = 
       skipped.push(`${noteField(name)}: motor size is beyond the numbers the simulator can handle; this motor was not loaded`);
       return;
     }
-    // In time order first, as desktop's RASPMotorLoader sorts before it
-    // finalizes (AbstractMotorLoader.sortLists, a stable swap sort; audit
-    // S4-1): trimmed in file order, `1.0 5 / 1.5 0 / 1.2 0` kept 1.5 s as
-    // burnout and flew 0.75 N·s more than desktop. Array sort is stable too,
-    // so an in-order file reads exactly as before.
+    // Like the RockSim reader and desktop OpenRocket, keep distinct trailing
+    // zero-thrust points. The final timestamp controls burnout and ejection.
     pts.sort((a, b) => a.time - b.time);
-    // Trailing zeros after the last burning sample go, bar the first.
-    let last = pts.length - 1;
-    while (last > 0 && pts[last]!.thrust === 0 && pts[last - 1]!.thrust === 0) last--;
-    pts.length = last + 1;
     if (pts[0]!.time > 0) pts.unshift({ time: 0, thrust: 0 });
     if (pts.length > MAX_EX_MOTOR_SAMPLES) { skipped.push(`${noteField(name)}: ${EX_SAMPLE_LIMIT_NOTE}`); return; }
     const problem = massProblem(parseDecimal(propKg) * 1000, parseDecimal(totKg) * 1000, units);
     if (problem) { skipped.push(`${noteField(name)}: ${problem}`); return; }
     if (pts.length < 2) { skipped.push(`${noteField(name)}: no thrust data`); return; }
     if (!pts.some(p => p.thrust > 0)) { skipped.push(`${noteField(name)}: no positive thrust; this motor cannot launch a rocket`); return; }
-    if (!Number.isFinite(totals(flownCurve(pts).samples).impulse)) {
+    const curve = flownCurve(pts).samples;
+    if (!Number.isFinite(totals(curve).impulse)) {
       skipped.push(`${noteField(name)}: integrated impulse is not finite`); return;
     }
-    if (!hasDistinctThrustPoints(pts)) { skipped.push(`${noteField(name)}: fewer than two distinct thrust points`); return; }
+    if (!hasDistinctThrustPoints(pts, curve)) { skipped.push(`${noteField(name)}: fewer than two distinct thrust points`); return; }
+    noteBurnoutRepair(name, pts.at(-1)!.time, curve.at(-1)!.time, notes);
     motors.push({
       motorId: boundedExId(`ex:${slug(`${mfr.join(' ') || 'ex'}-${name}`)}`),
       designation: name,
@@ -787,7 +866,7 @@ export function parseEng(text: string, notes?: string[], units: UnitSelection = 
       // simStore as the string "Infinity"), so passing the token straight
       // through is the whole fix. A mixed field ('5-10-P') always worked; only
       // the pure-'P' case — the normal one for high-power EX motors — did not.
-      delays: (delays ?? '').split('-').filter((s) => s !== '').join(','),
+      delays: raspDelayTokens(delays ?? ''),
       samples: pts,
       source: 'eng',
       addedAt: Date.now(),
@@ -866,10 +945,8 @@ export function parseEng(text: string, notes?: string[], units: UnitSelection = 
  * number, is named in `notes` and flies the model.
  */
 function rseSampleMassesKg(
-  el: XmlElement, name: string, masses: number[], samples: { time: number; thrust: number }[], initG: number, propG: number, notes?: string[], units: UnitSelection = INITIAL_UNITS,
+  el: XmlElement, name: string, masses: number[], keptIndices: number[], initG: number, propG: number, notes?: string[], units: UnitSelection = INITIAL_UNITS,
 ): number[] | undefined {
-  const autoCalc = !/^(0|false)$/i.test((el.getAttribute('auto-calc-mass') ?? '').trim());
-  if (autoCalc) return undefined;
   // Said, not just dropped: a file that turns the model off but whose points
   // cannot fly fell back to the model with nothing to tell the user why.
   // `masses` is read from the same <eng-data> list as the thrust points, and a
@@ -888,8 +965,9 @@ function rseSampleMassesKg(
     return undefined;
   }
   const near = (a: number, b: number) => Math.abs(a - b) <= 0.01 * b;
-  const propellant = near(masses[0]!, propG);
-  if (propellant || near(masses[0]!, initG)) {
+  const start = masses[keptIndices[0]!]!;
+  const propellant = near(start, propG);
+  if (propellant || near(start, initG)) {
     const low = propellant ? 0 : initG - propG;
     const high = propellant ? propG : initG;
     if (masses.every((m) => m >= low * 0.99 && m <= high * 1.01)) {
@@ -898,7 +976,7 @@ function rseSampleMassesKg(
         const total = m + caseG;
         return Number.isFinite(total) ? total / 1000 : m / 1000 + caseG / 1000;
       });
-      const ordered = repairSamples(samples).keptIndices.map(i => converted[i]!);
+      const ordered = keptIndices.map(i => converted[i]!);
       if (usableSampleMasses(ordered, ordered.length, initG, propG)) return converted;
       notes?.push(`${noteField(name)}: its per-point masses increase during the burn or exceed its loaded mass, so burn-off is spread in proportion to impulse instead.`);
       return undefined;
@@ -907,8 +985,21 @@ function rseSampleMassesKg(
       + 'loaded/propellant masses, so burn-off is spread in proportion to impulse instead.');
     return undefined;
   }
-  notes?.push(`${noteField(name)}: its per-point masses start at ${noticeQuantity('mass', masses[0]! / 1000, units)}, which is neither its loaded mass `
+  notes?.push(`${noteField(name)}: its per-point masses start at ${noticeQuantity('mass', start / 1000, units)}, which is neither its loaded mass `
     + `(${noticeQuantity('mass', initG / 1000, units, { parenthesized: true })}) nor its propellant (${noticeQuantity('mass', propG / 1000, units, { parenthesized: true })}), so burn-off is spread in proportion to impulse instead.`);
+  return undefined;
+}
+
+const rseManual = (el: XmlElement, attribute: string): boolean => /^(0|false)$/i.test((el.getAttribute(attribute) ?? '').trim());
+
+function rseConstantCgM(data: XmlElement[], keptIndices: number[], lengthMm: number, name: string, notes?: string[]): number | undefined {
+  const positions = keptIndices.map(i => parseDecimal(data[i]!.getAttribute('cg')));
+  const first = positions[0]!;
+  if (positions.some(cg => !Number.isFinite(cg) || cg < 0 || cg > lengthMm)) {
+    notes?.push(`${noteField(name)}: its manual CG values are missing or invalid. The flight uses the case midpoint.`);
+  } else if (positions.some(cg => cg !== first)) {
+    notes?.push(`${noteField(name)}: its manual CG varies during the burn. The flight uses the case midpoint.`);
+  } else return first / 1000;
   return undefined;
 }
 
@@ -1027,22 +1118,22 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
       skipped.push(`Motor ${noteField(name)}: no thrust data`);
       continue;
     }
-    if (!Number.isFinite(totals(flownCurve(samples).samples).impulse)) {
+    const curve = flownCurve(samples).samples;
+    if (curve.length > MAX_EX_MOTOR_SAMPLES) { skipped.push(`Motor ${noteField(name)}: ${EX_SAMPLE_LIMIT_NOTE}`); continue; }
+    if (!Number.isFinite(totals(curve).impulse)) {
       skipped.push(`Motor ${noteField(name)}: integrated impulse is not finite`);
       continue;
     }
-    if (!hasDistinctThrustPoints(samples)) {
+    if (!hasDistinctThrustPoints(samples, curve)) {
       skipped.push(`Motor ${noteField(name)}: fewer than two distinct thrust points or no positive thrust; this motor cannot launch a rocket`);
       continue;
     }
-    // getAttribute returns null for an ABSENT attribute, and Number(null) is 0
-    // — which is finite, so an .rse whose <eng-data> points carry no m at all
-    // used to produce an all-zero mass array that was then preferred over the
-    // impulse-proportional fallback. The kernel accepts a zero-mass motor
-    // without complaint, so the flight simply came out optimistic with nothing
-    // said. Absent/blank reads as NaN (parseDecimal), which rseSampleMassesKg
-    // never flies.
-    const masses = data.map((d) => parseDecimal(d.getAttribute('m')));
+    noteBurnoutRepair(name, samples.reduce((end, point) => Math.max(end, point.time), 0), curve.at(-1)!.time, notes);
+    const manualMass = rseManual(el, 'auto-calc-mass');
+    const manualCg = rseManual(el, 'auto-calc-cg');
+    const keptIndices = manualMass || manualCg ? repairSamples(samples).keptIndices : [];
+    const length = numAttr('len');
+    const cgXM = manualCg ? rseConstantCgM(data, keptIndices, length, name, notes) : undefined;
     // The nozzle exit, when the file states a believable one. 1,274 of the
     // 1,275 engine records in the local .rse corpus say exitDia="0."; the one
     // that does not is a real 5 mm exit on an 18 mm Klima B2. throatDia is
@@ -1060,13 +1151,14 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
       designation: name,
       realManufacturer: mfr,
       diameter: numAttr('dia'),
-      length: numAttr('len'),
+      length,
       totalWeightG,
       propWeightG,
       delays: attr('delays').split(',').map((s) => s.trim()).filter(Boolean).join(','),
       samples,
-      sampleMassesKg: rseSampleMassesKg(
-        el, name, masses, samples, totalWeightG, propWeightG, notes, units),
+      sampleMassesKg: manualMass ? rseSampleMassesKg(el, name, data.map(d => parseDecimal(d.getAttribute('m'))),
+        keptIndices, totalWeightG, propWeightG, notes, units) : undefined,
+      ...(cgXM !== undefined ? { cgXM } : {}),
       ...(exit && 'exitDiameterM' in exit ? { exitDiameterM: exit.exitDiameterM } : {}),
       source: 'rse' as const,
       addedAt: Date.now(),

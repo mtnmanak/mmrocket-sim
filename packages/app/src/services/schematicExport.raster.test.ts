@@ -123,7 +123,7 @@ describe('snapshotWithHeader — a refused canvas is named', () => {
   });
 
   it('still encodes the composed snapshot when the context is there', async () => {
-    const ctx = { fillRect: () => {}, fillText: () => {}, drawImage: () => {} };
+    const ctx = { fillRect: () => {}, fillText: () => {}, drawImage: () => {}, measureText: () => ({ width: 100 }) };
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
       .mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
     const png = new Blob(['png'], { type: 'image/png' });
@@ -131,5 +131,31 @@ describe('snapshotWithHeader — a refused canvas is named', () => {
       .mockImplementation((cb: BlobCallback) => { cb(png); });
     const out = await settled(snapshotWithHeader(glCanvas(), DATA, 'png'));
     expect((out as { ok: Blob }).ok).toBe(png);
+  });
+
+  it.each(['png', 'jpeg'] as const)('S7c-b10 wraps the measured 3D snapshot title for %s', async format => {
+    const name = 'W'.repeat(100);
+    const frame = Object.assign(glCanvas(), { width: 1920, height: 1080 });
+    const painted: { text: string; right: number; y: number; font: string }[] = [];
+    const ctx = {
+      font: '', fillRect: vi.fn(), drawImage: vi.fn(),
+      measureText(text: string) { return { width: text.length * (this.font.startsWith('bold ') ? 37 : 17) }; },
+      fillText(text: string, x: number, y: number) {
+        painted.push({ text, right: x + this.measureText(text).width, y, font: this.font });
+      },
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob')
+      .mockImplementation((cb: BlobCallback) => { cb(new Blob(['image'])); });
+    await snapshotWithHeader(frame, { ...DATA, name }, format);
+    const title = painted.filter(line => line.font.startsWith('bold '));
+    expect(title.map(line => line.text.length)).toEqual([50, 50]);
+    expect(title.map(line => line.text).join('')).toBe(name);
+    expect(painted.every(line => line.right <= frame.width)).toBe(true);
+    expect(ctx.drawImage).toHaveBeenCalledWith(frame, 0, expect.any(Number));
+    const headerHeight = ctx.drawImage.mock.calls[0]![2];
+    expect(headerHeight).toBeGreaterThan(painted.at(-1)!.y);
+    expect(ctx.fillRect).toHaveBeenCalledWith(0, 0, frame.width, frame.height + headerHeight);
   });
 });

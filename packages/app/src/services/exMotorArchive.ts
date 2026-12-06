@@ -50,12 +50,24 @@ export function archiveExMotors(mounted: readonly OrkExportMotor[], notes: strin
     if (!ref.manufacturer && !captured && !current) {
       cautionNote(notes, 'export-loss', `EX motor ${name}: no maker is available in its loaded data or library definition. The saved file cannot identify a maker for desktop OR. If the original .eng/.rse names a maker, re-import it to include that maker; a source naming only EX has no maker to restore.`);
     }
+    const snapshotValid = spec && validFlightSnapshot(spec);
+    // v0.227 source definitions at the limit could gain an origin on load.
+    // Admit that extra point only when a source reproduces the loaded curve.
+    const legacyBoundary = spec && !ref.exMotorMissing && Array.isArray(spec.times)
+      && spec.times.length === MAX_EX_MOTOR_SAMPLES + 1;
+    const loadedIdentity = spec && (snapshotValid || legacyBoundary) ? flightIdentity(spec) : undefined;
+    const librarySource = validArchivedExMotor(current) ? current : undefined;
+    const currentIdentity = loadedIdentity !== undefined && librarySource
+      ? flightIdentity(exToMotorSpec(librarySource, ref.delay)) : undefined;
+    const capturedValid = validArchivedExMotor(captured);
+    const original = capturedValid ? captured : currentIdentity !== undefined && currentIdentity === loadedIdentity ? librarySource : undefined;
+    const originalIdentity = capturedValid && loadedIdentity !== undefined
+      ? flightIdentity(exToMotorSpec(captured, ref.delay)) : currentIdentity;
+    const matchingSource = original && originalIdentity === loadedIdentity ? original : undefined;
     let motor: ExMotor | undefined;
-    if (spec && validFlightSnapshot(spec)) {
-      const original = validArchivedExMotor(captured) ? captured
-        : validArchivedExMotor(current) && flightIdentity(exToMotorSpec(current, ref.delay)) === flightIdentity(spec) ? current : undefined;
-      if (original && flightIdentity(exToMotorSpec(original, ref.delay)) === flightIdentity(spec)) motor = original;
-      else {
+    if (spec && (snapshotValid || (legacyBoundary && matchingSource && !matchingSource.flightSnapshot))) {
+      motor = matchingSource;
+      if (!motor) {
         // Old sessions may contain only MotorSpec. Unknown source metadata stays
         // unknown; never borrow it from a different curve in today's library.
         const flightSnapshot: ExFlightSnapshot = {
@@ -72,9 +84,9 @@ export function archiveExMotors(mounted: readonly OrkExportMotor[], notes: strin
           source: 'snapshot', addedAt: 0, ...original, flightSnapshot };
       }
       const savedData = motor.flightSnapshot ? 'the loaded snapshot' : 'its captured source definition';
-      if (!validArchivedExMotor(current)) notes.push(`EX motor ${name}: its library definition is missing or invalid; saved ${savedData}.`);
-      else if (flightIdentity(exToMotorSpec(current, ref.delay)) !== flightIdentity(spec)
-        || (captured && exMotorIdentity(current) !== exMotorIdentity(captured))) {
+      if (!librarySource) notes.push(`EX motor ${name}: its library definition is missing or invalid; saved ${savedData}.`);
+      else if (currentIdentity !== loadedIdentity
+        || (captured && exMotorIdentity(librarySource) !== exMotorIdentity(captured))) {
         notes.push(`EX motor ${name}: its library definition changed; saved ${savedData}.`);
       }
     } else if (validArchivedExMotor(captured) && !ref.exMotorMissing) {

@@ -5,7 +5,7 @@ import { METRIC_UNITS, type UnitSelection } from '../prefs/units.js';
 import { exportColumnCatalog, seriesColumns } from './flightDataCsv.js';
 import type { FlightExportLayout } from './flightExportLayouts.js';
 import { withLoadSeries } from './flightLoads.js';
-import { sheetsToXlsx, type Cell, type ChartSeriesSpec, type ChartSpec, type Sheet } from './xlsx.js';
+import { sheetsToXlsx, xlsxDataSheetNames, type Cell, type ChartSeriesSpec, type ChartSpec, type Sheet } from './xlsx.js';
 
 /**
  * Flight-data Excel workbook (issue 2026-08-25, Eric's XLSX-with-graphs ask):
@@ -215,9 +215,11 @@ function pairRows(b: Branch, xCol: number, yCol: number): number {
 /** The whole flight as an .xlsx byte array (see module doc for the layout). */
 export function flightXlsx(result: FlightResult, units?: UnitSelection, layout?: FlightExportLayout): Uint8Array {
   result = withLoadSeries(result);
-  const staged = (result.branches?.length ?? 0) >= 2;
+  const exportBranches = result.branches ?? [];
+  const staged = exportBranches.length >= 2;
+  const dataTabNames = xlsxDataSheetNames(exportBranches.map(b => b.name));
   const branches: Branch[] = staged
-    ? result.branches!.map((b) => ({ name: b.name, cols: seriesColumns(b.series, '', units, layout, b.events),
+    ? exportBranches.map((b, i) => ({ name: dataTabNames[i]!, cols: seriesColumns(b.series, '', units, layout, b.events),
       looks: catalogLooks(b.series, units) }))
     : [{ name: 'Flight data', cols: seriesColumns(result.series, '', units, layout, result.events),
       looks: catalogLooks(result.series, units) }];
@@ -271,7 +273,8 @@ export function flightXlsx(result: FlightResult, units?: UnitSelection, layout?:
     });
     if (series.length === 0) return;
     claimed.add(key);
-    charts.push({ name: quantityName(yTitle), title: yTitle, xTitle, yTitle, series });
+    const title = staged && series.length === 1 ? `${yTitle} — ${branches[series[0]!.sheetIndex]!.name}` : yTitle;
+    charts.push({ name: quantityName(yTitle), title, xTitle, yTitle, series });
   };
 
   /** One tab per branch, one series per member — the themed families. */
@@ -297,11 +300,13 @@ export function flightXlsx(result: FlightResult, units?: UnitSelection, layout?:
       });
       if (series.length === 0) return;
       const yTitle = unit ? `${def.axis} (${unit})` : def.axis;
+      const stage = exportBranches[bi]?.name;
+      // Keep the full stage name in the chart title and retain the distinct
+      // data-tab label when Excel's naming rules replaced part of the name.
+      const titleStage = stage && !b.name.startsWith(stage) ? `${stage} (${b.name})` : b.name;
       charts.push({
         name: staged ? `${trimGroupTab(def.tab, b.name)} — ${b.name}` : def.tab,
-        // The TITLE inside the chart has no length limit, so it keeps both
-        // names in full even when the tab had to give something up.
-        title: staged ? `${def.tab} — ${b.name}` : def.tab,
+        title: staged ? `${def.tab} — ${titleStage}` : def.tab,
         xTitle: headers[timeCols[bi]!]!,
         yTitle,
         series,

@@ -106,6 +106,7 @@ export const XML_JS_SUITES = [
   'src/services/h4MotorBounds.test.ts',
   'src/services/h4MassProperty.test.ts',
   'src/services/importMotorFiles.test.ts',
+  'src/services/importMotorFiles.notice.test.ts',
   // EX validation and same-id nozzle imports (audit 2026-10-11, S1c-4/S3c-2).
   'src/services/exMotors.audit.test.ts',
   'src/hooks/useNozzleFollow.test.tsx',

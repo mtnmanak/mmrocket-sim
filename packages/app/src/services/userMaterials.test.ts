@@ -222,10 +222,11 @@ describe('writes keep stored entries the reader cannot show', () => {
     expect(loadUserMaterials().map(m => m.name)).not.toContain('Mix 500');
   });
 
-  it.each(['{broken', '{"rows":[]}', '"text"', 'null'])('copies an unreadable store %s aside, then starts a new list', raw => {
+  it.each(['{broken', '{"rows":[]}', '"text"', 'null', ''])('copies an unreadable store %j aside, then starts a new list', raw => {
     localStorage.setItem(USER_MATERIALS_KEY, raw);
     expect(readUserMaterials().note).toContain('could not be read');
     expect(readUserMaterials().note).toContain('keeps a copy');
+    expect(localStorage.getItem(USER_MATERIALS_KEY)).toBe(raw);
     expect(writeUserMaterials([valid])).toBe('backed-up');
     expect(localStorage.getItem(`${USER_MATERIALS_KEY}.unreadable-backup`)).toBe(raw);
     expect(stored()).toEqual([valid]);

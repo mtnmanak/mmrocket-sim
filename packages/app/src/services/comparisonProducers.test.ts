@@ -1084,6 +1084,16 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // S1a-12 shares one CDATA opener literal across counting and rewriting.
     // xmlUtil.test.ts covers the final UTF-8 byte limit and one byte below it.
     'services/xmlUtil.ts': reviewedCensus.app['services/xmlUtil.ts'] - 1,
+    // W2D: stored curve representability, fin label wrapping and branch suffixes
+    // cover format or layout limits. Import copy drops "more than once" and
+    // "under the same name". The EX, fin-template and flight-export regressions
+    // cover those paths without changing any measured safety threshold.
+    'services/finTemplate.ts': reviewedCensus.app['services/finTemplate.ts'] + 1,
+    'services/flightDataCsv.ts': reviewedCensus.app['services/flightDataCsv.ts'] + 1,
+    // W2D r5: the EX re-import gate compares flown endpoints with noticeEqual.
+    // The receipt tests cover equal, near-equal, shorter and longer endpoints.
+    'services/exMotors.ts': reviewedCensus.app['services/exMotors.ts'] + 2,
+    'services/importMotorFiles.ts': reviewedCensus.app['services/importMotorFiles.ts'],
     // S8-b1 replaces a header concatenation with a shared mass-availability check.
     'services/schematicExport.ts': reviewedCensus.app['services/schematicExport.ts'] - 1,
     // S7a-b6 formats stored fit evidence at display time. S7a-b4 compares the

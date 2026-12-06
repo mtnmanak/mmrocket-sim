@@ -110,6 +110,14 @@ describe('N038 saved workbook layout', () => {
   const layout: FlightExportLayout = { id: 'chosen', name: 'Chosen', columns: [
     { key: 'altitude', unit: 'ft' }, { key: 'time', unit: 's' }, { key: 'velocity', unit: 'mph' },
   ], events: { from: 'BURNOUT' } };
+  it('S7c-b5 names the only plotted branch in the chart title after filtering', () => {
+    const flight = stagedFlight();
+    flight.branches![1]!.events = [{ type: 'BURNOUT', time: 0.05 }];
+    const files = unzipSync(flightXlsx(flight, undefined, layout));
+    const chart = strFromU8(files['xl/charts/chart1.xml']!);
+    expect(chart.match(/<c:chart>\s*<c:title>[^]*?<\/c:title>/)?.[0]).toContain('Altitude (ft) — Booster');
+    expect(chart).toContain('Booster\'!');
+  });
   it('reorders numeric cells and charts against the selected, filtered time column', () => {
     const flight = { ...singleFlight(), events: [{ type: 'BURNOUT', time: 0.05 }] };
     const files = unzipSync(flightXlsx(flight, undefined, layout));
@@ -197,6 +205,61 @@ function chartedColumns(files: Record<string, Uint8Array>): Set<string> {
 }
 
 describe('flightXlsx', () => {
+  it('S7c-b6 uses unique branch labels for tabs, chart titles and legends', () => {
+    const flight = threeStageFlight();
+    flight.branches![2]!.name = 'Booster';
+    const files = unzipSync(flightXlsx(flight));
+    expect(tabNames(files).slice(0, 3)).toEqual(['Sustainer', 'Booster', 'Booster_2']);
+    const altitude = strFromU8(files['xl/charts/chart1.xml']!);
+    expect(altitude).toContain('<c:tx><c:v>Booster_2</c:v></c:tx>');
+    const charts = Object.entries(files).filter(([p]) => p.startsWith('xl/charts/chart')).map(([, b]) => strFromU8(b));
+    expect(charts.some(c => c.includes('Force &amp; moment coeffs — Booster_2'))).toBe(true);
+  });
+
+  it('S7c-b6 reserves a real suffix after truncation and names each altitude series for its data tab', () => {
+    const flight = threeStageFlight();
+    const prefix = 'A'.repeat(29);
+    const names = [`${prefix}AA`, `${prefix}AA`, `${prefix}_2`];
+    flight.branches!.forEach((branch, i) => { branch.name = names[i]!; });
+    const files = unzipSync(flightXlsx(flight));
+    const tabs = tabNames(files).slice(0, 3);
+    expect(tabs).toEqual([names[0], `${prefix}_3`, names[2]]);
+    const altitude = strFromU8(files['xl/charts/chart1.xml']!);
+    const series = [...altitude.matchAll(/<c:ser>[^]*?<\/c:ser>/g)].map(match => match[0]);
+    expect(series).toHaveLength(tabs.length);
+    series.forEach((xml, i) => {
+      expect(xml).toContain(`<c:tx><c:v>${tabs[i]}</c:v></c:tx>`);
+      expect(xml).toContain(`'${tabs[i]}'!`);
+    });
+  });
+
+  it('S7c-b6 gives grouped charts distinct full stage names and labels when Excel shortens their tabs', () => {
+    const flight = threeStageFlight();
+    const prefix = 'Booster with a name longer than';
+    const fullNames = [`${prefix} an Excel tab A`, `${prefix} an Excel tab B`];
+    flight.branches![1]!.name = fullNames[0]!;
+    flight.branches![2]!.name = fullNames[1]!;
+    const files = unzipSync(flightXlsx(flight));
+    const dataTabs = tabNames(files).slice(1, 3);
+    expect(dataTabs).toEqual([prefix, `${prefix.slice(0, 29)}_2`]);
+    const charts = Object.entries(files).filter(([p]) => p.startsWith('xl/charts/chart')).map(([, b]) => strFromU8(b));
+    const titles = dataTabs.map(dataTab => {
+      const chart = charts.find(c => c.includes('Force &amp; moment coeffs') && c.includes(`'${dataTab}'!`));
+      return chart?.match(/<c:chart>\s*<c:title>[^]*?<\/c:title>/)?.[0];
+    });
+    expect(titles[0]).not.toBe(titles[1]);
+    titles.forEach((title, i) => expect(title).toContain(`Force &amp; moment coeffs — ${fullNames[i]} (${dataTabs[i]})`));
+  });
+
+  it('S7c-b1 uses the elevation label in the sheet and orientation chart', () => {
+    const flight = singleFlight();
+    flight.series['Θ'] = [Math.PI / 2, 0, 0];
+    flight.series['Φ'] = [0, 0, 0];
+    const files = unzipSync(flightXlsx(flight));
+    expect(strFromU8(files['xl/worksheets/sheet1.xml']!)).toContain('Θ — Elevation above horizon (rad)');
+    const charts = Object.entries(files).filter(([p]) => p.startsWith('xl/charts/chart')).map(([, b]) => strFromU8(b));
+    expect(charts.some(c => c.includes('<c:tx><c:v>Elevation above horizon</c:v>'))).toBe(true);
+  });
   it('one data sheet with unit-labelled headers and typed numeric cells', () => {
     const files = unzipSync(flightXlsx(singleFlight(), IMPERIAL_UNITS));
     const wb = strFromU8(files['xl/workbook.xml']!);

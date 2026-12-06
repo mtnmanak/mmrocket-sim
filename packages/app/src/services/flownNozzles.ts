@@ -21,7 +21,7 @@ const typedShareLookup = (node: ComponentNode, motors: StageMotors['motors']): b
   (numOrNull(node, 'nozzleExitDiameter') ?? 0) > 0
   && new Set(motors.map(m => m.motorId || m.identity)).size > 1;
 
-/** A failed catalogue chunk matters only to a stage whose EX exits are usable. */
+/** A failed catalogue chunk matters only if each motor can supply a usable exit. */
 export function nozzleLoadAffectsFlight(
   tree: RocketTree, loadout: readonly StageMotors[], lookup: PublishedExitLookup,
   aero: Pick<AeroState, 'aeroMode' | 'effectiveKbf'>,
@@ -34,8 +34,8 @@ export function nozzleLoadAffectsFlight(
     const typed = typedShareLookup(node, motors);
     const relevant = typed ? motors : stage.motors;
     return (typed || numOrNull(node, 'nozzleExitDiameter') === null)
-      && relevant.some(m => !m.motorId.startsWith('ex:'))
-      && relevant.every(m => !m.motorId.startsWith('ex:') || lookup(m.motorId) != null);
+      && relevant.some(m => m.motorId && !m.motorId.startsWith('ex:'))
+      && relevant.every(m => m.motorId && (!m.motorId.startsWith('ex:') || lookup(m.motorId) != null));
   });
 }
 

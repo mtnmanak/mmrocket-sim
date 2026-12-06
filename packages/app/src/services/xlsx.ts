@@ -212,13 +212,10 @@ function sheetXml({ headers, rows }: Sheet): string {
 </worksheet>`;
 }
 
-/**
- * Multi-sheet workbook, optionally followed by chart tabs. Sheet names are
- * deduplicated/truncated to Excel's rules — data sheets and chart tabs share
- * one name namespace, and chart series ranges use the SANITIZED data-sheet
- * names (they address sheets by final name, so the two must agree).
- */
-export function sheetsToXlsx(sheets: Sheet[], charts: ChartSpec[] = []): Uint8Array {
+const fitTabName = (s: string, max: number): string =>
+  s.slice(0, max).replace(/[\uD800-\uDBFF]$/, '').replace(/^[\s']+|[\s']+$/g, '');
+
+function tabBaseName(raw: string, i: number): string {
   // Excel's rules: 1–31 characters, none of : \ / ? * [ ], no apostrophe at
   // either end, not the reserved "History", and unique IGNORING CASE — so
   // `used` holds lower-cased names. A clash takes `_2`, `_3`, … counted from
@@ -238,28 +235,46 @@ export function sheetsToXlsx(sheets: Sheet[], charts: ChartSpec[] = []): Uint8Ar
   // the clash check beside a plain `X…(30)` and then wrote the same name
   // twice, and a name that was only a lone surrogate wrote an empty one —
   // both of which Excel refuses.
+  // The class is the complement of what XML carries MINUS TAB/LF/CR, i.e.
+  // every C0 control, lone surrogate and non-character. Keep real pairs whole.
+  // Avoid ST_Xstring escapes in tab names so readers and chart formulas agree.
+  const base = fitTabName((raw || '').replace(
+    /[:\\/?*[\]]|[^\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu, ' '), 31)
+    .replace(XSTRING_ESCAPE_START, '-') || `Sheet${i + 1}`;
+  return base.toLowerCase() === 'history' ? 'History_' : base;
+}
+
+function uniqueTabName(base: string, used: Set<string>, reserved = used): string {
+  let name = base;
+  if (used.has(base.toLowerCase())) {
+    let k = 2;
+    do {
+      const suffix = `_${k++}`;
+      name = ((fitTabName(base, 31 - suffix.length) || 'Sheet') + suffix).replace(XSTRING_ESCAPE_START, '-');
+    } while (used.has(name.toLowerCase()) || reserved.has(name.toLowerCase()));
+  }
+  used.add(name.toLowerCase());
+  return name;
+}
+
+/** Reserve each data tab's Excel-safe base before assigning collision suffixes. */
+export function xlsxDataSheetNames(names: readonly string[]): string[] {
+  const bases = names.map(tabBaseName);
+  const reserved = new Set(bases.map(name => name.toLowerCase()));
   const used = new Set<string>();
-  const fit = (s: string, max: number): string =>
-    s.slice(0, max).replace(/[\uD800-\uDBFF]$/, '').replace(/^[\s']+|[\s']+$/g, '');
-  const sanitize = (raw: string, i: number): string => {
-    // The class is the complement of what XML carries MINUS TAB/LF/CR, i.e.
-    // every C0 control, lone surrogate and non-character, spelled without
-    // writing one into the pattern; the `u` flag keeps a real pair whole.
-    // Avoid ST_Xstring escapes in tab names so readers and chart formulas agree.
-    let base = fit((raw || '').replace(
-      /[:\\/?*[\]]|[^\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu, ' '), 31)
-      .replace(XSTRING_ESCAPE_START, '-') || `Sheet${i + 1}`;
-    if (base.toLowerCase() === 'history') base = 'History_';
-    let name = base;
-    for (let k = 2; used.has(name.toLowerCase()); k++) {
-      const suffix = `_${k}`;
-      name = ((fit(base, 31 - suffix.length) || 'Sheet') + suffix).replace(XSTRING_ESCAPE_START, '-');
-    }
-    used.add(name.toLowerCase());
-    return name;
-  };
-  const safeNames = sheets.map((s, i) => sanitize(s.name, i));
-  const chartNames = charts.map((c, i) => sanitize(c.name, sheets.length + i));
+  return bases.map(base => uniqueTabName(base, used, reserved));
+}
+
+/**
+ * Multi-sheet workbook, optionally followed by chart tabs. Sheet names are
+ * deduplicated/truncated to Excel's rules — data sheets and chart tabs share
+ * one name namespace, and chart series ranges use the SANITIZED data-sheet
+ * names (they address sheets by final name, so the two must agree).
+ */
+export function sheetsToXlsx(sheets: Sheet[], charts: ChartSpec[] = []): Uint8Array {
+  const safeNames = xlsxDataSheetNames(sheets.map(s => s.name));
+  const used = new Set(safeNames.map(name => name.toLowerCase()));
+  const chartNames = charts.map((c, i) => uniqueTabName(tabBaseName(c.name, sheets.length + i), used));
 
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
