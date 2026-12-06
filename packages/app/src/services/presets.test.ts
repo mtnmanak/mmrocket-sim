@@ -1101,9 +1101,15 @@ describe('preset CSV round trip', () => {
     expect(p!.kind).toBe('Parachute');
   });
 
-  it('leaves a kind it does not know exactly as typed', () => {
-    const [p] = csvToPresets(csvOf('Widget,Acme,X1,Thing,,,,,,'));
-    expect(p!.kind).toBe('Widget');
+  it('skips an unsupported kind and names the affected CSV row', () => {
+    const notes: string[] = [];
+    expect(csvToPresets(csvOf('\nWidget,Acme,X1,Thing,,,,,,'), notes)).toEqual([]);
+    expect(notes).toEqual([expect.stringMatching(/row 3.*X1.*unsupported kind Widget.*skipped/)]);
+  });
+
+  it('ignores repeated headers for extra columns it does not read', () => {
+    expect(csvToPresets('kind,partNo,extra,extra\nBodyTube,T,left,right\n'))
+      .toEqual([{ kind: 'BodyTube', partNo: 'T', manufacturer: 'Custom', description: '' }]);
   });
 
   it('gives a canopy SURFACE material when the type cell is blank', () => {

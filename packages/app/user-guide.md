@@ -793,7 +793,7 @@ and stored packed dimensions for parachutes and streamers are kept. When picked 
 
 Custom rows, including CSV imports, are marked **my part** in the picker. Turn on **My parts only** to
 view them; the toggle is remembered in this browser. Search and the manufacturer filter still apply.
-**Delete** on a custom row, or **Delete** / **Backspace** with that row focused, asks once before removing it from this browser; bundled rows cannot be deleted.
+**Delete** on a custom row, or **Delete** / **Backspace** with that row focused, asks once before removing just that row from this browser, even if an older import left another row with the same manufacturer and part number. Bundled rows cannot be deleted.
 A part already in a design keeps its values after its saved row is deleted.
 With **My parts only** on, **⬇ CSV** exports only the matching custom rows of the current kind, including
 matches beyond the 300 shown. Turn the toggle off to export matching bundled and custom rows together.
@@ -824,7 +824,8 @@ in metres, mass in kilograms, a bulk material's density in kg/m³, a canopy or s
 kg/m², shroud line in kg/m. The drag coefficient is a plain number. Every number column, including both densities, uses plain decimal notation (an exponent such as `1.2e3` is allowed). Hexadecimal such as `0x10` and binary such as `0b110` in either density column skip the row and are counted in the import message, as does any other invalid density. In other number columns, these values are read as blank: the row still imports without that value.
 
 The first row is the header and the app reads the columns by name, so their order does not matter,
-a column it does not know is ignored, and a column you rename takes its data with it. Delete the
+a column it does not know is ignored, and a column you rename takes its data with it. A repeated
+recognized column name refuses the whole file. Keep the intended column and import again. Delete the
 header row and nothing imports at all: the app says *No presets found in that CSV.*
 
 The import limit is **16 MiB (16,777,216 bytes)** and **100,000 nonblank data rows**, excluding the header. A file over either limit imports nothing. Split it into smaller files and try again.
@@ -834,8 +835,15 @@ What decides whether a row lands:
 - `kind` and `partNo` **both have to be filled in.** A row missing either is skipped, silently.
 - `kind` is one of `BodyTube`, `NoseCone`, `Transition`, `CenteringRing`, `TubeCoupler`,
   `BulkHead`, `EngineBlock`, `LaunchLug`, `Parachute`, `Streamer`. An inner tube uses `BodyTube`.
-  **Capitals no longer matter** — `bodytube` and `BODYTUBE` are read as `BodyTube` — but a kind the
-  app does not recognise is kept exactly as typed, and a row with one shows up in no picker.
+  `bodytube` and `BODYTUBE` are both read as `BodyTube`. A row with an unsupported kind is skipped
+  and the import message names the row and kind.
+- If valid rows share a kind, manufacturer and part number, the app skips those rows, keeps any
+  stored parts with those identities, and imports the other valid rows. The import message lists
+  the conflicts. Give the definitions distinct part numbers before importing them again.
+- When more than one My parts definition matches a link in a design you open, the import message
+  identifies the definition the app used by its row in a My parts CSV export. To find that row,
+  open the picker for that kind, check **My parts only**, and export with the original sort order
+  and no search or manufacturer filter. Give the matching definitions distinct part numbers.
 - `materialDensity` **has to be a plain positive decimal number**, except a `savedComponent` row may retain an explicit zero. `1,250` with a thousands separator, or
   `0.68 g/cm3`, is refused: the row is skipped, and the message counts the skipped rows and names
   the first. `lineMaterialDensity` is held to the same rule.
@@ -919,7 +927,11 @@ yet, say, or the CG is not on that tube — the app spaces the pair along the tu
 press **📍 Auto-place rail buttons** once the design is complete, or type the positions you built.
 If a motor is omitted from the build, Auto-place is disabled because the loaded CG is unavailable.
 Auto-place is also disabled when the loaded mass is zero, because the design has no CG.
-Existing buttons keep their positions; a new pair uses the tube placement described here.
+Auto-place also stays off if the proposed button centers are too close together. The gap must
+exceed both the button's outside diameter and 20 mm so the buttons clear each other.
+Existing buttons keep their positions. When the spacing on a short tube is too narrow, the Add
+menu places the centers at opposite ends. If the tube is shorter than the button's outside
+diameter, the buttons still overlap. Move the pair to a tube long enough for them to clear.
 
 A rail button's **Total height** is at least 4 mm, matching the simulator's minimum. Retyping the rounded minimum shown in your chosen unit keeps the exact 4 mm height. Typing a smaller value is refused; the previous height stays. Restoring a smaller saved value raises it to that minimum, so the drawn and flown heights agree. The simulator also keeps the base and flange within the total height.
 
@@ -1563,6 +1575,8 @@ When a mixed-cluster option is available, **Also fly each motor in every positio
 Above **100 flights**, the **Simulate** button includes an estimated run time. The estimate depends on the design, delay settings, time step and computer. Above **5,000 flights**, the button asks a second time with **Yes — fly** and the flight count and estimated time. Above **20,000 flights**, the app asks you to confirm the flight count and estimated time: choose **Run anyway** to start, or **Cancel** to return to the sweep settings. Cancel is focused first; you can Tab to Run anyway, or press Escape to cancel. **Stop** takes effect between flights; the app cannot respond while one flight runs. A separate **50,000-flight ceiling** limits the results held in memory for export. Above it, narrow the makers, diameters, impulse classes or mixed-cluster modes as the message suggests.
 
 The **Travel for …** and **Rail for …** columns beside **Rod exit** give the guide travel and physical rail length needed to reach the **Min rod-exit** speed you set. At the pad, compare **Travel for …** with the usable length from the bottom edge of the second rail button up from the tail on the line the rail runs through (the upper button on a two-button rocket) to the end of the rail (or from the bottom of the lowest launch lug to the end of the rod). For more buttons or mixed guides, use the measuring point described under the launch report above. That measurement accounts for a rail of uncertain length, a stop above the blast plate, and where the rocket rests. **Rail for …** adds the guide-to-tail distance and assumes the tail sits at the bottom of the rail. With the allowance off or no guide fitted, both numbers are travel of the rocket itself.
+
+If a saved run has damaged guide measurements, Results and the run table downloads leave the required travel and rail length unavailable. Run the simulation again to get those figures.
 
 When **Min rod-exit** is blank, both columns use the launch report's 15 m/s threshold; their headers name the speed and your length unit. Changing the criterion updates both columns without another flight. **Not reached within …** names the simulated travel available in the travel column and the entered rail length in the rail column; neither predicts an unflown longer rail. **Cannot reach: thrust ended** in both columns means final thrust ended while still guided below the target. **Cannot be determined: no guided travel** in both columns means the flight provided no guided distance, so no required travel or rail length can be determined. Failed flights, older runs without the data, and imported read-only summaries leave both cells blank. CSV and XLSX include both columns with the same threshold and units. These columns do not change the acceptance criteria or any flight result.
 

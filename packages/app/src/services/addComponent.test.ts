@@ -231,6 +231,17 @@ describe('the Add menu\'s new rail button', () => {
     expect(added.node['instanceSeparation']).toBeCloseTo(0.15 - RAIL_BUTTON_AFT_GAP, 12);
   });
 
+  it.each([0.015, 0.008])('S7b-b6 r2 spreads the default pair to the ends of a %s m tube when quarters are too close', (length) => {
+    const tree = defaultTree();
+    const body = bodyOf(tree);
+    body['length'] = length;
+    const { node } = addNewComponent(tree, body.id!, 'railbutton', null);
+    expect(node['instanceCount']).toBe(2);
+    expect(node['instanceSeparation']).toBeCloseTo(length, 12);
+    expect(node.position).toMatchObject({ method: 'middle' });
+    expect(node.position!.offset).toBeCloseTo(-length / 2, 12);
+  });
+
   it('changes no other part: a new launch lug is still one lug', () => {
     const tree = defaultTree();
     const added = addNewComponent(tree, bodyOf(tree).id!, 'launchlug', measurer().measure);

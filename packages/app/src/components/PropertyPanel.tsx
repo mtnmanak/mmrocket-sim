@@ -43,7 +43,7 @@ import { isChunkLoadError } from './View3DBoundary.js';
 import { CHUNK_LOAD_GUIDANCE } from '../services/lazyLoadFailure.js';
 import { KERNEL_DEFAULT_MATERIALS, kernelDefault, kernelNum } from '../tree/kernelDefaults.js';
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
-import { RAIL_BUTTON_AFT_GAP, railButtonPlacement } from '../services/railButtonPlacement.js';
+import { RAIL_BUTTON_AFT_GAP, RAIL_BUTTON_MIN_SPACING, railButtonPlacement } from '../services/railButtonPlacement.js';
 import { hasLoadedCg } from '../services/simReport.js';
 
 /**
@@ -1662,7 +1662,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               ? `Places two buttons: forward one at the CG (${mm(at.fwdX, true)} — the loaded CG when a motor is loaded), aft one ${mm(RAIL_BUTTON_AFT_GAP)} from the aft end. Press again after the CG moves; typed values always win afterwards.`
               : !at.fits
                 ? `The button pair does not fit this tube (they want ${fwd.startsWith('just ') ? at.fwdX < at.parentStart ? 'just before this tube' : 'just inside this tube' : fwd}–${aft.startsWith('just ') ? at.aftX > at.parentEnd ? 'just after this tube' : 'just inside this tube' : aft} from the nose; this tube spans ${start}–${end}). Move the rail button to the tube that spans the CG and the aft end, or place them by hand.`
-                : `The CG is too close to the aft button, placed ${noticeQuantity('length', RAIL_BUTTON_AFT_GAP, prefs.units, { defined: { value: 1, symbol: 'in' } })} from the aft end — two buttons cannot straddle it. Place them by hand.`}
+                : `The CG is too close to the aft button, placed ${noticeQuantity('length', RAIL_BUTTON_AFT_GAP, prefs.units, { defined: { value: 1, symbol: 'in' } })} from the aft end. The gap between button centers must exceed the button's outside diameter and ${mm(RAIL_BUTTON_MIN_SPACING)}. Place them by hand.`}
             onClick={() => onPatch(at.patch as Partial<ComponentNode>)}>
             📍 Auto-place rail buttons
           </button>

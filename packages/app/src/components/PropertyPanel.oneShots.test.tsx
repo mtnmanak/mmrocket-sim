@@ -170,8 +170,7 @@ describe('📍 Auto-place rail buttons', () => {
   it('refuses a CG within an inch of the tail: the two would collide', () => {
     const got = place({ ...RB, position: { method: 'middle', offset: 0 } }, { length: 1.1, cg: 1.06 });
     expect(got!.disabled).toBe(true);
-    expect(got!.title).toBe('The CG is too close to the aft button, placed 25.4 mm (1 in) from the aft end — two buttons cannot straddle it.'
-      + ' Place them by hand.');
+    expect(got!.title).toContain('outside diameter');
   });
 
   it('the pair must be more than 20 mm apart', () => {
@@ -180,6 +179,12 @@ describe('📍 Auto-place rail buttons', () => {
       .toBe(true);
     expect(place({ ...RB, position: { method: 'middle', offset: 0 } }, { length: 1.1, cg: 1.0536 })!.disabled)
       .toBe(false);
+  });
+
+  it('S7b-b6 r2 explains the clearance refusal when a 30 mm button overlaps at 25 mm spacing', () => {
+    const got = place({ ...RB, outerDiameter: 0.03 }, { length: 1.1, cg: 1.0496 });
+    expect(got!.disabled).toBe(true);
+    expect(got!.title).toContain('outside diameter');
   });
 
   it('is not offered without the rocket figures or the part figures', () => {

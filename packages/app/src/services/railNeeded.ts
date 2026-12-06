@@ -7,6 +7,8 @@ export interface RailProfile {
   /** [initial speed m/s, final speed m/s, initial travel m, final travel m]. */
   segments: [number, number, number, number][];
   railM: number;
+  /** Exact flown end in travel coordinates. Older profiles stored only the offset. */
+  guideM?: number;
   /** Null when the effective guide was clamped to zero: the offset is unknown. */
   offsetM: number | null;
   allowance: boolean;
@@ -70,26 +72,52 @@ export function railProfileFromFlight(result: FlightResult, launch: LaunchCondit
   const thrustEnded = lastBurnout <= lastOnGuide && s.time.some((t) => t > lastBurnout)
     && s.thrust.every((v, i) => s.time[i]! <= lastBurnout || (Number.isFinite(v) && v <= 0))
     && !result.events.some((e) => e.type === 'IGNITION' && e.time > lastBurnout);
-  return { segments, railM, offsetM: launch.launchGuideAllowance === false ? 0 : railM - guideM,
+  return { segments, railM, guideM, offsetM: launch.launchGuideAllowance === false ? 0 : railM - guideM,
     allowance: launch.launchGuideAllowance !== false, guideKind: result.launchGuideReason, thrustEnded };
 }
 
 export function railNeeded(profile: RailProfile | undefined, threshold: number): RailNeeded | undefined {
   // Saved runs predate this field; malformed persisted data is not a measurement.
   if (!profile || !Array.isArray(profile.segments) || !Number.isFinite(threshold) || threshold < 0
-    || !Number.isFinite(profile.railM)) return undefined;
-  if (profile.offsetM === null) return { status: 'undetermined', railM: profile.railM };
-  if (!Number.isFinite(profile.offsetM)) return undefined;
-  if (threshold === 0) return { status: 'reached', travelM: 0, railM: profile.offsetM };
-  for (const segment of profile.segments) {
-    if (!Array.isArray(segment) || segment.length !== 4 || !segment.every(Number.isFinite)) return undefined;
+    || !Number.isFinite(profile.railM) || profile.railM < 0) return undefined;
+  const { offsetM, railM, segments, guideM: recordedGuideM } = profile;
+  if (offsetM === null) return segments.length === 0 ? { status: 'undetermined', railM } : undefined;
+  // A nonzero offset exists only with the allowance on; the report reads any
+  // other value as off, so it would contradict the figure.
+  if (!Number.isFinite(offsetM) || offsetM < 0 || offsetM > railM
+    || (profile.allowance !== true && offsetM !== 0)) return undefined;
+  // Reconstruct the guide end for older profiles. Subtraction can round, so
+  // use the same end as the producer whenever the profile recorded it; for an
+  // older profile, its last clipped endpoint is the guide end when it lies
+  // past the reconstruction and reproduces the stored offset exactly, which is
+  // how the producer derived that offset (offsetM = railM - guideM).
+  let guideM = recordedGuideM === undefined ? railM - offsetM : recordedGuideM;
+  if (recordedGuideM === undefined && segments.length > 0) {
+    const last = segments[segments.length - 1];
+    const lastEnd = Array.isArray(last) ? last[3] : undefined;
+    if (typeof lastEnd === 'number' && lastEnd > guideM && railM - lastEnd === offsetM) guideM = lastEnd;
+  }
+  // Zero guided travel is recorded as offsetM: null, never as a guide of 0.
+  if (!Number.isFinite(guideM) || guideM <= 0) return undefined;
+  if (recordedGuideM !== undefined && railM - guideM !== offsetM) return undefined;
+  // Validate the whole profile, including segments after an apparent crossing.
+  let previousEnd = 0;
+  for (const segment of segments) {
+    if (!Array.isArray(segment) || segment.length !== 4) return undefined;
     const [v0, v1, d0, d1] = segment;
+    if (![v0, v1, d0, d1].every(Number.isFinite) || v0 < 0 || v1 < v0
+      || d0 < previousEnd || d1 <= d0 || d0 >= guideM) return undefined;
+    if (d1 > guideM && !noticeEqual(d1, guideM)) return undefined;
+    previousEnd = d1;
+  }
+  if (threshold === 0) return { status: 'reached', travelM: 0, railM: offsetM };
+  for (const [v0, v1, d0, d1] of segments) {
     if ((v0 < threshold || noticeEqual(v0, threshold)) && (v1 >= threshold || noticeEqual(v1, threshold))) {
       const travelM = noticeEqual(v0, threshold) ? d0 : d0 + Math.min(1, (threshold - v0) / (v1 - v0)) * (d1 - d0);
-      return { status: 'reached', travelM, railM: travelM + profile.offsetM };
+      return { status: 'reached', travelM, railM: travelM + offsetM };
     }
   }
-  return { status: profile.thrustEnded ? 'thrust-ended' : 'not-reached', railM: profile.railM };
+  return { status: profile.thrustEnded ? 'thrust-ended' : 'not-reached', railM };
 }
 
 export function railNeededCell(profile: RailProfile | undefined, threshold: number, lengthUnit: string,
@@ -113,7 +141,7 @@ export function railNeededHeader(threshold: number, velocityUnit: string, length
 }
 
 function availableTravel(profile: RailProfile): number {
-  return profile.offsetM === null ? 0 : profile.railM - profile.offsetM;
+  return profile.offsetM === null ? 0 : profile.guideM ?? (profile.railM - profile.offsetM);
 }
 
 export function railNeededLine(profile: RailProfile | undefined, threshold: number, lengthUnit: string, velocityUnit: string,

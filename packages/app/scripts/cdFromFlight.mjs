@@ -333,15 +333,28 @@ export function columnIndex(header, name) {
   return -1;
 }
 
-/** First column matching any of `names` (exact), else the first matching `re`. */
-function findColumn(header, names, re = null) {
+function repeatedHeading(header, index) {
+  const name = header[index].trim();
+  return header.some((other, i) => i !== index && other.trim() === name);
+}
+
+/** Resolve a measured channel with an unambiguous heading. */
+function measuredColumn(header, index, role) {
+  if (repeatedHeading(header, index)) {
+    fail('CSV', `the CSV repeats the ${role} channel. Give the channels distinct names and try again.`);
+  }
+  return { index, name: header[index] };
+}
+
+/** First matching name, else the first match for `re`, with an unambiguous heading. */
+function findColumn(header, names, role, re = null) {
   for (const n of names) {
     const i = columnIndex(header, n);
-    if (i >= 0) return { index: i, name: header[i] };
+    if (i >= 0) return measuredColumn(header, i, role);
   }
   if (re) {
     for (let i = 0; i < header.length; i++) {
-      if (re.test(String(header[i]).trim())) return { index: i, name: header[i] };
+      if (re.test(String(header[i]).trim())) return measuredColumn(header, i, role);
     }
   }
   return null;
@@ -923,11 +936,11 @@ function readBaro(text, { label, altitudeUnitOverride = null }) {
     fail('R6', `${label} has a header but no data rows.`);
   }
 
-  const tc = findColumn(header, TIME_COLUMNS, /^flight_time/i);
+  const tc = findColumn(header, TIME_COLUMNS, 'barometer time', /^flight_time/i);
   if (!tc) fail('R6', `${label} has no recognisable time column (looked for ${TIME_COLUMNS.join(', ')}).`);
   const t = column(rows, tc.index);
 
-  const pc = findColumn(header, PRESSURE_COLUMNS, /^baro_press|^pressure/i);
+  const pc = findColumn(header, PRESSURE_COLUMNS, 'pressure', /^baro_press|^pressure/i);
   let pressurePa = null;
   let pressureLabel = null;
   if (pc) {
@@ -943,7 +956,7 @@ function readBaro(text, { label, altitudeUnitOverride = null }) {
     pressureLabel = `${pc.name} (${unit.label})`;
   }
 
-  const ac = findColumn(header, ALTITUDE_COLUMNS, /^baro_altitude.*agl|^altitude.*agl/i);
+  const ac = findColumn(header, ALTITUDE_COLUMNS, 'barometric altitude', /^baro_altitude.*agl|^altitude.*agl/i);
   let altitudeM = null;
   let altitudeLabel = null;
   if (ac) {
@@ -955,12 +968,17 @@ function readBaro(text, { label, altitudeUnitOverride = null }) {
     altitudeLabel = `${ac.name} (${unit})`;
   }
 
-  /** An event flag's first `1`, or null. Reported for comparison only. */
+  const flagWarnings = [];
+  /** An unambiguous event flag's first `1`, or null. Reported for comparison only. */
   const flagTime = (name) => {
-    const i = columnIndex(header, name);
-    if (i < 0) return null;
+    const index = columnIndex(header, name);
+    if (index < 0) return null;
+    if (repeatedHeading(header, index)) {
+      flagWarnings.push(`The CSV repeats the ${name} event flag. The flag was skipped.`);
+      return null;
+    }
     for (let r = 0; r < rows.length; r++) {
-      if (num(rows[r][i]) === 1) return t[r];
+      if (num(rows[r][index]) === 1) return t[r];
     }
     return null;
   };
@@ -978,6 +996,7 @@ function readBaro(text, { label, altitudeUnitOverride = null }) {
       burnout: flagTime('Burnout_Coast'),
       apogee: flagTime('Apogee'),
     },
+    flagWarnings,
   };
 }
 
@@ -1032,15 +1051,15 @@ export function prepare(options) {
   refuseNonAccelFile(header, label);
 
   const tc = timeColumn
-    ? { index: columnIndex(header, timeColumn), name: timeColumn }
-    : findColumn(header, TIME_COLUMNS, /^flight_time/i);
+    ? findColumn(header, [timeColumn], 'accelerometer time')
+    : findColumn(header, TIME_COLUMNS, 'accelerometer time', /^flight_time/i);
   if (!tc || tc.index < 0) {
     fail('R6', `${label} has no recognisable time column (looked for ${TIME_COLUMNS.join(', ')}). `
       + 'Pass --time-column with the exact header text.');
   }
   const ac = accelColumn
-    ? { index: columnIndex(header, accelColumn), name: accelColumn }
-    : findColumn(header, ACCEL_COLUMNS, null);
+    ? findColumn(header, [accelColumn], 'axial acceleration')
+    : findColumn(header, ACCEL_COLUMNS, 'axial acceleration');
   if (!ac || ac.index < 0) {
     fail('R1', `${label} has no acceleration column (looked for ${ACCEL_COLUMNS.join(', ')}). This `
       + 'method needs a logged accelerometer trace — a barometric altitude log or a GPS track '
@@ -1353,6 +1372,7 @@ export function solve(prepared, options) {
     burnoutFlag: baro ? baro.flags.burnout : null,
     liftoffFlag: baro ? baro.flags.liftoff : null,
     apogeeFlag: baro ? baro.flags.apogee : null,
+    ...(baro?.flagWarnings?.length ? { baroFlagWarnings: baro.flagWarnings } : {}),
     apogeeS: apogee.t,
     apogeeSource: apogee.source,
     settleS,
@@ -1413,6 +1433,7 @@ export function formatReport(s) {
   const L = [];
   L.push('Cd from flight data');
   if (s.lowRate) L.push(`[LOW RATE: ${s.rateHz.toFixed(1)} Hz — coarse sampling can bias Cd low]`);
+  for (const warning of s.baroFlagWarnings ?? []) L.push(`[WARNING: ${warning}]`);
   L.push('='.repeat(72));
   L.push(`accelerometer   ${s.label}  (${s.rows} rows, ${f(s.rateHz, 1)} Hz, dt ${f(s.dt, 4)} s)`);
   L.push(`                axial channel "${s.accelColumnName}", clock "${s.timeColumnName}"`);
@@ -1428,7 +1449,7 @@ export function formatReport(s) {
   L.push(`altitude        ${s.altitudeSource}`);
   L.push(`pad temperature ${s.tempNote}`);
   L.push('');
-  const flag = (x) => (x == null ? 'no flag column' : `flag ${f(x, 2)} s`);
+  const flag = (x) => (x == null ? 'no flag time' : `flag ${f(x, 2)} s`);
   L.push(`burnout         ${f(s.burnoutS, 3)} s `
     + `${s.burnoutOverridden ? '(given via --burnout-s' : '(detected from the axial channel'}`
     + `; ${s.detectedBurnout == null ? 'detector found none' : `detector says ${f(s.detectedBurnout, 3)} s`}`
