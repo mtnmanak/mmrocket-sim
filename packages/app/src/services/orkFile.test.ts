@@ -2843,7 +2843,7 @@ describe('.ork round-trip of the protuberance extension element', () => {
     expect(p['width']).toBeCloseTo(0.02, 12); // NaN → default
     expect(p['height']).toBeCloseTo(0.01, 12); // negative → default
     expect(p['count']).toBe(1); // negative → 1
-    expect(p['plateAngle']).toBeCloseTo(Math.PI / 2, 12); // clamped to 90°
+    expect(p['plateAngle']).toBeCloseTo(Math.PI / 4, 12); // invalid → default
     expect(p['cdFrontal']).toBeUndefined(); // negative → not an override at all
   });
 

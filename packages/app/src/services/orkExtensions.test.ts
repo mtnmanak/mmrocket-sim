@@ -75,8 +75,9 @@ describe('opaque desktop simulation extensions', () => {
       .toContain('AirStart');
     expect(output.indexOf(script)).toBeGreaterThan(output.lastIndexOf('</conditions>', output.indexOf(script)));
     expect(output.indexOf(script)).toBeLessThan(output.indexOf('<flightdata'));
-    // Results flown without extensions cannot be advertised as current on desktop.
-    expect(sims[0]?.getAttribute('status')).toBe('outdated');
+    // Desktop gets each preserved simulation and one separate app result.
+    expect(sims[0]?.getAttribute('status')).toBe('notsimulated');
+    expect(sims.find(s => s.getAttribute('mmrappflight') === 'true')?.getAttribute('status')).toBe('uptodate');
     expect(save(importOrk(output))).toContain(script);
     for (const node of opened.tree.components) expect(output).not.toContain(`id="${node.id}"`);
   });
@@ -162,7 +163,7 @@ describe('opaque desktop simulation extensions', () => {
     expect(sims.map(s => s.querySelector('name')?.textContent)).toEqual(['Script run', 'Air run']);
   });
 
-  it('shares the configuration summary while preserving simulation names and extensions', () => {
+  it('keeps a configuration-level historical summary separate from preserved simulation names', () => {
     const withData = (name: string, altitude: number, runId: string, extension: string) => sim('A',
       extension + `<flightdata maxaltitude="${altitude}"/><aeromodel runid="${runId}">classic</aeromodel>`, name);
     const opened = importOrk(fixture(withData('First', 111, 'first-run', script)
@@ -170,10 +171,11 @@ describe('opaque desktop simulation extensions', () => {
     const output = exportOrk({ ...opened, launch: DEFAULT_CONDITIONS, configs: opened.configs,
       activeConfigId: 'A', flightData: { A: { maxAltitude: 222, aeroModel: 'classic', runId: 'second-run', importedSummary: true } } });
     const sims = simulations(output).filter(s => s.querySelector('conditions > configid')?.textContent === 'A');
-    expect(sims.map(s => s.querySelector('name')?.textContent)).toEqual(['First', 'Second']);
-    expect(sims.map(s => s.querySelector('flightdata')?.getAttribute('maxaltitude'))).toEqual(['222', '222']);
-    expect(sims.map(s => s.querySelector('aeromodel')?.getAttribute('runid'))).toEqual(['second-run', 'second-run']);
-    expect(sims.map(s => s.querySelectorAll('extension').length)).toEqual([1, 1]);
+    expect(sims.map(s => s.querySelector('name')?.textContent)).toEqual(['First', 'Second', 'Saved app summary']);
+    expect(sims.map(s => s.querySelector('flightdata')?.getAttribute('maxaltitude'))).toEqual([undefined, undefined, '222']);
+    expect(sims.map(s => s.querySelector('aeromodel')?.getAttribute('runid'))).toEqual([undefined, undefined, 'second-run']);
+    expect(sims.map(s => s.querySelectorAll('extension').length)).toEqual([1, 1, 0]);
+    expect(sims.map(s => s.getAttribute('status'))).toEqual(['notsimulated', 'notsimulated', 'outdated']);
     expect(sims[0]!.querySelector('extension')?.getAttribute('extensionid')).toBe('info.openrocket.core.simulation.extension.impl.ScriptingExtension');
     expect(sims[1]!.querySelector('extension')?.getAttribute('extensionid')).toBe('net.sf.openrocket.simulation.extension.example.AirStart');
   });

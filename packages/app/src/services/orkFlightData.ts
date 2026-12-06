@@ -4,6 +4,7 @@ import { restoredWarnings, storedWarnings } from './storedWarnings.js';
 import { delayMountsOf, readDelay, resolutionMatchesPolicy, type DelayResolution } from './autoDelaySolver.js';
 import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import type { OrkImportResult, OrkExportFlightData } from './orkFile.js';
+import { boundedOrkRunId } from './orkSummaryRunId.js';
 import { expectedDelayMountsOf, motorDataKeyOf, motorDataKeysMatch, runCarriesNozzleStamp, runCarriesPhysicsRevision, runMatchesModel, type SimRun } from './simReport.js';
 import { lookupTable } from './xmlUtil.js';
 import { createWarningMergeBudget, mergeImportedWarnings, summaryOf, summaryFingerprint, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
@@ -132,10 +133,11 @@ savedConfigs: readonly SavedConfig[] = []): SummaryImportPlan {
   // Existing history never moves or loses a row to an import.
   const runs = simulations.flatMap((sim): SimRun[] => {
     const fd = sim.data;
+    const runId = fd.runId ? boundedOrkRunId(fd.runId) : undefined;
     const fingerprint = summaryFingerprint(sim.configId, fd);
     const flightConfig = verifiedConfigLabel(sim.configId, sim.status, imported.configs, savedConfigs, imported.tree);
-    const duplicate = fd.runId ? identities.get(identity(fd.runId, fingerprint))
-      ?? (ids.get(fd.runId) === fingerprint ? fd.runId : undefined)
+    const duplicate = runId ? identities.get(identity(runId, fingerprint))
+      ?? (ids.get(runId) === fingerprint ? runId : undefined)
       : fingerprints.get(fingerprint);
     if (duplicate !== undefined) {
       summaryIds.push(duplicate);
@@ -152,16 +154,16 @@ savedConfigs: readonly SavedConfig[] = []): SummaryImportPlan {
       }
       return [];
     }
-    let id = fd.runId ?? `ork-summary-v1:${fingerprint}`;
+    let id = runId ?? boundedOrkRunId(`ork-summary-v1:${fingerprint}`);
     // IDs are file-supplied, not globally unique. Preserve both conflicting
     // reports, and retain the source ID so subsequent opens recognize the pair.
     if (ids.has(id)) {
-      const base = `ork-summary-conflict-v1:${identity(id, fingerprint)}`;
+      const base = boundedOrkRunId(`ork-summary-conflict-v1:${identity(id, fingerprint)}`);
       id = base;
       for (let suffix = 1; ids.has(id); suffix++) id = `${base}:${suffix}`;
     }
     ids.set(id, fingerprint);
-    identities.set(identity(fd.runId ?? id, fingerprint), id);
+    identities.set(identity(runId ?? id, fingerprint), id);
     fingerprints.set(fingerprint, id);
     summaryIds.push(id);
     // A configuration and its conditions describe the design on disk, not
@@ -170,7 +172,7 @@ savedConfigs: readonly SavedConfig[] = []): SummaryImportPlan {
     const run: SimRun = {
       id, when: NaN, rocket: imported.name,
       importedSummary: true,
-      ...(fd.runId ? { importedRunId: fd.runId } : {}),
+      ...(runId ? { importedRunId: runId } : {}),
       motor: '', manufacturer: '', motorDiameterMm: NaN,
       delayS: NaN,
       ...(flightConfig !== undefined ? { flightConfig, importedConfigVerified: true as const } : {}),

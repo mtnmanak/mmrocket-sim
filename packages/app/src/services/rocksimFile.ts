@@ -9,9 +9,8 @@ import type { ComponentNode, ComponentPosition, RocketTree } from '@online-openr
 import { nozzleExportNotes } from './nozzleExport.js';
 import { filletExportNotes } from './filletExport.js';
 import { simulationExtensionLossNotes } from './orkExtensions.js';
-import { finOutlineProblem } from '../tree/finOutline.js';
 import { finCollisionFor, type FinComparisonBudget } from '../tree/finCollision.js';
-import { repairImportedFinOutline } from './importFinOutline.js';
+import { importedFinOutlineBudget, repairImportedFinOutline, savedFinOutlineBudget } from './importFinOutline.js';
 import { asStageNodes, findNode, flownInstanceCount, freshId, mountsIn, nameOr } from '../tree/treeModel.js';
 import { mountBore } from '../tree/scaleRocket.js';
 import { CLUSTER_POINTS, clusterCount, clusterOffsets } from '../tree/cluster.js';
@@ -900,6 +899,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     }
   };
 
+  const validateFinOutline = importedFinOutlineBudget();
   const convertPart = (el: XmlElement, parent: ComponentNode | null): ComponentNode | null => {
     const tag = el.tagName;
     if (omitRemovedPod(el)) return null;
@@ -1122,7 +1122,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
             const note = `Fin set “${noteField(nameOr(n, 'freeform'))}”: ${unreadableFinPoints(parsed.unreadable)}`;
             if (!notes.includes(note)) cautionNote(notes, 'I05.fin-points', note);
           }
-          const outlineProblem = parsed.problem ?? finOutlineProblem(parsed.pts, units);
+          const outlineProblem = parsed.problem ?? validateFinOutline(parsed.pts, units);
           if (!outlineProblem) {
             n['points'] = parsed.pts;
           } else {
@@ -3389,6 +3389,7 @@ function subtreeOverrideNotes(stages: readonly ComponentNode[]): string[] {
 
 export function exportRkt(input: RktExportInput): string {
   const { name, tree, overrides = {}, compInfo, measured, notes, dryRun, distanceUnit = 'm' } = input;
+  const checkSavedOutline = notes && savedFinOutlineBudget(notes);
   let { motors } = input;
   motors = exportIgnitions(tree, motors, overrides);
   notes?.push(...nozzleExportNotes(tree, '.rkt'));
@@ -4147,6 +4148,7 @@ export function exportRkt(input: RktExportInput): string {
           const pts = Array.isArray(node['points']) ? node['points'] as [number, number][] : KERNEL_DEFAULT_FIN_POINTS;
           // RockSim point order is the REVERSE of ours.
           const s = [...pts].reverse().map(([x, y]) => `${x * LEN},${y * LEN}`).join('|');
+          if (checkSavedOutline) checkSavedOutline(parsePointList(s).pts);
           emit(`<PointList>${s}${s ? '|' : ''}</PointList>`);
         }
         if (nnum(node, 'tabHeight', 0) > 0 && nnum(node, 'tabLength', 0) > 0) {

@@ -5,13 +5,14 @@ import { lookupTable } from './xmlUtil.js';
 import { noticeEqual, noticeNumber, type UnitSelection } from '../prefs/units.js';
 import { applyStageMass, pruneStageMass } from './stageMassOverrides.js';
 import { ownEntry } from './ownEntry.js';
+import { knownIgnitionEvent } from './ignitionEvent.js';
 import { hasSimulationExtensions } from './orkExtensions.js';
 import { restoreConfigLabels } from './motorLabels.js';
 import { restoreExMotors, type ExMotor } from './exMotors.js';
 import { bundledDigestOwners, type RepairedMotorSpec } from './thrustcurve.js';
 import { launchFieldLabels } from './formatLoss.js';
 import type { RocketTree } from '@online-openrocket/engine';
-import type { MountMotor, SavedConfig } from '../model/design.js';
+import type { FlightOverrides, FlightTree, MountMotor, SavedConfig } from '../model/design.js';
 import { savedConfigLabel } from '../model/design.js';
 import { namedBatchMounts } from './batchLoadout.js';
 import { DEFAULT_MAX_FLIGHT_TIME_S, DEFAULT_TIME_STEP_S, flownMaxFlightTimeS, type LaunchConditions } from './launchConditions.js';
@@ -30,7 +31,7 @@ import {
   reconcileAllIncludedMotors, type AttachedMotor, type StatedWeightText,
 } from './statedLaunchWeight.js';
 import { stageMotors, type StageMotors } from './nozzleFollow.js';
-import { inactiveStageNames, resolveFlightState } from './flightState.js';
+import { inactiveStageNames, resolveFlightState, sparsify } from './flightState.js';
 import { inactiveStagesDisclosure } from './runConfiguration.js';
 import {
   appendNotes, carryFlags, cautionNote, groupText, noteFlags, renameNote, tierLines, type ImportNote, type NoteGroup,
@@ -74,7 +75,7 @@ import {
  * optional.
  */
 export type ImportedDesign = Pick<OrkTreeImportResult, 'name' | 'hasRocketName' | 'tree' | 'motors' | 'notes' | 'noteTiers' | 'expand' | 'launch' | 'launchSiteRefused' | 'measured' | 'longitudeCheck' | 'embeddedExMotors'>
-  & Partial<Pick<OrkImportResult, 'configs' | 'chosenConfigId' | 'configSources' | 'configNotes' | 'configLaunch' | 'configLabelNotes' | 'storedSimulations' | 'desktopPredictions' | 'newerFormat'>>
+  & Partial<Pick<OrkImportResult, 'configs' | 'chosenConfigId' | 'configSources' | 'configNotes' | 'configLaunch' | 'launchForSite' | 'configLabelNotes' | 'storedSimulations' | 'desktopPredictions' | 'newerFormat'>>
   // RASAero files carry a Mach-Alt table; the drag panel offers it as a
   // sweep condition so a user can reproduce tunnel-matched Reynolds.
   & {
@@ -423,6 +424,9 @@ export function planImport(
   const pickedLaunch = pick && ownEntry(imported.configLaunch, pick.cfg.id);
   if (pickedLaunch) imported = { ...imported, launch: pickedLaunch.launch,
     launchSiteRefused: pickedLaunch.launchSiteRefused, longitudeCheck: pickedLaunch.longitudeCheck };
+  else if (imported.launchForSite) imported = {
+    ...imported, launch: { ...imported.launch, ...imported.launchForSite(ctx.launch.launchAltitudeM) },
+  };
   const openRefs = pick ? pick.cfg.motors : imported.motors;
   const openMatches = pick ? pick.matches : resolved.working;
   const readerNotes = pick
@@ -480,8 +484,18 @@ export function planImport(
   // applies only nozzle and mass state; flight layers remain independent.
   // `let`, because the stated-launch-weight reconcile below may rewrite a
   // stage's overrides once the applied configuration's motors are known.
-  let importedTree = normalizeTree(imported.tree, notes, { units: ctx.units });
+  let importedTree: FlightTree = normalizeTree(imported.tree, notes, { units: ctx.units });
   if (pick) importedTree = configOntoTree(importedTree, pick.cfg);
+  const workingIgnitions: NonNullable<FlightOverrides['ignitions']> = lookupTable({});
+  if (chosenId === null && (imported.sourceFormat ?? 'ork') === 'ork') {
+    for (const [id, ref] of Object.entries(openRefs)) {
+      const own = ownEntry(importedTree.ignitionDefaults, id);
+      const event = knownIgnitionEvent(ref.ignitionEvent);
+      if (!own || !event) continue;
+      const captured = sparsify(own, { event, delay: ref.ignitionDelay ?? 0 });
+      if (captured) workingIgnitions[id] = captured;
+    }
+  }
   const nextConfigs: SavedConfig[] = [];
   for (const cfg of imported.configs ?? []) {
     const cfgMotors: Record<string, MountMotor> = lookupTable({});
@@ -683,6 +697,7 @@ export function planImport(
       // motor-length limits do not apply to any of them.
       savedConfigs: nextConfigs,
       activeConfigId: chosenId,
+      ...(Object.keys(workingIgnitions).length ? { detachedOverrides: { ignitions: workingIgnitions } } : {}),
       measured,
     },
     unmatchedRefs: nextUnmatchedRefs,
@@ -777,7 +792,7 @@ export function applyImportPlan(plan: ImportPlan, sinks: ImportSinks): void {
   sinks.history.reset(snapshot.tree);
   sinks.setMountMotors(snapshot.mountMotors);
   sinks.setUnmatchedRefs(plan.unmatchedRefs);
-  sinks.setDetachedOverrides?.({});
+  sinks.setDetachedOverrides?.(snapshot.detachedOverrides ?? {});
   sinks.setSavedConfigs(snapshot.savedConfigs);
   sinks.setActiveConfigId(snapshot.activeConfigId);
   sinks.setMachAlt(plan.machAlt);

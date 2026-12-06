@@ -9,6 +9,7 @@ import { defaultTree, motorMounts } from '../tree/treeModel.js';
 import { APP_VERSION } from '../version.js';
 import { applyDesignNameFallback, designFileOpenFailure, MAX_DESIGN_FILE_BYTES, parseDesignFile } from './designFile.js';
 import type { ImportedDesign } from './importApply.js';
+import { knownIgnitionEvent } from './ignitionEvent.js';
 import { diffCatalogue } from './catalogueOverlay.js';
 import { findDbMotor, MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './motorDb.js';
 import { matchImportedMotor } from './motorMatch.js';
@@ -96,6 +97,39 @@ describe('simulateFile flies a design file offline, on the shipped data', () => 
     expect(out.importNote.text).not.toContain('The simulation time step setting is now 0.01 s');
     expect(imported.launch).toBe(launch);
     expect(launch.timeStepS).toBe(0.01);
+  }, 60_000);
+
+  it('S1a-b4 keeps API time limits when an MSL wind profile has no file site altitude', async () => {
+    const [entry] = Object.values(unzipSync(bytes('reference.ork')));
+    const xml = new TextDecoder().decode(entry).replace(/creator="[^"]*"/, 'creator="Online OpenRocket"')
+      .replace('<simulations>', '<simulations><simulation><conditions><timestep>0.01</timestep><maxtime>1200</maxtime>'
+        + '<windmodeltype>multilevel</windmodeltype><wind model="multilevel" altituderef="msl">'
+        + '<windlevel altitude="1500" speed="2" direction="1.5707963267948966" standarddeviation="0"/>'
+        + '</wind></conditions></simulation>');
+    const out = await simulateFile(new TextEncoder().encode(xml), 'msl.ork', {
+      minTimeStepS: 0.05, maxFlightTimeS: 300, launch: { ...DEFAULT_CONDITIONS, launchAltitudeM: 1500 },
+    });
+    expect(out.plan.snapshot.launch).toMatchObject({ timeStepS: 0.05, maxFlightTimeS: 300, launchAltitudeM: 1500 });
+    expect(out.plan.snapshot.launch.windLevels?.[0]?.altitude).toBe(0);
+    expect(out.timeStepFloor).toEqual({ appStepS: 0.01, flownStepS: 0.05 });
+    expect(out.importNote.text).toContain('flown at 300 s');
+  }, 60_000);
+
+  it('S1a-b3 flies an unkeyed motor with its captured ignition through simulateFile', async () => {
+    const tree = defaultTree();
+    const mount = motorMounts(tree)[0]!.id!;
+    const ex = parseEng('Test 18 70 4 0.01 0.025 Home\n0 0\n0.1 10\n1 0\n')[0]!;
+    const spec = exToMotorSpec(ex, 4);
+    const xml = exportOrk({ name: 'Unkeyed ignition', tree, motors: { [mount]: {
+      designation: ex.designation, diameter: spec.diameter, length: spec.length, delay: 4, ignitionEvent: 'launch', ignitionDelay: 1,
+    } } }).replace(/<motorconfiguration\b[\s\S]*?<\/motorconfiguration>/g, '')
+      .replace(/<motor configid="[^"]*">/, '<motor>')
+      .replace('</motor>', '</motor><ignitionevent>never</ignitionevent>');
+    const out = await simulateFile(new TextEncoder().encode(xml), 'unkeyed.ork', {
+      match: async ref => ({ motor: { label: ex.designation, meta: { label: ex.designation }, spec,
+        ignition: { event: knownIgnitionEvent(ref.ignitionEvent) ?? 'automatic', delay: ref.ignitionDelay ?? 0 } }, note: '' }),
+    });
+    expect(out.result.summary.maxAltitude).toBeGreaterThan(0);
   }, 60_000);
 
   it('times the importer separately from motor resolution and the flight', async () => {

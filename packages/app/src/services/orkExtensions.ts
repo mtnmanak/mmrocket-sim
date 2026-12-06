@@ -185,7 +185,8 @@ export function preserveSimulationExtensions(
   // Retain non-extension siblings sharing an id as separate simulations too:
   // attaching a scripted run to a previously plain run changes desktop physics.
   const owners = new Set(groups.filter(g => g.xml.length).map(g => g.configId));
-  return { ...tree, orkSimulationExtensions: groups.filter(g => owners.has(g.configId)) } as ExtensionTree;
+  return { ...tree, orkSimulationExtensions: groups.filter((g, i) => owners.has(g.configId)
+    && (g.xml.length > 0 || sims[i]?.getAttribute('mmrappflight') !== 'true')) } as ExtensionTree;
 }
 
 /** Desktop 24.12's display names for its bundled example extensions (each class's

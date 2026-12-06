@@ -282,11 +282,25 @@ it('invalid loaded data uses a valid captured definition before giving up the mo
 
 it('disk budget fallback saves and names the omitted motor, with matching reader bounds', async () => {
   const huge = { ...motor(), realManufacturer: 'x'.repeat(MAX_EX_ARCHIVE_BYTES) };
-  const { tree, mount, loaded, write } = await fixture(huge);
+  const { tree, mount, loaded } = await fixture(huge);
   const notes: string[] = [];
-  const xml = write(notes);
+  const xml = exportOrk({ name: 'Round 2', tree, launch: DEFAULT_CONDITIONS, notes,
+    motors: { [mount]: toOrkMotor(loaded, undefined, loadExMotors) },
+    activeConfigId: 'oversized', configs: [
+      { id: 'oversized', name: 'Oversized EX', isDefault: true, motors: {} },
+      { id: 'ordinary', name: 'Ordinary motor', isDefault: false,
+        motors: { [mount]: { designation: 'Test motor', diameter: 0.018, length: 0.07, delay: 4 } } },
+    ],
+    flightData: {
+      oversized: { maxAltitude: 123, aeroModel: 'classic', runId: 'flown-with-ex' },
+      ordinary: { maxAltitude: 234, aeroModel: 'classic', runId: 'flown-with-ordinary' },
+    } });
   expect(notes.join(' ')).toMatch(/C6.*disk archive budget.*without this motor/);
   expect(importOrk(xml).motors).toEqual({});
+  expect(xml).toContain('<simulation status="notsimulated">');
+  expect(importOrk(xml).storedSimulations).toMatchObject([
+    { configId: 'ordinary', status: 'uptodate', data: { runId: 'flown-with-ordinary', maxAltitude: 234 } },
+  ]);
   const session = { tree, mountMotors: { [mount]: loaded }, launch: DEFAULT_CONDITIONS, savedAt: 1 };
   expect(() => autosaveToOrk(session)).toThrow(/omit a motor/);
   const raw = JSON.stringify(session);

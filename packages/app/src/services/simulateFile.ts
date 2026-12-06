@@ -211,7 +211,7 @@ export async function simulateImported(
       launch: { ...imported.launch, maxFlightTimeS: limit } };
   }
   const plan = await planHeadlessImport(imported, opts);
-  const { tree, mountMotors, launch, measured, savedConfigs, activeConfigId } = plan.snapshot;
+  const { tree, mountMotors, launch, measured, savedConfigs, activeConfigId, detachedOverrides } = plan.snapshot;
   const limitNote = (flown: boolean) => {
     if (!changedLimit) return;
     const text = flown
@@ -222,7 +222,7 @@ export async function simulateImported(
   };
   try {
     const out = await simulateDesign(
-      { tree, mountMotors, launch, measured, savedConfigs, activeConfigId, unmatchedRefs: plan.unmatchedRefs },
+      { tree, mountMotors, launch, measured, savedConfigs, activeConfigId, detachedOverrides, unmatchedRefs: plan.unmatchedRefs },
       { ...opts, publishedExit: opts.publishedExit ?? (id => {
         if (!id.startsWith('ex:')) return publishedExitSync(id);
         const embedded = plan.embeddedExMotors?.find(m => m.motorId === id);
