@@ -1,6 +1,6 @@
 import type { DesignFileRef } from './designFileName.js';
 import { noteField } from './noteField.js';
-import { formatExtension, type CheckedFormatLossReport, type FormatLossReport } from './formatLoss.js';
+import { formatExtension, lossItems, type CheckedFormatLossReport, type FormatLossReport } from './formatLoss.js';
 
 /** Synchronous on purpose: a clean gate must preserve the picker’s click activation. */
 export function gateLossySave(report: FormatLossReport, save: () => void, show: (report: FormatLossReport) => void): void {
@@ -22,7 +22,7 @@ export function lossySaveStatus(saved: LossySaveMark | null, current: string, fl
   if (saved.mark !== current || saved.flights !== flights) return 'Unsaved changes';
   const ext = formatExtension(saved.format);
   if (saved.incomplete) return `Saved as ${ext} — not fully checked`;
-  return saved.lossCount ? `Saved as ${ext} — ${saved.lossCount} not kept` : `Saved as ${ext}, not .ork`;
+  return saved.lossCount ? `Saved as ${ext} — ${lossItems(saved.lossCount)} not stored` : `Saved as ${ext}, not .ork`;
 }
 export function replacementLossNote(file: DesignFileRef | null, report: CheckedFormatLossReport | null): string | null {
   if (!file || file.format === 'ork' || !report?.losses.length || report.format !== file.format) return null;

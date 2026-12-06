@@ -3977,7 +3977,7 @@ describe('only a full-fidelity save clears the unsaved-work guard', () => {
     await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Edited past ork');
     await saveAs(host, 'Save .rkt');
     const status = host.querySelector('.design-save-status')!.textContent;
-    expect(status).toMatch(/^Saved as \.rkt — \d+ not kept$/);
+    expect(status).toMatch(/^Saved as \.rkt — \d+ items? not stored$/);
     window.dispatchEvent(new Event('pagehide'));
     const previous = storedSession()!.lossySaved!;
     const before = MOTOR_DB.find(m => m.manufacturerAbbrev === 'Estes' && m.designation === 'C6')!;
@@ -4145,7 +4145,7 @@ describe('only a full-fidelity save clears the unsaved-work guard', () => {
     });
     expect(saveFile).toHaveBeenCalledOnce();
     expect(host.querySelector('.design-file-name')?.textContent).toBe('Save .rkt offers Lossy_test.rkt — RockSim file');
-    expect(host.querySelector('.design-save-status')?.textContent).toBe(`Saved as .rkt — ${listed.length} not kept`);
+    expect(host.querySelector('.design-save-status')?.textContent).toBe(`Saved as .rkt — ${listed.length} ${listed.length === 1 ? 'item' : 'items'} not stored`);
     expect(document.title).toMatch(/^\*/);
     for (const loss of listed) expect(host.textContent).toContain(loss);
     await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Edited');

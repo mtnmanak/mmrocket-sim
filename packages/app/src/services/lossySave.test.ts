@@ -12,7 +12,8 @@ it('writes synchronously only when there is nothing to tell, otherwise opens the
 });
 it('only shows a lossy save for its snapshot and flight count', () => {
   const saved = { mark: 'a', flights: 1, format: 'rkt' as const, lossCount: 1 };
-  expect(lossySaveStatus(saved, 'a', 1)).toBe('Saved as .rkt — 1 not kept');
+  expect(lossySaveStatus(saved, 'a', 1)).toBe('Saved as .rkt — 1 item not stored');
+  expect(lossySaveStatus({ ...saved, lossCount: 3 }, 'a', 1)).toBe('Saved as .rkt — 3 items not stored');
   expect(lossySaveStatus(saved, 'b', 1)).toBe('Unsaved changes');
   expect(lossySaveStatus(saved, 'a', 2)).toBe('Unsaved changes');
   expect(lossySaveStatus({ ...saved, lossCount: 0 }, 'a', 1)).toBe('Saved as .rkt, not .ork');
