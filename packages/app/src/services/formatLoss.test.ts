@@ -458,19 +458,65 @@ describe('design-specific format losses', () => {
     expect(line('cdx1', d, 'Booster nozzle')).toBe(false);
     expect(line('cdx1', d, 'Separation ')).toBe(true);
   });
+  it.each([
+    ['ejection', 0, []],
+    ['burnout', 2, ['Separation “Booster”: reopens on ejection with 0 s delay because this stage has no exported engine. The 2 s delay is not kept.']],
+  ] as const)('W2I r4 S1c-g1: previews %s separation for an omitted Klima booster', (separationEvent, separationDelay, separationNotes) => {
+    const d = input();
+    d.tree.components.push({ type: 'stage', name: 'Booster', separationEvent, separationDelay,
+      children: [{ type: 'bodytube', id: 'boostTube', length: 0.3, outerRadius: 0.03 }] });
+    d.motors.boostTube = { designation: 'Test booster', manufacturer: 'Klima', diameter: 0.018, length: 0.1, delay: 5 };
+    const xml = exportCdx1({ name: 'Booster', tree: d.tree, motors: d.motors });
+    expect(xml).not.toContain('<Booster1Engine>');
+    expect(xml).toContain('<IncludeBooster1>False</IncludeBooster1>');
+    expect(checkFormatLoss('cdx1', d).losses.filter(note => note.startsWith('Separation “Booster”'))).toEqual(separationNotes);
+  });
   it('covers manufacturer, ejection and ignition losses, including bottom-stage delay', () => {
     const d = input();
     d.motors.b = { designation: 'EX-1', manufacturer: 'Unknown', diameter: 0.02, length: 0.1, delay: 5, ignitionEvent: 'never', ignitionDelay: 1 };
-    for (const text of ['manufacturer has no supported', 'selected ejection delay', 'ignition trigger/timing']) {
+    expect(line('cdx1', d, 'manufacturer has no supported')).toBe(true);
+    expect(line('cdx1', input(), 'manufacturer has no supported')).toBe(false);
+    for (const text of ['selected ejection delay', 'ignition trigger/timing']) expect(line('cdx1', d, text)).toBe(false);
+    d.motors.b.manufacturer = 'AeroTech';
+    for (const text of ['selected ejection delay', 'ignition trigger/timing']) {
       expect(line('cdx1', d, text)).toBe(true); expect(line('cdx1', input(), text)).toBe(false);
     }
-    d.motors.b.manufacturer = 'AeroTech'; d.motors.b.ignitionEvent = 'burnout';
+    d.motors.b.ignitionEvent = 'burnout';
     expect(line('cdx1', d, 'manufacturer has no supported')).toBe(false);
     expect(line('cdx1', d, 'ignition trigger/timing')).toBe(false);
     d.tree.components.unshift({ type: 'stage', children: [{ type: 'bodytube' }] }, { type: 'stage', children: [{ type: 'bodytube' }] });
     expect(line('cdx1', d, 'Bottom-stage ignition delay')).toBe(true);
+    d.motors.b.manufacturer = 'Unknown';
+    expect(line('cdx1', d, 'Bottom-stage ignition delay')).toBe(false);
+    d.motors.b.manufacturer = 'AeroTech';
     d.motors.b.ignitionDelay = 0;
     expect(line('cdx1', d, 'Bottom-stage ignition delay')).toBe(false);
+  });
+  it('W2I r4 S1c-g1 distinguishes an omitted immediate engine from no lower engine', () => {
+    const d = input();
+    d.tree.components.push(
+      { type: 'stage', children: [{ type: 'bodytube', id: 'middle' }] },
+      { type: 'stage', children: [{ type: 'bodytube', id: 'bottom' }] },
+    );
+    const motor = { designation: 'Sustainer', manufacturer: 'AeroTech', diameter: 0.029, length: 0.1, ignitionEvent: 'automatic', delay: 5 };
+    d.motors.b = motor;
+    d.motors.middle = { ...motor, designation: 'Middle booster', manufacturer: 'Klima', delay: Infinity };
+    d.motors.bottom = { ...motor, designation: 'Bottom booster' };
+    const { losses } = checkFormatLoss('cdx1', d);
+    expect(losses).toContainEqual(expect.stringMatching(/Middle booster.*omitted/));
+    expect(losses).toContainEqual(expect.stringMatching(/Motor “Sustainer”.*immediately below\. That stage has no exported engine.*would stay unlit.*The lower motor is plugged, so it would not light in the app at all\./));
+    expect(losses).not.toContainEqual(expect.stringMatching(/Motor “Sustainer”.*(?:lights on the burnout|reopens at launch)/));
+    delete d.motors.bottom;
+    expect(line('cdx1', d, 'reopens at launch because there is no exported lower engine')).toBe(true);
+  });
+  it('W2I r3 S1c-g1 keeps the plugged warning off when Auto delay is selected', () => {
+    const d = input();
+    d.tree.components.push({ type: 'stage', children: [{ type: 'bodytube', id: 'lower' }] });
+    const motor = { designation: 'Sustainer', manufacturer: 'AeroTech', diameter: 0.029, length: 0.1, ignitionEvent: 'automatic', delay: 5 };
+    d.motors.b = motor;
+    d.motors.lower = { ...motor, designation: 'Lower booster', delay: Infinity, autoDelay: true };
+    expect(line('cdx1', d, 'lights on the burnout of the stage below')).toBe(true);
+    expect(line('cdx1', d, 'The lower motor is plugged')).toBe(false);
   });
   it.each(['rkt', 'cdx1'] as const)('%s retains all existing writer and save-path notes', format => {
     const d = input({ type: 'trapezoidfinset', filletRadius: 0.001 });

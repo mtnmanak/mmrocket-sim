@@ -186,6 +186,20 @@ it('J23N r4 explains CDX1 automatic-mode loss and the drag curve sentence', () =
   expect(md).toContain('Re-importing a library entry does not change a typed stage exit.');
 });
 
+it('W2I r2 describes the CDX1 burnout timer fallback for an exported motor', () => {
+  const md = readFileSync(SRC, 'utf8');
+  expect(md.includes('An exported motor set to ignite on burnout reopens at launch with no delay if the file has no lower engine.')).toBe(true);
+});
+
+it('W2I r4 explains which motors supply recovery ignition and separation triggers', () => {
+  const entry = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('**Recovery mass / recovery weight**'));
+  expect(entry).toContain('**Automatic** uses launch for the bottom core stage and strap-ons, and lower-stage ejection for other core stages.');
+  expect(entry).toContain('A fixed plugged motor supplies no charge. A motor set to **Auto** delay can supply a charge even if its stored delay is plugged.');
+  expect(entry).toContain('For these three triggers, the motor must be in the separating stage.');
+  expect(entry).toContain('Upper-stage ignition separation uses the motor ignition of the previous stage in the simulator’s stage numbering, which can be a strap-on between two core stages.');
+  expect(entry).toContain('If that strap-on has no motor that can ignite, the estimate keeps the lower core stage attached.');
+});
+
 describe('the committed userGuide.ts is current', () => {
   it('matches a fresh compile of user-guide.md and the shipped motor data, byte for byte', () => {
     const { ts } = compileGuide();

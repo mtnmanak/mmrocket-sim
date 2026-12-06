@@ -13,6 +13,7 @@ import { xmlLocalName, XmlBudgetExceededError } from './xmlParse.js';
 import { cautionNote, noteFlags } from './importNotes.js';
 import { noteField } from './noteField.js';
 import { CHUNK_LOAD_GUIDANCE, isChunkLoadError } from './lazyLoadFailure.js';
+import { GENERIC_ROCKET_NAMES } from './designFileName.js';
 
 /**
  * THE FILE DOOR — what App's Open… does to a design file before any motor is
@@ -60,12 +61,7 @@ export function designFileOpenFailure(fileName: string, err: unknown): string {
     + `${err instanceof Error ? err.message : String(err)}`;
 }
 
-/** Rocket names that mean "the user never named it" (desktop default is "Rocket"). */
-export const GENERIC_ROCKET_NAMES: ReadonlySet<string> = new Set([
-  'rocket', 'new rocket', 'imported rocket', 'my rocket',
-  // Importer fallbacks for files with no <Name> — the filename beats these.
-  'imported rocksim rocket', 'imported rasaero rocket',
-]);
+export { GENERIC_ROCKET_NAMES } from './designFileName.js';
 
 /**
  * Desktop OpenRocket's default rocket name is literally "Rocket" (users name

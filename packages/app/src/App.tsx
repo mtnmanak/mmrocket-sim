@@ -3022,6 +3022,7 @@ export function App() {
       overrides: activeOverrides, launch, measured, configs: savedConfigs, activeConfigId,
       motors: exportMotorsMap(flown), flightData: exportInput ? flightDataForExportPure(exportInput, flown) : flightDataNow,
       distanceUnit: prefs.units.altitude,
+      units: prefs.units,
       compInfo: format === 'rkt' && built ? rktComponentInfo(tree, id => built.rocket.componentInfo(id)) : {},
     };
   };
@@ -3044,7 +3045,7 @@ export function App() {
     }, 500);
     return () => window.clearTimeout(timer);
   }, [designFile, designSnapshot, unmatchedRefs, runs, importedDocument, simulating, reflying, flightExportInput,
-    prefs.units.altitude, built, catalogue, exLibraryRevision, flightHoldsHandle]);
+    prefs.units.altitude, prefs.units.length, built, catalogue, exLibraryRevision, flightHoldsHandle]);
   // The Open, ✕ New and share confirms say what the .rkt or .CDX1 on disk does
   // not keep. Computed now, from the design on screen, while one is open: the
   // header's debounced preview may not have run yet (just after an Open or an
@@ -3058,7 +3059,8 @@ export function App() {
   // Keyed on what lossInput reads (through designSnapshot and the two memoized
   // export values), not on lossInput itself, which is rebuilt every render.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on lossInput's inputs, not its per-render identity
-  }, [replacing, designFile, designSnapshot, unmatchedRefs, flownForAutosave, flightDataNow, prefs.units.altitude, built, catalogue, exLibraryRevision]);
+  }, [replacing, designFile, designSnapshot, unmatchedRefs, flownForAutosave, flightDataNow,
+    prefs.units.altitude, prefs.units.length, built, catalogue, exLibraryRevision]);
   const replaceLoss = replacementLossNote(designFile, replaceReport);
 
   const saveLossy = async (format: LossyFormat, accepted?: FormatLossReport) => {

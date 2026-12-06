@@ -75,7 +75,7 @@ export function DesignNotesPanel({ tree, onChange, onAddRevision }: {
       <button type="button" className="file-btn" disabled={!text.trim()} onClick={add}>Add revision</button>
       <Note tier="information" as="p">Save .ork to keep these notes. Designer, Kit name, Design comments and Revision use desktop OpenRocket's fields.
         Kit manufacturer, Kit part number and the dated revision log are kept by the app; desktop OpenRocket does not keep them when saving again.
-        Saving .rkt loses design notes. Saving .CDX1 keeps Design comments and loses the other notes; the app uses the first line of comment text as the rocket name when reopening.</Note>
+        Saving .rkt loses design notes. Saving .CDX1 writes the rocket name and Design comments in one field and loses the other design notes.</Note>
     </div>
   </details>;
 }

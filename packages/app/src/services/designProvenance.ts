@@ -116,10 +116,5 @@ export function designProvenanceLossNotes(tree: RocketTree, format: 'rkt' | 'cdx
     && Boolean(p[key as keyof typeof PROVENANCE_FIELDS])).map(([, label]) => label);
   if (p.designType) labels.push('Design type');
   if (p.revisions?.length) labels.push('Revision log');
-  const notes = labels.length ? [`Design notes (${labels.join(', ')}) are not saved; use .ork to keep them.`] : [];
-  const cdxName = p.comment?.trim().split('\n')[0]?.trim() || 'Imported RASAero rocket';
-  if (format === 'cdx1' && p.comment && cdxName !== tree.name) {
-    notes.push('Rocket name: .CDX1 keeps Design comments in its Comments field. The app uses the first line of comment text as the rocket name when reopening; save .ork to keep the name and comments separately.');
-  }
-  return notes;
+  return labels.length ? [`Design notes (${labels.join(', ')}) are not saved; use .ork to keep them.`] : [];
 }
