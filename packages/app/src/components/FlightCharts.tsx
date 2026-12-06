@@ -20,6 +20,7 @@ import { formatReadout, tooltipPlugin } from '../chartTooltip.js';
 import { chartSummary, nameChartCanvas } from '../chartSummary.js';
 import { UnitChip } from './UnitChip.js';
 import { flightDataCsv } from '../services/flightDataCsv.js';
+import { exportLayoutLabels, FULL_EXPORT_LABEL } from '../services/flightExportLayouts.js';
 import { flightXlsx } from '../services/flightXlsx.js';
 import { CSV_BOM, downloadBlob, stampedName } from '../services/fileName.js';
 import { XLSX_MIME } from '../services/xlsx.js';
@@ -262,6 +263,8 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
   const { prefs, setPrefs } = usePrefs();
   const palette = useChartPalette();
   const exportLayout = prefs.flightExportLayouts?.find(l => l.id === prefs.flightExportLayoutId);
+  const layoutLabels = useMemo(() => exportLayoutLabels(prefs.flightExportLayouts ?? []), [prefs.flightExportLayouts]);
+  const exportLayoutLabel = exportLayout ? layoutLabels.get(exportLayout.id) ?? exportLayout.name : '';
   const [layoutEditor, setLayoutEditor] = useState<null | 'new' | 'edit'>(null);
   const [comparison, setComparison] = useState('');
   const [custom, setCustom] = useState({ x: 'time', y: 'altitude' });
@@ -408,7 +411,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
                 ? `Not available — ${describeRunChanges(typeof staleReason === 'string' ? [staleReason] : staleReason, 'since this flight')}. Press Launch to fly the current design, then export.`
                 : flightRunning
                   ? 'Not available while a flight is running.'
-                  : exportLayout ? `Download this flight using “${exportLayout.name}”:` : 'Download this flight, every timestep:'}
+                  : exportLayout ? `Download this flight using “${exportLayoutLabel}”:` : 'Download this flight, every timestep:'}
             </span>
             <button className="file-btn" disabled={exportBusy !== null || !!staleReason || !!flightRunning}
               aria-describedby={staleReason || flightRunning ? 'flight-data-stale' : undefined}
@@ -436,10 +439,10 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
       {onFullSeries && <div className="comparison-controls">
         <label>Export layout <select aria-label="Export layout" value={exportLayout?.id ?? ''}
           onChange={e => setPrefs({ ...prefs, flightExportLayoutId: e.target.value || undefined })}>
-          <option value="">Full export</option>
-          {prefs.flightExportLayouts?.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+          <option value="">{FULL_EXPORT_LABEL}</option>
+          {prefs.flightExportLayouts?.map(l => <option key={l.id} value={l.id}>{layoutLabels.get(l.id)}</option>)}
         </select></label>
-        <button className="file-btn" onClick={() => setPrefs({ ...prefs, flightExportLayoutId: undefined })}>Full export</button>
+        <button className="file-btn" onClick={() => setPrefs({ ...prefs, flightExportLayoutId: undefined })}>{FULL_EXPORT_LABEL}</button>
         <button className="file-btn" onClick={() => setLayoutEditor('new')}>New layout</button>
         {exportLayout && <>
           <button className="file-btn" onClick={() => setLayoutEditor('edit')}>Edit layout</button>
@@ -600,7 +603,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
         </button>)}
       </div>}
       {onFullSeries && <p className="chart-comparison-note">{exportLayout
-        ? `Downloads use layout “${exportLayout.name}” for all flight branches. Missing series stay blank; a missing selected event leaves that branch without samples.`
+        ? `Downloads use layout “${exportLayoutLabel}” for all flight branches. Missing series stay blank; a missing selected event leaves that branch without samples.`
         : 'Downloads include every recorded series and all flight branches.'} The comparison choice and zoom do not change the files.</p>}
       <SavedFlightPlots current={{ panels: [...selected].map(String), comparison, custom, events: selectedEvents }} onApply={layout => {
         setPreviousPlots(null);

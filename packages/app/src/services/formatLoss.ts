@@ -9,7 +9,7 @@ import { savedConfigLabel, type SavedConfig, type FlightOverrides } from '../mod
 import { overrideFor, resolveFlightState } from './flightState.js';
 import { exportIgnitions } from './foreignConfigLayers.js';
 import { DEFAULT_CONDITIONS, DEFAULT_MAX_FLIGHT_TIME_S, DEFAULT_TIME_STEP_S, flownRodAimDeg, type LaunchConditions } from './launchConditions.js';
-import type { MeasuredFigures, OrkExportFlightData, OrkExportMotor } from './orkFile.js';
+import { ORK_MACH_ALT_LOSS, type MeasuredFigures, type OrkExportFlightData, type OrkExportMotor } from './orkFile.js';
 import { exportRkt, rktPackedChuteSize, rktRecoveryCount, type RktPartInfo } from './rocksimFile.js';
 import { cdx1EngineSlots, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, rasaeroManufacturerAbbrev } from './rasaeroFile.js';
 import { nozzleExportNotes } from './nozzleExport.js';
@@ -28,6 +28,7 @@ export interface FormatLossReport {
 }
 export interface FormatLossInput {
   tree: RocketTree;
+  fileMachAlt?: readonly [number, number][];
   /** Stored intent when the CDX1 writer receives a resolved flight tree. */
   storedNozzleTree?: RocketTree;
   /** The same computed component snapshot passed to the real RockSim save. */
@@ -202,6 +203,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
   'Dormant maximum motor length settings are not kept');
 
   if (format === 'rkt') {
+    if (input.fileMachAlt?.length) losses.push(ORK_MACH_ALT_LOSS);
     parts(n => n.type === 'stage' && Boolean(n.name) && n.name !== stageDefaultName(stages.indexOf(n)),
       'Axial stage names are not kept');
     // A blank dimension, density, instance count or automatic radius goes out

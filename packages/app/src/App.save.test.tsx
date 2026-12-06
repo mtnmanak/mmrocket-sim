@@ -13,6 +13,7 @@ import * as exportAssembly from './services/exportAssembly.js';
 import * as bundleDialog from './components/FlightDataBundleDialog.js';
 import * as importApply from './services/importApply.js';
 import * as designConfirms from './components/DesignConfirms.js';
+import * as motorPicker from './components/MotorPicker.js';
 import * as noticeBar from './components/NoticeBar.js';
 import * as openMotorChoices from './services/openMotorChoices.js';
 import { DEFAULT_CONDITIONS } from './components/LaunchPanel.js';
@@ -21,7 +22,9 @@ import type { StageMassOverride } from './services/stageMassOverrides.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
 import { autosavedDesignFile } from './services/autosaveBackup.js';
 import { loadCatalogueMotor, mountMotorFromDb } from './services/motorMatch.js';
-import { exToDbEntry, exToMotorSpec, parseEng, type ExMotor } from './services/exMotors.js';
+import * as motorMatch from './services/motorMatch.js';
+import { addExMotors, exToDbEntry, exToMotorSpec, parseEng, type ExMotor } from './services/exMotors.js';
+import { MAX_EX_ARCHIVE_BYTES } from './services/exMotorArchive.js';
 import { exportOrk, importOrk, MAX_ORK_CONFIGURATIONS } from './services/orkFile.js';
 import { parseXml } from './services/xmlParse.js';
 import { importRkt } from './services/rocksimFile.js';
@@ -230,6 +233,112 @@ it.each(['resolve', 'reject'] as const)('J23N r4 bundle readiness %s cannot affe
   expect(host.textContent).not.toContain('Error: Flight-data bundle could not be prepared');
   if (outcome === 'reject') expect(host.textContent).toContain('An earlier export finished: Flight-data bundle could not be prepared');
 }, 30000);
+
+it('S7e-5 blocks .ork and share while a motor swap is deciding the nozzle', async () => {
+  const ex = parseEng('NozzleSwap 18 70 3 0.010 0.024 Test\n0 0\n0.1 12\n1.2 0\n')[0]!;
+  const { designation, diameter, length, ejectionDelay, times, thrusts, masses, cgX } = exToMotorSpec(ex, 3);
+  const replacement = mountMotorFromDb({ ...exToDbEntry(ex), manufacturerAbbrev: 'Test', motorId: 'nozzle-swap-fixture' },
+    { designation, diameter, length, ejectionDelay, times, thrusts, masses, cgX }, 3,
+    { event: 'automatic', delay: 0 });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(nozzleDb, 'nozzleForMotorId').mockImplementation(async id => {
+    if (id === replacement.meta.motorId) await gate;
+    return null;
+  });
+  const host = await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  await openTab(host, 'Motors & Configuration');
+  await act(async () => { button(host, '+ New from loaded motors').click(); });
+  await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+  const nozzle = host.querySelector<HTMLInputElement>('input[id^="cfg-nozzle-"]')!;
+  let finishPick!: () => void;
+  const pickGate = new Promise<void>(resolve => { finishPick = resolve; });
+  const loadReplacement = vi.fn(async () => { await pickGate; return replacement; });
+  vi.mocked(loadCatalogueMotor).mockImplementationOnce(loadReplacement);
+  const select = [...host.querySelectorAll('label')].find(l => l.textContent === 'Quick picks')!.control as HTMLSelectElement;
+  const choice = [...select.options].find(o => o.value && o.value !== select.value)!;
+  await act(async () => { select.value = choice.value; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(loadReplacement).toHaveBeenCalledOnce();
+  await type(nozzle, '7');
+  await act(async () => { finishPick(); await pickGate; });
+  await waitFor(() => button(host, 'Launch').disabled, 'nozzle follow to block launch');
+  await act(async () => { button(host, 'Save As / Export').click(); });
+  const menu = host.querySelector('.file-menu')!;
+  expect(button(menu, 'Save .ork').disabled).toBe(true);
+  expect(button(menu, 'Copy share link').disabled).toBe(true);
+  expect(button(menu, 'Save .CDX1').disabled).toBe(true);
+  expect(saveFile).not.toHaveBeenCalled();
+  await act(async () => { release(); await gate; });
+  await waitFor(() => !button(menu, 'Save .ork').disabled, 'nozzle decision');
+  await act(async () => { button(menu, 'Save .ork').click(); });
+  await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'save after nozzle follow');
+  const reopened = importOrk(await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).text());
+  expect(reopened.tree.components[0]!.nozzleExitDiameter ?? null).toBeNull();
+  expect(Object.values(reopened.motors)).toContainEqual(expect.objectContaining({ designation: ex.designation }));
+});
+
+it('S7e-5 waits to save or autosave when only a Never motor is replaced', async () => {
+  const tree = podTree(defaultTree()) as FlightTree;
+  const coreId = motorMounts(tree).find(m => m.id !== 'pod-mmt')!.id!;
+  const stage = tree.components[0]!;
+  stage.nozzleExitDiameter = 0.007;
+  tree.ignitionDefaults = { 'pod-mmt': { event: 'never', delay: 0 } };
+  const fixtureMotor = (name: string) => {
+    const ex = parseEng(`${name} 18 70 3 0.010 0.024 Test\n0 0\n0.1 12\n1.2 0\n`)[0]!;
+    return mountMotorFromDb({ ...exToDbEntry(ex), manufacturerAbbrev: 'Test', motorId: name },
+      exToMotorSpec(ex, 3), 3, { event: 'automatic', delay: 0 });
+  };
+  const core = fixtureMotor('NozzleCore');
+  const pod = fixtureMotor('NozzlePod');
+  const replacement = fixtureMotor('NozzleReplacement');
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [coreId]: core, 'pod-mmt': pod },
+    launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(), configLayers: 1 }));
+  const pickers = vi.spyOn(motorPicker, 'MotorPicker');
+  const confirms = vi.spyOn(designConfirms, 'DesignConfirms');
+  const autosave = vi.spyOn(sessionStore, 'saveSessionDebounced');
+  vi.spyOn(nozzleDb, 'publishedExitSync').mockReturnValue(null);
+  const host = await mountApp();
+  await openTab(host, 'Motors & Configuration');
+  expect(nozzleObserved.loadout?.[0]?.motors.map(m => m.motorId)).toEqual([core.meta.motorId]);
+  expect(nozzleObserved.loadout?.[0]?.unlitMotors?.map(m => m.motorId)).toEqual([pod.meta.motorId]);
+
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(nozzleDb, 'nozzleForMotorId').mockImplementation(async id => {
+    if (id === core.meta.motorId) await gate;
+    return null;
+  });
+  autosave.mockClear();
+  const picker = pickers.mock.calls.find(([props]) => props.primaryControlId === 'cfg-mount-pod-mmt-motor')![0];
+  const snapshot = vi.spyOn(exportAssembly, 'prepareOrkExport');
+  try {
+    await act(async () => { picker.onSelect(replacement.label, replacement.spec, replacement.meta); });
+    expect(nozzleObserved.loadout?.[0]?.motors.map(m => m.motorId)).toEqual([core.meta.motorId]);
+    expect(nozzleObserved.loadout?.[0]?.unlitMotors?.map(m => m.motorId)).toEqual([replacement.meta.motorId]);
+    await act(async () => { button(host, 'Save As / Export').click(); });
+    expect(button(host.querySelector('.file-menu')!, 'Save .ork').disabled).toBe(true);
+    // Call the actual handler used by the confirmation doors, independently of the menu gate.
+    await act(async () => { expect(await confirms.mock.calls.at(-1)![0].onSaveOrk()).toEqual({ kind: 'failed' }); });
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(saveFile).not.toHaveBeenCalled();
+    expect(autosave).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => { release(); await gate; });
+  }
+
+  const save = button(host.querySelector('.file-menu')!, 'Save .ork');
+  await waitFor(() => !save.disabled, 'nozzle decision');
+  const savedSession = autosave.mock.calls.at(-1)![0];
+  expect(savedSession.mountMotors?.['pod-mmt']?.meta.motorId).toBe(replacement.meta.motorId);
+  expect(savedSession.tree.components[0]!.nozzleExitDiameter ?? null).toBeNull();
+  await act(async () => { save.click(); });
+  await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'save after Never motor swap');
+  const reopened = importOrk(await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).text());
+  expect(reopened.tree.components[0]!.nozzleExitDiameter ?? null).toBeNull();
+  expect(Object.values(reopened.motors).map(m => m.designation).sort()).toEqual(['NozzleCore', 'NozzleReplacement']);
+  expect(Object.values(reopened.motors)).toContainEqual(expect.objectContaining({ designation: 'NozzleReplacement', ignitionEvent: 'never' }));
+});
 
 it('J23N r3 a cancelled Save preserves a configuration renamed during nozzle readiness', async () => {
   const host = await mountApp();
@@ -4665,6 +4774,15 @@ it('J4 r3 image exports disclose an unresolved imported motor beside a loaded mo
     unmatchedRefs: { 'pod-mmt': { designation: 'ZQ9999X', manufacturer: 'Home', diameter: 0.018, length: 0.07, delay: 5 } },
     launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(), configLayers: 1 }));
   const host = await mountApp();
+  const vitalsRecovery = [...host.querySelectorAll('.vitals-item')].find(el => el.querySelector('.vitals-label')?.textContent === 'Recovery')!;
+  expect.soft(vitalsRecovery.getAttribute('title')).toContain('Pod MMT');
+  expect.soft(host.querySelector('.vitals-item-mass .vitals-value')?.textContent).toContain('Pod MMT');
+  const chip = host.querySelector('.stats-chip')!;
+  const fold = chip.querySelector<HTMLButtonElement>('.stats-chip-fold')!;
+  if (chip.classList.contains('stats-chip-folded')) await act(async () => { fold.click(); });
+  const chipMass = [...chip.querySelectorAll('.stats-chip-row')].find(row => row.textContent?.startsWith('Mass loaded'));
+  expect.soft(chipMass?.querySelector('.stats-chip-value')?.textContent).toBe('Unavailable');
+  expect.soft(chipMass?.querySelector('[title]')?.getAttribute('title') ?? '').toContain('Pod MMT');
   expect([...host.querySelectorAll('.tree-schematic svg text')].some(el => el.textContent === 'CG')).toBe(true);
   await act(async () => { button(host, '⬇ SVG').click(); });
   const svg = vi.mocked(downloadImage).mock.calls.at(-1)![0];
@@ -4673,7 +4791,109 @@ it('J4 r3 image exports disclose an unresolved imported motor beside a loaded mo
   expect(svg).not.toContain('data-loadout-figures');
   expect(svg).not.toContain('Launch mass');
   expect(svg).not.toContain('some motors could not be installed');
+  expect(host.querySelector('.recovery-sizing')?.textContent).toContain('Pod MMT');
 }, 30_000);
+
+const overBudgetExMotor = () => ({
+  ...parseEng('ArchiveTest 18 70 5 0.010 0.024 Test\n0 0\n0.1 12\n1.2 0\n')[0]!,
+  delays: '5' + ' '.repeat(MAX_EX_ARCHIVE_BYTES),
+});
+
+it('S1d-1 keeps New guarded after a real .ork archive-budget omission on download', async () => {
+  const tree = defaultTree(), mount = motorMounts(tree)[0]!.id!;
+  const ex = overBudgetExMotor();
+  addExMotors([ex]);
+  const loaded = mountMotorFromDb(exToDbEntry({ ...ex, delays: '5' }), exToMotorSpec(ex, 5), 5,
+    { event: 'automatic', delay: 0 }, { exMotorId: ex.motorId });
+  const state = { tree, mountMotors: { [mount]: loaded }, launch: DEFAULT_CONDITIONS,
+    measured: { massKg: null, cgM: null }, savedConfigs: [], activeConfigId: null };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ ...state,
+    savedMark: designFingerprint(state), configLayers: 1, appVersion: APP_VERSION, savedAt: Date.now() }));
+  const host = await mountApp();
+  expect(host.querySelector('.design-save-status')?.textContent).toBe('No unsaved changes');
+  await saveAs(host, 'Save .ork');
+  const blob = vi.mocked(saveFile).mock.calls.at(-1)![0] as Blob;
+  expect(importOrk(await blob.text()).motors).toEqual({});
+  expect(host.textContent).toContain('saved the design without this motor');
+  expect(await guarded(host)).toBe(true);
+}, 30_000);
+
+it('S1d-1 guards New when the first native Save overwrites a clean opened .ork with an omission', async () => {
+  const tree = defaultTree(), mount = motorMounts(tree)[0]!.id!;
+  const ex = overBudgetExMotor();
+  addExMotors([ex]);
+  const name = 'External EX';
+  const xml = exportOrk({ name, tree, motors: { [mount]: {
+    designation: ex.designation, manufacturer: ex.realManufacturer, diameter: 0.018, length: 0.07, delay: 5,
+  } } });
+  const host = await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  await pick(host, new File([xml], `${name}.ork`));
+  await waitFor(() => shownName(host) === name, 'the external .ork to open');
+  expect(host.querySelector('.design-save-status')?.textContent).toBe('No unsaved changes');
+  expect(host.querySelector('.vitals-item-flight')?.textContent).toContain(ex.designation);
+  vi.mocked(saveFile).mockResolvedValueOnce({ kind: 'saved', name: `${name}.ork`, destination: {} });
+  await saveAs(host, 'Save .ork');
+  expect(vi.mocked(saveFile).mock.lastCall?.[1].suggestedName).toBe(`${name}.ork`);
+  const blob = vi.mocked(saveFile).mock.lastCall![0] as Blob;
+  expect(importOrk(await blob.text()).motors).toEqual({});
+  expect(host.textContent).toContain('saved the design without this motor');
+  expect(await guarded(host)).toBe(true);
+}, 30_000);
+
+it('S1d-5 names the omitted Mach-Alt table on .ork and share receipts', async () => {
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree: defaultTree(), mountMotors: {},
+    launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(), fileMachAlt: [[0.5, 1000], [1, 1500]] }));
+  const host = await mountApp();
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  try {
+    await saveAs(host, 'Save .ork');
+    const loss = 'leaves out the RASAero Mach-Alt table';
+    expect.soft(host.querySelector('.notice-bar')?.textContent ?? host.textContent).toContain(loss);
+    await saveAs(host, 'Copy share link');
+    await waitFor(() => writeText.mock.calls.length > 0, 'share clipboard');
+    const receipt = [...host.querySelectorAll('.notice-item')].find(item => item.textContent?.includes('Share link copied'));
+    expect(receipt?.textContent ?? host.textContent).toMatch(/Share link copied[^]*leaves out the RASAero Mach-Alt table/);
+  } finally { delete (navigator as { clipboard?: unknown }).clipboard; }
+});
+
+it('S1d-5 lists the omitted Mach-Alt table in the .rkt confirmation and save receipt', async () => {
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree: defaultTree(), mountMotors: {},
+    launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(), fileMachAlt: [[0.5, 1000], [1, 1500]] }));
+  const host = await mountApp();
+  await saveAs(host, 'Save .rkt', false);
+  const dialog = host.querySelector('[role="dialog"]');
+  const loss = 'leaves out the RASAero Mach-Alt table';
+  expect.soft(dialog?.textContent).toContain(loss);
+  expect(saveFile).not.toHaveBeenCalled();
+  await act(async () => { button(dialog!, 'Save .rkt anyway').click(); });
+  await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'the confirmed .rkt save');
+  expect(host.querySelector('.notice-bar')?.textContent ?? host.textContent).toContain(loss);
+});
+
+it('S7c-12 a superseded browser Open stops before matching the remaining configurations', async () => {
+  const tree = defaultTree(), mount = motorMounts(tree)[0]!.id!;
+  const motors = (designation: string) => ({ [mount]: { designation, manufacturer: 'Test', diameter: 0.018, length: 0.07, delay: 5 } });
+  const oldXml = exportOrk({ name: 'Superseded', tree, configs: [
+    { id: 'old-first', name: 'First', isDefault: true, motors: motors('FirstCurve') },
+    { id: 'old-second', name: 'Second', isDefault: false, motors: motors('SecondCurve') },
+  ] });
+  const freshXml = exportOrk({ name: 'Newest', tree });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const match = vi.spyOn(motorMatch, 'matchImportedMotor').mockImplementation(async ref => {
+    if (ref.designation === 'FirstCurve') await gate;
+    return { note: '' };
+  });
+  const host = await mountApp();
+  await pick(host, new File([oldXml], 'Superseded.ork'));
+  await waitFor(() => match.mock.calls.length > 0, 'first match');
+  await pick(host, new File([freshXml], 'Newest.ork'));
+  await waitFor(() => shownName(host) === 'Newest', 'newer open');
+  await act(async () => { release(); await gate; });
+  expect(match.mock.calls.map(([ref]) => ref.designation)).toEqual(['FirstCurve']);
+});
 
 /**
  * WHAT A Save .ork HANDS THE WRITER FOR EACH MOTOR (audit 2026-09-30, item 23).

@@ -45,9 +45,9 @@ import { noteField } from '../services/noteField.js';
 export interface NozzleCleared { previousLabel: string; previousM: number }
 
 /** One stage's loadout as the follow bookkeeping records it. */
-interface Seen { key: string; label: string; motors: string }
+interface Seen { key: string; label: string; motors: string; installed: string }
 
-const loadoutLabel = (s: StageMotors): string => s.motors
+const loadoutLabel = (s: StageMotors): string => [...s.motors, ...(s.unlitMotors ?? [])]
   .map(m => m.count > 1 ? `${m.count} × ${noteField(m.label)}` : noteField(m.label)).filter(Boolean).join(' + ');
 
 /** A resolved value belongs only to the source key it was read from. */
@@ -88,13 +88,25 @@ export function useNozzleFollow(opts: {
   const nozzleKeys = useRef(new Map<string, string>());
   // Keep stamping every new tree for undo, but only read the EX library when
   // the key inputs change (audit 2026-10-11, S3c-2 integration).
-  const loadoutKey = JSON.stringify(loadout.map(s => [s.stageId, s.motors.map(m => [m.mountId, m.motorId, m.count, m.identity])]));
-  const { motorKeys, currentKeys } = useMemo(() => {
+  const motorIdentity = (m: StageMotors['motors'][number]) => [m.mountId, m.motorId, m.count, m.identity];
+  const loadoutKey = JSON.stringify(loadout.map(s => [s.stageId, s.motors.map(motorIdentity), s.unlitMotors?.map(motorIdentity)]));
+  const { motorKeys, currentKeys, installedKeys } = useMemo(() => {
     const motorKeys = new Map<string, string>();
     for (const s of loadout) for (const m of s.motors) {
       if (!motorKeys.has(m.motorId)) motorKeys.set(m.motorId, motorNozzleKey(m.motorId, nozzleKeys.current.get(m.motorId)));
     }
-    return { motorKeys, currentKeys: new Map(loadout.map(s => [s.stageId, stageMotorKey(s, motorKeys)])) };
+    return {
+      motorKeys,
+      currentKeys: new Map(loadout.map(s => [s.stageId, stageMotorKey(s, motorKeys)])),
+      // Typed exits cover every installed motor, lit or not, so this key
+      // ignores ignition: switching a motor between Never and a firing event
+      // is not a motor change. The automatic lookup key above still follows
+      // only firing motors and their published exits.
+      installedKeys: new Map(loadout.map(s => {
+        const motors = [...s.motors, ...(s.unlitMotors ?? [])].sort((a, b) => a.mountId.localeCompare(b.mountId));
+        return [s.stageId, stageMotorKey({ ...s, motors }, new Map(motors.map(m => [m.motorId, m.motorId])))];
+      })),
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- loadoutKey covers every key input; libraryRevision invalidates external EX data
   }, [loadoutKey, libraryRevision]);
   // Undo can need the VALUE again after deletion, not just its comparison key
@@ -129,7 +141,7 @@ export function useNozzleFollow(opts: {
     void (async () => {
       const acted = loadout.filter((s) => {
         const was = seen.current.get(s.stageId);
-        return was !== undefined && was.key !== keys.get(s.stageId);
+        return was !== undefined && (was.key !== keys.get(s.stageId) || was.installed !== installedKeys.get(s.stageId));
       });
       // Record what we have seen BEFORE any await, so a second render landing
       // mid-lookup cannot act on the same change twice.
@@ -139,6 +151,7 @@ export function useNozzleFollow(opts: {
           key: keys.get(s.stageId)!,
           label: loadoutLabel(s),
           motors: stageMotorKey(s, new Map(s.motors.map(m => [m.motorId, m.motorId]))),
+          installed: installedKeys.get(s.stageId)!,
         });
       }
       // Stages the tree no longer has: drop them, or a deleted-then-recreated
@@ -160,7 +173,8 @@ export function useNozzleFollow(opts: {
       }
       const forgottenNotes = [...gone, ...loadout.filter(s => {
         const node = findNode(treeRef.current, s.stageId);
-        return decided.current.get(s.stageId)?.key === keys.get(s.stageId)
+        const was = decided.current.get(s.stageId);
+        return was?.key === keys.get(s.stageId) && was?.installed === installedKeys.get(s.stageId)
           && node !== null && numOrNull(node, 'nozzleExitDiameter') !== null;
       }).map(s => s.stageId)];
       if (forgottenNotes.length) setCleared(prev => {
@@ -215,7 +229,7 @@ export function useNozzleFollow(opts: {
       const nowDecided = new Map(decided.current);
       for (const { s, entries } of looked) {
         const current = seen.current.get(s.stageId);
-        if (!current || current.key !== keys.get(s.stageId)) continue;
+        if (!current || current.key !== keys.get(s.stageId) || current.installed !== installedKeys.get(s.stageId)) continue;
         // Only current answers may replace the cache, including an absent exit.
         s.motors.forEach((m, i) => {
           nozzleValues.current.set(m.motorId, { key: motorKeys.get(m.motorId)!, entry: entries[i] ?? null });
@@ -231,7 +245,7 @@ export function useNozzleFollow(opts: {
         // switch onto this very loadout has written the nozzle it states, and
         // there is no change left to act on.
         const was = decided.current.get(s.stageId);
-        if (was?.key === current.key) continue;
+        if (was?.key === current.key && was.installed === current.installed) continue;
         nowDecided.set(s.stageId, current);
         // The stage as it stands NOW, not when the lookup started.
         const node = findNode(treeRef.current, s.stageId);
@@ -242,12 +256,12 @@ export function useNozzleFollow(opts: {
         })));
         // A library-only correction changes automatic lookup data, not the
         // mounted loadout for which the user typed this stage's exit.
-        if (was?.motors === current.motors) {
+        if (was?.installed === current.installed) {
           if (currentValueM === null && publishedM !== null) forgotten.push(s.stageId);
           continue;
         }
         const act = followNozzle({
-          hadMotorsBefore: (was?.key ?? '') !== '',
+          hadMotorsBefore: !!was?.installed,
           previousLabel: was?.label ?? '',
           currentValueM,
           publishedM,
@@ -278,7 +292,7 @@ export function useNozzleFollow(opts: {
       refreshDecision((n) => n + 1);
     })();
     // `treeRef`, `writeTree` and `lookup` are stable; the loadout is the trigger.
-  }, [loadout, treeRef, writeTree, lookup, motorKeys, currentKeys]);
+  }, [loadout, treeRef, writeTree, lookup, motorKeys, currentKeys, installedKeys]);
   /**
    * A CONFIGURATION SWITCH IS NOT A MOTOR CHANGE (audit 2026-09-22). A RASAero
    * simulation states the nozzle of the motor it flies, and the switch writes
@@ -349,7 +363,7 @@ export function useNozzleFollow(opts: {
   }, []);
   const pending = loadout.some((s) => {
     const was = decided.current.get(s.stageId);
-    return was !== undefined && was.key !== currentKeys.get(s.stageId);
+    return was !== undefined && (was.key !== currentKeys.get(s.stageId) || was.installed !== installedKeys.get(s.stageId));
   });
   return { cleared, pending, seed, restoring };
 }

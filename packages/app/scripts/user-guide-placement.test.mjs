@@ -5,6 +5,22 @@ import { compileGuide } from '../../../scripts/build-user-guide.mjs';
 const html = () => [...compileGuide().ts.matchAll(/"html": (".*")/g)]
   .map((match) => JSON.parse(match[1])).join('\n');
 
+it('S3c-b10 explains duplicate names once after introducing Export layout', () => {
+  const rendered = html();
+  const matches = [...rendered.matchAll(/<p>When (?:saved export layouts share a name|layout names match).*?<\/p>/g)];
+  expect(matches).toHaveLength(1);
+  const intro = rendered.indexOf('<p><strong>Export layout</strong> controls the flight-data');
+  expect(intro).toBeGreaterThanOrEqual(0);
+  expect(matches[0].index).toBeGreaterThan(intro);
+  expect(matches[0][0]).toContain('If those also match, it numbers the matching copies.');
+});
+
+it('CR-2 describes both imported formats in the experimental motors instructions', () => {
+  const instructions = html().match(/<p>You can <strong>import experimental motors<\/strong>.*?<\/p>/)?.[0] ?? '';
+  expect(instructions).toContain('RASP text and RockSim XML can both arrive in a <code>.txt</code> file.');
+  expect(instructions).toContain('The picked motor’s details name its format beside its real maker.');
+});
+
 it('S7b-2 describes Launch estimates and Batch blanks in the stability glossary', () => {
   const row = html().match(/<tr><td><code>S<\/code><\/td>.*?<\/tr>/)?.[0];
   expect(row).toContain('When Launch has no usable guide-exit sample');

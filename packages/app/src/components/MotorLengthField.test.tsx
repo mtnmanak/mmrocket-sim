@@ -4,10 +4,30 @@ import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { MotorLengthField, MotorLengthReadout } from './MotorLengthField.js';
+import { MAX_DIMENSION_M } from '../tree/schema.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe('mount length field estimates and units', () => {
+  it.each([['mm', '2000000'], ['in', '50000'], ['in', '1e308']])('S3c-g1 bounds %s input %s before committing it', (unit, value) => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { motorDimensions: unit } }));
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const commits: (number | undefined)[] = [];
+    try {
+      act(() => root.render(<PrefsProvider><MotorLengthField mountName="Core" value={null}
+        onCommit={length => commits.push(length)} /></PrefsProvider>));
+      const field = host.querySelector('input')!;
+      act(() => field.focus());
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(commits).toEqual([MAX_DIMENSION_M]);
+    } finally { act(() => root.unmount()); host.remove(); localStorage.clear(); }
+  });
+
   it.each(['auto', 3, 4] as const)('N005 quotes the same motor length as its field with precision %s', precision => {
     localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({
       fieldPrecision: precision, units: { motorDimensions: 'in' },

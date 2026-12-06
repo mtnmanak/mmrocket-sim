@@ -1710,7 +1710,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               inputId={node.id ? `design-motor-length-${node.id}` : undefined}
               mountName={mountName(node)} value={motorLengthLimit(node)}
               room={motorRoom} noBore={noBoreReason(node)}
-              onCommit={(value) => onPatch({ maxMotorLength: value })} /> : null;
+              onCommit={(value) => onPatch(limitPatch(node, { maxMotorLength: value }))} /> : null;
           }
           // Where these are edited moved to Motors & Configuration (ruling
           // D2a); the data, schema and file formats are unchanged.

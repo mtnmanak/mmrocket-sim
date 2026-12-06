@@ -46,6 +46,12 @@ afterEach(() => {
 });
 
 describe('autosavedDesignFile', () => {
+  it('S1d-5 names the Mach-Alt table omitted from a recovery .ork', () => {
+    localStorage.setItem(KEY, JSON.stringify({ tree: defaultTree(), mountMotors: {}, launch: DEFAULT_CONDITIONS,
+      savedAt: 1, fileMachAlt: [[0.5, 1000], [1, 1500]] } satisfies SessionState));
+    expect(autosavedDesignFile()).toMatchObject({ ork: true, notes: [expect.stringContaining('Mach-Alt table')] });
+  });
+
   it('only reuses weighed Auto evidence while its hardware inputs still match', () => {
     const tree = defaultTree();
     const mount = motorMounts(tree)[0]!.id!;

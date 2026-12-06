@@ -466,6 +466,13 @@ describe('describeFile: the motor-independent fragment', () => {
     expect(out.notes.export.join(' ')).toContain('This link carries no delay hint.');
   }, 60_000);
 
+  it('S1d-5 reports the Mach-Alt table left out of the motor-independent link', async () => {
+    const file = 'RMA53D02 - 2.CDX1';
+    const out = await describeFile(bytes(file), file);
+    expect(out.notes.import.text).toContain('Mach-Alt conditions table');
+    expect(out.notes.export.join(' ')).toContain('leaves out the RASAero Mach-Alt table');
+  });
+
   it('reports the committed CDX1 nozzle loss in the link and the shared .ork writer', async () => {
     const file = '38-54 2-stage.CDX1';
     const source = await opened(bytes(file), file);

@@ -13,9 +13,8 @@
  * fingerprint, so `dirty` was false and the next Open discarded the user's
  * work without the unsaved-changes prompt firing.
  *
- * Deliberately not an AbortController: nothing in the chain accepts a signal,
- * and cancelling a fetch mid-flight is not the requirement. The requirement is
- * that a superseded attempt writes nothing.
+ * A superseded attempt writes nothing. Operations that support cancellation
+ * can also use the sequence's signal to stop work promptly.
  */
 export interface Sequencer {
   /** Claim the sequence. Call BEFORE the first await, and keep the id. */
@@ -24,10 +23,23 @@ export interface Sequencer {
   isCurrent: (id: number) => boolean;
 }
 
-export function createSequencer(): Sequencer {
+export function createSequencer(): Sequencer & { signalFor: (id: number) => AbortSignal } {
   let latest = 0;
+  let controller = new AbortController();
   return {
-    begin: () => ++latest,
+    begin: () => {
+      const previous = controller;
+      const id = ++latest;
+      controller = new AbortController();
+      previous.abort();
+      return id;
+    },
     isCurrent: (id: number) => latest === id,
+    signalFor: (id: number) => {
+      if (latest === id) return controller.signal;
+      const superseded = new AbortController();
+      superseded.abort();
+      return superseded.signal;
+    },
   };
 }

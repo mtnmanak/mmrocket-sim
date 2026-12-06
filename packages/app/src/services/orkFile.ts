@@ -2526,6 +2526,8 @@ export interface OrkExportMotor {
   autoDelayFrom?: 'flown' | 'provisional';
 }
 
+export const ORK_MACH_ALT_LOSS = 'This copy leaves out the RASAero Mach-Alt table for Drag analysis. Reopen the original .CDX1 to use its table again.';
+
 /**
  * The Save note for an Auto-delay mount written as a fixed delay — said,
  * because the file reopens flying that delay, not Auto's. null when there is

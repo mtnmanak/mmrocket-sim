@@ -37,7 +37,7 @@ import { TreeSchematic } from './TreeSchematic.js';
  * a view over App's existing state — no state of its own.
  */
 export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
-  onLaunch, simulating, overrideSummary, onShowOverride, recovery, canLaunch, onChangeMotor, onCompare, canCompare,
+  onLaunch, simulating, overrideSummary, onShowOverride, recovery, unresolvedLoadout, canLaunch, onChangeMotor, onCompare, canCompare,
   staleModel, changedSince, onGetWeather, weather, configs = [], activeConfigId = null,
    hasWorkingSettings = false, onApplyConfig, onClearConfig, thrustWarnings = [], configurationLoading = false,
    completeLoadout = true }: LaunchOverrideProps & {
@@ -64,6 +64,7 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
    * standing at the pad. Omitted = not computed (no build).
    */
   recovery?: RecoveryMass;
+  unresolvedLoadout?: string | null;
   canLaunch: boolean;
   /** "Change ▸" — jumps to the Motors & Configuration workspace. */
   onChangeMotor: () => void;
@@ -201,7 +202,7 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
             {recovery && stat(
               recovery.state === 'ok' && recovery.estimate ? 'Recovery weight (estimate)' : 'Recovery weight',
               recovery.state === 'ok' ? fmtSi('mass', prefs.units.mass, recovery.mass)
-                : recovery.state === 'no-motor' ? 'load a motor' : '—',
+                : recovery.state === 'no-motor' ? 'load a motor' : unresolvedLoadout ?? '—',
               recovery.state === 'ok' ? prefs.units.mass : undefined,
               { muted: recovery.state !== 'ok', title: recoveryMassTitle(recovery) },
             )}

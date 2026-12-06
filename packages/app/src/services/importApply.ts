@@ -19,6 +19,7 @@ import type { NoticeSeverity } from '../components/NoticeBar.js';
 import { designFingerprint, type DesignSnapshot } from './dirtyState.js';
 import { LEGACY_PAD_MASS_KEY } from './hardwareMass.js';
 import type { Sequencer } from './latestWins.js';
+import { throwIfAborted } from './abortSignal.js';
 import { matchImportedMotor, resolveDbRow, withMountCount, type MotorMatchResult } from './motorMatch.js';
 import { getCatalogue } from './motorDb.js';
 import {
@@ -198,6 +199,7 @@ export interface ResolvedImportMotors {
 export async function resolveImportMotors(
   imported: ImportedDesign,
   match: (ref: OrkMotorRef) => Promise<MotorMatchResult> = matchImportedMotor,
+  signal?: AbortSignal,
 ): Promise<ResolvedImportMotors> {
   let catalogue = getCatalogue();
   const owners = new Map<string, readonly string[]>();
@@ -205,10 +207,17 @@ export async function resolveImportMotors(
     return JSON.stringify(resolveDbRow(ref, {}, ref.digest ? owners.get(ref.digest) : undefined));
   };
   const matches: { ref: OrkMotorRef; before: string | undefined; apply: (result: MotorMatchResult) => void }[] = [];
+  const applyMatch = async (ref: OrkMotorRef, apply: (result: MotorMatchResult) => void) => {
+    throwIfAborted(signal);
+    const result = await match(ref);
+    throwIfAborted(signal);
+    apply(result);
+  };
   const resolve = async (ref: OrkMotorRef, apply: (result: MotorMatchResult) => void) => {
+    throwIfAborted(signal);
     if (ref.exMotorId === undefined && ref.digest && !owners.has(ref.digest)) owners.set(ref.digest, await bundledDigestOwners(ref.digest));
     const before = ref.exMotorId === undefined ? row(ref) : undefined;
-    apply(await match(ref));
+    await applyMatch(ref, apply);
     if (ref.exMotorId === undefined) matches.push({ ref, before, apply });
   };
   const working: Record<string, MotorMatchResult> = lookupTable({});
@@ -236,7 +245,7 @@ export async function resolveImportMotors(
       const now = row(entry.ref);
       if (now === entry.before) continue;
       entry.before = now;
-      entry.apply(await match(entry.ref));
+      await applyMatch(entry.ref, entry.apply);
     }
   }
   return { working, configs, configResults };

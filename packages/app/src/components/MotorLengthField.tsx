@@ -3,6 +3,7 @@ import { useId } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { fmtFieldValue, noticeQuantity, niceStep, siToUi, uiToSi } from '../prefs/units.js';
 import type { MotorRoom, NoBore } from '../tree/motorRoom.js';
+import { MAX_DIMENSION_M } from '../tree/schema.js';
 import { NumField } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
 
@@ -49,12 +50,13 @@ export function MotorLengthField({ mountName, value, onCommit, room, noBore, inp
       <NumField id={id} ariaLabel={`Max motor length for ${mountName}`}
         value={value === null ? undefined : siToUi('motorDimensions', unit, value)}
         step={niceStep(siToUi('motorDimensions', unit, 0.005))}
-        nullable min={0} placeholder="no limit" describedBy={`${id}-help`}
-        onCommit={(v) => onCommit(v === null ? undefined : uiToSi('motorDimensions', unit, v))} />
+        nullable min={0} max={siToUi('motorDimensions', unit, MAX_DIMENSION_M)} clampToMax
+        placeholder="no limit" describedBy={`${id}-help`}
+        onCommit={(v) => onCommit(v === null ? undefined : Math.min(MAX_DIMENSION_M, uiToSi('motorDimensions', unit, v)))} />
       {room !== undefined && <button className="file-btn" disabled={!room}
         aria-label={`Estimate maximum motor length for ${mountName}`}
         title="An estimate from the modelled parts. Check the room: wadding, baffles and packed recovery gear may reduce it."
-        onClick={() => { if (room) onCommit(room.lengthM); }}>⌾ Estimate</button>}
+        onClick={() => { if (room) onCommit(Math.min(MAX_DIMENSION_M, room.lengthM)); }}>⌾ Estimate</button>}
     </div>
     <p id={`${id}-help`} className="comp-stats" style={{ margin: '3px 0 0' }}>
       Blank = no limit. Longer motors are flagged in this mount’s browser and excluded from Batch candidates for this mount.

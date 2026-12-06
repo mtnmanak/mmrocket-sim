@@ -424,12 +424,10 @@ const inWindow = (v: number, w?: { min: number | null; max: number | null }): bo
 /** The burn-time and total-impulse span of the motors that fit this mount. */
 export function rangesForMount(
   boreMm: number, includeOOP: boolean, motors: MotorDbEntry[] = getCatalogue(),
+  fileMotorIds?: readonly string[],
 ): { burnS: [number, number]; impulseNs: [number, number] } | null {
-  const fitting = new Set(classesFittingMount(boreMm, motors));
   let b0 = Infinity; let b1 = -Infinity; let i0 = Infinity; let i1 = -Infinity;
-  for (const m of motors) {
-    if (!fitting.has(diameterClass(m.diameter))) continue;
-    if (!includeOOP && !isAvailable(m)) continue;
+  for (const m of mountFilterRows(boreMm, includeOOP, motors, fileMotorIds)) {
     if (Number.isFinite(m.burnTimeS)) { b0 = Math.min(b0, m.burnTimeS); b1 = Math.max(b1, m.burnTimeS); }
     if (Number.isFinite(m.totImpulseNs)) { i0 = Math.min(i0, m.totImpulseNs); i1 = Math.max(i1, m.totImpulseNs); }
   }
@@ -443,15 +441,13 @@ export function impulseLetter(m: MotorDbEntry): string {
   return c ? c[0]! : '';
 }
 
-/** The impulse letters present among motors that fit this mount, in order. */
+/** The impulse letters present among motors offered for this mount, in order. */
 export function impulseClassesForMount(
   boreMm: number, includeOOP: boolean, motors: MotorDbEntry[] = getCatalogue(),
+  fileMotorIds?: readonly string[],
 ): { letter: string; count: number }[] {
-  const fitting = new Set(classesFittingMount(boreMm, motors));
   const counts = new Map<string, number>();
-  for (const m of motors) {
-    if (!fitting.has(diameterClass(m.diameter))) continue;
-    if (!includeOOP && !isAvailable(m)) continue;
+  for (const m of mountFilterRows(boreMm, includeOOP, motors, fileMotorIds)) {
     const l = impulseLetter(m);
     if (!l) continue;
     counts.set(l, (counts.get(l) ?? 0) + 1);
@@ -461,15 +457,13 @@ export function impulseClassesForMount(
     .sort((a, b) => a.letter.localeCompare(b.letter));
 }
 
-/** The propellant names present among motors that fit this mount. */
+/** The propellant names present among motors offered for this mount. */
 export function propellantsForMount(
   boreMm: number, includeOOP: boolean, motors: MotorDbEntry[] = getCatalogue(),
+  fileMotorIds?: readonly string[],
 ): { name: string; count: number }[] {
-  const fitting = new Set(classesFittingMount(boreMm, motors));
   const counts = new Map<string, number>();
-  for (const m of motors) {
-    if (!fitting.has(diameterClass(m.diameter))) continue;
-    if (!includeOOP && !isAvailable(m)) continue;
+  for (const m of mountFilterRows(boreMm, includeOOP, motors, fileMotorIds)) {
     const p = (m.propInfo ?? '').trim();
     if (!p) continue;
     counts.set(p, (counts.get(p) ?? 0) + 1);
@@ -503,6 +497,11 @@ export function filterMotors(filter: MotorFilter, motors: MotorDbEntry[] = getCa
       && !m.commonName.toLowerCase().includes(text)) return false;
     return true;
   });
+}
+
+/** Base population shared by the browser table and its filter counts. */
+function mountFilterRows(boreMm: number, includeOOP: boolean, motors: MotorDbEntry[], fileMotorIds?: readonly string[]): MotorDbEntry[] {
+  return filterMotors({ boreMm, includeOOP, fileMotorIds, manufacturers: new Set(), classes: new Set(), text: '' }, motors);
 }
 
 export type MotorSortKey =
@@ -1311,17 +1310,15 @@ export function findDbMotor(
   return match?.curveEquivalent ?? match?.motor ?? null;
 }
 
-/** Manufacturers present among motors that fit the mount, with counts. */
+/** Manufacturers present among motors offered for the mount, with counts. */
 export function manufacturersForMount(
   boreMm: number,
   includeOOP: boolean,
   motors: MotorDbEntry[] = getCatalogue(),
+  fileMotorIds?: readonly string[],
 ): { abbrev: string; count: number }[] {
-  const fitting = new Set(classesFittingMount(boreMm, motors));
   const counts = new Map<string, number>();
-  for (const m of motors) {
-    if (!fitting.has(diameterClass(m.diameter))) continue;
-    if (!includeOOP && !isAvailable(m)) continue;
+  for (const m of mountFilterRows(boreMm, includeOOP, motors, fileMotorIds)) {
     counts.set(m.manufacturerAbbrev, (counts.get(m.manufacturerAbbrev) ?? 0) + 1);
   }
   return [...counts.entries()]
