@@ -403,6 +403,31 @@ describe('useNozzleFollow', () => {
   });
 
   /**
+   * A typed exit covers every INSTALLED motor, lit or not (W2A S7e-5): turning
+   * the same installed motor from Never to a firing event is not a motor
+   * change, so the typed exit stays; replacing the unlit motor is one.
+   */
+  const unlitOnly = (motorId: string): StageMotors[] => [{
+    stageId: 's1', stageName: 'Sustainer', motors: [],
+    unlitMotors: [{ mountId: 'm0', motorId, count: 1, label: `${motorId}-label` }],
+  }];
+  it('keeps a typed exit when the same installed motor goes from Never to firing', async () => {
+    const h = harness(tree(0.02));
+    await h.show(unlitOnly('X9'));
+    await h.show(loadout('X9'));
+    expect(exitOf(h.treeRef.current)).toBe(0.02);
+    expect(h.out.cleared['s1']).toBeUndefined();
+    expect(h.out.pending).toBe(false);
+  });
+  it('clears a typed exit when the installed Never motor is replaced', async () => {
+    const h = harness(tree(0.02));
+    await h.show(unlitOnly('X9'));
+    await h.show(unlitOnly('X8'));
+    expect(exitOf(h.treeRef.current)).toBeUndefined();
+    expect(h.out.cleared['s1']).toEqual({ previousLabel: 'X9-label', previousM: 0.02 });
+  });
+
+  /**
    * THE RACE THE 2026-09-22 HANDOFF LEFT UNVERIFIED — real. The record of what
    * was seen is written BEFORE the await (so a second render cannot act on the
    * same change twice), and the old effect dropped its pending decision

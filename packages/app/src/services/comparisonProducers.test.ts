@@ -1027,6 +1027,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
     'App.tsx': reviewedCensus.app['App.tsx'] - 2,
+    // W2A S3c-g1 applies the existing dimension limit at the motor-length editor.
+    // MotorLengthField.test covers oversized metric, imperial and exponent input.
+    'components/MotorLengthField.tsx': reviewedCensus.app['components/MotorLengthField.tsx'] + 1,
     'components/RecentDesignsDialog.tsx': reviewedCensus.app['components/RecentDesignsDialog.tsx'] - 1,
     'components/ScreenModeSwitch.tsx': 1,
     'components/RecoverySizingPanel.tsx': reviewedCensus.app['components/RecoverySizingPanel.tsx'] - 1,

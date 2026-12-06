@@ -3,7 +3,7 @@ import type { MountMotor } from '../model/design.js';
 import { loadExMotorIdentities } from './exMotors.js';
 import { safeName } from './fileName.js';
 import { orkMotorSet, type OrkMotorSetInput } from './orkExportMotors.js';
-import { autoDelaySaveNote, exportOrk, type OrkExportMotor, type OrkMotorRef } from './orkFile.js';
+import { autoDelaySaveNote, exportOrk, ORK_MACH_ALT_LOSS, type OrkExportMotor, type OrkMotorRef } from './orkFile.js';
 import { flushSession, heldSession, peekSession, sessionPayload, type SessionState } from './session.js';
 import { noteFlags } from './importNotes.js';
 import { stableJson } from './dirtyState.js';
@@ -118,6 +118,7 @@ export function autosaveToOrk(s: SessionState): { xml: string; notes: string[] }
     .filter(c => c.id !== s.activeConfigId).flatMap(c => Object.values(c.motors))]
     .map(m => autoDelaySaveNote(m, '.ork', 'recovery')).filter((n): n is string => n !== null)])];
   let omitted = false;
+  if (s.fileMachAlt?.length) notes.push(ORK_MACH_ALT_LOSS);
   const xml = exportOrk({
     notes,
     onOmittedMotor: () => { omitted = true; },

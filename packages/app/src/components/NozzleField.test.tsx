@@ -18,6 +18,33 @@ let D13_EXIT_M: number;
 const I115 = '5f4294d200023100000001e7';
 
 describe('strap-on field and explicit OFF', () => {
+  it('S3c-2 checks a typed total against all installed exits and a blank against firing exits', async () => {
+    const fixtures = [['ex:mixed-firing', 'TestFiring', 0.02], ['ex:mixed-unlit', 'TestUnlit', 0.01]] as const;
+    addExMotors(fixtures.map(
+      ([motorId, designation, exitDiameterM]) => ({ motorId, designation, exitDiameterM,
+        realManufacturer: 'Test', diameter: 29, length: 70, totalWeightG: 24, propWeightG: 10, delays: '3',
+        samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 2 }, { time: 2.5, thrust: 0 }],
+        source: 'rse', addedAt: 0 }),
+    ));
+    const firing = [{ motorId: 'ex:mixed-firing', count: 1 }];
+    const unlitMotors = [{ motorId: 'ex:mixed-unlit', count: 1 }];
+    await render({ motors: firing, unlitMotors, exitDiameterM: 0.02 });
+    const comparison = host.querySelector('[data-nozzle="disagrees"]');
+    expect(comparison?.textContent).toContain('the equivalent from the motor sources is 22.361 mm');
+    expect(comparison?.textContent).toContain('the difference moves apogee');
+    const useAutomatic = comparison?.querySelector('button');
+    expect(useAutomatic?.textContent).toMatch(/^Use automatic \(20 mm\b/);
+    act(() => useAutomatic!.click());
+    expect(committed).toEqual([null]);
+    expect(host.textContent).toContain('A typed exit applies to all installed motors');
+    expect(host.querySelector('[data-nozzle="published"]')).toBeNull();
+    await render({ motors: firing, unlitMotors });
+    expect(host.querySelector('[data-nozzle="published"]')?.textContent).toContain('Automatic: 20 mm');
+    await render({ motors: [], unlitMotors, clearedFor: { previousLabel: 'Previous', previousM: 0.02 } });
+    expect(host.textContent).toContain('No installed motor is set to ignite');
+    expect(host.textContent).not.toContain('No motor is loaded');
+  });
+
   it('bounds a typed nozzle diameter in the display unit', async () => {
     await render({ exitDiameterM: 0 });
     const field = host.querySelector('input')!;
@@ -137,6 +164,7 @@ const render = async (over: {
   exitDiameterM?: number | null;
   parallel?: boolean;
   motors?: { motorId: string; count: number }[];
+  unlitMotors?: { motorId: string; count: number }[];
   motorIds?: string[];
   motorLabel?: string | null;
   clearedFor?: { previousLabel: string; previousM: number } | null;
@@ -155,6 +183,7 @@ const render = async (over: {
           parallel={over.parallel}
           exitDiameterM={over.exitDiameterM ?? null}
           motors={motors}
+          unlitMotors={over.unlitMotors}
           motorLabel={over.motorLabel ?? 'D13-10'}
           clearedFor={over.clearedFor ?? null}
           onCommit={(m) => { committed.push(m); }}
@@ -466,6 +495,15 @@ describe('NozzleField — a figure that came from an imported motor file', () =>
       samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 2 }, { time: 2.5, thrust: 0 }],
       exitDiameterM: EX_EXIT_M, source: 'rse', addedAt: 0,
     }]);
+  });
+
+  it('S3c-2 compares an all-unlit stage’s typed exit without claiming an apogee effect', async () => {
+    await render({ motors: [], unlitMotors: [{ motorId: EX_ID, count: 1 }],
+      motorLabel: 'B2', exitDiameterM: 2 * EX_EXIT_M });
+    const comparison = host.querySelector('[data-nozzle="disagrees"]');
+    expect(host.textContent).toContain('No installed motor is set to ignite');
+    expect(comparison?.textContent).toContain('This design says');
+    expect(comparison?.textContent).not.toContain('the difference moves apogee');
   });
 
   it('shows the imported exit automatically without storing it', async () => {

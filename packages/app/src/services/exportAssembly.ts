@@ -5,7 +5,7 @@ import { primaryMountOf, stagesWithNozzle } from '../tree/treeModel.js';
 import { assignedMotorsOf, physicsKeyOf, provenanceKeyOf, currentSetKeyOf, hardwareDeltaKgOf } from './designDerivation.js';
 import { resolveFlightState } from './flightState.js';
 import { configOntoTree, planOrkSave } from './importApply.js';
-import { autoDelaySaveNote, type OrkExportConfig, type OrkExportMotor, type OrkMotorRef, type OrkTreeExportInput } from './orkFile.js';
+import { autoDelaySaveNote, ORK_MACH_ALT_LOSS, type OrkExportConfig, type OrkExportMotor, type OrkMotorRef, type OrkTreeExportInput } from './orkFile.js';
 import type { FlightDataForExportInput } from './orkFlightData.js';
 import { orkMotorSet, type ExLibrary, type FlownAutoDelays } from './orkExportMotors.js';
 import { motorSetKeyOf, type DesignMatchKey } from './simReport.js';
@@ -25,16 +25,19 @@ export function prepareOrkExport(input: {
   flown: FlownAutoDelays;
   flightData: NonNullable<OrkTreeExportInput['flightData']>;
   flightNotes?: readonly string[];
+  fileMachAlt?: readonly [number, number][];
   context?: 'share';
 }): { design: OrkTreeExportInput; savedConfigs: SavedConfig[]; mark: string } {
-  const { snapshot, assigned, unmatchedRefs, exLibrary, flown, flightData, context } = input;
+  const { snapshot, assigned, unmatchedRefs, exLibrary, flown, flightData, fileMachAlt, context } = input;
   const { tree, activeConfigId, launch, measured, detachedOverrides } = snapshot;
   const plan = planOrkSave(snapshot, unmatchedRefs);
   const motors = exportMotorsMap({ assigned, unmatchedRefs, tree, activeConfigId, exLibrary }, flown);
   const configs = exportConfigs(plan.savedConfigs, tree, exLibrary, flown);
   const delayNotes = [...Object.values(motors), ...configs.flatMap(c => Object.values(c.motors))]
     .map(m => autoDelaySaveNote(m, '.ork', context)).filter((n): n is string => n !== null);
-  const notes = [...new Set([...delayNotes, ...(input.flightNotes ?? [])])];
+  const notes = [...new Set([
+    ...delayNotes, ...(input.flightNotes ?? []), ...(fileMachAlt?.length ? [ORK_MACH_ALT_LOSS] : []),
+  ])];
   return { ...plan, design: { name: tree.name ?? 'My Rocket', tree, motors, launch, configs,
     activeConfigId, measured, workingOverrides: detachedOverrides, flightData, notes } };
 }

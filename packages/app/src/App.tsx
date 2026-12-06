@@ -209,6 +209,7 @@ import { stableJson, designFingerprint, type DesignSnapshot } from './services/d
 import { autoDelayHardwareKey, autosavedDesignFile } from './services/autosaveBackup.js';
 import { designStateFromSession, type RankedPadMass } from './services/sessionRestore.js';
 import { createSequencer } from './services/latestWins.js';
+import { throwIfAborted } from './services/abortSignal.js';
 import { designFileOpenFailure, designFileTooLarge, openDesignFile } from './services/designFile.js';
 import { fetchMotorSpec } from './services/thrustcurve.js';
 import {
@@ -1810,6 +1811,11 @@ export function App() {
     tree, activeOverrides, mountMotors, overrideConfigLabel, prefs.units.altitude, [], refusedMountIds,
   ), [tree, activeOverrides, mountMotors, overrideConfigLabel, prefs.units.altitude, refusedMountIds]);
   const completeLoadout = refusedMountIds.length === 0;
+  const unresolvedMounts = mounts.filter(mount => mount.id && overrideFor(unmatchedRefs, mount.id)
+    && !assigned.some(([id]) => id === mount.id));
+  const unresolvedMotorNames = unresolvedMounts.map(mount => noteField(mountName(mount)));
+  const unresolvedLoadout = unresolvedMotorNames.length ? `motor not loaded at ${unresolvedMotorNames.join(', ')}` : null;
+  const recoveryLoadoutIssue = unresolvedLoadout ?? (completeLoadout ? null : 'motor omitted from build');
   const installedAssigned = useMemo(() => installedMounts(assigned, refusedMountIds), [assigned, refusedMountIds]);
   const flyThrustWarnings = useMemo(() => asymmetricThrustWarnings(flightTree, installedAssigned), [flightTree, installedAssigned]);
   const stageMotorLoadout = useMemo(() => stageMotors(flightTree, installedAssigned, refusedMountIds),
@@ -1819,6 +1825,7 @@ export function App() {
     cleared: nozzleCleared, pending: nozzleFollowPending, seed: seedNozzleFollow, restoring: restoreNozzleFollow,
   } = useNozzleFollow({ loadout: stageMotorLoadout, treeRef, writeTree, lookup: fieldNozzleFor });
   const nozzlePending = nozzleFollowPending || nozzleDbPending;
+  const nozzleSaveTitle = nozzleFollowPending ? 'Wait for the nozzle to update for the new motor before saving or sharing' : undefined;
   const configurationLoading = motorChoicePending || nozzlePending;
   /**
    * The same mounts in a stored delay vector's terms: what the Auto-delay card
@@ -1891,12 +1898,12 @@ export function App() {
    * (NumField steps from it when the field is blank).
    */
   const computedPadMassKg = useMemo((): number | null => {
-    if (!built || !completeLoadout) return null;
+    if (!built || recoveryLoadoutIssue) return null;
     const failed = new Set(built.motorFailures.map((f) => f.mountId));
     const c = catalogueMotorMass(tree, assigned.filter(([id]) => !failed.has(id)));
     return c === null ? null : built.info.massEmpty + c;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- tree.components deliberately: a rename must not re-run this
-  }, [built, completeLoadout, tree.components, assigned]);
+  }, [built, recoveryLoadoutIssue, tree.components, assigned]);
 
   /**
    * The weighed motor, for Batch simulate: the candidate matching it on its
@@ -2533,18 +2540,18 @@ export function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Show charts fills the ref-backed cache before clearing reflying
   [runs, provenanceKey, result, reflightCache, reflying]);
   const recovery = useMemo((): RecoveryMass => (
-    !completeLoadout ? { state: 'unavailable', reason: 'motor omitted from build; recovery weight and canopy sizing need the complete loadout' }
+    recoveryLoadoutIssue ? { state: 'unavailable', reason: `${recoveryLoadoutIssue}. Recovery weight and canopy sizing need the complete loadout` }
       : recoveryInput ? recoveryMass({ ...recoveryInput, flightEvents: recoveryEvents, distanceUnit: prefs.units.altitude }) : { state: 'no-motor' }
-  ), [completeLoadout, recoveryInput, recoveryEvents, prefs.units.altitude]);
+  ), [recoveryLoadoutIssue, recoveryInput, recoveryEvents, prefs.units.altitude]);
   /**
    * One weight per object that comes down (v0.112 arithmetic; v0.115 panel).
    * Same input, same partition, so the panel's per-stage sections can never
    * disagree with the tile above them about the sustainer.
    */
   const recoveryByStage = useMemo((): RecoveryByStage => (
-    !completeLoadout ? { state: 'unavailable', reason: 'motor omitted from build; recovery weight and canopy sizing need the complete loadout' }
+    recoveryLoadoutIssue ? { state: 'unavailable', reason: `${recoveryLoadoutIssue}. Recovery weight and canopy sizing need the complete loadout` }
       : recoveryInput ? recoveryMassByStage({ ...recoveryInput, flightEvents: recoveryEvents, distanceUnit: prefs.units.altitude }) : { state: 'no-motor' }
-  ), [completeLoadout, recoveryInput, recoveryEvents, prefs.units.altitude]);
+  ), [recoveryLoadoutIssue, recoveryInput, recoveryEvents, prefs.units.altitude]);
 
   /** The same key, only when there is a rocket and a motor to re-fly it on. */
   const currentMatchKey = useMemo<DesignMatchKey | null>(
@@ -2755,7 +2762,7 @@ export function App() {
 
   // Declared here, below the export input, for `flownForAutosave`.
   useEffect(() => {
-    if (autosavePaused || exportNozzlePending) return;
+    if (autosavePaused || exportNozzlePending || nozzleFollowPending) return;
     saveSessionDebounced({
       ...designSnapshot,
       configLayers: 1,
@@ -2794,7 +2801,7 @@ export function App() {
   // them costs no runs — and dirtyTick is how they announce a change. `weather`
   // (weather build, step 3) and `flownForAutosave` ride in the same payload,
   // outside the design snapshot, so they are dependencies too.
-  }, [motorLinkMark, autosavePaused, exportNozzlePending, designSnapshot, importedDocument, dirtyTick, unmatchedRefs, savedMark, flownSinceSave, weather, flownForAutosave, fileMachAlt, designFile, lossySaved, currentMark, lossyFlights]);
+  }, [motorLinkMark, autosavePaused, exportNozzlePending, nozzleFollowPending, designSnapshot, importedDocument, dirtyTick, unmatchedRefs, savedMark, flownSinceSave, weather, flownForAutosave, fileMachAlt, designFile, lossySaved, currentMark, lossyFlights]);
 
   const documentNote = (generation: number, text: string, severity: NoticeSeverity = 'info', expand?: boolean, tier?: NoteTier) => {
     if (generation === documentGeneration.current) setFileNote(text, severity, expand, tier);
@@ -2836,6 +2843,7 @@ export function App() {
    * Save applies the returned mark and synchronized configuration state.
    */
   const prepareCurrentOrk = async (context?: 'share') => {
+    if (nozzleSaveTitle) throw new Error(nozzleSaveTitle);
     const snapshot = snapshotNow();
     // Recompute after readiness even if this closure predates the DB render.
     await loadNozzleDb();
@@ -2843,7 +2851,7 @@ export function App() {
     const flown = flownAutoDelays(exportInput);
     const flightNotes: string[] = [];
     return { ...prepareOrkExport({ snapshot, assigned, unmatchedRefs, exLibrary: loadExMotorIdentities,
-      flown, flightData: flightDataForExportPure(exportInput, flown, flightNotes), flightNotes, context }), snapshot };
+      flown, flightData: flightDataForExportPure(exportInput, flown, flightNotes), flightNotes, fileMachAlt, context }), snapshot };
   };
 
   /**
@@ -2948,7 +2956,7 @@ export function App() {
     }
   };
 
-  const onSaveOrk = async (): Promise<SaveOutcome | { kind: 'failed' }> => {
+  const onSaveOrk = async (): Promise<SaveOutcome | { kind: 'failed' | 'incomplete' }> => {
     const generation = documentGeneration.current;
     const saveId = ++saveCounter.current;
     // Caught, like onSaveRkt and onSaveCdx1 below (audit 2026-09-22): the
@@ -2971,9 +2979,10 @@ export function App() {
       if (generation === documentGeneration.current && stableJson(latestDesignSnapshot.current) === stableJson(snapshot)
           && synced !== savedConfigs) setSavedConfigs(synced);
       const losses = design.notes!;
-      let omittedMotor = losses.length > 0;
+      let omittedMotor = false;
+      const hasPreparationNotes = losses.length > 0;
       const out = await download(exportOrk({ ...design, onOmittedMotor: () => { omittedMotor = true; } }),
-        'ork', '', losses, omittedMotor ? 'caution' : highestTier(noteFlags(losses)), generation, saveId);
+        'ork', '', losses, omittedMotor || hasPreparationNotes ? 'caution' : highestTier(noteFlags(losses)), generation, saveId);
       // Only a real write counts. 'cancelled' means the user backed out of the
       // picker, and treating that as saved is how work gets discarded silently.
       if (generation === documentGeneration.current
@@ -2982,11 +2991,15 @@ export function App() {
         // a newer lossy write cannot supersede a successful .ork snapshot.
         // For the same picked file, the last close determines its bytes, even
         // when an older snapshot finishes last. Downloads may be renamed.
-        if (saveId > appliedOrkSave.current || (out.kind === 'saved' && out.destination
+        const overwritesSavedOrk = out.kind === 'saved' && out.destination && out.destination === appliedOrkSaveDestination.current;
+        if (omittedMotor) {
+          // An opened design can have a clean mark before any destination is tracked.
+          if (overwritesSavedOrk || !appliedOrkSaveDestination.current) invalidateSaved();
+        } else if (saveId > appliedOrkSave.current || (out.kind === 'saved' && out.destination
           && (out.destination === appliedOrkSaveDestination.current || out.destination === appliedSaveDestination.current))) {
           appliedOrkSave.current = Math.max(appliedOrkSave.current, saveId);
           appliedOrkSaveDestination.current = out.kind === 'saved' ? out.destination ?? null : null;
-          // eslint-disable-next-line no-restricted-syntax -- a .ork is the one format that round-trips everything
+          // eslint-disable-next-line no-restricted-syntax -- the .ork writer kept every motor
           markSaved(mark, flightsAtSnapshot);
         }
         if (saveId > appliedSave.current || (out.kind === 'saved' && out.destination && out.destination === appliedSaveDestination.current)) {
@@ -2997,7 +3010,7 @@ export function App() {
           setLossySaved(null);
         }
       }
-      return out;
+      return omittedMotor && (out.kind === 'saved' || out.kind === 'downloaded') ? { kind: 'incomplete' } : out;
     } catch (e) {
       documentNote(generation, `Save .ork failed — nothing was written: ${noteText(e instanceof Error ? e.message : String(e))}`, 'error', undefined, 'danger');
       return { kind: 'failed' };
@@ -3011,8 +3024,7 @@ export function App() {
   // conditions and no flight configurations; the RASAero export keeps launch
   // but drops configurations, measured and flight data. Treating either as
   // "saved" would let the next Open discard the parts the file does not hold -
-  // which is the defect this guard exists for. Only the .ork round-trips
-  // everything, so only .ork marks.
+  // which is the defect this guard exists for. Only a complete .ork marks.
   // flownForAutosave and flightDataNow are this render's flownAutoDelaysNow()
   // and flightDataForExport(), memoized: the check runs after every edit.
   const lossInput = (format: LossyFormat, refresh = false): FormatLossInput => {
@@ -3023,6 +3035,7 @@ export function App() {
       storedNozzleTree: tree,
       overrides: activeOverrides, launch, measured, configs: savedConfigs, activeConfigId,
       motors: exportMotorsMap(flown), flightData: exportInput ? flightDataForExportPure(exportInput, flown) : flightDataNow,
+      fileMachAlt,
       distanceUnit: prefs.units.altitude,
       compInfo: format === 'rkt' && built ? rktComponentInfo(tree, id => built.rocket.componentInfo(id)) : {},
     };
@@ -3046,7 +3059,7 @@ export function App() {
     }, 500);
     return () => window.clearTimeout(timer);
   }, [designFile, designSnapshot, unmatchedRefs, runs, importedDocument, simulating, reflying, flightExportInput,
-    prefs.units.altitude, built, catalogue, exLibraryRevision, flightHoldsHandle]);
+    prefs.units.altitude, built, catalogue, exLibraryRevision, fileMachAlt, flightHoldsHandle]);
   // The Open, ✕ New and share confirms say what the .rkt or .CDX1 on disk does
   // not keep. Computed now, from the design on screen, while one is open: the
   // header's debounced preview may not have run yet (just after an Open or an
@@ -3060,11 +3073,15 @@ export function App() {
   // Keyed on what lossInput reads (through designSnapshot and the two memoized
   // export values), not on lossInput itself, which is rebuilt every render.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on lossInput's inputs, not its per-render identity
-  }, [replacing, designFile, designSnapshot, unmatchedRefs, flownForAutosave, flightDataNow, prefs.units.altitude, built, catalogue, exLibraryRevision]);
+  }, [replacing, designFile, designSnapshot, unmatchedRefs, flownForAutosave, flightDataNow, prefs.units.altitude, built, catalogue, exLibraryRevision, fileMachAlt]);
   const replaceLoss = replacementLossNote(designFile, replaceReport);
 
   const saveLossy = async (format: LossyFormat, accepted?: FormatLossReport) => {
     const generation = documentGeneration.current;
+    if (format === 'cdx1' && nozzleSaveTitle) {
+      documentNote(generation, nozzleSaveTitle, 'warn', undefined, 'caution');
+      return;
+    }
     const saveId = ++saveCounter.current;
     const mark = currentMark;
     const flights = lossyFlights;
@@ -3164,6 +3181,14 @@ export function App() {
     }
   };
 
+  const resolveOpenMotors = (imported: ImportedDesign, openId: number) => {
+    const signal = openSeq.signalFor(openId);
+    return resolveImportMotors(imported, ref => matchImportedMotor(ref, {
+      units: prefs.units,
+      fetchSpec: (motor, delay, digest) => fetchMotorSpec(motor, delay, signal, { digest, units: prefs.units }),
+    }), signal);
+  };
+
   /**
    * Applies an imported design to the app — the ONE apply path, shared by
    * Open… and the share-link loader so a linked rocket behaves exactly like
@@ -3200,7 +3225,7 @@ export function App() {
       // saved — leaving the user editing a rocket they had not asked for, with
       // `dirty` false so the next Open discarded the work silently.
       // The awaits of an open: every motor the file names, resolved.
-      const resolved = imported.resolvedMotors ?? await resolveImportMotors(imported, ref => matchImportedMotor(ref, { units: prefs.units }));
+      const resolved = imported.resolvedMotors ?? await resolveOpenMotors(imported, openId);
       // A newer unanswered door still protects the original recovery bytes.
       // Continue claims its id before waking us; Cancel leaves this open live.
       while (autosaveReplacementAnswer.current && autosaveReplacementSettled.current) {
@@ -3344,6 +3369,9 @@ export function App() {
       autosaveConsent.current = null;
       allowSessionReplacement();
       return plan.snapshot.tree;
+    } catch (error) {
+      if (openSeq.isCurrent(openId)) throw error;
+      return undefined;
     } finally {
       if (autosaveConsent.current === openId) autosaveConsent.current = null;
       finishImport();
@@ -3592,6 +3620,7 @@ export function App() {
         return;
       }
       if (!openSeq.isCurrent(openId) || autosaveReplacementUnmounted.current) return;
+      const signal = openSeq.signalFor(openId);
       clearMotorLink();
       // Cheap pre-check before the bytes are read, let alone inflated — the
       // file door (services/designFile.ts), which the headless open uses too.
@@ -3610,6 +3639,7 @@ export function App() {
       // reader, whose note quotes each configuration's deployment altitude),
       // and a generically-named design takes its file's name.
       const presets = await loadPresets();
+      throwIfAborted(signal);
       // A .CDX1's stated launch weight is backed out with the curve the motor
       // match below will fly (`fetchMotorSpec`, its default), loaded here first.
       const imported = await openDesignFile(buffer, file.name, { units: prefs.units, presets, distanceUnit: prefs.units.altitude,
@@ -3619,7 +3649,7 @@ export function App() {
           + 'choose OK to keep angles relative to each pod. Choose Cancel to open it using standard RockSim angles.',
         ) ? 'local' : 'absolute',
         aeroChoice: aeroOverride ?? aeroChoiceOf(prefs),
-        flownSpec: (motor, delay) => fetchMotorSpec(motor, delay, undefined, { units: prefs.units }) });
+        flownSpec: (motor, delay) => fetchMotorSpec(motor, delay, signal, { units: prefs.units }) });
       // A multi-configuration .ork used to stop here and ask which one to
       // open. Two testers found that modal the worst moment in the app — it
       // was the FIRST thing a new user saw, and it listed configurations by
@@ -3637,9 +3667,9 @@ export function App() {
         if (openSeq.isCurrent(openId) && recentId === recentNoteSave.current) setRecentNote(note);
       }
     } catch (e) {
-      sessionDebugLog.record('import-failed', e);
       // A superseded open must not shout about a design nobody is waiting for.
       if (openId === null || !openSeq.isCurrent(openId)) return;
+      sessionDebugLog.record('import-failed', e);
       // Named for the format the user actually picked (designFile.ts says why);
       // the headless open words a refused file with the same sentence.
       // 'error', not the default 'info'. The design on screen did not change,
@@ -3677,8 +3707,9 @@ export function App() {
     const checkingNote = { text: 'Checking the motor catalogue… This can take up to 10 seconds.', severity: 'info' as const };
     setFileNoteState(checkingNote);
     await catalogueCheckSettled(10_000);
-    if (openSeq.isCurrent(openId)) setFileNoteState(previous => previous === checkingNote ? null : previous);
-    const resolved = await resolveImportMotors(imported, ref => matchImportedMotor(ref, { units: prefs.units }));
+    if (!openSeq.isCurrent(openId)) return imported;
+    setFileNoteState(previous => previous === checkingNote ? null : previous);
+    const resolved = await resolveOpenMotors(imported, openId);
     if (!openSeq.isCurrent(openId)) return imported;
     imported.resolvedMotors = resolved;
     const snapshot = planImport(imported, resolved, { launch: launchRef.current, text: statedWeightText, units: prefs.units }).snapshot;
@@ -3692,7 +3723,7 @@ export function App() {
     }
     if (plan.kind === 'no-flight') { addNotes(plan.notes.map(n => link.problems.includes(n.text) ? { ...n, tier: 'caution' } : n)); return imported; }
     let loaded: Awaited<ReturnType<typeof loadMotorForMount>>;
-    try { loaded = await loadMotorForMount(plan.motor, plan.delay, { units: prefs.units, autoDelay: plan.autoDelay }); }
+    try { loaded = await loadMotorForMount(plan.motor, plan.delay, { units: prefs.units, autoDelay: plan.autoDelay, signal: openSeq.signalFor(openId) }); }
     catch { addNotes([...problems, { tier: 'caution', text: motorLinkLoadFailure(plan.motor, plan.delay, plan.autoDelay) }]); return imported; }
     if (!openSeq.isCurrent(openId)) return imported;
     const flightNotes = plan.notes.filter(n => !link.problems.includes(n.text));
@@ -3842,8 +3873,10 @@ export function App() {
     try {
       const { design } = await prepareCurrentOrk('share');
       const saveNotes = design.notes!;
-      let omittedMotor = saveNotes.length > 0;
+      let omittedMotor = false;
+      const hasPreparationNotes = saveNotes.length > 0;
       const xml = exportOrk({ ...design, onOmittedMotor: () => { omittedMotor = true; } });
+      const lossTier = omittedMotor || hasPreparationNotes ? 'caution' : highestTier(noteFlags(saveNotes));
       const frag = await encodeShareFragment(xml);
       const url = `${window.location.origin}${window.location.pathname}${window.location.search}${frag}`;
       // DELIBERATELY does not clear the unsaved-changes mark. The payload is
@@ -3860,13 +3893,13 @@ export function App() {
       try {
         await navigator.clipboard.writeText(url);
         documentNote(generation, [`Share link copied for “${noteField(tree.name ?? 'My Rocket')}”.${sizeNote}`,
-          ...saveNotes].join('\n'), saveNotes.length ? 'warn' : 'info', undefined, omittedMotor ? 'caution' : highestTier(noteFlags(saveNotes)));
+          ...saveNotes].join('\n'), saveNotes.length ? 'warn' : 'info', undefined, lossTier);
       } catch {
         // Clipboard refused (permissions, iframe embed, non-secure context):
         // hand the link over for a manual Ctrl+C — prompt() pre-selects it.
         window.prompt('Copy this share link (Ctrl+C):', url);
         const fallbackNotes = [sizeNote.trim(), ...saveNotes].filter(Boolean).join('\n');
-        if (fallbackNotes) documentNote(generation, fallbackNotes, 'warn', undefined, omittedMotor ? 'caution' : highestTier(noteFlags(saveNotes)));
+        if (fallbackNotes) documentNote(generation, fallbackNotes, 'warn', undefined, lossTier);
       }
     } catch (e) {
       // 'error' — nothing was copied and nothing is on screen to say so
@@ -3952,8 +3985,6 @@ export function App() {
 
   // Data header for the 2D/3D image exports (issue 2026-08-11a) — name,
   // dimensions, mass, CG/CP/margin in the user's units.
-  const unresolvedMounts = mounts.filter(mount => mount.id && overrideFor(unmatchedRefs, mount.id)
-    && !assigned.some(([id]) => id === mount.id));
   const omittedMotors = useMemo(() => motorFailures.map(f =>
     noteField(mountName(findNode({ components: tree.components }, f.mountId)))),
   [motorFailures, tree.components]);
@@ -3964,7 +3995,7 @@ export function App() {
     withMotors: installedAssigned.length > 0,
     appVersion: APP_VERSION,
     omittedMotors,
-    unresolvedMotors: unresolvedMounts.map(mount => noteField(mountName(mount))),
+    unresolvedMotors: unresolvedMotorNames,
   };
 
   // Memoized: a `findNode` walk per render, and the dep of the `selectedInfo`
@@ -4208,6 +4239,7 @@ export function App() {
         info={built.info}
         cd={designCd}
         recovery={recovery}
+        unresolvedLoadout={unresolvedLoadout}
         motorLabel={installedMotorLabel}
       /> : <Note tier="caution" as="p">Complete-loadout mass, CG, CP and stability unavailable: a motor was omitted from the build.
         With all assigned motors, the rocket can have more mass and less stability margin.</Note>}
@@ -4362,17 +4394,18 @@ export function App() {
                 <div className="file-menu-backdrop" role="presentation" onClick={() => setShowFileMenu(false)} />
                 <div className="file-menu" role="group" aria-label="Save As / Export"
                   onClick={() => setShowFileMenu(false)}>
-                  <button onClick={() => { void onSaveOrk(); }}>Save .ork — OpenRocket design</button>
-                  <button onClick={() => { void onCopyShareLink(); }}
-                    title="The whole design — components, motors, launch conditions — packed into a link you can paste in chat or email. It opens right in the browser; the design travels in the link itself and never touches a server.">
+                  <button disabled={nozzleFollowPending} title={nozzleSaveTitle}
+                    onClick={() => { void onSaveOrk(); }}>Save .ork — OpenRocket design</button>
+                  <button disabled={nozzleFollowPending} onClick={() => { void onCopyShareLink(); }}
+                    title={nozzleSaveTitle ?? 'The whole design — components, motors, launch conditions — packed into a link you can paste in chat or email. It opens right in the browser; the design travels in the link itself and never touches a server.'}>
                     🔗 Copy share link
                   </button>
                   <button onClick={onSaveRkt}
                     title="RockSim design (max 3 stages; clusters split into individual tubes)">
                     Save .rkt — RockSim
                   </button>
-                  <button onClick={onSaveCdx1}
-                    title="RASAero II design (aero geometry + recovery + launch weight; RASAero needs conical transitions and 3–8 trapezoid fins)">
+                  <button disabled={nozzleFollowPending} onClick={onSaveCdx1}
+                    title={nozzleSaveTitle ?? 'RASAero II design (aero geometry + recovery + launch weight; RASAero needs conical transitions and 3–8 trapezoid fins)'}>
                     Save .CDX1 — RASAero II
                   </button>
                   <button onClick={() => { void onSaveObj(); }}
@@ -4732,7 +4765,7 @@ export function App() {
         } : null}
         visibleQuestion={visibleDesignQuestion}
         unprotected={dirty || flownSinceSave.current} confirmNew={confirmNew} setConfirmNew={setConfirmNew} replaceLoss={replaceLoss} startNewDesign={() => { void startNewDesign(); }}
-        onSaveOrk={onSaveOrk} pendingOpen={pendingOpen} setPendingOpen={setPendingOpen} onOpenOrk={onOpenOrk}
+        onSaveOrk={onSaveOrk} nozzleSaveTitle={nozzleSaveTitle} pendingOpen={pendingOpen} setPendingOpen={setPendingOpen} onOpenOrk={onOpenOrk}
         shareOffer={shareOffer} setShareOffer={setShareOffer}
         cancelShareOffer={() => {
           if (shareOffer && autosaveConsent.current === linkOpenIds.current.get(shareOffer)) autosaveConsent.current = null;
@@ -4829,8 +4862,8 @@ export function App() {
               <span className="vitals-item vitals-item-mass" title="Mass, loaded (with motors, and any hardware the weighed pad mass carries)">
                 <span className="vitals-label">Mass</span>
                 <span className="vitals-value">
-                  {completeLoadout ? <>{fmtSi('mass', prefs.units.mass, built.info.mass)}&nbsp;<UnitChip quantity="mass" /></>
-                    : 'unavailable — motor omitted from build'}
+                  {recoveryLoadoutIssue ? `unavailable — ${recoveryLoadoutIssue}`
+                    : <>{fmtSi('mass', prefs.units.mass, built.info.mass)}&nbsp;<UnitChip quantity="mass" /></>}
                 </span>
               </span>
               {/* RECOVERY WEIGHT, right of the pad weight and on every
@@ -4847,7 +4880,7 @@ export function App() {
                     ? <>{fmtSi('mass', prefs.units.mass, recovery.mass)}&nbsp;<UnitChip quantity="mass" />{recovery.estimate && ' · estimate'}</>
                     : (
                       <span className="vitals-none">
-                        {recovery.state === 'no-motor' ? 'load a motor' : 'n/a'}
+                        {recovery.state === 'no-motor' ? 'load a motor' : unresolvedLoadout ?? 'n/a'}
                       </span>
                     )}
                 </span>
@@ -5010,6 +5043,7 @@ export function App() {
             onLaunch={onLaunch}
             simulating={simulating}
             recovery={recovery}
+            unresolvedLoadout={unresolvedLoadout}
             canLaunch={!!built && !!primaryMountId && !nozzlePending}
             onChangeMotor={() => { setFlyMountTarget(primaryMountId ?? mounts[0]?.id ?? null); setTab('motors'); }}
             onCompare={() => setShowBatch(true)}
@@ -5246,7 +5280,7 @@ export function App() {
                   )
                   : <AftView tree={tree} hiddenIds={hiddenPartIds} motors={motorDims} roll={viewRoll} onRoll={setViewRoll} />}
               </div>
-              {built && completeLoadout && <StatsChip info={built.info} drawerOpen={hero.open} tight={hero.tight} />}
+              {built && completeLoadout && <StatsChip info={built.info} drawerOpen={hero.open} tight={hero.tight} unresolvedLoadout={unresolvedLoadout} />}
               {/* THE DRAWER IS AN OVERLAY ONLY WHERE IT CAN AFFORD TO BE
                   (2026-09-21). At >= 981px the stage has a height and the
                   drawing is lifted clear of the drawer; below that the stage
@@ -5478,7 +5512,7 @@ export function App() {
                         value. Blank stays automatic, with the flown published
                         exit and its provenance shown below. */}
                     {stNozzles.map((nozzleStage) => {
-                      const loadout = stageMotorLoadout.find((s) => s.stageId === nozzleStage.id)?.motors ?? [];
+                      const loadout = stageMotorLoadout.find((s) => s.stageId === nozzleStage.id);
                       const nozzleStageName = nameOr(nozzleStage, nozzleStage.type === 'parallelstage' ? 'Strap-on' : stName);
                       return <div key={nozzleStage.id}
                         onFocus={() => holdNozzle(nozzleStage.id!, true)}
@@ -5491,9 +5525,10 @@ export function App() {
                           stageName={nozzleStageName}
                           parallel={nozzleStage.type === 'parallelstage'}
                           exitDiameterM={numOrNull(nozzleStage, 'nozzleExitDiameter')}
-                          motors={loadout}
+                          motors={loadout?.motors ?? []}
+                          unlitMotors={loadout?.unlitMotors}
                           nozzleFor={fieldNozzleFor}
-                          motorLabel={loadout[0]?.label ?? null}
+                          motorLabel={loadout?.motors[0]?.label ?? loadout?.unlitMotors?.[0]?.label ?? null}
                           clearedFor={overrideFor(nozzleCleared, nozzleStage.id!) ?? null}
                           onCommit={(m) => setTree(applyStageNozzles(treeRef.current, { [nozzleStage.id!]: m }))}
                         />
@@ -5858,7 +5893,7 @@ export function App() {
               configId={(reportRun?.batch !== true ? reportRun?.flightConfigId : undefined) ?? activeConfigId} run={reportRun} />
           </PanelBoundary>
           {reportRun && <div className="panel">
-            <button className="file-btn" onClick={() => {
+            <button className="file-btn" disabled={nozzleFollowPending} title={nozzleSaveTitle} onClick={() => {
               const generation = documentGeneration.current;
               void (async () => {
                 try {

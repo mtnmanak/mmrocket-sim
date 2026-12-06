@@ -52,7 +52,8 @@ import { MAX_DIMENSION_M } from '../tree/schema.js';
  * re-read.
  */
 export function NozzleField({
-  stageName, exitDiameterM, motors, motorLabel, clearedFor, onCommit, parallel = false, inputId: givenId, nozzleFor = nozzleForMotorId,
+  stageName, exitDiameterM, motors: firingMotors, unlitMotors = [], motorLabel, clearedFor, onCommit,
+  parallel = false, inputId: givenId, nozzleFor = nozzleForMotorId,
 }: {
   stageName: string;
   /** A stable id for the input (`cfg-nozzle-<stageId>`), so Design's read-only line can focus it. */
@@ -61,12 +62,14 @@ export function NozzleField({
   /** The stage's current value (m), or null when the field is empty. */
   exitDiameterM: number | null;
   /**
-   * The motors mounted in this stage, with their cluster counts. The field is
+   * Motors that can ignite in this stage, with their cluster counts. The field is
    * the stage's SINGLE EQUIVALENT nozzle (exit areas summed, `schema.ts`), so
    * the count is load-bearing and not decoration: four 29 mm motors are twice
    * the equivalent diameter of one.
    */
   motors: readonly { motorId: string; count: number; label?: string }[];
+  /** Installed motors that receive a share of a typed exit but cannot ignite. */
+  unlitMotors?: readonly { motorId: string; count: number; label?: string }[];
   /** What to call the motor in the provenance line. */
   motorLabel: string | null;
   /**
@@ -82,6 +85,8 @@ export function NozzleField({
   const sym = prefs.units.motorDimensions;
   const generatedId = useId();
   const inputId = givenId ?? generatedId;
+  const hasUnlitMotors = unlitMotors.length > 0;
+  const motors = exitDiameterM !== null && hasUnlitMotors ? [...firingMotors, ...unlitMotors] : firingMotors;
   /** `entries: null` — the look-up FAILED for this loadout (below). */
   const [lookup, setLookup] = useState<{ key: string; entries: (NozzleEntry | null)[] | null } | null>(null);
 
@@ -120,6 +125,9 @@ export function NozzleField({
   // could not see, and a number quietly too small is worse than a blank).
   const published = entries === null ? null : equivalentExitDiameterM(
     motors.map((m, i) => ({ count: m.count, exitDiameterM: entries[i]?.exitDiameterM ?? null })),
+  );
+  const automatic = entries === null ? null : equivalentExitDiameterM(
+    firingMotors.map((m, i) => ({ count: m.count, exitDiameterM: entries[i]?.exitDiameterM ?? null })),
   );
   // Single-source attribution; mixed loadouts list every contributing source.
   const entry = entries?.find((e): e is NozzleEntry => e !== null) ?? null;
@@ -169,6 +177,8 @@ export function NozzleField({
         {parallel && 'For ONE strap-on. If it carries several motors, enter the diameter of one nozzle with their combined exit area. The app accounts for the number of strap-ons. '}
         Blank means automatic. Enter 0 to switch off; 0 stays off when motors change.
         {' '}This value controls pressure thrust and power-on base drag under Rogers Kbf, Auto, Supersonic and Hybrid.
+        {hasUnlitMotors && ' A typed exit applies to all installed motors, including motors that cannot ignite. Automatic uses only motors that can ignite.'}
+        {hasUnlitMotors && firingMotors.length === 0 && ' No installed motor is set to ignite in this stage.'}
       </p>
       {exitDiameterM === 0 && <p className="comp-stats" data-nozzle="off">Nozzle effects are off.</p>}
       {mixed && published !== null && entries && (
@@ -190,7 +200,7 @@ export function NozzleField({
             : `${maker}\u2019s published figure${motorLabel ? ` for ${motorLabel}` : ''}`}
           {!mixed && entry.nozzlePartNo ? `, nozzle ${entry.nozzlePartNo}` : ''}.
           {clustered && !mixed && ` One motor's exit: ${ui(entry.exitDiameterM)}.`}
-          {clustered && ` Exit areas summed over the ${motors.reduce((n, m) => n + m.count, 0)} motors ${parallel ? 'in one strap-on' : 'in this stage'}.`}
+          {clustered && ` Exit areas summed over the ${motors.reduce((n, m) => n + m.count, 0)} ${hasUnlitMotors ? exitDiameterM === null ? 'motors that can ignite' : 'installed motors' : 'motors'} ${parallel ? 'in one strap-on' : 'in this stage'}.`}
           {!mixed && entry.confidence !== 'high' && ' Read at lower confidence.'}
           {!mixed && entry.drawings.length > 0 && ` Source: ${entry.drawings[0]!}.`}
         </p>
@@ -202,8 +212,8 @@ export function NozzleField({
             : `${maker} publish ${ui(published)}`}</strong>
           {!mixed && motorLabel ? ` for ${motorLabel}` : ''}
           {!mixed && entry.nozzlePartNo ? ` (nozzle ${entry.nozzlePartNo})` : ''}.
-          {' '}The exit area drives both base drag and the thrust a motor gains as the air thins, so
-          the difference moves apogee. Yours is kept — a value that came in with your own file is not
+          {firingMotors.length > 0 && ' The exit area drives both base drag and the thrust a motor gains as the air thins, so the difference moves apogee.'}
+          {' '}Yours is kept — a value that came in with your own file is not
           overwritten. Change the motor and it will follow the new one.
           {' '}
           {/* Credited the way the sentence above credits it: the button used to
@@ -211,7 +221,8 @@ export function NozzleField({
               sentence said the file (audit 2026-09-22). */}
           <button className="file-btn" style={{ marginLeft: 4 }}
             onClick={() => onCommit(null)}>
-            Use {clustered ? 'equivalent' : `${fromFile ? 'the file' : maker}’s`} {ui(published)}
+            {hasUnlitMotors ? `Use automatic${automatic === null ? '' : ` (${ui(automatic)})`}`
+              : `Use ${clustered ? 'equivalent' : `${fromFile ? 'the file' : maker}’s`} ${ui(published)}`}
           </button>
         </p>
       )}
@@ -221,7 +232,7 @@ export function NozzleField({
           <strong>Cleared — the {ui(clearedFor.previousM)} here was for {clearedFor.previousLabel}.</strong>
           {' '}
           {motors.length === 0
-            ? 'No motor is loaded in this stage, so there is no nozzle.'
+            ? hasUnlitMotors ? null : 'No motor is loaded in this stage, so there is no nozzle.'
             // "No published exit diameter" would be false when the figure could
             // not be LOOKED UP — the note below says that, and what blank does.
             : unavailable ? null

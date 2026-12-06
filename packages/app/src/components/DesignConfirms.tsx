@@ -21,7 +21,8 @@ interface DesignConfirmsProps {
   setConfirmNew: (value: boolean) => void;
   replaceLoss: string | null;
   startNewDesign: () => void;
-  onSaveOrk: () => Promise<SaveOutcome | { kind: 'failed' }>;
+  onSaveOrk: () => Promise<SaveOutcome | { kind: 'failed' | 'incomplete' }>;
+  nozzleSaveTitle?: string;
   pendingOpen: File | null;
   setPendingOpen: (value: null) => void;
   onOpenOrk: (file: File) => Promise<void>;
@@ -55,7 +56,7 @@ interface DesignConfirmsProps {
  * cancellation semantics stay together (audit 2026-10-11, S2-8).
  */
 export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossDialog, saveLossy, confirmNew, setConfirmNew,
-  replaceLoss, startNewDesign, onSaveOrk, pendingOpen, setPendingOpen, onOpenOrk, shareOffer, setShareOffer,
+  replaceLoss, startNewDesign, onSaveOrk, nozzleSaveTitle, pendingOpen, setPendingOpen, onOpenOrk, shareOffer, setShareOffer,
   applyImported, shroudPrompt, setShroudPrompt, hasOpenMotorQuestion, onConvertShrouds, preservedAutosave, cancelShareOffer, visibleQuestion, children }: DesignConfirmsProps) {
   const openPrompt = useRef(pendingOpen);
   useEffect(() => {
@@ -120,7 +121,7 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
             {replaceLoss && <p className="replacement-loss note-para">{replaceLoss}</p>}
           </Note>
           <div className="modal-actions">
-            <button className="file-btn" onClick={() => { void onSaveOrk(); }}>
+            <button className="file-btn" disabled={!!nozzleSaveTitle} title={nozzleSaveTitle} onClick={() => { void onSaveOrk(); }}>
               <Icon name="save" /> Save .ork first
             </button>
             <button
@@ -150,6 +151,8 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
           <div className="modal-actions">
             <button
               className="file-btn"
+              disabled={!!nozzleSaveTitle}
+              title={nozzleSaveTitle}
               onClick={() => {
                 const f = pendingOpen;
                 void (async () => {
@@ -158,7 +161,7 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
                   // file — that would discard the work the user just tried
                   // to protect — and nor must a save that failed. Leave the
                   // prompt up and let them decide.
-                  if (out.kind === 'cancelled' || out.kind === 'failed') return;
+                  if (out.kind !== 'saved' && out.kind !== 'downloaded') return;
                   if (openPrompt.current !== f) return;
                   dismissOpen();
                   void onOpenOrk(f);
@@ -195,7 +198,7 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
             {replaceLoss && <p className="replacement-loss note-para">{replaceLoss}</p>}
           </Note>
           <div className="modal-actions">
-            <button className="file-btn" onClick={() => { void onSaveOrk(); }}>
+            <button className="file-btn" disabled={!!nozzleSaveTitle} title={nozzleSaveTitle} onClick={() => { void onSaveOrk(); }}>
               <Icon name="save" /> Save mine first
             </button>
             <button

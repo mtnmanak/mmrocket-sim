@@ -10,12 +10,13 @@ import { fileURLToPath } from 'node:url';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import type { MountMotor } from '../model/design.js';
 import { withAuto, withDelay, withPlugged } from '../services/mountDelayEdits.js';
-import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, diameterClass, displayDesignation, displayMotorManufacturer, isAvailable, sortMotors, type MotorDbEntry } from '../services/motorDb.js';
+import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, diameterClass, displayDesignation, displayMotorManufacturer, fitsMount, impulseLetter, isAvailable, sortMotors, type MotorDbEntry } from '../services/motorDb.js';
 import { exportOrk, importOrk } from '../services/orkFile.js';
 import { resetThrustcurveBackoffForTests } from '../services/thrustcurveTraffic.js';
-import { exToMotorSpec, loadExMotors, parseEng } from '../services/exMotors.js';
+import { exToDbEntry, exToMotorSpec, loadExMotors, parseEng } from '../services/exMotors.js';
 import * as thrustcurve from '../services/thrustcurve.js';
 import { catalogueFetch, daysAfter, manifestOf, publication } from '../services/catalogueFixture.testSupport.js';
+import { OVERLAY_KEY } from '../services/catalogueOverlay.js';
 import { runDate } from '../services/simReport.js';
 import { mountBore } from '../tree/scaleRocket.js';
 
@@ -73,12 +74,22 @@ describe('MotorBrowser — sortable headers stay column headers', () => {
     expect(text()).toContain(`Motor data last changed ${runDate(new Date(MOTOR_DB_DATE), true)}`);
     expect(text()).toContain('(15 days old)');
     expect(text()).not.toContain('(23 days old)');
-    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     act(() => setCatalogueOverlay(overlay));
+    expect(text()).toContain('; checked');
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    onTestFinished(() => { online.mockRestore(); setCatalogueOverlay(null); });
+    act(() => { window.dispatchEvent(new Event('offline')); });
     expect(text()).not.toContain('; checked');
     expect(text()).toContain('(14 days old)');
     expect(text()).toContain(`this browser last looked ${runDate(new Date(lookedDay), true)}`);
+    const check = host.querySelector<HTMLButtonElement>('[aria-label="Check the motor catalogue for newer motors"]')!;
+    expect(check.disabled).toBe(true);
+    expect(host.querySelector('.motor-check-status')?.textContent).toContain('Offline. Showing catalogue updates from the last check.');
+    act(() => setCatalogueOverlay({ ...overlay, added: [] }));
+    expect(text()).not.toContain('up to date');
+    expect(host.querySelector('.motor-check-status')?.textContent).toContain('Offline. Showing the built-in catalogue.');
     act(() => setCatalogueOverlay(null));
+    expect(host.querySelector('.motor-check-status')?.textContent).toContain('Offline. Showing the built-in catalogue.');
     expect(text()).toContain(`Motor data last changed ${runDate(new Date(MOTOR_DB_DATE), true)}`);
     expect(text()).toContain('(15 days old)');
     expect(text()).not.toContain('; checked');
@@ -647,6 +658,41 @@ describe('EXF imported file-type chips', () => {
   const stored = () => JSON.parse(localStorage.getItem(FILTERS_KEY)!);
   afterEach(() => localStorage.clear());
 
+  it('CR-2 and CR-5 label parsed formats and preserve visible punctuation in the maker detail', async () => {
+    const h = openBrowser({ mountDiameterMm: 29 });
+    onTestFinished(() => closeBrowser(h));
+    const maker = 'Bob’s “Hot” Mot\u202Eors';
+    await importFiles(h, [{ name: 'one.txt', text: eng }, { name: 'two.eng', text: rse.replace('mfg="Home"', `mfg="${maker}"`) }]);
+    click(exChip(h));
+    expect.soft(chip(h, '.eng').title).toBe('Motors imported in RASP format');
+    expect.soft(chip(h, '.rse').title).toBe('Motors imported in RockSim format');
+    click(rowFor(h, 'Home (EX)', 'EXFeng')!);
+    expect.soft(h.host.querySelector('.motor-load-row .motor-db-meta')?.textContent).toBe('(Home, imported in RASP format)');
+    click(rowFor(h, `${maker} (EX)`, 'EXFrse')!);
+    expect(h.host.querySelector('.motor-load-row .motor-db-meta')?.textContent)
+      .toBe('(Bob’s “Hot” Mot[U+202E]ors, imported in RockSim format)');
+  });
+
+  it('S3a-b6 offers EX and saved-design filters for a retained motor wider than the mount', async () => {
+    const original = parseEng(eng)[0]!;
+    const snapshot = { ...original, motorId: 'ex:wide-snapshot', diameter: 54, designation: 'EXFwide', source: 'snapshot',
+      flightSnapshot: { ...exToMotorSpec(original, 6), diameter: 0.054, designation: 'EXFwide' } };
+    localStorage.setItem('online-openrocket.ex-motors.v1', JSON.stringify([snapshot]));
+    const h = openBrowser({ mountDiameterMm: 29, fileMotorIds: [snapshot.motorId] });
+    onTestFinished(() => closeBrowser(h));
+    await act(async () => {});
+    expect(exChip(h)?.textContent).toContain('EX');
+    const letter = impulseLetter(exToDbEntry({ ...snapshot, source: 'snapshot' }));
+    const catalogCount = MOTOR_DB.filter(m => fitsMount(29, m) && isAvailable(m) && impulseLetter(m) === letter).length;
+    const impulseChip = [...h.host.querySelectorAll('[aria-label="Impulse classes"] button')]
+      .find(b => b.textContent?.trim().startsWith(letter));
+    expect(impulseChip?.querySelector('.motor-chip-count')?.textContent).toBe(String(catalogCount + 1));
+    click(exChip(h));
+    click(chip(h, 'saved design'));
+    expect(bodyRows(h)).toHaveLength(1);
+    expect(bodyRows(h)[0]?.textContent).toContain(snapshot.designation);
+  });
+
   it('shows only offered types with EX on, counts them like Makers, and filters independently', async () => {
     const h = openBrowser({ mountDiameterMm: 29 });
     onTestFinished(() => closeBrowser(h));
@@ -739,7 +785,7 @@ describe('EXF imported file-type chips', () => {
       expect(exChip(h).querySelector('.motor-chip-count')!.textContent).toBe('4');
       expect([...group(h)!.querySelectorAll('.motor-chip-count')].map(c => c.textContent)).toEqual(['2', '1', '1']);
       expect(chip(h, 'saved design').getAttribute('title')).toContain('original file type is unknown');
-      for (const [name, wording] of [['EXFeng', 'imported from .eng'], ['EXFrse', 'imported from .rse'],
+    for (const [name, wording] of [['EXFeng', 'imported in RASP format'], ['EXFrse', 'imported in RockSim format'],
         ['EXFsaved', 'restored from a saved design; original file type unknown']]) {
         click(rowFor(h, 'Home (EX)', name!)!);
         expect(h.host.querySelector('.motor-load-row .motor-db-meta')!.textContent).toBe(`(Home, ${wording})`);
@@ -759,7 +805,7 @@ describe('EXF imported file-type chips', () => {
     const h = openBrowser({ mountDiameterMm: 29, filters: { manufacturers: ['EX'] } });
     onTestFinished(() => closeBrowser(h));
     for (const [name, wording] of [['EXFnomaker', 'restored from a saved design; original file type unknown'],
-      ['EXFblank', 'imported from .rse']]) {
+      ['EXFblank', 'imported in RockSim format']]) {
       click(bodyRows(h).find(r => r.cells[0]?.textContent === name)!);
       expect(h.host.querySelector('.motor-load-row .motor-db-meta')!.textContent).toBe(`(${wording})`);
     }
@@ -1008,6 +1054,31 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
     h = openBrowser({ mountDiameterMm: 24 });
     expect(checkButton(h).title).toContain('waits six hours after a successful check');
     expect(checkButton(h).title).toContain('a failed check is retried on the next load');
+  });
+
+  it('S11-10 visibly describes live catalogue updates after storage refuses the overlay', async () => {
+    const added = { ...MOTOR_DB[0]!, motorId: 'offline-memory-only' };
+    await stubCatalogue([...MOTOR_DB, added]);
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    const setItem = localStorage.setItem.bind(localStorage);
+    const store = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === OVERLAY_KEY) throw new DOMException('Full', 'QuotaExceededError');
+      setItem(key, value);
+    });
+    onTestFinished(() => { store.mockRestore(); online.mockRestore(); });
+    h = openBrowser({ mountDiameterMm: 29 });
+    click(checkButton(h));
+    const region = h.host.querySelector('.motor-check-status')!;
+    for (let i = 0; i < 200 && !region.querySelector('.file-note'); i++) await settleReal(10);
+    expect(region.textContent).toContain('1 new, 0 changed');
+    expect(store).toHaveBeenCalledWith(OVERLAY_KEY, expect.any(String));
+    expect(localStorage.getItem(OVERLAY_KEY)).toBeNull();
+    expect(region.textContent).not.toContain('Offline.');
+    expect(checkButton(h).disabled).toBe(false);
+    online.mockReturnValue(false);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    expect(checkButton(h).disabled).toBe(true);
+    expect(region.textContent).toContain('Offline. Showing catalogue updates from the last check.');
   });
 
   it('reports the diff in a status region, and names a maker that came back empty', async () => {

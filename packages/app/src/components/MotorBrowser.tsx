@@ -7,12 +7,13 @@ import {
 import { useBackdropClose, useDialog } from './useDialog.js';
 import { useRovingRows } from './useRovingRows.js';
 import { useCatalogue, useCatalogueOverlay } from './useCatalogue.js';
+import { useOnline } from '../hooks/useOnline.js';
 import {
   changedMotorsInDesign, checkForCatalogueUpdates, designChangeLine, describeOverlay, discardCatalogueOverlay,
 } from '../services/catalogueOverlay.js';
 import type { MotorSpec } from '@online-openrocket/engine';
 import {
-  MOTOR_DB_DATE, classLabel, classesFittingMount,
+  MOTOR_DB, MOTOR_DB_DATE, classLabel, classesFittingMount,
   displayDesignation, displayMotorManufacturer, filterMotors, hasMassData, impulseClassesForMount, isAvailable,
   manufacturersForMount, propellantsForMount, rangesForMount,
   sortMotors, type MotorDbEntry, type MotorSortKey,
@@ -32,7 +33,7 @@ import { UnitChip } from './UnitChip.js';
 import type { MotorMeta } from '../services/simReport.js';
 import { runDate } from '../services/simReport.js';
 import { catalogueCheckedAt } from '../services/catalogueClient.js';
-import { noteField } from '../services/noteField.js';
+import { noteText } from '../services/noteField.js';
 
 /**
  * Full-database motor browser: manufacturer + diameter-class toggles (motors
@@ -47,8 +48,8 @@ const FILTERS_KEY = 'online-openrocket.motor-filters.v1';
 const ROW_CAP = 400;
 type ExSource = NonNullable<MotorDbEntry['exSource']>;
 const EX_SOURCES: { source: ExSource; label: string; title: string; detail: string }[] = [
-  { source: 'eng', label: '.eng', title: 'Motors imported from RASP .eng files', detail: 'imported from .eng' },
-  { source: 'rse', label: '.rse', title: 'Motors imported from RockSim .rse or .txt files', detail: 'imported from .rse' },
+  { source: 'eng', label: '.eng', title: 'Motors imported in RASP format', detail: 'imported in RASP format' },
+  { source: 'rse', label: '.rse', title: 'Motors imported in RockSim format', detail: 'imported in RockSim format' },
   { source: 'snapshot', label: 'saved design',
     title: 'A motor restored from a saved design whose original file type is unknown',
     detail: 'restored from a saved design; original file type unknown' },
@@ -241,7 +242,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
   const loadAbort = useRef<AbortController | null>(null);
   const pendingSelection = useRef<{ settled?: () => void } | null>(null);
   useEffect(() => () => { loadAbort.current?.abort(); pendingSelection.current?.settled?.(); }, []);
-  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const offline = !useOnline();
   // A stored snapshot older than the built-in data is not the data in use (thrustcurve.ts's
   // activeSnapshot refuses it): show the built-in date, and never that snapshot's check.
   const snapshot = overlay?.snapshot && overlay.snapshot.generated >= MOTOR_DB_DATE ? overlay.snapshot : undefined;
@@ -382,31 +383,31 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
     () => classesFittingMount(boreLimitMm, allMotors),
     [boreLimitMm, allMotors]);
   const impulseClasses = useMemo(
-    () => impulseClassesForMount(boreLimitMm, filters.includeOOP, allMotors),
-    [boreLimitMm, filters.includeOOP, allMotors],
+    () => impulseClassesForMount(boreLimitMm, filters.includeOOP, allMotors, fileMotorIds),
+    [boreLimitMm, filters.includeOOP, allMotors, fileMotorIds],
   );
   const propellants = useMemo(
-    () => propellantsForMount(boreLimitMm, filters.includeOOP, allMotors),
-    [boreLimitMm, filters.includeOOP, allMotors],
+    () => propellantsForMount(boreLimitMm, filters.includeOOP, allMotors, fileMotorIds),
+    [boreLimitMm, filters.includeOOP, allMotors, fileMotorIds],
   );
   /** What this mount's motors actually span — the placeholders say so. */
   const ranges = useMemo(
-    () => rangesForMount(boreLimitMm, filters.includeOOP, allMotors),
-    [boreLimitMm, filters.includeOOP, allMotors],
+    () => rangesForMount(boreLimitMm, filters.includeOOP, allMotors, fileMotorIds),
+    [boreLimitMm, filters.includeOOP, allMotors, fileMotorIds],
   );
   const manufacturers = useMemo(
-    () => manufacturersForMount(boreLimitMm, filters.includeOOP, allMotors),
-    [boreLimitMm, filters.includeOOP, allMotors],
+    () => manufacturersForMount(boreLimitMm, filters.includeOOP, allMotors, fileMotorIds),
+    [boreLimitMm, filters.includeOOP, allMotors, fileMotorIds],
   );
 
   // Use the same mount and availability cuts as Makers, without other chips.
   const exSources = useMemo(() => {
     const fitting = filterMotors({ manufacturers: new Set(['EX']), classes: new Set(),
-      boreMm: boreLimitMm, includeOOP: filters.includeOOP, text: '' }, allMotors);
+      boreMm: boreLimitMm, includeOOP: filters.includeOOP, fileMotorIds, text: '' }, allMotors);
     return EX_SOURCES.map(type => ({ ...type,
       count: fitting.filter(m => (m.exSource ?? 'snapshot') === type.source).length,
     })).filter(type => type.count > 0);
-  }, [boreLimitMm, filters.includeOOP, allMotors]);
+  }, [boreLimitMm, filters.includeOOP, allMotors, fileMotorIds]);
 
   /**
    * The chips that APPLY: the persisted selection, intersected with what this
@@ -655,16 +656,14 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
               {catalogueAgeDays > 0 ? ` (${catalogueAgeDays} day${catalogueAgeDays === 1 ? '' : 's'} old)` : ''}
               {overlay && (overlay.added.length || overlay.changed.length || overlay.removed.length)
                 ? ` · +${overlay.added.length} new, ${overlay.changed.length} changed since the app's built-in data of ${formatDate(MOTOR_DB_DATE)}`
-                : overlay ? ' · up to date' : ''}
+                : ''}
               {overlay ? ` · this browser last looked ${formatDate(overlay.fetchedAt)}` : ''}
               {' '}· mount ⌀ {dimUi(mountDiameterMm).toFixed(1)} {motorSym}
               {boreAssumed && ' (estimated bore, diameter filter off)'}
             </span>
           </h2>
           <button className="file-btn" disabled={checking || offline}
-            title={offline
-              ? 'No network — the shipped catalogue is what there is until you are back online'
-              : 'Read the curated motor catalogue and show what has changed since this app\'s copy. The app also checks by itself on load: it waits six hours after a successful check; a failed check is retried on the next load. Kept in this browser only; nothing is written to the app.'}
+            title={offline ? undefined : 'Read the curated motor catalogue and show what has changed since this app\'s copy. The app also checks by itself on load: it waits six hours after a successful check; a failed check is retried on the next load. Kept in this browser only; nothing is written to the app.'}
             aria-label="Check the motor catalogue for newer motors"
             onClick={() => void runCheck()}>
             {checking ? '↻ checking…' : '↻ Check for newer motors'}
@@ -683,6 +682,9 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
             dialog say why), so pressing Check could answer a screen-reader
             user with silence. */}
         <div className="motor-check-status" role="status">
+          {offline && <p className="motor-db-meta">{catalogue === MOTOR_DB
+            ? 'Offline. Showing the built-in catalogue.'
+            : 'Offline. Showing catalogue updates from the last check.'}</p>}
           {/* Progress and the cancel action must be spoken too (audit 2026-10-11, S3a-5). */}
           {checking && <p>Checking the motor catalogue… Use Stop to cancel.</p>}
           {checkNote && (
@@ -989,7 +991,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                   <>
                     {' '}
                     <span className="motor-db-meta">
-                      ({[noteField((exMotors.find((m) => m.motorId === picked.motorId)?.realManufacturer ?? '').trim()),
+                      ({[noteText(picked.realManufacturer?.trim() ?? ''),
                         EX_SOURCES.find(type => type.source === (picked.exSource ?? 'snapshot'))!.detail]
                         .filter(Boolean).join(', ')})
                     </span>

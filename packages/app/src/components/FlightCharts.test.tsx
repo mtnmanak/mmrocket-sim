@@ -84,6 +84,51 @@ afterEach(() => {
 });
 
 describe('FlightCharts — the Flight plots block', () => {
+  it('S3c-b10 distinguishes restored layouts with the same name by columns, units and event bounds', () => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ flightExportLayouts: [
+      { id: 'meters', name: 'Ascent', columns: [{ key: 'altitude', unit: 'm' }], events: {} },
+      { id: 'feet', name: 'Ascent', columns: [{ key: 'altitude', unit: 'ft' }], events: { to: 'APOGEE' } },
+    ] }));
+    try {
+      mount(() => Promise.resolve(fakeResult()));
+      const options = [...host.querySelector<HTMLSelectElement>('[aria-label="Export layout"]')!.options];
+      expect(options.find(o => o.value === 'meters')?.textContent).toBe('Ascent — Altitude (m) · Full flight');
+      expect(options.find(o => o.value === 'feet')?.textContent).toBe('Ascent — Altitude (ft) · Start to Apogee');
+    } finally { localStorage.clear(); }
+  });
+
+  it('S3c-b10 distinguishes a saved Full export and numbers identical saved recipes', () => {
+    const recipe = { columns: [{ key: 'altitude', unit: 'm' }], events: {} };
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ flightExportLayouts: [
+      { id: 'reserved', name: 'Full export', ...recipe },
+      { id: 'ascent-first', name: 'Ascent', ...recipe },
+      { id: 'ascent-second', name: 'Ascent', ...recipe },
+    ] }));
+    try {
+      mount(() => Promise.resolve(fakeResult()));
+      const options = [...host.querySelector<HTMLSelectElement>('[aria-label="Export layout"]')!.options];
+      expect(options.map(o => [o.value, o.textContent])).toEqual([
+        ['', 'Full export'],
+        ['reserved', 'Full export — Altitude (m) · Full flight'],
+        ['ascent-first', 'Ascent — Altitude (m) · Full flight'],
+        ['ascent-second', 'Ascent — Altitude (m) · Full flight (2)'],
+      ]);
+    } finally { localStorage.clear(); }
+  });
+
+  it('S3c-b10 includes the angle suffix in q·α layout units', () => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ flightExportLayouts: [
+      { id: 'pascals', name: 'Flight load', columns: [{ key: 'qAlpha', unit: 'Pa' }], events: {} },
+      { id: 'psi', name: 'Flight load', columns: [{ key: 'qAlpha', unit: 'psi' }], events: {} },
+    ] }));
+    try {
+      mount(() => Promise.resolve(fakeResult()));
+      const options = [...host.querySelector<HTMLSelectElement>('[aria-label="Export layout"]')!.options];
+      expect(options.find(o => o.value === 'pascals')?.textContent).toBe('Flight load — q·α (Pa·rad) · Full flight');
+      expect(options.find(o => o.value === 'psi')?.textContent).toBe('Flight load — q·α (psi·rad) · Full flight');
+    } finally { localStorage.clear(); }
+  });
+
   it('N038 saves a named export layout, uses it for downloads, and restores full export in one click', async () => {
     localStorage.clear();
     const blobs: Blob[] = [];

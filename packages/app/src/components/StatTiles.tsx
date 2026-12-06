@@ -53,7 +53,7 @@ function Tile({ label, value, unit, quantity, className, title }: {
 /** Reference Mach for the design-tab drag coefficient; defined beside the sweep (services/designCd.ts). */
 export { CD_REFERENCE_MACH };
 
-export function DesignStats({ info, motorLabel, cd, recovery }: {
+export function DesignStats({ info, motorLabel, cd, recovery, unresolvedLoadout }: {
   info: StaticInfo;
   motorLabel?: string;
   /**
@@ -65,6 +65,7 @@ export function DesignStats({ info, motorLabel, cd, recovery }: {
   cd?: number | null;
   /** {@link RecoveryMass} for the current motor set; omitted = not computed. */
   recovery?: RecoveryMass;
+  unresolvedLoadout?: string | null;
 }) {
   const { prefs } = usePrefs();
   const len = prefs.units.length;
@@ -88,7 +89,9 @@ export function DesignStats({ info, motorLabel, cd, recovery }: {
         <Tile label="Length" value={fmtSi('length', len, info.length, 3)} quantity="length" />
         <Tile label="Max diameter" value={fmtSi('length', len, info.refDiameter, 3)} quantity="length" />
         <Tile label="Mass (empty)" value={fmtSi('mass', mass, info.massEmpty)} quantity="mass" />
-        <Tile label="Mass (loaded)" value={fmtSi('mass', mass, info.mass)} quantity="mass" />
+        {unresolvedLoadout
+          ? <Tile label="Mass (loaded)" value="Unavailable" title={unresolvedLoadout} className="stat-value-muted" />
+          : <Tile label="Mass (loaded)" value={fmtSi('mass', mass, info.mass)} quantity="mass" />}
         {/*
           Recovery weight sits HERE, right of the loaded mass, because the two
           are read together: the pair is what tells a flyer that the number to
@@ -103,7 +106,7 @@ export function DesignStats({ info, motorLabel, cd, recovery }: {
             label={recovery.state === 'ok' && recovery.estimate ? 'Recovery weight (estimate)' : 'Recovery weight'}
             value={recovery.state === 'ok'
               ? fmtSi('mass', mass, recovery.mass)
-              : recovery.state === 'no-motor' ? 'load a motor' : '—'}
+              : recovery.state === 'no-motor' ? 'load a motor' : unresolvedLoadout ?? '—'}
             quantity={recovery.state === 'ok' ? 'mass' : undefined}
             className={recovery.state === 'ok' ? '' : 'stat-value-muted'}
             title={recoveryMassTitle(recovery)}
@@ -247,9 +250,10 @@ export function clampToVisible(
   };
 }
 
-export function StatsChip({ info, drawerOpen = false, tight = false }: {
+export function StatsChip({ info, drawerOpen = false, tight = false, unresolvedLoadout }: {
   info: StaticInfo;
   drawerOpen?: boolean;
+  unresolvedLoadout?: string | null;
   /**
    * The canvas is too short to carry an unfolded chip (App's own
    * `drawerAutoState` verdict). A SECOND reason to fold, and it has to be
@@ -536,7 +540,9 @@ export function StatsChip({ info, drawerOpen = false, tight = false }: {
         : (
           <>
             {row('Length', `${fmtSi('length', len, info.length, 3)} ${len}`)}
-            {row('Mass loaded', `${fmtSi('mass', prefs.units.mass, info.mass)} ${prefs.units.mass}`)}
+            {row('Mass loaded', unresolvedLoadout
+              ? <span title={unresolvedLoadout}>Unavailable</span>
+              : `${fmtSi('mass', prefs.units.mass, info.mass)} ${prefs.units.mass}`)}
             {row('CG', loadedCg ? `${fmtSi('length', len, info.cg, 3)} ${len}` : '—')}
             {/* The same "no force, no CP" rule as the drawer's CP tile — this
                 row printed the kernel's 0 as "CP 0.000" (audit 2026-09-22). */}

@@ -14,7 +14,7 @@ import type { DesignFormat } from './designFile.js';
 import { aeroModelFor, rogersKbfFor } from './flightPipeline.js';
 import { resolveFlightState } from './flightState.js';
 import type { LaunchConditions } from './launchConditions.js';
-import { exportOrk } from './orkFile.js';
+import { exportOrk, ORK_MACH_ALT_LOSS } from './orkFile.js';
 import { encodeShareFragment, MAX_FRAGMENT_CHARS, SHARE_TOO_LARGE_ERROR_NAME } from './shareLink.js';
 import { motorLinkParams, withDelayHint, type DelayHint } from './motorLink.js';
 import { hasAerodynamicForce, shownCp, shownStability } from './simReport.js';
@@ -379,7 +379,7 @@ export async function describeFile(
   const hint: DelayHint | null = delay ?? null;
   // Outside the lock: compression awaits a stream.
   const projection = motorFreeProjection(opened);
-  const writerNotes: string[] = [];
+  const writerNotes = imported.machAlt?.length ? [ORK_MACH_ALT_LOSS] : [];
   const fragment = withDelayHint(await encodeShareFragment(motorFreeOrk(projection, writerNotes)), hint);
   // ThrustCurve appends one 24-hex motor ID; App checks the complete hash before decoding.
   if (fragment.length + '&motor='.length + 24 > MAX_FRAGMENT_CHARS) {
