@@ -2,17 +2,24 @@ import { noteField } from './noteField.js';
 import { MOTOR_PICKER_LABEL } from './motorPickerLabel.js';
 import type { OrkMotorRef } from './orkFile.js';
 import {
-  bundledSimFiles, fileImpulseNs, flownCurve, fliesTheSame, pickDigestFile, pickSampleFile,
+  bundledSimFiles, completeCurveDigests, fileDigests, fileImpulseNs, flownCurve, fliesTheSame, pickDigestFile, pickSampleFile,
   lastCurveFiles, type CurveFiles, type TcMotor, type TcSimFile,
 } from './thrustcurve.js';
 
 /** Desktop's digest: the MD5 of the file it loaded, lowercase hex (scripts/motor-digest.mjs md5Hex). */
 const DESKTOP_DIGEST = /^[0-9a-f]{32}$/;
+const CURVE_SOURCE: Record<CurveFiles['origin'], string> = {
+  bundle: 'bundled curve', cache: 'cached curve', snapshot: 'curated catalogue curve', download: 'downloaded curve',
+};
 
 /** A data file as the open's sentences name it: source, format, impulse as flown, thrustcurve.org page. */
 const describe = (f: TcSimFile): string => `${noteField(f.source ?? 'unknown source')} ${noteField(f.format ?? 'file')}, `
   + `${fileImpulseNs({ samples: flownCurve(f.samples!).samples }).toFixed(1)} N·s`
   + (f.simfileId ? `, https://www.thrustcurve.org/simfiles/${encodeURIComponent(f.simfileId)}/` : '');
+
+const unusableNote = (designation: string, origin: CurveFiles['origin'], flown: TcSimFile): string =>
+  `Motor “${noteField(designation)}”: the saved desktop OR thrust curve was found but could not be simulated. `
+  + `It flies the ${CURVE_SOURCE[origin]} (${describe(flown)}). Check this curve before flying.`;
 
 /**
  * The open's sentence on a desktop design's motor `<digest>`, which names the
@@ -39,9 +46,10 @@ export async function digestCurveNote(
   // The last read is usable only for this request's digest; a previous browse
   // on the same motor must not describe an unrelated curve selection.
   if (actual?.digest?.value === ref.digest && DESKTOP_DIGEST.test(ref.digest)) {
+    if (actual.digest.named === 'unusable') return unusableNote(ref.designation, actual.origin, actual.flown);
     if (actual.digest.named === 'unknown') {
       return `Motor “${noteField(ref.designation)}”: the saved desktop OR thrust curve could not be checked${actual.cacheFallback === 'offline' ? ' while offline' : ''}. `
-        + `It flies the cached curve (${describe(actual.flown)}). Check this curve before flying.`;
+        + `It flies the ${CURVE_SOURCE[actual.origin]} (${describe(actual.flown)}). Check this curve before flying.`;
     }
     if (actual.origin !== 'bundle' && actual.digest.named === 'absent') {
       return `Motor “${noteField(ref.designation)}”: the saved desktop OR thrust curve is absent from the available files. `
@@ -53,6 +61,11 @@ export async function digestCurveNote(
   const named = pickDigestFile(all, ref.digest, motor);
   const usual = pickSampleFile(all, motor);
   if (!named && usual && DESKTOP_DIGEST.test(ref.digest)) {
+    if (all.some(file => fileDigests(file).includes(ref.digest!))) return unusableNote(ref.designation, 'bundle', usual);
+    if (!completeCurveDigests(all)) {
+      return `Motor “${noteField(ref.designation)}”: the saved desktop OR thrust curve could not be checked. `
+        + `It flies the bundled curve (${describe(usual)}). Check this curve before flying.`;
+    }
     return `Motor “${noteField(ref.designation)}”: the thrust curve this design was saved with in desktop OR is not among `
       + `the app’s bundled curves for the ${noteField(motor.manufacturerAbbrev)} ${noteField(motor.designation)}, so it flies the app’s pick `
       + `(${describe(usual)}).`;

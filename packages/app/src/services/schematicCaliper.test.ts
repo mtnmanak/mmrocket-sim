@@ -145,7 +145,7 @@ describe('N044 projected caliper geometry', () => {
       attrs: { ...attrs, clipPath: 'url(#clip)' }, part: { id: 'part', name: 'Part', grip: false },
       snap: { points: [[0.05, 0.03], [0.11, 0.03], [0.11, -0.03], [0.05, -0.03]],
         outline: [[0.05, 0.03], [0.11, 0.03], [0.11, -0.03], [0.05, -0.03]], hiddenBand: [-0.02, 0.02] } }],
-      clips: [{ id: 'clip', top: 80, bottom: 120 }], extents: new Map(), grips: new Map() };
+      clips: [{ id: 'clip', top: 80, bottom: 120 }], extents: new Map(), grips: new Map(), projectedSpanM: 0.06 };
     const targets = schematicSnapTargets(layout);
     expect(targets.some(t => t.y > -0.02 && t.y < 0.02)).toBe(false);
     expect(targets).toContainEqual({ x: 0.05, y: -0.03 });

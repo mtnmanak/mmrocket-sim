@@ -320,10 +320,12 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   /** Why a sweep ended without finishing — something threw outside any one flight. */
   const [failure, setFailure] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [exportReceipt, setExportReceipt] = useState<string | null>(null);
   const exportSequence = useRef({ value: 0 });
   useLayoutEffect(() => {
     const sequence = exportSequence.current;
     setExportError(null);
+    setExportReceipt(null);
     return () => { sequence.value++; };
   }, [rocketName]);
   // Stop, and unmount: the ONE cancel signal. It reaches every download, so
@@ -411,6 +413,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     setFailure(null);
     exportSequence.current.value++;
     setExportError(null);
+    setExportReceipt(null);
     setRows([]);
     setSavedRuns(new Map());
     setSweepSetup({ targetNames: disclosure.targetNames, targetIds, weighed });
@@ -495,14 +498,16 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   // past the cap are in neither export, so that branch is Caution.
   const capLosesRows = table.failed > BATCH_TABLE_ROWS;
 
-  const downloadAs = async (blob: Blob, ext: string) => {
-    await downloadBlob(blob, `batch-${safeName(rocketName)}.${ext}`,
-      ext === 'csv' ? 'Comma-separated values' : 'Excel workbook');
-  };
-  const exportTable = async (download: () => Promise<void>) => {
+  const exportTable = async (ext: 'csv' | 'xlsx', makeBlob: () => Blob) => {
     const sequence = ++exportSequence.current.value;
     setExportError(null);
-    try { await download(); }
+    setExportReceipt(null);
+    try {
+      await downloadBlob(makeBlob(), `batch-${safeName(rocketName)}.${ext}`,
+        ext === 'csv' ? 'Comma-separated values' : 'Excel workbook', message => {
+          if (sequence === exportSequence.current.value) setExportReceipt(message);
+        });
+    }
     catch (e) {
       if (sequence === exportSequence.current.value) setExportError(`Batch-table export failed: ${noteText(e instanceof Error ? e.message : String(e))}`);
     }
@@ -520,11 +525,11 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     if (!runsOnly.some((r) => r.motorConfig?.startsWith('mixed'))) return runsOnly;
     return [...runsOnly].sort((a, b) => configRank(a) - configRank(b));
   };
-  const downloadCsv = async () => {
+  const csvBlob = () => {
     // BOM: unit headers can carry non-ASCII; Excel needs it to decode UTF-8.
-    await downloadAs(new Blob(['﻿', runsToCsv(exportRuns(), prefs.units, railThreshold, provenance)], { type: 'text/csv' }), 'csv');
+    return new Blob(['﻿', runsToCsv(exportRuns(), prefs.units, railThreshold, provenance)], { type: 'text/csv' });
   };
-  const downloadXlsx = async () => {
+  const xlsxBlob = () => {
     const all = exportRuns();
     const configs = [...new Set(all.map((r) => r.motorConfig ?? ''))].filter((c) => c.startsWith('mixed'));
     // Combination batches get one tab per config PLUS an everything tab.
@@ -539,7 +544,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
           ...runsToTable(all.filter((r) => r.motorConfig === c), prefs.units, railThreshold, provenance),
         })),
       ];
-    await downloadAs(new Blob([sheetsToXlsx(sheets) as BlobPart], { type: XLSX_MIME }), 'xlsx');
+    return new Blob([sheetsToXlsx(sheets) as BlobPart], { type: XLSX_MIME });
   };
 
   const velUi = (si: number | null) => (si === null ? undefined : siToUi('velocity', vel, si));
@@ -884,8 +889,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
           </span>
           {rows.some((r) => r.run) && (
             <>
-              <button className="file-btn" onClick={() => { void exportTable(downloadCsv); }}>⬇ CSV</button>
-              <button className="file-btn" onClick={() => { void exportTable(downloadXlsx); }}
+              <button className="file-btn" onClick={() => { void exportTable('csv', csvBlob); }}>⬇ CSV</button>
+              <button className="file-btn" onClick={() => { void exportTable('xlsx', xlsxBlob); }}
                 title="Excel workbook: typed cells (no date mangling), bold frozen header, filter">⬇ XLSX</button>
             </>
           )}
@@ -1029,6 +1034,9 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
         </div>
         <div className="batch-export-alert" role="alert">
           {exportError && <Note tier="danger" as="p">{exportError}</Note>}
+        </div>
+        <div className="batch-export-receipt" role="status">
+          {exportReceipt && <Note tier="caution" as="p">{exportReceipt}</Note>}
         </div>
         {/* ALWAYS MOUNTED, holding an always-mounted alert region (audit
             2026-09-22, MotorBrowser's motor-import-notes): an alert inserted

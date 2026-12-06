@@ -12,7 +12,9 @@ import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { downloadBlob } from '../services/saveFile.js';
 import { svgToImage } from '../services/schematicExport.js';
 
-vi.mock('../services/saveFile.js', () => ({ downloadBlob: vi.fn() }));
+vi.mock('../services/saveFile.js', async original => ({
+  ...(await original<typeof import('../services/saveFile.js')>()), downloadBlob: vi.fn(),
+}));
 vi.mock('../services/schematicExport.js', async (original) => ({
   ...(await original<typeof import('../services/schematicExport.js')>()), svgToImage: vi.fn(),
 }));

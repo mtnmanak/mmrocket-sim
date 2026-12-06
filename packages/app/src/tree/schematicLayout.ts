@@ -393,6 +393,8 @@ export interface Grip {
 }
 
 export interface SchematicLayout {
+  /** Transverse extent of the exterior in this side projection (m). */
+  projectedSpanM: number;
   /** Every drawn shape, in paint (and so tab) order. */
   shapes: SchematicShape[];
   clips: SchematicClip[];
@@ -523,7 +525,14 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
 
   // The part's drawn extent, unioned across instances (cluster copies, pod
   // rings) as the shapes are placed.
-  const noteHover = (n: ComponentNode, x0: number, y0: number, x1: number, y1: number) => {
+  let top = Infinity;
+  let bottom = -Infinity;
+  const noteExterior = (y0: number, y1: number) => {
+    top = Math.min(top, y0, y1);
+    bottom = Math.max(bottom, y0, y1);
+  };
+  const noteHover = (n: ComponentNode, x0: number, y0: number, x1: number, y1: number, exterior = true) => {
+    if (exterior) noteExterior(y0, y1);
     if (!n.id) return;
     const box = {
       x0: Math.min(x0, x1), y0: Math.min(y0, y1),
@@ -974,13 +983,14 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
         const start = axialStart(child, len, pStart, pLen);
         const X = ctx.x0 + start * ctx.scale;
         noteHover(child, X, baseY - (pRadius + 2 * rt) * ctx.scale,
-          X + len * ctx.scale, baseY + (pRadius + 2 * rt) * ctx.scale);
+          X + len * ctx.scale, baseY + (pRadius + 2 * rt) * ctx.scale, false);
         const tubes = finFactors(child, frameRoll);
         const tubeClip = airframeClip(baseY, pRadius);
         for (const { p, near, i, angle } of tubes) {
           const snap = snapCylinder(start, len, rt, centre, pRadius + rt, angle, wire || near ? undefined : pRadius);
           const yc = baseY - (pRadius + rt) * p * ctx.scale;
           const half = rt * ctx.scale;
+          noteExterior(yc - half, yc + half);
           const w2 = Math.max(2, len * ctx.scale);
           const axis = {
             x1: X, y1: yc, x2: X + len * ctx.scale, y2: yc,
@@ -1018,7 +1028,7 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
           const cy = baseY - pRadius * Math.cos(angle) * ctx.scale;
           const rx = Math.max(2, hole.diameter * ctx.scale / 2);
           const ry = Math.max(1, rx * Math.abs(Math.sin(angle)));
-          noteHover(child, cx - rx, cy - ry, cx + rx, cy + ry);
+          noteHover(child, cx - rx, cy - ry, cx + rx, cy + ry, false);
           overlay.push({ key: `${key}:hole${i}`, layer: 'overlay', tag: 'g', part: part && { ...part, grip: false }, sel: true,
             title: `${nameOr(child, 'Vent / marking hole')} — fabrication only`,
             attrs: { 'data-part': 'tube-hole', cx, cy, fill: 'none', stroke: '#000', strokeWidth: 1,
@@ -1238,7 +1248,7 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
           const oy = baseY - (radY + off.y) * ctx.scale;
           const ink = fillOf(child, style?.stroke ?? '#9a978f');
           noteHover(child, ctx.x0 + start * ctx.scale, oy - r * ctx.scale,
-            ctx.x0 + (start + len) * ctx.scale, oy + r * ctx.scale);
+            ctx.x0 + (start + len) * ctx.scale, oy + r * ctx.scale, false);
           overlay.push({
             key: `${key}:inner${j}`, layer: 'overlay', tag: 'rect', part, sel: true,
             title: nameOr(child, DISPLAY_NAME[child.type]),
@@ -1445,7 +1455,7 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
     used.set(s.key, (n ?? 0) + 1);
     if (n !== undefined) s.key = `${s.key}~${n}`;
   }
-  return { shapes: all, clips, extents, grips };
+  return { shapes: all, clips, extents, grips, projectedSpanM: Math.max(0, bottom - top) / scale };
 }
 
 /** The members of a nose-to-tail chain. */

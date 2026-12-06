@@ -8,7 +8,10 @@ vi.mock('react-dom/client', () => ({ createRoot: () => ({ render: () => {
   if (mount.error) throw mount.error;
 } }) }));
 vi.mock('./root.js', () => ({ AppRoot: () => null }));
-vi.mock('./services/saveFile.js', () => ({ saveFile: vi.fn(async () => ({ kind: 'saved', name: 'debug.txt' })) }));
+vi.mock('./services/saveFile.js', async original => ({
+  ...await original<typeof import('./services/saveFile.js')>(),
+  saveFile: vi.fn(async () => ({ kind: 'saved', name: 'debug.txt' })),
+}));
 
 let root: HTMLDivElement;
 const listeners: { type: string; listener: EventListenerOrEventListenerObject; options?: boolean | AddEventListenerOptions }[] = [];
@@ -80,4 +83,16 @@ it('contains a download failure in the bar and permits a retry without replacing
   expect(download().disabled).toBe(false);
   download().click();
   await vi.waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2));
+});
+
+it('S1d-b8 reports a chosen debug-log destination failure on the fatal bar', async () => {
+  await import('./main.js');
+  vi.mocked(saveFile).mockResolvedValueOnce({ kind: 'downloaded', name: 'debug.txt', fellBack: 'disk full' });
+  window.dispatchEvent(new ErrorEvent('error', { message: 'Original error' }));
+  download().click();
+  await vi.waitFor(() => {
+    const receipt = document.querySelector('.fatal-error-bar [role="status"]')?.textContent;
+    expect(receipt).toContain('disk full');
+    expect(receipt).toContain("browser's downloads for “debug.txt”");
+  });
 });

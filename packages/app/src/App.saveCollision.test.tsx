@@ -10,6 +10,7 @@ import { App } from './App.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
 import * as files from './services/saveFile.js';
 import * as recentDesigns from './services/recentDesigns.js';
+import * as schematicExport from './services/schematicExport.js';
 
 vi.mock('./services/recentDesigns.js', () => ({
   rememberRecentDesign: vi.fn(async (): Promise<string | null> => null),
@@ -22,8 +23,8 @@ vi.mock('./services/recentDesigns.js', () => ({
  * closure check). Every writer reaches the REAL saveFile here: the Save-As
  * picker is stubbed with fake handles whose `isSameEntry` compares a path, as
  * saveFile.test.ts does, so a second pick of "Rocket.ork" is the same file to
- * saveFile and App alike. Nothing in saveFile, fileName or schematicExport is
- * mocked; App.save.test.tsx mocks saveFile module-wide and cannot see this.
+ * saveFile and App alike. One case holds raster encoding before it reaches
+ * the real save path. App.save.test.tsx mocks saveFile module-wide and cannot see this.
  * Each case saves the design, overwrites that file from another writer and
  * reads the header and ✕ New's guard the way a user meets them.
  */
@@ -426,6 +427,69 @@ describe('a write the app did not make as the design save, over the saved design
     expect(await guarded(host)).toBe(true);
   }, 30000);
 });
+
+it('S1d-b8 preserves the new import notice when the old run-table write falls back', async () => {
+  const host = await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  await fly(host);
+  await saveOrkTo(host, 'Rocket.ork');
+  await openTab(host, 'Results');
+  let finish!: () => void;
+  const writing = new Promise<void>(resolve => { finish = resolve; });
+  const close = vi.fn(async () => { await writing; throw new Error('disk full'); });
+  (window as PickerWin).showSaveFilePicker = vi.fn(async () => ({
+    name: 'runs.xlsx', createWritable: async () => ({ write: async () => {}, close }),
+  }));
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const history = [...host.querySelectorAll('h2')].find(h => h.textContent?.startsWith('Saved simulations'))!.parentElement!;
+  const show = [...history.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Show');
+  if (show) await act(async () => { show.click(); });
+  let importNotice: string | null | undefined;
+  try {
+    await act(async () => { button(host, 'Run table (.xlsx)').click(); });
+    await waitFor(() => close.mock.calls.length === 1, 'the held workbook write');
+    await openTab(host, 'Design');
+    await pick(host, new File([fixture(RKT)], 'Replacement.rkt'));
+    await waitFor(() => shownName(host) === 'FooBar Test', 'the opened replacement');
+    importNotice = host.querySelector('.notice-bar')?.textContent;
+    expect(importNotice).toContain('states its launch site');
+  } finally {
+    await act(async () => { finish(); });
+  }
+  expect(download).toHaveBeenCalledOnce();
+  expect(host.querySelector('.notice-bar')?.textContent).toBe(importNotice);
+  expect(host.querySelector('.earlier-save-note')?.textContent).toMatch(/disk full.*browser's downloads.*\.xlsx/);
+}, 30000);
+
+it('S1d-b8 r3 preserves the new import notice when the old schematic is still encoding', async () => {
+  const host = await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  await saveOrkTo(host, 'Rocket.ork');
+  let finish!: (blob: Blob) => void;
+  const encode = vi.spyOn(schematicExport, 'svgToImage').mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const close = vi.fn(async () => { throw new Error('disk full'); });
+  const picker = vi.fn(async () => ({
+    name: 'old.png', createWritable: async () => ({ write: async () => {}, close }),
+  }));
+  (window as PickerWin).showSaveFilePicker = picker;
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  await act(async () => { button(host, 'Image').click(); });
+  await act(async () => { host.querySelector<HTMLButtonElement>('button[title$="px wide"]')!.click(); });
+  await waitFor(() => encode.mock.calls.length === 1, 'the held schematic encode');
+  expect(picker).not.toHaveBeenCalled();
+  let importNotice: string | null | undefined;
+  try {
+    await pick(host, new File([fixture(RKT)], 'Replacement.rkt'));
+    await waitFor(() => shownName(host) === 'FooBar Test', 'the opened replacement');
+    importNotice = host.querySelector('.notice-bar')?.textContent;
+    expect(importNotice).toContain('states its launch site');
+  } finally {
+    await act(async () => { finish(new Blob(['png'], { type: 'image/png' })); });
+  }
+  expect(download).toHaveBeenCalledOnce();
+  expect(host.querySelector('.notice-bar')?.textContent).toBe(importNotice);
+  expect(host.querySelector('.earlier-save-note')?.textContent).toMatch(/disk full.*browser's downloads.*\.png/);
+}, 30000);
 
 describe('what does not dirty the saved design', () => {
   it('a write to a different file', async () => {

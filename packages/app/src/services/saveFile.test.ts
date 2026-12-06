@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { downloadBlob, downloadSettingHint, onCompletedSave, saveFile, saveOutcomeNote } from './saveFile.js';
+import { downloadBlob, downloadSettingHint, onCompletedSave, onExportDownloadFallback, saveFile, saveOutcomeNote } from './saveFile.js';
 
 /**
  * A tester on Windows 10 + Chrome: *"When I click on save ORK or others it
@@ -45,6 +45,19 @@ afterEach(() => {
 });
 
 describe('saveFile — with a Save-As dialog (Chrome, Edge)', () => {
+  it('S1d-b8 announces a failed export write that became a browser download', async () => {
+    const notice = vi.fn();
+    const unsubscribe = onExportDownloadFallback(() => notice);
+    (window as PickerWin).showSaveFilePicker = vi.fn().mockResolvedValue({
+      name: 'chosen.xlsx', createWritable: async () => { throw new Error('disk full'); },
+    });
+    try {
+      await downloadBlob(new Blob(['data']), 'run-table.xlsx');
+      expect(clicked.map(file => file.download)).toEqual(['run-table.xlsx']);
+      expect(notice).toHaveBeenCalledWith(expect.stringContaining('run-table.xlsx'));
+      expect(notice).toHaveBeenCalledWith(expect.stringContaining('disk full'));
+    } finally { unsubscribe(); }
+  });
   it('r3 returns a rejected download promise when the fallback object URL is blocked', async () => {
     vi.mocked(URL.createObjectURL).mockImplementationOnce(() => { throw new Error('blocked object URL'); });
     await expect(downloadBlob(new Blob(['data']), 'data.csv')).rejects.toThrow('blocked object URL');

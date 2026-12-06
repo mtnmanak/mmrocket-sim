@@ -11,7 +11,7 @@ import {
   importUserMaterialsCsv, loadUserMaterials, materialProblem, USER_MATERIALS_BACKED_UP, USER_MATERIALS_BACKUP_FAILED, USER_MATERIALS_PARTLY_BACKED_UP, USER_MATERIALS_UNREADABLE, userMaterialKey, userMaterialsToCsv, writeUserMaterials,
   type UserMaterial,
 } from '../services/userMaterials.js';
-import { downloadBlob } from '../services/saveFile.js';
+import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
 
 export const MATERIAL_STORAGE_FAILURE = 'My materials could not be saved in this browser. Storage may be full or blocked. Export CSV to keep a copy before trying again.';
 
@@ -63,8 +63,15 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
       <p>Saved in this browser only. Export CSV to keep a copy or move your materials to another browser. Editing this library does not change parts already in a design.</p>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         <button className="file-btn" type="button" aria-label="Export CSV of My materials" onClick={() => { void (async () => {
-          try { await downloadBlob(new Blob([userMaterialsToCsv(materials)], { type: 'text/csv;charset=utf-8' }), 'my-materials.csv'); }
-          catch { setMessage('The CSV could not be downloaded. Try Export CSV again.'); }
+          const receiveOutside = captureExportDownloadFallback();
+          try {
+            await downloadBlob(new Blob([userMaterialsToCsv(materials)], { type: 'text/csv;charset=utf-8' }), 'my-materials.csv', 'File', receipt => {
+              if (alive.current) setMessage(receipt);
+              else receiveOutside(receipt);
+            });
+          } catch {
+            if (alive.current) setMessage('The CSV could not be downloaded. Try Export CSV again.');
+          }
         })(); }}>⬇ Export CSV</button>
         <button className="file-btn" type="button" aria-label="Import CSV into My materials" disabled={reading} onClick={() => file.current?.click()}>⬆ Import CSV</button>
         <input ref={file} type="file" accept=".csv,text/csv" aria-label="Materials CSV file" hidden

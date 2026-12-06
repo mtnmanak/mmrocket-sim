@@ -5,6 +5,23 @@ import type { ComponentNode, RocketTree, StaticInfo } from '@online-openrocket/e
 import type { UnitSelection } from '../prefs/units.js';
 import { dataHeaderLines, downloadImage, EXPORT_VARS, IMAGE_FORMAT_EXT, IMAGE_WIDTHS } from './schematicExport.js';
 import * as saveFile from './saveFile.js';
+import { layoutSchematic } from '../tree/schematicLayout.js';
+
+it('S7c-b4 measures the drawn span on a stepped airframe', () => {
+  const tree: RocketTree = { components: [{ type: 'stage', children: [
+    { type: 'bodytube', id: 'wide', outerRadius: 0.05, length: 0.1 },
+    { type: 'bodytube', id: 'narrow', outerRadius: 0.02, length: 0.1, children: [
+      { type: 'trapezoidfinset', id: 'fins', finCount: 2, height: 0.03, rootChord: 0.05, tipChord: 0.02 },
+    ] },
+  ] }] };
+  const layout = layoutSchematic(tree, { scale: 1000, cy: 60, x0: 0, roll: 0, idPrefix: 'test' });
+  expect(layout).toMatchObject({ projectedSpanM: expect.closeTo(0.1, 9) });
+  tree.components[0]!.children!.shift();
+  expect(layoutSchematic(tree, { scale: 1000, cy: 60, x0: 0, roll: 0, idPrefix: 'test' }).projectedSpanM)
+    .toBeCloseTo(0.1, 9);
+  expect(layoutSchematic(tree, { scale: 1000, cy: 60, x0: 0, roll: Math.PI / 2, idPrefix: 'test' }).projectedSpanM)
+    .toBeCloseTo(0.04, 9);
+});
 
 it('r3 propagates the image download promise to the owning view', async () => {
   const download = vi.spyOn(saveFile, 'downloadBlob').mockRejectedValueOnce(new Error('blocked image download'));

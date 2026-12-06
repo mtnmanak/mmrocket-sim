@@ -12,7 +12,9 @@ import { downloadBlob } from '../services/saveFile.js';
 vi.mock('../data/presets.json', () => ({ default: { presets: [
   { kind: 'BodyTube', manufacturer: 'Factory', partNo: 'B1', description: 'Bundled tube', length: 0.2, outsideDiameter: 0.03 },
 ] } }));
-vi.mock('../services/saveFile.js', () => ({ downloadBlob: vi.fn() }));
+vi.mock('../services/saveFile.js', async original => ({
+  ...(await original<typeof import('../services/saveFile.js')>()), downloadBlob: vi.fn(),
+}));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
 let root: Root;

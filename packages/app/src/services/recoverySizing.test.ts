@@ -180,6 +180,44 @@ it('ADV S7b-b1 sizes the selected main and candidates with combined co-deployed 
   expect(separate.main.diameter).toBeCloseTo(diameterForRate(2, 0.8, result.rho, MAIN_BAND.target), 12);
 });
 
+it.each([0, 1, 3])('S7b-b2 includes an apogee canopy delayed by %s s in the descending-altitude main estimate', deployDelay => {
+  const tree = tube(0.3, [{ diameter: 1.1, cd: 0.8, deployEvent: 'altitude', deployDelay: 3 },
+    { name: 'Apogee chute', diameter: 0.33, cd: 0.8, deployEvent: 'apogee', deployDelay }]);
+  const candidate: Preset = { kind: 'Parachute', manufacturer: 'Home', partNo: 'main', description: '',
+    diameter: 1.3, dragCoefficient: 0.8 };
+  const options = { tree, recovery: { state: 'ok' as const, mass: 2.1, multiStage: false }, presets: [candidate] };
+  const result = ok(sizing(options));
+  const drogueCdA = 0.8 * Math.PI * 0.33 ** 2 / 4;
+  expect(result.main.diameter).toBeCloseTo(Math.sqrt(diameterForRate(2.1, 0.8, result.rho, MAIN_BAND.target) ** 2
+    - 4 * drogueCdA / (Math.PI * 0.8)), 12);
+  expect(result.main.candidates[0]?.rate).toBeCloseTo(descentRate(2.1, canopyCdA(candidate)! + drogueCdA, result.rho), 12);
+  expect(result).toMatchObject({ earlierMainCanopies: ['Apogee chute'] });
+  tree.components[0]!.children![0]!.children![1]!['deployDelay'] = 5;
+  const uncertain = ok(sizing(options));
+  expect(uncertain.main.diameter).toBeCloseTo(diameterForRate(2.1, 0.8, result.rho, MAIN_BAND.target), 12);
+  expect(uncertain.main.candidates[0]?.rate).toBeCloseTo(descentRate(2.1, canopyCdA(candidate)!, result.rho), 12);
+  expect(uncertain).toMatchObject({ uncertainMainCanopies: ['Apogee chute'] });
+});
+
+it.each([undefined, 250, 300, 350])('S7b-b2 r3 counts a higher-altitude companion only below known apogee (%s m)', apogeeM => {
+  const tree = tube(0.3, [{ diameter: 1.1, cd: 0.8, deployEvent: 'altitude', deployAltitude: 150 },
+    { name: 'Higher chute', diameter: 0.8, cd: 0.8, deployEvent: 'altitude', deployAltitude: 300 }]);
+  const candidate: Preset = { kind: 'Parachute', manufacturer: 'Home', partNo: 'main', description: '',
+    diameter: 1.25, dragCoefficient: 0.8 };
+  const result = ok(sizing({ tree, recovery: { state: 'ok', mass: 2.1, multiStage: false }, presets: [candidate], apogeeM }));
+  const companionCdA = apogeeM === 350 ? 0.8 * Math.PI * 0.8 ** 2 / 4 : 0;
+  const mainOnly = diameterForRate(2.1, 0.8, result.rho, MAIN_BAND.target);
+  expect(result.main.diameter).toBeCloseTo(Math.sqrt(mainOnly ** 2 - 4 * companionCdA / (Math.PI * 0.8)), 12);
+  expect(result.main.candidates[0]?.rate).toBeCloseTo(descentRate(2.1, canopyCdA(candidate)! + companionCdA, result.rho), 12);
+  expect(result.earlierMainCanopies).toEqual(apogeeM === 350 ? ['Higher chute'] : undefined);
+});
+
+it('S7b-b2 r3 compares the kernel minimum deployment delay', () => {
+  const tree = tube(0.3, [{ diameter: 1.1, deployEvent: 'altitude', deployDelay: 0 },
+    { name: 'Apogee chute', diameter: 0.33, deployEvent: 'apogee', deployDelay: 0.0005 }]);
+  expect(ok(sizing({ tree })).earlierMainCanopies).toEqual(['Apogee chute']);
+});
+
 it.each([[2, 1], [1, 2], [2, 3]])('ADV S7b-b1 counts main instances %i and companion instances %i', (mainCount, otherCount) => {
   const tree = tube(0.3);
   tree.components[0]!.children![0]!.children = [
@@ -1646,6 +1684,78 @@ describe('K5 packed bay fit', () => {
     bay['foreShoulderCapped'] = false;
     expect(recoveryFit(tree, chute, bundle)).toMatchObject({ fits: true, known: true });
   });
+  it.each(['bulkhead', 'tubecoupler'] as const)('S7b-5 rejects an otherwise free span behind a %s', type => {
+    const { tree, bay, chute } = setup();
+    Object.assign(bay, { type: 'transition', length: 0.3, foreRadius: 0.05, aftRadius: 0.06,
+      thickness: 0.002, foreShoulderRadius: 0.048, foreShoulderLength: 0.01,
+      foreShoulderThickness: 0.002, foreShoulderCapped: true });
+    bay.children!.push({ type, id: 'obstruction', length: 0.01, outerRadius: 0.026, thickness: 0.003,
+      position: { method: 'top', offset: 0.23 } });
+    const bundle = preset({ packedLength: 0.1, packedDiameter: 0.06 });
+    expect(recoveryFit(tree, chute, bundle)).toMatchObject({ fits: false, known: true });
+    bay['foreShoulderCapped'] = false;
+    expect(recoveryFit(tree, chute, bundle)).toMatchObject({ fits: true, known: true });
+  });
+  it('S7b-5 leaves an open nose shoulder obstructed by the adjoining tube unverified', () => {
+    const { tree, bay, chute } = setup();
+    Object.assign(bay, { type: 'nosecone', shape: 'conical', length: 0.25, aftRadius: 0.05,
+      thickness: 0.002, shoulderRadius: 0.048, shoulderLength: 0.05, shoulderThickness: 0.001 });
+    const adjoining: ComponentNode = { type: 'bodytube', id: 'adjoining', length: 0.2, outerRadius: 0.05,
+      children: [{ type: 'bulkhead', id: 'adjacent-cap', length: 0.01, position: { method: 'top', offset: 0.04 } }] };
+    tree.components[0]!.children!.push(adjoining);
+    expect(recoveryFit(tree, chute, preset())).toMatchObject({ fits: true, known: false, reason: expect.stringContaining('adjacent bay') });
+    adjoining.children = [];
+    expect(recoveryFit(tree, chute, preset())).toMatchObject({ fits: true, known: true });
+  });
+  it.each(['transition', 'nosecone'] as const)('S7b-5 r3 rejects a pack too large for the %s despite an adjacent obstruction', type => {
+    const { tree, bay, chute } = setup();
+    const prefix = type === 'nosecone' ? 'shoulder' : 'aftShoulder';
+    Object.assign(bay, { type, shape: 'conical', length: 0.3, foreRadius: 0.03, aftRadius: 0.03, thickness: 0.002,
+      [prefix + 'Radius']: 0.028, [prefix + 'Length']: 0.05, [prefix + 'Thickness']: 0.001 });
+    tree.components[0]!.children!.push({ type: 'bodytube', id: 'adjoining', length: 0.2, outerRadius: 0.03,
+      children: [{ type: 'bulkhead', id: 'adjacent-cap', length: 0.01, position: { method: 'top', offset: 0.04 } }] });
+    const bundle = type === 'transition' ? preset({ packedDiameter: 0.1 }) : preset({ packedDiameter: 0.05, packedLength: 0.2 });
+    expect(recoveryFit(tree, chute, bundle)).toMatchObject({ fits: false, known: true });
+  });
+  it('S7b-5 r3 rejects a borrowed span blocked by a fixed bulkhead even with an adjacent intrusion', () => {
+    const { tree, bay, chute } = setup();
+    Object.assign(bay, { length: 0.03, outerRadius: 0.05 });
+    const forward: ComponentNode = { type: 'nosecone', id: 'forward', length: 0.3, aftRadius: 0.05,
+      shape: 'conical', thickness: 0.002, shoulderLength: 0.02, shoulderRadius: 0.048, shoulderThickness: 0.001,
+      children: [{ type: 'bulkhead', id: 'fixed-cap', length: 0.01, position: { method: 'top', offset: 0.25 } }] };
+    tree.components[0]!.children!.unshift(forward);
+    tree.components[0]!.children!.push({ type: 'bodytube', id: 'aft', length: 0.2, outerRadius: 0.05,
+      children: [{ type: 'bulkhead', id: 'adjacent-cap', length: 0.01, position: { method: 'top', offset: -0.02 } }] });
+    expect(recoveryFit(tree, chute, preset())).toMatchObject({ fits: false, known: true });
+    forward.children = [];
+    expect(recoveryFit(tree, chute, preset())).toMatchObject({ fits: true, known: false, reason: expect.stringContaining('adjacent bay') });
+  });
+  it('S7b-5 r3 checks access to a body-tube span wholly inside an adjoining shoulder', () => {
+    const { tree, bay, chute } = setup();
+    Object.assign(bay, { length: 0.065, outerRadius: 0.05 });
+    const nose: ComponentNode = { type: 'nosecone', id: 'forward', length: 0.3, aftRadius: 0.05,
+      shape: 'conical', thickness: 0.002, shoulderLength: 0.06, shoulderRadius: 0.048, shoulderThickness: 0.001,
+      children: [{ type: 'bulkhead', id: 'fixed-cap', length: 0.01, position: { method: 'top', offset: 0.345 } }] };
+    tree.components[0]!.children!.unshift(nose);
+    const bundle = preset({ packedLength: 0.04 });
+    expect(recoveryFit(tree, chute, bundle)).toMatchObject({ fits: false, known: true });
+    nose.children = [];
+    expect(recoveryFit(tree, chute, bundle)).toMatchObject({ fits: true, known: true });
+  });
+  it.each(['transition', 'nosecone'] as const)('S7b-5 rejects a body-tube span borrowed past a fixed %s bulkhead', type => {
+    const { tree, bay, chute } = setup();
+    Object.assign(bay, { length: 0.03, outerRadius: 0.05 });
+    const prefix = type === 'nosecone' ? 'shoulder' : 'aftShoulder';
+    const forward: ComponentNode = { type, id: 'forward', length: 0.3, aftRadius: 0.05, foreRadius: 0.05,
+      shape: 'conical', thickness: 0.002, foreShoulderLength: 0.02, foreShoulderRadius: 0.048,
+      foreShoulderThickness: 0.001, foreShoulderCapped: true,
+      [prefix + 'Length']: 0.02, [prefix + 'Radius']: 0.048, [prefix + 'Thickness']: 0.001,
+      children: [{ type: 'bulkhead', id: 'fixed-cap', length: 0.01, position: { method: 'top', offset: 0.25 } }] };
+    tree.components[0]!.children!.unshift(forward);
+    expect(recoveryFit(tree, chute, preset())).toMatchObject({ fits: false, known: true });
+    forward.children = [];
+    expect(recoveryFit(tree, chute, preset())).toMatchObject({ fits: true, known: true });
+  });
   it('ROUND-F enters an expanding transition through its wide aft shoulder', () => {
     const { tree, bay, chute } = setup();
     Object.assign(bay, { type: 'transition', length: 0.3, foreRadius: 0.03, aftRadius: 0.08,
@@ -1740,6 +1850,14 @@ describe('K5 packed bay fit', () => {
       position: { method: 'top', offset: 0 } });
     expect(recoveryFit(tree, chute, preset())).toMatchObject({ fits: true, known: true,
       packingNote: 'Allow room for Shared item sharing this bay.' });
+  });
+
+  it('S7b-g4 displays a shared bay part name on one line with format controls visible', () => {
+    const { tree, bay, chute } = setup();
+    bay.children!.push({ type: 'shockcord', id: 'soft', name: 'Cord\u202e A\u200b\nB',
+      position: { method: 'top', offset: 0.01 } });
+    expect(recoveryFit(tree, chute, preset()).packingNote)
+      .toBe('Allow room for Cord[U+202E] A[U+200B]B sharing this bay.');
   });
 
   it('ROUND3 fits beside an adjacent overhanging coupler and bulkhead, unverified only without free length', () => {

@@ -2,7 +2,7 @@ import type { StaticInfo } from '@online-openrocket/engine';
 import { fmtSi, type UnitSelection } from '../prefs/units.js';
 import { escapeXml } from './xmlUtil.js';
 import { formatStability, hasAerodynamicForce, hasLoadedCg, shownCp } from './simReport.js';
-import { downloadBlob as saveBlob } from './saveFile.js';
+import { downloadBlob as saveBlob, type ExportReceipt } from './saveFile.js';
 
 /**
  * 2D/3D image + model export with a data header (issue 2026-08-11a).
@@ -17,7 +17,7 @@ export interface ExportData {
   name: string;
   info: StaticInfo | null;
   units: UnitSelection;
-  /** Full span diameter incl. fins/pods (m) — from the 2D view's measure. */
+  /** Measured transverse span including fins and pods (m). */
   spanM?: number;
   withMotors: boolean;
   omittedMotors?: readonly string[];
@@ -281,7 +281,7 @@ export function snapshotWithHeader(glCanvas: HTMLCanvasElement, d: ExportData, f
  * would have been invisible. This is the image-specific one: it defaults a bare
  * string to `image/svg+xml` and labels the picker "Image".
  */
-export async function downloadImage(blob: Blob | string, filename: string): Promise<void> {
+export async function downloadImage(blob: Blob | string, filename: string, onFallback?: ExportReceipt): Promise<void> {
   const b = typeof blob === 'string' ? new Blob([blob], { type: 'image/svg+xml' }) : blob;
-  await saveBlob(b, filename, 'Image');
+  await saveBlob(b, filename, 'Image', onFallback);
 }

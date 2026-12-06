@@ -114,5 +114,6 @@ export function piecesToStl(pieces: Piece[], name: string): Uint8Array {
       soup.push(a.getX(i), a.getY(i), a.getZ(i));
     }
   }
+  if (!soup.length) throw new Error('Nothing to export — the design has no external components.');
   return writeStl(soup, name);
 }

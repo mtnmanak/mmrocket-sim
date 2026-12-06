@@ -1020,6 +1020,8 @@ it('does not hide a nonfinite impulse integral as threshold roundoff', () => {
 // W1B r2: BatchSimulate 24 -> 23 removes "outside" from mount-picker guidance.
 // The rendered omission test verifies the picker copy. The change concerns
 // which mounts are included in the sweep.
+// W2K S7b-b2: RecoverySizingPanel 17 -> 18 adds the higher-chute apogee
+// disclosure. recoverySizing.test covers unknown, below, equal and above the trigger.
 it('requires inventory review and a boundary case or scope exemption for new producers', () => {
   const appCensus: Record<string, number> = { ...reviewedCensus.app };
   delete appCensus['services/motorLinkOpen.ts'];
@@ -1031,7 +1033,6 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'App.tsx': reviewedCensus.app['App.tsx'] - 2,
     'components/RecentDesignsDialog.tsx': reviewedCensus.app['components/RecentDesignsDialog.tsx'] - 1,
     'components/ScreenModeSwitch.tsx': 1,
-    'components/RecoverySizingPanel.tsx': reviewedCensus.app['components/RecoverySizingPanel.tsx'] - 1,
     // S8-b2 labels estimated bores and selects the narrowest measured target.
     // Motor-selection tests retain the existing measured diameter limit.
     'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1,

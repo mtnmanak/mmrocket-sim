@@ -14,7 +14,7 @@ import { num } from '../tree/nodeNum.js';
 import { captureStageMass } from './stageMassOverrides.js';
 import {
   includedMotorOf, namesSameMotor, OVERRIDE_INCLUDES_MOTOR, reconcileAllIncludedMotors,
-  reconcileIncludedMotor,
+  reconcileIncludedMotor, STATED_STAGE_FIGURES,
 } from './statedLaunchWeight.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -309,6 +309,15 @@ describe('the refusals — a wrong override is worse than none', () => {
   });
   const motor = (massKg: number, lengthM = 0.3) => ({
     designation: 'M787', launchMassKg: massKg, lengthM, cgXFromFrontM: lengthM / 2,
+  });
+
+  it.each(['M787', 'K550'])('S7b-g6 treats nonfinite stated mass as absent for %s', designation => {
+    const attached = { ...motor(1), designation };
+    const invalid = reconcileIncludedMotor(marked({ overrideMass: Infinity }), 'bt', attached, TEXT)!;
+    const absent = reconcileIncludedMotor(marked({ overrideMass: undefined }), 'bt', attached, TEXT)!;
+    expect(invalid.note).toBe(absent.note);
+    expect(invalid.tree.components[0]!['overrideMass']).toBeUndefined();
+    expect(invalid.tree.components[0]![STATED_STAGE_FIGURES]).toEqual(absent.tree.components[0]![STATED_STAGE_FIGURES]);
   });
 
   it('clears both overrides when the motor weighs as much as the whole stage', () => {

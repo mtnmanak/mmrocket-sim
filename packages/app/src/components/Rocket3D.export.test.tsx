@@ -7,7 +7,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
-import { downloadImage } from '../services/schematicExport.js';
+import { INITIAL_UNITS } from '../prefs/units.js';
+import { onExportDownloadFallback } from '../services/saveFile.js';
+import { dataHeaderLines, downloadImage, snapshotWithHeader } from '../services/schematicExport.js';
 import { Rocket3D } from './Rocket3D.js';
 
 /**
@@ -229,6 +231,60 @@ const startExport = () => {
 };
 
 describe('the 3D image export', () => {
+  it('S1d-b8 r3 reports a 3D fallback to the design that started encoding', async () => {
+    const receipts: string[][] = [[], []];
+    let documentGeneration = 0;
+    const unsubscribe = onExportDownloadFallback(() => {
+      const captured = documentGeneration;
+      return message => receipts[captured]!.push(message);
+    });
+    const actual = await vi.importActual<typeof import('../services/schematicExport.js')>('../services/schematicExport.js');
+    vi.mocked(downloadImage).mockImplementationOnce(actual.downloadImage);
+    const picker = vi.fn(async () => ({
+      name: 'Test_rocket-3d.png',
+      createWritable: async () => ({ write: async () => { throw new Error('disk full'); }, close: async () => {} }),
+    }));
+    vi.stubGlobal('isSecureContext', true);
+    vi.stubGlobal('showSaveFilePicker', picker);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      mount(false);
+      const done = startExport();
+      expect(picker).not.toHaveBeenCalled();
+      documentGeneration++;
+      act(() => root.render(<PrefsProvider><Rocket3D tree={TREE} info={null}
+        exportData={{ name: 'Replacement' } as never} /></PrefsProvider>));
+      await act(async () => { finishEncode(new Blob(['png'], { type: 'image/png' })); await done; });
+      expect(picker).toHaveBeenCalledOnce();
+      expect(click).toHaveBeenCalledOnce();
+      expect(receipts[0]).toEqual([expect.stringContaining('disk full')]);
+      expect(receipts[1]).toEqual([]);
+    } finally {
+      unsubscribe();
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+  it.each([
+    { label: 'rotated fins', finned: true, diameter: 0.04, spanMm: 100 },
+    { label: 'an oversized loaded motor', finned: false, diameter: 0.024, spanMm: 24 },
+  ])('S7c-b4 r3 reports the exterior radial span with $label', async ({ finned, diameter, spanMm }) => {
+    const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [
+      { type: 'bodytube', id: 'b', motorMount: true, length: 0.3, outerRadius: diameter / 2, children: finned
+        ? [{ type: 'trapezoidfinset', id: 'fins', finCount: 4, rotation: Math.PI / 4,
+          rootChord: 0.08, tipChord: 0.04, height: 0.03, thickness: 0.003 }]
+        : [] },
+    ] }] };
+    const exportData = { name: 'Span test', withMotors: !finned, units: { ...INITIAL_UNITS, length: 'mm' as const },
+      info: { length: 0.3, refDiameter: diameter, mass: 0.1, massEmpty: 0.06 } as StaticInfo, appVersion: 'test' };
+    act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} exportData={exportData}
+      motors={finned ? undefined : { b: { diameter: 0.029, length: 0.07 } }} /></PrefsProvider>));
+    const done = startExport();
+    await act(async () => { finishEncode(new Blob(['x'])); await done; });
+    const [, header] = vi.mocked(snapshotWithHeader).mock.lastCall!;
+    const printedSpan = dataHeaderLines(header)[1]!.match(/span ([\d.]+) mm$/)?.[1];
+    expect(Number(printedSpan)).toBeCloseTo(spanMm, 0);
+  });
   it('J4 r4 retains both live marker systems for an unresolved imported reference', () => {
     const info = { mass: 0.1, cg: 0.2, cp: 0.3, cna: 2, stabilityCalibers: 2, refDiameter: 0.05, length: 0.4 } as never;
     act(() => root.render(<PrefsProvider><Rocket3D tree={TREE} info={info}

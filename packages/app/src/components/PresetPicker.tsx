@@ -11,7 +11,7 @@ import {
 } from '../services/presets.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { fmtSig, siToUi } from '../prefs/units.js';
-import { downloadBlob } from '../services/saveFile.js';
+import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
 import { sessionDebugLog } from '../services/sessionDebugLog.js';
 import { numOpt } from '../tree/nodeNum.js';
 import { canopyCdA } from '../services/recoverySizing.js';
@@ -181,9 +181,17 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
 
   const exportCsv = async () => {
     setNote(null);
+    const receiveOutside = captureExportDownloadFallback();
     try {
       await downloadBlob(new Blob([presetsToCsv(rows)], { type: 'text/csv' }),
-        `presets-${kind}.csv`, 'Comma-separated values');
+        `presets-${kind}.csv`, 'Comma-separated values', receipt => {
+          if (!dialogRef.current) {
+            receiveOutside(receipt);
+            return;
+          }
+          setNoteTier('caution');
+          setNote(receipt);
+        });
     } catch (e) {
       setNoteTier('danger');
       setNote(`Parts export failed: ${noteText(e instanceof Error ? e.message : String(e))}`);

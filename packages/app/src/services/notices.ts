@@ -6,7 +6,7 @@ import type { MountMotor } from '../model/design.js';
 import { nozzleOversize, nozzleOversizeText } from './nozzleCheck.js';
 import { fmtStepS } from './orkFile.js';
 import { runCapNote } from './simStore.js';
-import { isImpulseNote } from './thrustcurve.js';
+import { cachedCurveFallbackNote, isImpulseNote } from './thrustcurve.js';
 import { isLegacyPositionNote, legacyPositionNote, pendingLegacyPositions } from './legacyPositionCheck.js';
 import type { NoteGroup } from './importNotes.js';
 
@@ -114,6 +114,8 @@ export interface NoticeDismissers {
 export function curveNotes(assigned: NoticeInput['assigned']): { id: string; text: string }[] {
   const out: { id: string; text: string }[] = [];
   for (const [mountId, mm] of assigned) {
+    const fallback = cachedCurveFallbackNote(mm.spec);
+    if (fallback) out.push({ id: `curve-cache:${mountId}`, text: fallback });
     // Restored metadata is untrusted, even when the motor itself is readable
     // (audit 2026-10-11, S7d-2).
     const raw = (mm.spec as { curveRepairs?: unknown }).curveRepairs;

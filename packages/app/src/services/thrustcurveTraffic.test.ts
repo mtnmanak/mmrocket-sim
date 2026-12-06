@@ -13,7 +13,7 @@ let db: typeof import('./motorDb.js');
 let traffic: typeof import('./thrustcurveTraffic.js');
 let motor: TcMotor;
 let noCurveMotor: TcMotor;
-const KEY = 'online-openrocket.no-curve.v1';
+const KEY = 'online-openrocket.no-curve.v2';
 const samples = [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 12 }, { time: 1, thrust: 0 }];
 // Catalogue refreshes must preserve the ordering these retry cases exercise.
 const daysAfter = (date: string, days: number): string => new Date(Date.parse(date) + days * 86_400_000).toISOString();
@@ -200,12 +200,21 @@ it.each([-1, 0, 1])('legacy retries survive a bundle refreshed cutover %i days',
   }
 });
 
-it('remembers an answer whose only requested file has one sample', async () => {
+it('keeps an answer whose only requested file has one sample out of the absence cache', async () => {
   const fetcher = vi.fn(async () => response({ results: [{ motorId: motor.motorId, samples: [{ time: 0.1, thrust: 5 }] }] }));
   vi.stubGlobal('fetch', fetcher);
-  expect(await miss(tc.fetchMotorSpec(motor, 5))).toBeInstanceOf(tc.NoPublishedCurveError);
-  expect(await miss(tc.fetchMotorSpec(motor, 5))).toBeInstanceOf(tc.NoPublishedCurveError);
-  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect((await miss(tc.fetchMotorSpec(motor, 5))).message).toContain('cannot be simulated');
+  expect(localStorage.getItem(KEY)).toBeNull();
+  expect((await miss(tc.fetchMotorSpec(motor, 5))).message).toContain('cannot be simulated');
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('S1c-7 does not treat a legacy negative cache entry as evidence of absence', async () => {
+  localStorage.setItem('online-openrocket.no-curve.v1', JSON.stringify({ [motor.motorId]: db.MOTOR_DB_DATE }));
+  const fetcher = vi.fn(async () => response({ results: [{ motorId: motor.motorId, samples }] }));
+  vi.stubGlobal('fetch', fetcher);
+  await expect(tc.fetchMotorSpec(motor, 5)).resolves.toBeDefined();
+  expect(fetcher).toHaveBeenCalledOnce();
 });
 
 it.each([

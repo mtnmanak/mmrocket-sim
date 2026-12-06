@@ -7,7 +7,7 @@ import { setSwRegistration } from './services/versionCheck.js';
 import { offlineStatus } from './services/offlineStatus.js';
 import { installFatalErrorBar } from './services/fatalErrorBar.js';
 import { sessionDebugLog, startSessionDebugCapture } from './services/sessionDebugLog.js';
-import { saveFile } from './services/saveFile.js';
+import { exportDownloadFallbackNote, saveFile } from './services/saveFile.js';
 import { startCatalogueAutoCheck } from './services/catalogueAutoCheck.js';
 import { isPageUntouched, otherTabsOpen, startSwUpdate, swUpdate } from './services/swUpdate.js';
 import { pageActivity } from './services/pageActivity.js';
@@ -68,10 +68,11 @@ if (import.meta.hot) import.meta.hot.dispose(() => { stopDebugCapture(); stopWor
 // C-H3 is now integrated: keep the global error action independent of React.
 const fatalErrors = installFatalErrorBar({ downloadSessionDebugLog: async () => {
   sessionDebugLog.record('debug-log-download');
-  await saveFile(sessionDebugLog.text(), {
+  const outcome = await saveFile(sessionDebugLog.text(), {
     suggestedName: 'mmrocket-sim-session-debug.txt', mime: 'text/plain;charset=utf-8',
     extensions: ['.txt'], description: 'Session debug log',
   });
+  return exportDownloadFallbackNote(outcome);
 } });
 import.meta.hot?.dispose(fatalErrors);
 

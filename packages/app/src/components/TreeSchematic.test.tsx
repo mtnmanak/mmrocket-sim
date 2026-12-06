@@ -2,11 +2,11 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RocketTree, StaticInfo } from '@online-openrocket/engine';
+import type { ComponentNode, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { calloutLayout, TreeSchematic } from './TreeSchematic.js';
 import { EXPORT_VARS, schematicSvg } from '../services/schematicExport.js';
 import * as schematicExport from '../services/schematicExport.js';
-import { INITIAL_UNITS } from '../prefs/units.js';
+import { fmtSi, INITIAL_UNITS } from '../prefs/units.js';
 
 /**
  * CG/CP leader-line callouts (S2): dashed leaders from the centerline markers
@@ -612,4 +612,34 @@ describe('the 2D export filename', () => {
     expect(savedAs('WM Goblin')).toBe('WM_Goblin-2d.svg');
     expect(savedAs('Ракета')).toBe('rocket-2d.svg');
   });
+});
+
+it.each([
+  { count: 2, rotation: Math.PI / 4, roll: Math.PI / 4, span: 40, holes: false },
+  { count: 3, rotation: 0, roll: 0, span: 82.5, holes: false },
+  { count: 0, rotation: 0, roll: 0, span: 40, holes: true },
+])('S7c-b4 writes a $span mm span for $count tube fins and holes=$holes', async ({ count, rotation, roll, span, holes }) => {
+  const body: RocketTree['components'][number] = { id: 'body', type: 'bodytube', length: 0.3, outerRadius: 0.02,
+    children: holes
+      ? [{ id: 'vents', type: 'tubehole' as ComponentNode['type'], holeCount: 4, holeDiameter: 0.001 }]
+      : [{ id: 'tubes', type: 'tubefinset', finCount: count, rotation, length: 0.08, outerRadius: 0.015 }] };
+  const info = { ...infoOf(1.5), refDiameter: 0.04 };
+  const drawing: RocketTree = { components: [{ id: 'stage', type: 'stage', children: [body] }] };
+  const exportData = { name: 'Tube test', info, withMotors: false, appVersion: 'test', units: { ...INITIAL_UNITS, length: 'mm' as const } };
+  const download = vi.spyOn(schematicExport, 'downloadImage').mockResolvedValue(undefined);
+  const image = new Blob([], { type: 'image/png' });
+  const raster = vi.spyOn(schematicExport, 'svgToImage').mockResolvedValue(image);
+  try {
+    mount(info, { tree: drawing, roll, exportData });
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('⬇ SVG'))!.click());
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('⬇ Image'))!.click());
+    await act(async () => [...host.querySelectorAll('button')].find(b => /px wide$/.test(b.title))!.click());
+    const header = `span ${fmtSi('length', 'mm', span / 1000, 3)} mm`;
+    expect(String(download.mock.calls[0]![0]).match(/max diameter [^<]+/)?.[0]).toContain(header);
+    expect(raster.mock.calls[0]![0].match(/max diameter [^<]+/)?.[0]).toContain(header);
+    expect(download.mock.calls[1]![0]).toBe(image);
+  } finally {
+    raster.mockRestore();
+    download.mockRestore();
+  }
 });

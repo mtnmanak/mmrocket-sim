@@ -14,7 +14,7 @@ import {
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { reconcileLegacyPadMass, type PadMassText } from './padMassReconcile.js';
-import { changedSinceRun, designMatchKeyOf, physicsRevisionsFor, requiresPhysicsRevision, runMatchesDesign, type SimRun } from './simReport.js';
+import { changedSinceRun, designMatchKeyOf, physicsRevisionsFor, requiresPhysicsRevision, runMatchesDesign, shortHash, PHYSICS_REVISION, type SimRun } from './simReport.js';
 import type { HardwareMassResult } from './hardwareMass.js';
 import { withFlownNozzles } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
@@ -211,6 +211,34 @@ describe('provenanceKeyOf', () => {
     expect(affected({ ...input, refusedMountIds: ['b'] })).toBe(false);
     expect(affected({ ...input, assigned: [assigned[0]!, ['b', { ...motor('B'), ignition: { event: 'unknown' as never, delay: 0 } }]] })).toBe(false);
     expect(affected({ ...input, assigned: [assigned[0]!, ['b', { ...motor('B'), ignition: { event: 'never', delay: 0 } }]] })).toBe(true);
+  });
+  it.each([4, 1])('S7b-g2 invalidates old equal-exit runs across automatic and typed with %s firing copies', firingCopies => {
+    const raw: RocketTree = { components: [{ type: 'stage', id: 'stage', children: [
+      { type: 'podset', id: 'ring', instanceCount: firingCopies, children: [
+        { type: 'innertube', id: 'lit', motorMount: true },
+      ] },
+      { type: 'innertube', id: 'unlit', motorMount: true },
+    ] }] };
+    const assigned: [string, MountMotor][] = [['lit', testMotor(false, 5)],
+      ['unlit', { ...testMotor(false, 5), ignition: { event: 'never', delay: 0 } }]];
+    const build = () => withFlownNozzles(raw, stageMotors(raw, assigned), () => 0.01).tree;
+    const key = (tree: RocketTree) => provenanceKeyOf({ tree, assigned, physicsKey: physicsKeyOf(tree.components),
+      hardwareDeltaKg: 0, launch: DEFAULT_CONDITIONS, aero: AERO });
+    const automatic = build();
+    raw.components[0]!['nozzleExitDiameter'] = Math.sqrt(firingCopies) * 0.01;
+    const typed = build();
+    expect(automatic.components[0]!['nozzleExitDiameter']).toBe(typed.components[0]!['nozzleExitDiameter']);
+    const oldDesignKey = shortHash(physicsKeyOf(automatic.components));
+    expect(oldDesignKey).toBe(shortHash(physicsKeyOf(typed.components)));
+    expect(key(automatic).designKey).not.toBe(key(typed).designKey);
+    const [flown, changed] = firingCopies === 4 ? [automatic, typed] : [typed, automatic];
+    const run = { ...key(flown), aeroModel: 'classic', rogersKbf: true, physicsRevision: PHYSICS_REVISION,
+      nozzleStages: ['stage'], delayResolution: testResolution(assigned, [5, 5]),
+    } as unknown as SimRun;
+    const oldRun = JSON.parse(JSON.stringify({ ...run, designKey: oldDesignKey })) as SimRun;
+    expect(changedSinceRun(run, key(flown))).toEqual([]);
+    expect(changedSinceRun(oldRun, key(changed))).toEqual(['the design']);
+    expect(runMatchesDesign(oldRun, key(changed))).toBe(false);
   });
   it('R7: compares only installed delay policies while retaining refused motors in the persisted key', () => {
     const assigned: [string, MountMotor][] = [['m-sus', testMotor()], ['m-boo', testMotor(false, 5)]];

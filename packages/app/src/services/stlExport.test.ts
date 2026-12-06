@@ -116,6 +116,11 @@ describe('solidToStl', () => {
 });
 
 describe('piecesToStl', () => {
+  it('S7c-9 refuses an empty design and an inner-only model', () => {
+    expect(() => piecesToStl([], 'New rocket')).toThrow('Nothing to export');
+    expect(() => piecesToStl([{ key: 'inner', color: '', geometry: new THREE.BoxGeometry(), innerGlass: true }], 'Inner only'))
+      .toThrow('Nothing to export');
+  });
   it('bakes a piece translation into the emitted vertices (mm)', () => {
     const pieces: Piece[] = [{
       key: 'box',
