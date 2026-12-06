@@ -6,7 +6,7 @@ import { useRovingRows } from './useRovingRows.js';
 import type { ComponentNode, ComponentType } from '@online-openrocket/engine';
 import {
   KIND_FOR_TYPE, MAX_PRESET_CSV_BYTES, PRESET_CSV_SIZE_CAUTION, csvToPresets, loadBundledPresets, loadCustomPresets, loadPresets, materialTypeFor, presetPatch,
-  presetsToCsv, exactCustomPreset, mergeCustomPresetImport, saveCustomPresets, customPresetId, bundledPresetLinkCheck,
+  presetsToCsv, mergeCustomPresetImport, saveCustomPresets, bundledPresetLinkCheck,
   editCustomPresets, CUSTOM_PRESETS_BACKED_UP, CUSTOM_PRESETS_BACKUP_FAILED, CUSTOM_PRESETS_UNREADABLE, type Preset,
 } from '../services/presets.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
@@ -17,7 +17,7 @@ import { numOpt } from '../tree/nodeNum.js';
 import { canopyCdA } from '../services/recoverySizing.js';
 import { Modal } from './Modal.js';
 import { CHUNK_LOAD_GUIDANCE, isChunkLoadError } from '../services/lazyLoadFailure.js';
-import { noteText } from '../services/noteField.js';
+import { noteField, noteText } from '../services/noteField.js';
 
 const ROW_CAP = 300;
 const MY_PARTS_FILTER_KEY = 'online-openrocket.preset-my-parts-only.v1';
@@ -252,39 +252,41 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
         return !badMaterial && !badLineMaterial;
       });
       let firstBundleProblem: string | undefined;
-      let good = valid;
+      let eligible = valid;
       if (valid.length > 0) {
         const checkBundled = bundledPresetLinkCheck(await loadBundledPresets());
         if (generation !== importGeneration.current) return;
-        good = valid.filter(p => {
+        eligible = valid.filter(p => {
           const conflict = checkBundled(p);
           firstBundleProblem ??= conflict;
           return !conflict;
         });
       }
-      const dropped = parsed.length - good.length;
+      const dropped = parsed.length - eligible.length;
+      const { rows: good, canReplace, conflicts, importError } = mergeCustomPresetImport(loadCustomPresets(), eligible);
+      if (conflicts.length) {
+        const identities = conflicts.map(({ kind, manufacturer, partNo }) =>
+          `${noteField(kind)}, ${noteField(manufacturer)}, ${noteField(partNo)}`);
+        cautions.push(`CSV rows skipped for repeated part identities (${identities.join('; ')}). Any stored rows for these identities were kept. Give the definitions distinct part numbers and import again.`);
+      }
       const droppedNote = (dropped > 0
         ? ` ${dropped} row(s) skipped. ${[firstMaterialProblem, firstLineMaterialProblem, firstBundleProblem].filter(Boolean).join(' ')}`
         : '') + (cautions.length ? ` ${cautions.join('\n')}` : '');
       if (good.length === 0) {
         sessionDebugLog.record('import-failed', new Error('No valid preset rows found.'));
-        if (firstBundleProblem) setNoteTier('caution');
+        if (firstBundleProblem || cautions.length) setNoteTier('caution');
         setNote(`Nothing imported.${droppedNote}`);
         return;
       }
-      // Imported rows replace custom presets with the same kind+manufacturer+partNo.
-      const { linkError } = mergeCustomPresetImport(loadCustomPresets(), good);
-      if (linkError) {
-        sessionDebugLog.record('import-failed', new Error(linkError));
+      if (importError) {
+        sessionDebugLog.record('import-failed', new Error(importError));
         setNoteTier('caution');
-        setNote(`Nothing imported. ${linkError}`);
+        setNote(`Nothing imported. ${importError}${droppedNote}`);
         return;
       }
-      // The merge above decides the link error; what is written is the RAW
-      // list with the replaced rows out and the import after it, so rows the
-      // reader could not screen survive (audit S7-3).
-      const replaced = new Set(good.map(customPresetId));
-      const next = editCustomPresets((p) => replaced.has(customPresetId(p)), good);
+      // Only accepted rows can replace a stored part. Write the raw list so
+      // rows the reader could not screen survive (audit S7-3).
+      const next = editCustomPresets(canReplace, good);
       if (!next) {
         sessionDebugLog.record('import-failed', new Error('Preset storage could not be read.'));
         setNoteTier('caution');
@@ -355,10 +357,24 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
 
   const deletePart = () => {
     if (!deleting || bundledRows.has(deleting)) return;
-    const keep = editCustomPresets((p) => exactCustomPreset(p, deleting));
+    // Both rows went through the same storage reader. Match the full row so
+    // another definition with the same part number survives. Identical copies
+    // are interchangeable, so remove just one match.
+    const selected = JSON.stringify(deleting);
+    let removed = false;
+    const keep = editCustomPresets((p) => {
+      if (removed || JSON.stringify(p) !== selected) return false;
+      removed = true;
+      return true;
+    });
     setNoteTier('caution');
     if (!keep) {
       setNote(`Could not delete My part. ${CUSTOM_PRESETS_UNREADABLE}`);
+      setDeleting(null);
+      return;
+    }
+    if (!removed && !keep.backedUp) {
+      setNote('Could not delete My part because the stored row has changed. Close and reopen the picker to see the current list.');
       setDeleting(null);
       return;
     }
@@ -521,4 +537,3 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
     </div>
   );
 }
-import { noteField } from '../services/noteField.js';

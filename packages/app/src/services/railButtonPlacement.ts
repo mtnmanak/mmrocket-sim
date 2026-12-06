@@ -1,6 +1,7 @@
 import { noticeEqual } from '../prefs/units.js';
 import type { ComponentNode, ComponentPosition } from '@online-openrocket/engine';
 import { axialLength, offsetForStart, positionOf, startFromPosition } from '../tree/position.js';
+import { num } from '../tree/nodeNum.js';
 
 /**
  * One-shot AUTO-PLACE for a rail button (Eric, 2026-08-31b): two buttons, the
@@ -17,10 +18,11 @@ import { axialLength, offsetForStart, positionOf, startFromPosition } from '../t
 
 /** How far forward of the rocket's aft end the aft button goes: "about an inch". */
 export const RAIL_BUTTON_AFT_GAP = 0.0254;
-/** Two buttons closer than this (m) collide; the pair needs strictly more. */
-const MIN_SPACING = 0.02;
+/** Auto-place's minimum center spacing (m), even for a small button. */
+export const RAIL_BUTTON_MIN_SPACING = 0.02;
 /** Station tolerance (m) for "on this tube". */
 const EPS = 1e-9;
+const outsideDiameter = (button: ComponentNode): number => num(button, 'outerDiameter', 0.0097);
 
 export interface RailButtonPlacement {
   /** Whole-rocket stations (m from the nose tip) the forward and aft buttons want. */
@@ -75,12 +77,15 @@ export function railButtonPlacement(button: ComponentNode, at: {
   const parentStart = (at.positionX ?? 0) - startFromPosition(pos, childLen, at.parentLength);
   const parentEnd = parentStart + at.parentLength;
   const fits = fwdX >= parentStart - EPS && aftX <= parentEnd + EPS;
+  const separation = aftX - fwdX;
+  // Each button extends half its outside diameter along the rocket axis.
+  const minSpacing = Math.max(RAIL_BUTTON_MIN_SPACING, outsideDiameter(button));
   return {
     fwdX, aftX, parentStart, parentEnd, fits,
-    feasible: aftX - fwdX > MIN_SPACING && !noticeEqual(aftX - fwdX, MIN_SPACING) && fits, // buttons must not collide
+    feasible: fits && separation > minSpacing && !noticeEqual(separation, minSpacing),
     patch: {
       instanceCount: 2,
-      instanceSeparation: aftX - fwdX,
+      instanceSeparation: separation,
       position: {
         method: pos.method,
         offset: offsetForStart(pos.method, fwdX - parentStart, childLen, at.parentLength),
@@ -90,7 +95,7 @@ export function railButtonPlacement(button: ComponentNode, at: {
 }
 
 /** Which rule placed a NEW rail button's pair — see {@link newRailButtonPair}. */
-export type NewPairRule = 'auto-place' | 'tube-middle' | 'tube-quarters';
+export type NewPairRule = 'auto-place' | 'tube-middle' | 'tube-quarters' | 'tube-ends';
 
 /**
  * How many times {@link newRailButtonPair} presses Auto-place at most, and the
@@ -137,17 +142,14 @@ const NEW_PAIR_SETTLED_M = 1e-7;
  *     is placed on the TUBE alone, deterministically:
  *     'tube-middle' — forward button at the tube's middle, aft one an inch
  *       forward of the tube's aft end, whenever that leaves them more than
- *       auto-place's 20 mm apart (a tube longer than 90.8 mm);
+ *       auto-place's minimum spacing (20 mm for a default button);
  *     'tube-quarters' — on a shorter tube, at its quarter and three-quarter
- *       points: half the tube apart, both on it. The kernel counts two buttons
- *       as separate stations once they are more than 0.5 mm apart
- *       (SimulationStatus.secondStation), so this guides on any tube over 1 mm.
+ *       points, if half the tube's length clears the button diameter;
+ *     'tube-ends' — otherwise put the centers at the ends to maximize spacing.
  *
- * Known limit (review, 2026-09-30): on a degenerate tube the fallback pair is not
- * a real pair — length 0 puts both buttons at one station (it flies as
- * 'single-button'), and below about 20 mm the two 9.7 mm buttons overlap. No
- * buildable rocket carries its rail buttons on such a tube; the kernel flies the
- * part either way and the launch report says when a line cannot guide.
+ * On a tube shorter than the button diameter, even the widest placement
+ * overlaps. Length 0 puts both buttons at one station — the kernel treats
+ * stations within 0.5 mm as a single station (SimulationStatus.secondStation).
  */
 export function newRailButtonPair(
   button: ComponentNode,
@@ -171,11 +173,13 @@ export function newRailButtonPair(
   const pos = positionOf(button);
   const childLen = axialLength(button);
   const len = Number.isFinite(parentLength) && parentLength > 0 ? parentLength : 0;
-  const middle = len - RAIL_BUTTON_AFT_GAP - len / 2 > MIN_SPACING;
-  const fwd = middle ? len / 2 : len / 4;
-  const aft = middle ? len - RAIL_BUTTON_AFT_GAP : (3 * len) / 4;
+  const diameter = outsideDiameter(button);
+  const middle = len - RAIL_BUTTON_AFT_GAP - len / 2 > Math.max(RAIL_BUTTON_MIN_SPACING, diameter);
+  const quarters = len / 2 > diameter;
+  const fwd = middle ? len / 2 : quarters ? len / 4 : 0;
+  const aft = middle ? len - RAIL_BUTTON_AFT_GAP : quarters ? (3 * len) / 4 : len;
   return {
-    rule: middle ? 'tube-middle' : 'tube-quarters',
+    rule: middle ? 'tube-middle' : quarters ? 'tube-quarters' : 'tube-ends',
     presses: 0,
     patch: {
       instanceCount: 2,

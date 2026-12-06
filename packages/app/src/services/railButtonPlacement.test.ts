@@ -78,6 +78,18 @@ describe('railButtonPlacement', () => {
     expect(at(0.1 - 5e-10).fits).toBe(true);
     expect(at(0.1 - 5e-9).fits).toBe(false);
   });
+
+  it('S7b-b6 refuses a 25 mm gap between 30 mm buttons on the same tube', () => {
+    const large = { ...button(), outerDiameter: 0.03 };
+    const at = (cg: number) => railButtonPlacement(large, {
+      rocketLength: 1.1, cg, positionX: STATION.middle, parentLength: 1,
+    });
+    const overlapping = at(1.0496);
+    expect(overlapping.fits).toBe(true);
+    expect(overlapping.patch.instanceSeparation).toBeCloseTo(0.025, 12);
+    expect(overlapping.feasible).toBe(false);
+    expect(at(1.0436).feasible).toBe(true);
+  });
 });
 
 /**

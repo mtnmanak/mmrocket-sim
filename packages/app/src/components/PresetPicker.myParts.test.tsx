@@ -5,8 +5,9 @@ import { afterEach, onTestFinished, beforeAll, beforeEach, describe, expect, it,
 import { PresetPicker } from './PresetPicker.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import {
-  componentToPreset, csvToPresets, editCustomPresets, loadBundledPresets, loadCustomPresets, presetsToCsv, saveCustomPresets, type Preset,
+  applyPresetLinks, componentToPreset, csvToPresets, editCustomPresets, loadBundledPresets, loadCustomPresets, loadPresets, presetsToCsv, saveCustomPresets, type Preset,
 } from '../services/presets.js';
+import type { ComponentNode } from '@online-openrocket/engine';
 import { downloadBlob } from '../services/saveFile.js';
 import * as presets from '../services/presets.js';
 
@@ -93,6 +94,98 @@ describe('M2.3 My parts picker', () => {
     expect(host.textContent).toContain('Imported 1 preset(s)');
     expect(host.querySelector('.message-caution')?.textContent).toMatch(/row 3.*M1.*length/);
     expect(host.textContent).not.toContain('No parts were imported');
+  });
+  it('S7c-6 refuses repeated exact preset identities before replacing stored parts', async () => {
+    const stored = { ...CUSTOM, manufacturer: 'ACME', partNo: 'BT-1', outsideDiameter: 0.04 };
+    saveCustomPresets([stored]);
+    await render();
+    await importCsv('kind,manufacturer,partNo,outsideDiameter\nBodyTube,ACME,BT-1,0.05\nBodyTube,ACME,BT-1,0.025\n');
+    expect(loadCustomPresets()).toEqual([stored]);
+    const caution = host.querySelector('.message-caution')?.textContent;
+    expect(caution).toContain('BodyTube, ACME, BT-1');
+    expect(caution).toContain('distinct part numbers');
+  });
+  it('S7c-6 r2 restores valid rows from a complete legacy backup and reports each conflict', async () => {
+    const first = { ...CUSTOM, manufacturer: 'ACME', partNo: 'BT-1', outsideDiameter: 0.05 };
+    const second = { ...first, outsideDiameter: 0.025 };
+    const another = { ...first, partNo: 'BT-2' };
+    const stored = { ...first, outsideDiameter: 0.04 };
+    saveCustomPresets([first, second, another, { ...another, outsideDiameter: 0.06 }, CUSTOM]);
+    await render();
+    act(() => toggle().click());
+    act(() => button('⬇ CSV').click());
+    const backup = await vi.mocked(downloadBlob).mock.calls[0]![0].text();
+    expect(csvToPresets(backup)).toHaveLength(5);
+    saveCustomPresets([stored]);
+    await importCsv(backup);
+    expect(loadCustomPresets()).toEqual([stored, CUSTOM]);
+    const caution = host.querySelector('.message-caution')?.textContent;
+    expect(caution).toContain('Imported 1 preset(s)');
+    expect(caution).toContain('BodyTube, ACME, BT-1');
+    expect(caution).toContain('BodyTube, ACME, BT-2');
+    expect(caution).toContain('distinct part numbers');
+  });
+  it('S7c-6 r2 restores a spelling variant without replacing the stored exact conflict', async () => {
+    const stored = { ...CUSTOM, partNo: 'T1', outsideDiameter: 0.04 };
+    const variant = { ...CUSTOM, partNo: 'T-1' };
+    saveCustomPresets([stored]);
+    await render();
+    await importCsv(presetsToCsv([{ ...stored, outsideDiameter: 0.05 }, variant, { ...stored, outsideDiameter: 0.025 }]));
+    expect(loadCustomPresets()).toEqual([stored, variant]);
+    expect(host.querySelector('.message-caution')?.textContent).toContain('Imported 1 preset(s)');
+  });
+  it.each([false, true])('S7c-6 r2 names the first legacy My parts definition used (own file=%s)', async (ownFile) => {
+    const first = { ...CUSTOM, partNo: 'T1', description: 'Wide tube\u202e', outsideDiameter: 0.05 };
+    const second = { ...first, description: 'Narrow tube', outsideDiameter: 0.025 };
+    saveCustomPresets([first, second]);
+    const node: ComponentNode = { type: 'bodytube', name: 'Main tube' };
+    const notes: string[] = [];
+    expect(applyPresetLinks([{ node, manufacturer: first.manufacturer, partNo: first.partNo }],
+      await loadPresets(), notes, { ownFile })).toBe(1);
+    expect(node['outerRadius']).toBe(ownFile ? undefined : 0.025);
+    expect(notes.join('\n')).toContain('Main tube uses the first My parts definition for My parts T1');
+    expect(notes.join('\n')).toContain('Wide tube[U+202E]');
+    expect(notes.join('\n')).not.toContain('Narrow tube');
+  });
+  it.each(['', 'Same description'])('S7c-6 r3 identifies the chosen CSV row with description %j', async description => {
+    const first = { ...CUSTOM, manufacturer: 'ACME', partNo: 'BT-1', description, outsideDiameter: 0.05 };
+    const second = { ...first, outsideDiameter: 0.025 };
+    saveCustomPresets([{ ...CUSTOM, kind: 'LaunchLug' }, CUSTOM, first, second]);
+    const node: ComponentNode = { type: 'bodytube', name: 'Main tube' };
+    const notes: string[] = [];
+    expect(applyPresetLinks([{ node, manufacturer: first.manufacturer, partNo: first.partNo }],
+      await loadPresets(), notes, {})).toBe(1);
+    expect(node['outerRadius']).toBe(0.025);
+    expect(notes.join('\n')).toContain('row 3 of an unfiltered My parts CSV export in its original order');
+    await render();
+    act(() => toggle().click());
+    act(() => button('⬇ CSV').click());
+    const exported = csvToPresets(await vi.mocked(downloadBlob).mock.calls[0]![0].text());
+    expect(exported[1]).toMatchObject(first);
+  });
+  it('S7c-7 skips unsupported kinds and reports the affected row alongside imported parts', async () => {
+    await render();
+    await importCsv('kind,manufacturer,partNo,outsideDiameter\nBody Tube,ACME,HIDDEN,0.05\nbodytube,ACME,VISIBLE,0.025\n');
+    expect(loadCustomPresets()).toEqual([expect.objectContaining({ kind: 'BodyTube', partNo: 'VISIBLE' })]);
+    expect(host.textContent).toContain('Imported 1 preset(s)');
+    expect(host.querySelector('.message-caution')?.textContent).toMatch(/row 2.*HIDDEN.*Body Tube.*skipped/);
+  });
+  it('S7c-7 r3 displays an unsupported kind caution when the other row has invalid density', async () => {
+    await render();
+    await importCsv('kind,manufacturer,partNo,outsideDiameter,materialName,materialType,materialDensity\n'
+      + 'Body Tube,ACME,HIDDEN,0.05,,,\nBodyTube,ACME,BAD-1,0.05,Fiberglass,BULK,oops\n');
+    expect(loadCustomPresets()).toEqual([]);
+    const caution = host.querySelector('.message-caution')?.textContent;
+    expect(caution).toContain('Nothing imported');
+    expect(caution).toContain('BAD-1');
+    expect(caution).toMatch(/row 2.*HIDDEN.*Body Tube.*skipped/);
+  });
+  it('S7c-b7 refuses a repeated measurement header before replacing stored parts', async () => {
+    saveCustomPresets([{ ...CUSTOM, outsideDiameter: 0.04 }]);
+    await render();
+    await importCsv('kind,manufacturer,partNo,outsideDiameter, outsideDiameter \nBodyTube,My parts,M1,0.050,0.025\n');
+    expect(loadCustomPresets()).toEqual([{ ...CUSTOM, outsideDiameter: 0.04 }]);
+    expect(host.querySelector('.message-caution')?.textContent).toContain('repeats the outsideDiameter column');
   });
   it.each([false, true])('H1 cancels an older CSV read (close=%s)', async closing => {
     await render();
@@ -193,6 +286,16 @@ describe('M2.3 My parts picker', () => {
       expect(host.textContent).toContain('Could not delete My part');
       expect(loadCustomPresets()).toHaveLength(1); expect(rows()).toHaveLength(2);
     } finally { Object.defineProperty(localStorage, 'setItem', { configurable: true, value: original }); }
+  });
+  it.each([false, true])('S7c-6 deletes one chosen row with the same identity (identical=%s)', async (identical) => {
+    const other = identical ? CUSTOM : { ...CUSTOM, outsideDiameter: 0.05 };
+    saveCustomPresets([CUSTOM, other]);
+    await render();
+    act(() => rows()[2]!.querySelector('button')!.click());
+    const confirm = host.querySelector('[aria-label="Delete My part"]')!;
+    act(() => [...confirm.querySelectorAll('button')].find((b) => b.textContent === 'Delete')!.click());
+    expect(loadCustomPresets()).toEqual([CUSTOM]);
+    expect(rows()).toHaveLength(2);
   });
   it.each(['Delete', 'Backspace'])('opens deletion with %s from the roving row without adding table tab stops', async (key) => {
     saveCustomPresets([CUSTOM]); await render();

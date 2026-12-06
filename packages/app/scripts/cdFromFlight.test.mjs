@@ -965,6 +965,41 @@ describe('the CSV reader', () => {
     expect(columnIndex(header, 'nope')).toBe(-1);
   });
 
+  it.each([false, true])('S7c-b7 rejects a repeated axial channel (explicit=%s)', (explicit) => {
+    const fx = synthFlight();
+    const [header, ...rows] = fx.accelCsv.trimEnd().split('\n');
+    const axial = header.split(',')[3];
+    fx.accelCsv = [`${header}, ${axial}`, ...rows.map((row) => `${row},0`)].join('\n');
+    const opts = synthOpts(fx, explicit ? { accelColumn: axial } : {});
+    expect(() => prepare(opts)).toThrow('the CSV repeats the axial acceleration channel');
+  });
+
+  it('r2 names the repeated channel role without echoing directional controls in the header', () => {
+    const fx = synthFlight();
+    const [header, ...rows] = fx.accelCsv.trimEnd().split('\n');
+    const axial = header.split(',')[3] + '\u202e';
+    fx.accelCsv = [`${header},${axial},${axial}`, ...rows.map((row) => `${row},0,0`)].join('\n');
+    expect(() => prepare(synthOpts(fx, { accelColumn: axial }))).toThrow(
+      /^CSV: the CSV repeats the axial acceleration channel\. Give the channels distinct names and try again\.$/,
+    );
+  });
+
+  it.each([['Liftoff', 'liftoffFlag'], ['Burnout_Coast', 'burnoutFlag'], ['Apogee', 'apogeeFlag']])(
+    'S7c-b7 r3 ignores a repeated %s event flag and reports why', (flag, field) => {
+      const fx = synthFlight();
+      const [header, ...rows] = fx.baroCsv.trimEnd().split('\n');
+      const options = synthOpts(fx, { baroText: fx.baroCsv, padTempC: 15 });
+      const original = analyse(options);
+      const baroText = [`${header},${flag}, ${flag}`, ...rows.map((row, i) => `${row},${i === 0 ? 1 : 0},0`)].join('\n');
+      const result = analyse({ ...options, baroText });
+      expect(result[field]).toBeNull();
+      expect(result.band).toEqual(original.band);
+      const warning = `The CSV repeats the ${flag} event flag. The flag was skipped.`;
+      expect(result.baroFlagWarnings).toEqual([warning]);
+      expect(formatReport(result)).toContain(warning);
+    },
+  );
+
   it('matches an embedded double space exactly rather than normalising it away', () => {
     const { header } = parseCsv('a,Apo_FER_H  ex,b\n1,2,3\n');
     expect(columnIndex(header, 'Apo_FER_H  ex')).toBe(1);

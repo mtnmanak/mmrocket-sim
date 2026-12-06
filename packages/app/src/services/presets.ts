@@ -95,6 +95,7 @@ export async function loadPresets(notes?: string[]): Promise<Preset[]> {
 }
 
 const CUSTOM_KEY = 'online-openrocket.custom-presets.v1';
+const customPresetCsvRows = new WeakMap<Preset, number>();
 
 const validMaterial = (m: unknown, wantType: string, saved: boolean): boolean => {
   if (m === undefined) return true;
@@ -140,10 +141,15 @@ export function loadCustomPresets(notes?: string[]): Preset[] {
     const list: unknown = raw ? JSON.parse(raw) : [];
     const repairedRows: string[] = [];
     const massRows: string[] = [];
+    const lastCsvRowByKind = new Map<string, number>();
     const presets = Array.isArray(list) ? list.flatMap((p) => {
       const screened = screenCustomPreset(p);
       if (!screened) return [];
       const { preset, materialRemoved, massRemoved } = screened;
+      // The unsorted My parts export starts with a header and includes one kind.
+      const csvRow = (lastCsvRowByKind.get(preset.kind) ?? 1) + 1;
+      lastCsvRowByKind.set(preset.kind, csvRow);
+      customPresetCsvRows.set(preset, csvRow);
       if (materialRemoved) repairedRows.push(`${preset.kind}: ${noteField(preset.manufacturer)} ${noteField(preset.partNo)}`);
       if (massRemoved) massRows.push(`${preset.kind}: ${noteField(preset.manufacturer)} ${noteField(preset.partNo)}`);
       return [preset];
@@ -232,16 +238,38 @@ export function customPresetLinkError(row: Preset, remaining: Preset[]): string 
   return conflict && customPresetLinkMessage(conflict);
 }
 
-/** Prepare a whole CSV import with one identity calculation per row, not per pair. */
-export function mergeCustomPresetImport(stored: Preset[], good: Preset[]): { presets: Preset[]; linkError?: string } {
+const exactPresetId = ({ kind, manufacturer, partNo }: Preset): string =>
+  JSON.stringify([kind, manufacturer, partNo]);
+
+/** Skip exact conflicts before checking design links or working out which stored rows to replace. */
+export function mergeCustomPresetImport(stored: Preset[], good: Preset[]): {
+  rows: Preset[];
+  canReplace: (row: Preset) => boolean;
+  conflicts: Preset[];
+  importError?: string;
+} {
+  const firstByExact = new Map<string, Preset>();
+  const conflicts = new Map<string, Preset>();
+  for (const row of good) {
+    const key = exactPresetId(row);
+    const first = firstByExact.get(key);
+    if (first) conflicts.set(key, first);
+    else firstByExact.set(key, row);
+  }
+  const rows = [...firstByExact].filter(([key]) => !conflicts.has(key)).map(([, row]) => row);
   const identify = (row: Preset) => ({
     row,
     id: customPresetId(row),
     link: linkKey(row.kind, row.manufacturer, row.partNo),
   });
-  const incoming = good.map(identify);
-  const goodIds = new Set(incoming.map((p) => p.id));
-  const keep = stored.map(identify).filter((p) => !goodIds.has(p.id));
+  const incoming = rows.map(identify);
+  const replaced = new Set(incoming.map((p) => p.id));
+  // An accepted spelling variant can replace other spellings, but must not
+  // remove a stored row whose exact identity was skipped as a conflict.
+  const replaces = (row: Preset, id: string) => replaced.has(id) && !conflicts.has(exactPresetId(row));
+  const canReplace = (row: Preset) => replaces(row, customPresetId(row));
+  const prepared = { rows, canReplace, conflicts: [...conflicts.values()] };
+  const keep = stored.map(identify).filter((p) => !replaces(p.row, p.id));
   const firstByLink = new Map<string, ReturnType<typeof identify>>();
   // Legacy stored collisions alone do not refuse an unrelated import.
   for (const p of keep) {
@@ -250,16 +278,12 @@ export function mergeCustomPresetImport(stored: Preset[], good: Preset[]): { pre
   for (const p of incoming) {
     const first = firstByLink.get(p.link);
     if (first && first.id !== p.id) {
-      return { presets: [], linkError: customPresetLinkMessage(first.row) };
+      return { ...prepared, importError: customPresetLinkMessage(first.row) };
     }
     if (!first) firstByLink.set(p.link, p);
   }
-  return { presets: [...keep.map((p) => p.row), ...good] };
+  return prepared;
 }
-
-/** Deleting one displayed row must not remove differently spelled legacy rows. */
-export const exactCustomPreset = (a: Preset, b: Preset): boolean =>
-  a.kind === b.kind && a.manufacturer === b.manufacturer && a.partNo === b.partNo;
 
 // Only saved-component rows use this extension. Ordinary catalogue picks and
 // links keep their existing semantics, including automatic ring diameters.
@@ -693,8 +717,8 @@ export function presetPatch(
  * `bodytube` is not a kind. Every picker and the recovery sizer match kind by
  * exact string (`p.kind === 'Parachute'`), so a lower-case row imported, was
  * counted a success, and then appeared nowhere at all. Derived from
- * KIND_FOR_TYPE so there is one list of kinds and not two; an unrecognised
- * kind passes through as typed, exactly as before (2026-09-21).
+ * KIND_FOR_TYPE so there is one list of kinds and not two. Unsupported kinds
+ * cannot reach any picker and are refused by CSV import.
  */
 const CANONICAL_KIND = new Map(
   Object.values(KIND_FOR_TYPE).filter((k): k is string => !!k).map((k) => [k.toLowerCase(), k]),
@@ -736,6 +760,7 @@ const CSV_COLS = [
   'savedComponent', 'savedComponentVersion', 'shapeParameter', 'clipped', 'shoulderThickness',
   'foreShoulderThickness', 'aftShoulderThickness',
 ];
+const CSV_COLUMN_NAMES = new Set(CSV_COLS);
 
 export function presetsToCsv(presets: Preset[]): string {
   const rows = [CSV_COLS.join(',')];
@@ -761,14 +786,16 @@ export function presetsToCsv(presets: Preset[]): string {
  * Full-text CSV parser: records split on unquoted newlines (a quoted cell
  * may contain commas, quotes AND newlines — presetsToCsv writes all three).
  */
-function parseCsv(csv: string, notes: string[]): string[][] {
-  const rows: string[][] = [];
+function parseCsv(csv: string, notes: string[]): { cells: string[]; rowNumber: number }[] {
+  const rows: { cells: string[]; rowNumber: number }[] = [];
   let row: string[] = [];
+  let rowNumber = 1;
   let cur = '';
   let quoted = false;
   let closed = false;
   const addRow = () => {
-    if (row.some(c => c.trim() !== '')) rows.push(row);
+    if (row.some(c => c.trim() !== '')) rows.push({ cells: row, rowNumber });
+    rowNumber++;
     row = [];
     if (rows.length <= MAX_PRESET_CSV_ROWS + 1) return true;
     notes.push(PRESET_CSV_ROWS_CAUTION);
@@ -800,10 +827,19 @@ function parseCsv(csv: string, notes: string[]): string[][] {
 /** Parses an edited CSV back into presets (SI values, same columns as export). */
 export function csvToPresets(csv: string, notes: string[] = []): Preset[] {
   const records = parseCsv(csv, notes);
-  if (records.length < 2) return [];
-  const header = records[0]!.map((h) => h.trim());
+  if (records.length === 0) return [];
+  const header = records[0]!.cells.map((h) => h.trim());
+  const seen = new Set<string>();
+  for (const column of header) {
+    if (!CSV_COLUMN_NAMES.has(column)) continue;
+    if (seen.has(column)) {
+      notes.push(`Preset CSV repeats the ${noteField(column)} column. No parts were imported. Keep one copy of the column and try again.`);
+      return [];
+    }
+    seen.add(column);
+  }
   const out: Preset[] = [];
-  for (const [rowIndex, cells] of records.slice(1).entries()) {
+  for (const { cells, rowNumber } of records.slice(1)) {
     const row: Record<string, string> = {};
     // csvCell prefixes ONE apostrophe to a cell a spreadsheet would read as a
     // formula (see csvUtil.ts). Strip exactly one back off, or a preset this app
@@ -812,6 +848,7 @@ export function csvToPresets(csv: string, notes: string[] = []): Preset[] {
     const textColumns = new Set(['manufacturer', 'partNo', 'description',
       'materialName', 'lineMaterialName']);
     header.forEach((h, i) => {
+      if (!CSV_COLUMN_NAMES.has(h)) return;
       const c = cells[i] ?? '';
       row[h] = textColumns.has(h) ? unescapeCsvText(c) : c.startsWith("'") ? c.slice(1) : c;
     });
@@ -819,8 +856,13 @@ export function csvToPresets(csv: string, notes: string[] = []): Preset[] {
       row[key] = (row[key] ?? '').trim();
     }
     if (!row['kind'] || !row['partNo']) continue;
+    const kind = CANONICAL_KIND.get(row['kind'].toLowerCase());
+    if (!kind) {
+      notes.push(`Preset CSV row ${rowNumber}, ${noteField(row['partNo'])}: unsupported kind ${noteField(row['kind'])}. This row was skipped; correct its kind and import it again.`);
+      continue;
+    }
     const p: Preset = {
-      kind: CANONICAL_KIND.get(row['kind']!.trim().toLowerCase()) ?? row['kind']!.trim(),
+      kind,
       manufacturer: row['manufacturer'] || 'Custom',
       partNo: row['partNo']!,
       description: row['description'] ?? '',
@@ -869,7 +911,7 @@ export function csvToPresets(csv: string, notes: string[] = []): Preset[] {
       const v = parseDecimal(raw);
       if (raw !== '' && Number.isFinite(v)) p[c] = v;
       else if (raw !== '') {
-        notes.push(`Preset CSV row ${rowIndex + 2}, ${noteField(p.partNo)}: ${c} must be a dot-decimal number. This row was skipped; correct it and import it again.`);
+        notes.push(`Preset CSV row ${rowNumber}, ${noteField(p.partNo)}: ${c} must be a dot-decimal number. This row was skipped; correct it and import it again.`);
         invalidNumber = true;
       }
     }
@@ -1436,7 +1478,7 @@ export function applyPresetLinks(
      * share link, the autosave recovery file. A blank in it is the user's own,
      * not a gap: an automatic Cd they went back to while the ≠ marker sat
      * beside it, a vent they took out. So each part is linked and nothing
-     * else: the catalogue fills nothing, and nothing is said, because a
+     * else: the catalogue fills nothing, and differences are not reported, because a
      * difference the user kept is not news at every open (the owner's
      * constraint on the conflict marker, issues-2026-09-03b: "we don't want to
      * nag them every time they open the file if they decide to override the
@@ -1452,20 +1494,19 @@ export function applyPresetLinks(
 ): number {
   if (!presets?.length || pending.length === 0) return 0;
   const byKey = new Map<string, Preset>();
+  const customCollisions = new Set<string>();
   for (const p of presets) {
-    const k = linkKey(p.kind, p.manufacturer, p.partNo);
-    if (!byKey.has(k)) byKey.set(k, p);
     // A row can answer to part numbers it has absorbed. The ten RockSim Fruity
     // Chutes rows were dropped as duplicates on 2026-09-03, but `.rkt` FILES
     // still name them — Eric's own Wildman carries <PartNo>29185</PartNo> — so
     // the numbers ride on the surviving row. Dropping a duplicate must never
     // cost a file its catalogue link.
-    const alts = p['altPartNos'];
-    if (Array.isArray(alts)) {
-      for (const alt of alts) {
-        if (typeof alt !== 'string') continue;
-        const ak = linkKey(p.kind, p.manufacturer, alt);
-        if (!byKey.has(ak)) byKey.set(ak, p);
+    for (const number of partNumbersOf(p)) {
+      const key = linkKey(p.kind, p.manufacturer, number);
+      const first = byKey.get(key);
+      if (!first) byKey.set(key, p);
+      else if (first !== p && customPresetCsvRows.has(first) && customPresetCsvRows.has(p)) {
+        customCollisions.add(key);
       }
     }
   }
@@ -1478,16 +1519,23 @@ export function applyPresetLinks(
   for (const { node, manufacturer, partNo } of pending) {
     const kind = KIND_FOR_TYPE[node.type];
     if (!kind) continue;
-    const p = byKey.get(linkKey(kind, manufacturer, partNo));
+    const key = linkKey(kind, manufacturer, partNo);
+    const p = byKey.get(key);
     if (!p) continue;
-    if (opts?.ownFile) {
+    const patch = opts?.ownFile ? null : presetPatch(node.type, p) as Record<string, unknown>;
+    if (patch && Object.keys(patch).length === 0) continue;
+    if (customCollisions.has(key)) {
+      const csvRow = customPresetCsvRows.get(p)!;
+      const description = p.description ? ` (“${noteField(p.description)}”)` : '';
+      notes.push(`${noteField(nameOr(node, node.type))} uses the first My parts definition for ${noteField(p.manufacturer)} ${noteField(p.partNo)}${description}. `
+        + `It is row ${csvRow} of an unfiltered My parts CSV export in its original order. Give the matching definitions distinct part numbers to tell them apart.`);
+    }
+    if (!patch) {
       node['presetManufacturer'] = p.manufacturer;
       node['presetPartNo'] = p.partNo;
       linked += 1;
       continue;
     }
-    const patch = presetPatch(node.type, p) as Record<string, unknown>;
-    if (Object.keys(patch).length === 0) continue;
     const filled = new Set<string>();
     // THE CANOPY PAIR IS EXEMPT FROM THE PER-KEY GATE BELOW.
     //

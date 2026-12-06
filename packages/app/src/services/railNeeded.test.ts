@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FlightResult } from '@online-openrocket/engine';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
-import { railNeeded, railNeededCell, railNeededHeader, railNeededLine, railProfileFromFlight } from './railNeeded.js';
+import { railNeeded, railNeededCell, railNeededHeader, railNeededLine, railProfileFromFlight, type RailProfile } from './railNeeded.js';
 
 const launch = { ...DEFAULT_CONDITIONS, launchRodLengthM: 1 };
 const flight = (): FlightResult => ({
@@ -51,6 +51,29 @@ describe('rail travel from the existing flight', () => {
     f.effectiveLaunchRodLength = 0.2;
     f.events = [{ type: 'LAUNCHROD', time: 0.02 }];
     expect(railNeeded(extract(f), 18)).toEqual({ status: 'not-reached', railM: 1 });
+  });
+
+  it('S7b-12 r3 keeps a clipped step after a sample just short of the guide end', () => {
+    const f = flight();
+    f.series.altitude = [0, 0.4, 0.8 - 5e-13, 0.85, 1.5];
+    const profile = extract(f);
+    expect(profile?.segments).toHaveLength(3);
+    const crossing = railNeeded(profile, 15);
+    if (crossing?.status !== 'reached') throw new Error('No crossing');
+    expect(crossing.travelM).toBeCloseTo(0.6, 12);
+    expect(crossing.railM).toBeCloseTo(0.8, 12);
+  });
+
+  it('S7b-12 r3 uses the flown end when subtracting the offset would round it down', () => {
+    const f = flight();
+    f.effectiveLaunchRodLength = 0.2;
+    f.series.altitude = [0, 0.1, 1 - (1 - 0.2), 0.25, 1.5];
+    const profile = extract(f);
+    expect(profile?.segments).toHaveLength(3);
+    const crossing = railNeeded(profile, 15);
+    if (crossing?.status !== 'reached') throw new Error('No crossing');
+    expect(crossing.travelM).toBeCloseTo(0.15, 12);
+    expect(crossing.railM).toBeCloseTo(0.95, 12);
   });
 
   it('excludes downward and post-apogee crossings', () => {
@@ -130,9 +153,36 @@ describe('rail travel from the existing flight', () => {
     expect(railNeeded(extract(zero), 15)).toEqual({ status: 'undetermined', railM: 1 });
   });
 
+  it.each<[string, Partial<RailProfile>]>([
+    ['negative rail length', { railM: -4 }],
+    ['negative offset', { offsetM: -0.5 }],
+    ['offset beyond the rail', { offsetM: 4.5 }],
+    ['r3 nonzero offset with allowance off', { allowance: false }],
+    ['r3 flown guide inconsistent with the offset', { guideM: 3 }],
+    ['negative travel', { segments: [[0, 20, -1, 2]] }],
+    ['reversed travel', { segments: [[0, 20, 2, 1]] }],
+    ['reversed negative travel', { segments: [[0, 20, -1, -2]] }],
+    ['reversed speeds after the first crossing', { segments: [[0, 20, 0, 2], [30, 10, 2, 3]] }],
+    ['travel beyond the rail after accounting for the offset', { segments: [[0, 20, 0, 3.75]] }],
+    ['r2 segment after the guide end', { segments: [[10, 20, 2, 3.5], [0, 20, 0, 1]] }],
+    ['r2 segment after the guide end within round-off tolerance',
+      { segments: [[10, 20, 2, 3.5], [20, 21, 3.5, 3.5 + 5e-13]] }],
+    ['r2 segments out of travel order before the guide end', { segments: [[10, 20, 2, 3], [0, 20, 0, 1]] }],
+    ['travel with unknown offset', { offsetM: null }],
+  ])('S7b-12 leaves corrupt saved rail data unavailable: %s', (_case, patch) => {
+    const profile: RailProfile = {
+      segments: [[0, 20, 0, 2]], railM: 4, offsetM: 0.5, allowance: true, thrustEnded: false, ...patch,
+    };
+    expect(railNeeded(profile, 15)).toBeUndefined();
+    expect(railNeeded(profile, 0)).toBeUndefined();
+    expect(railNeededLine(profile, 15, 'm', 'm/s')).toBeNull();
+    expect(railNeededCell(profile, 15, 'm')).toBe('');
+    expect(railNeededCell(profile, 15, 'm', 'travel')).toBe('');
+  });
+
   it.each(['buttons', 'mixed-buttons'] as const)('qualifies the measuring button by rail line for %s', (guideKind) => {
     const profile = { ...extract()!, guideKind };
-    for (const candidate of [profile, { ...profile, thrustEnded: true }, { ...profile, offsetM: null }]) {
+    for (const candidate of [profile, { ...profile, thrustEnded: true }, { ...profile, segments: [], offsetM: null }]) {
       for (const threshold of [15, 30]) {
         expect(railNeededLine(candidate, threshold, 'm', 'm/s')).toContain(
           'second rail button up from the tail on the line the rail runs through');
@@ -262,5 +312,34 @@ describe('rail travel from the existing flight', () => {
       expect(railNeededHeader(15, 'ft/s', 'ft', measure)).toBe(`${measure === 'travel' ? 'Travel' : 'Rail'} for 49.2 ft/s (ft)`);
     }
     expect(railNeededLine(profile, 15, 'm', 'ft/s')).toContain('Reaches 49 ft/s (15 m/s) after 0.2 m (7.874 in)');
+  });
+});
+
+describe('older saved rail profiles (W2H r3, Claude)', () => {
+  it('keeps a valid older result whose reconstructed guide end rounds short of its clipped endpoint', () => {
+    // 1 m rail, 0.2 m guide: older runs saved only offsetM = 1 - 0.2, and
+    // 1 - (1 - 0.2) rounds to 0.19999999999999996 < 0.2.
+    const profile: RailProfile = {
+      segments: [[0, 10, 0, 0.1], [10, 20, 0.1, 0.19999999999999998], [20, 20.001, 0.19999999999999998, 0.2]],
+      railM: 1, offsetM: 1 - 0.2, allowance: true, thrustEnded: false,
+    };
+    expect(1 - profile.offsetM!).toBeLessThan(0.19999999999999998);
+    const r = railNeeded(profile, 15);
+    expect(r?.status).toBe('reached');
+    if (r?.status !== 'reached') throw new Error('not reached');
+    expect(r.travelM).toBeCloseTo(0.15, 12);
+    expect(r.railM).toBeCloseTo(0.95, 12);
+  });
+
+  it('rejects a nonzero offset whose allowance is not recorded as on', () => {
+    const base = { segments: [[0, 20, 0, 2]] as RailProfile['segments'], railM: 4, offsetM: 0.5, thrustEnded: false };
+    expect(railNeeded({ ...base, allowance: null as unknown as boolean }, 15)).toBeUndefined();
+    expect(railNeeded({ ...base } as unknown as RailProfile, 15)).toBeUndefined();
+    expect(railNeeded({ ...base, allowance: true }, 15)?.status).toBe('reached');
+  });
+
+  it('rejects an older profile whose reconstructed guide end is zero', () => {
+    expect(railNeeded({ segments: [], railM: 4, offsetM: 4, allowance: true, thrustEnded: false }, 15)).toBeUndefined();
+    expect(railNeeded({ segments: [], railM: 0, offsetM: 0, allowance: false, thrustEnded: false }, 0)).toBeUndefined();
   });
 });
