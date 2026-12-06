@@ -56,7 +56,7 @@ export async function importMotorFiles(files: File[], units: UnitSelection = INI
           || (b0 === 0xff && b1 === 0xfe) || (b0 === 0xfe && b1 === 0xff)
           || (b0 === 0xef && b1 === 0xbb && b2 === 0xbf);
         let decoded: { xml: string; note?: string };
-        if (xml) decoded = decodeXml(bytes);
+        if (xml) decoded = decodeXml(bytes, 'Check the motor and maker names.');
         else {
           try {
             decoded = { xml: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
@@ -69,7 +69,7 @@ export async function importMotorFiles(files: File[], units: UnitSelection = INI
               note: 'Read this RASP file as ISO-8859-1 (Latin-1), the desktop OR RASP encoding, because it is not UTF-8. Check the motor and maker names.' };
           }
         }
-        if (decoded.note) notes.push(decoded.note.replace('Check the part and material names.', 'Check the motor and maker names.'));
+        if (decoded.note) notes.push(decoded.note);
         const motors = parseMotorFile(f.name, xml ? decoded.xml.trimStart() : decoded.xml, notes, units);
         if (read.length + motors.length > MAX_EX_IMPORT_MOTORS) throw new Error(EX_MOTOR_COUNT_NOTE);
         for (const motor of motors) read.push({ motor, file: f.name, from: fileNotes.length });

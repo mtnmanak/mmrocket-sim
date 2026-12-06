@@ -1,6 +1,13 @@
 import { strToU8, zipSync } from 'fflate';
 import { escapeXml, escapeXmlAttr } from './xmlUtil.js';
 
+const XSTRING_ESCAPE_START = /_(?=x[\da-fA-F]{4}_)/g;
+
+/** Protect literal escapes in OOXML ST_Xstring fields after XML cleanup. */
+function protectXstringEscapes(xml: string): string {
+  return xml.replace(XSTRING_ESCAPE_START, '_x005F_');
+}
+
 /**
  * Minimal .xlsx writer (2026-08-05c #4; multi-sheet 2026-08-05 chat; charts
  * 2026-08-25). An xlsx file is a zip of small XML parts — we already bundle
@@ -42,8 +49,8 @@ export interface Sheet {
 
 /** One plotted series: a pair of columns on a data sheet, referenced by range. */
 export interface ChartSeriesSpec {
-  /** Series display name (shown in the legend when there is one). */
-  name: string;
+  /** Series display name. Defaults to the allocated data tab name. */
+  name?: string;
   /** Index into the `sheets` array of the data sheet the ranges live on. */
   sheetIndex: number;
   /** 0-based column index of the x values (the time column). */
@@ -104,12 +111,13 @@ function chartTitleXml(text: string): string {
  * a 5000-sample flight with markers is unreadable ink. Single-series charts
  * carry no legend (the title names the series); multi-series get one.
  */
-function chartXml(chart: ChartSpec, dataSheetName: (i: number) => string): string {
+function chartXml(chart: ChartSpec, safeNames: string[]): string {
   const sers = chart.series.map((s, i) => {
     const last = s.rowCount + 1;
-    const sheet = dataSheetName(s.sheetIndex);
+    const sheet = safeNames[s.sheetIndex] ?? `Sheet${s.sheetIndex + 1}`;
+    const name = s.name ?? sheet;
     return `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>`
-      + `<c:tx><c:v>${escapeXml(s.name)}</c:v></c:tx>`
+      + `<c:tx><c:v>${protectXstringEscapes(escapeXml(name))}</c:v></c:tx>`
       // CT_LineProperties order: fill, then dash, then join.
       + `<c:spPr><a:ln w="19050" cap="rnd"><a:solidFill><a:srgbClr val="${s.color}"/></a:solidFill>${dashXml(s.dash)}<a:round/></a:ln></c:spPr>`
       + '<c:marker><c:symbol val="none"/></c:marker>'
@@ -175,7 +183,8 @@ function sheetXml({ headers, rows }: Sheet): string {
     if (typeof v === 'number' && Number.isFinite(v)) {
       return `<c r="${ref}" s="${style}"><v>${v}</v></c>`;
     }
-    return `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(String(v))}</t></is></c>`;
+    const text = protectXstringEscapes(escapeXml(String(v)));
+    return `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${text}</t></is></c>`;
   };
 
   // Column widths from the longest content (capped — comments columns get long).
@@ -236,13 +245,15 @@ export function sheetsToXlsx(sheets: Sheet[], charts: ChartSpec[] = []): Uint8Ar
     // The class is the complement of what XML carries MINUS TAB/LF/CR, i.e.
     // every C0 control, lone surrogate and non-character, spelled without
     // writing one into the pattern; the `u` flag keeps a real pair whole.
+    // Avoid ST_Xstring escapes in tab names so readers and chart formulas agree.
     let base = fit((raw || '').replace(
-      /[:\\/?*[\]]|[^\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu, ' '), 31) || `Sheet${i + 1}`;
+      /[:\\/?*[\]]|[^\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu, ' '), 31)
+      .replace(XSTRING_ESCAPE_START, '-') || `Sheet${i + 1}`;
     if (base.toLowerCase() === 'history') base = 'History_';
     let name = base;
     for (let k = 2; used.has(name.toLowerCase()); k++) {
       const suffix = `_${k}`;
-      name = (fit(base, 31 - suffix.length) || 'Sheet') + suffix;
+      name = ((fit(base, 31 - suffix.length) || 'Sheet') + suffix).replace(XSTRING_ESCAPE_START, '-');
     }
     used.add(name.toLowerCase());
     return name;
@@ -314,7 +325,7 @@ ${charts.map((_, i) => `<Override PartName="/xl/chartsheets/sheet${i + 1}.xml" C
     files[`xl/chartsheets/_rels/sheet${i + 1}.xml.rels`] = strToU8(relsXml(`../drawings/drawing${i + 1}.xml`, 'drawing'));
     files[`xl/drawings/drawing${i + 1}.xml`] = strToU8(chartDrawingXml());
     files[`xl/drawings/_rels/drawing${i + 1}.xml.rels`] = strToU8(relsXml(`../charts/chart${i + 1}.xml`, 'chart'));
-    files[`xl/charts/chart${i + 1}.xml`] = strToU8(chartXml(c, (si) => safeNames[si] ?? `Sheet${si + 1}`));
+    files[`xl/charts/chart${i + 1}.xml`] = strToU8(chartXml(c, safeNames));
   });
   return zipSync(files);
 }

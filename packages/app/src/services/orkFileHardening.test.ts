@@ -211,6 +211,7 @@ describe('.ork zip reading is bounded', () => {
     const bomb = new Uint8Array(98);
     const dv = new DataView(bomb.buffer);
     dv.setUint32(0, 0x06064b50, true); // zip64 end record ("PK" — the importer's zip test)
+    dv.setUint32(4, 44, true); // zip64 record size excluding signature and size field
     dv.setUint32(32, 0xffffffff, true); // its entry count
     dv.setUint32(56, 0x07064b50, true); // zip64 locator -> offset 0
     dv.setUint32(76, 0x06054b50, true); // classic end record

@@ -75,13 +75,15 @@ describe.each(DECODERS)('decodeXml windows-1252 under a %s runtime decoder', (_n
     expect(xml[WINDOWS_1252_CHUNK]).toBe('\u2122');
   });
 
-  it('keeps a UTF-16 label on single bytes, an unknown label and other legacy labels as they were', () => {
+  it('keeps legacy label fallbacks and describes replacements for declared UTF-8', () => {
     setTextDecoderFactoryForTests(factory);
     const doc = (label: string) => Uint8Array.from([...ascii(`<?xml version="1.0" encoding="${label}"?><a>`), 0xe9, ...ascii('</a>')]);
-    for (const label of ['utf-16', 'x-no-such-thing', 'utf-8']) {
+    for (const label of ['utf-16', 'x-no-such-thing']) {
       expect(decodeXml(doc(label))).toEqual({ xml: `<?xml version="1.0" encoding="${label}"?><a>\u{FFFD}</a>`,
         note: `1 character in this file could not be read and was replaced${NOTE_TAIL}` });
     }
+    expect(decodeXml(doc('utf-8'))).toEqual({ xml: '<?xml version="1.0" encoding="utf-8"?><a>\u{FFFD}</a>',
+      note: '1 character in this file could not be read and was replaced while reading it as UTF-8. Check the part and material names.' });
     // Not windows-1252: still the runtime's own decoder, exactly as before.
     expect(decodeXml(doc('iso-8859-2')).xml).toBe('<?xml version="1.0" encoding="iso-8859-2"?><a>\u00e9</a>');
   });

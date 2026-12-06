@@ -45,6 +45,28 @@ describe('minimal xlsx writer', () => {
     expect(sheet).toContain('<row r="3"></row>');
   });
 
+  it('S7c-b9 preserves literal OOXML escape sequences in cells and independent series labels', () => {
+    const literal = 'BT_x0041_';
+    const encoded = 'BT_x005F_x0041_';
+    const files = unzipSync(sheetsToXlsx(
+      [{ name: 'Data', headers: [literal, 'Time'],
+        rows: [[literal, 1], ['_x0041_x0042_', 2], ['BT_X0041_', 3], ['BT_\u0002x00Af_', 4]] }],
+      [{ name: 'Chart', title: literal, xTitle: 'Time', yTitle: 'Value',
+        series: [{ name: literal, sheetIndex: 0, xCol: 0, yCol: 1, rowCount: 2, color: '000000' }] }],
+    ));
+    const sheet = strFromU8(files['xl/worksheets/sheet1.xml']!);
+    const chart = strFromU8(files['xl/charts/chart1.xml']!);
+    const decode = (s: string) => s.replace(/_x([\da-fA-F]{4})_/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    const cells = [...sheet.matchAll(/<t xml:space="preserve">([^<]*)<\/t>/g)].map(match => match[1]!);
+    expect(cells.map(decode)).toEqual([literal, 'Time', literal, '_x0041_x0042_', 'BT_X0041_', 'BT_x00Af_']);
+    expect(cells[0]).toBe(encoded);
+    expect(cells.slice(-2)).toEqual(['BT_X0041_', 'BT_x005F_x00Af_']);
+    expect(decode(chart.match(/<c:tx><c:v>([^<]+)<\/c:v>/)![1]!)).toBe(literal);
+    expect(chart).toContain(`<c:v>${encoded}</c:v>`);
+    expect(chart).toContain(`<a:t>${literal}</a:t>`);
+    expect(chart).toContain("<c:f>'Data'!$A$2:$A$3</c:f>");
+  });
+
   it('drops the characters XML cannot carry from cells and tab names', () => {
     // Audit 2026-09-22: a U+0002 pasted into a part name from a vendor PDF
     // reached the cell verbatim, and Excel had to repair the workbook.
@@ -84,6 +106,11 @@ describe("sheet names follow all of Excel's rules", () => {
 
   it('keeps the ordinary _2, _3 numbering for repeated names', () => {
     expect(tabNames(['Stage', 'Stage', 'Stage'])).toEqual(['Stage', 'Stage_2', 'Stage_3']);
+  });
+
+  it('S7c-b9 prevents a deduplication suffix from completing an escape-shaped tab name', () => {
+    const base = `${'A'.repeat(23)}_x0041`;
+    expect(tabNames([base, base])).toEqual([base, `${'A'.repeat(23)}-x0041_2`]);
   });
 
   it('treats names differing only in case as the same name, as Excel does', () => {

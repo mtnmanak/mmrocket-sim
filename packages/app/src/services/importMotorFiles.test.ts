@@ -190,6 +190,19 @@ it('round1 derives the byte refusal from the shared cap and never reads oversize
 
 const motorXml = (declaration = '') => `${declaration}<engine-database><engine code="E20" mfg="Créateur" dia="29" len="100" initWt="100" propWt="50"><data><eng-data t="0" f="0"/><eng-data t="1" f="40"/><eng-data t="2" f="0"/></data></engine></engine-database>`;
 
+it('S1a-9 reports damaged UTF-16 text using motor-library wording', async () => {
+  const xml = motorXml().replace('Créateur', 'Cr\uD800ateur');
+  const bytes = new Uint8Array(2 + xml.length * 2);
+  bytes.set([0xff, 0xfe]);
+  const view = new DataView(bytes.buffer);
+  for (let i = 0; i < xml.length; i++) view.setUint16(2 + i * 2, xml.charCodeAt(i), true);
+  const out = await importMotorFiles([new File([bytes], 'damaged.rse')]);
+  expect(out.error).toBeNull();
+  expect(out.parsed[0]?.realManufacturer).toBe('Cr\uFFFDateur');
+  expect(out.notice).toContain('Unreadable characters were replaced. Check the motor and maker names.');
+  expect(out.notice).not.toContain('motor assignments');
+});
+
 it.each(['rse', 'eng'])('round2 uses motor wording for undecodable Windows-1252 XML in .%s', async extension => {
   const bytes = Uint8Array.from(motorXml().replace('</engine-database>', '<!-- 20° --></engine-database>'), ch => ch.charCodeAt(0));
   const out = await importMotorFiles([new File([bytes], `legacy.${extension}`)]);

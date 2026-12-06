@@ -1055,6 +1055,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/designPrintReport.ts': reviewedCensus.app['services/designPrintReport.ts'] + 3,
     // S8-b4 counts XML root-name syntax, with mismatched-suffix coverage.
     'services/designFile.ts': reviewedCensus.app['services/designFile.ts'] + 1,
+    // S1a-12 shares one CDATA opener literal across counting and rewriting.
+    // xmlUtil.test.ts covers the final UTF-8 byte limit and one byte below it.
+    'services/xmlUtil.ts': reviewedCensus.app['services/xmlUtil.ts'] - 1,
     // S8-b1 replaces a header concatenation with a shared mass-availability check.
     'services/schematicExport.ts': reviewedCensus.app['services/schematicExport.ts'] - 1,
     // S7a-b6: Fit kind selectors and the shared wording move measurements to

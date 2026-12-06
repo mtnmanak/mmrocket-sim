@@ -55,28 +55,27 @@ export function escapeXmlAttr(s: string): string {
  * A design file's bytes as text, decoded the way an XML parser decides the
  * encoding (XML 1.0 Appendix F) rather than always as UTF-8: a byte-order
  * mark first; then UTF-16 recognised by the NUL beside its opening `<`; then
- * the declaration's `encoding=`, honoured when it names a single-byte encoding
- * the browser can decode (windows-1252, ISO-8859-1, …), and windows-1252 by
+ * the declaration's `encoding=`, honoured when it names a legacy encoding
+ * the browser can decode, and windows-1252 by
  * the WHATWG table on any runtime (decodeWindows1252); otherwise UTF-8, the
  * XML default. A UTF-16 label on a declaration readable as single bytes is
  * ignored, since a real UTF-16 file cannot be read that way — .NET writes that
  * mismatch.
  *
- * `note` is set when the bytes are not valid UTF-8 and nothing said otherwise:
- * they are still decoded, with U+FFFD for what could not be read, and the note
- * says how many were replaced. Audit 2026-09-22 (carried from 8 September):
+ * Malformed text still decodes, with U+FFFD for what could not be
+ * read and a note about the replacements. Audit 2026-09-22 (carried from 8 September):
  * every importer assumed UTF-8 and discarded `encoding=`, so a windows-1252
  * name silently came in with replacement characters, and a UTF-16 file did
  * not open at all.
  */
-export function decodeXml(bytes: Uint8Array): { xml: string; note?: string } {
+export function decodeXml(bytes: Uint8Array, checkNames?: string): { xml: string; note?: string } {
   const [b0, b1, b2] = [bytes[0], bytes[1], bytes[2]];
-  if (b0 === 0xef && b1 === 0xbb && b2 === 0xbf) return decodeUtf8(bytes);
+  if (b0 === 0xef && b1 === 0xbb && b2 === 0xbf) return decodeUtf8(bytes, checkNames, true);
   if ((b0 === 0xff && b1 === 0xfe) || (b0 === 0x3c && b1 === 0x00)) {
-    return { xml: new TextDecoder('utf-16le').decode(bytes) };
+    return decodeWithRepairNote(bytes, new TextDecoder('utf-16le', { fatal: true }), checkNames);
   }
   if ((b0 === 0xfe && b1 === 0xff) || (b0 === 0x00 && b1 === 0x3c)) {
-    return { xml: new TextDecoder('utf-16be').decode(bytes) };
+    return decodeWithRepairNote(bytes, new TextDecoder('utf-16be', { fatal: true }), checkNames);
   }
   let declarationEnd = 0;
   for (let i = 0; i + 1 < bytes.length; i++) {
@@ -90,17 +89,18 @@ export function decodeXml(bytes: Uint8Array): { xml: string; note?: string } {
   if (label) {
     let decoder: TextDecoder | null = null;
     try {
-      decoder = makeDecoder(label);
+      decoder = makeDecoder(label, { fatal: true });
     } catch {
       // A label the browser does not know: UTF-8 below, as for no label.
     }
     const enc = decoder?.encoding;
     if (enc === 'windows-1252') return { xml: decodeWindows1252(bytes) };
-    if (decoder && enc !== 'utf-8' && enc !== 'replacement' && !enc?.startsWith('utf-16')) {
-      return { xml: decoder.decode(bytes) };
+    if (enc === 'utf-8') return decodeUtf8(bytes, checkNames, true);
+    if (decoder && enc !== 'replacement' && !enc?.startsWith('utf-16')) {
+      return decodeWithRepairNote(bytes, decoder, checkNames);
     }
   }
-  return decodeUtf8(bytes);
+  return decodeUtf8(bytes, checkNames);
 }
 
 /**
@@ -125,7 +125,8 @@ const WINDOWS_1252_C1 = [
 /** Bytes per String.fromCharCode call in the built-in windows-1252 decode. */
 export const WINDOWS_1252_CHUNK = 0x8000;
 
-let makeDecoder = (label: string): TextDecoder => new TextDecoder(label);
+const nativeDecoder = (label: string, options?: TextDecoderOptions): TextDecoder => new TextDecoder(label, options);
+let makeDecoder = nativeDecoder;
 /** The runtime's windows-1252 decoder once it has passed the probe; null when it failed; undefined before. */
 let runtime1252: TextDecoder | null | undefined;
 
@@ -133,8 +134,8 @@ let runtime1252: TextDecoder | null | undefined;
  * Test seam, not app API: the TextDecoder constructor decodeXml uses for a
  * declared legacy label (null restores the real one), and a fresh probe.
  */
-export function setTextDecoderFactoryForTests(make: ((label: string) => TextDecoder) | null): void {
-  makeDecoder = make ?? ((label: string) => new TextDecoder(label));
+export function setTextDecoderFactoryForTests(make: typeof nativeDecoder | null): void {
+  makeDecoder = make ?? nativeDecoder;
   runtime1252 = undefined;
 }
 
@@ -174,7 +175,7 @@ function decodeWindows1252(bytes: Uint8Array): string {
   return runtime1252 ? runtime1252.decode(bytes) : decodeWithTable(bytes);
 }
 
-function decodeUtf8(bytes: Uint8Array): { xml: string; note?: string } {
+function decodeUtf8(bytes: Uint8Array, checkNames = 'Check the part and material names.', hasEncodingHint = false): { xml: string; note?: string } {
   try {
     return { xml: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
   } catch {
@@ -184,8 +185,26 @@ function decodeUtf8(bytes: Uint8Array): { xml: string; note?: string } {
     return {
       xml,
       note: `${n.toLocaleString('en-US')} character${n === 1 ? '' : 's'} in this file could not be read and `
-        + `${n === 1 ? 'was' : 'were'} replaced — it is not UTF-8 and does not say which encoding it uses. `
-        + 'Check the part and material names.',
+        + `${n === 1 ? 'was' : 'were'} replaced`
+        + (hasEncodingHint ? ' while reading it as UTF-8. ' : ' — it is not UTF-8 and does not say which encoding it uses. ')
+        + checkNames,
+    };
+  }
+}
+
+function decodeWithRepairNote(
+  bytes: Uint8Array,
+  decoder: TextDecoder,
+  checkNames = 'Check the imported names and motor assignments before flying.',
+): { xml: string; note?: string } {
+  try {
+    return { xml: decoder.decode(bytes) };
+  } catch {
+    const encoding = decoder.encoding;
+    const textKind = encoding.startsWith('utf-16') ? 'UTF-16' : 'XML';
+    return {
+      xml: new TextDecoder(encoding).decode(bytes),
+      note: `This file contains damaged ${textKind} text. Unreadable characters were replaced. ${checkNames}`,
     };
   }
 }
@@ -322,59 +341,81 @@ export const unreadableFinPoints = (n: number): string =>
   `${n === 1 ? 'one point' : `${n.toLocaleString('en-US')} points`} of its outline could not be read as `
   + `a pair of numbers and ${n === 1 ? 'was' : 'were'} left out, as desktop OpenRocket also does — `
   + 'check the outline in the fin editor.';
-/** Inline CDATA for parsers that lack it, skipping comments and processing instructions. */
-export function inlineXmlCdata(xml: string, maxBytes = Infinity): string {
-  let expandedLength = xml.length;
-  const checkSize = () => {
-    if (expandedLength > maxBytes) throw new InflatedFileTooLargeError(maxBytes,
-      'This XML file expands past the size limit when CDATA is escaped. Reduce its text and try again.');
-  };
-  if (xml.includes('<![CDATA[')) {
-    const OPEN = '<![CDATA[';
-    const CLOSE = ']]>';
-    let rebuilt = '';
-    let at = 0;
-    let scan = 0;
-    for (;;) {
-      const open = xml.indexOf('<', scan);
-      if (open < 0) break;
-      const skip = xml.startsWith('<!--', open) ? '-->' : xml.startsWith('<?', open) ? '?>' : null;
-      if (skip) {
-        const end = xml.indexOf(skip, open + (skip === '-->' ? 4 : 2));
-        if (end < 0) break;
-        scan = end + skip.length;
-        continue;
-      }
-      if (!xml.startsWith(OPEN, open)) {
-        // Never repair a CDATA-looking string inside an attribute. Leave
-        // malformed markup for the XML parser to reject on every platform.
-        let quote = '';
-        scan = open + 1;
-        for (; scan < xml.length; scan++) {
-          const ch = xml[scan]!;
-          if (quote) { if (ch === quote) quote = ''; }
-          else if (ch === '"' || ch === "'") quote = ch;
-          else if (ch === '>') { scan++; break; }
-        }
-        continue;
-      }
-      const close = xml.indexOf(CLOSE, open + OPEN.length);
-      if (close < 0) break;
-      expandedLength -= OPEN.length + CLOSE.length;
-      // Count growth before making escaped copies, including bracket escapes.
-      for (let i = open + OPEN.length; i < close; i++) {
-        const c = xml[i];
-        if (c === '&' || c === ']') expandedLength += 4;
-        else if (c === '<' || c === '>') expandedLength += 3;
-      }
-      checkSize();
-      // Trailing brackets must not join a following literal > into forbidden ]]> text.
-      rebuilt += xml.slice(at, open) + xml.slice(open + OPEN.length, close)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/]/g, '&#93;');
-      at = close + CLOSE.length;
-      scan = at;
-    }
-    xml = rebuilt + xml.slice(at);
+/** UTF-8 size without encoding a second full copy. An unpaired surrogate becomes U+FFFD. */
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const codePoint = text.codePointAt(i)!;
+    if (codePoint <= 0x7f) bytes++;
+    else if (codePoint <= 0x7ff) bytes += 2;
+    else if (codePoint <= 0xffff) bytes += 3;
+    else { bytes += 4; i++; }
   }
-  return xml;
+  return bytes;
+}
+
+const CDATA_OPEN = '<![CDATA[';
+const CDATA_CLOSE = ']]>';
+
+/** Find complete CDATA sections outside comments, processing instructions and tag attributes. */
+function* cdataSections(xml: string): Generator<[open: number, close: number]> {
+  let scan = 0;
+  for (;;) {
+    const open = xml.indexOf('<', scan);
+    if (open < 0) return;
+    const skip = xml.startsWith('<!--', open) ? '-->' : xml.startsWith('<?', open) ? '?>' : null;
+    if (skip) {
+      const end = xml.indexOf(skip, open + (skip === '-->' ? 4 : 2));
+      if (end < 0) return;
+      scan = end + skip.length;
+      continue;
+    }
+    if (!xml.startsWith(CDATA_OPEN, open)) {
+      // Leave CDATA-looking markup inside an attribute for the XML parser.
+      let quote = '';
+      scan = open + 1;
+      for (; scan < xml.length; scan++) {
+        const ch = xml[scan]!;
+        if (quote) { if (ch === quote) quote = ''; }
+        else if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '>') { scan++; break; }
+      }
+      continue;
+    }
+    const close = xml.indexOf(CDATA_CLOSE, open + CDATA_OPEN.length);
+    if (close < 0) return;
+    yield [open, close];
+    scan = close + CDATA_CLOSE.length;
+  }
+}
+
+/** Inline CDATA for parsers that lack it, with an optional cap on the final UTF-8 size. */
+export function inlineXmlCdata(xml: string, maxBytes = Infinity): string {
+  if (!xml.includes(CDATA_OPEN)) return xml;
+  if (maxBytes !== Infinity) {
+    let expandedBytes: number | undefined;
+    for (const [open, close] of cdataSections(xml)) {
+      expandedBytes ??= utf8ByteLength(xml);
+      expandedBytes -= CDATA_OPEN.length + CDATA_CLOSE.length;
+      // The delimiters and every replacement are ASCII.
+      for (let i = open + CDATA_OPEN.length; i < close; i++) {
+        const c = xml[i];
+        if (c === '&' || c === ']') expandedBytes += 4;
+        else if (c === '<' || c === '>') expandedBytes += 3;
+      }
+    }
+    if (expandedBytes === undefined) return xml;
+    // Later sections can shrink the document. Check the final size before rewriting any text.
+    if (expandedBytes > maxBytes) throw new InflatedFileTooLargeError(maxBytes,
+      'This XML file expands past the size limit when CDATA is escaped. Reduce its text and try again.');
+  }
+  let rebuilt = '';
+  let at = 0;
+  for (const [open, close] of cdataSections(xml)) {
+    // Trailing brackets must not join a following literal > into forbidden ]]> text.
+    rebuilt += xml.slice(at, open) + xml.slice(open + CDATA_OPEN.length, close)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/]/g, '&#93;');
+    at = close + CDATA_CLOSE.length;
+  }
+  return rebuilt + xml.slice(at);
 }

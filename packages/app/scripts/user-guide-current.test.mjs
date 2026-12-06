@@ -33,6 +33,15 @@ import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
 
 const committed = () => readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n');
 
+it('S5-11 tells readers to save a separate copy before removing an excluded booster', () => {
+  const markdown = readFileSync(SRC, 'utf8');
+  for (const start of ['A RASAero **Parabolic** nose', 'RASAero launch lugs open']) {
+    const paragraph = markdown.split('\n').find(line => line.startsWith(start));
+    expect(paragraph).toMatch(/save a separate copy of the design before deleting that stage/i);
+    expect(paragraph).toContain('removes it from every flight configuration');
+  }
+});
+
 it('S3b-b3 gives the printed imported deployment speed its recorded-source label', () => {
   const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith("An imported summary's deployment scalar"));
   expect(paragraph).toContain('**Stored deployment speed (basis and device unknown)**');

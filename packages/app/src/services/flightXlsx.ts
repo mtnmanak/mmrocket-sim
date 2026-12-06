@@ -261,7 +261,7 @@ export function flightXlsx(result: FlightResult, units?: UnitSelection, layout?:
         yTitle = headersOf[bi]![yCol]!;
       }
       series.push({
-        name: staged ? b.name : headersOf[bi]![yCol]!,
+        name: staged ? undefined : headersOf[bi]![yCol]!,
         sheetIndex: bi,
         xCol: timeCols[bi]!,
         yCol,
