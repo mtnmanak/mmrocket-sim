@@ -16,6 +16,7 @@ import { INITIAL_UNITS, noticeQuantity } from './prefs/units.js';
 import { findAllowance, solePinnedStage } from './services/buildAllowance.js';
 import * as buildAllowance from './services/buildAllowance.js';
 import { buildDesign, KERNEL_HANDLES } from './services/buildDesign.js';
+import { padMassSetKey } from './services/configSync.js';
 import { flyBuiltDesign } from './services/simulateDesign.js';
 import { catalogueMotorMass } from './services/hardwareMass.js';
 import { classLabel, MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './services/motorDb.js';
@@ -1114,6 +1115,31 @@ describe('a v0.117 session\'s weighed pad mass', () => {
   const storedRecord = (mount: string) => (JSON.parse(localStorage.getItem(SESSION_KEY)!) as {
     mountMotors: Record<string, { padMassKg?: number; padMassWeighedWith?: string }>;
   }).mountMotors[mount]!;
+
+  it('S7b-7 r2 shows the built loaded mass in the pad receipt, including derived hardware', async () => {
+    const tree = defaultTree();
+    const mount = motorMounts(tree)[0]!.id!;
+    const fixture = testMotor(false, 5);
+    const motor = { ...fixture, spec: { ...fixture.spec, diameter: 0.018, length: 0.07, cgX: 0.035 } };
+    const bare = buildDesign({
+      tree, assigned: [[mount, motor]], kbf: true, supersonic: false,
+      measuredDryMassKg: null, primaryMountId: mount, currentSetKey: '',
+    }, KERNEL_HANDLES);
+    if ('error' in bare) throw new Error(bare.error);
+    const measuredKg = bare.info.massEmpty + 0.06;
+    const hardwareKg = 0.02;
+    const padMassKg = measuredKg + catalogueMotorMass(tree, [[mount, motor]])! + hardwareKg;
+    localStorage.setItem(SESSION_KEY, JSON.stringify({
+      tree,
+      mountMotors: { [mount]: { ...motor, padMassKg, padMassWeighedWith: padMassSetKey(tree, { [mount]: motor }) } },
+      measured: { massKg: measuredKg, cgM: null },
+      launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(),
+    }));
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    const flown = noticeQuantity('mass', bare.info.mass + hardwareKg, INITIAL_UNITS, { against: padMassKg });
+    expect(host.querySelector(`#pad-mass-${mount}-line`)?.textContent).toContain(`The next Launch uses ${flown} on the pad.`);
+  }, 30_000);
 
   it.each([
     ['0123456789abcdef01234567', 'unknown motor'],

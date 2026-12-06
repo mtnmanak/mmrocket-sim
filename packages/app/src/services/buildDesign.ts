@@ -145,8 +145,7 @@ function buildWithRefusals<R extends BuildHandle>(
         // The motor and its ignition, through the ONE writer every flight
         // uses too (services/flightRunner.ts). It refuses an ignition event
         // the kernel does not know BEFORE the motor goes on, so a mount
-        // reported here is also absent from the handle — recovery weight
-        // and the pad-mass arithmetic below already treat it so.
+        // reported here is also absent from the handle.
         writeMountMotor(rocket, id, mm.spec, mm.ignition);
       } catch (e) {
         motorFailures.push({
@@ -167,9 +166,8 @@ function buildWithRefusals<R extends BuildHandle>(
     // refused as 'stale-set' before any arithmetic, and the 'legacy'
     // sentinel (a v0.116/v0.117 value not yet checked) is passed with NO key
     // so the arithmetic gives its verdict and App's legacy reconcile
-    // decides. Motors the kernel refused are excluded, as App's recovery
-    // input excludes them: their catalogue mass is not on the handle to
-    // subtract.
+    // decides. If the build refused any assigned motor, the weighing is
+    // suspended: its mass cannot be assigned to hardware on the primary.
     //
     // TWO staticInfo() CALLS when a pad mass is set, and only then. The dry
     // mass the arithmetic needs (massEmpty) is only knowable from the kernel
@@ -185,7 +183,6 @@ function buildWithRefusals<R extends BuildHandle>(
     // it lets step 2 answer 'no-motor' (the line then says the kernel refused
     // the curve) rather than step 1 answering 'no-pad-mass' under a visible
     // number — the v0.116 class this release removes (2026-09-08 review).
-    // `motors: accepted` still governs what is subtracted.
     const primaryRecord = assigned.find(([id]) => id === primaryMountId)?.[1];
     const key = primaryRecord?.padMassWeighedWith;
     const hardware = hardwareMass({
@@ -196,6 +193,7 @@ function buildWithRefusals<R extends BuildHandle>(
       computedDryMassKg: info.massEmpty,
       tree,
       motors: accepted,
+      omittedMountIds: motorFailures.map(f => f.mountId),
       primaryMountId,
     });
     if (hardware.state === 'ok') {

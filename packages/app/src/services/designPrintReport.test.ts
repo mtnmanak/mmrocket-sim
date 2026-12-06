@@ -56,7 +56,7 @@ it('S8-b1 prints CP while the zero-mass design has no CG or margin', () => {
   expect(body.textContent).toContain('CG and margin unavailable');
 });
 
-it.each(['centeringring', 'bulkhead'])('S13b-2 prints the imported %s copy count', type => {
+it.each(['centeringring', 'bulkhead', 'launchlug', 'railbutton'])('prints the imported %s line count and spacing', type => {
   const design = importOrk(`<openrocket version="1.10"><rocket><subcomponents><stage><subcomponents>
     <bodytube><radius>0.03</radius><length>0.5</length><subcomponents><${type}><name>Repeated</name>
     <length>0.005</length><instancecount>3</instancecount><instanceseparation>0.1</instanceseparation>
@@ -64,6 +64,9 @@ it.each(['centeringring', 'bulkhead'])('S13b-2 prints the imported %s copy count
   const body = doc(designPrintHtml({ ...input, tree: design.tree }));
   const part = [...body.querySelectorAll<HTMLTableRowElement>('tbody tr')].find(r => r.cells[0]?.textContent?.startsWith('Repeated'));
   expect(part?.cells[3]?.textContent).toBe('3');
+  expect(part?.cells[2]?.textContent).toContain(
+    (type === 'railbutton' ? 'Distance between buttons' : 'Instance spacing') + ' (in): 3.93701',
+  );
 });
 
 it('ADV r2 prints unavailable fixed advice with the same reason as the screen', () => {

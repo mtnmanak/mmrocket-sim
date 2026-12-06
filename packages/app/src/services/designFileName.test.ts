@@ -69,7 +69,7 @@ describe('design file names', () => {
       expect(designFileLabel(ref, rocket)).toBe(unchanged ? `${stem}.${extension}${suffix}`
         : `Opened from ${stem}.${extension}; Save .${format === 'cdx1' ? 'CDX1' : format} offers ${base}.${format === 'cdx1' ? 'CDX1' : format}${suffix}`);
       expect(designFileTitle(ref, rocket)).toContain(unchanged
-        ? `Opened from ${stem}.${extension}. Save .ork offers this name.`
+        ? `Opened from ${stem}.${extension}. Save .ork offers ${format === 'ork' ? 'this name' : stem + '.ork'}.`
         : `Save .ork offers ${base}.ork, following the rocket name.`);
       expect(documentTitle(rocket, ref, false)).toContain(`(${base}.${unchanged ? extension : format === 'cdx1' ? 'CDX1' : format})`);
     }
@@ -276,11 +276,32 @@ it('migrates legacy formats and labels the format actually used', () => {
 it('r3 review: a content-sniffed file takes the extension of the saved format; a matching one keeps its own spelling', () => {
   // OpenRocket XML opened from a .rkt name, a backup name, and a name that merely ends in the letters ork.
   expect(offeredDesignFileName(openedDesignFileRef('reference.rkt', 'ork', 'reference'), 'reference', 'ork')).toBe('reference.ork');
+  expect(designFileTitle(openedDesignFileRef('reference.rkt', 'ork', 'reference'), 'reference'))
+    .toBe('Opened from reference.rkt. Save .ork offers reference.ork.');
+  expect(designFileTitle(openedDesignFileRef('a\u202Eb.rkt', 'ork', 'a\u202Eb'), 'a\u202Eb'))
+    .toBe('Opened from a[U+202E]b.rkt. Save .ork offers a[U+202E]b.ork.');
   expect(offeredDesignFileName(openedDesignFileRef('unusual.backup', 'ork', 'Other'), 'Other', 'ork')).toBe('unusual.backup.ork');
   expect(offeredDesignFileName(openedDesignFileRef('fork', 'ork', 'fork'), 'fork', 'ork')).toBe('fork.ork');
   expect(offeredDesignFileName({ name: 'renamed.ork', via: 'saved', format: 'cdx1' }, 'renamed', 'cdx1')).toBe('renamed.CDX1');
   expect(designFileLabel({ name: 'renamed.ork', via: 'saved', format: 'cdx1', followsRocket: true }, 'renamed')).toBe('Save .CDX1 offers renamed.CDX1 — RASAero II file');
   expect(offeredDesignFileName(openedDesignFileRef('Skittles.ORK', 'ork', 'Skittles'), 'Skittles', 'ork')).toBe('Skittles.ORK');
+});
+
+it.each(['Rocket', undefined])('BH-8 r2 explains a retained stem after opening with the in-file name %s', originalName => {
+  const ref = openedDesignFileRef('Skittles.ork', 'ork', originalName);
+  for (const name of ['Plastic', '', '   ']) {
+    expect(offeredDesignFileName(ref, name, 'ork')).toBe('Skittles.ork');
+    expect(designFileTitle(ref, name)).toContain('\nSave keeps the original base name when you rename the rocket.');
+  }
+  expect(designFileTitle(ref, 'Skittles')).not.toContain('Save keeps');
+});
+
+it.each([
+  ['opened', '3” Goblin.ork', 'Opened from 3” Goblin.ork.'],
+  ['saved', '3” Goblin.ork', 'Save .ork offers 3” Goblin.ork, following the rocket name.'],
+  ['opened', '3” Goblin.rkt', 'Save .ork offers 3” Goblin.ork.'],
+] as const)('P1 r2 preserves typographic quotes for %s reference %s', (via, name, expected) => {
+  expect(designFileTitle({ ...openedDesignFileRef(name, 'ork', '3” Goblin'), via }, '3” Goblin')).toContain(expected);
 });
 
 it('r3 review: accepting the generic suggestion for a blank rocket name still follows a later name', () => {

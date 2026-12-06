@@ -76,7 +76,7 @@ const SPEC: MotorSpec = {
   cgX: 0.035, ejectionDelay: 5,
 };
 
-it.each([false, true])('HF19 r2 preserves the primary refusal reason and assigned order (later failure %s)', laterFailure => {
+it.each([false, true])('HF19 reports a failed shifted write only if the full set was accepted (secondary failure %s)', laterFailure => {
   const { input, mount } = starter({ event: 'automatic', delay: 0 }, null);
   // The loaded sample fits, but a later near-limit sample overflows after shifting.
   const mm = input.assigned[0]![1];
@@ -99,10 +99,12 @@ it.each([false, true])('HF19 r2 preserves the primary refusal reason and assigne
   const result = buildDesign(input, handles);
   expect(result).not.toHaveProperty('error');
   if ('error' in result) throw new Error(result.error);
-  expect(result.motorFailures.map(f => f.mountId)).toEqual(laterFailure ? [mount, 'refused'] : [mount]);
+  expect(result.motorFailures.map(f => f.mountId)).toEqual(laterFailure ? ['refused'] : [mount]);
   expect(result.motorFailures[0]!.text).toContain('left off');
-  expect([...installed.keys()]).toEqual(['healthy']);
-  expect(result.hardware).toEqual({ state: 'none', why: 'no-motor' });
+  expect([...installed.keys()]).toEqual(laterFailure ? [mount, 'healthy'] : ['healthy']);
+  expect(result.hardware).toEqual(laterFailure
+    ? { state: 'omitted-motors', mountIds: ['refused'] }
+    : { state: 'none', why: 'no-motor' });
 });
 
 it.each([5000, 5001])('A25:7-2 enforces the stored-outline budget before invoking the kernel build (%s points)', count => {
@@ -197,6 +199,29 @@ describe('buildDesign — the order of the calls it makes', () => {
     expect(calls.some((c) => c[0] === 'motor')).toBe(false);
     // The primary still holds the value, so the arithmetic says why nothing is carried.
     expect(built.hardware).toEqual({ state: 'none', why: 'no-motor' });
+  });
+
+  it.each([true, false])('S7b-b1 only derives hardware when the secondary motor was accepted (%s)', accepted => {
+    const { input, mount } = starter({ event: 'launch', delay: 0 }, null);
+    input.tree.components[0]!.children!.push({ type: 'innertube', id: 'secondary', motorMount: true });
+    const primary = { ...input.assigned[0]![1], spec: { ...SPEC, masses: [0.5, 0.45, 0.4] } };
+    const booster: MountMotor = { ...primary, label: 'Booster',
+      spec: { ...SPEC, masses: [0.125, 0.1, 0.08] },
+      ignition: { event: accepted ? 'launch' : 'bogus' as IgnitionEvent, delay: 0 } };
+    const assigned = [[mount, primary], ['secondary', booster]] as const;
+    const key = padMassSetKey(input.tree, Object.fromEntries(assigned));
+    primary.padMassKg = 2.625;
+    primary.padMassWeighedWith = key;
+    const { handles, calls } = recordingFactory({ massEmpty: 2 });
+    const built = buildDesign({ ...input, assigned, currentSetKey: key }, handles);
+    if ('error' in built) throw new Error(built.error);
+    if (accepted) {
+      expect(built.hardware).toMatchObject({ state: 'ok', deltaKg: expect.closeTo(0, 9) });
+    } else {
+      expect(built.motorFailures.map(f => f.mountId)).toEqual(['secondary']);
+      expect(built.hardware).toEqual({ state: 'omitted-motors', mountIds: ['secondary'] });
+      expect(calls.filter(c => c[0] === 'motor')).toEqual([['motor', mount, primary.spec.masses[0]]]);
+    }
   });
 });
 

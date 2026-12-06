@@ -21,6 +21,12 @@ it('CR-2 describes both imported formats in the experimental motors instructions
   expect(instructions).toContain('The picked motor’s details name its format beside its real maker.');
 });
 
+it('S7b-b1 r3 explains which refused mount the pad-mass receipt names', () => {
+  const paragraph = html().match(/<p>If the build leaves out an assigned motor,.*?<\/p>/)?.[0];
+  expect(paragraph).toContain('If the build accepts the primary motor, the line names any secondary mount whose motor was refused.');
+  expect(paragraph).toContain('If the primary motor is refused, Launch stops.');
+});
+
 it('S7b-2 describes Launch estimates and Batch blanks in the stability glossary', () => {
   const row = html().match(/<tr><td><code>S<\/code><\/td>.*?<\/tr>/)?.[0];
   expect(row).toContain('When Launch has no usable guide-exit sample');

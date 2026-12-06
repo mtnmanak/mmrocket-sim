@@ -48,7 +48,7 @@ it.each([
       <section data-test="measured"><MeasuredMassBox bareMassKg={0.1} bareCgM={0.1} rocketLengthM={1}
         hasAllowance={false} measured={{ massKg: 0.2, cgM: 0.15 }} onChange={() => {}} onApply={() => {}} onRemove={() => {}} /></section>
       <section data-test="pad"><MotorPadMass mountId="m" motorLabel="Test" mountName="Mount" multiMotor={false}
-        valueKg={null} legacyPending={false} onChange={() => {}} computedPadMassKg={0.1} hardware={undefined}
+        valueKg={null} legacyPending={false} onChange={() => {}} computedPadMassKg={0.1} flownPadMassKg={null} hardware={undefined}
         nameOfMount={id => id} describeIdentity={id => id} /></section>
       <section data-test="nozzle"><NozzleField stageName="Stage" exitDiameterM={null} motors={[]} motorLabel={null}
         clearedFor={{ previousLabel: 'Previous motor', previousM: 0.0254 }} onCommit={() => {}} /></section>

@@ -62,6 +62,7 @@ const show = (over: Partial<Props> = {}) => act(() => root.render(
       legacyPending={false}
       onChange={(kg) => changes.push(kg)}
       computedPadMassKg={10.392}
+      flownPadMassKg={10.574}
       hardware={{ state: 'none', why: 'no-pad-mass' }}
       nameOfMount={(id) => MOUNTS[id] ?? id}
       describeIdentity={describeId}
@@ -148,6 +149,41 @@ describe('MotorPadMass — the unit boundary', () => {
 });
 
 describe('MotorPadMass — the line under the field', () => {
+  it('S7b-7 shows the modeled launch mass beside a different weighing', () => {
+    show({ valueKg: 10.574, hardware: MAMBA, flownPadMassKg: 10.516 });
+    expect(text()).toContain('10574 g (23.3 lb) weighed');
+    expect(text()).toMatch(/The next Launch uses 10516 g .* on the pad/);
+    show({ valueKg: 10.574, hardware: MAMBA, flownPadMassKg: 10.5739 });
+    expect(text()).toContain('The next Launch uses just below 10574 g');
+  });
+
+  it('S7b-7 r3 shows a modeled launch mass above the weighing', () => {
+    show({ valueKg: 10.574, hardware: MAMBA, flownPadMassKg: 10.632 });
+    expect(text()).toContain('10574 g (23.3 lb) weighed');
+    expect(text()).toMatch(/The next Launch uses 10632 g .* on the pad/);
+  });
+
+  it('S7b-b1 names the refused mount and keeps the weighing visible', () => {
+    show({ valueKg: 10.574, multiMotor: true,
+      hardware: { state: 'omitted-motors', mountIds: ['booster'] } });
+    expect(input().value).toBe('10574');
+    expect(text()).toContain('Booster MMT');
+    expect(text()).toContain('Launch leaves out the weighed hardware');
+  });
+
+  it('P1 r2 preserves a typographic quote in a refused mount name', () => {
+    show({ valueKg: 10.574, multiMotor: true, nameOfMount: () => '3” MMT',
+      hardware: { state: 'omitted-motors', mountIds: ['booster'] } });
+    expect(text()).toContain('the build refused a motor on 3” MMT. The weighing is kept.');
+  });
+
+  it('S7b-b1 r2 names the refused mount while a legacy weighing is still pending', () => {
+    show({ valueKg: 10.574, multiMotor: true, legacyPending: true,
+      hardware: { state: 'omitted-motors', mountIds: ['booster'] } });
+    expect(input().value).toBe('');
+    expect(text()).toContain('the build refused a motor on Booster MMT. The weighing is kept.');
+  });
+
   it('blank: says it is flying at the catalogue weight, what to do, and to re-weigh for each motor', () => {
     show();
     expect(text()).toBe('Blank — flying at the catalogue motor weight, 10392 g (22.9 lb) on the pad. Weigh the rocket ready to fly, with this motor in, and type it here: it is used at once and carries the adapter, retainer and closure the catalogue weight leaves out. Re-weigh for each motor.');
@@ -214,7 +250,7 @@ describe('MotorPadMass — the line under the field', () => {
     // Sustainer J540R (1,084 g) plus a 500 g booster motor: the 1,584 g total
     // must not read as "catalogue J540R 1584 g".
     show({
-      valueKg: 11.158, mountName: 'Sustainer MMT', multiMotor: true,
+      valueKg: 11.158, flownPadMassKg: 11.158, mountName: 'Sustainer MMT', multiMotor: true,
       hardware: {
         state: 'ok', deltaKg: 0.266, appliedTo: 'mmt', motorCount: 1, perMotorShiftKg: 0.266,
         motorMassKg: 1.584, mountCount: 2, dryMassKg: 9.308, drySource: 'measured', large: false,

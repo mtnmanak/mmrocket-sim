@@ -1033,6 +1033,12 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'components/RecentDesignsDialog.tsx': reviewedCensus.app['components/RecentDesignsDialog.tsx'] - 1,
     'components/ScreenModeSwitch.tsx': 1,
     'components/RecoverySizingPanel.tsx': reviewedCensus.app['components/RecoverySizingPanel.tsx'] - 1,
+    // W2C compares the built launch mass to the scale reading, rejects
+    // nonpositive catalogue thrust, and distinguishes equal from oversized
+    // ring bores. MotorPadMass, catalogueOverlay and dxfExport pin the cases.
+    'components/MotorPadMass.tsx': reviewedCensus.app['components/MotorPadMass.tsx'] + 1,
+    'services/catalogueOverlay.ts': reviewedCensus.app['services/catalogueOverlay.ts'] + 1,
+    'services/dxfExport.ts': reviewedCensus.app['services/dxfExport.ts'] + 1,
     // S8-b2 labels estimated bores and selects the narrowest measured target.
     // Motor-selection tests retain the existing measured diameter limit.
     'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1,

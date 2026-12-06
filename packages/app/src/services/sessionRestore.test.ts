@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { savedConfigLabel } from '../model/design.js';
 import { restoreMotorLabels, motorTooltip } from './motorLabels.js';
-import { MOTOR_DB } from './motorDb.js';
+import { MOTOR_DB, motorLabel } from './motorDb.js';
 import { exToMotorSpec, parseEng } from './exMotors.js';
 import type { MountMotor, SavedConfig } from '../model/design.js';
 import { normalizeTree, freshId, addStage, reserveNodeIds } from '../tree/treeModel.js';
@@ -268,6 +268,52 @@ describe('designStateFromSession', () => {
 });
 
 describe('stored motor designation labels', () => {
+  it.each([true, false])('S7c-4 r2 repairs a stored high-power flag to %s without replacing the curve or delay', highPower => {
+    const entry = MOTOR_DB.find(m => m.totImpulseNs <= 160 && (m.avgThrustN > 80) === highPower)!;
+    const label = motorLabel(entry, 7);
+    // A triangle with the row's own total impulse and average thrust: the
+    // stored curve is the one the row describes.
+    const d = entry.totImpulseNs / entry.avgThrustN;
+    const loaded: MountMotor = {
+      ...motor(entry.designation),
+      label,
+      spec: { ...spec(entry.designation), times: [0, d / 2, d], thrusts: [0, 2 * entry.avgThrustN, 0], ejectionDelay: 7 },
+      meta: { label, motorId: entry.motorId, highPower: !highPower },
+    };
+    const unresolved = { ...loaded, meta: { ...loaded.meta, motorId: 'missing-id' } };
+    const motors = { core: loaded, unresolved };
+    const config = { id: 'A', name: null, isDefault: true, motors };
+    const snapshot = session({ mountMotors: motors, savedConfigs: [config], configLayers: 1 });
+    const restored = designStateFromSession(snapshot, NO_LIMIT);
+    for (const set of [restored.state.mountMotors, restored.state.savedConfigs[0]!.motors]) {
+      expect(set.core?.meta.highPower).toBe(highPower);
+      expect(set.core?.spec).toBe(loaded.spec);
+      expect(set.core?.spec.ejectionDelay).toBe(7);
+      expect(set.unresolved).toBe(unresolved);
+    }
+    expect(loaded.meta.highPower).toBe(!highPower);
+  });
+
+  it('S7c-4 keeps a valid stored high-power flag when a later catalogue row no longer describes the stored curve', () => {
+    // The row now says low power (a corrected average), but the session still
+    // flies the old 120 N, 1 s curve: the flag and its warnings stay.
+    const entry = MOTOR_DB.find(m => m.totImpulseNs <= 160 && m.avgThrustN <= 80)!;
+    const label = motorLabel(entry, 7);
+    const loaded: MountMotor = {
+      ...motor(entry.designation),
+      label,
+      spec: { ...spec(entry.designation), times: [0, 0.5, 1], thrusts: [0, 240, 0], ejectionDelay: 7 },
+      meta: { label, motorId: entry.motorId, highPower: true },
+    };
+    const motors = { core: loaded };
+    const config = { id: 'A', name: null, isDefault: true, motors };
+    const restored = designStateFromSession(session({ mountMotors: motors, savedConfigs: [config], configLayers: 1 }), NO_LIMIT);
+    for (const set of [restored.state.mountMotors, restored.state.savedConfigs[0]!.motors]) {
+      expect(set.core?.meta.highPower).toBe(true);
+      expect(set.core?.spec).toBe(loaded.spec);
+    }
+  });
+
   it.each([9, 2.5, Infinity])('restores catalogue labels in the working set and unnamed configurations at %s s', (delay) => {
     const entry = MOTOR_DB.find(m => m.designation === 'F67C')!;
     const old = motor('F67C');

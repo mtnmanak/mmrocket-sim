@@ -46,8 +46,9 @@ import { motorLoadedMass } from './recoveryMass.js';
  * is shifted up by the hardware (see `shiftMotorMass`), never a mass
  * component in the tree. Three reasons, all of them physical:
  *
- *  - the pad mass comes out exact, because the kernel's loaded mass is
- *    `massEmpty + Σ motor masses[0] × count` (recoveryMass.ts:25-28);
+ *  - the kernel's loaded mass is `massEmpty + Σ motor masses[0] × count`
+ *    (recoveryMass.ts:25-28). It can differ from the weighing when the model
+ *    flies at a different dry mass than the one used to derive the hardware;
  *  - the hardware stays in the BURNOUT mass — an adapter comes down with the
  *    rocket — so the recovery weight (services/recoveryMass.ts) picks it up
  *    through `info.mass − propellant` and `motorBurnoutMass` with no change
@@ -97,6 +98,8 @@ export type DrySource = 'measured' | 'computed';
 export type HardwareMassResult =
   /** Nothing to carry, and why not. */
   | { state: 'none'; why: 'no-pad-mass' | 'no-motor' | 'no-mass-curve' }
+  /** The primary was accepted, but the weighing includes motors left off the build. */
+  | { state: 'omitted-motors'; mountIds: readonly string[] }
   /**
    * The arithmetic ran and the answer cannot be hardware. NOTHING is applied
    * — a negative delta would make the rocket lighter than its own dry mass
@@ -174,13 +177,14 @@ export interface HardwareMassInput {
   tree: RocketTree;
   /**
    * [mount node id, motor] for every mount whose motor the kernel ACCEPTED —
-   * App filters `motorFailures` out, exactly as it does for recoveryInput
-   * (App.tsx recoveryInput). A refused motor's mass is not on the handle, so
-   * subtracting its catalogue weight would attribute it to hardware.
+   * The build filters out refused motors. The weighing is suspended if any
+   * of them were part of the assigned set.
    */
   motors: ReadonlyArray<readonly [string, { spec: Pick<MotorSpec, 'masses'> }]>;
   /** App's `primaryMountId`: the topmost-stage mount with a motor. */
   primaryMountId: string | null;
+  /** Mounts whose assigned motors the build left off. */
+  omittedMountIds?: readonly string[];
   /**
    * `motorSetIdentity` of the set the pad mass was weighed with — the primary
    * record's `padMassWeighedWith`. Optional, with `currentSetKey`: a caller
@@ -329,7 +333,7 @@ export function catalogueMotorMass(
 /** The hardware delta and where it goes — see the header. */
 export function hardwareMass(input: HardwareMassInput): HardwareMassResult {
   const {
-    padMassKg, measuredDryMassKg, computedDryMassKg, tree, motors, primaryMountId, weighedWith, currentSetKey,
+    padMassKg, measuredDryMassKg, computedDryMassKg, tree, motors, primaryMountId, weighedWith, currentSetKey, omittedMountIds,
   } = input;
 
   // 1. No pad mass typed. A zero or negative pad mass is the same as none —
@@ -355,6 +359,7 @@ export function hardwareMass(input: HardwareMassInput): HardwareMassResult {
       || !motors.some(([id]) => id === primaryMountId)) {
     return { state: 'none', why: 'no-motor' };
   }
+  if (omittedMountIds?.length) return { state: 'omitted-motors', mountIds: omittedMountIds };
   // 3. Cannot separate hardware from a motor whose own weight is unknown.
   const motorMassKg = catalogueMotorMass(tree, motors);
   if (motorMassKg === null) return { state: 'none', why: 'no-mass-curve' };

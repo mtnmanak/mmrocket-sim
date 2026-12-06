@@ -312,7 +312,7 @@ describe('CP vs Mach — a roll-dependent design says which plane it is', () => 
  * every header line, the gaps, the name folding, the file name.
  */
 describe('the Drag table (.csv), byte for byte', () => {
-  it('writes the file it wrote before the move', async () => {
+  it('writes the complete drag table with CSV-escaped component headings', async () => {
     const sweep = {
       machs: [0.5, 1, 2.5],
       hasNozzle: true,
@@ -359,7 +359,7 @@ describe('the Drag table (.csv), byte for byte', () => {
       '# cp: one roll plane (theta = 0 with the fins as drawn) - this design\'s CP depends on roll angle;'
         + ' the app\'s stability margin uses the forward-most CP over all roll angles: 32.356 mm from nose',
       'mach,cd_power_off,cd_power_on,cp_mm_from_nose,cna_per_rad,friction,pressure,base_power_off,base_power_on,'
-        + 'cd_Nose_cone,cd_Fin_set_"3_fins"_rev_B',
+        + 'cd_Nose_cone,"cd_Fin_set_""3_fins""_rev_B"',
       '0.5,0.45,0.4,,0,0.2,0.15,0.1,0.05,0.1,0.12',
       '1,0.61,0.55,301.59999999999997,16.27,0.18,0.33,0.1,0.04,0.2,0.2',
       '2.5,0.52,0.47,290,15.5,0.12,0.3,0.1,0.05,0.15,0.19',

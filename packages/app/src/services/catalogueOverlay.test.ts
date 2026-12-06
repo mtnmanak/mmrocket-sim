@@ -1082,6 +1082,28 @@ it.each([
   expect(screenEntry({ ...row(), [field]: raw } as unknown as MotorDbEntry)).toBe(reason);
 });
 
+it.each([undefined, null, 0, -1])('S7c-4 refuses unusable average thrust before installing or restoring a row (%s)', async raw => {
+  const base = row({ totImpulseNs: 120, burnTimeS: 1, avgThrustN: 120 });
+  const avg = { ...base, motorId: 'missing-average', avgThrustN: raw };
+  const { overlay } = await checkForCatalogueUpdates({ force: true, fetchImpl: stubCatalogue([avg, base]) });
+  expect(overlay.added).toEqual([base]);
+  expect(overlay.rejected).toEqual(expect.arrayContaining([
+    expect.objectContaining({ reason: 'average thrust must be positive and finite' }),
+  ]));
+  localStorage.setItem(OVERLAY_KEY, JSON.stringify({ ...overlay, added: [avg, base], rejected: [] }));
+  expect(restoreCatalogueOverlay()?.added).toEqual([base]);
+  expect(restoreCatalogueOverlay()?.rejected).toHaveLength(1);
+});
+
+it.each([null, 0, -1, Infinity, NaN])('S7c-g6 can omit peak thrust but rejects an invalid supplied peak (%s)', raw => {
+  expect(screenEntry(row({ maxThrustN: undefined }))).toBeNull();
+  expect(screenEntry({ ...row(), maxThrustN: raw } as MotorDbEntry)).toBe('maximum thrust, when supplied, must be positive and finite');
+});
+
+it('S7c-4 r2 rejects positive infinity as average thrust before JSON serialization', () => {
+  expect(screenEntry(row({ avgThrustN: Infinity }))).toBe('average thrust must be positive and finite');
+});
+
 // Closure audit of v0.194, row D: a hand-edited stored row with valid catalogue
 // fields plus a non-string realManufacturer was installed whole, and
 // displayMotorManufacturer threw on it while drawing the motor browser.

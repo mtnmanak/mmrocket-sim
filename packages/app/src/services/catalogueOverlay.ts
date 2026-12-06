@@ -145,6 +145,11 @@ export function screenEntry(m: Partial<MotorDbEntry>, units: UnitSelection = INI
   if (!(Number.isFinite(m.burnTimeS) && m.burnTimeS! > 0)) {
     return m.burnTimeS == null ? 'no burn time' : `burn time ${m.burnTimeS} s`;
   }
+  if (!(Number.isFinite(m.avgThrustN) && m.avgThrustN! > 0)) return 'average thrust must be positive and finite';
+  // The published catalogue can omit peak thrust. It does not drive classification.
+  if (m.maxThrustN !== undefined && !(Number.isFinite(m.maxThrustN) && m.maxThrustN > 0)) {
+    return 'maximum thrust, when supplied, must be positive and finite';
+  }
   if (m.availability !== undefined && !['regular', 'occasional', 'OOP'].includes(String(m.availability))) {
     return `unknown availability "${noteField(String(m.availability))}"`;
   }
@@ -264,10 +269,27 @@ function rescreen(o: CatalogueOverlay): CatalogueOverlay {
     repaired = true;
     rejected.push({ entry: {}, reason: 'unreadable stored catalogue snapshot discarded; check the catalogue again' });
   }
+  const carried = o.carriedCurveSnapshots;
+  const sources = new Map<string, CatalogueSnapshotRef>();
+  if (carried !== undefined) {
+    if (!object(carried)) repaired = true;
+    else {
+      for (const m of added) {
+        if (!Object.hasOwn(carried, m.motorId)) continue;
+        const raw = carried[m.motorId];
+        const source = readSnapshotRef(raw);
+        if (source && source.generated >= MOTOR_DB_DATE) sources.set(m.motorId, source);
+        if (source !== raw) repaired = true;
+      }
+      if (sources.size !== Object.keys(carried).length) repaired = true;
+    }
+  }
   if (!repaired && !projected && added.length === o.added.length && changed.length === o.changed.length) return o;
-  const { snapshot: _snapshot, ...rest } = o;
+  const { snapshot: _snapshot, carriedCurveSnapshots: _sources, ...rest } = o;
   // An overlay with no snapshot field must not gain `snapshot: undefined`.
-  return { ...rest, ...(snapshot !== undefined && !badSnapshot ? { snapshot } : {}), fetchedAt, added, changed, removed, rejected };
+  return { ...rest, ...(snapshot !== undefined && !badSnapshot ? { snapshot } : {}),
+    ...(sources.size ? { carriedCurveSnapshots: Object.fromEntries(sources) } : {}),
+    fetchedAt, added, changed, removed, rejected };
 }
 
 /**
@@ -550,6 +572,7 @@ function overlayFrom(live: MotorDbEntry[], previous: CatalogueOverlay | null, fe
   // An empty maker response also keeps motors learned by an earlier check.
   const acceptedNewIds = new Set(added.map(m => m.motorId));
   const listedIds = new Set(live.map(m => m.motorId));
+  const carriedSources = new Map<string, CatalogueSnapshotRef>();
   for (const m of previous?.added ?? []) if (!acceptedNewIds.has(m.motorId)) {
     if (answered.has(m.manufacturerAbbrev)) {
       if (!listedIds.has(m.motorId)) removed.push(m.motorId);
@@ -558,6 +581,9 @@ function overlayFrom(live: MotorDbEntry[], previous: CatalogueOverlay | null, fe
       if (previous?.removed.includes(m.motorId)) removed.push(m.motorId);
     }
     added.push(m);
+    const carried = previous?.carriedCurveSnapshots;
+    const source = carried && Object.hasOwn(carried, m.motorId) ? carried[m.motorId] : previous?.snapshot;
+    if (source && source.generated >= MOTOR_DB_DATE) carriedSources.set(m.motorId, source);
   }
   for (const c of previous?.changed ?? []) if (!resolved.has(c.motorId) && !answered.has(c.after.manufacturerAbbrev)) {
     silent.add(c.after.manufacturerAbbrev);
@@ -572,6 +598,7 @@ function overlayFrom(live: MotorDbEntry[], previous: CatalogueOverlay | null, fe
     removed,
     rejected,
     snapshot,
+    ...(carriedSources.size ? { carriedCurveSnapshots: Object.fromEntries(carriedSources) } : {}),
   };
   return [overlay, [...silent]];
 }

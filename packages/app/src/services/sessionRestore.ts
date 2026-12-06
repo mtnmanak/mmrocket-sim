@@ -14,7 +14,7 @@ import type { DesignState } from './designDerivation.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import type { MeasuredFigures } from './orkFile.js';
 import { sessionUnreadable, type SessionState } from './session.js';
-import { restoreMotorLabels, restoreConfigLabels } from './motorLabels.js';
+import { labelCatalogue, restoreMotorLabels, restoreConfigLabels } from './motorLabels.js';
 import { checkLegacyPositions } from './legacyPositionCheck.js';
 import { isLoneEmptyConfig } from './emptyConfig.js';
 import { TOO_MANY_INSTANCES_ERROR_NAME } from '../tree/sanitize.js';
@@ -189,8 +189,10 @@ export function designStateFromSession(
   const savedConfigs = emptyDefault ? [] : pruneStageMass(rankedConfigs, tree);
   const activeConfigId = emptyDefault && session?.activeConfigId === stored[0]!.id
     ? null : session?.activeConfigId ?? null;
-  const labelledMotors = restoreMotorLabels(mountMotors);
-  const labelledConfigs = savedConfigs.map(c => restoreConfigLabels(c));
+  const catalogue = labelCatalogue();
+  const motorRestore = { repairHighPower: true };
+  const labelledMotors = restoreMotorLabels(mountMotors, catalogue, motorRestore);
+  const labelledConfigs = savedConfigs.map(c => restoreConfigLabels(c, catalogue, motorRestore));
   // Older autosaves predate the browser's file-motor exceptions. Seed hidden
   // oversized choices once; fitting motors need no exception or identity edit.
   // Later restores retain original choices; current autosaves never infer file

@@ -66,7 +66,18 @@ describe('dragTableCsv', () => {
     const lines = text.split('\n');
     expect(lines[1]).toBe('# design: Big "Bertha" Mk 2; rev B');
     expect(lines[3]).toBe('# conditions: 20 degC - default');
-    expect(lines[4]!.split(',').at(-1)).toBe('cd_Fin_set_"3"_fins');
+    expect(lines[4]!.split(',').at(-1)).toBe('"cd_Fin_set_""3""_fins"');
+  });
+
+  it('S7c-11 keeps both power totals addressable and gives folded parts unique headers', () => {
+    const components = ['power off', 'power,off', 'power_off_2', 'power_off', 'power on'].map((name, i) =>
+      ({ name, cd: [i + 1, i + 2] }));
+    const [, , , , headings, first] = dragTableCsv(sweep({ components }), META).split('\n');
+    const columns = headings!.split(',');
+    expect(new Set(columns).size).toBe(columns.length);
+    expect(columns.slice(-5)).toEqual(['cd_power_off_2', 'cd_power_off_3', 'cd_power_off_2_2', 'cd_power_off_4', 'cd_power_on_2']);
+    expect(Object.fromEntries(columns.map((key, i) => [key, first!.split(',')[i]])))
+      .toMatchObject({ cd_power_off: '0.4', cd_power_on: '0.35' });
   });
 });
 

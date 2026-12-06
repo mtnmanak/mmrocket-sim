@@ -68,6 +68,10 @@ describe('reviewed historical motor policies', () => {
   it('G80 refuses missing/changed equivalents and failed target curves', async () => {
     const changed = MOTOR_DB.map(m => m.motorId === P.aeroTechG80 ? { ...m, totImpulseNs: 150 } : m);
     expect(matchDbMotor('G80', undefined, changed)?.curveEquivalent).toBeUndefined();
+    for (const id of [P.estesG80, P.aeroTechG80]) {
+      const missingPeak = MOTOR_DB.map(m => m.motorId === id ? { ...m, maxThrustN: undefined } : m);
+      expect(matchDbMotor('G80', undefined, missingPeak)?.curveEquivalent).toBeUndefined();
+    }
     expect(matchDbMotor('G80', undefined, MOTOR_DB.filter(m => m.motorId !== P.aeroTechG80))?.curveEquivalent).toBeUndefined();
     const fetchSpec = vi.fn(() => Promise.reject(new Error('no usable curve')));
     expect((await matchImportedMotor(ref('G80'), { fetchSpec })).missing).toBe('curve');

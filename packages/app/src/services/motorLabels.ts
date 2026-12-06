@@ -1,8 +1,8 @@
 import type { MountMotor, SavedConfig } from '../model/design.js';
 import { getExMotor, type ExMotor } from './exMotors.js';
-import { applyOverlay, displayMotorManufacturer, getCatalogue, isCatalogueOverlayInitialized, motorLabel, withoutLabelDelay } from './motorDb.js';
+import { applyOverlay, displayMotorManufacturer, getCatalogue, isCatalogueOverlayInitialized, isHighPower, motorLabel, withoutLabelDelay } from './motorDb.js';
 import { loadStoredOverlay } from './catalogueOverlay.js';
-import type { RepairedMotorSpec } from './thrustcurve.js';
+import { fileImpulseNs, type RepairedMotorSpec } from './thrustcurve.js';
 import { noteText } from './noteField.js';
 
 let startupCatalogue: { base: ReturnType<typeof getCatalogue>; overlay: string; motors: ReturnType<typeof getCatalogue> } | undefined;
@@ -130,8 +130,27 @@ export function designationForMotorIdentity(identity: string, catalogue = labelC
   return loadoutMotorNames([motorEntryForIdentity(identity, catalogue)], catalogue)[0]!;
 }
 
-/** Re-label resolved stored motors without replacing their flown data or delay. */
-export function restoreMotorLabels(motors: Record<string, MountMotor>, catalogue = labelCatalogue()): Record<string, MountMotor> {
+type MotorRestoreOptions = { repairHighPower?: boolean };
+
+/**
+ * The power class of the curve a stored motor still flies: total impulse by
+ * the trapezoid rule, average thrust over the curve's span. Null when the
+ * stored samples cannot give one.
+ */
+function storedCurveHighPower(spec: MountMotor['spec']): boolean | null {
+  const { times, thrusts } = spec;
+  if (!Array.isArray(times) || !Array.isArray(thrusts) || times.length < 2 || times.length !== thrusts.length) return null;
+  const span = times[times.length - 1]! - times[0]!;
+  const samples = Array.from(times, (time, index) => ({ time, thrust: thrusts[index]! }));
+  const impulse = fileImpulseNs({ samples });
+  if (!Number.isFinite(impulse) || impulse <= 0 || !Number.isFinite(span) || span <= 0) return null;
+  return isHighPower({ avgThrustN: impulse / span, totImpulseNs: impulse });
+}
+
+/** Refresh resolved stored motor labels and optionally repair a saved power flag. */
+export function restoreMotorLabels(
+  motors: Record<string, MountMotor>, catalogue = labelCatalogue(), options: MotorRestoreOptions = {},
+): Record<string, MountMotor> {
   let result = motors;
   for (const [id, mm] of Object.entries(motors)) {
     // Crash recovery can preserve incomplete records for the writer's warning
@@ -140,15 +159,25 @@ export function restoreMotorLabels(motors: Record<string, MountMotor>, catalogue
     const entry = resolvedMotorEntry(mm, catalogue);
     if (!entry) continue;
     const label = motorLabel(entry, mm.spec.ejectionDelay, mm.meta, catalogue);
-    if (label === mm.label && label === mm.meta.label) continue;
+    let highPower = mm.meta.highPower;
+    // Repair a stale flag only when the catalogue row's class describes the
+    // curve this motor still flies: a later catalogue correction must not
+    // clear a valid flag (and the warnings it drives) for the old curve.
+    if (options.repairHighPower && highPower !== undefined && 'avgThrustN' in entry
+        && Number.isFinite(entry.avgThrustN) && entry.avgThrustN > 0
+        && Number.isFinite(entry.totImpulseNs) && entry.totImpulseNs > 0
+        && storedCurveHighPower(mm.spec) === isHighPower(entry)) {
+      highPower = isHighPower(entry);
+    }
+    if (label === mm.label && label === mm.meta.label && highPower === mm.meta.highPower) continue;
     if (result === motors) result = { ...motors };
-    result[id] = { ...mm, label, meta: { ...mm.meta, label } };
+    result[id] = { ...mm, label, meta: { ...mm.meta, label, ...(highPower !== undefined ? { highPower } : {}) } };
   }
   return result;
 }
 
-export function restoreConfigLabels(config: SavedConfig, catalogue = labelCatalogue()): SavedConfig {
-  const motors = restoreMotorLabels(config.motors, catalogue);
+export function restoreConfigLabels(config: SavedConfig, catalogue = labelCatalogue(), options?: MotorRestoreOptions): SavedConfig {
+  const motors = restoreMotorLabels(config.motors, catalogue, options);
   return motors === config.motors ? config : { ...config, motors };
 }
 
