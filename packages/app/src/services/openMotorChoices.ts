@@ -48,8 +48,9 @@ export function refreshOpenMotorFileIds(tree: DesignSnapshot['tree'], state: Ope
   return refreshFileMotorIds(tree, fileSets, false, changedMounts);
 }
 
-const identityKey = (ref: OrkMotorRef) => JSON.stringify([
+const identityKey = (ref: OrkMotorRef, candidates: MotorDbEntry[]) => JSON.stringify([
   ref.manufacturer.trim().toLowerCase(), ref.designation.trim().toLowerCase(),
+  ref.diameter, ref.length, candidates.map(row => row.motorId),
 ]);
 
 export function acceptedOtherMakerNotes(resolved: ResolvedImportMotors): ResolvedImportMotors {
@@ -71,19 +72,6 @@ export function collectOpenMotorIdentities(
   imported: ImportedDesign, resolved: ResolvedImportMotors, snapshot: DesignSnapshot,
 ): OpenMotorIdentity[] {
   const groups = new Map<string, OpenMotorIdentity>();
-  for (const results of [resolved.working, ...Object.values(resolved.configResults ?? {})]) {
-    for (const result of Object.values(results)) {
-      if (!result.motor || !result.otherMaker) continue;
-      const { ref, candidates } = result.otherMaker;
-      const key = identityKey(ref);
-      const group = groups.get(key);
-      if (group) {
-        for (const row of candidates) {
-          if (!group.candidates.some(m => m.motorId === row.motorId)) group.candidates.push(row);
-        }
-      } else groups.set(key, { key, ref, candidates: [...candidates], locations: [], carriedBy: [] });
-    }
-  }
   const sets: { configId: string | null; motors: Record<string, OrkMotorRef> }[] = (imported.configs ?? []).map(c => ({ configId: c.id, motors: c.motors }));
   if (!imported.chosenConfigId) sets.push({ configId: null, motors: imported.motors });
   const mounts = motorMounts(snapshot.tree);
@@ -93,9 +81,16 @@ export function collectOpenMotorIdentities(
         ? ownEntry(resolved.working, mountId) : ownEntry(ownEntry(resolved.configResults, set.configId!), mountId);
       // @atestani TRF #162, Eric 2026-10-06: a shared name alone does not
       // authorize replacing an embedded EX or a differently resolved motor.
-      if (!result?.otherMaker) continue;
-      const group = groups.get(identityKey(ref));
-      if (!group) continue;
+      if (!result?.motor || !result.otherMaker) continue;
+      // Each location must offer the same choices in the same order, including
+      // its already loaded default. Separate different file dimensions as well.
+      const { candidates } = result.otherMaker;
+      const key = identityKey(ref, candidates);
+      let group = groups.get(key);
+      if (!group) {
+        group = { key, ref, candidates, locations: [], carriedBy: [] };
+        groups.set(key, group);
+      }
       group.locations.push({ configId: set.configId, mountId, ref });
       const config = snapshot.savedConfigs.find(c => c.id === set.configId);
       const number = mounts.findIndex(m => m.id === mountId) + 1;

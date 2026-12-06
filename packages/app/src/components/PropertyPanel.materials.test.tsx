@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, onTestFinished, beforeEach, expect, it, vi } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { PropertyPanel } from './PropertyPanel.js';
+import * as userMaterialsHook from './useUserMaterials.js';
 import { PreferencesDialog } from './PreferencesDialog.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { makeNode } from '../tree/treeModel.js';
@@ -103,6 +104,42 @@ const pick = (el: HTMLSelectElement, value: string) => act(() => {
 beforeEach(() => {
   localStorage.clear(); patches = [];
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+});
+
+it.each([['parachute', 'Line material'], ['shockcord', 'Cord material']] as const)(
+  'shows the corrected Paraline width for a %s while retaining its exchange name and density', (type, label) => {
+    show({ type, id: 'recovery' });
+    const menu = select(label);
+    const name = 'Paraline small IIIA (6.4 mm, 1.4 in)';
+    const option = [...menu.options].find(o => o.value === name)!;
+    expect(option.textContent).toContain('6.4 mm, 1/4 in');
+    expect(option.textContent).not.toContain('1.4 in');
+    pick(menu, option.value);
+    expect(patches.at(-1)).toMatchObject({ lineMaterialName: name, lineDensity: 0.00371829 });
+  },
+);
+
+it('shows the corrected Paraline width for the selected imported spelling', () => {
+  const name = 'Paraline Small IIIA (6.4 mm, 1.4 in)';
+  show({ type: 'shockcord', id: 'cord', lineMaterialName: name, lineDensity: 0.004 });
+  const menu = select('Cord material');
+  expect(menu.value).toBe(name);
+  expect(menu.selectedOptions[0]?.textContent).toContain('6.4 mm, 1/4 in');
+  expect(patches).toEqual([]);
+});
+
+it('shows the corrected Paraline width on a saved material option without changing its payload', () => {
+  const name = 'Paraline Small IIIA (6.4 mm, 1.4 in)';
+  // Current storage validation reserves built-in names. Supply the row at the picker boundary.
+  const library = vi.spyOn(userMaterialsHook, 'useUserMaterials');
+  onTestFinished(() => { library.mockRestore(); });
+  library.mockReturnValue({ materials: [{ kind: 'line', name, density: 0.004 }], note: '' });
+  show({ type: 'shockcord', id: 'cord' });
+  const menu = select('Cord material');
+  const option = menu.querySelector<HTMLOptionElement>('optgroup[label="My materials"] option')!;
+  expect(option.textContent).toContain('6.4 mm, 1/4 in');
+  pick(menu, option.value);
+  expect(patches.at(-1)).toMatchObject({ lineMaterialName: name, lineDensity: 0.004 });
 });
 
 it.each([
@@ -365,6 +402,28 @@ it('refuses an over-limit bulk design material pick with the density limit', () 
   expect(patches).toEqual([]);
   expect(host.textContent).toContain('limit of 30000 kg/m³');
 });
+it('saves a material without dropping an entry added before the storage event', () => {
+  show(tube('t', { materialName: 'My mix', density: 900 }));
+  const other = { kind: 'bulk', name: 'Other tab mix', density: 1000 };
+  localStorage.setItem(USER_MATERIALS_KEY, JSON.stringify([other]));
+  click(button('Save to My materials: Material'));
+  expect(loadUserMaterials()).toEqual([other, { kind: 'bulk', name: 'My mix', density: 900 }]);
+});
+
+it.each([undefined, 950])('refuses a material save if the same entry changes before the storage event (old density %s)', oldDensity => {
+  if (oldDensity !== undefined) saveUserMaterials([{ kind: 'bulk', name: 'My mix', density: oldDensity }]);
+  show(tube('t', { materialName: 'My mix', density: 900 }));
+  const save = button(oldDensity === undefined ? 'Save to My materials: Material' : 'Update in My materials: Material');
+  const newer = { kind: 'bulk', name: 'My mix', density: 1000 };
+  localStorage.setItem(USER_MATERIALS_KEY, JSON.stringify([newer]));
+  click(save);
+  expect(loadUserMaterials()).toEqual([newer]);
+  expect(host.textContent).toContain('Try again');
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: USER_MATERIALS_KEY })); });
+  click(button('Update in My materials: Material'));
+  expect(loadUserMaterials()).toEqual([{ ...newer, density: 900 }]);
+});
+
 it('refreshes other tabs’ library edits and clearing site data', () => {
   show(tube('t'));
   act(() => {

@@ -6,7 +6,7 @@ import { useRovingRows } from './useRovingRows.js';
 import type { ComponentNode, ComponentType } from '@online-openrocket/engine';
 import {
   KIND_FOR_TYPE, MAX_PRESET_CSV_BYTES, PRESET_CSV_SIZE_CAUTION, csvToPresets, loadBundledPresets, loadCustomPresets, loadPresets, materialTypeFor, presetPatch,
-  presetsToCsv, exactCustomPreset, mergeCustomPresetImport, saveCustomPresets, customPresetId,
+  presetsToCsv, exactCustomPreset, mergeCustomPresetImport, saveCustomPresets, customPresetId, bundledPresetLinkCheck,
   editCustomPresets, CUSTOM_PRESETS_BACKED_UP, CUSTOM_PRESETS_BACKUP_FAILED, CUSTOM_PRESETS_UNREADABLE, type Preset,
 } from '../services/presets.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
@@ -112,6 +112,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
     return () => { live = false; };
   }, []);
 
+  const checkBundledPick = useMemo(() => bundledPresetLinkCheck([...bundledRows]), [bundledRows]);
   const ofKind = useMemo(
     () => (all ?? []).filter((p) => p.kind === kind && (!myPartsOnly || !bundledRows.has(p))),
     [all, kind, myPartsOnly, bundledRows],
@@ -211,8 +212,6 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
   // then applied no density at all — the same old weight under a new label.
   const matBad = (m: { name: string; type: string; density: number } | undefined, type: string, saved: boolean) =>
     !!m && (badDensity(m.density, saved) || (!saved && !m.name.trim()) || m.type !== type);
-  const rowIsSound = (p: Preset) => !matBad(p.material, materialTypeFor(p.kind), p['savedComponent'] === true)
-    && !matBad(p.lineMaterial, 'LINE', p['savedComponent'] === true);
 
   /** Reports every failure itself (setNote), so callers fire it with `void`. */
   const importGeneration = useRef(0);
@@ -220,6 +219,8 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
   useEffect(() => () => { importGeneration.current++; }, []);
   const importCsv = async (file: File) => {
     const generation = ++importGeneration.current;
+    let firstMaterialProblem: string | undefined;
+    let firstLineMaterialProblem: string | undefined;
     sessionDebugLog.record('import-start');
     setNoteTier('information');
     try {
@@ -238,15 +239,36 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
         setNote('No presets found in that CSV.');
         return;
       }
-      const good = parsed.filter(rowIsSound);
+      const valid = parsed.filter(p => {
+        const saved = p['savedComponent'] === true;
+        const badMaterial = matBad(p.material, materialTypeFor(p.kind), saved);
+        const badLineMaterial = matBad(p.lineMaterial, 'LINE', saved);
+        if (badMaterial) {
+          firstMaterialProblem ??= `Check row ${noteField(p.partNo)}. Check materialName, materialDensity and materialType. Use SURFACE for a parachute canopy or streamer, and BULK for other parts. Use a plain positive density (zero is allowed for saved components).`;
+        }
+        if (badLineMaterial) {
+          firstLineMaterialProblem ??= `Check row ${noteField(p.partNo)}. Check lineMaterialName and lineMaterialDensity.`;
+        }
+        return !badMaterial && !badLineMaterial;
+      });
+      let firstBundleProblem: string | undefined;
+      let good = valid;
+      if (valid.length > 0) {
+        const checkBundled = bundledPresetLinkCheck(await loadBundledPresets());
+        if (generation !== importGeneration.current) return;
+        good = valid.filter(p => {
+          const conflict = checkBundled(p);
+          firstBundleProblem ??= conflict;
+          return !conflict;
+        });
+      }
       const dropped = parsed.length - good.length;
       const droppedNote = (dropped > 0
-        ? ` ${dropped} row(s) skipped — a material needs a name, a plain positive density and the type its part`
-          + ' takes (SURFACE for a parachute or streamer, BULK for anything else)'
-          + ` (first: ${parsed.find((p) => !rowIsSound(p))!.partNo}).`
+        ? ` ${dropped} row(s) skipped. ${[firstMaterialProblem, firstLineMaterialProblem, firstBundleProblem].filter(Boolean).join(' ')}`
         : '') + (cautions.length ? ` ${cautions.join('\n')}` : '');
       if (good.length === 0) {
         sessionDebugLog.record('import-failed', new Error('No valid preset rows found.'));
+        if (firstBundleProblem) setNoteTier('caution');
         setNote(`Nothing imported.${droppedNote}`);
         return;
       }
@@ -303,7 +325,8 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
     } catch (e) {
       if (generation !== importGeneration.current) return;
       sessionDebugLog.record('import-failed', e);
-      setNote(`CSV import failed: ${e instanceof Error ? e.message : String(e)}`);
+      setNote([`CSV import failed: ${noteText(e instanceof Error ? e.message : String(e))}`,
+        firstMaterialProblem, firstLineMaterialProblem].filter(Boolean).join(' '));
     }
   };
 
@@ -432,6 +455,12 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
                     }
                   }}
                   {...rove(i, () => {
+                    const conflict = bundledRows.has(p) ? undefined : checkBundledPick(p);
+                    if (conflict) {
+                      setNoteTier('caution');
+                      setNote(conflict);
+                      return;
+                    }
                     const notes: string[] = [];
                     const patch = presetPatch(type, p, node && { node, presets: all ?? [] },
                       parentRadius !== undefined ? { parentRadius } : undefined, { saved: true, notes });

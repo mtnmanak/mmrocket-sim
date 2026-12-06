@@ -5,7 +5,7 @@ import { hasNoMotorsFiredAbort, knownUnlitIgnition } from './ignitionEvent.js';
 import { recordFlightOverrides, type RecordedFlightOverride } from './flightOverrideSummary.js';
 import { activeFlightOverrides, inactiveStageNames, resolveFlightState } from './flightState.js';
 import type { FlightResult, OrkRocket, RocketTree } from '@online-openrocket/engine';
-import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
+import { installedMotorLabel, savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import { effectiveAero } from '../prefs/aeroChoice.js';
 import { DEFAULT_PREFS } from '../prefs/preferences.js';
 import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
@@ -237,7 +237,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     stageMotorInfo: branchMotors,
     boosterMotors: firing
       .filter(([id]) => id !== reportedId)
-      .map(([id, mm]) => `${mountMotorCount(tree, id) > 1 ? `${mountMotorCount(tree, id)}× ` : ''}${mm.label}`),
+      .map(([id, mm]) => installedMotorLabel(mm.label, mountMotorCount(tree, id))),
     // Both stamps are permanent on the stored run, so both live in
     // services/flightPipeline.ts with their reasoning and their tests —
     // including why `effectiveKbf` and never the raw preference.

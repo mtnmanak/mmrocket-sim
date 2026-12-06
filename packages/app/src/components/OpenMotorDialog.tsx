@@ -7,6 +7,7 @@ import { describeRow, matchingExMotors } from '../services/motorMatch.js';
 import { importMotorFiles } from '../services/importMotorFiles.js';
 import { exToDbEntry, loadExMotors, type ExMotor } from '../services/exMotors.js';
 import type { OpenMotorChoice, OpenMotorIdentity } from '../services/openMotorChoices.js';
+import { noteField } from '../services/noteField.js';
 
 export function OpenMotorDialog({ identities, onApply, onLater }: {
   identities: OpenMotorIdentity[];
@@ -77,10 +78,13 @@ export function OpenMotorDialog({ identities, onApply, onLater }: {
       {identities.map((group, index) => {
         const selected = choices[group.key];
         const exMatches = matchingExMotors(group.ref, library);
+        const fileName = `${noteField(group.ref.manufacturer)} ${noteField(group.ref.designation)}`;
+        const fileSize = [group.ref.diameter, group.ref.length].filter(m => m > 0)
+          .map(m => noticeQuantity('motorDimensions', m, prefs.units)).join(' × ');
         return (
           <fieldset key={group.key} disabled={busy}>
-            <legend>{group.ref.manufacturer} {group.ref.designation}</legend>
-            <p>The file names {group.ref.manufacturer} {group.ref.designation}. The motor database has no {group.ref.manufacturer} {group.ref.designation}.</p>
+            <legend>{fileName}{fileSize && ` (${fileSize})`}</legend>
+            <p>The file names {fileName}. The motor database has no {fileName}.</p>
             <p>{group.carriedBy.join('; ')}</p>
             {group.candidates.map(motor => (
               <label key={motor.motorId}>

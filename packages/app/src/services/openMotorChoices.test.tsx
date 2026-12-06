@@ -51,6 +51,43 @@ async function fixture() {
 }
 
 describe('ask at open choices', () => {
+  it('keeps dimension-matched defaults in separate groups for the same file name', async () => {
+    const byDesignation = Map.groupBy(MOTOR_DB, row => row.designation);
+    const rivals = [...byDesignation.values()].map(rows => rows.filter(r => r.diameter > 0 && r.length > 0))
+      .find(rows => rows.length === 2 && rows[0]!.manufacturerAbbrev !== rows[1]!.manufacturerAbbrev
+        && Math.abs(rows[0]!.diameter - rows[1]!.diameter) > 8)!;
+    const sizes = rivals.map(row => ({ ...ref, manufacturer: 'Unlisted maker', digest: undefined,
+      designation: row.designation, diameter: row.diameter / 1000, length: row.length / 1000 }));
+    const working = Object.fromEntries(await Promise.all(sizes.map(async (size, i) => [
+      String(i), await matchImportedMotor(size, { fetchSpec, exMotors: [] }),
+    ] as const)));
+    const { imported: template, snapshot } = await fixture();
+    const imported = { ...template, chosenConfigId: undefined, configs: undefined,
+      motors: Object.fromEntries(sizes.map((size, i) => [String(i), size])) };
+    const mountMotors = Object.fromEntries(Object.entries(working).map(([id, match]) => [id, match.motor!]));
+    const groups = collectOpenMotorIdentities(imported, { working, configs: {} }, snapshot);
+    expect(groups.map(g => g.locations.length)).toEqual([1, 1]);
+    const state = { tree: imported.tree, mountMotors, savedConfigs: [], unmatchedRefs: {} };
+    const choices = Object.fromEntries(groups.map(g => [g.key, { kind: 'catalogue' as const, motor: g.candidates[0]! }]));
+    const applied = await applyOpenMotorChoices(state, null, groups, choices, fetchSpec);
+    expect(Object.values(applied.mountMotors).map(m => m.meta.motorId)).toEqual(rivals.map(row => row.motorId));
+  });
+
+  it.each(['diameter', 'length', 'candidate order'] as const)('splits the file identity when only %s differs', async fact => {
+    const { imported, resolved, snapshot } = await fixture();
+    const first = resolved.working.m!;
+    const evidence = first.otherMaker!;
+    expect(evidence.candidates.length).toBeGreaterThan(1);
+    const secondRef = fact === 'candidate order' ? ref : { ...ref, [fact]: ref[fact] + 0.001 };
+    const candidates = fact === 'candidate order' ? [...evidence.candidates].reverse() : evidence.candidates;
+    const groups = collectOpenMotorIdentities(
+      { ...imported, configs: undefined, chosenConfigId: undefined, motors: { m: ref, n: secondRef } },
+      { ...resolved, working: { m: first, n: { ...first, otherMaker: { ...evidence, ref: secondRef, candidates } } } },
+      snapshot,
+    );
+    expect(groups.map(group => group.locations.map(location => location.mountId))).toEqual([['m'], ['n']]);
+  });
+
   it.each(['accept', 'replace', 'empty'] as const)('J23-L2 r4 only the answered file locations grant provenance (%s)', async choice => {
     const { state, groups } = await fixture();
     const tree = defaultTree();

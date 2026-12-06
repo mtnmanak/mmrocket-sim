@@ -89,8 +89,8 @@ import { TUBE_HOLE_ADVICE } from '../tree/tubeHoles.js';
 import { WRAP_FINS } from '../services/tubeWrapGuide.js';
 import { safeName } from '../services/fileName.js';
 import { downloadBlob } from '../services/saveFile.js';
-import { builtInMaterial, designMaterials, materialNameKey, type MaterialKind } from '../services/designMaterials.js';
-import { materialProblem, USER_MATERIALS_BACKED_UP, USER_MATERIALS_BACKUP_FAILED, USER_MATERIALS_PARTLY_BACKED_UP, USER_MATERIALS_LIMIT, USER_MATERIALS_UNREADABLE, userMaterialKey, writeUserMaterials } from '../services/userMaterials.js';
+import { builtInMaterial, designMaterials, materialCaption, materialNameKey, type MaterialKind } from '../services/designMaterials.js';
+import { loadUserMaterials, materialProblem, USER_MATERIALS_BACKED_UP, USER_MATERIALS_BACKUP_FAILED, USER_MATERIALS_PARTLY_BACKED_UP, USER_MATERIALS_LIMIT, USER_MATERIALS_UNREADABLE, userMaterialKey, writeUserMaterials } from '../services/userMaterials.js';
 import { useUserMaterials } from './useUserMaterials.js';
 import { MATERIAL_STORAGE_FAILURE, MyMaterialsDialog } from './MyMaterialsDialog.js';
 
@@ -298,6 +298,7 @@ function MaterialSelect({ label, list, nameKey, densityKey, densityUnit, node, t
   // own material, almost always. Offer it, selected, with the density the node
   // is actually flying, rather than silently calling it Custom.
   const foreign = named !== null && !known ? named : null;
+  const displayName = (name: string) => materialCaption(kind, name);
   // A non-finite density is no density (audit row 522): the option would read "(NaN kg/m³)".
   const id = useId();
   const selectRef = useRef<HTMLSelectElement>(null);
@@ -378,21 +379,21 @@ function MaterialSelect({ label, list, nameKey, densityKey, densityUnit, node, t
         <option value="">Custom</option>
         {foreign !== null && !keepPicked && (
           <option value={foreignValue!}>
-            {foreign}{foreignDensity !== undefined ? ` (${foreignDensity} ${densityUnit})` : ''}
+            {displayName(foreign)}{foreignDensity !== undefined ? ` (${foreignDensity} ${densityUnit})` : ''}
             {` — ${sourceLabel}`}
           </option>
         )}
         {list.map((m) => (
-          <option key={m.name} value={m.name}>{m.name} ({m.density} {densityUnit})</option>
+          <option key={m.name} value={m.name}>{m.displayName ?? m.name} ({m.density} {densityUnit})</option>
         ))}
         {inDesign.length > 0 && <optgroup label="In this design">
           {inDesign.map(m => <option key={JSON.stringify([m.name, m.density])} value={groupValue('design', m)}>
-            {m.name} ({m.density} {densityUnit})
+            {displayName(m.name)} ({m.density} {densityUnit})
           </option>)}
         </optgroup>}
         {mine.length > 0 && <optgroup label="My materials">
           {mine.map(m => <option key={m.name} value={groupValue('mine', m)}>
-            {m.name} ({m.density} {densityUnit})
+            {displayName(m.name)} ({m.density} {densityUnit})
           </option>)}
         </optgroup>}
       </select>
@@ -417,8 +418,14 @@ function MaterialSelect({ label, list, nameKey, densityKey, densityUnit, node, t
           const entry = { kind, name: foreign, density: foreignDensity ?? NaN };
           const problem = materialProblem(entry, prefs.units);
           if (problem) { setMessage(problem); return; }
-          if (!saved && materials.length >= USER_MATERIALS_LIMIT) { setMessage('My materials has a limit of 500 entries. Delete an entry before saving another.'); return; }
-          const next = materials.filter(m => userMaterialKey(m) !== userMaterialKey(entry));
+          const key = userMaterialKey(entry);
+          const current = loadUserMaterials();
+          const latest = current.find(m => userMaterialKey(m) === key);
+          if (latest?.name !== saved?.name || latest?.density !== saved?.density) {
+            setMessage('This material changed in another tab. Try again after checking the entry in My materials.'); return;
+          }
+          const next = current.filter(m => userMaterialKey(m) !== key);
+          if (next.length >= USER_MATERIALS_LIMIT) { setMessage('My materials has a limit of 500 entries. Delete an entry before saving another.'); return; }
           const written = writeUserMaterials([...next, entry]);
           setMessage(written === 'saved' ? 'Saved in My materials.'
             : written === 'partly-backed-up' ? `Saved in My materials. ${USER_MATERIALS_PARTLY_BACKED_UP}`
@@ -439,8 +446,8 @@ function MaterialSelect({ label, list, nameKey, densityKey, densityUnit, node, t
           const n = markerNumber(v);
           return n === undefined ? `${String(v)} ${densityUnit}` : noticeQuantity(kind === 'surface' ? 'surfaceDensity' : 'lineDensity', n, prefs.units);
         };
-        const figure = `${typeof name === 'string' && name ? `${name}, ` : ''}${density(diff.want)}`;
-        const mine = `${typeof current === 'string' && current ? `${current}, ` : ''}${density(diff.have)}`;
+        const figure = `${typeof name === 'string' && name ? `${displayName(name)}, ` : ''}${density(diff.want)}`;
+        const mine = `${named ? `${displayName(named)}, ` : ''}${density(diff.have)}`;
         return (
           <CatalogueChip figure={figure} label={label} onUse={onUse}
             tip={`${row} in the catalogue: ${figure}. This part: ${mine}.`} />

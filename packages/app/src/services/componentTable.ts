@@ -7,6 +7,7 @@ import { shroudEnds } from '../tree/shroud.js';
 import { asStageNodes, copiesInside, kernelStageIdByNode, nameOr } from '../tree/treeModel.js';
 import { siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { csvCell } from './csvUtil.js';
+import { materialCaption } from './designMaterials.js';
 import type { Cell } from './xlsx.js';
 
 /**
@@ -181,6 +182,7 @@ export function componentTable(
       const surface = n.type === 'parachute' || n.type === 'streamer';
       const line = n.type === 'shockcord' || n.type === 'parachute';
       const material = (key: string): string => typeof n[key] === 'string' ? n[key] as string : '';
+      const lineMaterial = line ? materialCaption('line', material('lineMaterialName')) : '';
       const density = (key: string): Cell => {
         const v = numOpt(n, key);
         return v === undefined ? '' : round(v);
@@ -190,7 +192,7 @@ export function componentTable(
         DISPLAY_NAME[n.type] ?? n.type,
         (kStage !== undefined ? stageNames.get(kStage) : undefined) ?? stageName,
         parentName,
-        material(surface ? 'surfaceMaterialName' : n.type === 'shockcord' ? 'lineMaterialName' : 'materialName'),
+        n.type === 'shockcord' ? lineMaterial : material(surface ? 'surfaceMaterialName' : 'materialName'),
         info ? uiLen(info.positionX) : '',
         info ? uiLen(info.length) : ownLength !== undefined ? uiLen(ownLength) : '',
         mult * (n.type === 'centeringring' || n.type === 'bulkhead' ? lineInstanceCount(n) : 1),
@@ -199,7 +201,7 @@ export function componentTable(
         info ? uiLen(info.cgX) : '',
         ...fieldCells,
         surface ? material('surfaceMaterialName') : '', surface ? density('surfaceDensity') : '',
-        line ? material('lineMaterialName') : '', line ? density('lineDensity') : '',
+        lineMaterial, line ? density('lineDensity') : '',
         ['trapezoidfinset', 'ellipticalfinset', 'freeformfinset'].includes(n.type)
           && (numOpt(n, 'filletRadius') ?? 0) > 0 ? material('filletMaterialName') : '',
       ]);

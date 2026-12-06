@@ -3,6 +3,7 @@ import { mountMotorCount } from '../tree/treeModel.js';
 import type { IgnitionEvent, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import type { MotorMeta } from '../services/simReport.js';
 import type { OrkDeployOverride, OrkMotorRef, OrkSeparationOverride } from '../services/orkFile.js';
+import { cleanNoteControls, noteText } from '../services/noteField.js';
 
 /** Complete parameter objects, not field patches (FC-SPEC decision 1). SI: m and s. */
 export interface DeploymentTuple {
@@ -202,6 +203,12 @@ export interface SavedConfig {
   nozzles?: Record<string, number | null>;
 }
 
+/** Name of a loaded mount with the number of physical copies. */
+export function installedMotorLabel(label: string, count: number): string {
+  const name = noteText(label ?? '').trim() || 'Unknown motor';
+  return count > 1 ? `${count}× ${name}` : name;
+}
+
 /**
  * Display name for a working-set configuration. Same rule as the .ork picker's
  * `configLabel` (services/orkFile.ts) — a nameless configuration reads as its
@@ -212,14 +219,15 @@ export interface SavedConfig {
  */
 export function savedConfigLabel(c: SavedConfig, tree?: RocketTree): string {
   if (c.name) return c.name;
-  const counted = (id: string, label: string) => {
-    const count = tree ? mountMotorCount(tree, id) : 1;
-    return label && count > 1 ? `${count}× ${label}` : label;
-  };
+  const count = (id: string) => tree ? mountMotorCount(tree, id) : 1;
   const refs = Object.entries(c.unmatchedRefs ?? {});
   const labels = [
-    ...Object.entries(c.motors).map(([id, m]) => counted(id, m.label)),
-    ...(refs.length ? refs.map(([id, ref]) => counted(id, ref.designation)) : c.unmatched ?? []),
+    ...Object.entries(c.motors).map(([id, m]) => installedMotorLabel(m.label, count(id))),
+    ...(refs.length ? refs.map(([id, ref]) => {
+      const name = cleanNoteControls(ref.designation ?? '').trim();
+      const copies = count(id);
+      return name && copies > 1 ? `${copies}× ${name}` : name;
+    }) : c.unmatched ?? []),
   ].filter(Boolean);
   return labels.length ? `[${labels.join(', ')}]` : 'No motors';
 }

@@ -602,7 +602,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
     } catch (e) {
       // A cancelled load is not a failure to report — the user asked for it,
       // and the dialog it would report into is already going away.
-      if (superseded()) return;
+      if (superseded() || !mayLand()) return;
       setError(String(e instanceof Error ? e.message : e));
     } finally {
       mayLand.settled?.();

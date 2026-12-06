@@ -9,6 +9,7 @@ import { numOpt } from '../tree/nodeNum.js';
 import { DISPLAY_NAME } from '../tree/schema.js';
 import { engineTree, suppressingAncestor } from '../tree/treeModel.js';
 import { elasticCordNote } from './elasticCordNote.js';
+import { materialCaption } from './designMaterials.js';
 
 // N028: tenfold differences catch likely unit/decimal slips without treating a
 // normal measured/catalogue mass as an error. The 1 g floor avoids tiny parts.
@@ -186,6 +187,7 @@ export function preflightAudit(
       const customName = typeof node[field.name] === 'string' ? noteField(String(node[field.name])).trim() : '';
       const materialName = material?.name ?? (customName
         || (field === SURFACE ? 'Canopy or streamer material' : 'Line material'));
+      const caption = field === LINE ? materialCaption('line', materialName) : materialName;
       const quantity = field === SURFACE ? 'surfaceDensity' : field === LINE ? 'lineDensity' : 'density';
       const density = (n: number, against?: number) => against === undefined ? noticeQuantity(quantity, n, units) : noticeComparison(quantity, n, against, units)[0];
       // Eight relative ULPs cover arithmetic/serialization residue at a family
@@ -193,7 +195,7 @@ export function preflightAudit(
       const bound = value < range.min ? range.min : range.max;
       if ((value < range.min || value > range.max) && !noticeEqual(value, bound)) add(node, {
         kind: 'material-density', tier: 'caution', density: { field: field.field, unit: field.unit, value, ...range },
-        reason: `${noteField(field.field === 'filletDensity' ? 'Fillet material' : materialName)}: density ${density(value, bound).startsWith('just ') ? 'is just outside' : `${density(value)} is outside`} `
+        reason: `${noteField(field.field === 'filletDensity' ? 'Fillet material' : caption)}: density ${density(value, bound).startsWith('just ') ? 'is just outside' : `${density(value)} is outside`} `
           + `the screening range ${density(range.min)}–${density(range.max)} for ${material ? 'its material family' : 'this material type'}. `
           + 'Check the material and units. A wrong density changes computed weight and can change the stability margin.',
       });

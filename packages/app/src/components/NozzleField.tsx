@@ -52,7 +52,8 @@ import { MAX_DIMENSION_M } from '../tree/schema.js';
  * re-read.
  */
 export function NozzleField({
-  stageName, exitDiameterM, motors, motorLabel, clearedFor, onCommit, parallel = false, inputId: givenId, nozzleFor = nozzleForMotorId,
+  stageName, exitDiameterM, motors, motorLabel, clearedFor, onCommit, hasUnlitMotors = false, parallel = false,
+  inputId: givenId, nozzleFor = nozzleForMotorId,
 }: {
   stageName: string;
   /** A stable id for the input (`cfg-nozzle-<stageId>`), so Design's read-only line can focus it. */
@@ -61,12 +62,13 @@ export function NozzleField({
   /** The stage's current value (m), or null when the field is empty. */
   exitDiameterM: number | null;
   /**
-   * The motors mounted in this stage, with their cluster counts. The field is
+   * The motors eligible to fire in this stage, with their cluster counts. The field is
    * the stage's SINGLE EQUIVALENT nozzle (exit areas summed, `schema.ts`), so
    * the count is load-bearing and not decoration: four 29 mm motors are twice
    * the equivalent diameter of one.
    */
   motors: readonly { motorId: string; count: number; label?: string }[];
+  hasUnlitMotors?: boolean;
   /** What to call the motor in the provenance line. */
   motorLabel: string | null;
   /**
@@ -221,7 +223,8 @@ export function NozzleField({
           <strong>Cleared — the {ui(clearedFor.previousM)} here was for {clearedFor.previousLabel}.</strong>
           {' '}
           {motors.length === 0
-            ? 'No motor is loaded in this stage, so there is no nozzle.'
+            ? (hasUnlitMotors ? 'No motor is set to fire in this stage, so the nozzle has no effect.'
+              : 'No motor is loaded in this stage, so there is no nozzle.')
             // "No published exit diameter" would be false when the figure could
             // not be LOOKED UP — the note below says that, and what blank does.
             : unavailable ? null

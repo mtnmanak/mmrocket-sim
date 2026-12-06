@@ -24,6 +24,14 @@ describe('savedConfigLabel', () => {
       .toBe('[12× H128-10]');
   });
 
+  it('identifies a restored clustered motor with a blank label in an unnamed configuration', () => {
+    const c = config({ motors: { a: mm(' \u0001 ') } });
+    expect(savedConfigLabel(c, { components: [{ type: 'stage', children: [
+      { type: 'innertube', id: 'a', cluster: '4-ring', motorMount: true },
+    ] }] })).toBe('[4× Unknown motor]');
+    expect(savedConfigLabel(c)).toBe('[Unknown motor]');
+  });
+
   it('J1 counts unresolved motors when their configuration still records mount ids', () => {
     const c = config({ unmatched: ['K550W'], unmatchedRefs: { a: { designation: 'K550W', manufacturer: 'AeroTech',
       diameter: 0.054, length: 0.3, delay: 10 } } });
@@ -47,7 +55,6 @@ describe('savedConfigLabel', () => {
 
   it('says "No motors" only when there are none of either', () => {
     expect(savedConfigLabel(config({}))).toBe('No motors');
-    // An empty label is not a motor.
-    expect(savedConfigLabel(config({ motors: { a: mm('') } }))).toBe('No motors');
+    expect(savedConfigLabel(config({ motors: { a: mm('') } }))).toBe('[Unknown motor]');
   });
 });

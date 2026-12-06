@@ -3,9 +3,8 @@ import type { ComponentNode } from '@online-openrocket/engine';
 import { Modal } from './Modal.js';
 import { Note } from './Note.js';
 import {
-  CUSTOM_PRESETS_BACKED_UP, CUSTOM_PRESETS_BACKUP_FAILED, CUSTOM_PRESETS_UNREADABLE, componentToPreset, customPartKey, customPresetLinkError, editCustomPresets, loadBundledPresets, loadCustomPresets, sameCustomPreset, saveCustomPresets,
+  CUSTOM_PRESETS_BACKED_UP, CUSTOM_PRESETS_BACKUP_FAILED, CUSTOM_PRESETS_UNREADABLE, bundledPresetLinkCheck, componentToPreset, customPartKey, customPresetLinkError, editCustomPresets, loadBundledPresets, loadCustomPresets, sameCustomPreset, saveCustomPresets,
 } from '../services/presets.js';
-import { mfrKey, partKey } from '../../scripts/manufacturers.mjs';
 import { CHUNK_LOAD_GUIDANCE, isChunkLoadError } from '../services/lazyLoadFailure.js';
 
 export function SaveMyPartDialog({ node, onClose, onSaved }: { node: ComponentNode; onClose: () => void; onSaved?: (name: string, note?: string) => void }) {
@@ -39,10 +38,9 @@ export function SaveMyPartDialog({ node, onClose, onSaved }: { node: ComponentNo
       const row = { ...componentToPreset(node), manufacturer: manufacturer.trim() || 'My parts', partNo: partNo.trim(), description };
       const bundled = await loadBundledPresets();
       if (!live.current) return;
-      if (partKey(row.partNo) && bundled.some((p) => p.kind === row.kind && mfrKey(p.manufacturer) === mfrKey(row.manufacturer)
-        && [p.partNo, ...(Array.isArray(p['altPartNos']) ? p['altPartNos'] : [])]
-          .some((pn) => partKey(pn) === partKey(row.partNo)))) {
-        setError('That manufacturer and part number belong to a bundled catalogue part of this kind. Choose a different manufacturer or part number.');
+      const bundleError = bundledPresetLinkCheck(bundled)(row);
+      if (bundleError) {
+        setError(bundleError);
         return;
       }
       const keep = loadCustomPresets().filter((p) => !sameCustomPreset(p, row));

@@ -916,6 +916,14 @@ const linkKey = (kind: string, manufacturer: unknown, partNo: unknown): string =
 const partNumbersOf = (p: Preset): unknown[] =>
   [p.partNo, ...(Array.isArray(p['altPartNos']) ? p['altPartNos'].filter((v): v is string => typeof v === 'string') : [])];
 
+/** Use the design-link identity so a My part cannot shadow a bundled row or alias. */
+export function bundledPresetLinkCheck(bundled: readonly Preset[]): (row: Preset) => string | undefined {
+  const links = new Set(bundled.flatMap(p => partNumbersOf(p).map(pn => linkKey(p.kind, p.manufacturer, pn))));
+  return row => partKey(row.partNo) && links.has(linkKey(row.kind, row.manufacturer, row.partNo))
+    ? `The manufacturer and part number for ${noteField(row.manufacturer)} ${noteField(row.partNo)} belong to a bundled catalogue part of this kind. Choose a different manufacturer or part number.`
+    : undefined;
+}
+
 const retiredMasses: Readonly<Record<string, readonly number[]>> = retiredPresetMasses;
 const matchesMass = (held: number, mass: unknown): boolean =>
   typeof mass === 'number' && Number.isFinite(mass) && mass > 0

@@ -128,6 +128,23 @@ describe('ancestor-subsumed base-drag evidence', () => {
 });
 
 describe('conservative base-drag design note', () => {
+  it('checks the sustainer tail at the serial-stage joint without duplicating assembled-tail notes', () => {
+    const design = tree(body, cone({ name: 'Upper base drag cone', overrideMass: 0, thickness: 0.002 }));
+    design.components.push({ type: 'stage', id: 'booster', children: [{ ...body, id: 'booster-tube' }] });
+    const notes = baseDragImportNotes(design);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('Upper base drag cone');
+    design.components[1]!.children!.push(cone({ id: 'booster-cone', name: 'Lower base drag cone' }));
+    expect(baseDragImportNotes(design)).toHaveLength(2);
+  });
+
+  it('does not flag a corroborated cone inside a serial stage', () => {
+    const design = tree(body, cone({ name: 'Interior base drag cone', overrideMass: 0, thickness: 0.002 }),
+      { ...body, id: 'aft-sustainer-tube' });
+    design.components.push({ type: 'stage', id: 'booster', children: [{ ...body, id: 'booster-tube' }] });
+    expect(baseDragImportNotes(design)).toEqual([]);
+  });
+
   it('recognizes the corpus thin-wall form without an active mass override, without changing the tree', () => {
     const design = tree(body, cone());
     const before = structuredClone(design);

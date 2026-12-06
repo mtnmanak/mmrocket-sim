@@ -55,12 +55,14 @@ function harness(initial: RocketTree, look: NozzleLookup = lookup) {
     cleared: {} as Record<string, NozzleCleared>,
     pending: false,
     seed: (() => {}) as (s: readonly StageMotors[]) => void,
+    recordManualExit: (() => {}) as (stageId: string, next: RocketTree) => void,
   };
   function Probe({ l }: { l: StageMotors[] }) {
     const nf = useNozzleFollow({ loadout: l, treeRef, writeTree, lookup: look });
     out.cleared = nf.cleared;
     out.pending = nf.pending;
     out.seed = nf.seed;
+    out.recordManualExit = nf.recordManualExit;
     return null;
   }
   host = document.createElement('div');
@@ -311,6 +313,44 @@ describe('useNozzleFollow', () => {
     await act(async () => { releases.get('X9')!(); });
     expect(h.out.pending).toBe(false);
     expect(exitOf(h.treeRef.current)).toBeUndefined();
+  });
+
+  it('keeps the typed exit when ignition alone changes and clears it when an unlit motor is replaced', async () => {
+    const h = harness(tree(0.024));
+    const both = loadout('J1', 'K1')[0]!;
+    const never = { ...both, motors: [both.motors[0]!], unlitMotors: [both.motors[1]!] };
+    await h.show([both]);
+    await h.show([never]);
+    expect(h.out.pending).toBe(false);
+    expect(exitOf(h.treeRef.current)).toBe(0.024);
+    await h.show([{ ...never, unlitMotors: [{ ...both.motors[1]!, motorId: 'X9' }] }]);
+    expect(exitOf(h.treeRef.current)).toBeUndefined();
+  });
+
+  it.each([0.012, 0.018])('keeps a positive exit committed for the new motor during a pending lookup (%s m)', async measured => {
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const h = harness(tree(0.012), async id => { await gate; return lookup(id); });
+    await h.show(loadout('J1'));
+    await h.show(loadout('K1'));
+    expect(h.out.pending).toBe(true);
+    const next = tree(measured);
+    await act(async () => {
+      h.treeRef.current = next;
+      h.out.recordManualExit('s1', next);
+      release();
+    });
+    expect(exitOf(h.treeRef.current)).toBe(measured);
+    expect(h.out.cleared).toEqual({});
+    expect(h.out.pending).toBe(false);
+  });
+
+  it('uses the previous-motor fallback when a restored cluster has a blank label', async () => {
+    const h = harness(tree(0.012));
+    const old = loadout('J1')[0]!;
+    await h.show([{ ...old, motors: [{ ...old.motors[0]!, label: ' ', count: 4 }] }]);
+    await h.show(loadout('X9'));
+    expect(h.out.cleared.s1).toEqual({ previousLabel: 'the previous motor', previousM: 0.012 });
   });
 
   it('preserves explicit OFF across swaps, unloads and a pending lookup', async () => {

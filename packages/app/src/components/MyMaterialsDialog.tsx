@@ -25,7 +25,7 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
   const [messageTier, setMessageTier] = useState<NoteTier>('information');
   const [densityError, setDensityError] = useState('');
   const densityField = useRef<HTMLInputElement>(null);
-  const [editing, setEditing] = useState<{ key: string; draft: UserMaterial; density: string } | null>(null);
+  const [editing, setEditing] = useState<{ key: string; original: UserMaterial; draft: UserMaterial; density: string } | null>(null);
   const [deleting, setDeleting] = useState<UserMaterial | null>(null);
   const [reading, setReading] = useState(false);
   const alive = useRef(true);
@@ -118,8 +118,12 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
                 }
                 setDensityError('');
                 const current = loadUserMaterials();
-                if (!current.some(old => userMaterialKey(old) === key)) {
+                const saved = current.find(old => userMaterialKey(old) === key);
+                if (!saved) {
                   setMessage('This material is no longer in My materials. Close the editor and check the library.'); return;
+                }
+                if (saved.name !== editing.original.name || saved.density !== editing.original.density) {
+                  setMessage('This material changed in another tab. Cancel this edit and open the material again before saving.'); return;
                 }
                 const nextKey = userMaterialKey(draft);
                 if (nextKey !== key && current.some(other => userMaterialKey(other) === nextKey)) {
@@ -145,7 +149,7 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
                 <button className="file-btn" type="button" aria-label={`Edit ${kind} material ${m.name}`} ref={el => {
                   if (el) editButtons.current.set(key, el);
                   else editButtons.current.delete(key);
-                }} onClick={() => { focusEditName.current = true; setDensityError(''); setEditing({ key, draft: { ...m }, density: densitySeed(m) }); setMessage(''); }}>Edit</button>{' '}
+                }} onClick={() => { focusEditName.current = true; setDensityError(''); setEditing({ key, original: m, draft: m, density: densitySeed(m) }); setMessage(''); }}>Edit</button>{' '}
                 <button className="file-btn" type="button" aria-label={`Delete ${kind} material ${m.name}`} onClick={() => { setMessage(''); setDeleting(m); }}>Delete</button>
               </>}
             </li>;
@@ -158,8 +162,9 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
         <div role="status">{message && <Note as="p" tier={messageTier}>{message}</Note>}</div>
         <button className="file-btn" type="button" onClick={() => setDeleting(null)}>Cancel</button>{' '}
         <button type="button" className="file-btn modal-danger" onClick={() => {
-          if (persist(materials.filter(m => userMaterialKey(m) !== userMaterialKey(deleting)), 'Material deleted.')) {
-            if (editing?.key === userMaterialKey(deleting)) setEditing(null);
+          const key = userMaterialKey(deleting);
+          if (persist(loadUserMaterials().filter(m => userMaterialKey(m) !== key), 'Material deleted.')) {
+            if (editing?.key === key) setEditing(null);
             focusAfterEdit.current = '';
             setDeleting(null);
           }

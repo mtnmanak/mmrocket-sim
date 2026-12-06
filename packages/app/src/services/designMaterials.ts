@@ -12,6 +12,11 @@ export const materialNameKey = (name: string): string => name.trim().toLowerCase
 export const builtInMaterial = (kind: MaterialKind, name: string): boolean =>
   MATERIAL_LISTS[kind].some(m => materialNameKey(m.name) === materialNameKey(name));
 
+export function materialCaption(kind: MaterialKind, name: string): string {
+  const key = materialNameKey(name);
+  return MATERIAL_LISTS[kind].find(m => m.displayName && materialNameKey(m.name) === key)?.displayName ?? name;
+}
+
 // schema.ts permits zero; bulk zero flies the default, while the file readers
 // discard zero surface/line densities. Reusable entries require positive values
 // so they can travel in designs without changing the existing import behavior.

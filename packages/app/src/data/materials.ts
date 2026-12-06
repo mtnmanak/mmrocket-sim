@@ -7,6 +7,7 @@
 
 export interface MaterialDef {
   name: string;
+  displayName?: string;
   /** kg/m3 (bulk), kg/m2 (surface) or kg/m (line). */
   density: number;
   group: string;
@@ -146,7 +147,8 @@ export const LINE_MATERIALS: MaterialDef[] = [
   { name: 'Nylon flat webbing md. (16 mm, 5/8 in)', density: 0.01618548, group: 'THREADS_LINES' },
   { name: 'Nylon flat webbing lg. (14 mm, 9/16 in)', density: 0.02723097, group: 'THREADS_LINES' },
   { name: 'Nylon flat webbing lg. (25 mm, 1 in)', density: 0.03969816, group: 'THREADS_LINES' },
-  { name: 'Paraline small IIIA (6.4 mm, 1.4 in)', density: 0.00371829, group: 'THREADS_LINES' },
+  // The matching IIIA reference in the Fruity Chutes catalogue specifies 1/4 in.
+  { name: 'Paraline small IIIA (6.4 mm, 1.4 in)', displayName: 'Paraline small IIIA (6.4 mm, 1/4 in)', density: 0.00371829, group: 'THREADS_LINES' },
   { name: 'Elastic rubber band (flat 3.2 mm, 1/8 in)', density: 0.00297638, group: 'THREADS_LINES' },
   { name: 'Elastic rubber band (flat 6.4 mm, 1/4 in)', density: 0.00613107, group: 'THREADS_LINES' },
   { name: 'Elastic braided cord (flat 3.2 mm, 1/8 in)', density: 0.00106, group: 'THREADS_LINES' },

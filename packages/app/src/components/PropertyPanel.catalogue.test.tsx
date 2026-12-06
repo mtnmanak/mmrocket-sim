@@ -173,6 +173,16 @@ describe('the conflict marker in the property panel — tier (b), the ≠ chip',
       expect(lineUse.title).toBe(`Test Chutes TC-36 in the catalogue: ${line}. This part: Nylon, ${noticeQuantity('lineDensity', 0.002, units)}.`);
     });
 
+  it.each([true, false])('corrects the Paraline width in the line material catalogue tooltip (catalogue side %s)', async inCatalogue => {
+    const name = 'Paraline Small IIIA (6.4 mm, 1.4 in)';
+    const row: Preset = { ...CHUTE, lineMaterial: { name: inCatalogue ? name : 'Kevlar', type: 'LINE', density: 0.01 } };
+    loadPresets.mockResolvedValue([row]);
+    await show(linkedChute({ lineMaterialName: inCatalogue ? 'Kevlar' : name, lineDensity: 0.002 }, row));
+    const chip = useButtons().find(b => b.getAttribute('aria-label')?.endsWith('for Line material'));
+    expect(chip?.title).toContain('Paraline small IIIA (6.4 mm, 1/4 in)');
+    expect(chip?.title).not.toContain('1.4 in');
+  });
+
   it('N005 catalogue markers quote the four-decimal field and coupled canopy values', async () => {
     localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ fieldPrecision: 4, units: { length: 'in' } }));
     const row = { ...CHUTE, dragCoefficient: 1.0625, spillHoleDiameter: 1.0625 * 0.0254 };
