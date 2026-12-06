@@ -95,6 +95,27 @@ it('r2 ignores a charged peer that never reached its delayed ignition', () => {
   expect(litPeer.comments).not.toContain('recovery must deploy on apogee/altitude electronics');
 });
 
+it('reports a device that a plugged charge left undeployed once, not also as "did not open in flight"', () => {
+  // v0.227 corpus check: 38-54 2-stage.ork and goblin-256.ork said both "did not open in flight" and "did not deploy"
+  // for the same chute. The plugged-charge Danger names the cause; the generic caution keeps only the other devices.
+  const tree: RocketTree = { components: [{ type: 'stage', id: 'only', children: [
+    { type: 'innertube', id: 'a', motorMount: true },
+    { type: 'parachute', id: 'drogue', name: 'Drogue', deployEvent: 'ejection' },
+    { type: 'parachute', id: 'main', name: 'Electronic main', deployEvent: 'altitude' },
+  ] }] };
+  const assigned: [string, MountMotor][] = [['a', testMotor(false, Infinity)]];
+  const result = fakeResult();
+  result.events = [{ type: 'IGNITION', time: 0, motorMountId: 'a' }, { type: 'BURNOUT', time: 2, motorMountId: 'a' },
+    { type: 'APOGEE', time: 7 }, { type: 'GROUND_HIT', time: 11 }];
+  const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Once', execMs: 1,
+    advisoryTree: tree, advisoryMotors: assigned, primaryMountId: 'a', delayResolution: testResolution(assigned, [Infinity]),
+    flownRecovery: flownRecoveryDevices(tree) });
+  const about = (name: string) => commentsOf(run).filter(c => c.text.includes(`“${name}”`)).map(c => c.text);
+  expect(about('Drogue')).toEqual([expect.stringContaining('did not deploy')]);
+  expect(about('Electronic main')).toEqual([expect.stringContaining('did not open in flight')]);
+  expect(deploymentVerdict(run)).toBe('caution');
+});
+
 it('BH-2 names the missing ejection charge and its separate consequences in the shared report', () => {
   const tree: RocketTree = { components: [
     { type: 'stage', id: 'upper', children: [{ type: 'innertube', id: 'sustainer', motorMount: true, name: 'Upper mount' }] },

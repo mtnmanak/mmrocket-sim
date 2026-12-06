@@ -157,7 +157,7 @@ export function pluggedMotorPickAdvice(tree: RocketTree, id: string, motors: rea
 
 export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly ChargeMotor[],
   result: FlightResult, delayResolution?: DelayResolution, names?: Record<string, string>,
-): { cause: string | null; consequences: string[] } | null {
+): { cause: string | null; consequences: string[]; recoveryIds: string[] } | null {
   const flownDelays = new Map(delayResolution?.mounts.map(m => [m.mountId, m.flownDelay]));
   const plugged = new Set(motors.filter(([id, motor]) =>
     flownDelays.has(id) ? flownDelays.get(id) === 'plugged' : !motor.meta.autoDelay && motor.spec.ejectionDelay === Infinity,
@@ -245,6 +245,9 @@ export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly Cha
     consequences: affected.map(target => target.kind === 'recovery'
       ? `“${target.name}” did not deploy. The rocket can descend too fast.`
       : `The motor in “${target.name}” did not ignite. The rocket carried that motor unburned.`),
+    // The devices reported as not deployed: the report's generic "did not open in flight" caution skips them,
+    // so one missed device is not reported twice (v0.227 corpus check: 38-54 2-stage.ork, goblin-256.ork).
+    recoveryIds: affected.flatMap(target => target.kind === 'recovery' ? [target.id] : []),
   };
 }
 

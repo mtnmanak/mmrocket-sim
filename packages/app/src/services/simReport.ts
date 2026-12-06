@@ -2522,7 +2522,14 @@ export function buildSimRun(input: {
   const rodGuidance = noticeQuantity('velocity', SAFETY.minRodExitVelocity, units, { defined: { value: SAFETY.minRodExitVelocity, symbol: 'm/s' } });
   const windAdvice = groundWindAdvice(launch.windAverage, units);
   if (windAdvice) say(windAdvice, 'caution');
+  const pluggedCharge = input.advisoryTree && !noIgnition
+    ? pluggedChargeFlightAdvice(input.advisoryTree, installedMounts(input.advisoryMotors ?? [], input.refusedMountIds),
+      result, input.delayResolution, input.advisoryMountNames)
+    : null;
+  // A device the plugged-charge Danger below already reports as not deployed is not reported again here.
+  const reportedMissing = new Set(pluggedCharge?.recoveryIds ?? []);
   for (const { device, branch } of missedRecovery) {
+    if (device.id && reportedMissing.has(device.id)) continue;
     const prefix = branch ? `${noteField(branch)}: ` : '';
     say(`${prefix}“${noteField(device.name)}” did not open in flight. The landing rate reflects the devices that opened in time. Check its deployment settings.`, 'caution');
   }
@@ -2530,10 +2537,6 @@ export function buildSimRun(input: {
     say(`Unresolved motors were left out of this flight (${input.unresolvedMotors.map(m => `“${noteField(m)}”`).join(', ')}). Check the motor assignments before relying on this result.`, 'caution');
   }
   for (const note of flightLimitAdvice(result, advisoryLimits, flightConfig ?? 'Working settings', input.advisoryTree, units)) say(note.text, note.level);
-  const pluggedCharge = input.advisoryTree && !noIgnition
-    ? pluggedChargeFlightAdvice(input.advisoryTree, installedMounts(input.advisoryMotors ?? [], input.refusedMountIds),
-      result, input.delayResolution, input.advisoryMountNames)
-    : null;
   const chargeWarnings: EngineWarning[] = pluggedCharge?.cause
     ? [{ key: 'PLUGGED_CHARGE_MISSING', priority: 'NORMAL', message: pluggedCharge.cause }] : [];
   if (pluggedCharge) for (const consequence of pluggedCharge.consequences) say(consequence, 'warning');
