@@ -341,10 +341,11 @@ it.each(['launch', 'inspect'])('round8 hides run banner after %s', async action 
   }
   expect(host.querySelector('.results-column')?.textContent ?? '').not.toContain('the real rocket could not be built this way');
 });
-it('uses the Motors default when the hinted delay is not offered', async () => {
+it('S1c-4 reports the Motors default when the hinted delay is not offered', async () => {
   await open(`&motor=${motor.motorId}&delay=999`);
   await waitFor(() => runs().length === 1 && Object.keys(session().mountMotors ?? {}).length === 1);
   expect(Object.values(session().mountMotors)[0]).toMatchObject({ spec: { ejectionDelay: defaultDelay(motor) ?? 0 } });
+  expect(host.querySelector('.results-column')?.textContent).toContain('The link requested 999 s for ejection delay');
 });
 it.each(['catalogue', 'curve'])('New cancels a pending %s wait without assigning or flying', async kind => {
   const gate = deferred();

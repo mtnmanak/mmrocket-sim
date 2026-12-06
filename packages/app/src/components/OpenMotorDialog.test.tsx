@@ -7,7 +7,7 @@ import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { findDbMotor } from '../services/motorDb.js';
 import { addExMotors, loadExMotors, parseEng } from '../services/exMotors.js';
 import { EX_NO_MOTOR_FILES_NOTE } from '../services/exMotorLimits.js';
-import type { OpenMotorIdentity } from '../services/openMotorChoices.js';
+import { OpenMotorOffersChanged, type OpenMotorIdentity } from '../services/openMotorChoices.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const identities: OpenMotorIdentity[] = ['Enerjet', 'Another maker'].map((manufacturer, i) => ({
@@ -114,6 +114,31 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 describe('open motor dialog', () => {
+  it('S7a-4 offers an imported EX motor only to a question with a matching length', async () => {
+    const short = identities[0]!;
+    const long = { ...short, key: 'long', ref: { ...short.ref, length: 0.2 } };
+    act(() => root.render(<OpenMotorDialog identities={[short, long]} onApply={apply} onLater={later} />));
+    await importText(0, enerjetEng);
+    const [shortQuestion, longQuestion] = host.querySelectorAll('fieldset');
+    expect(shortQuestion?.querySelector('input:checked')?.parentElement?.textContent).toContain('Enerjet F67 (EX');
+    expect(longQuestion?.textContent).not.toContain('Enerjet F67 (EX');
+  });
+
+  it('S7a-4 refreshes the affected offers and waits for a new answer', async () => {
+    const kept = identities[0]!.candidates[1]!;
+    apply.mockRejectedValueOnce(new OpenMotorOffersChanged('0', [kept]));
+    render();
+    await act(async () => button('Apply').click());
+    const [updated, other] = host.querySelectorAll('fieldset');
+    expect(updated?.querySelectorAll('input[type=radio]')).toHaveLength(2);
+    expect(updated?.querySelector('input:checked')).toBeNull();
+    expect(other?.querySelector('input:checked')).not.toBeNull();
+    expect(button('Apply').disabled).toBe(true);
+    act(() => updated?.querySelector<HTMLInputElement>('input[type=radio]')?.click());
+    await act(async () => button('Apply').click());
+    expect(apply.mock.calls[1]?.[0]['0']).toEqual({ kind: 'catalogue', motor: kept });
+  });
+
   it.each(['mm', 'in'])('S1c-2 / S3c-b2 labels EX snapshots in %s', unit => {
     localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { motorDimensions: unit } }));
     addExMotors([{ ...parseEng('E20 29 100 P 0.05 0.1 Home\n0 0\n0.5 40\n1 0')[0]!, flightSnapshot: {

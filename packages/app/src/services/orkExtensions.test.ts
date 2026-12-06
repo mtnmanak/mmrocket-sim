@@ -44,6 +44,15 @@ const simulations = (xml: string) => Array.from(parseXml(xml.replace(/^<\?xml[^?
 afterEach(() => vi.unstubAllGlobals());
 
 describe('opaque desktop simulation extensions', () => {
+  it('S1a-10 retains a whitespace-only owner on a simulation extension', () => {
+    const opened = importOrk(fixture(sim('B', '') + sim(' ', air, 'Space ID'))
+      .replace('configid="A" default="true"', 'configid=" "')
+      .replace('configid="B"', 'configid="B" default="true"'));
+    expect(preservedSimulationExtensions(opened.tree)).toMatchObject([{ configId: ' ', name: 'Space ID' }]);
+    const [owner] = preservedSimulationExtensions(importOrk(save(opened)).tree);
+    expect(owner?.configId).toBe(' ');
+    expect(owner?.xml).toEqual([air]);
+  });
   it('ORK r2 associates extensions with last scalar IDs and names without descendant text', () => {
     const opened = importOrk(fixture('<simulation><name>Old</name><name> Last  </name>'
       + '<conditions><configid>B</configid><configid> A </configid></conditions>' + air + '</simulation>'));

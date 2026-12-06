@@ -50,7 +50,78 @@ async function fixture() {
   return { imported, resolved, snapshot, state, groups: collectOpenMotorIdentities(imported, resolved, snapshot) };
 }
 
+function offerCatalogueRow(group: Awaited<ReturnType<typeof fixture>>['groups'][number], row: typeof MOTOR_DB[number]) {
+  return { ...group, candidates: [...group.candidates, row],
+    locations: group.locations.map(location => ({ ...location, candidates: [...location.candidates ?? [], row] })) };
+}
+
 describe('ask at open choices', () => {
+  it('S7a-4 separates identical references with different offers', async () => {
+    const { imported, resolved, snapshot } = await fixture();
+    const result = resolved.working.n!;
+    const alternate = { ...result.otherMaker!.candidates[0]!, motorId: 'different-offer' };
+    resolved.working.n = { ...result, otherMaker: { ref, candidates: [alternate] } };
+    expect(collectOpenMotorIdentities(imported, resolved, snapshot).map(group => group.locations.map(l => l.mountId)))
+      .toEqual([['m', 'm'], ['n']]);
+  });
+
+  it('S7a-4 checks the length of an imported EX motor against the answered question', async () => {
+    const { state, groups } = await fixture();
+    const short = parseEng('F67 28.6 127 6 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0')[0]!;
+    const next = await applyOpenMotorChoices(state, 'a', groups, { [groups[0]!.key]: { kind: 'ex', motor: short } }, fetchSpec);
+    expect(next.mountMotors.m?.meta.exMotorId).toBe(short.motorId);
+    const group = groups[0]!;
+    const longer = { ...ref, length: 0.2 };
+    const distinct = { ...group, ref: longer, locations: group.locations.map(l => ({ ...l, ref: longer })) };
+    await expect(applyOpenMotorChoices(state, 'a', [distinct], { [group.key]: { kind: 'ex', motor: short } }, fetchSpec))
+      .rejects.toThrow(/motors offered/);
+    const reopen = { catalogue: [], exMotors: [short], fetchSpec };
+    expect((await matchImportedMotor(ref, reopen)).motor?.meta.exMotorId).toBe(short.motorId);
+    expect((await matchImportedMotor(longer, reopen)).motor).toBeUndefined();
+  });
+
+  it.each(['before', 'during'] as const)('S7a-4 rejects a catalogue row whose dimensions change %s loading', async when => {
+    const original = MOTOR_DB[0]!;
+    const changed = { ...original, length: original.length + 50 };
+    const reference = { ...ref, diameter: original.diameter / 1000, length: original.length / 1000 };
+    const group = { key: 'g', ref: reference, candidates: [original], carriedBy: [],
+      locations: [{ configId: null, mountId: 'm', ref: reference, candidates: [original] }] };
+    const install = () => setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(),
+      liveCount: MOTOR_DB.length, added: [], changed: [{ motorId: original.motorId, before: original, after: changed,
+        fields: ['length'] }], removed: [], rejected: [] });
+    const load = vi.fn<typeof fetchSpecByDigest>(async (row, delay) => {
+      if (when === 'during') install();
+      return fetchSpec(row, delay);
+    });
+    if (when === 'before') install();
+    await expect(applyOpenMotorChoices({ tree: { components: [] }, mountMotors: {}, savedConfigs: [], unmatchedRefs: {} },
+      null, [group], { g: { kind: 'catalogue', motor: original } }, load)).rejects.toMatchObject({ questionKey: 'g' });
+    expect(load).toHaveBeenCalledTimes(when === 'before' ? 0 : 1);
+  });
+
+  it.each(['diameter', 'length', 'digest'] as const)('S7a-4 separates confirmation questions with different %s evidence', async field => {
+    const { imported, resolved, snapshot, state } = await fixture();
+    const other = { ...ref, [field]: field === 'digest' ? 'other-digest' : ref[field] * 2 };
+    const result = resolved.working.n!;
+    imported.motors.n = other;
+    imported.configs![0]!.motors.n = other;
+    resolved.working.n = { ...result, otherMaker: { ...result.otherMaker!, ref: other } };
+    const groups = collectOpenMotorIdentities(imported, resolved, snapshot);
+    expect(groups.map(group => group.locations.map(location => location.mountId))).toEqual([['m', 'm'], ['n']]);
+    const alternative = { ...result.otherMaker!.candidates[0]!, motorId: 'alternative' };
+    resolved.working.n = { ...result, otherMaker: { ref: other, candidates: [alternative] } };
+    const distinctOffers = collectOpenMotorIdentities(imported, resolved, snapshot);
+    const [first, second] = distinctOffers;
+    await expect(applyOpenMotorChoices(state, 'a', distinctOffers, {
+      [first!.key]: { kind: 'catalogue', motor: first!.candidates[0]! },
+      [second!.key]: { kind: 'catalogue', motor: first!.candidates[0]! },
+    }, fetchSpec)).rejects.toThrow(/motors offered/);
+    const accepted = await applyOpenMotorChoices(state, 'a', distinctOffers, {
+      [first!.key]: { kind: 'catalogue', motor: first!.candidates[0]! },
+      [second!.key]: { kind: 'catalogue', motor: alternative },
+    }, fetchSpec);
+    expect(accepted.mountMotors.n?.meta.motorId).toBe(alternative.motorId);
+  });
   it.each(['accept', 'replace', 'empty'] as const)('J23-L2 r4 only the answered file locations grant provenance (%s)', async choice => {
     const { state, groups } = await fixture();
     const tree = defaultTree();
@@ -85,7 +156,7 @@ describe('ask at open choices', () => {
       spec: { ...state.mountMotors.m!.spec, ejectionDelay: 0 } };
     const row = { ...MOTOR_DB.find(m => m.motorId !== old.meta.motorId)!, motorId: 'choice-test', delays: '0,3,5' };
     const source = { ...ref, autoDelay: true as const, ...(every ? { rktEveryDelay: true as const } : {}) };
-    const group = { ...groups[0]!, locations: [{ configId: null, mountId: 'm', ref: source }] };
+    const group = { ...offerCatalogueRow(groups[0]!, row), locations: [{ configId: null, mountId: 'm', ref: source }] };
     const next = await applyOpenMotorChoices({ ...state, mountMotors: { m: old } }, null,
       [group], { [group.key]: { kind: 'catalogue', motor: row } }, fetchSpec);
     expect(next.mountMotors.m!.spec.ejectionDelay).toBe(5);
@@ -136,7 +207,7 @@ describe('ask at open choices', () => {
     const ex = parseEng('I300T 38 200 6 0.1 0.2 Cesaroni\n0 0\n0.5 300\n1 0\n')[0]!;
     const tree = defaultTree();
     const mountId = motorMounts(tree)[0]!.id!;
-    const source = { ...ref, manufacturer: 'Cesaroni', designation: 'I300T', motorType: 'reload', diameter: 0.038 };
+    const source = { ...ref, manufacturer: 'Cesaroni', designation: 'I300T', motorType: 'reload', diameter: 0.038, length: 0.2 };
     const old = (await matchImportedMotor(source, kind === 'EX' ? { catalogue: [], exMotors: [ex] }
       : { findDb: () => MOTOR_DB[0]!, exMotors: [], fetchSpec })).motor!;
     const group = { key: 'g', ref: source, candidates: [], carriedBy: [], locations: [{ configId: null, mountId, ref: source }] };
@@ -195,7 +266,7 @@ describe('ask at open choices', () => {
       { type: 'innertube', id: 'm', motorMount: true },
     ] }] };
     const current = { ...state, tree, savedConfigs: state.savedConfigs.map(c => ({ ...c, nozzles: { other: 0.02 } })) };
-    const ex = parseEng('G100 38 150 P 0.1 0.2 Home\n0 0\n0.5 200\n1 0')[0]!;
+    const ex = parseEng('F67 28.6 127 6 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0')[0]!;
     const next = await applyOpenMotorChoices(current, 'c', groups, { [groups[0]!.key]: { kind: 'ex', motor: ex } }, fetchSpec);
     expect(Object.hasOwn(next.savedConfigs[1]!.nozzles!, stageId)).toBe(false);
     expect(next.savedConfigs[1]!.nozzles?.other).toBe(0.02);
@@ -225,8 +296,9 @@ describe('ask at open choices', () => {
     const { state, groups } = await fixture();
     const tree: RocketTree = { components: [{ type: 'stage', id, children: [{ type: 'bodytube', id: 'm', motorMount: true }] }] };
     const current = { ...state, tree, savedConfigs: state.savedConfigs.map(c => ({ ...c, nozzles: {} })) };
-    const group = groups[0]!;
-    const next = await applyOpenMotorChoices(current, 'a', groups, { [group.key]: { kind: 'catalogue', motor: findDbMotor('H128W')! } }, fetchSpec);
+    const row = findDbMotor('H128W')!;
+    const group = offerCatalogueRow(groups[0]!, row);
+    const next = await applyOpenMotorChoices(current, 'a', [group], { [group.key]: { kind: 'catalogue', motor: row } }, fetchSpec);
     expect(next.savedConfigs.map(c => c.nozzles)).toEqual([{}, {}, {}]);
   });
   it.each([
@@ -249,7 +321,7 @@ describe('ask at open choices', () => {
     const row = findDbMotor('H128W')!;
     const published = await nozzleForMotorId(row.motorId);
     expect(published?.exitDiameterM).toBeGreaterThan(0);
-    const next = await applyOpenMotorChoices(current, 'c', groups,
+    const next = await applyOpenMotorChoices(current, 'c', [offerCatalogueRow(groups[0]!, row)],
       { [groups[0]!.key]: { kind: 'catalogue', motor: row } }, fetchSpec);
     const switched = planConfigSwitch({ ...next, tree, activeConfigId: 'c' }, next.savedConfigs[1]!,
       { mass: String, length: String });
@@ -317,6 +389,10 @@ describe('ask at open choices', () => {
     const { state, groups } = await fixture();
     const group = groups[0]!;
     const row = { ...group.candidates[0]!, delays: '4,6' };
+    const changed = { ...row, length: row.length + 100 };
+    setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length,
+      added: [], changed: [{ motorId: row.motorId, before: group.candidates[0]!, after: changed, fields: ['length', 'delays'] }],
+      removed: [], rejected: [] });
     const fetch = vi.fn<typeof fetchSpecByDigest>((...args) => fetchSpec(...args));
     if (offline) fetch.mockRejectedValue(new Error('offline'));
     const next = await applyOpenMotorChoices(state, 'a', groups, { [group.key]: { kind: 'catalogue', motor: row } }, fetch);
@@ -490,7 +566,7 @@ it('keeps selected units when an open-motor choice refuses invalid curve masses'
   const key = 'tc:samples:v7:unit-choice-refusal';
   localStorage.setItem(key, JSON.stringify({ samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }, { time: 2, thrust: 0 }], masses: null, t: Date.now() }));
   try {
-    await expect(applyOpenMotorChoices(state, 'a', groups, { [groups[0]!.key]: { kind: 'catalogue', motor: row } }, undefined, IMPERIAL_UNITS))
+    await expect(applyOpenMotorChoices(state, 'a', [offerCatalogueRow(groups[0]!, row)], { [groups[0]!.key]: { kind: 'catalogue', motor: row } }, undefined, IMPERIAL_UNITS))
       .rejects.toThrow('more propellant (7.05 oz [200 g]) than loaded mass (3.53 oz [100 g])');
   } finally { localStorage.removeItem(key); }
 });

@@ -55,7 +55,7 @@ export interface NozzleOversize {
  */
 export function nozzleOversize(
   tree: RocketTree,
-  /** `[mountId, record]` pairs — App's own `assigned`, which has already dropped mounts the tree lost. */
+  /** Installed `[mountId, record]` pairs, including mounts set to Never ignition. */
   assigned: readonly (readonly [string, MountMotor])[],
 ): NozzleOversize[] {
   // Which STAGE ID owns each mount. Keyed by id, never by index: `stages()`

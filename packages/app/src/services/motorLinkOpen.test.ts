@@ -72,6 +72,21 @@ it('r5 motor links warn on estimated room without an explicit limit', () => {
 });
 
 describe('motor link plan', () => {
+  it.each([['3,5', 7, '7 s', '5 s'], ['', 'plugged', 'plugged', 'Auto (optimal)']] as const)(
+    'S1c-4 names the unavailable request and the replacement for delays %j', (delays, delayHint, request, setting) => {
+      const options = { ...motor, delays };
+      const check = input();
+      const plan = planMotorLink({ ...check, catalogue: [options], params: { ...check.params, delayHint } });
+      expect(plan).toMatchObject({ kind: 'fly', notes: [{ tier: 'caution', text: expect.stringContaining(request) }] });
+      expect(plan.notes[0]!.text).toContain(setting);
+    });
+  it('S1c-4 explains why a plugged replacement cannot fire an ejection charge', () => {
+    const check = input();
+    const plan = planMotorLink({ ...check, catalogue: [{ ...motor, delays: 'P' }],
+      params: { ...check.params, delayHint: 5 } });
+    expect(plan).toMatchObject({ kind: 'fly', delay: Infinity, autoDelay: false });
+    expect(plan.notes[0]!.text).toMatch(/requested 5 s.*motor is plugged.*fires no ejection charge/);
+  });
   it.each(['', '   '])('r3 supplies a label for a blank launch-stage name %j', name => {
     const check = input();
     check.tree = { components: [{ ...tree.components[0]!, name, children: [tube('m'), tube('empty')] }] };
@@ -102,7 +117,7 @@ describe('motor link plan', () => {
   it('carries a non-default offered hint and a mixed plugged choice', () => {
     const hint = delayOptions(motor).find(d => d !== defaultDelay(motor))!;
     expect(planMotorLink({ ...input(), params: { motorId: motor.motorId, delayHint: hint, problems: [] } }))
-      .toMatchObject({ delay: hint, autoDelay: false });
+      .toMatchObject({ delay: hint, autoDelay: false, notes: [] });
     const mixed = catalogue.find(m => delayOptions(m).includes(Infinity) && delayOptions(m).some(Number.isFinite))!;
     expect(chooseLinkDelay(mixed, 'plugged')).toBe(Infinity);
   });

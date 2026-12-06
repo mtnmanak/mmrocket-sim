@@ -25,6 +25,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const REACT = ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom', 'react-dom/client'];
 const loaded: string[] = [];
 
+it('S7b-b3 caps the simulation time step at the editor maximum', async () => {
+  const { DEFAULT_CONDITIONS, kernelSimOptions } = await import('./launchConditions.js');
+  expect(kernelSimOptions({ ...DEFAULT_CONDITIONS, timeStepS: 60 }).timeStep).toBe(1);
+});
+
 beforeEach(() => {
   vi.resetModules();
   for (const id of REACT) {

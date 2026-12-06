@@ -106,7 +106,7 @@ export interface LaunchConditions extends WindProfileConditions {
   geodeticMethod?: GeodeticMethod;
   /**
    * Integration time step (s), seeded from the .ork's own `<simulation>` and
-   * clamped there to MIN_IMPORTED_TIME_STEP_S. Absent = the engine's default
+   * bounded on import. Absent = the engine's default
    * (0.05 s, the same as desktop OpenRocket).
    *
    * This IS exposed in the panel now. It used to be deliberately hidden as "a
@@ -208,7 +208,7 @@ export function kernelSimOptions(l: LaunchConditions, model?: AtmosphereModel): 
     // `!= null` covers BOTH absent and cleared: the panel's nullable fields
     // commit null when emptied, and null means the same thing absent does —
     // fly the engine's default.
-    ...(l.timeStepS != null ? { timeStep: l.timeStepS } : {}),
+    ...(l.timeStepS != null ? { timeStep: Math.min(l.timeStepS, PANEL_TIME_STEP_CEILING_S) } : {}),
   };
 }
 
@@ -241,6 +241,7 @@ export function flownMaxFlightTimeS(l: Pick<LaunchConditions, 'maxFlightTimeS'>)
  * through to the engine either.
  */
 export const PANEL_TIME_STEP_FLOOR_S = 0.01;
+export const PANEL_TIME_STEP_CEILING_S = 1;
 
 /**
  * Roughly how much longer a flight takes at `dt` than at the 0.05 s default.

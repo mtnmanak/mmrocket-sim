@@ -321,9 +321,9 @@ describe('planImport — one plan, applied and marked', () => {
     expect(unmatched.unmatchedRefs.mmt?.designation).toBe('H100');
   });
 
-  it.each([0.127, 0.2])('O4 shows EX library info once without a length-only caution: %s m', async length => {
+  it('O4 shows matching EX library info once without a length-only caution', async () => {
     const ex = parseEng('F67 28.6 127 6 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0')[0]!;
-    const reference = { ...ref('F67'), manufacturer: 'Enerjet', diameter: 0.0286, length };
+    const reference = { ...ref('F67'), manufacturer: 'Enerjet', diameter: 0.0286, length: 0.127 };
     const imported: ImportedDesign = { name: 'EX open', tree: podTree(), notes: [], motors: { mmt: reference, second: reference } };
     const resolved = await resolveImportMotors(imported, r => matchImportedMotor(r, { exMotors: [ex] }));
     const plan = planImport(imported, resolved, { launch: LAUNCH, text: TEXT });
@@ -332,6 +332,18 @@ describe('planImport — one plan, applied and marked', () => {
       'Motor “F67” (2 mounts): loaded as your imported EX motor Enerjet F67 — the motor database has no Enerjet F67.']);
     expect(plan.note.severity).toBe('info');
     expect(plan.snapshot.mountMotors.mmt!.openNote).toBeUndefined();
+  });
+
+  it('S7a-4 cautions when the EX is too short and no motor loads', async () => {
+    const ex = parseEng('F67 28.6 127 6 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0')[0]!;
+    const reference = { ...ref('F67'), manufacturer: 'Enerjet', diameter: 0.0286, length: 0.2 };
+    const imported: ImportedDesign = { name: 'EX open', tree: podTree(), notes: [], motors: { mmt: reference } };
+    const resolved = await resolveImportMotors(imported, r => matchImportedMotor(r, { catalogue: [], exMotors: [ex] }));
+    const plan = planImport(imported, resolved, { launch: LAUNCH, text: TEXT });
+    expect(plan.snapshot.mountMotors.mmt).toBeUndefined();
+    expect(plan.unmatchedRefs.mmt).toBe(reference);
+    expect(plan.note.severity).toBe('warn');
+    expect(plan.note.group.lines).toContainEqual(expect.objectContaining({ kind: 'I12.motor-not-loaded', tier: 'caution' }));
   });
 
   it('names structural repairs in the import notice', () => {

@@ -1,12 +1,12 @@
 import type { EngineWarning, RocketTree } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
-import { INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/units.js';
+import { INITIAL_UNITS, noticeEqual, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { motorLengthLimit } from '../tree/motorLength.js';
 import { measureMotorRoom } from '../tree/motorRoom.js';
 import { mountBore } from '../tree/scaleRocket.js';
 import { hasAssumedMotorBore } from './assumedBore.js';
 import { findNode, motorMounts, mountName, updateNode } from '../tree/treeModel.js';
-import { fitsMount } from './motorDb.js';
+import { fitsMount, MOUNT_TOLERANCE_MM } from './motorDb.js';
 import { noteField, noteText } from './noteField.js';
 import { mountNamesOf } from './batchLoadout.js';
 
@@ -63,7 +63,10 @@ export function motorFitWarnings(tree: RocketTree, motors: readonly (readonly [s
       add(limit === null ? 'estimated-room' : 'length-limit', motor.spec.length, room);
     }
     const bore = mountBore(mount);
-    if (!hasAssumedMotorBore(mount) && !fitsMount(bore * 1000, { diameter: motor.spec.diameter * 1000 })) add('bore', motor.spec.diameter, bore);
+    const limitM = bore + MOUNT_TOLERANCE_MM / 1000;
+    if (!hasAssumedMotorBore(mount) && motor.spec.diameter > limitM && !noticeEqual(motor.spec.diameter, limitM)) {
+      add('bore', motor.spec.diameter, bore);
+    }
   }
   return warnings;
 }

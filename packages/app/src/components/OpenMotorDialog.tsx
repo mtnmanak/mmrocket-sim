@@ -6,7 +6,7 @@ import { Modal } from './Modal.js';
 import { describeRow, matchingExMotors } from '../services/motorMatch.js';
 import { importMotorFiles } from '../services/importMotorFiles.js';
 import { exToDbEntry, loadExMotors, type ExMotor } from '../services/exMotors.js';
-import type { OpenMotorChoice, OpenMotorIdentity } from '../services/openMotorChoices.js';
+import { OpenMotorOffersChanged, type OpenMotorChoice, type OpenMotorIdentity } from '../services/openMotorChoices.js';
 
 export function OpenMotorDialog({ identities, onApply, onLater }: {
   identities: OpenMotorIdentity[];
@@ -16,7 +16,9 @@ export function OpenMotorDialog({ identities, onApply, onLater }: {
   const id = useId();
   const { prefs } = usePrefs();
   const [choices, setChoices] = useState<Record<string, OpenMotorChoice>>(() =>
-    Object.fromEntries(identities.map(g => [g.key, { kind: 'catalogue', motor: g.candidates[0]! }])));
+    Object.fromEntries(identities.flatMap(g => g.candidates[0] ? [[g.key, { kind: 'catalogue', motor: g.candidates[0] }]] : [])));
+  const [updatedOffers, setUpdatedOffers] = useState<Record<string, OpenMotorIdentity['candidates']>>({});
+  const offersFor = (group: OpenMotorIdentity) => updatedOffers[group.key] ?? group.candidates;
   const [library, setLibrary] = useState<ExMotor[]>(loadExMotors);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -35,17 +37,35 @@ export function OpenMotorDialog({ identities, onApply, onLater }: {
     setBusy(true);
     setError(null);
     try { await action(); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); setTier('caution'); }
+    catch (e) {
+      if (e instanceof OpenMotorOffersChanged) {
+        setUpdatedOffers(previous => ({ ...previous, [e.questionKey]: e.candidates }));
+        setChoices(previous => {
+          const next = { ...previous };
+          delete next[e.questionKey];
+          return next;
+        });
+      }
+      setError(e instanceof Error ? e.message : String(e));
+      setTier('caution');
+    }
     finally { pending.current = false; setBusy(false); }
   };
   // @atestani TRF #162, Eric 2026-10-06: a library replacement changes every
   // section. Render and Apply use the same current definition or visible default.
-  const resolveChoices = (previous: Record<string, OpenMotorChoice>, motors: ExMotor[]): Record<string, OpenMotorChoice> => Object.fromEntries(identities.map(group => {
-    const choice = previous[group.key];
-    if (choice?.kind !== 'ex') return [group.key, choice];
-    const motor = matchingExMotors(group.ref, motors).find(m => m.motorId === choice.motor.motorId);
-    return [group.key, motor ? { kind: 'ex', motor } : { kind: 'catalogue', motor: group.candidates[0]! }];
-  }));
+  const resolveChoices = (previous: Record<string, OpenMotorChoice>, motors: ExMotor[]): Record<string, OpenMotorChoice> => {
+    const next = { ...previous };
+    for (const group of identities) {
+      const choice = previous[group.key];
+      if (choice?.kind !== 'ex') continue;
+      const motor = matchingExMotors(group.ref, motors).find(m => m.motorId === choice.motor.motorId);
+      const fallback = offersFor(group)[0];
+      if (motor) next[group.key] = { kind: 'ex', motor };
+      else if (fallback) next[group.key] = { kind: 'catalogue', motor: fallback };
+      else delete next[group.key];
+    }
+    return next;
+  };
   const importFiles = (group: OpenMotorIdentity, files: File[]) => run(async () => {
     const operation = new AbortController();
     importing.current = operation;
@@ -68,7 +88,7 @@ export function OpenMotorDialog({ identities, onApply, onLater }: {
       return next;
     });
     if (matches.length !== 1) setNotice([result.notice, matches.length ? 'Several imported motors match. Choose one above.'
-      : 'No imported motor matches this file’s maker, designation and diameter.'].filter(Boolean).join(' '));
+      : 'No imported motor matches this file’s maker, designation and dimensions.'].filter(Boolean).join(' '));
   });
   return (
     <Modal label="Choose motors for this file" onClose={later}>
@@ -77,16 +97,17 @@ export function OpenMotorDialog({ identities, onApply, onLater }: {
       {identities.map((group, index) => {
         const selected = choices[group.key];
         const exMatches = matchingExMotors(group.ref, library);
+        const catalogue = offersFor(group);
         return (
           <fieldset key={group.key} disabled={busy}>
             <legend>{group.ref.manufacturer} {group.ref.designation}</legend>
             <p>The file names {group.ref.manufacturer} {group.ref.designation}. The motor database has no {group.ref.manufacturer} {group.ref.designation}.</p>
             <p>{group.carriedBy.join('; ')}</p>
-            {group.candidates.map(motor => (
+            {catalogue.map(motor => (
               <label key={motor.motorId}>
                 <input type="radio" name={`${id}-${index}`} checked={selected?.kind === 'catalogue' && selected.motor.motorId === motor.motorId}
                   onChange={() => choose(group.key, { kind: 'catalogue', motor })} />
-                {describeRow(motor, group.candidates, prefs.units)}
+                {describeRow(motor, catalogue, prefs.units)}
               </label>
             ))}
             {exMatches.map(motor => {
@@ -126,7 +147,8 @@ export function OpenMotorDialog({ identities, onApply, onLater }: {
           alert inserted with its text already in place is announced unreliably. */}
       <div role="alert">{error && <Note as="p" tier={tier}>{error}</Note>}</div>
       <div className="modal-actions">
-        <button type="button" className="file-btn" disabled={busy} onClick={() => { void run(() => onApply(choices)); }}>Apply</button>
+        <button type="button" className="file-btn" disabled={busy || identities.some(group => !choices[group.key])}
+          onClick={() => { void run(() => onApply(choices)); }}>Apply</button>
         <button type="button" className="file-btn" disabled={busy} onClick={later}>Decide later</button>
       </div>
     </Modal>

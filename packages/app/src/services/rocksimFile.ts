@@ -45,7 +45,7 @@ import { declaresDoctype, parseXml, preflightXml, xmlLocalName, XmlDoctypeRefuse
 import { importLaunchValue } from './launchConditions.js';
 import { SITE_ALTITUDE_M_RANGE } from './atmosphere.js';
 import { checkFileLongitude, fileLongitudeNote } from './longitudeCheck.js';
-import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple } from '../model/design.js';
+import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, MountMotor } from '../model/design.js';
 import type { LayeredOrkFlightConfig, LayeredOrkImportResult } from './orkFile.js';
 import { overrideFor, sparsify } from './flightState.js';
 import { deploymentTuple, exportIgnitions } from './foreignConfigLayers.js';
@@ -215,6 +215,140 @@ export function rktPackedChuteSize(parent: ComponentNode | null | undefined, dia
 const RKT_ABSOLUTE_POD_ANGLES = '<!-- MMRocket Sim: absolute pod angles -->';
 export type RktPodAngleFrame = 'local' | 'absolute';
 
+type RktDelayKind = 'plugged' | 'every' | 'every-auto' | 'every-unmatched';
+
+interface RktStaging {
+  stageOfMount: Record<string, number>;
+  sentinelKinds: Record<string, Record<string, RktDelayKind>>;
+}
+
+export type RktImportResult = LayeredOrkImportResult & { rktStaging?: RktStaging };
+
+function stageIgnitions(motors: Record<string, OrkMotorRef>, stageOfMount: Readonly<Record<string, number>>,
+  sentinelKind: (id: string) => RktDelayKind | undefined, stagingNotes: string[],
+  matched?: Readonly<Record<string, MountMotor>>): Record<string, IgnitionTuple> {
+  const entries = Object.entries(motors);
+  const lowest = Math.max(...entries.map(([id]) => overrideFor(stageOfMount, id) ?? 0));
+  const ignitions: Record<string, IgnitionTuple> = lookupTable({});
+  for (const [id, ref] of entries) {
+    const stage = overrideFor(stageOfMount, id) ?? 0;
+    if (stage >= lowest) continue;
+    const below = entries.filter(([other]) => overrideFor(stageOfMount, other) === stage + 1).map(([other, m]) => {
+      const final = m.rktEveryDelay ? overrideFor(matched, other) : undefined;
+      const auto = final ? final.meta.autoDelay : m.autoDelay;
+      return { delay: auto ? NaN : final ? final.spec.ejectionDelay : m.delay,
+        unresolved: auto || (!final && sentinelKind(other) === 'every-unmatched') };
+    });
+    if (!below.length) continue;
+    const delays = new Set(below.map(m => m.delay));
+    const [shared] = delays;
+    const ig = ref.ignitionDelay ?? 0;
+    if (delays.size === 1 && shared !== undefined && Number.isFinite(shared)) {
+      ignitions[id] = { event: 'ejectioncharge', delay: ig };
+    } else {
+      ignitions[id] = { event: 'burnout', delay: ig };
+      const unresolved = below.some(m => m.unresolved);
+      const plugged = below.every(m => !m.unresolved && !Number.isFinite(m.delay));
+      if (unresolved) {
+        const note = `“${noteField(ref.designation)}”: the app cannot fix the stage below's ejection delay as a number at import. RockSim counts this motor's stated ${ig} s ignition delay from that stage's separation; the app lights it ${ig} s after that stage's burnout. Check the staging on Motors & Configuration before flying.`;
+        if (!stagingNotes.includes(note)) cautionNote(stagingNotes, 'I11.staging-unresolved', note);
+        continue;
+      }
+      const reason = plugged ? `${below.length === 1 ? 'its motor is' : 'its motors are'} plugged, so RockSim would not stage this rocket`
+        : `the motors on that stage carry different delays (${[...delays].map(d => Number.isFinite(d) ? `${d} s` : Number.isNaN(d) ? 'Auto' : 'plugged').join(', ')})`;
+      const note = `“${noteField(ref.designation)}”: RockSim counts its ${ig} s ignition delay from the separation of the stage below, which that stage's ejection charge sets off, and ${reason}. The app lights it ${ig} s after that stage's burnout. Check ${plugged ? 'the staging' : 'the ignition setting'} on Motors & Configuration before flying.`;
+      if (!stagingNotes.includes(note)) cautionNote(stagingNotes, plugged ? 'I11.staging-plugged' : 'I11.staging-delays', note);
+    }
+  }
+  return ignitions;
+}
+
+// One note per motor that IS loaded — the opened configuration's, however
+// many stored simulations repeat its engine sets — and one per motor and
+// meaning, however many mounts carry it: a cluster built as separate mounts
+// carries one set each, and PELTZER_Swarm_JR.rkt's twelve E30 mounts gave
+// twelve identical lines (seam review of audit 2026-09-22).
+function sentinelNotesFor(c: OrkFlightConfig, sentinelKind: (id: string) => RktDelayKind | undefined,
+  matched?: Readonly<Record<string, MountMotor>>): string[] {
+  const out: string[] = [];
+  const sentinelNotes = new Map<string, { ref: OrkMotorRef; kind: RktDelayKind; delay: number; source: string; mounts: number }>();
+  for (const [id, ref] of Object.entries(c.motors)) {
+    const final = ref.rktEveryDelay ? overrideFor(matched, id) : undefined;
+    const kind = final ? final.meta.autoDelay ? 'every-auto' : 'every' : sentinelKind(id);
+    if (!kind) continue;
+    const delay = final?.spec.ejectionDelay ?? ref.delay;
+    const source = final?.meta.exMotorId ? 'the selected EX motor' : 'the motor database';
+    const key = `${kind}|${ref.manufacturer}|${ref.designation}|${delay}|${source}`;
+    const seen = sentinelNotes.get(key);
+    if (seen) seen.mounts++;
+    else sentinelNotes.set(key, { ref, kind, delay, source, mounts: 1 });
+  }
+  for (const { ref, kind, delay, source, mounts } of sentinelNotes.values()) {
+    const motor = `Motor ${noteField(ref.designation)}${mounts > 1 ? ` (${mounts} mounts)` : ''}`;
+    const asks = `${motor}: the file asks for RockSim's “every delay” run (EjectionDelay −1), `;
+    if (kind === 'plugged') {
+      out.push(`${motor}: plugged (no ejection charge — RockSim's EjectionDelay −2) — `
+        + 'make sure recovery deploys on apogee/altitude, not the ejection charge.');
+    } else if (kind === 'every') {
+      // What the REFERENCE takes, never "loaded": 80 catalogue motors have no
+      // thrust curve anywhere, and for those the matcher loads nothing and says
+      // so right after this note. The reader cannot tell them apart — the
+      // curves are a lazy bundle (review of the seam fixes, 2026-09-22).
+      //
+      // NOT "the one RockSim's own run reports", which it said until audit
+      // 2026-09-23: RockSim flies the delays in ITS motor list and this takes
+      // the catalogue's. NukeProMax.RKT's H128W run flies 6, 10 and 14 s and
+      // ejects at 15.5 s; thrustcurve.org lists 4, 6, 8 and 10, so this takes 10.
+      out.push(`${asks}which flies each listed delay in turn; `
+        + (Number.isFinite(delay)
+          ? `this takes ${delay} s, the motor browser’s own default for it: the longest delay ${source} lists. `
+            + 'RockSim flies the delays in its own list, which can differ, so '
+            + 'the delay its run reports may be another.'
+          : `the only option ${source} lists is plugged, so it is taken plugged.`));
+    } else if (kind === 'every-auto') {
+      out.push(`${asks}which flies each listed delay in turn; ${source} lists no numeric delay `
+        + 'for it, so it is set to Auto (optimal), the motor browser’s own default for it.'
+        + ' Auto targets each mount\'s recovery-free branch apogee, rounded to a whole second; '
+        + 'an unresolved Auto delay refuses the flight.');
+    } else if (kind === 'every-unmatched') {
+      // Not "the database lists no delay": the motor matched nothing in it, so
+      // nothing loads on the mount and there is no delay box to send the user
+      // to. The reference is kept for Save, plugged, with the flag for a
+      // .rkt's −1. "Matched nothing", not "isn't in" (review of audit
+      // 2026-09-23): the matcher cannot tell a motor the catalogue lacks from
+      // one it has under a name the file does not use.
+      out.push(`${asks}which takes its delays from the motor's own list — and this motor matched nothing in `
+        + 'the motor database, so there is no list to take one from. The reference is kept: a .rkt '
+        + 'Save hands RockSim its −1 back, and a .ork, which has no “every delay”, gets it plugged.');
+    }
+  }
+  return out;
+}
+
+/** Recompute RockSim ignition and copy after the final every-delay motor has loaded. */
+export function resolveRktStaging(staging: RktStaging, cfg: OrkFlightConfig, matched: Readonly<Record<string, MountMotor>>,
+  previouslyMatched?: Readonly<Record<string, MountMotor>>) {
+  const kinds = overrideFor(staging.sentinelKinds, cfg.id);
+  if (!kinds) return undefined;
+  const kindOf = (id: string) => overrideFor(kinds, id);
+  const changed = (next: typeof matched, baseline?: typeof matched) => Object.entries(cfg.motors).some(([id, ref]) => {
+    const motor = overrideFor(next, id);
+    if (!ref.rktEveryDelay || !motor) return false;
+    const previous = overrideFor(baseline, id);
+    return motor.spec.ejectionDelay !== (previous?.spec.ejectionDelay ?? ref.delay)
+      || !!motor.meta.autoDelay !== !!(previous ? previous.meta.autoDelay : ref.autoDelay)
+      || (!previous && kindOf(id) === 'every-unmatched');
+  });
+  if (!changed(matched, previouslyMatched)) return undefined;
+
+  const previous = previouslyMatched && changed(previouslyMatched) ? previouslyMatched : undefined;
+  const previousNotes = sentinelNotesFor(cfg, kindOf, previous);
+  stageIgnitions(cfg.motors, staging.stageOfMount, kindOf, previousNotes, previous);
+  const notes = sentinelNotesFor(cfg, kindOf, matched);
+  const ignitions = stageIgnitions(cfg.motors, staging.stageOfMount, kindOf, notes, matched);
+  return { ignitions, notes, previousNotes };
+}
+
 export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   units?: UnitSelection;
   presets?: readonly Preset[];
@@ -232,7 +366,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   maxInflatedBytes?: number;
   /** Unmarked files can be opened in the frame used by older app exports. */
   rktPodAngleFrame?: RktPodAngleFrame | (() => RktPodAngleFrame);
-}): LayeredOrkImportResult {
+}): RktImportResult {
   const units = opts?.units ?? { ...INITIAL_UNITS, altitude: opts?.distanceUnit ?? INITIAL_UNITS.altitude };
   let xml: string;
   // Set when the bytes were not valid UTF-8 and named no other encoding (see
@@ -2310,7 +2444,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   // files often carry STALE serial links (renumbered after edits) — fall
   // back to the first motor mount of the EngineSet's stage.
   /** Refs whose <EjectionDelay> was a RockSim sentinel, for the import note below. */
-  const sentinelRefs = new Map<OrkMotorRef, 'plugged' | 'every' | 'every-auto' | 'every-unmatched'>();
+  const sentinelRefs = new Map<OrkMotorRef, RktDelayKind>();
   const statedIgnition = new Map<OrkMotorRef, number>();
   /** Stage index (0 = sustainer) of each mount, for the launch keying below. */
   const stageOfMount = new Map<string, number>();
@@ -2418,36 +2552,6 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const ignitionDefaults: Record<string, IgnitionTuple> = {};
   for (const [id, stage] of stageOfMount) ignitionDefaults[id] = {
     event: stage === components.length - 1 ? 'automatic' : 'burnout', delay: 0,
-  };
-  const stageIgnitions = (motors: Record<string, OrkMotorRef>, stagingNotes: string[]): void => {
-    const entries = Object.entries(motors);
-    const lowest = Math.max(...entries.map(([id]) => stageOfMount.get(id) ?? 0));
-    for (const [id, ref] of entries) {
-      const stage = stageOfMount.get(id) ?? 0;
-      if (stage >= lowest) continue;
-      const below = entries.filter(([other]) => stageOfMount.get(other) === stage + 1).map(([, m]) => m);
-      if (!below.length) continue;
-      const delays = new Set(below.map(m => m.autoDelay ? NaN : m.delay));
-      const [shared] = delays;
-      const ig = statedIgnition.get(ref) ?? 0;
-      if (delays.size === 1 && shared !== undefined && Number.isFinite(shared)) {
-        ref.ignitionEvent = 'ejectioncharge';
-        ref.ignitionDelay = ig;
-      } else {
-        ref.ignitionDelay = ig;
-        const unresolved = below.some(m => m.autoDelay || sentinelRefs.get(m) === 'every-unmatched');
-        const plugged = below.every(m => !m.autoDelay && sentinelRefs.get(m) !== 'every-unmatched' && !Number.isFinite(m.delay));
-        if (unresolved) {
-          const note = `“${noteField(ref.designation)}”: the app cannot fix the stage below's ejection delay as a number at import. RockSim counts this motor's stated ${ig} s ignition delay from that stage's separation; the app lights it ${ig} s after that stage's burnout. Check the staging on Motors & Configuration before flying.`;
-          if (!stagingNotes.includes(note)) cautionNote(stagingNotes, 'I11.staging-unresolved', note);
-          continue;
-        }
-        const reason = plugged ? `${below.length === 1 ? 'its motor is' : 'its motors are'} plugged, so RockSim would not stage this rocket`
-          : `the motors on that stage carry different delays (${[...delays].map(d => Number.isFinite(d) ? `${d} s` : Number.isNaN(d) ? 'Auto' : 'plugged').join(', ')})`;
-        const note = `“${noteField(ref.designation)}”: RockSim counts its ${ig} s ignition delay from the separation of the stage below, which that stage's ejection charge sets off, and ${reason}. The app lights it ${ig} s after that stage's burnout. Check ${plugged ? 'the staging' : 'the ignition setting'} on Motors & Configuration before flying.`;
-        if (!stagingNotes.includes(note)) cautionNote(stagingNotes, plugged ? 'I11.staging-plugged' : 'I11.staging-delays', note);
-      }
-    }
   };
   /** Per configuration: the simulation it came from (file order, 1-based; null = outside any). */
   const cfgSim = new Map<OrkFlightConfig, { number: number | null; name: string | null }>();
@@ -2619,10 +2723,15 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     else delete ref.autoDelay;
     sentinelRefs.set(ref, every === null ? 'every-unmatched' : every.autoDelay ? 'every-auto' : 'every');
   }
+  const stageIndex = Object.fromEntries(stageOfMount);
   const stagingNotes = new Map<OrkFlightConfig, string[]>();
   for (const cfg of configs) {
     const own: string[] = [];
-    stageIgnitions(cfg.motors, own);
+    for (const [id, ignition] of Object.entries(stageIgnitions(cfg.motors, stageIndex,
+      id => sentinelRefs.get(cfg.motors[id]!), own))) {
+      cfg.motors[id]!.ignitionEvent = ignition.event;
+      cfg.motors[id]!.ignitionDelay = ignition.delay;
+    }
     stagingNotes.set(cfg, own);
     for (const [id, ref] of Object.entries(cfg.motors)) {
       const ignition = { event: knownIgnitionEvent(ref.ignitionEvent) ?? 'automatic', delay: ref.ignitionDelay ?? 0 } satisfies IgnitionTuple;
@@ -2728,71 +2837,13 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const motors: Record<string, OrkMotorRef> = { ...(chosen?.motors ?? {}) };
   const chosenConfigId = chosen?.id ?? null;
 
-  // One note per motor that IS loaded — the opened configuration's, however
-  // many stored simulations repeat its engine sets — and one per motor and
-  // meaning, however many mounts carry it: a cluster built as separate mounts
-  // carries one set each, and PELTZER_Swarm_JR.rkt's twelve E30 mounts gave
-  // twelve identical lines (seam review of audit 2026-09-22).
-  const sentinelNotesFor = (c: OrkFlightConfig): string[] => {
-    const out: string[] = [];
-    const sentinelNotes = new Map<string, { ref: OrkMotorRef; mounts: number }>();
-    for (const ref of Object.values(c.motors)) {
-      const kind = sentinelRefs.get(ref);
-      if (!kind) continue;
-      const key = `${kind}|${ref.manufacturer}|${ref.designation}|${ref.delay}`;
-      const seen = sentinelNotes.get(key);
-      if (seen) seen.mounts++;
-      else sentinelNotes.set(key, { ref, mounts: 1 });
-    }
-    for (const { ref, mounts } of sentinelNotes.values()) {
-      const kind = sentinelRefs.get(ref);
-      const motor = `Motor ${noteField(ref.designation)}${mounts > 1 ? ` (${mounts} mounts)` : ''}`;
-      const asks = `${motor}: the file asks for RockSim's “every delay” run (EjectionDelay −1), `;
-      if (kind === 'plugged') {
-        out.push(`${motor}: plugged (no ejection charge — RockSim's EjectionDelay −2) — `
-          + 'make sure recovery deploys on apogee/altitude, not the ejection charge.');
-      } else if (kind === 'every') {
-        // What the REFERENCE takes, never "loaded": 80 catalogue motors have no
-        // thrust curve anywhere, and for those the matcher loads nothing and says
-        // so right after this note. The reader cannot tell them apart — the
-        // curves are a lazy bundle (review of the seam fixes, 2026-09-22).
-        //
-        // NOT "the one RockSim's own run reports", which it said until audit
-        // 2026-09-23: RockSim flies the delays in ITS motor list and this takes
-        // the catalogue's. NukeProMax.RKT's H128W run flies 6, 10 and 14 s and
-        // ejects at 15.5 s; thrustcurve.org lists 4, 6, 8 and 10, so this takes 10.
-        out.push(`${asks}which flies each listed delay in turn; `
-          + (Number.isFinite(ref.delay)
-            ? `this takes ${ref.delay} s, the motor browser’s own default for it: the longest delay the `
-              + 'motor database lists. RockSim flies the delays in its own list, which can differ, so '
-              + 'the delay its run reports may be another.'
-            : 'the only option the motor database lists is plugged, so it is taken plugged.'));
-      } else if (kind === 'every-auto') {
-        out.push(`${asks}which flies each listed delay in turn; the motor database lists no numeric delay `
-          + 'for it, so it is set to Auto (optimal), the motor browser’s own default for it.'
-          + ' Auto targets each mount\'s recovery-free branch apogee, rounded to a whole second; '
-          + 'an unresolved Auto delay refuses the flight.');
-      } else if (kind === 'every-unmatched') {
-        // Not "the database lists no delay": the motor matched nothing in it, so
-        // nothing loads on the mount and there is no delay box to send the user
-        // to. The reference is kept for Save, plugged, with the flag for a
-        // .rkt's −1. "Matched nothing", not "isn't in" (review of audit
-        // 2026-09-23): the matcher cannot tell a motor the catalogue lacks from
-        // one it has under a name the file does not use.
-        out.push(`${asks}which takes its delays from the motor's own list — and this motor matched nothing in `
-          + 'the motor database, so there is no list to take one from. The reference is kept: a .rkt '
-          + 'Save hands RockSim its −1 back, and a .ork, which has no “every delay”, gets it plugged.');
-      }
-    }
-    return out;
-  };
   // Every configuration's own notes, the opened one's in `notes` — in the
   // order they always came: which simulation, its recovery, its sentinels.
   const configNotes: Record<string, string[]> = {};
   const configSources: Record<string, string> = {};
   for (const c of configs) {
     const folded = foldedSources.get(c)!;
-    configNotes[c.id] = [openedNoteFor(c), ...recoveryNotesFor(c), ...sentinelNotesFor(c), ...stagingNotes.get(c)!, ...foldedDiagnostics.get(c)!,
+    configNotes[c.id] = [openedNoteFor(c), ...recoveryNotesFor(c), ...sentinelNotesFor(c, id => sentinelRefs.get(c.motors[id]!)), ...stagingNotes.get(c)!, ...foldedDiagnostics.get(c)!,
       ...(folded.length ? [`Also represents ${folded.join('; ')}: the motors, ignition and recovery settings agree.`] : [])]
       .filter((n): n is string => n !== null);
     configSources[c.id] = [simLabel(c), ...folded].join('; ');
@@ -2955,6 +3006,14 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     configSources,
     configNotes,
     configLaunch,
+    ...(configs.some(cfg => Object.values(cfg.motors).some(ref => ref.rktEveryDelay)) ? {
+      rktStaging: { stageOfMount: stageIndex, sentinelKinds: Object.fromEntries(configs.map(cfg => [
+        cfg.id, Object.fromEntries(Object.entries(cfg.motors).flatMap(([id, ref]) => {
+          const kind = sentinelRefs.get(ref);
+          return kind ? [[id, kind] as const] : [];
+        })),
+      ])) },
+    } : {}),
   };
 }
 

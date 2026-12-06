@@ -518,7 +518,7 @@ export function sortMotors(
   // (Cesaroni's raw "381I224" would otherwise order by impulse prefix).
   const val = (m: MotorDbEntry) => key === 'designation'
     ? displayDesignation(m.designation, m.manufacturerAbbrev)
-    : m[key];
+    : key === 'manufacturerAbbrev' ? displayMotorManufacturer(m) : m[key];
   return [...motors].sort((a, b) => {
     const av = val(a);
     const bv = val(b);

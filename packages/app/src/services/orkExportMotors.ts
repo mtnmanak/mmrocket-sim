@@ -229,7 +229,7 @@ export function orkMotorSet(input: OrkMotorSetInput): Record<string, OrkExportMo
   const mountIds = new Set(motorMounts(tree).map((m) => m.id));
   const addRefs = (): void => {
     for (const [id, ref] of Object.entries(refs ?? {})) {
-      if (!Object.hasOwn(motors, id) && mountIds.has(id)) motors[id] = refToExportMotor(ref);
+      if (!Object.hasOwn(motors, id) && mountIds.has(id)) motors[id] = { ...refToExportMotor(ref), unresolvedReference: true };
     }
   };
   if (first === 'refs') addRefs();

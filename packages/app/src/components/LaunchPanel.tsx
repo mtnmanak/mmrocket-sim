@@ -22,7 +22,7 @@ import { sourceWord } from './weatherText.js';
 import { coordinateLabel } from '../services/coordinates.js';
 import {
   DEFAULT_TIME_STEP_S, flownGeodeticMethod, GEODETIC_METHODS, KERNEL_DEFAULT_LONGITUDE_DEG, LATITUDE_DEG_RANGE,
-  LONGITUDE_DEG_RANGE, PANEL_TIME_STEP_FLOOR_S, ROD_AIM_DEG_RANGE, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE,
+  LONGITUDE_DEG_RANGE, PANEL_TIME_STEP_CEILING_S, PANEL_TIME_STEP_FLOOR_S, ROD_AIM_DEG_RANGE, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE,
   timeStepCostFactor, WIND_MS_RANGE, type LaunchConditions,
 } from '../services/launchConditions.js';
 import { editProfileSurface } from '../services/windProfile.js';
@@ -39,7 +39,7 @@ import { LaunchCompass } from './LaunchCompass.js';
 export {
   canonicalRodAimDeg, DEFAULT_CONDITIONS, DEFAULT_MAX_FLIGHT_TIME_S, DEFAULT_TIME_STEP_S, flownMaxFlightTimeS, flownGeodeticMethod, flownLongitudeDeg, flownRodAimDeg,
   GEODETIC_METHODS, importLaunchValue, KERNEL_DEFAULT_LONGITUDE_DEG, kernelSimOptions, LATITUDE_DEG_RANGE,
-  LONGITUDE_DEG_RANGE, MAX_FLIGHT_TIME_S_RANGE, normalizeRodAimDeg, PANEL_TIME_STEP_FLOOR_S, ROD_AIM_DEG_RANGE, ROD_ANGLE_DEG_RANGE,
+  LONGITUDE_DEG_RANGE, MAX_FLIGHT_TIME_S_RANGE, normalizeRodAimDeg, PANEL_TIME_STEP_CEILING_S, PANEL_TIME_STEP_FLOOR_S, ROD_AIM_DEG_RANGE, ROD_ANGLE_DEG_RANGE,
   ROD_LENGTH_M_RANGE, timeStepCostFactor, validStoredLaunchNumber, WIND_MS_RANGE,
 } from '../services/launchConditions.js';
 export type { LaunchConditions } from '../services/launchConditions.js';
@@ -641,7 +641,7 @@ export function LaunchPanel({
             own spinner minimum: below that the cost runs away (0.001 is ~2 minutes
             of frozen tab on a file this release exists to make fast) for no
             measurable accuracy. */}
-        {numField('Time step (s)', 'timeStepS', 0.01, PANEL_TIME_STEP_FLOOR_S, 1, true)}
+        {numField('Time step (s)', 'timeStepS', 0.01, PANEL_TIME_STEP_FLOOR_S, PANEL_TIME_STEP_CEILING_S, true)}
         {numField('Latitude (°)', 'latitudeDeg', 1, ...LATITUDE_DEG_RANGE)}
         {/* Beside Latitude, its pair (weather build, step 3). Blank shows the
             −80.6 it flies. */}

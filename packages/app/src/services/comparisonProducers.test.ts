@@ -1021,13 +1021,11 @@ it('does not hide a nonfinite impulse integral as threshold roundoff', () => {
 // The rendered omission test verifies the picker copy. The change concerns
 // which mounts are included in the sweep.
 it('requires inventory review and a boundary case or scope exemption for new producers', () => {
-  const appCensus: Record<string, number> = { ...reviewedCensus.app };
-  delete appCensus['services/motorLinkOpen.ts'];
   expect(comparisonProducerIds).toEqual(Array.from({length:48},(_,i)=>'C'+String(i+1).padStart(2,'0')));
   expect({
     app: comparisonCensus(fileURLToPath(new NodeURL('../', import.meta.url))),
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
-  }).toEqual({ ...reviewedCensus, app: { ...appCensus,
+  }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
     'App.tsx': reviewedCensus.app['App.tsx'] - 2,
     'components/RecentDesignsDialog.tsx': reviewedCensus.app['components/RecentDesignsDialog.tsx'] - 1,
     'components/ScreenModeSwitch.tsx': 1,
@@ -1057,10 +1055,17 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/designFile.ts': reviewedCensus.app['services/designFile.ts'] + 1,
     // S8-b1 replaces a header concatenation with a shared mass-availability check.
     'services/schematicExport.ts': reviewedCensus.app['services/schematicExport.ts'] - 1,
-    // S7a-b6: Fit kind selectors and the shared wording move measurements to
-    // display time. Saved-warning unit switches and the unchanged fit boundary
-    // are covered in motorFitWarnings.test.ts.
-    'services/motorFitWarnings.ts': 7,
+    // S7a-b6 formats stored fit evidence at display time. S7a-b4 compares the
+    // measured diameter to the bore plus the existing 1 mm allowance.
+    // motorFitWarnings.test covers two off-class casings, a standard mount
+    // and equality at the allowance after deriving a bore from tube dimensions.
+    'services/motorFitWarnings.ts': 8,
+    // S1c-4 names the requested and selected delay. motorLinkOpen.test covers
+    // a missing numeric delay and a plugged request falling back to Auto.
+    'services/motorLinkOpen.ts': 1,
+    // S7a-4 checks the stated length for EX confirmation and rechecks changed
+    // catalogue rows. openMotorChoices.test covers stale offers and EX length.
+    'services/openMotorChoices.ts': 1,
     // IMP F4-4: two altitude notices name the paired main's converted height.
     // auditN6 covers positive, zero, negative, missing/unreadable heights and
     // malformed other fields. No comparison or validation tolerance changed.
@@ -1071,7 +1076,11 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/rasaeroFile.ts': 281,
     // W1G r2 adds a RASAero hardware child selector for the explicit clock-angle
     // marker. The .ork round-trip test covers absent and stated zero angles.
-    'services/orkFile.ts': 552,
+    // S7b-b3 adds the editor's existing 1 s maximum to import and restore.
+    // orkFile and session tests cover 60 s, equality residue and a small overage.
+    // S1a-10 centralizes the exact simulation ID selector.
+    'services/orkFile.ts': 556,
+    'services/session.ts': 10,
     // W1E r3 S1c-b6 / S5-b4: the casing-fit predicate uses noticeEqual at the
     // existing 1 mm allowance. MotorBrowser and otherMountLoad test a wall-derived bore.
     'services/motorDb.ts': 2,
@@ -1080,7 +1089,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W1E r4 S5-b4 restores integer bore grouping and drops its noticeEqual call.
     // otherMountLoad.test covers rounded peers and the independent measured casing-fit boundary.
     'services/designProvenance.ts': 6,
-    'services/orkExtensions.ts': 19,
+    'services/orkExtensions.ts': 17,
     // IMP r4: 311 -> 312 adds "outside and inside diameters" to the wall
     // conversion notice. This names source geometry, not a comparison limit;
     // importExport tests cover plate kinds, all three tube-ring kinds and ID 0.

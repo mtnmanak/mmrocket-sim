@@ -4,6 +4,7 @@ import type { RocketTree } from '@online-openrocket/engine';
 import type { Notice, NoticeSeverity } from '../components/NoticeBar.js';
 import type { MountMotor } from '../model/design.js';
 import { nozzleOversize, nozzleOversizeText } from './nozzleCheck.js';
+import { installedMounts } from './flightRunner.js';
 import { fmtStepS } from './orkFile.js';
 import { runCapNote } from './simStore.js';
 import { isImpulseNote } from './thrustcurve.js';
@@ -225,7 +226,8 @@ export function designNotices(input: NoticeInput, dismiss: NoticeDismissers): No
   // the first. The check and the sentence are in services/nozzleCheck.ts;
   // only the unit formatting comes from the caller, because that is the one
   // part that needs prefs.
-  for (const w of nozzleOversize(input.tree, input.assigned)) {
+  const installed = installedMounts(input.assigned, input.motorFailures.map(f => f.mountId));
+  for (const w of nozzleOversize(input.tree, installed)) {
     out.push({
       id: `nozzle-oversize:${w.stageId}`,
       severity: 'warn',

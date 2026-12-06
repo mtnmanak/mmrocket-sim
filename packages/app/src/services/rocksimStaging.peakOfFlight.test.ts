@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ComponentNode, FlightResult } from '@online-openrocket/engine';
-import { MOTOR_DB } from './motorDb.js';
+import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './motorDb.js';
 import { bundleHasCurve, bundledOnlyFetchSpec, delayOptions } from './thrustcurve.js';
 import { matchImportedMotor } from './motorMatch.js';
 import { exportRkt, importRkt } from './rocksimFile.js';
@@ -15,6 +15,9 @@ import { inlineXmlCdata } from './xmlUtil.js';
 import { parseXml } from './xmlParse.js';
 import type { OrkExportMotor } from './orkFile.js';
 import { idFree } from './simulate.testSupport.js';
+import { parseEng } from './exMotors.js';
+import { applyOpenMotorChoices, collectOpenMotorIdentities } from './openMotorChoices.js';
+import { INITIAL_UNITS } from '../prefs/units.js';
 
 // Choose a currently shipped, flyable 29 mm motor; no upstream identity or date is pinned.
 const motor = await (async () => {
@@ -215,6 +218,83 @@ describe('Peak of Flight RockSim separation timers (121)', () => {
     expect(picked.note.text).toContain('RockSim would not stage');
     expect(picked.note.group?.lines).toContainEqual(expect.objectContaining({ kind: 'I11.staging-plugged', tier: 'caution' }));
   }, 60_000);
+
+  it.each([['', '10', 'ejectioncharge'], ['10', '', 'burnout']] as const)(
+    'S7a-b2 stages from the matched booster after a refresh from %j to %j', async (before, after, event) => {
+      const original = { ...motor, delays: before };
+      const updated = { ...motor, delays: after };
+      const install = (row: typeof motor) => setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE,
+        fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length, added: [],
+        changed: [{ motorId: motor.motorId, before: motor, after: row, fields: ['delays'] }], removed: [], rejected: [] });
+      try {
+        install(original);
+        const imported = structuredClone(importRkt(staged('-1'), { catalogue: [original] }));
+        const upper = Object.entries(imported.motors).find(([, ref]) => !ref.rktEveryDelay)!;
+        const booster = Object.keys(imported.motors).find(id => imported.motors[id]?.rktEveryDelay)!;
+        expect(upper[1].ignitionEvent).toBe(before ? 'ejectioncharge' : 'burnout');
+        let refreshed = false;
+        const resolved = await resolveImportMotors(imported, ref => matchImportedMotor(ref, { exMotors: [],
+          fetchSpec: async (row, delay) => {
+            if (ref.rktEveryDelay && !refreshed) { refreshed = true; install(updated); }
+            return bundledOnlyFetchSpec(row, delay);
+          } }));
+        const plan = planImport(imported, resolved, { launch: DEFAULT_CONDITIONS, text: { mass: String, length: String } });
+        expect(plan.snapshot.mountMotors[booster]).toMatchObject({
+          spec: { ejectionDelay: after ? 10 : 0 },
+        });
+        const ignition = { event, delay: 1.1 };
+        expect(plan.snapshot.mountMotors[upper[0]]?.ignition).toEqual(ignition);
+        expect(plan.snapshot.savedConfigs[0]?.ignitions?.[upper[0]]).toEqual(ignition);
+        expect(plan.note.group.lines.some(line => line.kind === 'I11.staging-unresolved')).toBe(!after);
+        const delayNote = plan.note.group.lines.find(line => line.text.includes('“every delay”'));
+        expect(delayNote?.text).toContain(after ? 'this takes 10 s' : 'set to Auto (optimal)');
+      } finally { setCatalogueOverlay(null); }
+    });
+
+  it('S7a-b2 stages from the EX booster chosen at open', async () => {
+    const auto = { ...motor, motorId: 'test-auto', designation: 'F67', commonName: 'F67',
+      manufacturer: 'AeroTech', manufacturerAbbrev: 'AT', diameter: 28.6, length: 127, delays: '' };
+    const catalogue = [motor, auto];
+    const xml = staged('-1').replace(engine(2, '-1'), engine(2, '-1')
+      .replace(`<EngineCode>${motor.designation}</EngineCode>`, '<EngineCode>F67</EngineCode>')
+      .replace(`<EngineMfg>${motor.manufacturerAbbrev}</EngineMfg>`, '<EngineMfg>Enerjet</EngineMfg>'));
+    const imported = importRkt(xml, { catalogue });
+    const resolved = await resolveImportMotors(imported, ref => matchImportedMotor(ref, { catalogue, exMotors: [],
+      fetchSpec: (row, delay) => bundledOnlyFetchSpec({ ...row, motorId: motor.motorId }, delay) }));
+    const plan = planImport(imported, resolved, { launch: DEFAULT_CONDITIONS, text: { mass: String, length: String } });
+    const { snapshot } = plan;
+    const upper = Object.keys(imported.motors).find(id => !imported.motors[id]?.rktEveryDelay)!;
+    const booster = Object.keys(imported.motors).find(id => imported.motors[id]?.rktEveryDelay)!;
+    expect(snapshot.mountMotors[booster]?.meta.autoDelay).toBe(true);
+    expect(snapshot.mountMotors[upper]?.ignition).toEqual({ event: 'burnout', delay: 1.1 });
+    const groups = collectOpenMotorIdentities(imported, resolved, snapshot);
+    expect(groups).toHaveLength(1);
+    const ex = parseEng('F67 28.6 127 6 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0')[0]!;
+    const next = await applyOpenMotorChoices({ ...snapshot, unmatchedRefs: plan.unmatchedRefs }, snapshot.activeConfigId,
+      groups, { [groups[0]!.key]: { kind: 'ex', motor: ex } }, undefined, INITIAL_UNITS, imported);
+    expect(next.mountMotors[booster]?.spec.ejectionDelay).toBe(6);
+    expect(next.mountMotors[upper]?.ignition).toEqual({ event: 'ejectioncharge', delay: 1.1 });
+    expect(next.savedConfigs[0]?.ignitions?.[upper]).toEqual({ event: 'ejectioncharge', delay: 1.1 });
+    expect(next.stagingNotes?.previousNotes).toContainEqual(expect.stringContaining('after that stage\'s burnout'));
+    expect(next.stagingNotes?.lines).toContainEqual(expect.objectContaining({ text: expect.stringContaining('this takes 6 s') }));
+  });
+
+  it('S7a-b2 keeps the missing upper motor caution after replacing provisional notes', async () => {
+    const auto = { ...motor, delays: '' };
+    const fixed = { ...motor, delays: '10' };
+    const xml = staged('-1').replace(engine(3, '3', 1.1), engine(3, '3', 1.1)
+      .replace(`<EngineCode>${motor.designation}</EngineCode>`, '<EngineCode>Unknown upper motor</EngineCode>'));
+    const imported = importRkt(xml, { catalogue: [auto] });
+    expect(imported.notes).toContainEqual(expect.stringContaining('set to Auto (optimal)'));
+    expect(imported.noteTiers).toContainEqual(expect.objectContaining({ kind: 'I11.staging-unresolved' }));
+    const resolved = await resolveImportMotors(imported, ref => matchImportedMotor(ref, { catalogue: [fixed],
+      exMotors: [], fetchSpec: bundledOnlyFetchSpec }));
+    const plan = planImport(imported, resolved, { launch: DEFAULT_CONDITIONS, text: { mass: String, length: String } });
+    expect(plan.note.group.lines).toContainEqual(expect.objectContaining({ kind: 'I12.motor-not-loaded', tier: 'caution' }));
+    expect(plan.note.text).toContain('this takes 10 s');
+    expect(plan.note.text).not.toContain('set to Auto (optimal)');
+    expect(plan.note.severity).toBe('warn');
+  });
 
   it.each(['unmatched', 'auto'])('describes an unresolved %s every-delay booster accurately', kind => {
     const catalogue = kind === 'unmatched' ? [] : [{ ...motor, delays: '' }];

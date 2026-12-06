@@ -250,6 +250,15 @@ export async function loadCatalogueMotor(
   return mountMotorFromDb(db, spec, delay, { event: 'automatic', delay: 0 });
 }
 
+export const MOTOR_LENGTH_TOLERANCE_MM = 5;
+
+function matchesExIdentity(ref: OrkMotorRef, ex: ExMotor, db: MotorDbEntry, maker: string | null): boolean {
+  return maker !== null && ex.realManufacturer.trim().toLowerCase() === maker.toLowerCase()
+    && (db.designation.trim().toLowerCase() === ref.designation.trim().toLowerCase()
+      || baseDesignation(db.designation) === baseDesignation(ref.designation))
+    && (!(ref.diameter > 0) || Math.abs(db.diameter - ref.diameter * 1000) <= 0.5);
+}
+
 /** @atestani TRF #162, Eric 2026-10-06: opening and the import dialog must agree. */
 export function matchingExMotors(ref: OrkMotorRef, library: ExMotor[]): ExMotor[] {
   const maker = namedMaker(ref);
@@ -257,10 +266,8 @@ export function matchingExMotors(ref: OrkMotorRef, library: ExMotor[]): ExMotor[
     // Match the motor that flies, not its archived source's potentially different
     // designation or geometry (audit 2026-10-11, S1c-2 follow-up).
     const db = exToDbEntry(ex);
-    return ex.realManufacturer.trim().toLowerCase() === maker.toLowerCase()
-      && (db.designation.trim().toLowerCase() === ref.designation.trim().toLowerCase()
-        || baseDesignation(db.designation) === baseDesignation(ref.designation))
-      && (!(ref.diameter > 0) || Math.abs(db.diameter - ref.diameter * 1000) <= 0.5);
+    return matchesExIdentity(ref, ex, db, maker)
+      && (!(ref.length > 0) || Math.abs(db.length - ref.length * 1000) <= MOTOR_LENGTH_TOLERANCE_MM);
   }) : [];
 }
 
@@ -332,8 +339,10 @@ async function matchImportedMotorOnce(
     try {
       const db = exToDbEntry(ex);
       const spec = exToMotorSpec(ex, ref.delay);
-      const ownMotor = ref.exMotorId === ex.motorId && matchingExMotors({ ...ref,
-        manufacturer: namedMotorManufacturer(ref.manufacturer) ?? ex.realManufacturer }, [ex]).length === 1;
+      // An explicit embedded ID already selected the snapshot. The library's
+      // length check only applies when choosing a candidate for a reference.
+      const maker = namedMaker(ref) ?? namedMotorManufacturer(ex.realManufacturer);
+      const ownMotor = ref.exMotorId === ex.motorId && matchesExIdentity(ref, ex, db, maker);
       return {
         motor: mountMotorFromDb(db, spec, ref.delay, ignition, {
           ...(ownMotor ? { ...fileIdentity, orkMotorId: db.motorId } : {}), exMotorId: ex.motorId,
@@ -382,11 +391,13 @@ async function matchImportedMotorOnce(
   let failure: unknown = null;
   if (dbMatch) {
     try {
-      let matchedDelay = ref.delay;
+      const loadedRow = how?.curveEquivalent ?? dbMatch;
+      const matchedDefault = ref.rktEveryDelay ? defaultDelay(loadedRow) : null;
+      const matchedDelay = ref.rktEveryDelay ? matchedDefault ?? 0 : ref.delay;
+      const autoDelay = ref.rktEveryDelay ? matchedDefault === null : ref.autoDelay;
       let spec;
       if (how?.curveEquivalent) {
         const target = how.curveEquivalent;
-        matchedDelay = ref.rktEveryDelay ? defaultDelay(target) ?? 0 : ref.delay;
         // The exception is activated by an actually usable curve, not a count
         // in metadata. Failure leaves the original missing-curve report intact.
         spec = await fetchSpec(target, matchedDelay, ref.digest);
@@ -424,12 +435,10 @@ async function matchImportedMotorOnce(
           delete identity.orkType;
         }
       }
-      // A reference flagged for auto delay (the RockSim reader's "every delay"
-      // on a motor that lists no numeric delay) starts on "Auto (optimal)",
-      // exactly as the motor browser starts a fresh pick of it: flown first at
-      // `ref.delay`, then re-flown at the optimum (flightRunner.flyLaunch).
+      // Every-delay gets its provisional setting and Auto policy from the row
+      // whose curve loaded, including on a catalogue retry or substitution.
       const motor = mountMotorFromDb(dbMatch, spec, matchedDelay, ignition,
-        ref.autoDelay ? { ...identity, autoDelay: true } : identity);
+        autoDelay ? { ...identity, autoDelay: true } : identity);
       const openNote = [(unconfirmedMatchNote(ref, dbMatch, how, deps.units) ?? '') + exCandidatesNote, await rocksimCurveNote(ref, dbMatch, spec),
         await digestCurveNote(ref, dbMatch, undefined, motorCurveFiles(spec))]
         .filter(Boolean).join('\n') || undefined;
