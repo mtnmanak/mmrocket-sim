@@ -93,6 +93,15 @@ describe('ConfigPanel', () => {
 
 
   const chooser = () => host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
+  it('S3a-12 omits refused motors from the effective ignition summary', () => {
+    const tree = { components: [{ type: 'stage' as const, id: 'stage', children: [
+      { type: 'innertube' as const, id: 'm1', name: 'Refused outboard', motorMount: true },
+    ] }] };
+    const config = { ...CONFIGS[0]!, ignitions: { m1: { event: 'launch' as const, delay: 2 } } };
+    mount({ tree, configs: [config], refusedMountIds: ['m1'] });
+    const description = document.getElementById(chooser().getAttribute('aria-describedby')!);
+    expect(description?.textContent).not.toContain('Refused outboard');
+  });
   it('A25:6-4 holds an open active-configuration delete confirmation during loading', () => {
     const onDelete = vi.fn();
     mount({ onDelete });

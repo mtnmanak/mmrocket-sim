@@ -19,17 +19,18 @@ export function hasMultipleBatchTargets(run: Pick<SimRun, 'batch' | 'batchTarget
   return run.batch === true && validBatchTargetMountIds(run.batchTargetMountIds) && run.batchTargetMountIds.length > 1;
 }
 
+const boundedMountText = (v: unknown): v is string => typeof v === 'string' && v.length <= 1024 && noteText(v).length <= 1024;
+
 /** Persisted evidence is accepted whole or discarded; never infer missing roles. */
 export function validBatchMounts(value: unknown): value is BatchMountRecord[] {
   if (!Array.isArray(value) || oversizedBatchMounts(value)) return false;
   const seen = new Set<string>();
-  const text = (v: unknown): v is string => typeof v === 'string' && v.length <= 1024 && noteText(v).length <= 1024;
   return value.every((m: unknown) => {
     if (!m || typeof m !== 'object') return false;
     const r = m as BatchMountRecord;
-    if (!text(r.mountId) || !r.mountId || seen.has(r.mountId) || !text(r.mountName) || !noteText(r.mountName).trim()
+    if (!boundedMountText(r.mountId) || !r.mountId || seen.has(r.mountId) || !boundedMountText(r.mountName) || !noteText(r.mountName).trim()
       || !['candidate', 'kept', 'empty'].includes(r.role)
-      || (r.role === 'empty' ? r.motor !== null : !text(r.motor) || !noteText(r.motor).trim())
+      || (r.role === 'empty' ? r.motor !== null : !boundedMountText(r.motor) || !noteText(r.motor).trim())
       || !Number.isInteger(r.count) || r.count < 1 || r.count > 1000
       || (r.ignition !== undefined && (r.ignition !== 'never' || r.role === 'empty'))) return false;
     seen.add(r.mountId);
@@ -180,32 +181,54 @@ export function missingLaunchLoadoutDelayText(run: LaunchDelayEvidence): string 
   return run.launchAllUnlit === true ? 'Did not ignite' : 'Delay unavailable';
 }
 
-/** Name each swept mount whenever a scalar would hide differing or unlit evidence. */
-export function candidateDelayText(run: LaunchDelayEvidence & Pick<SimRun, 'motorConfig' | 'delayResolution' | 'batchLoadoutUnavailable'>,
-  field: 'flownDelay' | 'rawOptimum' | 'recommendedDelay', format: (value: number) => string): string | null {
-  const mixed = run.motorConfig?.startsWith('mixed');
-  if (!mixed && run.batch !== true) {
-    if (field !== 'flownDelay') return null;
-    const missing = missingLaunchLoadoutDelayText(run);
-    if (missing) return missing;
-    return validBatchMounts(run.batchMounts)
-      && run.batchMounts.some(m => m.motor !== null)
-      && run.batchMounts.every(m => m.motor === null || m.ignition === 'never') ? 'Did not ignite' : null;
-  }
+/** Qualify recorded delays while preserving ignition evidence. */
+export function candidateDelayText(run: LaunchDelayEvidence & Pick<SimRun, 'delayResolution' | 'batchLoadoutUnavailable' | 'delayMountId'>,
+  field: 'flownDelay' | 'rawOptimum' | 'recommendedDelay', format: (value: number) => string,
+  mode: 'display' | 'workbook' | 'details' = 'display'): string | null {
+  const batch = run.batch === true || run.motorConfig === 'single' || Boolean(run.motorConfig?.startsWith('mixed'));
   const unavailable = unavailableBatchDelayText(run);
-  if (unavailable || !validBatchMounts(run.batchMounts)) return unavailable;
-  const candidates = run.batchMounts.filter(m => m.role === 'candidate');
-  const unlit = candidates.some(m => m.ignition === 'never');
-  if (!mixed && !unlit && candidates.length === 1) return null;
-  const delays = validDelayResolution(run.delayResolution) ? new Map(run.delayResolution.mounts.map(d => [d.mountId, d[field]])) : null;
-  if (!unlit && !delays) return null;
-  if (!mixed && !unlit && new Set(candidates.map(m => delays?.get(m.mountId))).size < 2) return null;
-  return namedBatchMounts(run.batchMounts).filter(m => m.role === 'candidate').map(m => {
-    if (m.ignition === 'never') return `${noteText(m.mountName)}: did not ignite`;
-    const value = delays?.get(m.mountId);
-    return `${noteText(m.mountName)}: ${value === 'plugged' ? 'P' : value == null ? 'unavailable' : format(value)}`;
+  if (unavailable) return mode === 'details' ? null : unavailable;
+
+  const mounts = validBatchMounts(run.batchMounts) ? run.batchMounts : null;
+  const resolution = validDelayResolution(run.delayResolution) ? run.delayResolution : null;
+  let shown: readonly { mountId: string; mountName: string; ignition?: 'never' }[];
+  if (mounts) {
+    shown = namedBatchMounts(mounts).filter(m => batch ? m.role === 'candidate' : m.role !== 'empty');
+    const unlit = shown.some(m => m.ignition === 'never');
+    if (!batch && shown.every(m => m.ignition === 'never')) {
+      return field === 'flownDelay' && mode !== 'details' ? 'Did not ignite' : null;
+    }
+    if (mode !== 'display') {
+      // An unlit secondary mount belongs in the details if the primary can still supply a scalar.
+      const primaryId = batch && unlit ? recordedPrimaryMountId(run, '') : '';
+      const primaryLit = shown.some(m => m.mountId === primaryId && m.ignition !== 'never');
+      const discloseInPrimary = batch && unlit && !primaryLit;
+      if ((mode === 'workbook') !== discloseInPrimary) return null;
+    }
+    const hasFiringKeptMotor = batch && mounts.some(m => m.role === 'kept' && m.ignition !== 'never');
+    if (!unlit && (!resolution || (shown.length < 2 && !hasFiringKeptMotor))) return null;
+  } else {
+    const missing = missingLaunchLoadoutDelayText(run);
+    // Without the loadout no per-mount value is established, whichever delay field is asked for.
+    if (missing) return field === 'flownDelay' && mode !== 'details' ? missing : null;
+    // Archived rows can supply recorded names without establishing loadout roles.
+    const legacy = resolution?.mounts;
+    if (mode === 'workbook' || !legacy || legacy.length < 2 || oversizedBatchMounts(legacy)
+      || !legacy.every(m => [m.mountId, m.mountName, m.motorIdentity].every(boundedMountText))) return null;
+    shown = legacy;
+  }
+  const delays = new Map(resolution?.mounts.map(d => [d.mountId, d[field]]));
+  const values = shown.map(m => m.ignition === 'never' ? 'unlit' : delays.get(m.mountId) ?? null);
+  if (mode === 'details' && values.every(value => value === values[0])) return null;
+  return shown.map((m, i) => {
+    const name = noteText(m.mountName).trim() || noteText(m.mountId);
+    const value = values[i];
+    return `${name}: ${value === 'unlit' ? 'did not ignite'
+      : value === 'plugged' ? 'P' : value == null ? 'unavailable' : format(value)}`;
   }).join('; ');
 }
+
+export const SAME_MOTOR_CONFIG_LABEL = 'Same motor in every target';
 const legacyLabels = new WeakMap<LoadoutRun, { evidence: LoadoutRun['delayResolution']; text: string | null }>();
 
 /** Delay vectors use solver order; frozen batch names belong to mount ids. */
@@ -250,7 +273,7 @@ function legacyLoadoutText(legacy: LoadoutRun['delayResolution']): string | null
   // Check size limits before resolving identities or constructing any display text.
   if (!legacy || !Array.isArray(legacy.mounts) || legacy.mounts.length < 2 || oversizedBatchMounts(legacy.mounts)
     || !legacy.mounts.every(m => m && [m.mountId, m.mountName, m.motorIdentity]
-      .every(v => typeof v === 'string' && v.length <= 1024 && noteText(v).trim())) || !validDelayResolution(legacy)) return null;
+      .every(v => boundedMountText(v) && noteText(v).trim())) || !validDelayResolution(legacy)) return null;
   const catalogue = labelCatalogue();
   const motors = boundedLoadoutMotorNames(legacy.mounts.map(m => motorEntryForIdentity(m.motorIdentity, catalogue)), catalogue);
   if (!motors) return null;

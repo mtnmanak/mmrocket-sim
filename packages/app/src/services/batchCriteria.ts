@@ -163,6 +163,9 @@ export function batchSummary(
   const count = (n: number) => `${group(n)} ${noun}${n === 1 ? '' : 's'}`;
   const errs = errors > 0 ? ` Tried ${count(total)}, and ${group(errors)} could not be flown.` : '';
   const tail = downloadable ? ' Download the results as CSV or XLSX above.' : '';
+  if (errors > 0 && errors === total) {
+    return `${head} — attempted ${count(total)}. 0 flew, ${group(accepted)} met your criteria, ${group(errors)} could not be flown.${tail}`;
+  }
   return `${head} — simulated ${count(total - errors)}; ${group(accepted)} met your criteria.${errs}${tail}`;
 }
 

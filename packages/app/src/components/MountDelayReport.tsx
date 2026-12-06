@@ -5,7 +5,11 @@ import { delayReportMotorNames, unlitMountIds } from '../services/batchLoadout.j
 import type { SimRun } from '../services/simReport.js';
 import { noteText } from '../services/noteField.js';
 
-export function autoDelayCardText(record: MountDelayRecord | undefined, current: boolean): string {
+export function autoDelayCardText(record: MountDelayRecord | undefined, current: boolean, provisionalDelay?: number): string {
+  if (provisionalDelay !== undefined) {
+    return 'Auto is inactive because this motor cannot ignite.'
+      + (provisionalDelay === Infinity ? ' The provisional setting is plugged.' : ` The provisional delay is ${provisionalDelay} s.`);
+  }
   if (!record || record.mode !== 'auto' || record.status !== 'resolved') return 'Auto delay not yet calculated.';
   // A resolved Auto record always carries its optimum and its branch's name
   // (the solver writes both; validDelayResolution refuses one without them).

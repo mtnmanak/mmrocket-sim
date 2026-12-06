@@ -5,7 +5,7 @@ import { stageIdByNode } from '../tree/treeModel.js';
 import type { BatchMountOption, BatchSplit } from './batchSweep.js';
 
 /** An explicit ring-only choice can keep a same-bore centre motor installed. */
-export function batchRingSubset(tree: RocketTree, matching: readonly BatchMountOption[], selectedId: string): BatchMountOption[] | null {
+export function batchRingSubset(tree: RocketTree, matching: readonly BatchMountOption[], selectedId?: string): BatchMountOption[] | null {
   if (matching.length !== 5 && matching.length !== 7) return null;
   const shapes = aftLayout(tree, 0).inner;
   for (const excluded of matching) {

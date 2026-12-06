@@ -11,7 +11,7 @@ import {
   ROLL_RATE_MEANINGFUL_RAD_S, runMatchesDesign, runStoppedEarly, SAFETY, stabilityPercent, storedSimCost,
   kernelGravity, physicsRevisionsMissed, physicsChangeLabels, describeRunChanges, type DesignMatchKey, type SimRun,
 } from './simReport.js';
-import { runsToCsv } from './simStore.js';
+import { runsToCsv, runsToTable } from './simStore.js';
 import { idFree } from './simulate.testSupport.js';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from '../components/LaunchPanel.js';
 import { engineTree, flownRecoveryDevices, stages } from '../tree/treeModel.js';
@@ -136,6 +136,17 @@ it('S7b-2 describes burning shares and tail-off for single and multiple motors',
   expect(multi.comments).toContain('Tail-off still uses the full geometric exit');
 });
 
+it('S3a-5 describes a Batch exit as configured when no motor ignited', () => {
+  const result = fakeResult();
+  result.events = result.events.filter(event => event.type !== 'IGNITION');
+  const nozzleStages = ['Sta\nge'];
+  const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Unlit batch',
+    execMs: 1, batch: true, nozzleStages, aeroModel: 'classic', rogersKbf: true });
+  expect(run.nozzleStages).toEqual(nozzleStages);
+  expect(run.comments).toContain('Nozzle exit configured for Stage.');
+  expect(run.comments).not.toContain('Thrust was corrected for ambient pressure');
+});
+
 it('S7b-2 discloses the same nozzle model for separate nozzled stages', () => {
   const tree: RocketTree = { components: [
     { type: 'stage', id: 's0', name: 'Nozzled single', nozzleExitDiameter: 0.02,
@@ -195,6 +206,45 @@ it('J1 translates the last-burnout optimum to each fixed-delay mount’s own bur
   expect(run.comments).toContain('b: flown delay 9s vs optimal 5.0s');
   expect(run.delayResolution?.mounts.map(m => [m.rawOptimum, m.recommendedDelay])).toEqual([[8, 8], [5, 5]]);
   expect(run.delayResolution?.mounts.map(m => m.flownDelay)).toEqual([8, 9]);
+});
+
+it.each([false, true])('W1B r3 names the primary delay comparison only with several mounts (multi=%s)', multi => {
+  const assigned: [string, MountMotor][] = [['a', testMotor(false, 9)]];
+  if (multi) assigned.push(['b', testMotor(false, 9)]);
+  const result = fakeResult();
+  result.summary.optimumDelay = 5;
+  result.events = result.events.filter(e => e.type !== 'BURNOUT');
+  result.events.push({ type: 'BURNOUT', time: 2, motorMountId: 'a' });
+  if (multi) result.events.push({ type: 'BURNOUT', time: 3, motorMountId: 'b' });
+  const delayResolution = testResolution(assigned, [9, 9]);
+  delayResolution.mounts[0]!.mountName = 'Pri\nmary';
+  const run = buildSimRun({ result, info, motor: { ...motor, ejectionDelay: 9 }, launch: DEFAULT_CONDITIONS,
+    rocketName: 'Fixed delays', execMs: 1, primaryMountId: 'a', delayResolution });
+  const expected = multi ? 'Primary: flown delay 9s vs optimal 6.0s.' : 'Flown delay 9s vs optimal 5.0s.';
+  expect(commentsOf(run).map(c => c.text)).toContain(expected);
+  const table = runsToTable([run]);
+  expect(table.rows[0]![table.headers.indexOf('Comments')]).toContain(expected);
+  expect(runsToCsv([run])).toContain(expected);
+});
+
+it.each([false, true])('W1B r4 scopes the all-plugged report advice when several mounts fire (multi=%s)', multi => {
+  const assigned: [string, MountMotor][] = [['a', testMotor(false, Infinity)]];
+  if (multi) assigned.push(['b', testMotor(false, Infinity)]);
+  const result = fakeResult();
+  result.summary.optimumDelay = 5;
+  result.events = result.events.filter(e => e.type !== 'BURNOUT');
+  result.events.push({ type: 'BURNOUT', time: 2, motorMountId: 'a' });
+  if (multi) result.events.push({ type: 'BURNOUT', time: 3, motorMountId: 'b' });
+  const delayResolution = testResolution(assigned, [Infinity, Infinity]);
+  delayResolution.mounts[0]!.mountName = 'Co\nre';
+  const run = buildSimRun({ result, info, motor: { ...motor, ejectionDelay: Infinity }, launch: DEFAULT_CONDITIONS,
+    rocketName: 'Plugged motors', execMs: 1, primaryMountId: 'a', delayResolution });
+  expect(run.delayResolution?.mounts.map(m => m.rawOptimum)).toEqual(multi ? [6, 5] : [5]);
+  const expected = multi ? 'the optimal delay for Core is 6.0s.' : 'the optimal delay is 5.0s.';
+  expect(commentsOf(run).find(c => c.text.startsWith('Plugged motor'))?.text).toContain(expected);
+  const table = runsToTable([run]);
+  expect(table.rows[0]![table.headers.indexOf('Comments')]).toContain(expected);
+  expect(runsToCsv([run])).toContain(expected);
 });
 
 it.each(['post-ground', 'post-apogee', 'at-apogee', 'aborted', 'exception', 'no-ground', 'no-apogee',

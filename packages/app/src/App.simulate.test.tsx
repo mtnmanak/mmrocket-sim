@@ -2039,11 +2039,12 @@ it('LW ignition Show reaches the motor editor; Batch includes candidate ignition
   const host = await mountApp();
   await waitFor(() => !!host.querySelector('#launch-override-vitals'), 'ignition warning');
   expect(host.querySelector('#launch-override-vitals')!.textContent).toContain('detached working settings');
+  expect(host.querySelector('#launch-override-vitals')!.textContent).toContain('it does not ignite');
   await act(async () => host.querySelector('#launch-override-vitals')!.parentElement!.querySelector<HTMLButtonElement>('button')!.click());
   expect(host.querySelector<HTMLSelectElement>(`[id="ignition-${mount}"]`)?.value).toBe('never');
   await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Batch simulate motors'))!.click());
   await waitFor(() => !!host.querySelector('[aria-label="Batch simulate motors"]'), 'Batch dialog');
-  expect(host.querySelector('#launch-override-batch')?.textContent).toContain('Never');
+  expect(host.querySelector('#launch-override-batch')?.textContent).toContain('it does not ignite');
   const batchLaunch = host.querySelector('[aria-label="Batch simulate motors"] .launch-btn')!;
   expect(batchLaunch.getAttribute('aria-describedby')).toBe('launch-override-batch');
 }, 30000);

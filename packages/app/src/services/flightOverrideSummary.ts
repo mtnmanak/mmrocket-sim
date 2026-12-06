@@ -22,7 +22,7 @@ export interface FlightOverrideSummary {
   first: { id: string; family: OverrideFamily };
 }
 interface Group {
-  family: OverrideFamily; kind: string; names: string[]; flown: string; own: string;
+  family: OverrideFamily; kind: string; names: string[]; flown: string; own: string; neverIgnites: boolean;
 }
 
 /** Normalize only equivalence that holds on every flight path; preserve stored tuples. */
@@ -86,17 +86,17 @@ export function describeFlownIgnition(tuple: IgnitionTuple): string {
 export function describeFlightOverrides(
   tree: FlightTree, overrides: FlightOverrides, motors: Record<string, MountMotor>,
   configLabel: string | null, distanceUnit: string,
-  ignitionMountIds: readonly string[] = [],
+  ignitionMountIds: readonly string[] = [], refusedMountIds: readonly string[] = [],
 ): FlightOverrideSummary | null {
   const records: RecordedFlightOverride[] = [];
   const groups = new Map<string, Group>();
   const mountIds = new Set(motorMounts(tree).map(node => node.id));
   const topStage = stages(tree)[0];
   let first: FlightOverrideSummary['first'] | undefined;
-  const add = (node: ComponentNode, family: OverrideFamily, kind: string, flown: string, own: string) => {
+  const add = (node: ComponentNode, family: OverrideFamily, kind: string, flown: string, own: string, neverIgnites = false) => {
     first ??= { id: node.id!, family };
     const key = JSON.stringify([family, kind, flown, own]);
-    const group = groups.get(key) ?? { family, kind, names: [], flown, own };
+    const group = groups.get(key) ?? { family, kind, names: [], flown, own, neverIgnites };
     group.names.push(nameOr(node, kind));
     groups.set(key, group);
   };
@@ -124,13 +124,14 @@ export function describeFlightOverrides(
         }
       }
       const motor = id ? overrideFor(motors, id) : undefined;
-      if (id && (motor || ignitionMountIds.includes(id)) && mountIds.has(id)) {
+      // A candidate can replace a build-refused motor and still use the mount's override.
+      if (id && (ignitionMountIds.includes(id) || motor && !refusedMountIds.includes(id)) && mountIds.has(id)) {
         const tuple = overrideFor(overrides.ignitions, id);
         const own = overrideFor(tree.ignitionDefaults, id) ?? motor?.ignition ?? { event: 'automatic' as const, delay: 0 };
         if (tuple && sparsify(flownIgnition(own), flownIgnition(tuple))) {
           records.push({ family: 'ignition', kind: 'motor mount', partName: nameOr(node, 'motor mount'),
             flies: { ...tuple }, own: { ...own } });
-          add(node, 'ignition', 'motor mount', describeFlownIgnition(tuple), describeFlownIgnition(own));
+          add(node, 'ignition', 'motor mount', describeFlownIgnition(tuple), describeFlownIgnition(own), flownIgnition(tuple).event === 'never');
         }
       }
       if (node.children) visit(node.children);
@@ -149,7 +150,14 @@ export function describeFlightOverrides(
     const members = [...groups.values()].filter(g => g.family === family);
     if (!members.length) return [];
     const verb = family === 'recovery' ? 'deploy' : family === 'separation' ? 'separate' : 'ignite';
-    return [`${subject} ${configLabel ? 'overrides' : 'override'} ${members.map(g => `${name(g)}${short ? ' —' : ':'} ${g.names.length === 1 ? `it ${verb}s` : `they ${verb}`} at ${g.flown}${short ? '' : `, not at ${g.names.length === 1 ? 'its' : 'their'} own setting: ${g.own}`}`).join('; ')}.`];
+    const descriptions = members.map(g => {
+      const singular = g.names.length === 1;
+      const part = `${name(g)}${short ? ' —' : ':'}`;
+      const own = `${singular ? 'its' : 'their'} own setting`;
+      if (g.neverIgnites) return `${part} ${singular ? 'it does' : 'they do'} not ignite${short ? '' : `, overriding ${own} of ${g.own}`}`;
+      return `${part} ${singular ? `it ${verb}s` : `they ${verb}`} at ${g.flown}${short ? '' : `, not at ${own}: ${g.own}`}`;
+    });
+    return [`${subject} ${configLabel ? 'overrides' : 'override'} ${descriptions.join('; ')}.`];
   });
   return { text: sentences(false).join(' '), shortText: sentences(true).join(' '), first, records };
 }
@@ -162,7 +170,8 @@ export function describeRecordedOverride(record: RecordedFlightOverride, side: '
 
 /** Batch preserves the swept mount's ignition along with every other override. */
 export function recordFlightOverrides(tree: FlightTree, overrides: FlightOverrides,
-  motors: Record<string, MountMotor>, sweptMountId?: string, ignitionMountIds: readonly string[] = []): RecordedFlightOverride[] {
+  motors: Record<string, MountMotor>, sweptMountId?: string, ignitionMountIds: readonly string[] = [],
+  refusedMountIds: readonly string[] = []): RecordedFlightOverride[] {
   const targets = sweptMountId === undefined ? ignitionMountIds : [...ignitionMountIds, sweptMountId];
-  return describeFlightOverrides(tree, overrides, motors, null, 'm', targets)?.records ?? [];
+  return describeFlightOverrides(tree, overrides, motors, null, 'm', targets, refusedMountIds)?.records ?? [];
 }

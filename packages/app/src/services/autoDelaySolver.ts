@@ -1,9 +1,10 @@
-import type { FlightResult } from '@online-openrocket/engine';
+import type { FlightResult, RocketTree } from '@online-openrocket/engine';
 import { noteField } from './noteField.js';
 import { throwIfAborted } from './abortSignal.js';
 import type { MountMotor } from '../model/design.js';
 import { motorIdentity } from './hardwareMass.js';
 import { knownUnlitIgnition } from './ignitionEvent.js';
+import { hasIgnitionSourceStage } from '../tree/treeModel.js';
 
 export const DELAY_POLICY = 'carrier-ballistic-v1';
 export const LATE_BURNOUT_CAUTION = "Burnout comes after this branch's ballistic apogee, so 0 s — the earliest possible charge — is used.";
@@ -38,11 +39,13 @@ export interface DelayResolution {
   elapsedMs: number;
 }
 
-export function delayMountsOf(assigned: readonly (readonly [string, MountMotor])[], names: Record<string, string> = {}): DelayMount[] {
+export function delayMountsOf(assigned: readonly (readonly [string, MountMotor])[], names: Record<string, string> = {},
+  tree?: RocketTree): DelayMount[] {
   return assigned.map(([id, mm]) => ({
     mountId: id, mountName: Object.hasOwn(names, id) ? names[id]! : id,
     motorIdentity: mm.meta.motorId ?? motorIdentity(mm.meta, mm.spec.designation),
-    mode: mm.meta.autoDelay === true && !knownUnlitIgnition(mm.ignition?.event, false)
+    // Keep a motor that cannot ignite in the replay vector at its provisional delay.
+    mode: mm.meta.autoDelay === true && !knownUnlitIgnition(mm.ignition?.event, tree !== undefined && !hasIgnitionSourceStage(tree, id))
       ? 'auto' : mm.spec.ejectionDelay === Infinity ? 'plugged' : 'manual',
     delay: mm.spec.ejectionDelay,
   }));
@@ -101,12 +104,12 @@ export function resolutionMatches(r: unknown, mounts: readonly DelayMount[]): r 
  */
 export function canReplayDelays(
   resolution: unknown, assigned: readonly (readonly [string, MountMotor])[], primaryId: string, delayS: number,
-  motorIdentityVerified = false,
+  motorIdentityVerified = false, tree?: RocketTree,
 ): boolean {
   if (!(delayS === Infinity || (finite(delayS) && delayS >= 0))) return false;
   if (resolution !== undefined) {
     const matches = motorIdentityVerified ? resolutionMatchesPolicy : resolutionMatches;
-    return matches(resolution, delayMountsOf(assigned))
+    return matches(resolution, delayMountsOf(assigned, undefined, tree))
       && resolution.mounts.some((m) => m.mountId === primaryId && readDelay(m.flownDelay) === delayS);
   }
   const primary = assigned.find(([id]) => id === primaryId)?.[1];

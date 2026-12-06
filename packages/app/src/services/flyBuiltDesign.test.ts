@@ -244,6 +244,7 @@ describe('flyBuiltDesign hands flyLaunch what onLaunch handed it', () => {
     expect(vi.mocked(flyLaunch).mock.calls[0]![0]).toBe(input.built.rocket);
     const a = flyArg();
     expect(a.assigned).toBe(input.derived.assigned);
+    expect(a.tree).toBe(input.tree);
     expect(a.hardware).toBe(input.built.hardware);
     expect(a.refusedMountIds).toEqual(['m-ref']);
     expect(a.primaryMountId).toBe('m-sus');
@@ -258,7 +259,7 @@ describe('flyBuiltDesign hands flyLaunch what onLaunch handed it', () => {
     // App passes no signal and no clock: the keys are absent, not undefined.
     expect('signal' in a).toBe(false);
     expect('now' in a).toBe(false);
-    expect(Object.keys(a)).toEqual(['assigned', 'mountNames', 'refusedMountIds', 'hardware', 'primaryMountId',
+    expect(Object.keys(a)).toEqual(['assigned', 'tree', 'mountNames', 'refusedMountIds', 'hardware', 'primaryMountId',
       'simOptions', 'supersonicSimOptions', 'aeroMode', 'supersonic', 'isOnLaunchStage', 'onSupersonicUpgrade']);
   });
 

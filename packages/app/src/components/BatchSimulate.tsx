@@ -48,7 +48,7 @@ import { safeName } from '../services/fileName.js';
 import { downloadBlob } from '../services/saveFile.js';
 import { batchMatchingMounts, batchMountDisclosure, batchTargetIgnition, batchTargetsDefault } from '../services/batchMountDisclosure.js';
 import { batchRingSplits, batchRingSubset } from '../services/batchRing.js';
-import { batchLoadoutText, candidateDelayText, unlitMountIds } from '../services/batchLoadout.js';
+import { batchLoadoutText, candidateDelayText, LOADOUT_UNAVAILABLE, SAME_MOTOR_CONFIG_LABEL, unlitMountIds, validBatchMounts } from '../services/batchLoadout.js';
 import { knownUnlitIgnition } from '../services/ignitionEvent.js';
 import { noteText } from '../services/noteField.js';
 import { batchMyCandidates, loadBatchMyMotors, saveBatchMyMotors } from '../services/batchMyMotors.js';
@@ -125,6 +125,17 @@ export function batchDelayCell(run: (Pick<SimRun, 'delayS'> & Parameters<typeof 
     {hypothetical?.length ? <div className="motor-db-meta">Hypothetical charge: {hypothetical.map(m => `${noteText(m.mountName)}: ${m.flownDelay}s`).join('; ')}</div>
       : optimumForPlugged && unlit.size === 0 && <span className="motor-db-meta">{PLUGGED_DELAY_MARK}</span>}
   </>;
+}
+
+function nozzleCorrectionsActive(run: SimRun): boolean {
+  return run.aeroModel !== 'classic' || !!run.rogersKbf;
+}
+
+function batchNozzleMark(run: SimRun, exitM: BatchRow['exitM']): ReactNode {
+  if (!nozzleCorrectionsActive(run)) return <div className="motor-db-meta">Nozzle corrections inactive in Classic EB</div>;
+  if (run.nozzleStages?.length) return <span className="motor-db-meta"> · nozzle</span>;
+  if (exitM === 0) return <div className="motor-db-meta">Nozzle OFF (typed)</div>;
+  return exitM === null ? <div className="motor-db-meta">Stage nozzle exit unavailable</div> : null;
 }
 
 export function BatchSimulate({ configurationForMount, overrideSummaryForMount, onShowOverride, provenance = null, info, tree, mounts, initialMountId, assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays, refusedMountIds, weighed, retainedHardware, launch, weatherSnapshot, rocketName, onRunsChange, onOpenRun, onClose }: {
@@ -278,21 +289,24 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   // T:W, optimum delay) while leaving the ranking roughly intact. Same
   // treatment, and the same reason, as the stripped nozzle above.
   const includedMotor = useMemo(() => includedMotorOf(tree, sel.id), [tree, sel.id]);
+  const disclosure = useMemo(() => batchMountDisclosure(tree, mounts, sel, assignedMotors, assignedMountMotors, assignedMotorIds,
+    assignedIgnitions, targetIds, refusedMountIds, includeSingles),
+  [tree, mounts, sel, assignedMotors, assignedMountMotors, assignedMotorIds, assignedIgnitions, targetIds, refusedMountIds, includeSingles]);
   const selectableRingSplits = useMemo(() => batchRingSplits(tree, ringSubset ?? matchingMounts), [tree, ringSubset, matchingMounts]);
   const ringSplits = useMemo(() => allMatching ? batchRingSplits(tree, targets) : null, [tree, allMatching, targets]);
-  const clusterSplit = useMemo<BatchSplit | null>(() => allMatching ? ringSplits?.halves ?? null : splitClusterTree(tree, sel.id), [tree, sel.id, allMatching, ringSplits]);
-  const pairSplit = useMemo<BatchSplit | null>(() => allMatching ? ringSplits?.pairs ?? null : splitClusterPairsTree(tree, sel.id), [tree, sel.id, allMatching, ringSplits]);
+  const clusterSplit = useMemo<BatchSplit | null>(() => allMatching ? ringSplits?.halves ?? null
+    : disclosure.splitOmitsMotors ? null : splitClusterTree(tree, sel.id), [tree, sel.id, allMatching, ringSplits, disclosure.splitOmitsMotors]);
+  const pairSplit = useMemo<BatchSplit | null>(() => allMatching ? ringSplits?.pairs ?? null
+    : disclosure.splitOmitsMotors ? null : splitClusterPairsTree(tree, sel.id), [tree, sel.id, allMatching, ringSplits, disclosure.splitOmitsMotors]);
   const effectiveIncludeSingles = includeSingles || (!clusterSplit && !pairSplit);
-  const mirrorReason = batchMirrorReason(tree, targets.map(m => m.id), assignedIgnitions,
-    { assignedMountMotors, assignedAutoDelays, weighed, launch, model: batchModel });
+  const mirrorReason = useMemo(() => batchMirrorReason(tree, targetIds, assignedIgnitions,
+    { assignedMountMotors, assignedAutoDelays, weighed, launch, model: batchModel }),
+  [tree, targetIds, assignedIgnitions, assignedMountMotors, assignedAutoDelays, weighed, launch, batchModel]);
   const effectiveSkipMirrors = skipMirrors && mirrorReason === null;
-  const disclosure = useMemo(() => batchMountDisclosure(tree, mounts, sel, assignedMotors, assignedMountMotors, assignedMotorIds, assignedIgnitions, targetIds),
-    [tree, mounts, sel, assignedMotors, assignedMountMotors, assignedMotorIds, assignedIgnitions, targetIds]);
   /** The halves box's words — on the box, and in the refusal that tells you to untick it. */
   const halvesName = clusterSplit ? `mixed ${clusterSplit.groupSize}+${clusterSplit.groupSize}` : '';
   const [rows, setRows] = useState<BatchRow[]>([]);
-  const [sweepMountId, setSweepMountId] = useState(mountId);
-  const [sweepTargetIds, setSweepTargetIds] = useState<string[]>([]);
+  const [sweepSetup, setSweepSetup] = useState<{ targetNames: string[]; targetIds: string[]; weighed?: BatchWeighed } | null>(null);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number; current: string } | null>(null);
   /**
@@ -399,8 +413,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     setExportError(null);
     setRows([]);
     setSavedRuns(new Map());
-    setSweepMountId(mountId);
-    setSweepTargetIds(targetIds);
+    setSweepSetup({ targetNames: disclosure.targetNames, targetIds, weighed });
     const ctrl = new AbortController();
     abort.current = ctrl;
     const splits: BatchSplit[] = [
@@ -455,10 +468,9 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     }
   };
 
-  /** Did any row actually fly a published nozzle? Drives the note below. */
-  const anyRowFlewNozzle = useMemo(
-    () => rows.some((r) => r.run && !(r.run.aeroModel === 'classic' && !r.run.rogersKbf)
-      && (r.run.nozzleStages?.length ?? 0) > 0), [rows]);
+  const hasNozzleResults = useMemo(
+    () => rows.some(({ run, exitM }) => run && nozzleCorrectionsActive(run)
+      && (exitM !== undefined || (run.nozzleStages?.length ?? 0) > 0)), [rows]);
 
   // Graded here, against the criteria on screen (see gradeBatchRun), then
   // sorted: accepted first, then by apogee; rows that never flew go last.
@@ -521,7 +533,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
       : [
         { name: 'All results', ...runsToTable(all, prefs.units, railThreshold, provenance) },
         ...(all.some(r => !r.motorConfig?.startsWith('mixed'))
-          ? [{ name: 'Single motor', ...runsToTable(all.filter((r) => !r.motorConfig?.startsWith('mixed')), prefs.units, railThreshold, provenance) }] : []),
+          ? [{ name: SAME_MOTOR_CONFIG_LABEL, ...runsToTable(all.filter((r) => !r.motorConfig?.startsWith('mixed')), prefs.units, railThreshold, provenance) }] : []),
         ...configs.map((c) => ({
           name: `Mixed ${c.replace('mixed ', '')}`,
           ...runsToTable(all.filter((r) => r.motorConfig === c), prefs.units, railThreshold, provenance),
@@ -573,7 +585,12 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     ...(comboMode && halvesCombination ? [{ name: halvesName, ...halvesCombination }] : []),
     ...(pairMode && pairsCombination ? [{ name: PAIRS_NAME, ...pairsCombination }] : []),
   ];
+  const mixedOnly = !effectiveIncludeSingles && ticked.length > 0;
   const totalFlights = batchFlightCount(candidates.length, ticked, effectiveIncludeSingles);
+  const othersAuto = useMemo(() => motorMounts(tree).some(({ id }) => id !== undefined && !targetIds.includes(id)
+    && !refusedMountIds?.includes(id) && Object.hasOwn(assignedMotors, id) && assignedAutoDelays?.[id] === true
+    && !knownUnlitIgnition(batchTargetIgnition(tree, assignedIgnitions, id).event, !hasIgnitionSourceStage(tree, id))),
+  [tree, targetIds, refusedMountIds, assignedMotors, assignedAutoDelays, assignedIgnitions]);
   // How many of them search for their delay, by the sweep's own rule — with
   // the box unticked, still those of plugged-only motors on a design whose
   // recovery waits for the charge, and every flight while another mount's
@@ -581,8 +598,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const solverFlights = batchSolverFlights({
     candidates, groups: ticked, autoDelay: criteria.autoDelay, deploysOnCharge, includeSingles: effectiveIncludeSingles,
     targetsCanIgnite: firingCount > 0,
-    othersAuto: Object.keys(assignedMotors).some((id) => !targetIds.includes(id) && !refusedMountIds?.includes(id)
-      && motorMounts(tree).some(m => m.id === id) && assignedAutoDelays?.[id] === true && canIgnite(id)),
+    othersAuto,
   });
   // How long that takes, and whether it is more than one sweep will fly. Past
   // BATCH_MAX_FLIGHTS the button is disabled and says why — refused, never
@@ -621,7 +637,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
           <h2 style={{ flex: 1 }}>
             {hasEstimatedBore ? 'Batch simulate motors' : 'Batch simulate — every motor that fits'}
-            {motorCount > 1 && <span className="motor-db-meta"> each candidate installs ×{motorCount} {targets.length > 1 ? `in these ${targets.length} mounts` : 'on this mount'}; {firingCount} can fire</span>}
+            {mixedOnly ? <span className="motor-db-meta"> · Next sweep: mixed flights only</span>
+              : effectiveIncludeSingles && motorCount > 1 && <span className="motor-db-meta"> · Next sweep: each candidate installs ×{motorCount} {targets.length > 1 ? `in these ${targets.length} mounts` : 'on this mount'}; {firingCount} can fire</span>}
           </h2>
           <button className="file-btn" onClick={close} disabled={running}>✕ Close</button>
         </div>
@@ -752,7 +769,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
             </label>
             {mounts.length > 1 && (
               <label className="motor-inline-label"
-                title="Choose the candidate mount. Tick the matching-mounts box to sweep the other matching mounts too; mounts outside the target set keep their loaded motors.">
+                title="Choose the candidate mount. Tick the matching-mounts box to sweep the other matching mounts too. Mounts refused at build time are left empty unless selected as targets.">
                 mount
                 <select value={mountId} disabled={running}
                   onChange={(e) => { setMountId(e.target.value); setTargetChoice(null); setComboMode(false); setPairMode(false); setIncludeSingles(true); }}>
@@ -770,7 +787,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
             {ringSubset && <label className="motor-inline-label">
               <input type="checkbox" checked={ringOnly} disabled={running} style={{ width: 'auto' }}
                 onChange={e => { setTargetChoice({ tree, id: sel.id, settings: motorSettings, on: e.target.checked, ring: e.target.checked }); setComboMode(false); setPairMode(false); setIncludeSingles(true); }} />
-              Use only {ringSubset.length} ring mounts (keep the centre mount's motor)
+              Use only {ringSubset.length} ring mounts
             </label>}
             {clusterSplit && (
               <label className="motor-inline-label"
@@ -826,7 +843,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
           </div>
         </div>
 
-        {disclosure.text !== null && <Note as="p" tier={disclosure.matching || disclosure.targetUnlit ? 'caution' : 'information'}>{disclosure.text}</Note>}
+        {disclosure.text !== null && <Note as="p" tier={disclosure.matching || disclosure.targetUnlit || disclosure.hasOmissions ? 'caution' : 'information'}>Next sweep: {disclosure.text}</Note>}
         {!clusterSplit && !pairSplit && disclosure.mixedUnavailable
           && <Note as="p" tier="information">{disclosure.mixedUnavailable}</Note>}
 
@@ -909,13 +926,17 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
             every flight through assignedMotors). */}
         {weighed && (() => {
           const delta = noticeQuantity('mass', weighed.deltaKg, prefs.units);
+          const name = noteText(weighed.name ?? '') || 'the weighed motor';
+          const mountLabel = noteText(mounts.find(m => m.id === weighed.mountId)?.label ?? 'another mount');
           const matched = candidates.some((e) => isWeighedCandidate(e, weighed));
           const text = targetIds.includes(weighed.mountId)
             ? (matched
-              ? `Weighed pad mass: ${weighed.name} flies with ${delta} of hardware (adapter, retainer, closure), as on the design page — expect its apogee to read a little lower than another candidate of the same impulse. Every other candidate flies at its catalogue weight; only that motor was weighed.`
-              : `Weighed pad mass: ${weighed.name}, the motor it was weighed with, is not among these candidates, so every row flies at its catalogue weight.`)
-            : `Weighed pad mass: ${weighed.name} on ${mounts.find((m) => m.id === weighed.mountId)?.label ?? 'another mount'} keeps its ${delta} of hardware in every flight; the candidates on this mount fly at their catalogue weight.`;
-          return <p className="comp-stats batch-weighed" style={{ margin: '4px 0 0' }}>{text}</p>;
+              ? `Weighed pad mass: ${name} flies with ${delta} of hardware (adapter, retainer, closure), as on the design page — expect its apogee to read a little lower than another candidate of the same impulse. Every other candidate flies at its catalogue weight; only that motor was weighed.`
+              : `Weighed pad mass: ${name}, the motor it was weighed with, is not among these candidates, so every row flies at its catalogue weight.`)
+            : refusedMountIds?.includes(weighed.mountId)
+              ? `Weighed pad mass: the build refused the motor on ${mountLabel}, so its ${delta} of weighed hardware is omitted.`
+              : `Weighed pad mass: ${name} on ${mountLabel} keeps its ${delta} of hardware in every flight; the candidates on this mount fly at their catalogue weight.`;
+          return <p className="comp-stats batch-weighed" style={{ margin: '4px 0 0' }}>Next sweep: {text}</p>;
         })()}
         <p className="comp-stats batch-flight-inputs" style={{ margin: '4px 0 0' }}>
           Comparing with Launch requires the same complete loadout, ignition, delay policies,
@@ -926,23 +947,22 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
             noise about a field it has never touched. Its own line, beside the
             weighed-mass note rather than folded into it: the two are separate
             facts and either can be present without the other. */}
-        {(anyRowFlewNozzle || (rows.length === 0 && batchModel !== 'eb' && nozzleStages.length > 0)) && (
+        {hasNozzleResults && (
           <p className="comp-stats batch-nozzle" style={{ margin: '4px 0 0' }}>
-            {'Nozzle exit diameter: each candidate flies its OWN published exit where the app has '
-              + 'one, matching the nozzle value the design page would use. Rows that flew '
-              + 'one are marked · nozzle; the rest have no published exit and fly without it, '
-              + 'which is why two motors of similar impulse can sit a few percent apart. '
-              + (nozzleStages.length > 0
-                ? `The exit you typed under ${nozzleStages.map((s) => s.name).join(', ')} is used `
-                  + 'for the motor you typed it for, so that row uses the same nozzle value.'
-                : '')}
+            Rows marked · nozzle have a configured stage exit. Corrections apply only while motors on that stage produce thrust.
+            An automatic stage exit is unavailable when a motor expected to ignite lacks usable exit data. It is also unavailable when no motors are expected to ignite on the stage.
+          </p>
+        )}
+        {nozzleStages.length > 0 && (
+          <p className="comp-stats batch-nozzle" style={{ margin: '4px 0 0' }}>
+            Next sweep: the matching loaded motors will use the same nozzle value you typed under {nozzleStages.map(s => noteText(s.name)).join(', ')}.
           </p>
         )}
         {includedMotor && (
           <p className="comp-stats batch-included-motor" style={{ margin: '4px 0 0' }}>
-            {`Stage weight: this stage still carries the launch weight the RASAero file stated for it, `
+            {`Next sweep: Stage weight still includes the launch weight the RASAero file stated for it, `
               + `with “${includedMotor}” still inside it — that motor is not in the database, so `
-              + 'nothing is loaded on the stage and its weight was never taken out. Every row below '
+              + 'nothing is loaded on the stage and its weight was never taken out. Every candidate '
               + 'flies that weight ON TOP of its own candidate, so every apogee here reads low, every '
               + 'rod speed reads low, and the optimum delays belong to a heavier rocket. Load a motor on '
               + `the design page first — ${MOTOR_PICKER_LABEL} takes an .eng or .rse file — and the app `
@@ -1045,7 +1065,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
 
         </Note>
 
-        {sorted.length > 0 && (
+        {sorted.length > 0 && <>
+          {sweepSetup && <h3>{running ? 'Sweep in progress' : finished?.stopped || failure ? 'Stopped sweep' : 'Completed sweep'} — targets: {sweepSetup.targetNames.join(', ')}</h3>}
           <div className="motor-table-wrap" style={{ maxHeight: 320 }} tabIndex={0} role="region" aria-label="Batch simulation results">
             <table className="motor-table">
               <thead>
@@ -1058,43 +1079,39 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                   <th scope="col">{railNeededHeader(railThreshold, vel, len)}</th>
                   <th scope="col">T:W</th>
                   <th scope="col">Opt. delay</th>
-                  <th scope="col">Verdict</th>
+                  <th scope="col">Verdict (current criteria)</th>
                 </tr>
               </thead>
               <tbody>
                 {/* Keyed on the row's own identity (batchRowKey: configuration
                     plus the motor ids flown), never on its label or its sorted
                     position — see batchRowKey for what each of those broke. */}
-                {table.shown.map(({ key, entry, label, combo, run, error, failed, optimumForPlugged, weighed: mixedWeighed, mirrors }) => (
+                {table.shown.map(({ key, entry, label, combo, run, exitM, error, failed, optimumForPlugged, weighed: mixedWeighed, mirrors }) => {
+                  const hasLoadout = validBatchMounts(run?.batchMounts);
+                  const loadoutText = run && (hasLoadout || run.batchMounts === undefined) ? batchLoadoutText(run) : null;
+                  // A row recorded without its loadout says so once, below, and never names the sentinel as a flight.
+                  const loadout = loadoutText === LOADOUT_UNAVAILABLE ? null : loadoutText;
+                  const loadoutUnavailable = !loadout && !hasLoadout;
+                  const flownWeighed = sweepSetup?.weighed;
+                  const savedRun = run && savedRuns.get(run.id);
+                  return (
                   <tr key={key} className={failed.length ? 'motor-row-long' : ''}>
                     <td>
                       {label}
                       {/* The one single-motor row that flew with the weighed hardware on. */}
-                      {run && (combo ? mixedWeighed : weighed && (sweepTargetIds.length ? sweepTargetIds.includes(weighed.mountId) : sweepMountId === weighed.mountId) && isWeighedCandidate(entry, weighed))
+                      {run && (combo ? mixedWeighed : flownWeighed && sweepSetup.targetIds.includes(flownWeighed.mountId) && isWeighedCandidate(entry, flownWeighed))
                         && <span className="motor-db-meta"> · weighed</span>}
-                      {/*
-                        Which rows flew a published nozzle exit. Only about a
-                        third of a 54 mm sweep has one, and without this marker
-                        that shows up as two motors of the same impulse a few
-                        percent apart with nothing on screen to explain it.
-                        HIDDEN UNDER CLASSIC EB, where neither half of the
-                        nozzle model runs: the marker would be pointing at a
-                        difference that is not there, and the note that explains
-                        it is hidden under that model too. The nozzleStages
-                        STAMP is deliberately left alone — the design page
-                        stamps it unconditionally as well (App.tsx), and both
-                        of its consumers gate on the model themselves.
-                      */}
-                      {run && !(run.aeroModel === 'classic' && !run.rogersKbf) && (run.nozzleStages?.length ?? 0) > 0
-                        && <span className="motor-db-meta"> · nozzle</span>}
-                      {run && batchLoadoutText(run) && batchLoadoutText(run) !== label && <div className="motor-db-meta">{batchLoadoutText(run)}</div>}
+                      {run && batchNozzleMark(run, exitM)}
+                      {loadout && loadout !== label && <div className="motor-db-meta">{loadout}</div>}
+                      {loadoutUnavailable && <div className="motor-db-meta">Flown loadout unavailable</div>}
                       {mirrors?.map(mirror => <div className="motor-db-meta" key={mirror}>
-                        {mirror} — {run ? <>same flight as {batchLoadoutText(run)}. Delay and optimum delay not shown.</>
+                        {mirror} — {run ? <>same flight as {loadout ?? 'the representative above'}. Delay and optimum delay not shown.</>
                           : 'not flown; its representative failed.'}
                       </div>)}
-                      {!running && run && savedRuns.has(run.id) && <button className="file-btn"
-                        aria-label={`Open ${noteText(label)}${batchLoadoutText(run) && batchLoadoutText(run) !== label ? ` · ${batchLoadoutText(run) ?? ''}` : ''} in Results`}
-                        onClick={() => openRun(savedRuns.get(run.id)!)}>Open</button>}
+                      {!running && savedRun && <button className="file-btn"
+                        aria-label={`Open ${noteText(label)}${loadout && loadout !== label ? ` · ${loadout}` : ''} in Results`}
+                        onClick={() => openRun(savedRun)}>Open</button>}
+                      {!running && run && !savedRun && <div className="motor-db-meta">Unsaved</div>}
                     </td>
                     <td>{batchDelayCell(run, optimumForPlugged)}</td>
                     <td>{run ? fmtSi('altitude', alt, run.maxAltitude) : '—'}</td>
@@ -1105,20 +1122,20 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                     <td>{run ? candidateDelayText(run, 'rawOptimum', v => `${v.toFixed(1)}s`)
                       ?? (run.optimumDelayS != null && Number.isFinite(run.optimumDelayS) ? `${run.optimumDelayS.toFixed(1)}s` : '—') : '—'}</td>
                     <td className={failed.length ? 'stability-bad' : 'stability-good'}>
-                      {error ? `error: ${error}` : failed.includes('danger') ? `⚠ ${failed.join(', ')}` : failed.length ? `✗ ${failed.join(', ')}` : '✓ accepted'}
+                      {!run ? `error: ${error?.trim() || 'No failure details were reported.'}`
+                        : failed.includes('danger') ? `⚠ ${failed.join(', ')}` : failed.length ? `✗ ${failed.join(', ')}` : '✓ accepted'}
                       {run && !failed.includes('danger') && runHasDanger(run) && <span className="stability-bad"> · ⚠ danger</span>}
                       <ThrustBalanceMark warnings={run?.simWarnings ?? []} />
                       <MotorFitMark warnings={run?.simWarnings ?? []} units={prefs.units} />
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
-        )}
-        {sorted.some(row => !row.run || !savedRuns.has(row.run.id)) && !running && (
-          <p className="comp-stats">Open is available only for rows saved in Saved simulations; rejected, errored or unsaved rows cannot be opened.</p>
-        )}
+          {!running && <p className="comp-stats">Open is available for rows saved when the sweep ended. Changing criteria updates verdicts.</p>}
+        </>}
       </div>
     </div>
     {armed && runAnyway && !running && (

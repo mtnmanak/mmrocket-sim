@@ -207,6 +207,7 @@ export function provenanceKeyOf(a: {
   const { tree, assigned } = a;
   return designMatchKeyOf({
     refusedMountIds: a.refusedMountIds,
+    tree,
     // Automatic magnitudes already enter physicsKey. Capture relative shares too,
     // from this flight's resolved copy, never a later library lookup.
     physicsKey: a.physicsKey + (a.aero.aeroMode === 'classic' && !a.aero.effectiveKbf

@@ -314,6 +314,12 @@ it.each([
   expect(JSON.stringify(selected)).toBe(before);
 });
 
+it.each([false, true])('W1B r3 prints the same-motor pass label for Batch provenance %s', batch => {
+  const d = doc(designPrintHtml({ ...input, run: { ...run, batch, motorConfig: 'single' } }));
+  expect(d.textContent).toContain('(Same motor in every target)');
+  expect(d.textContent).not.toContain('(single)');
+});
+
 it.each([false, true])('does not invent a missing motor count (imported=%s)', importedSummary => {
   const d = doc(designPrintHtml({ ...input, run: { ...run, importedSummary, motorCount: undefined } }));
   expect(d.textContent).toContain(`Motor count (${importedSummary ? 'scope not recorded' : 'scope unknown'}): Unknown`);

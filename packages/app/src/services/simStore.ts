@@ -14,7 +14,7 @@ import { normalizeFlightAdvisories } from '../prefs/flightAdvisories.js';
 import { validWindLevels, validWindProfileSource } from './windProfile.js';
 import { batchLoadoutText, batchOtherMountsText, candidateDelayText, completeFlightMotorCount, flownLoadoutText, keptBatchMotorLabels,
   launchMountCountsMatch, motorCountScope, mountLoadoutText, namedBatchMounts, oversizedBatchMounts, reportedLaunchMotor,
-  validBatchMounts, validBatchTargetMountIds } from './batchLoadout.js';
+  SAME_MOTOR_CONFIG_LABEL, validBatchMounts, validBatchTargetMountIds } from './batchLoadout.js';
 import { noteField, noteText } from './noteField.js';
 import { guideExitValueSources } from './guideExitValues.js';
 
@@ -440,14 +440,17 @@ const MPH = 2.23694;
 const G_MS2 = 9.80665;
 
 /**
- * CSV columns: label + SimRun key + formatter. The first 14 columns are
+ * Run-table columns: label + SimRun formatter. The first 14 columns are
  * the owner's flight-day comparison set, in his order and units. N032 routes
  * its apogee through Altitude too; the other comparison units stay fixed.
  * The detail columns after them convert to the
  * user's selected units (with the unit in each header) when a UnitSelection
  * is passed; without one they stay SI (tests, back-compat).
  */
-function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodExitVelocity, provenance: DesignMatchKey | null = null): [string, (r: SimRun) => string | number][] {
+function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodExitVelocity, provenance: DesignMatchKey | null = null,
+  spreadsheet = false): [string, (r: SimRun) => string | number][] {
+  const delayText = (r: SimRun, field: Parameters<typeof candidateDelayText>[1], format: (value: number) => string = String) =>
+    candidateDelayText(r, field, format, spreadsheet ? 'workbook' : 'display');
   // Convert an SI value to the user's unit for `quantity` (SI when no prefs).
   const cv = (quantity: Quantity, si: number | null | undefined, digits = 2): string | number => {
     if (si == null || !Number.isFinite(si)) return '';
@@ -483,7 +486,7 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   ['T:W', (r) => round(r.thrustToWeightAtRod, 1)],
   ['Guide (mph)', (r) => round(scaled(r.rodExitVelocity, MPH), 1)],
   ['Accel (Gs)', (r) => round(scaled(r.maxAcceleration, 1 / G_MS2), 1)],
-  ['Delay (s)', (r) => candidateDelayText(r, 'flownDelay', String) ?? (Number.isFinite(r.delayS) ? r.delayS
+  ['Delay (s)', (r) => delayText(r, 'flownDelay') ?? (Number.isFinite(r.delayS) ? r.delayS
     : r.delayS === Infinity ? 'P' : '')],
   ['Pad Weight (g)', (r) => round(scaled(r.launchMass, 1000), 1)],
   ['Recovery Weight (g)', (r) => round(scaled(r.burnoutMass, 1000), 1)],
@@ -543,8 +546,8 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   ['Landing bearing (deg from N)', (r) => round(r.landingBearingDeg ?? null, 0)],
   [`Ground hit velocity (${sym('velocity', 'm/s')})`, (r) => cv('velocity', r.groundHitVelocity)],
   ['Total flight time (s)', (r) => round(r.totalFlightTime)],
-  ['Optimal delay (s)', (r) => candidateDelayText(r, 'rawOptimum', v => String(round(v))) ?? round(r.optimumDelayS)],
-  ['Recommended delay (s)', (r) => candidateDelayText(r, 'recommendedDelay', String) ?? round(r.recommendedDelayS)],
+  ['Optimal delay (s)', (r) => delayText(r, 'rawOptimum', v => String(round(v))) ?? round(r.optimumDelayS)],
+  ['Recommended delay (s)', (r) => delayText(r, 'recommendedDelay') ?? round(r.recommendedDelayS)],
   ['Lift-off speed OK', (r) => flightFlag(r, r.safeLiftoffSpeed)],
   ['Thrust:weight OK', (r) => flightFlag(r, r.safeThrustToWeight)],
   ['Safe deployment', (r) => { const v = deploymentVerdict(r); return v === 'caution' ? 'caution' : flightFlag(r, v); }],
@@ -552,7 +555,7 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   ['Weathercock risk', (r) => r.weathercockRisk ?? ''],
   ['Motor count', (r) => completeBatchCount(r) ?? (r.motorCount === undefined ? (r.importedSummary ? '' : 1)
     : Number.isFinite(r.motorCount) ? r.motorCount : '')],
-  ['Motor config', (r) => r.motorConfig ?? ''],
+  ['Motor config', (r) => r.motorConfig === 'single' ? SAME_MOTOR_CONFIG_LABEL : r.motorConfig ?? ''],
   ['Other motors', (r) => (r.boosterMotors ?? (r.batch === true && validBatchMounts(r.batchMounts)
     ? keptBatchMotorLabels(r.batchMounts) : [])).join('; ')],
   [`First booster apogee (${sym('altitude', 'm')})`, (r) => cv('altitude', r.branches?.[0]?.apogee ?? null)],
@@ -684,15 +687,24 @@ export function runsToCsv(runs: SimRun[], units?: UnitSelection, railThreshold: 
 }
 
 /**
- * Same catalog as the CSV, but typed: numbers stay numbers so a spreadsheet
- * never reinterprets them (feeds the .xlsx export).
+ * Keep the existing numeric columns and append mount details where values differ.
  */
 export function runsToTable(runs: SimRun[], units?: UnitSelection, railThreshold: number = SAFETY.minRodExitVelocity, provenance: DesignMatchKey | null = null): {
   headers: string[]; rows: (string | number)[][];
 } {
-  const cols = buildColumns(units, railThreshold, provenance);
-  return {
-    headers: cols.map(([label]) => label),
-    rows: runs.map((r) => cols.map(([, f]) => f(r))),
-  };
+  const cols = buildColumns(units, railThreshold, provenance, true);
+  const headers = cols.map(([label]) => label);
+  const rows = runs.map(r => cols.map(([, f]) => f(r)));
+  for (const [label, field, format] of [
+    ['Delay by mount (s)', 'flownDelay', String],
+    ['Optimal delay by mount (s)', 'rawOptimum', (v: number) => String(round(v))],
+    ['Recommended delay by mount (s)', 'recommendedDelay', String],
+  ] as const) {
+    const values = runs.map(r => candidateDelayText(r, field, format, 'details') ?? '');
+    if (values.some(Boolean)) {
+      headers.push(label);
+      rows.forEach((row, i) => row.push(values[i]!));
+    }
+  }
+  return { headers, rows };
 }

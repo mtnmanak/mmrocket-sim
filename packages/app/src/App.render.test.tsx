@@ -27,7 +27,7 @@ import { loadCatalogueMotor } from './services/motorMatch.js';
 import { nozzleOversize } from './services/nozzleCheck.js';
 import { peekSession } from './services/session.js';
 import { resolveFlightState } from './services/flightState.js';
-import { designMatchKeyOf, type SimRun } from './services/simReport.js';
+import { designMatchKeyOf, runMatchesDesign, type SimRun } from './services/simReport.js';
 import { flightExportInput } from './services/exportAssembly.js';
 import * as simStore from './services/simStore.js';
 import { addChild, addStage, defaultTree, fairingDeliveredCd, fairingFrontalArea, findNode, findParent, hasIgnitionSourceStage, hasParallelStage, makeNode, motorMounts, nozzleStages, stageIndexOf, suppressingAncestor, updateNode } from './tree/treeModel.js';
@@ -1269,6 +1269,30 @@ describe('a session\'s pad mass saved under a pod picked first', () => {
  * App's call as a string match.
  */
 describe('the Auto delay box on a motor card', () => {
+  it.each(['never', 'burnout', 'ejectioncharge'] as const)('S3a-3 shows the provisional setting after launching with %s', async event => {
+    const tree = defaultTree();
+    const mount = motorMounts(tree)[0]!.id!;
+    const other = 'unlit-outboard';
+    const node = findNode(tree, mount)!;
+    const parent = tree.components[0]!.children!.find(n => n.children?.some(c => c.id === mount))!;
+    parent.children!.push({ ...node, id: other, name: 'Unlit outboard' });
+    const motor = testMotor(false, 5);
+    const lit = { ...motor, spec: { ...motor.spec, diameter: 0.018, length: 0.07, cgX: 0.035 } };
+    const unlit = { ...lit, meta: { ...lit.meta, autoDelay: true }, ignition: { event, delay: 0 } };
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [mount]: lit, [other]: unlit },
+      launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now() }));
+    const host = await mountApp();
+    await act(async () => { button(host, 'Launch').click(); });
+    await waitFor(() => host.textContent!.includes('Launch report'), 'flight with the unlit mount');
+    const flown = simStore.loadRuns()[0]!;
+    expect(flown.delayResolution?.mounts.find(m => m.mountId === other)?.mode).toBe('manual');
+    expect(runMatchesDesign(flown, vi.mocked(designMatchKeyOf).mock.results.at(-1)!.value)).toBe(true);
+    await openTab(host, 'Motors & Configuration');
+    const card = host.querySelector('#cfg-mount-' + other + '-motor')!.closest('.mount-card');
+    expect(card?.textContent).toContain('Auto is inactive because this motor cannot ignite. The provisional delay is 5 s.');
+    expect(card?.textContent).not.toContain('Auto delay not yet calculated');
+  }, 30000);
+
   it.each(['constructor', 'toString', '__proto__'])('does not invent a cleared nozzle or previous delay for restored ID %s', async id => {
     const base = defaultTree();
     const mount = motorMounts(base)[0]!;
@@ -2561,6 +2585,43 @@ describe('CFG-3 Design links to Motors & Configuration', () => {
 
 describe('the Batch simulate button', () => {
   const batchButton = (host: HTMLElement) => button(host, 'Batch simulate motors…');
+
+  it('S3a-12 limits ignition receipts to installed motors and swept targets', async () => {
+    const tree = defaultTree();
+    const mount = motorMounts(tree)[0]!.id!;
+    const other = 'refused-background';
+    const node = findNode(tree, mount)!;
+    const parent = tree.components[0]!.children!.find(n => n.children?.some(c => c.id === mount))!;
+    parent.children!.push({ ...node, id: other, name: 'Refused outboard' });
+    const motor = testMotor(false, 5);
+    const mounted = { ...motor, spec: { ...motor.spec, diameter: 0.018, length: 0.07, cgX: 0.035 } };
+    const motors = { [mount]: mounted, [other]: mounted };
+    localStorage.setItem(SESSION_KEY, JSON.stringify({
+      tree: { ...tree, ignitionDefaults: { [other]: { event: 'automatic', delay: 0 } } },
+      launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(),
+      configLayers: 1, detachedOverrides: {}, activeConfigId: 'a', mountMotors: motors,
+      savedConfigs: [{ id: 'a', name: 'Overridden ignition', isDefault: true, motors,
+        ignitions: { [other]: { event: 'launch', delay: 1 } } }],
+    }));
+    const originalBuild = (await vi.importActual<typeof import('./services/buildDesign.js')>('./services/buildDesign.js')).buildDesign;
+    vi.mocked(buildDesign).mockImplementation((...args) => ({
+      ...originalBuild(...args), motorFailures: [{ mountId: other, text: 'Kernel refused this motor (test)' }],
+    }));
+    try {
+      const host = await mountApp();
+      await openTab(host, 'Motors & Configuration');
+      await settle(50);
+      await act(async () => { batchButton(host).click(); });
+      expect(batchDialog!.refusedMountIds).toContain(other);
+      expect(batchDialog!.overrideSummaryForMount!(mount)).toBeNull();
+      expect(batchDialog!.configurationForMount!(mount).flightOverrides).toEqual([]);
+      const replacement = batchDialog!.configurationForMount!(other).flightOverrides;
+      expect(replacement).toEqual([expect.objectContaining({ family: 'ignition', partName: 'Refused outboard',
+        flies: { event: 'launch', delay: 1 } })]);
+      expect(batchDialog!.overrideSummaryForMount!(other)?.records).toEqual(replacement);
+      expect(host.querySelector('#launch-override-vitals')).toBeNull();
+    } finally { vi.mocked(buildDesign).mockImplementation(originalBuild); }
+  }, 30000);
 
   it('Round 2 passes ignition overrides for empty candidate mounts to Batch and its receipts', async () => {
     const { tree, mount } = await seedStarterSession();

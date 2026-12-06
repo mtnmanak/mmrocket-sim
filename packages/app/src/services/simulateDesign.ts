@@ -145,10 +145,10 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     : input.working ? [] : activeConfig?.unmatched ?? []).map(label => noteField(label, 256));
   const refusedMountIds = refusedMountIdsOf(built.motorFailures);
   const mountNames = mountNamesOf(mounts, input.mountName, input.boundNumberedMountName);
-  // The keys and their order are onLaunch's at 78d3015; optional host signal,
-  // clock and yield are spread only when given, so App's runner input is unchanged.
+  // The tree supplies ignition sources. Optional host controls are included
+  // only when the caller supplies them.
   const flight = await flyLaunch(built.rocket, {
-    assigned,
+    assigned, tree,
     // What the report's delay table and the Auto-delay refusal call each
     // mount: the card heading's own fallback, never the internal id.
     mountNames,
@@ -573,8 +573,9 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
   // The Launch gate (App: the button is disabled with no primary mount).
   const { primaryMountId } = derived;
   if (!primaryMountId) throw new SimulateDesignError('no-motor', 'no motor on the primary mount — assign one first');
+  const refusedMountIds = refusedMountIdsOf(built.motorFailures);
   const provenance = provenanceKeyOf({
-    refusedMountIds: refusedMountIdsOf(built.motorFailures),
+    refusedMountIds,
     physicsKey: derived.physicsKey, tree: state.tree, assigned: derived.assigned,
     hardwareDeltaKg: hardwareDeltaKgOf(built), launch: state.launch, aero,
   });
@@ -590,7 +591,7 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
       built,
       tree: state.tree,
       ...(nozzleDbFailed() ? { nozzleCaution: nozzleLoadCaution(storedTree,
-        stageMotors(storedTree, derived.assigned, refusedMountIdsOf(built.motorFailures)), lookup, aero) } : {}),
+        stageMotors(storedTree, derived.assigned, refusedMountIds), lookup, aero) } : {}),
       derived: { ...derived, primaryMountId },
       launch: state.launch,
       aero,
@@ -600,7 +601,7 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
       working: { motors: input.mountMotors, unmatchedRefs: input.unmatchedRefs ?? {} },
       flightOverrides: recordFlightOverrides(input.tree,
         activeFlightOverrides(input.savedConfigs, input.activeConfigId, input.detachedOverrides ?? {}),
-        input.mountMotors),
+        input.mountMotors, undefined, [], refusedMountIds),
       provenance,
       onSupersonicUpgrade: () => { upgraded = true; },
       ...(opts.signal ? { signal: opts.signal } : {}),

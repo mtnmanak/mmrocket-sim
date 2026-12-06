@@ -1,6 +1,6 @@
 import type { IgnitionEvent, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import type { FlightTree, IgnitionTuple, MountMotor } from '../model/design.js';
-import { hasIgnitionSourceStage, findNode, motorMounts, mountMotorCount, mountName, stageIdByNode  } from '../tree/treeModel.js';
+import { hasIgnitionSourceStage, findNode, motorMounts, mountsIn, mountMotorCount, mountName, stageIdByNode } from '../tree/treeModel.js';
 import { knownUnlitIgnition } from './ignitionEvent.js';
 import { mountBore } from '../tree/scaleRocket.js';
 import { CLUSTER_OPTIONS, clusterCount } from '../tree/cluster.js';
@@ -46,21 +46,33 @@ export function batchTargetsDefault(mounts: readonly BatchMountOption[], motors:
   return mounts.every(m => identity(m.id) === identity(mounts[0]!.id));
 }
 
+/** A split gives descendant mounts fresh IDs, so their assignments cannot carry over. */
+export function retainedClusterChildMounts(tree: RocketTree, selectedId: string, motors: Record<string, MotorSpec>,
+  refusedMountIds?: readonly string[]): string[] {
+  return mountsIn(findNode(tree, selectedId)?.children ?? [])
+    .flatMap(m => m.id && overrideFor(motors, m.id) && !refusedMountIds?.includes(m.id) ? [m.id] : []);
+}
+
 /** Current picker evidence only; completed rows always use their frozen loadout. */
 export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMountOption[], selected: BatchMountOption,
   motors: Record<string, MotorSpec>, metadata: Record<string, MountMotor>, ids: Record<string, string | undefined>,
-  ignitions: Record<string, { event: IgnitionEvent; delay: number }>, targetIds: readonly string[] = [selected.id]) {
+  ignitions: Record<string, { event: IgnitionEvent; delay: number }>, targetIds: readonly string[] = [selected.id],
+  refusedMountIds?: readonly string[], includeSingles = true) {
   const target = findNode(tree, selected.id);
   const names = new Map(namedBatchMounts(motorMounts(tree).map(m => ({ id: m.id, mountName: mountName(m) })))
     .map(m => [m.id, m.mountName]));
   const nameOf = (id: string) => names.get(id) ?? noteText(mountName(findNode(tree, id)));
   const count = mountMotorCount(tree, selected.id);
+  const refused = new Set(refusedMountIds);
   const others = mounts.filter(m => !targetIds.includes(m.id));
+  const omitted = others.filter(m => refused.has(m.id));
+  const replacements = targetIds.filter(id => refused.has(id));
   const matchingMounts = batchMatchingMounts(tree, mounts, selected);
   const matching = matchingMounts.some(m => !targetIds.includes(m.id));
   const groups = new Map<string, { motor: string | null; names: string[] }>();
   const keptMounts: BatchMountRecord[] = [];
   const entries = others.flatMap(m => {
+    if (refused.has(m.id)) return [];
     const spec = overrideFor(motors, m.id);
     return spec ? [motorLabelEntry({ spec, meta: {
       ...overrideFor(metadata, m.id)?.meta, label: '', motorId: overrideFor(ids, m.id),
@@ -75,6 +87,7 @@ export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMou
   };
   let index = 0;
   for (const m of others) {
+    if (refused.has(m.id)) continue;
     const spec = overrideFor(motors, m.id);
     const motor = spec && motorNames ? motorNames[index++]! + ignitionSuffix(m.id) : null;
     const key = JSON.stringify(motor);
@@ -89,27 +102,39 @@ export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMou
   const targetName = (id: string) => `${mountMotorCount(tree, id) > 1 ? `×${mountMotorCount(tree, id)} ` : ''}${nameOf(id)}${ignitionSuffix(id)}`;
   const targetUnlit = targetIds.every(id =>
     knownUnlitIgnition(batchTargetIgnition(tree, ignitions, id).event, !hasIgnitionSourceStage(tree, id)));
-  const sentences = [targetIds.length > 1 ? `Candidates fly in ${and(targetIds.map(targetName))}.`
-    : `Candidates fly ${count > 1 ? `×${count} ` : ''}in ${nameOf(selected.id)}${ignitionSuffix(selected.id)} only.`];
+  const singleTarget = targetIds.length === 1;
+  const targetText = singleTarget ? `${nameOf(selected.id)}${ignitionSuffix(selected.id)}` : and(targetIds.map(targetName));
+  const sentences = [includeSingles
+    ? `Candidates fly ${singleTarget && count > 1 ? `×${count} ` : ''}in ${targetText}${singleTarget ? ' only' : ''}.`
+    : `The sweep targets ${singleTarget ? `${count} motor positions in ` : ''}${targetText}.`];
   if (targetUnlit) sentences.push(targetIds.length > 1
     ? 'These mounts keep their own ignition settings, so no candidate motor will burn in these flights.'
     : `${nameOf(selected.id)} keeps its own ignition setting (${noteText(describeIgnitionTuple(batchTargetIgnition(tree, ignitions, selected.id), 'warning'))}), so no candidate motor will burn in these flights.`);
   if (keptMounts.some(m => m.count > 1)) sentences.push(`Each flight keeps ${mountLoadoutText(keptMounts)}.`);
   else if (kept.length) sentences.push(`${and(kept.map(g => `${and(g.names)} ${g.names.length === 1 ? 'keeps' : 'keep'} ${g.motor!}`))} for every flight.`);
   if (empty) sentences.push(`${and(empty.names)} ${empty.names.length === 1 ? 'stays' : 'stay'} empty.`);
+  const refusalSentences: string[] = [];
+  if (omitted.length) refusalSentences.push(`${and(omitted.map(m => nameOf(m.id)))} ${omitted.length === 1
+    ? 'was refused at build time and is left empty for the next sweep' : 'were refused at build time and are left empty for the next sweep'}.`);
+  if (replacements.length) refusalSentences.push(`${and(replacements.map(nameOf))} can receive a replacement candidate for the motor refused at build time.`);
+  sentences.push(...refusalSentences);
   if (matching) sentences.push('Each row is that mix, not the candidate in every tube.');
   const layout = target?.type === 'innertube' && typeof target['cluster'] === 'string' ? target['cluster'] : 'single';
+  const canSplitLayout = layout === '4-ring' || layout === '6-ring';
+  const childMounts = canSplitLayout ? retainedClusterChildMounts(tree, selected.id, motors, refusedMountIds) : [];
   const layoutLabel = CLUSTER_OPTIONS.find(([value]) => value === layout)?.[1];
-  let mixedUnavailable = layout !== '4-ring' && layout !== '6-ring'
+  let mixedUnavailable = !canSplitLayout
     ? target?.type === 'innertube' && (clusterCount(layout) > 1 || !layoutLabel)
       ? `Mixed batches (2+2, 3+3) need a 4-ring or 6-ring cluster; this mount's layout is ${noteText(layoutLabel ?? layout)}.`
       : mounts.length > 1 || count > 1 ? `Mixed batches (2+2, 3+3) need one inner tube with Cluster layout 4-ring or 6-ring. ${nameOf(selected.id)} ${count > 1
         ? `represents ${count} tubes in the flown design, so each candidate flies in all ${count}.`
-        : 'is a single tube, so each candidate flies in it alone.'}` : null
+        : 'is a single tube, so each candidate flies in it alone.'}`
+        : 'Mixed batches (2+2, 3+3) need a 4-ring or 6-ring cluster or a ring of separate inner tubes.'
     : null;
   const qualifying = others.find(m => {
     const node = findNode(tree, m.id);
-    return node?.type === 'innertube' && (node['cluster'] === '4-ring' || node['cluster'] === '6-ring');
+    return node?.type === 'innertube' && (node['cluster'] === '4-ring' || node['cluster'] === '6-ring')
+      && retainedClusterChildMounts(tree, m.id, motors, refusedMountIds).length === 0;
   });
   if (mixedUnavailable && qualifying) mixedUnavailable += ` Choose ${nameOf(qualifying.id)} in the mount picker for mixed batches.`;
   if (targetIds.length === 1 && batchRingSplits(tree, matchingMounts).halves) {
@@ -118,17 +143,25 @@ export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMou
   if (targetIds.length > 1) {
     const ring = batchRingSplits(tree, mounts.filter(m => targetIds.includes(m.id)));
     mixedUnavailable = ring.halves ? null
-      : `Mixed batches (2+2, 3+3) need four or six single tubes on one ring; these ${targetIds.length} mounts are not evenly spaced around one ring with the same parent and bore.`;
-    if (mixedUnavailable && (layout === '4-ring' || layout === '6-ring')) {
+      : `Mixed batches (2+2, 3+3) need four or six single inner tubes evenly spaced on one ring, with matching bores and a shared body tube or inner tube as parent.`;
+    if (mixedUnavailable && canSplitLayout && childMounts.length === 0) {
       const half = clusterCount(layout) / 2;
       mixedUnavailable += ` Untick Use all ${matchingMounts.length} matching mounts for mixed ${half}+${half} on ${nameOf(selected.id)}.`;
     }
   }
   const ringSubset = batchRingSubset(tree, matchingMounts, selected.id);
   if (mixedUnavailable && ringSubset) {
-    mixedUnavailable = `Tick Use only ${ringSubset.length} ring mounts for mixed batches while keeping the centre mount's motor.`;
+    mixedUnavailable = `Tick Use only ${ringSubset.length} ring mounts for mixed batches on the ring alone.`;
+  } else if (mixedUnavailable) {
+    const ring = batchRingSubset(tree, matchingMounts);
+    if (ring) mixedUnavailable = `Choose ${nameOf(ring[0]!.id)} in the mount picker, then tick Use only ${ring.length} ring mounts for mixed batches.`;
   }
-  return { text: (others.length || targetIds.length > 1 || ignitionSuffix(selected.id)) && motorNames ? sentences.join(' ') : null,
-    matching, targetUnlit, mixedUnavailable, matchingMounts,
+  if (targetIds.length === 1 && childMounts.length) {
+    mixedUnavailable = `Mixed batches cannot keep the motors nested inside this cluster (${and(childMounts.map(nameOf))}). The same-motor sweep keeps those motors.`;
+  }
+  const showSetup = others.length || replacements.length || targetIds.length > 1 || ignitionSuffix(selected.id);
+  return { text: (motorNames ? (showSetup ? sentences : []) : refusalSentences).join(' ') || null,
+    matching, targetUnlit, hasOmissions: omitted.length > 0, mixedUnavailable, matchingMounts,
+    targetNames: targetIds.map(nameOf), splitOmitsMotors: childMounts.length > 0,
     matchingLabel: `Use all ${matchingMounts.length} matching mounts (${matchingMounts.map(m => nameOf(m.id)).join(', ')})` };
 }

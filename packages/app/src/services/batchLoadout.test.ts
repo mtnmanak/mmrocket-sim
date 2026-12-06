@@ -9,6 +9,26 @@ import { MOTOR_DB, motorLabel } from './motorDb.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
 import { formatRunLabel, type BatchMountRecord } from './simReport.js';
 
+it.each(['missing', 'invalid', 'unlit kept motor'] as const)('leaves one shown delay unqualified with %s loadout evidence', kind => {
+  const batchMounts = kind === 'missing' ? undefined : kind === 'invalid' ? []
+    : [mount(1, 'candidate'), { ...mount(2, 'kept'), ignition: 'never' as const }];
+  const assigned = kind === 'unlit kept motor'
+    ? [['m1', testMotor(false, 5)], ['m2', testMotor(false, 7)]] as const
+    : [['m1', testMotor(false, 5)]] as const;
+  const delayResolution = testResolution(assigned.map(([id, motor]) => [id, motor]), [5, 7]);
+  expect(candidateDelayText({ batch: true, batchMounts, delayResolution }, 'flownDelay', String)).toBeNull();
+});
+
+it.each(['mountId', 'mountName', 'motorIdentity', 'scrubbed name', 'mount count'] as const)(
+  'W1B r3 bounds legacy delay evidence by %s', field => {
+    const count = field === 'mount count' ? 65 : 2;
+    const delayResolution = testResolution(Array.from({ length: count }, (_, i) => [`m${i}`, testMotor(false, 5)]),
+      Array(count).fill(5));
+    if (field === 'scrubbed name') delayResolution.mounts[0]!.mountName = '\u202e'.repeat(200);
+    else if (field !== 'mount count') delayResolution.mounts[0]![field] = 'x'.repeat(1025);
+    expect(candidateDelayText({ batchMounts: [], delayResolution }, 'flownDelay', String)).toBeNull();
+  });
+
 const mount = (n: number, role: BatchMountRecord['role'] = 'kept', motor: string | null = 'K1499N', count = 1): BatchMountRecord =>
   ({ mountId: `m${n}`, mountName: `75mm MMT ${n}`, role, motor, count });
 const four = [mount(1, 'candidate', 'M1780NT'), mount(2), mount(3), mount(4)];
@@ -49,6 +69,7 @@ describe('batch loadout evidence', () => {
     for (const field of ['flownDelay', 'rawOptimum', 'recommendedDelay'] as const) {
       expect(candidateDelayText(run, field, String), field).toBe('75mm MMT 1: 9; 75mm MMT 2: 10');
     }
+    expect(candidateDelayText({ ...run, batch: undefined }, 'flownDelay', String)).toBe('75mm MMT 1: 9; 75mm MMT 2: 10');
   });
   it('S7a-1 and S7a-9 label a lone unlit cluster and omit its provisional delay', () => {
     const run = { batch: true, manufacturer: 'Acme', batchMounts: [{ ...mount(1, 'candidate', 'K1499N', 3), ignition: 'never' as const }],
@@ -304,4 +325,16 @@ describe('Round 2 loadout disclosure', () => {
     expect(runConfigurationLabel(run)).toBe('Club');
     expect(runConfigurationHeading(run, 'm')).toBe('Flown in “Club” · overrides: none');
   });
+});
+
+it('W1B merge: a Launch without its loadout shows no per-mount value for any delay field', () => {
+  const delayResolution = testResolution([['a', testMotor(false, 5)], ['b', testMotor(false, 7)]], [5, 7]);
+  const run = { completeMotorCount: true as const, delayResolution };
+  expect(candidateDelayText(run, 'flownDelay', String)).toBe('Delay unavailable');
+  for (const field of ['rawOptimum', 'recommendedDelay'] as const) {
+    expect(candidateDelayText(run, field, String)).toBeNull();
+    expect(candidateDelayText(run, field, String, 'details')).toBeNull();
+  }
+  // The same resolution on an archived run with no count stamp still lists its recorded mounts.
+  expect(candidateDelayText({ delayResolution }, 'rawOptimum', String)).not.toBeNull();
 });

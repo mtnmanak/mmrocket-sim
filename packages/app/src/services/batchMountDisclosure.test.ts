@@ -94,6 +94,22 @@ it('Round 4 does not call mounts with missing stage ids a same-stage match', () 
     outerRadius: 0.0385, thickness: 0.001 })) };
   expect(batchMountDisclosure(tree, [option('a'), option('b')], option('a'), {}, {}, {}, {}).matching).toBe(false);
 });
+it('W1B r3 discloses omissions and replacements beside a long imported motor name', () => {
+  const designation = 'K'.repeat(1025);
+  const [ex] = exMotors.parseEng(`${designation} 29 100 5 0.05 0.1 Home\n0 0\n0.5 40\n1 0`);
+  expect(ex!.designation).toBe(designation);
+  const spy = vi.spyOn(exMotors, 'getExMotor').mockReturnValue(ex!);
+  try {
+    const mounts = ['Sweep', 'Omitted', 'Retained'].map(option);
+    const tree: RocketTree = { components: mounts.map(m => ({
+      type: 'innertube', id: m.id, name: m.id, motorMount: true,
+    })) };
+    const motors = { Retained: { ...testMotor(false, 5).spec, designation } };
+    const result = batchMountDisclosure(tree, mounts, mounts[0]!, motors, {}, { Retained: ex!.motorId }, {},
+      ['Sweep'], ['Sweep', 'Omitted']);
+    expect(result.text).toBe('Omitted was refused at build time and is left empty for the next sweep. Sweep can receive a replacement candidate for the motor refused at build time.');
+  } finally { spy.mockRestore(); }
+});
 it('Round 4 keeps different makers with the same designation separate in the picker', () => {
   const mounts = ['a', 'b', 'c'].map(option);
   const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: mounts.map((m, i) => ({

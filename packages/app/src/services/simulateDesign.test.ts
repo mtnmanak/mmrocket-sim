@@ -6,6 +6,7 @@ import { effectiveAero } from '../prefs/aeroChoice.js';
 import { DEFAULT_PREFS } from '../prefs/preferences.js';
 import { addChild, addStage, defaultTree, motorMounts } from '../tree/treeModel.js';
 import { APP_VERSION } from '../version.js';
+import { testMotor } from './autoDelay.testSupport.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
 import {
   deriveLaunchInputs, designBuildInputOf, hardwareDeltaKgOf, legacyPadMassStepOf, provenanceKeyOf, type AeroState,
@@ -64,7 +65,10 @@ it('S7b-2 the shared API/headless runner emits the same flight weights as the ap
 }, 60_000);
 
 it('KS2 r3 a refused unknown nozzle rebuilds the typed handle with accepted published weights', async () => {
-  const s = await starter();
+  const tree = defaultTree();
+  const motor = testMotor(false, 5);
+  const mounted = { ...motor, spec: { ...motor.spec, diameter: 0.018, length: 0.07, cgX: 0.035 } };
+  const s = state(tree, { [motorMounts(tree)[0]!.id!]: mounted });
   s.tree = { ...s.tree, components: [{ ...s.tree.components[0]!, nozzleExitDiameter: 0.003 }] };
   const mount = motorMounts(s.tree)[0]!;
   const body = s.tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
@@ -74,6 +78,7 @@ it('KS2 r3 a refused unknown nozzle rebuilds the typed handle with accepted publ
   s.mountMotors['second'] = { ...m, meta: { ...m.meta, motorId: 'second' }, ignition: { event: 'launch', delay: 1 } };
   s.mountMotors['bad'] = { ...m, meta: { ...m.meta, motorId: 'bad' },
     spec: { ...m.spec, masses: m.spec.masses.map((x, i, all) => i === all.length - 1 ? -0.001 : x) } };
+  s.detachedOverrides = { ignitions: { bad: { event: 'launch', delay: 1 } } };
   const observed: RocketTree[] = [];
   const handles = { ...KERNEL_HANDLES, build: (tree: RocketTree) => {
     observed.push(tree); return KERNEL_HANDLES.build(tree);
@@ -81,6 +86,7 @@ it('KS2 r3 a refused unknown nozzle rebuilds the typed handle with accepted publ
   const result = await simulateDesign(s, { handles, aero: CLASSIC,
     publishedExit: id => id === 'bad' ? null : id === 'first' ? 0.01 : 0.02 });
   expect(result.build.motorFailures.map(f => f.mountId)).toEqual(['bad']);
+  expect(result.run.flightOverrides ?? []).toEqual([]);
   expect(motorMounts(observed.at(-1)!).map(n => n['nozzleExitWeight']))
     .toEqual([0.01 ** 2, 0.02 ** 2, undefined]);
 }, 60_000);

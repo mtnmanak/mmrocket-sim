@@ -18,6 +18,13 @@ it('r3 shows both mixed optimum delays in the optional optimal-delay tile', () =
   expect(metric.render(run, U).unit).toBeUndefined();
 });
 
+it('S3c-6 names archived mount optima in the optional optimal-delay tile', () => {
+  const metric = RESULT_TILE_METRICS.find(m => m.id === 'optimalDelay')!;
+  const run = { ...GOOD, delayResolution: testResolution([['Core', testMotor()], ['Outboard', testMotor()]], [4, 7]) };
+  expect(metric.render(run, U).value).toBe('Core: 4.0 s; Outboard: 7.0 s');
+  expect(metric.render(run, U).unit).toBeUndefined();
+});
+
 /**
  * The results tiles against a flight the kernel could not compute.
  *

@@ -90,6 +90,22 @@ it('143 excludes legacy batch configuration IDs from ork flight data and Auto-de
   expect(flownAutoDelays({ ...input, runs: [{ ...run, batch: true }] })).toEqual({});
 });
 
+it.each(['burnout', 'ejectioncharge'] as const)('S3a-3 exports a current flight with source-less %s kept at its provisional delay', event => {
+  const auto = { ...MOTOR, meta: { ...MOTOR.meta, autoDelay: true } };
+  const unlit = { ...auto, ignition: { event, delay: 0 } };
+  const assigned: [string, MountMotor][] = [['m1', auto], ['m2', unlit]];
+  const run = { ...RUN, motorDataKey: motorDataKeyOf(assigned),
+    delayResolution: testResolution([['m1', auto], ['m2', { ...unlit, meta: MOTOR.meta }]], [7, 7]) };
+  const input = base({ assigned, runs: [run], mountIds: ['m1', 'm2'],
+    savedConfigs: [{ ...CONFIG, motors: Object.fromEntries(assigned) }],
+    tree: { components: [{ id: 's', type: 'stage', children: ['m1', 'm2'].map(id => ({
+      id, type: 'innertube', motorMount: true,
+    })) }] },
+  });
+  expect(flownAutoDelays(input)).toEqual({ c1: { m1: 7 } });
+  expect(flightDataForExport(input)['c1']?.maxAltitude).toBe(run.maxAltitude);
+});
+
 it.each(['constructor', 'toString', '__proto__'])('ignores inherited Auto delays for mount %s', id => {
   const motor = { ...MOTOR, meta: { ...MOTOR.meta, autoDelay: true } };
   const assigned: [string, MountMotor][] = [[id, motor]];
