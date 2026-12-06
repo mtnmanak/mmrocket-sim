@@ -1,7 +1,8 @@
 import type { ComponentNode, FlightEvent, FlightResult, IgnitionEvent, MotorSpec, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { num } from '../tree/nodeNum.js';
 import { noticeQuantity } from '../prefs/units.js';
-import { hasSeparatingParallelStage, mountMotorCount, nameOr, stageIndexOf, stages } from '../tree/treeModel.js';
+import { ancestorsOf, hasSeparatingParallelStage, kernelStageIdByNode, mountMotorCount, nameOr, nozzleStages, stageIndexOf, stages } from '../tree/treeModel.js';
+import { knownIgnitionEvent, knownUnlitIgnition } from './ignitionEvent.js';
 
 /**
  * RECOVERY WEIGHT — the mass that actually comes down under the recovery
@@ -142,19 +143,6 @@ export function motorMassAt(spec: Pick<MotorSpec, 'times' | 'masses'>, motorTime
 }
 
 /**
- * A motor set to ignite NEVER burns nothing: it comes down loaded. That is
- * the "what if the sustainer fails to light" check, exactly the flight where
- * the canopy carries the most, and this file used to subtract its propellant
- * anyway because the motors tuple carried no ignition (audit 2026-09-22):
- * measured on a two-stage C6/C6 design with the sustainer on Never, the
- * recovery weight read 81.3 g while the kernel's flight came down at 93.3 g.
- * An absent ignition is the kernel's AUTOMATIC, which lights.
- */
-function neverLights(mm: { ignition?: { event?: IgnitionEvent } }): boolean {
-  return mm.ignition?.event === 'never';
-}
-
-/**
  * Does anything under these nodes fly more than once — a pod set, or a strap-on
  * ring (on Never: a separating one is refused before this is asked)? Those are
  * what `sectionMass` counts ONCE and `massEmpty` counts per instance (header
@@ -177,10 +165,10 @@ export interface RecoveryMassInput {
   info: Pick<StaticInfo, 'mass' | 'massEmpty'>;
   /**
    * [mount node id, motor] for every mount that currently holds a motor, with
-   * its ignition where the caller has one (App passes its `MountMotor`, which
-   * does). A motor on NEVER is counted loaded — see `neverLights`.
+   * its ignition and Auto delay selection where available (App passes its
+   * `MountMotor`). A motor whose ignition cannot fire is counted loaded.
    */
-  motors: ReadonlyArray<readonly [string, { spec: MotorSpec; ignition?: { event?: IgnitionEvent } }]>;
+  motors: ReadonlyArray<readonly [string, { spec: MotorSpec; ignition?: { event?: IgnitionEvent }; meta?: { autoDelay?: boolean } }]>;
   /**
    * `OrkRocket.componentInfo(id).sectionMass`, or null when the kernel cannot
    * answer for that id. A callback so this stays a pure function and the
@@ -262,12 +250,15 @@ function separatesFromStackAbove(stage: ComponentNode): boolean {
  * stays joined to the stage above it. So an ordinary two-stage rocket gives
  * `[[sustainer], [booster]]` — two canopies to buy — while the same design
  * with its booster set to `never` gives `[[sustainer, booster]]`, one object
- * of the full stack weight.
+ * of the full stack weight. A preflight estimate can also supply stages
+ * whose separation cannot fire.
  *
  * Empty for a legacy flat tree that has no stage nodes at all; callers fall
  * back to the whole tree, which is what such a tree means.
  */
-export function recoveryGroups(tree: RocketTree, flightEvents?: readonly FlightEvent[]): ComponentNode[][] {
+export function recoveryGroups(
+  tree: RocketTree, flightEvents?: readonly FlightEvent[], stayingAttached?: ReadonlySet<ComponentNode>,
+): ComponentNode[][] {
   const stageList = stages(tree);
   if (stageList.length === 0) return [];
   const groups: ComponentNode[][] = [[stageList[0]!]];
@@ -275,7 +266,7 @@ export function recoveryGroups(tree: RocketTree, flightEvents?: readonly FlightE
     const stage = stageList[i]!;
     const separated = flightEvents
       ? flightEvents.some((e) => e.type === 'STAGE_SEPARATION' && e.sourceId === stage.id)
-      : separatesFromStackAbove(stage);
+      : separatesFromStackAbove(stage) && !stayingAttached?.has(stage);
     if (separated) groups.push([stage]);
     else groups[groups.length - 1]!.push(stage);
   }
@@ -357,9 +348,55 @@ export type RecoveryByStage =
 export function recoveryMassByStage(input: RecoveryMassInput): RecoveryByStage {
   const { tree, info, motors, sectionMass } = input;
   const flightEvents = input.flightEvents;
+  const serial = stages(tree);
+  const owners = flightEvents ? new Map<string, string>() : kernelStageIdByNode(tree);
+  const kernelStages = flightEvents ? [] : nozzleStages(tree);
+  // Automatic uses launch on the bottom core stage and active parallel stages.
+  const launchStages = new Set([serial.at(-1)?.id, ...kernelStages.filter(s => s.type === 'parallelstage').map(s => s.id)]);
+  const burnoutSources = new Set<string>();
+  const chargeSources = new Set<string>();
+  const canSupplyCharge = (mm: RecoveryMassInput['motors'][number][1]): boolean =>
+    mm.meta?.autoDelay === true || Number.isFinite(mm.spec.ejectionDelay);
+  const cannotLight = (id: string, mm: RecoveryMassInput['motors'][number][1]): boolean => {
+    const stageId = owners.get(id);
+    const configured = knownIgnitionEvent(mm.ignition?.event) ?? 'automatic';
+    const event = configured === 'automatic' && stageId && !launchStages.has(stageId) ? 'ejectioncharge' : configured;
+    const sources = event === 'burnout' ? burnoutSources : chargeSources;
+    return knownUnlitIgnition(event, !stageId || !sources.has(stageId));
+  };
+  if (!flightEvents) {
+    const motorsByStage = new Map<string, Array<RecoveryMassInput['motors'][number]>>();
+    for (const motor of motors) {
+      const stageId = owners.get(motor[0]);
+      if (!stageId) continue;
+      const mounted = motorsByStage.get(stageId) ?? [];
+      mounted.push(motor);
+      motorsByStage.set(stageId, mounted);
+    }
+    const upperStages = new Map<string, string>();
+    for (let i = 1; i < serial.length; i++) {
+      const lower = serial[i]?.id;
+      const upper = serial[i - 1]?.id;
+      if (lower && upper) upperStages.set(lower, upper);
+    }
+    // A lower axial stage signals the one above it. A strap-on signals its
+    // carrying stage. Both sources follow their target in the tree walk.
+    for (const stage of kernelStages.slice().reverse()) {
+      if (!stage.id) continue;
+      const upper = stage.type === 'parallelstage'
+        ? ancestorsOf(tree, stage.id).find(node => node.type === 'stage' || node.type === 'parallelstage')?.id
+        : upperStages.get(stage.id);
+      if (!upper) continue;
+      for (const [id, mm] of motorsByStage.get(stage.id) ?? []) {
+        if (cannotLight(id, mm)) continue;
+        burnoutSources.add(upper);
+        if (canSupplyCharge(mm)) chargeSources.add(upper);
+      }
+    }
+  }
   const unburned = (id: string, mm: RecoveryMassInput['motors'][number][1]): boolean => flightEvents
     ? !flightEvents.some((e) => e.type === 'BURNOUT' && (e.motorMountId ?? e.sourceId) === id)
-    : neverLights(mm);
+    : cannotLight(id, mm);
   /**
    * Seconds a motor had burned when its object landed, if it was still burning
    * then (`completedRecoveryEvents`). Saved runs are untrusted JSON: anything
@@ -371,19 +408,52 @@ export function recoveryMassByStage(input: RecoveryMassInput): RecoveryByStage {
       ?.burningAtLandingS;
     return typeof s === 'number' && !Number.isNaN(s) ? s : undefined;
   };
-  const separating = stages(tree).slice(1).filter(separatesFromStackAbove);
-  const assumptions = separating.map((s) => {
+  if (motors.length === 0) return { state: 'no-motor' };
+  if (!Number.isFinite(info.mass) || !Number.isFinite(info.massEmpty)) {
+    return { state: 'unavailable', reason: 'the design has no mass yet' };
+  }
+  if (hasSeparatingParallelStage(tree)) {
+    // A strap-on set to Never stays bolted on and is weighed with its core.
+    return {
+      state: 'unavailable',
+      reason: 'strap-on boosters separate — the app cannot yet say what stays with the sustainer',
+    };
+  }
+
+  const stayingAttached = new Set<ComponentNode>();
+  for (const stage of flightEvents ? [] : serial.slice(1)) {
+    const trigger = typeof stage['separationEvent'] === 'string' ? stage['separationEvent'] : 'ejection';
+    // Upper ignition uses the preceding kernel stage number, including strap-ons.
+    const triggerStage = trigger === 'upperignition' ? kernelStages[kernelStages.indexOf(stage) - 1] : stage;
+    const triggerStageId = triggerStage?.id;
+    const impossible = (trigger === 'ignition' || trigger === 'upperignition' || trigger === 'burnout' || trigger === 'ejection')
+      && !motors.some(([id, mm]) => triggerStageId && owners.get(id) === triggerStageId && !cannotLight(id, mm)
+        && (trigger !== 'ejection' || canSupplyCharge(mm)));
+    if (!impossible) continue;
+    if (triggerStage?.type === 'parallelstage') {
+      stayingAttached.add(stage);
+      continue;
+    }
+    return { state: 'unavailable', reason:
+      `the ${noteField(nameOr(stage, 'booster'))} ${trigger} separation cannot fire with these motors; the attached stack needs a recovery weight` };
+  }
+
+  const configuredSeparations = serial.slice(1).filter(separatesFromStackAbove);
+  const assumptions = configuredSeparations.map((s) => {
+    if (stayingAttached.has(s)) {
+      return `${noteField(nameOr(s, 'Booster'))} staying attached because the strap-on that triggers its separation has no motor that can ignite`;
+    }
     const trigger = s['separationEvent'];
     return trigger === 'altitudeascending' || trigger === 'altitudedescending'
       ? `${noteField(nameOr(s, 'Booster'))} separation at ${noticeQuantity('altitude', num(s, 'separationAltitude', 200), input.distanceUnit ?? 'm')} above the pad (${trigger === 'altitudeascending' ? 'ascending' : 'descending'})`
       : `${noteField(nameOr(s, 'Booster'))} separation on its configured trigger and delay`;
   });
-  const estimate = !flightEvents && separating.length > 0;
-  const note = separating.length === 0 ? undefined : flightEvents
+  const estimate = !flightEvents && configuredSeparations.length > 0;
+  const note = configuredSeparations.length === 0 ? undefined : flightEvents
     ? 'Uses the separations and motor burnouts recorded in the matching flight.'
-    : assumptions.length > 0
-      ? `Estimate assuming ${assumptions.join('; ')} and ignition as configured. If stages stay attached, the canopy must carry the larger stack. Launch to confirm.`
-      : undefined;
+    : `Estimate assuming ${assumptions.join('; ')} and ignition as configured. `
+      + (configuredSeparations.length > stayingAttached.size ? 'If stages stay attached, the canopy must carry the larger stack. ' : '')
+      + 'Launch to confirm.';
   // Disclose only motors retained by this group. With flight evidence, a motor
   // with no burnout never lit before landing (completedRecoveryEvents), so it
   // came down loaded; one still burning at landing weighs its curve's mass then.
@@ -401,21 +471,6 @@ export function recoveryMassByStage(input: RecoveryMassInput): RecoveryByStage {
         ...(burning ? { burningAtLanding: true } : {}) }
       : result;
   };
-  if (motors.length === 0) return { state: 'no-motor' };
-  if (!Number.isFinite(info.mass) || !Number.isFinite(info.massEmpty)) {
-    return { state: 'unavailable', reason: 'the design has no mass yet' };
-  }
-
-  if (hasSeparatingParallelStage(tree)) {
-    // A strap-on drops away like a booster stage but is modelled as a child of
-    // the sustainer's airframe, so it is inside every stage-level mass here.
-    // One on Never does not drop away, so it does not stop the answer.
-    return {
-      state: 'unavailable',
-      reason: 'strap-on boosters separate — the app cannot yet say what stays with the sustainer',
-    };
-  }
-
   /**
    * Motors the kernel flies on this mount: its cluster count times every
    * enclosing pod set's and strap-on's instance count (`mountMotorCount`) —
@@ -427,29 +482,14 @@ export function recoveryMassByStage(input: RecoveryMassInput): RecoveryByStage {
    */
   const countAt = (mountId: string): number => mountMotorCount(tree, mountId);
 
-  // Without flight evidence, refuse motor triggers that cannot fire.
-  for (const [i, stage] of (flightEvents ? [] : stages(tree)).entries()) {
-    if (i === 0) continue;
-    const trigger = typeof stage['separationEvent'] === 'string' ? stage['separationEvent'] : 'ejection';
-    const triggerStage = trigger === 'upperignition' ? i - 1 : i;
-    const lit = motors.filter(([id, mm]) => stageIndexOf(tree, id) === triggerStage && !neverLights(mm));
-    const impossible = (trigger === 'ignition' || trigger === 'upperignition' || trigger === 'burnout' || trigger === 'ejection')
-      && !lit.some(([, mm]) => trigger !== 'ejection' || Number.isFinite(mm.spec.ejectionDelay));
-    if (impossible) {
-      return { state: 'unavailable', reason:
-        `the ${noteField(nameOr(stage, 'booster'))} ${trigger} separation cannot fire with these motors; the attached stack needs a recovery weight` };
-    }
-  }
-
-  const groups = recoveryGroups(tree, flightEvents);
+  const groups = recoveryGroups(tree, flightEvents, stayingAttached);
   const label = (g: ComponentNode[]): Pick<StageRecovery, 'stageIds' | 'stageNames'> => ({
     stageIds: g.map((s) => s.id ?? ''),
     stageNames: g.map((s) => nameOr(s, `Stage ${stages(tree).indexOf(s) + 1}`)),
   });
 
   if (groups.length <= 1) {
-    // Nothing separates: everything on the pad, less what burned — and a
-    // motor on Never burns nothing (`neverLights`).
+    // Nothing separates: everything on the pad, less what burned.
     let mass = info.mass;
     for (const [mountId, mm] of motors) {
       if (unburned(mountId, mm)) continue;
@@ -475,7 +515,7 @@ export function recoveryMassByStage(input: RecoveryMassInput): RecoveryByStage {
 
   /**
    * Burnout mass of every motor mounted inside this group of stages — its
-   * LOADED mass for a motor on Never, which comes down unburned. `null` when
+   * LOADED mass for a motor that stays unburned. `null` when
    * one of them publishes no mass column — "cannot answer" rather than a
    * guessed zero, because zero understates and understating is the unsafe
    * direction.

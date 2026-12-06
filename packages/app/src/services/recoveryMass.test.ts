@@ -12,7 +12,7 @@ import { importOrk } from './orkFile.js';
 import { importCdx1 } from './rasaeroFile.js';
 import { catalogueMotorMass } from './hardwareMass.js';
 import {
-  motorBurnoutMass, motorLoadedMass, motorMassAt, motorPropellantMass, recoveryGroups, recoveryMass, recoveryMassByStage,
+  completedRecoveryEvents, motorBurnoutMass, motorLoadedMass, motorMassAt, motorPropellantMass, recoveryGroups, recoveryMass, recoveryMassByStage,
   recoveryMassTitle, sustainerScope,
 } from './recoveryMass.js';
 import type { RecoveryMass, RecoveryMassInput } from './recoveryMass.js';
@@ -92,6 +92,7 @@ const twoStage = (): RocketTree => ({
  */
 async function onKernel(
   tree: RocketTree, motors: Record<string, MotorSpec>, ignition: Record<string, IgnitionEvent> = {},
+  autoDelays: readonly string[] = [],
 ) {
   const { OrkRocket, resetEngine } = await import('@online-openrocket/engine');
   resetEngine();
@@ -111,12 +112,13 @@ async function onKernel(
     info,
     motors: Object.keys(motors).map((id) => [id, {
       spec: motors[id]!, ...(ignition[id] ? { ignition: { event: ignition[id] } } : {}),
+      meta: { autoDelay: autoDelays.includes(id) },
     }] as const),
     sectionMass,
   };
   const answer = recoveryMass(input);
   const byStage = recoveryMassByStage(input);
-  return { rocket, info, sectionMass, answer, byStage };
+  return { rocket, info, sectionMass, answer, byStage, input };
 }
 
 /** The `ok` mass of the group whose top stage has this name, for terse assertions. */
@@ -312,10 +314,11 @@ describe('recovery weight — a motor that never lights', () => {
     expect(answer.mass).toBeCloseTo(info.mass - PROPELLANT, 12);
   });
 
-  it('every other ignition lights, and an absent one is the kernel’s Automatic', async () => {
-    for (const event of ['automatic', 'launch', 'burnout', 'ejectioncharge'] as const) {
-      const { info, answer } = await onKernel(singleStage(), { m1: C6() }, { m1: event });
-      expect(answer.state === 'ok' && answer.mass, event).toBeCloseTo(info.mass - PROPELLANT, 12);
+  it('a single-stage mount needs a launch trigger or Automatic to burn propellant', async () => {
+    for (const event of [undefined, 'automatic', 'launch', 'burnout', 'ejectioncharge'] as const) {
+      const { info, answer } = await onKernel(singleStage(), { m1: C6() }, event ? { m1: event } : {});
+      const spent = event !== 'burnout' && event !== 'ejectioncharge';
+      expect(answer.state === 'ok' && answer.mass, event).toBeCloseTo(info.mass - (spent ? PROPELLANT : 0), 12);
     }
   });
 });
@@ -343,6 +346,47 @@ describe('recovery weight — a strap-on that never separates', () => {
       } as ComponentNode,
     ],
   } as ComponentNode);
+  it.each(['ignition', 'burnout', 'ejection'])('W2I r3 S7b-g1: a strap-on cannot fire serial %s separation', async (trigger) => {
+    const tree = twoStage();
+    const booster = tree.components[1]!;
+    booster['separationEvent'] = trigger;
+    booster.children![0]!.children!.push(strapOn({ separationEvent: 'never' }, true));
+    const { answer } = await onKernel(tree, { m2: C6(), pm: C6() }, { m2: 'never' });
+    expect(answer).toMatchObject({ state: 'unavailable', reason: expect.stringContaining(trigger + ' separation cannot fire') });
+  }, 60000);
+  it.each([
+    ['both core motors', { m1: C6(), m2: C6() }, { m1: 'ejectioncharge', m2: 'launch' }, ['m1', 'm2'], false],
+    ['the sustainer alone', { m1: C6() }, { m1: 'launch' }, ['m1'], false],
+    ['the strap-on alone', { pm: C6() }, { pm: 'launch' }, ['pm'], true],
+  ] satisfies [string, Record<string, MotorSpec>, Record<string, IgnitionEvent>, string[], boolean][])(
+    'W2I r4 S7b-g1: upper-stage ignition with an interleaved strap-on and %s firing',
+    async (_case, motors, ignition, firedMounts, separates) => {
+      const tree = twoStage();
+      Object.assign(tree.components[1]!, { separationEvent: 'upperignition', separationDelay: 0.5 });
+      tree.components[0]!.children![1]!.children!.push(strapOn({ instanceCount: 1, separationEvent: 'never' }, true));
+      const { rocket, input, byStage } = await onKernel(tree, motors, ignition);
+      const { DEFAULT_CONDITIONS, kernelSimOptions } = await import('../components/LaunchPanel.js');
+      const options = kernelSimOptions(DEFAULT_CONDITIONS);
+      // The separating case only needs the ignition and the 0.5 s separation event.
+      const flight = rocket.simulate(separates ? { ...options, maxTime: 1 } : options);
+      expect(flight.events.filter(e => e.type === 'IGNITION').map(e => e.motorMountId).sort()).toEqual(firedMounts);
+      expect(flight.events.some(e => e.type === 'STAGE_SEPARATION' && e.sourceId === 's2')).toBe(separates);
+      const expectedGroups = separates ? [['s1'], ['s2']] : [['s1', 's2']];
+      if (!separates) {
+        const flightEvents = completedRecoveryEvents(flight);
+        expect(flightEvents).toBeDefined();
+        const flown = recoveryMassByStage({ ...input, flightEvents });
+        expect(flown.state === 'ok' && flown.groups.map(g => g.stageIds)).toEqual(expectedGroups);
+        const groundHit = flight.events.find(e => e.type === 'GROUND_HIT')!;
+        const landingMass = flight.series.mass[flight.series.time.findIndex(t => t >= groundHit.time - 1e-9)]!;
+        expect(groupMass(flown, 'Sustainer')).toBeCloseTo(landingMass, 9);
+        expect(groupMass(byStage, 'Sustainer')).toBeCloseTo(landingMass, 9);
+        expect(byStage.state === 'ok' && byStage.groups[0]!.mass).toMatchObject({
+          estimate: true, note: expect.stringContaining('Booster staying attached because the strap-on'),
+        });
+      }
+      expect(byStage.state === 'ok' && byStage.groups.map(g => g.stageIds)).toEqual(expectedGroups);
+    }, 60000);
   /** `singleStage` with a ring of strap-ons, and fins big enough to fly three C6s straight. */
   const withRing = (over: Partial<ComponentNode>, withMotor: boolean, pod = false): RocketTree => {
     const t = singleStage();
@@ -809,9 +853,9 @@ describe('what actually comes down — one weight per separating object', () => 
 it.each(['ejection', 'ignition', 'burnout'])('S7b-1: refuses %s separation without a firing motor', async (trigger) => {
   const tree = twoStage();
   tree.components[1]!['separationEvent'] = trigger;
-  for (const never of [false, true]) {
-    const { answer } = await onKernel(tree, never ? { m1: C6(), m2: C6() } : { m1: C6() },
-      never ? { m2: 'never', m1: 'launch' } : { m1: 'launch' });
+  for (const event of [undefined, 'never', 'burnout', 'ejectioncharge'] as const) {
+    const { answer } = await onKernel(tree, event ? { m1: C6(), m2: C6() } : { m1: C6() },
+      event ? { m2: event, m1: 'launch' } : { m1: 'launch' });
     expect(answer.state).toBe('unavailable');
     if (answer.state === 'unavailable') expect(answer.reason).toContain(trigger + ' separation cannot fire');
   }
@@ -830,6 +874,76 @@ it('S7b-1: refuses a plugged ejection booster that the kernel lands still attach
   expect(flight.series.mass.at(-1)).toBeCloseTo(info.mass - 2 * PROPELLANT, 9);
   expect(answer.state).toBe('unavailable');
   if (answer.state === 'unavailable') expect(answer.reason).toContain('ejection separation cannot fire');
+}, 60000);
+
+it.each([
+  { event: 'ejectioncharge', lower: 'launch', consumed: PROPELLANT },
+  { event: 'burnout', lower: 'never', consumed: 0 },
+  { event: 'burnout', lower: 'launch', consumed: 2 * PROPELLANT },
+] as const)('W2I r2 S7b-1: weighs an attached stack with $event over a plugged $lower motor', async ({ event, lower, consumed }) => {
+  const tree = twoStage();
+  tree.components[1]!['separationEvent'] = 'never';
+  const { answer, byStage, info } = await onKernel(tree,
+    { m1: C6(), m2: { ...C6(), ejectionDelay: Infinity } }, { m1: event, m2: lower });
+  expect(answer).toMatchObject({ state: 'ok', mass: expect.closeTo(info.mass - consumed, 9) });
+  expect(groupMass(byStage, 'Sustainer')).toBeCloseTo(info.mass - consumed, 9);
+}, 60000);
+
+it('W2I r2 S7b-1: weighs both groups when a motor remains unlit after separation', async () => {
+  const tree = twoStage();
+  tree.components[1]!['separationEvent'] = 'burnout';
+  const { byStage, info, sectionMass } = await onKernel(tree,
+    { m1: C6(), m2: { ...C6(), ejectionDelay: Infinity } }, { m1: 'ejectioncharge', m2: 'launch' });
+  const boosterDry = sectionMass('s2')!;
+  expect(groupMass(byStage, 'Sustainer')).toBeCloseTo(info.massEmpty - boosterDry + (BURNOUT + PROPELLANT), 9);
+  expect(groupMass(byStage, 'Booster')).toBeCloseTo(boosterDry + BURNOUT, 9);
+}, 60000);
+
+it('W2I r2 S7b-1: one lower motor that can fire a charge is enough', async () => {
+  const tree = twoStage();
+  tree.components[1]!['separationEvent'] = 'never';
+  const mounts = tree.components[1]!.children![0]!.children!;
+  mounts.push({ ...mounts[0]!, id: 'm3' });
+  const { answer, info } = await onKernel(tree,
+    { m1: C6(), m2: { ...C6(), ejectionDelay: Infinity }, m3: C6() },
+    { m1: 'ejectioncharge', m2: 'launch', m3: 'launch' });
+  expect(answer).toMatchObject({ state: 'ok', mass: expect.closeTo(info.mass - 3 * PROPELLANT, 9) });
+}, 60000);
+
+it('W2I r2 S7b-g1: refuses upperignition when the upper motor waits on a plugged charge', async () => {
+  const tree = twoStage();
+  tree.components[1]!['separationEvent'] = 'upperignition';
+  const { answer } = await onKernel(tree,
+    { m1: C6(), m2: { ...C6(), ejectionDelay: Infinity } }, { m1: 'ejectioncharge', m2: 'launch' });
+  expect(answer).toMatchObject({ state: 'unavailable', reason: expect.stringContaining('upperignition separation cannot fire') });
+}, 60000);
+
+it.each([
+  ['automatic', 'never'], ['automatic', 'burnout'], ['automatic', 'upperignition'],
+  [undefined, 'never'], [undefined, 'burnout'], [undefined, 'upperignition'],
+] as const)('W2I r3 S7b-1 and S7b-g1: resolves %s ignition over a fixed plugged booster with %s separation', async (event, trigger) => {
+  const tree = twoStage();
+  tree.components[1]!['separationEvent'] = trigger;
+  const { answer, byStage, info, sectionMass } = await onKernel(tree,
+    { m1: C6(), m2: { ...C6(), ejectionDelay: Infinity } }, event ? { m1: event } : undefined);
+  if (trigger === 'upperignition') {
+    expect(answer).toMatchObject({ state: 'unavailable', reason: expect.stringContaining('upperignition separation cannot fire') });
+  } else if (trigger === 'burnout') {
+    const boosterDry = sectionMass('s2')!;
+    expect(groupMass(byStage, 'Sustainer')).toBeCloseTo(info.massEmpty - boosterDry + (BURNOUT + PROPELLANT), 9);
+    expect(groupMass(byStage, 'Booster')).toBeCloseTo(boosterDry + BURNOUT, 9);
+  } else {
+    expect(groupMass(byStage, 'Sustainer')).toBeCloseTo(info.mass - PROPELLANT, 9);
+  }
+}, 60000);
+
+it.each(['never', 'ejection'] as const)('W2I r3 S7b-1 and S7b-g1: Auto delay supplies a charge with %s separation and stored Infinity', async (trigger) => {
+  const tree = twoStage();
+  tree.components[1]!['separationEvent'] = trigger;
+  const { answer, info, sectionMass } = await onKernel(tree,
+    { m1: C6(), m2: { ...C6(), ejectionDelay: Infinity } }, { m1: 'ejectioncharge' }, ['m2']);
+  const expected = trigger === 'never' ? info.mass - 2 * PROPELLANT : info.massEmpty - sectionMass('s2')! + BURNOUT;
+  expect(answer).toMatchObject({ state: 'ok', mass: expect.closeTo(expected, 9) });
 }, 60000);
 
 it.each(['altitudeascending', 'altitudedescending'])('ROUND2 S7b-1: retains the static estimate for %s separation', async (trigger) => {
@@ -1054,8 +1168,10 @@ describe('R2 a motor that does not burn out before landing, against the kernel',
     const sectionMass = (id: string): number | null => {
       try { return rocket.componentInfo(id).sectionMass; } catch { return null; }
     };
-    const r = recoveryMass({ tree, info, sectionMass, flightEvents,
-      motors: mountIds.map((id) => [id, { spec: C6(), ...(ignition[id] ? { ignition: { event: ignition[id][0] } } : {}) }] as const) });
+    const massInput = { tree, info, sectionMass,
+      motors: mountIds.map((id) => [id, { spec: C6(), ...(ignition[id] ? { ignition: { event: ignition[id][0] } } : {}) }] as const) };
+    const preflight = recoveryMass(massInput);
+    const r = recoveryMass({ ...massInput, flightEvents });
     /** The kernel's own mass in the sustainer branch at an event's time. */
     const massAt = (type: string): number => {
       const t = result.events.find((e) => e.type === type)!.time;
@@ -1064,7 +1180,7 @@ describe('R2 a motor that does not burn out before landing, against the kernel',
     };
     const at = (type: string, mount?: string) =>
       result.events.find((e) => e.type === type && (!mount || e.motorMountId === mount))?.time;
-    return { result, run, flightEvents, r, massAt, at };
+    return { result, run, flightEvents, preflight, r, massAt, at };
   };
   /** One stage, two C6 mounts, so one motor can light while the other flies the rocket. */
   const twoMounts = (): RocketTree => {
@@ -1078,13 +1194,14 @@ describe('R2 a motor that does not burn out before landing, against the kernel',
     return r.state === 'ok' ? r.mass : NaN;
   };
 
-  it('a motor whose trigger never fires has no burnout and lands loaded, as shown', async () => {
+  it.each(['burnout', 'ejectioncharge'] as const)('a motor on %s without a lower stage counts loaded before and after launch', async event => {
     // Upper-stage ignition on a single stage: there is no stage below to burn out.
-    const { flightEvents, r, massAt, at } = await fly(twoMounts(), { m2: ['burnout', 0] });
+    const { flightEvents, r, preflight, massAt, at } = await fly(twoMounts(), { m2: [event, 0] });
     expect(flightEvents).toBeDefined();
     expect(at('IGNITION', 'm2')).toBeUndefined();
     expect(at('BURNOUT', 'm2')).toBeUndefined();
     expect(okMass(r)).toBeCloseTo(massAt('GROUND_HIT'), 9);
+    expect(okMass(preflight)).toBeCloseTo(massAt('GROUND_HIT'), 9);
     expect(r).toMatchObject({ loadedWithoutBurnout: true, note: NOTE });
   }, 30000);
 

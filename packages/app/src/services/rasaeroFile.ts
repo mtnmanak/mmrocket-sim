@@ -4,6 +4,7 @@ import { recordCurrentPlacement } from './legacyPositionCheck.js';
 import { MAX_MACH_ALT_ROWS } from './machAltLimits.js';
 import { cautionNote, noteFlags } from './importNotes.js';
 import { cleanDesignProvenance } from './designProvenance.js';
+import { GENERIC_ROCKET_NAMES } from './designFileName.js';
 import { captureStageMass } from './stageMassOverrides.js';
 import { filletExportNotes } from './filletExport.js';
 import { simulationExtensionLossNotes } from './orkExtensions.js';
@@ -22,7 +23,7 @@ import { outerProfile } from '../tree/shapeProfile.js';
 import { signedArea } from '../tree/polygon.js';
 import { finCountOf, lineInstanceCount } from '../tree/counts.js';
 import { reducePi } from '../tree/mountAngle.js';
-import { refuseTooManyParts, sanitizeTree } from '../tree/sanitize.js';
+import { MAX_DESIGN_PARTS, refuseTooManyParts, sanitizeTree } from '../tree/sanitize.js';
 import { refuseOversizedForeignXml } from './foreignPartPrecount.js';
 import { num as nnum, numOpt } from '../tree/nodeNum.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
@@ -500,9 +501,14 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     cautionNote(notes, 'I04.surface-finish', `Unknown RASAero surface finish “${noteField(surfaceStr)}” — imported as regular paint (60 µm).`);
   }
 
-  const readFin = (parentEl: XmlElement, parentNode: ComponentNode) => {
-    const finEl = parentEl.querySelector(':scope > Fin');
+  const readFin = (parentEl: XmlElement, parentNode: ComponentNode, ordinal: number) => {
+    const finElements = parentEl.querySelectorAll(':scope > Fin');
+    const finEl = finElements[0];
     if (!finEl) return;
+    if (finElements.length > 1) {
+      const omitted = finElements.length - 1;
+      cautionNote(notes, 'I03.ignored-elements', `“${noteField(nameOr(parentNode, 'Part'))}” (design part ${ordinal}): kept the first fin set and omitted ${omitted} additional fin set${omitted === 1 ? '' : 's'}. The missing fins can change stability. Check the fin layout before flying.`);
+    }
     const rootChord = num(finEl, 'Chord', 4) / IN;
     const tipChord = num(finEl, 'TipChord', 2) / IN;
     const sweep = num(finEl, 'SweepDistance', 1) / IN;
@@ -617,7 +623,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     }
   };
 
-  const mkTube = (el: XmlElement, name: string): ComponentNode => {
+  const mkTube = (el: XmlElement, name: string, ordinal: number): ComponentNode => {
     const tube: ComponentNode = {
       type: 'bodytube',
       id: freshId(),
@@ -627,7 +633,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       thickness: 0.002, // RASAero has no wall data — the desktop fakes 2 mm too
       boreAssumed: true,
     };
-    readFin(el, tube);
+    readFin(el, tube, ordinal);
     const lugD = num(el, 'LaunchLugDiameter', 0);
     const lugL = num(el, 'LaunchLugLength', 0);
     if (lugD > 0 && lugL > 0) {
@@ -700,7 +706,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   let stationIn = 0;
   const hasBoosterEl = Array.from(design.children).some((e) => e.tagName === 'Booster');
 
-  for (const el of Array.from(design.children)) {
+  for (const [index, el] of Array.from(design.children).entries()) {
+    const ordinal = index + 1;
     switch (el.tagName) {
       case 'NoseCone': {
         const shapeName = text(el, ':scope > Shape') ?? 'Tangent Ogive';
@@ -728,7 +735,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         break;
       }
       case 'BodyTube': {
-        const tube = mkTube(el, 'Body tube');
+        const tube = mkTube(el, 'Body tube', ordinal);
         sustainer.children!.push(tube);
         lastTube = tube;
         stationIn += num(el, 'Length', 12);
@@ -768,7 +775,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
           thickness: 0.002,
           shape: 'conical', // RASAero transitions are always conical
         };
-        readFin(el, trans);
+        readFin(el, trans, ordinal);
         // A <BoatTail> with a <Booster> below it is RECESSED into that booster:
         // the booster's shoulder starts where the boat tail starts, so the boat
         // tail occupies none of the axial chain. Desktop hangs it off the
@@ -819,7 +826,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         // angleOffset 0; :82-93 prepends the shoulder (fore = InsideDiameter/2,
         // aft = the can's own OD). A pod contributes no axial length, which is
         // the whole point.
-        const canTube = mkTube(el, 'Fin can tube');
+        const canTube = mkTube(el, 'Fin can tube', ordinal);
         if (!lastTube || sustainer.children!.at(-1) !== lastTube) {
           // No body tube immediately ahead of it to slide over. Desktop THROWS here
           // (FinCanHandler.java:39-44); we keep the old flat behaviour rather
@@ -899,7 +906,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
             thickness: 0.002, shape: 'conical',
           } as ComponentNode);
         }
-        const boosterTube = mkTube(el, `${stageName} body tube`);
+        const boosterTube = mkTube(el, `${stageName} body tube`, ordinal);
         stage.children!.push(boosterTube);
         const btLen = num(el, 'BoattailLength', 0);
         const btRear = num(el, 'BoattailRearDiameter', 0);
@@ -1154,17 +1161,17 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         const hiF = toF(PAD_TEMP_C_RANGE[1]);
         cautionNote(notes, 'I25.temperature', `Launch site: this file's temperature, ${noticeComparison('temperature', c + 273.15, (c < PAD_TEMP_C_RANGE[0] ? PAD_TEMP_C_RANGE[0] : PAD_TEMP_C_RANGE[1]) + 273.15, units)[0].startsWith('just ') ? 'just outside the supported range' : noticeQuantity('temperature', c + 273.15, units)}, `
           + `is outside the ${loF} to ${hiF} the Temperature field `
-          + 'accepts, so it is not a launch site this app can fly. Flying the standard temperature for '
+          + 'accepts. The temperature reading was ignored. Flying the standard temperature for '
           + 'the site altitude instead — set it under Launch conditions if you know it.');
       }
     }
-    // RASAero writes <Pressure>0</Pressure> for "unset" — only >0 is a
-    // reading. Unset means explicit ISA (null), never an ABSENT field: App
+    // RASAero writes <Pressure>0</Pressure> for "unset". Unset means
+    // explicit ISA (null), never an ABSENT field: App
     // merges launch over the previous design's conditions, and an absent
     // pressure would let a stale barometric reading survive into this import.
     const press = num(site, 'Pressure', 0);
     const hPa = press * INHG;
-    if (!(press > 0)) {
+    if (press === 0) {
       launch.pressureHPa = null;
     } else if (noticeEqual(hPa, Math.min(PAD_PRESSURE_HPA_RANGE[1], Math.max(PAD_PRESSURE_HPA_RANGE[0], hPa)))) {
       launch.pressureHPa = Math.min(PAD_PRESSURE_HPA_RANGE[1], Math.max(PAD_PRESSURE_HPA_RANGE[0], hPa));
@@ -1175,9 +1182,9 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       const hiIn = toInHg(PAD_PRESSURE_HPA_RANGE[1]);
       cautionNote(notes, 'I25.pressure', `Launch site: this file's pressure, ${noticeComparison('pressure', hPa * 100, (hPa < PAD_PRESSURE_HPA_RANGE[0] ? PAD_PRESSURE_HPA_RANGE[0] : PAD_PRESSURE_HPA_RANGE[1]) * 100, units)[0].startsWith('just ') ? 'just outside the supported range' : noticeQuantity('pressure', hPa * 100, units)}, `
         + `is outside the ${loIn} to ${hiIn} the Station pressure `
-        + 'field accepts, so it is not a launch site this app can fly. (That field holds in-Hg: sea '
-        + 'level is 29.92 in it, not 1013.25.) Flying the standard pressure for the site altitude '
-        + 'instead — set the station pressure under Launch conditions if you know it.');
+        + 'field accepts. (That file field holds in-Hg: sea level is 29.92 in it, not 1013.25.) '
+        + 'The pressure reading was ignored. The app uses the standard pressure for the site altitude. '
+        + 'Set the station pressure under Launch conditions if you know it.');
     }
     const rodAngle = num(site, 'RodAngle', NaN);
     if (!Number.isNaN(rodAngle)) {
@@ -1461,13 +1468,6 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     mountsIn(bottomStage?.children ?? []).flatMap((m) => (m.id ? [m.id] : [])));
   const flyable = configs.find((c) => Object.keys(c.motors).some((id) => bottomMountIds.has(id)));
   const chosen = flyable ?? configs[0];
-  if (flyable && configs[0] && flyable !== configs[0]) {
-    const n = simNumbers.get(flyable.id)!;
-    const firstN = simNumbers.get(configs[0].id)!;
-    cautionNote(notes, 'I12.simulation-opened',
-      `Simulation ${firstN} in this file puts no motor on the launch stage, so that stage would fly along `
-      + `unpowered. Simulation ${n} was opened instead — switch under Flight configurations.`);
-  }
   const motors: Record<string, OrkMotorRef> = { ...(chosen?.motors ?? {}) };
   const chosenConfigId = chosen?.id ?? null;
   // Nozzles and stage mass retain today's Apply-time behavior, outside the
@@ -1482,7 +1482,6 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     const stage = stages.find((s) => s.id === stageId);
     if (stage && m !== null) stage['nozzleExitDiameter'] = m;
   }
-  const openingSources = nozzleSource.get(chosen?.id ?? 'design') ?? [];
 
   // ---- measured launch weight + CG -> stage mass/CG overrides ----
   /*
@@ -1558,9 +1557,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
    */
   /** `label` as the file names the motor; `row` as the motor database does, which is what loads. */
   type StageMotor = BackedOutMotor & { label: string; row: string };
-  /** Motors whose curve could not be loaded at import, so the catalogue's mass was backed out. */
-  const catalogueStandIns = new Map<string, number>();
-  const stageMotorOf = (stageIdx: number, chosen: OrkFlightConfig | undefined): StageMotor | null | 'absent' | 'unknown' => {
+  const stageMotorOf = (stageIdx: number, chosen: OrkFlightConfig | undefined,
+    catalogueStandIns: Map<string, number>): StageMotor | null | 'absent' | 'unknown' => {
     const mount = aftTube(stages[stageIdx]);
     const ref = mount?.id ? chosen?.motors[mount.id] : undefined;
     if (!ref) return null;
@@ -1638,6 +1636,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
      *  it — nothing is mounted there, so the figure is right for what flies, but
      *  the user has to know it is not a dry airframe mass. */
     const motorless: string[] = [];
+    const catalogueStandIns = new Map<string, number>();
     let backedOut = false;
     /** The overridden stage mass the CG pass divides by; undefined = not overridden. */
     const overrideMassKg: (number | undefined)[] = [];
@@ -1662,7 +1661,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         (text(overrideSim, ':scope > IncludeBooster2') ?? 'false').toLowerCase() === 'true'];
       type SlotMotor = StageMotor | null | 'absent' | 'unknown';
       const motor: [SlotMotor, SlotMotor, SlotMotor] =
-        [stageMotorOf(0, chosen), stageMotorOf(1, chosen), stageMotorOf(2, chosen)];
+        [stageMotorOf(0, chosen, catalogueStandIns), stageMotorOf(1, chosen, catalogueStandIns), stageMotorOf(2, chosen, catalogueStandIns)];
       // The fallbacks below count as Motors & Configuration does, the sustainer being Stage 1.
       const stageName = (i: number): string => nameOr(stages[i], `Stage ${i + 1}`);
 
@@ -1851,7 +1850,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       return [s.id!, snapshot];
     }));
-    return { values, massDetail, cgDetail, skipped, motorless, overrideMassKg, backedOut };
+    return { values, massDetail, cgDetail, skipped, motorless, overrideMassKg, backedOut, catalogueStandIns };
   };
   // Keep each simulation's cautions beside its figures, so a later switch
   // cannot silently install a rejected weight (audit 2026-10-11, S1c-3).
@@ -1882,16 +1881,15 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     c.stageMassNoteKinds = c.stageMassNotes.map(stageNoteCode);
     return [c.id, result] as const;
   }));
-  const chosenSimNr = chosen ? simNumbers.get(chosen.id) : undefined;
   // RASAero's own stored result for the simulation opened, as its author last ran
   // it there: a free "RASAero said X" to set the app's flight beside (board Tier 2).
   // A prediction, not a measurement, so it is quoted and never compared or scored.
   // A simulation never run stores 0 and says nothing.
-  const storedSim = chosenSimNr !== undefined ? sims[chosenSimNr - 1] : undefined;
-  // xmlNum, not `num`: nothing flies these figures, so an unreadable one must not
-  // join the "check these dimensions" note — it just says nothing.
-  const storedApogeeFt = storedSim ? xmlNum(storedSim, 'MaxAltitude', 0) : 0;
-  if (chosenSimNr !== undefined && storedSim && storedApogeeFt > 0) {
+  const storedPrediction = (simNr: number): string | undefined => {
+    const storedSim = sims[simNr - 1]!;
+    // xmlNum keeps unreadable predictions out of the flight-input warnings.
+    const storedApogeeFt = xmlNum(storedSim, 'MaxAltitude', 0);
+    if (!(storedApogeeFt > 0)) return undefined;
     // Every motor that flew it — a stored apogee is the whole stack's, so naming
     // only the sustainer told a reader one K627LR reached 100,727 ft.
     const engineOf = (tag: string) => noteField((text(storedSim, `:scope > ${tag}`) ?? '').replace(/\s+/g, ' ').trim());
@@ -1912,21 +1910,13 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     // N032: keep the file's stored feet as evidence beside the selected readout.
     const apogee = `${noticeQuantity('altitude', storedApogeeFt / FT, units, { grouped: true })} (file: ${storedApogeeFt} ft)`;
     const vFps = xmlNum(storedSim, 'MaxVelocity', 0);
-    notes.push(`RASAero’s stored prediction for simulation ${chosenSimNr}, as last run in RASAero`
+    return `RASAero’s stored prediction for simulation ${simNr}, as last run in RASAero`
       + `${withMotors}: apogee ${apogee}`
       + `${vFps > 0 ? `, maximum velocity ${noticeQuantity('velocity', vFps / FT, units, { grouped: true })}` : ''}. It is RASAero’s prediction, not a `
-      + 'measurement; the app flies the design with its own models.');
-  }
-  const selected = chosen ? derived.get(chosen.id)! : deriveOverrides(undefined, sims.find(carriesWeights));
-  const { massDetail, cgDetail, overrideMassKg } = selected;
-  for (const st of stages) Object.assign(st, selected.values[st.id!]);
-
-  // Only when EVERY stage got both overrides is the 2 mm wall out of the
-  // picture: one stage left on the computed mass or CG and the caveat still
-  // applies to it. (RASAero holds at most three stages, so a longer tree could
-  // only come from a file this importer misread — treat it as not covered.)
-  const overrodeEveryStage = stages.length <= 3
-    && stages.every((_, i) => overrideMassKg[i] !== undefined && cgDetail[i] !== undefined);
+      + 'measurement; the app flies the design with its own models.';
+  };
+  const opening = chosen ? derived.get(chosen.id)! : deriveOverrides(undefined, sims.find(carriesWeights));
+  for (const st of stages) Object.assign(st, opening.values[st.id!]);
 
   // ---- design-level conditions table (Mach -> altitude) ----
   const machAlt = readMachAltTable(auxiliary('MachAlt'), notes);
@@ -1941,16 +1931,6 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       + 'A comma decimal separator (“2,5” for 2.5) is the usual cause: RASAero II writes numbers in '
       + 'the format of the machine it ran on. Re-saving the file on a machine set to a period '
       + 'decimal separator fixes it.');
-  }
-  // D7 I22: Caution while the 2 mm-wall default drives some stage's mass; the
-  // all-stage measured branch is Information (its override warning is I17's).
-  if (overrodeEveryStage) {
-    notes.push(`RASAero designs carry no material or wall data — walls default to ${noticeQuantity('length', 0.002, units, { preserveSmall: false })}, but every stage’s `
-      + 'mass and CG come from the simulation’s measured launch weight below, so the wall default '
-      + 'does not drive the numbers.');
-  } else {
-    cautionNote(notes, 'I22.default-walls',
-      `RASAero designs carry no material or wall data — walls default to ${noticeQuantity('length', 0.002, units, { preserveSmall: false })}; review masses before trusting the numbers.`);
   }
   // ---- the pad's own pressure (2026-09-08, narrowed 2026-09-08b) ----
   // Down from three branches to one, for the same reason PadPressureCaution
@@ -1987,62 +1967,75 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   if (unattached.size) {
     cautionNote(notes, 'I12.unattached-motors', `Motors in the RASAero file with no stage tube to mount them on: ${[...unattached].map(n => noteField(n)).join(', ')} — add a body tube and pick them from the database.`);
   }
-  // What the measured weight/CG actually did, per stage, in the file's own
-  // units — and separately what it could not do. A number that changes has to
-  // say so, and an override the user cannot see is exactly the failure this
-  // block replaces.
-  const appliedParts = stages.flatMap((st, i) => {
-    const bits = [massDetail[i], cgDetail[i]].filter((s): s is string => s !== undefined);
-    return bits.length > 0 ? [`${noteField(nameOr(st, `Stage ${i + 1}`))} ${bits.join(', ')}`] : [];
-  });
-  if (appliedParts.length > 0) {
-    const simTxt = chosenSimNr !== undefined ? `simulation ${chosenSimNr}` : 'the RASAero simulation';
-    cautionNote(notes, 'I17.stage-overrides', `Applied from ${simTxt}, as stage overrides${selected.backedOut ? ' with the motor backed out where its weight and moment were known' : ''} (desktop OpenRocket `
-      + `uses this method when it can import the file; hand-edited numeric fields can prevent that): ${appliedParts.join('; ')}. Each replaces the computed mass or CG for that whole `
-      + `stage — clear it under Overrides to go back to the ${noticeQuantity('length', 0.002, units)}-wall geometry.`);
-  }
-  if (catalogueStandIns.size > 0) {
-    // Board Tier 0 row 81: the stated weight is backed out with the curve file's
-    // own header mass, which is what flies. Without the curve that number is
-    // not to be had, and the catalogue's is the nearest the app has.
-    const list = [...catalogueStandIns].map(([d, kg]) => `${d} (${lbTxt(kg, true)})`).join(', ');
-    cautionNote(notes, 'I17.stand-in-mass', `The thrust curve for ${list} could not be loaded during the import, so the motor `
-      + 'database’s loaded weight was backed out of the stated launch weight instead of the curve file’s '
-      + 'own, which is what the flight carries; the two can differ by tens of grams on some motors. When '
-      + 'that motor loads, the app backs it out again with its curve’s own weight.');
-  }
-  for (const t of chosen?.stageMassNotes ?? overrideNotes(selected)) cautionNote(notes, stageNoteCode(t), t);
-  // The nozzle, once: which stages got one, from which of RASAero's two
-  // places, and that other simulations may carry their own. A number that
-  // changes drag has to say where it came from — and this one comes from a
-  // field desktop OpenRocket silently drops, so nobody expects it.
-  {
+  // Open-time disclosures follow the same configuration as the working tree.
+  // planImport swaps this group when the catalogue resolves another simulation.
+  const configurationNotes = (candidate: LayeredOrkFlightConfig | undefined, figures: typeof opening): string[] => {
+    const configNotes: string[] = [];
+    const simNr = candidate ? simNumbers.get(candidate.id)! : undefined;
+    const simTxt = simNr !== undefined ? `simulation ${simNr}` : 'the RASAero simulation';
+    if (simNr !== undefined && candidate !== chosen) {
+      configNotes.push(`Simulation ${simNr} was opened — switch under Flight configurations.`);
+    } else if (simNr !== undefined && candidate !== configs[0]) {
+      const firstN = simNumbers.get(configs[0]!.id)!;
+      cautionNote(configNotes, 'I12.simulation-opened',
+        `Simulation ${firstN} in this file puts no motor on the launch stage, so that stage would fly along `
+        + `unpowered. Simulation ${simNr} was opened instead — switch under Flight configurations.`);
+    }
+    const prediction = simNr === undefined ? undefined : storedPrediction(simNr);
+    if (prediction) configNotes.push(prediction);
+    const { massDetail, cgDetail, overrideMassKg, catalogueStandIns } = figures;
+    if (stages.length <= 3 && stages.every((_, i) => overrideMassKg[i] !== undefined && cgDetail[i] !== undefined)) {
+      configNotes.push(`RASAero designs carry no material or wall data — walls default to ${noticeQuantity('length', 0.002, units, { preserveSmall: false })}, but every stage’s `
+        + 'mass and CG come from the simulation’s measured launch weight below, so the wall default '
+        + 'does not drive the numbers.');
+    } else {
+      cautionNote(configNotes, 'I22.default-walls',
+        `RASAero designs carry no material or wall data — walls default to ${noticeQuantity('length', 0.002, units, { preserveSmall: false })}; review masses before trusting the numbers.`);
+    }
+    const appliedParts = stages.flatMap((st, i) => {
+      const bits = [massDetail[i], cgDetail[i]].filter((s): s is string => s !== undefined);
+      return bits.length > 0 ? [`${noteField(nameOr(st, `Stage ${i + 1}`))} ${bits.join(', ')}`] : [];
+    });
+    if (appliedParts.length > 0) {
+      cautionNote(configNotes, 'I17.stage-overrides', `Applied from ${simTxt}, as stage overrides${figures.backedOut ? ' with the motor backed out where its weight and moment were known' : ''} (desktop OpenRocket `
+        + `uses this method when it can import the file; hand-edited numeric fields can prevent that): ${appliedParts.join('; ')}. Each replaces the computed mass or CG for that whole `
+        + `stage — clear it under Overrides to go back to the ${noticeQuantity('length', 0.002, units)}-wall geometry.`);
+    }
+    if (catalogueStandIns.size > 0) {
+      const list = [...catalogueStandIns].map(([d, kg]) => `${noteField(d)} (${lbTxt(kg, true)})`).join(', ');
+      cautionNote(configNotes, 'I17.stand-in-mass', `The thrust curve for ${list} could not be loaded during the import, so the motor `
+        + 'database’s loaded weight was backed out of the stated launch weight instead of the curve file’s '
+        + 'own, which is what the flight carries; the two can differ by tens of grams on some motors. When '
+        + 'that motor loads, the app backs it out again with its curve’s own weight.');
+    }
+    for (const t of candidate?.stageMassNotes ?? overrideNotes(figures)) cautionNote(configNotes, stageNoteCode(t), t);
+    const sources = nozzleSource.get(candidate?.id ?? 'design') ?? [];
+    const nozzles = candidate?.nozzles ?? openingNozzles;
     const fromSim: string[] = [];
     const fromDesign: string[] = [];
-    for (const [i, src] of openingSources.entries()) {
+    for (const [i, src] of sources.entries()) {
       const st = stages[i];
-      const m = st?.id !== undefined ? openingNozzles[st.id] : undefined;
+      const m = st?.id !== undefined ? nozzles[st.id] : undefined;
       if (!src || !st || !(m != null && m > 0)) continue;
       (src === 'sim' ? fromSim : fromDesign).push(`${noteField(nameOr(st, `Stage ${i + 1}`))} ${inTxt(m)}`);
     }
     if (fromSim.length > 0 || fromDesign.length > 0) {
-      const simTxt = chosenSimNr !== undefined ? `simulation ${chosenSimNr}` : 'the RASAero simulation';
       const parts: string[] = [];
       if (fromSim.length > 0) parts.push(`${fromSim.join(', ')} from ${simTxt} (the value RASAero flies with)`);
       if (fromDesign.length > 0) {
         parts.push(`${fromDesign.join(', ')} from the Design tab`
-          + (chosen || nozzleSim ? `, because ${simTxt} has no positive exit` : ' (this file carries no simulation)'));
+          + (candidate || nozzleSim ? `, because ${simTxt} has no positive exit` : ' (this file carries no simulation)'));
       }
       // Only worth a sentence when some other configuration would show a
       // different number in the same box.
-      const differs = configs.some((c) => c !== chosen && Object.entries(c.nozzles ?? {})
-        .some(([id, m]) => m == null || openingNozzles[id] == null
-          ? m !== openingNozzles[id] : Math.abs(m - openingNozzles[id]!) > 1e-9));
+      const differs = configs.some((c) => c !== candidate && Object.entries(c.nozzles ?? {})
+        .some(([id, m]) => m == null || nozzles[id] == null
+          ? m !== nozzles[id] : Math.abs(m - nozzles[id]!) > 1e-9));
       // The clause about thrust was added 2026-09-08, when the same value
       // started buying thrust as well as trimming drag: an imported RASAero
       // design is the ONE place the number arrives without anyone typing it,
       // so this note is the only thing that tells its owner what it now costs.
-      notes.push(`Nozzle exit diameter: ${parts.join('; ')}. While that stage’s motor burns it both `
+      configNotes.push(`Nozzle exit diameter: ${parts.join('; ')}. While that stage’s motor burns it both `
         + 'trims base drag and raises thrust as the rocket climbs — the published sea-level curve '
         + 'gains the exit area times the pressure left behind, which is what RASAero does (Rogers '
         + 'Kbf and Supersonic models only); set the stage’s Nozzle exit diameter to 0, or fly Classic '
@@ -2050,7 +2043,11 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         + `${differs ? ' Other simulations in this file carry their own — switching '
           + 'under Flight configurations applies it.' : ''}`);
     }
-  }
+    return configNotes;
+  };
+  const configNotes = Object.fromEntries(configs.map(c => [c.id, configurationNotes(c, derived.get(c.id)!)]));
+  const openingNotes = chosen ? configNotes[chosen.id]! : configurationNotes(undefined, opening);
+  notes.push(...openingNotes);
   if (ignored.size) {
     // D7 I03: Caution only when something left out could carry a part or a
     // flight input. <CP> is RASAero's own computed centre of pressure — an
@@ -2085,12 +2082,12 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     motors,
     ignored: [...ignored], notes,
     // Keep each producer's code when planImport opens another configuration.
-    noteTiers: [...noteFlags(notes), ...configs.flatMap(c => (c.stageMassNotes ?? [])
-      .map(text => ({ kind: stageNoteCode(text), tier: 'caution' as const, text })))],
+    noteTiers: [notes, ...(chosen ? Object.values(configNotes) : [openingNotes])].flatMap(noteFlags),
     ...(launch ? { launch } : {}),
     ...(machAlt ? { machAlt } : {}),
     configs, chosenConfigId,
-    configNotes: Object.fromEntries(configs.map(c => [c.id, c.stageMassNotes ?? []])),
+    configSources: Object.fromEntries(configs.map(c => [c.id, `Simulation ${simNumbers.get(c.id)!}`])),
+    configNotes,
   };
 }
 
@@ -2115,6 +2112,8 @@ export interface Cdx1ExportEngine {
 export interface Cdx1ExportInput {
   /** Losses for the existing export notice. */
   notes?: string[];
+  /** Display units for loss notices. */
+  units?: UnitSelection;
   name: string;
   tree: FlightTree;
   /** Active configuration (or detached working set); recovery has only global file slots. */
@@ -2530,8 +2529,8 @@ export function cdx1EngineSlots({ tree, motors, engineExport, notes }: Pick<Cdx1
     }
     // Only a burnout-triggered motor has a delay this format can express; a
     // launch-stage motor, or any other ignition event, writes RASAero's own 0.
-    const ignitionDelay = knownIgnitionEvent(found?.ignitionEvent) === 'burnout' ? (found?.ignitionDelay ?? 0) : 0;
     const abbrev = found ? rasaeroManufacturerAbbrev(found.manufacturer) : null;
+    const ignitionDelay = abbrev && knownIgnitionEvent(found?.ignitionEvent) === 'burnout' ? (found?.ignitionDelay ?? 0) : 0;
     if (found && abbrev && stIdx === stagesIn.length - 1
       && (knownIgnitionEvent(found.ignitionEvent) ?? 'automatic') === 'automatic' && (found.ignitionDelay ?? 0) !== 0) {
       notes?.push(`Motor “${noteField(found.designation)}”: .CDX1 cannot keep the launch-stage ignition delay of ${found.ignitionDelay ?? 0} s. `
@@ -2545,7 +2544,7 @@ export function cdx1EngineSlots({ tree, motors, engineExport, notes }: Pick<Cdx1
   });
 }
 
-export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM, launchStages, launch, motors, engineExport, machAlt, notes, dryRun }: Cdx1ExportInput): string {
+export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM, launchStages, launch, motors, engineExport, machAlt, notes, units = INITIAL_UNITS, dryRun }: Cdx1ExportInput): string {
   // CDX1 can carry only the effective recovery, not its separate own setting.
   // Disclose the lost layer even for one configuration (audit 2026-10-11, FC-3).
   for (const chute of cdx1Chutes(tree)) {
@@ -2596,6 +2595,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     return fmt(st ? nnum(st, 'nozzleExitDiameter', 0) * IN : 0);
   };
   const stageIgnitionDelays = stageSlots.map((s, i) => {
+    if (!s.engine) return 0;
     if (knownIgnitionEvent(s.motor?.ignitionEvent) !== 'ejectioncharge') return s.ignitionDelay;
     const lower = stageSlots[i + 1];
     const delay = lower?.motor?.delay;
@@ -2618,8 +2618,19 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   const transitionEnds = flownTransitionEnds(tree);
   const foreR = (n: ComponentNode, placeholder: number) => transitionEnds(n).fore ?? placeholder;
   const aftR = (n: ComponentNode, placeholder: number) => transitionEnds(n).aft ?? placeholder;
+  const sustainerChain = cdx1ExternalChain(stagesIn[0]);
+  const chainLengthM = sustainerChain.reduce((total, node) => total + axialLength(node), 0);
 
   let locM = 0; // running absolute location (nose tip origin)
+  let reopenedStationIn = 0;
+  let previousDiameterIn: string | undefined;
+  let reopenedParts = 1; // The reader always synthesizes the sustainer stage.
+  const positive = (field: string): boolean => Number.isFinite(Number(field)) && Number(field) > 0;
+  const noteForeRadius = (node: ComponentNode, fore: number, reopenedDiameter: string | undefined) => {
+    if (!notes || reopenedDiameter === undefined || fmt(fore * 2 * IN) === reopenedDiameter) return;
+    const [before, after] = noticeComparison('length', fore, Number(reopenedDiameter) / IN / 2, units, { digits: 3 });
+    notes.push(`“${noteField(nameOr(node, 'Transition'))}”: fore radius changes from ${before} to ${after} on reopening. This changes the taper and can change drag and stability. Save .ork to keep the geometry.`);
+  };
 
   /** Trapezoid planform of a fin set (m), or null when it has none. */
   const finPlanform = (fin: ComponentNode): { root: number; tip: number; sweep: number; height: number } | null => {
@@ -2706,6 +2717,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     // No <PartType> inside <Fin> — neither RASAero's own files nor the
     // desktop exporter write one, and RASAero's parser is rigid.
     emit('<Fin>');
+    reopenedParts++;
     emit(`<Count>${count}</Count>`);
     emit(`<Chord>${fmt(plan.root * IN)}</Chord>`);
     emit(`<Span>${fmt(plan.height * IN)}</Span>`);
@@ -2735,11 +2747,20 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   const writtenHardware = new Set<ComponentNode>();
   const hardwareXml = (tubes: ComponentNode[]): void => {
     const { guide, shoes } = cdx1HardwareOf(tubes);
+    reopenedParts += Number(Boolean(guide)) + Number(shoes.length > 0);
     if (guide) writtenHardware.add(guide);
     for (const shoe of shoes) writtenHardware.add(shoe);
     emit(`<RailGuideDiameter>${fmt(guide ? nnum(guide, 'width', 0) * IN : 0)}</RailGuideDiameter>`);
     emit(`<RailGuideHeight>${fmt(guide ? nnum(guide, 'height', 0) * IN : 0)}</RailGuideHeight>`);
     emit(`<LaunchShoeArea>${fmt(shoes.reduce((sum, p) => sum + protuberanceFrontalArea(p) / 2, 0) * IN * IN)}</LaunchShoeArea>`);
+  };
+  const lugXml = (tube: ComponentNode): void => {
+    const lug = cdx1LugOf(tube);
+    const diameter = fmt(lug ? nnum(lug, 'outerRadius', 0.0022) * 2 * IN : 0);
+    const length = fmt(lug ? nnum(lug, 'length', 0.05) * IN : 0);
+    if (positive(diameter) && positive(length)) reopenedParts++;
+    emit(`<LaunchLugDiameter>${diameter}</LaunchLugDiameter>`);
+    emit(`<LaunchLugLength>${length}</LaunchLugLength>`);
   };
   const protuberanceXml = (node: ComponentNode): void => {
     const IN2 = IN * IN; // in² per m²
@@ -2773,13 +2794,18 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
       }
       kept[best]![1] += a;
     }
+    const areaXml = (tag: string, area: number) => {
+      const written = fmt(area);
+      if (positive(written)) reopenedParts++;
+      emit(`<${tag}>${written}</${tag}>`);
+    };
     emit('<Protuberance>');
-    emit(`<StreamlinedNoBaseDrag>${fmt(noBase)}</StreamlinedNoBaseDrag>`);
-    emit(`<StreamlinedWithBaseDrag>${fmt(withBase)}</StreamlinedWithBaseDrag>`);
+    areaXml('StreamlinedNoBaseDrag', noBase);
+    areaXml('StreamlinedWithBaseDrag', withBase);
     for (const i of [0, 1] as const) {
       const slot = kept[i];
       emit(`<InclinedPlate${i + 1}Angle>${slot ? fmt(slot[0]) : '0'}</InclinedPlate${i + 1}Angle>`);
-      emit(`<InclinedPlate${i + 1}FrontalArea>${slot ? fmt(slot[1]) : '0'}</InclinedPlate${i + 1}FrontalArea>`);
+      areaXml(`InclinedPlate${i + 1}FrontalArea`, slot?.[1] ?? 0);
     }
     emit('</Protuberance>');
   };
@@ -2844,10 +2870,14 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     else if (shape === 'power') { rasShape = 'Power Law'; powerLaw = Number.isNaN(param) ? 0.5 : param; }
     else throw new Error(`RASAero has no "${shape}" nose shape — use conical/ogive/ellipsoid/haack/power, or export as .ork/.rkt.`);
     const len = axialLength(node);
+    const lengthIn = fmt(len * IN);
+    previousDiameterIn = fmt(nnum(node, 'aftRadius', 0.012) * 2 * IN);
+    reopenedParts++;
+    reopenedStationIn += Number(lengthIn);
     emit('<NoseCone>');
     emit('<PartType>NoseCone</PartType>');
-    emit(`<Length>${fmt(len * IN)}</Length>`);
-    emit(`<Diameter>${fmt(nnum(node, 'aftRadius', 0.012) * 2 * IN)}</Diameter>`);
+    emit(`<Length>${lengthIn}</Length>`);
+    emit(`<Diameter>${previousDiameterIn}</Diameter>`);
     emit(`<Shape>${rasShape}</Shape>`);
     emit('<BluntRadius>0</BluntRadius>');
     emit(`<Location>${fmt(locM * IN)}</Location>`);
@@ -2900,18 +2930,23 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
           : pos.method === 'top' ? pos.offset + chainLen - hostLen
             : pos.method === 'middle' ? pos.offset + (chainLen - hostLen) / 2
               : 0; // 'absolute' has no host-relative meaning here
-        const lug = cdx1LugOf(canTube);
+        const shoulderIn = fmt((shoulder ? axialLength(shoulder) : 0) * IN);
+        const insideRadius = shoulder ? foreR(shoulder, 0.012) : nnum(host, 'outerRadius', 0.012);
+        const insideDiameterIn = fmt(insideRadius * 2 * IN);
+        if (shoulder && positive(shoulderIn) && !positive(insideDiameterIn)) {
+          noteForeRadius(shoulder, insideRadius, fmt(nnum(host, 'outerRadius', 0.012) * 2 * IN));
+        }
+        previousDiameterIn = fmt(nnum(canTube, 'outerRadius', 0.012) * 2 * IN);
+        reopenedParts += 2 + Number(positive(shoulderIn)); // Pod, tube, optional shoulder.
         emit('<FinCan>');
         emit('<PartType>FinCan</PartType>');
         emit(`<Length>${fmt(canLen * IN)}</Length>`);
-        emit(`<Diameter>${fmt(nnum(canTube, 'outerRadius', 0.012) * 2 * IN)}</Diameter>`);
-        emit(`<InsideDiameter>${fmt((shoulder ? foreR(shoulder, 0.012)
-          : nnum(host, 'outerRadius', 0.012)) * 2 * IN)}</InsideDiameter>`);
-        emit(`<LaunchLugDiameter>${fmt(lug ? nnum(lug, 'outerRadius', 0.0022) * 2 * IN : 0)}</LaunchLugDiameter>`);
-        emit(`<LaunchLugLength>${fmt(lug ? nnum(lug, 'length', 0.05) * IN : 0)}</LaunchLugLength>`);
+        emit(`<Diameter>${previousDiameterIn}</Diameter>`);
+        emit(`<InsideDiameter>${insideDiameterIn}</InsideDiameter>`);
+        lugXml(canTube);
         hardwareXml([canTube]);
         emit(`<Location>${fmt((hostLocM + hostLen) * IN)}</Location>`);
-        emit(`<ShoulderLength>${fmt((shoulder ? axialLength(shoulder) : 0) * IN)}</ShoulderLength>`);
+        emit(`<ShoulderLength>${shoulderIn}</ShoulderLength>`);
         emit(`<Offset>${fmt((bottomOff - canLen) * IN)}</Offset>`);
         emit('<Color>Black</Color>');
         // No <Protuberance> here: no RASAero-written fin can in the 54-design
@@ -2925,18 +2960,39 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
       // <Location> is the host tube's aft station — the same station the
       // <Booster> below it claims, which is exactly the overlap.
       const bt = part.boatTail;
+      const tailLength = axialLength(bt);
       const topOff = pos.method === 'top' ? pos.offset
-        : pos.method === 'bottom' ? pos.offset + hostLen - axialLength(bt)
-          : pos.method === 'middle' ? pos.offset + (hostLen - axialLength(bt)) / 2
+        : pos.method === 'bottom' ? pos.offset + hostLen - tailLength
+          : pos.method === 'middle' ? pos.offset + (hostLen - tailLength) / 2
             : 0;
-      if (emittedTails.has(pod) || hostLocM + topOff > throughStation + 1e-9) continue;
+      const writtenStation = hostLocM + topOff;
+      if (emittedTails.has(pod) || writtenStation > throughStation + 1e-9) continue;
       emittedTails.add(pod);
+      const inline = stagesIn.length === 1;
+      const tailLengthIn = fmt(tailLength * IN);
+      const rearDiameterIn = fmt(aftR(bt, 0.009) * 2 * IN);
+      noteForeRadius(bt, foreR(bt, 0.012), previousDiameterIn);
+      const tailStation = pos.method === 'absolute' ? pos.offset : writtenStation;
+      const reopenedStation = reopenedStationIn / IN;
+      if (notes && fmt(tailStation * IN) !== fmt(reopenedStationIn)) {
+        const [before, after] = noticeComparison('length', tailStation, reopenedStation, units, { digits: 3 });
+        notes.push(`“${noteField(nameOr(bt, 'Boat tail'))}”: its front moves from ${before} to ${after} from the nose on reopening`
+          + (inline ? ' when the app places it inline. This can change the rocket length and stability.' : '. This can change drag and stability.')
+          + ' Save .ork to keep its position.');
+      } else if (notes && inline && locM < chainLengthM && positive(tailLengthIn)) {
+        notes.push(`“${noteField(nameOr(bt, 'Boat tail'))}”: reopening places the tail inline and moves the following inline airframe aft by ${noticeQuantity('length', Number(tailLengthIn) / IN, units)}. This can change the rocket length and stability. Save .ork to keep the layout.`);
+      }
+      reopenedParts += inline ? 1 : 2;
+      if (inline) {
+        reopenedStationIn += Number(tailLengthIn);
+        previousDiameterIn = rearDiameterIn;
+      }
       emit('<BoatTail>');
       emit('<PartType>BoatTail</PartType>');
-      emit(`<Length>${fmt(axialLength(bt) * IN)}</Length>`);
+      emit(`<Length>${tailLengthIn}</Length>`);
       emit(`<Diameter>${fmt(foreR(bt, 0.012) * 2 * IN)}</Diameter>`);
-      emit(`<RearDiameter>${fmt(aftR(bt, 0.009) * 2 * IN)}</RearDiameter>`);
-      emit(`<Location>${fmt((hostLocM + topOff) * IN)}</Location>`);
+      emit(`<RearDiameter>${rearDiameterIn}</RearDiameter>`);
+      emit(`<Location>${fmt(writtenStation * IN)}</Location>`);
       emit('<Color>Black</Color>');
       finXml(bt); // RASAero boat tails carry fins too
       emit('</BoatTail>');
@@ -2945,13 +3001,15 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
 
   const tubeXml = (node: ComponentNode) => {
     const len = axialLength(node);
+    const lengthIn = fmt(len * IN);
+    previousDiameterIn = fmt(nnum(node, 'outerRadius', 0.012) * 2 * IN);
+    reopenedParts++;
+    reopenedStationIn += Number(lengthIn);
     emit('<BodyTube>');
     emit('<PartType>BodyTube</PartType>');
-    emit(`<Length>${fmt(len * IN)}</Length>`);
-    emit(`<Diameter>${fmt(nnum(node, 'outerRadius', 0.012) * 2 * IN)}</Diameter>`);
-    const lug = cdx1LugOf(node);
-    emit(`<LaunchLugDiameter>${fmt(lug ? nnum(lug, 'outerRadius', 0.0022) * 2 * IN : 0)}</LaunchLugDiameter>`);
-    emit(`<LaunchLugLength>${fmt(lug ? nnum(lug, 'length', 0.05) * IN : 0)}</LaunchLugLength>`);
+    emit(`<Length>${lengthIn}</Length>`);
+    emit(`<Diameter>${previousDiameterIn}</Diameter>`);
+    lugXml(node);
     hardwareXml([node]);
     emit(`<Location>${fmt(locM * IN)}</Location>`);
     emit('<Color>Black</Color>');
@@ -2971,11 +3029,17 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
       throw new Error('RASAero transitions must be conical — change the shape or export as .ork/.rkt.');
     }
     const len = axialLength(node);
+    const lengthIn = fmt(len * IN);
+    const fore = foreR(node, 0.012);
+    noteForeRadius(node, fore, previousDiameterIn);
+    previousDiameterIn = fmt(aftR(node, 0.009) * 2 * IN);
+    reopenedParts++;
+    reopenedStationIn += Number(lengthIn);
     emit('<Transition>');
     emit('<PartType>Transition</PartType>');
-    emit(`<Length>${fmt(len * IN)}</Length>`);
-    emit(`<Diameter>${fmt(foreR(node, 0.012) * 2 * IN)}</Diameter>`);
-    emit(`<RearDiameter>${fmt(aftR(node, 0.009) * 2 * IN)}</RearDiameter>`);
+    emit(`<Length>${lengthIn}</Length>`);
+    emit(`<Diameter>${fmt(fore * 2 * IN)}</Diameter>`);
+    emit(`<RearDiameter>${previousDiameterIn}</RearDiameter>`);
     emit(`<Location>${fmt(locM * IN)}</Location>`);
     emit('<Color>Black</Color>');
     finXml(node); // RASAero transitions/boat tails carry fins too
@@ -2994,7 +3058,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     if (pendingTail) podXml(pendingTail.host, axialLength(pendingTail.host), pendingTail.station, 'boatTail', throughStation);
     if (throughStation === Infinity) pendingTail = undefined;
   };
-  for (const node of cdx1ExternalChain(stagesIn[0])) {
+  for (const node of sustainerChain) {
     flushTail(node.type === 'transition' ? locM : Infinity);
     if (node.type === 'bodytube') pendingTail = { host: node, station: locM };
     if (node.type === 'nosecone') noseXml(node);
@@ -3058,11 +3122,24 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
       ? kids.slice(kids.indexOf(finParent) + 1).filter((c) => c.type === 'bodytube')
         .reduce((s, t) => s + axialLength(t), 0)
       : 0;
+    const shoulderIn = fmt(shoulderLen * IN);
+    const tailLengthIn = fmt(btLen * IN);
+    const tailRearIn = fmt(boattail ? aftR(boattail, 0) * 2 * IN : 0);
+    const tubeDiameterIn = fmt(nnum(tubes[0]!, 'outerRadius', 0.012) * 2 * IN);
+    const insideRadius = shoulder ? foreR(shoulder, 0.012) : nnum(tubes[0]!, 'outerRadius', 0.012);
+    const insideDiameterIn = fmt(insideRadius * 2 * IN);
+    const keepsTail = boattail && positive(tailLengthIn) && positive(tailRearIn);
+    if (keepsTail) noteForeRadius(boattail, foreR(boattail, 0.012), tubeDiameterIn);
+    if (shoulder && positive(shoulderIn) && !positive(insideDiameterIn)) {
+      noteForeRadius(shoulder, insideRadius, previousDiameterIn ?? tubeDiameterIn);
+    }
+    previousDiameterIn = keepsTail ? tailRearIn : tubeDiameterIn;
+    reopenedParts += 2 + Number(positive(shoulderIn)) + Number(Boolean(keepsTail));
     emit('<Booster>');
     emit('<PartType>Booster</PartType>');
     emit(`<Length>${fmt(bodyLen * IN)}</Length>`);
-    emit(`<Diameter>${fmt(nnum(tubes[0]!, 'outerRadius', 0.012) * 2 * IN)}</Diameter>`);
-    emit(`<InsideDiameter>${fmt((shoulder ? foreR(shoulder, 0.012) : nnum(tubes[0]!, 'outerRadius', 0.012)) * 2 * IN)}</InsideDiameter>`);
+    emit(`<Diameter>${tubeDiameterIn}</Diameter>`);
+    emit(`<InsideDiameter>${insideDiameterIn}</InsideDiameter>`);
     emit('<LaunchLugDiameter>0</LaunchLugDiameter>');
     emit('<LaunchLugLength>0</LaunchLugLength>');
     hardwareXml(tubes);
@@ -3077,15 +3154,15 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     // one shoulder aft on every export→import.
     emit(`<Location>${fmt(locM * IN)}</Location>`);
     emit('<Color>Black</Color>');
-    emit(`<ShoulderLength>${fmt(shoulderLen * IN)}</ShoulderLength>`);
+    emit(`<ShoulderLength>${shoulderIn}</ShoulderLength>`);
     // DELIBERATELY STILL ZERO, and not the same field as the two nozzle tags
     // written further down. This one sits inside a <Booster> PART block; all
     // 26 occurrences across the corpus here are 0, and no RASAero
     // documentation in this repo says what it drives. A number here would be
     // a guess about its meaning.
     emit('<NozzleExitDiameter>0</NozzleExitDiameter>');
-    emit(`<BoattailLength>${fmt(btLen * IN)}</BoattailLength>`);
-    emit(`<BoattailRearDiameter>${fmt(boattail ? aftR(boattail, 0) * 2 * IN : 0)}</BoattailRearDiameter>`);
+    emit(`<BoattailLength>${tailLengthIn}</BoattailLength>`);
+    emit(`<BoattailRearDiameter>${tailRearIn}</BoattailRearDiameter>`);
     finXml(finParent ?? tubes[0]!, aftOfFins);
     emit('</Booster>');
     locM += shoulderLen + bodyLen + btLen;
@@ -3107,7 +3184,19 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   emit(`<Booster2Nozzle>${stageEngines[2] ? stageNozzleIn(2) : '0'}</Booster2Nozzle>`);
   emit(`<UseBooster1>${stagesIn.length >= 2 ? 'True' : 'False'}</UseBooster1>`);
   emit(`<UseBooster2>${stagesIn.length === 3 ? 'True' : 'False'}</UseBooster2>`);
-  emit(`<Comments>${esc(cleanDesignProvenance(tree.provenance)?.comment ?? name)}</Comments>`);
+  const comment = cleanDesignProvenance(tree.provenance)?.comment;
+  const title = name.trim().split(/\r\n?|\n/)[0]!.trim();
+  const commentTitle = comment?.trim().split(/\r\n?|\n/)[0]?.trim();
+  // Comments is the only name field. Preserve the original comment text,
+  // which may have come from a format where its first line was never a title.
+  const comments = comment && title && commentTitle !== title ? `${title}\n${comment}` : comment ?? name;
+  emit(`<Comments>${esc(comments)}</Comments>`);
+  const reopenedTitle = title || commentTitle;
+  if (!reopenedTitle) {
+    notes?.push('With no rocket name in Comments, this design reopens under the filename.');
+  } else if (GENERIC_ROCKET_NAMES.has(reopenedTitle.toLowerCase())) {
+    notes?.push(`“${noteField(reopenedTitle)}” is a generic rocket name. The design reopens under the filename if it differs.`);
+  }
   emit('</RocketDesign>');
 
   // Launch site back to RASAero units (feet / °F / in-Hg / mph). Pressure 0 is
@@ -3155,6 +3244,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
       cd: cdText,
     };
   });
+  reopenedParts += slotVals.filter(slot => slot.event === 'True').length;
   emit('<Recovery>');
   for (const slot of [1, 2] as const) emit(`<Altitude${slot}>${slotVals[slot - 1]!.altitude}</Altitude${slot}>`);
   for (const slot of [1, 2] as const) emit(`<DeviceType${slot}>${slotVals[slot - 1]!.deviceType}</DeviceType${slot}>`);
@@ -3169,7 +3259,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   // empty element, which is what RASAero writes for "unset".
   if (machAlt && machAlt.length > 0) {
     emit('<MachAlt>');
-    for (const [mach, altM] of machAlt) emit(`<Item>${fmt(mach)}, ${fmt(altM * FT)}</Item>`);
+    for (const [mach, altM] of machAlt) emit(`<Item>${mach}, ${fmt(altM * FT)}</Item>`);
     emit('</MachAlt>');
   } else {
     emit('<MachAlt></MachAlt>');
@@ -3219,7 +3309,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     if (st && stageEngines[i] && String(st['separationEvent'] ?? 'ejection') === 'ejection'
       && (motor?.autoDelay || motor?.delay === undefined || motor.delay !== 0 || nnum(st, 'separationDelay', 0) !== 0)) {
       notes?.push(`${noteField(nameOr(st, `Stage ${i + 1}`))}: separation on the motor’s ejection charge is saved as 0 s after burnout in RASAero. `
-        + `${motor?.delay === Infinity ? 'The plugged motor has no charge, so this stage would not separate on that event in the app; it separates at burnout on reopening.'
+        + `${motor?.delay === Infinity && !motor.autoDelay ? 'The plugged motor has no charge, so this stage would not separate on that event in the app; it separates at burnout on reopening.'
           : 'Its charge or separation delay is not kept, so this booster can separate earlier on reopening.'} Save .ork to keep charge-timed staging.`);
     }
     return fmt(st && String(st['separationEvent'] ?? 'ejection') === 'burnout'
@@ -3270,5 +3360,8 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     }
   };
   noteHardware(tree.components);
+  if (notes && reopenedParts > MAX_DESIGN_PARTS) {
+    cautionNote(notes, 'I03.part-limit', `This .CDX1 would import as ${reopenedParts.toLocaleString('en-US')} parts. The app cannot reopen it because its limit is ${MAX_DESIGN_PARTS.toLocaleString('en-US')} parts. Reduce the part count before saving a copy to reopen in the app.`);
+  }
   return dryRun ? '' : lines.join('\n');
 }

@@ -18,6 +18,7 @@ import { designProvenanceLossNotes } from './designProvenance.js';
 import { cleanDocumentMaterials } from './documentMaterials.js';
 import type { FlightTree } from '../model/design.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
+import type { UnitSelection } from '../prefs/units.js';
 
 export type LossyFormat = 'rkt' | 'cdx1';
 export interface FormatLossReport {
@@ -44,6 +45,7 @@ export interface FormatLossInput {
   flightData: Record<string, OrkExportFlightData>;
   /** The user's altitude unit, for the writer's refusals (RktExportInput.distanceUnit); metres when absent. */
   distanceUnit?: string;
+  units?: UnitSelection;
 }
 export const formatExtension = (format: LossyFormat): '.rkt' | '.CDX1' => format === 'rkt' ? '.rkt' : '.CDX1';
 
@@ -156,14 +158,15 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       motors: input.motors, overrides: input.overrides, measured: input.measured, compInfo: input.compInfo ?? {}, notes: losses, dryRun: true,
       ...(input.distanceUnit !== undefined ? { distanceUnit: input.distanceUnit } : {}) });
     else exportCdx1({ name: input.tree.name ?? 'My Rocket', tree: input.tree,
-      motors: input.motors, overrides: input.overrides, launch: input.launch, notes: losses, dryRun: true });
+      motors: input.motors, overrides: input.overrides, launch: input.launch, notes: losses, units: input.units, dryRun: true });
   } catch (e) { refused = e instanceof Error ? e.message : String(e); }
   // Remaining loss predicates must inspect the same effective settings as the writer.
   input = { ...input,
     motors: exportIgnitions(input.tree, input.motors, input.overrides ?? {})!,
     tree: resolveFlightState(input.tree, [], null, input.overrides ?? {}, {}).tree };
   const ext = formatExtension(format);
-  const exportedEngines = format === 'cdx1' ? cdx1EngineSlots(input).map(s => s.engine) : [];
+  const engineSlots = format === 'cdx1' ? cdx1EngineSlots(input) : [];
+  const exportedEngines = engineSlots.map(s => s.engine);
   losses.push(...windProfileSaveNotes(input.launch, ext), ...motorLengthLossNotes(input.tree, ext));
   if (format === 'cdx1') {
     losses.push(...nozzleExportNotes(input.storedNozzleTree ?? input.tree, ext, exportedEngines));
@@ -315,9 +318,13 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       hardware['rasaeroHardware'] === 'railguide' ? 'RASAero rail guides' : 'RASAero launch shoes');
     for (const n of written.canShoulders) recreatedNames.set(n, 'Fin can shoulder');
     for (const [pod, part] of written.pods) {
-      recreatedNames.set(pod, part.kind === 'finCan' ? 'Fin can' : 'Boat tail pod');
-      if (part.kind === 'finCan') recreatedNames.set(part.can, 'Fin can tube');
-      else recreatedNames.set(part.boatTail, 'Boat tail');
+      if (part.kind === 'finCan') {
+        recreatedNames.set(pod, 'Fin can');
+        recreatedNames.set(part.can, 'Fin can tube');
+      } else {
+        if (written.stages.length > 1) recreatedNames.set(pod, 'Boat tail pod');
+        recreatedNames.set(part.boatTail, 'Boat tail');
+      }
     }
     written.recovery.forEach((slot, i) => {
       if (slot.eventType !== 'None') recreatedNames.set(slot.chute, i === 0 ? 'Drogue' : 'Main');
@@ -357,7 +364,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     parts(n => n['motorMount'] === true || n['caseAirframe'] === true || nonzero(n, 'motorOverhang'),
       'Motor mounts lose their identity, location, overhang and case-as-airframe setting');
     const savedMotor = (m: OrkExportMotor) => !('cdx1Omission' in m && m.cdx1Omission);
-    const launchDelayNoted = (m: OrkExportMotor) => Boolean(rasaeroManufacturerAbbrev(m.manufacturer))
+    const launchDelayNoted = (m: Pick<OrkExportMotor, 'manufacturer' | 'ignitionEvent' | 'ignitionDelay'>) => Boolean(rasaeroManufacturerAbbrev(m.manufacturer))
       && (knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic') === 'automatic' && (m.ignitionDelay ?? 0) !== 0
       && nodesOf({ components: stages.slice(-1) }).some(n => overrideFor(input.motors, n.id ?? '') === m);
     const stageMotors = stages.map(s => nodesOf({ components: [s] }).flatMap(n => {
@@ -365,42 +372,39 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       return motor && savedMotor(motor) ? [motor] : [];
     }));
     for (const m of motors.filter(savedMotor)) {
-      add(!rasaeroManufacturerAbbrev(m.manufacturer), `Motor “${noteField(m.designation)}” is omitted: its manufacturer has no supported RASAero engine abbreviation.`);
+      if (!rasaeroManufacturerAbbrev(m.manufacturer)) {
+        losses.push(`Motor “${noteField(m.designation)}” is omitted: its manufacturer has no supported RASAero engine abbreviation.`);
+        continue;
+      }
       add(m.delay !== undefined || Boolean(m.autoDelay), `Motor “${noteField(m.designation)}”: selected ejection delay (including plugged/Auto) is not kept; the reader chooses its own delay.`);
       const ignition = knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic';
-      const index = stageMotors.findIndex(ms => ms.includes(m));
-      const lower = stageMotors[index + 1]?.[0];
-      const chargeTranslated = ignition === 'ejectioncharge' && index >= 0 && index < stages.length - 1
-        && Boolean(lower && rasaeroManufacturerAbbrev(lower.manufacturer)) && Number.isFinite(lower?.delay);
+      const index = engineSlots.findIndex(slot => slot.engine && slot.motor === m);
+      const lower = engineSlots[index + 1];
+      const chargeTranslated = ignition === 'ejectioncharge' && index >= 0
+        && Boolean(lower?.engine) && Number.isFinite(lower?.motor?.delay);
       add(!launchDelayNoted(m) && !chargeTranslated && (!['automatic', 'burnout'].includes(ignition) || (ignition !== 'burnout' && (m.ignitionDelay ?? 0) !== 0)),
         `Motor “${noteField(m.designation)}”: ignition trigger/timing is not kept; only burnout-relative delays can be written for the upper two stages.`);
     }
     // Automatic is launch only on the bottom active core stage (AxialStage).
     const launchStage = stages.length - 1;
-    for (const [i, ms] of stageMotors.entries()) for (const m of ms) {
-      if (rasaeroManufacturerAbbrev(m.manufacturer) && knownIgnitionEvent(m.ignitionEvent ?? null) === 'burnout'
-        && !stageMotors.slice(i + 1).some(lower => lower.some(motor => rasaeroManufacturerAbbrev(motor.manufacturer)))) {
-        add(true, `Motor “${noteField(m.designation)}” reopens at launch with no delay because there is no exported lower engine; its burnout trigger is not kept. This can turn an unlit motor into a lit motor and change the flight. Save .ork to keep the timing.`);
-      }
-    }
-    for (let i = 0; i < launchStage; i++) for (const m of stageMotors[i]!) {
-      if (!rasaeroManufacturerAbbrev(m.manufacturer) || (knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic') !== 'automatic') continue;
+    for (let i = 0; i < launchStage; i++) {
+      const { engine, motor: m } = engineSlots[i]!;
+      if (!engine || !m || (knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic') !== 'automatic') continue;
       const below = stageMotors[i + 1] ?? [];
-      if (!stageMotors.slice(i + 1).some(ms => ms.some(lower => rasaeroManufacturerAbbrev(lower.manufacturer)))) {
+      if (!exportedEngines.slice(i + 1).some(Boolean)) {
         losses.push(`Motor “${noteField(m.designation)}” reopens at launch because there is no exported lower engine; its automatic ejection-charge trigger in the app is not kept.`);
         continue;
       }
-      add(true, `Motor “${noteField(m.designation)}” lights on the burnout of the stage below in the .CDX1, not on its ejection charge.`
-        + (below.length > 0 && below.every(lower => lower.delay === Infinity)
+      const timing = exportedEngines[i + 1]
+        ? 'lights on the burnout of the stage below in the .CDX1, not on its ejection charge.'
+        : 'waits for burnout of the stage immediately below. That stage has no exported engine, so this motor would stay unlit on reopening.';
+      losses.push(`Motor “${noteField(m.designation)}” ${timing}`
+        + (below.length > 0 && below.every(lower => lower.delay === Infinity && !lower.autoDelay)
           ? ' The lower motor is plugged, so it would not light in the app at all.' : ''));
     }
-    if (stages[2]) {
-      const bottom = nodesOf({ components: [stages[2]] });
-      add(bottom.some(n => {
-        const m = overrideFor(input.motors, n.id ?? '');
-        return m !== undefined && savedMotor(m) && !launchDelayNoted(m) && (m.ignitionDelay ?? 0) !== 0;
-      }), 'Bottom-stage ignition delay is not kept; Booster2 has no ignition-delay field.');
-    }
+    const bottom = engineSlots[2];
+    add(Boolean(bottom?.engine && bottom.motor && !launchDelayNoted(bottom.motor) && (bottom.motor.ignitionDelay ?? 0) !== 0),
+      'Bottom-stage ignition delay is not kept; Booster2 has no ignition-delay field.');
     parts(n => n.type === 'launchlug', 'Launch lugs lose placement, spacing, walls and extra instances; only the first lug’s size on each supported sustainer tube is kept, and booster lugs are omitted');
     parts(n => n.type === 'railbutton', 'Rail buttons, including their geometry and drag, are omitted');
     parts(n => (n.type as string) === 'protuberance', 'Protuberances lose placement, mass and custom Cd settings; grouped frontal areas on sustainer body tubes and two plate angles are kept, subject to rounding. Imported rail guides and launch shoes return to their hardware fields only as 90-degree flat plates with default Cd (unset or nonpositive), count 2 and positive dimensions and field values after formatting, on a written sustainer tube, fin-can tube or booster body. Each hardware field set holds one guide pair; shoe-pair areas combine');
@@ -418,7 +422,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       if (i === 0) continue;
       const event = String(stage['separationEvent'] ?? 'ejection');
       const delay = num(stage, 'separationDelay', 0);
-      const engine = stageMotors[i]!.some(m => rasaeroManufacturerAbbrev(m.manufacturer));
+      const engine = Boolean(exportedEngines[i]);
       if (event !== (engine ? 'burnout' : 'ejection') || (!engine && delay !== 0) || nonzero(stage, 'separationAltitude'))
         losses.push(`Separation ${named(stage)}: ${engine ? `${event} separation becomes burnout with ${event === 'burnout' ? delay : 0} s delay`
           : 'reopens on ejection with 0 s delay because this stage has no exported engine'}.`

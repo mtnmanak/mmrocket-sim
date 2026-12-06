@@ -1,6 +1,13 @@
 import { safeName } from './fileName.js';
 import { noteText } from './noteField.js';
 
+/** Rocket names that mean "the user never named it" (desktop default is "Rocket"). */
+export const GENERIC_ROCKET_NAMES: ReadonlySet<string> = new Set([
+  'rocket', 'new rocket', 'imported rocket', 'my rocket',
+  // Importer fallbacks for files with no <Name>.
+  'imported rocksim rocket', 'imported rasaero rocket',
+]);
+
 /** The file the design came from, or the last successful save in any design format. */
 export interface DesignFileRef {
   name: string;

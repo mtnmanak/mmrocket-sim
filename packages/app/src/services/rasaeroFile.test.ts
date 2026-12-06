@@ -16,9 +16,277 @@ import { componentsIterated } from './componentsIterated.testSupport.js';
 import { AERO_NAME, type AeroChoice } from '../prefs/aeroChoice.js';
 import { checkFormatLoss } from './formatLoss.js';
 import { resolveFlightState } from './flightState.js';
+import { MAX_DESIGN_PARTS } from '../tree/sanitize.js';
+import { planImport, resolveImportMotors } from './importApply.js';
+import { MOTOR_DB, hasMassData } from './motorDb.js';
+import { openDesignFile } from './designFile.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = (name: string) => readFileSync(join(here, '__fixtures__', name), 'utf8');
+
+describe('W2I CDX1 import and save regressions', () => {
+  const body: ComponentNode = { type: 'bodytube', id: 'body', length: 0.5, outerRadius: 0.035 };
+  const design = (...children: ComponentNode[]): RocketTree => ({ components: [{ type: 'stage', children }] });
+  const preview = (tree: RocketTree, motors: Parameters<typeof checkFormatLoss>[1]['motors'] = {}) =>
+    checkFormatLoss('cdx1', { tree, motors, launch: DEFAULT_CONDITIONS, configs: [], activeConfigId: null,
+      measured: { massKg: null, cgM: null }, flightData: {} });
+  const cdx = (parts: string, sections = '') =>
+    `<RASAeroDocument><RocketDesign>${parts}</RocketDesign>${sections}</RASAeroDocument>`;
+  const tubeXml = '<BodyTube><Length>20</Length><Diameter>4</Diameter></BodyTube>';
+
+  it('S1c-2 reports an independent fore radius lost on reopening', () => {
+    const transition: ComponentNode = { type: 'transition', name: 'Reducer', shape: 'conical',
+      foreRadius: 0.03, aftRadius: 0.02, length: 0.1 };
+    const tree = design(body, transition);
+    const back = importCdx1(exportCdx1({ name: 'Reducer test', tree }));
+    expect(back.tree.components[0]!.children![1]!['foreRadius']).toBeCloseTo(0.035, 5);
+    expect(preview(tree).losses).toContainEqual(expect.stringMatching(/Reducer.*fore radius.*30 mm.*35 mm/));
+    expect(preview(design(body, { ...transition, foreRadius: 0.035 })).losses.join(' ')).not.toMatch(/fore radius/);
+    expect(preview(design(transition, body)).losses.join(' ')).not.toMatch(/fore radius/);
+  });
+
+  it('S1c-6/S1c-g2 counts the recreated stage and lug at the CDX1 import boundary', () => {
+    const tubes = Array.from({ length: MAX_DESIGN_PARTS - 1 }, (_, i) => ({ ...body, id: `tube-${i}` }));
+    const atLimit = design(...tubes);
+    expect(preview(atLimit).losses.join(' ')).not.toMatch(/cannot reopen/);
+    expect(flatten(importCdx1(exportCdx1({ name: 'At limit', tree: atLimit })).tree.components)).toHaveLength(MAX_DESIGN_PARTS);
+    const overLimit = design(...tubes, body);
+    const withLug = design({ ...body, children: [{ type: 'launchlug', length: 0.025, outerRadius: 0.003 }] }, ...tubes.slice(1));
+    const count = (MAX_DESIGN_PARTS + 1).toLocaleString('en-US');
+    for (const tree of [overLimit, withLug]) {
+      const notes: string[] = [];
+      const xml = exportCdx1({ name: 'Over limit', tree, notes });
+      const warning = expect.stringMatching(new RegExp(`${count} parts.*cannot reopen`));
+      expect(() => importCdx1(xml)).toThrow(/parts/);
+      expect(notes).toContainEqual(warning);
+      expect(preview(tree).losses).toContainEqual(warning);
+    }
+  });
+
+  it('S1c-6/S1c-g2 counts reconstructed pods, recovery and booster geometry', () => {
+    const host: ComponentNode = { ...body, children: [
+      { type: 'parachute', deployEvent: 'apogee', diameter: 0.2 },
+      { type: 'parachute', deployEvent: 'never', diameter: 0.1 },
+      { type: 'podset', instanceCount: 1, radiusMethod: 'coaxial', children: [
+        { type: 'transition', foreRadius: 0.035, aftRadius: 0.04, length: 0.015 },
+        { type: 'bodytube', outerRadius: 0.04, length: 0.07 },
+      ] } as ComponentNode,
+      { type: 'podset', instanceCount: 1, radiusMethod: 'coaxial', position: { method: 'top', offset: 0.5 }, children: [
+        { type: 'transition', foreRadius: 0.04, aftRadius: 0.03, length: 0.08 },
+      ] } as ComponentNode,
+    ] };
+    const tree = design(host);
+    tree.components.push({ type: 'stage', children: [
+      { type: 'transition', length: 0.1, foreRadius: 0.04, aftRadius: 0.05 },
+      { ...body, id: 'booster-fore', outerRadius: 0.05 },
+      { ...body, id: 'booster-aft', outerRadius: 0.05 },
+      { type: 'transition', length: 0.1, foreRadius: 0.05, aftRadius: 0.03 },
+    ] });
+    const roundTrip = importCdx1(exportCdx1({ name: 'Recreated parts', tree }));
+    const rebuilt = flatten(roundTrip.tree.components).length;
+    expect(rebuilt).toBe(12); // Two stages, both pod assemblies, one active chute, one merged booster tube.
+    tree.components[0]!.children!.unshift(...Array.from({ length: MAX_DESIGN_PARTS + 1 - rebuilt },
+      (_, i) => ({ ...body, id: `tube-${i}` })));
+    expect(preview(tree).losses).toContainEqual(expect.stringContaining(`would import as ${(MAX_DESIGN_PARTS + 1).toLocaleString('en-US')} parts`));
+  });
+
+  it('S1c-9 round-trips distinct closely spaced Mach keys', () => {
+    const first = importCdx1(cdx(tubeXml, '<MachAlt><Item>0.90001, 1000</Item><Item>0.90002, 2000</Item></MachAlt>'));
+    const back = importCdx1(exportCdx1({ name: first.name, tree: first.tree, machAlt: first.machAlt }));
+    expect(first.machAlt).toHaveLength(2);
+    expect(back.machAlt).toEqual(first.machAlt);
+  });
+
+  it.each(['BodyTube', 'Transition', 'BoatTail', 'FinCan', 'Booster'])('S1c-13 discloses an omitted direct fin set on %s', tag => {
+    const source = cdx(tubeXml + `<${tag}><Fin><Count>3</Count></Fin><Fin><Count>5</Count></Fin></${tag}>`);
+    const opened = importCdx1(source);
+    const fins = flatten(opened.tree.components).filter(n => n.type.endsWith('finset'));
+    expect(fins.map(n => n['finCount'])).toEqual([3]);
+    const parent = flatten(opened.tree.components).find(node => node.children?.includes(fins[0]!))!;
+    expect(opened.noteTiers).toContainEqual(expect.objectContaining({
+      kind: 'I03.ignored-elements', text: expect.stringContaining(`“${parent.name!}” (design part 2): kept the first fin set and omitted 1 additional fin set`),
+    }));
+  });
+
+  it('W2I r3 S1c-13 distinguishes omitted fin sets on two generically named tubes', () => {
+    const tubeWithFins = '<BodyTube><Length>20</Length><Diameter>4</Diameter><Fin/><Fin/></BodyTube>';
+    const opened = importCdx1(cdx(tubeWithFins + tubeWithFins));
+    expect(opened.noteTiers?.filter(note => note.kind === 'I03.ignored-elements').map(note => note.text)).toEqual([
+      expect.stringContaining('“Body tube” (design part 1)'),
+      expect.stringContaining('“Body tube” (design part 2)'),
+    ]);
+  });
+
+  it('S1c-b2 names the reopened station of a recessed single-stage boat tail', () => {
+    const tree = design({ ...body, children: [{
+      type: 'podset', name: 'Recessed pod', instanceCount: 1, radiusMethod: 'coaxial', position: { method: 'top', offset: 0.4 },
+      children: [{ type: 'transition', name: 'Recessed tail', foreRadius: 0.035, aftRadius: 0.025, length: 0.1 }],
+    } as ComponentNode] });
+    expect(preview(tree).losses).toContainEqual(expect.stringMatching(/Recessed tail.*400 mm.*500 mm.*inline/));
+    const opened = importCdx1(exportCdx1({ name: 'Boat tail test', tree }));
+    expect(opened.tree.components[0]!.children!.map(n => n.type)).toEqual(['bodytube', 'transition']);
+  });
+
+  it('W2I r3 S1c-b2 describes the inline shift with a downstream fin can', () => {
+    const tail = { type: 'transition', name: 'Flush tail', foreRadius: 0.035, aftRadius: 0.025, length: 0.1 } as const;
+    const host: ComponentNode = { ...body, children: [{
+      type: 'podset', instanceCount: 1, radiusMethod: 'coaxial', position: { method: 'top', offset: 0.5 }, children: [tail],
+    } as ComponentNode] };
+    const aft: ComponentNode = { ...body, id: 'aft', outerRadius: 0.025, children: [{
+      type: 'podset', instanceCount: 1, radiusMethod: 'coaxial', position: { method: 'bottom', offset: 0 },
+      children: [{ type: 'bodytube', length: 0.2, outerRadius: 0.028 }],
+    }] };
+    expect(preview(design(host)).losses.join('\n')).not.toMatch(/places the tail inline/);
+    const tree = design(host, aft);
+    const reopened = importCdx1(exportCdx1({ name: 'Fin can test', tree }));
+    const finCan = reopened.tree.components[0]?.children?.at(-1)?.children?.find(n => n.type === 'podset');
+    expect(finCan?.['position']).toMatchObject({ method: 'bottom', offset: expect.closeTo(-0.1, 6) });
+    expect(preview(tree).losses).toContainEqual(
+      expect.stringMatching(/Flush tail.*places the tail inline.*moves the following inline airframe aft by 100 mm/));
+  });
+
+  it('W2I r2 S1c-b2 reports only the downstream shift when the saved station matches', () => {
+    const host: ComponentNode = { ...body, length: 0.100001, children: [{
+      type: 'podset', instanceCount: 1, radiusMethod: 'coaxial', position: { method: 'top', offset: 0.1 },
+      children: [{ type: 'transition', name: 'Flush tail', foreRadius: 0.035, aftRadius: 0.025, length: 0.1 }],
+    } as ComponentNode] };
+    const { losses } = preview(design(host, { ...body, id: 'aft' }));
+    expect(losses.join('\n')).not.toMatch(/Flush tail.*front moves/);
+    expect(losses).toContainEqual(expect.stringMatching(/Flush tail.*moves .*aft by 100 mm/));
+  });
+
+  it.each([0.123, 0.3048])('W2I r3 S1c-b2 compares the serialized flush-tail station for a %s m tube', length => {
+    const host: ComponentNode = { ...body, length, children: [{
+      type: 'podset', instanceCount: 1, radiusMethod: 'coaxial', position: { method: 'top', offset: length },
+      children: [{ type: 'transition', name: 'Flush tail', foreRadius: 0.035, aftRadius: 0.025, length: 0.1 }],
+    }] };
+    const staged = design(host);
+    staged.components.push({ type: 'stage', children: [{ ...body, id: 'booster' }] });
+    expect(preview(staged).losses.join('\n')).not.toMatch(/Flush tail.*front moves/);
+    const { losses } = preview(design(host, { ...body, id: 'aft' }));
+    expect(losses.join('\n')).not.toMatch(/Flush tail.*front moves/);
+    expect(losses).toContainEqual(expect.stringMatching(/Flush tail.*moves .*aft by 100 mm/));
+  });
+
+  it('S1c-b4 opens a loadable CDX1 simulation with its own mass, nozzle and stored prediction', async () => {
+    const row = MOTOR_DB.find(m => hasMassData(m) && m.diameter <= 54 && rasaeroManufacturerAbbrev(m.manufacturerAbbrev))!;
+    const sim = (engine: string, weight: number, nozzle: number, altitude: number) =>
+      `<Simulation><SustainerEngine>${engine}</SustainerEngine><SustainerLaunchWt>${weight}</SustainerLaunchWt>`
+      + `<SustainerNozzleDiameter>${nozzle}</SustainerNozzleDiameter><MaxAltitude>${altitude}</MaxAltitude></Simulation>`;
+    const source = cdx(tubeXml, '<SimulationList>' + sim('ZQ9999X  (AT)', 4, 0.5, 1000)
+      + sim(`${row.designation}  (${rasaeroManufacturerAbbrev(row.manufacturerAbbrev)})`, 8, 1.5, 2000) + '</SimulationList>');
+    const imported = importCdx1(source);
+    expect(imported.chosenConfigId).toBe('rasaero-sim-1');
+    const resolved = await resolveImportMotors(imported, async (ref) => ref.designation === 'ZQ9999X'
+      ? { note: 'unmatched engine', missing: 'database' }
+      : { note: '', motor: {
+        label: ref.designation,
+        spec: { designation: ref.designation, diameter: row.diameter / 1000, length: row.length / 1000,
+          cgX: row.length / 2000, ejectionDelay: 5, times: [0, 1], thrusts: [1, 0],
+          masses: [row.totalWeightG / 1000, row.totalWeightG / 2000] },
+        meta: { label: ref.designation, motorId: row.motorId },
+        ignition: { event: 'automatic', delay: 0 },
+      } });
+    const plan = planImport(imported, resolved, { launch: DEFAULT_CONDITIONS, text: { mass: String, length: String } });
+    const second = imported.configs[1]!;
+    const stage = plan.snapshot.tree.components[0]!;
+    expect(plan.snapshot.activeConfigId).toBe(second.id);
+    expect(Object.values(plan.snapshot.mountMotors).map(m => m.spec.designation)).toEqual([Object.values(second.motors)[0]!.designation]);
+    expect(stage['nozzleExitDiameter']).toBe(second.nozzles?.[stage.id!]);
+    expect(stage['overrideMass']).toBeCloseTo(second.stageMassOverrides![stage.id!]!.overrideMass!, 10);
+    expect(plan.note.text).toMatch(/Simulation 1 was not opened.*ZQ9999X/);
+    expect(plan.note.text).toMatch(/Simulation 2 was opened/);
+    expect(plan.note.text).toMatch(/stored prediction for simulation 2.*2000 ft/);
+    expect(plan.note.text).toMatch(/Applied from simulation 2/);
+    expect(plan.note.text).toMatch(/Nozzle exit diameter:.*from simulation 2/);
+    expect(plan.note.text).not.toMatch(/stored prediction for simulation 1|Applied from simulation 1|Applied WITH the motor still included/);
+    expect(plan.snapshot.savedConfigs[0]?.unmatched).toEqual(['ZQ9999X']);
+  });
+
+  it('W2I r2 S1c-b10 says the negative pressure reading was ignored and keeps zero quiet', () => {
+    const site = (pressure: number) => importCdx1(cdx(tubeXml, `<LaunchSite><Pressure>${pressure}</Pressure></LaunchSite>`));
+    expect(site(-2).launch?.pressureHPa).toBeNull();
+    expect(site(-2).noteTiers).toContainEqual(expect.objectContaining({
+      kind: 'I25.pressure', text: expect.stringMatching(/pressure reading was ignored.*standard pressure for the site altitude/),
+    }));
+    expect(site(0).noteTiers?.some(n => n.kind === 'I25.pressure')).toBe(false);
+  });
+
+  it('W2I r3 S1c-b10 explains the standard-temperature fallback for a rejected reading', () => {
+    const opened = importCdx1(cdx(tubeXml, '<LaunchSite><Temperature>-300</Temperature></LaunchSite>'));
+    expect(opened.launch?.temperatureC).toBeNull();
+    expect(opened.noteTiers).toContainEqual(expect.objectContaining({
+      kind: 'I25.temperature', text: expect.stringMatching(/temperature reading was ignored.*standard temperature for the site altitude/),
+    }));
+  });
+
+  it.each([true, false])('W2I r4 S1c-g1: a stored plugged delay is reported according to Auto delay (%s)', autoDelay => {
+    const tree = design(body);
+    tree.components.push({ type: 'stage', name: 'Booster', children: [{ ...body, id: 'lower', motorMount: true }] });
+    const motors: Parameters<typeof checkFormatLoss>[1]['motors'] = {
+      lower: { designation: 'Supported lower', manufacturer: 'AeroTech', diameter: 0.029, length: 0.2,
+        delay: Infinity, ...(autoDelay ? { autoDelay: true } : {}) },
+    };
+    const notes: string[] = [];
+    const xml = exportCdx1({ name: 'Charge separation test', tree, motors, notes });
+    expect(xml).toContain('<Booster1Engine>');
+    expect(xml).toContain('<Booster1SeparationDelay>0</Booster1SeparationDelay>');
+    const separationNote = autoDelay ? 'Its charge or separation delay is not kept'
+      : 'The plugged motor has no charge, so this stage would not separate';
+    expect(notes).toContainEqual(expect.stringContaining(separationNote));
+    expect(preview(tree, motors).losses).toContainEqual(expect.stringContaining(separationNote));
+    expect(notes.some(note => note.includes('The plugged motor has no charge'))).toBe(!autoDelay);
+  });
+
+  it.each([['burnout', 3], ['ejectioncharge', 3], ['ejectioncharge', Infinity]] as const)(
+    'S1c-g1 leaves an omitted upper engine without %s timing (lower delay %s)', (ignitionEvent, delay) => {
+      const tree = design({ ...body, id: 'upper', motorMount: true });
+      tree.components.push({ type: 'stage', children: [{ ...body, id: 'lower', motorMount: true }] });
+      const motors: Parameters<typeof checkFormatLoss>[1]['motors'] = {
+        upper: { designation: 'Unsupported upper', manufacturer: 'Klima', diameter: 0.018, length: 0.1,
+          delay: 3, ignitionEvent, ignitionDelay: 1.5 },
+        lower: { designation: 'Supported lower', manufacturer: 'AeroTech', diameter: 0.029, length: 0.2, delay, autoDelay: true },
+      };
+      const notes: string[] = [];
+      const xml = exportCdx1({ name: 'Timer test', tree, motors, notes });
+      expect(xml).not.toContain('<SustainerEngine>');
+      expect(xml).toContain('<SustainerIgnitionDelay>0</SustainerIgnitionDelay>');
+      expect(notes.join(' ')).not.toMatch(/Unsupported upper.*(?:charge-relative ignition|may ignite)/);
+      const { losses } = preview(tree, motors);
+      expect(losses.join(' ')).toMatch(/Unsupported upper.*omitted/);
+      expect(losses.join('\n')).not.toMatch(/Unsupported upper.*(?:charge-relative ignition|ignition trigger|may ignite)/);
+    });
+
+  it('BH-6 writes the current name and preserves the rest of Comments', () => {
+    const imported = importCdx1(cdx(tubeXml + '<Comments>\n Old &amp; name \nSecond line\nThird line</Comments>'));
+    const unchanged = importCdx1(exportCdx1({ name: imported.name, tree: imported.tree }));
+    expect(unchanged.tree.provenance?.comment).toBe(imported.tree.provenance?.comment);
+    const back = importCdx1(exportCdx1({ name: 'New & better', tree: imported.tree }));
+    expect(back.name).toBe('New & better');
+    expect(back.tree.provenance?.comment).toBe(`New & better\n${imported.tree.provenance?.comment}`);
+  });
+
+  it('W2I r2 BH-6 warns before a generic name reopens under a different filename', async () => {
+    const tree = { ...design(body), name: 'Rocket' };
+    const xml = exportCdx1({ name: tree.name, tree });
+    const opened = await openDesignFile(new TextEncoder().encode(xml).buffer, 'Old_name.CDX1', { presets: [] });
+    expect(opened.fileRocketName).toBe('Rocket');
+    expect(opened.tree.name).toBe('Old name');
+    const filenameWarning = /“Rocket”.*reopens under the filename/;
+    expect(preview(tree).losses).toContainEqual(expect.stringMatching(filenameWarning));
+    expect(preview({ ...tree, name: 'Plastic Probe' }).losses.join('\n')).not.toMatch(/reopens under the filename/);
+  });
+
+  it.each(['', ' \t '])('W2I r2 BH-6 keeps Comments byte-stable with blank name %j', name => {
+    const tree = { ...design(body), provenance: { comment: 'Old & note\nSecond line' } };
+    const first = exportCdx1({ name, tree });
+    const opened = importCdx1(first);
+    expect(opened.tree.provenance?.comment).toBe(tree.provenance.comment);
+    const second = exportCdx1({ name: opened.name, tree: opened.tree });
+    expect(second).toBe(first);
+    expect(exportCdx1({ name, tree: opened.tree })).toBe(first);
+  });
+});
 
 it.each(['', '  '])('S7b-g4 names an unnamed booster in charge-separation export notices (%j)', name => {
   const tree: RocketTree = { components: [0, 1].map(i => ({ type: 'stage', id: `s${i}`, name,

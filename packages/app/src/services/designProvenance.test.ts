@@ -161,16 +161,16 @@ it.each(['rkt', 'cdx1'] as const)('%s lists only populated provenance fields in 
   expect(checkFormatLoss(format, empty).losses.some(s => s.startsWith('Design notes'))).toBe(false);
 });
 
-it('uses RASAero native Comments verbatim and warns when they also determine the reopened rocket name', () => {
+it('writes the rocket name before existing RASAero Comments and keeps their text', () => {
   const t = tree();
   const saved = exportCdx1({ name: t.name!, tree: t });
-  expect(saved).toContain('<Comments>Measured &lt;twice&gt;\nKeep this line &amp; spaces  </Comments>');
+  expect(saved).toContain('<Comments>Notes\nMeasured &lt;twice&gt;\nKeep this line &amp; spaces  </Comments>');
   const reopened = importCdx1(saved);
-  expect(reopened.tree.provenance?.comment).toBe(provenance.comment);
-  expect(reopened.name).toBe('Measured <twice>');
+  expect(reopened.tree.provenance?.comment).toBe(`Notes\n${provenance.comment}`);
+  expect(reopened.name).toBe('Notes');
   const losses = checkFormatLoss('cdx1', { tree: t, motors: {}, launch: DEFAULT_CONDITIONS, configs: [], activeConfigId: null,
     measured: { massKg: null, cgM: null }, flightData: {} }).losses;
-  expect(losses.join(' ')).toContain('Rocket name');
+  expect(losses.join(' ')).not.toContain('Rocket name');
   const without = { ...t, provenance: undefined };
   expect(exportCdx1({ name: 'Notes', tree: without })).toContain('<Comments>Notes</Comments>');
 });

@@ -1082,7 +1082,13 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // last-readable token. Syntax/receipt only; raw spelling, repeated invalid
     // tags and nested-element regressions cover it. No threshold changed.
     // S8-b4 adds prefixed-root fallback selectors. The inventory counts selector combinators.
-    'services/rasaeroFile.ts': 281,
+    // W2I: CDX1 diagnoses changed transition radii, shifted boat tails and
+    // downstream parts, and compares the recreated count to the import cap
+    // (rasaeroFile.test). Round 2 adds Comments/filename disclosure and tests
+    // that a tail at the serialized station reports only the downstream shift.
+    // Round 3 replaces the SI comparison with formatted inch equality. Both
+    // quantized flush-tail fixtures test the boundary and retained shift note.
+    'services/rasaeroFile.ts': 285,
     // W1G r2 adds a RASAero hardware child selector for the explicit clock-angle
     // marker. The .ork round-trip test covers absent and stated zero angles.
     // S7b-b3 adds the editor's existing 1 s maximum to import and restore.
@@ -1117,7 +1123,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // The count identifies a component and is not a physical comparison.
     'services/rocksimFile.ts': 316,
     'services/rocksimMotorEvidence.ts': 3,
-    'services/formatLoss.ts': 8,
+    // W2I r4: CDX1 ignition copy names the omitted engine immediately below.
+    // formatLoss.test covers adjacent, skipped and absent lower engines. No physical threshold changed.
+    'services/formatLoss.ts': 9,
     // BH-2 adds one static explanation for the missing-charge warning.
     'services/noteExplanations.ts': 51,
     'services/motorMatch.ts': 11,

@@ -218,11 +218,16 @@ describe('M3 RASAero regressions', () => {
     for (const i of [0, 2]) {
       expect(r.configs[i]!.stageMassNotes!.join('\n')).toMatch(/Booster.*unpowered.*drag and mass/);
       expect(r.configs[i]!.stageMassNotes!.join('\n')).toMatch(/copy of the design.*delete that stage/);
-      expect(r.configNotes![r.configs[i]!.id]).toEqual(r.configs[i]!.stageMassNotes);
+      expect(r.configNotes![r.configs[i]!.id]).toEqual(expect.arrayContaining([
+        ...r.configs[i]!.stageMassNotes!,
+        expect.stringContaining(`Simulation ${i + 1} was opened`),
+        expect.stringContaining('review masses before trusting the numbers'),
+      ]));
       const caution = r.configs[i]!.stageMassNotes!.find(n => n.includes('excluded'))!;
       expect(r.noteTiers?.find(n => n.text === caution)?.kind).toBe('I12.booster-excluded');
     }
     expect(r.configs[1]!.stageMassNotes!.join('\n')).not.toContain('flies along unpowered');
+    expect(r.configNotes![r.configs[1]!.id]!.join('\n')).not.toContain('flies along unpowered');
   });
 
   it('shows the caution for an excluded middle booster even when the bottom stage is powered', () => {
