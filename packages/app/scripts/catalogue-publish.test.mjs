@@ -3,10 +3,11 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { contentHash, freezeInputs, main, planPublication, publicationSummary, readPublication, stagePublication,
+import { contentHash, freezeInputs, joinCatalogueNozzles, main, planPublication, publicationSummary, readPublication, stagePublication,
   uploadPublication, validateCheckUpdate, validateInputs, validatePreviousManifest, verifyPublication } from './catalogue-publish.mjs';
 import { FULL_FIELDS } from './fetch-motor-db.mjs';
-import { MOTORS_MAX_BYTES, CURVES_MAX_BYTES } from '../src/services/catalogueClient.ts';
+import { expectReviewedNozzleFields } from './nozzle-census.testSupport.ts';
+import { MOTORS_MAX_BYTES, CURVES_MAX_BYTES, validateCatalogueManifest } from '../src/services/catalogueClient.ts';
 
 const bundledDate = JSON.parse(readFileSync(new URL('../src/data/motors.json', import.meta.url))).generated;
 const checkedDay = days => new Date(Date.parse(bundledDate) + days * 86_400_000).toISOString().slice(0, 10);
@@ -18,6 +19,13 @@ const bytes = (doc) => Buffer.from(JSON.stringify(doc));
 const sha = (data) => createHash('sha256').update(data).digest('hex');
 const now = '2026-10-25T12:34:56.000Z';
 const commit = 'a'.repeat(40);
+const nozzlePath = 'packages/app/src/data/nozzles.json';
+const nozzleSnapshot = {
+  generated: bundledDate, catalogueGenerated: checkedDay(-1), source: 'Manufacturer drawings', rule: 'Test rule', motors: [],
+};
+const committedNozzles = (data = nozzleSnapshot) => ({ status: 0, stdout: JSON.stringify(data) });
+const readTestNozzles = () => committedNozzles();
+const joinedInput = input => ({ ...input, ...joinCatalogueNozzles(input.motorsBytes, nozzleSnapshot) });
 const env = { CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), AWS_ACCESS_KEY_ID: 'secret-id', AWS_SECRET_ACCESS_KEY: 'secret-key' };
 function inputs({ fetchedAt = '2026-10-25T00:00:00.000Z', sourceRunId = '123', generated = '2026-10-22', motors = [{ motorId: 'a', designation: 'F1', manufacturer: 'Maker' }], force = 1 } = {}) {
   return { motorsBytes: bytes({ generated, source: 'thrustcurve.org API v1', count: motors.length, fields: FULL_FIELDS, motors }),
@@ -392,7 +400,7 @@ describe('planPublication and contentHash', () => {
   });
 
   it('CAT-ORDER: emits changed=false and the file-order summary through the plan CLI', async () => {
-    const before = curveInputs({ a: [fileA, fileB] }), after = curveInputs({ a: [fileB, fileA] });
+    const before = joinedInput(curveInputs({ a: [fileA, fileB] })), after = curveInputs({ a: [fileB, fileA] });
     const dir = tmp(), out = join(dir, 'plan'), summary = join(dir, 'summary.md');
     const documents = { motors: after.motorsBytes, curves: after.curvesBytes,
       previous: bytes(manifest(planPublication(before))), 'previous-motors': before.motorsBytes,
@@ -402,7 +410,9 @@ describe('planPublication and contentHash', () => {
     });
     const stdout = vi.fn(), stderr = vi.fn(), fetchImpl = vi.fn();
     expect(await main(['plan', ...fileArgs, '--out', out, '--summary', summary, '--commit', commit,
-      '--source-run-id', after.sourceRunId, '--fetched-at', after.fetchedAt], { env: {}, stdout, stderr, fetchImpl })).toBe(0);
+      '--source-run-id', after.sourceRunId, '--fetched-at', after.fetchedAt], {
+      env: {}, stdout, stderr, fetchImpl, runCommand: readTestNozzles,
+    })).toBe(0);
     expect(stdout).toHaveBeenCalledWith(`changed=false\nsnapshot=${JSON.parse(documents.previous).current}\nupdate=true\n`);
     expect(readPublication(out).uploads).toEqual([]);
     expect(readFileSync(summary, 'utf8')).toContain('Only curve file order changed for 1 motor; nothing is published.');
@@ -1000,9 +1010,149 @@ describe('CLI main (all external dependencies faked)', () => {
     writeFileSync(motors, input.motorsBytes); writeFileSync(curves, input.curvesBytes);
     return { dir, motors, curves };
   }
+  it('keeps the reviewed nozzle data and derives coverage and size from the shipped files', () => {
+    const motorsBytes = readFileSync(new URL('../src/data/motors.json', import.meta.url));
+    const nozzles = JSON.parse(readFileSync(new URL('../src/data/nozzles.json', import.meta.url)));
+    expectReviewedNozzleFields(nozzles.motors);
+    const originals = JSON.parse(motorsBytes).motors;
+    const ids = new Set(originals.map(row => row.motorId));
+    const expected = new Map(nozzles.motors.filter(row => row.motorId && ids.has(row.motorId))
+      .map(({ motorId, provenance: _provenance, alternatives, ...row }) => [motorId, { ...row,
+        ...(alternatives ? { alternatives: alternatives.map(({ assemblyDrawing: _drawing, ...alternative }) => alternative) } : {}),
+      }]));
+
+    const joined = joinCatalogueNozzles(motorsBytes, nozzles);
+    const { nozzleData, motors } = JSON.parse(joined.motorsBytes);
+    expect(nozzleData.count).toBe(expected.size);
+    expect(joined.unusedNozzleRows).toBe(nozzles.motors.filter(row => row.motorId && !ids.has(row.motorId)).length);
+    expect(joined.motorsBytes.length).toBeLessThanOrEqual(MOTORS_MAX_BYTES);
+    expect(motors).toEqual(originals.map(row => expected.has(row.motorId) ? { ...row, nozzle: expected.get(row.motorId) } : row));
+  });
+
+  it('joins only reviewed nozzle fields from the source commit and verifies their published bytes', async () => {
+    const generated = checkedDay(1), fetchedAt = `${generated}T12:00:00Z`;
+    const input = inputs({ generated, fetchedAt, motors: [
+      { motorId: 'a', manufacturer: 'Catalogue maker', designation: 'Catalogue name' }, { motorId: 'b' },
+    ] });
+    const { dir, motors, curves } = files(input);
+    const out = join(dir, 'staged'), summary = join(dir, 'summary.md'), frozen = join(dir, 'frozen');
+    freezeInputs(input, frozen);
+    const frozenInputs = join(frozen, 'inputs.json');
+    const sourcePath = 'C:\\private\\drawing.pdf';
+    const alternative = { nozzlePartNo: 'N2', exitDiameterIn: 0.5, lomDescription: 'Alternate' };
+    const medusa = { openOuterThroats: 2, centerExitIn: 0.3 };
+    const nozzle = {
+      manufacturer: 'Nozzle maker', designation: 'Nozzle name', catalogDesignation: 'Listed name',
+      throatDiameterM: 0.01, alternatives: [alternative], medusa,
+    };
+    const unreviewed = { unreviewedField: sourcePath };
+    const { motors: _motors, ...metadata } = nozzleSnapshot;
+    const runCommand = vi.fn().mockResolvedValue(committedNozzles({ ...metadata, sourceNote: sourcePath, motors: [
+      { motorId: 'a', ...nozzle, ...unreviewed, provenance: { assemblyDrawings: [sourcePath] },
+        alternatives: [{ ...alternative, ...unreviewed, assemblyDrawing: sourcePath }], medusa: { ...medusa, ...unreviewed } },
+      { motorId: 'unknown', designation: 'Unmatched nozzle' }, { designation: 'Unkeyed nozzle' },
+    ] }));
+    const stdout = vi.fn(), stderr = vi.fn();
+    const args = ['plan', '--motors', motors, '--curves', curves, '--previous', 'none', '--out', out,
+      '--inputs', frozenInputs, '--summary', summary, '--source-run-id', input.sourceRunId, '--fetched-at', fetchedAt, '--commit', commit];
+    expect(await main(args, { stdout, stderr, runCommand, env: { GITHUB_SHA: 'b'.repeat(40) } })).toBe(0);
+    const planned = readPublication(out), [motorUpload, curveUpload] = planned.uploads;
+    const raw = JSON.parse(input.motorsBytes), joined = JSON.parse(motorUpload.bytes);
+    expect(joined).toEqual({ ...raw, source: expect.stringMatching(/manufacturer documents/),
+      fields: [...raw.fields, 'nozzle'], nozzleData: { ...metadata, count: 1 },
+      motors: [{ ...raw.motors[0], nozzle }, raw.motors[1]],
+    });
+    expect(joined.source).toContain(raw.source);
+    expect(runCommand.mock.calls.map(([, argv]) => argv)).toEqual([['show', `${commit}:${nozzlePath}`]]);
+    expect(motorUpload.bytes.toString('utf8')).not.toMatch(/private|\.pdf|provenance|assemblyDrawings?|unreviewedField/);
+    const summaryText = readFileSync(summary, 'utf8');
+    const frozenHashes = JSON.parse(readFileSync(frozenInputs, 'utf8'));
+    expect(summaryText).toMatch(/1 keyed nozzle row had no catalogue match/);
+    expect(summaryText).toContain(`Frozen input sha256: motors ${frozenHashes.motors}; curves ${frozenHashes.curves}.`);
+    expect(summaryText).toContain(`Joined candidate sha256: motors ${sha(motorUpload.bytes)}.`);
+    expect(planned.entry.motors).toMatchObject({ generated, bytes: motorUpload.bytes.length,
+      sha256: sha(motorUpload.bytes), contentSha256: contentHash(motorUpload.bytes) });
+    expect(curveUpload.bytes.equals(input.curvesBytes)).toBe(true);
+    expect(validateCatalogueManifest(manifest(planned)).id).toBe(generated);
+
+    const b = bucket();
+    await uploadPublication(out, { env, now: `${generated}T13:00:00Z`, runCommand: b.runCommand });
+    const base = 'https://example.invalid';
+    const publicFetch = (wrongMotors) => async url => {
+      const key = new URL(url).pathname.slice(1);
+      return response(key === motorUpload.key && wrongMotors ? wrongMotors : b.objects.get(key));
+    };
+    await expect(verifyPublication(out, { base, fetchImpl: publicFetch() })).resolves.toBeUndefined();
+    const tampered = bytes({ ...joined, motors: [{ ...joined.motors[0], nozzle: { ...nozzle, throatDiameterM: 0.02 } }, joined.motors[1]] });
+    expect(tampered.length).toBe(motorUpload.bytes.length);
+    await expect(verifyPublication(out, { base, fetchImpl: publicFetch(tampered), attempts: 1 })).rejects.toThrow(/sha256: .*motors.json/);
+  });
+
+  it('uses the next same-day suffix for a nozzle-only change and keeps an unchanged join', async () => {
+    const generated = checkedDay(1), fetchedAt = `${generated}T09:00:00Z`;
+    const input = inputs({ generated, fetchedAt });
+    const { dir, motors, curves } = files(input);
+    const prior = join(dir, 'previous.json'), firstOut = join(dir, 'first'), secondOut = join(dir, 'second');
+    const priorMotors = join(dir, 'previous-motors.json');
+    const args = ['plan', '--motors', motors, '--curves', curves];
+    const originalSource = ['--commit', commit, '--source-run-id', input.sourceRunId];
+    const changedSource = ['--commit', 'b'.repeat(40), '--source-run-id', '125'];
+    const stdout = vi.fn(), stderr = vi.fn();
+    const options = diameter => ({ stdout, stderr, env: {}, runCommand: vi.fn().mockResolvedValue(committedNozzles({
+      ...nozzleSnapshot, motors: [{ motorId: 'a', exitDiameterM: diameter }],
+    })) });
+    expect(await main([...args, ...originalSource, '--out', firstOut, '--previous', 'none', '--fetched-at', fetchedAt], options(0.01))).toBe(0);
+    const firstPlan = readPublication(firstOut);
+    writeFileSync(prior, bytes({ schema: 1, current: firstPlan.snapshotId, snapshots: [firstPlan.entry] }));
+    writeFileSync(priorMotors, firstPlan.uploads[0].bytes);
+    const next = [...args, '--out', secondOut, '--previous', prior, '--previous-motors', priorMotors, '--previous-curves', curves];
+    const later = [...next, '--fetched-at', `${generated}T10:00:00Z`];
+    expect(await main([...later, '--commit', commit, '--source-run-id', '124'], options(0.01))).toBe(0);
+    expect(readPublication(secondOut)).toMatchObject({ changed: false, checkedUpdate: true, snapshotId: generated, uploads: [] });
+    expect(await main([...next, ...changedSource, '--fetched-at', fetchedAt], options(0.02))).toBe(1);
+    expect(stderr.mock.calls.at(-1)[0]).toContain('is not newer');
+    expect(await main([...later, ...changedSource], options(0.02))).toBe(0);
+    const changed = readPublication(secondOut);
+    expect(changed).toMatchObject({ changed: true, snapshotId: `${generated}.2` });
+    expect(changed.entry.motors.contentSha256).not.toBe(firstPlan.entry.motors.contentSha256);
+    expect(changed.entry.curves.sha256).toBe(firstPlan.entry.curves.sha256);
+    expect(changed.entry.curves.catalogueGenerated).toBe(changed.entry.motors.generated);
+    expect(JSON.parse(changed.uploads[0].bytes).generated).toBe(generated);
+    expect(validateCatalogueManifest(manifest(changed)).id).toBe(`${generated}.2`);
+  });
+
+  it('plans a new snapshot when only nozzleData.rule changes', () => {
+    const generated = checkedDay(1);
+    const input = inputs({ generated, fetchedAt: `${generated}T09:00:00Z` });
+    const nozzles = { ...nozzleSnapshot, motors: [{ motorId: 'a', exitDiameterM: 0.01 }] };
+    const previous = joinCatalogueNozzles(input.motorsBytes, nozzles);
+    const prior = planPublication({ ...input, motorsBytes: previous.motorsBytes });
+    const revised = joinCatalogueNozzles(input.motorsBytes, { ...nozzles, rule: 'Revised rule' });
+    const next = planPublication({ ...input, motorsBytes: revised.motorsBytes, fetchedAt: `${generated}T10:00:00Z`,
+      sourceRunId: '124', previousManifest: { schema: 1, current: prior.snapshotId, snapshots: [prior.entry] },
+      previousMotorsBytes: previous.motorsBytes, previousCurvesBytes: input.curvesBytes });
+
+    expect(next).toMatchObject({ changed: true, snapshotId: `${generated}.2` });
+    expect(next.entry.motors.contentSha256).not.toBe(prior.entry.motors.contentSha256);
+    expect(next.entry.curves.sha256).toBe(prior.entry.curves.sha256);
+  });
+
+  it('applies the motors byte cap after adding nozzle data', async () => {
+    const emptyName = inputs({ motors: [{ motorId: 'a', designation: '' }] });
+    const designation = 'x'.repeat(MOTORS_MAX_BYTES - emptyName.motorsBytes.length);
+    const input = inputs({ motors: [{ motorId: 'a', designation }] });
+    expect(input.motorsBytes.length).toBe(MOTORS_MAX_BYTES);
+    const { dir, motors, curves } = files(input);
+    const out = join(dir, 'plan'), stderr = vi.fn();
+    const runCommand = vi.fn().mockResolvedValue(committedNozzles({ ...nozzleSnapshot, motors: [{ motorId: 'a', exitDiameterM: 0.01 }] }));
+    expect(await main(['plan', '--motors', motors, '--curves', curves, '--previous', 'none', '--out', out,
+      '--source-run-id', input.sourceRunId, '--fetched-at', input.fetchedAt, '--commit', commit], { env: {}, runCommand, stderr })).toBe(1);
+    expect(stderr.mock.calls.at(-1)[0]).toContain(`motors snapshot exceeds browser size limit (${MOTORS_MAX_BYTES} bytes)`);
+    expect(existsSync(out)).toBe(false);
+  });
   it('freezes, plans, emits scalars/summary, uploads and verifies through fake AWS and public fetches', async () => {
     const { dir, motors, curves } = files(), out = join(dir, 'staged'), summary = join(dir, 'summary.md'), frozen = join(dir, 'frozen');
-    const stdout = vi.fn(), stderr = vi.fn(), options = { env: { GITHUB_SHA: commit }, stdout, stderr };
+    const stdout = vi.fn(), stderr = vi.fn(), options = { env: { GITHUB_SHA: commit }, stdout, stderr, runCommand: readTestNozzles };
     expect(await main(['freeze', '--motors', motors, '--curves', curves, '--out', frozen], options)).toBe(0);
     const args = ['plan', '--source-run-id', '123', '--fetched-at', '2026-10-25T00:00:00.000Z', '--motors', motors, '--curves', curves, '--previous', 'none', '--out', out, '--summary', summary,
       '--inputs', join(frozen, 'inputs.json')];
@@ -1011,6 +1161,8 @@ describe('CLI main (all external dependencies faked)', () => {
     expect(readFileSync(summary, 'utf8')).toContain('Motors: 1');
     const b = bucket();
     expect(await main(['upload', '--plan', out], { env, now, runCommand: b.runCommand, stdout, stderr })).toBe(0);
+    const published = JSON.parse(b.objects.get('manifest.json'));
+    expect(published.source).toBe(`${manifest().source}; nozzle data curated by MMRocket Sim from manufacturer documents`);
     const fetchImpl = vi.fn(async (url) => response(b.objects.get(new URL(url).pathname.slice(1))));
     expect(await main(['verify', '--base', 'https://example.invalid', '--plan', out], { fetchImpl, stdout, stderr })).toBe(0);
     expect(stderr).not.toHaveBeenCalled();
@@ -1023,7 +1175,7 @@ describe('CLI main (all external dependencies faked)', () => {
     const { dir, motors, curves } = files(inputs({ force: 2 })), prior = join(dir, 'previous.json'), summary = join(dir, 'summary.md');
     const old = inputs(); writeFileSync(prior, bytes(manifest()));
     const stdout = vi.fn(), stderr = vi.fn(), out = join(dir, 'staged');
-    const options = { stdout, stderr, env: { GITHUB_SHA: commit }, sleep: vi.fn(), delayMs: 0 };
+    const options = { stdout, stderr, env: { GITHUB_SHA: commit }, sleep: vi.fn(), delayMs: 0, runCommand: readTestNozzles };
     const args = ['plan', '--source-run-id', '123', '--fetched-at', '2026-10-25T00:00:00.000Z', '--motors', motors, '--curves', curves, '--previous', prior, '--out', out, '--summary', summary];
     const fetchImpl = vi.fn().mockResolvedValueOnce(response(old.motorsBytes)).mockResolvedValueOnce(response(old.curvesBytes));
     expect(await main(args, { ...options, fetchImpl })).toBe(0);
@@ -1091,45 +1243,51 @@ describe('CLI main (all external dependencies faked)', () => {
   });
 
   it('T1: --commit overrides a different runner GITHUB_SHA and validates exact lower-case SHA', async () => {
-    const { dir, motors, curves } = files(), stderr = vi.fn(), runCommand = vi.fn();
+    const { dir, motors, curves } = files(), stderr = vi.fn(), runCommand = vi.fn().mockResolvedValue(committedNozzles());
     const args = ['plan', '--source-run-id', '123', '--source-attempt', '2', '--fetched-at', '2026-10-25T00:00:00Z',
       '--motors', motors, '--curves', curves, '--previous', 'none', '--out', join(dir, 'out'), '--commit', commit];
     expect(await main(args, { env: { GITHUB_SHA: 'b'.repeat(40) }, runCommand, stdout: vi.fn(), stderr })).toBe(0);
-    expect(runCommand).not.toHaveBeenCalled();
+    expect(runCommand.mock.calls.map(([, argv]) => argv)).toEqual([['show', `${commit}:${nozzlePath}`]]);
     expect(readPublication(join(dir, 'out')).entry).toMatchObject({ commit, sourceAttempt: '2' });
     for (const bad of ['abc123', 'A'.repeat(40), 'a'.repeat(39), 'a'.repeat(41), '../main', '']) {
       expect(await main([...args.slice(0, -1), bad], { env: { GITHUB_SHA: commit }, stderr })).toBe(1);
     }
+    runCommand.mockResolvedValueOnce({ status: 128 });
+    expect(await main(args, { env: {}, runCommand, stderr })).toBe(1);
+    expect(stderr.mock.calls.at(-1)[0]).toContain('Cannot read committed nozzle snapshot');
   });
 
   it('T6: retries previous snapshot transport/HTTP/hash failures with bounded fetch signals before UNAVAILABLE', async () => {
-    const old = inputs(), { dir, motors, curves } = files(old), prior = join(dir, 'prior.json'), summary = join(dir, 'summary.md');
-    writeFileSync(prior, bytes(manifest()));
+    const old = joinedInput(inputs()), { dir, motors, curves } = files(), prior = join(dir, 'prior.json'), summary = join(dir, 'summary.md');
+    writeFileSync(prior, bytes(manifest(planPublication(old))));
     const args = ['plan', '--source-run-id', '124', '--source-attempt', '1', '--fetched-at', '2026-10-26T00:00:00Z',
       '--motors', motors, '--curves', curves, '--previous', prior, '--out', join(dir, 'out'), '--summary', summary, '--commit', commit];
     const fetchImpl = vi.fn().mockRejectedValueOnce(new Error('transport')).mockResolvedValueOnce(response('', 503))
       .mockResolvedValueOnce(response(old.motorsBytes)).mockResolvedValueOnce(response(old.curvesBytes));
     const sleep = vi.fn(), stderr = vi.fn(), stdout = vi.fn();
-    expect(await main(args, { env: {}, fetchImpl, sleep, delayMs: 0, attempts: 3, stderr, stdout })).toBe(0);
+    const options = { env: {}, sleep, delayMs: 0, attempts: 3, stderr, stdout, runCommand: readTestNozzles };
+    expect(await main(args, { ...options, fetchImpl })).toBe(0);
     expect(sleep.mock.calls).toEqual([[0], [0]]);
     expect(readPublication(join(dir, 'out')).changed).toBe(false);
     expect(readFileSync(summary, 'utf8')).not.toContain('UNAVAILABLE');
     for (const [, options] of fetchImpl.mock.calls) expect(options.signal).toBeInstanceOf(AbortSignal);
     const fail = vi.fn().mockResolvedValue(response('', 503)); sleep.mockClear();
-    expect(await main(args, { env: {}, fetchImpl: fail, sleep, delayMs: 0, attempts: 3, stderr, stdout })).toBe(0);
+    expect(await main(args, { ...options, fetchImpl: fail })).toBe(0);
     expect(fail).toHaveBeenCalledTimes(6); expect(sleep).toHaveBeenCalledTimes(4);
     expect(readFileSync(summary, 'utf8')).toContain('UNAVAILABLE');
   });
 
   it('T6/T7: CLI replay says already published and upload summary records the final suffix', async () => {
-    const input = { ...inputs(), sourceAttempt: '1' }, plan = planPublication(input);
+    const input = { ...inputs(), sourceAttempt: '1' }, joined = joinedInput(input), plan = planPublication(joined);
     const { dir, motors, curves } = files(input), prior = join(dir, 'prior.json'), summary = join(dir, 'summary.md');
+    const priorMotors = join(dir, 'prior-motors.json');
+    writeFileSync(priorMotors, joined.motorsBytes);
     writeFileSync(prior, bytes({ schema: 1, current: plan.snapshotId, snapshots: [plan.entry] }));
     const args = ['plan', '--source-run-id', input.sourceRunId, '--source-attempt', '1', '--fetched-at', input.fetchedAt,
       '--commit', commit, '--motors', motors, '--curves', curves, '--previous', prior, '--out', join(dir, 'replay'),
-      '--previous-motors', motors, '--previous-curves', curves];
+      '--previous-motors', priorMotors, '--previous-curves', curves];
     const stdout = vi.fn(), stderr = vi.fn();
-    expect(await main(args, { env: {}, stdout, stderr })).toBe(0);
+    expect(await main(args, { env: {}, stdout, stderr, runCommand: readTestNozzles })).toBe(0);
     expect(stderr).toHaveBeenCalledWith('already published as 2026-10-22');
     expect(stdout).toHaveBeenCalledWith('changed=false\nsnapshot=2026-10-22\nupdate=false\n');
     const b = bucket([[plan.uploads[0].key, bytes({ orphan: true })]]);
@@ -1153,9 +1311,10 @@ describe('CLI main (all external dependencies faked)', () => {
   it('can determine commit via injected read-only git, and returns failure when it cannot', async () => {
     const { dir, motors, curves } = files(), stderr = vi.fn();
     const args = ['plan', '--source-run-id', '123', '--fetched-at', '2026-10-25T00:00:00.000Z', '--motors', motors, '--curves', curves, '--previous', 'none', '--out', join(dir, 'plan')];
-    const runCommand = vi.fn().mockResolvedValue({ status: 0, stdout: `${commit}\n` });
+    const runCommand = vi.fn().mockResolvedValueOnce({ status: 0, stdout: `${commit}\n` }).mockResolvedValueOnce(committedNozzles());
     expect(await main(args, { env: {}, runCommand, stdout: vi.fn(), stderr })).toBe(0);
     expect(runCommand).toHaveBeenCalledWith('git', ['rev-parse', 'HEAD'], { env: {} });
+    expect(runCommand.mock.calls[1][1]).toEqual(['show', `${commit}:${nozzlePath}`]);
     expect(readPublication(join(dir, 'plan')).entry.commit).toBe(commit);
     expect(await main(args, { env: {}, runCommand: vi.fn().mockResolvedValue({ status: 1 }), stderr })).toBe(1);
     expect(stderr.mock.calls.at(-1)[0]).toContain('Cannot determine commit');

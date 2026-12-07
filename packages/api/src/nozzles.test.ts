@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { expectReviewedNozzleFields } from '../../app/scripts/nozzle-census.testSupport.js';
 import data from '../../app/src/data/nozzles.json';
 import { nozzleData } from '../../app/src/services/nozzleData.js';
 import * as headless from '../../app/src/headless/index.js';
@@ -45,21 +46,8 @@ it('serves all keyed rows, preserving their fields and units while stripping pri
 
 it('requires explicit review of every bundled row and nested field', async () => {
   // The equality test above catches omissions. This census also catches an unreviewed field that leaks through.
-  const rowFields = new Set([
-    'motorId', 'manufacturer', 'designation', 'catalogDesignation', 'commonName', 'caseFamily', 'docFamily',
-    'casingDiameterMm', 'nozzlePartNo', 'exitDiameterM', 'exitDiameterIn', 'throatDiameterM', 'throatDiameterIn',
-    'exitSource', 'exitConfidence', 'confidenceNote', 'throatVariants', 'exitAmbiguous', 'exitPickedBy',
-    'alternatives', 'medusa', 'customExitNote', 'provenance',
-  ]);
-  const alternativeFields = new Set(['nozzlePartNo', 'exitDiameterM', 'exitDiameterIn', 'throatDiameterM', 'lomDescription', 'assemblyDrawing']);
-  const medusaFields = new Set(['openOuterThroats', 'outerCountAssumed', 'centerExitIn', 'outerExitIn', 'centerThroatIn', 'outerThroatIn']);
-  const unreviewedFields = (rows: readonly object[], reviewed: Set<string>) =>
-    [...new Set(rows.flatMap(Object.keys))].filter(field => !reviewed.has(field));
-
   expect((await fetchNozzles()).status).toBe(200);
-  expect(unreviewedFields(data.motors, rowFields)).toEqual([]);
-  expect(unreviewedFields(data.motors.flatMap(row => row.alternatives ?? []), alternativeFields)).toEqual([]);
-  expect(unreviewedFields(data.motors.flatMap(row => row.medusa ? [row.medusa] : []), medusaFields)).toEqual([]);
+  expectReviewedNozzleFields(data.motors);
 });
 
 it.each([
