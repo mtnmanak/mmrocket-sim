@@ -241,7 +241,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
   const reportedMotor = open ? reportedLaunchMotor(run) : '';
   const motorMetadataLabel = (label: string) => scopedMetadata && !reportedMotor
     ? `${label} (reported motor)` : label;
-  const limits = normalizeFlightAdvisories(run.advisoryLimits);
+  const limits = normalizeFlightAdvisories(run.advisoryLimits, { recorded: true });
   const limitQuantity = (kind: 'velocity' | 'altitude', value: number) =>
     noticeQuantity(kind, value, prefs.units, { digits: 3, otherDigits: 3, grouped: true });
   const railLine = railNeededLine(run.railProfile, SAFETY.minRodExitVelocity, len, vel, run.launchGuideReason,

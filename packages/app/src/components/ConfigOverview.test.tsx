@@ -47,6 +47,29 @@ it('S3c-b3 mounts one page per axis only while All configurations is open', () =
   } finally { act(() => root.unmount()); }
 });
 
+it('S3c-g3 sorts across pages and keeps the original numbers for duplicate names', () => {
+  const host = document.createElement('div'), root = createRoot(host);
+  const names = ['Zulu', 'Alpha', ...Array.from({ length: 14 }, (_, i) => `Flight ${i + 1}`), 'Alpha'];
+  const configs: SavedConfig[] = names.map((name, index) => ({
+    id: String(index), name, isDefault: index === 0, motors: {},
+  }));
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ configurationSort: 'name' }));
+  try {
+    act(() => root.render(<PrefsProvider><ConfigOverview tree={{ components: [] }} configs={configs}
+      activeConfigId={null} onApply={noop} onShowPart={noop} /></PrefsProvider>));
+    showGrid(host);
+    const labels = () => [...host.querySelectorAll('tbody th button')].map(button => button.getAttribute('aria-label'));
+    expect(labels()).toHaveLength(16);
+    expect(labels().slice(0, 2)).toEqual(['Apply Alpha — configuration 2', 'Apply Alpha — configuration 17']);
+    const page = host.querySelector<HTMLSelectElement>('[aria-label="Configuration page"]')!;
+    act(() => { page.value = '1'; page.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(labels()).toEqual(['Apply Zulu — configuration 1']);
+  } finally {
+    act(() => root.unmount());
+    localStorage.removeItem('online-openrocket.prefs.v1');
+  }
+});
+
 it.each(['', '   '])('J4 r4 names blank configuration headers and navigation (%j)', name => {
   const host = document.createElement('div'), root = createRoot(host);
   const tree: FlightTree = { components: [{ type: 'stage', id: 's', children: [

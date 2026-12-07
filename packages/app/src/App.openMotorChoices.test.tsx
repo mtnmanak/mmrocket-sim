@@ -18,6 +18,8 @@ import { resolveImportMotors } from './services/importApply.js';
 import { sessionDebugLog } from './services/sessionDebugLog.js';
 import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './services/motorDb.js';
 import { matchImportedMotor } from './services/motorMatch.js';
+import * as motorMatch from './services/motorMatch.js';
+import { testMotor } from './services/autoDelay.testSupport.js';
 import { defaultTree, motorMounts } from './tree/treeModel.js';
 import type { ComponentProps } from 'react';
 import type { BatchSimulate } from './components/BatchSimulate.js';
@@ -108,7 +110,7 @@ it('BH-3 Motor Picker keeps a class 38 motor out of ordinary Browser results at 
   } finally { useCatalogue.mockRestore(); }
 }, 30_000);
 
-it('H1 closes a batch dialog opened while a replacement design is loading', async () => {
+it.each(['Batch', 'Scale'])('closes a %s dialog opened while a replacement design is loading', async dialog => {
   await act(async () => root.unmount());
   localStorage.setItem(sessionKey, JSON.stringify({ tree: defaultTree(), launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now() }));
   root = createRoot(host);
@@ -123,12 +125,70 @@ it('H1 closes a batch dialog opened while a replacement design is loading', asyn
   await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
   if (button('Open without saving')) await act(async () => button('Open without saving').click());
   await waitFor(() => started);
-  await act(async () => button('Motors & Configuration').click());
-  await act(async () => button('Batch simulate motors…').click());
+  if (dialog === 'Batch') {
+    await act(async () => button('Motors & Configuration').click());
+    await act(async () => button('Batch simulate motors…').click());
+  } else {
+    await act(async () => button('⤢ Scale…').click());
+    const tube = () => host.querySelector<HTMLSelectElement>('#scale-tube');
+    await waitFor(() => !!tube()?.options[1]);
+    await act(async () => {
+      tube()!.value = tube()!.options[1]!.value;
+      tube()!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(tube()?.value).not.toBe('');
+  }
   expect(host.querySelector('[role="dialog"]')).not.toBeNull();
   await act(async () => release());
   await waitFor(() => stored().tree.name === 'Replacement');
   expect(host.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it('W3C r2 S3c-3 holds Launch across views while a Quick pick replaces a loaded motor', async () => {
+  await act(async () => root.unmount());
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!;
+  const initial = testMotor(false, 5);
+  initial.spec.diameter = 0.018;
+  localStorage.setItem(sessionKey, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION,
+    savedAt: Date.now(), mountMotors: { [mount.id!]: initial } }));
+  let reject!: (error: Error) => void;
+  const load = vi.spyOn(motorMatch, 'loadCatalogueMotor').mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  const click = async (label: string) => { await act(async () => button(label).click()); };
+  const launch = (selector: string) => host.querySelector<HTMLButtonElement>(selector)!;
+  try {
+    root = createRoot(host);
+    await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
+    await click('Motors & Configuration');
+    const select = [...host.querySelectorAll('label')].find(label => label.textContent === 'Quick picks')!
+      .control as HTMLSelectElement;
+    const replacement = [...select.options].find(option => option.value && !option.selected)!;
+    expect(launch('.vitals-launch').disabled).toBe(false);
+    await act(async () => {
+      select.value = replacement.value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(load).toHaveBeenCalledOnce();
+    expect(launch('.vitals-launch').disabled).toBe(true);
+    expect(launch('.vitals-launch').title).toContain('motor to finish loading');
+    await click('Fly');
+    expect(launch('.fly-launch').disabled).toBe(true);
+    expect(launch('.fly-launch').title).toContain('motor to finish loading');
+    const flyStatus = launch('.fly-launch').nextElementSibling?.textContent;
+    await click('Motors & Configuration');
+    const panel = launch('.panel .launch-btn');
+    expect(panel).not.toBeNull();
+    expect(host.querySelector('.fly-launch')).toBeNull();
+    expect(panel.disabled).toBe(true);
+    expect(panel.title).toContain('motor to finish loading');
+    expect(panel.nextElementSibling?.textContent ?? '').toContain('motor to finish loading');
+    expect(flyStatus ?? '').toContain('motor to finish loading');
+    await act(async () => reject(new Error('test curve unavailable')));
+    expect(panel.disabled).toBe(false);
+    expect(panel.parentElement?.textContent).not.toContain('motor to finish loading');
+  } finally {
+    load.mockRestore();
+  }
 });
 
 vi.mock('./services/importApply.js', async importOriginal => {

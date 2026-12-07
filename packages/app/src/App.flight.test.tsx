@@ -1101,7 +1101,7 @@ describe('motor relabeling preserves flight state', () => {
     expect(history!.hasChartsFor?.(run)).toBe(false);
   }, 30000);
 
-  it('S7b-b2 r3 uses a matching flight apogee for recovery sizing', async () => {
+  it('S7b-b2 r3 uses recorded openings from a matching flight for recovery sizing', async () => {
     const starter = defaultTree();
     const mount = motorMounts(starter)[0]!;
     const body = starter.components[0]!.children!.find(n => n.type === 'bodytube')!;
@@ -1119,8 +1119,9 @@ describe('motor relabeling preserves flight state', () => {
     await waitFor(() => runs() === 1, 'the recovery flight');
     await openHistory(host);
     expect(history!.runs[0]!.maxAltitude).toBeGreaterThan(30);
+    expect(history!.runs[0]!.deployments).toContainEqual(expect.objectContaining({ sourceId: 'higher', isLanding: false }));
     await openTab(host, 'Design');
-    expect(sizing()).toContain('expected to open earlier and stay out (Higher chute)');
+    expect(sizing()).toContain('opened earlier in the matching flight (Higher chute)');
     await openTab(host, 'Results');
     await openHistory(host);
     await act(async () => { history!.onRunsChange([{ ...history!.runs[0]!, designKey: 'old-design' }]); });

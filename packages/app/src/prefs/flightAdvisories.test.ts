@@ -24,3 +24,14 @@ describe('optional flight advice preferences (N007/N010)', () => {
       armingAltitudeM: 100, armingCautionBandM: -2, extra: 5 })).toEqual({ maxMach: 1, armingAltitudeM: 100 });
   });
 });
+
+describe('recorded flight limits (review of the W3C merge)', () => {
+  it('keeps a finite threshold a saved flight recorded above the new editing caps', () => {
+    const recorded = { armingAltitudeM: 2_000_000, armingCautionBandM: 100, maxMach: 150 };
+    // Editable preferences drop it, so a corrupt value cannot arm a new threshold…
+    expect(normalizeFlightAdvisories(recorded)).toEqual({ armingCautionBandM: 100 });
+    // …but a flight record keeps what the flight was judged against.
+    expect(normalizeFlightAdvisories(recorded, { recorded: true })).toEqual(recorded);
+    expect(normalizeFlightAdvisories({ armingAltitudeM: Infinity, maxMach: 0 }, { recorded: true })).toBeUndefined();
+  });
+});

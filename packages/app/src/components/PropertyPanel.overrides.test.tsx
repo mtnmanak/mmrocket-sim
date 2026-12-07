@@ -98,6 +98,22 @@ const boxFor = (quantity: string): HTMLInputElement =>
 // ignored. el.click() toggles and dispatches the way a real click does.
 const click = (el: HTMLInputElement) => act(() => { el.click(); });
 
+it.each([
+  [{ id: 'tube', type: 'bodytube', density: 680, materialName: 'Cardboard' }, 'Material density', '0'],
+  [{ id: 'fins', type: 'trapezoidfinset', overrideCD: 0.4 }, 'Drag coefficient (Cd) override — per fin', '1e308'],
+] as const)('refuses a %s numeric edit that cannot be flown as entered', (node, label, draft) => {
+  mount(node as ComponentNode);
+  const input = [...host.querySelectorAll<HTMLInputElement>('input')].find(i =>
+    i.getAttribute('aria-label') === label || [...(i.labels ?? [])].some(l => l.textContent?.startsWith(label)))!;
+  act(() => input.focus());
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, draft);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(input.getAttribute('aria-invalid')).toBe('true');
+  expect(patches).toEqual([]);
+});
+
 beforeEach(() => {
   localStorage.clear();
   patches = [];

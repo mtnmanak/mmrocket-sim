@@ -87,6 +87,50 @@ function storageDouble() {
 }
 
 describe('C-A2 recent storage transactions', () => {
+  it('W3C r2 saves distinct Recent revisions without crypto.randomUUID', async () => {
+    storageDouble();
+    vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    const name = 'LAN.ork';
+    expect(await rememberRecentDesign(name, Uint8Array.of(1).buffer)).toBeNull();
+    const [first] = await listRecentDesigns();
+    expect(first?.revision).toEqual(expect.any(String));
+    expect(await rememberRecentDesign(name, Uint8Array.of(2).buffer)).toBeNull();
+    const [current] = await listRecentDesigns();
+    expect(current?.revision).not.toBe(first!.revision);
+    expect(await recentDesignFile(name, first!)).toBe('changed');
+    expect(await recentDesignFile(name, current!)).toBeInstanceOf(File);
+  });
+
+  it('S3c-b4 never opens replacement bytes for a stale row, even after Clear and a same-size save in the same millisecond', async () => {
+    storageDouble();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1234);
+    try {
+      const name = 'Rocket.ork';
+      await rememberRecentDesign(name, Uint8Array.of(1).buffer);
+      const [row] = await listRecentDesigns();
+      await clearRecentDesigns();
+      await rememberRecentDesign(name, Uint8Array.of(2).buffer);
+      expect(await recentDesignFile(name, row!)).toBe('changed');
+      const [updated] = await listRecentDesigns();
+      expect(updated).toMatchObject({ name, openedAt: row!.openedAt, size: row!.size });
+      const file = await recentDesignFile(name, updated!);
+      expect(file).toBeInstanceOf(File);
+      expect(new Uint8Array(await (file as File).arrayBuffer())).toEqual(Uint8Array.of(2));
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('opens a legacy row without a revision and refuses it after a new save', async () => {
+    const storage = storageDouble();
+    const name = 'legacy.ork';
+    storage.rows.set(name, entry(name, 1, 1));
+    const [row] = await listRecentDesigns();
+    expect(await recentDesignFile(name, row!)).toBeInstanceOf(File);
+    await rememberRecentDesign(name, Uint8Array.of(2).buffer);
+    expect(await recentDesignFile(name, row!)).toBe('changed');
+  });
+
   it.each(['reference.zip', 'reference'])('retains and reopens a successfully imported %s with its original bytes and name', async name => {
     storageDouble();
     const fixture = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '__fixtures__', 'reference.ork'));
@@ -96,7 +140,7 @@ describe('C-A2 recent storage transactions', () => {
     expect(opened.tree.components).toHaveLength(1);
 
     expect(await rememberRecentDesign(name, bytes)).toBeNull();
-    expect(await listRecentDesigns()).toEqual([{ name, openedAt: expect.any(Number), size: bytes.byteLength }]);
+    expect(await listRecentDesigns()).toEqual([{ name, openedAt: expect.any(Number), size: bytes.byteLength, revision: expect.any(String) }]);
     const file = await recentDesignFile(name);
     expect(file?.name).toBe(name);
     const retained = await file!.arrayBuffer();
@@ -115,7 +159,7 @@ describe('C-A2 recent storage transactions', () => {
     const storage = storageDouble();
     const bytes = new TextEncoder().encode('original café <&>\nbytes').buffer;
     expect(await rememberRecentDesign('same.ork', bytes)).toBeNull();
-    expect(await listRecentDesigns()).toEqual([{ name: 'same.ork', openedAt: expect.any(Number), size: bytes.byteLength }]);
+    expect(await listRecentDesigns()).toEqual([{ name: 'same.ork', openedAt: expect.any(Number), size: bytes.byteLength, revision: expect.any(String) }]);
     const file = await recentDesignFile('same.ork');
     expect(file?.name).toBe('same.ork');
     expect(new Uint8Array(await file!.arrayBuffer())).toEqual(new Uint8Array(bytes));
@@ -161,7 +205,7 @@ describe('C-A2 recent storage transactions', () => {
     const storage = storageDouble();
     storage.rows.set('invalid.ork', { name: 'invalid.ork', bytes: 'bad', openedAt: 1 });
     expect(await rememberRecentDesign('invalid.ork', new ArrayBuffer(4))).toBeNull();
-    expect((await listRecentDesigns())).toEqual([{ name: 'invalid.ork', openedAt: expect.any(Number), size: 4 }]);
+    expect((await listRecentDesigns())).toEqual([{ name: 'invalid.ork', openedAt: expect.any(Number), size: 4, revision: expect.any(String) }]);
   });
   it('still evicts readable copies past the cap, and leaves the kept ones untouched', async () => {
     const storage = storageDouble();

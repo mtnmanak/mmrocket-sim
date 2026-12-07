@@ -1,5 +1,5 @@
 import { expect } from 'vitest';
-import type { FreshSimRun } from './simReport.js';
+import type { DeploymentReport, FreshSimRun } from './simReport.js';
 
 /**
  * A run with its wall-clock and random fields set aside, for comparing two
@@ -22,8 +22,8 @@ export function comparable(run: FreshSimRun) {
 /**
  * `comparable`, less the fields that carry a node id: the design, motor-set,
  * whole-set and per-mount motor-data keys, and each delay row's mount id.
- * Recovery-event ids are renumbered while preserving their relationships and
- * every event payload. Ids are minted per parse (treeModel's freshId, a
+ * Recovery-event and deployment ids are renumbered while preserving their
+ * relationships and every payload. Ids are minted per parse (treeModel's freshId, a
  * module-level counter), so two parses of the same bytes number the
  * same parts differently — this is how a run from `simulateFile` (its own
  * parse) is compared with one from another parse of the same file. Every other
@@ -40,14 +40,20 @@ export function idFree(run: FreshSimRun) {
     if (!ids.has(id)) ids.set(id, ids.size);
     return ids.get(id)!;
   };
+  const renumberDeployment = (deployment: DeploymentReport) => ({
+    ...deployment,
+    ...(deployment.sourceId === undefined ? {} : { sourceId: renumber(deployment.sourceId) }),
+  });
   return {
     ...rest,
     // J1 Launch also freezes loadout evidence. Preserve every field while
     // normalizing per-parse ids with the same map used by recovery events.
     ...(rest.batchMounts ? { batchMounts: rest.batchMounts.map(m => ({ ...m, mountId: renumber(m.mountId) })) } : {}),
     ...(delayMountId ? { delayMountId: renumber(delayMountId) } : {}),
+    deployments: rest.deployments.map(renumberDeployment),
     ...(rest.branches ? { branches: rest.branches.map(branch => ({ ...branch,
       ...(branch.stageId === undefined ? {} : { stageId: renumber(branch.stageId) }),
+      deployments: branch.deployments.map(renumberDeployment),
     })) } : {}),
     ...(rest.recoveryEvents ? { recoveryEvents: rest.recoveryEvents.map((event) => ({
       ...event,

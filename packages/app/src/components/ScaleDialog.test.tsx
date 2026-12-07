@@ -150,6 +150,23 @@ afterEach(() => {
 });
 
 describe('ScaleDialog', () => {
+  it('S3b-b1 greys out a standard bore that puts the cluster through the airframe', async () => {
+    const design: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', id: 'body', length: 0.2, outerRadius: 0.016, thickness: 0.001, children: [
+        { type: 'innertube', id: 'mount', motorMount: true, outerRadius: 0.0055,
+          thickness: 0.0005, length: 0.1, cluster: '4-ring', clusterScale: 1 },
+      ] },
+    ] }] };
+    await render({}, design);
+    type(numberInputs()[0]!, '2');
+    const mount = host.querySelector<HTMLSelectElement>('#mount-size-mount')!;
+    expect(mount.querySelector<HTMLOptionElement>('option[value="c29"]')?.disabled).toBe(true);
+    expect(mount.querySelector<HTMLOptionElement>('option[value="c18"]')?.disabled).toBe(false);
+    act(() => { mount.value = 'c29'; mount.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(applyButton().disabled).toBe(true);
+    expect(applied).toBeNull();
+  });
+
   it('accepts a positive custom mount bore below 1 mm when the scaled bay permits it', async () => {
     const design = tree();
     design.components[0]!.children![1]!['outerRadius'] = 0.012;

@@ -2,7 +2,7 @@ import { editProfileSurface, kernelWindProfile } from './windProfile.js';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from '../components/LaunchPanel.js';
 import {
-  applyProposal, beforeOf, carrySigmaEstimate, fieldProvenance, staleness, undoApply, validWeatherSnapshot,
+  applyProposal, beforeOf, carrySigmaEstimate, fieldProvenance, sigmaEstimateForWeather, staleness, undoApply, validWeatherSnapshot,
   withSigmaEstimate,
   type WeatherSnapshot,
 } from './weatherSnapshot.js';
@@ -134,7 +134,8 @@ describe('undoApply', () => {
   // the record, and Undo reads it like any applied field's.
   it('puts back a σ the gust chip wrote from this weather, unless it was edited since', () => {
     const s = withSigmaEstimate(snap(), 2, 0.7);
-    expect(s.sigmaEstimate).toEqual({ applied: 2, before: 0.7 });
+    expect(s.sigmaEstimate).toEqual({ applied: 2, before: 0.7,
+      origin: { endpoint: 'forecast', windSpeedMs: 5, windGustMs: 11 } });
     const withSigma = { ...applied(), windStdDev: 2 };
     expect(undoApply(withSigma, s)).toEqual(HOT_PAD);
     // Edited since: the user's newer decision stays, as for any field.
@@ -148,13 +149,25 @@ describe('undoApply', () => {
 });
 
 describe('carrySigmaEstimate', () => {
+  it('S3c-10 carries Undo but records when the estimate came from another wind pair', () => {
+    const first = withSigmaEstimate(snap(), 2, 0.7);
+    const next = snap({ fetched: { ...first.fetched, windSpeedMs: 6, windGustMs: 12 } });
+    const carried = carrySigmaEstimate(first, next, { windStdDev: 2 });
+    expect(carried.sigmaEstimate).toEqual(first.sigmaEstimate);
+    expect(sigmaEstimateForWeather(carried)).toBeUndefined();
+    expect(validWeatherSnapshot(carried)?.sigmaEstimate).toEqual(carried.sigmaEstimate);
+    expect(undoApply({ ...DEFAULT_CONDITIONS, windStdDev: 2 }, carried).windStdDev).toBe(0.7);
+  });
+
   // Claim check of the v0.140 notes: a second Apply replaced the record, the
   // receipt went with it, and Undo left σ at the chip's estimate unexplained.
   it('keeps the gust chip\'s receipt through a second Apply while σ still holds the estimate', () => {
     const first = withSigmaEstimate(snap(), 2, 0.7);
     const second = snap({ retrievedAt: '2026-09-23T09:00:00.000Z' });
     const carried = carrySigmaEstimate(first, second, { windStdDev: 2 });
-    expect(carried.sigmaEstimate).toEqual({ applied: 2, before: 0.7 });
+    expect(carried.sigmaEstimate).toEqual(first.sigmaEstimate);
+    expect(sigmaEstimateForWeather(carried)).toBe(2);
+    expect(sigmaEstimateForWeather({ ...carried, endpoint: 'archive' })).toBeUndefined();
     // And Undo on the second record then puts σ back to what it held before the chip.
     expect(undoApply({ ...HOT_PAD, windStdDev: 2 }, carried).windStdDev).toBe(0.7);
   });
@@ -165,7 +178,7 @@ describe('carrySigmaEstimate', () => {
     expect(carrySigmaEstimate(snap(), snap(), { windStdDev: 2 }).sigmaEstimate).toBeUndefined();
     expect(carrySigmaEstimate(null, snap(), { windStdDev: 2 }).sigmaEstimate).toBeUndefined();
     const own = withSigmaEstimate(snap(), 3, 2);
-    expect(carrySigmaEstimate(first, own, { windStdDev: 2 }).sigmaEstimate).toEqual({ applied: 3, before: 2 });
+    expect(carrySigmaEstimate(first, own, { windStdDev: 2 }).sigmaEstimate).toEqual(own.sigmaEstimate);
   });
 });
 

@@ -9,6 +9,8 @@ import type { FlightTree } from '../model/design.js';
 import { preservedSimulationExtensions } from './orkExtensions.js';
 import { currentXmlParser, browserXmlParser, setXmlParser } from './xmlParse.js';
 import { BASE_DRAG_DECLARATION } from './baseDragImportNotes.js';
+import { mountBore, previewMounts, scaleRocket } from '../tree/scaleRocket.js';
+import { findNode, motorMounts } from '../tree/treeModel.js';
 
 it('r5 retains negative default and named configuration event heights', () => {
   const imported = importOrk(MULTI.replaceAll(/<deployaltitude>[^<]+/g, '<deployaltitude>-10')
@@ -41,6 +43,23 @@ const effective = (r: ReturnType<typeof importOrk>) => resolveFlightState(r.tree
   r.configs.map(c => ({ ...c, motors: {} })), r.chosenConfigId, {}, {}).tree;
 import { designFingerprint, type DesignSnapshot } from './dirtyState.js';
 import { autoDelaySaveNote, exportOrk, flightDataAttrs, importOrk, MIN_IMPORTED_TIME_STEP_S, ORK_CREATOR, type OrkExportConfig, type OrkExportMotor, type OrkMotorRef } from './orkFile.js';
+
+it('W3C r3 refuses a 29 mm four-ring in an imported 60 mm scaled transition bore', () => {
+  const design: RocketTree = { components: [{ type: 'stage', children: [{
+    type: 'transition', length: 0.2, foreRadius: 0.016, aftRadius: 0.016, thickness: 0.001,
+    children: [{ type: 'innertube', id: 'mount', motorMount: true, outerRadius: 0.0055,
+      thickness: 0.0005, length: 0.1, cluster: '4-ring', clusterScale: 1 }],
+  }] }] };
+  const { tree } = importOrk(exportOrk({ name: 'Transition host', tree: design }));
+  const mountId = motorMounts(tree)[0]!.id!;
+  const opts = { mountChoices: { [mountId]: { boreMm: 29 } } };
+  const refused = scaleRocket(tree, 2, opts);
+  expect(refused).toMatchObject({ factor: 1, needsAttention: true });
+  expect(refused.tree).toBe(tree);
+  expect(previewMounts(tree, 2, opts)[0]!.maxBoreMm).toBeCloseTo(60 / (1 + Math.SQRT2) - 2, 6);
+  const accepted = scaleRocket(tree, 2, { mountChoices: { [mountId]: { boreMm: 22 } } });
+  expect(mountBore(findNode(accepted.tree, mountId)!)).toBeCloseTo(0.022, 9);
+});
 
 it.each(['save', 'share', 'recovery'] as const)('r2 names provisional plugged Auto and its recovery consequence on %s', action => {
   for (const format of ['.ork', '.rkt'] as const) {

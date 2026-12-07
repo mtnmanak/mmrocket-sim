@@ -2,6 +2,7 @@ import { mountNamesOf } from '../services/designDerivation.js';
 import { useMemo, useState } from 'react';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { savedConfigLabel, type FlightTree, type SavedConfig } from '../model/design.js';
+import { sortConfigurations } from '../prefs/configurationSort.js';
 import { motorMounts, nameOr, stages } from '../tree/treeModel.js';
 import { DISPLAY_NAME } from '../tree/schema.js';
 import { deploymentTuple } from '../services/foreignConfigLayers.js';
@@ -66,15 +67,18 @@ function ConfigOverviewTable({ configs, activeConfigId, tree, onApply, onShowPar
   const mountNames = useMemo(() => mountNamesOf(motorMounts(tree)), [tree]);
   const partName = (part: Part) => part.family === 'ignition' ? mountNames[part.node.id!] ?? 'a removed mount' : nameOr(part.node, DISPLAY_NAME[part.node.type]);
   const parts = useMemo(() => configurationParts(tree), [tree]);
+  const configLabels = useMemo(() => new Map(configs.map(config => [config, savedConfigLabel(config, tree)])), [configs, tree]);
+  const displayed = useMemo(() => sortConfigurations(configs, prefs.configurationSort, config => configLabels.get(config)!),
+    [configs, prefs.configurationSort, configLabels]);
   const [configPage, setConfigPage] = useState(0);
   const [partPage, setPartPage] = useState(0);
-  const configStart = pageStart(configPage, CONFIGURATIONS_PER_PAGE, configs.length);
+  const configStart = pageStart(configPage, CONFIGURATIONS_PER_PAGE, displayed.length);
   const partStart = pageStart(partPage, PARTS_PER_PAGE, parts.length);
   const shownParts = parts.slice(partStart, partStart + PARTS_PER_PAGE);
   return <>
       <div className="config-bar">
         <PageSelect label="Configuration page" page={configStart / CONFIGURATIONS_PER_PAGE} size={CONFIGURATIONS_PER_PAGE}
-          count={configs.length} onChange={setConfigPage} />
+          count={displayed.length} onChange={setConfigPage} />
         <PageSelect label="Part page" page={partStart / PARTS_PER_PAGE} size={PARTS_PER_PAGE} count={parts.length} onChange={setPartPage} />
       </div>
       <div className="config-table-scroll" role="region" aria-label="All configurations" tabIndex={0}>
@@ -83,14 +87,14 @@ function ConfigOverviewTable({ configs, activeConfigId, tree, onApply, onShowPar
           <thead><tr><th scope="col">Configuration</th>{shownParts.map(p => <th key={p.node.id} scope="col">
             {partName(p)}<br />{p.family === 'ignition' ? 'Motor · ignition' : p.family === 'recovery' ? 'Recovery' : 'Separation'}
           </th>)}</tr></thead>
-          <tbody>{configs.slice(configStart, configStart + CONFIGURATIONS_PER_PAGE).map((config, index) => {
+          <tbody>{displayed.slice(configStart, configStart + CONFIGURATIONS_PER_PAGE).map(config => {
             // The active configuration is already applied. Re-applying it resets
             // Undo and replaces the notice bar, so its row only navigates: its
             // name is not a button, and a cell goes to that part's row (review
             // of b9-int, finding 2). The choosers never re-apply it either.
             const active = config.id === activeConfigId;
-            const label = savedConfigLabel(config, tree);
-            const number = configStart + index + 1;
+            const label = configLabels.get(config)!;
+            const number = configs.indexOf(config) + 1;
             return <tr key={config.id} aria-current={active ? 'true' : undefined}>
               <th scope="row">{active ? <span>{label}</span>
                 : <button className="file-btn" aria-label={`Apply ${label} — configuration ${number}`}

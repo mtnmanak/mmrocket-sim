@@ -1811,7 +1811,7 @@ describe('dual deployment attribution', () => {
     // canopy as the landing device on a rocket that came down under both.
     const T_MAIN = 30;
     const withDevices = (drogueRate: number, landRate: number,
-      devices: { time: number; source: string }[]) => {
+      devices: { time: number; source: string; sourceId?: string }[]) => {
       const result = dualDeployResult(drogueRate, landRate);
       result.events = result.events.filter((e) => e.type !== 'RECOVERY_DEVICE_DEPLOYMENT');
       const ground = result.events.findIndex((e) => e.type === 'GROUND_HIT');
@@ -1822,6 +1822,17 @@ describe('dual deployment attribution', () => {
         launch: DEFAULT_CONDITIONS, rocketName: 'Cluster', execMs: 1,
       });
     };
+
+    it('W3C r2 preserves device IDs when reporting the last opening group below apogee', () => {
+      const run = withDevices(64, 7, [
+        { time: T_MAIN - 1, source: 'Parachute', sourceId: 'lower' },
+        { time: T_MAIN, source: 'Parachute', sourceId: 'delayed-higher' },
+        { time: T_MAIN + 0.1, source: 'Parachute', sourceId: 'companion' },
+      ]);
+      expect(run.deployments.map(d => [d.sourceId, d.isLanding])).toEqual([
+        ['lower', false], ['delayed-higher', true], ['companion', true],
+      ]);
+    });
 
     it('two chutes on one event are BOTH landing devices, each with the landing descent', () => {
       const run = withDevices(64, 7, [

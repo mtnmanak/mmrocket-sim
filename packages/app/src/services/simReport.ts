@@ -385,6 +385,8 @@ export interface DeploymentReport {
   role?: 'drogue' | 'main' | 'unknown';
   /** Device name from the design tree (e.g. "Drogue", "Main Parachute"). */
   device: string;
+  /** Stable component ID, when the kernel supplied one. Names can be shared. */
+  sourceId?: string;
   time: number;
   altitude: number | null;
   /**
@@ -1852,6 +1854,7 @@ function extractDeployments(
     const f = recoveryFor(ev);
     return {
       device,
+      ...(ev.sourceId ? { sourceId: ev.sourceId } : {}),
       time: ev.time,
       altitude: at(series.time, series.altitude, ev.time),
       velocityAtDeployment: vDeploy,

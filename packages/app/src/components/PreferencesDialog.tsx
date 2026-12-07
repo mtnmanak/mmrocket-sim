@@ -55,7 +55,7 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
         onCommit={v => editPrefs(latest => {
           const next = { ...latest.flightAdvisories };
           if (v === null) delete next[key];
-          else next[key] = quantity ? uiToSi(quantity, symbol, v) : v;
+          else next[key] = quantity ? Math.min(FLIGHT_ADVISORY_MAX[key], uiToSi(quantity, symbol, v)) : v;
           return { ...latest, flightAdvisories: Object.keys(next).length ? next : undefined };
         })} />
     </div>;

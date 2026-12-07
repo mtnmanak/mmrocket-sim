@@ -19,7 +19,7 @@ import { padAir, R_AIR, type AtmosphereModel } from './atmosphere.js';
 import type { Preset } from './presets.js';
 import type { RecoveryMass } from './recoveryMass.js';
 import { sustainerScope } from './recoveryMass.js';
-import { SAFETY } from './simReport.js';
+import { SAFETY, type DeploymentReport } from './simReport.js';
 import { sameDeployment } from './deployOverrideNote.js';
 import { recoveryAssembly } from './flightAdvisories.js';
 import { noteField } from './noteField.js';
@@ -266,9 +266,9 @@ export type DeviceRole = 'main' | 'drogue';
 /**
  * The design's current parachutes, split into the slot each one fills.
  *
- * The rule, in order:
- *  - the device that deploys at ALTITUDE (descending) is the main — that is
- *    what dual-deploy means, and it is the only unambiguous signal in the tree;
+ * Use the last opening group from a matching flight when its devices can be
+ * identified. Without those observations:
+ *  - the lowest descending altitude trigger estimates the main;
  *  - with none set that way, the LARGEST canopy is the main, because in a
  *    single-deploy rocket the apogee chute IS the landing device and calling it
  *    a drogue would size the whole rocket against the wrong band;
@@ -297,6 +297,7 @@ export function classifyRecoveryDevices(
   tree: RocketTree,
   scope?: readonly ComponentNode[],
   apogeeM?: number,
+  deployments?: RecoverySizingInput['deployments'],
 ): {
   main: ComponentNode | null;
   drogue: ComponentNode | null;
@@ -304,6 +305,8 @@ export function classifyRecoveryDevices(
   earlierCanopies?: ComponentNode[];
   uncertainCanopies?: ComponentNode[];
   unconfirmedAltitudeCanopies?: ComponentNode[];
+  recordedOrder?: true;
+  provisionalOrder?: true;
 } {
   const chutes: ComponentNode[] = [];
   const walk = (ns: readonly ComponentNode[] | undefined): void => {
@@ -314,7 +317,6 @@ export function classifyRecoveryDevices(
     }
   };
   walk(scope ?? tree.components);
-  if (chutes.length === 0) return { main: null, drogue: null };
 
   // Ranked at the diameter the kernel FLIES: a chute stating none — or a NaN
   // or infinite one — flies at 0.3 m (ComponentFactory's dbl(node, "diameter",
@@ -327,12 +329,31 @@ export function classifyRecoveryDevices(
   const biggest = (list: ComponentNode[]): ComponentNode | null =>
     list.reduce<ComponentNode | null>((best, n) => (best === null || dia(n) > dia(best) ? n : best), null);
 
-  // Read as the kernel reads it — case-blind (RECOV-CASE): a hand-edited
-  // "Altitude" flies as the main and is sized as one.
-  const atAltitude = chutes.filter((n) => flownDeployEvent(n['deployEvent']) === 'altitude');
-  const main = biggest(atAltitude.length > 0 ? atAltitude : chutes);
+  // Reuse the report's grouping and ground-hit exclusion for this branch.
+  // Older reports with names alone cannot establish which component opened.
+  if (deployments?.length && deployments.every(d => typeof d.sourceId === 'string' && typeof d.isLanding === 'boolean')) {
+    const landingIds = new Set(deployments.filter(d => d.isLanding).map(d => d.sourceId));
+    const earlierIds = new Set(deployments.filter(d => !d.isLanding).map(d => d.sourceId));
+    const landing = chutes.filter(n => landingIds.has(n.id));
+    const main = biggest(landing);
+    if (main) {
+      const coDeployedMains = landing.filter(n => n !== main);
+      const earlierCanopies = chutes.filter(n => earlierIds.has(n.id) && !landingIds.has(n.id));
+      return { main, drogue: biggest(earlierCanopies), recordedOrder: true,
+        ...(coDeployedMains.length ? { coDeployedMains } : {}),
+        ...(earlierCanopies.length ? { earlierCanopies } : {}) };
+    }
+    if (landingIds.size > 0) return { main: null, drogue: null, recordedOrder: true };
+  }
+  if (chutes.length === 0) return { main: null, drogue: null };
+
   const setting = (n: ComponentNode) => ({ deployEvent: String(n['deployEvent'] ?? 'ejection'),
     deployAltitude: nnum(n, 'deployAltitude', 200), deployDelay: nnum(n, 'deployDelay', 0) });
+  // Descending altitude triggers are reached highest first. Size the last
+  // group for landing and keep the largest-canopy tie break at one altitude.
+  const atAltitude = chutes.filter(n => flownDeployEvent(n['deployEvent']) === 'altitude');
+  const lowest = atAltitude.reduce((alt, n) => Math.min(alt, setting(n).deployAltitude), Infinity);
+  const main = biggest(atAltitude.length ? atAltitude.filter(n => setting(n).deployAltitude === lowest) : chutes);
   const stageOf = kernelStageIdByNode(tree);
   const globalTrigger = ['apogee', 'altitude', 'launch'].includes(flownDeployEvent(main!['deployEvent']));
   // Ejection follows the nearest assembly, including pod sets; other
@@ -364,7 +385,10 @@ export function classifyRecoveryDevices(
       else earlierCanopies.push(n);
     } else uncertainCanopies.push(n);
   }
+  const provisionalOrder = uncertainCanopies.some(n =>
+    Math.max(0.001, setting(n).deployDelay) > Math.max(0.001, mainSetting.deployDelay));
   return { main, drogue: biggest(separate), ...(coDeployedMains.length ? { coDeployedMains } : {}),
+    ...(provisionalOrder ? { provisionalOrder: true } : {}),
     ...(earlierCanopies.length ? { earlierCanopies } : {}), ...(uncertainCanopies.length ? { uncertainCanopies } : {}),
     ...(unconfirmedAltitudeCanopies.length ? { unconfirmedAltitudeCanopies } : {}) };
 }
@@ -831,6 +855,8 @@ export interface Candidate {
 /** One band's answer. */
 export interface BandAdvice {
   role: DeviceRole;
+  /** Display name of the device these suggestions replace, when one is present. */
+  deviceName?: string;
   /** Bore of this device’s own bay (m), or null when unverified. */
   boreM: number | null;
   band: Band;
@@ -901,6 +927,8 @@ export type RecoverySizing =
     earlierMainCanopies?: string[];
     uncertainMainCanopies?: string[];
     unconfirmedAltitudeMainCanopies?: { names: string[]; knownApogee: boolean };
+    recordedOrder?: true;
+    provisionalOrder?: true;
   };
 
 export interface RecoverySizingInput {
@@ -922,6 +950,8 @@ export interface RecoverySizingInput {
   atmosphereModel?: AtmosphereModel;
   /** Apogee of a matching flight for this recovery group, in metres above launch. */
   apogeeM?: number;
+  /** Opening groups from the same matching flight. */
+  deployments?: readonly Pick<DeploymentReport, 'sourceId' | 'isLanding'>[];
   /**
    * The stage nodes whose devices and bay this answer is about. Defaults to
    * the stages that come down with the sustainer (`sustainerScope`), which is
@@ -1265,6 +1295,7 @@ function bandAdvice(
   const otherRole = role === 'main' ? 'drogue' : 'main';
   return {
     role, boreM, band, diameter, cd, cdNominal, ventFactor: vent, cdSource, massKg, instances,
+    ...(device ? { deviceName: noteField(nameOr(device, 'Parachute')) } : {}),
     ...(usableCd ? {} : { reason: cdSource === 'the design’s other chute'
       ? `there is no ${role} parachute in this design, and the Cd it borrows from the ${otherRole} canopy is not greater than zero after its spill hole; check the ${otherRole} canopy's Cd and spill hole`
       : `the ${role} canopy needs an effective Cd greater than zero for sizing; check its Cd and spill hole` }),
@@ -1295,8 +1326,11 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
   // come down together, not over the whole stack. The default is the
   // sustainer's group; the per-stage panel passes each booster group in turn.
   const scope = input.scope ?? sustainerScope(tree);
-  const { main, drogue, coDeployedMains, earlierCanopies, uncertainCanopies, unconfirmedAltitudeCanopies } =
-    classifyRecoveryDevices(tree, scope, input.apogeeM);
+  const { main, drogue, coDeployedMains, earlierCanopies, uncertainCanopies, unconfirmedAltitudeCanopies,
+    recordedOrder, provisionalOrder } = classifyRecoveryDevices(tree, scope, input.apogeeM, input.deployments);
+  if (recordedOrder && !main) {
+    return { state: 'unavailable', reason: 'the last recovery group in the matching flight had no parachute' };
+  }
   // Each canopy has to fit the bay it actually rides in.
   const boreM = recoveryBayBore(tree, main, scope);
   const drogueBoreM = recoveryBayBore(tree, drogue, scope);
@@ -1332,6 +1366,8 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
     boreM,
     main: mainAdvice,
     drogue: drogueAdvice,
+    ...(recordedOrder ? { recordedOrder } : {}),
+    ...(provisionalOrder ? { provisionalOrder } : {}),
     ...(coDeployedMains ? { coDeployedMainCount: [main!, ...coDeployedMains]
       .reduce((total, device) => total + deviceInstances(tree, device), 0) } : {}),
     ...(earlierCanopies ? { earlierMainCanopies: earlierCanopies.map(n => noteField(nameOr(n, 'Parachute'))) } : {}),

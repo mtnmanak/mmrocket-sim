@@ -1,7 +1,7 @@
 import { noticeQuantity } from '../prefs/units.js';
 import { Note } from './Note.js';
 import { editProfileSurface } from '../services/windProfile.js';
-import { useId, useLayoutEffect, useRef } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { GUST_CONVECTIVE_INTENSITY, GUST_PEAK_FACTOR, sigmaFromGust } from '../services/gustSigma.js';
 import type { LaunchConditions } from './LaunchPanel.js';
@@ -13,16 +13,15 @@ import { windNumber } from './weatherText.js';
  * screen). It OFFERS σ ≈ (gust − mean)/3 from the applied forecast hour and
  * writes it only when clicked: never on render, fetch or Apply.
  *
- * Every state is DERIVED from the launch values and the forecast pair, never
- * stored: whether Wind avg still matches the forecast's mean, and whether
- * Wind gusts σ holds the estimate. So an edit to either field is reflected at
- * once, and nothing can go stale. σ is never rescaled when Wind avg changes —
+ * The launch values and the recorded Estimate click determine whether Wind
+ * avg still matches and whether Wind gusts σ still holds the estimate.
+ * σ is never rescaled when Wind avg changes —
  * desktop's `setAverage` would; this says what happened instead.
  *
  * Not a `.field-caution`: the panel's tests (and a reader) take the first of
  * those as the caution about what was typed, and this renders ahead of them.
  */
-export function GustEstimate({ value, onChange, onEstimate, forecastWind }: {
+export function GustEstimate({ value, onChange, onEstimate, forecastWind, estimatedSigmaMs, forecastIdentity }: {
   value: LaunchConditions;
   onChange: (v: LaunchConditions) => void;
   /**
@@ -37,19 +36,34 @@ export function GustEstimate({ value, onChange, onEstimate, forecastWind }: {
    * the ERA5 archive, the weather as it was ("reanalysis").
    */
   forecastWind: { meanMs: number; gustMs: number; source?: 'forecast' | 'reanalysis' } | null;
+  estimatedSigmaMs?: number;
+  forecastIdentity?: object;
 }) {
   const { prefs } = usePrefs();
   const lineId = `${useId()}-gust`;
   const returnFocus = useRef<HTMLInputElement | null>(null);
+  const [localReceipt, setLocalReceipt] = useState<{
+    identity?: object; meanMs: number; gustMs: number; sigmaMs: number;
+  } | null>(null);
+  const settledSigma = useRef(value.windStdDev);
   useLayoutEffect(() => {
     returnFocus.current?.focus();
     returnFocus.current = null;
   });
+  useLayoutEffect(() => {
+    const previous = settledSigma.current;
+    settledSigma.current = value.windStdDev;
+    // Callers without a stored weather receipt still know that this chip was
+    // clicked. Retire that local receipt if the applied value is edited.
+    if (localReceipt && previous === localReceipt.sigmaMs && value.windStdDev !== previous) setLocalReceipt(null);
+  }, [localReceipt, value.windStdDev]);
   if (!forecastWind) return <Note id={lineId} role="status" tier="information" style={{ position: 'absolute' }}>{null}</Note>;
   const est = sigmaFromGust(forecastWind.meanMs, forecastWind.gustMs);
   if (!est.ok) return <Note id={lineId} role="status" tier="information" style={{ position: 'absolute' }}>{null}</Note>;
   const meanMatches = Math.abs(value.windAverage - forecastWind.meanMs) <= 0.005;
-  const applied = Math.abs(value.windStdDev - est.sigmaMs) < 0.0005;
+  const localMatches = localReceipt?.identity === forecastIdentity && localReceipt?.meanMs === forecastWind.meanMs
+    && localReceipt.gustMs === forecastWind.gustMs && localReceipt.sigmaMs === est.sigmaMs;
+  const applied = (estimatedSigmaMs === est.sigmaMs || localMatches) && value.windStdDev === est.sigmaMs;
   if (!meanMatches && !applied) return <Note id={lineId} role="status" tier="information" style={{ position: 'absolute' }}>{null}</Note>;
 
   const sym = prefs.units.windspeed;
@@ -86,6 +100,7 @@ export function GustEstimate({ value, onChange, onEstimate, forecastWind }: {
           title={`Works out σ from the ${source}’s gust and average wind. Nothing changes until you click.`}
           onClick={e => {
             returnFocus.current = e.currentTarget.closest('.field-grid')?.querySelector<HTMLInputElement>('[data-launch-field="windStdDev"] input') ?? null;
+            setLocalReceipt({ identity: forecastIdentity, meanMs: forecastWind.meanMs, gustMs: forecastWind.gustMs, sigmaMs: est.sigmaMs });
             if (onEstimate) onEstimate(est.sigmaMs);
             else onChange(editProfileSurface(value, { ...value, windStdDev: est.sigmaMs }));
           }}>

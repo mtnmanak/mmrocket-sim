@@ -59,6 +59,7 @@ describe('RecoverySizingPanel', () => {
     tree?: RocketTree;
     launch?: Partial<LaunchConditions>;
     apogeeM?: number;
+    deployments?: sizingService.RecoverySizingInput['deployments'];
     boosterApogees?: readonly { stageId?: string; apogee: number | null }[];
   } = {}) => {
     await act(async () => {
@@ -69,6 +70,7 @@ describe('RecoverySizingPanel', () => {
             byStage={over.byStage}
             tree={over.tree ?? tree()}
             apogeeM={over.apogeeM}
+            deployments={over.deployments}
             boosterApogees={over.boosterApogees}
             launch={{ ...DEFAULT_CONDITIONS, ...over.launch }}
             deviceMass={() => 0.25}
@@ -104,13 +106,13 @@ describe('RecoverySizingPanel', () => {
     const t = tree([{ name: 'Core main', diameter: 0.5, deployEvent: 'apogee' }]);
     t.components[0]!.children![0]!.children!.push({ type: 'podset', id: 'pods', instanceCount: 2, children: [
       { type: 'bodytube', id: 'pod-bay', outerRadius: 0.05, length: 0.5, children: [
-        { type: 'parachute', id: 'pod-main', diameter: 1, deployEvent: 'apogee' },
+        { type: 'parachute', id: 'pod-main', name: 'Pod main', diameter: 1, deployEvent: 'apogee' },
       ] },
     ] });
     await mount({ tree: t });
     expect(host.textContent).toContain('3 landing parachutes deploy together');
     expect(host.textContent).toContain('combined drag of all landing canopies');
-    expect(host.textContent).toContain('replaces all 2 instances of the selected main');
+    expect(host.textContent).toContain('Suggestions replace all 2 instances of Pod main.');
     expect(host.querySelector('.recovery-size-note')?.textContent).toContain('together with the other co-deployed landing canopies');
     expect(host.textContent).not.toContain('considers one canopy');
   });
@@ -123,6 +125,46 @@ describe('RecoverySizingPanel', () => {
     ]) });
     expect(host.textContent).toContain('expected to open earlier and stay out (Apogee chute)');
     expect(host.textContent).toContain('Deployment order can vary for Delayed chute. The main estimate leaves their drag out.');
+  });
+
+  it('S3b-2 names the lower-deploying chute in Main even when the earlier chute is larger', async () => {
+    await mount({ tree: tree([
+      { name: 'Higher chute', diameter: 0.9, deployEvent: 'altitude', deployAltitude: 300 },
+      { name: 'Lower chute', diameter: 0.6, deployEvent: 'altitude', deployAltitude: 150 },
+    ]) });
+    const [main, drogue] = host.querySelectorAll('.recovery-band');
+    expect(main?.textContent).toContain('Suggestions replace Lower chute.');
+    expect(drogue?.textContent).toContain('Suggestions replace Higher chute.');
+  });
+
+  it('W3C r2 makes the replacement conditional when an altitude chute can open out of order', async () => {
+    const design = tree([
+      { name: 'Delayed higher chute', diameter: 0.9, deployEvent: 'altitude', deployAltitude: 300, deployDelay: 8 },
+      { name: 'Lower chute', diameter: 0.6, deployEvent: 'altitude', deployAltitude: 150 },
+    ]);
+    await mount({ tree: design });
+    expect(host.textContent).toContain('Check a matching flight report before choosing which parachute to replace.');
+    expect(host.querySelector('.recovery-band')?.textContent).toContain('If Lower chute opens last, these suggestions replace it.');
+    const toggle = () => host.querySelector<HTMLButtonElement>('.recovery-sizing button[aria-expanded]')!;
+    act(() => toggle().click());
+    expect(host.querySelector('.recovery-sizing-summary')?.textContent).toContain('opening order uncertain');
+    act(() => toggle().click());
+
+    await mount({ tree: design, deployments: [{ sourceId: 'p1', isLanding: false }, { sourceId: 'p0', isLanding: true }] });
+    expect(host.querySelector('.recovery-band')?.textContent).toContain('Suggestions replace Delayed higher chute.');
+    expect(host.textContent).toContain('opened earlier in the matching flight (Lower chute)');
+  });
+
+  it('W3C r3 explains why sizing is unavailable when a streamer opens last', async () => {
+    await mount({ tree: tree([
+      { name: 'Higher chute', diameter: 0.9, deployEvent: 'altitude', deployAltitude: 300 },
+      { name: 'Lower chute', diameter: 0.6, deployEvent: 'altitude', deployAltitude: 150 },
+      { type: 'streamer', deployEvent: 'altitude', deployAltitude: 100 },
+    ]), apogeeM: 350, deployments: [
+      { sourceId: 'p0', isLanding: false }, { sourceId: 'p1', isLanding: false }, { sourceId: 'p2', isLanding: true },
+    ] });
+    expect(host.textContent).toContain('the last recovery group in the matching flight had no parachute');
+    expect(host.querySelector('.recovery-band')).toBeNull();
   });
 
   it.each([

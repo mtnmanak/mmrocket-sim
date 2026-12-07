@@ -245,6 +245,7 @@ import { useDesignDirty, type PreRankRestore } from './hooks/useDesignDirty.js';
 import { useFirstRunTour } from './hooks/useFirstRunTour.js';
 import { HERO_CHIP_RESERVE, useHeroDrawer } from './hooks/useHeroDrawer.js';
 import { useWorkspaceTab } from './hooks/useWorkspaceTab.js';
+import { useExportAttempt } from './hooks/useExportFeedback.js';
 import { savedConfigLabel, type MountMotor, type SavedConfig } from './model/design.js';
 
 import './styles.css';
@@ -750,6 +751,9 @@ export function App() {
   const [launch, setLaunch] = useState<LaunchConditions>(restored.state.launch);
   const editLaunch = (next: LaunchConditions) => {
     if (next.timeStepS !== launch.timeStepS) setTimeStepMigrated(false);
+    if (next.windStdDev !== launch.windStdDev) {
+      setWeather(previous => previous?.sigmaEstimate ? { ...previous, sigmaEstimate: undefined } : previous);
+    }
     setLaunch(next);
   };
   /**
@@ -1433,6 +1437,7 @@ export function App() {
       return;
     }
     setShowBatch(false);
+    setShowScale(false);
     setBundleSource(null);
     retireQueuedDoors('a new design started first');
     setPendingOpen(null);
@@ -1927,9 +1932,9 @@ export function App() {
     tree, activeOverrides, mountMotors, overrideConfigLabel, prefs.units.altitude, [], refusedMountIds,
   ), [tree, activeOverrides, mountMotors, overrideConfigLabel, prefs.units.altitude, refusedMountIds]);
   const completeLoadout = refusedMountIds.length === 0;
-  const unresolvedMounts = mounts.filter(mount => mount.id && overrideFor(unmatchedRefs, mount.id)
-    && !assigned.some(([id]) => id === mount.id));
-  const unresolvedMotorNames = unresolvedMounts.map(mount => noteField(mountName(mount)));
+  const unresolvedMounts = useMemo(() => mounts.filter(mount => mount.id && overrideFor(unmatchedRefs, mount.id)
+    && !assigned.some(([id]) => id === mount.id)), [mounts, unmatchedRefs, assigned]);
+  const unresolvedMotorNames = useMemo(() => unresolvedMounts.map(mount => noteField(mountName(mount))), [unresolvedMounts]);
   const unresolvedLoadout = unresolvedMotorNames.length ? `motor not loaded at ${unresolvedMotorNames.join(', ')}` : null;
   const recoveryLoadoutIssue = unresolvedLoadout ?? (completeLoadout ? null : 'motor omitted from build');
   const installedAssigned = useMemo(() => installedMounts(assigned, refusedMountIds), [assigned, refusedMountIds]);
@@ -1945,8 +1950,9 @@ export function App() {
   const configurationLoading = pendingMotorChoices.length > 0 || nozzlePending;
   const canLaunch = !!built && !!primaryMountId && !configurationLoading;
   const launchPendingLabel = pendingMotorChoices.length
-    ? `Loading ${pendingMotorChoices.map(choice => choice.label ?? 'motor').join(', ')}…`
-    : undefined;
+    ? { motor: `Loading ${pendingMotorChoices.map(choice => choice.label ?? 'motor').join(', ')}…`,
+      reason: 'Wait for the motor to finish loading before launch' }
+    : nozzlePending ? { reason: 'Updating the nozzle for this motor before launch' } : undefined;
   /**
    * The hardware this build carries (kg), 0 when none: a provenance term
    * (simReport's motorSetKeyOf) so a pad-mass edit marks the shown flight stale.
@@ -2523,10 +2529,11 @@ export function App() {
   const launchReady = canLaunch && !launchInProgress;
   const launchMotorRefusal = savedConfigs.find(c => c.id === activeConfigId)?.motorLoadoutRefusal;
   const onLaunch = (options?: unknown) => {
+    if (motorChoices.current.size > 0) return;
     const link = options && typeof options === 'object' && 'fromLink' in options && options.fromLink === true
       ? options as { fromLink: true; onRun: (runId: string) => void } : null;
     if (launchMotorRefusal) { setSimError(noteText(launchMotorRefusal)); return; }
-    if (!built || !primaryMountId || !launchReady || motorChoices.current.size > 0 || flightHoldsHandle.current) return;
+    if (!built || !primaryMountId || !launchReady || flightHoldsHandle.current) return;
     flightHoldsHandle.current = true;
     sessionDebugLog.record('launch-start');
     // The design this flight flies: this render's, the one `built` was built
@@ -2954,12 +2961,6 @@ export function App() {
   // (weather build, step 3) and `flownForAutosave` ride in the same payload,
   // outside the design snapshot, so they are dependencies too.
   }, [motorLinkMark, autosavePaused, exportNozzlePending, nozzleFollowPending, designSnapshot, importedDocument, dirtyTick, savedMark, flownSinceSave, weather, flownForAutosave, fileMachAlt, designFile, lossySaved, currentMark, lossyFlights]);
-
-  const heroGeneration = documentGeneration.current;
-  const setHeroExportFailure = (text: string) => {
-    if (heroGeneration === documentGeneration.current) setFileNoteState({ text, severity: 'error', tier: 'danger', inBar: true });
-    else showEarlierSaveNote({ text, tier: 'danger' });
-  };
 
   const downloadAutosavedDesign = async () => {
     setAutosaveDownloadError(null);
@@ -3419,6 +3420,7 @@ export function App() {
       savedOrkFlight.current = null;
       setShowWeather(false);
       setShowBatch(false);
+      setShowScale(false);
       setBundleSource(null);
       appliedSaveDestination.current = null;
       appliedOrkSaveDestination.current = null;
@@ -3947,7 +3949,7 @@ export function App() {
     }
     pending.committed = true;
     // flightHoldsHandle includes simulating and reflight work.
-    if (!canLaunch || openMotorQuestion || flightHoldsHandle.current) return;
+    if (!canLaunch || motorChoices.current.size > 0 || openMotorQuestion || flightHoldsHandle.current) return;
     pendingLinkFlight.current = null;
     onLaunch({ fromLink: true, onRun: (runId: string) => {
       if (pending.gen !== documentGeneration.current) return;
@@ -4165,14 +4167,35 @@ export function App() {
   const omittedMotors = useMemo(() => motorFailures.map(f =>
     noteField(mountName(findNode({ components: tree.components }, f.mountId)))),
   [motorFailures, tree.components]);
-  const viewExportData = {
-    name: tree.name ?? 'Rocket',
-    info: built?.info ?? null,
+  const exportName = tree.name ?? 'Rocket';
+  const exportInfo = built?.info ?? null;
+  const exportWithMotors = installedAssigned.length > 0;
+  const viewExportData = useMemo(() => ({
+    name: exportName,
+    info: exportInfo,
     units: prefs.units,
-    withMotors: installedAssigned.length > 0,
+    withMotors: exportWithMotors,
     appVersion: APP_VERSION,
     omittedMotors,
     unresolvedMotors: unresolvedMotorNames,
+  }), [exportName, exportInfo, prefs.units, exportWithMotors, omittedMotors, unresolvedMotorNames]);
+
+  // Both drawings share the latest attempt even when one unmounts mid-encode.
+  const heroExportInputs = useMemo(() => ({ tree, hiddenPartIds, motorDims, viewExportData }),
+    [tree, hiddenPartIds, motorDims, viewExportData]);
+  const startHeroExport = useExportAttempt(heroExportInputs);
+  const schematicExportInputs = useMemo(() => ({ viewRoll }), [viewRoll]);
+  const startSchematicExport = useExportAttempt(schematicExportInputs);
+  const beginHeroExportFeedback = (drawing: '2d' | '3d') => {
+    const generation = documentGeneration.current;
+    const current = startHeroExport();
+    const currentSchematic = drawing === '2d' ? startSchematicExport() : undefined;
+    return (text: string) => {
+      if (generation !== documentGeneration.current) showEarlierSaveNote({ text, tier: 'danger' });
+      else if (current() && (currentSchematic?.() ?? true)) {
+        setFileNoteState({ text, severity: 'error', tier: 'danger', inBar: true });
+      }
+    };
   };
 
   // Memoized: a `findNode` walk per render, and the dep of the `selectedInfo`
@@ -4399,7 +4422,7 @@ export function App() {
   const relaunchReady = launchReady && !launchMotorRefusal;
   const requestRelaunch = useRelaunchLatch(relaunchReady, onLaunch);
   const relaunchUnavailable = launchInProgress ? 'A flight is running. Try again when it finishes.'
-    : launchPendingLabel ?? (nozzlePending ? 'Wait for the motor nozzle data to finish loading.'
+    : launchPendingLabel?.motor ?? (nozzlePending ? 'Wait for the motor nozzle data to finish loading.'
       : launchMotorRefusal ? noteText(launchMotorRefusal)
         : !launchReady ? 'The current design needs a buildable motor configuration.' : undefined);
 
@@ -5180,11 +5203,13 @@ export function App() {
             data-tour="launch"
             onClick={onLaunch}
             disabled={!launchReady}
-            title={launchPendingLabel ?? (noteText(launchMotorRefusal ?? '')
-              || (nozzlePending ? 'Updating the nozzle for this motor before launch'
-                : !primaryMountId ? 'Assign a motor first (Motors & Configuration workspace)' : 'Simulate the flight'))}
+            title={launchPendingLabel?.motor ? `${launchPendingLabel.motor} ${launchPendingLabel.reason}`
+              // The pending reason first, as Fly and Launch Conditions show it; a
+              // stored refusal follows (review of the W3C merge).
+              : [launchPendingLabel?.reason, noteText(launchMotorRefusal ?? '')].filter(Boolean).join(' ')
+                || (!primaryMountId ? 'Assign a motor first (Motors & Configuration workspace)' : 'Simulate the flight')}
           >
-            {simulating ? 'Simulating…' : launchPendingLabel ?? <><Icon name="rocket" size={15} /> Launch</>}
+            {simulating ? 'Simulating…' : launchPendingLabel?.motor ?? <><Icon name="rocket" size={15} /> Launch</>}
           </button>
           <LaunchOverrideWarning id="launch-override-vitals" summary={launchOverrideSummary}
             onShow={showFlightOverride} compact />
@@ -5461,7 +5486,7 @@ export function App() {
                       selectedId={selectedId}
                       onSelect={(id) => setSelectedId(id)}
                       exportData={viewExportData}
-                      onError={setHeroExportFailure}
+                      beginExportFeedback={() => beginHeroExportFeedback('2d')}
                       vertical={vert2d}
                       fillHeight
                       onNaturalHeight={hero.setNatural}
@@ -5481,7 +5506,7 @@ export function App() {
                     <View3DBoundary onBack={() => setView('2d')}>
                       <Suspense fallback={<div className="hero-loading">Loading 3D view…</div>}>
                         <Rocket3D tree={tree} hiddenIds={hiddenPartIds} info={built?.info ?? null} motors={motorDims} exportData={viewExportData}
-                          onError={setHeroExportFailure} />
+                          beginExportFeedback={() => beginHeroExportFeedback('3d')} />
                       </Suspense>
                     </View3DBoundary>
                   )
@@ -5634,6 +5659,7 @@ export function App() {
           <RecoverySizingPanel
             flownAtmosphere={flownAtmosphere}
             apogeeM={recoveryFlight?.maxAltitude}
+            deployments={recoveryFlight?.deployments}
             boosterApogees={recoveryFlight?.branches}
             recovery={recovery}
             byStage={recoveryByStage}

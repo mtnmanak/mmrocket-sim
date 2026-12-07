@@ -34,11 +34,12 @@ afterEach(() => {
 
 const FIVE: LaunchConditions = { ...DEFAULT_CONDITIONS, windAverage: 5, windStdDev: 0 };
 
-function render(value: LaunchConditions, forecastWind: { meanMs: number; gustMs: number } | null = { meanMs: 5, gustMs: 11 }) {
+function render(value: LaunchConditions, forecastWind: { meanMs: number; gustMs: number } | null = { meanMs: 5, gustMs: 11 },
+  estimatedSigmaMs?: number) {
   act(() => {
     root.render(
       <PrefsProvider>
-        <GustEstimate value={value} onChange={(v) => { changes.push(v); }} forecastWind={forecastWind} />
+        <GustEstimate value={value} onChange={(v) => { changes.push(v); }} forecastWind={forecastWind} estimatedSigmaMs={estimatedSigmaMs} />
       </PrefsProvider>,
     );
   });
@@ -60,6 +61,12 @@ it('keeps the same status through moving away from the forecast and back', () =>
 });
 
 describe('the gust-to-σ chip', () => {
+  it('S3c-10 still offers Estimate when measured sigma happens to equal the forecast estimate', () => {
+    render({ ...FIVE, windStdDev: 1 }, { meanMs: 5, gustMs: 8 });
+    expect(button()).not.toBeNull();
+    expect(text()).not.toContain('Wind gusts σ is an estimate');
+  });
+
   it('N005 quotes four-decimal wind and sigma fields in the gust arithmetic without changing them', () => {
     localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({
       fieldPrecision: 4, units: { windspeed: 'm/s' },
@@ -68,7 +75,8 @@ describe('the gust-to-σ chip', () => {
     act(() => root.render(<PrefsProvider>
       <LaunchField label="Wind avg" field="windAverage" value={value} onChange={v => changes.push(v)} stepStored={1} />
       <LaunchField label="Wind gusts σ" field="windStdDev" value={value} onChange={v => changes.push(v)} stepStored={1} />
-      <GustEstimate value={value} onChange={v => changes.push(v)} forecastWind={{ meanMs: 1.0625, gustMs: 8.25 }} />
+      <GustEstimate value={value} onChange={v => changes.push(v)} forecastWind={{ meanMs: 1.0625, gustMs: 8.25 }}
+        estimatedSigmaMs={1.0625} />
     </PrefsProvider>));
     expect([...host.querySelectorAll('input')].map(x => x.value)).toEqual(['1.0625', '1.0625']);
     expect(text()).toContain('(8.25 m/s [27.067 ft/s] − 1.0625 m/s [3.486 ft/s])');
@@ -106,7 +114,7 @@ describe('the gust-to-σ chip', () => {
   });
 
   it('once applied, says it is an estimate, how it was worked out, and warns on a convective gust', () => {
-    render({ ...FIVE, windStdDev: 2 });
+    render({ ...FIVE, windStdDev: 2 }, undefined, 2);
     expect(button()).toBeNull();
     expect(text()).toMatch(/^Wind gusts σ is an estimate from the forecast: \(11 m\/s \[36\.089 ft\/s\] − 5 m\/s \[16\.404 ft\/s\]\)\s+÷ 3 = 2 m\/s \(6\.562 ft\/s\), taking 11 m\/s \(36\.089 ft\/s\) as the hour’s strongest 3-second gust\./);
     expect(text()).toContain('Good to about ±25 %.');
@@ -117,20 +125,20 @@ describe('the gust-to-σ chip', () => {
   });
 
   it('offers again once σ is edited away from the estimate', () => {
-    render({ ...FIVE, windStdDev: 1.7 });
+    render({ ...FIVE, windStdDev: 1.7 }, undefined, 2);
     expect(button()).toBeTruthy();
     expect(text()).not.toMatch(/estimate from the forecast/);
   });
 
   it('says so when Wind avg moves after applying — and never rescales σ', () => {
-    render({ ...FIVE, windAverage: 3, windStdDev: 2 });
+    render({ ...FIVE, windAverage: 3, windStdDev: 2 }, undefined, 2);
     expect(button()).toBeNull();
     expect(text()).toBe('⚠ Caution: Wind gusts σ, 2 m/s (6.562 ft/s), was estimated against the forecast’s 5 m/s (16.404 ft/s) average; Wind avg now reads 3 m/s (9.843 ft/s).');
     expect(chip()!.classList.contains('message-caution')).toBe(true);
     expect(chip()!.classList.contains('gust-estimate-muted')).toBe(true);
     expect(changes).toHaveLength(0);
     // Edited away from BOTH: nothing to say.
-    render({ ...FIVE, windAverage: 3, windStdDev: 1 });
+    render({ ...FIVE, windAverage: 3, windStdDev: 1 }, undefined, 2);
     expect(chip()).toBeNull();
   });
 
@@ -141,7 +149,7 @@ describe('the gust-to-σ chip', () => {
     expect(text()).toContain('σ ≈ 4.474 mph (2 m/s) from a 24.606 mph (11 m/s) gust.');
     act(() => button()!.click());
     expect(changes[0]!.windStdDev).toBe(2);
-    render({ ...FIVE, windStdDev: 2 });
+    render({ ...FIVE, windStdDev: 2 }, undefined, changes[0]!.windStdDev);
     expect(text()).toMatch(/\(24\.606 mph \[11 m\/s\] − 11\.185 mph \[5 m\/s\]\)\s+÷ 3 = 4\.474 mph \(2 m\/s\)/);
   });
 
@@ -156,7 +164,7 @@ describe('the gust-to-σ chip', () => {
     act(() => button()!.click());
     const written = changes[0]!.windStdDev;
     expect(written).toBe(0.95);
-    render({ ...FIVE, windAverage: 1.75, windStdDev: written }, GERLACH);
+    render({ ...FIVE, windAverage: 1.75, windStdDev: written }, GERLACH, written);
     expect(text()).toMatch(/\(4\.6 m\/s \[15\.092 ft\/s\] − 1\.75 m\/s \[5\.741 ft\/s\]\)\s+÷ 3 = 0\.95 m\/s \(3\.117 ft\/s\), taking 4\.6 m\/s \(15\.092 ft\/s\)/);
     expect(text()).not.toMatch(/\b0\.9 m\/s|\b1\.8 m\/s/);
   });
@@ -165,11 +173,11 @@ describe('the gust-to-σ chip', () => {
     render({ ...FIVE, windAverage: 1 }, { meanMs: 1, gustMs: 6 });
     expect(text()).toContain('Capped at the average wind, the most desktop OpenRocket’s panel allows.');
     // Applied and capped: the arithmetic still adds up — the quotient, THEN the cap.
-    render({ ...FIVE, windAverage: 1, windStdDev: 1 }, { meanMs: 1, gustMs: 6 });
+    render({ ...FIVE, windAverage: 1, windStdDev: 1 }, { meanMs: 1, gustMs: 6 }, 1);
     expect(text()).toMatch(/\(6 m\/s \[19\.685 ft\/s\] − 1 m\/s \[3\.281 ft\/s\]\)\s+÷ 3 = 1\.667 m\/s \(5\.468 ft\/s\), capped at 1 m\/s \(3\.281 ft\/s\), taking 6 m\/s \(19\.685 ft\/s\) as the hour’s strongest 3-second gust\./);
     expect(text()).toContain('Capped at the average wind, the most desktop OpenRocket’s panel allows.');
     // Not capped (raw exactly the mean): the plain equation.
-    render({ ...FIVE, windAverage: 1, windStdDev: 1 }, { meanMs: 1, gustMs: 4 });
+    render({ ...FIVE, windAverage: 1, windStdDev: 1 }, { meanMs: 1, gustMs: 4 }, 1);
     expect(text()).toMatch(/\(4 m\/s \[13\.123 ft\/s\] − 1 m\/s \[3\.281 ft\/s\]\)\s+÷ 3 = 1 m\/s \(3\.281 ft\/s\), taking/);
     expect(text()).not.toMatch(/capped/i);
     render(FIVE, { meanMs: 5, gustMs: 9.5 });

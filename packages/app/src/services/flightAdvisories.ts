@@ -273,7 +273,7 @@ export function peakAirspeed(series: Pick<FlightSeries, 'time' | 'mach'> & Recor
  * Reaching an arming height does not establish that hardware actually armed. */
 export function flightLimitAdvice(result: FlightResult, rawLimits: FlightAdvisories | undefined,
   configuration: string, tree?: RocketTree, units: UnitSelection = INITIAL_UNITS): { text: string; level: 'info' | 'caution' }[] {
-  const limits = normalizeFlightAdvisories(rawLimits);
+  const limits = normalizeFlightAdvisories(rawLimits, { recorded: true });
   if (!limits) return [];
   const notes: { text: string; level: 'info' | 'caution' }[] = [];
   const quantity = (kind: 'velocity' | 'altitude', si: number, digits = 3, parenthesized = false): string => {
