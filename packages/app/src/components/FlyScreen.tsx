@@ -300,8 +300,8 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
         title={launchPendingLabel?.reason ?? (!canLaunch ? 'Assign a motor first (Motors & Configuration)' : 'Simulate the flight')}>
         {simulating ? 'Simulating…' : launchPendingLabel?.motor ?? <><Icon name="rocket" size={17} /> Launch</>}
       </button>
-      {launchPendingLabel && <p className="comp-stats" role="status">{launchPendingLabel.reason}</p>}
       <LaunchOverrideWarning id="launch-override-fly" summary={overrideSummary} onShow={onShowOverride} />
+      <p className={launchPendingLabel ? 'comp-stats' : 'sr-only'} role="status">{launchPendingLabel?.reason}</p>
     </main>
   );
 }

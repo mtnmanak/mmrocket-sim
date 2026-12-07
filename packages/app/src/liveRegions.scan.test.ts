@@ -65,8 +65,14 @@ const ALLOWED: { file: string; pattern: Pattern; snippet: string; reason: string
     "{tab === 'motors' && ( … <div className=\"other-mount-offer-status\"",
     "{tab === 'results' && ( … <div role=\"alert\" className={machWarning ? 'mach-warn-alert'",
     "{tab === 'results' && ( … <div role=\"status\" className={!inspectedSummary && lastRun",
-    "{tab === 'results' && ( … <div role=\"alert\" className={runsQuotaWarn ? 'runs-quota-alert'",
+    "{tab === 'results' && ( … <div role=\"alert\" className={runsQuotaWarn || historyRecovery ? 'runs-quota-alert'",
   ].map((snippet) => ({ file: 'App.tsx', pattern: 'nested' as const, snippet, reason: TAB + '.' })),
+  {
+    file: 'components/PropertyPanel.tsx', pattern: 'nested',
+    snippet: "{node.type === 'railbutton' && (() => { … <div role=\"status\">",
+    reason: 'The block mounts when a rail button is selected, before any note: the region is always present while the '
+      + 'rail button panel is open, and its note arrives after an edit adjusts a related dimension.',
+  },
   {
     file: 'components/FlightCharts.tsx', pattern: 'nested',
     snippet: '{onFullSeries && ( … <span className="download-caption" id="flight-data-stale" role="status">',

@@ -175,7 +175,8 @@ export function loadRuns(): SimRun[] {
         && !Number.isFinite(r.lastBurnoutOptimalDelayS)) delete r.lastBurnoutOptimalDelayS;
       if (r.lastDeploymentGroundSpeed !== undefined && r.lastDeploymentGroundSpeed !== null
         && (!Number.isFinite(r.lastDeploymentGroundSpeed) || r.lastDeploymentGroundSpeed < 0)) delete r.lastDeploymentGroundSpeed;
-      const advice = normalizeFlightAdvisories(r.advisoryLimits);
+      // A stored run keeps the limits it was judged against, even above today's editing caps (v0.229 notes claim check).
+      const advice = normalizeFlightAdvisories(r.advisoryLimits, { recorded: true });
       if (advice) r.advisoryLimits = advice;
       else delete r.advisoryLimits;
       if (r.maxAirspeedMs !== undefined && r.maxAirspeedMs !== null

@@ -395,6 +395,10 @@ it('W2-WARN round-trips frozen limits and drops corrupt advice without losing th
   const limits = { maxAirspeedMs: 100, armingAltitudeM: 200, armingCautionBandM: 10 };
   addRun(mkRun('advice', { advisoryLimits: limits, maxAirspeedMs: 101 }));
   expect(loadRuns()[0]?.advisoryLimits).toEqual(limits);
+  // A recorded limit above today's preference cap (FLIGHT_ADVISORY_MAX) is what that flight was judged against: keep it.
+  const recorded = { maxAirspeedMs: 30_000, maxMach: 150 };
+  addRun(mkRun('recorded-above-cap', { advisoryLimits: recorded, maxAirspeedMs: 101 }));
+  expect(loadRuns().find(r => r.id === 'recorded-above-cap')?.advisoryLimits).toEqual(recorded);
   localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([
     { ...mkRun('bad'), advisoryLimits: [], maxAirspeedMs: 'fast', deployments: [{ device: 'Main', role: 'bogus', isLanding: true }] },
   ]));

@@ -669,8 +669,8 @@ export function LaunchPanel({
         title={launchPendingLabel?.reason ?? (!canLaunch ? 'Assign a motor first' : 'Simulate the flight')}>
         {simulating ? 'Simulating…' : launchPendingLabel?.motor ?? <><Icon name="rocket" size={15} /> Launch</>}
       </button>
-      {launchPendingLabel && <p className="comp-stats" role="status">{launchPendingLabel.reason}</p>}
       <LaunchOverrideWarning id="launch-override-panel" summary={overrideSummary} onShow={onShowOverride} />
+      <p className={launchPendingLabel ? 'comp-stats' : 'sr-only'} role="status">{launchPendingLabel?.reason}</p>
     </div>
   );
 }
