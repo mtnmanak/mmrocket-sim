@@ -1,7 +1,10 @@
 import { INITIAL_UNITS, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { strToU8, zipSync } from 'fflate';
 import type { ComponentNode } from '@online-openrocket/engine';
-import { componentLoop, revolveProfile, unusableStatedRingBore, UNUSABLE_RING_BORE_NOTE, type SolidContext } from '../tree/solidMesh.js';
+import {
+  componentLoop, hasPrintableRevolvedVolume, NO_PRINTABLE_VOLUME_NOTE, revolveProfile,
+  unusableStatedRingBore, UNUSABLE_RING_BORE_NOTE, type SolidContext,
+} from '../tree/solidMesh.js';
 import {
   DEFAULT_CLEARANCE, DEFAULT_MARGIN, revolvedVolume, splitComponent,
   type ComponentSplit, type PrinterVolume,
@@ -200,8 +203,6 @@ export function printOffer(
   printer: PrinterVolume | null, printerLabel = 'printer', units: UnitSelection = INITIAL_UNITS,
 ): PrintOffer {
   const dim = (si: number) => noticeQuantity('length', si, units);
-  const single = (note: string | null, tone: PrintTone): PrintOffer =>
-    ({ kind: 'single', button: SINGLE_BUTTON, note, tone, split: null });
   if (unusableStatedRingBore(node, ctx)) return {
     kind: 'refuse', button: SINGLE_BUTTON, note: UNUSABLE_RING_BORE_NOTE, tone: 'warn', split: null,
   };
@@ -210,7 +211,16 @@ export function printOffer(
   // componentLoop() returns null and the splitter has nothing to say about
   // them. Nothing changes for those.
   const base = componentLoop(node, ctx);
+  const shoulderNote = base?.zeroWallShouldersOmitted
+    ? 'The STL leaves out any shoulder and end cap with no usable shoulder wall. Set the shoulder thickness to include them.'
+    : null;
+  const withShoulderNote = (note: string | null) => note && shoulderNote ? `${note} ${shoulderNote}` : (note ?? shoulderNote);
+  const single = (note: string | null, tone: PrintTone): PrintOffer =>
+    ({ kind: 'single', button: SINGLE_BUTTON, note: withShoulderNote(note), tone: shoulderNote ? 'warn' : tone, split: null });
   if (!base) return single(null, 'none');
+  if (!hasPrintableRevolvedVolume(base.loop)) return {
+    kind: 'refuse', button: SINGLE_BUTTON, note: NO_PRINTABLE_VOLUME_NOTE, tone: 'warn', split: null,
+  };
   const od = 2 * Math.max(0, ...base.loop.map(([, r]) => r));
   if (base.sizeAssumed) {
     if (node.type === 'transition') {
@@ -272,8 +282,8 @@ export function printOffer(
     return {
       kind: 'refuse',
       button: SINGLE_BUTTON,
-      note: `${dim(total)} — does not fit your ${printerLabel}, and cannot be split: `
-        + `${plan.reason} The button exports the whole part.`,
+      note: withShoulderNote(`${dim(total)} — does not fit your ${printerLabel}, and cannot be split: `
+        + `${plan.reason} The button exports the whole part.`),
       tone: 'warn',
       split: null,
     };
@@ -294,8 +304,8 @@ export function printOffer(
   return {
     kind: 'split',
     button: `🖨 STL for printing — ${n} pieces`,
-    note: `${lead} Exports as ${n} segments with a ${dim(spigot)} glued spigot.`
-      + cost + clockingNote(node),
+    note: withShoulderNote(`${lead} Exports as ${n} segments with a ${dim(spigot)} glued spigot.`
+      + cost + clockingNote(node)),
     tone: 'warn',
     split,
   };

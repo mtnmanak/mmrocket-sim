@@ -82,9 +82,8 @@ const s = (v: number | null, digits = 2) =>
  * A canopy with nothing typed flies the kernel's automatic 0.80, and this
  * column showed nothing at all for it — while the landing verdict beside it
  * rested on that very number. "auto" is the word the entry field already uses
- * (`schema.ts`), so the column and the field say the same thing. A STREAMER
- * keeps the dash: its automatic coefficient is computed from strip length and
- * material density, not a constant this can name.
+ * (`schema.ts`), so the column and the field say the same thing. A streamer's
+ * automatic coefficient comes from its strip length and material density.
  */
 function flownCd(d: DeploymentReport): string {
   if (!Number.isFinite(d.cd)) return '—';

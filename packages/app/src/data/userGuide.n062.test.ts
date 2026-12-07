@@ -82,9 +82,11 @@ describe('the user guide names every flat-print fallback where it says a shaped 
     }
   });
 
-  it('the STL glossary row: the cross-section except for the three fallbacks', () => {
+  it('the STL glossary row: the cross-section, all three flat-print fallbacks and the edge-only refusal', () => {
     for (const text of [markdown, shipped]) {
-      expect(text).toContain('or its cross-section, sharp edges thickened to 0.4 mm and any tab flat, for Rounded or Airfoil — except an outline with more than one chord at some height (a W or hook, as drawn or as seated on the body), a step in its leading or trailing edge, or stock no thicker than 0.4 mm, which prints as the flat prism, as the note under the button says.');
+      const stl = text.match(/A triangle-mesh format for 3D printing\..*?The export requires at least one external surface\./)?.[0];
+      expect(stl).toContain('or its cross-section, sharp edges thickened to 0.4 mm and any tab flat, for Rounded or Airfoil — except an outline with more than one chord at some height (a W or hook, as drawn or as seated on the body), a step in its leading or trailing edge, or stock no thicker than 0.4 mm, which prints as a flat prism when the outline yields a printable solid.');
+      expect(stl).toContain('The note under the button explains the result. The app refuses a fin STL if two regions would touch only at an edge.');
       expect(text).not.toContain('any tab flat, for Rounded or Airfoil. With a printer');
     }
   });

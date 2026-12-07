@@ -14,6 +14,42 @@
 import { describe, expect, it } from 'vitest';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
 
+it('S4b-4 retries a legal two-piece cut when the midpoint cannot take a joint', () => {
+  const printer = { x: 0.24, y: 0.24, z: 0.24, margin: 0, lean: false };
+  const nose: ComponentNode = { type: 'nosecone', shape: 'conical', length: 0.4,
+    aftRadius: 0.02, thickness: 0.0102 };
+  const { plan, loops } = splitComponent(nose, {}, printer)!;
+  expect(plan.segments).toBe(2);
+  expect(plan.cuts[0]).not.toBeCloseTo(0.2, 6);
+  expect(plan.reason).toContain('leave room for the joints');
+  for (const loop of loops) {
+    const xs = loop.map(([x]) => x);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThanOrEqual(0.24 + 1e-9);
+    const mesh = revolveProfile(loop);
+    expect(isWatertight(mesh)).toBe(true);
+    expect(solidVolume(mesh)).toBeGreaterThan(0);
+  }
+});
+
+it.each([
+  { aftRadius: 0.006, thickness: 0.003, clearance: 0.00015 },
+  { aftRadius: 0.007, thickness: 0.00375, clearance: 0.001 },
+])('S4b-4 finds a narrow two-piece cut window with clearance $clearance m before a conical nose opens into a bore', ({ aftRadius, thickness, clearance }) => {
+  const printer = { x: 0.24, y: 0.24, z: 0.24, margin: 0, lean: false, clearance };
+  const nose: ComponentNode = { type: 'nosecone', shape: 'conical', length: 0.4,
+    aftRadius, thickness };
+  const { plan, loops } = splitComponent(nose, {}, printer)!;
+  expect(plan.segments).toBe(2);
+  expect(loops).toHaveLength(2);
+  for (const loop of loops) {
+    const xs = loop.map(([x]) => x);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThanOrEqual(0.24 + 1e-9);
+    const mesh = revolveProfile(loop);
+    expect(isWatertight(mesh)).toBe(true);
+    expect(solidVolume(mesh)).toBeGreaterThan(0);
+  }
+});
+
 it('prints a readable certified angle when rounding up six decimals misses the bed', () => {
   const printer = { x: 0.2205, y: 0.06, z: 0.389, margin: 0 };
   const plan = planAxialSplit(0.4, 0.03, printer);

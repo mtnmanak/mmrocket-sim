@@ -11,6 +11,13 @@ import { POSITIONABLE } from './schema.js';
 it('ignores malformed freeform rows when finding the drawn span', () => {
   expect(drawnSpan({ type: 'freeformfinset', points: [[0, 0], null, [0.05, 0]] })).toEqual([0, 0.05]);
 });
+
+it('S4b-2 measures retained points without an argument spread', () => {
+  const points = Array.from({ length: 130_000 }, () => [0.03, 0]);
+  points[12] = [-0.05, 0];
+  points[points.length - 1] = [0.12, 0];
+  expect(drawnSpan({ type: 'freeformfinset', points })).toEqual([-0.05, 0.12]);
+});
 import { engineTree, findNode, makeNode } from './treeModel.js';
 
 /**

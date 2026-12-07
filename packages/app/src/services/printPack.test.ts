@@ -15,11 +15,28 @@ import type { ComponentNode } from '@online-openrocket/engine';
 import { printerFromPreset, toPrinterVolume } from '../prefs/printers.js';
 import { splitComponent, usableBox, type PrinterVolume } from '../tree/splitSolid.js';
 import { buildPrintPack, printOffer, printPackReadme, SINGLE_BUTTON } from './printPack.js';
+import { componentSolid } from '../tree/solidMesh.js';
 
 const node = (type: string, params: Record<string, unknown>): ComponentNode =>
   ({ type, ...params } as unknown as ComponentNode);
 
 const H2D = toPrinterVolume(printerFromPreset('bambu-h2d')!)!;
+
+it('S4b-b9 refuses printer-fit advice for a tube whose STL has no solid volume', async () => {
+  const printer = { x: 0.25, y: 0.25, z: 0.25, margin: 0 };
+  const tube = node('bodytube', { length: 0.1, outerRadius: 0.027, thickness: 0 });
+  expect(await componentSolid(tube, {})).toBeNull();
+  expect(splitComponent(tube, {}, printer)?.plan.fits).toBe(false);
+  expect(printOffer(tube, {}, printer)).toMatchObject({ kind: 'refuse', note: expect.stringMatching(/wall thickness/) });
+  expect(printOffer({ ...tube, filled: true }, {}, printer).note).toMatch(/fits your printer upright/);
+});
+
+it('S4b-6 describes the omitted shoulder even without a configured printer', () => {
+  const cone = node('nosecone', { length: 0.15, aftRadius: 0.027, thickness: 0.002,
+    shoulderRadius: 0.023, shoulderLength: 0.030, shoulderThickness: 0 });
+  expect(printOffer(cone, {}, null)).toMatchObject({ kind: 'single', tone: 'warn',
+    note: expect.stringMatching(/leaves out.*shoulder/) });
+});
 
 it('S4b-4 gives the bed rotation required by a diagonal fit in the visible offer', () => {
   const printer = { x: 0.236, y: 0.236, z: 0.378, margin: 0.008 };

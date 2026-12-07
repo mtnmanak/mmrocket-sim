@@ -5,26 +5,31 @@ import { drawnRadius } from '../tree/schematicLayout.js';
 import { resolveTransitionRadii } from '../tree/transitionRadii.js';
 import { isConformal, shroudHalfWidth } from '../tree/shroud.js';
 import { kernelNum } from '../tree/kernelDefaults.js';
-import { MAX_FIN_OUTLINE_POINTS } from '../tree/finOutline.js';
+import { oversizedFinOutline } from '../tree/finOutline.js';
 
 /** The width actually drawn/exported; the specified aerodynamic envelope stays unchanged. */
 export function shroudWidthNotice(node: ComponentNode, bodyRadius: number, units: UnitSelection = INITIAL_UNITS): string | null {
   if (!(kernelNum(node, 'length') > 0) || !(kernelNum(node, 'height') > 0)) return null;
   const width = kernelNum(node, 'width');
   const effective = 2 * shroudHalfWidth(bodyRadius, width, isConformal(node));
+  const name = noteField(node.name || 'Camera shroud');
+  if (width > 0 && !(effective > 0)) {
+    return `“${name}”: the shroud is omitted from the views and mesh exports because it has no usable width on this tube. `
+      + 'Aerodynamics still use the specified width. The mesh leaves out this part.';
+  }
   if (!(width > effective + 1e-12)) return null;
   const [actual, specified] = noticeComparison('length', effective, width, units);
   const display = actual === specified || actual.startsWith('just ')
     ? `a width just below the specified ${specified}` : `a width of ${actual} (specified ${specified})`;
-  return `“${noteField(node.name || 'Camera shroud')}”: the view and mesh exports use ${display} to seat the shroud on this tube. `
+  return `“${name}”: the view and mesh exports use ${display} to seat the shroud on this tube. `
     + 'Aerodynamics still use the specified width. Check the exported dimensions before fabrication.';
 }
 
 /** The panel and mesh-save notices share this disclosure of retained large fins. */
 export function finMeshOmissionNotice(node: ComponentNode): string | null {
-  if (node.type !== 'freeformfinset' || !Array.isArray(node['points']) || node['points'].length <= MAX_FIN_OUTLINE_POINTS) return null;
+  if (!oversizedFinOutline(node)) return null;
   return `“${noteField(node.name || 'Freeform fins')}”: this outline exceeds the 5,000-point validation limit. `
-    + 'The fins are omitted from the 3D view and whole-rocket mesh exports. Simulation is blocked until the outline is simplified. '
+    + 'The fins are omitted from the side, aft and 3D views and whole-rocket mesh exports. Simulation is blocked until the outline is simplified. '
     + 'Simplify a copy before editing or fabrication; these meshes do not represent the complete rocket.';
 }
 

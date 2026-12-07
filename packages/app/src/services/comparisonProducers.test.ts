@@ -1103,6 +1103,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/importMotorFiles.ts': reviewedCensus.app['services/importMotorFiles.ts'],
     // S8-b1 replaces a header concatenation with a shared mass-availability check.
     'services/schematicExport.ts': reviewedCensus.app['services/schematicExport.ts'] - 1,
+    // W3I S4b-2 discloses drawing omission at the existing outline point limit.
+    // The side and aft regressions cover retained oversized outlines. Flight
+    // validation keeps its existing point limit and refusal.
+    'tree/finOutline.ts': reviewedCensus.app['tree/finOutline.ts'] + 1,
     // S7a-b6 formats stored fit evidence at display time. S7a-b4 compares the
     // measured diameter to the bore plus the existing 1 mm allowance.
     // motorFitWarnings.test covers two off-class casings, a standard mount

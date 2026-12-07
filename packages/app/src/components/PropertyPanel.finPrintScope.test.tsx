@@ -133,9 +133,24 @@ it('says edge shaping is left to sanding for a square fin, and says nothing for 
 });
 
 it('a shaped outline the print path cannot follow says it is the flat prism, and why — never silently', () => {
-  const text = words(render({ ...W, crossSection: 'rounded' }));
+  const text = words(render({ ...W, crossSection: 'rounded',
+    points: [[0, 0], [0.02, 0.03], [0.04, 0.005], [0.06, 0.03], [0.08, 0]] }));
   expect(text).toMatch(/flat prism: this fin.s rounded cross-section is not in it, because its outline has more than one chord at some height/);
   expect(text).toMatch(/cant is not baked in/);
+});
+
+it('S4b-b5 explains the refusal when a seated W would share only an extrusion edge', () => {
+  const text = words(render({ ...W, crossSection: 'rounded' }));
+  expect(text).toContain('only touch at an edge');
+  expect(text).toContain('make them separate parts');
+});
+
+it('S4b-b5 gives the STL refusal in the title for a W with an edge-only join', () => {
+  const points = [[0, 0], [0.025, 0.03], [0.05, 0], [0.075, 0.03], [0.1, 0]];
+  const scope = words(render({ ...W, points, crossSection: 'rounded' }));
+  const title = stlButton().title;
+  expect(title).toContain('only touch at an edge');
+  expect(title).toBe(scope);
 });
 
 it('says beside the Cross section that the 3D view draws that outline as flat prisms', async () => {
@@ -143,6 +158,7 @@ it('says beside the Cross section that the 3D view draws that outline as flat pr
   await settle();
   expect(words(host.querySelector('.fin-section-flat')))
     .toMatch(/3D view and the OBJ, GLB and shell STL draw these fins as flat prisms, without their airfoil section/);
+  expect(words(host.querySelector('.fin-section-flat'))).not.toContain('prints them flat too');
 });
 
 it('says nothing beside the Cross section for an outline the 3D view shapes, or for a square one', async () => {
@@ -225,6 +241,6 @@ it("the 🖨 STL button's tooltip names every flat-print fallback for a shaped f
   show('rounded', TAB);
   const title = stlButton().getAttribute('title') ?? '';
   expect(title).toContain('a rounded or airfoil fin carries its cross-section with sharp edges thickened to a printable 0.4 mm (0.0157 in) and a flat tab');
-  expect(title).toContain('except that an outline with more than one chord at some height (a W or hook, as drawn or as seated on the body), a step in its leading or trailing edge, or stock no thicker than 0.4 mm (0.0157 in) prints as the flat prism, as the note under this button says');
+  expect(title).toContain('except that a printable outline with more than one chord at some height (a W or hook, as drawn or as seated on the body), a step in its leading or trailing edge, or stock no thicker than 0.4 mm (0.0157 in) prints as the flat prism, as the note under this button says');
   expect(title).not.toContain('0.4 mm (0.0157 in) and a flat tab, a square fin');
 });

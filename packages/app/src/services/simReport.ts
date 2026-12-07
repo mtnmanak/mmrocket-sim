@@ -445,7 +445,7 @@ export interface DeploymentReport {
   cdNominal: number | null;
   /**
    * True when no coefficient was typed and the flight ran the kernel's
-   * automatic 0.80. `cd` is still the flown number; this only says where it
+   * automatic coefficient. `cd` is still the flown number; this only says where it
    * came from — so the column can label it rather than printing a default as
    * though someone had entered it. OPTIONAL because a run stored before
    * v0.136 carries no such key: those keep the dash rather than gaining a
@@ -2672,8 +2672,10 @@ export function buildSimRun(input: {
       // Name where the coefficient came from as well as what it was: a
       // landing-too-fast verdict on an untyped canopy rests on a number
       // nobody entered, and the reader has to be able to see that.
+      const automatic = d.diameter === null ? ', calculated from the streamer’s strip length and material'
+        : ', the automatic value for a canopy with none typed';
       const cdSaid = d.cd === null ? ''
-        : ` on a drag coefficient of ${d.cd.toFixed(2)}${d.cdAutomatic ? ', the automatic value for a canopy with none typed' : ''}`;
+        : ` on a drag coefficient of ${d.cd.toFixed(2)}${d.cdAutomatic ? automatic : ''}`;
       const drift = d.groundSpeed !== null && d.descentRate !== null
         && d.groundSpeed - d.descentRate > 0.1
         ? ` It touches down at ${speed(d.groundSpeed)} over the ground, the rest of that being wind drift.`

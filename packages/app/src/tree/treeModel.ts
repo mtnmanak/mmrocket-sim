@@ -35,7 +35,7 @@ import { clusterCount } from './cluster.js';
 import { num, numOpt, numOrNull } from './nodeNum.js';
 import { sanitizeTree } from './sanitize.js';
 import { ventLimit } from './canopyVent.js';
-import { KERNEL_DEFAULT_CD, kernelNum } from './kernelDefaults.js';
+import { KERNEL_DEFAULT_CD, kernelNum, kernelRecoveryCd } from './kernelDefaults.js';
 import { resolveTransitionRadii } from './transitionRadii.js';
 import { boundedNozzleDiameter } from './nozzles.js';
 import { reducePi } from './mountAngle.js';
@@ -1907,17 +1907,16 @@ export function flownRecoveryDevices(engine: RocketTree): FlownRecoveryDevice[] 
         // and the report printed a DASH for it. 217 of the 473 catalogue
         // canopies carry no dragCoefficient at all (re-derived from the
         // shipped presets.json, 2026-09-21), plus every hand-built chute.
-        // A STREAMER stays null: its automatic coefficient comes from strip
-        // length and material density and is not resolvable from here.
         const isChute = n.type === 'parachute';
         const typed = numOrNull(n, 'cd');
+        const cd = kernelRecoveryCd(n);
         out.push({
           id: n.id,
           name: n.name || (isChute ? 'Parachute' : 'Streamer'),
           ...(typeof n['deployEvent'] === 'string' ? { deployEvent: n['deployEvent'].toLowerCase() } : {}),
-          cd: typed ?? (isChute ? KERNEL_DEFAULT_CD : null),
-          cdNominal: numOrNull(n, 'cdNominal') ?? typed ?? (isChute ? KERNEL_DEFAULT_CD : null),
-          cdAutomatic: isChute && (typed === null || n['cdAuto'] === true),
+          cd,
+          cdNominal: numOrNull(n, 'cdNominal') ?? cd,
+          cdAutomatic: typed === null || (isChute && n['cdAuto'] === true),
           // The diameter the kernel FLIES (RECOV-DIAM): a chute stating none, or a
           // non-finite one, flies ComponentFactory's default. A streamer has none.
           diameter: isChute ? kernelNum(n, 'diameter') : null,

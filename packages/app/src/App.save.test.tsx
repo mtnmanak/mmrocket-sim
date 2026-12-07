@@ -2156,6 +2156,19 @@ async function saveAs(host: HTMLElement, entry: string, confirmLoss = true): Pro
   if (confirmLoss && anyway) await act(async () => { anyway.click(); });
 }
 
+it.each(['Export .obj — 3D geometry', 'Export .glb — 3D model with colors',
+  'Export .stl — 3D shell (reference)'])('S4a-8 explains an omitted sole shroud in %s', async entry => {
+  const tree: RocketTree = { name: 'Collapsed shroud design', components: [{ type: 'stage', id: 'stage',
+    children: [{ type: 'bodytube', id: 'tube', length: 0.2, outerRadius: 0,
+      children: [{ type: 'fairing', id: 'shroud', name: 'Camera', length: 0.08, height: 0.02, width: 0.025 }] }] }] };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: {}, launch: DEFAULT_CONDITIONS, savedAt: Date.now() }));
+  const host = await mountApp();
+  await saveAs(host, entry);
+  await waitFor(() => !!host.querySelector('.file-operation-note'), 'the mesh export failure');
+  expect(host.querySelector('.file-operation-note')!.textContent).toMatch(/Camera.*omitted.*no usable width/);
+  expect(saveFile).not.toHaveBeenCalled();
+});
+
 /** `file` chosen in the header's Open… picker, as a user choosing it does. */
 async function pick(host: HTMLElement, file: File): Promise<void> {
   const picker = input(host, 'Open a design file');

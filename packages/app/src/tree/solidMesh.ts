@@ -181,7 +181,9 @@ function compact(pos: Float64Array, tris: number[]): SolidMesh {
  * outward. Points with r <= EPS become single shared axis vertices; a
  * segment between two poles lies ON the axis and emits no surface.
  */
-export function revolveProfile(profile: Array<[number, number]>, segments = 96): SolidMesh {
+const REVOLVE_SEGMENTS = 96;
+
+export function revolveProfile(profile: Array<[number, number]>, segments = REVOLVE_SEGMENTS): SolidMesh {
   const loop = collapseLoop(profile.map(([x, r]) => [x, Math.max(r, 0)] as [number, number]));
   if (loop.length < 3 || segments < 3) return emptyMesh();
   if (signedArea(loop) < 0) loop.reverse();
@@ -325,21 +327,19 @@ interface ShoulderFit {
 }
 
 function fitShoulder(s: ShoulderIn | null, bodyR: number): ShoulderFit | null {
-  if (!s || s.radius <= EPS || s.length <= EPS) return null;
+  if (!s || s.radius <= EPS || s.length <= EPS || zeroWallShoulder(s)) return null;
   // Clamp to the body-end radius so the radial step at the joint plane can't
   // cross the outer curve (the profile loop must stay simple).
   const rs = Math.min(s.radius, bodyR);
   if (rs <= EPS) return null;
-  // Wall CLAMPED at zero. A negative thickness makes rsi > rs, i.e. the bore
-  // outside the skin, and the profile loop then self-intersects: measured on a
-  // 200 mm ogive R 27 mm, shoulderThickness -0.005 gave a WATERTIGHT mesh of
-  // 8.3543e-6 m^3, and thickness -0.003 gave 7.3703e-5 against the correct
-  // 4.2887e-5 — +72 %, a plausible-looking wrong number on a printable part.
-  // `orkFile.num` accepts any finite value, so a hand-edited or corrupt
-  // <thickness> reaches here (2026-09-08 audit).
-  const rsi = rs - Math.max(s.thickness, 0);
+  const rsi = rs - s.thickness;
   const solid = rsi <= EPS || (s.capped && s.thickness >= s.length - EPS);
   return { rs, rsi: Math.max(rsi, 0), len: s.length, cap: solid ? 0 : s.capped ? s.thickness : 0, solid };
+}
+
+function zeroWallShoulder(s: ShoulderIn): boolean {
+  // A profile folded back along its own wall writes coincident STL faces.
+  return s.radius > EPS && s.length > EPS && s.thickness <= EPS;
 }
 
 /**
@@ -630,8 +630,26 @@ export type FinPrintShape =
   /** `tab`: whether the printed fin carries a tab (it stays flat at full stock) */
   | { kind: 'shaped'; law: FinSectionLaw; minEdge: number; tab: boolean }
   | { kind: 'fallback'; law: FinSectionLaw; reason: FinPrintFallback }
-  /** no STL at all: componentSolid declines this outline (it crosses itself, or encloses no area) */
-  | { kind: 'refused' };
+  | { kind: 'refused'; reason?: 'touching-lobes' };
+
+export const TOUCHING_FIN_LOBES_NOTE = 'Two regions of this fin only touch at an edge in the STL. '
+  + 'Connect them with a region of the fin or make them separate parts before printing.';
+
+function touchingFinLobes(contours: readonly Pt[][]): boolean {
+  if (contours.length < 2) return false;
+  const contourByVertex = new Map<string, number>();
+  for (const [i, contour] of contours.entries()) {
+    for (const [x, y] of contour) {
+      // A shared planform point becomes a common thickness edge in the two
+      // prisms. Compare the float32 millimetres that the STL actually stores.
+      const key = `${Math.fround(x * 1000)},${Math.fround(y * 1000)}`;
+      const previous = contourByVertex.get(key);
+      if (previous !== undefined && previous !== i) return true;
+      contourByVertex.set(key, i);
+    }
+  }
+  return false;
+}
 
 interface Band { left: [Pt, Pt]; right: [Pt, Pt] }
 interface Slabs { ys: number[]; bands: Band[]; ymin: number; ymax: number }
@@ -1182,9 +1200,8 @@ function properCross(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
  * own test is three's ear-clipper, loaded on demand; a crossing that only
  * touches can still fail it at export, where the panel's export note says so.)
  */
-function finPrintRefused(node: ComponentNode, ctx: SolidContext): boolean {
+function finPrintRefused(node: ComponentNode, contours: Pt[][] | null): boolean {
   if (!(kernelNum(node, 'thickness') > 0)) return true;
-  const contours = finCutContours(node, ctx);
   if (!contours?.length) return true;
   return contours.some((c) => {
     const loop = dropCollinear(collapseLoop(c.map(([x, y]) => [x, y] as Pt)));
@@ -1214,7 +1231,9 @@ export function finPrintShape(node: ComponentNode, ctx: SolidContext = {}): FinP
   if (node.type !== 'trapezoidfinset' && node.type !== 'ellipticalfinset' && node.type !== 'freeformfinset') {
     return { kind: 'flat' };
   }
-  if (finPrintRefused(node, ctx)) return { kind: 'refused' };
+  const contours = finCutContours(node, ctx);
+  if (finPrintRefused(node, contours)) return { kind: 'refused' };
+  if (contours && touchingFinLobes(contours)) return { kind: 'refused', reason: 'touching-lobes' };
   return shapedFinFor(node, ctx).shape;
 }
 
@@ -1237,6 +1256,7 @@ export interface PrintableLoop {
   bodySpan: [number, number];
   /** nominal wall thickness as authored (m) */
   wall: number;
+  zeroWallShouldersOmitted?: boolean;
   /**
    * The part's OUTER diameter is a placeholder, not a measurement: nothing
    * stated it and the context could not resolve the bore it sits in (see
@@ -1351,7 +1371,8 @@ export function componentLoop(
       const shoulder = shoulderOf(node, '', wall);
       const loop = bodyLoop(outer, wall, node['filled'] === true,
         tailCone ? shoulder : null, tailCone ? null : shoulder);
-      return { loop, label: tailCone ? 'Tail cone' : 'Nose cone', bodySpan: [0, L], wall };
+      return { loop, label: tailCone ? 'Tail cone' : 'Nose cone', bodySpan: [0, L], wall,
+        zeroWallShouldersOmitted: zeroWallShoulder(shoulder) };
     }
     case 'transition': {
       const L = axialLength(node);
@@ -1374,12 +1395,15 @@ export function componentLoop(
         shape, param, L, Rf, Ra, PROFILE_STEPS, extraX,
         typeof node['clipped'] === 'boolean' ? (node['clipped'] as boolean) : undefined,
       );
+      const foreShoulder = shoulderOf(node, 'fore', wall);
+      const aftShoulder = shoulderOf(node, 'aft', wall);
       const loop = bodyLoop(
         outer, wall, node['filled'] === true,
-        shoulderOf(node, 'fore', wall), shoulderOf(node, 'aft', wall),
+        foreShoulder, aftShoulder,
       );
       return {
         loop, label: assumed ? 'Transition (assumed size)' : 'Transition', bodySpan: [0, L], wall,
+        zeroWallShouldersOmitted: zeroWallShoulder(foreShoulder) || zeroWallShoulder(aftShoulder),
         ...(assumed ? { sizeAssumed: true } : {}),
       };
     }
@@ -1466,27 +1490,45 @@ export function componentLoop(
  */
 const MIN_PRINTABLE_VOLUME_M3 = 1e-9;
 
+/**
+ * Volume of the exact surface of revolution (m³). Each edge sweeps a
+ * truncated cone. Print-pack estimates use this volume without meshing.
+ */
+export function revolvedVolume(loop: ReadonlyArray<[number, number]>): number {
+  let v = 0;
+  for (let i = 0; i < loop.length; i++) {
+    const [ax, ar] = loop[i]!;
+    const [bx, br] = loop[(i + 1) % loop.length]!;
+    v += (bx - ax) * (ar * ar + ar * br + br * br);
+  }
+  return Math.abs((Math.PI * v) / 3);
+}
+
+/** The default mesh's inscribed polygon scales every swept cross-section by this area ratio. */
+export function hasPrintableRevolvedVolume(loop: PrintableLoop['loop']): boolean {
+  const angle = 2 * Math.PI / REVOLVE_SEGMENTS;
+  const profile = collapseLoop(loop.map(([x, r]): Pt => [x, r > EPS ? r : 0]));
+  return profile.length >= 3 && revolvedVolume(profile) * (Math.sin(angle) / angle) >= MIN_PRINTABLE_VOLUME_M3;
+}
+
+export const NO_PRINTABLE_VOLUME_NOTE = 'This part has too little solid material to export an STL. '
+  + 'Check the wall thickness and the part dimensions before printing.';
+
 /** Printable solid for one component (one fin / one tube fin per set), or null if unsupported. */
 export async function componentSolid(
   node: ComponentNode, ctx: SolidContext,
 ): Promise<{ mesh: SolidMesh; label: string } | null> {
   const revolved = componentLoop(node, ctx);
   if (revolved) {
-    const mesh = revolveProfile(revolved.loop);
-    // The volume oracle, in production. It existed only so tests could prove
-    // this module (its docstring says so) while nothing on the shipping path
-    // ever asked it a question — and the one question worth asking is whether
-    // the thing about to be written is a solid at all. Declining is the same
-    // answer an unprintable type already gets.
-    if (solidVolume(mesh) < MIN_PRINTABLE_VOLUME_M3) return null;
-    return { mesh, label: revolved.label };
+    if (!hasPrintableRevolvedVolume(revolved.loop)) return null;
+    return { mesh: revolveProfile(revolved.loop), label: revolved.label };
   }
   switch (node.type) {
     case 'trapezoidfinset':
     case 'ellipticalfinset':
     case 'freeformfinset': {
       const contours = finCutContours(node, ctx);
-      if (!contours?.length) return null;
+      if (!contours?.length || touchingFinLobes(contours)) return null;
       const meshes = await Promise.all(contours.map(outline => extrudePolygon(outline, kernelNum(node, 'thickness'))));
       // extrudePolygon returns EMPTY rather than an open shell when the
       // planform cannot be triangulated (edges that cross, a zero-height

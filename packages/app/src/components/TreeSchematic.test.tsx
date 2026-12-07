@@ -658,3 +658,15 @@ it.each([
     download.mockRestore();
   }
 });
+
+it('overlays the oversized-fin note inside the drawing, where a full-height view cannot clip it (agy W3I r3)', () => {
+  const points = Array.from({ length: 5002 }, (_, i) => [i * 1e-5, i % 2 ? 0.02 : 0.01] as [number, number]);
+  points.push([0.05, 0]);
+  const tree: RocketTree = { components: [{ type: 'bodytube', id: 'b', length: 0.3, outerRadius: 0.02, children: [
+    { type: 'freeformfinset', id: 'f', finCount: 3, points: [[0, 0], ...points] } as ComponentNode] }] };
+  act(() => root.render(<TreeSchematic tree={tree} info={null} onSelect={vi.fn()} fillHeight />));
+  const note = host.querySelector<HTMLElement>('.schematic-omission-note');
+  expect(note?.textContent).toMatch(/fin/i);
+  expect(note!.style.position).toBe('absolute');
+  expect(note!.parentElement!.classList.contains('tree-schematic')).toBe(true);
+});

@@ -33,6 +33,36 @@ import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
 
 const committed = () => readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n');
 
+it('S4b-2 documents omission notes in all three drawing views', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('Validation in the fin editor stops'));
+  expect(paragraph).toMatch(/omitted from the side, aft and 3D views.*All three views, the panel and the export notices flag the omission/);
+});
+
+it('S4b-b5 qualifies the flat-print fallback in the STL file format row', () => {
+  const stl = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('| **.stl**'));
+  expect(stl).toContain('When the outline yields a printable solid');
+  expect(stl).toContain('The app also refuses a fin STL if two regions would touch only at an edge.');
+});
+
+it('S11-g5 documents navigation refresh cooldowns and local motor imports offline', () => {
+  const markdown = readFileSync(SRC, 'utf8');
+  const network = markdown.split('**What needs the network, and what you see without it.**')[1].split('\n\n')[0];
+  expect(network).toMatch(/site navigation band.*browser storage.*five minutes after a successful refresh or one minute after a failed one\./);
+  expect(network).not.toContain('on every page load');
+  const curves = markdown.split('**The {{CURVE_MISSING}} catalogued motors')[1].split('\n\n')[0];
+  expect(curves).toMatch(/download.*before you leave.*import.*offline/i);
+});
+
+it('S11-g5 describes the analytics requests separately from the navigation cooldown', () => {
+  const network = readFileSync(SRC, 'utf8').split('**What needs the network, and what you see without it.**')[1].split('\n\n')[0];
+  expect(network).toMatch(/failed one\. Cloudflare.s hosting adds two \*\*Cloudflare Web Analytics\*\* requests/);
+});
+
+it('S4b-5 qualifies the assumed bore in the STL and DXF guide', () => {
+  const coupler = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('For tubes held inside a coupler'));
+  expect(coupler).toMatch(/neither radius available, an off-axis or clustered mount inside a coupler still blocks export/);
+});
+
 it('S5-11 tells readers to save a separate copy before removing an excluded booster', () => {
   const markdown = readFileSync(SRC, 'utf8');
   for (const start of ['A RASAero **Parabolic** nose', 'RASAero launch lugs open']) {

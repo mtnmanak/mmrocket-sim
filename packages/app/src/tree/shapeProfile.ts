@@ -236,12 +236,11 @@ export function profileRadius(
   const clip = r1 > 0 && shapeIsClippable(shape) && (clipped ?? true);
   const clipLength = clip ? calculateClip(shape, p, length, r1, r2) : 0;
 
-  const radiusAt = (x: number): number => {
-    if (x <= 0) return r1;
-    if (x >= length) return r2;
-    if (clip) return shapeRadius(shape, clipLength + x, r2, clipLength + length, p);
-    return r1 + shapeRadius(shape, x, r2 - r1, length, p);
+  return (x: number): number => {
+    if (x < 0 || (x === 0 && !clip)) return foreR;
+    if (x >= length) return aftR;
+    const at = flipped ? length - x : x;
+    if (clip) return shapeRadius(shape, clipLength + at, r2, clipLength + length, p);
+    return r1 + shapeRadius(shape, at, r2 - r1, length, p);
   };
-
-  return (x) => radiusAt(flipped ? length - x : x);
 }

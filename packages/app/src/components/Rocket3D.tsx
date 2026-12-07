@@ -4,6 +4,7 @@ import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { buildPieces, isShellPiece, pieceMaterial, type MotorDims, type Piece } from '../tree/pieces.js';
+import { FIN_DRAWING_OMISSION_NOTE, hasOversizedFinOutline } from '../tree/finOutline.js';
 import {
   downloadImage, IMAGE_FORMAT_EXT, snapshotWithHeader,
   type ExportData, type ImageFormat,
@@ -474,6 +475,7 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
   const { prefs, setPrefs } = usePrefs();
   const markers = markerVisibility(prefs.markers3d);
   const { pieces, totalLen, maxR } = useMemo(() => buildPieces(tree, motors, hiddenIds), [tree, motors, hiddenIds]);
+  const omittedFins = useMemo(() => hasOversizedFinOutline(tree.components), [tree]);
   const r3f = useRef<{ gl: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.Camera } | null>(null);
 
   // Hi-res snapshot (issue 2026-08-11b): re-render the SAME scene/camera at
@@ -541,7 +543,7 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
         st.gl.setPixelRatio(1);
         st.gl.setSize(widthPx, outH, false);
         st.gl.render(st.scene, cam);
-        encoding = snapshotWithHeader(el, { ...exportData, spanM: shellCrossSpan(pieces) }, format);
+        encoding = snapshotWithHeader(el, { ...exportData, spanM: shellCrossSpan(pieces), omittedFins }, format);
       } finally {
         if (figures && figuresVisible !== undefined) figures.visible = figuresVisible;
         st.gl.setPixelRatio(pr);
@@ -753,6 +755,11 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
         <OrbitControls ref={attachControls} target={initialTarget.current} enableDamping dampingFactor={0.1}
           minDistance={camDist * 0.12} maxDistance={camDist * 5} />
       </Canvas>
+      {omittedFins && (
+        <p className="hint" style={{ position: 'absolute', bottom: 6, insetInline: 8, textAlign: 'center', pointerEvents: 'none' }}>
+          {FIN_DRAWING_OMISSION_NOTE}
+        </p>
+      )}
       <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: '4px 0 0', textAlign: 'center' }}>
         drag to rotate · scroll to zoom · focus view: arrows rotate · Shift + arrows pan · + / − zoom
         {/* The legend goes with the markers — a key for dots nobody is drawing

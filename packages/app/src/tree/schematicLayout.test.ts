@@ -32,6 +32,15 @@ const lay = (tree: RocketTree, roll = 0) => {
   return { f, l: layoutSchematic(tree, { scale: f.scale, cy: f.cy, x0: f.x0, roll, idPrefix: 't' }) };
 };
 
+it('S4b-2 omits an oversized retained fin from the frame and side drawing', () => {
+  const points = Array.from({ length: 130_000 }, (_, i) => [i / 130_000, 0.05]);
+  const { f, l } = lay(rocket([{ type: 'freeformfinset', id: 'large', points }]));
+  expect(f).toEqual(lay(rocket([])).f);
+  expect(l.extents.has('large')).toBe(false);
+  expect(l.shapes.some(s => s.key.startsWith('large:'))).toBe(false);
+  expect(points).toHaveLength(130_000);
+});
+
 it('S4a-2 omits zero-radius tube fins from the rolled side view', () => {
   const tubes = { id: 'tf', type: 'tubefinset', outerRadius: 0, length: 0.05, finCount: 6 };
   const { l } = lay(rocket([tubes]), 0.4);

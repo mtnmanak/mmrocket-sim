@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RocketTree } from '@online-openrocket/engine';
 import { arrowPan, releasedDuring, startsGesture, wheelNotches } from '../chartPanZoom.js';
 import { shroudHalfWidth } from '../tree/shroud.js';
+import { FIN_DRAWING_OMISSION_NOTE, hasOversizedFinOutline } from '../tree/finOutline.js';
 import { AFT_MOTOR_FILL, aftLayout, type MotorDims, type Shape } from '../tree/aftLayout.js';
 import { RollControl } from './RollControl.js';
 
@@ -93,6 +94,7 @@ export function AftView({ tree, motors, hiddenIds, roll: rollProp, onRoll }: {
   // wheel notch changes only `zoom`, and must not re-walk the tree.
   const { hulls, inner, outer, extent } = useMemo(
     () => aftLayout(tree, roll, motors, hiddenIds), [tree, roll, motors, hiddenIds]);
+  const omittedFins = useMemo(() => hasOversizedFinOutline(tree.components), [tree]);
 
   const E = extent * 1.12;
   // Written in an EFFECT, not in the render body (2026-09-08 audit). A ref
@@ -268,6 +270,7 @@ export function AftView({ tree, motors, hiddenIds, roll: rollProp, onRoll }: {
           <line x1={0} y1={-E * 0.05} x2={0} y2={E * 0.05} stroke="#9a978f" strokeWidth={E / 300} />
         </g>
       </svg>
+      {omittedFins && <p className="hint">{FIN_DRAWING_OMISSION_NOTE}</p>}
       <RollControl roll={roll} onRoll={setRoll} />
       {/* aria-label, not title alone: name-from-content wins over `title`, so
           these three announced as "plus sign button", "minus sign button" and

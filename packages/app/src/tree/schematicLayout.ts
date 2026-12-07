@@ -5,6 +5,7 @@ import { tubeHoleMarks } from './tubeHoles.js';
 import { axialLength, axialStart } from './position.js';
 import { finTabFront, finTabSpan } from './finTab.js';
 import { finOnMount, flatMount, profileMount, type MountSurface } from './finRoot.js';
+import { oversizedFinOutline } from './finOutline.js';
 import { kernelDefault, kernelNum } from './kernelDefaults.js';
 import { clusterOffsets } from './cluster.js';
 import { tubeFinRadius } from './tubefins.js';
@@ -15,7 +16,7 @@ import {
   resolveAssemblyRadius, ringInstanceOffsets,
 } from './assembly.js';
 import { outerProfile } from './shapeProfile.js';
-import { shroudEnds } from './shroud.js';
+import { isConformal, shroudEnds, shroudHalfWidth } from './shroud.js';
 import { isTailCone, noseEnds } from './tailCone.js';
 import { num, numOpt } from './nodeNum.js';
 import { lookupTable } from '../services/xmlUtil.js';
@@ -211,11 +212,11 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
   // reach is the outline's y-max (the 0.03 default clipped tall freeform fins
   // out of the adaptive-height frame).
   const finSpan = (n: ComponentNode, parent?: ComponentNode): number => {
-    if (!isFinSet(n, parent)) return 0;
+    if (oversizedFinOutline(n) || !isFinSet(n, parent)) return 0;
     if (n.type === 'freeformfinset') {
       const pts = n['points'];
       if (Array.isArray(pts) && pts.length > 0) {
-        return Math.max(0, ...pts.map((p) => (Array.isArray(p) ? Number(p[1]) || 0 : 0)));
+        return pts.reduce((hi, p) => Math.max(hi, Array.isArray(p) ? Number(p[1]) || 0 : 0), 0);
       }
     }
     // Tube fins reach one tube diameter above the body surface.
@@ -223,8 +224,10 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
     // The kernel's height when absent; a freeform set with no points has none.
     return num(n, 'height', kernelDefault(n.type, 'height') ?? 0.03);
   };
-  const protuberanceSpan = (n: ComponentNode): number => {
+  const protuberanceSpan = (n: ComponentNode, parent?: ComponentNode): number => {
     if (!hasSurfaceSize(n)) return 0;
+    if (n.type === 'fairing' && parent
+      && !(shroudHalfWidth(drawnRadius(parent), kernelNum(n, 'width'), isConformal(n)) > 0)) return 0;
     if (n.type === 'railbutton') return num(n, 'totalHeight', 0.0097);
     if (n.type === 'launchlug') return 2 * kernelNum(n, 'outerRadius');
     return n.type === 'fairing' || (n.type as string) === 'protuberance' ? kernelNum(n, 'height') : 0;
@@ -774,6 +777,7 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
     for (const child of parent.children ?? []) {
       if (child.id && hidden.has(child.id)) continue;
       const t = child.type;
+      if (oversizedFinOutline(child)) continue;
       if (!hasSurfaceSize(child) || (t.endsWith('finset') && !isFinSet(child, parent))) continue;
       // Off-axis assembly: draw its whole chain once per ring instance at the
       // instance's projected baseline (side view projects y, ignores depth z).
@@ -849,7 +853,7 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
           // with the property panel printing the kernel's station beside it.
           // finCutOutline (solidMesh.ts:372) and the printed template
           // (finTemplate.ts) both use the kernel's definition too.
-          const chord = Math.max(...raw.map((p) => p[0]));
+          const chord = raw.reduce((hi, [x]) => Math.max(hi, x), -Infinity);
           const tabChord = Math.max(0, raw[raw.length - 1]![0]);
           const start = axialStart(child, axialLength(child), pStart, pLen);
           // On its mount the way the kernel attaches it (tree/finRoot.ts): y = 0
@@ -864,10 +868,13 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
           // of a far fin near the thin end rather than ever drawing one over
           // the body), its lowest a near fin's lowest root. One radius on a
           // body tube.
-          const rootRs = root.map(([, y]) => r0 + y);
-          const wallR = Math.max(...rootRs);
-          const rootR = Math.min(...rootRs);
-          const ymax = Math.max(0, ...outline.map((p) => p[1]));
+          let wallR = -Infinity;
+          let rootR = Infinity;
+          for (const [, y] of root) {
+            wallR = Math.max(wallR, r0 + y);
+            rootR = Math.min(rootR, r0 + y);
+          }
+          const ymax = outline.reduce((hi, [, y]) => Math.max(hi, y), 0);
           const reach = r0 + ymax;
           // Whether any corner of the projected outline clears the body AT ITS
           // OWN STATION. On a body tube that is the tip against the tube radius,
@@ -1046,6 +1053,7 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
         // External shroud: SOLID, at its own mounting angle (v0.087), turned
         // from there by the view roll. It stays solid EVEN WHILE ROLLED — see
         // `solidWhileRolled`.
+        if (!(shroudHalfWidth(pRadius, kernelNum(child, 'width'), isConformal(child)) > 0)) continue;
         const len = axialLength(child);
         const hgt = kernelNum(child, 'height');
         const ends = shroudEnds(child);

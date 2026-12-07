@@ -7,7 +7,7 @@ import type { SolidContext } from './solidMesh.js';
 import { noseEnds } from './tailCone.js';
 import { kernelDefault, kernelNum } from './kernelDefaults.js';
 import { displayTransitionEnds, resolveTransitionRadii } from './transitionRadii.js';
-import { flatMount } from './finRoot.js';
+import { flatMount, type MountSurface } from './finRoot.js';
 import { profileMountOf } from './schematicLayout.js';
 import { clusterCount } from './cluster.js';
 import { innerTubeSections } from './tubeLayout.js';
@@ -83,8 +83,6 @@ export function solidContextFor(tree: RocketTree, node: ComponentNode, purpose: 
   if (unresolved) ctx.mountLayoutUnresolved = true;
   if (couplerTooWide) ctx.mountCouplerTooWide = true;
   if (TABBED_FINS.has(node.type)) {
-    const depth = tabMaxDepth(parent, node);
-    if (depth !== undefined) ctx.tabMaxDepth = depth;
     // Cut the root against the same surface as the views (audit 2026-10-11, S4b-1).
     const len = axialLength(parent);
     ctx.finFront = startFromPosition(positionOf(node), axialLength(node), len);
@@ -94,6 +92,10 @@ export function solidContextFor(tree: RocketTree, node: ComponentNode, purpose: 
       const ends = parent.type === 'nosecone' ? noseEnds(parent, num(parent, 'aftRadius', 0.012))
         : displayTransitionEnds(parent);
       ctx.finMount = profileMountOf(parent, len, ends.fore, ends.aft);
+    }
+    if (ctx.finMount) {
+      const depth = tabMaxDepth(node, ctx.finFront, ctx.finMount);
+      if (depth !== undefined) ctx.tabMaxDepth = depth;
     }
   }
   return ctx;
@@ -176,11 +178,13 @@ function overlappingTubes(parent: ComponentNode, node: ComponentNode): { widest?
   const bore = widest ?? (stated !== undefined && stated > 0 ? stated : undefined);
   const obstructing = bore === undefined ? [] : couplerSections.filter(s =>
     Math.hypot(s.y, s.z) + s.r > bore + (widest === undefined ? RING_FIT_TOLERANCE : 1e-9));
-  const offAxis = obstructing.some(s => Math.hypot(s.y, s.z) > 1e-9 || s.clustered);
+  const automaticCouplerBore = node.type === 'centeringring' && bore === undefined && stated === undefined;
+  const offAxis = (automaticCouplerBore ? couplerSections : obstructing)
+    .some(s => Math.hypot(s.y, s.z) > 1e-9 || s.clustered);
   // Keep off-axis advice when both causes occur; never use it for a solely
   // centred tube wider than the direct mount tube or the stated hole.
   const couplerTooWide = !unresolved && !offAxis && obstructing.length > 0;
-  return { widest, unresolved: unresolved || obstructing.length > 0, couplerTooWide };
+  return { widest, unresolved: unresolved || offAxis || obstructing.length > 0, couplerTooWide };
 }
 
 /** The node's ancestors, nearest first (stage last), or null if it is not in the tree. */
@@ -292,15 +296,11 @@ const TABBED_FINS = new Set(['trapezoidfinset', 'ellipticalfinset', 'freeformfin
  * to (audit 2026-09-30). A body tube has one radius (`BodyTube.getRadius`);
  * a nose cone or transition is read along its profile at the tab, placed as
  * the kernel places it (the fin's front plus `finTabFront` along its root
- * chord). Undefined when that radius cannot be resolved, and the tab is then
- * cut as stated.
+ * chord). Sample the actual stations: a tab ahead of a clipped transition
+ * sees the nominal fore radius, while a tab at its face sees the curve.
  */
-function tabMaxDepth(parent: ComponentNode, fin: ComponentNode): number | undefined {
-  if (parent.type === 'bodytube') return num(parent, 'outerRadius', 0.012);
+function tabMaxDepth(fin: ComponentNode, start: number, mount: MountSurface): number | undefined {
   const tab = finTabSpan(fin, finRootChord(fin), undefined);
   if (!tab) return undefined;
-  const pos = positionOf(fin);
-  const start = startFromPosition(pos, axialLength(fin), axialLength(parent));
-  const radii = profileRadiiAt(parent, [start + tab.x0, start + tab.x1]);
-  return radii ? Math.min(...radii) : undefined;
+  return Math.min(mount.radiusAt(start + tab.x0), mount.radiusAt(start + tab.x1));
 }

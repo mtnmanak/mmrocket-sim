@@ -2330,7 +2330,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           const parentStart = finStations.get(parentNode.id!)?.start ?? 0;
           local = { ...node, position: { method: 'top', offset: pos.offset - parentStart } };
         }
-        return isFinSet(local, parentNode) ? [{ node, local }] : [];
+        return isFinSet(local, parentNode, { nominalMountEnds: true }) ? [{ node, local }] : [];
       });
       if (fins.length >= 2) {
         const finSets = fins.map(({ node }) => node);

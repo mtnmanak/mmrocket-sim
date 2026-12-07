@@ -7,7 +7,7 @@ import {
   resolveAssemblyRadius, ringInstanceOffsets,
 } from './assembly.js';
 import { clusterOffsets } from './cluster.js';
-import { finOutlineIntersection, finOutlineProblem } from './finOutline.js';
+import { finOutlineIntersection, finOutlineProblem, oversizedFinOutline } from './finOutline.js';
 import { finOnMount, flatMount, profileMount, type MountSurface } from './finRoot.js';
 import { kernelNum } from './kernelDefaults.js';
 import { num, numOpt } from './nodeNum.js';
@@ -15,7 +15,7 @@ import { enclosesArea } from './polygon.js';
 import { assemblyInstanceCount, finCountOf, lineInstanceCount } from './counts.js';
 import { tubeFinRadius, tubeFinWall } from './tubefins.js';
 import { outerProfile } from './shapeProfile.js';
-import { isConformal, shroudEnds } from './shroud.js';
+import { isConformal, shroudEnds, shroudHalfWidth } from './shroud.js';
 import { shroudGeometry } from './shroudMesh.js';
 import { noseEnds } from './tailCone.js';
 import { axialLength, axialStart } from './position.js';
@@ -194,6 +194,7 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
   const addFins = (
     child: ComponentNode, pStart: number, pLen: number, mount: MountSurface, xform?: THREE.Matrix4,
   ) => {
+    if (oversizedFinOutline(child)) return;
     // finCountOf, not the raw count: never more fins than the kernel flies
     // (audit 2026-09-22 — see counts.ts).
     const count = finCountOf(child);
@@ -473,13 +474,14 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
         const len = axialLength(child);
         const wid = kernelNum(child, 'width');
         const hgt = kernelNum(child, 'height');
-        if (!(len > 0 && wid > 0 && hgt > 0)) continue;
+        const conformal = isConformal(child);
+        if (!(len > 0 && hgt > 0 && shroudHalfWidth(pRadius, wid, conformal) > 0)) continue;
         const start = axialStart(child, len, pStart, pLen);
         reach(pRadius + hgt);
         const ends = shroudEnds(child);
         const geo = shroudGeometry({
           length: len, width: wid, height: hgt, bodyRadius: pRadius,
-          conformal: isConformal(child), fore: ends.fore, aft: ends.aft,
+          conformal, fore: ends.fore, aft: ends.aft,
         });
         place(`fairing${k++}`, geo, nodeColor(child, MAT.lug),
           [start, 0, 0], [num(child, 'angleOffset', 0), 0, 0], xform, undefined, child);

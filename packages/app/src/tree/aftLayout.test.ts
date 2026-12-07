@@ -3,6 +3,15 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { aftLayout } from './aftLayout.js';
 import { kernelDefault } from './kernelDefaults.js';
 
+it('S4b-2 omits an oversized retained fin from the aft drawing', () => {
+  const points = Array.from({ length: 130_000 }, (_, i) => [i / 130_000, 0.05]);
+  const body: ComponentNode = { type: 'bodytube', length: 0.3, outerRadius: 0.03 };
+  const layout = aftLayout({ components: [{ ...body,
+    children: [{ type: 'freeformfinset', id: 'large', points, thickness: 0.003 }] }] }, 0);
+  expect(layout).toEqual(aftLayout({ components: [body] }, 0));
+  expect(points).toHaveLength(130_000);
+});
+
 it('uses zero bore for an automatic coupler inside a filled body', () => {
   const layout = aftLayout({ components: [{ type: 'bodytube', id: 'body', length: 0.3,
     outerRadius: 0.03, thickness: 0.001, filled: true, children: [

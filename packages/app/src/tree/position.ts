@@ -97,9 +97,14 @@ export function drawnSpan(n: ComponentNode): [number, number] {
   if (n.type === 'freeformfinset') {
     const pts = (n['points'] as [number, number][] | undefined) ?? [];
     if (!pts.length) return [0, 0.05];
-    const xs = pts.filter(p => Array.isArray(p) && Number.isFinite(p[0])).map(p => p[0]);
-    if (!xs.length) return [0, 0];
-    return [Math.min(...xs), Math.max(...xs)];
+    let low = Infinity;
+    let high = -Infinity;
+    for (const p of pts) {
+      if (!Array.isArray(p) || !Number.isFinite(p[0])) continue;
+      low = Math.min(low, p[0]);
+      high = Math.max(high, p[0]);
+    }
+    return low === Infinity ? [0, 0] : [low, high];
   }
   if (n.type === 'trapezoidfinset') {
     // The kernel bridge's defaults for absent keys (tree/kernelDefaults.ts).

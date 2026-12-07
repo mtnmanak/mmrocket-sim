@@ -61,7 +61,7 @@ describe('PropertyPanel — the print button', () => {
       + 'clear the field for automatic sizing or enter a diameter.'],
     ['radius', 0, 0.001, 'This tube-fin set has an Outer radius of 0, so there is nothing to print — '
       + 'clear the field for automatic sizing or enter a radius.'],
-    ['diameter', 0.005, 0, 'Nothing to export for this component.'],
+    ['diameter', 0.005, 0, 'This part has too little solid material to export an STL.'],
   ])('S4a-2 explains a tube-fin STL refusal in %s mode at radius %s m, wall %s m', async (radiusMode, outerRadius, thickness, message) => {
     if (radiusMode === 'radius') localStorage.setItem(STORAGE_KEY, JSON.stringify({ radiusMode }));
     const tubes = { id: 'tf', type: 'tubefinset', name: 'Tube fins', outerRadius,

@@ -1,3 +1,4 @@
+import type { ComponentNode } from '@online-openrocket/engine';
 import { INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { MAX_DIMENSION_M, MAX_FIN_POINT_M } from './schema.js';
 import { enclosesArea } from './polygon.js';
@@ -47,6 +48,18 @@ const IGNORE_SMALLER_THAN = 1e-12;
 export { MAX_FIN_POINT_M } from './schema.js';
 /** Same point ceiling as the file readers; retained data is never truncated. */
 export const MAX_FIN_OUTLINE_POINTS = 5000;
+
+export function oversizedFinOutline(node: ComponentNode): boolean {
+  return node.type === 'freeformfinset' && Array.isArray(node['points'])
+    && node['points'].length > MAX_FIN_OUTLINE_POINTS;
+}
+
+export const FIN_DRAWING_OMISSION_NOTE = 'Fin outlines over the point limit are left out of this drawing. '
+  + 'Simplify a copy of the outline to see the fins.';
+
+export function hasOversizedFinOutline(nodes: ComponentNode[]): boolean {
+  return nodes.some(node => oversizedFinOutline(node) || hasOversizedFinOutline(node.children ?? []));
+}
 
 /**
  * The outline as the kernel's `setPoints` hands it to `intersects()`

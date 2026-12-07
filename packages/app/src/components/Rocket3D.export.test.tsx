@@ -10,6 +10,7 @@ import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
 import { onExportDownloadFallback } from '../services/saveFile.js';
 import { dataHeaderLines, downloadImage, snapshotWithHeader } from '../services/schematicExport.js';
+import { FIN_DRAWING_OMISSION_NOTE } from '../tree/finOutline.js';
 import { Rocket3D } from './Rocket3D.js';
 
 /**
@@ -154,11 +155,12 @@ afterEach(() => {
   host.remove();
 });
 
+const meshCount = (children: ReactNode): number => Children.toArray(children).reduce<number>((sum, child) => {
+  if (!isValidElement<{ geometry?: unknown; children?: ReactNode }>(child)) return sum;
+  return sum + (child.type === 'mesh' && child.props.geometry ? 1 : 0) + meshCount(child.props.children);
+}, 0);
+
 it('C-B20 removes hidden parts from the actual mesh list passed to the 3D canvas', () => {
-  const meshCount = (children: ReactNode): number => Children.toArray(children).reduce<number>((sum, child) => {
-    if (!isValidElement<{ geometry?: unknown; children?: ReactNode }>(child)) return sum;
-    return sum + (child.type === 'mesh' && child.props.geometry ? 1 : 0) + meshCount(child.props.children);
-  }, 0);
   mount(false);
   expect(meshCount(canvasChildren)).toBe(2);
   act(() => root.render(<PrefsProvider><Rocket3D tree={TREE} info={null} hiddenIds={new Set(['n1'])} /></PrefsProvider>));
@@ -166,6 +168,19 @@ it('C-B20 removes hidden parts from the actual mesh list passed to the 3D canvas
   act(() => root.render(<PrefsProvider><Rocket3D tree={TREE} info={null} hiddenIds={new Set(['s1'])} /></PrefsProvider>));
   expect(meshCount(canvasChildren)).toBe(0);
   act(() => root.render(<PrefsProvider><Rocket3D tree={TREE} info={null} /></PrefsProvider>));
+  expect(meshCount(canvasChildren)).toBe(2);
+});
+
+it('S4b-2 explains an oversized fin omitted from the live 3D view without an image export', () => {
+  const tree = structuredClone(TREE);
+  tree.components[0]!.children![1]!.children = [{
+    id: 'f1', type: 'freeformfinset', thickness: 0.003,
+    points: Array.from({ length: 130_000 }, (_, i) => [i * 1e-6, i % 2 ? 0.02 : 0]),
+  }];
+  mount(false);
+  expect(host.textContent).not.toContain(FIN_DRAWING_OMISSION_NOTE);
+  act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} /></PrefsProvider>));
+  expect(host.querySelector('.rocket3d-wrap')?.textContent).toContain(FIN_DRAWING_OMISSION_NOTE);
   expect(meshCount(canvasChildren)).toBe(2);
 });
 

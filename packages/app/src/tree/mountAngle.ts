@@ -19,6 +19,7 @@ import { lookupTable } from '../services/xmlUtil.js';
 import { enclosesArea } from './polygon.js';
 import { finOnMount, flatMount, profileMount } from './finRoot.js';
 import { finPlanformPoints } from './finPlanform.js';
+import { oversizedFinOutline } from './finOutline.js';
 import { tubeFinRadius, tubeFinWall } from './tubefins.js';
 import { noseEnds } from './tailCone.js';
 import { displayTransitionEnds, resolveTransitionRadii } from './transitionRadii.js';
@@ -40,13 +41,16 @@ import { displayTransitionEnds, resolveTransitionRadii } from './transitionRadii
  */
 
 function freeformPoints(n: ComponentNode): readonly (readonly [number, number])[] | null {
+  if (oversizedFinOutline(n)) return null;
   const points = n['points'] ?? KERNEL_DEFAULT_FIN_POINTS;
   if (!(kernelNum(n, 'thickness') > 0) || !Array.isArray(points) || points.length < 3
     || !points.every(p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return null;
   return points;
 }
 
-function mountedOutline(n: ComponentNode, parent: ComponentNode | undefined, points: readonly (readonly [number, number])[]) {
+function mountedOutline(n: ComponentNode, parent: ComponentNode | undefined, points: readonly (readonly [number, number])[],
+  nominalMountEnds = false,
+) {
   const radius = mountRadiusOf(parent);
   if (!parent) return finOnMount(points, 0, flatMount(radius, 0));
   const length = axialLength(parent);
@@ -58,10 +62,16 @@ function mountedOutline(n: ComponentNode, parent: ComponentNode | undefined, poi
       ends?.aft ?? num(parent, 'aftRadius', radius), parent['clipped'] as boolean | undefined)
     : flatMount(radius, length);
   const front = startFromPosition(positionOf(n), axialLength(n), length);
+  if (nominalMountEnds && ends && length > 0) {
+    const { radiusAt } = mount;
+    // RockSim de-collision predates the clipped curve at the exact endpoint.
+    // Keep its eligibility decision so a drawing change cannot rotate imported fins.
+    mount.radiusAt = x => x === 0 ? ends.fore : x === length ? ends.aft : radiusAt(x);
+  }
   return finOnMount(points, front, mount);
 }
 
-export const isFinSet = (n: ComponentNode, parent?: ComponentNode): boolean => {
+export const isFinSet = (n: ComponentNode, parent?: ComponentNode, options?: { nominalMountEnds: boolean }): boolean => {
   if (n.type === 'tubefinset') {
     const bodyRadius = parent ? mountRadiusOf(parent) : 0.012;
     const radius = tubeFinRadius(n, bodyRadius);
@@ -71,7 +81,8 @@ export const isFinSet = (n: ComponentNode, parent?: ComponentNode): boolean => {
   if (n.type.endsWith('finset') && !(kernelNum(n, 'thickness') > 0)) return false;
   if (n.type === 'freeformfinset') {
     const points = freeformPoints(n);
-    return points !== null && (parent ? mountedOutline(n, parent, points).lobes.some(enclosesArea) : enclosesArea(points));
+    return points !== null && (parent
+      ? mountedOutline(n, parent, points, options?.nominalMountEnds).lobes.some(enclosesArea) : enclosesArea(points));
   }
   if (n.type === 'ellipticalfinset' && !(kernelNum(n, 'rootChord') > 0)) return false;
   if (n.type === 'trapezoidfinset' && !(kernelNum(n, 'rootChord') + kernelNum(n, 'tipChord') > 0)) return false;
