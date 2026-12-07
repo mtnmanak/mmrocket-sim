@@ -508,8 +508,17 @@ function checkNozzleClaims(raw, facts) {
  * Designed against the guide as it stands: "0.80 (auto)", "above 80 N
  * average thrust" and "29 mm DMS motors" all pass. If a figure is refused that
  * genuinely counts something else, give it its unit or write it in words.
+ *
+ * A figure inside a list of numbers that ends in a unit takes that unit too:
+ * "6, 13, 18, 24, 29, 38, 54, 75/76, 98 mm" and "64, 81 and 161 mm" are casing
+ * sizes, not counts. The 7 December 2026 refresh failed on exactly that, when
+ * the out-of-production motors without a curve came to 54 and the motors
+ * without a curve to 81. Only commas, "and" and "or" join a list; a figure
+ * followed by a word ("81 motors, 29 mm …") is still read as a count.
  */
-const UNIT_AFTER = String.raw`(?!\s*(?:N·s|Ns|N|mm|cm|km|ms|m|s|kg|g|lb|oz|ft|in|K|Pa|hPa|kPa|percent|degrees?|cal|calibers?|px|x)(?![A-Za-z]))(?!\s*[%°″′×·/])`;
+const UNITS = String.raw`(?:N·s|Ns|N|mm|cm|km|ms|m|s|kg|g|lb|oz|ft|in|K|Pa|hPa|kPa|percent|degrees?|cal|calibers?|px|x)(?![A-Za-z])`;
+const LIST_THEN_UNIT = String.raw`(?:\s*(?:,\s*(?:and\s+|or\s+)?|\s(?:and|or)\s+)\d[\d./]*)+\s*(?:${UNITS}|[%°″′×·])`;
+const UNIT_AFTER = String.raw`(?!\s*${UNITS})(?!\s*[%°″′×·/])(?!${LIST_THEN_UNIT})`;
 const CATALOGUE_NOUN = String.raw`(?:motors?|simulator files?|thrust curves?|curve files?|curves?)\b`;
 const PROSE_DATE = new RegExp(String.raw`\b\d{1,2} (?:${MONTHS.join('|')}) \d{4}\b`, 'g');
 // "54 of their 58 in production", and the shapes it has been or could be written

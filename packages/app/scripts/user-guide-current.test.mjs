@@ -232,6 +232,17 @@ describe('bare-figure check', () => {
     expect(() => compileGuide({ markdown: doc(`A makerless G${n} loads the other maker's motor.`) })).not.toThrow();
     expect(() => compileGuide({ markdown: doc(`${n} have no published curve.`) })).toThrow(/typed by hand/);
   });
+  it('reads a figure in a list that ends in a unit as that unit (the 7 December 2026 refresh failure)', () => {
+    for (const key of ['CURVE_MISSING', 'CURVE_MISSING_OOP']) {
+      const n = tokenValue(key);
+      expect(() => compileGuide({ markdown: doc(`Casings: 6, 13, ${n}, 75/76, 98 mm and up.`) })).not.toThrow();
+      expect(() => compileGuide({ markdown: doc(`Other diameters: 10.5, ${n} and 161 mm among them.`) })).not.toThrow();
+      expect(() => compileGuide({ markdown: doc(`Sizes 29, ${n} or 38 mm.`) })).not.toThrow();
+      // Still a count: a list with no unit at its end, and a figure followed by a word.
+      expect(() => compileGuide({ markdown: doc(`${n}, 12 and 40 have no published curve.`) })).toThrow(/typed by hand/);
+      expect(() => compileGuide({ markdown: doc(`${n} motors, 29 mm and up, have no curve.`) })).toThrow(/typed by hand/);
+    }
+  });
 });
 
 it('J23N r4 explains CDX1 automatic-mode loss and the drag curve sentence', () => {
