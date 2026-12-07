@@ -18,6 +18,12 @@ it('checks path then method before configuration or credentials', async () => {
   expect((await worker.fetch(new Request('http://local/health'), undefined, ctx)).status).toBe(200);
   expect((await worker.fetch(request('/health', null), undefined, ctx)).status).toBe(405);
 });
+it('checks the /nozzles method before configuration or credentials', async () => {
+  const response = await worker.fetch(new Request('http://local/nozzles', { method: 'POST' }), undefined, ctx);
+  expect(response.status).toBe(405);
+  expect(response.headers.get('Allow')).toBe('GET');
+  expect(await response.json()).toMatchObject({ error: { code: 'METHOD_NOT_ALLOWED' } });
+});
 it.each([undefined, '', 'bad', `UPPER:${'a'.repeat(64)}`, `test:${'A'.repeat(64)}`])(
   'fails closed for unusable API_KEYS %s', async API_KEYS => {
     const response = await worker.fetch(request(), { ...testEnv, API_KEYS }, ctx);

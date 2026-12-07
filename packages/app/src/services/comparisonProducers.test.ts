@@ -1194,6 +1194,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // The 1e-6 rad floor is display-only; no flight threshold is changed.
     // FlightLoadStats tests cover drift and small nonzero angles in both units.
     'components/FlightLoadStats.tsx': reviewedCensus.app['components/FlightLoadStats.tsx'] + 2,
+  }, api: { ...reviewedCensus.api,
+    // W3K adds the nozzle query occurrence cap. nozzles.test covers 200 and 201
+    // occurrences, including repeated IDs. This is a request limit.
+    'index.ts': reviewedCensus.api['index.ts'] + 1,
   } });
 }, 30_000);
 // AS3 inventory review: RecentDesignsDialog 2 -> 1 removes the duplicate deferred

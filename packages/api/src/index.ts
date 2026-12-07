@@ -15,6 +15,7 @@ import { declaredBodySize, MAX_API_BODY_BYTES, BodyReservation, BodyTimeout, Bod
 import { checkKey, type Env } from './auth.js';
 import { kernelBusy, kernelJob, KernelBusy } from './admission.js';
 import { API_XML_LIMITS } from './xmlLimits.js';
+import { nozzleSnapshot } from './nozzles.js';
 
 export { API_XML_LIMITS };
 setXmlParser(createJsXmlParser(API_XML_LIMITS));
@@ -22,6 +23,7 @@ setXmlParser(createJsXmlParser(API_XML_LIMITS));
 const MAX_API_INFLATED_BYTES = 16 * 1024 * 1024;
 const MIN_API_TIME_STEP_S = 0.05;
 const MAX_API_FLIGHT_TIME_S = 1200;
+const MAX_NOZZLE_MOTOR_IDS = 200;
 const APP_URL = 'https://mmrsim.mountainmanrockets.com';
 let kernelUnavailableLogged = false;
 
@@ -151,15 +153,20 @@ export const worker = {
     let filename = '';
     let describing = false;
     // Held until the response is built: every exit below gives the body bytes back.
-    const reservation = new BodyReservation();
+    let reservation: BodyReservation | undefined;
     try {
       const url = new URL(request.url);
       if (url.pathname === '/health') {
         if (request.method !== 'GET') return error('METHOD_NOT_ALLOWED', 'Use GET for /health.', 405, { Allow: 'GET' });
         return stampedJson({ ok: true, api: 's1' });
       }
-      if (url.pathname !== '/describe' && url.pathname !== '/experimental/fly') return error('NOT_FOUND', 'Unknown endpoint.', 404);
-      if (request.method !== 'POST') return error('METHOD_NOT_ALLOWED', 'Use POST with a raw design file.', 405, { Allow: 'POST' });
+      const listingNozzles = url.pathname === '/nozzles';
+      if (listingNozzles) {
+        if (request.method !== 'GET') return error('METHOD_NOT_ALLOWED', 'Use GET for /nozzles.', 405, { Allow: 'GET' });
+      } else {
+        if (url.pathname !== '/describe' && url.pathname !== '/experimental/fly') return error('NOT_FOUND', 'Unknown endpoint.', 404);
+        if (request.method !== 'POST') return error('METHOD_NOT_ALLOWED', 'Use POST with a raw design file.', 405, { Allow: 'POST' });
+      }
       describing = url.pathname === '/describe';
       const key = await checkKey(request, env?.API_KEYS);
       if ('code' in key) {
@@ -169,6 +176,22 @@ export const worker = {
           { 'WWW-Authenticate': 'Bearer realm="mmrsim-api"' });
       }
       if (!env?.RATE_LIMITER) return error('NOT_CONFIGURED', 'The API is not configured yet.', 503);
+      if (listingNozzles) {
+        const ids = url.searchParams.getAll('motorId');
+        const refusal = ids.length > MAX_NOZZLE_MOTOR_IDS
+          ? error('TOO_MANY_MOTOR_IDS', `Supply at most ${MAX_NOZZLE_MOTOR_IDS} motor IDs.`, 400)
+          : ids.some(id => !/^[0-9a-f]{24}$/.test(id))
+            ? error('INVALID_MOTOR_ID', 'Motor IDs must be 24 lowercase hexadecimal characters.', 400) : undefined;
+        if (refusal) return (await rateLimit(env.RATE_LIMITER, 'refused:' + key.name)) ?? refusal;
+        const limited = await rateLimit(env.RATE_LIMITER, key.name);
+        if (limited) return limited;
+        try {
+          const nozzles = await nozzleSnapshot(new Set(ids));
+          return stampedJson({ api: '1', nozzles }, { headers: { 'Cache-Control': 'private, max-age=3600', Vary: 'Authorization' } });
+        } catch {
+          return error('NOZZLE_DATA_UNAVAILABLE', 'The nozzle data could not be loaded. Please try again later.', 503);
+        }
+      }
       filename = url.searchParams.get('filename')?.trim() ?? '';
       // Cheap refusals have their own bounded allowance, never an unlimited bypass.
       const declared = declaredBodySize(request);
@@ -179,6 +202,7 @@ export const worker = {
               : kernelBusy() ? error('KERNEL_BUSY', 'The API is busy with other designs. Retry in a few seconds.', 503, { 'Retry-After': '5' }) : undefined;
       if (refusal) return (await rateLimit(env.RATE_LIMITER, 'refused:' + key.name)) ?? refusal;
       // Reserve the first 64 KiB atomically before awaiting the work limiter.
+      reservation = new BodyReservation();
       try { reservation.setKey(key.name); reservation.prepare(); }
       catch (e) {
         if (!(e instanceof ServerBusy)) throw e;
@@ -269,7 +293,7 @@ export const worker = {
       }
       return error('INTERNAL_ERROR', describing ? 'The design could not be described.' : 'The design could not be simulated.', 500);
     } finally {
-      reservation.release();
+      reservation?.release();
     }
   },
 };
