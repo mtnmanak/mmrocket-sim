@@ -143,6 +143,8 @@ jobs:
             404) ;;
             *) echo "Catalogue manifest GET failed: HTTP $status" | tee -a "$GITHUB_STEP_SUMMARY" >&2; exit 1 ;;
           esac
+          # A manually selected refresh may be from a different commit than this shallow checkout.
+          git cat-file -e "$SOURCE_COMMIT^{commit}" || git fetch --no-tags --depth=1 origin "$SOURCE_COMMIT"
           node packages/app/scripts/catalogue-publish.mjs plan \
             --motors "$RUNNER_TEMP/catalogue-input/motors-full.json" \
             --curves "$RUNNER_TEMP/catalogue-input/motorCurves.json" \
