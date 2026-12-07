@@ -665,7 +665,7 @@ canopy, cord and axial position. It lands as a **single undo step**, so Ctrl+Z p
 exactly as it was — but not the Measured mass & CG box or the weighed pad masses that Scale clears
 (below), which undo does not cover. The dialog offers to save a `.ork` backup first.
 
-Scale measures automatic transition ends at their resolved size. An end with no neighbour uses the 25 mm default radius, which scales with the rest of the design; an end following a neighbour keeps following it. Scaled lengths, CG overrides and positions stay within the property fields' hard limits, and the scale notes name any part and field brought to a limit. A chosen motor-mount bore must also keep the mount's outer radius, including its scaled wall, within the field limit, even when the available bore inside its parent is unknown. When the parent bore is known, including inside a measurable transition, the limit accounts for the full cluster, its spacing and its radial offset. A filled parent has no bore, so the dialog refuses any positive mount bore inside it, a smaller standard size included. Opening a replacement design closes the Scale dialog, so reopen it to scale the new design. The pinned-mass reminder includes a mass component using its default 10 g mass. Loaded EX motors are checked against the scaled bore using their diameter class, including sizes outside the motor catalogue.
+Scale measures automatic transition ends at their resolved size. An end with no neighbour uses the 25 mm default radius, which scales with the rest of the design; an end following a neighbour keeps following it. Scaled lengths, CG overrides and positions stay within the property fields' hard limits, and the scale notes name any part and field brought to a limit. A chosen or snapped motor-mount bore must keep the mount's outer radius, including its scaled wall, within the field limit, even when the available bore inside its parent is unknown. When the parent bore is known, every tube in the cluster must fit, accounting for the spacing and the offset from the centerline. This includes mounts imported inside a nose cone or transition and any shoulder they overlap. A filled parent has no bore, so the dialog refuses any positive mount bore inside it, a smaller standard size included. If the app cannot resolve the parent bore, the dialog asks you to check the fit before building. Opening a replacement design closes the Scale dialog, so reopen it to scale the new design. The pinned-mass reminder includes a mass component using its default 10 g mass. Loaded EX motors are checked against the scaled bore using their diameter class, including sizes outside the motor catalogue.
 
 There are two ways to set the factor, and they are linked — change either and the other follows:
 
@@ -706,11 +706,7 @@ snap each mount to the nearest standard size, keeping its wall thickness, but le
 want the true geometric answer and will choose the mount yourself — the nearest size is not always
 the right one. Apogee's own worked example rejected the nearest 38 mm for a 24 mm, for structural
 reasons. If a motor is loaded and no longer fits the scaled bore, the dialog says so before you
-commit. When you choose or snap to another bore, the dialog checks the outer wall of every mount
-in the cluster, including any offset from the centerline. A size that crosses the enclosing bore
-cannot be applied. The check also covers mounts imported inside a nose cone or transition,
-including any shoulder the mount overlaps. If the app cannot resolve the bore, the dialog asks
-you to check the fit before building.
+commit.
 
 **Recovery gear is the one thing that deliberately does not go as the cube.** Densities are left
 alone, so every solid part's mass follows its volume: on the app's default rocket a 2× scale takes
