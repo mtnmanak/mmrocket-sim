@@ -1035,7 +1035,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     app: comparisonCensus(fileURLToPath(new NodeURL('../', import.meta.url))),
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
-    'App.tsx': reviewedCensus.app['App.tsx'] - 2,
+    // W3A S2-1 asks again when the outgoing design has "changed". This is
+    // an edit check, with no measurement threshold. App.save covers it.
+    'App.tsx': reviewedCensus.app['App.tsx'] - 1,
     // W2O O2 replaces the old "Save location changed" fragment with the shared
     // filename receipt. FlightDataBundleDialog.test covers the local status.
     'components/FlightDataBundleDialog.tsx': reviewedCensus.app['components/FlightDataBundleDialog.tsx'] - 1,
@@ -1061,7 +1063,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // S8-b3: the import receipt now names the Time step setting. C43–C46
     // cover the same bounds and precision without changing either floor.
     'services/importApply.ts': reviewedCensus.app['services/importApply.ts'] - 1,
-    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] - 1,
+    // W3A S2-9 removes "exceeded" from the Auto-selected model label.
+    // The flight threshold is unchanged. aeroChoice and orkAero cover the label.
+    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] - 2,
     // W2E S7c-3: remove the receipt-only approximate-equality check. The floor
     // now uses the same strict comparison as the kernel path. laneJ5 verifies
     // the selected site's snapshot, kernel settings and both host receipts.

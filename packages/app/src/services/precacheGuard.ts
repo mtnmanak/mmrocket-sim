@@ -119,14 +119,15 @@ export async function guardPrecache(
   if (!(await env.serverAnswers())) return 'server-silent';
   let unregistered = false;
   const hold = () => {
-    swUpdate.deferReload(async requested => {
-      const outcome = await repair(requested);
+    swUpdate.deferReload(async authorize => {
+      const outcome = await repair(authorize);
       return outcome === 'precache-ok' || outcome === 'already-tried' ? 'continue' : 'retry';
     });
     return 'held' as const;
   };
-  const repair = async (requested = false, serverChecked = false): Promise<PrecacheGuardOutcome> => {
-    if (!requested && isReloadHeld()) return hold();
+  const repair = async (authorize?: () => boolean, serverChecked = false): Promise<PrecacheGuardOutcome> => {
+    const blocked = () => authorize ? !authorize() : isReloadHeld();
+    if (blocked()) return hold();
     // Another tab may have installed a healthy worker while this repair waited.
     try { if (!unregistered && (await readEntries() ?? 0) > 0) return 'precache-ok'; }
     catch { return 'unknown'; }
@@ -136,7 +137,7 @@ export async function guardPrecache(
     // The server query may overlap another tab activating a healthy worker.
     try { if ((await readEntries() ?? 0) > 0) return 'precache-ok'; }
     catch { return 'unknown'; }
-    if (!requested && isReloadHeld()) return hold();
+    if (blocked()) return hold();
     if (!unregistered) {
       try {
         env.session().setItem(PRECACHE_GUARD_KEY, '1');
@@ -154,10 +155,10 @@ export async function guardPrecache(
       }
     }
     // The tab may have been edited while unregister() was pending.
-    if (!requested && isReloadHeld()) return hold();
+    if (blocked()) return hold();
     if (!env.online()) return serverChecked ? hold() : 'server-silent';
     env.reload();
     return 'reloaded';
   };
-  return repair(false, true);
+  return repair(undefined, true);
 }

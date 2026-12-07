@@ -13,6 +13,7 @@ import { catalogueMotorMass } from './hardwareMass.js';
 import { findDbMotor } from './motorDb.js';
 import { fetchMotorSpec } from './thrustcurve.js';
 import { designStateFromSession } from './sessionRestore.js';
+import { INITIAL_UNITS } from '../prefs/units.js';
 
 /**
  * THE DESIGN BUILD (audit 2026-09-22, row 494, extraction #2). App's build
@@ -250,6 +251,20 @@ describe('buildDesign — the warning strip', () => {
     tree, assigned: [], kbf: true, supersonic: false, measuredDryMassKg: null, primaryMountId: null,
     currentSetKey: '',
   });
+  it('S2-b4 formats deferred warnings in current units and keeps the same handle', () => {
+    const { calls, handles } = recordingFactory({ warningTexts: ['[Warning.OTHER]'] });
+    const result = buildDesign({ ...noMotors(camTree('Camera', 0.04)), lengthUnit: 'mm' }, {
+      ...handles, setLengthUnit: unit => { calls.push(['unit', unit]); },
+    }, { deferDisplay: true });
+    if ('error' in result) throw new Error(result.error);
+    expect(result.appWarningsFor!(INITIAL_UNITS).join(' ')).toContain('220 mm (8.661 in) ahead');
+    expect(result.appWarningsFor!({ ...INITIAL_UNITS, length: 'in' }).join(' ')).toContain('8.661 in (220 mm) ahead');
+    expect(result.kernelWarningsFor!('in')).toEqual(['[Warning.OTHER]']);
+    expect(result.kernelWarningsFor!('mm')).toEqual(result.info.warningTexts);
+    expect(calls.filter(([name]) => name === 'unit')).toEqual([['unit', 'mm'], ['unit', 'in'], ['unit', 'mm']]);
+    expect(calls.filter(([name]) => name === 'reset' || name === 'build')).toEqual([['reset'], ['build']]);
+  });
+
   it.each([
     ['freeformfinset', '', '[FreeformFinSet.FreeformFinSet]'],
     ['trapezoidfinset', 'odd "Camera"', 'Camera'],

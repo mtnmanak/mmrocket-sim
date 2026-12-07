@@ -172,12 +172,26 @@ function asDownloaded(o: SaveOutcome): { kind: 'downloaded'; name: string } {
   return o as { kind: 'downloaded'; name: string };
 }
 
+let pendingSaves = 0;
+export function isSavingFile(): boolean {
+  return pendingSaves > 0;
+}
+
 /**
  * Save `data` as a file, through a real Save-As dialog where the browser has
  * one. Never throws for an ordinary refusal: a cancelled dialog resolves to
  * `cancelled`, and any picker failure falls back to the download path.
  */
 export async function saveFile(data: BlobPart, opts: SaveOptions): Promise<SaveOutcome> {
+  pendingSaves++;
+  try {
+    return await saveWithPickerOrDownload(data, opts);
+  } finally {
+    pendingSaves--;
+  }
+}
+
+async function saveWithPickerOrDownload(data: BlobPart, opts: SaveOptions): Promise<SaveOutcome> {
   if (pickerAvailable()) {
     let handle: FsFileHandle | null = null;
     // The picker call gets its OWN try, because AbortError means two entirely

@@ -129,6 +129,24 @@ function registration(active = true) {
 }
 
 describe('guardPrecache — unregister and reload, once, only where that heals', () => {
+  it('S2-2 holds a requested precache repair when new work begins during unregister', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setReloadHold(() => true);
+    const { e, seen } = env();
+    const { reg, unregister } = registration();
+    let authorized = true;
+    unregister.mockImplementation(async () => { authorized = false; return true; });
+    expect(await guardPrecache(reg, e)).toBe('held');
+    await swUpdate.applyUpdate(() => authorized);
+    expect(unregister).toHaveBeenCalledOnce();
+    expect(seen.reloads).toBe(0);
+    expect(swUpdate.getSnapshot().reloadRequired).toBe(true);
+    authorized = true;
+    await swUpdate.applyUpdate(() => authorized);
+    expect(unregister).toHaveBeenCalledOnce();
+    expect(seen.reloads).toBe(1);
+  });
+
   it('A25:5-4 offers an explicit reload when the direct repair goes offline after unregister', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { e, seen } = env();

@@ -660,23 +660,37 @@ export function partBlockingBuild(
 export function explainBuildFailure(
   tree: RocketTree, kernelMessage: string, builds?: (t: RocketTree) => boolean, units: UnitSelection = INITIAL_UNITS,
 ): string {
-  let problems: string[];
+  return prepareBuildFailure(tree, kernelMessage, builds)(units);
+}
+
+/** Resolve the blocking part once so changing the display units can reuse that evidence. */
+export function prepareBuildFailure(
+  tree: RocketTree, kernelMessage: string, builds?: (t: RocketTree) => boolean,
+): (units?: UnitSelection) => string {
+  let omittedPart: string | undefined;
   try {
-    problems = treeProblems(tree, units);
-    if (problems.length === 0 && builds) {
+    if (builds && treeProblems(tree).length === 0) {
       const part = partBlockingBuild(tree, builds);
       if (part) {
-        problems = [`${partName(part)}${part.children?.length ? ' or a part inside it' : ''}`
-          + ' — the rest of the design builds without it'];
+        omittedPart = `${partName(part)}${part.children?.length ? ' or a part inside it' : ''}`
+          + ' — the rest of the design builds without it';
       }
     }
   } catch {
-    return kernelMessage;
+    return () => kernelMessage;
   }
-  if (problems.length === 0) return kernelMessage;
-  const shown = problems.slice(0, 3);
-  const more = problems.length - shown.length;
-  return `This design could not be built. The likely cause${problems.length === 1 ? '' : 's'}: `
-    + `${shown.join('; ')}${more > 0 ? `; and ${more} more` : ''}. `
-    + `(The simulation reported: ${noteText(kernelMessage)})`;
+  return units => {
+    let problems: string[];
+    try {
+      problems = omittedPart ? [omittedPart] : treeProblems(tree, units);
+    } catch {
+      return kernelMessage;
+    }
+    if (problems.length === 0) return kernelMessage;
+    const shown = problems.slice(0, 3);
+    const more = problems.length - shown.length;
+    return `This design could not be built. The likely cause${problems.length === 1 ? '' : 's'}: `
+      + `${shown.join('; ')}${more > 0 ? `; and ${more} more` : ''}. `
+      + `(The simulation reported: ${noteText(kernelMessage)})`;
+  };
 }

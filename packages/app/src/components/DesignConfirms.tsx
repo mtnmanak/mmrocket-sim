@@ -25,7 +25,7 @@ interface DesignConfirmsProps {
   nozzleSaveTitle?: string;
   pendingOpen: File | null;
   setPendingOpen: (value: null) => void;
-  onOpenOrk: (file: File) => Promise<void>;
+  prepareOpenOrk: (file: File) => () => Promise<void>;
   shareOffer: ImportedDesign | null;
   setShareOffer: (value: null) => void;
   cancelShareOffer?: () => void;
@@ -56,7 +56,7 @@ interface DesignConfirmsProps {
  * cancellation semantics stay together (audit 2026-10-11, S2-8).
  */
 export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossDialog, saveLossy, confirmNew, setConfirmNew,
-  replaceLoss, startNewDesign, onSaveOrk, nozzleSaveTitle, pendingOpen, setPendingOpen, onOpenOrk, shareOffer, setShareOffer,
+  replaceLoss, startNewDesign, onSaveOrk, nozzleSaveTitle, pendingOpen, setPendingOpen, prepareOpenOrk, shareOffer, setShareOffer,
   applyImported, shroudPrompt, setShroudPrompt, hasOpenMotorQuestion, onConvertShrouds, preservedAutosave, cancelShareOffer, visibleQuestion, children }: DesignConfirmsProps) {
   const openPrompt = useRef(pendingOpen);
   useEffect(() => {
@@ -155,6 +155,7 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
               title={nozzleSaveTitle}
               onClick={() => {
                 const f = pendingOpen;
+                const open = prepareOpenOrk(f);
                 void (async () => {
                   const out = await onSaveOrk();
                   // Backing out of the Save-As picker must NOT then open the
@@ -164,7 +165,7 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
                   if (out.kind !== 'saved' && out.kind !== 'downloaded') return;
                   if (openPrompt.current !== f) return;
                   dismissOpen();
-                  void onOpenOrk(f);
+                  void open();
                 })();
               }}
             >
@@ -173,9 +174,9 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
             <button
               className="file-btn modal-danger"
               onClick={() => {
-                const f = pendingOpen;
+                const open = prepareOpenOrk(pendingOpen);
                 dismissOpen();
-                void onOpenOrk(f);
+                void open();
               }}
             >
               Open without saving

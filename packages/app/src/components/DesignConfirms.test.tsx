@@ -24,7 +24,7 @@ it.each(['New', 'Open', 'link', 'Examples', 'Recent', 'Scale', 'bundle', 'unlist
       confirmNew={confirming && door === 'New'} setConfirmNew={() => {}} replaceLoss={null} startNewDesign={() => {}}
       onSaveOrk={async () => ({ kind: 'cancelled' })}
       pendingOpen={confirming && door === 'Open' ? new File([], 'Next.ork') : null}
-      setPendingOpen={() => {}} onOpenOrk={async () => {}}
+      setPendingOpen={() => {}} prepareOpenOrk={() => async () => {}}
       shareOffer={confirming && door === 'link' ? { name: 'Linked', tree: { components: [] }, motors: {}, notes: [] } : null}
       setShareOffer={() => {}} applyImported={async () => {}}
       shroudPrompt={completed && kind === 'shroud' ? [{ id: 'shroud', name: 'Camera shroud' }] : null}
@@ -50,7 +50,7 @@ it.each(['motor', 'shroud'])('AS2 keeps an existing %s question ahead of a late 
     lossDialog={null} setLossDialog={() => {}} saveLossy={() => {}}
     confirmNew={false} setConfirmNew={() => {}} replaceLoss={null} startNewDesign={() => {}}
     onSaveOrk={async () => ({ kind: 'cancelled' })} pendingOpen={null}
-    setPendingOpen={() => {}} onOpenOrk={async () => {}}
+    setPendingOpen={() => {}} prepareOpenOrk={() => async () => {}}
     shareOffer={linked ? { name: 'Linked', tree: { components: [] }, motors: {}, notes: [] } : null}
     setShareOffer={() => {}} applyImported={async () => {}}
     shroudPrompt={existing && kind === 'shroud' ? [{ id: 'shroud', name: 'Camera shroud' }] : null}
@@ -73,7 +73,7 @@ it.each(['pending', 'cancel', 'escape', 'discard', 'replace', 'unmount'])(
   'S3c-1 continues a deferred save only for the live prompt: %s', async action => {
     let resolve!: (outcome: SaveOutcome) => void;
     const save = new Promise<SaveOutcome>(done => { resolve = done; });
-    const open = vi.fn(async () => {});
+    const open = vi.fn(async (_file: File) => {});
     const file = { name: 'next.ork' } as File;
     let replace!: () => void;
     function Harness() {
@@ -82,7 +82,7 @@ it.each(['pending', 'cancel', 'escape', 'discard', 'replace', 'unmount'])(
       return <DesignConfirms tree={{ name: 'Current', components: [] }}
         lossDialog={null} setLossDialog={() => {}} saveLossy={() => {}}
         confirmNew={false} setConfirmNew={() => {}} replaceLoss={null} startNewDesign={() => {}}
-        onSaveOrk={() => save} pendingOpen={pending} setPendingOpen={setPending} onOpenOrk={open}
+        onSaveOrk={() => save} pendingOpen={pending} setPendingOpen={setPending} prepareOpenOrk={chosen => () => open(chosen)}
         shareOffer={null} setShareOffer={() => {}} applyImported={async () => {}}
         shroudPrompt={null} setShroudPrompt={() => {}} hasOpenMotorQuestion={false} onConvertShrouds={() => {}} />;
     }

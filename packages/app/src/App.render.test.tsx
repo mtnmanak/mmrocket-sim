@@ -4,11 +4,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
-import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
+import { OrkRocket, type ComponentNode, type RocketTree } from '@online-openrocket/engine';
 import { createRoot, type Root } from 'react-dom/client';
 import { App } from './App.js';
 import * as mountAngle from './tree/mountAngle.js';
 import { testMotor, testResolution } from './services/autoDelay.testSupport.js';
+import { delayMountsOf } from './services/autoDelaySolver.js';
 import { catalogueSuffixPair } from './services/motorLabels.testSupport.js';
 import { DEFAULT_CONDITIONS, hasLaunchGuides, rodLengthHelp } from './components/LaunchPanel.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
@@ -25,6 +26,7 @@ import { designFingerprint } from './services/dirtyState.js';
 import { getExMotor, loadExMotors } from './services/exMotors.js';
 import { motorTooltip } from './services/motorLabels.js';
 import { loadCatalogueMotor } from './services/motorMatch.js';
+import * as motorMatch from './services/motorMatch.js';
 import { nozzleOversize } from './services/nozzleCheck.js';
 import { peekSession } from './services/session.js';
 import { resolveFlightState } from './services/flightState.js';
@@ -40,6 +42,18 @@ import type { MountMotor } from './model/design.js';
 import { APP_VERSION } from './version.js';
 import { designPrintHtml } from './services/designPrintReport.js';
 import { openPrintDocument } from './services/printDocument.js';
+import { MotorPicker } from './components/MotorPicker.js';
+import { publishedExitSync } from './services/nozzleDb.js';
+import * as nozzleDb from './services/nozzleDb.js';
+
+vi.mock('./components/MotorPicker.js', async importOriginal => {
+  const real = await importOriginal<typeof import('./components/MotorPicker.js')>();
+  return { MotorPicker: vi.fn(real.MotorPicker) };
+});
+vi.mock('./services/nozzleDb.js', async importOriginal => {
+  const real = await importOriginal<typeof import('./services/nozzleDb.js')>();
+  return { ...real, publishedExitSync: vi.fn(real.publishedExitSync) };
+});
 
 vi.mock('./services/designPrintReport.js', async importOriginal => {
   const real = await importOriginal<typeof import('./services/designPrintReport.js')>();
@@ -72,7 +86,7 @@ vi.mock('./services/exportAssembly.js', async (importOriginal) => {
 vi.mock('./tree/treeModel.js', async importOriginal => {
   const real = await importOriginal<typeof import('./tree/treeModel.js')>();
   return { ...real, mountMotorCount: vi.fn(real.mountMotorCount), findNode: vi.fn(real.findNode),
-    findParent: vi.fn(real.findParent), stageIndexOf: vi.fn(real.stageIndexOf),
+    findParent: vi.fn(real.findParent), stageIndexOf: vi.fn(real.stageIndexOf), autoDelayBox: vi.fn(real.autoDelayBox),
     fairingFrontalArea: vi.fn(real.fairingFrontalArea), fairingDeliveredCd: vi.fn(real.fairingDeliveredCd),
     suppressingAncestor: vi.fn(real.suppressingAncestor),
     motorMounts: vi.fn(real.motorMounts), nozzleStages: vi.fn(real.nozzleStages),
@@ -94,7 +108,7 @@ vi.mock('./services/flightAdvisories.js', async importOriginal => {
   const real = await importOriginal<typeof import('./services/flightAdvisories.js')>();
   return { ...real, zeroDelayRecoveryAdvice: vi.fn(real.zeroDelayRecoveryAdvice) };
 });
-import { mountMotorCount } from './tree/treeModel.js';
+import { autoDelayBox, mountMotorCount } from './tree/treeModel.js';
 vi.mock('./services/buildAllowance.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./services/buildAllowance.js')>();
   return {
@@ -106,6 +120,10 @@ vi.mock('./services/buildAllowance.js', async (importOriginal) => {
 vi.mock('./services/buildDesign.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./services/buildDesign.js')>();
   return { ...real, buildDesign: vi.fn(real.buildDesign) };
+});
+vi.mock('./services/autoDelaySolver.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./services/autoDelaySolver.js')>();
+  return { ...real, delayMountsOf: vi.fn(real.delayMountsOf) };
 });
 vi.mock('./services/simulateDesign.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./services/simulateDesign.js')>();
@@ -849,15 +867,21 @@ describe('flight configuration panel visibility', () => {
 
 /**
  * A stored session holding the starter rocket (`edit` applied to it) with the
- * catalogue C6-5 on its mount, written as the autosave writes one; anything in
- * `over` goes in beside. Returns the rocket and its mount.
+ * supplied motor or the starter C6-5 on its mount, written as the autosave
+ * writes one. `over` can replace the loadout or any other session field.
  */
 async function seedStarterSession(
-  { edit = (t) => t, over = {} }: { edit?: (t: RocketTree) => RocketTree; over?: object } = {},
+  { edit = (t) => t, over = {}, motor }: {
+    edit?: (t: RocketTree) => RocketTree;
+    over?: Record<string, unknown> & { mountMotors?: Record<string, MountMotor> };
+    motor?: MountMotor;
+  } = {},
 ): Promise<{ tree: RocketTree; mount: string; c6: MountMotor }> {
   const tree = edit(defaultTree());
   const mount = motorMounts(tree)[0]!.id!;
-  const c6 = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+  const c6 = motor ?? over.mountMotors?.[mount] ?? (over.mountMotors
+    ? displayFixtureMotor()
+    : (await loadCatalogueMotor('Estes', 'C6', 5))!);
   localStorage.setItem(SESSION_KEY, JSON.stringify({
     tree,
     mountMotors: { [mount]: c6 },
@@ -867,6 +891,16 @@ async function seedStarterSession(
     ...over,
   }));
   return { tree, mount, c6 };
+}
+
+function displayFixtureMotor(auto = false): MountMotor {
+  const motor = testMotor(auto, 5);
+  return {
+    ...motor,
+    meta: { ...motor.meta, motorId: 'fixture-display', manufacturer: 'Fixture' },
+    spec: { ...motor.spec, diameter: 0.018, length: 0.07, cgX: 0.035,
+      times: [0, 0.1, 1], thrusts: [0, 12, 0], masses: [0.024, 0.021, 0.014] },
+  };
 }
 
 /**
@@ -3276,5 +3310,197 @@ describe('rail fit on the Design view', () => {
     // The selected part's panel, with the snap control that corrects it.
     expect((host.querySelector('.design-props input[id$="-name"]') as HTMLInputElement).value).toBe('Fwd button');
     expect(host.querySelector('.design-props')!.textContent).toContain('⟂ between fins');
+  }, 30000);
+});
+describe('motor and build display work', () => {
+  it('S2-11 leaves mount-card walks off Design and builds the cards on Motors', async () => {
+    const before = vi.mocked(autoDelayBox).mock.calls.length;
+    await seedStarterSession({ motor: displayFixtureMotor(true) });
+    const host = await mountApp();
+    await settle(50);
+    const mountWalks = () => vi.mocked(autoDelayBox).mock.calls.length;
+    const delayWalks = () => vi.mocked(delayMountsOf).mock.calls.length;
+    const beforeRename = delayWalks();
+    expect(mountWalks()).toBe(before);
+    await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Changed name only');
+    expect(mountWalks()).toBe(before);
+    expect(delayWalks()).toBe(beforeRename);
+    await openTab(host, 'Motors & Configuration');
+    expect(mountWalks()).toBeGreaterThan(before);
+    expect(delayWalks()).toBeGreaterThan(beforeRename);
+    expect(host.querySelector('.mount-card')).not.toBeNull();
+    const onMotors = delayWalks();
+    await openTab(host, 'Design');
+    await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Changed name again');
+    expect(delayWalks()).toBe(onMotors);
+  }, 30000);
+
+  it('S2-11 updates mounted Motors cards for a new run without walking their geometry again', async () => {
+    const tree = defaultTree();
+    const mount = motorMounts(tree)[0]!.id!;
+    const auto = displayFixtureMotor(true);
+    await seedStarterSession({ edit: () => tree, over: { mountMotors: { [mount]: auto } } });
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    const card = () => host.querySelector('.mount-card')!;
+    expect(card().textContent).toContain('Auto delay not yet calculated.');
+
+    const fly = vi.mocked(flyBuiltDesign);
+    const real = fly.getMockImplementation()!;
+    let finishFlight!: () => void;
+    const pending = new Promise<void>(resolve => { finishFlight = resolve; });
+    fly.mockImplementationOnce(async (input) => {
+      await pending;
+      const flight = await real(input);
+      return { ...flight, run: { ...flight.run, delayResolution: testResolution([[mount, auto]], [4]) } };
+    });
+    try {
+      const beforeLaunch = fly.mock.calls.length;
+      await act(async () => host.querySelector<HTMLButtonElement>('.vitals-launch')!.click());
+      await waitFor(() => fly.mock.calls.length > beforeLaunch, 'the deferred flight to start');
+      await openTab(host, 'Motors & Configuration');
+      expect(card().textContent).toContain('Auto delay not yet calculated.');
+      const walks = vi.mocked(autoDelayBox).mock.calls.length;
+      await act(async () => finishFlight());
+      await waitFor(() => card().textContent!.includes('Auto flew 4 s'), 'the new run on the card');
+      expect(vi.mocked(autoDelayBox).mock.calls).toHaveLength(walks);
+    } finally {
+      await act(async () => { finishFlight(); await pending; });
+    }
+  }, 30000);
+
+  it('S2-12 keeps nozzle readiness and the picker motor list on unchanged loadout', async () => {
+    const tree = podTree(defaultTree());
+    const [core, pod] = motorMounts(tree);
+    const motor = displayFixtureMotor();
+    const catalogueLoad = vi.spyOn(motorMatch, 'loadCatalogueMotor');
+    try {
+      await seedStarterSession({ edit: () => tree, over: { mountMotors: { [core!.id!]: motor, [pod!.id!]: motor } } });
+      expect(catalogueLoad).not.toHaveBeenCalled();
+    } finally { catalogueLoad.mockRestore(); }
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    await settle(50);
+    const loadedBy = (id: string) => vi.mocked(MotorPicker).mock.calls
+      .findLast(([props]) => props.primaryControlId === `cfg-mount-${id}-motor`)?.[0].loadedMotors;
+    const firstList = loadedBy(core!.id!);
+    expect(host.querySelectorAll('.mount-card')).toHaveLength(2);
+    expect(loadedBy(pod!.id!)).toBe(firstList);
+    const lookups = vi.mocked(publishedExitSync).mock.calls.length;
+    expect(firstList?.length).toBeGreaterThan(0);
+    expect(lookups).toBeGreaterThan(0);
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="Preferences"]')!.click());
+    expect(loadedBy(core!.id!)).toBe(firstList);
+    expect(loadedBy(pod!.id!)).toBe(firstList);
+    expect(vi.mocked(publishedExitSync).mock.calls).toHaveLength(lookups);
+  }, 30000);
+
+  it('S2-12 resumes autosave when the nozzle database settles with the same motor records', async () => {
+    await seedStarterSession({ motor: displayFixtureMotor() });
+    let revision = 0;
+    const listeners = new Set<() => void>();
+    const subscribe = vi.spyOn(nozzleDb, 'subscribeNozzleDb').mockImplementation(listener => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    });
+    const snapshot = vi.spyOn(nozzleDb, 'nozzleDbRevision').mockImplementation(() => revision);
+    const previousLookup = vi.mocked(publishedExitSync).getMockImplementation()!;
+    vi.mocked(publishedExitSync).mockImplementation(() => revision ? null : undefined);
+    try {
+      const host = await mountApp();
+      const name = 'Rename before nozzle database settles';
+      await type(host.querySelector<HTMLInputElement>('#rocket-name')!, name);
+      window.dispatchEvent(new Event('pagehide'));
+      expect(peekSession()?.tree.name).not.toBe(name);
+      await act(async () => {
+        revision += 1;
+        for (const listener of listeners) listener();
+      });
+      window.dispatchEvent(new Event('pagehide'));
+      expect(peekSession()?.tree.name).toBe(name);
+    } finally {
+      subscribe.mockRestore();
+      snapshot.mockRestore();
+      vi.mocked(publishedExitSync).mockImplementation(previousLookup);
+    }
+  }, 30000);
+
+  it('S2-b4 changing the Apogee unit keeps the existing build', async () => {
+    const sweep = vi.spyOn(OrkRocket.prototype, 'dragSweep');
+    try {
+      await seedStarterSession({ motor: displayFixtureMotor() });
+      const host = await mountApp();
+      await settle(50);
+      await act(async () => host.querySelector<HTMLButtonElement>('.vitals-launch')!.click());
+      await waitFor(() => !!host.querySelector('.vitals-item-apogee .unit-chip'), 'the apogee unit chip');
+      await openTab(host, 'Design');
+      const unit = host.querySelector<HTMLSelectElement>('.vitals-item-apogee .unit-chip')!;
+      const next = [...unit.options].find(option => option.value !== unit.value)!.value;
+      const builds = vi.mocked(buildDesign).mock.calls.length;
+      const sweeps = sweep.mock.calls.length;
+      expect(sweeps).toBeGreaterThan(0);
+      await act(async () => { unit.value = next; unit.dispatchEvent(new Event('change', { bubbles: true })); });
+      expect(unit.value).toBe(next);
+      expect(vi.mocked(buildDesign).mock.calls).toHaveLength(builds);
+      expect(sweep).toHaveBeenCalledTimes(sweeps);
+    } finally { sweep.mockRestore(); }
+  }, 30000);
+
+  it.each([false, true])('S2-b4 refreshes length warnings on the same handle (throws: %s)', async throws => {
+    await seedStarterSession({ motor: displayFixtureMotor() });
+    const originalSetLength = KERNEL_HANDLES.setLengthUnit!;
+    let length = INITIAL_UNITS.length;
+    let builtRocket: OrkRocket | null = null;
+    const setLength = vi.spyOn(KERNEL_HANDLES, 'setLengthUnit').mockImplementation(unit => {
+      length = unit;
+      originalSetLength(unit);
+    });
+    const originalInfo = OrkRocket.prototype.staticInfo;
+    const info = vi.spyOn(OrkRocket.prototype, 'staticInfo').mockImplementation(function (this: OrkRocket) {
+      if (throws && this === builtRocket && length === 'in') throw new Error('Fixture warning refresh failed');
+      return { ...originalInfo.call(this), warningTexts: [`[Warning.Other] Fixture diameter warning (${length})`] };
+    });
+    try {
+      const host = await mountApp();
+      await waitFor(() => host.textContent!.includes(`Fixture diameter warning (${INITIAL_UNITS.length})`), 'the initial warning');
+      const result = vi.mocked(buildDesign).mock.results.at(-1)!.value;
+      if ('error' in result) throw new Error(result.error);
+      builtRocket = result.rocket;
+      const builds = vi.mocked(buildDesign).mock.calls.length;
+      const reads = info.mock.contexts.filter(handle => handle === builtRocket).length;
+      await act(async () => host.querySelector<HTMLButtonElement>('button[title="Preferences"]')!.click());
+      const dimensions = host.querySelector<HTMLSelectElement>('select[id$="unit-length"]')!;
+      expect(dimensions.value).not.toBe('in');
+      await act(async () => { dimensions.value = 'in'; dimensions.dispatchEvent(new Event('change', { bubbles: true })); });
+      if (throws) {
+        expect(host.querySelector('.vitals-item-build')?.getAttribute('title')).toContain('Fixture warning refresh failed');
+        expect(host.textContent).toContain('Fixture warning refresh failed');
+        expect(host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled).toBe(true);
+      } else {
+        expect(host.textContent).toContain('Fixture diameter warning (in)');
+        expect(host.textContent).not.toContain(`Fixture diameter warning (${INITIAL_UNITS.length})`);
+      }
+      expect(info.mock.contexts.filter(handle => handle === builtRocket)).toHaveLength(reads + 1);
+      expect(vi.mocked(buildDesign).mock.calls).toHaveLength(builds);
+    } finally {
+      info.mockRestore();
+      setLength.mockRestore();
+    }
+  }, 30000);
+
+  it('S2-b4 presents a deferred app-warning formatter failure as a build error', async () => {
+    await seedStarterSession({ motor: displayFixtureMotor() });
+    const build = vi.mocked(buildDesign);
+    const real = build.getMockImplementation()!;
+    const format = vi.fn(() => { throw new Error('Fixture app warning refresh failed'); });
+    build.mockImplementationOnce((...args) => {
+      const result = real(...args);
+      return 'error' in result ? result : { ...result, appWarningsFor: format };
+    });
+    const host = await mountApp();
+    expect(format).toHaveBeenCalled();
+    expect(host.querySelector('.vitals-item-build')?.getAttribute('title')).toContain('Fixture app warning refresh failed');
+    expect(host.textContent).toContain('Fixture app warning refresh failed');
+    expect(host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled).toBe(true);
   }, 30000);
 });

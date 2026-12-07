@@ -173,6 +173,20 @@ describe('flight comparisons wiring', () => {
     select('Custom X axis', 'time');
     expect(overlay().scales['x']).toEqual(timePlots()[0]!.scales['x']);
   });
+  it('S3c-g2 labels a dimensionless custom X or Y without empty parentheses', () => {
+    const flight = result();
+    flight.series.mach = [0, 0.3, 0.6, 0.4, 0.1];
+    render(flight);
+    select('Comparison chart', 'custom');
+    select('Custom Y axis', 'mach');
+    expect(overlay().opts.axes?.[1]?.label).toBe('Mach number');
+    expect(host.querySelector('.comparison-axis-key')?.textContent).toMatch(/^Left:\s*Mach number\s*$/);
+    select('Custom Y axis', 'velocity');
+    select('Custom X axis', 'mach');
+    expect(overlay().opts.axes?.[0]?.label).toBe('Mach number');
+    expect(host.querySelector('.comparison-axis-keys')?.textContent).not.toContain('Mach number ()');
+    expect(host.querySelector('.comparison-panel')?.textContent).toContain('Horizontal: Mach number');
+  });
   it.each(['stale', 'running'])('C-E7 refuses to load extra quantities while %s', condition => {
     const load = vi.fn();
     act(() => root.render(<PrefsProvider><FlightCharts result={result()} flightName="Protected flight" onFullSeries={load}
