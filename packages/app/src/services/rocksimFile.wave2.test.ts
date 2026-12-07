@@ -304,7 +304,19 @@ it('S1b-3 gives the same-start repair priority over a shared blade at a differen
   const r = importRkt(file(host(fin('Offset', Math.PI / 6) + three + six)));
   expect(r.notes.join(' ')).toMatch(/Six.*same angle as .*Three.*to interleave/);
   const sameStart = importRkt(file(host(three + six)));
-  expect(partsOf(sameStart, 'trapezoidfinset')[1]?.rotation).toBeCloseTo(Math.PI / 3, 10);
+  expect(partsOf(sameStart, 'trapezoidfinset')[1]?.rotation).toBeCloseTo(Math.PI / 6, 10);
+});
+
+it.each(['LaunchLug', 'ExternalPod', 'BodyTube'] as const)('W2-c guards RockSim RadialAngle on %s', tag => {
+  const part = (angle: number) => `<${tag}><Name>Clocked part</Name><OD>12</OD><ID>10</ID><Len>50</Len>
+    <IsInsideTube>1</IsInsideTube><RadialLoc>5</RadialLoc><RadialAngle>${angle}</RadialAngle></${tag}>`;
+  const type = { LaunchLug: 'launchlug', ExternalPod: 'podset', BodyTube: 'innertube' }[tag];
+  const opened = importRkt(file(host(part(1e308))));
+  expect(opened.notes.join(' ')).toContain('RadialAngle');
+  const node = partsOf(opened, type)[0]!;
+  expect(node.angleOffset ?? node.radialDirection ?? 0).toBe(0);
+  const valid = partsOf(importRkt(file(host(part(0.4)))), type)[0]!;
+  expect(valid.angleOffset ?? valid.radialDirection).toBeCloseTo(0.4, 10);
 });
 
 it('S1b-3 identifies the span fallback when fin outlines cannot be compared', () => {
@@ -313,6 +325,23 @@ it('S1b-3 identifies the span fallback when fin outlines cannot be compared', ()
   expect(r.notes.join(' ')).toContain('the fin outlines could not be compared');
   expect(r.notes.join(' ')).not.toContain('overlaps it in the fin-clearance check');
 });
+
+it.each([[false, 0, 70], [true, 0, 70], [false, 0.02, 70], [false, 0.1, 90]] as const)(
+  'S4b-b1 RockSim interleaves only for wall contact (%s, %s radians cant, %s mm root)', (crosses, cant, rootEnd) => {
+    const tube = '<TubeFinSet><Name>Tube</Name><TubeCount>1</TubeCount><OD>40</OD><ID>38</ID><Len>40</Len>'
+      + '<LocationMode>0</LocationMode><Xb>120</Xb></TubeFinSet>';
+    const plate = '<CustomFinSet><Name>Plate</Name><FinCount>1</FinCount><Thickness>3</Thickness>'
+      + `<CantAngle>${cant}</CantAngle>`
+      + `<PointList>0,0|100,20|${crosses ? '200,68|' : ''}200,20|${rootEnd},0</PointList>`
+      + '<LocationMode>0</LocationMode><Xb>0</Xb></CustomFinSet>';
+    const xml = file(host(tube + plate));
+    const opened = importRkt(xml);
+    expect(partsOf(opened, 'freeformfinset')[0]?.rotation ?? 0).toBeCloseTo(crosses ? Math.PI : 0, 10);
+    expect(opened.notes.join(' ').includes('to interleave')).toBe(crosses);
+    const marked = importRkt(xml.replace('<RockSimDocument>', '<RockSimDocument><!-- MMRocket Sim: keep fin rotations -->'));
+    expect(partsOf(marked, 'freeformfinset')[0]?.rotation ?? 0).toBe(0);
+    expect(marked.notes.join(' ').includes('overlaps it in the fin-clearance check')).toBe(crosses);
+  });
 
 it('N10 identifies axial span as the basis for rotating an unmarked fin set', () => {
   const first = fin('First').replaceAll('FinSet', 'CustomFinSet');

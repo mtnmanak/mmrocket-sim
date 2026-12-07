@@ -21,6 +21,52 @@ import { defaultTree } from './tree/treeModel.js';
 
 const dirtyOverride = vi.hoisted(() => ({ value: undefined as boolean | undefined }));
 
+it('S11-g2 and S11-g3 put update checking and failure feedback in the live region', async () => {
+  dirtyOverride.value = true;
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+  vi.mocked(useVersionCheck).mockReturnValue({ state: { kind: 'stale', latest: { version: '9.9.9' } },
+    recheck: vi.fn(), checking: false });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const render = async (state: ReturnType<typeof useSwUpdate>) => {
+    vi.mocked(useSwUpdate).mockReturnValue(state);
+    await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
+    return host.querySelector('.version-check[aria-live="polite"]')!;
+  };
+  try {
+    const checking = await render({ kind: 'idle', applying: true, checking: true });
+    expect(checking.querySelector('button')?.disabled).toBe(true);
+    expect(checking.textContent).toContain('Checking for the update');
+    const failed = await render({ kind: 'failed', applying: false });
+    expect(failed.textContent).toContain('The download did not start');
+    expect(failed.querySelector('button')?.title).toContain('unsaved changes');
+    const finishing = await render({ kind: 'failed', applying: false, reloadRequired: true });
+    expect(finishing.querySelector('button')?.textContent).toContain('Reload to finish the update');
+    expect(finishing.textContent).not.toContain('The download did not start');
+    const repair = await render({ kind: 'ready', applying: false, reloadRequired: true, repairFailed: true });
+    expect(repair.textContent).toContain('Couldn’t repair the offline copy');
+    expect(repair.querySelector('button')?.textContent).toContain('Reload to finish the update');
+  } finally { await act(async () => root.unmount()); }
+}, 30_000);
+
+it.each([
+  [{ kind: 'current', version: APP_VERSION }, 'Up to date'],
+  [{ kind: 'unknown' }, 'Version unknown'],
+  [{ kind: 'checking' }, 'Checking…'],
+] as const)('S11-g2 hides a background download failure beside %s', async (state, label) => {
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+  vi.mocked(useVersionCheck).mockReturnValue({ state, recheck: vi.fn(), checking: state.kind === 'checking' });
+  vi.mocked(useSwUpdate).mockReturnValue({ kind: 'failed', applying: false });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
+    const region = host.querySelector('.version-check')!;
+    expect(region.textContent).toContain(label);
+    expect(region.textContent).not.toContain('The download did not start');
+  } finally { await act(async () => root.unmount()); }
+}, 30_000);
+
 function restoreUserDesign() {
   const tree = { ...defaultTree(), name: 'A design to keep' };
   localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ tree, mountMotors: {},
@@ -466,7 +512,7 @@ it('renders ready, downloading, available and version-check states in one polite
       await render();
       button = region.querySelector('button')!;
       expect(button.textContent).toContain('↻ v0.999 available — Reload');
-      if (kind === 'failed') expect(button.title).toBe('The download did not start. Check your connection and click again.');
+      if (kind === 'failed') expect(region.textContent).toContain('The download did not start. Check your connection and try again.');
       await act(async () => button.click());
     }
     expect(applyUpdate).toHaveBeenCalledTimes(3);

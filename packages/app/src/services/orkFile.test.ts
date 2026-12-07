@@ -423,6 +423,21 @@ describe('.ork permissive handling', () => {
             <thickness>0.0005</thickness><clusterconfiguration>${pattern}</clusterconfiguration></innertube>`,
   );
 
+  it.each([
+    { tag: 'clusterrotation', field: 'clusterRotation', degrees: 45 },
+    { tag: 'radialdirection', field: 'radialDirection', degrees: 30 },
+  ])('W2-c guards .ork $tag and preserves a valid nonzero angle', ({ tag, field, degrees }) => {
+    const read = (angle: number) => importOrk(CLUSTERED('double').replace('</innertube>',
+      `<radialposition>0.02</radialposition><${tag}>${angle}</${tag}></innertube>`));
+    const opened = read(1e308);
+    const mount = flatten(opened.tree.components).find(n => n.type === 'innertube')!;
+    expect(mount[field] ?? 0).toBe(0);
+    expect(opened.notes.join(' ')).toContain(tag);
+    const valid = read(degrees);
+    const placed = flatten(valid.tree.components).find(n => n.type === 'innertube')!;
+    expect(placed[field]).toBeCloseTo(degrees * Math.PI / 180, 10);
+  });
+
   it.each([1e160, 1e308])('keeps kernel rotational inertia finite after repairing cluster scale %s', async scale => {
     const { OrkRocket, resetEngine } = await import('@online-openrocket/engine');
     const { engineTree } = await import('../tree/treeModel.js');

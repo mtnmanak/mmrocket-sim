@@ -1271,12 +1271,13 @@ export function finCountDefault(type: EditorComponentType): number {
 export function interleaveRotation(existing: ComponentNode, added?: ComponentNode, others: readonly ComponentNode[] = []): number {
   const countOf = (n: ComponentNode) => Math.min(KERNEL_MAX_FINS,
     Math.max(1, Math.round(num(n, 'finCount', finCountDefault(n.type)))));
-  // Bound work for hostile imports; ordinary designs retain full clearance.
-  if (!added || others.length >= 65) return num(existing, 'rotation', 0) + Math.PI / countOf(existing);
+  if (!added) return num(existing, 'rotation', 0) + Math.PI / countOf(existing);
   const pitch = 2 * Math.PI / countOf(added);
   // Each old fin forbids one rotation within the new set's pitch. The middle
   // of the widest circular gap maximizes clearance from every existing fin.
-  const angles = [existing, ...others].flatMap(n => Array.from({ length: countOf(n) }, (_, i) => {
+  // In exceptionally crowded designs, still avoid the first set's fins.
+  const neighbours = others.length >= 65 ? [existing] : [existing, ...others];
+  const angles = neighbours.flatMap(n => Array.from({ length: countOf(n) }, (_, i) => {
     const angle = num(n, 'rotation', 0) + 2 * Math.PI * i / countOf(n);
     return ((angle % pitch) + pitch) % pitch;
   })).sort((a, b) => a - b);

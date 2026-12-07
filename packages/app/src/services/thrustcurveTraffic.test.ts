@@ -373,6 +373,19 @@ it('reconnecting closes an already open breaker', async () => {
   expect(good).toHaveBeenCalledOnce();
 });
 
+it.each([429, 503])('S11-b7 retains the HTTP %s Retry-After window across reconnects', async status => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(10_000);
+  const fetcher = vi.fn(async () => new Response(null, { status, headers: { 'Retry-After': '1800' } }));
+  const request = traffic.thrustcurveFetch(fetcher);
+  await request('https://www.thrustcurve.org/');
+  window.dispatchEvent(new Event('online'));
+  await expect(request('https://www.thrustcurve.org/')).rejects.toThrow(/30 minutes/);
+  expect(fetcher).toHaveBeenCalledOnce();
+  clock.mockReturnValue(1_810_000);
+  await request('https://www.thrustcurve.org/');
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
 it('HTTP 511 captive portal does not open the breaker', async () => {
   const fetcher = vi.fn(async () => response({}, 511));
   vi.stubGlobal('fetch', fetcher);

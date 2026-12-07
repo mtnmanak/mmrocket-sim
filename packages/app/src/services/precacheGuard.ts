@@ -1,5 +1,5 @@
 import { fetchLatestVersion } from './versionCheck.js';
-import { isReloadHeld, swUpdate } from './swUpdate.js';
+import { isReloadHeld, swUpdate, updateImportHeld } from './swUpdate.js';
 
 /**
  * "REGISTRATION PRESENT, PRECACHE EMPTY" — A SAFEGUARD (board Tier 1 row 16).
@@ -118,15 +118,9 @@ export async function guardPrecache(
   if (verdict !== 'stranded') return verdict;
   if (!(await env.serverAnswers())) return 'server-silent';
   let unregistered = false;
-  const hold = () => {
-    swUpdate.deferReload(async requested => {
-      const outcome = await repair(requested);
-      return outcome === 'precache-ok' || outcome === 'already-tried' ? 'continue' : 'retry';
-    });
-    return 'held' as const;
-  };
+  const held = (requested: boolean) => requested ? updateImportHeld() : isReloadHeld();
   const repair = async (requested = false, serverChecked = false): Promise<PrecacheGuardOutcome> => {
-    if (!requested && isReloadHeld()) return hold();
+    if (held(requested)) return 'held';
     // Another tab may have installed a healthy worker while this repair waited.
     try { if (!unregistered && (await readEntries() ?? 0) > 0) return 'precache-ok'; }
     catch { return 'unknown'; }
@@ -136,7 +130,7 @@ export async function guardPrecache(
     // The server query may overlap another tab activating a healthy worker.
     try { if ((await readEntries() ?? 0) > 0) return 'precache-ok'; }
     catch { return 'unknown'; }
-    if (!requested && isReloadHeld()) return hold();
+    if (held(requested)) return 'held';
     if (!unregistered) {
       try {
         env.session().setItem(PRECACHE_GUARD_KEY, '1');
@@ -154,10 +148,16 @@ export async function guardPrecache(
       }
     }
     // The tab may have been edited while unregister() was pending.
-    if (!requested && isReloadHeld()) return hold();
-    if (!env.online()) return serverChecked ? hold() : 'server-silent';
+    if (held(requested)) return 'held';
+    if (!env.online()) return serverChecked ? 'held' : 'server-silent';
     env.reload();
     return 'reloaded';
   };
-  return repair(false, true);
+  const outcome = await repair(false, true);
+  if (outcome === 'held') swUpdate.deferReload(async requested => {
+    const resumed = await repair(requested);
+    if (resumed === 'precache-ok' || resumed === 'already-tried') return 'continue';
+    return resumed === 'held' || resumed === 'reloaded' ? resumed : 'retry';
+  });
+  return outcome;
 }

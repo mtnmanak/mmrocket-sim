@@ -21,6 +21,10 @@ import { matchImportedMotor } from './services/motorMatch.js';
 import { defaultTree, motorMounts } from './tree/treeModel.js';
 import type { ComponentProps } from 'react';
 import type { BatchSimulate } from './components/BatchSimulate.js';
+import { resolveFlightState } from './services/flightState.js';
+import * as openMotorChoices from './services/openMotorChoices.js';
+import { pageActivity } from './services/pageActivity.js';
+import { swUpdate, updateImportHeld } from './services/swUpdate.js';
 
 const batchCapture = vi.hoisted(() => ({ live: false, props: [] as ComponentProps<typeof BatchSimulate>[] }));
 vi.mock('./components/BatchSimulate.js', async original => {
@@ -245,8 +249,16 @@ it('O10 applies the chosen RockSim booster to upper-stage ignition and replaces 
     act(() => { flush(); });
     await waitFor(() => stored().tree.name === 'Staging choice');
     const upperId = motorMounts(stored().tree).find(m => m.name === 'Upper')!.id!;
+    const effectiveIgnition = () => {
+      const { tree, savedConfigs, activeConfigId, detachedOverrides, mountMotors } = stored();
+      return resolveFlightState(tree, savedConfigs ?? [], activeConfigId ?? null, detachedOverrides ?? {}, mountMotors ?? {})
+        .mountMotors[upperId]?.ignition;
+    };
     expect(stored().mountMotors?.[upperId]?.ignition).toEqual({ event: 'burnout', delay: 1.1 });
+    expect(effectiveIgnition()).toEqual({ event: 'burnout', delay: 1.1 });
     expect(notice()).toContain('set to Auto (optimal)');
+    expect(notice()).toContain('after that stage\'s burnout');
+    expect(notice()).toContain('the Launch panel keeps the settings you had');
 
     const input = dialog()!.querySelector<HTMLInputElement>('input[aria-label="Import motor files for Enerjet F67"]')!;
     Object.defineProperty(input, 'files', { configurable: true, value: [new File([boosterText], 'Booster.eng')] });
@@ -259,8 +271,71 @@ it('O10 applies the chosen RockSim booster to upper-stage ignition and replaces 
     expect(stored().mountMotors?.[upperId]?.ignition).toEqual({ event: 'ejectioncharge', delay: 1.1 });
     expect(notice()).toContain('this takes 6 s');
     expect(notice()).not.toContain('set to Auto (optimal)');
+    expect(effectiveIgnition()).toEqual({ event: 'ejectioncharge', delay: 1.1 });
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true })));
+    flush();
+    expect(effectiveIgnition()).toEqual({ event: 'burnout', delay: 1.1 });
+    expect(notice()).toContain('set to Auto (optimal)');
+    expect(notice()).toContain('after that stage\'s burnout');
+    expect(notice()).not.toContain('this takes 6 s');
+    expect(notice()).toContain('the Launch panel keeps the settings you had');
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true })));
+    flush();
+    expect(effectiveIgnition()).toEqual({ event: 'ejectioncharge', delay: 1.1 });
+    expect(notice()).toContain('this takes 6 s');
+    expect(notice()).not.toContain('set to Auto (optimal)');
+    expect(notice()).not.toContain('after that stage\'s burnout');
+    expect(notice()).toContain('the Launch panel keeps the settings you had');
   } finally {
     setCatalogueOverlay(null);
+  }
+}, 30_000);
+
+it('S11-2 holds an explicit reload during the open-time motor question and its pending answer', async () => {
+  const active = {} as ServiceWorker;
+  const waiting = Object.assign(new EventTarget(), { state: 'installed', postMessage: vi.fn() });
+  const registration = Object.assign(new EventTarget(), { active, waiting });
+  const container = Object.assign(new EventTarget(), { controller: active });
+  const reload = vi.fn();
+  let stop!: () => void;
+  await act(async () => {
+    stop = swUpdate.start(registration as unknown as ServiceWorkerRegistration, {
+      container: container as unknown as ServiceWorkerContainer, initialController: active,
+      reload, now: () => 0, isUntouched: () => false, otherTabsOpen: async () => false,
+      workerVersion: async () => null,
+    });
+    await swUpdate.applyUpdate();
+  });
+  const apply = openMotorChoices.applyOpenMotorChoices;
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const answer = vi.spyOn(openMotorChoices, 'applyOpenMotorChoices').mockImplementationOnce(async (...args) => {
+    await pending;
+    return apply(...args);
+  });
+  try {
+    expect(waiting.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
+    await open();
+    expect(pageActivity.importsInProgress()).toBe(0);
+    const heldAtQuestion = updateImportHeld();
+    await act(async () => button('Apply').click());
+    expect(answer).toHaveBeenCalledOnce();
+    await act(async () => {
+      container.controller = waiting as unknown as ServiceWorker;
+      container.dispatchEvent(new Event('controllerchange'));
+    });
+    expect(reload).not.toHaveBeenCalled();
+    expect(updateImportHeld()).toBe(true);
+    expect(heldAtQuestion).toBe(true);
+    await act(async () => finish());
+    await waitFor(() => !host.querySelector('[aria-label="Choose motors for this file"]'));
+    expect(updateImportHeld()).toBe(false);
+    await act(async () => swUpdate.applyUpdate());
+    expect(reload).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => finish());
+    answer.mockRestore();
+    await act(async () => stop());
   }
 }, 30_000);
 

@@ -644,6 +644,18 @@ describe('audit 2026-10-11 persisted state', () => {
     expect(loadSession()?.timeStepWasClamped).not.toBe(true);
   });
 
+  it('S1d-b6 raises a current autosave below the time-step floor and explains the change', () => {
+    localStorage.setItem('online-openrocket.session.v1', JSON.stringify({
+      ...state(), timeStepMigrationVersion: 1,
+      launch: { ...state().launch, timeStepS: 0.005 },
+    }));
+    const loaded = loadSession();
+    expect(loaded?.launch.timeStepS).toBe(0.01);
+    expect(loaded?.timeStepWasClamped).toBeUndefined();
+    expect(designStateFromSession(loaded, { legacyMaxMotorLengthM: null }).restoreNotes.join(' '))
+      .toMatch(/0\.005.*0\.01.*minimum/);
+  });
+
   const unreadableMotors = [null, false, 7, 'bad', [], {}, { spec: {} }, { meta: {} }, { spec: null, meta: {} }];
 
   it.each(unreadableMotors.map(v => [v]))('S1d-2 drops unreadable motor record %j in mountMotors and savedConfigs through designStateFromSession', badMotor => {
@@ -1335,6 +1347,15 @@ describe('the one-time v0.071 time-step migration fires exactly once', () => {
     const restored = loadSession()!;
     expect(restored.launch.timeStepS).toBe(1);
     expect(restored.treeRestoreNotes?.join(' ')).toMatch(/time step of 60 s.*set to 1 s/);
+  });
+
+  it('S1d-b6 words a restored step a hair under the minimum as just below it (agy W3F r3)', () => {
+    saveSessionDebounced({ ...state(), launch: { ...state().launch, timeStepS: 0.009999999 } });
+    vi.runAllTimers();
+    const restored = loadSession()!;
+    expect(restored.launch.timeStepS).toBe(0.01);
+    expect(restored.treeRestoreNotes?.join(' ')).toContain(
+      'Your saved session asked for a time step just below the 0.01 s minimum. Time step is now set to 0.01 s, the field minimum.');
   });
 
   it.each([0.9999999999995, 1.0000000000005, 1.000001])('S7b-b3 describes a restored step near the ceiling (%s)', timeStepS => {

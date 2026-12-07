@@ -9,7 +9,7 @@ import { loadNozzleDb, nozzleForMotorId, publishedExitSync } from './nozzleDb.js
 import { stageMotors, type StageMotors } from './nozzleFollow.js';
 import { withFlownNozzles } from './flownNozzles.js';
 import { designFingerprint, type DesignSnapshot } from './dirtyState.js';
-import { IMPERIAL_UNITS } from '../prefs/units.js';
+import { IMPERIAL_UNITS, INITIAL_UNITS } from '../prefs/units.js';
 import { getCatalogue, MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './motorDb.js';
 import { matchImportedMotor, type fetchSpecByDigest } from './motorMatch.js';
 import { toOrkMotor } from './orkExportMotors.js';
@@ -19,6 +19,7 @@ import { exToDbEntry, parseEng } from './exMotors.js';
 import { planConfigSwitch, resolveImportMotors, type ImportedDesign } from './importApply.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { acceptedOtherMakerNotes, applyOpenMotorChoices, collectOpenMotorIdentities, commitOpenMotorChoices, type OpenMotorState } from './openMotorChoices.js';
+import { importRkt } from './rocksimFile.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const fetchSpec = vi.fn<typeof fetchSpecByDigest>(async (row, delay) => ({
@@ -33,6 +34,40 @@ const classic = { ...exToDbEntry(shortFixture), motorId: 'fixture-classic', manu
   designation: 'F67C', commonName: 'F67', diameter: 29, delays: '4,6,9', propInfo: 'Classic' };
 const white = { ...classic, motorId: 'fixture-white', designation: 'F67W', propInfo: 'White Lightning' };
 const catalogue = [classic, white];
+
+it.each(['alternate', 'empty', 'empty with an unmatched mount'] as const)('W2-a stages a clustered RockSim booster from the confirmed %s choice', async choice => {
+  const body = (serial: number) => `<BodyTube><SerialNo>${serial}</SerialNo>
+    <OD>40</OD><ID>38</ID><Len>300</Len><IsMotorMount>1</IsMotorMount></BodyTube>`;
+  const engine = (serial: number, delay: number, code: string) => `<EngineSet><EngineCode>${code}</EngineCode>
+    <EngineMfg>AeroTech</EngineMfg><MountSerialNo>${serial}</MountSerialNo>
+    <EjectionDelay>${delay}</EjectionDelay><IgnitionDelay>${serial === 3 ? 1.1 : 0}</IgnitionDelay></EngineSet>`;
+  const rows = [{ ...classic, delays: '3' }, { ...white, delays: '6' }];
+  const alternate = { ...rows[0]!, motorId: 'fixture-alternate', delays: '6' };
+  const unmatched = choice === 'empty with an unmatched mount';
+  const imported = importRkt(`<RockSimDocument><DesignInformation><RocketDesign><StageCount>2</StageCount>
+    <Stage3Parts>${body(3)}</Stage3Parts><Stage2Parts>${body(1)}${body(2)}${unmatched ? body(4) : ''}</Stage2Parts><Stage1Parts/>
+    <SimulationResultsList><SimulationResults><Stage3Engines>${engine(3, 6, 'F67W')}</Stage3Engines>
+      <Stage2Engines>${engine(1, 3, 'F67C')}${engine(2, 6, 'F67W')}${unmatched ? engine(4, 3, 'Z999') : ''}</Stage2Engines>
+    </SimulationResults></SimulationResultsList></RocketDesign></DesignInformation></RockSimDocument>`, { catalogue: rows });
+  const config = imported.configs![0]!;
+  const resolved = await resolveImportMotors(imported, r => matchImportedMotor(r, { catalogue: rows, fetchSpec, exMotors: [] }));
+  const mountMotors = Object.fromEntries(Object.entries(resolved.working).flatMap(([id, result]) => result.motor ? [[id, result.motor]] : []));
+  const upperId = Object.keys(config.motors).find(id => config.motors[id]?.ignitionDelay === 1.1)!;
+  const chosenId = Object.keys(config.motors).find(id => config.motors[id]?.designation === 'F67C')!;
+  const ref = config.motors[chosenId]!;
+  expect(mountMotors[upperId]?.ignition).toEqual({ event: 'burnout', delay: 1.1 });
+  const unmatchedRefs = Object.fromEntries(Object.entries(config.motors).filter(([id]) => !mountMotors[id]));
+  const state = { tree: imported.tree, mountMotors, savedConfigs: [{ ...config, motors: mountMotors, unmatchedRefs }], unmatchedRefs };
+  const next = await applyOpenMotorChoices(state, config.id, [{
+    key: 'booster', ref, candidates: [alternate], locations: [{ configId: config.id, mountId: chosenId, ref }], carriedBy: [],
+  }], { booster: choice === 'alternate' ? { kind: 'catalogue', motor: alternate } : { kind: 'empty' } },
+  fetchSpec, INITIAL_UNITS, imported);
+  expect(next.mountMotors[chosenId]?.spec.ejectionDelay).toBe(choice === 'alternate' ? 6 : undefined);
+  expect(next.mountMotors[upperId]?.ignition).toEqual({ event: 'ejectioncharge', delay: 1.1 });
+  expect(next.savedConfigs[0]?.ignitions?.[upperId]).toEqual({ event: 'ejectioncharge', delay: 1.1 });
+  expect(Object.values(next.unmatchedRefs).map(motor => motor.designation)).toEqual(unmatched ? ['Z999'] : []);
+  expect(next.stagingNotes?.previousNotes.join(' ')).toContain('different delays');
+});
 
 async function fixture() {
   const imported: ImportedDesign = {

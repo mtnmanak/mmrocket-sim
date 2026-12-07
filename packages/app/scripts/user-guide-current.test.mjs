@@ -33,6 +33,16 @@ import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
 
 const committed = () => readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n');
 
+it('S1d-b6 explains why snapping a time step just below the minimum can be silent', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('**Leave it blank and you get 0.05 s**'));
+  expect(paragraph).toContain('shows a caution unless the difference is just numerical rounding');
+});
+
+it('S11-b7 explains the bounded ThrustCurve pause across reconnects', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.includes('Reconnecting clears a pause for connection failures.'));
+  expect(paragraph).toContain('The app limits a wait requested by thrustcurve.org to 1–60 minutes. This pause survives reconnecting');
+});
+
 it('S5-11 tells readers to save a separate copy before removing an excluded booster', () => {
   const markdown = readFileSync(SRC, 'utf8');
   for (const start of ['A RASAero **Parabolic** nose', 'RASAero launch lugs open']) {
@@ -207,6 +217,21 @@ it('W2I r4 explains which motors supply recovery ignition and separation trigger
   expect(entry).toContain('For these three triggers, the motor must be in the separating stage.');
   expect(entry).toContain('Upper-stage ignition separation uses the motor ignition of the previous stage in the simulator’s stage numbering, which can be a strap-on between two core stages.');
   expect(entry).toContain('If that strap-on has no motor that can ignite, the estimate keeps the lower core stage attached.');
+});
+
+it('W2-a links Undo and Redo of an opened motor choice to the staging notice', () => {
+  const entry = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('For a staged RockSim file,'));
+  expect(entry).toContain('Undo and Redo restore the staging lines in **Notices** along with the motors and ignition settings.');
+});
+
+it('S1d-3 explains what Dismiss remembers when browser storage refuses it', () => {
+  const entry = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('If the browser’s saved history is unreadable,'));
+  expect(entry).toContain('If browser storage cannot save the dismissal, the app remembers it in this tab until you reload.');
+});
+
+it('S4b-b1 includes canted fins in the tube bore clearance rule', () => {
+  const entry = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('RockSim imports first check'));
+  expect(entry).toContain('A fin can pass through a tube fin’s bore, even with cant, if the whole plate clears the wall.');
 });
 
 describe('the committed userGuide.ts is current', () => {

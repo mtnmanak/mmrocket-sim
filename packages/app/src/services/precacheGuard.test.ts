@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setReloadHold, settleReloadHold, swUpdate } from './swUpdate.js';
+import { pageActivity } from './pageActivity.js';
 import { cacheNames } from 'workbox-core/_private/cacheNames.js';
 import {
   PRECACHE_GUARD_KEY, guardPrecache, precacheCacheName, precacheVerdict, type PrecacheGuardEnv,
@@ -162,6 +163,25 @@ describe('guardPrecache — unregister and reload, once, only where that heals',
     await swUpdate.applyUpdate();
     expect(seen.reloads).toBe(0);
     expect(swUpdate.getSnapshot().reloadRequired).toBe(true);
+  });
+  it('S11-2 defers reload when an import starts during unregister and resumes on the next click', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const imports = vi.spyOn(pageActivity, 'importsInProgress').mockReturnValue(0);
+    setReloadHold(() => true);
+    const { e, seen } = env();
+    const { reg, unregister } = registration();
+    unregister.mockImplementation(async () => { imports.mockReturnValue(1); return true; });
+    try {
+      expect(await guardPrecache(reg, e)).toBe('held');
+      await swUpdate.applyUpdate();
+      expect(seen.reloads).toBe(0);
+      expect(swUpdate.getSnapshot()).toMatchObject({ reloadRequired: true, applying: false });
+      expect(swUpdate.getSnapshot().repairFailed).toBeFalsy();
+      imports.mockReturnValue(0);
+      await swUpdate.applyUpdate();
+      expect(seen.reloads).toBe(1);
+      expect(unregister).toHaveBeenCalledOnce();
+    } finally { imports.mockRestore(); }
   });
   it('r2 reloads a retired repair after a cancelled reload and a refilled cache without an update', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});

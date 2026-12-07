@@ -1142,7 +1142,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // angle. The lane tests cover the outline/simulation limits and the
     // plate range and positive step parser predicates. No tolerance changed.
     'services/orkFile.ts': 555,
-    'services/session.ts': 10,
+    // S1d-b6 compares the restored step with the Launch panel minimum.
+    'services/session.ts': 15,
     'services/importFinOutline.ts': 2,
     // W1E r3 S1c-b6 / S5-b4: the casing-fit predicate uses noticeEqual at the
     // existing 1 mm allowance. MotorBrowser and otherMountLoad test a wall-derived bore.
@@ -1176,7 +1177,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W2N replaces the duplicate-delay selector with ordered replay and
     // describes close site altitudes against the kept one. rocksimFile.wave2
     // exercises both delay orders, both altitude directions and the fin-clock guard.
-    'services/rocksimFile.ts': 315,
+    // W2-a exposes staging for a configuration that carries motors on multiple stages.
+    'services/rocksimFile.ts': 316,
     'services/rocksimMotorEvidence.ts': 3,
     // W2I r4: CDX1 ignition copy names the omitted engine immediately below.
     // formatLoss.test covers adjacent, skipped and absent lower engines. No physical threshold changed.

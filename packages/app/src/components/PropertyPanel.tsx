@@ -1640,7 +1640,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
       {onAutoAlignFins && node.type.endsWith('finset') && parent && parent !== 'stage'
         && (parent.children ?? []).filter((c) => c.type.endsWith('finset')).length >= 2 && (
         <button className="file-btn" style={{ marginTop: 6, width: '100%' }}
-          title="Rotates this tube's overlapping fin sets so their fins interleave with the widest clearance — no manual rotation math needed"
+          title="Rotates this tube's overlapping fin sets when a turn improves clearance"
           onClick={() => onAutoAlignFins(parent.id!)}>
           🧭 Auto-align fin sets
         </button>

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTO_APPLY_WINDOW_MS, createSwUpdateStore, isPageUntouched, setIsUntouched, otherTabsOpen, waitingWorkerVersion, swUpdate, isReloadHeld, setReloadHold } from './swUpdate.js';
+import { pageActivity } from './pageActivity.js';
 
 class Worker extends EventTarget {
   state: ServiceWorkerState = 'installing';
@@ -45,6 +46,58 @@ function setup(options: {
   return { worker, reg, container, reload, store, stop, found, ready, changeController, isUntouched, otherTabsOpen, setNow };
 }
 const cleanups: (() => void)[] = [];
+
+it('S11-2 holds a confirmed worker takeover when an import starts after the click', async () => {
+  const s = setup({ waiting: true });
+  await s.store.applyUpdate();
+  const imports = vi.spyOn(pageActivity, 'importsInProgress').mockReturnValue(1);
+  try {
+    s.changeController();
+    expect(s.reload).not.toHaveBeenCalled();
+    expect(s.store.getSnapshot()).toMatchObject({ kind: 'ready', applying: false, reloadRequired: true });
+  } finally { imports.mockRestore(); }
+  await s.store.applyUpdate();
+  expect(s.reload).toHaveBeenCalledOnce();
+});
+
+it('S11-g2 reports a single in-flight manual check and a failed download', async () => {
+  const s = setup();
+  let finish!: () => void;
+  s.reg.update.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
+  const check = s.store.applyUpdate();
+  const repeat = s.store.applyUpdate();
+  expect(s.store.getSnapshot()).toMatchObject({ applying: true, checking: true });
+  expect(s.reg.update).toHaveBeenCalledOnce();
+  finish();
+  await Promise.all([check, repeat]);
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'failed', applying: false });
+});
+
+it('S11-2 requires a new Reload click after the fallback was held and the import finished before takeover', async () => {
+  vi.useFakeTimers();
+  const s = setup({ waiting: true });
+  await s.store.applyUpdate();
+  const imports = vi.spyOn(pageActivity, 'importsInProgress').mockReturnValue(1);
+  try {
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(s.store.getSnapshot()).toMatchObject({ applying: false, reloadRequired: true });
+  } finally { imports.mockRestore(); }
+  s.changeController();
+  expect(s.reload).not.toHaveBeenCalled();
+  await s.store.applyUpdate();
+  expect(s.reload).toHaveBeenCalledOnce();
+});
+
+it('S11-g3 reports a failed repair while keeping its reload action available', async () => {
+  const s = setup();
+  const repair = vi.fn().mockResolvedValue('retry');
+  s.store.deferReload(repair);
+  await s.store.applyUpdate();
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'ready', repairFailed: true, reloadRequired: true, applying: false });
+  repair.mockResolvedValueOnce('continue');
+  await s.store.applyUpdate();
+  expect(s.store.getSnapshot().repairFailed).toBeFalsy();
+});
 
 it('S11-g1 reloads a controlled page after registration definitively fails', async () => {
   const store = createSwUpdateStore();
@@ -360,6 +413,13 @@ describe('native update lifecycle', () => {
     await empty.store.applyUpdate();
     expect(empty.reg.update).toHaveBeenCalledTimes(1);
     expect(empty.reload).toHaveBeenCalledOnce();
+    // A check that FAILS with no controller says so instead of reloading
+    // (Codex W3F r3, S11-g2).
+    const rejected = setup({ first: true });
+    rejected.reg.update.mockRejectedValue(new Error('offline'));
+    await rejected.store.applyUpdate();
+    expect(rejected.reload).not.toHaveBeenCalled();
+    expect(rejected.store.getSnapshot().kind).toBe('failed');
     const waiting = setup();
     waiting.reg.update.mockImplementation(async () => { waiting.reg.waiting = waiting.worker; });
     await waiting.store.applyUpdate();

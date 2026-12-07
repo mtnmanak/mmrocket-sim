@@ -36,6 +36,7 @@ it('bounds fin gap work for thousands of hostile sibling sets', () => {
   const siblings: ComponentNode[] = Array.from({ length: 65 }, () => ({ ...first, rotation: Math.PI / 3 }));
   expect(interleaveRotation(first, first, siblings.slice(0, 64))).toBeCloseTo(Math.PI / 6, 10);
   expect(interleaveRotation(first, first, siblings)).toBeCloseTo(Math.PI / 3, 10);
+  expect(interleaveRotation(first, { ...first, finCount: 6 }, siblings)).toBeCloseTo(Math.PI / 6, 10);
 });
 
 const flatten = (nodes: readonly ComponentNode[]): ComponentNode[] =>

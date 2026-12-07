@@ -9,7 +9,7 @@ import { isAeroModel, validHybridBand } from './aeroProvenance.js';
 import { sanitizeDesignProvenance } from './designProvenance.js';
 import { sanitizeDocumentMaterials } from './documentMaterials.js';
 import type { ComponentNode, MotorSpec } from '@online-openrocket/engine';
-import { DEFAULT_CONDITIONS, flownMaxFlightTimeS, GEODETIC_METHODS, PANEL_TIME_STEP_CEILING_S, validStoredLaunchNumber, type LaunchConditions } from './launchConditions.js';
+import { DEFAULT_CONDITIONS, flownMaxFlightTimeS, GEODETIC_METHODS, PANEL_TIME_STEP_CEILING_S, PANEL_TIME_STEP_FLOOR_S, validStoredLaunchNumber, type LaunchConditions } from './launchConditions.js';
 import type { FlightTree, FlightOverrides, MountMotor, SavedConfig } from '../model/design.js';
 import { savedConfigLabel } from '../model/design.js';
 import { shortHash, type MotorMeta } from './simReport.js';
@@ -847,6 +847,15 @@ function readSession(restoreRoot: boolean): SessionState | null {
       s.timeStepClampedFromS = s.launch.timeStepS;
       s.launch = { ...s.launch, timeStepS: MIN_IMPORTED_TIME_STEP_S };
       s.timeStepWasClamped = true;
+    } else if (s.launch?.timeStepS != null && noticeEqual(s.launch.timeStepS, PANEL_TIME_STEP_FLOOR_S)) {
+      s.launch.timeStepS = PANEL_TIME_STEP_FLOOR_S;
+    } else if (s.launch?.timeStepS != null && s.launch.timeStepS < PANEL_TIME_STEP_FLOOR_S) {
+      const prior = fmtStepS(s.launch.timeStepS, PANEL_TIME_STEP_FLOOR_S);
+      const minimum = `${fmtStepS(PANEL_TIME_STEP_FLOOR_S)} s`;
+      const asked = prior.startsWith('just ') ? `a time step just below the ${minimum} minimum` : `a time step of ${prior} s`;
+      s.launch.timeStepS = PANEL_TIME_STEP_FLOOR_S;
+      cautionNote(s.treeRestoreNotes ??= [], 'G04.time-step-reset',
+        `Your saved session asked for ${asked}. Time step is now set to ${minimum}, the field minimum.`);
     }
     // localStorage is anything's to write: a provenance record that does not
     // check out is dropped rather than put a wrong "forecast said" beside a field.
