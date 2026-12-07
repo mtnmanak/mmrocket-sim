@@ -37,14 +37,23 @@ it.each(['/describe', '/experimental/fly'])('%s: streamed empty uploads spend a 
   expect(reservedBodyBytes()).toBe(0);
 });
 
-it.each(['/health', '/describe', '/experimental/fly'].flatMap(route => ['HEAD', 'OPTIONS'].map(method => [route, method])))(
-  '%s: refuses %s with Allow and no CORS', async (route, method) => {
+it.each([
+  ...[['/health', 'GET'], ['/nozzles', 'GET'], ['/describe', 'POST'], ['/experimental/fly', 'POST']]
+    .flatMap(([route, allow]) => ['HEAD', 'OPTIONS'].map(method => [route, method, allow])),
+  ['/nozzles', 'POST', 'GET'],
+])('%s: refuses %s with Allow and no CORS', async (route, method, allow) => {
     const response = await authenticatedWorker.fetch(new Request(`http://local${route}`, { method }), undefined, ctx);
     expect(response.status).toBe(405);
-    expect(response.headers.get('Allow')).toBe(route === '/health' ? 'GET' : 'POST');
+    expect(response.headers.get('Allow')).toBe(allow);
     expect(response.headers.has('Access-Control-Allow-Origin')).toBe(false);
     expect(await response.json()).toMatchObject({ error: { code: 'METHOD_NOT_ALLOWED' } });
   });
+
+it.each(['/nozzles/extra', '/nozzlesx'])('%s: returns 404 for a path near /nozzles', async route => {
+  const response = await authenticatedWorker.fetch(new Request(`http://local${route}`), undefined, ctx);
+  expect(response.status).toBe(404);
+  expect(await response.json()).toMatchObject({ error: { code: 'NOT_FOUND' } });
+});
 
 it.each(['/describe', '/experimental/fly'].flatMap(route => [['reference.ork', 'ork'], ['Show-off.CDX1', 'cdx1']].map(
   ([fixture, format]) => [route, fixture!, format!])))(

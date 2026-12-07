@@ -438,12 +438,14 @@ describe('version stamp on every route in real workerd', () => {
     .replace('<name>Nose Cone</name>', `<name>Nose Cone</name><comment>${'x'.repeat(4 * 1024 * 1024 + 1)}</comment>`)) });
   const cases: [string, Send, number, string | null, Record<string, string | null>?][] = [
     ['GET /health', () => normal!.fetch('http://local/health'), 200, null],
+    ['GET /nozzles', () => normal!.fetch('http://local/nozzles'), 200, null, { 'cache-control': 'private, max-age=3600', vary: 'Authorization' }],
     ...FIXTURES.map(name => [`fly ${name}`, () => normal!.fetch(`http://local/experimental/fly?filename=${encodeURIComponent(name)}`,
       post(bytesOf(name))), 200, null] as [string, Send, number, null]),
     ['describe reference.ork', () => normal!.fetch('http://local/describe?filename=reference.ork', post(bytesOf('reference.ork'))), 200, null],
     ['GET /unknown', () => normal!.fetch('http://local/unknown'), 404, 'NOT_FOUND'],
     ['POST /describe/extra', () => normal!.fetch('http://local/describe/extra', { method: 'POST' }), 404, 'NOT_FOUND'],
     ['POST /health', () => normal!.fetch('http://local/health', { method: 'POST' }), 405, 'METHOD_NOT_ALLOWED', { allow: 'GET' }],
+    ['POST /nozzles', () => normal!.fetch('http://local/nozzles', { method: 'POST' }), 405, 'METHOD_NOT_ALLOWED', { allow: 'GET' }],
     ['GET /describe', () => normal!.fetch('http://local/describe'), 405, 'METHOD_NOT_ALLOWED', { allow: 'POST' }],
     ['GET /experimental/fly', () => normal!.fetch('http://local/experimental/fly'), 405, 'METHOD_NOT_ALLOWED', { allow: 'POST' }],
     ['fly without a filename', () => normal!.fetch('http://local/experimental/fly', { method: 'POST' }), 400, 'FILENAME_REQUIRED'],
@@ -481,6 +483,10 @@ describe('version stamp on every route in real workerd', () => {
     expect(stampOf(body)).toEqual(stampOf(health));
     expect(stampOf(body)).toEqual({ appVersion: APP_VERSION, engine: { openRocket: health.engine.openRocket, appVersion: APP_VERSION },
       catalogue: { motorsGenerated: MOTORS_GENERATED, curvesGenerated: CURVES_GENERATED } });
+    if (_label.startsWith('fly ') && code === null) {
+      expect(Object.keys(body)).toEqual(['experimental', 'outcome', 'partial', 'aborts', 'motorFailures', 'appVersion',
+        'apogeeM', 'maxVelocityMs', 'maxMach', 'flightTimeS', 'motors', 'warnings', 'notes', 'timing', 'engine', 'catalogue']);
+    }
     if (code) {
       // Beside the error, never inside it.
       expect(Object.keys(body)).toEqual(['error', 'appVersion', 'engine', 'catalogue']);
