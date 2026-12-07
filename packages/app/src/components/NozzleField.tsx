@@ -275,7 +275,7 @@ export function NozzleField({
           the point is that the figure may not describe the part in the case. */}
       {!mixed && entry?.customExitNote && published !== null && (
         <p className="comp-stats" style={{ margin: '3px 0 0' }} data-nozzle="custom-exit">
-          {entry.customExitNote}
+          {entry.customExitNote} If yours was machined out, type its exit diameter in this field.
         </p>
       )}
     </div>

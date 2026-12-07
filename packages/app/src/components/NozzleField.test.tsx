@@ -433,7 +433,18 @@ describe('NozzleField — the manufacturer’s own caution about its own figure'
   it('tells a 76 mm Loki flyer the exit can be machined out, and by how much', async () => {
     await render({ exitDiameterM: M900_EXIT_M, motorIds: [M900], motorLabel: 'M900' });
     expect(text()).toMatch(/machine a 76 mm exit out to 2\.0 in on request/);
-    expect(text()).toMatch(/21 % more exit AREA/);
+    expect(text()).toMatch(/21 % more exit area/);
+    // The instruction is the app's own copy beside its field; the data note
+    // states facts only, for readers with no field (API, curated catalogue).
+    expect(host.querySelector('[data-nozzle="custom-exit"]')?.textContent)
+      .toMatch(/If yours was machined out, type its exit diameter in this field\.$/);
+  });
+
+  it('keeps the typing instruction out of the published nozzle data', async () => {
+    const { nozzleData } = await import('../services/nozzleData');
+    const rows = (await nozzleData.load()).default.motors.filter((r: { customExitNote?: string }) => r.customExitNote);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) expect(r.customExitNote).not.toMatch(/\btype\b|this field|STANDARD|AREA/);
   });
 
   it('says it on the row even before the field is filled', async () => {

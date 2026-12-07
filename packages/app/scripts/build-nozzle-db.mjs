@@ -1818,13 +1818,16 @@ export function lokiMotorRows(loki, sheets = LOKI_SHEETS) {
           : {}),
       // Loki's own published note about custom exits, on the rows it applies to.
       // Only where an exit was actually published: a row with no figure has
-      // nothing for the note to qualify.
+      // nothing for the note to qualify. The note states facts only: it ships
+      // in the API's GET /nozzles and the curated catalogue, read by apps with no
+      // exit field (the Motor Dashboard, 7 December 2026), so what to DO about it
+      // is the app's own copy beside its exit field (NozzleField.tsx).
       ...(exitIn !== undefined && m.diameter === LOKI_CUSTOM_EXIT_CASING_MM
         ? {
           customExitNote: `Loki will machine a 76 mm exit out to ${LOKI_CUSTOM_EXIT_MAX_IN.toFixed(1)} in on request `
-            + `(their own note, for a machining fee). This is their STANDARD ${exitIn} in. If yours was `
-            + `machined out, type it — ${LOKI_CUSTOM_EXIT_MAX_IN.toFixed(1)} in is `
-            + `${Math.round(((LOKI_CUSTOM_EXIT_MAX_IN / exitIn) ** 2 - 1) * 100)} % more exit AREA.`,
+            + `(their own note, for a machining fee). Their standard exit for this motor is ${exitIn} in; `
+            + `${LOKI_CUSTOM_EXIT_MAX_IN.toFixed(1)} in is `
+            + `${Math.round(((LOKI_CUSTOM_EXIT_MAX_IN / exitIn) ** 2 - 1) * 100)} % more exit area.`,
         }
         : {}),
       provenance: {

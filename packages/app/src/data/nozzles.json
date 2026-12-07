@@ -2,7 +2,7 @@
  "generated": "2026-10-01",
  "source": "AeroTech / RCS Rocket Motor Components published drawings and store pages; Loki Research published instruction sheets and Tech Info tables",
  "sourceNote": "docs/RCS Schematics and docs/Loki Data (both LOCAL-ONLY, gitignored). Regenerate with packages/app/scripts/build-nozzle-db.mjs.",
- "catalogueGenerated": "2026-10-09",
+ "catalogueGenerated": "2026-11-09",
  "rule": "A dash number drills the THROAT; the moulded EXIT is unchanged — AeroTech's own note, printed on 14 of the 23 nozzle drawing files. The 98mm 01800 \"M\" mould is the documented exception (1.750 in exit against the base 0.900 in) and is resolved from part-specific sources.",
  "counts": {
   "assemblyDrawings": 375,
@@ -11370,7 +11370,7 @@
    "throatDiameterIn": 0.625,
    "exitSource": "loki-sheet",
    "exitConfidence": "high",
-   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). This is their STANDARD 1.5 in. If yours was machined out, type it — 2.0 in is 78 % more exit AREA.",
+   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). Their standard exit for this motor is 1.5 in; 2.0 in is 78 % more exit area.",
    "provenance": {
     "lomDescription": "Nozzle Size #40 0.625\" (instruction sheet table)",
     "matchedVia": "L1482",
@@ -11396,7 +11396,7 @@
    "throatDiameterIn": 0.625,
    "exitSource": "loki-sheet",
    "exitConfidence": "high",
-   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). This is their STANDARD 1.5 in. If yours was machined out, type it — 2.0 in is 78 % more exit AREA.",
+   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). Their standard exit for this motor is 1.5 in; 2.0 in is 78 % more exit area.",
    "provenance": {
     "lomDescription": "Nozzle Size #40 0.625\" (instruction sheet table)",
     "matchedVia": "L480",
@@ -11422,7 +11422,7 @@
    "throatDiameterIn": 0.625,
    "exitSource": "loki-sheet",
    "exitConfidence": "high",
-   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). This is their STANDARD 1.5 in. If yours was machined out, type it — 2.0 in is 78 % more exit AREA.",
+   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). Their standard exit for this motor is 1.5 in; 2.0 in is 78 % more exit area.",
    "provenance": {
     "lomDescription": "Nozzle Size #40 0.625\" (instruction sheet table)",
     "matchedVia": "L780",
@@ -11449,7 +11449,7 @@
    "exitSource": "loki-case-table",
    "exitConfidence": "medium",
    "confidenceNote": "No instruction sheet for this motor is on disk. The nozzle is the one Loki's own \"Commercial Nozzle throat\" column gives for the 76/3600 case (#40); every one of the 43 motors whose sheet IS on disk agrees with that column, but this row is the column and not the sheet.",
-   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). This is their STANDARD 1.5 in. If yours was machined out, type it — 2.0 in is 78 % more exit AREA.",
+   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). Their standard exit for this motor is 1.5 in; 2.0 in is 78 % more exit area.",
    "provenance": {
     "lomDescription": "Commercial Nozzle throat #40 for the 76/3600 case (Tech Info table)",
     "matchedVia": "L840",
@@ -11474,7 +11474,7 @@
    "throatDiameterIn": 0.625,
    "exitSource": "loki-sheet",
    "exitConfidence": "high",
-   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). This is their STANDARD 1.5 in. If yours was machined out, type it — 2.0 in is 78 % more exit AREA.",
+   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). Their standard exit for this motor is 1.5 in; 2.0 in is 78 % more exit area.",
    "provenance": {
     "lomDescription": "Nozzle Size #40 0.625\" (instruction sheet table)",
     "matchedVia": "L930",
@@ -11501,7 +11501,7 @@
    "throatDiameterIn": 0.8125,
    "exitSource": "loki-sheet",
    "exitConfidence": "high",
-   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). This is their STANDARD 1.818 in. If yours was machined out, type it — 2.0 in is 21 % more exit AREA.",
+   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). Their standard exit for this motor is 1.818 in; 2.0 in is 21 % more exit area.",
    "provenance": {
     "lomDescription": "Nozzle Size #52 0.813\" (instruction sheet table)",
     "matchedVia": "M1200",
@@ -11528,7 +11528,7 @@
    "exitSource": "loki-case-table",
    "exitConfidence": "medium",
    "confidenceNote": "No instruction sheet for this motor is on disk. The nozzle is the one Loki's own \"Commercial Nozzle throat\" column gives for the 76/6000 case (#52); every one of the 43 motors whose sheet IS on disk agrees with that column, but this row is the column and not the sheet.",
-   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). This is their STANDARD 1.818 in. If yours was machined out, type it — 2.0 in is 21 % more exit AREA.",
+   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). Their standard exit for this motor is 1.818 in; 2.0 in is 21 % more exit area.",
    "provenance": {
     "lomDescription": "Commercial Nozzle throat #52 for the 76/6000 case (Tech Info table)",
     "matchedVia": "M1650",
@@ -11553,7 +11553,7 @@
    "throatDiameterIn": 0.8125,
    "exitSource": "loki-sheet",
    "exitConfidence": "high",
-   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). This is their STANDARD 1.818 in. If yours was machined out, type it — 2.0 in is 21 % more exit AREA.",
+   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). Their standard exit for this motor is 1.818 in; 2.0 in is 21 % more exit area.",
    "provenance": {
     "lomDescription": "Nozzle Size #52 0.813\" (instruction sheet table)",
     "matchedVia": "M1882",
@@ -11580,7 +11580,7 @@
    "throatDiameterIn": 0.875,
    "exitSource": "loki-sheet",
    "exitConfidence": "high",
-   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). This is their STANDARD 1.818 in. If yours was machined out, type it — 2.0 in is 21 % more exit AREA.",
+   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). Their standard exit for this motor is 1.818 in; 2.0 in is 21 % more exit area.",
    "provenance": {
     "lomDescription": "Nozzle Size #56 0.875\" (instruction sheet table)",
     "matchedVia": "M1969",
@@ -11606,7 +11606,7 @@
    "throatDiameterIn": 0.8125,
    "exitSource": "loki-sheet",
    "exitConfidence": "high",
-   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). This is their STANDARD 1.818 in. If yours was machined out, type it — 2.0 in is 21 % more exit AREA.",
+   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). Their standard exit for this motor is 1.818 in; 2.0 in is 21 % more exit area.",
    "provenance": {
     "lomDescription": "Nozzle Size #52 0.813\" (instruction sheet table)",
     "matchedVia": "M2550",
@@ -11632,7 +11632,7 @@
    "throatDiameterIn": 0.875,
    "exitSource": "loki-sheet",
    "exitConfidence": "high",
-   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). This is their STANDARD 1.818 in. If yours was machined out, type it — 2.0 in is 21 % more exit AREA.",
+   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). Their standard exit for this motor is 1.818 in; 2.0 in is 21 % more exit area.",
    "provenance": {
     "lomDescription": "Nozzle Size #56 0.875\" (instruction sheet table)",
     "matchedVia": "M3000",
@@ -11658,7 +11658,7 @@
    "throatDiameterIn": 0.875,
    "exitSource": "loki-sheet",
    "exitConfidence": "high",
-   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). This is their STANDARD 1.818 in. If yours was machined out, type it — 2.0 in is 21 % more exit AREA.",
+   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). Their standard exit for this motor is 1.818 in; 2.0 in is 21 % more exit area.",
    "provenance": {
     "lomDescription": "Nozzle Size #56 0.875\" (instruction sheet table)",
     "matchedVia": "M3464",
@@ -11684,7 +11684,7 @@
    "throatDiameterIn": 0.8125,
    "exitSource": "loki-sheet",
    "exitConfidence": "high",
-   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). This is their STANDARD 1.818 in. If yours was machined out, type it — 2.0 in is 21 % more exit AREA.",
+   "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). Their standard exit for this motor is 1.818 in; 2.0 in is 21 % more exit area.",
    "provenance": {
     "lomDescription": "Nozzle Size #52 0.813\" (instruction sheet table)",
     "matchedVia": "M900",

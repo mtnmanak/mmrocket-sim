@@ -842,14 +842,14 @@ describe('the Loki rows, derived from Loki\'s own published tables', () => {
     // generated per row precisely so both are right.
     const bad = [];
     for (const r of rows.filter((x) => x.customExitNote)) {
-      const m = /([\d.]+) in is (\d+) % more exit AREA/.exec(r.customExitNote);
+      const m = /([\d.]+) in is (\d+) % more exit area/.exec(r.customExitNote);
       if (!m) { bad.push(`${r.designation}: the note states no area figure`); continue; }
       const want = Math.round(((Number(m[1]) / r.exitDiameterIn) ** 2 - 1) * 100);
       if (Number(m[2]) !== want) {
         bad.push(`${r.designation}: note says ${m[2]} %, ${m[1]} in over ${r.exitDiameterIn} in gives ${want} %`);
       }
       // And the standard figure it quotes must be the row's own.
-      if (!r.customExitNote.includes(`STANDARD ${r.exitDiameterIn} in`)) {
+      if (!r.customExitNote.includes(`standard exit for this motor is ${r.exitDiameterIn} in`)) {
         bad.push(`${r.designation}: the note does not quote this row's own ${r.exitDiameterIn} in`);
       }
     }
