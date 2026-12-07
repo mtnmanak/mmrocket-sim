@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { downloadBlob, downloadSettingHint, onCompletedSave, onExportDownloadFallback, saveFile, saveOutcomeNote } from './saveFile.js';
+import { downloadBlob, downloadSettingHint, isSavingFile, onCompletedSave, onExportDownloadFallback, saveFile, saveOutcomeNote } from './saveFile.js';
 
 /**
  * A tester on Windows 10 + Chrome: *"When I click on save ORK or others it
@@ -61,6 +61,28 @@ describe('saveFile — with a Save-As dialog (Chrome, Edge)', () => {
   it('r3 returns a rejected download promise when the fallback object URL is blocked', async () => {
     vi.mocked(URL.createObjectURL).mockImplementationOnce(() => { throw new Error('blocked object URL'); });
     await expect(downloadBlob(new Blob(['data']), 'data.csv')).rejects.toThrow('blocked object URL');
+    expect(isSavingFile()).toBe(false);
+  });
+  it('S2-3 holds overlapping file saves from picker entry until both settle', async () => {
+    let cancelPicker!: (error: DOMException) => void;
+    const pendingPicker = new Promise<never>((_, reject) => { cancelPicker = reject; });
+    const callsDuringPicker: boolean[] = [];
+    (window as PickerWin).showSaveFilePicker = vi.fn()
+      .mockImplementationOnce(() => { callsDuringPicker.push(isSavingFile()); return pendingPicker; })
+      .mockResolvedValueOnce({
+        name: 'chosen.ork',
+        createWritable: async () => ({ write: async () => {}, close: async () => {} }),
+      });
+    const first = saveFile('first', OPTS);
+    try {
+      await expect(saveFile('second', OPTS)).resolves.toMatchObject({ kind: 'saved' });
+      expect(callsDuringPicker).toEqual([true]);
+      expect(isSavingFile()).toBe(true);
+    } finally {
+      cancelPicker(new DOMException('The user aborted a request.', 'AbortError'));
+      await expect(first).resolves.toEqual({ kind: 'cancelled' });
+    }
+    expect(isSavingFile()).toBe(false);
   });
   it('S2-1 distinguishes equal basenames and recognizes different handles for the same entry', async () => {
     const handle = (path: string) => ({ name: 'Rocket.ork',

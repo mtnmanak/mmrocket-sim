@@ -44,7 +44,7 @@ describe('the version badge summary', () => {
     expect(host.textContent).not.toContain(PRE_VERSIONING_NOTE);
     const link = section.querySelector('a')!;
     expect(link.textContent?.trim()).toBe(`Full release notes for v${newest.version}`);
-    expect([...host.querySelectorAll('p')].filter((p) => p.textContent === 'Release notes open in a new tab.')).toHaveLength(1);
+    expect(section.querySelector('#release-notes-online')?.textContent).toBe('Release notes need an internet connection and open in a new tab.');
     expect(link.href).toBe(`https://mmrsim.mountainmanrockets.com/releases/#v${newest.version}`);
     const page = new DOMParser().parseFromString(renderReleaseNotes(CHANGELOG, PRE_VERSIONING_NOTE).replace(/<link[^>]*>/g, ''), 'text/html');
     expect(page.getElementById(new URL(link.href).hash.slice(1))?.querySelector('.title')?.textContent).toBe(newest.title);
@@ -69,6 +69,7 @@ describe('the version badge summary', () => {
     const all = [...earlier.querySelectorAll('a')].find((a) => a.textContent === 'All releases')!;
     expect(all.href).toBe('https://mmrsim.mountainmanrockets.com/releases/');
     for (const link of host.querySelectorAll('a')) {
+      expect(link.getAttribute('aria-describedby')).toBe('release-notes-online');
       expect(link.target).toBe('_blank');
       expect(link.rel).toBe('noopener noreferrer');
     }

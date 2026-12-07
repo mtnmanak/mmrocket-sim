@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import { pageActivity } from './pageActivity.js';
+import { isSavingFile } from './saveFile.js';
 
 export type SwUpdateState = {
   kind: 'idle' | 'downloading' | 'ready' | 'failed'; applying: boolean;
   readyVersion?: string; reloadRequired?: boolean; checking?: boolean; repairFailed?: boolean;
 };
-type ReloadRepair = (requested: boolean) => Promise<'retry' | 'continue' | 'held' | 'reloaded'>;
 export interface SwUpdateDeps {
   container: ServiceWorkerContainer;
   initialController: ServiceWorker | null;
@@ -65,17 +65,23 @@ export function otherTabsOpen(reg: ServiceWorkerRegistration): Promise<boolean> 
 
 export const AUTO_APPLY_WINDOW_MS = 5 * 60_000;
 
+type ReloadAuthorization = () => boolean;
+type ReloadRepair = (authorize?: ReloadAuthorization) => Promise<'retry' | 'continue' | 'held' | 'reloaded'>;
+
 export function createSwUpdateStore() {
   let state: SwUpdateState = { kind: 'idle', applying: false };
   let registered = false;
   const listeners = new Set<() => void>();
-  let apply = () => { publish('failed'); return Promise.resolve(); };
+  let apply = (authorize: ReloadAuthorization) => {
+    if (authorize()) publish('failed');
+    return Promise.resolve();
+  };
   let controllerChanged = () => {};
   let recheckAutoApply = () => {};
   let recheckHeldReload = () => {};
   let refreshUpdateState = () => publish('idle');
-  let continueReload = async (requested: boolean) => {
-    if (requested) await apply();
+  let continueReload = async (authorize?: ReloadAuthorization) => {
+    if (authorize) await apply(authorize);
     else recheckHeldReload();
   };
   let pendingReload: ReloadRepair | undefined;
@@ -97,20 +103,20 @@ export function createSwUpdateStore() {
       ...(checking ? { checking } : {}), ...(repairFailed ? { repairFailed } : {}) };
     listeners.forEach((listener) => listener());
   };
-  const resumeReload = async (requested: boolean) => {
-    if (!pendingReload || repairing) return;
+  const resumeReload = async (authorize?: ReloadAuthorization) => {
+    if (!pendingReload || repairing || (authorize && !authorize())) return;
     const repair = pendingReload;
     repairing = true;
     repairFailed = false;
     publish('ready');
     let continued = false;
     try {
-      const outcome = await repair(requested);
+      const outcome = await repair(authorize);
       if (pendingReload === repair) {
         if (outcome === 'continue') {
           pendingReload = undefined;
           continued = true;
-        } else if (requested) {
+        } else if (authorize) {
           repairFailed = outcome === 'retry';
           repairNeedsClick = outcome !== 'reloaded';
         }
@@ -124,7 +130,7 @@ export function createSwUpdateStore() {
       else refreshUpdateState();
     }
     if (continued) {
-      await continueReload(requested);
+      await continueReload(authorize);
     }
   };
 
@@ -138,8 +144,8 @@ export function createSwUpdateStore() {
     let reloaded = false;
     let applying = false;
     let checking = false;
-    let reloadRequested = false;
     let reloadInterrupted = false;
+    let reloadAuthorization: ReloadAuthorization | undefined;
     let readyWorker: ServiceWorker | undefined;
     let readyVersion: string | undefined;
     let controllerSwitched = !!deps.initialController && deps.container.controller !== deps.initialController;
@@ -150,10 +156,10 @@ export function createSwUpdateStore() {
     let recovery: ReturnType<typeof setTimeout> | undefined;
     const reloadOnce = () => {
       if (stopped || reloaded || reloadInterrupted) return;
-      if (reloadRequested ? updateImportHeld() : isReloadHeld()) {
-        reloadInterrupted ||= reloadRequested;
+      if (reloadAuthorization ? !reloadAuthorization() : isReloadHeld()) {
+        reloadInterrupted = reloadAuthorization !== undefined;
+        reloadAuthorization = undefined;
         applying = false;
-        reloadRequested = false;
         clearTimeout(fallback);
         publishUpdate('ready');
         return;
@@ -167,7 +173,7 @@ export function createSwUpdateStore() {
       recovery = setTimeout(() => {
         reloaded = false;
         applying = false;
-        reloadRequested = false;
+        reloadAuthorization = undefined;
         publishUpdate(reg.waiting || controllerSwitched ? 'ready' : state.kind);
       }, 1000);
     };
@@ -176,11 +182,12 @@ export function createSwUpdateStore() {
     };
     refreshUpdateState = () => publishUpdate(reg.waiting || controllerSwitched ? 'ready'
       : reg.installing ? 'downloading' : 'idle');
-    continueReload = async requested => {
-      if (!requested) { recheckHeldReload(); return; }
-      if (reg.waiting || controllerSwitched) { await apply(); return; }
+    continueReload = async authorize => {
+      if (!authorize) { recheckHeldReload(); return; }
+      if (!authorize()) return;
+      if (reg.waiting || controllerSwitched) { await apply(authorize); return; }
       reloadInterrupted = false;
-      reloadRequested = true;
+      reloadAuthorization = authorize;
       reloadOnce();
     };
     // Reload when the controller is switched, including an uncontrolled hard
@@ -199,9 +206,9 @@ export function createSwUpdateStore() {
     };
     controllerChanged = onControllerChange;
 
-    const applyWaiting = (requested = false) => {
-      if (!reg.waiting || applying || checking || stopped || reloadInterrupted || (requested && updateImportHeld())) return;
-      reloadRequested = requested;
+    const applyWaiting = (authorize?: ReloadAuthorization) => {
+      if (!reg.waiting || applying || checking || stopped || reloadInterrupted || (authorize && !authorize())) return;
+      reloadAuthorization = authorize;
       applying = true;
       publishUpdate('ready');
       fallback = setTimeout(reloadOnce, 5000);
@@ -271,13 +278,13 @@ export function createSwUpdateStore() {
     if (reg.waiting) watch(reg.waiting, true);
     if (reg.installing) watch(reg.installing, true);
 
-    apply = async () => {
-      if (applying || checking || stopped || updateImportHeld()) return;
+    apply = async authorize => {
+      if (applying || checking || stopped || !authorize()) return;
       reloadInterrupted = false;
-      if (controllerSwitched) { reloadRequested = true; reloadOnce(); return; }
-      if (reg.waiting) { applyWaiting(true); return; }
+      if (controllerSwitched) { reloadAuthorization = authorize; reloadOnce(); return; }
+      if (reg.waiting) { applyWaiting(authorize); return; }
       checking = true;
-      reloadRequested = true;
+      reloadAuthorization = authorize;
       publishUpdate(state.kind);
       // Keep the current session on failure, and say the check failed: a
       // rejected check must not fall through to the no-controller reload.
@@ -290,14 +297,23 @@ export function createSwUpdateStore() {
         publishUpdate('ready');
         return;
       }
-      reloadRequested = false;
+      reloadAuthorization = undefined;
+      if (!authorize()) {
+        // A failed check with nothing to apply has nothing to finish: report
+        // the failure rather than "Reload to finish" (review of the W3A merge).
+        if (checkFailed && !reg.waiting && !reg.installing) { publishUpdate('failed'); return; }
+        reloadInterrupted = true;
+        if (reg.waiting) watch(reg.waiting, false);
+        else if (reg.installing) watch(reg.installing, false);
+        refreshUpdateState();
+        return;
+      }
       if (reg.waiting) {
-        reloadInterrupted ||= updateImportHeld();
         publishUpdate('ready');
-        applyWaiting(true);
+        applyWaiting(authorize);
       }
       else if (reg.installing) { watch(reg.installing, false); inspect(reg.installing); }
-      else if (!checkFailed && (!deps.container.controller || controllerSwitched)) { reloadRequested = true; reloadOnce(); }
+      else if (!checkFailed && !deps.container.controller) { reloadAuthorization = authorize; reloadOnce(); }
       else publishUpdate('failed');
     };
     stop = () => {
@@ -320,9 +336,12 @@ export function createSwUpdateStore() {
     registrationUnavailable: (reload: () => void, _controlled: () => boolean) => {
       if (registered) return;
       // Install only after registration definitively failed, never during its race.
-      apply = () => { if (!updateImportHeld()) reload(); return Promise.resolve(); };
+      apply = authorize => { if (authorize()) reload(); return Promise.resolve(); };
     },
-    applyUpdate: () => pendingReload ? resumeReload(true) : apply(),
+    applyUpdate: (authorize?: ReloadAuthorization) => {
+      const canReload = () => !updateImportHeld() && (authorize?.() ?? true);
+      return pendingReload ? resumeReload(canReload) : apply(canReload);
+    },
     deferReload: (repair: ReloadRepair) => {
       pendingReload = repair;
       repairFailed = false;
@@ -332,7 +351,7 @@ export function createSwUpdateStore() {
     reloadOnControllerChange: () => controllerChanged(),
     recheckAutoApply: () => recheckAutoApply(),
     recheckHeldReload: () => {
-      if (pendingReload) return isReloadHeld() || repairNeedsClick ? Promise.resolve() : resumeReload(false);
+      if (pendingReload) return isReloadHeld() || repairNeedsClick ? Promise.resolve() : resumeReload();
       recheckHeldReload();
       return Promise.resolve();
     },
@@ -346,12 +365,12 @@ export const swUpdate = createSwUpdateStore();
 // retain its last answer unless App supplies a live crash-panel check.
 const initialReloadHold = () => true;
 let reloadHold = initialReloadHold;
-export const isReloadHeld = () => reloadHold();
+export const isReloadHeld = () => isSavingFile() || reloadHold();
 let requestedReloadHold = initialReloadHold;
 let openInProgress = () => false;
 export const updateImportHeld = () => openInProgress() || pageActivity.importsInProgress() > 0;
 /** Explicit fallback reloads may close their own error modal. */
-export const isRequestedReloadHeld = () => requestedReloadHold();
+export const isRequestedReloadHeld = () => isSavingFile() || requestedReloadHold();
 /** A first-render crash has no App predicate to replace the startup hold. */
 export function setCrashReloadHold(check: () => boolean): () => void {
   return reloadHold === initialReloadHold ? setReloadHold(check) : () => {};

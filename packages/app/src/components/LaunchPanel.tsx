@@ -491,7 +491,7 @@ function PadPressureCaution({ value, atmosphereModel }: { value: LaunchCondition
 
 export function LaunchPanel({
   value, flownAtmosphere, onChange, onLaunch, overrideSummary, onShowOverride, simulating, canLaunch, lastRun, weather, onGetWeather, onWeatherFetchAgain, onWeatherUndo,
-  onWeatherDismiss, onWeatherSigma, hasLaunchGuide = false, longitudeReview, onLongitudeReview,
+  onWeatherDismiss, onWeatherSigma, hasLaunchGuide = false, longitudeReview, onLongitudeReview, launchPendingLabel,
 }: LaunchOverrideProps & {
   value: LaunchConditions;
   flownAtmosphere?: AtmosphereModel;
@@ -507,6 +507,7 @@ export function LaunchPanel({
    * expression; the three Launch buttons agree now.
    */
   canLaunch: boolean;
+  launchPendingLabel?: string;
   /**
    * The last flight's measured duration and the step it flew at, when there has
    * been one. Turns the time-step caution from an abstract multiplier into the
@@ -663,8 +664,8 @@ export function LaunchPanel({
       <TimeStepCaution dt={value.timeStepS} lastRun={lastRun} />
       <button className="launch-btn" onClick={onLaunch} aria-describedby={overrideSummary ? 'launch-override-panel' : undefined}
         disabled={!canLaunch || simulating}
-        title={!canLaunch ? 'Assign a motor first' : 'Simulate the flight'}>
-        {simulating ? 'Simulating…' : <><Icon name="rocket" size={15} /> Launch</>}
+        title={launchPendingLabel ?? (!canLaunch ? 'Assign a motor first' : 'Simulate the flight')}>
+        {simulating ? 'Simulating…' : launchPendingLabel ?? <><Icon name="rocket" size={15} /> Launch</>}
       </button>
       <LaunchOverrideWarning id="launch-override-panel" summary={overrideSummary} onShow={onShowOverride} />
     </div>

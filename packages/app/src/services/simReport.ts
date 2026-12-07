@@ -1210,7 +1210,7 @@ export function aeroModelLabel(
   switch (aeroModel) {
     case 'hybrid': return AERO_NAME.hybrid;
     case 'supersonic': return aeroOptionLabel('supersonic', "the app's extended model");
-    case 'auto-supersonic': return aeroOptionLabel('supersonic', 'chosen by Auto, as the flight exceeded Mach 0.9');
+    case 'auto-supersonic': return aeroOptionLabel('supersonic', 'chosen by Auto');
     // ONE NAME for the parity model (Eric, 2026-09-21): the same
     // "Classic Extended Barrowman" the selector, the batch dropdown, the
     // vitals strip and the guide all use. The default model takes the name

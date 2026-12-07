@@ -42,7 +42,7 @@ it.each([false, true])('New keeps protected replacement quiet; unprotected=%s', 
   act(() => root.render(<DesignConfirms tree={{ name: 'Test', components: [] }} unprotected={unprotected}
     lossDialog={null} setLossDialog={noop} saveLossy={noop} confirmNew setConfirmNew={noop} replaceLoss={null}
     startNewDesign={noop} onSaveOrk={async () => ({ kind: 'cancelled' })} pendingOpen={null} setPendingOpen={noop}
-    onOpenOrk={async () => {}} shareOffer={null} setShareOffer={noop} applyImported={async () => {}}
+    prepareOpenOrk={() => async () => {}} shareOffer={null} setShareOffer={noop} applyImported={async () => {}}
     shroudPrompt={null} setShroudPrompt={noop} hasOpenMotorQuestion={false} onConvertShrouds={noop} />));
   expect(host.querySelectorAll('.message-danger')).toHaveLength(unprotected ? 1 : 0);
   expect(host.textContent).toContain('Save .ork first');
@@ -53,7 +53,7 @@ it('a lossy last save puts its exact losses in the one Danger block, directly ab
   const confirms = (over: Partial<Parameters<typeof DesignConfirms>[0]>) => <DesignConfirms tree={{ name: 'Test', components: [] }}
     lossDialog={null} setLossDialog={noop} saveLossy={noop} confirmNew={false} setConfirmNew={noop} replaceLoss={loss}
     startNewDesign={noop} onSaveOrk={async () => ({ kind: 'cancelled' })} pendingOpen={null} setPendingOpen={noop}
-    onOpenOrk={async () => {}} shareOffer={null} setShareOffer={noop} applyImported={async () => {}}
+    prepareOpenOrk={() => async () => {}} shareOffer={null} setShareOffer={noop} applyImported={async () => {}}
     shroudPrompt={null} setShroudPrompt={noop} hasOpenMotorQuestion={false} onConvertShrouds={noop} {...over} />;
   for (const over of [{ confirmNew: true }, { pendingOpen: new File([''], 'next.ork') },
     { shareOffer: { name: 'Linked', tree: { name: 'Linked', components: [] }, notes: [], motors: {} } }]) {

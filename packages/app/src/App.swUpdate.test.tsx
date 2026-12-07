@@ -132,6 +132,70 @@ it('J6 holds an unattended update while a clean tab has a modal draft', async ()
     expect(update.reload).not.toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); host.remove(); update.stop(); }
 });
+
+it.each(['waiting worker', 'uncontrolled tab', 'modal after activation', 'native Open chooser'])(
+  'S2-2 rechecks protected work during explicit reload (%s)', async path => {
+    dirtyOverride.value = false;
+    if (path === 'native Open chooser') restoreUserDesign();
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true }));
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+    vi.mocked(useVersionCheck).mockReturnValue({ state: { kind: 'unknown' }, recheck: vi.fn(), checking: false });
+    vi.mocked(useSwUpdate).mockReturnValue({ kind: 'ready', applying: false });
+    vi.mocked(applyUpdate).mockImplementation(swUpdate.applyUpdate);
+    const old = {} as ServiceWorker;
+    const worker = Object.assign(new EventTarget(), { postMessage: vi.fn() });
+    let finishCheck!: () => void;
+    const reg = Object.assign(new EventTarget(), {
+      active: old, installing: null, waiting: path === 'modal after activation' ? worker : null,
+      update: vi.fn(() => new Promise<void>(resolve => { finishCheck = resolve; })),
+    });
+    const container = Object.assign(new EventTarget(), {
+      controller: path === 'uncontrolled tab' || path === 'native Open chooser' ? null : old,
+    });
+    const reload = vi.fn();
+    const stop = swUpdate.start(reg as unknown as ServiceWorkerRegistration, {
+      container: container as unknown as ServiceWorkerContainer,
+      initialController: container.controller, reload, now: () => 0,
+      isUntouched: () => false, otherTabsOpen: async () => false, workerVersion: async () => null,
+    });
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    let finishImport: (() => void) | undefined;
+    function Draft() { const ref = useDialog(() => {}); return <div ref={ref} role="dialog" aria-modal="true"><input /></div>; }
+    try {
+      await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
+      await act(async () => host.querySelector<HTMLButtonElement>('.version-update')!.click());
+      if (path === 'modal after activation') {
+        expect(worker.postMessage).toHaveBeenCalledOnce();
+        await act(async () => root.render(<PrefsProvider><App /><Draft /></PrefsProvider>));
+        container.dispatchEvent(new Event('controllerchange'));
+      } else if (path === 'native Open chooser') {
+        expect(reg.update).toHaveBeenCalledOnce();
+        expect(isReloadHeld()).toBe(false);
+        const chooser = host.querySelector<HTMLInputElement>('input[aria-label="Open a design file"]')!;
+        await act(async () => chooser.click());
+        await act(async () => finishCheck());
+        expect(reload).not.toHaveBeenCalled();
+        expect(isReloadHeld()).toBe(true);
+        await act(async () => { chooser.dispatchEvent(new Event('cancel')); });
+        expect(isReloadHeld()).toBe(false);
+      } else {
+        expect(reg.update).toHaveBeenCalledOnce();
+        finishImport = pageActivity.startImport();
+        if (path === 'waiting worker') reg.waiting = worker;
+        await act(async () => finishCheck());
+        expect(worker.postMessage).not.toHaveBeenCalled();
+      }
+      expect(reload).not.toHaveBeenCalled();
+    } finally {
+      finishImport?.();
+      stop();
+      vi.mocked(applyUpdate).mockReset();
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  },
+);
 it.each(['before tracking', 'before offer commit'])('r2 protects a clean restored share link %s', async mode => {
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
   dirtyOverride.value = false;

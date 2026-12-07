@@ -19,7 +19,8 @@ import { PlotImage } from './PlotImage.js';
 const NO_EVENTS: FlightEvent[] = [];
 const NO_SELECTION: string[] = [];
 
-const labelled = (d: SeriesDef) => `${d.title}${d.unit ? ` (${d.unit})` : ''}`;
+const labelled = ({ title, unit }: Pick<SeriesDef, 'title' | 'unit'>) => `${title}${unit ? ` (${unit})` : ''}`;
+const axisKey = (d: SeriesDef) => d.quantity ? <>{d.title} <UnitChip quantity={d.quantity} /></> : labelled(d);
 
 /** The dash a direction's part of a non-time plot draws (directionDash). */
 const phaseDash = (d: ReturnType<typeof directionDash>, direction: string) =>
@@ -128,7 +129,7 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
     const axis = (side: 'left' | 'right'): uPlot.Axis => {
       const defs = members.filter((d) => d.axis === side);
       return { scale: side, side: side === 'left' ? 3 : 1,
-        label: `${defs.map((d) => d.title).join(' / ')} (${defs[0]!.unit})`, labelSize: 20,
+        label: labelled({ title: defs.map((d) => d.title).join(' / '), unit: defs[0]!.unit }), labelSize: 20,
         // Axis text in the text ink, never a series colour (mmr-brand §3.2:
         // light Mach and four dark series are under 4.5:1 as text). The axis
         // keys above the plot carry each side's line samples.
@@ -233,13 +234,13 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
         aria-label={`${expanded ? 'Restore' : 'Expand'} ${preset.title} chart`}>{expanded ? 'Restore size' : 'Expand'}</button>
     </div>
     <div className="comparison-axis-keys">
-      {phase && <span>Horizontal: {altitude.title} {altitude.quantity ? <UnitChip quantity={altitude.quantity} /> : `(${altitude.unit})`}</span>}
+      {phase && <span>Horizontal: {axisKey(altitude)}</span>}
       {(['left', 'right'] as const).filter((side) => members.some((d) => d.axis === side)).map((side) =>
         <span className="comparison-axis-key" key={side}>
           {side === 'left' ? 'Left' : 'Right'}:
           {members.filter((d) => d.axis === side).map((d) => <span key={String(d.key)}>
             <LineSample color={d.color} dash={d.dash} />
-            {d.title} {d.quantity ? <UnitChip quantity={d.quantity} /> : `(${d.unit})`}
+            {axisKey(d)}
           </span>)}
         </span>)}
     </div>

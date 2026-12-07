@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, StrictMode } from 'react';
+import { act, startTransition, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -17,6 +17,7 @@ import * as motorPicker from './components/MotorPicker.js';
 import * as noticeBar from './components/NoticeBar.js';
 import * as openMotorChoices from './services/openMotorChoices.js';
 import { DEFAULT_CONDITIONS } from './components/LaunchPanel.js';
+import * as launchPanel from './components/LaunchPanel.js';
 import type { FlightTree, MountMotor, SavedConfig } from './model/design.js';
 import type { StageMassOverride } from './services/stageMassOverrides.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
@@ -48,8 +49,10 @@ import { downloadImage, svgToImage } from './services/schematicExport.js';
 import { openPrintDocument } from './services/printDocument.js';
 import * as recentDesigns from './services/recentDesigns.js';
 import * as designBuild from './services/buildDesign.js';
+import { isReloadHeld, startSwUpdate } from './services/swUpdate.js';
 import * as addComponent from './services/addComponent.js';
 import * as treeModel from './tree/treeModel.js';
+import * as treeHistory from './hooks/useTreeHistory.js';
 import * as otherMountLoad from './services/otherMountLoad.js';
 import * as formatLoss from './services/formatLoss.js';
 import * as nozzleDb from './services/nozzleDb.js';
@@ -982,8 +985,10 @@ describe('AS1 preserved autosave replacement', () => {
     vi.mocked(saveFile).mockImplementationOnce(() => new Promise(resolve => { finishSave = resolve; }));
     await act(async () => { button(host.querySelector('[aria-label="Unsaved changes"]')!, 'Save .ork, then open').click(); });
     await waitFor(() => !!finishSave, 'save picker stays open');
+    const confirm = confirmDelayedOpen();
     await act(async () => { release(); });
     await waitFor(() => shownName(host) === treeName, 'earlier accepted design applies');
+    expect(confirm).toHaveBeenCalledOnce();
     expect(host.textContent).not.toContain('Autosave is paused');
     await act(async () => { finishSave({ kind: 'downloaded', name: 'Starter.ork' }); });
     await waitFor(() => pageActivity.importsInProgress() === 0, 'save continuation settled');
@@ -1065,8 +1070,10 @@ describe('AS1 preserved autosave replacement', () => {
     expect(scale).not.toBeNull();
     if (queued === 'file') await pick(host, new File(['must not be read'], 'Queued.ork'));
     else await act(async () => { button(host, '✕ New').click(); });
+    const confirm = confirmDelayedOpen();
     await act(async () => { release(); });
     await waitFor(() => shownName(host) === treeName, 'accepted file applies beneath Scale');
+    expect(confirm).toHaveBeenCalledOnce();
     expect(scale.isConnected).toBe(true);
     await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     expect(host.querySelector('[aria-label="Unsaved changes"]')).toBeNull();
@@ -1180,8 +1187,10 @@ describe('AS1 preserved autosave replacement', () => {
     await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Dirty starter');
     await act(async () => { button(host, 'Scale').click(); });
     await pick(host, new File(['unread'], 'Retry.ork'));
+    const confirm = confirmDelayedOpen();
     await act(async () => { release(); });
     await waitFor(() => shownName(host) === treeName, 'older design replaces starter');
+    expect(confirm).toHaveBeenCalledOnce();
     expect(host.textContent).toContain('“Retry.ork” was not opened because');
     await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     const file = (name: string) => new File([exportOrk({ name, tree: { ...defaultTree(), name } })], name);
@@ -1228,9 +1237,9 @@ describe('AS1 preserved autosave replacement', () => {
     await pick(host, first);
     expect(question(host)).not.toBeNull();
     // Exercise the guarded callback itself; the picker normally refuses even earlier.
-    await act(async () => { await doors.onOpenOrk(new File(['unread'], 'Second.ork')); });
-    await act(async () => { await doors.onOpenOrk(new File(['unread'], 'Third.ork')); });
-    await act(async () => { await doors.onOpenOrk(new File(['unread'], 'Third.ork')); });
+    await act(async () => { await doors.prepareOpenOrk(new File(['unread'], 'Second.ork'))(); });
+    await act(async () => { await doors.prepareOpenOrk(new File(['unread'], 'Third.ork'))(); });
+    await act(async () => { await doors.prepareOpenOrk(new File(['unread'], 'Third.ork'))(); });
     const entries = notices.filter(n => n.text.includes('was not opened. Answer'));
     expect(entries).toHaveLength(3);
     expect(new Set(entries.map(n => n.id)).size).toBe(3);
@@ -1326,8 +1335,10 @@ describe('AS1 preserved autosave replacement', () => {
     const read = vi.spyOn(next, 'arrayBuffer');
     await pick(host, next);
     expect(host.querySelector('[aria-label="Unsaved changes"]')).not.toBeNull();
+    const confirm = confirmDelayedOpen();
     await act(async () => { release(); });
     await waitFor(() => shownName(host) === treeName, 'older design replaces starter');
+    expect(confirm).toHaveBeenCalledOnce();
     expect(host.querySelector('[aria-label="Unsaved changes"]')).toBeNull();
     expect(host.textContent).toContain('“Next.ork” was not opened because “Older.ork” opened first.');
     expect(read).not.toHaveBeenCalled();
@@ -1715,8 +1726,10 @@ describe('AS1 preserved autosave replacement', () => {
     const first = visible.querySelector<HTMLButtonElement>('button')!;
     const cancel = button(visible, 'Cancel');
     first.focus();
+    const confirm = confirmDelayedOpen();
     await act(async () => { release(); });
     await waitFor(() => pageActivity.importsInProgress() === 0, 'accepted older open applied');
+    expect(confirm).toHaveBeenCalledOnce();
     expect(question(host)).toBeNull();
     expect(host.querySelectorAll('[role="dialog"][aria-modal="true"]')).toHaveLength(1);
     expect(document.activeElement).toBe(first);
@@ -1787,8 +1800,10 @@ describe('AS1 preserved autosave replacement', () => {
     await act(async () => { button(host, '✕ New').click(); });
     const visible = host.querySelector('[aria-label="Start a new design"]')!;
     const focused = document.activeElement;
+    const confirm = confirmDelayedOpen();
     await act(async () => { release(); });
     await waitFor(() => shownName(host) === tree.name, 'healthy older open applied');
+    expect(confirm).toHaveBeenCalledOnce();
     expect(host.querySelector('[aria-label="Choose motors for this file"]')).toBeNull();
     expect(host.querySelectorAll('[role="dialog"][aria-modal="true"]')).toHaveLength(1);
     expect(document.activeElement).toBe(focused);
@@ -2167,6 +2182,13 @@ async function pick(host: HTMLElement, file: File): Promise<void> {
   const picker = input(host, 'Open a design file');
   Object.defineProperty(picker, 'files', { configurable: true, value: [file] });
   await act(async () => { picker.dispatchEvent(new Event('change', { bubbles: true })); });
+}
+
+/** Accept the second question when a scenario needs the older read to apply. */
+function confirmDelayedOpen() {
+  const confirm = vi.fn((message: string) => message.includes('The current design changed while'));
+  vi.stubGlobal('confirm', confirm);
+  return confirm;
 }
 
 /**
@@ -3360,6 +3382,89 @@ beforeEach(() => {
 });
 
 describe('C-A2 and C-B8 file workflow', () => {
+  it('S2-1 reconfirms replacement after an edit during the preceding save', async () => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    const name = host.querySelector<HTMLInputElement>('#rocket-name')!;
+    await type(name, 'Snapshot to save');
+    const { file, release } = heldFile(fixture(RKT), RKT);
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    let finishSave!: (outcome: SaveOutcome) => void;
+    vi.mocked(saveFile).mockImplementationOnce(() => new Promise(resolve => { finishSave = resolve; }));
+    await pick(host, file);
+    await act(async () => button(host, 'Save .ork, then open').click());
+    await waitFor(() => !!finishSave, 'the preceding save to start');
+    await type(name, 'Edited during save');
+    await act(async () => finishSave({ kind: 'saved', name: 'Snapshot to save.ork' }));
+    await waitFor(() => pageActivity.importsInProgress() > 0, 'the pending read');
+    await act(async () => release());
+    await waitFor(() => pageActivity.importsInProgress() === 0, 'pending open to settle');
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('changed while'));
+    expect(shownName(host)).toBe('Edited during save');
+  }, 30000);
+
+  it.each([false, true])('S2-1 reconfirms replacement after a late edit (saved first: %s)', async saveFirst => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    const name = host.querySelector<HTMLInputElement>('#rocket-name')!;
+    if (saveFirst) await type(name, 'Before opening');
+    const { file, release } = heldFile(fixture(RKT), RKT);
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    await pick(host, file);
+    if (saveFirst) {
+      await act(async () => button(host, 'Save .ork, then open').click());
+      await waitFor(() => !host.querySelector('[aria-label="Unsaved changes"]'), 'save prompt closed');
+    }
+    await type(name, 'Edited during open');
+    await act(async () => release());
+    await waitFor(() => pageActivity.importsInProgress() === 0, 'pending open to settle');
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('changed while'));
+    expect(shownName(host)).toBe('Edited during open');
+    window.dispatchEvent(new Event('pagehide'));
+    expect(storedSession()!.tree.name).toBe('Edited during open');
+  }, 30000);
+
+  it('S2-1 reconfirms replacement while a late tree edit is queued for commit', async () => {
+    const useTreeHistory = treeHistory.useTreeHistory;
+    vi.spyOn(treeHistory, 'useTreeHistory').mockImplementation((initial, options) => {
+      const history = useTreeHistory(initial, options);
+      return { ...history, setTree: next => startTransition(() => history.setTree(next)) };
+    });
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    const before = shownName(host);
+    const name = host.querySelector<HTMLInputElement>('#rocket-name')!;
+    const { file, release } = heldFile(fixture(RKT), RKT);
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    await pick(host, file);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'Queued rename');
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+      release();
+      // Keep the act batch open until the file has reached the final Open guard.
+      await vi.waitFor(() => expect(pageActivity.importsInProgress()).toBe(0));
+      expect(shownName(host)).toBe(before);
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('changed while'));
+    });
+    expect(shownName(host)).toBe('Queued rename');
+  }, 30000);
+
+  it('BH-7 undoes a quick rename and New as separate steps', async () => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    const original = shownName(host);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    await act(async () => button(host, '✕ New').click());
+    await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Renamed immediately');
+    await act(async () => button(host, '↩ Undo').click());
+    expect(shownName(host)).toBe('New Rocket');
+    await act(async () => button(host, '↩ Undo').click());
+    expect(shownName(host)).toBe(original);
+  }, 30000);
+
   it.each([null, 'The app could not keep a copy in Recent.'])('C-A2 / C-H3: logs the applied import before Recent storage settles with %s', async note => {
     let finishStorage!: (note: string | null) => void;
     vi.mocked(recentDesigns.rememberRecentDesign).mockImplementationOnce(() =>
@@ -4695,8 +4800,10 @@ describe('an open and ✕ New leave a design that reads saved', () => {
     const held = heldFile(fixture(RKT), RKT);
     await pick(host, held.file); // clean first visit: opens with no question
     await type(input(host, 'Wind avg'), '8');
+    const confirm = confirmDelayedOpen();
     await act(async () => { held.release(); });
     await waitFor(() => shownName(host) === RKT_NAME, 'the file to open');
+    expect(confirm).toHaveBeenCalledOnce();
     expect(input(host, 'Wind avg').value).toBe('8');
     await openTab(host, 'Design');
     expect(await guarded(host)).toBe(false);
@@ -5317,6 +5424,104 @@ describe('an unnamed active configuration whose motor changed', () => {
  * Here each is caught mid-paint — requestAnimationFrame held — and Undo pressed.
  */
 describe('Undo waits while a flight holds the engine', () => {
+  it.each(['Flight data (.csv)', 'Flight data + charts (.xlsx)', 'Save .ork', 'Run table (.csv)'])(
+    'S2-3 holds takeover through the write of %s', async label => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    await act(async () => host.querySelector<HTMLButtonElement>('.vitals-launch')!.click());
+    await waitFor(() => host.textContent!.includes('Saved simulations'), 'the completed flight');
+    await saveAs(host, 'Save .ork');
+    const old = {} as ServiceWorker;
+    const container = Object.assign(new EventTarget(), { controller: old });
+    const reload = vi.fn();
+    let stop!: () => void;
+    await act(async () => {
+      stop = startSwUpdate(Object.assign(new EventTarget(), { active: old }) as unknown as ServiceWorkerRegistration, {
+        container: container as unknown as ServiceWorkerContainer, initialController: old, reload,
+        now: () => 0, isUntouched: () => false, otherTabsOpen: async () => false,
+      });
+    });
+    const write = vi.fn(() => gate);
+    let finishWrite!: () => void;
+    const gate = new Promise<void>(resolve => { finishWrite = resolve; });
+    let finishClose!: () => void;
+    const closing = new Promise<void>(resolve => { finishClose = resolve; });
+    const close = vi.fn(() => closing);
+    vi.stubGlobal('isSecureContext', true);
+    const picker = vi.fn(async () => ({ createWritable: async () => ({ write, close }) }));
+    vi.stubGlobal('showSaveFilePicker', picker);
+    try {
+      expect(isReloadHeld()).toBe(false);
+      if (label === 'Save .ork') {
+        const real = await vi.importActual<typeof import('./services/saveFile.js')>('./services/saveFile.js');
+        vi.mocked(saveFile).mockImplementationOnce(real.saveFile);
+        await saveAs(host, label);
+      } else {
+        await act(async () => button(host, label).click());
+      }
+      await waitFor(() => write.mock.calls.length > 0, 'the native file write to start');
+      expect(close).not.toHaveBeenCalled();
+      await act(async () => container.dispatchEvent(new Event('controllerchange')));
+      expect(reload).not.toHaveBeenCalled();
+      await act(async () => finishWrite());
+      await waitFor(() => close.mock.calls.length === 1, 'the native close to start');
+      expect(close).toHaveBeenCalledOnce();
+      expect(isReloadHeld()).toBe(true);
+      await act(async () => finishClose());
+      await waitFor(() => !isReloadHeld(), 'the native save to finish');
+      expect(picker).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => { stop(); finishWrite(); finishClose(); await closing; });
+    }
+  }, 30000);
+
+  it.each(['charts', 'CSV', 'Load all plot series'])('S2-3 holds controller takeover during clean-tab %s preparation', async action => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    await act(async () => host.querySelector<HTMLButtonElement>('.vitals-launch')!.click());
+    await waitFor(() => host.textContent!.includes('Saved simulations'), 'the completed flight');
+    await saveAs(host, 'Save .ork');
+    let results = host;
+    if (action === 'charts') {
+      await unmountAll();
+      results = await mountApp();
+      await openTab(results, 'Results');
+      const launchReport = [...results.querySelectorAll('h2')]
+        .find(h => h.textContent?.startsWith('Saved simulations'))!.parentElement!;
+      await act(async () => button(launchReport, 'Show').click());
+    }
+    if (action === 'Load all plot series') {
+      const comparison = [...results.querySelectorAll<HTMLSelectElement>('.comparison-controls select')]
+        .find(select => [...select.options].some(option => option.value === 'custom'))!;
+      await act(async () => { comparison.value = 'custom'; comparison.dispatchEvent(new Event('change', { bubbles: true })); });
+    }
+    const old = {} as ServiceWorker;
+    const container = Object.assign(new EventTarget(), { controller: old });
+    const reload = vi.fn();
+    let stop!: () => void;
+    await act(async () => {
+      stop = startSwUpdate(Object.assign(new EventTarget(), { active: old }) as unknown as ServiceWorkerRegistration, {
+        container: container as unknown as ServiceWorkerContainer, initialController: old, reload,
+        now: () => 0, isUntouched: () => false, otherTabsOpen: async () => false,
+      });
+    });
+    const frames: FrameRequestCallback[] = [];
+    const raf = window.requestAnimationFrame;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    try {
+      expect(isReloadHeld()).toBe(false);
+      const actionLabel = action === 'charts' ? '📈 Charts' : action === 'CSV' ? '⬇ Flight data (.csv)' : action;
+      await act(async () => button(results, actionLabel).click());
+      expect(frames.length).toBeGreaterThan(0);
+      await act(async () => container.dispatchEvent(new Event('controllerchange')));
+      expect(reload).not.toHaveBeenCalled();
+    } finally {
+      vi.stubGlobal('requestAnimationFrame', raf);
+      await act(async () => { stop(); for (const cb of frames) cb(0); });
+      await settle();
+    }
+  }, 30000);
+
   it('during a Launch, a flight-data export and a Show-charts re-fly — and steps once each is done', async () => {
     const created = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
     const revoked = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
@@ -5700,6 +5905,47 @@ describe('pending motor choices across App actions', () => {
     expect(configs).toHaveLength(2);
     for (const c of configs) expect(Object.values(c.motors).map(m => m.spec.designation)).toEqual(['C6']);
   }, 30000);
+  it('S2-b3 holds all Launch controls until a quick pick settles', async () => {
+    const fixtureMotor = (designation: string, delay: number) => {
+      const [curve] = parseEng(`${designation} 18 70 ${delay} 0.01 0.024 Fixture\n0 0\n0.1 7\n1 0`);
+      return mountMotorFromDb({ ...exToDbEntry(curve!), manufacturerAbbrev: 'Estes', motorId: `fixture-${designation}` },
+        exToMotorSpec(curve!, delay), delay, { event: 'automatic', delay: 0 });
+    };
+    vi.mocked(loadCatalogueMotor).mockResolvedValueOnce(fixtureMotor('C6', 5));
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    const b6 = fixtureMotor('B6', 4);
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    vi.mocked(loadCatalogueMotor).mockImplementationOnce(async () => { await gate; return b6; });
+    const launchPanelRender = vi.spyOn(launchPanel, 'LaunchPanel');
+    await openTab(host, 'Motors & Configuration');
+    const select = [...host.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'Estes B6-4'))!;
+    const launchBeforePick = launchPanelRender.mock.lastCall![0].onLaunch;
+    expect(host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled).toBe(false);
+    await act(async () => { select.value = 'Estes B6-4'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    const vitals = host.querySelector<HTMLButtonElement>('.vitals-launch')!;
+    const panel = host.querySelector<HTMLButtonElement>('.launch-panel .launch-btn, .launch-btn:not(.vitals-launch)')!;
+    for (const launch of [vitals, panel]) {
+      expect(launch.disabled).toBe(true);
+      expect(launch.textContent).toContain('Estes B6-4');
+    }
+    // An already-captured callback still has the enabled render's props.
+    // The handler must check the live choice even if the caller has that callback.
+    const flights = vi.mocked(flyBuiltDesign).mock.calls.length;
+    await act(async () => { launchBeforePick(); });
+    expect(host.querySelector('.mount-card')).not.toBeNull();
+    expect(flyBuiltDesign).toHaveBeenCalledTimes(flights);
+    await openTab(host, 'Fly');
+    const fly = host.querySelector<HTMLButtonElement>('.fly-launch')!;
+    expect(fly.disabled).toBe(true);
+    expect(fly.textContent).toContain('Estes B6-4');
+    await act(async () => { finish(); await gate; });
+    await waitFor(() => !fly.disabled, 'Launch to enable after the motor lands');
+    window.dispatchEvent(new Event('pagehide'));
+    expect(Object.values(storedSession()!.mountMotors!).map(m => m.spec.designation)).toEqual(['B6']);
+  }, 30000);
+
   it.each(['Unload', 'Remove', 'remount', 'tab only', 'New', 'Open'])('retires a quick pick across %s', async (action) => {
     const host = await mountApp();
     await waitFor(starterStored, 'the starter motor');

@@ -30,10 +30,10 @@ export function ChangelogDialog({ onClose }: { onClose: () => void }) {
           <ul>
             {(newest.summary ?? newest.items).map((item, i) => <li key={i}>{item}</li>)}
           </ul>
-          <p><a href={`${RELEASES_URL}#${releaseAnchor(newest.version)}`} target="_blank" rel="noopener noreferrer">
+          <p><a href={`${RELEASES_URL}#${releaseAnchor(newest.version)}`} target="_blank" rel="noopener noreferrer" aria-describedby="release-notes-online">
             Full release notes for v{newest.version}
           </a></p>
-          <p>Release notes open in a new tab.</p>
+          <p id="release-notes-online">Release notes need an internet connection and open in a new tab.</p>
         </section>
         <section className="changelog-entry">
           <h3>Earlier releases</h3>
@@ -41,12 +41,12 @@ export function ChangelogDialog({ onClose }: { onClose: () => void }) {
           <ul className="changelog-earlier" role="list">
             {CHANGELOG.slice(1, 11).map((entry) => (
               <li key={entry.version}>
-                <a href={`${RELEASES_URL}#${releaseAnchor(entry.version)}`} target="_blank" rel="noopener noreferrer">v{entry.version}</a>
+                <a href={`${RELEASES_URL}#${releaseAnchor(entry.version)}`} target="_blank" rel="noopener noreferrer" aria-describedby="release-notes-online">v{entry.version}</a>
                 <span className="changelog-date">{entry.date}</span>{' '}{entry.title}
               </li>
             ))}
           </ul>
-          <p><a href={RELEASES_URL} target="_blank" rel="noopener noreferrer">All releases</a></p>
+          <p><a href={RELEASES_URL} target="_blank" rel="noopener noreferrer" aria-describedby="release-notes-online">All releases</a> (requires internet)</p>
         </section>
       </div>
     </div>

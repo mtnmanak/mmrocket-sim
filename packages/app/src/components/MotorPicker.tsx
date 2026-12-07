@@ -56,7 +56,7 @@ export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, sel
   selectedLabel: string;
   onSelect: (label: string, spec: MotorSpec, meta: MotorMeta) => void;
   /** App owns the choice across tab remounts and retires it on unload/open. */
-  beginSelection?: () => (() => boolean) & { settled?: () => void };
+  beginSelection?: (label?: string) => (() => boolean) & { settled?: () => void };
   /** Every motor loaded in the design, so a catalogue check can name the ones it changed. */
   loadedMotors?: readonly { label: string; manufacturer?: string; motorId?: string }[];
   /** Offer the Quick Picks at all — false once the design is no longer the
@@ -105,7 +105,7 @@ export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, sel
 
   const pick = async (p: { mfr: string; des: string; delay: number }): Promise<void> => {
     const mine = ++latest.current;
-    const mayLand: (() => boolean) & { settled?: () => void } = beginSelection?.() ?? (() => true);
+    const mayLand: (() => boolean) & { settled?: () => void } = beginSelection?.(pickLabel(p)) ?? (() => true);
     setProblem(null);
     setLoading(pickLabel(p));
     try {

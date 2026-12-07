@@ -37,7 +37,7 @@ import { TreeSchematic } from './TreeSchematic.js';
  * a view over App's existing state — no state of its own.
  */
 export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
-  onLaunch, simulating, overrideSummary, onShowOverride, recovery, unresolvedLoadout, canLaunch, onChangeMotor, onCompare, canCompare,
+  onLaunch, simulating, overrideSummary, onShowOverride, recovery, unresolvedLoadout, canLaunch, launchPendingLabel, onChangeMotor, onCompare, canCompare,
   staleModel, changedSince, onGetWeather, weather, configs = [], activeConfigId = null,
    hasWorkingSettings = false, onApplyConfig, onClearConfig, thrustWarnings = [], configurationLoading = false,
    completeLoadout = true }: LaunchOverrideProps & {
@@ -66,6 +66,7 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
   recovery?: RecoveryMass;
   unresolvedLoadout?: string | null;
   canLaunch: boolean;
+  launchPendingLabel?: string;
   /** "Change ▸" — jumps to the Motors & Configuration workspace. */
   onChangeMotor: () => void;
   /** Opens batch simulate ("the range box question"). */
@@ -295,8 +296,8 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
 
       <ThrustBalanceNotes warnings={thrustWarnings} />
       <button className="launch-btn fly-launch" onClick={onLaunch} aria-describedby={overrideSummary ? 'launch-override-fly' : undefined} disabled={!canLaunch || simulating}
-        title={!canLaunch ? 'Assign a motor first (Motors & Configuration)' : 'Simulate the flight'}>
-        {simulating ? 'Simulating…' : <><Icon name="rocket" size={17} /> Launch</>}
+        title={launchPendingLabel ?? (!canLaunch ? 'Assign a motor first (Motors & Configuration)' : 'Simulate the flight')}>
+        {simulating ? 'Simulating…' : launchPendingLabel ?? <><Icon name="rocket" size={17} /> Launch</>}
       </button>
       <LaunchOverrideWarning id="launch-override-fly" summary={overrideSummary} onShow={onShowOverride} />
     </main>

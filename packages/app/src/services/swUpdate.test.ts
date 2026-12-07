@@ -420,6 +420,16 @@ describe('native update lifecycle', () => {
     await rejected.store.applyUpdate();
     expect(rejected.reload).not.toHaveBeenCalled();
     expect(rejected.store.getSnapshot().kind).toBe('failed');
+    // The same rejection after the click lost its authorization (the user
+    // started opening a design mid-check) still reports the failure: there is
+    // no worker to finish, so "Reload to finish" would mislead (Codex review
+    // of the W3A merge).
+    const interrupted = setup();
+    let allowed = true;
+    interrupted.reg.update.mockImplementation(async () => { allowed = false; throw new Error('offline'); });
+    await interrupted.store.applyUpdate(() => allowed);
+    expect(interrupted.reload).not.toHaveBeenCalled();
+    expect(interrupted.store.getSnapshot().kind).toBe('failed');
     const waiting = setup();
     waiting.reg.update.mockImplementation(async () => { waiting.reg.waiting = waiting.worker; });
     await waiting.store.applyUpdate();

@@ -1,5 +1,5 @@
 import { fetchLatestVersion } from './versionCheck.js';
-import { isReloadHeld, swUpdate, updateImportHeld } from './swUpdate.js';
+import { isReloadHeld, swUpdate } from './swUpdate.js';
 
 /**
  * "REGISTRATION PRESENT, PRECACHE EMPTY" — A SAFEGUARD (board Tier 1 row 16).
@@ -118,9 +118,9 @@ export async function guardPrecache(
   if (verdict !== 'stranded') return verdict;
   if (!(await env.serverAnswers())) return 'server-silent';
   let unregistered = false;
-  const held = (requested: boolean) => requested ? updateImportHeld() : isReloadHeld();
-  const repair = async (requested = false, serverChecked = false): Promise<PrecacheGuardOutcome> => {
-    if (held(requested)) return 'held';
+  const repair = async (authorize?: () => boolean, serverChecked = false): Promise<PrecacheGuardOutcome> => {
+    const blocked = () => authorize ? !authorize() : isReloadHeld();
+    if (blocked()) return 'held';
     // Another tab may have installed a healthy worker while this repair waited.
     try { if (!unregistered && (await readEntries() ?? 0) > 0) return 'precache-ok'; }
     catch { return 'unknown'; }
@@ -130,7 +130,7 @@ export async function guardPrecache(
     // The server query may overlap another tab activating a healthy worker.
     try { if ((await readEntries() ?? 0) > 0) return 'precache-ok'; }
     catch { return 'unknown'; }
-    if (held(requested)) return 'held';
+    if (blocked()) return 'held';
     if (!unregistered) {
       try {
         // Registration and reconnect can both reach this point after a server probe.
@@ -150,14 +150,14 @@ export async function guardPrecache(
       }
     }
     // The tab may have been edited while unregister() was pending.
-    if (held(requested)) return 'held';
+    if (blocked()) return 'held';
     if (!env.online()) return serverChecked ? 'held' : 'server-silent';
     env.reload();
     return 'reloaded';
   };
-  const outcome = await repair(false, true);
-  if (outcome === 'held') swUpdate.deferReload(async requested => {
-    const resumed = await repair(requested);
+  const outcome = await repair(undefined, true);
+  if (outcome === 'held') swUpdate.deferReload(async authorize => {
+    const resumed = await repair(authorize);
     if (resumed === 'precache-ok' || resumed === 'already-tried') return 'continue';
     return resumed === 'held' || resumed === 'reloaded' ? resumed : 'retry';
   });

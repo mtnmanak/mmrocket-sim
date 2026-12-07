@@ -331,6 +331,25 @@ describe('App design notes — one region per tier, mounted with the design', ()
 });
 
 describe('App results column — regions toggled to sr-only while empty', () => {
+  it('S2-9 reports the recorded Auto model separately from the final peak Mach', async () => {
+    await mountApp();
+    const aero = host.querySelector<HTMLSelectElement>('.vitals-aero-select')!;
+    await act(async () => { aero.value = 'auto'; aero.dispatchEvent(new Event('change', { bubbles: true })); });
+    const real = vi.mocked(flyLaunch).getMockImplementation()!;
+    vi.mocked(flyLaunch).mockImplementationOnce(async (...args) => {
+      const flight = await real(...args);
+      args[1].onSupersonicUpgrade();
+      return { ...flight, usedSupersonic: true, result: { ...flight.result,
+        summary: { ...flight.result.summary, maxMachNumber: 0.902 } } };
+    });
+    await act(async () => { button('Launch').click(); });
+    await waitFor(() => host.textContent!.includes('Auto aero'), 'the Auto aero banner');
+    const banner = [...host.querySelectorAll('.file-note')].find(note => note.textContent?.includes('Auto aero'))!;
+    expect(banner.textContent).toContain('This flight used the supersonic model. The final peak was Mach 0.90.');
+    const indicator = host.querySelector('[aria-label="Auto aero is using the supersonic model"]');
+    expect(indicator?.getAttribute('title')).toBe('Auto aero selected the supersonic model. Stability, drag analysis and flights use that model.');
+  }, 30_000);
+
   it('the classic-model Mach warning lands in the region that was already there', async () => {
     await mountApp();
     const aero = host.querySelector<HTMLSelectElement>('.vitals-aero-select')!;

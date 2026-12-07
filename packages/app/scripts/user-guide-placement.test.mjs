@@ -5,6 +5,29 @@ import { compileGuide } from '../../../scripts/build-user-guide.mjs';
 const html = () => [...compileGuide().ts.matchAll(/"html": (".*")/g)]
   .map((match) => JSON.parse(match[1])).join('\n');
 
+it('S3c-5 limits the Fly readout to app flights in both the instructions and glossary', () => {
+  const rendered = html();
+  const instructions = rendered.match(/<p>On a phone the app opens on <strong>Fly<\/strong>.*?<\/p>/)?.[0];
+  const glossary = rendered.match(/<p[^>]*><strong>Fly screen<\/strong>.*?<\/p>/)?.[0];
+  expect(instructions).toContain('or the app flight picked in <strong>Saved simulations</strong>');
+  expect(glossary).toContain('or those of an app flight you pick in <strong>Saved simulations</strong>');
+  for (const entry of [instructions, glossary]) {
+    expect(entry).toContain('Imported summaries open in <strong>Results</strong>');
+  }
+});
+
+it('S2-2 names the header control that checks for an update', () => {
+  const updates = html().match(/<p>Automatic reloads also wait.*?<\/p>/)?.[0];
+  expect(updates).toContain('the header’s update button (for example, <strong>↻ v0.2NN available — Reload</strong>)');
+});
+
+it('S2-3 describes the automatic reload hold during file saves', () => {
+  const updates = html().match(/<p>Automatic reloads also wait.*?<\/p>/)?.[0];
+  // The hold covers the picker and the write, not preparation before them (Codex W3A r3).
+  expect(updates).toContain('while a save dialog is open or the app is writing the chosen file');
+  expect(updates).not.toContain('while the app saves a file');
+});
+
 it('S3c-b10 explains duplicate names once after introducing Export layout', () => {
   const rendered = html();
   const matches = [...rendered.matchAll(/<p>When (?:saved export layouts share a name|layout names match).*?<\/p>/g)];

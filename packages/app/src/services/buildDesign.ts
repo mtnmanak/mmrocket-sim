@@ -4,7 +4,7 @@ import {
 import type { UnitSelection } from '../prefs/units.js';
 import type { MountMotor } from '../model/design.js';
 import { railInterferenceWarnings, wakeShadowWarnings } from '../tree/mountAngle.js';
-import { explainBuildFailure, oversizedFinProblems } from '../tree/sanitize.js';
+import { prepareBuildFailure, oversizedFinProblems } from '../tree/sanitize.js';
 import { engineTree, flownRecoveryDevices, type FlownRecoveryDevice } from '../tree/treeModel.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { writeMountMotor, type FlightHandle } from './flightRunner.js';
@@ -95,19 +95,22 @@ export interface BuiltDesign<R extends BuildHandle = OrkRocket> {
   flownRecovery: FlownRecoveryDevice[];
   /** What the weighed pad mass derived, and on which mount it is carried. */
   hardware: HardwareMassResult;
+  /** Deferred for App, where display preferences can change after the build. */
+  kernelWarningsFor?: (lengthUnit: string) => string[];
+  appWarningsFor?: (units: UnitSelection) => string[];
 }
 
 /** A build, or why there is none. Never throws. */
-export type DesignBuild<R extends BuildHandle = OrkRocket> = BuiltDesign<R> | { error: string };
+export type DesignBuild<R extends BuildHandle = OrkRocket> = BuiltDesign<R> | { error: string; errorFor?: (units: UnitSelection) => string };
 
 export function buildDesign<R extends BuildHandle>(
-  input: DesignBuildInput, handles: HandleFactory<R>,
+  input: DesignBuildInput, handles: HandleFactory<R>, { deferDisplay = false } = {},
 ): DesignBuild<R> {
-  return buildWithRefusals(input, handles, new Map());
+  return buildWithRefusals(input, handles, new Map(), deferDisplay);
 }
 
 function buildWithRefusals<R extends BuildHandle>(
-  input: DesignBuildInput, handles: HandleFactory<R>, refused: ReadonlyMap<string, string>,
+  input: DesignBuildInput, handles: HandleFactory<R>, refused: ReadonlyMap<string, string>, deferDisplay: boolean,
 ): DesignBuild<R> {
   const { tree, assigned, kbf, supersonic, measuredDryMassKg, primaryMountId, currentSetKey } = input;
   const oversized = oversizedFinProblems(tree);
@@ -210,7 +213,7 @@ function buildWithRefusals<R extends BuildHandle>(
           // Keep the assigned record for pad-mass provenance and refusal order.
           return buildWithRefusals(input, handles, new Map(refused).set(
             hardware.appliedTo, e instanceof Error ? e.message : String(e),
-          ));
+          ), deferDisplay);
         }
         info = rocket.staticInfo();
       }
@@ -222,31 +225,43 @@ function buildWithRefusals<R extends BuildHandle>(
     // with: the bare name matched anywhere, so a shroud with a cleared Name
     // field (the empty string is in every warning) or one named "Fin" (in
     // "Fins") took the real fins' thick-fin warning with it (audit 2026-09-30).
-    info.warningTexts = info.warningTexts.filter(shroudWarningFilter(tree));
+    const keepWarning = shroudWarningFilter(tree);
+    info.warningTexts = info.warningTexts.filter(keepWarning);
     // Interference around the rail (v0.088). An APP-side check, appended to
     // the same strip. It is a build problem, not a physics one: a fin on the
     // rail's line means the rocket does not go on the pad. Eric asked for it
     // on 2026-08-31. (A LUG or RAIL BUTTON's angle still changes no flight
     // number; since v0.089 a CAMERA SHROUD's does — its strake's lift is
     // steered by the mounting angle. See treeModel's lowering notes.)
-    const railWarnings = railInterferenceWarnings(tree, input.units);
-    if (railWarnings.length) info.warningTexts = [...info.warningTexts, ...railWarnings];
     // A bump directly UPSTREAM of a fin sheds a wake onto it, and nothing here
     // or in any other hobby package models that: the fin is flown at full
     // free-stream dynamic pressure. Unlike the rail check above this changes no
     // number at all - it is a stated limit, in the place the reader is already
     // looking. It must sit AFTER the THICK_FIN fairing-name filter above, or a
     // shroud named like a fin gets filtered out of its own sentence.
-    const wakeWarnings = wakeShadowWarnings(tree, input.units);
-    if (wakeWarnings.length) info.warningTexts = [...info.warningTexts, ...wakeWarnings];
     // Re-evaluate the live tree for opened, restored and edited designs alike.
     // Importers retain declarations on parts; this strip is the sole display.
     const baseDragWarnings = baseDragImportNotes(tree);
-    if (baseDragWarnings.length) info.warningTexts = [...info.warningTexts, ...baseDragWarnings];
-    info.warningTexts = [...info.warningTexts, ...motorFitWarnings(tree, accepted, input.units, input.displayMountName,
-      { boundNumberedName: input.boundNumberedMountName })
-      .map(w => `[Warning.${w.key}] ${w.message}`)];
-    return { rocket, info, motorFailures, flownRecovery, hardware };
+    const appWarningsFor = (units?: UnitSelection) => [
+      ...railInterferenceWarnings(tree, units),
+      ...wakeShadowWarnings(tree, units),
+      ...baseDragWarnings,
+      ...motorFitWarnings(tree, accepted, units, input.displayMountName, { boundNumberedName: input.boundNumberedMountName })
+        .map(w => `[Warning.${w.key}] ${w.message}`),
+    ];
+    const built = { rocket, info, motorFailures, flownRecovery, hardware };
+    if (deferDisplay) {
+      const kernelWarningsFor = (lengthUnit: string) => {
+        if (!handles.setLengthUnit) return info.warningTexts;
+        // Diameter-step warnings depend on the kernel's length display unit.
+        // Read them from the existing handle and keep its original SI figures.
+        handles.setLengthUnit(lengthUnit);
+        return lengthUnit === input.lengthUnit ? info.warningTexts : rocket.staticInfo().warningTexts.filter(keepWarning);
+      };
+      return { ...built, kernelWarningsFor, appWarningsFor };
+    }
+    info.warningTexts = [...info.warningTexts, ...appWarningsFor(input.units)];
+    return built;
   } catch (e) {
     // Named, not raw (audit 2026-09-22): the kernel's own text — "The number
     // NaN cannot be converted to a BigInt", "Unknown format conversion: g" —
@@ -256,8 +271,7 @@ function buildWithRefusals<R extends BuildHandle>(
     // design builds without is named, found with bare builds through the same
     // factory — ~2 ms each on the kernel, where `staticInfo` would be ~75
     // (sanitize.ts `partBlockingBuild`). The kernel's words follow either way.
-    return {
-      error: explainBuildFailure(tree, e instanceof Error ? e.message : String(e), (t) => {
+    const errorFor = prepareBuildFailure(tree, e instanceof Error ? e.message : String(e), t => {
         try {
           handles.reset();
           handles.build(engineTree(t));
@@ -265,7 +279,7 @@ function buildWithRefusals<R extends BuildHandle>(
         } catch {
           return false;
         }
-      }, input.units),
-    };
+    });
+    return { error: errorFor(input.units), ...(deferDisplay ? { errorFor } : {}) };
   }
 }

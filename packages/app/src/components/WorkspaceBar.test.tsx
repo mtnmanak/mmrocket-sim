@@ -312,7 +312,7 @@ it('F150 r3 keeps only a noninteractive aero marker in the collapsed slot', () =
   expect(app).toContain('<CompactAeroMarker choice={aeroOverride ?? aeroChoiceOf(prefs)} preference={aeroChoiceOf(prefs)}');
   expect(app).toContain("autoSupersonic={effectiveSupersonic && aeroMode === 'auto'}");
   expect(app).toContain('aria-label={`Clear the session aero override and use ${AERO_NAME[aeroChoiceOf(prefs)]}`}');
-  expect(app).toContain('Auto aero: this design flew past Mach 0.9');
+  expect(app).toContain('Auto aero selected the supersonic model.');
   expect(app.includes('role="img" aria-label="Auto aero is using the supersonic model"')).toBe(true);
 });
 
