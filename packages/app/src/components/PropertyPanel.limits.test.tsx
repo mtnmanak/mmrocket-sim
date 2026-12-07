@@ -4,7 +4,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { PropertyPanel } from './PropertyPanel.js';
+import { useTreeHistory, type TreeHistory } from '../hooks/useTreeHistory.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
+import { exportOrk } from '../services/orkFile.js';
+import { findNode, updateNode } from '../tree/treeModel.js';
 
 /**
  * The property panel enforces the same hard limits the load boundary's
@@ -46,6 +49,20 @@ const mount = ({ tree, node }: { tree: RocketTree; node: ComponentNode }) => act
   </PrefsProvider>,
 ));
 
+function mountRailButton(dimensions: Record<string, number>): () => TreeHistory {
+  const { tree } = onBody({ id: 'rail', type: 'railbutton', ...dimensions });
+  let history: TreeHistory;
+  function EditorWithHistory() {
+    history = useTreeHistory(tree);
+    return <PropertyPanel tree={history.tree} node={findNode(history.tree, 'rail')!} onPatch={(patch) => {
+      patches.push(patch);
+      history.setTree(updateNode(history.tree, 'rail', patch));
+    }} />;
+  }
+  act(() => root.render(<PrefsProvider><EditorWithHistory /></PrefsProvider>));
+  return () => history;
+}
+
 const box = (label: string): HTMLInputElement =>
   host.querySelector(`input[type="text"][aria-label="${label}"]`)!;
 const slider = (label: string): HTMLInputElement =>
@@ -69,6 +86,63 @@ it('r2 does not warn for consistent 11/8/3 mm rail-button dimensions', () => {
   mount(onBody({ id: 'rail', type: 'railbutton', totalHeight: 11 * 0.001,
     baseHeight: 8 * 0.001, flangeHeight: 3 * 0.001 }));
   expect(host.textContent).not.toContain('The stored dimensions conflict');
+});
+
+it('refuses a typed 6 mm flange with an 8 mm total and 6 mm base', () => {
+  mountRailButton({ totalHeight: 0.008, baseHeight: 0.006, flangeHeight: 0.002 });
+  const flange = box('Flange height (mm)');
+  act(() => flange.focus());
+  type(flange, '6');
+  expect(flange.getAttribute('aria-invalid')).toBe('true');
+  expect(patches).toEqual([]);
+  type(flange, '2');
+  expect(flange.getAttribute('aria-invalid')).toBeNull();
+  expect(patches.at(-1)?.flangeHeight).toBeCloseTo(0.002, 12);
+});
+
+it('names a rail button’s base adjustment until Undo restores its dimensions', () => {
+  const history = mountRailButton({ totalHeight: 0.008, baseHeight: 0.006, flangeHeight: 0.002 });
+  type(box('Total height (mm)'), '6');
+  expect(patches.at(-1)).toMatchObject({ totalHeight: 0.006, baseHeight: 0.004 });
+  expect(host.textContent).toMatch(/base \/ standoff height.*set to 4 mm/i);
+  act(() => history().undo());
+  expect(findNode(history().tree, 'rail')).toMatchObject({ totalHeight: 0.008, baseHeight: 0.006, flangeHeight: 0.002 });
+  expect(host.textContent).not.toMatch(/base \/ standoff height.*set to 4 mm/i);
+});
+
+it('repairs the flange when clearing a rail button’s base', () => {
+  const history = mountRailButton({ totalHeight: 0.006, baseHeight: 0, flangeHeight: 0.006 });
+  type(box('Base / standoff height (mm)'), '');
+  const button = findNode(history().tree, 'rail')!;
+  expect(button['baseHeight']).toBeUndefined();
+  expect(button['flangeHeight']).toBeCloseTo(0.004, 12);
+  expect(host.textContent).toMatch(/flange height.*set to 4 mm/i);
+});
+
+it('repairs both companion heights when clearing a rail button’s total height', () => {
+  const history = mountRailButton({ totalHeight: 0.015, baseHeight: 0.010, flangeHeight: 0.004 });
+  type(box('Total height (mm)'), '');
+  const button = findNode(history().tree, 'rail')!;
+  expect(button['totalHeight']).toBeUndefined();
+  expect(button['baseHeight']).toBeCloseTo(0.0077, 12);
+  expect(button['flangeHeight']).toBeCloseTo(0.002, 12);
+  expect(host.textContent).toMatch(/base \/ standoff height.*set to 7\.7 mm/i);
+  expect(host.textContent).toMatch(/flange height.*set to 2 mm/i);
+});
+
+it('repairs and exports the waist when clearing a rail button’s outer diameter', () => {
+  const history = mountRailButton({ outerDiameter: 0.015, innerDiameter: 0.012 });
+  type(box('Outer diameter (mm)'), '');
+  const { tree } = history();
+  expect(findNode(tree, 'rail')).toMatchObject({ outerDiameter: undefined, innerDiameter: 0.0097 });
+  expect(host.textContent).toMatch(/inner \(waist\) diameter.*set to 9\.7 mm/i);
+  const xml = exportOrk({ name: 'R', tree });
+  expect(xml).toMatch(/<railbutton>[\s\S]*?<outerdiameter>0\.0097<\/outerdiameter>\s*<innerdiameter>0\.0097<\/innerdiameter>/);
+});
+
+it('shows why a zero-length shroud is missing from the model', () => {
+  mount(onBody({ id: 'camera', type: 'fairing', length: 0, width: 0.025, height: 0.02 }));
+  expect(host.textContent).toMatch(/zero length.*omitted.*mass and drag/);
 });
 
 afterEach(() => {

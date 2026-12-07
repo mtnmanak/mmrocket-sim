@@ -8,9 +8,10 @@ import { KERNEL_DEFAULT_FIN_POINTS } from './kernelDefaults.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { finCoordinateProblem, finOutlineProblem, kernelFinPoints, MAX_FIN_POINT_M, MAX_FIN_OUTLINE_POINTS, type FinOutlinePoint } from './finOutline.js';
 import { TUBE_HOLE_DEFAULTS } from './tubeHoles.js';
-import { num } from './nodeNum.js';
+import { num, numOpt } from './nodeNum.js';
 import { clusterCount } from './cluster.js';
 import { ventLimit } from './canopyVent.js';
+import { RAIL_BUTTON_COUPLED_FIELDS, railButtonCoupledBounds, railButtonDimensionEdit } from './numericFieldRules.js';
 import {
   applyFieldLimit, canonicalEnum, DISPLAY_NAME, ENUM_LIMITS, FIELDS, fieldLimit, MAX_DIMENSION_M, MAX_EXPANDED_INSTANCES, SEPARATION_EVENT_VALUES,
   type EnumLimit, type FieldDef, type FieldLimit, type LimitKind,
@@ -304,7 +305,27 @@ function sanitizeOwn(n: ComponentNode, found: Finding[], units: UnitSelection = 
         why: 'a vent can be at most 95% of the canopy diameter' }, raw, fixed, units));
     }
   }
+  if (n.type === 'railbutton') {
+    limitRailButton(next ?? n, (key, fixed) => { edit()[key] = fixed; }, f => found.push(f), units);
+  }
   return next ?? n;
+}
+
+function limitRailButton(
+  node: ComponentNode, set: (key: string, fixed: number) => void, report: (finding: Finding) => void, units: UnitSelection,
+): void {
+  const bounds = railButtonCoupledBounds(node);
+  for (const key of RAIL_BUTTON_COUPLED_FIELDS) {
+    const raw = numOpt(node, key);
+    const max = bounds[key];
+    if (raw === undefined || raw <= max) continue;
+    set(key, max);
+    if (!noticeEqual(raw, max)) report(limitFinding(node, key, {
+      kind: 'length', hmin: 0, hmax: max,
+      why: key === 'innerDiameter' ? 'the waist cannot be wider than the button'
+        : 'the height must fit within the total height in the simulator',
+    }, raw, max, units));
+  }
 }
 
 function walk(nodes: ComponentNode[], found: Finding[], units: UnitSelection): ComponentNode[] | null {
@@ -530,6 +551,11 @@ export function limitPatch(
         notes.push(`${f.problem} — ${f.repair}.`);
       }
     }
+  }
+  if (node.type === 'railbutton' && railButtonDimensionEdit(patch)) {
+    limitRailButton({ ...node, ...(out ?? patch) },
+      (key, fixed) => { (out ??= { ...patch })[key] = fixed; },
+      f => notes?.push(`${f.problem} — ${f.repair}.`), units);
   }
   return out ?? patch;
 }

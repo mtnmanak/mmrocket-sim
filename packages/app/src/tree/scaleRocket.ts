@@ -16,7 +16,7 @@ import { MAX_DIMENSION_M } from './schema.js';
 import { clusterOffsets } from './cluster.js';
 import { resolveTransitionRadii } from './transitionRadii.js';
 import { profileRadius } from './shapeProfile.js';
-import { noseEnds } from './tailCone.js';
+import { isTailCone, noseEnds } from './tailCone.js';
 // Under its old local name: this module's field walk carried a private copy
 // of numOrNull until 2026-09-22, and ten call sites read it as `num`.
 import { numOrNull as num } from './nodeNum.js';
@@ -340,12 +340,13 @@ function outerRadiusForBore(n: ComponentNode, boreM: number): number {
 
 /** Largest outer radius that keeps every tube in an inner mount inside the parent. */
 function mountOuterRoom(mount: ComponentNode, parentRadius: number): number {
-  const radial = num(mount, 'radialPosition') ?? 0;
+  const radial = Math.max(0, num(mount, 'radialPosition') ?? 0);
   const angle = num(mount, 'radialDirection') ?? 0;
-  const offsets = clusterOffsets(mount['cluster'] as string | undefined, 1, num(mount, 'clusterScale') ?? 1,
+  const cluster = typeof mount['cluster'] === 'string' ? mount['cluster'] : undefined;
+  const offsets = clusterOffsets(cluster, 1, num(mount, 'clusterScale') ?? 1,
     num(mount, 'clusterRotation') ?? 0, { radialDirection: angle });
-  if (offsets.every(({ y, z }) => y === 0 && z === 0)) return Math.max(0, parentRadius - Math.abs(radial));
-  if (Math.abs(radial) >= parentRadius) return 0;
+  if (offsets.every(({ y, z }) => y === 0 && z === 0)) return Math.max(0, parentRadius - radial);
+  if (radial >= parentRadius) return 0;
   const y = radial * Math.cos(angle);
   const z = radial * Math.sin(angle);
   // Each centre is a fixed radial offset plus a pattern offset linear in
@@ -444,10 +445,9 @@ export interface MountPreview {
    */
   motorFitsUnsnapped: boolean;
   /**
-   * The widest bore (mm) this mount can be given and still fit inside the tube
-   * around it, once both are scaled: that tube's bore less this mount's own two
-   * walls. Null when there is nothing to measure against — a mount that IS the
-   * airframe, or one whose parent is not a tube.
+   * The widest bore (mm) whose walls and all cluster instances fit within the
+   * scaled parent bore, including the mount's radial offset and any shoulder
+   * overlap. Null when the parent bore cannot be measured.
    *
    * Nothing bounded a chosen size before (audit 2026-09-22): a 380 mm custom
    * bore previewed as "resized" in a 98 mm rocket and applied a 190.8 mm-radius
@@ -455,8 +455,6 @@ export interface MountPreview {
    * the snap took an oversized class the same way. The dialog refuses a
    * CHOSEN size past this. The scaled size needs no check: it is the design's
    * own geometry, and fits exactly as well as it did before the scale.
-   *
-   * The room includes all cluster tubes and the mount's radial offset.
    *
    * 0, never less, where that tube has no room for one: a SOLID tube has no
    * bore at all. The room came out as minus the mount's two walls there, and
@@ -588,7 +586,7 @@ export function previewMounts(
               : 'off-class';
     const fits = (boreMm2: number) => motorMm === null
       || fitsMount(boreMm2, { diameter: motorMm });
-    // The room inside the scaled tube around it, less this mount's own walls —
+    // The room inside the scaled host, less this mount's own walls —
     // `outerRadiusForBore` at a zero bore IS the wall, case-airframe branch
     // included. Both through the real `scaleNode`, as the bore above is.
     const ancestors = choosable && m.id ? ancestorsOf(scaledTree, m.id) : [];
@@ -609,11 +607,11 @@ export function previewMounts(
       }
       if (host.type === 'nosecone' || host.type === 'transition') {
         const length = axialLength(host);
-        const ends = host.type === 'nosecone' ? noseEnds(host, kernelNum(host, 'aftRadius'))
+        const { fore, aft } = host.type === 'nosecone' ? noseEnds(host, kernelNum(host, 'aftRadius'))
           : { fore: num(host, 'foreRadius'), aft: num(host, 'aftRadius') };
-        if (ends.fore === null || ends.aft === null) return null;
+        if (fore === null || aft === null) return null;
         const radiusAt = profileRadius(typeof host['shape'] === 'string' ? host['shape'] : host.type === 'nosecone' ? 'ogive' : 'conical',
-          num(host, 'shapeParameter') ?? undefined, length, ends.fore, ends.aft,
+          num(host, 'shapeParameter') ?? undefined, length, fore, aft,
           typeof host['clipped'] === 'boolean' ? host['clipped'] : undefined);
         // An ABSOLUTE position is a station on the whole rocket, not in the
         // host: measure it from the host's own resolved start (Codex W3C r3).
@@ -626,8 +624,31 @@ export function previewMounts(
           if (childStart === undefined || hostStart === undefined) return null;
           start = childStart - hostStart;
         }
+        const end = start + axialLength(child);
         const at = (x: number) => radiusAt(Math.min(length, Math.max(0, x)));
-        return Math.max(0, Math.min(at(start), at(start + axialLength(child))) - kernelNum(host, 'thickness'));
+        let bore = Math.max(0, Math.min(at(start), at(end)) - kernelNum(host, 'thickness'));
+        const nose = host.type === 'nosecone';
+        const noseShoulderSide = isTailCone(host) ? 'fore' : 'aft';
+        for (const side of ['fore', 'aft'] as const) {
+          if (nose && side !== noseShoulderSide) continue;
+          const prefix = nose ? 'shoulder' : `${side}Shoulder`;
+          const shoulderLength = num(host, `${prefix}Length`) ?? 0;
+          // Measure both mount ends outwards from the shoulder joint.
+          const near = side === 'fore' ? -end : start - length;
+          const far = side === 'fore' ? -start : end - length;
+          // A touch at the joint (or the shoulder's end) is not an overlap: an
+          // absolute station resolves through a subtraction that can land a
+          // rounding error past it (review of the W3H merge).
+          const touch = 1e-9;
+          if (shoulderLength <= 0 || far <= touch || near >= shoulderLength - touch || near >= far) continue;
+          const radius = num(host, `${prefix}Radius`) ?? 0;
+          const wall = num(host, `${prefix}Thickness`) ?? 0;
+          if (radius <= 0 || wall <= 0) return null;
+          const crossesCap = host[`${prefix}Capped`] === true && far > shoulderLength - wall;
+          const shoulderBore = crossesCap ? 0 : Math.max(0, Math.min(radius, side === 'fore' ? fore : aft) - wall);
+          bore = near >= 0 ? shoulderBore : Math.min(bore, shoulderBore);
+        }
+        return bore;
       }
       return TUBE_PARENTS.has(host.type) ? Math.max(0, mountBore(host) / 2) : null;
     };

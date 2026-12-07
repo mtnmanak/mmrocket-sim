@@ -70,6 +70,80 @@ it('W3C r3 measures an absolutely placed mount against its transition host, as a
   expect(limitFor({ method: 'absolute', offset: 0.205 })).toBeCloseTo(relative!, 6);
 });
 
+it.each([
+  ['transition', false, 188],
+  ['nosecone', false, 68],
+  ['transition', true, 0],
+  ['nosecone', true, 0],
+] as const)('limits a direct mount inside an imported %s (filled %s)', (type, filled, maxBoreMm) => {
+  const tree: RocketTree = { components: [{ type: 'stage', children: [
+    { type, filled, shape: 'conical', length: 0.1, foreRadius: 0.05, aftRadius: 0.05, thickness: 0.002,
+      children: [{ type: 'innertube', id: 'mount', length: 0.01, outerRadius: 0.01, thickness: 0.001,
+        position: { method: 'top', offset: 0.04 }, motorMount: true }] },
+  ] }] };
+  const preview = previewMounts(tree, 2, { mountChoices: { mount: { boreMm: 200 } } })[0]!;
+  if (maxBoreMm === 0) expect(preview.maxBoreMm).toBe(0);
+  else expect(preview.maxBoreMm).toBeCloseTo(maxBoreMm, 9);
+  expect(preview.inSolidTube).toBe(filled);
+  expect(preview.finalBoreMm).toBeGreaterThan(preview.maxBoreMm!);
+});
+
+it.each([
+  ['transition', 'aftShoulder', false, 'top', 0.18],
+  ['transition', 'foreShoulder', false, 'top', -0.02],
+  ['nosecone', 'shoulder', false, 'top', 0.18],
+  ['nosecone', 'shoulder', true, 'top', -0.02],
+  ['transition', 'aftShoulder', false, 'absolute', 0.38],
+] as const)('uses the overlapping %s %s bore (flipped %s, %s position) in Scale', (type, prefix, flipped, method, offset) => {
+  const host: ComponentNode = { type, id: 'host', flipped, shape: 'conical', length: 0.2,
+    foreRadius: 0.025, aftRadius: 0.025, thickness: 0.001,
+    [`${prefix}Length`]: 0.04, [`${prefix}Radius`]: 0.02, [`${prefix}Thickness`]: 0.001,
+    children: [{ type: 'innertube', id: 'mount', length: 0.04, outerRadius: 0.01, thickness: 0.001,
+      position: { method, offset }, motorMount: true }] };
+  const lead: ComponentNode = { type: 'bodytube', id: 'lead', length: 0.2, outerRadius: 0.025, thickness: 0.001 };
+  const tree: RocketTree = { components: [{ type: 'stage', children: method === 'absolute' ? [lead, host] : [host] }] };
+  const opts = { mountChoices: { mount: { boreMm: 75 } } };
+  const [preview] = previewMounts(tree, 2, opts);
+  // The scaled shoulder bore is 76 mm. The mount adds 4 mm of wall to its
+  // selected bore, so a 75 mm choice has a 79 mm OD and overlaps the shoulder.
+  expect(preview!.maxBoreMm).toBeCloseTo(72, 9);
+  expect(preview!.finalBoreMm).toBeGreaterThan(72);
+  const result = scaleRocket(tree, 2, opts);
+  expect(result.tree).toBe(tree);
+  expect(result).toMatchObject({ factor: 1, needsAttention: true });
+});
+
+it.each([
+  ['stops at the shoulder joint', 0.16, 0.001, false, 92],
+  ['crosses an unknown shoulder wall', 0.18, 0, false, null],
+  ['reaches the distal cap', 0.2, 0.001, true, 0],
+] as const)('checks a mount that %s', (_case, offset, aftShoulderThickness, aftShoulderCapped, maxBoreMm) => {
+  const tree: RocketTree = { components: [{ type: 'stage', children: [{
+    type: 'transition', shape: 'conical', length: 0.2, foreRadius: 0.025, aftRadius: 0.025, thickness: 0.001,
+    aftShoulderLength: 0.04, aftShoulderRadius: 0.02, aftShoulderThickness, aftShoulderCapped,
+    children: [{ type: 'innertube', id: 'mount', length: 0.04, outerRadius: 0.01, thickness: 0.001,
+      position: { method: 'top', offset }, motorMount: true }],
+  }] }] };
+  const preview = previewMounts(tree, 2)[0]!;
+  if (maxBoreMm === null) expect(preview.maxBoreMm).toBeNull();
+  else expect(preview.maxBoreMm).toBeCloseTo(maxBoreMm, 9);
+});
+
+it.each([
+  ['single', 0, 1, 48],
+  ['double', 0, 1, 22],
+  ['double', Math.PI / 2, 1, 35],
+  ['double', 0, 1.6, 16],
+] as const)('sizes %s mount instances against the wall at rotation %f and spacing factor %f', (cluster, clusterRotation, clusterScale, maxBoreMm) => {
+  const tree: RocketTree = { components: [{ type: 'stage', children: [
+    { type: 'bodytube', outerRadius: 0.027, thickness: 0.001, length: 0.2,
+      children: [{ type: 'innertube', id: 'mount', length: 0.07, outerRadius: 0.01, thickness: 0.001,
+        radialPosition: 0.013, radialDirection: 0.6, cluster, clusterRotation, clusterScale, motorMount: true }] },
+  ] }] };
+  const preview = previewMounts(tree, 2)[0]!;
+  expect(preview.maxBoreMm).toBeCloseTo(maxBoreMm, 9);
+});
+
 it('HF17 refuses a coordinate overflow even when the original outline crosses itself', () => {
   const tree: RocketTree = { components: [{ type: 'freeformfinset', name: 'Legacy fin',
     points: [[0, 0], [900, 100], [0, 100], [900, 0]] }] };
@@ -1817,4 +1891,20 @@ it.each([INITIAL_UNITS, IMPERIAL_UNITS])('pairs the freeform scaling limit in se
   expect(scaledFinProblems(t, 2, units).join(' ')).toContain(units.length === 'in' ? '98.425 in (2500 mm)' : '2500 mm (98.425 in)');
   findNode(t, 'ff')!['points'] = [[0, 0], [1.4, 0.4], [1.5, 0]];
   expect(scaledFinProblems(t, 2, units).join(' ')).toContain(units.length === 'in' ? '98.425 in (2500 mm)' : '2500 mm (98.425 in)');
+});
+
+it.each([
+  ['absolute', { method: 'absolute', offset: 0.23 }],
+  ['relative', { method: 'top', offset: 0.08 }],
+] as const)('treats a %s mount ending exactly at the shoulder joint as clear of the shoulder (W3H merge review)', (_l, position) => {
+  const tree: RocketTree = { components: [{ type: 'stage', children: [
+    { type: 'bodytube', id: 'lead', length: 0.15, outerRadius: 0.025, thickness: 0.001 },
+    { type: 'transition', id: 'host', shape: 'conical', length: 0.1, foreRadius: 0.025, aftRadius: 0.025, thickness: 0.001,
+      aftShoulderLength: 0.04, aftShoulderRadius: 0.02, aftShoulderThickness: 0.001,
+      children: [{ type: 'innertube', id: 'mount', length: 0.02, outerRadius: 0.01, thickness: 0.001,
+        position, motorMount: true }] },
+  ] }] };
+  expect(previewMounts(tree, 2)[0]!.maxBoreMm).toBeCloseTo(92, 9);
+  const result = scaleRocket(tree, 2, { mountChoices: { mount: { boreMm: 75 } } });
+  expect(result.needsAttention).toBe(false);
 });

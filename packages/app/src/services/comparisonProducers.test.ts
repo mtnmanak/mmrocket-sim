@@ -853,7 +853,7 @@ async function scale(units: UnitSelection, delta: number) {
       }))));
       act(() => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
       const text = host.textContent ?? '';
-      const match = text.match(/A ([\d.]+ (?:mm|in) \([\d.]+ (?:mm|in)\)) mount does not fit inside the\s+tube around it once scaled — at most (.+?) does\./);
+      const match = text.match(/A ([\d.]+ (?:mm|in) \([\d.]+ (?:mm|in)\)) mount does not fit inside the\s+part around it once scaled — at most (.+?) does\./);
       host.dataset.result = text.includes('mount is just over') ? text.match(/The mount is just over.+?maximum bore/)![0] : match ? match[1] + ' > ' + match[2] : '';
     } finally { act(() => root.unmount()); }
     host.textContent = host.dataset.result!;
@@ -1096,9 +1096,13 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W2O O6 inserts the shared motor-picker label between two existing
     // "instead" phrases. Each JSX fragment is counted separately. This is
     // control guidance without a numeric comparison (PropertyPanel.statedWeight).
-    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 2,
-    // W2-t shares the same noticeEqual call across both profile formats (10 to 9).
-    // railNeeded.test covers slowing and gapped rebounds, legacy search, and invalid order.
+    // W3H S4a-9 displays the flown waist on an unrepaired button and reports
+    // coupled corrections in the chosen units. PropertyPanel.limits pins the
+    // companion height adjustment when a user shortens a button.
+    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 4,
+    // W2H S7b-12 checks ordered on-guide travel and the clipped guide end.
+    // W2-t shares the same noticeEqual call across both profile formats.
+    // railNeeded.test covers invalid order, the clipped end and first-passage rebounds.
     'services/railNeeded.ts': reviewedCensus.app['services/railNeeded.ts'],
     // W1C S7a-11: use each carrying branch's recorded time boundary to label
     // any later curve-based projection. The lone-burn test splits at the branch
@@ -1214,7 +1218,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/noteExplanations.ts': 53,
     'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
-    'tree/sanitize.ts': reviewedCensus.app['tree/sanitize.ts'] + 1,
+    // W3H S4a-g3 reuses the unit-aware limit text for restored and edited
+    // rail-button dimensions. numericFieldRules.test pins both paths at the bounds.
+    'tree/sanitize.ts': reviewedCensus.app['tree/sanitize.ts'] + 3,
     // UI r2: small-alpha display precision belongs only to Flight loads.
     // The 1e-6 rad floor is display-only; no flight threshold is changed.
     // FlightLoadStats tests cover drift and small nonzero angles in both units.

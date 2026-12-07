@@ -224,6 +224,17 @@ it('H1 keeps a panned target when a part length changes', () => {
   expect((r3fState as ReturnType<typeof fakeRenderer>).camera.position.x).toBeCloseTo(before.x + 0.055, 12);
 });
 
+it('discloses a zero-length camera shroud in the 3D view without selecting it', () => {
+  const tree = structuredClone(TREE);
+  tree.components[0]!.children![1]!.children = [
+    { type: 'fairing', id: 'camera', name: 'Camera plate', length: 0, width: 0.025, height: 0.02 },
+  ];
+  act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} /></PrefsProvider>));
+  expect(host.querySelector('[role="status"]')?.textContent).toMatch(/Camera plate.*zero length.*omitted.*mass and drag/);
+  act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} hiddenIds={new Set(['b1'])} /></PrefsProvider>));
+  expect(host.textContent).not.toContain('has zero length');
+});
+
 it.each(['canvas', 'controls', 'both'])('H1 centres a replacement arriving before %s is ready', (delayed) => {
   canvasReady = delayed === 'controls';
   controlsReady = delayed === 'canvas';

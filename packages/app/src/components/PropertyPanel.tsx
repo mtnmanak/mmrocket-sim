@@ -30,17 +30,16 @@ import {
   protuberanceExplicitCd, protuberanceFrontalArea, suppressingAncestor, updateNode,
 } from '../tree/treeModel.js';
 import { anchorStarts, axialLength, offsetForStart, positionOf, snapStart, startFromPosition } from '../tree/position.js';
-import { filletMaterialPatch, numericFieldRules } from '../tree/numericFieldRules.js';
+import { effectiveRailButtonHeights, filletMaterialPatch, numericFieldRules, RAIL_BUTTON_DIMENSIONS, railButtonCoupledBounds, railButtonDimensionEdit } from '../tree/numericFieldRules.js';
 import { finSnapAngles } from '../tree/mountAngle.js';
 import { shroudEnds } from '../tree/shroud.js';
 import { drawnRadius } from '../tree/schematicLayout.js';
 import { resolveTransitionRadii } from '../tree/transitionRadii.js';
-import { finMeshOmissionNotice, shroudWidthNotice } from '../services/meshExportNotes.js';
+import { finMeshOmissionNotice, shroudLengthOmissionNotice, shroudWidthNotice } from '../services/meshExportNotes.js';
 import { finTabFit, shoulderFit } from '../tree/fitHelpers.js';
 import { ventLimit } from '../tree/canopyVent.js';
 import { num, numOpt } from '../tree/nodeNum.js';
 import { lineInstanceCount } from '../tree/counts.js';
-import { effectiveRailButtonHeights } from '../tree/numericFieldRules.js';
 import { isChunkLoadError } from './View3DBoundary.js';
 import { CHUNK_LOAD_GUIDANCE } from '../services/lazyLoadFailure.js';
 import { KERNEL_DEFAULT_MATERIALS, kernelDefault, kernelNum } from '../tree/kernelDefaults.js';
@@ -848,6 +847,10 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   const rowName = row ? `${row.manufacturer} ${row.partNo}` : `${linkMfr} ${linkPartNo ?? ''}`.trim();
   // What Detach did, for WHICH part — scoped like the preset note above.
   const [detachNoteFor, setDetachNoteFor] = useState<{ id: string | undefined; text: string } | null>(null);
+  const [railButtonNoteFor, setRailButtonNoteFor] = useState<{ values: ComponentNode; text: string } | null>(null);
+  // Undo can restore different dimensions on the same selected button.
+  const railButtonNote = railButtonNoteFor !== null && railButtonNoteFor.values.id === node.id
+    && RAIL_BUTTON_DIMENSIONS.every(key => node[key] === railButtonNoteFor.values[key]) ? railButtonNoteFor.text : null;
   const detachNote = detachNoteFor !== null && detachNoteFor.id === node.id ? detachNoteFor.text : null;
   /**
    * Tier (c)'s Detach: the link goes, through one ordinary tree edit (so one
@@ -871,8 +874,10 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
    * the ceiling the spill-hole box applies (tree/canopyVent.ts).
    */
   const limitCatalogue = (patch: Partial<ComponentNode>): Partial<ComponentNode> => {
-    const out = limitPatch(node, patch);
+    const notes: string[] | undefined = node.type === 'railbutton' && railButtonDimensionEdit(patch) ? [] : undefined;
+    const out = limitPatch(node, patch, notes, prefs.units);
     const next = { ...node, ...out };
+    if (notes) setRailButtonNoteFor(notes.length ? { values: next, text: notes.join(' ') } : null);
     const vent = next['spillHoleDiameter'];
     const cap = typeof vent === 'number' && node.type === 'parachute' ? ventLimit(next)?.maxHole : undefined;
     return cap !== undefined && (vent as number) > cap ? { ...out, spillHoleDiameter: cap } : out;
@@ -1129,7 +1134,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
     // the .ork reader and writer do, and it is that value the rocket is flying.
     // Same idiom as the shape-parameter default above.
     if (node.type === 'railbutton' && raw === undefined) {
-      const dflt = RAILBUTTON_DEFAULTS[f.key];
+      const dflt = f.key === 'innerDiameter'
+        ? Math.min(RAILBUTTON_DEFAULTS['innerDiameter']!, railButtonCoupledBounds(node).innerDiameter)
+        : RAILBUTTON_DEFAULTS[f.key];
       if (dflt !== undefined) {
         autoValue = toDisplay(dflt);
         autoPlaceholder = `default: ${fmtSig(autoValue, 3, 3)}`;
@@ -1158,7 +1165,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
     // Keep the exact rail-button floor: NumField recognizes its displayed
     // minimum and focus seed without admitting other below-minimum drafts.
     const minUi = f.unit === 'count' ? (f.smin ?? 1)
-      : node.type === 'railbutton' && f.key === 'totalHeight' && limit
+      : ((node.type === 'railbutton' && f.key === 'totalHeight') || f.key === 'radialPosition') && limit
         ? toDisplay(limit.hmin) : undefined;
 
     const label = asDiameter
@@ -1312,8 +1319,10 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           // (FieldDef.optional).
           nullable={f.optional === true}
           onCommit={(v) => {
-            if (v === null) onPatch({ [f.key]: undefined });
-            else commit(v);
+            if (v === null) {
+              const clear = { [f.key]: undefined };
+              onPatch(node.type === 'railbutton' ? limitCatalogue(clear) : clear);
+            } else commit(v);
           }}
         />
         {catalogueChip}
@@ -2012,7 +2021,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         const flat = Math.max(0, W) * Math.max(0, H);
         const drawnParent = drawnFairingParent;
         const bodyR = drawnParent && drawnParent !== 'stage' ? drawnRadius(drawnParent) : 0;
-        const widthNotice = shroudWidthNotice(node, bodyR, prefs.units);
+        const meshNotice = shroudLengthOmissionNotice(node) ?? shroudWidthNotice(node, bodyR, prefs.units);
         const crescent = area - flat;
         const body = panelBody!;
         const followsBody = body.measured && Number.isFinite(body.withBase) && body.withBase > 1e-9;
@@ -2026,7 +2035,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         const cdBlocker = fairingCdBlocker;
         return (
           <p className="comp-stats" style={{ marginTop: 6 }}>
-            {widthNotice && <><strong>{widthNotice}</strong><br /></>}
+            {meshNotice && <><strong>{meshNotice}</strong><br /></>}
             {noticeQuantity('area', area, prefs.units)} frontal
             {' × '}Cd {fairingCd(node).toFixed(3)}
             {' = '}<strong>+{deliveredFairingCd.toFixed(5)}</strong> on the
@@ -2338,9 +2347,20 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
 
       {node.type === 'railbutton' && (() => {
         const effective = effectiveRailButtonHeights(node);
-        return !noticeEqual(effective.total, num(node, 'totalHeight', 0.0097))
-          || !noticeEqual(effective.base, num(node, 'baseHeight', 0.002)) || !noticeEqual(effective.flange, num(node, 'flangeHeight', 0.002))
-          ? <p className="hint">The simulation uses total height {noticeQuantity('length', effective.total, prefs.units)}, base height {noticeQuantity('length', effective.base, prefs.units)} and flange height {noticeQuantity('length', effective.flange, prefs.units)}. The stored dimensions conflict; the drawing uses the stored dimensions, so check these fields before flying.</p> : null;
+        const waist = numOpt(node, 'innerDiameter');
+        const maxWaist = railButtonCoupledBounds(node).innerDiameter;
+        const heightsConflict = !noticeEqual(effective.total, num(node, 'totalHeight', 0.0097))
+          || !noticeEqual(effective.base, num(node, 'baseHeight', 0.002)) || !noticeEqual(effective.flange, num(node, 'flangeHeight', 0.002));
+        const waistConflict = waist !== undefined && waist > maxWaist && !noticeEqual(waist, maxWaist);
+        return <>
+          <div role="status">{railButtonNote && <p className="hint">{railButtonNote}</p>}</div>
+          {(heightsConflict || waistConflict) && <p className="hint">
+            The stored dimensions conflict.{' '}
+            {heightsConflict && <>The simulation uses total height {noticeQuantity('length', effective.total, prefs.units)}, base height {noticeQuantity('length', effective.base, prefs.units)} and flange height {noticeQuantity('length', effective.flange, prefs.units)}.{' '}</>}
+            {waistConflict && <>The simulation uses a waist diameter of {noticeQuantity('length', maxWaist, prefs.units)}.{' '}</>}
+            Check these fields before flying.
+          </p>}
+        </>;
       })()}
       {positionable && (
         <div style={{ marginTop: 10 }}>

@@ -14,6 +14,22 @@ export function effectiveRailButtonHeights(node: ComponentNode) {
   return { total, base, flange };
 }
 
+export const RAIL_BUTTON_COUPLED_FIELDS = ['baseHeight', 'flangeHeight', 'innerDiameter'] as const;
+export const RAIL_BUTTON_DIMENSIONS = ['totalHeight', 'outerDiameter', ...RAIL_BUTTON_COUPLED_FIELDS] as const;
+
+export function railButtonDimensionEdit(patch: Partial<ComponentNode>): boolean {
+  return RAIL_BUTTON_DIMENSIONS.some(key => Object.hasOwn(patch, key));
+}
+
+export function railButtonCoupledBounds(node: ComponentNode) {
+  const { total, base } = effectiveRailButtonHeights(node);
+  return {
+    baseHeight: total - 0.002,
+    flangeHeight: total - base,
+    innerDiameter: Math.max(0, num(node, 'outerDiameter', 0.0097)),
+  };
+}
+
 /**
  * Model limits in SI, independent of the panel's display units (audit
  * 2026-10-11, S3a-8). Typing, sliders and catalogue choices read one rule;
@@ -47,6 +63,10 @@ export function numericFieldRules(node: ComponentNode, field: FieldDef, tubeFinB
   if (node.type === 'parachute' && field.key === 'spillHoleDiameter') {
     const vent = ventLimit(node);
     if (vent) maxSi = vent.maxHole;
+  }
+  if (node.type === 'railbutton') {
+    const key = RAIL_BUTTON_COUPLED_FIELDS.find(key => key === field.key);
+    if (key) maxSi = railButtonCoupledBounds(node)[key];
   }
   return { maxSi, maxCount, autoRadiusSi, shapeDefault, limit };
 }

@@ -95,11 +95,16 @@ const CHAIN_TYPES = new Set(['nosecone', 'bodytube', 'transition']);
  */
 export function drawnSpan(n: ComponentNode): [number, number] {
   if (n.type === 'freeformfinset') {
-    const pts = (n['points'] as [number, number][] | undefined) ?? [];
-    if (!pts.length) return [0, 0.05];
-    const xs = pts.filter(p => Array.isArray(p) && Number.isFinite(p[0])).map(p => p[0]);
-    if (!xs.length) return [0, 0];
-    return [Math.min(...xs), Math.max(...xs)];
+    const pts = n['points'];
+    if (!Array.isArray(pts) || !pts.length) return [0, 0.05];
+    let fore = Infinity;
+    let aft = -Infinity;
+    for (const p of pts) {
+      if (!Array.isArray(p) || !Number.isFinite(p[0])) continue;
+      fore = Math.min(fore, p[0]);
+      aft = Math.max(aft, p[0]);
+    }
+    return fore === Infinity ? [0, 0] : [fore, aft];
   }
   if (n.type === 'trapezoidfinset') {
     // The kernel bridge's defaults for absent keys (tree/kernelDefaults.ts).

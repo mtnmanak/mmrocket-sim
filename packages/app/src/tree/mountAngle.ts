@@ -19,6 +19,7 @@ import { lookupTable } from '../services/xmlUtil.js';
 import { enclosesArea } from './polygon.js';
 import { finOnMount, flatMount, profileMount } from './finRoot.js';
 import { finPlanformPoints } from './finPlanform.js';
+import { MAX_FIN_OUTLINE_POINTS } from './finOutline.js';
 import { tubeFinRadius, tubeFinWall } from './tubefins.js';
 import { noseEnds } from './tailCone.js';
 import { displayTransitionEnds, resolveTransitionRadii } from './transitionRadii.js';
@@ -41,7 +42,7 @@ import { displayTransitionEnds, resolveTransitionRadii } from './transitionRadii
 
 function freeformPoints(n: ComponentNode): readonly (readonly [number, number])[] | null {
   const points = n['points'] ?? KERNEL_DEFAULT_FIN_POINTS;
-  if (!(kernelNum(n, 'thickness') > 0) || !Array.isArray(points) || points.length < 3
+  if (!(kernelNum(n, 'thickness') > 0) || !Array.isArray(points) || points.length < 3 || points.length > MAX_FIN_OUTLINE_POINTS
     || !points.every(p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return null;
   return points;
 }

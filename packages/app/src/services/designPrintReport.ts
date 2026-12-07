@@ -70,9 +70,17 @@ export function designPrintHtml(input: DesignPrintInput): string {
     const finDimensions: string[] = [];
     if (n?.type === 'freeformfinset') {
       const points = kernelFinPoints(finOutline(n).map(({ x, y }) => [x, y]));
+      let fore = Infinity;
+      let aft = -Infinity;
+      let span = -Infinity;
+      for (const [x, y] of points) {
+        fore = Math.min(fore, x);
+        aft = Math.max(aft, x);
+        span = Math.max(span, y);
+      }
       finDimensions.push(`Root chord: ${val('length', finRootChord({ ...n, points }), 3)}`,
-        `Span from root: ${val('length', Math.max(...points.map(([, y]) => y)), 3)}`,
-        `Axial extent: ${val('length', Math.max(...points.map(([x]) => x)) - Math.min(...points.map(([x]) => x)), 3)}`);
+        `Span from root: ${val('length', span, 3)}`,
+        `Axial extent: ${val('length', aft - fore, 3)}`);
     }
     const ringDimensions: string[] = [];
     let ringCaution = '';

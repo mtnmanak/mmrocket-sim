@@ -220,7 +220,9 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
     if (n.type === 'freeformfinset') {
       const pts = n['points'];
       if (Array.isArray(pts) && pts.length > 0) {
-        return Math.max(0, ...pts.map((p) => (Array.isArray(p) ? Number(p[1]) || 0 : 0)));
+        let span = 0;
+        for (const p of pts) if (Array.isArray(p)) span = Math.max(span, Number(p[1]) || 0);
+        return span;
       }
     }
     // Tube fins reach one tube diameter above the body surface.
@@ -922,7 +924,8 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
           // with the property panel printing the kernel's station beside it.
           // finCutOutline (solidMesh.ts:372) and the printed template
           // (finTemplate.ts) both use the kernel's definition too.
-          const chord = Math.max(...raw.map((p) => p[0]));
+          let chord = -Infinity;
+          for (const [x] of raw) chord = Math.max(chord, x);
           const tabChord = Math.max(0, raw[raw.length - 1]![0]);
           const start = axialStart(child, axialLength(child), pStart, pLen);
           // On its mount the way the kernel attaches it (tree/finRoot.ts): y = 0
@@ -937,10 +940,14 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
           // of a far fin near the thin end rather than ever drawing one over
           // the body), its lowest a near fin's lowest root. One radius on a
           // body tube.
-          const rootRs = root.map(([, y]) => r0 + y);
-          const wallR = Math.max(...rootRs);
-          const rootR = Math.min(...rootRs);
-          const ymax = Math.max(0, ...outline.map((p) => p[1]));
+          let wallR = -Infinity;
+          let rootR = Infinity;
+          for (const [, y] of root) {
+            wallR = Math.max(wallR, r0 + y);
+            rootR = Math.min(rootR, r0 + y);
+          }
+          let ymax = 0;
+          for (const [, y] of outline) ymax = Math.max(ymax, y);
           const reach = r0 + ymax;
           // Whether any corner of the projected outline clears the body AT ITS
           // OWN STATION. On a body tube that is the tip against the tube radius,

@@ -32,6 +32,16 @@ const input = { tree, info, units: IMPERIAL_UNITS, radiusMode: 'diameter' as con
   stabilityUnit: 'both' as const, withMotors: true, appVersion: 'test', run, changedSince: ['the design'], };
 function doc(html: string) { return new DOMParser().parseFromString(html, 'text/html').body; }
 
+it('prints extent figures for a retained oversized freeform outline', () => {
+  const points = [[0, 0], ...Array.from({ length: 139_999 }, (_, i) => [0.01 + i / 140_001 * 0.05, 0.04]), [0.08, 0]];
+  const fin: ComponentNode = { type: 'freeformfinset', id: 'fin', name: 'Retained fin', points };
+  const design: RocketTree = { components: [{ type: 'stage', children: [
+    { type: 'bodytube', id: 'body', outerRadius: 0.027, length: 0.2, children: [fin] },
+  ] }] };
+  const body = doc(designPrintHtml({ ...input, tree: design, units: INITIAL_UNITS }));
+  expect(body.textContent).toMatch(/Retained fin.*Span from root: 40 mm.*Axial extent: 80 mm/s);
+});
+
 it.each([
   [{ batch: true, batchLoadoutUnavailable: true }, 'Per-mount delays unavailable'],
   [{ completeMotorCount: true }, 'Delay unavailable'],

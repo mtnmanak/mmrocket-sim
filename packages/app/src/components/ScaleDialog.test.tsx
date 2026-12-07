@@ -718,6 +718,63 @@ describe('ScaleDialog', () => {
       expect(applyButton().disabled).toBe(false);
     });
 
+    it('blocks an off-axis snap whose tube would hit the scaled airframe wall', async () => {
+      const design = tree();
+      const airframe = findNode(design, 'b')!;
+      airframe['outerRadius'] = 0.027;
+      airframe['thickness'] = 0.001;
+      const mount = findNode(design, 'm')!;
+      mount['outerRadius'] = 0.0145;
+      mount['thickness'] = 0.001;
+      mount['radialPosition'] = 0.013;
+      await render({}, design);
+      type(numberInputs()[0]!, '1.99');
+      act(() => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+      expect([...mountSelect().options].find(o => o.value === 'c54')?.disabled).toBe(true);
+      expect(applyButton().disabled).toBe(true);
+      act(() => applyButton().click());
+      expect(applied).toBeNull();
+      pick(mountSelect(), 'c38');
+      expect(applyButton().disabled).toBe(false);
+      act(() => applyButton().click());
+      expect(mountOf(applied!)['outerRadius']).toBeCloseTo(0.019 + 0.00199, 12);
+    });
+
+    it('offers only mount sizes that fit the imported transition around it', async () => {
+      const design = tree();
+      const airframe = findNode(design, 'b')!;
+      airframe.type = 'transition';
+      airframe['foreRadius'] = 0.025;
+      airframe['aftRadius'] = 0.025;
+      airframe['thickness'] = 0.001;
+      findNode(design, 'm')!['thickness'] = 0.001;
+      await render({}, design);
+      const option = (value: string) => [...mountSelect().options].find(o => o.value === value)!;
+      expect(option('c98').disabled).toBe(true);
+      expect(option('c75').disabled).toBe(false);
+      expect(text()).not.toContain('Available bore is unknown');
+      pick(mountSelect(), 'c75');
+      act(() => applyButton().click());
+      expect(mountOf(applied!)['outerRadius']).toBeCloseTo(0.0375 + 0.002, 12);
+    });
+
+    it('refuses a 75 mm mount bore when its outer wall crosses the aft shoulder', async () => {
+      const design = tree();
+      const airframe = findNode(design, 'b')!;
+      Object.assign(airframe, { type: 'transition', length: 0.2, foreRadius: 0.025, aftRadius: 0.025,
+        thickness: 0.001, aftShoulderLength: 0.04, aftShoulderRadius: 0.02, aftShoulderThickness: 0.001 });
+      Object.assign(findNode(design, 'm')!, { length: 0.04, thickness: 0.001, position: { method: 'top', offset: 0.18 } });
+      await render({}, design);
+      expect([...mountSelect().options].find(o => o.value === 'c75')?.disabled).toBe(true);
+      pick(mountSelect(), 'custom');
+      type(customBore(), '71');
+      expect(customBore().getAttribute('aria-invalid')).toBeNull();
+      type(customBore(), '75');
+      expect(customBore().getAttribute('aria-invalid')).toBe('true');
+      act(() => applyButton().click());
+      expect(mountOf(applied!)['outerRadius']).toBeCloseTo(0.0375, 12);
+    });
+
     it('inside a SOLID tube no size fits, and Custom… resizes nothing', async () => {
       // A tube ticked Solid (filled) has no bore, so there is no room around
       // the mount. It read 0 less the mount's two walls, -3.2 mm at ×2: the
@@ -733,7 +790,7 @@ describe('ScaleDialog', () => {
       // Today's bore, 54.8 mm to the millimetre — marked invalid, chosen for nothing.
       expect(customBore().value).toBe('55');
       expect(customBore().getAttribute('aria-invalid')).toBe('true');
-      expect(text()).toContain('no size fits inside the tube around it, which is solid (filled)');
+      expect(text()).toContain('no size fits inside the part around it, which is solid (filled)');
       expect(text()).not.toContain('mount you chose');
       expect(text()).not.toMatch(/-\d[\d.]* mm/);
       act(() => { applyButton().dispatchEvent(new MouseEvent('click', { bubbles: true })); });
@@ -747,7 +804,7 @@ describe('ScaleDialog', () => {
       await render({}, solid);
       act(() => { host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
       expect(applyButton().disabled).toBe(true);
-      expect(text()).toContain('that tube is solid (filled), so no size does. Choose the scaled size.');
+      expect(text()).toContain('that part is solid (filled), so no size does. Choose the scaled size.');
       expect(text()).not.toMatch(/-\d[\d.]* mm/);
       pick(mountSelect(), 'scaled');
       expect(applyButton().disabled).toBe(false);
@@ -894,7 +951,7 @@ it.each(['mm', 'in'])('keeps a close mount overflow ordered in both systems (%s)
     expect([...refusal[1]!.matchAll(/[0-9.]+ (?:mm|in)/g)]).toHaveLength(2);
     return;
   }
-  const refusal = text().match(/A ([\d.]+ (?:mm|in) \([\d.]+ (?:mm|in)\)) mount does not fit inside the\s+tube around it once scaled — at most (.+?) does\./)!;
+  const refusal = text().match(/A ([\d.]+ (?:mm|in) \([\d.]+ (?:mm|in)\)) mount does not fit inside the\s+part around it once scaled — at most (.+?) does\./)!;
   expect(refusal).not.toBeNull();
   const nums = refusal.slice(1).map(s => [...s.matchAll(/([0-9.]+) (?:mm|in)/g)].map(m => Number(m[1])));
   expect(nums[0]!.some((n,i)=>n>nums[1]![i]!)).toBe(true);

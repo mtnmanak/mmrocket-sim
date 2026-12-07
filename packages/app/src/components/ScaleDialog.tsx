@@ -192,9 +192,9 @@ export function ScaleDialog({
   };
 
   /**
-   * Whether a bore fits inside the tube around the mount once scaled (audit
-   * 2026-09-22) — see `MountPreview.maxBoreMm`, null where there is no tube to
-   * measure against. Nothing checked it before: a 380 mm custom bore
+   * Whether a bore fits inside the part around the mount once scaled (audit
+   * 2026-09-22) — see `MountPreview.maxBoreMm`, null where its bore is unknown.
+   * Nothing checked it before: a 380 mm custom bore
    * previewed as "resized" in a 98 mm rocket and applied a motor tube four
    * times the airframe's width.
    */
@@ -462,16 +462,16 @@ export function ScaleDialog({
                           )}</>
                       )}
                       {/* Why Apply is off: the size chosen (or snapped to) no
-                          longer fits the tube around it — `usable`. */}
+                          longer fits the part around it — `usable`. */}
                       {overflows(m) && (m.hardMaxBoreMm < (m.maxBoreMm ?? Infinity)
                         ? <> <strong>The chosen mount bore exceeds the property field's hard limit of {noticeQuantity('motorDimensions', m.hardMaxBoreMm / 1000, prefs.units)}. Choose a smaller bore.</strong></>
                         : m.maxBoreMm === 0
                         ? <> <strong>A {noticeQuantity('motorDimensions', m.finalBoreMm / 1000, prefs.units)} mount does not fit inside the
-                          tube around it once scaled — that tube {noRoomWhy(m)}, so no size does.</strong>
+                          part around it once scaled — that part {noRoomWhy(m)}, so no size does.</strong>
                           {' '}Choose the scaled size.</>
                         : <> <strong>{noticeComparison('motorDimensions', m.finalBoreMm / 1000, m.maxBoreMm! / 1000, prefs.units)[0].startsWith('just ')
-                          ? <>The mount is just over the {noticeQuantity('motorDimensions', m.maxBoreMm! / 1000, prefs.units)} maximum bore and does not fit inside the tube around it once scaled.</>
-                          : <>A {noticeQuantity('motorDimensions', m.finalBoreMm / 1000, prefs.units)} mount does not fit inside the tube around it once scaled — at most {noticeQuantity('motorDimensions', m.maxBoreMm! / 1000, prefs.units)} does.</>}</strong>
+                          ? <>The mount is just over the {noticeQuantity('motorDimensions', m.maxBoreMm! / 1000, prefs.units)} maximum bore and does not fit inside the part around it once scaled.</>
+                          : <>A {noticeQuantity('motorDimensions', m.finalBoreMm / 1000, prefs.units)} mount does not fit inside the part around it once scaled — at most {noticeQuantity('motorDimensions', m.maxBoreMm! / 1000, prefs.units)} does.</>}</strong>
                           {' '}Choose the scaled size or a smaller one.</>
                       )}
                       {m.choosable && (
@@ -529,11 +529,11 @@ export function ScaleDialog({
                               </span>
                               {' '}{prefs.units.motorDimensions}
                               {m.maxBoreMm !== null && (m.maxBoreMm === 0
-                                ? <> — no size fits inside the tube around it, which {noRoomWhy(m)}</>
+                                ? <> — no size fits inside the part around it, which {noRoomWhy(m)}</>
                                 // A sub-mm limit keeps full precision, so the figure shown is one
                                 // the custom-bore box accepts when typed (3 figures could round up past it).
                                 : <> — at most {noticeQuantity('motorDimensions', m.maxBoreMm / 1000, prefs.units,
-                                  m.maxBoreMm < 1 ? { digits: 12, otherDigits: 12 } : {})} fits inside the tube around it</>
+                                  m.maxBoreMm < 1 ? { digits: 12, otherDigits: 12 } : {})} fits inside the part around it</>
                               )}
                             </>
                           )}

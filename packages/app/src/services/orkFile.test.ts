@@ -1630,6 +1630,18 @@ describe('.ork round-trip preservation of data the app does not model yet', () =
     expect(xml).not.toContain('density="1420.0"');
   });
 
+  it.each([0.004, 0.006])('reopens a narrow rail button (%f m OD) with a blank waist without a caution', outerDiameter => {
+    const button: ComponentNode = { type: 'railbutton', outerDiameter };
+    const tree: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', length: 0.2, outerRadius: 0.025, thickness: 0.001, children: [button] },
+    ] }] };
+    const reopened = importOrk(exportOrk({ name: 'Narrow rail button', tree }));
+    expect(reopened.notes).toEqual([]);
+    const saved = flatten(reopened.tree.components).find(c => c.type === 'railbutton');
+    expect(saved).toMatchObject({ outerDiameter, innerDiameter: outerDiameter });
+    expect(button['innerDiameter']).toBeUndefined();
+  });
+
   it('tells the user what is preserved-but-not-simulated rather than staying silent', () => {
     const r = importOrk(withExtras);
     expect(r.notes.join(' ')).toMatch(/multiple instances/i);
