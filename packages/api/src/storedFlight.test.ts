@@ -149,7 +149,9 @@ describe('API stored-flight omission: same import and flight as main, without th
     bytes[at] = 0xe9; // Latin-1 é: not UTF-8, and no declared encoding names it.
     const { baseline, changed, changedDom } = await both(h => h.simulateFile(bytes, 'latin.ork', API_OPTIONS), true);
     expect(withoutTiming(changed)).toEqual(withoutTiming(baseline));
-    expect(JSON.stringify(changed.importNote)).toMatch(/encod/i);
+    // The decoding note survives omission. Since v0.228 (W2L) a file that declares UTF-8 says so: 'could not be read and
+    // was replaced while reading it as UTF-8'; an undeclared one still says it does not name its encoding.
+    expect(JSON.stringify(changed.importNote)).toMatch(/could not be read and was replaced (while reading it as UTF-8|— it is not UTF-8)/);
     expect(changedDom.join('')).not.toContain('<datapoint');
   });
 
