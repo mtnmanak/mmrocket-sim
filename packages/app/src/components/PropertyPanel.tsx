@@ -7,7 +7,7 @@ import { PaperTemplateButton } from './PaperTemplateButton.js';
 import { PAPER_TEMPLATE_TYPES } from '../services/paperTemplates.js';
 import { MotorLengthField } from './MotorLengthField.js';
 import { motorLengthLimit } from '../tree/motorLength.js';
-import { estimateMotorRoom, noBoreReason } from '../tree/motorRoom.js';
+import { measureMotorRoom, noBoreReason } from '../tree/motorRoom.js';
 import { DesignFlightSetting, DesignNozzleSetting, type DesignFlightContext } from './DesignFlightSetting.js';
 
 /** Shown read-only by DesignFlightSetting, at the event field's place. */
@@ -61,7 +61,7 @@ import { centeringRingBore, componentSolid, finPrintShape, ringOuterRadius, unus
 import { finSectionLaw, type FinSectionLaw } from '../tree/finSection.js';
 import { finSectionFlatReason } from '../tree/finChords.js';
 import { finOutlineProblem } from '../tree/finOutline.js';
-import { finRootChord, finTabSpan } from '../tree/finTab.js';
+import { finRootChord, finTabClipsLength, finTabSpan } from '../tree/finTab.js';
 import { massObjectParentRadius, solidContextFor } from '../tree/solidContext.js';
 import { componentDxf, DXF_CUTTABLE, DXF_MIME, dxfUnitFor, dxfUnitWord } from '../services/dxfExport.js';
 import { buildPrintPack, printOffer, SINGLE_BUTTON, ZIP_MIME } from '../services/printPack.js';
@@ -942,7 +942,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   const presetParentRadius = useMemo(() => showPresets && node.type === 'parachute' && node.id
     ? massObjectParentRadius(tree, node.id) : undefined, [tree, node.id, node.type, showPresets]);
   const motorRoom = useMemo(() => node['motorMount'] === true && node.id
-    && FIELDS[node.type]?.some(f => f.key === 'maxMotorLength') ? estimateMotorRoom(tree, node.id) : null, [tree, node]);
+    && FIELDS[node.type]?.some(f => f.key === 'maxMotorLength') ? measureMotorRoom(tree, node.id) : null, [tree, node]);
   const tabFit = useMemo(() => (node.type === 'trapezoidfinset' || node.type === 'freeformfinset'
     || node.type === 'ellipticalfinset') ? finTabFit(node, parent) : null, [node, parent]);
   const wrapTube = node.type === 'bodytube' ? node
@@ -1081,7 +1081,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
     return {
       ...targets,
       inlineTitle: `Put this in line with the nearest fin (${show(targets.inline)}). A camera shroud here has the fin in shot, and puts that fin in a wake the app does not model; a rail button here fouls the rail.`,
-      betweenTitle: `Put this midway between two fins (${show(targets.between)}) — clear of both.`,
+      betweenTitle: targets.between === null ? undefined
+        : `Put this midway between two fins (${show(targets.between)}).`,
     };
   }, [tree, node, parent, prefs.units.angle]);
 
@@ -1286,10 +1287,12 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               ▲ on a fin
             </button>
             {' '}
-            <button className="finish-all-btn" title={snapTargets.betweenTitle}
-              onClick={() => onPatch({ angleOffset: snapTargets.between })}>
-              ⟂ between fins
-            </button>
+            {snapTargets.between !== null && (
+              <button className="finish-all-btn" title={snapTargets.betweenTitle}
+                onClick={() => onPatch({ angleOffset: snapTargets.between })}>
+                ⟂ between fins
+              </button>
+            )}
           </div>
         ) : fieldLabel}
         <NumField
@@ -2058,6 +2061,14 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         );
       })()}
 
+      {(node.type === 'trapezoidfinset' || node.type === 'freeformfinset' || node.type === 'ellipticalfinset')
+        && finTabClipsLength(node) && (
+        <p className="muted">
+          The fin tab extends past the root chord. The schematic, fin template, DXF and STL show only the portion
+          along the root. The calculated fin mass and centre of gravity still count the entered tab length (a mass or CG override replaces them).
+        </p>
+      )}
+
       {(node.type === 'trapezoidfinset' || node.type === 'freeformfinset'
         || node.type === 'ellipticalfinset') && (() => {
         // Tab depth to the motor tube, or the wall; a new tab 60 % of the root
@@ -2069,8 +2080,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             className="file-btn"
             style={{ marginTop: 6 }}
             title={tab.toMount
-              ? `Set tab depth to reach the motor tube (${lenToUi(tab.depth)} ${lengthSym})`
-              : `No motor tube found — set tab depth to the tube wall (${lenToUi(tab.depth)} ${lengthSym})`}
+              ? `Set the estimated tab depth for the fitted tube (${lenToUi(tab.depth)} ${lengthSym})`
+              : `No reachable tube at the tab. Set tab depth to the body tube wall (${lenToUi(tab.depth)} ${lengthSym})`}
             onClick={() => onPatch(tab.patch)}
           >
             Fit tab to motor tube

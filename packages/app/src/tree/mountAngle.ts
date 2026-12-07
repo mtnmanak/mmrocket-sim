@@ -21,6 +21,7 @@ import { finOnMount, flatMount, profileMount } from './finRoot.js';
 import { finPlanformPoints } from './finPlanform.js';
 import { tubeFinRadius, tubeFinWall } from './tubefins.js';
 import { noseEnds } from './tailCone.js';
+import { isConformal, shroudHalfWidth } from './shroud.js';
 import { displayTransitionEnds, resolveTransitionRadii } from './transitionRadii.js';
 
 /**
@@ -232,12 +233,10 @@ function parentsAmong(members: ComponentNode[]): Map<ComponentNode, ComponentNod
 
 interface FinClock { count: number; rotation: number }
 
-function anglesForFins(clocks: FinClock[], between = false): number[] {
+function anglesForFins(clocks: FinClock[]): number[] {
   const out: number[] = [];
   for (const { count, rotation } of clocks) {
-    // A single fin's only midpoint is opposite the fin.
-    const offset = between ? 1 : 0;
-    for (let i = 0; i < count; i++) out.push(reducePi(rotation + ((2 * i + offset) * Math.PI) / count));
+    for (let i = 0; i < count; i++) out.push(reducePi(rotation + (2 * Math.PI * i) / count));
   }
   return out;
 }
@@ -266,26 +265,20 @@ export function finAnglesOn(parent: ComponentNode): number[] {
   return finAnglesAmong([parent, ...parent.children ?? []]);
 }
 
-/**
- * Midway between each adjacent pair of fins, for every fin set on the parent —
- * **minus any midpoint that lands on a DIFFERENT set's fin.**
- *
- * That subtraction is the whole point on a rocket with two fin sets on one
- * tube, which is a real build (a canard set ahead of the main set). Midpoints
- * computed per set in isolation are midway between *that* set's fins and can be
- * exactly on another set's, so "between fins" would put the camera straight
- * behind a canard. If every midpoint is spoken for, the un-filtered list comes
- * back rather than nothing — a button that does something imperfect beats a
- * button that does nothing.
- */
+/** Midpoints of the clear angular gaps in the combined fin arrangement. */
 export function betweenFinAnglesAmong(members: ComponentNode[]): number[] {
-  const clocks = finClocksAmong(members);
-  return clearMidpoints(anglesForFins(clocks, true), anglesForFins(clocks));
+  return clearMidpoints(finAnglesAmong(members));
 }
 
-function clearMidpoints(midpoints: number[], fins: number[], compare?: () => boolean): number[] {
-  const clear = midpoints.filter(m => fins.every(f => (!compare || compare()) && angleGap(m, f) > IN_LINE_TOLERANCE));
-  return clear.length ? clear : midpoints;
+function clearMidpoints(fins: number[]): number[] {
+  const angles = [...new Set(fins)].sort((a, b) => a - b);
+  const clear: number[] = [];
+  for (let i = 0; i < angles.length; i++) {
+    const a = angles[i]!;
+    const b = angles[i + 1] ?? angles[0]! + 2 * Math.PI;
+    if (b - a > 2 * IN_LINE_TOLERANCE + 1e-12) clear.push(reducePi((a + b) / 2));
+  }
+  return clear;
 }
 
 /** TEST-ONLY, for the same reason as {@link finAnglesOn} above. */
@@ -305,7 +298,7 @@ export function nearestAngle(candidates: number[], from: number): number | null 
 }
 
 /** Snap in the selected part's local clock, using its first copy when repeated. */
-export function finSnapAngles(tree: RocketTree, id: string, from: number): { inline: number; between: number } | null {
+export function finSnapAngles(tree: RocketTree, id: string, from: number): { inline: number; between: number | null } | null {
   const frames = [resolveTransitionRadii(tree).components];
   const budget = warningBudget(() => 0);
   while (frames.length) {
@@ -323,11 +316,9 @@ export function finSnapAngles(tree: RocketTree, id: string, from: number): { inl
     mark(selected.node.children ?? []);
     const clocks = members.filter(({ node, parent }) => !own.has(node) && isFinSet(node, parent))
       .map(({ node, roll }) => ({ count: finCountOf(node), rotation: roll - selected.roll + num(node, 'rotation', 0) }));
-    const fins = [...new Set(anglesForFins(clocks))];
-    const midpoints = [...new Set(anglesForFins(clocks, true))];
+    const fins = anglesForFins(clocks);
     const inline = nearestAngle(fins, from);
-    const between = nearestAngle(clearMidpoints(midpoints, fins, budget.compare), from);
-    return budget.limited || inline === null || between === null ? null : { inline, between };
+    return inline === null ? null : { inline, between: nearestAngle(clearMidpoints(fins), from) };
   }
   return null;
 }
@@ -450,7 +441,8 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
     const frame = {
       buttons: [] as RailButton[],
       fins: [] as RailFin[],
-      others: [] as { angle: number; name: string; id: string }[],
+      others: [] as { angle: number; name: string; id: string; halfAngle: number;
+        section?: { top: number; halfWidth: number } }[],
     };
     const { members, offAxis } = collectSharedAxisFrame(roots, budget.compare);
     if (budget.limited) return;
@@ -472,12 +464,24 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
         } else if (SURFACE.has(n.type as string)) {
           const base = roll + num(n, 'angleOffset', 0);
           const c = isAssembly(n.type) ? assemblyInstanceCount(n) : 1;
+          let halfAngle = 0;
+          let section: { top: number; halfWidth: number } | undefined;
+          const fairing = n.type === 'fairing';
+          if (radius > 0 && (fairing || (n.type as string) === 'protuberance')) {
+            const conformal = fairing && isConformal(n);
+            const width = kernelNum(n, 'width');
+            const halfWidth = fairing ? shroudHalfWidth(radius, width, conformal) : width / 2;
+            halfAngle = conformal ? Math.asin(halfWidth / radius) : Math.atan2(halfWidth, radius);
+            section = { top: radius + kernelNum(n, 'height'), halfWidth };
+          }
           for (let i = 0; i < c; i++) {
             if (!budget.compare()) return;
             frame.others.push({
               angle: reducePi(base + (2 * Math.PI * i) / c),
               name: nameOf(n, SURFACE_NAME[n.type as string] ?? n.type),
               id: n.id ?? '',
+              halfAngle,
+              section,
             });
           }
         }
@@ -504,9 +508,19 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
       for (const o of frame.others) {
         if (!budget.compare()) return;
         const g = angleGap(b.angle, o.angle);
-        if (g <= IN_LINE_TOLERANCE) {
+        const inline = g <= IN_LINE_TOLERANCE;
+        if (inline || g <= o.halfAngle) {
+          if (!inline && o.section) {
+            // Beyond the rail's in-line allowance, the ray must reach the button radius.
+            const { top, halfWidth } = o.section;
+            const reach = Math.min(top / Math.cos(g), halfWidth / Math.sin(g));
+            if (reach < b.radius - RADIAL_TOLERANCE_M) continue;
+          }
           if (!budget.report(b.name, o.name)) return;
-          addFinding({ text: `“${noteField(b.name)}” at ${deg(b.angle)} is in line with “${noteField(o.name)}” (${deg(g)} apart) — both sit on the rail's line.`,
+          const text = inline
+            ? `“${noteField(b.name)}” at ${deg(b.angle)} is in line with “${noteField(o.name)}” (${deg(g)} apart) — both sit on the rail's line.`
+            : `“${noteField(o.name)}” extends across the rail line of “${noteField(b.name)}” (${deg(g)} apart) — the part can foul the rail during launch.`;
+          addFinding({ text,
             parts: [{ id: b.id, name: b.name }, { id: o.id, name: o.name }] });
         }
       }

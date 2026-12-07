@@ -7,7 +7,7 @@ import { PropertyPanel } from './PropertyPanel.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { finSnapAngles } from '../tree/mountAngle.js';
 import { massObjectParentRadius } from '../tree/solidContext.js';
-import { estimateMotorRoom } from '../tree/motorRoom.js';
+import { measureMotorRoom } from '../tree/motorRoom.js';
 import { bodyDragReference, protuberanceCd, protuberanceDeliveredCd, suppressingAncestor, updateNode } from '../tree/treeModel.js';
 import { finTabFit } from '../tree/fitHelpers.js';
 import { tubeWrapGeometry } from '../services/tubeWrapGuide.js';
@@ -26,7 +26,7 @@ vi.mock('../tree/solidContext.js', async importOriginal => {
 });
 vi.mock('../tree/motorRoom.js', async importOriginal => {
   const real = await importOriginal<typeof import('../tree/motorRoom.js')>();
-  return { ...real, estimateMotorRoom: vi.fn(real.estimateMotorRoom) };
+  return { ...real, measureMotorRoom: vi.fn(real.measureMotorRoom) };
 });
 vi.mock('../tree/treeModel.js', async importOriginal => {
   const real = await importOriginal<typeof import('../tree/treeModel.js')>();
@@ -192,12 +192,12 @@ describe('A30-7 PropertyPanel render walks', () => {
     const tree = treeOf(tube([node]));
     show(tree, node);
     expect(host.textContent).toContain(`Room for ${noticeQuantity('motorDimensions', 0.5, INITIAL_UNITS)}`);
-    const before = vi.mocked(estimateMotorRoom).mock.calls.length;
+    const before = vi.mocked(measureMotorRoom).mock.calls.length;
     expect(before).toBeGreaterThan(0);
     rollTwice();
-    expect.soft(vi.mocked(estimateMotorRoom).mock.calls.length).toBe(before);
+    expect.soft(vi.mocked(measureMotorRoom).mock.calls.length).toBe(before);
     show(updateNode(tree, 'body', { length: 0.7 }), node);
-    expect(vi.mocked(estimateMotorRoom).mock.calls.length).toBeGreaterThan(before);
+    expect(vi.mocked(measureMotorRoom).mock.calls.length).toBeGreaterThan(before);
     expect(host.textContent).toContain(`Room for ${noticeQuantity('motorDimensions', 0.7, INITIAL_UNITS)}`);
     act(() => button('Estimate').click());
     expect(patches.at(-1)!.maxMotorLength).toBeCloseTo(0.7, 10);
@@ -209,17 +209,17 @@ describe('A30-7 PropertyPanel render walks', () => {
     const second = { ...node, id: 'second-mount', motorOverhang: 0.05 };
     const tree = treeOf(tube([node, second]));
     show(tree, { ...node, motorMount: false });
-    expect(estimateMotorRoom).not.toHaveBeenCalled();
+    expect(measureMotorRoom).not.toHaveBeenCalled();
     show(tree, node);
     act(() => button('Estimate').click());
     expect(patches.at(-1)!.maxMotorLength).toBeCloseTo(0.5, 10);
     show(tree, second);
     act(() => button('Estimate').click());
     expect(patches.at(-1)!.maxMotorLength).toBeCloseTo(0.55, 10);
-    const before = vi.mocked(estimateMotorRoom).mock.calls.length;
+    const before = vi.mocked(measureMotorRoom).mock.calls.length;
     // No Max motor length field exists for a chute, even with a stray flag.
     show(tree, { id: 'stray', type: 'parachute', motorMount: true });
-    expect(vi.mocked(estimateMotorRoom).mock.calls.length).toBe(before);
+    expect(vi.mocked(measureMotorRoom).mock.calls.length).toBe(before);
   });
 
   it('reuses the protuberance blocker walk on roll and refreshes after an ancestor-only override edit', () => {

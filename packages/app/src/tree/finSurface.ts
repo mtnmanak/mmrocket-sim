@@ -4,7 +4,7 @@ import {
   finMacFromOutline, finSectionLaw, finSectionSpec, sectionHalfThickness, sectionProfile,
   type FinSectionSpec,
 } from './finSection.js';
-import type { MountSurface } from './finRoot.js';
+import { cantedRootY, type MountSurface } from './finRoot.js';
 import { chordOutline, chordRatioStations, sectionChordProblem } from './finChords.js';
 
 /**
@@ -39,8 +39,8 @@ import { chordOutline, chordRatioStations, sectionChordProblem } from './finChor
  *    the slab is a closed shell of two rows of section samples: top and bottom
  *    skins at ±h, the LE and TE walls where the edge has height, and a cap at
  *    each row. Where two slabs share a row, the two caps are the same
- *    triangles facing opposite ways and cancel; where the own chord jumps (a
- *    step in a freeform outline) the caps stay and draw the step.
+ *    triangles facing opposite ways and cancel. At a step in the outline,
+ *    only the exposed difference between the two sections forms the cap.
  *  - Rows share the section samples and every boundary station at that height.
  *    Adjacent slabs therefore cancel precisely on their common span. Skins
  *    join by chord fraction when a clipped row has fewer samples; a seated
@@ -232,15 +232,15 @@ interface Row { x: number[]; h: number[]; u: number[]; leRound: boolean; teRound
  *
  * `own` is the fin's outline AS SEATED (finChords.ts's `seatedChordPoints`
  * for a freeform fin; the trapezoid or ellipse itself otherwise) — its chords
- * are read from `chordOutline(own)`, root closing edge left out. `macOutline`
- * includes the sampled root for the chamfer fractions; `loops` are the closed
+ * are read from `chordOutline(own)`, root closing edge left out. `macGeometry`
+ * includes the sampled root and integration span for the chamfer fractions; `loops` are the closed
  * planform loops to cover, in the same frame (finRoot's seated `lobes`, or the
  * trapezoid / ellipse itself).
  */
 export function shapedFin(
   node: ComponentNode, own: readonly P2[], loops: readonly (readonly P2[])[], thickness: number,
   resolution = FIN_SURFACE_RESOLUTION,
-  macOutline: readonly P2[] = own,
+  macGeometry?: { outline: readonly P2[]; span: number },
 ): ShapedFin | null {
   if (finSectionLaw(node) === 'square' || !(thickness > 0) || !loops.length) return null;
   // The one decision every path shares (finChords.ts): no single chord at some
@@ -249,7 +249,7 @@ export function shapedFin(
   const chords = chordOutline(own);
   const ownSlabs = slabsOf(chords);
   if (!ownSlabs) return null;
-  const mac = finMacFromOutline(macOutline);
+  const mac = finMacFromOutline(macGeometry?.outline ?? own, macGeometry?.span);
   const spec: FinSectionSpec = finSectionSpec(node, mac > 0 ? mac : undefined);
   // finSectionSpec reads the node's own thickness through kernelNum; pieces.ts
   // read the same field the same way, so the two agree — the override only
@@ -279,8 +279,8 @@ export function shapedFin(
     for (const slabs of loopSlabs) for (const slab of slabs ?? []) {
       if (y < slab.ya - SAME_Y || y > slab.yb + SAME_Y) continue;
       const adjacent = ownChord(ownSlabs, yy, Math.min(ownHi, Math.max(ownLo, (slab.ya + slab.yb) / 2)));
-      // A real ledge has different own chords on either side. Its caps stay;
-      // only continuous sections share a boundary grid for seated extensions.
+      // Continuous sections share a chord grid for seated extensions.
+      // The ledge cap joins differing sections after their rows are built.
       if (Math.abs(adjacent.lead - own.lead) <= SAME_Y && Math.abs(adjacent.chord - own.chord) <= SAME_Y) {
         boundaries.push(xAt(slab.left, y), xAt(slab.right, y));
       }
@@ -410,16 +410,33 @@ export function shapedFin(
   const mesh = emptyMesh();
   for (const slabs of loopSlabs) {
     if (!slabs) return null;
+    const bands: { ys: number[]; rows: Row[] }[] = [];
     for (const s of slabs) {
       const hint = (s.ya + s.yb) / 2;
       const ys = uniqueSorted([s.ya, ...boundaryStations(s, hint), ...chordStations(s, hint), s.yb]);
-      for (let k = 0; k + 1 < ys.length; k++) {
-        const ya = ys[k]!;
-        const yb = ys[k + 1]!;
-        const a = rowAt(ya, xAt(s.left, ya), xAt(s.right, ya), hint);
-        const b = rowAt(yb, xAt(s.left, yb), xAt(s.right, yb), hint);
-        if (!a || !b) return null;
-        slabShell(mesh, a, ya, b, yb, (k & 1) === 1);
+      const rows: Row[] = [];
+      for (const y of ys) {
+        const row = rowAt(y, xAt(s.left, y), xAt(s.right, y), hint);
+        if (!row) return null;
+        rows.push(row);
+      }
+      bands.push({ ys, rows });
+    }
+    const ledges = new Map<Row, RowSeam>();
+    for (let i = 1; i < bands.length; i++) {
+      const lower = bands[i - 1]!.rows.at(-1)!;
+      const upper = bands[i]!.rows[0]!;
+      if (lower.x.length === upper.x.length && lower.x.every((x, j) =>
+        Math.abs(x - upper.x[j]!) <= SAME_Y && Math.abs(lower.h[j]! - upper.h[j]!) <= SAME_Y)) continue;
+      const y = bands[i]!.ys[0]!;
+      const stations = ledgeCap(mesh, lower, upper, y);
+      ledges.set(lower, { stations, opposite: upper });
+      ledges.set(upper, { stations, opposite: lower });
+    }
+    for (const { ys, rows } of bands) {
+      for (let k = 0; k + 1 < rows.length; k++) {
+        const a = rows[k]!, b = rows[k + 1]!;
+        slabShell(mesh, a, ys[k]!, b, ys[k + 1]!, (k & 1) === 1, ledges.get(a), ledges.get(b));
       }
     }
   }
@@ -515,14 +532,90 @@ export function planformReach(
   };
 }
 
-/** One slab as a closed shell (outward winding): skins, LE/TE walls, a cap at each row. */
-function slabShell(m: FinMesh, a: Row, ya: number, b: Row, yb: number, flipDiagonal: boolean): void {
+interface RowSeam { stations: number[]; opposite: Row }
+
+/** Linear interpolation of the section actually meshed, including its clipped endpoints. */
+function rowHalf(row: Row, x: number): number {
+  const j = row.x.findIndex(v => v >= x);
+  if (j <= 0) return row.h[j === 0 ? 0 : row.h.length - 1]!;
+  const i = j - 1;
+  const f = (x - row.x[i]!) / (row.x[j]! - row.x[i]!);
+  return row.h[i]! + f * (row.h[j]! - row.h[i]!);
+}
+
+const insideRow = (row: Row, x: number): boolean => row.x[0]! <= x && x <= row.x.at(-1)!;
+
+/** Draw the symmetric difference of two meeting sections in the x/z plane. */
+function ledgeCap(m: FinMesh, lower: Row, upper: Row, y: number): number[] {
+  const xs = uniqueSorted([...lower.x, ...upper.x]);
+  const crosses: number[] = [];
+  for (let i = 1; i < xs.length; i++) {
+    const a = xs[i - 1]!, b = xs[i]!;
+    if (!insideRow(lower, (a + b) / 2) || !insideRow(upper, (a + b) / 2)) continue;
+    const da = rowHalf(lower, a) - rowHalf(upper, a), db = rowHalf(lower, b) - rowHalf(upper, b);
+    if (da * db < 0) crosses.push(a + (b - a) * da / (da - db));
+  }
+  const stations = uniqueSorted([...xs, ...crosses]);
+  for (let i = 1; i < stations.length; i++) {
+    const a = stations[i - 1]!, b = stations[i]!, mid = (a + b) / 2;
+    const lo = insideRow(lower, mid), up = insideRow(upper, mid);
+    if (!lo && !up) continue;
+    const outside = lo && (!up || rowHalf(lower, mid) > rowHalf(upper, mid)) ? lower : upper;
+    const inside = outside === lower ? upper : lower;
+    const reverse = outside === lower;
+    const strip = (low: (x: number) => number, high: (x: number) => number) => {
+      const column = (x: number) => {
+        const from = low(x), to = high(x);
+        const h = rowHalf(inside, x);
+        const extra = !(lo && up) && insideRow(inside, x) ? [-h, h].filter(z => from < z && z < to) : [];
+        return uniqueSorted([from, ...extra, to]).map(z => addVertex(m, x, y, z));
+      };
+      const left = column(a), right = column(b);
+      const tri = (u: number, v: number, w: number) => addTri(m, u, reverse ? w : v, reverse ? v : w, CAP);
+      for (let j = 1; j < right.length; j++) tri(left[0]!, right[j - 1]!, right[j]!);
+      for (let j = 1; j < left.length; j++) tri(left[j - 1]!, right.at(-1)!, left[j]!);
+    };
+    if (lo && up) {
+      strip(x => rowHalf(inside, x), x => rowHalf(outside, x));
+      strip(x => -rowHalf(outside, x), x => -rowHalf(inside, x));
+    } else {
+      strip(x => -rowHalf(outside, x), x => rowHalf(outside, x));
+    }
+  }
+  return stations;
+}
+
+/** One slab with skin, edge walls and a cap at each end that has no ledge. */
+function slabShell(m: FinMesh, a: Row, ya: number, b: Row, yb: number, flipDiagonal: boolean,
+  seamA?: RowSeam, seamB?: RowSeam): void {
   const verts = (r: Row, y: number, sign: number): number[] => r.x.map((x, j) =>
     addVertex(m, x, y, sign * r.h[j]!, (j === 0 && r.leRound) || (j === r.x.length - 1 && r.teRound)));
   const tA = verts(a, ya, 1);
   const bA = verts(a, ya, -1);
   const tB = verts(b, yb, 1);
   const bB = verts(b, yb, -1);
+  // Split the original triangle edges at the cap's stations. Keeping the
+  // original opposite vertex preserves the section and the slab's volume.
+  const fan = (edge: number[], tip: number, reverse: boolean, group: number) => {
+    for (let k = 1; k < edge.length; k++) {
+      const u = edge[k - 1]!, v = edge[k]!;
+      addTri(m, u, reverse ? tip : v, reverse ? v : tip, group);
+    }
+  };
+  const skin = (row: Row, y: number, j: number, top: number[], bottom: number[], tipTop: number, tipBottom: number,
+    reverse: boolean, seam?: RowSeam) => {
+    const topEdge = [top[j]!], bottomEdge = [bottom[j]!];
+    for (const x of seam?.stations ?? []) {
+      if (row.x[j]! + SAME_Y >= x || x >= row.x[j + 1]! - SAME_Y) continue;
+      const h = rowHalf(row, x);
+      topEdge.push(addVertex(m, x, y, h));
+      bottomEdge.push(addVertex(m, x, y, -h));
+    }
+    topEdge.push(top[j + 1]!);
+    bottomEdge.push(bottom[j + 1]!);
+    fan(topEdge, tipTop, reverse, SKIN);
+    fan(bottomEdge, tipBottom, !reverse, SKIN);
+  };
   let i = 0, j = 0;
   while (i + 1 < a.x.length || j + 1 < b.x.length) {
     const nextA = i + 1 < a.x.length ? a.u[i + 1]! : Infinity;
@@ -530,28 +623,33 @@ function slabShell(m: FinMesh, a: Row, ya: number, b: Row, yb: number, flipDiago
     const tied = Math.abs(nextA - nextB) < 1e-12;
     const advanceA = tied ? flipDiagonal : nextA < nextB;
     if (advanceA) {
-      addTri(m, tA[i]!, tA[i + 1]!, tB[j]!, SKIN);
-      addTri(m, bA[i]!, bB[j]!, bA[i + 1]!, SKIN);
+      skin(a, ya, i, tA, bA, tB[j]!, bB[j]!, false, seamA);
       i++;
     } else {
-      addTri(m, tA[i]!, tB[j + 1]!, tB[j]!, SKIN);
-      addTri(m, bA[i]!, bB[j]!, bB[j + 1]!, SKIN);
+      skin(b, yb, j, tB, bB, tA[i]!, bA[i]!, true, seamB);
       j++;
     }
   }
-  for (let j = 0; j + 1 < a.x.length; j++) {
+  for (let j = 0; !seamA && j + 1 < a.x.length; j++) {
     addTri(m, tA[j]!, bA[j + 1]!, tA[j + 1]!, CAP);
     addTri(m, tA[j]!, bA[j]!, bA[j + 1]!, CAP);
   }
-  for (let j = 0; j + 1 < b.x.length; j++) {
+  for (let j = 0; !seamB && j + 1 < b.x.length; j++) {
     addTri(m, tB[j]!, tB[j + 1]!, bB[j + 1]!, CAP);
     addTri(m, tB[j]!, bB[j + 1]!, bB[j]!, CAP);
   }
   const l = a.x.length - 1, r = b.x.length - 1;
-  addTri(m, bA[0]!, tA[0]!, tB[0]!, WALL);
-  addTri(m, bA[0]!, tB[0]!, bB[0]!, WALL);
-  addTri(m, tA[l]!, bA[l]!, bB[r]!, WALL);
-  addTri(m, tA[l]!, bB[r]!, tB[r]!, WALL);
+  const end = (row: Row, y: number, j: number, bottom: number, top: number, seam?: RowSeam) => {
+    const x = row.x[j]!;
+    if (!seam || !insideRow(seam.opposite, x)) return [bottom, top];
+    const h = rowHalf(seam.opposite, x);
+    if (h >= row.h[j]! - SAME_Y) return [bottom, top];
+    return [bottom, ...uniqueSorted([-h, h]).map(z => addVertex(m, x, y, z)), top];
+  };
+  fan(end(a, ya, 0, bA[0]!, tA[0]!, seamA), tB[0]!, false, WALL);
+  fan(end(b, yb, 0, bB[0]!, tB[0]!, seamB), bA[0]!, true, WALL);
+  fan(end(a, ya, l, bA[l]!, tA[l]!, seamA), bB[r]!, true, WALL);
+  fan(end(b, yb, r, bB[r]!, tB[r]!, seamB), tA[l]!, false, WALL);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -680,12 +778,7 @@ export interface FinPlacement {
  * always has.
  */
 export function cantRootY(f: FinPlacement, x: number, y: number): number {
-  const { mount, front, halfChord, cant } = f;
-  const dx = Math.max(0, Math.min(mount.length, front + x)) - (front + halfChord);
-  const rotatedRadius = mount.radiusAt(front + halfChord + dx * Math.cos(cant));
-  const dz = dx * Math.sin(cant);
-  if (Math.abs(dz) < rotatedRadius) return y - rotatedRadius + Math.sqrt(rotatedRadius ** 2 - dz ** 2);
-  return y;
+  return cantedRootY(f.mount, f.front, f.halfChord, f.cant, x, y);
 }
 
 /** Whether a fin-frame vertex is a ROOT vertex — on the mount's surface — as pieces.ts tests it. */

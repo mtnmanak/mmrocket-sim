@@ -296,7 +296,7 @@ describe('rail interference', () => {
     // Core fins at 0/120/240: the pod's own fins (60/150/240/330 as it sits) must not count.
     const snap = finSnapAngles(tree([{ ...FINS3, rotation: 0 }, pod]), 'pod', D(50));
     expect(snap && asDeg(snap.inline)).toBe(0);
-    expect(snap && asDeg(snap.between)).toBe(60);
+    expect(snap && asDeg(snap.between!)).toBe(60);
     // A finless core leaves the pod nothing to snap to, rather than its own fins.
     expect(finSnapAngles(tree([pod]), 'pod', D(50))).toBeNull();
     // Another part in the shared frame still snaps to the pod's fins.
@@ -541,6 +541,58 @@ describe('a freshly added rail button is not on a fin line', () => {
  * Two things the v0.088 review found, pinned so they cannot come back.
  */
 describe('review fixes (v0.088)', () => {
+  it.each(['fairing', 'protuberance'])('S4b-1 checks the width of a %s across the rail line', type => {
+    const button: ComponentNode = { type: 'railbutton', id: 'rail', angleOffset: 0 };
+    const bump = { type, id: 'wide', width: 0.04, height: 0.02, length: 0.08, angleOffset: D(20), conformal: false } as ComponentNode;
+    const host = (parts: ComponentNode[]): RocketTree => ({ components: [
+      { type: 'bodytube', id: 'body', length: 0.5, outerRadius: 0.027, children: parts },
+    ] });
+    expect(railInterferenceFindings(host([button, bump]))[0]?.parts.map(p => p.id)).toEqual(['rail', 'wide']);
+    expect(railInterferenceFindings(host([button, { ...bump, width: 0.01 }]))).toEqual([]);
+  });
+
+  it('S4b-1 checks shroud reach at the rail angle on stepped airframes', () => {
+    const shroud: ComponentNode = { type: 'fairing', id: 'shroud', width: 0.04, height: 0.004,
+      length: 0.08, angleOffset: D(20), conformal: false };
+    const findings = (buttonRadius: number, part = shroud) => railInterferenceFindings({ components: [
+      { type: 'bodytube', id: 'fore', length: 0.2, outerRadius: 0.027, children: [part] },
+      { type: 'bodytube', id: 'aft', length: 0.2, outerRadius: buttonRadius,
+        children: [{ type: 'railbutton', id: 'rail', angleOffset: 0 }] },
+    ] });
+    expect.soft(findings(0.054)).toEqual([]);
+    // The corner reaches 36.9 mm, but on the 20° ray the top ends at 33 mm.
+    expect.soft(findings(0.035)).toEqual([]);
+    expect.soft(findings(0.032)[0]?.parts.map(p => p.id)).toEqual(['rail', 'shroud']);
+    expect.soft(findings(0.050, { ...shroud, height: 0.030, angleOffset: D(30) })).toEqual([]);
+    // At 40° the ray meets the curved floor but misses the tangent floor.
+    const oblique = { ...shroud, angleOffset: D(40) };
+    expect.soft(findings(0.030, oblique)).toEqual([]);
+    expect(findings(0.030, { ...oblique, conformal: true })[0]?.parts.map(p => p.id)).toEqual(['rail', 'shroud']);
+  });
+
+  it.each([
+    { radius: 0.075, width: 0.025, clock: 9.8 },
+    { radius: 0.027, width: 0.008, clock: 9 },
+  ])('S4b-1 retains the in-line warning for a narrow shroud at $clock degrees', ({ radius, width, clock }) => {
+    const host = body([
+      { type: 'railbutton', id: 'rail', angleOffset: 0 },
+      { type: 'fairing', id: 'shroud', width, height: 0.02, length: 0.08, conformal: true, angleOffset: D(clock) },
+    ]);
+    host['outerRadius'] = radius;
+    expect(railInterferenceFindings({ components: [host] })[0]?.parts.map(p => p.id)).toEqual(['rail', 'shroud']);
+  });
+
+  it('S4b-1 checks a flat protuberance against rail radial reach', () => {
+    const bump = { type: 'protuberance', id: 'bump', width: 0.04, height: 0.004, length: 0.08, angleOffset: D(20) };
+    const findings = (buttonRadius: number) => railInterferenceFindings({ components: [
+      { type: 'bodytube', id: 'fore', length: 0.2, outerRadius: 0.027, children: [bump as ComponentNode] },
+      { type: 'bodytube', id: 'aft', length: 0.2, outerRadius: buttonRadius,
+        children: [{ type: 'railbutton', id: 'rail', angleOffset: 0 }] },
+    ] });
+    expect.soft(findings(0.054)).toEqual([]);
+    expect(findings(0.027)[0]?.parts.map(p => p.id)).toEqual(['rail', 'bump']);
+  });
+
   it('never offers a "between fins" position that sits on ANOTHER set\'s fin', () => {
     // A 3-fin main set at 0/120/-120 and a 4-fin canard set at 0/90/180/-90.
     // The 3-set's midpoint at 180 lands exactly on a canard fin, so a naive
@@ -560,10 +612,7 @@ describe('review fixes (v0.088)', () => {
     }
   });
 
-  it('falls back rather than returning nothing when every midpoint is taken', () => {
-    // Two 3-fin sets 60 degrees apart: each set's midpoints are exactly the
-    // other set's fins, so there IS no clear position anywhere. A button that
-    // does something imperfect beats one that silently does nothing.
+  it('S4b-8 uses the gaps in the combined set of fin angles', () => {
     const packed = body([
       { type: 'trapezoidfinset', id: 'a', finCount: 3, rootChord: 0.04, height: 0.03 },
       { type: 'trapezoidfinset', id: 'b', finCount: 3, rootChord: 0.04, height: 0.03,
@@ -571,9 +620,17 @@ describe('review fixes (v0.088)', () => {
     ]);
     const fins = finAnglesOn(packed);
     const mids = betweenFinAnglesOn(packed);
-    expect(mids.length).toBeGreaterThan(0);
-    // Every one of them clashes — that is what makes this the fallback case.
-    expect(mids.every((m) => fins.some((f) => angleGap(m, f) <= IN_LINE_TOLERANCE))).toBe(true);
+    expect(mids.map(asDeg).sort((a, b) => a - b)).toEqual([-150, -90, -30, 30, 90, 150]);
+    expect(mids.every((m) => fins.every((f) => angleGap(m, f) > IN_LINE_TOLERANCE))).toBe(true);
+    const rail = { type: 'railbutton', id: 'rail' } as ComponentNode;
+    expect(asDeg(finSnapAngles(tree([...packed.children!, rail]), 'rail', D(25))!.between!)).toBe(30);
+  });
+
+  it('S4b-8 offers only the inline snap when every gap is too narrow', () => {
+    const fins = Array.from({ length: 4 }, (_, i) => ({ ...FINS3, id: `f${i}`, finCount: 6, rotation: D(15 * i) }));
+    const rail = { type: 'railbutton', id: 'rail' } as ComponentNode;
+    expect(betweenFinAnglesOn(body(fins))).toEqual([]);
+    expect(finSnapAngles(tree([...fins, rail]), 'rail', 0)).toEqual({ inline: 0, between: null });
   });
 
   it('checks the rail line down the WHOLE airframe, not just one body tube', () => {

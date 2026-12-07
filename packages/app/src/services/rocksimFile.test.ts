@@ -3383,6 +3383,21 @@ describe('RockSim airfoil fin sets take the file’s own computed mass and CG', 
 
   const implausible = (xml: string) => importRkt(xml).noteTiers?.filter(n => n.kind === 'I18.airfoil-mass-implausible') ?? [];
 
+  it('S4b-10 checks a computed pin against the canted fin-only area', () => {
+    const xml = design('<CalcMass>0.740</CalcMass><CantAngle>15</CantAngle><DensityType>0</DensityType><Density>500</Density>')
+      .replace('<OD>50</OD><ID>48</ID>', '<OD>336</OD><ID>332</ID>')
+      .replace('<RootChord>60</RootChord><TipChord>30</TipChord><SemiSpan>40</SemiSpan>',
+        '<RootChord>100</RootChord><TipChord>45</TipChord><SemiSpan>20</SemiSpan>')
+      .replace('<Thickness>3</Thickness>', '<Thickness>4</Thickness>');
+    expect(implausible(xml.replace('<CantAngle>15</CantAngle>', ''))).toHaveLength(0);
+    const loaded = importRkt(xml);
+    expect(loaded.noteTiers?.filter(n => n.kind === 'I18.airfoil-mass-implausible')).toHaveLength(1);
+    expect(flatten(loaded.tree.components).find(n => n.type === 'trapezoidfinset')!.overrideMass).toBeCloseTo(0.000740, 12);
+    // 0.745 g clears the 10% threshold with the canted endpoints (7.410 g).
+    // Leaving those endpoints unadjusted raises the threshold to about 0.748 g.
+    expect(implausible(xml.replace('<CalcMass>0.740', '<CalcMass>0.745'))).toHaveLength(0);
+  });
+
   it('r2 S4b-g1 seats nose-tip-positioned airfoils in the parent frame', async () => {
     const { solidContextFor } = await import('../tree/solidContext.js');
     const { resolveAbsolutePositions } = await import('../tree/position.js');

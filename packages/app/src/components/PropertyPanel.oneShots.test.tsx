@@ -97,6 +97,16 @@ const find = (tree: RocketTree, id: string): ComponentNode => {
   return walk(tree.components)!;
 };
 
+it('S4a-b1 names the known zero-clearance obstruction and keeps Estimate disabled', () => {
+  const tree = stageOf([{ type: 'bodytube', id: 'body', length: 0.6, outerRadius: 0.03, children: [
+    { type: 'innertube', id: 'mount', length: 0.3, outerRadius: 0.0145, motorMount: true, motorOverhang: 0.04 },
+    { type: 'bulkhead', id: 'stop', name: 'Seated stop', length: 0.01, position: { method: 'top', offset: 0.635 } },
+  ] }]);
+  render(tree, find(tree, 'mount'));
+  expect.soft(host.textContent).toContain('No motor room to Seated stop.');
+  expect(press(/Estimate/)).toMatchObject({ disabled: true, patch: null });
+});
+
 describe('K15 transition shoulder thickness controls', () => {
   it.each(['fore', 'aft'])('renders and edits the %s wall in mm with a zero default', (side) => {
     const tree = stageOf([{ type: 'transition', id: 'tr', length: 0.08, foreRadius: 0.025, aftRadius: 0.015 }]);
@@ -204,6 +214,15 @@ describe('Fit tab to motor tube', () => {
   const tube = (children: Record<string, unknown>[], extra: Record<string, unknown> = {}) => stageOf([
     { id: 'b1', type: 'bodytube', length: 0.5, outerRadius: 0.0508, thickness: 0.0015, children, ...extra },
   ]);
+  it.each(['trapezoidfinset', 'ellipticalfinset', 'freeformfinset'])('S4a-b4 explains how an overhanging %s tab is cut and weighed', type => {
+    const fin = { ...FIN, type, points: [[0, 0], [0.05, 0.06], [0.1, 0]] };
+    const overhang = tube([{ ...fin, tabHeight: 0.010, tabLength: 0.040, tabOffset: 0.080, tabOffsetMethod: 'top' }]);
+    render(overhang, find(overhang, 'f1'));
+    expect(host.textContent).toContain('The calculated fin mass and centre of gravity still count the entered tab length (a mass or CG override replaces them).');
+    const within = tube([{ ...fin, tabHeight: 0.010, tabLength: 0.020, tabOffset: 0.060, tabOffsetMethod: 'top' }]);
+    render(within, find(within, 'f1'));
+    expect(host.textContent).not.toContain('still count the entered tab length');
+  });
   // At the aft end, alongside the fins: the fit reaches only a tube whose span
   // overlaps the fins' root (audit 2026-09-30 review).
   const MMT = {
@@ -217,7 +236,7 @@ describe('Fit tab to motor tube', () => {
 
   it('reaches the motor tube: depth, a 60 % root-chord tab, centred', () => {
     const got = fit(tube([MMT, FIN]));
-    expect(got!.title).toBe('Set tab depth to reach the motor tube (22.2 mm)');
+    expect(got!.title).toBe('Set the estimated tab depth for the fitted tube (22.2 mm)');
     expect(got!.patch).toEqual({
       tabHeight: 0.0508 - 0.0286, tabLength: 0.1 * 0.6, tabOffsetMethod: 'middle', tabOffset: 0,
     });
@@ -225,7 +244,7 @@ describe('Fit tab to motor tube', () => {
 
   it('with no motor tube, goes to the wall', () => {
     const got = fit(tube([FIN]));
-    expect(got!.title).toBe('No motor tube found — set tab depth to the tube wall (1.5 mm)');
+    expect(got!.title).toBe('No reachable tube at the tab. Set tab depth to the body tube wall (1.5 mm)');
     expect(got!.patch!['tabHeight']).toBe(0.0015);
   });
 
@@ -234,7 +253,7 @@ describe('Fit tab to motor tube', () => {
     delete (tree.components[0]!.children![0]! as Record<string, unknown>)['thickness'];
     const got = fit(tree)!;
     expect(got.patch!['tabHeight']).toBeCloseTo(0.0003, 12);
-    expect(got.title).toBe('No motor tube found — set tab depth to the tube wall (0.3 mm)');
+    expect(got.title).toBe('No reachable tube at the tab. Set tab depth to the body tube wall (0.3 mm)');
   });
 
   it('keeps a tab offset method already chosen, and a tab length already set', () => {
@@ -255,7 +274,7 @@ describe('Fit tab to motor tube', () => {
       position: { method: 'top', offset: 0 },
     };
     const got = fit(tube([payload, MMT, FIN]));
-    expect(got!.title).toBe('Set tab depth to reach the motor tube (22.2 mm)');
+    expect(got!.title).toBe('Set the estimated tab depth for the fitted tube (22.2 mm)');
     expect(got!.patch!['tabHeight']).toBeCloseTo(0.0508 - 0.0286, 15);
   });
 
@@ -276,7 +295,7 @@ describe('Fit tab to motor tube', () => {
 
   it('prints the depth in the length unit chosen', () => {
     localStorage.setItem(PREFS_KEY, JSON.stringify({ units: { length: 'in' } }));
-    expect(fit(tube([MMT, FIN]))!.title).toBe('Set tab depth to reach the motor tube (0.874016 in)');
+    expect(fit(tube([MMT, FIN]))!.title).toBe('Set the estimated tab depth for the fitted tube (0.874016 in)');
   });
 
   it.each(['trapezoidfinset', 'ellipticalfinset', 'freeformfinset'])(
@@ -295,8 +314,7 @@ describe('Fit tab to motor tube', () => {
   );
 
   it('does not write a negative root-derived tab length', () => {
-    const got = fit(tube([{ ...FIN, rootChord: -0.1 }]))!;
-    expect(got.patch!['tabLength']).toBe(0);
+    expect(fit(tube([{ ...FIN, rootChord: -0.1 }]))).toBeNull();
   });
 });
 
@@ -313,14 +331,14 @@ describe('Fit shoulder to tube ⌀', () => {
     expect(got!.patch).toEqual({ shoulderRadius: 0.027 - 0.001 });
   });
 
-  it('skips what is not a body tube, and never looks FORWARD of the nose', () => {
+  it('withholds the fit when a transition sits between the nose and the body tube', () => {
     const got = fit(stageOf([
       { id: 'b0', type: 'bodytube', length: 0.5, outerRadius: 0.05, thickness: 0.002 },
       NOSE,
       { id: 't1', type: 'transition', length: 0.05, foreRadius: 0.027, aftRadius: 0.03 },
       { id: 'b1', type: 'bodytube', length: 0.5, outerRadius: 0.03, thickness: 0.0015 },
     ]));
-    expect(got!.patch).toEqual({ shoulderRadius: 0.03 - 0.0015 });
+    expect(got).toBeNull();
   });
 
   it('a tube with no wall stated uses the kernel wall of 0.3 mm', () => {

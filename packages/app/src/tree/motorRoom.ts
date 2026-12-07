@@ -2,13 +2,14 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { isAssembly } from './assembly.js';
 import { clusterOffsets } from './cluster.js';
 import { lineInstanceCount } from './counts.js';
+import { kernelNum } from './kernelDefaults.js';
 import { frameContaining } from './mountAngle.js';
 import { num, numOpt } from './nodeNum.js';
 import { absoluteStations, axialLength, type AbsoluteStation } from './position.js';
 import { mountBore } from './scaleRocket.js';
 import { solidContextFor } from './solidContext.js';
 import { profileRadius } from './shapeProfile.js';
-import { noseEnds } from './tailCone.js';
+import { isTailCone, noseEnds } from './tailCone.js';
 import { resolveTransitionRadii } from './transitionRadii.js';
 import { ancestorsOf, findNode, nameOr } from './treeModel.js';
 import { lookupTable } from '../services/xmlUtil.js';
@@ -19,9 +20,8 @@ import { lookupTable } from '../services/xmlUtil.js';
  * the aft of the motor tube to whatever the first obstruction would be — a
  * bulkhead in an ebay, a baffle, the nosecone, etc."*).
  *
- * It measures forward from the mount's AFT end, because that is where a motor
- * seats (the 2D view draws it flush there, and `motorOverhang` is how far it
- * is allowed to stick out past it).
+ * It measures forward from the motor's seated aft face, which the mount's
+ * aft station and signed `motorOverhang` determine.
  *
  * **THE MOUNT TUBE IS NOT A LIMIT** (owner ruling, 2026-09-01b): *"motors are
  * allowed to be longer than the motor mount tube. The motor mount tube merely
@@ -41,9 +41,9 @@ import { lookupTable } from '../services/xmlUtil.js';
  *   centering ring with that bore (`holedBulkhead`, `isBulkhead`): its hole
  *   counts, so it stops a motor the hole is too small for;
  * - the aft end of a **nose cone**, which a motor cannot enter;
- * - the aft end of a **transition that narrows going forward**, which closes
- *   down below the tube the motor is travelling up — an AUTOMATIC (absent)
- *   radius read the way the kernel reads it, off the chain member beside it;
+ * - the first solid or undersized section of a **transition or body tube**
+ *   ahead of the mount. A transition's automatic radius comes from the
+ *   adjoining airframe;
  * - failing all of those, the stage's own forward end, or the forward end of
  *   the pod set or strap-on the mount is in. It never crosses a STAGE
  *   boundary: stages separate, so a booster's motor cannot run up into the
@@ -131,6 +131,7 @@ function isBulkhead(n: ComponentNode): boolean {
 }
 
 const DISPLAY: Record<string, string> = lookupTable({
+  bodytube: 'the body tube',
   engineblock: 'engine block',
   bulkhead: 'bulkhead',
   nosecone: 'the nose cone',
@@ -142,6 +143,20 @@ const CHAIN = new Set(['nosecone', 'bodytube', 'transition']);
 
 // Same 1 nm length tolerance as motorFitWarnings.
 const STATION_TOLERANCE_M = 1e-9;
+const RADIAL_TOLERANCE_M = 1e-9;
+
+/** First obstruction while moving forward through a shell interval. */
+function shellStop(fore: number, aft: number, reach: number, boreAt?: (station: number) => number): number {
+  if (aft - fore <= STATION_TOLERANCE_M) return -Infinity;
+  if (!boreAt || boreAt(aft) + RADIAL_TOLERANCE_M < reach) return aft;
+  if (boreAt(fore) + RADIAL_TOLERANCE_M >= reach) return -Infinity;
+  let lo = fore, hi = aft;
+  for (let i = 0; i < 48; i++) {
+    const mid = (lo + hi) / 2;
+    if (boreAt(mid) < reach) lo = mid; else hi = mid;
+  }
+  return hi;
+}
 
 /**
  * Every component in one stage, with its axial extent measured from that
@@ -153,26 +168,6 @@ const STATION_TOLERANCE_M = 1e-9;
  */
 function stationsInStage(stage: ComponentNode): Map<string, AbsoluteStation> {
   return absoluteStations({ name: '', components: [stage] } as RocketTree);
-}
-
-/**
- * A transition closes down going forward, so a motor cannot continue past it.
- *
- * An ABSENT radius is AUTOMATIC in the kernel (`Transition.getAutoForeRadius`
- * / `getAutoAftRadius`): the fore end takes the chain member in front's aft
- * radius, the aft end the member behind's fore radius, and 25 mm with no
- * neighbour. This read an absent radius as 0 (audit 2026-09-22, row 371), so
- * a reducer whose aft end follows the wider tube behind it read as opening
- * forward and was walked straight past — measured 1.05 m of room where 0.60 m
- * is true — and a boat tail with an automatic fore end read as a reducer and
- * cut the room short. An end with no number either way (two transitions
- * sharing a blank face) counts as a stop: an estimate that cannot size a
- * transition should not promise the motor gets past it.
- */
-function narrowsForward(n: ComponentNode): boolean {
-  const fore = numOpt(n, 'foreRadius');
-  const aft = numOpt(n, 'aftRadius');
-  return fore === undefined || aft === undefined || fore < aft;
 }
 
 /** A point in an airframe's cross-section, metres; angle 0 is +y, as in every view. */
@@ -285,6 +280,7 @@ export function measureMotorRoom(tree: RocketTree, mountId: string): MotorRoom |
   const mine = stations.get(mountId);
   if (!mine) return null;
   const mountAft = mine.end;
+  const motorAft = mountAft + num(mount, 'motorOverhang', 0);
   const mountAncestors = new Set(ancestorsOf(tree, mountId).map(n => n.id));
 
   // The mount's own airframe: the core's inline stack, or the pod set or
@@ -307,65 +303,98 @@ export function measureMotorRoom(tree: RocketTree, mountId: string): MotorRoom |
   // so there is no room to estimate. Measured anyway, a section of radius 0
   // slipped past a bulkhead on the axis and the room ran on to the nose cone.
   if (!(motor.r > 0)) return null;
+  const reach = Math.max(...motor.centres.map(m => Math.hypot(m.y, m.z) + motor.r));
+
+  // The mount protects the case along its own length. There can be exposed
+  // stock both forward of the mount and between its aft end and the motor seat.
+  const exposedContact = (fore: number, aft: number, boreAt?: (station: number) => number) =>
+    shellStop(Math.max(fore, mountAft), Math.min(aft, motorAft), reach, boreAt);
+  const forwardContact = (fore: number, aft: number, boreAt?: (station: number) => number) =>
+    shellStop(fore, Math.min(aft, mine.start), reach, boreAt);
+  const solidShellContact = (fore: number, aft: number) =>
+    Math.max(exposedContact(fore, aft), forwardContact(fore, aft));
 
   for (const { start, end, node } of stations.values()) {
     if (node.id === mountId || !frame.has(node.id)) continue;
-    // An open base is not a bulkhead; its taper can still stop the motor.
-    if ((node.type === 'nosecone' || node.type === 'transition') && mountAft - start > STATION_TOLERANCE_M
-      && (mountAncestors.has(node.id) || end - mine.start > STATION_TOLERANCE_M)) {
-      // The tube protects the motor until its fore end. A shell the tube
-      // merely passes through, or one wholly aft of that end, is no stop.
-      if (mine.start - start <= STATION_TOLERANCE_M) continue;
-      let contact = mine.start;
-      // A motor cannot enter a nose cone from behind (rule above): a mount that
-      // reaches into one from the airframe aft of it holds the motor as far as the
-      // mount goes and no further, so 0.1 mm of overlap cannot let the room run on
-      // into the nose. A mount carried INSIDE the nose (a saucer) keeps its profile.
-      const fromBehind = node.type === 'nosecone' && !mountAncestors.has(node.id);
-      if (!fromBehind && node['filled'] !== true) {
-        const ends = node.type === 'nosecone' ? noseEnds(node, num(node, 'aftRadius', 0.012))
+    const ahead = end - mine.start <= STATION_TOLERANCE_M;
+    const tapered = node.type === 'nosecone' || node.type === 'transition';
+    const bulkhead = isBulkhead(node);
+    let contact: number;
+    if (tapered) {
+      const filled = node['filled'] === true;
+      const wall = Math.max(0, kernelNum(node, 'thickness'));
+      // A zero-wall tapered profile can stand in for an aerodynamic base cone.
+      // It has no stock in the exposed overhang.
+      const reachesOverhang = (filled || wall > 0)
+        && Math.min(end, motorAft) - Math.max(start, mountAft) > STATION_TOLERANCE_M;
+      const reachesForward = mine.start - start > STATION_TOLERANCE_M;
+      const transition = node.type === 'transition';
+      const openForward = transition || mountAncestors.has(node.id);
+      const profileContact = (boreAt?: (station: number) => number) => Math.max(
+        reachesOverhang ? exposedContact(start, end, boreAt) : -Infinity,
+        forwardContact(start, end, openForward ? boreAt : undefined),
+      );
+      contact = profileContact();
+      if (!filled && (reachesOverhang || (reachesForward && openForward))) {
+        const { fore: foreRadius, aft: aftRadius } = node.type === 'nosecone' ? noseEnds(node, num(node, 'aftRadius', 0.012))
           : { fore: numOpt(node, 'foreRadius'), aft: numOpt(node, 'aftRadius') };
-        if (ends.fore === undefined || ends.aft === undefined) return null;
-        const radiusAt = profileRadius(typeof node['shape'] === 'string' ? node['shape'] : node.type === 'nosecone' ? 'ogive' : 'conical',
-          numOpt(node, 'shapeParameter'), end - start, ends.fore, ends.aft,
-          typeof node['clipped'] === 'boolean' ? node['clipped'] : undefined);
-        const reach = Math.max(...motor.centres.map(m => Math.hypot(m.y, m.z) + motor.r));
-        const required = reach + Math.max(0, num(node, 'thickness', 0.002));
-        if (radiusAt(mine.start - start) >= required && radiusAt(0) < required) {
-          let lo = 0, hi = mine.start - start;
-          for (let i = 0; i < 48; i++) {
-            const mid = (lo + hi) / 2;
-            if (radiusAt(mid) < required) lo = mid; else hi = mid;
-          }
-          contact = start + hi;
-        } else if (radiusAt(mine.start - start) >= required) {
-          continue;
+        if (foreRadius === undefined || aftRadius === undefined) {
+          if (!ahead) return null;
+        } else {
+          const shape = typeof node['shape'] === 'string' ? node['shape'] : node.type === 'nosecone' ? 'ogive' : 'conical';
+          const radiusAt = profileRadius(shape, numOpt(node, 'shapeParameter'), end - start, foreRadius, aftRadius,
+            typeof node['clipped'] === 'boolean' ? node['clipped'] : undefined);
+          const boreAt = (station: number) => radiusAt(station - start) - wall;
+          contact = profileContact(boreAt);
         }
       }
-      if (contact - limit > STATION_TOLERANCE_M) {
-        limit = contact;
-        limitedBy = nameOr(node, DISPLAY[node.type] ?? node.type);
+      // A shoulder is stock of its own: checked whether or not the body is
+      // filled or lies in the motor's path, and on nose cones too (W3G r3).
+      // A nose cone's one shoulder sits at its base: the front of a tail cone.
+      const shoulders = node.type === 'nosecone'
+        ? [{ side: isTailCone(node) ? 'fore' as const : 'aft' as const, key: 'shoulder', body: numOpt(node, 'aftRadius') }]
+        : (['aft', 'fore'] as const).map(side => ({ side, key: `${side}Shoulder`, body: numOpt(node, `${side}Radius`) }));
+      for (const { side, key, body } of shoulders) {
+        const length = num(node, `${key}Length`, 0);
+        const radius = Math.min(body ?? Infinity, num(node, `${key}Radius`, 0));
+        if (length <= 0 || radius <= 0) continue;
+        const thickness = Math.max(0, num(node, `${key}Thickness`, 0));
+        const fore = side === 'aft' ? end : start - length;
+        const aft = fore + length;
+        if (radius - thickness + RADIAL_TOLERANCE_M < reach) {
+          contact = Math.max(contact, solidShellContact(fore, aft));
+        } else if (node[`${key}Capped`] === true) {
+          // A cap closes the free end of its shoulder.
+          const cap = Math.min(length, Math.max(thickness, 2 * STATION_TOLERANCE_M));
+          const capFore = side === 'aft' ? aft - cap : fore;
+          const capAft = side === 'aft' ? aft : fore + cap;
+          contact = Math.max(contact, solidShellContact(capFore, capAft));
+        }
       }
+    } else if (node.type === 'bodytube') {
+      if (node['filled'] !== true && kernelNum(node, 'outerRadius') - kernelNum(node, 'thickness') + RADIAL_TOLERANCE_M >= reach) continue;
+      contact = solidShellContact(start, end);
+    } else if ((bulkhead || node.type === 'engineblock') && inTheWay(tree, mount, node, motor)) {
+      contact = -Infinity;
+      // The station map holds instance zero. Preserve the flush bulkhead
+      // convention at the tube's aft rim while checking each real obstruction
+      // from the seated motor, including one spanning its aft face.
+      const count = bulkhead ? lineInstanceCount(node) : 1;
+      const separation = num(node, 'instanceSeparation', 0);
+      for (let i = 0; i < count; i++) {
+        const shift = i * separation;
+        const face = end + shift;
+        const flushBulkhead = bulkhead && face >= mountAft - STATION_TOLERANCE_M && face <= mountAft + STATION_TOLERANCE_M
+          && motorAft >= mountAft - STATION_TOLERANCE_M;
+        if (flushBulkhead || start + shift >= motorAft - STATION_TOLERANCE_M) continue;
+        contact = Math.max(contact, face);
+      }
+    } else {
       continue;
     }
-    const bulkhead = isBulkhead(node);
-    const blocks = ((bulkhead || node.type === 'engineblock') && inTheWay(tree, mount, node, motor))
-      || node.type === 'nosecone'
-      || (node.type === 'transition' && narrowsForward(node));
-    if (!blocks) continue;
-    // The station map holds instance zero. Bulkheads and holed bulkheads can
-    // also have line copies at signed separations. Check each aft face and
-    // treat bulkhead faces flush with the mount's aft end as outside it.
-    const count = bulkhead ? lineInstanceCount(node) : 1;
-    const separation = num(node, 'instanceSeparation', 0);
-    for (let i = 0; i < count; i++) {
-      const face = end + i * separation;
-      const outside = bulkhead ? face >= mountAft - STATION_TOLERANCE_M : face > mountAft + STATION_TOLERANCE_M;
-      if (outside || face - limit <= STATION_TOLERANCE_M) continue;
-      limit = face;
-      // A holed bulkhead is named as the bulkhead it is.
-      limitedBy = nameOr(node, DISPLAY[node.type === 'centeringring' ? 'bulkhead' : node.type] ?? node.type);
-    }
+    if (contact - limit <= STATION_TOLERANCE_M) continue;
+    limit = contact;
+    limitedBy = nameOr(node, DISPLAY[bulkhead ? 'bulkhead' : node.type] ?? node.type);
   }
 
   // THE OVERHANG IS SIGNED, and clamping it at 0 was an over-report. The motor
@@ -378,7 +407,7 @@ export function measureMotorRoom(tree: RocketTree, mountId: string): MotorRoom |
   // mount with `motorOverhang: -0.02` reported 20 mm more room than it has.
   // That number is what the "Max motor length" ⌾ button writes and what gates
   // the motor browser, so it offered cases that do not fit the airframe.
-  const room = mountAft - limit + num(mount, 'motorOverhang', 0);
+  const room = motorAft - limit;
   // Still the guard that catches the other end: a recess deep enough to close
   // the gap entirely (or a limit aft of the mount) yields no room at all.
   if (!Number.isFinite(room)) return null;

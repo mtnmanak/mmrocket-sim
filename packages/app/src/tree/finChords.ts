@@ -1,6 +1,6 @@
 import type { ComponentNode } from '@online-openrocket/engine';
 import { finSectionLaw } from './finSection.js';
-import { finOnMount, type MountSurface } from './finRoot.js';
+import { cantedRootY, finOnMount, type MountSurface } from './finRoot.js';
 import { enclosesArea } from './polygon.js';
 
 /**
@@ -43,9 +43,26 @@ import { enclosesArea } from './polygon.js';
 
 type P2 = readonly [number, number];
 
-/** Physics-resolution root for section MAC; chord shaping still uses the exposed-edge chain. */
-export function sectionMacPoints(points: readonly P2[], front = 0, mount?: MountSurface): readonly P2[] {
-  return mount ? finOnMount(points, front, mount, 100).outline : points;
+/** Physics-resolution root and the span used to sample section MAC. */
+export function sectionMacGeometry(
+  points: readonly P2[], front = 0, mount?: MountSurface, cant = 0, planformSpan?: number,
+): { outline: readonly P2[]; span: number } {
+  const chord = points.at(-1)?.[0] ?? 0;
+  const angle = Math.max(-Math.PI / 12, Math.min(Math.PI / 12, cant));
+  const canted = !!mount && angle !== 0 && front < mount.length && front + chord > 0;
+  if (!canted && planformSpan !== undefined) return { outline: points, span: planformSpan };
+  const mounted = mount && finOnMount(points, front, canted ? { ...mount, flat: false, curved: true } : mount, 100);
+  const outline = mounted?.outline ?? points;
+  // Root samples follow the outline's trailing corner. FreeformFinSet.getSpan
+  // uses the stored corner before the cant correction, as it does for the span.
+  const max = outline.slice(0, points.length).reduce((y, p) => Math.max(y, p[1]), 0);
+  const trail = outline[points.length - 1]?.[1] ?? 0;
+  const span = planformSpan ?? max - Math.min(0, trail);
+  if (!canted || !mount || !mounted) return { outline, span };
+  const root = mounted.root.map(([x, y]): P2 => [x, cantedRootY(mount, front, chord / 2, angle, x, y)]);
+  // Trapezoid and elliptical fins keep their planform above the root endpoints.
+  const upper = planformSpan === undefined ? outline : points;
+  return { outline: [root[0]!, ...upper.slice(1, points.length - 1), ...root.slice(1).reverse()], span };
 }
 
 /** Two root-line points within this (m) of one height are one run (finRoot's ON_BODY). */

@@ -62,6 +62,22 @@ export function finTabFront(n: ComponentNode, finLen: number): number {
   return offset + (finLen - tabLen) / 2;
 }
 
+/** Axial interval of the cut, independent of tab depth. */
+export function finTabInterval(node: ComponentNode, rootLen: number): { x0: number; x1: number } | null {
+  const front = finTabFront(node, rootLen);
+  const x0 = Math.max(front, 0);
+  const x1 = Math.min(front + num(node, 'tabLength', 0), rootLen);
+  return x1 - x0 > EPS ? { x0, x1 } : null;
+}
+
+/** Whether fabrication drops any of the entered tab length along the root. */
+export function finTabClipsLength(node: ComponentNode): boolean {
+  const length = num(node, 'tabLength', 0);
+  if (!(num(node, 'tabHeight', 0) > EPS && length > EPS)) return false;
+  const cut = finTabInterval(node, finRootChord(node));
+  return !cut || length - (cut.x1 - cut.x0) > EPS;
+}
+
 /**
  * The tab as it is CUT: [x0, x1] along the root (m from the leading edge) and
  * its depth below the root line, or null when there is no tab to cut.
@@ -86,10 +102,7 @@ export function finTabSpan(
   node: ComponentNode, rootLen: number, maxDepth: number | undefined,
 ): { x0: number; x1: number; depth: number } | null {
   const depth = Math.min(num(node, 'tabHeight', 0), maxDepth ?? Infinity);
-  const len = num(node, 'tabLength', 0);
-  if (!(depth > EPS && len > EPS && rootLen > EPS)) return null;
-  const front = finTabFront(node, rootLen);
-  const x0 = Math.min(Math.max(front, 0), rootLen);
-  const x1 = Math.min(Math.max(front + len, 0), rootLen);
-  return x1 - x0 > EPS ? { x0, x1, depth } : null;
+  if (!(depth > EPS)) return null;
+  const interval = finTabInterval(node, rootLen);
+  return interval && { ...interval, depth };
 }

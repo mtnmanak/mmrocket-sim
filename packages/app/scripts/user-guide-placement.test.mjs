@@ -115,10 +115,19 @@ it('describes the nominal RK4 step limit and the placement used for rail and wak
   ]) expect.soft(rendered.includes(phrase), phrase).toBe(true);
 });
 
-it('describes both bulkhead exceptions in the Design overview', () => {
+it('describes the seated motor and both bulkhead exceptions in the Design overview', () => {
   const overview = html().match(/<p>A motor mount is usually .*?<\/p>/s)?.[0];
-  expect.soft(overview).toContain('a bulkhead flush with the aft end of the mount');
-  expect.soft(overview).toContain('a bulkhead with a hole large enough for the motor');
+  expect.soft(overview).toContain('from the seated motor’s aft face forward to the first obstruction');
+  expect.soft(overview).toContain('skipping any with a hole large enough for the motor');
+  expect.soft(overview).toContain('skips a bulkhead flush with the mount’s aft rim when the motor seats at or beyond that rim');
+});
+
+it('S4b-8 qualifies both between-fin snap references in the camera shroud instructions', () => {
+  const rendered = html();
+  const angle = rendered.match(/<p><strong>Angle around body<\/strong> places the shroud.*?<\/p>/s)?.[0];
+  const wake = rendered.match(/<p><strong>A shroud in front of a fin.*?<\/p>/s)?.[0];
+  expect.soft(angle).toContain('appears when a gap is wide enough');
+  expect(wake).toContain('When that button is available');
 });
 
 it('R2-8 introduces the motor catalogue and browser before explaining its three dates', () => {
