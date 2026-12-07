@@ -115,6 +115,67 @@ const GERLACH_PLACE: WeatherPlace = { label: 'Gerlach, Nevada, US', latitudeDeg:
 const RENO: WeatherPlace = { label: 'Reno, Nevada, US', latitudeDeg: 39.52963, longitudeDeg: -119.8138,
   method: 'search', timezone: 'America/Los_Angeles' };
 
+it('S3b-1 requires a new fetch if the site altitude changes during a fetch', async () => {
+  const launch = { ...DEFAULT_CONDITIONS, launchAltitudeM: 1202 };
+  let reply!: (response: { body: unknown }) => void;
+  const route: Route = url => url.includes('/v1/elevation')
+    ? { body: { elevation: [1202] } }
+    : new Promise(resolve => { reply = resolve; });
+  render({ launch, route, initialPlace: RENO });
+  typeInto(q('input[type="date"]'), '2026-09-26');
+  await click(button('Fetch'));
+  render({ launch: DEFAULT_CONDITIONS, route, initialPlace: RENO });
+  const variants = fixture('forecast-gerlach-0-1202m.json') as unknown[];
+  await act(async () => { reply({ body: variants[1] }); });
+  await settle();
+  expect(row('pressureHPa')).toBeNull();
+  expect(button('Apply')?.disabled ?? true).toBe(true);
+  expect(button('Fetch')?.disabled).toBe(false);
+  expect(applied).toEqual([]);
+});
+
+it('S3b-1 keeps October 8 for Tokyo coordinates when it is still September 22 in New York', async () => {
+  const DateTimeFormat = Intl.DateTimeFormat;
+  vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locales, options) {
+    return new DateTimeFormat(locales, { ...options, timeZone: options?.timeZone ?? 'America/New_York' });
+  });
+  expect(ymdInZone(NOW, undefined)).toBe('2026-09-22');
+  expect(ymdInZone(NOW, 'Asia/Tokyo')).toBe('2026-09-23');
+  const [captured] = fixture('forecast-gerlach-0-1202m.json') as { hourly: { time: number[] } }[];
+  const firstHour = Date.UTC(2026, 9, 8, 0) / 1000;
+  render({ route: url => url.includes('/v1/elevation') ? { body: { elevation: [0] } } : { body: {
+    ...captured, latitude: 35.68, longitude: 139.69, timezone: 'Asia/Tokyo', utc_offset_seconds: 9 * 3600,
+    hourly: { ...captured!.hourly, time: captured!.hourly.time.map((_, i) => firstHour + i * 3600) },
+  } } });
+  typeInto(q('input[aria-label="Place"]'), '35.68, 139.69');
+  await click(button('Search'));
+  typeInto(q('input[type="date"]'), '2026-10-08');
+  await click(button('Fetch'));
+  expect(urls).toHaveLength(2);
+  const forecast = new URL(urls[1]!);
+  expect(forecast.searchParams.get('end_date')).toBe('2026-10-08');
+  expect(forecast.searchParams.get('timezone')).toBe('auto');
+  expect(q<HTMLInputElement>('input[type="date"]')?.value).toBe('2026-10-08');
+  expect(row('pressureHPa')).not.toBeNull();
+});
+
+it('S3b-13 ignores geolocation callbacks after unmount before reading the fix', async () => {
+  let ok!: PositionCallback;
+  const coords = vi.fn(() => ({ latitude: 40, longitude: -119, accuracy: 30 }));
+  render({ geolocation: { getCurrentPosition: callback => { ok = callback; } } });
+  await click(button(/Use my location/));
+  act(() => root.render(null));
+  act(() => ok({ get coords() { return coords(); }, timestamp: NOW } as GeolocationPosition));
+  expect(coords).not.toHaveBeenCalled();
+  expect(applied).toEqual([]);
+});
+
+it('S3b-14 offers the design site with a committed longitude at the default latitude', async () => {
+  render({ launch: { ...DEFAULT_CONDITIONS, longitudeDeg: -81.38 } });
+  await click(button(/^This design’s site/));
+  expect(button('Fetch')?.disabled).toBe(false);
+});
+
 const LEM_SITE = { ...DEFAULT_CONDITIONS, latitudeDeg: 26.380273, longitudeDeg: 80.126879, launchAltitudeM: 3.048 };
 // Synthetic terrain/zone evidence from the research, not measured Open-Meteo heights.
 const LEM_WEATHER: Route = (u) => {
@@ -307,9 +368,9 @@ describe('the design-site longitude check', () => {
     const requests = urls.filter((u) => u.includes('/v1/forecast')).map((u) => new URL(u).searchParams);
     expect(requests).toHaveLength(2);
     expect(requests[1]!.get('longitude')).toBe('-80.127');
-    // The service asks for D-1 through D+1, then reviews only the chosen day.
+    // The mirrored coordinates have no zone, so the range ends on the chosen date.
     expect(requests[1]!.get('start_date')).toBe('2026-09-25');
-    expect(requests[1]!.get('end_date')).toBe('2026-09-27');
+    expect(requests[1]!.get('end_date')).toBe('2026-09-26');
     expect(q('.weather-review h3')!.textContent).toMatch(/26 Sep/);
     expect(button('Apply')!.disabled).toBe(false);
     await click(button('Apply'));
@@ -795,12 +856,12 @@ describe('the weather dialog', () => {
     expect(urls).toEqual([]);
   });
 
-  it('refuses a date more than 15 days ahead before any request', async () => {
+  it('refuses a date beyond the forecast window in every site calendar before any request', async () => {
     render();
     const regions = new Set(host.querySelectorAll('[role="status"]'));
     typeInto(q('input[aria-label="Place"]'), '40.87, -119.06');
     await click(button('Search'));
-    typeInto(q('input[type="date"]'), '2026-10-08');
+    typeInto(q('input[type="date"]'), '2026-10-09');
     await click(button('Fetch'));
     expect(q('.weather-note')!.textContent).toBe('Open-Meteo forecasts 16 days ahead at most.');
     expect(q('.weather-note')!.closest('.weather-when')).not.toBeNull();
@@ -943,7 +1004,7 @@ describe('the weather dialog', () => {
     expect(q('.weather-chosen')!.textContent).toContain('40.870° N, 119.060° W');
     expect(q<HTMLInputElement>('input[type="date"]')!.value).toBe('2026-09-26');
     await click(button('Fetch'));
-    expect(urls.at(-1)).toContain('start_date=2026-09-25&end_date=2026-09-27');
+    expect(urls.at(-1)).toContain('start_date=2026-09-25&end_date=2026-09-26');
   });
 
   it('keeps a date typed while a search was still out', async () => {

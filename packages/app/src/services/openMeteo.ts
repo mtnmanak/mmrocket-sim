@@ -1020,20 +1020,27 @@ export async function fetchWeather(q: {
   /** The site altitude the flight flies (padAir's, clamped). */
   siteM: number;
   date: string;
-  /** Today on the SITE's calendar. */
-  today: string;
+  /** An explicit calendar date for callers that already know the site's today. */
+  today?: string;
 }, o: FetchOpts = {}): Promise<WeatherAnswer> {
-  const w = planDateWindow(q.date, q.today);
+  const now = (o.now ?? Date.now)();
+  const { timezone, longitudeDeg } = q.place;
+  // Coordinates alone give an approximate solar date, independent of the browser.
+  const today = q.today ?? (timezone
+    ? ymdInZone(now, timezone)
+    : ymdInZone(now + Math.round(longitudeDeg / 15) * 3_600_000, 'UTC'));
+  const w = planDateWindow(q.date, today);
   if (!w.ok) throw new DateRefusal(w.reason);
   const demM = await fetchElevation(q.place.latitudeDeg, q.place.longitudeDeg, o);
   const elevationsM = requestElevations(q.siteM, demM);
   const { at, value: variants } = await fetchForecastWithTime({
     endpoint: w.endpoint, latitudeDeg: q.place.latitudeDeg, longitudeDeg: q.place.longitudeDeg,
-    elevationsM, startDate: w.startDate, endDate: w.endDate,
+    // With an estimated site calendar, leave the following day out of the request.
+    elevationsM, startDate: w.startDate, endDate: timezone ? w.endDate : q.date,
   }, o);
-  const timezone = variants[0]?.timezone ?? q.place.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   return {
-    endpoint: w.endpoint, date: q.date, demM, elevationsM, variants, timezone,
+    endpoint: w.endpoint, date: q.date, demM, elevationsM, variants,
+    timezone: variants[0]?.timezone ?? timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     retrievedAt: new Date(at).toISOString(),
   };
 }

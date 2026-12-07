@@ -1,11 +1,11 @@
 import { noticeQuantity } from '../prefs/units.js';
 import type { AtmosphereModel } from '../services/atmosphere.js';
 import { effectiveAero } from '../prefs/aeroChoice.js';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { coordinateLabel, weatherPlaceLabel } from '../services/coordinates.js';
 import { deviceMirrorsDesign, likelyFlippedLongitude } from '../services/longitudeCheck.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
-import { DEFAULT_CONDITIONS, flownLongitudeDeg, type LaunchConditions } from './LaunchPanel.js';
+import { flownLongitudeDeg, type LaunchConditions } from './LaunchPanel.js';
 import { createSequencer } from '../services/latestWins.js';
 import {
   compassPoint, coordinatesLabel, DateRefusal, fetchWeather, formatValidTime, hoursOnLocalDate, isCancel,
@@ -221,7 +221,10 @@ export function WeatherDialog({
   // 2026-10-01). Nothing renders it; choosePlace reads it when the place lands.
   const dateTouched = useRef(!!initialHour);
   const [dateNote, setDateNote] = useState<string | null>(null);
-  const [answer, setAnswer] = useState<WeatherAnswer | null>(null);
+  const [fetchedAnswer, setAnswer] = useState<WeatherAnswer | null>(null);
+  const siteAltitudeM = padAir(launch, atmosphereModel).altitudeM;
+  const altitudeChanged = fetchedAnswer !== null && fetchedAnswer.elevationsM[0] !== siteAltitudeM;
+  const answer = altitudeChanged ? null : fetchedAnswer;
   const [hourUnix, setHourUnix] = useState<number | null>(null);
   const [choice, setChoice] = useState<AltitudeChoice>('site');
   const [ticked, setTicked] = useState<Set<ProposalRow['key']>>(new Set());
@@ -233,7 +236,10 @@ export function WeatherDialog({
   // answer to an earlier press must not paint over a newer one.
   const seq = useRef(createSequencer());
   const abort = useRef<AbortController | null>(null);
-  useEffect(() => () => abort.current?.abort(), []);
+  useLayoutEffect(() => () => {
+    seq.current.begin(); // Device location can still reply after abort.
+    abort.current?.abort();
+  }, []);
 
   const begin = (what: 'search' | 'fetch' | 'locate') => {
     abort.current?.abort();
@@ -332,7 +338,7 @@ export function WeatherDialog({
     setAnswer(null);
     try {
       const a = await fetchWeather({
-        place: target, siteM: padAir(launch).altitudeM, date, today: ymdInZone(now(), target.timezone),
+        place: target, siteM: siteAltitudeM, date,
       }, { signal, fetchImpl, now, units });
       if (!seq.current.isCurrent(id)) return;
       const hs = hoursOnLocalDate(a.variants[0]?.samples ?? [], a.timezone, a.date);
@@ -391,7 +397,7 @@ export function WeatherDialog({
 
   const alt = (m: number, parenthesized = false) => noticeQuantity('altitude', m, units, { parenthesized, grouped: true });
   const fmt = (k: ProposalRow['key'], v: number) => fieldText(k, v, units, prefs.fieldPrecision);
-  const offerSite = launch.latitudeDeg !== DEFAULT_CONDITIONS.latitudeDeg && flownLongitudeDeg(launch) !== null;
+  const designLongitude = flownLongitudeDeg(launch);
   const siteKey = place ? `${place.latitudeDeg},${place.longitudeDeg}` : '';
   const checkLongitude = answer && place && !keptSites.has(siteKey) && likelyFlippedLongitude({
     designSite: designSite && place.latitudeDeg === launch.latitudeDeg && place.longitudeDeg === launch.longitudeDeg,
@@ -437,12 +443,12 @@ export function WeatherDialog({
                 {WEATHER_DIALOG_COPY.locate}
               </button>
             )}
-          {offerSite && (
+          {designLongitude !== null && (
             <button type="button" className="file-btn" disabled={busy !== null} onClick={() => choosePlace({
-              label: coordinatesLabel(launch.latitudeDeg, launch.longitudeDeg!),
-              latitudeDeg: launch.latitudeDeg, longitudeDeg: launch.longitudeDeg!, method: 'coordinates',
+              label: coordinatesLabel(launch.latitudeDeg, designLongitude),
+              latitudeDeg: launch.latitudeDeg, longitudeDeg: designLongitude, method: 'coordinates',
             }, true)}>
-              This design’s site ({coordinatesLabel(launch.latitudeDeg, launch.longitudeDeg!)})
+              This design’s site ({coordinatesLabel(launch.latitudeDeg, designLongitude)})
             </button>
           )}
         </div>
@@ -519,7 +525,11 @@ export function WeatherDialog({
             {busy === null ? '' : busy === 'locate' ? 'Waiting for your browser’s location…' : 'Asking Open-Meteo…'}
           </p>
         {/* Always mounted (audit 2026-09-22): an alert inserted with its text already in place is announced unreliably. */}
-        <div className="weather-alert" role="alert">{error && <p className="weather-error">{error}</p>}</div>
+        <div className="weather-alert" role="alert">
+          {altitudeChanged
+            ? <p className="weather-error">Site altitude changed. Fetch again for temperature and pressure at the new altitude.</p>
+            : error && <p className="weather-error">{error}</p>}
+        </div>
 
         {answer && hours.length === 0 && <p className="weather-note">{WEATHER_DIALOG_COPY.noHours}</p>}
 

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ComponentPosition, RocketTree } from '@online-openrocket/engine';
 import {
   anchorStarts, axialLength, offsetForStart, positionOf, snapStart, startFromPosition,
@@ -7,7 +7,7 @@ import { findNode, findParent, updateNode } from '../tree/treeModel.js';
 import { applyFieldLimit } from '../tree/schema.js';
 import { POSITION_LIMIT } from '../tree/sanitize.js';
 import { releasedDuring, startsGesture } from '../chartPanZoom.js';
-import type { Grip } from '../tree/schematicLayout.js';
+import type { Grip, SchematicFrame } from '../tree/schematicLayout.js';
 
 /**
  * THE 2D SIDE VIEW'S AXIAL DRAG — a part pressed on the drawing slides along
@@ -52,9 +52,11 @@ interface DragState {
   grip: Grip;
   /** parent-relative start at pointer-down (m) */
   relStart: number;
-  pointerX: number;
-  /** viewBox px per client px */
-  clientScale: number;
+  /** Pointer-down station in the held viewBox. */
+  pressX: number;
+  /** ViewBox px per metre at pointer-down, including zoom. */
+  pxPerMetre: number;
+  frame: SchematicFrame;
   /** The pointer that owns this drag; every other pointer's moves are ignored. */
   pointerId: number;
   /** The element the drag captured the pointer to — the only one whose
@@ -81,10 +83,9 @@ export interface AxialDragOptions {
   /** Where a moved part's new position goes, once, on release. No handler, no drag. */
   onPatchNode?: (id: string, patch: { position: ComponentPosition }) => void;
   svgRef: RefObject<SVGSVGElement | null>;
-  /** The viewBox width (px): with the svg's client width, the press's px scale. */
-  viewWidth: number;
-  /** viewBox px per metre as drawn NOW — the layout scale times the zoom. */
-  pxPerMetre: number;
+  /** The committed frame to hold while a part owns the pointer. */
+  frame: SchematicFrame;
+  zoom: number;
 }
 
 export interface AxialDrag {
@@ -93,6 +94,7 @@ export interface AxialDrag {
    * with the dragged part at the pointer. Never the design to fly.
    */
   shown: RocketTree;
+  frame: SchematicFrame;
   /** A press on a draggable part. Stops the press reaching the background pan. */
   begin: (grip: Grip, e: React.PointerEvent) => void;
   /**
@@ -110,14 +112,19 @@ export interface AxialDrag {
   resetLatch: () => void;
   /** Whether the current press became a drag: its click must not select. */
   moved: () => boolean;
+  /** Whether a part holds the pointer, including before the drag threshold. */
+  isActive: () => boolean;
 }
 
-export function useAxialDrag({ tree, onPatchNode, svgRef, viewWidth, pxPerMetre }: AxialDragOptions): AxialDrag {
+export function useAxialDrag({ tree, onPatchNode, svgRef, frame, zoom }: AxialDragOptions): AxialDrag {
   const drag = useRef<DragState | null>(null);
+  const isActive = useCallback(() => drag.current !== null, []);
   // True once the current gesture moved far enough to be a drag — a click
   // that follows a real drag must not change the selection.
   const dragMoved = useRef(false);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [heldFrame, setHeldFrame] = useState<SchematicFrame | null>(null);
+  const shownFrame = heldFrame ?? frame;
   useLayoutEffect(() => {
     const d = drag.current;
     if (!d) return;
@@ -131,7 +138,14 @@ export function useAxialDrag({ tree, onPatchNode, svgRef, viewWidth, pxPerMetre 
       && JSON.stringify(anchorStarts(parent, child)) === JSON.stringify(anchorStarts(d.grip.parent, d.grip.child))) return;
     drag.current = null;
     setPreview(null);
+    setHeldFrame(null);
   }, [tree]);
+  useLayoutEffect(() => {
+    // A press alone needs no redraw. If a commit or resize changes the fit
+    // during the press, keep the pointer-down frame before the browser paints.
+    const d = drag.current;
+    if (d && d.frame !== frame) setHeldFrame(d.frame);
+  }, [frame]);
   // The committed design with ONE position changed, by the very `updateNode`
   // App's onPatchNode applies on release. Only this view reads it: nothing
   // here reaches the kernel, the history or the saved state.
@@ -164,8 +178,9 @@ export function useAxialDrag({ tree, onPatchNode, svgRef, viewWidth, pxPerMetre 
       // it snapped to) and the root chord for a freeform fin, so the drag
       // starts from the station the fin is drawn at (schematicLayout.ts).
       relStart: startFromPosition(pos, axialLength(child), grip.pLen),
-      pointerX: e.clientX,
-      clientScale: viewWidth / rect.width,
+      pressX: (e.clientX - rect.left) * shownFrame.w / rect.width,
+      pxPerMetre: shownFrame.scale * zoom,
+      frame: shownFrame,
     };
     // Taken INSIDE pointerdown, so on touch it replaces the browser's
     // implicit capture before that one ever lands: no lostpointercapture.
@@ -177,6 +192,10 @@ export function useAxialDrag({ tree, onPatchNode, svgRef, viewWidth, pxPerMetre 
     if (!d || !onPatchNode) return 'idle';
     if (e.pointerId !== d.pointerId) return 'busy';
     if (releasedDuring(e)) return 'released';
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0) return 'busy';
+    const clientScale = d.frame.w / rect.width;
+    const dx = (e.clientX - rect.left) * clientScale - d.pressX;
     // THE THRESHOLD GATES THE MOVE, not just the click (audit 2026-09-22).
     // It used to set dragMoved and nothing else, so every pointermove of an
     // ordinary click patched the tree and the snap below ran at zero
@@ -184,18 +203,18 @@ export function useAxialDrag({ tree, onPatchNode, svgRef, viewWidth, pxPerMetre 
     // tube end snapped onto it without moving at all, and each one was a
     // real edit — CG/CP moved, an undo step went, the design went unsaved.
     if (!d.active) {
-      if (Math.abs(e.clientX - d.pointerX) <= PAN_SLOP) return 'busy';
+      if (Math.abs(dx) <= PAN_SLOP * clientScale) return 'busy';
       d.active = true;
       dragMoved.current = true;
     }
-    const dxModel = ((e.clientX - d.pointerX) * d.clientScale) / pxPerMetre;
+    const dxModel = dx / d.pxPerMetre;
     // The anchor ladder, the drag start above and the commit below all use
     // axialLength — the kernel's frame — so a snapped part lands ON the
     // anchor it snapped to. `grip` is the part and parent AT THE PRESS, so the
     // anchors are the design's, not the preview's.
     const { child, parent, pLen } = d.grip;
     const anchors = anchorStarts(parent, child);
-    const epsilon = (6 * 1) / pxPerMetre; // ~6 screen px of magnetism
+    const epsilon = 6 / d.pxPerMetre; // ~6 viewBox px of magnetism
     const snapped = snapStart(d.relStart + dxModel, anchors, epsilon);
     const offset = applyFieldLimit(POSITION_LIMIT, offsetForStart(d.method, snapped, axialLength(child), pLen));
     // Inside a snap zone every move lands on the same anchor: nothing to redraw.
@@ -220,6 +239,7 @@ export function useAxialDrag({ tree, onPatchNode, svgRef, viewWidth, pxPerMetre 
     // Batched with the parent's write, so the next render draws the committed
     // design and no preview — never the old position for a frame in between.
     setPreview(null);
+    setHeldFrame(null);
   };
 
   const end = (e: React.PointerEvent) => {
@@ -239,7 +259,7 @@ export function useAxialDrag({ tree, onPatchNode, svgRef, viewWidth, pxPerMetre 
   };
 
   return {
-    shown, begin, move, end, lostCapture,
+    shown, frame: shownFrame, begin, move, end, lostCapture, isActive,
     resetLatch: () => { dragMoved.current = false; },
     moved: () => dragMoved.current,
   };

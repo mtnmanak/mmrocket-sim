@@ -28,6 +28,16 @@ it('S2-3 describes the automatic reload hold during file saves', () => {
   expect(updates).not.toContain('while the app saves a file');
 });
 
+it('S3b-14 gives the design-site longitude exception in the coordinate glossary entry', () => {
+  const entry = html().match(/<p id="glossary-latitude-longitude"[^>]*>.*?<\/p>/)?.[0];
+  expect(entry).toContain('a longitude other than the default −80.6°');
+});
+
+it('S2-b6 describes an exact resonance touch in the linked glossary entry', () => {
+  const entry = html().match(/<p id="glossary-roll-pitch-resonance"[^>]*>.*?<\/p>/)?.[0];
+  expect(entry).toContain('reached or crossed ωn');
+});
+
 it('S3c-b10 explains duplicate names once after introducing Export layout', () => {
   const rendered = html();
   const matches = [...rendered.matchAll(/<p>When (?:saved export layouts share a name|layout names match).*?<\/p>/g)];

@@ -176,7 +176,7 @@ async function type(el: HTMLInputElement, text: string): Promise<void> {
 }
 
 /** A workspace tab, pressed. */
-async function openTab(host: HTMLElement, name: 'Design' | 'Motors & Configuration' | 'Results'): Promise<void> {
+async function openTab(host: HTMLElement, name: 'Design' | 'Motors & Configuration' | 'Results' | 'Fly'): Promise<void> {
   const b = [...host.querySelectorAll<HTMLButtonElement>('.workspace-tabs button')]
     .find((x) => x.textContent?.trim() === name);
   if (!b) throw new Error(`no tab "${name}"`);
@@ -219,7 +219,7 @@ const hasHeading = (host: HTMLElement, start: string): boolean =>
  * calls only after its last await. `fail` has it throw instead, as a flight
  * the solver refuses does.
  */
-function holdLaunch({ upgrade = false, fail }: { upgrade?: boolean; fail?: string } = {}): {
+function holdLaunch({ upgrade = false, fail, maxMachNumber }: { upgrade?: boolean; fail?: string; maxMachNumber?: number } = {}): {
   land: () => Promise<void>;
 } {
   let open!: () => void;
@@ -228,7 +228,10 @@ function holdLaunch({ upgrade = false, fail }: { upgrade?: boolean; fail?: strin
   vi.mocked(flyLaunch).mockImplementationOnce(async (rocket, launchInput) => {
     await gate;
     if (fail !== undefined) throw new Error(fail);
-    const flight = await real(rocket, launchInput);
+    let flight = await real(rocket, launchInput);
+    if (maxMachNumber !== undefined) {
+      flight = { ...flight, result: { ...flight.result, summary: { ...flight.result.summary, maxMachNumber } } };
+    }
     if (!upgrade) return flight;
     launchInput.onSupersonicUpgrade();
     return { ...flight, usedSupersonic: true };
@@ -806,6 +809,83 @@ describe('what a Launch computed lands only on the design it flew', () => {
     expect(storedSession()?.flownSinceSave ?? false, 'flown since save').toBe(landed);
   }, 30000);
 
+  it.each([
+    { activeConfigId: 'A', autoDelay: true, upgrade: false, selectSupersonic: false, unsaved: true },
+    { activeConfigId: 'A', autoDelay: false, upgrade: false, selectSupersonic: false, unsaved: true },
+    { activeConfigId: null, autoDelay: true, upgrade: false, selectSupersonic: false, unsaved: true },
+    { activeConfigId: null, autoDelay: false, upgrade: false, selectSupersonic: false, unsaved: false },
+    { activeConfigId: null, autoDelay: true, upgrade: true, selectSupersonic: true, unsaved: true },
+    { activeConfigId: 'A', autoDelay: true, upgrade: true, selectSupersonic: false, unsaved: false },
+  ])('S7e-b3 restores config $activeConfigId, Auto delay $autoDelay, upgrade $upgrade, Supersonic selected $selectSupersonic', async ({
+    activeConfigId, autoDelay, upgrade, selectSupersonic, unsaved,
+  }) => {
+    const tree = defaultTree();
+    const mount = motorMounts(tree)[0]!.id!;
+    const motor = syntheticFlightMotor();
+    const provisional = 0;
+    const motors = { [mount]: { ...motor, spec: { ...motor.spec, ejectionDelay: provisional }, meta: { ...motor.meta, autoDelay } } };
+    localStorage.setItem(SESSION_KEY, JSON.stringify({
+      tree, mountMotors: motors, launch: DEFAULT_CONDITIONS,
+      ...(activeConfigId ? { configLayers: 1, savedConfigs: [{ id: activeConfigId, name: 'Auto', isDefault: true, motors }], activeConfigId } : {}),
+      appVersion: APP_VERSION, savedAt: Date.now(),
+    }));
+    if (upgrade) localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, aeroModel: 'auto' }));
+    const host = await mountApp();
+    const status = () => host.querySelector('[aria-label="Design save status"]')?.textContent;
+    const save = async () => {
+      const created = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
+      const revoked = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      try {
+        await act(async () => { button(host, 'Save As / Export').click(); });
+        await act(async () => { button(host.querySelector('.file-menu')!, 'Save .ork').click(); });
+        await waitFor(() => created.mock.calls.length > 0 && status() === 'No unsaved changes', 'the saved motor settings');
+        return created.mock.calls[0]![0] as Blob;
+      } finally {
+        created.mockRestore();
+        revoked.mockRestore();
+      }
+    };
+    await save();
+    const { land } = holdLaunch({ upgrade });
+    await launch(host);
+    await waitFor(() => vi.mocked(flyLaunch).mock.calls.length > 0, 'the held Launch');
+    await paths[4]![1](host); // Use the same rail-button edit as the held-flight matrix.
+    await land();
+    await waitFor(() => runs() === 1 && !hasButton(host, 'Simulating…'), 'the completed flight');
+    window.dispatchEvent(new Event('pagehide'));
+    expect(storedSession()?.flownSinceSave ?? false).toBe(false);
+    expect(storedSession()?.flownAutoDelays?.[activeConfigId ?? '']).toBeUndefined();
+    if (selectSupersonic) {
+      const choice = host.querySelector<HTMLSelectElement>('.vitals-aero-select')!;
+      await act(async () => { choice.value = 'supersonic'; choice.dispatchEvent(new Event('change', { bubbles: true })); });
+    }
+    await act(async () => { button(host, '↩ Undo').click(); });
+    expect([...host.querySelectorAll('[role="treeitem"] .tree-label')].some(el => el.textContent === 'Rail button')).toBe(false);
+    const [run] = JSON.parse(localStorage.getItem(RUNS_KEY)!) as SimRun[];
+    expect(run!.flightConfigId).toBe(activeConfigId ?? undefined);
+    if (upgrade) expect(run!.aeroModel).toBe('auto-supersonic');
+    const flownS = run!.delayResolution!.mounts[0]!.flownDelay;
+    window.dispatchEvent(new Event('pagehide'));
+    if (autoDelay) expect(flownS).not.toBe(provisional);
+    expect(storedSession()?.flownAutoDelays?.[activeConfigId ?? '']?.[mount]).toBe(autoDelay && unsaved ? flownS : undefined);
+    expect(status()).toBe(unsaved ? 'Unsaved changes' : 'No unsaved changes');
+    expect(storedSession()?.flownSinceSave ?? false).toBe(unsaved);
+    if (selectSupersonic) {
+      const saved = importOrk(new Uint8Array(await (await save()).arrayBuffer()));
+      expect(saved.motors[motorMounts(saved.tree)[0]!.id!]?.delay).toBe(flownS);
+      const repeat = holdLaunch();
+      await launch(host);
+      await waitFor(() => vi.mocked(flyLaunch).mock.calls.length === 2, 'the repeat Launch');
+      await paths[4]![1](host);
+      await repeat.land();
+      await waitFor(() => runs() === 2 && !hasButton(host, 'Simulating…'), 'the repeated flight');
+      const [second] = JSON.parse(localStorage.getItem(RUNS_KEY)!) as SimRun[];
+      expect(second!.delayResolution!.mounts[0]!.flownDelay).toBe(flownS);
+      await act(async () => { button(host, '↩ Undo').click(); });
+      expect(status()).toBe('No unsaved changes');
+    }
+  }, 30000);
+
   /**
    * A flight that fails, likewise: its error is the launched design's, and the
    * reset effect clears an error with the design that threw it — so it does
@@ -969,6 +1049,33 @@ describe('motor relabeling preserves flight state', () => {
     const apply = host.querySelector<HTMLButtonElement>('[aria-label^="Apply Changed"]')!;
     await act(async () => { apply.click(); });
   }
+
+  it('W3D merge review: every Launch control waits while a Show charts re-flight is held', async () => {
+    await seedChange(changes[0]);
+    const host = await mountApp();
+    await launch(host);
+    await waitFor(() => runs() === 1, 'the reference flight');
+    await openHistory(host);
+    const run = history!.runs[0]!;
+    // Hold the re-flight in its "let the busy state paint" frame: reflyRun
+    // itself is synchronous, so that frame is the window a Launch can land in.
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => { frames.push(cb); return frames.length; });
+    try {
+      await act(async () => { history!.onShowCharts!(run); });
+      expect(history!.reflyingId, 'the held re-flight').toBe(run.id);
+      expect(host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled, 'vitals Launch').toBe(true);
+      await openTab(host, 'Motors & Configuration');
+      const panel = host.querySelector<HTMLButtonElement>('.launch-panel .launch-btn, .launch-btn:not(.vitals-launch)')!;
+      expect(panel.disabled, 'Launch Conditions Launch').toBe(true);
+      await openTab(host, 'Fly');
+      expect(host.querySelector<HTMLButtonElement>('.fly-launch')!.disabled, 'Fly Launch').toBe(true);
+    } finally {
+      raf.mockRestore();
+    }
+    await act(async () => { for (const cb of frames.splice(0)) cb(performance.now()); });
+    await waitFor(() => !host.querySelector<HTMLButtonElement>('.fly-launch')!.disabled, 'the re-flight to finish');
+  }, 30000);
 
   it.each(changes)('still clears completed flight state for a real %s change', async (change) => {
     await seedChange(change);
@@ -1429,6 +1536,39 @@ it.each(['supersonic', 'hybrid'] as const)('keeps the flown %s model on a retain
   expect(host.textContent).toContain('flown on');
   expect(hasButton(host, 'Try Auto & re-fly')).toBe(false);
   expect(host.textContent).not.toContain('on the classic aero model');
+}, 30000);
+
+it('S7e-6 leaves Classic selected during another Launch and re-flies once ready', async () => {
+  const real = vi.mocked(flyLaunch).getMockImplementation()!;
+  vi.mocked(flyLaunch).mockImplementationOnce(async (...args) => {
+    const flight = await real(...args);
+    return { ...flight, result: { ...flight.result, summary: { ...flight.result.summary, maxMachNumber: 1.2 } } };
+  });
+  const host = await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  await launch(host);
+  const relaunch = () => button(host, 'Try Auto & re-fly');
+  await waitFor(() => hasButton(host, 'Try Auto & re-fly'), 'the fast Classic flight');
+  const classic = host.querySelector<HTMLSelectElement>('.vitals-aero-select')!.value;
+  const { land } = holdLaunch({ maxMachNumber: 1.2 });
+  await launch(host);
+  await waitFor(() => vi.mocked(flyLaunch).mock.calls.length === 2, 'the repeat Launch');
+  try {
+    expect(relaunch().disabled).toBe(true);
+    expect(relaunch().title).toMatch(/flight.*running/i);
+    await act(async () => { relaunch().click(); });
+    expect(host.querySelector<HTMLSelectElement>('.vitals-aero-select')!.value).toBe(classic);
+  } finally {
+    await land();
+  }
+  await waitFor(() => runs() === 2, 'the repeat run to finish');
+  await waitFor(() => !relaunch().disabled, 'the re-flight to become available');
+  expect(relaunch().disabled).toBe(false);
+  const before = vi.mocked(flyLaunch).mock.calls.length;
+  await act(async () => { relaunch().click(); });
+  await waitFor(() => vi.mocked(flyLaunch).mock.calls.length === before + 1, 'the requested Auto launch');
+  expect(host.querySelector<HTMLSelectElement>('.vitals-aero-select')!.value).toBe('auto');
+  await waitFor(() => runs() === 3, 'the Auto flight to finish');
 }, 30000);
 
 it.each([true, false])('LW relaunch latch describes active overrides only when present (%s)', async hasOverride => {

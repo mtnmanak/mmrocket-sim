@@ -104,6 +104,34 @@ afterEach(async () => {
 });
 
 describe('applied weather across a reload and an open', () => {
+  it('S3b-1 closes the weather dialog when a held file open replaces the document', async () => {
+    const xml = exportOrk({
+      name: 'Replacement',
+      tree: { name: 'Replacement', components: [{ type: 'stage', children: [
+        { type: 'bodytube', length: 0.3, outerRadius: 0.012, thickness: 0.001 },
+      ] }] },
+      launch: DEFAULT_CONDITIONS,
+    });
+    const file = new File([xml], 'Replacement.ork');
+    const bytes = file.arrayBuffer();
+    let finish!: (buffer: ArrayBuffer) => void;
+    const read = vi.spyOn(file, 'arrayBuffer').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const host = await mountApp();
+    const picker = host.querySelector<HTMLInputElement>('[aria-label="Open a design file"]')!;
+    Object.defineProperty(picker, 'files', { value: [file] });
+    await act(async () => { picker.dispatchEvent(new Event('change', { bubbles: true })); });
+    const discard = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Open without saving'));
+    if (discard) await act(async () => { discard.click(); });
+    await waitFor(() => read.mock.calls.length > 0, 'the open to wait for file bytes');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.panel-head .weather-btn')!.click(); });
+    expect(host.querySelector('.weather-dialog')).not.toBeNull();
+    const buffer = await bytes;
+    await act(async () => { finish(buffer); });
+    await waitFor(() => host.querySelector('.vitals-item-name')?.textContent?.includes('Replacement') === true,
+      'the replacement design');
+    expect(host.querySelector('.weather-dialog')).toBeNull();
+  }, 30000);
+
   it.each(['sigma', 'average', 'gust', 'gust then average', 'clear', 'clear then undo clear'] as const)(
     'displayed surface matches the kernel after Apply, %s, weather Undo', async (action) => {
       const initial = { ...DEFAULT_CONDITIONS, windStdDev: 0.7 };

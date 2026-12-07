@@ -158,6 +158,8 @@ it.each(EXAMPLE_DESIGNS)('uses cuttable bundled tube stock in $id', async exampl
     const nodes = flatten(imported.tree.components);
     const nose = nodes.find(n => n.type === 'nosecone')!;
     const body = nodes.find(n => n.type === 'bodytube')!;
+    expect(example.quantities?.find(([, quantity]) => quantity === 'length')?.[2])
+      .toBeCloseTo(Number(body['outerRadius']) * 2, 9);
     const stock = linkedPreset(nose, presets)!;
     expect(stock).toBeDefined();
     expect(Number(nose['aftRadius']) * 2).toBeCloseTo(Number(stock.outsideDiameter), 9);
@@ -214,6 +216,29 @@ it('does not return bytes that arrive after cancellation', async () => {
   const abort = new AbortController();
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, arrayBuffer: async () => { abort.abort(); return new ArrayBuffer(0); } })));
   await expect(loadExampleFile(EXAMPLE_DESIGNS[0]!, abort.signal)).rejects.toMatchObject({ name: 'AbortError' });
+});
+
+it('S11-7 times out a stalled module and discards its late URL', async () => {
+  vi.useFakeTimers();
+  let loaded!: (url: { default: string }) => void;
+  const asset = () => new Promise<{ default: string }>(resolve => { loaded = resolve; });
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  const caller = new AbortController();
+  try {
+    const outcome = loadExampleFile({ ...EXAMPLE_DESIGNS[0]!, asset }, caller.signal).catch((error: unknown) => error);
+    const marker = Symbol('still loading');
+    const clock = new Promise(resolve => setTimeout(() => resolve(marker), 60_000));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await Promise.race([outcome, clock])).toMatchObject({ message: expect.stringMatching(/timed out/i) });
+    loaded({ default: 'example-url' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(caller.signal.aborted).toBe(false);
+  } finally {
+    caller.abort();
+    vi.useRealTimers();
+  }
 });
 
 it.each(['database', 'curve'] as const)('keeps geometry and reports missing motor %s data without substitution', async missing => {

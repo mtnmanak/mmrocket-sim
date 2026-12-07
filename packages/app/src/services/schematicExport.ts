@@ -145,8 +145,7 @@ export function schematicSvg(
   // Measuring guides are a tool for reading the screen, not part of the
   // drawing (components/RulerGuides.tsx) — and their positions, like the
   // on-screen ruler's, are resolved for the zoomed view.
-  clone.querySelector('[data-guides]')?.remove();
-  clone.querySelector('[data-caliper]')?.remove();
+  clone.querySelectorAll('[data-guides], [data-caliper], [data-hover-overlay]').forEach(node => node.remove());
 
   let inner = new XMLSerializer().serializeToString(clone);
   // The wrapper svg re-declares size/viewBox; keep only the content.

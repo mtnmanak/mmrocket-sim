@@ -265,13 +265,23 @@ it('offers no empty diagnostic chips or set for a summary-only recording', () =>
   expect(note()).toBeUndefined();
 });
 
+it('S2-b6 describes a touch at unity without implying it went above unity', () => {
+  const flight = result();
+  flight.events.push({ type: 'APOGEE', time: 2 });
+  flight.series['ωn'] = [1, 1, 1, null];
+  flight.series['dΦ'] = [0.9, 1, 0.9, 0];
+  mount(flight);
+  act(() => button('Roll rate ÷ pitch natural frequency').click());
+  expect(note()!.textContent).toContain('reached or crossed ωn 1 time (at 1.00 s)');
+});
+
 it('shows the ratio alone with its band, accessible description and interpolated figures', () => {
   const flight = result();
   flight.events.push({ type: 'APOGEE', time: 2 });
   mount(flight);
   act(() => button('Roll rate ÷ pitch natural frequency').click());
   const text = note()!.textContent!;
-  expect(text).toContain('crossed ωn 1 time (at 1.50 s) and spent 0.30 s within ±15 %');
+  expect(text).toContain('reached or crossed ωn 1 time (at 1.50 s) and spent 0.30 s within ±15 %');
   expect(text).toContain('Before apogee on this flight');
   expect(text).toContain('no pass/fail');
   expect(text).toContain('individual fins\' build misalignment');
@@ -312,7 +322,7 @@ it('states the no-apogee fallback, never-near figures and unavailable pre-apogee
   mount(flight);
   act(() => button('Roll rate ÷ pitch natural frequency').click());
   expect(note()!.textContent).toContain('last recorded ratio sample (no apogee was recorded)');
-  expect(note()!.textContent).toContain('never crossed ωn and spent no time within ±15 %');
+  expect(note()!.textContent).toContain('neither reached nor crossed ωn and spent no time within ±15 %');
   const noAscent = { ...flight, events: [{ type: 'APOGEE', time: 0.5 }] };
   mount(noAscent);
   expect(note()!.textContent).toContain('no ratio samples are available in this window');
@@ -325,7 +335,7 @@ it('lists at most five crossing times and counts the remainder', () => {
     'ωn': Array(8).fill(1), 'dΦ': [0, 2, 0, 2, 0, 2, 0, 2] } as unknown as FlightResult['series'];
   mount(flight);
   act(() => button('Roll rate ÷ pitch natural frequency').click());
-  expect(note()!.textContent).toContain('crossed ωn 7 times (at 0.50 s, 1.50 s, 2.50 s, 3.50 s, 4.50 s and 2 more)');
+  expect(note()!.textContent).toContain('reached or crossed ωn 7 times (at 0.50 s, 1.50 s, 2.50 s, 3.50 s, 4.50 s and 2 more)');
   expect(note()!.textContent).not.toContain('5.50 s');
 });
 
@@ -344,7 +354,7 @@ it('uses the shown booster apogee for resonance figures and the window label', (
   mount(flight);
   change([...host.querySelectorAll('label')].find(l => l.textContent?.startsWith('Flight branch'))!.querySelector('select')!, '1');
   act(() => button('Roll rate ÷ pitch natural frequency').click());
-  expect(note()!.textContent).toContain('Before apogee on this flight: roll rate crossed ωn 1 time (at 1.50 s) and spent 0.30 s');
+  expect(note()!.textContent).toContain('Before apogee on this flight: roll rate reached or crossed ωn 1 time (at 1.50 s) and spent 0.30 s');
   const withoutApogee = { ...flight, branches: [flight.branches[0]!, { ...flight.branches[1]!, events: [] }] };
   mount(withoutApogee);
   change([...host.querySelectorAll('label')].find(l => l.textContent?.startsWith('Flight branch'))!.querySelector('select')!, '1');

@@ -281,7 +281,68 @@ describe('a freeform fin on a transition sits on the transition', () => {
   });
 });
 
-describe('the frame reads sizes, never positions', () => {
+it.each([-0.15, 0.25])('S3a-b4 fits a pod at station offset %s past the core', offset => {
+  const { f, l } = lay(rocket([{
+    id: 'extending-pod', type: 'podset', radiusOffset: 0.025,
+    position: { method: 'top', offset },
+    children: [{ id: 'pod-tube', type: 'bodytube', length: 0.2, outerRadius: 0.01 }],
+  }]));
+  const pod = l.extents.get('pod-tube')!;
+  expect(f.axialLen).toBeCloseTo(0.4, 12);
+  expect(pod.x0).toBeGreaterThanOrEqual(f.gutX);
+  expect(pod.x1).toBeLessThan(f.w);
+});
+
+it.each([false, true])('S3a-b4 fits a pod fin overhanging 70 mm aft (nested: %s)', nested => {
+  const pod = {
+    id: 'fin-pod', type: 'podset', radiusOffset: 0.025,
+    position: { method: 'top', offset: 0.25 },
+    children: [{ id: 'fin-pod-tube', type: 'bodytube', length: 0.2, outerRadius: 0.01, children: [{
+      id: 'pod-fin', type: 'trapezoidfinset', finCount: 1, rootChord: 0.05, tipChord: 0.04, sweep: 0.08, height: 0.01,
+    }] }],
+  };
+  const tree = rocket([nested ? {
+    id: 'outer-pod', type: 'podset', radiusOffset: 0.025, position: { method: 'top', offset: 0 },
+    children: [{ type: 'bodytube', length: 0.1, outerRadius: 0.01, children: [pod] }],
+  } : pod]);
+  const { f, l } = lay(tree);
+  const fin = l.extents.get('pod-fin')!;
+  expect((fin.x1 - l.extents.get('fin-pod-tube')!.x1) / f.scale).toBeCloseTo(0.07, 10);
+  expect(fin.x1).toBeLessThan(f.w);
+});
+
+it.each(['bodytube', 'innertube'] as const)('S3a-b4 fits a pod motor overhanging 60 mm from a %s', type => {
+  const mount = { id: 'pod-mount', type, length: 0.2, outerRadius: 0.009, motorOverhang: 0.06,
+    position: { method: 'bottom', offset: 0 } };
+  const tree = rocket([{
+    id: 'motor-pod', type: 'podset', radiusOffset: 0.025, position: { method: 'top', offset: 0.25 },
+    children: [type === 'bodytube' ? mount : { type: 'bodytube', length: 0.2, outerRadius: 0.01, children: [mount] }],
+  }]);
+  const motors = { 'pod-mount': { length: 0.1, diameter: 0.018 } };
+  const options = { ...FRAME, motors };
+  const f = schematicFrame(tree, options);
+  const l = layoutSchematic(tree, { ...f, roll: 0, idPrefix: 't', motors });
+  const { x, width } = l.shapes.find(s => s.tag === 'rect' && s.attrs.fill === 'var(--launch)')!.attrs;
+  const motorAft = Number(x) + Number(width);
+  expect((motorAft - f.x0) / f.scale).toBeCloseTo(0.1 + 0.25 + 0.2 + 0.06, 10);
+  expect(motorAft).toBeLessThan(f.w);
+  const hiddenIds = new Set(['motor-pod']);
+  expect(schematicFrame(tree, { ...options, hiddenIds })).toEqual(schematicFrame(tree, { ...FRAME, hiddenIds }));
+});
+
+it('S3a-b4 a hidden pod leaves the visible core width unchanged', () => {
+  const tree = rocket([{
+    id: 'hidden-pod', type: 'podset', radiusOffset: 0.4, position: { method: 'top', offset: 0.25 },
+    children: [{ type: 'bodytube', length: 0.2, outerRadius: 0.01 }],
+  }]);
+  const hiddenIds = new Set(['hidden-pod']);
+  const frame = schematicFrame(tree, { ...FRAME, hiddenIds });
+  const core = layoutSchematic(tree, { ...frame, roll: 0, idPrefix: 'hidden', hiddenIds }).extents.get('b1')!;
+  const base = lay(rocket([])).l.extents.get('b1')!;
+  expect(core.x1 - core.x0).toBeCloseTo(base.x1 - base.x0, 10);
+});
+
+describe('the frame is stable when internal details move', () => {
   it('a moved part leaves the frame exactly as it was', () => {
     const moved = updateNode(busy, 'rb', { position: { method: 'top', offset: 0.22 } });
     expect(schematicFrame(moved, FRAME)).toEqual(schematicFrame(busy, FRAME));

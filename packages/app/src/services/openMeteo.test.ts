@@ -504,6 +504,38 @@ describe('fetchWeather', () => {
     ? { body: { elevation: [1202.0] } }
     : { body: fixture('forecast-gerlach-0-1202m.json') });
 
+  it.each([
+    { browserZone: 'Asia/Tokyo', latitudeDeg: 40.87, longitudeDeg: -119.06, date: '2026-10-07', endpoint: 'forecast', browserDate: '2026-09-23' },
+    { browserZone: 'America/New_York', latitudeDeg: 35.68, longitudeDeg: 139.69, date: '2026-06-22', endpoint: 'archive', browserDate: '2026-09-22' },
+    { browserZone: 'Asia/Tokyo', latitudeDeg: 21.31, longitudeDeg: -157.86, date: '2026-10-07', endpoint: 'forecast', browserDate: '2026-09-23' },
+  ])('S3b-1 uses longitude $longitudeDeg for the request window in a $browserZone browser', async ({
+    browserZone, latitudeDeg, longitudeDeg, date, endpoint, browserDate,
+  }) => {
+    const DateTimeFormat = Intl.DateTimeFormat;
+    const format = vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locales, options) {
+      return new DateTimeFormat(locales, { ...options, timeZone: options?.timeZone ?? browserZone });
+    });
+    try {
+      const now = Date.UTC(2026, 8, 22, 18);
+      expect(ymdInZone(now, undefined)).toBe(browserDate);
+      const f = fakeFetch(route);
+      await fetchWeather({ place: { latitudeDeg, longitudeDeg }, siteM: 0, date }, { fetchImpl: f.fetchImpl, now: () => now });
+      expect(f.urls).toHaveLength(2);
+      const request = new URL(f.urls[1]!);
+      expect(request.pathname).toBe(`/v1/${endpoint}`);
+      expect(request.searchParams.get('start_date')).toBe(addDaysYmd(date, -1));
+      expect(request.searchParams.get('end_date')).toBe(date);
+      expect(request.searchParams.get('timezone')).toBe('auto');
+      if (endpoint === 'forecast') {
+        await expect(fetchWeather({ place: { latitudeDeg, longitudeDeg }, siteM: 0, date: addDaysYmd(date, 1) },
+          { fetchImpl: f.fetchImpl, now: () => now })).rejects.toMatchObject({ reason: 'too-far-ahead' });
+        expect(f.urls).toHaveLength(2);
+      }
+    } finally {
+      format.mockRestore();
+    }
+  });
+
   it('refreshes both answers after the device clock moves backward', async () => {
     let now = Date.UTC(2026, 8, 22, 14);
     const f = fakeFetch(route);
