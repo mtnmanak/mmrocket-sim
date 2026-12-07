@@ -91,7 +91,8 @@ const twoStage = (): RocketTree => ({
  * by a test that asserted a node field the kernel then ignored.
  */
 async function onKernel(
-  tree: RocketTree, motors: Record<string, MotorSpec>, ignition: Record<string, IgnitionEvent> = {},
+  tree: RocketTree, motors: Record<string, MotorSpec>,
+  ignition: Record<string, IgnitionEvent | readonly [IgnitionEvent, number]> = {},
   autoDelays: readonly string[] = [],
 ) {
   const { OrkRocket, resetEngine } = await import('@online-openrocket/engine');
@@ -99,7 +100,11 @@ async function onKernel(
   const rocket = OrkRocket.buildTree(engineTree(tree));
   for (const [id, spec] of Object.entries(motors)) rocket.setMotorById(id, spec);
   // The kernel and the input are handed the SAME ignition, as App hands both.
-  for (const [id, event] of Object.entries(ignition)) rocket.setMotorIgnitionById(id, event);
+  const settings = Object.fromEntries(Object.entries(ignition).map(([id, value]) => {
+    const [event, delay] = typeof value === 'string' ? [value, 0] : value;
+    rocket.setMotorIgnitionById(id, event, delay);
+    return [id, { event, delay }];
+  }));
   const info = rocket.staticInfo();
   const sectionMass = (id: string): number | null => {
     try {
@@ -111,7 +116,7 @@ async function onKernel(
     tree,
     info,
     motors: Object.keys(motors).map((id) => [id, {
-      spec: motors[id]!, ...(ignition[id] ? { ignition: { event: ignition[id] } } : {}),
+      spec: motors[id]!, ...(settings[id] ? { ignition: settings[id] } : {}),
       meta: { autoDelay: autoDelays.includes(id) },
     }] as const),
     sectionMass,
@@ -899,6 +904,299 @@ it('W2I r2 S7b-1: weighs both groups when a motor remains unlit after separation
   expect(groupMass(byStage, 'Booster')).toBeCloseTo(boosterDry + BURNOUT, 9);
 }, 60000);
 
+it.each([
+  ['two stages', 'burnout'], ['two stages', 'ignition'], ['two stages', 'launch'],
+  ['three stages', 'ejection'], ['three stages', 'upperignition'],
+] as const)('W2-i: recovery estimate after an early booster cut with %s and %s separation', async (stack, trigger) => {
+  const tree = twoStage();
+  const booster = tree.components[1]!;
+  const body = booster.children![0]!;
+  const fins = { type: 'trapezoidfinset', id: 'f2', finCount: 3, rootChord: 0.07, tipChord: 0.04,
+    sweep: 0.03, height: 0.04, thickness: 0.003, position: { method: 'bottom', offset: 0 } } as ComponentNode;
+  body.children!.unshift(fins);
+  tree.components[0]!.children![1]!.children!.find(n => n.id === 'p1')!['deployEvent'] = 'apogee';
+  const motors = { m1: C6(), m2: C6(), ...(stack === 'three stages' ? { m3: C6() } : {}) };
+  if (stack === 'three stages') {
+    booster['separationEvent'] = trigger;
+    tree.components.push({ ...booster, id: 's3', name: 'Bottom booster', separationEvent: 'burnout', children: [
+      { ...body, id: 'b3', children: [{ ...fins, id: 'f3' }, { ...body.children![1]!, id: 'm3' }] },
+    ] });
+  } else {
+    Object.assign(booster, { separationEvent: trigger, separationDelay: 1 });
+  }
+  const { rocket, byStage, input } = await onKernel(tree, motors,
+    { m1: 'ejectioncharge', ...(stack === 'three stages' ? { m2: 'ejectioncharge' } : {}) });
+  const { DEFAULT_CONDITIONS, kernelSimOptions } = await import('../components/LaunchPanel.js');
+  const flight = rocket.simulate(kernelSimOptions(DEFAULT_CONDITIONS));
+  const flightEvents = completedRecoveryEvents(flight);
+  if (!flightEvents) throw new Error('Expected every flight branch to complete');
+  expect(new Set(flightEvents.filter(event => event.type === 'STAGE_SEPARATION').map(event => event.sourceId)))
+    .toEqual(new Set([stack === 'three stages' ? 's3' : 's2']));
+  expect(flight.events.some(event => event.type === 'IGNITION' && event.motorMountId === 'm1')).toBe(false);
+  expect(flight.events.some(event => event.type === 'RECOVERY_DEVICE_DEPLOYMENT')).toBe(true);
+  const landing = flight.events.find(event => event.type === 'GROUND_HIT')!.time;
+  const landingMass = flight.series.mass[flight.series.time.findIndex(time => time >= landing - 1e-9)]!;
+  const flown = recoveryMassByStage({ ...input, flightEvents });
+  expect(groupMass(flown, 'Sustainer')).toBeCloseTo(landingMass, 9);
+  expect(groupMass(byStage, 'Sustainer')).toBeCloseTo(landingMass, 9);
+  expect(byStage).toMatchObject({ groups: [{ stageIds: stack === 'three stages' ? ['s1', 's2'] : ['s1'] }, {}] });
+}, 60000);
+
+it('W2-i: an independently scheduled cut wins an equal-time charge', async () => {
+  const tree = twoStage();
+  const booster = tree.components[1]!;
+  Object.assign(booster, { separationEvent: 'burnout', separationDelay: 1 });
+  const { answer, sectionMass } = await onKernel(tree,
+    { m1: C6(), m2: { ...C6(), ejectionDelay: 1 } });
+  expect(answer).toMatchObject({ state: 'ok', mass: expect.closeTo(sectionMass('s1')! + C6().masses[0]!, 9) });
+}, 60000);
+
+it('W2-i: an independently scheduled cut wins an equal-time burnout', async () => {
+  const tree = twoStage();
+  const motor = C6();
+  Object.assign(tree.components[1]!, { separationEvent: 'launch', separationDelay: motor.times.at(-1) });
+  const { answer, sectionMass } = await onKernel(tree, { m1: C6(), m2: motor }, { m1: 'burnout' });
+  expect(answer).toMatchObject({ state: 'ok', mass: expect.closeTo(sectionMass('s1')! + C6().masses[0]!, 9) });
+}, 60000);
+
+it('W2-i: an unresolved Auto delay cannot prove the charge reaches the upper stage before a timed cut', async () => {
+  const tree = twoStage();
+  Object.assign(tree.components[1]!, { separationEvent: 'burnout', separationDelay: 1 });
+  const { answer, sectionMass } = await onKernel(tree, { m1: C6(), m2: C6() }, {}, ['m2']);
+  expect(answer).toMatchObject({ state: 'ok', mass: expect.closeTo(sectionMass('s1')! + C6().masses[0]!, 9) });
+  expect(recoveryMassTitle(answer)).toContain('event timing cannot be determined');
+}, 60000);
+
+it.each(['missing burn time', 'unknown ignition event', 'unknown separation event'])('W2-i: retains the larger stack for %s', mode => {
+  const tree = twoStage();
+  tree.components[1]!['separationEvent'] = mode === 'unknown separation event' ? 'futureevent' : 'burnout';
+  const lower = C6();
+  if (mode === 'missing burn time') lower.times = [];
+  const input: RecoveryMassInput = {
+    tree, info: { mass: 0.342, massEmpty: 0.3 },
+    motors: [['m1', { spec: C6(), ignition: { event: 'burnout' } }],
+      ['m2', { spec: lower, ...(mode === 'unknown ignition event'
+        ? { ignition: { event: 'futureevent' as IgnitionEvent } } : {}) }]],
+    sectionMass: id => id === 's1' ? 0.2 : 0.1,
+  };
+  const result = recoveryMassByStage(input);
+  expect(result.state === 'ok' && result.groups.map(group => group.stageIds)).toEqual([['s1', 's2']]);
+  const expected = input.info.mass - (mode === 'unknown separation event' ? PROPELLANT : 0);
+  expect(groupMass(result, 'Sustainer')).toBeCloseTo(expected, 9);
+  expect(recoveryMassTitle(recoveryMass(input))).toContain('event timing cannot be determined');
+});
+
+const addStageMotor = (stage: ComponentNode, id: string): void => {
+  const body = stage.children!.find(node => node.type === 'bodytube')!;
+  const mount = body.children!.find(node => node['motorMount'] === true)!;
+  body.children!.push({ ...mount, id, position: { method: 'bottom', offset: 0.01 } });
+};
+
+const recoveryTestStack = (threeStages = false): RocketTree => {
+  const tree = twoStage();
+  const booster = tree.components[1]!;
+  const body = booster.children![0]!;
+  const fins = { type: 'trapezoidfinset', id: 'f2', finCount: 3, rootChord: 0.07, tipChord: 0.04,
+    sweep: 0.03, height: 0.04, thickness: 0.003, position: { method: 'bottom', offset: 0 } } as ComponentNode;
+  body.children!.unshift(fins);
+  tree.components[0]!.children![1]!.children!.find(node => node.id === 'p1')!['deployEvent'] = 'apogee';
+  if (threeStages) {
+    tree.components.push({ ...booster, id: 's3', name: 'Bottom booster', children: [
+      { ...body, id: 'b3', children: [{ ...fins, id: 'f3' }, { ...body.children![1]!, id: 'm3' }] },
+    ] });
+  }
+  return tree;
+};
+
+const expectRecoveryAtLanding = async (
+  built: Awaited<ReturnType<typeof onKernel>>, groups: string[][], fired: string[],
+) => {
+  const { DEFAULT_CONDITIONS, kernelSimOptions } = await import('../components/LaunchPanel.js');
+  const flight = built.rocket.simulate(kernelSimOptions(DEFAULT_CONDITIONS));
+  const flightEvents = completedRecoveryEvents(flight);
+  expect(flightEvents).toBeDefined();
+  const litMounts = new Set(flight.events.filter(event => event.type === 'IGNITION').map(event => event.motorMountId));
+  expect([...litMounts].sort()).toEqual(fired);
+  expect(flight.events.some(event => event.type === 'RECOVERY_DEVICE_DEPLOYMENT')).toBe(true);
+  const landing = flight.events.find(event => event.type === 'GROUND_HIT')!.time;
+  const landingMass = flight.series.mass[flight.series.time.findIndex(time => time >= landing - 1e-9)]!;
+  const flown = recoveryMassByStage({ ...built.input, flightEvents });
+  expect(groupMass(flown, 'Sustainer')).toBeCloseTo(landingMass, 9);
+  expect(groupMass(built.byStage, 'Sustainer')).toBeCloseTo(landingMass, 9);
+  for (const result of [flown, built.byStage]) {
+    expect(result.state === 'ok' && result.groups.map(group => group.stageIds)).toEqual(groups);
+  }
+  return flight;
+};
+
+const withBurnTime = (burnTime: number): MotorSpec => {
+  const motor = C6();
+  return { ...motor, times: motor.times.map(time => time * (burnTime / motor.times.at(-1)!)) };
+};
+
+it.each([
+  { review: 'Codex', autoBurn: 0.75, autoDelay: 5, fixedDelay: 15, middleBurn: 8, middleDelay: 2.75, cutDelay: 3 },
+  { review: 'agy', autoBurn: 0.4, autoDelay: 0, fixedDelay: 10, middleBurn: 2.5, middleDelay: 1.5, cutDelay: 2 },
+])('W2-i r3 $review: an Auto charge can beat a fixed charge and advance the middle cut', async scenario => {
+  const tree = recoveryTestStack(true);
+  const [, middle, bottom] = tree.components;
+  Object.assign(middle!, { separationEvent: 'burnout', separationDelay: scenario.cutDelay });
+  bottom!['separationEvent'] = 'never';
+  addStageMotor(middle!, 'm4');
+  addStageMotor(bottom!, 'm5');
+  const autoMotor = { ...withBurnTime(scenario.autoBurn), ejectionDelay: scenario.autoDelay };
+  const built = await onKernel(tree, {
+    m1: C6(), m2: { ...withBurnTime(scenario.middleBurn), ejectionDelay: scenario.middleDelay },
+    m3: { ...C6(), ejectionDelay: scenario.fixedDelay }, m4: { ...withBurnTime(0.5), ejectionDelay: Infinity }, m5: autoMotor,
+  }, { m1: 'ejectioncharge', m2: 'launch', m4: 'ejectioncharge' }, ['m5']);
+  // Replay the review's resolved Auto delay in the kernel; preflight sees only Auto.
+  const flight = await expectRecoveryAtLanding(built, [['s1'], ['s2', 's3']], ['m2', 'm3', 'm4', 'm5']);
+  const autoCharge = scenario.autoBurn + scenario.autoDelay;
+  expect(flight.events.find(event => event.type === 'IGNITION' && event.motorMountId === 'm4')?.time)
+    .toBeCloseTo(autoCharge, 9);
+  expect(flight.events.find(event => event.type === 'STAGE_SEPARATION' && event.sourceId === 's2')?.time)
+    .toBeCloseTo(autoCharge + 0.5 + scenario.cutDelay, 9);
+  expect(recoveryMassTitle(built.answer)).toContain('event timing cannot be determined');
+  expect(built.byStage.state === 'ok' && recoveryMassTitle(built.byStage.groups[1]!.mass))
+    .not.toContain('event timing cannot be determined');
+}, 60000);
+
+it.each([
+  ['burnout', 'burnout'], ['ejection', 'ejectioncharge'],
+] as const)('W2-i r3: a zero-delay %s cut follows the signal that queues it', async (trigger, ignition) => {
+  const tree = recoveryTestStack();
+  tree.components[1]!['separationEvent'] = trigger;
+  const built = await onKernel(tree, { m1: C6(), m2: { ...C6(), ejectionDelay: 0 } }, { m1: ignition });
+  await expectRecoveryAtLanding(built, [['s1'], ['s2']], ['m1', 'm2']);
+}, 60000);
+
+it('W2-i r3: burnout reaches the sustainer before its own Auto ejection cut', async () => {
+  const tree = recoveryTestStack();
+  const built = await onKernel(tree, { m1: C6(), m2: C6() }, { m1: 'burnout' }, ['m2']);
+  await expectRecoveryAtLanding(built, [['s1'], ['s2']], ['m1', 'm2']);
+  expect(recoveryMassTitle(built.answer)).not.toContain('event timing cannot be determined');
+}, 60000);
+
+it.each(['ejection', 'upperignition'] as const)('W2-i r3: Auto and fixed %s candidates keep the booster sizing group', async trigger => {
+  const tree = recoveryTestStack();
+  const [upper, lower] = tree.components;
+  lower!['separationEvent'] = trigger;
+  if (trigger === 'upperignition') {
+    addStageMotor(upper!, 'm3');
+  } else {
+    addStageMotor(lower!, 'm3');
+  }
+  const autoDelay = trigger === 'upperignition' ? C6().ejectionDelay : 0;
+  const built = await onKernel(tree, { m1: C6(), m2: { ...C6(), ejectionDelay: autoDelay }, m3: C6() },
+    trigger === 'upperignition' ? { m3: ['launch', 3] } : {}, ['m2']);
+  await expectRecoveryAtLanding(built, [['s1'], ['s2']], trigger === 'upperignition' ? ['m2', 'm3'] : ['m1', 'm2', 'm3']);
+  const title = recoveryMassTitle(built.answer);
+  if (trigger === 'upperignition') expect(title).toContain('event timing cannot be determined');
+  else expect(title).not.toContain('event timing cannot be determined');
+}, 60000);
+
+it('W2-i r3: an unused Auto source adds no uncertainty to either recovery group', async () => {
+  const tree = recoveryTestStack();
+  Object.assign(tree.components[1]!, { separationEvent: 'burnout', separationDelay: 0.5 });
+  const built = await onKernel(tree, { m1: C6(), m2: C6() }, { m1: 'burnout' }, ['m2']);
+  await expectRecoveryAtLanding(built, [['s1'], ['s2']], ['m1', 'm2']);
+  if (built.byStage.state !== 'ok') throw new Error('Expected both recovery groups');
+  for (const group of built.byStage.groups) {
+    expect(recoveryMassTitle(group.mass)).not.toContain('event timing cannot be determined');
+  }
+}, 60000);
+
+it('W2-i: compares ignition clocks before the middle booster cuts a later charge', async () => {
+  const tree = recoveryTestStack(true);
+  const middle = tree.components[1]!;
+  Object.assign(middle, { separationEvent: 'burnout', separationDelay: 0.25 });
+  Object.assign(tree.components[2]!, { separationEvent: 'burnout', separationDelay: 0.25 });
+  addStageMotor(middle, 'm4');
+  const short = C6();
+  short.times = short.times.map(time => time * 0.2);
+  const built = await onKernel(tree, { m1: C6(), m2: { ...C6(), ejectionDelay: 0 }, m3: C6(), m4: short },
+    { m1: 'ejectioncharge', m2: ['launch', 2], m4: 'burnout' });
+  await expectRecoveryAtLanding(built, [['s1'], ['s2'], ['s3']], ['m2', 'm3', 'm4']);
+}, 60000);
+
+it('W2-i: a detached burnout cannot replace a detached charge', async () => {
+  const tree = recoveryTestStack(true);
+  const middle = tree.components[1]!;
+  middle['separationEvent'] = 'burnout';
+  Object.assign(tree.components[2]!, { separationEvent: 'ignition', separationDelay: 1 });
+  addStageMotor(middle, 'm4');
+  const built = await onKernel(tree, { m1: C6(), m2: C6(), m3: C6(), m4: C6() },
+    { m1: 'ejectioncharge', m2: 'ejectioncharge', m4: 'burnout' });
+  await expectRecoveryAtLanding(built, [['s1', 's2'], ['s3']], ['m3']);
+}, 60000);
+
+it.each(['ignition', 'launch'])('W2-i: %s separation can cut off the sustainer burnout trigger', async trigger => {
+  const tree = recoveryTestStack();
+  Object.assign(tree.components[1]!, { separationEvent: trigger, separationDelay: 1 });
+  const built = await onKernel(tree, { m1: C6(), m2: C6() }, { m1: 'burnout' });
+  await expectRecoveryAtLanding(built, [['s1'], ['s2']], ['m2']);
+  expect(recoveryMassTitle(built.answer)).toContain('retained motors');
+  expect(recoveryMassTitle(built.answer)).toContain('full loaded mass');
+}, 60000);
+
+it('W2-i: upper ignition triggered by a short motor cuts a longer motor’s charge', async () => {
+  const tree = recoveryTestStack();
+  const [upper, lower] = tree.components;
+  Object.assign(lower!, { separationEvent: 'upperignition', separationDelay: 0.5 });
+  addStageMotor(upper!, 'm4');
+  addStageMotor(lower!, 'm3');
+  const short = C6();
+  short.times = short.times.map(time => time * 0.4);
+  const long = C6();
+  long.times = long.times.map(time => time * 1.2);
+  const built = await onKernel(tree,
+    { m1: C6(), m2: { ...short, ejectionDelay: Infinity }, m3: { ...long, ejectionDelay: 0 }, m4: C6() },
+    { m1: 'burnout', m4: 'ejectioncharge' });
+  await expectRecoveryAtLanding(built, [['s1'], ['s2']], ['m1', 'm2', 'm3']);
+}, 60000);
+
+it('W2-i: a delayed booster ignition moves its charge past the cut', async () => {
+  const tree = recoveryTestStack();
+  const lower = tree.components[1]!;
+  Object.assign(lower, { separationEvent: 'burnout', separationDelay: 0.5 });
+  addStageMotor(lower, 'm3');
+  const built = await onKernel(tree,
+    { m1: C6(), m2: { ...C6(), ejectionDelay: Infinity }, m3: { ...C6(), ejectionDelay: 0.25 } },
+    { m3: ['launch', 0.75] });
+  await expectRecoveryAtLanding(built, [['s1'], ['s2']], ['m2', 'm3']);
+}, 60000);
+
+it('W2-i: a later-listed detached charge cannot replace a viable charge', async () => {
+  const tree = recoveryTestStack();
+  const lower = tree.components[1]!;
+  Object.assign(lower, { separationEvent: 'burnout', separationDelay: 1 });
+  addStageMotor(lower, 'm3');
+  const built = await onKernel(tree, { m1: C6(), m2: { ...C6(), ejectionDelay: 0.25 }, m3: C6() });
+  await expectRecoveryAtLanding(built, [['s1'], ['s2']], ['m1', 'm2', 'm3']);
+}, 60000);
+
+it('W2-i: the first burnout can cut a charge with a shorter delay on another mount', async () => {
+  const tree = twoStage();
+  const booster = tree.components[1]!;
+  booster['separationEvent'] = 'burnout';
+  const mounts = booster.children![0]!.children!;
+  mounts.push({ ...mounts[0]!, id: 'm3' });
+  const longer = C6();
+  longer.times = longer.times.map(time => time * 2);
+  const { answer, sectionMass } = await onKernel(tree,
+    { m1: C6(), m2: C6(), m3: { ...longer, ejectionDelay: 0 } });
+  expect(answer).toMatchObject({ state: 'ok', mass: expect.closeTo(sectionMass('s1')! + C6().masses[0]!, 9) });
+}, 60000);
+
+it.each(['launch', 'burnout'] as const)('W2-i: upper ignition on %s can cut off a charge for another upper motor', async event => {
+  const tree = twoStage();
+  Object.assign(tree.components[1]!, { separationEvent: 'upperignition', separationDelay: 1 });
+  const mounts = tree.components[0]!.children![1]!.children!;
+  mounts.push({ ...mounts.find(node => node.id === 'm1')!, id: 'm3' });
+  const { answer, sectionMass } = await onKernel(tree, { m1: C6(), m2: C6(), m3: C6() }, { m1: event });
+  expect(answer).toMatchObject({ state: 'ok', mass: expect.closeTo(sectionMass('s1')! + BURNOUT + C6().masses[0]!, 9) });
+}, 60000);
+
 it('W2I r2 S7b-1: one lower motor that can fire a charge is enough', async () => {
   const tree = twoStage();
   tree.components[1]!['separationEvent'] = 'never';
@@ -951,8 +1249,9 @@ it.each(['altitudeascending', 'altitudedescending'])('ROUND2 S7b-1: retains the 
   Object.assign(tree.components[1]!, { separationEvent: trigger, separationAltitude: 100000 });
   const { answer, byStage, info, sectionMass } = await onKernel(tree, { m1: C6(), m2: C6() });
   expect(answer.state).toBe('ok');
-  expect(groupMass(byStage, 'Sustainer')).toBeCloseTo(info.massEmpty - sectionMass('s2')! + BURNOUT, 9);
+  expect(groupMass(byStage, 'Sustainer')).toBeCloseTo(info.massEmpty - sectionMass('s2')! + C6().masses[0]!, 9);
   expect(groupMass(byStage, 'Booster')).toBeCloseTo(sectionMass('s2')! + BURNOUT, 9);
+  expect(recoveryMassTitle(answer)).toContain('event timing cannot be determined');
 }, 60000);
 
 it.each(['empty', 'never', 'launch'] as const)('ROUND2 S7b-1: upperignition uses the upper motor (%s)', async (upper) => {
@@ -1009,9 +1308,16 @@ describe('R2 missing-burnout disclosure', () => {
   it.each(['automatic', 'never'] as const)('does not claim missing flight evidence for an unflown %s motor', (event) => {
     const r = recoveryMass({ ...input(), motors: [['m1', { spec: C6(), ignition: { event } }]] });
     expect(r).toMatchObject({ state: 'ok', mass: expect.closeTo(event === 'never' ? 0.221 : 0.209, 12) });
-    expect(r).not.toHaveProperty('note');
-    expect(r).not.toHaveProperty('loadedWithoutBurnout');
-    expect(recoveryMassTitle(r)).toContain('the propellant is gone by apogee');
+    if (event === 'never') {
+      expect(r).toMatchObject({ loadedWithoutBurnout: true });
+      expect(recoveryMassTitle(r)).toContain('its retained motors');
+      expect(recoveryMassTitle(r)).toContain('The estimate counts retained motors');
+    } else {
+      expect(r).not.toHaveProperty('note');
+      expect(r).not.toHaveProperty('loadedWithoutBurnout');
+      expect(recoveryMassTitle(r)).toContain('the propellant is gone by apogee');
+    }
+    expect(recoveryMassTitle(r)).not.toContain('did not light before landing');
   });
 
   it('discloses a loaded cluster alongside a burned mount without changing either mass', () => {
