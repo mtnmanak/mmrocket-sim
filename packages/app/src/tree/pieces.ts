@@ -3,11 +3,11 @@ import * as THREE from 'three';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { lookupTable } from '../services/xmlUtil.js';
 import {
-  assemblyBoundingRadius, isAssembly,
+  isAssembly,
   resolveAssemblyRadius, ringInstanceOffsets,
 } from './assembly.js';
 import { clusterOffsets } from './cluster.js';
-import { finOutlineIntersection, finOutlineProblem } from './finOutline.js';
+import { finOutlineIntersection, finOutlineProblem, MAX_FIN_OUTLINE_POINTS } from './finOutline.js';
 import { finOnMount, flatMount, profileMount, type MountSurface } from './finRoot.js';
 import { kernelNum } from './kernelDefaults.js';
 import { num, numOpt } from './nodeNum.js';
@@ -15,7 +15,7 @@ import { enclosesArea } from './polygon.js';
 import { assemblyInstanceCount, finCountOf, lineInstanceCount } from './counts.js';
 import { tubeFinRadius, tubeFinWall } from './tubefins.js';
 import { outerProfile } from './shapeProfile.js';
-import { isConformal, shroudEnds } from './shroud.js';
+import { isConformal, shroudEnds, shroudHalfWidth } from './shroud.js';
 import { shroudGeometry } from './shroudMesh.js';
 import { noseEnds } from './tailCone.js';
 import { axialLength, axialStart } from './position.js';
@@ -149,15 +149,18 @@ export const isShellPiece = (p: Piece): boolean => !p.innerGlass && !p.motorCase
 export type MotorDims = Record<string, { length: number; diameter: number; label?: string }>;
 
 /** Shared with the OBJ exporter — this IS the app's 3D geometry. */
-export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: ReadonlySet<string>): { pieces: Piece[]; totalLen: number; maxR: number } {
+export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: ReadonlySet<string>): {
+  pieces: Piece[]; totalLen: number; maxR: number; zeroLengthShrouds: ReadonlySet<ComponentNode>;
+} {
   if (motors) motors = lookupTable(motors);
   const hidden = hiddenPartIds(tree, hiddenIds);
   tree = resolveTransitionRadii(tree);
   const pieces: Piece[] = [];
+  const zeroLengthShrouds = new Set<ComponentNode>();
   let maxR = 0.005;
   let k = 0;
   // The chain being built's axis, as a distance from the CORE axis: 0 on the
-  // core, the pod radii summed down to a pod's own chain. Every part below
+  // core, the instance offsets summed down to a child's chain. Every part below
   // measures its reach from its own chain's axis, and `maxR` is the reach from
   // the core's — the camera's and the markers' stand-off.
   // Measured from the pod's axis, a pod set on a pod read 40 mm where its
@@ -208,13 +211,12 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
     // unusable geometry falls back to none, and the guard below then draws the
     // fin from its chord and height instead.
     const rawPts = child.type === 'freeformfinset' ? child['points'] : undefined;
-    const ffPoints: [number, number][] = Array.isArray(rawPts)
+    const ffPoints: [number, number][] = Array.isArray(rawPts) && rawPts.length <= MAX_FIN_OUTLINE_POINTS
       && rawPts.every((r) => Array.isArray(r) && r.length >= 2
         && Number.isFinite(r[0]) && Number.isFinite(r[1]))
       ? (rawPts as [number, number][])
       : [];
-    // A freeform fin needs THREE points to be a shape. Two lines below guard
-    // `ffPoints.length` for the chord and the height, and the profile builder
+    // A freeform fin needs THREE points to be a shape. The profile builder
     // used to drop the guard and index `raw[0]!` — but `??` substitutes its
     // default only for a MISSING key, so an EMPTY array walked straight into
     // that non-null assertion and threw a TypeError. rocksimFile.ts:580 writes
@@ -228,19 +230,12 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
     // schematicLayout.ts, orkFile.ts:533 and FinPointsEditor use, so all
     // four agree that a sub-3-point set draws nothing at all.
     if (child.type === 'freeformfinset' && ffPoints.length < 3) return;
-    const root = child.type === 'freeformfinset' && ffPoints.length
-      ? Math.max(...ffPoints.map((p) => p[0]))
-      : kernelNum(child, 'rootChord');
-    const height = child.type === 'freeformfinset' && ffPoints.length
-      ? Math.max(...ffPoints.map((p) => p[1]))
-      : kernelNum(child, 'height');
+    const root = kernelNum(child, 'rootChord');
+    const height = kernelNum(child, 'height');
     // An absent dimension is the kernel's (tree/kernelDefaults.ts), here and
     // for every part below, as the printed part and the side view read it.
     const thickness = kernelNum(child, 'thickness');
-    // Stationed by `axialLength` — the kernel's length — NOT by `root`. For a
-    // freeform fin `root` is the outline's furthest-aft x (it sizes nothing
-    // here; the shape below is built from the points themselves), while the
-    // kernel anchors the fin by its ROOT CHORD, the last point's x. Using
+    // A freeform fin stations by its ROOT CHORD, the last point's x. Using
     // max-x put every 'bottom'/'middle'-anchored fin with an overhanging tip
     // forward of where it flies in every STL/OBJ/glTF export — by 119.5 mm on
     // `ninja_4in_54mm-MMT.ork`. For the other two fin types the two are the
@@ -250,10 +245,6 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
     // freeform root follows the mount's surface (finRoot.ts) — on a transition
     // that is not the one radius it was drawn at, the larger end's (audit
     // 2026-09-30). On a body tube it is the tube radius, as before.
-    const mounted = child.type === 'freeformfinset' ? finOnMount(ffPoints, start - pStart, mount) : null;
-    const r0 = mounted ? mounted.r0 : mount.radiusAt(start - pStart);
-    reach(r0 + height);
-
     // A self-intersecting planform is refused, not extruded. three's earcut
     // silently DELETES vertices it cannot triangulate, so the caps come out
     // holed while the side walls stay complete: measured on the exact fixture
@@ -262,6 +253,8 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
     // importers and the fin editor already run — this path inherited none of it
     // (2026-09-08 audit).
     if (child.type === 'freeformfinset' && finOutlineProblem(ffPoints) !== null) return;
+    const mounted = child.type === 'freeformfinset' ? finOnMount(ffPoints, start - pStart, mount) : null;
+    const r0 = mounted ? mounted.r0 : mount.radiusAt(start - pStart);
 
     // The planform as closed loops in the fin's own frame (x aft of the
     // leading root corner, y off the root).
@@ -321,7 +314,8 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
     // AREA, not extrudePolygon's face count: ear-clipping drops a corner lying
     // EXACTLY on a straight edge — a flat run along the root, say — so a sound
     // fin with one fails a count (extrudePolygon refuses that fin outright).
-    const shapes = loops.filter((l) => enclosesArea(l)).map((l) => {
+    const areaLoops = loops.filter((l) => enclosesArea(l));
+    const shapes = areaLoops.map((l) => {
       const shape = new THREE.Shape();
       shape.moveTo(l[0]![0], l[0]![1]);
       for (let i = 1; i < l.length; i++) shape.lineTo(l[i]![0], l[i]![1]);
@@ -348,7 +342,6 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
       front, r0, mount, seated: mounted !== null, cant, halfChord: axialLength(child) / 2,
       ...(mounted ? { rootLine: mounted.root } : {}),
     };
-    const areaLoops = loops.filter((l) => enclosesArea(l));
     // Root fillets meet the fin's side and the body. A trapezoidal or
     // elliptical root is still drawn straight at the leading edge's radius
     // (only a freeform root is seated on the mount — finRoot.ts; a limit
@@ -406,6 +399,11 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
       }
     }
 
+    let tipRadius = r0;
+    for (const loop of areaLoops) {
+      for (const [, y] of loop) tipRadius = Math.max(tipRadius, r0 + y);
+    }
+    reach(tipRadius);
     const finish = finishOf(child);
     for (let i = 0; i < count; i++) {
       const angle = num(child, 'rotation', 0) + (2 * Math.PI * i) / count;
@@ -471,15 +469,21 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
         // on the +y surface at the right radius, so unlike the box it needs no
         // radial offset — only the rotation to its mounting angle.
         const len = axialLength(child);
+        if (!(len > 0)) {
+          zeroLengthShrouds.add(child);
+          continue;
+        }
         const wid = kernelNum(child, 'width');
         const hgt = kernelNum(child, 'height');
-        if (!(len > 0 && wid > 0 && hgt > 0)) continue;
+        const conformal = isConformal(child);
+        const halfWidth = shroudHalfWidth(pRadius, wid, conformal);
+        if (!(halfWidth > 0 && hgt > 0)) continue;
         const start = axialStart(child, len, pStart, pLen);
-        reach(pRadius + hgt);
+        reach(Math.hypot(pRadius + hgt, halfWidth));
         const ends = shroudEnds(child);
         const geo = shroudGeometry({
           length: len, width: wid, height: hgt, bodyRadius: pRadius,
-          conformal: isConformal(child), fore: ends.fore, aft: ends.aft,
+          conformal, fore: ends.fore, aft: ends.aft,
         });
         place(`fairing${k++}`, geo, nodeColor(child, MAT.lug),
           [start, 0, 0], [num(child, 'angleOffset', 0), 0, 0], xform, undefined, child);
@@ -492,7 +496,7 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
         const hgt = kernelNum(child, 'height');
         if (!(len > 0 && wid > 0 && hgt > 0)) continue;
         const start = axialStart(child, len, pStart, pLen);
-        reach(pRadius + hgt);
+        reach(Math.hypot(pRadius + hgt, wid / 2));
         const geo = new THREE.BoxGeometry(len, hgt, wid);
         const pa = num(child, 'angleOffset', 0);
         const pd = pRadius + hgt / 2;
@@ -556,7 +560,7 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
             [station + li * bSep, bdst * Math.cos(ba), bdst * Math.sin(ba)], [ba, 0, 0], xform);
         }
         bGeo.dispose();
-        reach(pRadius + bh);
+        reach(Math.hypot(pRadius + bh, bd / 2));
       } else if (child.type === 'innertube' || child.type === 'tubecoupler') {
         // Motor mount / inner tube, one per cluster position — visible through
         // the translucent shell. A loaded motor seats flush against the
@@ -581,23 +585,32 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
         const ry = rp * Math.cos(rd);
         const rz = rp * Math.sin(rd);
         const motor = child.id ? overrideFor(motors, child.id) : undefined;
+        const parentAxisR = axisR;
         // The pattern turns with the tube's direction as well as sitting along
         // it — the kernel's getPoints(clusterRotation − radialDirection).
         for (const off of child.type === 'innertube' ? clusterOffsets(
           child['cluster'] as string | undefined, r,
           num(child, 'clusterScale', 1), num(child, 'clusterRotation', 0), { radialDirection: rd },
         ) : [{ y: 0, z: 0 }]) {
-          if (child.type === 'innertube' && len > 0 && r > 0) place(`inner${k++}`, new THREE.CylinderGeometry(r, r, len, 32), nodeColor(child, MAT.inner),
-            [start + len / 2, ry + off.y, rz + off.z], [0, 0, -Math.PI / 2], xform, 'glass');
+          const y = ry + off.y;
+          const z = rz + off.z;
+          axisR = parentAxisR + Math.hypot(y, z);
+          if (child.type === 'innertube' && len > 0 && r > 0) {
+            place(`inner${k++}`, new THREE.CylinderGeometry(r, r, len, 32), nodeColor(child, MAT.inner),
+              [start + len / 2, y, z], [0, 0, -Math.PI / 2], xform, 'glass');
+            reach(r);
+          }
           if (motor && motor.length > 0 && motor.diameter > 0) {
             const mR = motor.diameter / 2;
             const mStart = start + len - motor.length + num(child, 'motorOverhang', 0);
             place(`motor${k++}`, new THREE.CylinderGeometry(mR, mR, motor.length, 32), MAT.motor,
-              [mStart + motor.length / 2, ry + off.y, rz + off.z], [0, 0, -Math.PI / 2], xform, 'motor');
+              [mStart + motor.length / 2, y, z], [0, 0, -Math.PI / 2], xform, 'motor');
+            reach(mR);
           }
-          const local = new THREE.Matrix4().makeTranslation(0, ry + off.y, rz + off.z);
+          const local = new THREE.Matrix4().makeTranslation(0, y, z);
           addChildren(child, start, len, r, xform ? new THREE.Matrix4().copy(xform).multiply(local) : local);
         }
+        axisR = parentAxisR;
       } else if (isAssembly(child.type)) {
         // Off-axis pod / booster: place its whole sub-chain at the instance's
         // radius + angle (the addFins rotate-about-X primitive, lifted from one
@@ -608,7 +621,6 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
         const podStart = axialStart(child, podLen, pStart, pLen);
         const count = assemblyInstanceCount(child);
         const angleOffset = num(child, 'angleOffset', 0);
-        reach(Math.abs(podRadius) + assemblyBoundingRadius(child));
         const parentAxisR = axisR;
         axisR = parentAxisR + Math.abs(podRadius);
         for (const off of ringInstanceOffsets(count, podRadius, angleOffset)) {
@@ -641,17 +653,21 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
         // A tail cone (flipped) points aft: base forward (tailCone.ts).
         const { fore, aft } = noseEnds(n, R);
         const shapeName = typeof n['shape'] === 'string' ? (n['shape'] as string) : 'ogive';
-        const pts = lathePoints(shapeName, numOpt(n, 'shapeParameter'), len, fore, aft);
-        if (len > 0 && R > 0) place(`nose${k++}`, new THREE.LatheGeometry(pts, 48), nodeColor(n, MAT.nose),
-          [x, 0, 0], [0, 0, -Math.PI / 2], xform, true, n);
-        reach(R);
+        if (len > 0 && R > 0) {
+          const pts = lathePoints(shapeName, numOpt(n, 'shapeParameter'), len, fore, aft);
+          place(`nose${k++}`, new THREE.LatheGeometry(pts, 48), nodeColor(n, MAT.nose),
+            [x, 0, 0], [0, 0, -Math.PI / 2], xform, true, n);
+          reach(R);
+        }
         addChildren(n, x, len, R, xform, profileMount(shapeName, numOpt(n, 'shapeParameter'), len, fore, aft));
         x += len;
       } else if (n.type === 'bodytube') {
         const R = kernelNum(n, 'outerRadius');
-        if (len > 0 && R > 0) place(`body${k++}`, new THREE.CylinderGeometry(R, R, len, 48), nodeColor(n, MAT.body),
-          [x + len / 2, 0, 0], [0, 0, -Math.PI / 2], xform, true, n);
-        reach(R);
+        if (len > 0 && R > 0) {
+          place(`body${k++}`, new THREE.CylinderGeometry(R, R, len, 48), nodeColor(n, MAT.body),
+            [x + len / 2, 0, 0], [0, 0, -Math.PI / 2], xform, true, n);
+          reach(R);
+        }
         // Min-diameter mount: a motor loaded directly in this body tube.
         const tubeMotor = n.id ? overrideFor(motors, n.id) : undefined;
         if (tubeMotor && tubeMotor.length > 0 && tubeMotor.diameter > 0) {
@@ -659,6 +675,7 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
           const mStart = x + len - tubeMotor.length + num(n, 'motorOverhang', 0);
           place(`motor${k++}`, new THREE.CylinderGeometry(mR, mR, tubeMotor.length, 32), MAT.motor,
             [mStart + tubeMotor.length / 2, 0, 0], [0, 0, -Math.PI / 2], xform, 'motor');
+          reach(mR);
         }
         addChildren(n, x, len, R, xform);
         x += len;
@@ -670,12 +687,15 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
         // node['clipped'] (.ork <shapeclipped>) rides along so an unclipped
         // file draws the way it simulates.
         const clipped = typeof n['clipped'] === 'boolean' ? (n['clipped'] as boolean) : undefined;
-        const pts = lathePoints(shapeName, numOpt(n, 'shapeParameter'), len, rf, ra, clipped);
-        if (len > 0 && Math.max(rf, ra) > 0) place(`trans${k++}`, new THREE.LatheGeometry(pts, 48), nodeColor(n, MAT.transition),
-          [x, 0, 0], [0, 0, -Math.PI / 2], xform, true, n);
-        reach(Math.max(rf, ra));
+        const R = Math.max(rf, ra);
+        if (len > 0 && R > 0) {
+          const pts = lathePoints(shapeName, numOpt(n, 'shapeParameter'), len, rf, ra, clipped);
+          place(`trans${k++}`, new THREE.LatheGeometry(pts, 48), nodeColor(n, MAT.transition),
+            [x, 0, 0], [0, 0, -Math.PI / 2], xform, true, n);
+          reach(R);
+        }
         // A fin roots on the profile it is drawn on, not at the larger end.
-        addChildren(n, x, len, Math.max(rf, ra), xform,
+        addChildren(n, x, len, R, xform,
           profileMount(shapeName, numOpt(n, 'shapeParameter'), len, rf, ra, clipped));
         x += len;
       }
@@ -687,5 +707,5 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
   const chain = tree.components.flatMap((n) => (n.type === 'stage' ? n.children ?? [] : [n]));
   const totalLen = addChain(chain);
 
-  return { pieces, totalLen: Math.max(totalLen, 0.05), maxR };
+  return { pieces, totalLen: Math.max(totalLen, 0.05), maxR, zeroLengthShrouds };
 }

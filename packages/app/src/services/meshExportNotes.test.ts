@@ -3,6 +3,20 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { meshExportNotes, shroudWidthNotice } from './meshExportNotes.js';
 import { IMPERIAL_UNITS } from '../prefs/units.js';
 
+it('discloses a zero-length shroud omitted from the view and shell exports', () => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', outerRadius: 0.027, children: [
+    { type: 'fairing', name: 'Camera\nplate', length: 0, width: 0.025, height: 0.02 },
+  ] }] };
+  expect(meshExportNotes(tree).join(' ')).toMatch(/Cameraplate.*zero length.*omitted.*mass and drag/);
+});
+
+it('discloses a shroud omitted because its mounting surface has zero radius', () => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', outerRadius: 0, children: [
+    { type: 'fairing', length: 0.08, width: 0.025, height: 0.02 },
+  ] }] };
+  expect(meshExportNotes(tree).join(' ')).toMatch(/zero radius.*omitted.*3D view.*whole-rocket mesh exports/);
+});
+
 it('S4a-b2 discloses the capped width, including shrouds on pods', () => {
   const shroud: ComponentNode = { type: 'fairing', name: 'Camera\n[bad]', width: 0.025 };
   const tree: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', outerRadius: 0.03,

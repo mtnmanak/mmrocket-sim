@@ -4,6 +4,7 @@ import { filletMaterialPatch, numericFieldRules } from './numericFieldRules.js';
 import { FIELDS, fieldLimit, applyFieldLimit } from './schema.js';
 import { applyStageNozzles } from './treeModel.js';
 import { MAX_DIMENSION_M } from './schema.js';
+import { limitPatch, sanitizeTree } from './sanitize.js';
 
 it('bounds nozzle values installed from a saved configuration', () => {
   const tree = applyStageNozzles({ components: [{ type: 'stage', id: 's' }] }, { s: MAX_DIMENSION_M * 2 });
@@ -13,6 +14,41 @@ it('bounds nozzle values installed from a saved configuration', () => {
 const field = (node: ComponentNode, key: string) => FIELDS[node.type]!.find(f => f.key === key)!;
 const rules = (node: ComponentNode, key: string, bodyRadius: number | null = null) =>
   numericFieldRules(node, field(node, key), bodyRadius);
+
+it('bounds rail-button edits in the simulator’s setter order', () => {
+  const button: ComponentNode = { type: 'railbutton', totalHeight: 0.008, baseHeight: 0.006,
+    flangeHeight: 0.002, outerDiameter: 0.0097, innerDiameter: 0.008 };
+  expect(rules(button, 'baseHeight').maxSi).toBeCloseTo(0.006, 12);
+  expect(rules(button, 'flangeHeight').maxSi).toBeCloseTo(0.002, 12);
+  expect(rules(button, 'innerDiameter').maxSi).toBeCloseTo(0.0097, 12);
+  const notes: string[] = [];
+  const edit = limitPatch(button, { totalHeight: 0.0045, outerDiameter: 0.004, flangeHeight: 0.006 }, notes);
+  expect(edit).toEqual({ totalHeight: 0.0045, outerDiameter: 0.004,
+    baseHeight: expect.closeTo(0.0025, 12), flangeHeight: expect.closeTo(0.002, 12), innerDiameter: 0.004 });
+  expect(notes).toHaveLength(3);
+});
+
+it('repairs conflicting restored rail-button dimensions and preserves absent dimensions', () => {
+  const old: ComponentNode = { type: 'railbutton', outerDiameter: 0.004 };
+  const notes: string[] = [];
+  const tree = sanitizeTree({ components: [
+    { type: 'railbutton', totalHeight: 0.006, baseHeight: 0.005, flangeHeight: 0.006,
+      outerDiameter: 0.006, innerDiameter: 0.008 }, old,
+  ] }, notes);
+  expect(tree.components[0]).toMatchObject({
+    totalHeight: 0.006, baseHeight: 0.004, flangeHeight: 0.002, innerDiameter: 0.006,
+  });
+  expect(tree.components[1]).toBe(old);
+  expect(notes).toHaveLength(3);
+  expect(sanitizeTree(tree)).toBe(tree);
+});
+
+it.each(['innertube', 'tubecoupler', 'centeringring', 'engineblock', 'bulkhead',
+  'parachute', 'streamer', 'shockcord', 'masscomponent'] as const)('floors a negative %s radial distance on edit and restore', type => {
+  const node: ComponentNode = { type, radialPosition: -0.013, radialDirection: 0.4 };
+  expect(limitPatch(node, { radialPosition: -0.013 })).toEqual({ radialPosition: 0 });
+  expect(sanitizeTree({ components: [node] }).components[0]).toMatchObject({ radialPosition: 0, radialDirection: 0.4 });
+});
 
 it.each(['freeformfinset', 'ellipticalfinset', 'trapezoidfinset'] as const)('J6 bounds signed cant for %s at the flown limit', type => {
   const limit = fieldLimit(type, 'cant')!;

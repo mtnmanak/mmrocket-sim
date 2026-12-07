@@ -3781,8 +3781,9 @@ export function exportOrk({
         } else {
           emit(depth + 1, '<material type="bulk" density="1420.0" group="Plastics">Delrin</material>');
         }
-        emit(depth + 1, `<outerdiameter>${n(node, 'outerDiameter', 0.0097)}</outerdiameter>`);
-        emit(depth + 1, `<innerdiameter>${n(node, 'innerDiameter', 0.008)}</innerdiameter>`);
+        const outerDiameter = n(node, 'outerDiameter', 0.0097);
+        emit(depth + 1, `<outerdiameter>${outerDiameter}</outerdiameter>`);
+        emit(depth + 1, `<innerdiameter>${n(node, 'innerDiameter', Math.min(0.008, outerDiameter))}</innerdiameter>`);
         emit(depth + 1, `<height>${n(node, 'totalHeight', 0.0097)}</height>`);
         emit(depth + 1, `<baseheight>${n(node, 'baseHeight', 0.002)}</baseheight>`);
         emit(depth + 1, `<flangeheight>${n(node, 'flangeHeight', 0.002)}</flangeheight>`);

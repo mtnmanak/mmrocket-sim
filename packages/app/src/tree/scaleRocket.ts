@@ -7,7 +7,8 @@ import {
 import { OVERRIDE_INCLUDES_MOTOR, STATED_STAGE_FIGURES } from '../services/statedLaunchWeight.js';
 import { kernelDefault, kernelNum, KERNEL_DEFAULT_FIN_POINTS } from './kernelDefaults.js';
 import { finCoordinateProblem, finOutlineProblem, kernelFinPoints, MAX_FIN_POINT_M, MAX_FIN_OUTLINE_POINTS, type FinOutlinePoint } from './finOutline.js';
-import { ancestorsOf, findParent, motorMounts, mountName, nameOr } from './treeModel.js';
+import { ancestorsOf, motorMounts, mountName, nameOr } from './treeModel.js';
+import { clusterOffsets } from './cluster.js';
 import { axialLength, positionOf, startFromPosition } from './position.js';
 import { lookupTable } from '../services/xmlUtil.js';
 import { TUBE_HOLE_DEFAULTS } from './tubeHoles.js';
@@ -15,7 +16,7 @@ import { limitPatch } from './sanitize.js';
 import { MAX_DIMENSION_M } from './schema.js';
 import { resolveTransitionRadii } from './transitionRadii.js';
 import { profileRadius } from './shapeProfile.js';
-import { noseEnds } from './tailCone.js';
+import { isTailCone, noseEnds } from './tailCone.js';
 // Under its old local name: this module's field walk carried a private copy
 // of numOrNull until 2026-09-22, and ten call sites read it as `num`.
 import { numOrNull as num } from './nodeNum.js';
@@ -421,10 +422,8 @@ export interface MountPreview {
    */
   motorFitsUnsnapped: boolean;
   /**
-   * The widest bore (mm) this mount can be given and still fit inside the tube
-   * around it, once both are scaled: that tube's bore less this mount's own two
-   * walls. Null when there is nothing to measure against — a mount that IS the
-   * airframe, or one whose parent is not a tube.
+   * The widest bore (mm) whose walls and all cluster instances fit within the
+   * scaled parent bore. Null when the parent bore cannot be measured.
    *
    * Nothing bounded a chosen size before (audit 2026-09-22): a 380 mm custom
    * bore previewed as "resized" in a 98 mm rocket and applied a 190.8 mm-radius
@@ -432,9 +431,6 @@ export interface MountPreview {
    * the snap took an oversized class the same way. The dialog refuses a
    * CHOSEN size past this. The scaled size needs no check: it is the design's
    * own geometry, and fits exactly as well as it did before the scale.
-   *
-   * A necessary condition, not a sufficient one: a clustered or off-axis mount
-   * can pass it and still hit the wall, which the 2D view shows.
    *
    * 0, never less, where that tube has no room for one: a SOLID tube has no
    * bore at all. The room came out as minus the mount's two walls there, and
@@ -453,6 +449,30 @@ export interface MountPreview {
 
 /** The parents whose bore a motor mount sits in (`mountBore` reads them as tubes). */
 const TUBE_PARENTS = new Set(['bodytube', 'tubecoupler', 'innertube']);
+
+function maxMountOuterRadius(mount: ComponentNode, parentRadius: number): number {
+  const distance = Math.max(0, num(mount, 'radialPosition') ?? 0);
+  const direction = num(mount, 'radialDirection') ?? 0;
+  const cy = distance * Math.cos(direction);
+  const cz = distance * Math.sin(direction);
+  const cluster = typeof mount['cluster'] === 'string' ? mount['cluster'] : undefined;
+  const offsets = clusterOffsets(cluster, 1, num(mount, 'clusterScale') ?? 1,
+    num(mount, 'clusterRotation') ?? 0, { radialDirection: direction });
+  let high = Math.max(0, parentRadius - distance);
+  if (offsets.every(({ y, z }) => y === 0 && z === 0)) return high;
+
+  // Offsets grow in proportion to the proposed tube's outer radius. Each
+  // instance's edge distance is convex in that radius, so the interval that
+  // fits starts at zero and ends at the tightest instance's limit.
+  let low = 0;
+  for (let i = 0; i < 50; i++) {
+    const radius = (low + high) / 2;
+    const fits = offsets.every(({ y, z }) => Math.hypot(cy + y * radius, cz + z * radius) + radius <= parentRadius);
+    if (fits) low = radius;
+    else high = radius;
+  }
+  return low;
+}
 
 /**
  * What each motor mount becomes under `factor` — the dialog's live preview and
@@ -560,10 +580,6 @@ export function previewMounts(
               : 'off-class';
     const fits = (boreMm2: number) => motorMm === null
       || fitsMount(boreMm2, { diameter: motorMm });
-    // The room inside the scaled tube around it, less this mount's own walls —
-    // `outerRadiusForBore` at a zero bore IS the wall, case-airframe branch
-    // included. Both through the real `scaleNode`, as the bore above is.
-    const parent = choosable && m.id ? findParent(tree, m.id) : null;
     const ancestors = choosable && m.id ? ancestorsOf(scaledTree, m.id) : [];
     let inSolidTube = false;
     // Physical bores have no printable-radius floor. An automatic coupler
@@ -581,24 +597,40 @@ export function previewMounts(
       }
       if (host.type === 'nosecone' || host.type === 'transition') {
         const length = axialLength(host);
-        const ends = host.type === 'nosecone' ? noseEnds(host, kernelNum(host, 'aftRadius'))
+        const { fore, aft } = host.type === 'nosecone' ? noseEnds(host, kernelNum(host, 'aftRadius'))
           : { fore: num(host, 'foreRadius'), aft: num(host, 'aftRadius') };
-        if (ends.fore === null || ends.aft === null) return null;
+        if (fore === null || aft === null) return null;
         const radiusAt = profileRadius(typeof host['shape'] === 'string' ? host['shape'] : host.type === 'nosecone' ? 'ogive' : 'conical',
-          num(host, 'shapeParameter') ?? undefined, length, ends.fore, ends.aft,
+          num(host, 'shapeParameter') ?? undefined, length, fore, aft,
           typeof host['clipped'] === 'boolean' ? host['clipped'] : undefined);
         const start = startFromPosition(positionOf(child), axialLength(child), length);
+        const end = start + axialLength(child);
         const at = (x: number) => radiusAt(Math.min(length, Math.max(0, x)));
-        return Math.max(0, Math.min(at(start), at(start + axialLength(child))) - kernelNum(host, 'thickness'));
+        let bore = Math.max(0, Math.min(at(start), at(end)) - kernelNum(host, 'thickness'));
+        const nose = host.type === 'nosecone';
+        const noseShoulderSide = isTailCone(host) ? 'fore' : 'aft';
+        for (const side of ['fore', 'aft'] as const) {
+          if (nose && side !== noseShoulderSide) continue;
+          const prefix = nose ? 'shoulder' : `${side}Shoulder`;
+          const shoulderLength = num(host, `${prefix}Length`) ?? 0;
+          // Measure both mount ends outwards from the shoulder joint.
+          const near = side === 'fore' ? -end : start - length;
+          const far = side === 'fore' ? -start : end - length;
+          if (shoulderLength <= 0 || far <= 0 || near >= shoulderLength || near >= far) continue;
+          const radius = num(host, `${prefix}Radius`) ?? 0;
+          const wall = num(host, `${prefix}Thickness`) ?? 0;
+          if (radius <= 0 || wall <= 0) return null;
+          const crossesCap = host[`${prefix}Capped`] === true && far > shoulderLength - wall;
+          const shoulderBore = crossesCap ? 0 : Math.max(0, Math.min(radius, side === 'fore' ? fore : aft) - wall);
+          bore = near >= 0 ? shoulderBore : Math.min(bore, shoulderBore);
+        }
+        return bore;
       }
       return TUBE_PARENTS.has(host.type) ? Math.max(0, mountBore(host) / 2) : null;
     };
     const parentRadius = boreRadius(0, scaledMount);
-    const parentBore = parentRadius === null ? null : 2 * parentRadius;
-    const maxBoreMm = parent && parent !== 'stage' && TUBE_PARENTS.has(parent.type)
-      && parent['caseAirframe'] !== true
-      && parentBore !== null
-      ? Math.max(0, (parentBore - 2 * outerRadiusForBore(scaledMount, 0)) * 1000)
+    const maxBoreMm = parentRadius !== null && ancestors[0]?.['caseAirframe'] !== true
+      ? Math.max(0, (maxMountOuterRadius(scaledMount, parentRadius) - outerRadiusForBore(scaledMount, 0)) * 2000)
       : null;
     return {
       id: m.id ?? '',

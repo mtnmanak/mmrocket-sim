@@ -2,9 +2,10 @@ import { componentLoop } from './solidMesh.js';
 import { solidContextFor } from './solidContext.js';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { buildPieces, type Piece } from './pieces.js';
+import { MAX_FIN_OUTLINE_POINTS } from './finOutline.js';
 import { outerProfile, profileRadius } from './shapeProfile.js';
 
 /**
@@ -14,6 +15,84 @@ import { outerProfile, profileRadius } from './shapeProfile.js';
  */
 
 const BODY_R = 0.024;
+
+it('includes a wide shroud’s outer corners in the scene radius', () => {
+  const result = buildPieces({ components: [{ type: 'bodytube', outerRadius: 0.027, length: 0.2,
+    children: [{ type: 'fairing', width: 0.05, height: 0.02, length: 0.08 }] }] });
+  expect(result.pieces.some(p => p.key.startsWith('fairing'))).toBe(true);
+  expect(result.maxR).toBeCloseTo(Math.hypot(0.047, 0.025), 9);
+  result.pieces.forEach(p => p.geometry.dispose());
+});
+
+it.each(['protuberance', 'railbutton'])('includes the outer edge of %s geometry in the scene radius', type => {
+  const part = { type, width: 0.05, height: 0.02, length: 0.08, outerDiameter: 0.05, totalHeight: 0.02 } as ComponentNode;
+  const result = buildPieces({ components: [{ type: 'bodytube', outerRadius: 0.027, length: 0.2, children: [part] }] });
+  expect(result.maxR).toBeCloseTo(Math.hypot(0.047, 0.025), 9);
+  result.pieces.forEach(p => p.geometry.dispose());
+});
+
+it('skips the degenerate shroud on a zero-radius body', () => {
+  const result = buildPieces({ components: [{ type: 'bodytube', outerRadius: 0, length: 0.2,
+    children: [{ type: 'fairing', width: 0.05, height: 0.02, length: 0.08 }] }] });
+  expect(result.pieces).toHaveLength(0);
+  expect(result.maxR).toBe(buildPieces({ components: [] }).maxR);
+});
+
+it('does not frame an off-axis pod with no visible geometry', () => {
+  const result = buildPieces(withChildren([{ type: 'podset', radiusMethod: 'free', radiusOffset: 0.2 }]));
+  expect(result.maxR).toBeCloseTo(BODY_R, 12);
+  result.pieces.forEach(p => p.geometry.dispose());
+});
+
+it.each(['nosecone', 'bodytube', 'transition'] as const)('does not frame a zero-length %s on an off-axis pod', type => {
+  const result = buildPieces(withChildren([{ type: 'podset', radiusMethod: 'free', radiusOffset: 0.2,
+    children: [{ type, length: 0, outerRadius: 0.025, foreRadius: 0.02, aftRadius: 0.025 }] }]));
+  expect(result.pieces).toHaveLength(2); // Core nose and body only.
+  expect(result.maxR).toBeCloseTo(BODY_R, 12);
+  result.pieces.forEach(p => p.geometry.dispose());
+});
+
+it.each([
+  ['inner tube', 0, 'inner', 0.2095],
+  ['motor inside the inner tube', 0.025, 'motor', 0.2125],
+  ['motor mounted to the pod body', 0.028, 'motor', 0.214],
+] as const)('frames the visible %s on a zero-length pod body', (_case, diameter, key, expectedRadius) => {
+  const mountId = diameter === 0.028 ? 'pod-body' : 'pod-mount';
+  const result = buildPieces(withChildren([{ type: 'podset', radiusMethod: 'free', radiusOffset: 0.2,
+    children: [{ type: 'bodytube', id: 'pod-body', length: 0, outerRadius: 0.025, children: [
+      { type: 'innertube', id: 'pod-mount', length: 0.07, outerRadius: 0.0095 },
+    ] }] }]), { [mountId]: { length: 0.05, diameter } });
+  const piece = result.pieces.find(p => p.key.startsWith(key))!;
+  const vertices = piece.geometry.getAttribute('position');
+  let vertexRadius = 0;
+  for (let i = 0; i < vertices.count; i++) {
+    vertexRadius = Math.max(vertexRadius, Math.hypot(vertices.getY(i), vertices.getZ(i)));
+  }
+  expect(vertexRadius).toBeCloseTo(expectedRadius, 7);
+  expect(result.maxR).toBeCloseTo(expectedRadius, 12);
+  result.pieces.forEach(p => p.geometry.dispose());
+});
+
+it('skips an oversized freeform outline before reading its points', () => {
+  const points = Array.from({ length: MAX_FIN_OUTLINE_POINTS + 1 }, () => [0.04, 0.2]);
+  const readPoint = vi.fn(() => [0.04, 0.2]);
+  Object.defineProperty(points, 0, { get: readPoint });
+  const result = buildPieces(withChildren([{ type: 'freeformfinset', points }]));
+  expect(readPoint).not.toHaveBeenCalled();
+  expect(result.pieces.some(p => p.key.startsWith('fin'))).toBe(false);
+  result.pieces.forEach(p => p.geometry.dispose());
+});
+
+it.each<ComponentNode>([
+  { type: 'trapezoidfinset', height: 0.2, thickness: 0 },
+  { type: 'freeformfinset', points: [[0, 0], [0.08, 0.2], [0.01, 0.2], [0.04, 0]] },
+  { type: 'freeformfinset', points: Array.from({ length: 140_001 }, () => [0.04, 0.2]) },
+])('does not frame a fin with no emitted mesh ($type)', fin => {
+  const result = buildPieces(withChildren([fin]));
+  expect(result.pieces.some(p => p.key.startsWith('fin'))).toBe(false);
+  expect(result.maxR).toBeCloseTo(BODY_R, 12);
+  result.pieces.forEach(p => p.geometry.dispose());
+});
 
 it('keeps an automatic coupler hidden inside a conical nose', () => {
   const result = buildPieces({ components: [{ type: 'stage', children: [{ type: 'nosecone',

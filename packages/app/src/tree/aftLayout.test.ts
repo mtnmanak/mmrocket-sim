@@ -3,6 +3,13 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { aftLayout } from './aftLayout.js';
 import { kernelDefault } from './kernelDefaults.js';
 
+it.each([5_001, 140_001])('omits a retained %i-point fin from the aft view', length => {
+  const body: ComponentNode = { type: 'bodytube', outerRadius: 0.025, length: 0.3 };
+  const points = [[0, 0], ...Array.from({ length: length - 2 }, (_, i) => [0.01 + i / length * 0.05, 0.4]), [0.08, 0]];
+  const layout = aftLayout({ components: [{ ...body, children: [{ type: 'freeformfinset', id: 'oversized', points }] }] }, 0.4);
+  expect(layout).toEqual(aftLayout({ components: [body] }, 0.4));
+});
+
 it('uses zero bore for an automatic coupler inside a filled body', () => {
   const layout = aftLayout({ components: [{ type: 'bodytube', id: 'body', length: 0.3,
     outerRadius: 0.03, thickness: 0.001, filled: true, children: [

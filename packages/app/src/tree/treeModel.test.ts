@@ -1911,6 +1911,21 @@ describe('rail button geometry reaches the kernel', () => {
     expect(measure(his).cd).not.toBe(measure(heightOnly).cd);
   });
 
+  it('flies the same rail-button mass, inertia and drag after load repair', () => {
+    const over = { totalHeight: 0.006, baseHeight: 0.005, flangeHeight: 0.006,
+      outerDiameter: 0.006, innerDiameter: 0.008 };
+    const raw = withButton(over);
+    const repaired = findNode(normalizeTree(raw), 'rb')!;
+    expect(repaired).toMatchObject({ totalHeight: 0.006, outerDiameter: 0.006, innerDiameter: 0.006 });
+    expect(repaired['baseHeight']).toBeCloseTo(0.004, 12);
+    expect(repaired['flangeHeight']).toBeCloseTo(0.002, 12);
+    const before = measure(over);
+    const after = measure(repaired);
+    expect(after.mass).toBeCloseTo(before.mass, 12);
+    expect(after.iyy).toBeCloseTo(before.iyy, 12);
+    expect(after.cd).toBeCloseTo(before.cd, 12);
+  });
+
   it('keeps a button that states no geometry bit-identical to the old kernel default', () => {
     // The guard that protects every old localStorage design and the
     // protuberance carrier below: a node with no geometry keys must still be

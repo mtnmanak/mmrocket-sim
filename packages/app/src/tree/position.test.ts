@@ -11,6 +11,16 @@ import { POSITIONABLE } from './schema.js';
 it('ignores malformed freeform rows when finding the drawn span', () => {
   expect(drawnSpan({ type: 'freeformfinset', points: [[0, 0], null, [0.05, 0]] })).toEqual([0, 0.05]);
 });
+
+it('reports stations for a retained oversized outline without spreading its points', () => {
+  const points = Array.from({ length: 140_001 }, (_, i) => [i === 0 ? -0.02 : i === 1 ? 0.12 : 0.05, 0.01]);
+  const fin: ComponentNode = { type: 'freeformfinset', id: 'fin', points };
+  expect(drawnSpan(fin)).toEqual([-0.02, 0.12]);
+  const tree: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', length: 0.3, children: [fin] }] }] };
+  const station = absoluteStations(tree).get('fin')!;
+  expect(station.node).toBe(fin);
+  expect(station.end - station.start).toBeCloseTo(0.12, 12);
+});
 import { engineTree, findNode, makeNode } from './treeModel.js';
 
 /**

@@ -449,7 +449,7 @@ const LIMITS_BY_KEY: Record<string, FieldLimit> = lookupTable<FieldLimit>({
   nozzleExitDiameter: LEN, maxMotorLength: LEN,
   sweep: SIGNED_LEN, tabOffset: SIGNED_LEN, motorOverhang: SIGNED_LEN,
   instanceSeparation: { ...SIGNED_LEN, label: 'distance between instances' },
-  radiusOffset: SIGNED_LEN, radialPosition: SIGNED_LEN,
+  radiusOffset: SIGNED_LEN, radialPosition: LEN,
   overrideCGX: { ...SIGNED_LEN, label: 'CG override' },
   mass: MASS, overrideMass: { ...MASS, label: 'mass override' },
   density: BULK,

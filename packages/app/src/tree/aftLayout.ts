@@ -116,8 +116,13 @@ export function aftLayout(
       if (!Array.isArray(raw) || raw.length < 3 || !raw.every((r) => Array.isArray(r) && r.length >= 2
         && Number.isFinite(r[0]) && Number.isFinite(r[1]))) return null;
       const { r0, outline } = finOnMount(raw as [number, number][], xFront, mount);
-      const ys = outline.map(([, y]) => y);
-      return [r0 + Math.min(...ys), r0 + Math.max(...ys)];
+      let from = Infinity;
+      let to = -Infinity;
+      for (const [, y] of outline) {
+        from = Math.min(from, y);
+        to = Math.max(to, y);
+      }
+      return [r0 + from, r0 + to];
     }
     const r0 = mount.radiusAt(xFront);
     return [r0, r0 + kernelNum(n, 'height')];

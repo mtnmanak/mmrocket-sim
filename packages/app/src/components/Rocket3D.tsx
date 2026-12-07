@@ -10,6 +10,7 @@ import {
 } from '../services/schematicExport.js';
 import { captureExportDownloadFallback } from '../services/saveFile.js';
 import { safeName } from '../services/fileName.js';
+import { shroudLengthOmissionNotice } from '../services/meshExportNotes.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import {
   formatStability, hasAerodynamicForce, hasLoadedCg, shownCp, shownStability, stabilityState,
@@ -17,6 +18,7 @@ import {
 } from '../services/simReport.js';
 import { stabilityReadout } from './stabilityWording.js';
 import { ImageExportMenu, type ImageExportOptions } from './ImageExportMenu.js';
+import { Note } from './Note.js';
 import tokens from 'virtual:mmr-brand-tokens';
 
 /**
@@ -473,7 +475,7 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
 }) {
   const { prefs, setPrefs } = usePrefs();
   const markers = markerVisibility(prefs.markers3d);
-  const { pieces, totalLen, maxR } = useMemo(() => buildPieces(tree, motors, hiddenIds), [tree, motors, hiddenIds]);
+  const { pieces, totalLen, maxR, zeroLengthShrouds } = useMemo(() => buildPieces(tree, motors, hiddenIds), [tree, motors, hiddenIds]);
   const r3f = useRef<{ gl: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.Camera } | null>(null);
 
   // Hi-res snapshot (issue 2026-08-11b): re-render the SAME scene/camera at
@@ -753,6 +755,11 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
         <OrbitControls ref={attachControls} target={initialTarget.current} enableDamping dampingFactor={0.1}
           minDistance={camDist * 0.12} maxDistance={camDist * 5} />
       </Canvas>
+      <div role="status" style={{ position: 'absolute', bottom: 8, left: 8, right: 8, zIndex: 2, maxHeight: '35%', overflowY: 'auto' }}>
+        {zeroLengthShrouds.size > 0 && <Note as="p" tier="caution" className="hint" style={{ margin: 0 }}>
+          {Array.from(zeroLengthShrouds, shroudLengthOmissionNotice).join(' ')}
+        </Note>}
+      </div>
       <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: '4px 0 0', textAlign: 'center' }}>
         drag to rotate · scroll to zoom · focus view: arrows rotate · Shift + arrows pan · + / − zoom
         {/* The legend goes with the markers — a key for dots nobody is drawing

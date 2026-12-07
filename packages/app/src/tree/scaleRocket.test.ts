@@ -11,6 +11,74 @@ import { sanitizeTree } from './sanitize.js';
 import { OVERRIDE_INCLUDES_MOTOR } from '../services/statedLaunchWeight.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
 
+it.each([
+  ['transition', false, 188],
+  ['nosecone', false, 68],
+  ['transition', true, 0],
+  ['nosecone', true, 0],
+] as const)('limits a direct mount inside an imported %s (filled %s)', (type, filled, maxBoreMm) => {
+  const tree: RocketTree = { components: [{ type: 'stage', children: [
+    { type, filled, shape: 'conical', length: 0.1, foreRadius: 0.05, aftRadius: 0.05, thickness: 0.002,
+      children: [{ type: 'innertube', id: 'mount', length: 0.01, outerRadius: 0.01, thickness: 0.001,
+        position: { method: 'top', offset: 0.04 }, motorMount: true }] },
+  ] }] };
+  const preview = previewMounts(tree, 2, { mountChoices: { mount: { boreMm: 200 } } })[0]!;
+  if (maxBoreMm === 0) expect(preview.maxBoreMm).toBe(0);
+  else expect(preview.maxBoreMm).toBeCloseTo(maxBoreMm, 9);
+  expect(preview.inSolidTube).toBe(filled);
+  expect(preview.finalBoreMm).toBeGreaterThan(preview.maxBoreMm!);
+});
+
+it.each([
+  ['transition', 'aftShoulder', false, 0.18],
+  ['transition', 'foreShoulder', false, -0.02],
+  ['nosecone', 'shoulder', false, 0.18],
+  ['nosecone', 'shoulder', true, -0.02],
+] as const)('uses the overlapping %s %s bore (flipped %s) in Scale', (type, prefix, flipped, offset) => {
+  const host: ComponentNode = { type, flipped, shape: 'conical', length: 0.2,
+    foreRadius: 0.025, aftRadius: 0.025, thickness: 0.001,
+    [`${prefix}Length`]: 0.04, [`${prefix}Radius`]: 0.02, [`${prefix}Thickness`]: 0.001,
+    children: [{ type: 'innertube', id: 'mount', length: 0.04, outerRadius: 0.01, thickness: 0.001,
+      position: { method: 'top', offset }, motorMount: true }] };
+  const tree: RocketTree = { components: [{ type: 'stage', children: [host] }] };
+  const [preview] = previewMounts(tree, 2, { mountChoices: { mount: { boreMm: 75 } } });
+  // The scaled shoulder bore is 76 mm. The mount adds 4 mm of wall to its
+  // selected bore, so a 75 mm choice has a 79 mm OD and overlaps the shoulder.
+  expect(preview!.maxBoreMm).toBeCloseTo(72, 9);
+  expect(preview!.finalBoreMm).toBeGreaterThan(72);
+});
+
+it.each([
+  ['stops at the shoulder joint', 0.16, 0.001, false, 92],
+  ['crosses an unknown shoulder wall', 0.18, 0, false, null],
+  ['reaches the distal cap', 0.2, 0.001, true, 0],
+] as const)('checks a mount that %s', (_case, offset, aftShoulderThickness, aftShoulderCapped, maxBoreMm) => {
+  const tree: RocketTree = { components: [{ type: 'stage', children: [{
+    type: 'transition', shape: 'conical', length: 0.2, foreRadius: 0.025, aftRadius: 0.025, thickness: 0.001,
+    aftShoulderLength: 0.04, aftShoulderRadius: 0.02, aftShoulderThickness, aftShoulderCapped,
+    children: [{ type: 'innertube', id: 'mount', length: 0.04, outerRadius: 0.01, thickness: 0.001,
+      position: { method: 'top', offset }, motorMount: true }],
+  }] }] };
+  const preview = previewMounts(tree, 2)[0]!;
+  if (maxBoreMm === null) expect(preview.maxBoreMm).toBeNull();
+  else expect(preview.maxBoreMm).toBeCloseTo(maxBoreMm, 9);
+});
+
+it.each([
+  ['single', 0, 1, 48],
+  ['double', 0, 1, 22],
+  ['double', Math.PI / 2, 1, 35],
+  ['double', 0, 1.6, 16],
+] as const)('sizes %s mount instances against the wall at rotation %f and spacing factor %f', (cluster, clusterRotation, clusterScale, maxBoreMm) => {
+  const tree: RocketTree = { components: [{ type: 'stage', children: [
+    { type: 'bodytube', outerRadius: 0.027, thickness: 0.001, length: 0.2,
+      children: [{ type: 'innertube', id: 'mount', length: 0.07, outerRadius: 0.01, thickness: 0.001,
+        radialPosition: 0.013, radialDirection: 0.6, cluster, clusterRotation, clusterScale, motorMount: true }] },
+  ] }] };
+  const preview = previewMounts(tree, 2)[0]!;
+  expect(preview.maxBoreMm).toBeCloseTo(maxBoreMm, 9);
+});
+
 it('HF17 refuses a coordinate overflow even when the original outline crosses itself', () => {
   const tree: RocketTree = { components: [{ type: 'freeformfinset', name: 'Legacy fin',
     points: [[0, 0], [900, 100], [0, 100], [900, 0]] }] };
