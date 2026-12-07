@@ -66,15 +66,20 @@ export function normalizeRunColumns(value: unknown): string[] | undefined {
   return [...new Set(value.filter(v => known.has(v)))];
 }
 
+function roundedUnitless(value: number): string {
+  const rounded = Math.round(value * 1000) / 1000;
+  return Number.isFinite(rounded) ? String(rounded) : '—';
+}
+
 export function summaryCell(column: RunColumn, run: SimRun, units: UnitSelection): string {
   const field = column.id === 'optimumDelayS' ? 'rawOptimum' : column.id === 'recommendedDelayS' ? 'recommendedDelay' : null;
-  const mixed = field && candidateDelayText(run, field, v => column.id === 'optimumDelayS' ? `${v.toFixed(1)}s` : String(Math.round(v * 1000) / 1000));
+  const mixed = field && candidateDelayText(run, field, v => column.id === 'optimumDelayS' ? `${v.toFixed(1)}s` : roundedUnitless(v));
   if (mixed) return mixed;
   const value = column.value(run);
   if (typeof value !== 'number' || !Number.isFinite(value)) return '';
   if (column.id === 'maxQAlpha') return fmtSi('pressure', units.pressure, siToUi('angle', units.angle, value));
   const text = column.quantity ? fmtSi(column.quantity, units[column.quantity], value)
-    : column.id === 'optimumDelayS' ? `${value.toFixed(1)}s` : String(Math.round(value * 1000) / 1000);
+    : column.id === 'optimumDelayS' ? `${value.toFixed(1)}s` : roundedUnitless(value);
   if (column.id === 'velocityAtDeployment' && run.importedSummary) return `${text} (imported, opening order unknown)`;
   const source = column.guideValue ? guideExitValueSource(run, column.guideValue, value) : 'flight sample';
   return source === 'flight sample' || source === 'unavailable' ? text : `${text} (${source})`;

@@ -1,4 +1,6 @@
-import { checkedRecently, checkForCatalogueUpdates, loadCatalogueCheck, loadStoredOverlay } from './catalogueOverlay.js';
+import {
+  catalogueFailureRecent, checkedRecently, checkForCatalogueUpdates, loadCatalogueCheck, loadStoredOverlay, recordCatalogueFailure,
+} from './catalogueOverlay.js';
 import { isCatalogueOverlayInitialized, subscribeCatalogue, type CatalogueOverlay } from './motorDb.js';
 
 /**
@@ -14,12 +16,13 @@ import { isCatalogueOverlayInitialized, subscribeCatalogue, type CatalogueOverla
  *   small check record, so without storage every load would download the motors
  *   file again; the motor browser's button still works;
  * - the stored overlay or check record is within six hours (RECHECK_MIN_MS), a
- *   check date in the future counting as expired (checkedRecently).
+ *   check date in the future counting as expired (checkedRecently);
+ * - an automatic check failed within the last 15 minutes.
  *
  * A skip installs nothing: App's restore already installed the stored
  * overlay, and a reinstall would rebuild the catalogue and re-run App's
  * relabel subscriber for nothing. A failure writes one console.debug line,
- * shows nothing and never rejects; the next load tries again. React-free, and
+ * shows nothing and never rejects. React-free, and
  * nothing happens at import time: App imports it for the result subscription.
  */
 
@@ -113,9 +116,14 @@ export async function startCatalogueAutoCheck(env: CatalogueAutoCheckEnv = brows
     if (!env.online()) return 'offline';
     if (!storageWritable(env)) return 'no-storage';
     const before = loadStoredOverlay();
-    if (checkedRecently(before, env.now()) || checkedRecently(loadCatalogueCheck(), env.now())) return 'recent';
+    const now = env.now();
+    if (checkedRecently(before, now) || checkedRecently(loadCatalogueCheck(), now) || catalogueFailureRecent(now)) return 'recent';
     // Forced: the throttle was just checked, with the future-date rule.
-    const { overlay } = await checkForCatalogueUpdates({ force: true, fetchImpl: env.fetchImpl, now: env.now });
+    const { overlay } = await checkForCatalogueUpdates({ force: true, fetchImpl: env.fetchImpl, now: env.now })
+      .catch((err: unknown) => {
+        if (!(err instanceof Error && err.name === 'AbortError')) recordCatalogueFailure(env.now());
+        throw err;
+      });
     const fresh = newlyChanged(overlay, before);
     for (const fn of listeners) fn(fresh);
     return 'checked';

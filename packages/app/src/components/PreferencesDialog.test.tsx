@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PreferencesDialog } from './PreferencesDialog.js';
+import { ScreenModeSwitch } from './ScreenModeSwitch.js';
 import { AERO_NAME, aeroChoiceOf, effectiveAero, PrefsProvider, usePrefs, type AeroChoice, type Preferences } from '../prefs/PrefsContext.js';
-import { QUANTITY_LABEL, UNITS, type Quantity } from '../prefs/units.js';
+import { fmtFieldValue, METRIC_UNITS, QUANTITY_LABEL, siToUi, UNITS, type Quantity } from '../prefs/units.js';
+import { MAX_PRINTER_DIMENSION_M } from '../prefs/printers.js';
 import guide from '../../user-guide.md?raw';
 import ts from 'typescript';
 import { CHANGELOG } from '../changelog.js';
@@ -45,8 +47,8 @@ const labelWords = (l: HTMLLabelElement): string => {
  * the unit chip — so this finds a field only through a real association.
  * (getByLabelText would also take a matching aria-label, and pass unassociated.)
  */
-const byLabel = (words: string): HTMLElement | null =>
-  [...host.querySelectorAll('label')].find((l) => labelWords(l) === words)?.control ?? null;
+const byLabel = (words: string, container = host): HTMLElement | null =>
+  [...container.querySelectorAll('label')].find((l) => labelWords(l) === words)?.control ?? null;
 
 const axis = (label: string): HTMLInputElement | null => byLabel(label) as HTMLInputElement | null;
 
@@ -66,6 +68,89 @@ const type = (el: HTMLInputElement, value: string) => act(() => {
 const mount = () => act(() => root.render(
   <PrefsProvider><PreferencesDialog onClose={() => {}} /></PrefsProvider>,
 ));
+
+function withOtherTab(render: ReactNode, check: (other: HTMLDivElement) => void) {
+  const otherHost = document.body.appendChild(document.createElement('div'));
+  const otherRoot = createRoot(otherHost);
+  try {
+    act(() => otherRoot.render(<PrefsProvider>{render}</PrefsProvider>));
+    check(otherHost);
+  } finally { act(() => otherRoot.unmount()); otherHost.remove(); }
+}
+
+it('turns Daylight off when a stale tab selects Light', () => {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ theme: 'dark', themeExplicit: true, daylight: false }));
+  act(() => root.render(<PrefsProvider><ScreenModeSwitch /></PrefsProvider>));
+  withOtherTab(<ScreenModeSwitch />, other => {
+    act(() => other.querySelector<HTMLButtonElement>('[aria-label="Daylight"]')!.click());
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Light"]')!.click());
+    expect(stored()).toMatchObject({ theme: 'light', themeExplicit: true, daylight: false });
+  });
+});
+
+it.each([
+  ['on', 'off', 'compact', true, true],
+  ['off', 'compact', 'on', true, false],
+] as const)('writes the whole workspace bar choice (%s, then %s, then stale %s)', (initial, first, second, sticky, compact) => {
+  const label = 'Keep the rocket summary and tabs in view while scrolling';
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ stickyWorkspaceBar: initial === 'on', compactWorkspaceBar: false }));
+  mount();
+  withOtherTab(<PreferencesDialog onClose={() => {}} />, other => {
+    pick(byLabel(label, other) as HTMLSelectElement, first);
+    pick(byLabel(label) as HTMLSelectElement, second);
+    expect(stored()).toMatchObject({ stickyWorkspaceBar: sticky, compactWorkspaceBar: compact });
+  });
+});
+
+it('preserves the Mach limit when a stale tab edits arming altitude', () => {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ units: { altitude: 'm' } }));
+  mount();
+  withOtherTab(<PreferencesDialog onClose={() => {}} />, other => {
+    type(byLabel('Maximum Mach', other) as HTMLInputElement, '0.8');
+    type(axis('Electronics arming altitude (AGL)')!, '100');
+    expect(stored().flightAdvisories).toEqual({ maxMach: 0.8, armingAltitudeM: 100 });
+  });
+});
+
+it('preserves the edited bed width when a stale tab edits joint clearance', () => {
+  mount();
+  pick(printerSelect(), 'bambu-h2d');
+  withOtherTab(<PreferencesDialog onClose={() => {}} />, other => {
+    type(byLabel('Bed X', other) as HTMLInputElement, '320');
+    type(axis('Joint clearance (per side)')!, '0.25');
+    expect(stored().printer).toMatchObject({ x: 0.32, clearance: 0.00025, preset: 'custom' });
+  });
+});
+
+it('persists both aerodynamics fields when a stale tab selects Auto after Classic', () => {
+  mount();
+  const other = createRoot(document.createElement('div'));
+  let first!: ReturnType<typeof usePrefs>;
+  function Probe() { first = usePrefs(); return null; }
+  try {
+    act(() => other.render(<PrefsProvider><Probe /></PrefsProvider>));
+    act(() => { first.editPrefs(latest => ({ ...latest, aeroModel: 'classic', rogersKbf: false })); });
+    pick(byLabel('Aerodynamics model') as HTMLSelectElement, 'auto');
+  } finally { act(() => other.unmount()); }
+  const reloaded = createRoot(document.createElement('div'));
+  try {
+    act(() => reloaded.render(<PrefsProvider><Probe /></PrefsProvider>));
+    expect(effectiveAero(first.prefs, first.aeroOverride)).toEqual({ aeroMode: 'auto', effectiveKbf: true });
+  } finally { act(() => reloaded.unmount()); }
+});
+
+it('persists the complete Metric preset when another tab changed a unit', () => {
+  mount();
+  const other = createRoot(document.createElement('div'));
+  let first!: ReturnType<typeof usePrefs>;
+  function Probe() { first = usePrefs(); return null; }
+  try {
+    act(() => other.render(<PrefsProvider><Probe /></PrefsProvider>));
+    act(() => { first.editPrefs(latest => ({ ...latest, units: { ...latest.units, altitude: 'ft' } })); });
+    act(() => Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Metric defaults')!.click());
+    expect(stored().units).toEqual(METRIC_UNITS);
+  } finally { act(() => other.unmount()); }
+});
 
 it('THM describes the header modes while keeping the full Display selects', () => {
   mount();
@@ -195,6 +280,24 @@ beforeEach(() => {
 });
 
 describe('Preferences → Flight advice (N007/N010)', () => {
+  it.each([
+    ['Maximum airspeed', 'maxAirspeedMs'],
+    ['Maximum Mach', 'maxMach'],
+    ['Electronics arming altitude (AGL)', 'armingAltitudeM'],
+    ['Arming caution band', 'armingCautionBandM'],
+  ] as const)('refuses an oversized finite %s', (name, key) => {
+    mount();
+    pick(byLabel(QUANTITY_LABEL.altitude) as HTMLSelectElement, 'm');
+    pick(byLabel(QUANTITY_LABEL.velocity) as HTMLSelectElement, 'm/s');
+    type(axis(name)!, '0.8');
+    const before = stored().flightAdvisories?.[key];
+    expect(before).toBeCloseTo(0.8);
+    act(() => axis(name)!.focus());
+    type(axis(name)!, '1e308');
+    expect(axis(name)?.getAttribute('aria-invalid')).toBe('true');
+    expect(stored().flightAdvisories?.[key]).toBe(before);
+  });
+
   it.each(['km', 'mi'])('H1 refuses an altitude that overflows SI in %s', unit => {
     mount();
     pick(byLabel(QUANTITY_LABEL.altitude) as HTMLSelectElement, unit);
@@ -232,6 +335,37 @@ afterEach(() => {
 });
 
 describe('Preferences → 3D printing', () => {
+  it('keeps the displayed printer ceiling in inches across reload', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ units: { length: 'in' } }));
+    mount();
+    pick(printerSelect(), 'bambu-h2d');
+    const maximum = fmtFieldValue(siToUi('length', 'in', MAX_PRINTER_DIMENSION_M), 'auto');
+    for (const label of ['Bed X', 'Bed Y', 'Maximum Z', 'Joint clearance (per side)']) {
+      act(() => axis(label)!.focus());
+      type(axis(label)!, maximum);
+      act(() => axis(label)!.blur());
+    }
+    act(() => root.unmount());
+    root = createRoot(host);
+    mount();
+    expect(printerSelect().value).toBe('custom');
+    for (const label of ['Bed X', 'Bed Y', 'Maximum Z', 'Joint clearance (per side)']) {
+      expect(axis(label)?.value).toBe(maximum);
+    }
+  });
+
+  it.each(['Bed X', 'Bed Y', 'Maximum Z', 'Joint clearance (per side)'])('refuses oversized finite %s typed in metres', label => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ units: { length: 'm' } }));
+    mount();
+    pick(printerSelect(), 'bambu-h2d');
+    const before = stored().printer;
+    act(() => axis(label)!.focus());
+    type(axis(label)!, '1e308');
+    expect(axis(label)?.getAttribute('aria-invalid')).toBe('true');
+    act(() => axis(label)!.blur());
+    expect(stored().printer).toEqual(before);
+  });
+
   it('starts with no printer and no dimension fields at all', () => {
     mount();
     expect(printerSelect().value).toBe('');
@@ -549,9 +683,6 @@ describe('Preferences → Aerodynamics vs the strip override', () => {
   });
 
   it('an UNRELATED preference write must not clear the override', () => {
-    // setPrefs is called with a spread for Daylight, the results tiles and
-    // more; clearing on every write would make the strip switch undoable by
-    // a theme toggle.
     mountBoth();
     pick(strip(), 'supersonic');
     pick(byLabel('Daylight mode') as HTMLSelectElement, 'on');

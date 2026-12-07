@@ -819,10 +819,10 @@ describe('DragPanel — charts a screen reader can tell apart', () => {
 
 describe('DragPanel chart rebuilds', () => {
   function ChartPreferences() {
-    const { prefs, setPrefs } = usePrefs();
+    const { editPrefs } = usePrefs();
     return <>
-      <button onClick={() => setPrefs({ ...prefs, daylight: !prefs.daylight })}>Toggle test Daylight</button>
-      <button onClick={() => setPrefs({ ...prefs, theme: prefs.theme === 'dark' ? 'light' : 'dark' })}>Toggle test theme</button>
+      <button onClick={() => editPrefs(latest => ({ ...latest, daylight: !latest.daylight }))}>Toggle test Daylight</button>
+      <button onClick={() => editPrefs(latest => ({ ...latest, theme: latest.theme === 'dark' ? 'light' : 'dark' }))}>Toggle test theme</button>
     </>;
   }
 

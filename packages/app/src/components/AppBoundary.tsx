@@ -112,7 +112,8 @@ export class AppBoundary extends Component<
       const where = saveOutcomeNote(out)!.text;
       this.setState({
         note: file.ork
-          ? [`${where} Open it with Open… once the app is running again.`, ...file.notes].join('\n')
+          ? [file.reopenable === false ? where : `${where} Open it with Open… once the app is running again.`,
+            ...file.notes].join('\n')
           : `${where} The design could not be written as an .ork, so this is the autosave exactly as`
             + ' the browser holds it — keep it, and attach it to a bug report.',
       });

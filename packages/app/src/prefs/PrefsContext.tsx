@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { UNITS, type Quantity, type UnitSelection } from './units.js';
 import { normalizePrinter } from './printers.js';
 import { normalizeDragAnalysis } from './dragAnalysis.js';
@@ -29,7 +29,7 @@ const STORAGE_KEY = 'online-openrocket.prefs.v1';
  * corrupt symbol put metres under a "furlong" heading — the CSV headers among
  * them. An unknown one, or a quantity not stored at all, takes the default.
  */
-function knownUnits(stored: Partial<UnitSelection> | undefined): UnitSelection {
+function knownUnits(stored: Partial<UnitSelection> | undefined, lastUnits: UnitSelection): UnitSelection {
   const out = { ...DEFAULT_PREFS.units };
   for (const q of Object.keys(out) as Quantity[]) {
     const sym: unknown = stored?.[q];
@@ -38,13 +38,20 @@ function knownUnits(stored: Partial<UnitSelection> | undefined): UnitSelection {
   // N032: an older store's shared distance choice starts both groups.
   // Validate distance first; an explicit but invalid altitude takes its default.
   if (stored?.altitude === undefined) out.altitude = out.distance;
-  return out;
+  // Charts rebuild when the units reference changes.
+  return (Object.keys(out) as Quantity[]).every(q => out[q] === lastUnits[q]) ? lastUnits : out;
 }
 
-function load(): Preferences {
+function load(lastUnits = DEFAULT_PREFS.units, event?: StorageEvent): Preferences | undefined {
+  let raw: string | null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_PREFS;
+    const storage = localStorage;
+    if (event && event.storageArea !== storage) return undefined;
+    raw = storage.getItem(STORAGE_KEY);
+  }
+  catch { return undefined; }
+  if (!raw) return DEFAULT_PREFS;
+  try {
     const rawParsed: unknown = JSON.parse(raw);
     if (!rawParsed || typeof rawParsed !== 'object' || Array.isArray(rawParsed)) return DEFAULT_PREFS;
     const parsed = rawParsed as Partial<Preferences>;
@@ -90,16 +97,19 @@ function load(): Preferences {
     return {
       ...DEFAULT_PREFS,
       ...parsed,
-      units: knownUnits(parsed.units),
+      units: knownUnits(parsed.units, lastUnits),
     };
   } catch {
     return DEFAULT_PREFS;
   }
 }
 
+type PrefsEdit = (latest: Preferences) => Preferences | string;
+
 interface PrefsContextValue {
   prefs: Preferences;
-  setPrefs: (next: Preferences) => void;
+  /** Apply an explicit choice or an ID-based edit to current storage. Returns a validation error, if any. */
+  editPrefs: (edit: PrefsEdit) => string | undefined;
   /** Theme with 'system' resolved to what the OS reports right now. */
   resolvedTheme: 'light' | 'dark';
   /** Whether daylight mode is on (it outranks resolvedTheme when it is). */
@@ -127,7 +137,7 @@ interface PrefsContextValue {
 
 const PrefsContext = createContext<PrefsContextValue>({
   prefs: DEFAULT_PREFS,
-  setPrefs: () => {},
+  editPrefs: () => undefined,
   resolvedTheme: 'light',
   daylight: false,
   saveFailing: false,
@@ -136,8 +146,9 @@ const PrefsContext = createContext<PrefsContextValue>({
 });
 
 export function PrefsProvider({ children }: { children: ReactNode }) {
-  const [prefs, setPrefsRaw] = useState<Preferences>(load);
-  const [saveFailing, setSaveFailing] = useState(false);
+  const [state, setState] = useState(() => ({ prefs: load() ?? DEFAULT_PREFS, saveFailing: false }));
+  const current = useRef(state);
+  const { prefs, saveFailing } = state;
   const [aeroOverride, setAeroOverride] = useState<AeroChoice | null>(null);
   useEffect(() => { sessionDebugLog.preferences(prefs, aeroOverride); }, [prefs, aeroOverride]);
   const [systemDark, setSystemDark] = useState<boolean>(
@@ -152,40 +163,55 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  const value = useMemo<PrefsContextValue>(() => ({
-    prefs,
-    setPrefs: (next: Preferences) => {
-      setPrefsRaw(next);
-      // Verify by reading back, not just by "setItem didn't throw": Safari's
-      // private mode has historically accepted the call and stored nothing,
-      // and a partitioned/ephemeral store can do the same. The failure edge is
-      // what the UI needs — the setting works for this session and vanishes on
-      // reload, which reads to the user as the setting being broken.
-      // Choosing a model in Preferences OUTRANKS a session override: it is
-      // the newer, more deliberate act, and leaving both alive would leave the
-      // dialog's own select showing something the app is not flying. Keyed on
-      // the two aero fields only — setPrefs is called with a spread for
-      // unrelated settings (Daylight, the results tiles), and clearing on
-      // every write would make the strip switch undoable by a theme toggle.
-      if (next.aeroModel !== prefs.aeroModel || next.rogersKbf !== prefs.rogersKbf) {
-        setAeroOverride(null);
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY) return;
+      const latest = load(current.current.prefs.units, event);
+      if (!latest) return;
+      current.current = { ...current.current, prefs: latest };
+      setState(current.current);
+    };
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
+  }, []);
+
+  const editPrefs = useCallback((edit: PrefsEdit): string | undefined => {
+    const stored = load(current.current.prefs.units);
+    // After a refused write, memory holds this tab's most recent preferences.
+    // Apply the action once, including when the browser refuses this write too.
+    const latest = current.current.saveFailing ? current.current.prefs : stored ?? current.current.prefs;
+    const next = edit(latest);
+    if (typeof next === 'string') return next;
+    if (next === latest) {
+      if (next !== current.current.prefs) {
+        current.current = { ...current.current, prefs: next };
+        setState(current.current);
       }
-      const json = JSON.stringify(next);
-      let ok = false;
+      return undefined;
+    }
+    let ok = false;
+    if (stored) {
       try {
+        // Some browsers accept the write without saving it.
+        const json = JSON.stringify(next);
         localStorage.setItem(STORAGE_KEY, json);
         ok = localStorage.getItem(STORAGE_KEY) === json;
-      } catch {
-        ok = false; // private mode / quota
-      }
-      setSaveFailing(!ok);
-    },
+      } catch { /* private mode / quota */ }
+    }
+    current.current = { prefs: next, saveFailing: !ok };
+    setState(current.current);
+    return undefined;
+  }, []);
+
+  const value = useMemo<PrefsContextValue>(() => ({
+    prefs,
+    editPrefs,
     resolvedTheme: prefs.theme === 'system' ? (systemDark ? 'dark' : 'light') : prefs.theme,
     daylight: prefs.daylight ?? false,
     saveFailing,
     aeroOverride,
     setAeroOverride,
-  }), [prefs, systemDark, saveFailing, aeroOverride]);
+  }), [prefs, editPrefs, systemDark, saveFailing, aeroOverride]);
 
   return <PrefsContext.Provider value={value}>{children}</PrefsContext.Provider>;
 }

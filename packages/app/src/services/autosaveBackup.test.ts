@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
 import { addChild, defaultTree, motorMounts } from '../tree/treeModel.js';
+import { MAX_DESIGN_PARTS } from '../tree/sanitize.js';
 import { DEFAULT_CONDITIONS } from '../components/LaunchPanel.js';
 import { autoDelayHardwareKey, autosavedDesignFile, autosaveToOrk } from './autosaveBackup.js';
 import { importOrk } from './orkFile.js';
@@ -46,6 +47,22 @@ afterEach(() => {
 });
 
 describe('autosavedDesignFile', () => {
+  it('exports a surviving file-owned summary as historical and leaves deleted configurations out', () => {
+    const session = { tree: defaultTree(), launch: DEFAULT_CONDITIONS, savedAt: 1,
+      mountMotors: {}, configLayers: 1, activeConfigId: 'kept',
+      savedConfigs: [{ id: 'kept', name: 'Kept', isDefault: true, motors: {} }],
+      importedDocument: { name: 'Source', storedSimulations: [
+        { name: 'Kept flight', configId: 'kept', data: { aeroModel: 'classic', maxAltitude: 321 } },
+        { name: 'Deleted flight', configId: 'removed', data: { aeroModel: 'classic', maxAltitude: 456 } },
+      ] },
+    } satisfies SessionState;
+    localStorage.setItem(KEY, JSON.stringify(session));
+    const file = autosavedDesignFile()!;
+    expect(importOrk(file.data).storedSimulations).toEqual([
+      expect.objectContaining({ configId: 'kept', status: 'outdated', data: { aeroModel: 'classic', maxAltitude: 321 } }),
+    ]);
+  });
+
   it('S1d-5 names the Mach-Alt table omitted from a recovery .ork', () => {
     localStorage.setItem(KEY, JSON.stringify({ tree: defaultTree(), mountMotors: {}, launch: DEFAULT_CONDITIONS,
       savedAt: 1, fileMachAlt: [[0.5, 1000], [1, 1500]] } satisfies SessionState));
@@ -189,7 +206,9 @@ describe('autosavedDesignFile', () => {
     expect(xml).toContain('Deep original');
     expect(xml.match(/<instancecount>32<\/instancecount>/g)).toHaveLength(4);
     const file = autosavedDesignFile()!;
-    expect(file).toMatchObject({ ork: true, name: 'Original_over-limit-autosave.ork' });
+    expect(file).toMatchObject({ ork: true, reopenable: false, name: 'Original_over-limit-autosave.ork' });
+    expect(file.notes.join(' ')).toContain('expanded component limit');
+    expect(() => importOrk(file.data)).toThrow(/instances/i);
     expect(file.data).toContain('Deep original');
     expect(file.data.match(/<instancecount>32<\/instancecount>/g)).toHaveLength(4);
     expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual(session);
@@ -197,6 +216,17 @@ describe('autosavedDesignFile', () => {
     try {
       expect(autosavedDesignFile()).toMatchObject({ ork: false, extension: '.json', data: localStorage.getItem(KEY) });
     } finally { writer.mockRestore(); }
+  });
+  it('does not offer to reopen a recovery .ork beyond the logical part limit', () => {
+    const body = { type: 'bodytube', length: 0.1, outerRadius: 0.02 } as const;
+    const tree: RocketTree = { components: [{ type: 'stage',
+      children: Array.from({ length: MAX_DESIGN_PARTS }, (_, i) => ({ ...body, id: `b-${i}` })),
+    }] };
+    localStorage.setItem(KEY, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS, configLayers: 1, savedAt: 1 } satisfies SessionState));
+    const file = autosavedDesignFile()!;
+    expect(file).toMatchObject({ ork: true, reopenable: false });
+    expect(file.notes.join(' ')).toContain('the app cannot reopen this .ork');
+    expect(() => importOrk(file.data)).toThrow(/parts/i);
   });
   it('S1d-7 preserves plugged delays in a held raw JSON recovery', () => {
     const storage = localStorage;

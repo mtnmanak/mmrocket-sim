@@ -664,7 +664,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
             </span>
           </h2>
           <button className="file-btn" disabled={checking || offline}
-            title={offline ? undefined : 'Read the curated motor catalogue and show what has changed since this app\'s copy. The app also checks by itself on load: it waits six hours after a successful check; a failed check is retried on the next load. Kept in this browser only; nothing is written to the app.'}
+            title={offline ? undefined : 'Check the curated motor catalogue for updates. The app also checks on load. It waits six hours after a successful check or 15 minutes after a failed automatic check. This button checks right away. Catalogue updates stay in this browser.'}
             aria-label="Check the motor catalogue for newer motors"
             onClick={() => void runCheck()}>
             {checking ? '↻ checking…' : '↻ Check for newer motors'}

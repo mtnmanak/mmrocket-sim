@@ -109,7 +109,7 @@ describe('the guide’s network paragraph', () => {
 
   it('states the successful-check wait and failed-check retry', () => {
     expect(paragraph).toContain('waiting six hours after a successful check');
-    expect(paragraph).toContain('retrying a failed check on the next load');
+    expect(paragraph).toContain('waiting 15 minutes after a failed automatic check');
   });
 
   it('names every host the app reaches out to', () => {

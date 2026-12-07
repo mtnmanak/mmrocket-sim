@@ -519,7 +519,7 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   const cv = (quantity: Quantity, si: number | null | undefined, digits = 2): string | number => {
     if (si == null || !Number.isFinite(si)) return '';
     const v = u ? siToUi(quantity, u[quantity], si) : si;
-    return Number(v.toFixed(digits));
+    return round(v, digits);
   };
   const sym = (quantity: Quantity, siLabel: string) => (u ? u[quantity] : siLabel);
   const apogee = (si: number | null): string | number => {

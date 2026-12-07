@@ -19,6 +19,24 @@ const name = (value: string) => act(() => {
 beforeEach(() => { localStorage.clear(); apply.mockClear(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it('keeps independent plot saves by two stale tabs across reload', () => {
+  render();
+  const otherHost = document.body.appendChild(document.createElement('div'));
+  const other = createRoot(otherHost);
+  try {
+    act(() => other.render(<PrefsProvider><SavedFlightPlots current={current} onApply={apply} /></PrefsProvider>));
+    name('Ascent'); click('Save current plots');
+    const input = otherHost.querySelector('input')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Coast');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => otherHost.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    act(() => root.unmount()); root = createRoot(host); render();
+    expect(Array.from(host.querySelectorAll('option')).slice(1).map(option => option.textContent)).toEqual(['Ascent', 'Coast']);
+  } finally { act(() => other.unmount()); otherHost.remove(); }
+});
+
 it('S3c-b3 saves, reloads, recalls, renames and deletes a viewer layout with undo and focus', () => {
   render(); name(' Coast '); click('Save current plots');
   expect(host.textContent).toContain('Saved Coast.');
@@ -65,4 +83,30 @@ it('reports storage failure beside the saved layouts and keeps them usable this 
   name('Coast'); click('Save current plots'); click('Apply');
   expect(apply).toHaveBeenCalledWith(current);
   expect(host.textContent).toContain('only for this session');
+});
+
+it.each(['read and write', 'write only'])('keeps each plot once when storage blocks %s', blocked => {
+  const deny = () => { throw new DOMException('Site data is blocked', 'SecurityError'); };
+  const read = blocked === 'read and write' ? vi.spyOn(localStorage, 'getItem').mockImplementation(deny) : undefined;
+  const write = vi.spyOn(localStorage, 'setItem').mockImplementation(deny);
+  try {
+    render();
+    name('A'); click('Save current plots');
+    name('B'); click('Rename');
+    name('C'); click('Save current plots');
+    const names = () => [...host.querySelectorAll('option')].slice(1).map(o => o.textContent);
+    expect(names()).toEqual(['B', 'C']);
+    name('D'); click('Save current plots');
+    expect(names()).toEqual(['B', 'C', 'D']);
+  } finally { read?.mockRestore(); write.mockRestore(); }
+});
+
+it('undoes deletion with the row as it existed in storage when deleted', () => {
+  render(); name('Coast'); click('Save current plots');
+  const key = 'online-openrocket.prefs.v1';
+  const latest = JSON.parse(localStorage.getItem(key)!);
+  latest.flightPlots[0].name = 'Renamed in another tab';
+  localStorage.setItem(key, JSON.stringify(latest));
+  click('Delete'); click('Undo delete');
+  expect(host.querySelector('option:last-child')?.textContent).toBe('Renamed in another tab');
 });

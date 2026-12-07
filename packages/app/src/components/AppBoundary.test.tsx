@@ -96,6 +96,16 @@ describe('AppBoundary', () => {
     expect(host.querySelector('[role="status"]')!.textContent).toContain('Writer caution');
     expect((host.querySelector('[role="status"]') as HTMLElement).style.whiteSpace).toBe('pre-line');
   });
+  it('gives recovery instructions for a backup that exceeds the component limit', async () => {
+    const file = autosaveBackup.autosavedDesignFile()!;
+    const overLimit = { ...file, reopenable: false, notes: ['This design exceeds the app’s expanded component limit.'] };
+    vi.spyOn(autosaveBackup, 'autosavedDesignFile').mockReturnValue(overLimit);
+    renderCrashed();
+    await act(async () => { button('Download the autosaved design').click(); });
+    const receipt = host.querySelector('[role="status"]')!.textContent;
+    expect(receipt).toContain('expanded component limit');
+    expect(receipt).not.toContain('Open it with Open…');
+  });
   it('C-H3 records caught rendering errors and offers a debug log beside recovery actions', async () => {
     renderCrashed();
     expect(sessionDebugLog.text()).toContain('app-error: Error: Cannot read properties of undefined (property omitted)');

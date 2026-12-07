@@ -180,7 +180,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
   roll?: number;
   onRoll?: (rad: number) => void;
 }) {
-  const { prefs, setPrefs } = usePrefs();
+  const { prefs, editPrefs } = usePrefs();
   // Namespaces this instance's clipPath ids. Two schematics share a document
   // on the Motors tab (this one and the Aft view), and `url(#id)` resolves to
   // the FIRST match in the document — an unqualified id would have one view
@@ -281,7 +281,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
    * view they are drawn through is the rulers' own: the layout's nose tip and
    * centreline, then the zoom and pan.
    */
-  const guides = useRulerGuides({ svgRef, viewWidth: w, gutX, gutY });
+  const guides = useRulerGuides({ svgRef, viewWidth: w, drawingHeight: drawingH, gutX, gutY, rollW });
   const guideFocus = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (guideFocus.current === null) return;
@@ -907,7 +907,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
       {!vertical && <div className="schematic-controls" style={gutY ? { top: gutY + 6 } : undefined}>
         <button className="file-btn" aria-label={walls ? 'Hide schematic walls' : 'Show schematic walls'}
           aria-pressed={walls} title="Show wall thickness as a schematic cutaway"
-          onClick={() => setPrefs({ ...prefs, walls2d: !walls })}>Walls</button>
+          onClick={() => editPrefs(latest => ({ ...latest, walls2d: !(latest.walls2d ?? false) }))}>Walls</button>
         <button className="file-btn" aria-label={measuring ? 'Clear caliper' : 'Caliper: measure two points'} aria-pressed={measuring}
           title="Measure projected distances between two points"
           onClick={() => {
@@ -956,17 +956,17 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
         {!measuring && <button className="file-btn"
           title={rulers ? 'Hide the dimensional rulers' : 'Show dimensional rulers along the top and left'}
           aria-label={rulers ? 'Hide rulers' : 'Show rulers'} aria-pressed={rulers}
-          onClick={() => setPrefs({ ...prefs, rulers2d: !rulersPref })}>📏</button>}
+          onClick={() => editPrefs(latest => ({ ...latest, rulers2d: !(latest.rulers2d ?? true) }))}>📏</button>}
         {!measuring && <>
           <button className="file-btn" aria-label={grid ? 'Hide grid' : 'Show grid'} aria-pressed={grid}
-            title="Grid in ruler units" onClick={() => setPrefs({ ...prefs, grid2d: !grid })}>Grid</button>
+            title="Grid in ruler units" onClick={() => editPrefs(latest => ({ ...latest, grid2d: !(latest.grid2d ?? true) }))}>Grid</button>
           <details className="schematic-ruler-settings">
             <summary className="file-btn">Ruler: {rulerReference === 'nose' ? 'Nose' : rulerReference === 'aft' ? 'Aft' : 'Offset'}{prefs.rulerReversed2d ? ' (reversed)' : ''}</summary>
             <div className="schematic-ruler-card">
               <div className="field">
                 <label htmlFor={`${uid}-ruler-reference`}>Ruler reference</label>
                 <select id={`${uid}-ruler-reference`} aria-label="Ruler reference" value={rulerReference}
-                  onChange={(e) => setPrefs({ ...prefs, rulerReference2d: e.target.value as 'nose' | 'aft' | 'offset' })}>
+                  onChange={(e) => editPrefs(latest => ({ ...latest, rulerReference2d: e.target.value as 'nose' | 'aft' | 'offset' }))}>
                   <option value="nose">Nose tip</option><option value="aft">Aft end</option><option value="offset">User offset</option>
                 </select>
               </div>
@@ -976,10 +976,10 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
                   value={siToUi('length', lenUnit, prefs.rulerOffset2dM ?? 0)} allowNegative
                   min={siToUi('length', lenUnit, -MAX_DIMENSION_M)} max={siToUi('length', lenUnit, MAX_DIMENSION_M)}
                   step={1} validate={(v) => Number.isFinite(uiToSi('length', lenUnit, v))}
-                  onCommit={(v) => { if (v !== null) setPrefs({ ...prefs, rulerOffset2dM: uiToSi('length', lenUnit, v) }); }} />
+                  onCommit={(v) => { if (v !== null) editPrefs(latest => ({ ...latest, rulerOffset2dM: uiToSi('length', lenUnit, v) })); }} />
               </div>}
               <label><input type="checkbox" checked={prefs.rulerReversed2d ?? false}
-                onChange={(e) => setPrefs({ ...prefs, rulerReversed2d: e.target.checked })} /> Reverse ruler direction</label>
+                onChange={(e) => editPrefs(latest => ({ ...latest, rulerReversed2d: e.target.checked }))} /> Reverse ruler direction</label>
               <p>{rulerDirection > 0 ? 'Values increase toward the aft end.' : 'Values increase toward the nose.'} Measuring guides still read from the nose tip and centreline.</p>
             </div>
           </details>

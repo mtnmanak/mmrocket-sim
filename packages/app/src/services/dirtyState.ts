@@ -1,6 +1,8 @@
 import type { RocketTree } from '@online-openrocket/engine';
 import type { LaunchConditions } from './launchConditions.js';
 import type { FlightOverrides, MountMotor, SavedConfig } from '../model/design.js';
+import type { OrkMotorRef } from './orkFile.js';
+import { motorMounts } from '../tree/treeModel.js';
 import { shortHash } from './simReport.js';
 
 /**
@@ -27,6 +29,7 @@ export interface DesignSnapshot {
   detachedOverrides?: FlightOverrides;
   tree: RocketTree;
   mountMotors: Record<string, MountMotor>;
+  unmatchedRefs?: Record<string, OrkMotorRef>;
   launch: LaunchConditions;
   /** Legacy fingerprint input only; new snapshots store limits in the tree. */
   maxMotorLengthByStage?: Record<string, number | null>;
@@ -74,7 +77,8 @@ export function stableJson(value: unknown): string {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableJson(obj[k])}`).join(',')}}`;
 }
 
-function fingerprintOf(s: DesignSnapshot, withDetached: (d: NonNullable<DesignSnapshot['detachedOverrides']>) => boolean): string {
+function fingerprintOf(s: DesignSnapshot, withDetached: (d: NonNullable<DesignSnapshot['detachedOverrides']>) => boolean,
+  refs: [string, OrkMotorRef][] = []): string {
   // This placement bookkeeping is not a user edit. Showing or dismissing a
   // check must not mark a saved file dirty or prevent the existing restore
   // migrations from matching its mark.
@@ -88,13 +92,26 @@ function fingerprintOf(s: DesignSnapshot, withDetached: (d: NonNullable<DesignSn
     s.activeConfigId,
     s.measured,
     ...(s.detachedOverrides && withDetached(s.detachedOverrides) ? [s.detachedOverrides] : []),
+    ...(refs.length ? [Object.fromEntries(refs)] : []),
   ]));
 }
 
 /** A short, stable mark for a design. Same design in, same string out. */
 export function designFingerprint(s: DesignSnapshot): string {
-  // Empty layers preserve legacy marks; detached choices are design content.
-  return fingerprintOf(s, d => Object.values(d).some(map => Object.keys(map ?? {}).length > 0));
+  // Match the .ork writer's working-set eligibility. Removed mounts can
+  // stay in the session for undo, and a loaded record wins on its mount.
+  const refs = Object.entries(s.unmatchedRefs ?? {});
+  const mounts = refs.length ? new Set(motorMounts(s.tree).map(m => m.id)) : undefined;
+  return fingerprintOf(s, hasDetachedChoices,
+    refs.filter(([id]) => mounts?.has(id) && !Object.hasOwn(s.mountMotors, id)));
+}
+
+const hasDetachedChoices = (d: NonNullable<DesignSnapshot['detachedOverrides']>) =>
+  Object.values(d).some(map => Object.keys(map ?? {}).length > 0);
+
+/** The v0.228 mark, which did not include working unresolved motor references. */
+export function previousDesignFingerprint(s: DesignSnapshot): string {
+  return fingerprintOf(s, hasDetachedChoices);
 }
 
 /**

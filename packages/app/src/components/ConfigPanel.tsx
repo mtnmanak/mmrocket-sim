@@ -43,7 +43,7 @@ export function ConfigPanel({ configs, activeConfigId, hasMotors, tree, motors, 
   onResetOverrides?: () => void;
   onEmpty?: () => void;
 }) {
-  const { prefs, setPrefs } = usePrefs();
+  const { prefs, editPrefs } = usePrefs();
   const summaryId = useId();
   const [editing, setEditing] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -119,7 +119,7 @@ export function ConfigPanel({ configs, activeConfigId, hasMotors, tree, motors, 
       </label>
       <label className="config-chooser config-sort">Sort configurations
         <select aria-label="Sort configurations" value={sort}
-          onChange={e => setPrefs({ ...prefs, configurationSort: e.target.value as NonNullable<typeof prefs.configurationSort> })}>
+          onChange={e => editPrefs(latest => ({ ...latest, configurationSort: e.target.value as NonNullable<typeof prefs.configurationSort> }))}>
           <option value="creation">Creation order (file order)</option>
           <option value="name">Name A–Z</option>
           <option value="name-desc">Name Z–A</option>

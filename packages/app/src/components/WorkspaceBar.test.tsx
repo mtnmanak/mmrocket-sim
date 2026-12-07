@@ -37,7 +37,7 @@ function query(media: string, matches: boolean): MediaQueryList {
 }
 const mount = () => act(() => root.render(<PrefsProvider><Probe /></PrefsProvider>));
 const offset = () => document.documentElement.style.getPropertyValue('--workspace-bar-h');
-const enable = (value: boolean) => act(() => prefs.setPrefs({ ...prefs.prefs, stickyWorkspaceBar: value }));
+const enable = (value: boolean) => act(() => { prefs.editPrefs(latest => ({ ...latest, stickyWorkspaceBar: value })); });
 
 beforeEach(() => {
   localStorage.clear();
@@ -260,7 +260,7 @@ it('F150 r2 preserves summary and navigation state when switching On and compact
   input.value = 'Edited rocket';
   button.focus();
   for (const compactWorkspaceBar of [true, false, true]) {
-    act(() => prefs.setPrefs({ ...prefs.prefs, compactWorkspaceBar }));
+    act(() => { prefs.editPrefs(latest => ({ ...latest, compactWorkspaceBar })); });
     expect(host.querySelector('.vitals-strip input')).toBe(input);
     expect(input.value).toBe('Edited rocket');
     expect(host.querySelector('nav')).toBe(nav);

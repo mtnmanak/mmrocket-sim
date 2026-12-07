@@ -48,13 +48,17 @@ export interface CatalogueFileRef {
   sha256: string;
 }
 
-/** The current snapshot, after the whole manifest has passed validateCatalogueManifest. */
+/** A snapshot after the whole manifest has passed validateCatalogueManifest. */
 export interface ManifestSnapshot {
   id: string;
   checkedAt?: string;
   checkedRunId?: string;
   motors: CatalogueFileRef & { count: number; generated: string };
   curves: CatalogueFileRef & { motors: number; files: number; generated: string; catalogueGenerated: string };
+}
+
+interface CurrentSnapshot extends ManifestSnapshot {
+  predecessor?: ManifestSnapshot;
 }
 
 /**
@@ -114,7 +118,7 @@ const bad = (why: string): never => { throw new CatalogueError('manifest', `The 
  * manifest (`undefined`), which the publisher accepts as "first publication",
  * is refused. Returns the current snapshot.
  */
-export function validateCatalogueManifest(manifest: unknown): ManifestSnapshot {
+export function validateCatalogueManifest(manifest: unknown): CurrentSnapshot {
   if (!object(manifest)) return bad('not an object');
   if (manifest['schema'] !== 1) return bad(`unknown schema ${String(manifest['schema'])}`);
   const snapshots = manifest['snapshots'];
@@ -153,7 +157,13 @@ export function validateCatalogueManifest(manifest: unknown): ManifestSnapshot {
   if (retained !== undefined && (!Array.isArray(retained)
     || retained.some(id => !byId.has(id)))) return bad('invalid retained snapshot ids');
   const checkedAt = catalogueCheckedAt(manifest['checkedAt'], manifest['checkedRunId'], current.motors.generated);
-  return { ...current, ...(checkedAt ? { checkedAt, checkedRunId: manifest['checkedRunId'] as string } : {}) };
+  // The publisher retains its previous current entry and any released-reader pins.
+  // Only infer a predecessor when the available history identifies one candidate.
+  const history = [...byId.values()].filter(entry => entry !== current);
+  const unpinned = history.filter(entry => !Array.isArray(retained) || !retained.includes(entry.id));
+  const predecessor = history.length === 1 ? history[0] : unpinned.length === 1 ? unpinned[0] : undefined;
+  return { ...current, ...(predecessor ? { predecessor } : {}),
+    ...(checkedAt ? { checkedAt, checkedRunId: manifest['checkedRunId'] as string } : {}) };
 }
 
 /**
@@ -262,7 +272,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 /** The manifest, read fresh past any cache, checked whole; the current snapshot comes back. */
-export async function fetchCatalogueManifest(opts: ReadOptions = {}): Promise<ManifestSnapshot> {
+export async function fetchCatalogueManifest(opts: ReadOptions = {}): Promise<CurrentSnapshot> {
   const bytes = await readCatalogueBytes(new URL('manifest.json', CATALOGUE_BASE).href, {
     ...opts, maxBytes: MANIFEST_MAX_BYTES, timeoutMs: MANIFEST_TIMEOUT_MS, cache: 'no-cache',
   });

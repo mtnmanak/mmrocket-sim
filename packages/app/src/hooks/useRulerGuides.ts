@@ -1,6 +1,6 @@
 import { useRef, useState, type RefObject } from 'react';
 import { releasedDuring, startsGesture } from '../chartPanZoom.js';
-import { pxToGuide, type Guide, type GuideAxis, type GuideView } from '../services/rulerGuides.js';
+import { guideRulerRects, pxToGuide, type Guide, type GuideAxis, type GuideView } from '../services/rulerGuides.js';
 
 /**
  * The measuring guides' state and drag (services/rulerGuides.ts has the why).
@@ -13,10 +13,12 @@ import { pxToGuide, type Guide, type GuideAxis, type GuideView } from '../servic
  * The drag is tied to the pointer that started it, like the axial drag and
  * the pan beside it — a second finger neither moves the guide nor ends it.
  */
-export function useRulerGuides({ svgRef, viewWidth, gutX, gutY }: {
+export function useRulerGuides({ svgRef, viewWidth, drawingHeight, gutX, gutY, rollW }: {
   svgRef: RefObject<SVGSVGElement | null>;
   /** The svg's viewBox width — px per CSS px is viewWidth / rendered width. */
   viewWidth: number;
+  drawingHeight: number;
+  rollW: number;
   /** The left ruler's inner edge and the top ruler's lower edge, viewBox px. */
   gutX: number;
   gutY: number;
@@ -33,8 +35,10 @@ export function useRulerGuides({ svgRef, viewWidth, gutX, gutY }: {
     return { x: (e.clientX - rect.left) * s, y: (e.clientY - rect.top) * s };
   };
   /** Is the pointer on the ruler this axis's guides come out of? */
-  const onOwnRuler = (axis: GuideAxis, p: { x: number; y: number }) =>
-    (axis === 'x' ? p.y < gutY : p.x < gutX);
+  const onOwnRuler = (axis: GuideAxis, p: { x: number; y: number }) => {
+    const { x, y, width, height } = guideRulerRects(viewWidth, drawingHeight, gutX, gutY, rollW)[axis];
+    return p.x >= x && p.x < x + width && p.y >= y && p.y < y + height;
+  };
 
   const capture = (e: React.PointerEvent) => {
     e.stopPropagation(); // the background pan must not arm under a guide

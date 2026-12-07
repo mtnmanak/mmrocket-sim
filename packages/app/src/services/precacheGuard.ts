@@ -133,6 +133,8 @@ export async function guardPrecache(
     if (held(requested)) return 'held';
     if (!unregistered) {
       try {
+        // Registration and reconnect can both reach this point after a server probe.
+        if (env.session().getItem(PRECACHE_GUARD_KEY) !== null) return 'already-tried';
         env.session().setItem(PRECACHE_GUARD_KEY, '1');
       } catch {
         return 'already-tried';

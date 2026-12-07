@@ -176,6 +176,24 @@ describe('when it runs', () => {
 });
 
 describe('order and failure', () => {
+  it('holds off a repeated automatic integrity failure across loads while the manual check can run', async () => {
+    const broken = catalogueFetch(manifestOf(pub), [pub], {
+      [pub.entry.motors.path]: () => new Response(new Uint8Array(pub.motorsBytes.length)),
+    });
+    expect(await startCatalogueAutoCheck(env({ fetchImpl: broken }))).toBe('failed');
+    expect(broken.seen).toHaveLength(2);
+    now += 60_000;
+    reload();
+    expect(await startCatalogueAutoCheck(env({ fetchImpl: broken }))).toBe('recent');
+    expect(broken.seen).toHaveLength(2);
+    now += 14 * 60_000 + 1;
+    reload();
+    expect(await startCatalogueAutoCheck(env({ fetchImpl: broken }))).toBe('failed');
+    expect(broken.seen).toHaveLength(4);
+    const manual = await checkForCatalogueUpdates({ force: true, fetchImpl, now: () => now });
+    expect(manual.overlay.snapshot?.id).toBe(pub.id);
+  });
+
   it('waits for App\'s restore, so the restore cannot overwrite the check\'s result', async () => {
     let restored = false;
     const outcome = startCatalogueAutoCheck(env({ restored: () => restored }));
@@ -232,6 +250,10 @@ describe('beside the button and Discard', () => {
     expect(await outcome).toBe('failed');
     expect(getCatalogueOverlay()).toBeNull();
     expect(localStorage.getItem(OVERLAY_KEY)).toBeNull();
+    const beforeReload = manifestRequests();
+    reload();
+    expect(await startCatalogueAutoCheck(env())).toBe('checked');
+    expect(manifestRequests()).toBe(beforeReload + 1);
   });
 
   it('a button press during an automatic check: one result, the button\'s, and no automatic notice', async () => {

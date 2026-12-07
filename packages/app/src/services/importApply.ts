@@ -738,6 +738,7 @@ export function planImport(
     snapshot: {
       tree: importedTree,
       mountMotors: nextMotors,
+      unmatchedRefs: nextUnmatchedRefs,
       launch: importedLaunch(ctx.launch, imported.launch),
       // Imported stages have fresh ids, so the previous design's per-stage
       // motor-length limits do not apply to any of them.
@@ -1097,7 +1098,7 @@ export function planOrkSave(
 ): { savedConfigs: SavedConfig[]; mark: string } {
   const savedConfigs = syncActiveConfig(snapshot.savedConfigs, snapshot.activeConfigId,
     { motors: snapshot.mountMotors, unmatchedRefs, tree: snapshot.tree });
-  return { savedConfigs, mark: designFingerprint({ ...snapshot, savedConfigs }) };
+  return { savedConfigs, mark: designFingerprint({ ...snapshot, savedConfigs, unmatchedRefs }) };
 }
 
 /**

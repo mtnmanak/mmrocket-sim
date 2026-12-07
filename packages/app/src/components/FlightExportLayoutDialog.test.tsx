@@ -25,6 +25,27 @@ afterEach(() => { act(() => root.unmount()); host.remove(); stylesheet.remove();
   localStorage.clear(); vi.unstubAllGlobals(); });
 const click = (name: string) => act(() => Array.from(host.querySelectorAll('button')).find(b => b.textContent === name)!.click());
 
+it('keeps independent export layout saves by two stale tabs across reload', () => {
+  const otherHost = document.body.appendChild(document.createElement('div'));
+  const other = createRoot(otherHost);
+  const editor = <PrefsProvider><FlightExportLayoutDialog onClose={() => {}} /></PrefsProvider>;
+  try {
+    act(() => { root.render(editor); other.render(editor); });
+    for (const [tab, title] of [[host, 'Ascent'], [otherHost, 'Coast']] as const) {
+      const input = tab.querySelector<HTMLInputElement>('input[aria-label="Layout name"]')!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, title);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      act(() => Array.from(tab.querySelectorAll('button')).find(b => b.textContent === 'Save layout')!.click());
+    }
+    act(() => root.unmount()); root = createRoot(host);
+    act(() => root.render(<PrefsProvider><Probe /></PrefsProvider>));
+    expect(prefs.flightExportLayouts?.map(layout => layout.name)).toEqual(['Ascent', 'Coast']);
+    expect(prefs.flightExportLayoutId).toBe(prefs.flightExportLayouts?.[1]?.id);
+  } finally { act(() => other.unmount()); otherHost.remove(); }
+});
+
 it('S3c-g13 hands focus to the paired move button at either end', () => {
   const layout = { id: 'focus', name: 'Focus', columns: [{ key: 'time', unit: 's' }, { key: 'altitude', unit: 'm' }], events: {} };
   act(() => root.render(<PrefsProvider><FlightExportLayoutDialog layout={layout} onClose={() => {}} /></PrefsProvider>));

@@ -22,7 +22,7 @@ import { lookupTable } from './xmlUtil.js';
 import type { ImportedSummaryDocument } from './orkFlightData.js';
 import { validDesignFileRef, type DesignFileRef } from './designFileName.js';
 import { validLossySaveMark, type LossySaveMark } from './lossySave.js';
-import { designFingerprint } from './dirtyState.js';
+import { designFingerprint, previousDesignFingerprint } from './dirtyState.js';
 import { sanitizeSessionFlightLayers } from './sessionFlightLayers.js';
 import { boundedNozzleDiameter } from '../tree/nozzles.js';
 import { repairFlightSnapshot, massesDoNotRise, validExMotor, validStoredExDefinition, motorWithinRepresentabilityLimits } from './exMotors.js';
@@ -68,6 +68,8 @@ export interface SessionState {
   emptyConfigVersion?: 1;
   /** Current autosaves preserve file-motor provenance; missing mount ids are not legacy file choices. */
   fileMotorProvenanceVersion?: 1;
+  /** Saved design marks include writable unresolved references in the working set. */
+  workingRefsMarkVersion?: 1;
   /** One-shot time-step migration, independent of the parsing build stamp. */
   timeStepMigrationVersion?: 1;
   /** Which preset the working motor set came from; null/absent = custom/none. */
@@ -904,12 +906,14 @@ function readSession(restoreRoot: boolean): SessionState | null {
       else delete s.designFile;
     }
     if (s.lossySaved !== undefined) {
-      const mark = designFingerprint({ tree: s.tree, launch: s.launch, mountMotors: s.mountMotors ?? {},
+      const snapshot = { tree: s.tree, launch: s.launch, mountMotors: s.mountMotors ?? {}, unmatchedRefs: s.unmatchedRefs,
         detachedOverrides: s.detachedOverrides,
         savedConfigs: s.savedConfigs ?? [], activeConfigId: s.activeConfigId ?? null,
-        measured: s.measured ?? { massKg: null, cgM: null } });
-      const saved = validLossySaveMark(s.lossySaved, s.designFile, mark);
-      if (saved) s.lossySaved = saved;
+        measured: s.measured ?? { massKg: null, cgM: null } };
+      const mark = designFingerprint(snapshot);
+      const saved = validLossySaveMark(s.lossySaved, s.designFile, mark)
+        ?? (s.workingRefsMarkVersion !== 1 ? validLossySaveMark(s.lossySaved, s.designFile, previousDesignFingerprint(snapshot)) : null);
+      if (saved) s.lossySaved = { ...saved, mark };
       else delete s.lossySaved;
     }
     // The same for the delays a crash file writes an Auto mount at.

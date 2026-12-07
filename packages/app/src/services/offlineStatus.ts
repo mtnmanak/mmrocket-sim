@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { registerSW } from 'virtual:pwa-register';
-import { precacheCacheName } from './precacheGuard.js';
+import { guardPrecache, precacheCacheName } from './precacheGuard.js';
 
 type Register = typeof registerSW;
 type Registered = NonNullable<NonNullable<Parameters<Register>[0]>['onRegisteredSW']>;
@@ -36,9 +36,10 @@ export function createOfflineStatusStore() {
 
   // registerSW has no general "controlling" callback. Its onNeedReload is an
   // update-only reload override; leave that alone and use controllerchange.
-  async function recheck(): Promise<void> {
+  async function recheck(onChecked?: (status: OfflineStatus, empty?: ServiceWorkerRegistration) => void): Promise<void> {
     const ticket = ++generation;
     let next: OfflineStatus;
+    let empty: ServiceWorkerRegistration | undefined;
     try {
       const sw = navigator.serviceWorker;
       if (!sw) {
@@ -63,25 +64,60 @@ export function createOfflineStatusStore() {
           next = entries > 0
             ? { kind: 'ready', detail: `Service worker ${controller.state}; ${entries} precache entries in ${name}.`
               + (registrationError ? ` Registration check failed: ${registrationError}` : '') }
-            : unavailable('download missing', `Service worker ${controller.state}; precache ${present ? 'empty' : 'missing'}. Reopen with a connection.`);
+            : unavailable('download missing', `Service worker ${controller.state}; precache ${present ? 'empty' : 'missing'}. Reconnect, or reopen the app with a connection.`);
+          if (entries === 0) empty = reg;
         }
       }
     } catch (error) {
       next = unavailable('could not verify', errorText(error));
     }
     // An install callback or a newer probe is stronger than an older async result.
-    if (ticket === generation) publish(next);
+    if (ticket !== generation) return;
+    onChecked?.(next, empty);
+    publish(next);
   }
 
   function start(register: Register, onRegisteredSW: Registered,
     updateCallbacks: Pick<NonNullable<Parameters<Register>[0]>, 'onNeedReload' | 'onNeedRefresh'> = {}): () => void {
     let sw: ServiceWorkerContainer | undefined;
-    const check = () => { void recheck(); };
+    let stopped = false;
+    let repairPending = false;
+    let reconnectRequested = false;
+    let silentScope: string | undefined;
+    let usedLifecycleRetry = false;
+    const repair = (reg: ServiceWorkerRegistration) => {
+      if (stopped || repairPending) return;
+      repairPending = true;
+      void guardPrecache(reg).then(outcome => {
+        silentScope = outcome === 'server-silent' || outcome === 'offline' ? reg.scope : undefined;
+        if (outcome === 'precache-ok' || outcome === 'already-tried' || outcome === 'held' || outcome === 'reloaded') {
+          reconnectRequested = false;
+        }
+      }).catch(() => { /* Offline diagnostics must not prevent startup. */ })
+        .finally(() => {
+          repairPending = false;
+          if (!stopped && reconnectRequested) check();
+        });
+    };
+    const checkStatus = (allowLifecycleRetry: boolean) => recheck((status, reg) => {
+      if (status.kind === 'ready') reconnectRequested = false;
+      if (!reg || repairPending || navigator.onLine === false) return;
+      if (reconnectRequested) {
+        reconnectRequested = false;
+        repair(reg);
+      } else if (allowLifecycleRetry && !usedLifecycleRetry && silentScope === reg.scope) {
+        // Captive portal sign-in can restore server access without an online event.
+        usedLifecycleRetry = true;
+        repair(reg);
+      }
+    });
+    const check = () => { void checkStatus(false); };
+    const reconnect = () => { reconnectRequested = true; check(); };
     let checkingLifecycle = false;
     const lifecycle = () => {
       if (checkingLifecycle) return;
       checkingLifecycle = true;
-      void recheck().finally(() => { checkingLifecycle = false; });
+      void checkStatus(true).finally(() => { checkingLifecycle = false; });
     };
     const visible = () => { if (document.visibilityState === 'visible') lifecycle(); };
     try {
@@ -92,7 +128,7 @@ export function createOfflineStatusStore() {
       }
       sw.addEventListener('controllerchange', check);
       globalThis.window?.addEventListener('pageshow', lifecycle);
-      globalThis.window?.addEventListener('online', lifecycle);
+      globalThis.window?.addEventListener('online', reconnect);
       globalThis.window?.addEventListener('offline', lifecycle);
       globalThis.document?.addEventListener('visibilitychange', visible);
       check();
@@ -100,11 +136,14 @@ export function createOfflineStatusStore() {
         immediate: true,
         ...updateCallbacks,
         onOfflineReady: () => {
+          if (stopped) return;
           ++generation;
+          reconnectRequested = false;
           registrationError = '';
           publish({ kind: 'ready', detail: 'The service worker reported that the offline download finished. Rehearse in airplane mode before field use.' });
         },
         onRegisterError: (error: unknown) => {
+          if (stopped) return;
           ++generation;
           registrationError = errorText(error);
           // A failed update check need not destroy an existing offline copy.
@@ -112,8 +151,10 @@ export function createOfflineStatusStore() {
           check();
         },
         onRegisteredSW: (url, reg) => {
+          if (stopped) return;
           check();
           onRegisteredSW(url, reg);
+          if (reg) repair(reg);
         },
       });
     } catch (error) {
@@ -121,10 +162,11 @@ export function createOfflineStatusStore() {
       publish(unavailable('could not verify', errorText(error)));
     }
     return () => {
+      stopped = true;
       ++generation;
       try { sw?.removeEventListener('controllerchange', check); } catch { /* browser denied access */ }
       globalThis.window?.removeEventListener('pageshow', lifecycle);
-      globalThis.window?.removeEventListener('online', lifecycle);
+      globalThis.window?.removeEventListener('online', reconnect);
       globalThis.window?.removeEventListener('offline', lifecycle);
       globalThis.document?.removeEventListener('visibilitychange', visible);
     };

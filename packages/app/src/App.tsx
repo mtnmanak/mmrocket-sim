@@ -1173,13 +1173,14 @@ export function App() {
     return {
       tree,
       mountMotors,
+      unmatchedRefs,
       launch,
       savedConfigs,
       activeConfigId,
       detachedOverrides,
       measured,
     };
-  }, [tree, mountMotors, launch, savedConfigs, activeConfigId, detachedOverrides, measured]);
+  }, [tree, mountMotors, unmatchedRefs, launch, savedConfigs, activeConfigId, detachedOverrides, measured]);
 
   /**
    * "Is there work a file on disk does not have?" — hooks/useDesignDirty.ts:
@@ -2823,12 +2824,10 @@ export function App() {
     saveSessionDebounced({
       ...designSnapshot,
       configLayers: 1,
+      workingRefsMarkVersion: 1,
       ...(motorLinkMark === currentMark ? { motorLinkMark } : {}),
       importedDocument,
       motorLengthLimitsMigrated: true,
-      // Not part of the design fingerprint, but the only copy of a
-      // configuration-less import's unresolved motors (audit 2026-09-22).
-      unmatchedRefs,
       // Not part of the design either: where applied weather came from.
       // Written only while there is some, so an older session's payload is
       // unchanged until weather is applied.
@@ -2858,7 +2857,7 @@ export function App() {
   // them costs no runs — and dirtyTick is how they announce a change. `weather`
   // (weather build, step 3) and `flownForAutosave` ride in the same payload,
   // outside the design snapshot, so they are dependencies too.
-  }, [motorLinkMark, autosavePaused, exportNozzlePending, nozzleFollowPending, designSnapshot, importedDocument, dirtyTick, unmatchedRefs, savedMark, flownSinceSave, weather, flownForAutosave, fileMachAlt, designFile, lossySaved, currentMark, lossyFlights]);
+  }, [motorLinkMark, autosavePaused, exportNozzlePending, nozzleFollowPending, designSnapshot, importedDocument, dirtyTick, savedMark, flownSinceSave, weather, flownForAutosave, fileMachAlt, designFile, lossySaved, currentMark, lossyFlights]);
 
   const heroGeneration = documentGeneration.current;
   const setHeroExportFailure = (text: string) => {

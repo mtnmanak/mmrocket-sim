@@ -64,9 +64,9 @@ const data = (offset = 0): FlightSeries => ({
 }) as unknown as FlightSeries;
 const result = (): FlightResult => ({ series: data(), events: [], summary: {} }) as unknown as FlightResult;
 function ThemeControl() {
-  const { prefs, setPrefs } = usePrefs();
-  return <><button onClick={() => setPrefs({ ...prefs, theme: 'light', themeExplicit: true })}>Light</button>
-    <button onClick={() => setPrefs({ ...prefs, daylight: true })}>Sun</button></>;
+  const { editPrefs } = usePrefs();
+  return <><button onClick={() => editPrefs(latest => ({ ...latest, theme: 'light', themeExplicit: true }))}>Light</button>
+    <button onClick={() => editPrefs(latest => ({ ...latest, daylight: true }))}>Sun</button></>;
 }
 const render = (flight: FlightResult, full?: () => Promise<FlightResult>, flightName = 'Test rocket · C6 (Estes)') => act(() => root.render(
   <PrefsProvider><ThemeControl /><FlightCharts result={flight} onFullSeries={full} flightName={flightName} /></PrefsProvider>,

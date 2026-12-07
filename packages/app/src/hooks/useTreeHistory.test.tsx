@@ -58,7 +58,7 @@ const key = (k: string, mods: { ctrl?: boolean; meta?: boolean; shift?: boolean 
 };
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] });
   vi.setSystemTime(new Date('2026-09-22T12:00:00Z'));
 });
 
@@ -210,6 +210,16 @@ describe('useTreeHistory — selection', () => {
 });
 
 describe('useTreeHistory — steps', () => {
+  it('keeps edits apart even when the system clock moves backwards', () => {
+    const h = renderHistory(t('0'));
+    act(() => h.current.setTree(t('a')));
+    vi.advanceTimersByTime(HISTORY_COALESCE_MS + 1);
+    vi.setSystemTime(new Date('2026-09-22T11:00:00Z'));
+    act(() => h.current.setTree(t('b')));
+    act(() => h.current.undo());
+    expect(h.current.tree.name).toBe('a');
+  });
+
   it('coalesces edits less than 800 ms apart into ONE undo step, and starts a new one after', () => {
     const h = renderHistory(t('0'));
     act(() => h.current.setTree(t('a')));

@@ -608,10 +608,10 @@ describe('PropertyPanel — sliders', () => {
   it('a unit switch mid-drag does not keep the old unit’s range', () => {
     // Frozen in mm (0-1000), then inches: 1000 on an inch slider is 25 m.
     function Switch() {
-      const { prefs, setPrefs } = usePrefs();
+      const { editPrefs } = usePrefs();
       return (
         <button type="button" id="to-inches"
-          onClick={() => setPrefs({ ...prefs, units: { ...prefs.units, length: 'in' } })}>in</button>
+          onClick={() => editPrefs(latest => ({ ...latest, units: { ...latest.units, length: 'in' } }))}>in</button>
       );
     }
     const a = tube('A');

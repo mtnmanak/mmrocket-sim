@@ -583,13 +583,13 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
   const exportSequence = useRef({ value: 0 });
   const open = openProp ?? ownOpen;
   const setOpen = (next: boolean) => { setOwnOpen(next); onOpenChange?.(next); };
-  const { prefs, setPrefs } = usePrefs();
+  const { prefs, editPrefs } = usePrefs();
   const settings = prefs.dragAnalysis ?? DEFAULT_DRAG_ANALYSIS;
   const { machMax, altM, mode, cpView } = settings;
   const hasFileTable = !!fileMachAlt?.length;
   const conditions = settings.conditions === 'file' && !hasFileTable ? 'sealevel' : settings.conditions;
   const updateSettings = (patch: Partial<DragAnalysisPrefs>) => {
-    setPrefs({ ...prefs, dragAnalysis: { ...settings, ...patch } });
+    editPrefs(latest => ({ ...latest, dragAnalysis: { ...(latest.dragAnalysis ?? DEFAULT_DRAG_ANALYSIS), ...patch } }));
   };
   // ⤢-expanded charts and which are zoomed in (per-chart: these three don't
   // share an x window, unlike the flight group). Session-only, not persisted.
@@ -650,9 +650,15 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
   // Neither imported tables nor computed sweeps are saved in preferences.
   useEffect(() => {
     if (settings.machMax !== machTop || settings.conditions !== conditions) {
-      setPrefs({ ...prefs, dragAnalysis: { ...settings, machMax: machTop, conditions } });
+      editPrefs(latest => {
+        const stored = latest.dragAnalysis ?? DEFAULT_DRAG_ANALYSIS;
+        const machMax = supersonicModel ? stored.machMax : Math.min(stored.machMax, CLASSIC_MACH_MAX);
+        const conditions = stored.conditions === 'file' && !hasFileTable ? 'sealevel' : stored.conditions;
+        if (stored.machMax === machMax && stored.conditions === conditions) return latest;
+        return { ...latest, dragAnalysis: { ...stored, machMax, conditions } };
+      });
     }
-  }, [settings, machTop, conditions, prefs, setPrefs]);
+  }, [settings, machTop, conditions, editPrefs, supersonicModel, hasFileTable]);
 
   /**
    * The conditions table handed to the kernel. `undefined` — never `[]` — for

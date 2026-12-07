@@ -61,6 +61,17 @@ describe('presetMatching — editing a dimension makes it Custom', () => {
 });
 
 describe('toPrinterVolume — the unset state is load-bearing', () => {
+  it.each([Infinity, 1e308])('screens out unusable build and process dimensions: %s', huge => {
+    const printer = printerFromPreset('bambu-h2d')!;
+    for (const axis of ['x', 'y', 'z']) {
+      expect(toPrinterVolume({ ...printer, [axis]: huge })).toBeNull();
+      expect(normalizePrinter({ ...printer, [axis]: huge })).toBeUndefined();
+    }
+    const process = { ...printer, margin: huge, clearance: huge, spigot: huge };
+    expect(toPrinterVolume(process)).toEqual(toPrinterVolume(printer));
+    expect(normalizePrinter(process)).toEqual(printer);
+  });
+
   it('is null when no printer is configured', () => {
     expect(toPrinterVolume(undefined)).toBeNull();
   });

@@ -742,7 +742,7 @@ export async function bundleHasCurve(motorId: string): Promise<boolean | null> {
  * (2026-10-28, audit S5-1): it said "absent" until then.
  */
 export async function knownNoPublishedCurve(motorId: string): Promise<boolean> {
-  const snapshot = activeSnapshot();
+  const snapshot = curveSnapshot(motorId);
   if (snapshot) {
     if (!shippedMotorIds.has(motorId) || (await bundleHasCurve(motorId)) !== false) return false;
     const read = readSnapshotCurves.get(snapshot.curves.sha256);

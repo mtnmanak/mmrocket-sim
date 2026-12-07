@@ -5,7 +5,7 @@ import { restoreMotorLabels, motorTooltip } from './motorLabels.js';
 import { MOTOR_DB, motorLabel } from './motorDb.js';
 import { exToMotorSpec, parseEng } from './exMotors.js';
 import type { MountMotor, SavedConfig } from '../model/design.js';
-import { normalizeTree, freshId, addStage, reserveNodeIds } from '../tree/treeModel.js';
+import { normalizeTree, freshId, addStage, defaultTree, motorMounts, reserveNodeIds } from '../tree/treeModel.js';
 import { MAX_DIMENSION_M } from '../tree/schema.js';
 import { applyStageMass, captureStageMass } from './stageMassOverrides.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
@@ -27,6 +27,20 @@ import { designFingerprint, isDirty, legacyDesignFingerprint } from './dirtyStat
  */
 
 const NO_LIMIT = { legacyMaxMotorLengthM: null };
+it('upgrades a pre-reference save mark but keeps a newly added working reference dirty on reload', () => {
+  const start = designStateFromSession({ tree: defaultTree(), launch: DEFAULT_CONDITIONS, savedAt: 1 }, NO_LIMIT).state;
+  const mount = motorMounts(start.tree)[0]!.id!;
+  const s = { ...start, savedAt: 2, savedMark: designFingerprint(start),
+    unmatchedRefs: { [mount]: { manufacturer: 'Example', designation: 'C8', diameter: 0.018, length: 0.07, delay: 5 } },
+  };
+  const legacy = designStateFromSession(s, NO_LIMIT);
+  expect(legacy.session?.savedMark).toBe(designFingerprint(legacy.state));
+  expect(legacy.session?.savedMark).not.toBe(s.savedMark);
+  const current = designStateFromSession({ ...s, workingRefsMarkVersion: 1 }, NO_LIMIT);
+  expect(current.session?.savedMark).toBe(s.savedMark);
+  expect(isDirty(designFingerprint(current.state), current.session?.savedMark, false)).toBe(true);
+});
+
 it.each(['c9007199254740992', `c${'9'.repeat(400)}`, `c${Number.MAX_SAFE_INTEGER}`])(
   'S4a-5 reserves an extreme restored id without freezing fresh ids: %s', (id) => {
     const restored = designStateFromSession({ tree: { components: [{ type: 'stage', id }] } } as SessionState, NO_LIMIT);
