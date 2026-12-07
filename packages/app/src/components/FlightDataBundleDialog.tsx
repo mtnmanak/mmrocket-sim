@@ -7,7 +7,7 @@ import { formatRunLabel, describeRunChanges } from '../services/simReport.js';
 import { flightDataBundleContents, flightDataBundleFiles, flightDataBundleLongitudeComparison, flightDataBundleWeatherCredit, type FlightDataBundleInput } from '../services/flightDataBundle.js';
 import { readDecimal, uiToSi } from '../prefs/units.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
-import { saveFile } from '../services/saveFile.js';
+import { captureExportDownloadFallback, exportDownloadFallbackNote, saveFile } from '../services/saveFile.js';
 
 export type FlightDataBundleSource = Omit<FlightDataBundleInput, 'includeCoordinates' | 'measurements' | 'attachment'>;
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
@@ -78,6 +78,7 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
       return;
     }
     if (!preview.files) { setError(preview.error); firstInvalid.current?.focus(); return; }
+    const receiveOutside = captureExportDownloadFallback();
     saving.current = true; setBusy(true);
     try {
       // Zip exactly the contents being previewed, including this manifest.
@@ -85,9 +86,13 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
       const outcome = await saveFile(new Blob([new Uint8Array(bytes)], { type: 'application/zip' }), {
         suggestedName: preview.filename, mime: 'application/zip', extensions: ['.zip'], description: 'Flight-data bundle',
       });
-      if (outcome.kind !== 'cancelled') setStatus(outcome.kind === 'saved'
-        ? 'ZIP saved. You can attach it to a message or forum post.'
-        : `ZIP handed to the browser for download.${outcome.fellBack ? ` Save location changed: ${outcome.fellBack}` : ''} You can attach it to a message or forum post.`);
+      const fallback = exportDownloadFallbackNote(outcome);
+      if (!fileInput.current) {
+        if (fallback) receiveOutside(fallback);
+      } else if (outcome.kind !== 'cancelled') {
+        const receipt = fallback ?? (outcome.kind === 'saved' ? 'ZIP saved.' : 'ZIP handed to the browser for download.');
+        setStatus(`${receipt} You can attach it to a message or forum post.`);
+      }
     } catch (e) { setError(`Could not save the ZIP: ${e instanceof Error ? e.message : String(e)}`); }
     finally { saving.current = false; setBusy(false); }
   };

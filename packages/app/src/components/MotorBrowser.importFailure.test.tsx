@@ -25,7 +25,9 @@ it('A reports a thrown motor import in the always-mounted alert region', async (
     expect(alert.textContent).toBe('');
     const folder = host.querySelector('input[aria-label="Import every EX motor file in a folder"]')!.closest('label')!;
     expect(folder.title).toContain('.eng, .rse or .txt files');
-    const input = host.querySelector<HTMLInputElement>('input[aria-label="Import EX motor files (.eng or .rse)"]')!;
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Import EX motor files (.eng, .rse or .txt)"]')!;
+    expect(input?.closest('label')?.textContent).toContain('Import .eng/.rse/.txt');
+    expect(input.accept).toBe('.eng,.rse,.txt');
     Object.defineProperty(input, 'files', { value: [new File(['x'], 'z9.eng')], configurable: true });
     await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
     await act(async () => { await new Promise(r => setTimeout(r, 10)); });

@@ -1,5 +1,6 @@
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { numOrNull } from './nodeNum.js';
+import { MAX_DIMENSION_M } from './schema.js';
 import { findNode, motorMounts, stageIndexOf, stages, updateNode } from './treeModel.js';
 
 /** SI metres, shared by the browser and Batch. Zero is a real limit. */
@@ -30,7 +31,7 @@ export function migrateMotorLengths(tree: RocketTree, limits: Record<string, num
     const value = limits[stageList[stageIndexOf(tree, mount.id!)]?.id ?? ''];
     if (value == null || !Number.isFinite(value) || value < 0) continue;
     if (motorLengthLimit(findNode(tree, mount.id!)) !== null) continue;
-    result = updateNode(result, mount.id!, { maxMotorLength: value });
+    result = updateNode(result, mount.id!, { maxMotorLength: Math.min(MAX_DIMENSION_M, value) });
   }
   return result;
 }

@@ -5,17 +5,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RocketTree } from '@online-openrocket/engine';
 import { useTreeHistory } from '../hooks/useTreeHistory.js';
 import { useNozzleFollow } from '../hooks/useNozzleFollow.js';
-import { nozzleForMotorId } from './nozzleDb.js';
+import { loadNozzleDb, nozzleForMotorId, publishedExitSync } from './nozzleDb.js';
 import { stageMotors, type StageMotors } from './nozzleFollow.js';
 import { withFlownNozzles } from './flownNozzles.js';
 import { designFingerprint, type DesignSnapshot } from './dirtyState.js';
 import { IMPERIAL_UNITS } from '../prefs/units.js';
-import { MOTOR_DB, MOTOR_DB_DATE, findDbMotor, setCatalogueOverlay } from './motorDb.js';
+import { getCatalogue, MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './motorDb.js';
 import { matchImportedMotor, type fetchSpecByDigest } from './motorMatch.js';
 import { toOrkMotor } from './orkExportMotors.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { defaultTree, motorMounts } from '../tree/treeModel.js';
-import { parseEng } from './exMotors.js';
+import { exToDbEntry, parseEng } from './exMotors.js';
 import { planConfigSwitch, resolveImportMotors, type ImportedDesign } from './importApply.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { acceptedOtherMakerNotes, applyOpenMotorChoices, collectOpenMotorIdentities, commitOpenMotorChoices, type OpenMotorState } from './openMotorChoices.js';
@@ -28,6 +28,11 @@ const fetchSpec = vi.fn<typeof fetchSpecByDigest>(async (row, delay) => ({
 afterEach(() => setCatalogueOverlay(null));
 const ref = { manufacturer: 'Enerjet', designation: 'F67', diameter: 0.0286, length: 0.127,
   delay: 6, digest: 'file-digest', motorType: 'single', ignitionEvent: 'burnout', ignitionDelay: 1.5 };
+const shortFixture = parseEng('F67 28.6 127 6 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0')[0]!;
+const classic = { ...exToDbEntry(shortFixture), motorId: 'fixture-classic', manufacturerAbbrev: 'AeroTech',
+  designation: 'F67C', commonName: 'F67', diameter: 29, delays: '4,6,9', propInfo: 'Classic' };
+const white = { ...classic, motorId: 'fixture-white', designation: 'F67W', propInfo: 'White Lightning' };
+const catalogue = [classic, white];
 
 async function fixture() {
   const imported: ImportedDesign = {
@@ -39,7 +44,7 @@ async function fixture() {
       { id: 'c', name: 'Other maker', isDefault: false, deployments: {}, separations: {}, motors: { m: { ...ref, manufacturer: 'AeroTech', designation: 'F67C' } } },
     ],
   };
-  const resolved = await resolveImportMotors(imported, r => matchImportedMotor(r, { fetchSpec, exMotors: [] }));
+  const resolved = await resolveImportMotors(imported, r => matchImportedMotor(r, { catalogue, fetchSpec, exMotors: [] }));
   const snapshot: DesignSnapshot = {
     tree: imported.tree, launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null }, activeConfigId: 'a',
     mountMotors: Object.fromEntries(Object.entries(resolved.working).map(([id, result]) => [id, result.motor!])),
@@ -67,7 +72,7 @@ describe('ask at open choices', () => {
 
   it('S7a-4 checks the length of an imported EX motor against the answered question', async () => {
     const { state, groups } = await fixture();
-    const short = parseEng('F67 28.6 127 6 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0')[0]!;
+    const short = shortFixture;
     const next = await applyOpenMotorChoices(state, 'a', groups, { [groups[0]!.key]: { kind: 'ex', motor: short } }, fetchSpec);
     expect(next.mountMotors.m?.meta.exMotorId).toBe(short.motorId);
     const group = groups[0]!;
@@ -334,7 +339,7 @@ describe('ask at open choices', () => {
     const { state, groups } = await fixture();
     const tree: RocketTree = { components: [{ type: 'stage', id, children: [{ type: 'bodytube', id: 'm', motorMount: true }] }] };
     const current = { ...state, tree, savedConfigs: state.savedConfigs.map(c => ({ ...c, nozzles: {} })) };
-    const row = findDbMotor('H128W')!;
+    const row = white;
     const group = offerCatalogueRow(groups[0]!, row);
     const next = await applyOpenMotorChoices(current, 'a', [group], { [group.key]: { kind: 'catalogue', motor: row } }, fetchSpec);
     expect(next.savedConfigs.map(c => c.nozzles)).toEqual([{}, {}, {}]);
@@ -356,7 +361,8 @@ describe('ask at open choices', () => {
     // live on the switch, exercising the real nozzle-follow decision.
     const current = { ...state, tree, mountMotors: state.savedConfigs[2]!.motors,
       savedConfigs: state.savedConfigs.map(c => ({ ...c, ...(nozzles ? { nozzles } : {}) })) };
-    const row = findDbMotor('H128W')!;
+    await loadNozzleDb();
+    const row = MOTOR_DB.find(m => (publishedExitSync(m.motorId) ?? 0) > 0)!;
     const published = await nozzleForMotorId(row.motorId);
     expect(published?.exitDiameterM).toBeGreaterThan(0);
     const next = await applyOpenMotorChoices(current, 'c', [offerCatalogueRow(groups[0]!, row)],
@@ -428,9 +434,10 @@ describe('ask at open choices', () => {
     const group = groups[0]!;
     const row = { ...group.candidates[0]!, delays: '4,6' };
     const changed = { ...row, length: row.length + 100 };
-    setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length,
-      added: [], changed: [{ motorId: row.motorId, before: group.candidates[0]!, after: changed, fields: ['length', 'delays'] }],
+    setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length + 1,
+      added: [changed], changed: [],
       removed: [], rejected: [] });
+    expect(getCatalogue().find(entry => entry.motorId === changed.motorId)).toEqual(changed);
     const fetch = vi.fn<typeof fetchSpecByDigest>((...args) => fetchSpec(...args));
     if (offline) fetch.mockRejectedValue(new Error('offline'));
     const next = await applyOpenMotorChoices(state, 'a', groups, { [group.key]: { kind: 'catalogue', motor: row } }, fetch);
@@ -448,7 +455,7 @@ describe('ask at open choices', () => {
       { id: 'embedded', name: '', isDefault: false, deployments: {}, separations: {}, motors: { m: { ...ref, exMotorId: ex.motorId, exDefinition: ex } } },
       { id: 'different', name: '', isDefault: false, deployments: {}, separations: {}, motors: { m: { ...ref, diameter: 0.038 } } },
     );
-    const resolved = await resolveImportMotors(imported, r => matchImportedMotor(r, { fetchSpec, exMotors: [{ ...ex, diameter: 38 }] }));
+    const resolved = await resolveImportMotors(imported, r => matchImportedMotor(r, { catalogue, fetchSpec, exMotors: [{ ...ex, diameter: 38 }] }));
     const groups = collectOpenMotorIdentities(imported, resolved, snapshot);
     expect(groups[0]!.locations.map(l => l.configId)).toEqual(['a', 'a', 'b']);
   });
@@ -482,7 +489,7 @@ describe('ask at open choices', () => {
     const original = groups[0]!.candidates.find(m => m.designation === 'F67W')!;
     const row = { ...original, delays: '4,6' };
     setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length,
-      added: [], changed: [{ motorId: row.motorId, before: original, after: row, fields: ['delays'] }], removed: [], rejected: [] });
+      added: [row], changed: [], removed: [], rejected: [] });
     fetchSpec.mockClear();
     const next = await applyOpenMotorChoices(state, 'a', groups, { [groups[0]!.key]: { kind: 'catalogue', motor: row } }, fetchSpec);
     // The file's <digest> goes along to the curve load (its third argument),
@@ -537,7 +544,7 @@ describe('ask at open choices', () => {
     const empty = await applyOpenMotorChoices(state, null, [group], { [group.key]: { kind: 'empty' } });
     expect(empty.mountMotors.m).toBeUndefined();
     const fail = vi.fn<typeof fetchSpecByDigest>((...args) => fetchSpec(...args)).mockImplementationOnce(fetchSpec).mockRejectedValueOnce(new Error('offline'));
-    await expect(applyOpenMotorChoices(state, 'a', groups, { [group.key]: { kind: 'catalogue', motor: findDbMotor('F67W')! } }, fail)).rejects.toThrow('offline');
+    await expect(applyOpenMotorChoices(state, 'a', groups, { [group.key]: { kind: 'catalogue', motor: white } }, fail)).rejects.toThrow('offline');
     expect(state.mountMotors.m!.openNote).toBeDefined();
   });
 

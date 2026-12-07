@@ -82,6 +82,7 @@ const render = (over: {
   exitDiameterM?: number | null;
   motors?: { motorId: string; count: number }[];
   clearedFor?: { previousLabel: string; previousM: number } | null;
+  nozzleFor?: typeof nozzleForMotorId;
 } = {}) => {
   act(() => {
     root.render(
@@ -92,6 +93,7 @@ const render = (over: {
           motors={over.motors ?? [{ motorId: D13, count: 1 }]}
           motorLabel="D13-10"
           clearedFor={over.clearedFor ?? null}
+          nozzleFor={over.nozzleFor}
           onCommit={(m) => { committed.push(m); }}
         />
       </PrefsProvider>,
@@ -137,6 +139,25 @@ describe('NozzleField — the nozzle data could not be loaded', () => {
     expect(note()!.textContent).toMatch(/pressure-thrust term and the power-on base-drag reduction are both off/);
     const reload = [...host.querySelectorAll('button')].find((b) => /Reload the page/.test(b.textContent ?? ''));
     expect(reload, 'the reload button').toBeTruthy();
+    expect(committed).toEqual([]);
+  });
+
+  it.each([
+    { exitDiameterM: null, motorId: '' }, { exitDiameterM: null, motorId: 'ex:missing' },
+    { exitDiameterM: 0.015, motorId: '' }, { exitDiameterM: 0.015, motorId: 'ex:missing' },
+  ])('O5 handles a mixed loadout with exit $exitDiameterM and missing exit for "$motorId"', async ({ exitDiameterM, motorId }) => {
+    const missing = vi.fn(async (id: string | undefined) => {
+      if (id === 'catalogue-fixture') throw new Error('catalogue offline');
+      return null;
+    });
+    await act(async () => render({
+      exitDiameterM,
+      motors: [{ motorId: 'catalogue-fixture', count: 1 }, { motorId, count: 1 }],
+      clearedFor: { previousLabel: 'Prior motor', previousM: 0.012 }, nozzleFor: missing,
+    }));
+    expect(missing).toHaveBeenCalledWith('catalogue-fixture');
+    if (exitDiameterM === null) expect(text()).toContain('A published exit diameter is missing for at least one loaded motor');
+    expect(text()).not.toContain('could not be loaded');
     expect(committed).toEqual([]);
   });
 

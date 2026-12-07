@@ -325,7 +325,7 @@ describe('planImport — one plan, applied and marked', () => {
     const ex = parseEng('F67 28.6 127 6 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0')[0]!;
     const reference = { ...ref('F67'), manufacturer: 'Enerjet', diameter: 0.0286, length: 0.127 };
     const imported: ImportedDesign = { name: 'EX open', tree: podTree(), notes: [], motors: { mmt: reference, second: reference } };
-    const resolved = await resolveImportMotors(imported, r => matchImportedMotor(r, { exMotors: [ex] }));
+    const resolved = await resolveImportMotors(imported, r => matchImportedMotor(r, { catalogue: [], exMotors: [ex] }));
     const plan = planImport(imported, resolved, { launch: LAUNCH, text: TEXT });
     expect(plan.note.text.split('\n')).toEqual(['Loaded “EX open”.',
       retainedLaunchNote('ork', LAUNCH, undefined),

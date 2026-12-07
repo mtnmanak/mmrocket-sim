@@ -37,7 +37,7 @@ describe('RockSim published-curve disclosure', () => {
     expect(result.openNote).toContain('user RockSim (39.8 N·s, 2.64 s');
     expect(result.openNote).toContain('user RockSim');
     expect(result.openNote).toContain('Duration alone does not identify');
-    expect(result.openNote).toContain('“Import .eng/.rse”');
+    expect(result.openNote).toContain('“Import .eng/.rse/.txt”');
     expect(result.motor?.openNote).toBe(result.openNote);
   });
   it('keeps the H55 match and its existing maker warning, naming the other published file', async () => {

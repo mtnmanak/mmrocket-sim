@@ -6,6 +6,7 @@ import { MOTOR_DB, motorLabel } from './motorDb.js';
 import { exToMotorSpec, parseEng } from './exMotors.js';
 import type { MountMotor, SavedConfig } from '../model/design.js';
 import { normalizeTree, freshId, addStage, reserveNodeIds } from '../tree/treeModel.js';
+import { MAX_DIMENSION_M } from '../tree/schema.js';
 import { applyStageMass, captureStageMass } from './stageMassOverrides.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import type { OrkMotorRef } from './orkFile.js';
@@ -264,6 +265,8 @@ describe('designStateFromSession', () => {
     // The pre-v0.005 motor-browser filter stands in when the session names none.
     const legacy = designStateFromSession(session({ mountMotors: {} }), { legacyMaxMotorLengthM: 0.05 });
     expect(mount(legacy.state.tree, 'core')?.['maxMotorLength']).toBe(0.05);
+    const oversized = designStateFromSession(session({ mountMotors: {}, maxMotorLengthM: 1e308 }), NO_LIMIT);
+    expect(mount(oversized.state.tree, 'core')?.['maxMotorLength']).toBe(MAX_DIMENSION_M);
   });
 });
 

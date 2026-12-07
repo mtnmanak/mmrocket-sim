@@ -4,15 +4,17 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OpenMotorDialog } from './OpenMotorDialog.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
-import { findDbMotor } from '../services/motorDb.js';
-import { addExMotors, loadExMotors, parseEng } from '../services/exMotors.js';
+import { addExMotors, exToDbEntry, loadExMotors, parseEng } from '../services/exMotors.js';
 import { EX_NO_MOTOR_FILES_NOTE } from '../services/exMotorLimits.js';
 import { OpenMotorOffersChanged, type OpenMotorIdentity } from '../services/openMotorChoices.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const [candidate] = parseEng('F67C 29 127 6 0.043 0.112 AeroTech\n0 0\n0.1 80\n2 0');
+const classic = { ...exToDbEntry(candidate!), motorId: 'dialog-classic', manufacturerAbbrev: 'AeroTech', propInfo: 'Classic' };
+const white = { ...classic, motorId: 'dialog-white', designation: 'F67W', propInfo: 'White Lightning' };
 const identities: OpenMotorIdentity[] = ['Enerjet', 'Another maker'].map((manufacturer, i) => ({
   key: String(i), ref: { manufacturer, designation: 'F67', diameter: 0.0286, length: 0.127, delay: 6 },
-  candidates: [findDbMotor('F67C')!, findDbMotor('F67W')!],
+  candidates: [classic, white],
   carriedBy: [`Mount ${i + 1} — Configuration ${i + 1}`], locations: [],
 }));
 let host: HTMLDivElement;
@@ -201,7 +203,7 @@ describe('open motor dialog', () => {
     expect(host.querySelectorAll('fieldset')).toHaveLength(2);
     expect(host.textContent).toContain('The file names Enerjet F67. The motor database has no Enerjet F67.');
     expect(host.textContent).toContain('Mount 2 — Configuration 2');
-    expect(host.textContent).toContain('AeroTech F67C (29 mm [1.142 in], 77.5 Ns, Classic)');
+    expect(host.textContent).toContain(`AeroTech F67C (29 mm [1.142 in], ${Math.round(classic.totImpulseNs * 10) / 10} Ns, Classic)`);
     expect(host.querySelectorAll('input[type=radio]:checked')).toHaveLength(2);
     await act(async () => button('Apply').click());
     expect(apply).toHaveBeenCalledWith(Object.fromEntries(identities.map(g => [g.key, { kind: 'catalogue', motor: g.candidates[0] }])));
@@ -227,7 +229,7 @@ describe('open motor dialog', () => {
   });
   it('reuses the real EX import and selects its unique matching curve', async () => {
     render();
-    act(() => button('Import .eng/.rse…').click());
+    act(() => button('Import .eng/.rse/.txt…').click());
     const input = host.querySelector<HTMLInputElement>('input[type=file]')!;
     const file = new File(['F67 28.6 127 6 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0'], 'Enerjet.eng');
     Object.defineProperty(input, 'files', { value: [file] });

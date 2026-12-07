@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { DebugLogDownload } from './DebugLogDownload.js';
 import { sessionDebugLog } from '../services/sessionDebugLog.js';
+import { onExportDownloadFallback } from '../services/saveFile.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement; let root: Root;
@@ -78,4 +79,27 @@ it('C-H3 keeps Feedback open when the privacy note or download status is clicked
   // The rest of the menu still owns its close-on-click behavior.
   act(() => host.querySelector<HTMLElement>('.feedback-menu')!.click());
   expect(host.querySelector('.feedback-menu')).toBeNull();
+});
+
+it('O2 forwards a debug-log fallback after Feedback closes during a write', async () => {
+  const outside = vi.fn();
+  const unsubscribe = onExportDownloadFallback(() => outside);
+  let fail!: (error: Error) => void;
+  const write = vi.fn(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
+  (window as Window & { showSaveFilePicker?: unknown }).showSaveFilePicker = async () => ({
+    name: 'mmrocket-sim-session-debug.txt', createWritable: async () => ({ write, close: async () => {} }),
+  });
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    act(() => root.render(<DebugLogDownload />));
+    await act(async () => host.querySelector('button')!.click());
+    expect(write).toHaveBeenCalledOnce();
+    act(() => root.render(null));
+    unsubscribe();
+    await act(async () => fail(new Error('disk full')));
+    expect(download).toHaveBeenCalledOnce();
+    expect(outside).toHaveBeenCalledWith(expect.stringMatching(/disk full.*session-debug\.txt/));
+  } finally {
+    unsubscribe();
+  }
 });

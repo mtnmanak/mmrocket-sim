@@ -45,7 +45,7 @@ import { NumField } from './NumField.js';
 import { MAX_EVENT_ALTITUDE_M } from '../tree/schema.js';
 import { UnitChip } from './UnitChip.js';
 import { safeName } from '../services/fileName.js';
-import { downloadBlob } from '../services/saveFile.js';
+import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
 import { batchMatchingMounts, batchMountDisclosure, batchTargetIgnition, batchTargetsDefault } from '../services/batchMountDisclosure.js';
 import { batchRingSplits, batchRingSubset } from '../services/batchRing.js';
 import { batchLoadoutText, candidateDelayText, LOADOUT_UNAVAILABLE, SAME_MOTOR_CONFIG_LABEL, unlitMountIds, validBatchMounts } from '../services/batchLoadout.js';
@@ -506,12 +506,14 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
 
   const exportTable = async (ext: 'csv' | 'xlsx', makeBlob: () => Blob) => {
     const sequence = ++exportSequence.current.value;
+    const receiveOutside = captureExportDownloadFallback();
     setExportError(null);
     setExportReceipt(null);
     try {
       await downloadBlob(makeBlob(), `batch-${safeName(rocketName)}.${ext}`,
         ext === 'csv' ? 'Comma-separated values' : 'Excel workbook', message => {
-          if (sequence === exportSequence.current.value) setExportReceipt(message);
+          if (dialogRef.current && sequence === exportSequence.current.value) setExportReceipt(message);
+          else receiveOutside(message);
         });
     }
     catch (e) {
@@ -977,7 +979,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
               + 'nothing is loaded on the stage and its weight was never taken out. Every candidate '
               + 'flies that weight ON TOP of its own candidate, so every apogee here reads low, every '
               + 'rod speed reads low, and the optimum delays belong to a heavier rocket. Load a motor on '
-              + `the design page first — ${MOTOR_PICKER_LABEL} takes an .eng or .rse file — and the app `
+              + `the design page first using “${MOTOR_PICKER_LABEL}”, and the app `
               + 'takes the stated weight back out before you sweep.'}
           </p>
         )}

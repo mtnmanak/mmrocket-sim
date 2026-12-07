@@ -1,6 +1,6 @@
 import { useRef, useState, type RefObject } from 'react';
 import { safeName } from '../services/fileName.js';
-import { saveFile, saveOutcomeNote } from '../services/saveFile.js';
+import { captureExportDownloadFallback, exportDownloadFallbackNote, saveFile, saveOutcomeNote } from '../services/saveFile.js';
 import { Note } from './Note.js';
 import { SAMPLE_WIDTH, drawLineSample, type LegendEntry } from '../chartLegend.js';
 import tokens from 'virtual:mmr-brand-tokens';
@@ -97,6 +97,7 @@ export function PlotImage({ container, title, captions = [], legend = [] }: {
   // Save completion can arrive after the branch or chart has been removed.
   const button = useRef<HTMLButtonElement>(null);
   const save = async () => {
+    const receiveOutside = captureExportDownloadFallback();
     setBusy(true); setMessage(null);
     try {
       const el = container.current;
@@ -110,6 +111,10 @@ export function PlotImage({ container, title, captions = [], legend = [] }: {
       const out = await saveFile(blob, { suggestedName: `${safeName(title).slice(0, 180)}.png`, mime: 'image/png',
         extensions: ['.png'], description: 'Flight plot image' });
       if (button.current) setMessage(saveOutcomeNote(out));
+      else {
+        const fallback = exportDownloadFallbackNote(out);
+        if (fallback) receiveOutside(fallback);
+      }
     } catch (e) {
       if (button.current) setMessage({ text: `Image could not be saved: ${e instanceof Error ? e.message : String(e)}`, severity: 'info' });
     } finally { if (button.current) setBusy(false); }

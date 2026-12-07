@@ -138,7 +138,7 @@ export function OpenMotorDialog({ identities, onApply, onLater }: {
                 onChange={() => choose(group.key, { kind: 'empty' })} />
               Leave the mount empty
             </label>
-            <button type="button" className="file-btn" onClick={() => fileInputs.current.get(group.key)?.click()}>Import .eng/.rse…</button>
+            <button type="button" className="file-btn" onClick={() => fileInputs.current.get(group.key)?.click()}>Import .eng/.rse/.txt…</button>
             <input ref={input => {
               if (input) fileInputs.current.set(group.key, input);
               else fileInputs.current.delete(group.key);

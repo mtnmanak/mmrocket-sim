@@ -21,7 +21,7 @@ import { primaryMountOf } from '../tree/treeModel.js';
  * 31 real designs that flew on open at v0.137, seven of them the owner's,
  * opened on a first simulation whose motor is not in the catalogue: no motor
  * loaded, no primary mount, Launch unavailable, and a note sending the user to
- * Browse motors / import EX (.eng, .rse)… while other configurations of the same file fly.
+ * Browse motors / import EX (.eng, .rse, .txt)… while other configurations of the same file fly.
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -61,10 +61,10 @@ describe('planImport — opens a configuration that can leave the pad', () => {
     expect(plan.unmatchedRefs).toEqual({});
     const lines = plan.note.text.split('\n');
     // Named, with the motor and the reason — never the matcher's "pick one via
-    // Browse motors / import EX (.eng, .rse)…", the wrong fix when another configuration flies.
+    // Browse motors / import EX (.eng, .rse, .txt)…", the wrong fix when another configuration flies.
     expect(lines).toContain('Simulation 1 (“[ZQ240-RL-None]”) was not opened: ZQ240-RL matched no motor in the motor '
       + 'database, so it could not leave the pad.');
-    expect(plan.note.text).not.toMatch(/pick one via “Browse motors \/ import EX \(.eng, .rse\)…”/);
+    expect(plan.note.text).not.toContain('pick one via “Browse motors / import EX (.eng, .rse, .txt)…”');
     // The reader's "which simulation" sentence names the one opened, not the one skipped …
     expect(plan.note.text).toMatch(/Simulation 3 \(“\[C6-\*\]”\) was opened — switch under Flight configurations/);
     expect(plan.note.text).not.toMatch(/Simulation 1 \(“\[ZQ240-RL-None\]”\) was opened/);
@@ -87,7 +87,7 @@ describe('planImport — opens a configuration that can leave the pad', () => {
     const none = importRkt(xml.replace('<EngineCode>C6</EngineCode>', '<EngineCode>ZQ8888X</EngineCode>'));
     const kept = await open(none);
     expect(kept.snapshot.activeConfigId).toBe('rocksim-sim-1');
-    expect(kept.note.text).toMatch(/Motor “ZQ240-RL” matched no motor in the motor database — pick one via “Browse motors \/ import EX \(.eng, .rse\)…”/);
+    expect(kept.note.text).toContain('Motor “ZQ240-RL” matched no motor in the motor database — pick one via “Browse motors / import EX (.eng, .rse, .txt)…”');
     expect(kept.note.text).not.toMatch(/was not opened/);
     // Simulation 1 given a loadable motor: it flies, and it is opened.
     const flies = importRkt(xml.replace('<EngineCode>ZQ240-RL</EngineCode>', '<EngineCode>D12</EngineCode>')
@@ -118,7 +118,7 @@ describe('planImport — opens a configuration that can leave the pad', () => {
     };
     const stub = async (r: OrkMotorRef): Promise<MotorMatchResult> => (r.designation === 'C6'
       ? { motor: motor('C6'), note: '' }
-      : { note: `Motor “${r.designation}” matched no motor in the motor database — pick one via “Browse motors / import EX (.eng, .rse)…”.`, missing: 'database' });
+      : { note: `Motor “${r.designation}” matched no motor in the motor database — pick one via “Browse motors / import EX (.eng, .rse, .txt)…”.`, missing: 'database' });
     expect((await open(imported, stub)).snapshot.activeConfigId).toBe('A');
     // The same file read by a reader that CHOSE (configSources): re-picked.
     const chose = await open({ ...imported, configSources: { A: 'Simulation 1', B: 'Simulation 2' } }, stub);

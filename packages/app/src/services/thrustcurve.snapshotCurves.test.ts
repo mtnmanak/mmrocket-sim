@@ -36,9 +36,16 @@ beforeEach(async () => {
   const { default: b } = await import('../data/motorCurves.json');
   bundle = b.curves as unknown as Record<string, unknown[]>;
   curveless = db.MOTOR_DB.find((m) => !Object.hasOwn(bundle, m.motorId))!;
-  bundled = db.MOTOR_DB.find((m) => m.designation === 'C6' && m.manufacturerAbbrev === 'Estes')!;
+  let withCurve: MotorDbEntry | undefined;
+  for (const row of db.MOTOR_DB) {
+    if (tc.pickSampleFile(await tc.bundledFiles(row.motorId), row)) {
+      withCurve = row;
+      break;
+    }
+  }
   expect(curveless, 'a shipped motor with no bundled curve').toBeDefined();
-  expect(Object.hasOwn(bundle, bundled.motorId)).toBe(true);
+  expect(withCurve, 'a shipped motor with a usable bundled curve').toBeDefined();
+  bundled = withCurve!;
   addedMotor = { ...bundled, motorId: 'snapshot-added', designation: 'C7', commonName: 'C7' };
   await tc.bundledSimFiles('warm');
   tcRequests = [];

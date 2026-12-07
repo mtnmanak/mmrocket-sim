@@ -6,7 +6,7 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { PropertyPanel } from './PropertyPanel.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { componentSolid } from '../tree/solidMesh.js';
-import { downloadBlob } from '../services/saveFile.js';
+import { downloadBlob, onExportDownloadFallback } from '../services/saveFile.js';
 import { buildPrintPack } from '../services/printPack.js';
 import { printerFromPreset } from '../prefs/printers.js';
 
@@ -15,7 +15,9 @@ vi.mock('../services/printPack.js', async (importOriginal) => ({
   buildPrintPack: vi.fn(),
 }));
 
-vi.mock('../services/saveFile.js', () => ({ downloadBlob: vi.fn() }));
+vi.mock('../services/saveFile.js', async original => ({
+  ...(await original<typeof import('../services/saveFile.js')>()), downloadBlob: vi.fn(),
+}));
 
 /**
  * THE 🖨 BUTTON WHEN THE EXPORT THROWS (audit 2026-09-22).
@@ -110,6 +112,54 @@ describe('PropertyPanel — an export that throws says so', () => {
     await act(async () => print.click());
     expect(downloadBlob).toHaveBeenCalledOnce();
     noExportNote();
+  });
+  it.each(['STL', 'ZIP'])('O1 keeps the %s fallback with the design that requested it', async format => {
+    let finish!: () => void;
+    const preparation = new Promise<void>(resolve => { finish = resolve; });
+    if (format === 'ZIP') {
+      localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ printer: printerFromPreset('bambu-a1mini') }));
+      vi.mocked(buildPrintPack).mockImplementationOnce(async () => {
+        await preparation;
+        return { bytes: new Uint8Array([1]), filename: 'Nose.zip' } as Awaited<ReturnType<typeof buildPrintPack>>;
+      });
+    } else {
+      const actual = await vi.importActual<typeof import('../tree/solidMesh.js')>('../tree/solidMesh.js');
+      vi.mocked(componentSolid).mockImplementationOnce(async (node, context) => {
+        await preparation;
+        return actual.componentSolid(node, context);
+      });
+    }
+    let generation = 0;
+    const earlier = vi.fn();
+    let notice = 'Replacement import notice';
+    const unsubscribe = onExportDownloadFallback(() => {
+      const owner = generation;
+      return message => { if (generation === owner) notice = message; else earlier(message); };
+    });
+    const actual = await vi.importActual<typeof import('../services/saveFile.js')>('../services/saveFile.js');
+    vi.mocked(downloadBlob).mockImplementationOnce(actual.downloadBlob);
+    const picker = vi.fn(async () => ({
+      name: 'chosen', createWritable: async () => { throw new Error('disk full'); },
+    }));
+    vi.stubGlobal('isSecureContext', true);
+    vi.stubGlobal('showSaveFilePicker', picker);
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      act(() => root.render(<PrefsProvider><PropertyPanel tree={tree} node={nose} onPatch={() => {}} /></PrefsProvider>));
+      const print = [...host.querySelectorAll('button')].find(b => b.textContent!.startsWith('🖨'))!;
+      act(() => print.click());
+      expect(picker).not.toHaveBeenCalled();
+      generation++;
+      act(() => root.render(<PrefsProvider>{null}</PrefsProvider>));
+      await act(async () => finish());
+      await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
+      expect(earlier).toHaveBeenCalledWith(expect.stringContaining('disk full'));
+      expect(notice).toBe('Replacement import notice');
+    } finally {
+      unsubscribe();
+      download.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
   it('reports an unusable fin template and clears the note after a successful retry', () => {
     const fin: ComponentNode = { type: 'freeformfinset', id: 'f', name: 'Fins', points: [] };

@@ -877,13 +877,13 @@ describe('matchImportedMotor — catalogue matching', () => {
       fetchSpec: async () => { throw new NoPublishedCurveError('C6'); },
     });
     expect(res.note).toBe('Motor “C6” is in the motor database but has no thrust curve — thrustcurve.org publishes'
-      + ` none for it. Import its .eng/.rse via “${MOTOR_PICKER_LABEL}”.`);
+      + ` none for it. Import its .eng/.rse/.txt via “${MOTOR_PICKER_LABEL}”.`);
     expect(res.missing).toBe('curve');
   });
 
   it('says a curve that could not be loaded could not be loaded, and why — not that none exists', async () => {
     const why = 'thrustcurve.org could not be reached for C6 — are you offline? Check the connection and try'
-      + ' again, or import the motor\'s .rse/.eng file.';
+      + ' again, or import the motor\'s .eng, .rse or .txt file.';
     const res = await matchImportedMotor(ref(), {
       findDb: () => dbEntry(),
       fetchSpec: async () => { throw new Error(why); },

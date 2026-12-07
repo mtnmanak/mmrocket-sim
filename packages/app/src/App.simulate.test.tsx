@@ -347,6 +347,64 @@ it('RES-1c Batch window exports Status against the same provenance key as Saved 
   }
 }, 30000);
 
+it('O2 keeps both Batch fallback filenames when the writes finish after close', async () => {
+  prefs(CLASSIC);
+  const tree = { ...defaultTree(), name: 'Batch receipts' };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: {}, launch: DEFAULT_CONDITIONS,
+    measured: { massKg: null, cgM: null }, savedAt: 1, appVersion: APP_VERSION }));
+  const host = await mountApp();
+  await waitFor(() => shownName(host) === tree.name, 'restored design');
+  const run = { id: 'receipt-run', when: 0, rocket: tree.name, motor: 'Acme E20', manufacturer: 'Acme', motorDiameterMm: 18,
+    delayS: 5, maxAltitude: 300, maxVelocity: 60, maxMach: 0.2, maxAcceleration: 120, timeToApogee: 8,
+    timeToBurnout: 1.2, timeToRodDeparture: 0.3, rodExitVelocity: 15, thrustToWeightAtRod: 8, launchMass: 0.5,
+    rodExitAoa: null, launchCG: null, launchCP: null, launchStaticMarginCal: null, altitudeAtDeployment: null,
+    velocityAtDeployment: null, optimumDelayS: 5 } as unknown as FreshSimRun;
+  const sweep = vi.spyOn(batchSweep, 'runBatchSweep').mockResolvedValue({ stopped: false, rows: [{ key: run.id,
+    label: 'Acme E20', combo: false, run, entry: { motorId: run.id, manufacturerAbbrev: 'Acme', designation: 'E20' } as never }] });
+  const pending = new Map<string, (error: Error) => void>();
+  const picker = vi.fn(async ({ suggestedName }: { suggestedName: string }) => ({
+    name: suggestedName,
+    createWritable: async () => ({
+      write: () => new Promise<void>((_resolve, reject) => { pending.set(suggestedName, reject); }),
+      close: async () => {},
+    }),
+  }));
+  vi.stubGlobal('isSecureContext', true);
+  vi.stubGlobal('showSaveFilePicker', picker);
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Motors & Configuration')!.click());
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Batch simulate motors'))!.click());
+    const dialogSelector = '[role="dialog"][aria-label="Batch simulate motors"]';
+    await waitFor(() => !!host.querySelector(`${dialogSelector} .launch-btn`), 'Batch dialog');
+    const dialog = host.querySelector(dialogSelector)!;
+    const launch = dialog.querySelector<HTMLButtonElement>('.launch-btn')!;
+    await waitFor(() => !launch.disabled, 'Batch candidates');
+    await act(async () => launch.click());
+    const clickDialog = (label: string) => act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === label)!.click());
+    await clickDialog('⬇ CSV');
+    await clickDialog('⬇ XLSX');
+    const csv = 'batch-Batch_receipts.csv', xlsx = 'batch-Batch_receipts.xlsx';
+    expect([...pending.keys()]).toEqual([csv, xlsx]);
+    await clickDialog('✕ Close');
+    expect(host.querySelector(dialogSelector)).toBeNull();
+    const receipt = () => host.querySelector('.export-download-note');
+    await act(async () => pending.get(csv)!(new Error('CSV disk full')));
+    expect(receipt()?.textContent).toContain(csv);
+    await act(async () => pending.get(xlsx)!(new Error('XLSX disk full')));
+    expect(download).toHaveBeenCalledTimes(2);
+    expect(receipt()?.textContent).toContain(xlsx);
+    expect(receipt()?.textContent).toContain(csv);
+    await act(async () => receipt()!.querySelector('button')!.click());
+    expect(receipt()?.classList.contains('sr-only')).toBe(true);
+    expect(receipt()?.textContent).not.toContain(csv);
+    expect(receipt()?.textContent).not.toContain(xlsx);
+  } finally {
+    download.mockRestore();
+    sweep.mockRestore();
+  }
+}, 30000);
+
 it('FC-4 Launch flies layered recovery and ignition while autosave keeps defaults', async () => {
   prefs(CLASSIC);
   let tree = defaultTree();

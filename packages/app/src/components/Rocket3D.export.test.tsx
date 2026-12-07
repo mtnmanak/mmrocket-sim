@@ -5,7 +5,7 @@ import { OrbitControls as ThreeOrbitControls } from 'three-stdlib';
 import { OrbitControls } from '@react-three/drei';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RocketTree, StaticInfo } from '@online-openrocket/engine';
+import type { ComponentNode, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
 import { onExportDownloadFallback } from '../services/saveFile.js';
@@ -268,12 +268,14 @@ describe('the 3D image export', () => {
   it.each([
     { label: 'rotated fins', finned: true, diameter: 0.04, spanMm: 100 },
     { label: 'an oversized loaded motor', finned: false, diameter: 0.024, spanMm: 24 },
-  ])('S7c-b4 r3 reports the exterior radial span with $label', async ({ finned, diameter, spanMm }) => {
+    { label: 'a wide protuberance', finned: false, diameter: 0.04, spanMm: 2 * Math.hypot(30, 30),
+      extra: { type: 'protuberance', id: 'box', length: 0.05, height: 0.01, width: 0.06 } as unknown as ComponentNode },
+  ])('S7c-b4 r3 reports the exterior radial span with $label', async ({ finned, diameter, spanMm, extra }) => {
     const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [
       { type: 'bodytube', id: 'b', motorMount: true, length: 0.3, outerRadius: diameter / 2, children: finned
         ? [{ type: 'trapezoidfinset', id: 'fins', finCount: 4, rotation: Math.PI / 4,
           rootChord: 0.08, tipChord: 0.04, height: 0.03, thickness: 0.003 }]
-        : [] },
+        : extra ? [extra] : [] },
     ] }] };
     const exportData = { name: 'Span test', withMotors: !finned, units: { ...INITIAL_UNITS, length: 'mm' as const },
       info: { length: 0.3, refDiameter: diameter, mass: 0.1, massEmpty: 0.06 } as StaticInfo, appVersion: 'test' };

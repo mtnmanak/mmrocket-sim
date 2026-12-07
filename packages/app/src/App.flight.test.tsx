@@ -567,6 +567,87 @@ describe('Show charts and the flight-data download, while a Launch holds the eng
   }, 30000);
 });
 
+it('O1 reports the pending flight CSV in the earlier export note after Open', async () => {
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!.id!;
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [mount]: syntheticFlightMotor() },
+    launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now() }));
+  const host = await mountApp();
+  await launch(host);
+  await waitFor(() => !!charts?.onFullSeries, 'the flight plots');
+  vi.mocked(reflyRun).mockReturnValueOnce(charts!.result);
+  const picker = vi.fn(async () => ({
+    name: 'old-flight.csv', createWritable: async () => { throw new Error('disk full'); },
+  }));
+  vi.stubGlobal('isSecureContext', true);
+  vi.stubGlobal('showSaveFilePicker', picker);
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const frames: FrameRequestCallback[] = [];
+  const raf = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(cb => frames.push(cb));
+  try {
+    act(() => button(host, '⬇ Flight data (.csv)').click());
+    expect(frames.length).toBeGreaterThan(0);
+    expect(picker).not.toHaveBeenCalled();
+    raf.mockRestore();
+    await pick(host, new File([
+      '<openrocket version="1.99"><rocket><name>Replacement</name><subcomponents><stage><subcomponents>'
+      + '<bodytube><length>0.5</length><radius>0.016</radius></bodytube>'
+      + '</subcomponents></stage></subcomponents></rocket></openrocket>',
+    ], 'Replacement.ork'));
+    if (hasButton(document.body, 'Open without saving')) {
+      await act(async () => button(document.body, 'Open without saving').click());
+    }
+    const notices = () => host.querySelector('[aria-label="Notices"]')?.textContent;
+    await waitFor(() => shownName(host) === 'Replacement', 'the replacement design to open');
+    expect(notices()).toContain('format 1.99');
+    const replacementNotice = notices();
+    await act(async () => { for (const frame of frames.splice(0)) frame(0); });
+    await waitFor(() => download.mock.calls.length > 0, 'the browser download');
+    expect(host.querySelector('.earlier-save-note')?.textContent).toMatch(/An earlier export finished:.*disk full/);
+    expect(notices()).toBe(replacementNotice);
+  } finally {
+    raf.mockRestore();
+    download.mockRestore();
+  }
+}, 30_000);
+
+it('O2 preserves the import notice when a closed Feedback menu forwards a fallback', async () => {
+  const host = await mountApp();
+  await pick(host, new File([
+    '<openrocket version="1.99"><rocket><name>Imported</name><subcomponents><stage><subcomponents>'
+    + '<bodytube><length>0.5</length><radius>0.016</radius></bodytube>'
+    + '</subcomponents></stage></subcomponents></rocket></openrocket>',
+  ], 'Imported.ork'));
+  await waitFor(() => shownName(host) === 'Imported', 'the imported design to open');
+  const notices = () => host.querySelector('[aria-label="Notices"]');
+  const importGroup = notices()?.querySelector('.notice-group');
+  expect(notices()?.textContent).toContain('format 1.99');
+  expect(importGroup).toBeTruthy();
+  const importNotice = notices()?.textContent;
+
+  let fail!: (error: Error) => void;
+  const write = vi.fn(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
+  vi.stubGlobal('isSecureContext', true);
+  vi.stubGlobal('showSaveFilePicker', vi.fn(async () => ({
+    name: 'debug.txt', createWritable: async () => ({ write, close: async () => {} }),
+  })));
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    await act(async () => button(host, 'Feedback').click());
+    await act(async () => button(host, 'Download session debug log').click());
+    expect(write).toHaveBeenCalledOnce();
+    await act(async () => button(host, 'Feedback').click());
+    expect(hasButton(host, 'Download session debug log')).toBe(false);
+    await act(async () => fail(new Error('disk full')));
+    expect(download).toHaveBeenCalledOnce();
+    expect(notices()?.textContent).toBe(importNotice);
+    expect(notices()?.querySelector('.notice-group')).toBe(importGroup);
+    expect(host.querySelector('.export-download-note')?.textContent).toMatch(/disk full.*mmrocket-sim-session-debug\.txt/);
+  } finally {
+    download.mockRestore();
+  }
+});
+
 const fixture = (name: string) => readFileSync(join(here, 'services', '__fixtures__', name), 'utf8');
 /** rocksimTestRocket1.rkt opens as “FooBar Test”, with no launch conditions of its own. */
 const RKT = 'rocksimTestRocket1.rkt';

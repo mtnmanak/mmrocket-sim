@@ -807,10 +807,10 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                 takes the input out of the Tab order, and importing a file is the
                 ONLY way to fly an EX motor, so keyboard and switch users could
                 not reach it. The label paints the focus ring via :focus-within. */}
-            <label className="file-btn" title="Import experimental/EX motors from RASP (.eng) or RockSim (.rse) files — they appear under manufacturer EX and persist across sessions">
-              ⬆ Import .eng/.rse
+            <label className="file-btn" title="Import experimental/EX motors from RASP (.eng), RockSim (.rse) or .txt motor files — they appear under manufacturer EX and persist across sessions">
+              ⬆ Import .eng/.rse/.txt
               <input type="file" accept=".eng,.rse,.txt" multiple className="file-btn-input"
-                aria-label="Import EX motor files (.eng or .rse)"
+                aria-label="Import EX motor files (.eng, .rse or .txt)"
                 onChange={(e) => {
                   const fs = Array.from(e.target.files ?? []);
                   if (fs.length) void importMotorFiles(fs);
@@ -955,7 +955,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                     aria-disabled={noMass || undefined}
                     {...rove(i, () => { if (!noMass) setPicked(m); })}
                     title={noMass
-                      ? 'thrustcurve.org publishes no usable weight for this motor, so it cannot be simulated. Import its .rse/.eng file to fly it.'
+                      ? 'thrustcurve.org publishes no usable weight for this motor, so it cannot be simulated. Import its motor file to fly it.'
                       : flagged
                         ? `Longer than your max motor length — may hit internal components. Still selectable.`
                         : undefined}

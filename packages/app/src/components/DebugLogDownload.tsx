@@ -1,6 +1,6 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { sessionDebugLog } from '../services/sessionDebugLog.js';
-import { saveFile, saveOutcomeNote } from '../services/saveFile.js';
+import { captureExportDownloadFallback, exportDownloadFallbackNote, saveFile, saveOutcomeNote } from '../services/saveFile.js';
 import { Note } from './Note.js';
 
 /** C-H3: the same local export and privacy explanation in Feedback and crash panels. */
@@ -8,8 +8,10 @@ export function DebugLogDownload() {
   const description = useId();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const download = async () => {
     if (busy) return;
+    const receiveOutside = captureExportDownloadFallback();
     setBusy(true); setNote(null);
     try {
       sessionDebugLog.record('debug-log-download');
@@ -17,13 +19,17 @@ export function DebugLogDownload() {
         suggestedName: 'mmrocket-sim-session-debug.txt', mime: 'text/plain;charset=utf-8',
         extensions: ['.txt'], description: 'Session debug log',
       });
-      setNote(saveOutcomeNote(outcome)?.text ?? null);
+      if (button.current) setNote(saveOutcomeNote(outcome)?.text ?? null);
+      else {
+        const fallback = exportDownloadFallbackNote(outcome);
+        if (fallback) receiveOutside(fallback);
+      }
     } catch {
       setNote('The debug log could not be downloaded. Try again, or describe the problem in your report.');
     } finally { setBusy(false); }
   };
   return <div className="debug-log-download" onClick={e => e.stopPropagation()}>
-    <button className="file-btn" disabled={busy} aria-describedby={description}
+    <button ref={button} className="file-btn" disabled={busy} aria-describedby={description}
       onClick={() => { void download(); }}>Download session debug log</button>
     <Note as="p" id={description} tier="information" className="comp-stats">
       Contains the app version, browser UA, viewport size, display, unit, aerodynamics, tour and configuration-sort

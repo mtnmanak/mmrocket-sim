@@ -18,22 +18,34 @@ it('r3 reports a parts CSV download failure locally', async () => {
   } finally { download.mockRestore(); }
 });
 
-it('S1d-b8 r3 shows a Component presets folder fallback inside the picker', async () => {
-  await render();
+it.each(['open', 'closed'] as const)('O3 routes a Component presets folder fallback with the dialog %s', async state => {
+  await render(() => root.render(null));
   const elsewhere = vi.fn();
   const unsubscribe = saveFile.onExportDownloadFallback(() => elsewhere);
+  let fail!: (error: Error) => void;
+  const write = vi.fn(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
   vi.stubGlobal('isSecureContext', true);
   vi.stubGlobal('showSaveFilePicker', async () => ({
     name: 'presets-BodyTube.csv',
-    createWritable: async () => ({ write: async () => { throw new Error('disk full'); }, close: async () => {} }),
+    createWritable: async () => ({ write, close: async () => {} }),
   }));
   const clickDownload = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   try {
     await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === '⬇ CSV')!.click());
+    expect(write).toHaveBeenCalledOnce();
+    if (state === 'closed') {
+      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close presets"]')!.click());
+      expect(host.querySelector('[role="dialog"]')).toBeNull();
+      unsubscribe();
+    }
+    await act(async () => fail(new Error('disk full')));
     expect(clickDownload).toHaveBeenCalledOnce();
-    expect(host.querySelector('[role="dialog"] [role="status"] .message-caution')?.textContent)
-      .toMatch(/disk full.*browser's downloads.*presets-BodyTube\.csv/);
-    expect(elsewhere).not.toHaveBeenCalled();
+    const receipt = /disk full.*browser's downloads.*presets-BodyTube\.csv/;
+    if (state === 'closed') expect(elsewhere).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(receipt));
+    else {
+      expect(host.querySelector('[role="dialog"] [role="status"] .message-caution')?.textContent).toMatch(receipt);
+      expect(elsewhere).not.toHaveBeenCalled();
+    }
   } finally {
     unsubscribe();
     clickDownload.mockRestore();
@@ -95,14 +107,14 @@ const CSV = [
   'BodyTube,ACME,BAD-1,Density with a unit on it,Fiberglass,BULK,0.68 g/cm3,0.024,0.3',
 ].join('\n');
 
-const render = async () => {
+const render = async (onClose = () => {}) => {
   act(() => {
     root.render(
       <PrefsProvider>
         <PresetPicker
           type={'bodytube' as ComponentNode['type']}
           onApply={() => {}}
-          onClose={() => {}}
+          onClose={onClose}
         />
       </PrefsProvider>,
     );

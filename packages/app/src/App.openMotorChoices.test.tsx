@@ -7,7 +7,7 @@ import { PrefsProvider } from './prefs/PrefsContext.js';
 import { DEFAULT_CONDITIONS } from './services/launchConditions.js';
 import type { SessionState } from './services/session.js';
 import { APP_VERSION } from './version.js';
-import { addExMotors, exToDbEntry, parseEng } from './services/exMotors.js';
+import { addExMotors, exToDbEntry, exToMotorSpec, parseEng } from './services/exMotors.js';
 import * as catalogue from './components/useCatalogue.js';
 import { BATCH_CONFIRM_ABOVE_FLIGHTS } from './services/batchCriteria.js';
 import { MOTOR_PICKER_LABEL } from './services/motorPickerLabel.js';
@@ -16,6 +16,8 @@ import { exportOrk } from './services/orkFile.js';
 import { num } from './tree/nodeNum.js';
 import { resolveImportMotors } from './services/importApply.js';
 import { sessionDebugLog } from './services/sessionDebugLog.js';
+import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './services/motorDb.js';
+import { matchImportedMotor } from './services/motorMatch.js';
 import { defaultTree, motorMounts } from './tree/treeModel.js';
 import type { ComponentProps } from 'react';
 import type { BatchSimulate } from './components/BatchSimulate.js';
@@ -210,6 +212,57 @@ async function answerStatedMotor() {
   act(() => { flush(); });
   return before;
 }
+
+it('O10 applies the chosen RockSim booster to upper-stage ignition and replaces the provisional staging notice', async () => {
+  const boosterText = 'F67 28.6 127 6 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0';
+  const booster = parseEng(boosterText)[0]!;
+  const rival = { ...exToDbEntry(booster), motorId: 'rkt-auto-booster', manufacturerAbbrev: 'AeroTech', delays: '' };
+  const upper = { ...rival, motorId: 'rkt-upper', designation: 'G51', commonName: 'G51', delays: '3' };
+  setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length,
+    added: [rival, upper], changed: [], removed: [], rejected: [] });
+  const real = await vi.importActual<typeof import('./services/importApply.js')>('./services/importApply.js');
+  vi.mocked(resolveImportMotors).mockImplementationOnce(imported => real.resolveImportMotors(imported,
+    ref => matchImportedMotor(ref, { catalogue: [rival, upper], exMotors: [],
+      fetchSpec: async (row, delay) => ({ ...exToMotorSpec(booster, delay), designation: row.designation }) })));
+  const body = (serial: number, name: string) => `<BodyTube><Name>${name}</Name><SerialNo>${serial}</SerialNo>
+    <OD>40</OD><ID>38</ID><Len>300</Len><IsMotorMount>1</IsMotorMount></BodyTube>`;
+  const xml = `<RockSimDocument><DesignInformation><RocketDesign><Name>Staging choice</Name><StageCount>2</StageCount>
+    <Stage3Parts>${body(3, 'Upper')}</Stage3Parts><Stage2Parts>${body(2, 'Booster')}</Stage2Parts><Stage1Parts/>
+    <SimulationResultsList><SimulationResults>
+      <Stage3Engines><EngineSet><EngineCode>G51</EngineCode><EngineMfg>AeroTech</EngineMfg>
+        <MountSerialNo>3</MountSerialNo><EjectionDelay>3</EjectionDelay><IgnitionDelay>1.1</IgnitionDelay></EngineSet></Stage3Engines>
+      <Stage2Engines><EngineSet><EngineCode>F67</EngineCode><EngineMfg>Enerjet</EngineMfg>
+        <MountSerialNo>2</MountSerialNo><EjectionDelay>-1</EjectionDelay><IgnitionDelay>0</IgnitionDelay></EngineSet></Stage2Engines>
+    </SimulationResults></SimulationResultsList></RocketDesign></DesignInformation></RockSimDocument>`;
+  const notice = () => host.querySelector('[aria-label="Notices"]')?.textContent;
+  const dialog = () => host.querySelector('[aria-label="Choose motors for this file"]');
+  try {
+    const picker = host.querySelector<HTMLInputElement>('input[aria-label="Open a design file"]')!;
+    Object.defineProperty(picker, 'files', { configurable: true, value: [new File([xml], 'Staging.rkt')] });
+    await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
+    if (button('Open without saving')) await act(async () => button('Open without saving').click());
+    await waitFor(() => !!dialog());
+    act(() => { flush(); });
+    await waitFor(() => stored().tree.name === 'Staging choice');
+    const upperId = motorMounts(stored().tree).find(m => m.name === 'Upper')!.id!;
+    expect(stored().mountMotors?.[upperId]?.ignition).toEqual({ event: 'burnout', delay: 1.1 });
+    expect(notice()).toContain('set to Auto (optimal)');
+
+    const input = dialog()!.querySelector<HTMLInputElement>('input[aria-label="Import motor files for Enerjet F67"]')!;
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File([boosterText], 'Booster.eng')] });
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
+    await waitFor(() => !!dialog()?.querySelector('input:checked')?.closest('label')?.textContent?.includes('(EX,'));
+    await act(async () => button('Apply').click());
+    await waitFor(() => !dialog());
+    act(() => { flush(); });
+    await waitFor(() => Object.values(stored().mountMotors ?? {}).some(m => m.meta.exMotorId === booster.motorId));
+    expect(stored().mountMotors?.[upperId]?.ignition).toEqual({ event: 'ejectioncharge', delay: 1.1 });
+    expect(notice()).toContain('this takes 6 s');
+    expect(notice()).not.toContain('set to Auto (optimal)');
+  } finally {
+    setCatalogueOverlay(null);
+  }
+}, 30_000);
 
 it.each(['empty', 'wide'] as const)('r7 dialog refreshes file motor ids and fit cautions for %s', async kind => {
   await open('Fit choice', '', '', 0.01);
