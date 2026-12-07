@@ -1861,7 +1861,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     ...(motorless.length ? ['Applied WITH the motor still included, because the file’s motor could not be loaded '
       + `— nothing is loaded on those stages, so the figure is right for the rocket as it `
       + `stands here: ${motorless.join(' ')} If you load that motor later — ${MOTOR_PICKER_LABEL} takes `
-      + 'an .eng or .rse file — the app takes its weight back out of the stage mass and CG first, so it '
+      + 'an .eng, .rse or .txt file — the app takes its weight back out of the stage mass and CG first, so it '
       + 'is never counted twice.'] : []),
   ];
   const excludedStageNotes = new Set<string>();
@@ -2665,13 +2665,21 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   const stageIgnitionDelays = stageSlots.map((s, i) => {
     if (!s.engine) return 0;
     if (knownIgnitionEvent(s.motor?.ignitionEvent) !== 'ejectioncharge') return s.ignitionDelay;
+    const upper = `“${noteField(s.motor!.designation)}”`;
     const lower = stageSlots[i + 1];
     const delay = lower?.motor?.delay;
+    const plugged = delay === Infinity && !lower?.motor?.autoDelay
+      ? ` The lower motor is plugged, so ${upper} would stay unlit in the app.` : '';
     if (lower?.engine && delay !== undefined && Number.isFinite(delay)) {
-      if (lower.motor?.autoDelay) notes?.push(`Motor “${noteField(s.motor!.designation)}”: its charge-relative ignition is saved using the lower motor's current saved delay. This burnout timer will not follow later Auto-delay changes. Save .ork to keep charge-relative staging.`);
+      if (lower.motor?.autoDelay) notes?.push(`Motor ${upper}: its charge-relative ignition is saved using the lower motor's current saved delay. This burnout timer will not follow later Auto-delay changes. Save .ork to keep charge-relative staging.`);
       return delay + (s.motor?.ignitionDelay ?? 0);
     }
-    notes?.push(`Motor “${noteField(s.motor!.designation)}”: its lower-stage charge timing cannot be written as a finite RASAero burnout timer. It reopens with 0 s ignition delay and may ignite when it would stay unlit in the app. Save .ork to keep charge-timed ignition.`);
+    const timing = !stageEngines.slice(i + 1).some(Boolean)
+      ? 'reopens at launch with no delay because there is no exported lower engine. This can change the flight.'
+      : !lower?.engine
+        ? 'waits for burnout of the stage immediately below. That stage has no exported engine, so this motor would stay unlit on reopening.'
+        : 'reopens with 0 s ignition delay after the lower stage burns out. This can change when the motor lights.';
+    notes?.push(`Motor ${upper} ${timing}${plugged} Save .ork to keep charge-timed ignition.`);
     return 0;
   });
 
@@ -2696,8 +2704,12 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   const positive = (field: string): boolean => Number.isFinite(Number(field)) && Number(field) > 0;
   const noteForeRadius = (node: ComponentNode, fore: number, reopenedDiameter: string | undefined) => {
     if (!notes || reopenedDiameter === undefined || fmt(fore * 2 * IN) === reopenedDiameter) return;
-    const [before, after] = noticeComparison('length', fore, Number(reopenedDiameter) / IN / 2, units, { digits: 3 });
-    notes.push(`“${noteField(nameOr(node, 'Transition'))}”: fore radius changes from ${before} to ${after} on reopening. This changes the taper and can change drag and stability. Save .ork to keep the geometry.`);
+    const reopened = Number(reopenedDiameter) / IN / 2;
+    const [before, after] = noticeComparison('length', fore, reopened, units, { digits: 3 });
+    const change = before === after || before.startsWith('just ')
+      ? `reopens at ${after}, slightly ${reopened < fore ? 'smaller' : 'larger'} than the original`
+      : `changes from ${before} to ${after} on reopening`;
+    notes.push(`“${noteField(nameOr(node, 'Transition'))}”: fore radius ${change}. This changes the taper and can change drag and stability. Save .ork to keep the geometry.`);
   };
 
   /**
@@ -3003,7 +3015,10 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
       const reopenedStation = reopenedStationIn / IN;
       if (notes && fmt(tailStation * IN) !== fmt(reopenedStationIn)) {
         const [before, after] = noticeComparison('length', tailStation, reopenedStation, units, { digits: 3 });
-        notes.push(`“${noteField(nameOr(bt, 'Boat tail'))}”: its front moves from ${before} to ${after} from the nose on reopening`
+        const change = before === after || before.startsWith('just ')
+          ? `reopens at ${after} from the nose, slightly ${reopenedStation < tailStation ? 'closer to' : 'farther from'} the nose`
+          : `moves from ${before} to ${after} from the nose on reopening`;
+        notes.push(`“${noteField(nameOr(bt, 'Boat tail'))}”: its front ${change}`
           + (inline ? ' when the app places it inline. This can change the rocket length and stability.' : '. This can change drag and stability.')
           + ' Save .ork to keep its position.');
       } else if (notes && inline && locM < chainLengthM && positive(tailLengthIn)) {
@@ -3340,7 +3355,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
         + `${motor?.delay === Infinity && !motor.autoDelay ? 'The plugged motor has no charge, so this stage would not separate on that event in the app; it separates at burnout on reopening.'
           : 'Its charge or separation delay is not kept, so this booster can separate earlier on reopening.'} Save .ork to keep charge-timed staging.`);
     }
-    return fmt(st && String(st['separationEvent'] ?? 'ejection') === 'burnout'
+    return fmt(st && stageEngines[i] && String(st['separationEvent'] ?? 'ejection') === 'burnout'
       ? nnum(st, 'separationDelay', 0) : 0);
   };
   emit('<SimulationList>');

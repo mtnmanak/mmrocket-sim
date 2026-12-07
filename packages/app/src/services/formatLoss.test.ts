@@ -72,7 +72,9 @@ describe('lossy fix regressions', () => {
     expect(exportCdx1({ name: 'Timers', tree: d.tree, motors: d.motors })).toContain('<SustainerIgnitionDelay>4.5</SustainerIgnitionDelay>');
     expect(checkFormatLoss('cdx1', d).losses.join(' ')).not.toContain('ignition trigger/timing is not kept');
     d.motors.boost!.delay = Infinity;
-    expect(checkFormatLoss('cdx1', d).losses.join(' ')).toContain('ignition trigger/timing is not kept');
+    const losses = checkFormatLoss('cdx1', d).losses.join(' ');
+    expect(losses).toContain('Motor “Upper” reopens with 0 s ignition delay after the lower stage burns out.');
+    expect(losses).not.toContain('The lower motor is plugged');
   });
   it.each(['rkt', 'cdx1'] as const)('129 discloses a nondefault Maximum flight time lost by %s', format => {
     const d = input();
@@ -144,7 +146,7 @@ describe('lossy fix regressions', () => {
     const d = staged(); d.motors.b!.ignitionEvent = event;
     expect(checkFormatLoss('cdx1', d).losses.join('\n')).toContain('Motor “G80” lights on the burnout of the stage below in the .CDX1, not on its ejection charge');
     d.motors.lowerTube!.delay = Infinity;
-    expect(checkFormatLoss('cdx1', d).losses.join('\n')).toContain('would not light in the app at all');
+    expect(checkFormatLoss('cdx1', d).losses.join('\n')).toContain('The lower motor is plugged, so “G80” would stay unlit in the app.');
     d.motors.b!.ignitionEvent = 'burnout';
     expect(line('cdx1', d, 'not on its ejection charge')).toBe(false);
     d.motors.b!.ignitionEvent = event; delete d.motors.lowerTube;
@@ -170,6 +172,42 @@ describe('lossy fix regressions', () => {
     shoulder.shape = 'conical'; shoulder.children = [];
     expect(line('cdx1', d, 'fins on “Shoulder”')).toBe(false);
     expect(line('cdx1', d, 'shape is written as conical')).toBe(false);
+  });
+  it('N9 previews derived Doublewedge edges only on the written fin set', () => {
+    const d = input();
+    const omitted: ComponentNode = { type: 'trapezoidfinset', name: 'Shoulder fins',
+      airfoilSection: 'doublewedge', rootChord: 0.09, tipChord: 0.054, airfoilLeDiamond: 0.03, airfoilTeDiamond: 0.05 };
+    const written = { ...omitted, name: 'Can fins' };
+    d.tree.components[0]!.children![0]!.children = [{ type: 'podset', instanceCount: 1, radiusMethod: 'free', radiusOffset: 0,
+      children: [
+        { type: 'transition', name: 'Shoulder', length: 0.03, children: [omitted] },
+        { type: 'bodytube', length: 0.1, outerRadius: 0.035, children: [written] },
+      ] }];
+    const report = checkFormatLoss('cdx1', d);
+    expect(report.refused).toBeNull();
+    expect(report.losses).toContain('fins on “Shoulder”: not in the file.');
+    expect(report.losses.filter(note => note.startsWith('Doublewedge trailing edge')))
+      .toEqual(['Doublewedge trailing edge is derived by the reader: “Can fins”.']);
+    expect(report.losses.find(note => note.startsWith('Fin section detail'))).not.toContain('Shoulder fins');
+  });
+  it.each([
+    ['trailing edge', { type: 'trapezoidfinset', airfoilSection: 'biconvex', airfoilTeDiamond: 0.01 }],
+    ['freeform outline', { type: 'freeformfinset' }],
+    ['unselected edge', { type: 'trapezoidfinset', finLeRadius: 0.001 }],
+    ['independent section', { type: 'trapezoidfinset', airfoilSection: 'doublewedge', crossSection: 'rounded' }],
+    ['absolute position', { type: 'trapezoidfinset', position: { method: 'absolute', offset: 0.1 } }],
+  ] as const)('N9 omits the %s reopen receipt for fins on a fin-can shoulder', (_detail, fin) => {
+    const d = input();
+    d.tree.components[0]!.children![0]!.children = [{ type: 'podset', instanceCount: 1, radiusMethod: 'free', radiusOffset: 0,
+      children: [
+        { type: 'transition', name: 'Shoulder', length: 0.03, children: [{ ...fin, name: 'Shoulder fins' }] },
+        { type: 'bodytube', length: 0.1, outerRadius: 0.035, children: [{ type: 'trapezoidfinset' }] },
+      ] }];
+    const report = checkFormatLoss('cdx1', d);
+    expect(report.refused).toBeNull();
+    expect(report.losses).toContain('fins on “Shoulder”: not in the file.');
+    expect(report.losses.filter(note => /^(Fin section detail|Freeform fins reopen|Absolute fin or pod positions|Fin trailing edge|Doublewedge trailing edge)/.test(note)).join('\n'))
+      .not.toContain('Shoulder fins');
   });
   it('V3 reports implicit ejection chute deployment becoming apogee', () => {
     const d = input({ type: 'parachute', name: 'Default chute' });
@@ -463,13 +501,21 @@ describe('design-specific format losses', () => {
     ['burnout', 2, ['Separation “Booster”: reopens on ejection with 0 s delay because this stage has no exported engine. The 2 s delay is not kept.']],
   ] as const)('W2I r4 S1c-g1: previews %s separation for an omitted Klima booster', (separationEvent, separationDelay, separationNotes) => {
     const d = input();
-    d.tree.components.push({ type: 'stage', name: 'Booster', separationEvent, separationDelay,
+    d.tree.components.push({ type: 'stage', id: 'boosterStage', name: 'Booster', separationEvent, separationDelay,
       children: [{ type: 'bodytube', id: 'boostTube', length: 0.3, outerRadius: 0.03 }] });
     d.motors.boostTube = { designation: 'Test booster', manufacturer: 'Klima', diameter: 0.018, length: 0.1, delay: 5 };
+    // A stale stage-keyed motor is visible to a tree-wide search but never written.
+    d.motors.boosterStage = { ...d.motors.boostTube, manufacturer: 'AeroTech' };
     const xml = exportCdx1({ name: 'Booster', tree: d.tree, motors: d.motors });
     expect(xml).not.toContain('<Booster1Engine>');
     expect(xml).toContain('<IncludeBooster1>False</IncludeBooster1>');
     expect(checkFormatLoss('cdx1', d).losses.filter(note => note.startsWith('Separation “Booster”'))).toEqual(separationNotes);
+
+    d.motors.boostTube.manufacturer = 'AeroTech';
+    const includedXml = exportCdx1({ name: 'Booster', tree: d.tree, motors: d.motors });
+    expect(includedXml).toContain('<IncludeBooster1>True</IncludeBooster1>');
+    expect(checkFormatLoss('cdx1', d).losses.filter(note => note.startsWith('Separation “Booster”')))
+      .toEqual(separationEvent === 'burnout' ? [] : ['Separation “Booster”: ejection separation becomes burnout with 0 s delay.']);
   });
   it('covers manufacturer, ejection and ignition losses, including bottom-stage delay', () => {
     const d = input();
@@ -504,7 +550,7 @@ describe('design-specific format losses', () => {
     d.motors.bottom = { ...motor, designation: 'Bottom booster' };
     const { losses } = checkFormatLoss('cdx1', d);
     expect(losses).toContainEqual(expect.stringMatching(/Middle booster.*omitted/));
-    expect(losses).toContainEqual(expect.stringMatching(/Motor “Sustainer”.*immediately below\. That stage has no exported engine.*would stay unlit.*The lower motor is plugged, so it would not light in the app at all\./));
+    expect(losses).toContainEqual(expect.stringMatching(/Motor “Sustainer”.*immediately below\. That stage has no exported engine.*would stay unlit.*The lower motor is plugged, so “Sustainer” would stay unlit in the app\./));
     expect(losses).not.toContainEqual(expect.stringMatching(/Motor “Sustainer”.*(?:lights on the burnout|reopens at launch)/));
     delete d.motors.bottom;
     expect(line('cdx1', d, 'reopens at launch because there is no exported lower engine')).toBe(true);

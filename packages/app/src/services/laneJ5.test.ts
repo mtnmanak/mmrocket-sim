@@ -742,7 +742,7 @@ it.each([false, true])('r4 S1b-g5 clears base-era cluster catalogue mass on a ma
   expect(Object.hasOwn(presetPatch('innertube', massless, { node: weighed, presets: [row] }), 'overrideMass')).toBe(false);
 });
 
-it('r4 S1b-g6 filters cached aggregate diagnostics by serial and preserves caution tiers', () => {
+it('r4 S1b-g6 filters cached aggregate diagnostics by serial and keeps tiers at the source', () => {
   const parts = body.replace('</AttachedParts>', '<Parachute><Name>Drogue</Name><SerialNo>13</SerialNo><Dia>200</Dia></Parachute></AttachedParts>');
   const unknown = (serial: number) => event(28).replace('<PartSerialNo>12</PartSerialNo>', `<PartSerialNo>${serial}</PartSerialNo>`)
     .replace('</SimulationEvent>', '<ProEvent>1</ProEvent></SimulationEvent>');
@@ -755,9 +755,16 @@ it('r4 S1b-g6 filters cached aggregate diagnostics by serial and preserves cauti
   expect(partialNotes.find(n => n.includes('Pro conditions'))).toContain('Drogue');
   expect(partialNotes.find(n => n.includes('Pro conditions'))).not.toContain('Main');
   expect(loaded.configNotes![all!.id]!.join(' ')).not.toMatch(/Pro conditions|does not recognise/);
-  for (const text of partialNotes.filter(n => /Pro conditions|does not recognise/.test(n))) {
-    expect(loaded.noteTiers?.some(n => n.text === text && n.tier === 'caution')).toBe(true);
-  }
+  expect(loaded.noteTiers?.filter(n => n.kind === 'I11.pro-conditions' || n.kind === 'I11.unknown-trigger')).toEqual(expect.arrayContaining([
+    { kind: 'I11.pro-conditions', tier: 'caution', text: expect.stringContaining('Pro conditions for Main, Drogue') },
+    { kind: 'I11.unknown-trigger', tier: 'caution', text: expect.stringContaining('does not recognise (28)') },
+  ]));
+  // W2N r3 regression (Claude): the opened configuration's FILTERED line keeps its Caution tier (exact-text lookup),
+  // and no tier record appears twice.
+  const filtered = partialNotes.find(n => n.includes('Pro conditions'))!;
+  expect(loaded.noteTiers?.some(n => n.text === filtered && n.tier === 'caution')).toBe(true);
+  const keys = loaded.noteTiers!.map(n => JSON.stringify([n.kind, n.tier, n.text, n.part ?? null]));
+  expect(new Set(keys).size).toBe(keys.length);
   const fallback = importRkt(rkt(body, `<SimulationEventList>${event(5)}</SimulationEventList>`, `<SimulationResultsList>${sim()}</SimulationResultsList>`));
   const note = fallback.notes.find(n => n.includes('names none'))!;
   expect(note).toBeDefined();

@@ -14,8 +14,9 @@ export function shroudWidthNotice(node: ComponentNode, bodyRadius: number, units
   const effective = 2 * shroudHalfWidth(bodyRadius, width, isConformal(node));
   if (!(width > effective + 1e-12)) return null;
   const [actual, specified] = noticeComparison('length', effective, width, units);
-  return `“${noteField(node.name || 'Camera shroud')}”: the view and mesh exports use a width of ${actual} `
-    + `instead of the specified ${specified} to seat the shroud on this tube. `
+  const display = actual === specified || actual.startsWith('just ')
+    ? `a width just below the specified ${specified}` : `a width of ${actual} (specified ${specified})`;
+  return `“${noteField(node.name || 'Camera shroud')}”: the view and mesh exports use ${display} to seat the shroud on this tube. `
     + 'Aerodynamics still use the specified width. Check the exported dimensions before fabrication.';
 }
 

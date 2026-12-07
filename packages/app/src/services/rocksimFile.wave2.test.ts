@@ -2,6 +2,7 @@
 import { expect, it, vi } from 'vitest';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { INITIAL_UNITS } from '../prefs/units.js';
+import { finAnglesAmong } from '../tree/mountAngle.js';
 import * as treeModel from '../tree/treeModel.js';
 import { exportRkt, importRkt } from './rocksimFile.js';
 import type { Preset } from './presets.js';
@@ -313,6 +314,34 @@ it('S1b-3 identifies the span fallback when fin outlines cannot be compared', ()
   expect(r.notes.join(' ')).not.toContain('overlaps it in the fin-clearance check');
 });
 
+it('N10 identifies axial span as the basis for rotating an unmarked fin set', () => {
+  const first = fin('First').replaceAll('FinSet', 'CustomFinSet');
+  const r = importRkt(file(host(first + fin('Second'))));
+  expect(partsOf(r, 'trapezoidfinset')[0]?.rotation).toBeCloseTo(Math.PI / 4);
+  expect(r.notes.join(' ')).toMatch(/Second.*rotated.*based on overlapping axial spans alone/);
+});
+
+it.each([true, false])('N10 reports mixed fin overlap checks with the span match first: %s', spanFirst => {
+  const span = fin('Span', spanFirst ? 0 : Math.PI / 8).replaceAll('FinSet', 'CustomFinSet');
+  const outline = fin('Outline', spanFirst ? Math.PI / 8 : 0);
+  const r = importRkt(file(host((spanFirst ? span + outline : outline + span) + fin('Last'))));
+  expect(partsOf(r, 'trapezoidfinset').find(n => n.name === 'Last')?.rotation).toBeCloseTo(5 * Math.PI / 16);
+  expect(r.notes.join(' ')).toMatch(/Last.*rotated.*using fin outline overlap for some sets and axial span overlap for others/);
+});
+
+it.each([
+  [fin('Clocked', Math.PI / 4, 0, 50, '<RadialAngle>1e308</RadialAngle>'), 'trapezoidfinset'],
+  ['<TubeFinSet><Name>Clocked</Name><TubeCount>4</TubeCount><RadialAngle>0.7853981633974483</RadialAngle><RadialAngle>1e308</RadialAngle></TubeFinSet>', 'tubefinset'],
+] as const)('N1 keeps the RockSim clock setter from collapsing fin instances (%#)', (xml, type) => {
+  const r = importRkt(file(host(xml)));
+  const fins = partsOf(r, type);
+  expect.soft(fins[0]?.rotation).toBeCloseTo(Math.PI / 4);
+  expect.soft(new Set(finAnglesAmong(fins)).size).toBe(4);
+  expect(r.noteTiers).toContainEqual(expect.objectContaining({
+    tier: 'caution', text: expect.stringContaining('<RadialAngle> “1e308”'),
+  }));
+});
+
 it('S1b-b1 compares mixed fin placements at their physical station', () => {
   const r = importRkt(file('<NoseCone><Len>300</Len><BaseDia>100</BaseDia></NoseCone>'
     + host(fin('Absolute', 0, 1, 350) + fin('Relative'))));
@@ -422,13 +451,29 @@ it('S1b-b7 treats signed zero altitudes as equal when simulations fold', () => {
   expect(r.noteTiers?.some(note => note.kind === 'I24.folded-site')).toBe(false);
 });
 
-it('S1b-b7 describes a folded altitude difference smaller than display precision', () => {
+it.each([
+  [100, 100.00000000000001, 'higher'],
+  [100.00000000000001, 100, 'lower'],
+] as const)('N12 describes folded altitude %s versus %s relative to the retained value', (kept, incoming, direction) => {
   const site = (alt: number) => `<LaunchLatitude>40</LaunchLatitude><LaunchLongitude>-100</LaunchLongitude><LaunchAltitude>${alt}</LaunchAltitude>`;
   const r = importRkt(file(host('', '<SerialNo>7</SerialNo><IsMotorMount>1</IsMotorMount>'),
-    sim(motor('7'), site(100)) + sim(motor('7'), site(100.00000000000001))), { units: { ...INITIAL_UNITS, altitude: 'm' } });
+    sim(motor('7'), site(kept)) + sim(motor('7'), site(incoming))), { units: { ...INITIAL_UNITS, altitude: 'm' } });
   expect(r.configs).toHaveLength(1);
-  expect(r.launch?.launchAltitudeM).toBe(100);
-  expect(r.notes.join(' ')).toMatch(/Simulation 2.*altitude just above 100 m.*Simulation 1.*altitude just below 100 m/);
+  expect(r.launch?.launchAltitudeM).toBe(kept);
+  expect(r.noteTiers).toContainEqual(expect.objectContaining({ kind: 'I24.folded-site',
+    text: `Simulation 2 stated a slightly ${direction} site altitude. The shared configuration kept Simulation 1’s site altitude 100 m (328.1 ft). Check the launch site before flying.`,
+  }));
+});
+
+it.each([[15000, 10000], [-50, 0]])('N12 compares the folded site with %s m clamped to %s m', (stated, retained) => {
+  const site = (alt: number) => `<LaunchLatitude>40</LaunchLatitude><LaunchLongitude>-100</LaunchLongitude><LaunchAltitude>${alt}</LaunchAltitude>`;
+  const r = importRkt(file(host('', '<SerialNo>7</SerialNo><IsMotorMount>1</IsMotorMount>'),
+    sim(motor('7'), site(stated)) + sim(motor('7'), site(retained))), { units: { ...INITIAL_UNITS, altitude: 'm' } });
+  expect(r.configs).toHaveLength(1);
+  expect(r.launch?.launchAltitudeM).toBe(retained);
+  expect(r.noteTiers).toContainEqual(expect.objectContaining({ kind: 'I25.clamped', tier: 'caution' }));
+  expect(r.noteTiers).not.toContainEqual(expect.objectContaining({ kind: 'I24.folded-site' }));
+  expect(r.notes).not.toContainEqual(expect.stringContaining('The shared configuration kept'));
 });
 
 it('S1b-b8 keeps an app-written filled tube solid after resizing', () => {
@@ -550,6 +595,28 @@ it('S1b-g7 compares the effective delays when deciding whether two mounts can me
   expect(partsOf(r, 'innertube').map(n => r.motors[n.id!]?.delay)).toEqual([3, 5]);
 });
 
+it.each([['Infinity', 'bad'], ['bad', 'Infinity']] as const)(
+  'N13 keeps the legacy plugged delay with duplicate fields %s then %s', (first, second) => {
+    const fields = `<EjectionDelay>${first}</EjectionDelay><EjectionDelay>${second}</EjectionDelay>`;
+    const r = importRkt(file(host('', '<SerialNo>7</SerialNo><IsMotorMount>1</IsMotorMount>'), sim(motor('7', 'A8', fields))));
+    expect.soft(Object.values(r.motors)[0]?.delay).toBe(Infinity);
+    expect(r.notes.join(' ')).toContain('“bad”');
+  },
+);
+
+it.each([
+  [['Infinity units'], Infinity],
+  [['bad', 'Infinity units'], Infinity],
+  [['Infinity units', 'bad'], Infinity],
+  [['Infinity', '5'], 5],
+] as const)('N13 replays legacy infinity prefixes and later readable delays (%#)', (values, expected) => {
+  const fields = values.map(value => `<EjectionDelay>${value}</EjectionDelay>`).join('');
+  const r = importRkt(file(host('', '<SerialNo>7</SerialNo><IsMotorMount>1</IsMotorMount>'), sim(motor('7', 'A8', fields))));
+  expect.soft(Object.values(r.motors)[0]?.delay).toBe(expected);
+  expect(r.notes.filter(note => note.includes('“bad”'))).toHaveLength(values.some(value => value === 'bad') ? 1 : 0);
+  expect(r.notes.join(' ')).not.toContain('“Infinity units”');
+});
+
 it('S1b-b2 discloses an unmatched active recovery event and keeps padding quiet', () => {
   const r = importRkt(file(host('<Parachute><Name>Main</Name><SerialNo>12</SerialNo></Parachute>', '<SerialNo>7</SerialNo><IsMotorMount>1</IsMotorMount>'),
     sim(motor('7'), withEvents(event('21') + event('22', 0)))));
@@ -577,6 +644,54 @@ it('S1b-b2 carries one caution record for a folded simulation’s unmatched even
   expect(r.noteTiers?.filter(note => note.kind === 'I11.unmatched-recovery')).toEqual([
     { kind: 'I11.unmatched-recovery', tier: 'caution', text: lines[0] },
   ]);
+});
+
+it('N11 carries one tier record for a design event inherited by distinct configurations', () => {
+  const r = importRkt(file(host('<Parachute><Name>Main</Name><SerialNo>12</SerialNo></Parachute>',
+    '<SerialNo>7</SerialNo><IsMotorMount>1</IsMotorMount>'),
+  withEvents(event('21') + event('12', 28)) + sim(motor('7')) + sim(motor('7', 'B6'), withEvents(event('12')))));
+  expect(r.configs).toHaveLength(2);
+  const [line] = r.notes.filter(note => /The rocket design:.*serial.*21.*no recovery device/.test(note));
+  expect(line).toBeDefined();
+  for (const config of r.configs) expect(r.configNotes?.[config.id]).toContain(line);
+  expect(r.noteTiers?.filter(note => note.kind === 'I11.unmatched-recovery')).toEqual([
+    { kind: 'I11.unmatched-recovery', tier: 'caution', text: line },
+  ]);
+});
+
+it('N11 carries one altitude-trigger caution across two simulations that inherit it', () => {
+  const recovery = '<Parachute><Name>Main</Name><SerialNo>12</SerialNo></Parachute>'
+    + '<Parachute><Name>Drogue</Name><SerialNo>13</SerialNo></Parachute>';
+  const designEvents = withEvents(event('12').replace('<DeployAltitude>150</DeployAltitude>', '') + event('13', 28));
+  const r = importRkt(file(host(recovery, '<SerialNo>7</SerialNo><IsMotorMount>1</IsMotorMount>'),
+    designEvents + sim(motor('7')) + sim(motor('7', 'B6'), withEvents(event('13', 4)))));
+  expect(r.configs).toHaveLength(2);
+  const [line] = r.notes.filter(note => note.includes('Main at apogee (the file asks for an altitude but names none)'));
+  expect(line).toBeDefined();
+  for (const config of r.configs) expect(r.configNotes?.[config.id]).toContain(line);
+  expect(r.noteTiers?.filter(note => note.kind === 'I11.altitude-trigger')).toEqual([
+    { kind: 'I11.altitude-trigger', tier: 'caution', text: line },
+  ]);
+});
+
+const proEvent = (serial: string) => event(serial, 4).replace('</SimulationEvent>', '<ProEvent>1</ProEvent></SimulationEvent>');
+const missingAltitudeEvent = event('12').replace('<DeployAltitude>150</DeployAltitude>', '');
+
+it.each([
+  ['Main', event('12', 71) + event('13', 71), 'I11.unknown-trigger', '(71)'],
+  ['Main', proEvent('12') + proEvent('13'), 'I11.pro-conditions', 'RockSim Pro conditions for Main'],
+  ['Drogue', missingAltitudeEvent + event('13', 28), 'I11.unknown-trigger', '(28)'],
+  ['Drogue', missingAltitudeEvent + proEvent('13'), 'I11.pro-conditions', 'RockSim Pro conditions for Drogue'],
+])('N11 inherits the design summary with a second %s (%#)', (secondName, events, kind, summary) => {
+  const recovery = '<Parachute><Name>Main</Name><SerialNo>12</SerialNo></Parachute>'
+    + `<Parachute><Name>${secondName}</Name><SerialNo>13</SerialNo></Parachute>`;
+  const r = importRkt(file(host(recovery, '<SerialNo>7</SerialNo><IsMotorMount>1</IsMotorMount>'),
+    withEvents(events) + sim(motor('7')) + sim(motor('7', 'B6'), withEvents(event('12', 4)))));
+  expect(r.configs).toHaveLength(2);
+  const records = r.noteTiers?.filter(note => note.kind === kind);
+  expect(records?.[0]).toEqual({ kind, tier: 'caution', text: expect.stringContaining(summary) });
+  for (const config of r.configs) expect(r.configNotes?.[config.id]).toContain(records?.[0]?.text);
+  expect(records).toHaveLength(1);
 });
 
 it.each(['missing', 'zero', 'padding'])('S1b-b2 reports unusable serials only on active deployment events (%s)', kind => {

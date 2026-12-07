@@ -96,7 +96,7 @@ it.each(['constructor', 'toString', '__proto__'])('format-loss preview keeps the
   const report = checkFormatLoss('cdx1', { tree, motors: { upper: motor, lower: motor }, launch: DEFAULT_CONDITIONS,
     configs: [], activeConfigId: null, measured: { massKg: null, cgM: null }, flightData: {} });
   expect(report.losses.join(' ')).not.toContain('Booster nozzle');
-  expect(report.losses.join(' ')).toContain('The lower motor is plugged, so it would not light in the app at all.');
+  expect(report.losses.join(' ')).toContain('The lower motor is plugged, so “H128W” would stay unlit in the app.');
 });
 
 it('keeps zero-density parachute lines', () => {

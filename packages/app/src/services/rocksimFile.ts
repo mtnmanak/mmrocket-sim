@@ -1,6 +1,7 @@
 import { noteField } from './noteField.js';
 import { recordCurrentPlacement } from './legacyPositionCheck.js';
-import { appendNotes, cautionNote, flagNote, noteFlags, tierLines, zeroBulkDensityNote } from './importNotes.js';
+import { appendNotes, cautionNote, flagNote, noteFlags, tierLines, zeroBulkDensityNote, type ImportNote } from './importNotes.js';
+import { degreesFromRadians, validClockDegrees } from './fileAngles.js';
 import { KERNEL_DEFAULT_FIN_POINTS, KERNEL_DEFAULT_MATERIALS, kernelNum, kernelRecoveryCd } from '../tree/kernelDefaults.js';
 import { displayTransitionEnds, flownTransitionEnds } from '../tree/transitionRadii.js';
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
@@ -115,6 +116,11 @@ const PENDING_BASE_EXT = '__rktBaseExt';
  * field the unreadable-number note has to be able to name.
  */
 type NumReader = (el: XmlElement, tag: string, fb: number) => number;
+
+function finiteDecimal(raw: string): number | undefined {
+  const value = parseDecimal(raw);
+  return Number.isFinite(value) ? value : undefined;
+}
 
 function sharedFinPitch(a: ComponentNode, b: ComponentNode): number {
   // Differences between blade directions are multiples of one turn / lcm(counts).
@@ -371,6 +377,17 @@ export function resolveRktStaging(staging: RktStaging, cfg: OrkFlightConfig, mat
   return { ignitions, notes, previousNotes };
 }
 
+/** One tier record per distinct line: the same kind, tier, text and part recorded twice is one record. */
+function uniqueNoteRecords(records: ImportNote[]): ImportNote[] {
+  const seen = new Set<string>();
+  return records.filter(r => {
+    const key = JSON.stringify([r.kind, r.tier, r.text, r.part ?? null]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   units?: UnitSelection;
   presets?: readonly Preset[];
@@ -510,19 +527,24 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
    * on screen to say so. ABSENT stays silent — RockSim omits fields routinely
    * — and unreadable is named once per tag in the notes at the end.
    */
-  const num: NumReader = (el, tag, fb) => {
+  const readNumberField = <T extends number | 'legacy'>(el: XmlElement, tag: string, fb: T, parse: (raw: string) => T | undefined): T => {
     // xmlNum's own three steps (xmlText, parseDecimal, the finite test), with
     // the failure recorded — inlined rather than wrapped, so a field costs one
     // selector query, not two: the import is query-bound on a deep tree.
     let value = fb;
     for (const element of Array.from(el.querySelectorAll(`:scope > ${tag}`))) {
       const raw = element.textContent?.trim() ?? '';
-      const v = element.children.length ? NaN : parseDecimal(raw);
-      if (Number.isFinite(v)) { value = v; continue; }
+      const parsed = element.children.length ? undefined : parse(raw);
+      if (parsed !== undefined) { value = parsed; continue; }
       if (!unreadable.has(tag)) unreadable.set(tag, noteField(raw, 40) || '(blank)');
     }
     return value;
   };
+  const num: NumReader = (el, tag, fb) => readNumberField(el, tag, fb, finiteDecimal);
+  const finRotation = (el: XmlElement) => readNumberField(el, 'RadialAngle', 0, raw => {
+    const angle = parseDecimal(raw);
+    return validClockDegrees(degreesFromRadians(angle)) ? angle : undefined;
+  });
   const integer = (el: XmlElement, tag: string, fb: number, part: string): number => {
     const value = num(el, tag, fb);
     if (!Number.isFinite(value) || Number.isInteger(value)) return value;
@@ -1341,7 +1363,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         const cant = num(el, 'CantAngle', 0);
         if (cant !== 0) n['cant'] = cant;
         // Set rotation about the body axis (RockSim RadialAngle, radians).
-        const finRot = num(el, 'RadialAngle', 0);
+        const finRot = finRotation(el);
         if (finRot !== 0) n['rotation'] = finRot;
         // Desktop pins an AIRFOIL set's mass AND balance point to RockSim's own
         // computed numbers (FinSetHandler.java:299-309, via BaseHandler.setOverride
@@ -1410,7 +1432,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         // <ID>0</ID> IS meaningful and stays: RockSim writes a solid tube that way.
         const wall = tubeThickness(el);
         if (wall !== undefined) n['thickness'] = wall;
-        const tubeRot = num(el, 'RadialAngle', 0);
+        const tubeRot = finRotation(el);
         if (tubeRot !== 0) n['rotation'] = tubeRot;
         return n;
       }
@@ -2017,7 +2039,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const engineDelays = (el: XmlElement) => {
     let delays = delaysBySet.get(el);
     if (!delays) {
-      delays = { ejection: rktEjectionDelay(el, num), ignition: num(el, 'IgnitionDelay', NaN) };
+      const ejection = readNumberField<number | 'legacy'>(el, 'EjectionDelay', NaN, rktEjectionDelay);
+      delays = { ejection, ignition: num(el, 'IgnitionDelay', NaN) };
       delaysBySet.set(el, delays);
     }
     return delays;
@@ -2367,13 +2390,19 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
             // turned a set beside a 12-tube TubeCount 15° where the 8 tubes
             // that fly need 22.5° (seam review of audit 2026-09-22; finAlign.ts
             // made the same change for the one-click pass).
-            const others = i > 65 ? [] : previous.filter((_other, j) => meet(j, i));
-            const rotation = others.length > 1 ? interleaveRotation(others[0]!, me, others.slice(1))
+            const matches = i > 65 ? [] : previous.flatMap((fin, j) => {
+              const mode = meet(j, i);
+              return mode ? [{ fin, mode }] : [];
+            });
+            const rotation = matches.length > 1 ? interleaveRotation(matches[0]!.fin, me, matches.slice(1).map(({ fin }) => fin))
               : rotOf(me) + Math.PI / finCountOf(clash);
             const turn = 2 * Math.PI;
             const turned = ((rotation - rotOf(me)) % turn + turn) % turn;
             me['rotation'] = rotation;
-            cautionNote(notes, 'I21.fin-rotated', `“${noteField(nameOr(me, me.type))}” sat ${placement} “${noteField(nameOr(clash, clash.type))}” — rotated ${noticeQuantity('angle', turned, units)} to interleave (fine-tune via the set's Rotation field).`);
+            const modes = new Set(matches.length > 1 ? matches.map(({ mode }) => mode) : [overlapMode]);
+            const basis = modes.size > 1 ? ' using fin outline overlap for some sets and axial span overlap for others'
+              : modes.has('span') ? ' based on overlapping axial spans alone' : '';
+            cautionNote(notes, 'I21.fin-rotated', `“${noteField(nameOr(me, me.type))}” sat ${placement} “${noteField(nameOr(clash, clash.type))}” — rotated ${noticeQuantity('angle', turned, units)} to interleave${basis} (fine-tune via the set's Rotation field).`);
             break;
           }
         }
@@ -2635,7 +2664,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       || mountsIn(components[components.length - 1]?.children ?? []).some((m) => m.id === mount!.id);
     const manufacturer = text(engineSet, ':scope > EngineMfg') ?? 'unknown';
     // RockSim's two negative <EjectionDelay> codes are sentinels, not delays —
-    // see rktEjectionDelay. Resolved here, so no negative delay leaves the reader.
+    // See rktEjectionDelay. Resolved here, so no negative delay leaves the reader.
     const read = statedDelay === RKT_EVERY_DELAY ? 'every'
       : statedDelay === 'legacy' || statedDelay < 0 ? 'plugged' : Number.isFinite(statedDelay) ? statedDelay : 0;
     const matchContext = rocksimMotorEvidence(engineSet, motorIndex, elementByNode.get(mount) ?? null);
@@ -2984,12 +3013,14 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   // In the user's unit, as Flight configurations quotes it: this printed the
   // stored metres with a hard-coded "m", so a 500 ft main read "152.4 m".
   const distanceUnit = units?.altitude ?? opts?.distanceUnit ?? INITIAL_UNITS.altitude;
-  const inheritedRecoveryNotes: string[][] = [];
   const diagnosticSerials = new Set([...designRecoveryDiagnostics.cautions.keys(), ...designRecoveryDiagnostics.pro.keys()]);
   for (const serials of designRecoveryDiagnostics.unknown.values()) {
     for (const serial of serials) diagnosticSerials.add(serial);
   }
   const inheritedRecoveryCache = new Map<string, string[]>([['[]', designRecoveryNotes]]);
+  // Rebuilt inherited receipts keep their tier flags: a filtered line ("for Drogue" when Main is overridden) has text the
+  // design receipt does not, and the tier lookup matches exact text. Exact duplicate records are dropped below.
+  const inheritedRecoveryNotes: string[][] = [];
   const recoveryNotesFor = (c: OrkFlightConfig): string[] => {
     const number = cfgSim.get(c)?.number;
     const overridden = number == null ? undefined : simulationRecovery[number - 1];
@@ -3000,8 +3031,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       inheritedNotes = [];
       writeDeploymentNotes(designRecoveryDiagnostics, inheritedNotes, overridden);
       inheritedRecoveryCache.set(key, inheritedNotes);
+      inheritedRecoveryNotes.push(inheritedNotes);
     }
-    inheritedRecoveryNotes.push(inheritedNotes);
     const summary = recoveryNodes.map((n) => {
       const d = c.deployments[n.id!] ?? deploymentFor(n);
       return noteField(nameOr(n, n.type)) + ' ' + (d.deployEvent === 'altitude'
@@ -3107,32 +3138,35 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         }
       }
       const representative = `Simulation ${openedSim ?? 1}`;
+      const retainedAltitude = launch?.launchAltitudeM ?? alt;
       for (const folded of chosen ? foldedSources.get(chosen)! : []) {
         const incoming = sites.get(simEls[folded.number - 1]!)!;
         const coordinatesDiffer = String(incoming.site.latitudeDeg) !== String(site.latitudeDeg)
           || String(incoming.site.longitudeDeg) !== String(site.longitudeDeg);
-        const altitudeDiffers = incoming.altitude !== alt && !Object.is(incoming.altitude, alt);
+        const altitudeDiffers = incoming.altitude !== retainedAltitude && !Object.is(incoming.altitude, retainedAltitude);
         if (!coordinatesDiffer && !altitudeDiffers) continue;
-        const describe = (coordinates: typeof site, other: typeof site, elevation: number | undefined, against: number | undefined) => {
+        const describe = (coordinates: typeof site, other: typeof site, altitude: string) => {
           const coordinate = (degrees: number, otherDegrees: number) => {
             if (!Number.isFinite(degrees)) return 'unset';
             const display = noticeNumber(degrees, 6);
             return `${degrees !== otherDegrees && display === noticeNumber(otherDegrees, 6) ? String(degrees) : display}°`;
           };
-          const altitude = () => {
-            if (elevation === undefined || !Number.isFinite(elevation)) return 'unset';
-            const shown = noticeQuantity('altitude', elevation, units, { against });
-            if (against !== undefined && elevation !== against && shown === noticeQuantity('altitude', against, units)) {
-              return `just ${elevation > against ? 'above' : 'below'} ${shown}`;
-            }
-            return shown;
-          };
           return [coordinatesDiffer ? `latitude ${coordinate(coordinates.latitudeDeg, other.latitudeDeg)}, longitude ${coordinate(coordinates.longitudeDeg, other.longitudeDeg)}` : '',
-            altitudeDiffers ? `site altitude ${altitude()}` : ''].filter(Boolean).join(', ');
+            altitudeDiffers ? altitude : ''].filter(Boolean).join(', ');
         };
-        const difference = describe(incoming.site, site, incoming.altitude, launch?.launchAltitudeM ?? alt);
-        const kept = launch ? `kept ${representative}’s ${describe(site, incoming.site, launch.launchAltitudeM, incoming.altitude)}`
-          : `took no launch site from ${representative}, which stated ${describe(site, incoming.site, alt, incoming.altitude)}`;
+        const describeAltitude = (height: number | undefined) => height === undefined || !Number.isFinite(height)
+          ? 'unset' : noticeQuantity('altitude', height, units);
+        const retainedDisplay = describeAltitude(retainedAltitude);
+        const incomingDisplay = describeAltitude(incoming.altitude);
+        const altitudeDifference = retainedAltitude !== undefined && incoming.altitude !== retainedAltitude && incomingDisplay !== 'unset'
+          && (incomingDisplay === retainedDisplay
+            || noticeQuantity('altitude', incoming.altitude, units, { against: retainedAltitude }).startsWith('just '))
+          ? `a slightly ${incoming.altitude > retainedAltitude ? 'higher' : 'lower'} site altitude`
+          : `site altitude ${incomingDisplay}`;
+        const difference = describe(incoming.site, site, altitudeDifference);
+        const representativeSite = describe(site, incoming.site, `site altitude ${retainedDisplay}`);
+        const kept = launch ? `kept ${representative}’s ${representativeSite}`
+          : `took no launch site from ${representative}, which stated ${representativeSite}`;
         cautionNote(notes, 'I24.folded-site', `${folded.label} stated ${difference}. The shared configuration ${kept}. Check the launch site before flying.`);
       }
     }
@@ -3206,7 +3240,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     notes,
     // Every producer's record: the opened configuration's lines and every
     // other configuration's (configNotes), which planImport may swap in.
-    noteTiers: [notes, designRecoveryNotes, ...inheritedRecoveryNotes, ...simulationRecoveryNotes, ...siteNoteGroups, ...stagingNotes.values(), ...foldedDiagnostics.values()].flatMap(noteFlags),
+    noteTiers: uniqueNoteRecords([notes, designRecoveryNotes, ...inheritedRecoveryNotes, ...simulationRecoveryNotes, ...siteNoteGroups, ...stagingNotes.values(), ...foldedDiagnostics.values()].flatMap(noteFlags)),
     ...(measured ? { measured } : {}),
     ...(launch ? { launch } : {}),
     ...(launchSiteRefused ? { launchSiteRefused: true as const } : {}),
@@ -3256,10 +3290,8 @@ const RKT_EVERY_DELAY = -1;
  * it for a plugged motor through v0.137, and Number() of it is not finite, so
  * xmlNum read it back as 0 s — every chute on ejection then deployed at burnout.
  */
-function rktEjectionDelay(engineSet: XmlElement, num: NumReader): number | 'legacy' {
-  const raw = text(engineSet, ':scope > EjectionDelay');
-  if (raw !== null && /^\+?inf/i.test(raw)) return 'legacy';
-  return num(engineSet, 'EjectionDelay', NaN);
+function rktEjectionDelay(raw: string): number | 'legacy' | undefined {
+  return /^\+?inf/i.test(raw) ? 'legacy' : finiteDecimal(raw);
 }
 
 /**
@@ -3332,7 +3364,10 @@ const newDeploymentNotes = (): RktDeploymentNotes => ({ cautions: new Map(), pro
 const writeDeploymentNotes = (
   diagnostics: RktDeploymentNotes, notes: string[], overridden?: ReadonlyMap<string, RktTrigger>,
 ): void => {
-  for (const [serial, own] of diagnostics.cautions) if (!overridden?.has(serial)) appendNotes(notes, own);
+  for (const [serial, own] of diagnostics.cautions) {
+    if (overridden?.has(serial)) continue;
+    appendNotes(notes, own);
+  }
   const pro = new Set([...diagnostics.pro].filter(([serial]) => !overridden?.has(serial)).map(([, name]) => name));
   const unknown = [...diagnostics.unknown].filter(([, serials]) => [...serials].some(serial => !overridden?.has(serial)))
     .map(([code]) => code);

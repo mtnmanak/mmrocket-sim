@@ -329,15 +329,17 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     }
     parts(n => planar(n) && nonzero(n, 'cant', 'rotation'), 'Fin cant and rotation are not kept');
     parts(n => planar(n) && has(n, 'tabHeight', 'tabLength', 'tabOffset'), 'Fin tabs and their positions are not kept');
-    parts(n => (planar(n) || n.type === 'podset') && (n['position'] as { method?: string } | undefined)?.method === 'absolute',
+    const writtenPlanarFin = (n: ComponentNode) => planar(n) && written.fins.has(n);
+    parts(n => (writtenPlanarFin(n) || n.type === 'podset') && (n['position'] as { method?: string } | undefined)?.method === 'absolute',
       'Absolute fin or pod positions are not kept; their exported offset becomes zero');
-    parts(n => n.type === 'freeformfinset', 'Freeform fins reopen as trapezoids; the editable outline and its root origin are not kept');
-    parts(n => planar(n) && ((!n['airfoilSection'] && nonzero(n, 'airfoilLeDiamond', 'airfoilTeDiamond', 'finLeRadius'))
+    parts(n => written.fins.has(n) && n.type === 'freeformfinset', 'Freeform fins reopen as trapezoids; the editable outline and its root origin are not kept');
+    const losesWrittenTrailingEdge = (n: ComponentNode) => writtenPlanarFin(n) && losesTrailingEdge(n);
+    parts(n => writtenPlanarFin(n) && ((!n['airfoilSection'] && nonzero(n, 'airfoilLeDiamond', 'airfoilTeDiamond', 'finLeRadius'))
       || (Boolean(n['airfoilSection']) && n['crossSection'] !== undefined && n['crossSection'] !== 'airfoil')
       || losesTrailingEdge(n)),
     'Fin section detail is not all kept: unselected edge dimensions and independent classic cross-sections are lost');
-    parts(n => planar(n) && losesTrailingEdge(n) && n['airfoilSection'] === 'doublewedge', 'Doublewedge trailing edge is derived by the reader');
-    parts(n => planar(n) && losesTrailingEdge(n) && n['airfoilSection'] !== 'doublewedge', 'Fin trailing edge is not kept');
+    parts(n => losesWrittenTrailingEdge(n) && n['airfoilSection'] === 'doublewedge', 'Doublewedge trailing edge is derived by the reader');
+    parts(n => losesWrittenTrailingEdge(n) && n['airfoilSection'] !== 'doublewedge', 'Fin trailing edge is not kept');
     parts(n => n['motorMount'] === true || n['caseAirframe'] === true || nonzero(n, 'motorOverhang'),
       'Motor mounts lose their identity, location, overhang and case-as-airframe setting');
     const savedMotor = (m: OrkExportMotor) => !('cdx1Omission' in m && m.cdx1Omission);
@@ -355,11 +357,8 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       }
       add(m.delay !== undefined || Boolean(m.autoDelay), `Motor “${noteField(m.designation)}”: selected ejection delay (including plugged/Auto) is not kept; the reader chooses its own delay.`);
       const ignition = knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic';
-      const index = engineSlots.findIndex(slot => slot.engine && slot.motor === m);
-      const lower = engineSlots[index + 1];
-      const chargeTranslated = ignition === 'ejectioncharge' && index >= 0
-        && Boolean(lower?.engine) && Number.isFinite(lower?.motor?.delay);
-      add(!launchDelayNoted(m) && !chargeTranslated && (!['automatic', 'burnout'].includes(ignition) || (ignition !== 'burnout' && (m.ignitionDelay ?? 0) !== 0)),
+      const chargeHandledByWriter = ignition === 'ejectioncharge' && engineSlots.some(slot => slot.engine && slot.motor === m);
+      add(!launchDelayNoted(m) && !chargeHandledByWriter && (!['automatic', 'burnout'].includes(ignition) || (ignition !== 'burnout' && (m.ignitionDelay ?? 0) !== 0)),
         `Motor “${noteField(m.designation)}”: ignition trigger/timing is not kept; only burnout-relative delays can be written for the upper two stages.`);
     }
     // Automatic is launch only on the bottom active core stage (AxialStage).
@@ -377,7 +376,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
         : 'waits for burnout of the stage immediately below. That stage has no exported engine, so this motor would stay unlit on reopening.';
       losses.push(`Motor “${noteField(m.designation)}” ${timing}`
         + (below.length > 0 && below.every(lower => lower.delay === Infinity && !lower.autoDelay)
-          ? ' The lower motor is plugged, so it would not light in the app at all.' : ''));
+          ? ` The lower motor is plugged, so “${noteField(m.designation)}” would stay unlit in the app.` : ''));
     }
     const bottom = engineSlots[2];
     add(Boolean(bottom?.engine && bottom.motor && !launchDelayNoted(bottom.motor) && (bottom.motor.ignitionDelay ?? 0) !== 0),

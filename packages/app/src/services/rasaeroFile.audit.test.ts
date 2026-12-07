@@ -3,7 +3,8 @@ import { beforeEach, expect, it } from 'vitest';
 import { importCdx1 } from './rasaeroFile.js';
 import { attachedOf, planConfigSwitch, planImport, resolveImportMotors } from './importApply.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
-import { addExMotors, parseEng } from './exMotors.js';
+import { addExMotors, exToDbEntry, exToMotorSpec, parseEng } from './exMotors.js';
+import { matchImportedMotor } from './motorMatch.js';
 import { captureStageMass } from './stageMassOverrides.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { num } from '../tree/nodeNum.js';
@@ -158,11 +159,19 @@ it('S1c-3 warns when switching to a configuration whose stated weight was reject
 });
 
 it('S1c-3 carries motor-inclusive weight diagnostics onto configuration switches', async () => {
-  const imported = importCdx1(file(simulation('K62N  (AT)'), simulation('M787  (KIP)')));
-  const plan = planImport(imported, await resolveImportMotors(imported), { launch: DEFAULT_CONDITIONS, text: TEXT });
+  const known = parseEng('K62N 54 400 P 0.5 1.5 AeroTech\n0 0\n0.1 200\n2 0')[0]!;
+  const catalogue = [{ ...exToDbEntry(known), manufacturerAbbrev: 'AT' }];
+  const imported = importCdx1(file(simulation('K62N  (AT)'), simulation('M787  (KIP)')), { catalogue });
+  const resolved = await resolveImportMotors(imported, ref => matchImportedMotor(ref, {
+    catalogue, exMotors: [], fetchSpec: async (_motor, delay) => exToMotorSpec(known, delay),
+  }));
+  const plan = planImport(imported, resolved, { launch: DEFAULT_CONDITIONS, text: TEXT });
+  expect(Object.values(resolved.working)[0]?.motor).toBeDefined();
+  expect(imported.notes).not.toContainEqual(expect.stringContaining('Applied WITH the motor still included'));
   const state = { ...plan.snapshot, unmatchedRefs: plan.unmatchedRefs };
   const switched = planConfigSwitch(state, state.savedConfigs[1]!, TEXT);
   expect(switched.note.text).toContain('Applied WITH the motor still included');
+  expect(switched.note.text).toContain('takes an .eng, .rse or .txt file');
   expect(switched.note.severity).toBe('warn');
 });
 

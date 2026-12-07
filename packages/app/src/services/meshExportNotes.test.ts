@@ -17,5 +17,7 @@ it('S4a-b2 discloses the capped width, including shrouds on pods', () => {
   expect(shroudWidthNotice({ ...shroud, width: 1, conformal: false }, 0.012)).toMatch(/48 mm/);
   const limit = 2 * 0.012 * 0.98;
   expect(shroudWidthNotice({ ...shroud, width: limit }, 0.012)).toBeNull();
-  expect(shroudWidthNotice({ ...shroud, width: limit + 1e-10 }, 0.012)).toMatch(/just/);
+  const close = shroudWidthNotice({ ...shroud, width: limit + 1e-10 }, 0.012);
+  expect.soft(close).toMatch(/use a width just below the specified 23\.52 mm/);
+  expect(close?.match(/23\.52 mm/g)).toHaveLength(1);
 });
