@@ -71,6 +71,14 @@ export function profileMount(
   };
 }
 
+/** Local fin-root height after extending it onto the surface at its canted position. */
+export function cantedRootY(mount: MountSurface, front: number, halfChord: number, cant: number, x: number, y: number): number {
+  const dx = Math.max(0, Math.min(mount.length, front + x)) - (front + halfChord);
+  const rotatedRadius = mount.radiusAt(front + halfChord + dx * Math.cos(cant));
+  const dz = dx * Math.sin(cant);
+  return Math.abs(dz) < rotatedRadius ? y - rotatedRadius + Math.sqrt(rotatedRadius ** 2 - dz ** 2) : y;
+}
+
 /** `getMountPoints`' step (m), and the 3D renderer's cap on the divisions (MAX_ROOT_DIVISIONS_LOW_RES). */
 const ROOT_STEP = 0.0025;
 const MAX_ROOT_DIVISIONS = 20;

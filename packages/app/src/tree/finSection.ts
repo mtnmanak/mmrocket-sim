@@ -495,12 +495,11 @@ export function sectionProfile(spec: FinSectionSpec, chord: number, resolution =
  * Points are the fin frame
  * (x aft of the root LE, y outward, root at y = 0); the loop closes on itself.
  */
-export function finMacFromOutline(points: readonly (readonly [number, number])[]): number {
+export function finMacFromOutline(points: readonly (readonly [number, number])[], span?: number): number {
   const DIVISIONS = 48;
   const n = points.length;
   if (n < 3) return 0;
-  let span = 0;
-  for (const [, y] of points) span = Math.max(span, y);
+  span ??= points.reduce((max, [, y]) => Math.max(max, y), 0);
   if (!(span > 0)) return 0;
   const lead = new Array<number>(DIVISIONS).fill(Number.POSITIVE_INFINITY);
   const trail = new Array<number>(DIVISIONS).fill(Number.NEGATIVE_INFINITY);

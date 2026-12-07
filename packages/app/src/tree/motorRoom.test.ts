@@ -34,7 +34,7 @@ it('does not stop a long mount at the base of the reducer it penetrates', () => 
   expect(estimateMotorRoom(t, 'mt')!.lengthM).toBeGreaterThanOrEqual(0.45);
 });
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
-import { estimateMotorRoom, noBoreReason } from './motorRoom.js';
+import { estimateMotorRoom, measureMotorRoom, noBoreReason } from './motorRoom.js';
 import { motorFitWarnings } from '../services/motorFitWarnings.js';
 import { balanceMotor } from '../services/asymmetricThrust.testSupport.js';
 import { defaultParams } from './schema.js';
@@ -60,6 +60,164 @@ const treeWith = (mountChildren: Record<string, unknown>[], mountExtra: Record<s
 } as unknown as RocketTree);
 
 describe('estimateMotorRoom', () => {
+  it.each([
+    { overhang: 0.04, start: 0.610, length: 0.010, room: 0.020, stop: 'Near' },
+    { overhang: 0.04, start: 0.635, length: 0.010, room: 0, stop: 'Near' },
+    { overhang: -0.04, start: 0.570, length: 0.010, room: 0.205, stop: 'Far' },
+  ])('S4a-b1 searches for obstructions from the seated motor ($overhang m)', ({ overhang, start, length, room, stop }) => {
+    const t = treeWith([], { motorOverhang: overhang });
+    findIn(t, 'b1').children!.push(
+      { type: 'bulkhead', id: 'near', name: 'Near', length, position: { method: 'top', offset: start } },
+      { type: 'bulkhead', id: 'far', name: 'Far', length: 0.005, position: { method: 'top', offset: 0.35 } },
+    );
+    expect(measureMotorRoom(t, 'mt')).toMatchObject({ lengthM: expect.closeTo(room, 10), limitedBy: stop });
+    const motor = balanceMotor();
+    motor.spec.length = room + 0.01;
+    expect(motorFitWarnings(t, [['mt', motor]])).toContainEqual(expect.objectContaining({ key: 'MOTOR_TOO_LONG' }));
+  });
+
+  it.each([
+    { foreRadius: 0.020, room: 0.600 },
+    { foreRadius: 0.006, room: 0.500 + 0.100 * (0.045 - 0.011) / (0.045 - 0.006) },
+  ])('S4a-6 checks the bore of a transition ahead of the mount ($foreRadius m)', ({ foreRadius, room }) => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'transition', id: 'reducer', length: 0.1, foreRadius, aftRadius: 0.045, thickness: 0.002 },
+      { type: 'bodytube', id: 'b1', length: 0.5, outerRadius: 0.045, children: [{
+        type: 'innertube', id: 'mt', length: 0.2, outerRadius: 0.010, thickness: 0.001,
+        position: { method: 'bottom', offset: 0 },
+      }] },
+    ] }] };
+    expect(estimateMotorRoom(t, 'mt')?.lengthM).toBeCloseTo(room, 10);
+    const motor = balanceMotor();
+    motor.spec.length = 0.550;
+    motor.spec.diameter = 0.018;
+    expect(motorFitWarnings(t, [['mt', motor]])).toEqual([]);
+  });
+
+  it.each([
+    { name: 'capped aft', shoulder: { aftShoulderRadius: 0.022, aftShoulderCapped: true }, room: 0.480 },
+    { name: 'narrow aft', shoulder: { aftShoulderRadius: 0.010 }, room: 0.480 },
+    { name: 'open aft', shoulder: { aftShoulderRadius: 0.022 }, room: 0.600 },
+    { name: 'capped fore', shoulder: { foreShoulderRadius: 0.018, foreShoulderCapped: true }, room: 0.618 },
+    { name: 'narrow fore', shoulder: { foreShoulderRadius: 0.010 }, room: 0.600 },
+    { name: 'open fore', shoulder: { foreShoulderRadius: 0.018 }, room: 0.620 },
+  ])('S4a-6 measures the first blocking face of a $name reducer shoulder', ({ shoulder, room }) => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      ...('foreShoulderRadius' in shoulder
+        ? [{ type: 'bodytube', length: 0.02, outerRadius: 0.020, thickness: 0.001 } satisfies ComponentNode]
+        : []),
+      { type: 'transition', id: 'reducer', name: 'Reducer', length: 0.1, foreRadius: 0.020, aftRadius: 0.045, thickness: 0.001,
+        foreShoulderLength: 0.02, foreShoulderThickness: 0.002, aftShoulderLength: 0.02, aftShoulderThickness: 0.002, ...shoulder },
+      { type: 'bodytube', id: 'b1', length: 0.5, outerRadius: 0.045, children: [
+        { type: 'innertube', id: 'mt', length: 0.2, outerRadius: 0.010, thickness: 0.001,
+          position: { method: 'bottom', offset: 0 } },
+      ] },
+    ] }] };
+    expect.soft(measureMotorRoom(t, 'mt')?.lengthM).toBeCloseTo(room, 10);
+    const motor = balanceMotor();
+    motor.spec.diameter = 0.018;
+    motor.spec.length = 0.550;
+    const warning = motorFitWarnings(t, [['mt', motor]]).find(w => w.key === 'MOTOR_TOO_LONG');
+    if (room < motor.spec.length) {
+      expect(warning).toMatchObject({ motorFit: { kind: 'estimated-room', limitM: expect.closeTo(room, 10) } });
+    } else {
+      expect(warning).toBeUndefined();
+    }
+  });
+
+  // W3G r3 (Codex MED, agy LOWs): a shoulder is stock of its own, whatever the
+  // body does — checked when the body is FILLED, on NOSE CONES too, and over the
+  // shoulder's own interval even when the body lies outside the motor's path.
+  it.each([
+    { name: 'filled reducer with a capped aft shoulder', room: 0.480, parts: [
+      { type: 'transition', id: 'p0', length: 0.1, foreRadius: 0.020, aftRadius: 0.045, thickness: 0.001, filled: true,
+        aftShoulderLength: 0.02, aftShoulderRadius: 0.022, aftShoulderThickness: 0.002, aftShoulderCapped: true },
+      { type: 'bodytube', id: 'p1', length: 0.5, outerRadius: 0.045, children: [
+        { type: 'innertube', id: 'mt', length: 0.2, outerRadius: 0.010, thickness: 0.001, position: { method: 'bottom', offset: 0 } }] },
+    ] },
+    { name: 'nose cone with a capped shoulder', room: 0.450, parts: [
+      { type: 'nosecone', id: 'p2', length: 0.1, aftRadius: 0.03, thickness: 0.002,
+        shoulderLength: 0.05, shoulderRadius: 0.028, shoulderThickness: 0.002, shoulderCapped: true },
+      { type: 'bodytube', id: 'p3', length: 0.5, outerRadius: 0.03, children: [
+        { type: 'innertube', id: 'mt', length: 0.2, outerRadius: 0.010, thickness: 0.001, position: { method: 'bottom', offset: 0 } }] },
+    ] },
+    { name: 'capped fore shoulder reaching into the overhang', room: 0.018, parts: [
+      { type: 'bodytube', id: 'p4', length: 0.5, outerRadius: 0.03, children: [
+        { type: 'innertube', id: 'mt', length: 0.2, outerRadius: 0.010, thickness: 0.001, motorOverhang: 0.04,
+          position: { method: 'bottom', offset: 0 } }] },
+      { type: 'bodytube', id: 'p5', length: 0.05, outerRadius: 0.03, thickness: 0.001 },
+      { type: 'transition', id: 'p6', length: 0.1, foreRadius: 0.03, aftRadius: 0.02, thickness: 0.001,
+        foreShoulderLength: 0.03, foreShoulderRadius: 0.029, foreShoulderThickness: 0.002, foreShoulderCapped: true },
+    ] },
+  ] satisfies { name: string; room: number; parts: ComponentNode[] }[])('W3G r3 stops at the shoulder of a $name', ({ parts, room }) => {
+    const t: RocketTree = { components: [{ type: 'stage', children: parts }] };
+    expect(measureMotorRoom(t, 'mt')?.lengthM).toBeCloseTo(room, 10);
+  });
+
+  it.each([
+    { name: 'narrow tube spans the seated face', section: { type: 'bodytube', outerRadius: 0.009, thickness: 0.002 }, length: 0.05, room: 0 },
+    { name: 'solid tube ends within the overhang', section: { type: 'bodytube', outerRadius: 0.03, filled: true }, length: 0.03, room: 0.01 },
+    { name: 'narrow transition spans the seated face', section: { type: 'transition', foreRadius: 0.007, aftRadius: 0.009, thickness: 0.001 }, length: 0.05, room: 0 },
+    { name: 'open transition spans the seated face', section: { type: 'transition', foreRadius: 0.025, aftRadius: 0.02, thickness: 0.001 }, length: 0.05, room: 0.54 },
+    { name: 'open tube spans the seated face', section: { type: 'bodytube', outerRadius: 0.03, thickness: 0.001 }, length: 0.05, room: 0.54 },
+    { name: 'zero-wall base cone spans the seated face', section: { type: 'nosecone', shape: 'conical', aftRadius: 0.0381, thickness: 0 }, length: 0.23876, room: 0.54 },
+    { name: 'base cone with a wall spans the seated face', section: { type: 'nosecone', shape: 'conical', aftRadius: 0.0381, thickness: 0.001 }, length: 0.23876, room: 0 },
+  ] as const)('S4a-b1 checks airframe contact in the exposed overhang when a $name', ({ section, length, room }) => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', id: 'b1', length: 0.5, outerRadius: 0.03, children: [
+        { type: 'innertube', id: 'mt', length: 0.2, outerRadius: 0.010, thickness: 0.001,
+          motorOverhang: 0.04, position: { method: 'bottom', offset: 0 } },
+      ] },
+      { ...section, id: 'aft', name: 'Aft section', length },
+    ] }] };
+    expect.soft(measureMotorRoom(t, 'mt')?.lengthM).toBeCloseTo(room, 10);
+    const motor = balanceMotor();
+    motor.spec.diameter = 0.018;
+    motor.spec.length = 0.1;
+    const warning = motorFitWarnings(t, [['mt', motor]]).find(w => w.key === 'MOTOR_TOO_LONG');
+    if (room < motor.spec.length) {
+      expect(warning).toMatchObject({ motorFit: { kind: 'estimated-room', limitM: expect.closeTo(room, 10) } });
+      expect(measureMotorRoom(t, 'mt')?.limitedBy).toBe('Aft section');
+    } else {
+      expect(warning).toBeUndefined();
+    }
+  });
+
+  it.each([
+    { type: 'bodytube', outerRadius: 0.03, filled: true },
+    { type: 'bodytube', outerRadius: 0.01, thickness: 0.002 },
+    { type: 'transition', foreRadius: 0.04, aftRadius: 0.03, filled: true },
+  ] satisfies ComponentNode[])('S4a-g1 stops at a solid or undersized airframe section ahead (%j)', section => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { ...section, id: 'plug', name: 'Obstruction', length: 0.1 },
+      { type: 'bodytube', id: 'b1', length: 0.5, outerRadius: 0.03, children: [{
+        type: 'innertube', id: 'mt', length: 0.2, outerRadius: 0.010, thickness: 0.001,
+        position: { method: 'bottom', offset: 0 },
+      }] },
+    ] }] };
+    expect(estimateMotorRoom(t, 'mt')).toMatchObject({ lengthM: expect.closeTo(0.5, 10), limitedBy: 'Obstruction' });
+  });
+
+  it.each([
+    { outerRadius: 0.03, filled: true },
+    { outerRadius: 0.01, thickness: 0.002 },
+  ])('S4a-g1 stops at the fore end of a mount overlapping an obstructing tube (%j)', plug => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { ...plug, type: 'bodytube', id: 'plug', name: 'Obstruction', length: 0.1 },
+      { type: 'bodytube', id: 'b1', length: 0.5, outerRadius: 0.03, children: [{
+        type: 'innertube', id: 'mt', length: 0.51, outerRadius: 0.010, thickness: 0.001,
+        motorMount: true, position: { method: 'bottom', offset: 0 },
+      }] },
+    ] }] };
+    expect.soft(estimateMotorRoom(t, 'mt')).toMatchObject({ lengthM: expect.closeTo(0.51, 10), limitedBy: 'Obstruction' });
+    const motor = balanceMotor();
+    motor.spec.length = 0.55;
+    motor.spec.diameter = 0.018;
+    expect(motorFitWarnings(t, [['mt', motor]])).toEqual([expect.objectContaining({
+      key: 'MOTOR_TOO_LONG', motorFit: { kind: 'estimated-room', actualM: 0.55, limitM: expect.closeTo(0.51, 10) },
+    })]);
+  });
+
   it.each([-0.5e-9, 0, 0.5e-9])('ignores a bulkhead flush with the mount aft end (%s m)', delta => {
     const r = estimateMotorRoom(treeWith([
       { type: 'bulkhead', id: 'near', name: 'Aft bulkhead', length: 0.01,
@@ -173,13 +331,16 @@ describe('estimateMotorRoom', () => {
       .toBeLessThan(flush.lengthM);
   });
 
-  it('returns null when the recess is deeper than the room in front of it', () => {
-    // A 3 mm engine block 10 mm down the 300 mm mount leaves 287 mm; recess the
-    // motor 300 mm and nothing is left. The `room > 0` guard is what catches it.
-    expect(estimateMotorRoom(treeWith([
-      { id: 'eb', type: 'engineblock', length: 0.003, outerRadius: 0.0145,
-        position: { method: 'top', offset: 0.01 } },
-    ], { motorOverhang: -0.30 }), 'mt')).toBeNull();
+  it('reports zero room when the recessed motor seats inside an engine block', () => {
+    const t = treeWith([
+      { id: 'eb', type: 'engineblock', name: 'Recess stop', length: 0.003, outerRadius: 0.0145,
+        position: { method: 'top', offset: 0.279 } },
+    ], { motorOverhang: -0.020 });
+    expect(estimateMotorRoom(t, 'mt')).toBeNull();
+    expect(measureMotorRoom(t, 'mt')).toMatchObject({ lengthM: 0, limitedBy: 'Recess stop' });
+    expect(motorFitWarnings(t, [['mt', balanceMotor()]])).toContainEqual(expect.objectContaining({
+      key: 'MOTOR_TOO_LONG', motorFit: expect.objectContaining({ limitM: 0 }),
+    }));
   });
 
   it('stops at an engine block, measured to its AFT face', () => {
@@ -390,8 +551,9 @@ describe('estimateMotorRoom', () => {
         }],
       } as unknown as RocketTree;
       const r = estimateMotorRoom(tree, 'mt')!;
-      // The transition's aft face is at 0.35; the mount's aft end at 0.85.
-      expect(r.lengthM).toBeCloseTo(0.50, 9);
+      // A 38.2 mm case radius plus a 2 mm wall meets the profile 24.5 mm
+      // forward of the aft opening, beyond the 500 mm lower tube.
+      expect(r.lengthM).toBeCloseTo(0.5245, 9);
       expect(r.limitedBy).toBe('Reducer');
     });
 
@@ -406,7 +568,7 @@ describe('estimateMotorRoom', () => {
             {
               id: 'lo', type: 'bodytube', name: 'Lower', length: 0.50, outerRadius: 0.03,
               children: [{
-                id: 'mt', type: 'innertube', name: 'MMT', length: 0.20, outerRadius: 0.029,
+                id: 'mt', type: 'innertube', name: 'MMT', length: 0.20, outerRadius: 0.028,
                 position: { method: 'bottom', offset: 0 },
               }],
             },
@@ -755,7 +917,7 @@ describe('a transition with an automatic radius', () => {
 
   it('reads an automatic aft radius from the tube behind it — a reducer still stops the motor', () => {
     const r = estimateMotorRoom(reducer({ foreRadius: 0.02 }), 'mt')!;
-    expect(r.lengthM).toBeCloseTo(0.60, 9);
+    expect(r.lengthM).toBeCloseTo(0.6425, 9);
     expect(r.limitedBy).toBe('Reducer');
   });
 
@@ -763,7 +925,7 @@ describe('a transition with an automatic radius', () => {
     // Fore automatic = the 20 mm upper tube, aft 30 mm: narrows going forward.
     expect(estimateMotorRoom(reducer({ aftRadius: 0.03 }), 'mt')!.limitedBy).toBe('Reducer');
     // Both automatic: 20 mm in front, 30 mm behind — still a reducer.
-    expect(estimateMotorRoom(reducer({}), 'mt')!.lengthM).toBeCloseTo(0.60, 9);
+    expect(estimateMotorRoom(reducer({}), 'mt')!.lengthM).toBeCloseTo(0.6425, 9);
   });
 
   it('does not stop at a transition that really opens forward, radii automatic', () => {
@@ -773,6 +935,7 @@ describe('a transition with an automatic radius', () => {
     const [up, , lo] = t.components[0]!.children!;
     up!['outerRadius'] = 0.03;
     lo!['outerRadius'] = 0.02;
+    findIn(t, 'mt')['outerRadius'] = 0.018;
     const r = estimateMotorRoom(t, 'mt')!;
     expect(r.lengthM).toBeCloseTo(1.05, 9);
     expect(r.limitedBy).toBe('the front of the airframe');
@@ -882,7 +1045,7 @@ describe('resolved transition ends and enclosing shells', () => {
     const explicit = structuredClone(t);
     findIn(explicit, 'tr')[`${side}Radius`] = side === 'fore' ? 0.05 : 0.038;
     expect(estimateMotorRoom(t, 'mt')).toEqual(estimateMotorRoom(explicit, 'mt'));
-    expect(estimateMotorRoom(t, 'mt')!.lengthM).toBeCloseTo(side === 'fore' ? 1.05 : 0.6, 9);
+    expect(estimateMotorRoom(t, 'mt')!.lengthM).toBeCloseTo(side === 'fore' ? 1.05 : 0.65, 9);
   });
 
   it('resolves an inline pod transition from its enclosing tube', () => {
@@ -899,7 +1062,7 @@ describe('resolved transition ends and enclosing shells', () => {
     const explicit = structuredClone(t);
     findIn(explicit, 'tr')['foreRadius'] = 0.015;
     expect(estimateMotorRoom(t, 'mt')).toEqual(estimateMotorRoom(explicit, 'mt'));
-    expect(estimateMotorRoom(t, 'mt')!.lengthM).toBeCloseTo(0.3, 9);
+    expect(estimateMotorRoom(t, 'mt')!.lengthM).toBeCloseTo(0.35, 9);
   });
 
   it.each(['transition', 'nosecone'] as const)('bounds room at the mount fore end inside a filled enclosing %s', (type) => {

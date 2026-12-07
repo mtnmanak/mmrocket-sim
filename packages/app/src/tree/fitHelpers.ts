@@ -7,7 +7,7 @@ import { kernelNum } from './kernelDefaults.js';
 import { clusterCount } from './cluster.js';
 import { innerTubeSections } from './tubeLayout.js';
 import { finCountOf } from './counts.js';
-import { finTabFront } from './finTab.js';
+import { finTabInterval } from './finTab.js';
 
 /**
  * The property panel's two one-shot FIT buttons — "Fit tab to motor tube" and
@@ -30,7 +30,7 @@ const NEW_TAB_FRACTION = 0.6;
 export interface FinTabFit {
   /** Tab depth (m): from the tube's outside to the motor tube, or the wall. */
   depth: number;
-  /** Whether it reaches a motor tube (false: the tube wall, no mount found). */
+  /** Whether the fitted depth reaches a tube (false: the body tube wall). */
   toMount: boolean;
   /** The one write. */
   patch: Partial<ComponentNode>;
@@ -49,7 +49,7 @@ export interface FinTabFit {
  * span: 288 mm on the 361 mm root of `ninja_4in_54mm-MMT.ork`'s fin shape, 80 %
  * of the root it promised. A tab offset method already chosen is kept.
  *
- * The motor tube is one ALONGSIDE the fins (`mountRadiusAlongside`). This
+ * The motor tube is one the cut tab can reach (`tabContactRadius`). This
  * took the first inner tube in the parent that stated a radius, wherever it
  * sat (audit 2026-09-30 review): with a forward payload tube listed before the
  * mount, a 3" airframe's aft fins got a 28.6 mm tab that ran 5.8 mm into the
@@ -64,36 +64,43 @@ export function finTabFit(fin: ComponentNode, parent: ComponentNode | 'stage' | 
   if (!parent || parent === 'stage' || parent.type !== 'bodytube') return null;
   if (parent['filled'] === true) return null;
   const outerR = kernelNum(parent, 'outerRadius');
-  const mountR = mountRadiusAlongside(parent, fin);
+  const root = axialLength(fin);
+  const tabFields: Partial<ComponentNode> = {
+    ...(num(fin, 'tabLength', 0) > 0 ? {} : {
+      tabLength: applyFieldLimit(fieldLimit(fin.type, 'tabLength')!, root * NEW_TAB_FRACTION),
+    }),
+    ...(typeof fin['tabOffsetMethod'] === 'string' ? {} : { tabOffsetMethod: 'middle', tabOffset: 0 }),
+  };
+  const interval = finTabInterval({ ...fin, ...tabFields }, root);
+  if (!interval) return null;
+  const mountR = tabContactRadius(parent, fin, root, interval);
   if (mountR === undefined) return null;
   // One-shot sizes obey the typed field's limits too (open-items, 22–23
   // September: "Fit shoulder can still write what it repairs").
-  const depth = applyFieldLimit(fieldLimit(fin.type, 'tabHeight')!,
-    mountR !== null ? outerR - mountR : kernelNum(parent, 'thickness'));
+  const limit = fieldLimit(fin.type, 'tabHeight')!;
+  const reachDepth = mountR === null ? Infinity : outerR - mountR;
+  const toMount = reachDepth <= (limit.hmax ?? Infinity) && mountR !== null;
+  const depth = applyFieldLimit(limit, toMount ? reachDepth : kernelNum(parent, 'thickness'));
   if (depth <= 0) return null;
-  const hasLength = num(fin, 'tabLength', 0) > 0;
   return {
     depth,
-    toMount: mountR !== null,
+    toMount,
     patch: {
       tabHeight: depth,
-      ...(hasLength ? {} : {
-        tabLength: applyFieldLimit(fieldLimit(fin.type, 'tabLength')!, axialLength(fin) * NEW_TAB_FRACTION),
-      }),
-      ...(typeof fin['tabOffsetMethod'] === 'string' ? {} : { tabOffsetMethod: 'middle', tabOffset: 0 }),
+      ...tabFields,
     },
   };
 }
 
 /**
- * The outer radius (m) of the motor tube beside `fin` that the tab is fitted
- * to, or null when no usable centred inner tube sits alongside the fin.
+ * The radial height (m) at which the tab stock first touches a centred tube,
+ * or null when it cannot reach one. Undefined means a mount or obstacle
+ * prevents a common fit across the fin set.
  *
- * "Alongside" is desktop's own test (FinSetConfig.isComponentInsideFinSpan on
- * the fin's ROOT chord, term for term): a tube that only touches either end of
- * the root is not alongside it. Stations are in the parent's frame.
+ * A tube that only touches an end of the tab does not overlap it.
+ * Stations are in the parent's frame.
  *
- * Among the tubes alongside, the widest MOTOR tube — one marked as a motor
+ * Prefer reachable MOTOR tubes — one marked as a motor
  * mount, or holding one (a 38 mm tube around a 29 mm adapter). Desktop's rule
  * alone loses the motor tube to a wider tube beside it — measured on the
  * RockSim corpus, 25 fin sets: 20 in kits whose piston, insulator tube or
@@ -101,10 +108,11 @@ export function finTabFit(fin: ComponentNode, parent: ComponentNode | 'stage' | 
  * Patriot, Black Brant VC) fell from the motor tube's 12.8-68.5 mm to
  * 1.6-46.3 mm, and 5 whose full-width inner tube left no depth lost the button.
  * Black_Brant_VC.rkt's own 18.0 mm tab passes its sleeve to the motor tube.
- * The button promises the motor tube; this keeps it. Without a flagged mount,
- * use the widest centred inner tube alongside, as desktop does.
+ * Without a reachable motor tube, use the closest centred inner tube.
  */
-function mountRadiusAlongside(parent: ComponentNode, fin: ComponentNode): number | null | undefined {
+function tabContactRadius(
+  parent: ComponentNode, fin: ComponentNode, root: number, interval: { x0: number; x1: number },
+): number | null | undefined {
   const pLen = axialLength(parent);
   const span = (n: ComponentNode): [number, number] => {
     const len = axialLength(n);
@@ -115,17 +123,37 @@ function mountRadiusAlongside(parent: ComponentNode, fin: ComponentNode): number
     .some((c) => (c.type === 'innertube' || c.type === 'tubecoupler') && (c['motorMount'] === true || holdsMount(c)));
   // Conservative radial bound in the containing tube's frame, including any
   // descendants. A contained offset mount cannot change the holder's exterior.
-  const [finFore, finAft] = span(fin);
+  const [finFore] = span(fin);
+  const pivot = finFore + root / 2;
+  const cant = Math.max(-Math.PI / 12, Math.min(Math.PI / 12, num(fin, 'cant', 0)));
+  const c = Math.cos(cant), tangent = Math.tan(cant);
+  // Either cant direction gives the same gap to a centred tube.
+  const sin = Math.abs(Math.sin(cant));
+  const halfStock = kernelNum(fin, 'thickness') / 2;
+  const x0 = interval.x0 - root / 2, x1 = interval.x1 - root / 2;
+  const tabFore = pivot + x0 * c - halfStock * sin;
+  const tabAft = pivot + x1 * c + halfStock * sin;
+  const lateralGap = (fore: number, aft: number): number => {
+    if (sin === 0) return 0;
+    const lo = Math.max(fore, tabFore) - pivot;
+    const hi = Math.min(aft, tabAft) - pivot;
+    // The lateral bounds of the turned rectangle come from its stock faces
+    // or its cut ends. Their extrema lie at a corner or a tube face.
+    const minAt = Math.min(hi, Math.max(lo, x1 * c - halfStock * sin));
+    const maxAt = Math.min(hi, Math.max(lo, x0 * c + halfStock * sin));
+    const minZ = Math.max((-halfStock - minAt * sin) / c, (minAt * c - x1) / sin);
+    const maxZ = Math.min((halfStock - maxAt * sin) / c, (maxAt * c - x0) / sin);
+    return Math.max(0, minZ, -maxZ);
+  };
   const obstacles: ReturnType<typeof innerTubeSections> = [];
-  let widestMotor: number | null = null;
-  let widest: number | null = null;
+  let motorContact: number | null = null;
+  let tubeContact: number | null = null;
   for (const tube of parent.children ?? []) {
     if (tube.type !== 'innertube' && tube.type !== 'tubecoupler') continue;
     const [fore, aft] = span(tube);
-    const alongside = (fore >= finFore && fore < finAft) || (aft > finFore && aft <= finAft)
-      || (fore <= finFore && aft >= finAft);
+    const alongside = aft > tabFore && fore < tabAft;
     const isMount = tube['motorMount'] === true || holdsMount(tube);
-    const sections = innerTubeSections(tube, pLen).filter(s => s.end > finFore && s.start < finAft);
+    const sections = innerTubeSections(tube, pLen).filter(s => s.end > tabFore && s.start < tabAft);
     if (!alongside || tube.type === 'tubecoupler') {
       if (sections.length && isMount) return undefined;
       obstacles.push(...sections);
@@ -139,33 +167,28 @@ function mountRadiusAlongside(parent: ComponentNode, fin: ComponentNode): number
       obstacles.push(...sections);
       continue;
     }
-    widest = Math.max(widest ?? r, r);
-    if (isMount) widestMotor = Math.max(widestMotor ?? r, r);
+    const lateral = lateralGap(fore, aft);
+    if (!(r > 0) || lateral > r) continue;
+    const contact = Math.sqrt(r ** 2 - lateral ** 2);
+    tubeContact = Math.max(tubeContact ?? contact, contact);
+    if (isMount) motorContact = Math.max(motorContact ?? contact, contact);
   }
-  const selected = widestMotor ?? widest;
+  const selected = motorContact ?? tubeContact;
   if (selected !== null) {
     const outer = kernelNum(parent, 'outerRadius');
-    const root = axialLength(fin), half = root / 2;
-    const tabLength = num(fin, 'tabLength', 0) > 0 ? num(fin, 'tabLength', 0) : root * NEW_TAB_FRACTION;
-    const tab = { ...fin, tabLength,
-      ...(typeof fin['tabOffsetMethod'] === 'string' ? {} : { tabOffsetMethod: 'middle', tabOffset: 0 }) };
-    const tabFront = Math.max(0, finTabFront(tab, root));
-    const tabAft = Math.min(root, finTabFront(tab, root) + tabLength);
-    const cant = Math.max(-Math.PI / 12, Math.min(Math.PI / 12, num(fin, 'cant', 0)));
-    const c = Math.cos(cant), tangent = Math.tan(cant);
     const count = finCountOf(fin);
     for (let i = 0; i < count; i++) {
       const angle = num(fin, 'rotation', 0) + 2 * Math.PI * i / count;
       for (const s of obstacles) {
-        const fore = Math.max(s.start, finFore + half + (tabFront - half) * c);
-        const aft = Math.min(s.end, finFore + half + (tabAft - half) * c);
+        const fore = Math.max(s.start, tabFore);
+        const aft = Math.min(s.end, tabAft);
         if (aft <= fore) continue;
         const along = s.y * Math.cos(angle) + s.z * Math.sin(angle);
         const across = s.z * Math.cos(angle) - s.y * Math.sin(angle);
-        const z0 = -(fore - finFore - half) * tangent, z1 = -(aft - finFore - half) * tangent;
+        const z0 = -(fore - pivot) * tangent, z1 = -(aft - pivot) * tangent;
         const nearestAcross = Math.min(Math.max(z0, z1), Math.max(Math.min(z0, z1), across));
         const nearest = Math.min(outer, Math.max(selected, along));
-        if (Math.hypot(along - nearest, across - nearestAcross) < s.r + kernelNum(fin, 'thickness') / (2 * c)) return undefined;
+        if (Math.hypot(along - nearest, across - nearestAcross) < s.r + halfStock / c) return undefined;
       }
     }
   }
@@ -185,7 +208,7 @@ export interface ShoulderFit {
 }
 
 /**
- * Snap a nose cone's shoulder into the tube behind it: the next body tube
+ * Snap a nose cone's shoulder into the adjoining body tube
  * among the nose's SIBLINGS — the enclosing stage's children, or the rocket's
  * top level (`tree.components` holds only stage nodes since v0.009). Never a
  * tube forward of the nose; null when there is none.
@@ -202,10 +225,11 @@ export function shoulderFit(
   tree: RocketTree, nose: ComponentNode, parent: ComponentNode | 'stage' | null,
 ): ShoulderFit | null {
   const siblings = parent && parent !== 'stage' ? (parent.children ?? []) : tree.components;
-  const idx = siblings.findIndex((n) => n.id === nose.id);
-  const toward = isTailCone(nose) ? siblings.slice(0, Math.max(idx, 0)).reverse() : siblings.slice(idx + 1);
-  const tube = toward.find((n) => n.type === 'bodytube');
-  if (!tube) return null;
+  const idx = siblings.findIndex((n) => n === nose || (nose.id !== undefined && n.id === nose.id));
+  if (idx < 0) return null;
+  const toward = isTailCone(nose) ? siblings.slice(0, idx).reverse() : siblings.slice(idx + 1);
+  const tube = toward.find(n => n.type === 'bodytube' || n.type === 'transition' || n.type === 'nosecone');
+  if (tube?.type !== 'bodytube') return null;
   if (tube['filled'] === true) return { innerR: 0, patch: { shoulderRadius: 0 }, solid: true };
   const outerR = kernelNum(tube, 'outerRadius');
   const innerR = applyFieldLimit(fieldLimit(nose.type, 'shoulderRadius')!, outerR - kernelNum(tube, 'thickness'));

@@ -33,7 +33,7 @@ import {
   finMacFromOutline, finSectionLaw, finSectionSpec, printableHalf, PRINT_MIN_EDGE, sectionHalfThickness,
   sectionProfile, type FinSectionLaw, type FinSectionSpec,
 } from './finSection.js';
-import { chordOutline, chordRatioStations, finSectionFlatReason, seatedChordPoints, sectionMacPoints } from './finChords.js';
+import { chordOutline, chordRatioStations, finSectionFlatReason, seatedChordPoints, sectionMacGeometry } from './finChords.js';
 
 export interface SolidMesh {
   /** xyz triples, meters */
@@ -1157,8 +1157,12 @@ function shapedFinFor(node: ComponentNode, ctx: SolidContext): { shape: FinPrint
   const chordPts = node.type === 'freeformfinset' && ctx.finMount
     ? seatedChordPoints(pts, ctx.finFront ?? 0, ctx.finMount)
     : pts;
-  const macPts = node.type === 'freeformfinset' ? sectionMacPoints(pts, ctx.finFront ?? 0, ctx.finMount) : pts;
-  const spec = finSectionSpec(node, finMacFromOutline(macPts));
+  const cant = num(node, 'cant', 0);
+  const freeform = node.type === 'freeformfinset';
+  const mac = freeform || (ctx.finMount && cant !== 0)
+    ? sectionMacGeometry(pts, ctx.finFront ?? 0, ctx.finMount, cant, freeform ? undefined : kernelNum(node, 'height'))
+    : undefined;
+  const spec = finSectionSpec(node, finMacFromOutline(mac?.outline ?? pts, mac?.span));
   const built = shapedFinSolid(node, ctx, pts, chordPts, spec);
   if ('fail' in built) return { shape: { kind: 'fallback', law, reason: built.fail } };
   return { shape: { kind: 'shaped', law, minEdge: PRINT_MIN_EDGE, tab: built.tab }, mesh: built.mesh };

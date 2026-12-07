@@ -208,17 +208,31 @@ describe('finTabFit', () => {
     });
   });
 
-  it('a tube clear of the fins is not their mount — strictly, as desktop tests the fin span', () => {
+  it('S4b-3 fits a tube only when it overlaps the proposed tab', () => {
     // Canards at 0.25-0.375 m: the aft mount is nowhere near them, so the tab
     // goes to the wall, as with no tube at all.
     const canards = node({ ...FIN, rootChord: 0.125, position: { method: 'top', offset: 0.25 } });
     expect(finTabFit(canards, air([MOUNT, canards]))).toMatchObject({ toMount: false, depth: 0.001 });
-    // A tube that starts exactly where the fin ends only touches it
-    // (FinSetConfig.isComponentInsideFinSpan); one 1 mm further forward is alongside.
     const touching = node({ ...MOUNT, length: 0.2, position: { method: 'top', offset: 0.375 } });
     expect(finTabFit(canards, air([touching, canards]))!.toMount).toBe(false);
-    const overlapping = node({ ...touching, position: { method: 'top', offset: 0.374 } });
+    const rootOnly = node({ ...touching, position: { method: 'top', offset: 0.374 } });
+    expect(finTabFit(canards, air([rootOnly, canards]))).toMatchObject({ toMount: false, depth: 0.001 });
+    const overlapping = node({ ...touching, position: { method: 'top', offset: 0.349 } });
     expect(finTabFit(canards, air([overlapping, canards]))!.depth).toBeCloseTo(0.0381 - 0.0153, 15);
+  });
+
+  it.each([Math.PI / 12, -Math.PI / 12])('S4b-3 fits the nearest stock surface over a short tube at %s rad cant', cant => {
+    const fin = node({ ...FIN, thickness: 0.004, cant, position: { method: 'top', offset: 0 } });
+    const short = node({ ...MOUNT, outerRadius: 0.01, length: 0.004, position: { method: 'top', offset: 0.022 } });
+    const fit = (mount: ComponentNode) => finTabFit(fin, { ...air([mount, fin]), outerRadius: 0.027 });
+    // At the 26 mm aft face, the inside stock face is about 4.36 mm off-axis.
+    // The 17 mm-deep uncanted tab would still miss the 10 mm radius tube.
+    const lateral = 0.024 * Math.tan(Math.abs(cant)) - 0.002 / Math.cos(cant);
+    const depth = 0.027 - Math.sqrt(0.01 ** 2 - lateral ** 2);
+    expect.soft(fit(short)).toMatchObject({ toMount: true, depth: expect.closeTo(depth, 10) });
+    // With the tube moved just under the fore tab corner, even a tab cut to
+    // the centreline cannot touch a tube narrower than the lateral gap.
+    expect(fit({ ...short, outerRadius: 0.004 })).toMatchObject({ toMount: false, depth: 0.001 });
   });
 
   it('uses default body radii but offers nothing off a body tube or with no depth to fill', () => {
@@ -258,11 +272,16 @@ describe('shoulderFit', () => {
       .toEqual({ innerR: 0.027 - 0.001, patch: { shoulderRadius: 0.027 - 0.001 } });
   });
 
-  it('skips other parts and never looks forward of the nose', () => {
+  it('S4b-b4 withholds the fit when a transition adjoins the shoulder', () => {
+    const reducer = node({ id: 't1', type: 'transition', foreRadius: 0.027, aftRadius: 0.038, thickness: 0.002 });
+    const wideTube = node({ id: 'b1', type: 'bodytube', outerRadius: 0.038, thickness: 0.001 });
     expect(fit([
       node({ id: 'b0', type: 'bodytube', outerRadius: 0.05, thickness: 0.002 }), NOSE,
-      node({ id: 't1', type: 'transition' }), node({ id: 'b1', type: 'bodytube', outerRadius: 0.03, thickness: 0.0015 }),
-    ])!.innerR).toBe(0.03 - 0.0015);
+      reducer, wideTube,
+    ])).toBeNull();
+    const tail = node({ ...NOSE, flipped: true });
+    const t = tree([wideTube, reducer, tail]);
+    expect(shoulderFit(t, tail, t.components[0]!)).toBeNull();
   });
 
   it('B6 fits shoulders to the kernel bore when no wall is stated', () => {

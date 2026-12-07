@@ -25,7 +25,7 @@ import {
   cantRootY, cantMesh, filletMesh, finGeometry, onRoot, planformReach, rootRuns, shapedFin,
   type FinPlacement,
 } from './finSurface.js';
-import { seatedChordPoints, sectionMacPoints } from './finChords.js';
+import { seatedChordPoints, sectionMacGeometry } from './finChords.js';
 
 /**
  * THE APP'S 3D GEOMETRY, and nothing else.
@@ -360,8 +360,9 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
     // sectionChordProblem, the predicate the print and the panel's note
     // share) — keeps the flat prism below, unchanged.
     const own = child.type === 'freeformfinset' ? seatedChordPoints(ffPoints, start - pStart, mount) : loops[0]!;
-    const macPoints = mounted ? sectionMacPoints(ffPoints, start - pStart, mount) : own;
-    const shaped = shapedFin(child, own, areaLoops, thickness, undefined, macPoints);
+    const mac = mounted ? sectionMacGeometry(ffPoints, front, mount, cant)
+      : cant !== 0 ? sectionMacGeometry(own, front, mount, cant, height) : undefined;
+    const shaped = shapedFin(child, own, areaLoops, thickness, undefined, mac);
     let geo: THREE.BufferGeometry;
     if (shaped) {
       cantMesh(shaped.mesh, placement);

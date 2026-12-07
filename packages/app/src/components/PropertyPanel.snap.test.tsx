@@ -102,11 +102,29 @@ describe('snap buttons reach fins on OTHER tubes', () => {
     act(() => { onFin!.click(); });
     expect(Math.abs(patches.at(-1)!['angleOffset'] as number)).toBeCloseTo(Math.PI, 9);
     act(() => { between!.click(); });
-    expect(Math.abs(patches.at(-1)!['angleOffset'] as number)).toBeCloseTo(3 * Math.PI / 4, 9);
+    // Nearest combined gaps are between 120° and 180° and their mirror.
+    expect(Math.abs(patches.at(-1)!['angleOffset'] as number)).toBeCloseTo(5 * Math.PI / 6, 9);
 
     mount(tree, canButton);
     act(() => { snapButtons()[0]!.click(); });
     expect(patches.at(-1)!['angleOffset'] as number).toBeCloseTo(-Math.PI / 6, 9);
+  });
+
+  it('S4b-8 describes the between-fins midpoint without promising clearance', () => {
+    const rb: ComponentNode = { id: 'rb', type: 'railbutton', outerDiameter: 0.0097, angleOffset: 0 };
+    mount(twoTubes(rb), rb);
+    const between = snapButtons().find(button => button.textContent?.includes('between fins'));
+    expect(between?.title).toMatch(/^Put this midway between two fins \(.+\)\.$/);
+  });
+
+  it('S4b-8 hides between fins when the combined gaps are too narrow', () => {
+    const rb: ComponentNode = { id: 'rb', type: 'railbutton', outerDiameter: 0.0097, angleOffset: 0 };
+    const tree = twoTubes(rb);
+    tree.components[0]!.children![1]!.children = Array.from({ length: 4 }, (_, i) => ({
+      ...FINS, id: `f${i}`, finCount: 6, rotation: i * Math.PI / 12,
+    })) as ComponentNode[];
+    mount(tree, rb);
+    expect(snapButtons().map(b => b.textContent?.trim())).toEqual(['▲ on a fin']);
   });
 
   it('offers nothing when the rocket has no fins at all — the question has no answer', () => {
