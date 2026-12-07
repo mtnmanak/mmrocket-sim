@@ -45,6 +45,21 @@ it('HF7 formats the coupler clearance shortfall in the selected length unit and 
 });
 
 describe('Round 5 certain-or-silent catalogue fit', () => {
+  it('S4b-5 still warns when a 56 mm catalogue bulkhead exceeds a 50 mm host bore', () => {
+    const bulkhead: ComponentNode = { id: 'bulkhead', type: 'bulkhead', name: 'Picked bulkhead',
+      length: 0.003, outerRadius: 0.028 };
+    const tree: RocketTree = { components: [{ id: 'host', type: 'bodytube', name: 'Host tube', length: 0.3,
+      outerRadius: 0.027, thickness: 0.002, children: [bulkhead,
+        { type: 'tubecoupler', length: 0.3, outerRadius: 0.025, children: [
+          { type: 'innertube', length: 0.3, outerRadius: 0.005, radialPosition: 0.012 },
+        ] },
+      ] }] };
+    const fit = ringFitFor(tree, bulkhead, { outside: true, inside: false });
+    expect(fit.comparisons).toHaveLength(1);
+    expect(fit.comparisons[0]?.expectedRadius).toBeCloseTo(0.025, 12);
+    expect(fit.notes[0]).toContain('Host tube');
+  });
+
   it.each(['sibling', 'parent'] as const)('H6 r6 compares an omitted-radius inner tube as a %s', placement => {
     const ring: ComponentNode = { id: 'ring', type: 'centeringring', length: 0.003,
       outerRadius: 0.03, innerRadius: 0.008 };

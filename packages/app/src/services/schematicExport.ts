@@ -1,5 +1,6 @@
 import type { StaticInfo } from '@online-openrocket/engine';
 import { fmtSi, type UnitSelection } from '../prefs/units.js';
+import { FIN_DRAWING_OMISSION_NOTE } from '../tree/finOutline.js';
 import { escapeXml } from './xmlUtil.js';
 import { wrapSvgLabel } from './svgLabels.js';
 import { formatStability, hasAerodynamicForce, hasLoadedCg, shownCp } from './simReport.js';
@@ -20,6 +21,7 @@ export interface ExportData {
   units: UnitSelection;
   /** Measured transverse span including fins and pods (m). */
   spanM?: number;
+  omittedFins?: boolean;
   withMotors: boolean;
   omittedMotors?: readonly string[];
   unresolvedMotors?: readonly string[];
@@ -69,6 +71,7 @@ export function dataHeaderLines(d: ExportData): string[] {
       }
     }
   }
+  if (d.omittedFins) lines.push(FIN_DRAWING_OMISSION_NOTE);
   lines.push(`MMRocket Sim v${d.appVersion} — ${new Date().toISOString().slice(0, 10)}`);
   return lines;
 }

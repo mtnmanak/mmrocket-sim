@@ -55,13 +55,13 @@ describe('a printable solid must actually be a solid', () => {
     expect(await componentSolid(nose({ thickness: -1 }), ctx)).toBeNull();
   });
 
-  it('never returns the self-intersected volume a negative shoulder wall used to give', async () => {
+  it('omits a negative shoulder wall before it can self-intersect the profile', async () => {
     const part = nose({ shoulderLength: 0.02, shoulderRadius: 0.024, shoulderThickness: -0.005 });
     const loop = componentLoop(part, ctx)!;
     expect(loop).not.toBeNull();
-    expect(loop.loop).not.toEqual(componentLoop(nose(), ctx)!.loop);
+    expect(loop.loop).toEqual(componentLoop(nose(), ctx)!.loop);
     const got = await componentSolid(part, ctx);
-    const clamped = await componentSolid(nose({ shoulderLength: 0.02, shoulderRadius: 0.024, shoulderThickness: 0 }), ctx);
+    const clamped = await componentSolid(nose(), ctx);
     expect(got).not.toBeNull();
     expect(clamped).not.toBeNull();
     expect(solidVolume(got!.mesh)).toBeGreaterThan(0);

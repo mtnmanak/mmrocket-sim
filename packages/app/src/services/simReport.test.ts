@@ -1,7 +1,7 @@
 import { probeFlight, testMotor, testResolution } from './autoDelay.testSupport.js';
 import { delayMountsOf, solveAutoDelays } from './autoDelaySolver.js';
 import { describe, expect, it, vi } from 'vitest';
-import type { FlightResult, FlightSeries, RocketTree, StaticInfo } from '@online-openrocket/engine';
+import type { ComponentNode, FlightResult, FlightSeries, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import {
   launchGuideExplanation, buildSimRun, commentLevelsAlign, commentsOf, conditionsKeyOf, extractLandingDrift, extractMaxRollRate,
   formatRunLabel, formatStability, openingVerdict, deploymentVerdict, deploymentRole, openingPolicy,
@@ -2035,6 +2035,17 @@ describe('dual deployment attribution', () => {
       const said = withCd(9.0).comments ?? '';
       expect(said).toMatch(/drag coefficient of 2\.20/);
       expect(said).not.toMatch(/automatic value/);
+    });
+
+    it('S4a-b6 names the automatic streamer coefficient in the deployment and landing report', () => {
+      const streamer: ComponentNode = { type: 'streamer', name: 'Main' };
+      const run = buildSimRun({
+        result: dualDeployResult(19.5, 9), info, motor,
+        launch: DEFAULT_CONDITIONS, rocketName: 'Streamer recovery', execMs: 1,
+        flownRecovery: flownRecoveryDevices({ components: [streamer] }),
+      });
+      expect(run.deployments[1]).toMatchObject({ device: 'Main', cd: expect.closeTo(0.089, 3), cdAutomatic: true });
+      expect(run.comments).toMatch(/drag coefficient of 0\.09, calculated from the streamer’s strip length and material/);
     });
 
     it('reports the Cd of a device whose name is also a prototype key', () => {

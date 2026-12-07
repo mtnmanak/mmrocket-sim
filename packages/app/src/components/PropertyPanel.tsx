@@ -58,7 +58,9 @@ const RESOLVE_SELECT: Record<string, (n: ComponentNode) => string | undefined> =
   fairingAftShape: (n) => shroudEnds(n).aft,
 };
 import { shapeUsesParameter } from '../tree/shapeProfile.js';
-import { centeringRingBore, componentSolid, finPrintShape, ringOuterRadius, unusableStatedRingBore, UNUSABLE_RING_BORE_NOTE, type FinPrintFallback } from '../tree/solidMesh.js';
+import { centeringRingBore, componentLoop, componentSolid, finPrintShape, hasPrintableRevolvedVolume,
+  NO_PRINTABLE_VOLUME_NOTE, ringOuterRadius, TOUCHING_FIN_LOBES_NOTE, unusableStatedRingBore,
+  UNUSABLE_RING_BORE_NOTE, type FinPrintFallback, type FinPrintShape } from '../tree/solidMesh.js';
 import { finSectionLaw, type FinSectionLaw } from '../tree/finSection.js';
 import { finSectionFlatReason } from '../tree/finChords.js';
 import { finOutlineProblem } from '../tree/finOutline.js';
@@ -589,23 +591,18 @@ const PRINT_FALLBACK_WHY: Record<FinPrintFallback, string> = {
  * What the per-part 🖨 STL of a planar fin set holds (N062 §3–4): the hint
  * under the button. finPrintShape is the print path's own answer, so the
  * words follow what the file holds — no file at all, the section, the flat
- * prism, or the flat prism as a stated fallback — and the tab is named only
- * when the fin has one. Memoised: it builds the fin's mesh.
+ * prism, the flat prism as a stated fallback, or an export refusal. The tab
+ * is named only when the fin has one.
  */
-function FinPrintScope({ tree, node, lengthSym }: { tree: RocketTree; node: ComponentNode; lengthSym: string }) {
-  const { shape, tab } = useMemo(() => {
-    const ctx = solidContextFor(tree, node);
-    const printed = finPrintShape(node, ctx);
-    return {
-      shape: printed,
-      tab: printed.kind === 'shaped' ? printed.tab : finTabSpan(node, finRootChord(node), ctx.tabMaxDepth) !== null,
-    };
-  }, [tree, node]);
+function FinPrintScope({ node, lengthSym, shape, tab }: {
+  node: ComponentNode; lengthSym: string; shape: FinPrintShape; tab: boolean;
+}) {
   const fillets = typeof node['filletRadius'] === 'number' && Number.isFinite(node['filletRadius']) && node['filletRadius'] > 0;
   const withTab = tab ? ' with its tab' : '';
   if (shape.kind === 'refused') {
     const omitted = finMeshOmissionNotice(node);
     if (omitted) return <p className="hint fin-print-scope">{omitted}</p>;
+    if (shape.reason === 'touching-lobes') return <p className="hint fin-print-scope">{TOUCHING_FIN_LOBES_NOTE}</p>;
     return (
       <p className="hint fin-print-scope">
         <strong>This fin cannot be exported as an STL</strong>: its outline crosses itself or encloses no area, so
@@ -658,7 +655,7 @@ const CROSS_SECTION_LABEL: Readonly<Record<string, string>> = { rounded: 'Rounde
 /**
  * Beside the Cross section select (N062 §2, never silent):
  *  - a rounded or airfoil FREEFORM fin with no single chord at some height —
- *    as typed, or as seated on the body — is drawn and printed as the flat
+ *    as typed, or as seated on the body — is drawn as a flat
  *    prism. tree/finChords.ts's finSectionFlatReason is the ONE predicate the
  *    3D view and the print ask, on the seat solidContextFor gives (the one
  *    pieces.ts draws).
@@ -686,7 +683,7 @@ function FinSectionNotes({ tree, node }: { tree: RocketTree; node: ComponentNode
         <p className="hint fin-section-flat">
           {flat === 'seated' ? 'As seated on the body, this outline' : 'This outline'} crosses some horizontal line more
           than twice, so the 3D view and the OBJ, GLB and shell STL draw these fins as flat prisms, without
-          their {cross === 'rounded' ? 'rounded' : 'airfoil'} section; the 🖨 STL prints them flat too.
+          their {cross === 'rounded' ? 'rounded' : 'airfoil'} section.
           The flight uses the section either way.
         </p>
       )}
@@ -976,12 +973,23 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
     && solidContextFor(tree, node).parentInnerRadius === 0, [tree, node]);
   const noBoreNote = 'The parent has no bore at this position, so the app cannot size this part. '
     + 'No cut or print file can be made from an automatic diameter here. Move the part to a hollow section or fabricate it separately using measured dimensions.';
+  const offAxisRingNote = 'The app cannot lay out this mount’s holes because one centred opening would not fit. Lay out the holes by hand.'
+    + (numOpt(node, 'innerRadius') !== undefined ? ' The ring’s stated ID cannot place off-axis holes.' : '');
   const offer = useMemo(
     () => (PRINTABLE.has(node.type)
       ? printOffer(node, solidContextFor(tree, node), toPrinterVolume(printer), printerName(printer), prefs.units)
       : null),
     [tree, node, printer, prefs.units],
   );
+  const finPrint = useMemo(() => {
+    if (!node.type.endsWith('finset') || node.type === 'tubefinset') return null;
+    const ctx = solidContextFor(tree, node);
+    const shape = finPrintShape(node, ctx);
+    return {
+      shape,
+      tab: shape.kind === 'shaped' ? shape.tab : finTabSpan(node, finRootChord(node), ctx.tabMaxDepth) !== null,
+    };
+  }, [tree, node]);
 
   const lengthSym = prefs.units.length;
   const lenToUi = (si: number) => Number(siToUi('length', lengthSym, si).toFixed(6));
@@ -1538,7 +1546,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                     ? ctx.mountOuterRadius !== undefined
                       ? "No DXF: a tube held in a coupler is wider than the ring's direct mount tube. The app cannot lay out the holes for this ring. Lay out the holes by hand before cutting."
                       : "No DXF: a tube held in a coupler is wider than this ring's hole. The tube cannot pass through it. Check the tube and hole dimensions before cutting."
-                    : 'The app cannot lay out this mount’s holes; one centred opening would not fit. Lay out the holes by hand. The ring’s stated ID cannot place off-axis holes.'
+                    : offAxisRingNote
                   : noParentBore ? noBoreNote
                   : node.type.endsWith('finset')
                   ? 'This fin outline crosses itself or encloses no area — fix the '
@@ -1560,7 +1568,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           <button className="file-btn" style={{ marginTop: 6, width: '100%' }}
             title={offer?.kind === 'split'
               ? 'This part is taller than your printer, so it exports as a ZIP: one STL per segment plus a README with the print orientation, the glue, and the shrinkage rule that decides whether the halves fit each other. Each cut adds a tapered spigot and a flat land — the land sets the assembled length, so nothing is lost at the joint.'
-              : `Watertight solid STL in millimetres, ready to slice. Hollow noses/transitions include shoulders and end caps at your wall thickness; fin sets export ONE fin with its tab — a rounded or airfoil fin carries its cross-section with sharp edges thickened to a printable ${noticeQuantity('length', 0.0004, prefs.units)} and a flat tab, except that an outline with more than one chord at some height (a W or hook, as drawn or as seated on the body), a step in its leading or trailing edge, or stock no thicker than ${noticeQuantity('length', 0.0004, prefs.units)} prints as the flat prism, as the note under this button says; a square fin is a flat prism, and neither bakes in cant or prints root fillets; rings, bulkheads and couplers take their own stated diameter, else the bore of the tube, coupler, nose or transition they sit in (a warning appears under this button when neither can be found). Verify fit before a long print.`}
+              : finPrint?.shape.kind === 'refused' && finPrint.shape.reason === 'touching-lobes'
+                ? TOUCHING_FIN_LOBES_NOTE
+                : `Watertight solid STL in millimetres, ready to slice. Hollow noses/transitions include shoulders and end caps at your wall thickness (one with no usable shoulder wall is left out, as the note under this button says); fin sets export ONE fin with its tab — a rounded or airfoil fin carries its cross-section with sharp edges thickened to a printable ${noticeQuantity('length', 0.0004, prefs.units)} and a flat tab, except that a printable outline with more than one chord at some height (a W or hook, as drawn or as seated on the body), a step in its leading or trailing edge, or stock no thicker than ${noticeQuantity('length', 0.0004, prefs.units)} prints as the flat prism, as the note under this button says; a square fin is a flat prism, and neither bakes in cant or prints root fillets; rings, bulkheads and couplers take their own stated diameter, else the bore of the tube, coupler, nose or transition they sit in (a warning appears under this button when neither can be found). Verify fit before a long print.`}
             // eslint-disable-next-line @typescript-eslint/no-misused-promises -- every await is inside the try below, whose catch reports into exportNote, so the promise React drops cannot reject
             onClick={async () => {
               const setExportNote = beginExport();
@@ -1591,17 +1601,21 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   // unusable as well as for a type that is not printable, and a
                   // button that silently does nothing reads as a broken button.
                   if (!solid) {
+                    const loop = componentLoop(node, ctx);
+                    const fin = finPrintShape(node, ctx);
                     setExportNote(unusableStatedRingBore(node, ctx) ? UNUSABLE_RING_BORE_NOTE
                       : node.type === 'centeringring' && centeringRingBore(node, ctx, ringOuterRadius(node, ctx).r) === null
                       ? ctx.mountCouplerTooWide
                         ? ctx.mountOuterRadius !== undefined
                           ? "No STL: a tube held in a coupler is wider than the ring's direct mount tube. The app cannot lay out the holes for this ring. Lay out the holes by hand before printing."
                           : "No STL: a tube held in a coupler is wider than this ring's hole. The tube cannot pass through it. Check the tube and hole dimensions before printing."
-                        : 'The app cannot lay out this mount’s holes; one centred opening would not fit. Lay out the holes by hand. The ring’s stated ID cannot place off-axis holes.'
+                        : offAxisRingNote
                       : noParentBore ? noBoreNote
                       : node.type === 'tubefinset' && numOpt(node, 'outerRadius') === 0
                       ? `This tube-fin set has an Outer ${prefs.radiusMode} of 0, so there is nothing to print — `
                         + `clear the field for automatic sizing or enter a ${prefs.radiusMode}.`
+                      : loop && !hasPrintableRevolvedVolume(loop.loop) ? NO_PRINTABLE_VOLUME_NOTE
+                      : fin.kind === 'refused' && fin.reason === 'touching-lobes' ? TOUCHING_FIN_LOBES_NOTE
                       : node.type.endsWith('finset') && node.type !== 'tubefinset'
                       ? 'This fin outline crosses itself or encloses no area — fix the '
                         + 'fin points before exporting.'
@@ -1631,10 +1645,10 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           )}
           {/* What the fin print holds sits WITH the export choice, readable,
               not only in the button's tooltip (D7 §5, P11): the section it
-              carries and its printable edge, or — when the section cannot be
-              printed — that it is the flat prism, and why (N062 §3). */}
-          {node.type.endsWith('finset') && node.type !== 'tubefinset' && (
-            <FinPrintScope tree={tree} node={node} lengthSym={lengthSym} />
+              carries and its printable edge, the flat-prism fallback, or the
+              reason the export was refused (N062 §3). */}
+          {finPrint && (
+            <FinPrintScope node={node} lengthSym={lengthSym} {...finPrint} />
           )}
           {/* Always mounted (audit 2026-09-22): an alert inserted with its text
               already in place is announced unreliably. */}

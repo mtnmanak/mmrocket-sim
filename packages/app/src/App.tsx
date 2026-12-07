@@ -3305,9 +3305,13 @@ export function App() {
     }
   };
 
-  const geometryExportFailure = (e: unknown) => isChunkLoadError(e)
-    ? `The export code could not be downloaded. ${CHUNK_LOAD_GUIDANCE}`
-    : noteText(e instanceof Error ? e.message : String(e));
+  const geometryExportFailure = (e: unknown) => {
+    if (isChunkLoadError(e)) return `The export code could not be downloaded. ${CHUNK_LOAD_GUIDANCE}`;
+    const message = noteText(e instanceof Error ? e.message : String(e));
+    return message.startsWith('Nothing to export —')
+      ? [message, ...meshExportNotes(tree, prefs.units)].join(' ')
+      : message;
+  };
 
   const onSaveGlb = async () => {
     const generation = documentGeneration.current;

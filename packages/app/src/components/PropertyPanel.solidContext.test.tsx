@@ -191,7 +191,7 @@ it.each([undefined, 0.01])('reports an empty ring STL without blaming mount hole
   const button = [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.title.startsWith('Watertight solid STL'))!;
   await act(async () => button.click());
   expect(made).not.toHaveBeenCalled();
-  expect(host.textContent).toContain('Nothing to export for this component.');
+  expect(host.querySelector('.print-note.message-danger')?.textContent).toContain('too little solid material');
   expect(host.textContent).not.toContain('cannot lay out');
 });
 

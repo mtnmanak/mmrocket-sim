@@ -7,6 +7,7 @@ import { tubeFinRadius } from './tubefins.js';
 import { assemblyInstanceCount, finCountOf, lineInstanceCount } from './counts.js';
 import { isAssembly, resolveAssemblyRadius, ringInstanceOffsets } from './assembly.js';
 import { isConformal, shroudHalfWidth } from './shroud.js';
+import { oversizedFinOutline } from './finOutline.js';
 import { finOnMount, flatMount, type MountSurface } from './finRoot.js';
 import { kernelNum } from './kernelDefaults.js';
 import { axialLength, axialStart } from './position.js';
@@ -138,6 +139,7 @@ export function aftLayout(
     for (const child of parent.children ?? []) {
       if (child.id && hidden.has(child.id)) continue;
       const t = child.type;
+      if (oversizedFinOutline(child)) continue;
       if (!hasSurfaceSize(child) || (t.endsWith('finset') && !isFinSet(child, parent))) continue;
       if (isAssembly(t)) {
         const podRadius = resolveAssemblyRadius(child, pRadius);
@@ -182,13 +184,16 @@ export function aftLayout(
         // that has to place the shroud honestly.
         const wid = num(child, 'width', 0.025);
         const hgt = num(child, 'height', 0.02);
+        const conformal = isConformal(child);
+        const halfWidth = shroudHalfWidth(pRadius, wid, conformal);
+        if (!(halfWidth > 0)) continue;
         outer.push({
           key: keyFor(child), kind: 'shroud', y: cy, z: cz, angle: num(child, 'angleOffset', 0) + frameRoll,
-          baseR: pRadius, height: hgt, width: wid, conformal: isConformal(child),
+          baseR: pRadius, height: hgt, width: wid, conformal,
           fill: colorOf(child, '#c8c5be'), stroke: '#7a786f',
           title: nameOr(child, 'Camera shroud'),
         });
-        reach(cy, cz, Math.hypot(pRadius + hgt, shroudHalfWidth(pRadius, wid, isConformal(child))));
+        reach(cy, cz, Math.hypot(pRadius + hgt, halfWidth));
       } else if ((t as string) === 'protuberance') {
         // A drag bump, end-on: the frontal box it IS aerodynamically, `width`
         // across and `height` off the surface — the same box the 3D view

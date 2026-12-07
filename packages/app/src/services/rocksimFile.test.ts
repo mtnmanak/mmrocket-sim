@@ -315,6 +315,24 @@ describe('FA1 RockSim fin planform clearance', () => {
     expect(noteFlags(result.notes).map(n => n.kind)).toContain('I21.fin-rotated');
   });
 
+  it('S4b-b6 keeps the imported rotations of overlapping three-fin sets on a zero-power flare', () => {
+    const fin = (name: string, xb: number) => `<FinSet><Name>${name}</Name><ShapeCode>0</ShapeCode>
+      <FinCount>3</FinCount><RootChord>40</RootChord><TipChord>15</TipChord><SweepDistance>10</SweepDistance>
+      <SemiSpan>10</SemiSpan><Thickness>3</Thickness><Xb>${xb}</Xb><LocationMode>0</LocationMode>
+      <RadialAngle>0</RadialAngle></FinSet>`;
+    const xml = `<RockSimDocument><DesignInformation><RocketDesign>
+      <Name>Clipped flare</Name><StageCount>1</StageCount><Stage3Parts>
+      <Transition><Len>100</Len><FrontDia>30</FrontDia><RearDia>60</RearDia>
+      <ShapeCode>4</ShapeCode><ShapeParameter>0</ShapeParameter>
+      <AttachedParts>${fin('Front fins', 0)}${fin('Rear fins', 10)}</AttachedParts></Transition>
+      </Stage3Parts><Stage2Parts/><Stage1Parts/></RocketDesign></DesignInformation></RockSimDocument>`;
+    const result = importRkt(xml);
+    const sets = fins(result.tree.components);
+    expect(sets.map(n => n.name)).toEqual(['Front fins', 'Rear fins']);
+    expect(sets.map(n => n['rotation'] ?? 0)).toEqual([0, 0]);
+    expect(noteFlags(result.notes).map(n => n.kind)).not.toContain('I21.fin-rotated');
+  });
+
   it('still interleaves a straight fin that passes through a tube fin at the same station', () => {
     const tube = `<TubeFinSet><Name>Tubes</Name><TubeCount>6</TubeCount><OD>50</OD><ID>48</ID>
       <Len>245</Len><Xb>13</Xb><LocationMode>2</LocationMode><RadialAngle>0</RadialAngle></TubeFinSet>`;
@@ -3748,6 +3766,19 @@ describe('.rkt export sizes an automatic ring as the kernel flies it', () => {
   const ring = (xml: string, name: string) => (xml.match(/<Ring>[\s\S]*?<\/Ring>/g) ?? [])
     .find((b) => b.includes(`<Name>${name}</Name>`))!;
   const mm = (block: string, tag: string) => Number(new RegExp(`<${tag}>([^<]*)</${tag}>`).exec(block)![1]);
+
+  it('S4b-b6 exports and reopens the 56 mm automatic ring bore fit at a clipped Power-0 flare’s fore face', () => {
+    const components: ComponentNode[] = [{ type: 'stage', id: 's', children: [
+      { type: 'transition', id: 't', name: 'Flare', shape: 'power', shapeParameter: 0, clipped: true,
+        length: 0.1, foreRadius: 0.015, aftRadius: 0.03, thickness: 0.002,
+        children: [{ type: 'centeringring', id: 'cr', name: 'Fore ring', length: 0.003,
+          position: { method: 'top', offset: 0 } }] },
+    ] }];
+    const xml = exportRkt({ name: 'R', tree: { name: 'R', components } });
+    expect(mm(ring(xml, 'Fore ring'), 'OD')).toBeCloseTo(56, 9);
+    const reopened = flatten(importRkt(xml).tree.components).find(n => n.name === 'Fore ring')!;
+    expect(reopened['outerRadius']).toBeCloseTo(0.028, 12);
+  });
 
   it('writes a centering ring\'s ID from the inner tube it overlaps, as CenteringRing.getInnerRadius does', () => {
     const xml = exportRkt(design());

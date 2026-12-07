@@ -54,15 +54,15 @@ const cases = [
   { name: 'tab inside lobe', tab: { tabLength: 0.025, tabOffset: 0.01 }, loops: 1 },
   { name: 'tab past lobe', tab: { tabLength: 0.04, tabOffset: 0.035 }, loops: 1 },
   { name: 'separate tab', tab: { tabLength: 0.01, tabOffset: 0.065 }, loops: 2 },
-  { name: 'two lobes', tab: {}, loops: 2, multiple: true },
+  { name: 'two touching lobes', tab: {}, loops: 2, multiple: true, touching: true },
   { name: 'tab joining lobes', tab: { tabLength: 0.04, tabOffset: 0.02 }, loops: 1, multiple: true },
 ];
 
 for (const shape of ['conical', 'ogive']) {
   // N062: a square section is the flat prism, whose volume is exact; a rounded
   // or airfoil one prints its cross-section (shaped below), except where a
-  // horizontal line crosses the outline more than twice — the two-lobe M — which
-  // keeps the flat prism and says so.
+  // horizontal line crosses the outline more than twice. The tab can join the
+  // lobes into a printable flat prism. The tabless lobes touch only at an edge.
   for (const crossSection of ['square', 'rounded', 'airfoil']) {
     for (const scenario of cases) {
       const fin: ComponentNode = { id: 'f', type: 'freeformfinset', crossSection, thickness: 0.003,
@@ -75,8 +75,14 @@ for (const shape of ['conical', 'ogive']) {
       const ctx = solidContextFor(tree, fin);
       const name = `S4b-1 rising ${shape}/${crossSection}, ${scenario.name}`;
 
-      it(`${name}: prints a watertight positive-volume STL`, async () => {
+      const stlExpectation = scenario.touching ? 'refuses the shared STL edge' : 'prints a watertight positive-volume STL';
+      it(`${name}: ${stlExpectation}`, async () => {
         const solid = await componentSolid(fin, ctx);
+        if (scenario.touching) {
+          expect(solid).toBeNull();
+          expect(finPrintShape(fin, ctx)).toEqual({ kind: 'refused', reason: 'touching-lobes' });
+          return;
+        }
         expect(solid).not.toBeNull();
         expect(isWatertight(solid!.mesh)).toBe(true);
         expect(solidVolume(solid!.mesh)).toBeGreaterThan(0);

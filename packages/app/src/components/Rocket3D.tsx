@@ -4,6 +4,7 @@ import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { buildPieces, isShellPiece, pieceMaterial, type MotorDims, type Piece } from '../tree/pieces.js';
+import { FIN_DRAWING_OMISSION_NOTE, hasOversizedFinOutline } from '../tree/finOutline.js';
 import {
   downloadImage, IMAGE_FORMAT_EXT, snapshotWithHeader,
   type ExportData, type ImageFormat,
@@ -479,7 +480,8 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, b
   const { prefs, editPrefs } = usePrefs();
   const markers = markerVisibility(prefs.markers3d);
   const { pieces, totalLen, maxR, zeroLengthShrouds } = useMemo(() => buildPieces(tree, motors, hiddenIds), [tree, motors, hiddenIds]);
-  const exportInput = useMemo(() => ({ pieces, exportData }), [pieces, exportData]);
+  const omittedFins = useMemo(() => hasOversizedFinOutline(tree.components), [tree]);
+  const exportInput = useMemo(() => ({ pieces, exportData, omittedFins }), [pieces, exportData, omittedFins]);
   const startLocalExport = useExportAttempt(exportInput);
   const beginExport = beginExportFeedback ?? (() => {
     const current = startLocalExport();
@@ -553,7 +555,7 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, b
         st.gl.setPixelRatio(1);
         st.gl.setSize(widthPx, outH, false);
         st.gl.render(st.scene, cam);
-        encoding = snapshotWithHeader(el, { ...exportData, spanM: shellCrossSpan(pieces) }, format);
+        encoding = snapshotWithHeader(el, { ...exportData, spanM: shellCrossSpan(pieces), omittedFins }, format);
       } finally {
         if (figures && figuresVisible !== undefined) figures.visible = figuresVisible;
         st.gl.setPixelRatio(pr);
@@ -775,10 +777,13 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, b
         <OrbitControls ref={attachControls} target={initialTarget.current} enableDamping dampingFactor={0.1}
           minDistance={camDist * 0.12} maxDistance={camDist * 5} />
       </Canvas>
-      <div role="status" style={{ position: 'absolute', bottom: 8, left: 8, right: 8, zIndex: 2, maxHeight: '35%', overflowY: 'auto' }}>
+      <div role="status" style={{ position: 'absolute', bottom: 8, left: 8, right: 8, zIndex: 2, maxHeight: '35%', overflowY: 'auto', pointerEvents: zeroLengthShrouds.size > 0 ? undefined : 'none' }}>
         {zeroLengthShrouds.size > 0 && <Note as="p" tier="caution" className="hint" style={{ margin: 0 }}>
           {Array.from(zeroLengthShrouds, shroudLengthOmissionNotice).join(' ')}
         </Note>}
+        {omittedFins && <p className="hint" style={{ margin: 0, textAlign: 'center', pointerEvents: 'none' }}>
+          {FIN_DRAWING_OMISSION_NOTE}
+        </p>}
       </div>
       <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: '4px 0 0', textAlign: 'center' }}>
         drag to rotate · scroll to zoom · focus view: arrows rotate · Shift + arrows pan · + / − zoom

@@ -2,6 +2,15 @@ import { expect, it } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { meshExportNotes, shroudWidthNotice } from './meshExportNotes.js';
 import { IMPERIAL_UNITS } from '../prefs/units.js';
+import { buildPieces } from '../tree/pieces.js';
+
+it.each([true, false])('S4a-8 omits a collapsed shroud and discloses it (conformal=%s)', conformal => {
+  const shroud: ComponentNode = { type: 'fairing', name: 'Camera', length: 0.08,
+    width: 0.025, height: 0.02, conformal };
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.2, outerRadius: 0, children: [shroud] }] };
+  expect.soft(buildPieces(tree).pieces).toHaveLength(0);
+  expect(meshExportNotes(tree)[0]).toMatch(/omitted.*no usable width/i);
+});
 
 it('discloses a zero-length shroud omitted from the view and shell exports', () => {
   const tree: RocketTree = { components: [{ type: 'bodytube', outerRadius: 0.027, children: [

@@ -37,6 +37,7 @@ it.each([5_001, 140_001])('omits a retained %i-point fin from both the side fram
   const tree = rocket([{ id: 'oversized', type: 'freeformfinset', points }]);
   expect.soft(schematicFrame(tree, FRAME)).toEqual(schematicFrame(rocket([]), FRAME));
   const layout = layoutSchematic(tree, { scale: 1000, cy: 100, x0: 0, roll: 0.4, idPrefix: 't' });
+  expect(layout.extents.has('oversized')).toBe(false);
   expect(layout.shapes.some(s => s.key.startsWith('oversized:'))).toBe(false);
   expect(points).toHaveLength(length);
 });
@@ -437,4 +438,19 @@ describe('parts, grips and extents', () => {
     expect(lug.part).toBeUndefined();
     expect(a.grips.size).toBe(0);
   });
+});
+
+it('does not fit the frame to a pod shroud the drawing omits for its zero-radius tube (W3I merge review)', () => {
+  const pod = (withShroud: boolean) => rocket([{
+    id: 'thin-pod', type: 'podset', radiusOffset: 0.025, position: { method: 'top', offset: 0 },
+    children: [{ id: 'thin-tube', type: 'bodytube', length: 0.01, outerRadius: 0, children: withShroud ? [{
+      id: 'omitted-shroud', type: 'fairing', length: 0.08, width: 0.02, height: 0.01,
+      position: { method: 'top', offset: 0.7 },
+    }] : [] }],
+  }]);
+  const without = lay(pod(false));
+  const withShroud = lay(pod(true));
+  expect(withShroud.l.extents.has('omitted-shroud')).toBe(false);
+  expect(withShroud.f.axialLen).toBeCloseTo(without.f.axialLen, 12);
+  expect(withShroud.f.scale).toBeCloseTo(without.f.scale, 12);
 });

@@ -1,6 +1,7 @@
 import { guideToPx, pxToGuide, type GuideAxis } from '../services/rulerGuides.js';
 import { caliperReadout, schematicSnapTargets, snapCaliperPoint, type CaliperPoint } from '../services/schematicCaliper.js';
 import { createElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { FIN_DRAWING_OMISSION_NOTE, hasOversizedFinOutline } from '../tree/finOutline.js';
 import type { ComponentNode, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { arrowPan, releasedDuring, startsGesture, wheelNotches } from '../chartPanZoom.js';
 import {
@@ -257,7 +258,10 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
   const axial = useAxialDrag({ tree, onPatchNode, svgRef, frame: committedFrame, zoom: zoom.k });
   const { frame, isActive: axialDragActive } = axial;
   const { w, h, gutX, gutY, scale, vHalf, naturalH } = frame;
+  const omittedFins = useMemo(() => hasOversizedFinOutline(tree.components), [tree]);
   const drawingH = h - bottomReserve;
+  const drawingCx = (gutX + w) / 2;
+  const drawingCy = (gutY + drawingH) / 2;
   const ctx = { scale, cy: frame.cy, x0: frame.x0 };
 
   // Report the natural height to the hero stage (fit-to-content, v0.076).
@@ -451,8 +455,8 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
     if (axialDragActive()) return z;
     const k = Math.min(12, Math.max(1, z.k * f));
     if (k === z.k) return z;
-    const ax = (gutX + w) / 2;
-    const ay = (gutY + h) / 2;
+    const ax = drawingCx;
+    const ay = drawingCy;
     const mx = (ax - z.x) / z.k;
     const my = (ay - z.y) / z.k;
     return k === 1 ? { k: 1, x: 0, y: 0 } : { k, x: ax - mx * k, y: ay - my * k };
@@ -891,6 +895,10 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
           {caliper.points.length < 2 && <path d={`M ${guideToPx(guideView, 'x', caliper.cursor.x) - 6} ${guideToPx(guideView, 'y', caliper.cursor.y)} h 12 m -6 -6 v 12`} fill="none" />}
         </g>}
       </svg>
+      {/* Overlaid, as in the 3D view: after a full-height <svg> a flow note is
+          clipped by the hero stage (agy W3I r3). */}
+      {omittedFins && <p className="hint schematic-omission-note" style={{ position: 'absolute', top: 4, insetInline: 8, margin: 0,
+        textAlign: 'center', pointerEvents: 'none', background: 'var(--surface-1)' }}>{FIN_DRAWING_OMISSION_NOTE}</p>}
       {(walls || measuring) && <div className="schematic-tool-notes" style={{ left: rollW, bottom: rollBar }}>
         {walls && <span>Schematic cutaway · wall bands show thickness</span>}
         {measuring && caliper && <>
@@ -921,7 +929,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
           onClick={() => {
             setHoverId(null);
             setCaliper(measuring ? null : { tree, roll, points: [], cursor: {
-              x: pxToGuide(guideView, 'x', (gutX + w) / 2), y: pxToGuide(guideView, 'y', (gutY + h) / 2),
+              x: pxToGuide(guideView, 'x', drawingCx), y: pxToGuide(guideView, 'y', drawingCy),
             } });
             svgRef.current?.focus();
           }}>{measuring ? 'Clear caliper' : 'Caliper'}</button>
@@ -933,7 +941,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
                 if (!svgRef.current) return;
                 const reportFailure = beginExport();
                 try {
-                  const data = { ...exportData, spanM: layout.projectedSpanM };
+                  const data = { ...exportData, spanM: layout.projectedSpanM, omittedFins };
                   // safeName, not an inline copy of its regex: the copy had no
                   // fallback, so a design named in Cyrillic saved "_-2d.svg"
                   // (audit 2026-09-22).
@@ -952,7 +960,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
                 const reportFailure = beginExport();
                 const receiveFallback = captureExportDownloadFallback();
                 try {
-                  const data = { ...exportData, spanM: layout.projectedSpanM };
+                  const data = { ...exportData, spanM: layout.projectedSpanM, omittedFins };
                   const svg = schematicSvg(svgRef.current, scale, w, h, data);
                   await downloadImage(await svgToImage(svg, widthPx, format),
                     `${safeName(data.name)}-2d.${IMAGE_FORMAT_EXT[format]}`, receiveFallback);
@@ -1004,7 +1012,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
           <button key={axis} className="file-btn" aria-label={axis === 'x' ? 'Add station guide' : 'Add offset guide'}
             title="Add a measuring guide; arrows move it, Delete removes it"
             onClick={() => {
-              const centre = axis === 'x' ? (gutX + w) / 2 : (gutY + h) / 2;
+              const centre = axis === 'x' ? drawingCx : drawingCy;
               guideFocus.current = guides.add(axis, pxToGuide(guideView, axis, centre));
             }}>+ {axis === 'x' ? 'Station' : 'Offset'}</button>
         ))}

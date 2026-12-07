@@ -21,6 +21,13 @@ it('reports stations for a retained oversized outline without spreading its poin
   expect(station.node).toBe(fin);
   expect(station.end - station.start).toBeCloseTo(0.12, 12);
 });
+
+it('S4b-2 measures retained points without an argument spread', () => {
+  const points = Array.from({ length: 130_000 }, () => [0.03, 0]);
+  points[12] = [-0.05, 0];
+  points[points.length - 1] = [0.12, 0];
+  expect(drawnSpan({ type: 'freeformfinset', points })).toEqual([-0.05, 0.12]);
+});
 import { engineTree, findNode, makeNode } from './treeModel.js';
 
 /**

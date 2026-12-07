@@ -29,7 +29,10 @@
  */
 import type { ComponentNode } from '@online-openrocket/engine';
 import { INITIAL_UNITS, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
-import { collapseLoop, componentLoop, type SolidContext } from './solidMesh.js';
+import {
+  collapseLoop, componentLoop, hasPrintableRevolvedVolume, NO_PRINTABLE_VOLUME_NOTE, revolvedVolume, type SolidContext,
+} from './solidMesh.js';
+export { revolvedVolume } from './solidMesh.js';
 
 const EPS = 1e-9;
 
@@ -109,6 +112,15 @@ const DEFAULT_MAX_SEGMENTS = 6;
 /** Spigot wall: thin enough to stay stiff-but-printable, never thicker than the part's own. */
 const SPIGOT_WALL = 0.0016;
 const MIN_SPIGOT = 0.006;
+const STUB_RADIUS_RATIO = 0.35;
+const MIN_STUB_RADIUS = 0.001;
+const MAX_STUB_RADIUS = 0.008;
+const SOCKET_CHAMFER_RATIO = 0.25;
+const MAX_SOCKET_CHAMFER = 0.0005;
+const MIN_SOCKET_SKIN = 0.001;
+
+const solidStubRadius = (outer: number) => Math.min(STUB_RADIUS_RATIO * outer, MAX_STUB_RADIUS);
+const solidSocketChamfer = (stubRadius: number) => Math.min(SOCKET_CHAMFER_RATIO * stubRadius, MAX_SOCKET_CHAMFER);
 
 /**
  * The overhang a slicer can bridge unsupported, measured from vertical. This
@@ -396,25 +408,6 @@ function maxOuterSlope(
 }
 
 /**
- * Exact volume of the solid a closed (x, r) loop sweeps about +X (m^3).
- *
- * Each edge sweeps a truncated cone, so the loop integral pi * §r^2 dx has the
- * closed form below and needs no mesh: it is the same number solidVolume()
- * reports in the limit of infinitely many facets, and printPack.ts uses it to
- * price the joints without revolving anything.
- */
-export function revolvedVolume(loop: ReadonlyArray<[number, number]>): number {
-  let v = 0;
-  const n = loop.length;
-  for (let i = 0; i < n; i++) {
-    const [ax, ar] = loop[i]!;
-    const [bx, br] = loop[(i + 1) % n]!;
-    v += (bx - ax) * (ar * ar + ar * br + br * br);
-  }
-  return Math.abs((Math.PI * v) / 3);
-}
-
-/**
  * Radii where the loop crosses the plane x = c, ascending.
  *
  * This is the whole legality test for a cut plane. A plain wall gives exactly
@@ -641,8 +634,8 @@ export function splitBodyLoop(
       // Constraint: a solid part has no bore, so there is nowhere to put an
       // internal spigot. Fall back to an on-axis stub and a matching socket —
       // the same land-is-the-datum joint, just registered on the axis.
-      const rs = Math.min(0.35 * outer, 0.008);
-      if (rs < 0.001 || len < MIN_SPIGOT) {
+      const rs = solidStubRadius(outer);
+      if (rs < MIN_STUB_RADIUS || len < MIN_SPIGOT) {
         throw new SplitError(
           `The part is solid at ${dim(c)} and too small (Ø${dim(2 * outer, true)}) for an on-axis `
           + 'stub — print it whole, or hollow it out first.',
@@ -667,11 +660,11 @@ export function splitBodyLoop(
       // and gives squeezed-out epoxy a fillet to sit in instead of a wedge
       // that levers the land open. Check the skin along the socket as well
       // as at its mouth so the loop stays simple on a reducing solid.
-      const chamfer = Math.min(0.0005, 0.25 * rs);
+      const chamfer = solidSocketChamfer(rs);
       // Keep at least 1 mm of skin even around the widest (chamfered) socket.
       // Check every outer-profile breakpoint, not only the cut face: a solid
       // reducing transition can run out of skin before the blind socket ends.
-      const minOuter = rs + clearance + chamfer + 0.001;
+      const minOuter = rs + clearance + chamfer + MIN_SOCKET_SKIN;
       const xs = [...new Set([c, c + depth, ...src.map(([x]) => x)
         .filter(x => x > c && x < c + depth)])].sort((a, b) => a - b);
       let safeEnd = c;
@@ -724,7 +717,7 @@ export function splitBodyLoop(
         }
         if (cr[1]! < minOuter) {
           if (x === c) {
-            reason = `has too little material at the cut for this socket clearance and a ${dim(0.001)} wall`;
+            reason = `has too little material at the cut for this socket clearance and a ${dim(MIN_SOCKET_SKIN)} wall`;
             remedy = 'lower the joint clearance in Preferences → 3D printing, or print it whole';
           }
           break;
@@ -826,13 +819,8 @@ export interface ComponentSplit {
  * its fourth cut on 304.8 mm, the exact cone/shoulder boundary, and reported
  * "cannot be split" for a part that splits into five printable pieces.
  *
- * Two placements are tried, in order:
- *   - the even one, NUDGED: each cut is raised only as far as it must be and
- *     then capped, so a plan that was already legal comes back untouched
- *     (the named H2D/MK4S cases must not move);
- *   - pushed aft: every cut as late as it may go, which maximises reach and is
- *     the placement to beat when the legal window is the binding constraint.
- * Only if both fail for every piece count up to the cap do we refuse.
+ * The caller first tries the even placement, nudged into the legal window,
+ * followed by bounded alternatives within each cut's available span.
  *
  * `need` carries the tail: after cut i there are (n - i) pieces left and none
  * may exceed `span`, so the cut cannot sit fore of x1 - (n - i) * span. `cap`
@@ -841,7 +829,8 @@ export interface ComponentSplit {
  */
 function placeCuts(
   x0: number, x1: number, lo: number, hi: number,
-  n: number, span: number, finalSpan: number, minPiece: number, pushAft: boolean,
+  n: number, span: number, finalSpan: number, minPiece: number, fraction: number | null,
+  solidWindows: ReadonlyArray<[number, number]> = [],
 ): number[] | null {
   const cuts: number[] = [];
   let prev = x0;
@@ -850,11 +839,57 @@ function placeCuts(
     const need = Math.max(lo, prev + minPiece, x1 - (n - i - 1) * span - finalSpan);
     if (need > cap + EPS) return null;
     const even = x0 + ((x1 - x0) * i) / n;
-    cuts.push(pushAft ? cap : Math.min(Math.max(even, need), cap));
-    prev = cuts[i - 1]!;
+    let cut = fraction === null ? Math.min(Math.max(even, need), cap) : need + fraction * (cap - need);
+    let distance = Infinity;
+    for (const [start, end] of solidWindows) {
+      const lower = Math.max(need, start), upper = Math.min(cap, end);
+      if (lower > upper) continue;
+      const midpoint = (lower + upper) / 2;
+      if (Math.abs(midpoint - even) >= distance) continue;
+      cut = midpoint;
+      distance = Math.abs(midpoint - even);
+    }
+    cuts.push(cut);
+    prev = cut;
   }
   if (x1 - prev > finalSpan + EPS) return null;
   return cuts;
+}
+
+/** Candidate cuts where the profile can fit a stub and still back its socket. */
+function solidJointWindows(
+  loop: ReadonlyArray<[number, number]>, b0: number, b1: number, socketAllowance: number, clearance: number,
+): [number, number][] {
+  const stations = [...new Set([b0, b1, ...loop.map(([x]) => x).filter(x => x > b0 && x < b1)])]
+    .sort((a, b) => a - b);
+  const skinAndGap = MIN_SOCKET_SKIN + clearance;
+  // Solve outer >= stub + chamfer + clearance + skin. The stub and chamfer
+  // are proportional up to their caps, so the first of these thresholds to
+  // be met gives the smallest radius that can take the socket mouth.
+  const minOuter = Math.max(MIN_STUB_RADIUS / STUB_RADIUS_RATIO, Math.min(
+    skinAndGap / (1 - (1 + SOCKET_CHAMFER_RATIO) * STUB_RADIUS_RATIO),
+    (skinAndGap + MAX_SOCKET_CHAMFER) / (1 - STUB_RADIUS_RATIO),
+    skinAndGap + MAX_SOCKET_CHAMFER + MAX_STUB_RADIUS,
+  ));
+  const windows: [number, number][] = [];
+  for (let i = 1; i < stations.length; i++) {
+    const a = stations[i - 1]!, b = stations[i]!;
+    const fore = crossingsAt(loop, a), aft = crossingsAt(loop, b, true);
+    if (fore.length !== 2 || aft.length !== 2 || fore[0]! > EPS || aft[0]! > EPS) continue;
+    const ra = fore[1]!, rb = aft[1]!;
+    if (Math.max(ra, rb) < minOuter) continue;
+    // Between vertices the skin is linear. Find the exact radius threshold
+    // rather than rounding up to the next profile sample.
+    const crossing = () => a + (b - a) * (minOuter - ra) / (rb - ra);
+    const lo = ra < minOuter ? crossing() : a;
+    const hi = rb < minOuter ? crossing() : b;
+    const previous = windows.at(-1);
+    if (previous && lo === previous[1]) previous[1] = hi;
+    else windows.push([lo, hi]);
+  }
+  // Reserve the stub's minimum insertion, extra socket depth and blind floor.
+  // The exact joint still checks the cut's own stub radius along the socket.
+  return windows.flatMap(([lo, hi]) => hi - lo >= socketAllowance ? [[lo, hi - socketAllowance]] : []);
 }
 
 /**
@@ -880,6 +915,10 @@ export function splitComponent(
   const total = x1 - x0;
   const maxRadius = maxRadiusOf(first.loop);
   const wholeVolume = revolvedVolume(first.loop);
+  if (!hasPrintableRevolvedVolume(first.loop)) {
+    return { plan: { fits: false, cuts: [], segments: 0, tallestPrint: total, reason: NO_PRINTABLE_VOLUME_NOTE },
+      label: first.label, wholeVolume, loops: [] };
+  }
   const plan = planAxialSplit(total, maxRadius, printer, maxOuterSlope(first.loop, first.bodySpan), units);
   if (plan.fits || plan.segments < 2) {
     return { plan, label: first.label, wholeVolume, loops: [] };
@@ -900,31 +939,61 @@ export function splitComponent(
   let hi = Math.min(b1 - inset, x1 - minPiece);
   const beforeShoulder = crossingsAt(first.loop, b1, true);
   const inShoulder = crossingsAt(first.loop, b1);
-  const stubRadius = beforeShoulder.length === 2 ? Math.min(0.35 * beforeShoulder[1]!, 0.008) : 0;
-  const socketSkin = stubRadius + clearance + Math.min(0.0005, 0.25 * stubRadius) + 0.001;
+  const stubRadius = beforeShoulder.length === 2 ? solidStubRadius(beforeShoulder[1]!) : 0;
+  const socketSkin = stubRadius + clearance + solidSocketChamfer(stubRadius) + MIN_SOCKET_SKIN;
+  const relief = Math.max(clearance, 0.0003);
+  const socketAllowance = MIN_SPIGOT + relief + Math.max(0.001, relief) + EPS;
   if (beforeShoulder.length === 2 && beforeShoulder[0]! <= EPS
     && inShoulder.length === 2 && (inShoulder[0]! > EPS || inShoulder[1]! < socketSkin)) {
     // A solid body needs a blind socket before a hollow or narrow shoulder, including
     // its relief and backed floor. Leave EPS for rounding at MIN_SPIGOT.
-    const relief = Math.max(clearance, 0.0003);
-    hi = Math.min(hi, b1 - MIN_SPIGOT - relief - Math.max(0.001, relief) - EPS);
+    hi = Math.min(hi, b1 - socketAllowance);
   }
 
   const cap = printer.maxSegments ?? DEFAULT_MAX_SEGMENTS;
   let cuts: number[] | null = null;
+  let loops: ComponentSplit['loops'] = [];
+  let jointFailure: string | undefined;
+  let solidWindows: [number, number][] | undefined;
   let n = plan.segments;
   for (; n <= cap; n++) {
-    cuts = placeCuts(x0, x1, lo, hi, n, span, u.z, minPiece, false)
-      ?? placeCuts(x0, x1, lo, hi, n, span, u.z, minPiece, true);
+    const tried = new Set<string>();
+    for (const placement of [null, 1, 0, 0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875, 'solid'] as const) {
+      const candidate = placement === 'solid'
+        ? placeCuts(x0, x1, lo, hi, n, span, u.z, minPiece, null,
+          solidWindows ??= solidJointWindows(first.loop, b0, b1, socketAllowance, clearance))
+        : placeCuts(x0, x1, lo, hi, n, span, u.z, minPiece, placement);
+      if (!candidate) continue;
+      const key = candidate.join(',');
+      if (tried.has(key)) continue;
+      tried.add(key);
+      const exact = componentLoop(node, ctx, candidate) ?? first;
+      try {
+        loops = splitBodyLoop(exact.loop, candidate, {
+          clearance: printer.clearance ?? DEFAULT_CLEARANCE,
+          spigot: printer.spigot,
+          bodySpan: exact.bodySpan,
+          wall: exact.wall,
+        }, units);
+        cuts = candidate;
+        break;
+      } catch (err) {
+        if (!(err instanceof SplitError)) {
+          return { plan: { fits: false, cuts: [], segments: 0, tallestPrint: plan.tallestPrint, reason: String(err) },
+            label: first.label, wholeVolume, loops: [] };
+        }
+        jointFailure ??= err.message;
+      }
+    }
     if (cuts) break;
   }
   if (!cuts) {
     return {
       plan: {
         fits: false, cuts: [], segments: 0, tallestPrint: plan.tallestPrint,
-        reason: `${dim(total)} needs at least ${plan.segments} pieces, but every cut has to `
+        reason: jointFailure ?? (`${dim(total)} needs at least ${plan.segments} pieces, but every cut has to `
           + `land between ${dim(lo)} and ${dim(hi)} — the rest of the part is shoulder or end `
-          + 'face, where a joint cannot go, and no set of cuts inside that window prints.',
+          + 'face, where a joint cannot go, and no set of cuts inside that window prints.'),
       },
       label: first.label,
       wholeVolume,
@@ -950,33 +1019,17 @@ export function splitComponent(
     const shortest = dim(Math.min(...lens));
     const longest = dim(Math.max(...lens));
     const tallest = Math.max(...lens.map((len, i) => len + (i < lens.length - 1 ? spigot : 0)));
+    const spacing = jointFailure ? 'spaced to leave room for the joints' : 'spaced to keep every cut out of the shoulders';
     used = {
       fits: false,
       cuts: cuts.map((c) => c - x0),
       segments: n,
       tallestPrint: tallest,
       reason: `${noticeComparison('length', total, u.z, units)[0].startsWith('just ') ? 'Part is just over' : `${dim(total)} does not fit`} ${dim(u.z)} of usable Z — ${n} pieces of `
-        + `${shortest === longest ? shortest : `${shortest}-${longest}`}, spaced to keep every cut out of `
-        + `the shoulders, tallest print ${dim(tallest)} including any spigot.`,
+        + `${shortest === longest ? shortest : `${shortest}-${longest}`}, ${spacing}, `
+        + `tallest print ${dim(tallest)} including any spigot.`,
     };
   }
 
-  const exact = componentLoop(node, ctx, cuts) ?? first;
-  try {
-    const loops = splitBodyLoop(exact.loop, cuts, {
-      clearance: printer.clearance ?? DEFAULT_CLEARANCE,
-      spigot: printer.spigot,
-      bodySpan: exact.bodySpan,
-      wall: exact.wall,
-    }, units);
-    return { plan: used, label: exact.label, wholeVolume, loops };
-  } catch (err) {
-    const reason = err instanceof SplitError ? err.message : String(err);
-    return {
-      plan: { fits: false, cuts: [], segments: 0, tallestPrint: used.tallestPrint, reason },
-      label: exact.label,
-      wholeVolume,
-      loops: [],
-    };
-  }
+  return { plan: used, label: first.label, wholeVolume, loops };
 }

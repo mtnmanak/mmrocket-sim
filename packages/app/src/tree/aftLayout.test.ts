@@ -8,6 +8,7 @@ it.each([5_001, 140_001])('omits a retained %i-point fin from the aft view', len
   const points = [[0, 0], ...Array.from({ length: length - 2 }, (_, i) => [0.01 + i / length * 0.05, 0.4]), [0.08, 0]];
   const layout = aftLayout({ components: [{ ...body, children: [{ type: 'freeformfinset', id: 'oversized', points }] }] }, 0.4);
   expect(layout).toEqual(aftLayout({ components: [body] }, 0.4));
+  expect(points).toHaveLength(length);
 });
 
 it('uses zero bore for an automatic coupler inside a filled body', () => {

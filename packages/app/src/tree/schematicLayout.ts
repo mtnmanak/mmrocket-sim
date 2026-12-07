@@ -5,6 +5,7 @@ import { tubeHoleMarks } from './tubeHoles.js';
 import { axialLength, axialStart, drawnSpan } from './position.js';
 import { finTabFront, finTabSpan } from './finTab.js';
 import { finOnMount, flatMount, profileMount, type MountSurface } from './finRoot.js';
+import { oversizedFinOutline } from './finOutline.js';
 import { kernelDefault, kernelNum } from './kernelDefaults.js';
 import { clusterOffsets } from './cluster.js';
 import { tubeFinRadius } from './tubefins.js';
@@ -15,7 +16,7 @@ import {
   resolveAssemblyRadius, ringInstanceOffsets,
 } from './assembly.js';
 import { outerProfile } from './shapeProfile.js';
-import { shroudEnds } from './shroud.js';
+import { isConformal, shroudEnds, shroudHalfWidth } from './shroud.js';
 import { isTailCone, noseEnds } from './tailCone.js';
 import { num, numOpt } from './nodeNum.js';
 import { lookupTable } from '../services/xmlUtil.js';
@@ -216,7 +217,7 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
   // reach is the outline's y-max (the 0.03 default clipped tall freeform fins
   // out of the adaptive-height frame).
   const finSpan = (n: ComponentNode, parent?: ComponentNode): number => {
-    if (!isFinSet(n, parent)) return 0;
+    if (oversizedFinOutline(n) || !isFinSet(n, parent)) return 0;
     if (n.type === 'freeformfinset') {
       const pts = n['points'];
       if (Array.isArray(pts) && pts.length > 0) {
@@ -230,8 +231,10 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
     // The kernel's height when absent; a freeform set with no points has none.
     return num(n, 'height', kernelDefault(n.type, 'height') ?? 0.03);
   };
-  const protuberanceSpan = (n: ComponentNode): number => {
+  const protuberanceSpan = (n: ComponentNode, parent?: ComponentNode): number => {
     if (!hasSurfaceSize(n)) return 0;
+    if (n.type === 'fairing' && parent
+      && !(shroudHalfWidth(drawnRadius(parent), kernelNum(n, 'width'), isConformal(n)) > 0)) return 0;
     if (n.type === 'railbutton') return num(n, 'totalHeight', 0.0097);
     if (n.type === 'launchlug') return 2 * kernelNum(n, 'outerRadius');
     return n.type === 'fairing' || (n.type as string) === 'protuberance' ? kernelNum(n, 'height') : 0;
@@ -268,7 +271,11 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
         }
       } else {
         if (t === 'innertube') includeMotor(child, childStart + childLength);
-        if (inPod) {
+        // A shroud the renderer omits (no width on its mounting surface) does
+        // not stretch the frame either (review of the W3I merge).
+        const omittedShroud = t === 'fairing'
+          && !(shroudHalfWidth(drawnRadius(parent), kernelNum(child, 'width'), isConformal(child)) > 0);
+        if (inPod && !omittedShroud) {
           const [front, back] = drawnSpan(child);
           const halfButton = t === 'railbutton' ? num(child, 'outerDiameter', 0.0097) / 2 : 0;
           const lastInstance = t === 'railbutton' || t === 'launchlug'
@@ -849,6 +856,7 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
     for (const child of parent.children ?? []) {
       if (child.id && hidden.has(child.id)) continue;
       const t = child.type;
+      if (oversizedFinOutline(child)) continue;
       if (!hasSurfaceSize(child) || (t.endsWith('finset') && !isFinSet(child, parent))) continue;
       // Off-axis assembly: draw its whole chain once per ring instance at the
       // instance's projected baseline (side view projects y, ignores depth z).
@@ -1126,6 +1134,7 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
         // External shroud: SOLID, at its own mounting angle (v0.087), turned
         // from there by the view roll. It stays solid EVEN WHILE ROLLED — see
         // `solidWhileRolled`.
+        if (!(shroudHalfWidth(pRadius, kernelNum(child, 'width'), isConformal(child)) > 0)) continue;
         const len = axialLength(child);
         const hgt = kernelNum(child, 'height');
         const ends = shroudEnds(child);

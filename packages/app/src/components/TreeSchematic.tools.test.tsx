@@ -9,6 +9,7 @@ import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { schematicSvg } from '../services/schematicExport.js';
 import { INITIAL_UNITS, siToUi } from '../prefs/units.js';
 import { MAX_DIMENSION_M } from '../tree/schema.js';
+import { RULER_TOP } from '../tree/schematicLayout.js';
 const stylesheet = readFileSync('src/styles.css', 'utf8');
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -75,6 +76,36 @@ it.each([-MAX_DIMENSION_M, MAX_DIMENSION_M])('keeps the %s m ruler-zero endpoint
 });
 
 describe('N033 and N044 view tools', () => {
+  it.each(['Walls', 'Caliper'])('S3a-b8 keeps the drawing centre fixed at 12× with %s on', tool => {
+    if (tool === 'Walls') {
+      localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ walls2d: true }));
+    }
+    mount();
+    if (tool === 'Caliper') click('Caliper: measure two points');
+    const h = Number(svg().getAttribute('viewBox')!.split(' ')[3]);
+    const ay = (RULER_TOP + h - 80) / 2;
+    for (let i = 0; i < 8; i++) click('Zoom in');
+    const transform = svg().querySelector('g[transform^="translate("]')!.getAttribute('transform')!;
+    const [, , ty, k] = /translate\(([-\d.]+) ([-\d.]+)\) scale\(([\d.]+)\)/.exec(transform)!.map(Number);
+    expect(k).toBe(12);
+    expect(ty! + k! * ay).toBeCloseTo(ay, 6);
+  });
+
+  it('S3a-b8 starts the caliper at the drawing centre with Walls on', () => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ walls2d: true }));
+    mount(); click('Caliper: measure two points'); key(svg(), 'Enter');
+    const h = Number(svg().getAttribute('viewBox')!.split(' ')[3]);
+    const cursorY = svg().querySelector('[data-caliper-point="1"] circle')!.getAttribute('cy');
+    expect(Number(cursorY)).toBeCloseTo((RULER_TOP + h - 80) / 2, 6);
+  });
+
+  it('S3a-b8 adds an offset guide at the centreline with Walls on', () => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ walls2d: true }));
+    mount(); click('Add offset guide');
+    const value = svg().querySelector('[data-guide="y"] [role="slider"]')!.getAttribute('aria-valuenow');
+    expect(Number(value)).toBeCloseTo(0, 6);
+  });
+
   it('S3a-g8 restores focus when Escape closes the caliper from its controls', () => {
     mount(); click('Caliper: measure two points'); pointer(100, 100); pointer(200, 100);
     const control = host.querySelector<HTMLInputElement>('.schematic-tool-notes input')!;

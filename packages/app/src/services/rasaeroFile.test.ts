@@ -2546,6 +2546,27 @@ describe('RASAero surface finish is desktop’s map (audit rows 3/41)', () => {
       expect(back['finish'] ?? 'normal', finish).toBe(backAs);
     }
   });
+
+  it('S4b-b6 exports the dominant finish using the corrected fore face of a clipped Power-0 booster shoulder', () => {
+    const components: ComponentNode[] = [
+      { type: 'stage', id: 's', children: [
+        { type: 'nosecone', id: 'n', length: 0.08, aftRadius: 0.015, shape: 'conical', finish: 'normal' },
+        { type: 'bodytube', id: 'b', length: 0.06, outerRadius: 0.015, finish: 'normal' },
+      ] },
+      { type: 'stage', id: 'bs', children: [
+        { type: 'transition', id: 't', name: 'Flare', shape: 'power', shapeParameter: 0, clipped: true,
+          length: 0.1, foreRadius: 0.015, aftRadius: 0.03, thickness: 0.002, finish: 'smooth' },
+        { type: 'bodytube', id: 'bb', length: 0.052, outerRadius: 0.03, finish: 'normal' },
+      ] },
+    ];
+    // Rough paint covers about 193 cm², between the corrected smooth area (188 cm²)
+    // and the old estimate (208 cm²) that added a steep first frustum to the shoulder.
+    const xml = exportCdx1({ name: 'R', tree: { name: 'R', components }, launchMassKg: 1, launchCgM: 0.1,
+      launchStages: [{ mass: 0.6, cg: 0.07 }, { mass: 1, cg: 0.1 }] });
+    expect(xml).toContain('<Surface>Rough Camouflage Paint</Surface>');
+    const reopened = flatten(importCdx1(xml).tree.components).find(n => n.type === 'bodytube')!;
+    expect(reopened['finish'] ?? 'normal').toBe('normal');
+  });
 });
 
 /**

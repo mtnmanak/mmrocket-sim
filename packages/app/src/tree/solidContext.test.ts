@@ -51,7 +51,7 @@ it('does not invent a bore from a centered descendant beyond its direct holder',
 });
 
 it.each([{ radialPosition: 0.012 }, { cluster: '3-ring', clusterScale: 4 }])(
-  'keeps the assumed kernel bore beside an automatic coupler %j', layout => {
+  'S4b-5 refuses fabrication of an automatic ring beside a coupler mount %j', async layout => {
     const ring: ComponentNode = { type: 'centeringring', id: 'automatic-coupler-ring', length: 0.003 };
     const t: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', length: 0.3,
       outerRadius: 0.03, children: [ring, { type: 'tubecoupler', length: 0.3, children: [
@@ -59,8 +59,10 @@ it.each([{ radialPosition: 0.012 }, { cluster: '3-ring', clusterScale: 4 }])(
       ] }] }] }] };
     const context = solidContextFor(t, ring);
     expect(context.mountOuterRadius).toBeUndefined();
-    expect(context.mountLayoutUnresolved).not.toBe(true);
-    expect(componentLoop(ring, context)?.boreAssumed).toBe(true);
+    expect(context.mountLayoutUnresolved).toBe(true);
+    expect(await componentSolid(ring, context)).toBeNull();
+    expect(componentDxf(ring, context, 'Coupler ring')).toBeNull();
+    expect(() => paperTemplateGeometry(ring, context)).toThrow(/cannot lay out/i);
   });
 
 it.each([false, true].map(wrap => ['innertube', wrap] as const))(
@@ -405,6 +407,18 @@ describe('a fin tab is cut no deeper than the body at the tab', () => {
   it('the context carries the body radius at the tab', () => {
     const t = minDiameter();
     expect(solidContextFor(t, find(t, 'fins')).tabMaxDepth).toBe(0.0195);
+  });
+
+  it('S4b-b6 cuts a tab starting 5 mm ahead of a clipped flare to the kernel depth', () => {
+    const fin: ComponentNode = { id: 'ff', type: 'freeformfinset', thickness: 0.003,
+      points: [[0, 0], [0.02, 0.03], [0.05, 0.03], [0.06, 0]],
+      tabHeight: 0.02, tabLength: 0.02, tabOffsetMethod: 'top', position: { method: 'top', offset: -0.005 } };
+    const t = tree({ id: 'flare', type: 'transition', shape: 'power', shapeParameter: 0, clipped: true,
+      length: 0.1, foreRadius: 0.015, aftRadius: 0.03, thickness: 0.002, children: [fin] });
+    const ctx = solidContextFor(t, fin);
+    // FinSet.getMaxTabHeight takes min(15 mm ahead of the flare, 30 mm on it).
+    expect(ctx.tabMaxDepth).toBeCloseTo(0.015, 12);
+    expect(Math.min(...finCutOutline(fin, ctx)!.map(([, y]) => y))).toBeCloseTo(-0.015, 12);
   });
 
   it('on a transition it is the SMALLER radius of the tab’s two ends', () => {

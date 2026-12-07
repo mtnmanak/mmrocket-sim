@@ -74,11 +74,14 @@ describe('outerProfile — transition semantics (kernel Transition.getRadius)', 
   const r1 = 0.012;
   const r2 = 0.024;
 
-  it('endpoints are exactly the fore and aft radii, for every shape', () => {
+  it('unclipped endpoints and stations outside a transition use the stated radii', () => {
     for (const shape of ['conical', 'ogive', 'ellipsoid', 'power', 'parabolic', 'haack']) {
-      const pts = outerProfile(shape, undefined, L, r1, r2);
+      const pts = outerProfile(shape, undefined, L, r1, r2, 32, undefined, false);
       expect(pts[0]![1]).toBeCloseTo(r1, 6);
       expect(pts[pts.length - 1]![1]).toBeCloseTo(r2, 6);
+      const clipped = profileRadius(shape, undefined, L, r1, r2);
+      expect(clipped(-1e-6)).toBe(r1);
+      expect(clipped(L)).toBe(r2);
     }
   });
 
@@ -107,6 +110,14 @@ describe('outerProfile — transition semantics (kernel Transition.getRadius)', 
     expect(interior[1]).toBeGreaterThan(r1 - 0.0005);
   });
 
+  it('S4b-b6 evaluates a clipped zero-power transition at its fore face', () => {
+    const length = 0.1, fore = 0.015, aft = 0.03;
+    expect(outerProfile('power', 0, length, fore, aft)[0]).toEqual([0, aft]);
+    expect(outerProfile('power', 0, length, fore, aft, 32, undefined, false)[0]).toEqual([0, fore]);
+    // Java uses the nominal aft radius at x == length, even on a reducer.
+    expect(outerProfile('power', 0, length, aft, fore).at(-1)).toEqual([length, fore]);
+  });
+
   it('honors an explicit clipped=false (node["clipped"]) — hand-derived radii', () => {
     // Power series, param 0.5, is closed-form BOTH ways, so the expected
     // numbers below are derived from Transition.getRadius() by hand — never
@@ -133,7 +144,7 @@ describe('outerProfile — transition semantics (kernel Transition.getRadius)', 
     // Explicit true is the same as absent (the kernel default).
     expect(outerProfile('power', 0.5, L, r1p, r2p, 32, undefined, true)[16]![1])
       .toBeCloseTo(clipped[16]![1], 12);
-    // Both branches still hit the endpoints exactly.
+    // The unclipped branch still hits the endpoints exactly.
     expect(unclipped[0]![1]).toBeCloseTo(r1p, 9);
     expect(unclipped[32]![1]).toBeCloseTo(r2p, 9);
   });
@@ -176,7 +187,8 @@ describe('the clip search is bounded (audit 2026-09-22)', () => {
     const t0 = performance.now();
     const pts = outerProfile('power', 0.5, 3e12, 0.01, 0.02, 8);
     expect(performance.now() - t0).toBeLessThan(1000);
-    expect(pts[0]![1]).toBe(0.01);
+    // For p=0.5 the virtual cone continues from clip length L/3.
+    expect(pts[0]![1]).toBeCloseTo(0.02 * Math.sqrt(1 / 4), 15);
     expect(pts[pts.length - 1]![1]).toBe(0.02);
     expect(pts.every(([, r]) => Number.isFinite(r))).toBe(true);
   });
@@ -207,7 +219,7 @@ describe('the clip search is bounded (audit 2026-09-22)', () => {
         for (const [r1, r2] of [[0.001, 0.05], [0.012, 0.024], [0.2, 0.21], [0.049, 0.0495]] as const) {
           const clip = oldClip(shape, p, len, r1, r2);
           for (const [x, r] of outerProfile(shape, p, len, r1, r2, 16)) {
-            const want = x <= 0 ? r1 : x >= len ? r2 : shapeRadius(shape, clip + x, r2, clip + len, p);
+            const want = x < 0 ? r1 : x >= len ? r2 : shapeRadius(shape, clip + x, r2, clip + len, p);
             expect(r, `${shape} ${p} L=${len} ${r1}->${r2} at x=${x}`).toBe(want);
             compared++;
           }

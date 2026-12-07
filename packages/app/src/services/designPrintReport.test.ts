@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as exMotors from './exMotors.js';
 import type { ComponentNode, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { designPrintHtml } from './designPrintReport.js';
+import { FIN_DRAWING_OMISSION_NOTE } from '../tree/finOutline.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
 import type { SimRun } from './simReport.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
@@ -40,6 +41,48 @@ it('prints extent figures for a retained oversized freeform outline', () => {
   ] }] };
   const body = doc(designPrintHtml({ ...input, tree: design, units: INITIAL_UNITS }));
   expect(body.textContent).toMatch(/Retained fin.*Span from root: 40 mm.*Axial extent: 80 mm/s);
+});
+
+it('S4b-2 identifies an oversized retained fin omitted from the printed schematic', () => {
+  const oversized = structuredClone(tree);
+  oversized.components[0]!.children![0]!.children = [{ type: 'freeformfinset', id: 'large', name: 'Retained fin',
+    thickness: 0.003, points: Array.from({ length: 130_000 }, (_, i) => [i / 130_000, 0.05]) }];
+  const printed = doc(designPrintHtml({ ...input, tree: oversized }));
+  expect(printed.textContent).toContain('Fin outlines over the point limit are left out of this drawing.');
+  expect(printed.textContent).toContain('Retained fin');
+});
+
+describe('S4b-2 print headers with an oversized fin', () => {
+  const oversized = structuredClone(tree);
+  oversized.components[0]!.children![0]!.children = [{ type: 'freeformfinset', id: 'large', name: 'Retained fin',
+    points: Array.from({ length: 5001 }, (_, i) => [i / 5001, 0.05]) }];
+
+  it('honours a calibers-only preference', () => {
+    const printed = doc(designPrintHtml({ ...input, tree: oversized, run: null, stabilityUnit: 'cal' }));
+    const header = [...printed.querySelectorAll('p')].map(p => p.textContent);
+    expect(header.find(line => line?.startsWith('CG '))).toMatch(/margin 1\.38 cal$/);
+    expect(header.some(line => line?.startsWith('Launch mass '))).toBe(true);
+    // The note itself, or a header that lost it would still pass (agy W3I r3).
+    expect(header).toContain(FIN_DRAWING_OMISSION_NOTE);
+  });
+
+  it('keeps dimensions and redacts the partial loadout', () => {
+    const printed = doc(designPrintHtml({ ...input, tree: oversized, run: null,
+      motorFailures: [{ mountId: 'refused', text: 'Refused motor' }] }));
+    const header = [...printed.querySelectorAll('p')].map(p => p.textContent);
+    expect(header.some(line => line?.startsWith('Length ') && line.includes('max diameter'))).toBe(true);
+    expect(header.some(line => line?.startsWith('Dry mass ') && line.includes('complete assigned loadout: Unknown'))).toBe(true);
+    expect(header).toContain('CG, CP and stability for the complete assigned loadout: Unknown');
+    expect(header.some(line => line?.startsWith('CG ') || line?.startsWith('Launch mass '))).toBe(false);
+    expect(header).toContain(FIN_DRAWING_OMISSION_NOTE);
+  });
+});
+
+it('S4a-b6 labels the automatic streamer coefficient in a printed deployment', () => {
+  const body = doc(designPrintHtml({ ...input, run: { ...run, deployments: [
+    { ...run.deployments![0]!, device: 'Streamer', cd: 0.089371, cdAutomatic: true, diameter: null },
+  ] } }));
+  expect(body.textContent).toContain('Cd 0.09 (auto)');
 });
 
 it.each([

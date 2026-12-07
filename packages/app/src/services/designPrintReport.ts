@@ -4,7 +4,7 @@ import { layoutSchematic, schematicFrame, type SchematicShape } from '../tree/sc
 import { componentTable } from './componentTable.js';
 import { asStageNodes, motorMounts, mountName } from '../tree/treeModel.js';
 import { solidContextFor } from '../tree/solidContext.js';
-import { kernelFinPoints } from '../tree/finOutline.js';
+import { FIN_DRAWING_OMISSION_NOTE, hasOversizedFinOutline, kernelFinPoints, oversizedFinOutline } from '../tree/finOutline.js';
 import { finRootChord } from '../tree/finTab.js';
 import { finOutline } from './finTemplate.js';
 import { paperRingDimensions, paperRingOuterRadius } from './paperTemplates.js';
@@ -68,6 +68,9 @@ export function designPrintHtml(input: DesignPrintInput): string {
       .filter(i => row[i] !== '').map(i => `${String(table.headers[i])}: ${String(row[i])}`).join('; ');
     const n = nodes[index];
     const finDimensions: string[] = [];
+    if (n && oversizedFinOutline(n)) {
+      finDimensions.push(FIN_DRAWING_OMISSION_NOTE);
+    }
     if (n?.type === 'freeformfinset') {
       const points = kernelFinPoints(finOutline(n).map(({ x, y }) => [x, y]));
       let fore = Infinity;
@@ -107,7 +110,8 @@ export function designPrintHtml(input: DesignPrintInput): string {
     return `<tr><td>${e(row[0])}<br>${e(row[1])}<br>${e(row[2])}</td><td>${[e(row[4] || 'Unknown'), ...materials.map(e)].join('<br>')}</td>
 <td>${e([dimensions, ...finDimensions, ...ringDimensions].filter(Boolean).join('; ') || 'Unknown')}${ringCaution}</td><td>${e(row[7])}</td><td>${e(row[8] === '' ? 'Unknown' : row[8])}</td></tr>`;
   }).join('');
-  const header = dataHeaderLines({ name: tree.name ?? 'Rocket', info, units: u, withMotors: input.withMotors, appVersion: input.appVersion });
+  const header = dataHeaderLines({ name: tree.name ?? 'Rocket', info, units: u, withMotors: input.withMotors,
+    appVersion: input.appVersion, omittedFins: hasOversizedFinOutline(tree.components) });
   if (info && hasAerodynamicForce(info) && hasLoadedCg(info)) header[3] = header[3]!.replace(/margin .*/, `margin ${formatStability(info, input.stabilityUnit)}`);
   const failures = input.motorFailures ?? [];
   const omitted = (id: string) => `${mountName(nodes.find(n => n.id === id))} (${id})`;
@@ -202,7 +206,10 @@ export function designPrintHtml(input: DesignPrintInput): string {
       `Flight time: ${sec(run.totalFlightTime)}; landing distance: ${val('distance', run.landingDistanceM)}`,
     ];
     body.push(`<div class="summary">${results.map(p).join('')}</div>`, '<h2>Recovery</h2>');
-    const deployment = (d: DeploymentReport) => p(`${d.device}: opens at ${sec(d.time)}, ${val('altitude', d.altitude)}; opening speed ${val('velocity', d.velocityAtDeployment)}; descent ${val('velocity', d.descentRate)}; ground speed ${val('velocity', d.groundSpeed)}; Cd ${d.cd ?? 'Unknown'}; diameter ${val('length', d.diameter, 3)}.`);
+    const deployment = (d: DeploymentReport) => {
+      const cd = d.cd != null && d.cdAutomatic && d.diameter === null ? `${d.cd.toFixed(2)} (auto)` : d.cd ?? 'Unknown';
+      return p(`${d.device}: opens at ${sec(d.time)}, ${val('altitude', d.altitude)}; opening speed ${val('velocity', d.velocityAtDeployment)}; descent ${val('velocity', d.descentRate)}; ground speed ${val('velocity', d.groundSpeed)}; Cd ${cd}; diameter ${val('length', d.diameter, 3)}.`);
+    };
     if (run.deployments?.length) body.push(...run.deployments.map(deployment));
     else if (run.importedSummary) body.push(p(`${STORED_DEPLOYMENT_SPEED_LABEL}: ${val('velocity', run.velocityAtDeployment)}. This cannot establish a device's air-relative opening speed.`));
     else body.push(p(`Recovery device details unavailable. First recorded deployment: ${val('altitude', run.altitudeAtDeployment)}; opening speed ${val('velocity', run.velocityAtDeployment)}.`));

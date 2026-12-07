@@ -2314,10 +2314,13 @@ describe('flownRecoveryDevices resolves the automatic parachute Cd', () => {
     expect(flownRecoveryDevices(engineTree(chute({ diameter: undefined }, 'streamer')))[0]!.diameter).toBeNull();
   });
 
-  it('leaves a STREAMER null — its automatic Cd is computed from the strip, not a constant', () => {
+  it('S4a-b6 reports an automatic streamer Cd computed from the strip and material', () => {
     const d = flownRecoveryDevices(engineTree(chute({}, 'streamer')))[0]!;
-    expect(d.cd).toBeNull();
-    expect(d.cdAutomatic).toBe(false);
+    expect(d.cd).toBeCloseTo(0.089, 3);
+    expect(d.cdNominal).toBe(d.cd);
+    expect(d.cdAutomatic).toBe(true);
+    const typed = flownRecoveryDevices(engineTree(chute({ cd: 0.3 }, 'streamer')))[0]!;
+    expect(typed).toMatchObject({ cd: 0.3, cdNominal: 0.3, cdAutomatic: false });
   });
 
   it('never writes the automatic value INTO the engine tree', () => {

@@ -7,7 +7,7 @@ import {
   resolveAssemblyRadius, ringInstanceOffsets,
 } from './assembly.js';
 import { clusterOffsets } from './cluster.js';
-import { finOutlineIntersection, finOutlineProblem, MAX_FIN_OUTLINE_POINTS } from './finOutline.js';
+import { finOutlineIntersection, finOutlineProblem, oversizedFinOutline } from './finOutline.js';
 import { finOnMount, flatMount, profileMount, type MountSurface } from './finRoot.js';
 import { kernelNum } from './kernelDefaults.js';
 import { num, numOpt } from './nodeNum.js';
@@ -197,6 +197,7 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
   const addFins = (
     child: ComponentNode, pStart: number, pLen: number, mount: MountSurface, xform?: THREE.Matrix4,
   ) => {
+    if (oversizedFinOutline(child)) return;
     // finCountOf, not the raw count: never more fins than the kernel flies
     // (audit 2026-09-22 — see counts.ts).
     const count = finCountOf(child);
@@ -211,7 +212,7 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
     // unusable geometry falls back to none, and the guard below then draws the
     // fin from its chord and height instead.
     const rawPts = child.type === 'freeformfinset' ? child['points'] : undefined;
-    const ffPoints: [number, number][] = Array.isArray(rawPts) && rawPts.length <= MAX_FIN_OUTLINE_POINTS
+    const ffPoints: [number, number][] = Array.isArray(rawPts)
       && rawPts.every((r) => Array.isArray(r) && r.length >= 2
         && Number.isFinite(r[0]) && Number.isFinite(r[1]))
       ? (rawPts as [number, number][])

@@ -6,8 +6,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { ComponentNode } from '@online-openrocket/engine';
+import { flatMount } from './finRoot.js';
 import {
-  collapseLoop, componentLoop, componentSolid, extrudePolygon, finCutOutline, isWatertight,
+  collapseLoop, componentLoop, componentSolid, extrudePolygon, finCutOutline, finPrintShape, isWatertight,
   revolveProfile, solidVolume, type SolidMesh,
 } from './solidMesh.js';
 
@@ -31,6 +32,47 @@ const solid = async (n: ComponentNode, ctx: Record<string, number> = {}) => {
   expect(s).not.toBeNull();
   return s!;
 };
+
+it.each([
+  ['nosecone', ''],
+  ['transition', 'fore'],
+  ['transition', 'aft'],
+])('S4b-6 omits a zero-wall %s %s shoulder without leaving coincident edges', async (type, end) => {
+  const shoulder = end ? `${end}Shoulder` : 'shoulder';
+  const n = node(type, {
+    shape: 'conical', length: 0.15, foreRadius: 0.025, aftRadius: 0.027, thickness: 0.002,
+    [`${shoulder}Length`]: 0.03, [`${shoulder}Radius`]: 0.023,
+    [`${shoulder}Thickness`]: 0, [`${shoulder}Capped`]: true,
+  });
+  const { mesh } = await solid(n);
+  check(mesh);
+  const indexByPosition = new Map<string, number>();
+  const welded = Uint32Array.from(mesh.triangles, index => {
+    const xyz = Array.from(mesh.positions.subarray(3 * index, 3 * index + 3)).join(',');
+    if (!indexByPosition.has(xyz)) indexByPosition.set(xyz, index);
+    return indexByPosition.get(xyz)!;
+  });
+  expect(isWatertight({ positions: mesh.positions, triangles: welded })).toBe(true);
+  expect(mesh.positions.every((value, i) => i % 3 !== 0 || (value >= 0 && value <= 0.15))).toBe(true);
+});
+
+it('S4b-b5 refuses an STL where seated fin lobes share only an extrusion edge', async () => {
+  const fin = node('freeformfinset', { thickness: 0.003, crossSection: 'square',
+    points: [[0, 0], [0.025, 0.03], [0.05, 0], [0.075, 0.03], [0.1, 0]] });
+  const ctx = { finMount: flatMount(0.027, 0.2) };
+  expect(await componentSolid(fin, ctx) === null).toBe(true);
+  expect(finPrintShape(fin, ctx)).toEqual({ kind: 'refused', reason: 'touching-lobes' });
+  // A tab that spans the pinch connects both lobes.
+  const tabbed = { ...fin, tabLength: 0.04, tabHeight: 0.005, tabOffsetMethod: 'middle' };
+  expect(isWatertight((await componentSolid(tabbed, ctx))!.mesh)).toBe(true);
+});
+
+it('S4b-b6 prints the clipped zero-power flare at its kernel fore-face radius', () => {
+  const flare = node('transition', { shape: 'power', shapeParameter: 0, length: 0.1,
+    foreRadius: 0.015, aftRadius: 0.03, thickness: 0.002 });
+  const outerAtFore = componentLoop(flare, {})!.loop.filter(([x]) => x === 0).map(([, r]) => r);
+  expect(Math.max(...outerAtFore)).toBe(0.03);
+});
 
 describe('revolveProfile', () => {
   it('refuses automatic and stated centered ring bores for unresolved mount layouts', async () => {
