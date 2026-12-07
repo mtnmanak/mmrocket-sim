@@ -68,16 +68,22 @@ describe('reviewed historical motor policies', () => {
   it('G80 refuses missing/changed equivalents and failed target curves', async () => {
     const changed = MOTOR_DB.map(m => m.motorId === P.aeroTechG80 ? { ...m, totImpulseNs: 150 } : m);
     expect(matchDbMotor('G80', undefined, changed)?.curveEquivalent).toBeUndefined();
-    for (const id of [P.estesG80, P.aeroTechG80]) {
-      const missingPeak = MOTOR_DB.map(m => m.motorId === id ? { ...m, maxThrustN: undefined } : m);
-      expect(matchDbMotor('G80', undefined, missingPeak)?.curveEquivalent).toBeUndefined();
-    }
     expect(matchDbMotor('G80', undefined, MOTOR_DB.filter(m => m.motorId !== P.aeroTechG80))?.curveEquivalent).toBeUndefined();
     const fetchSpec = vi.fn(() => Promise.reject(new Error('no usable curve')));
     expect((await matchImportedMotor(ref('G80'), { fetchSpec })).missing).toBe('curve');
     expect(fetchSpec.mock.calls).toHaveLength(1);
     expect(matchDbMotor('G80', 38)?.curveEquivalent).toBeUndefined();
     expect(matchDbMotor('G80', undefined, [...MOTOR_DB].reverse(), 'Estes')?.curveEquivalent).toBeUndefined();
+  });
+
+  it('refuses the reviewed G80 equivalence if either synthetic row lacks peak thrust', () => {
+    const estes = { ...MOTOR_DB[0]!, motorId: P.estesG80, designation: 'G80', commonName: 'G80',
+      manufacturerAbbrev: 'Estes', diameter: 29, length: 120,
+      totImpulseNs: 100, burnTimeS: 1.25, avgThrustN: 80, maxThrustN: 100 };
+    const aero = { ...estes, motorId: P.aeroTechG80, designation: 'G80T', commonName: 'G80T', manufacturerAbbrev: 'AeroTech' };
+    expect(matchDbMotor('G80', undefined, [estes, aero])?.curveEquivalent).toEqual(aero);
+    expect(matchDbMotor('G80', undefined, [{ ...estes, maxThrustN: undefined }, aero])?.curveEquivalent).toBeUndefined();
+    expect(matchDbMotor('G80', undefined, [estes, { ...aero, maxThrustN: undefined }])?.curveEquivalent).toBeUndefined();
   });
   it('J360 uses capacity, allows adapters, and retains the cross-tier alternative', async () => {
     expect(lookup('J360SK', 'CTI', bore(38))?.motor.designation).toBe('J360');

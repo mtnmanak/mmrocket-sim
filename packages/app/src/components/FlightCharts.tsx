@@ -23,6 +23,7 @@ import { flightDataCsv } from '../services/flightDataCsv.js';
 import { exportLayoutLabels, FULL_EXPORT_LABEL } from '../services/flightExportLayouts.js';
 import { flightXlsx } from '../services/flightXlsx.js';
 import { CSV_BOM, downloadBlob, stampedName } from '../services/fileName.js';
+import { captureExportDownloadFallback } from '../services/saveFile.js';
 import { XLSX_MIME } from '../services/xlsx.js';
 import { FlightExportLayoutDialog } from './FlightExportLayoutDialog.js';
 import { SavedFlightPlots } from './SavedFlightPlots.js';
@@ -378,6 +379,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
   /** Re-fly for the full series, then hand the bytes off as a download. */
   const exportFlightData = (kind: 'csv' | 'xlsx') => {
     if (!onFullSeries) return;
+    const receiveFallback = captureExportDownloadFallback();
     setExportBusy(kind);
     setExportError(null);
     onFullSeries()
@@ -385,7 +387,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
         const blob = kind === 'csv'
           ? new Blob([CSV_BOM, flightDataCsv(full, prefs.units, exportLayout)], { type: 'text/csv;charset=utf-8' })
           : new Blob([flightXlsx(full, prefs.units, exportLayout) as BlobPart], { type: XLSX_MIME });
-        await downloadBlob(blob, stampedName(designName, 'flight-data', kind === 'csv' ? 'csv' : 'xlsx'));
+        await downloadBlob(blob, stampedName(designName, 'flight-data', kind), 'File', receiveFallback);
       })
       .catch((e: unknown) => {
         if (mounted.current && currentResult.current === result) setExportError(e instanceof Error ? e.message : String(e));

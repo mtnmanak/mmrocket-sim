@@ -61,6 +61,42 @@ describe('M2.3 My parts picker', () => {
     expect(host.textContent).not.toContain('Use LINE');
   });
 
+  it('O4 retains CSV field advice when the initial catalogue request later fails', async () => {
+    let reject!: (error: Error) => void;
+    const pending = new Promise<Preset[]>((_resolve, no) => { reject = no; });
+    const load = vi.spyOn(presets, 'loadPresets').mockImplementationOnce(() => pending);
+    try {
+      act(() => root.render(<PrefsProvider><PresetPicker type="parachute" onApply={apply} onClose={close} /></PrefsProvider>));
+      await importCsv('kind,manufacturer,partNo,lineMaterialName,lineMaterialDensity\nParachute,My parts,P1,Nylon,-1\n');
+      expect(host.textContent).toContain('Check lineMaterialName and lineMaterialDensity.');
+      await act(async () => reject(new Error('offline catalogue')));
+      expect(host.textContent).toContain('Could not load presets: offline catalogue');
+      expect(host.textContent).toContain('Check lineMaterialName and lineMaterialDensity.');
+    } finally {
+      load.mockRestore();
+    }
+  });
+
+  it('O4 keeps bundled rows out of My parts after a CSV import recovers the catalogue', async () => {
+    const load = vi.spyOn(presets, 'loadPresets').mockRejectedValueOnce(new Error('offline catalogue'));
+    try {
+      await render();
+      expect(host.textContent).toContain('Could not load presets: offline catalogue');
+      await importCsv(presetsToCsv([CUSTOM]));
+      expect(host.textContent).toContain('Imported 1 preset(s)');
+      expect(host.textContent).not.toContain('offline catalogue');
+      const bundled = rows().find(row => row.cells[1]?.textContent === 'B1');
+      expect(bundled).toBeDefined();
+      expect(bundled?.textContent).not.toContain('my part');
+      expect(bundled?.querySelector('button')).toBeNull();
+      expect(deleting()).toBeTruthy();
+      act(() => toggle().click());
+      expect(rows().map(row => row.cells[1]?.textContent)).toEqual(['M1']);
+    } finally {
+      load.mockRestore();
+    }
+  });
+
   it('keeps shroud-line CSV advice when an earlier row had a bad main material', async () => {
     await render();
     await importCsv([

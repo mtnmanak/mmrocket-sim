@@ -4769,11 +4769,16 @@ const podTree = (t: RocketTree): RocketTree => {
 it('J4 r3 image exports disclose an unresolved imported motor beside a loaded motor', async () => {
   const tree = podTree(defaultTree());
   const core = motorMounts(tree).find(m => m.id !== 'pod-mmt')!.id!;
-  const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+  const [fixture] = parseEng('Fixture-C 18 70 5 0.01 0.024 Test\n0 0\n0.1 12\n1 0');
+  const row = { ...exToDbEntry(fixture!), motorId: 'fixture-core', manufacturerAbbrev: 'Test' };
+  const motor = mountMotorFromDb(row, exToMotorSpec(fixture!, 5), 5, { event: 'automatic', delay: 0 });
   localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [core]: motor },
     unmatchedRefs: { 'pod-mmt': { designation: 'ZQ9999X', manufacturer: 'Home', diameter: 0.018, length: 0.07, delay: 5 } },
     launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(), configLayers: 1 }));
   const host = await mountApp();
+  await openTab(host, 'Motors & Configuration');
+  expect([...host.querySelectorAll('.motor-db-meta')].some(el => el.textContent === motor.label)).toBe(true);
+  await openTab(host, 'Design');
   const vitalsRecovery = [...host.querySelectorAll('.vitals-item')].find(el => el.querySelector('.vitals-label')?.textContent === 'Recovery')!;
   expect.soft(vitalsRecovery.getAttribute('title')).toContain('Pod MMT');
   expect.soft(host.querySelector('.vitals-item-mass .vitals-value')?.textContent).toContain('Pod MMT');

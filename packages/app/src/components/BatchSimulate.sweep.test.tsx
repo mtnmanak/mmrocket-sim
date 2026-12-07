@@ -17,7 +17,7 @@ import {
 } from '../services/batchSweep.js';
 import * as batchSweepService from '../services/batchSweep.js';
 import * as treeModel from '../tree/treeModel.js';
-import { downloadBlob } from '../services/saveFile.js';
+import { downloadBlob, onExportDownloadFallback } from '../services/saveFile.js';
 import { addRuns, loadRuns } from '../services/simStore.js';
 import { importedSummaryRuns } from '../services/orkFlightData.js';
 import { asymmetricThrustWarnings } from '../services/asymmetricThrust.js';
@@ -475,6 +475,48 @@ it.each(['CSV', 'XLSX'])('S1d-b8 shows the %s fallback receipt within the Batch 
   const dialog = host.querySelector('[role="dialog"]')!;
   expect(dialog.querySelector('.batch-export-receipt')?.textContent)
     .toMatch(new RegExp(`disk full.*browser's downloads.*batch-.*\\.${format.toLowerCase()}`));
+});
+
+it.each(['closing', 'another export', 'another sweep'])('O2 forwards a Batch fallback after %s', async action => {
+  sweep.mockResolvedValue({ rows: [row('a', 'Acme E20', 300)], stopped: false });
+  mount(); await start();
+  const actual = await vi.importActual<typeof import('../services/saveFile.js')>('../services/saveFile.js');
+  vi.mocked(downloadBlob).mockImplementationOnce(actual.downloadBlob);
+  const earlier = vi.fn();
+  const unsubscribe = onExportDownloadFallback(() => earlier);
+  let fail!: (error: Error) => void;
+  const write = vi.fn(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
+  vi.stubGlobal('isSecureContext', true);
+  const picker = vi.fn().mockResolvedValueOnce({
+    name: 'chosen', createWritable: async () => ({ write, close: async () => {} }),
+  }).mockResolvedValueOnce({
+    name: 'second', createWritable: async () => { throw new Error('second disk full'); },
+  });
+  vi.stubGlobal('showSaveFilePicker', picker);
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const receipt = () => host.querySelector('.batch-export-receipt')?.textContent;
+  try {
+    await act(async () => buttons().find(b => b.textContent?.includes('CSV'))!.click());
+    expect(write).toHaveBeenCalledOnce();
+    if (action === 'closing') act(() => root.render(null));
+    if (action === 'another sweep') {
+      await start();
+      expect(sweep).toHaveBeenCalledTimes(2);
+    }
+    if (action === 'another export') {
+      vi.mocked(downloadBlob).mockImplementationOnce(actual.downloadBlob);
+      await act(async () => buttons().find(b => b.textContent?.includes('XLSX'))!.click());
+      expect(receipt()).toMatch(/second disk full.*\.xlsx/);
+    }
+    const currentReceipt = receipt();
+    unsubscribe();
+    await act(async () => fail(new Error('disk full')));
+    expect(download).toHaveBeenCalledTimes(action === 'another export' ? 2 : 1);
+    expect(earlier).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/disk full.*\.csv/));
+    expect(receipt()).toBe(currentReceipt);
+  } finally {
+    unsubscribe();
+  }
 });
 
 it('141 opens the saved combination object and closes on the top saved row in table order', async () => {

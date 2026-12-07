@@ -1062,6 +1062,7 @@ export function App() {
   const [showRecent, setShowRecent] = useState(false);
   const [showExamples, setShowExamples] = useState(false);
   const [recentNote, setRecentNote] = useState<string | null>(null);
+  const [exportDownloadNote, setExportDownloadNote] = useState<string | null>(null);
   const [earlierSaveNote, setEarlierSaveNote] = useState<{ text: string; tier: NoteTier } | null>(null);
   const showEarlierSaveNote = useCallback((note: { text: string; tier: NoteTier }) => {
     // Keep an unseen warning until dismissed rather than replace it with a plain receipt.
@@ -1192,8 +1193,11 @@ export function App() {
   }), [invalidateSaved]);
   useEffect(() => onExportDownloadFallback(() => {
     const generation = documentGeneration.current;
-    return message => documentNote(generation, message, 'warn', true, 'caution');
-  }), [documentNote]);
+    return message => {
+      if (generation === documentGeneration.current) setExportDownloadNote(previous => previous ? `${previous}\n${message}` : message);
+      else showEarlierSaveNote({ text: message, tier: 'caution' });
+    };
+  }), [showEarlierSaveNote]);
   // A held design may be marked saved without ever reaching storage (for
   // example a share link). Read the hold at unload, including failures after render.
   const quickPicksOffered = useMemo(() => isPristineDefault(tree), [tree]);
@@ -4616,6 +4620,11 @@ export function App() {
         </div>
         <Note tier={recentNote ? 'caution' : 'information'} role="status" className={`recent-storage-note ${recentNote ? '' : 'sr-only'}`}>
           {recentNote && <>{recentNote} <button className="file-btn" onClick={() => setRecentNote(null)} aria-label="Dismiss recent storage note">Dismiss</button></>}
+        </Note>
+        <Note tier="caution" role="status" className={`export-download-note ${exportDownloadNote ? 'file-note' : 'sr-only'}`}>
+          {exportDownloadNote && <>{exportDownloadNote}
+          {' '}<button className="file-btn" onClick={() => setExportDownloadNote(null)} aria-label="Dismiss export download note">Dismiss</button>
+          </>}
         </Note>
         <Note tier={earlierSaveNote?.tier ?? 'information'}
           role="status" className={`earlier-save-note ${earlierSaveNote ? 'file-note' : 'sr-only'}`}>

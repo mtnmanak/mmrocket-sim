@@ -7,7 +7,7 @@ import { FlightDataBundleDialog } from './FlightDataBundleDialog.js';
 import { defaultTree } from '../tree/treeModel.js';
 import { DEFAULT_CONDITIONS } from '../services/launchConditions.js';
 import type { SimRun } from '../services/simReport.js';
-import { saveFile } from '../services/saveFile.js';
+import { onExportDownloadFallback, saveFile, type SaveOutcome } from '../services/saveFile.js';
 import { runExportContext } from '../services/runExportContext.js';
 import { LOCALE_DECIMAL_COMMA } from '../prefs/units.js';
 import { loadRuns } from '../services/simStore.js';
@@ -15,7 +15,10 @@ import * as bundleService from '../services/flightDataBundle.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { DEFAULT_PREFS } from '../prefs/preferences.js';
 import { IMPERIAL_UNITS } from '../prefs/units.js';
-vi.mock('../services/saveFile.js', () => ({ saveFile: vi.fn(async () => ({ kind: 'cancelled' })) }));
+vi.mock('../services/saveFile.js', async original => ({
+  ...(await original<typeof import('../services/saveFile.js')>()),
+  saveFile: vi.fn(async () => ({ kind: 'cancelled' })),
+}));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
 let root: Root;
@@ -145,6 +148,35 @@ it('keeps failed save errors in the dialog and accepts missing measurements as u
   await click('Download ZIP');
   expect(host.querySelector('[role=alert]')!.textContent).toContain('Disk unavailable');
   expect(host.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(false);
+});
+
+it('O2 names the fallback ZIP inside the open bundle dialog', async () => {
+  vi.mocked(saveFile).mockResolvedValueOnce({ kind: 'downloaded', name: 'Test-flight-data-bundle.zip', fellBack: 'disk full' });
+  act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+  await click('Download ZIP');
+  const status = [...host.querySelectorAll('[role="dialog"] [role="status"]')]
+    .find(region => region.textContent?.includes('disk full'));
+  expect(status?.textContent).toContain('Test-flight-data-bundle.zip');
+  expect(status?.textContent).toContain('You can attach it to a message or forum post.');
+});
+
+it('O2 forwards a bundle fallback to the listener captured before closing', async () => {
+  let finish!: (outcome: SaveOutcome) => void;
+  vi.mocked(saveFile).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const outside = vi.fn();
+  const unsubscribe = onExportDownloadFallback(() => outside);
+  const close = () => root.render(null);
+  try {
+    act(() => root.render(<FlightDataBundleDialog source={source()} onClose={close} />));
+    await click('Download ZIP');
+    await click('Close');
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    unsubscribe();
+    await act(async () => finish({ kind: 'downloaded', name: 'bundle.zip', fellBack: 'disk full' }));
+    expect(outside).toHaveBeenCalledWith(expect.stringMatching(/disk full.*bundle\.zip/));
+  } finally {
+    unsubscribe();
+  }
 });
 
 it('requires correction for invalid measurements while keeping the preview mounted, and accepts comma-decimal SI values and explicit coordinate consent', async () => {

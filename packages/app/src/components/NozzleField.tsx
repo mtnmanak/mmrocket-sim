@@ -86,13 +86,14 @@ export function NozzleField({
   const generatedId = useId();
   const inputId = givenId ?? generatedId;
   const hasUnlitMotors = unlitMotors.length > 0;
-  const motors = exitDiameterM !== null && hasUnlitMotors ? [...firingMotors, ...unlitMotors] : firingMotors;
+  const useAutomatic = exitDiameterM === null;
+  const motors = !useAutomatic && hasUnlitMotors ? [...firingMotors, ...unlitMotors] : firingMotors;
   /** `entries: null` — the look-up FAILED for this loadout (below). */
   const [lookup, setLookup] = useState<{ key: string; entries: (NozzleEntry | null)[] | null } | null>(null);
 
   // A library write need not render the parent (audit 2026-10-11, S3c-2).
   useSyncExternalStore(subscribeExMotors, exMotorRevision);
-  const key = motors.map((m) => `${motorNozzleKey(m.motorId)}x${m.count}`).join(',');
+  const key = `${useAutomatic ? 'auto' : 'typed'}:${motors.map(m => `${motorNozzleKey(m.motorId)}x${m.count}`).join(',')}`;
   useEffect(() => {
     let live = true;
     void (async () => {
@@ -102,14 +103,18 @@ export function NozzleField({
       // With no catch here that rejection went nowhere — main.tsx's handler
       // paints only into an EMPTY root — and the field waited for an answer
       // that never came: no fill, no disagreement, no provenance, no word why.
-      let found: (NozzleEntry | null)[] | null;
-      try {
-        found = await Promise.all(motors.map((m) => nozzleFor(m.motorId)));
-      } catch (err) {
-        console.error('The nozzle data could not be loaded:', err);
-        found = null;
-      }
-      if (live) setLookup({ key, entries: found });
+      const results = await Promise.allSettled(motors.map(m => m.motorId ? nozzleFor(m.motorId) : Promise.resolve(null)));
+      // An unresolved motor or an EX motor with no local exit already rules out
+      // the automatic sum, whether the remaining catalogue lookups work or fail.
+      const knownMissing = motors.some((m, i) => {
+        const result = results[i]!;
+        return !m.motorId || (m.motorId.startsWith('ex:') && result.status === 'fulfilled' && result.value === null);
+      });
+      const failure = results.find(result => result.status === 'rejected');
+      if (failure) console.error('The nozzle data could not be loaded:', failure.reason);
+      const entries = failure && !knownMissing ? null
+        : results.map(result => result.status === 'fulfilled' ? result.value : null);
+      if (live) setLookup({ key, entries });
     })();
     return () => { live = false; };
     // `motors` is a fresh array each render; `key` is its stable content.

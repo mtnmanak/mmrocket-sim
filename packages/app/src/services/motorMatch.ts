@@ -474,7 +474,7 @@ async function matchImportedMotorOnce(
   if (dbMatch) {
     if (failure instanceof NoPublishedCurveError || await knownNoPublishedCurve(dbMatch.motorId)) {
       return {
-        note: `Motor “${noteField(ref.designation)}” is in the motor database but has no thrust curve — thrustcurve.org publishes none for it. Import its .eng/.rse via “${MOTOR_PICKER_LABEL}”.${exCandidatesNote}`,
+        note: `Motor “${noteField(ref.designation)}” is in the motor database but has no thrust curve — thrustcurve.org publishes none for it. Import its .eng/.rse/.txt via “${MOTOR_PICKER_LABEL}”.${exCandidatesNote}`,
         missing: 'curve',
       };
     }

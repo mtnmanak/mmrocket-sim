@@ -77,24 +77,36 @@ it('sets the tier for each later message after a successful import', async () =>
   await act(async () => button('Export CSV of My materials').click());
   expect([...host.querySelectorAll('.message-caution')].some(n => n.textContent?.includes('could not be downloaded'))).toBe(true);
 });
-it('S1d-b8 r3 shows a My materials folder fallback inside the dialog', async () => {
+it.each(['open', 'closed'] as const)('O3 routes a My materials folder fallback with the dialog %s', async state => {
   mount();
   const actual = await vi.importActual<typeof import('../services/saveFile.js')>('../services/saveFile.js');
   vi.mocked(downloadBlob).mockImplementationOnce(actual.downloadBlob);
   const elsewhere = vi.fn();
   const unsubscribe = onExportDownloadFallback(() => elsewhere);
+  let fail!: (error: Error) => void;
+  const write = vi.fn(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
   vi.stubGlobal('isSecureContext', true);
   vi.stubGlobal('showSaveFilePicker', async () => ({
     name: 'my-materials.csv',
-    createWritable: async () => ({ write: async () => { throw new Error('disk full'); }, close: async () => {} }),
+    createWritable: async () => ({ write, close: async () => {} }),
   }));
   const clickDownload = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   try {
     await act(async () => button('Export CSV of My materials').click());
+    expect(write).toHaveBeenCalledOnce();
+    if (state === 'closed') {
+      await act(async () => button('Close My materials').click());
+      expect(host.querySelector('[role="dialog"]')).toBeNull();
+      unsubscribe();
+    }
+    await act(async () => fail(new Error('disk full')));
     expect(clickDownload).toHaveBeenCalledOnce();
-    expect(host.querySelector('[role="dialog"] [role="status"] .message-caution')?.textContent)
-      .toMatch(/disk full.*browser's downloads.*my-materials\.csv/);
-    expect(elsewhere).not.toHaveBeenCalled();
+    const receipt = /disk full.*browser's downloads.*my-materials\.csv/;
+    if (state === 'closed') expect(elsewhere).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(receipt));
+    else {
+      expect(host.querySelector('[role="dialog"] [role="status"] .message-caution')?.textContent).toMatch(receipt);
+      expect(elsewhere).not.toHaveBeenCalled();
+    }
   } finally {
     unsubscribe();
     vi.unstubAllGlobals();

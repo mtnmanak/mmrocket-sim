@@ -114,6 +114,13 @@ describe('motor link plan', () => {
     expect(plan.notes).toEqual([]);
     expect(motorLinkLoadFailure(m, 0, true)).toContain('(auto delay)');
   });
+  it('O9 explains that an explicit zero delay was replaced by Auto', () => {
+    const automatic = { ...motor, delays: '' };
+    const plan = planMotorLink({ ...input(), catalogue: [automatic],
+      params: { motorId: automatic.motorId, delayHint: 0, problems: [] } });
+    expect(plan).toMatchObject({ kind: 'fly', delay: 0, autoDelay: true });
+    expect(plan.notes).toEqual([{ tier: 'caution', text: expect.stringMatching(/requested 0 s.*uses Auto \(optimal\)/) }]);
+  });
   it('carries a non-default offered hint and a mixed plugged choice', () => {
     const hint = delayOptions(motor).find(d => d !== defaultDelay(motor))!;
     expect(planMotorLink({ ...input(), params: { motorId: motor.motorId, delayHint: hint, problems: [] } }))

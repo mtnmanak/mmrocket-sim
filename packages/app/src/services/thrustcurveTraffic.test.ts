@@ -338,7 +338,7 @@ it('offline connection advice retains its original import wording without back-o
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
   vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
   expect((await miss(tc.fetchMotorSpec(motor, 5))).message)
-    .toContain("Check the connection and try again, or import the motor's .rse/.eng file.");
+    .toContain("Check the connection and try again, or import the motor's .eng, .rse or .txt file.");
 });
 
 it('back-off joins advice after existing punctuation without doubling it', () => {
@@ -403,7 +403,7 @@ it('a failed bundle and open breaker retain the reload advice without claiming b
   const error = await miss(client.fetchMotorSpec(motor, 5));
   expect(error.message).toMatch(/bundled with the app did not load, and thrustcurve.org is not answering/);
   expect(error.message).toMatch(/about 10 minutes\. Save this tab’s design.*before reloading.*Reload the app with a connection/);
-  expect(error.message).toContain("import the motor's .rse/.eng file");
+  expect(error.message).toContain("import the motor's .eng, .rse or .txt file");
   expect(error.message).not.toContain('still load');
   expect(fetcher).toHaveBeenCalledOnce();
 });

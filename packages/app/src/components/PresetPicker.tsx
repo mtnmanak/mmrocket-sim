@@ -87,6 +87,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
   const [mfr, setMfr] = useState('');
   const [noteTier, setNoteTier] = useState<NoteTier>('information');
   const [note, setNote] = useState<string | null>(null);
+  const [catalogueNote, setCatalogueNote] = useState<{ tier: NoteTier; text: string } | null>(null);
 
   useEffect(() => {
     // Same `live` flag as RecoverySizingPanel and ScaleDialog: a ~1.3 MB load
@@ -99,15 +100,14 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
         setAll(p);
         setBundledRows(new Set(bundled));
         if (restoreNotes.length) {
-          setNoteTier('caution');
-          setNote(restoreNotes.join(' '));
+          setCatalogueNote({ tier: 'caution', text: restoreNotes.join(' ') });
         }
       })
       .catch((e: unknown) => {
         if (!live) return;
-        setNoteTier('danger');
-        setNote(isChunkLoadError(e) ? `The parts catalogue could not be downloaded. ${CHUNK_LOAD_GUIDANCE}`
-          : `Could not load presets: ${noteText(e instanceof Error ? e.message : String(e))}`);
+        setCatalogueNote({ tier: 'danger', text: isChunkLoadError(e)
+          ? `The parts catalogue could not be downloaded. ${CHUNK_LOAD_GUIDANCE}`
+          : `Could not load presets: ${noteText(e instanceof Error ? e.message : String(e))}` });
       });
     return () => { live = false; };
   }, []);
@@ -325,7 +325,11 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
       // the list it had and says the new rows are in storage, not on screen.
       const before = all;
       setAll(null);
-      loadPresets().then(setAll, (err: unknown) => {
+      Promise.all([loadPresets(), loadBundledPresets()]).then(([rows, bundled]) => {
+        setAll(rows);
+        setBundledRows(new Set(bundled));
+        setCatalogueNote(previous => previous?.tier === 'danger' ? null : previous);
+      }, (err: unknown) => {
         setAll(before);
         setNoteTier('caution');
         setNote(`${imported} ${isChunkLoadError(err) ? CHUNK_LOAD_GUIDANCE
@@ -454,7 +458,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
           a missing Cd is not filled with the flight default.
         </Note>}
         <div className="motor-table-wrap">
-          {!all && !note && <p className="placeholder">Loading preset database…</p>}
+          {!all && !note && !catalogueNote && <p className="placeholder">Loading preset database…</p>}
           <span id={hintId} className="sr-only">Enter applies this part and closes the presets. For a my part row, Delete or Backspace opens the delete confirmation.</span>
           <table className="motor-table">
             <thead>
@@ -540,6 +544,9 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
         <p className="comp-stats">{CSV_APOSTROPHE_HELP}</p>
         <div role="status">
           {note && <Note as="p" tier={noteTier} className="motor-db-meta" style={{ marginBottom: 0 }}>{note}</Note>}
+        </div>
+        <div role="status">
+          {catalogueNote && <Note as="p" tier={catalogueNote.tier} className="motor-db-meta" style={{ marginBottom: 0 }}>{catalogueNote.text}</Note>}
         </div>
       </div>
     </div>

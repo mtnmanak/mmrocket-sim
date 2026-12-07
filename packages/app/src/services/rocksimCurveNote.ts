@@ -37,5 +37,5 @@ export async function rocksimCurveNote(
     + `(${impulse.toFixed(1)} N·s). A different published curve may explain part of a flight-result difference. `
     + `Published alternatives with similar duration: ${candidates.map(describe).join('; ')}. `
     + 'Duration alone does not identify the curve or motor revision. Check which motor you own; to use its file, '
-    + `download it and choose “Import .eng/.rse” in “${MOTOR_PICKER_LABEL}”, then select the imported motor under EX.`;
+    + `download it and choose “Import .eng/.rse/.txt” in “${MOTOR_PICKER_LABEL}”, then select the imported motor under EX.`;
 }

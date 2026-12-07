@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FlightResult } from '@online-openrocket/engine';
 import { FlightCharts } from './FlightCharts.js';
 import { PrefsProvider, usePrefs } from '../prefs/PrefsContext.js';
+import { onExportDownloadFallback } from '../services/saveFile.js';
 
 /**
  * The raw flight-data downloads live beside the plots they produce.
@@ -70,6 +71,38 @@ it('J6 clears flight-owned errors and ignores an old flight’s pending rejectio
 });
 const labelled = (text: string) =>
   buttons().find((b) => (b.textContent ?? '').includes(text)) as HTMLButtonElement | undefined;
+
+it.each(['Flight data (.csv)', 'Flight data + charts (.xlsx)'])('O1 keeps the %s fallback with the design that requested it', async label => {
+  let finish!: (result: FlightResult) => void;
+  const recording = new Promise<FlightResult>(resolve => { finish = resolve; });
+  let generation = 0;
+  const earlier = vi.fn();
+  let notice = 'Replacement import notice';
+  const unsubscribe = onExportDownloadFallback(() => {
+    const owner = generation;
+    return message => { if (generation === owner) notice = message; else earlier(message); };
+  });
+  const picker = vi.fn(async () => ({
+    name: 'chosen', createWritable: async () => { throw new Error('disk full'); },
+  }));
+  vi.stubGlobal('isSecureContext', true);
+  vi.stubGlobal('showSaveFilePicker', picker);
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    mount(() => recording);
+    act(() => labelled(label)!.click());
+    expect(picker).not.toHaveBeenCalled();
+    generation++;
+    mount(undefined);
+    await act(async () => finish(fakeResult()));
+    expect(download).toHaveBeenCalledOnce();
+    expect(earlier).toHaveBeenCalledWith(expect.stringContaining('disk full'));
+    expect(notice).toBe('Replacement import notice');
+  } finally {
+    unsubscribe();
+    vi.unstubAllGlobals();
+  }
+});
 
 beforeEach(() => {
   host = document.createElement('div');

@@ -89,6 +89,7 @@ import { TUBE_HOLE_ADVICE } from '../tree/tubeHoles.js';
 import { WRAP_FINS } from '../services/tubeWrapGuide.js';
 import { safeName } from '../services/fileName.js';
 import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
+import { MOTOR_PICKER_LABEL } from '../services/motorPickerLabel.js';
 import { builtInMaterial, designMaterials, materialCaption, materialNameKey, type MaterialKind } from '../services/designMaterials.js';
 import { loadUserMaterials, materialProblem, USER_MATERIALS_BACKED_UP, USER_MATERIALS_BACKUP_FAILED, USER_MATERIALS_PARTLY_BACKED_UP, USER_MATERIALS_LIMIT, USER_MATERIALS_UNREADABLE, userMaterialKey, writeUserMaterials } from '../services/userMaterials.js';
 import { useUserMaterials } from './useUserMaterials.js';
@@ -1559,6 +1560,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               // was unhandled: the same silently dead button the null case
               // below exists to prevent. It says why, in the same note
               // (audit 2026-09-22).
+              const receiveFallback = captureExportDownloadFallback();
               try {
                 // Split path: a zip of segments. Everything else — no printer, a
                 // part that fits, a part that cannot be split — takes the single
@@ -1572,7 +1574,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   // A successful retry supersedes the earlier failure (audit 2026-10-11, S3a-3).
                   setExportNote(null);
                   await downloadBlob(new Blob([pack.bytes as BlobPart], { type: ZIP_MIME }),
-                    pack.filename, 'ZIP of printable segments');
+                    pack.filename, 'ZIP of printable segments', receiveFallback);
                 } else {
                   const ctx = solidContextFor(tree, node);
                   const solid = await componentSolid(node, ctx);
@@ -1603,7 +1605,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   const { solidToStl, STL_MIME } = await import('../services/stlExport.js');
                   const stl = solidToStl(solid.mesh, nameOr(node, solid.label));
                   await downloadBlob(new Blob([stl as BlobPart], { type: STL_MIME }),
-                    `${safeName(node.name ?? solid.label, safeName(solid.label))}-print.stl`, 'STL 3D print');
+                    `${safeName(node.name ?? solid.label, safeName(solid.label))}-print.stl`, 'STL 3D print', receiveFallback);
                 }
               } catch (e) {
                 setExportNote(isChunkLoadError(e)
@@ -2177,8 +2179,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             “{node[OVERRIDE_INCLUDES_MOTOR] as string}” it names — that
             motor matched no motor in the motor database when the file was imported, so nothing
             could take it out. Load a motor of that name and the app takes its weight back out
-            first, and any other motor clears these figures instead; “Browse motors / import EX (.eng, .rse)…” on
-            Motors &amp; Configuration takes an .eng or .rse file. Type your own figure here instead and {statedLaunchCopy.mine} —{' '}
+            first, and any other motor clears these figures instead; “{MOTOR_PICKER_LABEL}” on
+            Motors &amp; Configuration imports your motor file. Type your own figure here instead and {statedLaunchCopy.mine} —{' '}
             {statedLaunchCopy.enter}.
           </Note>
         )}

@@ -44,6 +44,33 @@ it('reports PNG failures and allows a retry that saves the identified plot', asy
   act(() => root.unmount()); host.remove(); vi.restoreAllMocks();
 });
 
+it('O1 sends a removed plot’s fallback to the listener captured before encoding', async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const canvas = document.createElement('canvas'); canvas.width = 300; canvas.height = 200; host.append(canvas);
+  const controls = document.createElement('div'); host.append(controls);
+  const root = createRoot(controls);
+  const ctx = { fillRect() {}, fillText() {}, drawImage() {}, measureText: () => ({ width: 10 }) };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  let encode!: BlobCallback;
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => { encode = callback; });
+  vi.spyOn(saving, 'saveFile').mockResolvedValueOnce({ kind: 'downloaded', name: 'flight.png', fellBack: 'disk full' });
+  const outside = vi.fn();
+  const unsubscribe = saving.onExportDownloadFallback(() => outside);
+  try {
+    act(() => root.render(<PlotImage container={{ current: host }} title="Flight" />));
+    act(() => controls.querySelector('button')!.click());
+    expect(saving.saveFile).not.toHaveBeenCalled();
+    act(() => root.render(null));
+    unsubscribe();
+    await act(async () => encode(new Blob(['png'], { type: 'image/png' })));
+    expect(outside).toHaveBeenCalledWith(expect.stringMatching(/disk full.*flight\.png/));
+  } finally {
+    unsubscribe();
+    act(() => root.unmount()); host.remove(); vi.restoreAllMocks();
+  }
+});
+
 // The saved image copies the plot canvas, whose lines uPlot drew at its device
 // ratio with dashes scaled to it (chartLegend deviceDashPlugin). The image's
 // legend samples must take the SAME device-px dash and width, at ratio 2 too,

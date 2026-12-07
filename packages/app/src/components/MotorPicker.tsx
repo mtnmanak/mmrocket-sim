@@ -177,7 +177,7 @@ export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, sel
         id={offerPicks ? undefined : primaryControlId}
         className="file-btn"
         style={{ marginTop: 8, width: '100%' }}
-        title="Full thrustcurve.org database, plus import of your own EX/research motors from RASP (.eng) or RockSim (.rse) files — single files or a whole folder"
+        title="Full thrustcurve.org database, plus import of your own EX/research motors from RASP (.eng), RockSim (.rse) or .txt motor files — single files or a whole folder"
         onClick={() => setBrowsing(true)}
       >
         🔎 {MOTOR_PICKER_LABEL}

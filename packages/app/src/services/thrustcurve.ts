@@ -176,7 +176,7 @@ async function readJsonCapped(res: Response, designation: string): Promise<unkno
     return JSON.parse(text);
   } catch {
     throw new Error(`thrustcurve.org's answer for ${noteField(designation)} was not readable, so no curve `
-      + 'came with it. Try again, or import the motor\'s .rse/.eng file.');
+      + 'came with it. Try again, or import the motor\'s .eng, .rse or .txt file.');
   }
 }
 
@@ -1026,7 +1026,7 @@ export function samplesToMotorSpec(
     || motor.totalWeightG <= 0 || motor.propWeightG <= 0)) {
     throw new Error(
       `thrustcurve.org publishes no loaded/propellant weight for ${noteField(motor.designation)}, ` +
-        'so it cannot be simulated. Pick another motor, or import its .rse/.eng file.',
+        'so it cannot be simulated. Pick another motor, or import its .eng, .rse or .txt file.',
     );
   }
   if (!file && motor.propWeightG > motor.totalWeightG && !noticeEqual(motor.propWeightG / 1000, motor.totalWeightG / 1000)) {
@@ -1035,7 +1035,7 @@ export function samplesToMotorSpec(
       (propellant.startsWith('just ') ? `${noteField(motor.designation)} is catalogued with slightly more propellant than loaded mass (${loaded}), so its burn would end at a negative mass. ` :
       `${noteField(motor.designation)} is catalogued with more propellant (${noticeComparison('mass', motor.propWeightG / 1000, motor.totalWeightG / 1000, units, { parenthesized: true })[0]}) than ` +
         `loaded mass (${noticeComparison('mass', motor.propWeightG / 1000, motor.totalWeightG / 1000, units, { parenthesized: true })[1]}), so its burn would end at a negative mass. `) +
-        'Pick another motor, or import a corrected .rse/.eng file.',
+        'Pick another motor, or import a corrected .eng, .rse or .txt file.',
     );
   }
 
@@ -1609,7 +1609,7 @@ async function curveFilesFromNetwork(motor: TcMotor, ctx: {
       }
       if (files) {
         unusableSnapshot = new Error(`The curated catalogue lists unusable thrust curve records for ${noteField(motor.designation)}. `
-          + 'Pick another motor, or import its .rse/.eng file.');
+          + 'Pick another motor, or import its .eng, .rse or .txt file.');
       }
       if (curveless) throw unusableSnapshot ?? new NoPublishedCurveError(motor.designation);
     }
@@ -1660,7 +1660,7 @@ async function curveFilesFromNetwork(motor: TcMotor, ctx: {
     const backoff = thrustcurveBackoffMessage();
     if (bundleFailed && backoff && !timedOut && !(err instanceof TypeError)) {
       throw new Error(`The thrust curves bundled with the app did not load, and ${backoff} `
-        + `${CURVE_RELOAD_WARNING} Reload the app with a connection, or import the motor's .rse/.eng file.`, { cause: err });
+        + `${CURVE_RELOAD_WARNING} Reload the app with a connection, or import the motor's .eng, .rse or .txt file.`, { cause: err });
     }
     if (!timedOut && !(err instanceof TypeError)) {
       if (backoff && !(err instanceof ThrustcurveBackoffError)) {
@@ -1674,11 +1674,11 @@ async function curveFilesFromNetwork(motor: TcMotor, ctx: {
     throw new Error(
       bundleFailed
         ? `The thrust curves bundled with the app did not load, and ${miss}. ${backoff ? backoff + ' ' : ''}${CURVE_RELOAD_WARNING} `
-          + "Reload the app with a connection, or import the motor's .rse/.eng file."
+          + "Reload the app with a connection, or import the motor's .eng, .rse or .txt file."
         : backoff
-          ? `${miss}. ${backoff} You can import the motor's .rse/.eng file.`
+          ? `${miss}. ${backoff} You can import the motor's .eng, .rse or .txt file.`
           : `${miss}${timedOut ? '.' : ' — are you offline?'} Check the connection and try again, or import `
-            + "the motor's .rse/.eng file.",
+            + "the motor's .eng, .rse or .txt file.",
       { cause: err },
     );
   } finally {
@@ -1701,7 +1701,7 @@ async function curveFilesFromNetwork(motor: TcMotor, ctx: {
       digests: digestList(digests) });
   }
   if (Array.isArray(listed) && listed.length > 0 && results.length === 0) {
-    throw new Error(`thrustcurve.org returned no files belonging to ${noteField(motor.designation)}. Try again, or import its .rse/.eng file.`);
+    throw new Error(`thrustcurve.org returned no files belonging to ${noteField(motor.designation)}. Try again, or import its .eng, .rse or .txt file.`);
   }
   const read = chosen('download', results);
   if (!read) {
@@ -1711,7 +1711,7 @@ async function curveFilesFromNetwork(motor: TcMotor, ctx: {
     if (rejected) {
       throw new Error(`thrustcurve.org returned a thrust curve for ${noteField(motor.designation)} that cannot be simulated: `
         + `${sampleListProblem(rejected.samples) ?? 'its samples are unusable'}. `
-        + 'Pick another motor, or import its .rse/.eng file.');
+        + 'Pick another motor, or import its .eng, .rse or .txt file.');
     }
     if (unusableSnapshot) throw unusableSnapshot;
     // Only an explicit empty list establishes absence.

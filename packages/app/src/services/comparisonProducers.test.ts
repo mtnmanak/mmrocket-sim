@@ -1036,6 +1036,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
     'App.tsx': reviewedCensus.app['App.tsx'] - 2,
+    // W2O O2 replaces the old "Save location changed" fragment with the shared
+    // filename receipt. FlightDataBundleDialog.test covers the local status.
+    'components/FlightDataBundleDialog.tsx': reviewedCensus.app['components/FlightDataBundleDialog.tsx'] - 1,
     // W2A S3c-g1 applies the existing dimension limit at the motor-length editor.
     // MotorLengthField.test covers oversized metric, imperial and exponent input.
     'components/MotorLengthField.tsx': reviewedCensus.app['components/MotorLengthField.tsx'] + 1,
@@ -1067,7 +1070,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // parts picker tests cover the restore and link choices by identity.
     'components/PresetPicker.tsx': reviewedCensus.app['components/PresetPicker.tsx'] + 1,
     // W2H S7b-b6 explains the existing Auto-place clearance in the tooltip.
-    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 1,
+    // W2O O6 inserts the shared motor-picker label between two existing
+    // "instead" phrases. Each JSX fragment is counted separately. This is
+    // control guidance without a numeric comparison (PropertyPanel.statedWeight).
+    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 2,
     // W2H S7b-12 checks ordered on-guide travel. railNeeded.test covers invalid
     // segment order and a valid clipped step just short of the exact flown end.
     'services/railNeeded.ts': reviewedCensus.app['services/railNeeded.ts'] + 1,
