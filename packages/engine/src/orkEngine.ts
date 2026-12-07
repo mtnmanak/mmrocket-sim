@@ -750,7 +750,7 @@ function assertFiniteCurve(motor: MotorSpec): void {
       `Motor ${motor.designation}: its thrust curve has two readings at ` +
         `t=${motor.times[at]!} s, which cannot be simulated. The published ` +
         'motor file is malformed — try another data file for this motor, or ' +
-        'import a corrected .rse/.eng.',
+        'import a corrected .eng, .rse or .txt file.',
     );
   }
 }
