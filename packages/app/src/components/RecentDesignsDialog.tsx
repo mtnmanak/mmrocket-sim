@@ -30,14 +30,19 @@ export function RecentDesignsDialog({ onOpen, onClose }: {
     });
     return () => { active = false; };
   }, [retry]);
-  const open = async (name: string) => {
+  const open = async (entry: RecentDesign) => {
     const finishImport = pageActivity.startImport();
     const operation = ++openOperation.current;
     setBusy(true); setError(null);
     try {
-      const file = await recentDesignFile(name);
+      const file = await recentDesignFile(entry.name, entry);
       if (operation !== openOperation.current) return;
-      if (file) onOpenRef.current(file);
+      if (file === 'changed') {
+        const rows = await listRecentDesigns();
+        if (operation !== openOperation.current) return;
+        setEntries(rows);
+        setError('This Recent copy changed. Choose the copy again from the updated list.');
+      } else if (file) onOpenRef.current(file);
       else setError('This copy is no longer in Recent. Open the file from your device instead.');
     } catch (e) {
       if (operation === openOperation.current) setError(e instanceof Error ? e.message : 'This copy could not be opened.');
@@ -61,7 +66,7 @@ export function RecentDesignsDialog({ onOpen, onClose }: {
       {!busy && !error && entries.length === 0 ? <p>No recent designs. Open or save a design file to keep a copy here.</p> : null}
     </div>
     <ul className="recent-design-list">{entries.map(e => <li key={e.name}>
-      <button className="file-btn" disabled={busy} onClick={() => { void open(e.name); }}>
+      <button className="file-btn" disabled={busy} onClick={() => { void open(e); }}>
         <span>{e.name}</span>
         <small>{new Date(e.openedAt).toLocaleString()} · {(e.size / 1024).toFixed(1)} KiB</small>
       </button>

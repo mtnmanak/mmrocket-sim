@@ -42,6 +42,23 @@ it('opens the stored file through its caller and labels it as a browser copy', a
   expect(onOpen).toHaveBeenCalledWith(file);
 });
 
+it('S3c-b4 refreshes a replaced copy and waits for a new selection', async () => {
+  const old = { name: 'Rocket.ork', openedAt: 1, size: 1024 };
+  const replacement = { ...old, openedAt: 2, size: 2048 };
+  const file = new File(['replacement'], old.name);
+  vi.mocked(recent.listRecentDesigns).mockResolvedValueOnce([old]).mockResolvedValueOnce([replacement]);
+  vi.mocked(recent.recentDesignFile).mockResolvedValueOnce('changed').mockResolvedValueOnce(file);
+  await show();
+  await click(old.name);
+  expect(recent.recentDesignFile).toHaveBeenCalledWith(old.name, old);
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(host.textContent).toContain('Choose the copy again');
+  expect(button(old.name).textContent).toContain('2.0 KiB');
+  await click(old.name);
+  expect(recent.recentDesignFile).toHaveBeenLastCalledWith(replacement.name, replacement);
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(file);
+});
+
 it('AS3 reads before the paused-session replacement handoff and keeps a missing copy in the chooser', async () => {
   const pausedDoor = { onChoose: vi.fn() };
   vi.mocked(recent.recentDesignFile).mockResolvedValueOnce(null);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
+import type { ComponentNode, ComponentPosition, RocketTree } from '@online-openrocket/engine';
 import { OrkRocket } from '@online-openrocket/engine';
 import {
   maxBodyDiameter, mountBore, previewMounts, rocketLength, scaleRocket, scaledFinProblems,
@@ -10,6 +10,65 @@ import { FIELDS, MIN_POSITIVE_DIMENSION_M } from './schema.js';
 import { sanitizeTree } from './sanitize.js';
 import { OVERRIDE_INCLUDES_MOTOR } from '../services/statedLaunchWeight.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
+
+it.each([0, 0.001])('S3b-b1 bounds a four-ring mount using its scaled offset (%s m)', radialPosition => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', id: 'body', length: 0.2,
+    outerRadius: 0.016, thickness: 0.001, children: [{ type: 'innertube', id: 'mount', motorMount: true,
+      outerRadius: 0.0055, thickness: 0.0005, length: 0.1, cluster: '4-ring', clusterScale: 1,
+      radialPosition, radialDirection: 0, clusterRotation: 0 }] }] };
+  const [mount] = previewMounts(tree, 2, { mountChoices: { mount: { boreMm: 29 } } });
+  expect(mount!.maxBoreMm).toBeGreaterThan(20);
+  expect(mount!.maxBoreMm).toBeLessThan(29);
+  if (radialPosition === 0) expect(mount!.maxBoreMm).toBeCloseTo(60 / (1 + Math.SQRT2) - 2, 6);
+  else expect(mount!.maxBoreMm).toBeLessThan(60 / (1 + Math.SQRT2) - 2);
+});
+
+it('W3C r2 refuses an over-limit mount choice at the Scale writer', () => {
+  const mount: ComponentNode = { type: 'innertube', id: 'mount', name: 'Four-ring mount', motorMount: true,
+    outerRadius: 0.0055, thickness: 0.0005, length: 0.1, cluster: '4-ring', clusterScale: 1 };
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.2,
+    outerRadius: 0.016, thickness: 0.001, children: [mount] }] };
+  const refused = scaleRocket(tree, 2, { mountChoices: { mount: { boreMm: 29 } } });
+  expect(refused.tree).toBe(tree);
+  expect(refused.factor).toBe(1);
+  expect(refused.needsAttention).toBe(true);
+  expect(refused.notes.join(' ')).toMatch(/Four-ring mount.*does not fit/);
+  const accepted = scaleRocket(tree, 2, { mountChoices: { mount: { boreMm: 22 } } });
+  expect(mountBore(findNode(accepted.tree, 'mount')!)).toBeCloseTo(0.022, 9);
+});
+
+it.each([
+  ['54 mm at a 26 mm offset', false, 54, 48],
+  ['29 mm in a filled host', true, 29, 0],
+  ['positive sub-tolerance bore in a filled host', true, 1e-7, 0],
+] as const)('W3C r3 refuses %s at the Scale writer', (_label, filled, boreMm, limitMm) => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.2,
+    outerRadius: 0.027, thickness: 0.001, filled, children: [{ type: 'innertube', id: 'mount',
+      length: 0.1, motorMount: true, outerRadius: 0.01, thickness: 0.001, radialPosition: 0.013 }] }] };
+  const opts = { mountChoices: { mount: { boreMm } } };
+  expect(previewMounts(tree, 2, opts)[0]!.maxBoreMm).toBeCloseTo(limitMm, 9);
+  const result = scaleRocket(tree, 2, opts);
+  expect(result.tree).toBe(tree);
+  expect(result).toMatchObject({ factor: 1, needsAttention: true });
+  expect(result.notes.join(' ')).toContain('does not fit');
+});
+
+it('W3C r3 measures an absolutely placed mount against its transition host, as a relative one', () => {
+  // Codex W3C r3: the clearance code fed an ABSOLUTE station (410 mm after 2x)
+  // into the transition-local profile, clamped it to the aft end, and allowed a
+  // bore the same physical placement written relatively refused.
+  const limitFor = (position: ComponentPosition) => {
+    const tree: RocketTree = { components: [
+      { type: 'bodytube', id: 'body', length: 0.2, outerRadius: 0.03, thickness: 0.001 },
+      { type: 'transition', id: 'tail', length: 0.2, foreRadius: 0.03, aftRadius: 0.016, thickness: 0.001,
+        shape: 'conical', children: [{ type: 'innertube', id: 'mount', motorMount: true, outerRadius: 0.0055,
+          thickness: 0.0005, length: 0.04, cluster: '4-ring', clusterScale: 1, position }] }] };
+    return previewMounts(tree, 2, { mountChoices: { mount: { boreMm: 29 } } })[0]!.maxBoreMm;
+  };
+  const relative = limitFor({ method: 'top', offset: 0.005 });
+  expect(relative).not.toBeNull();
+  expect(limitFor({ method: 'absolute', offset: 0.205 })).toBeCloseTo(relative!, 6);
+});
 
 it('HF17 refuses a coordinate overflow even when the original outline crosses itself', () => {
   const tree: RocketTree = { components: [{ type: 'freeformfinset', name: 'Legacy fin',
@@ -101,8 +160,14 @@ describe('F2 scale regressions', () => {
     // Two scaled coupler walls (4 mm) plus two inner-mount walls (2 mm).
     expect(preview.maxBoreMm).toBeCloseTo(max, 9);
     expect(preview.finalBoreMm).toBe(98);
-    const applied = scaleRocket(tree, 2, opts).tree;
-    expect(mountBore(findNode(applied, 'outer')!) * 1000 - 6).toBeCloseTo(max, 9);
+    const applied = scaleRocket(tree, 2, opts);
+    if (max === 48) {
+      expect(applied.tree).toBe(tree);
+      expect(applied.notes.join(' ')).toContain('does not fit');
+    } else {
+      expect(mountBore(findNode(applied.tree, 'outer')!) * 1000 - 6).toBeCloseTo(max, 9);
+      expect(mountBore(findNode(applied.tree, 'inner')!) * 1000).toBeCloseTo(98, 9);
+    }
     expect(tree).toEqual(original);
   });
   it('uses every enclosing choice through successive automatic couplers', () => {
@@ -205,12 +270,17 @@ describe('F2 scale regressions', () => {
       outerRadius: 30, thickness: 15, length: 30, children: [{ type: 'innertube',
         id: 'limit-child', motorMount: true, outerRadius: 0.015, thickness: 0.000001 }] });
     const input = sanitizeTree({ components });
-    const result = scaleRocket(input, k, { snapMounts: true });
+    const result = scaleRocket(input, k, { snapMounts: true,
+      // Keep the geometrically scaled child in the zero-room host at 100×.
+      mountChoices: k === 100 ? { 'limit-child': 'scaled' } : undefined });
     const notes: string[] = [];
     expect(sanitizeTree(result.tree, notes)).toBe(result.tree);
     expect(notes).toEqual([]);
     if (k === 100) {
       expect(previewMounts(input, k, { snapMounts: true }).find(m => m.id === 'limit-child')!.maxBoreMm).toBe(0);
+      const blocked = scaleRocket(input, k, { snapMounts: true });
+      expect(blocked.tree).toBe(input);
+      expect(blocked.notes.join(' ')).toContain('does not fit');
       expect(result.notes.join(' ')).toContain('CG override');
       expect(result.notes.join(' ')).toContain('position');
     }

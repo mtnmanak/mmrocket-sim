@@ -5,8 +5,8 @@ export const MAX_RECENT_FILE_BYTES = 8 * 1024 * 1024;
 const DB_NAME = 'online-openrocket.recent-designs.v1';
 const STORE = 'files';
 
-interface RecentDesignRecord { name: string; openedAt: number; bytes: ArrayBuffer }
-export interface RecentDesign { name: string; openedAt: number; size: number }
+interface RecentDesignRecord { name: string; openedAt: number; bytes: ArrayBuffer; revision?: string }
+export interface RecentDesign { name: string; openedAt: number; size: number; revision?: string }
 
 function validRecord(value: unknown): value is RecentDesignRecord {
   if (!value || typeof value !== 'object') return false;
@@ -70,16 +70,25 @@ export async function listRecentDesigns(): Promise<RecentDesign[]> {
     const request = store.getAll();
     request.onsuccess = () => done(boundedRecentDesigns(request.result).map(e => ({
       name: e.name, openedAt: e.openedAt, size: e.bytes.byteLength,
+      ...(typeof e.revision === 'string' ? { revision: e.revision } : {}),
     })));
   });
 }
 
 /** Returns a separate file so the existing file door owns parsing, notes and unsaved-work handling. */
-export async function recentDesignFile(name: string): Promise<File | null> {
+export function recentDesignFile(name: string): Promise<File | null>;
+export function recentDesignFile(name: string, expected: RecentDesign): Promise<File | null | 'changed'>;
+export async function recentDesignFile(name: string, expected?: RecentDesign): Promise<File | null | 'changed'> {
   return transaction('readonly', (store, done) => {
     const request = store.get(name);
-    request.onsuccess = () => done(validRecord(request.result)
-      ? new File([request.result.bytes], request.result.name) : null);
+    request.onsuccess = () => {
+      const record: unknown = request.result;
+      if (!validRecord(record)) { done(null); return; }
+      const revision = typeof record.revision === 'string' ? record.revision : undefined;
+      if (expected && (expected.revision !== revision || expected.openedAt !== record.openedAt
+        || expected.size !== record.bytes.byteLength)) { done('changed'); return; }
+      done(new File([record.bytes], record.name));
+    };
   });
 }
 
@@ -93,7 +102,11 @@ export async function rememberRecentDesign(name: string, bytes: ArrayBuffer): Pr
       request.onsuccess = () => {
         try {
           const previous = boundedRecentDesigns(request.result);
-          const entry = { name, bytes, openedAt: Math.max(Date.now(), (previous[0]?.openedAt ?? 0) + 1) };
+          // getRandomValues is also available when randomUUID requires a secure context.
+          const revision = crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4)),
+            word => word.toString(16).padStart(8, '0')).join('');
+          const entry = { name, bytes, revision,
+            openedAt: Math.max(Date.now(), (previous[0]?.openedAt ?? 0) + 1) };
           const next = boundedRecentDesigns([entry, ...previous.filter(e => e.name !== name)]);
           // C-A2: one read/write transaction serializes tabs, including Clear recent.
           // Only the readable copies the cap evicts are deleted, and only the new

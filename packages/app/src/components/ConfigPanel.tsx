@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { savedConfigLabel, type SavedConfig, type FlightTree, type FlightOverrides, type MountMotor } from '../model/design.js';
 import { MAX_CONFIG_NAME_LENGTH, MAX_ORK_CONFIGURATIONS } from '../services/configSnapshot.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
+import { sortConfigurations } from '../prefs/configurationSort.js';
 import { activeFlightOverrides, isWorkingSettings, noSavedConfigurationsText, resolveFlightState } from '../services/flightState.js';
 import { asymmetricThrustWarnings } from '../services/asymmetricThrust.js';
 import { ThrustBalanceNotes } from './ThrustBalanceNotes.js';
@@ -94,13 +95,7 @@ export function ConfigPanel({ configs, activeConfigId, hasMotors, tree, motors, 
   const deletingConfig = configs.find(c => c.id === deleting);
   const atLimit = configs.length >= MAX_ORK_CONFIGURATIONS;
   const sort = prefs.configurationSort ?? 'creation';
-  const motorLabel = (c: SavedConfig) => [...Object.values(c.motors).map(m => m.label), ...(c.unmatched ?? [])].join(', ') || 'No motors';
-  // N011: sort a copy; file order breaks ties and remains the creation-order choice.
-  const displayed = sort === 'creation' ? configs : [...configs].sort((a, b) => {
-    const key = sort.startsWith('motor') ? motorLabel : (c: SavedConfig) => configLabels.get(c)!;
-    const compared = key(a).localeCompare(key(b), undefined, { numeric: true, sensitivity: 'base' });
-    return sort.endsWith('-desc') ? -compared : compared;
-  });
+  const displayed = sortConfigurations(configs, sort, c => configLabels.get(c)!);
   return <section className="panel config-panel" aria-label="Flight configuration">
     <ThrustBalanceNotes warnings={thrustWarnings} />
     <div className="config-bar" aria-current={active ? 'true' : undefined}>

@@ -1042,7 +1042,17 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W2A S3c-g1 applies the existing dimension limit at the motor-length editor.
     // MotorLengthField.test covers oversized metric, imperial and exponent input.
     'components/MotorLengthField.tsx': reviewedCensus.app['components/MotorLengthField.tsx'] + 1,
-    'components/RecentDesignsDialog.tsx': reviewedCensus.app['components/RecentDesignsDialog.tsx'] - 1,
+    // W3C S3c-g5 adds the advisory field's unit-converted ceiling, covered by
+    // the cross-unit preference regression.
+    'components/PreferencesDialog.tsx': reviewedCensus.app['components/PreferencesDialog.tsx'] + 1,
+    // W3C S3b-b1 enforces the existing mount bore limit at the Scale writer.
+    // scaleRocket.test covers rejected and accepted calls without the dialog.
+    'tree/scaleRocket.ts': reviewedCensus.app['tree/scaleRocket.ts'] + 1,
+    // W2O removed a duplicate message (-1). W3C S3c-b4 adds the refresh checks
+    // (+2) and checks the revision, time and byte count in the Recent read (+3).
+    // RecentDesignsDialog and recentDesigns tests exercise those identity checks.
+    'components/RecentDesignsDialog.tsx': reviewedCensus.app['components/RecentDesignsDialog.tsx'] + 1,
+    'services/recentDesigns.ts': reviewedCensus.app['services/recentDesigns.ts'] + 3,
     'components/ScreenModeSwitch.tsx': 1,
     // W2C compares the built launch mass to the scale reading, rejects
     // nonpositive catalogue thrust, and distinguishes equal from oversized

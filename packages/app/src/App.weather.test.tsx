@@ -8,7 +8,7 @@ import type { SessionState } from './services/session.js';
 import { exportOrk } from './services/orkFile.js';
 import { encodeShareFragment } from './services/shareLink.js';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from './components/LaunchPanel.js';
-import { applyProposal, beforeOf, type WeatherSnapshot } from './services/weatherSnapshot.js';
+import { applyProposal, beforeOf, carrySigmaEstimate, withSigmaEstimate, type WeatherSnapshot } from './services/weatherSnapshot.js';
 import { kernelWindProfile } from './services/windProfile.js';
 import { ymdInZone } from './services/openMeteo.js';
 import { APP_VERSION } from './version.js';
@@ -104,6 +104,67 @@ afterEach(async () => {
 });
 
 describe('applied weather across a reload and an open', () => {
+  it('W3C r2 restores a legacy gust receipt for Undo without attributing it to the current forecast', async () => {
+    const launch = { ...DEFAULT_CONDITIONS, windAverage: 6, windStdDev: 1 };
+    localStorage.setItem(SESSION_KEY, JSON.stringify({
+      tree: { name: 'Mine', components: [] }, launch, appVersion: APP_VERSION, savedAt: Date.now(),
+      weather: { ...SNAP, fetched: { ...SNAP.fetched, windSpeedMs: 6, windGustMs: 9 },
+        applied: { windAverage: 6 }, before: { windAverage: 5 }, sigmaEstimate: { applied: 1, before: 0.7 } },
+    }));
+    const host = await mountApp();
+    const gust = host.querySelector('.gust-estimate')!;
+    expect(gust.querySelector('button')?.textContent).toBe('Estimate from forecast gust');
+    expect(gust.textContent).not.toContain('is an estimate from');
+    const undo = [...host.querySelectorAll<HTMLButtonElement>('[data-weather="strip"] button')]
+      .find(button => button.textContent?.trim() === 'Undo')!;
+    await act(async () => { undo.click(); });
+    expect(labelledBox(host, 'Wind gusts')?.value).toBe('0.7');
+  });
+
+  it('W3C r2 attributes the estimate again after the 5/8 to 6/9 to 5/8 round trip', async () => {
+    const original: WeatherSnapshot = { ...SNAP, applied: { windAverage: 5 }, before: { windAverage: 0 },
+      fetched: { ...SNAP.fetched, windSpeedMs: 5, windGustMs: 8 } };
+    const other: WeatherSnapshot = { ...original, applied: { windAverage: 6 }, before: { windAverage: 5 },
+      fetched: { ...original.fetched, windSpeedMs: 6, windGustMs: 9 } };
+    const launch = { ...DEFAULT_CONDITIONS, windAverage: 5, windStdDev: 1 };
+    const first = withSigmaEstimate(original, 1, 0.7);
+    const replaced = carrySigmaEstimate(first, other, launch);
+    const returned = carrySigmaEstimate(replaced, original, launch);
+    for (const [snapshot, attributed] of [[replaced, false], [returned, true]] as const) {
+      localStorage.setItem(SESSION_KEY, JSON.stringify({
+        tree: { name: 'Mine', components: [] }, launch: { ...launch, ...snapshot.applied }, appVersion: APP_VERSION,
+        savedAt: Date.now(), weather: snapshot,
+      }));
+      const host = await mountApp();
+      expect(host.querySelector('.gust-estimate')?.textContent?.includes('is an estimate from the forecast')).toBe(attributed);
+      expect(!!host.querySelector('.gust-estimate button')).toBe(!attributed);
+      const { root } = mounted.pop()!;
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('W3C r3 keeps the original Undo value after re-estimating the same gust sigma', async () => {
+    const first: WeatherSnapshot = { ...SNAP, applied: { windAverage: 5 }, before: { windAverage: 0 },
+      fetched: { ...SNAP.fetched, windSpeedMs: 5, windGustMs: 8 } };
+    const other: WeatherSnapshot = { ...first, applied: { windAverage: 6 }, before: { windAverage: 5 },
+      fetched: { ...first.fetched, windSpeedMs: 6, windGustMs: 9 } };
+    const launch = { ...DEFAULT_CONDITIONS, windAverage: 6, windStdDev: 1 };
+    localStorage.setItem(SESSION_KEY, JSON.stringify({
+      tree: { name: 'Mine', components: [] }, launch, appVersion: APP_VERSION, savedAt: Date.now(),
+      weather: carrySigmaEstimate(withSigmaEstimate(first, 1, 0.7), other, launch),
+    }));
+    const host = await mountApp();
+    const estimate = host.querySelector<HTMLButtonElement>('.gust-estimate button')!;
+    expect(estimate.textContent).toBe('Estimate from forecast gust');
+    await act(async () => { estimate.click(); });
+    expect(host.querySelector('.gust-estimate')?.textContent).toContain('is an estimate from the forecast');
+    const undo = [...host.querySelectorAll<HTMLButtonElement>('[data-weather="strip"] button')]
+      .find(button => button.textContent?.trim() === 'Undo')!;
+    await act(async () => { undo.click(); });
+    expect(labelledBox(host, 'Wind gusts')?.value).toBe('0.7');
+  });
+
   it.each(['sigma', 'average', 'gust', 'gust then average', 'clear', 'clear then undo clear'] as const)(
     'displayed surface matches the kernel after Apply, %s, weather Undo', async (action) => {
       const initial = { ...DEFAULT_CONDITIONS, windStdDev: 0.7 };

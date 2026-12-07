@@ -7,12 +7,13 @@ import {
 import { OVERRIDE_INCLUDES_MOTOR, STATED_STAGE_FIGURES } from '../services/statedLaunchWeight.js';
 import { kernelDefault, kernelNum, KERNEL_DEFAULT_FIN_POINTS } from './kernelDefaults.js';
 import { finCoordinateProblem, finOutlineProblem, kernelFinPoints, MAX_FIN_POINT_M, MAX_FIN_OUTLINE_POINTS, type FinOutlinePoint } from './finOutline.js';
-import { ancestorsOf, findParent, motorMounts, mountName, nameOr } from './treeModel.js';
-import { axialLength, positionOf, startFromPosition } from './position.js';
+import { ancestorsOf, motorMounts, mountName, nameOr } from './treeModel.js';
+import { absoluteStations, axialLength, positionOf, startFromPosition, type AbsoluteStation } from './position.js';
 import { lookupTable } from '../services/xmlUtil.js';
 import { TUBE_HOLE_DEFAULTS } from './tubeHoles.js';
 import { limitPatch } from './sanitize.js';
 import { MAX_DIMENSION_M } from './schema.js';
+import { clusterOffsets } from './cluster.js';
 import { resolveTransitionRadii } from './transitionRadii.js';
 import { profileRadius } from './shapeProfile.js';
 import { noseEnds } from './tailCone.js';
@@ -337,6 +338,28 @@ function outerRadiusForBore(n: ComponentNode, boreM: number): number {
   return boreM / 2 + mountWall(n);
 }
 
+/** Largest outer radius that keeps every tube in an inner mount inside the parent. */
+function mountOuterRoom(mount: ComponentNode, parentRadius: number): number {
+  const radial = num(mount, 'radialPosition') ?? 0;
+  const angle = num(mount, 'radialDirection') ?? 0;
+  const offsets = clusterOffsets(mount['cluster'] as string | undefined, 1, num(mount, 'clusterScale') ?? 1,
+    num(mount, 'clusterRotation') ?? 0, { radialDirection: angle });
+  if (offsets.every(({ y, z }) => y === 0 && z === 0)) return Math.max(0, parentRadius - Math.abs(radial));
+  if (Math.abs(radial) >= parentRadius) return 0;
+  const y = radial * Math.cos(angle);
+  const z = radial * Math.sin(angle);
+  // Each centre is a fixed radial offset plus a pattern offset linear in
+  // radius. The feasible radii therefore form an interval containing zero.
+  let lo = 0;
+  let hi = parentRadius;
+  for (let i = 0; i < 48; i++) {
+    const r = (lo + hi) / 2;
+    if (offsets.every(off => Math.hypot(y + r * off.y, z + r * off.z) + r <= parentRadius)) lo = r;
+    else hi = r;
+  }
+  return lo;
+}
+
 /**
  * How close a scaled bore has to be to a standard casing size to count as
  * being ON it. One constant: the same test was written out four times across
@@ -433,8 +456,7 @@ export interface MountPreview {
    * CHOSEN size past this. The scaled size needs no check: it is the design's
    * own geometry, and fits exactly as well as it did before the scale.
    *
-   * A necessary condition, not a sufficient one: a clustered or off-axis mount
-   * can pass it and still hit the wall, which the 2D view shows.
+   * The room includes all cluster tubes and the mount's radial offset.
    *
    * 0, never less, where that tube has no room for one: a SOLID tube has no
    * bore at all. The room came out as minus the mount's two walls there, and
@@ -453,6 +475,12 @@ export interface MountPreview {
 
 /** The parents whose bore a motor mount sits in (`mountBore` reads them as tubes). */
 const TUBE_PARENTS = new Set(['bodytube', 'tubecoupler', 'innertube']);
+
+export function mountBoreLimitMm(mount: MountPreview): number {
+  const limit = Math.min(mount.hardMaxBoreMm, mount.maxBoreMm ?? Infinity);
+  // A positive limit gets the same floating-point slack in the dialog and writer.
+  return limit === 0 ? 0 : limit + 1e-6;
+}
 
 /**
  * What each motor mount becomes under `factor` — the dialog's live preview and
@@ -563,9 +591,9 @@ export function previewMounts(
     // The room inside the scaled tube around it, less this mount's own walls —
     // `outerRadiusForBore` at a zero bore IS the wall, case-airframe branch
     // included. Both through the real `scaleNode`, as the bore above is.
-    const parent = choosable && m.id ? findParent(tree, m.id) : null;
     const ancestors = choosable && m.id ? ancestorsOf(scaledTree, m.id) : [];
     let inSolidTube = false;
+    let stations: Map<string, AbsoluteStation> | undefined;
     // Physical bores have no printable-radius floor. An automatic coupler
     // follows its parent's bore, including zero, through any coupler ancestors.
     const boreRadius = (i: number, child: ComponentNode): number | null => {
@@ -587,18 +615,25 @@ export function previewMounts(
         const radiusAt = profileRadius(typeof host['shape'] === 'string' ? host['shape'] : host.type === 'nosecone' ? 'ogive' : 'conical',
           num(host, 'shapeParameter') ?? undefined, length, ends.fore, ends.aft,
           typeof host['clipped'] === 'boolean' ? host['clipped'] : undefined);
-        const start = startFromPosition(positionOf(child), axialLength(child), length);
+        // An ABSOLUTE position is a station on the whole rocket, not in the
+        // host: measure it from the host's own resolved start (Codex W3C r3).
+        // Without both stations the clearance is unknown, not guessed.
+        let start = startFromPosition(positionOf(child), axialLength(child), length);
+        if (positionOf(child).method === 'absolute') {
+          stations ??= absoluteStations(scaledTree);
+          const childStart = child.id ? stations.get(child.id)?.start : undefined;
+          const hostStart = host.id ? stations.get(host.id)?.start : undefined;
+          if (childStart === undefined || hostStart === undefined) return null;
+          start = childStart - hostStart;
+        }
         const at = (x: number) => radiusAt(Math.min(length, Math.max(0, x)));
         return Math.max(0, Math.min(at(start), at(start + axialLength(child))) - kernelNum(host, 'thickness'));
       }
       return TUBE_PARENTS.has(host.type) ? Math.max(0, mountBore(host) / 2) : null;
     };
     const parentRadius = boreRadius(0, scaledMount);
-    const parentBore = parentRadius === null ? null : 2 * parentRadius;
-    const maxBoreMm = parent && parent !== 'stage' && TUBE_PARENTS.has(parent.type)
-      && parent['caseAirframe'] !== true
-      && parentBore !== null
-      ? Math.max(0, (parentBore - 2 * outerRadiusForBore(scaledMount, 0)) * 1000)
+    const maxBoreMm = parentRadius !== null && ancestors[0]?.['caseAirframe'] !== true
+      ? Math.max(0, (mountOuterRoom(scaledMount, parentRadius) - outerRadiusForBore(scaledMount, 0)) * 2000)
       : null;
     return {
       id: m.id ?? '',
@@ -766,6 +801,15 @@ export function scaleRocket(
   if (!(k > 0) || !Number.isFinite(k) || k === 1) {
     return { tree, factor: 1, notes: [], needsAttention: false };
   }
+  const mounts = previewMounts(tree, k, opts);
+  // With no enclosing bore to measure, the existing radius clamp still applies.
+  const oversizedMount = mounts.find(m => m.maxBoreMm !== null && m.targetBoreMm !== null
+    && m.targetBoreMm > mountBoreLimitMm(m));
+  if (oversizedMount) {
+    return { tree, factor: 1, needsAttention: true, notes: [
+      `${noteField(oversizedMount.name)}: the selected bore does not fit within the scaled mount's limit.`,
+    ] };
+  }
 
   const fixedSeen = new Set<string>();
   const lugSeen = new Set<string>();
@@ -850,7 +894,6 @@ export function scaleRocket(
   // a real motor size. Snapping preserves the WALL and moves the outer radius,
   // so the bore is exactly the standard class and the tube stays buildable.
   const mountNotes: string[] = [];
-  const mounts = previewMounts(tree, k, opts);
   if (mounts.some((m) => m.targetBoreMm !== null)) {
     // Driven by the preview's own decision, so the tree cannot be resized to a
     // bore the dialog did not promise. The writer used to re-derive "snappable

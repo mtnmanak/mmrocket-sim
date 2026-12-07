@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { strToU8, zipSync } from 'fflate';
 import { usePrefs } from '../prefs/PrefsContext.js';
@@ -12,12 +12,14 @@ import { captureExportDownloadFallback, downloadBlob } from '../services/saveFil
 import { FinTemplateMenu, type FinTemplateFormat } from './FinTemplateMenu.js';
 import { Note } from './Note.js';
 import { TUBE_HOLE_ADVICE } from '../tree/tubeHoles.js';
+import { noteText } from '../services/noteField.js';
+import { useExportFeedback } from '../hooks/useExportFeedback.js';
 
 export function TubeWrapMenu({ tree, tube }: { tree: RocketTree; tube: ComponentNode }) {
   const { prefs } = usePrefs();
-  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<string | null>(null);
+  const snapshot = useMemo(() => ({ tree, tube, units: prefs.units }), [tree, tube, prefs.units]);
+  const [feedback, beginExport] = useExportFeedback<{ error?: string; status?: string }>(snapshot);
   let guide;
   let invalid: string | null = null;
   try { guide = tubeWrapGeometry(tree, tube); }
@@ -26,7 +28,8 @@ export function TubeWrapMenu({ tree, tube }: { tree: RocketTree; tube: Component
 
   const exportWrap = async (format: FinTemplateFormat) => {
     const receiveFallback = captureExportDownloadFallback();
-    setBusy(true); setError(null); setStatus('Preparing tube wrap…');
+    setBusy(true);
+    const publish = beginExport({ status: 'Preparing tube wrap…' });
     try {
       const geometry = tubeWrapGeometry(tree, tube);
       const pages = tubeWrapPages(geometry, tree.name ?? 'Rocket', prefs.units,
@@ -60,11 +63,10 @@ export function TubeWrapMenu({ tree, tube }: { tree: RocketTree; tube: Component
         await downloadBlob(new Blob([zip as BlobPart], { type: 'application/zip' }),
           `${stem}-${pages.length}-pages.zip`, 'Tube marking wrap pages', receiveFallback);
       }
-      setStatus(`${pages.length} ${pages.length === 1 ? 'page' : 'pages'} prepared.`);
+      publish({ status: `${pages.length} ${pages.length === 1 ? 'page' : 'pages'} prepared.` });
     } catch (e) {
-      setStatus(null);
-      setError(`Could not export the tube wrap: ${e instanceof Error ? e.message : String(e)}`
-        + (format === 'png' || format === 'jpeg' ? ' — try an SVG option.' : ''));
+      publish({ error: `Could not export the tube wrap: ${noteText(e instanceof Error ? e.message : String(e))}`
+        + (format === 'png' || format === 'jpeg' ? ' — try an SVG option.' : '') });
     } finally { setBusy(false); }
   };
 
@@ -74,8 +76,8 @@ export function TubeWrapMenu({ tree, tube }: { tree: RocketTree; tube: Component
     <Note as="p" tier="caution" className="hint">Slots use fin thickness, with no cutting allowance. Measure the tube and check the fit before cutting.</Note>
     {guide?.notes.map(note => <Note as="p" key={note} tier={note === TUBE_HOLE_ADVICE ? 'information' : 'caution'} className="hint">{note}</Note>)}
     {invalid && <Note as="p" tier="caution" className="hint">{invalid}</Note>}
-    <div role="status">{status && <p className="hint">{status}</p>}</div>
+    <div role="status">{feedback?.status && <p className="hint">{feedback.status}</p>}</div>
     {/* Always mounted (audit 2026-09-22): an alert inserted with its text already in place is announced unreliably. */}
-    <div className="tube-wrap-alert" role="alert">{error && <Note as="p" tier="caution" className="hint">{error}</Note>}</div>
+    <div className="tube-wrap-alert" role="alert">{feedback?.error && <Note as="p" tier="caution" className="hint">{feedback.error}</Note>}</div>
   </>;
 }

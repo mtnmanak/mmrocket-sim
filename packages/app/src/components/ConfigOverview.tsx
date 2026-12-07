@@ -2,6 +2,7 @@ import { mountNamesOf } from '../services/designDerivation.js';
 import { useMemo } from 'react';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { savedConfigLabel, type FlightTree, type SavedConfig } from '../model/design.js';
+import { sortConfigurations } from '../prefs/configurationSort.js';
 import { motorMounts, nameOr, stages } from '../tree/treeModel.js';
 import { DISPLAY_NAME } from '../tree/schema.js';
 import { deploymentTuple } from '../services/foreignConfigLayers.js';
@@ -54,6 +55,7 @@ export function ConfigOverview({ configs, activeConfigId, tree, onApply, onShowP
   const partName = (part: Part) => part.family === 'ignition' ? mountNames[part.node.id!] ?? 'a removed mount' : nameOr(part.node, DISPLAY_NAME[part.node.type]);
   const parts = useMemo(() => configurationParts(tree), [tree]);
   const configLabels = useMemo(() => new Map(configs.map(config => [config, savedConfigLabel(config, tree)])), [configs, tree]);
+  const displayed = sortConfigurations(configs, prefs.configurationSort, c => configLabels.get(c)!);
   return <details className="panel config-overview">
     <summary>All configurations</summary>
     {configs.length === 0 ? <p className="comp-stats">No saved configurations.</p> :
@@ -63,16 +65,17 @@ export function ConfigOverview({ configs, activeConfigId, tree, onApply, onShowP
           <thead><tr><th scope="col">Configuration</th>{parts.map(p => <th key={p.node.id} scope="col">
             {partName(p)}<br />{p.family === 'ignition' ? 'Motor · ignition' : p.family === 'recovery' ? 'Recovery' : 'Separation'}
           </th>)}</tr></thead>
-          <tbody>{configs.map((config, index) => {
+          <tbody>{displayed.map(config => {
             // The active configuration is already applied. Re-applying it resets
             // Undo and replaces the notice bar, so its row only navigates: its
             // name is not a button, and a cell goes to that part's row (review
             // of b9-int, finding 2). The choosers never re-apply it either.
             const active = config.id === activeConfigId;
             const label = configLabels.get(config)!;
+              const ordinal = configs.indexOf(config) + 1;
             return <tr key={config.id} aria-current={active ? 'true' : undefined}>
               <th scope="row">{active ? <span>{label}</span>
-                : <button className="file-btn" aria-label={`Apply ${label} — configuration ${index + 1}`}
+                : <button className="file-btn" aria-label={`Apply ${label} — configuration ${ordinal}`}
                   disabled={configurationLoading} title={configurationLoading ? 'Wait for the motor to finish loading' : undefined}
                   onClick={() => onApply(config)}>{label}</button>}
                 {config.isDefault && <span> — file default</span>}
@@ -89,7 +92,7 @@ export function ConfigOverview({ configs, activeConfigId, tree, onApply, onShowP
                   disabled={!active && configurationLoading}
                   title={!active && configurationLoading ? 'Wait for the motor to finish loading' : undefined}
                   aria-label={active ? `Show ${what} — ${label}, the active configuration`
-                    : `Apply ${label} — configuration ${index + 1}; ${what}`}>
+                    : `Apply ${label} — configuration ${ordinal}; ${what}`}>
                   {value.text}{value.override && <strong> — override</strong>}
                 </button></td>;
               })}

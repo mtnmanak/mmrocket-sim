@@ -11,6 +11,7 @@ import { noteText } from '../services/noteField.js';
 import { Note } from './Note.js';
 import { ThrustBalanceNotes } from './ThrustBalanceNotes.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
+import { sortConfigurations } from '../prefs/configurationSort.js';
 import { weatherPlaceLabel } from '../services/coordinates.js';
 import { motorLabel } from '../services/motorDb.js';
 import { fmtSi } from '../prefs/units.js';
@@ -40,7 +41,7 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
   onLaunch, simulating, overrideSummary, onShowOverride, recovery, unresolvedLoadout, canLaunch, onChangeMotor, onCompare, canCompare,
   staleModel, changedSince, onGetWeather, weather, configs = [], activeConfigId = null,
    hasWorkingSettings = false, onApplyConfig, onClearConfig, thrustWarnings = [], configurationLoading = false,
-   completeLoadout = true }: LaunchOverrideProps & {
+   completeLoadout = true, launchLoadingReason }: LaunchOverrideProps & {
   completeLoadout?: boolean;
   configurationLoading?: boolean;
   thrustWarnings?: readonly EngineWarning[];
@@ -66,6 +67,7 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
   recovery?: RecoveryMass;
   unresolvedLoadout?: string | null;
   canLaunch: boolean;
+  launchLoadingReason?: string;
   /** "Change ▸" — jumps to the Motors & Configuration workspace. */
   onChangeMotor: () => void;
   /** Opens batch simulate ("the range box question"). */
@@ -226,7 +228,7 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
                   if (config) onApplyConfig?.(config);
                 }
               }}>
-              {configs.map(c => <option key={c.id} value={`config:${c.id}`}>
+              {sortConfigurations(configs, prefs.configurationSort, c => savedConfigLabel(c, tree)).map(c => <option key={c.id} value={`config:${c.id}`}>
                 {savedConfigLabel(c, tree)}{c.isDefault ? ' — file default' : ''}
               </option>)}
               {hasWorkingSettings && !configs.some(c => c.id === activeConfigId)
@@ -295,9 +297,10 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
 
       <ThrustBalanceNotes warnings={thrustWarnings} />
       <button className="launch-btn fly-launch" onClick={onLaunch} aria-describedby={overrideSummary ? 'launch-override-fly' : undefined} disabled={!canLaunch || simulating}
-        title={!canLaunch ? 'Assign a motor first (Motors & Configuration)' : 'Simulate the flight'}>
+        title={launchLoadingReason ?? (!canLaunch ? 'Assign a motor first (Motors & Configuration)' : 'Simulate the flight')}>
         {simulating ? 'Simulating…' : <><Icon name="rocket" size={17} /> Launch</>}
       </button>
+      {launchLoadingReason && <p className="comp-stats" role="status">{launchLoadingReason}</p>}
       <LaunchOverrideWarning id="launch-override-fly" summary={overrideSummary} onShow={onShowOverride} />
     </main>
   );

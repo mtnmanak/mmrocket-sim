@@ -9,6 +9,8 @@ import {
   type ExportData, type ImageFormat,
 } from '../services/schematicExport.js';
 import { captureExportDownloadFallback } from '../services/saveFile.js';
+import { noteText } from '../services/noteField.js';
+import { useExportAttempt } from '../hooks/useExportFeedback.js';
 import { safeName } from '../services/fileName.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import {
@@ -393,7 +395,7 @@ export function exportCamera(
   cam.lookAt(target);
   cam.updateMatrixWorld();
   // Near/far must bracket the subject at its NEW distance: fitting a small
-  // rocket pulls the camera well inside the live camera's 0.1 m default near
+  // rocket can pull the camera inside the live camera's near
   // plane, which would export an empty frame. Camera space looks down -Z, so
   // the box's z range there is exactly the depth span to cover.
   const view = box.clone().applyMatrix4(cam.matrixWorldInverse);
@@ -459,7 +461,7 @@ function CalloutLabel({ text, color, position, height, gap, place = 'right' }: {
   );
 }
 
-export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }: {
+export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, beginExportFeedback }: {
   hiddenIds?: ReadonlySet<string>;
   tree: RocketTree;
   info: StaticInfo | null;
@@ -470,10 +472,17 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
   exportData?: Omit<ExportData, 'spanM'>;
   /** Where a failed image export is reported — the same channel as the 2D view's. */
   onError?: (message: string) => void;
+  beginExportFeedback?: () => (message: string) => void;
 }) {
   const { prefs, setPrefs } = usePrefs();
   const markers = markerVisibility(prefs.markers3d);
   const { pieces, totalLen, maxR } = useMemo(() => buildPieces(tree, motors, hiddenIds), [tree, motors, hiddenIds]);
+  const exportInput = useMemo(() => ({ pieces, exportData }), [pieces, exportData]);
+  const startLocalExport = useExportAttempt(exportInput);
+  const beginExport = beginExportFeedback ?? (() => {
+    const current = startLocalExport();
+    return (message: string) => { if (current()) onError?.(message); };
+  });
   const r3f = useRef<{ gl: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.Camera } | null>(null);
 
   // Hi-res snapshot (issue 2026-08-11b): re-render the SAME scene/camera at
@@ -482,6 +491,7 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
   const snapshot = async (format: ImageFormat, widthPx: number, opts?: ImageExportOptions) => {
     const st = r3f.current;
     if (!st || !exportData) return;
+    const reportFailure = beginExport();
     const receiveFallback = captureExportDownloadFallback();
     const el = st.gl.domElement;
     const cssW = el.clientWidth || el.width || 1;
@@ -554,7 +564,7 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
       // "-3d.png" (AUDIT row 399, the last of the three copies).
       await downloadImage(blob, `${safeName(exportData.name)}-3d.${IMAGE_FORMAT_EXT[format]}`, receiveFallback);
     } catch (e) {
-      onError?.(`Image export failed: ${e instanceof Error ? e.message : String(e)} — try a smaller width.`);
+      reportFailure(`Image export failed: ${noteText(e instanceof Error ? e.message : String(e))} — try a smaller width.`);
     }
   };
   // Mesh keys are stable across rebuilds, so R3F never unmounts/auto-disposes
@@ -565,6 +575,8 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
   }, [pieces]);
   const center = totalLen / 2;
   const camDist = Math.max(totalLen * 1.1, maxR * 6, 0.25);
+  const near = Math.min(0.1, camDist * 0.01);
+  const far = Math.max(1000, camDist * 8);
   const markerR = markerRadius(totalLen, maxR);
   const gadget = markers.callout ? calloutGadget(info, maxR, totalLen, prefs.stabilityUnit, exportData?.omittedMotors) : null;
   const axis = axisMarkers(exportData?.omittedMotors?.length ? null : info);
@@ -579,6 +591,14 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
   // Retry the pending centre delta on either mount; consume it only once both exist.
   const [controlsReady, setControlsReady] = useState(false);
   const [canvasReady, setCanvasReady] = useState(false);
+  useEffect(() => {
+    // Canvas applies the camera options when it creates the camera.
+    const camera = r3f.current?.camera;
+    if (!(camera instanceof THREE.PerspectiveCamera)) return;
+    camera.near = near;
+    camera.far = far;
+    camera.updateProjectionMatrix();
+  }, [camDist, near, far, canvasReady]);
   const attachControls = useCallback((value: React.ComponentRef<typeof OrbitControls> | null) => {
     controls.current = value;
     setControlsReady(value !== null);
@@ -636,7 +656,8 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
             onPick={snapshot} />
         )}
       </div>
-      <Canvas camera={{ position: [center + camDist * 0.5, camDist * 0.45, camDist * 0.8], fov: 40 }}
+      <Canvas camera={{ position: [center + camDist * 0.5, camDist * 0.45, camDist * 0.8], fov: 40,
+        near, far }}
         // Snapshot export reads the drawing buffer after the frame — without
         // this flag WebGL may have discarded it and toDataURL returns black.
         gl={{ preserveDrawingBuffer: true }}

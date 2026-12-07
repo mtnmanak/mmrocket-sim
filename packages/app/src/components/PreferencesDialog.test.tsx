@@ -195,6 +195,47 @@ beforeEach(() => {
 });
 
 describe('Preferences → Flight advice (N007/N010)', () => {
+  it('S3c-g5 refuses printer and advice drafts that would overflow in another unit', () => {
+    mount();
+    pick(printerSelect(), 'bambu-h2d');
+    pick(byLabel(QUANTITY_LABEL.length) as HTMLSelectElement, 'm');
+    pick(byLabel(QUANTITY_LABEL.altitude) as HTMLSelectElement, 'm');
+    pick(byLabel(QUANTITY_LABEL.velocity) as HTMLSelectElement, 'm/s');
+    type(axis('Electronics arming altitude (AGL)')!, '120');
+    type(axis('Maximum airspeed')!, '80');
+    type(axis('Arming caution band')!, '10');
+    const before = stored();
+    for (const label of ['Bed X', 'Bed Y', 'Maximum Z', 'Joint clearance (per side)',
+      'Electronics arming altitude (AGL)', 'Maximum airspeed', 'Arming caution band']) {
+      const input = axis(label)!;
+      act(() => input.focus());
+      type(input, '1e308');
+      expect(input.getAttribute('aria-invalid'), label).toBe('true');
+      act(() => input.blur());
+    }
+    pick(byLabel(QUANTITY_LABEL.length) as HTMLSelectElement, 'mm');
+    pick(byLabel(QUANTITY_LABEL.altitude) as HTMLSelectElement, 'ft');
+    pick(byLabel(QUANTITY_LABEL.velocity) as HTMLSelectElement, 'km/h');
+    expect(stored().printer).toEqual(before.printer);
+    expect(stored().flightAdvisories).toEqual(before.flightAdvisories);
+    expect(axis('Bed X')?.value).toMatch(/^\d/);
+    expect(axis('Electronics arming altitude (AGL)')?.value).toMatch(/^\d/);
+    expect(axis('Maximum airspeed')?.value).toMatch(/^\d/);
+  });
+
+  it('S3c-g5 removes an oversized stored bed and bounds restored advisory thresholds', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      units: { length: 'mm', altitude: 'ft', velocity: 'km/h' },
+      printer: { x: 1e308, y: 0.2, z: 0.2 },
+      flightAdvisories: { armingAltitudeM: 1e308, maxAirspeedMs: 1e308, armingCautionBandM: 1e308 },
+    }));
+    mount();
+    expect(axis('Bed X')).toBeNull();
+    for (const label of ['Electronics arming altitude (AGL)', 'Maximum airspeed', 'Arming caution band']) {
+      expect(axis(label)?.value, label).toMatch(/^\d/);
+    }
+  });
+
   it.each(['km', 'mi'])('H1 refuses an altitude that overflows SI in %s', unit => {
     mount();
     pick(byLabel(QUANTITY_LABEL.altitude) as HTMLSelectElement, unit);

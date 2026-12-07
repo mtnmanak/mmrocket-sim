@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity, siToUi, uiToSi } from '../prefs/units.js';
@@ -8,6 +8,8 @@ import { safeName } from '../services/fileName.js';
 import { svgToImage } from '../services/schematicExport.js';
 import { assertRasterizable, withDpi } from '../services/rasterDpi.js';
 import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
+import { noteText } from '../services/noteField.js';
+import { useExportFeedback } from '../hooks/useExportFeedback.js';
 import { FinTemplateMenu, type FinTemplateFormat } from './FinTemplateMenu.js';
 import { Note } from './Note.js';
 import { NumField } from './NumField.js';
@@ -17,9 +19,9 @@ export function FinAlignmentJigMenu({ tree, tube, fin }: { tree: RocketTree; tub
   const { prefs } = usePrefs();
   const id = useId();
   const [clearance, setClearance] = useState(0.0002);
-  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<string | null>(null);
+  const snapshot = useMemo(() => ({ tree, tube, fin, clearance, units: prefs.units }), [tree, tube, fin, clearance, prefs.units]);
+  const [feedback, beginExport] = useExportFeedback<{ error?: string; status?: string }>(snapshot);
   const unit = prefs.units.length;
   let invalid: string | null = null;
   try { finAlignmentJigGeometry(tube, fin, clearance, prefs.units); }
@@ -29,7 +31,8 @@ export function FinAlignmentJigMenu({ tree, tube, fin }: { tree: RocketTree; tub
 
   const exportJig = async (format: FinTemplateFormat) => {
     const receiveFallback = captureExportDownloadFallback();
-    setBusy(true); setError(null); setStatus('Preparing fin alignment jig…');
+    setBusy(true);
+    const publish = beginExport({ status: 'Preparing fin alignment jig…' });
     try {
       const svg = finAlignmentJigSvg(tube, fin, clearance, tree.name ?? 'Rocket', prefs.units,
         format === 'svg-transparent' ? 'transparent' : 'white');
@@ -44,11 +47,10 @@ export function FinAlignmentJigMenu({ tree, tube, fin }: { tree: RocketTree; tub
       }
       const stem = `${safeName(fin.name ?? 'fins', 'fins')}-alignment-jig${format === 'svg-transparent' ? '-transparent' : ''}${raster ? `-${FIN_TEMPLATE_DPI}dpi` : ''}`;
       await downloadBlob(blob, `${stem}.${raster ? format === 'png' ? 'png' : 'jpg' : 'svg'}`, 'Fin alignment jig', receiveFallback);
-      setStatus('Fin alignment jig prepared.');
+      publish({ status: 'Fin alignment jig prepared.' });
     } catch (e) {
-      setStatus(null);
-      setError(`Could not export the fin alignment jig: ${e instanceof Error ? e.message : String(e)}`
-        + (format === 'png' || format === 'jpeg' ? ' — try an SVG option.' : ''));
+      publish({ error: `Could not export the fin alignment jig: ${noteText(e instanceof Error ? e.message : String(e))}`
+        + (format === 'png' || format === 'jpeg' ? ' — try an SVG option.' : '') });
     } finally { setBusy(false); }
   };
 
@@ -64,8 +66,8 @@ export function FinAlignmentJigMenu({ tree, tube, fin }: { tree: RocketTree; tub
     <Note as="p" tier="information" className="hint">{printAdvice}</Note>
     <Note as="p" tier="caution" className="hint">Measure the actual tube and fin stock; check the fit before cutting. Place the jig where every fin fills the slot depth. The jig does not set fin cant.</Note>
     {invalid && <Note as="p" tier="caution" className="hint">{invalid}</Note>}
-    <div role="status">{status && <p className="hint">{status}</p>}</div>
+    <div role="status">{feedback?.status && <p className="hint">{feedback.status}</p>}</div>
     {/* Always mounted (audit 2026-09-22): an alert inserted with its text already in place is announced unreliably. */}
-    <div className="fin-jig-alert" role="alert">{error && <Note as="p" tier="caution" className="hint">{error}</Note>}</div>
+    <div className="fin-jig-alert" role="alert">{feedback?.error && <Note as="p" tier="caution" className="hint">{feedback.error}</Note>}</div>
   </div>;
 }

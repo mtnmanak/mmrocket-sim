@@ -382,6 +382,8 @@ const MASS: FieldLimit = { kind: 'mass', hmin: 0, hmax: MAX_STATED_MASS_KG };
  * fixture files at 2,075.99. This is a volume-density ceiling, not kg/m² or kg/m.
  */
 export const MAX_BULK_DENSITY = 30_000;
+/** Arithmetic headroom for expanded instances, reference area and drag force. */
+export const MAX_OVERRIDE_CD = 1e12;
 const BULK: FieldLimit = { kind: 'density', hmin: 0, hmax: MAX_BULK_DENSITY };
 const FINS: FieldLimit = {
   kind: 'count', hmin: 1, hmax: KERNEL_MAX_FINS,
@@ -451,6 +453,7 @@ const LIMITS_BY_KEY: Record<string, FieldLimit> = lookupTable<FieldLimit>({
   instanceSeparation: { ...SIGNED_LEN, label: 'distance between instances' },
   radiusOffset: SIGNED_LEN, radialPosition: SIGNED_LEN,
   overrideCGX: { ...SIGNED_LEN, label: 'CG override' },
+  overrideCD: { kind: 'scalar', hmin: -MAX_OVERRIDE_CD, hmax: MAX_OVERRIDE_CD, label: 'Cd override' },
   mass: MASS, overrideMass: { ...MASS, label: 'mass override' },
   density: BULK,
   surfaceDensity: { kind: 'density', hmin: 0, hmax: MAX_RECOVERY_DENSITY, label: 'canopy material density' },

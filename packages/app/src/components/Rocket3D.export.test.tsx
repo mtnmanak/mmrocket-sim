@@ -9,8 +9,9 @@ import type { ComponentNode, RocketTree, StaticInfo } from '@online-openrocket/e
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
 import { onExportDownloadFallback } from '../services/saveFile.js';
-import { dataHeaderLines, downloadImage, snapshotWithHeader } from '../services/schematicExport.js';
+import { dataHeaderLines, downloadImage, snapshotWithHeader, svgToImage } from '../services/schematicExport.js';
 import { Rocket3D } from './Rocket3D.js';
+import { TreeSchematic } from './TreeSchematic.js';
 
 /**
  * The 3D view's image export, MOUNTED (audit 2026-09-22). The R3F canvas cannot
@@ -62,12 +63,16 @@ const fakeRenderer = () => {
 vi.mock('@react-three/fiber', async (importOriginal) => {
   const real = await importOriginal<typeof import('@react-three/fiber')>();
   const Canvas = ({ onCreated, children, camera, gl: _gl, ...html }: {
-    onCreated?: (s: unknown) => void; children?: ReactNode; camera?: { position: [number, number, number] }; gl?: unknown;
+    onCreated?: (s: unknown) => void; children?: ReactNode;
+    camera?: { position: [number, number, number]; near?: number; far?: number }; gl?: unknown;
   } & Record<string, unknown>) => {
     canvasChildren = children;
     // Real Canvas configures once it has a nonzero size, using that render's props.
     if (canvasReady && !cameraConfigured) {
-      (r3fState as ReturnType<typeof fakeRenderer>).camera.position.set(...camera!.position);
+      const live = (r3fState as ReturnType<typeof fakeRenderer>).camera;
+      live.position.set(...camera!.position);
+      if (camera?.near !== undefined) live.near = camera.near;
+      if (camera?.far !== undefined) live.far = camera.far;
       cameraConfigured = true;
     }
     useEffect(() => { if (canvasReady) onCreated?.(r3fState); }, [onCreated]);
@@ -111,6 +116,7 @@ vi.mock('../services/schematicExport.js', async (importOriginal) => {
       return new Promise<Blob>((res) => { finishEncode = res; });
     }),
     downloadImage: vi.fn(),
+    svgToImage: vi.fn(),
   };
 });
 
@@ -152,6 +158,42 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+});
+
+it('S3a-b7 keeps a 100 mm tube inside the live camera clipping planes at minimum Side zoom', () => {
+  const tree = { components: [{ type: 'bodytube', id: 'tube', length: 0.1, outerRadius: 0.006 }] } as typeof TREE;
+  act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} /></PrefsProvider>));
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Side')!.click());
+  const canvas = host.querySelector('[data-r3f]')!;
+  act(() => {
+    for (let i = 0; i < 100; i++) canvas.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }));
+  });
+  const camera = (r3fState as ReturnType<typeof fakeRenderer>).camera;
+  expect(camera.position.distanceTo(cameraControls.target)).toBeCloseTo(0.03, 8);
+  expect(camera.near).toBeLessThan(0.024);
+  expect(camera.far).toBeGreaterThan(0.036);
+});
+
+it('W3C r2 updates the mounted camera projection when the design shrinks and grows', () => {
+  const render = (length: number) => {
+    const tree: RocketTree = { components: [{ type: 'bodytube', id: 'tube', length, outerRadius: 0.006 }] };
+    act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} /></PrefsProvider>));
+  };
+  render(10);
+  const canvas = host.querySelector('[data-r3f]');
+  const camera = (r3fState as ReturnType<typeof fakeRenderer>).camera;
+  const updateProjection = vi.spyOn(camera, 'updateProjectionMatrix');
+
+  render(0.1);
+  expect(host.querySelector('[data-r3f]')).toBe(canvas);
+  expect.soft(camera.near).toBeLessThan(0.024);
+  expect.soft(updateProjection).toHaveBeenCalled();
+
+  updateProjection.mockClear();
+  render(200);
+  expect(host.querySelector('[data-r3f]')).toBe(canvas);
+  expect.soft(camera.far).toBeGreaterThan(cameraControls.maxDistance + 200);
+  expect.soft(updateProjection).toHaveBeenCalled();
 });
 
 it('C-B20 removes hidden parts from the actual mesh list passed to the 3D canvas', () => {
@@ -231,6 +273,22 @@ const startExport = () => {
 };
 
 describe('the 3D image export', () => {
+  it.each(['2D', '3D'])('S3a-15 keeps a stale %s image failure out of the current design notice', async view => {
+    const errors: string[] = [];
+    const render = (tree: RocketTree) => act(() => root.render(<PrefsProvider>
+      {view === '2D' ? <TreeSchematic tree={tree} info={null} exportData={EXPORT} onError={m => errors.push(m)} />
+        : <Rocket3D tree={tree} info={null} exportData={EXPORT} onError={m => errors.push(m)} />}
+    </PrefsProvider>));
+    let fail!: (error: Error) => void;
+    const encoder = view === '2D' ? vi.mocked(svgToImage) : vi.mocked(snapshotWithHeader);
+    encoder.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    render(TREE);
+    const done = startExport();
+    render({ ...TREE, name: 'Changed design' });
+    await act(async () => { fail(new Error('old image failed')); await done; });
+    expect(errors).toEqual([]);
+  });
+
   it('S1d-b8 r3 reports a 3D fallback to the design that started encoding', async () => {
     const receipts: string[][] = [[], []];
     let documentGeneration = 0;

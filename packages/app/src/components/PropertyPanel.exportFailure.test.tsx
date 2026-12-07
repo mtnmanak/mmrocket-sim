@@ -9,6 +9,13 @@ import { componentSolid } from '../tree/solidMesh.js';
 import { downloadBlob, onExportDownloadFallback } from '../services/saveFile.js';
 import { buildPrintPack } from '../services/printPack.js';
 import { printerFromPreset } from '../prefs/printers.js';
+import { svgToImage } from '../services/schematicExport.js';
+import { FinAlignmentJigMenu } from './FinAlignmentJigMenu.js';
+import { TubeWrapMenu } from './TubeWrapMenu.js';
+
+vi.mock('../services/schematicExport.js', async original => ({
+  ...(await original<typeof import('../services/schematicExport.js')>()), svgToImage: vi.fn(),
+}));
 
 vi.mock('../services/printPack.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../services/printPack.js')>()),
@@ -188,6 +195,54 @@ describe('PropertyPanel — an export that throws says so', () => {
     expect(downloadBlob).toHaveBeenCalledOnce();
     noExportNote();
   });
+  it.each(['outline edit', 'SVG retry'])('S3a-15 ignores a late PNG failure after %s', async change => {
+    let fin: ComponentNode = { type: 'freeformfinset', id: 'f', name: 'Fins',
+      points: [[0, 0], [0.025, 0.05], [0.075, 0.05], [0.05, 0]] };
+    const render = () => act(() => root.render(<PrefsProvider><PropertyPanel node={fin}
+      tree={{ name: 'R', components: [{ type: 'stage', children: [{
+        type: 'bodytube', outerRadius: 0.02, length: 0.2, children: [fin],
+      }] }] }} onPatch={() => {}} /></PrefsProvider>));
+    const pick = (label: string) => {
+      const button = (prefix: string) => [...host.querySelectorAll('button')].find(b => b.textContent?.startsWith(prefix))!;
+      act(() => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Fin template'))!.click());
+      act(() => button(label).click());
+    };
+    let fail!: (error: Error) => void;
+    vi.mocked(svgToImage).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    render();
+    pick('PNG');
+    if (change === 'outline edit') {
+      fin = { ...fin, points: [[0, 0], [0.025, 0.04], [0.075, 0.04], [0.05, 0]] };
+      render();
+    } else {
+      pick('SVG, white');
+      expect(downloadBlob).toHaveBeenCalledOnce();
+    }
+    await act(async () => fail(new Error('late encoder failure')));
+    noExportNote();
+  });
+
+  it.each(['fin-jig', 'tube-wrap'])('S3a-15 hides a late %s export error after part geometry changes', async kind => {
+    const fin: ComponentNode = { type: 'trapezoidfinset', id: 'f', finCount: 3,
+      thickness: 0.003, rootChord: 0.05, tipChord: 0.03, height: 0.03 };
+    const render = (outerRadius: number) => {
+      const tube: ComponentNode = { type: 'bodytube', id: 'tube', outerRadius, length: 0.3, children: [fin] };
+      const tree: RocketTree = { components: [{ type: 'stage', children: [tube] }] };
+      act(() => root.render(<PrefsProvider>{kind === 'fin-jig'
+        ? <FinAlignmentJigMenu tree={tree} tube={tube} fin={fin} />
+        : <TubeWrapMenu tree={tree} tube={tube} />}</PrefsProvider>));
+    };
+    let fail!: (error: Error) => void;
+    vi.mocked(svgToImage).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    render(0.025);
+    const button = (label: string) => [...host.querySelectorAll('button')].find(b => b.textContent?.includes(label))!;
+    act(() => button(kind === 'fin-jig' ? 'Fin alignment jig' : 'Tube wrap').click());
+    act(() => button('PNG image').click());
+    render(0.026);
+    await act(async () => fail(new Error('old geometry failed')));
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('');
+  });
+
   it('the 🖨 STL button reports the failure in its note instead of rejecting', async () => {
     vi.mocked(componentSolid).mockRejectedValue(new Error('mesher gave up'));
     act(() => root.render(

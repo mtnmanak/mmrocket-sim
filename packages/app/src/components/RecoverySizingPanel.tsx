@@ -10,7 +10,7 @@ import { loadPresets, type Preset } from '../services/presets.js';
 import type { RecoveryByStage, RecoveryMass } from '../services/recoveryMass.js';
 import type { BranchReport } from '../services/simReport.js';
 import {
-  recoverySizing, type BandAdvice, type Candidate, type RecoverySizing,
+  recoverySizing, type BandAdvice, type Candidate, type RecoverySizing, type RecoverySizingInput,
 } from '../services/recoverySizing.js';
 import type { LaunchConditions } from './LaunchPanel.js';
 import { stages } from '../tree/treeModel.js';
@@ -44,7 +44,7 @@ import { stages } from '../tree/treeModel.js';
  * The arithmetic, the bands and every judgement call live in
  * services/recoverySizing.ts; this file is presentation only.
  */
-export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMass, flownAtmosphere, apogeeM, boosterApogees }: {
+export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMass, flownAtmosphere, apogeeM, deployments, boosterApogees }: {
   /** The recovery weight, straight from App — never recomputed here. */
   recovery: RecoveryMass;
   /**
@@ -57,7 +57,8 @@ export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMas
   flownAtmosphere?: AtmosphereModel;
   /** Apogee of the sustainer's group from a matching flight. */
   apogeeM?: number;
-  boosterApogees?: readonly Pick<BranchReport, 'stageId' | 'apogee'>[];
+  deployments?: RecoverySizingInput['deployments'];
+  boosterApogees?: readonly (Pick<BranchReport, 'stageId' | 'apogee'> & Partial<Pick<BranchReport, 'deployments'>>)[];
   /** Kernel mass of a component (kg), or null. See the substitution note in the service. */
   deviceMass: (node: ComponentNode) => number | null;
 }) {
@@ -108,12 +109,15 @@ export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMas
   }, [byStage, recovery, tree]);
 
   const sizings: RecoverySizing[] = useMemo(
-    () => objects.map((o) => recoverySizing({
-      recovery: o.recovery, tree, deviceMass, presets: presets ?? [], launch, atmosphereModel, scope: o.scope,
-      apogeeM: o.isSustainer ? apogeeM
-        : boosterApogees?.find(branch => o.stageId && branch.stageId === o.stageId)?.apogee ?? undefined,
-    })),
-    [objects, tree, deviceMass, presets, launch, atmosphereModel, apogeeM, boosterApogees],
+    () => objects.map((o) => {
+      const branch = o.isSustainer ? undefined : boosterApogees?.find(b => o.stageId && b.stageId === o.stageId);
+      return recoverySizing({
+        recovery: o.recovery, tree, deviceMass, presets: presets ?? [], launch, atmosphereModel, scope: o.scope,
+        apogeeM: o.isSustainer ? apogeeM : branch?.apogee ?? undefined,
+        deployments: o.isSustainer ? deployments : branch?.deployments,
+      });
+    }),
+    [objects, tree, deviceMass, presets, launch, atmosphereModel, apogeeM, deployments, boosterApogees],
   );
 
   const sustainer = sizings[0]!;
@@ -157,7 +161,7 @@ export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMas
   const sizeSummary = (advice: BandAdvice): string => advice.diameter === null
     ? `${advice.role} —` : `${advice.role} ~${roughLength(advice.diameter)} ${lenSym}`;
   const summary = (sustainer.state === 'ok'
-    ? sizeSummary(sustainer.main) + ` · ${sizeSummary(sustainer.drogue)}`
+    ? sizeSummary(sustainer.main) + ` · ${sizeSummary(sustainer.drogue)}` + (sustainer.provisionalOrder ? ' · opening order uncertain' : '')
     : sustainer.state === 'no-motor' ? 'needs a motor' : 'no recommendation')
     + (objects.length > 1 ? ` · +${objects.length - 1} stage${objects.length > 2 ? 's' : ''}` : '');
 
@@ -250,15 +254,19 @@ function ObjectSection({ label, sizing, note, catalogueReady, catalogueFailed, f
       </p>
 
       {sizing.coDeployedMainCount && <p className="recovery-sizing-hint">
-        {sizing.coDeployedMainCount} landing parachutes deploy together. The main size and catalogue rates include the combined drag of all landing canopies that deploy together.
-        Each suggestion replaces{' '}{sizing.main.instances > 1 ? `all ${sizing.main.instances} instances of the selected main` : 'the selected main'};
-        the other canopies stay as designed. A zero size means their drag already meets the target. No co-deployed landing canopy is treated as a drogue.
+        {sizing.coDeployedMainCount} landing parachutes {sizing.recordedOrder ? 'opened in the last group of the matching flight' : 'deploy together'}.
+        The main size and catalogue rates include the combined drag of all landing canopies.
+        A zero size means the other canopies' drag already meets the target. No co-deployed landing canopy is treated as a drogue.
       </p>}
       {sizing.earlierMainCanopies && <p className="recovery-sizing-hint">
-        The main estimate includes the drag of parachutes expected to open earlier and stay out ({sizing.earlierMainCanopies.join(', ')}).
+        The main estimate includes the drag of parachutes {sizing.recordedOrder
+          ? 'that opened earlier in the matching flight' : 'expected to open earlier and stay out'} ({sizing.earlierMainCanopies.join(', ')}).
       </p>}
       {sizing.uncertainMainCanopies && <p className="recovery-sizing-hint">
         Deployment order can vary for {sizing.uncertainMainCanopies.join(', ')}. The main estimate leaves their drag out.
+      </p>}
+      {sizing.provisionalOrder && <p className="recovery-sizing-hint">
+        Deployment delays can change which parachute opens last. Check a matching flight report before choosing which parachute to replace.
       </p>}
       {sizing.unconfirmedAltitudeMainCanopies && <p className="recovery-sizing-hint">
         The main estimate leaves out {sizing.unconfirmedAltitudeMainCanopies.names.join(', ')} because{' '}
@@ -270,6 +278,7 @@ function ObjectSection({ label, sizing, note, catalogueReady, catalogueFailed, f
         <BandSection
           key={advice.role}
           advice={advice}
+          provisionalOrder={sizing.provisionalOrder}
           otherCanopies={advice.role === 'main' ? mainCompanions : undefined}
           catalogueReady={catalogueReady}
           catalogueFailed={catalogueFailed}
@@ -347,9 +356,10 @@ function Shell({ summary, children }: { summary: string; children: React.ReactNo
 const RATE_PARTS = /^(\S+) \S+ \((\S+) (\S+)\)(?: \(defined as (\S+) (\S+)\))?$/;
 
 function BandSection({
-  advice, otherCanopies, catalogueReady, catalogueFailed, boreM, roughLength, rate, lenSym, velSym, massSym,
+  advice, provisionalOrder, otherCanopies, catalogueReady, catalogueFailed, boreM, roughLength, rate, lenSym, velSym, massSym,
 }: {
   advice: BandAdvice;
+  provisionalOrder?: true;
   otherCanopies?: string;
   catalogueReady: boolean;
   catalogueFailed: boolean;
@@ -398,6 +408,14 @@ function BandSection({
             : <>{rate(advice.band.min)}–{rate(advice.band.max)} <UnitChip quantity="velocity" /></>}
         </span>
       </h3>
+      {advice.deviceName && <p className="recovery-sizing-hint">
+        {provisionalOrder ? <>
+          If <strong>{advice.deviceName}</strong> {advice.role === 'main' ? 'opens last' : 'opens before the landing group'},
+          {' '}these suggestions replace {advice.instances > 1 ? `all ${advice.instances} instances of it` : 'it'}.
+        </> : <>
+          Suggestions replace {advice.instances > 1 ? `all ${advice.instances} instances of ` : ''}<strong>{advice.deviceName}</strong>.
+        </>}
+      </p>}
 
       {/* THE SIZE, first and in the largest type on the panel. It is the half
           of the answer that survives leaving this catalogue behind, and the Cd

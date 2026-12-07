@@ -12,6 +12,23 @@ import { PrefsProvider } from '../prefs/PrefsContext.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const noop = () => {};
+it('S3c-g3 sorts the overview and keeps the original numbers for duplicate names', () => {
+  const host = document.createElement('div'), root = createRoot(host);
+  const configs: SavedConfig[] = ['Zulu', 'Alpha', 'Alpha'].map((name, index) => ({
+    id: String(index), name, isDefault: index === 0, motors: {},
+  }));
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ configurationSort: 'name' }));
+  try {
+    act(() => root.render(<PrefsProvider><ConfigOverview tree={{ components: [] }} configs={configs}
+      activeConfigId={null} onApply={noop} onShowPart={noop} /></PrefsProvider>));
+    expect([...host.querySelectorAll('tbody th button')].map(button => button.getAttribute('aria-label')))
+      .toEqual(['Apply Alpha — configuration 2', 'Apply Alpha — configuration 3', 'Apply Zulu — configuration 1']);
+  } finally {
+    act(() => root.unmount());
+    localStorage.removeItem('online-openrocket.prefs.v1');
+  }
+});
+
 it.each(['', '   '])('J4 r4 names blank configuration headers and navigation (%j)', name => {
   const host = document.createElement('div'), root = createRoot(host);
   const tree: FlightTree = { components: [{ type: 'stage', id: 's', children: [

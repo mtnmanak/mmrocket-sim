@@ -212,10 +212,50 @@ it.each([undefined, 250, 300, 350])('S7b-b2 r3 counts a higher-altitude companio
   expect(result.earlierMainCanopies).toEqual(apogeeM === 350 ? ['Higher chute'] : undefined);
 });
 
+it.each([0.8, 1.1])('S3b-2 sizes the lower canopy and counts a %.1f m canopy already open', diameter => {
+  const tree = tube(0.3, [
+    { name: 'Higher chute', diameter, cd: 0.8, deployEvent: 'altitude', deployAltitude: 300 },
+    { name: 'Lower chute', diameter: 0.8, cd: 0.8, deployEvent: 'altitude', deployAltitude: 150 },
+  ]);
+  expect(classifyRecoveryDevices(tree, undefined, 350)).toMatchObject({ main: { id: 'p1' }, drogue: { id: 'p0' } });
+  const result = ok(sizing({ tree, recovery: { state: 'ok', mass: 2.1, multiStage: false }, presets: [], apogeeM: 350 }));
+  expect(result).toMatchObject({ main: { deviceName: 'Lower chute' }, drogue: { deviceName: 'Higher chute' },
+    earlierMainCanopies: ['Higher chute'] });
+  expect(result.main.diameter).toBeCloseTo(Math.sqrt(diameterForRate(2.1, 0.8, result.rho, MAIN_BAND.target) ** 2 - diameter ** 2), 12);
+});
+
 it('S7b-b2 r3 compares the kernel minimum deployment delay', () => {
   const tree = tube(0.3, [{ diameter: 1.1, deployEvent: 'altitude', deployDelay: 0 },
     { name: 'Apogee chute', diameter: 0.33, deployEvent: 'apogee', deployDelay: 0.0005 }]);
   expect(ok(sizing({ tree })).earlierMainCanopies).toEqual(['Apogee chute']);
+});
+
+it('W3C r2 sizes the delayed 300 m parachute when it opens after the 150 m parachute', () => {
+  const tree = tube(0.3, [
+    { name: 'Delayed higher chute', diameter: 1.1, cd: 0.8, deployEvent: 'altitude', deployAltitude: 300, deployDelay: 8 },
+    { name: 'Lower chute', diameter: 0.8, cd: 0.8, deployEvent: 'altitude', deployAltitude: 150 },
+  ]);
+  const result = ok(sizing({ tree, recovery: { state: 'ok', mass: 2.1, multiStage: false }, presets: [], apogeeM: 350,
+    deployments: [{ sourceId: 'p1', isLanding: false }, { sourceId: 'p0', isLanding: true }],
+  }));
+  expect(result).toMatchObject({ main: { deviceName: 'Delayed higher chute' }, drogue: { deviceName: 'Lower chute' },
+    earlierMainCanopies: ['Lower chute'] });
+  expect(result.main.diameter).toBeCloseTo(
+    Math.sqrt(diameterForRate(2.1, 0.8, result.rho, MAIN_BAND.target) ** 2 - 0.8 ** 2), 12);
+});
+
+it('W3C r3 preserves a recorded last group containing only a streamer', () => {
+  const tree = tube(0.3, [
+    { name: 'Higher chute', diameter: 1.1, deployEvent: 'altitude', deployAltitude: 300 },
+    { name: 'Lower chute', diameter: 0.8, deployEvent: 'altitude', deployAltitude: 150 },
+  ]);
+  tree.components[0]!.children![0]!.children!.push({ type: 'streamer', id: 'streamer',
+    deployEvent: 'altitude', deployAltitude: 100 });
+  const deployments = [{ sourceId: 'p0', isLanding: false }, { sourceId: 'p1', isLanding: false },
+    { sourceId: 'streamer', isLanding: true }];
+  expect(classifyRecoveryDevices(tree, undefined, 350, deployments)).toMatchObject({ main: null, recordedOrder: true });
+  expect(sizing({ tree, apogeeM: 350, deployments })).toMatchObject({ state: 'unavailable',
+    reason: 'the last recovery group in the matching flight had no parachute' });
 });
 
 it.each([[2, 1], [1, 2], [2, 3]])('ADV S7b-b1 counts main instances %i and companion instances %i', (mainCount, otherCount) => {

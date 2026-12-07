@@ -5,7 +5,8 @@ import { clearTourDone, markTourDone } from './FirstRunTour.js';
 import { NumField } from './NumField.js';
 import { useBackdropClose, useDialog } from './useDialog.js';
 import { UnitChip } from './UnitChip.js';
-import type { FlightAdvisories } from '../prefs/flightAdvisories.js';
+import { FLIGHT_ADVISORY_MAX, type FlightAdvisories } from '../prefs/flightAdvisories.js';
+import { MAX_DIMENSION_M } from '../tree/schema.js';
 import { AERO_NAME, aeroChoiceOf, aeroOptionLabel, prefsForAeroChoice, usePrefs, type AeroChoice } from '../prefs/PrefsContext.js';
 import {
   CUSTOM_PRESET, DEFAULT_PRINT_CLEARANCE, DEFAULT_PRINT_MARGIN, PRINTER_PRESETS,
@@ -46,6 +47,7 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
     return <div className="field" key={key}>
       <label htmlFor={idFor(key)}>{label}{quantity && <> <UnitChip quantity={quantity} /></>}</label>
       <NumField id={idFor(key)} nullable placeholder="Off" min={0}
+        max={quantity ? siToUi(quantity, symbol, FLIGHT_ADVISORY_MAX[key]) : undefined}
         validate={v => Number.isFinite(quantity ? uiToSi(quantity, symbol, v) : v)
           && ((key !== 'maxAirspeedMs' && key !== 'maxMach') || v > 0)}
         value={value === undefined ? undefined : quantity ? siToUi(quantity, symbol, value) : value}
@@ -54,7 +56,7 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
         onCommit={v => {
           const next = { ...prefs.flightAdvisories };
           if (v === null) delete next[key];
-          else next[key] = quantity ? uiToSi(quantity, symbol, v) : v;
+          else next[key] = quantity ? Math.min(FLIGHT_ADVISORY_MAX[key], uiToSi(quantity, symbol, v)) : v;
           setPrefs({ ...prefs, flightAdvisories: Object.keys(next).length ? next : undefined });
         }} />
     </div>;
@@ -65,6 +67,7 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
   // why metres) — so a builder who works in inches types inches here too.
   const lengthSym = prefs.units.length;
   const toUi = (si: number) => siToUi('length', lengthSym, si);
+  const printerLength = (v: number) => Math.min(MAX_DIMENSION_M, uiToSi('length', lengthSym, v));
   const printer = prefs.printer;
   const setPrinter = (next: PrinterPrefs | undefined) => setPrefs({ ...prefs, printer: next });
   // Typing over any axis means this is no longer the preset's machine.
@@ -81,7 +84,8 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
         value={printer ? toUi(printer[axis]) : undefined}
         step={niceStep(toUi(0.001))}
         min={toUi(0.001)}
-        onCommit={(v) => { if (v !== null && v > 0) setAxis(axis, uiToSi('length', lengthSym, v)); }}
+        max={toUi(MAX_DIMENSION_M)}
+        onCommit={(v) => { if (v !== null && v > 0) setAxis(axis, printerLength(v)); }}
       />
     </div>
   );
@@ -410,8 +414,9 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
                   // assembled; prefs substitutes the 0.15 mm default for it,
                   // which is safe but silent. Refuse it at the keyboard.
                   min={toUi(0.00002)}
+                  max={toUi(MAX_DIMENSION_M)}
                   onCommit={(v) => {
-                    if (v !== null) setPrinter({ ...printer, clearance: uiToSi('length', lengthSym, v) });
+                    if (v !== null) setPrinter({ ...printer, clearance: printerLength(v) });
                   }}
                 />
               </div>

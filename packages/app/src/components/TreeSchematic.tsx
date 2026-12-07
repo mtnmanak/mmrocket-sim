@@ -8,10 +8,12 @@ import {
 } from '../tree/schematicLayout.js';
 import { PAN_SLOP, useAxialDrag } from '../hooks/useAxialDrag.js';
 import { useRulerGuides } from '../hooks/useRulerGuides.js';
+import { useExportAttempt } from '../hooks/useExportFeedback.js';
 import {
   downloadImage, IMAGE_FORMAT_EXT, schematicSvg, svgToImage, type ExportData,
 } from '../services/schematicExport.js';
 import { captureExportDownloadFallback } from '../services/saveFile.js';
+import { noteText } from '../services/noteField.js';
 import { safeName } from '../services/fileName.js';
 import { ImageExportMenu } from './ImageExportMenu.js';
 import { RulerGuides } from './RulerGuides.js';
@@ -112,7 +114,7 @@ export function calloutLayout(
   return { cg, cp, margin };
 }
 
-export function TreeSchematic({ tree, info, motors, completeLoadout = true, hiddenIds, onPatchNode, maxHeight = 480, selectedId, onSelect, exportData, onError, vertical, fillHeight, onNaturalHeight, topReserve = 0, roll: rollProp, onRoll }: {
+export function TreeSchematic({ tree, info, motors, completeLoadout = true, hiddenIds, onPatchNode, maxHeight = 480, selectedId, onSelect, exportData, onError, beginExportFeedback, vertical, fillHeight, onNaturalHeight, topReserve = 0, roll: rollProp, onRoll }: {
   hiddenIds?: ReadonlySet<string>;
   tree: RocketTree;
   info: StaticInfo | null;
@@ -137,6 +139,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
    * nothing to report.
    */
   onError?: (message: string) => void;
+  beginExportFeedback?: () => (message: string) => void;
   /** Nose-up view (S1 rotate / S4 phone): the horizontal layout rotates as
    *  one group to fit the container's HEIGHT. Read-mostly — drag, pan, zoom
    *  and the export/zoom controls are off; hover and click-select stay. */
@@ -207,6 +210,12 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
   // Roll, when the caller doesn't own it. See the `roll` prop.
   const [rollLocal, setRollLocal] = useState(0);
   const roll = rollProp ?? rollLocal;
+  const exportInput = useMemo(() => ({ tree, roll, exportData, hiddenIds }), [tree, roll, exportData, hiddenIds]);
+  const startLocalExport = useExportAttempt(exportInput);
+  const beginExport = beginExportFeedback ?? (() => {
+    const current = startLocalExport();
+    return (message: string) => { if (current()) onError?.(message); };
+  });
   const measuring = !vertical && caliper?.tree === tree && caliper.roll === roll;
   if (caliper && (caliper.tree !== tree || caliper.roll !== roll || vertical)) setCaliper(null);
   const walls = prefs.walls2d ?? false;
@@ -923,6 +932,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
               title="True-scale 2D drawing (SVG) with design data — physical mm size, prints at 100% scale"
               onClick={() => { void (async () => {
                 if (!svgRef.current) return;
+                const reportFailure = beginExport();
                 try {
                   const data = { ...exportData, spanM: layout.projectedSpanM };
                   // safeName, not an inline copy of its regex: the copy had no
@@ -931,7 +941,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
                   await downloadImage(schematicSvg(svgRef.current, scale, w, h, data),
                     `${safeName(data.name)}-2d.svg`);
                 } catch (e) {
-                  onError?.(`SVG export failed: ${e instanceof Error ? e.message : String(e)}`);
+                  reportFailure(`SVG export failed: ${noteText(e instanceof Error ? e.message : String(e))}`);
                 }
               })(); }}>
               ⬇ SVG
@@ -940,6 +950,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
               title="High-resolution 2D image with design data — pick PNG or JPG and a width"
               onPick={async (format, widthPx) => {
                 if (!svgRef.current) return;
+                const reportFailure = beginExport();
                 const receiveFallback = captureExportDownloadFallback();
                 try {
                   const data = { ...exportData, spanM: layout.projectedSpanM };
@@ -947,7 +958,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
                   await downloadImage(await svgToImage(svg, widthPx, format),
                     `${safeName(data.name)}-2d.${IMAGE_FORMAT_EXT[format]}`, receiveFallback);
                 } catch (e) {
-                  onError?.(`Image export failed: ${e instanceof Error ? e.message : String(e)}`
+                  reportFailure(`Image export failed: ${noteText(e instanceof Error ? e.message : String(e))}`
                     + ' — try a smaller width, or use ⬇ SVG.');
                 }
               }} />

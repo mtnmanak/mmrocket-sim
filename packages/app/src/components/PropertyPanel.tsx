@@ -15,6 +15,8 @@ const FLIGHT_SETTING_KEYS: ReadonlySet<string> = new Set([
   'deployAltitude', 'deployDelay', 'separationAltitude', 'separationDelay',
 ]);
 import { Fragment, memo, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { MAX_OVERRIDE_CD } from '../tree/schema.js';
+import { useExportFeedback } from '../hooks/useExportFeedback.js';
 import type { ComponentInfo, ComponentNode, ComponentPosition, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { FinPointsEditor, type FinPoint } from './FinPointsEditor.js';
 import { NumField } from './NumField.js';
@@ -753,15 +755,10 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   const [saveMyPart, setSaveMyPart] = useState(false);
   const [savedPartNote, setSavedPartNote] = useState<string | null>(null);
   const [savedPartTier, setSavedPartTier] = useState<NoteTier>('information');
-  // Why an export button did nothing, and for WHICH component. Cleared on the
-  // next attempt, and shown only while that component is the one selected, so
-  // it never outlives the outline it is complaining about: a self-crossing-fin
-  // warning used to sit under the next nose cone selected, because this is one
-  // panel across selections unless its parent keys it (audit 2026-09-22).
-  const [exportNoteFor, setExportNoteFor] = useState<{ id: string | undefined; text: string } | null>(null);
-  const exportNote = exportNoteFor !== null && exportNoteFor.id === node.id ? exportNoteFor.text : null;
-  const setExportNote = (text: string | null) =>
-    setExportNoteFor(text === null ? null : { id: node.id, text });
+  // All three part exports share this alert. Only the current design snapshot
+  // and the newest attempt may write to it.
+  const exportSnapshot = useMemo(() => ({ node, tree, units: prefs.units }), [node, tree, prefs.units]);
+  const [exportNote, beginExport] = useExportFeedback<string>(exportSnapshot);
   // What the limits table repaired in the last preset pick, and for WHICH
   // component — scoped like the export note above, for the same reason. The
   // picker has closed by the time the patch lands, so the panel says it.
@@ -1208,12 +1205,11 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
       // saved .ork said density="Infinity" (claim check of the v0.141 notes).
       // NumField's validate check also flags the refused draft (register:
       // "Typed one key at a time, an overflowing density...").
-      if (!Number.isFinite(next)) return;
+      if (!Number.isFinite(next) || ((f.key === 'density' || f.key === 'filletDensity') && next <= 0)) return;
       const patch: Partial<ComponentNode> = limitCatalogue({ ...partner, [f.key]: next });
       // A hand-typed density is no longer the named material's density.
       if (f.key === 'density' && !('materialName' in partner)) patch['materialName'] = undefined;
       if (f.key === 'filletDensity') {
-        if (!(next > 0)) return; // The bridge ignores zero density and would fly Cardboard instead.
         patch['filletMaterialName'] = undefined;
         patch['filletMaterialGroup'] = undefined;
       }
@@ -1302,7 +1298,10 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           integer={f.unit === 'count'}
           min={minUi}
           max={maxUi}
-          validate={(v) => Number.isFinite(fromDisplay(v)) && (f.key !== 'filletDensity' || v > 0)}
+          validate={(v) => {
+            const si = fromDisplay(v);
+            return Number.isFinite(si) && ((f.key !== 'density' && f.key !== 'filletDensity') || si > 0);
+          }}
           clampToMax={f.unit === 'count'}
           // A blank shoulder wall flies as zero: the box SAYS the effective
           // zero rather than leaving a blank and a footnote (D7 §5, P04).
@@ -1447,6 +1446,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
       {(node.type === 'trapezoidfinset' || node.type === 'ellipticalfinset'
         || node.type === 'freeformfinset') && (
         <FinTemplateMenu onPick={async (format: FinTemplateFormat) => {
+          const setExportNote = beginExport();
           // The exporters' context, so the paper tab is clamped to the body
           // radius exactly as the ✂ and 🖨 files clamp theirs.
           let svg: string;
@@ -1459,7 +1459,6 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           }
           const stem = `${safeName(node.name ?? 'fin', 'fin')}-template`;
           if (format === 'svg-white' || format === 'svg-transparent') {
-            setExportNote(null);
             try {
               await downloadBlob(new Blob([svg], { type: 'image/svg+xml' }),
                 `${stem}${format === 'svg-transparent' ? '-transparent' : ''}.svg`, 'SVG cut template');
@@ -1481,12 +1480,11 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             }
             const img = await svgToImage(svg, width, format, height);
             const bytes = withDpi(new Uint8Array(await img.arrayBuffer()), format, FIN_TEMPLATE_DPI);
-            setExportNote(null);
             await downloadBlob(new Blob([bytes as BlobPart], { type: `image/${format}` }),
               `${stem}-${FIN_TEMPLATE_DPI}dpi.${format === 'png' ? 'png' : 'jpg'}`,
               `${format === 'png' ? 'PNG' : 'JPG'} cut template`, receiveFallback);
           } catch (e) {
-            setExportNote(`Could not draw the fin template as an image: ${e instanceof Error ? e.message : String(e)}${sizeContext}`
+            setExportNote(`Could not draw the fin template as an image: ${noteText(e instanceof Error ? e.message : String(e))}${sizeContext}`
               + ' — the SVG options still work.');
           }
         }} />
@@ -1511,6 +1509,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           // audit 2026-10-11, CR-3/CR-5: use the dialog label and drawing-unit word.
           title={`Flat 1:1 cut profile as R12 DXF in ${dxfUnitWord(dxfUnitFor(prefs.units.length))} — it follows your ${QUANTITY_LABEL.length} unit (Preferences → Units of measure): inches for in or ft, millimetres otherwise. For laser/router/waterjet CAM and Fusion 360 sketch import. Fin sets export ONE fin with one closed contour per disconnected region; a through-the-wall tab joins regions only where it touches them (airfoil shaping, cant and sweep-into-the-tube are NOT represented); rings, bulkheads and couplers take their own stated diameter, else the bore of the tube, coupler, nose or transition they sit in (the label says so when neither can be found), and a centering ring's bore from its own stated ID, else the motor mount. Cut geometry is on the CUT layer only — REFERENCE (root chord, centre marks) and TEXT are guides; switch them off before cutting.`}
           onClick={() => { void (async () => {
+            const setExportNote = beginExport();
             try {
               const omitted = finMeshOmissionNotice(node);
               if (omitted) { setExportNote(omitted); return; }
@@ -1535,7 +1534,6 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   : 'Nothing to cut for this component.');
                 return;
               }
-              setExportNote(null);
               await downloadBlob(new Blob([dxf.text], { type: DXF_MIME }),
                 `${safeName(node.name ?? dxf.label, safeName(dxf.label))}-cut.dxf`, 'DXF cut profile');
             } catch (e) {
@@ -1553,6 +1551,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               : `Watertight solid STL in millimetres, ready to slice. Hollow noses/transitions include shoulders and end caps at your wall thickness; fin sets export ONE fin with its tab — a rounded or airfoil fin carries its cross-section with sharp edges thickened to a printable ${noticeQuantity('length', 0.0004, prefs.units)} and a flat tab, except that an outline with more than one chord at some height (a W or hook, as drawn or as seated on the body), a step in its leading or trailing edge, or stock no thicker than ${noticeQuantity('length', 0.0004, prefs.units)} prints as the flat prism, as the note under this button says; a square fin is a flat prism, and neither bakes in cant or prints root fillets; rings, bulkheads and couplers take their own stated diameter, else the bore of the tube, coupler, nose or transition they sit in (a warning appears under this button when neither can be found). Verify fit before a long print.`}
             // eslint-disable-next-line @typescript-eslint/no-misused-promises -- every await is inside the try below, whose catch reports into exportNote, so the promise React drops cannot reject
             onClick={async () => {
+              const setExportNote = beginExport();
               const omitted = finMeshOmissionNotice(node);
               if (omitted) { setExportNote(omitted); return; }
               // Every await below can reject — the mesher, the print-pack
@@ -1571,8 +1570,6 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   if (!vol) return;
                   const name = nameOr(node, offer.split.label);
                   const pack = await buildPrintPack(offer.split, name, vol, printerName(printer), prefs.units);
-                  // A successful retry supersedes the earlier failure (audit 2026-10-11, S3a-3).
-                  setExportNote(null);
                   await downloadBlob(new Blob([pack.bytes as BlobPart], { type: ZIP_MIME }),
                     pack.filename, 'ZIP of printable segments', receiveFallback);
                 } else {
@@ -1599,7 +1596,6 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                       : 'Nothing to export for this component.');
                     return;
                   }
-                  setExportNote(null);
                   // Loaded on click: stlExport imports the whole three.js
                   // namespace, and this panel renders on the design screen.
                   const { solidToStl, STL_MIME } = await import('../services/stlExport.js');
@@ -2292,11 +2288,12 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               ariaLabel={`Drag coefficient (Cd) override${node.type.endsWith('finset') ? ' — per fin' : ''}`}
               value={numOpt(node, 'overrideCD')}
               step={0.05}
+              max={MAX_OVERRIDE_CD}
               nullable
               placeholder="auto"
               onCommit={(v) => onPatch(v === null
                 ? { overrideCD: undefined, overrideSubcomponentsCD: undefined }
-                : { overrideCD: v })}
+                : limitPatch(node, { overrideCD: v }))}
             />
             </fieldset>
             <SubcomponentsToggle

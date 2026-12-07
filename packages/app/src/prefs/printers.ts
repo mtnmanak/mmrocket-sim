@@ -1,4 +1,5 @@
 import type { PrinterVolume } from '../tree/splitSolid.js';
+import { MAX_DIMENSION_M } from '../tree/schema.js';
 
 /**
  * The user's 3D printer, as a preference.
@@ -135,7 +136,7 @@ export function toPrinterVolume(p: PrinterPrefs | undefined): PrinterVolume | nu
 export function normalizePrinter(raw: unknown): PrinterPrefs | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const p = raw as Partial<PrinterPrefs>;
-  const ok = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
+  const ok = (v: unknown): v is number => typeof v === 'number' && v > 0 && v <= MAX_DIMENSION_M;
   if (!ok(p.x) || !ok(p.y) || !ok(p.z)) return undefined;
   const out: PrinterPrefs = {
     ...(p as PrinterPrefs),

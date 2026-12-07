@@ -9,7 +9,7 @@ import {
   densityAltitudeM, isaPressurePa, isaTemperatureK, PAD_PRESSURE_HPA_RANGE, PAD_TEMP_C_RANGE, padAir,
   padPressureIssue, SITE_ALTITUDE_M_RANGE,
 } from '../services/atmosphere.js';
-import { APPLY_KEYS, type ApplyKey, type WeatherSnapshot } from '../services/weatherSnapshot.js';
+import { APPLY_KEYS, sigmaEstimateForWeather, type ApplyKey, type WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { GustEstimate } from './GustEstimate.js';
 import { LongitudeCheck, type LongitudeReview } from './LongitudeCheck.js';
 import { Icon } from './Icon.js';
@@ -491,7 +491,7 @@ function PadPressureCaution({ value, atmosphereModel }: { value: LaunchCondition
 
 export function LaunchPanel({
   value, flownAtmosphere, onChange, onLaunch, overrideSummary, onShowOverride, simulating, canLaunch, lastRun, weather, onGetWeather, onWeatherFetchAgain, onWeatherUndo,
-  onWeatherDismiss, onWeatherSigma, hasLaunchGuide = false, longitudeReview, onLongitudeReview,
+  onWeatherDismiss, onWeatherSigma, hasLaunchGuide = false, longitudeReview, onLongitudeReview, launchLoadingReason,
 }: LaunchOverrideProps & {
   value: LaunchConditions;
   flownAtmosphere?: AtmosphereModel;
@@ -507,6 +507,7 @@ export function LaunchPanel({
    * expression; the three Launch buttons agree now.
    */
   canLaunch: boolean;
+  launchLoadingReason?: string;
   /**
    * The last flight's measured duration and the step it flew at, when there has
    * been one. Turns the time-step caution from an abstract multiplier into the
@@ -606,7 +607,9 @@ export function LaunchPanel({
         {/* The gust-to-σ chip (weather build, step 4): directly under the wind
             pair, full width, and only here — never inside LaunchField, which the
             Fly screen shares. */}
-        <GustEstimate value={value} onChange={onChange} onEstimate={onWeatherSigma} forecastWind={forecastWind} />
+        <GustEstimate value={value} onChange={onChange} onEstimate={onWeatherSigma} forecastWind={forecastWind}
+          forecastIdentity={fetched}
+          estimatedSigmaMs={sigmaEstimateForWeather(weather)} />
         <div>
           {numField('Rod length', 'launchRodLengthM', 0.1, ROD_LENGTH_M_RANGE[0], undefined, false,
             rodLengthHelp(hasLaunchGuide, value.launchGuideAllowance))}
@@ -663,9 +666,10 @@ export function LaunchPanel({
       <TimeStepCaution dt={value.timeStepS} lastRun={lastRun} />
       <button className="launch-btn" onClick={onLaunch} aria-describedby={overrideSummary ? 'launch-override-panel' : undefined}
         disabled={!canLaunch || simulating}
-        title={!canLaunch ? 'Assign a motor first' : 'Simulate the flight'}>
+        title={launchLoadingReason ?? (!canLaunch ? 'Assign a motor first' : 'Simulate the flight')}>
         {simulating ? 'Simulating…' : <><Icon name="rocket" size={15} /> Launch</>}
       </button>
+      {launchLoadingReason && <p className="comp-stats" role="status">{launchLoadingReason}</p>}
       <LaunchOverrideWarning id="launch-override-panel" summary={overrideSummary} onShow={onShowOverride} />
     </div>
   );

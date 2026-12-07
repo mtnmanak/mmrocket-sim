@@ -40,6 +40,12 @@ export const WEATHER_CREDIT = {
   places: { text: 'GeoNames', href: 'https://www.geonames.org/' },
 } as const;
 
+interface SigmaEstimateOrigin {
+  endpoint: Endpoint;
+  windSpeedMs: number;
+  windGustMs: number;
+}
+
 export interface WeatherSnapshot {
   v: 1;
   provider: 'open-meteo';
@@ -92,7 +98,7 @@ export interface WeatherSnapshot {
    * with nothing saying where it came from). Dismiss keeps it, as it keeps
    * every value.
    */
-  sigmaEstimate?: { applied: number; before: number };
+  sigmaEstimate?: { applied: number; before: number; origin?: SigmaEstimateOrigin };
 }
 
 /** Two stored values the same for provenance purposes: equal, or equal to float noise. */
@@ -183,7 +189,20 @@ export function withSigmaEstimate(snap: WeatherSnapshot, sigmaMs: number, before
     && JSON.stringify(launch.windLevels) === JSON.stringify(snap.applied.windLevels)
     ? { ...snap.applied, windLevels: editProfileSurface(launch, { ...launch, windStdDev: sigmaMs }).windLevels }
     : snap.applied;
-  return { ...snap, applied, sigmaEstimate: { applied: sigmaMs, before: beforeMs } };
+  const { windSpeedMs, windGustMs } = snap.fetched;
+  const origin = windSpeedMs === null || windGustMs === null ? undefined : { endpoint: snap.endpoint, windSpeedMs, windGustMs };
+  const carried = snap.sigmaEstimate;
+  const before = carried && sameValue(beforeMs, sigmaMs) && sameValue(beforeMs, carried.applied) ? carried.before : beforeMs;
+  return { ...snap, applied, sigmaEstimate: { applied: sigmaMs, before, ...(origin ? { origin } : {}) } };
+}
+
+/** Legacy receipts still support Undo, but lack a verified source and wind pair. */
+export function sigmaEstimateForWeather(snap: WeatherSnapshot | null | undefined): number | undefined {
+  const estimate = snap?.sigmaEstimate;
+  const origin = estimate?.origin;
+  if (estimate && origin && origin.endpoint === snap?.endpoint && origin.windSpeedMs === snap.fetched.windSpeedMs
+    && origin.windGustMs === snap.fetched.windGustMs) return estimate.applied;
+  return undefined;
 }
 
 /**
@@ -302,6 +321,11 @@ export function validWeatherSnapshot(x: unknown): WeatherSnapshot | null {
   const s = x['sigmaEstimate'];
   if (s !== undefined && (!isObj(s) || !finite(s['applied']) || !finite(s['before'])
     || s['applied'] < 0 || s['before'] < 0)) return null;
+  const origin = isObj(s) ? s['origin'] : undefined;
+  const knownOrigin = isObj(origin) && (origin['endpoint'] === 'forecast' || origin['endpoint'] === 'archive')
+    && finite(origin['windSpeedMs']) && finite(origin['windGustMs'])
+    ? { endpoint: origin['endpoint'], windSpeedMs: origin['windSpeedMs'], windGustMs: origin['windGustMs'] } satisfies SigmaEstimateOrigin
+    : undefined;
   return {
     v: 1, provider: 'open-meteo', endpoint: x['endpoint'], model: 'best_match',
     place: {
@@ -319,6 +343,7 @@ export function validWeatherSnapshot(x: unknown): WeatherSnapshot | null {
     fetched: fetched as WeatherSnapshot['fetched'],
     applied,
     before,
-    ...(isObj(s) ? { sigmaEstimate: { applied: s['applied'] as number, before: s['before'] as number } } : {}),
+    ...(isObj(s) ? { sigmaEstimate: { applied: s['applied'] as number, before: s['before'] as number,
+      ...(knownOrigin ? { origin: knownOrigin } : {}) } } : {}),
   };
 }

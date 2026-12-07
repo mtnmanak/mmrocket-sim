@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, StrictMode } from 'react';
+import { act, StrictMode, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Window as HappyWindow } from 'happy-dom';
+import { PerspectiveCamera, Scene } from 'three';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { flyBuiltDesign } from './services/simulateDesign.js';
 import { App } from './App.js';
@@ -44,7 +45,7 @@ import * as windProfile from './services/windProfile.js';
 import { MOTOR_DB, setCatalogueOverlay } from './services/motorDb.js';
 import type { SimRun } from './services/simReport.js';
 import { decodeShareFragment, encodeShareFragment } from './services/shareLink.js';
-import { downloadImage, svgToImage } from './services/schematicExport.js';
+import { downloadImage, snapshotWithHeader, svgToImage } from './services/schematicExport.js';
 import { openPrintDocument } from './services/printDocument.js';
 import * as recentDesigns from './services/recentDesigns.js';
 import * as designBuild from './services/buildDesign.js';
@@ -120,8 +121,22 @@ vi.mock('./services/motorMatch.js', async (importOriginal) => {
 });
 vi.mock('./services/schematicExport.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./services/schematicExport.js')>();
-  return { ...real, downloadImage: vi.fn(real.downloadImage), svgToImage: vi.fn(real.svgToImage) };
+  return { ...real, downloadImage: vi.fn(real.downloadImage), svgToImage: vi.fn(real.svgToImage),
+    snapshotWithHeader: vi.fn(real.snapshotWithHeader) };
 });
+vi.mock('@react-three/fiber', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@react-three/fiber')>(),
+  // The real Rocket3D and image menu run without a WebGL renderer.
+  Canvas: ({ onCreated }: { onCreated: (state: object) => void }) => {
+    useEffect(() => {
+      onCreated({ scene: new Scene(), camera: new PerspectiveCamera(), gl: {
+        domElement: document.createElement('canvas'), getPixelRatio: () => 1,
+        setPixelRatio: () => {}, setSize: () => {}, render: () => {},
+      } });
+    }, [onCreated]);
+    return null;
+  },
+}));
 vi.mock('./services/shareLink.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./services/shareLink.js')>();
   return { ...real, decodeShareFragment: vi.fn(real.decodeShareFragment), encodeShareFragment: vi.fn(real.encodeShareFragment) };
@@ -1066,9 +1081,8 @@ describe('AS1 preserved autosave replacement', () => {
     if (queued === 'file') await pick(host, new File(['must not be read'], 'Queued.ork'));
     else await act(async () => { button(host, '✕ New').click(); });
     await act(async () => { release(); });
-    await waitFor(() => shownName(host) === treeName, 'accepted file applies beneath Scale');
-    expect(scale.isConnected).toBe(true);
-    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    await waitFor(() => shownName(host) === treeName, 'accepted file applies and closes Scale');
+    expect(scale.isConnected).toBe(false);
     expect(host.querySelector('[aria-label="Unsaved changes"]')).toBeNull();
     expect(host.querySelector('[aria-label="Start a new design"]')).toBeNull();
     expect(host.querySelector('.notice-bar')?.textContent).toContain(queued === 'file'
@@ -1338,7 +1352,9 @@ describe('AS1 preserved autosave replacement', () => {
     const identities = vi.spyOn(openMotorChoices, 'collectOpenMotorIdentities');
     const applied = vi.spyOn(importApply, 'applyImportPlan');
     const { host, release } = await acceptedSlowOpen('picker', false);
-    await act(async () => { button(host, 'Scale').click(); });
+    // Keep a dialog that belongs to the browser open across both replacements.
+    // Scale now closes when the design it belongs to is replaced.
+    await act(async () => { button(host, 'Preferences').click(); });
     const name = 'Follow-up design';
     const shroudTree = { name, components: [{ type: 'stage', children: [{ type: 'bodytube',
       length: 0.3, outerRadius: 0.02, thickness: 0.001, children: [{ type: 'freeformfinset',
@@ -1360,7 +1376,7 @@ describe('AS1 preserved autosave replacement', () => {
     await act(async () => { release(); });
     await waitFor(() => pageActivity.importsInProgress() === 0, 'first open completes');
     await pick(host, motorFile);
-    await waitFor(() => shownName(host) === name, 'design applies behind Scale');
+    await waitFor(() => shownName(host) === name, 'design applies behind Preferences');
     if (followup === 'motor') expect(identities.mock.results.at(-1)!.value.length).toBeGreaterThan(0);
     else expect(applied.mock.calls.at(-1)![0].shrouds.length).toBeGreaterThan(0);
     const label = followup === 'motor' ? 'Choose motors for this file' : 'Convert camera shrouds';
@@ -2393,6 +2409,77 @@ describe('lane H regressions', () => {
     await act(async () => { fail(new Error('browser refused canvas')); });
     expect(host.querySelector('[aria-label="Notices"]')?.textContent ?? '').toBe(notes);
     expect(host.querySelector('.earlier-save-note')?.textContent).toContain('Image export failed');
+  }, 30000);
+  it.each(['2D', '3D'])('W3C r2 reports a failing %s encode after Preferences opens', async view => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    let fail: ((error: Error) => void) | undefined;
+    const pending = () => new Promise<never>((_resolve, reject) => { fail = reject; });
+    const label = view === '2D' ? '⬇ Image' : '📷 Image';
+    if (view === '2D') vi.mocked(svgToImage).mockImplementationOnce(pending);
+    else {
+      vi.mocked(snapshotWithHeader).mockImplementationOnce(pending);
+      await act(async () => { button(host, '3D').click(); });
+      await waitFor(() => [...host.querySelectorAll('button')].some(b => b.textContent?.trim() === label), '3D image menu');
+    }
+    await act(async () => { button(host, label).click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="8K PNG, 7680 px wide"]')!.click(); });
+    expect(fail).toBeTypeOf('function');
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[title="Preferences"]')!.click(); });
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    await act(async () => { fail!(new Error('encoder refused the image')); });
+    expect(host.querySelector('.notice-bar')?.textContent ?? '').toContain('encoder refused the image');
+  }, 30000);
+  it.each([['2D', 'Aft'], ['3D', 'Aft'], ['2D', 'Motors & Configuration'], ['3D', 'Motors & Configuration']] as const)(
+    'W3C r3 reports a failing %s encode after switching to %s', async (view, destination) => {
+      const host = await mountApp();
+      await waitFor(starterStored, 'starter motor');
+      let fail: ((error: Error) => void) | undefined;
+      const pending = () => new Promise<never>((_resolve, reject) => { fail = reject; });
+      const label = view === '2D' ? '⬇ Image' : '📷 Image';
+      if (view === '2D') vi.mocked(svgToImage).mockImplementationOnce(pending);
+      else {
+        vi.mocked(snapshotWithHeader).mockImplementationOnce(pending);
+        await act(async () => { button(host, '3D').click(); });
+        await waitFor(() => [...host.querySelectorAll('button')].some(b => b.textContent?.trim() === label), '3D image menu');
+      }
+      await act(async () => { button(host, label).click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="8K PNG, 7680 px wide"]')!.click(); });
+      expect(fail).toBeTypeOf('function');
+      if (destination === 'Aft') await act(async () => { button(host, destination).click(); });
+      else await openTab(host, destination);
+      expect([...host.querySelectorAll('button')].some(b => b.textContent?.trim() === label)).toBe(false);
+      await act(async () => { fail!(new Error('encoder refused the switched image')); });
+      expect(host.querySelector('.notice-bar')?.textContent ?? '').toContain('encoder refused the switched image');
+    }, 30000);
+
+  it('W3C r3 lets a newer 3D export supersede the earlier 2D attempt', async () => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    let fail!: (error: Error) => void;
+    vi.mocked(svgToImage).mockImplementationOnce(() => new Promise<never>((_resolve, reject) => { fail = reject; }));
+    await act(async () => { button(host, '⬇ Image').click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="8K PNG, 7680 px wide"]')!.click(); });
+    await act(async () => { button(host, '3D').click(); });
+    await waitFor(() => [...host.querySelectorAll('button')].some(b => b.textContent?.trim() === '📷 Image'), '3D image menu');
+    vi.mocked(snapshotWithHeader).mockRejectedValueOnce(new Error('newer 3D encoder failure'));
+    await act(async () => { button(host, '📷 Image').click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="8K PNG, 7680 px wide"]')!.click(); });
+    await act(async () => { fail(new Error('older 2D encoder failure')); });
+    expect(host.querySelector('.notice-bar')?.textContent ?? '').toContain('newer 3D encoder failure');
+    expect(host.textContent).not.toContain('older 2D encoder failure');
+  }, 30000);
+
+  it('W3C r3 retires a pending image failure when the drawing inputs change', async () => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    let fail!: (error: Error) => void;
+    vi.mocked(svgToImage).mockImplementationOnce(() => new Promise<never>((_resolve, reject) => { fail = reject; }));
+    await act(async () => { button(host, '⬇ Image').click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="8K PNG, 7680 px wide"]')!.click(); });
+    await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Renamed design');
+    await act(async () => { fail(new Error('encoder failed before rename')); });
+    expect(host.textContent).not.toContain('encoder failed before rename');
   }, 30000);
   it.each(['fallback', 'Auto delay'] as const)('a late Recent warning keeps the same save\'s %s warning', async warning => {
     if (warning === 'Auto delay') {

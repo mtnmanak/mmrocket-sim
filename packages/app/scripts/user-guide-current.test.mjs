@@ -33,6 +33,18 @@ import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
 
 const committed = () => readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n');
 
+it('W3C r2 names both gust estimate buttons in the weather guide', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('A forecast does not give'));
+  expect(paragraph).toContain('**Estimate from forecast gust**');
+  expect(paragraph).toContain('**Estimate from reanalysis gust**');
+  expect(paragraph).not.toContain('**Estimate**');
+});
+
+it('W3C r3 tells readers that selecting a replaced Recent copy triggers the refresh', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('**Recent…**'));
+  expect(paragraph).toMatch(/If you select a row whose copy another tab replaced[^.]*, the list refreshes/);
+});
+
 it('S5-11 tells readers to save a separate copy before removing an excluded booster', () => {
   const markdown = readFileSync(SRC, 'utf8');
   for (const start of ['A RASAero **Parabolic** nose', 'RASAero launch lugs open']) {

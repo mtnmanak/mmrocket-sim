@@ -9,7 +9,7 @@ import { noticeComparison, noticeQuantity, fmtSig, niceStep, siToUi, uiToSi } fr
 import { loadPresets, type Preset } from '../services/presets.js';
 import { COMMON_CLASSES, classLabel } from '../services/motorDb.js';
 import {
-  maxBodyDiameter, previewMounts, rocketLength, scaleRocket, scaledFinProblems,
+  maxBodyDiameter, mountBoreLimitMm, previewMounts, rocketLength, scaleRocket, scaledFinProblems,
   type MountChoice, type MountPreview, type ScaleResult,
 } from '../tree/scaleRocket.js';
 import { lookupTable } from '../services/xmlUtil.js';
@@ -198,8 +198,7 @@ export function ScaleDialog({
    * previewed as "resized" in a 98 mm rocket and applied a motor tube four
    * times the airframe's width.
    */
-  const boreLimitMm = (m: MountPreview) => Math.min(m.hardMaxBoreMm, m.maxBoreMm ?? Infinity);
-  const fitsRoom = (m: MountPreview, boreMm: number) => boreMm <= boreLimitMm(m) + 1e-6;
+  const fitsRoom = (m: MountPreview, boreMm: number) => boreMm <= mountBoreLimitMm(m);
   /** A size someone CHOSE, or the snap picked, that does not fit. */
   const overflows = (m: MountPreview) => m.targetBoreMm !== null && !fitsRoom(m, m.targetBoreMm);
   /** A bore that can be chosen for this mount: a real, positive one that fits. */
@@ -516,7 +515,7 @@ export function ScaleDialog({
                               <span className="inline-numfield" style={{ display: 'inline-block', width: 90 }}>
                                 <NumField
                                   min={siToUi('motorDimensions', prefs.units.motorDimensions, m.maxBoreMm !== null && m.maxBoreMm > 0 && m.maxBoreMm < 1 ? 0 : 0.001)}
-                                  max={siToUi('motorDimensions', prefs.units.motorDimensions, (boreLimitMm(m) + 1e-6) / 1000)}
+                                  max={siToUi('motorDimensions', prefs.units.motorDimensions, mountBoreLimitMm(m) / 1000)}
                                   validate={value => goodBore(m, uiToSi('motorDimensions', prefs.units.motorDimensions, value) * 1000)}
                                   ariaLabel={`Custom mount bore for ${m.name}, ${prefs.units.motorDimensions}`}
                                   invalid={customBad(m)}

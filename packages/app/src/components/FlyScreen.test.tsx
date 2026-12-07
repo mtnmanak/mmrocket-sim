@@ -157,6 +157,23 @@ describe('FlyScreen', () => {
     expect(host.textContent).toContain('Not recorded');
   });
 
+  it.each([
+    ['name', ['alpha', 'zulu']],
+    ['motor', ['zulu', 'alpha']],
+    ['motor-desc', ['alpha', 'zulu']],
+  ] as const)('S3c-g3 follows the saved %s configuration sort on Fly', (configurationSort, order) => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ configurationSort }));
+    const configs = [
+      { id: 'zulu', name: 'Zulu', isDefault: true, motors: {}, unmatched: ['A8'] },
+      { id: 'alpha', name: 'Alpha', isDefault: false, motors: {}, unmatched: ['C6'] },
+    ];
+    mount({ configs, activeConfigId: 'zulu' });
+    const options = [...host.querySelectorAll<HTMLOptionElement>('select[aria-label="Flight configuration"] option')];
+    expect(options.filter(o => o.value.startsWith('config:')).map(o => o.value)).toEqual(order.map(id => `config:${id}`));
+    expect(options.find(o => o.selected)?.value).toBe('config:zulu');
+    expect(configs.map(c => c.id)).toEqual(['zulu', 'alpha']);
+  });
+
   it('W2-WARN shows the same surface-wind Caution on phone Fly without disabling Launch', () => {
     mount({ launch: { ...DEFAULT_CONDITIONS, windAverage: 9 } });
     expect(host.querySelector('.message-caution')?.textContent).toContain('Surface wind average');
