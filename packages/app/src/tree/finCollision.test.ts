@@ -9,6 +9,78 @@ import { KERNEL_DEFAULT_FIN_POINTS } from './kernelDefaults.js';
 
 afterEach(() => vi.restoreAllMocks());
 
+it.each([false, true])('S4b-b1 detects a plate crossing the tube wall only when it reaches the wall (%s)', crosses => {
+  const tube: ComponentNode = { type: 'tubefinset', length: 0.04, outerRadius: 0.02, thickness: 0.001,
+    position: { method: 'top', offset: 0.12 } };
+  const plate: ComponentNode = { type: 'freeformfinset', thickness: 0.003,
+    points: [[0, 0], [0.10, 0.02], ...(crosses ? [[0.20, 0.068]] : []), [0.20, 0.02], [0.07, 0]],
+    position: { method: 'top', offset: 0 } };
+  const parent: ComponentNode = { type: 'bodytube', length: 0.3, outerRadius: 0.05, children: [tube, plate] };
+  expect(finCollisionFor({ components: [parent] }, parent)(tube, plate, { comparisons: 0, limit: 10_000 })).toBe(crosses);
+});
+
+it.each([
+  { filled: true, cant: 0, meets: true },
+  { filled: false, cant: 0.02, meets: false },
+  { filled: false, cant: 0.1, meets: false, rootEnd: 0.09 },
+  { filled: false, cant: 0.2, meets: true },
+])('S4b-b1 checks filled=$filled and cant=$cant against the tube bore', ({ filled, cant, meets, rootEnd = 0.07 }) => {
+  const tube: ComponentNode = { type: 'tubefinset', length: 0.04, outerRadius: 0.02,
+    position: { method: 'top', offset: 0.12 } };
+  const plate: ComponentNode = { type: 'freeformfinset', thickness: 0.003, cant,
+    points: [[0, 0], [0.10, 0.02], [0.20, 0.02], [rootEnd, 0]], position: { method: 'top', offset: 0 } };
+  const parent: ComponentNode = { type: 'bodytube', length: 0.3, outerRadius: 0.05, thickness: 0.001,
+    filled, children: [tube, plate] };
+  expect(finCollisionFor({ components: [parent] }, parent)(tube, plate, { comparisons: 0, limit: 10_000 })).toBe(meets);
+});
+
+it.each([-0.04, NaN, Infinity, -Infinity])('S4b-b1 uses the sanitised plate thickness for %s m', thickness => {
+  // A plate inside the bore that a thick enough plate would push into the
+  // wall, so the thickness decides the answer (W3F r3: the earlier fixture
+  // sat on the wall and collided at any thickness).
+  const tube: ComponentNode = { type: 'tubefinset', length: 0.04, outerRadius: 0.02, thickness: 0.001,
+    position: { method: 'top', offset: 0.12 } };
+  const plateWith = (t: number): ComponentNode => ({ type: 'freeformfinset', thickness: t,
+    points: [[0, 0], [0.10, 0.02], [0.20, 0.02], [0.07, 0]], position: { method: 'top', offset: 0 } });
+  const meets = (plate: ComponentNode) => {
+    const parent: ComponentNode = { type: 'bodytube', length: 0.3, outerRadius: 0.05, children: [tube, plate] };
+    return finCollisionFor({ components: [parent] }, parent)(tube, plate, { comparisons: 0, limit: 10_000 });
+  };
+  expect(meets(plateWith(0.03))).toBe(true);
+  expect(meets(plateWith(thickness))).toBe(false);
+});
+
+it('S4b-b1 does not count canted stock wholly beside the tube as wall contact', () => {
+  // The plate's stock across the tube's stations is at least ~27 mm from the
+  // tube's plane in the tangential direction alone, beyond its 20 mm outer
+  // radius (Codex W3F r3): no contact, so nothing is turned.
+  const tube: ComponentNode = { type: 'tubefinset', length: 0.04, outerRadius: 0.02, thickness: 0.001,
+    position: { method: 'top', offset: 0.15 } };
+  const plate: ComponentNode = { type: 'freeformfinset', thickness: 0.003, cant: 0.25,
+    points: [[0, 0], [0.10, 0.02], [0.20, 0.02], [0.07, 0]], position: { method: 'top', offset: 0 } };
+  const parent: ComponentNode = { type: 'bodytube', length: 0.3, outerRadius: 0.05, thickness: 0.001,
+    children: [tube, plate] };
+  expect(finCollisionFor({ components: [parent] }, parent)(tube, plate, { comparisons: 0, limit: 10_000 })).toBe(false);
+});
+
+it('S4b-g2 reuses a deterministic fallback after seating charges outline validation', () => {
+  const invalid: ComponentNode = { type: 'freeformfinset',
+    points: [[0, 0], ...Array.from({ length: 999 }, (_, i) => [(i + 1) / 10_000, 0.02]), [0.1, 0]] };
+  const plate: ComponentNode = { type: 'trapezoidfinset' };
+  const parent: ComponentNode = { type: 'bodytube', outerRadius: 0.05, length: 0.3, children: [invalid, plate] };
+  const original = finRoot.finOnMount;
+  const seat = vi.spyOn(finRoot, 'finOnMount').mockImplementation((points, start, mount) => {
+    const result = original(points, start, mount);
+    return points.length > 1000 ? { ...result, lobes: [[[0, 0], [0.05, 0], [0.1, 0]]] } : result;
+  });
+  const meet = finCollisionFor({ components: [parent] }, parent);
+  const budget = { comparisons: 0, limit: 2_000_000 };
+  expect(meet(invalid, plate, budget)).toBeUndefined();
+  expect(meet(invalid, plate, budget)).toBeUndefined();
+  expect(seat).toHaveBeenCalledTimes(2);
+  expect(budget.comparisons).toBeLessThan(budget.limit);
+});
+
 it.each([
   { label: 'transition', parent: { type: 'transition' as const, foreRadius: 0.02, aftRadius: 0.05 }, a: {} },
   { label: 'nose cone without a fin id', parent: { type: 'nosecone' as const }, a: { id: undefined } },

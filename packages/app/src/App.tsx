@@ -159,7 +159,7 @@ import { formatWarning, staticWarningTier } from './services/simWarnings.js';
 import { StaticWarning } from './components/WarningCode.js';
 import { railInterferenceFindings } from './tree/mountAngle.js';
 import {
-  addRun, appendImportedRuns, loadRuns, MAX_RUNS, persistFailed, runsEvictedByLastWrite, runsUnsavedByLastWrite, runsEvictedForUndoByLastWrite,
+  addRun, appendImportedRuns, dismissRunHistoryRecovery, loadRuns, MAX_RUNS, persistFailed, runHistoryRecovery, runsEvictedByLastWrite, runsUnsavedByLastWrite, runsEvictedForUndoByLastWrite,
 } from './services/simStore.js';
 import { APP_VERSION } from './version.js';
 import { useVersionCheck } from './services/versionCheck.js';
@@ -342,6 +342,16 @@ function replayLaunchFor(run: SimRun, launch: LaunchConditions): LaunchCondition
     : { ...launch, maxFlightTimeS: run.maxFlightTimeS };
 }
 
+type FileNote = HeldNote & {
+  stagingAnswer?: { revision: object; provisional: ImportNote[]; confirmed: ImportNote[] };
+};
+
+function withFileNoteGroup(note: FileNote | null, group: NoteGroup): FileNote {
+  const severity = highestTier(group.lines) === 'information'
+    && !group.lines.some(line => line.text.startsWith('Warning: this file uses format ')) ? 'info' : 'warn';
+  return { ...note, group, text: groupText(group), severity: note?.severity === 'error' ? 'error' : severity };
+}
+
 export function App() {
   const {
     prefs, resolvedTheme, daylight,
@@ -475,8 +485,14 @@ export function App() {
   const flightEdit = useRef<{ owner: 'default' | 'detached' | { configId: string }; committed: boolean; cancel: () => void } | null>(null);
   const motorAnswerRevision = useRef<object>({});
   const restoringMotors = useRef<Record<string, MountMotor> | null>(null);
-  const [openMotorQuestion, setOpenMotorQuestion] = useState<{ identities: OpenMotorIdentity[]; openId: number; generation: number;
+  const [openMotorQuestion, setMotorQuestionState] = useState<{ identities: OpenMotorIdentity[]; openId: number; generation: number;
     acceptedLines: string[]; rocksim?: Pick<ImportedDesign, 'rktStaging' | 'configs'> } | null>(null);
+  const motorQuestionPending = useRef(false);
+  const setOpenMotorQuestion = (question: typeof openMotorQuestion) => {
+    // File reading can finish before React commits the question it opened.
+    motorQuestionPending.current = question !== null;
+    setMotorQuestionState(question);
+  };
   // The design tree and its undo/redo history (hooks/useTreeHistory.ts, audit
   // 2026-09-22 extraction #4). `onRestore` and `blocked` are read at call time,
   // so they may name what is declared further down. A tree off the stack is
@@ -520,7 +536,18 @@ export function App() {
       restoringMotors.current = motorRevision !== motorAnswerRevision.current ? motorState.mountMotors : null;
       // @atestani TRF #162, Eric 2026-10-06: only crossing an answer restores motors.
       if (motorRevision !== motorAnswerRevision.current) {
+        const currentRevision = motorAnswerRevision.current;
         motorAnswerRevision.current = motorRevision;
+        setFileNoteState(note => {
+          if (!note?.stagingAnswer) return note;
+          const answer = note.stagingAnswer;
+          const undoAnswer = answer.revision === currentRevision;
+          if (!undoAnswer && answer.revision !== motorRevision) return note;
+          const outgoing = new Set(undoAnswer ? answer.confirmed : answer.provisional);
+          const incoming = undoAnswer ? answer.provisional : answer.confirmed;
+          const group = groupOf(note);
+          return withFileNoteGroup(note, { ...group, lines: [...group.lines.filter(line => !outgoing.has(line)), ...incoming] });
+        });
         setMountMotors(motorState.mountMotors);
         setUnmatchedRefs(motorState.unmatchedRefs);
         // Configuration names and deletions are not tree-history edits; keep
@@ -829,6 +856,7 @@ export function App() {
   // only ever raised kept claiming storage was full while the table showed
   // a freshly saved run. Dismissible; a later refused write raises it again.
   const [runsQuotaWarn, setRunsQuotaWarn] = useState(false);
+  const [historyRecovery, setHistoryRecovery] = useState(runHistoryRecovery);
   // What the 500-run cap cut since the user last dismissed the note — through
   // the same funnel, so a Launch at the cap and a batch that overflows it are
   // both counted (audit 2026-09-22: the cap evicted silently). Saved runs it
@@ -840,6 +868,7 @@ export function App() {
     setInspectedSummary((selected) => selected
       ? next.find((r) => r.importedSummary && sameStoredFlight(r, selected)) ?? null : null);
     setRunsQuotaWarn(persistFailed());
+    setHistoryRecovery(runHistoryRecovery());
     const evicted = runsEvictedByLastWrite();
     const unsaved = runsUnsavedByLastWrite();
     const undoEvicted = runsEvictedForUndoByLastWrite();
@@ -889,7 +918,7 @@ export function App() {
    * default) so every existing call site is unchanged.
    */
   const [fileNoteState, setFileNoteState] =
-    useState<HeldNote | null>(() =>
+    useState<FileNote | null>(() =>
       // The restore's repairs, each line with its producer's tier (D7 §4).
       restoreNotes.length ? { text: restoreNotes.join('\n'), severity: 'info',
         group: { lines: tierLines(restoreNotes, restoreNoteTiers) } } : null);
@@ -1217,18 +1246,19 @@ export function App() {
   // Protect the fragment before the mount effect can strip it, and keep that
   // protection until the imported design or replacement offer has committed.
   const [shareOpening, setShareOpening] = useState(() => hasSharePayload(window.location.hash));
-  const holdReload = dirty || sessionConflict || shareOpening || shareOffer !== null || pendingOpen !== null
+  const pendingDesignOpen = shareOpening || shareOffer !== null || pendingOpen !== null;
+  const holdReload = dirty || sessionConflict || pendingDesignOpen || openMotorQuestion !== null
     || simulating || showBatch || bundleSource !== null || (hasDesignWork && (autosavePaused || autosaveFailing));
   const [confirmUpdate, setConfirmUpdate] = useState(false);
   const reloadWarning = dirty
     ? 'This tab has unsaved changes: save them (.ork) if you want to keep them, then Reload.'
     : sessionConflict ? 'This tab is waiting because another tab changed the autosave. Save this design (.ork) if you want to keep it, then Reload.'
     : hasDesignWork && heldSession() !== null ? 'Save this tab’s design as an .ork file before reloading: autosave does not hold its current work.'
-    : shareOpening || shareOffer !== null || pendingOpen !== null || pageActivity.importsInProgress() > 0
+    : pendingDesignOpen || openMotorQuestion !== null || pageActivity.importsInProgress() > 0
       ? 'Save this tab’s design as an .ork file and finish or cancel the pending open first. Reloading can lose this tab’s work.'
       : null;
   const onApplyUpdate = (confirmed = false) => {
-    if (shareOpening || shareOffer !== null || pendingOpen !== null || pageActivity.importsInProgress() > 0) {
+    if (pendingDesignOpen || motorQuestionPending.current || pageActivity.importsInProgress() > 0) {
       setFileNote('Finish or cancel the pending open before reloading. Save this tab’s design as an .ork file first if you want to keep it.', 'warn', true, 'caution');
       return;
     }
@@ -1242,14 +1272,21 @@ export function App() {
     void applyUpdate();
   };
   const holdReloadNow = useRef(true);
+  const openInProgressNow = useRef(shareOpening);
   const dirtyReloadNow = useRef(true);
   const designWorkNow = useRef(true);
-  useLayoutEffect(() => { holdReloadNow.current = holdReload; dirtyReloadNow.current = dirty; designWorkNow.current = hasDesignWork; });
+  useLayoutEffect(() => {
+    holdReloadNow.current = holdReload;
+    openInProgressNow.current = pendingDesignOpen;
+    dirtyReloadNow.current = dirty;
+    designWorkNow.current = hasDesignWork;
+  });
   // Dirty stops changing with App; the crash panel's conflict/held design stays live.
   useEffect(() => setReloadHold(() => holdReloadNow.current || openModalCount() > 0 || sessionConflicted()
-    || (designWorkNow.current && heldSession() !== null) || pageActivity.importsInProgress() > 0,
+    || (designWorkNow.current && heldSession() !== null) || pageActivity.importsInProgress() > 0 || motorQuestionPending.current,
     () => dirtyReloadNow.current || sessionConflicted() || (designWorkNow.current && heldSession() !== null),
-    () => holdReloadNow.current || sessionConflicted() || (designWorkNow.current && heldSession() !== null) || pageActivity.importsInProgress() > 0), []);
+    () => holdReloadNow.current || sessionConflicted() || (designWorkNow.current && heldSession() !== null) || pageActivity.importsInProgress() > 0,
+    () => openInProgressNow.current || motorQuestionPending.current), []);
   useEffect(() => {
     if (startupSettled) void settleReloadHold();
   }, [startupSettled]);
@@ -4316,7 +4353,10 @@ export function App() {
                 <button className="file-btn" onClick={() => onApplyUpdate(true)}>Apply update and reload anyway</button>{' '}
                 <button className="file-btn" onClick={() => setConfirmUpdate(false)}>Keep working</button>
               </span>}
-              {swUpdateState.applying ? (
+              {swUpdateState.repairFailed && <span>Couldn’t repair the offline copy. Check your connection and try again. </span>}
+              {swUpdateState.checking ? (
+                <button className="version-update" disabled>↻ Checking for the update…</button>
+              ) : swUpdateState.applying ? (
                 <button className="version-update" disabled
                   title="The update is being applied. This tab will reload.">↻ Updating…</button>
               ) : swUpdateState.reloadRequired ? (
@@ -4336,11 +4376,14 @@ export function App() {
                   ↻ Downloading the new version…
                 </span>
               ) : updateState.kind === 'stale' ? (
-                <button className="version-update"
-                  title={reloadWarning ?? (swUpdateState.kind === 'failed' ? 'The download did not start. Check your connection and click again.' : `v${updateState.latest.version}${updateState.latest.released ? ` (released ${updateState.latest.released})` : ''} is deployed. Check its download, then reload when ready; other tabs with unsaved changes wait.`)}
-                  onClick={() => onApplyUpdate()}>
-                  ↻ v{updateState.latest.version} available — Reload
-                </button>
+                <>
+                  {swUpdateState.kind === 'failed' && <span>The download did not start. Check your connection and try again. </span>}
+                  <button className="version-update"
+                    title={reloadWarning ?? `v${updateState.latest.version}${updateState.latest.released ? ` (released ${updateState.latest.released})` : ''} is deployed. Check its download, then reload when ready; other tabs with unsaved changes wait.`}
+                    onClick={() => onApplyUpdate()}>
+                    ↻ v{updateState.latest.version} available — Reload
+                  </button>
+                </>
               ) : (
                 <button className="version-ok"
                   disabled={updateState.kind === 'checking'}
@@ -4819,10 +4862,13 @@ export function App() {
             const spent = reconcileAllIncludedMotors(chosenTree, attachedSet(next.mountMotors), statedWeightText);
             const fitNotes: ImportNote[] = motorFitWarnings(spent.tree, Object.entries(next.mountMotors), prefs.units)
               .map(w => ({ kind: 'I12.motor-fit', tier: 'caution', text: w.message }));
+            const answerRevision = {};
             commitOpenMotorChoices(next, {
               commitStep: () => {
                 commitTreeStep(spent.tree);
-                motorAnswerRevision.current = {};
+                motorAnswerRevision.current = answerRevision;
+                // RockSim can also revise the saved configuration's flight layer.
+                if (next.savedConfigs.some((c, i) => c.ignitions !== savedConfigs[i]?.ignitions)) layerRevision.current = {};
               },
               setMountMotors, setSavedConfigs, setUnmatchedRefs,
             });
@@ -4833,17 +4879,15 @@ export function App() {
               // preserving embedded-EX/storage lines and literal dollars in names.
               // Its group loses the same lines and gains the reconcile's, each
               // keeping its tier (D7 §4).
-              const group = withoutLines(prev ? groupOf(prev) : { lines: [] },
-                new Set([...acceptedLines, ...(next.stagingNotes?.previousNotes ?? [])]));
-              const lines = [...group.lines.filter(line => line.kind !== 'I12.motor-fit'), ...(next.stagingNotes?.lines ?? []), ...fitNotes,
+              const original = prev ? groupOf(prev) : { lines: [] };
+              const staging = next.stagingNotes;
+              const stagingTexts = new Set(staging?.previousNotes);
+              const group = withoutLines(original, new Set([...acceptedLines, ...stagingTexts]));
+              const lines = [...group.lines.filter(line => line.kind !== 'I12.motor-fit'), ...(staging?.lines ?? []), ...fitNotes,
                 ...tierLines(spent.notes, noteFlags(spent.notes))];
-              const severity = highestTier(lines) === 'information'
-                && !lines.some(line => line.text.startsWith('Warning: this file uses format ')) ? 'info' : 'warn';
-              return {
-                ...prev, text: groupText({ ...group, lines }),
-                severity: prev?.severity === 'error' ? 'error' : severity,
-                group: { ...group, lines },
-              };
+              const note = withFileNoteGroup(prev, { ...group, lines });
+              return staging ? { ...note, stagingAnswer: { revision: answerRevision,
+                provisional: original.lines.filter(line => stagingTexts.has(line.text)), confirmed: staging.lines } } : note;
             });
           }} />
       )}
@@ -5431,7 +5475,7 @@ export function App() {
                   setTree(res.tree);
                   setFileNote(res.changes.join('\n'));
                 } else {
-                  setFileNote('Fin sets already sit at their widest clearance — nothing to rotate.');
+                  setFileNote('No fin rotation improved clearance. The fin sets stayed where they were.');
                 }
               }}
             />
@@ -6021,7 +6065,16 @@ export function App() {
             </div>
           )}
           {/* Always mounted, sr-only while empty — the Mach warning's pattern above. */}
-          <div role="alert" className={runsQuotaWarn ? 'runs-quota-alert' : 'runs-quota-alert sr-only'}>
+          <div role="alert" className={runsQuotaWarn || historyRecovery ? 'runs-quota-alert' : 'runs-quota-alert sr-only'}>
+          {historyRecovery && (
+            <Note tier="caution" className="file-note file-note-warn">
+              {historyRecovery === 'backed-up'
+                ? 'The old run history could not be read. A copy was kept in browser storage. The table shows the new history.'
+                : 'Saved simulations could not read this browser’s run history. The original data is still in browser storage.'}
+              {historyRecovery === 'unreadable-backed-up' && ' A copy was kept in browser storage.'}
+              <button className="file-note-dismiss" onClick={() => { dismissRunHistoryRecovery(); setHistoryRecovery(undefined); }} aria-label="Dismiss">×</button>
+            </Note>
+          )}
           {runsQuotaWarn && (
             <Note tier="danger" className="file-note file-note-warn">
               {runs.length === 0

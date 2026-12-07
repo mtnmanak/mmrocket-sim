@@ -4,6 +4,30 @@ import { autoAlignFinSets, finSetSpan, spansOverlap } from './finAlign.js';
 import { findNode } from './treeModel.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
 
+it('S4a-b5 preserves the minimum clearance of three already evenly spaced sets', () => {
+  const design = tree([0, 40, 80].map((degrees, i): ComponentNode => ({
+    type: 'trapezoidfinset', id: `fin-${i}`, rootChord: 0.1, tipChord: 0.05, height: 0.04,
+    finCount: 3, rotation: degrees * Math.PI / 180,
+  })));
+  expect(autoAlignFinSets(design)).toEqual({ tree: design, changes: [] });
+});
+
+it('S4a-b5 aligns eight mutually overlapping eight-fin sets within the existing cap', () => {
+  const design = tree(Array.from({ length: 8 }, (_, i) => straight({ id: `fin-${i}`, finCount: 8, rotation: 0 })));
+  const result = autoAlignFinSets(design);
+  expect(result.caution).toBeUndefined();
+  expect(result.changes).toHaveLength(7);
+  expect(findNode(result.tree, 'fin-0')!['rotation']).toBe(0);
+  const pitch = Math.PI / 4;
+  const rotations = Array.from({ length: 8 }, (_, i) => Number(findNode(result.tree, `fin-${i}`)!['rotation']));
+  for (const [i, rotation] of rotations.entries()) {
+    expect(rotations.slice(i + 1).every(other => {
+      const delta = Math.abs(other - rotation);
+      return Math.min(delta, pitch - delta) > 1e-6;
+    })).toBe(true);
+  }
+});
+
 const tree = (children: ComponentNode[]): RocketTree => ({
   name: 'a',
   components: [{

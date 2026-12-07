@@ -18,6 +18,7 @@ import { batchLoadoutText, batchOtherMountsText, candidateDelayText, completeFli
 import { noteField, noteText } from './noteField.js';
 import { guideExitValueSources } from './guideExitValues.js';
 import { boundedOrkRunId } from './orkSummaryRunId.js';
+import { backUpUnreadableStore, hasUnreadableBackup, unreadableBackupCount, unreadableBackupKey } from './storeBackup.js';
 
 /**
  * Persisted simulation-run history (localStorage). the owner's flight-day flow:
@@ -26,6 +27,50 @@ import { boundedOrkRunId } from './orkSummaryRunId.js';
  */
 
 const KEY = 'online-openrocket.sim-runs.v1';
+const BACKUP_ACK_KEY = `${unreadableBackupKey(KEY)}.acknowledged`;
+
+function parseRunArray(raw: string | null): unknown[] | null {
+  if (raw === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch { return null; }
+}
+
+let historyRecovery: 'unreadable' | { copies: number; originalUnreadable: boolean } | undefined;
+let sessionBackupAcknowledgement: number | undefined;
+export function runHistoryRecovery() {
+  if (!historyRecovery || historyRecovery === 'unreadable') return historyRecovery;
+  return historyRecovery.originalUnreadable ? 'unreadable-backed-up' : 'backed-up';
+}
+
+export function dismissRunHistoryRecovery(): void {
+  if (historyRecovery && historyRecovery !== 'unreadable') {
+    try { localStorage.setItem(BACKUP_ACK_KEY, String(historyRecovery.copies)); }
+    catch { sessionBackupAcknowledgement = historyRecovery.copies; }
+  }
+  historyRecovery = undefined;
+}
+
+function checkHistoryBackup(unreadableRaw?: string): void {
+  const copies = unreadableBackupCount(KEY);
+  if (sessionBackupAcknowledgement !== copies) sessionBackupAcknowledgement = undefined;
+  if (unreadableRaw !== undefined && !hasUnreadableBackup(KEY, unreadableRaw)) {
+    historyRecovery = 'unreadable';
+    return;
+  }
+  historyRecovery = copies > 0 && sessionBackupAcknowledgement !== copies && localStorage.getItem(BACKUP_ACK_KEY) !== String(copies)
+    ? { copies, originalUnreadable: unreadableRaw !== undefined } : undefined;
+}
+
+/** Retain the original bytes before changing the live key. Keep any earlier backup. */
+function backUpUnreadableHistory(): void {
+  const raw = localStorage.getItem(KEY);
+  if (raw !== null && parseRunArray(raw) === null) {
+    if (!backUpUnreadableStore(KEY, raw)) throw new Error('The unreadable run history could not be backed up.');
+  }
+  checkHistoryBackup();
+}
 export const MAX_RUNS = 500;
 
 /**
@@ -39,11 +84,16 @@ export const MAX_RUNS = 500;
 const ARRAY_FIELDS = ['deployments', 'branches', 'boosterMotors', 'simWarnings'] as const;
 
 export function loadRuns(): SimRun[] {
+  historyRecovery = undefined;
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    const parsed = parseRunArray(raw);
+    if (!parsed) {
+      historyRecovery = 'unreadable';
+      checkHistoryBackup(raw!);
+      return [];
+    }
+    checkHistoryBackup();
     /*
      * ONE BAD ELEMENT COSTS ONE ROW, NOT THE STORE.
      *
@@ -306,6 +356,7 @@ function persist(runs: SimRun[], fresh = 0, undoPair?: ReadonlySet<string>): Sim
   lastUnsaved = 0;
   lastUndoEvicted = 0;
   try {
+    backUpUnreadableHistory();
     // JSON has no Infinity — JSON.stringify(Infinity) is null, which silently
     // corrupted stored plugged runs. Round-trip it as a string instead.
     localStorage.setItem(KEY, JSON.stringify(kept, (_k, v) =>
@@ -435,6 +486,7 @@ export function clearRuns(): SimRun[] {
   lastUnsaved = 0;
   lastUndoEvicted = 0;
   try {
+    backUpUnreadableHistory();
     localStorage.removeItem(KEY);
     lastPersistFailed = false;
   } catch {

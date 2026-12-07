@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  addRun, addRuns, appendImportedRuns, clearRuns, deleteRun, loadRuns, persistFailed, restoreRun, runCapNote, runsEvictedByLastWrite, runsEvictedForUndoByLastWrite,
+  addRun, addRuns, appendImportedRuns, clearRuns, deleteRun, dismissRunHistoryRecovery, loadRuns, persistFailed, restoreRun, runCapNote, runHistoryRecovery, runsEvictedByLastWrite, runsEvictedForUndoByLastWrite,
   runsToCsv, runsToTable, runsUnsavedByLastWrite,
 } from './simStore.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS, noticeQuantity } from '../prefs/units.js';
@@ -12,6 +12,7 @@ import { runStatus } from './runConfiguration.js';
 import { MAX_STORED_WARNINGS } from './storedWarnings.js';
 import { summaryOf } from './storedRunIdentity.js';
 import { escapeXmlAttr } from './xmlUtil.js';
+import { unreadableBackupKey } from './storeBackup.js';
 
 it('J6 leaves the export date empty for an uncoercible stored timestamp', () => {
   const run = { ...mkRun('bad-date'), when: { toString: 0 } } as unknown as SimRun;
@@ -804,6 +805,55 @@ describe('stored motor fingerprints and recovery evidence', () => {
 });
 
 describe('a corrupt history costs ONE row, not the store (net-storage-6)', () => {
+  it.each(['{"wrong":"shape"}', '[] truncated', ''])('S1d-3 backs up unreadable history before adding a new run (%j)', raw => {
+    const backup = unreadableBackupKey(KEY);
+    localStorage.setItem(KEY, raw);
+    expect(loadRuns()).toEqual([]);
+    expect(runHistoryRecovery()).toBe('unreadable');
+    expect(addRun(mkRun('new')).map(r => r.id)).toEqual(['new']);
+    expect(localStorage.getItem(backup)).toBe(raw);
+    expect(loadRuns().map(r => r.id)).toEqual(['new']);
+    expect(runHistoryRecovery()).toBe('backed-up');
+  });
+
+  it('S1d-3 leaves the unreadable primary store intact if its backup cannot be saved', () => {
+    const raw = '[{"id":"older"},';
+    localStorage.setItem(KEY, raw);
+    const backup = unreadableBackupKey(KEY);
+    for (const key of [backup, `${backup}.2`, `${backup}.3`]) localStorage.setItem(key, 'earlier damaged history');
+    expect(addRun(mkRun('new'))).toEqual([]);
+    expect(persistFailed()).toBe(true);
+    expect(runHistoryRecovery()).toBe('unreadable');
+    expect(localStorage.getItem(KEY)).toBe(raw);
+  });
+
+  it('S1d-3 remembers dismissal in this session when storage refuses the acknowledgement', () => {
+    const backup = unreadableBackupKey(KEY);
+    const ack = `${backup}.acknowledged`;
+    localStorage.setItem(backup, '[old damaged history');
+    expect(loadRuns()).toEqual([]);
+    expect(runHistoryRecovery()).toBe('backed-up');
+    const realSetItem = localStorage.setItem.bind(localStorage);
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === ack) throw new DOMException('full', 'QuotaExceededError');
+      realSetItem(key, value);
+    });
+    try {
+      dismissRunHistoryRecovery();
+      expect(localStorage.getItem(ack)).toBeNull();
+      expect(addRun(mkRun('new')).map(run => run.id)).toEqual(['new']);
+      expect(runHistoryRecovery()).toBeUndefined();
+      expect(loadRuns().map(run => run.id)).toEqual(['new']);
+      expect(runHistoryRecovery()).toBeUndefined();
+      localStorage.setItem(KEY, '[different damaged history');
+      expect(addRun(mkRun('later')).map(run => run.id)).toEqual(['later']);
+      expect(localStorage.getItem(`${backup}.2`)).toBe('[different damaged history');
+      expect(runHistoryRecovery()).toBe('backed-up');
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   it('keeps every usable run and drops only the elements that are not runs', () => {
     localStorage.setItem(KEY, JSON.stringify([
       mkRun('good'),

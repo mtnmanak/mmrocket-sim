@@ -212,10 +212,16 @@ export async function applyOpenMotorChoices(
     delete next.openNote;
     Object.defineProperty(motors, mountId, { value: next, enumerable: true, writable: true, configurable: true });
   };
+  const emptiedByConfig = new Map<string, Set<string>>();
   for (const group of groups) {
     const choice = ownEntry(choices, group.key);
     if (!choice) throw new Error(`Choose a motor for ${noteField(group.ref.manufacturer ?? '')} ${noteField(group.ref.designation)}.`);
     for (const { configId, mountId, ref, candidates } of group.locations) {
+      if (rocksim?.rktStaging && configId !== null) {
+        let emptied = emptiedByConfig.get(configId);
+        if (!emptied) { emptied = new Set(); emptiedByConfig.set(configId, emptied); }
+        if (choice.kind === 'empty') emptied.add(mountId);
+      }
       const offered = choice.kind === 'catalogue'
         ? (candidates ?? group.candidates).find(m => m.motorId === choice.motor.motorId) : undefined;
       if (choice.kind === 'catalogue' && !offered
@@ -250,17 +256,19 @@ export async function applyOpenMotorChoices(
   }
   let stagingNotes: { previousNotes: string[]; lines: ImportNote[] } | undefined;
   if (rocksim?.rktStaging) for (const source of rocksim.configs ?? []) {
+    const emptied = emptiedByConfig.get(source.id);
+    if (!emptied) continue;
     const before = state.savedConfigs.find(c => c.id === source.id);
     const config = savedConfigs.find(c => c.id === source.id);
     if (before && config) {
-      const staged = resolveRktStaging(rocksim.rktStaging, source, config.motors, before.motors);
+      const staged = resolveRktStaging(rocksim.rktStaging, source, config.motors, before.motors, emptied);
       if (staged) {
         if (config.unmatchedRefs) config.unmatchedRefs = lookupTable(config.unmatchedRefs);
         config.ignitions = applyRktIgnitions(state.tree, staged.ignitions, config.motors, config.unmatchedRefs, config.ignitions);
       }
     }
     if (source.id === activeConfigId) {
-      const staged = resolveRktStaging(rocksim.rktStaging, source, mountMotors, state.mountMotors);
+      const staged = resolveRktStaging(rocksim.rktStaging, source, mountMotors, state.mountMotors, emptied);
       if (!staged) continue;
       applyRktIgnitions(state.tree, staged.ignitions, mountMotors, unmatchedRefs);
       stagingNotes = { previousNotes: staged.previousNotes, lines: tierLines(staged.notes, noteFlags(staged.notes)) };

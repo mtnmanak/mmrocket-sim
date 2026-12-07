@@ -20,7 +20,7 @@ import { countParts, MAX_DESIGN_PARTS, refusePartCount, refuseTooManyParts, sani
 import { num as nnum, numOpt } from '../tree/nodeNum.js';
 import { foldDeployEvent } from '../tree/deployEvent.js';
 import { finRootChord, finTabFront } from '../tree/finTab.js';
-import { finCountOf } from '../tree/counts.js';
+import { finCountOf, sharedFinPitch } from '../tree/counts.js';
 import { airfoilFinMassEstimate } from '../tree/finMassEstimate.js';
 import { MAX_FIN_ALIGN_COMPARISONS, spansOverlap } from '../tree/finAlign.js';
 import { isFinSet, reducePi } from '../tree/mountAngle.js';
@@ -122,16 +122,8 @@ function finiteDecimal(raw: string): number | undefined {
   return Number.isFinite(value) ? value : undefined;
 }
 
-function sharedFinPitch(a: ComponentNode, b: ComponentNode): number {
-  // Differences between blade directions are multiples of one turn / lcm(counts).
-  const aCount = finCountOf(a), bCount = finCountOf(b);
-  let x = aCount, y = bCount;
-  while (y !== 0) [x, y] = [y, x % y];
-  return 2 * Math.PI * x / (aCount * bCount);
-}
-
 function shareFinDirection(a: ComponentNode, b: ComponentNode): boolean {
-  const pitch = sharedFinPitch(a, b);
+  const pitch = sharedFinPitch(finCountOf(a), finCountOf(b));
   const delta = reducePi(nnum(a, 'rotation', 0) - nnum(b, 'rotation', 0));
   return Math.abs(delta - Math.round(delta / pitch) * pitch) < 1e-6;
 }
@@ -247,23 +239,34 @@ export type RktImportResult = LayeredOrkImportResult & { rktStaging?: RktStaging
 
 function stageIgnitions(motors: Record<string, OrkMotorRef>, stageOfMount: Readonly<Record<string, number>>,
   sentinelKind: (id: string) => RktDelayKind | undefined, stagingNotes: string[],
-  matched?: Readonly<Record<string, MountMotor>>): Record<string, IgnitionTuple> {
+  matched?: Readonly<Record<string, MountMotor>>, emptied?: ReadonlySet<string>): Record<string, IgnitionTuple> {
   const entries = Object.entries(motors);
   const lowest = Math.max(...entries.map(([id]) => overrideFor(stageOfMount, id) ?? 0));
   const ignitions: Record<string, IgnitionTuple> = lookupTable({});
   for (const [id, ref] of entries) {
     const stage = overrideFor(stageOfMount, id) ?? 0;
-    if (stage >= lowest) continue;
-    const below = entries.filter(([other]) => overrideFor(stageOfMount, other) === stage + 1).map(([other, m]) => {
-      const final = m.rktEveryDelay ? overrideFor(matched, other) : undefined;
+    if (stage >= lowest || emptied?.has(id)) continue;
+    const statedBelow = entries.filter(([other]) => overrideFor(stageOfMount, other) === stage + 1);
+    const below = statedBelow.flatMap(([other, m]) => {
+      const final = emptied || m.rktEveryDelay ? overrideFor(matched, other) : undefined;
+      // Confirmation uses the motors actually loaded below. The stated refs
+      // still identify a missing ignition source for the caution.
+      if (emptied && (emptied.has(other) || !final)) return [];
       const auto = final ? final.meta.autoDelay : m.autoDelay;
-      return { delay: auto ? NaN : final ? final.spec.ejectionDelay : m.delay,
-        unresolved: auto || (!final && sentinelKind(other) === 'every-unmatched') };
+      return [{ delay: auto ? NaN : final ? final.spec.ejectionDelay : m.delay,
+        unresolved: auto || (!final && sentinelKind(other) === 'every-unmatched') }];
     });
-    if (!below.length) continue;
+    const ig = ref.ignitionDelay ?? 0;
+    if (!below.length) {
+      if (statedBelow.length) {
+        ignitions[id] = { event: 'burnout', delay: ig };
+        cautionNote(stagingNotes, 'I11.staging-unresolved',
+          `“${noteField(ref.designation)}”: no motors are loaded on the stage below, so that stage cannot trigger this motor’s ignition. Check the staging on Motors & Configuration before flying.`);
+      }
+      continue;
+    }
     const delays = new Set(below.map(m => m.delay));
     const [shared] = delays;
-    const ig = ref.ignitionDelay ?? 0;
     if (delays.size === 1 && shared !== undefined && Number.isFinite(shared)) {
       ignitions[id] = { event: 'ejectioncharge', delay: ig };
     } else {
@@ -352,9 +355,9 @@ function sentinelNotesFor(c: OrkFlightConfig, sentinelFor: (id: string) => RktDe
   return out;
 }
 
-/** Recompute RockSim ignition and copy after the final every-delay motor has loaded. */
+/** Recompute RockSim ignition after an every-delay match or an explicit motor choice. */
 export function resolveRktStaging(staging: RktStaging, cfg: OrkFlightConfig, matched: Readonly<Record<string, MountMotor>>,
-  previouslyMatched?: Readonly<Record<string, MountMotor>>) {
+  previouslyMatched?: Readonly<Record<string, MountMotor>>, emptied?: ReadonlySet<string>) {
   const sentinels = overrideFor(staging.sentinels, cfg.id);
   if (!sentinels) return undefined;
   const sentinelFor = (id: string) => overrideFor(sentinels, id);
@@ -367,13 +370,15 @@ export function resolveRktStaging(staging: RktStaging, cfg: OrkFlightConfig, mat
       || !!motor.meta.autoDelay !== !!(previous ? previous.meta.autoDelay : ref.autoDelay)
       || (!previous && kindOf(id) === 'every-unmatched');
   });
-  if (!changed(matched, previouslyMatched)) return undefined;
+  if (!emptied && !changed(matched, previouslyMatched)) return undefined;
 
   const previous = previouslyMatched && changed(previouslyMatched) ? previouslyMatched : undefined;
   const previousNotes = sentinelNotesFor(cfg, sentinelFor, previous);
   stageIgnitions(cfg.motors, staging.stageOfMount, kindOf, previousNotes, previous);
-  const notes = sentinelNotesFor(cfg, sentinelFor, matched);
-  const ignitions = stageIgnitions(cfg.motors, staging.stageOfMount, kindOf, notes, matched);
+  const kept = emptied?.size ? { ...cfg, motors: Object.fromEntries(
+    Object.entries(cfg.motors).filter(([id]) => !emptied.has(id))) } : cfg;
+  const notes = sentinelNotesFor(kept, sentinelFor, matched);
+  const ignitions = stageIgnitions(cfg.motors, staging.stageOfMount, kindOf, notes, matched, emptied);
   return { ignitions, notes, previousNotes };
 }
 
@@ -541,7 +546,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     return value;
   };
   const num: NumReader = (el, tag, fb) => readNumberField(el, tag, fb, finiteDecimal);
-  const finRotation = (el: XmlElement) => readNumberField(el, 'RadialAngle', 0, raw => {
+  const radialAngle = (el: XmlElement, fallback = 0) => readNumberField(el, 'RadialAngle', fallback, raw => {
     const angle = parseDecimal(raw);
     return validClockDegrees(degreesFromRadians(angle)) ? angle : undefined;
   });
@@ -1201,7 +1206,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         // sibling tubes can be regrouped into one tagged cluster below.
         const radialLoc = num(el, 'RadialLoc', 0) / LEN;
         if (inside && radialLoc > 0) {
-          const ra = num(el, 'RadialAngle', 0);
+          const ra = radialAngle(el);
           radialByNode.set(n, { y: radialLoc * Math.cos(ra), z: radialLoc * Math.sin(ra) });
         }
         convertAttached(el, n);
@@ -1363,7 +1368,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         const cant = num(el, 'CantAngle', 0);
         if (cant !== 0) n['cant'] = cant;
         // Set rotation about the body axis (RockSim RadialAngle, radians).
-        const finRot = finRotation(el);
+        const finRot = radialAngle(el);
         if (finRot !== 0) n['rotation'] = finRot;
         // Desktop pins an AIRFOIL set's mass AND balance point to RockSim's own
         // computed numbers (FinSetHandler.java:299-309, via BaseHandler.setOverride
@@ -1415,7 +1420,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         // Written unconditionally, zero included: after v0.103 an absent key
         // and an explicit 0 mean the same thing everywhere (drawings, .ork
         // writer, kernel bridge), so there is nothing to protect by skipping it.
-        const lugAngle = num(el, 'RadialAngle', NaN);
+        const lugAngle = radialAngle(el, NaN);
         if (Number.isFinite(lugAngle)) n['angleOffset'] = lugAngle;
         return n;
       }
@@ -1432,7 +1437,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         // <ID>0</ID> IS meaningful and stays: RockSim writes a solid tube that way.
         const wall = tubeThickness(el);
         if (wall !== undefined) n['thickness'] = wall;
-        const tubeRot = finRotation(el);
+        const tubeRot = radialAngle(el);
         if (tubeRot !== 0) n['rotation'] = tubeRot;
         return n;
       }
@@ -1568,7 +1573,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         n['instanceCount'] = 1;
         n['radiusMethod'] = 'free';
         n['radiusOffset'] = num(el, 'RadialLoc', 0) / LEN;
-        const ra = num(el, 'RadialAngle', 0);
+        const ra = radialAngle(el);
         if (ra !== 0) n['angleOffset'] = reducePi(ra);
         if (detachable) {
           n['angleMethod'] = 'relative';
@@ -2394,8 +2399,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
               const mode = meet(j, i);
               return mode ? [{ fin, mode }] : [];
             });
+            const halfPitch = rotOf(me) + Math.PI / finCountOf(clash);
             const rotation = matches.length > 1 ? interleaveRotation(matches[0]!.fin, me, matches.slice(1).map(({ fin }) => fin))
-              : rotOf(me) + Math.PI / finCountOf(clash);
+              : shareFinDirection(clash, { ...me, rotation: halfPitch }) ? interleaveRotation(clash, me) : halfPitch;
             const turn = 2 * Math.PI;
             const turned = ((rotation - rotOf(me)) % turn + turn) % turn;
             me['rotation'] = rotation;
@@ -3250,7 +3256,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     configSources,
     configNotes,
     configLaunch,
-    ...(configs.some(cfg => Object.values(cfg.motors).some(ref => ref.rktEveryDelay)) ? {
+    ...(configs.some(cfg => Object.values(cfg.motors).some(ref => ref.rktEveryDelay)
+      || new Set(Object.keys(cfg.motors).map(id => stageOfMount.get(id))).size > 1) ? {
       rktStaging: { stageOfMount: stageIndex, sentinels: Object.fromEntries(configs.map(cfg => [
         cfg.id, Object.fromEntries(Object.entries(cfg.motors).flatMap(([id, ref]) => {
           const sentinel = sentinelRefs.get(ref);

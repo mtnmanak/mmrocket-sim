@@ -10,6 +10,10 @@ export const unreadableBackupKey = (key: string): string => `${key}.unreadable-b
 const BACKUP_SLOTS = 3;
 const backupKeys = (key: string) => Array.from({ length: BACKUP_SLOTS }, (_, i) => unreadableBackupKey(key) + (i ? `.${i + 1}` : ''));
 
+/** Copies occupy append-only slots, so the count changes only when there is a new copy. */
+export const unreadableBackupCount = (key: string): number =>
+  backupKeys(key).filter(side => localStorage.getItem(side) !== null).length;
+
 function backupSlot(key: string, raw: string): { key: string; same: boolean } | undefined {
   let free: string | undefined;
   for (const side of backupKeys(key)) {
@@ -18,6 +22,10 @@ function backupSlot(key: string, raw: string): { key: string; same: boolean } | 
     if (held === null) free ??= side;
   }
   return free === undefined ? undefined : { key: free, same: false };
+}
+
+export function hasUnreadableBackup(key: string, raw: string): boolean {
+  return backupSlot(key, raw)?.same === true;
 }
 
 export function canBackUpUnreadableStore(key: string, raw: string): boolean {

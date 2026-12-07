@@ -11,6 +11,7 @@ import { MACH_AUTO_THRESHOLD } from './services/machProbe.js';
 import { addChild, makeNode, updateNode } from './tree/treeModel.js';
 import { DEFAULT_CONDITIONS } from './components/LaunchPanel.js';
 import { discardSession, flushSession, saveSessionDebounced, sessionConflicted, sessionSaveFailing } from './services/session.js';
+import { unreadableBackupKey } from './services/storeBackup.js';
 
 /**
  * The App's live regions exist, empty, before their first message (audit
@@ -362,5 +363,70 @@ describe('App results column — regions toggled to sr-only while empty', () => 
     expect(host.querySelector('.results-column > .runs-quota-alert')).toBe(region);
     expect(region.classList.contains('sr-only')).toBe(false);
     expect(region.querySelector('.file-note.message-danger')).not.toBeNull();
+  }, 30_000);
+
+  it('S1d-3 keeps a dismissed backup acknowledged across flights and reload until it makes another backup', async () => {
+    const backup = unreadableBackupKey(RUNS_KEY);
+    localStorage.setItem(backup, '[old damaged history');
+    await mountApp();
+    await openTab('Results');
+    const alert = () => host.querySelector('.results-column > .runs-quota-alert')!;
+    const caution = () => alert().querySelector('.message-caution');
+    expect(caution()?.textContent).toContain('A copy was kept');
+    await act(async () => caution()!.querySelector('button')!.click());
+    expect(caution()).toBeNull();
+
+    const fly = async (expectedRuns: number) => {
+      await act(async () => button('Launch').click());
+      await waitFor(() => {
+        const raw = localStorage.getItem(RUNS_KEY);
+        return !!raw?.startsWith('[{') && JSON.parse(raw).length === expectedRuns;
+      }, 'the new run to be saved');
+    };
+    await fly(1);
+    expect(caution()).toBeNull();
+    window.dispatchEvent(new Event('pagehide'));
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await mountApp();
+    await openTab('Results');
+    expect(caution()).toBeNull();
+    expect(localStorage.getItem(backup)).toBe('[old damaged history');
+
+    localStorage.setItem(RUNS_KEY, '{new damaged history');
+    await fly(1);
+    expect(caution()?.textContent).toContain('A copy was kept');
+    expect(localStorage.getItem(`${backup}.2`)).toBe('{new damaged history');
+  }, 30_000);
+
+  it('S1d-3 shows a danger alert when a write fails with an old backup present', async () => {
+    localStorage.setItem(unreadableBackupKey(RUNS_KEY), '[old damaged history');
+    await mountApp();
+    await openTab('Results');
+    const alert = host.querySelector('.results-column > .runs-quota-alert')!;
+    expect(alert.querySelector('.message-caution')).not.toBeNull();
+    refuseWrites(key => key === RUNS_KEY);
+    await act(async () => button('Launch').click());
+    await waitFor(() => /could not (?:be saved|save your latest changes)/.test(alert.textContent!), 'the run-history write failure');
+    expect(alert.querySelector('.message-danger')?.textContent).toContain('browser storage is full or blocked');
+  }, 30_000);
+
+  it('S1d-3 reports both retained histories when the backup succeeds and the primary write fails', async () => {
+    const corrupt = '[unreadable history';
+    localStorage.setItem(RUNS_KEY, corrupt);
+    await mountApp();
+    await openTab('Results');
+    const alert = host.querySelector('.results-column > .runs-quota-alert')!;
+    const caution = () => alert.querySelector('.message-caution')?.textContent;
+    expect(caution()).toContain('The original data is still in browser storage');
+    expect(caution()).not.toContain('A copy was kept');
+    refuseWrites(key => key === RUNS_KEY);
+    await act(async () => button('Launch').click());
+    await waitFor(() => !!alert.querySelector('.message-danger'), 'the run-history write failure');
+    expect(localStorage.getItem(unreadableBackupKey(RUNS_KEY))).toBe(corrupt);
+    expect(localStorage.getItem(RUNS_KEY)).toBe(corrupt);
+    expect(caution()).toContain('The original data is still in browser storage');
+    expect(caution()).toContain('A copy was kept');
+    expect(caution()).not.toContain('The table shows the new history');
   }, 30_000);
 });

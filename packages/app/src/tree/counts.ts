@@ -35,6 +35,13 @@ export function finCountOf(n: ComponentNode): number {
   return Math.min(KERNEL_MAX_FINS, Math.max(1, raw));
 }
 
+/** Blade directions of two equally spaced sets differ by multiples of one turn / lcm(counts). */
+export function sharedFinPitch(aCount: number, bCount: number): number {
+  let x = aCount, y = bCount;
+  while (y !== 0) [x, y] = [y, x % y];
+  return 2 * Math.PI * x / (aCount * bCount);
+}
+
 /**
  * Collinear copies of a launch lug or rail button, 1..KERNEL_MAX_LINE_INSTANCES
  * — the clamp `ComponentFactory.applyLineInstances` applies before the kernel

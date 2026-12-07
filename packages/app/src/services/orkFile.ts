@@ -1284,7 +1284,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (cluster && cluster !== 'single') {
           n['cluster'] = cluster;
           n['clusterScale'] = num(el, 'clusterscale', 1, notes);
-          n['clusterRotation'] = radiansFromDegrees(num(el, 'clusterrotation', 0, notes));
+          n['clusterRotation'] = radiansFromDegrees(num(el, 'clusterrotation', 0, notes, 'degrees', { valid: validClockDegrees }));
         }
         // Our extension tag: the mount's physical motor-length limit.
         const mml = num(el, 'maxmotorlength', NaN, notes, LENGTH, { valid: nonnegative });
@@ -5007,7 +5007,7 @@ function readMountAngle(el: XmlElement, node: ComponentNode, notes: string[]): v
  */
 function readRadialPlacement(el: XmlElement, node: ComponentNode, notes: string[]): void {
   const pos = num(el, 'radialposition', 0, notes);
-  const dir = num(el, 'radialdirection', 0, notes);
+  const dir = num(el, 'radialdirection', 0, notes, 'degrees', { valid: validClockDegrees });
   if (pos !== 0) node['radialPosition'] = pos;
   if (dir !== 0) node['radialDirection'] = radiansFromDegrees(dir);
   if (pos !== 0 && ['tubecoupler', 'centeringring', 'bulkhead', 'engineblock'].includes(node.type)) {
