@@ -1121,7 +1121,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // that a tail at the serialized station reports only the downstream shift.
     // Round 3 replaces the SI comparison with formatted inch equality. Both
     // quantized flush-tail fixtures test the boundary and retained shift note.
-    'services/rasaeroFile.ts': 285,
+    // W2N N5/N6 review engine-slot gates. N8 exercises radius and station
+    // changes below display precision in rasaeroFile.test. No tolerance changed.
+    'services/rasaeroFile.ts': 287,
     // W1G r2 adds a RASAero hardware child selector for the explicit clock-angle
     // marker. The .ork round-trip test covers absent and stated zero angles.
     // S7b-b3 adds the editor's existing 1 s maximum to import and restore.
@@ -1165,7 +1167,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // regressions cover absent/zero ignition, exact-zero and nearby sites,
     // finite and overflowing cluster scales, and reopening an editable wall.
     // These are input, schema-representability and display bounds.
-    'services/rocksimFile.ts': 318,
+    // W2N replaces the duplicate-delay selector with ordered replay and
+    // describes close site altitudes against the kept one. rocksimFile.wave2
+    // exercises both delay orders, both altitude directions and the fin-clock guard.
+    'services/rocksimFile.ts': 315,
     'services/rocksimMotorEvidence.ts': 3,
     // W2I r4: CDX1 ignition copy names the omitted engine immediately below.
     // formatLoss.test covers adjacent, skipped and absent lower engines. No physical threshold changed.

@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { INITIAL_UNITS } from '../prefs/units.js';
+import { INITIAL_UNITS, noticeEqual } from '../prefs/units.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { applyStageNozzles, protuberanceFrontalArea } from '../tree/treeModel.js';
@@ -43,6 +43,54 @@ describe('W2I CDX1 import and save regressions', () => {
     expect(preview(tree).losses).toContainEqual(expect.stringMatching(/Reducer.*fore radius.*30 mm.*35 mm/));
     expect(preview(design(body, { ...transition, foreRadius: 0.035 })).losses.join(' ')).not.toMatch(/fore radius/);
     expect(preview(design(transition, body)).losses.join(' ')).not.toMatch(/fore radius/);
+  });
+
+  it('N8 names the reopened value once when CDX1 geometry changes below display precision', () => {
+    const units = { ...INITIAL_UNITS, length: 'in' };
+    const notes: string[] = [];
+    const tail: ComponentNode = { type: 'transition', name: 'Tail', shape: 'conical',
+      foreRadius: 1.0002 / 39.37, aftRadius: 0.02, length: 0.05 };
+    const host: ComponentNode = { ...body, outerRadius: 1 / 39.37, length: 10 / 39.37, children: [
+      { type: 'podset', instanceCount: 1, radiusMethod: 'coaxial',
+        position: { method: 'top', offset: 10.0002 / 39.37 }, children: [tail] },
+    ] };
+    exportCdx1({ name: 'Tail', tree: design(host), notes, units });
+    expect.soft(notes).toContainEqual(expect.stringMatching(/fore radius reopens at 1 in .*slightly smaller/));
+    expect(notes).toContainEqual(expect.stringMatching(/front reopens at 10 in .*slightly closer to the nose/));
+  });
+
+  it('N8 names the reopened fore radius once across a CDX1 rounding boundary within notice tolerance', () => {
+    // At this synthetic size, a one-ULP radius change crosses the four-place inch boundary.
+    const outerRadius = 1e12;
+    const foreRadius = outerRadius + outerRadius * Number.EPSILON;
+    const transition: ComponentNode = { type: 'transition', name: 'Reducer', shape: 'conical',
+      foreRadius, aftRadius: 0.02, length: 0.1 };
+    const notes: string[] = [];
+    const xml = exportCdx1({ name: 'Radius boundary', tree: design({ ...body, outerRadius }, transition), notes });
+    const diameters = Array.from(xml.matchAll(/<Diameter>([^<]+)<\/Diameter>/g), match => Number(match[1]));
+    expect(diameters[1]).not.toBe(diameters[0]);
+    const reopenedFore = diameters[0]! / 39.37 / 2;
+    expect(reopenedFore).toBeLessThan(foreRadius);
+    expect(noticeEqual(foreRadius, reopenedFore)).toBe(true);
+    expect(notes).toContainEqual(expect.stringMatching(/Reducer.*fore radius reopens at .*slightly smaller/));
+  });
+
+  it('N8 names the reopened tail station once across a CDX1 rounding boundary within notice tolerance', () => {
+    const length = 1e12;
+    const offset = length - length * Number.EPSILON;
+    const tail: ComponentNode = { type: 'transition', name: 'Tail', shape: 'conical',
+      foreRadius: body.outerRadius, aftRadius: 0.02, length: 0.05 };
+    const host: ComponentNode = { ...body, length, children: [
+      { type: 'podset', instanceCount: 1, radiusMethod: 'coaxial',
+        position: { method: 'top', offset }, children: [tail] },
+    ] };
+    const notes: string[] = [];
+    const xml = exportCdx1({ name: 'Tail boundary', tree: design(host), notes });
+    const lengthIn = Number(xml.match(/<BodyTube>\s*<PartType>BodyTube<\/PartType>\s*<Length>([^<]+)/)?.[1]);
+    expect(lengthIn).not.toBe(Number((offset * 39.37).toFixed(4)));
+    expect(lengthIn / 39.37).toBeGreaterThan(offset);
+    expect(noticeEqual(offset, lengthIn / 39.37)).toBe(true);
+    expect(notes).toContainEqual(expect.stringMatching(/Tail.*front reopens at .*slightly farther from the nose/));
   });
 
   it('S1c-6/S1c-g2 counts the recreated stage and lug at the CDX1 import boundary', () => {
@@ -237,6 +285,45 @@ describe('W2I CDX1 import and save regressions', () => {
     expect(preview(tree, motors).losses).toContainEqual(expect.stringContaining(separationNote));
     expect(notes.some(note => note.includes('The plugged motor has no charge'))).toBe(!autoDelay);
   });
+
+  it.each([
+    ['omitted middle', 'Klima', true, /waits for burnout of the stage immediately below.*would stay unlit on reopening/],
+    ['lowest exported', 'Klima', false, /reopens at launch with no delay.*no exported lower engine/],
+    ['plugged middle', 'AeroTech', true, /reopens with 0 s ignition delay.*The lower motor is plugged, so “Upper” would stay unlit in the app/],
+  ] as const)('N5 describes charge-relative ignition for %s', (_scenario, maker, hasBottom, timing) => {
+    const tree = design({ ...body, id: 'upper' });
+    tree.components.push(
+      { type: 'stage', children: [{ ...body, id: 'middle' }] },
+      { type: 'stage', children: [{ ...body, id: 'bottom' }] },
+    );
+    const motor = { designation: 'Upper', manufacturer: 'AeroTech', delay: 5, diameter: 0.029, length: 0.1 };
+    const motors = {
+      upper: { ...motor, ignitionEvent: 'ejectioncharge' as const },
+      middle: { ...motor, designation: 'Middle', manufacturer: maker, delay: Infinity },
+      ...(hasBottom ? { bottom: { ...motor, designation: 'Bottom' } } : {}),
+    };
+    const notes: string[] = [];
+    const xml = exportCdx1({ name: 'Charge timing', tree, motors, notes });
+    expect(xml).toContain('<SustainerIgnitionDelay>0</SustainerIgnitionDelay>');
+    for (const lines of [notes, preview(tree, motors).losses]) {
+      expect(lines.filter(note => note.startsWith('Motor “Upper”'))).toContainEqual(expect.stringMatching(timing));
+      expect(lines.join('\n')).not.toContain('may ignite');
+      expect(lines.join('\n')).not.toContain('ignition trigger/timing is not kept');
+    }
+  });
+
+  it.each([[1, 'Booster1SeparationDelay', 'Booster2Delay'], [2, 'Booster2Delay', 'Booster1SeparationDelay']] as const)(
+    'N6 writes zero burnout separation delay for omitted booster %s', (omitted, omittedTag, includedTag) => {
+      const tree = design(body);
+      for (const i of [1, 2]) tree.components.push({ type: 'stage', separationEvent: 'burnout', separationDelay: 3,
+        children: [{ ...body, id: `booster${i}` }] });
+      const motor = (i: number) => ({ designation: `Booster ${i}`, manufacturer: i === omitted ? 'Klima' : 'AeroTech' });
+      const xml = exportCdx1({ name: 'Booster separation', tree, motors: { booster1: motor(1), booster2: motor(2) } });
+      expect(xml).toContain(`<IncludeBooster${omitted}>False</IncludeBooster${omitted}>`);
+      expect(xml).toContain(`<${omittedTag}>0</${omittedTag}>`);
+      expect(xml).toContain(`<${includedTag}>3</${includedTag}>`);
+    },
+  );
 
   it.each([['burnout', 3], ['ejectioncharge', 3], ['ejectioncharge', Infinity]] as const)(
     'S1c-g1 leaves an omitted upper engine without %s timing (lower delay %s)', (ignitionEvent, delay) => {

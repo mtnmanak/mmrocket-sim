@@ -28,7 +28,7 @@ import { asStageNodes, freshId, nameOr, nozzleStages } from '../tree/treeModel.j
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
 import { shapeIsClippable, shapeParamDefault } from '../tree/shapeProfile.js';
 import { importedFinOutlineBudget, savedFinOutlineBudget } from './importFinOutline.js';
-import { degreesFromRadians, radiansFromDegrees } from './fileAngles.js';
+import { degreesFromRadians, radiansFromDegrees, validClockDegrees } from './fileAngles.js';
 import { applyFieldLimit, fieldLimit } from '../tree/schema.js';
 import {
   refuseTooManyParts, countParts, sanitizeTree, separationEventOf, MAX_DESIGN_PARTS, TOO_MANY_PARTS_ERROR_NAME,
@@ -962,8 +962,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         ...(exMotorId !== null ? { exMotorId } : {}),
         matchContext: { source: 'ork' },
         manufacturer: text(motorEl, ':scope > manufacturer') ?? 'unknown',
-        diameter: num(motorEl, 'diameter', 0, notes, MOTOR_DIMENSIONS),
-        length: num(motorEl, 'length', 0, notes, MOTOR_DIMENSIONS),
+        diameter: num(motorEl, 'diameter', 0, notes, MOTOR_DIMENSIONS, { valid: positive }),
+        length: num(motorEl, 'length', 0, notes, MOTOR_DIMENSIONS, { valid: positive }),
         // A decimal that overflows (1e999) is Infinity: plugged, as desktop's
         // parseDouble makes it.
         delay: importedEjectionDelay(Number.isNaN(delayValue) ? Infinity : delayValue, notes, designation, delayText ?? ''),
@@ -1534,7 +1534,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
             name: text(el, ':scope > name') ?? 'Vent / marking hole',
             holeDiameter: num(el, 'diameter', 0.003, notes, LENGTH),
             holePosition: num(el, 'axialposition', 0.025, notes, LENGTH),
-            angleOffset: radiansFromDegrees(num(el, 'angle', 0, notes)),
+            angleOffset: radiansFromDegrees(num(el, 'angle', 0, notes, 'degrees', { valid: validClockDegrees })),
             holeCount: int(el, 'count', 1, notes),
             ...(comment ? { comment } : {}),
             ...(color ? { color } : {}),
@@ -4736,6 +4736,7 @@ function fallbackAction(fallback: number, shown?: NumDefault, retained: boolean 
   return `${action} (${shown ? noticeQuantity(shown[0], fallback, shown[1], { parenthesized: true }) : fallback})`;
 }
 
+const positive = (value: number) => value > 0;
 const nonnegative = (value: number) => value >= 0;
 const boundedCount = (value: number) => value >= 1 && value <= 1000;
 
@@ -5017,11 +5018,6 @@ function readRadialPlacement(el: XmlElement, node: ComponentNode, notes: string[
 /** Fin-set rotation about the body axis (.ork stores DEGREES; we keep rad). */
 function readFinRotation(el: XmlElement, node: ComponentNode, notes: string[]): void {
   readAngularSetters(el, node, notes, ['rotation', 'angleoffset'], 'rotation');
-}
-
-/** Huge clock angles can absorb the spacing added by each instance at placement. */
-function validClockDegrees(degrees: number): boolean {
-  return Math.abs(degrees) <= 1e6;
 }
 
 function readAngularSetters(el: XmlElement, node: ComponentNode, notes: string[], tags: string[], key: string): void {

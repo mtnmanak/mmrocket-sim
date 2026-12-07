@@ -332,6 +332,32 @@ it.each(['podset', 'parallelstage'])('S1a-b9 keeps %s instances distinct after a
   expect(opened.notes.join('\n')).toContain('invalid <angleoffset> value');
 });
 
+it('N1 retains distinct tube-hole marks when a later angle is extreme', () => {
+  const opened = importOrk(fixture(tube('<mmrsim-tube-holes>'
+    + '<hole><name>First mark</name><angle>30</angle></hole>'
+    + '<hole><name>Second mark</name><angle>90</angle><angle>1e308</angle></hole>'
+    + '</mmrsim-tube-holes>')));
+  const holes = parts(opened)[0]!.children!;
+  expect(holes.map(hole => hole.name)).toEqual(['First mark', 'Second mark']);
+  expect(holes[0]?.angleOffset).toBeCloseTo(Math.PI / 6);
+  expect.soft(holes[1]?.angleOffset).toBeCloseTo(Math.PI / 2);
+  expect(opened.noteTiers).toContainEqual(expect.objectContaining({
+    tier: 'caution', text: expect.stringContaining('invalid <angle> value'),
+  }));
+});
+
+it('N2 keeps positive motor dimensions through invalid duplicate setters', () => {
+  const opened = importOrk(fixture(mount('<motor configid="a"><designation>Test motor</designation>'
+    + '<diameter>-1</diameter><diameter>0.029</diameter><diameter>0</diameter><diameter>-2</diameter>'
+    + '<length>0.15</length><length>0</length><length>-2</length><delay>4</delay></motor>'), configuration('a')));
+  expect.soft(Object.values(opened.motors)[0]).toMatchObject({ diameter: 0.029, length: 0.15 });
+  for (const field of ['diameter', 'length']) {
+    expect(opened.noteTiers).toContainEqual(expect.objectContaining({
+      tier: 'caution', text: expect.stringContaining(`invalid <${field}> value`),
+    }));
+  }
+});
+
 it('S1a-b10 replaces oversized run identities while retaining the result', () => {
   const xml = fixture(tube(''), configuration('a'), simulation('a', '',
     `<aeromodel runid="${'x'.repeat(50_000)}">classic</aeromodel><flightdata maxaltitude="123"/>`));

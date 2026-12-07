@@ -8,3 +8,8 @@ export function degreesFromRadians(radians: number): number {
   const product = radians * 180;
   return Number.isFinite(product) ? product / Math.PI : radians * (180 / Math.PI);
 }
+
+/** Huge clock angles can absorb the spacing added by each instance at placement. */
+export function validClockDegrees(degrees: number): boolean {
+  return Math.abs(degrees) <= 1e6;
+}
