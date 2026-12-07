@@ -2,10 +2,12 @@ import type { FlightResult } from '@online-openrocket/engine';
 import type { LaunchConditions } from './launchConditions.js';
 import { noticeQuantity, noticeEqual, fmtSi } from '../prefs/units.js';
 
-/** Only rising on-guide segments; retained so editable batch criteria need no new flight. */
+/** On-guide speed segments, retained for editable batch criteria. */
 export interface RailProfile {
   /** [initial speed m/s, final speed m/s, initial travel m, final travel m]. */
   segments: [number, number, number, number][];
+  /** Segments clipped to newly reached travel by the first-passage producer. */
+  firstPassage?: true;
   railM: number;
   /** Exact flown end in travel coordinates. Older profiles stored only the offset. */
   guideM?: number;
@@ -24,8 +26,8 @@ export type RailNeeded =
   | { status: 'thrust-ended'; railM: number };
 
 /**
- * exp3/model.ts and exp3/REPORT.md (2026-10-02): FIRST upward on-guide
- * speed crossing, inverse linear speed-versus-distance interpolation;
+ * exp3/model.ts and exp3/REPORT.md (2026-10-02): estimate the shortest
+ * guide by inverting speed versus distance at first passage of each travel;
  * distance = hypot(Pl, altitude). No extrapolation and no extra simulation.
  * OrkEngine.java's launchGuide call reports effectiveLaunchRodLength;
  * physical rail = travel + (entered rail - effective length). A zero
@@ -37,12 +39,13 @@ export function railProfileFromFlight(result: FlightResult, launch: LaunchCondit
   if (!Number.isFinite(railM) || guideM == null || !Number.isFinite(guideM)
     || guideM < 0 || guideM > railM || result.events.some((e) => e.type === 'SIM_ABORT')
     || result.branches?.some((b) => b.events.some((e) => e.type === 'SIM_ABORT'))) return undefined;
-  if (guideM === 0) return { segments: [], railM, offsetM: null,
+  if (guideM === 0) return { segments: [], firstPassage: true, railM, offsetM: null,
     allowance: launch.launchGuideAllowance !== false, guideKind: result.launchGuideReason, thrustEnded: false };
   const s = result.series;
   const rod = result.events.find((e) => e.type === 'LAUNCHROD')?.time ?? Infinity;
   const apogee = result.events.find((e) => e.type === 'APOGEE')?.time ?? Infinity;
   const segments: RailProfile['segments'] = [];
+  let highWaterM = 0;
   let lastOnGuide = 0;
   for (let i = 1; i < s.time.length; i++) {
     const t0 = s.time[i - 1]!, t1 = s.time[i]!;
@@ -56,13 +59,21 @@ export function railProfileFromFlight(result: FlightResult, launch: LaunchCondit
     const d0 = Math.hypot(p0, h0), d1 = Math.hypot(p1, h1);
     if (d0 >= guideM) break;
     lastOnGuide = d1 > guideM && d1 > d0 ? t0 + (guideM - d0) / (d1 - d0) * (t1 - t0) : t1;
-    // Confinement can continue past apogee until burnout; only the upward
-    // crossing search ends at apogee, not the evidence of remaining guided.
-    if (t1 > apogee || h1 <= h0 || d1 <= d0 || v1 <= v0) continue;
-    // The LAUNCHROD sample can overshoot the physical guide within its step.
-    // Clip that segment at the actual guide end before inverting it.
-    const fraction = Math.min(1, (guideM - d0) / (d1 - d0));
-    segments.push([v0, v0 + fraction * (v1 - v0), d0, Math.min(d1, guideM)]);
+    // Even a skipped step can reach travel where a shorter guide would release.
+    const startM = Math.max(d0, highWaterM);
+    const endM = Math.min(d1, guideM);
+    highWaterM = Math.max(startM, endM);
+    // Confinement can continue past apogee until burnout. Only ascending
+    // steps through apogee contribute to the crossing search.
+    if (t1 > apogee || h1 <= h0 || endM <= startM) continue;
+    // A level or slowing step outside a clipped rebound can be skipped if
+    // the previous segment already reached its fastest speed at earlier travel.
+    const previous = segments.at(-1);
+    if (v1 <= v0 && startM === d0 && previous && v0 <= previous[1]) continue;
+    // Interpolate speed at both ends of the newly covered part of the guide.
+    const startSpeed = v0 + (startM - d0) / (d1 - d0) * (v1 - v0);
+    const endSpeed = v0 + (endM - d0) / (d1 - d0) * (v1 - v0);
+    segments.push([startSpeed, endSpeed, startM, endM]);
   }
   if (lastOnGuide === 0) return undefined;
   const burnouts = result.events.filter((e) => e.type === 'BURNOUT');
@@ -72,7 +83,7 @@ export function railProfileFromFlight(result: FlightResult, launch: LaunchCondit
   const thrustEnded = lastBurnout <= lastOnGuide && s.time.some((t) => t > lastBurnout)
     && s.thrust.every((v, i) => s.time[i]! <= lastBurnout || (Number.isFinite(v) && v <= 0))
     && !result.events.some((e) => e.type === 'IGNITION' && e.time > lastBurnout);
-  return { segments, railM, guideM, offsetM: launch.launchGuideAllowance === false ? 0 : railM - guideM,
+  return { segments, firstPassage: true, railM, guideM, offsetM: launch.launchGuideAllowance === false ? 0 : railM - guideM,
     allowance: launch.launchGuideAllowance !== false, guideKind: result.launchGuideReason, thrustEnded };
 }
 
@@ -80,7 +91,8 @@ export function railNeeded(profile: RailProfile | undefined, threshold: number):
   // Saved runs predate this field; malformed persisted data is not a measurement.
   if (!profile || !Array.isArray(profile.segments) || !Number.isFinite(threshold) || threshold < 0
     || !Number.isFinite(profile.railM) || profile.railM < 0) return undefined;
-  const { offsetM, railM, segments, guideM: recordedGuideM } = profile;
+  const { offsetM, railM, segments, guideM: recordedGuideM, firstPassage } = profile;
+  if ('firstPassage' in profile && firstPassage !== true) return undefined;
   if (offsetM === null) return segments.length === 0 ? { status: 'undetermined', railM } : undefined;
   // A nonzero offset exists only with the allowance on; the report reads any
   // other value as off, so it would contradict the figure.
@@ -105,15 +117,20 @@ export function railNeeded(profile: RailProfile | undefined, threshold: number):
   for (const segment of segments) {
     if (!Array.isArray(segment) || segment.length !== 4) return undefined;
     const [v0, v1, d0, d1] = segment;
-    if (![v0, v1, d0, d1].every(Number.isFinite) || v0 < 0 || v1 < v0
+    if (![v0, v1, d0, d1].every(Number.isFinite) || v0 < 0 || v1 < 0 || (!firstPassage && v1 < v0)
       || d0 < previousEnd || d1 <= d0 || d0 >= guideM) return undefined;
     if (d1 > guideM && !noticeEqual(d1, guideM)) return undefined;
     previousEnd = d1;
   }
   if (threshold === 0) return { status: 'reached', travelM: 0, railM: offsetM };
   for (const [v0, v1, d0, d1] of segments) {
-    if ((v0 < threshold || noticeEqual(v0, threshold)) && (v1 >= threshold || noticeEqual(v1, threshold))) {
-      const travelM = noticeEqual(v0, threshold) ? d0 : d0 + Math.min(1, (threshold - v0) / (v1 - v0)) * (d1 - d0);
+    const startsAtTarget = noticeEqual(v0, threshold);
+    // Only first-passage profiles establish that a rebound begins at new travel.
+    if (firstPassage && (v0 >= threshold || startsAtTarget)) {
+      return { status: 'reached', travelM: d0, railM: d0 + offsetM };
+    }
+    if ((v0 < threshold || startsAtTarget) && (v1 >= threshold || noticeEqual(v1, threshold))) {
+      const travelM = startsAtTarget ? d0 : d0 + Math.min(1, (threshold - v0) / (v1 - v0)) * (d1 - d0);
       return { status: 'reached', travelM, railM: travelM + offsetM };
     }
   }
@@ -166,14 +183,14 @@ export function railNeededLine(profile: RailProfile | undefined, threshold: numb
     : `At the pad, measure the usable ${launcher} from ${buttons ? 'that button edge' : lug ? 'that lug edge' : 'that guide point'} to the end of the ${launcher}.`
       + (kind === 'mixed-lug' || kind === 'mixed-buttons' ? ` With both lugs and buttons fitted, the app used the shorter travel (${lug ? 'lug' : 'buttons'}).` : '')
       + (!kind ? ' This older run did not record the guide kind; re-launch to identify the measuring point.' : '');
-  if (needed.status === 'thrust-ended') return `Cannot reach ${speed}: thrust ended before reaching that speed while still guided. `
+  if (needed.status === 'thrust-ended') return `Cannot reach ${speed}: thrust ended before reaching that speed on a first pass while still guided. `
     + `The simulated limit was ${length(availableTravel(profile))} ${reference} (${length(profile.railM, true)} of ${launcher} if the tail sits at the bottom of the ${launcher}). ${pad}`;
   // A zero effective length cannot reveal the guide-to-tail offset. In
   // particular a single station provides no guided crossing to measure.
   if (needed.status === 'undetermined') return `Did not reach ${speed}: the simulation provided no guided travel${rocketTravel ? '' : ` (measured from ${point})`} on the entered ${length(profile.railM)} ${launcher}. `
     + `No required travel or ${launcher} length can be determined. ${pad}`;
   if (needed.status === 'not-reached') {
-    return `Did not reach ${speed} within ${length(availableTravel(profile))} ${reference} `
+    return `Did not reach ${speed} on a first pass within ${length(availableTravel(profile))} ${reference} `
       + `(${length(needed.railM, true)} of ${launcher} if the tail sits at the bottom of the ${launcher}); a longer ${launcher} has not been simulated. ${pad}`;
   }
   return `Reaches ${speed} after ${length(needed.travelM)} ${reference} `

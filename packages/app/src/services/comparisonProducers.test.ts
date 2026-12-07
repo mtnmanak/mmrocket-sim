@@ -1074,9 +1074,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // "instead" phrases. Each JSX fragment is counted separately. This is
     // control guidance without a numeric comparison (PropertyPanel.statedWeight).
     'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 2,
-    // W2H S7b-12 checks ordered on-guide travel. railNeeded.test covers invalid
-    // segment order and a valid clipped step just short of the exact flown end.
-    'services/railNeeded.ts': reviewedCensus.app['services/railNeeded.ts'] + 1,
+    // W2-t shares the same noticeEqual call across both profile formats (10 to 9).
+    // railNeeded.test covers slowing and gapped rebounds, legacy search, and invalid order.
+    'services/railNeeded.ts': reviewedCensus.app['services/railNeeded.ts'],
     // W1C S7a-11: use each carrying branch's recorded time boundary to label
     // any later curve-based projection. The lone-burn test splits at the branch
     // end and the delayed-ignition test covers a completed landing. Thresholds
