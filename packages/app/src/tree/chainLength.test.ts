@@ -83,7 +83,8 @@ describe('a chain with no length keys is read at the kernel\'s lengths everywher
   it('the side view: its frame, its tubes, the pod chain, a fin, and the drag frame', () => {
     const t = withPod();
     const f = schematicFrame(t, FRAME);
-    expect(f.totalLen).toBeCloseTo(NOSE + TUBE + TRANS, 12);
+    expect(f.axialLen).toBeCloseTo(NOSE + TUBE + TRANS, 12);
+    expect(f.totalLen).toBeCloseTo(NOSE + NOSE + TUBE, 12); // The pod reaches aft of the core.
     const l = layoutSchematic(t, { scale: f.scale, cy: f.cy, x0: f.x0, roll: 0, idPrefix: 't' });
     const at = (m: number) => f.x0 + m * f.scale;
     const body = l.shapes.find((s) => s.key === 'bt:body')!;

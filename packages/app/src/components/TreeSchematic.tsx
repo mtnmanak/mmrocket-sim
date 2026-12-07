@@ -239,13 +239,14 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
   // N033/N044: guide labels and callouts must clear every displayed tool note.
   const bottomReserve = !vertical && (walls || measuring) ? 80 : 0;
   const hasInfo = !!info;
-  // From the COMMITTED design, not the drag preview: the frame reads lengths
-  // and radii, never a position, so the two give the same frame — and the
-  // drag needs the frame's scale before it can say where the part is.
-  const frame = useMemo(() => schematicFrame(tree, {
+  // Measure committed geometry, including assembly stations. A held axial
+  // drag keeps its original frame through later commits such as Undo.
+  const committedFrame = useMemo(() => schematicFrame(tree, {
     cw, chPx, vertical, fillHeight, maxHeight, rulers, rollW, rollBar, lanes: hasInfo, topReserve,
-    bottomReserve,
-  }), [tree, cw, chPx, vertical, fillHeight, maxHeight, rulers, rollW, rollBar, hasInfo, topReserve, bottomReserve]);
+    bottomReserve, hiddenIds, motors,
+  }), [tree, cw, chPx, vertical, fillHeight, maxHeight, rulers, rollW, rollBar, hasInfo, topReserve, bottomReserve, hiddenIds, motors]);
+  const axial = useAxialDrag({ tree, onPatchNode, svgRef, frame: committedFrame, zoom: zoom.k });
+  const { frame, isActive: axialDragActive } = axial;
   const { w, h, gutX, gutY, scale, vHalf, naturalH } = frame;
   const drawingH = h - bottomReserve;
   const ctx = { scale, cy: frame.cy, x0: frame.x0 };
@@ -259,10 +260,6 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
     if (vertical || !fillHeight) return;
     onNaturalHeightRef.current?.(naturalH);
   }, [naturalH, vertical, fillHeight]);
-
-  // The axial drag, and the design to DRAW while one is live — the part at
-  // the pointer, committed once on release (hooks/useAxialDrag.ts).
-  const axial = useAxialDrag({ tree, onPatchNode, svgRef, viewWidth: w, pxPerMetre: scale * zoom.k });
 
   /**
    * Clears the "this press became a drag" latch at the START of every press.
@@ -418,6 +415,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
       // already hand a no-op wheel back the same way.
       if (stepK(zoomRef.current.k) === zoomRef.current.k) return;
       e.preventDefault();
+      if (axialDragActive()) return;
       const px = ((e.clientX - rect.left) / rect.width) * w;
       const py = ((e.clientY - rect.top) / rect.height) * h;
       setZoom((z) => {
@@ -432,7 +430,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
     };
     svg.addEventListener('wheel', onWheel, { passive: false });
     return () => svg.removeEventListener('wheel', onWheel);
-  }, [w, h, vertical]);
+  }, [w, h, vertical, axialDragActive]);
 
   // Button zoom steps around the DRAWING's center (the wheel handles precise
   // pointer-anchored zoom; these make the capability visible). Not the
@@ -441,6 +439,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
   // rocket down and right by that much on every step — 99 px low by the k=12
   // cap.
   const zoomBy = (f: number) => setZoom((z) => {
+    if (axialDragActive()) return z;
     const k = Math.min(12, Math.max(1, z.k * f));
     if (k === z.k) return z;
     const ax = (gutX + w) / 2;
@@ -484,7 +483,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
       return;
     }
     const d = arrowPan(e.key);
-    if (!d) return;
+    if (!d || axialDragActive()) return;
     e.preventDefault();
     setZoom((z) => ({ ...z, x: z.x + d[0] * 0.1 * w, y: z.y + d[1] * 0.1 * h }));
   };
@@ -832,7 +831,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
             </g>
           )}
           {hoverBox && hoverTag && (
-            <g pointerEvents="none">
+            <g data-hover-overlay="" pointerEvents="none">
               <rect x={hoverBox.x0 - 2} y={hoverBox.y0 - 2}
                 width={hoverBox.x1 - hoverBox.x0 + 4} height={hoverBox.y1 - hoverBox.y0 + 4}
                 rx="3" fill="var(--accent-graphic)" fillOpacity="0.14"
@@ -976,7 +975,11 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
                   value={siToUi('length', lenUnit, prefs.rulerOffset2dM ?? 0)} allowNegative
                   min={siToUi('length', lenUnit, -MAX_DIMENSION_M)} max={siToUi('length', lenUnit, MAX_DIMENSION_M)}
                   step={1} validate={(v) => Number.isFinite(uiToSi('length', lenUnit, v))}
-                  onCommit={(v) => { if (v !== null) setPrefs({ ...prefs, rulerOffset2dM: uiToSi('length', lenUnit, v) }); }} />
+                  onCommit={(v) => {
+                    if (v === null) return;
+                    const offsetM = uiToSi('length', lenUnit, v);
+                    setPrefs({ ...prefs, rulerOffset2dM: Math.max(-MAX_DIMENSION_M, Math.min(MAX_DIMENSION_M, offsetM)) });
+                  }} />
               </div>}
               <label><input type="checkbox" checked={prefs.rulerReversed2d ?? false}
                 onChange={(e) => setPrefs({ ...prefs, rulerReversed2d: e.target.checked })} /> Reverse ruler direction</label>
@@ -1000,7 +1003,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
         {(zoom.k > 1 || zoom.x !== 0 || zoom.y !== 0) && (
           <button className="file-btn"
             title="Fit the whole rocket in view"
-            onClick={() => setZoom({ k: 1, x: 0, y: 0 })}>
+            onClick={() => { if (!axialDragActive()) setZoom({ k: 1, x: 0, y: 0 }); }}>
             ⤢ Fit
           </button>
         )}

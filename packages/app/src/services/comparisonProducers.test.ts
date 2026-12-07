@@ -1036,6 +1036,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
     'App.tsx': reviewedCensus.app['App.tsx'] - 2,
+    // W3D: the changed-altitude prompt invalidates a weather review for a
+    // different request altitude. WeatherDialog.test covers a response
+    // arriving after the change. There is no new tolerance or threshold.
+    'components/WeatherDialog.tsx': reviewedCensus.app['components/WeatherDialog.tsx'] + 1,
     // W2O O2 replaces the old "Save location changed" fragment with the shared
     // filename receipt. FlightDataBundleDialog.test covers the local status.
     'components/FlightDataBundleDialog.tsx': reviewedCensus.app['components/FlightDataBundleDialog.tsx'] - 1,

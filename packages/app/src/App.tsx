@@ -128,7 +128,7 @@ import { buildDesign, KERNEL_HANDLES, type DesignBuild } from './services/buildD
 import { preflightAudit, readAuditMasses } from './services/preflightAudit.js';
 import { loadExMotorIdentities, subscribeExMotors } from './services/exMotors.js';
 import { asymmetricThrustWarnings } from './services/asymmetricThrust.js';
-import { exportOrk, importOrk, type MeasuredFigures, type OrkMotorRef } from './services/orkFile.js';
+import { exportOrk, importOrk, type MeasuredFigures, type OrkMotorRef, type OrkTreeExportInput } from './services/orkFile.js';
 import {
   decodeShareFragment, encodeShareFragment, hasSharePayload, MAX_FRAGMENT_CHARS, shareLinkOpenFailure,
 } from './services/shareLink.js';
@@ -1097,6 +1097,7 @@ export function App() {
   };
   // File writes may finish after Open/New or a newer save has taken ownership.
   const documentGeneration = useRef(0);
+  const weatherGeneration = documentGeneration.current;
   const documentNote = useCallback((generation: number, text: string, severity: NoticeSeverity = 'info', expand?: boolean, tier?: NoteTier) => {
     if (generation === documentGeneration.current) setFileNote(text, severity, expand, tier);
     else showEarlierSaveNote({ text, tier: tier ?? (severity === 'error' ? 'danger' : severity === 'warn' ? 'caution' : 'information') });
@@ -1175,6 +1176,8 @@ export function App() {
       moveLossyMark(before, after);
       setMotorLinkMark(m => m === before ? after : m);
     } });
+  const deferredFlightMarks = useRef(new Map<string, string>());
+  const savedOrkFlight = useRef<Pick<OrkTreeExportInput, 'motors' | 'flightData'> | null>(null);
   // Any other write that lands on the design's file replaces it, whichever
   // document asked for it: the refs are read as it completes (download's
   // rules, for App's own design saves, said this for one writer only).
@@ -1353,6 +1356,9 @@ export function App() {
     setPendingOpen(null);
     clearMotorLink();
     documentGeneration.current++;
+    deferredFlightMarks.current.clear();
+    savedOrkFlight.current = null;
+    setShowWeather(false);
     appliedSaveDestination.current = null;
     appliedOrkSaveDestination.current = null;
     setHiddenPartIds(new Set());
@@ -2419,12 +2425,15 @@ export function App() {
     return noteText(designationForMotorIdentity(identity));
   };
 
+  const launchInProgress = simulating || reflying !== null;
+  const launchHasLoadout = !!built && !!primaryMountId && !nozzlePending;
+  const launchReady = launchHasLoadout && !launchInProgress;
+  const launchMotorRefusal = savedConfigs.find(c => c.id === activeConfigId)?.motorLoadoutRefusal;
   const onLaunch = (options?: unknown) => {
     const link = options && typeof options === 'object' && 'fromLink' in options && options.fromLink === true
       ? options as { fromLink: true; onRun: (runId: string) => void } : null;
-    const refusal = savedConfigs.find(c => c.id === activeConfigId)?.motorLoadoutRefusal;
-    if (refusal) { setSimError(noteText(refusal)); return; }
-    if (!built || !primaryMountId || simulating || nozzlePending || flightHoldsHandle.current) return;
+    if (launchMotorRefusal) { setSimError(noteText(launchMotorRefusal)); return; }
+    if (!built || !primaryMountId || !launchReady || flightHoldsHandle.current) return;
     flightHoldsHandle.current = true;
     sessionDebugLog.record('launch-start');
     // The design this flight flies: this render's, the one `built` was built
@@ -2438,8 +2447,9 @@ export function App() {
     // the weighed hardware, is one the effect does not clear on (`designNow`):
     // a Measured mass typed meanwhile leaves the screen as it was, any flight
     // shown there marked stale, and this flight lands nothing on it.
-    const flown = { flightPhysicsKey, motorFlightKey, launch, hardwareDeltaKg };
-    const stillFlown = () => designNow.current.flightPhysicsKey === flown.flightPhysicsKey
+    const flown = { flightPhysicsKey, motorFlightKey, launch, hardwareDeltaKg, generation: documentGeneration.current };
+    const stillFlown = () => documentGeneration.current === flown.generation
+      && designNow.current.flightPhysicsKey === flown.flightPhysicsKey
       && designNow.current.motorFlightKey === flown.motorFlightKey && designNow.current.launch === flown.launch
       && designNow.current.hardwareDeltaKg === flown.hardwareDeltaKg;
     setSimulating(true);
@@ -2488,7 +2498,15 @@ export function App() {
         // since — a Launch press never simply vanishes.
         recordRuns(addRun(run));
         sessionDebugLog.record('launch-complete');
-        if (!stillFlown()) return;
+        if (!stillFlown()) {
+          // Undo can restore the saved design and make this history entry
+          // eligible for its .ork export again.
+          if (documentGeneration.current === flown.generation
+              && (run.flightConfigId || run.delayResolution?.mounts.some(m => m.mode === 'auto'))) {
+            deferredFlightMarks.current.set(run.id, currentMark);
+          }
+          return;
+        }
         link?.onRun(run.id);
         // Bound to the run it produced — the id is what lets a click through
         // the history table come back to these charts.
@@ -2774,6 +2792,27 @@ export function App() {
   // loss previews and autosave. Name and notes edits keep the same inputs.
   const flownForAutosave = useMemo(() => flownAutoDelays(flightExportInput), [flightExportInput]);
   const flightDataNow = useMemo(() => flightDataForExportPure(flightExportInput, flownForAutosave), [flightExportInput, flownForAutosave]);
+  useLayoutEffect(() => {
+    if (dirty || deferredFlightMarks.current.size === 0) return;
+    // An exact Undo can restore a flight that completed during an edit. Use
+    // the current .ork inputs, because the session model can change since Launch.
+    const deferred = new Set(runs.filter(run => deferredFlightMarks.current.get(run.id) === currentMark).map(run => run.id));
+    if (deferred.size === 0) return;
+    const saved = savedOrkFlight.current;
+    const key = activeConfigId ?? '';
+    const runId = flightDataNow[key]?.runId;
+    const savedRunId = saved ? saved.flightData?.[key]?.runId
+      : importedDocument?.storedSimulations.find(sim => sim.configId === key)?.data.runId;
+    if (runId && deferred.has(runId) && runId !== savedRunId) {
+      markFlown();
+      return;
+    }
+    const delays = flownForAutosave[key];
+    if (!delays) return;
+    const withoutDeferred = flownAutoDelays({ ...flightExportInput, runs: runs.filter(run => !deferred.has(run.id)) })[key];
+    if (Object.entries(delays).some(([id, delay]) => delay !== withoutDeferred?.[id]
+      && delay !== (saved ? saved.motors?.[id]?.delay : mountMotors[id]?.spec.ejectionDelay))) markFlown();
+  }, [dirty, runs, currentMark, activeConfigId, flightDataNow, importedDocument, flownForAutosave, flightExportInput, mountMotors, markFlown]);
 
   // Autosave the working state so a closed tab or crash never loses work.
   useEffect(() => {
@@ -3015,6 +3054,7 @@ export function App() {
           && (out.destination === appliedOrkSaveDestination.current || out.destination === appliedSaveDestination.current))) {
           appliedOrkSave.current = Math.max(appliedOrkSave.current, saveId);
           appliedOrkSaveDestination.current = out.kind === 'saved' ? out.destination ?? null : null;
+          savedOrkFlight.current = { motors: design.motors, flightData: design.flightData };
           // eslint-disable-next-line no-restricted-syntax -- the .ork writer kept every motor
           markSaved(mark, flightsAtSnapshot);
         }
@@ -3268,6 +3308,9 @@ export function App() {
       if (autosaveConsent.current === openId) autosaveConsent.current = null;
       clearMotorLink(true, imported);
       documentGeneration.current++;
+      deferredFlightMarks.current.clear();
+      savedOrkFlight.current = null;
+      setShowWeather(false);
       setShowBatch(false);
       setBundleSource(null);
       appliedSaveDestination.current = null;
@@ -4238,7 +4281,12 @@ export function App() {
   // override has propagated (aeroMode now 'auto') and the engine handle has
   // been rebuilt with it, fire a fresh launch — or drop the request, if that
   // rebuild left nothing to fly (hooks/useRelaunchLatch, audit 2026-09-22).
-  const requestRelaunch = useRelaunchLatch(!!built && !!primaryMountId, onLaunch);
+  const relaunchReady = launchReady && !launchMotorRefusal;
+  const requestRelaunch = useRelaunchLatch(relaunchReady, onLaunch);
+  const relaunchUnavailable = launchInProgress ? 'A flight is running. Try again when it finishes.'
+    : nozzlePending ? 'Wait for the motor nozzle data to finish loading.'
+      : launchMotorRefusal ? noteText(launchMotorRefusal)
+        : !launchReady ? 'The current design needs a buildable motor configuration.' : undefined;
 
   /**
    * The All-stats drawer, built ONCE and rendered in one of two places: inside
@@ -4650,7 +4698,9 @@ export function App() {
           initialPlace={weather ? { ...weather.place, timezone: weather.timezone } : null}
           initialHour={showWeather === 'again' && weather
             ? { validUnix: weather.validUnix, timezone: weather.timezone } : null}
-          onApply={applyWeather} onClose={() => setShowWeather(false)} />
+          onApply={(patch, snapshot) => {
+            if (weatherGeneration === documentGeneration.current) applyWeather(patch, snapshot);
+          }} onClose={() => setShowWeather(false)} />
       )}
       {showScale && (
         <ScaleDialog
@@ -5001,7 +5051,7 @@ export function App() {
             className="launch-btn vitals-launch"
             data-tour="launch"
             onClick={onLaunch}
-            disabled={!built || !primaryMountId || simulating || nozzlePending}
+            disabled={!launchReady}
             title={noteText(savedConfigs.find(c => c.id === activeConfigId)?.motorLoadoutRefusal ?? '') || (nozzlePending ? 'Updating the nozzle for this motor before launch'
               : !primaryMountId ? 'Assign a motor first (Motors & Configuration workspace)' : 'Simulate the flight')}
           >
@@ -5067,7 +5117,7 @@ export function App() {
             simulating={simulating}
             recovery={recovery}
             unresolvedLoadout={unresolvedLoadout}
-            canLaunch={!!built && !!primaryMountId && !nozzlePending}
+            canLaunch={launchHasLoadout}
             onChangeMotor={() => { setFlyMountTarget(primaryMountId ?? mounts[0]?.id ?? null); setTab('motors'); }}
             onCompare={() => setShowBatch(true)}
             canCompare={!!built && mounts.length > 0 && !isStaged}
@@ -5827,7 +5877,7 @@ export function App() {
 
           <LaunchPanel flownAtmosphere={flownAtmosphere} overrideSummary={launchOverrideSummary} onShowOverride={showFlightOverride} hasLaunchGuide={hasLaunchGuide} value={launch} onChange={editLaunch} onLaunch={onLaunch} simulating={simulating}
             longitudeReview={longitudeReview} onLongitudeReview={setLongitudeReview}
-            canLaunch={!!built && !!primaryMountId && !nozzlePending}
+            canLaunch={launchHasLoadout}
             lastRun={simCostRef}
             weather={weather} onGetWeather={() => setShowWeather('get')}
             onWeatherFetchAgain={() => setShowWeather('again')}
@@ -5859,7 +5909,9 @@ export function App() {
               flight</strong>, subsonic portions included, so stability and apogee will shift when
               it changes.{' '}
               <button aria-describedby={launchOverrideSummary ? 'launch-override-relaunch' : undefined} className="file-btn" style={{ marginLeft: 6 }}
+                disabled={!relaunchReady} title={relaunchUnavailable}
                 onClick={() => {
+                  if (!relaunchReady || flightHoldsHandle.current) return;
                   // Sets the SESSION switch, not the stored preference. It
                   // used to write the preference, which under an active strip
                   // override would have been outranked — leaving a button that
@@ -5872,6 +5924,7 @@ export function App() {
                 Try Auto &amp; re-fly (this session)
               </button>
               <LaunchOverrideWarning id="launch-override-relaunch" summary={launchOverrideSummary} onShow={showFlightOverride} />
+              {relaunchUnavailable && <p>{relaunchUnavailable}</p>}
             </div>
           )}
           </div>

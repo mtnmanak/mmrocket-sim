@@ -7,7 +7,8 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { TreeSchematic } from './TreeSchematic.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { schematicSvg } from '../services/schematicExport.js';
-import { INITIAL_UNITS } from '../prefs/units.js';
+import { INITIAL_UNITS, siToUi } from '../prefs/units.js';
+import { MAX_DIMENSION_M } from '../tree/schema.js';
 const stylesheet = readFileSync('src/styles.css', 'utf8');
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -32,6 +33,46 @@ beforeEach(() => {
   host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host);
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); document.querySelector('[data-tools-test-style]')?.remove(); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it('S3a-b9 removes the live hover tag from the SVG used by both exports', () => {
+  mount();
+  const part = svg().querySelector('[aria-label="Select Body tube"]')!;
+  act(() => { part.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })); });
+  expect([...svg().querySelectorAll('text')].some(el => el.textContent === 'Body tube')).toBe(true);
+  expect(exported()).not.toContain('>Body tube</text>');
+  expect(exported()).not.toContain('fill-opacity="0.14"');
+});
+
+it('S3a-b4 includes the drawn pod motor in the live and export frame', () => {
+  const withPod = { ...tree, components: [{ ...tree.components[0]!, length: 0.3, children: [{
+    id: 'pod', type: 'podset', radiusOffset: 0.025, position: { method: 'top', offset: 0.25 },
+    children: [{ id: 'pod-tube', type: 'bodytube', length: 0.2, outerRadius: 0.01, motorOverhang: 0.06 }],
+  }] }] } as RocketTree;
+  const motors = { 'pod-tube': { length: 0.1, diameter: 0.018 } };
+  act(() => root.render(<PrefsProvider><TreeSchematic tree={withPod} info={null} motors={motors} /></PrefsProvider>));
+  const viewWidth = Number(svg().getAttribute('viewBox')!.split(' ')[2]);
+  const motor = svg().querySelector('rect[fill="var(--launch)"]')!;
+  expect(Number(motor.getAttribute('x')) + Number(motor.getAttribute('width'))).toBeLessThan(viewWidth);
+});
+
+it.each([-MAX_DIMENSION_M, MAX_DIMENSION_M])('keeps the %s m ruler-zero endpoint after entry in inches and reload', limit => {
+  const prefsKey = 'online-openrocket.prefs.v1';
+  localStorage.setItem(prefsKey, JSON.stringify({ units: { length: 'in' }, rulerReference2d: 'offset' }));
+  mount();
+  const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Ruler zero from nose (in)"]')!;
+  const inches = siToUi('length', 'in', limit);
+  act(() => { field().focus(); });
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), String(inches));
+    field().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => { field().blur(); });
+  expect(JSON.parse(localStorage.getItem(prefsKey)!).rulerOffset2dM).toBe(limit);
+  act(() => { root.unmount(); });
+  root = createRoot(host);
+  mount();
+  expect(Number(field().value)).toBeCloseTo(inches, 3);
+});
 
 describe('N033 and N044 view tools', () => {
   it('S3a-g8 restores focus when Escape closes the caliper from its controls', () => {

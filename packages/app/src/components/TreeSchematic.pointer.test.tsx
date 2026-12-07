@@ -515,6 +515,77 @@ describe('the wheel is swallowed only when it zooms (audit 2026-09-22)', () => {
     expect(wheel(100)).toBe(false);
   });
 
+  it('S7e-8 keeps the zoom and preview stable through a held axial drag', () => {
+    const { patches } = mount(rocket([fin({ method: 'top', offset: 0.075 })]));
+    pointer(finShape(), 'pointerdown', { x: 200 });
+    pointer(svgEl(), 'pointermove', { x: 260 });
+    const preview = finShape().getAttribute('points')!;
+    const scale = scaleOf();
+    wheel(-100);
+    expect(scaleOf()).toBe(scale);
+    pointer(svgEl(), 'pointermove', { x: 261 });
+    expect(parseFloat(finShape().getAttribute('points')!)).toBeGreaterThan(parseFloat(preview));
+    pointer(svgEl(), 'pointerup', { x: 261 });
+    expect(patches).toHaveLength(1);
+    expect(wheel(-100)).toBe(true);
+    expect(scaleOf()).toContain('scale(1.2)');
+  });
+
+  it('S7e-8 leaves wheel-out at Fit to the page during a held component press', () => {
+    mount(rocket([fin({ method: 'top', offset: 0.075 })]));
+    pointer(finShape(), 'pointerdown', { x: 200 });
+    const before = scaleOf();
+    expect(wheel(100)).toBe(false);
+    expect(scaleOf()).toBe(before);
+    pointer(svgEl(), 'pointerup', { x: 200 });
+  });
+
+  it('S7e-8 keeps a fin under the pointer when the SVG shrinks from 640 to 480 px', () => {
+    const { patches } = mount(rocket([fin({ method: 'top', offset: 0.1 })]));
+    const start = finX();
+    const viewBox = svgEl().getAttribute('viewBox');
+    pointer(finShape(), 'pointerdown', { x: 200 });
+    pointer(svgEl(), 'pointermove', { x: 260 });
+    const before = finX();
+    expect(before - start).toBeCloseTo(60, 8);
+    const rect = svgEl().getBoundingClientRect();
+    vi.spyOn(svgEl(), 'getBoundingClientRect').mockReturnValue({ ...rect, width: 480, right: 480 });
+    pointer(svgEl(), 'pointermove', { x: 196 }); // where x = 260 now renders, plus one client px
+    expect(svgEl().getAttribute('viewBox')).toBe(viewBox);
+    expect((finX() - before) * 480 / 640).toBeCloseTo(1, 8);
+    pointer(svgEl(), 'pointerup', { x: 196 });
+    expect(patches).toHaveLength(1);
+  });
+
+  it('S7e-8 keeps a held fin steady when Undo restores a pod station on another tube', () => {
+    const tree = rocket([fin({ method: 'top', offset: 0.1 })]);
+    tree.components[0]!.children!.push({
+      id: 'pod-mount', type: 'bodytube', length: 0.08, outerRadius: BODY_R,
+      children: [{ id: 'pod', type: 'podset', position: { method: 'top', offset: -0.16 },
+        children: [{ id: 'pod-tube', type: 'bodytube', length: 0.16, outerRadius: 0.004 }] }],
+    });
+    const restored = updateNode(tree, 'pod', { position: { method: 'top', offset: 0.4 } });
+    const patches: Patch[] = [];
+    const render = (t: RocketTree) => act(() => root.render(
+      <TreeSchematic tree={t} info={null} onPatchNode={(id, patch) => patches.push({ id, patch })} />,
+    ));
+    render(tree);
+    const start = finX();
+    const xs = finShape().getAttribute('points')!.split(' ').map(point => Number(point.split(',')[0]));
+    const scale = (Math.max(...xs) - Math.min(...xs)) / 0.05;
+    pointer(finShape(), 'pointerdown', { x: 200 });
+    pointer(svgEl(), 'pointermove', { x: 240 });
+    const before = finX();
+    expect(before - start).toBeCloseTo(40, 8);
+    render(restored);
+    expect(finX()).toBeCloseTo(before, 8);
+    pointer(svgEl(), 'pointermove', { x: 241 });
+    expect(finX() - before).toBeCloseTo(1, 8);
+    pointer(svgEl(), 'pointerup', { x: 241 });
+    expect(patches).toHaveLength(1);
+    expect(offsetOf(patches[0])).toBeCloseTo(0.1 + 41 / scale, 8);
+  });
+
   it('wheel-in at the 12x stop hands the event back too', () => {
     mount(rocket([]));
     for (let i = 0; i < 20; i++) wheel(-300);

@@ -512,8 +512,8 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
           configured fin cant and tiny random pitch and yaw moment disturbances, but does not model individual fins&apos;
           build misalignment, so its charts may not show that growth. {resonanceWindow}: {resonance.sampled
             ? <>roll rate {resonance.crossings.length
-              ? <>crossed ωn {resonance.crossings.length} {resonance.crossings.length === 1 ? 'time' : 'times'} (at {resonance.crossings.slice(0, 5).map(t => `${t.toFixed(2)} s`).join(', ')}{resonance.crossings.length > 5 ? ` and ${resonance.crossings.length - 5} more` : ''})</>
-              : 'never crossed ωn'}{resonance.secondsInBand > 0
+              ? <>reached or crossed ωn {resonance.crossings.length} {resonance.crossings.length === 1 ? 'time' : 'times'} (at {resonance.crossings.slice(0, 5).map(t => `${t.toFixed(2)} s`).join(', ')}{resonance.crossings.length > 5 ? ` and ${resonance.crossings.length - 5} more` : ''})</>
+              : 'neither reached nor crossed ωn'}{resonance.secondsInBand > 0
               ? <> and spent {resonance.secondsInBand < 0.005 ? 'under 0.01' : resonance.secondsInBand.toFixed(2)} s within ±15 % of it</>
               : ' and spent no time within ±15 % of it'}. Gaps are excluded from these figures.</>
             : 'no ratio samples are available in this window.'}

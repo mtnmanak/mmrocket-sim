@@ -2,7 +2,7 @@ import { overrideFor } from '../services/flightState.js';
 import { displayTransitionEnds, resolveTransitionRadii } from './transitionRadii.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { tubeHoleMarks } from './tubeHoles.js';
-import { axialLength, axialStart } from './position.js';
+import { axialLength, axialStart, drawnSpan } from './position.js';
 import { finTabFront, finTabSpan } from './finTab.js';
 import { finOnMount, flatMount, profileMount, type MountSurface } from './finRoot.js';
 import { kernelDefault, kernelNum } from './kernelDefaults.js';
@@ -41,8 +41,7 @@ import { nameOr } from './treeModel.js';
  *
  * Two functions:
  *  - `schematicFrame` sizes the drawing: the viewBox, the scale, where the
- *    centreline sits. It reads the design's LENGTHS and RADII only, never a
- *    position, so dragging a part cannot move it.
+ *    centreline sits. It fits the committed design while drag previews move.
  *  - `layoutSchematic` walks the design and returns every drawn shape as data
  *    — tag, presentation attributes, the part it belongs to — in paint order,
  *    with a key built from the part's IDENTITY (its id, its role, which
@@ -115,11 +114,11 @@ const fillOf = (n: ComponentNode, dflt: string): string =>
   typeof n['color'] === 'string' ? (n['color'] as string) : dflt;
 
 /** Every node of a subtree, depth first, mapped. */
-function collect<T>(nodes: ComponentNode[], f: (n: ComponentNode, parent?: ComponentNode) => T): T[] {
+function collect<T>(nodes: ComponentNode[], f: (n: ComponentNode, parent?: ComponentNode) => T, hidden?: ReadonlySet<string>): T[] {
   const out: T[] = [];
   const walk = (ns: ComponentNode[], parent?: ComponentNode) => {
     for (const n of ns) {
-      if (isAssembly(n.type)) continue;
+      if (isAssembly(n.type) || (n.id && hidden?.has(n.id))) continue;
       out.push(f(n, parent));
       walk(n.children ?? [], n);
     }
@@ -136,6 +135,10 @@ const axialChain = (tree: RocketTree): ComponentNode[] =>
   tree.components.flatMap((n) => (n.type === 'stage' ? n.children ?? [] : [n]));
 
 export interface SchematicFrameOptions {
+  /** View-hidden parts and assemblies. */
+  hiddenIds?: ReadonlySet<string>;
+  /** Loaded cases keyed by mount node id, as in the layout. */
+  motors?: Record<string, SchematicMotor>;
   /** Space below the drawing for a transient view-tool readout, px. */
   bottomReserve?: number;
   /** Container width (CSS px). The viewBox adopts it 1:1. */
@@ -186,12 +189,14 @@ export interface SchematicFrame {
 /**
  * The frame the side view is drawn in — viewBox size, scale, centreline.
  *
- * Reads lengths and radii and nothing else: a part's POSITION never moves the
- * frame, which is what lets a drag preview re-lay the design out without the
- * whole drawing rescaling under the pointer.
+ * Includes the axial reach of off-axis assemblies. The view computes the
+ * frame from the committed tree, so drag previews keep their scale.
  */
 export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): SchematicFrame {
   tree = resolveTransitionRadii(tree);
+  const hidden = hiddenPartIds(tree, o.hiddenIds);
+  const motors = o.motors && lookupTable(o.motors);
+  const isHidden = (node: ComponentNode) => !!node.id && hidden.has(node.id);
   // --- measure the axial chain ---
   const chain = axialChain(tree);
   let totalLen = 0;
@@ -235,7 +240,70 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
     ...collect(tree.components, protuberanceSpan),
   );
   const axialLen = totalLen;
-  totalLen = Math.max(totalLen, 0.05);
+  let fore = 0;
+  let aft = axialLen;
+  const includeAxial = (start: number, end: number) => {
+    fore = Math.min(fore, start);
+    aft = Math.max(aft, end);
+  };
+  const includeMotor = (mount: ComponentNode, mountAft: number) => {
+    const motor = mount.id ? overrideFor(motors, mount.id) : undefined;
+    if (!motor) return;
+    const start = motorStart(mount, mountAft, motor);
+    includeAxial(start, start + motor.length);
+  };
+  function scanChildren(parent: ComponentNode, start: number, length: number, inPod: boolean) {
+    for (const child of parent.children ?? []) {
+      const t = child.type;
+      if (isHidden(child) || !hasSurfaceSize(child) || (t.endsWith('finset') && !isFinSet(child, parent))) continue;
+      const childLength = axialLength(child);
+      const childStart = axialStart(child, childLength, start, length);
+      if (isAssembly(t)) {
+        scanAxial(child.children ?? [], childStart, true);
+      } else if ((t as string) === 'tubehole') {
+        if (inPod) for (const hole of tubeHoleMarks(child)) {
+          includeAxial(start + hole.station - hole.diameter / 2, start + hole.station + hole.diameter / 2);
+        }
+      } else {
+        if (t === 'innertube') includeMotor(child, childStart + childLength);
+        if (inPod) {
+          const [front, back] = drawnSpan(child);
+          const halfButton = t === 'railbutton' ? num(child, 'outerDiameter', 0.0097) / 2 : 0;
+          const lastInstance = t === 'railbutton' || t === 'launchlug'
+            ? (lineInstanceCount(child) - 1) * num(child, 'instanceSeparation', 0) : 0;
+          includeAxial(childStart + front - halfButton + Math.min(0, lastInstance),
+            childStart + back + halfButton + Math.max(0, lastInstance));
+        }
+        scanChildren(child, childStart, childLength, inPod);
+      }
+    }
+  }
+  function scanAxial(nodes: ComponentNode[], start: number, inPod: boolean) {
+    for (const node of nodes) {
+      if (!CHAIN.has(node.type)) continue;
+      const length = axialLength(node);
+      if (!isHidden(node)) {
+        if (node.type === 'bodytube') includeMotor(node, start + length);
+        if (inPod) {
+          let front = start;
+          let back = start + length;
+          if (node.type === 'nosecone' && num(node, 'shoulderRadius', 0) > 0) {
+            const shoulder = num(node, 'shoulderLength', 0);
+            if (isTailCone(node)) front -= shoulder;
+            else back += shoulder;
+          } else if (node.type === 'transition') {
+            if (num(node, 'foreShoulderRadius', 0) > 0) front -= num(node, 'foreShoulderLength', 0);
+            if (num(node, 'aftShoulderRadius', 0) > 0) back += num(node, 'aftShoulderLength', 0);
+          }
+          includeAxial(front, back);
+        }
+        scanChildren(node, start, length, inPod);
+      }
+      start += length;
+    }
+  }
+  scanAxial(chain, 0, false);
+  totalLen = Math.max(aft - fore, 0.05);
 
   // Vertical half-extent (m): the core body + fins, plus any off-axis pod's
   // reach (its centerline radius + its own body + its fins) so pods don't clip.
@@ -249,8 +317,9 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
   let vHalf = maxR + finH;
   const scanRadial = (nodes: ComponentNode[], parentR: number, centre: number) => {
     for (const n of nodes) {
+      if (isHidden(n)) continue;
       if (isAssembly(n.type)) {
-        const podFin = Math.max(0, ...collect(n.children ?? [], finSpan), ...collect(n.children ?? [], protuberanceSpan));
+        const podFin = Math.max(0, ...collect(n.children ?? [], finSpan, hidden), ...collect(n.children ?? [], protuberanceSpan, hidden));
         const podCentre = centre + Math.abs(resolveAssemblyRadius(n, parentR));
         const hull = Math.max(assemblyBoundingRadius(n), ...(n.children ?? []).filter(c => CHAIN.has(c.type)).map(drawnRadius));
         vHalf = Math.max(vHalf, podCentre + hull + podFin);
@@ -309,7 +378,7 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
   return {
     axialLen, totalLen, vHalf, w, h, gutX, gutY, lanes, naturalH, scale,
     cy: centrelineY({ h: h - bottomReserve, gutY, pad, lanes, halfDrawn: vHalf * scale, topReserve: o.topReserve }),
-    x0: pad + gutX,
+    x0: pad + gutX - fore * scale,
   };
 }
 
@@ -318,6 +387,10 @@ export interface SchematicMotor {
   length: number;
   diameter: number;
   label?: string;
+}
+
+function motorStart(mount: ComponentNode, mountAft: number, motor: SchematicMotor): number {
+  return mountAft - motor.length + num(mount, 'motorOverhang', 0);
 }
 
 /** Which component a drawn shape belongs to, and how it takes the pointer. */
@@ -1338,7 +1411,7 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
           }
           if (motor) {
             overlay.push(...motorShapes('overlay', `${key}:motor${j}`,
-              motor, start + len - motor.length + num(child, 'motorOverhang', 0),
+              motor, motorStart(child, start + len, motor),
               oy));
           }
           // N033: children inherit every physical cluster instance, including nested clusters.
@@ -1415,7 +1488,7 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
         const tubeMotor = n.id ? overrideFor(motors, n.id) : undefined;
         if (tubeMotor) {
           shapes.push(...motorShapes('base', `${key}:motor`,
-            tubeMotor, cx + len - tubeMotor.length + num(n, 'motorOverhang', 0), baseY));
+            tubeMotor, motorStart(n, cx + len, tubeMotor), baseY));
         }
         renderChildren(n, cx, len, r, baseY, scope, undefined, frameRoll, undefined, centre);
         cx += len;
