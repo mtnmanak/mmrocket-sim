@@ -18,6 +18,12 @@ const configs: SavedConfig[] = [
 const node = { id: 'chute', type: 'parachute', name: 'Main', diameter: 0.45, deployEvent: 'apogee', deployDelay: 0 } as ComponentNode;
 const tree: RocketTree = { name: 'T', components: [{ id: 'stage', type: 'stage', children: [node] }] };
 
+const openConfigOverview = (host: HTMLElement) => act(() => {
+  const details = host.querySelector<HTMLDetailsElement>('.config-overview')!;
+  details.open = true;
+  details.dispatchEvent(new Event('toggle'));
+});
+
 describe('recovery configuration context', () => {
   it('includes inherited devices in the effective recovery table (all-family summary is covered by CFG-1)', () => {
     const c: SavedConfig = { ...configs[0]!, separations: { stage: { separationEvent: 'burnout', separationDelay: 1, separationAltitude: 200 } },
@@ -28,6 +34,7 @@ describe('recovery configuration context', () => {
       act(() => root.render(<ConfigOverview configs={[c, { id: 'none', name: 'Plain', isDefault: false, motors: {} }]}
         tree={inherited} activeConfigId="a" onApply={() => {}}
         onShowPart={() => {}} />));
+      openConfigOverview(host);
       expect(host.textContent).toContain('Drogue');
       expect(host.textContent).toContain('Motor ejection charge, delay 2 s — override');
       const plain = host.querySelector<HTMLButtonElement>('[aria-label^="Apply Plain"]')!;
@@ -74,6 +81,7 @@ describe('recovery configuration context', () => {
     try {
       act(() => root.render(<ConfigOverview configs={configs} tree={tree} activeConfigId="a"
         onApply={(c) => { applied = c.id; }}  onShowPart={(id) => { shown = id; }} />));
+      openConfigOverview(host);
       const buttons = [...host.querySelectorAll<HTMLButtonElement>('tbody td button')];
       // The active row only navigates: re-applying it would reset Undo (whole-feature review, 2026-10-12).
       expect(buttons[0]!.getAttribute('aria-label')).toContain('Show Main');
@@ -101,6 +109,7 @@ describe('recovery configuration context', () => {
         <ConfigOverview configs={configs} tree={tree} activeConfigId="a"
           onApply={() => {}}  onShowPart={() => {}} />
       </PrefsProvider>));
+      openConfigOverview(host);
       const buttons = [...host.querySelectorAll<HTMLButtonElement>('tbody td button')];
       expect(buttons[1]!.getAttribute('aria-label'))
         .toBe('Apply Same motors — configuration 2; Main: Altitude (descending), 400 ft (121.9 m) — override');

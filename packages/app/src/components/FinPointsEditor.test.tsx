@@ -123,6 +123,13 @@ describe('FinPointsEditor — the outline guard', () => {
     expect(committed).toEqual([]);
     expect(alertText()).toContain('fin coordinate limit');
   });
+  it('S3b-g11 states the fin is unchanged once after a refused coordinate', () => {
+    render(GOOD);
+    type(field('Point 2 x'), '1001000'); // millimetres in the default units
+    expect(committed).toEqual([]);
+    expect(alertText()).toContain('fin coordinate limit');
+    expect(alertText().match(/The fin is unchanged\./g)).toHaveLength(1);
+  });
   it('HF integration: refuses a typed coordinate beyond the limit on an already-crossed outline', () => {
     render([[0, 0], [0.04, 0.03], [0.02, 0.03], [0.06, 0]]);
     type(field('Point 2 x'), '-1e155');

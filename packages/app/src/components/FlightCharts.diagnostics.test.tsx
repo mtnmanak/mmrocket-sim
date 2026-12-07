@@ -83,6 +83,12 @@ it('hands gated diagnostic arrays to the actual panel plot', () => {
   expect(flight.series['ωn']).toEqual([0, 2, 3, null]);
 });
 
+it('S3b-b4 explains the geometry factor in the pitch damping calculation', () => {
+  mount();
+  act(() => button('Pitch damping coefficient').click());
+  expect(note()?.textContent).toMatch(/squared ratio of pitch rate to airspeed.*multiplied by three and by a factor based on the body, fins and pitch center/i);
+});
+
 it('gates stability and CP in panels, the stability preset and custom axes while retaining CG', () => {
   mount();
   act(() => { button('Stability margin').click(); button('CP location').click(); });

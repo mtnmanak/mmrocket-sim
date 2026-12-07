@@ -93,6 +93,22 @@ describe('ConfigPanel', () => {
 
 
   const chooser = () => host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
+  it('S3c-9 distinguishes working settings from saved IDs using chooser tokens', () => {
+    const configs = ['__working__', 'config:__working__'].map(id => ({ ...CONFIGS[0]!, id, name: id }));
+    mount({ configs, activeConfigId: configs[0]!.id });
+    expect(chooser().selectedOptions[0]?.textContent).toContain('__working__');
+    mount({ configs, activeConfigId: null, hasMotors: false });
+    expect(chooser().value).toBe('');
+    const { applied } = mount({ configs, activeConfigId: null });
+    expect(chooser().selectedOptions[0]?.textContent).toBe('Working settings (not saved)');
+    const options = [...chooser().options];
+    expect(new Set(options.map(o => o.value)).size).toBe(options.length);
+    for (const option of options.slice(0, 2)) {
+      act(() => { chooser().value = option.value; chooser().dispatchEvent(new Event('change', { bubbles: true })); });
+    }
+    expect(applied).toEqual(configs.map(config => config.id));
+  });
+
   it('S3a-12 omits refused motors from the effective ignition summary', () => {
     const tree = { components: [{ type: 'stage' as const, id: 'stage', children: [
       { type: 'innertube' as const, id: 'm1', name: 'Refused outboard', motorMount: true },

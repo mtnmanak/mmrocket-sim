@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RocketTree } from '@online-openrocket/engine';
 import { ComponentTree } from './ComponentTree.js';
 import { addChild, makeNode, duplicateNode, moveNode, removeNode } from '../tree/treeModel.js';
@@ -173,6 +173,18 @@ describe('the tree keeps the keyboard contract its role promises', () => {
     expect(tabbable[0]!.textContent).toContain('Airframe');
     // Every other row is reachable by arrow, not by Tab.
     expect(rows().filter((r) => r.tabIndex === -1).length).toBe(rows().length - 1);
+  });
+
+  it('S3c-15 resolves the selected tab stop once for the whole tree', () => {
+    const includes = Array.prototype.includes;
+    let tabStopSearches = 0;
+    const spy = vi.spyOn(Array.prototype, 'includes').mockImplementation(function (this: unknown[], item, fromIndex) {
+      if (item === 'b1' && this[0] === '' && this[1] === 's1') tabStopSearches++;
+      return includes.call(this, item, fromIndex);
+    });
+    try { show('b1'); } finally { spy.mockRestore(); }
+    expect(tabStopSearches).toBeLessThanOrEqual(1);
+    expect(rows().filter(row => row.tabIndex === 0)).toEqual([rows().at(-1)]);
   });
 
   it('S3c-4 keeps only the active row visibility control in sequential navigation', () => {

@@ -1,11 +1,13 @@
 import type { SimRun } from '../services/simReport.js';
-import { formatRunWhenProse } from '../services/simReport.js';
+import { describeRunChanges, formatRunLabel, formatRunWhenProse } from '../services/simReport.js';
 import { LOAD_WINDOW, type LoadPeak } from '../services/flightLoads.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { fmtSi, fmtSig, siToUi } from '../prefs/units.js';
+import { noteText } from '../services/noteField.js';
+import { Note } from './Note.js';
 
 /** The same reading in All stats and in the selected flight's report. */
-export function FlightLoadStats({ run }: { run: SimRun }) {
+export function FlightLoadStats({ run, currentDesignChanges }: { run: SimRun; currentDesignChanges?: readonly string[] | null }) {
   const { prefs } = usePrefs();
   const u = prefs.units;
   const digits = (v: number | null, places: number) => v != null && Number.isFinite(v) ? v.toFixed(places) : '—';
@@ -28,6 +30,11 @@ export function FlightLoadStats({ run }: { run: SimRun }) {
     <p className="simdet-comments flight-loads-scope"><strong>Inputs to a structural check; no structural verdict.</strong>{' '}
       This is an input to a structural loads check, not a loads check.</p>
     <p className="simdet-comments">Flown {formatRunWhenProse(run.when)}. {LOAD_WINDOW}.</p>
+    {currentDesignChanges !== undefined && <p className="simdet-comments">Recorded flight <strong>{noteText(formatRunLabel(run))}</strong>.</p>}
+    {currentDesignChanges === null && <Note as="p" tier="caution">The recorded flight could not be matched to the current design and loadout.</Note>}
+    {!!currentDesignChanges?.length && <Note as="p" tier="caution">
+      The loads describe the recorded flight, and {describeRunChanges(currentDesignChanges, 'since that flight')}. Press Launch to fly the current design.
+    </Note>}
     <table className="fin-table"><tbody>
       <tr><td className="simdet-label">Max dynamic pressure (max Q)</td>
         <td>{q ? `${pressure(q.value)} ${u.pressure} at ${at(q)}` : unavailable}</td></tr>

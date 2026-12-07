@@ -183,6 +183,12 @@ async function openTab(host: HTMLElement, name: 'Design' | 'Motors & Configurati
   await act(async () => { b.click(); });
 }
 
+const openConfigOverview = (host: HTMLElement) => act(async () => {
+  const details = host.querySelector<HTMLDetailsElement>('.config-overview')!;
+  details.open = true;
+  details.dispatchEvent(new Event('toggle'));
+});
+
 /** `file` chosen in the header's Open… picker, as a user choosing it does. */
 async function pick(host: HTMLElement, file: File): Promise<void> {
   const picker = input(host, 'Open a design file');
@@ -432,6 +438,7 @@ describe('an Auto motor beside a pod motor the kernel refused', () => {
       const flownS = run!.delayResolution!.mounts[0]!.flownDelay as number;
       expect(flownS).not.toBe(5);
       await openTab(host, 'Motors & Configuration');
+      await openConfigOverview(host);
       await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label^="Apply Fixed"]')!.click(); });
       await settle(50);
       window.dispatchEvent(new Event('pagehide'));
@@ -958,6 +965,7 @@ describe('motor relabeling preserves flight state', () => {
   async function changeMotor(host: HTMLElement, change: typeof changes[number]): Promise<void> {
     if (change === 'delay') return editDelay(host);
     await openTab(host, 'Motors & Configuration');
+    await openConfigOverview(host);
     const apply = host.querySelector<HTMLButtonElement>('[aria-label^="Apply Changed"]')!;
     await act(async () => { apply.click(); });
   }

@@ -105,15 +105,15 @@ export function ConfigPanel({ configs, activeConfigId, hasMotors, tree, motors, 
     <ThrustBalanceNotes warnings={thrustWarnings} />
     <div className="config-bar" aria-current={active ? 'true' : undefined}>
       <label className="config-chooser">Flight configuration
-        <select ref={chooser} aria-label="Flight configuration" value={active?.id ?? (working ? '__working__' : '')}
+        <select ref={chooser} aria-label="Flight configuration" value={active ? configOptionValue(active.id) : working ? WORKING_OPTION : ''}
           disabled={configurationLoading} title={configurationLoading ? 'Wait for the motor to finish loading' : undefined}
           aria-describedby={summaryId} onChange={e => {
             setEditing(null); setDeleting(null); setResetting(false);
             if (!e.target.value) onClear();
-            else { const c = configs.find(row => row.id === e.target.value); if (c) onApply(c); }
+            else { const c = configs.find(row => configOptionValue(row.id) === e.target.value); if (c) onApply(c); }
           }}>
-          {displayed.map(c => <option key={c.id} value={c.id}>{configLabels.get(c)!}{c.isDefault ? ' — file default' : ''}</option>)}
-          {working && <option value="__working__" disabled>Working settings (not saved)</option>}
+          {displayed.map(c => <option key={c.id} value={configOptionValue(c.id)}>{configLabels.get(c)!}{c.isDefault ? ' — file default' : ''}</option>)}
+          {working && <option value={WORKING_OPTION} disabled>Working settings (not saved)</option>}
           <option value="">None (no motors)</option>
         </select>
       </label>
@@ -164,6 +164,14 @@ export function ConfigPanel({ configs, activeConfigId, hasMotors, tree, motors, 
     {resetting && <ConfigResetConfirmation onCancel={() => { setResetting(false); resetButton.current?.focus(); }}
       onReset={() => { setResetting(false); onResetOverrides?.(); chooser.current?.focus(); }} />}
   </section>;
+}
+
+const WORKING_OPTION = '__working__';
+const CONFIG_OPTION_ESCAPE = 'config:';
+
+function configOptionValue(id: string): string {
+  // Imported IDs can use a reserved value or the escape prefix itself.
+  return !id || id === WORKING_OPTION || id.startsWith(CONFIG_OPTION_ESCAPE) ? CONFIG_OPTION_ESCAPE + id : id;
 }
 
 function ConfigResetConfirmation({ onCancel, onReset }: { onCancel: () => void; onReset: () => void }) {

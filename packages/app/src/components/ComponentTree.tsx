@@ -289,15 +289,15 @@ export function ComponentTree({
    * keyboard user moving through the rows wants the same thing a mouse user
    * clicking them wants.
    */
+  const tabStopId = selectedId && rowOrder.includes(selectedId) ? selectedId : '';
   const rove = useCallback((id: string) => {
-    const current = rowOrder.includes(selectedId ?? '') ? (selectedId ?? '') : '';
     // clickable()'s Enter/Space activation is COMPOSED here, not spread
     // alongside: two spreads both defining onKeyDown means the second silently
     // wins, and the first attempt at this shipped arrows by deleting Enter.
     const base = clickable(() => onSelect(id));
     return {
       ...base,
-      tabIndex: id === current ? 0 : -1,
+      tabIndex: id === tabStopId ? 0 : -1,
       onKeyDown: (e: ReactKeyboardEvent) => {
         // Keys aimed at a control inside the row (its own action buttons) are
         // that control's business — the same rule clickable() applies.
@@ -326,7 +326,7 @@ export function ComponentTree({
         }
       },
     };
-  }, [rowOrder, selectedId, onSelect, boxRef]);
+  }, [rowOrder, tabStopId, onSelect, boxRef]);
 
   return (
     <div>

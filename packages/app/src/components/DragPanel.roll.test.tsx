@@ -29,6 +29,29 @@ let host: HTMLDivElement; let root: Root;
 beforeEach(() => { localStorage.clear(); strokes.length = 0; host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); });
 
+it('W2-d keeps roll-plane CP and withholds mass, CG and margin when a motor is unresolved', async () => {
+  const cp: AeroDiagnostics['cp'] = [0.4, 0, 0, 2];
+  const other: AeroDiagnostics['cp'] = [0.8, 0, 0, 2];
+  const sweep = { machs: [0.3, 1], cp: [0.4, 0.4], cna: [2, 2], hasNozzle: false,
+    powerOff: { total: [0.4, 0.4] }, powerOn: { total: [0.4, 0.4] }, components: [] };
+  const rocket = { dragSweep: () => sweep,
+    staticInfo: () => ({ length: 1, cg: 0.3, mass: 0.5, refDiameter: 0.1 }),
+    aeroDiagnostics: () => ({ cp, worstCP: cp, cpByTheta: [cp, other] }),
+  } as unknown as OrkRocket;
+  const unresolvedLoadout = { unresolvedLoadout: 'motor not loaded at Aft mount' };
+  await act(async () => root.render(<PrefsProvider><DragPanel rocket={rocket} open {...unresolvedLoadout} /></PrefsProvider>));
+  const panel = host.querySelector('.roll-plane-panel')!;
+  await act(async () => panel.querySelector('button')!.click());
+  expect(panel.textContent).toContain('motor not loaded at Aft mount');
+  expect(panel.textContent).toContain('Launch CG: unavailable; launch mass: unavailable.');
+  expect(panel.textContent).toContain('less stability margin');
+  expect(panel.querySelector('h4')?.textContent).toContain('CP position vs roll-plane angle');
+  expect([...panel.querySelectorAll('h4')].some(h => h.textContent?.startsWith('Stability margin'))).toBe(false);
+  const details = panel.querySelector('details')!;
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')); });
+  expect(details.querySelectorAll('thead th')).toHaveLength(2);
+});
+
 it.each([false, true])('waits for the current handle before a new roll-plane query (already open: %s)', alreadyOpen => {
   vi.useFakeTimers();
   try {
@@ -85,6 +108,7 @@ it.each(['°', 'rad'])('N022 queries only on request, shares AoA, names conditio
   expect(panel.textContent).toContain('400 mm from nose');
   expect(panel.textContent).toContain('1 cal');
   expect(panel.textContent).toContain('Launch CG');
+  expect(panel.textContent).toContain('The Angle of attack selector above sets the angle here.');
   expect(panel.textContent).toContain('no flight changes');
   expect(panel.textContent).toContain("the app's static stability margin");
   expect(panel.textContent).toContain('Flight uses the CP of the plane the airflow is in');

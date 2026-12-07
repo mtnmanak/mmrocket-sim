@@ -113,6 +113,22 @@ describe('DragPanel — sweep conditions', () => {
     await act(async () => rejectDownload(new Error('old design download failed')));
     expect(host.textContent).not.toContain('old design download failed');
   });
+  it('S3b-g7 clears a failed export on collapse and ignores late failures across reopen', async () => {
+    mount(); openPanel();
+    let rejectDownload!: (error: Error) => void;
+    vi.spyOn(saveFile, 'downloadBlob')
+      .mockRejectedValueOnce(new Error('previous export failed'))
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectDownload = reject; }));
+    const csv = () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Drag table (.csv)'))!;
+    await act(async () => csv().click());
+    expect(host.textContent).toContain('previous export failed');
+    openPanel(); openPanel();
+    expect(host.textContent).not.toContain('previous export failed');
+    act(() => csv().click());
+    openPanel(); openPanel();
+    await act(async () => rejectDownload(new Error('late export failed')));
+    expect(host.textContent).not.toContain('late export failed');
+  });
   const condSelect = () => host.querySelector('select[aria-label="Sweep conditions"]') as HTMLSelectElement;
   const altInput = () => host.querySelector('input[aria-label^="Sweep altitude"]') as HTMLInputElement | null;
   const setSelect = (el: HTMLSelectElement, value: string) => act(() => {
@@ -434,19 +450,33 @@ describe('DragPanel — sweep conditions', () => {
     render(false);
     expect(machsSince(before)).toEqual([5]);
     expect(machSel.value).toBe('5');
-    // Back on, the range starts from 5, as it always has. Nothing else about
-    // the sweep changed this time, so the new handle is swept once the
-    // rocket stops changing (DRAG_SWEEP_IDLE_MS) — once, at 5.
+    // Back on, the range starts from 5, as it always has. A model switch is
+    // swept at once, without the design-edit idle delay, and only once: the
+    // idle timer (DRAG_SWEEP_IDLE_MS) adds no second sweep.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       before = calls.length;
       render(true);
+      expect(machsSince(before)).toEqual([5]);
       act(() => { vi.advanceTimersByTime(DRAG_SWEEP_IDLE_MS); });
       expect(machsSince(before)).toEqual([5]);
       expect(machSel.value).toBe('5');
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('S3b-9 switches to the current model sweep immediately at the same Mach ceiling', () => {
+    const render = (supersonicModel: boolean, log: unknown[]) => act(() => root.render(
+      <PrefsProvider><DragPanel rocket={stubRocket(log)} supersonicModel={supersonicModel} /></PrefsProvider>,
+    ));
+    render(true, calls); openPanel();
+    setSelect(host.querySelector('select')!, '3');
+    const classic: unknown[] = [];
+    render(false, classic);
+    expect(classic).toEqual([{ machMax: 3 }]);
+    expect(host.querySelector('[aria-busy="true"]')).toBeNull();
+    expect(host.textContent).toContain('Barrowman: body CP frozen above Mach 1');
   });
 
   /**

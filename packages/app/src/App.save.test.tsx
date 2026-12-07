@@ -2124,6 +2124,12 @@ async function openTab(host: HTMLElement, name: 'Design' | 'Motors & Configurati
   await act(async () => { b.click(); });
 }
 
+const openConfigOverview = (host: HTMLElement) => act(async () => {
+  const details = host.querySelector<HTMLDetailsElement>('.config-overview')!;
+  details.open = true;
+  details.dispatchEvent(new Event('toggle'));
+});
+
 /**
  * IS THE DESIGN GUARDED AS UNSAVED WORK? ✕ New asks "Start a new design?" only
  * over work a file on disk does not have (hooks/useDesignDirty.ts) — the same
@@ -3306,6 +3312,7 @@ describe('flight configuration editing in App', () => {
     await pick(host, new File([xml], 'three.ork'));
     await settle(50);
     await openTab(host, 'Motors & Configuration');
+    await openConfigOverview(host);
     expect(host.querySelectorAll('.config-table tbody tr')).toHaveLength(3);
     await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label^="Rename "]')!.click(); });
     await enter(host, 'Club field');
@@ -3322,6 +3329,7 @@ describe('flight configuration editing in App', () => {
     await pick(host, new File([saved], 'two.ork'));
     await settle(50);
     await openTab(host, 'Motors & Configuration');
+    await openConfigOverview(host);
     expect(host.querySelectorAll('.config-table tbody tr')).toHaveLength(2);
     // Club field is the active row, whose name is text rather than an Apply button (review of b9-int, finding 2).
     expect(host.querySelector('.config-table tbody th')?.textContent).toBe('Club field — file default — active');
@@ -3330,6 +3338,7 @@ describe('flight configuration editing in App', () => {
     await unmountAll();
     host = await mountApp();
     await openTab(host, 'Motors & Configuration');
+    await openConfigOverview(host);
     expect(host.querySelectorAll('.config-table tbody tr')).toHaveLength(2);
   }, 30000);
 });
@@ -3610,6 +3619,7 @@ describe('lane C2 save and share fidelity', () => {
     await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true })); });
     expect(await snapshots()).toEqual(scaled);
     await openTab(host, 'Motors & Configuration');
+    await openConfigOverview(host);
     for (const [name, expected] of [['B', scaled[1]], ['C', scaled[2]]] as const) {
       const apply = host.querySelector<HTMLButtonElement>(`button[aria-label^="Apply ${name} — configuration "]`)!;
       await act(async () => { apply.click(); });
@@ -4782,6 +4792,7 @@ it('J4 r3 image exports disclose an unresolved imported motor beside a loaded mo
   const vitalsRecovery = [...host.querySelectorAll('.vitals-item')].find(el => el.querySelector('.vitals-label')?.textContent === 'Recovery')!;
   expect.soft(vitalsRecovery.getAttribute('title')).toContain('Pod MMT');
   expect.soft(host.querySelector('.vitals-item-mass .vitals-value')?.textContent).toContain('Pod MMT');
+  expect(host.textContent).toContain('Live CG and stability use only the installed motors (motor not loaded at Pod MMT).');
   const chip = host.querySelector('.stats-chip')!;
   const fold = chip.querySelector<HTMLButtonElement>('.stats-chip-fold')!;
   if (chip.classList.contains('stats-chip-folded')) await act(async () => { fold.click(); });
@@ -4797,6 +4808,11 @@ it('J4 r3 image exports disclose an unresolved imported motor beside a loaded mo
   expect(svg).not.toContain('Launch mass');
   expect(svg).not.toContain('some motors could not be installed');
   expect(host.querySelector('.recovery-sizing')?.textContent).toContain('Pod MMT');
+  await act(async () => button(host, 'Show CD vs Mach').click());
+  await act(async () => button(host, 'Show CP vs roll-plane angle').click());
+  const rollPlane = host.querySelector('.roll-plane-panel')!;
+  expect(rollPlane.textContent).toContain('Complete-loadout mass, CG and stability unavailable (motor not loaded at Pod MMT).');
+  expect(rollPlane.textContent).toContain('Launch CG: unavailable; launch mass: unavailable.');
 }, 30_000);
 
 const overBudgetExMotor = () => ({

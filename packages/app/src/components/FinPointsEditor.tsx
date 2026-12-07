@@ -1,5 +1,5 @@
 import { GlossaryHelp } from './GlossaryHelp.js';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { INITIAL_UNITS, niceStep, noticeQuantity, siToUi, uiToSi, type UnitSelection } from '../prefs/units.js';
 import { finOutlineProblem, kernelFinPoints, MAX_FIN_POINT_M, MAX_FIN_OUTLINE_POINTS } from '../tree/finOutline.js';
@@ -69,10 +69,10 @@ interface Press {
 const samePoints = (a: FinPoint[], b: FinPoint[]): boolean =>
   a.length === b.length && a.every((p, i) => p[0] === b[i]![0] && p[1] === b[i]![1]);
 
-const outlineProblem = (points: FinPoint[], units: UnitSelection = INITIAL_UNITS): string | null => {
+const outlineProblem = (points: FinPoint[], units: UnitSelection = INITIAL_UNITS, movedVertex?: number): string | null => {
   const [x0, y0] = points[0] ?? [0, 0];
   const relative = points.map(([x, y]): FinPoint => [x - x0, y - y0]);
-  return finOutlineProblem(points, units)
+  return finOutlineProblem(points, units, undefined, movedVertex)
     ?? (kernelFinPoints(relative).some(([x, y], i) => x !== relative[i]![0] || y !== relative[i]![1])
       ? `The simulator would change this outline at its ${noticeQuantity('length', MAX_FIN_POINT_M, units)} coordinate limit. Choose a smaller coordinate.` : null);
 };
@@ -145,14 +145,16 @@ function EditableFinPoints({ points, onChange }: {
   // The transform follows committed points but FREEZES during a drag so the
   // canvas doesn't rescale under the pointer.
   const layoutTransform = useMemo(() => makeTransform(committed), [committed]);
+  const wheelLayout = useRef(layoutTransform);
+  useLayoutEffect(() => { wheelLayout.current = layoutTransform; }, [layoutTransform]);
   const frozenTransform = useRef<Transform | null>(null);
   const [view, setView] = useState<Transform | null>(null);
   const viewRef = useRef<Transform | null>(null);
   const currentView = () => viewRef.current ?? layoutTransform;
-  const showView = (next: Transform | null) => {
+  const showView = useCallback((next: Transform | null) => {
     viewRef.current = next;
     setView(next);
-  };
+  }, []);
   const t = frozenTransform.current ?? view ?? layoutTransform;
   const helpId = useId();
 
@@ -190,7 +192,9 @@ function EditableFinPoints({ points, onChange }: {
   const committedProblem = useMemo(() => outlineProblem(committed, prefs.units), [committed, prefs.units]);
   // What is on screen right now — the live drag if there is one. Drives the red
   // outline, so a crossing shows up under the pointer before the user lets go.
-  const shownProblem = livePts ? outlineProblem(livePts, prefs.units) : committedProblem;
+  const shownProblem = livePts
+    ? outlineProblem(livePts, prefs.units, committedProblem ? undefined : dragIndex.current ?? undefined)
+    : committedProblem;
 
   /**
    * Commit an edited point array, unless the edit is what breaks the outline.
@@ -215,7 +219,7 @@ function EditableFinPoints({ points, onChange }: {
     // legacy escape below must not admit a new point beyond it (overflow).
     const outside = (pts: FinPoint[]) => pts.some(p => Math.abs(p[0]!) > MAX_DIMENSION_M || Math.abs(p[1]!) > MAX_DIMENSION_M);
     if (outside(next) && !outside(committed)) {
-      setRefused(`A point exceeds the fin coordinate limit of ${noticeQuantity('length', MAX_DIMENSION_M, prefs.units)}. The fin is unchanged.`);
+      setRefused(`A point exceeds the fin coordinate limit of ${noticeQuantity('length', MAX_DIMENSION_M, prefs.units)}.`);
       return false;
     }
     const problem = outlineProblem(next, prefs.units);
@@ -233,13 +237,13 @@ function EditableFinPoints({ points, onChange }: {
     return true;
   };
 
-  const clientToSvg = (e: { clientX: number; clientY: number }): [number, number] => {
+  const clientToSvg = useCallback((e: { clientX: number; clientY: number }): [number, number] => {
     const rect = svgRef.current!.getBoundingClientRect();
     return [
       ((e.clientX - rect.left) / rect.width) * VIEW_W,
       ((e.clientY - rect.top) / rect.height) * VIEW_H,
     ];
-  };
+  }, []);
 
   /** Apply invariants to a moved point. */
   const constrain = (i: number, p: FinPoint, count: number): FinPoint => {
@@ -347,7 +351,10 @@ function EditableFinPoints({ points, onChange }: {
     }
     if (dragIndex.current === null || !frozenTransform.current) return;
     const i = dragIndex.current;
-    const model = toModel(frozenTransform.current, clientToSvg(e));
+    const [sx, sy] = clientToSvg(e);
+    const [x, y] = committed[i]!;
+    const { scale } = frozenTransform.current;
+    const model: FinPoint = [x + (sx - p.screen[0]) / scale, y - (sy - p.screen[1]) / scale];
     const base = liveRef.current ?? committed;
     showLive(base.map((q, j) => (j === i ? constrain(i, model, base.length) : q)));
   };
@@ -408,7 +415,7 @@ function EditableFinPoints({ points, onChange }: {
     clearPress();
   };
 
-  const viewBusy = () => press.current !== null || touches.current.size > 0;
+  const viewBusy = useCallback(() => press.current !== null || touches.current.size > 0, []);
   const zoomView = (factor: number, focus: FinPoint = [VIEW_W / 2, VIEW_H / 2]) => {
     if (viewBusy()) return;
     showView(zoomFin(currentView(), focus, factor, layoutTransform.scale));
@@ -421,15 +428,16 @@ function EditableFinPoints({ points, onChange }: {
     const svg = svgRef.current!;
     const onWheel = (e: WheelEvent) => {
       if (viewBusy()) return;
-      const before = currentView();
-      const next = zoomFin(before, clientToSvg(e), 1 / wheelZoomFactor(e), layoutTransform.scale);
+      const layout = wheelLayout.current;
+      const before = viewRef.current ?? layout;
+      const next = zoomFin(before, clientToSvg(e), 1 / wheelZoomFactor(e), layout.scale);
       if (next.scale === before.scale) return;
       e.preventDefault();
       showView(next);
     };
     svg.addEventListener('wheel', onWheel, { passive: false });
     return () => svg.removeEventListener('wheel', onWheel);
-  });
+  }, [clientToSvg, showView, viewBusy]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') { pinch.current = null; clearPress(); return; }

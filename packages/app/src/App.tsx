@@ -4261,7 +4261,7 @@ export function App() {
         motorLabel={installedMotorLabel}
       /> : <Note tier="caution" as="p">Complete-loadout mass, CG, CP and stability unavailable: a motor was omitted from the build.
         With all assigned motors, the rocket can have more mass and less stability margin.</Note>}
-      {lastRun && <FlightLoadStats run={lastRun} />}
+      {lastRun && <FlightLoadStats run={lastRun} currentDesignChanges={changedSince} />}
     </div>
   ) : null;
 
@@ -5040,6 +5040,10 @@ export function App() {
         </nav>
         </WorkspaceBar>
 
+        {built && completeLoadout && unresolvedLoadout && <Note as="p" tier="caution">
+          Live CG and stability use only the installed motors ({unresolvedLoadout}). With all assigned motors, the rocket can have more mass and less stability margin.
+        </Note>}
+
         {sessionNote && (
           <p className={`session-note${sessionNoteFading ? ' fading' : ''}`}>{sessionNote}</p>
         )}
@@ -5392,7 +5396,7 @@ export function App() {
               <DragPanel rocket={built.rocket} supersonicModel={effectiveSupersonic || aeroMode === 'hybrid'} hybridModel={aeroMode === 'hybrid'}
                 effectiveKbf={effectiveKbf}
                 aeroLabel={currentModelLabel({ aeroMode, effectiveKbf, autoSupersonic })}
-                designName={tree.name} fileMachAlt={fileMachAlt}
+                designName={tree.name} fileMachAlt={fileMachAlt} unresolvedLoadout={unresolvedLoadout}
                 open={dragOpen} onOpenChange={setDragOpen} />
             </PanelBoundary>
           ) : <Note tier="caution" as="p">Drag analysis unavailable: a motor was omitted from the build.
