@@ -548,24 +548,26 @@ function checkBareFigures(raw, tokens) {
     // A token is the one sanctioned way to write these figures; blank it out
     // (same length, so a reported column stays honest) before looking.
     const text = line.replace(/\{\{[A-Z_]+\}\}/g, (t) => ' '.repeat(t.length));
+    // The two phrase rules read the line with its emphasis taken out: they need
+    // the figure and its noun side by side, and "**221** of AeroTech's 272" or
+    // "**1,129** motors" — the bold the guide uses for exactly these figures —
+    // put markup between them (2026-10-01: both compiled).
+    const plain = text.replace(/\*/g, '');
+    // Before the bare-token rules and the catalogue-count phrase: a coverage
+    // figure must get the coverage message whatever its number, and a refresh can
+    // make "54" equal a token (CURVE_MISSING_OOP was 54 on 7 December 2026), or
+    // "272 motors" match the catalogue phrase, and send the writer to the wrong tokens.
+    const coverage = plain.match(COVERAGE_PHRASE);
+    if (coverage) {
+      fail(`"${coverage[0]}" is a hand-typed nozzle coverage figure — use {{NOZZLE_LOKI_WITH_EXIT}} of their `
+        + '{{NOZZLE_LOKI_IN_PRODUCTION}}, or add a token for that maker in nozzleFacts(), so it follows nozzles.json', ln);
+    }
     for (const { key, re } of rules) {
       re.lastIndex = 0;
       const hit = re.exec(text);
       if (hit) {
         fail(`bare "${hit[0].trim()}" is the shipped data's {{${key}}} (${TOKEN_KIND[key]}), typed by hand — write {{${key}}} so it follows the data`, ln);
       }
-    }
-    // The two phrase rules read the line with its emphasis taken out: they need
-    // the figure and its noun side by side, and "**221** of AeroTech's 272" or
-    // "**1,129** motors" — the bold the guide uses for exactly these figures —
-    // put markup between them (2026-10-01: both compiled).
-    const plain = text.replace(/\*/g, '');
-    // Before the catalogue-count phrase, which would also catch "272 motors" and
-    // send the writer to the wrong tokens.
-    const coverage = plain.match(COVERAGE_PHRASE);
-    if (coverage) {
-      fail(`"${coverage[0]}" is a hand-typed nozzle coverage figure — use {{NOZZLE_LOKI_WITH_EXIT}} of their `
-        + '{{NOZZLE_LOKI_IN_PRODUCTION}}, or add a token for that maker in nozzleFacts(), so it follows nozzles.json', ln);
     }
     phrase.lastIndex = 0;
     const counted = phrase.exec(plain);

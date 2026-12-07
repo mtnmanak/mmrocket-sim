@@ -2,7 +2,7 @@
  "generated": "2026-10-01",
  "source": "AeroTech / RCS Rocket Motor Components published drawings and store pages; Loki Research published instruction sheets and Tech Info tables",
  "sourceNote": "docs/RCS Schematics and docs/Loki Data (both LOCAL-ONLY, gitignored). Regenerate with packages/app/scripts/build-nozzle-db.mjs.",
- "catalogueGenerated": "2026-11-09",
+ "catalogueGenerated": "2026-12-07",
  "rule": "A dash number drills the THROAT; the moulded EXIT is unchanged — AeroTech's own note, printed on 14 of the 23 nozzle drawing files. The 98mm 01800 \"M\" mould is the documented exception (1.750 in exit against the base 0.900 in) and is resolved from part-specific sources.",
  "counts": {
   "assemblyDrawings": 375,
@@ -20,8 +20,8 @@
   "aerotechMatchedInProduction": 233,
   "lokiMatchedInProduction": 55,
   "motorsWithTwoNozzleOptions": 9,
-  "catalogueMotors": 1156,
-  "catalogueAeroTech": 307,
+  "catalogueMotors": 1157,
+  "catalogueAeroTech": 308,
   "catalogueAeroTechInProduction": 272,
   "reloadableDrawings": 324,
   "dmsDrawings": 51,
@@ -402,6 +402,9 @@
   ],
   "AeroTech 98 mm RMS-98/7680": [
    "M1305M"
+  ],
+  "AeroTech 98 mm single-use (no reload case)": [
+   "N1100W-PS"
   ],
   "Loki 38 mm single-use (no reload case)": [
    "H500-LW"

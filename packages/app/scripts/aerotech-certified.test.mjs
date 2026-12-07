@@ -142,8 +142,8 @@ const ABSENT = {
     + 'that designation returns it, read 2026-10-01), listed as the O5500X-PS with the figures of the January 2023 '
     + 'letter, which is read and matched to that row here; both letters give 9,779 g of Propellant X. The catalogue '
     + 'ships the row, so there is no motor to add, and the 2019 figures are not compared',
-  '98mm High Power Single Use/N1100W-PS DMS.pdf': 'the N1100W-P (14,418.21 N·s) has no row, and thrustcurve.org lists '
-    + 'no AeroTech N1100; the catalogue\'s only N1100 is Cesaroni\'s 14005N1100-P, another maker\'s motor',
+  // Retired 7 December 2026: thrustcurve.org added AeroTech N1100W-PS (motorId 6b1603081d3a06000243da50, OOP), and the
+  // refresh's row agrees with the 3 November 2020 letter, so the screen now checks it.
 };
 
 /**

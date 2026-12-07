@@ -385,6 +385,17 @@ describe('the nozzle database figures the guide quotes', () => {
     expect(() => compileGuide({ markdown: doc('30 of the 72 hours had a gust.') })).not.toThrow();
   });
 
+  it('gives a coverage figure the coverage message even when its number is also a catalogue token', () => {
+    // 7 December 2026: the refresh made CURVE_MISSING_OOP 54, and "Loki: 54 of their 58 in production." got the
+    // bare-token message instead. Build the collision from the shipped data, so it holds whatever the counts are.
+    const shown = (token) => allHtml(compileGuide({ markdown: doc(`X{{${token}}}Y`) }).ts).match(/X(.*?)Y/)[1];
+    for (const token of ['MOTOR_COUNT', 'CURVE_MISSING', 'CURVE_MISSING_OOP']) {
+      const n = shown(token);
+      const said = `Loki: **${n}** of their ${n}9 in production.`;
+      expect(() => compileGuide({ markdown: doc(said) }), said).toThrow(/hand-typed nozzle coverage/);
+    }
+  });
+
   it('refuses it in the shapes the guide writes it: bold, hyphenated, with or without "their"', () => {
     for (const said of [
       'Loki: **54** of their 58 in production.', // the bold the old guide used
