@@ -9,6 +9,7 @@
  * For the exact id diff, plan reads --previous-motors/--previous-curves if supplied,
  * otherwise downloads and hash-checks the previous files from the public URL.
  * Commit provenance prefers --commit, then GITHUB_SHA, then local git rev-parse HEAD.
+ * Plan joins the nozzle snapshot from that commit, even in a different checkout.
  * Manifest retention: keep current, the previous current (rollback), and every
  * id in the live manifest's retainedSnapshotIds (explicit released-reader pins).
  * App readers select current; saved overlays hold their own paths and hashes,
@@ -29,18 +30,26 @@ import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { curveFileIdentity, curveFileMultiset, diffCurveFiles } from './curve-file-diff.mjs';
+import { projectNozzleRow } from '../src/services/nozzleProjection.mjs';
 
-const SOURCE = 'thrustcurve.org API v1, curated by MMRocket Sim (github.com/mtnmanak/mmrocket-sim)';
+const THRUSTCURVE_SOURCE = 'thrustcurve.org API v1, curated by MMRocket Sim (github.com/mtnmanak/mmrocket-sim)';
+const NOZZLE_SOURCE = 'nozzle data curated by MMRocket Sim from manufacturer documents';
+const SOURCE = `${THRUSTCURVE_SOURCE}; ${NOZZLE_SOURCE}`;
 const CONTENT_TYPE = 'application/json; charset=utf-8';
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 const MANIFEST_CACHE = 'public, max-age=300';
 const BUCKET = 'mmr-motor-catalogue';
 const REQUEST_TIMEOUT_MS = 30_000;
 const PUBLIC_BASE = 'https://catalogue.mountainmanrockets.com/';
+const NOZZLE_PATH = 'packages/app/src/data/nozzles.json';
 const run = (command, args, options) => spawnSync(command, args, { ...options, encoding: 'utf8' });
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 // Match catalogueClient.ts. Measured as UTF-8 bytes, before JSON parsing.
 export const SNAPSHOT_MAX_BYTES = { motors: 4 * 1024 * 1024, curves: 8 * 1024 * 1024 };
+function checkSnapshotSize(kind, bytes) {
+  const limit = SNAPSHOT_MAX_BYTES[kind];
+  if (Buffer.byteLength(bytes) > limit) throw new Error(`${kind} snapshot exceeds browser size limit (${limit} bytes)`);
+}
 const jsonBytes = (value) => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 const date = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
   && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
@@ -52,6 +61,7 @@ const timestamp = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(s)
 export const checkedTimestamp = (s) => timestamp(s)
   && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(s);
 const runId = (s) => typeof s === 'string' && /^[1-9]\d*$/.test(s);
+const commitId = (s) => /^[0-9a-f]{40}$/.test(s ?? '');
 const currentEntry = (manifest) => manifest?.snapshots.find((s) => s.id === manifest.current);
 const withoutPublishedAt = ({ publishedAt: _publishedAt, ...entry }) => entry;
 const withId = (entry, id) => ({ ...entry, id,
@@ -82,10 +92,44 @@ export function unorderedCurveContentHash(bytes) {
 }
 
 // Only these root fields are run-specific in catalogueDocument/curvesDocument.
-// In particular a motor's updatedOn is upstream data, not our generation clock.
+// A motor's updatedOn and the nested nozzleData dates are source data.
 export function contentHash(bytes) {
   const { generated: _generated, catalogueGenerated: _catalogueGenerated, ...content } = JSON.parse(Buffer.from(bytes).toString('utf8'));
   return hash(JSON.stringify(canonical(content)));
+}
+
+/** Attach only public nozzle data to the full catalogue before planning. */
+export function joinCatalogueNozzles(motorsBytes, nozzles) {
+  checkSnapshotSize('motors', motorsBytes);
+  const motors = JSON.parse(Buffer.from(motorsBytes).toString('utf8'));
+  if (!Array.isArray(motors?.motors)) throw new Error('Invalid catalogue motor list');
+  if (!Array.isArray(nozzles?.motors) || !date(nozzles.generated) || !date(nozzles.catalogueGenerated)
+    || typeof nozzles.source !== 'string' || typeof nozzles.rule !== 'string') throw new Error('Invalid committed nozzle snapshot');
+  const { generated, catalogueGenerated, source, rule } = nozzles;
+  const ids = new Set(motors.motors.map(row => row.motorId));
+  const byId = new Map();
+  let unusedNozzleRows = 0;
+  for (const row of nozzles.motors) {
+    if (!row.motorId) continue;
+    if (!ids.has(row.motorId)) {
+      unusedNozzleRows++;
+      continue;
+    }
+    const { motorId, ...nozzle } = projectNozzleRow(row);
+    byId.set(motorId, nozzle);
+  }
+  let count = 0;
+  const rows = motors.motors.map(row => {
+    const nozzle = byId.get(row.motorId);
+    if (!nozzle) return row;
+    count++;
+    return { ...row, nozzle };
+  });
+  return { motorsBytes: Buffer.from(JSON.stringify({ ...motors,
+    source: `${motors.source ?? THRUSTCURVE_SOURCE}; ${NOZZLE_SOURCE}`,
+    ...(Array.isArray(motors.fields) ? { fields: [...motors.fields, 'nozzle'] } : {}),
+    nozzleData: { generated, catalogueGenerated, source, rule, count }, motors: rows,
+  })), unusedNozzleRows };
 }
 
 /** Freeze the two builtin-only fetchers' output before npm can execute dependencies. */
@@ -138,13 +182,11 @@ export function validatePreviousManifest(manifest) {
 /** Plan immutable files and ONE entry, never an authoritative future manifest. */
 export function planPublication({ motorsBytes, curvesBytes, previousManifest, previousManifestBytes,
   previousMotorsBytes, previousCurvesBytes, previousSnapshotUnavailable = false, commit, sourceRunId, fetchedAt, sourceAttempt }) {
-  for (const [kind, bytes] of [['motors', motorsBytes], ['curves', curvesBytes]]) {
-    const limit = SNAPSHOT_MAX_BYTES[kind];
-    if (Buffer.byteLength(bytes) > limit) throw new Error(`${kind} snapshot exceeds browser size limit (${limit} bytes)`);
-  }
+  checkSnapshotSize('motors', motorsBytes);
+  checkSnapshotSize('curves', curvesBytes);
   validatePreviousManifest(previousManifest);
   if (!runId(sourceRunId) || !checkedTimestamp(fetchedAt)) throw new Error('Valid sourceRunId and fetchedAt are required (UTC ending in Z)');
-  if (!/^[0-9a-f]{40}$/.test(commit ?? '')) throw new Error('A valid 40-hex commit is required');
+  if (!commitId(commit)) throw new Error('A valid 40-hex commit is required');
   if (sourceAttempt !== undefined && !runId(String(sourceAttempt))) throw new Error('Invalid source attempt');
   const motors = JSON.parse(Buffer.from(motorsBytes).toString('utf8'));
   const curves = JSON.parse(Buffer.from(curvesBytes).toString('utf8'));
@@ -224,10 +266,10 @@ export function planPublication({ motorsBytes, curvesBytes, previousManifest, pr
 
 /** Exact full-row and simulator-file diffs for the approval, with missing evidence explicit. */
 export function publicationSummary(plan, { motorsBytes, curvesBytes, previousMotorsBytes, previousCurvesBytes,
-  unavailable = [], hasPrevious = false } = {}) {
+  unavailable = [], hasPrevious = false, nozzleJoin } = {}) {
   const entry = plan.entry;
   const before = previousMotorsBytes ? JSON.parse(Buffer.from(previousMotorsBytes).toString('utf8')).motors : [];
-  const after = JSON.parse(Buffer.from(motorsBytes).toString('utf8')).motors;
+  const { motors: after, nozzleData } = JSON.parse(Buffer.from(motorsBytes).toString('utf8'));
   const priorRows = new Map(before.map((m) => [m.motorId, m]));
   const rows = new Map(after.map((m) => [m.motorId, m]));
   const added = [...rows.keys()].filter((id) => !priorRows.has(id));
@@ -293,8 +335,15 @@ export function publicationSummary(plan, { motorsBytes, curvesBytes, previousMot
     '', '### Curated motor catalogue publication', '',
     `Snapshot: ${plan.snapshotId}; changed=${plan.changed}.`,
     `Motors: ${entry.motors.count} (${entry.motors.bytes} bytes).`,
-    `Curves: ${entry.curves.motors} motors, ${entry.curves.files} files (${entry.curves.bytes} bytes).`,
-    `Input sha256: motors ${hash(motorsBytes)}; curves ${hash(curvesBytes)}.`];
+    `Curves: ${entry.curves.motors} motors, ${entry.curves.files} files (${entry.curves.bytes} bytes).`];
+  if (nozzleJoin) {
+    const { rawMotorsBytes, unusedNozzleRows } = nozzleJoin;
+    lines.push(`Frozen input sha256: motors ${hash(rawMotorsBytes)}; curves ${hash(curvesBytes)}.`,
+      `Joined candidate sha256: motors ${hash(motorsBytes)}.`,
+      `Nozzle data: ${nozzleData.count} catalogue rows joined. ${unusedNozzleRows} keyed nozzle row${unusedNozzleRows === 1 ? '' : 's'} had no catalogue match. Motors input: ${rawMotorsBytes.length} bytes before the join, ${motorsBytes.length} after.`);
+  } else {
+    lines.push(`Input sha256: motors ${hash(motorsBytes)}; curves ${hash(curvesBytes)}.`);
+  }
   if (!hasPrevious) lines.push('First publication: all rows and curve files are new.');
   const list = (label, ids) => `${label}: ${ids.length}; first 20 ids: ${ids.slice(0, 20).join(', ') || 'none'}.`;
   if (!hasPrevious || previousMotorsBytes) {
@@ -634,14 +683,20 @@ export async function main(argv = process.argv.slice(2), { env = process.env, st
       const previousManifestBytes = values.previous === 'none' ? undefined : readFileSync(values.previous);
       const previousManifest = previousManifestBytes === undefined ? undefined : JSON.parse(previousManifestBytes.toString('utf8'));
       validatePreviousManifest(previousManifest);
-      const motorsBytes = readFileSync(values.motors), curvesBytes = readFileSync(values.curves);
-      if (values.inputs) validateInputs(values.inputs, { motorsBytes, curvesBytes });
+      const rawMotorsBytes = readFileSync(values.motors), curvesBytes = readFileSync(values.curves);
+      if (values.inputs) validateInputs(values.inputs, { motorsBytes: rawMotorsBytes, curvesBytes });
       let commit = values.commit ?? env.GITHUB_SHA;
       if (commit === undefined) {
         const result = await runCommand('git', ['rev-parse', 'HEAD'], { env });
         if (result.error || result.status !== 0) throw new Error('Cannot determine commit: set GITHUB_SHA or run inside a git checkout');
         commit = String(result.stdout).trim();
       }
+      if (!commitId(commit)) throw new Error('A valid 40-hex commit is required');
+      const source = await runCommand('git', ['show', `${commit}:${NOZZLE_PATH}`], { env, maxBuffer: 16 * 1024 * 1024 });
+      if (source.error || source.status !== 0) throw new Error(`Cannot read committed nozzle snapshot at ${commit}:${NOZZLE_PATH}`);
+      let nozzles;
+      try { nozzles = JSON.parse(source.stdout); } catch { throw new Error('Invalid JSON in committed nozzle snapshot'); }
+      const { motorsBytes, unusedNozzleRows } = joinCatalogueNozzles(rawMotorsBytes, nozzles);
       const previousBytes = {}, unavailable = [];
       if (previousManifest) {
         const current = previousManifest.snapshots.find((s) => s.id === previousManifest.current);
@@ -677,7 +732,8 @@ export async function main(argv = process.argv.slice(2), { env = process.env, st
       const previousMotorsBytes = previousBytes.motors, previousCurvesBytes = previousBytes.curves;
       const plan = planPublication({ motorsBytes, curvesBytes, previousManifest, previousManifestBytes, previousMotorsBytes, previousCurvesBytes,
         previousSnapshotUnavailable: unavailable.length > 0, commit, sourceRunId: values['source-run-id'], fetchedAt: values['fetched-at'], sourceAttempt: values['source-attempt'] });
-      const summary = publicationSummary(plan, { motorsBytes, curvesBytes, previousMotorsBytes, previousCurvesBytes, unavailable, hasPrevious: !!previousManifest });
+      const summary = publicationSummary(plan, { motorsBytes, curvesBytes, previousMotorsBytes, previousCurvesBytes,
+        unavailable, hasPrevious: !!previousManifest, nozzleJoin: { rawMotorsBytes, unusedNozzleRows } });
       stagePublication(plan, values.out);
       if (values.summary) writeFileSync(values.summary, summary);
       else stderr(summary);

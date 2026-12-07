@@ -620,6 +620,30 @@ describe('persistence and expiry', () => {
 });
 
 describe('checkForCatalogueUpdates — the button', () => {
+  it('accepts a published nozzle block and drops it from the installed and saved motor overlay', async () => {
+    const { joinCatalogueNozzles, planPublication } = await import('../../scripts/catalogue-publish.mjs');
+    const motor = row();
+    const generated = daysAfter(MOTOR_DB_DATE, 1);
+    const fixture = await publication(generated, [motor]);
+    const { motorsBytes } = joinCatalogueNozzles(fixture.motorsBytes, {
+      generated: MOTOR_DB_DATE, catalogueGenerated: MOTOR_DB_DATE, source: 'Manufacturer drawings', rule: 'Test rule',
+      motors: [{ motorId: motor.motorId, manufacturer: 'Nozzle maker', exitDiameterM: 0.02 }],
+    });
+    const plan = planPublication({ motorsBytes, curvesBytes: fixture.curvesBytes,
+      commit: 'a'.repeat(40), sourceRunId: '1', fetchedAt: `${generated}T00:00:00Z` });
+    const plannedBytes = plan.uploads[0]!.bytes;
+    const motorsDoc = JSON.parse(new TextDecoder().decode(plannedBytes));
+    expect(motorsDoc).toMatchObject({ nozzleData: { count: 1 }, motors: [{ nozzle: { exitDiameterM: 0.02 } }] });
+    const pub = { ...fixture, motorsDoc, motorsBytes: plannedBytes,
+      entry: { ...plan.entry, motors: { ...plan.entry.motors }, curves: { ...plan.entry.curves } } };
+    const { overlay, stored } = await checkForCatalogueUpdates({ fetchImpl: catalogueFetch(manifestOf(pub), [pub]) });
+    expect(overlay.added).toEqual([motor]);
+    expect(overlay.rejected).toEqual([]);
+    expect(getCatalogue().find(m => m.motorId === motor.motorId)).toEqual(motor);
+    expect(stored).toBe(true);
+    expect(localStorage.getItem(OVERLAY_KEY)).not.toMatch(/"nozzle(?:Data)?"/);
+  });
+
   it('reads the manifest and the snapshot\'s motors file, screens, diffs, persists and installs', async () => {
     const c6 = MOTOR_DB.find((m) => m.manufacturerAbbrev === 'Estes' && m.designation === 'C6')!;
     const live = MOTOR_DB

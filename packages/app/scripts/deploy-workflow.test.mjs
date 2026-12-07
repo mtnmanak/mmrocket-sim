@@ -716,7 +716,13 @@ describe('catalogue workflow isolation and approval boundary', () => {
     for (const line of ['gh api "$api/artifacts/$artifact_id/zip"', 'sha256sum --check --status', 'Catalogue artifact ZIP digest mismatch']) expect(input).toContain(line);
     const planning = steps(CATALOGUE, 'plan').find((s) => value(s, 'id') === 'catalogue');
     expect(value(planning, 'if')).toBe("steps.input.outputs.eligible == 'true'");
+    // The join reads nozzles.json at the REFRESH run's commit, never the publisher's (W3L r2).
+    expect(value(child(planning, 'env'), 'SOURCE_COMMIT')).toBe('${{ steps.input.outputs.commit }}');
     const block = child(planning, 'run').filter(isContent).map((l) => l.trim());
+    const commitGuard = block.indexOf('git cat-file -e "$SOURCE_COMMIT^{commit}" || git fetch --no-tags --depth=1 origin "$SOURCE_COMMIT"');
+    const planCommand = block.findIndex(line => line.startsWith('node packages/app/scripts/catalogue-publish.mjs plan '));
+    expect(commitGuard).toBeGreaterThanOrEqual(0);
+    expect(commitGuard).toBeLessThan(planCommand);
     expect(block.slice(block.indexOf('case "$status" in'), block.indexOf('esac') + 1)).toEqual([
       'case "$status" in', '200) previous_args=(--previous "$previous") ;;', '404) ;;',
       // An ERR trap does not fire on an explicit exit: this line writes the summary itself.
