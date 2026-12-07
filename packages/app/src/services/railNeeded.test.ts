@@ -31,6 +31,151 @@ describe('rail travel from the existing flight', () => {
     expect(first.travelM).toBeCloseTo(0.075, 12);
   });
 
+  it('W2-t keeps the first crossing through a 5 mm guide-travel dip', () => {
+    const f = flight();
+    f.series.altitude = [0, 0.6, 0.595, 0.8, 1.5];
+    f.series.velocity = [0, 15, 14.9, 25, 40];
+    const crossing = railNeeded(extract(f), 15);
+    if (crossing?.status !== 'reached') throw new Error('No crossing');
+    expect(crossing.travelM).toBeCloseTo(0.6, 12);
+    expect(crossing.railM).toBeCloseTo(0.8, 12);
+  });
+
+  it.each([0.005, 0.05, 0.2])('W2-t keeps required travel and rail monotonic across a %s m dip', (dip) => {
+    const f = flight();
+    f.series.altitude = [0, 0.6, 0.6 - dip, 0.8, 1.5];
+    f.series.velocity = [0, 10, 10, 20, 40];
+    const profile = JSON.parse(JSON.stringify(extract(f))) as RailProfile;
+    let previousTravelM = 0;
+    let previousRailM = 0;
+    for (let threshold = 0; threshold <= 20; threshold += 0.125) {
+      const crossing = railNeeded(profile, threshold);
+      if (crossing?.status !== 'reached') throw new Error(`No crossing at ${threshold} m/s`);
+      expect(crossing.travelM, `${threshold} m/s`).toBeGreaterThanOrEqual(previousTravelM);
+      expect(crossing.railM, `${threshold} m/s`).toBeGreaterThanOrEqual(previousRailM);
+      previousTravelM = crossing.travelM;
+      previousRailM = crossing.railM;
+    }
+    expect(railNeeded(profile, 25)?.status).toBe('not-reached');
+  });
+
+  it('W2-t clips the rebound at the previous travel peak and interpolates its start speed', () => {
+    const f = flight();
+    f.series.altitude = [0, 0.6, 0.4, 0.8, 1.5];
+    f.series.velocity = [0, 10, 10, 20, 40];
+    const profile = extract(f);
+    for (const threshold of [10, 11, 12.5, 15]) {
+      const crossing = railNeeded(profile, threshold);
+      if (crossing?.status !== 'reached') throw new Error(`No crossing at ${threshold} m/s`);
+      expect(crossing.travelM).toBeCloseTo(0.6, 12);
+      expect(crossing.railM).toBeCloseTo(0.8, 12);
+    }
+    const crossing = railNeeded(profile, 17.5);
+    if (crossing?.status !== 'reached') throw new Error('No crossing at 17.5 m/s');
+    expect(crossing.travelM).toBeCloseTo(0.7, 12);
+  });
+
+  it('W2-t reaches a threshold crossed during a dip upon reaching new travel', () => {
+    const f = flight();
+    f.series.altitude = [0, 0.6, 0.595, 0.8, 1.5];
+    f.series.velocity = [0, 10, 16, 25, 40];
+    const crossing = railNeeded(extract(f), 15);
+    if (crossing?.status !== 'reached') throw new Error('No crossing');
+    expect(crossing.travelM).toBeCloseTo(0.6, 12);
+    expect(crossing.railM).toBeCloseTo(0.8, 12);
+  });
+
+  it.each([[0.595, 16], [0.595, 20], [0.6, 16]])(
+    'W2-t preserves first passage from %s m when a guide step ends at %s m/s', (startM, endSpeed) => {
+    const f = flight();
+    f.series.altitude = [0, 0.6, startM, 0.8, 1.5];
+    f.series.velocity = [0, 10, 20, endSpeed, 40];
+    const profile = JSON.parse(JSON.stringify(extract(f))) as RailProfile;
+    for (const threshold of [15, 18]) {
+      const crossing = railNeeded(profile, threshold);
+      if (crossing?.status !== 'reached') throw new Error(`No crossing at ${threshold} m/s`);
+      expect(crossing.travelM).toBeCloseTo(0.6, 12);
+      expect(crossing.railM).toBeCloseTo(0.8, 12);
+    }
+    let previousTravelM = 0;
+    let previousRailM = 0;
+    for (let threshold = 0; threshold < 20; threshold += 0.125) {
+      const crossing = railNeeded(profile, threshold);
+      if (crossing?.status !== 'reached') throw new Error(`No crossing at ${threshold} m/s`);
+      expect(crossing.travelM, `${threshold} m/s`).toBeGreaterThanOrEqual(previousTravelM);
+      expect(crossing.railM, `${threshold} m/s`).toBeGreaterThanOrEqual(previousRailM);
+      previousTravelM = crossing.travelM;
+      previousRailM = crossing.railM;
+    }
+    expect(railNeeded(profile, 20.125)).toEqual({ status: 'not-reached', railM: 1 });
+    expect(profile.firstPassage).toBe(true);
+    const invalidEndSpeed: RailProfile = { ...profile, segments: [[0, 20, 0, 0.6], [20, -1, 0.6, 0.8]] };
+    expect(railNeeded(invalidEndSpeed, 15)).toBeUndefined();
+    const invalidStartSpeed: RailProfile = { ...profile, segments: [[-1, 20, 0, 0.8]] };
+    expect(railNeeded(invalidStartSpeed, 15)).toBeUndefined();
+  });
+
+  it('W2-t says "on a first pass" when the target speed comes only on travel already covered', () => {
+    const f = flight();
+    f.events = [{ type: 'LAUNCHROD', time: 0.05 }];
+    f.series = { ...f.series, time: [0, 0.01, 0.02, 0.03, 0.04, 0.05], altitude: [0, 0.6, 0.55, 0.575, 0.6, 0.8],
+      velocity: [0, 10, 10, 20, 10, 12], thrust: [0, 20, 20, 20, 20, 20] };
+    const profile = extract(f);
+    expect(railNeeded(profile, 15)?.status).toBe('not-reached');
+    expect(railNeededLine(profile, 15, 'm', 'm/s')).toContain('Did not reach 15 m/s (49 ft/s) on a first pass within');
+  });
+
+  it('W2-t trusts a first-passage rebound start after a skipped interval', () => {
+    const f = flight();
+    f.events = [{ type: 'LAUNCHROD', time: 0.04 }];
+    f.series.altitude = [0, 0.5, 0.6, 0.55, 0.8];
+    f.series.velocity = [0, 10, 8, 16, 25];
+    const profile = extract(f);
+    const crossing = railNeeded(profile, 15);
+    if (crossing?.status !== 'reached') throw new Error('No crossing');
+    expect(crossing.travelM).toBeCloseTo(0.6, 12);
+    expect(crossing.railM).toBeCloseTo(0.8, 12);
+    expect(profile?.segments.map(([, , startM, endM]) => [startM, endM])).toEqual([[0, 0.5], [0.6, 0.8]]);
+    expect(profile?.firstPassage).toBe(true);
+  });
+
+  it('W2-t clips both rebounds to new travel, skipping steps entirely below the earlier peak', () => {
+    const f = flight();
+    f.events = [{ type: 'LAUNCHROD', time: 0.06 }];
+    f.series.time = [0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07];
+    f.series.altitude = [0, 0.4, 0.3, 0.35, 0.55, 0.5, 0.8, 1.5];
+    f.series.velocity = [0, 8, 8, 9, 14, 14, 26, 40];
+    f.series.thrust = [0, 20, 20, 20, 20, 20, 20, 20];
+    const profile = extract(f);
+    expect(profile?.segments.map(([, , startM, endM]) => [startM, endM])).toEqual([
+      [0, 0.4], [0.4, 0.55], [0.55, 0.8],
+    ]);
+    const crossing = railNeeded(profile, 15);
+    if (crossing?.status !== 'reached') throw new Error('No crossing');
+    expect(crossing.travelM).toBeCloseTo(0.55, 12);
+  });
+
+  it('W2-t counts a travel peak on a step skipped for falling speed', () => {
+    const f = flight();
+    f.events = [{ type: 'LAUNCHROD', time: 0.04 }];
+    f.series.altitude = [0, 0.5, 0.6, 0.55, 0.8];
+    f.series.velocity = [0, 10, 8, 7, 20];
+    const profile = extract(f);
+    const crossing = railNeeded(profile, 11);
+    if (crossing?.status !== 'reached') throw new Error('No crossing');
+    expect(crossing.travelM).toBeCloseTo(0.55 + (4 / 13) * 0.25, 12);
+    expect(profile?.segments[1]?.[2]).toBeCloseTo(0.6, 12);
+  });
+
+  it('W2-t also finds a crossing after a speed dip on steadily increasing travel', () => {
+    const f = flight();
+    f.series.velocity = [0, 12, 8, 20, 40];
+    const profile = extract(f);
+    const crossing = railNeeded(profile, 15);
+    if (crossing?.status !== 'reached') throw new Error('No crossing');
+    expect(crossing.travelM).toBeCloseTo(0.3 + (7 / 12) * 0.5, 12);
+  });
+
   it('uses pad-relative lateral distance for a tilted guide', () => {
     const f = flight();
     f.series['Pl'] = [0, 0.1, 0.3, 0.8, 1.5];
@@ -113,7 +258,7 @@ describe('rail travel from the existing flight', () => {
     const profile = railProfileFromFlight(f, { ...launch, launchRodLengthM: 4.2 });
     expect(railNeeded(profile, 15)).toEqual({ status: 'thrust-ended', railM: 4.2 });
     expect(railNeededLine(profile, 15, 'm', 'm/s')).toContain(
-      'Cannot reach 15 m/s (49 ft/s): thrust ended before reaching that speed while still guided.');
+      'Cannot reach 15 m/s (49 ft/s): thrust ended before reaching that speed on a first pass while still guided.');
     expect(railNeededLine(profile, 15, 'm', 'm/s')).toContain('The simulated limit was 4 m (157.48 in) of travel');
     expect(railNeededLine(profile, 15, 'm', 'm/s')).toContain('(4.2 m [165.354 in] of rail if the tail sits at the bottom of the rail)');
   });
@@ -151,6 +296,15 @@ describe('rail travel from the existing flight', () => {
     expect(extract(branchFailure)).toBeUndefined();
     const zero = flight(); zero.effectiveLaunchRodLength = 0;
     expect(railNeeded(extract(zero), 15)).toEqual({ status: 'undetermined', railM: 1 });
+    expect(extract(zero)?.firstPassage).toBe(true);
+  });
+
+  it.each([false, 'true', 1, null, undefined])('W2-t rejects a malformed first-passage marker: %s', (marker) => {
+    const firstPassage = marker as RailProfile['firstPassage'];
+    const marked = { ...extract()!, firstPassage };
+    expect(railNeeded(marked, 15)).toBeUndefined();
+    const zero = flight(); zero.effectiveLaunchRodLength = 0;
+    expect(railNeeded({ ...extract(zero)!, firstPassage }, 15)).toBeUndefined();
   });
 
   it.each<[string, Partial<RailProfile>]>([
@@ -168,6 +322,9 @@ describe('rail travel from the existing flight', () => {
     ['r2 segment after the guide end within round-off tolerance',
       { segments: [[10, 20, 2, 3.5], [20, 21, 3.5, 3.5 + 5e-13]] }],
     ['r2 segments out of travel order before the guide end', { segments: [[10, 20, 2, 3], [0, 20, 0, 1]] }],
+    ['overlapping v0.228 segments', { guideM: 3.5, segments: [[0, 20, 0, 2], [10, 25, 1.9, 3]] }],
+    ['retreat after guide clearance', { segments: [[0, 20, 0, 3.5], [10, 25, 3, 3.4]] }],
+    ['retreat to negative travel', { segments: [[0, 20, 0, 2], [10, 25, -1, 3]] }],
     ['travel with unknown offset', { offsetM: null }],
   ])('S7b-12 leaves corrupt saved rail data unavailable: %s', (_case, patch) => {
     const profile: RailProfile = {
@@ -316,6 +473,23 @@ describe('rail travel from the existing flight', () => {
 });
 
 describe('older saved rail profiles (W2H r3, Claude)', () => {
+  it('W2-t retains v0.228 search semantics when a saved profile may hide an earlier travel peak', () => {
+    const saved = '{"segments":[[0,10,0,0.5],[20,30,0.5,0.8]],"railM":1,"guideM":0.8,'
+      + '"offsetM":0.19999999999999996,"allowance":true,"thrustEnded":false}';
+    const profile = JSON.parse(saved) as RailProfile;
+    expect(railNeeded(profile, 15)).toEqual({ status: 'not-reached', railM: 1 });
+    expect(railNeeded(profile, 0)).toEqual({ status: 'reached', travelM: 0, railM: profile.offsetM });
+    for (const [threshold, travelM] of [[5, 0.25], [10, 0.5], [20, 0.5], [25, 0.65], [30, 0.8]] as const) {
+      const crossing = railNeeded(profile, threshold);
+      if (crossing?.status !== 'reached') throw new Error(`No crossing at ${threshold} m/s`);
+      expect(crossing.travelM).toBeCloseTo(travelM, 12);
+      expect(crossing.railM).toBeCloseTo(travelM + profile.offsetM!, 12);
+    }
+    expect(railNeeded(profile, 31)).toEqual({ status: 'not-reached', railM: 1 });
+    expect(railNeeded({ ...profile, thrustEnded: true }, 15)).toEqual({ status: 'thrust-ended', railM: 1 });
+    expect(railNeeded({ ...profile, segments: [[20, 16, 0.6, 0.8]] }, 15)).toBeUndefined();
+  });
+
   it('keeps a valid older result whose reconstructed guide end rounds short of its clipped endpoint', () => {
     // 1 m rail, 0.2 m guide: older runs saved only offsetM = 1 - 0.2, and
     // 1 - (1 - 0.2) rounds to 0.19999999999999996 < 0.2.
