@@ -302,6 +302,111 @@ describe('an added motor', () => {
   });
 });
 
+it.each(['unchanged', 'changed'] as const)('W2-f first loads a retained %s shipped motor using its earlier curve source after restore', async kind => {
+  const { checkForCatalogueUpdates, restoreCatalogueOverlay } = await import('./catalogueOverlay.js');
+  const currentMotor = db.MOTOR_DB.find(m => m.manufacturerAbbrev !== curveless.manufacturerAbbrev
+    && !Object.hasOwn(bundle, m.motorId))!;
+  const firstDate = daysAfter(db.MOTOR_DB_DATE, 1);
+  const retained = kind === 'changed' ? { ...curveless, length: curveless.length + 1 } : curveless;
+  const first = await publication(firstDate, db.MOTOR_DB.map(m => m.motorId === retained.motorId ? retained : m),
+    { [retained.motorId]: [file(40)] });
+  const silent = db.MOTOR_DB.filter(m => m.manufacturerAbbrev !== curveless.manufacturerAbbrev);
+  const second = await publication(daysAfter(firstDate, 1), silent, { [currentMotor.motorId]: [file(50)] });
+  await checkForCatalogueUpdates({ force: true, fetchImpl: catalogueFetch(manifestOf(first), [first]) });
+  const fetcher = catalogueFetch(manifestOf(second), [first, second]);
+  await checkForCatalogueUpdates({ force: true, fetchImpl: fetcher });
+  db.setCatalogueOverlay(null);
+  expect(restoreCatalogueOverlay()?.added.some(m => m.motorId === curveless.motorId)).toBe(false);
+  expect(db.getCatalogue().find(m => m.motorId === retained.motorId)).toEqual(retained);
+  vi.stubGlobal('fetch', fetcher);
+  expect(Math.max(...await thrusts(currentMotor))).toBeCloseTo(50, 9);
+  expect(await tc.knownNoPublishedCurve(curveless.motorId)).toBe(false);
+  expect(Math.max(...await thrusts(retained))).toBeCloseTo(40, 9);
+  expect(fetcher.seen.map(r => new URL(r.url).pathname)).toContain('/' + first.entry.curves.path);
+});
+
+it('W2-f loads the verified predecessor curve after a fresh browser first installs the silent publication', async () => {
+  const { checkForCatalogueUpdates, restoreCatalogueOverlay } = await import('./catalogueOverlay.js');
+  const firstDate = daysAfter(db.MOTOR_DB_DATE, 1);
+  const first = await publication(firstDate, db.MOTOR_DB, { [curveless.motorId]: [file(40)] });
+  const silent = db.MOTOR_DB.filter(m => m.manufacturerAbbrev !== curveless.manufacturerAbbrev);
+  const second = await publication(daysAfter(firstDate, 1), silent);
+  const fetcher = catalogueFetch(manifestOf(second, [first]), [first, second]);
+  const installed = await checkForCatalogueUpdates({ force: true, fetchImpl: fetcher });
+  expect(installed.overlay.snapshot?.id).toBe(second.id);
+  db.setCatalogueOverlay(null);
+  restoreCatalogueOverlay();
+  vi.stubGlobal('fetch', fetcher);
+  expect(Math.max(...await thrusts(curveless))).toBeCloseTo(40, 9);
+  expect(restoreCatalogueOverlay()?.carriedCurveSnapshots?.[curveless.motorId]?.id).toBe(first.id);
+});
+
+it('W2-f keeps first-install recovery when the stored overlay has no snapshot (agy MED / Codex LOW, W3E r3)', async () => {
+  // The older-than-bundle branch stores an overlay with no snapshot field, so
+  // every browser holds one right after a release. Its commit re-reads an
+  // equal but separately parsed copy; that copy must not discard recovery.
+  const { OVERLAY_KEY, checkForCatalogueUpdates, restoreCatalogueOverlay } = await import('./catalogueOverlay.js');
+  localStorage.setItem(OVERLAY_KEY, JSON.stringify({ baseGenerated: db.MOTOR_DB_DATE, added: [], changed: [], removed: [],
+    rejected: [], fetchedAt: new Date(Date.parse(db.MOTOR_DB_DATE) - 86_400_000).toISOString(), liveCount: db.MOTOR_DB.length }));
+  expect(restoreCatalogueOverlay()?.snapshot).toBeUndefined();
+  const firstDate = daysAfter(db.MOTOR_DB_DATE, 1);
+  const first = await publication(firstDate, db.MOTOR_DB, { [curveless.motorId]: [file(40)] });
+  const silent = db.MOTOR_DB.filter(m => m.manufacturerAbbrev !== curveless.manufacturerAbbrev);
+  const second = await publication(daysAfter(firstDate, 1), silent);
+  const fetcher = catalogueFetch(manifestOf(second, [first]), [first, second]);
+  await checkForCatalogueUpdates({ force: true, fetchImpl: fetcher });
+  expect(restoreCatalogueOverlay()?.carriedCurveSnapshots?.[curveless.motorId]?.id).toBe(first.id);
+  vi.stubGlobal('fetch', fetcher);
+  expect(Math.max(...await thrusts(curveless))).toBeCloseTo(40, 9);
+});
+
+it('W2-f can retry first-install recovery when the predecessor is temporarily unavailable', async () => {
+  const { checkForCatalogueUpdates, restoreCatalogueOverlay } = await import('./catalogueOverlay.js');
+  const firstDate = daysAfter(db.MOTOR_DB_DATE, 1);
+  const first = await publication(firstDate, db.MOTOR_DB, { [curveless.motorId]: [file(40)] });
+  const silent = db.MOTOR_DB.filter(m => m.manufacturerAbbrev !== curveless.manufacturerAbbrev);
+  const second = await publication(daysAfter(firstDate, 1), silent);
+  const manifest = manifestOf(second, [first]);
+  const unavailable = catalogueFetch(manifest, [second], {
+    [first.entry.motors.path]: () => new Response(null, { status: 503 }),
+  });
+  await checkForCatalogueUpdates({ force: true, fetchImpl: unavailable });
+  expect(restoreCatalogueOverlay()?.carriedShippedCurveSourcesChecked).toBeUndefined();
+  const fetcher = catalogueFetch(manifest, [first, second]);
+  await checkForCatalogueUpdates({ force: true, fetchImpl: fetcher });
+  vi.stubGlobal('fetch', fetcher);
+  expect(Math.max(...await thrusts(curveless))).toBeCloseTo(40, 9);
+});
+
+it.each(['matching', 'changed row', 'bad hash'] as const)('W2-f checks a %s predecessor for a v0.228 overlay', async kind => {
+  const { OVERLAY_KEY, checkForCatalogueUpdates, restoreCatalogueOverlay } = await import('./catalogueOverlay.js');
+  const firstDate = daysAfter(db.MOTOR_DB_DATE, 1);
+  const earlier = kind === 'changed row' ? db.MOTOR_DB.map(m => m.motorId === curveless.motorId ? { ...m, length: m.length + 1 } : m)
+    : db.MOTOR_DB;
+  const first = await publication(firstDate, earlier, { [curveless.motorId]: [file(40)] });
+  const silent = db.MOTOR_DB.filter(m => m.manufacturerAbbrev !== curveless.manufacturerAbbrev);
+  const second = await publication(daysAfter(firstDate, 1), silent);
+  localStorage.setItem(OVERLAY_KEY, JSON.stringify({ baseGenerated: db.MOTOR_DB_DATE, fetchedAt: new Date().toISOString(),
+    liveCount: silent.length, added: [], changed: [], removed: [], rejected: [], snapshot: {
+      id: second.id, generated: second.generated, motorsSha256: second.entry.motors.sha256, curves: second.entry.curves,
+    } }));
+  expect(restoreCatalogueOverlay()?.carriedCurveSnapshots).toBeUndefined();
+  const fetcher = catalogueFetch(manifestOf(second, [first]), [first, second], kind === 'bad hash'
+    ? { [first.entry.motors.path]: () => new Response(new Uint8Array(first.motorsBytes.length)) } : {});
+  await checkForCatalogueUpdates({ force: true, fetchImpl: fetcher });
+  if (kind !== 'matching') {
+    expect(restoreCatalogueOverlay()?.carriedCurveSnapshots?.[curveless.motorId]).toBeUndefined();
+    expect(fetcher.seen.map(r => r.url)).toContain(`${CATALOGUE_BASE}${first.entry.motors.path}`);
+    return;
+  }
+  vi.stubGlobal('fetch', fetcher);
+  expect(Math.max(...await thrusts(curveless))).toBeCloseTo(40, 9);
+  expect(restoreCatalogueOverlay()?.carriedCurveSnapshots?.[curveless.motorId]?.id).toBe(first.id);
+  fetcher.seen.length = 0;
+  await checkForCatalogueUpdates({ force: true, fetchImpl: fetcher });
+  expect(fetcher.seen.map(r => r.url)).toEqual([`${CATALOGUE_BASE}manifest.json`]);
+});
+
 describe('a shipped motor with no bundled curve (D.7)', () => {
   it('refreshes its cached curve after a correction in another snapshot', async () => {
     await install({ [curveless.motorId]: [file(40)] });

@@ -2,7 +2,6 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import { AppRoot } from './root.js';
-import { guardPrecache } from './services/precacheGuard.js';
 import { setSwRegistration } from './services/versionCheck.js';
 import { offlineStatus } from './services/offlineStatus.js';
 import { installFatalErrorBar } from './services/fatalErrorBar.js';
@@ -86,7 +85,6 @@ import.meta.hot?.dispose(fatalErrors);
 // 2026-08-21, so the branch could no longer run and was removed.)
 offlineStatus.start(registerSW, (_url, reg) => {
   if (reg) trackRegistration(reg);
-  void guardPrecache(reg).catch(() => { /* Offline diagnostics must not prevent startup. */ });
 }, {
   onNeedReload: swUpdate.reloadOnControllerChange,
   onNeedRefresh: () => {},

@@ -576,7 +576,7 @@ export function SimHistory({
   designName?: string;
   documentGeneration?: number;
 }) {
-  const { prefs, setPrefs } = usePrefs();
+  const { prefs, editPrefs } = usePrefs();
   const [open, setOpen] = useState(false);
   const columnIds = prefs.runColumns ?? DEFAULT_RUN_COLUMNS;
   const columns = columnIds.flatMap(id => {
@@ -682,12 +682,16 @@ export function SimHistory({
         <div className="series-picker" role="group" aria-label="Saved-run summary columns">
           {RUN_SUMMARY_COLUMNS.map(column => <label key={column.id} className="series-chip">
             <input type="checkbox" aria-label={`Show ${column.label}`} checked={columnIds.includes(column.id)}
-              onChange={e => setPrefs({ ...prefs, runColumns: e.target.checked
-                ? [...columnIds, column.id] : columnIds.filter(id => id !== column.id) })} />
+              onChange={e => editPrefs(latest => {
+                const ids = latest.runColumns ?? DEFAULT_RUN_COLUMNS;
+                return { ...latest, runColumns: e.target.checked
+                  ? ids.includes(column.id) ? ids : [...ids, column.id]
+                  : ids.filter(id => id !== column.id) };
+              })} />
             {column.label}
           </label>)}
         </div>
-        <button className="file-btn" onClick={() => setPrefs({ ...prefs, runColumns: undefined })}>Default columns</button>
+        <button className="file-btn" onClick={() => editPrefs(latest => ({ ...latest, runColumns: undefined }))}>Default columns</button>
       </details>
       {/* N058 / D7 §5: load scope stays beside the values when the chooser is closed. */}
       {columns.some(column => column.loadWindow) && <>

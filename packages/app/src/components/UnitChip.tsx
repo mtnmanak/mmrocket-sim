@@ -11,7 +11,7 @@ import { QUANTITY_LABEL, UNITS, type Quantity } from '../prefs/units.js';
  * identically to a screen reader.
  */
 export function UnitChip({ quantity }: { quantity: Quantity }) {
-  const { prefs, setPrefs } = usePrefs();
+  const { prefs, editPrefs } = usePrefs();
   return (
     <select
       className="unit-chip"
@@ -20,7 +20,7 @@ export function UnitChip({ quantity }: { quantity: Quantity }) {
       value={prefs.units[quantity]}
       onClick={(e) => e.stopPropagation()}
       onChange={(e) =>
-        setPrefs({ ...prefs, units: { ...prefs.units, [quantity]: e.target.value } })}
+        editPrefs(latest => ({ ...latest, units: { ...latest.units, [quantity]: e.target.value } }))}
     >
       {UNITS[quantity].map((u) => (
         <option key={u.symbol} value={u.symbol}>{u.symbol}</option>

@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { normalizeFlightAdvisories } from './flightAdvisories.js';
 
 describe('optional flight advice preferences (N007/N010)', () => {
+  it('drops oversized finite advice independently of a usable setting', () => {
+    expect(normalizeFlightAdvisories({ maxAirspeedMs: 1e308, maxMach: 1e308,
+      armingAltitudeM: 1e308, armingCautionBandM: 1e308 })).toBeUndefined();
+    expect(normalizeFlightAdvisories({ maxAirspeedMs: 100, armingAltitudeM: 1e308 }))
+      .toEqual({ maxAirspeedMs: 100 });
+  });
+
   it('keeps valid SI limits, including zero AGL and a zero band', () => {
     expect(normalizeFlightAdvisories({ maxAirspeedMs: 100, maxMach: 0.8,
       armingAltitudeM: 0, armingCautionBandM: 0 })).toEqual({ maxAirspeedMs: 100,

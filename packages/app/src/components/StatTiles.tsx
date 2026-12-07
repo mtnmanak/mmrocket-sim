@@ -695,7 +695,7 @@ export const RESULT_TILE_METRICS: TileSpec[] = [
 const DEFAULT_TILES = ['apogee', 'maxVelocity', 'maxAccel', 'apogeeAt', 'landingRate', 'flightTime'];
 
 export function FlightStats({ run }: { run: SimRun }) {
-  const { prefs, setPrefs } = usePrefs();
+  const { prefs, editPrefs } = usePrefs();
   const [picking, setPicking] = useState(false);
   const u = {
     alt: prefs.units.altitude, vel: prefs.units.velocity,
@@ -705,10 +705,13 @@ export function FlightStats({ run }: { run: SimRun }) {
   const chosen = prefs.resultTiles ?? DEFAULT_TILES;
   const shown = RESULT_TILE_METRICS.filter((m) => chosen.includes(m.id));
   const toggle = (id: string) => {
-    const next = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id];
-    // Persist in catalog order; never drop to zero tiles.
-    const ordered = RESULT_TILE_METRICS.map((m) => m.id).filter((x) => next.includes(x));
-    setPrefs({ ...prefs, resultTiles: ordered.length ? ordered : DEFAULT_TILES });
+    editPrefs(latest => {
+      const tiles = latest.resultTiles ?? DEFAULT_TILES;
+      const next = tiles.includes(id) ? tiles.filter(x => x !== id) : [...tiles, id];
+      // Persist in catalog order; never drop to zero tiles.
+      const ordered = RESULT_TILE_METRICS.map(m => m.id).filter(x => next.includes(x));
+      return { ...latest, resultTiles: ordered.length ? ordered : DEFAULT_TILES };
+    });
   };
   return (
     <>

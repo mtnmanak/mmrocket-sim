@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { registerSW } from 'virtual:pwa-register';
 import { createOfflineStatusStore, offlineStatusText } from './offlineStatus.js';
 import { precacheCacheName } from './precacheGuard.js';
+import * as precacheGuard from './precacheGuard.js';
 
 type Options = NonNullable<Parameters<typeof registerSW>[0]>;
 const scope = 'https://mmrsim.example/app/';
@@ -35,6 +36,95 @@ beforeEach(() => {
 afterEach(() => { stop?.(); stop = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 function start() { stop = store.start(register, registered); }
 
+it('retries repair of a controlling worker’s empty precache on reconnect', async () => {
+  const win = new EventTarget();
+  vi.stubGlobal('window', win);
+  sw.controller = controller;
+  entries.mockResolvedValue([]);
+  const repair = vi.spyOn(precacheGuard, 'guardPrecache').mockResolvedValue('reloaded');
+  start();
+  await settle();
+  expect(store.getSnapshot()).toMatchObject({ kind: 'unavailable', reason: 'download missing' });
+  win.dispatchEvent(new Event('online'));
+  await settle();
+  expect(repair).toHaveBeenCalledWith(reg);
+});
+
+it.each(['reloaded', 'server-silent'] as const)('gives a silent server one lifecycle retry when the browser stayed online (%s)', async outcome => {
+  const win = new EventTarget();
+  vi.stubGlobal('window', win);
+  vi.stubGlobal('navigator', { serviceWorker: sw, onLine: true });
+  sw.controller = controller;
+  entries.mockResolvedValue([]);
+  const repair = vi.spyOn(precacheGuard, 'guardPrecache').mockResolvedValueOnce('server-silent').mockResolvedValue(outcome);
+  start();
+  options.onRegisteredSW?.('./sw.js', reg);
+  await settle();
+  expect(repair).toHaveBeenCalledTimes(1);
+  win.dispatchEvent(new Event('pageshow'));
+  await settle();
+  expect(repair).toHaveBeenCalledTimes(2);
+  win.dispatchEvent(new Event('pageshow'));
+  await settle();
+  expect(repair).toHaveBeenCalledTimes(2);
+});
+
+it.each(['reloaded', 'server-silent'] as const)('queues an online event during registration repair (%s)', async outcome => {
+  const win = new EventTarget();
+  vi.stubGlobal('window', win);
+  sw.controller = controller;
+  entries.mockResolvedValue([]);
+  let finish!: (outcome: precacheGuard.PrecacheGuardOutcome) => void;
+  const repair = vi.spyOn(precacheGuard, 'guardPrecache')
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValue('reloaded');
+  start();
+  options.onRegisteredSW?.('./sw.js', reg);
+  win.dispatchEvent(new Event('online'));
+  await settle();
+  expect(repair).toHaveBeenCalledTimes(1);
+  finish(outcome);
+  await settle();
+  expect(repair).toHaveBeenCalledTimes(outcome === 'server-silent' ? 2 : 1);
+});
+
+it('carries the reconnect through a pageshow that supersedes the online probe', async () => {
+  const win = new EventTarget();
+  const nav = { serviceWorker: sw, onLine: false };
+  vi.stubGlobal('window', win);
+  vi.stubGlobal('navigator', nav);
+  sw.controller = controller;
+  entries.mockResolvedValue([]);
+  const repair = vi.spyOn(precacheGuard, 'guardPrecache').mockResolvedValueOnce('offline').mockResolvedValue('reloaded');
+  start();
+  options.onRegisteredSW?.('./sw.js', reg);
+  await settle();
+  nav.onLine = true;
+  win.dispatchEvent(new Event('online'));
+  win.dispatchEvent(new Event('pageshow'));
+  await settle();
+  expect(repair).toHaveBeenCalledTimes(2);
+  expect(repair).toHaveBeenLastCalledWith(reg);
+});
+
+it.each(['stopped', 'superseded'] as const)('never repairs from a %s reconnect probe', async which => {
+  const win = new EventTarget();
+  vi.stubGlobal('window', win);
+  sw.controller = controller;
+  const repair = vi.spyOn(precacheGuard, 'guardPrecache').mockResolvedValue('reloaded');
+  start();
+  await settle();
+  let finish!: (value: string[]) => void;
+  keys.mockReturnValueOnce(new Promise<string[]>(resolve => { finish = resolve; }));
+  win.dispatchEvent(new Event('online'));
+  await settle();
+  if (which === 'stopped') { stop?.(); stop = undefined; }
+  else await store.recheck();
+  finish([]);
+  await settle();
+  expect(repair).not.toHaveBeenCalled();
+});
+
 it('J6 notices a removed precache on return without a direct recheck', async () => {
   const win = new EventTarget();
   vi.stubGlobal('window', win);
@@ -55,12 +145,16 @@ it('J6 notices a removed precache on return without a direct recheck', async () 
 
 describe('offline copy status', () => {
   it('starts silent; registration and a cache without control cannot prove readiness', async () => {
+    // Registration still runs the independent repair guard while the status
+    // probe must leave the cache alone until this worker controls the page.
+    const repair = vi.spyOn(precacheGuard, 'guardPrecache').mockResolvedValue('precache-ok');
     expect(offlineStatusText(store.getSnapshot())).toBe('');
     start();
     options.onRegisteredSW?.('./sw.js', reg);
     await settle();
     expect(store.getSnapshot()).toEqual({ kind: 'unknown' });
     expect(keys).not.toHaveBeenCalled();
+    expect(repair).toHaveBeenCalledWith(reg);
     expect(registered).toHaveBeenCalledWith('./sw.js', reg);
     expect(options.immediate).toBe(true);
     expect(options.onNeedReload).toBeUndefined();

@@ -4707,6 +4707,29 @@ describe('an open and ✕ New leave a design that reads saved', () => {
  * deploy runs lint with --max-warnings 0.
  */
 describe('a reload keeps the motor a file names but the catalogue lacks', () => {
+  it('asks before replacing a design after clearing its only unresolved motor', async () => {
+    const tree = { ...defaultTree(), name: 'Unresolved' };
+    const mount = motorMounts(tree)[0]!.id!;
+    const xml = exportOrk({ name: 'Unresolved', tree,
+      motors: { [mount]: { designation: 'ZQ9999X', manufacturer: 'AeroTech', diameter: 0.018, length: 0.07, delay: 5 } },
+    }).replace(/<motorconfiguration\b[\s\S]*?<\/motorconfiguration>/g, '').replace(/(<motor) configid="[^"]*"/g, '$1');
+    let host = await mountApp();
+    await waitFor(starterStored, 'the starter motor to be autosaved');
+    await pick(host, new File([xml], 'Unresolved.ork'));
+    await waitFor(() => shownName(host) === 'Unresolved', 'the file to open');
+    expect(host.querySelector('[aria-label="Design save status"]')?.textContent).toBe('No unsaved changes');
+    await openTab(host, 'Motors & Configuration');
+    await chooseConfiguration(host, '');
+    expect(host.querySelector('[aria-label="Design save status"]')?.textContent).toBe('Unsaved changes');
+    await settle(600);
+    await unmountAll();
+    expect(storedSession()?.workingRefsMarkVersion).toBe(1);
+    host = await mountApp();
+    expect(host.querySelector('[aria-label="Design save status"]')?.textContent).toBe('Unsaved changes');
+    await openTab(host, 'Design');
+    expect(await guarded(host)).toBe(true);
+  }, 30_000);
+
   it.each([
     [false, false], [false, true], [true, false], [true, true],
   ])('survives a reload, and Save .ork writes it back (inferred ID %s, unknown dimensions %s)', async (inferred, unknownDimensions) => {

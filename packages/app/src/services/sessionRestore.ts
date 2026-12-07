@@ -2,7 +2,7 @@ import { noteText } from './noteField.js';
 import type { UnitSelection } from '../prefs/units.js';
 import { carryFlags, cautionNote, flagNote, noteFlags, type ImportNote } from './importNotes.js';
 import { migrateConfigLayers } from './configLayersMigration.js';
-import { designFingerprint, legacyDesignFingerprint } from './dirtyState.js';
+import { designFingerprint, legacyDesignFingerprint, previousDesignFingerprint } from './dirtyState.js';
 import type { RocketTree } from '@online-openrocket/engine';
 import type { MountMotor, SavedConfig } from '../model/design.js';
 import { legacyStageLimits, migrateMotorLengths } from '../tree/motorLength.js';
@@ -245,10 +245,12 @@ export function designStateFromSession(
     // A v0.185 mark counted an EMPTY detached map (`{ deployments: {} }`, left
     // by a reset) that the current rule ignores; matching it under that rule
     // too keeps an unchanged restored design clean (review of b9-int, finding 4).
-    if (designFingerprint(beforeState) === session.savedMark || legacyDesignFingerprint(beforeState) === session.savedMark) {
+    const oldMarks = [designFingerprint(beforeState)];
+    if (session.workingRefsMarkVersion !== 1) oldMarks.push(previousDesignFingerprint(beforeState), legacyDesignFingerprint(beforeState));
+    if (session.savedMark && oldMarks.includes(session.savedMark)) {
       normalizedSession.savedMark = designFingerprint(normalizedSession as Required<DesignState>);
     }
-    if (designFingerprint(beforeState) === session.motorLinkMark || legacyDesignFingerprint(beforeState) === session.motorLinkMark) {
+    if (session.motorLinkMark && oldMarks.includes(session.motorLinkMark)) {
       normalizedSession.motorLinkMark = designFingerprint(normalizedSession as Required<DesignState>);
     }
   }

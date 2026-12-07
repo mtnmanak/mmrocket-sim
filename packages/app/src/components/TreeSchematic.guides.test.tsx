@@ -142,6 +142,24 @@ describe('measuring guides', () => {
     expect(host.querySelector('[data-guide]')).toBeNull();
   });
 
+  it('keeps a horizontal guide dropped over the separate roll control', () => {
+    dragTo(ruler('y'), [40, 100], 200, centreY());
+    const line = host.querySelector('[data-guide="y"] line[stroke="transparent"]')!;
+    const rollX = Number(ruler('y').getAttribute('x')) / 2;
+    dragTo(line, [200, centreY()], rollX, centreY());
+    expect(guideLabels('y')).toEqual(['0 mm']);
+  });
+
+  it('keeps a guide dropped in the top band to the left of the ruler', () => {
+    dragTo(ruler('x'), [300, 5], 300, 120);
+    const line = host.querySelector('[data-guide="x"] line[stroke="transparent"]')!;
+    const outsideX = Number(ruler('x').getAttribute('x')) / 2;
+    // Keep the station on screen so its label reveals whether release deleted it.
+    pointer(line, 'pointerdown', 300, 120);
+    pointer(svgEl(), 'pointerup', outsideX, 5);
+    expect(guideLabels('x')).toHaveLength(1);
+  });
+
   it('moving a guide does not pan the drawing', () => {
     dragTo(ruler('x'), [300, 5], 300, 120);
     const line = host.querySelector('[data-guide="x"] line[stroke="transparent"]')!;

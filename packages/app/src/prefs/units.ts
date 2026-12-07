@@ -204,6 +204,7 @@ export function fmtSi(quantity: Quantity, symbol: string, si: number, digits?: n
   // fmtInertia, which already guards exactly this.
   if (si === null || si === undefined || !Number.isFinite(si)) return '—';
   const v = siToUi(quantity, symbol, si);
+  if (!Number.isFinite(v)) return '—';
   if (digits !== undefined) return String(Number(v.toFixed(digits)));
   const a = Math.abs(v);
   return v.toFixed(a >= 100 ? 0 : a >= 10 ? 1 : a >= 1 ? 2 : 3);

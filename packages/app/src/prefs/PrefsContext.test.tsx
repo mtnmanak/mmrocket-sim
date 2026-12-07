@@ -31,6 +31,38 @@ function Probe() {
 
 const mount = () => act(() => root.render(<PrefsProvider><Probe /></PrefsProvider>));
 
+it('refreshes from validated storage on preference events and ignores unrelated keys', () => {
+  mount();
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ daylight: true, units: { length: 'bogus', altitude: 'ft' } }));
+  const notify = (key: string) => act(() => { window.dispatchEvent(new StorageEvent('storage', {
+    key, storageArea: localStorage, newValue: '{"daylight":false}',
+  })); });
+  notify('unrelated');
+  expect(seen.daylight).toBe(false);
+  notify(STORAGE_KEY);
+  expect(seen.daylight).toBe(true);
+  expect(seen.prefs.units).toMatchObject({ length: DEFAULT_PREFS.units.length, altitude: 'ft' });
+});
+
+it('preserves newer saved plots, export layouts and units through a stale tab’s edits', () => {
+  mount();
+  let firstTab: ReturnType<typeof usePrefs>;
+  function FirstTab() { firstTab = usePrefs(); return null; }
+  const firstRoot = createRoot(document.createElement('div'));
+  act(() => firstRoot.render(<PrefsProvider><FirstTab /></PrefsProvider>));
+  const plot = { id: 'ascent', name: 'Ascent', panels: ['altitude'], comparison: '' };
+  const layout = { id: 'ascent', name: 'Ascent', columns: [{ key: 'altitude', unit: 'ft' }], events: { to: 'APOGEE' } };
+  try {
+    act(() => { firstTab.editPrefs(latest => ({ ...latest, flightPlots: [plot], flightExportLayouts: [layout],
+      flightExportLayoutId: layout.id, units: { ...latest.units, altitude: 'ft' } })); });
+    act(() => { seen.editPrefs(latest => ({ ...latest, daylight: true, units: { ...latest.units, distance: 'km' } })); });
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toMatchObject({
+      daylight: true, flightPlots: [plot], flightExportLayouts: [layout], flightExportLayoutId: layout.id,
+      units: { altitude: 'ft', distance: 'km' },
+    });
+  } finally { act(() => firstRoot.unmount()); }
+});
+
 describe('row 140 sticky workspace preference', () => {
   it.each([undefined, {}, { stickyWorkspaceBar: 'true' }, { stickyWorkspaceBar: 1 }])('defaults off for a missing or invalid stored choice: %j', stored => {
     if (stored) localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
@@ -40,7 +72,7 @@ describe('row 140 sticky workspace preference', () => {
   it.each([true, false])('persists %s across remounts', value => {
     mount();
     expect(seen.prefs.stickyWorkspaceBar).toBe(false);
-    act(() => seen.setPrefs({ ...seen.prefs, stickyWorkspaceBar: value }));
+    act(() => { seen.editPrefs(latest => ({ ...latest, stickyWorkspaceBar: value })); });
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).stickyWorkspaceBar).toBe(value);
     act(() => root.unmount());
     root = createRoot(host);
@@ -66,7 +98,7 @@ describe('F150 compact phone preference', () => {
   });
   it.each([false, true])('round trips the additional boolean %s', compactWorkspaceBar => {
     mount();
-    act(() => seen.setPrefs({ ...seen.prefs, stickyWorkspaceBar: true, compactWorkspaceBar }));
+    act(() => { seen.editPrefs(latest => ({ ...latest, stickyWorkspaceBar: true, compactWorkspaceBar })); });
     act(() => root.unmount());
     root = createRoot(host);
     mount();
@@ -79,7 +111,7 @@ describe('N032 altitude preference migration', () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ units: { distance } }));
     mount();
     expect(seen.prefs.units).toMatchObject({ distance, altitude: distance });
-    act(() => seen.setPrefs({ ...seen.prefs, units: { ...seen.prefs.units, distance: distance === 'km' ? 'm' : 'km' } }));
+    act(() => { seen.editPrefs(latest => ({ ...latest, units: { ...latest.units, distance: distance === 'km' ? 'm' : 'km' } })); });
     act(() => root.unmount());
     root = createRoot(host);
     mount();
@@ -116,7 +148,7 @@ it('N038/N058 validates viewer choices and preserves a saved layout across remou
   const mainPreferences = { flightAdvisories: { maxMach: 0.8 }, configurationSort: 'motor', fieldPrecision: 4,
     grid2d: false, rulerReference2d: 'offset', rulerOffset2dM: -0.0254, rulerReversed2d: true };
   expect(seen.prefs).toMatchObject(mainPreferences);
-  act(() => seen.setPrefs({ ...seen.prefs, flightExportLayoutId: 'ascent' }));
+  act(() => { seen.editPrefs(latest => ({ ...latest, flightExportLayoutId: 'ascent' })); });
   act(() => root.unmount());
   root = createRoot(host);
   mount();
@@ -173,7 +205,7 @@ describe('storage hardening: result tiles', () => {
       weatherSearch: 'Private weather place', latitude: 61.234 }));
     mount();
     expect(sessionDebugLog.text()).toContain('"configurationSort":"name"');
-    act(() => seen.setPrefs({ ...seen.prefs, configurationSort: 'motor' }));
+    act(() => { seen.editPrefs(latest => ({ ...latest, configurationSort: 'motor' })); });
     expect(sessionDebugLog.text()).toContain('"configurationSort":"motor"');
     expect(sessionDebugLog.text()).not.toContain('Private');
     expect(sessionDebugLog.text()).not.toContain('61.234');
@@ -224,9 +256,9 @@ describe('storage hardening: result tiles', () => {
 
   it('W2-UI retains and persists display settings across remounts', () => {
     mount();
-    act(() => seen.setPrefs({ ...seen.prefs, walls2d: true, configurationSort: 'motor',
+    act(() => { seen.editPrefs(latest => ({ ...latest, walls2d: true, configurationSort: 'motor',
       flightAdvisories: { maxMach: 0.8 }, fieldPrecision: 4, grid2d: false,
-      rulerReference2d: 'offset', rulerOffset2dM: -0.0254, rulerReversed2d: true }));
+      rulerReference2d: 'offset', rulerOffset2dM: -0.0254, rulerReversed2d: true })); });
     act(() => root.unmount());
     root = createRoot(host);
     mount();
@@ -346,7 +378,7 @@ describe('the printer preference round-trips', () => {
 
   it('stores metres and reads metres back', () => {
     mount();
-    act(() => seen.setPrefs({ ...seen.prefs, printer: printerFromPreset('prusa-mk4s')! }));
+    act(() => { seen.editPrefs(latest => ({ ...latest, printer: printerFromPreset('prusa-mk4s')! })); });
     // Persisted as metres — the millimetres a slicer quotes exist only in the
     // preset table and in display strings.
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY)!) as Preferences;
@@ -361,8 +393,8 @@ describe('the printer preference round-trips', () => {
 
   it('clearing the printer leaves nothing behind', () => {
     mount();
-    act(() => seen.setPrefs({ ...seen.prefs, printer: printerFromPreset('bambu-h2d')! }));
-    act(() => seen.setPrefs({ ...seen.prefs, printer: undefined }));
+    act(() => { seen.editPrefs(latest => ({ ...latest, printer: printerFromPreset('bambu-h2d')! })); });
+    act(() => { seen.editPrefs(latest => ({ ...latest, printer: undefined })); });
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).printer).toBeUndefined();
     act(() => root.unmount());
     root = createRoot(host);

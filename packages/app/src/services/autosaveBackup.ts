@@ -4,6 +4,7 @@ import { loadExMotorIdentities } from './exMotors.js';
 import { safeName } from './fileName.js';
 import { orkMotorSet, type OrkMotorSetInput } from './orkExportMotors.js';
 import { autoDelaySaveNote, exportOrk, ORK_MACH_ALT_LOSS, type OrkExportMotor, type OrkMotorRef } from './orkFile.js';
+import { preserveImportedFlightSummaries } from './orkFlightData.js';
 import { flushSession, heldSession, peekSession, sessionPayload, type SessionState } from './session.js';
 import { noteFlags } from './importNotes.js';
 import { stableJson } from './dirtyState.js';
@@ -33,8 +34,8 @@ const DELAY_CLAMP = 'I11.negative-delay';
  * is what just failed. Its motors go through the mapping App's Save uses
  * (services/orkExportMotors.ts), which imports nothing of App's: it kept a
  * copy of its own until audit 2026-09-30 (item 23), and the copy drifted.
- * What it leaves out: the stored runs' <flightdata> (the runs themselves stay
- * in this browser). If the design cannot be written as an .ork at all — the
+ * File-owned summaries for surviving configurations travel as historical
+ * results. Saved browser runs stay in this browser. If the design cannot be written as an .ork at all — the
  * writer may be what threw — the autosave's own bytes are handed over as JSON
  * instead, so nothing the browser holds is ever withheld.
  */
@@ -48,6 +49,8 @@ export interface AutosaveFile {
   description: string;
   /** False when the .ork could not be built and this is the raw autosave. */
   ork: boolean;
+  /** Whether the app's component limit permits reopening the exported design. */
+  reopenable?: boolean;
   notes: string[];
 }
 
@@ -75,7 +78,7 @@ function motorSet(
 }
 
 /** The stored session as an .ork document. Throws whatever the writer throws. */
-export function autosaveToOrk(s: SessionState): { xml: string; notes: string[] } {
+export function autosaveToOrk(s: SessionState): { xml: string; notes: string[]; reopenable: boolean } {
   const stamped = s.flownAutoDelayHardwareKey === autoDelayHardwareKey(s);
   const weighed = [s.mountMotors, ...s.savedConfigs?.map(c => c.motors) ?? [],
     s.unmatchedRefs, ...s.savedConfigs?.map(c => c.unmatchedRefs) ?? []]
@@ -117,6 +120,7 @@ export function autosaveToOrk(s: SessionState): { xml: string; notes: string[] }
   const notes = [...new Set([...clamps, ...[...Object.values(motors), ...(configs ?? [])
     .filter(c => c.id !== s.activeConfigId).flatMap(c => Object.values(c.motors))]
     .map(m => autoDelaySaveNote(m, '.ork', 'recovery')).filter((n): n is string => n !== null)])];
+  if (restored.refused) notes.push('This design exceeds the app’s expanded component limit and cannot be opened here. Keep the file for recovery or attach it to a bug report.');
   let omitted = false;
   if (s.fileMachAlt?.length) notes.push(ORK_MACH_ALT_LOSS);
   const xml = exportOrk({
@@ -133,12 +137,13 @@ export function autosaveToOrk(s: SessionState): { xml: string; notes: string[] }
     motors,
     launch: s.launch,
     configs,
+    flightData: preserveImportedFlightSummaries(s.importedDocument, configs),
     activeConfigId: s.activeConfigId ?? null,
     workingOverrides: s.detachedOverrides,
     ...(s.measured ? { measured: s.measured } : {}),
   });
   if (omitted) throw new Error('The recovery .ork would omit a motor; keep the complete raw autosave.');
-  return { xml, notes };
+  return { xml, notes, reopenable: !restored.refused && !noteFlags(notes).some(note => note.kind === 'I03.part-limit') };
 }
 
 /**
@@ -164,11 +169,12 @@ export function autosavedDesignFile(): AutosaveFile | null {
     // tab's write this tab's own, which "Start fresh" would then delete.
     const s: SessionState | null = held ? { ...held, savedAt: Date.now() } : peekSession();
     if (s) {
-      const { xml, notes } = autosaveToOrk(s);
+      const { xml, notes, reopenable } = autosaveToOrk(s);
       return {
         name: `${safeName(s.tree.name ?? 'rocket')}-autosave.ork`,
         data: xml,
         notes,
+        reopenable,
         mime: 'application/octet-stream',
         extension: '.ork',
         description: 'OpenRocket design',

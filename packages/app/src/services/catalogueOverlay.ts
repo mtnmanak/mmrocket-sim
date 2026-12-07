@@ -5,7 +5,7 @@ import {
 } from './motorDb.js';
 import { baseDesignation } from './motorMatch.js';
 import { NetError } from './net.js';
-import { validCatalogueDate } from './thrustcurve.js';
+import { bundleHasCurve, validCatalogueDate } from './thrustcurve.js';
 import {
   CatalogueError, MOTORS_MAX_BYTES, fetchCatalogueFile, fetchCatalogueManifest, isThrustcurvePull, readSnapshotRef, validSnapshotRef,
   type CatalogueSnapshotRef, type ManifestSnapshot,
@@ -41,6 +41,25 @@ import { MAX_STATED_MASS_KG } from '../tree/schema.js';
 
 export const OVERLAY_KEY = 'online-openrocket.motor-catalogue-overlay.v1';
 const CHECK_KEY = 'online-openrocket.motor-catalogue-check.v1';
+const CHECK_FAILURE_KEY = 'online-openrocket.motor-catalogue-check-failure.v1';
+const AUTO_RETRY_MS = 15 * 60 * 1000;
+
+export function catalogueFailureRecent(now: number): boolean {
+  try {
+    const raw = localStorage.getItem(CHECK_FAILURE_KEY);
+    const elapsed = now - Number(raw);
+    return raw !== null && elapsed >= 0 && elapsed < AUTO_RETRY_MS;
+  } catch { return false; }
+}
+
+export function recordCatalogueFailure(at: number): void {
+  try { localStorage.setItem(CHECK_FAILURE_KEY, String(at)); }
+  catch { /* The next load can retry if storage is unavailable. */ }
+}
+
+function clearCatalogueFailure(): void {
+  try { localStorage.removeItem(CHECK_FAILURE_KEY); } catch { /* Storage may be blocked. */ }
+}
 
 /** Small reload throttle, independent of whether the full overlay fits. */
 export function loadCatalogueCheck(): Pick<CatalogueOverlay, 'fetchedAt'> | null {
@@ -274,11 +293,11 @@ function rescreen(o: CatalogueOverlay): CatalogueOverlay {
   if (carried !== undefined) {
     if (!object(carried)) repaired = true;
     else {
-      for (const m of added) {
-        if (!Object.hasOwn(carried, m.motorId)) continue;
-        const raw = carried[m.motorId];
+      const knownIds = new Set([...MOTOR_DB, ...added].map(m => m.motorId));
+      for (const [id, raw] of Object.entries(carried)) {
+        if (!knownIds.has(id)) continue;
         const source = readSnapshotRef(raw);
-        if (source && source.generated >= MOTOR_DB_DATE) sources.set(m.motorId, source);
+        if (source && source.generated >= MOTOR_DB_DATE) sources.set(id, source);
         if (source !== raw) repaired = true;
       }
       if (sources.size !== Object.keys(carried).length) repaired = true;
@@ -313,12 +332,13 @@ export function loadStoredOverlay(): CatalogueOverlay | null {
 
 let unstoredOverlay: CatalogueOverlay | null = null;
 
-function overlayForCheck(): CatalogueOverlay | null {
+function overlayForCheck(stored = loadStoredOverlay()): CatalogueOverlay | null {
   const live = getCatalogueOverlay();
-  return live && live === unstoredOverlay ? live : loadStoredOverlay();
+  return live && live === unstoredOverlay ? live : stored;
 }
 
 function storeOverlay(o: CatalogueOverlay): boolean {
+  clearCatalogueFailure();
   try {
     localStorage.setItem(CHECK_KEY, JSON.stringify({ baseGenerated: o.baseGenerated,
       fetchedAt: o.fetchedAt, snapshotId: o.snapshot?.id ?? null }));
@@ -347,6 +367,7 @@ export function discardCatalogueOverlay(): void {
   unstoredOverlay = null;
   try { localStorage.removeItem(OVERLAY_KEY); } catch { /* nothing to remove */ }
   try { localStorage.removeItem(CHECK_KEY); } catch { /* nothing to remove */ }
+  clearCatalogueFailure();
   setCatalogueOverlay(null);
 }
 
@@ -366,11 +387,30 @@ export interface CheckOptions {
  * aborts the one before it; Discard takes one too. A check whose generation is
  * no longer the latest installs and stores nothing — so an automatic check's
  * result cannot land after the user pressed Discard and silently undo it, and
- * the button's own check supersedes an automatic one still running. Two tabs
- * are not coordinated: each may download once, and the last write wins.
+ * the button's own check supersedes an automatic one still running. Tabs
+ * can download in parallel, then check shared storage when committing.
  */
 let generation = 0;
 let running: AbortController | null = null;
+
+const snapshotKey = (ref: CatalogueSnapshotRef | undefined): string =>
+  ref ? `${ref.id}:${ref.motorsSha256}:${ref.curves.sha256}` : '';
+
+/** Snapshot IDs are a date and, for a same-day publication, a decimal edition. */
+function comparePublications(a: CatalogueSnapshotRef, b: CatalogueSnapshotRef): number {
+  const aEdition = a.id.slice(11) || '1';
+  const bEdition = b.id.slice(11) || '1';
+  return a.id.slice(0, 10).localeCompare(b.id.slice(0, 10))
+    || aEdition.length - bEdition.length || aEdition.localeCompare(bEdition);
+}
+
+function snapshotRef(entry: ManifestSnapshot): CatalogueSnapshotRef {
+  return {
+    id: entry.id, generated: entry.motors.generated, motorsSha256: entry.motors.sha256,
+    ...(entry.checkedAt ? { checkedAt: entry.checkedAt, checkedRunId: entry.checkedRunId } : {}),
+    curves: { path: entry.curves.path, bytes: entry.curves.bytes, sha256: entry.curves.sha256 },
+  };
+}
 
 function supersedeRunningCheck(): number {
   generation++;
@@ -434,9 +474,9 @@ async function readSnapshotMotors(current: ManifestSnapshot, opts: { signal: Abo
 }
 
 /**
- * The check. Reads the manifest, then — only when the snapshot has moved —
- * its motors file; screens, diffs against the SHIPPED catalogue, persists,
- * installs. Returns the overlay it installed (or the one it kept, when the
+ * The check reads the manifest, then the motors file when the snapshot has
+ * moved or an older overlay needs provenance repaired. It screens, diffs against
+ * the shipped catalogue, persists and installs. It returns the overlay it installed (or the one it kept, when the
  * last check was recent and `force` is not set — `skipped` says so).
  * A failed check installs nothing and leaves storage as it was.
  */
@@ -448,7 +488,8 @@ export async function checkForCatalogueUpdates(
   silent: string[];
 }> {
   const now = opts.now ?? Date.now;
-  const recent = overlayForCheck();
+  const startingSnapshot = loadStoredOverlay();
+  const recent = overlayForCheck(startingSnapshot);
   if (recent && !opts.force && checkedRecently(recent, now())) {
     setCatalogueOverlay(recent);
     return { overlay: recent, skipped: 'recent', stored: recent !== unstoredOverlay, silent: [] };
@@ -463,25 +504,66 @@ export async function checkForCatalogueUpdates(
   /** Nothing is installed or stored once a newer check or a Discard has started. */
   const current = (): void => { if (mine !== generation || ctrl.signal.aborted) throw stopped(); };
   try {
-    let manifest: ManifestSnapshot;
+    let manifest: Awaited<ReturnType<typeof fetchCatalogueManifest>>;
     try {
       manifest = await fetchCatalogueManifest(io);
     } catch (err) { throw checkFailure(err, ctrl.signal); }
     current();
     // Read storage again: the overlay may have changed while the manifest was in flight.
     const previous = overlayForCheck();
-    const snapshot: CatalogueSnapshotRef = {
-      id: manifest.id, generated: manifest.motors.generated, motorsSha256: manifest.motors.sha256,
-      ...(manifest.checkedAt ? { checkedAt: manifest.checkedAt, checkedRunId: manifest.checkedRunId } : {}),
-      curves: { path: manifest.curves.path, bytes: manifest.curves.bytes, sha256: manifest.curves.sha256 },
-    };
-    const install = (overlay: CatalogueOverlay, silent: string[] = []) => {
-      current();
-      const stored = storeOverlay(overlay);
-      setCatalogueOverlay(overlay);
-      return { overlay, skipped: null, stored, silent: silent.map(maker => noteField(maker)) };
+    const snapshot = snapshotRef(manifest);
+    const install = async (build: (base: CatalogueOverlay | null) => [CatalogueOverlay, string[]?]) => {
+      const commit = () => {
+        current();
+        const latest = loadStoredOverlay();
+        const latestSnapshot = latest?.snapshot;
+        const startingRef = startingSnapshot?.snapshot;
+        const moved = snapshotKey(latestSnapshot) !== snapshotKey(startingRef);
+        // A check which starts after the stored publication can follow a
+        // deliberate server rollback. While a check is in flight, preserve
+        // another tab's rollback or its publication if at least as recent.
+        if (latest && latestSnapshot && moved
+          && (comparePublications(snapshot, latestSnapshot) <= 0
+            || (startingRef && comparePublications(latestSnapshot, startingRef) < 0))) {
+          unstoredOverlay = null;
+          setCatalogueOverlay(latest);
+          return { overlay: latest, skipped: null, stored: true, silent: [] };
+        }
+        const samePublication = latest && snapshotKey(latestSnapshot) === snapshotKey(previous?.snapshot);
+        const [overlay, silent = []] = build(moved || samePublication ? latest : previous);
+        const stored = storeOverlay(overlay);
+        setCatalogueOverlay(overlay);
+        return { overlay, skipped: null, stored, silent: silent.map(maker => noteField(maker)) };
+      };
+      // With Web Locks the storage comparison and write are one cross-tab
+      // operation. If the browser cannot grant a lock, keep the late read.
+      let entered = false;
+      try {
+        const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+        if (locks) return await locks.request(OVERLAY_KEY, { signal: ctrl.signal }, () => {
+          entered = true;
+          return commit();
+        });
+      } catch (err) {
+        // An aborted check or an error from commit itself must never replay it.
+        if (entered || ctrl.signal.aborted) throw checkFailure(err, ctrl.signal);
+      }
+      return commit();
     };
     const checkedAt = new Date(now()).toISOString();
+    const recover = async (overlay: CatalogueOverlay, live?: MotorDbEntry[]) => {
+      const predecessor = manifest.predecessor;
+      if (overlay.carriedShippedCurveSourcesChecked || !predecessor || predecessor.motors.generated < MOTOR_DB_DATE) return undefined;
+      const source = snapshotRef(predecessor);
+      if (comparePublications(source, snapshot) >= 0) return undefined;
+      try {
+        return await recoverShippedCurveSources(overlay, manifest, predecessor, source, io, live);
+      } catch {
+        // Older file integrity or availability does not invalidate this publication.
+        current();
+        return undefined;
+      }
+    };
     // A snapshot OLDER than the shipped catalogue (a release built from a
     // refresh that was never published): this build already knows better.
     // Download nothing and remove nothing; record the check, so the throttle
@@ -494,26 +576,46 @@ export async function checkForCatalogueUpdates(
     // older is kept, with the rows it gave (113-9c); otherwise the field is
     // left out — rescreen reads a present `snapshot: undefined` as a bad one.
     if (manifest.motors.generated < MOTOR_DB_DATE) {
-      const { snapshot: kept, ...rows } = previous ?? { baseGenerated: MOTOR_DB_DATE, added: [], changed: [], removed: [], rejected: [] };
-      return install({
-        ...rows, fetchedAt: checkedAt, liveCount: manifest.motors.count,
-        ...(validSnapshotRef(kept) && kept.generated >= MOTOR_DB_DATE ? { snapshot: kept } : {}),
+      return await install(base => {
+        const { snapshot: kept, ...rows } = base ?? { baseGenerated: MOTOR_DB_DATE, added: [], changed: [], removed: [], rejected: [] };
+        return [{ ...rows, fetchedAt: checkedAt, liveCount: manifest.motors.count,
+          ...(validSnapshotRef(kept) && kept.generated >= MOTOR_DB_DATE ? { snapshot: kept } : {}) }];
       });
     }
-    // The same snapshot as last time: nothing to download, and nothing changes
-    // but the date the throttle runs from.
+    // The same snapshot normally only refreshes the date the throttle runs from.
     if (previous?.snapshot?.id === snapshot.id && previous.snapshot.motorsSha256 === snapshot.motorsSha256) {
-      return install({ ...previous, fetchedAt: checkedAt, snapshot });
+      const recovered = await recover(previous);
+      return await install(base => {
+        const latest = base && snapshotKey(base.snapshot) === snapshotKey(previous.snapshot) ? base : previous;
+        const carried = { ...recovered, ...previous.carriedCurveSnapshots, ...latest.carriedCurveSnapshots };
+        return [{ ...latest, fetchedAt: checkedAt, snapshot,
+          ...(Object.keys(carried).length && { carriedCurveSnapshots: carried }),
+          ...((recovered || previous.carriedShippedCurveSourcesChecked) && { carriedShippedCurveSourcesChecked: true }),
+        }];
+      });
     }
     // The snapshot IS the shipped catalogue (owner 113-9e): its rows, projected
     // and corrected, are MOTOR_DB, so the download would diff to exactly this.
-    if (bundleIsSnapshot(manifest)) return install(...overlayFrom(MOTOR_DB, previous, checkedAt, snapshot));
+    if (bundleIsSnapshot(manifest)) return await install(base => overlayFrom(MOTOR_DB, base, checkedAt, snapshot));
     let live: MotorDbEntry[];
     try {
       live = await readSnapshotMotors(manifest, io);
     } catch (err) { throw checkFailure(err, ctrl.signal); }
     current();
-    return install(...overlayFrom(live, previous, checkedAt, snapshot));
+    // A first install can reach a silent maker before this browser knows any
+    // curve sources. Verify the predecessor now so the first curve load works.
+    const firstInstall = previous?.snapshot ? undefined : overlayFrom(live, previous, checkedAt, snapshot);
+    const recovered = firstInstall && await recover(firstInstall[0], live);
+    return await install(base => {
+      // The commit re-reads storage, so an unchanged stored overlay arrives as
+      // an equal, separately parsed copy: compare content, not identity (W3E r3).
+      const unchanged = base === previous || (base !== null && previous !== null
+        && JSON.stringify(base) === JSON.stringify(previous));
+      if (!firstInstall || !unchanged) return overlayFrom(live, base, checkedAt, snapshot);
+      const [overlay, silent] = firstInstall;
+      return [recovered ? { ...overlay, carriedCurveSnapshots: { ...recovered, ...overlay.carriedCurveSnapshots },
+        carriedShippedCurveSourcesChecked: true } : overlay, silent];
+    });
   } finally {
     opts.signal?.removeEventListener('abort', relay);
     if (running === ctrl) running = null;
@@ -529,6 +631,29 @@ function bundleIsSnapshot(manifest: ManifestSnapshot): boolean {
   const bundled = bundledSnapshot();
   return bundled !== null && manifest.motors.sha256 === bundled.motorsSha256
     && manifest.curves.sha256 === bundled.curvesSha256 && manifest.motors.count === MOTOR_DB.length;
+}
+
+/** Recover only rows a verified predecessor actually listed with the same catalogue data. */
+async function recoverShippedCurveSources(overlay: CatalogueOverlay, current: ManifestSnapshot,
+  predecessor: ManifestSnapshot, source: CatalogueSnapshotRef, io: Parameters<typeof readSnapshotMotors>[1],
+  currentRows?: MotorDbEntry[],
+): Promise<CatalogueOverlay['carriedCurveSnapshots']> {
+  const [live, earlier] = await Promise.all([currentRows ?? readSnapshotMotors(current, io), readSnapshotMotors(predecessor, io)]);
+  const answered = new Set(live.map(m => m.manufacturerAbbrev));
+  const listed = new Set(live.map(m => m.motorId));
+  const removed = new Set(overlay.removed);
+  const changed = new Map(overlay.changed.map(c => [c.motorId, c.after]));
+  const priorRows = new Map(earlier.map(m => [m.motorId, m]));
+  const candidates = MOTOR_DB.map(m => changed.get(m.motorId) ?? m).filter(m => {
+    const id = m.motorId;
+    const prior = priorRows.get(id);
+    return prior && !answered.has(m.manufacturerAbbrev) && !listed.has(id) && !removed.has(id)
+      && !Object.hasOwn(overlay.carriedCurveSnapshots ?? {}, id)
+      && CATALOGUE_FIELDS.every(f => same(f, field(m, f), field(prior, f)));
+  });
+  const bundled = await Promise.all(candidates.map(m => bundleHasCurve(m.motorId)));
+  if (bundled.includes(null)) return undefined;
+  return Object.fromEntries(candidates.filter((_, i) => bundled[i] === false).map(m => [m.motorId, source]));
 }
 
 /** The diff of `live` against the shipped catalogue, screened, with what a previous check learned carried forward. */
@@ -562,17 +687,23 @@ function overlayFrom(live: MotorDbEntry[], previous: CatalogueOverlay | null, fe
   const answered = new Set(live.map((m) => m.manufacturerAbbrev));
   const shippedMaker = new Map(MOTOR_DB.map((m) => [m.motorId, m.manufacturerAbbrev]));
   const silent = new Set<string>();
+  const carriedSources = new Map<string, CatalogueSnapshotRef>();
+  const keepCurveSource = (id: string) => {
+    const carried = previous?.carriedCurveSnapshots;
+    const source = carried && Object.hasOwn(carried, id) ? carried[id] : previous?.snapshot;
+    if (source && source.generated >= MOTOR_DB_DATE) carriedSources.set(id, source);
+  };
   const removed = d.removed.filter((id) => {
     const maker = shippedMaker.get(id) ?? '';
     if (answered.has(maker)) return true;
     silent.add(maker);
+    keepCurveSource(id);
     return previous?.removed.includes(id) ?? false;
   });
   const resolved = new Set([...live.map(m => m.motorId), ...removed]);
   // An empty maker response also keeps motors learned by an earlier check.
   const acceptedNewIds = new Set(added.map(m => m.motorId));
   const listedIds = new Set(live.map(m => m.motorId));
-  const carriedSources = new Map<string, CatalogueSnapshotRef>();
   for (const m of previous?.added ?? []) if (!acceptedNewIds.has(m.motorId)) {
     if (answered.has(m.manufacturerAbbrev)) {
       if (!listedIds.has(m.motorId)) removed.push(m.motorId);
@@ -581,9 +712,7 @@ function overlayFrom(live: MotorDbEntry[], previous: CatalogueOverlay | null, fe
       if (previous?.removed.includes(m.motorId)) removed.push(m.motorId);
     }
     added.push(m);
-    const carried = previous?.carriedCurveSnapshots;
-    const source = carried && Object.hasOwn(carried, m.motorId) ? carried[m.motorId] : previous?.snapshot;
-    if (source && source.generated >= MOTOR_DB_DATE) carriedSources.set(m.motorId, source);
+    keepCurveSource(m.motorId);
   }
   for (const c of previous?.changed ?? []) if (!resolved.has(c.motorId) && !answered.has(c.after.manufacturerAbbrev)) {
     silent.add(c.after.manufacturerAbbrev);
@@ -598,6 +727,7 @@ function overlayFrom(live: MotorDbEntry[], previous: CatalogueOverlay | null, fe
     removed,
     rejected,
     snapshot,
+    ...((!silent.size || previous?.carriedShippedCurveSourcesChecked) && { carriedShippedCurveSourcesChecked: true }),
     ...(carriedSources.size ? { carriedCurveSnapshots: Object.fromEntries(carriedSources) } : {}),
   };
   return [overlay, [...silent]];

@@ -272,6 +272,97 @@ it('S7c-b2 retains previous additions and changes when their maker is silent on 
   expect(loadStoredOverlay()?.added.map(m => m.motorId)).toContain(added.motorId);
 });
 
+it('keeps a newer snapshot committed by another tab during its download, and accepts a later rollback', async () => {
+  const older = await publication(daysAfter(MOTOR_DB_DATE, 1), [...MOTOR_DB, row({ motorId: 'older-tab' })]);
+  const newer = await publication(daysAfter(MOTOR_DB_DATE, 2), [...MOTOR_DB, row({ motorId: 'newer-tab' })]);
+  const installed = { baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length + 1,
+    added: [row({ motorId: 'newer-tab' })], changed: [], removed: [], rejected: [],
+    snapshot: { id: newer.id, generated: newer.generated, motorsSha256: newer.entry.motors.sha256, curves: newer.entry.curves } };
+  const slow = catalogueFetch(manifestOf(older), [older], {
+    [older.entry.motors.path]: () => {
+      // A different page has its own module state but writes the same storage.
+      localStorage.setItem(OVERLAY_KEY, JSON.stringify(installed));
+      return new Response(older.motorsBytes as Uint8Array<ArrayBuffer>);
+    },
+  });
+  const kept = await checkForCatalogueUpdates({ force: true, fetchImpl: slow });
+  expect(kept.overlay.snapshot?.id).toBe(newer.id);
+  expect(loadStoredOverlay()?.snapshot?.id).toBe(newer.id);
+  const rolledBack = await checkForCatalogueUpdates({ force: true, fetchImpl: catalogueFetch(manifestOf(older, [newer]), [older]) });
+  expect(rolledBack.overlay.snapshot?.id).toBe(older.id);
+  expect(loadStoredOverlay()?.snapshot?.id).toBe(older.id);
+});
+
+it('commits a newer same-day edition under the cross-tab lock and carries the latest silent-maker rows', async () => {
+  const generated = daysAfter(MOTOR_DB_DATE, 1);
+  const carried = row({ motorId: 'silent-tab', manufacturerAbbrev: 'Test silent maker' });
+  const nine = await publication(`${generated}.9`, [...MOTOR_DB, carried]);
+  const ten = await publication(`${generated}.10`, MOTOR_DB);
+  const request = vi.fn(async (_name: string, _options: LockOptions, commit: () => unknown) => {
+    localStorage.setItem(OVERLAY_KEY, JSON.stringify({
+      baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length + 1,
+      added: [carried], changed: [], removed: [], rejected: [],
+      snapshot: { id: nine.id, generated, motorsSha256: nine.entry.motors.sha256, curves: nine.entry.curves },
+    }));
+    return commit();
+  });
+  vi.stubGlobal('navigator', { onLine: true, locks: { request } });
+  try {
+    const newer = await checkForCatalogueUpdates({ force: true, fetchImpl: catalogueFetch(manifestOf(ten), [ten]) });
+    expect(request).toHaveBeenCalledWith(OVERLAY_KEY, { signal: expect.any(AbortSignal) }, expect.any(Function));
+    expect(newer.overlay.snapshot?.id).toBe(ten.id);
+    expect(newer.overlay.added).toContainEqual(carried);
+    expect(loadStoredOverlay()?.carriedCurveSnapshots?.[carried.motorId]?.id).toBe(nine.id);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('keeps another tab’s same-publication curve repair when the slow check cannot read the predecessor', async () => {
+  const motor = MOTOR_DB[0]!;
+  const first = await publication(daysAfter(MOTOR_DB_DATE, 1), MOTOR_DB);
+  const silent = MOTOR_DB.filter(m => m.manufacturerAbbrev !== motor.manufacturerAbbrev);
+  const next = await publication(daysAfter(MOTOR_DB_DATE, 2), silent);
+  const ref = (p: Publication) => {
+    const { path, bytes, sha256 } = p.entry.curves;
+    return { id: p.id, generated: p.generated, motorsSha256: p.entry.motors.sha256, curves: { path, bytes, sha256 } };
+  };
+  const initial = { baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(), liveCount: silent.length,
+    added: [], changed: [], removed: [], rejected: [], snapshot: ref(next) };
+  localStorage.setItem(OVERLAY_KEY, JSON.stringify(initial));
+  const repaired = { carriedShippedCurveSourcesChecked: true, carriedCurveSnapshots: { [motor.motorId]: ref(first) } };
+  const request = vi.fn(async (_name: string, _options: LockOptions, commit: () => unknown) => {
+    localStorage.setItem(OVERLAY_KEY, JSON.stringify({ ...initial, ...repaired }));
+    return commit();
+  });
+  const fetcher = catalogueFetch(manifestOf(next, [first]), [first, next], {
+    [first.entry.motors.path]: () => new Response(null, { status: 503 }),
+  });
+  vi.stubGlobal('navigator', { onLine: true, locks: { request } });
+  try {
+    const result = await checkForCatalogueUpdates({ force: true, fetchImpl: fetcher });
+    expect(fetcher.seen.map(r => r.url)).toContain(`${CATALOGUE_BASE}${first.entry.motors.path}`);
+    expect(request).toHaveBeenCalledOnce();
+    expect(result.overlay).toMatchObject(repaired);
+    expect(loadStoredOverlay()).toMatchObject(repaired);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it.each(['missing', 'rejected'] as const)('installs an in-memory live catalogue when Web Locks is %s', async support => {
+  const liveRow = row({ motorId: 'live-without-lock' });
+  const pub = await publication(daysAfter(MOTOR_DB_DATE, 1), [...MOTOR_DB, liveRow]);
+  const request = vi.fn().mockRejectedValue(new DOMException('Site data is blocked', 'SecurityError'));
+  vi.stubGlobal('navigator', support === 'missing' ? {} : { locks: { request } });
+  const storageWrite = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+    throw new DOMException('Site data is blocked', 'SecurityError');
+  });
+  try {
+    const result = await checkForCatalogueUpdates({ force: true, fetchImpl: catalogueFetch(manifestOf(pub), [pub]) });
+    expect(result.stored).toBe(false);
+    expect(getCatalogue()).toContainEqual(liveRow);
+    expect(loadStoredOverlay()).toBeNull();
+    expect(request).toHaveBeenCalledTimes(support === 'rejected' ? 1 : 0);
+  } finally { storageWrite.mockRestore(); vi.unstubAllGlobals(); }
+});
+
 it.each(['added', 'changed'] as const)('fresh same-ID results supersede a silent maker previous %s row', async kind => {
   const before = MOTOR_DB[0]!;
   const previous = kind === 'added' ? row({ motorId: 'moved-maker' }) : before;

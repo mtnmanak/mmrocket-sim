@@ -403,12 +403,16 @@ export function flightDataForExport(
     }
     out[r.flightConfigId] = summaryOf(r);
   }
-  // Preserve imported historical summaries only as a fallback for a surviving
-  // configuration. They establish no design/kernel match and no Auto delays.
-  // Eligible app flights above retain precedence, regardless of history order.
-  for (const sim of input.importedDocument?.storedSimulations ?? []) {
-    if (!sim.configId || out[sim.configId]
-      || !input.savedConfigs.some((c) => c.id === sim.configId)) continue;
+  return preserveImportedFlightSummaries(input.importedDocument, input.savedConfigs, out);
+}
+
+/** Surviving file-owned summaries are historical, and any qualifying app flight takes precedence. */
+export function preserveImportedFlightSummaries(
+  document: ImportedSummaryDocument | undefined, configs: readonly { id: string }[],
+  out = lookupTable<OrkExportFlightData>({}),
+): Record<string, OrkExportFlightData> {
+  for (const sim of document?.storedSimulations ?? []) {
+    if (!sim.configId || out[sim.configId] || !configs.some((c) => c.id === sim.configId)) continue;
     out[sim.configId] = { ...sim.data, importedSummary: true };
   }
   return out;

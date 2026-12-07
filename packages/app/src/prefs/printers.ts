@@ -1,4 +1,5 @@
 import type { PrinterVolume } from '../tree/splitSolid.js';
+import { MAX_DIMENSION_M } from '../tree/schema.js';
 
 /**
  * The user's 3D printer, as a preference.
@@ -63,6 +64,10 @@ export const PRINTER_PRESETS: PrinterPreset[] = [
 export const DEFAULT_PRINT_MARGIN = 0.008;
 /** Joint clearance per side (m): 0.15 mm, an FDM-realistic slip fit. */
 export const DEFAULT_PRINT_CLEARANCE = 0.00015;
+export const MAX_PRINTER_DIMENSION_M = MAX_DIMENSION_M;
+
+const positiveDimension = (v: unknown): v is number =>
+  typeof v === 'number' && v > 0 && v <= MAX_PRINTER_DIMENSION_M;
 
 /**
  * The mm -> m boundary for build volumes. It exists once, here. Divide, never
@@ -107,12 +112,12 @@ export function printerName(p: PrinterPrefs | undefined): string {
  * opens this section must see the app behave the way it did before it existed.
  */
 export function toPrinterVolume(p: PrinterPrefs | undefined): PrinterVolume | null {
-  if (!p || !(p.x > 0) || !(p.y > 0) || !(p.z > 0)) return null;
+  if (!p || !positiveDimension(p.x) || !positiveDimension(p.y) || !positiveDimension(p.z)) return null;
   return {
     x: p.x,
     y: p.y,
     z: p.z,
-    margin: p.margin > 0 ? p.margin : DEFAULT_PRINT_MARGIN,
+    margin: positiveDimension(p.margin) ? p.margin : DEFAULT_PRINT_MARGIN,
     // STRICTLY POSITIVE, like every other value here. A user reading the hint
     // ("drop it toward 0.05 mm only if you glue with thin CA") can type 0
     // meaning "exact fit"; splitSolid then cuts every spigot at exactly the
@@ -121,8 +126,8 @@ export function toPrinterVolume(p: PrinterPrefs | undefined): PrinterVolume | nu
     // ("Joint clearance is 0.00 mm per side… Use 30-minute epoxy: it fills that
     // gap"). The cost is a multi-hour print of parts that will not assemble, so
     // 0 is treated as unset and takes the 0.15 mm default.
-    clearance: p.clearance > 0 ? p.clearance : DEFAULT_PRINT_CLEARANCE,
-    ...(p.spigot === 0 || (typeof p.spigot === 'number' && Number.isFinite(p.spigot) && p.spigot > 0) ? { spigot: p.spigot } : {}),
+    clearance: positiveDimension(p.clearance) ? p.clearance : DEFAULT_PRINT_CLEARANCE,
+    ...(p.spigot === 0 || positiveDimension(p.spigot) ? { spigot: p.spigot } : {}),
   };
 }
 
@@ -135,17 +140,15 @@ export function toPrinterVolume(p: PrinterPrefs | undefined): PrinterVolume | nu
 export function normalizePrinter(raw: unknown): PrinterPrefs | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const p = raw as Partial<PrinterPrefs>;
-  const ok = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
-  if (!ok(p.x) || !ok(p.y) || !ok(p.z)) return undefined;
+  if (!positiveDimension(p.x) || !positiveDimension(p.y) || !positiveDimension(p.z)) return undefined;
   const out: PrinterPrefs = {
     ...(p as PrinterPrefs),
     preset: typeof p.preset === 'string' ? p.preset : presetMatching(p.x, p.y, p.z),
-    margin: ok(p.margin) ? p.margin : DEFAULT_PRINT_MARGIN,
-    // `ok` — finite AND strictly positive — is the same bar x/y/z/margin clear.
+    margin: positiveDimension(p.margin) ? p.margin : DEFAULT_PRINT_MARGIN,
     // A stored zero is a joint with no allowance (see `toPrinterVolume`), so it
     // is repaired to the default rather than carried forward.
-    clearance: ok(p.clearance) ? p.clearance : DEFAULT_PRINT_CLEARANCE,
+    clearance: positiveDimension(p.clearance) ? p.clearance : DEFAULT_PRINT_CLEARANCE,
   };
-  if (out.spigot !== undefined && !ok(out.spigot) && out.spigot !== 0) delete out.spigot;
+  if (out.spigot !== undefined && !positiveDimension(out.spigot) && out.spigot !== 0) delete out.spigot;
   return out;
 }

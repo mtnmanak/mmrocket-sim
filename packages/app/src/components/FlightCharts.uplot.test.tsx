@@ -45,13 +45,13 @@ const flight = { series: {
 }, events: [], summary: {} } as unknown as FlightResult;
 
 function Preferences() {
-  const { prefs, setPrefs } = usePrefs();
+  const { editPrefs } = usePrefs();
   return <>
-    <button onClick={() => setPrefs({ ...prefs, theme: 'dark', themeExplicit: true })}>Dark</button>
-    <button onClick={() => setPrefs({ ...prefs, units: IMPERIAL_UNITS })}>Imperial</button>
-    <button onClick={() => setPrefs({ ...prefs, daylight: true })}>Sun</button>
-    <button onClick={() => setPrefs({ ...prefs, units: { ...prefs.units, pressure: 'Pa' } })}>Pa</button>
-    <button onClick={() => setPrefs({ ...prefs, units: { ...prefs.units, pressure: 'mbar' } })}>mbar</button>
+    <button onClick={() => editPrefs(latest => ({ ...latest, theme: 'dark', themeExplicit: true }))}>Dark</button>
+    <button onClick={() => editPrefs(latest => ({ ...latest, units: IMPERIAL_UNITS }))}>Imperial</button>
+    <button onClick={() => editPrefs(latest => ({ ...latest, daylight: true }))}>Sun</button>
+    <button onClick={() => editPrefs(latest => ({ ...latest, units: { ...latest.units, pressure: 'Pa' } }))}>Pa</button>
+    <button onClick={() => editPrefs(latest => ({ ...latest, units: { ...latest.units, pressure: 'mbar' } }))}>mbar</button>
   </>;
 }
 async function renderCharts() {

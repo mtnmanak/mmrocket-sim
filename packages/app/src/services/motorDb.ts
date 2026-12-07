@@ -62,7 +62,7 @@ export interface CatalogueChange {
  * BROWSER only — motors.json is never written by the app. Since row 110
  * (2026-10-27) the newer catalogue is the curated snapshot at
  * catalogue.mountainmanrockets.com (catalogueClient.ts), checked by itself on
- * load six hours after a successful check (failed checks retry on next load),
+ * load six hours after a successful check or 15 minutes after a failed automatic check,
  * and on the motor browser's button; an overlay
  * stored before then came from a thrustcurve.org pull and still restores.
  *
@@ -95,8 +95,10 @@ export interface CatalogueOverlay {
    * through it. Re-validated on every restore (catalogueOverlay.ts rescreen).
    */
   snapshot?: CatalogueSnapshotRef;
-  /** Previous curve source for each retained addition missing from the current snapshot. */
+  /** Previous curve source for retained motors missing from the current snapshot. */
   carriedCurveSnapshots?: Record<string, CatalogueSnapshotRef>;
+  /** Same-snapshot provenance reconstruction is complete for this overlay. */
+  carriedShippedCurveSourcesChecked?: true;
 }
 
 /**

@@ -15,6 +15,14 @@
 /** 'x' stands across the rocket (from the top ruler), 'y' runs along it (from the left one). */
 export type GuideAxis = 'x' | 'y';
 
+/** The ruler rectangles that accept guide presses and drops, in viewBox pixels. */
+export function guideRulerRects(w: number, h: number, gutX: number, gutY: number, rollW: number) {
+  return {
+    x: { x: gutX, y: 0, width: Math.max(0, w - gutX), height: gutY },
+    y: { x: rollW, y: gutY, width: Math.max(0, gutX - rollW), height: Math.max(0, h - gutY) },
+  };
+}
+
 export interface Guide {
   id: number;
   axis: GuideAxis;

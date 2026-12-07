@@ -635,7 +635,7 @@ describe('useNozzleFollow under the undo history', () => {
   let miniRoot: Root | null = null;
   let miniHost: HTMLElement | null = null;
   // Only the clock the history's coalescing reads; the lookups' promises run as usual.
-  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); });
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['performance'] }); });
   afterEach(() => {
     if (miniRoot) act(() => miniRoot!.unmount());
     miniHost?.remove();
@@ -673,7 +673,7 @@ describe('useNozzleFollow under the undo history', () => {
   const edit = async (m: { current: Mini }, next: (t: RocketTree) => RocketTree) => {
     await act(async () => { m.current.h.setTree(next(m.current.h.treeRef.current)); });
     await settle();
-    vi.setSystemTime(Date.now() + HISTORY_COALESCE_MS + 1);
+    vi.advanceTimersByTime(HISTORY_COALESCE_MS + 1);
   };
   const swap = async (m: { current: Mini }, motorId: string) => {
     await act(async () => { m.current.setMotor(motorId); });

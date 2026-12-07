@@ -11,6 +11,8 @@ import { createLoadedConfig, deleteConfig } from './configSync.js';
 import { orkMotorSet } from './orkExportMotors.js';
 import { runConfigurationHeading, runConfigurationLabel } from './runConfiguration.js';
 import { checkFormatLoss } from './formatLoss.js';
+import { RUN_SUMMARY_COLUMNS, summaryCell } from './runSummaryColumns.js';
+import { INITIAL_UNITS } from '../prefs/units.js';
 
 /**
  * SIX INDEPENDENT REFUSAL RULES, none of which had a test until this function
@@ -433,13 +435,20 @@ describe('flightDataForExport — the baseline qualifies', () => {
     }
   });
 
-  const file = (name: string, altitude: number) => importOrk(exportOrk({ name,
+  const file = (name: string, altitude: number, maxMach = RUN.maxMach) => importOrk(exportOrk({ name,
     tree: { name, components: [{ type: 'stage', children: [
       { type: 'bodytube', length: 0.3, outerRadius: 0.02, thickness: 0.001 },
     ] }] }, launch: DEFAULT_CONDITIONS,
     configs: [{ id: 'c1', name: 'Main', isDefault: true, motors: {} }], activeConfigId: 'c1',
-    flightData: { c1: { ...summaryOf(RUN), maxAltitude: altitude } },
+    flightData: { c1: { ...summaryOf(RUN), maxAltitude: altitude, maxMach } },
   }));
+
+  it('does not print Infinity in the Max Mach cell of an imported summary', () => {
+    const [run] = importedSummaryRuns(file('Imported', 123, 1e308));
+    expect(run?.maxMach).toBe(1e308);
+    const column = RUN_SUMMARY_COLUMNS.find(c => c.id === 'maxMach')!;
+    expect(summaryCell(column, run!, INITIAL_UNITS)).toBe('—');
+  });
 
   it('historical fallback belongs only to the opened document, never global history', () => {
     const a = file('A', 123);

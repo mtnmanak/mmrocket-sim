@@ -1685,8 +1685,8 @@ it.each([
 
 it('formats guide exit angle of attack using the current angle preference', () => {
   function SwitchUnits() {
-    const { prefs, setPrefs } = usePrefs();
-    return <button onClick={() => setPrefs({ ...prefs, units: { ...prefs.units, angle: 'rad' } })}>Use radians</button>;
+    const { editPrefs } = usePrefs();
+    return <button onClick={() => editPrefs(latest => ({ ...latest, units: { ...latest.units, angle: 'rad' } }))}>Use radians</button>;
   }
   render(<><SwitchUnits /><SimRunDetails run={{ ...run(), rodExitAoa: 0.1 }} /></>);
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
@@ -1703,8 +1703,8 @@ it('reformats saved warning quantities when the current units change', () => {
   addRuns([saved]);
   const restored = loadRuns()[0]!;
   function SwitchUnits() {
-    const { prefs, setPrefs } = usePrefs();
-    return <button onClick={() => setPrefs({ ...prefs, units: { ...prefs.units, velocity: 'ft/s' } })}>Switch warning units</button>;
+    const { editPrefs } = usePrefs();
+    return <button onClick={() => editPrefs(latest => ({ ...latest, units: { ...latest.units, velocity: 'ft/s' } }))}>Switch warning units</button>;
   }
   render(<><SwitchUnits /><SimRunDetails run={restored} /></>);
   expect(host.textContent).toContain('(30.48 m/s [100 ft/s]): “Main”');

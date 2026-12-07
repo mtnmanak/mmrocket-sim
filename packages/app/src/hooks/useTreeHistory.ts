@@ -145,7 +145,7 @@ export function useTreeHistory<T = undefined>(initial: RocketTree, options: Tree
   type Entry = { tree: RocketTree; selectedId: string | null; companion?: T };
   const history = useRef<Entry[]>([]);
   const future = useRef<Entry[]>([]);
-  const lastEditAt = useRef(0);
+  const lastEditAt = useRef<number | null>(null);
   const [, bumpHist] = useReducer((x: number) => x + 1, 0);
   const optionsRef = useRef(options);
   optionsRef.current = options;
@@ -208,8 +208,8 @@ export function useTreeHistory<T = undefined>(initial: RocketTree, options: Tree
     // — otherwise a 2 s slider drag floods the 50-entry buffer and Ctrl+Z
     // steps back a pixel at a time. (The 2D view's axial drag no longer needs
     // this: it previews locally and writes once, on release — useAxialDrag.)
-    const now = Date.now();
-    if (now - lastEditAt.current > HISTORY_COALESCE_MS) pushCapped(history.current, capture());
+    const now = performance.now();
+    if (lastEditAt.current === null || now - lastEditAt.current > HISTORY_COALESCE_MS) pushCapped(history.current, capture());
     lastEditAt.current = now;
     // EVERY user edit forks the timeline, coalesced or not. Clearing the redo
     // stack only inside the push branch would leave a stale future that a
@@ -226,7 +226,7 @@ export function useTreeHistory<T = undefined>(initial: RocketTree, options: Tree
     // Never coalesce ACROSS an undo: without this, an edit within 800 ms of
     // the last pre-undo edit skips the history push and the state the user
     // just restored becomes unrecoverable.
-    lastEditAt.current = 0;
+    lastEditAt.current = null;
     bumpHist();
     restore(prev);
   }, [capture, restore]);
@@ -238,7 +238,7 @@ export function useTreeHistory<T = undefined>(initial: RocketTree, options: Tree
     // the clock so the next real edit cannot merge into the redone state.
     // The same bug class the v0.031 no-coalesce-across-undo fix closed.
     pushCapped(history.current, capture());
-    lastEditAt.current = 0;
+    lastEditAt.current = null;
     bumpHist();
     restore(next);
   }, [capture, restore]);
@@ -254,7 +254,7 @@ export function useTreeHistory<T = undefined>(initial: RocketTree, options: Tree
     if (!allowed(next)) return;
     pushCapped(history.current, capture());
     future.current = [];
-    lastEditAt.current = 0;
+    lastEditAt.current = null;
     bumpHist();
     writeTree(next);
   }, [writeTree, capture, allowed]);
@@ -262,7 +262,7 @@ export function useTreeHistory<T = undefined>(initial: RocketTree, options: Tree
     if (next !== undefined && !allowed(next)) return;
     history.current = [];
     future.current = [];
-    lastEditAt.current = 0;
+    lastEditAt.current = null;
     bumpHist();
     if (next !== undefined) writeTree(next);
   }, [writeTree, allowed]);

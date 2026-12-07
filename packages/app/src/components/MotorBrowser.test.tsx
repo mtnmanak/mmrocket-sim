@@ -1070,10 +1070,11 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
   };
   const checkButton = (h: Harness) => h.host.querySelector<HTMLButtonElement>('button[aria-label="Check the motor catalogue for newer motors"]')!;
 
-  it('explains successful-check throttling and next-load retry in the check tooltip', () => {
+  it('explains the automatic check intervals and immediate manual check in the tooltip', () => {
     h = openBrowser({ mountDiameterMm: 24 });
     expect(checkButton(h).title).toContain('waits six hours after a successful check');
-    expect(checkButton(h).title).toContain('a failed check is retried on the next load');
+    expect(checkButton(h).title).toContain('15 minutes after a failed automatic check');
+    expect(checkButton(h).title).toContain('This button checks right away');
   });
 
   it('S11-10 visibly describes live catalogue updates after storage refuses the overlay', async () => {

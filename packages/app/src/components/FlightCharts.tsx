@@ -261,7 +261,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
    */
   flightRunning?: boolean;
 }) {
-  const { prefs, setPrefs } = usePrefs();
+  const { prefs, editPrefs } = usePrefs();
   const palette = useChartPalette();
   const exportLayout = prefs.flightExportLayouts?.find(l => l.id === prefs.flightExportLayoutId);
   const layoutLabels = useMemo(() => exportLayoutLabels(prefs.flightExportLayouts ?? []), [prefs.flightExportLayouts]);
@@ -440,16 +440,22 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
       <p className="flight-identity chart-comparison-note">{flightName}</p>
       {onFullSeries && <div className="comparison-controls">
         <label>Export layout <select aria-label="Export layout" value={exportLayout?.id ?? ''}
-          onChange={e => setPrefs({ ...prefs, flightExportLayoutId: e.target.value || undefined })}>
+          onChange={e => {
+            const id = e.target.value;
+            editPrefs(latest => ({ ...latest, flightExportLayoutId: latest.flightExportLayouts?.some(l => l.id === id) ? id : undefined }));
+          }}>
           <option value="">{FULL_EXPORT_LABEL}</option>
           {prefs.flightExportLayouts?.map(l => <option key={l.id} value={l.id}>{layoutLabels.get(l.id)}</option>)}
         </select></label>
-        <button className="file-btn" onClick={() => setPrefs({ ...prefs, flightExportLayoutId: undefined })}>{FULL_EXPORT_LABEL}</button>
+        <button className="file-btn" onClick={() => editPrefs(latest => ({ ...latest, flightExportLayoutId: undefined }))}>{FULL_EXPORT_LABEL}</button>
         <button className="file-btn" onClick={() => setLayoutEditor('new')}>New layout</button>
         {exportLayout && <>
           <button className="file-btn" onClick={() => setLayoutEditor('edit')}>Edit layout</button>
-          <button className="file-btn" onClick={() => setPrefs({ ...prefs, flightExportLayoutId: undefined,
-            flightExportLayouts: prefs.flightExportLayouts?.filter(l => l.id !== exportLayout.id) })}>Remove layout</button>
+          <button className="file-btn" onClick={() => editPrefs(stored => ({
+            ...stored,
+            flightExportLayoutId: stored.flightExportLayoutId === exportLayout.id ? undefined : stored.flightExportLayoutId,
+            flightExportLayouts: stored.flightExportLayouts?.filter(l => l.id !== exportLayout.id),
+          }))}>Remove layout</button>
         </>}
       </div>}
       {layoutEditor && <FlightExportLayoutDialog layout={layoutEditor === 'edit' ? exportLayout : undefined}

@@ -444,16 +444,18 @@ it.each([false, true])('S3b-3: StrictMode clears export busy after rejection=%s'
 it('S3b-2: retains plots for unrelated preferences, rebuilds for units', () => {
   const result = fakeResult();
   function Probe() {
-    const { prefs, setPrefs } = usePrefs();
+    const { editPrefs } = usePrefs();
     return <>
-      <button id="metric-pref" onClick={() => setPrefs({ ...prefs, stabilityUnit: prefs.stabilityUnit === 'cal' ? 'pct' : 'cal' })}>Metric</button>
-      <button id="unit-pref" onClick={() => setPrefs({ ...prefs, units: { ...prefs.units, altitude: prefs.units.altitude === 'm' ? 'ft' : 'm' } })}>Unit</button>
+      <button id="metric-pref" onClick={() => editPrefs(latest => ({ ...latest, stabilityUnit: latest.stabilityUnit === 'cal' ? 'pct' : 'cal' }))}>Metric</button>
+      <button id="unit-pref" onClick={() => editPrefs(latest => ({ ...latest, units: { ...latest.units, altitude: latest.units.altitude === 'm' ? 'ft' : 'm' } }))}>Unit</button>
       <FlightCharts result={result} flightName="Preference test" />
     </>;
   }
   act(() => root.render(<PrefsProvider><Probe /></PrefsProvider>));
   const canvas = host.querySelector('canvas');
   expect(canvas).not.toBeNull();
+  act(() => { host.querySelector<HTMLButtonElement>('#metric-pref')!.click(); });
+  expect(host.querySelector('canvas')).toBe(canvas);
   act(() => { host.querySelector<HTMLButtonElement>('#metric-pref')!.click(); });
   expect(host.querySelector('canvas')).toBe(canvas);
   act(() => { host.querySelector<HTMLButtonElement>('#unit-pref')!.click(); });

@@ -294,8 +294,8 @@ describe('N026 parachute preset comparisons', () => {
     const onApply = vi.fn();
     const onClose = vi.fn();
     function ChangeUnits() {
-      const { prefs, setPrefs } = usePrefs();
-      return <button onClick={() => setPrefs({ ...prefs, units: { ...prefs.units, length: 'in', mass: 'oz' } })}>
+      const { editPrefs } = usePrefs();
+      return <button onClick={() => editPrefs(latest => ({ ...latest, units: { ...latest.units, length: 'in', mass: 'oz' } }))}>
         Change units
       </button>;
     }

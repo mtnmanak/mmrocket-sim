@@ -1,5 +1,5 @@
 import { fmtSi } from '../prefs/units.js';
-import { guideDigits, guideSpans, guideToPx, pxToGuide, type Guide, type GuideAxis, type GuideView } from '../services/rulerGuides.js';
+import { guideDigits, guideRulerRects, guideSpans, guideToPx, pxToGuide, type Guide, type GuideAxis, type GuideView } from '../services/rulerGuides.js';
 
 /** Approximate width of a 10 px label, for its backing plate. */
 const plateW = (text: string) => text.length * 5.8 + 8;
@@ -91,14 +91,15 @@ export function RulerGuides({ guides, view, w, h, gutX, gutY, rollW, unit, onCre
   // the control strip in the top-right corner and of the CG/CP callouts.
   const spanY = h - 32;
   const spanX = w - 78;
+  const rulers = guideRulerRects(w, h, gutX, gutY, rollW);
 
   return (
     <g data-guides="" fontSize="10">
-      <rect data-guide-ruler="x" x={gutX} y={0} width={Math.max(0, w - gutX)} height={gutY}
+      <rect data-guide-ruler="x" {...rulers.x}
         fill="transparent" style={{ cursor: 'col-resize' }} onPointerDown={(e) => onCreate('x', e)}>
         <title>Drag down from the ruler for a measuring guide across the rocket</title>
       </rect>
-      <rect data-guide-ruler="y" x={rollW} y={gutY} width={Math.max(0, gutX - rollW)} height={Math.max(0, h - gutY)}
+      <rect data-guide-ruler="y" {...rulers.y}
         fill="transparent" style={{ cursor: 'row-resize' }} onPointerDown={(e) => onCreate('y', e)}>
         <title>Drag right from the ruler for a measuring guide along the rocket</title>
       </rect>

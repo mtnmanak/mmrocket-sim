@@ -294,6 +294,17 @@ it('N032 summary CSV/table use altitude units for heights and distance units for
   expect(run).toEqual(before);
 });
 
+it('leaves summary CSV and workbook cells blank when a finite altitude overflows in feet', () => {
+  const run = mkRun('oversized', { maxAltitude: 1e308 });
+  const units = { ...IMPERIAL_UNITS, altitude: 'ft' };
+  const table = runsToTable([run], units);
+  const csv = runsToCsv([run], units).split('\n');
+  for (const header of ['Apogee (ft)', 'Max altitude (ft)']) {
+    expect(table.rows[0]![table.headers.indexOf(header)]).toBe('');
+    expect(csv[1]!.split(',')[csv[0]!.split(',').indexOf(header)]).toBe('');
+  }
+});
+
 it.each([
   ['km', [0.3048, 0.3058, 0.0001]],
   ['mi', [0.189394, 0.190015, 0.0000621371]],

@@ -61,6 +61,12 @@ describe('unit conversions (factors from desktop UnitGroup 24.12)', () => {
  * not typecheck, so nothing else would have caught it either.
  */
 describe('fmtSi — the app’s single SI display formatter', () => {
+  it('prints a dash when conversion of a finite input overflows', () => {
+    expect(fmtSi('altitude', 'ft', 1e308)).toBe('—');
+    expect(fmtSi('length', 'mm', -1e308, 2)).toBe('—');
+    expect(fmtSi('angle', '°', 1e308)).toBe('—');
+  });
+
   it('HF13 r2 respects explicit angle precision outside Flight loads', () => {
     const gap = Math.abs(150 * Math.PI / 180 - (30 * Math.PI / 180 + 2 * Math.PI / 3));
     expect(fmtSi('angle', '°', gap, 1)).toBe('0');

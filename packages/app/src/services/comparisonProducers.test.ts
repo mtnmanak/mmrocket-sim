@@ -1042,6 +1042,14 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W2A S3c-g1 applies the existing dimension limit at the motor-length editor.
     // MotorLengthField.test covers oversized metric, imperial and exponent input.
     'components/MotorLengthField.tsx': reviewedCensus.app['components/MotorLengthField.tsx'] + 1,
+    // W3E bounds preference inputs, with stored and typed regressions in
+    // flightAdvisories, printers and PreferencesDialog. Recovery adds limit
+    // status text and a part-limit note lookup, neither with a new numeric threshold.
+    'components/PreferencesDialog.tsx': reviewedCensus.app['components/PreferencesDialog.tsx'] + 1,
+    'services/autosaveBackup.ts': 2,
+    // W3E S11-5 rewrites the check tooltip to describe the automatic cooldown.
+    // MotorBrowser.test checks both waits and the immediate manual check.
+    'components/MotorBrowser.tsx': reviewedCensus.app['components/MotorBrowser.tsx'] - 1,
     'components/RecentDesignsDialog.tsx': reviewedCensus.app['components/RecentDesignsDialog.tsx'] - 1,
     'components/ScreenModeSwitch.tsx': 1,
     // W2C compares the built launch mass to the scale reading, rejects

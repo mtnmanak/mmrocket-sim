@@ -509,9 +509,11 @@ describe('guardPrecache — unregister and reload, once, only where that heals',
 describe('the wiring', () => {
   it('runs on every registration main.tsx makes', () => {
     // main.tsx registers the worker and mounts the app. Since board row 19
-    // (2026-10-06) the registration goes through offlineStatus.start, whose
-    // second argument becomes onRegisteredSW (main.offlineStatus.test.tsx drives it).
+    // The registration goes through offlineStatus.start, which also keeps the
+    // repair outcome for a later lifecycle retry (main.offlineStatus.test.tsx drives it).
     const main = readFileSync(new URL('../main.tsx', import.meta.url), 'utf8');
-    expect(main).toMatch(/offlineStatus\.start\(registerSW,[\s\S]*?guardPrecache\(reg\)/);
+    const status = readFileSync(new URL('./offlineStatus.ts', import.meta.url), 'utf8');
+    expect(main).toMatch(/offlineStatus\.start\(registerSW,/);
+    expect(status).toMatch(/onRegisteredSW: \(url, reg\) => \{[\s\S]*?if \(reg\) repair\(reg\)/);
   });
 });

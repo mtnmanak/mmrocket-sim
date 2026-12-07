@@ -11,7 +11,7 @@ export function FlightExportLayoutDialog({ layout, onClose }: {
   layout?: FlightExportLayout;
   onClose: () => void;
 }) {
-  const { prefs, setPrefs } = usePrefs();
+  const { prefs, editPrefs } = usePrefs();
   const [name, setName] = useState(layout?.name ?? '');
   const [columns, setColumns] = useState<FlightExportLayout['columns']>(() => layout?.columns ?? catalog.map(c => ({
     key: c.key, unit: c.quantity ? prefs.units[c.quantity] : c.si,
@@ -34,9 +34,14 @@ export function FlightExportLayoutDialog({ layout, onClose }: {
   const save = () => {
     if (!name.trim() || !columns.length) { setError('Enter a layout name and select at least one column.'); return; }
     const saved = { id: layout?.id ?? configUuid(), name: name.trim(), columns, events };
-    const layouts = prefs.flightExportLayouts ?? [];
-    setPrefs({ ...prefs, flightExportLayouts: layout ? layouts.map(l => l.id === layout.id ? saved : l) : [...layouts, saved],
-      flightExportLayoutId: saved.id });
+    const failure = editPrefs(stored => {
+      const layouts = stored.flightExportLayouts ?? [];
+      const exists = layouts.some(l => l.id === saved.id);
+      if (layout && !exists) return 'This export layout was removed in another tab.';
+      return { ...stored, flightExportLayouts: exists ? layouts.map(l => l.id === saved.id ? saved : l) : [...layouts, saved],
+        flightExportLayoutId: saved.id };
+    });
+    if (failure) { setError(failure); return; }
     onClose();
   };
   return <Modal label={layout ? 'Edit export layout' : 'New export layout'} onClose={onClose}>

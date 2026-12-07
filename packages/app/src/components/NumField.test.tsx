@@ -108,8 +108,8 @@ it('N005 changes resting precision without committing or truncating focused text
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ fieldPrecision: 4 }));
   let choose!: (p: 3 | 4) => void;
   function Field() {
-    const { prefs, setPrefs } = usePrefs();
-    choose = (fieldPrecision) => setPrefs({ ...prefs, fieldPrecision });
+    const { editPrefs } = usePrefs();
+    choose = (fieldPrecision) => editPrefs(latest => ({ ...latest, fieldPrecision }));
     return <NumField value={1.06251234567} onCommit={(v) => commits.push(v)} />;
   }
   commits = [];
@@ -130,8 +130,8 @@ it('UI r4d keeps a snapped bound alias valid after the precision preference chan
   let choose!: (p: 3 | 4) => void;
   let value = 1;
   function Field() {
-    const { prefs, setPrefs } = usePrefs();
-    choose = (fieldPrecision) => setPrefs({ ...prefs, fieldPrecision });
+    const { editPrefs } = usePrefs();
+    choose = (fieldPrecision) => editPrefs(latest => ({ ...latest, fieldPrecision }));
     return <NumField value={value} max={Math.PI} onCommit={(v) => { if (v !== null) value = v; commits.push(v); }} />;
   }
   commits = [];

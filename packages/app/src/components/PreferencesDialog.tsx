@@ -5,10 +5,10 @@ import { clearTourDone, markTourDone } from './FirstRunTour.js';
 import { NumField } from './NumField.js';
 import { useBackdropClose, useDialog } from './useDialog.js';
 import { UnitChip } from './UnitChip.js';
-import type { FlightAdvisories } from '../prefs/flightAdvisories.js';
+import { FLIGHT_ADVISORY_MAX, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { AERO_NAME, aeroChoiceOf, aeroOptionLabel, prefsForAeroChoice, usePrefs, type AeroChoice } from '../prefs/PrefsContext.js';
 import {
-  CUSTOM_PRESET, DEFAULT_PRINT_CLEARANCE, DEFAULT_PRINT_MARGIN, PRINTER_PRESETS,
+  CUSTOM_PRESET, DEFAULT_PRINT_CLEARANCE, DEFAULT_PRINT_MARGIN, MAX_PRINTER_DIMENSION_M, PRINTER_PRESETS,
   presetMatching, printerFromPreset, type PrinterPrefs,
 } from '../prefs/printers.js';
 import {
@@ -28,7 +28,7 @@ const CUSTOM_SEED: PrinterPrefs = {
 
 export function PreferencesDialog({ onClose }: { onClose: () => void }) {
   const [materialsOpen, setMaterialsOpen] = useState(false);
-  const { prefs, setPrefs, aeroOverride, setAeroOverride } = usePrefs();
+  const { prefs, editPrefs, aeroOverride, setAeroOverride } = usePrefs();
   /**
    * Every field's `<label htmlFor>` points at its own control (audit
    * 2026-09-30), and the control carries no aria-label: the words on screen
@@ -46,17 +46,18 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
     return <div className="field" key={key}>
       <label htmlFor={idFor(key)}>{label}{quantity && <> <UnitChip quantity={quantity} /></>}</label>
       <NumField id={idFor(key)} nullable placeholder="Off" min={0}
+        max={quantity ? siToUi(quantity, symbol, FLIGHT_ADVISORY_MAX[key]) : FLIGHT_ADVISORY_MAX[key]}
         validate={v => Number.isFinite(quantity ? uiToSi(quantity, symbol, v) : v)
           && ((key !== 'maxAirspeedMs' && key !== 'maxMach') || v > 0)}
         value={value === undefined ? undefined : quantity ? siToUi(quantity, symbol, value) : value}
         step={key === 'maxMach' ? 0.1 : 1}
         describedBy={idFor('advice-help')}
-        onCommit={v => {
-          const next = { ...prefs.flightAdvisories };
+        onCommit={v => editPrefs(latest => {
+          const next = { ...latest.flightAdvisories };
           if (v === null) delete next[key];
           else next[key] = quantity ? uiToSi(quantity, symbol, v) : v;
-          setPrefs({ ...prefs, flightAdvisories: Object.keys(next).length ? next : undefined });
-        }} />
+          return { ...latest, flightAdvisories: Object.keys(next).length ? next : undefined };
+        })} />
     </div>;
   };
 
@@ -65,14 +66,15 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
   // why metres) — so a builder who works in inches types inches here too.
   const lengthSym = prefs.units.length;
   const toUi = (si: number) => siToUi('length', lengthSym, si);
+  const printerLengthToSi = (value: number) => Math.min(MAX_PRINTER_DIMENSION_M, uiToSi('length', lengthSym, value));
   const printer = prefs.printer;
-  const setPrinter = (next: PrinterPrefs | undefined) => setPrefs({ ...prefs, printer: next });
+  const editPrinter = (edit: (current: PrinterPrefs) => PrinterPrefs) => editPrefs(latest =>
+    latest.printer ? { ...latest, printer: edit(latest.printer) } : latest);
   // Typing over any axis means this is no longer the preset's machine.
-  const setAxis = (axis: 'x' | 'y' | 'z', si: number) => {
-    if (!printer) return;
-    const next = { ...printer, [axis]: si };
-    setPrinter({ ...next, preset: presetMatching(next.x, next.y, next.z) });
-  };
+  const setAxis = (axis: 'x' | 'y' | 'z', si: number) => editPrinter(current => {
+    const next = { ...current, [axis]: si };
+    return { ...next, preset: presetMatching(next.x, next.y, next.z) };
+  });
   const axisField = (axis: 'x' | 'y' | 'z', label: string) => (
     <div className="field">
       <label htmlFor={idFor(`printer-${axis}`)}>{label} <UnitChip quantity="length" /></label>
@@ -81,7 +83,8 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
         value={printer ? toUi(printer[axis]) : undefined}
         step={niceStep(toUi(0.001))}
         min={toUi(0.001)}
-        onCommit={(v) => { if (v !== null && v > 0) setAxis(axis, uiToSi('length', lengthSym, v)); }}
+        max={toUi(MAX_PRINTER_DIMENSION_M)}
+        onCommit={(v) => { if (v !== null && v > 0) setAxis(axis, printerLengthToSi(v)); }}
       />
     </div>
   );
@@ -107,10 +110,10 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
 
         <h3 className="prefs-section">Units of measure</h3>
         <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-          <button className="file-btn" onClick={() => setPrefs({ ...prefs, units: METRIC_UNITS })}>
+          <button className="file-btn" onClick={() => editPrefs(latest => ({ ...latest, units: METRIC_UNITS }))}>
             Metric defaults
           </button>
-          <button className="file-btn" onClick={() => setPrefs({ ...prefs, units: IMPERIAL_UNITS })}>
+          <button className="file-btn" onClick={() => editPrefs(latest => ({ ...latest, units: IMPERIAL_UNITS }))}>
             Imperial defaults
           </button>
         </div>
@@ -123,7 +126,7 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
               <select
                 id={idFor(`unit-${q}`)}
                 value={prefs.units[q]}
-                onChange={(e) => setPrefs({ ...prefs, units: { ...prefs.units, [q]: e.target.value } })}
+                onChange={(e) => editPrefs(latest => ({ ...latest, units: { ...latest.units, [q]: e.target.value } }))}
               >
                 {UNITS[q].map((u) => (
                   <option key={u.symbol} value={u.symbol}>{u.symbol}</option>
@@ -139,8 +142,8 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
             <label htmlFor={idFor('sticky-workspace-bar')}>Keep the rocket summary and tabs in view while scrolling</label>
             <select id={idFor('sticky-workspace-bar')} value={prefs.stickyWorkspaceBar ? (prefs.compactWorkspaceBar ? 'compact' : 'on') : 'off'}
               aria-describedby={idFor('sticky-workspace-hint')}
-              onChange={(e) => setPrefs({ ...prefs, stickyWorkspaceBar: e.target.value !== 'off',
-                compactWorkspaceBar: e.target.value === 'compact' })}>
+              onChange={(e) => editPrefs(latest => ({ ...latest, stickyWorkspaceBar: e.target.value !== 'off',
+                compactWorkspaceBar: e.target.value === 'compact' }))}>
               <option value="off">Off</option>
               <option value="on">On</option>
               <option value="compact">On — compact on phones</option>
@@ -152,8 +155,8 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
           <div className="field">
             <label htmlFor={idFor('field-precision')}>Displayed decimals</label>
             <select id={idFor('field-precision')} value={prefs.fieldPrecision ?? 'auto'}
-              onChange={(e) => setPrefs({ ...prefs,
-                fieldPrecision: e.target.value === 'auto' ? 'auto' : e.target.value === '4' ? 4 : 3 })}>
+              onChange={(e) => editPrefs(latest => ({ ...latest,
+                fieldPrecision: e.target.value === 'auto' ? 'auto' : e.target.value === '4' ? 4 : 3 }))}>
               <option value="auto">Auto (up to 3)</option>
               <option value="3">Up to 3</option>
               <option value="4">Up to 4</option>
@@ -164,7 +167,7 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
             <select
               id={idFor('radius-mode')}
               value={prefs.radiusMode}
-              onChange={(e) => setPrefs({ ...prefs, radiusMode: e.target.value as 'radius' | 'diameter' })}
+              onChange={(e) => editPrefs(latest => ({ ...latest, radiusMode: e.target.value as 'radius' | 'diameter' }))}
             >
               <option value="diameter">Diameter</option>
               <option value="radius">Radius</option>
@@ -175,10 +178,10 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
             <select
               id={idFor('stability-unit')}
               value={prefs.stabilityUnit ?? 'cal'}
-              onChange={(e) => setPrefs({
-                ...prefs,
+              onChange={(e) => editPrefs(latest => ({
+                ...latest,
                 stabilityUnit: e.target.value as 'cal' | 'pct' | 'both',
-              })}
+              }))}
             >
               <option value="cal">Calibers</option>
               <option value="pct">% of length</option>
@@ -190,10 +193,10 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
             <select
               id={idFor('markers-3d')}
               value={prefs.markers3d ?? 'both'}
-              onChange={(e) => setPrefs({
-                ...prefs,
+              onChange={(e) => editPrefs(latest => ({
+                ...latest,
                 markers3d: e.target.value as 'both' | 'callout' | 'axis' | 'off',
-              })}
+              }))}
             >
               <option value="both">Markers and callout</option>
               <option value="axis">Markers only</option>
@@ -206,11 +209,11 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
             <select
               id={idFor('theme')}
               value={prefs.theme}
-              onChange={(e) => setPrefs({
-                ...prefs,
+              onChange={(e) => editPrefs(latest => ({
+                ...latest,
                 theme: e.target.value as 'light' | 'dark' | 'system',
                 themeExplicit: true,
-              })}
+              }))}
             >
               <option value="light">Light</option>
               <option value="dark">Dark</option>
@@ -222,7 +225,7 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
             <select
               id={idFor('daylight')}
               value={prefs.daylight ? 'on' : 'off'}
-              onChange={(e) => setPrefs({ ...prefs, daylight: e.target.value === 'on' })}
+              onChange={(e) => editPrefs(latest => ({ ...latest, daylight: e.target.value === 'on' }))}
             >
               <option value="off">Off</option>
               <option value="on">On — bright sunlight</option>
@@ -240,7 +243,7 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
                 // already suppressing the tour anyway) and On could never
                 // re-show it. The preference now owns both.
                 const off = e.target.value === 'off';
-                setPrefs({ ...prefs, tourOff: off });
+                editPrefs(latest => ({ ...latest, tourOff: off }));
                 if (off) markTourDone();
                 else clearTourDone();
               }}
@@ -303,7 +306,7 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
           // have introduced. The strip is session-scoped; this is the durable
           // setting; say so, and offer the one action that resolves it.
           // (Choosing anything below ALSO clears the override — the newer,
-          // more deliberate act wins. See PrefsContext.setPrefs.)
+          // more deliberate act wins.)
           // ABOVE the durable choice, leading with what flies (D7 §5, X14):
           // otherwise the select reads as naming the model being flown.
           <Note as="p" tier="caution" className="prefs-hint">
@@ -323,7 +326,9 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
             onChange={(e) => {
               // Both stored fields from the ONE mapping the strip's override
               // flies through too (PrefsContext.prefsForAeroChoice).
-              setPrefs({ ...prefs, ...prefsForAeroChoice(e.target.value as AeroChoice) });
+              const choice = e.target.value as AeroChoice;
+              editPrefs(latest => ({ ...latest, ...prefsForAeroChoice(choice) }));
+              setAeroOverride(null);
             }}
           >
             <option value="eb">{aeroOptionLabel('eb')}</option>
@@ -379,9 +384,12 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
                 : ''}
               onChange={(e) => {
                 const id = e.target.value;
-                if (id === '') setPrinter(undefined);
-                else if (id === CUSTOM_PRESET) setPrinter({ ...(printer ?? CUSTOM_SEED), preset: CUSTOM_PRESET });
-                else setPrinter(printerFromPreset(id, printer) ?? undefined);
+                editPrefs(latest => {
+                  let next: PrinterPrefs | undefined;
+                  if (id === CUSTOM_PRESET) next = { ...(latest.printer ?? CUSTOM_SEED), preset: CUSTOM_PRESET };
+                  else if (id !== '') next = printerFromPreset(id, latest.printer) ?? undefined;
+                  return { ...latest, printer: next };
+                });
               }}
             >
               <option value="">Not set — export parts whole</option>
@@ -410,8 +418,9 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
                   // assembled; prefs substitutes the 0.15 mm default for it,
                   // which is safe but silent. Refuse it at the keyboard.
                   min={toUi(0.00002)}
+                  max={toUi(MAX_PRINTER_DIMENSION_M)}
                   onCommit={(v) => {
-                    if (v !== null) setPrinter({ ...printer, clearance: uiToSi('length', lengthSym, v) });
+                    if (v !== null) editPrinter(current => ({ ...current, clearance: printerLengthToSi(v) }));
                   }}
                 />
               </div>

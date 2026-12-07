@@ -471,7 +471,7 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
   /** Where a failed image export is reported — the same channel as the 2D view's. */
   onError?: (message: string) => void;
 }) {
-  const { prefs, setPrefs } = usePrefs();
+  const { prefs, editPrefs } = usePrefs();
   const markers = markerVisibility(prefs.markers3d);
   const { pieces, totalLen, maxR } = useMemo(() => buildPieces(tree, motors, hiddenIds), [tree, motors, hiddenIds]);
   const r3f = useRef<{ gl: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.Camera } | null>(null);
@@ -624,10 +624,9 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError }:
             the four-way (spheres and callout are independent). */}
         <button className="file-btn" aria-pressed={markers.axis || markers.callout}
           title="Show or hide the CG / CP markers and the floating callout. Preferences → Display can keep one and drop the other."
-          onClick={() => setPrefs({
-            ...prefs,
-            markers3d: (markers.axis || markers.callout) ? 'off' : 'both',
-          })}>
+          onClick={() => editPrefs(latest => ({
+            ...latest, markers3d: latest.markers3d === 'off' ? 'both' : 'off',
+          }))}>
           {(markers.axis || markers.callout) ? '◉ CG/CP' : '○ CG/CP'}
         </button>
         {exportData && (
