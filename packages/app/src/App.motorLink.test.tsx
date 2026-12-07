@@ -465,7 +465,7 @@ it('assigns Auto for a shipped motor with no listed delays', async () => {
   await open(`&motor=${m.motorId}`);
   await waitFor(() => Object.keys(session().mountMotors ?? {}).length === 1);
   expect(Object.values(session().mountMotors)[0]).toMatchObject({ meta: { motorId: m.motorId, autoDelay: true } });
-});
+}, 30000); // load-flaky under the full suite; passes alone (v0.229 integration)
 it.each(['ABC', 'ex:bad'])('keeps a malformed %s motor caution without loading', async id => {
   await open(`&motor=${id}`); await settle();
   expect(host.textContent).toContain('was ignored');

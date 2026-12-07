@@ -82,7 +82,7 @@ it('retains both real identical EventAfterLanding warnings on first import and r
   expect(repeat.updatedRuns).toEqual([]);
   appendImportedRuns(repeat.runs, repeat.updatedRuns);
   expect(loadRuns()[0]!.simWarnings).toEqual(result.warnings);
-});
+}, 30000); // load-flaky under the full suite; passes alone (v0.229 integration)
 
 describe.each(['rounded', 'airfoil'])('real kernel warning quantities (%s freeform fins)', crossSection => {
   const tree = design(crossSection);

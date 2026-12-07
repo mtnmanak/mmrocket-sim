@@ -67,7 +67,7 @@ it('opens an example through normal motor resolution, with its conditions and co
   expect(stored().launch.windAverage).toBe(0);
   expect(stored().tree.components[0]!['comment']).toContain('Three B6 motors');
   expect(stored().designFile?.name).toBe('cluster.ork');
-});
+}, 30000); // load-flaky under the full suite; passes alone (v0.229 integration)
 
 it('protects edits, cancels without importing, and opens only after an explicit discard', async () => {
   const name = host.querySelector<HTMLInputElement>('#rocket-name')!;

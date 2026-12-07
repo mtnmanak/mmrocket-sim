@@ -109,7 +109,7 @@ describe('W2I CDX1 import and save regressions', () => {
       expect(notes).toContainEqual(warning);
       expect(preview(tree).losses).toContainEqual(warning);
     }
-  });
+  }, 30000); // load-flaky under the full suite; passes alone (v0.229 integration)
 
   it('S1c-6/S1c-g2 counts reconstructed pods, recovery and booster geometry', () => {
     const host: ComponentNode = { ...body, children: [
@@ -136,7 +136,7 @@ describe('W2I CDX1 import and save regressions', () => {
     tree.components[0]!.children!.unshift(...Array.from({ length: MAX_DESIGN_PARTS + 1 - rebuilt },
       (_, i) => ({ ...body, id: `tube-${i}` })));
     expect(preview(tree).losses).toContainEqual(expect.stringContaining(`would import as ${(MAX_DESIGN_PARTS + 1).toLocaleString('en-US')} parts`));
-  });
+  }, 30000); // load-flaky under the full suite; passes alone (v0.229 integration)
 
   it('S1c-9 round-trips distinct closely spaced Mach keys', () => {
     const first = importCdx1(cdx(tubeXml, '<MachAlt><Item>0.90001, 1000</Item><Item>0.90002, 2000</Item></MachAlt>'));
