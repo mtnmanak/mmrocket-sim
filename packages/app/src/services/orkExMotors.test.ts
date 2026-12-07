@@ -389,5 +389,5 @@ describe('hostile EX archives', () => {
     const reloaded = (await matchImportedMotor(reopenedRef)).motor!;
     expect(reloaded.meta.exMotorId).toBe(loaded.meta.exMotorId);
     expect(reloaded.spec).toEqual(loaded.spec);
-  });
+  }, 30_000); // Several MiB archive, opened twice: 5.2-5.6 s on CI at v0.228 against the 5 s default.
 });
