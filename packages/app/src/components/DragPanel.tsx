@@ -202,10 +202,11 @@ function LineChart({ x, lines, title, xLabel, yLabel, height = 190, lockLegend =
 }
 
 /** N022 is a separate query: it never writes a motor, flight setting or CP. */
-function RollPlaneChart({ rocket, info, aoaDeg, cpView, lenUnit, machTop, modelLimit, pending }: {
+function RollPlaneChart({ rocket, info, aoaDeg, cpView, lenUnit, machTop, modelLimit, pending, unresolvedLoadout }: {
   rocket: OrkRocket; info: StaticInfo; aoaDeg: number; cpView: 'pct' | 'unit'; lenUnit: string;
   machTop: number; modelLimit: string | null;
   pending: boolean;
+  unresolvedLoadout?: string | null;
 }) {
   const { prefs } = usePrefs();
   const [open, setOpen] = useState(false);
@@ -233,13 +234,14 @@ function RollPlaneChart({ rocket, info, aoaDeg, cpView, lenUnit, machTop, modelL
     };
   }, [analysis, cpLabel, palette, cpView, info.length, lenUnit]);
   const angleUnit = prefs.units.angle;
+  const launchCgAvailable = !unresolvedLoadout && hasLoadedCg(info);
   const conditions = `Mach ${mach}, angle of attack ${angleLabel(aoaDeg, angleUnit)}`;
   const worstPlaneNote = analysis && !('error' in analysis) && analysis.cpUniform
     ? `CP is the same in every ${analysis.cp.some((v) => v === null) ? 'defined ' : ''}roll plane (to rounding); no single worst plane.`
     : undefined;
   return <section className="chart-panel roll-plane-panel">
     <div className="chart-panel-head">
-      <h3>CP and stability vs roll-plane angle{modelLimit && <span className="chart-model-limit"> — {modelLimit}</span>}</h3>
+      <h3>{unresolvedLoadout ? 'CP' : 'CP and stability'} vs roll-plane angle{modelLimit && <span className="chart-model-limit"> — {modelLimit}</span>}</h3>
       <button className="file-btn" aria-expanded={open} onClick={() => setOpen(!open)} disabled={pending}
         title={pending ? 'Waiting for design edits to settle.' : undefined}>
         {open ? 'Hide roll-plane charts' : 'Show CP vs roll-plane angle'}
@@ -259,32 +261,35 @@ function RollPlaneChart({ rocket, info, aoaDeg, cpView, lenUnit, machTop, modelL
         </select>
       </label>
       <Note as="p" tier="information" className="motor-db-meta">
-        <strong>Sampling:</strong> {conditions}, 360 planes at {angleLabel(1, angleUnit)} steps. Angle of attack follows the CP chart above.
+        <strong>Sampling:</strong> {conditions}, 360 planes at {angleLabel(1, angleUnit)} steps. The Angle of attack selector above sets the angle here.
         {' '}Air: sea level at {noticeQuantity('temperature', 293.15, prefs.units)}, independent of the drag sweep&apos;s Conditions choice.
-        {' '}Launch CG: {hasLoadedCg(info) ? `${noticeQuantity('length', info.cg, prefs.units)} from nose` : 'unavailable'};
-        {' '}launch mass: {noticeQuantity('mass', info.mass, prefs.units)}.
-        {' '}{hasLoadedCg(info) ? 'The margin uses this launch CG at every plane; CG changes as propellant burns.'
-          : 'The roll-plane margin needs a defined launch CG.'}
+        {' '}Launch CG: {launchCgAvailable ? `${noticeQuantity('length', info.cg, prefs.units)} from nose` : 'unavailable'};
+        {' '}launch mass: {unresolvedLoadout ? 'unavailable' : noticeQuantity('mass', info.mass, prefs.units)}.
+        {!unresolvedLoadout && <>{' '}{launchCgAvailable ? 'The margin uses this launch CG at every plane; CG changes as propellant burns.'
+          : 'The roll-plane margin needs a defined launch CG.'}</>}
         {' '}This is a diagnostic view; no flight changes. Roll-plane angle is the direction around the body, not roll rate.
         {aoaDeg > 0 && <> Above the fins&apos; stall angle the CP is not validated; the selector stops at {angleLabel(20, angleUnit)}.</>}
       </Note>
+      {unresolvedLoadout && <Note as="p" tier="caution">
+        Complete-loadout mass, CG and stability unavailable ({unresolvedLoadout}). With all assigned motors, the rocket can have more mass and less stability margin.
+      </Note>}
       {analysis && !('error' in analysis) && lines && <>
           <p className="motor-db-meta">
             {analysis.worstAngle === null ? worstPlaneNote ?? 'No defined worst plane.' : <>
-              <strong>Worst plane: {angleLabel(analysis.worstAngle, angleUnit)}</strong>, marked by a thin vertical line on both charts.
-              {' '}CP: {fmtSi('length', lenUnit, analysis.cp[analysis.worstAngle]!, 3)} {lenUnit} from nose;
-              {' '}margin: {formatReadout(analysis.margin[analysis.worstAngle], 4)} cal.
+              <strong>Worst plane: {angleLabel(analysis.worstAngle, angleUnit)}</strong>, marked by a thin vertical line on {unresolvedLoadout ? 'the CP chart' : 'both charts'}.
+              {' '}CP: {fmtSi('length', lenUnit, analysis.cp[analysis.worstAngle]!, 3)} {lenUnit} from nose
+              {unresolvedLoadout ? '.' : <>; margin: {formatReadout(analysis.margin[analysis.worstAngle], 4)} cal.</>}
             </>}
             {' '}When shown, the marker uses the kernel&apos;s forward-most CP among planes with positive normal-force slope at these sampling conditions,
             {' '}the convention of the app&apos;s static stability margin (stat tiles).
-            {' '}Flight uses the CP of the plane the airflow is in, so a flight can show more margin than this worst plane.
+            {!unresolvedLoadout && <> Flight uses the CP of the plane the airflow is in, so a flight can show more margin than this worst plane.</>}
           </p>
           {analysis.noLift.some(Boolean) && <p className="motor-db-meta"><strong>No lift in this plane:</strong>{' '}
             {analysis.noLift.every(Boolean) ? 'every sampled angle' : analysis.angles.filter((i) => analysis.noLift[i]).slice(0, 12).map((i) => angleLabel(i, angleUnit)).join(', ')}
             {analysis.noLift.filter(Boolean).length > 12 && !analysis.noLift.every(Boolean) ? ', and more' : ''}.
             {' '}These planes appear as gaps. The plane data lists every sampled angle.</p>}
           {analysis.cp.some((v, i) => v === null && !analysis.noLift[i]) && <p className="motor-db-meta">
-            Some planes have no defined CP; their CP and margin appear as gaps in the charts and plane data.
+            Some planes have no defined CP; their {unresolvedLoadout ? 'CP appears as gaps in the chart' : 'CP and margin appear as gaps in the charts'} and plane data.
           </p>}
           <div className="chart-panel-head"><h4>CP position vs roll-plane angle ({cpLabel}) — {conditions}</h4>
             <ChartHeadButtons chart="roll-plane CP" zoomed={zoomed.cp} expanded={expanded.cp} plot={cpPlot}
@@ -292,20 +297,20 @@ function RollPlaneChart({ rocket, info, aoaDeg, cpView, lenUnit, machTop, modelL
           <LineChart x={analysis.angles} lines={lines.cp} rollPlane worstAngle={analysis.worstAngle} worstPlaneNote={worstPlaneNote}
             plotRef={cpPlot} expanded={expanded.cp} onZoomChange={(cp) => setZoomed((prev) => prev.cp === cp ? prev : { ...prev, cp })}
             title={`CP vs roll-plane angle (${cpLabel}) — ${conditions}`} xLabel={`Roll-plane angle (${angleUnit})`} yLabel={cpLabel} lockLegend />
-          <div className="chart-panel-head"><h4>Stability margin vs roll-plane angle (cal) — {conditions}</h4>
+          {!unresolvedLoadout && <><div className="chart-panel-head"><h4>Stability margin vs roll-plane angle (cal) — {conditions}</h4>
             <ChartHeadButtons chart="roll-plane stability" zoomed={zoomed.margin} expanded={expanded.margin} plot={marginPlot}
               onToggleExpand={() => setExpanded({ ...expanded, margin: !expanded.margin })} /></div>
           <LineChart x={analysis.angles} lines={lines.margin} rollPlane worstAngle={analysis.worstAngle} worstPlaneNote={worstPlaneNote}
             plotRef={marginPlot} expanded={expanded.margin} onZoomChange={(margin) => setZoomed((prev) => prev.margin === margin ? prev : { ...prev, margin })}
-            title={`Stability margin vs roll-plane angle (cal) — ${conditions}`} xLabel={`Roll-plane angle (${angleUnit})`} yLabel="Margin (cal)" lockLegend />
+            title={`Stability margin vs roll-plane angle (cal) — ${conditions}`} xLabel={`Roll-plane angle (${angleUnit})`} yLabel="Margin (cal)" lockLegend /></>}
           <details onToggle={(e) => setTableOpen(e.currentTarget.open)}>
             <summary>Show plane data</summary>
             {tableOpen && <div className="comparison-table-scroll" role="region" aria-label="Roll-plane samples" tabIndex={0}>
-              <table><caption>{conditions}; launch CG held fixed</caption>
-                <thead><tr><th scope="col">Plane ({angleUnit})</th><th scope="col">CP ({cpLabel})</th><th scope="col">Margin (cal)</th></tr></thead>
+              <table><caption>{conditions}{!unresolvedLoadout && '; launch CG held fixed'}</caption>
+                <thead><tr><th scope="col">Plane ({angleUnit})</th><th scope="col">CP ({cpLabel})</th>{!unresolvedLoadout && <th scope="col">Margin (cal)</th>}</tr></thead>
                 <tbody>{analysis.angles.map((angle) => <tr key={angle}><td>{fmtSi('angle', angleUnit, angle * Math.PI / 180, angleUnit === '°' ? 1 : 3)}{angle === analysis.worstAngle ? ' · worst' : ''}</td>
                   <td>{analysis.cp[angle] === null ? analysis.noLift[angle] ? 'No lift in this plane' : 'CP not defined' : formatReadout(lines.cp[0]!.values[angle])}</td>
-                  <td>{formatReadout(analysis.margin[angle])}</td></tr>)}</tbody>
+                  {!unresolvedLoadout && <td>{formatReadout(analysis.margin[angle])}</td>}</tr>)}</tbody>
               </table>
             </div>}
           </details>
@@ -540,7 +545,7 @@ function SweepAltitudeBox({ altM, altUnit, onCommit }: {
   );
 }
 
-export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, aeroLabel, designName, fileMachAlt, open: openProp, onOpenChange }: {
+export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, aeroLabel, designName, fileMachAlt, unresolvedLoadout, open: openProp, onOpenChange }: {
   rocket: OrkRocket;
   /**
    * Controlled open state. Design holds it (CFG-SPEC B2) so the panel stays as
@@ -563,6 +568,8 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
   aeroLabel?: string;
   /** Design name for the CSV metadata header (tree.name at the call site). */
   designName?: string;
+  /** A motor reference the current loadout could not resolve. */
+  unresolvedLoadout?: string | null;
   /**
    * The design's own Mach-Alt conditions table, when it came from a RASAero
    * .CDX1 that carries one (`importCdx1(...).machAlt`). Its only effect is to
@@ -675,12 +682,14 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
    * and nothing else about the sweep changed waits for the edits to stop
    * (DRAG_SWEEP_IDLE_MS) and is swept once; the charts keep the last design's
    * curves until then. Anything else that re-runs the sweep anyway — opening
-   * the panel, the range, the conditions, the CP angle — takes the current rocket at once,
-   * so a model switch that also clamps the range still sweeps exactly once
-   * (the 2026-09-22 audit's case). The numbers are the kernel's, unchanged:
+   * the panel, the range, the conditions, the CP angle, the aero model or the
+   * availability of a complete loadout — takes the current rocket at once.
+   * The numbers are the kernel's, unchanged:
    * only WHEN the sweep runs moved.
    */
-  const sweepInputs = `${open ? 1 : 0}|${machTop}|${machAlt ? JSON.stringify(machAlt) : ''}|${cpAoa}`;
+  const aeroMode = hybridModel ? 'hybrid' : supersonicModel ? 'supersonic' : 'classic';
+  const kbfActive = effectiveKbf ?? prefs.rogersKbf ?? true;
+  const sweepInputs = JSON.stringify([open, machTop, machAlt, cpAoa, aeroMode, kbfActive, Boolean(unresolvedLoadout)]);
   useLayoutEffect(() => {
     const sequence = exportSequence.current;
     setExportError(null);
@@ -731,11 +740,9 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
       : { machMax: machTop, aoaDeg: cpAoa });
   }, [open, cpAoa, sweepRocket, machTop, machAlt]);
   const aoaCpSweep = aoaSweep && !('error' in aoaSweep) ? aoaSweep : null;
+  const cpAngleTitle = cpAoa > 0 ? ` at ${angleLabel(aoaCpSweep ? cpAoa : 0, prefs.units.angle)} angle of attack` : '';
 
-  const correctedIsa = usesGeopotentialIsa({
-    aeroMode: hybridModel ? 'hybrid' : supersonicModel ? 'supersonic' : 'classic',
-    effectiveKbf: effectiveKbf ?? prefs.rogersKbf ?? true,
-  });
+  const correctedIsa = usesGeopotentialIsa({ aeroMode, effectiveKbf: kbfActive });
   const condText = conditionsText(conditions, altM, fileMachAlt, altUnit, correctedIsa, prefs.units);
 
   // The design's static figures, read only while a sweep is showing: the CP
@@ -765,7 +772,7 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
       : cp.map((v) => (v == null ? null : siToUi('length', lenUnit, v))));
     const zero = show(sweepCp(sweep));
     // At 0 degrees: the one 'CP' line the chart has always drawn.
-    if (!aoaCpSweep) return [{ label: 'CP', ...lineOf(0, C), values: zero }];
+    if (!aoaCpSweep) return [{ label: cpAoa > 0 ? `CP at ${angleLabel(0, prefs.units.angle)}` : 'CP', ...lineOf(0, C), values: zero }];
     // At an angle: that angle's CP, with the 0-degree curve dashed beside it
     // for comparison. The angle sweep runs on the same Mach grid.
     const atAngle = show(sweepCp(aoaCpSweep));
@@ -880,7 +887,7 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
               design: designName || 'Rocket',
               // Same wording as the launch report's "Aero model" row — the
               // model the sweep actually ran on, not a fixed string.
-              aeroModel: aeroLabel ?? aeroModelLabel(supersonicModel ? 'supersonic' : 'classic', prefs.rogersKbf ?? true),
+              aeroModel: aeroLabel ?? aeroModelLabel(aeroMode, kbfActive),
               lengthUnit: lenUnit,
               // The SAME conditions the chart caption describes (same ceiling,
               // same ISA), so an exported table and a screenshot of the chart
@@ -949,14 +956,14 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
               <div className="chart-panel-head">
                 <h3>
                   Center of pressure vs Mach ({cpView === 'pct' ? '% of length' : `${lenUnit} from nose`})
-                  {cpAoa > 0 && ` at ${angleLabel(cpAoa, prefs.units.angle)} angle of attack`}
+                  {cpAngleTitle}
                   {cpLimit && <span className="chart-model-limit"> — {cpLimit}</span>}
                 </h3>
                 {/* A <label> wrapping its <select>, so the control is named by
                     its visible text. 0-20 degrees only (CP_AOA_DEGREES): above
                     fin stall the CP is not validated. */}
                 <label className="motor-inline-label" style={{ whiteSpace: 'nowrap' }}
-                  title={`The angle of attack the CP curve is computed at. It stops at ${angleLabel(20, prefs.units.angle)}: above the fins' stall angle the CP is not validated. The drag charts stay at ${angleLabel(0, prefs.units.angle)}, and no flight changes.`}>
+                  title={`The angle of attack the CP curve is computed at. If that sweep fails, the chart says so and labels the remaining curve at ${angleLabel(0, prefs.units.angle)}. It stops at ${angleLabel(20, prefs.units.angle)}: above the fins' stall angle the CP is not validated. The drag charts stay at ${angleLabel(0, prefs.units.angle)}, and no flight changes.`}>
                   Angle of attack
                   <select value={cpAoa} onChange={(e) => setCpAoa(Number(e.target.value))} style={{ marginLeft: 4 }}>
                     {CP_AOA_DEGREES.map((d) => <option key={d} value={d}>{angleLabel(d, prefs.units.angle)}</option>)}
@@ -982,8 +989,7 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
                 // One line at 0 degrees: a locked legend (its toggle would
                 // blank the only curve). Two at an angle: each can be hidden.
                 <LineChart x={sweep.machs} lines={cpLines} xLabel="Mach" height={160}
-                  title={`Center of pressure vs Mach (${cpView === 'pct' ? '% of length' : `${lenUnit} from nose`})`
-                    + (cpAoa > 0 ? ` at ${angleLabel(cpAoa, prefs.units.angle)} angle of attack` : '')}
+                  title={`Center of pressure vs Mach (${cpView === 'pct' ? '% of length' : `${lenUnit} from nose`})${cpAngleTitle}`}
                   yLabel={cpView === 'pct' ? '% of length' : `${lenUnit} from nose`} lockLegend={cpLines.length === 1}
                   expanded={bigCharts.has('cp')} plotRef={cpPlot} onZoomChange={noteZoom('cp')} />
               ) : (
@@ -1042,7 +1048,7 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
           )}
 
           {info && info.length > 0 && <RollPlaneChart rocket={sweepRocket} info={info} aoaDeg={cpAoa}
-            cpView={cpView} lenUnit={lenUnit} machTop={machTop} modelLimit={cpLimit} pending={pending} />}
+            cpView={cpView} lenUnit={lenUnit} machTop={machTop} modelLimit={cpLimit} pending={pending} unresolvedLoadout={unresolvedLoadout} />}
 
           <div className="chart-panel">
             <div className="chart-panel-head">

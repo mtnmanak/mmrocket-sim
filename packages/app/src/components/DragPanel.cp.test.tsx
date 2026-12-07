@@ -25,12 +25,14 @@ const plots: { series: { label?: string }[]; data: (number | null)[][]; axes?: {
 vi.mock('uplot', () => ({
   default: class RecordingPlot {
     scales: Record<string, { min?: number | null; max?: number | null }> = { x: {} };
-    constructor(opts: { series: { label?: string }[]; axes?: { values?: AxisValues }[] }, data: (number | null)[][]) {
+    canvas = document.createElement('canvas');
+    constructor(opts: { series: { label?: string }[]; axes?: { values?: AxisValues }[] }, data: (number | null)[][], host: HTMLElement) {
       plots.push({ series: opts.series, data, axes: opts.axes });
+      host.append(this.canvas);
     }
     setSize() {}
     setScale() {}
-    destroy() {}
+    destroy() { this.canvas.remove(); }
   },
 }));
 
@@ -464,7 +466,7 @@ describe('CP vs Mach at an angle of attack', () => {
     expect(csv.split('\n').filter((l) => l.startsWith('#'))).toHaveLength(4);
   });
 
-  it('says so when the angle sweep fails, and keeps the 0-degree curve', () => {
+  it('S3b-6 labels the surviving 0-degree curve when the angle sweep fails', () => {
     const rocket = {
       dragSweep: (opts: { aoaDeg?: number }) => {
         if (opts.aoaDeg) throw new Error('kernel said no');
@@ -476,7 +478,11 @@ describe('CP vs Mach at an angle of attack', () => {
     pick(5);
     expect(texts().some((t) => t === '⛔ Danger: CP at 5° could not be computed: kernel said no')).toBe(true);
     expect(host.querySelector('.message-danger')).not.toBeNull();
-    expect(cpSeries()).toEqual(flat(50));
+    const heading = [...host.querySelectorAll('h3')].find(h => h.textContent?.includes('Center of pressure vs Mach'))!;
+    expect(heading.textContent).toContain('at 0° angle of attack');
+    const panel = heading.closest('.chart-panel')!;
+    expect(panel.querySelector('canvas')?.getAttribute('aria-label')).toContain('at 0° angle of attack');
+    expect([...plots].reverse().find(p => p.series.some(s => s.label === 'CP at 0°'))?.data[1]).toEqual(flat(50));
   });
 
   it('on the real kernel, the 0-degree curve at Mach 0.3 is the static CP the app shows', async () => {

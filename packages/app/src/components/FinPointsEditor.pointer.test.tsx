@@ -6,6 +6,7 @@ import { FinPointsEditor, type FinPoint } from './FinPointsEditor.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { useTreeHistory, type TreeHistory } from '../hooks/useTreeHistory.js';
 import type { RocketTree } from '@online-openrocket/engine';
+import * as outline from '../tree/finOutline.js';
 
 /**
  * The freeform fin editor's POINTER paths, which had no test at all (audit
@@ -124,6 +125,22 @@ const key = (value: string) => act(() => {
 });
 
 describe('view gestures preserve fin coordinates (N019)', () => {
+  it('S3b-g12 leaves the SVG wheel listener attached across zoom and point moves', () => {
+    const svg = svgEl();
+    const add = vi.spyOn(svg, 'addEventListener');
+    const remove = vi.spyOn(svg, 'removeEventListener');
+    try {
+      expect(wheel().defaultPrevented).toBe(true);
+      const [x, y] = location(1) as [number, number];
+      pointer(handle(1), 'pointerdown', { x, y });
+      pointer(svg, 'pointermove', { x: x + 10, y });
+      pointer(svg, 'pointerup', { x: x + 10, y });
+      expect(add.mock.calls.some(([type]) => type === 'wheel')).toBe(false);
+      expect(remove.mock.calls.some(([type]) => type === 'wheel')).toBe(false);
+      expect(wheel().defaultPrevented).toBe(true);
+    } finally { add.mockRestore(); remove.mockRestore(); }
+  });
+
   it('does not rescale when a zoomed point drag moves beyond the original outline', () => {
     wheel();
     const unmoved = location(2);
@@ -418,6 +435,29 @@ describe('a click on a point is not an edit', () => {
     expect(commits).toHaveLength(1);
     expect(commits[0]![1]![0]).toBeCloseTo(0.020 + 30 / PX_PER_M, 9);
     expect(commits[0]![1]![1]).toBeCloseTo(0.030, 9);
+  });
+
+  it('S3b-b5 moves an off-center grab by the pointer displacement', () => {
+    pointer(handle(1), 'pointerdown', { x: 114, y: 22 });
+    pointer(svgEl(), 'pointermove', { x: 120, y: 22 });
+    expect(location(1)[0]).toBeCloseTo(112);
+    pointer(svgEl(), 'pointerup', { x: 120, y: 22 });
+    expect(commits).toHaveLength(1);
+    expect(commits[0]![1]![0]).toBeCloseTo(GOOD[1]![0] + 6 / PX_PER_M, 8);
+  });
+
+  it('S3b-12 checks only the moved vertex during a valid drag and fully validates release', () => {
+    const validate = vi.spyOn(outline, 'finOutlineProblem');
+    try {
+      pointer(handle(1), 'pointerdown', { x: 106, y: 22 });
+      validate.mockClear();
+      pointer(svgEl(), 'pointermove', { x: 120, y: 22 });
+      expect(validate.mock.calls.map(([, , , movedVertex]) => movedVertex)).toEqual([1]);
+      validate.mockClear();
+      pointer(svgEl(), 'pointerup', { x: 120, y: 22 });
+      expect(validate.mock.calls.some(([, , , movedVertex]) => movedVertex === undefined)).toBe(true);
+      expect(commits).toHaveLength(1);
+    } finally { validate.mockRestore(); }
   });
 
   it('commits where the pointer WAS released, even with no render in between', () => {

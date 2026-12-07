@@ -146,17 +146,22 @@ export function finOutlinesMeet(a: readonly FinOutlinePoint[], b: readonly FinOu
  * (0-based, edge i is points[i] -> points[i+1]), or null if there is none.
  * Same loop bounds, same 2-apart skip and same co-located-endpoints exemption
  * as FreeformFinSet.intersects().
+ * A moved vertex can restrict the scan if the previous outline was validated
+ * and that vertex is the only change. Moving the origin always scans fully.
  */
 export function finOutlineIntersection(
-  points: readonly FinOutlinePoint[],
+  points: readonly FinOutlinePoint[], movedVertex = 0,
 ): { target: number; comparison: number } | null {
-  for (let target = 0; target < points.length - 1; target++) {
+  const edgeCount = points.length - 1;
+  for (let target = 0; target < edgeCount; target++) {
+    // Unchanged edges can only cross one of the two edges incident to the
+    // moved vertex. Keep the full scan's ordering for the first reported hit.
+    const scanAll = movedVertex === 0 || target === movedVertex - 1 || target === movedVertex;
+    const first = scanAll ? target + 2 : Math.max(target + 2, movedVertex - 1);
+    const end = scanAll ? edgeCount : Math.min(edgeCount, movedVertex + 1);
     const t1 = points[target]!;
     const t2 = points[target + 1]!;
-    for (let comparison = target + 1; comparison < points.length - 1; comparison++) {
-      // A segment never intersects itself, and neighbouring segments always
-      // share an endpoint, so the kernel skips index pairs less than 2 apart.
-      if (Math.abs(target - comparison) < 2) continue;
+    for (let comparison = first; comparison < end; comparison++) {
       const c1 = points[comparison]!;
       const c2 = points[comparison + 1]!;
       // The kernel's one exemption: a fin whose first and last points are
@@ -230,13 +235,13 @@ export function finOutlinePrecheck(
 
 export function finOutlineProblem(
   points: readonly FinOutlinePoint[] | undefined | null, units: UnitSelection = INITIAL_UNITS,
-  reserveIntersectionCheck?: (pointCount: number) => string | null,
+  reserveIntersectionCheck?: (pointCount: number) => string | null, movedVertex?: number,
 ): string | null {
   const problem = finOutlinePrecheck(points, units);
   if (problem || !points) return problem;
   const budgetProblem = reserveIntersectionCheck?.(points.length);
   if (budgetProblem) return budgetProblem;
-  const hit = finOutlineIntersection(points);
+  const hit = finOutlineIntersection(points, movedVertex);
   if (hit) {
     return `The outline crosses itself — edge ${hit.target + 1}–${hit.target + 2} meets `
       + `edge ${hit.comparison + 1}–${hit.comparison + 2}.`;
@@ -253,7 +258,7 @@ export function finOutlineProblem(
       return `Points ${i} and ${i + 1} land in the same place ${PULLED} — keep the fin within ${limit}.`;
     }
   }
-  const placedHit = finOutlineIntersection(placed);
+  const placedHit = finOutlineIntersection(placed, movedVertex);
   if (placedHit) {
     return `The outline crosses itself ${PULLED} — edge ${placedHit.target + 1}–${placedHit.target + 2} `
       + `meets edge ${placedHit.comparison + 1}–${placedHit.comparison + 2}. Keep the fin within ${limit}.`;

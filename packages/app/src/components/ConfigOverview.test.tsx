@@ -12,6 +12,41 @@ import { PrefsProvider } from '../prefs/PrefsContext.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const noop = () => {};
+const showGrid = (host: HTMLElement, open = true) => act(() => {
+  for (const details of host.querySelectorAll<HTMLDetailsElement>('.config-overview')) {
+    details.open = open;
+    details.dispatchEvent(new Event('toggle'));
+  }
+});
+
+it('S3c-b3 mounts one page per axis only while All configurations is open', () => {
+  const host = document.createElement('div'), root = createRoot(host);
+  const tree: FlightTree = { components: [{ type: 'stage', children: Array.from({ length: 1000 }, (_, i) => ({
+    type: 'streamer', name: `Streamer ${i + 1}`, id: `part-${i + 1}`,
+  })) }] };
+  const configs = Array.from({ length: 256 }, (_, i) => ({ id: `cfg-${i + 1}`, name: `Flight ${i + 1}`, isDefault: false, motors: {} }));
+  const onApply = vi.fn(), onShowPart = vi.fn();
+  try {
+    // The initial assertion also catches eager mounting without rendering the entire stress matrix on a failing build.
+    act(() => root.render(<ConfigOverview tree={tree} configs={configs.slice(0, 1)} activeConfigId={null} onApply={onApply} onShowPart={onShowPart} />));
+    expect(host.querySelector('table')).toBeNull();
+    act(() => root.render(<ConfigOverview tree={tree} configs={configs} activeConfigId={null} onApply={onApply} onShowPart={onShowPart} />));
+    showGrid(host);
+    expect(host.querySelectorAll('tbody td button').length).toBeLessThanOrEqual(192);
+    for (const label of ['Configuration page', 'Part page']) {
+      const select = host.querySelector<HTMLSelectElement>(`[aria-label="${label}"]`)!;
+      act(() => { select.value = select.options[select.options.length - 1]!.value; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    }
+    const lastCell = [...host.querySelectorAll<HTMLButtonElement>('tbody td button')].at(-1)!;
+    expect(lastCell.getAttribute('aria-label')).toContain('Apply Flight 256 — configuration 256; Streamer 1000:');
+    act(() => lastCell.click());
+    expect(onApply).toHaveBeenCalledWith(configs.at(-1));
+    expect(onShowPart).toHaveBeenCalledWith('part-1000', 'recovery');
+    showGrid(host, false);
+    expect(host.querySelector('table')).toBeNull();
+  } finally { act(() => root.unmount()); }
+});
+
 it.each(['', '   '])('J4 r4 names blank configuration headers and navigation (%j)', name => {
   const host = document.createElement('div'), root = createRoot(host);
   const tree: FlightTree = { components: [{ type: 'stage', id: 's', children: [
@@ -20,6 +55,7 @@ it.each(['', '   '])('J4 r4 names blank configuration headers and navigation (%j
   try {
     act(() => root.render(<ConfigOverview tree={tree} configs={[{ id: 'a', name: 'A', isDefault: true, motors: {} }]}
       activeConfigId="a" onApply={noop} onShowPart={noop} />));
+    showGrid(host);
     expect(host.querySelector('thead')?.textContent).toContain('Booster (parallel stage)');
     expect(host.querySelector('tbody td button')?.getAttribute('aria-label')).toContain('Show Booster (parallel stage):');
   } finally { act(() => root.unmount()); }
@@ -33,6 +69,7 @@ it('r3 numbers duplicate mounts in configuration headers and cell navigation lab
   try {
     act(() => root.render(<ConfigOverview tree={input} configs={[{ id: 'x', name: 'X', isDefault: true, motors: {} }]}
       activeConfigId="x" onApply={noop} onShowPart={noop} />));
+    showGrid(host);
     expect(host.querySelector('thead')?.textContent).toContain('Inner Tube 1');
     expect(host.querySelector('thead')?.textContent).toContain('Inner Tube 2');
     expect(host.querySelector('tbody td:nth-of-type(2) button')?.getAttribute('aria-label')).toContain('Inner Tube 2:');
@@ -46,6 +83,7 @@ it.each(['toString', 'constructor', '__proto__'])('ignores inherited entries for
   try {
     act(() => root.render(<ConfigOverview tree={ownTree} configs={[{ id: 'a', name: 'A', isDefault: true, motors: {} }]}
       activeConfigId="a" onApply={noop} onShowPart={noop} />));
+    showGrid(host);
     expect(host.querySelector('tbody td')!.textContent).toBe('No motor');
     expect(host.querySelector('tbody')!.textContent).not.toContain('override');
   } finally { act(() => root.unmount()); }
@@ -60,6 +98,7 @@ it.each(['constructor', 'toString', '__proto__'])('shows own defaults for protot
     act(() => root.render(<PrefsProvider><ConfigOverview tree={input}
       configs={[{ id: 'A', name: 'A', isDefault: false, motors: {}, ignitions: {} }]}
       activeConfigId="A" onApply={noop} onShowPart={noop} /></PrefsProvider>));
+    showGrid(host);
     expect(host.textContent).toContain('No motor');
     expect(host.textContent).not.toContain('undefined');
   } finally { act(() => root.unmount()); host.remove(); }
@@ -98,6 +137,7 @@ describe('CFG-1 comparison and summary', () => {
       activeConfigId="a" configurationLoading={loading} onApply={onApply} onShowPart={onShowPart} />));
     try {
       render(true);
+      showGrid(host);
       const rows = host.querySelectorAll('tbody tr');
       for (const button of rows[1]!.querySelectorAll('button')) {
         expect(button.disabled).toBe(true);
@@ -122,6 +162,7 @@ describe('CFG-1 comparison and summary', () => {
     try {
       act(() => root.render(<PrefsProvider><ConfigOverview tree={copy} configs={[{ ...config, motors: {}, deployments: {}, separations: {}, ignitions: {} }]}
         activeConfigId="a" onApply={noop} onShowPart={noop} /></PrefsProvider>));
+      showGrid(host);
       expect(host.querySelector('tbody td')!.textContent).not.toContain('override');
     } finally { act(() => root.unmount()); }
   });
@@ -133,6 +174,7 @@ describe('CFG-1 comparison and summary', () => {
     try {
       act(() => root.render(<PrefsProvider><ConfigOverview tree={copy}
         configs={[{ ...config, deployments: {} }]} activeConfigId="a" onApply={noop} onShowPart={noop} /></PrefsProvider>));
+      showGrid(host);
       expect(host.textContent).toContain('500 ft');
       expect(copy.components[0]!.children![1]!.deployAltitude).toBe(152.4);
     } finally { act(() => root.unmount()); localStorage.clear(); }
@@ -154,6 +196,7 @@ describe('CFG-1 comparison and summary', () => {
         <ConfigOverview tree={ownTree} configs={[config]} activeConfigId="a" onApply={() => {}} onShowPart={() => {}} />
         <PartRows tree={ownTree} overrides={{}} />
       </>));
+      showGrid(host);
       const grids = host.querySelectorAll('table');
       expect(grids[0]!.querySelectorAll('td')[1]!.textContent).toBe(`${expected} — override`);
       expect(host.querySelectorAll('#cfg-part-chute p')[1]!.textContent).toBe(`⚠ Caution: This configuration: overridden — ${expected}`);
@@ -171,6 +214,8 @@ describe('CFG-1 comparison and summary', () => {
       act(() => root.render(<ConfigOverview tree={tree} configs={[config, { ...config, id: 'b', isDefault: false, motors: {}, deployments: {}, ignitions: {}, separations: {} }]}
         activeConfigId="a" onApply={onApply} onShowPart={onShowPart} />));
       expect(host.querySelector('details')!.open).toBe(false);
+      expect(host.querySelector('table')).toBeNull();
+      showGrid(host);
       expect(host.querySelector('[role="region"]')!.getAttribute('tabindex')).toBe('0');
       const headers = [...host.querySelectorAll('thead th')].map(th => th.textContent);
       expect(headers).toEqual(['Configuration', 'MountMotor · ignition', 'MainRecovery', 'StreamerRecovery', 'BoostersSeparation', 'LowerSeparation']);

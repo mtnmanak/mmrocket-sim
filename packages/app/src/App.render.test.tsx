@@ -1614,6 +1614,31 @@ describe('the Design tab\'s hero canvas', () => {
  * narrow window's Design tab (hooks/useHeroDrawer.ts has the mechanism).
  */
 describe('the All-stats drawer on a first look at the Design tab', () => {
+  it('S3c-b2 identifies a different saved rocket and motor beside its historical loads', async () => {
+    viewport(1200);
+    await seedStarterSession();
+    const historical = {
+      id: 'historical-loads', when: Date.now(), rocket: 'Different rocket', motor: 'Recorded motor', manufacturer: 'Test',
+      designKey: 'different-design', motorSetKey: 'different-loadout', maxAltitude: 100, maxVelocity: 25, maxMach: 0.1,
+      loads: { maxQ: { value: 2000, time: 2, altitude: 100, mach: 0.1, aoa: 0.01 }, maxQAlpha: null },
+      comments: '', simWarnings: [], deployments: [],
+    } as unknown as SimRun;
+    const load = vi.spyOn(simStore, 'loadRuns').mockReturnValueOnce([historical]);
+    const host = await mountApp();
+    load.mockRestore();
+    await openTab(host, 'Results');
+    const history = [...host.querySelectorAll('h2')].find(h => h.textContent?.startsWith('Saved simulations'))!.closest<HTMLElement>('.panel')!;
+    await act(async () => button(history, 'Show').click());
+    await act(async () => history.querySelector<HTMLTableRowElement>('tr.motor-row')!.click());
+    await openTab(host, 'Design');
+    const drawer = host.querySelector('.stats-drawer')!;
+    expect(drawer.textContent).toContain('Max dynamic pressure (max Q)');
+    expect(drawer.textContent).toContain('Different rocket');
+    expect(drawer.textContent).toContain('Recorded motor');
+    expect(drawer.textContent).toContain('the design');
+    expect(drawer.textContent).toContain('the motor');
+  }, 30000);
+
   it('is open on a desktop', async () => {
     viewport(1200);
     const host = await mountApp();
@@ -1714,6 +1739,12 @@ async function openTab(host: HTMLElement, name: 'Fly' | 'Design' | 'Motors & Con
   if (!b) throw new Error(`no tab "${name}"`);
   await act(async () => { b.click(); });
 }
+
+const openConfigOverview = (host: HTMLElement) => act(async () => {
+  const details = host.querySelector<HTMLDetailsElement>('.config-overview')!;
+  details.open = true;
+  details.dispatchEvent(new Event('toggle'));
+});
 
 /**
  * BATCH SIMULATE SAYS WHY IT IS OFF, AND ASKS FOR A MOUNT, NOT A MOTOR. Owner
@@ -2089,6 +2120,7 @@ describe('FC-5 configuration editors', () => {
       savedConfigs: ['a', 'b'].map(id => ({ id, name: id, isDefault: id === 'a', motors: { [mount]: c6 } })) } });
     const host = await mountApp();
     await openTab(host, 'Motors & Configuration');
+    await openConfigOverview(host);
     for (const family of ['Motor · ignition', 'Recovery', 'Separation']) {
       const headers = [...host.querySelectorAll('.config-table thead th')];
       const index = headers.findIndex(th => th.textContent?.includes(family));
@@ -2118,6 +2150,7 @@ describe('FC-5 configuration editors', () => {
     expect(host.textContent).toContain("Ignition: uses the mount's own setting — Automatic");
     expect(host.textContent).not.toContain('overridden here');
     expect(host.textContent).not.toContain('This configuration: overridden');
+    await openConfigOverview(host);
     // The active configuration's row navigates only (review of b9-int, finding 2): its cells.
     const activeCells = [...host.querySelectorAll('.config-table tbody tr[aria-current="true"] td button')];
     expect(activeCells.length).toBeGreaterThan(0);

@@ -19,6 +19,29 @@ import { engineTree } from './treeModel.js';
 /** The editor's own starting outline: a 4-point clipped-delta fin. */
 const GOOD: [number, number][] = [[0, 0], [0.020, 0.030], [0.045, 0.030], [0.060, 0]];
 
+it('S3b-12 checks a single moved vertex in linear work and agrees with a full scan on crossings', () => {
+  const dense: FinOutlinePoint[] = [[0, 0],
+    ...Array.from({ length: 248 }, (_, i): FinOutlinePoint => [(i + 1) / 250, 0.25]), [1, 0]];
+  expect(finOutlineIntersection(dense)).toBeNull();
+  const vertex = dense.length - 1;
+  dense[vertex] = [1.01, 0];
+  let visits = 0;
+  const observed = new Proxy(dense, { get(points, key, receiver) {
+    if (typeof key === 'string' && /^\d+$/.test(key)) visits++;
+    return Reflect.get(points, key, receiver);
+  } });
+  expect(finOutlineIntersection(observed, vertex)).toBeNull();
+  expect(visits).toBeLessThan(10 * dense.length);
+  for (const [index, point] of [[1, [0.055, 0.03]], [2, [0.005, 0.02]]] as const) {
+    const moved: FinOutlinePoint[] = GOOD.map((p, i) => i === index ? point : p);
+    const full = finOutlineIntersection(moved);
+    expect(full).not.toBeNull();
+    expect(finOutlineIntersection(moved, index)).toEqual(full);
+  }
+  const closed = [...GOOD.slice(0, -1), GOOD[0]!];
+  expect(finOutlineIntersection(closed, 3)).toBeNull();
+});
+
 describe('FA1 fin planforms in a common frame', () => {
   const square: FinOutlinePoint[] = [[0, 0], [2, 0], [2, 2], [0, 2]];
   it.each<{ name: string; other: FinOutlinePoint[]; meet: boolean }>([

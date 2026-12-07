@@ -198,6 +198,12 @@ async function openTab(host: HTMLElement, name: 'Design' | 'Motors & Configurati
   await act(async () => { b.click(); });
 }
 
+const openConfigOverview = (host: HTMLElement) => act(async () => {
+  const details = host.querySelector<HTMLDetailsElement>('.config-overview')!;
+  details.open = true;
+  details.dispatchEvent(new Event('toggle'));
+});
+
 const shownName = (host: HTMLElement) => host.querySelector('.vitals-item-name .vitals-value')?.textContent;
 const storedSession = (): SessionState => JSON.parse(localStorage.getItem(SESSION_KEY)!) as SessionState;
 const storedRuns = () => JSON.parse(localStorage.getItem(RUNS_KEY) ?? '[]') as SimRun[];
@@ -413,6 +419,7 @@ describe('a flight-configuration switch in App', () => {
     // sim-1 as opened: 1.000 in on the sustainer, 1.750 in on the first booster.
     expect(exit('Sustainer')).toBeCloseTo(25.4, 2);
     expect(exit('Booster')).toBeCloseTo(44.45, 2);
+    await openConfigOverview(host);
     await act(async () => {
       host.querySelector<HTMLButtonElement>('button[aria-label^="Apply [M1401-P, N1560-P, N5800-0] — configuration"]')!.click();
     });
@@ -837,6 +844,7 @@ it('J23-N blank different-motor CDX1 configurations each fly their own published
       // A previous typed exit must be deleted by the incoming null snapshot.
       await type(input(host, 'Nozzle exit diameter for Sustainer'), '7');
       const label = Object.values(cfg.motors)[0]!.label;
+      await openConfigOverview(host);
       const apply = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Apply "]')]
         .find(b => b.getAttribute('aria-label')!.includes(label))!;
       await act(async () => apply.click());
