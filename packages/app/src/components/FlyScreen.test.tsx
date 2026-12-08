@@ -277,6 +277,17 @@ describe('FlyScreen', () => {
     expect(host.textContent).toContain('Wind avg is the surface wind');
   });
 
+  it('S3c-b11 announces the surface-wind caution on Fly and describes Wind avg', () => {
+    mount({ launch: { ...DEFAULT_CONDITIONS, windAverage: 8.9408 } });
+    const input = labelledBox(host, 'Wind avg')!;
+    const statuses = new Set(host.querySelectorAll('[role="status"]'));
+    expect(input.hasAttribute('aria-describedby')).toBe(false);
+    mount({ launch: { ...DEFAULT_CONDITIONS, windAverage: 9 } });
+    const note = document.getElementById(input.getAttribute('aria-describedby') ?? '');
+    expect(note?.textContent).toContain('Surface wind average');
+    expect(statuses.has(note!.closest('[role="status"]')!)).toBe(true);
+  });
+
   it('shows the four field numbers, the stability verdict, and the motor', () => {
     mount();
     const labels = Array.from(host.querySelectorAll('.fly-stat .stat-label')).map((el) => el.textContent);

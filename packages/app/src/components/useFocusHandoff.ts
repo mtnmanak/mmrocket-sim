@@ -1,5 +1,10 @@
 import { useLayoutEffect, useState } from 'react';
 
+/** Move focus from an action that is about to disappear or become disabled. */
+export function handoffFocus(from: HTMLElement, to: HTMLElement | null | undefined): void {
+  if (document.activeElement === from) to?.focus();
+}
+
 /**
  * Focus for a disclosure whose two halves are DIFFERENT buttons that replace
  * each other — the Design tab's "▤ All stats" chip and the drawer's

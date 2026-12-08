@@ -117,6 +117,23 @@ afterEach(() => {
 });
 
 describe('FlightCharts — the Flight plots block', () => {
+  it('S3b-g9 moves focus to Export layout when removing the selected layout', () => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({
+      flightExportLayoutId: 'meters',
+      flightExportLayouts: [{ id: 'meters', name: 'Ascent', columns: [{ key: 'altitude', unit: 'm' }], events: {} }],
+    }));
+    try {
+      mount(() => Promise.resolve(fakeResult()));
+      const select = host.querySelector<HTMLSelectElement>('[aria-label="Export layout"]')!;
+      expect(select.value).toBe('meters');
+      const remove = labelled('Remove layout')!;
+      act(() => { remove.focus(); remove.click(); });
+      expect(remove.isConnected).toBe(false);
+      expect(select.value).toBe('');
+      expect(document.activeElement).toBe(select);
+    } finally { localStorage.clear(); }
+  });
+
   it('S3c-b10 distinguishes restored layouts with the same name by columns, units and event bounds', () => {
     localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ flightExportLayouts: [
       { id: 'meters', name: 'Ascent', columns: [{ key: 'altitude', unit: 'm' }], events: {} },

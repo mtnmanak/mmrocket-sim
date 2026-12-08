@@ -182,6 +182,20 @@ describe('CFG-2 Recovery and Stages rows', () => {
       expect(buttonIn(host, stage)).toBeUndefined();
     } finally { cleanup(); }
   });
+
+  it.each(['chute', 'lower'])('returns focus to Edit when using the %s override everywhere', id => {
+    const { row, click, buttonIn, handlers, render, cleanup } = setup();
+    try {
+      handlers.onEverywhere.mockImplementation(() => render({ overrides: {} }));
+      const edit = buttonIn(row(id), 'Edit…')!;
+      click(edit);
+      const everywhere = buttonIn(row(id), 'Use the override everywhere')!;
+      everywhere.focus();
+      click(everywhere);
+      expect(everywhere.isConnected).toBe(false);
+      expect(document.activeElement).toBe(edit);
+    } finally { cleanup(); }
+  });
 });
 
 describe('CFG-3 ports from the Design deployment fields (ruling D2a moved their editor here)', () => {
@@ -200,6 +214,29 @@ describe('CFG-3 ports from the Design deployment fields (ruling D2a moved their 
       expect(row('p1').querySelector('select')!.value).toBe('never');
       render({ tree: chuteTree(undefined) });
       expect(row('p1').querySelector('select')!.value).toBe('ejection');
+    } finally { cleanup(); }
+  });
+
+  it.each(['deploy', 'separation'])('S3c-16 steps and types a negative %s altitude', verb => {
+    const id = verb === 'deploy' ? 'chute' : 'lower';
+    const key = verb === 'deploy' ? 'deployAltitude' : 'separationAltitude';
+    const { row, click, buttonIn, handlers, cleanup } = setup({ overrides: verb === 'deploy'
+      ? { deployments: { chute: { deployEvent: 'altitude', deployAltitude: -10, deployDelay: 0 } } }
+      : { separations: { lower: { separationEvent: 'altitude', separationAltitude: -10, separationDelay: 0 } } } });
+    try {
+      click(buttonIn(row(id), 'Edit…')!);
+      const el = row(id).querySelector<HTMLInputElement>(`input[aria-label*=" ${verb} altitude"]`)!;
+      act(() => el.focus());
+      act(() => { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
+      expect(handlers.onEdit).toHaveBeenCalledOnce();
+      expect(handlers.onEdit.mock.lastCall?.[3][key]).toBeLessThan(-10);
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, '-20');
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(handlers.onEdit).toHaveBeenCalledTimes(2);
+      expect(handlers.onEdit.mock.lastCall?.[3][key]).toBeLessThan(0);
+      expect(el.getAttribute('aria-invalid')).not.toBe('true');
     } finally { cleanup(); }
   });
 

@@ -100,6 +100,20 @@ function CustomChart({ series, x }: { series: FlightResult['series']; x: string 
 }
 
 describe('C-E7 custom X regressions with real uPlot', () => {
+  it('returns ComparisonChart reset focus to Explore chart', async () => {
+    const series = { ...flight.series, Cd: [0, 1, 2, 3, 4] };
+    await act(async () => root.render(<PrefsProvider><CustomChart series={series} x="Cd" /></PrefsProvider>));
+    const explore = button('Explore chart: Custom plot');
+    await act(async () => explore.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true, cancelable: true })));
+    const reset = [...host.querySelectorAll('button')].find(b => b.textContent === 'Reset X chart')!;
+    expect(reset.disabled).toBe(false);
+    await act(async () => { reset.focus(); reset.click(); });
+
+    expect(bounds(live()[0]!)).toEqual([0, 4]);
+    expect(reset.disabled).toBe(true);
+    expect(document.activeElement).toBe(explore);
+  });
+
   it('keeps the physical q-alpha X window when pressure units change in both directions', async () => {
     const series = { ...flight.series, time: [0, 1, 2, 3], altitude: [0, 1, 2, 3], qAlpha: [0, 100, 200, 300] };
     const before = structuredClone(series);
@@ -179,6 +193,66 @@ describe('C-E7 custom X regressions with real uPlot', () => {
     expect(plot.scales['left']!.min).toBeLessThanOrEqual(0);
     expect(plot.scales['left']!.max).toBeGreaterThanOrEqual(200);
   });
+
+  it('keeps keyboard speech, cursor and legend on the same sample when both coordinates repeat', async () => {
+    const series = { ...flight.series, time: [0, 0.01, 0.02], Cd: [0, 0, 1], altitude: [10, 10, 20] };
+    await act(async () => root.render(<PrefsProvider><CustomChart series={series} x="Cd" /></PrefsProvider>));
+    const plot = live()[0]!;
+    const control = button('Explore chart: Custom plot');
+    control.focus();
+    const press = (key: string) => act(async () => {
+      control.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    });
+    const legend = host.querySelector('.u-legend')!;
+    const status = control.parentElement!.querySelector('[role="status"]')!;
+    await press('Home');
+    expect(status.textContent).toContain('t = 0 s');
+    expect(legend.textContent).toContain('t = 0 s');
+    await press('ArrowRight');
+    expect(status.textContent).toContain('t = 0.01 s');
+    expect(legend.textContent).toContain('t = 0.01 s');
+    expect(plot.cursor.idx).toBe(1);
+    // The coordinate lookup is still used for the pointer, even while Explore chart has focus.
+    await act(async () => plot.setCursor({ left: plot.valToPos(0, 'x'), top: plot.valToPos(10, 'left') }));
+    expect(legend.textContent).toContain('t = 0 s');
+    expect(plot.cursor.idx).toBe(0);
+  });
+});
+
+it('S3b-10 uses the keyboard to zoom, pan and read a sample on the synced time plots', async () => {
+  await renderCharts();
+  await compare();
+  const control = button('Explore chart: Altitude');
+  expect(control).not.toBeNull();
+  control.focus();
+  const press = (key: string, shiftKey = false) => act(async () => {
+    expect(control.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }))).toBe(false);
+  });
+  await press('+');
+  expect(bounds(live()[0]!)).toEqual([1, 3]);
+  expect(live().map(bounds)).toEqual(live().map(() => [1, 3]));
+  await press('ArrowRight', true);
+  expect(live().map(bounds)).toEqual(live().map(() => [1.5, 3.5]));
+  await press('End');
+  expect(live().map(bounds)).toEqual(live().map(() => [2, 4]));
+  await press('ArrowLeft');
+  expect(control.parentElement?.querySelector('[role="status"]')?.textContent).toContain('3 s. Altitude (m) 15');
+  const altitude = live().find(p => p.series.length === 2 && p.series[1]!.label === 'Altitude (m)')!;
+  expect(altitude.cursor.idx).toBe(3);
+  expect(document.activeElement).toBe(control);
+});
+
+it('returns FlightCharts reset focus to the first time chart explorer', async () => {
+  await renderCharts();
+  const explore = button('Explore chart: Altitude');
+  await act(async () => explore.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true, cancelable: true })));
+  const reset = [...host.querySelectorAll('button')].find(b => b.textContent === 'Reset time charts')!;
+  expect(reset.disabled).toBe(false);
+  await act(async () => { reset.focus(); reset.click(); });
+
+  expect(live().map(bounds)).toEqual(live().map(() => [0, 4]));
+  expect(reset.disabled).toBe(true);
+  expect(document.activeElement).toBe(explore);
 });
 
 describe('N012 emphasis with real uPlot scheduling', () => {
@@ -299,6 +373,24 @@ describe('N012 emphasis with real uPlot scheduling', () => {
   );
 });
 
+
+it('returns DragPanel reset focus to the chart region before disabling the button', async () => {
+  const sweep = { machs: [0.3, 1, 2], cp: [0.4, 0.4, 0.4], cna: [2, 2, 2], hasNozzle: false,
+    powerOff: { total: [0.4, 0.4, 0.4] }, powerOn: { total: [0.4, 0.4, 0.4] }, components: [] };
+  const rocket = { dragSweep: () => sweep,
+    staticInfo: () => ({ length: 1, cp: 0.4, cna: 2, cpWorst: 0.2, cnaWorst: 2 }) } as unknown as OrkRocket;
+  await act(async () => root.render(<PrefsProvider><DragPanel rocket={rocket} open /></PrefsProvider>));
+  const cd = live()[0]!;
+  await act(async () => cd.setScale('x', { min: 0.5, max: 1 }));
+  const reset = button('Reset the drag coefficient chart view');
+  expect(reset.disabled).toBe(false);
+  await act(async () => { reset.focus(); reset.click(); });
+
+  expect(bounds(cd)).toEqual([0.3, 2]);
+  expect(reset.disabled).toBe(true);
+  expect(document.activeElement).toBe(cd.root.parentElement);
+  expect(document.activeElement?.getAttribute('role')).toBe('region');
+});
 
 it('disables CP reset when a zoomed plot loses lift and unmounts', async () => {
   const sweep = (lift: boolean) => ({ machs: [0.3, 1, 2], cp: [0.4, 0.4, 0.4], cna: lift ? [2, 2, 2] : [0, 0, 0], hasNozzle: false,

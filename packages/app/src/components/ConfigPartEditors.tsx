@@ -192,6 +192,7 @@ function PartRow({ node, family, stageName, override, configLabel, overrideLabel
           <NumField id={`${uid}-altitude`} ariaLabel={`${name} ${verb} altitude (${unit})`}
             onEditStart={onEditStart} onEditEnd={() => onEditEnd(node, scope, shown)} onEditCancel={onEditCancel}
             value={siToUi('altitude', unit, values.altitude)}
+            min={siToUi('altitude', unit, -MAX_EVENT_ALTITUDE_M)}
             max={siToUi('altitude', unit, MAX_EVENT_ALTITUDE_M)}
             validate={v => Number.isFinite(uiToSi('altitude', unit, v))}
             onCommit={(v, typing) => { if (v !== null) edit('altitude', uiToSi('altitude', unit, v), typing); }} />
@@ -203,7 +204,10 @@ function PartRow({ node, family, stageName, override, configLabel, overrideLabel
             onCommit={(v, typing) => { if (v !== null) edit('delay', v, typing); }} />
         </div>
       </div>
-      {override && <button type="button" className="file-btn" onClick={() => onEverywhere(node)}>Use the override everywhere</button>}
+      {override && <button type="button" className="file-btn" onClick={event => {
+        if (document.activeElement === event.currentTarget) editButton.current?.focus();
+        onEverywhere(node);
+      }}>Use the override everywhere</button>}
     </div>}
   </div>;
 }

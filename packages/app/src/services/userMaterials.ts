@@ -13,6 +13,19 @@ export const USER_MATERIALS_LIMIT = 500;
 export const userMaterialKey = (m: Pick<UserMaterial, 'kind' | 'name'>): string => `${m.kind}:${materialNameKey(m.name)}`;
 const POSITIVE_DENSITY_PROBLEM = 'Density must be a finite number greater than zero';
 
+/**
+ * A density cell that mixes both separators and reads as a positive number under either
+ * convention (1,000.5 or 1.000,5): the separator advice applies. A negative, zero or
+ * non-numeric cell keeps the "greater than zero" error instead.
+ */
+function groupedPositiveDensity(raw: string): boolean {
+  const cell = raw.trim();
+  if (!cell.includes(',') || !cell.includes('.') || !/^\+?\d[\d.,]*$/.test(cell)) return false;
+  const asPoint = Number(cell.replace(/,/g, ''));
+  const asComma = Number(cell.replace(/\./g, '').replace(',', '.'));
+  return (Number.isFinite(asPoint) && asPoint > 0) || (Number.isFinite(asComma) && asComma > 0);
+}
+
 export function materialProblem(value: unknown, units: UnitSelection = INITIAL_UNITS): string | null {
   if (!value || typeof value !== 'object') return 'Expected a material entry';
   const m = value as { kind?: unknown; name?: unknown; density?: unknown };
@@ -203,7 +216,12 @@ export function importUserMaterialsCsv(csv: string, existing: readonly UserMater
     // the same way in every browser, without treating digit groups as fractions.
     const entry = { kind, name, density: readDecimal(density, false) ?? NaN };
     let problem = cells.length !== 4 ? 'Expected four columns' : materialProblem(entry, { ...units, density: 'kg/m³' });
-    if (problem === POSITIVE_DENSITY_PROBLEM) problem = csvDensityCommaHint(density) ?? problem;
+    if (problem === POSITIVE_DENSITY_PROBLEM) {
+      problem = csvDensityCommaHint(density) ?? problem;
+      if (groupedPositiveDensity(density)) {
+        problem = 'Use a decimal point and omit thousands separators in the CSV density';
+      }
+    }
     if (!problem) {
       const m = entry as UserMaterial;
       const expected = m.kind === 'bulk' ? 'kg/m3' : m.kind === 'surface' ? 'kg/m2' : 'kg/m';

@@ -73,7 +73,8 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
             if (alive.current) setMessage('The CSV could not be downloaded. Try Export CSV again.');
           }
         })(); }}>⬇ Export CSV</button>
-        <button className="file-btn" type="button" aria-label="Import CSV into My materials" disabled={reading} onClick={() => file.current?.click()}>⬆ Import CSV</button>
+        <button className="file-btn" type="button" aria-label="Import CSV into My materials" aria-describedby={`${uid}-csv-density`}
+          disabled={reading} onClick={() => file.current?.click()}>⬆ Import CSV</button>
         <input ref={file} type="file" accept=".csv,text/csv" aria-label="Materials CSV file" hidden
           onChange={e => { void (async () => {
             const picked = e.target.files?.[0];
@@ -95,7 +96,8 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
             finally { if (alive.current) setReading(false); }
           })(); }} />
       </div>
-      <p className="comp-stats">In CSV, use a decimal point or put an unambiguous decimal comma in quotes. {CSV_APOSTROPHE_HELP}</p>
+      <p className="comp-stats">{CSV_APOSTROPHE_HELP}</p>
+      <p className="comp-stats" id={`${uid}-csv-density`}>Use a decimal point such as 1.5 or a quoted, unambiguous decimal comma such as &quot;1,5&quot;. Leave out thousands separators.</p>
       <div role="status">
         {reading && <p>Reading CSV…</p>}
         {note && <Note as="p" tier="caution">{note}</Note>}

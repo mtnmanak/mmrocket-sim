@@ -130,6 +130,32 @@ describe('materials CSV', () => {
     expect(result.added).toBe(0);
     expect(result.refused).toBe(1);
   });
+  it('reports kind, name and built-in collisions before the comma density hint', () => {
+    const result = importUserMaterialsCsv([
+      'kind,name,density,unit',
+      'invalid,,"1,850",kg/m3',
+      'bulk,,"1,850",kg/m3',
+      'bulk,Balsa,"1,850",kg/m3',
+      'bulk,My mix,"1,850",kg/m3',
+    ].join('\n'), []);
+    expect(result.refused).toBe(4);
+    expect(result.reasons).toEqual([
+      'Row 2: Kind must be bulk, surface or line',
+      'Row 3: Material name must contain 1–80 characters',
+      expect.stringMatching(/^Row 4: .*Balsa.* is in the built-in list/),
+      expect.stringMatching(/^Row 5: .*could mean 1\.85 or 1850.*decimal point and no thousands separator/),
+    ]);
+  });
+  it('explains the separator rule for a quoted density that already has a decimal point', () => {
+    const result = importUserMaterialsCsv('kind,name,density,unit\nbulk,Foam mix,"1,000.5",kg/m3', []);
+    expect(result.added).toBe(0);
+    expect(result.refused).toBe(1);
+    expect(result.reasons).toEqual(['Row 2: Use a decimal point and omit thousands separators in the CSV density']);
+  });
+  it.each(['"-1,000.5"', '"0,000.0"', '"approx., est. 5"'])('W4H merge: %s keeps the positive-number error', cell => {
+    const result = importUserMaterialsCsv(`kind,name,density,unit\nbulk,Foam mix,${cell},kg/m3`, []);
+    expect(result.reasons).toEqual(['Row 2: Density must be a finite number greater than zero']);
+  });
   it.each(['\n'.repeat(20001), 'bulk,Mix,1,kg/m3\n'.repeat(20001)])('refuses excessive CSV records without partial import', rows => {
     const result = importUserMaterialsCsv(`kind,name,density,unit\n${rows}`, [valid]);
     expect(result.materials).toEqual([valid]);

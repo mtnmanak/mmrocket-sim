@@ -31,6 +31,8 @@ import { emphasizeSeries } from '../chartEmphasis.js';
 import { DEFAULT_PLOT_EVENTS, PLOT_EVENTS, eventPlugin } from '../flightPlotEvents.js';
 import { PlotEventKey, eventCaptions } from './PlotEventKey.js';
 import { PlotImage } from './PlotImage.js';
+import { ChartKeyboardControls } from './ChartKeyboardControls.js';
+import { handoffFocus } from './useFocusHandoff.js';
 import { resonanceBandPlugin, rollPitchRange } from '../flightPlotResonance.js';
 
 /**
@@ -48,6 +50,9 @@ const SYNC_KEY = 'flight';
 // quantity (flightChartModel StyleAllocator) — see chartTheme.ts.
 
 const DEFAULT_SELECTED: (keyof FlightSeries)[] = ['altitude', 'velocity', 'acceleration'];
+const formatTime = (t: number) => `${formatReadout(t)} s`;
+const STABILITY_PERCENT_NOTE = 'The stability percentage is display-only. To calculate it, subtract CG location from CP location, divide by Active aerodynamic length, and multiply by 100. The percentage is blank if CP, CG or that length is missing or invalid, and from recovery deployment or tumbling onward. Full flight-data exports include those three inputs and stability in calibers.';
+const ROLL_PITCH_RATIO_NOTE = 'This display ratio is not in flight-data downloads. Full export has its inputs, Roll rate and Pitch natural frequency.';
 
 /**
  * The one compact line naming the pan/zoom gestures — testers could not
@@ -115,7 +120,7 @@ function Panel({ result, def, flightName, plots, expanded, onToggleExpand, onZoo
     at: (t) => `${formatReadout(t, 3)} s`,
     series: [{ label: def.title, values }],
     source: def.key === 'rollPitchRatio'
-      ? 'Shaded band: 0.85 to 1.15; reference line: 1. This display ratio is not in flight-data downloads.' : csvNote,
+      ? `Shaded band: 0.85 to 1.15; reference line: 1. ${csvNote ?? ROLL_PITCH_RATIO_NOTE}` : csvNote,
   }), [result, def, values, csvNote, flightName]);
   // Read through a ref by the plot effect, and applied on its own below: the
   // download note changes when the design moves under a flight (staleReason),
@@ -224,6 +229,7 @@ function Panel({ result, def, flightName, plots, expanded, onToggleExpand, onZoo
           {expanded ? '⤡' : '⤢'}
         </button>
       </div>
+      <ChartKeyboardControls title={def.title} plotRef={plotRef} peers={plots} formatX={formatTime} />
       <div ref={ref} className="chart-legend-locked" />
       <PlotEventKey events={result.events} selected={selectedEvents} />
     </div>
@@ -268,6 +274,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
   const layoutLabels = useMemo(() => exportLayoutLabels(prefs.flightExportLayouts ?? []), [prefs.flightExportLayouts]);
   const exportLayoutLabel = exportLayout ? layoutLabels.get(exportLayout.id) ?? exportLayout.name : '';
   const [layoutEditor, setLayoutEditor] = useState<null | 'new' | 'edit'>(null);
+  const exportLayoutChooser = useRef<HTMLSelectElement>(null);
   const [comparison, setComparison] = useState('');
   const [custom, setCustom] = useState({ x: 'time', y: 'altitude' });
   const [selectedEvents, setSelectedEvents] = useState<string[]>(DEFAULT_PLOT_EVENTS);
@@ -278,6 +285,15 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
   const currentResult = useRef(result);
   useLayoutEffect(() => { currentResult.current = result; }, [result]);
   const [comparisonNote, setComparisonNote] = useState('');
+  const csvNote = onFullSeries && !staleReason
+    ? exportLayout ? 'Choose Full export for every timestep in the Flight data (.csv) download.'
+      : 'The Flight data (.csv) download above holds every timestep.' : undefined;
+  const chartCsvNote = (keys: readonly string[]) => {
+    const notes = [];
+    if (keys.includes('stabilityPercent')) notes.push(STABILITY_PERCENT_NOTE);
+    if (keys.includes('rollPitchRatio')) notes.push(ROLL_PITCH_RATIO_NOTE);
+    return notes.length ? notes.join(' ') : csvNote;
+  };
   const recording = fullRecording?.original === result ? fullRecording.full : result;
   const [zoomed, setZoomed] = useState(false);
   const [zoomPct, setZoomPct] = useState(100);
@@ -324,6 +340,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
   // uPlot in it and the pan/zoom plugin broadcasts window changes to every
   // member (programmatic setScale does not ride uPlot's cursor-sync bus).
   const plotsRef = useRef<Set<uPlot>>(new Set());
+  const flightPlots = useRef<HTMLDivElement>(null);
 
   const toggle = (key: keyof FlightSeries) => {
     setPreviousPlots(null);
@@ -397,7 +414,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
   };
 
   return (
-    <div className="panel" style={{ marginTop: 10 }}>
+    <div ref={flightPlots} className="panel" style={{ marginTop: 10 }}>
       {/* The plots block had no heading at all, which is part of why a
           download button floating above it read as ambiguous. */}
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
@@ -440,7 +457,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
       {/* Downloads cover the whole flight; branch identity belongs to each chart. */}
       <p className="flight-identity chart-comparison-note">{flightName}</p>
       {onFullSeries && <div className="comparison-controls">
-        <label>Export layout <select aria-label="Export layout" value={exportLayout?.id ?? ''}
+        <label>Export layout <select ref={exportLayoutChooser} aria-label="Export layout" value={exportLayout?.id ?? ''}
           onChange={e => {
             const id = e.target.value;
             editPrefs(latest => ({ ...latest, flightExportLayoutId: latest.flightExportLayouts?.some(l => l.id === id) ? id : undefined }));
@@ -452,11 +469,14 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
         <button className="file-btn" onClick={() => setLayoutEditor('new')}>New layout</button>
         {exportLayout && <>
           <button className="file-btn" onClick={() => setLayoutEditor('edit')}>Edit layout</button>
-          <button className="file-btn" onClick={() => editPrefs(stored => ({
-            ...stored,
-            flightExportLayoutId: stored.flightExportLayoutId === exportLayout.id ? undefined : stored.flightExportLayoutId,
-            flightExportLayouts: stored.flightExportLayouts?.filter(l => l.id !== exportLayout.id),
-          }))}>Remove layout</button>
+          <button className="file-btn" onClick={e => {
+            if (document.activeElement === e.currentTarget) exportLayoutChooser.current?.focus();
+            editPrefs(stored => ({
+              ...stored,
+              flightExportLayoutId: stored.flightExportLayoutId === exportLayout.id ? undefined : stored.flightExportLayoutId,
+              flightExportLayouts: stored.flightExportLayouts?.filter(l => l.id !== exportLayout.id),
+            }));
+          }}>Remove layout</button>
         </>}
       </div>}
       {layoutEditor && <FlightExportLayoutDialog layout={layoutEditor === 'edit' ? exportLayout : undefined}
@@ -628,7 +648,10 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
         <div className="chart-toolbar">
           <GestureHints />
           <button className="chart-btn" disabled={!zoomed}
-            onClick={() => {
+            onClick={event => {
+              const explore = flightPlots.current?.querySelector<HTMLButtonElement>('.charts-grid .chart-keyboard-controls button')
+                ?? flightPlots.current?.querySelector<HTMLButtonElement>('.comparison-panel .chart-keyboard-controls button');
+              handoffFocus(event.currentTarget, explore);
               resetPlots(plotsRef.current); setZoomed(false); setZoomPct(100);
             }}
             title="Show the whole flight again (same as double-clicking a chart)">
@@ -652,18 +675,13 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
         flightName={plotIdentity} catalog={plotCatalog} plots={plotsRef.current}
         events={shown.events} selectedEvents={selectedEvents}
         onZoomChange={(z, pct) => { setZoomed(z); setZoomPct(pct); }}
-        csvNote={[preset.x, ...preset.left, ...preset.right].includes('rollPitchRatio')
-          ? 'This display ratio is not in flight-data downloads; Roll rate and Pitch natural frequency are its recorded input columns.'
-          : onFullSeries && !staleReason ? exportLayout ? 'Choose Full export for every timestep in the Flight data (.csv) download.'
-          : 'The Flight data (.csv) download above holds every timestep.' : undefined} />}
+        csvNote={chartCsvNote([preset.x, ...preset.left, ...preset.right])} />}
       <div className="charts-grid">
         {visible.map((d) => (
           <Panel key={`${panelKey}-${String(d.key)}`} result={shown} def={d} flightName={plotIdentity} plots={plotsRef.current}
             selectedEvents={selectedEvents}
             emphasis={emphasis}
-            csvNote={onFullSeries && !staleReason
-              ? exportLayout ? 'Choose Full export for every timestep in the Flight data (.csv) download.'
-                : 'The Flight data (.csv) download above holds every timestep.' : undefined}
+            csvNote={chartCsvNote([String(d.key)])}
             expanded={expandedKeys.has(d.key)} onToggleExpand={() => toggleExpand(d.key)}
             onZoomChange={(z, pct) => { setZoomed(z); setZoomPct(pct); }} />
         ))}

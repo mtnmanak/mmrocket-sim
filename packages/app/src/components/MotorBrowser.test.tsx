@@ -20,6 +20,10 @@ import { OVERLAY_KEY } from '../services/catalogueOverlay.js';
 import { runDate } from '../services/simReport.js';
 import { mountBore } from '../tree/scaleRocket.js';
 
+it('S3a-g13 keeps the propellant-chip comment free of the retired cap', () => {
+  expect(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'MotorBrowser.tsx'), 'utf8')).not.toMatch(/fourteen chips/);
+});
+
 /**
  * The motor database's sortable column headers.
  *
@@ -918,7 +922,11 @@ describe('MotorBrowser — importing EX motors (audit 2026-09-22)', () => {
     const key = 'online-openrocket.ex-motors.v1';
     const rows = JSON.parse(localStorage.getItem(key)!);
     localStorage.setItem(key, JSON.stringify([...rows, { motorId: 'ex:bad' }]));
-    click(h.host.querySelector<HTMLButtonElement>('[aria-label="Remove this imported motor"]')!);
+    const remove = h.host.querySelector<HTMLButtonElement>('[aria-label="Remove this imported motor"]')!;
+    act(() => remove.focus());
+    click(remove);
+    expect(remove.isConnected).toBe(false);
+    expect(document.activeElement).toBe(h.host.querySelector('input[type="search"]'));
     expect(h.host.querySelector('.motor-import-notes.message-caution')?.textContent).toContain('Refused motor entries were set aside');
     expect(h.host.querySelector('.motor-import-notes.message-caution')?.textContent).toContain('Imported 1 EX motor');
     expect(localStorage.getItem(key)).toBe('[]');
@@ -1184,7 +1192,7 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
     expect(getCatalogueOverlay()).toBeNull();
   });
 
-  it('Stop on a check that has stalled says it stopped, not that it failed (audit 2026-09-30)', async () => {
+  it.each([false, true])('cancels a stalled check and hands off Stop focus (offline: %s)', async offline => {
     // Every request carries a deadline merged with the caller's signal
     // (net.ts getBytesCapped), which reports a cancel in its own words; the
     // browser must still read the user's Stop as a Stop.
@@ -1204,14 +1212,42 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
     expect(stop, 'the Stop button while checking').not.toBeNull();
     expect(h.host.querySelector('.motor-check-status')!.textContent).toMatch(/Checking.*Stop/s);
     await settle();
+    if (offline) {
+      const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      onTestFinished(() => online.mockRestore());
+      act(() => { window.dispatchEvent(new Event('offline')); });
+    }
     stop!.focus();
     click(stop!);
     // The result renders into the always-mounted status region (audit 2026-09-30).
     const region = h.host.querySelector('.motor-check-status')!;
     for (let i = 0; i < 200 && !region.querySelector('.file-note'); i++) await settleReal(10);
     expect(region.textContent).toMatch(/Stopped\. Nothing was changed\./);
-    expect(document.activeElement).toBe(checkButton(h));
     expect(h.host.textContent).not.toMatch(/Could not check/);
+    expect(stop!.isConnected).toBe(false);
+    const destination = offline ? h.host.querySelector('button[aria-label="Close motor browser"]') : checkButton(h);
+    expect(document.activeElement).toBe(destination);
+  });
+
+  it('W4H post-cap hands off Stop focus when the check finishes by itself', async () => {
+    const { pub } = await stubCatalogue(MOTOR_DB);
+    const serve = catalogueFetch(manifestOf(pub), [pub]);
+    let release: (() => void) | undefined;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (!url.endsWith('manifest.json')) await held;
+      return serve(url, init);
+    }));
+    h = openBrowser({ mountDiameterMm: 29 });
+    click(checkButton(h));
+    const stop = h.host.querySelector<HTMLButtonElement>('button[aria-label="Stop the catalogue check"]');
+    expect(stop, 'the Stop button while checking').not.toBeNull();
+    await settle();
+    stop!.focus();
+    release!();
+    for (let i = 0; i < 200 && stop!.isConnected; i++) await settleReal(10);
+    expect(stop!.isConnected).toBe(false);
+    expect(document.activeElement).toBe(checkButton(h));
   });
 
   it('the button forces its check: inside six hours of an earlier check it still asks, and the same snapshot costs one request', async () => {
@@ -1254,8 +1290,9 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
     for (let i = 0; i < 200 && !h.host.querySelector('.motor-check-status .file-note'); i++) await settleReal(10);
     expect(h.host.querySelector('.motor-check-status .file-note')!.textContent).toMatch(/1 new, 1 changed/);
   };
-  const discard = (h: Harness) => click(Array.from(h.host.querySelectorAll('button'))
-    .find((b) => b.textContent?.includes('Discard fetched changes'))!);
+  const discardButton = (h: Harness) => Array.from(h.host.querySelectorAll('button'))
+    .find((b) => b.textContent?.includes('Discard fetched changes'))!;
+  const discard = (h: Harness) => click(discardButton(h));
   const loadRow = (h: Harness) => h.host.querySelector('.motor-load-row')!.textContent ?? '';
   const loadAndWait = async (h: Harness) => {
     click(loadButton(h)!);
@@ -1279,7 +1316,10 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
       search(h, 'E99');
       click(rowFor(h, 'Estes', 'E99')!);
       expect(loadRow(h)).toMatch(/Estes E99/);
+      discardButton(h).focus();
       discard(h);
+      expect(discardButton(h)).toBeUndefined();
+      expect(document.activeElement).toBe(checkButton(h));
       expect(rowFor(h, 'Estes', 'E99')).toBeUndefined();
       expect(loadRow(h)).not.toMatch(/E99/);
       expect(loadButton(h)).toBeUndefined();
@@ -1410,15 +1450,54 @@ describe('MotorBrowser — filters that persist where they cannot be seen (audit
   const stored = () => JSON.parse(localStorage.getItem(FILTERS_KEY)!) as Record<string, unknown>;
 
   it('counts a folded propellant chip and window on the "All filters" button, and clears them', () => {
-    h = openBrowser({ mountDiameterMm: 29, filters: { propellants: ['Blue Thunder'], burnMax: 1, showAll: false } });
-    const narrowed = bodyRows(h).length;
+    const sample = MOTOR_DB.find(m => fitsMount(29, m))!;
+    const propellant = 'Folded test propellant';
+    const added: MotorDbEntry[] = [
+      { ...sample, motorId: 'folded-test-short', designation: 'FoldedTestShort', propInfo: propellant, burnTimeS: 1, availability: 'regular' },
+      { ...sample, motorId: 'folded-test-long', designation: 'FoldedTestLong', propInfo: propellant, burnTimeS: 2, availability: 'OOP' },
+    ];
+    setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: '', liveCount: MOTOR_DB.length + added.length,
+      added, changed: [], removed: [], rejected: [] });
+    onTestFinished(() => setCatalogueOverlay(null));
+    h = openBrowser({ mountDiameterMm: 29, filters: { propellants: [propellant], burnMax: 1, showAll: false, includeOOP: true } });
+    search(h, 'FoldedTest');
+    expect(bodyRows(h)).toHaveLength(1);
     expect(allFilters(h).textContent).toMatch(/All filters · 2 hidden/);
     const clear = h.host.querySelector<HTMLButtonElement>('button[aria-label="Clear the 2 hidden filters"]')!;
+    clear.focus();
     click(clear);
     expect(allFilters(h).textContent).not.toMatch(/hidden/);
-    expect(bodyRows(h).length).toBeGreaterThan(narrowed);
+    expect(bodyRows(h)).toHaveLength(2);
     expect(stored()['propellants']).toEqual([]);
     expect(stored()['burnMax']).toBeNull();
+    expect(stored()['includeOOP']).toBe(true);
+    expect(clear.isConnected).toBe(false);
+    expect(document.activeElement).toBe(allFilters(h));
+  });
+
+  it('returns focus to a maker chip when its all button disappears', () => {
+    h = openBrowser({ mountDiameterMm: 29 });
+    const group = h.host.querySelector('[aria-label="Manufacturers"]')!;
+    const chip = group.querySelector<HTMLButtonElement>('button[aria-pressed]')!;
+    click(chip);
+    const all = [...group.querySelectorAll('button')].find(b => b.textContent === 'all')!;
+    all.focus();
+    click(all);
+    expect(all.isConnected).toBe(false);
+    expect(chip.getAttribute('aria-pressed')).toBe('false');
+    expect(document.activeElement).toBe(chip);
+  });
+
+  it('returns focus to the first range input when the range clear button disappears', () => {
+    h = openBrowser({ mountDiameterMm: 29, filters: { showAll: true, burnMin: 1, impulseMax: 100 } });
+    const first = h.host.querySelector<HTMLInputElement>('input[aria-label="Shortest burn time, seconds"]')!;
+    const clear = [...first.closest('.motor-filter-row')!.querySelectorAll('button')].find(b => b.textContent?.trim() === 'clear')!;
+    clear.focus();
+    click(clear);
+    expect(clear.isConnected).toBe(false);
+    expect(stored()['impulseMax']).toBeNull();
+    expect(document.activeElement).toBe(first);
+    expect(first.value).toBe('');
   });
 
   it('shows no count while the row is open — the chips are on screen then', () => {

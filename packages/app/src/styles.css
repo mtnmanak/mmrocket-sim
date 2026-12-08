@@ -2237,6 +2237,10 @@ html {
   cursor: default;
 }
 
+.chart-keyboard-controls:not(:focus-within) .chart-keyboard-help {
+  display: none;
+}
+
 /* A ⤢-expanded panel spans the whole charts grid. The grid only exists on
    wide screens; in the stacked phone layout panels are already full-width,
    so there the class only buys the taller canvas from panelHeight(). */
@@ -4552,7 +4556,8 @@ select.unit-chip:hover {
 }
 
 .motor-chip-caption {
-  font-size: 11px;
+  font-size: 12.5px;
+  font-weight: 600;
   color: var(--text-secondary);
   min-width: 58px;
 }
@@ -5270,8 +5275,7 @@ select.unit-chip:hover {
 .motor-db-meta,
 .download-caption,
 .hint,
-.motor-inline-label,
-.motor-chip-caption {
+.motor-inline-label {
   font-size: 11.5px;
   color: var(--text-muted);
 }

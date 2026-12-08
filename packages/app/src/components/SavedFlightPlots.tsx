@@ -2,6 +2,7 @@ import { useId, useRef, useState } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { MAX_FLIGHT_PLOTS, type SavedFlightPlot } from '../prefs/flightPlots.js';
 import { Note } from './Note.js';
+import { handoffFocus } from './useFocusHandoff.js';
 
 type Layout = Pick<SavedFlightPlot, 'panels' | 'comparison' | 'custom' | 'events'>;
 
@@ -55,7 +56,7 @@ export function SavedFlightPlots({ current, onApply }: { current: Layout; onAppl
           return latest.map(p => p.id === chosen ? { ...p, name: title } : p);
         })) setStatus(`Renamed to ${title}.`);
       }}>Rename</button>
-      <button className="chart-btn" disabled={!selected} onClick={() => {
+      <button className="chart-btn" disabled={!selected} onClick={event => {
         if (!selected) return;
         const removed: { entry?: { plot: SavedFlightPlot; index: number } } = {};
         if (!write(latest => {
@@ -65,6 +66,7 @@ export function SavedFlightPlots({ current, onApply }: { current: Layout; onAppl
           removed.entry = { plot, index };
           return [...latest.slice(0, index), ...latest.slice(index + 1)];
         }) || !removed.entry) return;
+        handoffFocus(event.currentTarget, selector.current);
         setDeleted(removed.entry);
         setChosen(''); setName(''); setStatus(`Deleted ${removed.entry.plot.name}.`);
       }}>Delete</button>
