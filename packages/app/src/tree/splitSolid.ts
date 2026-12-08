@@ -72,7 +72,7 @@ export interface PrinterVolume {
 export interface SplitPlan {
   /** true iff the part prints in ONE piece (possibly leaned) — then cuts is empty */
   fits: boolean;
-  /** cut planes as offsets from the FORE end of the printed part (m), evenly spaced */
+  /** cut planes as offsets from the FORE end of the printed part (m) */
   cuts: number[];
   /** pieces to print; 0 means "cannot be printed on this machine" */
   segments: number;
@@ -338,7 +338,7 @@ export function planAxialSplit(
   const cap = printer.maxSegments ?? DEFAULT_MAX_SEGMENTS;
   if (n > cap) {
     return none(
-      `Would need ${n} pieces (limit ${cap}) — at that many joints buy the tube rather than print it.`,
+      `Would need more than ${cap} pieces (limit ${cap}) — at that many joints buy the tube rather than print it.`,
     );
   }
 
@@ -551,6 +551,14 @@ function spigotOuter(
   return out;
 }
 
+const SPIGOT_ROOM_FRACTION = 0.9;
+
+/** A spigot must leave room at the far end, including for the next joint's lead-in ramp. */
+function spigotRoom(segment: number, clearance: number, nextJoint: boolean): number {
+  const ramp = nextJoint ? Math.min(clearance + SPIGOT_WALL, 0.4 * segment) : 0;
+  return Math.max(Math.min(SPIGOT_ROOM_FRACTION * segment, segment - ramp), 0);
+}
+
 /**
  * Cut ONE closed (x, r) loop — the same loop bodyLoop() produces — into
  * N loops at the given cut planes, each ready for an UNMODIFIED
@@ -630,10 +638,7 @@ export function splitBodyLoop(
     // nothing downstream catches it; subtracting the ramp here does.
     // SPIGOT_WALL is the ceiling on the next joint's ts, so this is an upper
     // bound on the ramp and therefore conservative.
-    const nextRamp = k + 1 < sorted.length
-      ? Math.min(clearance + SPIGOT_WALL, 0.4 * segAft)
-      : 0;
-    const room = Math.max(Math.min(0.9 * segAft, segAft - nextRamp), 0);
+    const room = spigotRoom(segAft, clearance, k + 1 < sorted.length);
     let len = Math.min(joint.spigot ?? spigotLengthFor(2 * outer), room);
 
     if (bore <= EPS) {
@@ -862,6 +867,46 @@ function placeCuts(
   return cuts;
 }
 
+/** A cylindrical annulus has two axial walls and two radial end faces, within EPS (1 nm). */
+export function isStraightBore(loop: ReadonlyArray<[number, number]>, x0: number, x1: number, outer: number): boolean {
+  const bore = Math.min(...loop.map(([, r]) => r));
+  return bore > EPS && outer - bore > EPS && loop.every(([x, r], i) => {
+    const [nextX, nextR] = loop[(i + 1) % loop.length]!;
+    return (r - bore <= EPS && nextR - bore <= EPS)
+      || (outer - r <= EPS && outer - nextR <= EPS)
+      || (x - x0 <= EPS && nextX - x0 <= EPS)
+      || (x1 - x <= EPS && x1 - nextX <= EPS);
+  });
+}
+
+/** On a straight bore, the aft piece dictates the spigot length the next piece must carry. */
+function placeTubeCuts(
+  x0: number, x1: number, lo: number, hi: number,
+  n: number, z: number, aftSpan: number, spigot: number, clearance: number, minPiece: number,
+): { cuts: number[] | null; clampedAtMinimum: boolean } | null {
+  const cuts: number[] = [];
+  let aft = x1;
+  let span = aftSpan;
+  let clampedAtMinimum = false;
+  // Work from the unjointed aft piece toward the fore end. Budget each cut
+  // using its own shortened spigot and leave stock for the remaining pieces.
+  for (let i = n - 1; i > 0; i--) {
+    const fullSpanCut = aft - span;
+    const cut = Math.max(lo + (i - 1) * minPiece, fullSpanCut);
+    if (cut > hi + EPS) return null;
+    const interior = i < n - 1;
+    const length = Math.min(spigot, spigotRoom(aft - cut, clearance, interior));
+    const clamped = interior && cut > fullSpanCut;
+    if (length < MIN_SPIGOT) return clamped ? { cuts: null, clampedAtMinimum: true } : null;
+    // The exact joint builder can reject a clamp right at the minimum after rounding.
+    clampedAtMinimum ||= clamped && length <= MIN_SPIGOT + EPS;
+    cuts.push(cut);
+    span = z - length;
+    aft = cut;
+  }
+  return aft - x0 <= span + EPS ? { cuts: cuts.reverse(), clampedAtMinimum } : null;
+}
+
 /** Candidate cuts where the profile can fit a stub and still back its socket. */
 function solidJointWindows(
   loop: ReadonlyArray<[number, number]>, b0: number, b1: number, socketAllowance: number, clearance: number,
@@ -938,6 +983,7 @@ export function splitComponent(
   if (shortestPlan.segments < 2) return { plan, label: first.label, wholeVolume, loops: [] };
   const spans = [...new Set([u.z - spigot, u.z - minimum])];
   const clearance = Math.max(printer.clearance ?? DEFAULT_CLEARANCE, 0);
+  const straightBore = isStraightBore(first.loop, x0, x1, maxRadius);
   // The shortest piece a joint can be built on: MIN_SPIGOT of plug, plus the
   // lead-in ramp the piece's own aft joint cuts out of the same bore (D4).
   const minPiece = MIN_SPIGOT + clearance + SPIGOT_WALL;
@@ -1040,6 +1086,33 @@ export function splitComponent(
           if (result === 'joint') joint = candidate;
           else if (result === 'height') height = candidate;
           else {
+            fit = result;
+            break;
+          }
+        }
+      }
+      // If the full-height tail's spigot leaves too little stock for the
+      // preceding joint, also try a tail that leaves minPiece plus rounding room.
+      if (!fit && straightBore) {
+        const aftSpigotLimit = u.z - minPiece - EPS;
+        const aftSpans = Math.min(spigot, spigotRoom(u.z, clearance, false)) > aftSpigotLimit
+          ? [u.z, aftSpigotLimit / SPIGOT_ROOM_FRACTION] : [u.z];
+        const shortestAftSpan = aftSpans.at(-1);
+        for (const aftSpan of aftSpans) {
+          const placement = placeTubeCuts(x0, x1, lo, hi, n, u.z, aftSpan, spigot, clearance, minPiece);
+          // If the cut window leaves an interior joint at or below its minimum,
+          // retry the shortest start once, 1 mm shorter. At most three placement
+          // passes and three certifications per piece count.
+          if (placement?.clampedAtMinimum && aftSpan === shortestAftSpan) {
+            aftSpans.push(aftSpan - 0.001);
+          }
+          const candidate = placement?.cuts;
+          if (!candidate) continue;
+          const key = candidate.join(',');
+          if (tried.has(key)) continue;
+          tried.add(key);
+          const result = tryCuts(candidate);
+          if (typeof result !== 'string') {
             fit = result;
             break;
           }
