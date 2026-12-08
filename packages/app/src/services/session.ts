@@ -168,6 +168,11 @@ export interface SessionState {
    * above.
    */
   savedMark?: string;
+  /** Active motor delays and result ids written by the .ork save that set savedMark. */
+  savedOrkFlight?: {
+    delays: Record<string, number>;
+    runIds: Record<string, string>;
+  };
   /** Design fingerprint after a link motor committed; flights do not change it. */
   motorLinkMark?: string;
   /**
@@ -921,6 +926,17 @@ function readSession(restoreRoot: boolean): SessionState | null {
       const f = validFlownAutoDelays(s.flownAutoDelays);
       if (f) s.flownAutoDelays = f;
       else delete s.flownAutoDelays;
+    }
+    if (s.savedOrkFlight !== undefined) {
+      const baseline: unknown = s.savedOrkFlight;
+      if (!s.savedMark || !isTable(baseline) || !isTable(baseline['delays']) || !isTable(baseline['runIds'])) {
+        delete s.savedOrkFlight;
+      } else {
+        const delays = validFlownAutoDelays({ baseline: baseline['delays'] })?.['baseline'] ?? lookupTable<number>({});
+        const runIds = lookupTable(Object.fromEntries(Object.entries(baseline['runIds'])
+          .filter((entry): entry is [string, string] => typeof entry[1] === 'string')));
+        s.savedOrkFlight = { delays, runIds };
+      }
     }
     return s;
   } catch {

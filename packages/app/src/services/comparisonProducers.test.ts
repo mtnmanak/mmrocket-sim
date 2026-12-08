@@ -1040,7 +1040,13 @@ it('requires inventory review and a boundary case or scope exemption for new pro
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
     // W3A S2-1 asks again when the outgoing design has "changed". This is
     // an edit check, with no measurement threshold. App.save covers it.
-    'App.tsx': reviewedCensus.app['App.tsx'] - 1,
+    // W3-r9 moves the late edit's replacement wording to the shared dialog.
+    // This edit check still uses no measurement threshold.
+    'App.tsx': reviewedCensus.app['App.tsx'] - 2,
+    'components/DesignConfirms.tsx': reviewedCensus.app['components/DesignConfirms.tsx'] + 1,
+    // S7d-2 displays the existing altitude comparison on Fly. App.weather
+    // covers retained air after a second Apply without adding a threshold.
+    'components/FlyScreen.tsx': reviewedCensus.app['components/FlyScreen.tsx'] + 1,
     // W3D: the changed-altitude prompt invalidates a weather review for a
     // different request altitude. WeatherDialog.test covers a response
     // arriving after the change. There is no new tolerance or threshold.

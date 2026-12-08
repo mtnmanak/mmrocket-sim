@@ -481,7 +481,8 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, b
   const markers = markerVisibility(prefs.markers3d);
   const { pieces, totalLen, maxR, zeroLengthShrouds } = useMemo(() => buildPieces(tree, motors, hiddenIds), [tree, motors, hiddenIds]);
   const omittedFins = useMemo(() => hasOversizedFinOutline(tree.components), [tree]);
-  const exportInput = useMemo(() => ({ pieces, exportData, omittedFins }), [pieces, exportData, omittedFins]);
+  const exportInput = useMemo(() => ({ pieces, exportData, omittedFins, info, markers: prefs.markers3d, stabilityUnit: prefs.stabilityUnit }),
+    [pieces, exportData, omittedFins, info, prefs.markers3d, prefs.stabilityUnit]);
   const startLocalExport = useExportAttempt(exportInput);
   const beginExport = beginExportFeedback ?? (() => {
     const current = startLocalExport();

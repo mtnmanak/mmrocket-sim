@@ -211,7 +211,11 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
   // Roll, when the caller doesn't own it. See the `roll` prop.
   const [rollLocal, setRollLocal] = useState(0);
   const roll = rollProp ?? rollLocal;
-  const exportInput = useMemo(() => ({ tree, roll, exportData, hiddenIds }), [tree, roll, exportData, hiddenIds]);
+  const exportInput = useMemo(() => ({ tree, roll, exportData, hiddenIds, motors,
+    walls: prefs.walls2d, grid: prefs.grid2d, rulers: prefs.rulers2d, units: prefs.units, stabilityUnit: prefs.stabilityUnit,
+    reference: prefs.rulerReference2d, offset: prefs.rulerOffset2dM, reversed: prefs.rulerReversed2d }),
+  [tree, roll, exportData, hiddenIds, motors, prefs.walls2d, prefs.grid2d, prefs.rulers2d, prefs.units, prefs.stabilityUnit,
+    prefs.rulerReference2d, prefs.rulerOffset2dM, prefs.rulerReversed2d]);
   const startLocalExport = useExportAttempt(exportInput);
   const beginExport = beginExportFeedback ?? (() => {
     const current = startLocalExport();

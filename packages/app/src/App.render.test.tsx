@@ -1345,6 +1345,24 @@ it('identifies a clustered motor with a blank restored label in All stats', asyn
   expect(host.querySelector('.stats-drawer')?.textContent).toContain('4× Unknown motor');
 });
 
+it('S13a-12-1 explains the +3 on a single four-motor mount in the Flight tooltip', async () => {
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!;
+  mount['cluster'] = '4-ring';
+  const motor = testMotor(false, 5);
+  motor.spec = { ...motor.spec, diameter: 0.018, length: 0.07, cgX: 0.035 };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [mount.id!]: motor },
+    launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now() }));
+  const host = await mountApp();
+  const flight = host.querySelector('.vitals-item-flight')!;
+  expect(flight.querySelector('.vitals-motor-count')?.textContent?.trim()).toBe('+3');
+  expect(flight.getAttribute('title')).toContain(`×4 ${motor.spec.designation}`);
+  await openTab(host, 'Fly');
+  const flyMotor = host.querySelector('.fly-motor')!;
+  expect(flyMotor.querySelector('.fly-motor-name')?.textContent).toContain('+3');
+  expect(flyMotor.getAttribute('title')).toBe(flight.getAttribute('title'));
+});
+
 describe('the Auto delay box on a motor card', () => {
   it.each(['never', 'burnout', 'ejectioncharge'] as const)('S3a-3 shows the provisional setting after launching with %s', async event => {
     const tree = defaultTree();
@@ -3428,7 +3446,7 @@ describe('motor and build display work', () => {
     expect(vi.mocked(publishedExitSync).mock.calls).toHaveLength(lookups);
   }, 30000);
 
-  it('S2-12 resumes autosave when the nozzle database settles with the same motor records', async () => {
+  it('S2-12 keeps edits recoverable and refreshes the nozzle lookup when the database settles', async () => {
     await seedStarterSession({ motor: displayFixtureMotor() });
     let revision = 0;
     const listeners = new Set<() => void>();
@@ -3444,12 +3462,14 @@ describe('motor and build display work', () => {
       const name = 'Rename before nozzle database settles';
       await type(host.querySelector<HTMLInputElement>('#rocket-name')!, name);
       window.dispatchEvent(new Event('pagehide'));
-      expect(peekSession()?.tree.name).not.toBe(name);
+      expect(peekSession()?.tree.name).toBe(name);
+      const lookupCount = vi.mocked(publishedExitSync).mock.calls.length;
       await act(async () => {
         revision += 1;
         for (const listener of listeners) listener();
       });
       window.dispatchEvent(new Event('pagehide'));
+      expect(vi.mocked(publishedExitSync).mock.calls.length).toBeGreaterThan(lookupCount);
       expect(peekSession()?.tree.name).toBe(name);
     } finally {
       subscribe.mockRestore();

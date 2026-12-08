@@ -2,7 +2,7 @@ import { editProfileSurface, kernelWindProfile } from './windProfile.js';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from '../components/LaunchPanel.js';
 import {
-  applyProposal, beforeOf, carrySigmaEstimate, fieldProvenance, sigmaEstimateForWeather, staleness, undoApply, validWeatherSnapshot,
+  applyProposal, beforeOf, carrySigmaEstimate, carryWeatherProvenance, fieldProvenance, sigmaEstimateForWeather, staleness, undoApply, validWeatherSnapshot,
   withSigmaEstimate,
   type WeatherSnapshot,
 } from './weatherSnapshot.js';
@@ -183,6 +183,19 @@ describe('carrySigmaEstimate', () => {
 });
 
 describe('staleness', () => {
+  it('S7d-2 keeps an earlier forecast field after applying only a new altitude', () => {
+    const first = snap();
+    const launch = applyProposal(HOT_PAD, first.applied);
+    const patch = { launchAltitudeM: 1524 };
+    const next = snap({ applied: patch, before: beforeOf(launch, patch), forAltitudeM: 1524 });
+    const receipt = validWeatherSnapshot(JSON.parse(JSON.stringify(carryWeatherProvenance(first, next, launch))))!;
+    const moved = applyProposal(launch, patch);
+    expect(staleness(moved, receipt)).toEqual({ forAltitudeM: 1190, nowAltitudeM: 1524 });
+    expect(fieldProvenance(moved, receipt, 'temperatureC')).toEqual({ kind: 'forecast' });
+    expect(fieldProvenance(moved, receipt, 'pressureHPa')).toEqual({ kind: 'forecast' });
+    expect(undoApply(moved, receipt)).toEqual(launch);
+  });
+
   it('says nothing while the Site altitude is the one the air was fetched for', () => {
     expect(staleness(applyProposal(HOT_PAD, snap().applied), snap())).toBeNull();
   });

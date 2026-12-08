@@ -19,7 +19,7 @@ import { recoveryMassTitle, type RecoveryMass } from '../services/recoveryMass.j
 import {
   formatRunWhenProse, formatStability, hasAerodynamicForce, hasLoadedCg, describeRunChanges, shownStability, type SimRun,
 } from '../services/simReport.js';
-import type { WeatherSnapshot } from '../services/weatherSnapshot.js';
+import { staleness, type WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { Icon } from './Icon.js';
 import {
   hasLaunchGuides, rodLengthHelp, LaunchField, ROD_AIM_DEG_RANGE, rodAimHelp, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE, WIND_MS_RANGE,
@@ -37,7 +37,7 @@ import { TreeSchematic } from './TreeSchematic.js';
  * below the phone breakpoint the app opens HERE. Everything on this screen is
  * a view over App's existing state — no state of its own.
  */
-export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
+export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onLaunchChange,
   onLaunch, simulating, overrideSummary, onShowOverride, recovery, unresolvedLoadout, canLaunch, launchPendingLabel, onChangeMotor, onCompare, canCompare,
   staleModel, changedSince, onGetWeather, weather, configs = [], activeConfigId = null,
    hasWorkingSettings = false, onApplyConfig, onClearConfig, thrustWarnings = [], configurationLoading = false,
@@ -55,6 +55,7 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
   /** The newest flight (current result's summary, else the last stored run). */
   run: SimRun | null;
   motorLabel: string | null;
+  motorTitle?: string;
   launch: LaunchConditions;
   onLaunchChange: (v: LaunchConditions) => void;
   onLaunch: () => void;
@@ -104,6 +105,7 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
   weather?: WeatherSnapshot | null;
 }) {
   const { prefs } = usePrefs();
+  const staleWeather = weather ? staleness(launch, weather) : null;
   const stab = completeLoadout && info && hasAerodynamicForce(info) && hasLoadedCg(info)
     ? stabilityGlyphClass(shownStability(info)) : null;
   const descent = run ? (run.landingRate ?? run.groundHitVelocity) : null;
@@ -240,7 +242,7 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
             {noSavedConfigurationsText({ configs: 0, working: true, hasMotors: motorLabel !== null })}
           </p>}
           <button className="fly-motor" onClick={onChangeMotor}
-            title="Pick or swap motors in the Motors & Configuration workspace">
+            title={motorTitle ?? 'Pick or swap motors in the Motors & Configuration workspace'}>
             <span>
               <span className="stat-label">Motor</span>
               <span className="fly-motor-name">{motorLabel ?? 'none loaded'}</span>
@@ -283,6 +285,8 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
                   <WeatherCredit geoNames={weather.place.method === 'search'} />
                 </span>
               )}
+              {staleWeather && <Note tier="caution" role="status">The launch still uses weather values for a previous altitude.
+                Check Temperature and Station pressure under Launch conditions.</Note>}
             </div>
           )}
 

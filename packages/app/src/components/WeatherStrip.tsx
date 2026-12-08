@@ -64,13 +64,13 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
         {/* Undo takes back a σ the gust chip worked out from this weather too
             (weatherSnapshot.sigmaEstimate); Dismiss keeps every value, σ
             included, and drops only the notes — the chip's goes with the rest. */}
-        <button type="button" className="file-btn" onClick={e => {
+        {(!weather.retainedAir || Object.keys(weather.applied).length > 0 || weather.sigmaEstimate) && <button type="button" className="file-btn" onClick={e => {
           undoFocus.current = e.currentTarget.closest('.panel')
             ?.querySelector<HTMLInputElement>('[data-launch-field="launchAltitudeM"] input') ?? null;
           onUndo();
         }}
           title={'Put back what the applied fields held, and Wind gusts σ if you took the estimate — '
-            + 'any you have edited since stay as they are'}>Undo</button>
+            + 'any you have edited since stay as they are'}>Undo</button>}
         {' '}
         <button type="button" className="file-btn file-btn-ghost" onClick={e => { returnFocus(e.currentTarget); onDismiss(); }}
           title="Keep every value, an estimated Wind gusts σ included, and stop showing where they came from">Dismiss</button>
@@ -79,8 +79,9 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
       </>}
       <div className={stale ? 'weather-stale' : undefined} data-weather={stale ? 'stale' : undefined} data-weather-slot="stale">
         <span role="status">{stale && weather && <>
-          These came from the {sourceWord(weather.endpoint)} for {alt(stale.forAltitudeM)}; Site altitude is
-          now {alt(stale.nowAltitudeM)}.
+          {weather.retainedAir ? <>The launch still uses weather values for a previous altitude. Check the notes by Temperature and Station pressure. Site altitude is
+          now {alt(stale.nowAltitudeM)}.</> : <>These came from the {sourceWord(weather.endpoint)} for {alt(stale.forAltitudeM)}; Site altitude is
+          now {alt(stale.nowAltitudeM)}.</>}
         </>}</span>
         {stale && <>
           {' '}
@@ -107,7 +108,8 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
  */
 function sourceOf(key: ApplyKey, weather: WeatherSnapshot): string {
   switch (key) {
-    case 'temperatureC': case 'pressureHPa': case 'windAverage': return sourceWord(weather.endpoint);
+    case 'temperatureC': case 'pressureHPa': return sourceWord(weather.retainedAir?.[key]?.endpoint ?? weather.endpoint);
+    case 'windAverage': return sourceWord(weather.endpoint);
     case 'launchAltitudeM': return 'terrain model';
     case 'latitudeDeg': case 'longitudeDeg': return 'weather place';
   }
@@ -126,7 +128,7 @@ export function provenanceText(launch: LaunchConditions, weather: WeatherSnapsho
   if (p.kind === 'forecast' && (key === 'temperatureC' || key === 'pressureHPa')) {
     // The air was fetched for a Site altitude that has since changed: say so
     // WITH the number it qualifies, not only in the strip (D7 §5, L12).
-    const stale = staleness(launch, weather);
+    const stale = staleness(launch, weather, key);
     if (stale) return `${source} for the previous altitude, ${noticeQuantity('altitude', stale.forAltitudeM, units, { grouped: true })}`;
   }
   return p.kind === 'forecast' ? source : `edited — ${source} said ${fieldNoticeText(key, p.said, units, precision)}`;

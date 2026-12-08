@@ -33,6 +33,11 @@ import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
 
 const committed = () => readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n');
 
+it('S13a-9-11 distinguishes a delayed start from a running simulation', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('Assign a motor, set conditions'));
+  expect(paragraph).toMatch(/A hidden tab may still be waiting for that paint.*Once the simulation is running.*even in a visible tab/);
+});
+
 it('S1d-b6 explains why snapping a time step just below the minimum can be silent', () => {
   const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('**Leave it blank and you get 0.05 s**'));
   expect(paragraph).toContain('shows a caution unless the difference is just numerical rounding');

@@ -6,7 +6,7 @@ import { PREFERRED_OPENING_SPEED_MS, MAX_CAUTION_OPENING_SPEED_MS } from './reco
 import type { RecordedFlightOverride } from './flightOverrideSummary.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { stageMotorInfo as motorInfoOf } from './flightPipeline.js';
-import { hasIgnitionSourceStage, kernelStageIdByNode, stageRecoveryById, stages, type FlownRecoveryDevice } from '../tree/treeModel.js';
+import { flownRecoveryDevices, hasIgnitionSourceStage, kernelStageIdByNode, motorMounts, stageRecoveryById, stages, type FlownRecoveryDevice } from '../tree/treeModel.js';
 import { lineInstanceCount } from '../tree/counts.js';
 import { numOrNull, num } from '../tree/nodeNum.js';
 // Reports and live alerts share the Mach policy (audit 2026-10-11, S7a-7).
@@ -1317,6 +1317,8 @@ export interface PhysicsRevision {
   affectsTree?: (tree: RocketTree, installedMountIds?: ReadonlySet<string>) => boolean;
   affectsModel?: (model: AtmosphereModel) => boolean;
   atmosphereOnly?: boolean;
+  seriesOnly?: boolean;
+  shippedRelease?: number;
   ambiguous?: boolean;
 }
 
@@ -1340,6 +1342,11 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
   // even without fin cant; conservatively flag every nonzero recovery offset.
   { id: 'recovery-radial-mass-v6', description: 'recovery-part placement', affectsTree: hasRecoveryRadialOffset },
   { id: 'geopotential-isa-v7', description: 'atmosphere', affectsModel: usesGeopotentialIsa, atmosphereOnly: true },
+  { id: 'motor-recovery-order-v7a', description: 'motor and recovery ordering', shippedRelease: 218, seriesOnly: true,
+    // Mixed thrust can change sampling, two mounts can reorder simultaneous
+    // events, and three overlapping recovery devices can change descent.
+    affectsTree: (tree, installed) => (installed?.size ?? motorMounts(tree).length) >= 2
+      || flownRecoveryDevices(tree).filter(device => device.deployEvent !== 'never').length >= 3 },
   { id: 'post-separation-generated-drag-v8', description: 'post-separation protuberance and shroud drag',
     affectsTree: tree => {
       let generatedDrag = false;
@@ -1394,6 +1401,8 @@ export function physicsRevisionsFor(
 interface PhysicsRevisionOptions {
   /** Auto delays and recovery events retain their evidence across atmosphere-only changes. */
   includeModelRevisions?: boolean;
+  /** Recorded evidence can be read without regenerating series. */
+  includeSeriesRevisions?: boolean;
 }
 
 /** The revisions a run predates that reach the current design, in flight order. */
@@ -1416,8 +1425,10 @@ export function physicsRevisionsMissed(
   const aeroShipped = Number.isSafeInteger(major) && Number.isSafeInteger(release)
     ? major > 0 || release >= 180 : undefined;
   const v6Aero = (id: string) => id === 'transonic-ogive-aero-v6a' && run.physicsRevision === 'recovery-radial-mass-v6';
-  return PHYSICS_REVISIONS.filter(({ id, affectsModel, affects, affectsTree, atmosphereOnly }, i) => (i > flownIndex || v6Aero(id))
+  return PHYSICS_REVISIONS.filter(({ id, affectsModel, affects, affectsTree, atmosphereOnly, seriesOnly, shippedRelease }, i) => (i > flownIndex || v6Aero(id))
     && !(v6Aero(id) && aeroShipped === true)
+    && !(seriesOnly && options?.includeSeriesRevisions === false)
+    && !(shippedRelease !== undefined && (major > 0 || release >= shippedRelease))
     && (affectsModel ? (!atmosphereOnly || options?.includeModelRevisions !== false)
       && (!(affects || affectsTree) || affected.includes(id))
       && affectsModel(cur) && (unknownModel || affectsModel(runModel)) : affected.includes(id)))

@@ -23,7 +23,7 @@ import { importOrk } from './services/orkFile.js';
 import type { SessionState } from './services/session.js';
 import type { SimRun } from './services/simReport.js';
 import type { FlightTree, MountMotor } from './model/design.js';
-import { addChild, defaultTree, findNode, FLIGHT_NOZZLE_WEIGHT, motorMounts, updateNode, type FlightNozzleNode } from './tree/treeModel.js';
+import { addChild, addStage, defaultTree, findNode, FLIGHT_NOZZLE_WEIGHT, motorMounts, updateNode, type FlightNozzleNode } from './tree/treeModel.js';
 import { APP_VERSION } from './version.js';
 
 /**
@@ -219,7 +219,9 @@ const hasHeading = (host: HTMLElement, start: string): boolean =>
  * calls only after its last await. `fail` has it throw instead, as a flight
  * the solver refuses does.
  */
-function holdLaunch({ upgrade = false, fail, maxMachNumber }: { upgrade?: boolean; fail?: string; maxMachNumber?: number } = {}): {
+function holdLaunch({ upgrade = false, fail, maxMachNumber, stopped }: {
+  upgrade?: boolean; fail?: string; maxMachNumber?: number; stopped?: 'abort' | 'time limit';
+} = {}): {
   land: () => Promise<void>;
 } {
   let open!: () => void;
@@ -231,6 +233,11 @@ function holdLaunch({ upgrade = false, fail, maxMachNumber }: { upgrade?: boolea
     let flight = await real(rocket, launchInput);
     if (maxMachNumber !== undefined) {
       flight = { ...flight, result: { ...flight.result, summary: { ...flight.result.summary, maxMachNumber } } };
+    }
+    if (stopped) {
+      const events = flight.result.events.filter(event => event.type !== 'GROUND_HIT');
+      if (stopped === 'abort') events.push({ type: 'SIM_ABORT', time: 0, cause: 'NO_LIFTOFF' });
+      flight = { ...flight, result: { ...flight.result, events } };
     }
     if (!upgrade) return flight;
     launchInput.onSupersonicUpgrade();
@@ -699,6 +706,23 @@ const RKT_NAME = 'FooBar Test';
  * run answers for it in place of the dropped write (storedSimCost).
  */
 describe('what a Launch computed lands only on the design it flew', () => {
+  it.each(['abort', 'time limit'] as const)('S3b-5 announces a stopped flight after %s', async stopped => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'the starter motor');
+    let previous: Element | null = null;
+    for (const count of [1, 2]) {
+      const flight = holdLaunch({ stopped });
+      await launch(host);
+      await flight.land();
+      const spoken = host.querySelector('[aria-label="Launch outcome"]');
+      await waitFor(() => runs() === count && !!spoken?.firstElementChild && spoken.firstElementChild !== previous,
+        'the stopped flight and its announcement');
+      expect(spoken?.textContent).toBe('The flight stopped early. The results are incomplete.');
+      expect(spoken?.firstElementChild).not.toBe(previous);
+      previous = spoken!.firstElementChild;
+    }
+  }, 30000);
+
   type Change = (host: HTMLElement) => Promise<void>;
   /** What a row stores before the app mounts, where the starter alone cannot take its path. */
   type Seed = () => Promise<void>;
@@ -816,8 +840,9 @@ describe('what a Launch computed lands only on the design it flew', () => {
     { activeConfigId: null, autoDelay: false, upgrade: false, selectSupersonic: false, unsaved: false },
     { activeConfigId: null, autoDelay: true, upgrade: true, selectSupersonic: true, unsaved: true },
     { activeConfigId: 'A', autoDelay: true, upgrade: true, selectSupersonic: false, unsaved: false },
-  ])('S7e-b3 restores config $activeConfigId, Auto delay $autoDelay, upgrade $upgrade, Supersonic selected $selectSupersonic', async ({
-    activeConfigId, autoDelay, upgrade, selectSupersonic, unsaved,
+    { activeConfigId: null, autoDelay: true, upgrade: true, selectSupersonic: true, unsaved: true, reloadAfterSave: true },
+  ])('S7e-b3 restores config $activeConfigId, Auto delay $autoDelay, upgrade $upgrade, Supersonic selected $selectSupersonic, reload $reloadAfterSave', async ({
+    activeConfigId, autoDelay, upgrade, selectSupersonic, unsaved, reloadAfterSave,
   }) => {
     const tree = defaultTree();
     const mount = motorMounts(tree)[0]!.id!;
@@ -830,7 +855,7 @@ describe('what a Launch computed lands only on the design it flew', () => {
       appVersion: APP_VERSION, savedAt: Date.now(),
     }));
     if (upgrade) localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, aeroModel: 'auto' }));
-    const host = await mountApp();
+    let host = await mountApp();
     const status = () => host.querySelector('[aria-label="Design save status"]')?.textContent;
     const save = async () => {
       const created = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
@@ -873,12 +898,21 @@ describe('what a Launch computed lands only on the design it flew', () => {
     if (selectSupersonic) {
       const saved = importOrk(new Uint8Array(await (await save()).arrayBuffer()));
       expect(saved.motors[motorMounts(saved.tree)[0]!.id!]?.delay).toBe(flownS);
+      if (reloadAfterSave) {
+        window.dispatchEvent(new Event('pagehide'));
+        await unmountAll();
+        localStorage.removeItem(RUNS_KEY);
+        host = await mountApp();
+        const choice = host.querySelector<HTMLSelectElement>('.vitals-aero-select')!;
+        await act(async () => { choice.value = 'supersonic'; choice.dispatchEvent(new Event('change', { bubbles: true })); });
+        expect(status()).toBe('No unsaved changes');
+      }
       const repeat = holdLaunch();
       await launch(host);
       await waitFor(() => vi.mocked(flyLaunch).mock.calls.length === 2, 'the repeat Launch');
       await paths[4]![1](host);
       await repeat.land();
-      await waitFor(() => runs() === 2 && !hasButton(host, 'Simulating…'), 'the repeated flight');
+      await waitFor(() => runs() === (reloadAfterSave ? 1 : 2) && !hasButton(host, 'Simulating…'), 'the repeated flight');
       const [second] = JSON.parse(localStorage.getItem(RUNS_KEY)!) as SimRun[];
       expect(second!.delayResolution!.mounts[0]!.flownDelay).toBe(flownS);
       await act(async () => { button(host, '↩ Undo').click(); });
@@ -1127,6 +1161,67 @@ describe('motor relabeling preserves flight state', () => {
     await act(async () => { history!.onRunsChange([{ ...history!.runs[0]!, designKey: 'old-design' }]); });
     await openTab(host, 'Design');
     expect(sizing()).toContain('there is no matching apogee for this recovery group');
+  }, 30000);
+
+  it.each(['sizing', 'Auto delay', 'Save summary'] as const)('S13a-9-4 keeps recorded %s current for a matching two-mount v0.217 flight', async surface => {
+    const starter = defaultTree();
+    const upper = motorMounts(starter)[0]!;
+    const body = starter.components[0]!.children!.find(n => n.type === 'bodytube')!;
+    const chute = body.children!.find(n => n.type === 'parachute')!;
+    const withMain = updateNode(starter, chute.id!, { deployEvent: 'altitude', deployAltitude: 15, diameter: 0.35 });
+    const withHigher = addChild(withMain, body.id!, { ...chute, id: 'historical-higher', name: 'Higher chute',
+      deployEvent: 'altitude', deployAltitude: 30, diameter: 0.15 });
+    const booster = addStage(withHigher);
+    const tree = addChild(booster.tree, booster.newId, { type: 'bodytube', id: 'historical-booster-body',
+      name: 'Booster body', length: 0.08, outerRadius: 0.0125, thickness: 0.0003, children: [
+        { ...upper, id: 'historical-booster-mount', children: [], name: 'Booster mount', length: 0.08 },
+      ] });
+    const motor = syntheticFlightMotor();
+    const motors = {
+      [upper.id!]: { ...motor, meta: { ...motor.meta, autoDelay: true } }, 'historical-booster-mount': motor,
+    };
+    const configId = 'historical-two-mounts';
+    const config = surface === 'Save summary'
+      ? { configLayers: 1, activeConfigId: configId, savedConfigs: [{ id: configId, name: 'Two mounts', isDefault: true, motors }] }
+      : {};
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: motors,
+      ...config, launch: DEFAULT_CONDITIONS, savedAt: Date.now(), appVersion: APP_VERSION }));
+    let host = await mountApp();
+    await waitFor(() => !host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled, 'Launch to be ready');
+    await launch(host);
+    await waitFor(() => runs() === 1, 'the two-mount flight');
+    await openHistory(host);
+    const current = history!.runs[0]!;
+    expect(current.delayResolution?.mounts).toHaveLength(2);
+    expect(current.deployments).toContainEqual(expect.objectContaining({ sourceId: 'historical-higher', isLanding: false }));
+    await unmountAll();
+    const historical = { ...current, physicsRevision: 'geopotential-isa-v7',
+      exportContext: { ...current.exportContext!, appVersion: '0.217' } };
+    localStorage.setItem(RUNS_KEY, JSON.stringify([historical]));
+    host = await mountApp();
+    if (surface === 'sizing') {
+      await openTab(host, 'Design');
+      expect(host.querySelector('.recovery-sizing')?.textContent).toContain('opened earlier in the matching flight (Higher chute)');
+    } else if (surface === 'Auto delay') {
+      await openTab(host, 'Motors & Configuration');
+      const text = [...host.querySelectorAll('.mount-card p.field-hint')].map(p => p.textContent).find(t => t?.includes('Auto flew'));
+      expect(text).toMatch(/^Auto flew/);
+    } else {
+      const created = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
+      vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      await act(async () => { button(host, 'Save As / Export').click(); });
+      await act(async () => { button(host.querySelector('.file-menu')!, 'Save .ork').click(); });
+      await waitFor(() => created.mock.calls.length > 0, 'ordinary .ork save');
+      const saved = importOrk(new Uint8Array(await (created.mock.calls[0]![0] as Blob).arrayBuffer()));
+      expect(saved.storedSimulations ?? []).toContainEqual(expect.objectContaining({ configId, status: 'uptodate',
+        data: expect.objectContaining({ runId: historical.id }) }));
+      await openHistory(host);
+      const run = history!.runs.find(r => r.id === historical.id)!;
+      expect(history!.canShowCharts!(current)).toBe(true);
+      expect(history!.canShowCharts!(run)).toBe(false);
+      await act(async () => { history!.onShowCharts!(run); });
+      expect(reflyRun).not.toHaveBeenCalled();
+    }
   }, 30000);
 
   it('S7b-g2 clears live Results when an equal typed exit changes the unlit mount share', async () => {

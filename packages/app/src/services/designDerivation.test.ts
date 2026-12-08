@@ -269,7 +269,7 @@ describe('provenanceKeyOf', () => {
     aeroMode: 'auto', effectiveKbf: false, autoSupersonic: true,
     hasNozzle: motorisedStagesWithNozzle(tree, assigned).length > 0,
     requiresPhysicsRevision: requiresPhysicsRevision(tree),
-    physicsRevisions: physicsRevisionsFor(tree),
+    physicsRevisions: physicsRevisionsFor(tree, assigned),
   });
   const of = (tree: RocketTree, assigned: [string, MountMotor][]) => provenanceKeyOf({
     physicsKey: physicsKeyOf(tree.components), tree, assigned, hardwareDeltaKg: 0.02, launch: DEFAULT_CONDITIONS,
@@ -280,6 +280,13 @@ describe('provenanceKeyOf', () => {
     const assigned: [string, MountMotor][] = [['m-sus', motor('C6')]];
     expect(of(TWO_STAGE, assigned)).toStrictEqual(handMade(TWO_STAGE, assigned));
     expect(of(TWO_STAGE, assigned).hasNozzle).toBe(false);
+  });
+
+  it('S13a-9-4 requires motor-order replay evidence only when both mounts are loaded', () => {
+    const installed = of(TWO_STAGE, [['m-sus', motor('C6')], ['m-boo', motor('B6')]]);
+    const single = of(TWO_STAGE, [['m-sus', motor('C6')]]);
+    expect(installed.physicsRevisions).toContain('motor-recovery-order-v7a');
+    expect(single.physicsRevisions).not.toContain('motor-recovery-order-v7a');
   });
 
   it('a nozzle on a MOTORISED stage counts; one on a stage with no motor does not', () => {

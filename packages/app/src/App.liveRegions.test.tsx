@@ -430,6 +430,21 @@ describe('App results column — regions toggled to sr-only while empty', () => 
     expect(alert.querySelector('.message-danger')?.textContent).toContain('browser storage is full or blocked');
   }, 30_000);
 
+  it('W3-r4 reports occupied recovery slots and preserves the unreadable history', async () => {
+    const backup = unreadableBackupKey(RUNS_KEY);
+    for (const [suffix, raw] of [['', 'one'], ['.2', 'two'], ['.3', 'three']] as const) {
+      localStorage.setItem(backup + suffix, raw);
+    }
+    localStorage.setItem(RUNS_KEY, '{damaged history');
+    await mountApp();
+    await openTab('Results');
+    const alert = host.querySelector('.results-column > .runs-quota-alert')!;
+    await act(async () => button('Launch').click());
+    await waitFor(() => !!alert.querySelector('.message-danger'), 'the refused write');
+    expect(alert.querySelector('.message-danger')?.textContent).toContain('all three run history recovery slots');
+    expect(localStorage.getItem(RUNS_KEY)).toBe('{damaged history');
+  }, 30_000);
+
   it('S1d-3 reports both retained histories when the backup succeeds and the primary write fails', async () => {
     const corrupt = '[unreadable history';
     localStorage.setItem(RUNS_KEY, corrupt);

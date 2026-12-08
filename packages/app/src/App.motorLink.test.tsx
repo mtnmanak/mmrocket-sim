@@ -2,21 +2,6 @@ import { matchImportedMotor } from './services/motorMatch.js';
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act } from 'react';
-vi.mock('react', async original => {
-  const real = await original<typeof import('react')>();
-  return { ...real, useState: <T,>(initial: T | (() => T)) => {
-    const [value, set] = real.useState(initial);
-    const write = real.useCallback((next: import('react').SetStateAction<T>) => {
-      if (next && typeof next === 'object' && 'runId' in next && 'notes' in next && 'gen' in next) held.noteWrites.push(next);
-      set(next);
-    }, [set]);
-    return [value, write] as const;
-  }, useRef: <T,>(value: T) => {
-    const ref = real.useRef(value);
-    if (value === null) held.refs.push(ref);
-    return ref;
-  } };
-});
 import { createRoot, type Root } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { readFileSync } from 'node:fs';
@@ -41,6 +26,7 @@ import { OVERRIDE_INCLUDES_MOTOR } from './services/statedLaunchWeight.js';
 import { applyImportPlan, planImport } from './services/importApply.js';
 import { saveSessionDebounced } from './services/session.js';
 import * as saveFiles from './services/saveFile.js';
+import type { useMotorLinkFlight } from './hooks/useMotorLinkFlight.js';
 vi.mock('./services/session.js', async original => {
   const real = await original<typeof import('./services/session.js')>();
   return { ...real, saveSessionDebounced: vi.fn(real.saveSessionDebounced) };
@@ -66,7 +52,23 @@ vi.mock('./services/motorMatch.js', async original => {
   const real = await original<typeof import('./services/motorMatch.js')>();
   return { ...real, matchImportedMotor: vi.fn(real.matchImportedMotor) };
 });
-const held = vi.hoisted(() => ({ noteWrites: [] as unknown[], primary: true, busy: false, paused: false, refs: [] as { current: unknown }[], build: false, nozzle: false, notes: [] as string[], pick: null as ComponentProps<typeof MotorPicker>['onSelect'] | null }));
+type LinkFlight = ReturnType<typeof useMotorLinkFlight>;
+const held = vi.hoisted(() => ({
+  noteWrites: vi.fn<LinkFlight['setMotorLinkNotes']>(), primary: true, busy: false, paused: false,
+  linkFlight: null as LinkFlight['pendingLinkFlight'] | null,
+  build: false, nozzle: false, notes: [] as string[], pick: null as ComponentProps<typeof MotorPicker>['onSelect'] | null,
+}));
+vi.mock('./hooks/useMotorLinkFlight.js', async original => {
+  const real = await original<typeof import('./hooks/useMotorLinkFlight.js')>();
+  return { useMotorLinkFlight: () => {
+    const flight = real.useMotorLinkFlight();
+    held.linkFlight = flight.pendingLinkFlight;
+    return { ...flight, setMotorLinkNotes: (next: Parameters<LinkFlight['setMotorLinkNotes']>[0]) => {
+      if (next) held.noteWrites(next);
+      flight.setMotorLinkNotes(next);
+    } };
+  } };
+});
 vi.mock('./services/designDerivation.js', async original => {
   const real = await original<typeof import('./services/designDerivation.js')>();
   return { ...real, launchPrimaryOf: (...args: Parameters<typeof real.launchPrimaryOf>) => held.primary ? real.launchPrimaryOf(...args) : null };
@@ -182,12 +184,12 @@ beforeEach(async () => {
   vi.mocked(loadMotorForMount).mockClear();
   vi.mocked(applyImportPlan).mockClear();
   vi.mocked(matchImportedMotor).mockClear();
-  held.refs = [];
+  held.linkFlight = null;
   held.nozzle = false;
   held.build = false;
   held.paused = false;
   held.primary = true; held.busy = false;
-  held.noteWrites = [];
+  held.noteWrites.mockClear();
   vi.mocked(planImport).mockImplementation((await vi.importActual<typeof import('./services/importApply.js')>('./services/importApply.js')).planImport);
   vi.mocked(saveSessionDebounced).mockClear();
 });
@@ -654,9 +656,8 @@ it('round10 stored empty configuration retains its flown label', async () => {
 it('round10 generation comparison alone rejects an obsolete pending stamp', async () => {
   held.build = true; await open('&motor=' + motor.motorId);
   await waitFor(() => vi.mocked(applyImportPlan).mock.calls.length === 1);
-  const ref = held.refs.find(r => r.current && typeof r.current === 'object' && 'gen' in r.current && 'mountId' in r.current)!;
-  expect(ref).toBeDefined();
-  (ref.current as { gen: number }).gen--;
+  expect(held.linkFlight?.current).not.toBeNull();
+  held.linkFlight!.current!.gen--;
   held.build = false;
   await act(async () => vi.mocked(applyImportPlan).mock.calls[0]![1].setMeasured({ massKg: 0.2, cgM: null }));
   await settle(); expect(flyBuiltDesign).not.toHaveBeenCalled();
@@ -751,9 +752,7 @@ it.each(['neither', 'tree', 'motor'] as const)('round11 sync render before commi
     });
   });
   expect(flyBuiltDesign).not.toHaveBeenCalled();
-  const pending = held.refs.find(r => r.current && typeof r.current === 'object' && 'gen' in r.current && 'mountId' in r.current)!;
-  expect(pending).toBeDefined();
-  expect(pending.current).toMatchObject({ committed: false });
+  expect(held.linkFlight?.current).toMatchObject({ committed: false });
   await act(async () => real.applyImportPlan(plan, sinks));
   await waitFor(() => runs().length === 1);
   expect(flyBuiltDesign).toHaveBeenCalledOnce();
@@ -763,7 +762,7 @@ it.each(['tree', 'record', 'previous-tree', 'previous-record'] as const)('round1
   await open('&motor=' + motor.motorId);
   await waitFor(() => vi.mocked(applyImportPlan).mock.calls.length === 1);
   const [plan, sinks] = vi.mocked(applyImportPlan).mock.calls[0]!;
-  const pending = held.refs.find(r => r.current && typeof r.current === 'object' && 'gen' in r.current && 'mountId' in r.current)!.current as { previousTree: typeof plan.snapshot.tree; previousMotor: typeof plan.snapshot.mountMotors[string] };
+  const pending = held.linkFlight!.current!;
   held.build = false;
   await act(async () => {
     if (kind === 'previous-tree') sinks.history.reset(pending.previousTree);
@@ -1099,13 +1098,13 @@ it('round13 onRun rejects a generation retired during flight', async () => {
   held.build = true;
   await open('&motor=' + wide.motorId);
   await waitFor(() => vi.mocked(applyImportPlan).mock.calls.length === 1);
-  const pending = held.refs.find(r => r.current && typeof r.current === 'object' && 'gen' in r.current && 'mountId' in r.current)!.current as { gen: number };
+  const pending = held.linkFlight!.current!;
   held.build = false;
   await act(async () => vi.mocked(applyImportPlan).mock.calls[0]![1].setMeasured({ massKg: 0.2, cgM: null }));
   await waitFor(() => vi.mocked(flyBuiltDesign).mock.calls.length === 1);
   pending.gen--;
   await act(async () => gate.resolve()); await waitFor(() => runs().length === 1);
-  expect(held.noteWrites).toHaveLength(0);
+  expect(held.noteWrites).not.toHaveBeenCalled();
   expect(host.querySelector('.results-column')?.textContent ?? '').not.toContain('the real rocket could not be built this way');
 }, 20_000);
 
@@ -1139,7 +1138,7 @@ it.each(['id', 'delay', 'auto', 'spec', 'remove', 'pad-mass', 'weighed-with'] as
   if (kind === 'delay') {
     changed.spec = { ...original.spec, ejectionDelay: original.spec.ejectionDelay + 1 };
     // Isolate the captured delay fence without mutating the plan we restore below.
-    const pending = held.refs.find(r => r.current && typeof r.current === 'object' && 'gen' in r.current && 'mountId' in r.current)!.current as { motor: typeof original };
+    const pending = held.linkFlight!.current!;
     pending.motor = { ...pending.motor, spec: changed.spec };
     expect(original.spec.ejectionDelay).not.toBe(changed.spec.ejectionDelay);
   }
@@ -1162,7 +1161,7 @@ it.each([undefined, false])('round15 Auto %s is equivalent to the other unset re
   await waitFor(() => vi.mocked(applyImportPlan).mock.calls.length === 1);
   const [plan, sinks] = vi.mocked(applyImportPlan).mock.calls[0]!;
   const [id, original] = Object.entries(plan.snapshot.mountMotors)[0]!;
-  const pending = held.refs.find(r => r.current && typeof r.current === 'object' && 'gen' in r.current && 'mountId' in r.current)!.current as { motor: typeof original };
+  const pending = held.linkFlight!.current!;
   pending.motor = { ...original, meta: { ...original.meta, autoDelay: autoDelay === false ? undefined : false } };
   held.build = false;
   await act(async () => sinks.setMountMotors({ [id]: { ...original, label: 'Relabeled15', meta: { ...original.meta, label: 'Relabeled15', autoDelay } } }));

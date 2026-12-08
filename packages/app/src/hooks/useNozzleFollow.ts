@@ -73,6 +73,8 @@ export function useNozzleFollow(opts: {
   cleared: Record<string, NozzleCleared>;
   /** The current loadout still carries a nozzle decided for older motors. */
   pending: boolean;
+  /** Stages whose positive manual exit belongs to the previous loadout. */
+  pendingExitClears: Record<string, null> | undefined;
   /**
    * Record these stages' loadouts as already SEEN — called before writing a
    * change that brings its own nozzle, so the change is not taken for a motor
@@ -386,9 +388,21 @@ export function useNozzleFollow(opts: {
     // Undoing a same-value entry changes ownership without changing the loadout.
     refreshRestore(n => n + 1);
   }, []);
-  const pending = loadout.some((s) => {
+  let pending = false;
+  let pendingExitClears: Record<string, null> | undefined;
+  for (const s of loadout) {
     const was = decided.current.get(s.stageId);
-    return was !== undefined && (was.key !== currentKeys.get(s.stageId) || was.installed !== installedKeys.get(s.stageId));
-  });
-  return { cleared, pending, seed, restoring, recordManualExit };
+    if (!was) continue;
+    const installedChanged = was.installed !== installedKeys.get(s.stageId);
+    pending ||= installedChanged || was.key !== currentKeys.get(s.stageId);
+    if (installedChanged && was.installed) {
+      const node = findNode(treeRef.current, s.stageId);
+      if (node && followNozzle({ hadMotorsBefore: true, previousLabel: was.label,
+        currentValueM: numOrNull(node, 'nozzleExitDiameter'), publishedM: null }).kind === 'clear') {
+        pendingExitClears ??= lookupTable({});
+        pendingExitClears[s.stageId] = null;
+      }
+    }
+  }
+  return { cleared, pending, pendingExitClears, seed, restoring, recordManualExit };
 }

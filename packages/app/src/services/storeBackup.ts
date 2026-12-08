@@ -35,10 +35,14 @@ export function canBackUpUnreadableStore(key: string, raw: string): boolean {
 
 /** Three verbatim recovery copies per store; never overwrite an older copy. */
 export function backUpUnreadableStore(key: string, raw: string): boolean {
+  return unreadableStoreBackupResult(key, raw) === 'backed-up';
+}
+
+export function unreadableStoreBackupResult(key: string, raw: string): 'backed-up' | 'slots-full' | 'storage' {
   try {
     const slot = backupSlot(key, raw);
-    if (!slot) return false;
+    if (!slot) return 'slots-full';
     if (!slot.same) localStorage.setItem(slot.key, raw);
-    return true;
-  } catch { return false; }
+    return 'backed-up';
+  } catch { return 'storage'; }
 }

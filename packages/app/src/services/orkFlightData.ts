@@ -290,7 +290,7 @@ interface DescribedMotors {
  * describes the working set of a design that has none (`activeConfigId`
  * null); `flightDataForExport` writes no such run, `flownAutoDelays` reads one.
  */
-function describedMotors(r: SimRun, input: FlightDataForExportInput, includeModelRevisions = false): DescribedMotors | null {
+function describedMotors(r: SimRun, input: FlightDataForExportInput, evidence: 'delay' | 'summary'): DescribedMotors | null {
   // Batch loadouts are independent flights, including legacy rows stamped
   // with the design configuration's id. Never reuse them as that flight.
   if (r.batch === true) return null;
@@ -315,8 +315,10 @@ function describedMotors(r: SimRun, input: FlightDataForExportInput, includeMode
   // result export and Auto-delay reuse require tree and nozzle revisions.
   // Atmosphere-only revisions refuse flight-data export, but keep the flown
   // Auto delay rather than replacing a saved flight input with a provisional one.
+  // Both write recorded evidence without replaying the flight series.
   if (!runCarriesNozzleStamp(r, { hasNozzle: effective?.hasNozzle ?? hasNozzle, ...model })) return null;
-  if (!runCarriesPhysicsRevision(r, { ...(effective ?? input), ...model }, { includeModelRevisions })) return null;
+  if (!runCarriesPhysicsRevision(r, { ...(effective ?? input), ...model },
+    { includeModelRevisions: evidence === 'summary', includeSeriesRevisions: false })) return null;
   // The motor set is compared against the CONFIGURATION's own motors, not the
   // live working set: a user who has since switched configurations must still
   // be able to export the results of the others.
@@ -365,7 +367,7 @@ export function flownAutoDelays(input: FlightDataForExportInput): Record<string,
         && !input.savedConfigs.some(c => c.id === r.flightConfigId)) keys.push('');
     for (const key of keys) {
       if (key in out) continue;
-      const described = describedMotors({ ...r, flightConfigId: key || undefined }, input);
+      const described = describedMotors({ ...r, flightConfigId: key || undefined }, input, 'delay');
       if (!described) continue;
       const autos = described.resolution.mounts.filter((m) => m.mode === 'auto');
       if (autos.length) out[key] = lookupTable(Object.fromEntries(autos.map((m) => [m.mountId, readDelay(m.flownDelay)])));
@@ -380,7 +382,7 @@ export function flightDataForExport(
   const out = lookupTable<OrkExportFlightData>({});
   for (const r of input.runs) {
     if (!r.flightConfigId || out[r.flightConfigId]) continue;
-    const described = describedMotors(r, input, true);
+    const described = describedMotors(r, input, 'summary');
     if (!described) continue;
     const { motors, resolution } = described;
     // Against EVERY motor, not the ones that flew: the file names a refused
