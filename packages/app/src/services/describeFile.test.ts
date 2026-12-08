@@ -14,7 +14,7 @@ import { decodeShareFragment, encodeShareFragment, MAX_FRAGMENT_CHARS, MAX_INFLA
 import { shownCp } from './simReport.js';
 import { APP_DEFAULT_AERO, resetKernelForTests, SimulateDesignError, withKernel } from './simulateDesign.js';
 import { openHeadlessDesign, planHeadlessImport, simulateFile } from './simulateFile.js';
-import { launchMountOf, motorMounts, stages } from '../tree/treeModel.js';
+import { engineTree, launchMountOf, motorMounts, stages } from '../tree/treeModel.js';
 import { drawnRadius } from '../tree/schematicLayout.js';
 import { resolveTransitionRadii } from '../tree/transitionRadii.js';
 import { DELAY_HINT_GRAMMAR, motorLinkParams } from './motorLink.js';
@@ -43,6 +43,10 @@ const bytes = (name: string): Uint8Array =>
   new Uint8Array(readFileSync(join(repoRoot(), 'packages', 'app', 'src', 'services', '__fixtures__', name)));
 const referenceXml = () => strFromU8(unzipSync(bytes('reference.ork'))['rocket.ork']!);
 const ork = (xml: string) => zipSync({ 'rocket.ork': strToU8(xml) });
+const bodyMountOrk = () => ork(referenceXml()
+  .replace(/<motormount>[\s\S]*?<\/motormount>/, '')
+  .replace('<bodytube>', '<bodytube><motormount/>'));
+const twoStageOrk = () => new Uint8Array(readFileSync(join(repoRoot(), 'packages/app/src/data/examples/two-stage.ork')));
 /** Same arithmetic, same kernel, same tree: only float-identical paths are compared at this tolerance. */
 const close = (actual: number | null, expected: number) => {
   expect(actual).not.toBeNull();
@@ -247,6 +251,89 @@ describe('describeFile: dry statics on the shipped data, no flight', () => {
 });
 
 describe('describeFile: mounts', () => {
+  it.each([0, 0.012, -0.008])('OWNER-3 reports the kernel mount aft end with stored overhang %s m', async overhang => {
+    const input = ork(referenceXml().replace(/<overhang>[^<]*<\/overhang>/,
+      overhang === 0 ? '' : `<overhang>${overhang}</overhang>`));
+    const out = await describeFile(input, 'mount.ork');
+    expect(out.mounts).toHaveLength(1);
+    const [mount] = out.mounts;
+    const source = await opened(input, 'mount.ork');
+    const expected = await withKernel(() => {
+      const rocket = KERNEL_HANDLES.build(engineTree(source.tree));
+      try {
+        const info = rocket.componentInfo(motorMounts(source.tree)[0]!.id!);
+        return info.positionX + info.length;
+      } finally {
+        rocket.release();
+      }
+    });
+    close(mount!.aftM, expected);
+    expect(mount!.aftM).toBeGreaterThanOrEqual(0);
+    expect(mount!.aftM).toBeLessThanOrEqual(out.analysis.lengthM);
+    expect(mount!.motorOverhangM).toBe(overhang);
+  });
+
+  it.each([
+    { name: 'null position', fault: { positionX: null } },
+    { name: 'null length', fault: { length: null } },
+    { name: 'non-finite length', fault: { length: Infinity } },
+    { name: 'unknown body tube id', fault: null },
+  ])('OWNER-3 names a mount with $name once', async ({ fault }) => {
+    const bodyMount = fault === null;
+    const input = bodyMount ? bodyMountOrk() : bytes('reference.ork');
+    const real = KERNEL_HANDLES.build;
+    vi.spyOn(KERNEL_HANDLES, 'build').mockImplementation(engine => {
+      const rocket = real(engine);
+      const componentInfo = rocket.componentInfo.bind(rocket);
+      const mountId = motorMounts(engine)[0]!.id;
+      rocket.componentInfo = id => {
+        if (id !== mountId) return componentInfo(id);
+        if (fault === null) return componentInfo('missing');
+        // The bridge emits JSON null for a non-finite position or length.
+        return Object.assign(componentInfo(id), fault);
+      };
+      return rocket;
+    });
+    const out = await describeFile(input, 'reference.ork');
+    expect(out.mounts).toHaveLength(1);
+    expect(out.mounts[0]!.aftM).toBeNull();
+    const notes = out.notes.analysis.slice(out.analysisWarningCount);
+    const aftNotes = notes.filter(n => n.includes('aft end'));
+    expect(aftNotes).toEqual([expect.stringContaining(bodyMount ? '“Body Tube”' : '“Inner Tube”')]);
+    expect(notes.filter(n => n.includes('extent'))).toEqual(bodyMount ? aftNotes : []);
+    if (bodyMount) expect(aftNotes[0]).toContain('is partial');
+  });
+
+  it.each([
+    { name: 'body tube', input: bodyMountOrk, index: 0, length: 0.370 },
+    { name: 'two-stage booster', input: twoStageOrk, index: 1, length: 0.150 },
+  ])('OWNER-3 preserves stage geometry when only the $name mount lookup fails', async ({ input, index, length }) => {
+    const body = input();
+    const baseline = await describeFile(body, 'mount.ork');
+    const real = KERNEL_HANDLES.build;
+    vi.spyOn(KERNEL_HANDLES, 'build').mockImplementation(engine => {
+      const rocket = real(engine);
+      const componentInfo = rocket.componentInfo.bind(rocket);
+      const mountId = motorMounts(engine)[index]!.id;
+      let failMountLookup = true;
+      rocket.componentInfo = id => {
+        if (id !== mountId || !failMountLookup) return componentInfo(id);
+        // The mount reads the station first. The stage's separate read still has geometry.
+        failMountLookup = false;
+        if (index === 0) return componentInfo('missing');
+        return { ...componentInfo(id), length: Infinity };
+      };
+      return rocket;
+    });
+    const out = await describeFile(body, 'mount.ork');
+    expect(out.mounts[index]!.aftM).toBeNull();
+    close(out.stages[index]!.lengthM, length);
+    expect(JSON.stringify(out.stages)).toBe(JSON.stringify(baseline.stages));
+    expect(out.notes.analysis.filter(n => n.includes('aft end')))
+      .toEqual([expect.stringContaining(`“${baseline.mounts[index]!.name}”`)]);
+    expect(out.notes.analysis.some(n => n.includes('extent'))).toBe(false);
+  });
+
   it('notes when no motor can be placed because the design has no motor mount', async () => {
     const xml = referenceXml().replace(/<motormount>[\s\S]*?<\/motormount>/g, '');
     const out = await describeFile(ork(xml), 'no-mount.ork');
@@ -282,7 +369,9 @@ describe('describeFile: mounts', () => {
           tube('Core', {}),
           { type: 'podset', id: 'p1', name: 'Pods', instanceCount: 3, radiusMethod: 'relative', radiusOffset: 0, angleOffset: 0,
             position: { method: 'bottom', offset: 0 }, children: [
-              { type: 'bodytube', id: 'pb', length: 0.7, outerRadius: 0.04, thickness: 0.0005, children: [tube('Pod mount', { cluster: '4-ring' })] },
+              { type: 'bodytube', id: 'pb', length: 0.7, outerRadius: 0.04, thickness: 0.0005, children: [
+                tube('Pod mount', { cluster: '4-ring', position: { method: 'bottom', offset: -0.02 } }),
+              ] },
             ] },
         ] },
       ] },
@@ -298,6 +387,12 @@ describe('describeFile: mounts', () => {
     close(out.stages[0]!.foreM, 0);
     close(out.stages[0]!.lengthM, 0.6);
     close(out.stages[0]!.maxDiameterM, 0.05);
+    const [sustainer, pod, booster] = out.mounts;
+    const [upper, lower] = out.stages;
+    expect(booster!.aftM).toBeGreaterThan(sustainer!.aftM!);
+    close(sustainer!.aftM, upper!.foreM + upper!.lengthM);
+    close(pod!.aftM, upper!.foreM + upper!.lengthM - 0.02);
+    close(booster!.aftM, lower!.foreM + lower!.lengthM);
     const core = tree.components[0]!.children![1]!;
     core.children = core.children!.filter(node => node.type !== 'podset');
     const withoutPods = await describeFile(ork(exportOrk({ name: 'Without pods', tree })), 'without-pods.ork');
@@ -307,10 +402,13 @@ describe('describeFile: mounts', () => {
   }, 60_000);
 
   it('multiplies by strap-on (parallel stage) instances and the strap-on mount\'s own cluster', async () => {
+    const coreNoseLength = 0.1;
+    const coreBodyLength = 0.5;
+    const strapMountOffset = -0.03;
     const tree = { name: 'Strap-ons', components: [
       { type: 'stage', id: 's1', name: 'Core stage', children: [
-        { type: 'nosecone', id: 'n1', length: 0.1, aftRadius: 0.025, thickness: 0.002 },
-        { type: 'bodytube', id: 'b1', length: 0.5, outerRadius: 0.025, thickness: 0.0005, children: [
+        { type: 'nosecone', id: 'n1', length: coreNoseLength, aftRadius: 0.025, thickness: 0.002 },
+        { type: 'bodytube', id: 'b1', length: coreBodyLength, outerRadius: 0.025, thickness: 0.0005, children: [
           { type: 'innertube', id: 'core', name: 'Core', length: 0.08, outerRadius: 0.0095, thickness: 0.0005,
             motorMount: true, position: { method: 'bottom', offset: 0 } },
           { type: 'parallelstage', id: 'ps', name: 'Strap-ons', instanceCount: 2, separationEvent: 'never',
@@ -318,7 +416,7 @@ describe('describeFile: mounts', () => {
               { type: 'nosecone', id: 'pn', length: 0.05, aftRadius: 0.012, thickness: 0.002 },
               { type: 'bodytube', id: 'pb', length: 0.25, outerRadius: 0.012, thickness: 0.0005, children: [
                 { type: 'innertube', id: 'pm', name: 'Strap-on mount', length: 0.08, outerRadius: 0.0095, thickness: 0.0005,
-                  motorMount: true, cluster: '4-ring', position: { method: 'bottom', offset: 0 } },
+                  motorMount: true, cluster: '4-ring', position: { method: 'bottom', offset: strapMountOffset } },
               ] },
             ] },
         ] },
@@ -345,6 +443,7 @@ describe('describeFile: mounts', () => {
     close(out.stages[1]!.foreM, 0.3);
     close(out.stages[1]!.lengthM, 0.3);
     close(out.stages[1]!.maxDiameterM, 0.024);
+    close(out.mounts[1]!.aftM, coreNoseLength + coreBodyLength + strapMountOffset);
     expect(out.stages[1]!.dryMassKg!).toBeGreaterThan(0);
     expectStageReconstruction(out);
   }, 60_000);
@@ -374,7 +473,7 @@ describe('describeFile: stage geometry and dry mass partition', () => {
   });
 
   it('matches the drawing for both stages of the bundled two-stage example', async () => {
-    const input = new Uint8Array(readFileSync(join(repoRoot(), 'packages/app/src/data/examples/two-stage.ork')));
+    const input = twoStageOrk();
     const out = await describeFile(input, 'two-stage.ork');
     const drawing = resolveTransitionRadii((await opened(input, 'two-stage.ork')).tree);
     expect(out.stages.map(entry => [entry.kind, entry.stageIndex, entry.name])).toEqual([

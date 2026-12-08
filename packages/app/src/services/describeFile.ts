@@ -4,7 +4,7 @@ import { formatWarningText } from './simWarnings.js';
 import type { FlightOverrides, FlightTree, SavedConfig } from '../model/design.js';
 import type { NoticeSeverity } from '../components/NoticeBar.js';
 import { motorLengthLimit } from '../tree/motorLength.js';
-import { numOpt } from '../tree/nodeNum.js';
+import { num, numOpt } from '../tree/nodeNum.js';
 import { maxBodyDiameter, mountBore } from '../tree/scaleRocket.js';
 import { DISPLAY_NAME } from '../tree/schema.js';
 import { enclosingCopyCount, findNode, flownInstanceCount, launchMountOf, motorMounts, mountMotorCount, nameOr, stageIndexOf, stages } from '../tree/treeModel.js';
@@ -80,6 +80,10 @@ export interface DescribedMount {
   boreAssumed: boolean;
   /** The mount's stored maximum motor length; null = unset (0 is a real limit). */
   maxMotorLengthM: number | null;
+  /** The mount tube's aft end, metres from the whole rocket's nose tip. Null when unavailable. */
+  aftM: number | null;
+  /** Stored motor overhang in metres, default 0. Positive is aft. The motor's aft end is aftM + motorOverhangM when aftM is known. */
+  motorOverhangM: number;
   /** Motors one motor here becomes in flight: cluster × enclosing pods/strap-ons/inner clusters. */
   count: number;
 }
@@ -194,11 +198,12 @@ function axialStageName(node: ComponentNode | undefined, index: number): string 
   return nameOr(node, index === 0 ? 'Sustainer' : `Booster ${index}`);
 }
 
-function describeStages(tree: RocketTree, rocket: OrkRocket, info: StaticInfo): { entries: DescribedStage[]; notes: string[] } {
+function describeStages(tree: RocketTree, rocket: OrkRocket, info: StaticInfo) {
   const expected = dryFigures(info);
   const lengthScale = Number.isFinite(info.length) ? info.length : 0;
   const owners = new Map<ComponentNode, DescribedStage>();
   const entries: DescribedStage[] = [];
+  const missingExtents = new Map<string, DescribedStage>();
   const groups = stages(tree).map((stage, stageIndex) => {
     const bodyIds = new Map<DescribedStage, Set<string>>();
     const add = (node: ComponentNode, kind: DescribedStage['kind'], name: string, count: number): DescribedStage => {
@@ -241,12 +246,18 @@ function describeStages(tree: RocketTree, rocket: OrkRocket, info: StaticInfo): 
       let fore = Infinity;
       let aft = -Infinity;
       for (const id of ids) {
-        const body = rocket.componentInfo(id);
-        fore = Math.min(fore, body.positionX);
-        aft = Math.max(aft, body.positionX + body.length);
+        const extent = componentExtent(rocket, id);
+        if (extent === null) {
+          missingExtents.set(id, entry);
+          continue;
+        }
+        fore = Math.min(fore, extent.fore);
+        aft = Math.max(aft, extent.aft);
       }
-      entry.foreM = fore;
-      entry.lengthM = aft - fore;
+      if (fore !== Infinity) {
+        entry.foreM = fore;
+        entry.lengthM = aft - fore;
+      }
       entry.maxDiameterM = maxBodyDiameter(tree, node => !!node.id && ids.has(node.id));
     }
     return { stage, core, strapOns, merged, mergeOverrides };
@@ -274,7 +285,7 @@ function describeStages(tree: RocketTree, rocket: OrkRocket, info: StaticInfo): 
   const partitionCount = entries.length - groups.reduce((count, group) => count + group.merged.size, 0);
   if (partitionCount > MAX_STAGE_PARTITIONS) {
     for (const entry of entries) Object.assign(entry, { dryMassKg: null, dryCgM: null, massIncludesStrapOns: false });
-    return { entries, notes: [`This design has ${partitionCount} stages and strap-on sets with separate dry figures. The app splits dry mass by stage for at most ${MAX_STAGE_PARTITIONS}, so no stage has a dry mass or CG of its own here.`] };
+    return { entries, missingExtents, notes: [`This design has ${partitionCount} stages and strap-on sets with separate dry figures. The app splits dry mass by stage for at most ${MAX_STAGE_PARTITIONS}, so no stage has a dry mass or CG of its own here.`] };
   }
   const notes = new Map<DescribedStage, string>();
   const partName = (node: ComponentNode) => noteField(nameOr(node, DISPLAY_NAME[node.type] ?? node.type), 200);
@@ -305,10 +316,10 @@ function describeStages(tree: RocketTree, rocket: OrkRocket, info: StaticInfo): 
     }
     if (!stagePartitionReconstructs(entries, expected, lengthScale)) {
       for (const entry of entries) Object.assign(entry, { dryMassKg: null, dryCgM: null, massIncludesStrapOns: false });
-      return { entries, notes: ["The app could not split this design's dry mass by stage, so no stage has a dry mass or CG of its own here."] };
+      return { entries, missingExtents, notes: ["The app could not split this design's dry mass by stage, so no stage has a dry mass or CG of its own here."] };
     }
   }
-  return { entries, notes: [...notes.values()] };
+  return { entries, missingExtents, notes: [...notes.values()] };
 }
 
 /** The design state an open hands App, as the projection reads it. */
@@ -467,6 +478,19 @@ function includesMotorMass(nodes: readonly ComponentNode[]): boolean {
     || includesMotorMass(n.children ?? []));
 }
 
+function componentExtent(rocket: OrkRocket, id: string | undefined): { fore: number; aft: number } | null {
+  if (!id) return null;
+  try {
+    // The first kernel instance gives the axial station of every copy.
+    const { positionX, length } = rocket.componentInfo(id);
+    if (!Number.isFinite(positionX) || !Number.isFinite(length)) return null;
+    const aft = finiteOrNull(positionX + length);
+    return aft === null ? null : { fore: positionX, aft };
+  } catch {
+    return null;
+  }
+}
+
 /** A file's bytes → its dry statics, mounts and motor-independent fragment. Never flies. */
 export async function describeFile(
   data: ArrayBuffer | Uint8Array, fileName: string, opts: DescribeFileOptions = {},
@@ -483,6 +507,7 @@ export async function describeFile(
   const state = resolveFlightState(opened.tree, opened.savedConfigs, opened.activeConfigId,
     opened.detachedOverrides ?? {}, {});
   const tree = state.tree;
+  const mountNodes = motorMounts(tree);
   const effectiveSupersonic = effectiveSupersonicOf(aero.aeroMode, aero.autoSupersonic);
   const analysis = await withKernel(() => {
     let kernelTree: RocketTree = tree;
@@ -504,7 +529,8 @@ export async function describeFile(
       cdError = e instanceof Error ? e.message : String(e);
     }
     try {
-      return { info: built.info, cd, cdError, stageReport: describeStages(kernelTree, built.rocket, built.info) };
+      const mountAfts = new Map(mountNodes.map(mount => [mount.id, componentExtent(built.rocket, mount.id)?.aft ?? null]));
+      return { info: built.info, cd, cdError, stageReport: describeStages(kernelTree, built.rocket, built.info), mountAfts };
     } finally {
       built.rocket.release();
     }
@@ -513,7 +539,7 @@ export async function describeFile(
     if (e instanceof SimulateDesignError) throw new SimulateDesignError(e.kind, e.message, { cause: e.cause, importNote: plan.note });
     throw e;
   });
-  const { info, cd, cdError, stageReport } = analysis;
+  const { info, cd, cdError, stageReport, mountAfts } = analysis;
   const essential = (v: number, what: string) => {
     if (!Number.isFinite(v)) {
       throw new SimulateDesignError('build', `The design built, but its ${what} is not a finite number.`, { importNote: plan.note });
@@ -544,22 +570,34 @@ export async function describeFile(
   }
   notes.push(...stageReport.notes);
   const stageList = stages(tree);
-  const mountNodes = motorMounts(tree);
   const names = mountNamesOf(mountNodes, opts.mountName, opts.boundNumberedMountName);
   const mounts = mountNodes.map((m, i): DescribedMount => {
     const stageIndex = stageIndexOf(tree, m.id!);
-    const node = findNode(tree, m.id!) ?? m;
+    const node = m.id ? findNode(tree, m.id) ?? m : m;
+    const name = names[m.id!]!;
+    const aftM = mountAfts.get(m.id) ?? null;
+    if (aftM === null) {
+      const partialStage = m.id ? stageReport.missingExtents.get(m.id) : undefined;
+      const extent = partialStage ? `, so the reported extent of “${noteField(partialStage.name, 200)}” is partial` : '';
+      notes.push(`The kernel could not locate the aft end of motor mount “${noteField(name, 200)}”${extent}.`);
+      if (partialStage) stageReport.missingExtents.delete(m.id!);
+    }
     return {
       key: `m${i + 1}`,
-      name: names[m.id!]!,
+      name,
       stageIndex,
       stageName: axialStageName(stageList[stageIndex], stageIndex),
       diameterM: mountBore(node),
       boreAssumed: hasAssumedMotorBore(node),
       maxMotorLengthM: motorLengthLimit(node),
+      aftM,
+      motorOverhangM: num(node, 'motorOverhang', 0),
       count: mountMotorCount(tree, m.id!),
     };
   });
+  for (const stage of new Set(stageReport.missingExtents.values())) {
+    notes.push(`The reported extent of “${noteField(stage.name, 200)}” is partial because the kernel could not locate all its airframe components.`);
+  }
   if (mounts.length === 0) notes.push('This design has no motor mount, so no motor can be placed in it.');
   const launchMountId = launchMountOf(tree, mountNodes.map(m => m.id!));
   const launchMount = launchMountId === null ? null : mounts[mountNodes.findIndex(m => m.id === launchMountId)]!.key;
