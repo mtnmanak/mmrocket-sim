@@ -515,7 +515,7 @@ it('keeps preferred mass units in network-allowed motor refusal notes through bo
     totalWeightG: 100, propWeightG: 200 };
   setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length + 1,
     added: [row], changed: [], removed: [], rejected: [] });
-  localStorage.setItem('tc:samples:v7:unit-refusal', JSON.stringify({ samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }, { time: 2, thrust: 0 }], masses: null, t: Date.now() }));
+  localStorage.setItem('tc:samples:v7:unit-refusal', JSON.stringify({ samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }, { time: 2, thrust: 0 }], masses: null, curveEvidence: 2, t: Date.now() }));
   const imported = importOrk(buffer('reference.ork'));
   for (const ref of Object.values(imported.motors)) Object.assign(ref, {
     designation: row.designation, manufacturer: row.manufacturerAbbrev, diameter: row.diameter / 1000, length: row.length / 1000, digest: undefined,

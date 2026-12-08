@@ -332,46 +332,56 @@ function* xmlEvents(text) {
   }
 }
 
-/** A single engine's header masses in grams, shared by downloads and the bundle builder. */
-export function motorHeaderMasses(text) {
-  text = text.replace(/^(?:\uFEFF|\xEF\xBB\xBF)/, '');
-  const checked = (total, prop) => {
-    const totalWeightG = parseJavaDouble(total), propWeightG = parseJavaDouble(prop);
-    return Number.isFinite(totalWeightG) && Number.isFinite(propWeightG)
-      && totalWeightG > 0 && propWeightG > 0 && propWeightG <= totalWeightG
-      ? { totalWeightG, propWeightG } : null;
-  };
-  let headerSeen = false, masses = null;
-  if (text.trimStart().startsWith('<')) {
-    try {
-      const stack = [];
-      let ignored = 0;
-      for (const ev of xmlEvents(text)) {
-        if (ev.close) { if (stack.pop()) ignored--; continue; }
-        if (ev.open === 'engine' && ignored === 0) {
-          if (headerSeen) return null;
-          headerSeen = true;
-          masses = checked(ev.attrs.get('initWt'), ev.attrs.get('propWt'));
-        }
-        const skip = ev.open !== 'engine-database' && ev.open !== 'engine-list';
-        stack.push(skip);
-        if (skip) ignored++;
-      }
-    } catch { return null; }
-    return masses;
+function* rseMotorHeaders(text) {
+  const stack = [];
+  let ignored = 0;
+  for (const ev of xmlEvents(text)) {
+    if (ev.close) { if (stack.pop()) ignored--; continue; }
+    if (ev.open === 'engine' && ignored === 0) yield ev.attrs;
+    const skip = ev.open !== 'engine-database' && ev.open !== 'engine-list';
+    stack.push(skip);
+    if (skip) ignored++;
   }
+}
+
+function* raspMotorHeaders(text) {
+  let headerSeen = false;
   for (const raw of text.split(/\r\n|\r|\n/)) {
     const line = javaTrim(raw);
     if (!line || line.startsWith(';')) continue;
-    const f = javaSplitWs(line);
-    if (headerSeen && f.length === 7) return null;
-    if (!headerSeen) {
-      if (f.length !== 7) return null;
+    const fields = javaSplitWs(line);
+    if (fields.length === 7) {
       headerSeen = true;
-      masses = checked(String(parseJavaDouble(f[5]) * 1000), String(parseJavaDouble(f[4]) * 1000));
+      yield fields;
+    } else if (!headerSeen) {
+      return;
     }
   }
-  return masses;
+}
+
+function singleMotorHeader(text) {
+  text = text.replace(/^(?:\uFEFF|\xEF\xBB\xBF)/, '');
+  const headers = text.trimStart().startsWith('<') ? rseMotorHeaders(text) : raspMotorHeaders(text);
+  const first = headers.next();
+  return !first.done && headers.next().done ? first.value : null;
+}
+
+/** A download's samples can be associated with a raw file only when it has one motor header. */
+export function hasSingleMotorHeader(text) {
+  return singleMotorHeader(text) !== null;
+}
+
+/** A single engine's header masses in grams, shared by downloads and the bundle builder. */
+export function motorHeaderMasses(text) {
+  try {
+    const header = singleMotorHeader(text);
+    if (!header) return null;
+    const totalWeightG = Array.isArray(header) ? parseJavaDouble(header[5]) * 1000 : parseJavaDouble(header.get('initWt'));
+    const propWeightG = Array.isArray(header) ? parseJavaDouble(header[4]) * 1000 : parseJavaDouble(header.get('propWt'));
+    return Number.isFinite(totalWeightG) && Number.isFinite(propWeightG)
+      && totalWeightG > 0 && propWeightG > 0 && propWeightG <= totalWeightG
+      ? { totalWeightG, propWeightG } : null;
+  } catch { return null; }
 }
 
 /**

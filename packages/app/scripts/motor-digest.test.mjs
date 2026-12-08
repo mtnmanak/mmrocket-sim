@@ -30,6 +30,16 @@ it('uses Java ASCII whitespace when splitting RASP headers', () => {
   expect(digestMotorFile(text, 'RASP')).toHaveLength(1);
 });
 
+it('S10a-3 skips nested RockSim metadata but refuses masses from two engine headers', () => {
+  const engine = '<engine initWt="25" propWt="12"/>';
+  const wrapped = (body) => `<engine-database><engine-list>${body}</engine-list></engine-database>`;
+  const single = wrapped(`<metadata>${engine}</metadata>${engine}`);
+  expect(mod.hasSingleMotorHeader(single)).toBe(true);
+  expect(mod.motorHeaderMasses(single)).toEqual({ totalWeightG: 25, propWeightG: 12 });
+  expect(mod.hasSingleMotorHeader(wrapped(engine + '<engine/>'))).toBe(false);
+  expect(mod.motorHeaderMasses(wrapped(engine + '<engine/>'))).toBeNull();
+});
+
 describe('MotorDigestTest.java, carried over', () => {
   it('testMotorDigest: the ints it digests, big-endian, behind each block\'s order and length', () => {
     // The Java test's own arrays; Math.nextAfter(Math.nextAfter(1.4445, 0), 0)

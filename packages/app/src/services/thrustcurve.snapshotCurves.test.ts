@@ -134,7 +134,7 @@ describe('an added motor', () => {
       await expect(tc.requireCurveBundle()).rejects.toThrow();
       vi.doMock('../data/motorCurves.json', () => shipped);
       clock.mockReturnValue(failedAt + elapsed);
-      if (retried) await expect(tc.requireCurveBundle()).resolves.toBeUndefined();
+      if (retried) await expect(tc.requireCurveBundle()).resolves.toBe(false);
       else await expect(tc.requireCurveBundle()).rejects.toThrow();
     });
 
@@ -176,7 +176,7 @@ describe('an added motor', () => {
     const digest = 'b'.repeat(32);
     localStorage.setItem(`tc:samples:v7:${bundled.motorId}`, JSON.stringify({
       samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 40 }, { time: 2, thrust: 0 }],
-      digests: [matches ? digest : 'a'.repeat(32)], source: 'old', origin: 'download',
+      digests: [matches ? digest : 'a'.repeat(32)], source: 'old', origin: 'download', curveEvidence: 2,
     }));
     vi.resetModules();
     vi.doMock('../data/motorCurves.json', () => { throw new Error('chunk failed'); });
@@ -186,7 +186,7 @@ describe('an added motor', () => {
     if (current) {
       const key = `tc:samples:v7:${bundled.motorId}`;
       localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!),
-        source: overlay.snapshot!.curves.sha256, motorDigestsSource: `v3:${overlay.snapshot!.curves.sha256}`, motorDigests: ['a'.repeat(32)] }));
+        source: overlay.snapshot!.curves.sha256, motorDigestsSource: `v4:${overlay.snapshot!.curves.sha256}`, motorDigests: ['a'.repeat(32)] }));
     }
     await thrusts(bundled, { digest });
     expect(tc.lastCurveFiles(bundled.motorId)?.digest?.named).toBe(matches ? 'flown' : current ? 'absent' : 'unknown');
@@ -216,7 +216,7 @@ describe('an added motor', () => {
     const motors = db.MOTOR_DB.slice(0, 3);
     for (const motor of motors) localStorage.setItem(`tc:samples:v7:${motor.motorId}`, JSON.stringify({
       samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 40 }, { time: 2, thrust: 0 }],
-      source: 'old', origin: 'download',
+      source: 'old', origin: 'download', curveEvidence: 2,
     }));
     vi.resetModules();
     vi.doMock('../data/motorCurves.json', () => { throw new Error('chunk failed'); });
@@ -904,7 +904,7 @@ describe('A: a warm cache does not beat the file a desktop digest names (no bund
     await thrusts(motor);
     const key = `tc:samples:v7:${motor.motorId}`;
     const cached = localStorage.getItem(key)!;
-    expect(JSON.parse(cached)).toMatchObject({ motorDigests: ['a'.repeat(32)], motorDigestsSource: `v3:${overlay.snapshot!.curves.sha256}` });
+    expect(JSON.parse(cached)).toMatchObject({ motorDigests: ['a'.repeat(32)], motorDigestsSource: `v4:${overlay.snapshot!.curves.sha256}` });
     await thrusts(motor, { digest: NAMED });
     expect(tc.lastCurveFiles(motor.motorId)).toMatchObject({ origin: 'cache', digest: { named: 'absent' } });
     const requests = catalogueRequests.length;
@@ -931,6 +931,80 @@ describe('A: a warm cache does not beat the file a desktop digest names (no bund
     expect(Math.max(...await thrusts(motor, { digest: NAMED }))).toBeCloseTo(40, 9);
     expect(tc.lastCurveFiles(motor.motorId)).toMatchObject({ origin: 'cache', digest: { named: 'unusable' } });
     expect(tcRequests).toEqual([]);
+  });
+
+  it('W2-m keeps an unreadable digestless snapshot sibling in the evidence', async () => {
+    await install({ [curveless.motorId]: [usualFile(), file(77, { source: undefined })] });
+    expect(await tc.curveFiles(curveless, { digest: NAMED })).toMatchObject({ origin: 'snapshot', digest: { named: 'unknown' } });
+  });
+
+  it('S10a-3 refreshes a legacy entry even when its source matches the snapshot', async () => {
+    const { overlay } = await install({ [curveless.motorId]: [usualFile()] });
+    const key = `tc:samples:v7:${curveless.motorId}`;
+    localStorage.setItem(key, JSON.stringify({ samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 2 }, { time: 2, thrust: 0 }],
+      origin: 'snapshot', source: overlay.snapshot!.curves.sha256, massParser: 1 }));
+    expect(Math.max(...await thrusts(curveless))).toBeCloseTo(40, 9);
+    expect(tc.lastCurveFiles(curveless.motorId)?.origin).toBe('snapshot');
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ curveEvidence: 2, origin: 'snapshot' });
+    expect(catalogueRequests).toHaveLength(1);
+    expect(tcRequests).toEqual([]);
+  });
+
+  it.each(['unknown', 'flown'] as const)('W2-m keeps %s digest status when a failed bundle prevents snapshot lookup', async named => {
+    vi.resetModules();
+    vi.doMock('../data/motorCurves.json', () => { throw new Error('chunk failed'); });
+    tc = await import('./thrustcurve.js');
+    db = await import('./motorDb.js');
+    const picked = usualFile();
+    await install({ [curveless.motorId]: [file(77, { digests: [NAMED] })] }, {
+      tcAnswer: () => new Response(JSON.stringify({ results: [{ ...picked, motorId: curveless.motorId,
+        digests: [named === 'flown' ? NAMED : 'a'.repeat(32)],
+        samples: picked.samples.map(([time, thrust]) => ({ time, thrust })) }] })),
+    });
+    expect(await tc.curveFiles(curveless, { digest: NAMED })).toMatchObject({ origin: 'download', digest: { named } });
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    expect(await tc.curveFiles(curveless, { digest: NAMED })).toMatchObject({ origin: 'cache', digest: { named } });
+    expect(catalogueRequests).toEqual([]);
+    expect(tcRequests).toHaveLength(1);
+  });
+
+  it.each(['unknown', 'unusable', 'flown'] as const)('W2-m preserves %s digest evidence across snapshot fallback', async named => {
+    const snapshotFile = file(77, { samples: null, digests: named === 'unusable' ? [NAMED] : undefined });
+    await install({ [addedMotor.motorId]: [snapshotFile] }, { added: [addedMotor],
+      tcAnswer: () => new Response(JSON.stringify({ results: [{ ...usualFile(), motorId: addedMotor.motorId,
+        digests: [named === 'flown' ? NAMED : 'a'.repeat(32)],
+        samples: usualFile().samples.map(([time, thrust]) => ({ time, thrust })) }] })) });
+    expect(await tc.curveFiles(addedMotor, { digest: NAMED })).toMatchObject({ origin: 'download', digest: { named } });
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    expect(await tc.curveFiles(addedMotor, { digest: NAMED })).toMatchObject({ origin: 'cache', digest: { named } });
+  });
+
+  it.each(['unknown', 'flown'] as const)('W2-m retains %s digest status after a failed bundle without a snapshot', async named => {
+    vi.resetModules();
+    vi.doMock('../data/motorCurves.json', () => { throw new Error('chunk failed'); });
+    tc = await import('./thrustcurve.js');
+    db = await import('./motorDb.js');
+    db.setCatalogueOverlay(null);
+    const picked = usualFile();
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ results: [{ ...picked, motorId: curveless.motorId,
+      digests: [named === 'flown' ? NAMED : 'a'.repeat(32)],
+      samples: picked.samples.map(([time, thrust]) => ({ time, thrust })) }] })));
+    vi.stubGlobal('fetch', fetcher);
+    const first = await tc.curveFiles(curveless, { digest: NAMED });
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const offline = await tc.curveFiles(curveless, { digest: NAMED });
+    expect([first, offline]).toMatchObject([{ origin: 'download', digest: { named } }, { origin: 'cache', digest: { named } }]);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it('W2-m leaves the digest unverified when the curated file cannot be read', async () => {
+    const usual = usualFile();
+    await install({ [addedMotor.motorId]: [usual] }, { added: [addedMotor],
+      curvesAnswer: () => new Response('Unavailable', { status: 503 }),
+      tcAnswer: () => new Response(JSON.stringify({ results: [{ ...usual, motorId: addedMotor.motorId,
+        samples: usual.samples.map(([time, thrust]) => ({ time, thrust })) }] })) });
+    expect(await tc.curveFiles(addedMotor, { digest: NAMED })).toMatchObject({ origin: 'download', digest: { named: 'unknown' } });
+    expect(tcRequests).toHaveLength(1);
   });
 
   it.each(['offline', 'failed', 'untagged'] as const)('a stale digest list keeps its cached stand-in when %s', async kind => {

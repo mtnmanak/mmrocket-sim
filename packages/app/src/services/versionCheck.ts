@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { APP_VERSION } from '../version.js';
 import { versionEarlierThan } from './session.js';
+import { readTextCapped } from './net.js';
 
 /**
  * "Am I on the current version?" — answered definitively, instead of the
@@ -15,7 +16,7 @@ import { versionEarlierThan } from './session.js';
  *
  * Navigation triggers the browser's worker update check; registration alone
  * does not. swUpdate watches the download and owns activation and reloads.
- * Returning to a long-open page checks again, at most once an hour.
+ * Returning to a long-open page checks at most once an hour unless the wall clock moved backward.
  */
 
 export interface LatestVersion {
@@ -34,6 +35,7 @@ export type UpdateState =
 
 /** A plausible version string for this project's scheme, and for 1.0.0 later. */
 const VERSION_RE = /^\d+(\.\d+)+$/;
+const VERSION_MAX_BYTES = 8 * 1024;
 
 /**
  * Read the deployed version. Resolves to null for EVERY failure — offline,
@@ -57,7 +59,7 @@ export async function fetchLatestVersion(signal?: AbortSignal): Promise<LatestVe
       void res.body?.cancel().catch(() => { /* already errored */ });
       return null;
     }
-    const raw: unknown = await res.json();
+    const raw: unknown = JSON.parse(await readTextCapped(res, VERSION_MAX_BYTES));
     if (typeof raw !== 'object' || raw === null) return null;
     const v = raw as Partial<LatestVersion>;
     if (typeof v.version !== 'string' || !VERSION_RE.test(v.version)) return null;

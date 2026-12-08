@@ -102,9 +102,13 @@ it('S11-g3 reports a failed repair while keeping its reload action available', a
 it('S11-g1 reloads a controlled page after registration definitively fails', async () => {
   const store = createSwUpdateStore();
   const reload = vi.fn();
-  store.registrationUnavailable(reload, () => true);
+  store.registrationUnavailable(reload);
   await store.applyUpdate();
   expect(reload).toHaveBeenCalledOnce();
+});
+
+it('S11-g4 exposes a direct registration-failure reload with no controller predicate', () => {
+  expect(createSwUpdateStore().registrationUnavailable).toHaveLength(1);
 });
 
 it('J6 reloads after a definite registration failure, but waits during registration', async () => {
@@ -112,7 +116,7 @@ it('J6 reloads after a definite registration failure, but waits during registrat
   const reload = vi.fn();
   await store.applyUpdate();
   expect(reload).not.toHaveBeenCalled();
-  store.registrationUnavailable(reload, () => false);
+  store.registrationUnavailable(reload);
   await store.applyUpdate();
   expect(reload).toHaveBeenCalledOnce();
 });
@@ -447,6 +451,56 @@ describe('native update lifecycle', () => {
 });
 
 describe('round 3 lifecycle guards', () => {
+  it('W3-r10 clears a healed repair even when the reload loses authorization', async () => {
+    const s = setup();
+    let finish!: (outcome: 'continue') => void;
+    s.store.deferReload(() => new Promise(resolve => { finish = resolve; }));
+    let allowed = true;
+    const repair = s.store.applyUpdate(() => allowed);
+    expect(s.store.getSnapshot()).toMatchObject({ kind: 'ready', applying: true });
+    allowed = false;
+    finish('continue');
+    await repair;
+    expect(s.store.getSnapshot()).toMatchObject({ kind: 'idle', applying: false, reloadRequired: false });
+    expect(s.reload).not.toHaveBeenCalled();
+  });
+
+  it('W3-r26 restores idle after a completed empty check on a controlled tab with a late hold', async () => {
+    const s = setup();
+    let finish!: () => void;
+    s.reg.update.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
+    let allowed = true;
+    const check = s.store.applyUpdate(() => allowed);
+    allowed = false;
+    finish();
+    await check;
+    expect(s.store.getSnapshot()).toMatchObject({ kind: 'idle', applying: false, reloadRequired: false });
+    expect(s.reload).not.toHaveBeenCalled();
+  });
+
+  it.each(['during', 'after'] as const)('W3-r26 reports a redundant installation %s a manual check with a late hold', async timing => {
+    const s = setup({ installing: true });
+    let finish!: () => void;
+    s.reg.update.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
+    let allowed = true;
+    const check = s.store.applyUpdate(() => allowed);
+    expect(s.store.getSnapshot()).toMatchObject({ kind: 'downloading', checking: true });
+    allowed = false;
+    const failInstallation = () => { s.reg.installing = null; s.worker.change('redundant'); };
+    if (timing === 'during') {
+      failInstallation();
+      expect(s.store.getSnapshot()).toMatchObject({ kind: 'failed', checking: true });
+    }
+    finish();
+    await check;
+    if (timing === 'after') {
+      expect(s.store.getSnapshot()).toMatchObject({ kind: 'downloading', reloadRequired: true });
+      failInstallation();
+    }
+    expect(s.store.getSnapshot()).toMatchObject({ kind: 'failed', applying: false, reloadRequired: false });
+    expect(s.reload).not.toHaveBeenCalled();
+  });
+
   it.each(['downloading', 'failed', 'ready'] as const)(
     'retains reloadRequired after a cancelled takeover followed by %s', async kind => {
       vi.useFakeTimers();

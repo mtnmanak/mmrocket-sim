@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { INITIAL_UNITS } from '../prefs/units.js';
+import { BULK_MATERIALS } from '../data/materials.js';
 import {
   importUserMaterialsCsv, loadUserMaterials, materialProblem, readUserMaterials, saveUserMaterials,
   USER_MATERIALS_KEY, userMaterialsToCsv, writeUserMaterials, type UserMaterial,
@@ -20,6 +21,14 @@ it('names stored built-in collisions and explains that their density was not app
   expect(readUserMaterials().materials).toEqual([valid]);
   expect(readUserMaterials().note).toMatch(/bAlSa.*built-in.*density.*not used/);
   expect(localStorage.getItem(USER_MATERIALS_KEY)).toBe(JSON.stringify([collision, valid]));
+});
+it('S13a-1-2 names the seventh stored built-in collision', () => {
+  const collisions = BULK_MATERIALS.slice(0, 7).map(({ name }) => ({ ...valid, name }));
+  localStorage.setItem(USER_MATERIALS_KEY, JSON.stringify([...collisions, valid]));
+  const read = readUserMaterials();
+  expect(read.materials).toEqual([valid]);
+  expect(read.note).toContain('7 stored My materials entries');
+  for (const { name } of collisions) expect(read.note).toContain(name);
 });
 afterEach(() => { localStorage.clear(); vi.restoreAllMocks(); });
 it.each([
@@ -76,6 +85,25 @@ it('reports blocked reads without stopping the panel', () => {
   expect(readUserMaterials().note).not.toContain('Import');
 });
 describe('materials CSV', () => {
+  it.each([
+    ['1,5', /decimal point.*1\.5/],
+    ['0,067', /decimal point.*0\.067/],
+    ['0,008', /decimal point.*0\.008/],
+    [',125', /decimal point.*0\.125/],
+    ['1000,125', /decimal point.*1000\.125/],
+    ['1,0', /decimal point.*1\.0/],
+    ['0,00000001', /decimal point.*0\.00000001/],
+    ['1,850', /“1,850” could mean 1\.85 or 1850.*decimal point and no thousands separator/],
+    ['-1,5', /density must be a finite number greater than zero/i],
+    ['0,0', /density must be a finite number greater than zero/i],
+    ['-1,850', /density must be a finite number greater than zero/i],
+    ['1,850,000', /density must be a finite number greater than zero/i],
+  ] as const)('S1a-13 explains why quoted density %s was refused', (density, reason) => {
+    const result = importUserMaterialsCsv(`kind,name,density,unit\nbulk,My mix,"${density}",kg/m3`, []);
+    expect(result).toMatchObject({ added: 0, refused: 1, reasons: [expect.stringMatching(reason)] });
+    expect(result.reasons[0]).toMatch(/^Row 2:/);
+    expect(result.reasons[0]).not.toMatch(/remove/i);
+  });
   it.each(['\n', '\r\n', '\r'])('accepts exactly 20000 physical rows with a final newline %j', newline => {
     const csv = ['kind,name,density,unit', ...Array<string>(19998).fill(''), 'bulk,My mix,1,kg/m3'].join(newline) + newline;
     const result = importUserMaterialsCsv(csv, []);

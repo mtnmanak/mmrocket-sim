@@ -729,7 +729,7 @@ async function runOwnedBatchSweep(
     throw new Error('Mixed batches cannot keep the motors nested inside the cluster.');
   }
   const { signal } = hooks;
-  if (candidates.some((m) => !m.motorId.startsWith('ex:')) && !deps.fetchSpec) await requireCurveBundle(candidates);
+  const cacheOnly = !deps.fetchSpec && candidates.some(m => !m.motorId.startsWith('ex:')) && await requireCurveBundle(candidates);
   const retainedHardware = input.retainedHardware ?? weighed;
   const designMountIds = new Set(motorMounts(tree).map(m => m.id));
   const kbf = model !== 'eb';
@@ -1094,7 +1094,8 @@ async function runOwnedBatchSweep(
   const specFor = (entry: MotorDbEntry): Promise<MotorSpec> => {
     let spec = specCache.get(entry.motorId);
     if (!spec) {
-      spec = fetchSpec(entry, provisionalDelay(entry, autoDelay), signal);
+      const delay = provisionalDelay(entry, autoDelay);
+      spec = cacheOnly ? fetchMotorSpec(entry, delay, signal, { cacheOnly }) : fetchSpec(entry, delay, signal);
       specCache.set(entry.motorId, spec);
     }
     return spec;

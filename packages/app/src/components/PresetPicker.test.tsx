@@ -470,15 +470,34 @@ describe('PresetPicker — CSV import', () => {
     expect(stored[0]!.material).toEqual({ name: 'Cardboard', type: 'BULK', density: 680 });
   });
 
-  it('imports nothing, and says so, when every row has a bad density', async () => {
+  it('imports nothing, and says so, when every row has a nonpositive density', async () => {
     await render();
     await importCsv([
       'kind,manufacturer,partNo,description,materialName,materialType,materialDensity',
-      'BodyTube,ACME,BAD-1,Thousands separator,Fiberglass,BULK,"1,250"',
+      'BodyTube,ACME,BAD-1,Zero density,Fiberglass,BULK,0',
     ].join('\n'));
 
     expect(text()).toContain('Nothing imported.');
     expect(host.querySelector('.message-caution')).toBeNull();
+    expect(loadCustomPresets()).toEqual([]);
+  });
+
+  it.each([
+    ['1,250', /could mean 1\.25 or 1250.*decimal point and no thousands separator/i],
+    ['0,067', /decimal point.*0\.067/],
+    ['1,5', /decimal point.*1\.5/i],
+  ] as const)('S1a-13 shows the targeted density refusal for %s when no row can import', async (density, hint) => {
+    await render();
+    await importCsv([
+      'kind,manufacturer,partNo,description,materialName,materialType,materialDensity',
+      `BodyTube,ACME,BAD-1,Comma in density,Fiberglass,BULK,"${density}"`,
+    ].join('\n'));
+
+    const caution = host.querySelector('.message-caution')?.textContent;
+    expect(caution).toContain('BAD-1: materialDensity');
+    expect(caution).toMatch(hint);
+    expect(caution).not.toMatch(/remove/i);
+    expect(caution).toContain('This row was skipped.');
     expect(loadCustomPresets()).toEqual([]);
   });
 

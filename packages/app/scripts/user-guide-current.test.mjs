@@ -38,6 +38,30 @@ it('S13a-9-11 distinguishes a delayed start from a running simulation', () => {
   expect(paragraph).toMatch(/A hidden tab may still be waiting for that paint.*Once the simulation is running.*even in a visible tab/);
 });
 
+it('S13a-9-7 describes why opening the same desktop design can repeat a direct curve download', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('The app ships every thrust curve'));
+  expect(paragraph).toMatch(/added motor.*curated curves file cannot be read.*thrustcurve\.org itself/);
+  expect(paragraph).toMatch(/caches the usual curve.*opening the same design again can repeat the download/);
+});
+
+it('S11-11 discloses the conditions on automatic network requests', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('**What needs the network'));
+  expect(paragraph).toMatch(/version badge.*new tab.*at most once an hour unless the device clock moves backward/);
+  expect(paragraph).toMatch(/separate automatic `version\.json` request.*registration.*reconnect.*return to the page/);
+  expect(paragraph).toMatch(/motor catalogue check.*automatically when the app loads online and browser storage is writable/);
+});
+
+it('S11-11 also gives the clock-reversal exception in the updates section', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('When a new version ships'));
+  expect(paragraph).toMatch(/at most once an hour unless the device clock moves backward/);
+});
+
+it('S11-11 identifies the inputs sent by weather and curve requests', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('**What needs the network'));
+  expect(paragraph).toMatch(/carry no design file.*curve download request to thrustcurve\.org carries the motor’s catalogue ID/);
+  expect(paragraph).toMatch(/sends Open-Meteo .*the place.*with the date and your site altitude/);
+});
+
 it('S1d-b6 explains why snapping a time step just below the minimum can be silent', () => {
   const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('**Leave it blank and you get 0.05 s**'));
   expect(paragraph).toContain('shows a caution unless the difference is just numerical rounding');

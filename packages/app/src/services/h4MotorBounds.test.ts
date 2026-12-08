@@ -264,6 +264,6 @@ it('reuses a failed bundle attempt across lookups, then retries after cooldown',
   await expect(requireCurveBundle()).rejects.toThrow();
   expect(attempts).toBe(1);
   vi.advanceTimersByTime(30_000);
-  await expect(requireCurveBundle()).resolves.toBeUndefined();
+  await expect(requireCurveBundle()).resolves.toBe(false);
   expect(attempts).toBe(2);
 });

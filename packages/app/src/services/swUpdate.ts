@@ -259,7 +259,10 @@ export function createSwUpdateStore() {
         // A newer worker may be installing while another is already ready.
         watch(reg.waiting, false);
       } else if (worker.state === 'installing') publishUpdate('downloading');
-      else if (worker.state === 'redundant' && !tracked.waited) publishUpdate('failed');
+      else if (worker.state === 'redundant' && !tracked.waited) {
+        if (!controllerSwitched && (!reg.installing || reg.installing === worker)) reloadInterrupted = false;
+        publishUpdate('failed');
+      }
     };
     const watch = (worker: ServiceWorker, atLoad: boolean) => {
       if (workers.has(worker)) return;
@@ -283,6 +286,7 @@ export function createSwUpdateStore() {
       reloadInterrupted = false;
       if (controllerSwitched) { reloadAuthorization = authorize; reloadOnce(); return; }
       if (reg.waiting) { applyWaiting(authorize); return; }
+      const priorKind = state.kind;
       checking = true;
       reloadAuthorization = authorize;
       publishUpdate(state.kind);
@@ -299,9 +303,12 @@ export function createSwUpdateStore() {
       }
       reloadAuthorization = undefined;
       if (!authorize()) {
-        // A failed check with nothing to apply has nothing to finish: report
-        // the failure rather than "Reload to finish" (review of the W3A merge).
-        if (checkFailed && !reg.waiting && !reg.installing) { publishUpdate('failed'); return; }
+        // With no new worker, only a successful check on an uncontrolled
+        // page has a fallback reload to finish.
+        if (!reg.waiting && !reg.installing && (checkFailed || deps.container.controller)) {
+          publishUpdate(checkFailed || state.kind === 'failed' ? 'failed' : priorKind);
+          return;
+        }
         reloadInterrupted = true;
         if (reg.waiting) watch(reg.waiting, false);
         else if (reg.installing) watch(reg.installing, false);
@@ -333,7 +340,7 @@ export function createSwUpdateStore() {
   }
   return {
     start,
-    registrationUnavailable: (reload: () => void, _controlled: () => boolean) => {
+    registrationUnavailable: (reload: () => void) => {
       if (registered) return;
       // Install only after registration definitively failed, never during its race.
       apply = authorize => { if (authorize()) reload(); return Promise.resolve(); };

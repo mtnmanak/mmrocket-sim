@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileDigests as appFileDigests, headerMasses as appHeaderMasses, isSampleList } from '../src/services/thrustcurve.ts';
 import { BATCH, addDigests, addDigestsMain, compactFile, curvesDocument, downloadRawFiles, fetchCurves, headerMasses, main, rawDigests } from './fetch-motor-curves.mjs';
+import { digestMotorFile, hasSingleMotorHeader } from './motor-digest.mjs';
 import { ThrustcurveChallengeError, ThrustcurveUnavailableError } from './thrustcurve-client.mjs';
 
 /**
@@ -345,6 +346,16 @@ describe("desktop OpenRocket's digest, stored per file", () => {
     expect(rawDigests(raw)).toEqual(['4f0059c416964ba2528c83551e6a6839']);
     expect(compactFile(raw).digests).toEqual(['4f0059c416964ba2528c83551e6a6839']);
     expect(compactFile({ ...raw, data: undefined }).digests).toBeUndefined();
+  });
+
+  it('W4O merge: refuses a digest the browser would refuse (one engine plus an unclosed second)', () => {
+    const one = '<engine-database><engine-list><engine code="C1" initWt="20" propWt="10"><data><eng-data t="0" f="0"/><eng-data t="1" f="5"/></data></engine>';
+    const twoHeaders = one + '<engine code="C2" initWt="20" propWt="10"><data>';
+    const file = { simfileId: 'x', source: 'user', format: 'RockSim', data: Buffer.from(twoHeaders, 'latin1').toString('base64'),
+      samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 5 }] };
+    expect(digestMotorFile(twoHeaders, 'RockSim')).toHaveLength(1);
+    expect(hasSingleMotorHeader(twoHeaders)).toBe(false);
+    expect(rawDigests(file)).toEqual([]);
   });
 
   const engine = (weight, force) => `<engine initWt="${weight}" propWt="10"><data><eng-data t="0" f="0"/><eng-data t="1" f="${force}"/></data></engine>`;

@@ -69,7 +69,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { digestMotorFile, motorHeaderMasses } from './motor-digest.mjs';
+import { digestMotorFile, hasSingleMotorHeader, motorHeaderMasses } from './motor-digest.mjs';
 import { sampleListProblem } from './motor-samples.mjs';
 import { hasSimFileIdentity } from './simfile-identity.mjs';
 import { RETRYABLE_STATUSES, ThrustcurveChallengeError, ThrustcurveUnavailableError, thrustcurveFetch } from './thrustcurve-client.mjs';
@@ -131,8 +131,13 @@ export function rawDigests(file) {
   if (!file.data) return [];
   let text;
   try { text = Buffer.from(file.data, 'base64').toString('latin1'); } catch { return []; }
-  const digests = digestMotorFile(text, file.format);
-  return digests.length === 1 ? digests : [];
+  // The same gate the browser applies (thrustcurve.ts fileDigests): one header AND one
+  // computed digest, so a refreshed bundle never trusts a digest a live download would refuse.
+  try {
+    if (!hasSingleMotorHeader(text)) return [];
+    const digests = digestMotorFile(text, file.format);
+    return digests.length === 1 ? digests : [];
+  } catch { return []; }
 }
 
 /**

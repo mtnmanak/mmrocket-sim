@@ -1,6 +1,6 @@
 import { noteField } from './noteField.js';
 import { INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/units.js';
-import { csvCell, unescapeCsvText } from './csvUtil.js';
+import { csvCell, csvDensityCommaHint, unescapeCsvText } from './csvUtil.js';
 import { parseDecimal } from './xmlUtil.js';
 import { numOpt } from '../tree/nodeNum.js';
 import { MAX_BULK_DENSITY, MAX_RECOVERY_DENSITY } from '../tree/schema.js';
@@ -12,6 +12,7 @@ export const USER_MATERIALS_KEY = 'online-openrocket.user-materials.v1';
 export const USER_MATERIALS_CHANGED = 'user-materials-changed';
 export const USER_MATERIALS_LIMIT = 500;
 export const userMaterialKey = (m: Pick<UserMaterial, 'kind' | 'name'>): string => `${m.kind}:${materialNameKey(m.name)}`;
+const POSITIVE_DENSITY_PROBLEM = 'Density must be a finite number greater than zero';
 
 export function materialProblem(value: unknown, units: UnitSelection = INITIAL_UNITS): string | null {
   if (!value || typeof value !== 'object') return 'Expected a material entry';
@@ -22,7 +23,7 @@ export function materialProblem(value: unknown, units: UnitSelection = INITIAL_U
   if (builtInMaterial(m.kind, m.name)) return `${noteField(m.name.trim())} is in the built-in list — pick it from the list`;
   const density = numOpt(m, 'density');
   if (density === undefined || !usableMaterialDensity(density)) {
-    return 'Density must be a finite number greater than zero';
+    return POSITIVE_DENSITY_PROBLEM;
   }
   if (m.kind === 'bulk' && density > MAX_BULK_DENSITY) return `Bulk material density has a limit of ${noticeQuantity('density', MAX_BULK_DENSITY, units)}`;
   if (m.kind !== 'bulk' && density > MAX_RECOVERY_DENSITY) return `${m.kind === 'surface' ? 'Surface' : 'Line'} material density has a limit of ${noticeQuantity(m.kind === 'surface' ? 'surfaceDensity' : 'lineDensity', MAX_RECOVERY_DENSITY, units)}`;
@@ -72,8 +73,9 @@ export function readUserMaterials(): { materials: UserMaterial[]; note: string }
     const collisions = data.filter((entry): entry is UserMaterial => !!entry && typeof entry === 'object'
       && typeof entry.name === 'string' && ['bulk', 'surface', 'line'].includes(entry.kind)
       && !!builtInMaterial(entry.kind, entry.name));
+    const collisionNames = [...new Map(collisions.map(m => [userMaterialKey(m), m.name])).values()];
     const collisionNote = collisions.length
-      ? `${collisions.length} stored My materials entries (${collisions.slice(0, 6).map(m => noteField(m.name)).join(', ')}${collisions.length > 6 ? ', …' : ''}) match the built-in list; their stored density was not used. Pick the built-in material from the list instead. Their stored entries are kept for recovery.` : '';
+      ? `${collisions.length} stored My materials entries (${collisionNames.map(name => noteField(name)).join(', ')}) match the built-in list; their stored density was not used. Pick the built-in material from the list instead. Their stored entries are kept for recovery.` : '';
     const note = [refused > collisions.length ? `${refused - collisions.length} ${collisions.length ? 'other ' : ''}invalid My materials entries were ignored.` : '', collisionNote,
       overflow ? `My materials has a limit of 500 entries; ${overflow} older entries were ignored.` : ''].filter(Boolean).join(' ');
     return { materials, note };
@@ -200,6 +202,7 @@ export function importUserMaterialsCsv(csv: string, existing: readonly UserMater
     const name = unescapeCsvText(rawName);
     const entry = { kind, name, density: parseDecimal(density) };
     let problem = cells.length !== 4 ? 'Expected four columns' : materialProblem(entry, { ...units, density: 'kg/m³' });
+    if (problem === POSITIVE_DENSITY_PROBLEM) problem = csvDensityCommaHint(density) ?? problem;
     if (!problem) {
       const m = entry as UserMaterial;
       const expected = m.kind === 'bulk' ? 'kg/m3' : m.kind === 'surface' ? 'kg/m2' : 'kg/m';

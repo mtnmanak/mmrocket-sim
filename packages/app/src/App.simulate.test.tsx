@@ -644,7 +644,7 @@ describe('RASAero import note uses the effective choice', () => {
     const row = { ...MOTOR_DB[0]!, motorId: 'app-flown-unit-test', designation: 'UNIT', diameter: 18, length: 70,
       totalWeightG: 100, propWeightG: 50 };
     const key = 'tc:samples:v7:app-flown-unit-test';
-    localStorage.setItem(key, JSON.stringify({ samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }, { time: 2, thrust: 0 }], masses: null, t: Date.now() }));
+    localStorage.setItem(key, JSON.stringify({ samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }, { time: 2, thrust: 0 }], masses: null, curveEvidence: 2, t: Date.now() }));
     const spec = await load!(row, 5);
     expect(spec).toMatchObject({ designation: 'UNIT', diameter: 0.018, length: 0.07,
       times: [0, 1, 2], thrusts: [0, 10, 0], ejectionDelay: 5 });

@@ -570,7 +570,7 @@ it('bundled and cached curves load byte for byte while the breaker is open', asy
   const baseline = JSON.stringify(await tc.fetchMotorSpec(bundled, 5));
   // Readable fixture captured from the pre-traffic client; no kernel floats.
   expect(JSON.parse(baseline)).toEqual(C6_SPEC);
-  localStorage.setItem('tc:samples:v7:cached', JSON.stringify({ samples, masses: null, massParser: 1 }));
+  localStorage.setItem('tc:samples:v7:cached', JSON.stringify({ samples, masses: null, curveEvidence: 2 }));
   const cached = JSON.stringify(await tc.fetchMotorSpec({ ...motor, motorId: 'cached' }, 5));
   expect(fetcher).not.toHaveBeenCalled();
   await miss(tc.fetchMotorSpec(motor, 5));
@@ -586,6 +586,7 @@ it.each([null, { totalWeightG: 2000, propWeightG: 1000 }])('flies legacy cached 
   localStorage.setItem('tc:samples:v7:legacy', JSON.stringify({ samples, masses }));
   const spec = await tc.fetchMotorSpec({ ...motor, motorId: 'legacy' }, 5);
   expect(spec.times.length).toBeGreaterThan(1);
+  expect(tc.cachedCurveFallbackNote(spec)).toMatch(/current curve could not be loaded.*used catalogue weights/i);
   expect(localStorage.getItem('tc:samples:v7:legacy')).not.toBeNull();
   expect(fetcher).toHaveBeenCalledOnce();
 });
@@ -611,8 +612,8 @@ it('documents no thrustcurve.org requests for known missing curves and the reloa
   expect(guide).toContain('the app makes no request when you pick one before the catalogue has been checked');
   expect(guide).toContain('the motor stays without one and thrustcurve.org is not asked');
   expect(guide).toContain('it waits six hours after a successful check or 15 minutes after a failed automatic check before trying again');
-  expect(guide).toContain('Loading an uncached motor or opening a design can download its curve');
-  expect(guide).toContain('a shipped motor with a cached curve uses that cache without a network request');
+  expect(guide).toContain('Loading a motor without a current-format cache entry or opening a design can download its curve');
+  expect(guide).toContain('a shipped motor with a current-format cached curve uses that cache without a network request');
   expect(guide.indexOf('The app ships every thrust curve')).toBeLessThan(guide.indexOf('Three filter rows'));
   expect(guide).toContain('the app stops asking for a while and says so');
   expect(guide).toContain('loaded, opened in a design or flown in **Batch simulate**');

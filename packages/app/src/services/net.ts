@@ -259,7 +259,7 @@ export async function getBytesCapped(url: string, opts: {
 }
 
 /** A response body as text, refused past `maxBytes`. */
-async function readTextCapped(res: Response, maxBytes: number): Promise<string> {
+export async function readTextCapped(res: Response, maxBytes: number): Promise<string> {
   if (Number(res.headers?.get('content-length')) > maxBytes) {
     void res.body?.cancel().catch(() => { /* already errored */ });
     throw tooLarge(maxBytes);

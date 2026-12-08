@@ -1,3 +1,6 @@
+import { DECIMAL } from '../prefs/decimal.js';
+import { noteField } from './noteField.js';
+
 /**
  * Shared CSV cell escaping for the export services: RFC-4180 quoting plus
  * OWASP formula-injection neutralisation.
@@ -25,6 +28,18 @@
 const FORMULA_LEAD = /^[=+\-@\t\r]/;
 
 export const CSV_APOSTROPHE_HELP = "CSV text uses an apostrophe to protect spreadsheet formulas. For a literal apostrophe before =, @, + or -, double it (for example, ''@example).";
+
+/** Targeted advice for a positive density written with one comma. The CSV still rejects the cell. */
+export function csvDensityCommaHint(raw: string): string | undefined {
+  const density = raw.trim();
+  const pointDecimal = density.replace(',', '.');
+  if (pointDecimal === density || !DECIMAL.test(pointDecimal)) return undefined;
+  const value = Number(pointDecimal);
+  if (!Number.isFinite(value) || value <= 0) return undefined;
+  return /^\+?[1-9]\d{0,2},\d{3}$/.test(density)
+    ? `“${noteField(density)}” could mean ${value} or ${Number(density.replace(',', ''))} — write the density with a decimal point and no thousands separator.`
+    : `Use a decimal point in CSV density values, for example ${noteField(pointDecimal.replace(/^\+?\./, '0.'))}.`;
+}
 
 /** Undo the writer's guard; a numeric lead was never escaped by csvCell. */
 export function unescapeCsvText(value: string): string {
