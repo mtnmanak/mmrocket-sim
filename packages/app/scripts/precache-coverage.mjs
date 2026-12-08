@@ -73,7 +73,10 @@ function manifestUrls(swSource) {
   }
   for (const statement of source.statements) {
     if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) continue;
-    const { expression: name, arguments: [dependencies, factory] } = statement.expression;
+    const { expression: name, arguments: [dependencies, wrapped] } = statement.expression;
+    // Workbox's unminified output parenthesises the factory: define([...], (function (workbox) {...})).
+    let factory = wrapped;
+    while (factory && ts.isParenthesizedExpression(factory)) factory = factory.expression;
     if (!ts.isIdentifier(name) || name.text !== 'define' || !dependencies || !ts.isArrayLiteralExpression(dependencies)
       || !factory || !ts.isFunctionExpression(factory)) continue;
     const index = dependencies.elements.findIndex(dep => ts.isStringLiteral(dep) && /^\.\/workbox-[\da-f]+(?:\.js)?$/i.test(dep.text));

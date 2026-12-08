@@ -28,6 +28,10 @@ describe('precache coverage — every built file is offline, or deliberately not
     const dev = 'define(["./workbox-9c191d2f"], function (workbox) {\n'
       + 'workbox.precacheAndRoute([{\n  "url": "index.html",\n  "revision": "abc"\n}], {});\n});';
     expect([...precachedUrls(dev)]).toEqual(['index.html']);
+    // Workbox's own unminified generateSW output wraps the factory in parentheses.
+    const wrapped = "define(['./workbox-972e0084'], (function (workbox) { 'use strict';\n"
+      + 'workbox.precacheAndRoute([{\n  "url": "index.html",\n  "revision": "abc"\n}], {});\n}));';
+    expect([...precachedUrls(wrapped)]).toEqual(['index.html']);
   });
 
   it('names a built file of a type the glob does not cover', () => {

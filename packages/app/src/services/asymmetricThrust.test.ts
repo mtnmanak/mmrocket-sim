@@ -50,8 +50,9 @@ describe('row 127 thrust balance', () => {
     const paragraphs = guide.split('\n').filter(line => /^\*\*(Unbalanced thrust\*\* is checked|Asymmetric thrust \/ unbalanced thrust\*\*)/.test(line));
     expect(paragraphs).toHaveLength(2);
     for (const paragraph of paragraphs) {
-      expect(paragraph).toMatch(/peak warning.*offset.*below 1 mm/i);
-      expect(paragraph).toMatch(/separate \*\*Caution\*\*.*at least 1 mm from the centreline/i);
+      // W4Q renamed the peak warning the peak-moment rating; both facts must still be stated.
+      expect(paragraph).toMatch(/peak-moment rating (?:is suppressed when .*offset.*below 1 mm|starts at a 1 mm thrust-line offset)/i);
+      expect(paragraph).toMatch(/separate (?:\*\*Caution\*\*|lone-burn Caution).*at least 1 mm from the centreline/i);
     }
   });
   it('omits thrust warnings when the delayed off-axis motor never ignites', () => {
