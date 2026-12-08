@@ -122,6 +122,7 @@ describe('nozzle file contract', () => {
     const t = applyStageNozzles(design(), { boost: 0.02, nested: 0 });
     expect(nozzleExportNotes(t, '.CDX1')).toHaveLength(2);
     expect(nozzleExportNotes(t, '.rkt')).toHaveLength(3);
+    expect(nozzleExportNotes(t, '.rkt')[0]).toContain('reopening uses automatic nozzle lookup');
     const notes: string[] = [];
     exportRkt({ name: t.name!, tree: t, notes });
     expect(notes.join(' ')).toContain('explicit nozzle OFF');

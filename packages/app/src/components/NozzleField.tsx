@@ -4,6 +4,7 @@ import { useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity, fmtSi, niceStep, siToUi, uiToSi } from '../prefs/units.js';
 import { nozzleForMotorId, type NozzleEntry } from '../services/nozzleDb.js';
+import { noteField } from '../services/noteField.js';
 import { equivalentExitDiameterM, motorNozzleKey } from '../services/nozzleFollow.js';
 import { exMotorRevision, subscribeExMotors } from '../services/exMotors.js';
 import { NumField } from './NumField.js';
@@ -152,6 +153,9 @@ export function NozzleField({
   // motor file is exactly the unfollowable provenance this line exists to
   // prevent (2026-09-21).
   const fromFile = entry?.fromImportedFile === true;
+  const measured = entry?.exitSource === 'measured';
+  const usesMotorSources = mixed || measured;
+  const measuredMotor = measured && entry ? noteField(motorLabel || entry.designation) : '';
 
   return (
     <div style={{ marginTop: 8 }}>
@@ -189,7 +193,8 @@ export function NozzleField({
       {mixed && published !== null && entries && (
         <ul className="comp-stats" data-nozzle="sources">
           {entries.map((source, i) => source && <li key={i}>
-            {motors[i]?.label ?? `Motor ${i + 1}`}: {motors[i]?.count} × {ui(source.exitDiameterM)} — {source.fromImportedFile ? 'imported motor file' : source.manufacturer}
+            {motors[i]?.label ?? `Motor ${i + 1}`}: {motors[i]?.count} × {ui(source.exitDiameterM)} — {source.fromImportedFile
+              ? 'imported motor file' : source.exitSource === 'measured' ? 'nozzle measurement' : source.manufacturer}
             {source.nozzlePartNo ? `, nozzle ${source.nozzlePartNo}` : ''}
             {source.drawings.length > 0 ? `. Source: ${source.drawings[0]!}` : ''}.
             {source.confidence !== 'high' && ' Read at lower confidence.'}
@@ -200,9 +205,10 @@ export function NozzleField({
       )}
       {matches && entry && (
         <p className="comp-stats" style={{ margin: '3px 0 0' }} data-nozzle="published">
-          {exitDiameterM === null && 'Automatic: '}{ui(published)} — {clustered ? `equivalent exit from ${mixed ? 'the motor sources' : fromFile ? 'the imported motor file' : `${maker} data`}` : fromFile
+          {exitDiameterM === null && 'Automatic: '}{ui(published)} — {clustered ? `equivalent exit from ${usesMotorSources ? 'the motor sources' : fromFile ? 'the imported motor file' : `${maker} data`}` : fromFile
             ? `from the motor file you imported${motorLabel ? ` for ${motorLabel}` : ''}`
-            : `${maker}\u2019s published figure${motorLabel ? ` for ${motorLabel}` : ''}`}
+            : measured ? `a measurement of the nozzle itself for ${measuredMotor}, not a published figure`
+              : `${maker}\u2019s published figure${motorLabel ? ` for ${motorLabel}` : ''}`}
           {!mixed && entry.nozzlePartNo ? `, nozzle ${entry.nozzlePartNo}` : ''}.
           {clustered && !mixed && ` One motor's exit: ${ui(entry.exitDiameterM)}.`}
           {clustered && ` Exit areas summed over the ${motors.reduce((n, m) => n + m.count, 0)} ${hasUnlitMotors ? exitDiameterM === null ? 'motors that can ignite' : 'installed motors' : 'motors'} ${parallel ? 'in one strap-on' : 'in this stage'}.`}
@@ -214,7 +220,7 @@ export function NozzleField({
         <p className="field-caution" style={{ margin: '3px 0 0' }} data-nozzle="disagrees">
           <strong>This design says {ui(exitDiameterM)}; {clustered ? `the equivalent from the motor sources is ${ui(published)}` : fromFile
             ? `the motor file you imported says ${ui(published)}`
-            : `${maker} publish ${ui(published)}`}</strong>
+            : measured ? `a measurement of the nozzle says ${ui(published)}` : `${maker} publish ${ui(published)}`}</strong>
           {!mixed && motorLabel ? ` for ${motorLabel}` : ''}
           {!mixed && entry.nozzlePartNo ? ` (nozzle ${entry.nozzlePartNo})` : ''}.
           {firingMotors.length > 0 && ' The exit area drives both base drag and the thrust a motor gains as the air thins, so the difference moves apogee.'}
@@ -227,7 +233,7 @@ export function NozzleField({
           <button className="file-btn" style={{ marginLeft: 4 }}
             onClick={() => onCommit(null)}>
             {hasUnlitMotors ? `Use automatic${automatic === null ? '' : ` (${ui(automatic)})`}`
-              : `Use ${clustered ? 'equivalent' : `${fromFile ? 'the file' : maker}’s`} ${ui(published)}`}
+              : `Use ${clustered ? 'equivalent' : measured ? 'measured' : `${fromFile ? 'the file' : maker}’s`} ${ui(published)}`}
           </button>
         </p>
       )}

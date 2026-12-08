@@ -132,6 +132,7 @@ const specPage = (code, summary) => ({
 /** A nozzle drawing that prints AeroTech's dash-number rule. */
 const drawing = (part, dashRows = []) => ({
   file: `Nozzles/rcs_${part}_nozzle_dwg.pdf`,
+  titlePartNo: part,
   text: `DASH NUMBERS INDICATE IN-HOUSE MACHINING OF THROAT DIAMETER ${part} SCALE 1 / 1`,
   statesDashNumberRule: true,
   callouts: [],
@@ -183,9 +184,8 @@ const build = async (over = {}) => (await builder()).buildNozzleDb({
 describe('the AeroTech rows, one per drawing and then one per motor', () => {
   it.each(['1.2.3', '0,25', '.2e-3', '1/2', '1 / 2'])('omits malformed title and dash diameters: %s', async token => {
     const raw = RAW();
-    const exact = drawing('01670-3');
-    raw.nozzleDrawings.push({ ...exact, text: `${exact.text} WITH ${token}" EXIT / ${token}" THROAT` });
-    raw.nozzleDrawings[0].dashRows.push(['01670-3', token]);
+    raw.nozzleDrawings.push({ ...drawing('01670-3'), titleExitIn: token, titleThroatIn: token });
+    raw.nozzleDrawings[0].dashRows.push(['01670-3', token, token]);
     raw.assemblies[0].lomRows[1].desc = 'NOZZLE';
     raw.specPages = raw.specPages.filter(page => page.productCode !== '01670');
     const { aerotechDrawingRows } = await builder();
@@ -282,6 +282,142 @@ describe('the AeroTech rows, one per drawing and then one per motor', () => {
     expect(k).toMatchObject({ nozzlePartNo: '01650', exitDiameterIn: 0.812, exitPickedBy: 'dated-revision' });
     expect(k.alternatives.map((a) => a.nozzlePartNo)).toEqual(['01670-3']);
     expect(k.confidenceNote).toContain('dated revision block calls current (2004-08-19)');
+  });
+
+  it('uses each sheet’s stated exit when drawings naming one part disagree', async () => {
+    const { aerotechDrawingRows } = await builder();
+    const raw = RAW();
+    const catalogue = ['K900W', 'K901W', 'K902W'].map(designation => ({
+      ...CATALOGUE().motors[0], motorId: designation, designation, commonName: designation,
+    }));
+    raw.assemblies = ['.800" EXIT', '.900" EXIT', 'UNDIMENSIONED'].map((desc, i) =>
+      assembly(`RMS-54-1706 High Power/${catalogue[i].designation}-L Assembly.pdf`, [{ part: '01670-3', desc: `NOZZLE ${desc}` }]));
+    const { rows, parts } = aerotechDrawingRows(raw, catalogue);
+    expect(rows.map(r => r.motorId)).toEqual(catalogue.map(m => m.motorId));
+    expect(rows.map(r => r.exitDiameterIn)).toEqual([0.8, 0.9, undefined]);
+    expect(rows.slice(0, 2).map(r => r.provenance.exitFrom)).toEqual(raw.assemblies.slice(0, 2).map(a => a.file));
+    expect(parts.get('01670-3')).toMatchObject({ exitSource: 'none', exitVariesAcrossSheets: [0.8, 0.9] });
+    expect(parts.get('01670-3').exitDiameterIn).toBeUndefined();
+    expect(rows[2].confidenceNote).toMatch(/disagree.*exit/i);
+  });
+
+  it.each([1, 2])('lets a silent sheet use an exact dash exit with %i other stated exits', async statedCount => {
+    const { aerotechDrawingRows } = await builder();
+    const raw = RAW();
+    const catalogue = ['K900W', 'K901W', 'K902W'].map(designation => ({
+      ...CATALOGUE().motors[0], motorId: designation, designation, commonName: designation,
+    }));
+    raw.nozzleDrawings = [drawing('01670', [['01670-3', '.615', '.850']])];
+    raw.assemblies = ['.800" EXIT', '.900" EXIT'].slice(0, statedCount).concat('UNDIMENSIONED').map((desc, i) =>
+      assembly(`RMS-54-1706 High Power/${catalogue[i].designation}-L Assembly.pdf`, [{ part: '01670-3', desc: `NOZZLE ${desc}` }]));
+    const { rows, parts } = aerotechDrawingRows(raw, catalogue);
+    expect(new Set(rows.map(r => r.motorId)).size).toBe(statedCount + 1);
+    expect(rows.slice(0, statedCount).map(r => r.exitDiameterIn)).toEqual([0.8, 0.9].slice(0, statedCount));
+    expect(parts.get('01670-3')).toMatchObject({ exitDiameterIn: 0.85, exitSource: 'drawing-dash-table' });
+    expect(rows.at(-1)).toMatchObject({ exitDiameterIn: 0.85, exitSource: 'drawing-dash-table',
+      provenance: { exitFrom: raw.nozzleDrawings[0].file } });
+  });
+
+  it.each(['spec-page', 'drawing-title'])('records conflicting assembly descriptions alongside %s evidence', async source => {
+    const { aerotechDrawingRows } = await builder();
+    const raw = RAW();
+    raw.assemblies = ['.800" EXIT', '.900" EXIT'].map((desc, i) =>
+      assembly(`RMS-54-1706 High Power/Drawing ${i}.pdf`, [{ part: '01670-3', desc: `NOZZLE ${desc}` }]));
+    if (source === 'spec-page') {
+      raw.specPages.push(specPage('01670-3', 'Nozzle for 54mm motors. 0.850" diameter exit Weight = 55 grams'));
+    } else {
+      raw.nozzleDrawings.push({ ...drawing('01670-3'), titleExitIn: 0.85 });
+    }
+    const { rows, parts } = aerotechDrawingRows(raw, aerotechOf(CATALOGUE()));
+    expect(parts.get('01670-3')).toMatchObject({
+      exitSource: source, exitDiameterIn: 0.85, exitVariesAcrossSheets: [0.8, 0.9],
+    });
+    expect(rows.map(r => r.exitDiameterIn)).toEqual([0.85, 0.85]);
+  });
+
+  it('binds a dimensioned dash-table exit only to that dash part', async () => {
+    const { aerotechDrawingRows } = await builder();
+    const raw = RAW();
+    raw.specPages = [];
+    raw.nozzleDrawings = [{ ...drawing('01600', [['01600-1', '.228', '.375']]),
+      text: '01600-1 NOZZLE DRILLED .228" Dt, .375" EXIT DIA. 01600 SCALE 1 / 1' }];
+    raw.assemblies = ['01600', '01600-1'].map((part, i) =>
+      assembly(`38mm/Drawing ${i}.pdf`, [{ part, desc: 'NOZZLE (38MM)' }]));
+    const { rows, parts } = aerotechDrawingRows(raw, aerotechOf(CATALOGUE()));
+    expect(parts.get('01600').exitDiameterIn).toBeUndefined();
+    expect(rows[0].exitDiameterIn).toBeUndefined();
+    expect(rows[1]).toMatchObject({
+      exitDiameterIn: 0.375, throatDiameterIn: 0.228, exitSource: 'drawing-dash-table',
+      provenance: { exitFrom: raw.nozzleDrawings[0].file },
+    });
+  });
+
+  it('cites the dash table’s base drawing even when the dash part has its own drawing', async () => {
+    const { aerotechDrawingRows } = await builder();
+    const raw = RAW();
+    const base = drawing('01600', [['01600-1', '.228', '.375']]);
+    raw.nozzleDrawings = [base, drawing('01600-1')];
+    raw.assemblies = [assembly('38mm/I900N-P.pdf', [{ part: '01600-1', desc: 'NOZZLE (38MM)' }])];
+    const { rows, parts } = aerotechDrawingRows(raw, aerotechOf(CATALOGUE()));
+    expect(parts.get('01600-1')).toMatchObject({ exitDiameterIn: 0.375, exitSource: 'drawing-dash-table',
+      provenance: { drawing: base.file } });
+    expect(rows[0]).toMatchObject({ exitDiameterIn: 0.375, provenance: { exitFrom: base.file } });
+  });
+
+  it('reports an alphabetical default for equal evidence and a tally only when it decides', async () => {
+    const { aerotechDrawingRows, oneRowPerMotor } = await builder();
+    const raw = RAW();
+    raw.assemblies = raw.assemblies.slice(0, 2);
+    raw.assemblies.forEach((a, i) => {
+      a.file = i ? 'RMS-54-1706 High Power/Same/B.pdf' : 'RMS-54-1706 High Power/Old/A.pdf';
+      a.revisions = [{ isoDate: '2004-08-19', mentionsNozzle: true }];
+    });
+    const { rows } = aerotechDrawingRows(raw, aerotechOf(CATALOGUE()));
+    const [tied] = oneRowPerMotor(rows, raw.assemblies);
+    expect(tied).toMatchObject({ nozzlePartNo: '01670-3', exitPickedBy: 'alphabetical' });
+    expect(tied.confidenceNote).toMatch(/equally supported.*provisional.*alphabetical/i);
+    const third = { ...raw.assemblies[1], file: 'RMS-54-1706 High Power/C.pdf' };
+    const [counted] = oneRowPerMotor([...rows, { ...rows[1], provenance: {
+      ...rows[1].provenance, assemblyDrawing: third.file,
+    } }], [...raw.assemblies, third]);
+    expect(counted).toMatchObject({ nozzlePartNo: '01650', exitPickedBy: 'majority-of-sheets' });
+    expect(counted.confidenceNote).toContain('more sheets show');
+  });
+
+  it('uses the revision from the winning sheet’s own document family', async () => {
+    const { aerotechDrawingRows, oneRowPerMotor } = await builder();
+    const raw = RAW();
+    const revision = isoDate => [{ isoDate, mentionsNozzle: true }];
+    raw.assemblies[0].revisions = revision('2004-08-19');
+    raw.assemblies[1].revisions = revision('2003-08-19');
+    const { rows } = aerotechDrawingRows(raw, aerotechOf(CATALOGUE()));
+    const otherFamily = { ...raw.assemblies[0], docFamily: 'dms', revisions: revision('2002-08-19') };
+    const k = oneRowPerMotor(rows, [...raw.assemblies, otherFamily]).find(r => r.motorId === 'at-k1100');
+    expect(k).toMatchObject({ nozzlePartNo: '01670-3', exitPickedBy: 'dated-revision' });
+    expect(k.confidenceNote).toContain('dated revision block calls current (2004-08-19)');
+  });
+
+  it('qualifies serialized references that share a path across admitted families', async () => {
+    const { aerotechDrawingRows, oneRowPerMotor } = await builder();
+    const raw = RAW();
+    const [reloadable, alternative] = raw.assemblies;
+    raw.specPages.push(specPage('01700', 'Medusa nozzle for 54mm motors. 0.192" diameter center throat '
+      + '0.500" diameter center exit 0.125" diameter plugged outer throats x 6 '
+      + '0.375" diameter outer exits x 6 Weight = 80 grams'));
+    reloadable.lomRows[1] = { part: '01700-1', desc: 'MEDUSA NOZZLE CENTER DRILL TO .266"' };
+    reloadable.revisions = [{ isoDate: '2004-08-19', mentionsNozzle: true }];
+    const instructions = { ...alternative, file: reloadable.file, docFamily: 'instructions', revisions: [] };
+    raw.assemblies = [reloadable, instructions];
+    const { rows } = aerotechDrawingRows(raw, aerotechOf(CATALOGUE()));
+    const [row] = JSON.parse(JSON.stringify(oneRowPerMotor(rows, raw.assemblies)));
+    expect(row).toMatchObject({
+      motorId: 'at-k1100',
+      provenance: {
+        assemblyDrawings: [`instructions/${instructions.file}`, `reloadable/${reloadable.file}`],
+        exitFrom: `Nozzles/01700.mhtml (geometry) + reloadable/${reloadable.file} (throats opened)`,
+      },
+      alternatives: [{ assemblyDrawing: `instructions/${instructions.file}` }],
+    });
   });
 
   it('takes a Medusa\'s exit from the throats its own sheet opens, and grades an assumed count medium', async () => {
@@ -958,6 +1094,43 @@ describe('buildNozzleDb, the whole composition', () => {
     ]);
   });
 
+  it('also refuses a DMS misjoin that would only supply an alternative exit', async () => {
+    const raw = RAW();
+    raw.assemblies[0].revisions = [{ mentionsNozzle: true, isoDate: '2004-08-19' }];
+    Object.assign(raw.assemblies[1], { docFamily: 'dms', caseFolder: '54mm' });
+    await expect(build({ raw })).rejects.toMatchObject({
+      lines: expect.arrayContaining(['  K1100T-M -> K1100T (type reload)']),
+    });
+  });
+
+  it('reports incomplete exit coverage even when every motor has a row', async () => {
+    const { printReport } = await builder();
+    const motorsDb = CATALOGUE();
+    motorsDb.motors.push({ ...motorsDb.motors.at(-1), motorId: 'loki-n3800', commonName: 'N3800', designation: 'N3800-LW' });
+    const lokiSheets = [{ file: 'fixture.pdf', rows: [['N3800', 64, 1]] }];
+    const { db: withoutReading } = await build({ motorsDb, lokiSheets });
+    expect(withoutReading.gaps.Loki).toMatch(/N5500LW:.*Historical Information Only.*Not In Production/);
+    const built = await build({ motorsDb, lokiSheets, measured: [{
+      manufacturer: 'Loki', partNo: 'fixture', exitDiameterIn: 1.2, measuredBy: 'fixture', measuredOn: '2026-12-01',
+      appliesTo: [{ motorId: 'loki-n5500', designation: 'N5500LW' }],
+    }] });
+    expect(built.db.gaps.Loki).not.toContain('N5500LW');
+    expect(built.db.coverage.byManufacturer.Loki.byCasingDiameterMm[98]).toMatchObject({
+      inProduction: 2, withNozzleRow: 2, withExitDiameter: 1, missing: [],
+    });
+    expect(built.db.motors.find(r => r.motorId === 'loki-n3800')).toMatchObject({ throatDiameterIn: 1, exitSource: 'none' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      printReport(built, { outPath: 'fixture.json', report: false });
+      const lines = log.mock.calls.flat();
+      expect(lines.find(s => /98 mm.*1 with an exit.*2 rows/.test(s))).toMatch(/of 2\s+\(2 rows\)$/);
+      expect(lines.find(s => s.includes('with NO exit diameter'))).toMatch(/motor or part notes/);
+      expect(lines.find(s => /38 mm.*1 with an exit/.test(s))).toMatch(/\(all\)$/);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('checks the shipped DMS observations against the rows it built', async () => {
     // With the shipped table, a set that has none of the motors it describes is
     // refused rather than written.
@@ -967,6 +1140,53 @@ describe('buildNozzleDb, the whole composition', () => {
     expect(err).toBeInstanceOf(BuildRefused);
     expect(err.lines[0]).toBe('DMS_SHEET_OBSERVATIONS does not describe the rows this build produced:');
     expect(err.lines).toContain('  K76WN-P: named in DMS_SHEET_OBSERVATIONS but has no row');
+  });
+
+  it('checks DMS observations against the published row even when a measurement replaces it', async () => {
+    const raw = RAW();
+    const motorsDb = CATALOGUE();
+    const motor = motorsDb.motors.find(r => r.motorId === 'at-m1000');
+    Object.assign(motor, { type: 'SU', caseInfo: null });
+    Object.assign(raw.assemblies[2], { docFamily: 'dms', caseFolder: '98mm' });
+    const observation = { motors: ['M1000W-L'], field: 'exit', published: 1.75, onSheet: 1.8, partNo: '01880-4' };
+    const measured = [{
+      manufacturer: 'AeroTech', partNo: 'fixture', exitDiameterIn: 1.5, measuredBy: 'fixture', measuredOn: '2026-12-01',
+      appliesTo: [{ motorId: motor.motorId, designation: motor.designation }],
+      replacesPublished: { exitSource: 'base-spec-page', reason: 'Measured the exact part.' },
+    }];
+    const { db } = await build({ raw, motorsDb, measured, observations: [observation] });
+    expect(db.motors.find(r => r.motorId === motor.motorId)).toMatchObject({ exitSource: 'measured', exitDiameterIn: 1.5 });
+    expect(db.crossCheck.dmsSheetObservations.rows).toEqual([observation]);
+    await expect(build({ raw, motorsDb, measured, observations: [{ ...observation, published: 1.5 }] }))
+      .rejects.toMatchObject({ lines: expect.arrayContaining([
+        '  M1000W-L: the observation says this file publishes 1.5 for exit, but it publishes 1.75',
+      ]) });
+  });
+
+  it('credits a measurement with supplying the exit a published DMS row lacks', async () => {
+    const raw = RAW();
+    const motorsDb = CATALOGUE();
+    const motor = motorsDb.motors.find(r => r.motorId === 'at-m1000');
+    Object.assign(motor, { type: 'SU', caseInfo: null });
+    Object.assign(raw.assemblies[2], { docFamily: 'dms', caseFolder: '98mm' });
+    raw.specPages = raw.specPages.filter(page => page.productCode !== '01880');
+    const observation = { motors: ['M1000W-L'], field: 'exit', published: null, onSheet: 1.8, partNo: '01880-4' };
+    const reason = 'Measured the exact part.';
+    const measured = [{
+      manufacturer: 'AeroTech', partNo: 'fixture', exitDiameterIn: 1.5, measuredBy: 'fixture', measuredOn: '2026-12-01',
+      appliesTo: [{ motorId: motor.motorId, designation: motor.designation }],
+      replacesPublished: { exitSource: 'none', reason },
+    }];
+    const { db } = await build({ raw, motorsDb, measured, observations: [observation] });
+    const rows = db.motors.filter(r => r.motorId === motor.motorId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      exitDiameterIn: 1.5, exitSource: 'measured',
+      provenance: { replacesPublished: { throatDiameterIn: 1.219, exitSource: 'none', exitConfidence: 'none', reason } },
+    });
+    expect(rows[0].provenance.replacesPublished).not.toHaveProperty('exitDiameterIn');
+    expect(rows[0].confidenceNote).toContain(`supplies the exit diameter missing from the published row. ${reason}`);
+    expect(db.crossCheck.dmsSheetObservations.rows).toEqual([observation]);
   });
 
   it('refuses each way an observation can fail to describe its row, line by line', async () => {
@@ -1012,7 +1232,9 @@ describe('buildNozzleDb, the whole composition', () => {
       motorId: 'loki-n5500', nozzlePartNo: 'synthetic-c', exitDiameterIn: 1.2, exitSource: 'measured', exitConfidence: 'high',
     });
     expect(db.uncovered).toEqual({});
-    expect(db.counts).toMatchObject({ motorsWithExit: 4, motorsLoadableWithExit: 4 });
+    expect(db.counts).toMatchObject({ motorsWithExit: 4, motorsLoadableWithExit: 4, lokiRows: 2, lokiRowsWithExit: 2 });
+    expect(db.gaps.Loki).toContain('2 of 2 catalogued Loki motors carry an exit');
+    expect(db.gaps.Loki).not.toContain('N5500LW');
 
     let err;
     try {
@@ -1030,6 +1252,32 @@ describe('buildNozzleDb, the whole composition', () => {
         + 'Decide which source wins and say so here.',
       '  synthetic-b: no usable exitDiameterIn',
     ]);
+  });
+
+  it('replaces a published nozzle only with an opt-in for its current source', async () => {
+    const { db: baseline } = await build();
+    const old = baseline.motors.find(r => r.motorId === 'loki-h90');
+    const reason = 'The calipers measured this exact nozzle.';
+    const reading = { manufacturer: 'Loki', partNo: 'synthetic replacement', exitDiameterIn: 1.2,
+      measuredBy: 'fixture', measuredOn: '2026-12-01', appliesTo: [{ motorId: old.motorId, designation: old.designation }],
+      replacesPublished: { exitSource: old.exitSource, reason } };
+    const { db } = await build({ measured: [reading] });
+    const [row, ...duplicates] = db.motors.filter(r => r.motorId === old.motorId);
+    expect(duplicates).toEqual([]);
+    expect(db.motors.filter(r => r.motorId !== old.motorId)).toEqual(baseline.motors.filter(r => r.motorId !== old.motorId));
+    expect(row).toMatchObject({
+      exitDiameterIn: 1.2, exitSource: 'measured', exitConfidence: 'high',
+      provenance: { replacesPublished: { exitDiameterIn: old.exitDiameterIn, throatDiameterIn: old.throatDiameterIn,
+        exitSource: old.exitSource, exitConfidence: old.exitConfidence, reason } },
+    });
+    expect(row.confidenceNote).toContain(reason);
+    expect(row.confidenceNote).toMatch(/replaces the published figure/);
+    expect(row.confidenceNote).not.toMatch(/publish no figure/);
+    expect(db.counts).toMatchObject({ lokiRows: 1, lokiRowsWithExit: 1, lokiRowsFromCaseTable: 0 });
+    await expect(build({ measured: [{ ...reading, replacesPublished: { ...reading.replacesPublished, exitSource: 'loki-sheet' } }] }))
+      .rejects.toThrow(/loki-sheet.*loki-case-table/);
+    await expect(build({ measured: [{ ...reading, appliesTo: [{ motorId: 'loki-n5500', designation: 'N5500LW' }] }] }))
+      .rejects.toThrow(/no published row/i);
   });
 
   it('dates the file by its NEWEST source document, a Loki sheet included, past one it cannot read', async () => {

@@ -85,6 +85,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_OUT = os.path.join(HERE, 'aerotech-certified.json')
 with open(os.path.join(HERE, 'aerotech-certified-hashes.json'), encoding='utf-8') as fh:
     TRANSCRIBED_HASHES = json.load(fh)
+with open(os.path.join(HERE, 'aerotech-certified-older-scans.json'), encoding='utf-8') as fh:
+    OLDER_SCAN_HASHES = json.load(fh)
 
 # The manufacturer's own page linking every letter read here (read 2026-10-01).
 PUBLISHED_ON = 'https://www.rocketmotorparts.com/page/nar-tra-certification-docs'
@@ -625,53 +627,75 @@ def download_urls(cert_docs):
     return urls
 
 
+def is_older_text_form(plain):
+    # Older layouts label the manufacturer separately from the motor's
+    # designation. The forward-closure certification uses a hardware label.
+    cell = r'(?:\s*:\s*|\s+)\S'
+    manufacturer = r'^(?:Motor )?Manufactur(?:er|e)' + cell
+    designation = r'^(?:TMT (?:Metric )?Designation|Motor Designation|Manuf Metric Designation)' + cell
+    closure = r'^Designation(?:\s*:\s*|\s+).*\bForward Closure\b'
+    return (any(re.match(manufacturer, line, re.I) for line in plain)
+            and any(re.match(designation, line, re.I) or re.match(closure, line, re.I) for line in plain))
+
+
 def read_all(source):
     """aerotech-certified.json's content: every 2019-on letter in the folder, and what else it holds."""
     cert_docs = os.path.join(source, 'Cert Docs')
     root = os.path.join(cert_docs, 'TRA')
     urls = download_urls(cert_docs)
-    letters, documents, older_text, older_scans = [], 0, 0, 0
+    letters, documents, older_text = [], 0, 0
     seen_transcribed = set()
+    seen_older = set()
     for folder, _dirs, names in sorted(os.walk(root)):
         for name in sorted(names):
             if not name.lower().endswith('.pdf'):
                 continue
             documents += 1
-            rel = os.path.relpath(os.path.join(folder, name), root).replace(os.sep, '/')
-            doc = pymupdf.open(os.path.join(folder, name))
-            has_text = any(page.get_text().strip() for page in doc)
-            if rel in TRANSCRIBED:
-                if has_text:
-                    raise SystemExit(f'{rel} now has a text layer: read it, and retire its TRANSCRIBED entry')
-                with open(os.path.join(folder, name), 'rb') as fh:
-                    digest = hashlib.sha256(fh.read()).hexdigest()
-                if digest != TRANSCRIBED_HASHES.get(rel):
-                    raise SystemExit(f'{rel}: source hash changed; re-render and review the scan')
-                seen_transcribed.add(rel)
-                t = TRANSCRIBED[rel]
-                row = interpret(t['rows'], rel)
-                facts = {k: t[k] for k in ('letterDate', 'testedOn', 'signedBy')}
-                read = 'image'
-            elif not has_text:
-                older_scans += 1
-                continue
-            else:
+            path = os.path.join(folder, name)
+            rel = os.path.relpath(path, root).replace(os.sep, '/')
+            with pymupdf.open(path) as doc:
                 rows, plain = text_rows(doc, rel)
-                # The row only this form has. A page that has it and lacks another
-                # row stops the run in `interpret`, rather than dropping out of the
-                # table unremarked.
-                if "Manufacturer's Designation" not in rows:
-                    older_text += 1
-                    continue
-                row = interpret(rows, rel)
-                facts = letter_facts(plain, rel)
-                read = 'text'
+                modern = "Manufacturer's Designation" in rows
+                older = not modern and is_older_text_form(plain)
+                if modern or older:
+                    if rel in TRANSCRIBED:
+                        raise SystemExit(f'{rel} now has a text layer: read it, and retire its TRANSCRIBED entry')
+                    if rel in OLDER_SCAN_HASHES:
+                        raise SystemExit(f'{rel} now has a text layer: review it and retire its older-scan entry')
+                    if older:
+                        older_text += 1
+                        continue
+                    row = interpret(rows, rel)
+                    facts = letter_facts(plain, rel)
+                    read = 'text'
+                else:
+                    is_transcribed = rel in TRANSCRIBED
+                    if not is_transcribed and rel not in OLDER_SCAN_HASHES:
+                        kind = 'certification PDF with unrecognized text' if plain else 'image-only certification PDF'
+                        raise SystemExit(f'{rel}: unreviewed {kind}; review the form and '
+                                         'record its transcription or older-form classification with its SHA-256')
+                    hashes = TRANSCRIBED_HASHES if is_transcribed else OLDER_SCAN_HASHES
+                    with open(path, 'rb') as fh:
+                        digest = hashlib.sha256(fh.read()).hexdigest()
+                    if digest != hashes.get(rel):
+                        raise SystemExit(f'{rel}: source hash changed; re-render and review the scan')
+                    if not is_transcribed:
+                        seen_older.add(rel)
+                        continue
+                    seen_transcribed.add(rel)
+                    t = TRANSCRIBED[rel]
+                    row = interpret(t['rows'], rel)
+                    facts = {k: t[k] for k in ('letterDate', 'testedOn', 'signedBy')}
+                    read = 'image'
             if rel not in urls:
                 raise SystemExit(f'{rel}: not in Download-CertDocs.ps1, so its URL is unknown')
             letters.append({'file': rel, 'url': urls[rel], 'read': read, **facts, **row})
     missing = sorted(set(TRANSCRIBED) - seen_transcribed)
     if missing:
         raise SystemExit(f'TRANSCRIBED names files that are not in {root}: {missing}')
+    missing = sorted(set(OLDER_SCAN_HASHES) - seen_older)
+    if missing:
+        raise SystemExit(f'These reviewed older scans are missing from {root}: {missing}')
     return {
         'source': 'Tripoli Motor Testing certification letters for AeroTech (RCS Rocket Motor Components) motors',
         'publishedOn': PUBLISHED_ON,
@@ -680,7 +704,7 @@ def read_all(source):
         'documents': documents,
         'letters': len(letters),
         'readFromImage': sum(1 for l in letters if l['read'] == 'image'),
-        'olderForms': {'withText': older_text, 'scans': older_scans},
+        'olderForms': {'withText': older_text, 'scans': len(seen_older)},
         'rows': letters,
     }
 

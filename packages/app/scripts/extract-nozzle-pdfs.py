@@ -124,9 +124,8 @@ def cluster_rows(words, ytol):
         yield cur
 
 
-def lom_rows(page, ytol=3.0):
-    """Reconstructed LIST OF MATERIAL text rows, or None if this page has no LOM."""
-    words = norm_words(page)
+def lom_word_rows(words, ytol=3.0):
+    """LIST OF MATERIAL rows in coordinate order, or None without a LOM header."""
     labels = (w for w in words if w[4].upper() in ('QTY', 'DESCRIPTION', 'NUMBER', 'PART'))
     for group in cluster_rows(labels, ytol):
         texts = {w[4].upper() for w in group}
@@ -134,8 +133,14 @@ def lom_rows(page, ytol=3.0):
             qty_x = min(w[0] for w in group if w[4].upper() == 'QTY')
             # Clip to the table's own columns; the left of the sheet is notes and views.
             band = (w for w in words if w[0] >= qty_x - 10)
-            return [" ".join(w[4] for w in sorted(row, key=lambda w: w[0])) for row in cluster_rows(band, ytol)]
+            return [sorted(row, key=lambda w: w[0]) for row in cluster_rows(band, ytol)]
     return None
+
+
+def lom_rows(page, ytol=3.0):
+    """Reconstructed LIST OF MATERIAL text rows, or None if this page has no LOM."""
+    rows = lom_word_rows(norm_words(page), ytol)
+    return None if rows is None else [" ".join(w[4] for w in row) for row in rows]
 
 
 def page_text(doc):
@@ -169,11 +174,74 @@ PRODUCT_CODE = re.compile(r'Product Code:\s*([A-Za-z0-9][A-Za-z0-9\-]*)')
 # the drawings dimension the part with leader lines, so these are only ever used
 # to CONFIRM a number a labelled source already gave.
 CALLOUT = re.compile(r'(?<![\d.])(\d{0,2}\.\d{2,3})(?![\d])')
-# "01550-1 NOZZLE DRILLED .313"" — the dash-number table most nozzle drawings carry.
 MEASUREMENT_END = r'(?![\w.,+\-]|\s*/\s*[+-]?[\d.,])'
-DASH_ROW = re.compile(r'((?:0\d{4}|ISP\d+)-\w+)\s+NOZZLE\s+DRILLED\s+([+-]?\d*\.\d+)' + MEASUREMENT_END)
+# Match a whole labelled token before validating it, including malformed fractions and exponents.
+MEASUREMENT_TOKEN = r'(?<![\w.,+\-])([+-]?[\d.,]+(?:[eE][+-]?[\d.,]*)?(?:\s*/\s*[+-]?[\d.,]+)*)'
+FRACTION_PREFIX = re.compile(r'\d[.,]*\s*/\s*$')
+DECIMAL = re.compile(r'[+-]?(?:\d+(?:\.\d+)?|\.\d+)')
+NOZZLE_PART = re.compile(r'(?:0\d{4}|ISP[\dA-Z-]+|Q-[\dA-Z]+)(?:-[\dA-Z]+)?')
+DASH_PART = re.compile(r'(?:0\d{4}|ISP[\dA-Z-]+)-[\w()]+')
+DASH_DECIMAL = r'[+-]?\d*\.\d+'
+DASH_THROAT = re.compile(r'^NOZZLE\s+DRILLED\s+(' + DASH_DECIMAL + ')' + MEASUREMENT_END)
+DASH_EXIT = re.compile(MEASUREMENT_TOKEN + r'"?\s*(?:EXIT|De)\b', re.I)
+TITLE_DIMENSION = re.compile(MEASUREMENT_TOKEN + r'"\s*(EXIT|THROAT)\b', re.I)
 # AeroTech's own statement of the rule this database rests on.
 DASH_RULE = re.compile(r'DASH NUMBERS INDICATE IN-HOUSE MACHINING OF THROAT DIAMETER', re.I)
+
+
+def measurement_matches(pattern, text, start=0):
+    # Python re cannot use this variable-width prefix in a lookbehind.
+    for match in pattern.finditer(text, start):
+        if not FRACTION_PREFIX.search(text, 0, match.start(1)):
+            yield match
+
+
+def nozzle_geometry(doc):
+    """Read the title above SCALE and the dash table's same-row cells separately."""
+    result = {'dashRows': []}
+    for page in doc:
+        words = norm_words(page)
+        centre = lambda w: (w[1] + w[3]) / 2
+        table_y = [centre(row[0]) for row in lom_word_rows(words) or []
+                   if LOM_ROW.fullmatch(' '.join(w[4] for w in row))]
+        dash_parts = sorted((w for w in words if DASH_PART.fullmatch(w[4])), key=centre)
+        for part in dash_parts:
+            cells = sorted((w for w in words if w[0] >= part[2] and abs(centre(w) - centre(part)) < 2),
+                           key=lambda w: w[0])
+            description = ' '.join(w[4] for w in cells)
+            throat = DASH_THROAT.match(description)
+            if throat:
+                table_y.append(centre(part))
+                exit_d = next(measurement_matches(DASH_EXIT, description, throat.end()), None)
+                row = [part[4], throat[1]]
+                if exit_d and re.fullmatch(DASH_DECIMAL, exit_d[1]):
+                    row.append(exit_d[1])
+                result['dashRows'].append(row)
+        for scale in (w for w in words if w[4] == 'SCALE'):
+            x, y = scale[0], centre(scale)
+            # The RCS title cell is above SCALE / SHEET, below the LOM table.
+            if not any(w[4] == 'SHEET' and w[0] > x and abs(centre(w) - y) < 4 for w in words):
+                continue
+            # The dash table's part column is left of SCALE. Its lowest part
+            # bounds the title even if the description lacks a drilled throat
+            # or the dimension cell is vertically offset within the row.
+            title_top = max((part[3] for part in dash_parts if part[2] < x - 2
+                             and 5 < y - centre(part) <= 48), default=y - 48)
+            title = [w for w in words if w[0] >= x - 2 and title_top <= centre(w) < y - 5
+                     and not any(abs(centre(w) - row_y) <= 3 for row_y in table_y)]
+            parts = [w[4] for w in title if NOZZLE_PART.fullmatch(w[4])]
+            # This cell may contain a title for a part identified only by filename.
+            if len(parts) == 1:
+                result['titlePartNo'] = parts[0]
+            title_text = ' '.join(w[4] for w in sorted(title, key=lambda w: (round(centre(w) / 3), w[0])))
+            for match in measurement_matches(TITLE_DIMENSION, title_text):
+                number, kind = match.groups()
+                if DECIMAL.fullmatch(number):
+                    value = float(number)
+                    if 0 < value < float('inf'):
+                        result.setdefault(f'title{kind.title()}In', value)
+    return result
+
 
 # A row of the REVISIONS block every RCS drawing carries:
 #   "FUTURE C PER EO 'C', NEW HIGH POWER NOZZLE 8 / 19 / 04"
@@ -396,11 +464,13 @@ def main(root, instruction_files=()):
         })
 
     for path in sorted(glob.glob(os.path.join(noz_root, '*.pdf'))):
-        text = page_text(fitz.open(path))
+        with fitz.open(path) as doc:
+            text = page_text(doc)
+            geometry = nozzle_geometry(doc)
         out['nozzleDrawings'].append({
             'file': 'Nozzles/' + os.path.basename(path),
             'callouts': sorted({float(v) for v in CALLOUT.findall(text)}),
-            'dashRows': [[a, b] for a, b in DASH_ROW.findall(text)],
+            **geometry,
             'statesDashNumberRule': bool(DASH_RULE.search(text)),
             'revisions': revisions(text),
             'text': text,

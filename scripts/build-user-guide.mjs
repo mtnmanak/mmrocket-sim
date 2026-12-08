@@ -405,6 +405,7 @@ function nozzleFacts(data) {
   const loki = Object.values(db.coverage?.byManufacturer?.Loki?.byCasingDiameterMm ?? {});
   if (loki.length === 0) fail('nozzles.json states no coverage for Loki, and the guide quotes it');
   const total = (key) => loki.reduce((s, e) => s + e[key], 0);
+  // Coverage counts motors with an exit in the final catalogue, including measurements.
   const lokiExit = total('withExitDiameter');
   const lokiInProduction = total('inProduction');
   return {
@@ -559,7 +560,7 @@ function checkBareFigures(raw, tokens) {
     // "272 motors" match the catalogue phrase, and send the writer to the wrong tokens.
     const coverage = plain.match(COVERAGE_PHRASE);
     if (coverage) {
-      fail(`"${coverage[0]}" is a hand-typed nozzle coverage figure — use {{NOZZLE_LOKI_WITH_EXIT}} of their `
+      fail(`"${coverage[0]}" is a hand-typed nozzle coverage figure — use {{NOZZLE_LOKI_WITH_EXIT}} and `
         + '{{NOZZLE_LOKI_IN_PRODUCTION}}, or add a token for that maker in nozzleFacts(), so it follows nozzles.json', ln);
     }
     for (const { key, re } of rules) {

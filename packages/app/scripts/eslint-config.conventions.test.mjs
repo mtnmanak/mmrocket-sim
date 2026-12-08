@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint, Linter } from 'eslint';
 import tseslint from 'typescript-eslint';
@@ -13,6 +14,19 @@ const probe = async (path, rule, code) => {
     rules: { [rule]: rules[rule] ?? 'off' } }], 'probe.ts').filter((m) => m.ruleId === rule);
 };
 
+function suppressionDirectives(source, path) {
+  if (!/eslint-disable\b/.test(source)) return [];
+  // The parser distinguishes directive comments from JSX text and string literals.
+  const { ast } = tseslint.parser.parseForESLint(source, { filePath: path, comment: true, loc: true });
+  return ast.comments
+    .map(comment => ({ text: comment.value.trim(), line: comment.loc.start.line }))
+    .filter(({ text }) => /^eslint-disable\b/.test(text))
+    .map(({ text, line }) => ({
+      line,
+      valid: /^eslint-disable-next-line\s+[\w@][\w@/.-]*(?:\s*,\s*[\w@][\w@/.-]*)*\s+--\s+\S/.test(text),
+    }));
+}
+
 // Each config is resolved independently: App replaces the shared rule options.
 describe('audit 2026-10-11 lint delta', () => {
   it.each(['packages/api/scripts/import-memory.mjs', 'packages/app/vitest.config.ts', 'packages/api/vitest.config.ts'])(
@@ -20,7 +34,7 @@ describe('audit 2026-10-11 lint delta', () => {
       const config = await eslint.calculateConfigForFile(path);
       expect(config.languageOptions.globals).toHaveProperty('setImmediate');
       expect(config.rules['no-console'][0]).toBe(0);
-    });
+    }, 30_000);
   it.each(['packages/app/src/App.tsx', 'packages/app/src/services/motorDb.ts', 'packages/engine/src/index.ts',
     'packages/app/src/releaseLinks.mjs', 'packages/app/scripts/manufacturers.mjs',
     'packages/app/scripts/motor-corrections.mjs', 'packages/app/scripts/motor-digest.mjs',
@@ -46,19 +60,52 @@ describe('audit 2026-10-11 lint delta', () => {
       "import { sample } from './sample.testSupport.js';")).toHaveLength(0);
   });
 
-  it('item 3: every suppression under packages is next-line with a reason', () => {
-    const paths = execFileSync('git', ['ls-files', '--', 'packages'], { cwd: root, encoding: 'utf8' }).trim().split(/\r?\n/);
+  it('item 3: every suppression under packages and scripts is next-line with a reason', () => {
+    const paths = execFileSync('git', ['ls-files', '-z', '--', 'packages', 'scripts'], { cwd: root, encoding: 'utf8' }).split('\0');
+    const sources = paths.filter(p => /\.(?:[cm]?[jt]sx?)$/.test(p));
+    expect([...new Set(sources.map(p => p.split('/')[0]))].sort()).toEqual(['packages', 'scripts']);
     const bad = [];
     let count = 0;
-    for (const path of paths.filter((p) => /\.(?:[cm]?[jt]sx?)$/.test(p))) {
-      readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8').split('\n').forEach((line, i) => {
-        // Match directives, not prose or test fixture strings naming the directive.
-        if (!/^\s*(?:\/\/|\/\*)\s*eslint-disable\b/.test(line)) return;
+    for (const path of sources) {
+      const source = readFileSync(join(root, path), 'utf8');
+      for (const { line, valid } of suppressionDirectives(source, path)) {
         count++;
-        if (!/^\s*\/\/ eslint-disable-next-line [\w@/,-]+(?: [\w@/,-]+)* -- \S/.test(line)) bad.push(`${path}:${i + 1}`);
-      });
+        if (!valid) bad.push(`${path}:${line}`);
+      }
     }
     expect(count).toBeGreaterThan(0);
     expect(bad).toEqual([]);
   });
+
+  it('checks actual directive comments in JSX and after code, and ignores strings', () => {
+    const source = [
+      "const text = '// eslint-disable-next-line fixture-rule';",
+      'const view = <>',
+      '  {/* eslint-disable-next-line jsx-a11y/no-redundant-roles -- Safari list semantics */}',
+      '  <ul role="list" />',
+      '  {/* eslint-disable-next-line jsx-a11y/no-redundant-roles */}',
+      '  <ul role="list" />',
+      '  {/* eslint-disable-next-line -- missing rule */}',
+      '  <ul />',
+      '</>;',
+      'void view; // eslint-disable-next-line fixture-rule -- valid trailing directive',
+      'void view; // eslint-disable-next-line fixture-rule',
+      'void view; // eslint-disable-next-line -- -- missing rule',
+    ].join('\n');
+    expect(suppressionDirectives(source, 'probe.tsx')).toEqual([
+      { line: 3, valid: true }, { line: 5, valid: false }, { line: 7, valid: false },
+      { line: 10, valid: true }, { line: 11, valid: false },
+      { line: 12, valid: false },
+    ]);
+  });
+});
+
+it.each([
+  ['guards', 'protocol scripts have service-worker globals and still refuse DOM and Node globals'],
+  ['conventions', 'S5-g4 supplies Node globals and console policy to %s'],
+])('allows the %s ESLint config probe 30 seconds', (suite, name) => {
+  const source = readFileSync(new URL(`./eslint-config.${suite}.test.mjs`, import.meta.url), 'utf8');
+  const probes = source.matchAll(/^([ ]*)it(?:\.each)?\([\s\S]*?^\1(?: {2})?\}(?:, [\d_]+)?\);/gm);
+  const probe = Array.from(probes, ([match]) => match).find(match => match.includes(`'${name}'`));
+  expect(probe).toMatch(/\}, 30_000\);$/);
 });

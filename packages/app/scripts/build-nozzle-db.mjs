@@ -71,14 +71,14 @@ import { atomicWriteFileSync } from './atomic-write.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // The unit conversion, the store-page reader, the LIST OF MATERIAL row readers,
 // the measured merge and the source-file list live in nozzle-db-helpers.mjs,
 // where nozzle-db.test.mjs pins them. What composes them into rows is below.
 import {
   basePartNo, equivalent, exitFromDescription, inToM, medusaOpening, mergeMeasured, nozzleRow,
-  decimalMeasurement, labelledDiameter, readSpecPage, round6, sourceDocuments, throatFromDescription,
+  decimalMeasurement, readSpecPage, round6, sourceDocuments, throatFromDescription,
 } from './nozzle-db-helpers.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -142,9 +142,8 @@ const STORE_PAGES_READ_LIVE = [
  * and are marked as such.
  */
 function drawingPart(d) {
-  const m = /([A-Z0-9][A-Z0-9-]*)\s+SCALE\s/.exec(d.text);
-  if (m && /^(?:0\d{4}|ISP[\dA-Z-]+|Q-[\dA-Z]+)(?:-[\dA-Z]+)?$/.test(m[1])) {
-    return { partNo: m[1], fromFilename: false };
+  if (d.titlePartNo) {
+    return { partNo: d.titlePartNo, fromFilename: false };
   }
   const f = /\((q-\w+|isp[\w-]+|0\d{4}[\w-]*)\)/i.exec(d.file)
     ?? /_(0\d{4})_/.exec(d.file) ?? /[-_](0\d{4})\b/.exec(d.file);
@@ -183,8 +182,11 @@ const DASH_NUMBERS_WITH_OWN_EXIT = {
  * mould out of the base part's 0.900 in exit.
  *   1. a store page for this exact part            (spec-page)
  *   2. this part's own drawing title block         (drawing-title)
- *   3. an assembly LOM description that states it  (assembly-description)
- *   4. the base part's store page + the dash rule  (base-spec-page)
+ *   3. a dash-table row for this exact part        (drawing-dash-table)
+ *   4. agreement among stated assembly LOM exits  (assembly-description)
+ *   5. the base part's store page + the dash rule  (base-spec-page)
+ * A motor's sheet can give its own exit when the part only has dash-table or
+ * assembly evidence.
  * Nothing below that: an unlabelled drawing callout is recorded as a
  * cross-check, never promoted to an answer, because the callouts are bare
  * leader-line numbers with no indication of which feature they dimension (the
@@ -219,14 +221,19 @@ function resolvePart(partNo, descriptions, { specByPart, drawingByPart }) {
   // ---- exit
   let exitIn; let exitSource; let confidence;
   const isMedusa = /MEDUSA/i.test(descriptions.join(' ')) || Boolean((exact ?? baseSpec)?.multi);
+  const statedExits = [...new Set(descriptions.map(exitFromDescription).filter((v) => v !== undefined))];
+  if (statedExits.length > 1) out.exitVariesAcrossSheets = statedExits.sort((a, b) => a - b);
   if (exact?.exitIn !== undefined) {
     exitIn = exact.exitIn; exitSource = 'spec-page'; confidence = 'high';
   } else if (drawing?.titleExitIn !== undefined) {
     exitIn = drawing.titleExitIn; exitSource = 'drawing-title'; confidence = 'high';
+  } else if (baseDrawing?.dashExitIn[key] !== undefined) {
+    exitIn = baseDrawing.dashExitIn[key]; exitSource = 'drawing-dash-table'; confidence = 'high';
   } else {
-    const stated = descriptions.map(exitFromDescription).filter((v) => v !== undefined);
-    if (stated.length) {
-      exitIn = stated[0]; exitSource = 'assembly-description'; confidence = 'high';
+    if (statedExits.length > 1) {
+      exitSource = 'none'; confidence = 'none';
+    } else if (statedExits.length === 1) {
+      exitIn = statedExits[0]; exitSource = 'assembly-description'; confidence = 'high';
     } else if (isMedusa && (exact?.multi ?? baseSpec?.multi)) {
       // Handled per motor, since the opened-throat count is per dash number.
       exitSource = 'medusa'; confidence = 'per-motor';
@@ -293,7 +300,8 @@ function resolvePart(partNo, descriptions, { specByPart, drawingByPart }) {
   out.provenance = {
     specPage: exact?.file,
     baseSpecPage: exact ? undefined : baseSpec?.file,
-    drawing: drawing?.file ?? (baseDrawingApplies ? baseDrawing?.file : undefined),
+    drawing: exitSource === 'drawing-dash-table' ? baseDrawing.file
+      : drawing?.file ?? (baseDrawingApplies ? baseDrawing?.file : undefined),
     dashNumberRuleStatedOnDrawing: baseDrawing?.statesDashNumberRule ?? drawing?.statesDashNumberRule ?? false,
   };
 
@@ -647,19 +655,19 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
   for (const d of raw.nozzleDrawings) {
     const { partNo, fromFilename } = drawingPart(d);
     if (!partNo) continue;
-    // "KLMN MOLDED NOZZLE, WITH 1.750" EXIT / .734" THROAT" — a title block that
-    // states the geometry outright. Only the 01800-3 drawing does, and it is
-    // exactly the part the dash rule would otherwise get wrong.
+    // The 01800-3 title block states 1.750" EXIT / .734" THROAT.
     const rec = {
       file: d.file,
       partNo,
       partFromFilename: fromFilename,
       statesDashNumberRule: d.statesDashNumberRule,
-      titleExitIn: labelledDiameter(d.text, 'EXIT\\b'),
-      titleThroatIn: labelledDiameter(d.text, 'THROAT\\b'),
+      titleExitIn: decimalMeasurement(d.titleExitIn),
+      titleThroatIn: decimalMeasurement(d.titleThroatIn),
       callouts: d.callouts,
       // "01550-1 NOZZLE DRILLED .313"" — the drawing's own dash-number table.
       dashThroatIn: Object.fromEntries(d.dashRows.map(([p, v]) => [p.toUpperCase(), decimalMeasurement(v)])
+        .filter(([, diameter]) => diameter !== undefined)),
+      dashExitIn: Object.fromEntries(d.dashRows.map(([p, , v]) => [p.toUpperCase(), decimalMeasurement(v)])
         .filter(([, diameter]) => diameter !== undefined)),
     };
     // Two of the drawings are byte-different downloads of the same sheet; keep
@@ -690,11 +698,10 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
   // together after the loop.
   const joinProblems = [];
   const instructionProblems = [];
-  const joinKey = (docFamily, file) => `${docFamily}\u0000${file}`;
   const joins = new Map();
   for (const j of sheetJoins) {
-    if (joins.has(joinKey(j.docFamily, j.file))) joinProblems.push(`${j.docFamily} ${j.file}: named by two entries`);
-    joins.set(joinKey(j.docFamily, j.file), j);
+    if (joins.has(documentKey(j.docFamily, j.file))) joinProblems.push(`${j.docFamily} ${j.file}: named by two entries`);
+    joins.set(documentKey(j.docFamily, j.file), j);
   }
   const joined = new Set();
 
@@ -757,7 +764,7 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
     const diameterFromFolder = isDms
       ? Number(/^(\d+)\s*mm/i.exec(folder)?.[1]) || null
       : Number(/(\d\d)[-/ ]/.exec(folder.replace(/RMS\s*&\s*LMS/i, 'RMS'))?.[1]) || null;
-    const join = joins.get(joinKey(asm.docFamily, asm.file));
+    const join = joins.get(documentKey(asm.docFamily, asm.file));
     if (join) joined.add(join);
     const found = join
       ? joinByEvidence(aerotech, join, asm, diameterFromFolder, folder, isDms, joinProblems)
@@ -775,6 +782,20 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
     let exitIn = p.exitDiameterIn;
     let exitSource = p.exitSource;
     let exitConfidence = p.exitConfidence;
+    const usesOwnSheetExit = exitSource === 'assembly-description' || exitSource === 'drawing-dash-table'
+      || (exitSource === 'none' && p.exitVariesAcrossSheets);
+    if (usesOwnSheetExit) {
+      const statedExit = exitFromDescription(row.desc);
+      exitIn = statedExit ?? (exitSource === 'drawing-dash-table' ? exitIn : undefined);
+      exitSource = statedExit !== undefined ? 'assembly-description'
+        : exitIn !== undefined ? 'drawing-dash-table' : 'none';
+      exitConfidence = exitIn === undefined ? 'none' : 'high';
+    }
+    const unstatedExitNote = exitIn === undefined && usesOwnSheetExit
+      ? (p.exitVariesAcrossSheets
+        ? 'Other drawings for this part disagree about its exit diameter, and this drawing gives no exit diameter.'
+        : 'Another drawing for this part gives an exit diameter, but this drawing gives none.')
+      : null;
     let contradictedNote;
     let medusa;
 
@@ -922,6 +943,7 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
      * impossible, so this is not a choice between two stories. It is still only
      * "medium": the number is inferred from the bore rather than printed.
      */
+    const mouldedExitIn = exitIn;
     if (exitIn !== undefined && throatEquivIn !== undefined && throatEquivIn > exitIn + 1e-6) {
       exitIn = throatEquivIn;
       exitSource = 'throat-bored-through';
@@ -977,7 +999,8 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
           medusa?.outerCountAssumed
             ? 'The sheet gives a drilled throat with no count, so only the centre throat is taken as open — the moulded state. If outer throats were also opened the exit area is larger.' : null,
           exitSource === 'throat-bored-through'
-            ? `The sheet opens the throat to ${throatEquivIn} in, wider than this nozzle's ${p.exitDiameterIn} in moulded exit, so the divergent section is bored away and the exit plane is the bore itself.` : null,
+            ? `The sheet opens the throat to ${throatEquivIn} in, wider than this nozzle's ${mouldedExitIn} in moulded exit, so the divergent section is bored away and the exit plane is the bore itself.` : null,
+          unstatedExitNote,
           contradictedNote ?? null,
           cutNote ?? null,
         ].filter(Boolean);
@@ -996,11 +1019,11 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
         // best document. The N1000W's 1.750 in comes off its own assembly sheet,
         // and pointing at the base part's store page (which says 0.900 in) would
         // send a reader to a number that contradicts the row.
-        exitFrom: exitSource === 'assembly-description' ? asm.file
-          : exitSource === 'drawing-title' ? p.provenance.drawing
-            : exitSource === 'medusa-open-throats'
-              ? `${p.provenance.baseSpecPage ?? p.provenance.specPage} (geometry) + ${asm.file} (throats opened)`
-              : p.provenance.specPage ?? p.provenance.baseSpecPage ?? p.provenance.drawing ?? asm.file,
+        ...(exitSource === 'medusa-open-throats'
+          ? { medusaGeometry: p.provenance.baseSpecPage ?? p.provenance.specPage }
+          : { exitFrom: unstatedExitNote ? undefined : exitSource === 'assembly-description' ? asm.file
+            : exitSource === 'drawing-title' || exitSource === 'drawing-dash-table' ? p.provenance.drawing
+              : p.provenance.specPage ?? p.provenance.baseSpecPage ?? p.provenance.drawing ?? asm.file }),
         matchedVia: found?.via,
         caseAgrees: found ? found.caseAgrees : undefined,
         // Why a sheet whose name reaches no motor has one: the documents its entry quotes.
@@ -1014,10 +1037,10 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
 
   // An entry that joined nothing is stale: the sheet was renamed, removed, or
   // stopped naming a nozzle. Each says which.
-  const present = new Set(raw.assemblies.map((a) => joinKey(a.docFamily, a.file)));
+  const present = new Set(raw.assemblies.map((a) => documentKey(a.docFamily, a.file)));
   for (const j of joins.values()) {
     if (joined.has(j)) continue;
-    joinProblems.push(present.has(joinKey(j.docFamily, j.file))
+    joinProblems.push(present.has(documentKey(j.docFamily, j.file))
       ? `${j.docFamily} ${j.file}: the sheet names no nozzle, so the entry joins nothing`
       : `${j.docFamily} ${j.file}: no such sheet in this document set — delete the entry, or correct its file`);
   }
@@ -1062,7 +1085,10 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
  */
 const NEWER = /\bnew\b/i;
 const OLDER = /\b(original|older|old)\b/i;
-const label = (f) => (NEWER.test(f) ? 0 : OLDER.test(f) ? 2 : 1);
+const label = (file) => {
+  const name = posix.basename(file);
+  return NEWER.test(name) ? 0 : OLDER.test(name) ? 2 : 1;
+};
 
 /**
  * THE SHEET'S OWN DATED REVISION BLOCK OUTRANKS ITS FILENAME. (2026-09-08,
@@ -1093,25 +1119,36 @@ const nozzleRevisionDate = (asm) => (asm.revisions ?? [])
   .filter((r) => r.mentionsNozzle && r.isoDate)
   .reduce((newest, r) => (newest === null || r.isoDate > newest ? r.isoDate : newest), null);
 
+const documentKey = (family, file) => `${family ?? 'reloadable'}\u0000${file}`;
+
 /**
  * The drawing rows collapsed to ONE ROW PER MOTOR (above), sorted by
  * designation and case. `assemblies` is the extractor's, for the sheets'
  * dated revision blocks.
  */
 export function oneRowPerMotor(rows, assemblies) {
-  const revisionByFile = new Map(assemblies.map((a) => [a.file, nozzleRevisionDate(a)]));
-  const revDate = (f) => revisionByFile.get(f) ?? '';
+  const revisionByFile = new Map(assemblies.map((a) => [documentKey(a.docFamily, a.file), nozzleRevisionDate(a)]));
+  const revDate = (row) => revisionByFile.get(documentKey(row.docFamily, row.provenance.assemblyDrawing)) ?? '';
+  const rowLabel = (row) => label(row.provenance.assemblyDrawing);
 
   const grouped = new Map();
+  const familiesByPath = new Map();
   for (const r of rows) {
     const key = r.motorId ?? `raw:${r.caseFamily}/${r.designation}`;
     if (!grouped.has(key)) grouped.set(key, []);
     grouped.get(key).push(r);
+    const file = r.provenance.assemblyDrawing;
+    if (!familiesByPath.has(file)) familiesByPath.set(file, new Set());
+    familiesByPath.get(file).add(r.docFamily ?? 'reloadable');
   }
+  const drawingRef = (row) => {
+    const file = row.provenance.assemblyDrawing;
+    return familiesByPath.get(file).size > 1 ? `${row.docFamily ?? 'reloadable'}/${file}` : file;
+  };
 
   const motorRows = [];
   for (const group of grouped.values()) {
-    const drawings = group.map((r) => r.provenance.assemblyDrawing).sort();
+    const drawings = group.map(drawingRef).sort();
     // A SHEET WITH NO EXIT IS NOT A SECOND NOZZLE. (2026-09-08, from review.)
     // `undefined` counted as a distinct member of this Set, so a group holding
     // one sheet that states an exit and one that does not read as two published
@@ -1122,25 +1159,33 @@ export function oneRowPerMotor(rows, assemblies) {
     // exitless on every sheet — so this changes no number today; it stops a
     // future aerospike or blank sheet from making a nonsense row.
     const exits = [...new Set(group.map((r) => r.exitDiameterM).filter((v) => v !== undefined))];
-    const pick = [...group].sort((a, b) => {
+    const tally = (row) => group.filter((r) => r.exitDiameterM === row.exitDiameterM).length;
+    const ranked = [...group].sort((a, b) => {
       // ...and it can never be the PRIMARY while a sibling states one. The row's
       // whole job is to carry an exit diameter (2026-09-08, from review).
       const ea = a.exitDiameterM === undefined ? 1 : 0;
       const eb = b.exitDiameterM === undefined ? 1 : 0;
       if (ea !== eb) return ea - eb;
-      const ra = revDate(a.provenance.assemblyDrawing);
-      const rb = revDate(b.provenance.assemblyDrawing);
+      const ra = revDate(a);
+      const rb = revDate(b);
       if (ra !== rb) return rb.localeCompare(ra, 'en'); // newest dated nozzle revision first
-      const la = label(a.provenance.assemblyDrawing);
-      const lb = label(b.provenance.assemblyDrawing);
+      const la = rowLabel(a);
+      const lb = rowLabel(b);
       if (la !== lb) return la - lb;
-      const na = group.filter((g) => g.exitDiameterM === a.exitDiameterM).length;
-      const nb = group.filter((g) => g.exitDiameterM === b.exitDiameterM).length;
+      const na = tally(a);
+      const nb = tally(b);
       if (na !== nb) return nb - na;
-      return a.provenance.assemblyDrawing.localeCompare(b.provenance.assemblyDrawing, 'en');
-    })[0];
+      return a.provenance.assemblyDrawing.localeCompare(b.provenance.assemblyDrawing, 'en')
+        || (a.docFamily ?? 'reloadable').localeCompare(b.docFamily ?? 'reloadable', 'en');
+    });
+    const [pick] = ranked;
 
-    const { assemblyDrawing, ...prov } = pick.provenance;
+    const { assemblyDrawing, medusaGeometry, ...prov } = pick.provenance;
+    if (pick.exitSource === 'medusa-open-throats') {
+      prov.exitFrom = `${medusaGeometry} (geometry) + ${drawingRef(pick)} (throats opened)`;
+    } else if (prov.exitFrom === assemblyDrawing) {
+      prov.exitFrom = drawingRef(pick);
+    }
     const out = { ...pick, provenance: { ...prov, assemblyDrawings: drawings } };
 
     // 0.002 in is below the +/- .005 the drawings themselves specify, so two
@@ -1162,8 +1207,23 @@ export function oneRowPerMotor(rows, assemblies) {
       // dated revision on the winning sheet is real evidence and is recorded in
       // `exitPickedBy`, but it still describes AeroTech's CURRENT hardware, not
       // necessarily the reload kit in the user's hand.
-      out.exitPickedBy = revDate(pick.provenance.assemblyDrawing) ? 'dated-revision'
-        : label(pick.provenance.assemblyDrawing) !== 1 ? 'sheet-label' : 'majority-of-sheets';
+      const contender = ranked.find((r) => r.exitDiameterM !== undefined && r.exitDiameterM !== pick.exitDiameterM);
+      let selectionNote;
+      if (revDate(pick) !== revDate(contender)) {
+        out.exitPickedBy = 'dated-revision';
+        selectionNote = `The one used here is the one that sheet's own dated revision block calls current (${revDate(pick)}); `;
+      } else if (rowLabel(pick) !== rowLabel(contender)) {
+        out.exitPickedBy = 'sheet-label';
+        selectionNote = rowLabel(pick) === 0
+          ? "The one used here is the one AeroTech's own sheet name calls the newer; "
+          : "AeroTech's sheet name marks the competing option as older; ";
+      } else if (tally(pick) !== tally(contender)) {
+        out.exitPickedBy = 'majority-of-sheets';
+        selectionNote = 'The one used here is the one more sheets show; ';
+      } else {
+        out.exitPickedBy = 'alphabetical';
+        selectionNote = 'The leading options are equally supported. The provisional default is first alphabetically by drawing path and document family; ';
+      }
       if (out.exitConfidence === 'high') out.exitConfidence = 'medium';
       // ONE LIST, DESCRIBED ONCE. (2026-09-08, from review.) The prose note and
       // `alternatives` were built from two separate dedupes of the same rows —
@@ -1187,7 +1247,7 @@ export function oneRowPerMotor(rows, assemblies) {
           exitDiameterM: r.exitDiameterM,
           exitDiameterIn: r.exitDiameterIn,
           throatDiameterM: r.throatDiameterM,
-          assemblyDrawing: r.provenance.assemblyDrawing,
+          assemblyDrawing: drawingRef(r),
           lomDescription: r.provenance.lomDescription,
         }));
       const others = out.alternatives.map((a) => `${a.nozzlePartNo} ${a.exitDiameterIn} in`);
@@ -1218,11 +1278,7 @@ export function oneRowPerMotor(rows, assemblies) {
       const count = out.alternatives.length === 1 ? 'two' : out.alternatives.length === 2 ? 'three' : String(out.alternatives.length + 1);
       const ambiguityNote = `AeroTech publish ${count} nozzles for this motor (${pick.nozzlePartNo} `
         + `${pick.exitDiameterIn} in against ${others.join(', ')}). `
-        + (out.exitPickedBy === 'dated-revision'
-          ? `The one used here is the one that sheet's own dated revision block calls current (${revDate(pick.provenance.assemblyDrawing)}); `
-          : out.exitPickedBy === 'sheet-label'
-            ? "The one used here is the one AeroTech's own sheet name calls the newer; "
-            : 'The one used here is the one more sheets show; ')
+        + selectionNote
         + 'check which nozzle is in your reload kit before trusting the exit area.';
       out.confidenceNote = out.confidenceNote
         ? `${out.confidenceNote} ${ambiguityNote}`
@@ -1379,13 +1435,15 @@ const MEASURED_NOZZLES = [
   //   throatDiameterIn: 0.5, measuredBy: 'owner, calipers', measuredOn: '2026-09-??',
   //   appliesTo: [{ motorId: '5f4294d2000231000000043e', designation: 'L2050LW' }] },
   //
-  // Only a motor with NO published row: Loki's tables cover the rest of their
-  // line, and naming a motor that already has a row fails the build rather than
-  // silently replacing it. Each entry is emitted as `measured` for the record
-  // AND merged into `motors` (mergeMeasured, in nozzle-db-helpers.mjs), so it
-  // reaches the app. `appliesTo` names each motor by its motors.json `motorId`
-  // AND its designation there, never by a name alone: a name can bind another
-  // maker's motor, and the build checks the maker and the name against the id.
+  // Normally the motor has no published row. To replace one, add
+  // replacesPublished: { exitSource: 'loki-case-table', reason: 'The caliper
+  // reading is from the single-use nozzle in this kit; the table describes
+  // the standard nozzle.' } to the measurement for L1040LR (54/2800,
+  // motorId '5f4294d2000231000000043d'). Its low-confidence 1.25 in published
+  // exit stays in the measured row's provenance. The opt-in requires that
+  // the published row still exists and has the stated exitSource.
+  // Each entry reaches `measured` for the record and `motors` for the app.
+  // `appliesTo` names each motor by its motors.json id and designation.
 ];
 
 /**
@@ -1943,12 +2001,6 @@ export function buildNozzleDb({
   const instructionAssemblies = instructionSheetAssemblies(raw, instructionRows);
   const read = { ...raw, assemblies: [...raw.assemblies, ...instructionAssemblies] };
   const { parts, perDrawing, rows, unresolved, unmatched, contradicted } = aerotechDrawingRows(read, AEROTECH, { sheetJoins, storePages });
-  const motorRows = oneRowPerMotor(rows, read.assemblies);
-  const LOKI = motorsDb.motors.filter((m) => m.manufacturerAbbrev === 'Loki');
-  const { lokiRows, lokiFromSheet, lokiSheetVsTable } = lokiMotorRows(LOKI, lokiSheets, lokiReloadList);
-
-  // ONE table, two manufacturers, one sort — so the file still diffs cleanly and
-  // nothing downstream has to know there are two sources behind it.
   /**
    * EVERY DMS ROW IS OF A SINGLE-USE MOTOR, asserted rather than assumed.
    *
@@ -1963,7 +2015,7 @@ export function buildNozzleDb({
    * given "H550ST-14A" it returns the reload. `nozzle-db.test.mjs` documents that
    * narrowly instead of failing on it — see its join section.
    */
-  const dmsMisjoined = motorRows
+  const dmsMisjoined = rows
     .filter((m) => m.docFamily === 'dms' && m.motorId)
     .filter((m) => byMotorId.get(m.motorId)?.type !== 'SU')
     .map((m) => `${m.designation} -> ${m.catalogDesignation} (type ${byMotorId.get(m.motorId)?.type})`);
@@ -1974,42 +2026,18 @@ export function buildNozzleDb({
     ]);
   }
 
-  motorRows.push(...lokiRows);
+  // Check the source rows before grouping, including sheets that would only
+  // appear as alternatives.
+  const LOKI = motorsDb.motors.filter((m) => m.manufacturerAbbrev === 'Loki');
+  const { lokiRows, lokiFromSheet, lokiSheetVsTable } = lokiMotorRows(LOKI, lokiSheets, lokiReloadList);
+  const publishedRows = [...oneRowPerMotor(rows, read.assemblies), ...lokiRows];
 
-  /**
-   * MEASURED NOZZLES, MERGED — and until 2026-09-13 they were not.
-   *
-   * `MEASURED_NOZZLES` was written on 2026-09-08 as the documented landing place
-   * for a nozzle nobody publishes, and `gaps.Loki` told the owner to put his
-   * caliper readings there. It was emitted as `measured` in the JSON and NEVER
-   * MERGED INTO `motors`, so a row put there would have reached the file and not
-   * the app: `nozzleDb.ts` reads `motors` and nothing else. The escape hatch was
-   * a hole. Found 2026-09-13, the day before Eric measures the two 54/4000
-   * one-time-use nozzles (L2050LW, M1378LR) that are the last closeable Loki gap.
-   *
-   * The merge and its rules (a measurement never replaces a published row;
-   * provenance is mandatory; it binds by catalogue id, its maker and name checked,
-   * since 2026-10-01) are `mergeMeasured` in nozzle-db-helpers.mjs, where
-   * nozzle-db.test.mjs runs it on a synthetic entry — so the path is exercised
-   * before the first real measurement lands rather than on the day it does.
-   * (Today no measured entry collides with anything.)
-   */
-  const { rows: measuredRows, problems: measuredProblems } = mergeMeasured(measured, motorsDb.motors, motorRows);
-  if (measuredProblems.length > 0) {
-    throw new BuildRefused([
-      'MEASURED_NOZZLES cannot be merged:',
-      ...measuredProblems.map((p) => `  ${p}`),
-    ]);
-  }
-  motorRows.push(...measuredRows);
-  motorRows.sort((a, b) => a.manufacturer.localeCompare(b.manufacturer, 'en')
-    || a.designation.localeCompare(b.designation, 'en')
-    || a.caseFamily.localeCompare(b.caseFamily, 'en'));
-
+  // These observations describe the published documents. Check the published rows
+  // before a source-matched measurement can replace one of them.
   const observationProblems = [];
   for (const ob of observations) {
     for (const des of ob.motors) {
-      const row = motorRows.find((m) => m.designation === des);
+      const row = publishedRows.find((m) => m.designation === des);
       if (!row) { observationProblems.push(`${des}: named in DMS_SHEET_OBSERVATIONS but has no row`); continue; }
       const actual = ob.field === 'exit' ? (row.exitDiameterIn ?? null)
         : ob.field === 'throat' ? (row.throatDiameterIn ?? null)
@@ -2053,22 +2081,37 @@ export function buildNozzleDb({
   }
 
   /**
-   * Which motors a no-exit part affects, and the DMS observation check — BOTH RUN AFTER EVERY
-   * ROW EXISTS (moved here 2026-09-14, from review).
+   * MEASURED NOZZLES, MERGED — and until 2026-09-13 they were not.
    *
-   * They used to sit immediately after the AeroTech loop, while `motorRows` still held ONLY
-   * AeroTech rows: Loki's are pushed further down and the measured ones after those. So an
-   * observation naming a Loki motor reported "named in DMS_SHEET_OBSERVATIONS but has no row"
-   * and exited 1 on a file that does contain the row, and a NO_EXIT_NOTES entry for a Loki or
-   * measured part silently produced no "Affects ..." sentence at all — a check that fails on
-   * good data, and a check that passes by finding nothing. Neither could bite today because
-   * every entry in both tables is AeroTech's, which is precisely why they would have bitten
-   * the first person to add a Loki one.
+   * `MEASURED_NOZZLES` was written on 2026-09-08 as the documented landing place
+   * for a nozzle nobody publishes, and `gaps.Loki` told the owner to put his
+   * caliper readings there. It was emitted as `measured` in the JSON and NEVER
+   * MERGED INTO `motors`, so a row put there would have reached the file and not
+   * the app: `nozzleDb.ts` reads `motors` and nothing else. The escape hatch was
+   * a hole. Found 2026-09-13, the day before Eric measures the two 54/4000
+   * one-time-use nozzles (L2050LW, M1378LR) that are the last closeable Loki gap.
    *
-   * ONE PASS, ONE MAP (2026-09-14, from review). `noExitAffects(p.partNo)` was called twice per
-   * part — once for the length test and once for the join — so every no-exit part scanned all
-   * of `motorRows` twice.
+   * The merge and its rules (replacement of a published row requires opt-in;
+   * provenance is mandatory; it binds by catalogue id, its maker and name checked,
+   * since 2026-10-01) are `mergeMeasured` in nozzle-db-helpers.mjs, where
+   * nozzle-db.test.mjs runs it on a synthetic entry — so the path is exercised
+   * before the first real measurement lands rather than on the day it does.
+   * (Today no measured entry collides with anything.)
    */
+  const { rows: measuredRows, problems: measuredProblems } = mergeMeasured(measured, motorsDb.motors, publishedRows);
+  if (measuredProblems.length > 0) {
+    throw new BuildRefused([
+      'MEASURED_NOZZLES cannot be merged:',
+      ...measuredProblems.map((p) => `  ${p}`),
+    ]);
+  }
+  const measuredIds = new Set(measuredRows.map((m) => m.motorId));
+  const motorRows = [...publishedRows.filter((m) => !measuredIds.has(m.motorId)), ...measuredRows];
+  motorRows.sort((a, b) => a.manufacturer.localeCompare(b.manufacturer, 'en')
+    || a.designation.localeCompare(b.designation, 'en')
+    || a.caseFamily.localeCompare(b.caseFamily, 'en'));
+
+  // List the motors each no-exit part affects from the final rows.
   const affectedByPart = new Map();
   for (const m of motorRows) {
     if (!m.nozzlePartNo) continue;
@@ -2286,6 +2329,19 @@ export function buildNozzleDb({
       + `${other.length ? `; other ${other.length} (${other.join('; ')})` : ''}.`;
   })();
 
+  const outputLokiRows = motorRows.filter((m) => m.manufacturer === 'Loki');
+  const lokiExitIds = new Set(outputLokiRows.filter((m) => m.exitDiameterM !== undefined).map((m) => m.motorId));
+  const lokiWithoutExit = LOKI.filter((m) => !lokiExitIds.has(m.motorId)).map((m) => m.designation).sort();
+  const lokiRowlessReasons = {
+    N5500LW: 'Loki lists its 98 mm hardware as Historical Information Only — Not In Production and publishes no exit band above 76 mm.',
+    L2050LW: 'Loki identifies its 54/4000 nozzle as Single Use. It needs a nozzle measurement.',
+    M1378LR: 'Loki identifies its 54/4000 nozzle as Single Use. It needs a nozzle measurement.',
+    'H500-LW': 'The catalogue lists the motor as out of production with no case stated.',
+  };
+  const lokiRowIds = new Set(outputLokiRows.map(m => m.motorId));
+  const lokiRowlessNotes = LOKI
+    .filter(m => !lokiRowIds.has(m.motorId) && Object.hasOwn(lokiRowlessReasons, m.designation))
+    .map(m => `${m.designation}: ${lokiRowlessReasons[m.designation]}`).sort().join(' ');
   const db = {
     generated: sourceDate,
     source: 'AeroTech / RCS Rocket Motor Components published drawings and store pages; Loki Research published instruction sheets, Reload Kits list and Tech Info tables',
@@ -2356,15 +2412,21 @@ export function buildNozzleDb({
       dmsInProductionWithExit: dmsWithExit,
       lokiSheetsRead: lokiSheets.length,
       lokiMotorsOnASheet: lokiFromSheet.size,
-      lokiRows: lokiRows.length,
-      lokiRowsWithExit: lokiRows.filter((m) => m.exitDiameterM !== undefined).length,
-      lokiRowsFromReloadList: lokiRows.filter((m) => m.exitSource === 'loki-reload-list').length,
-      lokiRowsFromCaseTable: lokiRows.filter((m) => m.exitSource === 'loki-case-table').length,
+      lokiRows: outputLokiRows.length,
+      lokiRowsWithExit: lokiExitIds.size,
+      lokiRowsFromReloadList: outputLokiRows.filter((m) => m.exitSource === 'loki-reload-list').length,
+      lokiRowsFromCaseTable: outputLokiRows.filter((m) => m.exitSource === 'loki-case-table').length,
       catalogueLoki: LOKI.length,
       catalogueLokiInProduction: LOKI.filter((m) => m.availability !== 'OOP').length,
     },
     gaps: {
-      Loki: `Covered since 2026-09-13 from Loki's OWN published tables, not from measurement: their Tech Info page prints the nozzle exit diameter per casing and nozzle-number band, and each reload kit's instruction sheet names the nozzle that motor takes; since 2026-12-07 a nozzle named on Loki's Reload Kits list for a kit with no sheet on disk overrides the case default (four kits), and the one kit the list says takes a single-use nozzle keeps the standard-table exit at low confidence. ${lokiRows.filter((m) => m.exitDiameterM !== undefined).length} of ${LOKI.length} catalogued Loki motors now carry an exit. WHAT IS STILL SHORT — four motors, and Eric ruled on each of them 2026-09-13: N3800-LW and N5500LW are SPECIALIST MOTORS HE DOES NOT HAVE THE FIGURES FOR ("we can leave them as unknown and, if we get the data, we can update the database") — Loki publish no exit band above 76 mm, their 98 mm hardware being listed "Historical Information Only — Not In Production", so N3800-LW carries its #64 throat and no exit and N5500LW has neither. L2050LW and M1378LR (54/4000, whose commercial-throat cell reads "Single Use") are ONE-TIME-USE NOZZLES HE OWNS AND WILL MEASURE — expect those two through MEASURED_NOZZLES, not through a sheet. H500-LW is a fifth row-less motor, out of production with no case stated. All are named in \`uncovered\`.`,
+      Loki: "Loki's Tech Info page gives exit diameters by casing and nozzle-number band. The kit's instruction sheet "
+        + "or Loki's Reload Kits list can identify a motor's nozzle. A standard exit for a single-use nozzle is "
+        + 'low confidence. Caliper readings are recorded in measured. '
+        + `${lokiExitIds.size} of ${LOKI.length} catalogued Loki motors carry an exit.`
+        + (lokiWithoutExit.length ? ` Exit still unknown for ${lokiWithoutExit.join(', ')}. `
+          + 'See the motor notes for throat-only rows and uncovered for motors with no row.' : '')
+        + (lokiRowlessNotes ? ` ${lokiRowlessNotes}` : ''),
       Cesaroni: 'No published nozzle exit diameter found in the 2026-10-01 re-check. Four 2001 Tripoli throat '
         + 'readings are recorded in crossCheck.tripoliCesaroni for comparison only (owner ruling 2026-10-02); '
         + 'three identify catalogue motors, two OOP, and 133G69-A is unmatched. None supplies an exit or affects '
@@ -2425,7 +2487,7 @@ export function buildNozzleDb({
       // 44 once part 01600's page gave two more, while the pass read back 41.
       dmsSheetObservations: {
         note: (() => {
-          const dmsRows = motorRows.filter((m) => m.docFamily === 'dms');
+          const dmsRows = publishedRows.filter((m) => m.docFamily === 'dms');
           const withExit = dmsRows.filter((m) => m.exitDiameterM !== undefined).length;
           const since = withExit - DMS_EXITS_READ_BACK_2026_09_13;
           return `The ${DMS_EXITS_READ_BACK_2026_09_13} DMS rows that carried an EXIT on 2026-09-13 were read back `
@@ -2453,7 +2515,7 @@ export function buildNozzleDb({
 // ------------------------------------------------------------------ report
 
 /** The run report, from buildNozzleDb's result. */
-function printReport({ db, certCheck, contradicted, unresolved, unmatched, lokiSheetVsTable }, { outPath, report }) {
+export function printReport({ db, certCheck, contradicted, unresolved, unmatched, lokiSheetVsTable }, { outPath, report }) {
   const motorRows = db.motors;
   const partRows = db.nozzles;
   const c = db.counts;
@@ -2489,7 +2551,7 @@ function printReport({ db, certCheck, contradicted, unresolved, unmatched, lokiS
     if (n) console.log(`    confidence ${conf.padEnd(10)}      ${n}`);
   }
   const noExitRows = motorRows.filter((m) => m.exitDiameterM === undefined).length;
-  if (noExitRows) console.log(`  with NO exit diameter           ${noExitRows} (each reason is in the part's note)`);
+  if (noExitRows) console.log(`  with NO exit diameter           ${noExitRows} (see motor or part notes for reasons)`);
   console.log(`  two nozzle options published    ${c.motorsWithTwoNozzleOptions}`);
   for (const m of motorRows.filter((x) => x.exitAmbiguous)) {
     console.log(`    ${m.designation.padEnd(11)} ${m.nozzlePartNo} ${m.exitDiameterIn} in`
@@ -2521,7 +2583,8 @@ function printReport({ db, certCheck, contradicted, unresolved, unmatched, lokiS
       console.log(`  ${`${mm} mm`.padEnd(8)} ${String(e.withExitDiameter).padStart(3)} with an exit`
         + ` of ${String(e.inProduction).padEnd(3)}`
         + (e.withNozzleRow !== e.withExitDiameter ? ` (${e.withNozzleRow} rows)` : '')
-        + (e.missing.length ? `  no row: ${e.missing.join(' ')}` : '  (all)'));
+        + (e.missing.length ? `  no row: ${e.missing.join(' ')}` : '')
+        + (e.withExitDiameter === e.inProduction ? '  (all)' : ''));
     }
   }
 

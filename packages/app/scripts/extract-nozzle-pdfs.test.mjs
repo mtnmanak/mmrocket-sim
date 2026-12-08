@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +25,79 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const python = process.env.PYTHON ?? 'python';
 const hasPyMuPDF = spawnSync(python, ['-c', 'import pymupdf'], { stdio: 'ignore' }).status === 0;
+const hasPython = hasPyMuPDF || spawnSync(python, ['-c', 'pass'], { stdio: 'ignore' }).status === 0;
+
+// The compiler's symbol tables are available without importing PyMuPDF or any
+// of the other script dependencies.
+const CHECK_PYTHON = `
+import builtins, symtable, sys, tokenize
+
+def problems(source, filename):
+    compile(source, filename, 'exec')
+    module = symtable.symtable(source, filename, 'exec')
+    defined = set(vars(builtins)) | {'__file__', '__name__'}
+    defined.update(s.get_name() for s in module.get_symbols() if s.is_assigned() or s.is_imported())
+
+    def visit(scope):
+        for symbol in scope.get_symbols():
+            name = symbol.get_name()
+            if symbol.is_referenced() and symbol.is_global() and name not in defined:
+                yield f'{filename}:{max(1, scope.get_lineno())}: undefined name {name}'
+        for child in scope.get_children():
+            yield from visit(child)
+
+    return list(visit(module))
+
+failures = []
+for filename in sys.argv[1:]:
+    if filename == '-':
+        source = sys.stdin.read()
+    else:
+        with tokenize.open(filename) as script:
+            source = script.read()
+    try:
+        failures.extend(problems(source, filename))
+    except SyntaxError as err:
+        failures.append(f'{filename}:{err.lineno}: {err.msg}')
+if failures:
+    sys.exit('\\n'.join(failures))
+`;
+
+it('enables the tracked Python check when Python runs without PyMuPDF', () => {
+  const source = readFileSync(new URL(import.meta.url), 'utf8');
+  expect(source).toMatch(/^it\.runIf\(hasPython\)\('checks syntax and undefined globals in every tracked Python script/m);
+  if (!hasPython) return;
+  const args = ['-I', '-S', '-B', '-c'];
+  const pdf = spawnSync(python, [...args, 'import pymupdf'], { encoding: 'utf8' });
+  expect(pdf.status).toBe(1);
+  expect(pdf.stderr).toContain("No module named 'pymupdf'");
+  const run = spawnSync(python, [...args, CHECK_PYTHON, '-'], {
+    input: 'def write():\n    jsno.dump({}, None)\n', encoding: 'utf8',
+  });
+  expect(run.status).toBe(1);
+  expect(run.stderr).toContain('undefined name jsno');
+});
+
+it.runIf(hasPython)('checks syntax and undefined globals in every tracked Python script without importing dependencies', { timeout: 30_000 }, () => {
+  const cwd = dirname(dirname(dirname(here)));
+  const files = execFileSync('git', ['ls-files', '-z', '--', '*.py'], { cwd, encoding: 'utf8' })
+    .split('\0').filter(Boolean);
+  expect(files).toContain('packages/app/scripts/extract-nozzle-pdfs.py');
+  const run = spawnSync(python, ['-B', '-c', CHECK_PYTHON, ...files], { cwd, encoding: 'utf8' });
+  expect(run.status, run.stderr).toBe(0);
+});
+
+it.runIf(hasPython)('detects a misspelled extractor global and invalid Python syntax statically', { timeout: 30_000 }, () => {
+  for (const [input, error] of [
+    ['import json\ndef write():\n    jsno.dump({}, None)\n', 'undefined name jsno'],
+    ['def write(:\n    pass\n', 'invalid syntax'],
+    ['return 1\n', 'outside function'],
+  ]) {
+    const run = spawnSync(python, ['-B', '-c', CHECK_PYTHON, '-'], { input, encoding: 'utf8' });
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain(error);
+  }
+});
 
 /**
  * A one-page PDF whose embedded TrueType program is not a font. Opening it is
@@ -102,7 +175,9 @@ page_with(os.path.join(root, 'Nozzles', 'rcs_01550_nozzle_dwg.pdf'),
            (180, '01550-6 NOZZLE DRILLED 1/2"'),
            (200, '01550-7 NOZZLE DRILLED 0.25/0.5"'),
            (220, '01550-8 NOZZLE DRILLED +.25"'),
-           (240, '01550-9 NOZZLE DRILLED 1.2 / 3"')])
+           (240, '01550-9 NOZZLE DRILLED 1.2 / 3"'),
+           (260, '01600-1 NOZZLE DRILLED .228" Dt, 1-1/.5" EXIT'),
+           (280, '01600-2 NOZZLE DRILLED .228" Dt, 1-1/.5" EXIT, .625" EXIT')])
 def certificate(name, throat, exit):
     page_with(os.path.join(root, 'Cert Docs', name + '.pdf'),
               [(72, 'Nozzle Throat Diameter (in): ' + throat),
@@ -113,7 +188,78 @@ certificate('Malformed exit', '.25', '0,50')
 certificate('Fractional throat', '1.2 / 3', '0.50')
 `;
 
+const MAKE_NOZZLE_DRAWING = `
+import sys, os, pymupdf
+root = os.path.join(sys.argv[1], 'Nozzles')
+os.makedirs(root)
+for part, title in [('01600', '38MM SINGLE USE NOZZLE'), ('01610', '1-1/2" EXIT'),
+                    ('01620', '.844" I.D. /1.75" EXIT'), ('01800-3', '1.750" EXIT / .734" THROAT')]:
+    base = part.split('-')[0]
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=792, height=612)
+        # Emit dash parts before their descriptions, with descriptions in reverse row order.
+        for x, y, text in [(561, 530, base + '-1'), (561, 539, base + '-2'),
+                           (618, 539, 'NOZZLE DRILLED .375" Dt, .562" EXIT DIA.'),
+                           (618, 530, 'NOZZLE DRILLED .228" Dt, .375" EXIT DIA.'),
+                           (520, 511, 'QTY'), (561, 511, 'PART NUMBER'), (618, 511, 'DESCRIPTION'),
+                           (520, 552, '1'), (561, 552, '01999'), (618, 552, '.777" EXIT'), (724, 552, '1'),
+                           (620, 547, title), (650, 557, part), (615, 574, 'SCALE 1 / 1'),
+                           (724, 574, 'SHEET 1 OF 1')]:
+            page.insert_text((x, y), text, fontsize=7)
+        doc.save(os.path.join(root, part + '.pdf'))
+`;
+
+const MAKE_OFFSET_DASH_DRAWING = `
+import sys, os, pymupdf
+root = os.path.join(sys.argv[1], 'Nozzles')
+os.makedirs(root)
+offset = int(sys.argv[2])
+with pymupdf.open() as doc:
+    page = doc.new_page(width=792, height=612)
+    description = 'NOZZLE DRILLED .228" Dt, .375" EXIT DIA.' if offset else 'NOZZLE .375" EXIT DIA.'
+    for x, y, text in [(561, 537, '01600-1'), (618, 537 + offset, description),
+                       (620, 550, '38MM SINGLE USE NOZZLE'), (650, 557, '01600'),
+                       (615, 574, 'SCALE 1 / 1'), (724, 574, 'SHEET 1 OF 1')]:
+        page.insert_text((x, y), text, fontsize=7)
+    doc.save(os.path.join(root, '01600.pdf'))
+`;
+
 describe.runIf(hasPyMuPDF)('extract-nozzle-pdfs.py, the facts the builder checks its entries against', () => {
+  it('separates a title block from dash dimensions and joins table cells on their own rows', { timeout: 60_000 }, () => {
+    const root = mkdtempSync(join(tmpdir(), 'nozzle-extract-'));
+    try {
+      const made = spawnSync(python, ['-c', MAKE_NOZZLE_DRAWING, root], { encoding: 'utf8' });
+      expect(made.status, made.stderr).toBe(0);
+      const run = spawnSync(python, [join(here, 'extract-nozzle-pdfs.py'), root], { encoding: 'utf8' });
+      expect(run.status, run.stderr).toBe(0);
+      const [base, fractional, separated, titled] = JSON.parse(run.stdout).nozzleDrawings;
+      expect(base.titleExitIn).toBeUndefined();
+      expect(base.titleThroatIn).toBeUndefined();
+      expect(base.dashRows).toEqual([['01600-1', '.228', '.375'], ['01600-2', '.375', '.562']]);
+      expect(fractional.titleExitIn).toBeUndefined();
+      expect(separated.titleExitIn).toBe(1.75);
+      expect(titled).toMatchObject({ titleExitIn: 1.75, titleThroatIn: 0.734 });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  it.each([
+    ['an exit-only dash row', '0'],
+    ['a drilled dash row offset by 4 points', '4'],
+  ])('keeps %s out of the base title', { timeout: 60_000 }, (_description, offset) => {
+    const root = mkdtempSync(join(tmpdir(), 'nozzle-extract-'));
+    try {
+      const made = spawnSync(python, ['-c', MAKE_OFFSET_DASH_DRAWING, root, offset], { encoding: 'utf8' });
+      expect(made.status, made.stderr).toBe(0);
+      const run = spawnSync(python, [join(here, 'extract-nozzle-pdfs.py'), root], { encoding: 'utf8' });
+      expect(run.status, run.stderr).toBe(0);
+      const [base] = JSON.parse(run.stdout).nozzleDrawings;
+      expect(base.titleExitIn).toBeUndefined();
+      expect(base.titlePartNo).toBe('01600');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   it('reports each sheet\'s title block, and reads only the instruction sheets it is given', { timeout: 60_000 }, () => {
     const root = mkdtempSync(join(tmpdir(), 'nozzle-extract-'));
     try {
@@ -123,7 +269,10 @@ describe.runIf(hasPyMuPDF)('extract-nozzle-pdfs.py, the facts the builder checks
         '75mm Kits/L9999M-PS.pdf', '75mm Kits/missing.pdf'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
       expect(run.status, run.stderr).toBe(0);
       const out = JSON.parse(run.stdout);
-      expect(out.nozzleDrawings[0].dashRows).toEqual([['01550-1', '.313'], ['01550-3', '-0.5'], ['01550-8', '+.25']]);
+      expect(out.nozzleDrawings[0].dashRows).toEqual([
+        ['01550-1', '.313'], ['01550-3', '-0.5'], ['01550-8', '+.25'],
+        ['01600-1', '.228'], ['01600-2', '.228', '.625'],
+      ]);
       expect(out.certNozzles).toMatchObject([{ designation: 'Valid', throatIn: 0.25, exitIn: 0.5 }]);
       // The title block, not the file name: "H998T" is only the file's. One title on every
       // sheet, in both families, and never a word out of the notes.

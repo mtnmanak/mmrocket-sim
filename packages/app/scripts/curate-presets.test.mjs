@@ -71,3 +71,27 @@ it.each([
   expect(planCurations([{ ...identity, partNo: 'new' }], [c])[0].status).toBe('error');
   expect(planCurations([{ kind: 'BodyTube', manufacturer: 'SEMROC', partNo: 'new' }], [c])[0].status).toBe('already');
 });
+
+it('refuses two renames to the same initially free normalized part number', () => {
+  const rows = ['first', 'second'].map(partNo => ({
+    kind: 'BodyTube', manufacturer: 'SEMROC', partNo, description: partNo,
+  }));
+  const rules = rows.map((row, i) => ({ key: presetKey(row), action: 'rename', to: i ? 'BT 55' : 'BT-55' }));
+  const plan = planCurations(rows, rules);
+  expect(plan.map(p => p.status)).toEqual(['todo', 'error']);
+  expect(plan[1].detail).toMatch(/BT 55.*first/);
+  expect(() => applyCurationPlan(rows, plan)).toThrow(/errors/);
+});
+
+it('reserves only each row’s final rename target', () => {
+  const rows = ['A', 'B'].map(partNo => ({ kind: 'BodyTube', manufacturer: 'SEMROC', partNo, description: partNo }));
+  const rules = [[0, 'BT-55'], [1, 'BT 55'], [0, 'BT-60']]
+    .map(([index, to]) => ({ key: presetKey(rows[index]), action: 'rename', to }));
+  const plan = planCurations(rows, rules);
+  expect(plan.map(p => p.status)).toEqual(['todo', 'todo', 'todo']);
+  const renamed = applyCurationPlan(rows, plan);
+  expect(renamed.map(p => p.partNo)).toEqual(['BT-60', 'BT 55']);
+  const rerun = planCurations(renamed, rules);
+  expect(rerun.map(p => p.status)).toEqual(['already', 'already', 'already']);
+  expect(applyCurationPlan(renamed, rerun)).toEqual(renamed);
+});

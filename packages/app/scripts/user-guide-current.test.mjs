@@ -403,6 +403,7 @@ describe('the nozzle database figures the guide quotes', () => {
       '222 of their 272 in-production motors have an exit.',
       'Loki: 54 of 58 in production.',
       'Loki: 54 out of their 58 in production.',
+      "54 of Loki Research's 58 motors in production.",
       '222 of the 272 AeroTech motors in production.',
       '*54* of their *58* in production.',
     ]) {
@@ -419,7 +420,7 @@ describe('the nozzle database figures the guide quotes', () => {
 
   it('is stated in the shipped guide, every figure the build checks, so no check is vacuous', () => {
     const md = readFileSync(SRC, 'utf8');
-    expect(md).toContain('{{NOZZLE_LOKI_WITH_EXIT}} of their {{NOZZLE_LOKI_IN_PRODUCTION}} in production');
+    expect(md).toContain('{{NOZZLE_LOKI_WITH_EXIT}} of Loki Research\'s {{NOZZLE_LOKI_IN_PRODUCTION}} motors in production');
     expect(md).toMatch(/\b[A-Za-z]+ AeroTech motors have two published nozzles\b/);
     expect(md).toMatch(/K1100T's two options differ by \d+ % in area/);
     expect(md).toMatch(/\d*\.\d+″ against the standard \d*\.\d+″ is \d+ % more area, and against the \d*\.\d+″ band it is \d+ %/);
@@ -442,18 +443,24 @@ describe('a nozzle-database rebuild the guide has not caught up with', () => {
   const loki = (db, mm) => db.coverage.byManufacturer.Loki.byCasingDiameterMm[mm];
 
   it('reads as stale when the coverage it quotes moves', () => {
-    // A new in-production 38 mm Loki motor with a published exit: one more of one
-    // more, which no prose check objects to.
+    // A new in-production 38 mm Loki motor with a measured exit counts toward
+    // coverage even though the manufacturer publishes no exit for it.
     const { ts } = compileGuide({
       dataDir: rebuilt((db) => {
         const e = loki(db, '38');
         e.inProduction += 1; e.withNozzleRow += 1; e.withExitDiameter += 1;
+        db.motors.push({ motorId: 'fixture-loki-measured', manufacturer: 'Loki', designation: 'Fixture measured motor',
+          casingDiameterMm: 38, exitSource: 'measured', exitDiameterIn: 1 });
       }),
     });
     expect(ts).not.toBe(committed());
     const db = shippedNozzles();
-    expect(allHtml(ts)).toContain(`${coverageSum(db, 'Loki', 'withExitDiameter') + 1} of their `
-      + `${coverageSum(db, 'Loki', 'inProduction') + 1} in production`);
+    const html = allHtml(ts).split('\n').filter(line => line.includes('Nozzle exit diameter')
+      || line.includes('The number follows the motor') || line.includes('A value in a file is not overwritten')).join('\n');
+    expect(html).toContain(`The app has an exit diameter for ${coverageSum(db, 'Loki', 'withExitDiameter') + 1} of Loki Research's `
+      + `${coverageSum(db, 'Loki', 'inProduction') + 1} motors in production.`);
+    expect(html).toContain('The next flight uses automatic nozzle lookup for the firing motors.');
+    expect(html).toContain('If the value disagrees with the automatic figure,');
   });
 
   it('refuses to compile when the two-nozzle or K1100T figures move', () => {

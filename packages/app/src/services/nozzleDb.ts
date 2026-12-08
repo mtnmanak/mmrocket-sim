@@ -31,7 +31,7 @@ import type { RepairedMotorSpec } from './thrustcurve.js';
 import { exitDiameterFromRse, getExMotor, type ExMotor } from './exMotors.js';
 import { nozzleData } from './nozzleData.js';
 
-/** One motor's published nozzle, as the panel needs it. */
+/** One motor's nozzle, as the panel needs it. */
 export interface NozzleEntry {
   motorId: string;
   designation: string;
@@ -44,6 +44,7 @@ export interface NozzleEntry {
    * the kind of unfollowable provenance the line exists to prevent.
    */
   manufacturer: string;
+  exitSource?: string;
   /** Metres. Always finite and > 0 — entries without one are not returned. */
   exitDiameterM: number;
   /** AeroTech's part number for the nozzle itself, e.g. `01500-5`. */
@@ -109,6 +110,7 @@ interface RawMotor {
   designation: string;
   manufacturer?: string;
   exitDiameterM?: number;
+  exitSource?: string;
   nozzlePartNo?: string;
   exitConfidence?: string;
   confidenceNote?: string;
@@ -182,6 +184,7 @@ function toEntry(m: RawMotor): NozzleEntry | null {
     // hand-edited or older file names nobody rather than the wrong maker.
     manufacturer: m.manufacturer ?? 'the manufacturer',
     exitDiameterM: d,
+    ...(m.exitSource ? { exitSource: m.exitSource } : {}),
     ...(m.nozzlePartNo ? { nozzlePartNo: m.nozzlePartNo } : {}),
     confidence,
     ...(m.confidenceNote ? { note: m.confidenceNote } : {}),
