@@ -58,6 +58,8 @@ MMRocket Sim is free and runs entirely in a web browser, so it works on Chromebo
 
 This section gets you to your first successful flight in about a minute. The rest of the guide then covers everything in depth.
 
+MMRocket Sim needs JavaScript. If your browser has it turned off, the startup page asks you to enable JavaScript for this site and reload the page.
+
 ## Your first flight in three steps
 
 When the app opens, you already have a complete, flyable rocket called **My Rocket** — a nose cone, a body tube, a fin set, a motor mount, and a parachute. You don't have to build anything to get started. It even comes with a motor loaded — an Estes C6-5 — so you can fly it as it stands, or choose another first. On your very first visit a **seven-step tour** first lets you choose **Dark**, **Light**, or **Daylight**, then points out the component tree, the drawing, the Motors & Configuration workspace, the Launch button, the Results workspace, and the Guide and Feedback buttons — it shows once, and you can replay it any time with the **⟲ Tour** button in the header. It does not lock the rest of the app while it is up: you can keep working around it, mouse or keyboard, and while a dialog is open it steps aside and comes back on the same step. *Preferences → Display* has an **Off** switch that takes effect immediately — including on a tour that is currently on screen — and putting it back to **On** genuinely re-arms the tour for your next visit.

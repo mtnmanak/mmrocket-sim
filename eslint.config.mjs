@@ -180,10 +180,16 @@ function restrictDynamicImport(pattern, message) {
   const value = `/${source}/${pattern.flags}`;
   return {
     selector: `ImportExpression:matches([source.type='Literal'][source.value=${value}], `
-      + `[source.type='TemplateLiteral'][source.expressions.length=0][source.quasis.0.value.cooked=${value}])`,
+      + `[source.type='TemplateLiteral'][source.expressions.length=0][source.quasis.length=1][source.quasis.0.value.cooked=${value}])`,
     message,
   };
 }
+
+const NODE_BUILTIN_SPECIFIER = `^(?:node:|(?:${builtinModules.join('|')})$)`;
+const NODE_BUILTIN_MESSAGE = 'Use browser or Worker APIs in shipped source. Node builtins belong in Node tests and scripts.';
+const NODE_BUILTIN_IMPORT = { regex: NODE_BUILTIN_SPECIFIER, caseSensitive: true, message: NODE_BUILTIN_MESSAGE };
+const NODE_BUILTIN_DYNAMIC_IMPORT = restrictDynamicImport(new RegExp(NODE_BUILTIN_SPECIFIER), NODE_BUILTIN_MESSAGE);
+const DUAL_USE_NODE_BUILTIN_MESSAGE = 'This module also ships to browsers. Keep Node code in a sibling script.';
 
 const JS_XML_PARSER_RESTRICTION = {
   group: ['saxes', 'saxes/**', '@xmldom/*', 'css-select', 'css-select/**',
@@ -484,6 +490,24 @@ export default tseslint.config(
   },
 
   {
+    files: ['packages/{api,app,engine}/src/**/*.{ts,tsx,mts}'],
+    ignores: ['**/*.test.*', '**/*.testSupport.*'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [NODE_BUILTIN_IMPORT] }],
+      'no-restricted-syntax': ['error', LONE_NUMBER_READ_RESTRICTION, NAMED_EXPORT_RESTRICTION, NODE_BUILTIN_DYNAMIC_IMPORT],
+    },
+  },
+
+  {
+    files: ['packages/app/src/**/*.{js,mjs}'],
+    ignores: ['**/*.test.*', '**/*.testSupport.*'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [NODE_BUILTIN_IMPORT] }],
+      'no-restricted-syntax': ['error', NODE_BUILTIN_DYNAMIC_IMPORT],
+    },
+  },
+
+  {
     // App.tsx's `markSaved` (hooks/useDesignDirty.ts) clears the unsaved-work
     // guard, so every place that names it is a place the Open prompt and ✕ New's
     // question can be silenced. Three may: a .ork save, an import and ✕ New —
@@ -526,9 +550,9 @@ export default tseslint.config(
         // The JS XML parser's rule, which the src/** block below applies to
         // every other browser file: that block skips App.tsx (it would replace
         // this one), so App carries it here.
-        patterns: [JS_XML_PARSER_RESTRICTION, TEST_SUPPORT_RESTRICTION],
+        patterns: [JS_XML_PARSER_RESTRICTION, TEST_SUPPORT_RESTRICTION, NODE_BUILTIN_IMPORT],
       }],
-      'no-restricted-syntax': ['error', LONE_NUMBER_READ_RESTRICTION, NAMED_EXPORT_RESTRICTION, {
+      'no-restricted-syntax': ['error', LONE_NUMBER_READ_RESTRICTION, NAMED_EXPORT_RESTRICTION, NODE_BUILTIN_DYNAMIC_IMPORT, {
         selector: "Identifier[name='markSaved']:not(ObjectPattern > Property[shorthand=true] > Identifier)",
         message: 'markSaved clears the unsaved-work guard, so the next Open or ✕ New discards without asking. '
           + 'Only a full-fidelity save (.ork), an import and ✕ New may mark; a new site needs '
@@ -681,16 +705,14 @@ export default tseslint.config(
     rules: {
       'no-console': 'error',
       'no-restricted-syntax': ['error', NAMED_EXPORT_RESTRICTION,
-        restrictDynamicImport(new RegExp(`^(?:node:|(?:${builtinModules.join('|')})$)`),
-          'This module also ships to browsers. Keep Node code in a sibling script.'),
+        { ...NODE_BUILTIN_DYNAMIC_IMPORT, message: DUAL_USE_NODE_BUILTIN_MESSAGE },
         restrictDynamicImport(/(?:^|\/)[^/]*\.testSupport(?:\.[^/]*)?$/i, TEST_SUPPORT_RESTRICTION.message),
         restrictDynamicImport(/^(?:saxes|@xmldom\/[^/]+|css-select)(?:\/|$)|(?:^|\/)(?:xmlParse(?:Js|Parity)(?:\.[^/]*)?$|headless(?:\.[^/]*)?(?:\/|$))/i,
           JS_XML_PARSER_RESTRICTION.message),
       ],
       'no-restricted-imports': ['error', {
-        paths: builtinModules,
         patterns: [
-          { group: ['node:*'], message: 'This module also ships to browsers. Keep Node code in a sibling script.' },
+          { ...NODE_BUILTIN_IMPORT, message: DUAL_USE_NODE_BUILTIN_MESSAGE },
           JS_XML_PARSER_RESTRICTION, TEST_SUPPORT_RESTRICTION,
         ],
       }],
@@ -712,30 +734,25 @@ export default tseslint.config(
     // switched off App's Launch-path rule when the two lanes met (2026-10-01,
     // caught by eslint-config.guards.test.mjs).
     ignores: [
-      '**/*.test.{ts,tsx}',
+      '**/*.test.*',
+      '**/*.testSupport.*',
       'packages/app/src/App.tsx',
       'packages/app/src/services/xmlParseJs.ts',
       'packages/app/src/services/xmlParseJs.setup.ts',
       'packages/app/src/services/xmlParseParity.ts',
-      'packages/app/src/headless/index.ts',
+      'packages/app/src/headless/**',
     ],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [JS_XML_PARSER_RESTRICTION, TEST_SUPPORT_RESTRICTION] }],
+      'no-restricted-imports': ['error', { patterns: [JS_XML_PARSER_RESTRICTION, TEST_SUPPORT_RESTRICTION, NODE_BUILTIN_IMPORT] }],
     },
   },
 
   {
-    files: ['packages/app/src/headless/**/*.ts', 'packages/app/src/services/xmlParseJs.ts', 'packages/api/src/**/*.ts'],
-    ignores: ['**/*.test.ts', '**/*.testSupport.ts'],
-    rules: { 'no-restricted-imports': ['error', { patterns: [TEST_SUPPORT_RESTRICTION] }] },
-  },
-
-  {
-    // The same test-support boundary in the engine, without the app's XML
-    // parser restriction (audit 2026-10-11, lint delta item 2).
-    files: ['packages/engine/src/**/*.{ts,tsx}'],
-    ignores: ['**/*.test.{ts,tsx}'],
-    rules: { 'no-restricted-imports': ['error', { patterns: [TEST_SUPPORT_RESTRICTION] }] },
+    // Worker, engine and headless source may use the JS XML parser.
+    files: ['packages/{api,engine}/src/**/*.{ts,tsx}', 'packages/app/src/headless/**/*.{ts,tsx}',
+      'packages/app/src/services/xmlParseJs.ts'],
+    ignores: ['**/*.test.*', '**/*.testSupport.*'],
+    rules: { 'no-restricted-imports': ['error', { patterns: [TEST_SUPPORT_RESTRICTION, NODE_BUILTIN_IMPORT] }] },
   },
 
   {

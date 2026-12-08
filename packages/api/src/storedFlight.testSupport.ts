@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { strFromU8, unzipSync } from 'fflate';
 import { SaxesParser } from 'saxes';
+import TYPES from './storedFlightTypes.json' with { type: 'json' };
 
 /**
  * Deterministic .ork files carrying desktop-style stored flights, built on the
@@ -15,17 +16,6 @@ import { SaxesParser } from 'saxes';
  */
 export const REFERENCE_CONFIG = 'b61d1bfe-9ef0-4607-9756-382bf2bab907';
 export const SECOND_CONFIG = 'c0ffee00-0000-4000-8000-000000000002';
-
-const TYPES = ['Time', 'Altitude', 'Vertical velocity', 'Vertical acceleration', 'Total velocity', 'Total acceleration',
-  'Position East of launch', 'Position North of launch', 'Lateral distance', 'Lateral direction', 'Lateral velocity',
-  'Lateral acceleration', 'Latitude', 'Longitude', 'Gravitational acceleration', 'Angle of attack', 'Roll rate',
-  'Pitch rate', 'Yaw rate', 'Mass', 'Motor mass', 'Longitudinal moment of inertia', 'Rotational moment of inertia',
-  'CP location', 'CG location', 'Stability margin calibers', 'Mach number', 'Reynolds number', 'Thrust', 'Drag force',
-  'Drag coefficient', 'Axial drag coefficient', 'Friction drag coefficient', 'Pressure drag coefficient',
-  'Base drag coefficient', 'Normal force coefficient', 'Pitch moment coefficient', 'Yaw moment coefficient',
-  'Side force coefficient', 'Roll moment coefficient', 'Roll forcing coefficient', 'Roll damping coefficient',
-  'Pitch damping coefficient', 'Coriolis acceleration', 'Reference length', 'Reference area', 'Vertical orientation (zenith)',
-  'Lateral orientation (azimuth)', 'Wind velocity', 'Air temperature', 'Air pressure', 'Speed of sound'];
 
 export interface StoredSimulation {
   name?: string;
@@ -110,6 +100,9 @@ function simulation(sim: StoredSimulation, columns: number, out: string[]): void
 
 /** The reference design with these stored simulations, as rocket.ork XML text. */
 export function storedFlightXml(design: StoredFlightDesign, columns = TYPES.length): string {
+  if (!Number.isSafeInteger(columns) || columns < 1 || columns > TYPES.length) {
+    throw new RangeError(`Stored-flight columns must be between 1 and ${TYPES.length}`);
+  }
   let xml = referenceXml();
   const crossSection = design.freeformFins;
   if (crossSection) {
@@ -195,5 +188,5 @@ export function keptShapeXml(shape: KeptShape, points: number, columns = TYPES.l
     const each = Math.ceil(points / parts);
     for (let p = 0; p < parts; p++) content.push(`      <x>${text.slice(p * each, Math.min(points, (p + 1) * each))}</x>\n`);
   }
-  return storedFlightXml({ simulations: [{ points: 0, after: content.join('') }] }, columns);
+  return storedFlightXml({ simulations: [{ points: 0, after: content.join('') }] }, Math.min(columns, TYPES.length));
 }
