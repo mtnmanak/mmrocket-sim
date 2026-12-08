@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { act, useState } from 'react';
+import { act, useLayoutEffect, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { useFocusHandoff } from './useFocusHandoff.js';
+import { handoffFocus, handoffFocusAfterCommit, useFocusHandoff } from './useFocusHandoff.js';
 
 /**
  * The Design tab's All-stats disclosure is two buttons that replace each
@@ -87,5 +87,67 @@ describe('useFocusHandoff — a disclosure whose halves replace each other', () 
     byId('elsewhere')!.focus();
     act(() => { setOpenFromOutside(true); });
     expect(document.activeElement).toBe(byId('elsewhere'));
+  });
+});
+
+function OneShot({ remove }: { remove: boolean }) {
+  const [done, setDone] = useState(false);
+  return <>
+    <h2 id="section" tabIndex={-1}>Section</h2>
+    <input id="other" />
+    {(!done || !remove) && <button id="action" disabled={done} onClick={event => {
+      handoffFocus(event.currentTarget, document.getElementById('section'));
+      setDone(true);
+    }}>Apply</button>}
+  </>;
+}
+
+describe('handoffFocus', () => {
+  it.each([true, false])('moves focus before the action removes itself (%s) or disables', remove => {
+    act(() => { root.render(<OneShot remove={remove} />); });
+    const action = byId('action') as HTMLButtonElement;
+    action.focus();
+    act(() => { action.click(); });
+    expect(remove ? !action.isConnected : action.disabled).toBe(true);
+    expect(document.activeElement).toBe(byId('section'));
+  });
+
+  it('leaves focus in an unrelated field when the action did not hold it', () => {
+    act(() => { root.render(<OneShot remove />); });
+    byId('other')!.focus();
+    act(() => { byId('action')!.click(); });
+    expect(byId('action')).toBeNull();
+    expect(document.activeElement).toBe(byId('other'));
+  });
+});
+
+function FieldEdit({ behavior, onFieldFocus }: {
+  behavior: 'remove' | 'disable' | 'keep' | 'move';
+  onFieldFocus: (value: string) => void;
+}) {
+  const [done, setDone] = useState(false);
+  useLayoutEffect(() => {
+    if (done && behavior === 'move') document.getElementById('other')?.focus();
+  }, [done, behavior]);
+  return <>
+    <input id="destination" value={done ? 'after' : 'before'} readOnly onFocus={event => onFieldFocus(event.currentTarget.value)} />
+    <input id="other" />
+    {(!done || behavior === 'disable' || behavior === 'keep') && <button id="action"
+      disabled={done && behavior === 'disable'}
+      onClick={event => handoffFocusAfterCommit(event.currentTarget, () => setDone(true),
+        () => document.getElementById('destination'))}>Apply</button>}
+  </>;
+}
+
+describe('handoffFocusAfterCommit', () => {
+  it.each(['remove', 'disable', 'keep', 'move'] as const)('respects a commit that will %s the action or focus', behavior => {
+    const focusValues: string[] = [];
+    act(() => { root.render(<FieldEdit behavior={behavior} onFieldFocus={value => focusValues.push(value)} />); });
+    const action = byId('action')!;
+    action.focus();
+    act(() => action.click());
+    const destination = behavior === 'keep' ? action : behavior === 'move' ? byId('other') : byId('destination');
+    expect(document.activeElement).toBe(destination);
+    expect(focusValues).toEqual(behavior === 'remove' || behavior === 'disable' ? ['after'] : []);
   });
 });

@@ -15,6 +15,7 @@ const FLIGHT_SETTING_KEYS: ReadonlySet<string> = new Set([
   'deployAltitude', 'deployDelay', 'separationAltitude', 'separationDelay',
 ]);
 import { Fragment, memo, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { MAX_OVERRIDE_CD } from '../tree/schema.js';
 import { useExportFeedback } from '../hooks/useExportFeedback.js';
 import type { ComponentInfo, ComponentNode, ComponentPosition, RocketTree, StaticInfo } from '@online-openrocket/engine';
@@ -231,20 +232,23 @@ function ValueSlider({ value, min, max, step, onChange, ariaLabel }: {
  * commit a typed or picked value takes, so the limits table applies and one
  * undo takes it back.
  */
-function CatalogueChip({ figure, label, tip, onUse }: {
+function CatalogueChip({ figure, label, tip, focusId, onUse }: {
   /** The catalogue's figure as this field shows values: "12", "914.4 mm", "Ripstop nylon". */
   figure: string;
   /** The field's own label, for the button's accessible name. */
   label: string;
   /** Names the row, its figure and the part's, for the mouse. */
   tip: string;
+  focusId: string;
   onUse: () => void;
 }) {
   return (
     <span className="catalogue-diff">
       <span className="catalogue-diff-mark" title={tip} aria-hidden="true">≠</span>
       <button type="button" className="finish-all-btn" title={tip}
-        aria-label={`Use catalogue value ${figure} for ${label}`} onClick={onUse}>
+        aria-label={`Use catalogue value ${figure} for ${label}`} onClick={event => {
+          handoffFocusAfterCommit(event.currentTarget, onUse, () => document.getElementById(focusId));
+        }}>
         use {figure}
       </button>
     </span>
@@ -477,7 +481,7 @@ function MaterialSelect({ label, list, nameKey, densityKey, node, tree, onPatch,
         const figure = `${typeof name === 'string' && name ? `${displayName(name)}, ` : ''}${density(diff.want)}`;
         const mine = `${named ? `${displayName(named)}, ` : ''}${density(diff.have)}`;
         return (
-          <CatalogueChip figure={figure} label={label} onUse={onUse}
+          <CatalogueChip figure={figure} label={label} onUse={onUse} focusId={id}
             tip={`${row} in the catalogue: ${figure}. This part: ${mine}.`} />
         );
       })()}
@@ -1289,7 +1293,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         : catalogueTip(diff, figure, have);
       const partner = Object.fromEntries(Object.entries(diff.patch).filter(([k]) => k !== f.key));
       return (
-        <CatalogueChip figure={figure} label={plainLabel(label)} tip={tip}
+        <CatalogueChip figure={figure} label={plainLabel(label)} tip={tip} focusId={inputId}
           onUse={() => commitSi(want, partner)} />
       );
     })();
@@ -1409,7 +1413,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             Blank flies as 0 — this shoulder weighs nothing.
             {wall > 0 && <> A shoulder’s wall is usually the part’s wall thickness ({wallLabel}).{' '}
               <button type="button" className="finish-all-btn"
-                onClick={() => commit(toDisplay(wall))}>Use {wallLabel}</button>
+                onClick={event => {
+                  handoffFocusAfterCommit(event.currentTarget, () => commit(toDisplay(wall)), () => document.getElementById(inputId));
+                }}>Use {wallLabel}</button>
             </>}
           </p>
         )}
@@ -1490,7 +1496,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                 Catalogue: <strong>{rowName}</strong>
                 {catalogueIsCurrent && !row && ' — not in this browser’s catalogue, so nothing here is compared with it'}
               </span>
-              <button type="button" className="finish-all-btn" onClick={detach}
+              <button type="button" className="finish-all-btn" id={idFor('detach')} onClick={event => {
+                handoffFocusAfterCommit(event.currentTarget, detach, () => document.getElementById(idFor('name')));
+              }}
                 aria-label={`Detach from the catalogue: ${rowName}`}
                 title="Unlink this part from its catalogue row. Every value stays as it is; the part is no longer compared with the catalogue.">
                 Detach
@@ -1512,14 +1520,14 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                 return (
                   <span key={d.key} className="catalogue-diff-item">
                     {words}:{' '}
-                    <CatalogueChip figure={figure} label={words}
+                    <CatalogueChip figure={figure} label={words} focusId={idFor('detach')}
                       tip={catalogueTip(d, figure, d.have === undefined ? 'nothing stated' : fig(d.have))}
                       onUse={() => {
                         if (warning) {
                           showPresetNote(node, warning);
-                        } else {
-                          onPatch(limitCatalogue(d.patch));
+                          return;
                         }
+                        onPatch(limitCatalogue(d.patch));
                       }} />
                   </span>
                 );
@@ -1796,7 +1804,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               onClick={() => onPatch({ color: c })} />
           ))}
           {typeof node['color'] === 'string' && (
-            <button className="file-btn" onClick={() => onPatch({ color: undefined })}>reset</button>
+            <button className="file-btn" onClick={event => {
+              handoffFocusAfterCommit(event.currentTarget, () => onPatch({ color: undefined }), () => document.getElementById(idFor('color')));
+            }}>reset</button>
           )}
         </div>
       </div>}
@@ -1847,6 +1857,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   : undefined}>
                   <input
                     type="checkbox"
+                    id={idFor(f.key)}
                     // `f.dflt` is what an ABSENT key means. Without it a
                     // default-ON flag reads as OFF for every file saved before
                     // the field existed — the box says one thing and the
@@ -1864,7 +1875,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   const want = bdiff.want;
                   const word = (v: unknown) => (f.key === 'filled' ? (v ? 'solid' : 'hollow') : v ? 'on' : 'off');
                   return (
-                    <CatalogueChip figure={word(want)} label={plainLabel(f.label)}
+                    <CatalogueChip figure={word(want)} label={plainLabel(f.label)} focusId={idFor(f.key)}
                       tip={catalogueTip(bdiff, word(want), word(bdiff.have))}
                       onUse={() => onPatch({ [f.key]: want })} />
                   );
@@ -1932,7 +1943,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   const named = (v: unknown) => f.options!.find(([o]) => o === v)?.[1] ?? String(v);
                   const figure = named(sdiff.want);
                   return (
-                    <CatalogueChip figure={figure} label={plainLabel(f.label)}
+                    <CatalogueChip figure={figure} label={plainLabel(f.label)} focusId={idFor(f.key)}
                       tip={catalogueTip(sdiff, figure, named(sdiff.have))}
                       onUse={() => onPatch(limitCatalogue(sdiff.patch))} />
                   );
@@ -2253,10 +2264,12 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               onClick={() => document.getElementById(idFor('mass'))?.focus()}>Go to Mass (as built)</button>
           </p>
           {['overrideMass', 'overrideCGX', 'overrideCD'].some((key) => node[key] != null) && (
-            <button type="button" className="file-btn" onClick={() => onPatch({
-              overrideMass: undefined, overrideCGX: undefined, overrideCD: undefined,
-              overrideSubcomponentsMass: undefined, overrideSubcomponentsCG: undefined, overrideSubcomponentsCD: undefined,
-            })}>Clear stored overrides</button>
+            <button type="button" className="file-btn" onClick={event => {
+              handoffFocusAfterCommit(event.currentTarget, () => onPatch({
+                overrideMass: undefined, overrideCGX: undefined, overrideCD: undefined,
+                overrideSubcomponentsMass: undefined, overrideSubcomponentsCG: undefined, overrideSubcomponentsCD: undefined,
+              }), () => document.getElementById(idFor('mass')));
+            }}>Clear stored overrides</button>
           )}
         </div>
       )}
@@ -2316,7 +2329,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               const have = markerNumber(md.have);
               const figure = want === undefined ? 'computed mass' : fig(want);
               return (
-                <CatalogueChip figure={figure} label="Mass"
+                <CatalogueChip figure={figure} label="Mass" focusId={idFor('overrideMass')}
                   tip={catalogueTip(md, figure, have !== undefined ? fig(have) : String(md.have))}
                   onUse={() => onPatch({ ...limitCatalogue(md.patch), ...statedLaunchMark })} />
               );
@@ -2375,7 +2388,10 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                 <button
                   type="button"
                   className="override-inert-fix"
-                  onClick={() => onPatch({ overrideSubcomponentsCG: true })}
+                  onClick={event => {
+                    handoffFocusAfterCommit(event.currentTarget, () => onPatch({ overrideSubcomponentsCG: true }),
+                      () => document.getElementById(idFor('overrideCGX')));
+                  }}
                 >Use instead of everything inside</button>
               </p>
             )}

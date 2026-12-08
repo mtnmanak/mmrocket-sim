@@ -56,7 +56,12 @@ it('AS3 reads before the paused-session replacement handoff and keeps a failed r
 it('tracks the example read before its first await and releases a failed read', async () => {
   let rejectRead!: (error: Error) => void;
   vi.mocked(examples.loadExampleFile).mockImplementation(() => new Promise((_resolve, reject) => { rejectRead = reject; }));
-  await show(); await click('Three-motor cluster');
+  await show();
+  const example = button('Three-motor cluster');
+  example.focus();
+  await click('Three-motor cluster');
+  expect(example.disabled).toBe(true);
+  expect(document.activeElement === button('Close')).toBe(true);
   expect(pageActivity.importsInProgress()).toBe(1);
   expect(pageActivity.isUntouched()).toBe(false);
   await act(async () => rejectRead(new Error('offline')));

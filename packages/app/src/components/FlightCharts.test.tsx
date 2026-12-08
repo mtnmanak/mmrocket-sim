@@ -72,6 +72,18 @@ it('J6 clears flight-owned errors and ignores an old flight’s pending rejectio
 const labelled = (text: string) =>
   buttons().find((b) => (b.textContent ?? '').includes(text)) as HTMLButtonElement | undefined;
 
+it.each(['Flight data (.csv)', 'Flight data + charts (.xlsx)'])('W4-r24 keeps focus in Flight plots while %s re-flies', async label => {
+  let fail!: (error: Error) => void;
+  mount(() => new Promise((_resolve, reject) => { fail = reject; }));
+  const action = labelled(label)!;
+  action.focus();
+  act(() => action.click());
+  expect(action.disabled).toBe(true);
+  expect(document.activeElement).toBe(host.querySelector('h2'));
+  await act(async () => fail(new Error('Test re-flight stopped')));
+  expect(action.disabled).toBe(false);
+});
+
 it.each(['Flight data (.csv)', 'Flight data + charts (.xlsx)'])('O1 keeps the %s fallback with the design that requested it', async label => {
   let finish!: (result: FlightResult) => void;
   const recording = new Promise<FlightResult>(resolve => { finish = resolve; });

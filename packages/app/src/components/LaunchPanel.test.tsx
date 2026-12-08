@@ -1009,7 +1009,7 @@ describe('applied weather in the Launch panel', () => {
     act(() => root.render(<PrefsProvider><AppliedWeather /></PrefsProvider>));
     const target = [...host.querySelectorAll('label')].find(label => label.textContent?.startsWith('Site altitude'))!.control;
     const button = [...host.querySelectorAll<HTMLButtonElement>('[data-weather="strip"] button')].find(b => b.textContent === action)!;
-    act(() => { button.focus(); button.click(); });
+    act(() => button.click());
     expect(host.querySelector('[data-weather="strip"]')).toBeNull();
     expect(document.activeElement).toBe(target);
   });
@@ -1024,7 +1024,7 @@ describe('applied weather in the Launch panel', () => {
     act(() => root.render(<PrefsProvider><AppliedWeather /></PrefsProvider>));
     const target = host.querySelector<HTMLInputElement>(`[data-launch-field="${action === 'clear' ? 'launchAltitudeM' : 'windStdDev'}"] input`)!;
     const button = [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.startsWith(action === 'clear' ? 'Clear both' : 'Estimate from forecast gust'))!;
-    act(() => { button.focus(); button.click(); });
+    act(() => button.click());
     expect(button.isConnected).toBe(false);
     expect(document.activeElement).toBe(target);
   });

@@ -561,6 +561,28 @@ describe('Show charts and the flight-data download, while a Launch holds the eng
     }
   }, 30000);
 
+  it('W4-r24 returns focus to Results when saved-flight replay fails after the button loses focus', async () => {
+    let host = await mountApp();
+    await waitFor(starterStored, 'the starter motor to be autosaved');
+    await launch(host);
+    await waitFor(() => runs() === 1, 'the flight to be saved');
+    await unmountAll();
+    host = await mountApp();
+    await openTab(host, 'Results');
+    await waitFor(() => hasButton(host, '📈 Show the last saved flight'), 'the saved flight to be available');
+    const action = button(host, '📈 Show the last saved flight');
+    vi.mocked(reflyRun).mockImplementationOnce(() => {
+      action.blur();
+      throw new Error('Test saved replay failed');
+    });
+    action.focus();
+    await act(async () => action.click());
+    await waitFor(() => (host.textContent ?? '').includes('Test saved replay failed'), 'the replay error');
+    expect(reflyRun).toHaveBeenCalledOnce();
+    expect(hasHeading(host, 'Flight plots')).toBe(false);
+    expect(document.activeElement).toBe(host.querySelector('main.results-column'));
+  }, 30000);
+
   it('and so do the Results panels’ own Show-charts buttons', async () => {
     let host = await mountApp();
     await waitFor(starterStored, 'the starter motor to be autosaved');

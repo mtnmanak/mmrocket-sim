@@ -2715,7 +2715,10 @@ describe('lane H regressions', () => {
     expect(receipt.textContent).toContain('Caution:');
     expect(receipt.getAttribute('role')).toBe('status');
     if (warning === 'fallback') expect(receipt.textContent).toContain("your browser's download folder instead");
-    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Dismiss earlier save note"]')!.click(); });
+    const dismiss = host.querySelector<HTMLButtonElement>('[aria-label="Dismiss earlier save note"]')!;
+    dismiss.focus();
+    await act(async () => { dismiss.click(); });
+    expect(document.activeElement === button(host, 'Save As / Export')).toBe(true);
     expect(host.querySelector('.earlier-save-note')).toBe(status);
     expect(status!.textContent).toBe('');
   }, 30000);
@@ -2874,6 +2877,19 @@ describe('lane H regressions', () => {
     await waitFor(() => shownName(host) === (replace === 'New' ? 'New Rocket' : 'Linked'), 'replacement');
     expect(host.querySelector('.recent-storage-note')).toBe(recentRegion);
     expect(recentRegion?.textContent).toBe('');
+  }, 30000);
+
+  it('W4-r24 keeps focus in the header when the Recent caution is dismissed', async () => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    vi.mocked(recentDesigns.rememberRecentDesign).mockResolvedValue('The file could not be kept in Recent.');
+    await saveAs(host, 'Save .ork');
+    await waitFor(() => !!host.querySelector('[aria-label="Dismiss recent storage note"]'), 'Recent caution');
+    const dismiss = host.querySelector<HTMLButtonElement>('[aria-label="Dismiss recent storage note"]')!;
+    dismiss.focus();
+    await act(async () => dismiss.click());
+    expect(dismiss.isConnected).toBe(false);
+    expect(document.activeElement === button(host, 'Recent…')).toBe(true);
   }, 30000);
 
   it('S2-g2 keeps import cautions when an autosave recovery picker settles late', async () => {
@@ -4845,11 +4861,14 @@ describe('only a full-fidelity save clears the unsaved-work guard', () => {
     expect(host.querySelector('.notice-bar')?.textContent ?? '').not.toContain('Save .ork failed');
     expect(host.querySelector('.notice-announce[role="alert"]')!.textContent).toContain('Save .ork failed');
     // Its × is the one dismissal.
+    const dismiss = host.querySelector<HTMLButtonElement>('[aria-label="Dismiss failed save or export"]')!;
+    dismiss.focus();
     await act(async () => {
-      (host.querySelector('[aria-label="Dismiss failed save or export"]') as HTMLButtonElement).click();
+      dismiss.click();
     });
     expect(host.querySelector('.file-operation-note')).toBeNull();
     expect(host.querySelector('.notice-bar')?.textContent ?? '').not.toContain('Save .ork failed');
+    expect(document.activeElement === button(host, 'Save As / Export')).toBe(true);
   }, 30000);
 
   it('every Save As / Export entry but Save .ork — the share link among them — leaves the design unsaved', async () => {

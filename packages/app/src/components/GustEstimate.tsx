@@ -2,6 +2,7 @@ import { noticeQuantity } from '../prefs/units.js';
 import { Note } from './Note.js';
 import { editProfileSurface } from '../services/windProfile.js';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { GUST_CONVECTIVE_INTENSITY, GUST_PEAK_FACTOR, sigmaFromGust } from '../services/gustSigma.js';
 import type { LaunchConditions } from './LaunchPanel.js';
@@ -41,15 +42,10 @@ export function GustEstimate({ value, onChange, onEstimate, forecastWind, estima
 }) {
   const { prefs } = usePrefs();
   const lineId = `${useId()}-gust`;
-  const returnFocus = useRef<HTMLInputElement | null>(null);
   const [localReceipt, setLocalReceipt] = useState<{
     identity?: object; meanMs: number; gustMs: number; sigmaMs: number;
   } | null>(null);
   const settledSigma = useRef(value.windStdDev);
-  useLayoutEffect(() => {
-    returnFocus.current?.focus();
-    returnFocus.current = null;
-  });
   useLayoutEffect(() => {
     const previous = settledSigma.current;
     settledSigma.current = value.windStdDev;
@@ -99,10 +95,13 @@ export function GustEstimate({ value, onChange, onEstimate, forecastWind, estima
         <button type="button" className="file-btn" aria-describedby={`${lineId}-text`}
           title={`Works out σ from the ${source}’s gust and average wind. Nothing changes until you click.`}
           onClick={e => {
-            returnFocus.current = e.currentTarget.closest('.field-grid')?.querySelector<HTMLInputElement>('[data-launch-field="windStdDev"] input') ?? null;
-            setLocalReceipt({ identity: forecastIdentity, meanMs: forecastWind.meanMs, gustMs: forecastWind.gustMs, sigmaMs: est.sigmaMs });
-            if (onEstimate) onEstimate(est.sigmaMs);
-            else onChange(editProfileSurface(value, { ...value, windStdDev: est.sigmaMs }));
+            const fields = e.currentTarget.closest('.field-grid');
+            flushSync(() => {
+              setLocalReceipt({ identity: forecastIdentity, meanMs: forecastWind.meanMs, gustMs: forecastWind.gustMs, sigmaMs: est.sigmaMs });
+              if (onEstimate) onEstimate(est.sigmaMs);
+              else onChange(editProfileSurface(value, { ...value, windStdDev: est.sigmaMs }));
+            });
+            fields?.querySelector<HTMLInputElement>('[data-launch-field="windStdDev"] input')?.focus();
           }}>
           Estimate from {source} gust
         </button>

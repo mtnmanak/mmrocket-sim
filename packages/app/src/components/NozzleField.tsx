@@ -9,6 +9,7 @@ import { equivalentExitDiameterM, motorNozzleKey } from '../services/nozzleFollo
 import { exMotorRevision, subscribeExMotors } from '../services/exMotors.js';
 import { NumField } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
+import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { MAX_DIMENSION_M } from '../tree/schema.js';
 
 /**
@@ -231,7 +232,9 @@ export function NozzleField({
               say "Use Klima's" for a figure from the user's own .rse while the
               sentence said the file (audit 2026-09-22). */}
           <button className="file-btn" style={{ marginLeft: 4 }}
-            onClick={() => onCommit(null)}>
+            onClick={event => {
+              handoffFocusAfterCommit(event.currentTarget, () => onCommit(null), () => document.getElementById(inputId));
+            }}>
             {hasUnlitMotors ? `Use automatic${automatic === null ? '' : ` (${ui(automatic)})`}`
               : `Use ${clustered ? 'equivalent' : measured ? 'measured' : `${fromFile ? 'the file' : maker}’s`} ${ui(published)}`}
           </button>

@@ -2,6 +2,7 @@ import { pageActivity } from '../services/pageActivity.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Modal } from './Modal.js';
 import { Note } from './Note.js';
+import { handoffFocus } from './useFocusHandoff.js';
 import { clearRecentDesigns, listRecentDesigns, recentDesignFile, type RecentDesign } from '../services/recentDesigns.js';
 
 export function RecentDesignsDialog({ onOpen, onClose }: {
@@ -12,6 +13,7 @@ export function RecentDesignsDialog({ onOpen, onClose }: {
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [confirmClear, setConfirmClear] = useState(false);
+  const closeButton = useRef<HTMLButtonElement>(null);
   // C-A2 review finding 1: a cancelled read must never replace later work.
   const openOperation = useRef(0);
   const onOpenRef = useRef(onOpen);
@@ -66,14 +68,18 @@ export function RecentDesignsDialog({ onOpen, onClose }: {
       {!busy && !error && entries.length === 0 ? <p>No recent designs. Open or save a design file to keep a copy here.</p> : null}
     </div>
     <ul className="recent-design-list">{entries.map(e => <li key={e.name}>
-      <button className="file-btn" disabled={busy} onClick={() => { void open(e); }}>
+      <button className="file-btn" disabled={busy} onClick={event => {
+        handoffFocus(event.currentTarget, closeButton.current);
+        void open(e);
+      }}>
         <span>{e.name}</span>
         <small>{new Date(e.openedAt).toLocaleString()} · {(e.size / 1024).toFixed(1)} KiB</small>
       </button>
     </li>)}</ul>
     <div className="modal-actions">
-      <button className="file-btn" onClick={close}>Close</button>
-      {error ? <button className="file-btn" disabled={busy} onClick={() => {
+      <button ref={closeButton} className="file-btn" onClick={close}>Close</button>
+      {error ? <button className="file-btn" disabled={busy} onClick={event => {
+        handoffFocus(event.currentTarget, closeButton.current);
         setError(null); setBusy(true); setRetry(r => r + 1);
       }}>Retry</button> : null}
       <button className="file-btn" disabled={busy || entries.length === 0} onClick={() => setConfirmClear(true)}>Clear recent</button>

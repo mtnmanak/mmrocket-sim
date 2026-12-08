@@ -2,6 +2,7 @@ import { useId, useRef, useState } from 'react';
 import type { FlightTree } from '../model/design.js';
 import { cleanDesignProvenance, PROVENANCE_FIELDS, validRevisionDate } from '../services/designProvenance.js';
 import { Note } from './Note.js';
+import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 
 function today(): string {
   const d = new Date();
@@ -15,6 +16,7 @@ export function DesignNotesPanel({ tree, onChange, onAddRevision }: {
 }) {
   const id = useId();
   const dateInput = useRef<HTMLInputElement>(null);
+  const noteInput = useRef<HTMLTextAreaElement>(null);
   const p = tree.provenance ?? {};
   const [date, setDate] = useState(today);
   const [text, setText] = useState('');
@@ -26,14 +28,16 @@ export function DesignNotesPanel({ tree, onChange, onAddRevision }: {
     else delete next.provenance;
     onChange(next);
   };
-  const add = () => {
+  const add = (from: HTMLButtonElement) => {
     if (!text.trim()) return;
     if (!validRevisionDate(date)) {
       setDateError(true); dateInput.current?.focus(); return;
     }
     // An entry is one discrete undo step, separate from typing its draft.
-    onAddRevision({ ...tree, provenance: { ...p, revisions: [...(p.revisions ?? []), { date, text }] } });
-    setText(''); setDateError(false);
+    handoffFocusAfterCommit(from, () => {
+      onAddRevision({ ...tree, provenance: { ...p, revisions: [...(p.revisions ?? []), { date, text }] } });
+      setText(''); setDateError(false);
+    }, () => noteInput.current);
   };
   return <details className="design-notes">
     <summary>Design notes</summary>
@@ -70,9 +74,9 @@ export function DesignNotesPanel({ tree, onChange, onAddRevision }: {
       </div>
       <div className="field">
         <label htmlFor={`${id}-note`}>Revision note</label>
-        <textarea id={`${id}-note`} aria-label="Revision note" rows={rows(text)} value={text} onChange={e => setText(e.target.value)} />
+        <textarea ref={noteInput} id={`${id}-note`} aria-label="Revision note" rows={rows(text)} value={text} onChange={e => setText(e.target.value)} />
       </div>
-      <button type="button" className="file-btn" disabled={!text.trim()} onClick={add}>Add revision</button>
+      <button type="button" className="file-btn" disabled={!text.trim()} onClick={e => add(e.currentTarget)}>Add revision</button>
       <Note tier="information" as="p">Save .ork to keep these notes. Designer, Kit name, Design comments and Revision use desktop OpenRocket's fields.
         Kit manufacturer, Kit part number and the dated revision log are kept by the app; desktop OpenRocket does not keep them when saving again.
         Saving .rkt loses design notes. Saving .CDX1 writes the rocket name and Design comments in one field and loses the other design notes.</Note>

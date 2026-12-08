@@ -125,10 +125,12 @@ describe('the conflict marker in the property panel — tier (b), the ≠ chip',
       presetManufacturer: TUBE.manufacturer, presetPartNo: TUBE.partNo, overrideMass: 0.04008 });
     const use = byLabel('Use catalogue value 40 g for Mass');
     expect(use).toBeDefined();
+    use!.focus();
     click(use!);
     expect(current.overrideMass).toBeCloseTo(0.04, 12);
     expect(patches.at(-1)).toEqual({ overrideMass: 0.04 });
     expect(useButtons().some(b => b.getAttribute('aria-label')?.endsWith('for Mass'))).toBe(false);
+    expect(document.activeElement).toBe(host.querySelector('input[aria-label="Mass override"]'));
   });
   it('J5-M r3 clamps a rescaled catalogue cluster total to the stated mass limit', async () => {
     const row: Preset = { ...TUBE, mass: MAX_STATED_MASS_KG / 2 };
@@ -234,9 +236,12 @@ describe('the conflict marker in the property panel — tier (b), the ≠ chip',
     expect(host.querySelector('.catalogue-line')?.textContent).toContain('Test Chutes TC-36');
   });
 
-  it('"use" writes the catalogue value through the typed path, and it persists', async () => {
+  it('W4-r24 "use" writes and displays the catalogue value before the next keyboard step', async () => {
     await show(linkedChute({ lineCount: 6 }));
-    click(byLabel('Use catalogue value 12 for Line count')!);
+    const use = byLabel('Use catalogue value 12 for Line count')!;
+    const input = use.closest('.field')!.querySelector('input')!;
+    use.focus();
+    click(use);
     // ONE edit through onPatch — the same commit a typed 12 makes, so one undo
     // takes it back — and it carries the field alone.
     expect(patches).toEqual([{ lineCount: 12 }]);
@@ -244,14 +249,49 @@ describe('the conflict marker in the property panel — tier (b), the ≠ chip',
     expect(current['presetPartNo']).toBe('TC-36'); // the link stays
     expect(useButtons()).toHaveLength(0);
     expect(host.textContent).not.toContain('≠');
+    expect(document.activeElement).toBe(input);
+    expect.soft(input.value).toBe('12');
+    act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); });
+    expect(patches).toEqual([{ lineCount: 12 }, { lineCount: 13 }]);
   });
 
-  it('"use" is held to the limits table, exactly as typing the figure is', async () => {
+  it.each([
+    ['solid', 'filled', 'input[type="checkbox"]'],
+    ['shape', 'shape', 'select[aria-label="Shape"]'],
+  ] as const)('W4-r24 returns the %s catalogue action to its field', async (label, key, selector) => {
+    const row: Preset = { kind: 'NoseCone', manufacturer: 'Test', partNo: 'Focus', description: '',
+      filled: true, shape: 'CONICAL', length: 0.08, outsideDiameter: 0.04 };
+    loadPresets.mockResolvedValue([row]);
+    await show({ type: 'nosecone', id: 'nose', ...presetPatch('nosecone', row), filled: false, shape: 'ogive' });
+    const action = useButtons().find(b => b.getAttribute('aria-label')?.toLowerCase().endsWith(`for ${label}`))!;
+    const input = action.closest('.field')!.querySelector(selector);
+    expect(input).not.toBeNull();
+    action.focus();
+    click(action);
+    expect(current[key]).toBe(key === 'shape' ? 'conical' : true);
+    expect(action.isConnected).toBe(false);
+    expect(document.activeElement === input).toBe(true);
+  });
+
+  it('W4-r24 returns the material catalogue action to its select', async () => {
+    await show(linkedChute({ surfaceMaterialName: 'Silk', surfaceDensity: 0.04 }));
+    const action = useButtons().find(b => b.getAttribute('aria-label')?.endsWith('for Canopy material'))!;
+    const select = host.querySelector('select[aria-label="Canopy material"]');
+    action.focus();
+    click(action);
+    expect(action.isConnected).toBe(false);
+    expect(document.activeElement === select).toBe(true);
+  });
+
+  it('W4-r24 "use" is held to the limits table and a surviving chip keeps focus', async () => {
     await show(linkedChute({ lineCount: 6 }, OVERLINED));
-    click(byLabel('Use catalogue value 300 for Line count')!);
+    const use = byLabel('Use catalogue value 300 for Line count')!;
+    use.focus();
+    click(use);
     expect(patches).toEqual([{ lineCount: 256 }]);
     // Still not the catalogue's figure, so the marker honestly stays.
     expect(byLabel('Use catalogue value 300 for Line count')).toBeTruthy();
+    expect(document.activeElement).toBe(use);
   });
 
   it('the canopy pair is taken whole, from either half’s chip', async () => {
@@ -306,12 +346,15 @@ describe('the conflict marker in the property panel — tier (b), the ≠ chip',
     const line = host.querySelector('.catalogue-line')!;
     const use = [...line.querySelectorAll('button')].find((b) => /^Use catalogue/.test(b.getAttribute('aria-label')!))!;
     expect(use.getAttribute('aria-label')).toBe('Use catalogue value 98.5 mm for outer diameter');
+    const detachButton = detach();
+    use.focus();
     click(use);
     expect(patches).toEqual([{ outerRadius: 0.04925 }]);
     expect(useButtons()).toHaveLength(0);
+    expect(document.activeElement).toBe(detachButton);
   });
 
-  it.each([true, false])('guards use of a disputed ring diameter only for bundled rows (bundled: %s)', async bundled => {
+  it.each([true, false])('W4-r24 guards use of a disputed ring diameter only for bundled rows (bundled: %s)', async bundled => {
     const real = await vi.importActual<typeof import('../services/presets.js')>('../services/presets.js');
     const shipped = (await real.loadBundledPresets()).find(p => p.kind === 'CenteringRing'
       && p.manufacturer === 'Rocketarium' && p.partNo === 'CR5055-F')!;
@@ -321,6 +364,7 @@ describe('the conflict marker in the property panel — tier (b), the ≠ chip',
     await show({ type: 'centeringring', id: 'ring', ...presetPatch('centeringring', ring), outerRadius });
     const use = useButtons().find(b => b.getAttribute('aria-label')?.endsWith('for outer diameter'))!;
     expect(use).toBeDefined();
+    use.focus();
     click(use);
     const caution = host.querySelector('[role="status"].message-caution')?.textContent;
     if (bundled) {
@@ -329,6 +373,7 @@ describe('the conflict marker in the property panel — tier (b), the ≠ chip',
       expect(caution).toContain('The description says 32.59 mm');
       expect(caution).toContain('the catalogue lists 31.45 mm');
       expect(caution).toContain('Measure the actual ring before cutting or printing.');
+      expect(document.activeElement).toBe(use);
     } else {
       expect(patches).toEqual([{ outerRadius: 0.0314452 / 2 }]);
       expect(caution).toBeUndefined();
@@ -347,7 +392,10 @@ describe('the conflict marker in the property panel — tier (c), the Catalogue 
   it('Detach removes the link and its markers through one edit, and says what it did', async () => {
     await show(linkedChute({ lineCount: 6 }));
     expect(useButtons()).toHaveLength(1);
-    click(detach()!);
+    const action = detach()!;
+    action.focus();
+    click(action);
+    expect(document.activeElement).toBe(host.querySelector('[aria-label="Component name"]'));
     // Strict: an `undefined` entry is the edit (updateNode spreads the patch),
     // and a plain toEqual would pass an empty patch that removed nothing.
     expect(patches).toStrictEqual([detachPatch()]);

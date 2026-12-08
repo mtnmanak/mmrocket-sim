@@ -347,7 +347,7 @@ it('RES-1c Batch window exports Status against the same provenance key as Saved 
   }
 }, 30000);
 
-it('O2 keeps both Batch fallback filenames when the writes finish after close', async () => {
+it.each(['header', 'Fly'] as const)('O2 keeps both Batch fallback filenames after close and returns focus to %s', async destination => {
   prefs(CLASSIC);
   const tree = { ...defaultTree(), name: 'Batch receipts' };
   localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: {}, launch: DEFAULT_CONDITIONS,
@@ -388,6 +388,14 @@ it('O2 keeps both Batch fallback filenames when the writes finish after close', 
     expect([...pending.keys()]).toEqual([csv, xlsx]);
     await clickDialog('✕ Close');
     expect(host.querySelector(dialogSelector)).toBeNull();
+    const exportButton = host.querySelector<HTMLButtonElement>('.file-menu-wrap > button')!;
+    const fly = host.querySelector<HTMLButtonElement>('.workspace-tabs .tab-fly')!;
+    if (destination === 'Fly') {
+      await act(async () => fly.click());
+      expect(fly.getAttribute('aria-current')).toBe('page');
+      // Model the browser refusing focus on the header hidden by phone Fly CSS.
+      vi.spyOn(exportButton, 'focus').mockImplementation(() => {});
+    }
     const receipt = () => host.querySelector('.export-download-note');
     await act(async () => pending.get(csv)!(new Error('CSV disk full')));
     expect(receipt()?.textContent).toContain(csv);
@@ -395,8 +403,11 @@ it('O2 keeps both Batch fallback filenames when the writes finish after close', 
     expect(download).toHaveBeenCalledTimes(2);
     expect(receipt()?.textContent).toContain(xlsx);
     expect(receipt()?.textContent).toContain(csv);
-    await act(async () => receipt()!.querySelector('button')!.click());
+    const dismiss = receipt()!.querySelector('button')!;
+    dismiss.focus();
+    await act(async () => dismiss.click());
     expect(receipt()?.classList.contains('sr-only')).toBe(true);
+    expect(document.activeElement === (destination === 'Fly' ? fly : exportButton)).toBe(true);
     expect(receipt()?.textContent).not.toContain(csv);
     expect(receipt()?.textContent).not.toContain(xlsx);
   } finally {

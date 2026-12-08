@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { NozzleField } from './NozzleField.js';
@@ -284,13 +284,35 @@ describe('NozzleField with shipped catalogue data', () => {
       expect(text()).toMatch(/Yours is kept/);
     });
 
-    it('offers a one-click accept that clears to automatic', async () => {
-      await renderCatalogue({ exitDiameterM: 2 * aeroTech.exitDiameterM });
+    it('W4-r24 clears to automatic before focusing the nozzle field and stepping from the published exit', async () => {
+      const publishedExitM = 0.01;
+      const entry: NozzleEntry = { motorId: 'fixture-exit', designation: 'Fixture', manufacturer: 'AeroTech',
+        drawings: [], exitSource: 'assembly-description', exitDiameterM: publishedExitM, confidence: 'high' };
+      const motors = [{ motorId: entry.motorId, count: 1 }];
+      const nozzleFor: typeof nozzleForMotorId = async () => entry;
+      function Probe() {
+        const [exitDiameterM, setExitDiameterM] = useState<number | null>(0.02);
+        return <NozzleField stageName="Sustainer" motors={motors} motorLabel={entry.designation}
+          nozzleFor={nozzleFor} exitDiameterM={exitDiameterM} onCommit={value => {
+            committed.push(value);
+            setExitDiameterM(value);
+          }} />;
+      }
+      act(() => root.render(<PrefsProvider><Probe /></PrefsProvider>));
+      await flush();
       const btn = [...host.querySelectorAll('button')]
         .find((b) => /Use AeroTech/.test(b.textContent ?? ''));
       expect(btn, 'the accept button').toBeTruthy();
-      act(() => { btn!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+      act(() => { btn!.focus(); btn!.click(); });
       expect(committed).toEqual([null]);
+      expect(btn!.isConnected).toBe(false);
+      const input = host.querySelector('input')!;
+      expect(document.activeElement).toBe(input);
+      expect.soft(input.value).toBe('');
+      // Let the lookup settle for automatic mode before stepping from its figure.
+      await flush();
+      act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); });
+      expect(committed.at(-1)).toBeCloseTo(publishedExitM + 0.0005, 9);
     });
 
     it('treats a display round-trip as agreement, not disagreement', async () => {

@@ -3,6 +3,7 @@ import { strFromU8, strToU8, zipSync } from 'fflate';
 import { Modal } from './Modal.js';
 import { Note } from './Note.js';
 import { WeatherCredit } from './WeatherCredit.js';
+import { handoffFocus, handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { formatRunLabel, describeRunChanges } from '../services/simReport.js';
 import { flightDataBundleContents, flightDataBundleFiles, flightDataBundleLongitudeComparison, flightDataBundleWeatherCredit, type FlightDataBundleInput } from '../services/flightDataBundle.js';
 import { readDecimal, uiToSi } from '../prefs/units.js';
@@ -38,6 +39,7 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
   const [status, setStatus] = useState('');
   const readId = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const saving = useRef(false);
   const firstInvalid = useRef<HTMLInputElement | null>(null);
   const weatherCredit = flightDataBundleWeatherCredit(source);
@@ -69,7 +71,7 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
     { label: `As-flown liftoff mass, motor in (${units.mass})`, value: mass, set: setMass,
       invalid: invalid(mass) || !Number.isFinite(inSi('mass', mass) ?? 0) },
   ];
-  const download = async () => {
+  const download = async (form: HTMLFormElement) => {
     if (saving.current || reading) return;
     setError(''); setStatus('');
     if (fields.some(f => f.invalid)) {
@@ -79,6 +81,10 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
     }
     if (!preview.files) { setError(preview.error); firstInvalid.current?.focus(); return; }
     const receiveOutside = captureExportDownloadFallback();
+    const active = document.activeElement;
+    if (active && form.contains(active) && (active.matches('button[type="submit"]') || active.closest('fieldset'))) {
+      handoffFocus(active, closeButton.current);
+    }
     saving.current = true; setBusy(true);
     try {
       // Zip exactly the contents being previewed, including this manifest.
@@ -113,7 +119,7 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
         : 'Launch settings and weather were not recorded with this older run. Their bundle entry is null; current settings remain in the current design file.'}
         {' '}{source.result ? 'Available per-step data may be sampled.' : 'Only the saved summary is available; raw time series are not saved in run history.'}</p>
       {weatherCredit.openMeteo && <p><WeatherCredit geoNames={includeCoordinates && weatherCredit.geoNames} /></p>}
-      <form noValidate onSubmit={e => { e.preventDefault(); void download(); }}>
+      <form noValidate onSubmit={e => { e.preventDefault(); void download(e.currentTarget); }}>
         <fieldset disabled={busy}>
           <legend>What you measured (optional)</legend>
           <p>Leave unknown values blank. These values do not change the design or simulation.</p>
@@ -131,6 +137,7 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
             setAttachment(undefined); setError('');
             if (!file) return;
             if (file.size > MAX_ATTACHMENT_BYTES) { setError('Choose a data-log file no larger than 25 MiB.'); input.value = ''; return; }
+            handoffFocus(input, closeButton.current);
             setReading(true);
             try {
               const bytes = new Uint8Array(await file.arrayBuffer());
@@ -143,7 +150,13 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
           })(); }} /></label>
           <p role="status" className={reading ? undefined : 'sr-only'}>{reading ? 'Reading the data-log file…' : ''}</p>
           {attachment && <p>{attachment.name} ({attachment.bytes.byteLength} bytes) <button type="button" className="file-btn"
-            onClick={() => { ++readId.current; setAttachment(undefined); if (fileInput.current) fileInput.current.value = ''; }}>Leave out attachment</button></p>}
+            onClick={event => {
+              handoffFocusAfterCommit(event.currentTarget, () => {
+                ++readId.current;
+                setAttachment(undefined);
+                if (fileInput.current) fileInput.current.value = '';
+              }, () => fileInput.current);
+            }}>Leave out attachment</button></p>}
           <label className="bundle-coordinate-choice"><input type="checkbox" checked={includeCoordinates}
             onChange={e => setIncludeCoordinates(e.target.checked)} /> Include launch site coordinates</label>
           <p>{includeCoordinates ? 'Latitude and longitude are included in the design, recorded launch/weather data and available flight series.'
@@ -164,7 +177,7 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
         <div className="bundle-alert" role="alert">{error && <Note tier="information" as="p">{error}</Note>}</div>
         <p role="status">{status}</p>
         <div className="modal-actions">
-          <button type="button" className="file-btn" onClick={onClose}>Close</button>
+          <button ref={closeButton} type="button" className="file-btn" onClick={onClose}>Close</button>
           <button type="submit" className="file-btn file-btn-primary" disabled={busy || reading} aria-busy={busy}>Download ZIP</button>
         </div>
       </form>

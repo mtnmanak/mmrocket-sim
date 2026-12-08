@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
@@ -109,6 +109,25 @@ it('S4a-b1 names the known zero-clearance obstruction and keeps Estimate disable
 });
 
 describe('K15 transition shoulder thickness controls', () => {
+  it.each(['fore', 'aft'])('W4-r24 focuses the %s shoulder field after taking the wall thickness', side => {
+    const key = `${side}Shoulder`;
+    const node: ComponentNode = { type: 'transition', id: 'tr', thickness: 0.002,
+      [`${key}Length`]: 0.02, [`${key}Radius`]: 0.01 };
+    function Probe() {
+      const [current, setCurrent] = useState(node);
+      return <PropertyPanel tree={stageOf([current])} node={current}
+        onPatch={patch => setCurrent(previous => ({ ...previous, ...patch }))} />;
+    }
+    act(() => root.render(<PrefsProvider><Probe /></PrefsProvider>));
+    const input = host.querySelector<HTMLInputElement>(`input[id$="-${key}Thickness"]`)!;
+    const use = [...input.closest('.field')!.querySelectorAll('button')].find(b => b.textContent?.startsWith('Use '))!;
+    use.focus();
+    act(() => use.click());
+    expect(use.isConnected).toBe(false);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe('2');
+  });
+
   it.each(['fore', 'aft'])('renders and edits the %s wall in mm with a zero default', (side) => {
     const tree = stageOf([{ type: 'transition', id: 'tr', length: 0.08, foreRadius: 0.025, aftRadius: 0.015 }]);
     render(tree, find(tree, 'tr'));

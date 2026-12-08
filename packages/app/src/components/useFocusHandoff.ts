@@ -1,8 +1,31 @@
 import { useLayoutEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 /** Move focus from an action that is about to disappear or become disabled. */
-export function handoffFocus(from: HTMLElement, to: HTMLElement | null | undefined): void {
-  if (document.activeElement === from) to?.focus();
+export function handoffFocus(from: Element, ...destinations: (HTMLElement | SVGElement | null | undefined)[]): void {
+  if (document.activeElement !== from) return;
+  for (const destination of destinations) {
+    if (!destination) continue;
+    destination.focus();
+    if (document.activeElement === destination) return;
+  }
+}
+
+/** Let a field's focus handler read the value rendered by the edit. */
+export function handoffFocusAfterCommit(
+  from: Element | null,
+  commit: () => void,
+  destination: () => HTMLElement | null | undefined,
+): void {
+  if (!from || document.activeElement !== from) {
+    commit();
+    return;
+  }
+  flushSync(commit);
+  const active = document.activeElement;
+  if ((!from.isConnected || from.matches(':disabled')) && (active === from || active === document.body)) {
+    destination()?.focus();
+  }
 }
 
 /**

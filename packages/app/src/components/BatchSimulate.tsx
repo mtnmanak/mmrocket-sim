@@ -317,9 +317,15 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const stopButton = useRef<HTMLButtonElement>(null);
   const simulateButton = useRef<HTMLButtonElement>(null);
   const resultsRegion = useRef<HTMLDivElement>(null);
+  const moveFocusToStop = useRef(false);
   const restoreStopFocus = useRef(false);
   useLayoutEffect(() => {
-    if (running || !restoreStopFocus.current) return;
+    if (running) {
+      if (moveFocusToStop.current) handoffFocus(document.body, stopButton.current);
+      moveFocusToStop.current = false;
+      return;
+    }
+    if (!restoreStopFocus.current) return;
     restoreStopFocus.current = false;
     if (document.activeElement === document.body) (resultsRegion.current ?? simulateButton.current)?.focus();
   }, [running]);
@@ -426,8 +432,9 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const toggle = <T,>(list: T[], v: T): T[] =>
     list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
 
-  const start = async () => {
+  const start = async (from: HTMLButtonElement) => {
     if (runningRef.current || refusal !== null || candidates.length === 0) return;
+    moveFocusToStop.current = document.activeElement === from;
     runningRef.current = true;
     setRunning(true);
     setFinished(null);
@@ -927,7 +934,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
           ) : (
             <div className="batch-launch-group">
             <button ref={simulateButton} aria-describedby={overrideSummary ? 'launch-override-batch' : undefined} className="launch-btn" style={{ width: 'auto', marginTop: 0, padding: '6px 16px' }}
-              onClick={() => {
+              onClick={event => {
                 // Past the cap there is nothing to start or to confirm.
                 if (refusal) return;
                 // Only the separate Run anyway action may authorize a large sweep.
@@ -936,7 +943,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                   return;
                 }
                 setConfirmedSweep(null);
-                void start();
+                void start(event.currentTarget);
               }}
               disabled={candidates.length === 0 || refusal !== null}>
               <Icon name="rocket" /> {batchButtonLabel({
@@ -1195,9 +1202,9 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
         <div className="modal-actions">
           <button className="file-btn" onClick={() => setConfirmedSweep(null)}>Cancel</button>
           <div className="batch-launch-group">
-          <button aria-describedby={overrideSummary ? 'launch-override-batch-confirm' : undefined} className="file-btn file-btn-primary" onClick={() => {
+          <button aria-describedby={overrideSummary ? 'launch-override-batch-confirm' : undefined} className="file-btn file-btn-primary" onClick={event => {
             setConfirmedSweep(null);
-            void start();
+            void start(event.currentTarget);
           }}>Run anyway</button>
           <LaunchOverrideWarning id="launch-override-batch-confirm" summary={overrideSummary} onShow={onShowOverride} />
           </div>

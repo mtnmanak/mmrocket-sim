@@ -356,12 +356,18 @@ describe('the batch dialog', () => {
     expect(modal()).not.toBeNull();
     await click(primary());
     expect(sweep).not.toHaveBeenCalled();
-    await click(action('Run anyway'));
+    let finish!: () => void;
+    sweep.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ rows: [], stopped: false }); }));
+    const proceed = action('Run anyway');
+    proceed.focus();
+    await click(proceed);
     expect(modal()).toBeNull();
+    expect(document.activeElement === [...host.querySelectorAll('button')].find(b => b.textContent === 'Stop')).toBe(true);
     expect(sweep).toHaveBeenCalledOnce();
     const input = sweep.mock.calls[0]![0];
     expect(batchFlightCount(input.candidates.length, input.splits!.map(split => split.mountIds.length)))
       .toBe(37820);
+    await act(async () => finish());
   });
 
   it('refuses a sweep past the cap — says why and how to narrow it, and never starts it', () => {
@@ -501,6 +507,6 @@ describe('the running-sweep guards are actually wired up', () => {
   it('the second ask starts the sweep on the second click', () => {
     expect(src).toContain('if ((runAnyway || !armed) && totalFlights > BATCH_CONFIRM_ABOVE_FLIGHTS)');
     expect(src).toContain('setConfirmedSweep(sweepIdentity);\n                  return;');
-    expect(src).toContain('setConfirmedSweep(null);\n                void start();');
+    expect(src).toContain('setConfirmedSweep(null);\n                void start(event.currentTarget);');
   });
 });

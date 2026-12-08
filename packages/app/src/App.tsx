@@ -69,6 +69,7 @@ import { limitPatch } from './tree/sanitize.js';
 import { MotorPicker } from './components/MotorPicker.js';
 import { pluggedMotorPickAdvice, zeroDelayRecoveryAdvice } from './services/flightAdvisories.js';
 import { openModalCount, useMenuPopup } from './components/useDialog.js';
+import { handoffFocus, handoffFocusAfterCommit } from './components/useFocusHandoff.js';
 import { NumField } from './components/NumField.js';
 import { PropertyPanel } from './components/PropertyPanel.js';
 import { PreflightAudit } from './components/PreflightAudit.js';
@@ -592,6 +593,23 @@ export function App() {
     },
     blocked: () => flightWorkInProgress(),
   });
+  const historyFocus = useRef<{ from: HTMLButtonElement; to: HTMLButtonElement | null } | null>(null);
+  useLayoutEffect(() => {
+    const pending = historyFocus.current;
+    historyFocus.current = null;
+    if (!pending?.from.disabled || !pending.to || pending.to.disabled) return;
+    // At the end of a stack the other button becomes enabled in this commit.
+    const active = document.activeElement;
+    if (active === document.body || active === pending.from) handoffFocus(active, pending.to);
+  });
+  const runHistoryButton = (from: HTMLButtonElement, action: 'undo' | 'redo') => {
+    if (flightWorkInProgress()) return;
+    if (document.activeElement === from) {
+      const other = action === 'undo' ? 'redo' : 'undo';
+      historyFocus.current = { from, to: from.parentElement?.querySelector(`[data-history-button="${other}"]`) ?? null };
+    }
+    (action === 'undo' ? undo : redo)();
+  };
   // Component clipboard (copy/cut → paste into another parent). Holds the
   // node AS COPIED — a later cut/delete of the original doesn't affect it.
   const [clipboard, setClipboard] = useState<ComponentNode | null>(null);
@@ -1026,6 +1044,13 @@ export function App() {
   // nowhere.
   const fileMenuRef = useMenuPopup(showFileMenu, () => setShowFileMenu(false));
   const feedbackRef = useMenuPopup(showFeedback, () => setShowFeedback(false));
+  const fileMenuButton = useRef<HTMLButtonElement>(null);
+  const recentButton = useRef<HTMLButtonElement>(null);
+  const motorWorkspaceButton = useRef<HTMLButtonElement>(null);
+  const workspaceTabs = useRef<HTMLElement>(null);
+  const handoffHeaderFocus = (from: HTMLButtonElement, to: HTMLButtonElement | null) => {
+    handoffFocus(from, to, workspaceTabs.current?.querySelector<HTMLButtonElement>('[aria-current="page"]'));
+  };
   // Auto aero mode: did the last flight of THIS design cross the Mach-0.9
   // threshold and upgrade to the supersonic model? Sticky until the design,
   // motors or launch conditions change, so the displayed statics match the
@@ -2832,6 +2857,7 @@ export function App() {
       setSimError(null);
     } catch (e) {
       setSimError(e instanceof Error ? e.message : String(e));
+      if (focusPlots && openModalCount() === 0) handoffFocus(document.body, resultsMainRef.current);
     } finally {
       flightHoldsHandle.current = false;
       setReflying(null);
@@ -4712,7 +4738,7 @@ export function App() {
                 e.target.value = '';
               }} />
           </label>
-          <button className="file-btn" onClick={() => { if (!refuseDesignDoor('Recent')) setShowRecent(true); }}>Recent…</button>
+            <button ref={recentButton} className="file-btn" onClick={() => { if (!refuseDesignDoor('Recent')) setShowRecent(true); }}>Recent…</button>
           <button className="file-btn" onClick={() => { if (!refuseDesignDoor('Examples')) setShowExamples(true); }}>Examples…</button>
           </div>
           <div ref={fileMenuRef} className="file-menu-wrap">
@@ -4723,7 +4749,7 @@ export function App() {
                 the ten export formats, Save .ork included, were announced as
                 an empty menu and were effectively pointer-only. Nothing in
                 styles.css keys on the role. */}
-            <button className="file-btn" onClick={() => setShowFileMenu((v) => !v)}
+            <button ref={fileMenuButton} className="file-btn" onClick={() => setShowFileMenu((v) => !v)}
               aria-expanded={showFileMenu}>
               {/* "Save As": every entry writes a NEW file/download — nothing
                   saves back in place, so the label says what the button does
@@ -4780,12 +4806,12 @@ export function App() {
           {/* Undo lives in the header so it's reachable from EVERY tab —
               Ctrl+Z has worked globally since v0.013, but nothing advertised
               it outside the Design tab (issue 2026-08-05a #20). */}
-          <button className="file-btn" onClick={undo} disabled={!canUndo}
+          <button className="file-btn" data-history-button="undo" onClick={event => runHistoryButton(event.currentTarget, 'undo')} disabled={!canUndo}
             // audit 2026-10-11, S2-6: crossing a motor answer restores its companion state.
             title="Undo the last change to the design tree (Ctrl+Z) — 50 steps. Motors and launch conditions are not part of undo, except that undoing past an answer to the open-file motor question restores the motors it replaced.">
             ↩ Undo
           </button>
-          <button className="file-btn" onClick={redo} disabled={!canRedo}
+          <button className="file-btn" data-history-button="redo" onClick={event => runHistoryButton(event.currentTarget, 'redo')} disabled={!canRedo}
             title="Redo the change you just undid (Ctrl+Shift+Z or Ctrl+Y) — a new edit clears what is left to redo">
             ↪ Redo
           </button>
@@ -4871,7 +4897,10 @@ export function App() {
             lives in Preferences and the launch report's "Aero model" row. */}
         {fileNoteState?.tier === 'danger' && !fileNoteState.inBar && <Note tier="danger" className="file-operation-note">
           {fileNoteState.text}
-          <button className="file-btn" onClick={() => setFileNote(null)} aria-label="Dismiss failed save or export">×</button>
+          <button className="file-btn" onClick={event => {
+            handoffHeaderFocus(event.currentTarget, fileMenuButton.current);
+            setFileNote(null);
+          }} aria-label="Dismiss failed save or export">×</button>
         </Note>}
         <p className="app-tagline">
           Design, simulate, fly — OpenRocket-derived physics, validated to
@@ -4945,17 +4974,26 @@ export function App() {
         )}
         </div>
         <Note tier={recentNote ? 'caution' : 'information'} role="status" className={`recent-storage-note ${recentNote ? '' : 'sr-only'}`}>
-          {recentNote && <>{recentNote} <button className="file-btn" onClick={() => setRecentNote(null)} aria-label="Dismiss recent storage note">Dismiss</button></>}
+          {recentNote && <>{recentNote} <button className="file-btn" onClick={event => {
+            handoffHeaderFocus(event.currentTarget, recentButton.current);
+            setRecentNote(null);
+          }} aria-label="Dismiss recent storage note">Dismiss</button></>}
         </Note>
         <Note tier="caution" role="status" className={`export-download-note ${exportDownloadNote ? 'file-note' : 'sr-only'}`}>
           {exportDownloadNote && <>{exportDownloadNote}
-          {' '}<button className="file-btn" onClick={() => setExportDownloadNote(null)} aria-label="Dismiss export download note">Dismiss</button>
+          {' '}<button className="file-btn" onClick={event => {
+            handoffHeaderFocus(event.currentTarget, fileMenuButton.current);
+            setExportDownloadNote(null);
+          }} aria-label="Dismiss export download note">Dismiss</button>
           </>}
         </Note>
         <Note tier={earlierSaveNote?.tier ?? 'information'}
           role="status" className={`earlier-save-note ${earlierSaveNote ? 'file-note' : 'sr-only'}`}>
           {earlierSaveNote && <>An earlier export finished: {earlierSaveNote.text}
-          {' '}<button className="file-btn" onClick={() => setEarlierSaveNotes(previous => previous.slice(1))} aria-label="Dismiss earlier save note">Dismiss</button>
+          {' '}<button className="file-btn" onClick={event => {
+            if (earlierSaveNotes.length === 1) handoffHeaderFocus(event.currentTarget, fileMenuButton.current);
+            setEarlierSaveNotes(previous => previous.slice(1));
+          }} aria-label="Dismiss earlier save note">Dismiss</button>
           </>}
         </Note>
       </header>
@@ -5267,7 +5305,10 @@ export function App() {
                 // (batch 08-21c).
                 <button className="file-btn vitals-unload"
                   title="Unload all motors — view and weigh the rocket clean (empty mass, no motor silhouettes). Reload any time from Motors & Configuration."
-                  onClick={clearConfig}>⏏ Unload</button>
+                  onClick={event => {
+                    handoffFocus(event.currentTarget, motorWorkspaceButton.current);
+                    clearConfig();
+                  }}>⏏ Unload</button>
               )}
             </span>
           </span>
@@ -5305,7 +5346,11 @@ export function App() {
               {aeroOverride && aeroOverride !== aeroChoiceOf(prefs) && (
                 <button className="vitals-aero-revert" title={`Session override — Preferences is set to ${AERO_NAME[aeroChoiceOf(prefs)]}. Click to go back to it.`}
                   aria-label={`Clear the session aero override and use ${AERO_NAME[aeroChoiceOf(prefs)]}`}
-                  onClick={() => setAeroOverride(null)}>↺</button>
+                  onClick={event => {
+                    const parent = event.currentTarget.parentElement;
+                    handoffFocusAfterCommit(event.currentTarget, () => setAeroOverride(null),
+                      () => parent?.querySelector<HTMLSelectElement>('select:not(:disabled)') ?? motorWorkspaceButton.current);
+                  }}>↺</button>
               )}
             </span>
           </span>
@@ -5357,7 +5402,7 @@ export function App() {
             The workspaces are whole
             pages — each has its own <main> — so "current page" is what these
             buttons really are, and Tab reaches every one of them. */}
-        <nav className="workspace-tabs" aria-label="Workspace">
+        <nav ref={workspaceTabs} className="workspace-tabs" aria-label="Workspace">
           <button aria-current={tab === 'fly' ? 'page' : undefined}
             className={`tab-fly${tab === 'fly' ? ' active' : ''}`} onClick={() => setTab('fly')}>
             <Icon name="flame" size={13} /> Fly
@@ -5366,7 +5411,7 @@ export function App() {
             className={tab === 'design' ? 'active' : ''} onClick={() => setTab('design')}>
             <Icon name="wrench" size={13} /> Design
           </button>
-          <button aria-current={tab === 'motors' ? 'page' : undefined} data-tour="motors-tab"
+          <button ref={motorWorkspaceButton} aria-current={tab === 'motors' ? 'page' : undefined} data-tour="motors-tab"
             className={tab === 'motors' ? 'active' : ''} onClick={() => setTab('motors')}>
             <Icon name="flame" size={13} /> Motors &amp; Configuration
           </button>
@@ -5454,9 +5499,9 @@ export function App() {
               >
                 ⤢ Scale…
               </button>
-              <button className="file-btn" onClick={undo} disabled={!canUndo}
+              <button className="file-btn" data-history-button="undo" onClick={event => runHistoryButton(event.currentTarget, 'undo')} disabled={!canUndo}
                 title="Undo the last design-tree change (Ctrl+Z). Undoing past an answer to the open-file motor question restores the motors it replaced.">↩ Undo</button>
-              <button className="file-btn" onClick={redo} disabled={!canRedo}
+              <button className="file-btn" data-history-button="redo" onClick={event => runHistoryButton(event.currentTarget, 'redo')} disabled={!canRedo}
                 title="Redo (Ctrl+Shift+Z or Ctrl+Y)">↪ Redo</button>
             </div>
             <div className="field" style={{ marginBottom: 8 }}>
@@ -5930,18 +5975,24 @@ export function App() {
                       <button className="fin-row-del" title="Remove this motor"
                         // Named, not "multiplication x" (audit 2026-09-22).
                         aria-label={`Remove ${mm.label} from ${displayMountNames[m.id!]!}`}
-                        onClick={() => {
-                          retireMotorChoice(m.id!);
-                          setMountMotors((prev) => {
-                            const next = { ...prev };
-                            delete next[m.id!];
-                            return next;
+                        onClick={event => {
+                          const card = event.currentTarget.closest<HTMLElement>('.mount-card');
+                          handoffFocusAfterCommit(event.currentTarget, () => {
+                            retireMotorChoice(m.id!);
+                            setMountMotors((prev) => {
+                              const next = { ...prev };
+                              delete next[m.id!];
+                              return next;
+                            });
+                            // An emptied mount stays empty across a reload: the
+                            // active configuration's stored reference for it (a
+                            // v0.117 session kept one beside the motor assigned
+                            // over it) would otherwise be seeded back and saved.
+                            setSavedConfigs((prev) => withoutStoredRef(prev, activeConfigId, m.id!));
+                          }, () => {
+                            const picker = document.getElementById(`cfg-mount-${m.id!}-motor`);
+                            return picker && !picker.matches(':disabled') ? picker : card;
                           });
-                          // An emptied mount stays empty across a reload: the
-                          // active configuration's stored reference for it (a
-                          // v0.117 session kept one beside the motor assigned
-                          // over it) would otherwise be seeded back and saved.
-                          setSavedConfigs((prev) => withoutStoredRef(prev, activeConfigId, m.id!));
                         }}>✕</button>
                     )}
                   </div>
@@ -6372,7 +6423,11 @@ export function App() {
                 ? 'The old run history could not be read. A copy was kept in browser storage. The table shows the new history.'
                 : 'Saved simulations could not read this browser’s run history. The original data is still in browser storage.'}
               {historyRecovery === 'unreadable-backed-up' && ' A copy was kept in browser storage.'}
-              <button className="file-note-dismiss" onClick={() => { dismissRunHistoryRecovery(); setHistoryRecovery(undefined); }} aria-label="Dismiss">×</button>
+              <button className="file-note-dismiss" onClick={event => {
+                handoffFocus(event.currentTarget, resultsMainRef.current);
+                dismissRunHistoryRecovery();
+                setHistoryRecovery(undefined);
+              }} aria-label="Dismiss">×</button>
             </Note>
           )}
           {runsWriteFailure && (
@@ -6390,7 +6445,10 @@ export function App() {
                 : <>⚠ Run history is no longer being saved — browser storage is
                   full. The table below shows what is actually stored; export the
                   CSV to keep your results.</>}
-              <button className="file-note-dismiss" onClick={() => setRunsWriteFailure(null)} aria-label="Dismiss">×</button>
+              <button className="file-note-dismiss" onClick={event => {
+                handoffFocus(event.currentTarget, resultsMainRef.current);
+                setRunsWriteFailure(null);
+              }} aria-label="Dismiss">×</button>
             </Note>
           )}
           </div>

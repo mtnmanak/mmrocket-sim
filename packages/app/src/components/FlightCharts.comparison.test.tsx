@@ -79,6 +79,37 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); });
 
 describe('flight comparisons wiring', () => {
+  it('W4-r24 moves focus only when the samples pager reaches an endpoint', () => {
+    const flight = result();
+    const samples = Array.from({ length: 201 }, (_, i) => i);
+    Object.assign(flight.series, { time: samples, altitude: samples, velocity: samples });
+    render(flight);
+    select('Comparison chart', 'altitude-velocity');
+    const summary = [...host.querySelectorAll('summary')].find(s => s.textContent === 'Show comparison data')!;
+    act(() => {
+      const details = summary.closest('details')!;
+      details.open = true;
+      details.dispatchEvent(new Event('toggle', { bubbles: true }));
+    });
+    const previous = button('Previous samples');
+    const next = button('Next samples');
+    const table = host.querySelector('[aria-label="Comparison samples"]');
+    next.focus();
+    act(() => next.click());
+    expect(next.disabled).toBe(false);
+    expect(document.activeElement).toBe(next);
+    act(() => next.click());
+    expect(next.disabled).toBe(true);
+    expect(document.activeElement).toBe(table);
+    previous.focus();
+    act(() => previous.click());
+    expect(previous.disabled).toBe(false);
+    expect(document.activeElement).toBe(previous);
+    act(() => previous.click());
+    expect(previous.disabled).toBe(true);
+    expect(document.activeElement).toBe(table);
+  });
+
   it('updates an established status when a selected branch lacks comparison data', () => {
     const flight = result(); flight.branches = [
       { name: 'Core', series: flight.series, events: [] },
@@ -195,12 +226,16 @@ describe('flight comparisons wiring', () => {
     expect(button('Load all plot series').disabled).toBe(true);
     act(() => button('Load all plot series').click()); expect(load).not.toHaveBeenCalled();
   });
-  it('C-E7 extra-series loading disables downloads until it settles', async () => {
+  it('C-E7 / W4-r24 extra-series loading disables downloads and keeps focus in Flight plots', async () => {
     let finish!: (flight: FlightResult) => void;
     render(result(), () => new Promise(resolve => { finish = resolve; }));
-    select('Comparison chart', 'custom'); act(() => button('Load all plot series').click());
+    select('Comparison chart', 'custom');
+    const action = button('Load all plot series');
+    action.focus();
+    act(() => action.click());
     expect(button('⬇ Flight data (.csv)').disabled).toBe(true);
     expect(button('Re-flying…').disabled).toBe(true);
+    expect(document.activeElement).toBe(host.querySelector('h2'));
     await act(async () => finish(result()));
     expect(button('⬇ Flight data (.csv)').disabled).toBe(false);
   });

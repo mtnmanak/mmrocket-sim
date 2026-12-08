@@ -33,6 +33,11 @@ import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
 
 const committed = () => readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n');
 
+it('describes both keyboard focus destinations for Show all', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('After you activate **Show all**'));
+  expect(paragraph).toContain('the selected tree row, or the rocket row if no component is selected');
+});
+
 it('S13a-9-11 distinguishes a delayed start from a running simulation', () => {
   const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('Assign a motor, set conditions'));
   expect(paragraph).toMatch(/A hidden tab may still be waiting for that paint.*Once the simulation is running.*even in a visible tab/);
