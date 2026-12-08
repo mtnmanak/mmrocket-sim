@@ -87,12 +87,16 @@ it.each([false, true])('offers a keyboard disclosure and Clear/Undo without an o
     expect(host.querySelector('details > summary')!.textContent).toBe('View winds aloft');
     expect(host.querySelector('[role="region"]')!.getAttribute('tabindex')).toBe('0');
     expect(host.querySelectorAll('a')).toHaveLength(2);
-    act(() => host.querySelector<HTMLButtonElement>('button')!.click());
+    const clear = host.querySelector<HTMLButtonElement>('button')!;
+    clear.focus();
+    act(() => clear.click());
     expect(value.windLevels).toBeUndefined();
     expect(value.windProfileSource).toBeUndefined();
     expect(host.textContent).toContain('Undo clear winds aloft');
-    act(() => host.querySelector<HTMLButtonElement>('button')!.click());
+    expect(document.activeElement).toBe(clear);
+    act(() => clear.click());
     expect(value).toEqual(initial);
+    expect(document.activeElement).toBe(clear);
     if (calm) expect(editProfileSurface(value, { ...value, windAverage: 2 }).windLevels!.map((l) => l.speed)).toEqual([2, 6]);
     act(() => host.querySelector<HTMLButtonElement>('button')!.click());
     act(() => { value = { ...DEFAULT_CONDITIONS }; render(); });

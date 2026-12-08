@@ -48,6 +48,21 @@ const mount = (info: StaticInfo | null, extra: Partial<Props> = {}) => act(() =>
   <TreeSchematic tree={tree} info={info} {...extra} />,
 ));
 
+it.each([
+  ['Fit', '[title="Fit the whole rocket in view"]', 1],
+  ['Zoom out', '[aria-label="Zoom out"]', 1],
+  ['Zoom in', '[aria-label="Zoom in"]', 6],
+] as const)('W4-r24 retains focus on the drawing when %s goes away or disables', (label, selector, zoomSteps) => {
+  mount(null);
+  const zoomIn = host.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!;
+  for (let step = 0; step < zoomSteps; step++) act(() => zoomIn.click());
+  const action = host.querySelector<HTMLButtonElement>(selector)!;
+  action.focus();
+  act(() => action.click());
+  expect(label === 'Fit' ? action.isConnected : !action.disabled).toBe(false);
+  expect(document.activeElement).toBe(host.querySelector('svg[tabindex]'));
+});
+
 it('ADV A25:6-1 hides partial-build callouts without needing export metadata', () => {
   mount(infoOf(2), { completeLoadout: false });
   expect(host.querySelectorAll('[data-loadout-figures]')).toHaveLength(0);

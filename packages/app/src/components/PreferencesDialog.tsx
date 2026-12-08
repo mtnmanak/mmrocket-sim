@@ -4,6 +4,7 @@ import { MyMaterialsDialog } from './MyMaterialsDialog.js';
 import { clearTourDone, markTourDone } from './FirstRunTour.js';
 import { NumField } from './NumField.js';
 import { useBackdropClose, useDialog } from './useDialog.js';
+import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { UnitChip } from './UnitChip.js';
 import { FLIGHT_ADVISORY_MAX, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { AERO_NAME, aeroChoiceOf, aeroOptionLabel, prefsForAeroChoice, usePrefs, type AeroChoice } from '../prefs/PrefsContext.js';
@@ -313,7 +314,9 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
             Flying this session: <strong>{AERO_NAME[aeroOverride]}</strong>, chosen on the vitals
             strip for this session only, so it is overriding the setting below. The setting
             below is the durable one and comes back on your next visit.{' '}
-            <button className="file-btn" onClick={() => setAeroOverride(null)}>
+            <button className="file-btn" onClick={event => {
+              handoffFocusAfterCommit(event.currentTarget, () => setAeroOverride(null), () => document.getElementById(idFor('aero-model')));
+            }}>
               Go back to {AERO_NAME[aeroChoiceOf(prefs)]}
             </button>
           </Note>

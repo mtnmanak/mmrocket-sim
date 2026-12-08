@@ -708,9 +708,11 @@ describe('Preferences → Aerodynamics vs the strip override', () => {
     const revert = Array.from(host.querySelectorAll('button'))
       .find((b) => (b.textContent ?? '').startsWith('Go back to')) as HTMLButtonElement;
     expect(revert.textContent).toBe('Go back to Rogers Modified Barrowman (Kbf)');
+    revert.focus();
     act(() => { revert.click(); });
     expect(strip().value).toBe('kbf');
     expect(host.textContent).not.toContain('overriding the setting below');
+    expect(document.activeElement).toBe(aeroSelect());
   });
 
   it('CHOOSING here outranks the strip — the newer, more deliberate act wins', () => {

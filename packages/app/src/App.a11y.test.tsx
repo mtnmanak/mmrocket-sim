@@ -123,6 +123,49 @@ afterEach(async () => {
 });
 
 describe('App — accessibility, as rendered', () => {
+  it.each(['header', 'design'] as const)('W4-r24 keeps Undo and Redo connected at history endpoints (%s)', async location => {
+    const host = await mountApp();
+    const edits = host.querySelector<HTMLInputElement>('#rocket-name')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(edits, 'Focus test');
+      edits.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const candidates = (label: RegExp) => [...host.querySelectorAll('button')].filter(b => label.test(b.title));
+    const i = location === 'header' ? 0 : 1;
+    const undo = candidates(/^Undo the last/)[i]!;
+    const redo = candidates(/^(Redo the change|Redo \()/)[i]!;
+    expect(undo.disabled).toBe(false);
+    undo.focus();
+    await act(async () => undo.click());
+    expect(undo.disabled).toBe(true);
+    expect(document.activeElement === redo).toBe(true);
+    await act(async () => redo.click());
+    expect(redo.disabled).toBe(true);
+    expect(document.activeElement === undo).toBe(true);
+  });
+
+  it.each(['all motors', 'one motor', 'session aero'] as const)('W4-r24 restores focus after clearing %s', async action => {
+    const host = await mountApp();
+    const aero = host.querySelector<HTMLSelectElement>('.vitals-aero-select')!;
+    if (action === 'session aero') {
+      await act(async () => { aero.value = 'eb'; aero.dispatchEvent(new Event('change', { bubbles: true })); });
+    }
+    if (action === 'one motor') await openTab(host, 'Motors & Configuration');
+    const selector = {
+      'all motors': '.vitals-unload',
+      'one motor': '[title="Remove this motor"]',
+      'session aero': '.vitals-aero-revert',
+    }[action];
+    const button = host.querySelector<HTMLButtonElement>(selector)!;
+    const target = action === 'all motors' ? host.querySelector('[data-tour="motors-tab"]')
+      : action === 'one motor' ? host.querySelector('[id^="cfg-mount-"][id$="-motor"]') : aero;
+    expect(target).not.toBeNull();
+    button.focus();
+    await act(async () => button.click());
+    expect(button.isConnected).toBe(false);
+    expect(document.activeElement === target).toBe(true);
+  });
+
   it.each(['reorder', 'delete'] as const)('C-A9 keeps a revision draft through stage %s and undo, then resets it on design replacement', async edit => {
     const tree = addStage(defaultTree()).tree;
     const mount = motorMounts(tree)[0]!.id!;

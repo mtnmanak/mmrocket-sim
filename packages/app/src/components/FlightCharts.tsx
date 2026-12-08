@@ -400,10 +400,12 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
     return () => { mounted.current = false; };
   }, []);
 
+  const focusFlightPlots = (from: HTMLButtonElement) => handoffFocus(from, flightPlots.current?.querySelector('h2'));
   /** Re-fly for the full series, then hand the bytes off as a download. */
-  const exportFlightData = async (kind: 'csv' | 'xlsx') => {
+  const exportFlightData = async (kind: 'csv' | 'xlsx', from: HTMLButtonElement) => {
     if (!onFullSeries) return;
     const receiveFallback = captureExportDownloadFallback();
+    focusFlightPlots(from);
     setExportBusy(kind);
     setExportError(null);
     try {
@@ -424,7 +426,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
       {/* The plots block had no heading at all, which is part of why a
           download button floating above it read as ambiguous. */}
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-        <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined} style={{ flex: 1 }}>Flight plots</h2>
+        <h2 ref={headingRef} tabIndex={-1} style={{ flex: 1 }}>Flight plots</h2>
         {onFullSeries && (
           <>
             {/* The caption carries the refusal, not the `title`: a browser
@@ -445,7 +447,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
                 ? `Unavailable: ${describeRunChanges(typeof staleReason === 'string' ? [staleReason] : staleReason, 'since this flight was flown')}. These files are produced by re-flying the design as it stands now, so this one would describe a different rocket from the plots above it. Press Launch to fly the current design.`
                 : exportLayout ? 'Re-flies the shown flight, then exports the saved columns, order, units and event interval for each branch.'
                   : 'Re-flies the shown flight to capture every series the physics kernel records (deterministic — the same flight, more columns), one row per timestep, in your preferred units (each header names its unit; thrust and drag stay in newtons). Booster stages append as name-prefixed column groups. Not stored with run history.'}
-              onClick={() => { void exportFlightData('csv'); }}>
+              onClick={event => { void exportFlightData('csv', event.currentTarget); }}>
               {exportBusy === 'csv' ? '⏳ Re-flying…' : '⬇ Flight data (.csv)'}
             </button>
             <button className="file-btn" disabled={exportBusy !== null || !!staleReason || !!flightRunning}
@@ -454,7 +456,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
                 ? `Unavailable: ${describeRunChanges(typeof staleReason === 'string' ? [staleReason] : staleReason, 'since this flight was flown')}. These files are produced by re-flying the design as it stands now, so this one would describe a different rocket from the plots above it. Press Launch to fly the current design.`
                 : exportLayout ? 'The saved export layout as numeric cells, with a chart per selected quantity when Time and at least two samples are included. Each branch has its own data sheet.'
                   : 'Excel workbook of the same flight data: typed numeric cells under unit-labelled headers, plus a live Excel chart tab for every exported column — the headline quantities one per tab, the coefficient and rate families grouped — referencing the data sheet. Booster stages get their own data sheets and their own chart tabs.'}
-              onClick={() => { void exportFlightData('xlsx'); }}>
+              onClick={event => { void exportFlightData('xlsx', event.currentTarget); }}>
               {exportBusy === 'xlsx' ? '⏳ Re-flying…' : '⬇ Flight data + charts (.xlsx)'}
             </button>
           </>
@@ -605,7 +607,8 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
         </label>)}
         {onFullSeries && <button className="chart-btn" disabled={exportBusy !== null || !!staleReason || !!flightRunning}
           aria-describedby={staleReason || flightRunning ? 'flight-data-stale' : undefined}
-          onClick={() => {
+          onClick={event => {
+            focusFlightPlots(event.currentTarget);
             setExportBusy('plots'); setPlotError(null);
             onFullSeries().then(full => { if (mounted.current && currentResult.current === result) setFullRecording({ original: result, full }); })
               .catch((e: unknown) => { if (mounted.current && currentResult.current === result) setPlotError(e instanceof Error ? e.message : String(e)); })

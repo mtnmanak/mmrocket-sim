@@ -88,7 +88,7 @@ it('refuses measurements whose conversion overflows SI rather than exporting nul
     expect(saveFile).not.toHaveBeenCalled();
   } finally { localStorage.removeItem('online-openrocket.prefs.v1'); }
 });
-it('updates an established status region while reading an attachment', async () => {
+it('W4-r24 keeps focus in the dialog and updates an established status region while reading an attachment', async () => {
   act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
   const regions = new Set(host.querySelectorAll('[role="status"]'));
   const file = new File(['test'], 'log.csv');
@@ -96,13 +96,33 @@ it('updates an established status region while reading an attachment', async () 
   Object.defineProperty(file, 'arrayBuffer', { value: () => new Promise<ArrayBuffer>(resolve => { release = resolve; }) });
   const input = host.querySelector<HTMLInputElement>('input[type=file]')!;
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  input.focus();
   await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
   const reading = [...host.querySelectorAll('[role="status"]')].find(el => el.textContent?.includes('Reading'))!;
   expect(regions.has(reading)).toBe(true);
   expect(reading.classList.contains('sr-only')).toBe(false);
+  expect(input.disabled).toBe(true);
+  expect(document.activeElement).toBe([...host.querySelectorAll('button')].find(b => b.textContent === 'Close'));
   await act(async () => { release(new ArrayBuffer(0)); });
   expect(reading.textContent).toBe('');
   expect(reading.classList.contains('sr-only')).toBe(true);
+  const omit = [...host.querySelectorAll('button')].find(b => b.textContent === 'Leave out attachment')!;
+  omit.focus();
+  await click('Leave out attachment');
+  expect(omit.isConnected).toBe(false);
+  expect(document.activeElement).toBe(input);
+});
+
+it.each(['submit', 'form input'])('W4-r24 keeps focus in the dialog while the %s is disabled during ZIP export', async origin => {
+  let finish!: (outcome: SaveOutcome) => void;
+  vi.mocked(saveFile).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+  const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  (origin === 'submit' ? submit : host.querySelector<HTMLInputElement>('fieldset input')!).focus();
+  await click('Download ZIP');
+  expect(submit.disabled).toBe(true);
+  expect(document.activeElement).toBe([...host.querySelectorAll('button')].find(b => b.textContent === 'Close'));
+  await act(async () => finish({ kind: 'cancelled' }));
 });
 
 it.each(['run', 'summary', 'design'] as const)('credits profile-only weather in the %s with place credit governed by consent', location => {

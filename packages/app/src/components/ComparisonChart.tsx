@@ -45,6 +45,7 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
 }) {
   const { prefs, daylight, resolvedTheme } = usePrefs();
   const ref = useRef<HTMLDivElement>(null);
+  const tableRegion = useRef<HTMLDivElement>(null);
   const plotRef = useRef<uPlot | null>(null);
   const cursorSampleIndex = useRef<number | null>(null);
   const saved = useRef<{ min: number; max: number } | null>(null);
@@ -276,7 +277,7 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
       <details onToggle={(e) => setTableOpen(e.currentTarget.open)}>
         <summary>Show comparison data</summary>
         {tableOpen && <>
-          <div className="comparison-table-scroll" tabIndex={0} role="region" aria-label="Comparison samples">
+          <div ref={tableRegion} className="comparison-table-scroll" tabIndex={0} role="region" aria-label="Comparison samples">
             <table>
               <caption>{preset.title} — {flightName}. Recorded samples, six significant digits.</caption>
               <thead><tr><th scope="col">Time (s)</th>{tableMembers.map((d, i) => <th scope="col" key={`${i}-${String(d.key)}`}>{labelled(d)}</th>)}</tr></thead>
@@ -287,8 +288,14 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
           </div>
           <div className="chart-toolbar">
             <span>Samples {start + 1}-{Math.min(start + pageSize, series.time.length)} of {series.time.length}</span>
-            <button className="chart-btn" disabled={start === 0} onClick={() => setPage(Math.max(0, page - 1))}>Previous samples</button>
-            <button className="chart-btn" disabled={start + pageSize >= series.time.length} onClick={() => setPage(page + 1)}>Next samples</button>
+            <button className="chart-btn" disabled={start === 0} onClick={event => {
+              if (page === 1) handoffFocus(event.currentTarget, tableRegion.current);
+              setPage(Math.max(0, page - 1));
+            }}>Previous samples</button>
+            <button className="chart-btn" disabled={start + pageSize >= series.time.length} onClick={event => {
+              if (start + 2 * pageSize >= series.time.length) handoffFocus(event.currentTarget, tableRegion.current);
+              setPage(page + 1);
+            }}>Next samples</button>
           </div>
         </>}
       </details>

@@ -1552,9 +1552,11 @@ describe('Stop', () => {
       hooks.signal.addEventListener('abort', () => resolve({ rows: [row('a', 'Acme E20', 300)], stopped: true }));
     }));
     mount();
+    primary().focus();
     await start();
     expect(stopBtn()).toBeDefined();
-    await act(async () => { stopBtn()!.focus(); stopBtn()!.click(); });
+    expect(document.activeElement === stopBtn()).toBe(true);
+    await act(async () => { stopBtn()!.click(); });
     expect(host.querySelector('.batch-finished')?.textContent).toMatch(/^Stopped early/);
     expect(document.activeElement).toBe(host.querySelector('[aria-label="Batch simulation results"]'));
   });

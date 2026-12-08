@@ -257,7 +257,10 @@ describe('device compared with the design site', () => {
     expect(geolocation.getCurrentPosition).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain('You are at 26.38, -80.13; this design’s Longitude is +80.126879 — the same number, east.');
     expect(urls).toEqual([]);
-    await click(button('Use this design’s site, west'));
+    const useWest = button('Use this design’s site, west')!;
+    useWest.focus();
+    await click(useWest);
+    expect(document.activeElement).toBe(q('input[type="date"]'));
     expect(urls).toEqual([]);
     expect(applied).toEqual([]);
     expect(host.textContent).not.toContain('the same number, east');
@@ -333,7 +336,10 @@ describe('the design-site longitude check', () => {
     await reviewLem();
     expect(q<HTMLInputElement>('input[aria-label="Apply Winds aloft"]')!.checked).toBe(true);
     expect(q('.wind-profile-table')!.textContent).toContain('90° E');
-    await click(button('Fetch for 80.127° W instead'));
+    const fetchWest = button('Fetch for 80.127° W instead')!;
+    fetchWest.focus();
+    await click(fetchWest);
+    expect(document.activeElement).toBe(q('input[type="date"]'));
     expect(applied).toEqual([]);
     expect(LEM_SITE.longitudeDeg).toBe(80.126879);
     expect(urls).toHaveLength(4);

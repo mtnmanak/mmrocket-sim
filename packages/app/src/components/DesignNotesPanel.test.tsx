@@ -8,7 +8,7 @@ import type { FlightTree } from '../model/design.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-it('edits, clears, adds dated notes and undoes each entry without changing parts', async () => {
+it('W4-r24 adds and undoes dated notes, returning focus to the cleared draft after adding', async () => {
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   const components: FlightTree['components'] = [{ type: 'stage', id: 's', comment: 'Stage only' }];
@@ -36,6 +36,7 @@ it('edits, clears, adds dated notes and undoes each entry without changing parts
   });
   try {
     await act(async () => root.render(<Probe />));
+    act(() => { host.querySelector('summary')!.click(); });
     expect(host.textContent).toContain('No dated revisions');
     for (const [label, value] of [['Designer', 'Zoë'], ['Kit name', 'Kit'], ['Kit manufacturer', 'Maker'],
       ['Kit part number', 'BT-2+'], ['Design comments', 'First\n钛 <&>'], ['Revision', 'Rev A']]) await input(label!, value!);
@@ -44,10 +45,14 @@ it('edits, clears, adds dated notes and undoes each entry without changing parts
     expect(current!.provenance?.designer).toBeUndefined();
     await input('Entry date', '2026-10-13');
     await input('Revision note', 'Rounded fins\n钛 <&>');
+    const add = [...host.querySelectorAll('button')].find(b => b.textContent === 'Add revision')!;
+    add.focus();
     await click('Add revision');
     expect(current!.provenance?.revisions).toEqual([{ date: '2026-10-13', text: 'Rounded fins\n钛 <&>' }]);
     expect(host.querySelector('time')?.getAttribute('datetime')).toBe('2026-10-13');
     expect(field('Revision note').value).toBe('');
+    expect(add.disabled).toBe(true);
+    expect(document.activeElement).toBe(field('Revision note'));
     await click('Undo'); expect(current!.provenance?.revisions).toBeUndefined();
     await click('Redo'); expect(current!.provenance?.revisions).toHaveLength(1);
     await input('Entry date', '2026-10-14');

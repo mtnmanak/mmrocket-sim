@@ -15,16 +15,18 @@ let host: HTMLDivElement;
 let root: Root;
 let value: LaunchConditions = { ...DEFAULT_CONDITIONS, ...evidence.opened };
 let review: LongitudeReview | null;
+function panel() {
+  return <PrefsProvider><LaunchPanel value={value} onChange={(v) => { value = v; }}
+    longitudeReview={review} onLongitudeReview={(r) => { review = r; root.render(panel()); }} onLaunch={() => {}}
+    simulating={false} canLaunch={false} /></PrefsProvider>;
+}
 function render() {
-  act(() => root.render(<PrefsProvider><LaunchPanel value={value} onChange={(v) => { value = v; }}
-    longitudeReview={review} onLongitudeReview={(r) => { review = r; }} onLaunch={() => {}}
-    simulating={false} canLaunch={false} /></PrefsProvider>));
+  act(() => root.render(panel()));
 }
 function click(text: string) {
   const button = [...host.querySelectorAll('button')].find((b) => b.textContent === text);
   expect(button).toBeTruthy();
   act(() => button!.click());
-  render();
 }
 beforeEach(() => {
   host = document.createElement('div');
@@ -59,7 +61,6 @@ describe('Launch panel file longitude row', () => {
     expect(value.longitudeDeg).toBe(80.126879);
     const longitude = [...host.querySelectorAll('label')].find(label => label.textContent?.startsWith('Longitude'))!.control;
     expect(longitude).not.toBeNull();
-    act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Keep east')!.focus());
     click('Keep east');
     expect(document.activeElement).toBe(longitude);
     render();

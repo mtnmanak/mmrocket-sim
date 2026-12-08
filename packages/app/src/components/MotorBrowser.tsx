@@ -8,7 +8,7 @@ import { useBackdropClose, useDialog } from './useDialog.js';
 import { useRovingRows } from './useRovingRows.js';
 import { useCatalogue, useCatalogueOverlay } from './useCatalogue.js';
 import { useOnline } from '../hooks/useOnline.js';
-import { handoffFocus } from './useFocusHandoff.js';
+import { handoffFocus, handoffFocusAfterCommit } from './useFocusHandoff.js';
 import {
   changedMotorsInDesign, checkForCatalogueUpdates, designChangeLine, describeOverlay, discardCatalogueOverlay,
 } from '../services/catalogueOverlay.js';
@@ -235,10 +235,21 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
   const stopCheckButton = useRef<HTMLButtonElement>(null);
   const startCheckButton = useRef<HTMLButtonElement>(null);
   const closeBrowserButton = useRef<HTMLButtonElement>(null);
+  const focusCheckStop = useRef(false);
   const restoreCheckFocus = useRef(false);
   useEffect(() => () => checkAbort.current?.abort(), []);
   useLayoutEffect(() => {
-    if (checking || !restoreCheckFocus.current) return;
+    if (checking) {
+      if (focusCheckStop.current) {
+        const active = document.activeElement;
+        if (active && (active === document.body || active === startCheckButton.current)) {
+          handoffFocus(active, stopCheckButton.current);
+        }
+      }
+      focusCheckStop.current = false;
+      return;
+    }
+    if (!restoreCheckFocus.current) return;
     restoreCheckFocus.current = false;
     const start = startCheckButton.current;
     handoffFocus(document.body, start && !start.disabled ? start : closeBrowserButton.current);
@@ -600,7 +611,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
       : { ...filters, sortKey: key, sortDir: key === 'designation' || key === 'manufacturerAbbrev' ? 1 : -1 });
   };
 
-  const load = async () => {
+  const load = async (from: HTMLButtonElement) => {
     const invalid = dialogRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
     if (invalid) { invalid.focus(); return; }
     if (!picked) return;
@@ -610,12 +621,14 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
     pendingSelection.current = mayLand;
     const ctrl = new AbortController();
     loadAbort.current = ctrl;
-    setBusy(true);
-    setError(null);
-    // The import's error is gone, so its amber goes with it: a catalogue load
-    // that fails is Information (D7 M01) and the block keeps only the tier
-    // the import notice still on screen carries (review of NOTES-1, finding 8).
-    setImportTier(noticeTier);
+    handoffFocusAfterCommit(from, () => {
+      setBusy(true);
+      setError(null);
+      // The import's error is gone, so its amber goes with it: a catalogue load
+      // that fails is Information (D7 M01) and the block keeps only the tier
+      // the import notice still on screen carries (review of NOTES-1, finding 8).
+      setImportTier(noticeTier);
+    }, () => from.closest('.motor-load-row')?.querySelector<HTMLSelectElement>('select'));
     // The controls stay live during a download; only the choice still shown
     // may reach the design (audit 2026-10-11, S3a-1).
     const superseded = () => ctrl.signal.aborted || loadChoice.current.picked !== picked
@@ -702,7 +715,10 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
           <button ref={startCheckButton} className="file-btn" disabled={checking || offline}
             title={offline ? undefined : 'Check the curated motor catalogue for updates. The app also checks on load. It waits six hours after a successful check or 15 minutes after a failed automatic check. This button checks right away. Catalogue updates stay in this browser.'}
             aria-label="Check the motor catalogue for newer motors"
-            onClick={() => void runCheck()}>
+            onClick={event => {
+              focusCheckStop.current = document.activeElement === event.currentTarget;
+              void runCheck();
+            }}>
             {checking ? '↻ checking…' : '↻ Check for newer motors'}
           </button>
           {checking && (
@@ -1107,7 +1123,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                   // the browser otherwise blurs it before dispatching click.
                   if (dialogRef.current?.querySelector('[aria-invalid="true"]')) e.preventDefault();
                 }}
-                onClick={() => { void load(); }} disabled={busy}>
+                onClick={event => { void load(event.currentTarget); }} disabled={busy}>
                 {busy ? 'Loading…' : 'Load motor'}
               </button>
             </>

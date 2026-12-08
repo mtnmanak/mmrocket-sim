@@ -392,8 +392,11 @@ describe('App results column — regions toggled to sr-only while empty', () => 
     const alert = () => host.querySelector('.results-column > .runs-quota-alert')!;
     const caution = () => alert().querySelector('.message-caution');
     expect(caution()?.textContent).toContain('A copy was kept');
-    await act(async () => caution()!.querySelector('button')!.click());
+    const dismiss = caution()!.querySelector('button')!;
+    dismiss.focus();
+    await act(async () => dismiss.click());
     expect(caution()).toBeNull();
+    expect(document.activeElement === host.querySelector('.results-column')).toBe(true);
 
     const fly = async (expectedRuns: number) => {
       await act(async () => button('Launch').click());
@@ -428,6 +431,11 @@ describe('App results column — regions toggled to sr-only while empty', () => 
     await act(async () => button('Launch').click());
     await waitFor(() => /could not (?:be saved|save your latest changes)/.test(alert.textContent!), 'the run-history write failure');
     expect(alert.querySelector('.message-danger')?.textContent).toContain('browser storage is full or blocked');
+    const dismiss = alert.querySelector<HTMLButtonElement>('.message-danger button')!;
+    dismiss.focus();
+    await act(async () => dismiss.click());
+    expect(dismiss.isConnected).toBe(false);
+    expect(document.activeElement === host.querySelector('.results-column')).toBe(true);
   }, 30_000);
 
   it('W3-r4 reports occupied recovery slots and preserves the unreadable history', async () => {

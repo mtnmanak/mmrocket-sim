@@ -562,13 +562,17 @@ it.each(['motor', 'delay', 'custom delay'])('aborts and unlocks a load when the 
     delaySelect(h)!.dispatchEvent(new Event('change', { bubbles: true }));
   });
   if (change === 'custom delay') chooseDelay('custom');
+  loadButton(h)!.focus();
   click(loadButton(h)!);
   for (let i = 0; i < 300 && !signal; i++) await settle(10);
   expect(signal).toBeDefined();
   expect(loadButton(h)!.disabled).toBe(true);
+  expect(document.activeElement).toBe(delaySelect(h));
   if (change === 'motor') {
-    search(h, 'C6');
-    click(rowFor(h, 'Estes', 'C6')!);
+    const replacement = MOTOR_DB.find(m => fitsMount(29, m) && isAvailable(m) && hasMassData(m))!;
+    const designation = displayDesignation(replacement.designation, replacement.manufacturerAbbrev);
+    search(h, designation);
+    click(rowFor(h, displayMotorManufacturer(replacement), designation)!);
   }
   if (change === 'delay') chooseDelay('custom');
   if (change === 'custom delay') typeInto(h.host.querySelector<HTMLInputElement>('[aria-label="Custom delay (s)"]')!, '7');
@@ -1207,9 +1211,11 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
       });
     }));
     h = openBrowser({ mountDiameterMm: 29 });
+    checkButton(h).focus();
     click(checkButton(h));
     const stop = h.host.querySelector<HTMLButtonElement>('button[aria-label="Stop the catalogue check"]');
     expect(stop, 'the Stop button while checking').not.toBeNull();
+    expect(document.activeElement === stop).toBe(true);
     expect(h.host.querySelector('.motor-check-status')!.textContent).toMatch(/Checking.*Stop/s);
     await settle();
     if (offline) {

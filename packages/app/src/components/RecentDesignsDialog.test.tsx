@@ -25,7 +25,12 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); })
 it('tracks the Recent read before its first await and releases a failed read', async () => {
   let rejectRead!: (error: Error) => void;
   vi.mocked(recent.recentDesignFile).mockImplementation(() => new Promise((_resolve, reject) => { rejectRead = reject; }));
-  await show(); await click('café.ork');
+  await show();
+  const copy = button('café.ork');
+  copy.focus();
+  await click('café.ork');
+  expect(copy.disabled).toBe(true);
+  expect(document.activeElement === button('Close')).toBe(true);
   expect(pageActivity.importsInProgress()).toBe(1);
   expect(pageActivity.isUntouched()).toBe(false);
   await act(async () => rejectRead(new Error('storage failed')));
@@ -103,7 +108,9 @@ it('keeps focus in Recent designs while Clear recent is disabled after confirmat
 it('reports storage failure and allows retry', async () => {
   vi.mocked(recent.listRecentDesigns).mockRejectedValueOnce(new Error('Storage blocked')).mockResolvedValueOnce([]);
   await show(); expect(host.textContent).toContain('Storage blocked');
+  button('Retry').focus();
   await click('Retry'); expect(host.textContent).toContain('No recent designs');
+  expect(document.activeElement === button('Close')).toBe(true);
 });
 
 it.each(['Close', 'Escape', 'unmount'])('ignores a pending read after %s', async dismissal => {

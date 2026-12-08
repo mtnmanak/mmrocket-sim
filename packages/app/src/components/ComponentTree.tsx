@@ -8,6 +8,7 @@ import { Note } from './Note.js';
 import { findNode, findParent, nameOr, stageIndexOf, type ParentId } from '../tree/treeModel.js';
 import { lookupTable } from '../services/xmlUtil.js';
 import { hiddenPartIds } from '../tree/partVisibility.js';
+import { handoffFocus } from './useFocusHandoff.js';
 
 const TYPE_ICON = lookupTable<string>({
   stage: '▤',
@@ -333,7 +334,11 @@ export function ComponentTree({
       {onToggleVisibility && (
         <div className="tree-visibility-note">
           <Note as="p" tier="information" id={visibilityNoteId}>Hide parts and their children in the views only. Hidden parts still count in mass, CG, aerodynamics and every flight number.</Note>
-          <button type="button" className="file-btn" onClick={onShowAll} disabled={hidden.size === 0}>Show all</button>
+          <button type="button" className="file-btn" onClick={event => {
+            if (!onShowAll) return;
+            handoffFocus(event.currentTarget, boxRef.current?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]'));
+            onShowAll();
+          }} disabled={hidden.size === 0}>Show all</button>
         </div>
       )}
       <div className="tree-box" role="tree" aria-label="Rocket components" ref={boxRef}>

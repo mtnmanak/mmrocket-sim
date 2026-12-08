@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
@@ -44,6 +44,17 @@ const mount = (node: ComponentNode) => act(() => root.render(
     <PropertyPanel tree={treeOf(node)} node={node} onPatch={(p) => patches.push(p)} />
   </PrefsProvider>,
 ));
+
+function mountEditable(initial: ComponentNode) {
+  function Probe() {
+    const [node, setNode] = useState(initial);
+    return <PropertyPanel tree={treeOf(node)} node={node} onPatch={patch => {
+      patches.push(patch);
+      setNode(current => ({ ...current, ...patch }));
+    }} />;
+  }
+  act(() => root.render(<PrefsProvider><Probe /></PrefsProvider>));
+}
 
 const subsBoxes = (): HTMLInputElement[] =>
   [...host.querySelectorAll('.override-subs input[type=checkbox]')] as HTMLInputElement[];
@@ -450,14 +461,27 @@ it('S3a-2 legacy shroud overrides do not replace engine values', () => {
 it.each(['overrideMass', 'overrideCGX', 'overrideCD'])('ROUND3 clears stored shroud %s, including zero', (key) => {
   const shroud = { type: 'fairing', id: 'shroud', mass: 0.03, [key]: 0,
     overrideSubcomponentsMass: true, overrideSubcomponentsCG: true, overrideSubcomponentsCD: true } as ComponentNode;
-  mount(shroud);
+  mountEditable(shroud);
   const clear = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Clear stored overrides');
   expect(clear).toBeDefined();
+  clear!.focus();
   act(() => { clear!.click(); });
   expect(patches).toEqual([{
     overrideMass: undefined, overrideCGX: undefined, overrideCD: undefined,
     overrideSubcomponentsMass: undefined, overrideSubcomponentsCG: undefined, overrideSubcomponentsCD: undefined,
   }]);
-  mount({ ...shroud, ...patches[0] } as ComponentNode);
   expect(host.textContent).not.toContain('Clear stored overrides');
+  expect(document.activeElement).toBe(host.querySelector('input[id$="-mass"]'));
+});
+
+it.each([
+  ['component color', { type: 'bodytube', id: 'part', color: '#fff000' }, 'reset', '[aria-label="Component color"]'],
+  ['CG scope', { type: 'stage', id: 'part', overrideCGX: 0.2 }, 'Use instead of everything inside', 'input[id$="-overrideCGX"]'],
+] as const)('W4-r24 returns to the edited %s control', (_field, node, label, target) => {
+  mountEditable(node as ComponentNode);
+  const action = [...host.querySelectorAll('button')].find(b => b.textContent === label)!;
+  action.focus();
+  act(() => action.click());
+  expect(action.isConnected).toBe(false);
+  expect(document.activeElement).toBe(host.querySelector(target));
 });

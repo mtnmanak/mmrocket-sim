@@ -27,7 +27,7 @@ const TREE = {
   }],
 } as unknown as RocketTree;
 
-const show = (selectedId: string | null, visibility = false) => act(() => root.render(
+const show = (selectedId: string | null, visibility = false, hiddenIds?: Set<string>, onShowAll?: () => void) => act(() => root.render(
   <ComponentTree
     tree={TREE}
     selectedId={selectedId}
@@ -42,6 +42,8 @@ const show = (selectedId: string | null, visibility = false) => act(() => root.r
     onCut={() => {}}
     onPaste={() => {}}
     onToggleVisibility={visibility ? () => {} : undefined}
+    hiddenIds={hiddenIds}
+    onShowAll={onShowAll}
   />,
 ));
 
@@ -57,6 +59,16 @@ afterEach(() => {
 });
 
 const rootRow = () => host.querySelector('.tree-row-root') as HTMLElement;
+
+it('W4-r24 returns Show all focus to the selected component', () => {
+  const draw = (hidden: Set<string>) => show('n1', true, hidden, () => draw(new Set()));
+  draw(new Set(['n1']));
+  const showAll = [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all')!;
+  showAll.focus();
+  act(() => showAll.click());
+  expect(showAll.disabled).toBe(true);
+  expect(document.activeElement).toBe(host.querySelector('[role="treeitem"][tabindex="0"]'));
+});
 
 it.each(['', '   '])('J4 r4 names blank tree rows and add targets (%j)', name => {
   const tree: RocketTree = { components: [{ type: 'stage', id: 's', name, children: [
