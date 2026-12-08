@@ -550,7 +550,7 @@ export function LaunchPanel({
   // Both are number | null, and finite or null wherever a snapshot is built
   // (openMeteo's finiteOrNull, weatherSnapshot's finiteNullOrInvalid), so this
   // is a null test.
-  // eslint-disable-next-line no-restricted-syntax -- a null test, not a design number (audit row 522)
+  // eslint-disable-next-line mmr/compound-number-guard -- snapshot validation already ensures finite values or null
   const forecastWind = weather && typeof fetched?.windSpeedMs === 'number' && typeof fetched.windGustMs === 'number'
     ? { meanMs: fetched.windSpeedMs, gustMs: fetched.windGustMs, source: sourceWord(weather.endpoint) } : null;
   // The Site altitude the flight flies: `padAir` clamps the stored one into the

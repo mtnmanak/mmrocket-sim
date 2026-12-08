@@ -356,7 +356,7 @@ export function assignMotorRecord(
   // 1. Same motor, keys carried. The weighing is carried as it stands:
   // hardwareMass refuses a non-finite one before any arithmetic.
   const old = overrideFor(prev, mountId);
-  // eslint-disable-next-line no-restricted-syntax -- carries a pad-mass record unchanged (audit row 522)
+  // eslint-disable-next-line mmr/compound-number-guard -- carries a pad-mass record unchanged (audit row 522)
   if (old && typeof old.padMassKg === 'number' && typeof old.padMassWeighedWith === 'string'
       && motorIdentity(old.meta, old.spec.designation) === identity) {
     record = { ...fresh, padMassKg: old.padMassKg, padMassWeighedWith: old.padMassWeighedWith };

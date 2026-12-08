@@ -21,14 +21,20 @@ describe('audit 2026-10-11 lint delta', () => {
       expect(config.languageOptions.globals).toHaveProperty('setImmediate');
       expect(config.rules['no-console'][0]).toBe(0);
     });
-  it.each(['packages/app/src/App.tsx', 'packages/app/src/services/motorDb.ts', 'packages/engine/src/index.ts'])(
+  it.each(['packages/app/src/App.tsx', 'packages/app/src/services/motorDb.ts', 'packages/engine/src/index.ts',
+    'packages/app/src/releaseLinks.mjs', 'packages/app/scripts/manufacturers.mjs',
+    'packages/app/scripts/motor-corrections.mjs', 'packages/app/scripts/motor-digest.mjs',
+    'packages/app/scripts/motor-samples.mjs'])(
     'item 1: %s refuses default exports', async (path) => {
       expect(await probe(path, 'no-restricted-syntax', 'export default function sample() {}')).toHaveLength(1);
       expect(await probe(path, 'no-restricted-syntax', 'export function sample() {}')).toHaveLength(0);
     }, 30_000);
 
   it.each(['packages/app/src/App.tsx', 'packages/app/src/services/motorDb.ts', 'packages/engine/src/index.ts',
-    'packages/app/src/headless/index.ts', 'packages/app/src/services/xmlParseJs.ts', 'packages/api/src/index.ts'])(
+    'packages/app/src/headless/index.ts', 'packages/app/src/services/xmlParseJs.ts', 'packages/api/src/index.ts',
+    'packages/app/src/releaseLinks.mjs', 'packages/app/scripts/manufacturers.mjs',
+    'packages/app/scripts/motor-corrections.mjs', 'packages/app/scripts/motor-digest.mjs',
+    'packages/app/scripts/motor-samples.mjs'])(
     'SL-g4 / item 2: %s refuses test-support imports', async (path) => {
       for (const name of ['./sample.testSupport', './sample.testSupport.js', '../services/sample.testSupport.ts']) {
         expect(await probe(path, 'no-restricted-imports', `import { sample } from '${name}';`)).toHaveLength(1);

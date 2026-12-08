@@ -47,6 +47,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const eslint = new ESLint({ cwd: ROOT });
+const { plugins } = await eslint.calculateConfigForFile('packages/app/src/tree/treeModel.ts');
 /** A resolved rule's severity: 2 error, 1 warn, 0 off; 'off' when no block names it. */
 const severity = (entry) => (Array.isArray(entry) ? entry[0] : entry);
 
@@ -60,12 +61,43 @@ function lint(code, rules) {
   return new Linter().verify(code, [{
     files: ['**/*.ts'],
     languageOptions: { parser: tseslint.parser },
+    plugins: { mmr: plugins.mmr },
     rules,
   }], 'probe.ts').map((m) => `${m.ruleId}@${m.line}`);
 }
 
 const GLOBALS = ['no-restricted-globals'];
-const READER = ['no-restricted-syntax'];
+const COMPOUND_READER = 'mmr/compound-number-guard';
+const READER = ['no-restricted-syntax', COMPOUND_READER];
+
+it.each(['src/releaseLinks.mjs', 'scripts/manufacturers.mjs', 'scripts/motor-corrections.mjs',
+  'scripts/motor-digest.mjs', 'scripts/motor-samples.mjs'])('keeps %s safe to ship to browsers', async (path) => {
+  const ruleNames = ['no-restricted-imports', 'no-console'];
+  const rules = await rulesFor(`packages/app/${path}`, ruleNames);
+  for (const specifier of ['node:fs', 'fs', 'saxes', 'saxes/saxes.js', './xmlParseJs.mjs']) {
+    expect(lint(`import { readFile } from '${specifier}'; readFile();`, rules), specifier)
+      .toEqual(['no-restricted-imports@1']);
+  }
+  expect(lint('console.log(1);', rules)).toEqual(['no-console@1']);
+});
+
+it.each(['src/releaseLinks.mjs', 'scripts/manufacturers.mjs', 'scripts/motor-corrections.mjs',
+  'scripts/motor-digest.mjs', 'scripts/motor-samples.mjs'])('blocks restricted literal dynamic imports in %s', async (path) => {
+  const rules = await rulesFor(`packages/app/${path}`, ['no-restricted-syntax']);
+  for (const specifier of ['node:fs', 'fs', 'fs/promises', './x.testSupport', '../fixtures/x.testSupport.ts']) {
+    for (const quote of ["'", '`']) {
+      expect(lint(`void import(${quote}${specifier}${quote});`, rules), specifier).toEqual(['no-restricted-syntax@1']);
+    }
+  }
+  for (const source of ["('saxes')", "'saxes/saxes.js'", '`@xmldom/xmldom/lib/dom-parser.js`',
+    "'css-select'", "'./xmlParseJs.mjs'", "'../services/xmlParseParity.cjs'", "'./headless/index.js'"]) {
+    expect(lint(`void import(${source});`, rules), source).toEqual(['no-restricted-syntax@1']);
+  }
+  expect(lint("void import(('css-selector-parser'));", rules)).toEqual([]);
+  expect(lint("void import('./xmlParse.js');", rules)).toEqual([]);
+  expect(lint("void import('./testSupportHelpers.mjs');", rules)).toEqual([]);
+  expect(lint('void import(`node:${name}`);', rules)).toEqual([]);
+});
 
 it('protocol scripts have service-worker globals and still refuse DOM and Node globals', async () => {
   const [result] = await eslint.lintText(`
@@ -412,9 +444,62 @@ describe('eslint.config.mjs — the browser-source guards resolve and fire', () 
       '  return [a, b, c, d, e, g];',
       '}',
     ].join('\n'), rules)).toEqual([
-      'no-restricted-syntax@2', 'no-restricted-syntax@3', 'no-restricted-syntax@4', 'no-restricted-syntax@4',
-      'no-restricted-syntax@5', 'no-restricted-syntax@6', 'no-restricted-syntax@7',
+      ...[2, 3, 4, 4, 5, 6, 7].map(line => `${COMPOUND_READER}@${line}`),
     ]);
+  });
+
+  it('requires the right logical operator and a check on the same field', async () => {
+    const rules = await rulesFor('packages/app/src/tree/treeModel.ts', READER);
+    const leaking = [
+      "typeof n.a === 'number' || Number.isFinite(n.a)",
+      "typeof n.a === 'number' && Number.isFinite(n.b)",
+      "typeof n.a !== 'number' && !Number.isFinite(n.a)",
+      "typeof n.a !== 'number' || !Number.isInteger(n.b)",
+      "typeof n.a === 'number' && (ready || Number.isFinite(n.a))",
+      "(typeof n.a === 'number' && Number.isFinite(n.a)) || ready",
+      "typeof n.a === 'number' && n.b > 0",
+    ];
+    for (const expression of leaking) expect(lint(expression, rules), expression).toHaveLength(1);
+    for (const expression of [
+      "typeof n.a === 'number' && (ready && Number.isFinite(n['a']))",
+      "typeof n.a !== 'number' || (ready || !Number.isInteger(n.a))",
+      "typeof n.a === 'number' && (Number.isFinite(n.a) || Number.isInteger(n.a))",
+    ]) expect(lint(expression, rules), expression).toEqual([]);
+  });
+
+  it('does not credit a shadowed Number binding as a finite or integer guard', async () => {
+    const rules = await rulesFor('packages/app/src/tree/treeModel.ts', READER);
+    expect(lint([
+      'function finite(n: { a: unknown }, Number: { isFinite: (value: unknown) => boolean }) {',
+      "  return typeof n.a === 'number' && Number.isFinite(n.a);",
+      '}',
+      'function integer(n: { a: unknown }) {',
+      '  const Number = { isInteger: () => true };',
+      '  {',
+      "    return typeof n.a === 'number' && Number.isInteger(n.a);",
+      '  }',
+      '}',
+    ].join('\n'), rules)).toEqual([`${COMPOUND_READER}@2`, `${COMPOUND_READER}@7`]);
+  });
+
+  it.each([
+    "!((typeof n.a !== 'number' || !Number.isFinite(n.a))) || ready",
+    "!(typeof n.a === 'number' && Number.isFinite(n.a)) && ready",
+    "'number' === typeof n.a || Number.isFinite(n.a)",
+    "'number' !== typeof n.a && !Number.isFinite(n.a)",
+  ])('refuses a NaN leak in %s', async (expression) => {
+    const rules = await rulesFor('packages/app/src/tree/treeModel.ts', READER);
+    expect(lint(expression, rules)).toEqual([`${COMPOUND_READER}@1`]);
+  });
+
+  it('accepts safe guards with negation or reversed operands', async () => {
+    const rules = await rulesFor('packages/app/src/tree/treeModel.ts', READER);
+    for (const expression of [
+      "!(typeof n.a !== 'number' || !Number.isFinite(n.a)) && ready",
+      "!(typeof n.a === 'number' && Number.isFinite(n.a)) || ready",
+      "'number' === typeof n.a && Number.isFinite(n.a)",
+      "'number' !== typeof n.a || !Number.isFinite(n.a)",
+    ]) expect(lint(expression, rules), expression).toEqual([]);
   });
 
   it('refuses a partner that points the wrong way (re-verification of audit row 522)', async () => {
@@ -435,8 +520,7 @@ describe('eslint.config.mjs — the browser-source guards resolve and fire', () 
       '  return [a, b, c, d, e];',
       '}',
     ].join('\n'), rules)).toEqual([
-      'no-restricted-syntax@2', 'no-restricted-syntax@3', 'no-restricted-syntax@4',
-      'no-restricted-syntax@5', 'no-restricted-syntax@6',
+      ...[2, 3, 4, 5, 6].map(line => `${COMPOUND_READER}@${line}`),
     ]);
   });
 });
@@ -482,7 +566,7 @@ describe('eslint.config.mjs — a lint from the repo root reaches what CI’s do
     }
   });
 
-  it('builds the engine before it lints, so the type-aware rules see its types', () => {
+  it('builds the engine before running the same zero-warning lint gate as CI', () => {
     // packages/app reads the engine's types from packages/engine/dist, a build
     // output. Linted cold, every engine import is an error type and the
     // type-aware rules check less, so a local lint could pass where CI's, run
@@ -490,7 +574,7 @@ describe('eslint.config.mjs — a lint from the repo root reaches what CI’s do
     // last, so the `--max-warnings 0` in `npm run lint -- --max-warnings 0`
     // reaches it and not the build.
     const { scripts } = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'));
-    expect(scripts.lint).toBe('node scripts/check-workspace-links.mjs && npm run build -w @online-openrocket/engine && eslint .');
+    expect(scripts.lint).toBe('node scripts/check-workspace-links.mjs && npm run build -w @online-openrocket/engine && eslint . --max-warnings 0');
   });
 });
 

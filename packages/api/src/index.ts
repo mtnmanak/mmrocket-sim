@@ -259,7 +259,7 @@ export const worker = {
         totalMs: performance.now() - started,
       } });
     } catch (e) {
-      // Display only: content selects the importer, with the full trimmed filename as fallback.
+      // Display only. The full filename can prefer a ZIP member and supplies the fallback format.
       if (e instanceof BodyTimeout) return error('BODY_TIMEOUT', e.message, 408);
       if (e instanceof BodyTooLarge) {
         return bodySizeError(e.received, e.declared, filename);

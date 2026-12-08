@@ -1034,9 +1034,12 @@ describe('applyPresetLinks — the canopy Cd and its spill hole move together', 
   it('an UNVENTED catalogue row is a whole fact and still supplies its Cd', () => {
     // 188 of the catalogue's parachutes publish a Cd and no vent; refusing
     // those would drop a real 0.97 back to the kernel's 0.8 for nothing.
-    const unvented = db.find((p) => p.kind === 'Parachute'
-      && typeof p['dragCoefficient'] === 'number' && (p['dragCoefficient'] as number) > 0
-      && !(typeof p['spillHoleDiameter'] === 'number' && (p['spillHoleDiameter'] as number) > 0))!;
+    const unvented = db.find((p) => {
+      const vent = p['spillHoleDiameter'];
+      return p.kind === 'Parachute'
+        && typeof p['dragCoefficient'] === 'number' && (p['dragCoefficient'] as number) > 0
+        && !(typeof vent === 'number' && vent > 0);
+    })!;
     expect(unvented).toBeTruthy();
     const node = chute();
     expect(applyPresetLinks([{
@@ -1172,8 +1175,8 @@ describe('preset CSV round trip', () => {
    * and 0.43 g.
    */
   it('reads a spreadsheet’s TRUE as solid, however it is cased or padded', () => {
-    const solid = (kind: string) => db.find((p) => p.kind === kind && p.filled === true
-      && !(typeof p.mass === 'number' && p.mass > 0))!;
+    const solid = (kind: string) => db.find(({ kind: partKind, filled, mass }) => partKind === kind && filled === true
+      && !(typeof mass === 'number' && mass > 0))!;
     const [nose, tail] = [solid('NoseCone'), solid('Transition')];
     // What the spreadsheet writes back: the boolean column upper-cased, every other cell as it was.
     const resaved = presetsToCsv([nose, tail]).replace(/,true,/g, ',TRUE,');

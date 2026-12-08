@@ -9,9 +9,10 @@
 // 60), under the 64 MiB target, with 2.4x headroom over the largest kept count
 // the owner measured locally (about 6,510, a RASAero .CDX1); nodes stay at the x4
 // default (64,000), and no text budget is needed: 16.7 M characters of text in
-// 156 elements flew in 48 MiB (README, measurements). Stored .ork sample
-// branches are validated but never reach the DOM, so the budget counts only
-// what the DOM gets. Their content has its own budget: the gate validates a
+// 156 elements flew in 48 MiB (README, measurements). Ordinary stored .ork
+// sample branches are validated but omitted from the DOM. Retained branches
+// holding <extension> or <parsererror> count toward the DOM budget.
+// Omitted content has its own budget: the gate validates a
 // skipped element without building it in about 0.85 us (Node 22, 4.2 M bare
 // elements in 16 MiB, scripts/import-memory.mjs), so 1,000,000 bounds each of
 // the two gate passes near a second of CPU and still covers a 16 MiB file of

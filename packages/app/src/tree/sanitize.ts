@@ -267,13 +267,13 @@ function sanitizeOwn(n: ComponentNode, found: Finding[], units: UnitSelection = 
   }
   const pos = n.position;
   if (pos !== undefined && (!pos || typeof pos !== 'object' || Array.isArray(pos)
-      // eslint-disable-next-line no-restricted-syntax -- shape repair for non-numeric offsets; NaN retains the existing unrepairable-number path
+      // eslint-disable-next-line mmr/compound-number-guard -- shape repair for non-numeric offsets preserves the existing NaN path
       || !['top', 'middle', 'bottom', 'absolute'].includes(pos.method) || typeof pos.offset !== 'number'
       || pos.offset === Infinity || pos.offset === -Infinity)) {
     const method = pos && ['top', 'middle', 'bottom', 'absolute'].includes(pos.method) ? pos.method : 'top';
     edit().position = { method, offset: 0 };
     found.push({ problem: `${partName(n)}: position could not be read`, repair: `set to offset ${noticeQuantity('length', 0, units)}` });
-  // eslint-disable-next-line no-restricted-syntax -- the load clamp, as the field loop above: it clamps a number, it does not read one (audit row 522)
+  // eslint-disable-next-line mmr/compound-number-guard -- the load clamp below checks finiteness before storing the repair
   } else if (pos && typeof pos.offset === 'number') {
     const fixed = applyFieldLimit(POSITION_LIMIT, pos.offset);
     if (Number.isFinite(pos.offset) && fixed !== pos.offset) {

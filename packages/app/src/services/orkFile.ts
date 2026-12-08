@@ -2427,13 +2427,13 @@ function readLaunchConditions(
         const isStd = (v: number, std: number): boolean => Math.abs(v - std) <= 1e-9 * Math.abs(std);
         // Null tests: each field is absent, null or the value range-checked
         // above (NaN fails the range), and isStd compares tK / pPa, not it.
-        // eslint-disable-next-line no-restricted-syntax -- a null test, not a design number (audit row 522)
+        // eslint-disable-next-line mmr/compound-number-guard -- only values that passed the range check above reach this null test
         if (blank === 'temperature' && typeof launch.temperatureC === 'number'
           && isStd(tK, isaTemperatureK(siteAltM))) {
           launch.temperatureC = null;
           source.temperatureC = null;
         }
-        // eslint-disable-next-line no-restricted-syntax -- a null test, not a design number (audit row 522)
+        // eslint-disable-next-line mmr/compound-number-guard -- only values that passed the range check above reach this null test
         if (blank === 'pressure' && typeof launch.pressureHPa === 'number'
           && isStd(pPa, isaPressurePa(siteAltM))) {
           launch.pressureHPa = null;

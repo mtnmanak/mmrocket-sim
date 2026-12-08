@@ -66,10 +66,10 @@
  * No structural caps by default, for browser parity. Server hosts can install
  * createJsXmlParser(limits): its SAX gate applies element, node and depth
  * budgets before DOM construction, with a distinct size-refusal error. With
- * `omitOrkSamples` the gate still validates every byte, but stored .ork sample
- * branch content never reaches xmldom: the element and node budgets then count
- * the elements the DOM gets, depth counts the source, and the omitted content
- * has its own element and node budgets and messages.
+ * `omitOrkSamples` the gate still validates every byte and skips stored .ork
+ * sample branch content unless the branch contains an `extension` or `parsererror`.
+ * Retained content counts against the DOM element and node budgets, depth counts
+ * the source, and omitted content has its own element and node budgets and messages.
  */
 import { SaxesParser } from 'saxes';
 import * as CSSselect from 'css-select';
@@ -185,9 +185,10 @@ export interface XmlLimits {
   /** Elements, and nodes (default maxElements × 4), that reach the DOM. */
   maxElements: number; maxDepth: number; maxNodes?: number;
   /**
-   * Host opt-in, never a default: the children of each stored .ork sample
-   * branch (ORK_SAMPLE_PATH) are validated by the gate but never reach xmldom.
-   * Their elements and nodes count against this budget instead of the DOM's.
+   * Host opt-in, never a default: the gate validates stored .ork sample branches
+   * (ORK_SAMPLE_PATH) and omits their children unless the branch contains an
+   * `extension` or `parsererror`. Omitted elements and nodes count against this
+   * budget. Retained content counts against the DOM's budgets.
    */
   omitOrkSamples?: { maxElements: number; maxNodes?: number };
 }
@@ -195,8 +196,9 @@ export interface XmlLimits {
 /**
  * The .ork stored-flight sample branch: desktop OpenRocket's per-step series
  * (`<event>` and `<datapoint>` children), almost all of a long stored flight's
- * XML. No importer reads below `<flightdata>`: orkFile reads its attributes
- * only (stored summary, provenance, configurations with results). Qualified
+ * XML. orkFile reads the `<flightdata>` attributes for the stored summary,
+ * provenance and configurations with results. Document-wide diagnostics can
+ * still read branches containing the elements listed below. Qualified
  * names match exactly, so a prefixed lookalike, or the same name anywhere
  * else, stays. The branch element itself stays, with its attributes, so
  * `flightdata > databranch` still exists; only its content goes.

@@ -30,7 +30,7 @@ export function validRunExportContext(value: unknown): value is RunExportContext
     if (typeof launch[key] !== 'number' || !Number.isFinite(launch[key])) return false;
   }
   for (const key of ['temperatureC', 'pressureHPa', 'longitudeDeg', 'launchRodAimDeg', 'timeStepS', 'maxFlightTimeS']) {
-    if (launch[key] != null && (typeof launch[key] !== 'number' || !Number.isFinite(launch[key]))) return false;
+    if (launch[key] != null && !Number.isFinite(launch[key])) return false;
   }
   if (launch['launchGuideAllowance'] !== undefined && typeof launch['launchGuideAllowance'] !== 'boolean') return false;
   if (launch['geodeticMethod'] !== undefined && (typeof launch['geodeticMethod'] !== 'string'

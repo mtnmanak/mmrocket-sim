@@ -624,7 +624,7 @@ function numericLeaves(tree: RocketTree): Map<string, number> {
       for (const [k, v] of Object.entries(n)) {
         if (typeof v === 'number') out.set(`${id}.${k}`, v);
       }
-      // eslint-disable-next-line no-restricted-syntax -- lists every number, NaN included, as the loop above does
+      // eslint-disable-next-line mmr/compound-number-guard -- lists every number, NaN included, as the loop above does
       if (n.position && typeof n.position.offset === 'number') {
         out.set(`${id}.position.offset`, n.position.offset);
       }
@@ -1585,13 +1585,13 @@ describe('scaleRocket — guardrails and reporting', () => {
     expect(JSON.stringify(t)).toBe(snapshot);
   });
 
-  it('shares no nested value with the tree it was given, so editing one cannot edit the other', () => {
+  it.each([[0.03, 'x'], [0.03, NaN], [Infinity, 0.03]])('copies an unreadable freeform point [%s, %s] and position without scaling them', (x, y) => {
     // The JSON snapshot above cannot see this: it proves the INPUT unchanged,
     // not that the output is separate from it. `{ ...n }` left a position
     // whose offset is not a number, and a malformed `points` row, shared by
     // reference between the two trees (audit 2026-09-22, from the 8 September
     // record) — one in-place edit away from "scaling changed my original".
-    const row = [0.03, 'x'];
+    const row = [x, y];
     const pos = { method: 'top', offset: 'auto' };
     const t: RocketTree = {
       name: 'alias', components: [{

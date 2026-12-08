@@ -139,7 +139,7 @@ export function loadRuns(): SimRun[] {
         if (r[key] !== undefined && typeof r[key] !== 'string') r[key] = '';
       }
       for (const key of ['maxMach', 'maxRollRateRadS', 'rodExitAoa', 'windAvg', 'motorCount'] as const) {
-        if (r[key] != null && (typeof r[key] !== 'number' || !Number.isFinite(r[key]))) Object.assign(r, { [key]: null });
+        if (r[key] != null && !Number.isFinite(r[key])) Object.assign(r, { [key]: null });
       }
       // Absent is "model not recorded", as on a run stored before v0.025. A
       // value that is not a model printed "[object Object]" in the export, and
@@ -180,7 +180,7 @@ export function loadRuns(): SimRun[] {
       if (advice) r.advisoryLimits = advice;
       else delete r.advisoryLimits;
       if (r.maxAirspeedMs !== undefined && r.maxAirspeedMs !== null
-        && (typeof r.maxAirspeedMs !== 'number' || !Number.isFinite(r.maxAirspeedMs) || r.maxAirspeedMs < 0)) delete r.maxAirspeedMs;
+        && (!Number.isFinite(r.maxAirspeedMs) || r.maxAirspeedMs < 0)) delete r.maxAirspeedMs;
       // A malformed historical record means unknown, never "no overrides".
       if (r.flightOverrides !== undefined && (!Array.isArray(r.flightOverrides) || !r.flightOverrides.every(record => {
         if (!record || typeof record !== 'object' || typeof record.partName !== 'string') return false;

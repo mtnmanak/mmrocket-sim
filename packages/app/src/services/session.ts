@@ -586,7 +586,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
         && ['diameter', 'length'].every(key => Number.isFinite(spec[key]) && (spec[key] as number) > 0)
         && Number.isFinite(spec['cgX'])
         && (spec['ejectionDelay'] === Infinity || spec['ejectionDelay'] === 'Infinity' || spec['ejectionDelay'] === null
-          || (typeof spec['ejectionDelay'] === 'number' && Number.isFinite(spec['ejectionDelay'])))
+          || Number.isFinite(spec['ejectionDelay']))
         && ['motorId', 'exMotorId', 'manufacturer', 'orkType', 'orkManufacturer', 'orkMotorId', 'orkDigest', 'label'].every(key => meta[key] === undefined || typeof meta[key] === 'string')
         && ['type', 'propellant', 'motorCase'].every(key => meta[key] == null || typeof meta[key] === 'string')
         && ['autoDelay', 'highPower'].every(key => meta[key] === undefined || typeof meta[key] === 'boolean')
@@ -595,7 +595,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
           && meta['availableDelays'].every(d => Number.isFinite(d) || d === Infinity || d === 'Infinity')))
         && typeof mm['label'] === 'string'
         && ['padMassWeighedWith', 'openNote'].every(key => mm[key] === undefined || typeof mm[key] === 'string')
-        && (mm['padMassKg'] === undefined || (typeof mm['padMassKg'] === 'number' && Number.isFinite(mm['padMassKg']) && mm['padMassKg'] > 0));
+        && (mm['padMassKg'] === undefined || (finiteNumber(mm['padMassKg']) && mm['padMassKg'] > 0));
     };
     let motorsRemoved = false;
     if (s.motor !== undefined && !validMotor({ spec: s.motor, meta: s.motorMeta ?? {}, label: s.motorLabel ?? 'C6-5' })) {
@@ -812,7 +812,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
     }
     if (isTable(s.launch)) {
       if (s.launch.timeStepS != null
-          && (typeof s.launch.timeStepS !== 'number' || !Number.isFinite(s.launch.timeStepS) || s.launch.timeStepS <= 0)) {
+          && (!Number.isFinite(s.launch.timeStepS) || s.launch.timeStepS <= 0)) {
         delete s.launch.timeStepS;
         cautionNote(s.treeRestoreNotes ??= [], 'G04.time-step-reset', 'An unreadable time step was reset to the default.');
       } else if (s.launch.timeStepS != null && noticeEqual(s.launch.timeStepS, PANEL_TIME_STEP_CEILING_S)) {
