@@ -16,10 +16,7 @@ import { versionEarlierThan } from './session.js';
  * is not in `public/`. A `res.ok` check alone would sail straight past both.
  */
 
-const jsonRes = (body: unknown, ok = true) => ({
-  ok,
-  json: () => Promise.resolve(body),
-}) as Response;
+const jsonRes = (body: unknown, ok = true) => new Response(JSON.stringify(body), { status: ok ? 200 : 404 });
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -27,19 +24,36 @@ it('J6 rechecks on return after the wall clock moves backwards', async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   let time = 100_000;
   const now = () => time;
-  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonRes({ version: '0.001' }));
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(jsonRes({ version: '0.001' })));
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const root = createRoot(document.createElement('div'));
-  function Probe() { useVersionCheck(now); return null; }
+  let check: ReturnType<typeof useVersionCheck>;
+  function Probe() { check = useVersionCheck(now); return null; }
   try {
     await act(async () => root.render(createElement(Probe)));
     time = 0;
     await act(async () => document.dispatchEvent(new Event('visibilitychange')));
     expect(fetch).toHaveBeenCalledTimes(2);
+    expect(check!.state).toEqual({ kind: 'current', version: '0.001' });
   } finally { act(() => root.unmount()); }
 });
 
 describe('fetchLatestVersion', () => {
+  it.each([false, true])('S7d-b9 stops reading an oversized response (declared size: %s)', async declared => {
+    const chunk = new TextEncoder().encode(`{"version":"0.074","note":"${'x'.repeat(32 * 1024)}"}`);
+    const cancel = vi.fn();
+    let pulls = 0;
+    const res = new Response(new ReadableStream<Uint8Array>({
+      pull(controller) { if (++pulls === 1) controller.enqueue(chunk); else controller.close(); },
+      cancel,
+    }, { highWaterMark: 0 }), declared ? { headers: { 'content-length': String(chunk.length) } } : {});
+    const json = vi.spyOn(res, 'json');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(res);
+    await expect(fetchLatestVersion()).resolves.toBeNull();
+    expect(json).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(pulls).toBe(declared ? 0 : 1);
+  });
   it('cancels an unread HTTP refusal body', async () => {
     const cancel = vi.fn();
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new ReadableStream<Uint8Array>({ cancel }), { status: 503 }));
@@ -66,10 +80,7 @@ describe('fetchLatestVersion', () => {
 
   it('refuses an SPA-fallback HTML page answered at HTTP 200', async () => {
     // What Vite's dev server and a 404-less Pages deploy actually return.
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
-      ok: true,
-      json: () => Promise.reject(new SyntaxError('Unexpected token <')),
-    } as unknown as Response);
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('<!doctype html><title>App</title>'));
     await expect(fetchLatestVersion()).resolves.toBeNull();
   });
 
@@ -128,7 +139,7 @@ it.each(['fetch', 'body', 'worker'] as const)('S1c-8: times out a stalled %s and
   const pending = new Promise<never>(() => {});
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
     signal = init?.signal;
-    return stall === 'fetch' ? pending : Promise.resolve({ ok: true, json: () => pending } as unknown as Response);
+    return stall === 'fetch' ? pending : Promise.resolve(new Response(new ReadableStream({ pull: () => pending })));
   });
   function Probe() { check = useVersionCheck(); return createElement('span', null, check.state.kind); }
   try {
@@ -142,7 +153,7 @@ it.each(['fetch', 'body', 'worker'] as const)('S1c-8: times out a stalled %s and
     expect(check!.checking).toBe(false);
     if (stall !== 'worker') expect(signal?.aborted).toBe(true);
     setSwRegistration(undefined);
-    fetch.mockResolvedValue(jsonRes({ version: '0.001' }));
+    fetch.mockImplementation(() => Promise.resolve(jsonRes({ version: '0.001' })));
     await act(async () => check.recheck());
     expect(check!.state.kind).toBe('current');
   } finally {
@@ -160,7 +171,7 @@ it('checks on visible return and persisted pageshow, at most hourly within one h
   const now = () => time;
   let check: ReturnType<typeof useVersionCheck>;
   const update = vi.fn().mockResolvedValue(undefined);
-  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonRes({ version: '0.001' }));
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(jsonRes({ version: '0.001' })));
   setSwRegistration({ update } as unknown as ServiceWorkerRegistration);
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   function Probe() { check = useVersionCheck(now); return null; }
@@ -184,6 +195,7 @@ it('checks on visible return and persisted pageshow, at most hourly within one h
     await act(async () => document.dispatchEvent(new Event('visibilitychange')));
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(update).toHaveBeenCalledTimes(1);
+    expect(check!.state).toEqual({ kind: 'current', version: '0.001' });
     expect(update.mock.invocationCallOrder[0]).toBeLessThan(fetch.mock.invocationCallOrder[1]!);
     await act(async () => pageShow(true));
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -193,9 +205,11 @@ it('checks on visible return and persisted pageshow, at most hourly within one h
     await act(async () => pageShow(true));
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(update).toHaveBeenCalledTimes(2);
+    expect(check!.state).toEqual({ kind: 'current', version: '0.001' });
     time += 100;
     await act(async () => check.recheck());
     expect(fetch).toHaveBeenCalledTimes(4);
+    expect(check!.state).toEqual({ kind: 'current', version: '0.001' });
     time += 3_599_999;
     await act(async () => document.dispatchEvent(new Event('visibilitychange')));
     expect(fetch).toHaveBeenCalledTimes(4);
@@ -212,17 +226,21 @@ it('keeps the hourly throttle independent for simultaneous hook instances', asyn
   let firstTime = 0;
   const firstNow = () => firstTime;
   const secondNow = () => 1_800_000;
-  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonRes({ version: '0.001' }));
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(jsonRes({ version: '0.001' })));
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const host = document.createElement('div');
   const root = createRoot(host);
-  function First() { useVersionCheck(firstNow); return null; }
-  function Second() { useVersionCheck(secondNow); return null; }
+  let first: ReturnType<typeof useVersionCheck>;
+  let second: ReturnType<typeof useVersionCheck>;
+  function First() { first = useVersionCheck(firstNow); return null; }
+  function Second() { second = useVersionCheck(secondNow); return null; }
   try {
     await act(async () => root.render(createElement('div', null, createElement(First), createElement(Second))));
     expect(fetch).toHaveBeenCalledTimes(2);
+    expect(second!.state).toEqual({ kind: 'current', version: '0.001' });
     firstTime = 3_600_000;
     await act(async () => document.dispatchEvent(new Event('visibilitychange')));
     expect(fetch).toHaveBeenCalledTimes(3);
+    expect(first!.state).toEqual({ kind: 'current', version: '0.001' });
   } finally { act(() => root.unmount()); }
 });

@@ -332,9 +332,39 @@ function* xmlEvents(text) {
   }
 }
 
+function* rseMotorHeaders(text) {
+  const stack = [];
+  let ignored = 0;
+  for (const ev of xmlEvents(text)) {
+    if (ev.close) { if (stack.pop()) ignored--; continue; }
+    if (ev.open === 'engine' && ignored === 0) yield ev.attrs;
+    const skip = ev.open !== 'engine-database' && ev.open !== 'engine-list';
+    stack.push(skip);
+    if (skip) ignored++;
+  }
+}
+
+function* raspMotorHeaders(text) {
+  for (const raw of text.split(/\r\n|\r|\n/)) {
+    const line = javaTrim(raw);
+    if (!line || line.startsWith(';')) continue;
+    const fields = javaSplitWs(line);
+    if (fields.length === 7) yield fields;
+  }
+}
+
+const withoutBom = (text) => text.replace(/^(?:\uFEFF|\xEF\xBB\xBF)/, '');
+
+/** A download's samples can be associated with a raw file only when it has one motor header. */
+export function hasSingleMotorHeader(text) {
+  text = withoutBom(text);
+  const headers = text.trimStart().startsWith('<') ? rseMotorHeaders(text) : raspMotorHeaders(text);
+  return !headers.next().done && headers.next().done;
+}
+
 /** File-header masses in grams, shared by live downloads and the bundle builder. */
 export function motorHeaderMasses(text) {
-  text = text.replace(/^(?:\uFEFF|\xEF\xBB\xBF)/, '');
+  text = withoutBom(text);
   const checked = (total, prop) => {
     const totalWeightG = parseJavaDouble(total), propWeightG = parseJavaDouble(prop);
     return Number.isFinite(totalWeightG) && Number.isFinite(propWeightG)
@@ -343,20 +373,12 @@ export function motorHeaderMasses(text) {
   };
   if (text.trimStart().startsWith('<')) {
     try {
-      const stack = [];
-      let ignored = 0;
-      for (const ev of xmlEvents(text)) {
-        if (ev.close) { if (stack.pop()) ignored--; continue; }
-        if (ev.open === 'engine' && ignored === 0) {
-          return checked(ev.attrs.get('initWt'), ev.attrs.get('propWt'));
-        }
-        const skip = ev.open !== 'engine-database' && ev.open !== 'engine-list';
-        stack.push(skip);
-        if (skip) ignored++;
-      }
+      const headers = rseMotorHeaders(text);
+      const header = headers.next().value;
+      return header && headers.next().done ? checked(header.get('initWt'), header.get('propWt')) : null;
     } catch { return null; }
-    return null;
   }
+  if (!hasSingleMotorHeader(text)) return null;
   for (const raw of text.split(/\r\n|\r|\n/)) {
     const line = javaTrim(raw);
     if (!line || line.startsWith(';')) continue;

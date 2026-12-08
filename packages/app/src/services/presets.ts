@@ -2,7 +2,7 @@ import { noteField } from './noteField.js';
 import { cautionNote } from './importNotes.js';
 import { backUpUnreadableStore } from './storeBackup.js';
 import type { ComponentNode, ComponentType } from '@online-openrocket/engine';
-import { csvCell, unescapeCsvText } from './csvUtil.js';
+import { csvCell, csvDensityCommaHint, unescapeCsvText } from './csvUtil.js';
 import { lookupTable, parseDecimal } from './xmlUtil.js';
 import { numOpt } from '../tree/nodeNum.js';
 import { nameOr } from '../tree/treeModel.js';
@@ -903,6 +903,12 @@ export function csvToPresets(csv: string, notes: string[] = []): Preset[] {
       };
     }
     let invalidNumber = false;
+    for (const c of ['materialDensity', 'lineMaterialDensity']) {
+      const hint = csvDensityCommaHint(row[c] ?? '');
+      if (!hint) continue;
+      notes.push(`Preset CSV row ${rowNumber}, ${noteField(p.partNo)}: ${c}. ${hint} This row was skipped. Correct it and import it again.`);
+      invalidNumber = true;
+    }
     for (const c of CSV_COLS) {
       if (['kind', 'manufacturer', 'partNo', 'description', 'materialName', 'materialType', 'materialDensity', 'shape', 'filled', 'lineMaterialName', 'lineMaterialDensity', 'savedComponent', 'clipped'].includes(c)) continue;
       // TRIM BEFORE TESTING. `Number(' ')` is 0 and `' ' !== ''`, so a cell a

@@ -78,7 +78,7 @@ it.each(['cache', 'overlay'].flatMap(source => [1e150, 1.7e308].map(totalWeightG
   if (source === 'cache') {
     const motor = { ...real, motorId: 'hf2-r5-cache', designation: 'Bad\n”' };
     const key = `tc:samples:v7:${motor.motorId}`;
-    localStorage.setItem(key, JSON.stringify({ samples, masses: { totalWeightG, propWeightG }, massParser: 1 }));
+    localStorage.setItem(key, JSON.stringify({ samples, masses: { totalWeightG, propWeightG }, curveEvidence: 2 }));
     let fallback: MotorSpec;
     try { fallback = await fetchMotorSpec(motor, 5); } finally { localStorage.removeItem(key); }
     // Invalid file-header masses are now discarded before curve conversion.

@@ -104,7 +104,7 @@ describe('U: catalogue, fabrication and density notification units', () => {
     // masses. No header means the catalogue masses must be checked, with the
     // loader's default fetchSpec forwarding this user's units.
     const key = `tc:samples:v7:${invalid.motorId}`;
-    localStorage.setItem(key, JSON.stringify({ samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 1 }], masses: null }));
+    localStorage.setItem(key, JSON.stringify({ samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 1 }], masses: null, curveEvidence: 2 }));
     try {
       await expect(loadCatalogueMotor(invalid.manufacturerAbbrev, invalid.designation, 0, { units, catalogue: [invalid] }))
         .rejects.toThrow(units.mass === 'g' ? '200 g [7.05 oz]' : '7.05 oz [200 g]');
@@ -132,7 +132,7 @@ it('rounds converted weather zero points without floating-point residue', () => 
 it('keeps preferred units in the digest adapter mass refusal', async () => {
   const row = { ...MOTOR_DB[0]!, motorId: 'unit-digest-refusal', totalWeightG: 100, propWeightG: 200 };
   const key = 'tc:samples:v7:unit-digest-refusal';
-  localStorage.setItem(key, JSON.stringify({ samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }, { time: 2, thrust: 0 }], masses: null, t: Date.now() }));
+  localStorage.setItem(key, JSON.stringify({ samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }, { time: 2, thrust: 0 }], masses: null, curveEvidence: 2, t: Date.now() }));
   try {
     await expect(fetchSpecByDigest(row, 0, undefined, IMPERIAL_UNITS))
       .rejects.toThrow('more propellant (7.05 oz [200 g]) than loaded mass (3.53 oz [100 g])');

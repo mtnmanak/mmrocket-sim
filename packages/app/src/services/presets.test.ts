@@ -538,6 +538,26 @@ describe('CSV round-trip', () => {
     expect(back[1]!.partNo).toBe('X3');
   });
 
+  it.each([
+    ['materialName', 'materialDensity'],
+    ['lineMaterialName', 'lineMaterialDensity'],
+  ] as const)('S1a-13 gives comma guidance for %s and %s', (nameColumn, densityColumn) => {
+    const notes: string[] = [];
+    const rows = csvToPresets(`kind,manufacturer,partNo,${nameColumn},${densityColumn}\n`
+      + 'parachute,Test,decimal,My mix,"0,067"\nparachute,Test,ambiguous,My mix,"1,850"\n'
+      + 'parachute,Test,negative,My mix,"-1,5"\nparachute,Test,zero,My mix,"0,0"\n'
+      + 'parachute,Test,valid,My mix,1.5\n', notes);
+    expect(notes).toEqual([
+      expect.stringMatching(new RegExp(`row 2, decimal: ${densityColumn}.*decimal point.*0\\.067`)),
+      expect.stringMatching(new RegExp(`row 3, ambiguous: ${densityColumn}.*could mean 1\\.85 or 1850.*decimal point and no thousands separator`)),
+    ]);
+    expect(notes.join(' ')).not.toMatch(/remove/i);
+    expect(rows.map(row => row.partNo)).toEqual(['negative', 'zero', 'valid']);
+    const field = densityColumn === 'materialDensity' ? 'material' : 'lineMaterial';
+    expect(rows.slice(0, 2).every(row => Number.isNaN(row[field]?.density))).toBe(true);
+    expect(rows[2]?.[field]?.density).toBe(1.5);
+  });
+
   it('round-trips parachute shroud-line material through the CSV', () => {
     const chute: Preset = {
       kind: 'parachute', manufacturer: 'Test', partNo: 'PC-1', description: 'Chute',

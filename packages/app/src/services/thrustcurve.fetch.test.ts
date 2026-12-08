@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { TcMotor, TcSample, TcSimFile } from './thrustcurve.js';
 
 /**
@@ -92,12 +92,14 @@ it('does not cache another motor\'s files as no published curve and retries the 
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
-it.each([undefined, [GOOD_SAMPLES[0]!]])('S1c-7 treats an incomplete published file as retryable (%j)', async samples => {
+it.each([undefined, {}, [GOOD_SAMPLES[0]!]])('S1c-7 treats an incomplete published file as retryable (%j)', async samples => {
   const tc = await freshModule();
-  const fetcher = stubDownload([{ samples }]);
+  const fetcher = vi.fn().mockResolvedValue(okResponse({ results: [{ motorId: QUEST_C6.motorId, samples }] }));
+  vi.stubGlobal('fetch', fetcher);
   const error = await tc.fetchMotorSpec(QUEST_C6, 3).catch((err: unknown) => err);
   expect(error).not.toBeInstanceOf(tc.NoPublishedCurveError);
   expect(error).toMatchObject({ message: expect.stringContaining('cannot be simulated') });
+  expect(localStorage.getItem('online-openrocket.no-curve.v2') ?? '').not.toContain(QUEST_C6.motorId);
   fetcher.mockResolvedValue(okResponse({ results: [{ motorId: QUEST_C6.motorId, samples: GOOD_SAMPLES }] }));
   await expect(tc.fetchMotorSpec(QUEST_C6, 3)).resolves.toBeDefined();
   expect(fetcher).toHaveBeenCalledTimes(2);
@@ -116,6 +118,143 @@ it.each([['S1c-5', { bad: true }], ['S1c-8', undefined]])('%s flies usable sampl
   await expect(digestCurveNote({ designation: QUEST_C6.designation, manufacturer: QUEST_C6.manufacturerAbbrev,
     diameter: 0.018, length: 0.07, delay: 3, digest }, QUEST_C6, undefined, actual))
     .resolves.toMatch(/could not be checked.*downloaded curve.*cert RASP/s);
+});
+
+it('S1c-14 opens the named live curve alongside a same-motor file with malformed digests', async () => {
+  const tc = await freshModule();
+  const digest = 'a'.repeat(32);
+  const results = [
+    { samples: GOOD_SAMPLES, source: 'cert', format: 'RASP', digests: { bad: true } },
+    { samples: GOOD_SAMPLES, source: 'manufacturer', format: 'RASP', digests: [digest] },
+  ].map(file => ({ ...file, motorId: QUEST_C6.motorId }));
+  vi.stubGlobal('fetch', vi.fn(async () => okResponse({ results })));
+  const spec = await tc.fetchMotorSpec(QUEST_C6, 3, undefined, { digest });
+  expect(tc.motorCurveFiles(spec)).toMatchObject({ origin: 'download', flown: { source: 'manufacturer' },
+    usual: { source: 'cert' }, digest: { value: digest, named: 'flown' } });
+});
+
+it('W2-m cannot prove absence from the digest of a flyable record alone', async () => {
+  const tc = await freshModule();
+  const digest = 'a'.repeat(32);
+  const fetcher = stubDownload([
+    { samples: GOOD_SAMPLES, digests: ['b'.repeat(32)] },
+    { samples: [GOOD_SAMPLES[0]!] },
+  ]);
+  expect((await tc.curveFiles(QUEST_C6, { digest })).digest?.named).toBe('unknown');
+  const offline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  onTestFinished(() => offline.mockRestore());
+  expect(await tc.curveFiles(QUEST_C6, { digest })).toMatchObject({ origin: 'cache', digest: { named: 'unknown' } });
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+const FIRST_ENGINE = 'First 18 70 3 0.012 0.025 Test\n0 0\n0.15 11.75\n2.5 0';
+const SECOND_ENGINE = 'Second 18 70 3 0.010 0.030 Test\n0 0\n0.15 14\n2.5 0';
+
+it.each([
+  ['', 'unknown'],
+  ['<engine mfg="Test" code="C6" dia="18" len="70" initWt="25" propWt="12"/>', 'unknown'],
+] as const)('S10a-3 requires one RockSim header before accepting a supplied digest (%s)', async (engine, named) => {
+  const tc = await freshModule();
+  const digest = 'b'.repeat(32);
+  stubDownload([{ samples: GOOD_SAMPLES, format: 'RockSim', digests: [digest],
+    data: btoa(`<engine-database><engine-list>${engine}</engine-list></engine-database>`) }]);
+  expect(await tc.curveFiles(QUEST_C6, { digest })).toMatchObject({ origin: 'download', digest: { named } });
+});
+
+it('W4O post-cap accepts a supplied digest only when the raw file computes that digest', async () => {
+  const { digestMotorFile } = await import('./motorDigest.js');
+  const [computed] = digestMotorFile(FIRST_ENGINE, 'RASP');
+  expect(computed).toMatch(/^[0-9a-f]{32}$/);
+  let tc = await freshModule();
+  stubDownload([{ samples: GOOD_SAMPLES, format: 'RASP', digests: [computed!], data: btoa(FIRST_ENGINE) }]);
+  expect(await tc.curveFiles(QUEST_C6, { digest: computed })).toMatchObject({ digest: { named: 'flown' } });
+  tc = await freshModule();
+  const other = 'c'.repeat(32);
+  stubDownload([{ samples: GOOD_SAMPLES, format: 'RASP', digests: [other], data: btoa(FIRST_ENGINE) }]);
+  expect(await tc.curveFiles(QUEST_C6, { digest: other })).not.toMatchObject({ digest: { named: 'flown' } });
+});
+
+it.each([
+  ['a stray seven-field line', 'RASP', 'Stray 18 70 3 0.012 0.025 Test\n'],
+  ['a bare RockSim engine', 'RockSim', '<engine-database><engine-list><engine mfg="Test" code="C6"/></engine-list></engine-database>'],
+])('W4O post-cap does not verify a supplied digest beside %s', async (_case, format, text) => {
+  const tc = await freshModule();
+  const digest = 'b'.repeat(32);
+  stubDownload([{ samples: GOOD_SAMPLES, format, digests: [digest], data: btoa(text) }]);
+  expect(await tc.curveFiles(QUEST_C6, { digest })).not.toMatchObject({ digest: { named: 'flown' } });
+});
+
+it('W4O post-cap does not trust supplied digests when the raw data field is not text', async () => {
+  const tc = await freshModule();
+  const digest = 'b'.repeat(32);
+  stubDownload([{ samples: GOOD_SAMPLES, format: 'RASP', digests: [digest], data: 42 as unknown as string }]);
+  expect(await tc.curveFiles(QUEST_C6, { digest })).not.toMatchObject({ digest: { named: 'flown' } });
+});
+
+it('S10a-3 withholds a supplied RockSim digest when a malformed trailer prevents inspection', async () => {
+  const tc = await freshModule();
+  const digest = 'b'.repeat(32);
+  const engine = '<engine mfg="Test" code="C6" dia="18" len="70" initWt="25" propWt="12"/>';
+  stubDownload([{ samples: GOOD_SAMPLES, format: 'RockSim', digests: [digest],
+    data: btoa(`<engine-database><engine-list>${engine}${engine}</engine-list></engine-database><!--`) }]);
+  const spec = await tc.fetchMotorSpec(QUEST_C6, 3, undefined, { digest });
+  expect(tc.motorCurveFiles(spec)).toMatchObject({ origin: 'download', digest: { named: 'unknown' } });
+  expect(spec.masses[0]).toBeCloseTo(QUEST_C6.totalWeightG! / 1000, 9);
+});
+
+it.each([
+  { totalWeightG: 0, digest: undefined },
+  { totalWeightG: QUEST_C6.totalWeightG, digest: undefined },
+  { totalWeightG: QUEST_C6.totalWeightG, digest: 'non-desktop-digest' },
+])('S10a-3 refreshes and upgrades a legacy cache (catalogue mass and digest: %j)', async ({ totalWeightG, digest }) => {
+  const tc = await freshModule();
+  localStorage.setItem(CACHE_KEY, JSON.stringify({ samples: GOOD_SAMPLES, origin: 'download', massParser: 1,
+    masses: { totalWeightG: 25, propWeightG: 12 } }));
+  const fetcher = stubDownload([{ samples: GOOD_SAMPLES, format: 'RASP', data: btoa(FIRST_ENGINE) }]);
+  const motor = { ...QUEST_C6, totalWeightG };
+  const spec = await tc.fetchMotorSpec(motor, 5, undefined, { digest });
+  expect(tc.motorCurveFiles(spec)?.origin).toBe('download');
+  expect(spec.masses[0]).toBeCloseTo(0.025, 9);
+  expect(spec.masses.at(-1)).toBeCloseTo(0.013, 9);
+  expect(tc.cachedCurveFallbackNote(spec)).toBeUndefined();
+  expect(JSON.parse(localStorage.getItem(CACHE_KEY)!)).toMatchObject({ curveEvidence: 2,
+    masses: { totalWeightG: 25, propWeightG: 12 } });
+  expect((await tc.fetchMotorSpec(motor, 5)).masses).toEqual(spec.masses);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])('S10a-3 explains unusable legacy fallback weights (known offline: %s)', async offline => {
+  const tc = await freshModule();
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(!offline);
+  onTestFinished(() => online.mockRestore());
+  const fetcher = vi.fn(async () => { throw new TypeError('Failed to fetch'); });
+  vi.stubGlobal('fetch', fetcher);
+  const entry = JSON.stringify({ samples: GOOD_SAMPLES, massParser: 1, masses: { totalWeightG: 25, propWeightG: 12 } });
+  localStorage.setItem(CACHE_KEY, entry);
+  const message = offline ? /offline.*cached curve lacks verified weights/i : /current curve could not be loaded.*cached curve lacks verified weights/i;
+  await expect(tc.fetchMotorSpec({ ...QUEST_C6, totalWeightG: 0 }, 5)).rejects.toThrow(message);
+  expect(fetcher).toHaveBeenCalledTimes(offline ? 0 : 1);
+  expect(localStorage.getItem(CACHE_KEY)).toBe(entry);
+});
+
+it.each(['legacy cache', 'fresh download'] as const)('S10a-3 withholds ambiguous mass and digest evidence from a %s', async origin => {
+  const tc = await freshModule();
+  const digest = tc.fileDigests({ format: 'RASP', data: btoa(SECOND_ENGINE) })[0]!;
+  expect(digest).toMatch(/^[a-f0-9]{32}$/);
+  if (origin === 'legacy cache') {
+    const first = tc.fileDigests({ format: 'RASP', data: btoa(FIRST_ENGINE) })[0]!;
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ samples: GOOD_SAMPLES, origin: 'download', massParser: 1,
+      digests: [first, digest], motorDigests: [first, digest], masses: { totalWeightG: 25, propWeightG: 12 } }));
+    const offline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    onTestFinished(() => offline.mockRestore());
+  } else {
+    stubDownload([{ samples: GOOD_SAMPLES, format: 'RASP', digests: [digest],
+      data: btoa(`${FIRST_ENGINE}\n; next motor\n${SECOND_ENGINE}`) }]);
+  }
+  const spec = await tc.fetchMotorSpec(QUEST_C6, 3, undefined, { digest });
+  expect(tc.motorCurveFiles(spec)).toMatchObject({ origin: origin === 'legacy cache' ? 'cache' : 'download',
+    digest: { named: 'unknown' } });
+  expect(spec.masses[0]).toBeCloseTo(QUEST_C6.totalWeightG! / 1000, 9);
 });
 
 it('S1c-8 r3 preserves evidence of a named unusable file on download and cache lookup', async () => {
@@ -730,15 +869,19 @@ describe('cached masses are validated before they override the catalog', () => {
     { totalWeightG: 120, propWeightG: 60 },
     { totalWeightG: 2000, propWeightG: 1000 },
     null,
-  ])('flies legacy cached masses offline without any request: %j', async masses => {
+  ])('S10a-3 keeps legacy cached samples offline and discloses catalogue masses: %j', async masses => {
     const tc = await freshModule();
+    const offline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    onTestFinished(() => offline.mockRestore());
     const entry = JSON.stringify({ samples: GOOD_SAMPLES, masses, t: 1 });
     localStorage.setItem(CACHE_KEY, entry);
     const spy = vi.fn(async () => { throw new Error('offline'); });
     vi.stubGlobal('fetch', spy);
     const spec = await tc.fetchMotorSpec(QUEST_C6, 5);
     expect(spy).not.toHaveBeenCalled();
-    expect(spec.masses[0]).toBeCloseTo((masses?.totalWeightG ?? QUEST_C6.totalWeightG!) / 1000, 12);
+    expect(spec.masses[0]).toBeCloseTo(QUEST_C6.totalWeightG! / 1000, 12);
+    expect(tc.cachedCurveFallbackNote(spec)).toMatch(/while offline.*used catalogue weights/i);
+    expect(Math.max(...spec.thrusts)).toBeCloseTo(11.75, 9);
     expect(localStorage.getItem(CACHE_KEY)).toBe(entry);
     await tc.fetchMotorSpec(QUEST_C6, 5);
     expect(spy).not.toHaveBeenCalled();
@@ -769,20 +912,39 @@ describe('cached masses are validated before they override the catalog', () => {
     try {
       const tc = await import('./thrustcurve.js');
       const bundledC6: TcMotor = { ...QUEST_C6, motorId: '5f4294d20002310000000016' };
-      localStorage.setItem(`tc:samples:v7:${bundledC6.motorId}`, JSON.stringify({ samples: GOOD_SAMPLES, masses: null }));
+      localStorage.setItem(`tc:samples:v7:${bundledC6.motorId}`, JSON.stringify({ samples: GOOD_SAMPLES, masses: null, curveEvidence: 2 }));
       const spy = vi.fn(async () => { throw new TypeError('Failed to fetch'); });
       vi.stubGlobal('fetch', spy);
       expect(Math.max(...(await tc.fetchMotorSpec(bundledC6, 5)).thrusts)).toBe(11.75);
       expect(spy).not.toHaveBeenCalled();
-      await expect(tc.requireCurveBundle([bundledC6])).resolves.toBeUndefined();
+      await expect(tc.requireCurveBundle([bundledC6])).resolves.toBe(true);
       await expect(tc.requireCurveBundle([QUEST_C6])).rejects.toThrow(/did not load/);
     } finally {
       vi.doUnmock('../data/motorCurves.json');
       vi.resetModules();
     }
   });
+
+  it('S10a-3 keeps Batch from refreshing legacy entries when the bundle chunk fails', async () => {
+    vi.resetModules();
+    vi.doMock('../data/motorCurves.json', () => { throw new Error('chunk failed'); });
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    try {
+      const tc = await import('./thrustcurve.js');
+      const { MOTOR_DB } = await import('./motorDb.js');
+      const motor = MOTOR_DB[0]!;
+      localStorage.setItem(`tc:samples:v7:${motor.motorId}`, JSON.stringify({ samples: GOOD_SAMPLES, massParser: 1 }));
+      await expect(tc.requireCurveBundle([motor])).resolves.toBe(true);
+      online.mockReturnValue(false);
+      await expect(tc.requireCurveBundle([motor])).resolves.toBe(true);
+    } finally {
+      online.mockRestore();
+      vi.doUnmock('../data/motorCurves.json');
+      vi.resetModules();
+    }
+  });
   const cacheWith = (masses: unknown): void => {
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ samples: GOOD_SAMPLES, masses, massParser: 1, t: Date.now() }));
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ samples: GOOD_SAMPLES, masses, curveEvidence: 2, t: Date.now() }));
   };
 
   it('a valid cached file pair still wins over the catalog', async () => {
@@ -809,7 +971,7 @@ describe('cached masses are validated before they override the catalog', () => {
   it('falls back when the cached pair parses to Infinity', async () => {
     const tc = await freshModule();
     localStorage.setItem(CACHE_KEY,
-      `{"samples":${JSON.stringify(GOOD_SAMPLES)},"massParser":1,"masses":{"totalWeightG":1e999,"propWeightG":1}}`);
+      `{"samples":${JSON.stringify(GOOD_SAMPLES)},"curveEvidence":2,"masses":{"totalWeightG":1e999,"propWeightG":1}}`);
     const spec = await tc.fetchMotorSpec(QUEST_C6, 5);
     expect(spec.masses[0]).toBeCloseTo(0.021, 12);
     expect(spec.masses.every((m) => Number.isFinite(m))).toBe(true);
@@ -874,7 +1036,7 @@ describe('fetchMotorSpec, bundle only', () => {
 
   it('never reads this browser\'s cache: a motor the bundle lacks is refused even with an entry the app\'s path would fly', async () => {
     const tc = await freshModule();
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ samples: GOOD_SAMPLES, masses: null, massParser: 1, t: 1 }));
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ samples: GOOD_SAMPLES, masses: null, curveEvidence: 2, t: 1 }));
     const spy = stubDownload([]);
     expect(await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { bundleOnly: true }).catch((e: unknown) => e)).toBeInstanceOf(tc.OfflineCurveError);
     // Positive control: the app's path flies the entry.
@@ -1002,12 +1164,12 @@ describe('a desktop design\'s <digest> picks among a downloaded motor\'s files',
 describe('the cache and a digest that is not desktop\'s', () => {
   it('a label in no desktop form (not 32 lowercase hex) names no published file: the entry flies, with no request', async () => {
     const tc = await freshModule();
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ samples: GOOD_SAMPLES, masses: null, massParser: 1, t: 1 }));
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ samples: GOOD_SAMPLES, masses: null, curveEvidence: 2, t: 1 }));
     const spy = stubDownload([{ format: 'RASP', samples: GOOD_SAMPLES }]);
     await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest: 'file-digest' });
     expect(spy).not.toHaveBeenCalled();
     expect(tc.lastCurveFiles(QUEST_C6.motorId)).toMatchObject({ origin: 'cache', digest: { value: 'file-digest', named: 'absent' } });
-    // Positive control: a desktop-form digest the untagged entry cannot vouch for asks.
+    // Positive control: a desktop-form digest the entry cannot vouch for asks.
     await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest: 'f'.repeat(32) });
     expect(spy).toHaveBeenCalledOnce();
   });
