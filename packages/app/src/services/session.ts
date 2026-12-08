@@ -5,7 +5,7 @@ import { noteField } from './noteField.js';
 import { carryFlags, cautionNote, noteFlags } from './importNotes.js';
 import { restoredWarnings } from './storedWarnings.js';
 import { boundedOrkRunId } from './orkSummaryRunId.js';
-import { isAeroModel, validHybridBand } from './aeroProvenance.js';
+import { isAeroModel, validHybridBand, type AeroProvenance } from './aeroProvenance.js';
 import { sanitizeDesignProvenance } from './designProvenance.js';
 import { sanitizeDocumentMaterials } from './documentMaterials.js';
 import type { ComponentNode, MotorSpec } from '@online-openrocket/engine';
@@ -91,12 +91,14 @@ export interface SessionState {
    * Kept for the crash-recovery .ork alone (services/autosaveBackup.ts), which
    * wrote the provisional delay instead (audit 2026-09-30, item 23): the runs
    * are judged against the build and the model, and a crash leaves neither,
-   * so App stores the answer rather than the crash path asking again. App never
-   * reads it back — it recomputes it from the runs. Written only while there
-   * is one, and dropped on load unless it is a table of delays.
+   * so App stores the answer rather than the crash path asking again. App can
+   * also use the table while a catalogue lookup prevents fresh qualification.
+   * Written only while there is one, and dropped on load unless it is a table of delays.
    */
   flownAutoDelays?: Record<string, Record<string, number>>;
   flownAutoDelayHardwareKey?: string;
+  /** Effective model that qualified the table. Absent on older autosaves. */
+  flownAutoDelayModel?: AeroProvenance;
   /** Prevents old filter preferences from returning after a mount is cleared. */
   motorLengthLimitsMigrated?: boolean;
   /** Legacy per-STAGE max motor length keyed by stage node id (SI m); null/absent = no limit. */

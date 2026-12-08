@@ -1,16 +1,24 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { strFromU8, unzipSync } from 'fflate';
 import type { FlightResult } from '@online-openrocket/engine';
 import { defaultTree } from '../tree/treeModel.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import type { SimRun } from './simReport.js';
-import { buildFlightDataBundle, flightDataBundleContents } from './flightDataBundle.js';
+import { buildFlightDataBundle, flightDataBundleContents, flightDataBundleWeatherCredit } from './flightDataBundle.js';
 import { runExportContext } from './runExportContext.js';
-import { undoApply, validWeatherSnapshot, type WeatherSnapshot } from './weatherSnapshot.js';
+import { carryWeatherProvenance, undoApply, validWeatherSnapshot, type WeatherSnapshot } from './weatherSnapshot.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import type { WindProfileSource } from './windProfile.js';
 import { exportConfigs } from './exportAssembly.js';
+import { loadRuns } from './simStore.js';
+import { FlightDataBundleDialog } from '../components/FlightDataBundleDialog.js';
+import { PrefsProvider } from '../prefs/PrefsContext.js';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const run = { id: 'selected', when: 1000, rocket: 'Test', motor: 'C6', manufacturer: 'Estes',
   maxAltitude: 123, maxVelocity: 45, maxAcceleration: 20, maxMach: 0.2, timeToApogee: 4,
@@ -25,6 +33,80 @@ const input = () => ({ design: { name: 'Test', tree: defaultTree(),
 const filesOf = (x = input()) => unzipSync(buildFlightDataBundle(x).bytes);
 
 describe('flight-data bundle', () => {
+  it.each(['retainedAir', 'beforeAir'] as const)('W4-r18(d) credits a searched place carried in %s', field => {
+    const x = input();
+    const current: WeatherSnapshot = {
+      v: 1, provider: 'open-meteo', endpoint: 'forecast', model: 'best_match',
+      place: { label: 'Pad', latitudeDeg: 40, longitudeDeg: -119, method: 'coordinates' },
+      grid: { latitudeDeg: 40, longitudeDeg: -119 }, demElevationM: null, forAltitudeM: 0,
+      timezone: 'UTC', validUnix: 1700000000, retrievedAt: '2023-11-14T22:13:20Z',
+      fetched: { temperatureC: 20, pressureHPa: 1000, windSpeedMs: null, windGustMs: null, windFromDeg: null },
+      applied: field === 'retainedAir' ? { launchAltitudeM: 100 } : { temperatureC: 21 }, before: { launchAltitudeM: 0 },
+    };
+    const coordinatesOnly = { ...x, includeCoordinates: true,
+      run: { ...run, exportContext: runExportContext(x.design.launch, current) } };
+    expect(flightDataBundleWeatherCredit(coordinatesOnly)).toEqual({ openMeteo: true, geoNames: false });
+    const previous: WeatherSnapshot = {
+      ...current, place: { ...current.place, method: 'search', label: 'Earlier town' }, applied: { temperatureC: 20 },
+    };
+    const weather = carryWeatherProvenance(previous, current, { ...x.design.launch, temperatureC: 20 });
+    const bundle = { ...x, includeCoordinates: true, run: { ...run, exportContext: runExportContext(x.design.launch, weather) } };
+    const files = filesOf(bundle);
+    expect(JSON.parse(strFromU8(files['launch-and-weather.json']!)).weather[field].temperatureC.source.place.label)
+      .toBe('Earlier town');
+    expect(flightDataBundleWeatherCredit(bundle)).toEqual({ openMeteo: true, geoNames: true });
+    expect(JSON.parse(strFromU8(files['manifest.json']!)).weatherCredit.places.text).toBe('GeoNames');
+    expect(JSON.parse(strFromU8(filesOf(coordinatesOnly)['manifest.json']!)).weatherCredit).not.toHaveProperty('places');
+    const privateFiles = filesOf({ ...bundle, includeCoordinates: false });
+    expect(JSON.parse(strFromU8(privateFiles['manifest.json']!)).weatherCredit).not.toHaveProperty('places');
+    expect(strFromU8(privateFiles['launch-and-weather.json']!)).not.toContain('Earlier town');
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      act(() => root.render(createElement(PrefsProvider, null,
+        createElement(FlightDataBundleDialog, { source: bundle, onClose: () => {} }))));
+      const consent = host.querySelector<HTMLInputElement>('.bundle-coordinate-choice input')!;
+      expect(consent.labels?.[0]?.textContent).toContain('Include launch site coordinates');
+      const geoNamesCredit = () => host.querySelector('a[href="https://www.geonames.org/"]');
+      expect(geoNamesCredit()).toBeNull();
+      act(() => consent.click());
+      expect(geoNamesCredit()).not.toBeNull();
+      act(() => consent.click());
+      expect(geoNamesCredit()).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it.each(['retainedAir', 'beforeAir'] as const)('W4-r18(d) opens the bundle for a saved run with no place in %s', field => {
+    const x = input();
+    const weather = {
+      v: 1, provider: 'open-meteo', endpoint: 'forecast', model: 'best_match',
+      place: { label: 'Pad', latitudeDeg: 40, longitudeDeg: -119, method: 'coordinates' },
+      grid: { latitudeDeg: 40, longitudeDeg: -119 }, demElevationM: null, forAltitudeM: 0,
+      timezone: 'UTC', validUnix: 1700000000, retrievedAt: '2023-11-14T22:13:20Z',
+      fetched: { temperatureC: 20, pressureHPa: null, windSpeedMs: null, windGustMs: null, windFromDeg: null },
+      applied: { temperatureC: 20 }, before: {},
+      [field]: { temperatureC: { value: 19, forAltitudeM: 0, endpoint: 'forecast', source: {} } },
+    };
+    const key = 'online-openrocket.sim-runs.v1';
+    localStorage.setItem(key, JSON.stringify([{ ...run, exportContext: { ...runExportContext(x.design.launch), weather } }]));
+    try {
+      const [loaded] = loadRuns();
+      expect(loaded?.exportContext?.weather).toEqual(weather);
+      const dialog = renderToStaticMarkup(createElement(PrefsProvider, null,
+        createElement(FlightDataBundleDialog, { source: { ...x, run: loaded! }, onClose: () => {} })));
+      expect(dialog).toContain('Export flight-data bundle');
+      expect(dialog).toContain('Weather data by Open-Meteo.com');
+      expect(dialog).not.toContain('GeoNames');
+    } finally {
+      localStorage.removeItem(key);
+    }
+  });
+
   it.each([false, true])('S7d-b6 retains launch provenance after legacy weather Undo (old capture: %s)', oldCapture => {
     const x = input();
     const receipt = validWeatherSnapshot({
@@ -144,6 +226,18 @@ describe('flight-data bundle', () => {
       launch: { ...x.design.launch, windLevels: [{ altitude: 0, speed: 3, direction: 0 }],
         windProfileSource: { kind: 'open-meteo', place: 'Test site', validUnix: 1700000000, surfaceFromDeg: 20 } } } }).bytes);
     expect(JSON.parse(strFromU8(files['manifest.json']!)).weatherCredit.source.href).toBe('https://open-meteo.com/');
+  });
+
+  it.each([
+    ['Gerlach, Nevada, United States', true],
+    ['40.869000, -119.330000', false],
+  ])('W4-r18(d) post-cap: a v0.144 profile with no method and place %s credits GeoNames: %s', (place, geoNames) => {
+    const x = input();
+    const design = { ...x.design, launch: { ...x.design.launch, windLevels: [{ altitude: 0, speed: 3, direction: 0 }],
+      windProfileSource: { kind: 'open-meteo' as const, place, validUnix: 1700000000, surfaceFromDeg: 20 } } };
+    expect(flightDataBundleWeatherCredit({ run, design }).geoNames).toBe(geoNames);
+    const files = unzipSync(buildFlightDataBundle({ ...x, design, includeCoordinates: true }).bytes);
+    expect(!!JSON.parse(strFromU8(files['manifest.json']!)).weatherCredit.places).toBe(geoNames);
   });
 
   it.each([false, true])('credits a saved run profile without recorded launch context (coordinates %s)', includeCoordinates => {

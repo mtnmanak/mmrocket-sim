@@ -555,6 +555,66 @@ it('W2-s forwards both pending CSV and XLSX fallback receipts when Batch closes'
   }
 });
 
+it('W4-r18(e) keeps both Batch fallbacks in App until each is dismissed', async () => {
+  const { App } = await import('../App.js');
+  const { APP_VERSION } = await import('../version.js');
+  const canvas = new Proxy({}, { get: (_target, key) => key === 'measureText' ? () => ({ width: 0 }) : () => undefined });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(canvas as CanvasRenderingContext2D);
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline (test)'); }));
+  localStorage.setItem('online-openrocket.workspace.v1', 'motors');
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true }));
+  localStorage.setItem('online-openrocket.session.v1', JSON.stringify({
+    tree: { ...treeModel.defaultTree(), name: 'Earlier Batch design' },
+    launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(),
+  }));
+  sweep.mockResolvedValue({ rows: [row('a', 'Acme E20', 300)], stopped: false });
+  const actual = await vi.importActual<typeof import('../services/saveFile.js')>('../services/saveFile.js');
+  vi.mocked(downloadBlob).mockImplementation(actual.downloadBlob);
+  const writes = new Map<string, (reason: Error) => void>();
+  vi.stubGlobal('isSecureContext', true);
+  vi.stubGlobal('showSaveFilePicker', vi.fn(async ({ suggestedName }: { suggestedName: string }) => ({
+    name: suggestedName,
+    createWritable: async () => ({
+      write: () => new Promise<void>((_resolve, reject) => {
+        writes.set(suggestedName.slice(suggestedName.lastIndexOf('.') + 1), reject);
+      }),
+      close: async () => {},
+    }),
+  })));
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
+  const batch = () => host.querySelector('[aria-label="Batch simulate motors"]');
+  const control = (parent: ParentNode, label: string) =>
+    [...parent.querySelectorAll('button')].find(b => b.textContent?.trim().includes(label));
+  await vi.waitFor(() => expect(control(host, 'Batch simulate motors…')?.disabled).toBe(false));
+  await act(async () => control(host, 'Batch simulate motors…')!.click());
+  await act(async () => control(batch()!, 'Simulate')!.click());
+  await vi.waitFor(() => expect(control(batch()!, 'CSV')).toBeDefined());
+  await act(async () => {
+    control(batch()!, 'CSV')!.click();
+    control(batch()!, 'XLSX')!.click();
+  });
+  expect([...writes.keys()].sort()).toEqual(['csv', 'xlsx']);
+  await act(async () => control(batch()!, 'Close')!.click());
+  expect(batch()).toBeNull();
+  const designTab = [...host.querySelectorAll<HTMLButtonElement>('.workspace-tabs button')]
+    .find(b => b.textContent?.trim() === 'Design')!;
+  await act(async () => designTab.click());
+  await act(async () => control(host, 'New')!.click());
+  const discard = control(host, 'Discard & start new');
+  if (discard) await act(async () => discard.click());
+  const receipt = () => host.querySelector('.earlier-save-note')!;
+  await act(async () => writes.get('xlsx')!(new Error('XLSX folder unavailable')));
+  expect(receipt().textContent).toMatch(/XLSX folder unavailable.*\.xlsx/);
+  await act(async () => writes.get('csv')!(new Error('CSV folder unavailable')));
+  expect(download).toHaveBeenCalledTimes(2);
+  expect(receipt().textContent).toMatch(/XLSX folder unavailable.*\.xlsx/);
+  await act(async () => control(receipt(), 'Dismiss')!.click());
+  expect(receipt().textContent).toMatch(/CSV folder unavailable.*\.csv/);
+  await act(async () => control(receipt(), 'Dismiss')!.click());
+  expect(receipt().textContent).toBe('');
+});
+
 it('141 opens the saved combination object and closes on the top saved row in table order', async () => {
   const low = row('low', 'Low', 200), top = { ...row('top', '2× A + 2× B', 400), combo: true };
   const rejected = row('rejected', 'Too low', 1);

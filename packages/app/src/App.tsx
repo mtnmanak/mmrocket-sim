@@ -155,6 +155,7 @@ import {
   runStoppedEarly, storedSimCost,
   type DesignMatchKey, type MotorMeta, type SimRun,
 } from './services/simReport.js';
+import { APP_HYBRID_BAND, type AeroProvenance } from './services/aeroProvenance.js';
 import { Note, type NoteTier } from './components/Note.js';
 import { formatWarning, staticWarningTier } from './services/simWarnings.js';
 import { StaticWarning } from './components/WarningCode.js';
@@ -236,7 +237,7 @@ import {
 } from './services/importApply.js';
 import { ScaleDialog } from './components/ScaleDialog.js';
 import { WeatherDialog } from './components/WeatherDialog.js';
-import { applyProposal, carryWeatherProvenance, undoApply, weatherAfterUndo, withSigmaEstimate, type WeatherSnapshot } from './services/weatherSnapshot.js';
+import { applyProposal, carryWeatherProvenance, undoApply, weatherAfterUndo, weatherDialogSource, withSigmaEstimate, type WeatherSnapshot } from './services/weatherSnapshot.js';
 import { useTreeHistory } from './hooks/useTreeHistory.js';
 import { DesignNotesPanel } from './components/DesignNotesPanel.js';
 import { togglePartVisibility } from './tree/partVisibility.js';
@@ -798,6 +799,7 @@ export function App() {
    * hour (WeatherDialog `initialHour`).
    */
   const [showWeather, setShowWeather] = useState<false | 'get' | 'again'>(false);
+  const weatherForDialog = showWeather && weather ? weatherDialogSource(launch, weather) : null;
   /** ☁ Apply: ONE functional write — never from a render-captured `launch` (AUDIT row 304). */
   const applyWeather = (patch: Parameters<typeof applyProposal>[1], snapshot: WeatherSnapshot) => {
     const before = launchRef.current;
@@ -2970,14 +2972,24 @@ export function App() {
     if (motorLinkMark !== null && motorLinkMark !== currentMark) setMotorLinkMark(null);
   }, [motorLinkMark, currentMark]);
 
+  type DelaySnapshot = Parameters<typeof autoDelayHardwareKey>[0] & Pick<SessionState, 'unmatchedRefs'>;
+  const autoDelayModel = useMemo<AeroProvenance>(() => ({
+    aeroModel: effectiveSupersonic ? 'supersonic' : effectiveHybrid ? 'hybrid' : 'classic',
+    rogersKbf: effectiveKbf,
+    ...(effectiveHybrid ? { hybridBand: APP_HYBRID_BAND } : {}),
+  }), [effectiveSupersonic, effectiveHybrid, effectiveKbf]);
   const lastAutosaveDelays = useRef<{
     generation: number;
-    snapshot: Parameters<typeof autoDelayHardwareKey>[0];
+    snapshot: DelaySnapshot;
     delays: FlownAutoDelays | undefined;
+    model: AeroProvenance;
   }>({
     generation: documentGeneration.current,
     snapshot: session?.flownAutoDelayHardwareKey !== undefined ? session : designSnapshot,
     delays: session ? verifiedAutosaveDelays(session) : undefined,
+    // Older tables predate this stamp. Keep the restoration model as their
+    // baseline so a session model change still invalidates them.
+    model: session?.flownAutoDelayModel ?? autoDelayModel,
   });
   // Keep the working snapshot recoverable during the catalogue lookup. Never
   // attach provisional flight evidence while the nozzle inputs are unresolved.
@@ -2994,34 +3006,45 @@ export function App() {
     const delayKey = (snapshot: Parameters<typeof autoDelayHardwareKey>[0]) =>
       autoDelayHardwareKey({ ...snapshot, tree: { ...snapshot.tree, name: undefined } });
     let delays = flownForAutosave;
-    if (nozzleFollowPending) {
+    if (nozzleFollowPending || exportNozzlePending) {
       delays = lookupTable({});
-      // The working configuration's exit is undecided. An inactive configuration
-      // can keep its evidence if its own recovery inputs still qualify it.
-      const inactiveKey = (snapshot: Parameters<typeof autoDelayHardwareKey>[0], config: SavedConfig) => delayKey({
-        tree: configOntoTree(snapshot.tree, config), mountMotors: config.motors, savedConfigs: [config],
-        activeConfigId: config.id, measured: snapshot.measured, launch: snapshot.launch,
-      });
-      for (const config of working.savedConfigs) {
-        if (config.id === working.activeConfigId) continue;
-        const awaitingLookup = Object.values(config.motors).some(motorWaitsForExportNozzle);
-        const currentDelays = awaitingLookup ? undefined : ownEntry(flownForAutosave, config.id);
-        const previousDelays = awaitingLookup && prior.generation === documentGeneration.current && ownEntry(prior.delays, config.id);
-        if (!currentDelays && !previousDelays) continue;
-        const key = inactiveKey(working, config);
-        const currentConfig = designSnapshot.savedConfigs.find(row => row.id === config.id)!;
-        if (currentDelays && inactiveKey(designSnapshot, currentConfig) === key) {
-          delays[config.id] = currentDelays;
-        } else if (previousDelays) {
-          const previousConfig = prior.snapshot.savedConfigs?.find(row => row.id === config.id);
-          if (previousConfig && inactiveKey(prior.snapshot, previousConfig) === key) delays[config.id] = previousDelays;
-        }
+      // Each configuration keeps only the delay evidence its own inputs qualify.
+      // While the active exit is changing, only the other configurations qualify.
+      const configKey = (snapshot: DelaySnapshot, id: string) => {
+        const saved = snapshot.savedConfigs?.find(row => row.id === id);
+        const active = id === (snapshot.activeConfigId ?? '');
+        const config = active && saved ? syncActiveConfig([saved], saved.id, {
+          motors: snapshot.mountMotors ?? {}, unmatchedRefs: snapshot.unmatchedRefs ?? saved.unmatchedRefs ?? {}, tree: snapshot.tree,
+        })[0] : saved;
+        if (!active && !config) return null;
+        return delayKey({
+          tree: !active && config ? configOntoTree(snapshot.tree, config) : snapshot.tree,
+          mountMotors: !active && config ? config.motors : snapshot.mountMotors,
+          savedConfigs: config ? [{ ...config, name: null, isDefault: false, unmatched: undefined,
+            motorLoadNotes: undefined, stageMassNotes: undefined, stageMassNoteKinds: undefined }] : [],
+          activeConfigId: config?.id ?? null,
+          measured: snapshot.measured, launch: snapshot.launch,
+          // Detached overrides apply only when no saved configuration owns the working set.
+          detachedOverrides: config ? undefined : snapshot.detachedOverrides ?? {},
+        });
+      };
+      const configMotors = lookupTable(Object.fromEntries(working.savedConfigs.map(row => [row.id, row.motors])));
+      const activeId = working.activeConfigId ?? '';
+      if (nozzleFollowPending) delete configMotors[activeId];
+      else configMotors[activeId] = working.mountMotors;
+      const previousDelays = prior.generation === documentGeneration.current
+        && runMatchesModel(prior.model, { aeroMode, effectiveKbf, autoSupersonic }) === true ? prior.delays : undefined;
+      for (const [id, motors] of Object.entries(configMotors)) {
+        const awaitingLookup = Object.values(motors).some(motorWaitsForExportNozzle);
+        const current = awaitingLookup ? undefined : ownEntry(flownForAutosave, id);
+        const previous = ownEntry(previousDelays, id);
+        if (!current && !previous) continue;
+        const key = configKey(working, id);
+        if (current && key === configKey(designSnapshot, id)) delays[id] = current;
+        else if (previous && key === configKey(prior.snapshot, id)) delays[id] = previous;
       }
-    } else if (exportNozzlePending) {
-      delays = prior.generation === documentGeneration.current && prior.delays
-        && delayKey(prior.snapshot) === delayKey(designSnapshot) ? prior.delays : {};
     } else {
-      lastAutosaveDelays.current = { generation: documentGeneration.current, snapshot: designSnapshot, delays };
+      lastAutosaveDelays.current = { generation: documentGeneration.current, snapshot: designSnapshot, delays, model: autoDelayModel };
     }
     saveSessionDebounced({
       ...working,
@@ -3046,7 +3069,7 @@ export function App() {
       // while there is one, so a design with no Auto flight stores what it
       // always did.
       ...(Object.keys(delays).length > 0 ? { flownAutoDelays: delays,
-        flownAutoDelayHardwareKey: autoDelayHardwareKey(working) } : {}),
+        flownAutoDelayHardwareKey: autoDelayHardwareKey(working), flownAutoDelayModel: autoDelayModel } : {}),
       // The build that PARSED this design, not the one writing the file — see
       // parsedByVersion. writeNow spreads `pending` AFTER its own
       // `appVersion: APP_VERSION`, so this value is the one that reaches
@@ -3060,7 +3083,7 @@ export function App() {
   // them costs no runs — and dirtyTick is how they announce a change. `weather`
   // (weather build, step 3) and `flownForAutosave` ride in the same payload,
   // outside the design snapshot, so they are dependencies too.
-  }, [motorLinkMark, autosavePaused, exportNozzlePending, nozzleFollowPending, pendingExitClears, designSnapshot, importedDocument, dirtyTick, savedMark, flownSinceSave, weather, flownForAutosave, fileMachAlt, designFile, lossySaved, currentMark, lossyFlights]);
+  }, [motorLinkMark, autosavePaused, exportNozzlePending, nozzleFollowPending, pendingExitClears, designSnapshot, importedDocument, dirtyTick, savedMark, flownSinceSave, weather, flownForAutosave, fileMachAlt, designFile, lossySaved, currentMark, lossyFlights, autoDelayModel, aeroMode, effectiveKbf, autoSupersonic]);
 
   const downloadAutosavedDesign = async () => {
     setAutosaveDownloadError(null);
@@ -4973,9 +4996,9 @@ export function App() {
       )}
       {showWeather && (
         <WeatherDialog launch={launch} flownAtmosphere={flownAtmosphere}
-          initialPlace={weather ? { ...weather.place, timezone: weather.timezone } : null}
-          initialHour={showWeather === 'again' && weather
-            ? { validUnix: weather.validUnix, timezone: weather.timezone } : null}
+          initialPlace={weatherForDialog ? { ...weatherForDialog.place, timezone: weatherForDialog.timezone } : null}
+          initialHour={showWeather === 'again' && weatherForDialog
+            ? { validUnix: weatherForDialog.validUnix, timezone: weatherForDialog.timezone } : null}
           onApply={(patch, snapshot) => {
             if (weatherGeneration === documentGeneration.current) applyWeather(patch, snapshot);
           }} onClose={() => setShowWeather(false)} />
@@ -6333,7 +6356,10 @@ export function App() {
                       accounts of the same fact on one screen. */}
                   {canShowCharts(lastRun)
                     ? ' This design still matches the run, so it can be flown again to redraw them — the physics is deterministic, so it reproduces this exact flight.'
-                    : ' This run no longer matches the design, so its plots cannot be redrawn for it.'}
+                    : currentMatchKey && changedSinceRun(lastRun, currentMatchKey)?.length === 0
+                      && !runMatchesDesign(lastRun, currentMatchKey)
+                      ? ' Plots cannot be redrawn because the app now orders simultaneous events differently from the version that flew this run.'
+                      : ' This run no longer matches the design, so its plots cannot be redrawn for it.'}
                 </p>
                 {canShowCharts(lastRun) && (
                   <button className="file-btn file-btn-primary" disabled={reflying !== null || simulating}

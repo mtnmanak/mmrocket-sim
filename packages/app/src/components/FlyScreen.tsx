@@ -22,6 +22,7 @@ import {
   formatRunWhenProse, formatStability, hasAerodynamicForce, hasLoadedCg, describeRunChanges, shownStability, type SimRun,
 } from '../services/simReport.js';
 import { staleness, type WeatherSnapshot } from '../services/weatherSnapshot.js';
+import { separateWeatherReceipt } from './WeatherStrip.js';
 import { Icon } from './Icon.js';
 import {
   hasLaunchGuides, rodLengthHelp, LaunchField, ROD_AIM_DEG_RANGE, rodAimHelp, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE, WIND_MS_RANGE,
@@ -108,6 +109,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
 }) {
   const { prefs } = usePrefs();
   const staleWeather = weather ? staleness(launch, weather) : null;
+  const separateWeather = weather ? separateWeatherReceipt(launch, weather) : null;
   const windNoteId = useId();
   const windAdvice = groundWindAdvice(launch.windAverage, prefs.units);
   const stab = completeLoadout && info && hasAerodynamicForce(info) && hasLoadedCg(info)
@@ -282,11 +284,8 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
               {onGetWeather && <WeatherButton onClick={onGetWeather} />}
               {weather && (
                 <span>
-                  Weather for {weatherPlaceLabel(weather.place)} —{' '}
-                  {/* A searched place's name is GeoNames data, shown right here,
-                      so it carries their credit too — as the Launch panel's
-                      strip does. */}
-                  <WeatherCredit geoNames={weather.place.method === 'search'} />
+                  {separateWeather?.text ?? `Weather for ${weatherPlaceLabel(weather.place)}`} —{' '}
+                  <WeatherCredit geoNames={separateWeather?.geoNames ?? (weather.place.method === 'search')} />
                 </span>
               )}
               {/* The status region stays mounted so the caution is announced when it appears. */}
