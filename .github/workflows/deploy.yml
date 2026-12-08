@@ -105,6 +105,25 @@ jobs:
         with:
           persist-credentials: false
 
+      # Runs on pull requests into main, pushes to main and manual dispatches.
+      # With no arguments, actionlint checks every workflow from the repo root.
+      # The Ubuntu 24.04 runner image lists ShellCheck 0.9.0 for inline run scripts.
+      # Check ShellCheck first so actionlint cannot silently skip those scripts.
+      # The pinned release rejects concurrency.queue, so keep queue: max out (W4-r10).
+      - name: Lint workflows with actionlint
+        shell: bash
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          asset="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          archive="$RUNNER_TEMP/$asset"
+          curl -fsSL --retry 3 --output "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$asset"
+          echo "$ACTIONLINT_SHA256  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          shellcheck --version
+          "$RUNNER_TEMP/actionlint"
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22

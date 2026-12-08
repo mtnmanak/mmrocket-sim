@@ -255,6 +255,42 @@ describe('deploy.yml — pull requests get the gate, only main deploys', () => {
     expect(value(path(DEPLOY, 'on', 'push'), 'branches')).toBe('[main]');
   });
 
+  it('SL-g5/SL-g7: checks every workflow with a verified actionlint before npm ci', () => {
+    const build = steps(DEPLOY, 'build');
+    expect(value(path(DEPLOY, 'jobs', 'build'), 'continue-on-error')).toBeUndefined();
+    const lint = build.filter((step) => step.some((line) => isContent(line) && /\bactionlint\b/i.test(line)));
+    expect(lint).toHaveLength(1);
+    const [step] = lint;
+    const checkout = build.findIndex((s) => value(s, 'uses')?.startsWith('actions/checkout@'));
+    expect(checkout).toBeGreaterThanOrEqual(0);
+    expect(build.indexOf(step)).toBeGreaterThan(checkout);
+    const firstInstall = build.findIndex((s) => {
+      const commands = [value(s, 'run') ?? '', ...(child(s, 'run') ?? [])];
+      return commands.some((line) => /^\s*['"]?npm[ \t]+ci\b/.test(line));
+    });
+    expect(build.indexOf(step)).toBeLessThan(firstInstall);
+    expect(value(step, 'shell')).toBe('bash');
+    expect(value(step, 'working-directory')).toBeUndefined();
+    expect(value(step, 'if')).toBeUndefined();
+    expect(value(step, 'continue-on-error')).toBeUndefined();
+    expect(step.filter(isContent).join('\n')).not.toMatch(/\bsecrets\b/i);
+    expect(child(step, 'env')?.filter(isContent).map((line) => line.trim())).toEqual([
+      'ACTIONLINT_VERSION: "1.7.12"',
+      'ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"',
+    ]);
+    // Pin the order and the final argument-free invocation as well as the commands.
+    expect(value(step, 'run')).toBe('|');
+    expect(child(step, 'run')?.filter(isContent).map((line) => line.trim())).toEqual([
+      'asset="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"',
+      'archive="$RUNNER_TEMP/$asset"',
+      'curl -fsSL --retry 3 --output "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$asset"',
+      'echo "$ACTIONLINT_SHA256  $archive" | sha256sum --check --strict',
+      'tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint',
+      'shellcheck --version',
+      '"$RUNNER_TEMP/actionlint"',
+    ]);
+  });
+
   it('deploys a push to main or a Run workflow from main, and never a pull request', () => {
     const when = value(path(DEPLOY, 'jobs', 'preflight'), 'if');
     expect(evaluate(when, PUSH_MAIN)).toBe(true);
