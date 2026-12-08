@@ -4,7 +4,9 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
-import { exportCdx1, importCdx1 } from './rasaeroFile.js';
+import { cdx1RecoveryDelayNote, exportCdx1, importCdx1 } from './rasaeroFile.js';
+import { exportMotorsMap } from './exportAssembly.js';
+import { num } from '../tree/nodeNum.js';
 import { DEFAULT_CONDITIONS } from '../components/LaunchPanel.js';
 import { applyStageNozzles, protuberanceFrontalArea } from '../tree/treeModel.js';
 import { MAX_DIMENSION_M } from '../tree/schema.js';
@@ -22,6 +24,101 @@ const xml = (more: string) => `<RASAeroDocument><RocketDesign><BodyTube><PartTyp
   <Length>20</Length><Diameter>3</Diameter></BodyTube></RocketDesign>${more}</RASAeroDocument>`;
 const all = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap(n => [n, ...all(n.children ?? [])]);
 describe('RASAero audit regressions', () => {
+  it.each([
+    ['<SustainerNozzle>0</SustainerNozzle>', '', 'the Design tab'],
+    ['', '<SustainerNozzleDiameter>0</SustainerNozzleDiameter>', 'simulation 1'],
+    ['<SustainerNozzle>0</SustainerNozzle>', '<SustainerNozzleDiameter>0</SustainerNozzleDiameter>', 'the Design tab'],
+  ])('S1c-g4 identifies where the winning OFF value came from', (design, sim, source) => {
+    const r = importCdx1(xml(`<SimulationList><Simulation><SustainerEngine>Unlisted  (KIP)</SustainerEngine>${sim}
+      </Simulation></SimulationList>`).replace('</RocketDesign>', design + '</RocketDesign>'));
+    expect(r.tree.components[0]!['nozzleExitDiameter']).toBe(0);
+    const note = r.notes.find(n => n.startsWith('Nozzle exit diameter:'));
+    expect(note).toContain(`OFF from ${source}`);
+    expect(note).not.toContain('trims base drag');
+  });
+
+  it('S13a-3-5 describes changed and paired-apogee triggers without promising earlier deployment', () => {
+    const opened = importCdx1(xml(`<Recovery>
+      <Event1>True</Event1><EventType1>Apogee</EventType1><Size1>36</Size1><CD1>0.8</CD1>
+      <Event2>True</Event2><EventType2>Altitude</EventType2><Altitude2>300</Altitude2><Size2>42</Size2><CD2>0.8</CD2>
+      </Recovery>`));
+    const [first, second] = all(opened.tree.components).filter(n => n.type === 'parachute');
+    delete first!['deployEvent'];
+    first!['deployDelay'] = 2;
+    second!['deployEvent'] = 'apogee';
+    second!['deployDelay'] = 3;
+    const notes = cdx1RecoveryDelayNote(opened.tree);
+    expect(notes).toMatch(/Drogue.*2 s.*ejection to apogee/);
+    expect(notes).toMatch(/Main.*3 s.*may not open before landing/);
+    expect(notes).not.toMatch(/earlier/);
+  });
+
+  it.each([
+    ['', 0, 'OFF from simulation 2'],
+    ['<Simulation><SustainerNozzleDiameter>1.25</SustainerNozzleDiameter></Simulation>', 1.25 / 39.37, '1.25 in) from simulation 3'],
+  ])('S1c-g4 r2 reads a later motorless simulation while prioritizing a positive nozzle', (later, diameter, source) => {
+    const r = importCdx1(xml(`<SimulationList><Simulation/>
+      <Simulation><SustainerNozzleDiameter>0</SustainerNozzleDiameter></Simulation>${later}</SimulationList>`));
+    expect(r.configs).toEqual([]);
+    expect(r.tree.components[0]!['nozzleExitDiameter']).toBeCloseTo(diameter, 8);
+    expect(r.notes.find(n => n.startsWith('Nozzle exit diameter:'))).toContain(source);
+  });
+
+  it.each([0, 1.5])('S1c-g4 r3 ignores the absent booster and names the simulation with a %s in sustainer nozzle', inches => {
+    const r = importCdx1(xml(`<SimulationList>
+      <Simulation><Booster1NozzleDiameter>1.25</Booster1NozzleDiameter></Simulation>
+      <Simulation><SustainerNozzleDiameter>${inches}</SustainerNozzleDiameter></Simulation>
+      </SimulationList>`));
+    expect(r.configs).toEqual([]);
+    expect(r.tree.components[0]!['nozzleExitDiameter']).toBeCloseTo(inches / 39.37, 8);
+    expect(r.notes.find(n => n.startsWith('Nozzle exit diameter:')))
+      .toContain(`${inches === 0 ? 'OFF' : '1.5 in)'} from simulation 2`);
+  });
+
+  it('S13a-3-5 r3 discloses a nonzero sub-millisecond parachute delay', () => {
+    const opened = importCdx1(xml(`<Recovery><Event1>True</Event1><EventType1>Apogee</EventType1>
+      <Size1>36</Size1><CD1>0.8</CD1></Recovery>`));
+    all(opened.tree.components).find(n => n.type === 'parachute')!['deployDelay'] = 0.0001;
+    expect(cdx1RecoveryDelayNote(opened.tree)).toMatch(/\(0\.0001 s\) loses its delay/);
+  });
+
+  it('S13a-3-5 r2 explains the unset, delayed second chute across readers in the full preview', () => {
+    const opened = importCdx1(xml(`<Recovery>
+      <Event1>True</Event1><EventType1>Apogee</EventType1><Size1>36</Size1><CD1>0.8</CD1>
+      <Event2>True</Event2><EventType2>Altitude</EventType2><Altitude2>300</Altitude2><Size2>42</Size2><CD2>0.8</CD2>
+      </Recovery>`));
+    const [, second] = all(opened.tree.components).filter(n => n.type === 'parachute');
+    delete second!['deployEvent'];
+    second!['deployDelay'] = 3;
+    const preview = checkFormatLoss('cdx1', { tree: opened.tree, motors: {}, launch: DEFAULT_CONDITIONS,
+      configs: [], activeConfigId: null, flightData: {}, measured: { massKg: null, cgM: null } });
+    expect(preview.refused).toBeNull();
+    const losses = preview.losses.join('\n');
+    expect(losses).toMatch(/Main.*ejection deployment becomes apogee.*when reopened in the app/);
+    expect(losses).toMatch(/Main.*3 s.*slot 2.*altitude trigger.*may not open before landing/);
+    expect(losses).not.toMatch(/ejection deployment becomes apogee with no delay in the \.CDX1/);
+  });
+
+  it.each([true, false])('S13a-14-2 r2 agrees on omission in the preview and writer with weight stated: %s', (stated) => {
+    const r = importCdx1(xml(`<SimulationList><Simulation>
+      <SustainerEngine>Unlisted  (KIP)</SustainerEngine><SustainerLaunchWt>10</SustainerLaunchWt>
+      </Simulation></SimulationList>`));
+    const motors = exportMotorsMap({ assigned: [], unmatchedRefs: r.motors, tree: r.tree,
+      activeConfigId: r.chosenConfigId, exLibrary: () => [] });
+    expect(Object.values(motors)).toEqual([expect.objectContaining({ cdx1Omission: 'unmatched' })]);
+    const cdx1Figures = stated ? { launchMassKg: num(r.tree.components[0]!, 'overrideMass', 0) } : undefined;
+    const notes: string[] = [];
+    const saved = exportCdx1({ ...r, motors, ...cdx1Figures, launch: DEFAULT_CONDITIONS, notes });
+    const preview = checkFormatLoss('cdx1', { tree: r.tree, motors, cdx1Figures, launch: DEFAULT_CONDITIONS,
+      configs: [], activeConfigId: null, flightData: {}, measured: { massKg: null, cgM: null } });
+    expect(preview.refused).toBeNull();
+    expect(saved).toContain(`<SustainerLaunchWt>${stated ? '10' : '0'}</SustainerLaunchWt>`);
+    expect(saved).not.toContain('Unlisted');
+    const loss = stated ? /Unlisted.*launch weight still includes.*stage override/ : /Unlisted.*launch weight is unstated/;
+    expect(notes.find(n => loss.test(n))).toBeDefined();
+    expect(preview.losses.find(n => n.includes('Unlisted'))).toEqual(notes.find(n => loss.test(n)));
+  });
+
   it.each(['BoatTail', 'Transition'])('refuses an invalid synthesized fin outline on %s', tag => {
     const r = importCdx1(xml('').replace('</RocketDesign>', `<${tag}><Length>3</Length><Diameter>3</Diameter>
       <RearDiameter>2</RearDiameter><Fin><Chord>-2</Chord><Span>1.2</Span><SweepDistance>0</SweepDistance>

@@ -307,16 +307,20 @@ export function classifyRecoveryDevices(
   unconfirmedAltitudeCanopies?: ComponentNode[];
   recordedOrder?: true;
   provisionalOrder?: true;
+  streamerOnly?: true;
 } {
   const chutes: ComponentNode[] = [];
+  let streamers = false;
   const walk = (ns: readonly ComponentNode[] | undefined): void => {
     for (const n of ns ?? []) {
       if (isSeparatingParallelStage(n)) continue;
       if (n.type === 'parachute' && flownDeployEvent(n['deployEvent']) !== 'never') chutes.push(n);
+      if (n.type === 'streamer' && flownDeployEvent(n['deployEvent']) !== 'never') streamers = true;
       walk(n.children);
     }
   };
   walk(scope ?? tree.components);
+  if (streamers && chutes.length === 0) return { main: null, drogue: null, streamerOnly: true };
 
   // Ranked at the diameter the kernel FLIES: a chute stating none — or a NaN
   // or infinite one — flies at 0.3 m (ComponentFactory's dbl(node, "diameter",
@@ -835,6 +839,8 @@ export interface Candidate {
    * slot's `instances` of it — see the substitution note.
    */
   rate: number;
+  /** Empty, unpinned slot with no candidate mass to add to the estimate. */
+  massExcluded?: true;
   /**
    * 'fits' — its published packed diameter clears the bay;
    * 'unverified' — the row publishes no packed size, or the design has no tube
@@ -1285,6 +1291,7 @@ function bandAdvice(
     packedDiameter: numOrNull(best.p, 'packedDiameter'),
     packedLength: numOrNull(best.p, 'packedLength'),
     rate: best.rate,
+    ...(!device && !massPinned && presetMass(best.p) === null ? { massExcluded: true } : {}),
     fit: best.known ? 'fits' : 'unverified',
     fitReason: best.reason,
     packingNote: best.packingNote,
@@ -1327,7 +1334,10 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
   // sustainer's group; the per-stage panel passes each booster group in turn.
   const scope = input.scope ?? sustainerScope(tree);
   const { main, drogue, coDeployedMains, earlierCanopies, uncertainCanopies, unconfirmedAltitudeCanopies,
-    recordedOrder, provisionalOrder } = classifyRecoveryDevices(tree, scope, input.apogeeM, input.deployments);
+    recordedOrder, provisionalOrder, streamerOnly } = classifyRecoveryDevices(tree, scope, input.apogeeM, input.deployments);
+  if (streamerOnly) {
+    return { state: 'unavailable', reason: 'this recovery group has no parachute set to deploy' };
+  }
   if (recordedOrder && !main) {
     return { state: 'unavailable', reason: 'the last recovery group in the matching flight had no parachute' };
   }

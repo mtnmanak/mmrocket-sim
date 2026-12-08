@@ -845,6 +845,10 @@ export function csvToPresets(csv: string, notes: string[] = []): Preset[] {
   }
   const out: Preset[] = [];
   for (const { cells, rowNumber } of records.slice(1)) {
+    if (cells.length > header.length) {
+      notes.push(`Preset CSV row ${rowNumber} has more cells than the header. This row was skipped. Use decimal points in numbers and quote any text containing commas.`);
+      continue;
+    }
     const row: Record<string, string> = {};
     // csvCell prefixes ONE apostrophe to a cell a spreadsheet would read as a
     // formula (see csvUtil.ts). Strip exactly one back off, or a preset this app

@@ -516,6 +516,12 @@ describe('Open-Meteo answer shape (section 6b)', () => {
     expect(openMeteoHourlyProblems(body, 1500)).toEqual(['elevation 1190 for 1500 m asked']);
   });
 
+  it.each([8.64e12 + 1, -8.64e12 - 1])('S7d-7 r3 reports hourly timestamp %s outside the JavaScript calendar', unix => {
+    const body = fx('archive-blackrock-2025-06-14');
+    body.hourly.time[0] = unix;
+    expect(openMeteoHourlyProblems(body, 1190)).toEqual(['no usable hourly.time']);
+  });
+
   it('asks each endpoint once and reports nothing moved for the recorded answers', async () => {
     const urls = [];
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});

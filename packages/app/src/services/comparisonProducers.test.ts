@@ -1056,6 +1056,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // status text and a part-limit note lookup, neither with a new numeric threshold.
     'components/PreferencesDialog.tsx': reviewedCensus.app['components/PreferencesDialog.tsx'] + 1,
     'services/autosaveBackup.ts': 2,
+    // W4M S7c-5 compares CSV cell counts before mapping. The mixed-width
+    // regression keeps a shorter row and rejects both overflowing records.
+    'services/presets.ts': reviewedCensus.app['services/presets.ts'] + 1,
     // W3E S11-5 rewrites the check tooltip to describe the automatic cooldown.
     // MotorBrowser.test checks both waits and the immediate manual check.
     'components/MotorBrowser.tsx': reviewedCensus.app['components/MotorBrowser.tsx'] - 1,
@@ -1163,7 +1166,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // quantized flush-tail fixtures test the boundary and retained shift note.
     // W2N N5/N6 review engine-slot gates. N8 exercises radius and station
     // changes below display precision in rasaeroFile.test. No tolerance changed.
-    'services/rasaeroFile.ts': 287,
+    // W4M S13a-14-2 checks whether an override mass remains. The .CDX1
+    // save regression checks retained weight and the omitted engine together.
+    'services/rasaeroFile.ts': 288,
     // W1G r2 adds a RASAero hardware child selector for the explicit clock-angle
     // marker. The .ork round-trip test covers absent and stated zero angles.
     // S7b-b3 adds the editor's existing 1 s maximum to import and restore.

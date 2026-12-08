@@ -33,6 +33,18 @@ import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
 
 const committed = () => readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n');
 
+it('S7c-5 r2 explains when an unquoted decimal comma still fits the CSV header', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('A nonblank numeric cell'));
+  expect(paragraph).toMatch(/unquoted decimal comma.*two separate values.*omitted trailing cell/i);
+});
+
+it.each(['An unresolved imported motor', 'A RASAero **Parabolic** nose'])(
+  'S13a-14-2 r3 documents all three CDX1 launch weight outcomes in %s', start => {
+    const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith(start));
+    expect(paragraph).toMatch(/written launch weight.*includes (?:that|the) motor.*excludes it.*unstated/i);
+  },
+);
+
 it('S1d-b6 explains why snapping a time step just below the minimum can be silent', () => {
   const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('**Leave it blank and you get 0.05 s**'));
   expect(paragraph).toContain('shows a caution unless the difference is just numerical rounding');

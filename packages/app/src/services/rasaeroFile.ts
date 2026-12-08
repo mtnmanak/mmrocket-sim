@@ -41,7 +41,7 @@ import { gunzipCapped, unzipMember } from './zipMember.js';
 import { MAX_ORK_CONFIGURATIONS, type OrkFlightConfig, type OrkMotorRef } from './orkFile.js';
 import {
   type BackedOutMotor, cgFromCombined, OVERRIDE_INCLUDES_MOTOR, STATED_STAGE_FIGURES, stageCgWithoutMotor, stageLength,
-  stageMassWithoutMotor, includedMotorFigures, type StatedStageFigures,
+  stageMassWithoutMotor, includedMotorFigures, namesSameMotor, type StatedStageFigures,
 } from './statedLaunchWeight.js';
 import { parseXml, preflightXml, xmlLocalName, type XmlElement } from './xmlParse.js';
 import type { FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple } from '../model/design.js';
@@ -1322,7 +1322,10 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   const warnedDesignNozzles = new Set<string>();
   /** Per config id, per stage index: where its nozzle came from — for the ONE note. */
   const nozzleSource = new Map<string, ('sim' | 'design' | null)[]>();
-  const carriesNozzle = (sim: XmlElement): boolean => NOZZLE_TAGS.some((t) => num(sim, t.sim, 0) > 0);
+  const carriesNozzle = (sim: XmlElement): boolean =>
+    NOZZLE_TAGS.some((t, i) => Boolean(stages[i]?.id) && num(sim, t.sim, 0) > 0);
+  const statesNozzleOff = (sim: XmlElement): boolean =>
+    NOZZLE_TAGS.some((t, i) => Boolean(stages[i]?.id) && num(sim, t.sim, NaN) === 0);
   const readNozzles = (sim: XmlElement | null, cfgId: string): Record<string, number | null> => {
     const out: Record<string, number | null> = {};
     const sources: ('sim' | 'design' | null)[] = [];
@@ -1332,7 +1335,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       const simIn = sim ? readNozzleIn(sim, t.sim) : null;
       const designIn = designNozzleIn[stageIdx] ?? null;
       const inches = (simIn ?? 0) > 0 ? simIn! : designIn ?? simIn;
-      const fromSim = (simIn ?? 0) > 0;
+      const fromSim = (simIn ?? 0) > 0 || (designIn === null && simIn !== null);
       if (inches === null) { out[stage.id] = null; sources.push(null); continue; }
       const diameter = inches / IN;
       if (diameter > MAX_DIMENSION_M && (fromSim || !warnedDesignNozzles.has(t.design))) {
@@ -1345,7 +1348,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (!fromSim) warnedDesignNozzles.add(t.design);
       }
       out[stage.id] = Math.min(diameter, MAX_DIMENSION_M);
-      sources.push(fromSim ? 'sim' : (designIn ?? 0) > 0 ? 'design' : null);
+      sources.push(fromSim ? 'sim' : 'design');
     }
     nozzleSource.set(cfgId, sources);
     return out;
@@ -1473,11 +1476,10 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   const chosenConfigId = chosen?.id ?? null;
   // Nozzles and stage mass retain today's Apply-time behavior, outside the
   // recovery/separation/ignition layers. With NO engine-carrying simulation there is no
-  // configuration to carry them; then, as the weight/CG block below does, the
-  // first simulation that states one wins (ARCAS-Long - 2 is an engine-less
-  // simulation carrying 1.25 in), and with no simulation at all the Design
-  // tab is the only value left — `readNozzles(null, …)` is exactly that branch.
-  const nozzleSim = chosen ? null : (sims.find(carriesNozzle) ?? sims[0] ?? null);
+  // configuration to carry them. Prefer the first positive exit (ARCAS-Long - 2
+  // has one with no engine), then the first readable OFF for a stage present.
+  // With no simulation at all only the Design tab supplies a value.
+  const nozzleSim = chosen ? null : (sims.find(carriesNozzle) ?? sims.find(statesNozzleOff) ?? sims[0] ?? null);
   const openingNozzles = chosen?.nozzles ?? readNozzles(nozzleSim, 'design');
   for (const [stageId, m] of Object.entries(openingNozzles)) {
     const stage = stages.find((s) => s.id === stageId);
@@ -2014,18 +2016,22 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     const nozzles = candidate?.nozzles ?? openingNozzles;
     const fromSim: string[] = [];
     const fromDesign: string[] = [];
+    let positive = false;
     for (const [i, src] of sources.entries()) {
       const st = stages[i];
       const m = st?.id !== undefined ? nozzles[st.id] : undefined;
-      if (!src || !st || !(m != null && m > 0)) continue;
-      (src === 'sim' ? fromSim : fromDesign).push(`${noteField(nameOr(st, `Stage ${i + 1}`))} ${inTxt(m)}`);
+      if (!src || !st || m == null) continue;
+      positive ||= m > 0;
+      (src === 'sim' ? fromSim : fromDesign).push(`${noteField(nameOr(st, `Stage ${i + 1}`))} ${m === 0 ? 'OFF' : inTxt(m)}`);
     }
     if (fromSim.length > 0 || fromDesign.length > 0) {
       const parts: string[] = [];
-      if (fromSim.length > 0) parts.push(`${fromSim.join(', ')} from ${simTxt} (the value RASAero flies with)`);
+      const motorlessSimNr = nozzleSim ? simulationOrdinals.get(nozzleSim) : undefined;
+      const nozzleSimTxt = motorlessSimNr === undefined ? simTxt : `simulation ${motorlessSimNr}`;
+      if (fromSim.length > 0) parts.push(`${fromSim.join(', ')} from ${nozzleSimTxt} (the value RASAero flies with)`);
       if (fromDesign.length > 0) {
         parts.push(`${fromDesign.join(', ')} from the Design tab`
-          + (candidate || nozzleSim ? `, because ${simTxt} has no positive exit` : ' (this file carries no simulation)'));
+          + (candidate || nozzleSim ? `, because ${nozzleSimTxt} has no positive exit` : ' (this file carries no simulation)'));
       }
       // Only worth a sentence when some other configuration would show a
       // different number in the same box.
@@ -2036,11 +2042,12 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       // started buying thrust as well as trimming drag: an imported RASAero
       // design is the ONE place the number arrives without anyone typing it,
       // so this note is the only thing that tells its owner what it now costs.
-      configNotes.push(`Nozzle exit diameter: ${parts.join('; ')}. While that stage’s motor burns it both `
+      const effects = !positive ? '' : ' While a stage’s motor burns, a positive exit both '
         + 'trims base drag and raises thrust as the rocket climbs — the published sea-level curve '
         + 'gains the exit area times the pressure left behind, which is what RASAero does (Rogers '
         + 'Kbf and Supersonic models only); set the stage’s Nozzle exit diameter to 0, or fly Classic '
-        + 'Extended Barrowman, to use the published curve and power-off drag; blank stays automatic.'
+        + 'Extended Barrowman, to use the published curve and power-off drag; blank stays automatic.';
+      configNotes.push(`Nozzle exit diameter: ${parts.join('; ')}.${effects}`
         + `${differs ? ' Other simulations in this file carry their own — switching '
           + 'under Flight configurations applies it.' : ''}`);
     }
@@ -2184,6 +2191,8 @@ export interface Cdx1RecoverySlot {
   chute: ComponentNode;
   /** What the slot's <EventType> says; 'None' writes <Event>False</Event>. */
   eventType: 'Apogee' | 'Altitude' | 'None';
+  /** RASAero and desktop OpenRocket interpret a second apogee slot as altitude 0. */
+  groundTrigger: boolean;
 }
 
 /*
@@ -2238,9 +2247,10 @@ const deployAltOf = (c: ComponentNode): number =>
 function cdx1RecoverySlots(tree: RocketTree): Cdx1RecoverySlot[] {
   const chutes = cdx1Chutes(tree);
   chutes.sort((a, b) => eventRank(a) - eventRank(b) || deployAltOf(b) - deployAltOf(a));
-  return chutes.map((chute): Cdx1RecoverySlot => {
+  return chutes.map((chute, i): Cdx1RecoverySlot => {
     const ev = cdx1Event(chute);
-    return { chute, eventType: ev === 'apogee' ? 'Apogee' : ev === 'altitude' ? 'Altitude' : 'None' };
+    return { chute, eventType: ev === 'apogee' ? 'Apogee' : ev === 'altitude' ? 'Altitude' : 'None',
+      groundTrigger: i === 1 && ev === 'apogee' && cdx1Event(chutes[0]!) === 'apogee' };
   });
 }
 
@@ -2545,17 +2555,32 @@ export function cdx1SurfaceFinish(tree: RocketTree): { surface: string; note: st
     : null };
 }
 
-export function cdx1RecoveryDelayNote(tree: RocketTree): string | null {
-  const delayed = cdx1Chutes(tree).filter((c) =>
-    ['apogee', 'altitude'].includes(cdx1Event(c)) && nnum(c, 'deployDelay', 0) !== 0);
-  return delayed.length === 0 ? null
-    : `RASAero cannot store deployment delays: ${delayed.map((c) =>
-      `${noteField(nameOr(c, 'Parachute'))} (${nnum(c, 'deployDelay', 0)} s)`).join(', ')}. `
-      + 'These parachutes open at the deployment event with no delay, earlier than in the app.';
+export function cdx1RecoveryDelayNote(tree: RocketTree, units?: UnitSelection): string | null {
+  const slots = cdx1RecoverySlots(tree);
+  const delayed = slots.flatMap(({ chute, eventType, groundTrigger }, i) => {
+    const delay = nnum(chute, 'deployDelay', 0);
+    if (eventType === 'None' || delay === 0) return [];
+    const name = noteField(nameOr(chute, 'Parachute'));
+    const rounded = noticeNumber(delay);
+    const shownDelay = rounded === '0' ? String(Number(delay.toPrecision(3))) : rounded;
+    const stored = `${name} (${shownDelay} s) loses its delay in slot ${i + 1}.`;
+    const event = eventType.toLowerCase();
+    if (groundTrigger) {
+      return [`${stored} RASAero and desktop OpenRocket use an altitude trigger at ${noticeQuantity('altitude', 0, units)}, so it may not open before landing.`];
+    }
+    const flown = flownDeployEvent(chute['deployEvent']);
+    return [flown === event
+      ? `${stored} It uses the ${event} trigger with no added delay.`
+      : `${stored} The trigger changes from ${flown} to ${event}.`];
+  });
+  return delayed.length ? `RASAero cannot store deployment delays. ${delayed.join(' ')}` : null;
 }
 
+export type Cdx1LaunchFigures = Pick<Cdx1ExportInput, 'launchMassKg' | 'launchCgM' | 'launchStages'>;
+
 /** The writer and save notes must agree on which stages carry an engine. */
-export function cdx1EngineSlots({ tree, motors, engineExport, notes }: Pick<Cdx1ExportInput, 'tree' | 'motors' | 'engineExport' | 'notes'>, refuseClusters = false) {
+export function cdx1EngineSlots({ tree, motors, engineExport, notes }: Pick<Cdx1ExportInput, 'tree' | 'motors' | 'engineExport' | 'notes'>,
+  refuseClusters = false, stackWt?: (stageIdx: number) => string) {
   const stagesIn = asStageNodes(tree);
   // Per-stage engine strings, desktop format 'DESIGNATION  (ABBREV)' — two
   // spaces, the exact shape our own importer's parseEngine reads back. null =
@@ -2580,7 +2605,14 @@ export function cdx1EngineSlots({ tree, motors, engineExport, notes }: Pick<Cdx1
         if (n.id && Object.hasOwn(motors, n.id) && motors[n.id]) {
           const candidate = motors[n.id]!;
           if (candidate.cdx1Omission) {
-            notes?.push(`Motor “${noteField(candidate.designation)}” on “${noteField(nameOr(st, `Stage ${stIdx + 1}`))}”: its engine is not saved in .CDX1 because ${candidate.cdx1Omission === 'refused' ? 'the build refused it' : 'the file reference has no loaded motor'}. The launch weight does not include it; naming it would make the receiving program subtract its mass again. Resolve the motor before exporting it.`);
+            const provenance = st[OVERRIDE_INCLUDES_MOTOR];
+            const retained = typeof provenance === 'string' && nnum(st, 'overrideMass', 0) > 0
+              && namesSameMotor(provenance, candidate.designation);
+            const weight = Number(stackWt?.(stIdx)) > 0
+              ? (retained ? 'The launch weight still includes this motor through the imported stage override.'
+                : 'The launch weight excludes this motor.')
+              : 'The launch weight is unstated.';
+            notes?.push(`Motor “${noteField(candidate.designation)}” on “${noteField(nameOr(st, `Stage ${stIdx + 1}`))}”: its engine is not saved in .CDX1 because ${candidate.cdx1Omission === 'refused' ? 'the build refused it' : 'the file reference has no loaded motor'}. ${weight} Resolve the motor before exporting it.`);
           } else {
             found ??= candidate;
             motorCount += mountMotorCount(tree, n.id);
@@ -2635,7 +2667,11 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   const stagesIn = asStageNodes(tree);
   if (stagesIn.length > 3) throw new Error('RASAero supports at most 3 stages.');
 
-  const stageSlots = cdx1EngineSlots({ tree, motors, engineExport, notes }, true);
+  // Each prefix includes its loaded motors. Zero marks an unstated weight.
+  const figure = (i: number): Cdx1StageFigures | undefined => i < stagesIn.length
+    ? (stagesIn.length === 1 ? { mass: launchMassKg ?? 0, cg: launchCgM ?? 0 } : launchStages?.[i]) : undefined;
+  const stackWt = (i: number): string => cdx1FormatNumber((figure(i)?.mass ?? 0) * LB);
+  const stageSlots = cdx1EngineSlots({ tree, motors, engineExport, notes }, true, stackWt);
   const stageEngines = stageSlots.map((s) => s.engine);
   for (const [i, slot] of stageSlots.entries()) {
     if (stageEngines.slice(i + 1).some(Boolean)) continue;
@@ -3261,7 +3297,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   // Recovery: cdx1RecoverySlots, shared with checkFormatLoss — the first two
   // parachutes anywhere in the design, in deploy order.
   const recovery = cdx1RecoverySlots(tree);
-  if (recovery.length === 2 && recovery.every(slot => slot.eventType === 'Apogee')) {
+  if (recovery[1]?.groundTrigger) {
     notes?.push('RASAero cannot express two apogee recovery devices. The app reopens both at apogee, but Altitude2 is written as “0” ft, so RASAero itself and desktop OR use an Altitude event at 0 ft for slot 2; that device may not open before landing. Save .ork to keep both deployments across tools.');
   }
   // Recovery children are grouped BY FIELD (Altitude1, Altitude2, DeviceType1,
@@ -3335,9 +3371,6 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
       && (!launchStages || launchStages.length !== stagesIn.length)) {
     throw new Error('RASAero staged saves need the loaded weight and CG of every stage stack.');
   }
-  const figure = (i: number): Cdx1StageFigures | undefined => i < stagesIn.length
-    ? (stagesIn.length === 1 ? { mass: launchMassKg ?? 0, cg: launchCgM ?? 0 } : launchStages?.[i]) : undefined;
-  const stackWt = (i: number): string => fmt((figure(i)?.mass ?? 0) * LB);
   const stackCg = (i: number): string => fmt((figure(i)?.cg ?? 0) * IN);
   // Per-stage separation timer, read back off the stage node where importCdx1
   // bakes it (separationEvent 'burnout' + the file's Booster1SeparationDelay /

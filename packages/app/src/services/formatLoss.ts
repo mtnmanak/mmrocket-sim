@@ -11,7 +11,7 @@ import { exportIgnitions } from './foreignConfigLayers.js';
 import { DEFAULT_CONDITIONS, DEFAULT_MAX_FLIGHT_TIME_S, DEFAULT_TIME_STEP_S, flownRodAimDeg, type LaunchConditions } from './launchConditions.js';
 import { ORK_MACH_ALT_LOSS, type MeasuredFigures, type OrkExportFlightData, type OrkExportMotor } from './orkFile.js';
 import { exportRkt, rktPackedChuteSize, rktRecoveryCount, type RktPartInfo } from './rocksimFile.js';
-import { cdx1DoubleWedgeLosesTrailingEdge, cdx1EngineSlots, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, rasaeroManufacturerAbbrev } from './rasaeroFile.js';
+import { cdx1DoubleWedgeLosesTrailingEdge, cdx1EngineSlots, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, rasaeroManufacturerAbbrev, type Cdx1LaunchFigures } from './rasaeroFile.js';
 import { nozzleExportNotes } from './nozzleExport.js';
 import { windProfileSaveNotes } from './windProfile.js';
 import { designProvenanceLossNotes } from './designProvenance.js';
@@ -34,6 +34,8 @@ export interface FormatLossInput {
   storedNozzleTree?: RocketTree;
   /** The same computed component snapshot passed to the real RockSim save. */
   compInfo?: Record<string, RktPartInfo>;
+  /** The same loaded figures passed to the real RASAero save. */
+  cdx1Figures?: Cdx1LaunchFigures;
   /** Active/detached layered tuples, supplied with the component-default tree. */
   overrides?: FlightOverrides;
   motors: Record<string, OrkExportMotor>;
@@ -142,7 +144,8 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       motors: input.motors, overrides: input.overrides, measured: input.measured, compInfo: input.compInfo ?? {}, notes: losses, dryRun: true,
       ...(input.distanceUnit !== undefined ? { distanceUnit: input.distanceUnit } : {}) });
     else exportCdx1({ name: input.tree.name ?? 'My Rocket', tree: input.tree,
-      motors: input.motors, overrides: input.overrides, launch: input.launch, notes: losses, units: input.units, dryRun: true });
+      motors: input.motors, overrides: input.overrides, launch: input.launch, ...input.cdx1Figures,
+      notes: losses, units: input.units, dryRun: true });
   } catch (e) { refused = e instanceof Error ? e.message : String(e); }
   // Remaining loss predicates must inspect the same effective settings as the writer.
   input = { ...input,
@@ -154,7 +157,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
   losses.push(...windProfileSaveNotes(input.launch, ext), ...motorLengthLossNotes(input.tree, ext));
   if (format === 'cdx1') {
     losses.push(...nozzleExportNotes(input.storedNozzleTree ?? input.tree, ext, exportedEngines));
-    for (const note of [cdx1RodAimNote(input.launch), cdx1RecoveryDelayNote(input.tree)]) if (note) losses.push(note);
+    for (const note of [cdx1RodAimNote(input.launch), cdx1RecoveryDelayNote(input.tree, input.units)]) if (note) losses.push(note);
   }
   const nodes = nodesOf(input.tree);
   const stages = asStageNodes(input.tree);
@@ -394,8 +397,8 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     parts(n => n.type === 'streamer', 'Streamers and their deployment settings are omitted');
     const chutes = nodes.filter(n => n.type === 'parachute');
     const slotted = new Set(written.recovery.map(slot => slot.chute));
-    for (const c of chutes) if (slotted.has(c)) add(c['deployEvent'] == null,
-      `${named(c)}: ejection deployment becomes apogee with no delay in the .CDX1.`);
+    for (const { chute, groundTrigger } of written.recovery) add(chute['deployEvent'] == null,
+      `${named(chute)}: ejection deployment becomes apogee with no delay${groundTrigger ? ' when reopened in the app. RASAero and desktop OpenRocket use the ground-level altitude trigger for this slot.' : ' in the .CDX1.'}`);
     const omitted = chutes.filter(c => !slotted.has(c));
     add(omitted.length > 0, `Additional parachutes are omitted, including their delays: ${omitted.map(named).join(', ')}. Only the first two in the component tree are written.`);
     parts(n => n.type === 'parachute' && has(n, 'deployEvent') && !['apogee', 'altitude'].includes(flownDeployEvent(n['deployEvent'])),

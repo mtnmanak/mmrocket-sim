@@ -211,7 +211,7 @@ export function WeatherDialog({
   const [keptSites, setKeptSites] = useState(() => new Set(keptLongitudeSites));
   const [date, setDate] = useState(() => (initialHour
     ? ymdInZone(initialHour.validUnix * 1000, initialHour.timezone)
-    : ymdInZone(now(), initialPlace?.timezone)));
+    : initialPlace?.timezone ? ymdInZone(now(), initialPlace.timezone) : ''));
   // Fetch again's date is the applied weather's, chosen as surely as a typed
   // one: picking another place keeps it rather than jumping to today.
   // A REF, not state: a location fix or a search's one answer chooses its
@@ -276,7 +276,7 @@ export function WeatherDialog({
     // A chosen one is left alone rather than written back: `date` here may be
     // the starting render's, older than the box.
     if (nextDate !== undefined) setDate(nextDate);
-    else if (!dateTouched.current) setDate(ymdInZone(now(), p.timezone));
+    else if (!dateTouched.current) setDate(p.timezone ? ymdInZone(now(), p.timezone) : '');
   };
 
   const runSearch = async () => {
@@ -338,9 +338,10 @@ export function WeatherDialog({
     setAnswer(null);
     try {
       const a = await fetchWeather({
-        place: target, siteM: siteAltitudeM, date,
+        place: target, siteM: siteAltitudeM, date: date || (dateTouched.current ? '' : undefined),
       }, { signal, fetchImpl, now, units });
       if (!seq.current.isCurrent(id)) return;
+      setDate(a.date);
       const hs = hoursOnLocalDate(a.variants[0]?.samples ?? [], a.timezone, a.date);
       const nowUnix = now() / 1000;
       // Fetch again's own hour first — by the instant, not the clock hour, so
@@ -506,6 +507,7 @@ export function WeatherDialog({
                 setAnswer(null);
               }} />
             </label>
+            {date === '' && !dateTouched.current && <span className="weather-small"> Fetch uses today at the selected site.</span>}
             {busy === 'fetch'
               ? <button type="button" className="file-btn" onClick={cancel}>Cancel</button>
               : <button type="button" className={tier('fetch')} onClick={() => void runFetch()} disabled={busy !== null}>Fetch</button>}
