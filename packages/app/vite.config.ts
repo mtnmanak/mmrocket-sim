@@ -91,7 +91,7 @@ function precacheCoversBuild(): Plugin {
         );
         if (headerProblems.length > 0) {
           throw new Error(`Served headers do not match the build: ${headerProblems.join('; ')}. `
-            + 'Review the inline script change and edit the hash in public/_headers deliberately.');
+            + 'Review the emitted HTML and the policy in public/_headers.');
         }
       },
     },

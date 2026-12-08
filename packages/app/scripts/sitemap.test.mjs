@@ -7,6 +7,7 @@ import { SITEMAP_NAVIGATION, sitemapPlugin } from './sitemap.mjs';
 import { compileGuide } from '../../../scripts/build-user-guide.mjs';
 import { CHANGELOG, PRE_VERSIONING_NOTE } from '../src/changelog.ts';
 import { releaseNotesPlugin } from './release-notes.mjs';
+import { scriptElements } from './served-headers.mjs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const description = 'Free rocket design and flight simulator that runs in your web browser — no install, works on Chromebooks and school computers. OpenRocket-derived physics.';
@@ -44,7 +45,9 @@ it('describes the same free educational browser app in metadata, manifest and JS
     expect(html).toContain(`<meta ${attribute} content="${description}"`);
   }
   expect(config).toContain(`description: '${description}'`);
-  const json = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1];
+  const withExample = html.replace('<head>',
+    `<head><meta data-example='<script type="application/ld+json">{"name":"Example"}</script>'>`);
+  const json = scriptElements(withExample).find(({ attrs }) => attrs.get('type') === 'application/ld+json')?.body;
   expect(json).toBeDefined();
   expect(JSON.parse(json)).toEqual({
     '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'MMRocket Sim',

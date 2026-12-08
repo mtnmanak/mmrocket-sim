@@ -9,14 +9,14 @@ import {
  * never the network, never a real wait. `sleep` advances the clock, so each
  * request's start time is exactly when the client let it go.
  */
-function harness(answers, options = {}) {
+function harness(answers, { sleepElapsed = (ms) => ms, ...options } = {}) {
   let clock = 1_000_000;
   const sent = [];
   const slept = [];
   const queue = [...answers];
   const client = createThrustcurveFetch({
     now: () => clock,
-    sleep: async (ms) => { slept.push(ms); clock += ms; },
+    sleep: async (ms) => { slept.push(ms); clock += sleepElapsed(ms); },
     fetchImpl: async (url, init) => {
       sent.push({ url, at: clock, ua: init.headers.get('user-agent') });
       const next = queue.length ? queue.shift() : { status: 200 };
@@ -279,6 +279,29 @@ describe('thrustcurve-client defaults', () => {
     await client('https://www.thrustcurve.org/a');
     await client('https://www.thrustcurve.org/b');
     expect(sent[1].at - sent[0].at).toBe(2500);
+  });
+
+  it('keeps long override waits within Node’s timer range without sending early', async () => {
+    const timerMax = 2_147_483_647;
+    const interval = 2 * timerMax + 5000;
+    vi.stubEnv('THRUSTCURVE_INTERVAL_MS', String(interval));
+    const { client, sent, slept } = harness([], { intervalMs: undefined });
+    await client('https://www.thrustcurve.org/a');
+    expect(slept).toEqual([timerMax, timerMax, 5000]);
+    expect(sent[0].at).toBe(1_000_000 + interval);
+  });
+
+  it('rechecks the pacing deadline when the final timer chunk wakes 1 ms early', async () => {
+    const timerMax = 2_147_483_647;
+    const interval = timerMax + 5000;
+    vi.stubEnv('THRUSTCURVE_INTERVAL_MS', String(interval));
+    const { client, sent, slept } = harness([], {
+      intervalMs: undefined,
+      sleepElapsed: (ms) => ms === 5000 ? ms - 1 : ms,
+    });
+    await client('https://www.thrustcurve.org/a');
+    expect(sent[0].at).toBe(1_000_000 + interval);
+    expect(slept).toEqual([timerMax, 5000, 1]);
   });
 
   it('retries three times by default', async () => {

@@ -190,6 +190,7 @@ export async function httpsFetch(url, init = {}, request = https.request) {
 export const USER_AGENT = 'mmrocket-sim-upstream-check';
 export const DEFAULT_INTERVAL_MS = 5000;
 export const MIN_INTERVAL_MS = 1000;
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 /** The longest single wait a retryable answer can ask for before this client gives up waiting on it. */
 export const MAX_RETRY_WAIT_MS = 120_000;
 /** Run-wide failed-attempt and retry-wait budget, checked before each retry. */
@@ -292,8 +293,11 @@ export function createThrustcurveFetch({
   async function paced(url, init, begin) {
     const interval = intervalMs ?? intervalFromEnv();
     const due = Math.max((last ?? now()) + interval, retryNotBefore);
-    // Re-checked after each sleep: a timer can fire a millisecond early.
-    for (let wait = due - now(); wait > 0; wait = due - now()) await sleep(Math.ceil(wait));
+    // Node would turn an overflowing delay into 1 ms. Recheck the deadline
+    // after each bounded sleep, including when the timer fires a millisecond early.
+    for (let wait = due - now(); wait > 0; wait = due - now()) {
+      await sleep(Math.min(Math.ceil(wait), MAX_TIMER_DELAY_MS));
+    }
     begin();
     try {
       return await fetchImpl(url, init);
