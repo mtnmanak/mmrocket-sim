@@ -72,7 +72,8 @@
  * change lands on re-run instead of being silently skipped — it was skipped,
  * before 2026-08-31c), and aborts non-zero on a key whose DIMENSIONS differ
  * (someone changed the table, or upstream grew a conflicting row). Running it
- * twice in a row is a no-op the second time.
+ * twice in a row is a no-op the second time. A same-key row must also have CW
+ * provenance and no stock length or mass before this script can refresh it.
  */
 
 import { isMain } from '../../../scripts/is-main.mjs';
@@ -186,15 +187,19 @@ function main() {
     process.exit(1);
   }
 
-  const byKey = new Map(db.presets.map((p) => [presetKey(p), p]));
+  const byKey = Object.groupBy(db.presets, presetKey);
   const rows = buildRows();
   let added = 0;
   let already = 0;
   let refreshed = 0;
   for (const row of rows) {
     const key = presetKey(row);
-    const existing = byKey.get(key);
-    if (existing) {
+    const matches = byKey[key] ?? [];
+    for (const existing of matches) {
+      if (existing.source !== row.source || Object.hasOwn(existing, 'length') || Object.hasOwn(existing, 'mass')) {
+        console.error(`CONFLICT at "${key}": expected a CW cut-to-length row with no stock length or mass. Resolve by hand.`);
+        process.exit(1);
+      }
       const same = Math.abs((existing.insideDiameter ?? 0) - row.insideDiameter) < 1e-9
         && Math.abs((existing.outsideDiameter ?? 0) - row.outsideDiameter) < 1e-9;
       if (!same) {
@@ -214,11 +219,12 @@ function main() {
       } else {
         already++;
       }
-      continue;
     }
-    db.presets.push(row);
-    byKey.set(key, row);
-    added++;
+    if (matches.length === 0) {
+      db.presets.push(row);
+      byKey[key] = [row];
+      added++;
+    }
   }
   if (added > 0 || refreshed > 0) {
     db.count = db.presets.length;

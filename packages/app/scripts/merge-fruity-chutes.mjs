@@ -116,6 +116,11 @@ const lineSibling = (rows, m) => {
 };
 
 export function mergeFruityChutes(db, data) {
+  for (const m of data.models) {
+    if (!Number.isFinite(m.massKg) || m.massKg <= 0) {
+      throw new Error(`${m.sku}: published mass must be finite and positive (kg)`);
+    }
+  }
   const rows = db.presets;
   const byKey = new Map(data.models.map((m) => [fcKey(m.sku), m]));
   const changes = [];

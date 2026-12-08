@@ -29,6 +29,7 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import ts from 'typescript';
 
 // releases/: the public release-notes page (scripts/release-notes.mjs) — the
 // whole changelog as one page, kept off every user's download on purpose.
@@ -45,14 +46,49 @@ export const DELIBERATELY_UNCACHED = [
   /^brand\/brand-manifest\.json$/, /^brand\/tokens\.json$/, /^brand\/fonts\/OFL-[A-Za-z]+\.txt$/, /^brand\/icons\/USAGE\.md$/,
 ];
 
-/**
- * The URLs a generated sw.js precaches: the `url` of every entry in workbox's
- * precacheAndRoute manifest. Minified output writes `url:"…"`, development
- * output `"url": "…"`; both are read.
- */
+// Workbox generateSW binds its runtime to a parameter of the AMD factory.
+// Other objects can have a method with the same name, including inside the factory.
+function manifestUrls(swSource) {
+  const source = ts.createSourceFile('sw.js', swSource, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+  const urls = [];
+  function readManifest(node, binding) {
+    // The minifier combines consecutive calls into a comma expression.
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.CommaToken) {
+      readManifest(node.left, binding);
+      readManifest(node.right, binding);
+      return;
+    }
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+    const { expression: receiver, name } = node.expression;
+    const manifest = node.arguments[0];
+    if (!ts.isIdentifier(receiver) || receiver.text !== binding || name.text !== 'precacheAndRoute'
+      || !manifest || !ts.isArrayLiteralExpression(manifest)) return;
+    for (const entry of manifest.elements) {
+      if (ts.isStringLiteral(entry)) urls.push(decodeURIComponent(entry.text));
+      if (!ts.isObjectLiteralExpression(entry)) continue;
+      const url = entry.properties.find(prop => ts.isPropertyAssignment(prop)
+        && (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) && prop.name.text === 'url');
+      if (url && ts.isStringLiteral(url.initializer)) urls.push(decodeURIComponent(url.initializer.text));
+    }
+  }
+  for (const statement of source.statements) {
+    if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) continue;
+    const { expression: name, arguments: [dependencies, factory] } = statement.expression;
+    if (!ts.isIdentifier(name) || name.text !== 'define' || !dependencies || !ts.isArrayLiteralExpression(dependencies)
+      || !factory || !ts.isFunctionExpression(factory)) continue;
+    const index = dependencies.elements.findIndex(dep => ts.isStringLiteral(dep) && /^\.\/workbox-[\da-f]+(?:\.js)?$/i.test(dep.text));
+    const binding = factory.parameters[index]?.name;
+    if (!binding || !ts.isIdentifier(binding)) continue;
+    for (const bodyStatement of factory.body.statements) {
+      if (ts.isExpressionStatement(bodyStatement)) readManifest(bodyStatement.expression, binding.text);
+    }
+  }
+  return urls;
+}
+
+/** The distinct URLs in a generated sw.js precache manifest. */
 export function precachedUrls(swSource) {
-  return new Set([...swSource.matchAll(/["']?\burl["']?\s*:\s*"([^"]+)"/g)]
-    .map((m) => decodeURIComponent(m[1])));
+  return new Set(manifestUrls(swSource));
 }
 
 /**
@@ -80,8 +116,7 @@ export function uncachedFiles(files, swSource) {
 export function duplicatePrecacheUrls(swSource) {
   const seen = new Set();
   const dupes = new Set();
-  for (const m of swSource.matchAll(/["']?\burl["']?\s*:\s*"([^"]+)"/g)) {
-    const url = decodeURIComponent(m[1]);
+  for (const url of manifestUrls(swSource)) {
     if (seen.has(url)) dupes.add(url);
     seen.add(url);
   }

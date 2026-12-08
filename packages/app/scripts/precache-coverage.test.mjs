@@ -25,7 +25,8 @@ describe('precache coverage — every built file is offline, or deliberately not
     expect([...precachedUrls(SW_MIN)]).toEqual([
       'sw-update-protocol-v1.js', 'sw-build-0.210.js', 'index.html', 'assets/index-C7tKBouI.js', 'assets/rajdhani-latin-600-normal-CXCVEoA9.woff2',
     ]);
-    const dev = 'workbox.precacheAndRoute([{\n  "url": "index.html",\n  "revision": "abc"\n}], {});';
+    const dev = 'define(["./workbox-9c191d2f"], function (workbox) {\n'
+      + 'workbox.precacheAndRoute([{\n  "url": "index.html",\n  "revision": "abc"\n}], {});\n});';
     expect([...precachedUrls(dev)]).toEqual(['index.html']);
   });
 
@@ -36,6 +37,22 @@ describe('precache coverage — every built file is offline, or deliberately not
       'index.html', 'assets/index-C7tKBouI.js', 'assets/rajdhani-latin-600-normal-CXCVEoA9.woff2',
       'assets/logo-Ab12Cd34.svg',
     ], SW_MIN)).toEqual(['assets/logo-Ab12Cd34.svg']);
+  });
+
+  it('only reads entries passed to precacheAndRoute for coverage and duplicates', () => {
+    const worker = SW_MIN + '\nconst diagnostics = [{url:"needed.wasm"}, {url:"index.html"}];';
+    expect(uncachedFiles(['index.html', 'needed.wasm'], worker)).toEqual(['needed.wasm']);
+    expect(duplicatePrecacheUrls(worker)).toEqual([]);
+    expect(() => uncachedFiles(['needed.wasm'], 'const diagnostic = {url:"needed.wasm"};'))
+      .toThrow(/no precache entries/);
+  });
+
+  it('ignores a same-name diagnostics method even inside the Workbox factory', () => {
+    const diagnostic = 'diagnostic.precacheAndRoute([{url:"needed.wasm"}, {url:"index.html"}])';
+    const worker = SW_MIN.replace('e.clientsClaim()', `${diagnostic},e.clientsClaim()`);
+    expect(uncachedFiles(['index.html', 'needed.wasm'], worker)).toEqual(['needed.wasm']);
+    expect(duplicatePrecacheUrls(worker)).toEqual([]);
+    expect(() => uncachedFiles(['needed.wasm'], diagnostic)).toThrow(/no precache entries/);
   });
 
   it.each([

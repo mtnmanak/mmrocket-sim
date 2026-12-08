@@ -24,3 +24,24 @@ it('validates and repairs samples without Node imports or globals', () => {
   expect(result.invalid).toMatch(/negative/);
   expect(result.times).toEqual([0, 1]);
 });
+
+it('keeps the zero-thrust plateau before an ignition step after time zero', () => {
+  const source = [{ time: 0.05, thrust: 0 }, { time: 0.05, thrust: 100 }, { time: 1, thrust: 0 }];
+  const { samples: flown, repairs } = samples.flownCurve(source);
+  expect(flown.slice(0, 2)).toEqual([{ time: 0, thrust: 0 }, source[0]]);
+  expect(flown[2].time).toBeCloseTo(0.050001, 10);
+  expect(flown[2].thrust).toBe(100);
+  expect(repairs).toEqual(['separated 1 sample sharing t=0.05 s']);
+  expect(samples.repairSamples(source).keptIndices).toEqual([0, 1, 2]);
+});
+
+it.each([0, 1])('drops a zero-thrust reading at time zero in position %i', zeroIndex => {
+  const start = [{ time: 0, thrust: 100 }, { time: 0, thrust: 100 }];
+  start[zeroIndex] = { time: 0, thrust: 0 };
+  const source = [...start, { time: 1, thrust: 0 }];
+  expect(samples.repairSamples(source)).toEqual({
+    samples: [source[1 - zeroIndex], source[2]],
+    repairs: ['dropped a zero-thrust sample sharing t=0 s'],
+    keptIndices: [1 - zeroIndex, 2],
+  });
+});

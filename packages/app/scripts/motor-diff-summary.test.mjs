@@ -19,6 +19,7 @@ import {
   summarise,
 } from './motor-diff-summary.mjs';
 import { FIELDS } from './fetch-motor-db.mjs';
+import { diffCurveFiles } from './curve-file-diff.mjs';
 
 /**
  * Tests for motor-diff-summary.mjs — the script that decides whether
@@ -203,7 +204,7 @@ describe('diffCurves', () => {
       const revised = files.map((file, i) => i === index ? { ...file, samples: [[0, 3]] } : file);
       for (const after of [revised, [...revised].reverse()]) {
         expect(diffCurves({ a: files }, { a: after }).revised)
-          .toEqual([{ motorId: 'a', addedFiles: 0, removedFiles: 0, changedFiles: 1 }]);
+          .toEqual([{ motorId: 'a', addedFiles: 0, removedFiles: 0, changedFiles: 1, changeKinds: ['thrust samples'] }]);
         const summary = summarise({ before: side([motor('a')], { a: files }), after: side([motor('a')], { a: after }) });
         expect(summary.changed).toBe(true);
         expect(summary.openPr).toBe(true);
@@ -214,9 +215,9 @@ describe('diffCurves', () => {
   it.each([undefined, null, '', 'shared'])('R2-1: retains multiplicity, real gains and losses for identity %s', simfileId => {
     const file = curve(simfileId, [[0, 1]]);
     expect(diffCurves({ a: [file] }, { a: [file, file] }).revised)
-      .toEqual([{ motorId: 'a', addedFiles: 1, removedFiles: 0, changedFiles: 0 }]);
+      .toEqual([{ motorId: 'a', addedFiles: 1, removedFiles: 0, changedFiles: 0, changeKinds: [] }]);
     expect(diffCurves({ a: [file, file] }, { a: [file] }).revised)
-      .toEqual([{ motorId: 'a', addedFiles: 0, removedFiles: 1, changedFiles: 0 }]);
+      .toEqual([{ motorId: 'a', addedFiles: 0, removedFiles: 1, changedFiles: 0, changeKinds: [] }]);
     expect(diffCurves({}, { a: [file, file] })).toEqual({ gained: ['a'], lost: [], revised: [] });
     expect(diffCurves({ a: [file, file] }, {})).toEqual({ gained: [], lost: ['a'], revised: [] });
   });
@@ -225,7 +226,7 @@ describe('diffCurves', () => {
     const file = curve('shared', [[0, 1]]);
     expect(diffCurves({ a: [file] }, { a: [{ samples: file.samples, format: file.format, source: file.source, simfileId: file.simfileId }] }).revised).toEqual([]);
     expect(diffCurves({ a: [file] }, { a: [{ ...file, source: 'user' }] }).revised)
-      .toEqual([{ motorId: 'a', addedFiles: 0, removedFiles: 0, changedFiles: 1 }]);
+      .toEqual([{ motorId: 'a', addedFiles: 0, removedFiles: 0, changedFiles: 1, changeKinds: ['other metadata'] }]);
   });
 
   it('reports a motor that now has a curve as gained', () => {
@@ -243,7 +244,7 @@ describe('diffCurves', () => {
       { a: [curve('s1', [[0, 1], [1, 2]])] },
       { a: [curve('s1', [[0, 1], [1, 2.5]])] },
     );
-    expect(d.revised).toEqual([{ motorId: 'a', addedFiles: 0, removedFiles: 0, changedFiles: 1 }]);
+    expect(d.revised).toEqual([{ motorId: 'a', addedFiles: 0, removedFiles: 0, changedFiles: 1, changeKinds: ['thrust samples'] }]);
   });
 
   it('counts a second simulator file appearing for an existing motor', () => {
@@ -251,7 +252,7 @@ describe('diffCurves', () => {
       { a: [curve('s1', [[0, 1]])] },
       { a: [curve('s1', [[0, 1]]), curve('s2', [[0, 1]])] },
     );
-    expect(d.revised).toEqual([{ motorId: 'a', addedFiles: 1, removedFiles: 0, changedFiles: 0 }]);
+    expect(d.revised).toEqual([{ motorId: 'a', addedFiles: 1, removedFiles: 0, changedFiles: 0, changeKinds: [] }]);
   });
 });
 
@@ -351,6 +352,60 @@ describe('renderMarkdown', () => {
     expect(changedBody).toContain('2 → 2 motors');
     expect(changedBody).toContain('1 → 2 motors with a curve');
     expect(changedBody).toContain('availability regular → OOP');
+  });
+
+  it.each([
+    [{ digests: ['a-new-digest'] }, 'digests'],
+    [{ samples: [[0, 4]] }, 'thrust samples'],
+    [{ masses: { totalWeightG: 25, propWeightG: 5 } }, 'mass data'],
+    [{ masses: { totalWeightG: 24, propWeightG: 6 } }, 'mass data'],
+    [{ source: 'manufacturer' }, 'other metadata'],
+  ])('describes a curve-only change to %j in the PR and release line', (change, label) => {
+    const original = { ...curve('s1', [[0, 1]]), masses: { totalWeightG: 24, propWeightG: 5 } };
+    const rows = [motor('a')];
+    const summary = summarise({ before: side(rows, { a: [original] }), after: side(rows, { a: [{ ...original, ...change }] }) });
+    expect(summary.openPr).toBe(true);
+    const body = renderMarkdown(summary);
+    expect(body).toContain(`1 file revised (${label})`);
+    expect(body).not.toMatch(/re-uploaded|moves apogee/);
+    expect(body.split('\n').find(line => line.includes('CHANGELOG line'))).toContain('1 motor had curve-bundle changes');
+  });
+
+  it('uses the curve bundle generation date in curve-only release copy', () => {
+    const before = side([motor('a')], { a: [curve('s1', [[0, 1]])] });
+    const after = side(before.motors.motors, { a: [curve('s1', [[0, 2]])] }, before.motors.generated);
+    const bundleDate = iso(Date.parse(after.motors.generated) + DAY);
+    after.curves.generated = bundleDate;
+    expect(renderMarkdown(summarise({ before, after }))).toContain(`Motor curve bundle refreshed to ${bundleDate}`);
+  });
+
+  it('labels a repeated-id reassociation without attributing it to a field', () => {
+    const first = { ...curve('s1', [[0, 1]]), digests: ['first'] };
+    const second = { ...curve('s1', [[0, 2]]), digests: ['second'] };
+    const rows = [motor('a'), motor('b')];
+    const before = side(rows, { a: [first, second], b: [curve('s2', [[0, 4]])] });
+    const after = side(rows, { a: [{ ...first, digests: second.digests }, { ...second, digests: first.digests }],
+      b: [curve('s2', [[0, 4]]), curve('s3', [[0, 3]])] });
+    const summary = summarise({ before, after });
+    expect(summary.curves.revised.find(row => row.motorId === 'a')).toMatchObject({ changedFiles: 2, changeKinds: ['revised'] });
+    expect(summary.curves.revised.find(row => row.motorId === 'b').changeKinds).toEqual([]);
+    expect(renderMarkdown(summary)).toContain('2 files revised (revised)');
+  });
+
+  it.each([
+    ['swapped samples', [[0, 1]], false],
+    ['changed samples', [[0, 3]], true],
+  ])('labels ambiguous repeated-id revisions with %s and an edited source neutrally', (_case, samples, samplesChanged) => {
+    const first = { ...curve('s1', [[0, 1]]), digests: ['first'] };
+    const second = { ...curve('s1', [[0, 2]]), digests: ['second'] };
+    const original = [first, second];
+    const edited = [{ ...first, samples: second.samples, source: 'manufacturer' }, { ...second, samples }];
+    expect(diffCurveFiles(original, edited)).toEqual({
+      added: [], removed: [], revised: 2, samplesChanged, changeKinds: ['revised'],
+    });
+    const rows = [motor('a')];
+    const summary = summarise({ before: side(rows, { a: original }), after: side(rows, { a: edited }) });
+    expect(renderMarkdown(summary)).toContain('2 files revised (revised)');
   });
 
   // The line that must survive every truncation path: merging is deploying.
@@ -462,6 +517,16 @@ describe('the command line', () => {
     expect(r.stderr).toContain('--before');
     expect(r.stderr).toContain('--after');
   });
+
+  it.each(['--before', '--after', '--markdown', '--title', '--commit-message', '--github-output'])(
+    'exits 2 when %s has no value', flag => {
+      for (const args of [[flag], [flag, '--dry-run']]) {
+        const r = run(args);
+        expect(r.status).toBe(2);
+        expect(r.stderr.trim()).toBe(`${flag} requires a value`);
+      }
+    },
+  );
 
   it('names the missing file and the command that writes it', () => {
     const empty = mkdtempSync(join(tmpdir(), 'motor-diff-empty-'));

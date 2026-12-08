@@ -165,6 +165,17 @@ describe('mergeFruityChutes', () => {
     expect(() => mergeFruityChutes(db, { models: [m] })).toThrow(/Cd without a spill hole/);
   });
 
+  it.each([null, undefined, 0, -0.01, Infinity, NaN, '0.01'])('rejects published mass %s before mutating any row', massKg => {
+    const m = MODELS.models.find(x => x.sku === 'CFC-12');
+    const other = MODELS.models.find(x => x.sku !== m.sku);
+    const db = shippedPresets();
+    const before = structuredClone(db);
+    expect(() => mergeFruityChutes(db, { models: [
+      { ...other, massKg: other.massKg * 2 }, { ...m, massKg },
+    ] })).toThrow(/CFC-12.*mass/i);
+    expect(db).toEqual(before);
+  });
+
   it('adds a model the catalogue lacks, taking materials from its nearest sibling', () => {
     const small = MODELS.models.find((x) => x.sku === 'CFC-12');
     const big = MODELS.models.find((x) => x.sku !== 'CFC-12' && x.sku.startsWith('CFC-'));
