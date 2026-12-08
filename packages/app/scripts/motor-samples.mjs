@@ -57,7 +57,7 @@ export function repairSamples(samples) {
   }
   pts = deduped;
   // 3. Two points at t=0, one of them zero thrust — keep the real one.
-  if (pts.length > 2 && sameTime(pts[0].time, pts[1].time)) {
+  if (pts.length > 2 && sameTime(pts[0].time, 0) && sameTime(pts[0].time, pts[1].time)) {
     const zeroFirst = Math.abs(pts[0].thrust) < TIME_EPSILON;
     const zeroSecond = Math.abs(pts[1].thrust) < TIME_EPSILON;
     if (zeroFirst || zeroSecond) {

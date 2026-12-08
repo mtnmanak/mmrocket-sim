@@ -31,20 +31,42 @@ function unmatched(before, after, key) {
   return [[...remaining.values()].flat(), added];
 }
 
+const REVISION_FIELDS = [
+  ['thrust samples', file => file.samples],
+  ['mass data', file => file.masses],
+  ['digests', file => file.digests],
+  ['other metadata', ({ samples: _samples, masses: _masses, digests: _digests, ...rest }) => rest],
+];
+
 export function diffCurveFiles(before = [], after = []) {
   const oldGroups = grouped(before, curveFileIdentity), newGroups = grouped(after, curveFileIdentity);
   const added = [], removed = [];
-  let revised = 0, samplesChanged = false;
+  let revised = 0;
+  const changeKinds = new Set();
+  let ambiguousRevisions = false;
+  let samplesChanged = false;
   for (const identity of new Set([...oldGroups.keys(), ...newGroups.keys()])) {
     const [oldFiles, newFiles] = unmatched(oldGroups.get(identity) ?? [], newGroups.get(identity) ?? [], json);
     const changes = Math.min(oldFiles.length, newFiles.length);
     revised += changes;
-    // Within repeated identities, match equal samples before attributing a sample
-    // revision. Metadata edits and added/removed duplicates do not revise samples.
-    const [oldSamples, newSamples] = unmatched(oldFiles, newFiles, file => json(file?.samples));
-    if (oldSamples.length && newSamples.length) samplesChanged = true;
+    if (changes) {
+      // Multiple unmatched occurrences leave file pairing ambiguous. Keep the
+      // sample multiset comparison for callers that track bundle-level changes.
+      const ambiguous = oldFiles.length > 1 || newFiles.length > 1;
+      ambiguousRevisions ||= ambiguous;
+      for (const [kind, select] of REVISION_FIELDS) {
+        if (ambiguous && kind !== 'thrust samples') continue;
+        const [oldValues, newValues] = unmatched(oldFiles, newFiles, file => json(select(file)));
+        if (oldValues.length && newValues.length) {
+          if (kind === 'thrust samples') samplesChanged = true;
+          if (!ambiguous) changeKinds.add(kind);
+        }
+      }
+    }
     added.push(...newFiles.slice(changes));
     removed.push(...oldFiles.slice(changes));
   }
-  return { added, removed, revised, samplesChanged };
+  const kinds = REVISION_FIELDS.map(([kind]) => kind).filter(kind => changeKinds.has(kind));
+  if (ambiguousRevisions) kinds.push('revised');
+  return { added, removed, revised, samplesChanged, changeKinds: kinds };
 }

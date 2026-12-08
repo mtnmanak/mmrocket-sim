@@ -32,8 +32,14 @@ for (const [script, flags] of commands) {
         // Entry-point execution also covers default option expressions and
         // optional output flags that would otherwise be read only after work.
         const argv = ['node', fileURLToPath(new URL(`./${script}.mjs`, import.meta.url)), flag, ...tail];
-        vi.stubGlobal('process', { ...process, argv });
-        await expect(load[script]()).rejects.toThrow(`${flag} requires a value`);
+        const exit = vi.fn(() => { throw new Error('exit requested'); });
+        vi.stubGlobal('process', { ...process, argv, exit });
+        if (script === 'motor-diff-summary') {
+          await expect(load[script]()).rejects.toThrow('exit requested');
+          expect(exit).toHaveBeenCalledWith(2);
+        } else {
+          await expect(load[script]()).rejects.toThrow(`${flag} requires a value`);
+        }
       });
     }
   }

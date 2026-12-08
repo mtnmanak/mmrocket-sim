@@ -73,8 +73,8 @@ export const LB = 0.45359237; // kg
 /** Length unit factor for a row's "Units" cell (meters per unit). */
 export function lengthFactor(u) {
   const t = (u ?? '').trim().toLowerCase();
-  if (t === '' || t === '?' || t === '0' || t.startsWith('in')) return IN;
-  if (t === '1' || t.startsWith('mm')) return MM;
+  if (['', '?', '0', 'in', 'in.'].includes(t)) return IN;
+  if (t === '1' || t === 'mm') return MM;
   return null; // unknown -> row flagged
 }
 
@@ -362,6 +362,56 @@ export const PRIMARY_DIMS = {
   Streamer: ['length', 'width'],
 };
 
+const SHOULDER_DIMS = {
+  NoseCone: ['shoulderLength', 'shoulderDiameter'],
+  Transition: ['foreShoulderLength', 'foreShoulderDiameter', 'aftShoulderLength', 'aftShoulderDiameter'],
+};
+
+// Fields start at column 4. Null marks a column the parser does not read.
+const DATA_HEADERS = {
+  NoseCone: ['length', 'outer dia', 'l/d ratio', 'insert length', 'insert od', 'thickness', 'shape',
+    null, 'material', null, 'mass units', 'mass'],
+  Transition: ['front insert len', 'front insert od', 'front od', 'length', 'rear od', 'core dia',
+    'rear insert len', 'rear insert od', 'thickness', null, 'material', null, 'mass units', 'mass', 'shape'],
+  Parachute: ['n sides', 'od', 'id', 'shroud count', 'shroud len', 'shroud material', null, 'chute material',
+    'mass units', 'mass'],
+  Streamer: ['length', 'width', 'thickness', null, 'material'],
+};
+
+function validHeader([header, ...rows], kind) {
+  if (!header) return false;
+  const labels = header.map(s => s.toLowerCase().replace(/\./g, '').replace(/^massunits$/, 'mass units'));
+  const [manufacturer, part, desc, units, ...data] = labels;
+  const expected = DATA_HEADERS[kind] ?? ['id', 'od', 'length', 'material'];
+  const identifiersValid = ['mfg', 'manufacturer'].includes(manufacturer) && ['part', 'part no'].includes(part)
+    && (['desc', 'description'].includes(desc) || (kind === 'TubeCoupler' && desc === 'couplers'))
+    && units === 'units';
+  if (!identifiersValid || !expected.every((name, i) => name === null || data[i] === name)) return false;
+  if (kind === 'Streamer') {
+    // The legacy export repeats Material over CG and leaves its optional mass pair unnamed.
+    if (!labels[10] && !labels[11]) return labels[9] === 'material' || rows.every(row => row.length < 12);
+    return labels[10] === 'mass units' && labels[11] === 'mass';
+  }
+  if (Object.hasOwn(DATA_HEADERS, kind)) return true;
+
+  // These exports omit or mislabel the pair even though the data uses fixed positions.
+  if ((kind === 'BodyTube' || kind === 'CenteringRing') && labels[9] === '' && labels[10] === '') return true;
+  if (kind === 'BulkHead' && labels[9] === 'cg units') return labels[10] === 'mass';
+  if (kind === 'TubeCoupler' && labels[8] === 'mass units' && labels[9] === 'cg') return labels[10] === 'mass';
+  return labels[9] === 'mass units' && labels[10] === 'mass';
+}
+
+function addAlias(preset, partNo) {
+  if (!preset.altPartNos?.some(alias => normPart(alias) === normPart(partNo))) {
+    preset.altPartNos = [...(preset.altPartNos ?? []), partNo].sort();
+  }
+}
+
+function descriptionKeyed(preset, description) {
+  const key = normPart(description);
+  return key && normPart(preset.partNo) === key && normPart(preset.description) === key;
+}
+
 // Per-row helpers bound to the row's length factor.
 export function dim(cell, factor) {
   const v = num(cell);
@@ -393,8 +443,8 @@ const compatibleProfile = (kind, a, b) => !PROFILE_KINDS.has(kind)
 // ---------------------------------------------------------------- main
 
 /**
- * Resolves to the exit code: 0 merged (or reported, on a dry run); 1 no CSVs,
- * or a merge that would ship two spellings of one maker (nothing written).
+ * Returns 0 for a completed merge or dry run, and 1 for missing or invalid
+ * CSV input or a manufacturer spelling conflict. A refusal writes nothing.
  */
 export function main({
   argv = process.argv,
@@ -451,9 +501,20 @@ need this to regenerate it.`);
   }
 
   for (const spec of FILES) {
-    const rows = parseCsv(path.join(csvDir, spec.file));
+    const file = path.join(csvDir, spec.file);
+    if (!fs.existsSync(file)) {
+      console.error(`${spec.file}: required RockSim CSV is missing from ${csvDir}. Nothing was written.`);
+      return 1;
+    }
+    const rows = parseCsv(file);
+    if (rows.length < 2 || !validHeader(rows, spec.kind)) {
+      console.error(`${spec.file}: expected a RockSim header and data rows. Nothing was written.`);
+      return 1;
+    }
     const stats = { parsed: 0, skipped: 0, duplicates: 0, conflicts: 0, added: 0 };
     report.perFile[spec.file] = stats;
+    const dims = PRIMARY_DIMS[spec.kind];
+    const shoulders = SHOULDER_DIMS[spec.kind] ?? [];
 
     for (let i = 1; i < rows.length; i++) {
       const r = rows[i];
@@ -461,7 +522,14 @@ need this to regenerate it.`);
       // Some rows (ProLine CRs, Madcow fiberglass couplers/cones) have no part
       // number but a perfectly good description — the description IS the
       // catalog identifier there, so use it.
-      const partNo = (r[1] ?? '').trim() || (r[2] ?? '').trim();
+      let stockNumber = (r[1] ?? '').trim();
+      const description = (r[2] ?? '').trim();
+      const maker = mfgKey(manufacturer);
+      // These two Quest listings put the maker in Part No. and the desktop model in Description.
+      // The other Quest stutters have explicit downstream curations.
+      if (spec.kind === 'NoseCone' && maker === 'quest' && normPart(stockNumber) === 'quest'
+        && ['pnc15', 'pnc20'].includes(normPart(description))) stockNumber = description;
+      const partNo = stockNumber || description;
       const factor = lengthFactor(r[3]);
       if (partNo.toLowerCase() === 'test') {
         stats.skipped++;
@@ -473,25 +541,31 @@ need this to regenerate it.`);
         report.badRows.push(`${spec.file} line ${i + 1}: ${JSON.stringify(r.slice(0, 4))} (missing mfg/partNo or bad units)`);
         continue;
       }
-      stats.parsed++;
-
-      const fields = spec.parse(r, factor);
-      const dims = PRIMARY_DIMS[spec.kind];
-      if (!dims.some((d) => typeof fields[d] === 'number' && fields[d] > 0)) {
+      if (spec.kind === 'LaunchLug' && /\brail\s+buttons?\b/i.test(description)) {
         stats.skipped++;
-        stats.parsed--;
+        report.badRows.push(`${spec.file} line ${i + 1}: ${manufacturer} ${partNo} (rail button, no matching preset kind)`);
+        continue;
+      }
+      const fields = spec.parse(r, factor);
+      const { insideDiameter = 0, outsideDiameter, length } = fields;
+      const usable = spec.kind === 'LaunchLug'
+        ? length > 0 && outsideDiameter > 0 && insideDiameter >= 0 && insideDiameter < outsideDiameter
+        : dims.some(d => typeof fields[d] === 'number' && fields[d] > 0);
+      if (!usable) {
+        stats.skipped++;
         report.badRows.push(`${spec.file} line ${i + 1}: ${manufacturer} ${partNo} (no usable dimensions)`);
         continue;
       }
+      stats.parsed++;
 
-      const key = `${spec.kind}|${mfgKey(manufacturer)}`;
+      const key = `${spec.kind}|${maker}`;
       const candidates = existingIndex.get(key) ?? [];
       const npart = normPart(partNo);
 
       // 1. Same part number?
       const samePart = candidates.find((p) => normPart(p.partNo) === npart);
       if (samePart) {
-        const comparable = dims.filter(
+        const comparable = [...dims, ...shoulders].filter(
           (d) => typeof fields[d] === 'number' && typeof samePart[d] === 'number',
         );
         const mismatched = comparable.filter((d) => !close(fields[d], samePart[d]));
@@ -515,15 +589,22 @@ need this to regenerate it.`);
       }
 
       // 2. Same dimensions under a different part number? (>=2 comparable dims)
-      const dimDup = candidates.find((p) => {
+      const dimensionMatches = candidates.filter((p) => {
         if (!compatibleProfile(spec.kind, fields, p)) return false;
+        if (shoulders.some(d => Number.isFinite(fields[d]) && Number.isFinite(p[d]) && !close(fields[d], p[d]))) return false;
         const comparable = dims.filter(
           (d) => typeof fields[d] === 'number' && typeof p[d] === 'number',
         );
         return comparable.length >= 2 && comparable.every((d) => close(fields[d], p[d]));
       });
+      // Prefer the matching PNC product over a geometrically identical Intellicone.
+      const pmlNose = key === 'NoseCone|publicmissiles' && /^pnc\d+$/.test(npart)
+        ? dimensionMatches.find(p => normPart(p.partNo) === `pml${npart}`) : undefined;
+      const dimDup = pmlNose ?? dimensionMatches[0];
       if (dimDup) {
         stats.duplicates++;
+        const relisted = dimDup.source === 'rocksim' && descriptionKeyed(dimDup, description);
+        if (stockNumber && npart !== normPart(dimDup.partNo) && (pmlNose || relisted)) addAlias(dimDup, stockNumber);
         report.duplicatesByDims.push(
           `${spec.kind} ${manufacturer} ${partNo} == existing ${dimDup.manufacturer} ${dimDup.partNo}`,
         );
@@ -535,22 +616,31 @@ need this to regenerate it.`);
       // part-number column (or vice versa). A row is a duplicate if a
       // previously added row of this kind+manufacturer has the same primary
       // dimensions AND shares an identifier (part number or description).
-      const identity = PROFILE_KINDS.has(spec.kind) ? [...dims, 'shape', 'shapeParameter', 'filled', 'thickness'] : dims;
+      const identity = PROFILE_KINDS.has(spec.kind) ? [...dims, ...shoulders, 'shape', 'shapeParameter', 'filled', 'thickness'] : dims;
       const dimSig = identity.map((d) => fields[d] ?? '').join('|');
-      const ids = [...new Set([npart, normPart(r[2])].filter(Boolean))];
+      const ids = [...new Set([npart, normPart(description)].filter(Boolean))];
       const sigs = ids.map((id) => `${key}|${id}|${dimSig}`);
-      if (sigs.some((s) => addedIndex.has(s))) {
+      const addedDup = sigs.map(s => addedIndex.get(s)).find(Boolean);
+      if (addedDup) {
+        const addedPart = normPart(addedDup.partNo);
+        if (key === 'NoseCone|madcow' && !stockNumber
+          && npart !== addedPart && npart === normPart(addedDup.description)) {
+          // Keep the established Madcow description key in either source order.
+          addAlias(addedDup, addedDup.partNo);
+          addedDup.partNo = partNo;
+        } else if (stockNumber && npart !== addedPart && descriptionKeyed(addedDup, description)) {
+          addAlias(addedDup, stockNumber);
+        }
         stats.duplicates++;
         continue;
       }
-      for (const s of sigs) addedIndex.set(s, true);
 
       // Build the preset (existing display name wins so UI grouping stays clean).
       const preset = {
         kind: spec.kind,
         manufacturer: displayFor(manufacturer, displayName),
         partNo,
-        description: (r[2] ?? '').trim() || partNo,
+        description: description || partNo,
       };
       if (fields.material) preset.material = fields.material;
       if (fields.lineMaterial) preset.lineMaterial = fields.lineMaterial;
@@ -560,6 +650,7 @@ need this to regenerate it.`);
         if (v !== undefined && v !== null) preset[k] = v;
       }
       preset.source = 'rocksim';
+      for (const s of sigs) addedIndex.set(s, preset);
 
       // Mass plausibility check for simple tube/disc geometries.
       if (preset.mass && preset.material?.type === 'BULK') {
@@ -582,10 +673,14 @@ need this to regenerate it.`);
       }
 
       newPresets.push(preset);
-      report.added.push(`${spec.kind} ${preset.manufacturer} ${partNo}`);
       stats.added++;
     }
+    if (stats.parsed === 0) {
+      console.error(`${spec.file}: no usable RockSim part rows. Nothing was written.`);
+      return 1;
+    }
   }
+  report.added = newPresets.map(p => `${p.kind} ${p.manufacturer} ${p.partNo}`);
 
   // ---------------------------------------------------------------- write
 

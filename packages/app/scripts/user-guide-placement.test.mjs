@@ -54,6 +54,13 @@ it('CR-2 describes both imported formats in the experimental motors instructions
   expect(instructions).toContain('The picked motor’s details name its format beside its real maker.');
 });
 
+it('S10a-g1 describes a late-start step with two different thrust readings', () => {
+  const paragraph = html().match(/<p>If the first two readings share a time after zero.*?<\/p>/)?.[0];
+  expect(paragraph).toContain('one zero-thrust reading and one nonzero reading');
+  expect(paragraph).toContain('the remaining readings are at later times');
+  expect(paragraph).toContain('If that initial pair is at time zero, the app drops the zero-thrust reading.');
+});
+
 it('S7b-b1 r3 explains which refused mount the pad-mass receipt names', () => {
   const paragraph = html().match(/<p>If the build leaves out an assigned motor,.*?<\/p>/)?.[0];
   expect(paragraph).toContain('If the build accepts the primary motor, the line names any secondary mount whose motor was refused.');

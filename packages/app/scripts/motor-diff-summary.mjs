@@ -215,10 +215,10 @@ export function diffCurves(beforeCurves, afterCurves) {
     if (bHas && !aHas) { lost.push(motorId); continue; }
     if (!bHas && !aHas) continue;
 
-    const { added, removed, revised: changedFiles } = diffCurveFiles(b, a);
+    const { added, removed, revised: changedFiles, changeKinds } = diffCurveFiles(b, a);
     const addedFiles = added.length, removedFiles = removed.length;
     if (addedFiles || removedFiles || changedFiles) {
-      revised.push({ motorId, addedFiles, removedFiles, changedFiles });
+      revised.push({ motorId, addedFiles, removedFiles, changedFiles, changeKinds });
     }
   }
   return { gained, lost, revised };
@@ -264,7 +264,7 @@ function stampsMoved(before, after) {
  * refresh is overdue and a human should see it.
  *
  * Easy to miss: `changed` is true for a CURVE-ONLY difference with an untouched catalogue.
- * The catalogue is what people look at, but a re-uploaded thrust curve moves apogee too.
+ * Simulator files can change independently of the catalogue rows.
  */
 export function summarise({ before, after, now = Date.now(), bytes = {} }) {
   const beforeMotors = before?.motors?.motors ?? [];
@@ -301,6 +301,7 @@ export function summarise({ before, after, now = Date.now(), bytes = {} }) {
     },
     curves: {
       ...curves,
+      generated: after?.curves?.generated,
       stats: {
         before: curveStats(before?.curves, bytes.before?.curves ?? 0),
         after: curveStats(after?.curves, bytes.after?.curves ?? 0),
@@ -514,8 +515,7 @@ export function renderMarkdown(summary, { maxRows = MAX_ROWS, budget = BODY_BUDG
     const curveLines = [];
     if (cv.gained.length || cv.lost.length || cv.revised.length) {
       curveLines.push(`${plural(cv.gained.length, 'motor')} gained a curve · `
-        + `${cv.lost.length} lost theirs · ${cv.revised.length} had a file added, removed `
-        + 'or re-uploaded.');
+        + `${cv.lost.length} lost theirs · ${cv.revised.length} had a file added, removed or revised.`);
       curveLines.push('');
       if (cv.lost.length) {
         curveLines.push('**Lost a curve** (these now need the network to fly):');
@@ -530,13 +530,14 @@ export function renderMarkdown(summary, { maxRows = MAX_ROWS, budget = BODY_BUDG
         curveLines.push('');
       }
       if (cv.revised.length) {
-        curveLines.push('**Files changed** (a re-uploaded curve at the same simfileId moves apogee):');
+        curveLines.push('**Files added, removed or revised:**');
         curveLines.push('');
         curveLines.push(...capped(
           [...cv.revised].sort((a, b) => name(a.motorId).localeCompare(name(b.motorId), 'en')),
           maxRows,
-          (r) => `- ${cell(name(r.motorId))} — `
-            + `+${r.addedFiles} / -${r.removedFiles} / ${r.changedFiles} re-uploaded`,
+          (r) => `- ${cell(name(r.motorId))} — +${r.addedFiles} / -${r.removedFiles} / `
+            + `${plural(r.changedFiles, 'file')} revised`
+            + (r.changeKinds.length ? ` (${r.changeKinds.join(', ')})` : ''),
         ));
       }
     }
@@ -575,9 +576,16 @@ export function renderMarkdown(summary, { maxRows = MAX_ROWS, budget = BODY_BUDG
     if (summary.changed) {
       tail.push('- [ ] The changed rows above are plausible — an impulse or mass that jumped by'
         + ' an order of magnitude is upstream data trouble, not a certification.');
-      tail.push('- [ ] CHANGELOG line, ready to paste: `Motor catalogue refreshed to '
-        + `${asDate(summary.dates.after)} — ${n(c.counts.after)} motors (+${c.added.length} new, `
-        + `-${c.removed.length} withdrawn, ${c.changed.length} corrected).\``);
+      const { gained, lost, revised } = summary.curves;
+      const curveCount = gained.length + lost.length + revised.length;
+      const curveLine = `${plural(curveCount, 'motor')} had curve-bundle changes.`;
+      const date = asDate(summary.dates.after);
+      const catalogueChanged = c.added.length || c.removed.length || c.changed.length;
+      const releaseLine = catalogueChanged
+        ? `Motor catalogue refreshed to ${date} — ${plural(c.counts.after, 'motor')} (+${c.added.length} new, `
+          + `-${c.removed.length} withdrawn, ${c.changed.length} corrected).${curveCount ? ` ${curveLine}` : ''}`
+        : `Motor curve bundle refreshed to ${asDate(summary.curves.generated)} — ${curveLine}`;
+      tail.push(`- [ ] CHANGELOG line, ready to paste: \`${releaseLine}\``);
     } else {
       // A date-only PR has no rows to check and nothing to claim it gave anyone. The
       // CHANGELOG line says what it really did, including the part that costs the reader
@@ -658,7 +666,7 @@ function loadSide(label, dir) {
 function main(argv) {
   for (const [i, flag] of argv.entries()) {
     if (['--before', '--after', '--markdown', '--title', '--commit-message', '--github-output'].includes(flag)
-      && (!argv[i + 1] || argv[i + 1].startsWith('--'))) throw new Error(`${flag} requires a value`);
+      && (!argv[i + 1] || argv[i + 1].startsWith('--'))) cannotRun(`${flag} requires a value`);
   }
   const arg = (flag) => {
     const i = argv.indexOf(flag);
