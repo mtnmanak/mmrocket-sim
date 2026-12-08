@@ -1,5 +1,5 @@
 {
-  "version": "0.229",
-  "released": "2026-12-07",
-  "note": "Recovery sizing accounts for early separation, with file and export fixes (audit fixes, part 2)."
+  "version": "0.230",
+  "released": "2026-12-08",
+  "note": "Keyboard controls for flight charts, clearer nozzle sources, and file fixes (audit fixes, part 4)."
 }

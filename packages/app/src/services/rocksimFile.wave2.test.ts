@@ -177,11 +177,13 @@ it.each([
   expect(imported.motors).toEqual({});
 });
 
-it('S13a-13-3 documents the RockSim refusal in the v0.217 release note', () => {
-  const note = CHANGELOG.find(entry => entry.version === '0.217')?.items.find(line => line.startsWith('WHAT FLIES.'));
-  expect(note).toContain('the first unclaimed mount in the stage');
-  expect(note).toContain('If there is no unclaimed mount for that motor, the app refuses the configuration and loads none of its motors.');
+// v0.217's published note stays as posted; v0.230's CORRECTIONS item carries the fix.
+it('S13a-13-3 corrects the v0.217 RockSim fallback in the v0.230 release note', () => {
+  const note = CHANGELOG.find(entry => entry.version === '0.230')?.items.find(line => line.startsWith('CORRECTIONS.'));
+  expect(note).toContain('goes to the stage’s first mount');
+  expect(note).toContain('It goes to the first unclaimed mount in that stage, or to the first mount if all are claimed.');
   expect(note).toContain('An assignment listed under another stage can also claim a mount.');
+  expect(note).toContain('loads none of the configuration’s motors if it refuses the loadout');
 });
 
 it('S13a-13-3 documents the RockSim refusal in the guide', () => {
