@@ -66,6 +66,68 @@ const state = () => ({
   } as LaunchConditions,
 });
 
+it.each(['save mark', 'nozzle label'])('restores a deep component tree with a %s', variant => {
+  const spec = exToMotorSpec(parseEng('Test 29 100 5 0.05 0.1 Home\n0 0\n0.5 40\n1 0')[0]!, 5);
+  const extra = variant === 'save mark' ? { lossySaved: {} }
+    : { savedConfigs: [{ id: 'c', name: null, motors: { deep: { spec, meta: {}, label: 'Test' } }, nozzles: { deep: -1 } }] };
+  const prefix = JSON.stringify({ ...state(), ...extra }).slice(0, -1);
+  const raw = prefix + ',"tree":{"name":"Deep","components":[' + '{"type":"stage","children":['.repeat(20_000)
+    + '{"type":"innertube","id":"deep"}' + ']}'.repeat(20_000) + ']}}';
+  localStorage.setItem('online-openrocket.session.v1', raw);
+  const restored = designStateFromSession(loadSession(), { legacyMaxMotorLengthM: null });
+  expect(restored.state.tree.name).toBe('Deep');
+  expect(restored.restoreNotes.join(' ')).toContain('children nested beyond 128 levels were removed');
+  expect(sessionUnreadable()).toBe(false);
+  expect(localStorage.getItem('online-openrocket.session.v1')).toBe(raw);
+});
+
+it('W4N r3 restores, edits, and resaves a session with deep optional tree metadata', () => {
+  const raw = JSON.stringify({ ...state(), lossySaved: {} }).slice(0, -1)
+    + ',"tree":{"name":"Deep metadata","components":[],"metadata":{"label":"kept"},"optional":' + '{"next":['.repeat(20_000)
+    + 'null' + ']}'.repeat(20_000) + '}}';
+  localStorage.setItem('online-openrocket.session.v1', raw);
+  const restored = loadSession();
+  const { tree } = designStateFromSession(restored, { legacyMaxMotorLengthM: null }).state;
+  expect(tree.name).toBe('Deep metadata');
+  expect(restored?.lossySaved).toBeUndefined();
+  expect(sessionUnreadable()).toBe(false);
+  expect(localStorage.getItem('online-openrocket.session.v1')).toBe(raw);
+  expect(autosavedDesignFile()).toMatchObject({ ork: false, data: raw });
+  saveSessionDebounced({ ...state(), tree: { ...tree, name: 'Edited metadata design' } });
+  flushSession();
+  expect(sessionSaveFailing()).toBe(false);
+  const reloaded = designStateFromSession(loadSession(), { legacyMaxMotorLengthM: null }).state.tree;
+  expect(reloaded).toMatchObject({ name: 'Edited metadata design', metadata: { label: 'kept' } });
+});
+
+it.each(['savedConfigs', 'importedDocument'])('W4N post-cap resaves a session with deep optional metadata in %s', where => {
+  const deep = '{"next":['.repeat(20_000) + 'null' + ']}'.repeat(20_000);
+  const extra = where === 'savedConfigs'
+    ? ',"savedConfigs":[{"id":"c","name":"C","motors":{},"extra":' + deep + '}]'
+    : ',"importedDocument":{"name":"Imported","storedSimulations":[],"extra":' + deep + '}';
+  const raw = JSON.stringify({ ...state(), tree: { name: 'Shallow', components: [] } }).slice(0, -1) + extra + '}';
+  localStorage.setItem('online-openrocket.session.v1', raw);
+  const restored = loadSession();
+  const { tree } = designStateFromSession(restored, { legacyMaxMotorLengthM: null }).state;
+  expect(tree.name).toBe('Shallow');
+  expect(sessionUnreadable()).toBe(false);
+  expect(localStorage.getItem('online-openrocket.session.v1')).toBe(raw);
+  saveSessionDebounced({ ...state(), ...restored, tree: { ...tree, name: 'Edited shallow design' } });
+  flushSession();
+  expect(sessionSaveFailing()).toBe(false);
+  expect(designStateFromSession(loadSession(), { legacyMaxMotorLengthM: null }).state.tree.name).toBe('Edited shallow design');
+});
+
+it('neutralises a saved configuration name in a nozzle repair notice', () => {
+  const name = 'Field\n\u202e\u200bName';
+  localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(),
+    savedConfigs: [{ id: 'c', name, motors: {}, nozzles: { m: -1 } }] }));
+  const restored = loadSession()!;
+  const note = restored.treeRestoreNotes?.find(n => n.includes('nozzle exit diameter was repaired'));
+  expect(note).toContain('Field[U+202E][U+200B]Name');
+  expect(note).not.toMatch(/[\n\u202e\u200b]/u);
+});
+
 it.each([{ toString: 0 }, '5', undefined])('J4 S1d-g1 keeps the design but refuses unreadable motor delay %j', delay => {
   const spec = { ...exToMotorSpec(parseEng('Test 29 100 5 0.05 0.1 Home\n0 0\n0.5 40\n1 0')[0]!, 5), ejectionDelay: delay };
   localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(), mountMotors: { m: { spec, meta: {}, label: 'Test' } } }));

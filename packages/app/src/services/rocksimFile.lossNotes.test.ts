@@ -27,6 +27,12 @@ const mass = (tree: Parameters<typeof engineTree>[0]) => {
 };
 
 describe('RockSim discloses losses without moving or retaining the lost parts', () => {
+  it('names the fourth fin set and its dropped parts', () => {
+    const sets = Array.from({ length: 4 }, (_, i) => fin('FinSet', `<MassObject><Name>Weight ${i + 1}</Name></MassObject>`)
+      .replace('>Wing<', `>Wing ${i + 1}<`));
+    const loss = importRkt(rkt(tube(sets.join('')))).noteTiers?.find(n => n.kind === 'I03.fin-attached');
+    expect(loss?.text).toMatch(/Wing 4.*Weight 4/);
+  });
   it.each(['FinSet', 'CustomFinSet', 'TubeFinSet'])('names every %s attachment, including unsupported parts and descendants', tag => {
     const attached = '<ExternalPod><Name>Engine pod</Name><AttachedParts><BodyTube><Name>Pod tube</Name></BodyTube>'
       + '</AttachedParts></ExternalPod><Mystery><Name>Antenna</Name></Mystery>';
@@ -147,10 +153,9 @@ describe('RockSim discloses losses without moving or retaining the lost parts', 
       const roots = losses.filter(w => !w.parentElement!.parentElement!.closest('FinSet')
         && !w.parentElement!.parentElement!.closest('CustomFinSet'));
       if (roots.length > 1) expect(notes[0]?.text).toContain(`${roots.length} fin sets`);
-      if (roots.length > 3) expect(notes[0]?.text).toContain(`and ${roots.length - 3} more fin sets`);
-      for (const wrap of roots.slice(0, 3)) {
+      for (const wrap of roots) {
         const finName = wrap.parentElement!.querySelector(':scope > Name')!.textContent!.trim();
-        // Each of the first three hosts names its whole dropped subtree once.
+        // Each host in these fixtures names its whole dropped subtree once.
         const names = [...wrap.querySelectorAll('Name')].map(n => n.textContent!.trim());
         for (const part of names) expect(notes.some(n => n.text.includes(part))).toBe(true);
         if (!wrap.parentElement!.parentElement!.closest('FinSet') && !wrap.parentElement!.parentElement!.closest('CustomFinSet')) {

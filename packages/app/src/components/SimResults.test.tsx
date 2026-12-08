@@ -484,6 +484,12 @@ it('W2-WARN renders personal advice in the Caution tier with frozen limits in cu
   expect(host.textContent).toContain('structural rating');
 });
 
+it('W4N r3 sanitizes the configuration name in the rendered flight limits', () => {
+  render(<SimRunDetails run={{ ...run(), flightConfig: 'Field\u202eName', advisoryLimits: { maxMach: 0.8 } }} />);
+  const paragraph = [...host.querySelectorAll('p')].find(p => p.textContent?.startsWith('Limits used for this flight'));
+  expect(paragraph?.textContent).toContain('Limits used for this flight (Field[U+202E]Name): maximum Mach 0.8.');
+});
+
 it.each([units.INITIAL_UNITS, units.IMPERIAL_UNITS])('pairs the frozen flight-limit information (%j)', selected => {
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: selected }));
   const r = run();

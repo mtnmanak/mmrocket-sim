@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   OrkRocket, resetEngine, type ComponentNode, type MotorSpec, type RocketTree,
 } from '@online-openrocket/engine';
@@ -35,9 +35,36 @@ it('bounds fin gap work for thousands of hostile sibling sets', () => {
   const first: ComponentNode = { type: 'freeformfinset', finCount: 3, rotation: 0 };
   const siblings: ComponentNode[] = Array.from({ length: 65 }, () => ({ ...first, rotation: Math.PI / 3 }));
   expect(interleaveRotation(first, first, siblings.slice(0, 64))).toBeCloseTo(Math.PI / 6, 10);
-  expect(interleaveRotation(first, first, siblings)).toBeCloseTo(Math.PI / 3, 10);
+  expect(interleaveRotation(first, first, siblings)).toBeCloseTo(Math.PI / 6, 10);
   expect(interleaveRotation(first, { ...first, finCount: 6 }, siblings)).toBeCloseTo(Math.PI / 6, 10);
 });
+
+it('bounds mixed-count fin gap comparisons across 4,000 alternating seven- and eight-fin sets', () => {
+  const nodes: ComponentNode[] = Array.from({ length: 4000 }, (_, i) => ({
+    type: 'freeformfinset', finCount: i % 2 ? 7 : 8, rotation: i / 4000,
+  }));
+  let comparisons = 0;
+  let rotationSum = 0;
+  let rotation = 0;
+  const originalSort = Array.prototype.sort;
+  const spy = vi.spyOn(Array.prototype, 'sort').mockImplementation(function (this: number[], compare) {
+    return originalSort.call(this, compare && ((a, b) => {
+      comparisons++;
+      return compare(a, b);
+    }));
+  });
+  try {
+    for (let i = 1; i < nodes.length; i++) {
+      rotation = interleaveRotation(nodes[0]!, nodes[i], nodes.slice(1, i));
+      rotationSum += rotation;
+    }
+  } finally {
+    spy.mockRestore();
+  }
+  expect(rotationSum).toBeCloseTo(364.6671419732268, 9);
+  expect(rotation).toBeCloseTo(0.000050918301275793, 12);
+  expect(comparisons).toBeLessThan(nodes.length ** 2);
+}, 30_000);
 
 const flatten = (nodes: readonly ComponentNode[]): ComponentNode[] =>
   nodes.flatMap((n) => [n, ...flatten(n.children ?? [])]);
@@ -77,6 +104,18 @@ it('interleaves a third fin set imported from RockSim against both earlier sets'
     distance = Math.min(distance, 2 * Math.PI / 3 - distance);
     expect(distance).toBeCloseTo(Math.PI / 6, 10);
   }
+});
+
+it('checks a crowded RockSim import against the overlapping set at the half-pitch angle', () => {
+  const tree = defaultTree();
+  bodyOf(tree).children = Array.from({ length: 67 }, (_, i) => ({
+    type: 'trapezoidfinset', finCount: 3, rootChord: 0.1, tipChord: 0.05, height: 0.05, thickness: 0.002,
+    rotation: i === 1 ? Math.PI / 3 : 0, name: `Set ${i}`,
+    position: { method: 'top', offset: i > 1 && i < 66 ? 0.2 + i * 0.2 : 0 },
+  }));
+  const imported = importRkt(exportRkt({ name: 'Crowded sets', tree }).replace('<!-- MMRocket Sim: keep fin rotations -->', ''));
+  const final = flatten(imported.tree.components).find(n => n.name === 'Set 66');
+  expect(final?.rotation).toBeCloseTo(Math.PI / 6, 10);
 });
 
 it('keeps mixed fin counts clear when adding a set beside rotated fins and tubes', () => {

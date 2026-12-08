@@ -126,7 +126,7 @@ export function nozzleOversizeText(w: NozzleOversize, len: (m: number) => string
     ? `the ${len(w.casingEquivalentM)} its ${w.motorCount} motors add up to (exit areas summed, as the field expects)`
     : `the ${len(w.casingEquivalentM)} casing of the motor loaded in it`;
   return `${noteField(w.stageName)}: the nozzle exit diameter is ${len(w.exitDiameterM)}, wider than ${bound}`
-    + ' — a nozzle cannot be wider than the motor it comes out of. This value now raises thrust as'
-    + ' the rocket climbs as well as trimming base drag, so an overstated exit overstates apogee.'
+    + ' — a nozzle cannot be wider than the motor it comes out of. Its exit area adjusts thrust for'
+    + ' ambient pressure and reduces base drag while the motor burns. An oversized exit can distort the apogee estimate.'
     + ' Check it beside the stage’s motors on Motors & Configuration, where it is edited.';
 }

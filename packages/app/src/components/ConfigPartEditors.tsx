@@ -8,6 +8,7 @@ import { describeFlownDeployment, describeFlownSeparation, overrideFliesDifferen
 import { Note } from './Note.js';
 import { overrideFor } from '../services/flightState.js';
 import { separationTuple, type ComponentFlightTuple } from '../services/flightOverrideText.js';
+import { noteField } from '../services/noteField.js';
 import { hasParallelStage, nameOr, stages } from '../tree/treeModel.js';
 import { DEPLOY_EVENTS, SEPARATION_EVENTS, MAX_EVENT_ALTITUDE_M } from '../tree/schema.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
@@ -23,7 +24,7 @@ const OWN_SCOPE_TEXT = "Change the part's own setting — every configuration th
 
 /** The override scope's wording, or null when no configuration or working set owns overrides. */
 export function overrideScopeText(configLabel: string | null, detached: boolean): string | null {
-  return configLabel !== null ? `Override for “${configLabel}” only` : detached ? 'Override in the working settings only' : null;
+  return configLabel !== null ? `Override for “${noteField(configLabel)}” only` : detached ? 'Override in the working settings only' : null;
 }
 
 /** The scope an editor opens in: the override only when the active owner already overrides it. */

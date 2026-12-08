@@ -2036,9 +2036,9 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       // started buying thrust as well as trimming drag: an imported RASAero
       // design is the ONE place the number arrives without anyone typing it,
       // so this note is the only thing that tells its owner what it now costs.
-      configNotes.push(`Nozzle exit diameter: ${parts.join('; ')}. While that stage’s motor burns it both `
-        + 'trims base drag and raises thrust as the rocket climbs — the published sea-level curve '
-        + 'gains the exit area times the pressure left behind, which is what RASAero does (Rogers '
+      configNotes.push(`Nozzle exit diameter: ${parts.join('; ')}. While that stage’s motor burns it `
+        + 'trims base drag and adjusts thrust from the published sea-level curve, as in RASAero. '
+        + 'The correction can raise thrust below standard sea-level pressure or lower it above standard sea-level pressure (Rogers '
         + 'Kbf and Supersonic models only); set the stage’s Nozzle exit diameter to 0, or fly Classic '
         + 'Extended Barrowman, to use the published curve and power-off drag; blank stays automatic.'
         + `${differs ? ' Other simulations in this file carry their own — switching '

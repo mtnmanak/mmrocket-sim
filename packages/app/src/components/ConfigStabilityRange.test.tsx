@@ -124,3 +124,19 @@ it('preserves an open disclosure across edits while hiding stale numbers from th
   expect(details.textContent).toContain('Club field');
   expect(host.querySelector('[role="status"]')?.textContent).toContain('0.80');
 });
+
+it('W4N post-cap shows bidi and line controls in configuration labels as visible markers', () => {
+  vi.useFakeTimers(); vi.stubGlobal('Worker', RangeWorker);
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  cleanup = () => { act(() => root.unmount()); host.remove(); };
+  act(() => root.render(<PrefsProvider><ConfigStabilityRange input={input} /></PrefsProvider>));
+  act(() => { vi.advanceTimersByTime(250); });
+  const worker = RangeWorker.instance;
+  const label = 'Field\n\u202e\u200bName';
+  const bidi = { ...result, cases: [{ id: 'a', label, cal: 0.8, pct: 4 }], min: { id: 'a', label, cal: 0.8, pct: 4 } };
+  act(() => worker.onmessage!({ data: { id: worker.messages.at(-1)!.id, result: bidi } }));
+  expect(host.textContent).toContain('Lowest margin: Field[U+202E][U+200B]Name');
+  expect(host.querySelector('details li strong')!.textContent).toBe('Field[U+202E][U+200B]Name');
+  expect(host.textContent).not.toMatch(/[\u202e\u200b]/u);
+});

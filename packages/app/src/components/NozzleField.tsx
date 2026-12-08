@@ -217,7 +217,7 @@ export function NozzleField({
             : `${maker} publish ${ui(published)}`}</strong>
           {!mixed && motorLabel ? ` for ${motorLabel}` : ''}
           {!mixed && entry.nozzlePartNo ? ` (nozzle ${entry.nozzlePartNo})` : ''}.
-          {firingMotors.length > 0 && ' The exit area drives both base drag and the thrust a motor gains as the air thins, so the difference moves apogee.'}
+          {firingMotors.length > 0 && ' The exit area affects base drag and the pressure correction. That correction can raise thrust below standard sea-level pressure or lower it above, so the difference can change apogee.'}
           {' '}Yours is kept — a value that came in with your own file is not
           overwritten. Change the motor and it will follow the new one.
           {' '}

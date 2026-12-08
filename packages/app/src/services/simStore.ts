@@ -263,9 +263,30 @@ export function loadRuns(): SimRun[] {
       // report row and the CSV's recovery-weight columns. The series it could
       // be re-read from is not stored, so the figure goes blank; the next
       // flight of that design fills it honestly.
-      if (r.burnoutMassSettled !== true
+      const stoppedEarly = runStoppedEarly(r);
+      const mainAborted = r.simWarnings?.some(w => (w.key === 'SIM_ABORT' && w.message?.startsWith('The flight stopped '))
+        || (w.key === 'INCOMPLETE_FLIGHT' && w.message?.startsWith('The flight ended ')));
+      if (mainAborted || (stoppedEarly && !Number.isFinite(r.groundHitVelocity) && r.landingRate == null)) {
+        r.burnoutMass = null;
+        r.burnoutMassSettled = false;
+      } else if (r.burnoutMassSettled !== true
         && ((r.boosterMotors?.length ?? 0) > 0 || (r.branches?.length ?? 0) > 0)) {
         r.burnoutMass = null;
+      }
+      if (stoppedEarly && r.branches?.length) {
+        for (const branch of r.branches) {
+          if (branch.landingRate == null && branch.recoveryMass != null) branch.recoveryMass = null;
+        }
+        // Older runs could derive a landing rate from the last airborne
+        // sample. The branch-specific stop warning is the surviving evidence.
+        for (const warning of r.simWarnings ?? []) {
+          const stop = warning.key === 'SIM_ABORT' ? 'stopped' : warning.key === 'INCOMPLETE_FLIGHT' ? 'ended' : null;
+          if (!stop) continue;
+          const matches = r.branches.filter(({ name }) => name && [name, noteField(name)].some(label =>
+            warning.message?.startsWith(`The ${label} stage's flight ${stop} `)));
+          // A named stop may belong to any match when boosters share a name.
+          for (const branch of matches) if (branch.recoveryMass != null) branch.recoveryMass = null;
+        }
       }
     }
     return list;

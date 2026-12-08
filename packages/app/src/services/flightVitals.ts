@@ -1,5 +1,6 @@
 import { savedConfigLabel, type SavedConfig } from '../model/design.js';
 import type { RocketTree } from '@online-openrocket/engine';
+import { noteField, noteText } from './noteField.js';
 
 /**
  * The vitals strip's Flight item (CFG-SPEC B3, ruling D3): which flight
@@ -23,12 +24,12 @@ export function flightVitals({ active, working, motors, tree }: {
 }): { name: string | null; title: string } {
   const own = active?.name?.trim();
   const detached = !active && working;
-  const name = own ? own : detached ? 'Working settings' : null;
+  const name = own ? noteText(own) : detached ? 'Working settings' : null;
   const config = active
-    ? `Flight configuration “${savedConfigLabel(active, tree)}”`
+    ? `Flight configuration “${noteField(savedConfigLabel(active, tree))}”`
     : detached ? 'Working settings (not saved as a flight configuration)'
       : 'No saved flight configuration';
   const loaded = motors.length === 0 ? 'no motor loaded'
-    : `${motors.length === 1 ? 'motor' : 'motors'}: ${motors.map((m) => `${m.mount} — ${m.text}`).join('; ')}`;
+    : `${motors.length === 1 ? 'motor' : 'motors'}: ${motors.map((m) => `${noteText(m.mount)} — ${noteText(m.text)}`).join('; ')}`;
   return { name, title: `${config} · ${loaded}. Choose or edit it on Motors & Configuration.` };
 }

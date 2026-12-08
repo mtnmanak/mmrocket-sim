@@ -10,6 +10,20 @@ const unnamed: SavedConfig = { id: 'u', name: null, isDefault: false, motors: { 
 const motors = [{ mount: 'Core', text: 'AeroTech F67C, 9 s delay (F67C-9)' }, { mount: 'Pod', text: 'Estes C6, 5 s delay (C6-5)' }];
 
 describe('flightVitals', () => {
+  it('neutralises configuration names in the displayed name and tooltip', () => {
+    const v = flightVitals({ active: { ...named, name: 'Field\n\u202eName' }, working: false, motors });
+    expect(v.name).toBe('Field[U+202E]Name');
+    expect(v.title).toContain('“Field[U+202E]Name”');
+  });
+  it('preserves the mount’s own typographic quotes in the tooltip', () => {
+    const v = flightVitals({ active: named, working: false, motors: [{ mount: '54mm “main” tube', text: 'Test' }] });
+    expect(v.title).toContain('54mm “main” tube — Test');
+  });
+
+  it('neutralises controls in both the mount name and motor text in the tooltip', () => {
+    const v = flightVitals({ active: named, working: false, motors: [{ mount: 'Mount\n\u202eOne', text: 'Motor\r\u200bLabel' }] });
+    expect(v.title).toContain('Mount[U+202E]One — Motor[U+200B]Label');
+  });
   it('names a named configuration, and its label and every motor in the title', () => {
     const v = flightVitals({ active: named, working: false, motors });
     expect(v.name).toBe('Club field');

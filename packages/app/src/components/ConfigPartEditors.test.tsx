@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
-import { ConfigPartEditors } from './ConfigPartEditors.js';
+import { ConfigPartEditors, overrideScopeText } from './ConfigPartEditors.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import type { FlightOverrides, FlightTree } from '../model/design.js';
 
@@ -41,6 +41,9 @@ function setup(props: Partial<Parameters<typeof ConfigPartEditors>[0]> = {}) {
 }
 
 describe('CFG-2 Recovery and Stages rows', () => {
+  it('neutralises controls and inner quotes in the configuration scope label', () => {
+    expect(overrideScopeText('Field\n\u202e“North”', false)).toBe('Override for “Field[U+202E][U+201C]North[U+201D]” only');
+  });
   it('J4 r2 S7b-g4 gives whitespace-only stage rows and their recovery labels a name', () => {
     const blank = structuredClone(tree);
     blank.components[1]!.name = '   ';

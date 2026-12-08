@@ -64,17 +64,47 @@ export interface DesignSnapshot {
  * still a value.
  */
 export function stableJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') {
-    if (typeof value === 'number' && value === Infinity) return '"Infinity"';
-    if (typeof value === 'number' && value === -Infinity) return '"-Infinity"';
-    // NaN would stringify as null and swallow a real change; name it.
-    if (typeof value === 'number' && Number.isNaN(value)) return '"NaN"';
-    return JSON.stringify(value) ?? 'null';
+  type Token = { value: unknown; prefix?: string } | { text: string; close?: object };
+  const pending: Token[] = [{ value }];
+  const chunks: string[] = [];
+  const ancestors = new WeakSet<object>();
+  while (pending.length) {
+    const token = pending.pop()!;
+    if ('text' in token) {
+      chunks.push(token.text);
+      if (token.close) ancestors.delete(token.close);
+      continue;
+    }
+    const { value: current, prefix } = token;
+    if (prefix) chunks.push(prefix);
+    if (current === null || typeof current !== 'object') {
+      // Native JSON collapses non-finite numbers to null.
+      chunks.push(typeof current === 'number' && !Number.isFinite(current)
+        ? JSON.stringify(String(current)) : JSON.stringify(current) ?? 'null');
+      continue;
+    }
+    if (ancestors.has(current)) throw new TypeError('Cannot serialize a cyclic value');
+    ancestors.add(current);
+    if (Array.isArray(current)) {
+      chunks.push('[');
+      pending.push({ text: ']', close: current });
+      for (let i = current.length - 1; i >= 0; i--) {
+        // Match the empty slots produced by map(...).join(',').
+        if (i in current) pending.push({ value: current[i], prefix: i === 0 ? '' : ',' });
+        else if (i > 0) pending.push({ text: ',' });
+      }
+    } else {
+      const obj = current as Record<string, unknown>;
+      const keys = Object.keys(obj).filter(k => obj[k] !== undefined).sort();
+      chunks.push('{');
+      pending.push({ text: '}', close: current });
+      for (let i = keys.length - 1; i >= 0; i--) {
+        const key = keys[i]!;
+        pending.push({ value: obj[key], prefix: `${i === 0 ? '' : ','}${JSON.stringify(key)}:` });
+      }
+    }
   }
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
-  const obj = value as Record<string, unknown>;
-  const keys = Object.keys(obj).filter((k) => obj[k] !== undefined).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableJson(obj[k])}`).join(',')}}`;
+  return chunks.join('');
 }
 
 function fingerprintOf(s: DesignSnapshot, withDetached: (d: NonNullable<DesignSnapshot['detachedOverrides']>) => boolean,

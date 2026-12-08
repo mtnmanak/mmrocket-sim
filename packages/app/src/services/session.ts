@@ -27,6 +27,7 @@ import { sanitizeSessionFlightLayers } from './sessionFlightLayers.js';
 import { boundedNozzleDiameter } from '../tree/nozzles.js';
 import { repairFlightSnapshot, massesDoNotRise, validExMotor, validStoredExDefinition, motorWithinRepresentabilityLimits } from './exMotors.js';
 import { MAX_DIMENSION_M, MAX_STATED_MASS_KG } from '../tree/schema.js';
+import { repairTreeShape } from '../tree/treeModel.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
 import { STATED_STAGE_FIGURES, statedFiguresOf } from './statedLaunchWeight.js';
 
@@ -478,6 +479,30 @@ export const sessionUnreadable = () => unreadableSession;
 /** A deliberate New/Open releases the unreadable slot for the new design. */
 export function allowSessionReplacement(): void { unreadableSession = false; }
 
+/** Bound malformed optional data before the restored tree reaches JSON.stringify. */
+function trimStoredDepth(tree: unknown): boolean {
+  // The tree supports 128 component levels. Each uses an object and a children
+  // array, with room left here for the deepest supported part's own fields.
+  const maxDepth = 300;
+  const pending: { value: unknown; depth: number }[] = [{ value: tree, depth: 0 }];
+  let trimmed = false;
+  while (pending.length) {
+    const { value, depth } = pending.pop()!;
+    if (!isTable(value) && !Array.isArray(value)) continue;
+    for (const [key, child] of Object.entries(value)) {
+      if (!child || typeof child !== 'object') continue;
+      if (depth < maxDepth) {
+        pending.push({ value: child, depth: depth + 1 });
+      } else {
+        if (Array.isArray(value)) value[Number(key)] = null;
+        else delete value[key];
+        trimmed = true;
+      }
+    }
+  }
+  return trimmed;
+}
+
 function readSession(restoreRoot: boolean): SessionState | null {
   let hadRecoveryBytes = false;
   if (restoreRoot) unreadableSession = false;
@@ -551,6 +576,14 @@ function readSession(restoreRoot: boolean): SessionState | null {
     }
     s.tree = sanitizeDesignProvenance(s.tree, s.treeRestoreNotes ??= []);
     s.tree = sanitizeDocumentMaterials(s.tree, s.treeRestoreNotes);
+    // Optional metadata outside the tree reaches the same recursive writer.
+    let trimmedDepth = trimStoredDepth(s.tree);
+    for (const [key, value] of Object.entries(s)) {
+      if (key !== 'tree' && value && typeof value === 'object') trimmedDepth = trimStoredDepth(value) || trimmedDepth;
+    }
+    if (trimmedDepth) {
+      cautionNote(s.treeRestoreNotes, 'I05.tree-repair', 'Excessively nested autosave data was trimmed. The original autosave is available for recovery until the next save.');
+    }
     // Keep the readable design when only its configurations are corrupt.
     // Restore needs an identity and object maps, not just an object entry
     // (audit 2026-10-11, S1d-2).
@@ -708,13 +741,20 @@ function readSession(restoreRoot: boolean): SessionState | null {
     let stageMassCleared = false;
     let stageMassReduced = false;
     let stageMassRaised = false;
+    // Label and fingerprint only components the restore path can traverse.
+    // Leave the raw tree for normalization to report any repairs.
+    let repairedTree: typeof s.tree | undefined;
+    const readableTree = () => {
+      repairedTree ??= repairTreeShape(s.tree);
+      return repairedTree;
+    };
     for (const cfg of s.savedConfigs ?? []) {
       for (const [id, value] of Object.entries(cfg.nozzles ?? {})) {
         const bounded = boundedNozzleDiameter(value);
         if (bounded !== value) {
           cfg.nozzles![id] = bounded;
           cautionNote(s.treeRestoreNotes ??= [], 'G04.nozzle-repaired',
-            `Saved configuration ${savedConfigLabel(cfg, s.tree)}: an invalid or oversized nozzle exit diameter was repaired. Check the nozzle before flying.`);
+            `Saved configuration ${noteField(savedConfigLabel(cfg, readableTree()))}: an invalid or oversized nozzle exit diameter was repaired. Check the nozzle before flying.`);
         }
       }
       const stageRepair = repairStageMassOverrides(cfg);
@@ -905,6 +945,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
       if (file) s.designFile = file;
       else delete s.designFile;
     }
+    if (s.lossySaved !== undefined && readableTree().components !== s.tree.components) delete s.lossySaved;
     if (s.lossySaved !== undefined) {
       const snapshot = { tree: s.tree, launch: s.launch, mountMotors: s.mountMotors ?? {}, unmatchedRefs: s.unmatchedRefs,
         detachedOverrides: s.detachedOverrides,

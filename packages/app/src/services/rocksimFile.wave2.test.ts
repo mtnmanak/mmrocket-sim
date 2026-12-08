@@ -505,6 +505,16 @@ it.each([[15000, 10000], [-50, 0]])('N12 compares the folded site with %s m clam
   expect(r.notes).not.toContainEqual(expect.stringContaining('The shared configuration kept'));
 });
 
+it.each([[15000, 10000], [-50, 0]])('W2-q does not report two sites stating %s m as different', (stated, retained) => {
+  const site = `<LaunchLatitude>40</LaunchLatitude><LaunchLongitude>-100</LaunchLongitude><LaunchAltitude>${stated}</LaunchAltitude>`;
+  const r = importRkt(file(host('', '<SerialNo>7</SerialNo><IsMotorMount>1</IsMotorMount>'),
+    sim(motor('7'), site) + sim(motor('7'), site)));
+  expect(r.configs).toHaveLength(1);
+  expect(r.launch?.launchAltitudeM).toBe(retained);
+  expect(r.noteTiers).toContainEqual(expect.objectContaining({ kind: 'I25.clamped', tier: 'caution' }));
+  expect(r.noteTiers).not.toContainEqual(expect.objectContaining({ kind: 'I24.folded-site' }));
+});
+
 it('S1b-b8 keeps an app-written filled tube solid after resizing', () => {
   const tree = { components: [{ type: 'stage', children: [{ type: 'bodytube', filled: true, outerRadius: 0.012 }] } as ComponentNode] };
   const [body] = partsOf(importRkt(exportRkt({ name: 'Solid', tree })), 'bodytube');

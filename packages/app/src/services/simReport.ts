@@ -554,8 +554,8 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
    */
   burnoutMass?: number | null;
   /**
-   * True when `burnoutMass` was read at the settled instant above — every run
-   * `buildSimRun` makes. ABSENT on a run saved before audit 2026-09-22, whose
+   * True when `burnoutMass` was read at the settled instant above.
+   * Absent on a run saved before audit 2026-09-22, whose
    * `burnoutMass` is the mass at the FIRST burnout: on a flight with more than
    * one motor mount that can be the whole stack, measured 1.9x what comes down.
    * `loadRuns` blanks such a run's figure rather than show it under a label that
@@ -785,6 +785,16 @@ export type CommentLevel = 'info' | 'caution' | 'warning';
 
 /** What `SimRun.comments` is joined on — see commentsOf(). */
 const COMMENT_SEP = ' | ';
+
+const PRESSURE_THRUST_COMMENT_PREFIX = 'Thrust was corrected for ambient pressure: ';
+const PRESSURE_THRUST_EXPLANATION = 'published curve is adjusted while the motor burns, as in RASAero. The correction can raise '
+  + 'thrust below standard sea-level pressure or lower it above standard sea-level pressure. '
+  + 'This also affects the thrust:weight at rod departure.';
+// Match the old generated explanation without replacing stage names or the remaining advice.
+const LEGACY_PRESSURE_THRUST_EXPLANATION = 'published sea-level curve gains the exit area times the pressure the rocket has climbed out '
+  + 'of, for as long as it burns — the same correction RASAero makes while the motor burns. The '
+  + 'flown thrust and the thrust:weight at rod departure therefore read above the catalogue '
+  + 'curve: nothing at a sea-level pad, more with height.';
 
 /**
  * A run THIS build just produced, as opposed to one revived from localStorage.
@@ -1935,7 +1945,7 @@ export const KERNEL_MAX_FLIGHT_TIME_S = DEFAULT_MAX_FLIGHT_TIME_S;
 export function incompleteFlightWarning(stage: string | undefined, end: number | undefined, booster: boolean,
   maxFlightTimeS = DEFAULT_MAX_FLIGHT_TIME_S): EngineWarning {
   return { key: 'INCOMPLETE_FLIGHT', priority: 'HIGH',
-    message: `${stage ? `The ${noteField(stage)} stage's flight` : 'The flight'} ended${Number.isFinite(end) ? ` at T+${end!.toFixed(2)} s` : ''} before ground contact was recorded. Maximum flight time (${noticeNumber(maxFlightTimeS, 6)} s, Launch conditions) stops the simulation even if the rocket is still in the air. ${booster ? 'That stage\'s flight is incomplete; its landing rate is unavailable.' : 'The flight is incomplete; landing rate and landing drift are unavailable.'}`,
+    message: `${stage ? `The ${noteField(stage)} stage's flight` : 'The flight'} ended${Number.isFinite(end) ? ` at T+${end!.toFixed(2)} s` : ''} before ground contact was recorded. Maximum flight time (${noticeNumber(maxFlightTimeS, 6)} s, Launch conditions) stops the simulation even if the rocket is still in the air. ${booster ? 'That stage\'s flight is incomplete. Its landing rate is unavailable.' : 'The flight is incomplete. Landing rate and landing drift are unavailable.'} The recovery weight is also unavailable.`,
   };
 }
 
@@ -2252,7 +2262,10 @@ export function buildSimRun(input: {
   // own landing mass — is 81.3 g, 1.9x what comes down (audit 2026-09-22).
   // On a single-stage, single-motor flight the mass is constant from burnout
   // to landing, so every one of those instants reads the same number.
-  const tRecoveryMass = recoveryMassTime(result.events);
+  // Stopping after a booster burnout or separation can leave the sustainer
+  // burning or still carrying a stage. A partial branch cannot confirm the mass.
+  const tRecoveryMass = tGround === null || result.events.some(e => e.type === 'SIM_ABORT')
+    ? null : recoveryMassTime(result.events);
   const burnoutMass = tRecoveryMass !== null ? at(series.time, series.mass, tRecoveryMass) : null;
   const rodExitAoa = guideLength === 0
     ? (tRod !== null ? at(series.time, series.aoa, tRod) : null)
@@ -2372,7 +2385,7 @@ export function buildSimRun(input: {
       apogee: alt.length ? Math.max(...alt) : null,
       tumbles: b.events.some((e) => e.type === 'TUMBLE'),
       deployments: bDeployments,
-      recoveryMass: boosterRecoveryMass(b.events, b.series),
+      recoveryMass: groundEv && !b.events.some(e => e.type === 'SIM_ABORT') ? boosterRecoveryMass(b.events, b.series) : null,
       // Vertical, like the sustainer's — a booster drifts in the same wind, and
       // judging its arrival on ground speed charged the wind against it too.
       landingRate: bLanding,
@@ -2587,12 +2600,9 @@ export function buildSimRun(input: {
     say(
       input.batch === true && ignited.size === 0
       ? `Nozzle exit configured for ${listAnd(nozzleStages.map(stage => noteField(stage)))}. Corrections apply while motors on the stage produce thrust.`
-      : `Thrust was corrected for ambient pressure: ${listAnd(nozzleStages)} `
-      + `${nozzleStages.length === 1 ? 'carries' : 'carry'} a nozzle exit diameter, so the motor's `
-      + 'published sea-level curve gains the exit area times the pressure the rocket has climbed out '
-      + 'of, for as long as it burns — the same correction RASAero makes while the motor burns. The '
-      + 'flown thrust and the thrust:weight at rod departure therefore read above the catalogue '
-      + "curve: nothing at a sea-level pad, more with height. Set the stage's Nozzle exit diameter to zero, or "
+      : `${PRESSURE_THRUST_COMMENT_PREFIX}${listAnd(nozzleStages.map(stage => noteField(stage)))} `
+      + `${nozzleStages.length === 1 ? 'carries' : 'carry'} a nozzle exit diameter, so the motor's ${PRESSURE_THRUST_EXPLANATION}`
+      + " Set the stage's Nozzle exit diameter to zero, or "
       + 'fly Classic Extended Barrowman, to fly the published curve. A blank nozzle field stays automatic.'
       + ' Pressure thrust and power-on base-drag relief use only the share of motors producing thrust at that instant. '
       + 'Published exits weight each motor copy, including non-igniting copies in a typed total; if an exit is unknown, the typed stage area uses equal shares. '
@@ -2801,7 +2811,7 @@ export function buildSimRun(input: {
     thrustToWeightAtRod,
     launchMass,
     burnoutMass,
-    burnoutMassSettled: true,
+    burnoutMassSettled: burnoutMass !== null,
     recoveryEvents: completedRecoveryEvents(result),
     ...(missedRecoveryDeployment ? { missedRecoveryDeployment } : {}),
     rodExitAoa,
@@ -2919,7 +2929,11 @@ export function commentsOf(
 ): { text: string; level: CommentLevel }[] {
   if (!r.comments) return [];
   const levels = commentLevelsAlign(r) ? r.commentLevels : undefined;
-  return r.comments.split(COMMENT_SEP).map((text, i) => ({ text, level: levels?.[i] ?? 'info' }));
+  return r.comments.split(COMMENT_SEP).map((text, i) => ({
+    text: text.startsWith(PRESSURE_THRUST_COMMENT_PREFIX)
+      ? text.replace(LEGACY_PRESSURE_THRUST_EXPLANATION, PRESSURE_THRUST_EXPLANATION) : text,
+    level: levels?.[i] ?? 'info',
+  }));
 }
 
 /** Explanation is keyed to the kernel's flown decision, never re-derived from the edited tree. */

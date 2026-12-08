@@ -926,6 +926,57 @@ describe('RockSim export → import round trip', () => {
     expect(xml).not.toMatch(/<UseKnownMass>/);
   });
 
+  it.each([{ overrideMass: 0.123 }, { overrideCGX: 0.15 }])(
+    'omits and names a partial override when it has no computed counterpart (%j)', override => {
+      const tree: RocketTree = { components: [{ type: 'stage', children: [{
+        type: 'bodytube', id: 'b', name: 'Test tube', length: 0.3, outerRadius: 0.012, thickness: 0.0005, ...override,
+      }] }] };
+      const notes: string[] = [];
+      const xml = exportRkt({ name: 'Partial', tree, compInfo: {}, notes });
+      expect(xml).toContain('<UseKnownCG>0</UseKnownCG>');
+      const message = expect.stringMatching(/Test tube.*override is omitted.*could not be calculated/);
+      expect(notes).toContainEqual(message);
+      expect(rktSaveLosses(tree)).toMatch(/Test tube.*override is omitted.*could not be calculated/);
+      const reopened = importRkt(xml).tree.components[0]?.children?.[0];
+      expect(reopened).toMatchObject({ name: 'Test tube' });
+      expect(reopened?.overrideMass).toBeUndefined();
+      expect(reopened?.overrideCGX).toBeUndefined();
+    });
+
+  it.each([false, true])('preserves a zero-mass nose extension on reopen (computed cone CG: %s)', computed => {
+    const tree: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'nosecone', id: 'cone', length: 0.1, aftRadius: 0.012, thickness: 0.001, overrideMass: 0.02 },
+      { type: 'bodytube', id: 'ext', name: 'Extension', length: 0.03, outerRadius: 0.012, thickness: 0.001,
+        rktBaseExtension: true, overrideMass: 0 },
+    ] }] };
+    const xml = exportRkt({ name: 'Extended cone', tree, compInfo: computed ? { cone: { mass: 0.02, cgX: 0.06 } } : {} });
+    expect(xml).toContain(`<BaseExtensionLen>${computed ? 30 : 0}</BaseExtensionLen>`);
+    const [cone, extension] = importRkt(xml).tree.components[0]!.children!;
+    expect(cone?.overrideMass).toBe(computed ? 0.02 : undefined);
+    expect(extension).toMatchObject({ type: 'bodytube', overrideMass: 0 });
+    expect(extension?.length).toBeCloseTo(0.03);
+  });
+
+  it('omits a CG-only multi-canopy override when a coupled reader would pin its mass to zero', () => {
+    const tree: RocketTree = { components: [{ type: 'stage', children: [{
+      type: 'bodytube', length: 0.3, outerRadius: 0.012, children: [{
+        type: 'parachute', id: 'chutes', name: 'Canopies', diameter: 0.4, rktRecoveryCount: 2, overrideCGX: 0.02,
+      }],
+    }] }] };
+    const notes: string[] = [];
+    expect(exportRkt({ name: 'Partial', tree, notes })).toMatch(/<Parachute>[\s\S]*?<UseKnownCG>0<\/UseKnownCG>/);
+    expect(notes.join(' ')).toMatch(/Canopies.*CG-only override is omitted/);
+  });
+
+  it('refuses a partial airfoil fin override when desktop would pin missing calculated values', () => {
+    const tree: RocketTree = { components: [{ type: 'stage', children: [{
+      type: 'bodytube', length: 0.3, outerRadius: 0.012, children: [{
+        type: 'trapezoidfinset', id: 'fins', name: 'Airfoil fins', crossSection: 'airfoil', overrideMass: 0.02,
+      }],
+    }] }] };
+    expect(() => exportRkt({ name: 'Partial', tree })).toThrow(/Airfoil fins.*could not calculate.*Desktop OpenRocket/);
+  });
+
   it('round-trips pods as ExternalPods (split instances, radians, FREE radius)', () => {
     const design = {
       name: 'POD',
@@ -1851,6 +1902,16 @@ describe('.rkt export writes a stage\'s known mass where RockSim keeps it', () =
     // RockSim's known mass is a mass: a balance point alone has nowhere to go.
     expect(exportRkt({ name: 'M', tree, measured: { massKg: null, cgM: 0.55 } })).not.toMatch(/<UseKnownMass>/);
     expect(exportRkt({ name: 'M', tree, measured: { massKg: null, cgM: null } })).not.toMatch(/<UseKnownMass>/);
+  });
+
+  it.each([0, -0.02])('discloses that desktop OpenRocket skips a stage CG at %s m', overrideCGX => {
+    const tree = { components: oneStage({ ...PINNED, overrideCGX }) };
+    const notes: string[] = [];
+    const xml = exportRkt({ name: 'Front', tree, notes });
+    expect(field(xml, 'Stage3Mass')).toBeCloseTo(500, 9);
+    expect(field(xml, 'Stage3CG')).toBeCloseTo(overrideCGX * 1000, 9);
+    expect(notes).toContainEqual(expect.stringMatching(/Sustainer.*mass override goes out.*Desktop OpenRocket uses the CG it calculates/s));
+    expect(rktSaveLosses(tree)).toMatch(/Sustainer.*Desktop OpenRocket uses the CG it calculates/s);
   });
 
   it('is what the guide says Save .rkt does with the box and a stage override', () => {
@@ -4536,6 +4597,7 @@ describe('B5b RockSim regressions', () => {
     ] }] } as never;
     const xml = exportRkt({ name: 'Zero', tree });
     expect(xml).toMatch(/<Transition>[\s\S]*?<UseKnownMass>1<\/UseKnownMass>/);
+    expect(xml).toMatch(/<Transition>[\s\S]*?<UseKnownCG>0<\/UseKnownCG>/);
     expect(flatten(importRkt(xml).tree.components).find((c) => c.type === 'transition')!['overrideMass']).toBe(0);
   });
 

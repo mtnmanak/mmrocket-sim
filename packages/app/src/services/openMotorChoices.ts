@@ -119,8 +119,9 @@ export function collectOpenMotorIdentities(
       group.locations.push({ configId: set.configId, mountId, ref, candidates });
       const config = snapshot.savedConfigs.find(c => c.id === set.configId);
       const number = mounts.findIndex(m => m.id === mountId) + 1;
-      const mount = mountName(findNode(snapshot.tree, mountId));
-      const label = `${mount}${number ? ` (mount ${number})` : ''} — ${config ? savedConfigLabel(config, snapshot.tree) : 'Loaded motors'}`;
+      const mount = noteText(mountName(findNode(snapshot.tree, mountId)));
+      const configuration = config ? noteText(savedConfigLabel(config, snapshot.tree)) : 'Loaded motors';
+      const label = `${mount}${number ? ` (mount ${number})` : ''} — ${configuration}`;
       if (!group.carriedBy.includes(label)) group.carriedBy.push(label);
     }
   }
@@ -292,4 +293,4 @@ export function commitOpenMotorChoices(next: OpenMotorState, sinks: {
   sinks.setSavedConfigs(next.savedConfigs);
   sinks.setUnmatchedRefs(next.unmatchedRefs);
 }
-import { noteField } from './noteField.js';
+import { noteField, noteText } from './noteField.js';

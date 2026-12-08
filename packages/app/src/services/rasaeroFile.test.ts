@@ -2760,10 +2760,11 @@ describe('RASAero import — nozzle exit diameter, per simulation with the Desig
    * the ONE place the number arrives without anyone typing it, so this note is
    * the only thing that tells its owner what it now costs.
    */
-  it('the note says the value raises thrust with altitude, not only that it trims drag', () => {
+  it('the note describes the signed pressure correction and the reduction in drag', () => {
     const r = importCdx1(fixture('MESOS_Last_Preflight_File.CDX1'));
     const note = r.notes.find((n) => /Nozzle exit diameter/.test(n))!;
-    expect(note).toMatch(/raises thrust as the rocket climbs/);
+    expect(note).toContain('trims base drag');
+    expect(note).toContain('raise thrust below standard sea-level pressure or lower it above standard sea-level pressure');
     expect(note).toMatch(/sea-level curve/);
     // Still says which model it applies under, and still says the way out.
     expect(note).toMatch(/Rogers Kbf and Supersonic/);

@@ -1,7 +1,7 @@
 import { changedSinceRun, listAnd, type DesignMatchKey, type SimRun } from './simReport.js';
 import { describeRecordedOverride } from './flightOverrideSummary.js';
 import { batchLoadoutText, LOADOUT_UNAVAILABLE } from './batchLoadout.js';
-import { noteField } from './noteField.js';
+import { noteField, noteText } from './noteField.js';
 
 type ConfigurationRecord = Pick<SimRun, 'flightConfig' | 'flightConfigId' | 'flightOverrides' | 'batch' | 'batchMounts' | 'delayResolution' | 'importedSummary' | 'importedConfigVerified' | 'inactiveStagesFlown' | 'batchLoadoutUnavailable'>;
 
@@ -70,7 +70,7 @@ function configurationReportHeading(run: ConfigurationRecord, unit: string): str
     const loadout = recordedBatchLoadout(run);
     // The overrides it flew are said here as on every other heading: no other part of the
     // launch or print report shows them (closure review r4).
-    return `${loadout ? `Batch · Flew: ${loadout}` : 'Batch · loadout not recorded'} · ${overrideSummary(run, unit)}`;
+    return `${loadout ? `Batch · Flew: ${noteText(loadout)}` : 'Batch · loadout not recorded'} · ${overrideSummary(run, unit)}`;
   }
   const heading = configurationHeading(run, unit);
   const loadout = batchLoadoutText(run);
@@ -82,7 +82,7 @@ function configurationHeading(run: ConfigurationRecord, unit: string): string {
   if (configuration === undefined) return 'Configuration not recorded';
   if (unsaved(run, 'none')) return run.batch === true ? 'Batch with no configuration' : 'Flown with no configuration';
   const flown = unsaved(run, 'working settings') ? `${run.batch === true ? 'Batch' : 'Flown'} with working settings`
-    : run.batch === true ? `Batch from “${configuration}”` : `Flown in “${configuration}”`;
+    : `${run.batch === true ? 'Batch from' : 'Flown in'} “${noteField(configuration)}”`;
   return `${flown} · ${overrideSummary(run, unit)}`;
 }
 
