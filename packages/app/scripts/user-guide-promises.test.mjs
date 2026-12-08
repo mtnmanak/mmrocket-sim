@@ -50,7 +50,7 @@ describe('J10 guide promises match the supported conditions', () => {
     expect(physics).toContain('explicit **0**');
     expect(physics).toContain('sum of the firing motor exit areas');
     expect(paragraph('- **Many motors have no exit diameter on file**')).toContain('imported `.rse`');
-    expect(paragraph('**Cluster**')).toContain('usable exit, published or from an imported `.rse`');
+    expect(paragraph('**Cluster**')).toContain('usable exit from the lookup or an imported `.rse`');
   });
   it('S13a-12-1 distinguishes first burnout, last burnout and per-mount charge delay', () => {
     const coast = paragraph('**Coast**');

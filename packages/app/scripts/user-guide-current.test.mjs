@@ -33,6 +33,138 @@ import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
 
 const committed = () => readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n');
 
+describe('W4Q guide disclosures', () => {
+  const markdown = readFileSync(SRC, 'utf8');
+  const paragraph = (start) => markdown.split('\n\n').find((text) => text.startsWith(start));
+
+  it('S13a-1-1 distinguishes the peak-moment cutoff from the lone-burn radius', () => {
+    const thrust = paragraph('**Unbalanced thrust** is checked');
+    expect(thrust).toMatch(/peak-moment rating.*offset.*below 1 mm/);
+    expect(thrust).toMatch(/separate \*\*Caution\*\*.*at least 1 mm from the centreline.*at least 0\.5 s/);
+    expect(thrust).toContain('average at least 5 % of the group’s peak combined thrust.');
+    const glossary = paragraph('**Asymmetric thrust / unbalanced thrust**');
+    expect(glossary).toContain('The peak-moment rating starts at a 1 mm thrust-line offset.');
+    expect(glossary).toContain('separate lone-burn Caution');
+  });
+
+  it('S13a-1-3 distinguishes an absent curated curve from a failed file read', () => {
+    expect(paragraph('The app ships every thrust curve')).toMatch(/added motor.*tries thrustcurve\.org itself if the curated curves file has no usable curve for it or the file cannot be read/);
+    const network = paragraph('**What needs the network');
+    expect(network).toContain('from thrustcurve.org for an added motor whose curated curves file has no usable curve or cannot be read');
+    expect(network).toContain('a shipped motor then says the curves file could not be read, and an added motor goes on to thrustcurve.org)');
+    const glossary = paragraph('**Thrust curve**');
+    expect(glossary).toContain('one bundled with the app, a catalogue curve fetched from the curated curves file or downloaded from thrustcurve.org, or an `.eng`, `.rse` or `.txt` file of your own');
+    expect(glossary).toContain('See *Motors → The database and browser* for how the app finds catalogue curves.');
+  });
+
+  it('S13a-3-3 qualifies extension retention and describes the import caution', () => {
+    const extensions = paragraph('**Desktop simulation extensions.**');
+    expect(extensions).toContain('when each is valid on its own.');
+    expect(extensions).toContain('If an inherited namespace prefix makes the extracted XML invalid, the import Caution explains why the extension was omitted.');
+    expect(extensions).toContain('An inherited default namespace can be lost on save even when the extension XML is kept.');
+    expect(paragraph('Imported `.ork` canopy')).toContain('Direct standalone simulation extensions keep their nested XML when opened and saved.');
+  });
+
+  it('S13a-7-4 distinguishes general bumps from hardware that can round-trip on a booster or fin can', () => {
+    const bumps = paragraph('RASAero `.CDX1` protuberance entries');
+    expect(bumps).toContain('The app writes the general protuberance block only on sustainer body tubes.');
+    expect(bumps).toMatch(/rail guides and launch shoes can return to their native\s+hardware fields on a sustainer body tube, booster body or fin-can tube/);
+  });
+
+  it('S13a-8-5 documents the distinguishing prefix in a loaded motor label', () => {
+    expect(paragraph('**Motor designation / common name**')).toContain('Loaded labels keep a distinguishing prefix when tidying would make motors from the same maker collide.');
+    expect(paragraph('**Schematic (2D)**')).toContain('loaded label');
+  });
+
+  it('S13a-8-6 bases stage duplication naming on the text in the slot', () => {
+    const duplicate = markdown.split('\n').find((line) => line.startsWith('| ⧉ **Duplicate** |'));
+    expect(duplicate).toContain("A stage with its position's default name is named for its new position");
+    const stages = paragraph('**Duplicating a stage');
+    expect(stages).toMatch(/matches its position.s default.*even if you typed that name yourself/);
+    expect(stages).toContain('An existing **Booster** below it becomes **Booster 2**');
+    expect(stages).toContain('custom-named stage gets *(copy)*');
+    // W4Q post-cap: the Duplicate-vs-Paste summary must not deny the stage suffix again.
+    expect(paragraph('**Duplicate and Copy + Paste are not the same thing.**')).not.toContain('for everything but a stage');
+  });
+
+  it('W4Q post-cap names the vitals Flight item, the same-version update label and the RockSim blank-stage rule', () => {
+    expect(markdown).not.toMatch(/vitals strip.s \*\*Motor\*\*/);
+    expect(markdown).toContain("in the vitals strip's **Flight** item");
+    expect(markdown).toContain("the one the vitals strip's **Flight** item names");
+    expect(markdown).toContain('or the downloaded build carries the same number as the one running');
+    expect(markdown).toContain('blank stages reopen blank and fly the automatic exit if every motor that can ignite has a usable exit,');
+  });
+
+  it('S13a-8-7 qualifies the drawing label by its fit', () => {
+    expect(paragraph('A true-scale side view')).toContain('its designation appears if the label fits inside the case at fit scale');
+    expect(paragraph('**Schematic (2D)**')).toContain('with its loaded label when it fits inside the case at fit scale');
+  });
+
+  it('S13a-10-7 states the Undo exception for answering the file-open motor question', () => {
+    expect(paragraph('The app **header**')).toMatch(/(?:^|[.!?] )Undo past an answer to the open-file motor question restores the motors it replaced\./);
+  });
+
+  it('S13a-12-4 describes Twr across the whole branch', () => {
+    const twr = markdown.split('\n').find((line) => line.startsWith('| `Twr` |'));
+    expect(twr).toBe('| `Twr` | Thrust-to-weight ratio at that step, total thrust ÷ (mass × g) on that branch. It reads zero when no motor on the branch is producing thrust. |');
+  });
+
+  it('S13a-13-1 distinguishes the imported ignition trigger from the burnout fallback', () => {
+    const rocksim = markdown.split('\n').find((line) => line.startsWith('| **.rkt**'));
+    expect(rocksim).toMatch(/card shows \*\*Lower stage ejection charge \+ delay\*\* and the file.s upper-stage delay/);
+    expect(rocksim).toContain('a 6 s lower-stage ejection delay and a 2 s upper-stage timer show 2 s after the charge.');
+    expect(rocksim).toContain('With that trigger, entering 8 s would light the upper motor 6 s later than the file specifies.');
+    expect(rocksim).toMatch(/unresolved.*burnout.*configuration’s own import note/);
+  });
+
+  it('S13a-13-4 explains automatic tour startup and replay from a shared design', () => {
+    const quickStart = paragraph('The starter design is a complete');
+    expect(quickStart).toMatch(/first visit.*directly.*browser storage.*\*\*seven-step tour\*\*/);
+    expect(quickStart).toContain(' A shared-design link skips the automatic tour. ');
+    expect(quickStart).toContain('replay the tour any time with the **⟲ Tour** button');
+    expect(quickStart).toContain('re-arms the tour for your next direct visit with browser storage available.');
+  });
+
+  it('S13a-13-4 qualifies automatic startup and re-arming in Preferences', () => {
+    const preferences = paragraph('Open **Preferences** to switch');
+    expect(preferences).toContain('the seven-step interface tour starts on your first visit when you open the app directly and browser storage is available.');
+    expect(preferences).toContain('Setting it back to **On** re-arms it for the next time you open the app directly with browser storage available.');
+  });
+
+  it('OWNER-1 credits measurements and uses source-neutral wording for automatic nozzle exits', () => {
+    expect(paragraph('When **Nozzle exit diameter** is blank')).toMatch(/measured.*source.*note/);
+    expect(paragraph('**Nozzle exit diameter** —')).toMatch(/exit the app looks up.*published by the maker or measured/);
+    expect(paragraph('Mixed batches work on one inner tube')).toContain("other mixes use the motors' equivalent exit from the automatic lookup.");
+    expect(markdown).not.toMatch(/published (?:nozzle lookup|exits? (?:areas|across|used to divide)|equivalent|figure when the two differ)/);
+  });
+
+  it('OWNER-1 gives the conditions for the typed-exit comparison and button', () => {
+    const savedValue = markdown.split('\n').find((line) => line.startsWith('- **A value in a file is not overwritten on open.**'));
+    const matchedPair = paragraph('**So the exit diameter and the thrust curve are a matched pair.**');
+    const comparison = 'The app shows both numbers and offers a button to return to automatic when a positive typed exit differs by more than 0.05 mm from the equivalent exit of all installed motors, including any that cannot ignite.';
+    const unavailable = 'If any installed motor has no known exit, the comparison is unavailable.';
+    expect(savedValue).toContain(comparison);
+    expect(matchedPair).toContain(comparison);
+    expect(savedValue).toContain(unavailable);
+    expect(matchedPair).toContain(unavailable);
+    expect(paragraph('The typed-exit comparison includes')).toContain('the field can still show the comparison if every installed motor has a known exit');
+    expect(paragraph('**Equivalent nozzle exit diameter**')).toContain('compares a positive typed exit with the equivalent exit of all installed motors when the difference exceeds 0.05 mm and every installed exit is known.');
+  });
+
+  it('OWNER-1 scopes automatic exits to the motors that can ignite', () => {
+    expect(paragraph('`A_exit` is the area')).toContain('when blank, the complete equivalent of the usable exits of the motors that can ignite.');
+    const exports = markdown.split('\n').find((line) => line.startsWith('- **Exports.** Saving an `.ork` here'));
+    const rocksim = markdown.split('\n').find((line) => line.startsWith('| **.rkt**'));
+    const automatic = 'stage reopens blank and uses the automatic exit if every motor that can ignite has a usable exit';
+    expect(exports).toContain(automatic);
+    expect(rocksim).toContain(automatic);
+  });
+
+  it('OWNER-1 describes when Undo shows the cleared nozzle note', () => {
+    expect(paragraph('**Where Undo stops.**')).toContain('If it clears a typed value and no automatic exit is available, a note says what the cleared value belonged to.');
+  });
+});
+
 it('S1d-b6 explains why snapping a time step just below the minimum can be silent', () => {
   const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('**Leave it blank and you get 0.05 s**'));
   expect(paragraph).toContain('shows a caution unless the difference is just numerical rounding');
@@ -129,7 +261,7 @@ it('S7b-2 guide qualifies full-stage formulas and explains typed shares', () => 
   expect(markdown).toContain('This full-stage formula applies while every motor burns');
   expect(markdown).toContain('While every motor burns, the kernel subtracts the full nozzle-exit area');
   expect(markdown).toContain('The full stage exit area applies only while all motors burn');
-  expect(markdown).toContain('A typed stage area is divided among all installed motor copies by their published exit areas');
+  expect(markdown).toContain('A typed stage area is divided among all installed motor copies by their usable exit areas');
   expect(markdown).toContain('including motors that never light; if any exit is unknown');
   expect(markdown).toContain("switching to a configuration with other motors clears it to automatic");
   expect(markdown).toContain("each pod's credit need not follow its own motor's burning state");

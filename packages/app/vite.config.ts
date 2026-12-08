@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
@@ -32,6 +33,26 @@ export function workerBuild(version: string) {
   };
 }
 const workerIdentity = workerBuild(APP_VERSION);
+
+/** Workbox caches the shell response with its headers. Header-only deploys must revise it too. */
+function servedHeadersRevision(): Plugin {
+  let headersFile = '';
+  return {
+    name: 'served-headers-revision',
+    apply: 'build',
+    configResolved(config) {
+      headersFile = resolve(config.publicDir, '_headers');
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, { path }) {
+        if (path !== '/index.html') return;
+        const revision = createHash('sha256').update(readFileSync(headersFile)).digest('hex');
+        return [{ tag: 'meta', attrs: { name: 'mmr-headers-revision', content: revision }, injectTo: 'head' }];
+      },
+    },
+  };
+}
 
 /** Keep full notes in the build-time HTML, but ship only what the dialog reads. */
 function compactChangelog(): Plugin {
@@ -168,6 +189,7 @@ export default defineConfig({
     compactChangelog(),
     brandTokensModule(),
     workerIdentity.plugin,
+    servedHeadersRevision(),
     // PWA/offline: remote launch sites (Black Rock…) have no internet, so the
     // ENTIRE build precaches — 27 files, about 7.6 MB at v0.168 (precacheCoversBuild, the
     // last plugin, fails the build if one is left out): the engine, the parts
