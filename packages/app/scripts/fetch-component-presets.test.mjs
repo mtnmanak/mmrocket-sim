@@ -24,6 +24,8 @@ const IN = 0.0254;
 const FT = 12 * IN;
 const LB = 0.45359237;
 const OZ = LB / 16;
+const tubeDiameters = '<InsideDiameter>0.017</InsideDiameter><OutsideDiameter>0.018</OutsideDiameter>';
+const tubeGeometry = `${tubeDiameters}<Length>0.1</Length>`;
 
 it.each([
   ['OutsideDiameter', '18,5'], ['Length', '100junk'], ['Mass', '25g'],
@@ -39,12 +41,14 @@ it.each([
 });
 
 it('keeps a bare unknown multi-token value as text rather than its numeric prefix', () => {
-  const result = parseOrc('<Components><BodyTube><Mystery>1 2</Mystery></BodyTube></Components>', 'text.orc', new Map());
+  const result = parseOrc('<Components><BodyTube><Manufacturer>Home</Manufacturer><PartNumber>T</PartNumber>'
+    + `${tubeGeometry}<Mystery>1 2</Mystery></BodyTube></Components>`, 'text.orc', new Map());
   expect(result.presets[0].mystery).toBe('1 2');
 });
 
 it.each([' +18.5 ', '1.85e1', '.185e2'])('accepts a complete decimal/scientific token %s', value => {
-  const result = parseOrc(`<Components><BodyTube><Length Unit="mm">${value}</Length></BodyTube></Components>`, 'valid.orc', new Map());
+  const result = parseOrc('<Components><BodyTube><Manufacturer>Home</Manufacturer><PartNumber>T</PartNumber>'
+    + `${tubeDiameters}<Length Unit="mm">${value}</Length></BodyTube></Components>`, 'valid.orc', new Map());
   expect(result.presets[0].length).toBeCloseTo(0.0185, 12);
 });
 
@@ -62,7 +66,7 @@ it('refuses an unclosed comment without rescanning later openers', () => {
 
 it('preserves literal comment openers in CDATA', () => {
   const xml = '<Components><BodyTube><Manufacturer>Home</Manufacturer><PartNumber>T</PartNumber>'
-    + '<Description><![CDATA[Use <!-- as literal text]]></Description></BodyTube></Components>';
+    + `${tubeGeometry}<Description><![CDATA[Use <!-- as literal text]]></Description></BodyTube></Components>`;
   expect(stripComments(`<!-- discard -->${xml}<!-- after -->`)).toBe(xml);
   expect(parseOrc(stripComments(xml), 'cdata.orc', new Map()).presets[0].description).toBe('Use <!-- as literal text');
 });
@@ -73,7 +77,7 @@ it.each([
   ['before<!-- </Description> -->after<?example </Description>?>', 'beforeafter'],
 ])('reads preset text without treating its contents as markup: %s', (body, expected) => {
   const xml = '<Components><BodyTube><Manufacturer>Home</Manufacturer><PartNumber>T</PartNumber>'
-    + `<Description>${body}</Description></BodyTube></Components>`;
+    + `${tubeGeometry}<Description>${body}</Description></BodyTube></Components>`;
   expect(parseOrc(xml, 'text.orc', new Map()).presets[0].description).toBe(expected);
 });
 
@@ -109,12 +113,31 @@ it.each(['Wed, 21 Oct 2099 07:28:00 GMT', 'invalid', '-1', 'Infinity'])('backs o
     : [10_000, 20_000, 30_000, 40_000]);
 });
 
+it.each(['headers', 'body'])('times out each preset request that stalls at %s', async phase => {
+  const signals = [];
+  await expect(fetchWithRetry('https://example.invalid', {
+    timeoutMs: 10,
+    fetchImpl: async (_url, { signal }) => {
+      if (!signal) throw new Error('missing deadline');
+      signals.push(signal);
+      const stall = () => new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+      return phase === 'headers' ? stall() : { ok: true, text: stall };
+    },
+    sleep: async () => {},
+  }, 2)).rejects.toMatchObject({ name: 'TimeoutError' });
+  expect(signals).toHaveLength(2);
+  expect(signals[0]).not.toBe(signals[1]);
+  expect(signals.every(signal => signal.aborted)).toBe(true);
+});
+
 /** Relative agreement to 1e-12: the tables are products of exact definitions. */
 const same = (actual, want) => Math.abs(actual - want) <= 1e-12 * Math.abs(want);
 
 describe('the unit tables, against the definitions', () => {
   it('lengths', () => {
-    const want = { m: 1, meter: 1, meters: 1, cm: 0.01, mm: 0.001, in: IN, inch: IN, 'in/64': IN / 64, ft: FT };
+    const want = { m: 1, meter: 1, meters: 1, cm: 0.01, mm: 0.001, in: IN, inch: IN, 'in/64': IN, ft: FT };
     expect(Object.keys(LENGTH_UNITS).sort()).toEqual(Object.keys(want).sort());
     for (const [u, f] of Object.entries(want)) expect(same(LENGTH_UNITS[u], f), `${u}`).toBe(true);
   });
@@ -127,10 +150,12 @@ describe('the unit tables, against the definitions', () => {
 
   it('densities, bulk, surface and line', () => {
     const want = {
-      BULK: { 'kg/m3': 1, 'g/cm3': 1000, 'lb/ft3': LB / FT ** 3, 'oz/in3': OZ / IN ** 3 },
-      SURFACE: { 'kg/m2': 1, 'g/cm2': 10, 'g/m2': 0.001, 'oz/in2': OZ / IN ** 2, 'oz/ft2': OZ / FT ** 2,
-        'lb/ft2': LB / FT ** 2 },
-      LINE: { 'kg/m': 1, 'g/m': 0.001, 'g/cm': 0.1, 'oz/in': OZ / IN, 'oz/ft': OZ / FT, 'lb/ft': LB / FT },
+      BULK: { 'kg/m3': 1, 'kg/dm3': 1000, 'g/cm3': 1000,
+        'lb/ft3': LB / FT ** 3, 'oz/in3': OZ / IN ** 3 },
+      SURFACE: { 'kg/m2': 1, 'kg/dm2': 100, 'kg/cm2': 10_000, 'g/cm2': 10, 'g/m2': 0.001,
+        'oz/in2': OZ / IN ** 2, 'oz/ft2': OZ / FT ** 2, 'lb/ft2': LB / FT ** 2 },
+      LINE: { 'kg/m': 1, 'kg/dm': 10, 'kg/cm': 100, 'g/m': 0.001, 'g/cm': 0.1,
+        'oz/in': OZ / IN, 'oz/ft': OZ / FT, 'lb/ft': LB / FT },
     };
     for (const [type, units] of Object.entries(want)) {
       for (const [u, f] of Object.entries(units)) {
@@ -142,6 +167,10 @@ describe('the unit tables, against the definitions', () => {
     }
     // Sanity on the two a reader can check by heart: water-ish 1 g/cm3, 62.4 lb/ft3.
     expect(convertDensity(62.43, 'lb/ft3', 'BULK', 't')).toBeCloseTo(1000, 0);
+  });
+
+  it.each(['kg/cm3', 'kg/cm^3', 'kg/cm³'])('does not infer a bulk conversion for %s', unit => {
+    expect(() => convertDensity(1, unit, 'BULK', 't')).toThrow(/unknown.*density/i);
   });
 });
 
@@ -206,6 +235,19 @@ describe('parseOrc', () => {
     expect(bt.mass).toBe(round(0.5 * OZ));
     expect(bt.material).toEqual({ name: 'Kraft', type: 'BULK', density: 950 });
   });
+
+  it('reads a fractional-display inch unit as stored whole inches', () => {
+    const xml = ORC.replace('<Length Unit="ft">1</Length>', '<Length Unit="in/64">2</Length>');
+    expect(parseOrc(xml, 'fractional.orc', new Map()).presets[0].length).toBe(0.0508);
+  });
+
+  it.each(['kg/dm3', 'kg/dm^3', 'kg/dm³'])('resolves a massless tube material declared in %s', unit => {
+    const xml = ORC.replace('UnitsOfMeasure="g/cm3"', `UnitsOfMeasure="${unit}"`)
+      .replace('<Density>0.95</Density>', '<Density>0.9</Density>').replace('<Mass Unit="oz">0.5</Mass>', '');
+    const [tube] = parseOrc(xml, 'density.orc', new Map()).presets;
+    expect(tube.material).toEqual({ name: 'Kraft', type: 'BULK', density: 900 });
+    expect(tube).not.toHaveProperty('mass');
+  });
 });
 
 describe('byNtfsName', () => {
@@ -231,7 +273,7 @@ describe('main', () => {
         ? { ok: true, json: async () => ['a', 'b'].map(name => ({ type: 'file', name: `${name}.orc`, download_url: `https://raw/${name}.orc` })) }
         : { ok: true, text: async () => url.endsWith('/a.orc')
           ? `<OpenRocketComponent><Materials><Material><Name>paper</Name><Type>BULK</Type><Density>950</Density></Material></Materials>${section}</OpenRocketComponent>`
-          : '<OpenRocketComponent><Components><BodyTube><Manufacturer>Quest</Manufacturer><PartNumber>test</PartNumber><Length>0.1</Length></BodyTube></Components></OpenRocketComponent>' } });
+          : orc('test') } });
       expect(code).toBe(2);
       expect(readFileSync(outPath, 'utf8')).toBe(held);
     } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -283,7 +325,7 @@ describe('main', () => {
       const code = await main({ outPath, desktopDir: '', sleep: async () => {}, fetchImpl: async url =>
         url.includes('api.github.com') ? { ok: true, json: async () => ['a', 'b'].map(name => ({ type: 'file', name: `${name}.orc`, download_url: `https://raw/${name}.orc` })) }
           : { ok: true, text: async () => url.endsWith('/a.orc') ? xml
-            : '<OpenRocketComponent><Components><BodyTube><Manufacturer>Quest</Manufacturer><PartNumber>test</PartNumber><Length>0.1</Length></BodyTube></Components></OpenRocketComponent>' } });
+            : orc('test') } });
       expect(code).toBe(2);
       expect(readFileSync(outPath, 'utf8')).toBe(held);
     } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -308,7 +350,7 @@ describe('main', () => {
   it('counts prototype-named manufacturers accurately in the report', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const xml = '<Components>' + ['constructor', '__proto__', 'toString'].map(maker =>
-      `<BodyTube><Manufacturer>${maker}</Manufacturer><PartNumber>T</PartNumber></BodyTube>`).join('') + '</Components>';
+      `<BodyTube><Manufacturer>${maker}</Manufacturer><PartNumber>T</PartNumber>${tubeGeometry}</BodyTube>`).join('') + '</Components>';
     try {
       const result = await run({ fetchImpl: async url => url.includes('api.github.com')
         ? { ok: true, json: async () => [{ type: 'file', name: 'a.orc', download_url: 'https://raw/a.orc' }] }
@@ -318,12 +360,45 @@ describe('main', () => {
       for (const maker of ['constructor', '__proto__', 'toString']) expect(output).toContain(`  ${maker}: 1`);
     } finally { log.mockRestore(); }
   });
-  const orc = (part) => `<OpenRocketComponent><Components><BodyTube><Manufacturer>Estes</Manufacturer>`
-    + `<PartNumber>${part}</PartNumber><Length Unit="mm">100</Length></BodyTube></Components></OpenRocketComponent>`;
+  const tube = part => `<BodyTube><Manufacturer>Estes</Manufacturer><PartNumber>${part}</PartNumber>`
+    + `${tubeDiameters}<Length Unit="mm">100</Length></BodyTube>`;
+  const components = rows => `<OpenRocketComponent><Components>${rows.join('')}</Components></OpenRocketComponent>`;
+  const orc = part => components([tube(part)]);
+  const materials = '<Materials><Material UnitsOfMeasure="kg/m3"><Name>Delrin</Name>'
+    + '<Density>1420</Density><Type>BULK</Type></Material></Materials>';
+  const part = (kind, geometry) => `<${kind}><Manufacturer>Test</Manufacturer><PartNumber>P</PartNumber>`
+    + `${geometry}</${kind}>`;
+
+  it.each([
+    ['Parachute', '<Diameter>0</Diameter>'],
+    ['Streamer', '<Length>0</Length><Width>0.01</Width>'],
+    ['Streamer', '<Length>0.1</Length><Width>-0.01</Width>'],
+    ['RailButton', '<Height>0</Height><OuterDiameter>0.01</OuterDiameter>'],
+    ['RailButton', '<Height>0.01</Height><OuterDiameter>-0.01</OuterDiameter>'],
+    ['Transition', '<Length>0</Length><ForeOutsideDiameter>0.01</ForeOutsideDiameter><AftOutsideDiameter>0.02</AftOutsideDiameter>'],
+    ['Transition', '<Length>0.1</Length><ForeOutsideDiameter>0</ForeOutsideDiameter><AftOutsideDiameter>0</AftOutsideDiameter>'],
+    ['Transition', '<Length>0.1</Length><ForeOutsideDiameter>-0.01</ForeOutsideDiameter><AftOutsideDiameter>0.02</AftOutsideDiameter>'],
+    ['Transition', '<Length>0.1</Length><ForeOuterDiameter>0.01</ForeOuterDiameter><AftOuterDiameter>-0.02</AftOuterDiameter>'],
+    ['BodyTube', '<Length>0.1</Length><OutsideDiameter>0.02</OutsideDiameter>'],
+    ['BodyTube', '<Length>0.1</Length><OutsideDiameter>0.02</OutsideDiameter><InsideDiameter>0</InsideDiameter><Filled>false</Filled>'],
+  ])('skips %s with unusable dimensions %s', (kind, geometry) => {
+    const result = parseOrc(components([part(kind, geometry)]), 'dimensions.orc', new Map());
+    expect(result).toMatchObject({ skippedFiles: 1, skippedComponents: 1, presets: [] });
+  });
+
+  it.each([
+    ['Transition', '<Length>0.1</Length><ForeOutsideDiameter>0</ForeOutsideDiameter><AftOutsideDiameter>0.02</AftOutsideDiameter>'],
+    ['Transition', '<Length>0.1</Length><ForeOuterDiameter>0.01</ForeOuterDiameter><AftOuterDiameter>0</AftOuterDiameter>'],
+    ['BodyTube', '<Length>0.1</Length><OutsideDiameter>0.02</OutsideDiameter><InsideDiameter>0.018</InsideDiameter>'],
+    ['BodyTube', '<Length>0.1</Length><OutsideDiameter>0.02</OutsideDiameter><Thickness>0.001</Thickness>'],
+    ['BodyTube', '<Length>0.1</Length><OutsideDiameter>0.02</OutsideDiameter><Filled>true</Filled>'],
+  ])('accepts %s with usable dimensions %s', (kind, geometry) => {
+    const result = parseOrc(components([part(kind, geometry)]), 'dimensions.orc', new Map());
+    expect(result).toMatchObject({ skippedFiles: 0, skippedComponents: 0, presets: [{ kind, partNo: 'P' }] });
+  });
 
   /** GitHub's contents listing and raw files, with `missing` answering 404 every time. */
-  function github({ missing = [] } = {}) {
-    const files = { 'a.orc': orc('BT-5'), 'b.orc': orc('BT-20') };
+  function github({ missing = [], files = { 'a.orc': orc('BT-5'), 'b.orc': orc('BT-20') } } = {}) {
     return async (url) => {
       if (url.includes('api.github.com')) {
         return {
@@ -341,7 +416,7 @@ describe('main', () => {
     const dir = mkdtempSync(join(tmpdir(), 'presets-'));
     const outPath = join(dir, 'presets.json');
     try {
-      const code = await main({ outPath, sleep: async () => {}, desktopDir: '', allowPartial: false, ...opts });
+      const code = await main({ outPath, sleep: async () => {}, desktopDir: '', ...opts });
       return { code, written: existsSync(outPath) ? JSON.parse(readFileSync(outPath, 'utf8')) : null };
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -363,6 +438,116 @@ describe('main', () => {
     expect(code).toBe(0);
     expect(written.presets.map((p) => p.partNo)).toEqual(['BT-20', 'BT-5']);
     expect(written.presets[0].length).toBe(0.1);
+    expect(written.source).toBe('github.com/openrocket/openrocket-database');
+    expect(written.sources).toEqual({ github: { available: true, parsed: 2, retained: 2 },
+      desktop: { available: false, parsed: 0, retained: 0 } });
+  });
+
+  it.each([
+    ['a self-closing component', '<BodyTube/>'],
+    ['only an identity', '<BodyTube><Manufacturer>Estes</Manufacturer><PartNumber>T</PartNumber></BodyTube>'],
+    ['geometry without a part number', tube('T').replace('<PartNumber>T</PartNumber>', '')],
+    ['zero length', tube('T').replace('100</Length>', '0</Length>')],
+    ['zero outside diameter', tube('T').replace('0.018</OutsideDiameter>', '0</OutsideDiameter>')],
+    ['a placeholder in a materials-only source', '<BodyTube/>', 'generic_materials.orc'],
+  ])('preserves output when one source contains %s', async (_label, placeholder, file = 'a.orc') => {
+      const dir = mkdtempSync(join(tmpdir(), 'presets-placeholder-'));
+      const outPath = join(dir, 'presets.json');
+      const held = '{"presets":["previous unique parts"]}\n';
+      writeFileSync(outPath, held);
+      try {
+        const valid = Array.from({ length: 50 }, (_, i) => tube(`VALID-${i}`));
+        const code = await main({ outPath, desktopDir: '', fetchImpl: github({ files: {
+          [file]: components([placeholder]).replace('<Components>', `${materials}<Components>`),
+          'b.orc': components(valid),
+        } }) });
+        expect(code).toBe(2);
+        expect(readFileSync(outPath, 'utf8')).toBe(held);
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    });
+
+  it('accepts desktop rail buttons and omits blank and nonblank DragCoefficient values', async () => {
+    const desktopDir = mkdtempSync(join(tmpdir(), 'presets-rail-buttons-'));
+    const partNos = Array.from({ length: 8 }, (_, i) => `RB-${i + 1}`);
+    const buttons = partNos.map((part, i) => `<RailButton><Manufacturer>Test</Manufacturer><PartNumber>${part}</PartNumber>`
+      + '<Material Type="BULK">Delrin</Material><Finish>Polished</Finish>'
+      + '<OuterDiameter Unit="in">0.4375</OuterDiameter><InnerDiameter Unit="in">0.2285</InnerDiameter>'
+      + '<Height Unit="in">0.2975</Height><BaseHeight Unit="in">0.0730</BaseHeight>'
+      + '<FlangeHeight Unit="in">0.0730</FlangeHeight><ScrewHeight Unit="in">0.0000</ScrewHeight>'
+      + `<DragCoefficient>${i === 7 ? '0.75' : ''}</DragCoefficient><Mass Unit="g">0.445</Mass>`
+      + `<ScrewMass Unit="g">1.395</ScrewMass><NutMass Unit="g">${i < 5 ? '' : '1.025'}</NutMass></RailButton>`);
+    try {
+      writeFileSync(join(desktopDir, 'RailButton_Database.orc'),
+        components(buttons).replace('<Components>', `${materials}<Components>`));
+      const { code, written } = await run({ desktopDir, fetchImpl: github() });
+      expect(code).toBe(0);
+      const railButtons = written.presets.filter(p => p.kind === 'RailButton');
+      expect(railButtons.map(p => p.partNo)).toEqual(partNos);
+      expect(railButtons.map(p => p.nutMass)).toEqual([0, 0, 0, 0, 0, 0.001025, 0.001025, 0.001025]);
+      expect(railButtons.every(p => !Object.hasOwn(p, 'dragCoefficient'))).toBe(true);
+      expect(written.sources.desktop).toEqual({ available: true, parsed: 8, retained: 8 });
+    } finally { rmSync(desktopDir, { recursive: true, force: true }); }
+  });
+
+  it('still rejects an invalid DragCoefficient on a parachute', () => {
+    const parsed = parseOrc(components(['<Parachute><Manufacturer>Test</Manufacturer><PartNumber>P</PartNumber>'
+      + '<Diameter>0.4</Diameter><DragCoefficient></DragCoefficient></Parachute>']), 'parachute.orc', new Map());
+    expect(parsed).toMatchObject({ skippedFiles: 1, skippedComponents: 1, presets: [] });
+    expect(parsed.warnings.join('\n')).toContain('bad DragCoefficient');
+  });
+
+  it('counts successfully parsed desktop duplicates in the denominator before deduping', async () => {
+    const desktopDir = mkdtempSync(join(tmpdir(), 'presets-desktop-'));
+    const valid = Array.from({ length: 50 }, (_, i) => tube(`VALID-${i}`));
+    const bad = Array.from({ length: 4 }, (_, i) => tube(`BAD-${i}`).replace('100</Length>', 'oops</Length>'));
+    writeFileSync(join(desktopDir, 'desktop.orc'), components([...valid, ...bad]));
+    try {
+      const { code, written } = await run({ desktopDir, fetchImpl: github({ files: { 'a.orc': components(valid) } }) });
+      expect(code).toBe(0);
+      expect(written.count).toBe(50);
+      expect(written.source).toBe('github.com/openrocket/openrocket-database');
+      expect(written.sources.desktop).toEqual({ available: true, parsed: 50, retained: 0 });
+    } finally { rmSync(desktopDir, { recursive: true, force: true }); }
+  });
+
+  it('preserves output above the component skip threshold even with no skipped files', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'presets-skip-rate-'));
+    const outPath = join(dir, 'presets.json');
+    const held = '{"presets":["previous catalogue"]}\n';
+    const xml = components([tube('GOOD'), tube('BAD').replace('100</Length>', 'oops</Length>')]);
+    expect(parseOrc(xml, 'a.orc', new Map())).toMatchObject({ skippedFiles: 0, skippedComponents: 1 });
+    try {
+      writeFileSync(outPath, held);
+      const code = await main({ outPath, desktopDir: '', fetchImpl: github({ files: { 'a.orc': xml } }) });
+      expect(code).toBe(2);
+      expect(readFileSync(outPath, 'utf8')).toBe(held);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('identifies the desktop reference when it contributed rows', async () => {
+    const desktopDir = mkdtempSync(join(tmpdir(), 'presets-desktop-'));
+    writeFileSync(join(desktopDir, 'desktop.orc'), orc('DESKTOP'));
+    try {
+      const { code, written } = await run({ desktopDir, fetchImpl: github() });
+      expect(code).toBe(0);
+      expect(written.source).toBe('github.com/openrocket/openrocket-database + OpenRocket 24.12 datafiles/components/internal');
+      expect(written.sources.desktop).toEqual({ available: true, parsed: 1, retained: 1 });
+    } finally { rmSync(desktopDir, { recursive: true, force: true }); }
+  });
+
+  it('retries a failed listing body and .orc body before evaluating completeness', async () => {
+    const attempts = new Map();
+    const fetchImpl = async url => {
+      const attempt = (attempts.get(url) ?? 0) + 1;
+      attempts.set(url, attempt);
+      if (attempt > 1) return github()(url);
+      const fail = async () => { throw new Error('interrupted response body'); };
+      return { ok: true, json: fail, text: fail };
+    };
+    const { code, written } = await run({ fetchImpl });
+    expect(code).toBe(0);
+    expect(written.count).toBe(2);
+    expect([...attempts.values()]).toEqual([2, 2, 2]);
   });
 
   it('counts malformed numeric rows toward the partial-output refusal', async () => {
@@ -392,7 +577,7 @@ it.each(['local', 'global'])('r4 finds the first folded material with the reques
     + '<Material UnitsOfMeasure="kg/m2"><Name>paper</Name><Density>0.08</Density><Type>SURFACE</Type></Material></Materials>';
   const xml = '<OpenRocketComponent>' + (scope === 'local' ? declarations : '')
     + '<Components><Parachute><Manufacturer>Test</Manufacturer><PartNumber>P</PartNumber>'
-    + '<Material Type="SURFACE">PAPER</Material></Parachute></Components></OpenRocketComponent>';
+    + '<Diameter>0.4</Diameter><Material Type="SURFACE">PAPER</Material></Parachute></Components></OpenRocketComponent>';
   const global = scope === 'global' ? new Map([['Paper', { BULK: 680 }], ['paper', { SURFACE: 0.08 }]]) : new Map();
   const result = parseOrc(xml, 'paper.orc', global);
   expect(result.presets[0].material.density).toBe(0.08);
@@ -405,7 +590,7 @@ it("prefers the file's own case-folded material over another file's exact one fo
   // the peeled name matched that before LOC's own entry (2026-11-27 regeneration).
   const xml = '<OpenRocketComponent><Materials><Material UnitsOfMeasure="kg/m3"><Name>[material:Polystyrene PS]</Name>'
     + '<Density>1049.2093527</Density><Type>BULK</Type></Material></Materials><Components><NoseCone>'
-    + '<Manufacturer>LOC Precision</Manufacturer><PartNumber>PNC-T</PartNumber>'
+    + '<Manufacturer>LOC Precision</Manufacturer><PartNumber>PNC-T</PartNumber><Length>0.1</Length><OutsideDiameter>0.02</OutsideDiameter>'
     + '<Material Type="BULK">[material:[material:polystyrene PS]]</Material></NoseCone></Components></OpenRocketComponent>';
   const global = new Map([['polystyrene PS', { BULK: 1049 }]]);
   const result = parseOrc(xml, 'LocPrecision-legacy.orc', global);

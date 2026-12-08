@@ -111,7 +111,8 @@ function run(docs, transcriptions = { documents: [], unread: [] }, averageDisput
   }));
   writeFileSync(join(dir, 'join.json'), JSON.stringify(Object.fromEntries(Object.entries(docs)
     .filter(([path, lines]) => !lines.scan && !Object.hasOwn(options.averageJoin ?? {}, path)
-      && !(options.unmeasured ?? []).includes(path)).map(([p]) => [p, ['AeroTech', 'E99W']]))));
+      && !(options.unmeasured ?? []).includes(path))
+    .map(([p]) => [p, ['AeroTech', options.joinDesignation ?? 'E99W']]))));
   const out = join(dir, 'out.json');
   const averageJoin = Object.fromEntries(transcriptions.unread.filter(e => e.printedAverages)
     .map(e => [e.document, ['AeroTech', 'E99W']]));
@@ -124,8 +125,10 @@ spec = importlib.util.spec_from_file_location('delays', ${JSON.stringify(extract
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 m.AVERAGE_DISPUTED = {tuple(e[:2]): set(e[2]) for e in json.loads(sys.argv.pop(1))}
+m.DISPUTED = {path: set(nominals) for path, nominals in json.loads(sys.argv.pop(1)).items()}
 sys.exit(m.main(sys.argv[1:]))`;
-  const res = spawnSync(python, ['-c', bootstrap, JSON.stringify(averageDisputed), '--source', dir, '--motors', join(dir, 'motors.json'),
+  const res = spawnSync(python, ['-c', bootstrap, JSON.stringify(averageDisputed), JSON.stringify(options.disputed ?? {}),
+    '--source', dir, '--motors', join(dir, 'motors.json'),
     '--join', join(dir, 'join.json'), '--average-join', join(dir, 'average-join.json'),
     '--transcriptions', join(dir, 'transcriptions.json'), '--out', out,
     '--watch-out', join(dir, 'watch.json'), ...(options.inventory ? ['--text-average-inventory'] : [])],
@@ -463,6 +466,19 @@ print(json.dumps(m.join_averages({rel: {4: 4.34}}, {('AeroTech', 'G25W'): [row]}
 // Each case spawns Python twice (build the PDFs, then extract); under a full-suite
 // load that has run past Vitest's 5 s default (extract-aerotech-certified.test.mjs).
 describe.skipIf(!hasPyMuPDF)('extract-aerotech-delays.py reads each motor\'s delay by position', { timeout: 30_000 }, () => {
+  it('refuses TMT continuation rows with a stray label-column word before the delay', () => {
+    const result = run({ 'TRA/Test Single-Use/E99W.pdf': [
+      [[72, 'Number of Motors Tested'], [288, '9']],
+      [[72, 'Delay Time Data'], [216, '5 s'], [324, '4.946, 4.507, 5.158 s']],
+      [[72, '*'], [216, '8 s'], [324, '7.239, 6.558, 7.341 s']],
+      [[216, '11 s'], [324, '10.912, 11.044, 10.881 s']],
+      [[72, 'Casing Temp.'], [324, 'Passed']],
+    ] });
+    expect(result.status).not.toBe(0);
+    expect(result.stdout + result.stderr).toContain('malformed delay continuation');
+    expect(result.json).toBeNull();
+  });
+
   it.each([
     { name: 'unspaced nominal', rows: [[[195, '8s'], [324, '7.239, 6.558, 7.341 s']]] },
     { name: 'suffixed nominal', rows: [[[195, '8 sec'], [324, '7.239, 6.558, 7.341 s']]] },
@@ -612,6 +628,132 @@ describe.skipIf(!hasPyMuPDF)('extract-aerotech-delays.py reads each motor\'s del
     expect(status).not.toBe(0);
     expect(stdout + stderr).toMatch(/NAR\/Test Single-Use\/E99W\.pdf: AVERAGE_DISAGREES lists \[\], the document gives \[7\]/);
     expect(json).toBeNull();
+  });
+
+  it.each(['averages', 'summary', 'averages beside a blank'])('refuses a nominal lost from the motor table but still present in %s', block => {
+    const original = report();
+    const path = 'NAR/Test Single-Use/E99W.pdf';
+    const lines = report({
+      motors: original.slice(3, 8).map(row => row.flatMap(([x, text]) =>
+        text === 'E99-7W' ? [[x, 'E99-'], [x + 30, '7W']] : [[x, text]])),
+      [block === 'summary' ? 'averages' : 'summary']: [],
+      ...(block === 'averages beside a blank' ? { averages: [
+        [[72, 'Delay Time(sec.)'], [200, '4'], [250, '7']],
+        [[72, 'Delay(sec.)'], [250, '7.00']],
+      ] } : {}),
+    });
+    const result = run({ [path]: lines });
+    expect(result.status).not.toBe(0);
+    expect(result.stdout + result.stderr).toMatch(/summary.*7.*missing from the motor table/i);
+    expect(result.json).toBeNull();
+  });
+
+  it('refuses a wholly split delayed setting even when a plugged motor was read', () => {
+    const path = 'NAR/Test Single-Use/E99W.pdf';
+    const result = run({ [path]: report({
+      averages: [[[72, 'Delay Time(sec.)'], [250, '7']], [[72, 'Delay(sec.)'], [250, '7.00']]],
+      motors: [[[72, '0001W01'], [140, 'E99-P'], [260, '1.50']],
+        [[72, '0001W02'], [140, 'E99-'], [170, '7W'], [260, '1.52'], [320, '7.00']]],
+      summary: [],
+    }) }, undefined, [], 'SU', { unmeasured: [path] });
+    expect(result.status).not.toBe(0);
+    expect(result.stdout + result.stderr).toMatch(/summary.*7.*missing from the motor table/i);
+    expect(result.json).toBeNull();
+  });
+
+  it('refuses a disagreement under the first nominal in a wide horizontal summary', () => {
+    const result = run({ 'NAR/Test Single-Use/E99W.pdf': report({
+      averages: [
+        [[72, 'Delay Time (sec)'], [200, '4'], [300, '7']],
+        [[72, 'Avg. Measured Delay'], [200, '4.50'], [300, '7.00']],
+      ],
+      motors: [[[72, '0001W01'], [140, 'E99-4W'], [260, '1.50'], [320, '4.00']],
+        [[72, '0001W02'], [140, 'E99-7W'], [260, '1.50'], [320, '7.00']]],
+      summary: [],
+    }) });
+    expect(result.status).not.toBe(0);
+    expect(result.stdout + result.stderr).toMatch(/AVERAGE_DISAGREES lists \[\], the document gives \[4\].*averaged 4\.5/);
+    expect(result.json).toBeNull();
+  });
+
+  it('reads both averages from a wide horizontal summary without per-motor readings', () => {
+    const result = run({ [textPath]: [
+      [[72, 'Delay Time (sec)'], [200, '4'], [300, '7']],
+      [[72, 'Avg. Measured Delay'], [200, '4.50'], [300, '7.00']],
+    ] }, undefined, [], 'SU', { averageJoin: { [textPath]: textJoin[textPath] } });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.json.averages['id-e99w'].delays).toEqual([
+      { nominalS: 4, averageS: 4.5 }, { nominalS: 7, averageS: 7 },
+    ]);
+  });
+
+  it.each([
+    ['N/A', [[90, '4'], [240, 'N/A']]],
+    ['a blank with a mass', [[90, '4'], [320, '48.5 g']]],
+    ['a plugged row', [[90, 'P'], [240, 'Plugged']]],
+    ['a blank with a bare number in the next column', [[90, '4'], [320, '12.4']]],
+  ])('refuses a nominal lost from the motor table after %s in a vertical summary', (_label, firstRow) => {
+    const [head, , seven] = narColumnSummary();
+    const result = run({ 'NAR/Test Single-Use/E99W.pdf': report({
+      averages: [head, firstRow, seven],
+      motors: [[[72, '0001W01'], [140, 'E99-4W'], [260, '1.50'], [320, '4.50']],
+        [[72, '0001W02'], [140, 'E99-'], [170, '7W'], [260, '1.50'], [320, '7.00']]],
+      summary: [],
+    }) });
+    expect(result.status).not.toBe(0);
+    expect(result.stdout + result.stderr).toMatch(/summary settings \[7\] s missing from the motor table/);
+    expect(result.json).toBeNull();
+  });
+
+  it('does not treat a number beside a blank vertical average as a delay', () => {
+    const [head, , seven] = narColumnSummary();
+    const result = run({ 'NAR/Test Single-Use/E99W.pdf': report({
+      averages: [head, [[90, '4'], [320, '12.4']], seven],
+      summary: [],
+    }) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.json.motors['id-e99w'].delays.map(d => d.nominalS)).toEqual([4, 7]);
+  });
+
+  it.each(['', 'P', 'Plugged', 'pLuGgEd'])('refuses a missing firing with two Actual columns (first nominal: %s)', plugged => {
+    const result = run({ 'NAR/Test Single-Use/E99W.pdf': report({
+      averages: [],
+      motors: [[[72, '0001W01'], [140, 'E99-4W'], [260, '1.50'], [320, '3.90']],
+        [[72, '0001W02'], [140, 'E99-4W'], [260, '1.52']]],
+      summary: [[[72, 'Range'], [140, 'Indicated'], [200, 'Actual'], [240, 'Actual']],
+        ...(plugged ? [[[72, plugged]]] : []),
+        [[72, '4'], [100, '2.5 to 5.5'], [200, '3.90'], [240, '4.10']]],
+    }) });
+    expect(result.status).not.toBe(0);
+    expect(result.stdout + result.stderr).toMatch(/DISPUTED lists \[\], the document gives \[4\]/);
+    expect(result.json).toBeNull();
+  });
+
+  it.each([false, true])('omits a wholly disputed motor only after validating its JOIN (stale target: %s)', stale => {
+    const path = 'NAR/Test Single-Use/E99W.pdf';
+    const result = run({ [path]: report({
+      summary: [[[72, 'Range'], [140, 'Indicated'], [200, 'Actual'], [240, 'Actual'], [280, 'Average']],
+        [[72, '4'], [100, '2.5 to 5.5'], [200, '4.00'], [240, '5.00'], [280, '4.50']],
+        [[72, '7'], [100, '5.5 to 8.5'], [200, '6.40'], [240, '7.60'], [280, '7.00']]],
+    }), [textPath]: narSummary() }, undefined, [], 'SU', {
+      disputed: { [path]: [4, 7] }, averageJoin: { [textPath]: textJoin[textPath] },
+      joinDesignation: stale ? 'missing-motor' : 'E99W',
+    });
+    if (stale) {
+      expect(result.status).not.toBe(0);
+      expect(result.stdout + result.stderr).toMatch(/JOIN .*missing-motor.* matches 0 catalogue rows/);
+      expect(result.json).toBeNull();
+      return;
+    }
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.json).toMatchObject({ motors: {}, motorCount: 0, documents: { nar: 1, 'text-average': 1 } });
+    expect(result.json.averages['id-e99w'].documents).toEqual([textPath]);
+    const pdf = readFileSync(join(dir, 'Cert Docs', path));
+    expect(result.watch.documents).toContainEqual({
+      document: path,
+      url: 'https://example.invalid/0.pdf',
+      sha256: createHash('sha256').update(pdf).digest('hex'),
+    });
   });
 
   it('stops when the summary prints different delays from the motor table for the same setting', () => {

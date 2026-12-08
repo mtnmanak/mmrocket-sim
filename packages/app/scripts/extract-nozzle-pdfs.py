@@ -109,36 +109,33 @@ def norm_words(page):
 LOM_ROW = re.compile(r'^(\d+)\s+([A-Z0-9][A-Z0-9\-./()]*)\s+(.+?)\s+(\d+)$')
 
 
-def lom_rows(page, ytol=3.0):
-    """Reconstructed LIST OF MATERIAL text rows, or None if this page has no LOM."""
-    words = norm_words(page)
-    if not words:
-        return None
-    qty_x = None
-    by_y = {}
-    for w in words:
-        by_y.setdefault(round(w[1] / 3.0), []).append(w)
-    for group in by_y.values():
-        texts = {w[4].upper() for w in group}
-        if 'QTY' in texts and 'DESCRIPTION' in texts and ('NUMBER' in texts or 'PART' in texts):
-            qty_x = min(w[0] for w in group if w[4].upper() == 'QTY')
-            break
-    if qty_x is None:
-        return None
-    # Clip to the table's own columns; the left of the sheet is notes and views.
-    band = sorted([w for w in words if w[0] >= qty_x - 10], key=lambda w: w[1])
-    rows, cur, cur_y = [], [], None
-    for w in band:
+def cluster_rows(words, ytol):
+    """Group words by the running centre line, in visual order."""
+    cur, cur_y = [], None
+    for w in sorted(words, key=lambda w: w[1]):
         centre = (w[1] + w[3]) / 2
         if cur_y is None or abs(centre - cur_y) <= ytol:
             cur.append(w)
             cur_y = centre if cur_y is None else (cur_y * (len(cur) - 1) + centre) / len(cur)
         else:
-            rows.append(cur)
+            yield cur
             cur, cur_y = [w], centre
     if cur:
-        rows.append(cur)
-    return [" ".join(w[4] for w in sorted(r, key=lambda w: w[0])) for r in rows]
+        yield cur
+
+
+def lom_rows(page, ytol=3.0):
+    """Reconstructed LIST OF MATERIAL text rows, or None if this page has no LOM."""
+    words = norm_words(page)
+    labels = (w for w in words if w[4].upper() in ('QTY', 'DESCRIPTION', 'NUMBER', 'PART'))
+    for group in cluster_rows(labels, ytol):
+        texts = {w[4].upper() for w in group}
+        if 'QTY' in texts and 'DESCRIPTION' in texts and ('NUMBER' in texts or 'PART' in texts):
+            qty_x = min(w[0] for w in group if w[4].upper() == 'QTY')
+            # Clip to the table's own columns; the left of the sheet is notes and views.
+            band = (w for w in words if w[0] >= qty_x - 10)
+            return [" ".join(w[4] for w in sorted(row, key=lambda w: w[0])) for row in cluster_rows(band, ytol)]
+    return None
 
 
 def page_text(doc):

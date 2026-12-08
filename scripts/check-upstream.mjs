@@ -149,7 +149,9 @@ async function request(url, read, signal, init = {}) {
   if (failedHosts.delete(host)) await new Promise(resolve => setTimeout(resolve, 250));
   try {
     // thrustcurve.org goes through the shared paced client (its operator's rate limit, 27 Oct 2026).
-    const send = new URL(url).hostname === 'www.thrustcurve.org' ? thrustcurveFetch : fetch;
+    const isThrustCurve = new URL(url).hostname === 'www.thrustcurve.org';
+    const send = isThrustCurve ? thrustcurveFetch : fetch;
+    if (!isThrustCurve) signal ??= init.signal ?? AbortSignal.timeout(30_000);
     const res = await send(url, { ...init, headers: UA, ...(signal ? { signal } : {}) });
     if (!res.ok) {
       await res.body?.cancel().catch(() => {});
