@@ -85,8 +85,8 @@ describe('U: notification producer unit matrix', () => {
       units.length === 'mm' ? '1000 mm (39.37 in)' : '39.37 in (1000 mm)');
     expect(noticeQuantity('velocity', 20 * 0.3048, units)).toContain('20 ft/s');
     expect(exitDiameterFromRse(1, 38, units)).toMatchObject({ rejected: expect.stringContaining(
-      units.motorDimensions === 'mm' ? '1 (only 3% of the 38 mm [1.496 in] case'
-        : '1 (only 3% of the 1.496 in [38 mm] case') });
+      units.motorDimensions === 'mm' ? '1 mm (only 3% of the 38 mm [1.496 in] case'
+        : '1 mm (only 3% of the 1.496 in [38 mm] case') });
     expect(() => parseMotorFile('bad.eng', 'T 24 70 P 0.2 0.1 Test\n0 0\n1 10\n2 0', [], units)).toThrow(
       units.mass === 'g' ? 'more propellant (200 g [7.05 oz]) than loaded mass (100 g [3.53 oz])'
         : 'more propellant (7.05 oz [200 g]) than loaded mass (3.53 oz [100 g])');

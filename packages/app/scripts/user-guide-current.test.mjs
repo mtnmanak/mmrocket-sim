@@ -33,6 +33,40 @@ import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
 
 const committed = () => readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n');
 
+it('S13a-10-3 distinguishes source motor CG from captured CG in the guide', () => {
+  const markdown = readFileSync(SRC, 'utf8');
+  const overview = markdown.split('\n').find(line => line.startsWith('The caveat worth repeating about'));
+  expect(overview).toContain('A valid EX snapshot embedded in an .ork keeps its captured CG.');
+  for (const start of ["At every step the kernel computes", "A motor is a table of measured samples"]) {
+    const paragraph = markdown.split('\n').find(line => line.startsWith(start));
+    expect(paragraph).toContain('captured CG');
+  }
+  const glossary = markdown.split('\n').find(line => line.startsWith('**Center of gravity, CG**'));
+  expect(glossary).toContain('When converting motor-file data, the app uses the case midpoint unless');
+  expect(glossary).toContain('A valid EX snapshot embedded in an `.ork` keeps its captured CG.');
+  // W4L post-cap: the Motors section no longer states the midpoint as universal.
+  const motors = markdown.split('\n').find(line => line.includes('A motor converted from a thrustcurve.org or RASP file has its CG at half its length'));
+  expect(motors).toContain('an EX motor restored from a `.ork` archive keeps the CG captured with it');
+  expect(markdown).not.toContain("A motor's CG sits at half its length");
+  expect(markdown).toContain('retained per-point masses (discarded duplicate slots are ignored)');
+});
+
+it('S13a-9-9 describes the whole-file motor limit and continued scanning', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('You can **import experimental motors**'));
+  expect(paragraph).toMatch(/10,000 parsed motors.*skips the whole file.*keeps checking later files/);
+  expect(paragraph).not.toContain('stops an import at its ten-thousandth motor');
+});
+
+it('S13a-14-4 describes how RASP separates data pairs from header attempts', () => {
+  const lines = readFileSync(SRC, 'utf8').split('\n');
+  for (const start of ['You can **import experimental motors**', '| **.eng** (RASP motor file)']) {
+    const entry = lines.find(line => line.startsWith(start));
+    expect(entry).toMatch(/two decimal numbers.*seven or more fields start a new header: the motor before it ends there, even if that header is invalid, and the app then skips and names only the invalid one/);
+    expect(entry).toContain('A file whose first such line is prose rather than a header is refused as not RASP.');
+    expect(entry).toContain('Unrecognized delay values give no prescribed delay.');
+  }
+});
+
 it('S1d-b6 explains why snapping a time step just below the minimum can be silent', () => {
   const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('**Leave it blank and you get 0.05 s**'));
   expect(paragraph).toContain('shows a caution unless the difference is just numerical rounding');

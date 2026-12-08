@@ -1,6 +1,22 @@
 const marker = (ch: string): string => `[U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`;
 const DEFAULT_FIELD_LIMIT = 65536; // The saved EX note display can use a line this long.
 
+/** Invisible fillers and the grapheme joiner are always shown as markers. */
+export const noteFiller = /\u034f|\u115f|\u1160|\u17b4|\u17b5|\u3164|\uffa0/u;
+
+export const EMOJI_SELECTOR = '\ufe0f';
+
+/** A presentation selector belongs to the immediately preceding emoji base. */
+export function hasEmojiSelectorBase(left?: string, right?: string): boolean {
+  return /\p{Extended_Pictographic}/u.test(left ?? '')
+    || (right === '\u20e3' && /^[0-9#*]$/.test(left ?? ''));
+}
+
+export const noteShapingNeighbour = (ch: string | undefined, before?: string): ch is string => ch !== undefined
+  && (ch === EMOJI_SELECTOR ? hasEmojiSelectorBase(before)
+    : !/[\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(ch)
+      && /[\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Emoji_Modifier}]/u.test(ch));
+
 export function cleanNoteControls(text: string): string {
   return text.replace(/\t/g, ' ').replace(/[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029\ud800-\udfff]/gu, '');
 }
@@ -13,18 +29,16 @@ export function noteText(text: string): string {
 function formatNote(text: string, escapeQuotes: boolean, limit: number): string {
   // As at the API boundary, shaping needs visible immediate raw code points
   // on BOTH sides, before removing line controls can create new neighbours.
-  const visible = (c: string | undefined, before?: string) => c !== undefined
-    && (c === '\ufe0f' && /\p{Extended_Pictographic}/u.test(before ?? '')
-      || !/[\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(c)
-        && /[\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Emoji_Modifier}]/u.test(c));
-  const joiners = text.replace(/[\u200c\u200d]/gu, (ch, at: number, source: string) => {
+  const shaping = text.replace(/[\u200c\u200d]|\ufe0f/gu, (ch, at: number, source: string) => {
     const preceding = Array.from(source.slice(Math.max(0, at - 4), at));
     const left = preceding.at(-1);
     const right = at + 1 < source.length ? String.fromCodePoint(source.codePointAt(at + 1)!) : undefined;
+    if (ch === EMOJI_SELECTOR) return hasEmojiSelectorBase(left, right) ? ch : marker(ch);
     const ascii = (c: string | undefined) => c !== undefined && /[\x00-\x7f]/.test(c);
-    return visible(left, preceding.at(-2)) && visible(right) && !(ascii(left) && ascii(right)) ? ch : marker(ch);
+    return noteShapingNeighbour(left, preceding.at(-2)) && noteShapingNeighbour(right)
+      && !(ascii(left) && ascii(right)) ? ch : marker(ch);
   });
-  const source = cleanNoteControls(joiners);
+  const source = cleanNoteControls(shaping);
   const special = /\u{1f3f4}[\u{e0020}-\u{e007e}]+\u{e007f}|[\p{Cf}\p{Default_Ignorable_Code_Point}]+|\[U\+[0-9A-F]{4,6}\]|[\u201c\u201d]/gu;
   let result = '';
   let start = 0;
@@ -47,9 +61,11 @@ function formatNote(text: string, escapeQuotes: boolean, limit: number): string 
       const edge = (c: string | undefined) => c === undefined || /[\u201c\u201d]/.test(c);
       const ascii = (edge(left) && edge(right)) || (asciiChar(left) && (asciiChar(right) || edge(right)))
         || (edge(left) && asciiChar(right));
-      // Remaining joiners were already checked against their raw neighbours.
+      // Remaining joiners and emoji selectors passed the raw neighbour checks.
       for (const point of ch) {
-        const shown = !/[\u200c\u200d]/u.test(point) && (ascii || /\p{Cf}/u.test(point)) ? marker(point) : point;
+        const shown = point !== EMOJI_SELECTOR && !/[\u200c\u200d]/u.test(point)
+          && (ascii || /\p{Cf}/u.test(point) || noteFiller.test(point))
+          ? marker(point) : point;
         if (result.length + shown.length > limit) return result;
         result += shown;
         if (result.length === limit) return result;

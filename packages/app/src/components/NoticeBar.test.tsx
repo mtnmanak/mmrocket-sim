@@ -3,6 +3,8 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NoticeBar, type Notice } from './NoticeBar.js';
+import type { SavedConfig } from '../model/design.js';
+import { planConfigSwitch } from '../services/importApply.js';
 
 /**
  * The bottom notice strip (issues-2026-08-23a.md). Two properties matter and
@@ -327,6 +329,25 @@ describe('NoticeBar', () => {
 
     act(() => { buttonByLabel(/collapse notices/i).click(); });
     expect(bar()!.textContent).not.toContain('Second line.');
+  });
+
+  it.each([
+    [{ unmatched: ['C6'] }, 'I12.motor-not-loaded'],
+    [{ motorLoadoutRefusal: 'Refused loadout' }, 'I12.loadout-refused'],
+  ] as const)('S13a-7-5 shows the current configuration label once in the expanded warning (%s)', (warning, code) => {
+    const target: SavedConfig = { id: 'next', name: 'Renamed', isDefault: false, motors: {},
+      ...('unmatched' in warning ? { unmatched: [...warning.unmatched] } : warning) };
+    const plan = planConfigSwitch({ savedConfigs: [target], activeConfigId: null,
+      tree: { components: [] }, mountMotors: {}, unmatchedRefs: {} }, target,
+    { mass: String, length: String });
+    draw([{ id: 'switch', ...plan.note }]);
+    const receipt = 'Flight configuration “Renamed” applied.';
+    expect(bar()!.querySelector('.notice-lines')?.textContent?.split(receipt)).toHaveLength(2);
+    expect(bar()!.querySelector('.notice-lines')?.getAttribute('aria-label')).toBe('1 change');
+    expect(assertive()?.textContent).toContain(receipt);
+    act(() => { buttonByLabel(/collapse notices/i).click(); });
+    expect(bar()!.querySelector('.notice-oneline')?.textContent).toContain(receipt);
+    expect(plan.note.group?.lines.find(line => line.tier === 'caution')?.kind).toBe(code);
   });
 
   /**

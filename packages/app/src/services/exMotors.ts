@@ -109,16 +109,17 @@ export const EXIT_MAX_FRACTION_OF_CASE = 0.75;
 export function exitDiameterFromRse(
   exitDiaMm: number | null, caseDiaMm: number, units: UnitSelection = INITIAL_UNITS,
 ): { exitDiameterM: number } | { rejected: string } | null {
-  if (exitDiaMm === null || !Number.isFinite(exitDiaMm) || exitDiaMm <= 0) return null;
+  if (exitDiaMm === null || !Number.isFinite(exitDiaMm) || exitDiaMm === 0) return null;
+  if (exitDiaMm < 0) return { rejected: `${exitDiaMm} mm (a negative diameter)` };
   if (!Number.isFinite(caseDiaMm) || caseDiaMm <= 0) return null;
   const f = exitDiaMm / caseDiaMm;
   const [low, high] = exitRangeM(caseDiaMm);
   const exitM = exitDiaMm / 1000;
   if (exitM < low) {
-    return { rejected: `${exitDiaMm} (only ${(f * 100).toFixed(0)}% of the ${noticeQuantity('motorDimensions', caseDiaMm / 1000, units, { parenthesized: true })} case, which is too small to be an exit plane — if the file means inches, type the value yourself in your own units)` };
+    return { rejected: `${exitDiaMm} mm (only ${(f * 100).toFixed(0)}% of the ${noticeQuantity('motorDimensions', caseDiaMm / 1000, units, { parenthesized: true })} case, which is too small to be an exit plane — if the file means inches, type the value yourself in your own units)` };
   }
   if (exitM > high) {
-    return { rejected: `${exitDiaMm} (${(f * 100).toFixed(0)}% of the ${noticeQuantity('motorDimensions', caseDiaMm / 1000, units, { parenthesized: true })} case — larger than any nozzle in the database, so it reads like a case diameter rather than an exit)` };
+    return { rejected: `${exitDiaMm} mm (${(f * 100).toFixed(0)}% of the ${noticeQuantity('motorDimensions', caseDiaMm / 1000, units, { parenthesized: true })} case — larger than any nozzle in the database, so it reads like a case diameter rather than an exit)` };
   }
   return { exitDiameterM: exitM };
 }
@@ -475,11 +476,13 @@ function persist(motors: ExMotor[], removed: readonly string[] = []): ExLibraryW
     ...(partlyBackedUp ? { partlyBackedUp: true as const } : {}) };
 }
 
-/** Identity is every named motor/flight field; storage id, import date and source format are metadata. */
+/** Storage metadata and masses on discarded points do not affect motor identity. */
 export function exMotorIdentity(m: ExMotor): string {
+  const sampleMasses = Array.isArray(m.sampleMassesKg) && m.sampleMassesKg.length === m.samples.length
+    && m.samples.every(s => finite(s.time) && finite(s.thrust)) ? orderedMasses(m) : m.sampleMassesKg;
   return JSON.stringify([
     m.designation, m.realManufacturer, m.diameter, m.length, m.totalWeightG, m.propWeightG,
-    m.delays, m.samples.map(s => [s.time, s.thrust]), m.sampleMassesKg ?? null, m.exitDiameterM ?? null, m.cgXM ?? null,
+    m.delays, m.samples.map(s => [s.time, s.thrust]), sampleMasses ?? null, m.exitDiameterM ?? null, m.cgXM ?? null,
     m.flightSnapshot ? flightIdentity(m.flightSnapshot) : null,
   ]);
 }
@@ -787,15 +790,14 @@ function massProblem(propG: number, totG: number, units: UnitSelection = INITIAL
  * followed by "time thrust" pairs. Files may contain several motors back to
  * back.
  *
- * A motor ends at the next HEADER-SHAPED line or the end of the file — seven
- * or more tokens with a numeric diameter and length, which no "time thrust"
- * line can be — not at its first zero-thrust sample (audit 2026-09-22). Ending
+ * A motor ends at the next header or the end of the file, not at its first
+ * zero-thrust sample (audit 2026-09-22). Ending
  * there cut a two-pulse motor off at the gap and then refused the whole file,
  * reading its second pulse's first sample as a header. Distinct zero-thrust
  * points after the last positive sample are kept, as in the RockSim reader.
  *
- * A motor whose header masses are unusable is skipped and named in `notes`;
- * only a file with no usable motor at all is refused.
+ * Seven or more fields start a header attempt. Invalid header fields skip
+ * that block and name the motor in `notes`.
  */
 export function parseEng(text: string, notes?: string[], units: UnitSelection = INITIAL_UNITS): ExMotor[] {
   const motors: ExMotor[] = [];
@@ -806,9 +808,7 @@ export function parseEng(text: string, notes?: string[], units: UnitSelection = 
   let refused: string | null = null;
   let samples: { time: number; thrust: number }[] = [];
   let motorCount = 0;
-
-  const isHeader = (tok: string[]) =>
-    tok.length >= 7 && Number.isFinite(parseDecimal(tok[1])) && Number.isFinite(parseDecimal(tok[2]));
+  let validHeaderSeen = false;
 
   const finish = () => {
     const h = header;
@@ -820,13 +820,8 @@ export function parseEng(text: string, notes?: string[], units: UnitSelection = 
     if (!h) return;
     if (why) { skipped.push(why); return; }
     if (pts.length === 0) { skipped.push(`${noteField(h[0]!)}: no thrust data`); return; }
-    // A header has seven or more tokens (isHeader), so the name is there.
     const name = h[0]!;
     const [, diaMm, lenMm, delays, propKg, totKg, ...mfr] = h;
-    if (!(parseDecimal(diaMm) > 0 && parseDecimal(lenMm) > 0)) {
-      skipped.push(`${noteField(name)}: diameter/length missing or not a positive number`);
-      return;
-    }
     if (parseDecimal(diaMm) / 1000 > MAX_DIMENSION_M || parseDecimal(lenMm) / 1000 > MAX_DIMENSION_M) {
       skipped.push(`${noteField(name)}: motor size is beyond the numbers the simulator can handle; this motor was not loaded`);
       return;
@@ -877,22 +872,24 @@ export function parseEng(text: string, notes?: string[], units: UnitSelection = 
     const line = raw.trim();
     if (!line || line.startsWith(';')) continue;
     const tok = line.split(/\s+/);
-    if (isHeader(tok)) {
+    if (tok.length >= 7) {
       finish();
       if (++motorCount > MAX_EX_IMPORT_MOTORS) throw new Error(EX_MOTOR_COUNT_NOTE);
       header = tok;
-      // The two MASS columns get the same test as the two dimension columns.
-      // They did not, and `parseDecimal('notanum')` is NaN, so a malformed header
-      // imported a motor with propWeightG: NaN — which survives all the way to
-      // fly time and then fails there saying "thrustcurve.org publishes no
-      // loaded/propellant weight for <motor>", naming a service that had
-      // nothing to do with a file the user loaded off their own disk.
-      // parseRse refuses its equivalent ("initial mass missing or zero").
-      if (!Number.isFinite(parseDecimal(tok[4])) || !Number.isFinite(parseDecimal(tok[5]))) {
-        // Both are there: a header has seven or more tokens (isHeader).
+      const diameter = parseDecimal(tok[1]);
+      const length = parseDecimal(tok[2]);
+      if (!(Number.isFinite(diameter) && diameter > 0 && Number.isFinite(length) && length > 0)) {
+        refused = `${noteField(tok[0]!)}: diameter/length missing or not a positive number`;
+      } else if (!Number.isFinite(parseDecimal(tok[4])) || !Number.isFinite(parseDecimal(tok[5]))) {
         refused = `Propellant and total mass must be numbers in “${noteField(line, 60)}” — `
           + `read “${noteField(tok[4]!)}” and “${noteField(tok[5]!)}”.`;
       }
+      // Before any header has parsed, a line whose diameter and length are both words is prose
+      // (a README.txt in an EX folder), not a motor to skip: refuse the file as the base did.
+      if (!validHeaderSeen && !Number.isFinite(diameter) && !Number.isFinite(length)) {
+        throw new Error(`Not a RASP header line: “${noteField(line, 60)}”`);
+      }
+      if (!refused) validHeaderSeen = true;
       continue;
     }
     if (!header) throw new Error(`Not a RASP header line: “${noteField(line, 60)}”`);
@@ -945,19 +942,14 @@ export function parseEng(text: string, notes?: string[], units: UnitSelection = 
  * number, is named in `notes` and flies the model.
  */
 function rseSampleMassesKg(
-  el: XmlElement, name: string, masses: number[], keptIndices: number[], initG: number, propG: number, notes?: string[], units: UnitSelection = INITIAL_UNITS,
+  data: XmlElement[], name: string, keptIndices: number[], initG: number, propG: number, notes?: string[], units: UnitSelection = INITIAL_UNITS,
 ): number[] | undefined {
-  // Said, not just dropped: a file that turns the model off but whose points
-  // cannot fly fell back to the model with nothing to tell the user why.
-  // `masses` is read from the same <eng-data> list as the thrust points, and a
-  // point whose t or f cannot be read skips the whole motor, so the two
-  // series always line up and there is no count mismatch to report.
-  const bad = masses.findIndex((m) => !(Number.isFinite(m) && m >= 0));
-  if (bad >= 0) {
-    const points = el.querySelectorAll(':scope > data > eng-data');
-    const raws = masses.map((_, i) => points[i]?.getAttribute('m') ?? null);
+  const raws = data.map(point => point.getAttribute('m'));
+  const masses = raws.map(parseDecimal);
+  const bad = keptIndices.find(i => !(Number.isFinite(masses[i]) && masses[i]! >= 0));
+  if (bad !== undefined) {
     const raw = raws[bad]!;
-    const said = raws.every((r) => r === null) ? 'no point has an m'
+    const said = raws.every(rawMass => rawMass === null) ? 'no point has an m'
       : `point ${bad + 1} of ${masses.length} has `
         + (raw === null ? 'no m' : raw.trim() === '' ? 'a blank m' : `m=“${noteField(raw, 20)}”`);
     notes?.push(`${noteField(name)}: its per-point masses could not be used (${said}), so burn-off is spread in proportion `
@@ -970,8 +962,13 @@ function rseSampleMassesKg(
   if (propellant || near(start, initG)) {
     const low = propellant ? 0 : initG - propG;
     const high = propellant ? propG : initG;
-    if (masses.every((m) => m >= low * 0.99 && m <= high * 1.01)) {
-      const converted = masses.map((m) => {
+    const inRange = (m: number) => m >= low * 0.99 && m <= high * 1.01;
+    if (keptIndices.every(i => inRange(masses[i]!))) {
+      const kept = new Set(keptIndices);
+      const converted = masses.map((m, i) => {
+        // Keep storage aligned with the raw thrust points. Discarded masses
+        // can exceed storage limits even within the curve's 1% tolerance.
+        if (!kept.has(i)) return initG / 1000;
         const caseG = propellant ? initG - propG : 0;
         const total = m + caseG;
         return Number.isFinite(total) ? total / 1000 : m / 1000 + caseG / 1000;
@@ -1080,10 +1077,6 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
       continue;
     }
     const data = Array.from(el.querySelectorAll(':scope > data > eng-data'));
-    if (data.some(d => parseDecimal(d.getAttribute('m')) / 1000 > MAX_STATED_MASS_KG)) {
-      skipped.push(`Motor ${noteField(name)}: point mass is beyond the numbers the simulator can handle; this motor was not loaded`);
-      continue;
-    }
     if (data.length > MAX_EX_MOTOR_SAMPLES) { skipped.push(`Motor ${noteField(name)}: ${EX_SAMPLE_LIMIT_NOTE}`); continue; }
     // Every point's time and thrust, or the motor is skipped with the point
     // named. Desktop refuses the file ("Illegal motor data point encountered");
@@ -1128,10 +1121,15 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
       skipped.push(`Motor ${noteField(name)}: fewer than two distinct thrust points or no positive thrust; this motor cannot launch a rocket`);
       continue;
     }
-    noteBurnoutRepair(name, samples.reduce((end, point) => Math.max(end, point.time), 0), curve.at(-1)!.time, notes);
     const manualMass = rseManual(el, 'auto-calc-mass');
     const manualCg = rseManual(el, 'auto-calc-cg');
     const keptIndices = manualMass || manualCg ? repairSamples(samples).keptIndices : [];
+    const massPoints = manualMass ? keptIndices.map(i => data[i]!) : data;
+    if (massPoints.some(d => parseDecimal(d.getAttribute('m')) / 1000 > MAX_STATED_MASS_KG)) {
+      skipped.push(`Motor ${noteField(name)}: point mass is beyond the numbers the simulator can handle; this motor was not loaded`);
+      continue;
+    }
+    noteBurnoutRepair(name, samples.reduce((end, point) => Math.max(end, point.time), 0), curve.at(-1)!.time, notes);
     const length = numAttr('len');
     const cgXM = manualCg ? rseConstantCgM(data, keptIndices, length, name, notes) : undefined;
     // The nozzle exit, when the file states a believable one. 1,274 of the
@@ -1156,8 +1154,7 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
       propWeightG,
       delays: attr('delays').split(',').map((s) => s.trim()).filter(Boolean).join(','),
       samples,
-      sampleMassesKg: manualMass ? rseSampleMassesKg(el, name, data.map(d => parseDecimal(d.getAttribute('m'))),
-        keptIndices, totalWeightG, propWeightG, notes, units) : undefined,
+      sampleMassesKg: manualMass ? rseSampleMassesKg(data, name, keptIndices, totalWeightG, propWeightG, notes, units) : undefined,
       ...(cgXM !== undefined ? { cgXM } : {}),
       ...(exit && 'exitDiameterM' in exit ? { exitDiameterM: exit.exitDiameterM } : {}),
       source: 'rse' as const,

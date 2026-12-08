@@ -1,5 +1,5 @@
 import { noteField, noteText } from './noteField.js';
-import { highestTier, withoutLines } from './importNotes.js';
+import { groupText, highestTier, infoLine, withoutLines } from './importNotes.js';
 import { overrideFor } from './flightState.js';
 import type { MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
@@ -88,11 +88,27 @@ export function assignMotorRecords(
 export function retireLoadoutNote(prev: HeldNote | null, repairedConfig: SavedConfig): HeldNote | null {
   if (!prev) return prev;
   const refusal = repairedConfig.motorLoadoutRefusal && noteText(repairedConfig.motorLoadoutRefusal);
-  const text = prev.text.split('\n').filter(line => line !== refusal).join('\n');
-  if (!text) return null;
+  const obsolete = new Set<string>();
+  let applied: string | undefined;
+  if (refusal) {
+    obsolete.add(refusal);
+    const suffix = ` ${refusal}`;
+    const switchRefusal = prev.group?.lines.find(line => line.kind === 'I12.loadout-refused'
+      && line.text.startsWith('Flight configuration “') && line.text.endsWith(`” applied.${suffix}`));
+    if (switchRefusal) {
+      obsolete.add(switchRefusal.text);
+      applied = switchRefusal.text.slice(0, -suffix.length);
+    }
+  }
   // The group loses the same line; every other line keeps its tier.
   const group = prev.group && refusal
-    ? withoutLines(prev.group, new Set([refusal])) : prev.group;
+    ? withoutLines(prev.group, obsolete) : prev.group;
+  let text = prev.text.split('\n').filter(line => !obsolete.has(line)).join('\n');
+  if (group && applied && !group.lines.some(line => line.kind === 'config-applied' && line.text === applied)) {
+    group.lines.unshift(infoLine(applied, 'config-applied'));
+    text = groupText(group);
+  }
+  if (!text) return null;
   return { ...prev, text, ...(group ? { group } : {}),
     ...(group && prev.severity === 'warn' && highestTier(group.lines) === 'information'
       && !group.lines.some(l => l.text.startsWith('Warning: this file uses format ')) ? { severity: 'info' } : {}) };

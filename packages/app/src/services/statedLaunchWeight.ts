@@ -49,14 +49,11 @@ import { IMPULSE_PREFIX, looseDesignation, prefixWithoutSplit } from './designat
  * loaded motor's own figure. The importer uses the same figure since board
  * Tier 0 row 81 (2026-10-11): it backs out the spec its curve load returns,
  * and puts the CG at the geometric MIDPOINT only when that curve cannot load
- * (a `MOTOR_DB` row publishes no CG). Today the two agree either way, because
- * nothing in the app publishes a real motor CG: `thrustcurve.ts` synthesises
- * `cgX = length / 2` on BOTH paths, the catalogue row and the EX `.eng`/`.rse`
- * import. If a source ever supplies a measured CG — `.rse` files carry one —
- * only the fallback would differ, and the leverage is large: on MESOS's
- * booster the mass ratio a/b is 24.394/4.518 = 5.4, so 34 mm of assumed motor
- * CG moves the stage's CG override by ~7 in. A test pins the coincidence
- * (`statedLaunchWeight.test.ts`, "the motor CG both halves assume").
+ * (a `MOTOR_DB` row publishes no CG). Catalogue curves and EX sources with
+ * no usable manual CG also use the midpoint. A valid manual `.rse` CG or
+ * captured EX snapshot CG can differ. On MESOS's booster the mass ratio
+ * a/b is 24.394/4.518 = 5.4, so 34 mm of assumed motor CG moves the stage's
+ * CG override by ~7 in.
  *
  * WHY A MARK RATHER THAN A DERIVED TEST. "This mount had an unresolved motor
  * reference and its stage has a mass override" is nearly the same condition

@@ -1,5 +1,7 @@
 import { displayEcho, FILENAME_ECHO_MAX } from './filenameEcho.js';
-import { cleanNoteControls, noteField, noteText } from '../../app/src/services/noteField.js';
+import {
+  cleanNoteControls, EMOJI_SELECTOR, hasEmojiSelectorBase, noteField, noteFiller, noteShapingNeighbour, noteText,
+} from '../../app/src/services/noteField.js';
 
 /** Per-entry bound: the structured aggregate is rebuilt without a combined cut. */
 export const NOTE_ECHO_MAX = 4000;
@@ -7,9 +9,6 @@ export const NOTE_ECHO_MAX = 4000;
 export const WARNING_ECHO_MAX = 1000;
 const marker = (ch: string): string => `[U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`;
 const ignorable = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
-const visibleNeighbour = (ch: string | undefined, before?: string): ch is string => ch !== undefined
-  && (ch === '\ufe0f' && /\p{Extended_Pictographic}/u.test(before ?? '')
-    || !ignorable.test(ch) && /[\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Emoji_Modifier}]/u.test(ch));
 
 function previousPoint(text: string, end: number): number {
   const last = text.charCodeAt(end - 1), first = text.charCodeAt(end - 2);
@@ -31,11 +30,12 @@ function* visibleNotePoints(text: string, start = 0, end = text.length, rawStart
     const ch = pointAt(text, at)!;
     at += ch.length;
     const right = at < end ? pointAt(text, at) : undefined;
-    if (!ignorable.test(ch) || (ch === '\ufe0f' && /\p{Extended_Pictographic}/u.test(left ?? ''))) yield ch;
+    if (ch === EMOJI_SELECTOR) yield hasEmojiSelectorBase(left, right) ? ch : marker(ch);
+    else if (!ignorable.test(ch)) yield ch;
     else {
       // Fillers and bidi controls never supply shaping, and both neighbours must be visible.
-      const shaping = visibleNeighbour(left, before) && visibleNeighbour(right)
-        && !/\p{Bidi_Control}|\u034f|\u115f|\u1160|\u17b4|\u17b5|\u3164|\uffa0/u.test(ch)
+      const shaping = noteShapingNeighbour(left, before) && noteShapingNeighbour(right)
+        && !/\p{Bidi_Control}/u.test(ch) && !noteFiller.test(ch)
         && noteText((before ?? '') + left + ch + right).includes(ch);
       yield shaping ? ch : marker(ch);
     }

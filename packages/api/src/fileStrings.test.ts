@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { authenticatedWorker as worker } from './auth.testSupport.js';
 import * as headless from '../../app/src/headless/index.js';
@@ -6,6 +7,15 @@ import { boundWarningName, noteEcho, noteStrings, warningEcho, warningName } fro
 import * as fileStrings from './fileStrings.js';
 import * as flightRunner from '../../app/src/services/flightRunner.js';
 import { parseEng } from '../../app/src/services/exMotors.js';
+
+it('S1d-8 documents unconditional filler marking as a shared rule', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const rule = readme.split('\n').find(line => line.startsWith('The shared `noteText`/`noteField` rule'));
+  expect(rule).toMatch(/Invisible fillers .* are always marked, including beside non-ASCII text/);
+  for (const point of ['U+034F', 'U+115F', 'U+1160', 'U+17B4', 'U+17B5', 'U+3164', 'U+FFA0']) {
+    expect(rule).toContain(point);
+  }
+});
 
 it('S1d-g4 bounds an invisible quoted name after marking, retaining the warning tail', () => {
   const result = warningEcho('Check "' + '\u034f'.repeat(180) + '" — tail');
@@ -146,6 +156,29 @@ const post = (route: string, filename: string, body: Uint8Array) => worker.fetch
   new Request(`http://local${route}?filename=${encodeURIComponent(filename)}`, { method: 'POST', body: new Uint8Array(body).buffer }), undefined, ctx);
 const LONG = 'L'.repeat(5000) + '\u202e';
 const points = (text: string) => Array.from(text).length;
+
+it.each([
+  ['é\u034fé', 'é[U+034F]é'],
+  ['Fusée\u3164', 'Fusée[U+3164]'],
+  ['é\u034f\ufe0fé', 'é[U+034F][U+FE0F]é'],
+  ['é\ufe0f', 'é[U+FE0F]'],
+  ['é\ufe0fé', 'é[U+FE0F]é'],
+  ['1\ufe0f\u20e3', '1\ufe0f\u20e3'],
+])('S1d-8 projects non-ASCII names the same way as app notes %j', (name, shown) => {
+  expect(noteField(name)).toBe(shown);
+  expect(noteEcho(name)).toBe(shown);
+  expect(warningName(name)).toBe(shown);
+  expect(warningEcho(`Part “${name}”`)).toBe(`Part “${shown}”`);
+});
+
+it('S1d-8 uses raw neighbours when a control separates the emoji from its selector', () => {
+  const name = '\u2764\n\ufe0f';
+  const shown = '\u2764[U+FE0F]';
+  expect(noteField(name)).toBe(shown);
+  expect(noteEcho(name)).toBe(shown);
+  expect(warningEcho(`Part “${name}”`)).toBe(`Part “${shown}”`);
+  expect(warningName(name)).toBe('\u2764?[U+FE0F]');
+});
 
 it.each(['\u034f', '\ufe0f', '\u200b'])('marks invisible file names in structured note fields (%s)', ch => {
   const result = noteStrings({ part: `C6${ch}`, configuration: `${ch}C6` });

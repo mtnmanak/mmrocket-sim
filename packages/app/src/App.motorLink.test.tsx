@@ -20,6 +20,7 @@ vi.mock('react', async original => {
 import { createRoot, type Root } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { readFileSync } from 'node:fs';
+import type { RocketTree } from '@online-openrocket/engine';
 import { App } from './App.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
 import { getCatalogue, MOTOR_DB_DATE } from './services/motorDb.js';
@@ -265,6 +266,23 @@ it('round8 malformed cautions survive a refusal', async () => {
   expect(host.textContent).toContain("configuration's motor loadout was refused");
   expect(loadMotorForMount).not.toHaveBeenCalled();
   expect(vi.mocked(applyImportPlan).mock.calls.at(-1)![0].snapshot.mountMotors).toEqual({});
+});
+it('S13a-10-4 keeps both no-flight notes on a mountless link with an active refusal', async () => {
+  const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [{ type: 'bodytube', id: 'b', length: 0.3, radius: 0.02 }] }] };
+  const fragment = await encodeShareFragment(exportOrk({ name: 'No mounts', tree,
+    configs: [{ id: 'refused', name: 'Refused', isDefault: true, motors: {}, motorLoadoutRefusal: 'Refused loadout' }], activeConfigId: 'refused' }));
+  const unknown = '000000000000000000000000';
+  await open(`&motor=${unknown}&delay=bad`, fragment); await settle();
+  const notes = vi.mocked(applyImportPlan).mock.calls.at(-1)![0].note.group.lines;
+  expect(notes.map(note => note.text)).toEqual(expect.arrayContaining([
+    expect.stringContaining('no motor mount'),
+    expect.stringContaining(`motor ID “${unknown}”, which this app's motor list (dated ${MOTOR_DB_DATE})`),
+    expect.stringContaining("configuration's motor loadout was refused"),
+  ]));
+  expect(notes.filter(note => note.text.includes('was ignored'))).toMatchObject([{ tier: 'caution' }]);
+  expect(notes.some(note => note.text.includes('pick one on Motors & Configuration'))).toBe(false);
+  expect(loadMotorForMount).not.toHaveBeenCalled();
+  expect(runs()).toHaveLength(0);
 });
 it('round8 curve failures retain malformed parameter cautions', async () => {
   vi.mocked(loadMotorForMount).mockRejectedValueOnce(new Error('curve failed'));

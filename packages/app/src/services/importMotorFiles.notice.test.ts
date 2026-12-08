@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from 'vitest';
 import * as library from './exMotors.js';
+import { EX_MOTOR_COUNT_NOTE, MAX_EX_IMPORT_MOTORS } from './exMotorLimits.js';
 import { importMotorFiles } from './importMotorFiles.js';
 
 const legacyCurve = (delay: string) => `R99 29 100 ${delay} 0.05 0.1 Maker\n0 0\n0.5 20\n1.6 0\n`;
@@ -8,6 +9,19 @@ const rseCurve = (points: string, manualMass = false, delay = '0') => `<engine-d
   <engine code="R99" mfg="Maker" dia="29" len="100" delays="${delay}" initWt="100" propWt="50"
     auto-calc-mass="${manualMass ? '0' : '1'}"><data>${points}</data></engine>
 </engine-list></engine-database>`;
+
+it('S13a-9-9 skips a file that crosses the motor limit and takes a later file that fits', async () => {
+  const file = (name: string, count: number) =>
+    new File([legacyCurve('P').replace('R99', name).repeat(count)], `${name}.eng`);
+  localStorage.clear();
+  try {
+    const result = await importMotorFiles([file('C-Later', 2), file('B-Skipped', 4), file('A-First', MAX_EX_IMPORT_MOTORS - 2)]);
+    expect(result.parsed).toHaveLength(MAX_EX_IMPORT_MOTORS);
+    expect(result.parsed.slice(-2).map(motor => motor.designation)).toEqual(['C-Later', 'C-Later']);
+    expect(result.write?.imported).toEqual(['A-First', 'C-Later']);
+    expect(result.error).toContain(`B-Skipped.eng: ${EX_MOTOR_COUNT_NOTE}`);
+  } finally { localStorage.clear(); }
+});
 
 it('R4 tiers only the displayed notice when recovery text is in the error', async () => {
   const spy = vi.spyOn(library, 'addExMotors').mockReturnValueOnce({

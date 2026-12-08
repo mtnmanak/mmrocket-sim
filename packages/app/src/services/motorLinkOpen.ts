@@ -24,7 +24,8 @@ export const motorLinkLoadFailure = (motor: TcMotor, delay: number, autoDelay = 
   `The link's motor “${noteField(motorLabel(motor, delay, { autoDelay }))}” could not be loaded. The design is open; no flight was run.`;
 
 const copy = {
-  unknown: (id: string, date: string) => `The link asked for motor ID “${noteField(id)}”, which this app's motor list (dated ${noteField(date)}) does not have. No motor was loaded from the link — pick one on Motors & Configuration.`,
+  unknown: (id: string, date: string, hasMount: boolean) => `The link asked for motor ID “${noteField(id)}”, which this app's motor list (dated ${noteField(date)}) does not have. No motor was loaded from the link`
+    + (hasMount ? ' — pick one on Motors & Configuration.' : '.'),
   noMount: 'This design has no motor mount, so the motor in the link could not be loaded.',
   others: (stage: string, n: number) => `The link set only the ${stage} motor. ${n} other motor mount(s) are empty — add motors on the Motors tab.`,
 };
@@ -39,10 +40,10 @@ export function planMotorLink(input: {
   const notes: LinkNote[] = params.problems.map(text => ({ tier: 'information', text }));
   if (params.motorId === null) return { kind: 'no-flight', notes };
   const mountId = launchMountOf(tree, input.mountIds);
-  if (mountId === null) return { kind: 'no-flight', notes: [...notes, { tier: 'information', text: copy.noMount }] };
   const motor = input.catalogue.find(m => m.motorId === params.motorId);
-  if (!motor) return { kind: 'no-flight', notes: [...notes,
-    { tier: 'information', text: copy.unknown(params.motorId ?? '', input.catalogueDate) }] };
+  if (mountId === null) notes.push({ tier: 'information', text: copy.noMount });
+  if (!motor) notes.push({ tier: 'information', text: copy.unknown(params.motorId, input.catalogueDate, mountId !== null) });
+  if (mountId === null || !motor) return { kind: 'no-flight', notes };
   const delay = chooseLinkDelay(motor, params.delayHint);
   const autoDelay = delayOptions(motor).length === 0;
   const requested = params.delayHint === 'plugged' ? Infinity : params.delayHint;

@@ -8,6 +8,17 @@ it.each(['\u3164', '\u034f'])('S1d-g4 exposes an otherwise invisible name %s', c
   expect(noteText(`Loaded “${ch}”`)).toBe(`Loaded “${mark}”`);
 });
 
+it.each([
+  ['é\u034fé', 'é[U+034F]é'],
+  ['Fusée\u3164', 'Fusée[U+3164]'],
+  ['é\u034f\ufe0fé', 'é[U+034F][U+FE0F]é'],
+  ['é\ufe0f', 'é[U+FE0F]'],
+  ['\u2764\n\ufe0f', '\u2764[U+FE0F]'],
+])('S1d-8 exposes invisible characters in non-ASCII names %j', (name, shown) => {
+  expect(noteField(name)).toBe(shown);
+  expect(noteText(`Loaded “${name}”`)).toBe(`Loaded “${shown}”`);
+});
+
 it('cleans the same unsafe set as API notes before file spans acquire note separators', () => {
   const unsafe = [...Array.from({ length: 32 }, (_, i) => i), ...Array.from({ length: 33 }, (_, i) => i + 0x7f),
     0x061c, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0xd800, 0xdfff];
