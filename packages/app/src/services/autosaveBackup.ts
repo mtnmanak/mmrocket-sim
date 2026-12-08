@@ -77,16 +77,22 @@ function motorSet(
   });
 }
 
-/** The stored session as an .ork document. Throws whatever the writer throws. */
-export function autosaveToOrk(s: SessionState): { xml: string; notes: string[]; reopenable: boolean } {
-  const stamped = s.flownAutoDelayHardwareKey === autoDelayHardwareKey(s);
+/** Before stamps existed, unweighed tables already qualified their delays. */
+export function verifiedAutosaveDelays(s: SessionState): SessionState['flownAutoDelays'] {
+  if (!s.flownAutoDelays) return undefined;
+  if (s.flownAutoDelayHardwareKey !== undefined) {
+    return s.flownAutoDelayHardwareKey === autoDelayHardwareKey(s) ? s.flownAutoDelays : undefined;
+  }
   const weighed = [s.mountMotors, ...s.savedConfigs?.map(c => c.motors) ?? [],
     s.unmatchedRefs, ...s.savedConfigs?.map(c => c.unmatchedRefs) ?? []]
     .some(records => Object.values(records ?? {}).some(m => (m.padMassKg ?? 0) > 0));
-  // Before stamps existed, unweighed tables already qualified their delays.
-  if (!stamped && (s.flownAutoDelayHardwareKey !== undefined || weighed)) {
-    s = { ...s, flownAutoDelays: undefined };
-  }
+  return weighed ? undefined : s.flownAutoDelays;
+}
+
+/** The stored session as an .ork document. Throws whatever the writer throws. */
+export function autosaveToOrk(s: SessionState): { xml: string; notes: string[]; reopenable: boolean } {
+  const flownAutoDelays = verifiedAutosaveDelays(s);
+  if (flownAutoDelays !== s.flownAutoDelays) s = { ...s, flownAutoDelays };
   // A negative delay clamped on restore (I11) loses nothing: the .ork carries the
   // clamped 0 s and the caution travels with the file. Any other repair keeps the
   // raw autosave (integration review, 1 Nov 2026: M4's clamp × M2's recovery notes).

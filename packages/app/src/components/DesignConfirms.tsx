@@ -11,6 +11,7 @@ import { Modal } from './Modal.js';
 import { useDialogQueue } from './useDialog.js';
 
 interface DesignConfirmsProps {
+  lateOpen?: ((accepted: boolean) => void) | null;
   visibleQuestion?: { current: string | null };
   tree: RocketTree;
   unprotected?: boolean;
@@ -57,7 +58,7 @@ interface DesignConfirmsProps {
  */
 export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossDialog, saveLossy, confirmNew, setConfirmNew,
   replaceLoss, startNewDesign, onSaveOrk, nozzleSaveTitle, pendingOpen, setPendingOpen, prepareOpenOrk, shareOffer, setShareOffer,
-  applyImported, shroudPrompt, setShroudPrompt, hasOpenMotorQuestion, onConvertShrouds, preservedAutosave, cancelShareOffer, visibleQuestion, children }: DesignConfirmsProps) {
+  applyImported, shroudPrompt, setShroudPrompt, hasOpenMotorQuestion, onConvertShrouds, preservedAutosave, cancelShareOffer, visibleQuestion, lateOpen, children }: DesignConfirmsProps) {
   const openPrompt = useRef(pendingOpen);
   useEffect(() => {
     openPrompt.current = pendingOpen;
@@ -71,14 +72,32 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
   // shared dialog stack, including dialogs outside this design-question queue.
   const { ref: queueRef, blocked } = useDialogQueue();
   const activeQuestion = useRef<string | null>(null);
-  const questions = [preservedAutosave && 'autosave', lossDialog && 'loss', confirmNew && 'new',
+  const questions = [preservedAutosave && 'autosave', lateOpen && 'late-open', lossDialog && 'loss', confirmNew && 'new',
     pendingOpen && 'open', shareOffer && 'link', hasOpenMotorQuestion && 'motor', shroudPrompt && 'shroud'].filter(Boolean);
-  const question = blocked ? null : questions.find(q => q === activeQuestion.current) ?? questions[0] ?? null;
+  // A late open interrupts a newer file's Unsaved changes prompt, as the native
+  // confirm it replaced did: the older open decides first, and the newer file is
+  // then retired with its own notice, never raced. Other questions (New, autosave)
+  // keep the focus; the late open waits behind them (AS2).
+  const question = blocked ? null : lateOpen && activeQuestion.current === 'open' ? 'late-open'
+    : questions.find(q => q === activeQuestion.current) ?? questions[0] ?? null;
   useEffect(() => {
     activeQuestion.current = question as string | null;
     if (visibleQuestion) visibleQuestion.current = activeQuestion.current;
   }, [question, visibleQuestion]);
   return <div ref={queueRef} style={{ display: 'contents' }}>
+      {lateOpen && question === 'late-open' && (
+        <Modal label="Replace the current design" onClose={() => lateOpen(false)}>
+          <h2>Replace the current design?</h2>
+          <Note tier="caution">
+            The current design changed while the other design was opening. Continuing replaces the current design
+            and clears its undo history.
+          </Note>
+          <div className="modal-actions">
+            <button className="file-btn modal-danger" onClick={() => lateOpen(true)}>Continue opening</button>
+            <button className="file-btn" onClick={() => lateOpen(false)}>Keep my design</button>
+          </div>
+        </Modal>
+      )}
       {preservedAutosave && question === 'autosave' && (
         <Modal label="Replace the autosaved design" onClose={preservedAutosave.onCancel}>
           <h2>Replace the autosaved design?</h2>

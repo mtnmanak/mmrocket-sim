@@ -24,6 +24,17 @@ const treeWith = (node: ComponentNode): RocketTree => ({
 
 const classicModel = { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false } as const;
 
+it.each(['two mounts', 'three recovery devices'])('S13a-9-4 requires new series for a v0.217 flight with %s', kind => {
+  const installed = [['a', motor], ['b', motor]] as const;
+  const tree = treeWith({ type: 'bodytube', children: kind === 'two mounts'
+    ? ['a', 'b'].map(id => ({ id, type: 'innertube', motorMount: true }))
+    : [0.1, 0.2, 0.3].map(diameter => ({ type: 'parachute', diameter })) });
+  const key = { ...classicModel, physicsRevisions: physicsRevisionsFor(tree, kind === 'two mounts' ? installed : []) };
+  const old = { physicsRevision: 'geopotential-isa-v7', exportContext: { appVersion: '0.217' } } as SimRun;
+  expect(physicsChangeLabels(physicsRevisionsMissed(old, key))).toContain('the motor and recovery ordering physics');
+  expect(physicsRevisionsMissed({ ...old, exportContext: { ...old.exportContext!, appVersion: '0.218' } }, key)).toEqual([]);
+});
+
 it.each([undefined, 'recovery-radial-mass-v6'])('judges atmosphere provenance on both flown and current model: %s', physicsRevision => {
   const key = designMatchKeyOf({ physicsKey: 'same', assigned: [['mount', motor]], hardwareDeltaKg: 0,
     launch: DEFAULT_CONDITIONS, aeroMode: 'classic', effectiveKbf: true, autoSupersonic: false,

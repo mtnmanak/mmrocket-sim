@@ -45,6 +45,17 @@ describe('K1 matching recovery evidence', () => {
     expect(matchingRecoveryEvents([stored], { ...current, effectiveKbf: false }, () => undefined)).toBeUndefined();
     expect(matchingRecoveryEvents([stored], { ...current, conditionsKey: 'changed' }, () => undefined)).toBeUndefined();
   });
+  it('S13a-9-4 keeps recorded separation and burnout from a two-mount v0.217 flight', () => {
+    const installed: [string, ReturnType<typeof testMotor>][] = [['m', testMotor()], ['booster-mount', testMotor()]];
+    const current = { ...key, delayMounts: delayMountsOf(installed), physicsRevisions: ['motor-recovery-order-v7a'] };
+    const stored = run({ physicsRevision: 'geopotential-isa-v7',
+      exportContext: { appVersion: '0.217', launch: DEFAULT_CONDITIONS, weather: null },
+      delayResolution: testResolution(installed, [5, 5]),
+      recoveryEvents: [{ type: 'BURNOUT', time: 2, motorMountId: 'booster-mount' },
+        { type: 'STAGE_SEPARATION', time: 2, sourceId: 'booster' }, { type: 'BURNOUT', time: 4, motorMountId: 'm' }],
+    });
+    expect(matchingRecoveryEvents([stored], current, () => undefined)).toEqual(stored.recoveryEvents);
+  });
   it('uses the newest matching configuration and refuses stale evidence', () => {
     const current = run();
     const stale = run({ id: 'stale', when: 3, designKey: 'other-config' });

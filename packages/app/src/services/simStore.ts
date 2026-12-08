@@ -18,7 +18,7 @@ import { batchLoadoutText, batchOtherMountsText, candidateDelayText, completeFli
 import { noteField, noteText } from './noteField.js';
 import { guideExitValueSources } from './guideExitValues.js';
 import { boundedOrkRunId } from './orkSummaryRunId.js';
-import { backUpUnreadableStore, hasUnreadableBackup, unreadableBackupCount, unreadableBackupKey } from './storeBackup.js';
+import { unreadableStoreBackupResult, hasUnreadableBackup, unreadableBackupCount, unreadableBackupKey } from './storeBackup.js';
 
 /**
  * Persisted simulation-run history (localStorage). the owner's flight-day flow:
@@ -64,12 +64,14 @@ function checkHistoryBackup(unreadableRaw?: string): void {
 }
 
 /** Retain the original bytes before changing the live key. Keep any earlier backup. */
-function backUpUnreadableHistory(): void {
+function backUpUnreadableHistory(): PersistFailure {
   const raw = localStorage.getItem(KEY);
   if (raw !== null && parseRunArray(raw) === null) {
-    if (!backUpUnreadableStore(KEY, raw)) throw new Error('The unreadable run history could not be backed up.');
+    const backup = unreadableStoreBackupResult(KEY, raw);
+    if (backup !== 'backed-up') return backup;
   }
   checkHistoryBackup();
+  return null;
 }
 export const MAX_RUNS = 500;
 
@@ -278,7 +280,8 @@ export function loadRuns(): SimRun[] {
 // Every mutation goes through addRun/addRuns/appendImportedRuns/deleteRun/restoreRun/clearRuns
 // synchronously, so a getter the caller checks after each mutation is enough —
 // no subscription machinery in a plain module.
-let lastPersistFailed = false;
+type PersistFailure = 'slots-full' | 'storage' | null;
+let lastPersistFailure: PersistFailure = null;
 // What the MAX_RUNS cap cut from the latest mutation — same getter pattern,
 // same funnel. Separate ordinary oldest-row eviction, unsaved batch additions,
 // and Undo's oldest-other-row eviction when protecting a conflicting pair.
@@ -296,7 +299,11 @@ export function runsEvictedForUndoByLastWrite(): number {
  * what localStorage still holds, not what the caller asked to save.
  */
 export function persistFailed(): boolean {
-  return lastPersistFailed;
+  return lastPersistFailure !== null;
+}
+
+export function runHistoryWriteFailure(): PersistFailure {
+  return lastPersistFailure;
 }
 
 /**
@@ -357,7 +364,8 @@ function persist(runs: SimRun[], fresh = 0, undoPair?: ReadonlySet<string>): Sim
   lastUnsaved = 0;
   lastUndoEvicted = 0;
   try {
-    backUpUnreadableHistory();
+    lastPersistFailure = backUpUnreadableHistory();
+    if (lastPersistFailure) return loadRuns();
     // JSON has no Infinity — JSON.stringify(Infinity) is null, which silently
     // corrupted stored plugged runs. Round-trip it as a string instead.
     localStorage.setItem(KEY, JSON.stringify(kept, (_k, v) =>
@@ -366,10 +374,10 @@ function persist(runs: SimRun[], fresh = 0, undoPair?: ReadonlySet<string>): Sim
     // Quota: setItem wrote NOTHING. Returning `kept` here showed runs in the
     // Saved-simulations table that vanished on reload — return the stored
     // truth instead, and flag it so the UI can say so.
-    lastPersistFailed = true;
+    lastPersistFailure = 'storage';
     return loadRuns();
   }
-  lastPersistFailed = false;
+  lastPersistFailure = null;
   lastUnsaved = Math.max(0, fresh - MAX_RUNS);
   lastEvicted = runs.length - kept.length - lastUnsaved;
   if (undoPair) {
@@ -415,7 +423,7 @@ warningMergeBudget: WarningMergeBudget = createWarningMergeBudget()): SimRun[] {
   });
   const additions = newRuns.slice(0, Math.max(0, MAX_RUNS - existing.length));
   if (!additions.length && !changed) {
-    lastPersistFailed = false;
+    lastPersistFailure = null;
     lastEvicted = 0;
     lastUnsaved = 0;
     lastUndoEvicted = 0;
@@ -452,7 +460,7 @@ export function restoreRun(run: SimRun, beforeId: string | null): SimRun[] {
       list[same] = { ...existing, simWarnings };
       return persist(list);
     }
-    lastPersistFailed = false;
+    lastPersistFailure = null;
     lastEvicted = 0;
     lastUnsaved = 0;
     lastUndoEvicted = 0;
@@ -487,13 +495,12 @@ export function clearRuns(): SimRun[] {
   lastUnsaved = 0;
   lastUndoEvicted = 0;
   try {
-    backUpUnreadableHistory();
-    localStorage.removeItem(KEY);
-    lastPersistFailed = false;
+    lastPersistFailure = backUpUnreadableHistory();
+    if (!lastPersistFailure) localStorage.removeItem(KEY);
   } catch {
     // Storage inaccessible outright (blocked site data) — not a quota case;
     // whatever is stored is still there and will be back on reload.
-    lastPersistFailed = true;
+    lastPersistFailure = 'storage';
   }
   return loadRuns();
 }

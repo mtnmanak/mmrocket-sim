@@ -12,6 +12,7 @@ import { applyProposal, beforeOf, carrySigmaEstimate, withSigmaEstimate, type We
 import { kernelWindProfile } from './services/windProfile.js';
 import { ymdInZone } from './services/openMeteo.js';
 import { APP_VERSION } from './version.js';
+import * as weatherDialog from './components/WeatherDialog.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -100,10 +101,96 @@ afterEach(async () => {
   }
   mounted = [];
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   window.history.replaceState(null, '', window.location.pathname);
 });
 
 describe('applied weather across a reload and an open', () => {
+  it.each([false, true])('S7d-2 Undo restores the earlier air source (overwrites air %s)', async replacesAir => {
+    const first: WeatherSnapshot = { ...SNAP, endpoint: 'archive' };
+    localStorage.setItem(SESSION_KEY, JSON.stringify({
+      tree: { name: 'Mine', components: [] }, launch: APPLIED, weather: first, appVersion: APP_VERSION, savedAt: Date.now(),
+    }));
+    const realDialog = weatherDialog.WeatherDialog;
+    let apply: Parameters<typeof realDialog>[0]['onApply'] | undefined;
+    vi.spyOn(weatherDialog, 'WeatherDialog').mockImplementation(props => {
+      apply = props.onApply;
+      return realDialog(props);
+    });
+    let host = await mountApp();
+    await act(async () => host.querySelector<HTMLButtonElement>('.weather-btn')!.click());
+    const patch = { launchAltitudeM: 1500, ...(replacesAir ? { temperatureC: 25, pressureHPa: 850 } : {}) };
+    const second: WeatherSnapshot = { ...SNAP, place: { ...SNAP.place, label: 'Place B' },
+      forAltitudeM: 1500, validUnix: SNAP.validUnix + 86400, retrievedAt: '2026-12-08T09:00:00.000Z',
+      applied: patch, before: beforeOf(APPLIED, patch) };
+    await act(async () => apply!(patch, second));
+    expect(host.querySelector('[data-weather="status"]')?.textContent).toContain('Forecast for Place B');
+    if (replacesAir) {
+      const altitude = labelledBox(host, 'Site altitude')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(altitude, '6000');
+        altitude.dispatchEvent(new Event('input', { bubbles: true }));
+        altitude.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+      });
+      window.dispatchEvent(new Event('pagehide'));
+      expect(stored()!.launch.launchAltitudeM).not.toBe(patch.launchAltitudeM);
+      const previous = mounted.pop()!;
+      await act(async () => previous.root.unmount());
+      previous.host.remove();
+      host = await mountApp();
+    }
+    const undo = [...host.querySelectorAll<HTMLButtonElement>('[data-weather="strip"] button')].find(b => b.textContent === 'Undo')!;
+    await act(async () => undo.click());
+    const status = host.querySelector('[data-weather="status"]')?.textContent;
+    expect(status).toContain('ERA5 reanalysis for Gerlach');
+    expect(status).not.toContain('Place B');
+    expect(host.querySelector('[data-weather="stale"]') !== null).toBe(replacesAir);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(stored()?.weather).toMatchObject({ place: first.place, validUnix: first.validUnix, retrievedAt: first.retrievedAt });
+    expect(stored()?.launch).toMatchObject({ temperatureC: APPLIED.temperatureC, pressureHPa: APPLIED.pressureHPa });
+    const fly = [...host.querySelectorAll<HTMLButtonElement>('.workspace-tabs button')].find(b => b.textContent?.trim() === 'Fly')!;
+    await act(async () => fly.click());
+    expect(host.querySelector('.fly-weather')?.textContent).toContain('Weather for Gerlach');
+  });
+
+  it.each(['Fly', 'Undo'] as const)('S7d-2 keeps the retained-air warning on %s after a second Apply', async surface => {
+    const realDialog = weatherDialog.WeatherDialog;
+    let apply: Parameters<typeof realDialog>[0]['onApply'] | undefined;
+    vi.spyOn(weatherDialog, 'WeatherDialog').mockImplementation(props => {
+      apply = props.onApply;
+      return realDialog(props);
+    });
+    const host = await mountApp();
+    const workspace = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.workspace-tabs button')]
+      .find(b => b.textContent?.trim() === label)!;
+    if (surface === 'Fly') await act(async () => workspace('Fly').click());
+    await act(async () => host.querySelector<HTMLButtonElement>('.weather-btn')!.click());
+    const patch = { launchAltitudeM: 1524 };
+    await act(async () => apply!(patch, { ...SNAP, forAltitudeM: patch.launchAltitudeM, applied: patch, before: beforeOf(APPLIED, patch) }));
+    const warning = 'The launch still uses weather values for a previous altitude.';
+    if (surface === 'Fly') {
+      expect(host.querySelector('.fly-weather')?.textContent).toContain(warning);
+    } else {
+      const stale = () => host.querySelector('[data-weather="stale"]')?.textContent;
+      expect(stale()).toContain(warning);
+      const altitude = labelledBox(host, 'Site altitude')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(altitude, '6000');
+        altitude.dispatchEvent(new Event('input', { bubbles: true }));
+        altitude.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+      });
+      window.dispatchEvent(new Event('pagehide'));
+      const editedAltitude = stored()!.launch.launchAltitudeM;
+      expect(editedAltitude).not.toBe(patch.launchAltitudeM);
+      const undo = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Undo')!;
+      await act(async () => undo.click());
+      expect(stale()).toContain(warning);
+      expect(host.contains(undo)).toBe(false);
+      window.dispatchEvent(new Event('pagehide'));
+      expect(stored()!.launch).toMatchObject({ launchAltitudeM: editedAltitude, temperatureC: APPLIED.temperatureC, pressureHPa: APPLIED.pressureHPa });
+    }
+  });
+
   it('S3b-1 closes the weather dialog when a held file open replaces the document', async () => {
     const xml = exportOrk({
       name: 'Replacement',

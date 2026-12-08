@@ -519,6 +519,40 @@ it.each(['closing', 'another export', 'another sweep'])('O2 forwards a Batch fal
   }
 });
 
+it('W2-s forwards both pending CSV and XLSX fallback receipts when Batch closes', async () => {
+  sweep.mockResolvedValue({ rows: [row('a', 'Acme E20', 300)], stopped: false });
+  mount();
+  await start();
+  const actual = await vi.importActual<typeof import('../services/saveFile.js')>('../services/saveFile.js');
+  vi.mocked(downloadBlob).mockImplementationOnce(actual.downloadBlob).mockImplementationOnce(actual.downloadBlob);
+  const outside = vi.fn();
+  const unsubscribe = onExportDownloadFallback(() => outside);
+  const writes: ((reason: Error) => void)[] = [];
+  vi.stubGlobal('isSecureContext', true);
+  vi.stubGlobal('showSaveFilePicker', vi.fn(async ({ suggestedName }: { suggestedName: string }) => ({
+    name: suggestedName, createWritable: async () => ({
+      write: () => new Promise<void>((_resolve, reject) => { writes.push(reject); }),
+      close: async () => {},
+    }),
+  })));
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    for (const format of ['CSV', 'XLSX']) {
+      await act(async () => buttons().find(b => b.textContent?.includes(format))!.click());
+    }
+    expect(writes).toHaveLength(2);
+    act(() => root.render(null));
+    await act(async () => { for (const reject of writes) reject(new Error('disk full')); });
+    expect(download).toHaveBeenCalledTimes(2);
+    expect(outside.mock.calls.flat()).toEqual([
+      expect.stringMatching(/disk full.*\.csv/), expect.stringMatching(/disk full.*\.xlsx/),
+    ]);
+  } finally {
+    unsubscribe();
+    download.mockRestore();
+  }
+});
+
 it('141 opens the saved combination object and closes on the top saved row in table order', async () => {
   const low = row('low', 'Low', 200), top = { ...row('top', '2× A + 2× B', 400), combo: true };
   const rejected = row('rejected', 'Too low', 1);
@@ -563,7 +597,7 @@ it('S3a-g7 / 141 makes results scrollable and opens the top saved row in table o
   expect(opened[0]).toBe(saved[0]!.find(run => run.id === 'top'));
 });
 
-it.each(['before', 'stopped', 'empty', 'quota', 'overflow', 'running', 'escape', 'backdrop'] as const)(
+it.each(['before', 'stopped', 'empty', 'quota', 'slots-full', 'overflow', 'running', 'escape', 'backdrop'] as const)(
   '141 close/open handles %s without selecting an unsaved or unfinished run', async mode => {
     const rows = mode === 'overflow' ? Array.from({ length: 501 }, (_, i) => row(`r${i}`, `Motor ${i}`, i + 100))
       : mode === 'empty' ? [] : [row('saved', 'Saved', 200)];
@@ -576,6 +610,11 @@ it.each(['before', 'stopped', 'empty', 'quota', 'overflow', 'running', 'escape',
           original.setItem(key, value);
         },
       });
+    }
+    if (mode === 'slots-full') {
+      const key = 'online-openrocket.sim-runs.v1';
+      localStorage.setItem(key, '{damaged');
+      for (const suffix of ['', '.2', '.3']) localStorage.setItem(`${key}.unreadable-backup${suffix}`, `{earlier${suffix}`);
     }
     if (mode === 'running') sweep.mockImplementation((_input, hooks) => new Promise(resolve => {
       hooks.onRows?.(rows);
@@ -598,6 +637,10 @@ it.each(['before', 'stopped', 'empty', 'quota', 'overflow', 'running', 'escape',
       const caution = host.querySelector('.batch-retention');
       expect(caution?.textContent).toContain('Browser storage refused the save for 1 accepted run.');
       expect(caution?.textContent).toContain('download one before closing');
+    }
+    if (mode === 'slots-full') {
+      expect(host.querySelector('.batch-retention')?.textContent).toContain('All three run history recovery slots are occupied.');
+      expect(host.querySelector('.batch-retention')?.textContent).toContain('download one before closing');
     }
     if (mode === 'escape') act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     else if (mode === 'backdrop') {

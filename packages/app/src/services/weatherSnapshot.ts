@@ -29,6 +29,10 @@ export const APPLY_KEYS = [
   'temperatureC', 'pressureHPa', 'windAverage', 'launchAltitudeM', 'latitudeDeg', 'longitudeDeg',
 ] as const;
 export type ApplyKey = (typeof APPLY_KEYS)[number];
+const AIR_KEYS = ['temperatureC', 'pressureHPa'] as const;
+type AirKey = (typeof AIR_KEYS)[number];
+type AirOrigin = { value: number; forAltitudeM: number; endpoint: Endpoint; source?: WeatherSource };
+type AirReadings = Partial<Record<AirKey, AirOrigin>>;
 
 /** One Apply's write: ticked scalar fields and the optional profile. Empty levels clear it. */
 export type WeatherPatch = Partial<Record<ApplyKey, number>> & WindProfileConditions;
@@ -46,7 +50,7 @@ interface SigmaEstimateOrigin {
   windGustMs: number;
 }
 
-export interface WeatherSnapshot {
+interface WeatherSource {
   v: 1;
   provider: 'open-meteo';
   endpoint: Endpoint;
@@ -80,6 +84,9 @@ export interface WeatherSnapshot {
     windGustMs: number | null;
     windFromDeg: number | null;
   };
+}
+
+export interface WeatherSnapshot extends WeatherSource {
   /** What Apply wrote. Never σ. */
   applied: WeatherPatch;
   /**
@@ -88,6 +95,10 @@ export interface WeatherSnapshot {
    * restores the absence, not a null.
    */
   before: Partial<Record<ApplyKey, number | null>> & WindProfileConditions;
+  /** Earlier Apply values that this Apply left in place. */
+  retainedAir?: AirReadings;
+  /** Earlier Apply values this Apply replaced and Undo may restore. */
+  beforeAir?: AirReadings;
   /**
    * Wind gusts σ as the GUST CHIP wrote it from this record, and what σ held
    * just before that click — absent until the chip is clicked. Apply never
@@ -221,26 +232,69 @@ export function carrySigmaEstimate(prev: WeatherSnapshot | null, next: WeatherSn
   return { ...next, sigmaEstimate: est };
 }
 
+function airOrigin(snap: WeatherSnapshot, key: AirKey): AirOrigin | undefined {
+  const value = snap.applied[key];
+  return value === undefined ? snap.retainedAir?.[key]
+    : { value, forAltitudeM: snap.forAltitudeM, endpoint: snap.endpoint };
+}
+
+export function carryWeatherProvenance(prev: WeatherSnapshot | null, next: WeatherSnapshot,
+    launch: Pick<LaunchConditions, 'windStdDev' | AirKey>): WeatherSnapshot {
+  const receipt = carrySigmaEstimate(prev, next, launch);
+  if (!prev) return receipt;
+  const { applied, before: _before, retainedAir: _retainedAir, beforeAir: _beforeAir, sigmaEstimate: _sigmaEstimate, ...source } = prev;
+  const retainedAir: AirReadings = {};
+  const beforeAir: AirReadings = {};
+  for (const key of AIR_KEYS) {
+    const origin = airOrigin(prev, key);
+    if (!origin || !sameValue(launch[key], origin.value)) continue;
+    const origins = next.applied[key] === undefined ? retainedAir : beforeAir;
+    origins[key] = applied[key] === undefined ? origin : { ...origin, source };
+  }
+  return { ...receipt,
+    ...(Object.keys(retainedAir).length > 0 ? { retainedAir } : {}),
+    ...(Object.keys(beforeAir).length > 0 ? { beforeAir } : {}),
+  };
+}
+
+/** Undo consumes its receipt, but earlier weather still in use keeps its origin. */
+export function weatherAfterUndo(launch: LaunchConditions, snap: WeatherSnapshot): WeatherSnapshot | null {
+  const restored = undoApply(launch, snap);
+  const retainedAir: AirReadings = {};
+  let source: WeatherSource | undefined;
+  for (const key of AIR_KEYS) {
+    const origin = snap.applied[key] === undefined ? snap.retainedAir?.[key]
+      : sameValue(launch[key], snap.applied[key]) ? snap.beforeAir?.[key] : undefined;
+    if (!origin || !sameValue(restored[key], origin.value)) continue;
+    retainedAir[key] = origin;
+    if (origin.source && (!source || origin.source.retrievedAt > source.retrievedAt)) source = origin.source;
+  }
+  return source ? { ...source, applied: {}, before: {}, retainedAir } : null;
+}
+
 /**
  * The applied temperature and pressure belong to one site altitude; this says
  * when the Site altitude has moved away from it while either still holds its
  * applied value — they are then that altitude's air flown at another pad.
  * Null when there is nothing to say.
  */
-export function staleness(launch: LaunchConditions, snap: WeatherSnapshot): { forAltitudeM: number; nowAltitudeM: number } | null {
+export function staleness(launch: LaunchConditions, snap: WeatherSnapshot, key?: AirKey): { forAltitudeM: number; nowAltitudeM: number } | null {
   const now = padAir(launch).altitudeM;
-  if (Math.abs(now - snap.forAltitudeM) < 1e-6) return null;
-  const held = (['temperatureC', 'pressureHPa'] as const)
-    .some((k) => k in snap.applied && sameValue(launch[k], snap.applied[k]));
-  return held ? { forAltitudeM: snap.forAltitudeM, nowAltitudeM: now } : null;
+  for (const field of key ? [key] : AIR_KEYS) {
+    const origin = airOrigin(snap, field);
+    if (origin && Math.abs(now - origin.forAltitudeM) >= 1e-6 && sameValue(launch[field], origin.value)) {
+      return { forAltitudeM: origin.forAltitudeM, nowAltitudeM: now };
+    }
+  }
+  return null;
 }
 
 /** What one field says about where its number came from, or null for a field the forecast did not set. */
 export type FieldProvenance = { kind: 'forecast' } | { kind: 'edited'; said: number };
 
 export function fieldProvenance(launch: LaunchConditions, snap: WeatherSnapshot | null, key: ApplyKey): FieldProvenance | null {
-  const said = snap?.applied[key];
-  if (typeof said !== 'number') return null;
+  const said = snap?.applied[key] ?? ((key === 'temperatureC' || key === 'pressureHPa') ? snap?.retainedAir?.[key]?.value : undefined);
+  if (said === undefined) return null;
   return sameValue(launch[key], said) ? { kind: 'forecast' } : { kind: 'edited', said };
 }
 
@@ -257,13 +311,7 @@ const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFi
  */
 const finiteNullOrInvalid = (x: unknown): number | null | undefined => (x === null ? null : finite(x) ? x : undefined);
 
-/**
- * A stored snapshot, checked — or null, and the caller drops it. The session
- * is localStorage, which anything can have written; a malformed provenance
- * record must not be able to put a wrong "forecast said" beside a field, and
- * dropping it loses nothing that flies.
- */
-export function validWeatherSnapshot(x: unknown): WeatherSnapshot | null {
+function validWeatherSource(x: unknown): WeatherSource | null {
   if (!isObj(x) || x['v'] !== 1 || x['provider'] !== 'open-meteo' || x['model'] !== 'best_match') return null;
   if (x['endpoint'] !== 'forecast' && x['endpoint'] !== 'archive') return null;
   const p = x['place'];
@@ -286,7 +334,33 @@ export function validWeatherSnapshot(x: unknown): WeatherSnapshot | null {
     windSpeedMs: finiteNullOrInvalid(f['windSpeedMs']), windGustMs: finiteNullOrInvalid(f['windGustMs']), windFromDeg: finiteNullOrInvalid(f['windFromDeg']),
   };
   if (Object.values(fetched).some((v) => v === undefined)) return null;
-  if (!isObj(x['applied']) || !isObj(x['before'])) return null;
+  return {
+    v: 1, provider: 'open-meteo', endpoint: x['endpoint'], model: 'best_match',
+    place: {
+      label: p['label'], latitudeDeg: p['latitudeDeg'], longitudeDeg: p['longitudeDeg'], method: p['method'],
+      ...(typeof p['countryCode'] === 'string' ? { countryCode: p['countryCode'] } : {}),
+      ...(finite(p['accuracyM']) ? { accuracyM: p['accuracyM'] } : {}),
+      ...(p['townCentre'] === true ? { townCentre: true } : {}),
+    },
+    grid: { latitudeDeg: gLat, longitudeDeg: gLon },
+    demElevationM: dem,
+    forAltitudeM: x['forAltitudeM'],
+    timezone: x['timezone'],
+    validUnix: x['validUnix'],
+    retrievedAt: x['retrievedAt'],
+    fetched: fetched as WeatherSnapshot['fetched'],
+  };
+}
+
+/**
+ * A stored snapshot, checked — or null, and the caller drops it. The session
+ * is localStorage, which anything can have written; a malformed provenance
+ * record must not be able to put a wrong "forecast said" beside a field, and
+ * dropping it loses nothing that flies.
+ */
+export function validWeatherSnapshot(x: unknown): WeatherSnapshot | null {
+  const source = validWeatherSource(x);
+  if (!source || !isObj(x) || !isObj(x['applied']) || !isObj(x['before'])) return null;
   const applied: WeatherPatch = {};
   for (const [k, v] of Object.entries(x['applied'])) {
     if (k === 'windLevels' || k === 'windProfileSource') continue;
@@ -326,23 +400,25 @@ export function validWeatherSnapshot(x: unknown): WeatherSnapshot | null {
     && finite(origin['windSpeedMs']) && finite(origin['windGustMs'])
     ? { endpoint: origin['endpoint'], windSpeedMs: origin['windSpeedMs'], windGustMs: origin['windGustMs'] } satisfies SigmaEstimateOrigin
     : undefined;
+  const readAir = (input: unknown, overwritten: boolean): AirReadings => {
+    const air: AirReadings = {};
+    if (!isObj(input)) return air;
+    for (const key of AIR_KEYS) {
+      const item = input[key];
+      if ((applied[key] !== undefined) !== overwritten || !isObj(item) || !validStoredLaunchNumber(key, item['value'])
+        || !finite(item['forAltitudeM']) || (item['endpoint'] !== 'forecast' && item['endpoint'] !== 'archive')) continue;
+      const originSource = validWeatherSource(item['source']);
+      air[key] = { value: item['value'], forAltitudeM: item['forAltitudeM'], endpoint: item['endpoint'],
+        ...(originSource?.endpoint === item['endpoint'] && originSource.forAltitudeM === item['forAltitudeM'] ? { source: originSource } : {}) };
+    }
+    return air;
+  };
+  const retainedAir = readAir(x['retainedAir'], false);
+  const beforeAir = readAir(x['beforeAir'], true);
   return {
-    v: 1, provider: 'open-meteo', endpoint: x['endpoint'], model: 'best_match',
-    place: {
-      label: p['label'], latitudeDeg: p['latitudeDeg'], longitudeDeg: p['longitudeDeg'], method: p['method'],
-      ...(typeof p['countryCode'] === 'string' ? { countryCode: p['countryCode'] } : {}),
-      ...(finite(p['accuracyM']) ? { accuracyM: p['accuracyM'] } : {}),
-      ...(p['townCentre'] === true ? { townCentre: true } : {}),
-    },
-    grid: { latitudeDeg: gLat, longitudeDeg: gLon },
-    demElevationM: dem,
-    forAltitudeM: x['forAltitudeM'],
-    timezone: x['timezone'],
-    validUnix: x['validUnix'],
-    retrievedAt: x['retrievedAt'],
-    fetched: fetched as WeatherSnapshot['fetched'],
-    applied,
-    before,
+    ...source, applied, before,
+    ...(Object.keys(retainedAir).length > 0 ? { retainedAir } : {}),
+    ...(Object.keys(beforeAir).length > 0 ? { beforeAir } : {}),
     ...(isObj(s) ? { sigmaEstimate: { applied: s['applied'] as number, before: s['before'] as number,
       ...(knownOrigin ? { origin: knownOrigin } : {}) } } : {}),
   };

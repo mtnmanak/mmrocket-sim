@@ -7,6 +7,7 @@ import { DEFAULT_CONDITIONS, rodAimHelp, rodLengthHelp } from './LaunchPanel.js'
 import { INITIAL_UNITS } from '../prefs/units.js';
 import { FlyScreen } from './FlyScreen.js';
 import type { SimRun } from '../services/simReport.js';
+import type { WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { addRun, loadRuns, runsToTable } from '../services/simStore.js';
 import { layoutSchematic } from '../tree/schematicLayout.js';
 import { testMotor, testResolution } from '../services/autoDelay.testSupport.js';
@@ -534,9 +535,17 @@ describe('FlyScreen', () => {
     });
 
     it('credits Open-Meteo once weather is applied (GeoNames too for a searched place), and offers no σ or gust estimate', () => {
+      const weather: WeatherSnapshot = {
+        v: 1, provider: 'open-meteo', endpoint: 'forecast', model: 'best_match',
+        place: { label: '40.870, −119.060', latitudeDeg: 40.87, longitudeDeg: -119.06, method: 'coordinates' },
+        grid: { latitudeDeg: 40.87, longitudeDeg: -119.06 }, demElevationM: null,
+        forAltitudeM: 0, timezone: 'America/Los_Angeles', validUnix: 0, retrievedAt: '1970-01-01T00:00:00Z',
+        fetched: { temperatureC: null, pressureHPa: null, windSpeedMs: 5, windGustMs: null, windFromDeg: null },
+        applied: { windAverage: 5 }, before: { windAverage: 0 },
+      };
       mount({
         onGetWeather: () => {},
-        weather: { place: { label: '40.870, −119.060', latitudeDeg: 40.87, longitudeDeg: -119.06, method: 'coordinates' } } as never,
+        weather,
       });
       const links = () => Array.from(host.querySelectorAll('.fly-weather a')).map((a) => a.getAttribute('href'));
       expect(host.querySelector('.fly-weather')!.textContent).toContain('40.870° N, 119.060° W');
@@ -544,7 +553,7 @@ describe('FlyScreen', () => {
       // A place a search found is GeoNames data on screen: their credit joins.
       mount({
         onGetWeather: () => {},
-        weather: { place: { label: 'Gerlach, Nevada, US', method: 'search' } } as never,
+        weather: { ...weather, place: { ...weather.place, label: 'Gerlach, Nevada, US', method: 'search' } },
       });
       expect(links()).toEqual([
         'https://open-meteo.com/', 'https://creativecommons.org/licenses/by/4.0/', 'https://www.geonames.org/',
