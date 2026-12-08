@@ -8,16 +8,15 @@
  *   - the deploy job refuses it. On a pull_request run github.ref is
  *     refs/pull/<n>/merge, but on pull_request_target it is the BASE branch,
  *     main, and that event's runs hold the repository's secrets;
- *   - it never shares the deploy's concurrency group, where it would hold up
- *     the deploy queued behind it or replace one waiting (GitHub keeps one
- *     pending run per group and cancels the older);
+ *   - it never shares the deploy's concurrency group, so production jobs
+ *     never wait behind pull request checks;
  *   - and, as in every checkout here, the token is not left in .git/config
  *     while `npm ci` runs every dependency's install script.
  *
  * GitHub starts no workflow for a push or a PR made with a run's own
- * GITHUB_TOKEN, which is how motors-refresh.yml opens its weekly PR, so
- * deploy.yml's run does not start for that PR: its refresh job runs the deploy
- * gate itself, and the last test holds the two lists of commands together.
+ * GITHUB_TOKEN, which is how motors-refresh.yml opens its weekly PR.
+ * The refresh job runs typecheck, lint, tests and build on the new data.
+ * The tests below pin the npm commands shared with the deploy build.
  *
  * Read as text, the way scripts/upstream-advisories.mjs reads the wrangler pin:
  * no YAML parser is installed, and these files keep one key per line.
@@ -88,15 +87,16 @@ function reservedStepEnvOverrides(catalogue = CATALOGUE) {
 }
 
 /**
- * A GitHub Actions expression over github.event_name and github.ref: string
+ * A GitHub Actions expression over event, ref and run ID: string
  * literals, == != && || ! and parentheses — what these workflows use. Anything
  * else throws, so a test cannot pass by misreading an expression.
  */
-function evaluate(expr, { event, ref }) {
-  const tokens = expr.match(/'[^']*'|github\.event_name|github\.ref|==|!=|&&|\|\||!|\(|\)|\s+/g) ?? [];
+function evaluate(expr, { event, ref, runId = '1' }) {
+  const tokens = expr.match(/'[^']*'|github\.event_name|github\.ref|github\.run_id|==|!=|&&|\|\||!|\(|\)|\s+/g) ?? [];
   if (tokens.join('') !== expr) throw new Error(`expression this test cannot read: ${expr}`);
   const js = tokens.map((t) => ({
-    'github.event_name': JSON.stringify(event), 'github.ref': JSON.stringify(ref), '==': '===', '!=': '!==',
+    'github.event_name': JSON.stringify(event), 'github.ref': JSON.stringify(ref), 'github.run_id': JSON.stringify(runId),
+    '==': '===', '!=': '!==',
   })[t] ?? t).join('');
   return Function(`"use strict"; return (${js});`)();
 }
@@ -161,12 +161,12 @@ it('isolates Pages build and npm installers from secrets', () => {
       }
       expect.soft(isolatedPagesWorkflow(`${quote}env${quote}:\n  TOKEN: \u0024{{ ${reference} }}\n${text}`)).toBe(false);
       expect.soft(isolatedPagesWorkflow(`${text}\n${quote}env${quote}:\n  TOKEN: \u0024{{ ${reference} }}\n`)).toBe(false);
-      expect.soft(isolatedPagesWorkflow(text.replace('run: npm install', `${quote}env${quote}:\n          TOKEN: \u0024{{ ${reference} }}\n        run: npm install`))).toBe(false);
+      expect.soft(isolatedPagesWorkflow(text.replace('run: npm ci --prefix', `${quote}env${quote}:\n          TOKEN: \u0024{{ ${reference} }}\n        run: npm ci --prefix`))).toBe(false);
     }
   }
   for (const run of ['npm ci', 'npm install', 'npm i', 'npm clean-install', 'npm --prefix packages/app ci',
     '"npm ci"', "'npm i'", '|\n          npm ci', '>\n          npm\n          ci', 'NODE_ENV=production npm ci']) {
-    expect.soft(isolatedPagesWorkflow(text.replace(/run: npm install[^\n]*/, `run: ${run}`)), `clean ${run}`).toBe(true);
+    expect.soft(isolatedPagesWorkflow(text.replace(/run: npm ci --prefix[^\n]*/, `run: ${run}`)), `clean ${run}`).toBe(true);
     const changed = text.replace(/( {2}deploy:[\s\S]*? {4}steps:\n)/,
       `$1      - "run" : ${run}\n        env:\n          TOKEN: \u0024{{ secrets.X }}\n`);
     expect(changed).not.toBe(text);
@@ -179,7 +179,7 @@ it('handles final-round blank lines, comments and nine-space block contents', ()
   const workflow = readFileSync(new URL('../../../.github/workflows/deploy.yml', import.meta.url), 'utf8');
   for (const run of ['|\n          # install\n          npm i evil-pkg',
     '|\n          echo prep\n\n          npm i evil-pkg', '|\n         npm i evil-pkg']) {
-    const clean = workflow.replace(/run: npm install[^\n]*/, `run: ${run}`);
+    const clean = workflow.replace(/run: npm ci --prefix[^\n]*/, `run: ${run}`);
     expect.soft(isolatedPagesWorkflow(clean), `clean ${run}`).toBe(true);
     for (const name of ['deploy']) {
       const changed = workflow.replace(new RegExp(`(  ${name}:[\\s\\S]*?    steps:\\n)`),
@@ -237,7 +237,7 @@ it('rejects YAML anchors and aliases in both owned deploy workflows', () => {
       expect(() => assertNoReferences(`${text}\nenv:\n  TOKEN: ${token}\n`)).toThrow();
     }
     for (const anchor of ['.tok', ':tok', '?tok', '@tok', '\u96ea']) {
-      const anchored = text.replace('apiToken: $', `apiToken: &${anchor} $`);
+      const anchored = text.replace('CLOUDFLARE_API_TOKEN: $', `CLOUDFLARE_API_TOKEN: &${anchor} $`);
       expect(anchored).not.toBe(text);
       expect(() => assertNoReferences(anchored)).toThrow();
       if (name === 'deploy.yml') {
@@ -256,7 +256,7 @@ describe('deploy.yml — pull requests get the gate, only main deploys', () => {
   });
 
   it('deploys a push to main or a Run workflow from main, and never a pull request', () => {
-    const when = value(path(DEPLOY, 'jobs', 'deploy'), 'if');
+    const when = value(path(DEPLOY, 'jobs', 'preflight'), 'if');
     expect(evaluate(when, PUSH_MAIN)).toBe(true);
     expect(evaluate(when, RUN_MAIN)).toBe(true);
     expect(evaluate(when, PR(7))).toBe(false);
@@ -268,14 +268,24 @@ describe('deploy.yml — pull requests get the gate, only main deploys', () => {
     expect(value(path(DEPLOY, 'jobs', 'build'), 'if')).toBeUndefined();
   });
 
-  it('keeps a pull request out of the deploy concurrency group', () => {
+  it('keeps pull requests and non-main dispatches out of production concurrency groups', () => {
     const group = (ctx) => interpolate(value(path(DEPLOY, 'concurrency'), 'group'), ctx);
+    const apiGroup = (ctx) => interpolate(value(path(API_DEPLOY, 'concurrency'), 'group'), ctx);
     const cancel = (ctx) => interpolate(value(path(DEPLOY, 'concurrency'), 'cancel-in-progress'), ctx);
-    expect(group(PUSH_MAIN)).toBe('deploy-online-open-rocket');
-    expect(group(RUN_MAIN)).toBe('deploy-online-open-rocket');
-    expect(group(PR(7))).not.toBe('deploy-online-open-rocket');
+    expect(group(PUSH_MAIN)).toBe('deploy-check-1');
+    expect(group({ ...RUN_MAIN, runId: '2' })).toBe('deploy-check-2');
+    expect(apiGroup(RUN_MAIN)).toBe('api-check-1');
+    expect(apiGroup({ ...RUN_MAIN, runId: '2' })).toBe('api-check-2');
+    expect(group(PR(7))).toBe('deploy-check-refs/pull/7/merge');
     expect(group(PR(7))).not.toBe(group(PR(8)));
-    // A deploy is never cancelled; a newer push to the same PR replaces its run.
+    for (const forWorkflow of [group, apiGroup]) {
+      const dispatch = (ref) => ({ ...RUN_MAIN, ref });
+      const branch = dispatch('refs/heads/feature');
+      expect(forWorkflow(branch)).not.toBe(forWorkflow(RUN_MAIN));
+      expect(forWorkflow(branch)).not.toBe(forWorkflow(dispatch('refs/heads/hotfix')));
+      expect(forWorkflow(branch)).not.toBe(forWorkflow(dispatch('refs/tags/feature')));
+    }
+    // A newer push to the same PR replaces its check run.
     expect(cancel(PUSH_MAIN)).toBe('false');
     expect(cancel(PR(7))).toBe('true');
   });
@@ -291,7 +301,7 @@ describe('deploy.yml — pull requests get the gate, only main deploys', () => {
     expect(() => assertCheckouts(SUITES.map((l) => l.replace('persist-credentials: false', 'persist-credentials: true')))).toThrow();
   });
 
-  it('runs every gate command of the deploy build on a motor refresh, in the same order', () => {
+  it('runs the deploy build npm scripts in order on a motor refresh, along with npm test', () => {
     // npm ci installs; everything after it that is `npm run …` or `npm test` is the gate.
     const assertGates = (deploy, refresh) => {
       const gate = runs(deploy, 'build').filter((r) => /^npm (run |test\b)/.test(r));
@@ -319,6 +329,130 @@ describe('deploy.yml — pull requests get the gate, only main deploys', () => {
       .replace(/ --full-out "[^"]+"/, ''));
     expect(commands).toEqual(pkg.scripts['motors:refresh'].split('&&').map((s) => s.trim()));
   });
+});
+
+const productionWrites = [
+  [DEPLOY, 'deploy', 'pages deploy packages/app/dist --project-name=online-open-rocket --branch=main'],
+  [API_DEPLOY, 'deploy', 'deploy dist/index.js --no-bundle --minify=false'],
+  [API_DEPLOY, 'delete', 'delete --force'],
+];
+
+const productionJobs = productionWrites.map(([workflow, job]) => ({
+  workflow, job, writer: `${workflow === API_DEPLOY ? 'Worker' : 'Pages'} ${job}`,
+}));
+
+it.each(productionJobs)('lets $writer reuse successful preflight on retry', ({ workflow, job }) => {
+  const preflight = path(workflow, 'jobs', 'preflight');
+  const write = path(workflow, 'jobs', job);
+  const api = workflow === API_DEPLOY;
+  const expectedCondition = api
+    ? `inputs.action == '${job}' && github.ref == 'refs/heads/main'`
+    : "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'";
+  expect(value(write, 'needs')).toBe(job === 'delete' ? 'preflight' : '[build, test, preflight]');
+  // A delete dispatch skips build and test. The delete job's only dependency is preflight, but GitHub's implicit
+  // success() also fails on a skipped ancestor, so without an explicit status function the delete would skip and the
+  // run would end green with nothing deleted (W4A round-3 review). The deploy writers' ancestors all run.
+  expect(value(write, 'if')).toBe(job === 'delete'
+    ? `\${{ !cancelled() && ${expectedCondition} && needs.preflight.result == 'success' }}`
+    : `${expectedCondition} && needs.preflight.result == 'success'`);
+  expect(preflight, job).not.toBeNull();
+  expect(child(preflight, 'concurrency')).toBeNull();
+  expect(value(preflight, 'needs')).toBe('[build, test]');
+  expect(value(preflight, 'if')).toBe(api
+    ? "${{ github.ref == 'refs/heads/main' && !cancelled() && (inputs.action == 'delete' || (needs.build.result == 'success' && needs.test.result == 'success')) }}"
+    : expectedCondition);
+  expect(preflight.filter(isContent).join('\n')).not.toMatch(/\bsecrets\b|environment:|continue-on-error/);
+  const [check] = steps(workflow, 'preflight');
+  expect(value(check, 'shell')).toBe('bash');
+  expect(value(check, 'if')).toBeUndefined();
+  expect(child(check, 'run').filter(isContent).map(l => l.trim())).toEqual([
+    'tip=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)',
+    'if [[ "$tip" != "$GITHUB_SHA" ]]; then',
+    'echo "::error::This run is no longer at the tip of main. Start a new run from main."',
+    'exit 1',
+    'fi',
+  ]);
+});
+
+// `queue:` is left out on purpose: api-deploy.yml runs only when the owner dispatches it, so branch CI cannot prove
+// GitHub accepts a key that no repository workflow has used before (W4A round 3; board row W4-r10).
+it.each(productionJobs)('serialises $writer in its production group without cancelling', ({ workflow, job }) => {
+  const concurrency = path(workflow, 'jobs', job, 'concurrency');
+  expect(value(concurrency, 'group')).toBe(workflow === API_DEPLOY ? 'api-deploy' : 'deploy-online-open-rocket');
+  expect(value(concurrency, 'cancel-in-progress')).toBe('false');
+  expect(value(concurrency, 'queue')).toBeUndefined();
+  expect(value(path(workflow, 'concurrency'), 'queue')).toBeUndefined();
+});
+
+it('installs and starts the locked Wrangler on the credential-free Node 22 build runner', () => {
+  const build = path(DEPLOY, 'jobs', 'build');
+  expect(value(build, 'if')).toBeUndefined();
+  expect(value(build, 'runs-on')).toMatch(/^ubuntu-\d+\.\d+$/);
+  expect(build.filter(isContent).join('\n')).not.toMatch(/\bsecrets\b|environment:/);
+  const list = steps(DEPLOY, 'build');
+  const setup = list.find(s => value(s, 'uses')?.startsWith('actions/setup-node@'));
+  const smoke = list.find(s => value(s, 'name') === 'Verify the locked Wrangler install');
+  expect(value(child(setup, 'with'), 'node-version')).toBe('22');
+  expect(smoke).toBeDefined();
+  expect(list.indexOf(smoke)).toBeGreaterThan(list.indexOf(setup));
+  expect(value(smoke, 'if')).toBeUndefined();
+  expect(value(smoke, 'continue-on-error')).toBeUndefined();
+  expect(value(smoke, 'shell')).toBe('bash');
+  expect(value(child(smoke, 'env'), 'WRANGLER_SEND_METRICS')).toBe('"false"');
+  const commands = child(smoke, 'run').filter(isContent).map(l => l.trim());
+  expect(commands).toEqual([
+    expect.stringMatching(/^pin=wrangler@\d+\.\d+\.\d+$/),
+    'stage="$RUNNER_TEMP/deploy-wrangler"',
+    'node scripts/stage-deploy-wrangler.mjs "$stage" "$pin"',
+    'npm ci --prefix "$stage" --ignore-scripts --no-audit',
+    'version=$("$stage/node_modules/.bin/wrangler" --version)',
+    'echo "Wrangler $version"',
+    '[[ "$version" == "${pin#wrangler@}" ]]',
+  ]);
+});
+
+it('rejects stale or unverified main commits immediately before each Cloudflare write', () => {
+  for (const [workflow, job] of productionWrites) {
+    const list = steps(workflow, job);
+    const guard = list.at(-2);
+    expect(value(guard, 'name'), job).toBe('Require the current main commit');
+    expect(value(guard, 'shell')).toBe('bash');
+    expect(value(guard, 'if')).toBeUndefined();
+    expect(value(guard, 'continue-on-error')).toBeUndefined();
+    expect(child(guard, 'run').filter(isContent).map(l => l.trim())).toEqual([
+      'tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)',
+      'if [[ "$tip" != "$GITHUB_SHA" ]]; then',
+      'echo "::error::This run is no longer at the tip of main. Start a new run from main."',
+      'exit 1',
+      'fi',
+    ]);
+  }
+});
+
+it('installs and executes only locked Wrangler for each Cloudflare write', () => {
+  for (const [workflow, job, command] of productionWrites) {
+    const list = steps(workflow, job);
+    const install = list.find(step => value(step, 'run') === 'npm ci --prefix "$RUNNER_TEMP/deploy-wrangler" --ignore-scripts --no-audit');
+    expect(install, job).toBeDefined();
+    const stage = list[list.indexOf(install) - 1];
+    for (const step of [stage, install, list.at(-2), list.at(-1)]) {
+      expect(value(step, 'if')).toBeUndefined();
+      expect(value(step, 'continue-on-error')).toBeUndefined();
+    }
+    const checkout = child(list[0], 'with');
+    expect(value(checkout, 'sparse-checkout-cone-mode')).toBe('false');
+    expect(child(checkout, 'sparse-checkout').filter(isContent).map(l => l.trim())).toEqual([
+      '/.gitignore', '/package.json', '/package-lock.json',
+      ...(workflow === API_DEPLOY ? ['/packages/api/wrangler.toml'] : []), '/scripts/is-main.mjs', '/scripts/stage-deploy-wrangler.mjs',
+    ]);
+    expect(value(stage, 'run')).toMatch(/^node scripts\/stage-deploy-wrangler\.mjs "\$RUNNER_TEMP\/deploy-wrangler" wrangler@\d+\.\d+\.\d+$/);
+    const write = list.at(-1);
+    expect(value(write, 'run')).toBe(`'"$RUNNER_TEMP/deploy-wrangler/node_modules/.bin/wrangler" ${command}'`);
+    expect(value(write, 'working-directory')).toBe(workflow === API_DEPLOY ? 'packages/api' : undefined);
+    expect(value(child(write, 'env'), 'CLOUDFLARE_API_TOKEN')).toBe('${{ secrets.CLOUDFLARE_API_TOKEN }}');
+    expect(value(child(write, 'env'), 'CLOUDFLARE_ACCOUNT_ID')).toBe('${{ secrets.CLOUDFLARE_ACCOUNT_ID }}');
+    expect(list.filter(s => value(s, 'uses')?.startsWith('cloudflare/wrangler-action@'))).toEqual([]);
+  }
 });
 
 describe('both workflows — one pinned runner image', () => {
@@ -485,16 +619,16 @@ describe('test-suites.yml — the sharded suite', () => {
       expect(value(test, 'if')).toBeUndefined();
       expect(child(test, 'secrets')).toBeNull();
       expect(child(test, 'permissions')?.filter(isContent).map((l) => l.trim())).toEqual(['contents: read']);
-      expect(value(path(lines, 'jobs', 'deploy'), 'needs')).toBe('[build, test]');
+      expect(value(path(lines, 'jobs', 'deploy'), 'needs')).toBe('[build, test, preflight]');
       expect(runs(lines, 'build')).not.toContain('npm test');
     };
     assertGate(DEPLOY);
     for (const [from, to] of [['uses: ./.github/workflows/test-suites.yml', 'uses: ./wrong.yml'],
-      ['  test:', '  test:\n    if: false'], ['needs: [build, test]', 'needs: build'],
+      ['  test:', '  test:\n    if: false'], ['needs: [build, test, preflight]', 'needs: [build, preflight]'],
       ['  test:', '  test:\n    secrets: inherit'],
       ...['"secrets":', "'secrets' :", 'secrets :'].map((key) => ['  test:', `  test:\n    ${key} inherit`]),
       ['contents: read', 'contents: write'],
-      ['needs: [build, test]', 'needs: test'], ['run: npm run build', 'run: npm test']]) {
+      ['needs: [build, test, preflight]', 'needs: [test, preflight]'], ['run: npm run build', 'run: npm test']]) {
       expect(() => assertGate(replace(DEPLOY, from, to)), from).toThrow();
     }
   });
@@ -506,9 +640,7 @@ function assertPinnedActions(text, expectedCount, deploy = false) {
   expect(uses).toHaveLength(expectedCount);
   for (const use of uses) {
     if (deploy && use.trim() === 'uses: ./.github/workflows/test-suites.yml') continue;
-    expect(use).toMatch(deploy
-      ? /uses: (?:actions\/[\w-]+|cloudflare\/wrangler-action)@[a-f0-9]{40} # v\d/
-      : /uses: actions\/[\w-]+@[a-f0-9]{40} # v\d/);
+    expect(use).toMatch(/uses: actions\/[\w-]+@[a-f0-9]{40} # v\d/);
   }
 }
 
@@ -522,12 +654,12 @@ it('rejects SHA-pinned third-party actions in suite, refresh and credentialed ca
   }
 });
 
-it('pins Pages and API deploy actions, including Wrangler, and keeps runner images together', () => {
+it('pins Pages and API deploy actions and keeps runner images together', () => {
   for (const name of ['deploy.yml', 'api-deploy.yml']) {
     const source = readFileSync(new URL(`../../../.github/workflows/${name}`, import.meta.url), 'utf8');
     const count = source.split('\n').filter(l => /^\s*(?:- )?uses:/.test(l)).length;
     assertPinnedActions(source, count, true);
-    const changed = source.replace(/cloudflare\/wrangler-action@[a-f0-9]{40}/, 'cloudflare/wrangler-action@v4');
+    const changed = source.replace(/actions\/checkout@[a-f0-9]{40}/, 'actions/checkout@v4');
     expect(changed).not.toBe(source);
     expect(() => assertPinnedActions(changed, count, true)).toThrow();
   }
@@ -556,12 +688,22 @@ it('builds the stability worker immediately before a required artifact test', ()
   expect(() => assertIntegration(SUITES.filter(l => !l.includes('REQUIRE_STABILITY_WORKER:')))).toThrow();
 });
 
+it('requires the stability worker during the standalone refresh gate', () => {
+  const fullSuite = steps(REFRESH, 'refresh').find(step => value(step, 'run') === 'npm test');
+  expect(value(child(fullSuite, 'env') ?? [], 'REQUIRE_STABILITY_WORKER')).toBe("'1'");
+});
+
+const publisherTests = 'npx vitest run --project app scripts/catalogue-source.test.mjs scripts/catalogue-publish.test.mjs scripts/deploy-workflow.test.mjs';
+
 it('validates one immutable publisher checkout without write credentials before planning or upload', () => {
   const assertPublisher = lines => {
     const validator = path(lines, 'jobs', 'validate');
     expect(validator.join('\n')).not.toMatch(/secrets\b|environment:|continue-on-error/);
     expect(path(lines, 'jobs', 'validate', 'permissions').filter(isContent).map(l => l.trim())).toEqual(['contents: read']);
-    expect(runs(lines, 'validate').slice(-3)).toEqual(['npm ci', 'npm run typecheck', 'npm run lint -- --max-warnings 0']);
+    expect(runs(lines, 'validate').slice(-4)).toEqual(['npm ci', 'npm run typecheck', 'npm run lint -- --max-warnings 0', publisherTests]);
+    const test = steps(lines, 'validate').find(step => value(step, 'run') === publisherTests);
+    expect(value(test, 'if')).toBeUndefined();
+    expect(value(test, 'working-directory')).toBe('packages/app');
     expect(value(child(steps(lines, 'validate')[0], 'with'), 'ref')).toBe('${{ github.sha }}');
     expect(value(path(lines, 'jobs', 'plan'), 'needs')).toBe('validate');
     expect(child(path(lines, 'jobs', 'plan'), 'if').join(' ')).toContain("needs.validate.result == 'success'");
@@ -573,7 +715,7 @@ it('validates one immutable publisher checkout without write credentials before 
     }
   };
   assertPublisher(CATALOGUE);
-  for (const from of ['npm run typecheck', 'npm run lint -- --max-warnings 0', "needs.validate.result == 'success'", '${{ needs.validate.outputs.publisher_sha }}', '${{ needs.plan.outputs.publisher_sha }}']) {
+  for (const from of ['npm run typecheck', 'npm run lint -- --max-warnings 0', publisherTests, "needs.validate.result == 'success'", '${{ needs.validate.outputs.publisher_sha }}', '${{ needs.plan.outputs.publisher_sha }}']) {
     expect(() => assertPublisher(CATALOGUE.map(l => l.replaceAll(from, 'main')))).toThrow();
   }
   expect(() => assertPublisher(CATALOGUE.filter(l => !/^\s+needs: validate$/.test(l)))).toThrow();
@@ -681,6 +823,31 @@ describe('catalogue workflow isolation and approval boundary', () => {
     expect(path(REFRESH, 'jobs').filter((l) => indentOf(l) === 2 && isContent(l)).map((l) => l.trim())).toEqual(['refresh:', 'publish:']);
     expect(path(REFRESH, 'jobs', 'refresh', 'concurrency')).toBeNull();
     expect(path(REFRESH, 'jobs', 'refresh').join('\n')).not.toMatch(/curl|catalogue-publish\.mjs plan/);
+  });
+
+  it('passes every catalogue plan argument as a quoted shell word', () => {
+    const planning = steps(CATALOGUE, 'plan').find(s => value(s, 'id') === 'catalogue');
+    expect(value(planning, 'shell')).toBe('bash');
+    const block = child(planning, 'run').filter(isContent).map(l => l.trim());
+    const command = block.indexOf('node packages/app/scripts/catalogue-publish.mjs plan \\');
+    expect(command).toBeGreaterThanOrEqual(0);
+    const args = block.slice(command + 1);
+    const assertQuoted = lines => expect(lines).toEqual([
+      '--motors "$RUNNER_TEMP/catalogue-input/motors-full.json" \\',
+      '--curves "$RUNNER_TEMP/catalogue-input/motorCurves.json" \\',
+      '--inputs "$RUNNER_TEMP/catalogue-input/inputs.json" "${previous_args[@]}" \\',
+      '--source-run-id "$SOURCE_RUN_ID" --fetched-at "$FETCHED_AT" \\',
+      '--commit "$SOURCE_COMMIT" --source-attempt "$SOURCE_ATTEMPT" \\',
+      '--out "$RUNNER_TEMP/catalogue-plan" --summary "$RUNNER_TEMP/catalogue-summary.md" >> "$GITHUB_OUTPUT"',
+      'cat "$RUNNER_TEMP/catalogue-summary.md" >> "$GITHUB_STEP_SUMMARY"',
+    ]);
+    assertQuoted(args);
+    expect(() => assertQuoted(args.map(l => l.replace('"$RUNNER_TEMP/catalogue-input/motors-full.json"',
+      '$RUNNER_TEMP/catalogue-input/motors-full.json')))).toThrow();
+    const assertManifestFetch = (lines) => expect(lines.find(l => l.startsWith('status=$(curl ')))
+      .toMatch(/ --output "\$previous" --write-out /);
+    assertManifestFetch(block);
+    expect(() => assertManifestFetch(block.map(l => l.replace('"$previous"', '$previous')))).toThrow();
   });
 
   it('R1: pins both triggers, repository/main/event guards and the refresh attempt gate', () => {
@@ -876,10 +1043,18 @@ describe('catalogue workflow isolation and approval boundary', () => {
 
   it('R8: confines ALL secret references and the environment to upload; pins commands and every action', () => {
     expect(value(path(CATALOGUE, 'jobs', 'catalogue'), 'needs')).toBe('plan');
-    expect(value(path(CATALOGUE, 'jobs', 'catalogue'), 'if')).toBe("${{ !cancelled() && github.repository == 'mtnmanak/mmrocket-sim' && github.ref == 'refs/heads/main' && needs.plan.outputs.update == 'true' }}");
+    expect(value(path(CATALOGUE, 'jobs', 'catalogue'), 'if')).toBe("${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'mtnmanak/mmrocket-sim' && github.ref == 'refs/heads/main' && needs.plan.outputs.update == 'true' }}");
     expect(value(path(CATALOGUE, 'jobs', 'plan', 'outputs'), 'update')).toBe('${{ steps.catalogue.outputs.update }}');
     const artifact = steps(CATALOGUE, 'plan').find(s => value(s, 'uses')?.startsWith('actions/upload-artifact@'));
     expect(value(artifact, 'if')).toBe("steps.catalogue.outputs.update == 'true'");
+    const assertRequiredUpload = (step) => {
+      expect(value(step, 'continue-on-error')).toBeUndefined();
+      expect(value(child(step, 'with'), 'if-no-files-found')).toBe('error');
+    };
+    assertRequiredUpload(artifact);
+    const indent = ' '.repeat(indentOf(artifact[0]));
+    expect(() => assertRequiredUpload([...artifact, `${indent}continue-on-error: true`])).toThrow();
+    expect(() => assertRequiredUpload(artifact.map(l => l.replace('if-no-files-found: error', 'if-no-files-found: warn')))).toThrow();
     expect(value(path(CATALOGUE, 'jobs', 'catalogue'), 'environment')).toBe('catalogue-publish');
     expect(value(path(CATALOGUE, 'jobs', 'plan', 'outputs'), 'changed')).toBe('${{ steps.catalogue.outputs.changed }}');
     const list = steps(CATALOGUE, 'catalogue'), upload = list.find((s) => value(s, 'name') === 'Upload snapshots, then manifest');

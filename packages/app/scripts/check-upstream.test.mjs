@@ -295,6 +295,31 @@ describe('npm audit records', () => {
     report.vulnerabilities.esbuild.nodes = nodes;
     expect(npmAdvisories(report, lock)[0]).toContain(`(${scope})`);
   });
+  it('reports the deployed Wrangler tree and keeps runtime advisories visible', () => {
+    const deployedLock = JSON.parse(readFileSync(new URL('../../../package-lock.json', import.meta.url), 'utf8'));
+    const report = { vulnerabilities: Object.fromEntries(['undici', 'miniflare', 'react', 'vitest'].map(name => [name, {
+      nodes: [`node_modules/${name}`], via: [{ severity: 'low', url: 'https://example.test/advisory', title: 'Test advisory' }],
+    }])) };
+    expect(npmAdvisories(report, deployedLock)).toEqual([
+      expect.stringContaining('undici low (deployment)'),
+      expect.stringContaining('miniflare low (deployment)'),
+      expect.stringContaining('react low (RUNTIME)'),
+      expect.stringContaining('vitest low (dev/build-only)'),
+    ]);
+  });
+  it('reports runtime advisories even when Wrangler lock entries cannot be projected', () => {
+    const incompleteLock = JSON.parse(readFileSync(new URL('../../../package-lock.json', import.meta.url), 'utf8'));
+    delete incompleteLock.packages['node_modules/undici'].integrity;
+    const report = { vulnerabilities: Object.fromEntries(['undici', 'react'].map(name => [name, {
+      nodes: [`node_modules/${name}`], via: [{ severity: 'low', url: 'https://example.test/advisory', title: 'Test advisory' }],
+    }])) };
+    const { output } = runSection(result(report, 1), result([[]]), path =>
+      path.endsWith('package-lock.json') ? JSON.stringify(incompleteLock) : workflow);
+    expect(output).toContain('react low (RUNTIME)');
+    expect(output).toContain('undici low (scope unknown)');
+    expect(output).toContain('deployment scope could not be determined (No locked registry package at node_modules/undici)');
+    expect(output).not.toContain('could not check npm advisories');
+  });
   it.each([
     [true, 'in range: npm audit fix'], [false, 'no fix available'],
     [{ name: 'vite', version: '8.3.1', isSemVerMajor: true }, 'MAJOR: vite@8.3.1'],
@@ -322,7 +347,7 @@ describe('Wrangler outside the lockfile', () => {
   it('reports recorded advisory metadata, exact-pin fixes and all pages', () => {
     const lines = wranglerAdvisories([...github, ...github], '3.0.0');
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toContain('wrangler@3.0.0 high (dev/build-only; deploy, outside lockfile) GHSA-36p8-mvp6-cv38');
+    expect(lines[0]).toContain('wrangler@3.0.0 high (deploy CLI) GHSA-36p8-mvp6-cv38');
     expect(lines[0]).toContain('outside exact pin: wrangler@3.114.17');
     expect(lines[0]).toContain('MAJOR: wrangler@4.59.1');
   });
@@ -350,15 +375,15 @@ describe('report-only execution, without network', () => {
     expect(output).toContain('esbuild moderate');
     expect(output).toContain('GHSA-36p8-mvp6-cv38');
     expect(output).not.toContain('warn could not check');
-    expect(output).toContain('Deploy-path dependencies and bundled undici are not covered');
+    expect(output).toContain('Bundled dependencies inside Wrangler, including its bundled undici');
     expect(run).toHaveBeenNthCalledWith(1, 'npm audit --package-lock-only --json --include=dev --include=optional --include=peer', expect.objectContaining({ shell: true, timeout: 30_000 }));
     expect(run).toHaveBeenNthCalledWith(2, 'gh', ['api', '--paginate', '--slurp', '/advisories?ecosystem=npm&affects=wrangler@4.136.3&per_page=100'], expect.objectContaining({ timeout: 30_000 }));
   });
   it('reports both clean results', () => {
     const { output } = runSection(result({ vulnerabilities: {} }), result([[]]));
     expect(output).toContain('ok   npm audit: no advisories');
-    expect(output).toContain('wrangler@4.136.3 (deploy, outside lockfile): no direct package advisories');
-    expect(output).toContain('Deploy-path dependencies and bundled undici are not covered');
+    expect(output).toContain('wrangler@4.136.3 (deploy CLI): no direct package advisories');
+    expect(output).toContain('Bundled dependencies inside Wrangler, including its bundled undici');
     expect(output).not.toContain('ok   wrangler@4.136.3');
   });
   it('preserves the spawn error reason', () => {
@@ -399,7 +424,7 @@ describe('report-only execution, without network', () => {
     const output = say.mock.calls.flat().join('\n');
     expect(output).toContain('different wrangler pins');
     expect(output).toContain('could not check wrangler@4.136.3');
-    expect(output).toContain('wrangler@5.0.0 (deploy, outside lockfile): no direct package advisories');
+    expect(output).toContain('wrangler@5.0.0 (deploy CLI): no direct package advisories');
   });
   it('keeps exit 0 despite findings, missing commands, and an unexpected reporter error', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
