@@ -29,9 +29,22 @@ afterEach(() => resetEngine());
 
 it('bounds fin gap work for thousands of hostile sibling sets', () => {
   const nodes: ComponentNode[] = Array.from({ length: 4000 }, (_, i) => ({ type: 'freeformfinset', finCount: 8, rotation: i / 4000 }));
-  const start = performance.now();
-  for (let i = 1; i < nodes.length; i++) interleaveRotation(nodes[0]!, nodes[i], nodes.slice(1, i));
-  expect(performance.now() - start).toBeLessThan(1000);
+  // Count the angles scanned, not wall time (a 1,000 ms bound failed on a CI runner at 1,053 ms). Past 64 siblings
+  // each 8-fin set folds to one angle against an added 8-fin set: ~8.0 M angles over the loop; without the fold,
+  // ~64 M (measured 2026-12-08). The scan's every() runs once over each call's whole angle list.
+  let scanned = 0;
+  const originalEvery = Array.prototype.every;
+  const spy = vi.spyOn(Array.prototype, 'every').mockImplementation(function (this: unknown[], ...args) {
+    scanned += this.length;
+    return originalEvery.apply(this, args as Parameters<typeof originalEvery>);
+  });
+  try {
+    for (let i = 1; i < nodes.length; i++) interleaveRotation(nodes[0]!, nodes[i], nodes.slice(1, i));
+  } finally {
+    spy.mockRestore();
+  }
+  expect(scanned).toBeGreaterThan(nodes.length ** 2 / 4);
+  expect(scanned).toBeLessThan(nodes.length ** 2);
   const first: ComponentNode = { type: 'freeformfinset', finCount: 3, rotation: 0 };
   const siblings: ComponentNode[] = Array.from({ length: 65 }, () => ({ ...first, rotation: Math.PI / 3 }));
   expect(interleaveRotation(first, first, siblings.slice(0, 64))).toBeCloseTo(Math.PI / 6, 10);
