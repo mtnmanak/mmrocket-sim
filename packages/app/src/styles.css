@@ -5532,6 +5532,10 @@ select.unit-chip:hover {
 .notice-bar .message-tier.message-tier.message-caution {
   background: linear-gradient(var(--callout-caution-bg), var(--callout-caution-bg)), var(--surface-2);
 }
+/* The preset picker's disputed-diameter caution sits inside a .motor-row (brand surface-2): same opaque lay. */
+.motor-row .message-tier.message-tier.message-caution {
+  background: linear-gradient(var(--callout-caution-bg), var(--callout-caution-bg)), var(--surface-2);
+}
 .notice-bar .message-tier.message-tier .message-label { color: var(--text-primary); }
 /* ...but the eyebrow's icon (NoteLabel's aria-hidden ⚠ / ⛔) keeps the status
    colour, with the edge and the tint (SPEC §3.1: "keep the colour in the

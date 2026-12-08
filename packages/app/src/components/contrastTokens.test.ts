@@ -1417,6 +1417,8 @@ const TINT_SITES: TintSite[] = [
     marks: ['--status-serious'], grounds: [PANEL], where: 'NoticeBar items: opaque over the panel colour, on the bar' },
   { sel: '.notice-bar .message-tier.message-tier.message-caution', tint: '--callout-caution-bg', inks: ['--callout-caution-fg', '--text-primary'],
     marks: ['--status-warn'], grounds: [PANEL], where: 'NoticeBar items: opaque over the panel colour, on the bar' },
+  { sel: '.motor-row .message-tier.message-tier.message-caution', tint: '--callout-caution-bg', inks: ['--callout-caution-fg', '--text-primary'],
+    marks: ['--status-warn'], grounds: [PANEL], where: 'PresetPicker disputed-diameter caution in a picker row: opaque over the panel colour' },
 ];
 
 /** The opaque colour of a ground in theme `t`. */

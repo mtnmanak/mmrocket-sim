@@ -289,8 +289,9 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
                   <WeatherCredit geoNames={weather.place.method === 'search'} />
                 </span>
               )}
-              {staleWeather && <Note tier="caution" role="status">The launch still uses weather values for a previous altitude.
-                Check Temperature and Station pressure under Launch conditions.</Note>}
+              {/* The status region stays mounted so the caution is announced when it appears. */}
+              <div role="status">{staleWeather && <Note tier="caution">The launch still uses weather values for a previous altitude.
+                Check Temperature and Station pressure under Launch conditions.</Note>}</div>
             </div>
           )}
 
