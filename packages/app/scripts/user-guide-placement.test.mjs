@@ -115,7 +115,7 @@ it('W1B r3 qualifies the Batch loadout and mixed-ring rules in the guide and glo
     expect(paragraph).toContain('compact group labels');
   }
   for (const entry of [batch, cluster]) {
-    expect(entry).toContain('same body tube or inner tube as parent');
+    expect(entry).toContain('same body tube, inner tube or tube coupler as parent');
     expect(entry).toContain('to sweep only the ring');
   }
 });

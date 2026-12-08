@@ -66,6 +66,17 @@ it('125 six-ring halves alternate and three pairs are diametrically opposite', (
   }
 });
 
+it('S3c-14 pairs separate mounts inside their common coupler', () => {
+  const tree = ring();
+  const mounts = options(tree);
+  const body = tree.components[0]!.children![0]!;
+  body.children = [{ type: 'tubecoupler', id: 'coupler', length: 0.2, outerRadius: 0.105,
+    children: body.children }];
+  expect(batchRingSplits(tree, mounts).halves?.mountGroups).toEqual([['m0', 'm2'], ['m1', 'm3']]);
+  expect(batchMountDisclosure(tree, mounts, mounts[0]!, {}, {}, {}, {}, mounts.map(m => m.id)).mixedUnavailable)
+    .toBeNull();
+});
+
 it.each(['spacing', 'radius', 'parent', 'cluster', 'copies', 'bore'] as const)('125 rejects %s and explains a failed ring', defect => {
   const tree = ring(); const mounts = options(tree);
   const nodes = tree.components[0]!.children![0]!.children!;

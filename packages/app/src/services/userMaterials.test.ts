@@ -10,6 +10,12 @@ import {
 } from './userMaterials.js';
 
 const valid: UserMaterial = { kind: 'bulk', name: 'My laminate', density: 1234 };
+it('S7e-7 imports a quoted decimal comma and keeps CSV export locale-independent', () => {
+  const result = importUserMaterialsCsv('kind,name,density,unit\nline,My line,"1,5",kg/m\nline,Ambiguous,"1,500",kg/m\nline,Unquoted,1,5,kg/m', []);
+  expect(result.materials).toEqual([{ kind: 'line', name: 'My line', density: 1.5 }]);
+  expect(result.refused).toBe(2);
+  expect(userMaterialsToCsv(result.materials)).toContain('line,My line,1.5,kg/m');
+});
 it('S3c-g7 names the CSV density column unit even with non-SI preferences', () => {
   const result = importUserMaterialsCsv('kind,name,density,unit\nbulk,My mix,35000,kg/m3\n', [], { ...INITIAL_UNITS, density: 'g/cm³' });
   expect(result.reasons.join(' ')).toContain('30000 kg/m³');

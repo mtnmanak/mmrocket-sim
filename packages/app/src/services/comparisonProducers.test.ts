@@ -1072,7 +1072,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // nonpositive catalogue thrust, and distinguishes equal from oversized
     // ring bores. MotorPadMass, catalogueOverlay and dxfExport pin the cases.
     'components/MotorPadMass.tsx': reviewedCensus.app['components/MotorPadMass.tsx'] + 1,
-    'services/catalogueOverlay.ts': reviewedCensus.app['services/catalogueOverlay.ts'] + 1,
+    // W4K S7d-b7 applies the existing field comparisons to successive effective
+    // catalogues for the receipt. The automatic and manual reversion tests cover it.
+    'services/catalogueOverlay.ts': reviewedCensus.app['services/catalogueOverlay.ts'] + 2,
     'services/dxfExport.ts': reviewedCensus.app['services/dxfExport.ts'] + 1,
     // S8-b2 labels estimated bores and selects the narrowest measured target.
     // Motor-selection tests retain the existing measured diameter limit.

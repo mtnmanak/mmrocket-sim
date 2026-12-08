@@ -64,7 +64,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
   const walk = (children: ComponentNode[]) => { for (const n of children) { nodes.push(n); walk(n.children ?? []); } };
   for (const stage of asStageNodes(tree)) walk(stage.children ?? []);
   const cells = table.rows.map((row, index) => {
-    const dimensions = [6, ...table.headers.map((_, i) => i).filter(i => i >= 11 && /\((?:mm|cm|m|in|ft|°|rad)\)/.test(table.headers[i]!))]
+    const dimensions = table.dimensionColumns
       .filter(i => row[i] !== '').map(i => `${String(table.headers[i])}: ${String(row[i])}`).join('; ');
     const n = nodes[index];
     const finDimensions: string[] = [];

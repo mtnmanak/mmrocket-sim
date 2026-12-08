@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import type { FlightResult, RocketTree } from '@online-openrocket/engine';
+import type { MountMotor } from '../model/design.js';
 import { asymmetricThrustWarnings, longestLoneBurn, thrustImbalance, type ThrustSite } from './asymmetricThrust.js';
 import { balanceMotor, balanceTree } from './asymmetricThrust.testSupport.js';
 import { aftLayout } from '../tree/aftLayout.js';
@@ -36,6 +38,22 @@ const site = (y: number, peak = 100, burn = 2): ThrustSite => ({
 });
 
 describe('row 127 thrust balance', () => {
+  it('S13a-14-7 documents the lone-burn warning below the peak offset threshold', () => {
+    const tree = balanceTree(2);
+    const mounts = tree.components[0]!.children![0]!.children!;
+    mounts[0]!['radialPosition'] = 0;
+    mounts[1]!['radialPosition'] = 0.005;
+    const offAxis: MountMotor = { ...balanceMotor(10, 1), ignition: { event: 'launch', delay: 2 } };
+    expect(asymmetricThrustWarnings(tree, entries([balanceMotor(), offAxis])).map(w => w.key))
+      .toEqual(['ASYMMETRIC_THRUST_LONE']);
+    const guide = readFileSync(new URL('../../user-guide.md', import.meta.url), 'utf8');
+    const paragraphs = guide.split('\n').filter(line => /^\*\*(Unbalanced thrust\*\* is checked|Asymmetric thrust \/ unbalanced thrust\*\*)/.test(line));
+    expect(paragraphs).toHaveLength(2);
+    for (const paragraph of paragraphs) {
+      expect(paragraph).toMatch(/peak warning.*offset.*below 1 mm/i);
+      expect(paragraph).toMatch(/separate \*\*Caution\*\*.*at least 1 mm from the centreline/i);
+    }
+  });
   it('omits thrust warnings when the delayed off-axis motor never ignites', () => {
     const motor = balanceMotor();
     motor.ignition = { event: 'launch', delay: 5 };

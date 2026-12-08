@@ -11,7 +11,8 @@ const tree: RocketTree = { components: [
   { type: 'stage', id: 'upper', children: [{ type: 'innertube', id: 'a', motorMount: true }] },
   { type: 'stage', id: 'lower', children: [{ type: 'innertube', id: 'b', motorMount: true }] },
 ] };
-const picked = testMotor(false, 5);
+const pickedMotor = testMotor(false, 5);
+const picked = { ...pickedMotor, meta: { ...pickedMotor.meta, manufacturer: 'Test' } };
 const ref: OrkMotorRef = { mountId: 'a', designation: 'test', manufacturer: 'Test',
   diameter: 0.029, length: 0.1, delay: 5, padMassKg: 2 };
 const configs: SavedConfig[] = [{ id: 'A', name: 'Imported', isDefault: true, motors: {}, motorLoadoutRefusal: 'ambiguous' }];
@@ -72,8 +73,8 @@ describe('motor assignment plan (S2-8)', () => {
   });
 
   it('names the original weighing when a different motor is selected and leaves unrelated notes intact', () => {
-    const plan = planMotorAssignment({ ...input(), spec: { ...picked.spec, designation: 'different' } });
-    expect(plan.padMassNote).toBe('The weighed pad mass in the file was weighed with test, which is not the motor now loaded — re-weigh with test in.');
+    const plan = planMotorAssignment({ ...input(), label: 'different', spec: { ...picked.spec, designation: 'different' } });
+    expect(plan.padMassNote).toBe('The file’s pad mass was weighed with Test test. Re-weigh with Test different installed.');
     // The file's weighing is no longer carried: I16 Caution, as on the open (review of b9-int, finding 11).
     expect(plan.padMassTier).toBe('caution');
     expect(assignMotorRecords({}, tree, 'a', plan).a).not.toHaveProperty('padMassKg');
@@ -81,6 +82,26 @@ describe('motor assignment plan (S2-8)', () => {
       .toEqual({ text: 'before\nafter', severity: 'warn', expand: true });
     expect(retireLoadoutNote({ text: 'ambiguous', severity: 'warn' }, plan.repairedConfig!)).toBeNull();
     expect(retireLoadoutNote(null, plan.repairedConfig!)).toBeNull();
+  });
+
+  it('S7a-5 r2 names both makers when asking for a new weighing', () => {
+    const state = input();
+    const plan = planMotorAssignment({ ...state, meta: { ...state.meta, manufacturer: 'Another maker' } });
+    expect(plan.padMassTier).toBe('caution');
+    expect(plan.padMassNote).toBe('The file’s pad mass was weighed with Test test. Re-weigh with Another maker test installed.');
+    expect(assignMotorRecords({}, tree, 'a', plan).a).not.toHaveProperty('padMassKg');
+  });
+
+  it('S7a-5 r2 distinguishes same-name motors by case size', () => {
+    const plan = planMotorAssignment({ ...input(), spec: { ...picked.spec, length: 0.2 } });
+    expect(plan.padMassNote).toContain('Test test (0.029 m × 0.1 m). Re-weigh with Test test (0.029 m × 0.2 m)');
+  });
+
+  it('S7a-5 r2 distinguishes same-name motors by EX identity', () => {
+    const state = input();
+    const plan = planMotorAssignment({ ...state, refs: { a: { ...ref, exMotorId: 'ex:first' } },
+      meta: { ...state.meta, exMotorId: 'ex:second' } });
+    expect(plan.padMassNote).toContain('Test test (EX ID ex:first). Re-weigh with Test test (EX ID ex:second)');
   });
 
   it('derives the primary from the updater records, preserving same-motor weighing and satisfying a later reference', () => {

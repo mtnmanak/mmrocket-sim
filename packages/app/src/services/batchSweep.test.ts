@@ -3214,7 +3214,7 @@ it.each([4, 6])('Round 4: 125 flies every separate %s-ring arrangement into symm
     expect(Math.hypot(...moment)).toBeLessThan(1e-10);
   }
   function findMount(id: string) { return motorMounts(setup.tree).find(m => m.id === id)!; }
-}, 30000);
+}, 120_000); // The six-tube case flies 33 arrangements under coverage too.
 
 it('124 resolves Auto separately on every target, and fixed-delay targets retain Never ignition', async () => {
   const setup = separateRing();

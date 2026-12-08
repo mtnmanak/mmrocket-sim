@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { defaultTree, motorMounts } from '../tree/treeModel.js';
 import { OrkRocket } from '@online-openrocket/engine';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
@@ -17,6 +17,26 @@ beforeAll(() => {
 }, 120_000);
 
 afterAll(() => artifact?.cleanup());
+
+async function sampleMainTicks(run: () => Promise<void>): Promise<number[]> {
+  const durations: number[] = [];
+  let last = performance.now();
+  const ticker = setInterval(() => { const now = performance.now(); durations.push(now - last); last = now; }, 10);
+  try { await run(); }
+  finally { clearInterval(ticker); }
+  return durations;
+}
+
+it('S5-5 stops sampling when a worker request fails', async () => {
+  vi.useFakeTimers();
+  try {
+    await expect(sampleMainTicks(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+      throw new Error('worker request failed');
+    })).rejects.toThrow('worker request failed');
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
 
 /** CI explicitly requires a fresh, isolated production artifact. */
 it.skipIf(!runArtifactTest)('keeps the active flight unchanged during 256 configuration calculations and cancels stale work', async () => {
@@ -54,22 +74,20 @@ it.skipIf(!runArtifactTest)('keeps the active flight unchanged during 256 config
     const active: OrkRocket = built.rocket;
     const before = active.staticInfo();
     const flightBefore = active.simulate({ randomSeed: 123 });
-    const durations: number[] = [];
-    let last = performance.now();
-    const ticker = setInterval(() => { const now = performance.now(); durations.push(now - last); last = now; }, 10);
     const timings: Record<string, number> = {};
-    for (const [id, name] of [[1, 'cold'], [2, 'warm']] as const) {
-      const pending = receive(); const start = performance.now();
-      worker.postMessage({ id, input });
-      timings[`${name}SendMs`] = performance.now() - start;
-      const response = await pending;
-      timings[`${name}Ms`] = performance.now() - start;
-      expect(response.error).toBeUndefined();
-      expect(response.result?.cases).toHaveLength(257);
-      expect(response.result?.complete).toBe(true);
-      expect(response.result?.builds).toBe(name === 'cold' ? 257 : 0);
-    }
-    clearInterval(ticker);
+    const durations = await sampleMainTicks(async () => {
+      for (const [id, name] of [[1, 'cold'], [2, 'warm']] as const) {
+        const pending = receive(); const start = performance.now();
+        worker.postMessage({ id, input });
+        timings[`${name}SendMs`] = performance.now() - start;
+        const response = await pending;
+        timings[`${name}Ms`] = performance.now() - start;
+        expect(response.error).toBeUndefined();
+        expect(response.result?.cases).toHaveLength(257);
+        expect(response.result?.complete).toBe(true);
+        expect(response.result?.builds).toBe(name === 'cold' ? 257 : 0);
+      }
+    });
     const pending = receive();
     worker.postMessage({ id: 3, input: { ...input, supersonic: true } });
     worker.postMessage({ id: 4 });

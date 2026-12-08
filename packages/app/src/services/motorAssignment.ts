@@ -5,6 +5,7 @@ import type { MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import { motorMounts, primaryMountOf } from '../tree/treeModel.js';
 import { adoptsRefPadMass, assignMotorRecord } from './configSync.js';
+import { loadExMotorIdentities } from './exMotors.js';
 import { ignitionDefaultFor } from './ignitionDefault.js';
 import { attachedOf } from './importApply.js';
 import type { HeldNote } from './notices.js';
@@ -51,15 +52,31 @@ export function planMotorAssignment(input: MotorAssignmentInput) {
   // carrying the file's weighing over is a receipt; losing it is I16 Caution,
   // as the open's and the restore's own pad-mass-dropped lines are.
   let padMassTier: NoteTier | undefined;
-  const adoptedKg = adoptsRefPadMass(droppedRef, spec.designation);
+  const adoptedKg = adoptsRefPadMass(droppedRef, fresh);
   if (adoptedKg !== undefined) {
     padMassNote = `The file's weighed pad mass (${massText(adoptedKg)}) was weighed with ${noteField(droppedRef!.designation)},`
       + ` which is loaded now — it sits under ${noteField(baseLabel(label))} on this mount, and the line there says what`
       + ' it carries.';
     padMassTier = 'information';
   } else if (droppedRef && typeof droppedRef.padMassKg === 'number' && droppedRef.padMassKg > 0) {
-    padMassNote = `The weighed pad mass in the file was weighed with ${noteField(droppedRef.designation)}, which is not the`
-      + ` motor now loaded — re-weigh with ${noteField(label)} in.`;
+    const pickedMaker = meta.exMotorId
+      ? loadExMotorIdentities().find(ex => ex.motorId === meta.exMotorId)?.realManufacturer : undefined;
+    const caseSizeDiffers = droppedRef.diameter !== spec.diameter || droppedRef.length !== spec.length;
+    const hasEx = droppedRef.exMotorId !== undefined || meta.exMotorId !== undefined;
+    const describe = (maker: string | undefined, name: string, diameter: number, length: number, exId?: string) => {
+      const details: string[] = [];
+      if (caseSizeDiffers) {
+        details.push(diameter > 0 && length > 0
+          ? `${statedWeightText.length(diameter)} × ${statedWeightText.length(length)}` : 'case size incomplete');
+      }
+      if (hasEx) details.push(exId === undefined ? 'catalogue motor' : exId?.trim() ? `EX ID ${noteField(exId)}` : 'unreadable EX ID');
+      return `${noteField(maker?.trim() || 'Unknown maker')} ${noteField(name)}${details.length ? ` (${details.join(', ')})` : ''}`;
+    };
+    const original = describe(droppedRef.exDefinition?.realManufacturer || droppedRef.manufacturer, droppedRef.designation,
+      droppedRef.diameter, droppedRef.length, droppedRef.exMotorId);
+    const replacement = describe(pickedMaker || meta.manufacturer, label,
+      spec.diameter, spec.length, meta.exMotorId);
+    padMassNote = `The file’s pad mass was weighed with ${original}. Re-weigh with ${replacement} installed.`;
     padMassTier = 'caution';
   }
   const reconciliation = reconcileIncludedMotor(tree, targetMountId, attachedOf(spec), statedWeightText);

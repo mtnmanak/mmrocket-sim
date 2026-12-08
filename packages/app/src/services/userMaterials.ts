@@ -1,7 +1,6 @@
 import { noteField } from './noteField.js';
-import { INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/units.js';
+import { INITIAL_UNITS, noticeQuantity, readDecimal, type UnitSelection } from '../prefs/units.js';
 import { csvCell, unescapeCsvText } from './csvUtil.js';
-import { parseDecimal } from './xmlUtil.js';
 import { numOpt } from '../tree/nodeNum.js';
 import { MAX_BULK_DENSITY, MAX_RECOVERY_DENSITY } from '../tree/schema.js';
 import { backUpUnreadableStore, canBackUpUnreadableStore } from './storeBackup.js';
@@ -198,7 +197,9 @@ export function importUserMaterialsCsv(csv: string, existing: readonly UserMater
     const [kind, rawName = '', density = '', unit] = cells;
     // Undo precisely the formula guard written by csvCell, including quoted commas.
     const name = unescapeCsvText(rawName);
-    const entry = { kind, name, density: parseDecimal(density) };
+    // CSV exports use decimal points. Accept unambiguous quoted decimal commas
+    // the same way in every browser, without treating digit groups as fractions.
+    const entry = { kind, name, density: readDecimal(density, false) ?? NaN };
     let problem = cells.length !== 4 ? 'Expected four columns' : materialProblem(entry, { ...units, density: 'kg/m³' });
     if (!problem) {
       const m = entry as UserMaterial;

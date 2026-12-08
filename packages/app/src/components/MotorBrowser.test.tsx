@@ -196,6 +196,7 @@ interface Harness {
 function openBrowser(props: { mountDiameterMm: number; maxMotorLengthM?: number | null; filters?: Record<string, unknown>;
   boreAssumed?: boolean;
   fileMotorIds?: string[];
+  loadedMotors?: Parameters<typeof MotorBrowser>[0]['loadedMotors'];
   beginSelection?: () => () => boolean;
   onClose?: () => void; recoveryAdviceFor?: (delay: number, auto: boolean) => string | null }): Harness {
   if (props.filters) localStorage.setItem(FILTERS_KEY, JSON.stringify(props.filters));
@@ -211,6 +212,7 @@ function openBrowser(props: { mountDiameterMm: number; maxMotorLengthM?: number 
         boreAssumed={props.boreAssumed}
         beginSelection={props.beginSelection}
         fileMotorIds={props.fileMotorIds}
+        loadedMotors={props.loadedMotors}
         recoveryAdviceFor={props.recoveryAdviceFor}
         onSelect={(label, spec, meta) => {
           selected.push({ label, ejectionDelay: spec.ejectionDelay });
@@ -1110,6 +1112,22 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
     const note = h.host.querySelector('.motor-check-status .file-note')!;
     expect(note.textContent).toMatch(/0 new, 0 changed, 0 no longer listed/);
     expect(note.textContent).toMatch(/The catalogue lists no motors at all for Klima/);
+  });
+
+  it('S7d-b7 offers to re-pick a loaded motor when a manual check restores its bundled mass', async () => {
+    const shipped = MOTOR_DB.find(m => m.manufacturerAbbrev === 'Estes' && m.totalWeightG != null)!;
+    const { checkForCatalogueUpdates } = await import('../services/catalogueOverlay.js');
+    await stubCatalogue(MOTOR_DB.map(m => m === shipped ? { ...m, totalWeightG: m.totalWeightG! + 1 } : m));
+    await checkForCatalogueUpdates({ force: true });
+    await stubCatalogue(MOTOR_DB);
+    h = openBrowser({ mountDiameterMm: shipped.diameter,
+      loadedMotors: [{ label: shipped.designation, motorId: shipped.motorId }] });
+    click(checkButton(h));
+    const region = h.host.querySelector('.motor-check-status')!;
+    for (let i = 0; i < 200 && !region.querySelector('.file-note'); i++) await settleReal(10);
+    expect(region.textContent).toContain(`${shipped.designation} (totalWeightG)`);
+    expect(region.textContent).toContain('pick the motor again');
+    expect(region.textContent).toContain('0 new, 0 changed, 0 no longer listed');
   });
 
   it.each([true, false])('S11-b5 discloses a check limited to this tab only when storage fails (%s)', async persisted => {

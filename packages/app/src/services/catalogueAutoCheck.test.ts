@@ -4,7 +4,7 @@ import {
   catalogueCheckSettled, resetCatalogueAutoCheckForTests, startCatalogueAutoCheck, subscribeAutomaticCatalogueResult, type CatalogueAutoCheckEnv,
 } from './catalogueAutoCheck.js';
 import {
-  OVERLAY_KEY, RECHECK_MIN_MS, checkForCatalogueUpdates, discardCatalogueOverlay, loadStoredOverlay, restoreCatalogueOverlay,
+  OVERLAY_KEY, RECHECK_MIN_MS, checkForCatalogueUpdates, discardCatalogueOverlay, loadCatalogueCheck, loadStoredOverlay, restoreCatalogueOverlay,
 } from './catalogueOverlay.js';
 import { MOTOR_DB, MOTOR_DB_DATE, getCatalogue, getCatalogueOverlay, setCatalogueOverlay, subscribeCatalogue, type MotorDbEntry } from './motorDb.js';
 import { CATALOGUE_BASE } from './catalogueClient.js';
@@ -176,6 +176,16 @@ describe('when it runs', () => {
 });
 
 describe('order and failure', () => {
+  it('S5-10 retries after a network failure on the previous page', async () => {
+    const unavailable = vi.fn(async () => { throw new TypeError('Failed to fetch'); });
+    expect(await startCatalogueAutoCheck(env({ fetchImpl: unavailable }))).toBe('failed');
+    expect(loadCatalogueCheck()).toBeNull();
+    now += 15 * 60_000;
+    reload();
+    expect(await startCatalogueAutoCheck(env())).toBe('checked');
+    expect(manifestRequests()).toBe(1);
+  });
+
   it('holds off a repeated automatic integrity failure across loads while the manual check can run', async () => {
     const broken = catalogueFetch(manifestOf(pub), [pub], {
       [pub.entry.motors.path]: () => new Response(new Uint8Array(pub.motorsBytes.length)),
@@ -275,12 +285,12 @@ describe('beside the button and Discard', () => {
   });
 
   it('tells its subscribers of a changed motor once: not again on a same-snapshot recheck or a newer snapshot repeating it', async () => {
-    const shipped = MOTOR_DB.find(m => m.manufacturerAbbrev === 'Estes' && Number.isFinite(m.totImpulseNs))!;
-    const rows = (bump: number) => MOTOR_DB.map(m => (m === shipped ? { ...m, totImpulseNs: m.totImpulseNs + bump } : m));
+    const shipped = MOTOR_DB.find(m => m.manufacturerAbbrev === 'Estes' && m.totalWeightG !== undefined && m.totalWeightG !== null)!;
+    const rows = (bump: number) => MOTOR_DB.map(m => (m === shipped ? { ...m, totalWeightG: m.totalWeightG! + bump } : m));
     pub = await publication(`${daysAfter(MOTOR_DB_DATE, 2)}.2`, rows(1));
     fetchImpl = catalogueFetch(manifestOf(pub), [pub]);
-    const changedIds = vi.fn();
-    const stop = subscribeAutomaticCatalogueResult(o => changedIds(o.changed.map(c => c.motorId)));
+    const changes = vi.fn();
+    const stop = subscribeAutomaticCatalogueResult(o => changes(o.changed));
     await startCatalogueAutoCheck(env());
     now = T0 + RECHECK_MIN_MS;
     reload();
@@ -295,9 +305,19 @@ describe('beside the button and Discard', () => {
     now += RECHECK_MIN_MS;
     reload();
     await startCatalogueAutoCheck(env()); // the same motor changed again: new figures, told again
-    stop();
-    expect(changedIds.mock.calls.map(([ids]) => ids)).toEqual([[shipped.motorId], [], [], [shipped.motorId]]);
     expect(getCatalogueOverlay()?.changed.map(c => c.motorId)).toEqual([shipped.motorId]);
+    const restored = await publication(`${daysAfter(MOTOR_DB_DATE, 2)}.5`, MOTOR_DB);
+    fetchImpl = catalogueFetch(manifestOf(restored, [pub, newer, further]), [pub, newer, further, restored]);
+    now += RECHECK_MIN_MS;
+    reload();
+    await startCatalogueAutoCheck(env()); // S7d-b7: the next publication restores the bundled mass.
+    stop();
+    expect(changes.mock.calls.map(([rows]) => rows.map((c: { motorId: string }) => c.motorId)))
+      .toEqual([[shipped.motorId], [], [], [shipped.motorId], [shipped.motorId]]);
+    expect(changes.mock.calls[4]?.[0]).toEqual([{
+      motorId: shipped.motorId, before: { ...shipped, totalWeightG: shipped.totalWeightG! + 2 }, after: shipped, fields: ['totalWeightG'],
+    }]);
+    expect(getCatalogueOverlay()?.changed).toEqual([]);
   });
 
   it('an automatic result reaches its subscribers (positive control for the above)', async () => {

@@ -665,6 +665,17 @@ export function manufacturerMatches(fileName: string | undefined, abbrev: string
   return makerStanding(fileName, abbrev) > 0;
 }
 
+/** A weighing needs an unambiguous maker, even if the file matcher can rank several. */
+export function sameMotorManufacturer(fileName: string, abbrev: string): boolean {
+  const maker = normName(abbrev);
+  if (maker && normName(fileName) === maker) return true;
+  const matchesOther = (other: string) => normName(other) !== maker && makerStanding(fileName, other) > 0;
+  // The documented merged makers compete even if a live snapshot lacks one.
+  return makerStanding(fileName, abbrev) === 2
+    && !MAKER_FAMILIES.some(family => family.some(matchesOther))
+    && !getCatalogue().some(m => matchesOther(m.manufacturerAbbrev));
+}
+
 /**
  * {@link manufacturerMatches} with how: 2 the name pairs with this maker, 1
  * only with another of its {@link MAKER_FAMILIES}, 0 neither. The matcher
