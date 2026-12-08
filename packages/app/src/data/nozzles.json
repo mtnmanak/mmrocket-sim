@@ -38,7 +38,7 @@
   "catalogueLokiInProduction": 58
  },
  "gaps": {
-  "Loki": "Covered since 2026-09-13 from Loki's OWN published tables, not from measurement: their Tech Info page prints the nozzle exit diameter per casing and nozzle-number band, and each reload kit's instruction sheet names the nozzle that motor takes; since 2026-12-07 a nozzle named on Loki's Reload Kits list for a kit with no sheet on disk overrides the case default (four kits), and the one kit the list says takes a single-use nozzle keeps the standard-table exit at low confidence. 55 of 60 catalogued Loki motors now carry an exit. WHAT IS STILL SHORT — four motors, and Eric ruled on each of them 2026-09-13: N3800-LW and N5500LW are SPECIALIST MOTORS HE DOES NOT HAVE THE FIGURES FOR (\"we can leave them as unknown and, if we get the data, we can update the database\") — Loki publish no exit band above 76 mm, their 98 mm hardware being listed \"Historical Information Only — Not In Production\", so N3800-LW carries its #64 throat and no exit and N5500LW has neither. L2050LW and M1378LR (54/4000, whose commercial-throat cell reads \"Single Use\") are ONE-TIME-USE NOZZLES HE OWNS AND WILL MEASURE — expect those two through MEASURED_NOZZLES, not through a sheet. H500-LW is a fifth row-less motor, out of production with no case stated. All are named in `uncovered`.",
+  "Loki": "Loki's Tech Info page gives exit diameters by casing and nozzle-number band. The kit's instruction sheet or Loki's Reload Kits list can identify a motor's nozzle. A standard exit for a single-use nozzle is low confidence. Caliper readings are recorded in measured. 55 of 60 catalogued Loki motors carry an exit. Exit still unknown for H500-LW, L2050LW, M1378LR, N3800-LW, N5500LW. See the motor notes for throat-only rows and uncovered for motors with no row. H500-LW: The catalogue lists the motor as out of production with no case stated. L2050LW: Loki identifies its 54/4000 nozzle as Single Use. It needs a nozzle measurement. M1378LR: Loki identifies its 54/4000 nozzle as Single Use. It needs a nozzle measurement. N5500LW: Loki lists its 98 mm hardware as Historical Information Only — Not In Production and publishes no exit band above 76 mm.",
   "Cesaroni": "No published nozzle exit diameter found in the 2026-10-01 re-check. Four 2001 Tripoli throat readings are recorded in crossCheck.tripoliCesaroni for comparison only (owner ruling 2026-10-02); three identify catalogue motors, two OOP, and 133G69-A is unmatched. None supplies an exit or affects pressure thrust or power-on drag. Current exits still require measurements or Cesaroni in writing.",
   "AeroTechSingleUse": "AeroTech publish an assembly drawing for RELOADABLE motors, because the drawing is the reload kit's parts list — that is the \"Motor Assembly Drawings\" folder. SINCE 2026-09-13 THE SINGLE-USE DMS LINE IS READ TOO, from \"DMS Motor Designs\": 51 sheets, 29 mm to 152 mm, in the identical LIST OF MATERIAL format and naming the same nozzle part families, which is worth 38 more motors with a published exit. That folder was FOUND on 2026-09-08 and left unread for five days behind a deferral (\"adding a document family is a decision rather than a fix\") that was recorded here and never actually put to the owner — he asked why on 2026-09-13 and there was no good answer. STILL NOT COVERED: 39 in-production AeroTech motors have no row here, because no document this build reads joins a nozzle to them. By the catalogue's own type (`coverage.byManufacturer.AeroTech.missingByType`): reload kits 8 (F62FJ, F63R, H130W, H550ST, I180W, J550ST-14, L2775ST-PS, M1305M); single-use 31, 28 of them 29 mm or smaller and 3 larger (I350R, N3120X-PS, O6000W). Every one is named in `uncovered` too. Until 2026-10-01 this sentence was written by hand and called them all the older single-use line, with neither a reload kit nor a DMS sheet; that day 12 of the 40 were reload kits or DMS motors."
  },
@@ -2863,7 +2863,7 @@
    "manufacturer": "AeroTech",
    "basePartName": "98mm Nozzle, 0.344\" Throat",
    "exitDiameterIn": 0.9,
-   "exitSource": "base-spec-page",
+   "exitSource": "drawing-dash-table",
    "exitConfidence": "high",
    "throatDiameterIn": 0.413,
    "throatSource": "assembly-description",
@@ -2872,7 +2872,6 @@
     "drawing": "Nozzles/rcs_01800_nozzle_dwg.pdf",
     "dashNumberRuleStatedOnDrawing": true
    },
-   "exitOnDrawing": true,
    "usedByDrawings": 2,
    "exitDiameterM": 0.02286,
    "throatDiameterM": 0.01049
@@ -2883,7 +2882,7 @@
    "manufacturer": "AeroTech",
    "basePartName": "98mm Nozzle, 0.344\" Throat",
    "exitDiameterIn": 0.9,
-   "exitSource": "base-spec-page",
+   "exitSource": "drawing-dash-table",
    "exitConfidence": "high",
    "throatDiameterIn": 0.594,
    "throatSource": "assembly-description",
@@ -2892,7 +2891,6 @@
     "drawing": "Nozzles/rcs_01800_nozzle_dwg.pdf",
     "dashNumberRuleStatedOnDrawing": true
    },
-   "exitOnDrawing": true,
    "usedByDrawings": 3,
    "exitDiameterM": 0.02286,
    "throatDiameterM": 0.015088
@@ -6746,9 +6744,9 @@
    "provenance": {
     "lomDescription": "MEDUSA NOZZLE CENTER DRILL TO .266\"",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + 54mm/I65W-PS.pdf (throats opened)",
     "matchedVia": "I65W-PS",
     "caseAgrees": false,
+    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + 54mm/I65W-PS.pdf (throats opened)",
     "assemblyDrawings": [
      "54mm/I65W-PS.pdf"
     ]
@@ -6840,9 +6838,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 54MM MEDUSA)1x.228\"/ 2x.161\"",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-1280 High Power/J135W-L Assembly.pdf (throats opened)",
     "matchedVia": "J135W-L",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-1280 High Power/J135W-L Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-54-1280 High Power/J135W-L Assembly.pdf",
      "RMS-54-1280 High Power/J135W-M Assembly.pdf",
@@ -6904,9 +6902,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 54MM MEDUSA)1X .213\"/3X.161\"",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-852 High Power/J180T-L Assembly.pdf (throats opened)",
     "matchedVia": "J180T-L",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-852 High Power/J180T-L Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-54-852 High Power/J180T-L Assembly.pdf",
      "RMS-54-852 High Power/J180T-M Assembly.pdf",
@@ -6941,9 +6939,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 54MM MEDUSA)1X .228\"/ 2 X.161\"",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-852 High Power/J250FJ-L Assembly.pdf (throats opened)",
     "matchedVia": "J250FJ-L",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-852 High Power/J250FJ-L Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-54-852 High Power/J250FJ-L Assembly.pdf"
     ]
@@ -7030,9 +7028,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 54MM MEDUSA)1X .228\"/ 2 X.161\"",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-852 High Power/J275W-L Assembly.pdf (throats opened)",
     "matchedVia": "J275W-L",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-852 High Power/J275W-L Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-54-852 High Power/J275W-L Assembly.pdf",
      "RMS-54-852 High Power/J275W-M Assembly.pdf",
@@ -7067,9 +7065,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 54MM MEDUSA)1X .228\"/ 2 X.161\"",
     "designationOnSheet": "stem",
-    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-852 High Power/J315R-L Assembly.pdf (throats opened)",
     "matchedVia": "J315R-L",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-852 High Power/J315R-L Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-54-852 High Power/J315R-L Assembly.pdf"
     ]
@@ -7179,9 +7177,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 54MM MEDUSA)1x.234\"/ 3x.182\")",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-1280 High Power/J401FJ-L Assembly.pdf (throats opened)",
     "matchedVia": "J401FJ-L",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-1280 High Power/J401FJ-L Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-54-1280 High Power/J401FJ-L Assembly.pdf"
     ]
@@ -7214,9 +7212,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 54MM MEDUSA)1x.234\"/ 3x.182\")",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-1280 High Power/J415W-L Assembly.pdf (throats opened)",
     "matchedVia": "J415W-L",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-1280 High Power/J415W-L Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-54-1280 High Power/J415W-L Assembly.pdf",
      "RMS-54-1280 High Power/J415W-M Assembly.pdf",
@@ -7361,9 +7359,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 54MM MEDUSA)1X .250\"/ 3 X.196\"",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-852 High Power/J460T-L Assembly.pdf (throats opened)",
     "matchedVia": "J460T-L",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-852 High Power/J460T-L Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-54-852 High Power/J460T-L Assembly.pdf",
      "RMS-54-852 High Power/J460T-M Assembly.pdf",
@@ -7480,9 +7478,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 54MM MEDUSA)1x.234\"/ 3x.182\")",
     "designationOnSheet": "stem",
-    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-1280 High Power/J540R-L Assembly.pdf (throats opened)",
     "matchedVia": "J540R-L",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-1280 High Power/J540R-L Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-54-1280 High Power/J540R-L Assembly.pdf",
      "RMS-54-1280 High Power/J540R-M Assembly.pdf",
@@ -7596,9 +7594,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 54MM MEDUSA)1x.250\"/ 6x.188\"",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-1280 High Power/J800T-L Assembly.pdf (throats opened)",
     "matchedVia": "J800T-L",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-1280 High Power/J800T-L Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-54-1280 High Power/J800T-L Assembly.pdf",
      "RMS-54-1280 High Power/J800T-M Assembly.pdf",
@@ -7661,9 +7659,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 54MM MEDUSA) DRILLED .266\"",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-852 High Power/J90W-L Assembly.pdf (throats opened)",
     "matchedVia": "J90W-L",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-852 High Power/J90W-L Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-54-852 High Power/J90W-L Assembly.pdf",
      "RMS-54-852 High Power/J90W-M Assembly.pdf",
@@ -7725,9 +7723,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 75MM MEDUSA)1 x .344\"/ 4 x .242\"",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/75mm Medusa Nozzle.mhtml (geometry) + RMS-75-2560 High Power/K1000T-P Assembly.pdf (throats opened)",
     "matchedVia": "K1000T-P",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/75mm Medusa Nozzle.mhtml (geometry) + RMS-75-2560 High Power/K1000T-P Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-75-2560 High Power/K1000T-P Assembly.pdf"
     ]
@@ -7884,9 +7882,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 75MM MEDUSA)1 X .344\"/ 4 X .266\"",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/75mm Medusa Nozzle.mhtml (geometry) + RMS-75-1280 High Power/K1499N-P Assembly.pdf (throats opened)",
     "matchedVia": "K1499N-P",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/75mm Medusa Nozzle.mhtml (geometry) + RMS-75-1280 High Power/K1499N-P Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-75-1280 High Power/K1499N-P Assembly.pdf"
     ]
@@ -7946,9 +7944,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 54MM MEDUSA)1x.250\"/ 3x.161\"",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-1706 High Power/K185W-L Assembly.pdf (throats opened)",
     "matchedVia": "K185W-L",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/54mm Medusa Nozzle.mhtml (geometry) + RMS-54-1706 High Power/K185W-L Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-54-1706 High Power/K185W-L Assembly.pdf",
      "RMS-54-1706 High Power/K185W-M Assembly.pdf",
@@ -8186,12 +8184,12 @@
    "exitDiameterIn": 0.9,
    "throatDiameterM": 0.01049,
    "throatDiameterIn": 0.413,
-   "exitSource": "base-spec-page",
+   "exitSource": "drawing-dash-table",
    "exitConfidence": "high",
    "provenance": {
     "lomDescription": "NOZZLE ( KLMN 98MM) .413 DRILLED",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/98mm Nozzle, 0.344_ Throat.mhtml",
+    "exitFrom": "Nozzles/rcs_01800_nozzle_dwg.pdf",
     "matchedVia": "K458W-P",
     "caseAgrees": true,
     "assemblyDrawings": [
@@ -8376,9 +8374,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 75MM MEDUSA)1x.344\"/ 2x.242\"",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/75mm Medusa Nozzle.mhtml (geometry) + RMS-75-2560 High Power/K560W-P Assembly.pdf (throats opened)",
     "matchedVia": "K560W-P",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/75mm Medusa Nozzle.mhtml (geometry) + RMS-75-2560 High Power/K560W-P Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-75-2560 High Power/K560W-P Assembly.pdf"
     ]
@@ -8425,12 +8423,12 @@
    "exitDiameterIn": 0.9,
    "throatDiameterM": 0.015088,
    "throatDiameterIn": 0.594,
-   "exitSource": "base-spec-page",
+   "exitSource": "drawing-dash-table",
    "exitConfidence": "high",
    "provenance": {
     "lomDescription": "NOZZLE ( KLMN 98MM) .594\" DRILLED",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/98mm Nozzle, 0.344_ Throat.mhtml",
+    "exitFrom": "Nozzles/rcs_01800_nozzle_dwg.pdf",
     "matchedVia": "K650T-P",
     "caseAgrees": true,
     "assemblyDrawings": [
@@ -8452,12 +8450,12 @@
    "exitDiameterIn": 0.9,
    "throatDiameterM": 0.01049,
    "throatDiameterIn": 0.413,
-   "exitSource": "base-spec-page",
+   "exitSource": "drawing-dash-table",
    "exitConfidence": "high",
    "provenance": {
     "lomDescription": "NOZZLE ( KLMN 98MM) .413 DRILLED",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/98mm Nozzle, 0.344_ Throat.mhtml",
+    "exitFrom": "Nozzles/rcs_01800_nozzle_dwg.pdf",
     "matchedVia": "K680R-P",
     "caseAgrees": true,
     "assemblyDrawings": [
@@ -8600,9 +8598,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 75MM MEDUSA)1x.344\"/ 2x.242\"",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/75mm Medusa Nozzle.mhtml (geometry) + RMS-75-2560 High Power/K780R-P Assembly.pdf (throats opened)",
     "matchedVia": "K780R-P",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/75mm Medusa Nozzle.mhtml (geometry) + RMS-75-2560 High Power/K780R-P Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-75-2560 High Power/K780R-P Assembly.pdf"
     ]
@@ -8824,9 +8822,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 75MM MEDUSA)1x .344\"/ 4 x .242\"",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/75mm Medusa Nozzle.mhtml (geometry) + RMS-75-3840 High Power/L1150R-P Assembly.pdf (throats opened)",
     "matchedVia": "L1150R-P",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/75mm Medusa Nozzle.mhtml (geometry) + RMS-75-3840 High Power/L1150R-P Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-75-3840 High Power/L1150R-P Assembly.pdf"
     ]
@@ -8927,12 +8925,12 @@
    "exitDiameterIn": 0.9,
    "throatDiameterM": 0.015088,
    "throatDiameterIn": 0.594,
-   "exitSource": "base-spec-page",
+   "exitSource": "drawing-dash-table",
    "exitConfidence": "high",
    "provenance": {
     "lomDescription": "NOZZLE ( KLMN 98MM) .594\" DRILLED",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/98mm Nozzle, 0.344_ Throat.mhtml",
+    "exitFrom": "Nozzles/rcs_01800_nozzle_dwg.pdf",
     "matchedVia": "L1300R-P",
     "caseAgrees": true,
     "assemblyDrawings": [
@@ -9239,9 +9237,9 @@
    "provenance": {
     "lomDescription": "NOZZLE ( 75MM MEDUSA)1x .344\"/ 4 x .242\"",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/75mm Medusa Nozzle.mhtml (geometry) + RMS-75-3840 High Power/L850W-P Assembly.pdf (throats opened)",
     "matchedVia": "L850W-P",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/75mm Medusa Nozzle.mhtml (geometry) + RMS-75-3840 High Power/L850W-P Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-75-3840 High Power/L850W-P Assembly.pdf"
     ]
@@ -9315,12 +9313,12 @@
    "exitDiameterIn": 0.9,
    "throatDiameterM": 0.015088,
    "throatDiameterIn": 0.594,
-   "exitSource": "base-spec-page",
+   "exitSource": "drawing-dash-table",
    "exitConfidence": "high",
    "provenance": {
     "lomDescription": "NOZZLE ( KLMN 98MM) .594\" DRILLED",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/98mm Nozzle, 0.344_ Throat.mhtml",
+    "exitFrom": "Nozzles/rcs_01800_nozzle_dwg.pdf",
     "matchedVia": "L952W-P",
     "caseAgrees": true,
     "assemblyDrawings": [
@@ -9992,9 +9990,9 @@
    "provenance": {
     "lomDescription": "MEDUSA NOZZLE (1C .359\" + 3M .297\" DT DRILLED)",
     "designationOnSheet": "stem",
-    "exitFrom": "Nozzles/75mm Medusa Nozzle.mhtml (geometry) + RMS-75-7680 High Power/M685W-PS Assembly.pdf (throats opened)",
     "matchedVia": "M685W-PS",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/75mm Medusa Nozzle.mhtml (geometry) + RMS-75-7680 High Power/M685W-PS Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-75-7680 High Power/M685W-PS Assembly.pdf"
     ]
@@ -10027,9 +10025,9 @@
    "provenance": {
     "lomDescription": "NOZZLE (98MM MEDUSA) 4M DRILLED .256\"",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/98mm Medusa Nozzle.mhtml (geometry) + RMS-98-10240 High Power/M750W-P Assembly.pdf (throats opened)",
     "matchedVia": "M750W-P",
     "caseAgrees": true,
+    "exitFrom": "Nozzles/98mm Medusa Nozzle.mhtml (geometry) + RMS-98-10240 High Power/M750W-P Assembly.pdf (throats opened)",
     "assemblyDrawings": [
      "RMS-98-10240 High Power/M750W-P Assembly.pdf"
     ]
