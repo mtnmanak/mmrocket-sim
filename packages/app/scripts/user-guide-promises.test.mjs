@@ -5,6 +5,26 @@ const guide = readFileSync(new URL('../user-guide.md', import.meta.url), 'utf8')
 const paragraph = start => guide.split('\n').find(line => line.startsWith(start));
 
 describe('J10 guide promises match the supported conditions', () => {
+  it('S13a-9-10 describes remembered motor filters and the scope of the folded clear button', () => {
+    const filters = paragraph('Three filter rows normally');
+    expect(filters).toContain('Designation search starts empty');
+    expect(filters).toContain('counts each applicable propellant chip and each burn-time or total-impulse bound');
+    expect(filters).toContain('keeps the saved out-of-production setting');
+    expect(filters).not.toContain('Every filter is remembered');
+  });
+  it('S13a-14-8 names time-step migration as an example of a quiet Caution', () => {
+    const phone = paragraph('On a phone the app');
+    expect(phone).toContain('Some Cautions leave the strip collapsed if it was already closed');
+    expect(phone).toContain('A saved time-step migration is one example');
+  });
+  it('S2-b5 explains which samples omit the plotted stability percentage', () => {
+    const stability = paragraph('**Stability margin (% of active length)**');
+    expect(stability).toContain('CP, CG or the recorded length is missing or invalid');
+    expect(stability).toContain('from recovery deployment or tumbling onward');
+  });
+  it('S3a-14 describes dot decimals in the My materials CSV', () => {
+    expect(paragraph('**My materials lives in this browser only.**')).toContain('Use a decimal point');
+  });
   it('S13a-6-1 / S13a-10-1 qualifies nozzle and full-flight matching', () => {
     const batch = paragraph('Every candidate flies');
     expect(batch).toContain('same complete loadout, ignition, delay policies');

@@ -121,10 +121,11 @@ export function FirstRunTour({ onSetTab, onClose }: {
   const [anchor, setAnchor] = useState<Anchor>({ rect: null });
   const step = STEPS[idx]!;
   const cardRef = useRef<HTMLDivElement>(null);
+  const nextButton = useRef<HTMLButtonElement>(null);
   const bodyId = useId();
   // What the step region says: empty on open (focus entering the card reads
   // its name and, through aria-describedby, its body), then each step Next or
-  // Back lands on — focus stays on the button, so nothing else would say it.
+  // Back lands on, so each step is announced while focus is on the controls.
   const [said, setSaid] = useState('');
   const goTo = (i: number) => {
     const s = STEPS[i]!;
@@ -282,10 +283,13 @@ export function FirstRunTour({ onSetTab, onClose }: {
           <button className="tour-skip" onClick={close}>Skip</button>
           <span style={{ flex: 1 }} />
           {idx > 0 && (
-            <button className="tour-skip" onClick={() => goTo(idx - 1)}>Back</button>
+            <button className="tour-skip" onClick={e => {
+              if (idx === 1 && document.activeElement === e.currentTarget) nextButton.current?.focus();
+              goTo(idx - 1);
+            }}>Back</button>
           )}
           {idx < STEPS.length - 1 ? (
-            <button className="tour-next" onClick={() => goTo(idx + 1)}>
+            <button ref={nextButton} className="tour-next" onClick={() => goTo(idx + 1)}>
               Next ({idx + 1} of {STEPS.length})
             </button>
           ) : (

@@ -45,7 +45,9 @@ it('S3c-b3 saves, reloads, recalls, renames and deletes a viewer layout with und
   click('Apply'); expect(apply).toHaveBeenLastCalledWith(current);
   name('Landing'); click('Rename');
   expect(host.querySelector('option:last-child')!.textContent).toBe('Landing');
+  act(() => Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Delete')!.focus());
   click('Delete'); expect(host.querySelectorAll('option')).toHaveLength(1);
+  expect(document.activeElement).toBe(host.querySelector('select'));
   act(() => Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Undo delete')!.focus());
   click('Undo delete'); expect(host.querySelector('option:last-child')!.textContent).toBe('Landing');
   expect(document.activeElement).toBe(host.querySelector('select'));

@@ -240,8 +240,10 @@ describe('FirstRunTour', () => {
       expect(region().textContent).toBe(
         'Step 2 of 7: Build here. Every part of the rocket lives in this tree.'
         + ' Add and nest components — the drawing updates live.');
-      act(() => { (host.querySelectorAll('.tour-skip')[1] as HTMLButtonElement).click(); }); // Back
+      const back = host.querySelectorAll<HTMLButtonElement>('.tour-skip')[1]!;
+      act(() => { back.focus(); back.click(); });
       expect(region().textContent).toMatch(/^Step 1 of 7: Light or dark\?\. /);
+      expect(document.activeElement).toBe(host.querySelector('.tour-next'));
     });
 
     it('steps aside under a dialog opened mid-tour, and comes back where it was', async () => {

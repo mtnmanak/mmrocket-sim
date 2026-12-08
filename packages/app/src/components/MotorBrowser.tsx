@@ -2,12 +2,13 @@ import { highestTier, noteFlags } from '../services/importNotes.js';
 import { Note, type NoteTier } from './Note.js';
 import { importMotorFiles as readMotorFiles } from '../services/importMotorFiles.js';
 import {
-  useEffect, useMemo, useRef, useState, type ReactNode,
+  useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode,
 } from 'react';
 import { useBackdropClose, useDialog } from './useDialog.js';
 import { useRovingRows } from './useRovingRows.js';
 import { useCatalogue, useCatalogueOverlay } from './useCatalogue.js';
 import { useOnline } from '../hooks/useOnline.js';
+import { handoffFocus } from './useFocusHandoff.js';
 import {
   changedMotorsInDesign, checkForCatalogueUpdates, designChangeLine, describeOverlay, discardCatalogueOverlay,
 } from '../services/catalogueOverlay.js';
@@ -243,6 +244,16 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
   const pendingSelection = useRef<{ settled?: () => void } | null>(null);
   useEffect(() => () => { loadAbort.current?.abort(); pendingSelection.current?.settled?.(); }, []);
   const offline = !useOnline();
+  const checkButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
+  const restoreCheckFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (checking || !restoreCheckFocus.current) return;
+    restoreCheckFocus.current = false;
+    // Check only becomes focusable again after the completed render.
+    handoffFocus(document.body, (offline ? closeButton : checkButton).current);
+  }, [checking, offline]);
   // A stored snapshot older than the built-in data is not the data in use (thrustcurve.ts's
   // activeSnapshot refuses it): show the built-in date, and never that snapshot's check.
   const snapshot = overlay?.snapshot && overlay.snapshot.generated >= MOTOR_DB_DATE ? overlay.snapshot : undefined;
@@ -284,12 +295,27 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
       if (e instanceof Error && e.name === 'AbortError') setCheckNote(['Stopped. Nothing was changed.']);
       else setCheckError(`Could not check the motor catalogue: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
-      if (checkAbort.current === ctrl) setChecking(false);
+      if (checkAbort.current === ctrl) {
+        restoreCheckFocus.current = document.activeElement === stopButton.current;
+        setChecking(false);
+      }
     }
   };
 
   const [filters, setFiltersRaw] = useState<StoredFilters>(loadFilters);
   const [text, setText] = useState('');
+  const searchInput = useRef<HTMLInputElement>(null);
+  const allFiltersButton = useRef<HTMLButtonElement>(null);
+  const rangeRow = useRef<HTMLDivElement>(null);
+  const focusClearedRange = useRef(false);
+  const hasRangeFilters = filters.burnMin !== null || filters.burnMax !== null
+    || filters.impulseMin !== null || filters.impulseMax !== null;
+  useLayoutEffect(() => {
+    if (hasRangeFilters || !focusClearedRange.current) return;
+    focusClearedRange.current = false;
+    // Focus after the reset so the number field starts with a blank draft.
+    rangeRow.current?.querySelector('input')?.focus();
+  }, [hasRangeFilters]);
   const [picked, setPicked] = useState<MotorDbEntry | null>(null);
   const [delay, setDelay] = useState<number | 'auto' | 'custom'>(0);
   const [customDelay, setCustomDelay] = useState(6);
@@ -419,7 +445,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
    * motors match", or a just-imported EX motor missing while the EX chip counted
    * it, because a propellant chip excludes a motor with no propellant at all.
    * The persisted lists are left as they are, so the choice comes back on a
-   * mount that offers it. Propellants are the fourteen chips actually drawn.
+   * mount that offers it. Every offered propellant has a chip.
    */
   const shown = useMemo(() => {
     const makers = new Set(manufacturers.map((m) => m.abbrev));
@@ -439,6 +465,13 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
   const hiddenCount = filters.showAll ? 0
     : shown.propellants.length
       + [filters.burnMin, filters.burnMax, filters.impulseMin, filters.impulseMax].filter((b) => b !== null).length;
+  const clearChips = (event: MouseEvent<HTMLButtonElement>, key: keyof typeof shown) => {
+    const button = event.currentTarget;
+    if (document.activeElement === button) {
+      button.parentElement?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
+    }
+    setFilters({ ...filters, [key]: [] });
+  };
 
   const rows = useMemo(() => {
     const filtered = filterMotors({
@@ -663,16 +696,16 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
               {boreAssumed && ' (estimated bore, diameter filter off)'}
             </span>
           </h2>
-          <button className="file-btn" disabled={checking || offline}
+          <button ref={checkButton} className="file-btn" disabled={checking || offline}
             title={offline ? undefined : 'Check the curated motor catalogue for updates. The app also checks on load. It waits six hours after a successful check or 15 minutes after a failed automatic check. This button checks right away. Catalogue updates stay in this browser.'}
             aria-label="Check the motor catalogue for newer motors"
             onClick={() => void runCheck()}>
             {checking ? '↻ checking…' : '↻ Check for newer motors'}
           </button>
           {checking && (
-            <button className="file-btn" onClick={() => checkAbort.current?.abort()} aria-label="Stop the catalogue check">Stop</button>
+            <button ref={stopButton} className="file-btn" onClick={() => checkAbort.current?.abort()} aria-label="Stop the catalogue check">Stop</button>
           )}
-          <button className="file-btn" onClick={close} aria-label="Close motor browser">✕ Close</button>
+          <button ref={closeButton} className="file-btn" onClick={close} aria-label="Close motor browser">✕ Close</button>
         </div>
         <div className="motor-check-alert" role="alert">
           {checkError && <p className="print-note print-note-warn">{checkError}</p>}
@@ -693,7 +726,13 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
               {checkNote.map((l, i) => <p key={i} style={{ margin: '0 0 2px' }}>{l}</p>)}
               {overlay && (
                 <p style={{ margin: '4px 0 0' }}>
-                  <button className="file-btn" onClick={() => { discardCatalogueOverlay(); setCheckNote(null); }}
+                  <button className="file-btn" onClick={event => {
+                    if (document.activeElement === event.currentTarget) {
+                      (offline ? closeButton : checkButton).current?.focus();
+                    }
+                    discardCatalogueOverlay();
+                    setCheckNote(null);
+                  }}
                     title="Forget the fetched changes and go back to the catalogue this app shipped with">
                     Discard fetched changes
                   </button>
@@ -713,7 +752,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
               </FilterChip>
             ))}
             {shown.manufacturers.length > 0 && (
-              <button className="file-btn" onClick={() => setFilters({ ...filters, manufacturers: [] })}>all</button>
+              <button className="file-btn" onClick={event => clearChips(event, 'manufacturers')}>all</button>
             )}
           </div>
 
@@ -727,7 +766,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                 </FilterChip>
               ))}
               {shown.exSources.length > 0 && (
-                <button className="file-btn" onClick={() => setFilters({ ...filters, exSources: [] })}>all</button>
+                <button className="file-btn" onClick={event => clearChips(event, 'exSources')}>all</button>
               )}
             </div>
           )}
@@ -741,7 +780,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
               </FilterChip>
             ))}
             {shown.classes.length > 0 && (
-              <button className="file-btn" onClick={() => setFilters({ ...filters, classes: [] })}>all</button>
+              <button className="file-btn" onClick={event => clearChips(event, 'classes')}>all</button>
             )}
           </div>
 
@@ -755,12 +794,13 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
               </FilterChip>
             ))}
             {shown.impulse.length > 0 && (
-              <button className="file-btn" onClick={() => setFilters({ ...filters, impulse: [] })}>all</button>
+              <button className="file-btn" onClick={event => clearChips(event, 'impulse')}>all</button>
             )}
           </div>
 
           <div className="motor-filter-row">
             <input
+              ref={searchInput}
               type="search"
               aria-label="Search motor designation"
               placeholder="Search designation…"
@@ -786,7 +826,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                 ? <span className="motor-db-meta"> ≤ {siToUi('motorDimensions', motorSym, maxMotorLengthM).toFixed(motorSym === 'mm' ? 0 : 2)} {motorSym}</span>
                 : <span className="motor-db-meta"> — no max length set</span>}
             </label>
-            <button className="file-btn" aria-expanded={filters.showAll}
+            <button ref={allFiltersButton} className="file-btn" aria-expanded={filters.showAll}
               title={filters.showAll ? 'Hide the extra filters' : 'Propellant, out-of-production'}
               onClick={() => setFilters({ ...filters, showAll: !filters.showAll })}>
               {filters.showAll ? '▾' : '▸'} All filters
@@ -798,7 +838,10 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
             {hiddenCount > 0 && (
               <button className="file-btn"
                 aria-label={`Clear the ${hiddenCount} hidden filter${hiddenCount === 1 ? '' : 's'}`}
-                onClick={() => setFilters({ ...filters, ...FOLDED_CLEAR })}>
+                onClick={event => {
+                  if (document.activeElement === event.currentTarget) allFiltersButton.current?.focus();
+                  setFilters({ ...filters, ...FOLDED_CLEAR });
+                }}>
                 clear
               </button>
             )}
@@ -845,7 +888,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                   </FilterChip>
                 ))}
                 {shown.propellants.length > 0 && (
-                  <button className="file-btn" onClick={() => setFilters({ ...filters, propellants: [] })}>all</button>
+                  <button className="file-btn" onClick={event => clearChips(event, 'propellants')}>all</button>
                 )}
               </div>
               {/* NumField accepts decimal commas, leaves invalid drafts uncommitted,
@@ -853,7 +896,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
               {/* Windows, not sliders: a two-ended slider on a range this
                   skewed (a few Ns to tens of thousands) is unusable, and a
                   typed bound is what "0.0 to 2.4 seconds" actually means. */}
-              <div className="motor-filter-row">
+              <div ref={rangeRow} className="motor-filter-row">
                 <span className="motor-chip-caption">Burn (s)</span>
                 <span className="inline-numfield" style={{ width: 74 }}>
                   <NumField nullable min={0} step={0.1}
@@ -888,10 +931,12 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                     onCommit={(v) => setFilters({ ...filters, impulseMax: v })} />
                 </span>
 
-                {(filters.burnMin !== null || filters.burnMax !== null
-                  || filters.impulseMin !== null || filters.impulseMax !== null) && (
+                {hasRangeFilters && (
                   <button className="file-btn"
-                    onClick={() => setFilters({ ...filters, burnMin: null, burnMax: null, impulseMin: null, impulseMax: null })}>
+                    onClick={event => {
+                      focusClearedRange.current = document.activeElement === event.currentTarget;
+                      setFilters({ ...filters, burnMin: null, burnMax: null, impulseMin: null, impulseMax: null });
+                    }}>
                     clear
                   </button>
                 )}
@@ -999,8 +1044,9 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                     {' '}
                     <button className="fin-row-del" title="Remove this imported motor"
                       aria-label="Remove this imported motor"
-                      onClick={() => {
+                      onClick={e => {
                         const write = deleteExMotor(picked.motorId);
+                        if (document.activeElement === e.currentTarget) searchInput.current?.focus();
                         setExMotors(write.motors);
                         if (write.backedUp) {
                           setNotice(previous => [previous, exLibraryBackupNote(write)].filter(Boolean).join(' '));

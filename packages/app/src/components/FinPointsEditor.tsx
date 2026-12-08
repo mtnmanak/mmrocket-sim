@@ -164,6 +164,7 @@ function EditableFinPoints({ points, onChange }: {
   const touchView = useRef(false);
 
   const svgRef = useRef<SVGSVGElement>(null);
+  const addPointButton = useRef<HTMLButtonElement>(null);
   const dragIndex = useRef<number | null>(null);
   // Row being edited in the table — its dot lights up in the canvas.
   const [hotRow, setHotRow] = useState<number | null>(null);
@@ -453,10 +454,10 @@ function EditableFinPoints({ points, onChange }: {
   };
 
   const removePoint = (i: number) => {
-    if (pts.length <= 3 || i === 0 || i === pts.length - 1) return;
+    if (pts.length <= 3 || i === 0 || i === pts.length - 1) return false;
     // Deleting a point can cross the outline too — the kernel's own
     // removePoint() rolls back for exactly this reason (FreeformFinSet.java:229).
-    commit(committed.filter((_, j) => j !== i));
+    return commit(committed.filter((_, j) => j !== i));
   };
 
   // Coordinate table in the user's rocket-dimension unit (engine stays SI).
@@ -608,14 +609,18 @@ function EditableFinPoints({ points, onChange }: {
                     }}>Insert after</button>}
                   <button className="fin-row-del" disabled={first || last || pts.length <= 3}
                     title="Remove point" aria-label={`Remove point ${i + 1}`}
-                    onClick={() => removePoint(i)}>✕</button>
+                    onClick={e => {
+                      const moveFocus = document.activeElement === e.currentTarget
+                        && (pts.length === 4 || i === pts.length - 2);
+                      if (removePoint(i) && moveFocus) addPointButton.current?.focus();
+                    }}>✕</button>
                 </td>
               </tr>
             );
           })}
         </tbody>
       </table>
-      <button className="file-btn" style={{ marginTop: 6 }} onClick={addPoint}>
+      <button ref={addPointButton} className="file-btn" style={{ marginTop: 6 }} onClick={addPoint}>
         + Add point
       </button>
       {/* The status token, not the hard-coded red this line had (audit

@@ -15,6 +15,8 @@ import { emphasizeSeries } from '../chartEmphasis.js';
 import { eventPlugin } from '../flightPlotEvents.js';
 import { PlotEventKey, eventCaptions } from './PlotEventKey.js';
 import { PlotImage } from './PlotImage.js';
+import { ChartKeyboardControls } from './ChartKeyboardControls.js';
+import { handoffFocus } from './useFocusHandoff.js';
 
 const NO_EVENTS: FlightEvent[] = [];
 const NO_SELECTION: string[] = [];
@@ -44,6 +46,7 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
   const { prefs, daylight, resolvedTheme } = usePrefs();
   const ref = useRef<HTMLDivElement>(null);
   const plotRef = useRef<uPlot | null>(null);
+  const cursorSampleIndex = useRef<number | null>(null);
   const saved = useRef<{ min: number; max: number } | null>(null);
   const notify = useRef(onZoomChange);
   notify.current = onZoomChange;
@@ -140,6 +143,10 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
       width: el.clientWidth || 640, height: height(),
       cursor: { ...(prepared ? { dataIdx: (u: uPlot, si: number, idx: number) => {
         if (idx == null) return null;
+        if (cursorSampleIndex.current !== null) {
+          u.cursor.idx = cursorSampleIndex.current;
+          return cursorSampleIndex.current;
+        }
         if (si === 0) {
           // Equal X can have distinct Y and times. Choose the sample under the
           // pointer rather than making the other samples unreachable.
@@ -252,9 +259,18 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
     {!available && <p>{status}</p>}
     {available && <>
       {phase && <div className="chart-toolbar">
-        <button className="chart-btn" disabled={!zoom.zoomed} onClick={() => { if (plotRef.current) resetPlots([plotRef.current]); }}>{preset.x === 'altitude' ? 'Reset altitude chart' : 'Reset X chart'}</button>
+        <button className="chart-btn" disabled={!zoom.zoomed} onClick={event => {
+          const plot = plotRef.current;
+          if (!plot) return;
+          const explore = event.currentTarget.closest('.comparison-panel')?.querySelector<HTMLButtonElement>('.chart-keyboard-controls button');
+          handoffFocus(event.currentTarget, explore);
+          resetPlots([plot]);
+        }}>{preset.x === 'altitude' ? 'Reset altitude chart' : 'Reset X chart'}</button>
         <span className="chart-zoom-pct">{formatReadout(zoom.percent, 3)}%</span>
       </div>}
+      <ChartKeyboardControls title={preset.title} plotRef={plotRef} peers={phase ? undefined : plots}
+        cursorSampleIndex={phase ? cursorSampleIndex : undefined}
+        formatX={x => phase ? `${labelled(altitude)} ${formatReadout(x)}` : `${formatReadout(x)} s`} />
       <div ref={ref} className="chart-legend-locked" />
       {!phase && <PlotEventKey events={events} selected={selectedEvents} />}
       <details onToggle={(e) => setTableOpen(e.currentTarget.open)}>

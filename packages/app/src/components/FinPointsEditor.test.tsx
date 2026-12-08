@@ -31,6 +31,15 @@ let seq = 0;
 /** The editor's own 4-point clipped delta, in metres. */
 const GOOD: FinPoint[] = [[0, 0], [0.020, 0.030], [0.045, 0.030], [0.060, 0]];
 
+it.each([2, 3])('S3b-g10 transfers focus when removing point %s disables Remove', point => {
+  renderStateful(GOOD);
+  const remove = host.querySelector<HTMLButtonElement>(`[aria-label="Remove point ${point}"]`)!;
+  act(() => { remove.focus(); remove.click(); });
+  expect(committed.at(-1)).toEqual(GOOD.filter((_, i) => i !== point - 1));
+  expect(remove.disabled).toBe(true);
+  expect(document.activeElement?.textContent?.trim()).toBe('+ Add point');
+});
+
 it('S3b-g6 inserts a point on the leading edge from the coordinate table', () => {
   render(GOOD);
   const insert = host.querySelector<HTMLButtonElement>('button[aria-label="Insert after point 1"]');

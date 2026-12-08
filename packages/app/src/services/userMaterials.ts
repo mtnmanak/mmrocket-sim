@@ -12,6 +12,7 @@ export const USER_MATERIALS_KEY = 'online-openrocket.user-materials.v1';
 export const USER_MATERIALS_CHANGED = 'user-materials-changed';
 export const USER_MATERIALS_LIMIT = 500;
 export const userMaterialKey = (m: Pick<UserMaterial, 'kind' | 'name'>): string => `${m.kind}:${materialNameKey(m.name)}`;
+const INVALID_DENSITY = 'Density must be a finite number greater than zero';
 
 export function materialProblem(value: unknown, units: UnitSelection = INITIAL_UNITS): string | null {
   if (!value || typeof value !== 'object') return 'Expected a material entry';
@@ -22,7 +23,7 @@ export function materialProblem(value: unknown, units: UnitSelection = INITIAL_U
   if (builtInMaterial(m.kind, m.name)) return `${noteField(m.name.trim())} is in the built-in list — pick it from the list`;
   const density = numOpt(m, 'density');
   if (density === undefined || !usableMaterialDensity(density)) {
-    return 'Density must be a finite number greater than zero';
+    return INVALID_DENSITY;
   }
   if (m.kind === 'bulk' && density > MAX_BULK_DENSITY) return `Bulk material density has a limit of ${noticeQuantity('density', MAX_BULK_DENSITY, units)}`;
   if (m.kind !== 'bulk' && density > MAX_RECOVERY_DENSITY) return `${m.kind === 'surface' ? 'Surface' : 'Line'} material density has a limit of ${noticeQuantity(m.kind === 'surface' ? 'surfaceDensity' : 'lineDensity', MAX_RECOVERY_DENSITY, units)}`;
@@ -199,7 +200,11 @@ export function importUserMaterialsCsv(csv: string, existing: readonly UserMater
     // Undo precisely the formula guard written by csvCell, including quoted commas.
     const name = unescapeCsvText(rawName);
     const entry = { kind, name, density: parseDecimal(density) };
-    let problem = cells.length !== 4 ? 'Expected four columns' : materialProblem(entry, { ...units, density: 'kg/m³' });
+    let problem = cells.length !== 4 ? 'Expected four columns'
+      : materialProblem(entry, { ...units, density: 'kg/m³' });
+    if (problem === INVALID_DENSITY && density.includes(',')) {
+      problem = 'Use a decimal point and omit thousands separators in the CSV density';
+    }
     if (!problem) {
       const m = entry as UserMaterial;
       const expected = m.kind === 'bulk' ? 'kg/m3' : m.kind === 'surface' ? 'kg/m2' : 'kg/m';

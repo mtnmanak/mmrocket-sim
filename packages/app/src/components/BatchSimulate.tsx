@@ -55,6 +55,7 @@ import { noteText } from '../services/noteField.js';
 import { batchMyCandidates, loadBatchMyMotors, saveBatchMyMotors } from '../services/batchMyMotors.js';
 import { ImpulseBadge } from './MotorBrowser.js';
 import { motorBoreLimitMm } from '../services/assumedBore.js';
+import { handoffFocus } from './useFocusHandoff.js';
 
 /**
  * Batch simulation: fly EVERY motor that fits the mount (after filters)
@@ -704,7 +705,11 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
               );
             })}
             {appliedMakers.length > 0 && (
-              <button className="file-btn" onClick={() => setCriteria({ ...criteria, manufacturers: [] })}>all</button>
+              <button className="file-btn" onClick={event => {
+                const chip = event.currentTarget.parentElement?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+                handoffFocus(event.currentTarget, chip);
+                setCriteria({ ...criteria, manufacturers: [] });
+              }}>all</button>
             )}
           </div>
           <div className="motor-chip-row" role="group" aria-label="Diameter classes">

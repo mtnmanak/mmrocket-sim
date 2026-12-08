@@ -211,6 +211,17 @@ it('imports and displays added/replaced/refused counts with a built-in refusal r
   expect(host.querySelector('section[aria-label="bulk materials"]')?.textContent).toContain('1000 kg/m³');
   expect(host.querySelector('section[aria-label="surface materials"]')?.textContent).toContain('0.1 kg/m²');
 });
+it('S3a-14 explains decimal points beside My materials CSV import and on refusal', async () => {
+  mount();
+  const importer = button('Import CSV into My materials');
+  expect(document.getElementById(importer.getAttribute('aria-describedby') ?? '')?.textContent)
+    .toContain('Use a decimal point');
+  await upload('kind,name,density,unit\nbulk,Mix,"1,5",kg/m3\n');
+  expect(host.querySelector('[role="status"]')!.textContent).toContain('Use a decimal point');
+  expect(loadUserMaterials()).toEqual([]);
+  await upload('kind,name,density,unit\nbulk,Mix,1.5,kg/m3\n');
+  expect(loadUserMaterials()).toEqual([{ kind: 'bulk', name: 'Mix', density: 1.5 }]);
+});
 it('distinguishes edit, delete and confirmations for the same name in different kinds', () => {
   saveUserMaterials([{ kind: 'bulk', name: 'Mix', density: 900 }, { kind: 'surface', name: 'Mix', density: 0.1 }]); mount();
   for (const kind of ['bulk', 'surface']) {

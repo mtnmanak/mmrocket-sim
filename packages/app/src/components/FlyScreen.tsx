@@ -4,6 +4,8 @@ import { batchLoadoutText, candidateDelayText, flownLoadoutText, hasLegacyLaunch
 import { noSavedConfigurationsText } from '../services/flightState.js';
 import { LaunchOverrideWarning, type LaunchOverrideProps } from './LaunchOverrideWarning.js';
 import { GroundWindNote } from './GroundWindNote.js';
+import { useId } from 'react';
+import { groundWindAdvice } from '../services/flightAdvisories.js';
 import { windProfileSummary } from '../services/windProfile.js';
 import type { EngineWarning, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { formatWarning } from '../services/simWarnings.js';
@@ -104,6 +106,8 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
   weather?: WeatherSnapshot | null;
 }) {
   const { prefs } = usePrefs();
+  const windNoteId = useId();
+  const windAdvice = groundWindAdvice(launch.windAverage, prefs.units);
   const stab = completeLoadout && info && hasAerodynamicForce(info) && hasLoadedCg(info)
     ? stabilityGlyphClass(shownStability(info)) : null;
   const descent = run ? (run.landingRate ?? run.groundHitVelocity) : null;
@@ -264,8 +268,8 @@ export function FlyScreen({ tree, info, run, motorLabel, launch, onLaunchChange,
               onChange={onLaunchChange} stepStored={0.1} min={ROD_LENGTH_M_RANGE[0]}
               help={rodLengthHelp(hasLaunchGuides(tree), launch.launchGuideAllowance)} />
             <LaunchField label="Wind avg" field="windAverage" value={launch}
-              onChange={onLaunchChange} stepStored={0.5} min={WIND_MS_RANGE[0]} />
-            <GroundWindNote wind={launch.windAverage} />
+              onChange={onLaunchChange} stepStored={0.5} min={WIND_MS_RANGE[0]} describedBy={windAdvice ? windNoteId : undefined} />
+            <GroundWindNote id={windNoteId} advice={windAdvice} />
           </div>
           <p className="weather-small">{hasLaunchGuides(tree)
             ? `Lug and rail-button allowance ${launch.launchGuideAllowance === false ? 'off: the full entered length is used' : 'on: enter the real rod or rail length'}. Change it under Launch conditions.`

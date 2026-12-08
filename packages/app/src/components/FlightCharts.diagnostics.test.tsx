@@ -372,6 +372,27 @@ it.each([[0.002, 'under 0.01'], [0.005, '0.01'], [0.01, '0.01']] as const)(
   expect(note()!.textContent).not.toContain('spent 0.00 s');
 });
 
+it.each(['panel', 'X', 'Y'])('S2-b5 describes the stability percent download inputs on %s', surface => {
+  const flight = result();
+  flight.series.activeLength = [1, 1, 1, 1];
+  act(() => root.render(<PrefsProvider><FlightCharts result={flight} flightName="Starter" onFullSeries={vi.fn()} /></PrefsProvider>));
+  if (surface === 'panel') {
+    act(() => button('Stability margin (% of active length)').click());
+  } else {
+    change([...host.querySelectorAll('label')].find(l => l.textContent?.startsWith('Comparison chart'))!.querySelector('select')!, 'custom');
+    change(host.querySelector(`[aria-label="Custom ${surface} axis"]`)!, 'stabilityPercent');
+  }
+  const label = [...host.querySelectorAll('canvas')].map(c => c.getAttribute('aria-label'))
+    .find(label => label?.startsWith(surface === 'panel' ? 'Stability margin (% of active length)' : 'Custom plot'));
+  expect(label).toContain('The stability percentage is display-only');
+  expect(label).toContain('CP location');
+  expect(label).toContain('CG location');
+  expect(label).toContain('Active aerodynamic length');
+  expect(label).toContain('subtract CG location from CP location, divide by Active aerodynamic length, and multiply by 100');
+  expect(label).toContain('blank if CP, CG or that length is missing or invalid, and from recovery deployment or tumbling onward');
+  expect(label).not.toContain('download above holds every timestep');
+});
+
 it.each(['X', 'Y'])('names download absence for a ratio on custom %s in the chart canvas', axis => {
   act(() => root.render(<PrefsProvider><FlightCharts result={result()} flightName="Starter" onFullSeries={vi.fn()} /></PrefsProvider>));
   change([...host.querySelectorAll('label')].find(l => l.textContent?.startsWith('Comparison chart'))!.querySelector('select')!, 'custom');

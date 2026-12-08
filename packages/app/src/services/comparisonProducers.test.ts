@@ -1038,6 +1038,13 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     app: comparisonCensus(fileURLToPath(new NodeURL('../', import.meta.url))),
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
+    // W4H S3c-16 converts the existing schema floor to display units.
+    // ConfigPartEditors.test covers the retained negative values and the ceiling.
+    'components/ConfigPartEditors.tsx': reviewedCensus.app['components/ConfigPartEditors.tsx'] + 1,
+    // W4H S2-b5 shares the generic CSV hint across panels and comparisons,
+    // removing a duplicate "above". The diagnostic tests pin the derived-series
+    // disclosures. Plot calculations and export columns are the same.
+    'components/FlightCharts.tsx': reviewedCensus.app['components/FlightCharts.tsx'] - 1,
     // W3A S2-1 asks again when the outgoing design has "changed". This is
     // an edit check, with no measurement threshold. App.save covers it.
     'App.tsx': reviewedCensus.app['App.tsx'] - 1,

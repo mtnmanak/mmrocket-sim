@@ -186,6 +186,20 @@ describe('the batch dialog', () => {
     expect(caution?.textContent).toContain('The stored motor library could not be read. Its data was left in this browser.');
     expect(localStorage.getItem(key)).toBe(unreadable);
   });
+
+  it('returns focus to the active Batch maker chip when its all button disappears', () => {
+    mount();
+    const group = host.querySelector('[aria-label="Manufacturers"]')!;
+    const chip = group.querySelector<HTMLButtonElement>('button[aria-pressed]')!;
+    act(() => chip.click());
+    expect(chip.getAttribute('aria-pressed')).toBe('true');
+    const all = Array.from(group.querySelectorAll('button')).find(b => b.textContent === 'all')!;
+    act(() => { all.focus(); all.click(); });
+
+    expect(chip.getAttribute('aria-pressed')).toBe('false');
+    expect(all.isConnected).toBe(false);
+    expect(document.activeElement).toBe(chip);
+  });
   it.each([false, true])('S8-b2 filters the Batch catalogue only for a measured bore (assumed=%s)', boreAssumed => {
     const setup = separateMounts([36]);
     Object.assign(setup.tree.components[0]!.children![0]!.children![0]!, { outerRadius: 0.02, thickness: 0.002 });

@@ -25,6 +25,8 @@ import { GestureHints } from './FlightCharts.js';
 import { rollPlaneAnalysis } from '../services/rollPlaneAnalysis.js';
 import { GlossaryHelp } from './GlossaryHelp.js';
 import { stabilityTerms } from '../tree/glossaryTerms.js';
+import { ChartKeyboardControls } from './ChartKeyboardControls.js';
+import { handoffFocus } from './useFocusHandoff.js';
 
 /**
  * Drag analysis (RASAero-style Aero Plots): CD vs Mach with power-off/power-on
@@ -101,6 +103,8 @@ function LineChart({ x, lines, title, xLabel, yLabel, height = 190, lockLegend =
   onZoomChange?: (zoomed: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const localPlotRef = useRef<uPlot | null>(null);
+  const chart = plotRef ?? localPlotRef;
   const { prefs, resolvedTheme, daylight } = usePrefs();
   const angleUnit = prefs.units.angle;
   // Read through a ref in the plugin closure so a new callback identity per
@@ -184,7 +188,7 @@ function LineChart({ x, lines, title, xLabel, yLabel, height = 190, lockLegend =
       plot.setScale('x', { min: saved.min, max: saved.max });
     }
     nameChartCanvas(el, summaryRef.current);
-    if (plotRef) plotRef.current = plot;
+    chart.current = plot;
     const obs = new ResizeObserver(() => plot.setSize({ width: el.clientWidth, height: chartH() }));
     obs.observe(el);
     return () => {
@@ -193,12 +197,15 @@ function LineChart({ x, lines, title, xLabel, yLabel, height = 190, lockLegend =
         ? { min: sc.min, max: sc.max, x0, x1 }
         : null;
       obs.disconnect();
-      if (plotRef) plotRef.current = null;
+      chart.current = null;
       plot.destroy();
     };
-  }, [x, lines, xLabel, yLabel, height, lockLegend, resolvedTheme, daylight, expanded, plotRef, worstAngle, rollPlane, angleUnit]);
+  }, [x, lines, xLabel, yLabel, height, lockLegend, resolvedTheme, daylight, expanded, chart, worstAngle, rollPlane, angleUnit]);
 
-  return <div ref={ref} className={lockLegend ? 'chart-legend-locked' : undefined} />;
+  return <>
+    <ChartKeyboardControls title={title} plotRef={chart} formatX={n => `${xLabel} ${formatReadout(n)}`} />
+    <div ref={ref} role="region" aria-label={title} tabIndex={-1} className={lockLegend ? 'chart-legend-locked' : undefined} />
+  </>;
 }
 
 /** N022 is a separate query: it never writes a motor, flight setting or CP. */
@@ -338,7 +345,12 @@ function ChartHeadButtons({ chart, zoomed, expanded, plot, onToggleExpand }: {
   return (
     <span className="chart-head-btns">
       <button className="chart-btn" disabled={!zoomed}
-        onClick={() => { if (plot.current) resetPlots([plot.current]); }}
+        onClick={event => {
+          const chartPlot = plot.current;
+          if (!chartPlot) return;
+          handoffFocus(event.currentTarget, chartPlot.root.parentElement);
+          resetPlots([chartPlot]);
+        }}
         title="Show the full range again (same as double-clicking the chart)"
         aria-label={`Reset the ${chart} chart view`}>↺</button>
       <button className="chart-btn" onClick={onToggleExpand} aria-pressed={expanded}

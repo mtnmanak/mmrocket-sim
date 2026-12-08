@@ -28,6 +28,7 @@ import {
 import { editProfileSurface } from '../services/windProfile.js';
 import { WindProfile } from './WindProfile.js';
 import { GroundWindNote } from './GroundWindNote.js';
+import { groundWindAdvice } from '../services/flightAdvisories.js';
 import { LaunchCompass } from './LaunchCompass.js';
 
 // The launch conditions themselves — the stored shape, kernelSimOptions, the
@@ -62,7 +63,7 @@ const FIELD_SPEC: Partial<Record<keyof LaunchConditions, { quantity: Quantity; s
  * validation for its four field-side conditions instead of a copy.
  */
 export function LaunchField({
-  label, field, value, onChange, stepStored, min, max, nullable = false, autoStored, absentStored, help, provenance,
+  label, field, value, onChange, stepStored, min, max, nullable = false, autoStored, absentStored, help, provenance, describedBy,
 }: {
   label: string;
   field: keyof LaunchConditions;
@@ -120,6 +121,7 @@ export function LaunchField({
    * once the user has changed it. A line under the box; absent otherwise.
    */
   provenance?: string;
+  describedBy?: string;
 }) {
   const { prefs } = usePrefs();
   // Unique per instance: LaunchField renders in the Launch panel AND on the
@@ -173,7 +175,7 @@ export function LaunchField({
       {help ? <span id={helpId} className="sr-only">{help}</span> : null}
       <NumField
         id={inputId}
-        describedBy={help ? helpId : undefined}
+        describedBy={help ? [helpId, describedBy].filter(Boolean).join(' ') : describedBy}
         // `== null`, not `=== null`: an OPTIONAL field is absent (undefined)
         // from every session saved before it existed, and absent reads as
         // blank — or, for a non-nullable one given `absentStored` (Rod aim),
@@ -542,6 +544,8 @@ export function LaunchPanel({
   onLongitudeReview?: (review: LongitudeReview | null) => void;
 }) {
   const { prefs, aeroOverride } = usePrefs();
+  const windNoteId = useId();
+  const windAdvice = groundWindAdvice(value.windAverage, prefs.units);
   const atmosphereModel = flownAtmosphere ?? effectiveAero(prefs, aeroOverride);
   // The applied forecast hour's mean wind and gust — what the σ chip works
   // from. From the snapshot's FETCHED values, whether or not the wind was
@@ -564,6 +568,7 @@ export function LaunchPanel({
     <LaunchField label={label} field={key} value={value} onChange={onChange}
       stepStored={stepStored} min={min} max={max} nullable={nullable}
       autoStored={autoStored} absentStored={absentStored} help={help}
+      describedBy={key === 'windAverage' && windAdvice ? windNoteId : undefined}
       provenance={weather && (APPLY_KEYS as readonly string[]).includes(key)
         ? provenanceText(value, weather, key as ApplyKey, prefs.units, prefs.fieldPrecision) : undefined} />
   );
@@ -602,7 +607,7 @@ export function LaunchPanel({
         {numField('Rod aim', 'launchRodAimDeg', 15, ...ROD_AIM_DEG_RANGE, false, rodAimHelp(prefs.units), undefined, 0)}
         {numField('Wind avg', 'windAverage', 0.5, WIND_MS_RANGE[0])}
         {numField('Wind gusts σ', 'windStdDev', 0.1, WIND_MS_RANGE[0])}
-        <GroundWindNote wind={value.windAverage} />
+        <GroundWindNote id={windNoteId} advice={windAdvice} />
         <WindProfile value={value} onChange={onChange} />
         {/* The gust-to-σ chip (weather build, step 4): directly under the wind
             pair, full width, and only here — never inside LaunchField, which the
