@@ -4,14 +4,34 @@ import { Note } from './Note.js';
 import { useOnline } from '../hooks/useOnline.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { weatherPlaceLabel } from '../services/coordinates.js';
+import { noteField } from '../services/noteField.js';
 import type { LaunchConditions } from './LaunchPanel.js';
 import { formatDay, formatValidTime } from '../services/openMeteo.js';
 import {
-  fieldProvenance, staleness, type ApplyKey, type WeatherSnapshot,
+  fieldProvenance, staleness, weatherReceiptOrigins, type ApplyKey, type WeatherSnapshot,
 } from '../services/weatherSnapshot.js';
 import { WEATHER_OFFLINE_TITLE } from './WeatherButton.js';
 import { WeatherCredit } from './WeatherCredit.js';
 import { fieldNoticeText, fieldText, showsYear, sourceHeading, sourceWord } from './weatherText.js';
+
+export function separateWeatherReceipt(launch: LaunchConditions, weather: WeatherSnapshot) {
+  const sources = weatherReceiptOrigins(launch, weather);
+  if (!sources) return null;
+  const describe = (source: NonNullable<typeof sources.temperature>) => {
+    const place = noteField(weatherPlaceLabel(source.place));
+    return `${place} (${formatValidTime(source.validUnix, source.timezone, showsYear(source.endpoint))})`;
+  };
+  return {
+    mixed: sources.mixed,
+    text: [
+      sources.mixed && 'Mixed weather sources.',
+      sources.temperature && `Temperature from ${describe(sources.temperature)}.`,
+      sources.pressure && `Station pressure from ${describe(sources.pressure)}.`,
+      sources.other && `Other settings from ${describe(sources.other)}.`,
+    ].filter(Boolean).join(' '),
+    geoNames: [sources.temperature, sources.pressure, sources.other].some(source => source?.place.method === 'search'),
+  };
+}
 
 /**
  * WHERE THE APPLIED WEATHER CAME FROM, under the Launch panel's grid (weather
@@ -45,6 +65,7 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
   const online = useOnline();
   const alt = (m: number) => noticeQuantity('altitude', m, prefs.units, { grouped: true });
   const stale = weather ? staleness(launch, weather) : null;
+  const separate = weather ? separateWeatherReceipt(launch, weather) : null;
   // Both dates in ONE format (formatDay), and both with their year for an
   // ERA5 answer: the valid time in the site's zone, the fetch in yours.
   const year = weather ? showsYear(weather.endpoint) : false;
@@ -54,7 +75,7 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
   return (
     <Note tier={stale ? 'caution' : 'information'} className={weather ? 'weather-strip' : undefined} data-weather={weather ? 'strip' : undefined}>
       <span role="status" data-weather="status">
-        {weather && <>
+        {separate ? separate.text : weather && <>
           {sourceHeading(weather.endpoint)}{' '}
           <strong>{weatherPlaceLabel(weather.place)}</strong> · {formatValidTime(weather.validUnix, weather.timezone, year)} · fetched {fetchedText}
         </>}
@@ -75,7 +96,7 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
         <button type="button" className="file-btn file-btn-ghost" onClick={e => { returnFocus(e.currentTarget); onDismiss(); }}
           title="Keep every value, an estimated Wind gusts σ included, and stop showing where they came from">Dismiss</button>
         {' — '}
-        <WeatherCredit geoNames={weather.place.method === 'search'} />
+        <WeatherCredit geoNames={separate?.geoNames ?? (weather.place.method === 'search')} />
       </>}
       <div className={stale ? 'weather-stale' : undefined} data-weather={stale ? 'stale' : undefined} data-weather-slot="stale">
         <span role="status">{stale && weather && <>
@@ -85,7 +106,7 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
         </>}</span>
         {stale && <>
           {' '}
-          {onFetchAgain && (
+          {separate?.mixed ? <>Use Get weather to choose the place and time.</> : onFetchAgain && (
             <button type="button" className="file-btn" onClick={onFetchAgain} disabled={!online}
               title={online ? undefined : WEATHER_OFFLINE_TITLE}>Fetch again</button>
           )}

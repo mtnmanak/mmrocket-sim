@@ -238,6 +238,44 @@ function airOrigin(snap: WeatherSnapshot, key: AirKey): AirOrigin | undefined {
     : { value, forAltitudeM: snap.forAltitudeM, endpoint: snap.endpoint };
 }
 
+/** Matching readings to list separately when an earlier fetch still supplies the launch. */
+export function weatherReceiptOrigins(launch: LaunchConditions, snap: WeatherSnapshot) {
+  const sourceOf = (key: AirKey) => {
+    const origin = airOrigin(snap, key);
+    if (!origin || !sameValue(launch[key], origin.value)) return undefined;
+    return snap.applied[key] === undefined ? origin.source : snap;
+  };
+  const temperature = sourceOf('temperatureC');
+  const pressure = sourceOf('pressureHPa');
+  const sourceKey = (source: WeatherSource) => JSON.stringify([
+    source.endpoint, source.forAltitudeM, source.validUnix, source.retrievedAt,
+    source.place.latitudeDeg, source.place.longitudeDeg, source.place.method,
+  ]);
+  const currentKey = sourceKey(snap);
+  const origins = new Set([temperature, pressure].filter(source => source !== undefined).map(sourceKey));
+  if (!origins.size || (origins.size === 1 && origins.has(currentKey))) return null;
+  const estimatedSigma = sigmaEstimateForWeather(snap);
+  const suppliesOtherFields = APPLY_KEYS.some(key => key !== 'temperatureC' && key !== 'pressureHPa'
+    && snap.applied[key] !== undefined && sameValue(launch[key], snap.applied[key]))
+    || (snap.applied.windLevels?.length && JSON.stringify(launch.windLevels) === JSON.stringify(snap.applied.windLevels))
+    || (estimatedSigma !== undefined && sameValue(launch.windStdDev, estimatedSigma));
+  const other = suppliesOtherFields && !origins.has(currentKey) ? snap : undefined;
+  if (other) origins.add(currentKey);
+  return { temperature, pressure, other, mixed: origins.size > 1 };
+}
+
+/** A dialog can reuse a place and hour when the receipt points to one fetch. */
+export function weatherDialogSource(launch: LaunchConditions, snap: WeatherSnapshot) {
+  const origins = weatherReceiptOrigins(launch, snap);
+  return origins?.mixed ? null : origins?.temperature ?? origins?.pressure ?? snap;
+}
+
+/** A bundle carries the current receipt and both sets of earlier readings. */
+export function weatherUsesGeoNames(snap: WeatherSnapshot): boolean {
+  return snap.place.method === 'search' || AIR_KEYS.some(key =>
+    snap.retainedAir?.[key]?.source?.place?.method === 'search' || snap.beforeAir?.[key]?.source?.place?.method === 'search');
+}
+
 export function carryWeatherProvenance(prev: WeatherSnapshot | null, next: WeatherSnapshot,
     launch: Pick<LaunchConditions, 'windStdDev' | AirKey>): WeatherSnapshot {
   const receipt = carrySigmaEstimate(prev, next, launch);

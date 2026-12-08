@@ -327,12 +327,12 @@ it('S7e-5 blocks .ork and share while a motor swap is deciding the nozzle', asyn
   expect(Object.values(reopened.motors)).toContainEqual(expect.objectContaining({ designation: ex.designation }));
 });
 
-it('S13a-3-1 keeps a verified inactive Auto delay while the active motor swap is pending', async () => {
+it.each(['switch', 'rename', 'model change'])('S13a-3-1 qualifies the verified inactive Auto delay after an active swap and %s', async action => {
   const tree = defaultTree();
   const mount = motorMounts(tree)[0]!.id!;
   const stage = tree.components[0]!;
-  const active = (await loadCatalogueMotor('Estes', 'C6', 5))!;
   const bundled = await bundledNozzleMotor();
+  const active = bundled;
   const entry = MOTOR_DB.find(motor => motor.motorId === bundled.meta.motorId)!;
   const inactive = mountMotorFromDb(entry, bundled.spec, bundled.spec.ejectionDelay, bundled.ignition, { autoDelay: true });
   const motors = { [mount]: active };
@@ -382,6 +382,129 @@ it('S13a-3-1 keeps a verified inactive Auto delay while the active motor swap is
     expect(Object.values(working.motors)).toContainEqual(expect.objectContaining({ designation: ex.designation }));
     expect(Object.values(working.configs.find(config => config.name === 'Inactive')!.motors)[0]?.delay).toBe(verifiedDelay);
   } finally { await act(async () => { release(); await gate; }); }
+  expect(nozzleDb.publishedExitSync(inactive.meta.motorId!)).toBeUndefined();
+  const afterSwap = autosavedDesignFile();
+  expect(afterSwap?.ork).toBe(true);
+  const recovered = importOrk(afterSwap!.data);
+  expect(Object.values(recovered.motors)).toContainEqual(expect.objectContaining({ designation: ex.designation }));
+  expect(Object.values(recovered.configs.find(config => config.name === 'Inactive')!.motors)[0]?.delay).toBe(verifiedDelay);
+  await openConfigOverview(host);
+  await act(async () => { button(host.querySelector('.config-overview')!, 'Inactive').click(); });
+  if (action === 'rename') {
+    await act(async () => { button(host, 'Rename').click(); });
+    const name = input(host, 'Rename ');
+    await type(name, 'Renamed pending row');
+    await act(async () => { name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+  } else if (action === 'model change') {
+    const model = host.querySelector<HTMLSelectElement>('.vitals-aero-select')!;
+    await act(async () => {
+      model.value = 'supersonic';
+      model.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+  const afterSwitch = autosavedDesignFile();
+  expect(storedSession()?.activeConfigId).toBe('B');
+  expect(nozzleDb.publishedExitSync(inactive.meta.motorId!)).toBeUndefined();
+  const switched = importOrk(afterSwitch!.data);
+  if (action === 'rename') expect(switched.configs.find(config => config.id === 'B')?.name).toBe('Renamed pending row');
+  expect(Object.values(switched.motors)[0]?.delay).toBe(action === 'model change' ? inactive.spec.ejectionDelay : verifiedDelay);
+});
+
+it.each(['unchanged', 'changed delay', 'changed model'])('W4-r18(b) recovers a flown active edit after reload and switch (%s)', async scenario => {
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!.id!;
+  const motor = await bundledNozzleMotor();
+  const entry = MOTOR_DB.find(row => row.motorId === motor.meta.motorId)!;
+  const pending = mountMotorFromDb(entry, motor.spec, motor.spec.ejectionDelay, motor.ignition, { autoDelay: true });
+  const ready = { ...pending, meta: { ...pending.meta, motorId: 'edited-ready-fixture' } };
+  const motors = { [mount]: ready };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: motors, launch: DEFAULT_CONDITIONS,
+    activeConfigId: 'A', configLayers: 1, measured: { massKg: null, cgM: null }, motorLengthLimitsMigrated: true,
+    savedConfigs: [{ id: 'A', name: 'Ready', isDefault: true, motors },
+      { id: 'B', name: 'Pending', isDefault: false, motors: { [mount]: pending } }],
+    savedAt: Date.now(), appVersion: APP_VERSION }));
+  const exit = vi.spyOn(nozzleDb, 'publishedExitSync').mockReturnValue(null);
+  let host = await mountApp();
+  await openTab(host, 'Motors & Configuration');
+  const provisional = 40;
+  const setAutoDelay = async (delay: number) => {
+    await type(host.querySelector<HTMLInputElement>(`[id="ejection-delay-${mount}"]`)!, String(delay));
+    const auto = [...host.querySelectorAll<HTMLInputElement>('input[type=checkbox]')]
+      .find(box => box.closest('label')?.textContent?.trim() === 'auto (optimal)')!;
+    await act(async () => auto.click());
+  };
+  await setAutoDelay(provisional);
+  const launchButton = host.querySelector<HTMLButtonElement>('.vitals-launch')!;
+  await waitFor(() => !launchButton.disabled, 'Launch to be ready');
+  await act(async () => launchButton.click());
+  await waitFor(() => {
+    window.dispatchEvent(new Event('pagehide'));
+    return verifiedAutosaveDelays(storedSession()!)?.A?.[mount] !== undefined;
+  }, 'the flown Auto delay to be saved');
+  const session = storedSession()!;
+  const flown = verifiedAutosaveDelays(session)!.A![mount]!;
+  expect(flown).not.toBe(provisional);
+  expect(session.flownAutoDelayModel?.aeroModel).toBe('classic');
+  expect(session.mountMotors?.[mount]?.spec.ejectionDelay).toBe(provisional);
+  expect(session.savedConfigs?.find(config => config.id === 'A')?.motors[mount]?.spec.ejectionDelay).toBe(ready.spec.ejectionDelay);
+  await unmountAll();
+  // Recovery has the stamped delay but no history from which to recompute it.
+  localStorage.removeItem(RUNS_KEY);
+  if (scenario === 'changed model') {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, aeroModel: 'supersonic' }));
+  }
+  exit.mockImplementation(id => id === ready.meta.motorId ? null : undefined);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const lookup = vi.spyOn(nozzleDb, 'loadNozzleDb').mockImplementation(async () => { await gate; return 'ready'; });
+  try {
+    host = await mountApp();
+    await waitFor(() => lookup.mock.calls.length > 0, 'the held lookup for Pending');
+    await openTab(host, 'Motors & Configuration');
+    const currentDelay = scenario === 'changed delay' ? provisional + 1 : provisional;
+    if (scenario === 'changed delay') await setAutoDelay(currentDelay);
+    await openConfigOverview(host);
+    await act(async () => { button(host.querySelector('.config-overview')!, 'Pending').click(); });
+    const recovery = autosavedDesignFile();
+    expect(recovery?.ork).toBe(true);
+    expect(storedSession()?.activeConfigId).toBe('B');
+    expect(Object.values(importOrk(recovery!.data).configs.find(config => config.id === 'A')!.motors)[0]?.delay)
+      .toBe(scenario === 'unchanged' ? flown : currentDelay);
+  } finally { await act(async () => { release(); await gate; }); }
+});
+
+it.each([false, true])('W4-r18(b) recovers a stamped ready-row delay during another lookup (hardware changed: %s)', async changed => {
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!.id!;
+  const stage = tree.components[0]!.id!;
+  const motor = await bundledNozzleMotor();
+  const entry = MOTOR_DB.find(row => row.motorId === motor.meta.motorId)!;
+  const pending = mountMotorFromDb(entry, motor.spec, motor.spec.ejectionDelay, motor.ignition, { autoDelay: true });
+  const ready = { ...pending, meta: { ...pending.meta, motorId: 'ready-catalogue-fixture' } };
+  const motors = { [mount]: ready };
+  const snapshot = { tree, mountMotors: motors, launch: DEFAULT_CONDITIONS, activeConfigId: 'A', configLayers: 1,
+    measured: { massKg: null, cgM: null }, motorLengthLimitsMigrated: true,
+    savedConfigs: [
+      { id: 'A', name: 'Ready', isDefault: true, motors, nozzles: { [stage]: null } },
+      { id: 'B', name: 'Pending', isDefault: false, motors: { [mount]: pending }, nozzles: { [stage]: null } },
+    ], savedAt: Date.now(), appVersion: APP_VERSION };
+  const delay = motor.spec.ejectionDelay + 4;
+  localStorage.setItem(SESSION_KEY, JSON.stringify(snapshot));
+  const baseline = sessionStore.loadSession()!;
+  const flownAutoDelays = { A: { [mount]: delay }, B: { [mount]: delay } };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ ...baseline, flownAutoDelays,
+    flownAutoDelayHardwareKey: autoDelayHardwareKey(baseline) }));
+  expect(verifiedAutosaveDelays(sessionStore.loadSession()!)).toEqual(flownAutoDelays);
+  vi.spyOn(nozzleDb, 'publishedExitSync').mockImplementation(id => id === ready.meta.motorId ? null : undefined);
+  const host = await mountApp();
+  await openTab(host, 'Motors & Configuration');
+  if (changed) await type(host.querySelector<HTMLInputElement>('input[id^="cfg-nozzle-"]')!, '7');
+  const recovery = autosavedDesignFile();
+  expect(recovery?.ork).toBe(true);
+  const recovered = importOrk(recovery!.data);
+  expect(recovered.tree.components[0]!.nozzleExitDiameter ?? null).toBe(changed ? 0.007 : null);
+  expect(Object.values(recovered.configs.find(config => config.name === 'Pending')!.motors)[0]?.delay).toBe(delay);
+  expect(Object.values(recovered.motors)[0]?.delay).toBe(changed ? motor.spec.ejectionDelay : delay);
 });
 
 it('S7e-5 holds Save while recovering the working design after a Never motor swap', async () => {

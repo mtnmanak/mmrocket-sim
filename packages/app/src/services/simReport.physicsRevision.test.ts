@@ -12,6 +12,7 @@ import {
 } from './simReport.js';
 import { flightDataForExport, flownAutoDelays, type FlightDataForExportInput } from './orkFlightData.js';
 import { addRun, loadRuns, runsToCsv, runsToTable } from './simStore.js';
+import { runStatus } from './runConfiguration.js';
 
 const motor = {
   spec: { designation: 'C6', ejectionDelay: 5 }, meta: { autoDelay: true },
@@ -33,6 +34,44 @@ it.each(['two mounts', 'three recovery devices'])('S13a-9-4 requires new series 
   const old = { physicsRevision: 'geopotential-isa-v7', exportContext: { appVersion: '0.217' } } as SimRun;
   expect(physicsChangeLabels(physicsRevisionsMissed(old, key))).toContain('the motor and recovery ordering physics');
   expect(physicsRevisionsMissed({ ...old, exportContext: { ...old.exportContext!, appVersion: '0.218' } }, key)).toEqual([]);
+});
+
+it('W4-r18(c) keeps a recorded two-mount result current while refusing an inexact v0.217 replay', () => {
+  const assigned: [string, MountMotor][] = [['a', motor], ['b', motor]];
+  const tree = treeWith({ type: 'bodytube', children: assigned.map(([id]) => ({ id, type: 'innertube', motorMount: true })) });
+  const key = designMatchKeyOf({ ...classicModel, physicsKey: 'same', tree, assigned, hardwareDeltaKg: 0,
+    launch: DEFAULT_CONDITIONS, hasNozzle: false, physicsRevisions: physicsRevisionsFor(tree, assigned) });
+  const recorded = { ...key, physicsRevision: 'geopotential-isa-v7', exportContext: { appVersion: '0.217' },
+    motorCount: 2, completeMotorCount: true,
+    aeroModel: 'classic', rogersKbf: false, delayResolution: testResolution(assigned, [5, 5]) } as unknown as SimRun;
+  expect(runMatchesDesign(recorded, key)).toBe(false);
+  expect(runMatchesDesign(recorded, key, { includeSeriesRevisions: false })).toBe(true);
+  expect(changedSinceRun(recorded, key)).toEqual([]);
+  expect(runStatus(recorded, key).label).toBe('Current');
+  const edited = { ...key, conditionsKey: 'edited' };
+  expect(changedSinceRun(recorded, edited)).toEqual(['the launch conditions']);
+  expect(runStatus(recorded, edited)).toMatchObject({ label: 'Changed', title: 'the launch conditions changed since this flight' });
+  const incomplete = { ...recorded, completeMotorCount: undefined };
+  expect(changedSinceRun(incomplete, key)).toEqual(['the motor and recovery ordering physics']);
+  expect(runStatus(incomplete, key).label).toBe('Changed');
+});
+
+it.each(['mixed motors', 'simultaneous recovery'])('W4-r18(c) keeps the recorded revision warning for %s', kind => {
+  const assigned: [string, MountMotor][] = [['a', motor], ['b', motor]];
+  if (kind === 'mixed motors') assigned.push(['c', { ...motor, spec: { ...motor.spec, designation: 'D12' } }]);
+  const children: ComponentNode[] = assigned.map(([id]) => ({ id, type: 'innertube', motorMount: true }));
+  if (kind === 'simultaneous recovery') {
+    children.push(...[0.1, 0.2, 0.3].map<ComponentNode>(diameter => ({ type: 'parachute', diameter, deployEvent: 'apogee' })));
+  }
+  const tree = treeWith({ type: 'bodytube', children });
+  const key = designMatchKeyOf({ ...classicModel, physicsKey: 'same', tree, assigned, hardwareDeltaKg: 0,
+    launch: DEFAULT_CONDITIONS, hasNozzle: false, physicsRevisions: physicsRevisionsFor(tree, assigned) });
+  const recorded = { ...key, physicsRevision: 'geopotential-isa-v7', exportContext: { appVersion: '0.217' },
+    motorCount: assigned.length, completeMotorCount: true, aeroModel: 'classic', rogersKbf: false,
+    delayResolution: testResolution(assigned, assigned.map(() => 5)) } as unknown as SimRun;
+  expect(runMatchesDesign(recorded, key)).toBe(false);
+  expect(changedSinceRun(recorded, key)).toEqual(['the motor and recovery ordering physics']);
+  expect(runStatus(recorded, key).label).toBe('Changed');
 });
 
 it.each([undefined, 'recovery-radial-mass-v6'])('judges atmosphere provenance on both flown and current model: %s', physicsRevision => {

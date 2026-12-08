@@ -7,8 +7,9 @@ import { runsToCsv } from './simStore.js';
 import { flightDataCsv } from './flightDataCsv.js';
 import { CSV_BOM, stampedName } from './fileName.js';
 import { validRunExportContext } from './runExportContext.js';
-import { WEATHER_CREDIT } from './weatherSnapshot.js';
+import { WEATHER_CREDIT, weatherUsesGeoNames } from './weatherSnapshot.js';
 import { flownLongitudeDeg } from './launchConditions.js';
+import { parseCoordinates } from './openMeteo.js';
 
 export interface FlightMeasurements {
   altimeterType: string;
@@ -61,7 +62,10 @@ export function flightDataBundleWeatherCredit(input: Pick<FlightDataBundleInput,
     .filter(p => p?.kind === 'open-meteo');
   return {
     openMeteo: !!context?.weather || profiles.length > 0,
-    geoNames: context?.weather?.place.method === 'search' || profiles.some(p => p.method === 'search' && !!p.place),
+    geoNames: (!!context?.weather && weatherUsesGeoNames(context.weather)) || profiles.some(p => !!p?.place && (
+      // A v0.144 profile has no method: a place that does not read as coordinates came from a search
+      // (the same rule as the winds-aloft details' credit, WindProfile.tsx placeFromSearch).
+      p.method !== undefined ? p.method === 'search' : parseCoordinates(p.place)?.ok !== true)),
   };
 }
 
@@ -85,6 +89,8 @@ function withoutCoordinates(value: unknown): unknown {
 export function flightDataBundleContents(input: FlightDataBundleInput): { files: Record<string, Uint8Array>; filename: string; notices: string[] } {
   const { includeCoordinates, attachment, result } = input;
   const context = validRunExportContext(input.run.exportContext) ? input.run.exportContext : null;
+  const credit = flightDataBundleWeatherCredit(input);
+  const { source, licence, places } = WEATHER_CREDIT;
   const clean = <T,>(v: T): T => includeCoordinates ? v : withoutCoordinates(v) as T;
   // Only the ordinary writer receives the current design; no run is relabelled
   // as that design's flight. Keep its normal flightdata guards at the caller.
@@ -141,7 +147,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
     },
     measurements: 'User measurements, separate from simulation predictions; null means unknown',
     privacy: 'User text and attachment contents are unchanged and may contain location or other personal details.',
-    weatherCredit: flightDataBundleWeatherCredit(input).openMeteo ? WEATHER_CREDIT : null,
+    weatherCredit: credit.openMeteo ? { source, licence, ...(includeCoordinates && credit.geoNames ? { places } : {}) } : null,
     attachment: attachment ? { path: attachmentPath(attachment.name), originalName: attachment.name, bytes: attachment.bytes.byteLength } : null,
     files: flightDataBundleFiles(!!result, attachment?.name),
   });

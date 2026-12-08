@@ -1,5 +1,5 @@
 import { noteField, noteText } from './noteField.js';
-import { flownLoadoutText, hasLegacyLaunchPeers, validBatchMounts } from './batchLoadout.js';
+import { flownLoadoutText, hasLegacyLaunchPeers, launchMountCountsMatch, validBatchMounts } from './batchLoadout.js';
 import { NO_LIFTOFF_ABORT_DETAIL } from './guideExitValues.js';
 import { noticeEqual, INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { PREFERRED_OPENING_SPEED_MS, MAX_CAUTION_OPENING_SPEED_MS } from './recoveryLimits.js';
@@ -888,6 +888,8 @@ export interface DesignMatchKey {
   /** Whether this tree needs the K9/K15 kernel stamp to reproduce an older run. */
   requiresPhysicsRevision?: boolean;
   physicsRevisions?: readonly string[];
+  /** Two thrust-capable mounts and at most two enabled recovery devices. */
+  motorRecoveryOrderOnly?: boolean;
 }
 
 /**
@@ -1019,6 +1021,9 @@ export function designMatchKeyOf(input: DesignMatchInput): DesignMatchKey {
     hasNozzle: input.hasNozzle,
     requiresPhysicsRevision: input.requiresPhysicsRevision,
     physicsRevisions: input.physicsRevisions,
+    motorRecoveryOrderOnly: input.physicsRevisions?.includes(MOTOR_RECOVERY_ORDER_REVISION) && input.tree !== undefined
+      && installedMounts(input.assigned, input.refusedMountIds).filter(([, motor]) => motor.ignition.event !== 'never').length === 2
+      && flownRecoveryDevices(input.tree).filter(device => device.deployEvent !== 'never').length <= 2,
   };
 }
 
@@ -1142,7 +1147,17 @@ export function motorDataKeysMatch(saved: SimRun['motorDataKeys'], current: Desi
     && Object.entries(saved).every(([id, key]) => typeof key === 'string' && key === current?.[id]));
 }
 
-export function changedSinceRun(
+/** Compare a recorded result without requiring the original time series to be reproducible. */
+export function changedSinceRun(run: SimRun, cur: DesignMatchKey | null): string[] | null {
+  // The saved keys must identify the current design and loadout. Two physical
+  // motors rule out order-dependent thrust sums even on clustered mounts.
+  const orderOnly = cur?.motorRecoveryOrderOnly === true && run.designKey === cur.designKey
+    && run.motorSetKey === cur.motorSetKey && run.motorCount === 2
+    && (run.completeMotorCount === true || launchMountCountsMatch(run));
+  return compareRun(run, cur, { includeSeriesRevisions: !orderOnly });
+}
+
+function compareRun(
   run: SimRun, cur: DesignMatchKey | null,
   options?: PhysicsRevisionOptions,
 ): string[] | null {
@@ -1211,7 +1226,7 @@ export function listAnd(items: readonly string[]): string {
 export function runMatchesDesign(run: SimRun, cur: DesignMatchKey, options?: PhysicsRevisionOptions): boolean {
   // One comparison owns both the report's claim and replay eligibility.
   // Unknown evidence (null) refuses a match just as a named change does.
-  return changedSinceRun(run, cur, options)?.length === 0;
+  return compareRun(run, cur, options)?.length === 0;
 }
 
 /**
@@ -1332,6 +1347,8 @@ export interface PhysicsRevision {
   ambiguous?: boolean;
 }
 
+const MOTOR_RECOVERY_ORDER_REVISION = 'motor-recovery-order-v7a';
+
 /** Append revisions in flight order; each entry names only the designs it changes. */
 const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
   { id: 'guide-clearance-transition-mass-v1', description: 'launch-guide and transition-shoulder', affects: (n) => n.type === 'launchlug' || n.type === 'railbutton' || (n.type === 'transition' && (Number(n['foreShoulderThickness']) > 0 || Number(n['aftShoulderThickness']) > 0)) },
@@ -1352,7 +1369,7 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
   // even without fin cant; conservatively flag every nonzero recovery offset.
   { id: 'recovery-radial-mass-v6', description: 'recovery-part placement', affectsTree: hasRecoveryRadialOffset },
   { id: 'geopotential-isa-v7', description: 'atmosphere', affectsModel: usesGeopotentialIsa, atmosphereOnly: true },
-  { id: 'motor-recovery-order-v7a', description: 'motor and recovery ordering', shippedRelease: 218, seriesOnly: true,
+  { id: MOTOR_RECOVERY_ORDER_REVISION, description: 'motor and recovery ordering', shippedRelease: 218, seriesOnly: true,
     // Mixed thrust can change sampling, two mounts can reorder simultaneous
     // events, and three overlapping recovery devices can change descent.
     affectsTree: (tree, installed) => (installed?.size ?? motorMounts(tree).length) >= 2

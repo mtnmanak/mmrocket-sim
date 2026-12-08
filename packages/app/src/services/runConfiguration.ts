@@ -99,7 +99,7 @@ function overrideSummary(run: ConfigurationRecord, unit: string): string {
   return `overrides: ${[...groups.values()].map(g => `${g.count} ${g.kind}${g.count === 1 ? '' : 's'} at ${g.value}`).join('; ')}`;
 }
 
-/** Use the same provenance comparison as the selected report and replay guard. */
+/** Use the same recorded-result comparison as the selected report. */
 export function runStatus(run: SimRun, current: DesignMatchKey | null) {
   const changed = changedSinceRun(run, current);
   return changed === null ? { label: 'Unknown', title: 'Not recorded or cannot compare' }

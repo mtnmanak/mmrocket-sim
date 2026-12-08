@@ -1200,7 +1200,7 @@ describe('motor relabeling preserves flight state', () => {
     expect(current.delayResolution?.mounts).toHaveLength(2);
     expect(current.deployments).toContainEqual(expect.objectContaining({ sourceId: 'historical-higher', isLanding: false }));
     await unmountAll();
-    const historical = { ...current, physicsRevision: 'geopotential-isa-v7',
+    const historical = { ...current, completeMotorCount: undefined, physicsRevision: 'geopotential-isa-v7',
       exportContext: { ...current.exportContext!, appVersion: '0.217' } };
     localStorage.setItem(RUNS_KEY, JSON.stringify([historical]));
     host = await mountApp();
@@ -1226,6 +1226,13 @@ describe('motor relabeling preserves flight state', () => {
       expect(history!.canShowCharts!(run)).toBe(false);
       await act(async () => { history!.onShowCharts!(run); });
       expect(reflyRun).not.toHaveBeenCalled();
+      const plotPlaceholder = () => host.querySelector('.placeholder.empty-state')?.textContent;
+      await act(async () => { history!.onSelect!(run); });
+      expect(plotPlaceholder()).toContain('Plots cannot be redrawn because the app now orders simultaneous events differently from the version that flew this run.');
+      await act(async () => { history!.onSelect!({ ...run, id: 'changed-conditions', conditionsKey: 'different-conditions' }); });
+      expect(plotPlaceholder()).toContain('This run no longer matches the design, so its plots cannot be redrawn for it.');
+      await act(async () => { history!.onSelect!({ ...run, id: 'unknown-motor-count', batchMounts: undefined }); });
+      expect(plotPlaceholder()).toContain('This run no longer matches the design, so its plots cannot be redrawn for it.');
     }
   }, 30000);
 
