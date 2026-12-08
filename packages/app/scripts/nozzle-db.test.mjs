@@ -133,9 +133,9 @@ const CASING_SLOP_MM = 0.5;
  */
 const EXIT_SOURCES = new Set(['spec-page', 'base-spec-page', 'drawing-title', 'assembly-description',
   'medusa-open-throats', 'medusa', 'throat-bored-through', 'none',
-  // Loki: the motor's own instruction sheet named the nozzle, or Loki's
-  // published "Commercial Nozzle throat" column for that case did.
-  'loki-sheet', 'loki-case-table',
+  // Loki: the motor's instruction sheet, the Reload Kits list, or the
+  // published "Commercial Nozzle throat" column for the case.
+  'loki-sheet', 'loki-reload-list', 'loki-case-table',
   // A caliper on the part in hand (MEASURED_NOZZLES), for a motor nobody publishes.
   'measured']);
 const EXIT_CONFIDENCES = new Set(['high', 'medium', 'low', 'none', 'per-motor']);
@@ -153,7 +153,7 @@ function unlabelledExits(rowSet) {
  * exit, and there is no published part for it to be tied to.
  */
 const OWN_EXIT_SOURCES = new Set(['medusa-open-throats', 'throat-bored-through', 'assembly-description',
-  'base-spec-page', 'none', 'loki-sheet', 'loki-case-table', 'measured']);
+  'base-spec-page', 'none', 'loki-sheet', 'loki-reload-list', 'loki-case-table', 'measured']);
 
 function exitsOffTheirPart(rowSet) {
   const byPart = new Map(parts.map((p) => [p.partNo, p]));
@@ -271,7 +271,7 @@ describe('the shipped nozzle database', () => {
     // description states the motor's own, and a contradicted sheet falls back
     // to the base mould (L400W-PS).
     //
-    // The two Loki sources are exempt for a different reason: Loki publish no
+    // The Loki sources are exempt for a different reason: Loki publish no
     // nozzle PART NUMBERS at all, so there is no parts table for them to be
     // tied to. The engraved number is the part's identity and the exit follows
     // from Loki's published band for the casing — which is checked, below, by
@@ -629,7 +629,7 @@ describe('the historical Cesaroni throats', () => {
   const built = buildNozzleDb({
     raw: { assemblies: [], nozzleDrawings: [], specPages: [], certNozzles: [] },
     motorsDb: catalogue, mtimeMs: () => Date.UTC(2026, 9, 1),
-    lokiSheets: [], observations: [], measured: [], sheetJoins: [], instructionRows: [], storePages: [],
+    lokiSheets: [], lokiReloadList: [], observations: [], measured: [], sheetJoins: [], instructionRows: [], storePages: [],
   }).db;
   const comparisons = [
     ['builder output', built.crossCheck.tripoliCesaroni],
@@ -743,10 +743,11 @@ function lokiSourceProblems(rowSet) {
   return {
     bad: loki
       .filter((r) => !(r.exitSource === 'loki-sheet' && r.exitConfidence === 'high')
-        && !(r.exitSource === 'loki-case-table' && r.exitConfidence === 'medium')
+        && !(r.exitSource === 'loki-reload-list' && r.exitConfidence === 'high')
+        && !(r.exitSource === 'loki-case-table' && r.exitConfidence === (r.designation === 'L1040LR' ? 'low' : 'medium'))
         && !(r.exitSource === 'none' && r.exitConfidence === 'none' && r.exitDiameterM === undefined))
       .map((r) => `${r.designation}: ${r.exitSource}/${r.exitConfidence}`),
-    // A row taken from the per-case column instead of the motor's own sheet
+    // A row taken from the per-case column instead of a motor-specific source
     // has to SAY so, because that is the one step of inference in the chain.
     silent: loki.filter((r) => r.exitSource === 'loki-case-table' && !r.confidenceNote)
       .map((r) => r.designation),
@@ -815,10 +816,33 @@ describe('the Loki rows, derived from Loki\'s own published tables', () => {
     expect(bad, bad.join('\n')).toEqual([]);
   });
 
-  it('says which of the two published sources each row came from', () => {
+  it('says which published source each row came from', () => {
     const { bad, silent } = lokiSourceProblems(rows);
     expect(bad, bad.join('\n')).toEqual([]);
     expect(silent, silent.join(', ')).toEqual([]);
+  });
+
+  it.each([
+    ['I110', '#16', 0.25, 0.63],
+    ['J474', '#28', 0.4375, 0.9],
+    ['I426', '#22', 0.3438, 0.78],
+    ['K627', '#25', 0.3906, 0.9],
+  ])('uses the reload list nozzle for %s', (commonName, nozzlePartNo, throatDiameterIn, exitDiameterIn) => {
+    const row = publishedLoki(rows).find((r) => r.commonName === commonName);
+    expect(row).toMatchObject({ nozzlePartNo, throatDiameterIn, exitDiameterIn, exitSource: 'loki-reload-list', exitConfidence: 'high' });
+    expect(row).not.toHaveProperty('confidenceNote');
+  });
+
+  it('flags the standard exit for L1040LR because the kit uses a single-use nozzle', () => {
+    const row = publishedLoki(rows).find((r) => r.designation === 'L1040LR');
+    expect(row).toMatchObject({
+      nozzlePartNo: '#42', exitDiameterIn: 1.25, exitSource: 'loki-case-table', exitConfidence: 'low',
+      confidenceNote: "Loki's reload list says this kit uses a single-use nozzle with a 2-turn internal retaining ring. "
+        + "The 1.25 in exit is from Loki's exit-diameter table for their standard nozzles and may not describe that one; Loki publish no exit for it.",
+    });
+    // The UI shows the first drawing as the figure's source: Tech Info gave #42 and 1.25 in, not the list.
+    expect(row.provenance.assemblyDrawings[0]).toMatch(/Tech Info/);
+    expect(row.provenance.assemblyDrawings).toContain('lokiresearch.com Reload Kits list (updated 11/17/2026)');
   });
 
   it("carries Loki's own custom-exit caution on exactly the 76 mm rows", () => {

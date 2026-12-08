@@ -32,7 +32,8 @@
   "lokiMotorsOnASheet": 43,
   "lokiRows": 56,
   "lokiRowsWithExit": 55,
-  "lokiRowsFromCaseTable": 13,
+  "lokiRowsFromReloadList": 4,
+  "lokiRowsFromCaseTable": 9,
   "catalogueLoki": 60,
   "catalogueLokiInProduction": 58
  },
@@ -10566,19 +10567,19 @@
    "commonName": "I110",
    "caseFamily": "38/480",
    "casingDiameterMm": 38,
-   "nozzlePartNo": "#19",
-   "exitDiameterM": 0.019812,
-   "exitDiameterIn": 0.78,
-   "throatDiameterM": 0.007541,
-   "throatDiameterIn": 0.2969,
-   "exitSource": "loki-case-table",
-   "exitConfidence": "medium",
-   "confidenceNote": "No instruction sheet for this motor is on disk. The nozzle is the one Loki's own \"Commercial Nozzle throat\" column gives for the 38/480 case (#19); every one of the 43 motors whose sheet IS on disk agrees with that column, but this row is the column and not the sheet.",
+   "nozzlePartNo": "#16",
+   "exitDiameterM": 0.016002,
+   "exitDiameterIn": 0.63,
+   "throatDiameterM": 0.00635,
+   "throatDiameterIn": 0.25,
+   "exitSource": "loki-reload-list",
+   "exitConfidence": "high",
    "provenance": {
-    "lomDescription": "Commercial Nozzle throat #19 for the 38/480 case (Tech Info table)",
+    "lomDescription": "lokiresearch.com Reload Kits list (updated 11/17/2026): \"**Requires #16 Nozzle.\"",
     "matchedVia": "I110",
-    "exitFrom": "lokiresearch.com Tech Info (published nozzle exit diameter table): 38 mm, #19 thru #24 = 0.780 in",
+    "exitFrom": "lokiresearch.com Tech Info (published nozzle exit diameter table): 38 mm, #16 thru #18 = 0.630 in",
     "assemblyDrawings": [
+     "lokiresearch.com Reload Kits list (updated 11/17/2026)",
      "lokiresearch.com Tech Info (published nozzle exit diameter table)"
     ]
    }
@@ -10691,19 +10692,19 @@
    "commonName": "I426",
    "caseFamily": "38/480",
    "casingDiameterMm": 38,
-   "nozzlePartNo": "#19",
+   "nozzlePartNo": "#22",
    "exitDiameterM": 0.019812,
    "exitDiameterIn": 0.78,
-   "throatDiameterM": 0.007541,
-   "throatDiameterIn": 0.2969,
-   "exitSource": "loki-case-table",
-   "exitConfidence": "medium",
-   "confidenceNote": "No instruction sheet for this motor is on disk. The nozzle is the one Loki's own \"Commercial Nozzle throat\" column gives for the 38/480 case (#19); every one of the 43 motors whose sheet IS on disk agrees with that column, but this row is the column and not the sheet.",
+   "throatDiameterM": 0.008733,
+   "throatDiameterIn": 0.3438,
+   "exitSource": "loki-reload-list",
+   "exitConfidence": "high",
    "provenance": {
-    "lomDescription": "Commercial Nozzle throat #19 for the 38/480 case (Tech Info table)",
+    "lomDescription": "lokiresearch.com Reload Kits list (updated 11/17/2026): \"**Requires a #22 Nozzle,\"",
     "matchedVia": "I426",
     "exitFrom": "lokiresearch.com Tech Info (published nozzle exit diameter table): 38 mm, #19 thru #24 = 0.780 in",
     "assemblyDrawings": [
+     "lokiresearch.com Reload Kits list (updated 11/17/2026)",
      "lokiresearch.com Tech Info (published nozzle exit diameter table)"
     ]
    }
@@ -10941,19 +10942,19 @@
    "commonName": "J474",
    "caseFamily": "38/740",
    "casingDiameterMm": 38,
-   "nozzlePartNo": "#22",
-   "exitDiameterM": 0.019812,
-   "exitDiameterIn": 0.78,
-   "throatDiameterM": 0.008733,
-   "throatDiameterIn": 0.3438,
-   "exitSource": "loki-case-table",
-   "exitConfidence": "medium",
-   "confidenceNote": "No instruction sheet for this motor is on disk. The nozzle is the one Loki's own \"Commercial Nozzle throat\" column gives for the 38/740 case (#22); every one of the 43 motors whose sheet IS on disk agrees with that column, but this row is the column and not the sheet.",
+   "nozzlePartNo": "#28",
+   "exitDiameterM": 0.02286,
+   "exitDiameterIn": 0.9,
+   "throatDiameterM": 0.011112,
+   "throatDiameterIn": 0.4375,
+   "exitSource": "loki-reload-list",
+   "exitConfidence": "high",
    "provenance": {
-    "lomDescription": "Commercial Nozzle throat #22 for the 38/740 case (Tech Info table)",
+    "lomDescription": "lokiresearch.com Reload Kits list (updated 11/17/2026): \"**Requires a #28 nozzle.\"",
     "matchedVia": "J474",
-    "exitFrom": "lokiresearch.com Tech Info (published nozzle exit diameter table): 38 mm, #19 thru #24 = 0.780 in",
+    "exitFrom": "lokiresearch.com Tech Info (published nozzle exit diameter table): 38 mm, #25 and up = 0.900 in",
     "assemblyDrawings": [
+     "lokiresearch.com Reload Kits list (updated 11/17/2026)",
      "lokiresearch.com Tech Info (published nozzle exit diameter table)"
     ]
    }
@@ -11216,19 +11217,19 @@
    "commonName": "K627",
    "caseFamily": "38/1200",
    "casingDiameterMm": 38,
-   "nozzlePartNo": "#28",
+   "nozzlePartNo": "#25",
    "exitDiameterM": 0.02286,
    "exitDiameterIn": 0.9,
-   "throatDiameterM": 0.011112,
-   "throatDiameterIn": 0.4375,
-   "exitSource": "loki-case-table",
-   "exitConfidence": "medium",
-   "confidenceNote": "No instruction sheet for this motor is on disk. The nozzle is the one Loki's own \"Commercial Nozzle throat\" column gives for the 38/1200 case (#28); every one of the 43 motors whose sheet IS on disk agrees with that column, but this row is the column and not the sheet.",
+   "throatDiameterM": 0.009921,
+   "throatDiameterIn": 0.3906,
+   "exitSource": "loki-reload-list",
+   "exitConfidence": "high",
    "provenance": {
-    "lomDescription": "Commercial Nozzle throat #28 for the 38/1200 case (Tech Info table)",
+    "lomDescription": "lokiresearch.com Reload Kits list (updated 11/17/2026): \"Requires a #25 nozzle.\"",
     "matchedVia": "K627",
     "exitFrom": "lokiresearch.com Tech Info (published nozzle exit diameter table): 38 mm, #25 and up = 0.900 in",
     "assemblyDrawings": [
+     "lokiresearch.com Reload Kits list (updated 11/17/2026)",
      "lokiresearch.com Tech Info (published nozzle exit diameter table)"
     ]
    }
@@ -11322,14 +11323,15 @@
    "throatDiameterM": 0.01667,
    "throatDiameterIn": 0.6563,
    "exitSource": "loki-case-table",
-   "exitConfidence": "medium",
-   "confidenceNote": "No instruction sheet for this motor is on disk. The nozzle is the one Loki's own \"Commercial Nozzle throat\" column gives for the 54/2800 case (#42); every one of the 43 motors whose sheet IS on disk agrees with that column, but this row is the column and not the sheet.",
+   "exitConfidence": "low",
+   "confidenceNote": "Loki's reload list says this kit uses a single-use nozzle with a 2-turn internal retaining ring. The 1.25 in exit is from Loki's exit-diameter table for their standard nozzles and may not describe that one; Loki publish no exit for it.",
    "provenance": {
     "lomDescription": "Commercial Nozzle throat #42 for the 54/2800 case (Tech Info table)",
     "matchedVia": "L1040",
     "exitFrom": "lokiresearch.com Tech Info (published nozzle exit diameter table): 54 mm, #29 and up = 1.250 in",
     "assemblyDrawings": [
-     "lokiresearch.com Tech Info (published nozzle exit diameter table)"
+     "lokiresearch.com Tech Info (published nozzle exit diameter table)",
+     "lokiresearch.com Reload Kits list (updated 11/17/2026)"
     ]
    }
   },

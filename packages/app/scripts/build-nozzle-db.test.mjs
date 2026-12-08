@@ -174,7 +174,7 @@ const SEPT_13 = Date.UTC(2026, 8, 13, 12);
 /** The full composition on the synthetic set, without the shipped tables that name real motors. */
 const build = async (over = {}) => (await builder()).buildNozzleDb({
   raw: RAW(), motorsDb: CATALOGUE(), mtimeMs: () => SEPT_13,
-  lokiSheets: [], observations: [], measured: [], sheetJoins: [], instructionRows: [], storePages: [],
+  lokiSheets: [], lokiReloadList: [], observations: [], measured: [], sheetJoins: [], instructionRows: [], storePages: [],
   ...over,
 });
 
@@ -474,7 +474,7 @@ describe('a store page read live', () => {
 describe('the Loki rows', () => {
   it('take the nozzle from Loki\'s case column when no sheet names the motor, and the exit from its band', async () => {
     const { lokiMotorRows } = await builder();
-    const { lokiRows, lokiSheetVsTable } = lokiMotorRows(lokiOf(CATALOGUE()), []);
+    const { lokiRows, lokiSheetVsTable } = lokiMotorRows(lokiOf(CATALOGUE()), [], []);
     expect(lokiSheetVsTable).toEqual([]);
     // N5500 has no case in Loki's column and no sheet: no row at all.
     expect(lokiRows.map((r) => r.motorId)).toEqual(['loki-h90']);
@@ -490,12 +490,14 @@ describe('the Loki rows', () => {
 
   it('prefer the motor\'s own sheet, and refuse a sheet the catalogue cannot place', async () => {
     const { lokiMotorRows, BuildRefused } = await builder();
-    const onSheet = lokiMotorRows(lokiOf(CATALOGUE()), [{ file: 'synthetic.pdf', rows: [['H90', 16, 0.250]] }]);
+    const onSheet = lokiMotorRows(lokiOf(CATALOGUE()), [{ file: 'synthetic.pdf', rows: [['H90', 16, 0.250]] }], [
+      { commonName: 'H90', nozzleNo: 16, quote: 'Requires a #16 nozzle.' },
+    ]);
     expect(onSheet.lokiRows[0]).toMatchObject({ exitSource: 'loki-sheet', exitConfidence: 'high' });
     expect(onSheet.lokiSheetVsTable).toMatchObject([{ commonName: 'H90', agrees: true }]);
 
     let err;
-    try { lokiMotorRows(lokiOf(CATALOGUE()), [{ file: 'synthetic.pdf', rows: [['J320', 22, 0.344]] }]); } catch (e) { err = e; }
+    try { lokiMotorRows(lokiOf(CATALOGUE()), [{ file: 'synthetic.pdf', rows: [['J320', 22, 0.344]] }], []); } catch (e) { err = e; }
     expect(err).toBeInstanceOf(BuildRefused);
     expect(err.lines).toEqual([
       'Loki sheet readings do not hold together:',
@@ -510,7 +512,7 @@ describe('the Loki rows', () => {
       lokiMotorRows(lokiOf(CATALOGUE()), [
         { file: 'a.pdf', rows: [['H90', 16, 0.300]] }, // #16 is 0.250 in
         { file: 'b.pdf', rows: [['H90', 17, 0.266]] },
-      ]);
+      ], []);
     } catch (e) { err = e; }
     expect(err).toBeInstanceOf(BuildRefused);
     expect(err.lines).toEqual([
@@ -524,7 +526,7 @@ describe('the Loki rows', () => {
     const { lokiMotorRows, BuildRefused } = await builder();
     let err;
     // #17 reads true against its own printed throat, but the 38/240 case takes #16.
-    try { lokiMotorRows(lokiOf(CATALOGUE()), [{ file: 'synthetic.pdf', rows: [['H90', 17, 0.266]] }]); } catch (e) { err = e; }
+    try { lokiMotorRows(lokiOf(CATALOGUE()), [{ file: 'synthetic.pdf', rows: [['H90', 17, 0.266]] }], []); } catch (e) { err = e; }
     expect(err).toBeInstanceOf(BuildRefused);
     expect(err.lines).toEqual([
       'A Loki instruction sheet disagrees with Loki\'s own commercial-throat column:',
@@ -532,12 +534,76 @@ describe('the Loki rows', () => {
     ]);
   });
 
+  it('takes the reload list number over the case default and names the source', async () => {
+    const { lokiMotorRows } = await builder();
+    const quote = 'Requires a #19 nozzle.';
+    const { lokiRows: [row] } = lokiMotorRows(lokiOf(CATALOGUE()), [], [{ commonName: 'H90', nozzleNo: 19, quote }]);
+    expect(row).toMatchObject({
+      nozzlePartNo: '#19', throatDiameterIn: 0.2969, exitDiameterIn: 0.78,
+      exitSource: 'loki-reload-list', exitConfidence: 'high',
+      provenance: {
+        lomDescription: expect.stringContaining(`Reload Kits list (updated 11/17/2026): "${quote}"`),
+        exitFrom: expect.stringContaining('#19 thru #24 = 0.780 in'),
+      },
+    });
+    expect(row).not.toHaveProperty('confidenceNote');
+  });
+
+  it('refuses a reload list number that disagrees with the instruction sheet', async () => {
+    const { lokiMotorRows, BuildRefused } = await builder();
+    const sheets = [{ file: 'synthetic.pdf', rows: [['H90', 16, 0.250]] }];
+    const reloadList = [{ commonName: 'H90', nozzleNo: 19, quote: 'Requires a #19 nozzle.' }];
+    expect(() => lokiMotorRows(lokiOf(CATALOGUE()), sheets, reloadList)).toThrow(BuildRefused);
+    expect(() => lokiMotorRows(lokiOf(CATALOGUE()), sheets, reloadList)).toThrow('H90: sheet #16, reload list #19');
+  });
+
+  it('refuses a reload list entry with no matching catalogue motor', async () => {
+    const { lokiMotorRows, BuildRefused } = await builder();
+    const reloadList = [{ commonName: 'J320', nozzleNo: 22, quote: 'Requires a #22 nozzle.' }];
+    expect(() => lokiMotorRows(lokiOf(CATALOGUE()), [], reloadList)).toThrow(BuildRefused);
+    expect(() => lokiMotorRows(lokiOf(CATALOGUE()), [], reloadList)).toThrow('J320: named on the reload list');
+  });
+
+  it('keeps the case nozzle and exit when the reload list identifies a single-use nozzle', async () => {
+    const { lokiMotorRows } = await builder();
+    const motors = lokiOf(CATALOGUE());
+    const { lokiRows: [before] } = lokiMotorRows(motors, [], []);
+    const { lokiRows: [row] } = lokiMotorRows(motors, [], [
+      { commonName: 'H90', singleUseNozzle: true, quote: 'Uses a single use nozzle.' },
+    ]);
+    expect(row).toMatchObject({
+      nozzlePartNo: before.nozzlePartNo, throatDiameterIn: before.throatDiameterIn,
+      exitDiameterIn: before.exitDiameterIn, exitDiameterM: before.exitDiameterM,
+      exitSource: 'loki-case-table', exitConfidence: 'low',
+      confidenceNote: expect.stringContaining(`The ${before.exitDiameterIn} in exit is from Loki's exit-diameter table`),
+    });
+    // No retention detail on the entry: the note claims none.
+    expect(row.confidenceNote).toMatch(/^Loki's reload list says this kit uses a single-use nozzle\. /);
+    expect(row.provenance.assemblyDrawings[0]).toMatch(/Tech Info/);
+  });
+
+  it.each([
+    ['a duplicate entry', [
+      { commonName: 'H90', nozzleNo: 19, quote: 'a' }, { commonName: 'H90', nozzleNo: 22, quote: 'b' },
+    ], 'H90: on the reload list twice'],
+    ['an entry with no nozzle and no single use', [{ commonName: 'H90', nozzle: 16, quote: 'a' }],
+      'H90: the entry names no nozzle number and no single-use nozzle'],
+    ['a nozzle number that is not a whole number', [{ commonName: 'H90', nozzleNo: 16.5, quote: 'a' }],
+      'H90: nozzle number 16.5 is not a positive whole number'],
+    ['an entry naming both', [{ commonName: 'H90', nozzleNo: 19, singleUseNozzle: true, quote: 'a' }],
+      'H90: the entry names both a nozzle number and a single-use nozzle'],
+  ])('refuses %s on the reload list', async (_what, reloadList, message) => {
+    const { lokiMotorRows, BuildRefused } = await builder();
+    expect(() => lokiMotorRows(lokiOf(CATALOGUE()), [], reloadList)).toThrow(BuildRefused);
+    expect(() => lokiMotorRows(lokiOf(CATALOGUE()), [], reloadList)).toThrow(message);
+  });
+
   it('stop, rather than refuse, when the catalogue\'s join key is not unique', async () => {
     // Not a BuildRefused: the join itself would need changing, not the data.
     const { lokiMotorRows, BuildRefused } = await builder();
     const h90 = lokiOf(CATALOGUE())[0];
     let err;
-    try { lokiMotorRows([h90, { ...h90, motorId: 'loki-h90-again' }], []); } catch (e) { err = e; }
+    try { lokiMotorRows([h90, { ...h90, motorId: 'loki-h90-again' }], [], []); } catch (e) { err = e; }
     expect(err).toBeInstanceOf(Error);
     expect(err).not.toBeInstanceOf(BuildRefused);
     expect(err.message).toBe('Loki commonName H90 is not unique in the catalogue — the join key has to change.');
@@ -813,6 +879,7 @@ describe('buildNozzleDb, the whole composition', () => {
       catalogueAeroTech: 2,
       lokiSheetsRead: 0,
       lokiRows: 1,
+      lokiRowsFromReloadList: 0,
       lokiRowsFromCaseTable: 1,
       catalogueLoki: 2,
     });

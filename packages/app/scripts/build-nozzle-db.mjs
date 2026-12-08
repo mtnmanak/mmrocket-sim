@@ -1447,8 +1447,7 @@ const TRIPOLI_CESARONI = [
  *     in a table headed "Important! The correct nozzle must be used or motor
  *     failure may occur!". The owner put all 21 in `docs/Loki Data`.
  *
- * So the join is Loki's own, in one line:
- *   instruction sheet -> nozzle number -> that casing's exit band -> motorId
+ * So the join is Loki's own: nozzle number -> that casing's exit band -> motorId.
  *
  * THE BANDS ARE WHY THIS WORKS AT ALL. Loki mould ONE exit per casing size per
  * band and drill the throat to suit the motor — the same arrangement AeroTech's
@@ -1457,17 +1456,18 @@ const TRIPOLI_CESARONI = [
  * an exit follows from a nozzle number, and a nozzle number is published for
  * every motor whose CASE is in Loki's table, sheet on disk or not.
  *
- * TWO SOURCES FOR THE NUMBER, graded apart:
+ * THREE SOURCES FOR THE NUMBER, in precedence order:
  *   - `loki-sheet` (high): the motor's own instruction sheet names it.
+ *   - `loki-reload-list` (high): Loki's Reload Kits list names it for the motor.
  *   - `loki-case-table` (medium): Loki's "Commercial Nozzle throat" column for
  *     that case. Published data, but joined through thrustcurve.org's
  *     `caseInfo` string rather than read off a sheet with the motor's own name
  *     on it, so it is one inference wide and says so.
  *
- * AND THE TWO AGREE EVERYWHERE BOTH EXIST. Every sheet was read independently
- * of the case table and no sheet contradicts the column for its case. That is
- * the check this section rests on, so it is RUN on every build
- * (`lokiSheetVsTable`, reported in the output) rather than claimed here.
+ * The build checks every sheet against the commercial case column where both
+ * exist (`lokiSheetVsTable`), and against any number on the reload list for
+ * the same motor. The reload list can supersede the case column. When the list
+ * identifies a single-use nozzle, the standard exit band carries low confidence.
  *
  * WHAT IS DELIBERATELY NOT USED. The same Tech Info table carries a "Suggested
  * EX Nozzle throat" column beside the commercial one, and it is a different
@@ -1625,6 +1625,23 @@ const LOKI_SHEETS = [
   { file: '98mm_N3800_instructions.pdf', rows: [['N3800', 64, 1.0]] },
 ];
 
+/**
+ * Loki's Reload Kits list, https://www.lokiresearch.com/secure/store.asp?groupid=831200410431019
+ * ("Updated on 11/17/2026", read 2026-12-07). These entries state a nozzle
+ * number or identify a single-use nozzle for a kit whose case has a default.
+ */
+const LOKI_RELOAD_LIST = [
+  { commonName: 'I110', nozzleNo: 16, quote: '**Requires #16 Nozzle.' },
+  { commonName: 'J474', nozzleNo: 28, quote: '**Requires a #28 nozzle.' },
+  { commonName: 'I426', nozzleNo: 22, quote: '**Requires a #22 Nozzle,' },
+  { commonName: 'K627', nozzleNo: 25, quote: 'Requires a #25 nozzle.' },
+  {
+    commonName: 'L1040', singleUseNozzle: true, nozzleDetail: 'with a 2-turn internal retaining ring',
+    quote: 'L-1040 Loki Red BATES with extended tracking smoke and single use nozzle. Requires 54mm extended bulkhead and 2-turn internal retaining ring.',
+  },
+];
+
+const LOKI_RELOAD_LIST_SOURCE = 'lokiresearch.com Reload Kits list (updated 11/17/2026)';
 const LOKI_TECH_INFO = 'lokiresearch.com Tech Info (published nozzle exit diameter table)';
 
 // Source bytes for the existing sheet readings, measured 2026-11-08.
@@ -1708,12 +1725,11 @@ function lokiBandLabel(casingMm, nozzleNo) {
 
 /**
  * The Loki rows, from Loki's own tables: each motor in `loki` (the
- * catalogue's Loki motors) takes the nozzle its instruction sheet in `sheets`
- * names, else the one Loki's case column gives, and the exit that number's
- * band gives. Throws BuildRefused when the sheet readings do not hold
- * together, or a sheet disagrees with the case column.
+ * catalogue's Loki motors) takes the nozzle named by its instruction sheet,
+ * the reload list, or the case column, in that order, and the exit from its
+ * band. Throws BuildRefused on an invalid join or conflicting sheet readings.
  */
-export function lokiMotorRows(loki, sheets = LOKI_SHEETS) {
+export function lokiMotorRows(loki, sheets = LOKI_SHEETS, reloadList = LOKI_RELOAD_LIST) {
   // `commonName` is the join key: it is what Loki's sheets print once the hyphen
   // is dropped ("J-525" -> "J525"), and it is unique across all 60 Loki rows in
   // the bundled catalogue. The designation is not usable — the catalogue appends
@@ -1771,12 +1787,43 @@ export function lokiMotorRows(loki, sheets = LOKI_SHEETS) {
     .filter((x) => x !== null)
     .sort((a, b) => a.commonName.localeCompare(b.commonName, 'en'));
 
+  const lokiFromReloadList = new Map();
+  const reloadListProblems = [];
+  for (const entry of reloadList) {
+    const { commonName, nozzleNo } = entry;
+    if (lokiFromReloadList.has(commonName)) {
+      reloadListProblems.push(`${commonName}: on the reload list twice`);
+    }
+    const validNumber = Number.isInteger(nozzleNo) && nozzleNo > 0;
+    if (nozzleNo !== undefined && !validNumber) {
+      reloadListProblems.push(`${commonName}: nozzle number ${JSON.stringify(nozzleNo)} is not a positive whole number`);
+    }
+    if (nozzleNo === undefined && entry.singleUseNozzle !== true) {
+      reloadListProblems.push(`${commonName}: the entry names no nozzle number and no single-use nozzle`);
+    }
+    if (nozzleNo !== undefined && entry.singleUseNozzle === true) {
+      reloadListProblems.push(`${commonName}: the entry names both a nozzle number and a single-use nozzle`);
+    }
+    if (!lokiByCommon.has(commonName)) {
+      reloadListProblems.push(`${commonName}: named on the reload list, but the catalogue has no Loki motor by that name`);
+    }
+    const sheet = lokiFromSheet.get(commonName);
+    if (sheet && nozzleNo !== undefined && sheet.nozzleNo !== nozzleNo) {
+      reloadListProblems.push(`${commonName}: sheet #${sheet.nozzleNo}, reload list #${nozzleNo}`);
+    }
+    lokiFromReloadList.set(commonName, entry);
+  }
+  if (reloadListProblems.length > 0) {
+    throw new BuildRefused(['Loki reload list readings do not hold together:', ...reloadListProblems.map((p) => `  ${p}`)]);
+  }
+
   const lokiRows = [];
   for (const m of loki) {
     const read = lokiFromSheet.get(m.commonName);
+    const listed = lokiFromReloadList.get(m.commonName);
     const fromTable = m.caseInfo ? lokiCommercialThroat(m.caseInfo) : undefined;
-    const nozzleNo = read?.nozzleNo ?? fromTable;
-    // No sheet and no case in Loki's own column: nothing published at all. No
+    const nozzleNo = read?.nozzleNo ?? listed?.nozzleNo ?? fromTable;
+    // No nozzle number from any of the three sources: no
     // row, and the motor is named in `uncovered` instead — the same treatment as
     // an AeroTech motor whose reload kit has no assembly drawing.
     if (nozzleNo === undefined) continue;
@@ -1784,6 +1831,22 @@ export function lokiMotorRows(loki, sheets = LOKI_SHEETS) {
     const throatIn = Math.round((nozzleNo / 64) * 1e4) / 1e4;
     const exitIn = lokiBand(m.diameter, nozzleNo)?.exitIn;
     const fromSheet = read !== undefined;
+    const fromReloadList = !fromSheet && listed?.nozzleNo !== undefined;
+    const hasMotorSpecificNozzle = fromSheet || fromReloadList;
+    let confidenceNote;
+    if (exitIn === undefined) {
+      confidenceNote = `Loki publish no exit-diameter band for ${m.diameter} mm — their ${m.diameter} mm `
+        + 'hardware is listed as "Historical Information Only — Not In Production" and the exit table '
+        + `stops at 76 mm. The throat is known (#${nozzleNo}); the exit is not.`;
+    } else if (listed?.singleUseNozzle) {
+      confidenceNote = `Loki's reload list says this kit uses a single-use nozzle${listed.nozzleDetail ? ` ${listed.nozzleDetail}` : ''}. `
+        + `The ${exitIn} in exit is from Loki's exit-diameter table for their standard nozzles and may not describe that one; Loki publish no exit for it.`;
+    } else if (!hasMotorSpecificNozzle) {
+      confidenceNote = 'No instruction sheet for this motor is on disk. The nozzle is the one Loki\'s own '
+        + `"Commercial Nozzle throat" column gives for the ${m.caseInfo} case (#${nozzleNo}); every one of `
+        + `the ${lokiSheetVsTable.length} motors whose sheet IS on disk agrees with that column, but this `
+        + 'row is the column and not the sheet.';
+    }
 
     lokiRows.push({
       motorId: m.motorId,
@@ -1800,22 +1863,9 @@ export function lokiMotorRows(loki, sheets = LOKI_SHEETS) {
       ...(exitIn !== undefined ? { exitDiameterM: round6(inToM(exitIn)), exitDiameterIn: exitIn } : {}),
       throatDiameterM: round6(inToM(throatIn)),
       throatDiameterIn: throatIn,
-      exitSource: exitIn === undefined ? 'none' : fromSheet ? 'loki-sheet' : 'loki-case-table',
-      exitConfidence: exitIn === undefined ? 'none' : fromSheet ? 'high' : 'medium',
-      ...(exitIn === undefined
-        ? {
-          confidenceNote: `Loki publish no exit-diameter band for ${m.diameter} mm — their ${m.diameter} mm `
-            + 'hardware is listed as "Historical Information Only — Not In Production" and the exit table '
-            + `stops at 76 mm. The throat is known (#${nozzleNo}); the exit is not.`,
-        }
-        : !fromSheet
-          ? {
-            confidenceNote: 'No instruction sheet for this motor is on disk. The nozzle is the one Loki\'s own '
-              + `"Commercial Nozzle throat" column gives for the ${m.caseInfo} case (#${nozzleNo}); every one of `
-              + `the ${lokiSheetVsTable.length} motors whose sheet IS on disk agrees with that column, but this `
-              + 'row is the column and not the sheet.',
-          }
-          : {}),
+      exitSource: exitIn === undefined ? 'none' : fromSheet ? 'loki-sheet' : fromReloadList ? 'loki-reload-list' : 'loki-case-table',
+      exitConfidence: exitIn === undefined ? 'none' : listed?.singleUseNozzle ? 'low' : hasMotorSpecificNozzle ? 'high' : 'medium',
+      ...(confidenceNote ? { confidenceNote } : {}),
       // Loki's own published note about custom exits, on the rows it applies to.
       // Only where an exit was actually published: a row with no figure has
       // nothing for the note to qualify. The note states facts only: it ships
@@ -1833,14 +1883,21 @@ export function lokiMotorRows(loki, sheets = LOKI_SHEETS) {
       provenance: {
         lomDescription: fromSheet
           ? `Nozzle Size #${nozzleNo} ${read.printedThroatIn.toFixed(3)}" (instruction sheet table)`
-          : `Commercial Nozzle throat #${nozzleNo} for the ${m.caseInfo} case (Tech Info table)`,
+          : fromReloadList
+            ? `${LOKI_RELOAD_LIST_SOURCE}: "${listed.quote}"`
+            : `Commercial Nozzle throat #${nozzleNo} for the ${m.caseInfo} case (Tech Info table)`,
         matchedVia: m.commonName,
         ...(exitIn !== undefined
           ? { exitFrom: `${LOKI_TECH_INFO}: ${lokiBandLabel(m.diameter, nozzleNo)}` }
           : {}),
-        assemblyDrawings: fromSheet
-          ? [...read.files.map((f) => `Loki instruction sheet "${f}" (docs/Loki Data)`), LOKI_TECH_INFO]
-          : [LOKI_TECH_INFO],
+        assemblyDrawings: [
+          ...(read?.files.map((f) => `Loki instruction sheet "${f}" (docs/Loki Data)`) ?? []),
+          ...(fromReloadList ? [LOKI_RELOAD_LIST_SOURCE] : []),
+          LOKI_TECH_INFO,
+          // A single-use entry names no nozzle or exit: the figure is the Tech Info
+          // table's, which the UI shows first; the list is why it is low confidence.
+          ...(!fromReloadList && listed?.singleUseNozzle ? [LOKI_RELOAD_LIST_SOURCE] : []),
+        ],
       },
     });
   }
@@ -1871,14 +1928,13 @@ export function lokiMotorRows(loki, sheets = LOKI_SHEETS) {
  * nozzles.json's document out, with what the run report prints beside it.
  * Nothing here reads or writes a file: `mtimeMs({ root, file })` gives a
  * source document's modification time for the `generated` date, and main()
- * stats the real one. The three tables are parameters so a test can run a
- * small synthetic set without the shipped observations and sheets failing it.
+ * stats the real one. Tests can supply source tables for a small synthetic set.
  * Throws BuildRefused where the build would otherwise write a file it cannot
  * vouch for.
  */
 export function buildNozzleDb({
   raw, motorsDb, mtimeMs,
-  lokiSheets = LOKI_SHEETS, observations = DMS_SHEET_OBSERVATIONS, measured = MEASURED_NOZZLES,
+  lokiSheets = LOKI_SHEETS, lokiReloadList = LOKI_RELOAD_LIST, observations = DMS_SHEET_OBSERVATIONS, measured = MEASURED_NOZZLES,
   sheetJoins = SHEET_CATALOGUE_JOINS, instructionRows = INSTRUCTION_SHEET_NOZZLES, storePages = STORE_PAGES_READ_LIVE,
 }) {
   const AEROTECH = motorsDb.motors.filter((m) => m.manufacturerAbbrev === 'AeroTech');
@@ -1890,7 +1946,7 @@ export function buildNozzleDb({
   const { parts, perDrawing, rows, unresolved, unmatched, contradicted } = aerotechDrawingRows(read, AEROTECH, { sheetJoins, storePages });
   const motorRows = oneRowPerMotor(rows, read.assemblies);
   const LOKI = motorsDb.motors.filter((m) => m.manufacturerAbbrev === 'Loki');
-  const { lokiRows, lokiFromSheet, lokiSheetVsTable } = lokiMotorRows(LOKI, lokiSheets);
+  const { lokiRows, lokiFromSheet, lokiSheetVsTable } = lokiMotorRows(LOKI, lokiSheets, lokiReloadList);
 
   // ONE table, two manufacturers, one sort — so the file still diffs cleanly and
   // nothing downstream has to know there are two sources behind it.
@@ -2303,6 +2359,7 @@ export function buildNozzleDb({
       lokiMotorsOnASheet: lokiFromSheet.size,
       lokiRows: lokiRows.length,
       lokiRowsWithExit: lokiRows.filter((m) => m.exitDiameterM !== undefined).length,
+      lokiRowsFromReloadList: lokiRows.filter((m) => m.exitSource === 'loki-reload-list').length,
       lokiRowsFromCaseTable: lokiRows.filter((m) => m.exitSource === 'loki-case-table').length,
       catalogueLoki: LOKI.length,
       catalogueLokiInProduction: LOKI.filter((m) => m.availability !== 'OOP').length,
@@ -2469,11 +2526,12 @@ function printReport({ db, certCheck, contradicted, unresolved, unmatched, lokiS
     }
   }
 
-  // Loki, whose whole section rests on two documents agreeing (2026-09-13).
+  // Loki's motor-specific sources and the fallback case table.
   console.log(`\nLoki: ${c.lokiSheetsRead} instruction sheets read, ${c.lokiMotorsOnASheet} motors named on one`);
   console.log(`  rows written                    ${c.lokiRows} of ${c.catalogueLoki} catalogued Loki motors`);
   console.log(`    with an exit diameter         ${c.lokiRowsWithExit}`);
-  console.log(`    nozzle from the case table    ${c.lokiRowsFromCaseTable} (no sheet on disk for these)`);
+  console.log(`    nozzle from the reload list   ${c.lokiRowsFromReloadList}`);
+  console.log(`    nozzle from the case table    ${c.lokiRowsFromCaseTable}`);
   console.log(`  sheet vs Loki's own case table  ${lokiSheetVsTable.filter((x) => x.agrees).length}/${lokiSheetVsTable.length} agree`);
 
   // DMS, added 2026-09-13 — the folder that sat unread for five days.
