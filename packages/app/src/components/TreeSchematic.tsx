@@ -256,6 +256,16 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
     bottomReserve, hiddenIds, motors,
   }), [tree, cw, chPx, vertical, fillHeight, maxHeight, rulers, rollW, rollBar, hasInfo, topReserve, bottomReserve, hiddenIds, motors]);
   const axial = useAxialDrag({ tree, onPatchNode, svgRef, frame: committedFrame, zoom: zoom.k });
+  const beginDrawingExport = () => {
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const reportFailure = beginExport();
+    if (axial.isActive()) {
+      reportFailure('Finish moving the part before exporting the drawing.');
+      return null;
+    }
+    return { svg, reportFailure };
+  };
   const { frame, isActive: axialDragActive } = axial;
   const { w, h, gutX, gutY, scale, vHalf, naturalH } = frame;
   const omittedFins = useMemo(() => hasOversizedFinOutline(tree.components), [tree]);
@@ -938,14 +948,15 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
             <button className="file-btn"
               title="True-scale 2D drawing (SVG) with design data — physical mm size, prints at 100% scale"
               onClick={() => { void (async () => {
-                if (!svgRef.current) return;
-                const reportFailure = beginExport();
+                const attempt = beginDrawingExport();
+                if (!attempt) return;
+                const { svg, reportFailure } = attempt;
                 try {
                   const data = { ...exportData, spanM: layout.projectedSpanM, omittedFins };
                   // safeName, not an inline copy of its regex: the copy had no
                   // fallback, so a design named in Cyrillic saved "_-2d.svg"
                   // (audit 2026-09-22).
-                  await downloadImage(schematicSvg(svgRef.current, scale, w, h, data),
+                  await downloadImage(schematicSvg(svg, scale, w, h, data),
                     `${safeName(data.name)}-2d.svg`);
                 } catch (e) {
                   reportFailure(`SVG export failed: ${noteText(e instanceof Error ? e.message : String(e))}`);
@@ -956,13 +967,14 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
             <ImageExportMenu label="⬇ Image"
               title="High-resolution 2D image with design data — pick PNG or JPG and a width"
               onPick={async (format, widthPx) => {
-                if (!svgRef.current) return;
-                const reportFailure = beginExport();
+                const attempt = beginDrawingExport();
+                if (!attempt) return;
+                const { svg, reportFailure } = attempt;
                 const receiveFallback = captureExportDownloadFallback();
                 try {
                   const data = { ...exportData, spanM: layout.projectedSpanM, omittedFins };
-                  const svg = schematicSvg(svgRef.current, scale, w, h, data);
-                  await downloadImage(await svgToImage(svg, widthPx, format),
+                  const drawing = schematicSvg(svg, scale, w, h, data);
+                  await downloadImage(await svgToImage(drawing, widthPx, format),
                     `${safeName(data.name)}-2d.${IMAGE_FORMAT_EXT[format]}`, receiveFallback);
                 } catch (e) {
                   reportFailure(`Image export failed: ${noteText(e instanceof Error ? e.message : String(e))}`
@@ -1018,7 +1030,11 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
         ))}
         {!measuring && rulers && guides.guides.length > 0 && (
           <button className="file-btn" title="Remove every measuring guide"
-            onClick={guides.clear}>✕ Guides</button>
+            onClick={e => {
+              const hadFocus = document.activeElement === e.currentTarget;
+              guides.clear();
+              if (hadFocus) svgRef.current?.focus();
+            }}>✕ Guides</button>
         )}
         {(zoom.k > 1 || zoom.x !== 0 || zoom.y !== 0) && (
           <button className="file-btn"

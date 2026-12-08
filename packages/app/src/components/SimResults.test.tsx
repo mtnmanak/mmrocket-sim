@@ -45,6 +45,27 @@ it('r3 catches run-table workbook allocation failures', () => {
   workbook.mockRestore();
 });
 
+it('S13a-9-5 surfaces filename failures in the run-table alert', async () => {
+  vi.spyOn(fileName, 'stampedName').mockImplementationOnce(() => { throw new Error('filename failed'); });
+  render(<SimHistory runs={[run()]} onRunsChange={() => {}} />);
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Run table (.csv)'))!.click());
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Run-table export failed: filename failed');
+});
+
+it('S13a-9-5 exports both formats with a numeric rocket name at the history boundary', async () => {
+  const runs = [
+    { ...run(), id: 'named' },
+    { ...run(), id: 'numeric', rocket: 12345 } as unknown as SimRun,
+  ];
+  const download = vi.spyOn(fileName, 'downloadBlob').mockResolvedValue(undefined);
+  render(<SimHistory runs={runs} onRunsChange={() => {}} />);
+  for (const format of ['csv', 'xlsx']) {
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes(`Run table (.${format})`))!.click());
+  }
+  expect(download.mock.calls.map(([, filename]) => filename)).toEqual(['history-run-table.csv', 'history-run-table.xlsx']);
+  expect(await download.mock.calls[0]![0].text()).toContain('12345');
+});
+
 it.each(['clear', 'clear pending', 'rename', 'retry', 'replace', 'replace pending'] as const)('S3b-g8 dismisses stale history export results after %s', async action => {
   const saved = run();
   let rejectExport!: (e: Error) => void;
@@ -1240,7 +1261,12 @@ describe('SimHistory — the run table names its data', () => {
       .toBe('All saved runs — one row each, summary numbers only:');
   });
 
-  it('stamps the design name into both filenames', () => {
+  it.each([
+    ['one recorded rocket', ['Big Dog 4in', 'Big Dog 4in'], [undefined, 'first'], 'Big_Dog_4in'],
+    ['one recorded design key', ['Big Dog 4in', 'Big Dog 4in'], ['first', 'first'], 'Big_Dog_4in'],
+    ['multiple recorded rockets', ['Big Dog 4in', 'Other rocket'], ['first', 'first'], 'history'],
+    ['different recorded design keys with one shared name', ['Big Dog 4in', 'Big Dog 4in', 'Big Dog 4in'], [undefined, 'first', 'second'], 'history'],
+  ] as const)('S13a-9-5 names both exports for %s', (_case, names, keys, stem) => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x');
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     const saved: string[] = [];
@@ -1249,7 +1275,8 @@ describe('SimHistory — the run table names its data', () => {
       saved.push(this.download);
     };
     try {
-      render(<SimHistory runs={[run()]} onRunsChange={() => {}} designName="Big Dog 4in" />);
+      const runs = names.map((rocket, i) => ({ ...run(), rocket, id: String(i), designKey: keys[i] }));
+      render(<SimHistory runs={runs} onRunsChange={() => {}} designName="Open rocket" />);
       const byLabel = (t: string) => Array.from(host.querySelectorAll('button'))
         .find((b) => (b.textContent ?? '') === t) as HTMLButtonElement;
       act(() => { byLabel('⬇ Run table (.csv)').click(); });
@@ -1257,7 +1284,7 @@ describe('SimHistory — the run table names its data', () => {
     } finally {
       HTMLAnchorElement.prototype.click = origClick;
     }
-    expect(saved).toEqual(['Big_Dog_4in-run-table.csv', 'Big_Dog_4in-run-table.xlsx']);
+    expect(saved).toEqual([`${stem}-run-table.csv`, `${stem}-run-table.xlsx`]);
   });
 
   it('offers Show charts only for a run the current design could reproduce', () => {
@@ -1721,6 +1748,21 @@ it('S3a-g7 keeps recovery tables reachable and preserves the quoted vented Cd ce
   expect(host.querySelector<HTMLElement>('[role="region"][aria-label="Recovery deployments"]')?.tabIndex).toBe(0);
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
   expect(host.textContent).toContain('Landing rate OK (≤ 6.1 m/s [20 ft/s])');
+});
+
+it.each([
+  ['in', '4.81 in [122.174 mm]'],
+  ['mm', '122.174 mm'],
+] as const)('S3b-15 and S3b-g6 display vent diameter in %s with field precision', (length, vent) => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { length } }));
+  const saved = run();
+  saved.deployments = [
+    { ...preV099Deployment, cd: 1.44, cdNominal: 1.5, spillHoleDiameter: 0.122174 },
+    { ...preV099Deployment, device: 'Auto main', cd: 0.77, cdNominal: 0.8, cdAutomatic: true, spillHoleDiameter: 0.122174 },
+  ];
+  render(<SimRunDetails run={saved} />);
+  expect(host.textContent).toContain(`1.44 (1.50 less a ${vent} vent)`);
+  expect(host.textContent).toContain(`0.77 (0.80 auto, less a ${vent} vent)`);
 });
 
 it('S3b-2 prints motor diameter in the selected motor dimension unit', () => {

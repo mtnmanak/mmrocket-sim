@@ -1050,8 +1050,8 @@ it('r2 keeps the Danger mark when an explicit minimum accepts that guidance chec
   expect(loadRuns().map(r => r.id)).toEqual(['warned']);
 });
 
-it('J23 puts an expandable thrust mark on a Danger row and excludes it from acceptance', async () => {
-  const warned = row('warned', 'Unbalanced', 300), balanced = row('balanced', 'Balanced', 310);
+it('J23 and S3c-8 include the final row’s thrust mark in the dialog Tab order', async () => {
+  const warned = row('warned', 'Unbalanced', 310), balanced = row('balanced', 'Balanced', 300);
   warned.run!.simWarnings = asymmetricThrustWarnings(balanceTree(2), [['m0', balanceMotor()]]);
   sweep.mockResolvedValue({ rows: [warned, balanced], stopped: false });
   mount();
@@ -1066,6 +1066,20 @@ it('J23 puts an expandable thrust mark on a Danger row and excludes it from acce
   const mark = warnedRow.querySelector('details.message-danger')!;
   expect(mark).not.toBeNull();
   expect(balancedRow.querySelector('details.message-danger')).toBeNull();
+  const summary = mark.querySelector('summary')!;
+  expect(bodyRows().at(-1)).toBe(warnedRow);
+  // happy-dom does not perform native Tab navigation. Check when the trap
+  // lets the browser handle Tab and when it wraps back to the first control.
+  const open = balancedRow.querySelector('button')!;
+  open.focus();
+  const next = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  act(() => { open.dispatchEvent(next); });
+  expect(next.defaultPrevented).toBe(false);
+  summary.focus();
+  const wrap = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  act(() => { summary.dispatchEvent(wrap); });
+  expect(wrap.defaultPrevented).toBe(true);
+  expect(document.activeElement?.textContent).toBe('✕ Close');
   act(() => mark.querySelector('summary')!.click());
   expect(mark.hasAttribute('open')).toBe(true);
   expect(mark.querySelector('p')?.textContent).toContain('simulation does not show this turn');
@@ -1392,8 +1406,19 @@ describe('Stop', () => {
     mount();
     await start();
     expect(stopBtn()).toBeDefined();
-    await act(async () => { stopBtn()!.click(); });
+    await act(async () => { stopBtn()!.focus(); stopBtn()!.click(); });
     expect(host.querySelector('.batch-finished')?.textContent).toMatch(/^Stopped early/);
+    expect(document.activeElement).toBe(host.querySelector('[aria-label="Batch simulation results"]'));
+  });
+
+  it('S3a-b10 moves from Stop back to Simulate when the sweep finishes without rows', async () => {
+    let finish!: () => void;
+    sweep.mockImplementation(() => new Promise(resolve => { finish = () => resolve({ rows: [], stopped: false }); }));
+    mount();
+    await start();
+    stopBtn()!.focus();
+    await act(async () => { finish(); });
+    expect(document.activeElement).toBe(primary());
   });
 });
 

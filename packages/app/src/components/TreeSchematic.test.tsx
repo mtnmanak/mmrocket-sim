@@ -409,6 +409,39 @@ describe('click-to-select after a drag (the dragMoved latch)', () => {
     expect(onPatchNode).toHaveBeenCalledWith(expect.any(String), { position: { method: expect.any(String), offset: 1000 } });
   });
 
+  it.each(['SVG', 'PNG', 'JPG'])('W3-r11 refuses keyboard %s export during a part drag', async (format) => {
+    const download = vi.spyOn(schematicExport, 'downloadImage').mockResolvedValue(undefined);
+    const rasterize = vi.spyOn(schematicExport, 'svgToImage').mockResolvedValue(new Blob());
+    try {
+      const onError = vi.fn();
+      const patch = vi.fn();
+      mount(infoOf(1.5), { onPatchNode: patch, onError,
+        exportData: { name: 'Rocket', info: null, withMotors: false, units: INITIAL_UNITS, appVersion: 'test' } });
+      const button = (label: string) => [...host.querySelectorAll('button')].find(b => b.textContent === label)!;
+      const fin = host.querySelector('polygon')!;
+      const before = fin.getAttribute('points');
+      pointer(fin, 'pointerdown', 0);
+      pointer(svgEl(), 'pointermove', 120);
+      expect(fin.getAttribute('points')).not.toBe(before);
+      expect(patch).not.toHaveBeenCalled();
+      const activation = (b: HTMLButtonElement) => { b.focus(); b.click(); };
+      await act(async () => { activation(button(format === 'SVG' ? '⬇ SVG' : '⬇ Image')); });
+      if (format !== 'SVG') {
+        await act(async () => { activation(host.querySelector<HTMLButtonElement>(`[aria-label^="HD ${format},"]`)!); });
+      }
+      expect(onError).toHaveBeenCalledWith('Finish moving the part before exporting the drawing.');
+      expect(download).not.toHaveBeenCalled();
+      expect(rasterize).not.toHaveBeenCalled();
+      pointer(svgEl(), 'pointerup', 120);
+      expect(patch).toHaveBeenCalledOnce();
+      await act(async () => { activation(button('⬇ SVG')); });
+      expect(download).toHaveBeenCalledOnce();
+    } finally {
+      download.mockRestore();
+      rasterize.mockRestore();
+    }
+  });
+
   it('selects the nose cone after a fin has been dragged', () => {
     const onSelect = vi.fn();
     mount(infoOf(1.5), { onSelect, onPatchNode: vi.fn() });

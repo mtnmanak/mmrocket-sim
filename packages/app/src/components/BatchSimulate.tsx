@@ -309,6 +309,15 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const [rows, setRows] = useState<BatchRow[]>([]);
   const [sweepSetup, setSweepSetup] = useState<{ targetNames: string[]; targetIds: string[]; weighed?: BatchWeighed } | null>(null);
   const [running, setRunning] = useState(false);
+  const stopButton = useRef<HTMLButtonElement>(null);
+  const simulateButton = useRef<HTMLButtonElement>(null);
+  const resultsRegion = useRef<HTMLDivElement>(null);
+  const restoreStopFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (running || !restoreStopFocus.current) return;
+    restoreStopFocus.current = false;
+    if (document.activeElement === document.body) (resultsRegion.current ?? simulateButton.current)?.focus();
+  }, [running]);
   const [progress, setProgress] = useState<{ done: number; total: number; current: string } | null>(null);
   /**
    * Set when a run ends, cleared when the next one starts — the "it's done"
@@ -471,6 +480,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     } catch (e) {
       if (!unmounted.current) setFailure(e instanceof Error ? e.message : String(e));
     } finally {
+      restoreStopFocus.current = stopButton.current !== null && document.activeElement === stopButton.current;
       runningRef.current = false;
       setProgress(null);
       setRunning(false);
@@ -903,13 +913,13 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
             </>
           )}
           {running ? (
-            <button className="file-btn modal-danger"
+            <button ref={stopButton} className="file-btn modal-danger"
               onClick={() => { abort.current?.abort(); }}>
               Stop
             </button>
           ) : (
             <div className="batch-launch-group">
-            <button aria-describedby={overrideSummary ? 'launch-override-batch' : undefined} className="launch-btn" style={{ width: 'auto', marginTop: 0, padding: '6px 16px' }}
+            <button ref={simulateButton} aria-describedby={overrideSummary ? 'launch-override-batch' : undefined} className="launch-btn" style={{ width: 'auto', marginTop: 0, padding: '6px 16px' }}
               onClick={() => {
                 // Past the cap there is nothing to start or to confirm.
                 if (refusal) return;
@@ -1084,7 +1094,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
 
         {sorted.length > 0 && <>
           {sweepSetup && <h3>{running ? 'Sweep in progress' : finished?.stopped || failure ? 'Stopped sweep' : 'Completed sweep'} — targets: {sweepSetup.targetNames.join(', ')}</h3>}
-          <div className="motor-table-wrap" style={{ maxHeight: 320 }} tabIndex={0} role="region" aria-label="Batch simulation results">
+          <div ref={resultsRegion} className="motor-table-wrap" style={{ maxHeight: 320 }} tabIndex={0} role="region" aria-label="Batch simulation results">
             <table className="motor-table">
               <thead>
                 <tr>

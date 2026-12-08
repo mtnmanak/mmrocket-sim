@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FIN_TEMPLATE_DPI } from '../services/finTemplate.js';
 import { useMenuPopup } from './useDialog.js';
 
@@ -50,7 +50,7 @@ export function FinTemplateMenu({ onPick, template = 'fin', disabled = false }: 
   onPick: (format: FinTemplateFormat) => void | Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
-  const wrap = useRef<HTMLDivElement>(null);
+  const wrap = useMenuPopup(open, () => setOpen(false));
 
   useEffect(() => {
     if (!open) return;
@@ -59,9 +59,7 @@ export function FinTemplateMenu({ onPick, template = 'fin', disabled = false }: 
     };
     window.addEventListener('pointerdown', close);
     return () => window.removeEventListener('pointerdown', close);
-  }, [open]);
-
-  useMenuPopup(open, () => setOpen(false));
+  }, [open, wrap]);
 
   const wrapTemplate = template === 'tube-wrap';
   const label = template === 'fin-jig' ? 'Fin alignment jig' : wrapTemplate ? 'Tube wrap' : 'Fin template';

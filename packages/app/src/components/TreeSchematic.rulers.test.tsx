@@ -138,6 +138,20 @@ describe('dimensional rulers', () => {
     expect(host.querySelector('[data-guide="x"]')!.innerHTML).toBe(before);
   });
 
+  it.each(['2000000', '-2000000', '1e308'])('S3a-g10 refuses ruler zero %s mm before saving it', (draft) => {
+    const key = 'online-openrocket.prefs.v1';
+    storedView({ units: { length: 'mm' }, rulerReference2d: 'offset', rulerOffset2dM: 0.0254 });
+    const field = host.querySelector<HTMLInputElement>('[aria-label="Ruler zero from nose (mm)"]')!;
+    act(() => {
+      field.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, draft);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    act(() => field.blur());
+    expect(JSON.parse(localStorage.getItem(key)!).rulerOffset2dM).toBeCloseTo(0.0254, 12);
+  });
+
   it('N013 stores typed negative offsets in metres and reverses only the displayed axis', () => {
     storedView({ units: { length: 'in' }, rulerReference2d: 'offset' });
     const box = host.querySelector<HTMLInputElement>('[aria-label="Ruler zero from nose (in)"]')!;

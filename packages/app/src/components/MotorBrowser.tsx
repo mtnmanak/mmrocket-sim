@@ -2,7 +2,7 @@ import { highestTier, noteFlags } from '../services/importNotes.js';
 import { Note, type NoteTier } from './Note.js';
 import { importMotorFiles as readMotorFiles } from '../services/importMotorFiles.js';
 import {
-  useEffect, useMemo, useRef, useState, type ReactNode,
+  useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode,
 } from 'react';
 import { useBackdropClose, useDialog } from './useDialog.js';
 import { useRovingRows } from './useRovingRows.js';
@@ -231,7 +231,18 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
   const [checkNote, setCheckNote] = useState<string[] | null>(null);
   const [checkError, setCheckError] = useState<string | null>(null);
   const checkAbort = useRef<AbortController | null>(null);
+  const stopCheckButton = useRef<HTMLButtonElement>(null);
+  const startCheckButton = useRef<HTMLButtonElement>(null);
+  const closeBrowserButton = useRef<HTMLButtonElement>(null);
+  const restoreCheckFocus = useRef(false);
   useEffect(() => () => checkAbort.current?.abort(), []);
+  useLayoutEffect(() => {
+    if (checking || !restoreCheckFocus.current) return;
+    restoreCheckFocus.current = false;
+    if (document.activeElement !== document.body) return;
+    const start = startCheckButton.current;
+    (start && !start.disabled ? start : closeBrowserButton.current)?.focus();
+  }, [checking]);
   /**
    * Cancels a motor download when the dialog goes away — the case
    * `fetchMotorSpec`'s own signal parameter names ("an unmounting dialog").
@@ -284,7 +295,10 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
       if (e instanceof Error && e.name === 'AbortError') setCheckNote(['Stopped. Nothing was changed.']);
       else setCheckError(`Could not check the motor catalogue: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
-      if (checkAbort.current === ctrl) setChecking(false);
+      if (checkAbort.current === ctrl) {
+        restoreCheckFocus.current = stopCheckButton.current !== null && document.activeElement === stopCheckButton.current;
+        setChecking(false);
+      }
     }
   };
 
@@ -663,16 +677,16 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
               {boreAssumed && ' (estimated bore, diameter filter off)'}
             </span>
           </h2>
-          <button className="file-btn" disabled={checking || offline}
+          <button ref={startCheckButton} className="file-btn" disabled={checking || offline}
             title={offline ? undefined : 'Check the curated motor catalogue for updates. The app also checks on load. It waits six hours after a successful check or 15 minutes after a failed automatic check. This button checks right away. Catalogue updates stay in this browser.'}
             aria-label="Check the motor catalogue for newer motors"
             onClick={() => void runCheck()}>
             {checking ? '↻ checking…' : '↻ Check for newer motors'}
           </button>
           {checking && (
-            <button className="file-btn" onClick={() => checkAbort.current?.abort()} aria-label="Stop the catalogue check">Stop</button>
+            <button ref={stopCheckButton} className="file-btn" onClick={() => checkAbort.current?.abort()} aria-label="Stop the catalogue check">Stop</button>
           )}
-          <button className="file-btn" onClick={close} aria-label="Close motor browser">✕ Close</button>
+          <button ref={closeBrowserButton} className="file-btn" onClick={close} aria-label="Close motor browser">✕ Close</button>
         </div>
         <div className="motor-check-alert" role="alert">
           {checkError && <p className="print-note print-note-warn">{checkError}</p>}

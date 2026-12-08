@@ -468,11 +468,15 @@ describe('the design-site longitude check', () => {
     expect(host.textContent).not.toContain('Check the longitude’s sign.');
   });
 
-  it('Keep preserves the value and suppresses repeat prompts for that site, including reopening', async () => {
+  it('S3b-b7 Keep moves focus to Date, preserves the value and suppresses repeat prompts for that site', async () => {
     const launch = { ...LEM_SITE, longitudeDeg: 80.126881 };
     await reviewLem({ launch });
     const before = [...urls];
-    await click(button('Keep 80.127° E'));
+    const keep = button('Keep 80.127° E')!;
+    keep.focus();
+    await click(keep);
+    expect(button('Keep 80.127° E')).toBeUndefined();
+    expect(document.activeElement).toBe(q('input[type="date"]'));
     expect(urls).toEqual(before);
     expect(applied).toEqual([]);
     await click(button(/^This design’s site/));
@@ -539,7 +543,10 @@ describe('the highlighted button follows the next step (issues-2026-10-13a.md)',
     // A list to pick from: no place is chosen yet, so Search stays lit and Apply does not.
     expect(button(/^Gerlach, Nevada, US/)).toBeTruthy();
     expect(lit()).toEqual(['Search']);
-    await click(button(/^Gerlach, Nevada, US/));
+    const match = button(/^Gerlach, Nevada, US/)!;
+    match.focus();
+    await click(match);
+    expect(document.activeElement).toBe(q('input[type="date"]'));
     expect(lit()).toEqual(['Fetch']);
     typeInto(q('input[type="date"]'), '2026-09-26');
     await click(button('Fetch'));
@@ -985,6 +992,23 @@ describe('the weather dialog', () => {
     await settle();
     expect(q('.weather-chosen')!.textContent).toContain('Gerlach, Nevada, US');
     expect(host.textContent).not.toContain('Located to within');
+  });
+
+  it.each(['match', 'place field'])('S3b-b7 handles focus on the %s when a device reply clears the matches', async target => {
+    let answer!: PositionCallback;
+    render({ geolocation: { getCurrentPosition: (ok) => { answer = ok; } } });
+    const field = q<HTMLInputElement>('input[aria-label="Place"]')!;
+    typeInto(field, 'Gerlach, NV');
+    choose(q('.weather-country select'), 'US');
+    await click(button('Search'));
+    await click(button(WEATHER_DIALOG_COPY.locate));
+    const match = button(/^Gerlach, Nevada, US/)!;
+    const focused = target === 'match' ? match : field;
+    focused.focus();
+    expect(document.activeElement).toBe(focused);
+    await act(async () => answer({ coords: { latitude: 39.52963, longitude: -119.8138, accuracy: 30 } } as GeolocationPosition));
+    expect(host.contains(match)).toBe(false);
+    expect(document.activeElement).toBe(target === 'match' ? q('input[type="date"]') : field);
   });
 
   // A DATE TYPED WHILE A PLACE IS STILL COMING STAYS (review of the audit

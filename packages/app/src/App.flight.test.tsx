@@ -320,13 +320,18 @@ describe('a design whose pod motor the kernel refused', () => {
       await settle(0);
       await openHistory(host);
       expect(hasButton(host, '📈 Charts'), 'Show charts is offered on the stored run').toBe(true);
-      await act(async () => { button(host, '📈 Charts').click(); });
+      const chartsButton = button(host, '📈 Charts');
+      chartsButton.focus();
+      // Enter on a native button dispatches a click with detail 0.
+      await act(async () => { chartsButton.click(); });
       // Every button of a re-fly in progress reads ⏳ — wait until none does.
       await waitFor(() => !hasButton(host, '⏳'), 'the re-fly to finish');
       expect(document.body.textContent).not.toContain('Saved mount delays');
       // Its series are in memory now: the button has gone, and the plots are drawn.
       expect(hasButton(host, '📈 Charts')).toBe(false);
-      expect([...host.querySelectorAll('h2')].some((h) => h.textContent === 'Flight plots')).toBe(true);
+      const heading = [...host.querySelectorAll('h2')].find((h) => h.textContent === 'Flight plots');
+      expect(heading).toBeDefined();
+      expect(document.activeElement).toBe(heading);
     } finally {
       created.mockRestore();
       revoked.mockRestore();

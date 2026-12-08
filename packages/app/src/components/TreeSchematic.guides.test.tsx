@@ -183,13 +183,14 @@ describe('measuring guides', () => {
     expect(guideLabels('x')[0]).toBe(label);
   });
 
-  it('✕ Guides removes them all, and the button goes with them', () => {
+  it('S3a-g7 clears all guides and returns focus to the drawing', () => {
     dragTo(ruler('x'), [300, 5], 300, 120);
     dragTo(ruler('y'), [40, 100], 200, 110);
     const clear = () => [...host.querySelectorAll('button')].find((b) => b.textContent === '✕ Guides');
-    act(() => { clear()!.click(); });
+    act(() => { clear()!.focus(); clear()!.click(); });
     expect(host.querySelector('[data-guide]')).toBeNull();
     expect(clear()).toBeUndefined();
+    expect(document.activeElement).toBe(host.querySelector('svg'));
   });
 
   it('the exports leave the guides out', () => {

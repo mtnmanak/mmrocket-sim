@@ -85,17 +85,17 @@ const s = (v: number | null, digits = 2) =>
  * (`schema.ts`), so the column and the field say the same thing. A streamer's
  * automatic coefficient comes from its strip length and material density.
  */
-function flownCd(d: DeploymentReport): string {
+function flownCd(d: DeploymentReport, lengthUnit: string): string {
   if (!Number.isFinite(d.cd)) return '—';
   const flown = s(d.cd);
   const vented = Number.isFinite(d.spillHoleDiameter) && d.spillHoleDiameter! > 0
     && Number.isFinite(d.cdNominal) && Math.abs(d.cdNominal! - d.cd!) > 1e-9;
   if (!vented) return d.cdAutomatic ? `${flown} (auto)` : flown;
-  // The TYPED vented string stays byte-identical — the guide and the v0.099
-  // changelog both quote "1.44 (1.50 less a 122 mm vent)". Only the untyped
-  // case gains the word, and it needs the comma to stay readable.
   const nominal = d.cdAutomatic ? `${d.cdNominal!.toFixed(2)} auto,` : `${d.cdNominal!.toFixed(2)}`;
-  return `${flown} (${nominal} less a ${(d.spillHoleDiameter! * 1000).toFixed(0)} mm vent)`;
+  const diameter = d.spillHoleDiameter!;
+  const vent = lengthUnit === 'mm' ? `${fmtSi('length', lengthUnit, diameter, 3)} mm`
+    : noticeQuantity('length', diameter, lengthUnit, { parenthesized: true });
+  return `${flown} (${nominal} less a ${vent} vent)`;
 }
 
 function verdict(v: DeploymentVerdict): { text: string; bad: boolean; warn?: boolean } {
@@ -155,6 +155,7 @@ function DeploymentTable({ deployments, alt, vel }: {
   alt: string;
   vel: string;
 }) {
+  const { prefs } = usePrefs();
   return (
     <table className="motor-table">
       <thead>
@@ -195,7 +196,7 @@ function DeploymentTable({ deployments, alt, vel }: {
               <td className={opening === false ? 'stability-bad' : opening === 'caution' ? 'stability-warn' : undefined}>
                 {typeof d.velocityAtDeployment !== 'number' || !Number.isFinite(d.velocityAtDeployment) ? '\u2014' : fmtSi('velocity', vel, Math.abs(d.velocityAtDeployment))}
               </td>
-              <td>{flownCd(d)}</td>
+              <td>{flownCd(d, prefs.units.length)}</td>
               <td className={descent === false ? 'stability-bad' : descent === 'caution' ? 'stability-warn' : undefined}>
                 {typeof d.descentRate !== 'number' || !Number.isFinite(d.descentRate) ? '\u2014' : fmtSi('velocity', vel, d.descentRate)}
               </td>
@@ -559,7 +560,7 @@ export function SimHistory({
    */
   canShowCharts?: (run: SimRun) => boolean;
   /** Re-fly this run for its series. Must not add a row to the history. */
-  onShowCharts?: (run: SimRun) => void;
+  onShowCharts?: (run: SimRun, keyboardButton?: HTMLButtonElement) => void;
   /** Run currently being re-flown, if any. */
   reflyingId?: string | null;
   /**
@@ -571,7 +572,7 @@ export function SimHistory({
   flightRunning?: boolean;
   /** Whether this run's series are already in memory (so no button is needed). */
   hasChartsFor?: (run: SimRun) => boolean;
-  /** Stamped into the export filenames, as every other export here does. */
+  /** Invalidates pending export feedback when the active design is renamed. */
   designName?: string;
   documentGeneration?: number;
 }) {
@@ -640,13 +641,19 @@ export function SimHistory({
     const sequence = ++exportSequence.current.value;
     setExportError(null);
     try {
+      const first = runs[0]!;
+      const rocket = typeof first.rocket === 'string' ? first.rocket.trim() : '';
+      const designKeys = new Set(runs.map(run => run.designKey).filter(key => typeof key === 'string' && key));
+      const sharedName = rocket && designKeys.size < 2
+        && runs.every(run => typeof run.rocket === 'string' && run.rocket.trim() === rocket);
+      const filename = stampedName(sharedName ? noteText(rocket) : 'history', 'run-table', format);
       if (format === 'csv') {
         await downloadBlob(new Blob([CSV_BOM, runsToCsv(runs, prefs.units, undefined, provenance)], { type: 'text/csv;charset=utf-8' }),
-          stampedName(designName, 'run-table', 'csv'));
+          filename);
       } else {
         const { headers, rows } = runsToTable(runs, prefs.units, undefined, provenance);
         await downloadBlob(new Blob([tableToXlsx(headers, rows, 'Simulations') as BlobPart], { type: XLSX_MIME }),
-          stampedName(designName, 'run-table', 'xlsx'));
+          filename);
       }
     } catch (e) {
       if (sequence === exportSequence.current.value) setExportError(`Run-table export failed: ${noteText(e instanceof Error ? e.message : String(e))}`);
@@ -824,7 +831,10 @@ export function SimHistory({
                           aria-label={`${reflyingId === r.id ? 'Re-flying charts for' : 'Show charts for'} ${[r.rocket, r.motor].filter(Boolean).join(' ')}`.trim()}
                           disabled={reflyingId != null || flightRunning}
                           title="Re-fly the design at this run's conditions to draw its plots. Deterministic — the same flight, not a new one — and it does not add a row here."
-                          onClick={(e) => { e.stopPropagation(); onShowCharts(r); }}>
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onShowCharts(r, e.detail === 0 ? e.currentTarget : undefined);
+                          }}>
                           {reflyingId === r.id ? '⏳' : '📈 Charts'}
                         </button>
                       )}
