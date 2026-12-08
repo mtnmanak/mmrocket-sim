@@ -1,23 +1,28 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { unstable_startWorker } from 'wrangler';
 import {
-  APP_VERSION, CURVES_GENERATED, MOTORS_GENERATED, describeFile, jsXmlParser, setXmlParser, type DescribeFileResult,
+  APP_VERSION, CURVES_GENERATED, MOTORS_GENERATED, describeFile, jsXmlParser, motorMounts, setXmlParser, type DescribeFileResult,
 } from '../../app/src/headless/index.js';
 import { decodeShareFragment, MAX_INFLATED_BYTES, SHARE_TOO_LARGE_ERROR_NAME } from '../../app/src/services/shareLink.js';
+import { KERNEL_HANDLES } from '../../app/src/services/buildDesign.js';
 import { motorFreeOrk, motorFreeProjection } from '../../app/src/services/describeFile.js';
 import { motorLinkParams } from '../../app/src/services/motorLink.js';
+import { exportOrk } from '../../app/src/services/orkFile.js';
+import { withKernel } from '../../app/src/services/simulateDesign.js';
 import { openHeadlessDesign, planHeadlessImport } from '../../app/src/services/simulateFile.js';
+import { engineTree } from '../../app/src/tree/treeModel.js';
 import { displayEcho } from './filenameEcho.js';
 import { warningName } from './fileStrings.js';
 import { API_XML_LIMITS } from './xmlLimits.js';
 import { autoBody, bytesOf, clusterBody, orkOf, rktWithMotor, stampOf, unbundledDigestCase } from './fixtures.testSupport.js';
 
 /**
- * V1: POST /describe in real local workerd. Every expected figure is the
- * same describeFile run afresh in this Node host (cross-runtime parity), never
- * a pinned number. The tester corpus is local-only and is not run here.
+ * V1: POST /describe in real local workerd. Compare against a fresh Node
+ * describeFile for cross-runtime parity and read the kernel directly for
+ * the single mount's aft station.
  */
 type LocalWorker = Awaited<ReturnType<typeof unstable_startWorker>>;
 type Described = Omit<DescribeFileResult, 'fragment'> & {
@@ -31,7 +36,7 @@ let trapped: LocalWorker | undefined;
 /** /health's own stamp keys: every error body carries them beside `error`. */
 let STAMP: ReturnType<typeof stampOf>;
 
-beforeAll(async () => {
+async function startWorkers() {
   process.env['WRANGLER_SEND_METRICS'] = 'false';
   process.env['WRANGLER_HIDE_BANNER'] = 'true';
   process.env['CLOUDFLARE_CF_FETCH_ENABLED'] = 'false';
@@ -51,8 +56,7 @@ beforeAll(async () => {
   await trapped.ready;
   STAMP = stampOf(await (await normal.fetch('http://local/health')).json());
   setXmlParser(jsXmlParser);
-});
-afterAll(async () => { await Promise.all([normal?.dispose(), trapped?.dispose()]); });
+}
 
 const post = (worker: LocalWorker, name: string, body: Uint8Array | string, query = '') =>
   worker.fetch(`http://local/describe?filename=${encodeURIComponent(name)}${query}`, { method: 'POST', body });
@@ -71,6 +75,30 @@ const close = (actual: number | null, expected: number | null) => {
 };
 /** The Worker's own name rule, so the Node oracle reads the name the API returns. */
 const API_NAME = { designName: displayEcho };
+const singleMountBody = (overhang: number) => {
+  const reference = strFromU8(unzipSync(bytesOf('reference.ork'))['rocket.ork']!);
+  return orkOf(reference.replace(/<overhang>[^<]*<\/overhang>/,
+    overhang === 0 ? '' : `<overhang>${overhang}</overhang>`));
+};
+async function expectSingleMount(out: Described, body: Uint8Array, overhang: number) {
+  const { tree } = await openHeadlessDesign(body, 'mount.ork', { network: 'forbid' });
+  const expected = await withKernel(() => {
+    const rocket = KERNEL_HANDLES.build(engineTree(tree));
+    try {
+      const { positionX, length } = rocket.componentInfo(motorMounts(tree)[0]!.id!);
+      return positionX + length;
+    } finally {
+      rocket.release();
+    }
+  });
+  expect(out.mounts).toHaveLength(1);
+  const [mount] = out.mounts;
+  close(mount!.aftM, expected);
+  expect(mount!.aftM).toBeGreaterThanOrEqual(0);
+  expect(mount!.aftM).toBeLessThanOrEqual(out.analysis.lengthM);
+  expect(mount!.motorOverhangM).toBe(overhang);
+}
+
 async function sameAsNode(out: Described, node: DescribeFileResult) {
   const a = out.analysis, b = node.analysis;
   expect({ ...a, lengthM: 0, referenceDiameterM: 0, dryMassKg: 0, dryCgM: 0, cpM: 0, stabilityCalibers: 0,
@@ -79,7 +107,12 @@ async function sameAsNode(out: Described, node: DescribeFileResult) {
   for (const key of ['lengthM', 'referenceDiameterM', 'dryMassKg', 'dryCgM', 'cpM', 'stabilityCalibers'] as const) close(a[key], b[key]);
   close(a.cdEstimate.value, b.cdEstimate.value);
   close(a.cdEstimate.referenceAreaM2, b.cdEstimate.referenceAreaM2);
-  expect(out.mounts).toEqual(node.mounts);
+  expect(out.mounts).toHaveLength(node.mounts.length);
+  for (const [i, mount] of node.mounts.entries()) {
+    const actual = out.mounts[i]!;
+    close(actual.aftM, mount.aftM);
+    expect({ ...actual, aftM: null }).toEqual({ ...mount, aftM: null });
+  }
   expect(out.stages).toHaveLength(node.stages.length);
   for (const [i, stage] of node.stages.entries()) {
     const actual = out.stages[i]!;
@@ -96,7 +129,46 @@ async function sameAsNode(out: Described, node: DescribeFileResult) {
   expect(await decodeShareFragment(out.fragment)).toBe(await decodeShareFragment(node.fragment));
 }
 
+it('OWNER-3 matches the kernel aft station through the authenticated /describe handler', async () => {
+  const { authenticatedWorker } = await import('./auth.testSupport.js');
+  const body = singleMountBody(0);
+  const response = await authenticatedWorker.fetch(new Request('http://local/describe?filename=mount.ork', {
+    method: 'POST', body,
+  }), undefined, { waitUntil() {} });
+  expect(response.status, await response.clone().text()).toBe(200);
+  await expectSingleMount(await response.json() as Described, body, 0);
+});
+
+it('OWNER-3 serializes an unavailable mount station and its analysis note through /describe', async () => {
+  const { authenticatedWorker } = await import('./auth.testSupport.js');
+  const real = KERNEL_HANDLES.build;
+  const build = vi.spyOn(KERNEL_HANDLES, 'build').mockImplementation(engine => {
+    const rocket = real(engine);
+    const componentInfo = rocket.componentInfo.bind(rocket);
+    const mountId = motorMounts(engine)[0]!.id;
+    rocket.componentInfo = id => {
+      const info = componentInfo(id);
+      return id === mountId ? Object.assign(info, { positionX: null }) : info;
+    };
+    return rocket;
+  });
+  try {
+    const response = await authenticatedWorker.fetch(new Request('http://local/describe?filename=reference.ork', {
+      method: 'POST', body: bytesOf('reference.ork'),
+    }), undefined, { waitUntil() {} });
+    expect(response.status, await response.clone().text()).toBe(200);
+    const out = await response.json() as Described;
+    expect(out.mounts[0]!.aftM).toBeNull();
+    expect(out.notes.analysis.filter(note => note.includes('aft end'))).toEqual([expect.stringContaining('Inner Tube')]);
+  } finally {
+    build.mockRestore();
+  }
+});
+
 describe('V1 POST /describe in real workerd', () => {
+  beforeAll(startWorkers);
+  afterAll(async () => { await Promise.all([normal?.dispose(), trapped?.dispose()]); });
+
   it('projects the stage name in the entry and its mount using the same warning rule', async () => {
     const raw = 'Upper “shell”';
     const xml = strFromU8(unzipSync(bytesOf('reference.ork'))['rocket.ork']!)
@@ -138,12 +210,48 @@ describe('V1 POST /describe in real workerd', () => {
     expect(out.link).toBe(APP_URL + '/' + out.fragment);
     expect(out.analysis).toMatchObject({ aeroModel: 'classic', rogersKbf: true });
     expect(out.fragment).toMatch(/^#d=1\.[A-Za-z0-9_-]+(?:&delay=(?:P|\d{1,3}(?:\.\d{1,2})?))?$/);
-    expect(Object.keys(out.mounts[0]!).sort()).toEqual(['boreAssumed', 'count', 'diameterM', 'key', 'maxMotorLengthM', 'name', 'stageIndex', 'stageName']);
+    expect(Object.keys(out.mounts[0]!).sort()).toEqual([
+      'aftM', 'boreAssumed', 'count', 'diameterM', 'key', 'maxMotorLengthM', 'motorOverhangM', 'name', 'stageIndex', 'stageName',
+    ]);
     expect(out.stages.length).toBeGreaterThan(0);
     for (const mount of out.mounts) {
       expect(out.stages.find(stage => stage.kind === 'stage' && stage.stageIndex === mount.stageIndex)?.name).toBe(mount.stageName);
     }
     await sameAsNode(out, await describeFile(body, name, API_NAME));
+  });
+
+  it.each([0, 0.012, -0.008])('OWNER-3 describes a single mount with %s m of overhang', async overhang => {
+    const body = singleMountBody(overhang);
+    const out = await described(normal!, 'mount.ork', body);
+    await expectSingleMount(out, body, overhang);
+    await sameAsNode(out, await describeFile(body, 'mount.ork', API_NAME));
+  });
+
+  it('OWNER-3 measures both mount ends from the whole rocket nose', async () => {
+    const body = new Uint8Array(readFileSync(new URL('../../app/src/data/examples/two-stage.ork', import.meta.url)));
+    const out = await described(normal!, 'two-stage.ork', body);
+    expect(out.mounts.map(m => m.stageIndex)).toEqual([0, 1]);
+    const [sustainer, booster] = out.mounts;
+    expect(sustainer!.aftM).toBeGreaterThan(0);
+    expect(booster!.aftM).toBeGreaterThan(sustainer!.aftM!);
+    await sameAsNode(out, await describeFile(body, 'two-stage.ork', API_NAME));
+  });
+
+  it('OWNER-3 returns one aft station for multiple identical pods', async () => {
+    const { tree } = await openHeadlessDesign(bytesOf('reference.ork'), 'reference.ork', { network: 'forbid' });
+    const airframe = tree.components[0]!.children!.find(node => node.type === 'bodytube')!;
+    const [mount] = motorMounts(tree);
+    airframe.children!.push({ type: 'podset', id: 'pods', instanceCount: 3, radiusMethod: 'relative',
+      position: { method: 'bottom', offset: 0 }, children: [
+        { type: 'bodytube', id: 'pod-body', length: 0.2, outerRadius: 0.01, thickness: 0.001,
+          children: [{ ...mount!, id: 'pod-mount', name: 'Pod mount', position: { method: 'bottom', offset: -0.02 } }] },
+      ] });
+    const body = orkOf(exportOrk({ name: 'Pods', tree }));
+    const out = await described(normal!, 'pods.ork', body);
+    const pods = out.mounts.filter(m => m.name === 'Pod mount');
+    expect(pods).toHaveLength(1);
+    expect(pods[0]!.count).toBe(3);
+    close(pods[0]!.aftM, out.stages[0]!.foreM + out.stages[0]!.lengthM - 0.02);
   });
 
   it('describes motorless, unmatched and clustered designs without a flight', async () => {
