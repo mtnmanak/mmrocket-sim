@@ -196,7 +196,7 @@ describe('finTabFit', () => {
       ...MOUNT, id: 'm38', motorMount: false,
       children: [node({ id: 'ad', type: 'innertube', length: 0.3, outerRadius: 0.0145, motorMount: true })],
     });
-    expect(finTabFit(AFT_FINS, air([piston, holder, AFT_FINS]))!.depth).toBeCloseTo(0.0381 - 0.0153, 15);
+    expect(finTabFit(AFT_FINS, air([piston, holder, AFT_FINS]))).toMatchObject({ toMount: true, depth: expect.closeTo(0.0381 - 0.0153, 15) });
   });
 
   it('with no motor mount alongside, reaches the widest tube there, as desktop does', () => {
@@ -204,7 +204,7 @@ describe('finTabFit', () => {
     const tube29 = node({ ...MOUNT, motorMount: undefined });
     const sleeve = node({ ...tube29, id: 'sl', length: 0.15, outerRadius: 0.0175 });
     expect(finTabFit(AFT_FINS, air([tube29, sleeve, AFT_FINS]))).toMatchObject({
-      toMount: true, depth: expect.closeTo(0.0381 - 0.0175, 12),
+      toMount: false, depth: expect.closeTo(0.0381 - 0.0175, 12),
     });
   });
 

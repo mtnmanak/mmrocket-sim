@@ -117,6 +117,28 @@ afterEach(() => {
 });
 
 describe('FlightCharts — the Flight plots block', () => {
+  it('S3c-13 returns focus to Export layout after removing the selected layout', () => {
+    const recipe = { columns: [{ key: 'altitude', unit: 'm' }], events: {} };
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({
+      flightExportLayoutId: 'ascent',
+      flightExportLayouts: [{ id: 'ascent', name: 'Ascent', ...recipe }, { id: 'descent', name: 'Descent', ...recipe }],
+    }));
+    try {
+      mount(() => Promise.resolve(fakeResult()));
+      const select = host.querySelector<HTMLSelectElement>('[aria-label="Export layout"]')!;
+      const valueOnFocus = vi.fn(() => select.value);
+      select.addEventListener('focus', valueOnFocus);
+      const remove = labelled('Remove layout')!;
+      act(() => remove.focus());
+      expect(document.activeElement).toBe(remove);
+      act(() => remove.click());
+      expect([...select.options].map(o => o.value)).toEqual(['', 'descent']);
+      expect(labelled('Remove layout')).toBeUndefined();
+      expect(document.activeElement).toBe(select);
+      expect(valueOnFocus).toHaveReturnedWith('');
+    } finally { localStorage.clear(); }
+  });
+
   it('S3c-b10 distinguishes restored layouts with the same name by columns, units and event bounds', () => {
     localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ flightExportLayouts: [
       { id: 'meters', name: 'Ascent', columns: [{ key: 'altitude', unit: 'm' }], events: {} },

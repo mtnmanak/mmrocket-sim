@@ -35,6 +35,17 @@ const save = async () => {
   await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   await flush();
 };
+const saveAndCheckPartNumberFocus = async () => {
+  const part = field('Part number');
+  act(() => field('Manufacturer').focus());
+  const stateOnFocus = vi.fn(() => ({ invalid: part.getAttribute('aria-invalid'), readOnly: part.readOnly }));
+  part.addEventListener('focus', stateOnFocus, { once: true });
+  act(() => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(part.readOnly).toBe(true);
+  await flush();
+  expect(document.activeElement).toBe(part);
+  expect(stateOnFocus).toHaveReturnedWith({ invalid: 'true', readOnly: false });
+};
 beforeAll(async () => { await loadBundledPresets(); });
 beforeEach(() => {
   localStorage.clear(); close.mockClear(); saved.mockClear();
@@ -83,8 +94,9 @@ describe('M2.2 save dialog', () => {
   });
   it('refuses a bundled identity, including manufacturer aliases, but preserves + in part numbers', async () => {
     input('Manufacturer', 'Estes Industries'); input('Part number', 'BT-2');
-    await save();
+    await saveAndCheckPartNumberFocus();
     expect(host.textContent).toContain('belong to a bundled catalogue part');
+    expect(field('Part number').getAttribute('aria-invalid')).toBe('true');
     expect(document.activeElement).toBe(field('Part number'));
     expect(close).not.toHaveBeenCalled();
     expect(loadCustomPresets()).toHaveLength(0);
@@ -116,6 +128,7 @@ describe('M2.2 save dialog', () => {
       expect(host.textContent).toContain('storage is full or blocked');
       expect(close).not.toHaveBeenCalled();
       expect(field('Part number').value).toBe('T1');
+      expect(field('Part number').getAttribute('aria-invalid')).toBeNull();
       expect(document.activeElement).toBe(field('Part number'));
       expect(loadCustomPresets()).toHaveLength(0);
     } finally { Object.defineProperty(localStorage, 'setItem', { configurable: true, value: original }); }
@@ -170,25 +183,33 @@ describe('M2.2 save dialog', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
   it('refuses punctuation-only part numbers with an explanation', async () => {
-    input('Part number', '—'); await save();
+    input('Part number', '—');
+    act(() => field('Manufacturer').focus());
+    const invalidOnFocus = vi.fn(() => field('Part number').getAttribute('aria-invalid'));
+    field('Part number').addEventListener('focus', invalidOnFocus);
+    await save();
     expect(host.textContent).toContain('punctuation alone cannot identify a part');
     expect(loadCustomPresets()).toEqual([]);
     expect(document.activeElement).toBe(field('Part number'));
+    expect(invalidOnFocus).toHaveReturnedWith('true');
+    input('Part number', 'T1');
+    expect(field('Part number').getAttribute('aria-invalid')).toBeNull();
   });
   it.each([['Ü1', 'Ä1'], ['Корпус', 'Носок'], ['管', '鼻'], ['Tube-ü', 'Tube-ä']])('refuses ambiguous Unicode part numbers %s and %s', async (first, second) => {
     input('Part number', first); await save();
     expect(loadCustomPresets().map((p) => p.partNo)).toEqual([first]);
     close.mockClear();
-    input('Part number', second); await save();
+    input('Part number', second); await saveAndCheckPartNumberFocus();
     expect(loadCustomPresets().map((p) => p.partNo)).toEqual([first]);
     expect(host.textContent).toContain(`cannot be told apart from My part My parts ${first}`);
     expect(host.textContent).toContain('Latin letter or digit');
+    expect(field('Part number').getAttribute('aria-invalid')).toBe('true');
     expect(document.activeElement).toBe(field('Part number'));
     expect(close).not.toHaveBeenCalled();
   });
   it('refuses ambiguous Unicode manufacturers with the same part number', async () => {
     saveCustomPresets([{ kind: 'BodyTube', manufacturer: '管', partNo: 'T1', description: 'Keep' }]);
-    input('Manufacturer', '鼻'); input('Part number', 'T1'); await save();
+    input('Manufacturer', '鼻'); input('Part number', 'T1'); await saveAndCheckPartNumberFocus();
     expect(loadCustomPresets().map((p) => p.manufacturer)).toEqual(['管']);
     expect(host.textContent).toContain('cannot be told apart from My part 管 T1');
     expect(close).not.toHaveBeenCalled();

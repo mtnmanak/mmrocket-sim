@@ -361,10 +361,10 @@ describe('A30-7 PropertyPanel render walks', () => {
     const node = fins();
     const tree = treeOf(tube([node]));
     show(tree, node);
-    act(() => button('Fit tab to motor tube').click());
+    act(() => button('Fit tab to body wall').click());
     const before = patches.at(-1)!.tabLength as number;
     show(tree, { ...node, points: [[0, 0], [0.08, 0.04], [0.16, 0.04], [0.24, 0]] });
-    act(() => button('Fit tab to motor tube').click());
+    act(() => button('Fit tab to body wall').click());
     expect(patches.at(-1)!.tabLength).toBeCloseTo(2 * before, 10);
   });
 

@@ -187,6 +187,64 @@ it.each([
 afterEach(() => { act(() => root.unmount()); host.remove(); localStorage.clear(); vi.restoreAllMocks(); });
 
 it.each([
+  ['Material', 'materialName', 'density'],
+  ['Fillet material', 'filletMaterialName', 'filletDensity'],
+] as const)('S3a-13 shows every %s option in the preferred bulk density unit and applies exact SI', (label, nameKey, densityKey) => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { density: 'g/cm³' } }));
+  saveUserMaterials([{ kind: 'bulk', name: 'Saved mix', density: 1500.125 }]);
+  const node: ComponentNode = { ...makeNode('freeformfinset'), [nameKey]: 'Current mix', [densityKey]: 1250 };
+  const tree: FlightTree = { ...treeOf(node), documentMaterials: [
+    { kind: 'bulk', name: 'Document mix', density: 1650 },
+    { kind: 'bulk', name: 'Similar mix', density: 1500 },
+    { kind: 'bulk', name: 'Similar mix', density: 1500.125 },
+  ] };
+  show(node, tree);
+  const menu = select(label);
+  expect.soft(menu.selectedOptions[0]?.textContent).toContain('Current mix (1.25 g/cm³)');
+  expect.soft([...menu.options].find(option => option.value === 'Balsa')?.textContent).toBe('Balsa (0.17 g/cm³)');
+  const designOptions = [...menu.querySelectorAll<HTMLOptionElement>('optgroup[label="In this design"] option')];
+  expect.soft(designOptions.map(option => option.textContent)).toContain('Document mix (1.65 g/cm³)');
+  const similar = designOptions.filter(option => option.textContent?.startsWith('Similar mix'));
+  expect.soft(similar.map(option => option.textContent)).toEqual([
+    'Similar mix (1.5 g/cm³ · 1500 kg/m³)', 'Similar mix (1.5 g/cm³ · 1500.125 kg/m³)',
+  ]);
+  for (const [index, option] of similar.entries()) {
+    pick(menu, option.value);
+    expect(patches.at(-1)).toMatchObject({ [nameKey]: 'Similar mix', [densityKey]: index === 0 ? 1500 : 1500.125 });
+  }
+  const saved = menu.querySelector<HTMLOptionElement>('optgroup[label="My materials"] option')!;
+  expect.soft(saved.textContent).toBe('Saved mix (1.5 g/cm³)');
+  pick(menu, saved.value);
+  expect(patches.at(-1)).toMatchObject({ [nameKey]: 'Saved mix', [densityKey]: 1500.125 });
+});
+
+it.each([
+  ['Material', 'materialName', 'density'],
+  ['Fillet material', 'filletMaterialName', 'filletDensity'],
+] as const)('S3a-13 distinguishes the selected %s from a rounded same-name design option', (label, nameKey, densityKey) => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { density: 'g/cm³' } }));
+  const node = { ...makeNode('freeformfinset'), [nameKey]: 'Similar mix', [densityKey]: 1500 };
+  const tree: FlightTree = { ...treeOf(node), documentMaterials: [{ kind: 'bulk', name: 'Similar mix', density: 1500.125 }] };
+  show(node, tree);
+  const menu = select(label);
+  expect.soft(menu.selectedOptions[0]?.textContent).toContain('Similar mix (1.5 g/cm³ · 1500 kg/m³)');
+  const other = menu.querySelector<HTMLOptionElement>('optgroup[label="In this design"] option')!;
+  expect.soft(other.textContent).toBe('Similar mix (1.5 g/cm³ · 1500.125 kg/m³)');
+  pick(menu, other.value);
+  expect(patches.at(-1)).toMatchObject({ [nameKey]: 'Similar mix', [densityKey]: 1500.125 });
+});
+
+it('W4I post-cap shows stored densities when a part material rounds like a My materials or built-in option', () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { density: 'g/cm³' } }));
+  saveUserMaterials([{ kind: 'bulk', name: 'Saved mix', density: 1500.125 }]);
+  const node = { ...makeNode('bodytube'), materialName: 'Saved mix', density: 1500 };
+  show(node, treeOf(node));
+  const menu = select('Material');
+  expect.soft(menu.selectedOptions[0]?.textContent).toContain('Saved mix (1.5 g/cm³ · 1500 kg/m³)');
+  expect(menu.querySelector('optgroup[label="My materials"] option')!.textContent).toBe('Saved mix (1.5 g/cm³ · 1500.125 kg/m³)');
+});
+
+it.each([
   ['bulk', 'bodytube', 'Material', 'materialName', 'density'],
   ['surface', 'parachute', 'Canopy material', 'surfaceMaterialName', 'surfaceDensity'],
   ['line', 'shockcord', 'Cord material', 'lineMaterialName', 'lineDensity'],

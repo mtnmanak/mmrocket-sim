@@ -30,7 +30,7 @@ const withFin = (fin: Record<string, unknown>): RocketTree => ({
       { id: 'b1', type: 'bodytube', length: 0.866775, outerRadius: 0.0508, thickness: 0.0015,
         children: [
           { id: 'mmt', type: 'innertube', length: 0.4, outerRadius: 0.0286, thickness: 0.001,
-            position: { method: 'bottom', offset: 0 } },
+            position: { method: 'bottom', offset: 0 }, motorMount: true },
           fin,
         ] },
     ],

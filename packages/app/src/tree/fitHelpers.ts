@@ -28,19 +28,20 @@ import { finTabInterval } from './finTab.js';
 const NEW_TAB_FRACTION = 0.6;
 
 export interface FinTabFit {
-  /** Tab depth (m): from the tube's outside to the motor tube, or the wall. */
+  /** Tab depth (m) from the body tube's outside to the fitted tube or wall. */
   depth: number;
-  /** Whether the fitted depth reaches a tube (false: the body tube wall). */
+  /** The fitted tube is a motor mount or a holder around one. */
   toMount: boolean;
+  /** Whether the fitted depth reaches a tube (false: the body tube wall). */
+  toTube: boolean;
   /** The one write. */
   patch: Partial<ComponentNode>;
 }
 
 /**
- * Tab depth so the tab just touches the motor-mount tube (the owner's
- * real-build default); the tube wall when there is no mount. Only on a fin set
- * whose parent is a body tube, and only when that leaves
- * a depth to fill.
+ * Tab depth to a reachable motor tube, a centred inner tube, or the body wall.
+ * Only on a fin set whose parent is a body tube, and only when that leaves a
+ * depth to fill.
  *
  * A fin with no tab yet gets one 60 % of the ROOT chord — `axialLength`, the
  * kernel's length: rootChord for a trapezoid/ellipse, the last point's x for a
@@ -73,18 +74,19 @@ export function finTabFit(fin: ComponentNode, parent: ComponentNode | 'stage' | 
   };
   const interval = finTabInterval({ ...fin, ...tabFields }, root);
   if (!interval) return null;
-  const mountR = tabContactRadius(parent, fin, root, interval);
-  if (mountR === undefined) return null;
+  const contact = tabContactRadius(parent, fin, root, interval);
+  if (contact === undefined) return null;
   // One-shot sizes obey the typed field's limits too (open-items, 22–23
   // September: "Fit shoulder can still write what it repairs").
   const limit = fieldLimit(fin.type, 'tabHeight')!;
-  const reachDepth = mountR === null ? Infinity : outerR - mountR;
-  const toMount = reachDepth <= (limit.hmax ?? Infinity) && mountR !== null;
-  const depth = applyFieldLimit(limit, toMount ? reachDepth : kernelNum(parent, 'thickness'));
+  const reachDepth = contact === null ? Infinity : outerR - contact.radius;
+  const toTube = reachDepth <= (limit.hmax ?? Infinity) && contact !== null;
+  const depth = applyFieldLimit(limit, toTube ? reachDepth : kernelNum(parent, 'thickness'));
   if (depth <= 0) return null;
   return {
     depth,
-    toMount,
+    toMount: toTube && contact.motorMount,
+    toTube,
     patch: {
       tabHeight: depth,
       ...tabFields,
@@ -93,7 +95,7 @@ export function finTabFit(fin: ComponentNode, parent: ComponentNode | 'stage' | 
 }
 
 /**
- * The radial height (m) at which the tab stock first touches a centred tube,
+ * The radial height (m) at which the tab stock first touches a centred tube and its role,
  * or null when it cannot reach one. Undefined means a mount or obstacle
  * prevents a common fit across the fin set.
  *
@@ -112,7 +114,7 @@ export function finTabFit(fin: ComponentNode, parent: ComponentNode | 'stage' | 
  */
 function tabContactRadius(
   parent: ComponentNode, fin: ComponentNode, root: number, interval: { x0: number; x1: number },
-): number | null | undefined {
+): { radius: number; motorMount: boolean } | null | undefined {
   const pLen = axialLength(parent);
   const span = (n: ComponentNode): [number, number] => {
     const len = axialLength(n);
@@ -192,7 +194,7 @@ function tabContactRadius(
       }
     }
   }
-  return selected;
+  return selected === null ? null : { radius: selected, motorMount: motorContact !== null };
 }
 
 export interface ShoulderFit {

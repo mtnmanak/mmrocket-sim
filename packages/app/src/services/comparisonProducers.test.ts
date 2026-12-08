@@ -1102,7 +1102,15 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W3H S4a-9 displays the flown waist on an unrepaired button and reports
     // coupled corrections in the chosen units. PropertyPanel.limits pins the
     // companion height adjustment when a user shortens a button.
-    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 4,
+    // W4I S5-12 uses noticeEqual for shoulder limit labels. PropertyPanel.oneShots
+    // covers inch residue, omitted walls and distinct simulation and STL limits.
+    // S3a-13 counts matching design option labels to show exact SI on collisions.
+    // PropertyPanel.materials tests the same-name pair in both bulk selectors.
+    // W4I post-cap: the STL clamp compares against MESH_CLAMP_TOLERANCE_M, not noticeEqual (one fewer).
+    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 11,
+    // W4I S3b-g5 converts a spinner step to the preferred motor dimension.
+    // ScaleDialog.test covers clicking and ArrowUp. Fit limits are unchanged.
+    'components/ScaleDialog.tsx': reviewedCensus.app['components/ScaleDialog.tsx'] + 1,
     // W2H S7b-12 checks ordered on-guide travel and the clipped guide end.
     // W2-t shares the same noticeEqual call across both profile formats.
     // railNeeded.test covers invalid order, the clipped end and first-passage rebounds.

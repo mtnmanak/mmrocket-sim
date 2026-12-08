@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { Modal } from './Modal.js';
 import { Note } from './Note.js';
@@ -14,39 +15,46 @@ export function SaveMyPartDialog({ node, onClose, onSaved }: { node: ComponentNo
   const [partNo, setPartNo] = useState('');
   const [description, setDescription] = useState(node.name ?? '');
   const [error, setError] = useState<string | null>(null);
+  const [partInvalid, setPartInvalid] = useState(false);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const cancel = () => { live.current = false; onClose(); };
+  const rejectPartNumber = (message: string) => {
+    flushSync(() => { setBusy(false); setError(message); setPartInvalid(true); });
+    partInput.current?.focus();
+  };
+  const clearPartError = () => {
+    if (partInvalid) { setError(null); setPartInvalid(false); }
+  };
   const save = async () => {
     if (saving.current) return;
     if (!partNo.trim()) {
-      setError('Enter a part number.');
-      partInput.current?.focus();
+      rejectPartNumber('Enter a part number.');
       return;
     }
     if (!customPartKey(partNo)) {
-      setError('Enter a part number containing a letter, number or +; punctuation alone cannot identify a part.');
-      partInput.current?.focus();
+      rejectPartNumber('Enter a part number containing a letter, number or +; punctuation alone cannot identify a part.');
       return;
     }
     saving.current = true;
     setBusy(true);
     setError(null);
+    setPartInvalid(false);
     try {
       const row = { ...componentToPreset(node), manufacturer: manufacturer.trim() || 'My parts', partNo: partNo.trim(), description };
       const bundled = await loadBundledPresets();
       if (!live.current) return;
       const bundleError = bundledPresetLinkCheck(bundled)(row);
       if (bundleError) {
-        setError(bundleError);
+        rejectPartNumber(bundleError);
         return;
       }
       const keep = loadCustomPresets().filter((p) => !sameCustomPreset(p, row));
       const linkError = customPresetLinkError(row, keep);
       if (linkError) {
-        setError(linkError);
+        rejectPartNumber(linkError);
         return;
       }
       const next = editCustomPresets((p) => sameCustomPreset(p, row), [row]);
@@ -75,10 +83,11 @@ export function SaveMyPartDialog({ node, onClose, onSaved }: { node: ComponentNo
     <h2>Save as My part</h2>
     <form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <div className="field"><label htmlFor={`${uid}-manufacturer`}>Manufacturer</label>
-        <input id={`${uid}-manufacturer`} readOnly={busy} value={manufacturer} onChange={(e) => setManufacturer(e.target.value)} /></div>
+        <input id={`${uid}-manufacturer`} readOnly={busy} value={manufacturer}
+          onChange={(e) => { setManufacturer(e.target.value); clearPartError(); }} /></div>
       <div className="field"><label htmlFor={`${uid}-part`}>Part number</label>
-        <input id={`${uid}-part`} ref={partInput} readOnly={busy} required value={partNo} aria-invalid={error && !partNo.trim() ? true : undefined}
-          aria-describedby={error ? `${uid}-error` : undefined} onChange={(e) => setPartNo(e.target.value)} /></div>
+        <input id={`${uid}-part`} ref={partInput} readOnly={busy} required value={partNo} aria-invalid={partInvalid || undefined}
+          aria-describedby={error ? `${uid}-error` : undefined} onChange={(e) => { setPartNo(e.target.value); clearPartError(); }} /></div>
       <div className="field"><label htmlFor={`${uid}-description`}>Description</label>
         <input id={`${uid}-description`} readOnly={busy} value={description} onChange={(e) => setDescription(e.target.value)} /></div>
       <p className="hint">Dimensions and materials are saved. Blank optional dimensions stay automatic or use their defaults; blank required dimensions keep the receiving part’s values.

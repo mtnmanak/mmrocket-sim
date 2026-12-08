@@ -25,6 +25,7 @@
 const FORMULA_LEAD = /^[=+\-@\t\r]/;
 
 export const CSV_APOSTROPHE_HELP = "CSV text uses an apostrophe to protect spreadsheet formulas. For a literal apostrophe before =, @, + or -, double it (for example, ''@example).";
+export const CSV_DECIMAL_HELP = 'Use a decimal point for numbers in CSV files (for example, 1.5).';
 
 /** Undo the writer's guard; a numeric lead was never escaped by csvCell. */
 export function unescapeCsvText(value: string): string {

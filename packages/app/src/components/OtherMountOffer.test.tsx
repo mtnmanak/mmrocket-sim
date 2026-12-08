@@ -21,6 +21,7 @@ it.each([INITIAL_UNITS, IMPERIAL_UNITS])('126 formats skipped motor dimensions i
       { id: 'short', name: 'Short\n\u202e', reason: 'short' as const, limit: 0.405 - 2e-9 }] };
   act(() => root.render(<PrefsProvider><OtherMountOffer motor={motor} plan={plan} loaded={false}
     onLoad={onLoad} onUndo={onUndo} onDismiss={onDismiss} /></PrefsProvider>));
+  expect(host.querySelector('p')?.textContent).toContain('other 1 mount in this stage that fits');
   expect(host.textContent).toContain(`too narrow for ⌀${noticeQuantity('motorDimensions', 0.054, units)}`);
   expect(host.textContent).toContain(`too short for ${noticeQuantity('motorDimensions', 0.405, units, { against: plan.skipped[1]!.limit })}`);
   for (const t of plan.skipped) expect(host.textContent).toContain(noteField(t.name));

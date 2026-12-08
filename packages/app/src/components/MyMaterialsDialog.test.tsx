@@ -121,6 +121,15 @@ beforeEach(() => {
   localStorage.clear();
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
+it('S2-13 explains the CSV decimal point before upload in a decimal-comma locale', async () => {
+  locale.decimalComma = true;
+  mount();
+  const help = document.getElementById(button('Import CSV into My materials').getAttribute('aria-describedby') ?? '');
+  expect.soft(help?.textContent).toContain('Use a decimal point for numbers in CSV files (for example, 1.5).');
+  await upload('kind,name,density,unit\nbulk,Comma,"1,5",kg/m3\nbulk,Point,1.5,kg/m3\n');
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('1 added, 0 replaced, 1 refused.');
+  expect(loadUserMaterials()).toEqual([{ kind: 'bulk', name: 'Point', density: 1.5 }]);
+});
 it.each(['0', '-5', '', '1,250', '0x10'])('S3c-g1 refuses the visible invalid density %j on submit', value => {
   saveUserMaterials([{ kind: 'bulk', name: 'Mix', density: 900 }]); mount();
   click(button('Edit bulk material Mix'));

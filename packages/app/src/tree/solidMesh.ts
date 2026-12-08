@@ -342,6 +342,10 @@ function zeroWallShoulder(s: ShoulderIn): boolean {
   return s.radius > EPS && s.length > EPS && s.thickness <= EPS;
 }
 
+function profileEndRadius(outer: readonly [number, number][], end: 'fore' | 'aft'): number {
+  return outer[end === 'fore' ? 0 : outer.length - 1]![1];
+}
+
 /**
  * One closed (x, r) profile loop for a nose cone or transition: outer curve
  * fore->aft, around the aft shoulder, inner curve aft->fore, around the fore
@@ -357,8 +361,8 @@ function bodyLoop(
 ): Array<[number, number]> {
   const last = outer.length - 1;
   const L = outer[last]![0];
-  const Rf = outer[0]![1];
-  const Ra = outer[last]![1];
+  const Rf = profileEndRadius(outer, 'fore');
+  const Ra = profileEndRadius(outer, 'aft');
   // Same clamp as fitShoulder, and for the same reason: a negative wall would
   // put the inner curve OUTSIDE the outer one.
   const w = Math.max(wall, 0);
@@ -439,6 +443,17 @@ function shoulderOf(node: ComponentNode, prefix: string, fallbackWall: number): 
     thickness: num(node, key('shoulderThickness'), fallbackWall),
     capped: node[key('shoulderCapped')] === true,
   };
+}
+
+/** The fitted STL shoulder radius, absent when the profile leaves the shoulder out. */
+export function printableShoulderRadius(node: ComponentNode, prefix: '' | 'fore' | 'aft', bodyR: number): number | undefined {
+  return fitShoulder(shoulderOf(node, prefix, kernelNum(node, 'thickness')), bodyR)?.rs;
+}
+
+/** The printable body's radius at the shoulder joint, before shoulder fitting. */
+export function printableShoulderEndRadius(node: ComponentNode, ctx: SolidContext, prefix: '' | 'fore' | 'aft'): number {
+  const end = prefix || (isTailCone(node) ? 'fore' : 'aft');
+  return profileEndRadius(shoulderedBodyProfile(node, ctx).outer, end);
 }
 
 /**
@@ -1339,6 +1354,33 @@ export function centeringRingBore(node: ComponentNode, ctx: SolidContext, R: num
   return ctx.mountOuterRadius;
 }
 
+function shoulderedBodyProfile(node: ComponentNode, ctx: SolidContext, extraX?: readonly number[]) {
+  const length = axialLength(node);
+  const { shape, param } = shapeOf(node);
+  if (node.type === 'nosecone') {
+    const { fore, aft } = noseEnds(node, kernelNum(node, 'aftRadius'));
+    // NoseCone.isClipped() is always false and its zero-radius end precludes clipping.
+    return { length, sizeAssumed: false, outer: outerProfile(shape, param, length, fore, aft, PROFILE_STEPS, extraX) };
+  }
+  const foreRadius = numOpt(node, 'foreRadius') ?? ctx.foreRadius;
+  const aftRadius = numOpt(node, 'aftRadius') ?? ctx.aftRadius;
+  const { fore, aft } = displayTransitionEnds({ ...node, foreRadius, aftRadius });
+  // node['clipped'] (.ork <shapeclipped>) MUST ride along, exactly as
+  // Rocket3D.tsx and schematicLayout.ts forward it: absent = the kernel
+  // default (clipped), an explicit false = the unclipped delta shape.
+  // Dropping it printed the clipped continuation for a transition drawn
+  // and flown unclipped — on a 76.2 mm -> 38.1 mm power (p=0.5) reducer
+  // 100 mm long the two profiles differ by up to 3.49 mm in RADIUS
+  // (7.0 mm on diameter) and 285.0 vs 323.0 cm^3 of solid — 13% of the
+  // filament — so the printed part did not mate with the airframe it was
+  // designed against.
+  const clipped = typeof node['clipped'] === 'boolean' ? node['clipped'] as boolean : undefined;
+  return {
+    length, sizeAssumed: foreRadius === undefined || aftRadius === undefined,
+    outer: outerProfile(shape, param, length, fore, aft, PROFILE_STEPS, extraX, clipped),
+  };
+}
+
 /**
  * Profile loop for one revolved printable component, or null if this type is
  * not a revolve (fins) or not printable at all.
@@ -1360,18 +1402,10 @@ export function componentLoop(
   // placeholder and says when its size is assumed.
   switch (node.type) {
     case 'nosecone': {
-      const L = axialLength(node);
-      const R = kernelNum(node, 'aftRadius');
+      const { length: L, outer } = shoulderedBodyProfile(node, ctx, extraX);
       const wall = kernelNum(node, 'thickness');
-      const { shape, param } = shapeOf(node);
-      // No `clipped` argument on purpose: NoseCone.isClipped() is always false
-      // in the kernel, and a zero radius at either end makes outerProfile's
-      // clip branch unreachable anyway (it needs r1 > 0). Only the transition
-      // below can clip. A TAIL CONE (flipped) prints base forward with its
-      // shoulder at the front, the cone NoseCone.setFlipped flies.
+      // A tail cone prints base forward with its shoulder at the front.
       const tailCone = isTailCone(node);
-      const { fore, aft } = noseEnds(node, R);
-      const outer = outerProfile(shape, param, L, fore, aft, PROFILE_STEPS, extraX);
       const shoulder = shoulderOf(node, '', wall);
       const loop = bodyLoop(outer, wall, node['filled'] === true,
         tailCone ? shoulder : null, tailCone ? null : shoulder);
@@ -1379,26 +1413,8 @@ export function componentLoop(
         zeroWallShouldersOmitted: zeroWallShoulder(shoulder) };
     }
     case 'transition': {
-      const L = axialLength(node);
-      const fore = numOpt(node, 'foreRadius') ?? ctx.foreRadius;
-      const aft = numOpt(node, 'aftRadius') ?? ctx.aftRadius;
-      const assumed = fore === undefined || aft === undefined;
-      const { fore: Rf, aft: Ra } = displayTransitionEnds({ ...node, foreRadius: fore, aftRadius: aft });
+      const { length: L, sizeAssumed: assumed, outer } = shoulderedBodyProfile(node, ctx, extraX);
       const wall = kernelNum(node, 'thickness');
-      const { shape, param } = shapeOf(node);
-      // node['clipped'] (.ork <shapeclipped>) MUST ride along, exactly as
-      // Rocket3D.tsx and schematicLayout.ts forward it: absent = the kernel
-      // default (clipped), an explicit false = the unclipped delta shape.
-      // Dropping it printed the clipped continuation for a transition drawn
-      // and flown unclipped — on a 76.2 mm -> 38.1 mm power (p=0.5) reducer
-      // 100 mm long the two profiles differ by up to 3.49 mm in RADIUS
-      // (7.0 mm on diameter) and 285.0 vs 323.0 cm^3 of solid — 13% of the
-      // filament — so the printed part did not mate with the airframe it was
-      // designed against.
-      const outer = outerProfile(
-        shape, param, L, Rf, Ra, PROFILE_STEPS, extraX,
-        typeof node['clipped'] === 'boolean' ? (node['clipped'] as boolean) : undefined,
-      );
       const foreShoulder = shoulderOf(node, 'fore', wall);
       const aftShoulder = shoulderOf(node, 'aft', wall);
       const loop = bodyLoop(
