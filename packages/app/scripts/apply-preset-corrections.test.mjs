@@ -19,6 +19,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 // scans (repository-policy.test.mjs walks this folder) and outlives a crashed run.
 const scratch = tmpdir();
 const shipped = JSON.parse(readFileSync(join(here, '../src/data/presets.json'), 'utf8'));
+const rocketariumRing = 'CenteringRing|rocketarium|cr5080w';
+const correctedRingDescription = '2.556 x 0.978 x 0.125 in lite-ply';
+shipped.presets.find(p => presetKey(p) === rocketariumRing).description = correctedRingDescription;
 // r3 leaves catalogue regeneration to Claude. Existing CLI fixtures start from
 // the corrected baseline; the recovery cases below independently reinsert all
 // five bad LOC densities, then require their exact removal and repeat safety.
@@ -111,6 +114,21 @@ describe('recovery material density corrections CLI', () => {
     if (dir && dirname(dir) === scratch) rmSync(dir, { recursive: true, force: true });
   });
   const run = () => spawnSync(process.execPath, [script], { encoding: 'utf8' });
+
+  it('S13a-7-3 replaces the copied Rocketarium ring description alongside its geometry', () => {
+    const ring = db.presets.find(p => presetKey(p) === rocketariumRing);
+    Object.assign(ring, { description: '2.178x1.00x.05thk lite-ply', outsideDiameter: 0.0553212,
+      insideDiameter: 0.0254, length: 0.00127 });
+    writeFileSync(path, serialize(db));
+    const first = run();
+    expect(first.status, first.stdout + first.stderr).toBe(0);
+    const fixed = JSON.parse(readFileSync(path, 'utf8')).presets.find(p => presetKey(p) === rocketariumRing);
+    expect(fixed.description).toBe(correctedRingDescription);
+    expect([fixed.outsideDiameter, fixed.insideDiameter, fixed.length]).toEqual([0.0649224, 0.0248412, 0.003175]);
+    const second = run();
+    expect(second.status, second.stdout + second.stderr).toBe(0);
+    expect(second.stdout).toContain('0 field(s) applied');
+  });
 
   it('changes exactly the reviewed densities, preserves listed masses, and is idempotent', () => {
     writeFileSync(path, serialize(db));

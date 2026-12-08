@@ -1024,8 +1024,8 @@ export function App() {
   // the export popup — the only route to Save .ork — could be opened from the
   // keyboard and then not dismissed, and closing it by any route left focus
   // nowhere.
-  useMenuPopup(showFileMenu, () => setShowFileMenu(false));
-  useMenuPopup(showFeedback, () => setShowFeedback(false));
+  const fileMenuRef = useMenuPopup(showFileMenu, () => setShowFileMenu(false));
+  const feedbackRef = useMenuPopup(showFeedback, () => setShowFeedback(false));
   // Auto aero mode: did the last flight of THIS design cross the Mach-0.9
   // threshold and upgrade to the supersonic model? Sticky until the design,
   // motors or launch conditions change, so the displayed statics match the
@@ -2795,7 +2795,9 @@ export function App() {
    * re-fly is handed the delay the run FLEW; services/flightRunner.ts
    * `reflyRun` owns that and the rest of the handle protocol.
    */
-  const showChartsFor = useCallback(async (run: SimRun): Promise<void> => {
+  const replayFocus = useRef<{ runId: string; button: HTMLButtonElement } | null>(null);
+  const flightPlotsHeading = useRef<HTMLHeadingElement>(null);
+  const showChartsFor = useCallback(async (run: SimRun, keyboardButton?: HTMLButtonElement): Promise<void> => {
     // Not while a flight holds this handle. A Launch yields between its
     // auto-delay probes, and a re-fly in one of those yields handed the handle
     // back on the CURRENT model: on an Auto design the probe had upgraded, the
@@ -2803,6 +2805,7 @@ export function App() {
     // 2026-09-30). Every button that calls this waits while one runs; this is
     // the gate behind them.
     if (!built || !primaryMountId || flightHoldsHandle.current || !canShowCharts(run)) return;
+    const focusPlots = keyboardButton && document.activeElement === keyboardButton;
     flightHoldsHandle.current = true;
     setReflying(run.id);
     setLastRun(run);
@@ -2824,6 +2827,7 @@ export function App() {
         fly: current,
         restore: current,
       });
+      if (focusPlots) replayFocus.current = { runId: run.id, button: keyboardButton };
       cacheFlight(run.id, res);
       setSimError(null);
     } catch (e) {
@@ -4436,6 +4440,15 @@ export function App() {
     : result?.runId === lastRun.id ? result.value
     : reflightCache.get(lastRun.id) ?? null;
   const reportRun = inspectedSummary ?? lastRun;
+  useLayoutEffect(() => {
+    const replay = replayFocus.current;
+    replayFocus.current = null;
+    const active = document.activeElement;
+    if (replay && replay.runId === reportRun?.id && openModalCount() === 0
+      && (active === replay.button || active === document.body)) {
+      flightPlotsHeading.current?.focus();
+    }
+  }, [reportRun?.id, shownResult]);
   // The Results column's classic-model Mach warning, read by its always-mounted region.
   const machWarning = !inspectedSummary && !!shownResult && lastRun?.aeroModel === 'classic'
     && shownResult.summary.maxMachNumber > MACH_AUTO_THRESHOLD;
@@ -4701,7 +4714,7 @@ export function App() {
           <button className="file-btn" onClick={() => { if (!refuseDesignDoor('Recent')) setShowRecent(true); }}>Recent…</button>
           <button className="file-btn" onClick={() => { if (!refuseDesignDoor('Examples')) setShowExamples(true); }}>Examples…</button>
           </div>
-          <div className="file-menu-wrap">
+          <div ref={fileMenuRef} className="file-menu-wrap">
             {/* A DISCLOSURE button, not a menu button. It used to carry
                 aria-haspopup="menu" over a container of plain <button>
                 children: a bare button is not an allowed child of
@@ -4783,7 +4796,7 @@ export function App() {
             title="Replay the seven-step interface tour">
             ⟲ Tour
           </button>
-          <div className="file-menu-wrap">
+          <div ref={feedbackRef} className="file-menu-wrap">
             {/* Disclosure, not a menu — see the Save As button above. This
                 popup is the app's only in-product bug-report route, which
                 makes it the one a blocked user most needs to reach. */}
@@ -6280,7 +6293,7 @@ export function App() {
                 <SimRunDetails run={lastRun} hasSeries changedSince={changedSince} mountOrder={mountOrder} />
               </PanelBoundary>
               <PanelBoundary what="The flight plots" resetKey={shownResult}>
-                <FlightCharts result={shownResult} onFullSeries={fetchFullSeriesResult}
+                <FlightCharts result={shownResult} onFullSeries={fetchFullSeriesResult} headingRef={flightPlotsHeading}
                   flightName={formatRunLabel(lastRun)}
                   designName={tree.name}
                   /* The two downloads re-fly the design AS IT STANDS, so they
@@ -6324,7 +6337,7 @@ export function App() {
                 {canShowCharts(lastRun) && (
                   <button className="file-btn file-btn-primary" disabled={reflying !== null || simulating}
                     title="Re-fly this design at this run's conditions to redraw its plots. Does not add a row to the run history."
-                    onClick={() => { void showChartsFor(lastRun); }}>
+                    onClick={e => { void showChartsFor(lastRun, e.detail === 0 ? e.currentTarget : undefined); }}>
                     {reflying === lastRun.id ? '⏳ Re-flying…' : '📈 Show charts'}
                   </button>
                 )}
@@ -6344,7 +6357,7 @@ export function App() {
               {chartableRun && (
                 <button className="file-btn file-btn-primary" disabled={reflying !== null || simulating}
                   title="Re-fly this design at that run's conditions to redraw its report and plots. Does not add a row to the run history."
-                  onClick={() => { void showChartsFor(chartableRun); }}>
+                  onClick={e => { void showChartsFor(chartableRun, e.detail === 0 ? e.currentTarget : undefined); }}>
                   {reflying === chartableRun.id ? '⏳ Re-flying…' : '📈 Show the last saved flight'}
                 </button>
               )}
@@ -6396,7 +6409,7 @@ export function App() {
                 if (!r.importedSummary && r.id !== lastRun?.id) setLastRun(r);
               }}
               canShowCharts={canShowCharts}
-              onShowCharts={(r) => { void showChartsFor(r); }}
+              onShowCharts={(r, keyboardButton) => { void showChartsFor(r, keyboardButton); }}
               reflyingId={reflying}
               flightRunning={simulating}
               hasChartsFor={(r) => (result?.runId === r.id) || reflightCache.has(r.id)}

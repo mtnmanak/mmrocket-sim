@@ -1200,15 +1200,17 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
     }));
     h = openBrowser({ mountDiameterMm: 29 });
     click(checkButton(h));
-    const stop = h.host.querySelector('button[aria-label="Stop the catalogue check"]');
+    const stop = h.host.querySelector<HTMLButtonElement>('button[aria-label="Stop the catalogue check"]');
     expect(stop, 'the Stop button while checking').not.toBeNull();
     expect(h.host.querySelector('.motor-check-status')!.textContent).toMatch(/Checking.*Stop/s);
     await settle();
+    stop!.focus();
     click(stop!);
     // The result renders into the always-mounted status region (audit 2026-09-30).
     const region = h.host.querySelector('.motor-check-status')!;
     for (let i = 0; i < 200 && !region.querySelector('.file-note'); i++) await settleReal(10);
     expect(region.textContent).toMatch(/Stopped\. Nothing was changed\./);
+    expect(document.activeElement).toBe(checkButton(h));
     expect(h.host.textContent).not.toMatch(/Could not check/);
   });
 

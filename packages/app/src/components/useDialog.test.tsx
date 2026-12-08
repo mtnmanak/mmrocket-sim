@@ -55,6 +55,45 @@ const press = (key: string, shiftKey = false) => {
 };
 
 describe('useDialog', () => {
+  it('S3c-8 wraps from the checked choice when the first stop is a radio group', () => {
+    function MotorChoices() {
+      const ref = useDialog<HTMLDivElement>(() => {});
+      return (
+        <div ref={ref} role="dialog" tabIndex={-1}>
+          <label><input type="radio" name="motor" />First motor</label>
+          <label><input type="radio" name="motor" defaultChecked />Second motor</label>
+          <button>Apply</button>
+        </div>
+      );
+    }
+    act(() => root.render(<MotorChoices />));
+    const checked = container.querySelector<HTMLInputElement>('input:checked')!;
+    checked.focus();
+    press('Tab', true);
+    expect(document.activeElement?.textContent).toBe('Apply');
+    press('Tab');
+    expect(document.activeElement).toBe(checked);
+  });
+
+  it.each([false, true])('S3c-8 skips extra summaries in details (open=%s) and controls in closed details', open => {
+    function Disclosures() {
+      const ref = useDialog<HTMLDivElement>(() => {});
+      return (
+        <div ref={ref} role="dialog" tabIndex={-1}>
+          <button>Close</button>
+          <details open={open}>
+            <summary>Warning</summary>
+            <summary>Extra text</summary>
+            {!open && <button style={{ position: 'fixed' }}>Hidden action</button>}
+          </details>
+        </div>
+      );
+    }
+    act(() => root.render(<Disclosures />));
+    press('Tab', true);
+    expect(document.activeElement).toBe(container.querySelector('summary'));
+  });
+
   it('skips controls disabled by an ancestor fieldset at the Tab boundary', () => {
     // happy-dom does not implement fieldset inheritance for :disabled. Adapt
     // that selector for this legend-free fixture; the trap still runs unchanged.

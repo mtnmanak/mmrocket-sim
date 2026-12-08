@@ -1051,6 +1051,12 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // different request altitude. WeatherDialog.test covers a response
     // arriving after the change. There is no new tolerance or threshold.
     'components/WeatherDialog.tsx': reviewedCensus.app['components/WeatherDialog.tsx'] + 1,
+    // W4J S3b-15 / S3b-g6 format the recorded vent diameter for display, with
+    // metric and inch fixtures in SimResults.test. There is no new threshold.
+    'components/SimResults.tsx': reviewedCensus.app['components/SimResults.tsx'] + 2,
+    // W4J S3c-8 counts four CSS child selectors, with no physical comparison.
+    // useDialog.test and BatchSimulate.sweep.test cover the focus boundaries.
+    'components/useDialog.ts': 4,
     // W2O O2 replaces the old "Save location changed" fragment with the shared
     // filename receipt. FlightDataBundleDialog.test covers the local status.
     'components/FlightDataBundleDialog.tsx': reviewedCensus.app['components/FlightDataBundleDialog.tsx'] - 1,

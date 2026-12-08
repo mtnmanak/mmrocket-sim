@@ -230,8 +230,9 @@ function Panel({ result, def, flightName, plots, expanded, onToggleExpand, onZoo
   );
 }
 
-export function FlightCharts({ result, flightName, onFullSeries, designName, staleReason, flightRunning }: {
+export function FlightCharts({ result, flightName, onFullSeries, designName, staleReason, flightRunning, headingRef }: {
   result: FlightResult;
+  headingRef?: React.Ref<HTMLHeadingElement>;
   /** Saved run label, shared with the launch report; never the edited design. */
   flightName: string;
   /**
@@ -400,7 +401,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
       {/* The plots block had no heading at all, which is part of why a
           download button floating above it read as ambiguous. */}
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-        <h2 style={{ flex: 1 }}>Flight plots</h2>
+        <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined} style={{ flex: 1 }}>Flight plots</h2>
         {onFullSeries && (
           <>
             {/* The caption carries the refusal, not the `title`: a browser

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { IMAGE_WIDTHS, type ImageFormat } from '../services/schematicExport.js';
 import { useMenuPopup } from './useDialog.js';
 
@@ -40,7 +40,7 @@ export function ImageExportMenu({ label, title, onPick, fitOption }: {
   // never what was wanted, and the unchecked path is byte-for-byte the old
   // behaviour for anyone who disagrees.
   const [fit, setFit] = useState(true);
-  const wrap = useRef<HTMLDivElement>(null);
+  const wrap = useMenuPopup(open, () => setOpen(false));
 
   useEffect(() => {
     if (!open) return;
@@ -49,9 +49,7 @@ export function ImageExportMenu({ label, title, onPick, fitOption }: {
     };
     window.addEventListener('pointerdown', close);
     return () => window.removeEventListener('pointerdown', close);
-  }, [open]);
-
-  useMenuPopup(open, () => setOpen(false));
+  }, [open, wrap]);
 
   const widthLabel = (w: number) => (w >= 7680 ? '8K' : w >= 3840 ? '4K' : 'HD');
   const formatLabel = (fmt: ImageFormat) => (fmt === 'png' ? 'PNG' : 'JPG');

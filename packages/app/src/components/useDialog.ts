@@ -37,6 +37,7 @@ const FOCUSABLE = [
   'input:not([disabled]):not([type="hidden"])',
   'select:not([disabled])',
   'textarea:not([disabled])',
+  'details > summary',
   '[tabindex]',
 ].map((sel) => `${sel}:not([tabindex="-1"]):not(:disabled)`).join(',');
 
@@ -75,10 +76,34 @@ export function openModalCount(): number {
   return stack.length;
 }
 
-function focusableWithin(node: HTMLElement): HTMLElement[] {
-  return Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-    (el) => el.offsetParent !== null || getComputedStyle(el).position === 'fixed',
-  );
+function namedRadio(el: HTMLElement): el is HTMLInputElement {
+  return el instanceof HTMLInputElement && el.type === 'radio' && el.name !== '';
+}
+
+function focusableWithin(node: HTMLElement, backwards = false): HTMLElement[] {
+  const visible = Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(el => {
+    const style = getComputedStyle(el);
+    if ((el.offsetParent === null && style.position !== 'fixed') || style.visibility === 'hidden') return false;
+    if (el.matches('details > summary') && !el.hasAttribute('tabindex')
+      && el.parentElement?.querySelector(':scope > summary') !== el) return false;
+    let closed = el.parentElement?.closest('details:not([open])');
+    while (closed) {
+      if (!closed.querySelector(':scope > summary')?.contains(el)) return false;
+      closed = closed.parentElement?.closest('details:not([open])');
+    }
+    return true;
+  });
+  const radios = visible.filter(namedRadio);
+  return visible.filter(el => {
+    if (!namedRadio(el)) return true;
+    const group = radios.filter(radio => radio.name === el.name && radio.form === el.form);
+    // Arrow keys can move within a group. Tab normally visits only the
+    // checked choice, or enters an unchecked group from the appropriate end.
+    const stop = group.find(radio => radio.checked)
+      ?? group.find(radio => radio === document.activeElement)
+      ?? (backwards ? group.at(-1) : group[0]);
+    return el === stop;
+  });
 }
 
 export function useDialog<T extends HTMLElement = HTMLDivElement>(
@@ -150,7 +175,7 @@ export function useDialog<T extends HTMLElement = HTMLDivElement>(
         return;
       }
       if (e.key !== 'Tab' || !el) return;
-      const items = focusableWithin(el);
+      const items = focusableWithin(el, e.shiftKey);
       if (items.length === 0) {
         e.preventDefault();
         el.focus?.();
@@ -226,6 +251,19 @@ export function useBackdropClose(onClose: () => void) {
   };
 }
 
+// Most recently opened first. Focus within an open disclosure takes precedence.
+const openPopups: { scope: HTMLElement; close: () => void }[] = [];
+
+function onPopupEscape(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || e.defaultPrevented || openModalCount() > 0) return;
+  const focused = document.activeElement;
+  const popup = openPopups.find(({ scope }) => scope.contains(focused)) ?? openPopups[0];
+  if (!popup) return;
+  e.stopPropagation();
+  e.preventDefault();
+  popup.close();
+}
+
 /**
  * Escape-to-close and focus-return for a NON-modal popup — the header's
  * "Save As / Export ▾" and "Feedback" panels.
@@ -239,8 +277,7 @@ export function useBackdropClose(onClose: () => void) {
  * popup had no way to dismiss it, and closing it by any route left focus
  * nowhere.
  *
- * Call it unconditionally and pass `open` — the popup's own JSX is
- * conditionally rendered, so a hook inside it could not be.
+ * Attach the returned ref to the wrapper around the trigger and its popup.
  *
  * Closing by ANY route hands focus back to the trigger when it has nowhere
  * else to be (audit 2026-09-22). Choosing an item unmounts the button that
@@ -250,26 +287,28 @@ export function useBackdropClose(onClose: () => void) {
  * runs before any effect of the same commit mounts, so a dialog an item
  * opens still takes focus afterwards, and returns it to the trigger in turn.
  */
-export function useMenuPopup(open: boolean, onClose: () => void): void {
+export function useMenuPopup(open: boolean, onClose: () => void) {
+  const scopeRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
   useEffect(() => {
-    if (!open) return;
+    const scope = scopeRef.current;
+    if (!open || !scope) return;
     // The trigger, which is what had focus when the click opened this.
     const opener = document.activeElement as HTMLElement | null;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      e.preventDefault();
+    const popup = { scope, close: () => {
       onCloseRef.current();
       opener?.focus?.();
-    };
-    document.addEventListener('keydown', onKeyDown, true);
+    } };
+    openPopups.unshift(popup);
+    document.addEventListener('keydown', onPopupEscape, true);
     return () => {
-      document.removeEventListener('keydown', onKeyDown, true);
+      openPopups.splice(openPopups.indexOf(popup), 1);
+      if (!openPopups.length) document.removeEventListener('keydown', onPopupEscape, true);
       const active = document.activeElement;
       if ((!active || active === document.body) && opener?.isConnected) opener.focus?.();
     };
   }, [open]);
+  return scopeRef;
 }

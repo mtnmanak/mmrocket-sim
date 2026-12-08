@@ -223,6 +223,7 @@ export const CORRECTIONS = [
     key: 'CenteringRing|rocketarium|cr5080w',
     why: 'upstream ROCKETARIUM.ORC duplicated the CR50MF70-W row above it (2.178x1.00x.05, description string included) under the CR5080-W part number; corrected to the CR5080 geometry every reference agrees on',
     fields: {
+      description: { bad: '2.178x1.00x.05thk lite-ply', good: '2.556 x 0.978 x 0.125 in lite-ply' },
       outsideDiameter: { bad: 0.0553212, good: 0.0649224 },
       insideDiameter: { bad: 0.0254, good: 0.0248412 },
       length: { bad: 0.00127, good: 0.003175 },
@@ -230,6 +231,7 @@ export const CORRECTIONS = [
     upstream: {
       file: 'ROCKETARIUM.ORC', element: 'CenteringRing', partNo: 'CR5080-W',
       fields: {
+        Description: { bad: '2.178x1.00x.05thk lite-ply', good: '2.556 x 0.978 x 0.125 in lite-ply' },
         OutsideDiameter: { bad: '2.178', good: '2.556' },
         InsideDiameter: { bad: '1.000', good: '0.978' },
         Length: { bad: '0.05', good: '0.125' },

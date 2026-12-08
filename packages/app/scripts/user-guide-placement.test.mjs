@@ -267,3 +267,10 @@ it('W1F r3 qualifies the glossary’s passing deployment verdict', () => {
   const glossary = html().match(/<p id="glossary-safe-deployment"[^>]*>(.*?)<\/p>/s)?.[1];
   expect(glossary).toMatch(/Safe deployment reads <strong>✓ yes<\/strong> if every opening passes and no fitted device missed its deployment/);
 });
+
+it('S13a-11-7 explains the saved-run Safe grades from independent notes', () => {
+  const entry = html().match(/<p id="glossary-saved-run-run-history"[^>]*>.*?<\/p>/s)?.[0];
+  expect(entry).toMatch(/<strong>⚠<\/strong>[^.]*a recorded Danger note/);
+  expect(entry).toMatch(/<strong>△<\/strong>[^.]*a recorded Caution note/);
+  expect(entry).toContain('Open the run to read its notes');
+});

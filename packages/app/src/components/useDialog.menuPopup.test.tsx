@@ -22,21 +22,23 @@ import { useDialog, useMenuPopup } from './useDialog.js';
 
 function Harness({ onPick }: { onPick?: () => void } = {}) {
   const [open, setOpen] = useState(false);
-  useMenuPopup(open, () => setOpen(false));
+  const popup = useMenuPopup(open, () => setOpen(false));
   return (
     <>
-      <button id="trigger" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        Save As / Export
-      </button>
+      <div ref={popup}>
+        <button id="trigger" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+          Save As / Export
+        </button>
+        {/* Picking an item closes the popup, the way App's container onClick does. */}
+        {open && (
+          <div className="file-menu" role="group" aria-label="Save As / Export"
+            onClick={() => setOpen(false)}>
+            <button onClick={onPick}>Save .ork</button>
+            <button>Save .rkt</button>
+          </div>
+        )}
+      </div>
       <input id="elsewhere" />
-      {/* Picking an item closes the popup, the way App's container onClick does. */}
-      {open && (
-        <div className="file-menu" role="group" aria-label="Save As / Export"
-          onClick={() => setOpen(false)}>
-          <button onClick={onPick}>Save .ork</button>
-          <button>Save .rkt</button>
-        </div>
-      )}
     </>
   );
 }
@@ -45,15 +47,18 @@ function Harness({ onPick }: { onPick?: () => void } = {}) {
 function DialogHarness() {
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState(false);
-  useMenuPopup(open, () => setOpen(false));
+  const popup = useMenuPopup(open, () => setOpen(false));
   return (
     <>
-      <button id="trigger" onClick={() => setOpen((v) => !v)} aria-expanded={open}>Menu</button>
-      {open && (
-        <div className="file-menu" role="group" aria-label="Menu" onClick={() => setOpen(false)}>
-          <button onClick={() => setDialog(true)}>Preferences</button>
-        </div>
-      )}
+      <div ref={popup}>
+        <button id="trigger" onClick={() => setOpen((v) => !v)} aria-expanded={open}>Save As / Export</button>
+        {open && (
+          <div className="file-menu" role="group" aria-label="Save As / Export" onClick={() => setOpen(false)}>
+            <button onClick={() => setDialog(true)}>Preferences</button>
+          </div>
+        )}
+      </div>
+      <button id="guide" onClick={() => setDialog(true)}>Guide</button>
       {dialog && <Dialog onClose={() => setDialog(false)} />}
     </>
   );
@@ -65,6 +70,21 @@ function Dialog({ onClose }: { onClose: () => void }) {
     <div ref={ref} role="dialog" aria-label="Preferences" tabIndex={-1}>
       <button id="in-dialog" onClick={onClose}>Close</button>
     </div>
+  );
+}
+
+function HeaderDisclosures() {
+  const [open, setOpen] = useState(false);
+  const popup = useMenuPopup(open, () => setOpen(false));
+  return (
+    <>
+      <Harness />
+      <div ref={popup}>
+        <button id="feedback" onClick={() => setOpen(v => !v)} aria-expanded={open}>Feedback</button>
+        {open && <div role="group" aria-label="Feedback"><button id="report">Report a bug</button></div>}
+      </div>
+      <button id="guide">Guide</button>
+    </>
   );
 }
 
@@ -171,5 +191,38 @@ describe('useMenuPopup', () => {
     act(() => trigger.click());
     press('Escape');
     expect(container.querySelector('.file-menu')).toBeNull();
+  });
+
+  it('S3c-b7 gives Escape to the modal while an earlier disclosure is open', () => {
+    act(() => root.render(<DialogHarness />));
+    const trigger = container.querySelector<HTMLButtonElement>('#trigger')!;
+    trigger.focus();
+    act(() => trigger.click());
+    const guide = container.querySelector<HTMLButtonElement>('#guide')!;
+    guide.focus();
+    act(() => guide.click());
+    expect(document.activeElement?.id).toBe('in-dialog');
+    press('Escape');
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(container.querySelector('.file-menu')).not.toBeNull();
+    expect(document.activeElement).toBe(guide);
+  });
+
+  it.each(['#feedback', '#report', '#guide', '.file-menu button'])('S3c-b7 gives Escape to the right disclosure from %s', target => {
+    act(() => root.render(<HeaderDisclosures />));
+    const save = container.querySelector<HTMLButtonElement>('#trigger')!;
+    const feedback = container.querySelector<HTMLButtonElement>('#feedback')!;
+    for (const opener of [save, feedback]) {
+      opener.focus();
+      act(() => opener.click());
+      expect(opener.getAttribute('aria-expanded')).toBe('true');
+    }
+    container.querySelector<HTMLElement>(target)!.focus();
+    press('Escape');
+    const dismissed = target === '.file-menu button' ? save : feedback;
+    const stillOpen = dismissed === save ? feedback : save;
+    expect(dismissed.getAttribute('aria-expanded')).toBe('false');
+    expect(stillOpen.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(dismissed);
   });
 });

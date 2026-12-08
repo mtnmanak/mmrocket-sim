@@ -207,8 +207,18 @@ export function WeatherDialog({
   const [locateNote, setLocateNote] = useState<string | null>(null);
   const [locatedHere, setLocatedHere] = useState(false);
   const [place, setPlace] = useState<WeatherPlace | null>(initialPlace ? { ...initialPlace } : null);
-  const [designSite, setDesignSite] = useState(false);
   const [keptSites, setKeptSites] = useState(() => new Set(keptLongitudeSites));
+  const placeMatches = useRef<HTMLUListElement>(null);
+  const dateField = useRef<HTMLInputElement>(null);
+  const focusDateAfterPick = useRef(false);
+  useLayoutEffect(() => {
+    if (focusDateAfterPick.current) dateField.current?.focus();
+    focusDateAfterPick.current = false;
+  }, [place, keptSites]);
+  const handOffPlaceFocus = (removed: HTMLElement | null) => {
+    focusDateAfterPick.current = removed?.contains(document.activeElement) ?? false;
+  };
+  const [designSite, setDesignSite] = useState(false);
   const [date, setDate] = useState(() => (initialHour
     ? ymdInZone(initialHour.validUnix * 1000, initialHour.timezone)
     : initialPlace?.timezone ? ymdInZone(now(), initialPlace.timezone) : ''));
@@ -316,6 +326,7 @@ export function WeatherDialog({
       setBusy(null);
       // Rounded to 2 dp HERE, before it is sent anywhere or kept.
       const p = placeFromDevice(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
+      handOffPlaceFocus(placeMatches.current);
       choosePlace(p);
       setLocatedHere(true);
       setLocateNote(`Located to within ${farNoticeText(units.distance, Math.max(p.accuracyM ?? 0, 1000))}.`);
@@ -460,20 +471,26 @@ export function WeatherDialog({
             You are at {place.latitudeDeg.toFixed(2)}, {place.longitudeDeg.toFixed(2)}; this design’s Longitude is{' '}
             {launch.longitudeDeg! > 0 ? '+' : ''}{launch.longitudeDeg} — the same number, {launch.longitudeDeg! < 0 ? 'west' : 'east'}.
             <div className="weather-actions">
-              <button type="button" className="file-btn" disabled={busy !== null} onClick={() => choosePlace({
-                label: coordinatesLabel(launch.latitudeDeg, -launch.longitudeDeg!),
-                latitudeDeg: launch.latitudeDeg, longitudeDeg: -launch.longitudeDeg!, method: 'coordinates',
-              })}>Use this design’s site, {launch.longitudeDeg! < 0 ? 'east' : 'west'}</button>
+              <button type="button" className="file-btn" disabled={busy !== null} onClick={e => {
+                handOffPlaceFocus(e.currentTarget);
+                choosePlace({
+                  label: coordinatesLabel(launch.latitudeDeg, -launch.longitudeDeg!),
+                  latitudeDeg: launch.latitudeDeg, longitudeDeg: -launch.longitudeDeg!, method: 'coordinates',
+                });
+              }}>Use this design’s site, {launch.longitudeDeg! < 0 ? 'east' : 'west'}</button>
             </div>
           </div>
         )}</div>
         <p className={note ? 'weather-note' : 'sr-only'} role="status">{note}</p>
 
         {places && (
-          <ul className="weather-places" aria-label="Places found">
+          <ul ref={placeMatches} className="weather-places" aria-label="Places found">
             {places.map((g, i) => (
               <li key={`${g.latitudeDeg},${g.longitudeDeg},${i}`}>
-                <button type="button" className="file-btn file-btn-ghost" onClick={() => choosePlace(placeFromGeo(g))}>
+                <button type="button" className="file-btn file-btn-ghost" onClick={e => {
+                  handOffPlaceFocus(e.currentTarget);
+                  choosePlace(placeFromGeo(g));
+                }}>
                   {[g.name, g.admin1, g.countryCode].filter(Boolean).join(', ')}
                   {g.elevationM !== null ? ` — ${alt(g.elevationM)}` : ''}
                 </button>
@@ -493,7 +510,7 @@ export function WeatherDialog({
             </p>
             <label>
               Date{' '}
-              <input type="date" value={date} onChange={(e) => {
+              <input ref={dateField} type="date" value={date} onChange={(e) => {
                 // Another day's answer must not stay applicable under this one —
                 // neither the answer on screen nor one still on its way: a fetch
                 // for the old date that lands after this would otherwise pass
@@ -608,16 +625,18 @@ export function WeatherDialog({
                 {' '}Your browser’s UTC offset is closer to the opposite longitude. This may be a sign mistake.
                 {' '}East is positive; west is negative.
                 <div className="weather-place-alt">
-                  <button type="button" className="file-btn" disabled={busy !== null} onClick={() => {
+                  <button type="button" className="file-btn" disabled={busy !== null} onClick={e => {
                     const flipped: WeatherPlace = {
                       label: coordinatesLabel(place.latitudeDeg, -place.longitudeDeg),
                       latitudeDeg: place.latitudeDeg, longitudeDeg: -place.longitudeDeg, method: 'coordinates',
                     };
                     // Correct the longitude for the reviewed day, even across midnight.
+                    handOffPlaceFocus(e.currentTarget);
                     choosePlace(flipped, false, date);
                     void runFetch(flipped);
                   }}>Fetch for {coordinateLabel(-place.longitudeDeg, 'longitude')} instead</button>
-                  <button type="button" className="file-btn" disabled={busy !== null} onClick={() => {
+                  <button type="button" className="file-btn" disabled={busy !== null} onClick={e => {
+                    handOffPlaceFocus(e.currentTarget);
                     keptLongitudeSites.add(siteKey);
                     setKeptSites(new Set(keptLongitudeSites));
                   }}>Keep {coordinateLabel(place.longitudeDeg, 'longitude')}</button>
