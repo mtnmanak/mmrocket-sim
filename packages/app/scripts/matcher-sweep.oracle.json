@@ -6,5 +6,6 @@
     "vaporE31": { "id": "5f4294d200023100000003cf", "file": "rs:Apogee Components/Vapor.rkt", "evidence": "Original file: enabled Stage3Mass 186.256 g, Mass0 238.256 g, one engine, 0.87125 s burnout; catalogue 52 g and 0.85 s, RockSim E31WT, 26-E31-WT-15A." },
     "ctiH135": { "id": "5f4294d2000231000000039a", "evidence": "Cesaroni.rse H135WH and catalogue 217H135-12A White, 216.7 Ns; complete 217-H135-WH-12A identity. AeroTech HP-H135W is White Lightning, 225.84 Ns." },
     "pluggedI170": { "id": "5f4294d200023100000000b3", "evidence": "KBA I170S lists P; Kosdon I170DH lists 11. Explicit designation delay only; not inferred from a plugged sustainer." }
-  }
+  },
+  "reviewedImportPlans": {}
 }

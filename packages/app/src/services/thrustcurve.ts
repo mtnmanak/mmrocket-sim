@@ -5,6 +5,7 @@ import { parseDecimal } from './xmlUtil.js';
 import type { MotorSpec } from '@online-openrocket/engine';
 import { deadline, NetError } from './net.js';
 import { digestMotorFile, motorHeaderMasses } from './motorDigest.js';
+import { hasSimFileIdentity } from '../../scripts/simfile-identity.mjs';
 import { MAX_MOTOR_THRUST_N, sampleListProblem, repairSamples, flownCurve } from '../../scripts/motor-samples.mjs';
 import { MOTOR_DB, MOTOR_DB_DATE, getCatalogueOverlay } from './motorDb.js';
 import {
@@ -479,7 +480,8 @@ export function fileDigests(file: TcSimFile): string[] {
   if (typeof file.data !== 'string' || !file.data) return [];
   try {
     // atob's binary string is ISO-8859-1 — desktop's charset for both formats.
-    return digestMotorFile(atob(file.data), file.format);
+    const digests = digestMotorFile(atob(file.data), file.format);
+    return digests.length === 1 ? digests : [];
   } catch {
     return [];
   }
@@ -809,12 +811,12 @@ const plainObject = (v: unknown): v is Record<string, unknown> => v !== null && 
 /** A usable file or digest evidence from a listed record whose samples cannot fly. */
 function snapshotSimFile(f: unknown): BundledSimFile | null {
   if (!plainObject(f)) return null;
-  const { simfileId, source, format, samples, masses } = f;
+  const { samples, masses } = f;
   const digests = digestList(f['digests']);
   const digestOnly = (): BundledSimFile | null => digests?.some(d => DESKTOP_DIGEST.test(d))
     ? { samples: [], digests } : null;
-  if (typeof format !== 'string' || typeof source !== 'string') return digestOnly();
-  if (simfileId !== undefined && typeof simfileId !== 'string') return digestOnly();
+  if (!hasSimFileIdentity(f)) return digestOnly();
+  const { simfileId, source, format } = f;
   if (!Array.isArray(samples) || !samples.length || !samples.every((p) => Array.isArray(p) && p.length === 2
     && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return digestOnly();
   if (masses !== undefined && !(plainObject(masses) && Object.values(masses).every(Number.isFinite))) return digestOnly();

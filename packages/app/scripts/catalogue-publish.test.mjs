@@ -30,8 +30,15 @@ const env = { CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), AWS_ACCESS_KEY_ID: 'secret-
 function inputs({ fetchedAt = '2026-10-25T00:00:00.000Z', sourceRunId = '123', generated = '2026-10-22', motors = [{ motorId: 'a', designation: 'F1', manufacturer: 'Maker' }], force = 1 } = {}) {
   return { motorsBytes: bytes({ generated, source: 'thrustcurve.org API v1', count: motors.length, fields: FULL_FIELDS, motors }),
     curvesBytes: bytes({ generated, catalogueGenerated: generated, complete: true, motors: 1, files: 1,
-      curves: { a: [{ simfileId: 'file-a', samples: [[0, 0], [1, force]] }] } }), commit, fetchedAt, sourceRunId };
+      curves: { a: [{ simfileId: 'file-a', format: 'RASP', source: 'cert', samples: [[0, 0], [1, force]] }] } }), commit, fetchedAt, sourceRunId };
 }
+
+it.each([{ format: undefined }, { source: 2 }, { simfileId: null }])('refuses malformed simulator-file metadata %j before publishing', patch => {
+  const input = inputs();
+  const curves = JSON.parse(input.curvesBytes);
+  Object.assign(curves.curves.a[0], patch);
+  expect(() => planPublication({ ...input, curvesBytes: bytes(curves) })).toThrow(/simulator-file metadata/);
+});
 const first = () => planPublication(inputs());
 function manifest(plan = first(), publishedAt = '2026-10-22T12:00:00.000Z', history = []) {
   return { schema: 1, current: plan.snapshotId, publishedAt, commit, source: 'thrustcurve.org API v1, curated by MMRocket Sim (github.com/mtnmanak/mmrocket-sim)',
@@ -274,8 +281,8 @@ describe('planPublication and contentHash', () => {
     return { ...input, curvesBytes: bytes({ ...curves, curves: filesByMotor,
       motors: Object.keys(filesByMotor).length, files: Object.values(filesByMotor).reduce((n, files) => n + files.length, 0) }) };
   }
-  const fileA = { simfileId: 'file-a', source: 'cert', samples: [[0, 0], [1, 1]] };
-  const fileB = { simfileId: 'file-b', source: 'cert', samples: [[0, 0], [1, 2]] };
+  const fileA = { simfileId: 'file-a', source: 'cert', format: 'RASP', samples: [[0, 0], [1, 1]] };
+  const fileB = { ...fileA, simfileId: 'file-b', samples: [[0, 0], [1, 2]] };
   function compareCurves(before, after, extra = {}) {
     return planPublication({ ...after, previousManifest: manifest(planPublication(before)),
       previousMotorsBytes: before.motorsBytes, previousCurvesBytes: before.curvesBytes, ...extra });
@@ -339,7 +346,7 @@ describe('planPublication and contentHash', () => {
     expect(() => compareCurves(before, after, { previousCurvesBytes: bytes({}) })).toThrow(/sha256 mismatch/);
   });
 
-  it.each([undefined, null, ''])('R2-2 CAT-ORDER: compares every anonymous file and repeated identity in full (anonymous id %s)', anonymousId => {
+  it.each([undefined, ''])('R2-2 CAT-ORDER: compares every anonymous file and repeated identity in full (anonymous id %s)', anonymousId => {
     const anonymous = [fileA, fileB].map(file => ({ ...file, simfileId: anonymousId }));
     const before = curveInputs({ a: anonymous });
     const swapped = curveInputs({ a: [...anonymous].reverse() });
@@ -673,7 +680,7 @@ describe('freezeInputs, publicationSummary, stagePublication and readPublication
 
   it('R7: names root metadata changes, excluding within-motor file order', () => {
     const old = inputs(), oldCurves = JSON.parse(old.curvesBytes);
-    oldCurves.curves.a.push({ simfileId: 'second', samples: [[0, 0]] }); oldCurves.files++;
+    oldCurves.curves.a.push({ ...oldCurves.curves.a[0], simfileId: 'second', samples: [[0, 0]] }); oldCurves.files++;
     for (const [kind, inputDoc, patch, expected] of [
       ['motors', JSON.parse(old.motorsBytes), (doc) => { doc.fields.reverse(); }, 'motors root fields: fields'],
       ['curves', oldCurves, (doc) => { doc.source = 'changed'; }, 'curves root fields: source'],

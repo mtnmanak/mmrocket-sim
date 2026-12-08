@@ -1,12 +1,13 @@
 // Catalogue self-matches and generated spellings, both catalogue orders.
 // This is supplementary differential evidence, not an oracle for ambiguous names.
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
+import { resolveMatcherCommit } from './matcher-sweep.revision.mjs';
 import { mkdirSync } from 'node:fs';
 import { atomicWriteFileSync as writeFileSync } from './atomic-write.mjs';
 import { pathToFileURL } from 'node:url';
 const root = process.cwd().replaceAll('\\', '/');
 if (!process.env.MATCHER_BASELINE) {
-  const baseline = execFileSync('git', ['rev-parse', '01d6bee'], { encoding: 'utf8' }).trim();
+  const baseline = resolveMatcherCommit('01d6bee');
   const p = spawnSync(process.execPath, ['--max-old-space-size=1536', '--no-warnings', '--experimental-loader', './packages/app/scripts/matcher-sweep.loader.mjs', './packages/app/scripts/matcher-sweep.variants.mjs'],
     { env: { ...process.env, MATCHER_BASELINE: baseline, MATCHER_CACHE: `${root}/.matcher-sweep/variant-cache` }, stdio: 'inherit' });
   process.exitCode = p.status ?? 1;
@@ -41,7 +42,7 @@ if (!process.env.MATCHER_BASELINE) {
     }
   }
   mkdirSync(`${root}/.matcher-sweep`, { recursive: true });
-  const report = { baseline: process.env.MATCHER_BASELINE, node: process.version, catalogueRows: now.MOTOR_DB.length,
+  const report = { baseline: resolveMatcherCommit(process.env.MATCHER_BASELINE), node: process.version, catalogueRows: now.MOTOR_DB.length,
     selfComparisons: now.MOTOR_DB.length * 2, generatedComparisons: cases.size * 2, changes, selfFailures };
   writeFileSync(`${root}/.matcher-sweep/variants.json`, JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ ...report, changes: changes.length }, null, 2));

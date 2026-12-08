@@ -4,7 +4,8 @@
 // at a time, JSONL flushed after each file, explicit per-batch completion.
 import { readFileSync, mkdirSync, appendFileSync, readdirSync } from 'node:fs';
 import { atomicWriteFileSync as writeFileSync } from './atomic-write.mjs';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
+import { resolveMatcherCommit } from './matcher-sweep.revision.mjs';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { freemem } from 'node:os';
@@ -19,7 +20,7 @@ const out = resolve(args.out ?? '.matcher-sweep');
 if (!out.startsWith(resolve(root) + '\\') && !out.startsWith(resolve(root) + '/')) throw new Error('Output must be inside worktree');
 if (freemem() < 18 * 2 ** 30) throw new Error('Need 18 GiB free (2 GiB child, 16 GiB reserve)');
 mkdirSync(out, { recursive: true });
-const baseline = execFileSync('git', ['rev-parse', args.baseline ?? '01d6bee'], { encoding: 'utf8' }).trim();
+const baseline = resolveMatcherCommit(args.baseline ?? '01d6bee');
 const sha = data => createHash('sha256').update(data).digest('hex');
 const sourceHash = () => sha(readdirSync('packages/app/src', { recursive: true }).filter(p => /\.(tsx?|json)$/.test(p)).sort()
   .map(p => `${p}:${sha(readFileSync(`packages/app/src/${p}`))}`).join('\n'));

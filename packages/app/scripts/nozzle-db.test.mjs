@@ -10,6 +10,34 @@ import {
   throatFromDescription,
 } from './nozzle-db-helpers.mjs';
 
+it.each(['.', '1.2.3', '0', '-1', '0,25', '.2e-3', '1/2', '1 / 2', '9'.repeat(400)])('omits invalid nozzle dimensions and weight: %s', token => {
+  const spec = readSpecPage({ summary: `${token}" diameter exit Weight = ${token} grams` });
+  expect.soft(spec.exitIn).toBeUndefined();
+  expect.soft(spec.weightG).toBeUndefined();
+  expect.soft(exitFromDescription(`${token}" EXIT`)).toBeUndefined();
+  expect.soft(throatFromDescription(`NOZZLE DRILLED TO ${token}"`)).toBeUndefined();
+  expect.soft(medusaOpening(`1x.297"/ 6x${token}"`)).toBeNull();
+  expect.soft(medusaOpening(`1C .359" + 3M ${token}" DT DRILLED`)).toBeNull();
+  expect.soft(medusaOpening(`1 X ${token}C`)).toBeNull();
+  expect.soft(medusaOpening(`4M DRILLED ${token}"`)).toBeNull();
+  expect(readSpecPage({ summary: `0.192" diameter center throat ${token}" diameter center exit 0.375" diameter outer exits x 6` }).multi).toBeUndefined();
+});
+
+it.each(['1.2', '1,2', '1e0', '1/2', '1 / 2', '-1', '7'])('requires a whole outer count from one through six: %s', count => {
+  const summary = `0.192" diameter center throat 0.500" diameter center exit 0.375" diameter outer exits x ${count}`;
+  expect.soft(readSpecPage({ summary }).multi).toBeUndefined();
+  expect.soft(medusaOpening(`1 X .228C / ${count} x .228M`)).toBeNull();
+  expect.soft(medusaOpening(`1C .359" + ${count}M .297" DT DRILLED`)).toBeNull();
+  expect(medusaOpening(`${count}M DRILLED .256"`)).toBeNull();
+});
+
+it('keeps leading dots, grouped weights and properly delimited drawing labels', () => {
+  expect(readSpecPage({ summary: 'Throat diameter: .13" Exit diameter: 0.25" Weight = 1,050 grams' }))
+    .toMatchObject({ throatIn: 0.13, exitIn: 0.25, weightG: 1050 });
+  expect(throatFromDescription('NOZZLE .844" I.D. /1.75" EXIT')).toBe(0.844);
+  expect(exitFromDescription('NOZZLE .844" I.D. /1.75" EXIT')).toBe(1.75);
+});
+
 /**
  * The screen on the SHIPPED nozzle database. Runs in `npm test`, so a
  * regeneration that reads a drawing wrongly fails the deploy rather than

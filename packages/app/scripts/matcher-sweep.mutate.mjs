@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 export const mutations = [
   ['g80-equivalence', 'motorDb.ts', 'if (target && fits(target) && equivalentG80(whole.motor, target))', 'if (false)'],
   ['g80-maker', 'motorDb.ts', "(!manufacturer?.trim() || /^(unknown|custom)$/i.test(manufacturer.trim()))", 'true'],
-  ['g80-overlay', 'motorMatchPolicy.ts', 'Math.abs(from[k] - to[k]) < 1e-9', 'true'],
+  ['g80-overlay', 'motorMatchPolicy.ts', 'Math.abs(a - b) < 1e-9', 'true'],
   ['g80-sync-selection', 'motorDb.ts', 'return match?.curveEquivalent ?? match?.motor ?? null;', 'return match?.motor ?? null;'],
   ['j360-capacity', 'motorDb.ts', 'm.diameter > context!.mountBoreMm! + 1.5));', 'false));'],
   ['j360-adapter', 'motorDb.ts', 'm.diameter > context!.mountBoreMm! + 1.5));', 'Math.abs(m.diameter - context!.mountBoreMm!) > 1.5));'],
@@ -36,8 +36,8 @@ export const mutations = [
   ['config-evidence-splitting', 'rocksimFile.ts', 'if (kept?.physical && incoming && evidenceGatedMotorId(ref.designation, ref.manufacturer)) {', 'if (false) {'],
   ['every-delay-context', 'rocksimFile.ts', 'findDbMotor(designation, undefined, catalogue, manufacturer, context)', 'findDbMotor(designation, undefined, catalogue, manufacturer)'],
   ['rasaero-context', 'rasaeroFile.ts', "eng.delay !== undefined\n          ?", "false\n          ?"],
-  ['rasaero-subtraction', 'rasaeroFile.ts', 'findDbMotor(ref.designation, undefined, undefined, ref.manufacturer, ref.matchContext)', 'findDbMotor(ref.designation, undefined, undefined, ref.manufacturer)'],
-  ['open-note', 'motorMatch.ts', 'const openNote = unconfirmedMatchNote(ref, dbMatch, how);', 'const openNote = undefined;'],
+  ['rasaero-subtraction', 'rasaeroFile.ts', 'findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer, ref.matchContext)', 'findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer)'],
+  ['open-note', 'motorMatch.ts', "(unconfirmedMatchNote(ref, dbMatch, how, deps.units) ?? '') + exCandidatesNote", 'exCandidatesNote'],
   ['j360-note-certainty', 'motorMatch.ts', 'plausible alternative for this incomplete identity', 'confirmed identical motor'],
   ['sweep-parse', '../scripts/matcher-sweep.classify.mjs', " || b.status !== 'ok' || c.status !== 'ok'", ''],
   ['sweep-missing-file', '../scripts/matcher-sweep.classify.mjs', "if (pairs.size !== meta.expectedFiles) failures.push('Missing file records');", ''],
@@ -54,6 +54,8 @@ export function replaceMutationAnchor(source, anchor, replacement, name) {
 }
 
 const testOf = (file) => (file.startsWith('../scripts/') ? 'scripts/matcher-sweep.test.mjs' : 'src/services/motorMatch.policy.test.ts');
+const mutationPath = (root, file) => file.startsWith('../scripts/')
+  ? `${root}/packages/app/scripts/${file.slice('../scripts/'.length)}` : `${root}/packages/app/src/services/${file}`;
 
 /**
  * Runs the selected mutants (all when `names` is empty) and returns the exit
@@ -72,6 +74,14 @@ export function runMutations(names = [], {
     log(`unknown mutant name: ${unknown.join(', ')}`);
     return 1;
   }
+  try {
+    for (const [name, file, anchor, replacement] of selected) {
+      replaceMutationAnchor(read(mutationPath(root, file), 'utf8'), anchor, replacement, name);
+    }
+  } catch (error) {
+    log(error.message);
+    return 1;
+  }
   const vitestRun = (test) => spawn(process.execPath, [vitest, 'run', test, '--maxWorkers', '1'],
     { cwd: `${root}/packages/app`, encoding: 'utf8', timeout: 60000 });
   mkdir(out, { recursive: true });
@@ -85,7 +95,7 @@ export function runMutations(names = [], {
   }
   const results = [];
   for (const [name, file, old, replacement] of selected) {
-    const path = file.startsWith('../scripts/') ? `${root}/packages/app/scripts/${file.slice('../scripts/'.length)}` : `${root}/packages/app/src/services/${file}`;
+    const path = mutationPath(root, file);
     const source = read(path, 'utf8');
     const mutated = replaceMutationAnchor(source, old, replacement, name);
     try {

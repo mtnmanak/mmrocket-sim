@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CAP, FIELDS, FULL_FIELDS, cli, catalogueDocument, fetchCatalogue, main } from './fetch-motor-db.mjs';
 import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
+import { contentHash } from './catalogue-publish.mjs';
+import { isHighPower } from '../src/services/motorDb.ts';
 
 /**
  * fetch-motor-db.mjs against a stand-in for thrustcurve.org — never the network.
@@ -20,11 +22,11 @@ const CLASSES = ['F', 'G', 'H'];
 function catalogue() {
   const motors = [];
   for (let i = 0; i < 3; i++) {
-    motors.push({ motorId: `s${i}`, manufacturerAbbrev: 'Small', designation: `F${i}0`, impulseClass: 'F', extra: 'x' });
+    motors.push({ motorId: `s${i}`, manufacturerAbbrev: 'Small', designation: `F${i}0`, impulseClass: 'F', avgThrustN: 30, extra: 'x' });
   }
   for (let i = 0; i < CAP + 20; i++) {
     const ic = CLASSES[i % 3];
-    motors.push({ motorId: `b${i}`, manufacturerAbbrev: 'Big', designation: `${ic}${100 + i}`, impulseClass: ic });
+    motors.push({ motorId: `b${i}`, manufacturerAbbrev: 'Big', designation: `${ic}${100 + i}`, impulseClass: ic, avgThrustN: 100 });
   }
   return motors;
 }
@@ -64,11 +66,35 @@ const quiet = () => {};
  * must carry them, as the real one does.
  */
 const correctedRows = () => MOTOR_CORRECTIONS.map((c) => ({
-  motorId: c.motorId, manufacturerAbbrev: 'Small', designation: c.designation, impulseClass: 'J',
+  motorId: c.motorId, manufacturerAbbrev: 'Small', designation: c.designation, impulseClass: 'J', avgThrustN: 180,
   ...Object.fromEntries(Object.entries(c.fields).map(([field, { bad }]) => [field, bad])),
 }));
 
 describe('fetchCatalogue', () => {
+  it.each([{ avgThrustN: -100 }, { avgThrustN: 0 }, { avgThrustN: undefined },
+    { avgThrustN: Infinity }, { maxThrustN: -1 }, { maxThrustN: NaN }])('rejects invalid thrust %j before projection', async patch => {
+    const motors = [{ ...catalogue()[0], ...patch }];
+    await expect(fetchCatalogue({ ...fakeApi({ motors, manufacturers: ['Small'] }), log: quiet }))
+      .rejects.toThrow(/(?:avg|max)ThrustN/);
+  });
+
+  it('keeps classification at the average thrust boundary when peak thrust is absent', async () => {
+    const base = { ...catalogue()[0], totImpulseNs: 150 };
+    const motors = [{ ...base, avgThrustN: 80 }, { ...base, motorId: 'above', avgThrustN: 81 }];
+    const rows = await fetchCatalogue({ ...fakeApi({ motors, manufacturers: ['Small'] }), log: quiet });
+    expect(Object.fromEntries(rows.map(row => [row.motorId, isHighPower(row)]))).toEqual({ s0: false, above: true });
+  });
+
+  it.each([{ fields: FIELDS }, { fields: FULL_FIELDS }])('orders same-maker same-designation rows by ID for the publication hash', async ({ fields }) => {
+    const base = { ...catalogue()[0], avgThrustN: 80 };
+    const rows = [{ ...base, motorId: 'z' }, { ...base, motorId: 'a' }];
+    const fetch = motors => fetchCatalogue({ ...fakeApi({ motors, manufacturers: ['Small'] }), log: quiet, fields });
+    const forward = await fetch(rows);
+    const reverse = await fetch(rows.toReversed());
+    expect(forward.map(row => row.motorId)).toEqual(['a', 'z']);
+    const hash = motors => contentHash(Buffer.from(JSON.stringify({ motors })));
+    expect(hash(forward)).toBe(hash(reverse));
+  });
   it.each([null, { manufacturers: [null] }, { manufacturers: [{ abbrev: 42 }] },
     { manufacturers: [{ abbrev: 'A' }], impulseClasses: [null] }])('rejects invalid metadata: %j', async body => {
     let calls = 0;
@@ -132,6 +158,30 @@ describe('fetchCatalogue', () => {
 
 describe('main', () => {
   const tmp = () => mkdtempSync(join(tmpdir(), 'motor-db-'));
+
+  it.each([false, true])('refuses a directory alias before fetching or writing (existing file: %s)', async existing => {
+    const dir = tmp();
+    const real = join(dir, 'real'), alias = join(dir, 'alias');
+    const outPath = join(real, 'motors.json'), aliasPath = join(alias, 'motors.json');
+    const native = realpathSync.native;
+    const realpath = vi.spyOn(realpathSync, 'native').mockImplementation(path => {
+      if (path === alias) return native(real);
+      if (path === aliasPath) return native(outPath);
+      return native(path);
+    });
+    try {
+      mkdirSync(real);
+      if (existing) writeFileSync(outPath, 'bundle');
+      const fetchImpl = vi.fn(fakeApi({ motors: [...catalogue(), ...correctedRows()] }).fetchImpl);
+      await expect(main({ outPath, fullOutPath: aliasPath, fetchImpl, log: quiet })).rejects.toThrow(/must differ/);
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(existsSync(outPath)).toBe(existing);
+      if (existing) expect(readFileSync(outPath, 'utf8')).toBe('bundle');
+    } finally {
+      realpath.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it('writes the 25-field superset from one fetch without changing one byte of the app output', async () => {
     const dir = tmp();

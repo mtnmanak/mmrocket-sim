@@ -22,7 +22,7 @@ describe('GitHub REST source eligibility', () => {
     // though the run API now reports a later run_started_at.
     const motors = { generated: '2026-10-19', count: 1, motors: [{ motorId: 'a' }] };
     const curves = { generated: motors.generated, catalogueGenerated: motors.generated, complete: true,
-      motors: 1, files: 1, curves: { a: [{ samples: [[0, 0]] }] } };
+      motors: 1, files: 1, curves: { a: [{ format: 'RASP', source: 'cert', samples: [[0, 0]] }] } };
     const input = { motorsBytes: Buffer.from(JSON.stringify(motors)), curvesBytes: Buffer.from(JSON.stringify(curves)),
       commit: source.commit, sourceRunId: source.source_run_id, fetchedAt: source.fetched_at };
     const live = planPublication({ ...input, fetchedAt: '2026-10-20T09:20:00Z' });

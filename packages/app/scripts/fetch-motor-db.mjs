@@ -37,8 +37,8 @@
  */
 import { isMain } from '../../../scripts/is-main.mjs';
 import { atomicWriteFileSync } from './atomic-write.mjs';
-import { mkdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { mkdirSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { applyMotorCorrections } from './motor-corrections.mjs';
@@ -145,10 +145,17 @@ export async function fetchCatalogue({ fetchImpl = thrustcurveFetch, log = (s) =
       + 'a maker metadata.json does not name, or the catalogue moved mid-run');
   }
 
+  for (const row of byId.values()) {
+    if (!(Number.isFinite(row.avgThrustN) && row.avgThrustN > 0)) throw new Error('Catalogue avgThrustN must be positive and finite');
+    if (row.maxThrustN !== undefined && !(Number.isFinite(row.maxThrustN) && row.maxThrustN > 0)) {
+      throw new Error('Catalogue maxThrustN, when supplied, must be positive and finite');
+    }
+  }
   return [...byId.values()]
-    .map((m) => project(m, fields))
     .sort((a, b) => String(a.manufacturerAbbrev).localeCompare(String(b.manufacturerAbbrev), 'en')
-      || String(a.designation).localeCompare(String(b.designation), 'en'));
+      || String(a.designation).localeCompare(String(b.designation), 'en')
+      || (a.motorId < b.motorId ? -1 : Number(a.motorId > b.motorId)))
+    .map((m) => project(m, fields));
 }
 
 /** motors.json itself; `today` is an ISO date. */
@@ -161,9 +168,24 @@ export function catalogueDocument(motors, today) {
   };
 }
 
+/** Resolve aliases even if the output and some of its parents do not exist yet. */
+function canonicalOutput(path) {
+  try { return realpathSync.native(path); }
+  catch (error) {
+    const parent = dirname(path);
+    if (error.code !== 'ENOENT' || parent === path) throw error;
+    return join(canonicalOutput(parent), basename(path));
+  }
+}
+
+const outputKey = (path) => {
+  const canonical = canonicalOutput(resolve(path));
+  return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
+};
+
 /** Fetch, check, and only then write. Resolves to the process exit code. */
 export async function main({ outPath = OUT, fullOutPath, fetchImpl = thrustcurveFetch, log } = {}) {
-  if (fullOutPath && resolve(fullOutPath) === resolve(outPath)) {
+  if (fullOutPath && outputKey(fullOutPath) === outputKey(outPath)) {
     throw new Error('--full-out must differ from the bundled output path');
   }
   let motors;

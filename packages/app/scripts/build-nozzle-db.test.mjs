@@ -181,6 +181,20 @@ const build = async (over = {}) => (await builder()).buildNozzleDb({
 // ------------------------------------------------------------ the AeroTech rows
 
 describe('the AeroTech rows, one per drawing and then one per motor', () => {
+  it.each(['1.2.3', '0,25', '.2e-3', '1/2', '1 / 2'])('omits malformed title and dash diameters: %s', async token => {
+    const raw = RAW();
+    const exact = drawing('01670-3');
+    raw.nozzleDrawings.push({ ...exact, text: `${exact.text} WITH ${token}" EXIT / ${token}" THROAT` });
+    raw.nozzleDrawings[0].dashRows.push(['01670-3', token]);
+    raw.assemblies[0].lomRows[1].desc = 'NOZZLE';
+    raw.specPages = raw.specPages.filter(page => page.productCode !== '01670');
+    const { aerotechDrawingRows } = await builder();
+    const { parts } = aerotechDrawingRows(raw, aerotechOf(CATALOGUE()));
+    const part = parts.get('01670-3');
+    expect(part).toBeDefined();
+    expect(part.exitDiameterIn).toBeUndefined();
+    expect(part.throatDiameterIn).toBeUndefined();
+  });
   it('carries the base part\'s exit across a dash number, and reads the throat off the motor\'s own sheet', async () => {
     const { aerotechDrawingRows, oneRowPerMotor } = await builder();
     const raw = RAW();

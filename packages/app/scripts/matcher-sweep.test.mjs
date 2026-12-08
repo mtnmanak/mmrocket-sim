@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { audit, classify, parseResults } from './matcher-sweep.classify.mjs';
 import { matcherBoosterEnabled, simulationNumbers } from './matcher-inventory.mjs';
 import { Window } from 'happy-dom';
@@ -7,10 +7,20 @@ import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { catalogueSweepExitCode } from './matcher-sweep.catalogue.mjs';
+import { resolveMatcherCommit } from './matcher-sweep.revision.mjs';
 import { readVerifiedInput } from './matcher-sweep.input.mjs';
 import { matchDbMotor, MOTOR_DB } from '../src/services/motorDb.js';
 import { matchImportedMotor, resolveDbRow } from '../src/services/motorMatch.js';
 import { G80_EQUIVALENT, MOTOR_MATCH_POLICY as P } from '../src/services/motorMatchPolicy.js';
+import { importCdx1, parseCdx1Engine } from '../src/services/rasaeroFile.js';
+import { importRkt } from '../src/services/rocksimFile.js';
+import { decodeXml } from '../src/services/xmlUtil.js';
+import { planImport, planConfigSwitch, resolveImportMotors } from '../src/services/importApply.js';
+import { DEFAULT_CONDITIONS } from '../src/services/launchConditions.js';
+import { runMatcherInput } from './matcher-sweep.worker.mjs';
+import ts from 'typescript';
 
 it.each(['length', 'baseline', 'digest'])('census metadata describes the importer row with %s evidence', async evidence => {
   const base = { ...MOTOR_DB[0], manufacturerAbbrev: 'Estes', designation: 'C6W', commonName: 'C6',
@@ -39,7 +49,7 @@ it.each(['length', 'baseline', 'digest'])('census metadata describes the importe
   }) });
   // Execute the worker's actual inventory loop without starting its corpus/process lifecycle.
   const worker = readFileSync(new URL('./matcher-sweep.worker.mjs', import.meta.url), 'utf8');
-  const loop = worker.slice(worker.indexOf('      for (const [ci, cfg]'), worker.indexOf('      const groupKey'));
+  const loop = worker.slice(worker.indexOf('      for (const [ci, cfg]'), worker.indexOf('      const referenceIndex'));
   expect(loop).toContain('refs.push(');
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
   const refs = [];
@@ -71,7 +81,7 @@ it.each([true, false])('records the G80 substitution reason only after a success
     ejectionDelay: 7, times: [0, 1], thrusts: [0, 1], masses: [0.02, 0.01],
   }) }) : async () => ({ note: 'curve unavailable', missing: 'curve' });
   const worker = readFileSync(new URL('./matcher-sweep.worker.mjs', import.meta.url), 'utf8');
-  const loop = worker.slice(worker.indexOf('      for (const [ci, cfg]'), worker.indexOf('      const groupKey'));
+  const loop = worker.slice(worker.indexOf('      for (const [ci, cfg]'), worker.indexOf('      const referenceIndex'));
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
   const refs = [];
   await new AsyncFunction('lib', 'imported', 'cachedMatch', 'refs', 'G80_EQUIVALENT', loop)(lib,
@@ -87,8 +97,55 @@ it('catalogue census has a maintained runner with its command and population', (
   expect(runner).toContain('--experimental-loader ./packages/app/scripts/matcher-sweep.loader.mjs');
   expect(runner).toContain('Unit: unique (maker or makerless, lower-case designation) keys');
   expect(runner).toContain('...catalogueRivalCensus(before, after)');
+  expect(runner).toContain('process.exitCode = catalogueSweepExitCode(report.baseline, report.changedPicks)');
   expect(runner).toContain("process.argv[2] ?? join(tmpdir(), 'catalogue-rivals.json')");
   expect(runner).not.toContain('.lane/');
+});
+
+it('fails changed picks for both spellings of the unchanged-picks baseline', () => {
+  const full = '43ce77d7dedf4ec55d2372b018d8dd3ee62c4f53';
+  const short = full.slice(0, 8);
+  // CI's shallow checkout need not contain the historical commit.
+  const resolveCommit = revision => revision === short ? full : revision;
+  for (const baseline of [short, full, 'other']) {
+    for (const changedPicks of [[], [{}]]) {
+      expect(catalogueSweepExitCode(baseline, changedPicks, resolveCommit)).toBe(baseline !== 'other' && changedPicks.length ? 1 : 0);
+    }
+  }
+  const head = resolveMatcherCommit('HEAD');
+  expect(resolveMatcherCommit(head.slice(0, 12))).toBe(head);
+});
+
+it('ignores legacy and current-format entries compiled with different settings', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'matcher-cache-'));
+  const path = new URL('../src/prefs/decimal.ts', import.meta.url);
+  const legacyKey = createHash('sha256')
+    .update(fileURLToPath(path).replaceAll('\\', '/') + readFileSync(path, 'utf8')).digest('hex');
+  writeFileSync(join(dir, `${legacyKey}.txt`), 'compiled with obsolete settings');
+  vi.stubEnv('MATCHER_CACHE', dir);
+  try {
+    const { load, transpileCacheKey } = await import('./matcher-sweep.loader.mjs');
+    const modulePath = fileURLToPath(path).replaceAll('\\', '/');
+    const source = readFileSync(path, 'utf8');
+    const options = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX };
+    for (const settings of [{ options: { ...options, inlineSourceMap: true } }, { version: 'old', options }]) {
+      const alternateKey = transpileCacheKey(modulePath, source, settings);
+      writeFileSync(join(dir, `${alternateKey}.txt`), 'compiled with obsolete settings');
+    }
+    const result = await load(path.href, {}, () => { throw new Error('loader did not handle TypeScript'); });
+    const expected = ts.transpileModule(source, { fileName: modulePath, compilerOptions: options }).outputText;
+    expect(result.source).not.toContain('compiled with obsolete settings');
+    expect(result.source).toContain('export const DECIMAL');
+    expect(result.source).toBe(expected);
+    const currentKey = transpileCacheKey(modulePath, source, { version: ts.version, options });
+    expect(readFileSync(join(dir, `${currentKey}.txt`), 'utf8')).toBe(expected);
+    const keyFor = opts => transpileCacheKey(fileURLToPath(path), 'same source', opts);
+    expect(keyFor({ version: 'old' })).not.toBe(keyFor({ version: 'current' }));
+    expect(keyFor({ options: { inlineSourceMap: true } })).not.toBe(keyFor({ options: { inlineSourceMap: false } }));
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 it('catalogue census includes makerless length lookups and counts keys separately from requests', async () => {
@@ -148,6 +205,78 @@ it('handles stray boosters outside a simulation without an inventory error', asy
   } finally { await win.happyDOM.close(); }
 });
 
+it('reconciles exact CDX1 suffixes and individual RockSim mount assignments', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'matcher-reconciliation-'));
+  try {
+    const exact = MOTOR_DB.find(m => m.manufacturerAbbrev === 'Quest' && /-\d+$/.test(m.designation));
+    expect(exact).toBeDefined();
+    const design = readFileSync(new URL('../src/services/__fixtures__/vb38-dragstudy02.CDX1', import.meta.url), 'utf8');
+    const cdx = design.replace(/<SustainerEngine>[^<]*<\/SustainerEngine>/,
+      `<SustainerEngine>${exact.designation}  (QU)</SustainerEngine>`);
+    const mount = serial => `<BodyTube><Name>Mount ${serial}</Name><SerialNo>${serial}</SerialNo><OD>26</OD><ID>24</ID><Len>400</Len><IsMotorMount>1</IsMotorMount></BodyTube>`;
+    const engine = (serial, delay) => `<EngineSet><EngineCount>1</EngineCount><EngineCode>W4F-Synthetic</EngineCode><EngineMfg>Unknown</EngineMfg><MountSerialNo>${serial}</MountSerialNo><EjectionDelay>${delay}</EjectionDelay></EngineSet>`;
+    const simulation = `<SimulationResults><Unknown>${engine(9, 3)}</Unknown><Stage3Engines>${engine(7, 3)}${engine(8, 5)}</Stage3Engines></SimulationResults>`;
+    const rkt = `<RockSimDocument><DesignInformation><RocketDesign><Name>Fixture</Name><StageCount>1</StageCount><Stage3Parts>${mount(7)}${mount(8)}</Stage3Parts></RocketDesign></DesignInformation>${simulation.repeat(2)}</RockSimDocument>`;
+    const ambiguous = rkt.replaceAll(engine(8, 5), engine(8, 3));
+    const oneMount = simulation => `<RockSimDocument><DesignInformation><RocketDesign><Name>Fixture</Name><StageCount>1</StageCount><Stage3Parts>${mount(7)}</Stage3Parts></RocketDesign></DesignInformation>${simulation}</RockSimDocument>`;
+    const oneSimulation = (serial, ejection, ignition) => `<SimulationResults><Stage3Engines>${engine(serial, ejection).replace('</EngineSet>', `<IgnitionDelay>${ignition}</IgnitionDelay></EngineSet>`)}</Stage3Engines></SimulationResults>`;
+    const decimals = oneMount(oneSimulation(7, '3', '0') + oneSimulation(' 7 ', '3.0', '0.0'));
+    const unknownRoute = oneMount(oneSimulation(7, 3, 0) + oneSimulation(99, 3, 0));
+    const current = { importRkt, importCdx1, parseCdx1Engine, decodeXml, MOTOR_DB, resolveDbRow,
+      matchImportedMotor, resolveImportMotors, planImport, planConfigSwitch, DEFAULT_CONDITIONS };
+    // A frozen importer returns configurations but ignores the diagnostic out parameter.
+    // The test takes the same fallback regardless of what code is committed.
+    const baseline = { ...current, importRkt: input => importRkt(input), parseCdx1Engine: undefined };
+    for (const name of ['DOMParser', 'XMLSerializer', 'localStorage', 'fetch']) vi.stubGlobal(name, undefined);
+    const results = [];
+    for (const [key, xml] of [['suffix.cdx1', cdx], ['mounts.rkt', rkt], ['ambiguous.rkt', ambiguous],
+      ['decimals.rkt', decimals], ['unknown-route.rkt', unknownRoute]]) {
+      const path = join(dir, key);
+      writeFileSync(path, xml);
+      await runMatcherInput({ key, path, sha256: createHash('sha256').update(xml).digest('hex') }, { baseline, current },
+        row => results.push(row));
+    }
+    const suffix = results.find(row => row.key === 'suffix.cdx1' && row.side === 'current');
+    expect.soft(suffix).toMatchObject({ status: 'ok', raw: [{ designation: exact.designation, resolved: [0] }] });
+    const pair = results.filter(row => row.key === 'mounts.rkt');
+    for (const mounts of pair) {
+      expect.soft(mounts).toMatchObject({ status: 'ok', raw: [
+        { mount: '9', resolved: [], excluded: expect.any(String) }, { mount: '7', resolved: [0] }, { mount: '8', resolved: [1] },
+        { mount: '9', resolved: [], excluded: expect.any(String) },
+        { mount: '7', resolved: [0], reconciliation: 'folded duplicate simulation' },
+        { mount: '8', resolved: [1], reconciliation: 'folded duplicate simulation' },
+      ] });
+      expect(mounts.refs.map(row => row.ref.statedDelay)).toEqual([3, 5]);
+    }
+    const meta = { selectedFiles: 1, expectedFiles: 1 };
+    expect.soft(audit(meta, pair)).toMatchObject({ pass: true, failures: [], table: { unchanged: 6 } });
+    const decimalPair = results.filter(row => row.key === 'decimals.rkt');
+    for (const decimal of decimalPair) {
+      expect.soft(decimal).toMatchObject({ status: 'ok', raw: [
+        { mount: '7', resolved: [0], reconciliation: 'direct' },
+        { mount: '7', resolved: [0], reconciliation: 'folded duplicate simulation' },
+      ] });
+      expect.soft(decimal.refs).toHaveLength(1);
+    }
+    expect.soft(audit(meta, decimalPair)).toMatchObject({ pass: true, failures: [], table: { unchanged: 2 } });
+    const unknownPair = results.filter(row => row.key === 'unknown-route.rkt');
+    expect.soft(unknownPair.find(row => row.side === 'baseline').raw[1]).toMatchObject({
+      resolved: [], unresolved: expect.stringContaining('mount attribution'),
+    });
+    expect.soft(audit(meta, unknownPair)).toMatchObject({ pass: false, table: { UNVERIFIABLE: 1 } });
+    const ambiguousPair = results.filter(row => row.key === 'ambiguous.rkt');
+    const frozen = ambiguousPair.find(row => row.side === 'baseline');
+    expect.soft(frozen.raw.filter(row => row.mount !== '9')).toHaveLength(4);
+    for (const row of frozen.raw.filter(row => row.mount !== '9')) {
+      expect.soft(row).toMatchObject({ resolved: [], unresolved: expect.stringContaining('mount attribution') });
+    }
+    expect(audit(meta, ambiguousPair)).toMatchObject({ pass: false, table: { unchanged: 2, UNVERIFIABLE: 4 } });
+  } finally {
+    vi.unstubAllGlobals();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
 it('classifies empty JSONL as an incomplete manifest rather than a JSON error', () => {
   const report = audit({ selectedFiles: 0, expectedFiles: 1 }, parseResults('\n \n'));
   expect(report.pass).toBe(false);
@@ -156,6 +285,13 @@ it('classifies empty JSONL as an incomplete manifest rather than a JSON error', 
 });
 
 describe('mutation harness anchor guards', () => {
+  it('keeps every listed mutant anchored to current source exactly once', () => {
+    for (const [name, file, anchor, replacement] of mutations) {
+      const url = new URL(file.startsWith('../scripts/') ? file : `../src/services/${file}`, import.meta.url);
+      const source = readFileSync(url, 'utf8');
+      expect(replaceMutationAnchor(source, anchor, replacement, name), name).not.toBe(source);
+    }
+  });
   it('guards retained folded evidence with a live source anchor', () => {
     const source = readFileSync(new URL('../src/services/rocksimFile.ts', import.meta.url), 'utf8');
     const [name, , anchor, replacement] = mutations.find(([name]) => name === 'config-evidence-folding');
@@ -224,11 +360,43 @@ describe('ci-6: mutation harness baseline (fake spawn, nothing written)', () => 
     expect(runMutations(['g80-maker', 'no-such-mutant'], f.options)).toBe(1);
     expect(f.spawned).toEqual([]);
   });
+
+  it('preflights the entire selection before starting any suites or writes', () => {
+    const f = fake([0, 0, 1, 1]);
+    expect(runMutations(['g80-maker', 'open-note'], f.options)).toBe(1);
+    expect(f.spawned).toEqual([]);
+    expect(f.writes).toEqual([]);
+  });
 });
 
 describe('matcher sweep accounting (no local corpus needed)', () => {
   const meta = { selectedFiles: 1, expectedFiles: 1 };
   const record = side => ({ key: 'fixture', side, status: 'ok', sha256: 'hash', raw: [{ ordinal: 0, designation: 'C6', resolved: [0] }], refs: [{ id: 'c6', loaded: true }] });
+  it.each([
+    { opened: 'unloadable' },
+    { openNote: undefined },
+    { switches: [{ config: 'other' }] },
+    { switches: [] },
+  ])('fails an unexplained import-plan change even when motor references agree: %j', patch => {
+    const plan = { opened: 'flyable', openNote: 'open caution', switches: [{ config: 'other', note: 'switch caution' }] };
+    const report = audit(meta, [{ ...record('baseline'), ...plan }, { ...record('current'), ...plan, ...patch }]);
+    expect(report.pass).toBe(false);
+    expect(report.noteChanges).toBe(0);
+    expect(report.planChanges).toEqual([expect.objectContaining({ key: 'fixture' })]);
+  });
+  it('accepts only the reviewed per-file before and after plans for an oracle-approved improvement', () => {
+    const before = { opened: 'default', openNote: 'Motor unavailable', switches: [{ config: 'other', note: null }] };
+    const after = { ...before, openNote: null };
+    const raw = [{ ordinal: 0, designation: 'G80', resolved: [0] }];
+    const b = { ...record('baseline'), ...before, raw, refs: [{ id: null, loaded: false }] };
+    const c = { ...record('current'), ...after, raw, refs: [{ id: '5f4294d20002310000000068', loaded: true }] };
+    const reviewed = { fixture: { before, after } };
+    expect(audit(meta, [b, c], reviewed)).toMatchObject({ pass: true, table: { 'none→right': 1 },
+      planChanges: [{ key: 'fixture', fields: ['openNote'], before, after }] });
+    expect(audit(meta, [b, { ...c, opened: 'other' }], reviewed).pass).toBe(false);
+    expect(audit(meta, [{ ...b, openNote: 'Different caution' }, c], reviewed).pass).toBe(false);
+    expect(audit(meta, [{ ...b, key: 'elsewhere' }, { ...c, key: 'elsewhere' }], reviewed).pass).toBe(false);
+  });
   it('classifies against independent allowed identities, including unavailable and unknown truth', () => {
     const right = { id: 'right', loaded: true }, wrong = { id: 'wrong', loaded: true }, none = { id: null, loaded: false };
     expect(classify(right, wrong, ['right'])).toBe('right→wrong');

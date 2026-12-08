@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { headerMasses as appHeaderMasses, isSampleList } from '../src/services/thrustcurve.ts';
+import { fileDigests as appFileDigests, headerMasses as appHeaderMasses, isSampleList } from '../src/services/thrustcurve.ts';
 import { BATCH, addDigests, addDigestsMain, compactFile, curvesDocument, downloadRawFiles, fetchCurves, headerMasses, main, rawDigests } from './fetch-motor-curves.mjs';
 import { ThrustcurveChallengeError, ThrustcurveUnavailableError } from './thrustcurve-client.mjs';
 
@@ -16,6 +16,7 @@ import { ThrustcurveChallengeError, ThrustcurveUnavailableError } from './thrust
 
 // Every case injects its download; a reach for the real network fails loudly.
 vi.stubGlobal('fetch', async () => { throw new Error('global fetch called'); });
+const simFile = { source: 'cert', format: 'RASP' };
 
 it.each([
   ['503', { ok: false, status: 503 }],
@@ -26,7 +27,7 @@ it.each([
   const motors = Array.from({ length: BATCH + 3 }, (_, i) => ({
     motorId: `motor-${i}`, manufacturerAbbrev: 'Test', designation: `motor-${i}`,
   }));
-  const good = { motorId: motors[0].motorId, simfileId: 'good', samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }] };
+  const good = { ...simFile, motorId: motors[0].motorId, simfileId: 'good', samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }] };
   const calls = [];
   const sleep = vi.fn(async () => {});
   const got = await fetchCurves(motors, {
@@ -52,7 +53,7 @@ it.each(['mislabelled', 'unusable'])('classifies a %s first-pull motor beside a 
   const got = await fetchCurves(['new', 'good'].map(motorId => ({ motorId, manufacturerAbbrev: 'Test', designation: motorId })), {
     fetchImpl: async () => ({ ok: true, json: async () => ({ results: [
       { motorId: kind === 'mislabelled' ? 'other' : 'new', simfileId: 'bad', samples: [{ time: 0, thrust: 0 }] },
-      { motorId: 'good', simfileId: 'good', samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }] },
+      { ...simFile, motorId: 'good', simfileId: 'good', samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }] },
     ] }) }), sleep: async () => {}, log: () => {},
   });
   expect(got.failed).toHaveLength(kind === 'mislabelled' ? 1 : 0);
@@ -74,12 +75,13 @@ it('does not publish absence from an unrelated first-pull answer', async () => {
   }
 });
 
-it('warns once and completes when own listed files are all unusable, even with previous curves', async () => {
+it('warns once and completes when own listed files have unusable samples and valid identities', async () => {
   const log = vi.fn();
   const got = await fetchCurves([{ motorId: 'new', manufacturerAbbrev: 'Test', designation: 'C6' }], {
     fetchImpl: async () => ({ ok: true, json: async () => ({ results: [
-      { motorId: 'new', samples: [{ time: 0, thrust: 0 }] }, { motorId: 'new', samples: [] },
-    ] }) }), sleep: async () => {}, log, previous: { curves: { new: [{}] } },
+      { ...simFile, motorId: 'new', simfileId: 'held', samples: [{ time: 0, thrust: 0 }] },
+      { ...simFile, motorId: 'new', simfileId: 'other', samples: [] },
+    ] }) }), sleep: async () => {}, log, previous: { curves: { new: [{ ...simFile, simfileId: 'held' }] } },
   });
   expect(got.failed).toEqual([]);
   expect(got.curves).toEqual({});
@@ -91,7 +93,7 @@ it('warns once and completes when own listed files are all unusable, even with p
 
 it.each([false, true])('retries only unanswered motors of a mixed mislabelled batch once (still unanswered: %s)', async fails => {
   const calls = [];
-  const good = motorId => ({ motorId, simfileId: motorId, samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }] });
+  const good = motorId => ({ ...simFile, motorId, simfileId: motorId, samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }] });
   const got = await fetchCurves(['good', 'bad', 'missing'].map(motorId => ({ motorId, manufacturerAbbrev: 'Test', designation: motorId })), {
     fetchImpl: async (_url, opts) => {
       const ids = JSON.parse(opts.body).motorIds;
@@ -112,7 +114,7 @@ it('fails, not warns, when a previously curved motor comes back empty on its ind
     fetchImpl: async (_url, opts) => {
       const ids = JSON.parse(opts.body).motorIds;
       return { ok: true, json: async () => ({ results: ids.length > 1
-        ? ['good', 'foreign'].map(motorId => ({ motorId, samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }] }))
+        ? ['good', 'foreign'].map(motorId => ({ ...simFile, motorId, samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }] }))
         : [] }) };
     }, sleep: async () => {}, log: () => {}, previous: { curves: { missing: [{}] } },
   });
@@ -128,7 +130,7 @@ it.each([null, { curves: {} }])('warns and completes on a clean empty individual
       const ids = JSON.parse(opts.body).motorIds;
       calls.push(ids);
       return { ok: true, json: async () => ({ results: ids.length > 1
-        ? ['good', 'foreign'].map(motorId => ({ motorId, samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }] }))
+        ? ['good', 'foreign'].map(motorId => ({ ...simFile, motorId, samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }] }))
         : [] }) };
     }, sleep: async () => {}, log, previous,
   });
@@ -176,6 +178,14 @@ it('raw census retains prototype-named file IDs as own records', async () => {
   });
   expect(Object.keys(raw)).toEqual(['__proto__', 'constructor', 'toString']);
   for (const id of Object.keys(raw)) expect(raw[id]).toEqual({ motorId: 'motor', format: 'RASP', source: undefined, data: 'cmF3' });
+});
+
+it('raw census refuses to overwrite another requested motor’s simulator-file ID', async () => {
+  await expect(downloadRawFiles(['a', 'b'], {
+    fetchImpl: async () => ({ ok: true, json: async () => ({ results: ['a', 'b'].map(motorId =>
+      ({ ...simFile, motorId, simfileId: 'shared', data: 'cmF3' })) }) }),
+    sleep: async () => {}, log: () => {},
+  })).rejects.toThrow(/Conflicting raw results/);
 });
 
 describe('raw census: a 200 batch with no usable raw file for motors that had curves', () => {
@@ -266,13 +276,27 @@ describe('headerMasses, the build-time mirror of thrustcurve.ts', () => {
 });
 
 describe('compactFile', () => {
+  it.each([{ format: undefined }, { source: undefined }, { format: 1 }, { source: null }, { simfileId: 42 }])(
+    'rejects simulator-file metadata the browser cannot use: %j', patch => {
+      const file = { format: 'RASP', source: 'cert', samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }] };
+      expect(compactFile(file)?.samples).toEqual([[0, 0], [1, 10]]);
+      expect(compactFile({ ...file, ...patch })).toBeNull();
+    },
+  );
   it.each([
     [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }, { time: 2, thrust: -0.004 }],
     [{ time: -0.00001, thrust: 0 }, { time: 1, thrust: 10 }, { time: 2, thrust: 0 }],
-  ])('keeps curves the runtime accepts after bundle rounding: %j', (...samples) => {
+  ])('keeps the digest through JSON bundle rounding: %j', (...samples) => {
     const rounded = samples.map(p => ({ time: Number(p.time.toFixed(4)), thrust: Number(p.thrust.toFixed(2)) }));
     expect(isSampleList(rounded)).toBe(true);
-    expect(compactFile({ samples })?.samples).toEqual(rounded.map(p => [p.time, p.thrust]));
+    const file = { ...simFile, motorId: 'm', simfileId: 'f', samples,
+      data: b64('C6 18 70 3 .0125 .025 Estes\n0 0\n1 10\n2 0\n') };
+    const held = compactFile(file);
+    const bundle = JSON.parse(JSON.stringify({ curves: { m: [held] } }));
+    expect(held.digests).toHaveLength(1);
+    expect(bundle.curves.m[0].samples).toEqual(rounded.map(p => [p.time || 0, p.thrust || 0]));
+    expect(addDigests(bundle, [file])).toEqual({ added: 1, changed: 0, missing: 0 });
+    expect(bundle.curves.m[0].digests).toEqual(held.digests);
   });
   it.each([
     [[{ time: 0, thrust: 1 }, { time: 0, thrust: 2 }], true],
@@ -280,8 +304,8 @@ describe('compactFile', () => {
     [[{ time: Number.MAX_VALUE, thrust: 1 }, { time: Number.MAX_VALUE, thrust: 2 }], false],
   ])('checks repairable and overflowing coincident times independently: %j', (samples, usable) => {
     const rounded = samples.map(p => ({ time: Number(p.time.toFixed(4)), thrust: Number(p.thrust.toFixed(2)) }));
-    expect(compactFile({ samples }) !== null).toBe(isSampleList(rounded));
-    expect(compactFile({ samples }) !== null).toBe(usable);
+    expect(compactFile({ ...simFile, samples }) !== null).toBe(isSampleList(rounded));
+    expect(compactFile({ ...simFile, samples }) !== null).toBe(usable);
     expect(isSampleList(rounded)).toBe(usable);
   });
   it.each([
@@ -291,7 +315,7 @@ describe('compactFile', () => {
     [[{ time: 0.00001, thrust: 10 }, { time: 0.00002, thrust: 10 }]],
     [[{ time: 0, thrust: 10_000_001 }, { time: 1, thrust: 0 }]],
   ])('rejects samples the runtime cannot fly after rounding: %j', samples => {
-    expect(compactFile({ samples })).toBeNull();
+    expect(compactFile({ ...simFile, samples })).toBeNull();
   });
   it('keeps [t, F] pairs at 4 and 2 decimals, and the header masses', () => {
     const c = compactFile({
@@ -305,8 +329,8 @@ describe('compactFile', () => {
     });
   });
   it('drops a file with fewer than two samples or a non-finite one', () => {
-    expect(compactFile({ samples: [{ time: 0, thrust: 1 }] })).toBeNull();
-    expect(compactFile({ samples: [{ time: 0, thrust: 1 }, { time: NaN, thrust: 2 }] })).toBeNull();
+    expect(compactFile({ ...simFile, samples: [{ time: 0, thrust: 1 }] })).toBeNull();
+    expect(compactFile({ ...simFile, samples: [{ time: 0, thrust: 1 }, { time: NaN, thrust: 2 }] })).toBeNull();
   });
 });
 
@@ -323,6 +347,19 @@ describe("desktop OpenRocket's digest, stored per file", () => {
     expect(compactFile({ ...raw, data: undefined }).digests).toBeUndefined();
   });
 
+  const engine = (weight, force) => `<engine initWt="${weight}" propWt="10"><data><eng-data t="0" f="0"/><eng-data t="1" f="${force}"/></data></engine>`;
+  it.each([
+    ['RASP', 'C6 18 70 3 .0125 .025 Estes\n0 0\n1 5\n; next\nD8 24 70 3 .02 .04 Estes\n0 0\n1 8\n'],
+    ['RockSim', `<engine-database><engine-list>${engine(25, 5)}${engine(40, 8)}</engine-list></engine-database>`],
+  ])('keeps samples without attaching any engine’s digest or masses from a multi-engine %s download', (format, text) => {
+    const file = { ...raw, format, data: b64(text) };
+    expect(compactFile(file)).toMatchObject({ samples: [[0.1, 5], [0.8, 0]] });
+    expect(compactFile(file).digests).toBeUndefined();
+    expect(compactFile(file).masses).toBeUndefined();
+    expect(appFileDigests(file)).toEqual([]);
+    expect(appHeaderMasses(file)).toBeNull();
+  });
+
   it('addDigests adds it only where the file downloaded now is the file the bundle holds', () => {
     const { digests: _d, ...held } = compactFile(raw);
     const bundle = { curves: {
@@ -331,7 +368,7 @@ describe("desktop OpenRocket's digest, stored per file", () => {
       c: [{ ...held, simfileId: 'gone', digests: ['stale'] }],
     } };
     const revised = { ...raw, simfileId: 'revised', samples: [{ time: 0.1, thrust: 6 }, { time: 0.8, thrust: 0 }] };
-    expect(addDigests(bundle, [raw, revised])).toEqual({ added: 1, changed: 1, missing: 1 });
+    expect(addDigests(bundle, [{ ...raw, motorId: 'a' }, { ...revised, motorId: 'b' }])).toEqual({ added: 1, changed: 1, missing: 1 });
     expect(bundle.curves.a[0].digests).toEqual(['4f0059c416964ba2528c83551e6a6839']);
     expect(bundle.curves.b[0].digests).toBeUndefined();
     expect(bundle.curves.c[0].digests).toBeUndefined();
@@ -382,7 +419,7 @@ describe('main', () => {
 
   it.each(['constructor', 'toString', '__proto__'])('accepts an own motor id %s', async motorId => {
     const got = await fetchCurves([{ motorId }], {
-      fetchImpl: async () => ({ ok: true, json: async () => ({ results: [{ motorId,
+      fetchImpl: async () => ({ ok: true, json: async () => ({ results: [{ ...simFile, motorId,
         samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 1 }] }] }) }),
       sleep: noSleep, log: quiet,
     });
@@ -608,6 +645,96 @@ describe('ci-3: a 200 batch with no usable file for motors that had curves', () 
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('uses only the requested motor’s own file in digest backfill', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'motor-curves-')), outPath = join(dir, 'motorCurves.json');
+    try {
+      const own = { ...sample('a'), data: b64('C6 18 70 3 .0125 .025 Estes\n0 0\n1 10\n') };
+      const foreign = { ...own, motorId: 'foreign', samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 20 }] };
+      const bundle = { curves: { a: [compactFile(own)] } };
+      expect(bundle.curves.a[0].digests).toHaveLength(1);
+      const before = JSON.stringify(bundle);
+      writeFileSync(outPath, before);
+      const run = results => addDigestsMain({ outPath, fetchImpl: answer(() => results), sleep: noSleep, log: quiet });
+      expect(await run([own, foreign])).toBe(0);
+      expect(readFileSync(outPath, 'utf8')).toBe(before);
+      expect(await run([own, { ...foreign, motorId: 'a' }])).toBe(1);
+      expect(readFileSync(outPath, 'utf8')).toBe(before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps both requested motors’ digests when their simulator-file IDs coincide', async () => {
+    const a = { ...sample('a'), data: b64('C6 18 70 3 .0125 .025 Estes\n0 0\n1 10\n') };
+    const b = { ...a, motorId: 'b', samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 20 }],
+      data: b64('D8 24 70 3 .02 .04 Estes\n0 0\n1 20\n') };
+    const w = prepared(2, { curves: { a: [compactFile(a)], b: [compactFile(b)] } });
+    try {
+      expect(compactFile(a).digests).toHaveLength(1);
+      expect(compactFile(b).digests).toHaveLength(1);
+      expect(compactFile(a).digests).not.toEqual(compactFile(b).digests);
+      const before = readFileSync(w.outPath, 'utf8');
+      const options = { outPath: w.outPath, sleep: noSleep, log: quiet,
+        fetchImpl: answer(ids => { expect(ids).toEqual(['a', 'b']); return [a, b]; }) };
+      expect(await addDigestsMain(options)).toBe(0);
+      expect(readFileSync(w.outPath, 'utf8')).toBe(before);
+    } finally { rmSync(w.dir, { recursive: true, force: true }); }
+  });
+
+  it.each([
+    ['missing format', { format: undefined }, false],
+    ['missing format on individual retry', { format: undefined }, true],
+    ['absent file ID', { simfileId: undefined }, false],
+    ['empty file ID on individual retry', { simfileId: '' }, true],
+    ['blank file ID', { simfileId: ' ' }, false],
+  ])('fails %s for a held file before either writer runs', async (_case, fields, retry) => {
+    const own = { ...sample('m0'), data: b64('C6 18 70 3 .0125 .025 Estes\n0 0\n1 10\n') };
+    const previous = { curves: { m0: [compactFile(own)] } };
+    const w = prepared(1, previous);
+    try {
+      expect(previous.curves.m0[0].digests).toHaveLength(1);
+      const malformed = { ...own, ...fields };
+      const download = () => {
+        let calls = 0;
+        return answer(() => retry && calls++ === 0 ? [{ ...own, motorId: 'foreign' }] : [malformed]);
+      };
+      const options = { outPath: w.outPath, sleep: noSleep, log: quiet };
+      const got = await fetchCurves(w.motors, { ...options, fetchImpl: download(), previous });
+      const before = readFileSync(w.outPath, 'utf8');
+      expect.soft(got.failed).toEqual([expect.stringContaining('simulator-file identity')]);
+      expect.soft(got.indeterminate).toBe(true);
+      expect.soft(curvesDocument(got, 'x', 'y').complete).toBeUndefined();
+      expect.soft(await addDigestsMain({ ...options, fetchImpl: download() })).toBe(1);
+      expect.soft(readFileSync(w.outPath, 'utf8')).toBe(before);
+      writeFileSync(w.outPath, before);
+      expect.soft(await main({ ...options, dbPath: w.dbPath, fetchImpl: download(), allowPartial: false })).toBe(1);
+      expect.soft(await main({ ...options, dbPath: w.dbPath, fetchImpl: download(), allowPartial: true })).toBe(1);
+      expect(readFileSync(w.outPath, 'utf8')).toBe(before);
+      const held = JSON.parse(before);
+      expect(() => addDigests(held, [malformed])).toThrow('simulator-file identity');
+      expect(JSON.stringify(held)).toBe(before);
+    } finally { rmSync(w.dir, { recursive: true, force: true }); }
+  });
+
+  it('fails both writers when a motor and file ID identify conflicting curves', async () => {
+    const own = { ...sample('m0'), data: b64('C6 18 70 3 .0125 .025 Estes\n0 0\n1 10\n') };
+    const conflict = { ...own, samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 20 }] };
+    const previous = { curves: { m0: [compactFile(own)] } };
+    const w = prepared(1, previous);
+    try {
+      const before = readFileSync(w.outPath, 'utf8');
+      const options = { outPath: w.outPath, sleep: noSleep, log: quiet, fetchImpl: answer(() => [own, conflict]) };
+      const got = await fetchCurves(w.motors, { ...options, previous });
+      expect.soft(got.failed).toEqual([expect.stringContaining('Conflicting results for the same motor and simulator-file ID')]);
+      expect.soft(curvesDocument(got, 'x', 'y').complete).toBeUndefined();
+      expect.soft(await addDigestsMain(options)).toBe(1);
+      expect.soft(readFileSync(w.outPath, 'utf8')).toBe(before);
+      expect.soft(await main({ ...options, dbPath: w.dbPath, allowPartial: false })).toBe(1);
+      expect.soft(await main({ ...options, dbPath: w.dbPath, allowPartial: true })).toBe(1);
+      expect(readFileSync(w.outPath, 'utf8')).toBe(before);
+    } finally { rmSync(w.dir, { recursive: true, force: true }); }
   });
 
   // Replays the SHIPPED bundle as download.json answers (read-only): an

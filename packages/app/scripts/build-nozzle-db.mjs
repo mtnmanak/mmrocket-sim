@@ -78,7 +78,7 @@ import { fileURLToPath } from 'node:url';
 // where nozzle-db.test.mjs pins them. What composes them into rows is below.
 import {
   basePartNo, equivalent, exitFromDescription, inToM, medusaOpening, mergeMeasured, nozzleRow,
-  readSpecPage, round6, sourceDocuments, throatFromDescription,
+  decimalMeasurement, labelledDiameter, readSpecPage, round6, sourceDocuments, throatFromDescription,
 } from './nozzle-db-helpers.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -650,18 +650,17 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
     // "KLMN MOLDED NOZZLE, WITH 1.750" EXIT / .734" THROAT" — a title block that
     // states the geometry outright. Only the 01800-3 drawing does, and it is
     // exactly the part the dash rule would otherwise get wrong.
-    const titleExit = /([\d.]+)"\s*EXIT/i.exec(d.text);
-    const titleThroat = /([\d.]+)"\s*THROAT/i.exec(d.text);
     const rec = {
       file: d.file,
       partNo,
       partFromFilename: fromFilename,
       statesDashNumberRule: d.statesDashNumberRule,
-      titleExitIn: titleExit ? Number(titleExit[1]) : undefined,
-      titleThroatIn: titleThroat ? Number(titleThroat[1]) : undefined,
+      titleExitIn: labelledDiameter(d.text, 'EXIT\\b'),
+      titleThroatIn: labelledDiameter(d.text, 'THROAT\\b'),
       callouts: d.callouts,
       // "01550-1 NOZZLE DRILLED .313"" — the drawing's own dash-number table.
-      dashThroatIn: Object.fromEntries(d.dashRows.map(([p, v]) => [p.toUpperCase(), Number(v)])),
+      dashThroatIn: Object.fromEntries(d.dashRows.map(([p, v]) => [p.toUpperCase(), decimalMeasurement(v)])
+        .filter(([, diameter]) => diameter !== undefined)),
     };
     // Two of the drawings are byte-different downloads of the same sheet; keep
     // the first and let the duplicate corroborate rather than overwrite.
