@@ -14,7 +14,7 @@ import { formatWarning } from './simWarnings.js';
 import { loadoutBatch, recordedConfiguration, runConfigurationHeading } from './runConfiguration.js';
 import { dataHeaderLines, EXPORT_VARS } from './schematicExport.js';
 import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, formatStability, hasAerodynamicForce, hasLoadedCg, describeRunChanges,
-  runLabelText, STORED_DEPLOYMENT_SPEED_LABEL, type DeploymentReport, type SimRun, type StabilityUnit } from './simReport.js';
+  runLabelText, SHARED_RECOVERY_NAME, STORED_DEPLOYMENT_SPEED_LABEL, type DeploymentReport, type SimRun, type StabilityUnit } from './simReport.js';
 import { escapeXml } from './xmlUtil.js';
 import { printDocument } from './printDocument.js';
 import { couplerRingFitNote } from '../components/ringFit.js';
@@ -207,7 +207,8 @@ export function designPrintHtml(input: DesignPrintInput): string {
     ];
     body.push(`<div class="summary">${results.map(p).join('')}</div>`, '<h2>Recovery</h2>');
     const deployment = (d: DeploymentReport) => {
-      const cd = d.cd != null && d.cdAutomatic && d.diameter === null ? `${d.cd.toFixed(2)} (auto)` : d.cd ?? 'Unknown';
+      const cd = d.cd != null && d.cdAutomatic && d.diameter === null ? `${d.cd.toFixed(2)} (auto)`
+        : d.cd ?? (d.cdUnavailableReason === 'shared-name' ? `unavailable (${SHARED_RECOVERY_NAME})` : 'Unknown');
       return p(`${d.device}: opens at ${sec(d.time)}, ${val('altitude', d.altitude)}; opening speed ${val('velocity', d.velocityAtDeployment)}; descent ${val('velocity', d.descentRate)}; ground speed ${val('velocity', d.groundSpeed)}; Cd ${cd}; diameter ${val('length', d.diameter, 3)}.`);
     };
     if (run.deployments?.length) body.push(...run.deployments.map(deployment));

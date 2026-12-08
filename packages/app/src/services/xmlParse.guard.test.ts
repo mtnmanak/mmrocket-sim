@@ -46,7 +46,7 @@ const FORBIDDEN = /(?:from\s+|import\s*\(\s*|import\s+)['"`](?:(?:saxes|@xmldom\
  * Does a test file reach an importer? Three ways it can (verify-step2 finding 2,
  * 2026-10-01 — the first version saw only the first):
  *  - it CALLS one, or a wrapper of one: the four importers, the XML reader
- *    helpers, and parseMotorFile (the .eng/.rse dispatcher MotorBrowser uses);
+ *    helpers, and the design, simulation and motor file entry points;
  *  - it HANDS a design or motor file to the app or a picker: a `new File(...)`
  *    in a file that names one by its extension (.ork, .rkt, .CDX1, .rse) —
  *    App.session and App.nozzle open fixtures that way, and MotorBrowser drops
@@ -56,7 +56,7 @@ const FORBIDDEN = /(?:from\s+|import\s*\(\s*|import\s+)['"`](?:(?:saxes|@xmldom\
  * A line that only SAVES a file (App.rodAim names 'Aimed.CDX1' as a download)
  * does not count by itself; App.rodAim also opens a design through a share link.
  */
-const CALLS = /\b(importOrk|importRkt|importCdx1|parseRse|parseMotorFile|rocksimMotorEvidence|xmlText|xmlNum)\s*\(/;
+const CALLS = /\b(importOrk|importRkt|importCdx1|importCdx1Flown|parseRse|parseMotorFile|parseDesignFile|openDesignFile|openHeadlessDesign|describeFile|simulateFile|rocksimMotorEvidence|xmlText|xmlNum)\s*\(/;
 const NAMES_A_FILE = /['"`][^'"`\n]*\.(?:ork|rkt|cdx1|rse)['"`]/i;
 const reachesAnImporter = (src: string): boolean =>
   CALLS.test(src) || (/\bnew File\(/.test(src) && NAMES_A_FILE.test(src)) || /\bencodeShareFragment\s*\(/.test(src);
@@ -97,6 +97,17 @@ describe('the XML parser seam', () => {
     expect(reachesAnImporter('window.location.hash = await encodeShareFragment(xml);')).toBe(true);
     // Only the save line, not the whole App.rodAim suite (which also opens a share link).
     expect(reachesAnImporter("saveFile: vi.fn(async () => ({ kind: 'downloaded', name: 'Aimed.CDX1' }))")).toBe(false);
+  });
+
+  it.each(['parseDesignFile', 'openDesignFile', 'simulateFile', 'openHeadlessDesign', 'importCdx1Flown', 'describeFile'])(
+    'detects the %s entry point', (entry) => {
+      expect(reachesAnImporter(`await ${entry}(name, bytes);`)).toBe(true);
+    });
+
+  it('classifies the optional headless tester corpus as an importer suite', () => {
+    const corpus = 'src/services/uiBounds.tester.test.ts';
+    expect(reachesAnImporter(code(join(APP, corpus)))).toBe(true);
+    expect(Object.keys(XML_JS_EXCLUDED)).toContain(corpus);
   });
 
   it('shipped source never imports the JS parser, its packages, or the parity cases', () => {

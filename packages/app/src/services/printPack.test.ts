@@ -13,6 +13,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { printerFromPreset, toPrinterVolume } from '../prefs/printers.js';
+import { INITIAL_UNITS } from '../prefs/units.js';
 import { splitComponent, usableBox, type PrinterVolume } from '../tree/splitSolid.js';
 import { buildPrintPack, printOffer, printPackReadme, SINGLE_BUTTON } from './printPack.js';
 import { componentSolid } from '../tree/solidMesh.js';
@@ -45,6 +46,19 @@ it('S4b-4 gives the bed rotation required by a diagonal fit in the visible offer
   expect(offer.note).toMatch(/footprint.*rotated.*bed/);
 });
 
+it('S4b-11 gives the lean and bed rotation in radians alongside the certified degrees', () => {
+  const printer = { x: 0.236, y: 0.236, z: 0.378, margin: 0.008 };
+  const tube = node('bodytube', { length: 0.4, outerRadius: 0.02, thickness: 0.002 });
+  const units = { ...INITIAL_UNITS, angle: 'rad' };
+  const { plan } = splitComponent(tube, {}, printer, units)!;
+  for (const text of [plan.reason, printOffer(tube, {}, printer, 'printer', units).note]) {
+    expect(text).toContain('leaned 0.523598776 rad (30°) off vertical');
+    expect(text).toContain('rotated 0.785398163 rad (45°) on the bed');
+  }
+  expect(plan.reason).toContain('steepest wall is 0 rad (0°) off axis');
+  expect(plan.reason).toContain('nothing overhangs past 0.785398163 rad (45°)');
+});
+
 it('S4b-1 explains an unusable stated bore before the export click', () => {
   const offer = printOffer(node('centeringring', { outerRadius: 0.02, innerRadius: 0.02, length: 0.003 }),
     { mountOuterRadius: 0.0095 }, null);
@@ -54,11 +68,17 @@ it('S4b-1 explains an unusable stated bore before the export click', () => {
 
 it('prints a readable angle for the 220.5 mm bed without losing the fit', () => {
   const printer = { x: 0.2205, y: 0.06, z: 0.389, margin: 0 };
-  const offer = printOffer(node('bodytube', { length: 0.4, outerRadius: 0.03, thickness: 0.002 }), {}, printer);
+  const tube = node('bodytube', { length: 0.4, outerRadius: 0.03, thickness: 0.002 });
+  const offer = printOffer(tube, {}, printer);
   expect(offer.note).toContain('leaned 24.5\u00b0');
   const angle = Number(offer.note!.match(/leaned ([\d.]+)/)![1]) * Math.PI / 180;
   expect(0.4 * Math.sin(angle) + 0.06 * Math.cos(angle)).toBeLessThanOrEqual(printer.x + 1e-9);
   expect(0.4 * Math.cos(angle) + 0.06 * Math.sin(angle)).toBeLessThanOrEqual(printer.z + 1e-9);
+  const units = { ...INITIAL_UNITS, angle: 'rad' };
+  const radians = printOffer(tube, {}, printer, 'printer', units);
+  expect(radians.note).toContain('leaned 0.427605667 rad (24.5°) off vertical');
+  expect(splitComponent(tube, {}, printer, units)?.plan.reason)
+    .toContain('leaned 0.427605667 rad (24.5°) off vertical');
 });
 
 it('offers a fractional lean whose printed angle fits the printer', () => {

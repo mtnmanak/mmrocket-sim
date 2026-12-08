@@ -1911,6 +1911,26 @@ describe('dual deployment attribution', () => {
       expect(run.deployments.map(d => [d.cd, d.diameter])).toEqual([[1.3, 0.6], [2.2, 1.2]]);
     });
 
+    it('explains a shared-name Cd only when the deployment lacks a source ID', () => {
+      const result = dualDeployResult(19.5, 5);
+      result.events = result.events.map(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT'
+        ? { ...e, source: 'Parachute', sourceId: e.source === 'Main' ? 'm' : undefined } : e);
+      const split = { type: 'STAGE_SEPARATION', time: 3, sourceId: 'booster' };
+      result.branches = [
+        { name: 'Sustainer', series: result.series, events: [...result.events, split] },
+        { name: 'Booster', series: result.series, events: [split,
+          { type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 7, source: 'Parachute' },
+          { type: 'GROUND_HIT', time: 100 },
+        ] },
+      ];
+      const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'DD', execMs: 1,
+        flownRecovery: flownRecoveryDevices(sameNamedChutes) });
+      expect(run.deployments[0]).toMatchObject({ cd: null, cdUnavailableReason: 'shared-name' });
+      expect(run.deployments[1]).toMatchObject({ cd: 2.2 });
+      expect(run.deployments[1]?.cdUnavailableReason).toBeUndefined();
+      expect(run.branches?.[0]?.deployments[0]).toMatchObject({ cd: null, cdUnavailableReason: 'shared-name' });
+    });
+
     it('names a fitted late main and cautions even if the earlier canopy opens and lands gently', () => {
       const result = dualDeployResult(19.5, 5);
       result.events = result.events.map(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT'

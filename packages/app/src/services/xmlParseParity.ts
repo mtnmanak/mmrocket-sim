@@ -23,10 +23,11 @@
  * refused, what is read), and a DOM-surface conformance set built to have
  * repeated matches, empty elements, entities, non-ASCII and mixed content.
  */
+import type { ComponentNode } from '@online-openrocket/engine';
 import { importOrk } from './orkFile.js';
-import { importRkt } from './rocksimFile.js';
+import { importRkt, type RktImportResult } from './rocksimFile.js';
 import { importCdx1 } from './rasaeroFile.js';
-import { parseRse } from './exMotors.js';
+import { parseRse, type ExMotor } from './exMotors.js';
 import { decodeXml } from './xmlUtil.js';
 import { gunzipCapped, unzipMember } from './zipMember.js';
 import {
@@ -341,23 +342,49 @@ export function formatOf(name: string): 'ork' | 'rkt' | 'cdx1' | 'rse' | null {
 }
 
 /**
- * Stable JSON of an import result: Maps and Sets spelled out, freshId's `c<N>`
- * ids renumbered by first appearance (the counter is per page load), and —
+ * Stable JSON of an import result: Maps and Sets spelled out, generated component
+ * IDs and references renumbered (the counter is per page load), and —
  * with `round` — every number cut to 14 significant digits, because Node 24
  * and Chrome 154 differ in the last bit of one `clusterRotation` (V8's Math,
  * not the parser: happy-dom, linkedom and xmldom all give Node's value).
  */
-export function stableJson(value: unknown, round: boolean): string {
-  const s = JSON.stringify(value, (_k, x: unknown) => {
+const COMPONENT_KEYED = new Set([
+  'motors', 'ignitionDefaults', 'ignitions', 'deployments', 'separations', 'stageMassOverrides', 'stageActiveness', 'nozzles',
+]);
+
+export function stableJson(value: RktImportResult | ExMotor[], round: boolean): string {
+  const tree = Array.isArray(value) ? undefined : value.tree;
+  const staging = Array.isArray(value) ? undefined : value.rktStaging;
+  const stagingRecords = new Set<object>(staging ? [staging.stageOfMount, ...Object.values(staging.sentinels)] : []);
+  const nodes = new WeakSet<ComponentNode>();
+  const markNodes = (components: readonly ComponentNode[]) => {
+    for (const node of components) {
+      nodes.add(node);
+      if (node.children) markNodes(node.children);
+    }
+  };
+  if (tree) markNodes(tree.components);
+  const ids = new Map<string, string>();
+  const renumber = (id: string): string => {
+    if (!/^c\d+$/.test(id)) return id;
+    if (!ids.has(id)) ids.set(id, `#${ids.size}`);
+    return ids.get(id)!;
+  };
+  return JSON.stringify(value, function (this: object, key, x: unknown) {
+    if (typeof x === 'string' && (key === 'mountId' || (key === 'id' && nodes.has(this as ComponentNode)))) {
+      return renumber(x);
+    }
+    if (key === 'pending' && this === tree?.legacyPositionCheck && Array.isArray(x)) {
+      return (x as string[]).map(renumber);
+    }
+    if (x !== null && typeof x === 'object' && !Array.isArray(x)
+      && (COMPONENT_KEYED.has(key) || stagingRecords.has(x))) {
+      return Object.fromEntries(Object.entries(x).map(([id, entry]) => [renumber(id), entry]));
+    }
     if (x instanceof Map) return { __map: [...x] };
     if (x instanceof Set) return { __set: [...x] };
     if (round && typeof x === 'number' && Number.isFinite(x)) return Number(x.toPrecision(14));
     return x;
-  });
-  const ids = new Map<string, string>();
-  return s.replace(/"c(\d+)"/g, (m) => {
-    if (!ids.has(m)) ids.set(m, `"#${ids.size}"`);
-    return ids.get(m)!;
   });
 }
 

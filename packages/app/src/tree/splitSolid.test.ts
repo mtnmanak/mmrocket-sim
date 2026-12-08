@@ -12,7 +12,7 @@
  * ogive nose: 304.8 mm of cone plus a 76.2 mm shoulder = 381 mm printed.
  */
 import { describe, expect, it } from 'vitest';
-import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
+import { INITIAL_UNITS, IMPERIAL_UNITS, noticeQuantity } from '../prefs/units.js';
 
 it('S4b-4 retries a legal two-piece cut when the midpoint cannot take a joint', () => {
   const printer = { x: 0.24, y: 0.24, z: 0.24, margin: 0, lean: false };
@@ -59,6 +59,85 @@ it('prints a readable certified angle when rounding up six decimals misses the b
   const angle = Number(printed) * Math.PI / 180;
   expect(0.4 * Math.sin(angle) + 0.06 * Math.cos(angle)).toBeLessThanOrEqual(printer.x + 1e-9);
   expect(0.4 * Math.cos(angle) + 0.06 * Math.sin(angle)).toBeLessThanOrEqual(printer.z + 1e-9);
+});
+
+it('W3-r20 fits a narrow nose with a shortened stub and measures the tallest loop', () => {
+  const printer = { x: 0.24, y: 0.24, z: 0.211, margin: 0, lean: false, clearance: 0.001, maxSegments: 2 };
+  const nose: ComponentNode = { type: 'nosecone', shape: 'conical', length: 0.4, aftRadius: 0.007, thickness: 0.00375 };
+  const { plan, loops } = splitComponent(nose, {}, printer)!;
+  expect(loops).toHaveLength(2);
+  expect(plan.segments).toBe(2);
+  expectFitsBuildVolume(loops, printer);
+  expect(plan.tallestPrint).toBeCloseTo(Math.max(...loops.map(loop => {
+    const [fore, aft] = extentOf(loop);
+    expect(isWatertight(revolveProfile(loop))).toBe(true);
+    return aft - fore;
+  })), 10);
+});
+
+it('W3-r20 finds a two-piece cut between joint and height rejections', () => {
+  const printer = { x: 0.24, y: 0.24, z: 0.196, margin: 0, lean: false, clearance: 0.001, maxSegments: 2 };
+  const nose: ComponentNode = { type: 'nosecone', shape: 'parabolic', length: 0.373, aftRadius: 0.049, thickness: 0.033 };
+  const { plan, loops } = splitComponent(nose, {}, printer)!;
+  expect(plan.segments).toBe(2);
+  expect(loops).toHaveLength(2);
+  expectFitsBuildVolume(loops, printer);
+  for (const loop of loops) expect(isWatertight(revolveProfile(loop))).toBe(true);
+});
+
+it('W3-r20 reports the piece limit when the generated joints make both-piece plans too tall', () => {
+  const printer = { x: 0.24, y: 0.24, z: 0.211, margin: 0, lean: false, maxSegments: 2 };
+  const tube: ComponentNode = { type: 'bodytube', length: 0.414, outerRadius: 0.03, thickness: 0.003 };
+  const { plan, loops } = splitComponent(tube, {}, printer)!;
+  expect(plan.segments).toBe(0);
+  expect(loops).toEqual([]);
+  expect(plan.reason).toContain('Would need 3 pieces (limit 2)');
+});
+
+it('W3-r20 reports the piece limit for a 48-inch tube on the MK4S', () => {
+  const tube: ComponentNode = { type: 'bodytube', length: 1.2192, outerRadius: 0.0381, thickness: 0.002 };
+  const { plan, loops } = splitComponent(tube, {}, MK4S)!;
+  expect(plan.segments).toBe(0);
+  expect(loops).toEqual([]);
+  expect(plan.reason).toBe('Would need 7 pieces (limit 6) — at that many joints buy the tube rather than print it.');
+});
+
+it.each([[2, 11], [1.4, 8]])('W3-r20 reports the nominal piece count for a %s m tube on the MK4S', (length, count) => {
+  const tube: ComponentNode = { type: 'bodytube', length, outerRadius: 0.0381, thickness: 0.002 };
+  const { plan, loops } = splitComponent(tube, {}, MK4S)!;
+  expect(plan.segments).toBe(0);
+  expect(loops).toEqual([]);
+  expect(plan.reason).toContain(`Would need ${count} pieces (limit 6)`);
+});
+
+it('W3-r20 reports when the nominal spigot leaves no usable height', () => {
+  const printer = { x: 0.2, y: 0.2, z: 0.018, margin: 0, lean: false };
+  const tube: ComponentNode = { type: 'bodytube', length: 0.1, outerRadius: 0.0381, thickness: 0.002 };
+  const { plan, loops } = splitComponent(tube, {}, printer)!;
+  expect(plan.segments).toBe(0);
+  expect(loops).toEqual([]);
+  expect(plan.reason).toBe('A 19.05 mm (0.75 in) spigot leaves no usable height in 18 mm (0.709 in) of Z.');
+});
+
+it('W3-r20 describes moving a shoulderless cut to fit the joint height', () => {
+  const printer = { x: 0.24, y: 0.24, z: 0.215, margin: 0, lean: false };
+  const nose: ComponentNode = { type: 'nosecone', shape: 'conical', length: 0.415, aftRadius: 0.0381, thickness: 0.002 };
+  const { plan, loops } = splitComponent(nose, {}, printer)!;
+  expect(plan.segments).toBe(2);
+  expectFitsBuildVolume(loops, printer);
+  expect(plan.reason).toContain('spaced to fit the build volume');
+  expect(plan.reason).not.toMatch(/shoulder/i);
+});
+
+it('W3-r20 names the generated joint height when a legal cut still prints too tall', () => {
+  const printer = { x: 0.24, y: 0.24, z: 0.211, margin: 0, lean: false, maxSegments: 2 };
+  const transition: ComponentNode = { type: 'transition', shape: 'conical', length: 0.2,
+    foreRadius: 0.0381, aftRadius: 0.0381, thickness: 0.002,
+    foreShoulderLength: 0.2, foreShoulderRadius: 0.035, foreShoulderThickness: 0.002 };
+  const { plan, loops } = splitComponent(transition, {}, printer)!;
+  expect(plan.segments).toBe(0);
+  expect(loops).toEqual([]);
+  expect(plan.reason).toMatch(/including.*joints.*usable Z/);
 });
 
 it('prints a fractional lean that itself fits the usable box', () => {
@@ -1018,18 +1097,26 @@ describe('cuts are nudged out of shoulders instead of failing the plan (D5)', ()
     expectFitsBuildVolume(s.loops, machine);
   });
 
-  it('an even split that was already legal is left exactly as it was', () => {
-    // The named case must not move: same cuts, same reason, same tallest.
+  it('keeps a legal even cut and reports the measured height of its taller piece', () => {
+    // Keep the even cut and use the measured height in both the plan and its wording.
     // On the MK4S the 381 mm nose is 2 pieces (212 mm of usable Z less the
     // 19.05 mm reserved spigot = 192.95 of span, 381/192.95 = 1.97), so there
     // is ONE cut and it sits at the halfway point, 190.5 mm. That is inside
     // the 0..304.8 mm cone and more than one wall clear of either end, so the
-    // nudge has nothing to do and planAxialSplit's own sentence survives.
+    // nudge has nothing to do. The local joint is smaller than the allowance
+    // based on the base diameter, so the measured print height is shorter.
     // (Three pieces, cut at 127 and 254, was the doubled-Z-margin answer.)
     const s = splitComponent(nose3in(), {}, MK4S)!;
     expect(s.plan.cuts).toEqual([expect.closeTo(0.381 / 2, 12)]);
     expect(s.plan.cuts).toEqual([expect.closeTo(0.1905, 12)]);
-    expect(s.plan.reason).toBe(planAxialSplit(0.381, R3IN, MK4S).reason);
+    const heights = s.loops.map(loop => {
+      const [fore, aft] = extentOf(loop);
+      return aft - fore;
+    });
+    const tallest = Math.max(...heights);
+    expect(tallest).toBeLessThan(planAxialSplit(0.381, R3IN, MK4S).tallestPrint);
+    expect(s.plan.tallestPrint).toBeCloseTo(tallest, 12);
+    expect(s.plan.reason).toContain(`tallest print ${noticeQuantity('length', tallest, INITIAL_UNITS)}`);
   });
 
   it('refuses only when no legal placement exists, and says why', () => {

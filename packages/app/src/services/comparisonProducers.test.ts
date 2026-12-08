@@ -1078,6 +1078,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Motor-selection tests retain the existing measured diameter limit.
     'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1,
     'services/batchSweep.ts': reviewedCensus.app['services/batchSweep.ts'] + 2,
+    // W3-r20 certifies the generated segment height and explains which fit constraint blocked a split.
+    // splitSolid.test covers the piece cap, joint height and the shoulder cut window.
+    'tree/splitSolid.ts': reviewedCensus.app['tree/splitSolid.ts'] + 1,
     // S6-3: "over HTTPS" is connection guidance, not a measured comparison.
     // browserSupport.test covers insecure HTTP versus missing APIs on secure origins.
     'services/browserSupport.ts': 1,

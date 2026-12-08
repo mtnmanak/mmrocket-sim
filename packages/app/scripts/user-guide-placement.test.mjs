@@ -5,6 +5,26 @@ import { compileGuide } from '../../../scripts/build-user-guide.mjs';
 const html = () => [...compileGuide().ts.matchAll(/"html": (".*")/g)]
   .map((match) => JSON.parse(match[1])).join('\n');
 
+it('S13a-11-8 explains the case-airframe exception in the Solid glossary entry', () => {
+  const entry = html().match(/<p id="glossary-solid-filled"[^>]*>.*?<\/p>/)?.[0];
+  expect(entry).toContain('Motor browser fit and Scale use the tube’s outside diameter');
+  expect(entry).toContain('<strong>Recovery sizing</strong> still treats it as a solid bay');
+});
+
+it('S13a-11-8 explains the Estimate exception in the Design overview and Solid glossary', () => {
+  const rendered = html();
+  const overview = rendered.match(/<p>A motor mount is usually .*?<\/p>/s)?.[0];
+  const glossary = rendered.match(/<p id="glossary-solid-filled"[^>]*>.*?<\/p>/)?.[0];
+  expect.soft(overview).toContain('With <strong>Sub-minimum: motor case is the airframe</strong> ticked, <strong>⌾ Estimate</strong> uses the tube’s outside diameter to check clearance');
+  expect.soft(glossary).toContain('<strong>Sub-minimum: motor case is the airframe</strong> is also ticked. <strong>⌾ Estimate</strong> uses that same diameter to check clearance.');
+});
+
+it('W3-r20 distinguishes oversized joints from shoulders that block needed cuts', () => {
+  const entry = html().match(/<p>Some parts refuse to split.*?<\/p>/)?.[0];
+  expect(entry).toContain('generated joints that make a piece too tall');
+  expect(entry).toContain('shoulders or end faces that block the cuts needed to fit');
+});
+
 it('S3c-5 limits the Fly readout to app flights in both the instructions and glossary', () => {
   const rendered = html();
   const instructions = rendered.match(/<p>On a phone the app opens on <strong>Fly<\/strong>.*?<\/p>/)?.[0];

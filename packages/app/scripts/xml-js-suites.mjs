@@ -214,9 +214,11 @@ export const XML_JS_SUITES = [
   'src/services/xmlParse.doctype.test.ts',
   // The headless door (step 1, 2026-10-01): simulateFile opens bytes through
   // the importers, which is exactly the path a server takes under this parser.
+  'src/services/designFile.test.ts',
   'src/services/simulateFile.test.ts',
   'src/services/describeFile.test.ts',
   'src/services/digestPick.test.ts',
+  'src/services/digestCurveNote.test.ts',
   'src/services/flyBuiltDesign.test.ts',
   // Fin root fillets (C-B14): .ork reopen and the .rkt/.CDX1 loss notes.
   'src/components/PropertyPanel.fillets.test.tsx',
@@ -226,6 +228,8 @@ export const XML_JS_SUITES = [
   // C-A3: the bundled example rockets open through importOrk.
   'src/App.examples.test.tsx',
   'src/components/ExampleDesignsDialog.test.tsx',
+  'src/data/exampleDesigns.test.ts',
+  'src/data/exampleMaterials.test.tsx',
   // Flight-data bundle: its design.ork is read back through the importer.
   'src/components/FlightDataBundleDialog.test.tsx',
   'src/services/flightDataBundle.test.ts',
@@ -237,6 +241,10 @@ export const XML_JS_SUITES = [
 
 /** Files that call an importer but are NOT run twice, each with the reason. */
 export const XML_JS_EXCLUDED = {
+  'src/services/headless.node.test.ts': 'installs the JS parser explicitly to test the public headless path in plain Node without browser globals',
+  'src/services/simulateFile.series.test.ts': 'installs the JS parser explicitly in plain Node to test the public headless series options',
+  'src/services/uiBounds.tester.test.ts': 'optionally measures numeric bounds in local tester files; the headless '
+    + 'import and parser parity are covered by the committed fixtures above',
   'src/tree/referenceRadius.corpus.test.ts': 'measures app/kernel MAXIMUM reference radii after the normal open with bundled '
     + 'presets; importer parity is covered by the suites above, so repeating 139 corpus builds adds cost without a new oracle',
   'src/components/DesignConfirms.test.tsx': 'renders the design questions with mocked File objects (new File([], "Next.ork")) and '

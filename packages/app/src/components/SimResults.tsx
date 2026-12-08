@@ -21,7 +21,7 @@ import { UnitChip } from './UnitChip.js';
 import {
   launchGuideExplanation, aeroModelLabel, commentsOf, deploymentVerdict, openingVerdict, descentVerdict, formatRunLabel, formatRunStability, formatRunWhen, formatRunWhenProse, describeRunChanges,
   ROLL_RATE_MEANINGFUL_RAD_S, runLabelText, runHasCaution, runHasDanger, runStoppedEarly, SAFETY, stabilityState, WIND_BLOWS_TOWARD_DEG,
-  STORED_DEPLOYMENT_SPEED_LABEL, type DeploymentReport, type DeploymentVerdict, type SimRun,
+  SHARED_RECOVERY_NAME, STORED_DEPLOYMENT_SPEED_LABEL, type DeploymentReport, type DeploymentVerdict, type SimRun,
 } from '../services/simReport.js';
 import { clearRuns, deleteRun, restoreRun, runsToCsv, runsToTable } from '../services/simStore.js';
 import { formatWarning } from '../services/simWarnings.js';
@@ -86,7 +86,7 @@ const s = (v: number | null, digits = 2) =>
  * automatic coefficient comes from its strip length and material density.
  */
 function flownCd(d: DeploymentReport): string {
-  if (!Number.isFinite(d.cd)) return '—';
+  if (!Number.isFinite(d.cd)) return d.cdUnavailableReason === 'shared-name' ? `Unavailable (${SHARED_RECOVERY_NAME})` : '—';
   const flown = s(d.cd);
   const vented = Number.isFinite(d.spillHoleDiameter) && d.spillHoleDiameter! > 0
     && Number.isFinite(d.cdNominal) && Math.abs(d.cdNominal! - d.cd!) > 1e-9;
