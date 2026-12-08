@@ -1,5 +1,5 @@
 {
-  "version": "0.230",
+  "version": "0.231",
   "released": "2026-12-08",
-  "note": "Keyboard controls for flight charts, clearer nozzle sources, and file fixes (audit fixes, part 4)."
+  "note": "Weather receipts, saved flights, and short-bed printing."
 }
