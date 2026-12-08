@@ -273,8 +273,14 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
   const exportLayout = prefs.flightExportLayouts?.find(l => l.id === prefs.flightExportLayoutId);
   const layoutLabels = useMemo(() => exportLayoutLabels(prefs.flightExportLayouts ?? []), [prefs.flightExportLayouts]);
   const exportLayoutLabel = exportLayout ? layoutLabels.get(exportLayout.id) ?? exportLayout.name : '';
-  const [layoutEditor, setLayoutEditor] = useState<null | 'new' | 'edit'>(null);
   const exportLayoutChooser = useRef<HTMLSelectElement>(null);
+  const restoreExportLayoutFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!restoreExportLayoutFocus.current) return;
+    restoreExportLayoutFocus.current = false;
+    exportLayoutChooser.current?.focus();
+  }, [exportLayout]);
+  const [layoutEditor, setLayoutEditor] = useState<null | 'new' | 'edit'>(null);
   const [comparison, setComparison] = useState('');
   const [custom, setCustom] = useState({ x: 'time', y: 'altitude' });
   const [selectedEvents, setSelectedEvents] = useState<string[]>(DEFAULT_PLOT_EVENTS);
@@ -470,7 +476,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
         {exportLayout && <>
           <button className="file-btn" onClick={() => setLayoutEditor('edit')}>Edit layout</button>
           <button className="file-btn" onClick={e => {
-            if (document.activeElement === e.currentTarget) exportLayoutChooser.current?.focus();
+            restoreExportLayoutFocus.current = document.activeElement === e.currentTarget;
             editPrefs(stored => ({
               ...stored,
               flightExportLayoutId: stored.flightExportLayoutId === exportLayout.id ? undefined : stored.flightExportLayoutId,

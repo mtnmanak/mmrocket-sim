@@ -29,7 +29,7 @@ export function OtherMountOffer({ motor, plan, loaded, onLoad, onUndo, onDismiss
       <button ref={undoButton} className="file-btn" onClick={onUndo}>Undo</button>
       <button className="file-btn" onClick={onDismiss}>Dismiss</button>
     </> : <>
-      <p>Also load {noteField(baseLabel(motor.label))} into the other {mounts} that {count === 1 ? 'fits' : 'fit'} (⌀{dimension(motor.spec.diameter)})?</p>
+      <p>Also load {noteField(baseLabel(motor.label))} into the other {mounts} in this stage that {count === 1 ? 'fits' : 'fit'} (⌀{dimension(motor.spec.diameter)})?</p>
       <p>{plan.targets.map(t => `${noteField(t.name)}${t.replaces ? ` (replaces ${noteField(t.replaces)})` : ''}`).join(', ')}.</p>
       <p>{plan.targets.map(t => `${noteField(t.name)} will use ${noteField(t.loadLabel ?? motor.label)}`).join('; ')}.</p>
       <button className="file-btn" onClick={onLoad}>Load into {mounts}</button>

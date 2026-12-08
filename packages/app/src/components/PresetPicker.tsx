@@ -1,5 +1,5 @@
 import { Note, type NoteTier } from './Note.js';
-import { CSV_APOSTROPHE_HELP } from '../services/csvUtil.js';
+import { CSV_APOSTROPHE_HELP, CSV_DECIMAL_HELP } from '../services/csvUtil.js';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useBackdropClose, useDialog } from './useDialog.js';
 import { useRovingRows } from './useRovingRows.js';
@@ -360,6 +360,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
   // <tr> otherwise gave a screen reader no sign that Enter applies the part
   // and closes the dialog.
   const hintId = `${useId()}-apply`;
+  const csvHelpId = `${useId()}-csv-decimal`;
 
   const dialogRef = useDialog(onClose);
   // Closes only on a press and a release on the backdrop itself, so text
@@ -422,6 +423,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
           <label className="file-btn" title="Import an edited CSV (adds/updates your own presets)">
             ⬆ CSV
             <input type="file" accept=".csv" className="file-btn-input" aria-label="Import presets from a CSV file"
+              aria-describedby={csvHelpId}
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) void importCsv(f);
@@ -430,6 +432,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
           </label>
           <button className="file-btn" onClick={onClose} aria-label="Close presets">✕ Close</button>
         </div>
+        <p className="comp-stats" id={csvHelpId}>{CSV_DECIMAL_HELP}</p>
 
         <div className="motor-filter-row" style={{ marginBottom: 8 }}>
           <label><input ref={myPartsToggle} type="checkbox" checked={myPartsOnly} onChange={(e) => {

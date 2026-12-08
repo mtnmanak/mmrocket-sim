@@ -45,6 +45,13 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 describe('M2.3 My parts picker', () => {
+  it('S2-13 explains the CSV decimal point at the upload control', async () => {
+    await render();
+    const field = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const help = document.getElementById(field.getAttribute('aria-describedby') ?? '');
+    expect(help?.textContent).toContain('Use a decimal point for numbers in CSV files (for example, 1.5).');
+  });
+
   it.each(['B1', 'bt1'])('skips the edited bundled identity or alias %s and imports the remaining rows', async partNo => {
     await render();
     await importCsv(presetsToCsv([{ ...CUSTOM, manufacturer: 'Factory', partNo, outsideDiameter: 0.07 }, CUSTOM]));

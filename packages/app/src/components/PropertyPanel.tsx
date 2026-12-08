@@ -34,7 +34,7 @@ import { effectiveRailButtonHeights, filletMaterialPatch, numericFieldRules, RAI
 import { finSnapAngles } from '../tree/mountAngle.js';
 import { shroudEnds } from '../tree/shroud.js';
 import { drawnRadius } from '../tree/schematicLayout.js';
-import { resolveTransitionRadii } from '../tree/transitionRadii.js';
+import { displayTransitionEnds, resolveTransitionRadii } from '../tree/transitionRadii.js';
 import { finMeshOmissionNotice, shroudLengthOmissionNotice, shroudWidthNotice } from '../services/meshExportNotes.js';
 import { finTabFit, shoulderFit } from '../tree/fitHelpers.js';
 import { ventLimit } from '../tree/canopyVent.js';
@@ -59,7 +59,7 @@ const RESOLVE_SELECT: Record<string, (n: ComponentNode) => string | undefined> =
 };
 import { shapeUsesParameter } from '../tree/shapeProfile.js';
 import { centeringRingBore, componentLoop, componentSolid, finPrintShape, hasPrintableRevolvedVolume,
-  NO_PRINTABLE_VOLUME_NOTE, ringOuterRadius, TOUCHING_FIN_LOBES_NOTE, unusableStatedRingBore,
+  NO_PRINTABLE_VOLUME_NOTE, printableShoulderEndRadius, printableShoulderRadius, ringOuterRadius, TOUCHING_FIN_LOBES_NOTE, unusableStatedRingBore,
   UNUSABLE_RING_BORE_NOTE, type FinPrintFallback, type FinPrintShape } from '../tree/solidMesh.js';
 import { finSectionLaw, type FinSectionLaw } from '../tree/finSection.js';
 import { finSectionFlatReason } from '../tree/finChords.js';
@@ -93,7 +93,7 @@ import { WRAP_FINS } from '../services/tubeWrapGuide.js';
 import { safeName } from '../services/fileName.js';
 import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
 import { MOTOR_PICKER_LABEL } from '../services/motorPickerLabel.js';
-import { builtInMaterial, designMaterials, materialCaption, materialNameKey, type MaterialKind } from '../services/designMaterials.js';
+import { builtInMaterial, designMaterials, MATERIAL_UNITS, materialCaption, materialNameKey, type MaterialKind } from '../services/designMaterials.js';
 import { loadUserMaterials, materialProblem, USER_MATERIALS_BACKED_UP, USER_MATERIALS_BACKUP_FAILED, USER_MATERIALS_PARTLY_BACKED_UP, USER_MATERIALS_LIMIT, USER_MATERIALS_UNREADABLE, userMaterialKey, writeUserMaterials } from '../services/userMaterials.js';
 import { useUserMaterials } from './useUserMaterials.js';
 import { MATERIAL_STORAGE_FAILURE, MyMaterialsDialog } from './MyMaterialsDialog.js';
@@ -115,6 +115,8 @@ const LEGACY: Record<FieldDef['unit'], { quantity: Quantity | null; toSI: number
   none: { quantity: null, toSI: 1 },
 };
 
+/** The printable profile finds a clipped end within 0.1 mm axially; a smaller clamp than this is that search, not a limit. */
+const MESH_CLAMP_TOLERANCE_M = 1e-5;
 const PLAIN_SUFFIX: Partial<Record<FieldDef['unit'], string>> = { s: 's' };
 
 /**
@@ -276,12 +278,11 @@ const markerNumber = (v: CatalogueDifference['have']): number | undefined => num
  *
  * "Custom" now means what it says: no name at all.
  */
-function MaterialSelect({ label, list, nameKey, densityKey, densityUnit, node, tree, onPatch, catalogue, foreignSource }: {
+function MaterialSelect({ label, list, nameKey, densityKey, node, tree, onPatch, catalogue, foreignSource }: {
   label: string;
   list: MaterialDef[];
   nameKey: string;
   densityKey: string;
-  densityUnit: string;
   foreignSource?: string;
   node: ComponentNode;
   tree?: RocketTree;
@@ -308,6 +309,12 @@ function MaterialSelect({ label, list, nameKey, densityKey, densityUnit, node, t
   const selectRef = useRef<HTMLSelectElement>(null);
   const restoringNameFocus = useRef(false);
   const { prefs } = usePrefs();
+  const densityUnit = kind === 'bulk' ? prefs.units.density : MATERIAL_UNITS[kind];
+  const densityLabel = (si: number) => {
+    const value = densityUnit === MATERIAL_UNITS[kind] ? si
+      : fmtFieldValue(siToUi('density', densityUnit, si), prefs.fieldPrecision);
+    return `${value} ${densityUnit}`;
+  };
   const { materials } = useUserMaterials();
   const [message, setMessageText] = useState('');
   const setMessage = (text: string, tier: NoteTier = 'caution') => { setMessageText(text); setMessageTier(tier); };
@@ -329,6 +336,23 @@ function MaterialSelect({ label, list, nameKey, densityKey, densityUnit, node, t
     ?? mine.find(m => groupValue('mine', m) === picked);
   const keepPicked = pickedMaterial !== undefined && pickedMaterial.name === named && pickedMaterial.density === foreignDensity;
   const inDesign = allDesign.filter(m => keepPicked || m.name !== named || m.density !== foreignDensity);
+  // A label is ambiguous only when it stands for two different stored densities.
+  const designLabelCounts = new Map<string, Set<number>>();
+  const materialOption = (name: string, si: number, shown?: string) => {
+    const caption = shown ?? displayName(name);
+    const density = densityLabel(si);
+    const labelKey = JSON.stringify([caption, density]);
+    designLabelCounts.set(labelKey, (designLabelCounts.get(labelKey) ?? new Set<number>()).add(si));
+    return { caption, density, labelKey, si };
+  };
+  const designOptions = inDesign.map(m => ({ m, ...materialOption(m.name, m.density) }));
+  const listOptions = list.map(m => ({ m, ...materialOption(m.name, m.density, m.displayName ?? m.name) }));
+  const mineOptions = mine.map(m => ({ m, ...materialOption(m.name, m.density) }));
+  const foreignOption = foreign !== null && !keepPicked && foreignDensity !== undefined
+    ? materialOption(foreign, foreignDensity) : null;
+  const optionDensity = ({ density, labelKey, si }: ReturnType<typeof materialOption>) => (
+    (designLabelCounts.get(labelKey)?.size ?? 0) > 1 ? `${density} · ${si} ${MATERIAL_UNITS[kind]}` : density
+  );
   const sourceLabel = foreignSource ?? "this part's material";
   const saveProblem = materialProblem({ kind, name: foreign, density: foreignDensity ?? NaN }, prefs.units);
   const saved = named ? mine.find(m => materialNameKey(m.name) === materialNameKey(named)) : undefined;
@@ -383,21 +407,21 @@ function MaterialSelect({ label, list, nameKey, densityKey, densityUnit, node, t
         <option value="">Custom</option>
         {foreign !== null && !keepPicked && (
           <option value={foreignValue!}>
-            {displayName(foreign)}{foreignDensity !== undefined ? ` (${foreignDensity} ${densityUnit})` : ''}
+            {displayName(foreign)}{foreignOption && ` (${optionDensity(foreignOption)})`}
             {` — ${sourceLabel}`}
           </option>
         )}
-        {list.map((m) => (
-          <option key={m.name} value={m.name}>{m.displayName ?? m.name} ({m.density} {densityUnit})</option>
+        {listOptions.map(option => (
+          <option key={option.m.name} value={option.m.name}>{option.caption} ({optionDensity(option)})</option>
         ))}
         {inDesign.length > 0 && <optgroup label="In this design">
-          {inDesign.map(m => <option key={JSON.stringify([m.name, m.density])} value={groupValue('design', m)}>
-            {displayName(m.name)} ({m.density} {densityUnit})
+          {designOptions.map(option => <option key={JSON.stringify([option.m.name, option.m.density])} value={groupValue('design', option.m)}>
+            {option.caption} ({optionDensity(option)})
           </option>)}
         </optgroup>}
         {mine.length > 0 && <optgroup label="My materials">
-          {mine.map(m => <option key={m.name} value={groupValue('mine', m)}>
-            {displayName(m.name)} ({m.density} {densityUnit})
+          {mineOptions.map(option => <option key={option.m.name} value={groupValue('mine', option.m)}>
+            {option.caption} ({optionDensity(option)})
           </option>)}
         </optgroup>}
       </select>
@@ -992,6 +1016,11 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   }, [tree, node]);
 
   const lengthSym = prefs.units.length;
+  const automaticShoulderEnds = useMemo(() => node.type === 'transition' && (
+    num(node, 'foreShoulderLength', 0) > 0 || num(node, 'aftShoulderLength', 0) > 0
+  ) && (
+    numOpt(node, 'foreRadius') === undefined || numOpt(node, 'aftRadius') === undefined
+  ) ? solidContextFor(tree, node) : null, [tree, node]);
   const lenToUi = (si: number) => Number(siToUi('length', lengthSym, si).toFixed(6));
   const lenFromUi = (ui: number) => uiToSi('length', lengthSym, ui);
   const massSym = prefs.units.mass;
@@ -1075,7 +1104,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
    * what you type is the kind of control people turn off and never turn on
    * again. A one-shot button says exactly what it did, leaves the value
    * editable, and matches what the panel already does elsewhere ("→ all" on
-   * finish, "Fit tab to motor tube", "🧭 Auto-align fin sets").
+   * finish, the fit-tab button, "🧭 Auto-align fin sets").
    *
    * Candidates include the inline stack and centered pods and boosters, in
    * the same angular frame as the rail and wake checks.
@@ -1277,6 +1306,39 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
     const wall = numOpt(node, 'thickness') ?? blankFor('thickness') ?? 0;
     const wallLabel = noticeQuantity('length', wall, prefs.units);
 
+    let shoulderNotice;
+    if (raw !== undefined && (f.key === 'shoulderRadius' || f.key === 'foreShoulderRadius' || f.key === 'aftShoulderRadius')
+      && num(node, f.key.replace('Radius', 'Length'), 0) > 0) {
+      const end = f.key === 'foreShoulderRadius' ? 'fore' : 'aft';
+      const prefix = f.key === 'shoulderRadius' ? '' : end;
+      // ComponentFactory clamps shoulders before attaching the part, when an
+      // automatic transition end still uses the default radius. The printable STL
+      // resolves the neighbours before applying its own clamp.
+      const flightLimit = node.type === 'nosecone' ? kernelNum(node, 'aftRadius') : displayTransitionEnds(node)[end];
+      const meshLimit = printableShoulderEndRadius(node, automaticShoulderEnds ?? {}, prefix);
+      const flightClamped = raw > flightLimit && !noticeEqual(raw, flightLimit);
+      const meshClamped = raw - meshLimit > MESH_CLAMP_TOLERANCE_M;
+      if (flightClamped || meshClamped) {
+        const size = asDiameter ? 'diameter' : 'radius';
+        const printedRadius = printableShoulderRadius(node, prefix, meshLimit);
+        shoulderNotice = <Note as="p" tier="caution" id={idFor(`${f.key}-shoulder-limit`)}>
+          {flightClamped && <>The simulation uses a {lengthFigure(flightLimit * geomFactor)} {size} to calculate this shoulder’s mass and balance.{' '}</>}
+          {printedRadius === undefined
+            ? <>The STL for printing export leaves out this shoulder.{' '}</>
+            : !meshClamped
+              ? <>The STL for printing export keeps the entered shoulder size.{' '}</>
+              : flightClamped && noticeEqual(printedRadius, flightLimit)
+              ? <>The STL for printing export uses the same limit.{' '}</>
+              : <>The STL for printing export limits the shoulder’s {size} to {lengthFigure(printedRadius * geomFactor)}.{' '}</>}
+          The design keeps the entered value. Check the actual shoulder and tube before building.
+        </Note>;
+      }
+    }
+    const describedBy = [
+      (emptyShoulder || f.help) && idFor(`${f.key}-hint`),
+      shoulderNotice && idFor(`${f.key}-shoulder-limit`),
+    ].filter(Boolean).join(' ') || undefined;
+
     const fieldLabel = (
       <div className="field-label-help"><label htmlFor={inputId}>
         {label}
@@ -1309,7 +1371,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         <NumField
           id={inputId}
           ariaLabel={fieldName}
-          describedBy={emptyShoulder || f.help ? idFor(`${f.key}-hint`) : undefined}
+          describedBy={describedBy}
           value={value}
           step={step}
           allowNegative={allowNegative}
@@ -1337,6 +1399,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           }}
         />
         {catalogueChip}
+        {shoulderNotice}
         {f.help && <p className="hint" id={idFor(`${f.key}-hint`)}>{f.help}</p>}
         {emptyShoulder && (
           <p className="hint" id={idFor(`${f.key}-hint`)}>
@@ -1872,7 +1935,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             return (
               <Fragment key={f.key}>
                 <MaterialSelect label="Material" list={BULK_MATERIALS}
-                  nameKey="materialName" densityKey="density" densityUnit="kg/m³"
+                  nameKey="materialName" densityKey="density"
                   node={node} tree={tree} onPatch={onPatch} foreignSource={materialSource('materialName', 'density')} />
                 {renderNumeric(f)}
               </Fragment>
@@ -1882,7 +1945,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             return (
               <Fragment key={f.key}>
                 <MaterialSelect label="Fillet material" list={BULK_MATERIALS}
-                  nameKey="filletMaterialName" densityKey="filletDensity" densityUnit="kg/m³"
+                  nameKey="filletMaterialName" densityKey="filletDensity"
                   foreignSource="from this design" node={filletNode} tree={tree}
                   onPatch={(patch) => onPatch({
                     ...(numOpt(node, 'filletDensity') === undefined ? { filletDensity: 680 } : {}),
@@ -1937,14 +2000,14 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         })}
         {(node.type === 'parachute' || node.type === 'streamer') && (
           <MaterialSelect label="Canopy material" list={SURFACE_MATERIALS}
-            nameKey="surfaceMaterialName" densityKey="surfaceDensity" densityUnit="kg/m²"
+            nameKey="surfaceMaterialName" densityKey="surfaceDensity"
             node={node} tree={tree} onPatch={onPatch} catalogue={materialMarker('surfaceDensity')}
             foreignSource={materialSource('surfaceMaterialName', 'surfaceDensity')} />
         )}
         {(node.type === 'parachute' || node.type === 'shockcord') && (
           <MaterialSelect label={node.type === 'parachute' ? 'Line material' : 'Cord material'}
             list={LINE_MATERIALS}
-            nameKey="lineMaterialName" densityKey="lineDensity" densityUnit="kg/m"
+            nameKey="lineMaterialName" densityKey="lineDensity"
             node={node} tree={tree} onPatch={onPatch} catalogue={materialMarker('lineDensity')}
             foreignSource={materialSource('lineMaterialName', 'lineDensity')} />
         )}
@@ -2090,7 +2153,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
 
       {(node.type === 'trapezoidfinset' || node.type === 'freeformfinset'
         || node.type === 'ellipticalfinset') && (() => {
-        // Tab depth to the motor tube, or the wall; a new tab 60 % of the root
+        // Tab depth to the fitted tube or the wall; a new tab 60 % of the root
         // chord (tree/fitHelpers.ts).
         const tab = tabFit;
         if (!tab) return null;
@@ -2098,12 +2161,12 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           <button
             className="file-btn"
             style={{ marginTop: 6 }}
-            title={tab.toMount
+            title={tab.toTube
               ? `Set the estimated tab depth for the fitted tube (${lenToUi(tab.depth)} ${lengthSym})`
               : `No reachable tube at the tab. Set tab depth to the body tube wall (${lenToUi(tab.depth)} ${lengthSym})`}
             onClick={() => onPatch(tab.patch)}
           >
-            Fit tab to motor tube
+            {tab.toMount ? 'Fit tab to motor tube' : tab.toTube ? 'Fit tab to inner tube' : 'Fit tab to body wall'}
           </button>
         );
       })()}

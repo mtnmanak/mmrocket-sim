@@ -28,6 +28,7 @@ import { noteField } from './noteField.js';
 const FORMULA_LEAD = /^[=+\-@\t\r]/;
 
 export const CSV_APOSTROPHE_HELP = "CSV text uses an apostrophe to protect spreadsheet formulas. For a literal apostrophe before =, @, + or -, double it (for example, ''@example).";
+export const CSV_DECIMAL_HELP = 'Use a decimal point for numbers in CSV files (for example, 1.5).';
 
 /** Targeted advice for a positive density written with one comma. The CSV still rejects the cell. */
 export function csvDensityCommaHint(raw: string): string | undefined {

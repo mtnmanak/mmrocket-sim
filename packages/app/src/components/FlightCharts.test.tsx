@@ -117,20 +117,27 @@ afterEach(() => {
 });
 
 describe('FlightCharts — the Flight plots block', () => {
-  it('S3b-g9 moves focus to Export layout when removing the selected layout', () => {
+  it('S3b-g9 / S3c-13 returns focus to Export layout after removing the selected layout', () => {
+    const recipe = { columns: [{ key: 'altitude', unit: 'm' }], events: {} };
     localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({
-      flightExportLayoutId: 'meters',
-      flightExportLayouts: [{ id: 'meters', name: 'Ascent', columns: [{ key: 'altitude', unit: 'm' }], events: {} }],
+      flightExportLayoutId: 'ascent',
+      flightExportLayouts: [{ id: 'ascent', name: 'Ascent', ...recipe }, { id: 'descent', name: 'Descent', ...recipe }],
     }));
     try {
       mount(() => Promise.resolve(fakeResult()));
       const select = host.querySelector<HTMLSelectElement>('[aria-label="Export layout"]')!;
-      expect(select.value).toBe('meters');
+      expect(select.value).toBe('ascent');
+      const valueOnFocus = vi.fn(() => select.value);
+      select.addEventListener('focus', valueOnFocus);
       const remove = labelled('Remove layout')!;
-      act(() => { remove.focus(); remove.click(); });
+      act(() => remove.focus());
+      expect(document.activeElement).toBe(remove);
+      act(() => remove.click());
+      expect([...select.options].map(o => o.value)).toEqual(['', 'descent']);
       expect(remove.isConnected).toBe(false);
       expect(select.value).toBe('');
       expect(document.activeElement).toBe(select);
+      expect(valueOnFocus).toHaveReturnedWith('');
     } finally { localStorage.clear(); }
   });
 

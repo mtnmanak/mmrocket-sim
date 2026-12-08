@@ -514,6 +514,7 @@ export function ScaleDialog({
                                   a native number input hides rejected text as empty (audit 2026-10-11, S3b-g2). */}
                               <span className="inline-numfield" style={{ display: 'inline-block', width: 90 }}>
                                 <NumField
+                                  step={niceStep(siToUi('motorDimensions', prefs.units.motorDimensions, 0.001))}
                                   min={siToUi('motorDimensions', prefs.units.motorDimensions, m.maxBoreMm !== null && m.maxBoreMm > 0 && m.maxBoreMm < 1 ? 0 : 0.001)}
                                   max={siToUi('motorDimensions', prefs.units.motorDimensions, mountBoreLimitMm(m) / 1000)}
                                   validate={value => goodBore(m, uiToSi('motorDimensions', prefs.units.motorDimensions, value) * 1000)}

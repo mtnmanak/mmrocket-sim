@@ -25,6 +25,32 @@ it('W3-r20 distinguishes oversized joints from shoulders that block needed cuts'
   expect(entry).toContain('shoulders or end faces that block the cuts needed to fit');
 });
 
+it('S3a-b11 limits the fin template to the three plate-fin types in both instructions and file glossary', () => {
+  const rendered = html();
+  const instructions = rendered.match(/<p>From [^<]*<strong>📐 Fin template \(1:1\)<\/strong> exports .*?<\/p>/s)?.[0];
+  expect.soft(instructions).toContain('a trapezoidal, elliptical or freeform fin set');
+  const glossary = rendered.match(/<tr>\s*<td>SVG<\/td>(.*?)<\/tr>/s)?.[1];
+  expect(glossary).toContain('on a trapezoidal, elliptical or freeform fin set');
+});
+
+it('S13a-11-9 quotes the current no-mass caption in the CG override glossary', () => {
+  const glossary = html().match(/<p id="glossary-mass-override-cg-override"[^>]*>(.*?)<\/p>/s)?.[1];
+  expect(glossary).toContain('<strong>CG not applied: no mass.</strong>');
+});
+
+it('W3-r19 names all three outcomes of the tab fit in the glossary', () => {
+  const glossary = html().match(/<p id="glossary-fin-tab-through-the-wall-tab"[^>]*>(.*?)<\/p>/s)?.[1];
+  expect(glossary).toContain('<strong>Fit tab to motor tube</strong>');
+  expect(glossary).toContain('<strong>Fit tab to inner tube</strong>');
+  expect(glossary).toContain('<strong>Fit tab to body wall</strong>');
+});
+
+it('S5-12 names the printable STL and the shoulder wall omission in the glossary', () => {
+  const glossary = html().match(/<p id="glossary-shoulder-coupler"[^>]*>(.*?)<\/p>/s)?.[1];
+  expect(glossary).toContain('<strong>STL for printing</strong> export');
+  expect(glossary).toContain('leaves out a shoulder and its cap if the shoulder has no usable wall');
+});
+
 it('S3c-5 limits the Fly readout to app flights in both the instructions and glossary', () => {
   const rendered = html();
   const instructions = rendered.match(/<p>On a phone the app opens on <strong>Fly<\/strong>.*?<\/p>/)?.[0];

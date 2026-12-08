@@ -47,10 +47,29 @@ it('S3c-b3 saves, reloads, recalls, renames and deletes a viewer layout with und
   expect(host.querySelector('option:last-child')!.textContent).toBe('Landing');
   act(() => Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Delete')!.focus());
   click('Delete'); expect(host.querySelectorAll('option')).toHaveLength(1);
-  expect(document.activeElement).toBe(host.querySelector('select'));
-  act(() => Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Undo delete')!.focus());
+  expect(document.activeElement).toBe(Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Undo delete'));
   click('Undo delete'); expect(host.querySelector('option:last-child')!.textContent).toBe('Landing');
   expect(document.activeElement).toBe(host.querySelector('select'));
+});
+it('W4I merge: Delete moves focus once, to Undo delete, and only when it held focus', () => {
+  render(); name('Coast'); click('Save current plots');
+  const choose = () => act(() => { const select = host.querySelector('select')!; select.value = select.options[1]!.value; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  choose();
+  const select = host.querySelector('select')!;
+  let chooserFocus = 0;
+  select.addEventListener('focus', () => { chooserFocus += 1; });
+  act(() => Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Delete')!.focus());
+  click('Delete');
+  expect(chooserFocus).toBe(0);
+  expect(document.activeElement).toBe(Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Undo delete'));
+  click('Undo delete');
+  choose();
+  const outside = document.createElement('button');
+  document.body.append(outside);
+  act(() => outside.focus());
+  click('Delete');
+  expect(document.activeElement).toBe(outside);
+  outside.remove();
 });
 it.each(['randomUUID', 'crypto'])('saves distinct layouts, reloads and applies them without %s', missing => {
   vi.stubGlobal('crypto', missing === 'crypto' ? undefined : { getRandomValues: crypto.getRandomValues.bind(crypto) });

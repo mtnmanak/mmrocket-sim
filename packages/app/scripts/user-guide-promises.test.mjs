@@ -93,7 +93,7 @@ describe('J10 guide promises match the supported conditions', () => {
   it('S13a-13-2 describes disconnected DXF regions and tab connections', () => {
     expect(paragraph('| **.dxf**')).toContain('one closed contour per disconnected region');
     expect(paragraph('| **.dxf**')).toContain('tab joins regions only where it touches them');
-    expect(paragraph('From any fin set')).toContain('one closed hairline cut contour per disconnected region');
+    expect(paragraph('From a trapezoidal, elliptical or freeform fin set')).toContain('one closed hairline cut contour per disconnected region');
   });
   it('S13a-13-3 includes the materials CSV round trip without an exhaustive count', () => {
     const csv = paragraph('| CSV |');

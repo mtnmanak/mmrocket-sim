@@ -664,6 +664,38 @@ describe('ScaleDialog', () => {
       expect((mountOf(applied!)['outerRadius'] as number) * 2).toBeCloseTo(0.0381 + 0.0032, 9);
     });
 
+    it.each([
+      { action: 'click', unit: 'in', step: 0.05, mmPerUnit: 25.4 },
+      { action: 'ArrowUp', unit: 'in', step: 0.05, mmPerUnit: 25.4 },
+      { action: 'ArrowUp', unit: 'mm', step: 1, mmPerUnit: 1 },
+    ])('S3b-g5 steps a 29 mm custom bore by $step $unit with $action', async ({ action, unit, step, mmPerUnit }) => {
+      localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { motorDimensions: unit } }));
+      const design = tree();
+      const body = findNode(design, 'b')!;
+      body['outerRadius'] = 0.014;
+      body['thickness'] = 0.0005;
+      const mount = findNode(design, 'm')!;
+      mount['outerRadius'] = 0.00775;
+      mount['thickness'] = 0.0005;
+      await render({}, design);
+      type(numberInputs()[0]!, '2');
+      pick(mountSelect(), 'custom');
+      const bore = customBore();
+      if (action === 'ArrowUp') {
+        act(() => bore.focus());
+        expect(document.activeElement).toBe(bore);
+      }
+      const before = Number(bore.value);
+      expect(before * mmPerUnit).toBeCloseTo(29, 1);
+      act(() => {
+        if (action === 'click') bore.closest('.numfield')!.querySelector('button')!.click();
+        else bore.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+      });
+      expect(Number(bore.value) - before).toBeCloseTo(step, 3);
+      act(() => applyButton().click());
+      expect(mountOf(applied!)['outerRadius']).toBeCloseTo((29 + step * mmPerUnit) / 2000 + 0.001, 6);
+    });
+
     it.each([9, 13, 18, 26, 36])('S3b-2 keeps an entered %i mm bore exact in the scale choices', async boreMm => {
       const scale = vi.spyOn(scaleModel, 'scaleRocket');
       try {

@@ -182,7 +182,7 @@ it('126 offers the other three mounts after a pick, loads once and undoes only t
   await open();
   expect(offer()).toBeNull();
   await pick();
-  expect(offer()?.textContent).toContain('other 3 mounts that fit');
+  expect(offer()?.textContent).toContain('other 3 mounts in this stage that fit');
   await click('Load into 3 mounts'); act(flush);
   expect(Object.keys(stored().mountMotors!)).toEqual(['1', '2', '3', '4']);
   for (const mm of Object.values(stored().mountMotors!)) expect(mm.spec).toEqual(picked.spec);
@@ -218,7 +218,7 @@ it('BH-3 passes the exact bore to the picker and retires an offer when fit chang
   await open(tree([mount('1', 0.038), mount('2', 0.0371), mount('3', 0.036576)]));
   expect(held.picks.get('cfg-mount-3-motor')!.mountDiameterMm).toBeCloseTo(36.576, 9);
   await pick();
-  expect(offer()?.textContent).toContain('other 1 mount that fits');
+  expect(offer()?.textContent).toContain('other 1 mount in this stage that fits');
   expect(offer()?.textContent).toContain('MMT 3 (too narrow');
   await act(async () => held.history!.setTree(updateNode(held.history!.tree, '2', { outerRadius: 0.036576 / 2 + 0.001 })));
   expect(offer()).toBeNull();

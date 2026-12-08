@@ -1,8 +1,7 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { MAX_FLIGHT_PLOTS, type SavedFlightPlot } from '../prefs/flightPlots.js';
 import { Note } from './Note.js';
-import { handoffFocus } from './useFocusHandoff.js';
 
 type Layout = Pick<SavedFlightPlot, 'panels' | 'comparison' | 'custom' | 'events'>;
 
@@ -18,6 +17,13 @@ export function SavedFlightPlots({ current, onApply }: { current: Layout; onAppl
   const [deleted, setDeleted] = useState<{ plot: SavedFlightPlot; index: number } | null>(null);
   const inputId = useId(), errorId = useId();
   const selector = useRef<HTMLSelectElement>(null);
+  const undoButton = useRef<HTMLButtonElement>(null);
+  // Delete hands its focus to Undo delete once the deletion commits, in one move.
+  const focusUndo = useRef(false);
+  useLayoutEffect(() => {
+    if (deleted && focusUndo.current) undoButton.current?.focus();
+    focusUndo.current = false;
+  }, [deleted]);
   const selected = plots.find(p => p.id === chosen);
   const write = (update: (latest: SavedFlightPlot[]) => SavedFlightPlot[] | string) => {
     const failure = editPrefs(stored => {
@@ -66,7 +72,7 @@ export function SavedFlightPlots({ current, onApply }: { current: Layout; onAppl
           removed.entry = { plot, index };
           return [...latest.slice(0, index), ...latest.slice(index + 1)];
         }) || !removed.entry) return;
-        handoffFocus(event.currentTarget, selector.current);
+        focusUndo.current = document.activeElement === event.currentTarget;
         setDeleted(removed.entry);
         setChosen(''); setName(''); setStatus(`Deleted ${removed.entry.plot.name}.`);
       }}>Delete</button>
@@ -94,7 +100,7 @@ export function SavedFlightPlots({ current, onApply }: { current: Layout; onAppl
     {/* Always mounted (audit 2026-09-22): an alert inserted with its text already in place is announced unreliably. */}
     <div className="saved-plots-alert" role="alert">{error && <Note as="p" tier="information" id={errorId}>{error}</Note>}</div>
     <p className="chart-comparison-note" role="status">{status || 'Save the series and comparison axes for use with any flight in this browser.'}</p>
-    {deleted && <button className="chart-btn" onClick={() => {
+    {deleted && <button ref={undoButton} className="chart-btn" onClick={() => {
       if (!write(latest => {
         if (latest.some(p => p.id === deleted.plot.id) || duplicateName(latest, deleted.plot.name) || latest.length >= MAX_FLIGHT_PLOTS) {
           return 'Cannot restore these plots while their name is in use or the list is full.';
