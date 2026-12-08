@@ -28,13 +28,13 @@ afterEach(async () => {
   for (const w of open.splice(0)) await w.happyDOM.close();
 });
 
-function boot(prepare?: (win: Window) => void): Window {
+function boot(prepare?: (win: Window) => void, enableJavaScriptEvaluation = true): Window {
   const win = new Window({
     url: 'https://mmrsim.example/',
     // The only code evaluated is this repo's own index.html, so happy-dom's
     // warning about running untrusted scripts in a VM context does not apply.
     settings: {
-      enableJavaScriptEvaluation: true,
+      enableJavaScriptEvaluation,
       disableJavaScriptFileLoading: true,
       suppressInsecureJavaScriptEnvironmentWarning: true,
     },
@@ -61,6 +61,13 @@ function failScript(win: Window, attrs: Record<string, string>): void {
 }
 
 describe('index.html — the startup-failure painter', () => {
+  it('tells the user how to open the app when JavaScript is disabled', () => {
+    const win = boot(undefined, false);
+    expect(win.document.querySelector('body > #root + noscript')?.textContent)
+      .toContain('MMRocket Sim needs JavaScript. Enable JavaScript for this site and reload the page.');
+    expect(win.document.getElementById('root')?.childElementCount).toBe(0);
+  });
+
   it('S6-4 runs an ES5 runtime gate before modern modules and carries its CSP hash', () => {
     const gate = html.match(/<script data-browser-gate>([\s\S]*?)<\/script>/);
     expect(gate).not.toBeNull();

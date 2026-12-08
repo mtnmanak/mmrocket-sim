@@ -42,8 +42,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import types from '../src/storedFlightTypes.json' with { type: 'json' };
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../../..');
@@ -65,7 +66,7 @@ async function storedFlight() {
     // The bundle reads reference.ork relative to its source; point it back at the repository.
     writeFileSync(out, readFileSync(out, 'utf8').replace(/new URL\("\.\.\/\.\.\/app\/src\/services\/__fixtures__\/reference\.ork",import\.meta\.url\)/,
       JSON.stringify(join(repo, 'packages/app/src/services/__fixtures__/reference.ork'))));
-    generator = await import(out);
+    generator = await import(pathToFileURL(out).href);
   }
   return generator;
 }
@@ -177,35 +178,44 @@ export async function smallestOldSpace(run, probe, mode, file, reps) {
   return { mib: high, failedAt: high - 1 >= low ? low : null };
 }
 
+function validateColumns(columns, shape, label) {
+  if (!Number.isSafeInteger(columns) || columns <= 0) throw new Error(`${label} must be a positive integer`);
+  if ((shape === 'samples' || shape === 'extension') && columns > types.length) {
+    throw new Error(`${label} must be at most ${types.length} for ${shape}`);
+  }
+}
+
 export function measureOptions(argv) {
-  const opt = (name, fallback) => {
-    const i = argv.indexOf(`--${name}`);
-    if (i < 0 && fallback !== undefined) return fallback;
-    if (i < 0 || argv[i + 1] === undefined || argv[i + 1].startsWith('--')) {
-      throw new Error(`--${name} requires a value`);
-    }
-    return argv[i + 1];
-  };
-  const trees = { baseline: resolve(opt('baseline')), changed: resolve(opt('changed', repo)) };
-  const points = opt('points', '1000,4000,16000,40000').split(',').map(Number);
-  const columns = Number(opt('columns', '52'));
-  const reps = Number(opt('reps', '3'));
-  const mode = opt('mode', 'import');
-  const shape = opt('shape', 'samples');
+  const flags = new Set(['--baseline', '--changed', '--points', '--columns', '--reps', '--mode', '--shape']);
+  const options = new Map();
+  for (let i = 0; i < argv.length; i += 2) {
+    const flag = argv[i], value = argv[i + 1];
+    if (!flags.has(flag)) throw new Error(`Unexpected measurement argument: ${flag}`);
+    if (value === undefined || value.startsWith('--')) throw new Error(`${flag} requires a value`);
+    if (!options.has(flag)) options.set(flag, value);
+  }
+  const baseline = options.get('--baseline');
+  if (baseline === undefined) throw new Error('--baseline requires a value');
+  const trees = { baseline: resolve(baseline), changed: resolve(options.get('--changed') ?? repo) };
+  const points = (options.get('--points') ?? '1000,4000,16000,40000').split(',').map(Number);
+  const columns = Number(options.get('--columns') ?? types.length);
+  const reps = Number(options.get('--reps') ?? '3');
+  const mode = options.get('--mode') ?? 'import';
+  const shape = options.get('--shape') ?? 'samples';
   if (!['import', 'fly'].includes(mode)) throw new Error('--mode must be import or fly');
   if (!['samples', 'extension', 'rows', 'attributes', 'text'].includes(shape)) throw new Error('--shape is invalid');
   const validInteger = value => Number.isSafeInteger(value) && value > 0;
   if (!validInteger(reps)) throw new Error('--reps must be a positive integer');
-  if (!validInteger(columns)) throw new Error('--columns must be a positive integer');
+  validateColumns(columns, shape, '--columns');
   if (!points.length || !points.every(validInteger)) throw new Error('--points must be a list of positive integers');
   return { trees, points, columns, reps, mode, shape };
 }
 
 export function generationOptions(rest) {
-  const points = Number(rest[0]), columns = Number(rest[1] ?? 52), shape = rest[3] ?? 'samples';
+  const points = Number(rest[0]), columns = Number(rest[1] ?? types.length), shape = rest[3] ?? 'samples';
   if (!Number.isSafeInteger(points) || points < 0 || !rest[0]?.trim()) throw new Error('gen points must be a nonnegative integer');
-  if (!Number.isSafeInteger(columns) || columns <= 0) throw new Error('gen columns must be a positive integer');
   if (!['samples', 'extension', 'rows', 'attributes', 'text'].includes(shape)) throw new Error('gen shape is invalid');
+  validateColumns(columns, shape, 'gen columns');
   return { points, columns, shape };
 }
 

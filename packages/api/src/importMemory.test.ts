@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { classifyRun, smallestOldSpace, PROBE, measureOptions, generationOptions, summarizeRuns, type MemoryRun } from '../scripts/import-memory.mjs';
 import { build } from 'esbuild';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { strFromU8, unzipSync } from 'fflate';
+import { keptShapeXml, storedFlightXml } from './storedFlight.testSupport.js';
+
+const script = fileURLToPath(new URL('../scripts/import-memory.mjs', import.meta.url));
+const dataUrl = (source: string) => 'data:text/javascript,' + encodeURIComponent(source);
 
 describe('import-memory CLI value options', () => {
   it.each([[], ['Infinity'], ['-1'], ['1.5'], ['1', '0'], ['1', 'Infinity'], ['1', '52', 'out', 'typo']])(
@@ -22,33 +27,95 @@ describe('import-memory CLI value options', () => {
   ])('rejects supplied invalid --%s %s', (name, value) => {
     expect(() => measureOptions(['--baseline', '.', `--${name}`, value])).toThrow(`--${name}`);
   });
+  it.each([
+    [['--mdoe', 'fly'], '--mdoe'],
+    [['--mode', 'fly', 'extra'], 'extra'],
+  ] as const)('rejects unexpected measurement arguments %j', (args, unexpected) => {
+    expect(() => measureOptions(['--baseline', '.', ...args])).toThrow(unexpected);
+  });
+  it.each(['samples', 'extension'])('limits %s columns to the declared datapoint types', shape => {
+    expect(generationOptions(['1', '52', 'out.ork', shape])).toMatchObject({ columns: 52, shape });
+    expect(measureOptions(['--baseline', '.', '--columns', '52', '--shape', shape])).toMatchObject({ columns: 52, shape });
+    expect(() => generationOptions(['1', '53', 'out.ork', shape])).toThrow(/columns.*52/);
+    expect(() => measureOptions(['--baseline', '.', '--columns', '53', '--shape', shape])).toThrow(/--columns.*52/);
+  });
+  it.each(['rows', 'attributes', 'text'] as const)('generates %s with 53 columns and an empty sample branch', shape => {
+    expect(generationOptions(['1', '53', 'out.ork', shape]).columns).toBe(53);
+    expect(measureOptions(['--baseline', '.', '--columns', '53', '--shape', shape]).columns).toBe(53);
+    const xml = keptShapeXml(shape, 10, 53);
+    expect(xml.match(/<databranch [^>]*\btypes="([^"]+)"/)?.[1]?.split(',')).toHaveLength(52);
+    expect(xml).not.toContain('<datapoint>');
+    expect(xml).toMatch(/<\/flightdata>\s+<x[ >]/);
+  });
+  it('preserves all columns in kept rows and uses them to fill the text budget', () => {
+    const rows = keptShapeXml('rows', 1, 53);
+    expect(rows.match(/<x>([^<]+)<\/x>/)?.[1]?.split(',')).toHaveLength(53);
+    const points = 512;
+    const text = (columns: number) => [...keptShapeXml('text', points, columns).matchAll(/<x>([^<]*)<\/x>/g)]
+      .map(match => match[1]).join('');
+    expect(text(53)).toHaveLength(points);
+    expect(text(53)).not.toBe(text(52));
+  });
+  it('rejects an oversized sample branch in storedFlightXml', () => {
+    expect(() => storedFlightXml({ simulations: [{ points: 1 }] }, 53)).toThrow(RangeError);
+  });
+  it.each(['samples', 'extension'] as const)('rejects an oversized %s branch in keptShapeXml', shape => {
+    expect(() => keptShapeXml(shape, 1, 53)).toThrow(RangeError);
+  });
   it('reports the failing repetition after a success', () => {
     expect(summarizeRuns([
       { ok: true, kind: 'ok', status: 200 },
       { ok: false, kind: 'failed', status: 'crashed', error: 'timed out after 600 s' },
     ])).toMatchObject({ outcome: 'crashed', refusal: 'timed out after 600 s', kind: 'failed', maxRssMiB: null });
   });
-  for (const name of ['baseline', 'changed', 'points', 'columns', 'reps', 'mode', 'shape']) {
-    it.each(['', '--other'])(`rejects --${name} without a value before doing any work (%j)`, next => {
-      // Block writes and external work rather than creating scratch files or probes.
-      const preload = `import fs from 'node:fs';
-        import cp from 'node:child_process';
-        import { syncBuiltinESMExports } from 'node:module';
-        const blocked = () => { throw new Error('unexpected side effect'); };
-        fs.mkdtempSync = fs.writeFileSync = fs.rmSync = cp.spawnSync = blocked;
-        globalThis.fetch = blocked;
-        syncBuiltinESMExports();`;
-      const script = fileURLToPath(new URL('../scripts/import-memory.mjs', import.meta.url));
-      const args = name === 'baseline' ? [] : ['--baseline', '.'];
-      const child = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload),
-        script, 'measure', ...args, `--${name}`, ...(next ? [next] : [])], { encoding: 'utf8', timeout: 10_000 });
-      expect(child.error).toBeUndefined();
-      expect(child.status).toBe(1);
-      expect(child.stderr).toContain(`--${name} requires a value`);
-      expect(child.stderr).not.toContain('unexpected side effect');
-      expect(child.stdout).toBe('');
-    });
-  }
+  const missingValues = ['baseline', 'changed', 'points', 'columns', 'reps', 'mode', 'shape'].flatMap(name =>
+    [[], ['--other']].map(next => ({
+      args: [...(name === 'baseline' ? [] : ['--baseline', '.']), `--${name}`, ...next],
+      diagnostic: `--${name} requires a value`,
+    })));
+  it.each([
+    ...missingValues,
+    { args: ['--baseline', '.', '--mdoe', 'fly'], diagnostic: 'Unexpected measurement argument: --mdoe' },
+    { args: ['--baseline', '.', '--mode', 'fly', 'extra'], diagnostic: 'Unexpected measurement argument: extra' },
+  ])('reports $diagnostic before doing any work ($args)', ({ args, diagnostic }) => {
+    // Block writes and external work rather than creating scratch files or probes.
+    const preload = `import fs from 'node:fs';
+      import cp from 'node:child_process';
+      import { syncBuiltinESMExports } from 'node:module';
+      const blocked = () => { throw new Error('unexpected side effect'); };
+      fs.mkdtempSync = fs.writeFileSync = fs.rmSync = cp.spawnSync = blocked;
+      globalThis.fetch = blocked;
+      syncBuiltinESMExports();`;
+    const child = spawnSync(process.execPath, ['--import', dataUrl(preload), script, 'measure', ...args],
+      { encoding: 'utf8', timeout: 10_000 });
+    expect(child.error).toBeUndefined();
+    expect(child.status).toBe(1);
+    expect(child.stderr).not.toContain('unexpected side effect');
+    expect(child.stderr).toContain(diagnostic);
+    expect(child.stdout).toBe('');
+  });
+});
+
+it('loads the generator bundle and writes one datapoint with all 52 declared types', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'api-gen-test-'));
+  const outfile = join(scratch, 'generated.ork');
+  // Check the actual specifier, including on POSIX where an absolute path would also load.
+  const loader = dataUrl(`export function resolve(specifier, context, nextResolve) {
+    if (specifier.endsWith('/generator.mjs') || specifier.endsWith('\\\\generator.mjs')) {
+      if (!specifier.startsWith('file:')) throw new Error('Generator must be imported by file URL');
+    }
+    return nextResolve(specifier, context);
+  }`);
+  const preload = dataUrl(`import { register } from 'node:module'; register(${JSON.stringify(loader)});`);
+  try {
+    const child = spawnSync(process.execPath, ['--import', preload, script, 'gen', '1', '52', outfile],
+      { encoding: 'utf8', timeout: 10_000 });
+    expect(child.error).toBeUndefined();
+    expect(child.status, child.stderr).toBe(0);
+    const xml = strFromU8(unzipSync(new Uint8Array(readFileSync(outfile)))['rocket.ork']!);
+    expect(xml.match(/<databranch [^>]*\btypes="([^"]+)"/)?.[1]?.split(',')).toHaveLength(52);
+    expect(xml.match(/<datapoint>([^<]+)<\/datapoint>/)?.[1]?.split(',')).toHaveLength(52);
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
 });
 
 it('the real fly probe reaches a flight result with local synthetic credentials', async () => {

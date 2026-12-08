@@ -67,6 +67,48 @@ function lint(code, rules) {
 const GLOBALS = ['no-restricted-globals'];
 const READER = ['no-restricted-syntax'];
 
+const BUILTIN_RULES = ['no-restricted-imports', 'no-restricted-syntax'];
+const BUILTIN_IMPORTS = [
+  "import { readFile } from 'node:fs/promises';",
+  "export { readFileSync } from 'fs';",
+  "void import('node:fs');",
+  "void import('fs/promises');",
+  "void import('path');",
+  "void import('./browser.js');",
+  'void import(`node:fs/promises`);',
+  'void import(`fs/promises`);',
+  'void import(`node\\u003afs`);',
+  'void import(`./browser.js`);',
+  'void import(`./${moduleName}.js`);',
+].join('\n');
+
+it.each([
+  'packages/api/src/index.ts',
+  'packages/engine/src/index.ts',
+  'packages/app/src/App.tsx',
+  'packages/app/src/services/simulateFile.ts',
+  'packages/app/src/headless/index.ts',
+  'packages/app/src/services/xmlParseJs.setup.ts',
+  'packages/app/src/releaseLinks.mjs',
+])('refuses Node builtins in shipped source (%s)', async file => {
+  expect(lint(BUILTIN_IMPORTS, await rulesFor(file, BUILTIN_RULES))).toEqual([
+    'no-restricted-imports@1', 'no-restricted-imports@2',
+    'no-restricted-syntax@3', 'no-restricted-syntax@4', 'no-restricted-syntax@5',
+    'no-restricted-syntax@7', 'no-restricted-syntax@8', 'no-restricted-syntax@9',
+  ]);
+});
+
+it.each([
+  'packages/api/src/importMemory.test.ts',
+  'packages/api/src/storedFlight.testSupport.ts',
+  'packages/engine/src/hybridAero.test.ts',
+  'packages/engine/src/fixture.testSupport.ts',
+  'packages/app/src/startupFailure.test.ts',
+  'packages/app/src/services/rocksimCorpusPath.testSupport.mjs',
+])('permits Node builtins in tests and fixtures (%s)', async file => {
+  expect(lint(BUILTIN_IMPORTS, await rulesFor(file, BUILTIN_RULES))).toEqual([]);
+});
+
 it('protocol scripts have service-worker globals and still refuse DOM and Node globals', async () => {
   const [result] = await eslint.lintText(`
     self.addEventListener('install', event => event.waitUntil(Promise.resolve()));
