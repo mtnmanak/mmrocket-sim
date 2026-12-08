@@ -379,6 +379,8 @@ export function runHasCaution(run: Pick<SimRun, 'simWarnings' | 'comments' | 'co
     || commentsOf(run).some(comment => comment.level === 'caution');
 }
 
+export const SHARED_RECOVERY_NAME = 'shared device name';
+
 /** One recovery-device deployment (dual deploy: drogue + main = two rows). */
 export interface DeploymentReport {
   /** N027: inferred from flown opening groups, not a hardware strength rating. */
@@ -444,6 +446,8 @@ export interface DeploymentReport {
    * so the two together show the vent doing its work rather than hiding it.
    */
   cd: number | null;
+  /** A legacy event without a component ID matched more than one device. */
+  cdUnavailableReason?: 'shared-name';
   cdNominal: number | null;
   /**
    * True when no coefficient was typed and the flight ran the kernel's
@@ -1774,7 +1778,7 @@ function extractDeployments(
   groundHit: number | null,
   /** The GROUND_HIT event's TIME. See tSettled below for why it is not the last sample. */
   tGroundHit: number | null,
-  recoveryFor: (event: FlightEvent) => FlownRecoveryDevice | undefined,
+  recoveryFor: (event: FlightEvent) => FlownRecoveryDevice | 'shared-name' | undefined,
 ): DeploymentReport[] {
   // A charge that fires at or after the ground hit opened nothing in flight: it made
   // a row reading 0 m/s and, as the LAST deployment, took the landing descent
@@ -1851,7 +1855,8 @@ function extractDeployments(
       ? (groundHit !== null && Number.isFinite(groundHit) ? groundHit : null)
       : at(series.time, series.velocity, tSettled);
     const groundSpeed = groundSpeedRaw === null ? null : Math.abs(groundSpeedRaw);
-    const f = recoveryFor(ev);
+    const match = recoveryFor(ev);
+    const f = match === 'shared-name' ? undefined : match;
     return {
       device,
       ...(ev.sourceId ? { sourceId: ev.sourceId } : {}),
@@ -1864,6 +1869,7 @@ function extractDeployments(
       isLanding,
       role: isLanding ? 'main' : 'drogue',
       cd: f?.cd ?? null,
+      ...(match === 'shared-name' ? { cdUnavailableReason: match } : {}),
       cdNominal: f?.cdNominal ?? null,
       cdAutomatic: f?.cdAutomatic ?? false,
       diameter: f?.diameter ?? null,
@@ -2291,10 +2297,10 @@ export function buildSimRun(input: {
   // altitude). Descent rate under a device = velocity just before the NEXT
   // deployment; the last device's descent rate is the landing rate.
   const recoveryByComponent = new Map<string, FlownRecoveryDevice>();
-  const recoveryByName = new Map<string, FlownRecoveryDevice | undefined>();
+  const recoveryByName = new Map<string, FlownRecoveryDevice | 'shared-name'>();
   for (const device of flownRecovery ?? []) {
     if (device.id) recoveryByComponent.set(device.id, device);
-    recoveryByName.set(device.name, recoveryByName.has(device.name) ? undefined : device);
+    recoveryByName.set(device.name, recoveryByName.has(device.name) ? 'shared-name' : device);
   }
   const recoveryFor = (event: FlightEvent) => event.sourceId ? recoveryByComponent.get(event.sourceId)
     : event.source ? recoveryByName.get(event.source) : undefined;

@@ -85,6 +85,13 @@ it('S4a-b6 labels the automatic streamer coefficient in a printed deployment', (
   expect(body.textContent).toContain('Cd 0.09 (auto)');
 });
 
+it('explains why the printed deployment cannot give a Cd for a shared name', () => {
+  const body = doc(designPrintHtml({ ...input, run: { ...run, deployments: [
+    { ...run.deployments![0]!, cd: null, cdUnavailableReason: 'shared-name' },
+  ] } }));
+  expect(body.textContent).toContain('Cd unavailable (shared device name)');
+});
+
 it.each([
   [{ batch: true, batchLoadoutUnavailable: true }, 'Per-mount delays unavailable'],
   [{ completeMotorCount: true }, 'Delay unavailable'],

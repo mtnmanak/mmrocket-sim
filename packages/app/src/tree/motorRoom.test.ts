@@ -60,6 +60,75 @@ const treeWith = (mountChildren: Record<string, unknown>[], mountExtra: Record<s
 } as unknown as RocketTree);
 
 describe('estimateMotorRoom', () => {
+  it('W3-r2 checks the loaded case through the exposed tube and stops at the tighter ring', () => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', id: 'b1', length: 0.2, outerRadius: 0.03, children: [
+        { type: 'innertube', id: 'mt', length: 0.2, outerRadius: 0.0203, thickness: 0.001,
+          motorOverhang: 0.02, position: { method: 'bottom', offset: 0 } },
+      ] },
+      { type: 'bodytube', id: 'aft', length: 0.02, outerRadius: 0.02005, thickness: 0.001, children: [
+        { type: 'centeringring', id: 'ring', name: 'Ring', holedBulkhead: true,
+          innerRadius: 0.0178, outerRadius: 0.01905, length: 0.00127,
+          position: { method: 'bottom', offset: -0.0083 } },
+      ] },
+    ] }] };
+    expect(measureMotorRoom(t, 'mt')).toMatchObject({ lengthM: 0 });
+    const motor = balanceMotor();
+    motor.spec.diameter = 0.038;
+    motor.spec.length = 0.1;
+    expect(measureMotorRoom(t, 'mt', motor.spec.diameter)).toMatchObject({
+      lengthM: expect.closeTo(0.0083, 10), limitedBy: 'Ring',
+    });
+    expect(motorFitWarnings(t, [['mt', motor]])).toContainEqual(expect.objectContaining({
+      motorFit: { kind: 'estimated-room', actualM: 0.1, limitM: expect.closeTo(0.0083, 10) },
+    }));
+  });
+
+  it.each([
+    { name: 'straddles the aft rim', offset: -0.00027, aperture: 0.03805 },
+    { name: 'starts at the aft rim', offset: 0, aperture: 0.0383 },
+  ])('W3-r2 uses the loaded case for a ring that $name', ({ offset, aperture }) => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', id: 'b1', length: 0.3, outerRadius: 0.03, children: [
+        { type: 'innertube', id: 'mt', length: 0.2, outerRadius: 0.0203, thickness: 0.001,
+          motorOverhang: 0.02, position: { method: 'top', offset: 0.1 } },
+      ] },
+      { type: 'bodytube', id: 'aft', length: 0.03, outerRadius: 0.021, thickness: 0.001, children: [
+        { type: 'centeringring', id: 'ring', name: 'Ring', holedBulkhead: true, innerRadius: aperture / 2,
+          outerRadius: 0.02, length: 0.00127, position: { method: 'top', offset } },
+      ] },
+    ] }] };
+    expect(measureMotorRoom(t, 'mt')).toMatchObject({ limitedBy: 'Ring' });
+    expect(measureMotorRoom(t, 'mt', 0.038)?.lengthM).toBeCloseTo(0.32, 10);
+  });
+
+  it('W3-r2 treats an engine block face at the aft rim as flush within station tolerance', () => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', id: 'b1', length: 0.3, outerRadius: 0.03, children: [
+        { type: 'innertube', id: 'mt', length: 0.2, outerRadius: 0.0203, thickness: 0.001,
+          motorOverhang: 0.02, position: { method: 'top', offset: 0.1 } },
+        { type: 'engineblock', id: 'block', name: 'Block', length: 0.00127, outerRadius: 0.02,
+          thickness: 0.00085, position: { method: 'bottom', offset: 0 } },
+      ] },
+    ] }] };
+    expect(measureMotorRoom(t, 'mt')).toMatchObject({ limitedBy: 'Block' });
+    expect(measureMotorRoom(t, 'mt', 0.038)?.lengthM).toBeCloseTo(0.32, 10);
+  });
+
+  it('W3-r2 uses the loaded case in an exposed shoulder with a 38.3 mm bore', () => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', id: 'b1', length: 0.3, outerRadius: 0.03, children: [
+        { type: 'innertube', id: 'mt', length: 0.2, outerRadius: 0.0203, thickness: 0.001,
+          motorOverhang: 0.02, position: { method: 'bottom', offset: 0 } },
+      ] },
+      { type: 'bodytube', id: 'aft', length: 0.03, outerRadius: 0.023, thickness: 0.001 },
+      { type: 'transition', id: 'tail', name: 'Reducer', length: 0.1, foreRadius: 0.023, aftRadius: 0.018,
+        thickness: 0.001, foreShoulderLength: 0.02, foreShoulderRadius: 0.02015, foreShoulderThickness: 0.001 },
+    ] }] };
+    expect(measureMotorRoom(t, 'mt')).toMatchObject({ lengthM: 0, limitedBy: 'Reducer' });
+    expect(measureMotorRoom(t, 'mt', 0.038)?.lengthM).toBeCloseTo(0.32, 10);
+  });
+
   it.each([
     { overhang: 0.04, start: 0.610, length: 0.010, room: 0.020, stop: 'Near' },
     { overhang: 0.04, start: 0.635, length: 0.010, room: 0, stop: 'Near' },

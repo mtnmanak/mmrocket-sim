@@ -251,7 +251,7 @@ export function estimateMotorRoom(tree: RocketTree, mountId: string): MotorRoom 
 }
 
 /** Fit advisories need to distinguish a known zero clearance from an unavailable estimate. */
-export function measureMotorRoom(tree: RocketTree, mountId: string): MotorRoom | null {
+export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiameterM?: number): MotorRoom | null {
   tree = resolveTransitionRadii(tree);
   const mount = findNode(tree, mountId);
   if (!mount) return null;
@@ -303,16 +303,20 @@ export function measureMotorRoom(tree: RocketTree, mountId: string): MotorRoom |
   // so there is no room to estimate. Measured anyway, a section of radius 0
   // slipped past a bulkhead on the axis and the room ran on to the nose cone.
   if (!(motor.r > 0)) return null;
-  const reach = Math.max(...motor.centres.map(m => Math.hypot(m.y, m.z) + motor.r));
+  const exposedMotor = loadedDiameterM !== undefined && Number.isFinite(loadedDiameterM) && loadedDiameterM > 0
+    ? { ...motor, r: loadedDiameterM / 2 } : motor;
+  const offset = Math.max(...motor.centres.map(m => Math.hypot(m.y, m.z)));
+  const reach = offset + motor.r;
+  const exposedReach = offset + exposedMotor.r;
 
   // The mount protects the case along its own length. There can be exposed
   // stock both forward of the mount and between its aft end and the motor seat.
   const exposedContact = (fore: number, aft: number, boreAt?: (station: number) => number) =>
-    shellStop(Math.max(fore, mountAft), Math.min(aft, motorAft), reach, boreAt);
+    shellStop(Math.max(fore, mountAft), Math.min(aft, motorAft), exposedReach, boreAt);
   const forwardContact = (fore: number, aft: number, boreAt?: (station: number) => number) =>
     shellStop(fore, Math.min(aft, mine.start), reach, boreAt);
-  const solidShellContact = (fore: number, aft: number) =>
-    Math.max(exposedContact(fore, aft), forwardContact(fore, aft));
+  const shellContact = (fore: number, aft: number, boreAt?: (station: number) => number) =>
+    Math.max(exposedContact(fore, aft, boreAt), forwardContact(fore, aft, boreAt));
 
   for (const { start, end, node } of stations.values()) {
     if (node.id === mountId || !frame.has(node.id)) continue;
@@ -361,20 +365,19 @@ export function measureMotorRoom(tree: RocketTree, mountId: string): MotorRoom |
         const thickness = Math.max(0, num(node, `${key}Thickness`, 0));
         const fore = side === 'aft' ? end : start - length;
         const aft = fore + length;
-        if (radius - thickness + RADIAL_TOLERANCE_M < reach) {
-          contact = Math.max(contact, solidShellContact(fore, aft));
-        } else if (node[`${key}Capped`] === true) {
+        contact = Math.max(contact, shellContact(fore, aft, () => radius - thickness));
+        if (node[`${key}Capped`] === true) {
           // A cap closes the free end of its shoulder.
           const cap = Math.min(length, Math.max(thickness, 2 * STATION_TOLERANCE_M));
           const capFore = side === 'aft' ? aft - cap : fore;
           const capAft = side === 'aft' ? aft : fore + cap;
-          contact = Math.max(contact, solidShellContact(capFore, capAft));
+          contact = Math.max(contact, shellContact(capFore, capAft));
         }
       }
     } else if (node.type === 'bodytube') {
-      if (node['filled'] !== true && kernelNum(node, 'outerRadius') - kernelNum(node, 'thickness') + RADIAL_TOLERANCE_M >= reach) continue;
-      contact = solidShellContact(start, end);
-    } else if ((bulkhead || node.type === 'engineblock') && inTheWay(tree, mount, node, motor)) {
+      const bore = kernelNum(node, 'outerRadius') - kernelNum(node, 'thickness');
+      contact = shellContact(start, end, node['filled'] === true ? undefined : () => bore);
+    } else if (bulkhead || node.type === 'engineblock') {
       contact = -Infinity;
       // The station map holds instance zero. Preserve the flush bulkhead
       // convention at the tube's aft rim while checking each real obstruction
@@ -387,6 +390,9 @@ export function measureMotorRoom(tree: RocketTree, mountId: string): MotorRoom |
         const flushBulkhead = bulkhead && face >= mountAft - STATION_TOLERANCE_M && face <= mountAft + STATION_TOLERANCE_M
           && motorAft >= mountAft - STATION_TOLERANCE_M;
         if (flushBulkhead || start + shift >= motorAft - STATION_TOLERANCE_M) continue;
+        // The aft face meets the case first, even on a plate straddling the rim.
+        const section = face >= mountAft - STATION_TOLERANCE_M ? exposedMotor : motor;
+        if (!inTheWay(tree, mount, node, section)) continue;
         contact = Math.max(contact, face);
       }
     } else {

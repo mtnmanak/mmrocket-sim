@@ -28,13 +28,19 @@
  * physics: a taper only inserts if it converges in the insertion direction.
  */
 import type { ComponentNode } from '@online-openrocket/engine';
-import { INITIAL_UNITS, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
+import { fmtSi, INITIAL_UNITS, noticeComparison, noticeQuantity, uiToSi, type UnitSelection } from '../prefs/units.js';
 import {
   collapseLoop, componentLoop, hasPrintableRevolvedVolume, NO_PRINTABLE_VOLUME_NOTE, revolvedVolume, type SolidContext,
 } from './solidMesh.js';
 export { revolvedVolume } from './solidMesh.js';
 
 const EPS = 1e-9;
+
+/** Keep the certified degree value available for reproducing a tight fit. */
+export function printAngle(degrees: number, units: UnitSelection): string {
+  const exact = `${degrees}°`;
+  return units.angle === 'rad' ? `${fmtSi('angle', 'rad', uiToSi('angle', '°', degrees), 9)} rad (${exact})` : exact;
+}
 
 /**
  * A printer's usable build volume, in METERS (SI, like everything upstream of
@@ -77,7 +83,7 @@ export interface SplitPlan {
   /** set only when the one-piece fit needed the lean */
   leanUsed?: boolean;
   /**
-   * Whole degrees off vertical the certified lean actually uses. It is NOT a
+   * Degrees off vertical the certified lean actually uses. It is NOT a
    * constant: see MAX_LEAN. Set only alongside leanUsed, and the UI must quote
    * this rather than assume 30 — telling a builder "leaned 30°" when the plan
    * leaned 18 is the same class of lie the constant was.
@@ -312,9 +318,9 @@ export function planAxialSplit(
         return {
           fits: true, cuts: [], segments: 1, tallestPrint: h, leanUsed: true, leanDeg,
           bedRotationDeg: bedDeg,
-          reason: `Fits in one piece leaned ${leanDeg}° off vertical (${dim(h, true)} tall)${bedDeg > 0 ? `, with the footprint rotated ${bedDeg}° on the bed` : ''} — its `
-            + `steepest wall is ${Math.round((slope * 180) / Math.PI)}° off axis, so nothing `
-            + 'overhangs past 45°, and there is no joint to glue.',
+          reason: `Fits in one piece leaned ${printAngle(leanDeg, units)} off vertical (${dim(h, true)} tall)${bedDeg > 0 ? `, with the footprint rotated ${printAngle(bedDeg, units)} on the bed` : ''} — its `
+            + `steepest wall is ${printAngle(Math.round((slope * 180) / Math.PI), units)} off axis, so nothing `
+            + `overhangs past ${printAngle(45, units)}, and there is no joint to glue.`,
         };
       }
     }
@@ -920,13 +926,17 @@ export function splitComponent(
       label: first.label, wholeVolume, loops: [] };
   }
   const plan = planAxialSplit(total, maxRadius, printer, maxOuterSlope(first.loop, first.bodySpan), units);
-  if (plan.fits || plan.segments < 2) {
-    return { plan, label: first.label, wholeVolume, loops: [] };
-  }
+  if (plan.fits) return { plan, label: first.label, wholeVolume, loops: [] };
 
   const u = usableBox(printer);
   const spigot = printer.spigot ?? spigotLengthFor(2 * maxRadius);
-  const span = u.z - spigot;
+  // The joint builder can shorten the nominal spigot. Try the original
+  // placement first, then use the minimum allowance and measure the result.
+  const minimum = Math.min(spigot, MIN_SPIGOT);
+  const shortestPlan = minimum === spigot ? plan
+    : planAxialSplit(total, maxRadius, { ...printer, spigot: minimum, lean: false }, 0, units);
+  if (shortestPlan.segments < 2) return { plan, label: first.label, wholeVolume, loops: [] };
+  const spans = [...new Set([u.z - spigot, u.z - minimum])];
   const clearance = Math.max(printer.clearance ?? DEFAULT_CLEARANCE, 0);
   // The shortest piece a joint can be built on: MIN_SPIGOT of plug, plus the
   // lead-in ramp the piece's own aft joint cuts out of the same bore (D4).
@@ -951,49 +961,115 @@ export function splitComponent(
   }
 
   const cap = printer.maxSegments ?? DEFAULT_MAX_SEGMENTS;
-  let cuts: number[] | null = null;
-  let loops: ComponentSplit['loops'] = [];
+  type CutRejection = 'joint' | 'height';
+  type CutFit = { cuts: number[]; loops: ComponentSplit['loops']; tallestPrint: number };
+  let fit: CutFit | undefined;
+  let heightRejected = false;
+  let windowRejected = false;
   let jointFailure: string | undefined;
   let solidWindows: [number, number][] | undefined;
-  let n = plan.segments;
-  for (; n <= cap; n++) {
-    const tried = new Set<string>();
-    for (const placement of [null, 1, 0, 0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875, 'solid'] as const) {
-      const candidate = placement === 'solid'
-        ? placeCuts(x0, x1, lo, hi, n, span, u.z, minPiece, null,
-          solidWindows ??= solidJointWindows(first.loop, b0, b1, socketAllowance, clearance))
-        : placeCuts(x0, x1, lo, hi, n, span, u.z, minPiece, placement);
-      if (!candidate) continue;
-      const key = candidate.join(',');
-      if (tried.has(key)) continue;
-      tried.add(key);
-      const exact = componentLoop(node, ctx, candidate) ?? first;
-      try {
-        loops = splitBodyLoop(exact.loop, candidate, {
-          clearance: printer.clearance ?? DEFAULT_CLEARANCE,
-          spigot: printer.spigot,
-          bodySpan: exact.bodySpan,
-          wall: exact.wall,
-        }, units);
-        cuts = candidate;
-        break;
-      } catch (err) {
-        if (!(err instanceof SplitError)) {
-          return { plan: { fits: false, cuts: [], segments: 0, tallestPrint: plan.tallestPrint, reason: String(err) },
-            label: first.label, wholeVolume, loops: [] };
-        }
-        jointFailure ??= err.message;
-      }
+  const placements = [null, 1, 0, 0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875, 'solid'] as const;
+  const attempts = spans.flatMap(span => placements.map(placement => ({ span, placement })));
+  let n = shortestPlan.segments;
+  const tryCuts = (candidate: number[]): CutFit | CutRejection => {
+    const exact = componentLoop(node, ctx, candidate) ?? first;
+    let loops: ComponentSplit['loops'];
+    try {
+      loops = splitBodyLoop(exact.loop, candidate, {
+        clearance: printer.clearance ?? DEFAULT_CLEARANCE,
+        spigot: printer.spigot,
+        bodySpan: exact.bodySpan,
+        wall: exact.wall,
+      }, units);
+    } catch (err) {
+      if (!(err instanceof SplitError)) throw err;
+      jointFailure ??= err.message;
+      return 'joint';
     }
-    if (cuts) break;
+    const height = Math.max(...loops.map(loop => {
+      const [fore, aft] = extentOf(loop);
+      return aft - fore;
+    }));
+    if (height > u.z + EPS) {
+      heightRejected = true;
+      return 'height';
+    }
+    return { cuts: candidate, loops, tallestPrint: height };
+  };
+  try {
+    for (; n <= cap; n++) {
+      const tried = new Set<string>();
+      const rejected: { cuts: number[]; reason: CutRejection }[] = [];
+      for (const { span, placement } of attempts) {
+        const candidate = placement === 'solid'
+          ? placeCuts(x0, x1, lo, hi, n, span, u.z, minPiece, null,
+            solidWindows ??= solidJointWindows(first.loop, b0, b1, socketAllowance, clearance))
+          : placeCuts(x0, x1, lo, hi, n, span, u.z, minPiece, placement);
+        if (!candidate) {
+          // Attribute a refusal to the cut window only if the same attempt could
+          // place cuts with joint spacing alone, before checking the body ends.
+          if (!windowRejected && placement !== 'solid') {
+            windowRejected = placeCuts(x0, x1, x0 + minPiece, x1 - minPiece, n, span, u.z, minPiece, placement) !== null;
+          }
+          continue;
+        }
+        const key = candidate.join(',');
+        if (tried.has(key)) continue;
+        tried.add(key);
+        const result = tryCuts(candidate);
+        if (typeof result !== 'string') {
+          fit = result;
+          break;
+        }
+        rejected.push({ cuts: candidate, reason: result });
+      }
+      if (fit) break;
+
+      // A cut can acquire enough material for its joint before the resulting
+      // piece grows too tall. Refine adjacent mixed rejections before adding a
+      // piece. Interpolating the cuts preserves their window and spacing bounds.
+      rejected.sort((a, b) => a.cuts[0]! - b.cuts[0]!);
+      for (let i = 1; !fit && i < rejected.length; i++) {
+        const left = rejected[i - 1]!, right = rejected[i]!;
+        if (left.reason === right.reason) continue;
+        let joint = left.reason === 'joint' ? left.cuts : right.cuts;
+        let height = left.reason === 'height' ? left.cuts : right.cuts;
+        for (let step = 0; step < 8; step++) {
+          const candidate = joint.map((cut, j) => (cut + height[j]!) / 2);
+          const result = tryCuts(candidate);
+          if (result === 'joint') joint = candidate;
+          else if (result === 'height') height = candidate;
+          else {
+            fit = result;
+            break;
+          }
+        }
+      }
+      if (fit) break;
+    }
+  } catch (err) {
+    return { plan: { fits: false, cuts: [], segments: 0, tallestPrint: plan.tallestPrint, reason: String(err) },
+      label: first.label, wholeVolume, loops: [] };
   }
-  if (!cuts) {
+  if (!fit) {
+    // The minimum allowance got past the nominal plan's refusal. When the
+    // generated joints still ran out of height, retain the piece-limit reason
+    // if the nominal spigot left usable height and only the count refused it.
+    let reason: string;
+    if (heightRejected) {
+      reason = plan.segments === 0 && spigot < u.z && !windowRejected && !jointFailure ? plan.reason
+        : `The pieces including their joints exceed ${dim(u.z)} of usable Z.`;
+    } else if (jointFailure) {
+      reason = jointFailure;
+    } else if (windowRejected) {
+      const blockedBy = b0 > x0 + EPS || b1 < x1 - EPS ? 'Shoulders or end faces' : 'End faces';
+      reason = `${blockedBy} block the cuts needed to fit the build volume.`;
+    } else {
+      reason = `No cut placement leaves room for the joints within ${dim(u.z)} of usable Z.`;
+    }
     return {
       plan: {
-        fits: false, cuts: [], segments: 0, tallestPrint: plan.tallestPrint,
-        reason: jointFailure ?? (`${dim(total)} needs at least ${plan.segments} pieces, but every cut has to `
-          + `land between ${dim(lo)} and ${dim(hi)} — the rest of the part is shoulder or end `
-          + 'face, where a joint cannot go, and no set of cuts inside that window prints.'),
+        fits: false, cuts: [], segments: 0, tallestPrint: plan.tallestPrint, reason,
       },
       label: first.label,
       wholeVolume,
@@ -1001,35 +1077,32 @@ export function splitComponent(
     };
   }
 
-  // A plan that was already legal keeps its own numbers and its own sentence:
-  // the named cases must be byte-identical to what they were before shoulders
-  // were considered at all.
-  // A cut the plan does not have counts as moved. (This read `plan.cuts[i]!`,
-  // defined only because the segment test short-circuits first; the `!`
-  // silenced noUncheckedIndexedAccess instead of answering it.)
+  const { cuts, loops, tallestPrint } = fit;
   const moved = n !== plan.segments
     || cuts.some((c, i) => {
       const planned = plan.cuts[i];
       return planned == null || Math.abs(c - (x0 + planned)) > EPS;
     });
-  let used = plan;
+  const ends = [x0, ...cuts, x1];
+  const lens = ends.slice(1).map((e, i) => e - ends[i]!);
+  const shortest = dim(Math.min(...lens));
+  const longest = dim(Math.max(...lens));
+  const shoulderMovedCut = plan.cuts.some(cut =>
+    (b0 > x0 + EPS && x0 + cut < lo - EPS) || (b1 < x1 - EPS && x0 + cut > hi + EPS));
+  let spacing = '';
   if (moved) {
-    const ends = [x0, ...cuts, x1];
-    const lens = ends.slice(1).map((e, i) => e - ends[i]!);
-    const shortest = dim(Math.min(...lens));
-    const longest = dim(Math.max(...lens));
-    const tallest = Math.max(...lens.map((len, i) => len + (i < lens.length - 1 ? spigot : 0)));
-    const spacing = jointFailure ? 'spaced to leave room for the joints' : 'spaced to keep every cut out of the shoulders';
-    used = {
-      fits: false,
-      cuts: cuts.map((c) => c - x0),
-      segments: n,
-      tallestPrint: tallest,
-      reason: `${noticeComparison('length', total, u.z, units)[0].startsWith('just ') ? 'Part is just over' : `${dim(total)} does not fit`} ${dim(u.z)} of usable Z — ${n} pieces of `
-        + `${shortest === longest ? shortest : `${shortest}-${longest}`}, ${spacing}, `
-        + `tallest print ${dim(tallest)} including any spigot.`,
-    };
+    if (shoulderMovedCut) spacing = ', spaced to keep every cut out of the shoulders';
+    else if (jointFailure && !heightRejected) spacing = ', spaced to leave room for the joints';
+    else spacing = ', spaced to fit the build volume';
   }
-
-  return { plan: used, label: first.label, wholeVolume, loops };
+  const lead = dim(total) === dim(u.z) || (moved && noticeComparison('length', total, u.z, units)[0].startsWith('just '))
+    ? 'Part is just over' : `${dim(total)} does not fit`;
+  return {
+    plan: {
+      fits: false, cuts: cuts.map(c => c - x0), segments: n, tallestPrint,
+      reason: `${lead} ${dim(u.z)} of usable Z — ${n} pieces of ${shortest === longest ? shortest : `${shortest}-${longest}`}`
+        + `${spacing}, tallest print ${dim(tallestPrint)} including any spigot.`,
+    },
+    label: first.label, wholeVolume, loops,
+  };
 }

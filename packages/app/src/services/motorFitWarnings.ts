@@ -58,7 +58,7 @@ export function motorFitWarnings(tree: RocketTree, motors: readonly (readonly [s
         sources: [{ name: mountLabel }, { name: motorLabel }] });
     };
     const limit = motorLengthLimit(mount);
-    const room = limit ?? measureMotorRoom(tree, id)?.lengthM;
+    const room = limit ?? measureMotorRoom(tree, id, motor.spec.diameter)?.lengthM;
     if (room !== undefined && motor.spec.length > room + 1e-9) {
       add(limit === null ? 'estimated-room' : 'length-limit', motor.spec.length, room);
     }

@@ -52,6 +52,47 @@ const names = readdirSync(FIXTURES, { withFileTypes: true })
 const fixtures = names.map((name) => ({ name, bytes: new Uint8Array(readFileSync(join(FIXTURES, name))) }));
 
 describe('the fixture set', () => {
+  it('keeps an ID-shaped rocket and component name literal across imports', () => {
+    const bytes = (name: string) => new TextEncoder().encode(
+      `<openrocket version="1.10"><rocket><name>${name}</name><subcomponents><stage><subcomponents><bodytube><name>${name}</name><length>0.2</length><radius>0.02</radius></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`,
+    );
+    const first = importFixture('named.ork', bytes('c999'), false);
+    expect(first).toContain('"name":"c999"');
+    const imported = JSON.parse(first);
+    expect(imported.name).toBe('c999');
+    expect(imported.tree.components[0].children[0].name).toBe('c999');
+    expect(importFixture('named.ork', bytes('c999'), false)).toBe(first);
+    expect(importFixture('named.ork', bytes('c998'), false)).not.toBe(first);
+  });
+
+  it.each([
+    { name: 'happy-dom', parse: browserXmlParser },
+    { name: 'the JS parser', parse: jsXmlParser },
+  ])('canonicalizes deployment keys and pending legacy placement IDs with $name', ({ parse }) => {
+    // A legacy pod's second tube is stacked after the first. The placement
+    // check flags its parachute because the old walk missed that first tube.
+    const bytes = new TextEncoder().encode(`
+      <openrocket version="1.10" creator="MMRocket Sim"><rocket><name>Pod recovery</name>
+        <motorconfiguration configid="flight" default="true"/>
+        <subcomponents><stage><subcomponents><bodytube><length>0.6</length><radius>0.03</radius>
+          <subcomponents><podset><subcomponents>
+            <bodytube><length>0.1</length><radius>0.015</radius></bodytube>
+            <bodytube><length>0.2</length><radius>0.015</radius><subcomponents><parachute>
+              <axialoffset method="top">0.02</axialoffset><deployevent>apogee</deployevent>
+              <deploymentconfiguration configid="flight"><deploydelay>1</deploydelay></deploymentconfiguration>
+            </parachute></subcomponents></bodytube>
+          </subcomponents></podset></subcomponents>
+        </bodytube></subcomponents></stage></subcomponents>
+      </rocket></openrocket>`);
+    setXmlParser(parse);
+    let imported: ReturnType<typeof JSON.parse>;
+    try { imported = JSON.parse(importFixture('pod-recovery.ork', bytes, false)); } finally { setXmlParser(null); }
+    const chute = imported.tree.components[0].children[0].children[0].children[1].children[0];
+    expect(chute).toMatchObject({ type: 'parachute', id: expect.stringMatching(/^#\d+$/) });
+    expect.soft(Object.keys(imported.configs[0].deployments)).toEqual([chute.id]);
+    expect.soft(imported.tree.legacyPositionCheck.pending).toEqual([chute.id]);
+  });
+
   it('is the set the golden was recorded from', () => {
     expect(Object.keys(golden.fixtures).sort()).toEqual(names);
   });

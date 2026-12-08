@@ -1169,6 +1169,20 @@ describe('SimRunDetails — a run stored before v0.099 (audit 2026-09-22)', () =
     render(<SimRunDetails run={r} />);
     expect(cdCells()).toEqual(['—']);
   });
+
+  it('explains a shared recovery device name in both deployment tables', () => {
+    const deployment = { ...preV099Deployment, cd: null, cdUnavailableReason: 'shared-name' as const };
+    const r: SimRun = {
+      ...run(),
+      deployments: [deployment],
+      branches: [{
+        name: 'Booster', apogee: 120, tumbles: false,
+        deployments: [deployment], landingRate: 5, safeLandingRate: true,
+      }],
+    };
+    render(<SimRunDetails run={r} />);
+    expect(cdCells()).toEqual(['Unavailable (shared device name)', 'Unavailable (shared device name)']);
+  });
 });
 
 describe('SimRunDetails — booster recovery weight', () => {

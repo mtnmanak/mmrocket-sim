@@ -29,6 +29,14 @@ function appModule(source: string) {
   return modules[0]!;
 }
 
+it('declares the startup and browser-support test parsers as direct app dependencies', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  expect(manifest.devDependencies).toEqual(expect.objectContaining({
+    acorn: expect.any(String),
+    postcss: expect.any(String),
+  }));
+});
+
 const open: Window[] = [];
 afterEach(async () => {
   for (const w of open.splice(0)) await w.happyDOM.close();
