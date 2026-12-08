@@ -11,10 +11,12 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import { resolveMatcherCommit } from './matcher-sweep.revision.mjs';
 const root = process.cwd().replaceAll('\\', '/');
 const prefix = `${root}/.matcher-sweep/baseline/`;
-const revision = process.env.MATCHER_BASELINE;
+const revision = process.env.MATCHER_BASELINE ? resolveMatcherCommit(process.env.MATCHER_BASELINE) : undefined;
 const cache = process.env.MATCHER_CACHE;
+const compilerOptions = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX };
 if (cache) mkdirSync(cache, { recursive: true });
 const files = new Set(revision ? execFileSync('git', ['ls-tree', '-r', '--name-only', revision], { encoding: 'utf8' }).trim().split('\n') : []);
 function present(path) { return path.startsWith(prefix) ? files.has(path.slice(prefix.length)) : existsSync(path); }
@@ -31,20 +33,24 @@ export async function resolve(specifier, context, next) {
   }
   return next(specifier, context);
 }
+export function transpileCacheKey(path, input, { version = ts.version, options = compilerOptions } = {}) {
+  return createHash('sha256').update(JSON.stringify([path, input, version, options])).digest('hex');
+}
+
 export async function load(url, context, next) {
   if (url.startsWith('file:')) {
     const path = fileURLToPath(url).replaceAll('\\', '/');
     if (/\.(tsx?|json)$/.test(path) || (path.startsWith(prefix) && /\.m?js$/.test(path))) {
       const frozen = path.startsWith(prefix);
       const currentSource = frozen ? '' : readFileSync(path, 'utf8');
-      const key = createHash('sha256').update(path + (frozen ? revision : currentSource)).digest('hex');
+      const key = transpileCacheKey(path, frozen ? revision : currentSource);
       const cached = cache && `${cache}/${key}.txt`;
       if (cached && existsSync(cached)) return { format: 'module', shortCircuit: true, source: readFileSync(cached, 'utf8') };
       const source = path.startsWith(prefix)
         ? execFileSync('git', ['show', `${revision}:${path.slice(prefix.length)}`], { maxBuffer: 40 * 1024 * 1024, encoding: 'utf8' })
         : currentSource;
       const compiled = path.endsWith('.json') ? `export default ${source}`
-        : ts.transpileModule(source, { fileName: path, compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+        : ts.transpileModule(source, { fileName: path, compilerOptions }).outputText;
       if (cached) writeFileSync(cached, compiled);
       return { format: 'module', shortCircuit: true, source: compiled };
     }

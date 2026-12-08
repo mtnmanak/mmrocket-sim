@@ -170,7 +170,8 @@ PRODUCT_CODE = re.compile(r'Product Code:\s*([A-Za-z0-9][A-Za-z0-9\-]*)')
 # to CONFIRM a number a labelled source already gave.
 CALLOUT = re.compile(r'(?<![\d.])(\d{0,2}\.\d{2,3})(?![\d])')
 # "01550-1 NOZZLE DRILLED .313"" — the dash-number table most nozzle drawings carry.
-DASH_ROW = re.compile(r'((?:0\d{4}|ISP\d+)-\w+)\s+NOZZLE\s+DRILLED\s+(\d*\.\d+)')
+MEASUREMENT_END = r'(?![\w.,+\-]|\s*/\s*[+-]?[\d.,])'
+DASH_ROW = re.compile(r'((?:0\d{4}|ISP\d+)-\w+)\s+NOZZLE\s+DRILLED\s+([+-]?\d*\.\d+)' + MEASUREMENT_END)
 # AeroTech's own statement of the rule this database rests on.
 DASH_RULE = re.compile(r'DASH NUMBERS INDICATE IN-HOUSE MACHINING OF THROAT DIAMETER', re.I)
 
@@ -378,8 +379,9 @@ def main(root, instruction_files=()):
     cert_root = os.path.join(root, 'Cert Docs')
     for path in sorted(glob.glob(os.path.join(cert_root, '**', '*.pdf'), recursive=True)):
         text = page_text(fitz.open(path))
-        throat = re.search(r'Nozzle Throat Diameter \(in\):\s*([\d.]+)', text)
-        exit_d = re.search(r'Nozzle Exit Cone Diameter \(in\):\s*([\d.]+)', text)
+        decimal = r'(\d+(?:\.\d+)?|\.\d+)' + MEASUREMENT_END
+        throat = re.search(r'Nozzle Throat Diameter \(in\):\s*' + decimal, text)
+        exit_d = re.search(r'Nozzle Exit Cone Diameter \(in\):\s*' + decimal, text)
         if not (throat and exit_d):
             continue
         tested = re.search(r'Test Date:\s*([\d/]+)', text)

@@ -1,5 +1,5 @@
 /**
- * Split a RASAero engine string into [code, maker], as rasaeroFile.ts parseEngine does.
+ * Split a RASAero engine string into [code, maker] for import and inventory.
  * A parenthesized maker (the app's writer) lets the code hold repeated spaces; an
  * unparenthesized maker splits exactly as v0.197 and desktop OR do: two parts on a run of spaces.
  */

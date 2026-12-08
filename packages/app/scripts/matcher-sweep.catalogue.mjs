@@ -2,6 +2,12 @@
 // A key is (maker or makerless, lower-case designation); a request additionally
 // specifies diameter and file length. Neither population is a count of flights.
 // Reproduce using matcher-sweep.catalogue-run.mjs; its header gives the exact command.
+import { resolveMatcherCommit } from './matcher-sweep.revision.mjs';
+
+export function catalogueSweepExitCode(baseline, changedPicks, resolveCommit = resolveMatcherCommit) {
+  return changedPicks.length && resolveCommit(baseline) === '43ce77d7dedf4ec55d2372b018d8dd3ee62c4f53' ? 1 : 0;
+}
+
 export function catalogueRivalCensus(before, after) {
   const lookups = new Map();
   for (const row of after.MOTOR_DB) {

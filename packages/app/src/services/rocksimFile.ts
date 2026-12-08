@@ -410,6 +410,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   maxInflatedBytes?: number;
   /** Unmarked files can be opened in the frame used by older app exports. */
   rktPodAngleFrame?: RktPodAngleFrame | (() => RktPodAngleFrame);
+  /** Optional audit mapping from raw EngineSet ordinal to the retained configuration and mount. */
+  motorAssignments?: Map<number, { configId: string; mountId: string }>;
 }): RktImportResult {
   const units = opts?.units ?? { ...INITIAL_UNITS, altitude: opts?.distanceUnit ?? INITIAL_UNITS.altitude };
   let xml: string;
@@ -1890,6 +1892,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   if (rawEngineSets.length > MAX_RKT_SIMULATION_RECORDS) {
     throw new Error(`This file's simulations list ${rawEngineSets.length.toLocaleString('en-US')} motor loadouts, past the ${MAX_RKT_SIMULATION_RECORDS.toLocaleString('en-US')} the app will open. Remove simulations in RockSim and save it again. Desktop OR has no such limit.`);
   }
+  const motorAssignments = opts?.motorAssignments;
+  const engineOrdinals = motorAssignments && new Map(rawEngineSets.map((el, ordinal) => [el, ordinal]));
   // Nested records overlap their subtree scans even below the raw count caps.
   // Refuse them before any per-simulation or per-loadout queries.
   if (rawSimEls.some(s => s.parentElement?.closest('SimulationResults'))) {
@@ -2671,8 +2675,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     const manufacturer = text(engineSet, ':scope > EngineMfg') ?? 'unknown';
     // RockSim's two negative <EjectionDelay> codes are sentinels, not delays —
     // See rktEjectionDelay. Resolved here, so no negative delay leaves the reader.
-    const read = statedDelay === RKT_EVERY_DELAY ? 'every'
-      : statedDelay === 'legacy' || statedDelay < 0 ? 'plugged' : Number.isFinite(statedDelay) ? statedDelay : 0;
+    const read = rktDelayValue(statedDelay);
     const matchContext = rocksimMotorEvidence(engineSet, motorIndex, elementByNode.get(mount) ?? null);
     const every = read === 'every' ? rktEveryDelay(code, manufacturer, matchContext, opts?.catalogue) : null;
     const ref: OrkMotorRef = {
@@ -2760,6 +2763,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const foldedSources = new Map<OrkFlightConfig, { label: string; number: number }[]>();
   const foldedDiagnostics = new Map<OrkFlightConfig, string[]>();
   const seenSets = new Map<string, OrkFlightConfig[]>();
+  const recordAssignments = (configId: string, assignments?: Map<number, string>): void => {
+    if (assignments) for (const [ordinal, mountId] of assignments) motorAssignments!.set(ordinal, { configId, mountId });
+  };
   let engineSims = 0;
   for (const g of simGroups) {
     const missing = g.sets.map(e => missingMotorCounts.get(e)).find(n => n !== undefined);
@@ -2796,9 +2802,13 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         + 'or add the missing mounts and assign their motors. No motors from this configuration were loaded.';
     if (motorLoadoutRefusal) cautionNote(notes, 'I12.loadout-refused', motorLoadoutRefusal);
     const cfgMotors: Record<string, OrkMotorRef> = {};
+    const assignments = engineOrdinals && new Map<number, string>();
     for (const es of motorLoadoutRefusal ? [] : g.sets) {
       const ref = readEngineSet(es);
-      if (ref?.mountId) cfgMotors[ref.mountId] = ref;
+      if (ref?.mountId) {
+        cfgMotors[ref.mountId] = ref;
+        if (engineOrdinals) assignments!.set(engineOrdinals.get(es)!, ref.mountId);
+      }
     }
     const entries = Object.entries(cfgMotors);
     if (entries.length === 0 && !motorLoadoutRefusal) continue;
@@ -2857,6 +2867,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         || Math.abs(burn - ref.rktBurnTimeS) <= Math.max(0.02, 0.02 * Math.max(burn, ref.rktBurnTimeS));
     }));
     if (same) {
+      recordAssignments(same.id, assignments);
       // The loose sets come first, so only a numbered simulation folds here.
       const label = `Simulation ${g.number!}${g.name?.trim() ? ` (“${noteField(g.name.trim())}”)` : ''}`;
       const pluggedNotes = new Set<string>();
@@ -2921,6 +2932,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       ...(Object.keys(ignitions).length ? { ignitions } : {}),
       ...(motorLoadoutRefusal ? { motorLoadoutRefusal } : {}),
     };
+    recordAssignments(cfg.id, assignments);
     seenSets.set(key, [...(seenSets.get(key) ?? []), cfg]);
     foldedSources.set(cfg, []);
     foldedDiagnostics.set(cfg, []);
@@ -3297,8 +3309,13 @@ const RKT_EVERY_DELAY = -1;
  * it for a plugged motor through v0.137, and Number() of it is not finite, so
  * xmlNum read it back as 0 s — every chute on ejection then deployed at burnout.
  */
-function rktEjectionDelay(raw: string): number | 'legacy' | undefined {
+export function rktEjectionDelay(raw: string): number | 'legacy' | undefined {
   return /^\+?inf/i.test(raw) ? 'legacy' : finiteDecimal(raw);
+}
+
+export function rktDelayValue(statedDelay: number | 'legacy'): number | 'every' | 'plugged' {
+  return statedDelay === RKT_EVERY_DELAY ? 'every'
+    : statedDelay === 'legacy' || statedDelay < 0 ? 'plugged' : Number.isFinite(statedDelay) ? statedDelay : 0;
 }
 
 /**

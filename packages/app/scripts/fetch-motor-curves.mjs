@@ -68,8 +68,10 @@ import { atomicWriteFileSync } from './atomic-write.mjs';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { digestMotorFile, motorHeaderMasses } from './motor-digest.mjs';
 import { sampleListProblem } from './motor-samples.mjs';
+import { hasSimFileIdentity } from './simfile-identity.mjs';
 import { RETRYABLE_STATUSES, ThrustcurveChallengeError, ThrustcurveUnavailableError, thrustcurveFetch } from './thrustcurve-client.mjs';
 
 const API = 'https://www.thrustcurve.org/api/v1';
@@ -102,9 +104,10 @@ export function headerMasses(file) {
  * of a newton, plus the header masses when the file states them.
  */
 export function compactFile(f) {
-  const s = f?.samples;
+  if (!hasSimFileIdentity(f)) return null;
+  const s = f.samples;
   if (!Array.isArray(s) || !s.every(p => p && Number.isFinite(p.time) && Number.isFinite(p.thrust))) return null;
-  const samples = s.map((p) => [Number(p.time.toFixed(4)), Number(p.thrust.toFixed(2))]);
+  const samples = s.map((p) => [Number(p.time.toFixed(4)) || 0, Number(p.thrust.toFixed(2)) || 0]);
   if (sampleListProblem(samples.map(([time, thrust]) => ({ time, thrust }))) !== null) return null;
   const compact = {
     simfileId: f.simfileId,
@@ -120,16 +123,16 @@ export function compactFile(f) {
 }
 
 /**
- * Desktop OpenRocket's digest(s) of a downloaded file's raw text — what a
- * desktop .ork names the file by — or [] when the file carries no text or
- * desktop's loader would refuse it. Read as ISO-8859-1, desktop's charset
- * for both formats.
+ * Desktop OpenRocket's digest of a single-engine download. Multiple engines
+ * cannot be tied to the one trace the API supplied. Read as ISO-8859-1,
+ * desktop's charset for both formats.
  */
 export function rawDigests(file) {
   if (!file.data) return [];
   let text;
   try { text = Buffer.from(file.data, 'base64').toString('latin1'); } catch { return []; }
-  return digestMotorFile(text, file.format);
+  const digests = digestMotorFile(text, file.format);
+  return digests.length === 1 ? digests : [];
 }
 
 /**
@@ -141,17 +144,40 @@ export function rawDigests(file) {
  * Returns the counts; the bundle is changed in place.
  */
 export function addDigests(bundle, results) {
-  const fresh = new Map();
-  for (const f of results) if (f?.simfileId) fresh.set(f.simfileId, f);
+  const curves = Object.create(null);
+  for (const f of results) {
+    if (!Object.hasOwn(bundle.curves, f?.motorId)) continue;
+    if (malformedHeldIdentity(bundle, f)) throw new Error(MALFORMED_HELD_IDENTITY);
+    const compact = compactFile(f);
+    if (compact) (curves[f.motorId] ??= []).push(compact);
+  }
+  return applyDigests(bundle, curves);
+}
+
+const usableFileId = id => typeof id === 'string' && id.trim() !== '';
+
+function indexSimFiles(files) {
+  const byId = new Map();
+  for (const file of files) {
+    if (!usableFileId(file.simfileId)) continue;
+    const existing = byId.get(file.simfileId);
+    if (existing && !isDeepStrictEqual(existing, file)) throw new Error('Conflicting results for the same motor and simulator-file ID');
+    byId.set(file.simfileId, file);
+  }
+  return byId;
+}
+
+function applyDigests(bundle, curves) {
+  // Build and validate every identity before changing any held digests.
+  const fresh = new Map(Object.entries(curves).map(([motorId, files]) => [motorId, indexSimFiles(files)]));
   let added = 0, changed = 0, missing = 0;
-  for (const files of Object.values(bundle.curves)) {
+  for (const [motorId, files] of Object.entries(bundle.curves)) {
     for (const file of files) {
       const { digests: _old, ...held } = file;
-      const now = fresh.get(file.simfileId);
-      const compact = now ? compactFile(now) : null;
+      const compact = fresh.get(motorId)?.get(file.simfileId);
       if (!compact) { missing++; delete file.digests; continue; }
       const { digests, ...rest } = compact;
-      if (JSON.stringify(rest) !== JSON.stringify(held)) { changed++; delete file.digests; continue; }
+      if (!isDeepStrictEqual(rest, held)) { changed++; delete file.digests; continue; }
       if (digests) { file.digests = digests; added++; } else delete file.digests;
     }
   }
@@ -167,6 +193,14 @@ export function addDigests(bundle, results) {
  */
 /** Did `previous` (a bundle, or null) hold at least one curve for this motor? */
 const hadCurves = (previous, id) => Object.hasOwn(previous.curves, id) && previous.curves[id].length > 0;
+const MALFORMED_HELD_IDENTITY = 'download.json returned malformed simulator-file identity for a previously held curve';
+
+function malformedHeldIdentity(previous, file) {
+  if (!previous || !hadCurves(previous, file.motorId)) return false;
+  // Without a usable file ID, the malformed row could describe any held file for this motor.
+  return !usableFileId(file.simfileId) || (!hasSimFileIdentity(file)
+    && previous.curves[file.motorId].some(held => held.simfileId === file.simfileId));
+}
 
 const stopsDownloads = (result) => RETRYABLE_STATUSES.includes(result?.status)
   || result instanceof ThrustcurveChallengeError || result instanceof ThrustcurveUnavailableError;
@@ -206,7 +240,8 @@ export async function downloadRawFiles(ids, {
       // A file for a motor this batch did not ask for is not this batch's answer.
       const asked = new Set(batch);
       const listed = downloadResults(await res.json());
-      const results = listed.filter((f) => asked.has(f.motorId) && f.simfileId && f.data);
+      const results = listed.filter(f => asked.has(f.motorId) && typeof f.simfileId === 'string' && f.simfileId
+        && typeof f.data === 'string' && f.data);
       const owed = previous ? batch.filter((id) => hadCurves(previous, id)) : [];
       if (owed.length && !results.length) throw new Error('download.json returned no usable raw file for a batch whose motors had curves');
       if (listed.length && !results.length) throw new Error('download.json returned no usable raw file for the requested motors');
@@ -217,7 +252,11 @@ export async function downloadRawFiles(ids, {
           + `${missing.every((id) => owed.includes(id)) ? 'that had curves' : 'requested'}: ${missing.join(', ')}`);
       }
       for (const f of results) {
-        if (f.simfileId && f.data) raw[f.simfileId] = { motorId: f.motorId, format: f.format, source: f.source, data: f.data };
+        const row = { motorId: f.motorId, format: f.format, source: f.source, data: f.data };
+        if (raw[f.simfileId] && !isDeepStrictEqual(raw[f.simfileId], row)) {
+          throw new Error('Conflicting raw results for the same simulator-file ID');
+        }
+        raw[f.simfileId] = row;
       }
       log(`  raw files: ${Math.min(i + BATCH, ids.length)} / ${ids.length} motors\r`);
     } finally {
@@ -229,6 +268,7 @@ export async function downloadRawFiles(ids, {
 
 /**
  * Own listed but unusable files answer "no usable curve" with a warning.
+ * A malformed identity that could name a held curve leaves its status indeterminate.
  * Missing answers for previously curved motors still fail. A mislabelled batch
  * retries unanswered motors once individually before classifying the failure.
  * Foreign files are never counted or kept.
@@ -242,6 +282,20 @@ export async function fetchCurves(motors, {
   const curves = Object.create(null);
   let files = 0, points = 0;
   const failed = [];
+  let indeterminate = false;
+  const compactResults = (m, own) => {
+    try {
+      if (own.some(file => malformedHeldIdentity(previous, file))) throw new Error(MALFORMED_HELD_IDENTITY);
+      const usable = own.map(f => [f, compactFile(f)]).filter(([, c]) => c);
+      indexSimFiles(usable.map(([, c]) => c));
+      if (!usable.length) log(`  WARNING ${m.manufacturerAbbrev} ${m.designation}: no usable curve; check simulator-file metadata and samples\n`);
+      return usable;
+    } catch (error) {
+      indeterminate = true;
+      failed.push(`${m.manufacturerAbbrev} ${m.designation}: ${error.message}`);
+      return [];
+    }
+  };
   for (let i = 0; i < motors.length; i += BATCH) {
     const batch = motors.slice(i, i + BATCH);
     let body;
@@ -273,12 +327,15 @@ export async function fetchCurves(motors, {
     }
     // Only files for the motors this batch asked for count, or are kept (audit S2-2).
     const asked = new Set(batch.map((m) => m.motorId));
-    const usable = body.results.filter((f) => asked.has(f.motorId)).map((f) => [f, compactFile(f)]).filter(([, c]) => c);
-    const answered = new Set(body.results.filter(f => asked.has(f.motorId)).map(f => f.motorId));
+    const answered = new Map();
+    for (const f of body.results) {
+      if (!asked.has(f.motorId)) continue;
+      if (!answered.has(f.motorId)) answered.set(f.motorId, []);
+      answered.get(f.motorId).push(f);
+    }
+    const usable = [];
     for (const m of batch) {
-      if (answered.has(m.motorId) && !usable.some(([f]) => f.motorId === m.motorId)) {
-        log(`  WARNING ${m.manufacturerAbbrev} ${m.designation}: no usable curve; own files have invalid or insufficient samples\n`);
-      }
+      if (answered.has(m.motorId)) usable.push(...compactResults(m, answered.get(m.motorId)));
     }
     const foreign = body.results.some(f => !asked.has(f.motorId));
     const unanswered = batch.filter(m => !answered.has(m.motorId));
@@ -305,9 +362,7 @@ export async function fetchCurves(motors, {
           }
           const own = listed.filter(f => f.motorId === m.motorId);
           if (!own.length) throw new Error('download.json returned no usable file for the requested motor after individual retry');
-          const compact = own.map(f => [f, compactFile(f)]).filter(([, c]) => c);
-          usable.push(...compact);
-          if (!compact.length) log(`  WARNING ${m.manufacturerAbbrev} ${m.designation}: no usable curve; own files have invalid or insufficient samples\n`);
+          usable.push(...compactResults(m, own));
         } catch (err) {
           stopRequests ||= stopsDownloads(err);
           failed.push(`${m.manufacturerAbbrev} ${m.designation}: ${err.message}`);
@@ -332,7 +387,7 @@ export async function fetchCurves(motors, {
     if (stopRequests) break;
   }
   log('\n');
-  return { curves, files, points, failed };
+  return { curves, files, points, failed, indeterminate };
 }
 
 /** motorCurves.json itself; `today` is an ISO date. */
@@ -377,6 +432,10 @@ export async function main({
     console.log(`  ${failed.length} motors FAILED to fetch:`);
     failed.slice(0, 10).forEach((f) => console.log(`     ${f}`));
     if (failed.length > 10) console.log(`     ...and ${failed.length - 10} more`);
+    if (got.indeterminate) {
+      console.error(`Nothing was written; ${outPath} is as it was. Resolve the simulator-file identity errors and re-run.`);
+      return 1;
+    }
     if (!allowPartial) {
       console.error(`Nothing was written; ${outPath} is as it was. Re-run, or pass --allow-partial `
         + 'only after confirming withdrawal, to write a bundle without them. '
@@ -411,25 +470,17 @@ export async function main({
 export async function addDigestsMain({ outPath = OUT, fetchImpl = thrustcurveFetch, sleep, log } = {}) {
   const bundle = JSON.parse(readFileSync(outPath, 'utf8'));
   const motors = Object.keys(bundle.curves).map((motorId) => ({ motorId, manufacturerAbbrev: '', designation: motorId }));
-  const results = [];
-  const record = (f) => results.push(f);
-  const got = await fetchCurves(motors, {
-    fetchImpl: async (url, opts) => {
-      const res = await fetchImpl(url, opts);
-      // fetchCurves owns refusal and cancellation; only intercept successful bodies.
-      if (!res.ok) return res;
-      const body = await res.json();
-      for (const f of downloadResults(body)) record(f);
-      return { ok: true, status: res.status, json: async () => body };
-    },
-    // Every motor here has curves in this bundle, so an empty batch is a failure.
-    sleep, log, previous: bundle,
-  });
+  const got = await fetchCurves(motors, { fetchImpl, sleep, log, previous: bundle });
   if (got.failed.length) {
     console.error(`${got.failed.length} motors failed to download; nothing was written.`);
     return 1;
   }
-  const counts = addDigests(bundle, results);
+  let counts;
+  try { counts = applyDigests(bundle, got.curves); }
+  catch (error) {
+    console.error(`${error.message}; nothing was written.`);
+    return 1;
+  }
   atomicWriteFileSync(outPath, JSON.stringify(bundle));
   console.log(`Wrote ${outPath}: digests on ${counts.added} files; ${counts.changed} revised upstream since the `
     + `bundle was built and ${counts.missing} no longer downloadable, left without one.`);

@@ -29,6 +29,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { hasSimFileIdentity } from './simfile-identity.mjs';
 import { curveFileIdentity, curveFileMultiset, diffCurveFiles } from './curve-file-diff.mjs';
 import { projectNozzleRow } from '../src/services/nozzleProjection.mjs';
 
@@ -203,6 +204,9 @@ export function planPublication({ motorsBytes, curvesBytes, previousManifest, pr
     throw new Error('Invalid catalogue/curve dates, counts, or incomplete curve bundle. '
       + 'For a partial recovery baseline, confirm withdrawal first. Run again WITHOUT --allow-partial before publishing '
       + 'to produce a complete bundle with fetch-motor-curves.mjs; then create a new publication plan.');
+  }
+  if (!Object.values(curves.curves).every(files => files.every(hasSimFileIdentity))) {
+    throw new Error('Invalid simulator-file metadata in curve bundle.');
   }
   const ids = new Set(motors.motors.map((m) => m.motorId));
   if (Object.keys(curves.curves).some((id) => !ids.has(id))) throw new Error('Pair mismatch: curve motor id absent from catalogue rows');

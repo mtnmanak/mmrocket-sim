@@ -28,6 +28,34 @@ export const inToM = (v) => v / IN_PER_M;
 /** Six decimal places of a metre is a micron — finer than any drawing tolerance. */
 export const round6 = (v) => Math.round(v * 1e6) / 1e6;
 
+function positiveFinite(token) {
+  const value = Number(token);
+  return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+// Capture decimal-looking tokens whole, including unsupported fractions,
+// separators and exponents. A quote or label between numbers delimits them,
+// as in .844" I.D. /1.75" EXIT. Spaces around a numeric slash do not.
+const fractionTail = String.raw`\s*\/\s*[+-]?[\d.,]+`;
+const tokenStart = String.raw`(?<![\w.,+\-])(?<!\d[.,]*\s*\/\s*)`;
+const numberToken = String.raw`([+-]?[\d.,]+(?:[eE][+-]?[\d.,]*)?(?:${fractionTail})*)`;
+const tokenEnd = String.raw`(?![\w.,+\-]|${fractionTail})`;
+const slashConnectedNumbers = new RegExp(String.raw`\d[.,]*${fractionTail}`);
+const decimal = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+
+export function decimalMeasurement(token) {
+  return decimal.test(token ?? '') ? positiveFinite(token) : undefined;
+}
+
+export function labelledDiameter(text, label, quote = '"') {
+  return decimalMeasurement(new RegExp(`${tokenStart}${numberToken}${quote}\\s*${label}`, 'i').exec(text)?.[1]);
+}
+
+function countOpenings(token, minimum = 0) {
+  const count = Number(token);
+  return /^\d+$/.test(token ?? '') && count >= minimum && count <= 6 ? count : undefined;
+}
+
 /**
  * A store page's Summary paragraph, e.g.
  *   "Molded glass/phenolic nozzle for 98mm diameter motors. Dimensions:
@@ -41,19 +69,16 @@ export const round6 = (v) => Math.round(v * 1e6) / 1e6;
  */
 export function readSpecPage(page) {
   const s = page.summary ?? '';
-  const num = (re) => {
-    const m = re.exec(s);
-    return m ? Number(m[1]) : undefined;
-  };
-  const centerThroat = num(/([\d.]+)"\s*diameter center throat/i);
-  const centerExit = num(/([\d.]+)"\s*diameter center exit/i);
-  const outerThroat = num(/([\d.]+)"\s*diameter (?:plugged )?outer throats?\s*x\s*(\d+)/i);
-  const outerExit = num(/([\d.]+)"\s*diameter outer exits?\s*x\s*(\d+)/i);
-  const outerCount = (() => {
-    const m = /diameter outer exits?\s*x\s*(\d+)/i.exec(s);
-    return m ? Number(m[1]) : undefined;
-  })();
-  const multi = centerThroat !== undefined && outerExit !== undefined
+  const before = label => labelledDiameter(s, label);
+  const after = label => decimalMeasurement(new RegExp(`${label}\\s*${numberToken}"`, 'i').exec(s)?.[1]);
+  const centerThroat = before('diameter center throat\\b');
+  const centerExit = before('diameter center exit\\b');
+  const outerThroat = before('diameter (?:plugged )?outer throats?\\s*x\\b');
+  const outerExitRow = new RegExp(`${tokenStart}${numberToken}"\\s*diameter outer exits?\\s*x\\s*${numberToken}${tokenEnd}`, 'i').exec(s);
+  const outerExit = decimalMeasurement(outerExitRow?.[1]);
+  const outerCount = countOpenings(outerExitRow?.[2], 1);
+  const multi = centerThroat !== undefined && centerExit !== undefined
+    && outerExit !== undefined && outerCount !== undefined
     ? { centerThroatIn: centerThroat, centerExitIn: centerExit, outerThroatIn: outerThroat, outerExitIn: outerExit, outerCount }
     : undefined;
   // The weight is the one figure a store page prints with a thousands
@@ -61,18 +86,20 @@ export function readSpecPage(page) {
   // part of a kilogram or more would have shipped with its weight blanked and
   // nothing saying why (audit 2026-09-22). No part in today's set weighs that
   // much; the regex always accepted the comma, the conversion did not.
-  const weight = /Weight\s*(?:=|:)\s*([\d,.]+)\s*grams/i.exec(s);
+  const weight = new RegExp(`\\bWeight\\s*(?:=|:)\\s*${numberToken}\\s*grams\\b`, 'i').exec(s)?.[1];
+  const weightG = /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(weight ?? '')
+    ? positiveFinite(weight.replace(/,/g, '')) : decimalMeasurement(weight);
   return {
     partNo: page.productCode,
     file: page.file,
     title: page.title,
     summary: s,
-    odIn: num(/([\d.]+)"\s*O\.?D\.?(?!\s*X)/i) ?? num(/O\.D\.:\s*([\d.]+)"/i),
+    odIn: before(String.raw`O\.?D\b\.?(?!\.?\s*X)`) ?? after(String.raw`\bO\.D\.:`),
     // The plain (single-throat) numbers. A Medusa page has none of these; its
     // geometry is in `multi`, and the equivalent diameters are computed later.
-    throatIn: num(/([\d.]+)"\s*diameter throat/i) ?? num(/Throat diameter:\s*([\d.]+)"/i),
-    exitIn: num(/([\d.]+)"\s*diameter exit/i) ?? num(/Exit diameter:\s*([\d.]+)"/i),
-    weightG: weight ? Number(weight[1].replace(/,/g, '')) : undefined,
+    throatIn: before('diameter throat\\b') ?? after('\\bThroat diameter:'),
+    exitIn: before('diameter exit\\b') ?? after('\\bExit diameter:'),
+    weightG,
     multi,
   };
 }
@@ -109,14 +136,18 @@ export function nozzleRow(asm) {
  * with the number in front of it.
  */
 export function throatFromDescription(desc) {
+  return labelledDiameter(desc, String.raw`(?:DT\b|THROAT\b|I\.D\.)`, '"?')
+    ?? labelledDiameter(desc, String.raw`(?:UN)?DRILLED\b`, '"?')
+    ?? throatAfterLabel(desc);
+}
+
+function throatAfterLabel(desc) {
   const pats = [
     // No trailing \b after I.D. — the character after it is a space, and there
     // is no word boundary between "." and " ", so the six 98 mm rows written
     // '.844" I.D. /1.75" EXIT' silently fell through to the base part's
     // nominal throat until this was caught on 2026-09-08.
-    /([\d.]+)"?\s*(?:DT\b|THROAT|I\.D\.)/i,
-    /([\d.]+)"?\s*(?:UN)?DRILLED/i,
-    /\bDT\s*=\s*([\d.]+)/i,
+    String.raw`\bDT\s*=`,
     // "DRILLED TO .209" AND "AS MOLDED .155" — the two forms the DMS sheets
     // use and the reloadable ones never did (2026-09-13, from review).
     //
@@ -146,19 +177,18 @@ export function throatFromDescription(desc) {
     // resolved to `exitSource: 'none'` and I65W-PS SHIPPED WITH NO EXIT DIAMETER AT ALL,
     // where part 01700-1 publishes a 0.500 in centre exit. UNDRILLED stays first in the
     // alternation, so it still wins over the bare verb inside its own word.
-    /(?:UNDRILLED|DRILL(?:ED)?|SPADED|THROAT|MOLDED)\s*(?:TO\s+)?[:=]?\s*([\d.]+)/i,
+    String.raw`\b(?:UNDRILLED|DRILL(?:ED)?|SPADED|THROAT|MOLDED)\b\s*(?:TO\s+)?[:=]?`,
   ];
-  for (const p of pats) {
-    const m = p.exec(desc);
-    if (m && Number.isFinite(Number(m[1])) && Number(m[1]) > 0) return Number(m[1]);
+  for (const label of pats) {
+    const value = decimalMeasurement(new RegExp(`${label}\\s*${numberToken}${tokenEnd}`, 'i').exec(desc)?.[1]);
+    if (value !== undefined) return value;
   }
   return undefined;
 }
 
 /** An exit the description states outright, as the 01800 "M" mould rows do. */
 export function exitFromDescription(desc) {
-  const m = /([\d.]+)"?\s*EXIT/i.exec(desc);
-  return m ? Number(m[1]) : undefined;
+  return labelledDiameter(desc, 'EXIT\\b', '"?');
 }
 
 /**
@@ -181,17 +211,28 @@ export function exitFromDescription(desc) {
  * the outer throats "plugged". Rows resolved that way are marked, never hidden.
  */
 export function medusaOpening(desc) {
-  let m = /1C\s*([\d.]+)"?\s*\+\s*(\d+)M\s*([\d.]+)/i.exec(desc);
-  if (m) return { centerThroatIn: Number(m[1]), outerCount: Number(m[2]), outerThroatIn: Number(m[3]) };
-  m = /1\s*[xX]\s*([\d.]+)"?C?\s*\/\s*(\d+)\s*[xX]\s*([\d.]+)"?M?/.exec(desc);
-  if (m) return { centerThroatIn: Number(m[1]), outerCount: Number(m[2]), outerThroatIn: Number(m[3]) };
-  m = /1\s*[xX]\s*([\d.]+)"?C\b/.exec(desc);
-  if (m) return { centerThroatIn: Number(m[1]), outerCount: 0 };
+  let m = new RegExp(String.raw`${tokenStart}1C\s*${numberToken}"?\s*\+\s*${numberToken}M\s*${numberToken}${tokenEnd}`, 'i').exec(desc)
+    ?? new RegExp(String.raw`${tokenStart}1\s*x\s*${numberToken}"?C?\s*\/\s*${numberToken}\s*x\s*${numberToken}(?:"?M\b|${tokenEnd})`, 'i').exec(desc);
+  if (m) {
+    const centerThroatIn = decimalMeasurement(m[1]), outerCount = countOpenings(m[2]), outerThroatIn = decimalMeasurement(m[3]);
+    return centerThroatIn !== undefined && outerThroatIn !== undefined && outerCount !== undefined
+      ? { centerThroatIn, outerCount, outerThroatIn } : null;
+  }
+  m = new RegExp(String.raw`${tokenStart}1\s*x\s*${numberToken}"?C\b(\s*\/)?`, 'i').exec(desc);
+  if (m) {
+    const centerThroatIn = decimalMeasurement(m[1]);
+    return centerThroatIn === undefined || m[2] ? null : { centerThroatIn, outerCount: 0 };
+  }
   // No `\.?` in front of the capture: the descriptions write ".242" with no
   // leading zero, and a separate optional dot ate it, turning 0.242 in into
   // 242 in and a 12 m throat (caught 2026-09-08 by the report's own numbers).
-  m = /(\d+)M\s*DRILLED\s*([\d.]+)/i.exec(desc);
-  if (m) return { outerCount: Number(m[1]), outerThroatIn: Number(m[2]) };
+  m = new RegExp(String.raw`${tokenStart}${numberToken}M\s*DRILLED\b\s*${numberToken}${tokenEnd}`, 'i').exec(desc);
+  if (m) {
+    const outerCount = countOpenings(m[1]), outerThroatIn = decimalMeasurement(m[2]);
+    return outerThroatIn !== undefined && outerCount !== undefined ? { outerCount, outerThroatIn } : null;
+  }
+  // A failed explicit count must not turn into an assumed centre-only opening.
+  if (slashConnectedNumbers.test(desc)) return null;
   const t = throatFromDescription(desc);
   if (t !== undefined) return { centerThroatIn: t, outerCount: 0, outerCountAssumed: true };
   return null;

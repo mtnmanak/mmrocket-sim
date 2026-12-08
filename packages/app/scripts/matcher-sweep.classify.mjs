@@ -1,7 +1,8 @@
 import { isMain } from '../../../scripts/is-main.mjs';
 import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { atomicWriteFileSync as writeFileSync } from './atomic-write.mjs';
-const oracle = JSON.parse(readFileSync(new URL('./matcher-sweep.oracle.json', import.meta.url), 'utf8')).identities;
+const { identities: oracle, reviewedImportPlans } = JSON.parse(readFileSync(new URL('./matcher-sweep.oracle.json', import.meta.url), 'utf8'));
 export const classes = ['unchanged', 'right→wrong', 'right→nothing', 'none→wrong', 'none→right', 'wrong→right', 'wrong→wrong', 'wrong→nothing', 'UNVERIFIABLE'];
 export function classify(before, after, allowed) {
   if (before.id === after.id && before.loaded === after.loaded) return 'unchanged';
@@ -30,7 +31,14 @@ function selected(file, raw) {
   if (new Set(picks.map(p => `${p.id}|${p.loaded}`)).size !== 1) throw new Error('Ambiguous raw-reference mapping');
   return picks[0];
 }
-export function audit(meta, records) {
+const importPlan = file => ({
+  opened: file.opened ?? null,
+  openNote: file.openNote ?? null,
+  switches: (file.switches ?? []).map(({ config, note }) => ({ config, note: note ?? null }))
+    .sort((a, b) => a.config.localeCompare(b.config, 'en')),
+});
+
+export function audit(meta, records, reviewedPlans = reviewedImportPlans) {
   const failures = [];
   if (meta.selectedFiles !== meta.expectedFiles) failures.push('Partial manifest');
   const pairs = new Map();
@@ -41,7 +49,7 @@ export function audit(meta, records) {
   }
   if (pairs.size !== meta.expectedFiles) failures.push('Missing file records');
   const table = Object.fromEntries(classes.map(c => [c, 0]));
-  const changes = [], e31 = [], excluded = [], unmatchedImporterRefs = [], unsupportedFiles = [];
+  const changes = [], e31 = [], excluded = [], unmatchedImporterRefs = [], unsupportedFiles = [], planChanges = [];
   let rawReferences = 0, baselineFoldedReferences = 0, currentFoldedReferences = 0, noteChanges = 0;
   for (const [key, { baseline: b, current: c }] of pairs) {
     if (['unsupported-binary', 'unsupported-legacy-rasaero'].includes(b?.status) && b.status === c?.status && b.sha256 === c.sha256 && b.error === c.error) {
@@ -49,6 +57,14 @@ export function audit(meta, records) {
     }
     if (!b || !c || b.status !== 'ok' || c.status !== 'ok') { failures.push(`Missing/failed importer: ${key}`); continue; }
     if (b.sha256 !== c.sha256 || b.raw.length !== c.raw.length) { failures.push(`Input/raw inventory differs: ${key}`); continue; }
+    const beforePlan = importPlan(b), afterPlan = importPlan(c);
+    const fields = Object.keys(beforePlan).filter(field => !isDeepStrictEqual(beforePlan[field], afterPlan[field]));
+    if (fields.length) {
+      planChanges.push({ key, fields, before: beforePlan, after: afterPlan });
+      if (!Object.hasOwn(reviewedPlans, key) || !isDeepStrictEqual(reviewedPlans[key], { before: beforePlan, after: afterPlan })) {
+        failures.push(`Import plan changed: ${key} (${fields.join(', ')})`);
+      }
+    }
     rawReferences += b.raw.length; baselineFoldedReferences += b.refs.length; currentFoldedReferences += c.refs.length;
     for (const side of [b, c]) for (let i = 0; i < side.refs.length; i++) {
       if (!side.raw.some(r => r.resolved?.includes(i))) unmatchedImporterRefs.push({ key, side: side.side, ref: side.refs[i] });
@@ -56,6 +72,11 @@ export function audit(meta, records) {
     for (let i = 0; i < b.raw.length; i++) {
       const br = b.raw[i], cr = c.raw[i];
       if (br.ordinal !== i || cr.ordinal !== i || br.designation !== cr.designation) { failures.push(`Raw ordinal/name mismatch: ${key}/${i}`); continue; }
+      if (br.unresolved || cr.unresolved) {
+        table.UNVERIFIABLE++;
+        changes.push({ key, ordinal: i, raw: cr, category: 'UNVERIFIABLE', before: br, after: cr });
+        continue;
+      }
       try {
         const before = selected(b, br), after = selected(c, cr);
         if (br.excluded || cr.excluded) excluded.push({ key, ordinal: i, before: br.excluded, after: cr.excluded });
@@ -72,7 +93,7 @@ export function audit(meta, records) {
   if (unmatchedImporterRefs.length) failures.push(`${unmatchedImporterRefs.length} importer references absent from raw inventory`);
   for (const category of ['right→wrong', 'right→nothing', 'none→wrong', 'UNVERIFIABLE']) if (table[category]) failures.push(`${category}: ${table[category]}`);
   return { pass: failures.length === 0, failures, files: pairs.size, rawReferences, baselineFoldedReferences, currentFoldedReferences,
-    table, noteChanges, changes, e31, excluded, unsupportedFiles, unmatchedImporterRefs };
+    table, noteChanges, planChanges, changes, e31, excluded, unsupportedFiles, unmatchedImporterRefs };
 }
 export function parseResults(text) {
   return text.split('\n').filter(line => line.trim()).map(JSON.parse);
@@ -83,6 +104,6 @@ if (isMain(import.meta.url)) {
   if (!out) throw new Error('Usage: node packages/app/scripts/matcher-sweep.classify.mjs OUTPUT_DIRECTORY');
   const report = audit(JSON.parse(readFileSync(`${out}/meta.json`, 'utf8')), parseResults(readFileSync(`${out}/results.jsonl`, 'utf8')));
   writeFileSync(`${out}/classification.json`, JSON.stringify(report, null, 2));
-  console.log(JSON.stringify({ ...report, changes: report.changes.length, e31: report.e31.length, excluded: report.excluded.length, unsupportedFiles: report.unsupportedFiles.length, unmatchedImporterRefs: report.unmatchedImporterRefs.length }, null, 2));
+  console.log(JSON.stringify({ ...report, planChanges: report.planChanges.length, changes: report.changes.length, e31: report.e31.length, excluded: report.excluded.length, unsupportedFiles: report.unsupportedFiles.length, unmatchedImporterRefs: report.unmatchedImporterRefs.length }, null, 2));
   process.exitCode = report.pass ? 0 : 1;
 }

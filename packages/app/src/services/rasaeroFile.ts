@@ -37,6 +37,7 @@ import {
 } from './atmosphere.js';
 import { findDbMotor, hasMassData, withoutLabelDelay, type MotorDbEntry } from './motorDb.js';
 import { decodeXml, escapeXml as esc, lookupTable, parseDecimal, xmlNum, xmlText as text } from './xmlUtil.js';
+import { matcherEngineName } from '../../scripts/matcher-engine-name.mjs';
 import { gunzipCapped, unzipMember } from './zipMember.js';
 import { MAX_ORK_CONFIGURATIONS, type OrkFlightConfig, type OrkMotorRef } from './orkFile.js';
 import {
@@ -385,6 +386,27 @@ function javaDoubleText(value: string | null): value is string {
   while (start < end && value.charCodeAt(start) <= 0x20) start++;
   while (end > start && value.charCodeAt(end - 1) <= 0x20) end--;
   return new RegExp(`^[+-]?(?:NaN|Infinity|(?:${decimal}|${hex})[fFdD]?)$`).test(value.slice(start, end));
+}
+
+/** Keep a catalogue suffix on the motor identity while reading a stated ejection delay. */
+export function parseCdx1Engine(s: string, catalogue?: MotorDbEntry[]): {
+  designation: string; manufacturer: string; delay?: number; explicitDelay?: number | 'plugged';
+} | null {
+  const parts = matcherEngineName(s);
+  if (!parts) return null;
+  let [designation, manufacturer] = parts;
+  let delay: number | undefined;
+  // D5-P, B4-4 and BB-54-1750 can be exact motor identities.
+  const whole = findDbMotor(designation, undefined, catalogue, manufacturer);
+  const exact = whole?.designation.toLowerCase() === designation.toLowerCase();
+  const dm = exact && withoutLabelDelay(designation.toUpperCase()) === designation.toUpperCase() ? null : designation.match(/-([0-9]+|[pP])$/);
+  if (dm) {
+    if (!exact) designation = designation.slice(0, designation.lastIndexOf('-'));
+    delay = /^[0-9]+$/.test(dm[1]!) ? Number(dm[1]) : Infinity;
+  }
+  const explicitDelay = dm && /^[pP]$/.test(dm[1]!) ? 'plugged' as const
+    : Number.isFinite(delay) ? delay : undefined;
+  return { designation, manufacturer, delay, explicitDelay };
 }
 
 export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
@@ -1210,44 +1232,6 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   }
 
   // ---- simulations → motors + flight configurations (desktop SimulationHandler) ----
-  // Engine strings are 'DESIG  (MFG)'; a trailing -<digits|P> token on the
-  // designation is a delay (AbstractMotorLoader.removeDelay strips it too).
-  // 'NoThrust' is RASAero's placeholder for a stage flying without a motor.
-  const parseEngine = (s: string): { designation: string; manufacturer: string; delay?: number; explicitDelay?: number | 'plugged' } | null => {
-    const value = s.trim();
-    let designation: string, maker: string;
-    if (value.endsWith(')')) {
-      // A parenthesized maker (the app's own writer): the designation may hold repeated spaces.
-      const open = value.lastIndexOf('(');
-      const last = [...value.slice(0, open).matchAll(/\s{2,}/g)].at(-1);
-      if (!last || last.index + last[0].length !== open) return null;
-      designation = value.slice(0, last.index);
-      maker = value.slice(open);
-      if (!/^\([^()]*\)$/.test(maker)) return null;
-    } else {
-      // An unparenthesized maker splits exactly as v0.197 and desktop OR do
-      // (RASAeroMotorsLoader: two parts on a run of spaces), so "G80 (T)  AT" still loads.
-      const parts = value.split(/\s{2,}/);
-      if (parts.length !== 2) return null;
-      [designation, maker] = parts as [string, string];
-    }
-    if (!designation || !maker) return null;
-    let delay: number | undefined;
-    const manufacturer = maker.replace(/^\(|\)$/g, '');
-    // A suffix can be part of a catalogue identity (D5-P, B4-4,
-    // BB-54-1750). Retain an exact identity while reading its delay, using
-    // the shared label rule to keep a case's impulse distinct from a delay.
-    const whole = findDbMotor(designation, undefined, opts?.catalogue, manufacturer);
-    const exact = whole?.designation.toLowerCase() === designation.toLowerCase();
-    const dm = exact && withoutLabelDelay(designation.toUpperCase()) === designation.toUpperCase() ? null : designation.match(/-([0-9]+|[pP])$/);
-    if (dm) {
-      if (!exact) designation = designation.slice(0, designation.lastIndexOf('-'));
-      delay = /^[0-9]+$/.test(dm[1]!) ? Number(dm[1]) : Infinity;
-    }
-    const explicitDelay = dm && /^[pP]$/.test(dm[1]!) ? 'plugged' as const
-      : Number.isFinite(delay) ? delay : undefined;
-    return { designation, manufacturer, delay, explicitDelay };
-  };
   /** RASAero's mount for a stage: its aft-most body tube (desktop getMotorMountForStage). */
   const aftTube = (stage: ComponentNode | undefined): ComponentNode | undefined => {
     const tubes = (stage?.children ?? []).filter((c) => c.type === 'bodytube');
@@ -1368,7 +1352,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       const engineStr = text(sim, `:scope > ${slot.engine}`);
       if (!engineStr || engineStr.includes('NoThrust')) continue;
-      const eng = parseEngine(engineStr);
+      const eng = parseCdx1Engine(engineStr, opts?.catalogue);
       const stage = stages[stageIdx];
       const mount = aftTube(stage);
       if (!eng || !stage?.id || !mount?.id) {
@@ -2558,7 +2542,7 @@ export function cdx1RecoveryDelayNote(tree: RocketTree): string | null {
 export function cdx1EngineSlots({ tree, motors, engineExport, notes }: Pick<Cdx1ExportInput, 'tree' | 'motors' | 'engineExport' | 'notes'>, refuseClusters = false) {
   const stagesIn = asStageNodes(tree);
   // Per-stage engine strings, desktop format 'DESIGNATION  (ABBREV)' — two
-  // spaces, the exact shape our own importer's parseEngine reads back. null =
+  // spaces, the exact shape our own importer's parseCdx1Engine reads back. null =
   // no motor on the stage, or a manufacturer RASAero doesn't document (the
   // NRE risk: see CDX1_ENGINE_EXPORT). ON by default since 2026-08-25;
   // `engineExport: false` is the per-call opt-out (tests, file generation).

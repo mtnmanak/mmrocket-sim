@@ -93,6 +93,24 @@ page_with(os.path.join(root, 'Instructions', '75mm Kits', 'L9999M-PS.pdf'),
           [(72, 'L9999M-PS Assembly Drawing and Instructions'),
            (120, '1 01770 HP 75MM NOZZLE (.685" DT UNDRILLED) 3')], staggered_header=True)
 page_with(os.path.join(root, 'Instructions', '75mm Kits', 'L9998M-PS.pdf'), [(72, 'Not named, so never read')])
+page_with(os.path.join(root, 'Nozzles', 'rcs_01550_nozzle_dwg.pdf'),
+          [(72, '01550-1 NOZZLE DRILLED .313"'),
+           (100, '01550-2 NOZZLE DRILLED 1.2.3"'),
+           (120, '01550-3 NOZZLE DRILLED -0.5"'),
+           (140, '01550-4 NOZZLE DRILLED 1.2e3"'),
+           (160, '01550-5 NOZZLE DRILLED 0,25"'),
+           (180, '01550-6 NOZZLE DRILLED 1/2"'),
+           (200, '01550-7 NOZZLE DRILLED 0.25/0.5"'),
+           (220, '01550-8 NOZZLE DRILLED +.25"'),
+           (240, '01550-9 NOZZLE DRILLED 1.2 / 3"')])
+def certificate(name, throat, exit):
+    page_with(os.path.join(root, 'Cert Docs', name + '.pdf'),
+              [(72, 'Nozzle Throat Diameter (in): ' + throat),
+               (100, 'Nozzle Exit Cone Diameter (in): ' + exit)])
+certificate('Valid', '.25', '0.50')
+certificate('Malformed throat', '1.2e3', '0.50')
+certificate('Malformed exit', '.25', '0,50')
+certificate('Fractional throat', '1.2 / 3', '0.50')
 `;
 
 describe.runIf(hasPyMuPDF)('extract-nozzle-pdfs.py, the facts the builder checks its entries against', () => {
@@ -105,6 +123,8 @@ describe.runIf(hasPyMuPDF)('extract-nozzle-pdfs.py, the facts the builder checks
         '75mm Kits/L9999M-PS.pdf', '75mm Kits/missing.pdf'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
       expect(run.status, run.stderr).toBe(0);
       const out = JSON.parse(run.stdout);
+      expect(out.nozzleDrawings[0].dashRows).toEqual([['01550-1', '.313'], ['01550-3', '-0.5'], ['01550-8', '+.25']]);
+      expect(out.certNozzles).toMatchObject([{ designation: 'Valid', throatIn: 0.25, exitIn: 0.5 }]);
       // The title block, not the file name: "H998T" is only the file's. One title on every
       // sheet, in both families, and never a word out of the notes.
       expect(out.assemblies.map((a) => [a.file, a.designationFromFile, a.titleBlockDesignations])).toEqual([

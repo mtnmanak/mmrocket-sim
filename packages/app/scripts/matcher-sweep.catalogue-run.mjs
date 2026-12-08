@@ -12,12 +12,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as before from '../../../.matcher-sweep/baseline/packages/app/src/services/motorDb.ts';
 import * as after from '../src/services/motorDb.ts';
-import { catalogueRivalCensus } from './matcher-sweep.catalogue.mjs';
+import { catalogueRivalCensus, catalogueSweepExitCode } from './matcher-sweep.catalogue.mjs';
+import { resolveMatcherCommit } from './matcher-sweep.revision.mjs';
 
-const report = { baseline: process.env.MATCHER_BASELINE, node: process.version,
+const report = { baseline: resolveMatcherCommit(process.env.MATCHER_BASELINE), node: process.version,
   catalogueSha256: createHash('sha256').update(readFileSync('packages/app/src/data/motors.json')).digest('hex'),
   ...catalogueRivalCensus(before, after) };
 const output = process.argv[2] ?? join(tmpdir(), 'catalogue-rivals.json');
 writeFileSync(output, JSON.stringify(report, null, 2) + '\n', 'utf8');
 console.log(JSON.stringify({ ...report, changedPicks: report.changedPicks.length, gained: report.gained.length }, null, 2));
-if (report.baseline === '43ce77d7' && report.changedPicks.length) process.exitCode = 1;
+process.exitCode = catalogueSweepExitCode(report.baseline, report.changedPicks);

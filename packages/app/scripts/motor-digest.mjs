@@ -332,7 +332,7 @@ function* xmlEvents(text) {
   }
 }
 
-/** File-header masses in grams, shared by live downloads and the bundle builder. */
+/** A single engine's header masses in grams, shared by downloads and the bundle builder. */
 export function motorHeaderMasses(text) {
   text = text.replace(/^(?:\uFEFF|\xEF\xBB\xBF)/, '');
   const checked = (total, prop) => {
@@ -341,6 +341,7 @@ export function motorHeaderMasses(text) {
       && totalWeightG > 0 && propWeightG > 0 && propWeightG <= totalWeightG
       ? { totalWeightG, propWeightG } : null;
   };
+  let headerSeen = false, masses = null;
   if (text.trimStart().startsWith('<')) {
     try {
       const stack = [];
@@ -348,23 +349,29 @@ export function motorHeaderMasses(text) {
       for (const ev of xmlEvents(text)) {
         if (ev.close) { if (stack.pop()) ignored--; continue; }
         if (ev.open === 'engine' && ignored === 0) {
-          return checked(ev.attrs.get('initWt'), ev.attrs.get('propWt'));
+          if (headerSeen) return null;
+          headerSeen = true;
+          masses = checked(ev.attrs.get('initWt'), ev.attrs.get('propWt'));
         }
         const skip = ev.open !== 'engine-database' && ev.open !== 'engine-list';
         stack.push(skip);
         if (skip) ignored++;
       }
     } catch { return null; }
-    return null;
+    return masses;
   }
   for (const raw of text.split(/\r\n|\r|\n/)) {
     const line = javaTrim(raw);
     if (!line || line.startsWith(';')) continue;
     const f = javaSplitWs(line);
-    if (f.length !== 7) return null;
-    return checked(String(parseJavaDouble(f[5]) * 1000), String(parseJavaDouble(f[4]) * 1000));
+    if (headerSeen && f.length === 7) return null;
+    if (!headerSeen) {
+      if (f.length !== 7) return null;
+      headerSeen = true;
+      masses = checked(String(parseJavaDouble(f[5]) * 1000), String(parseJavaDouble(f[4]) * 1000));
+    }
   }
-  return null;
+  return masses;
 }
 
 /**
