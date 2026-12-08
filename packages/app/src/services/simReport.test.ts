@@ -655,6 +655,30 @@ it('uses the reported flight time for an incomplete flight instead of the later 
   expect(text).not.toContain('104.50');
 });
 
+it('withholds recovery weight when time runs out after booster separation during sustainer burn', () => {
+  const result = fakeResult();
+  result.events = [
+    { type: 'IGNITION', time: 0, motorMountId: 'booster' },
+    { type: 'BURNOUT', time: 0.2, motorMountId: 'booster' },
+    { type: 'STAGE_SEPARATION', time: 0.3, sourceId: 'booster-stage' },
+    { type: 'IGNITION', time: 0.3, motorMountId: 'sustainer' },
+    { type: 'SIMULATION_END', time: 1 },
+  ];
+  const run = buildSimRun({ result, info, motor, launch: { ...DEFAULT_CONDITIONS, maxFlightTimeS: 1 },
+    rocketName: 'Staged', execMs: 1 });
+  expect(run.burnoutMass).toBeNull();
+  expect(run.burnoutMassSettled).toBe(false);
+  expect(run.simWarnings?.find(w => w.key === 'INCOMPLETE_FLIGHT')?.message).toContain('recovery weight');
+});
+
+it('withholds sustainer recovery weight when an abort accompanies a ground event', () => {
+  const result = fakeResult();
+  result.events.push({ type: 'SIM_ABORT', time: 104 });
+  const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Aborted', execMs: 1 });
+  expect(run.burnoutMass).toBeNull();
+  expect(run.burnoutMassSettled).toBe(false);
+});
+
 it('records detached launch metadata for later flight-data collection without changing results', () => {
   const launch = { ...DEFAULT_CONDITIONS, longitudeDeg: -149.765432 };
   const result = fakeResult();
@@ -1148,6 +1172,15 @@ describe('buildSimRun — staged branches (Release C)', () => {
     expect(run.burnoutMass).toBeCloseTo(0.040, 9);
   });
 
+  it.each(['airborne', 'aborted'])('omits the recovery weight of the %s booster and keeps its landed sibling’s', reason => {
+    const input = stagedInput(true, false);
+    const stopped = input.result.branches![1]!;
+    input.result.branches!.push({ ...stopped, name: 'Landed sibling' });
+    stopped.events = reason === 'airborne' ? stopped.events.filter(e => e.type !== 'GROUND_HIT')
+      : [...stopped.events, { type: 'SIM_ABORT', time: stopped.series.time.at(-1)! }];
+    expect(buildSimRun(input).branches?.map(b => b.recoveryMass)).toEqual([null, 0.025]);
+  });
+
   it.each(['BURNOUT', 'STAGE_SEPARATION', 'RECOVERY_DEVICE_DEPLOYMENT'])(
     'waits for the booster\'s own latest %s when reading recovery weight', (lastEvent) => {
       const input = stagedInput(true, false);
@@ -1157,6 +1190,7 @@ describe('buildSimRun — staged branches (Release C)', () => {
         { type: 'STAGE_SEPARATION', time: 2 },
         { type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 2.5 },
         { type: lastEvent, time: 6 },
+        { type: 'GROUND_HIT', time: 40 },
       ];
       if (lastEvent === 'RECOVERY_DEVICE_DEPLOYMENT') booster.events.splice(2, 1);
       booster.series.mass = [0.100, 0.075, 0.025, 0.025];
@@ -3249,6 +3283,7 @@ describe('the launch report says when thrust was corrected for ambient pressure'
     nozzleStages?: string[];
     aeroModel?: SimRun['aeroModel'];
     rogersKbf?: boolean;
+    launch?: typeof DEFAULT_CONDITIONS;
   }) => buildSimRun({
     result: fakeResult(), info, motor, meta: { label: 'C6-5' },
     launch: DEFAULT_CONDITIONS, rocketName: 'x', execMs: 1,
@@ -3257,11 +3292,38 @@ describe('the launch report says when thrust was corrected for ambient pressure'
   const line = (run: SimRun): string | undefined =>
     run.comments.split(' | ').find((c) => c.startsWith('Thrust was corrected'));
 
+  it('describes the reduction possible above standard sea-level pressure', () => {
+    const said = line(build({ nozzleStages: ['Sustainer'], aeroModel: 'supersonic',
+      launch: { ...DEFAULT_CONDITIONS, launchAltitudeM: 0, pressureHPa: 1040 } }));
+    expect(said).toContain('lower it above standard sea-level pressure');
+    expect(said).not.toContain('read above the catalogue');
+  });
+
+  it('W4N r3 displays signed pressure wording for a base-format saved report', () => {
+    const legacy = 'Thrust was corrected for ambient pressure: Sustainer carries a nozzle exit diameter, so the motor\'s '
+      + 'published sea-level curve gains the exit area times the pressure the rocket has climbed out '
+      + 'of, for as long as it burns — the same correction RASAero makes while the motor burns. The '
+      + 'flown thrust and the thrust:weight at rod departure therefore read above the catalogue '
+      + "curve: nothing at a sea-level pad, more with height. Set the stage's Nozzle exit diameter to zero, or "
+      + 'fly Classic Extended Barrowman, to fly the published curve. A blank nozzle field stays automatic.'
+      + ' Pressure thrust and power-on base-drag relief use only the share of motors producing thrust at that instant. '
+      + 'Published exits weight each motor copy, including non-igniting copies in a typed total; if an exit is unknown, the typed stage area uses equal shares. '
+      + 'Tail-off still uses the full geometric exit of each burning motor and can overstate thrust and apogee.';
+    const saved: Pick<SimRun, 'comments' | 'commentLevels'> = {
+      comments: `${legacy} | Another comment.`, commentLevels: ['info', 'caution'],
+    };
+    expect(commentsOf(saved)).toEqual([
+      { text: line(build({ nozzleStages: ['Sustainer'], aeroModel: 'supersonic' })), level: 'info' },
+      { text: 'Another comment.', level: 'caution' },
+    ]);
+    expect(saved.comments).toBe(`${legacy} | Another comment.`);
+  });
+
   it('says it, names the stage, and explains zero versus automatic without an invented thrust total', () => {
     const run = build({ nozzleStages: ['Sustainer'], aeroModel: 'classic', rogersKbf: true });
     const said = line(run)!;
     expect(said).toContain('Sustainer carries a nozzle exit diameter');
-    expect(said).toContain('published sea-level curve');
+    expect(said).toContain('published curve is adjusted');
     expect(said).toContain('thrust:weight at rod departure');
     // Both ways back, which is what the changelog promises.
     expect(said).toContain("Set the stage's Nozzle exit diameter to zero");

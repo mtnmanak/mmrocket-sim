@@ -595,6 +595,17 @@ it('Round 7 preserves typographic quotes in printed motor names and loadout head
   expect(d.textContent).not.toContain('[U+201');
 });
 
+it('neutralises control characters in the current loadout report line', () => {
+  const d = doc(designPrintHtml({ ...input, run: null, currentLoadout: 'Field\n\u202eName' }));
+  expect(d.textContent).toContain('Current configuration and motor assignments: Field[U+202E]Name');
+  expect(d.textContent).not.toContain('\u202e');
+});
+
+it('neutralises controls in the printed recorded configuration while preserving its quotes', () => {
+  const d = doc(designPrintHtml({ ...input, run: { ...run, flightConfig: 'Field\n\u202e“North”' } }));
+  expect(d.textContent).toContain('Configuration: Field[U+202E]“North”');
+});
+
 it('Round 5 print Motor cells distinguish the whole resolution while retaining raw evidence', () => {
   const ex = exMotors.parseEng('K500 54 300 P 0.1 0.2 Home\n0 0\n0.5 500\n1 0')[0]!;
   const spy = vi.spyOn(exMotors, 'getExMotor').mockReturnValue(ex);

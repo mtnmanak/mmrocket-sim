@@ -165,7 +165,7 @@ export function normalizeTree(
 }
 
 /** Repair stored shapes before any recursive id, position or dimension walk. */
-function repairTreeShape(tree: RocketTree, notes?: string[]): RocketTree {
+export function repairTreeShape(tree: RocketTree, notes?: string[]): RocketTree {
   // D7: a removed part or a substituted outline changes what flies — Caution
   // (G04/I05). A translation that keeps the outline is Information.
   const note = (text: string, kind = 'I05.tree-repair', caution = true) => {

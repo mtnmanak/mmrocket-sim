@@ -22,6 +22,14 @@ describe('RES-1 frozen run configuration', () => {
     expect(runConfigurationLabel(run)).toBe('Batch · Club field');
     expect(runConfigurationHeading(run, 'm')).toBe('Batch from “Club field” · overrides: none');
   });
+  it.each([[false, 'Flown in'], [true, 'Batch from']])('neutralises the quoted configuration name (batch=%s)', (batch, prefix) => {
+    const run = { batch, flightConfig: 'Field\n\u202e“North”', flightConfigId: 'north', flightOverrides: [] };
+    expect(runConfigurationHeading(run, 'm')).toBe(`${prefix} “Field[U+202E][U+201C]North[U+201D]” · overrides: none`);
+  });
+  it('neutralises the unquoted legacy loadout in the report heading and keeps its quotes', () => {
+    const run = { batch: true, flightConfig: 'Motor in 54mm “main”\n\u202eTube' };
+    expect(runConfigurationHeading(run, 'm')).toBe('Batch · Flew: Motor in 54mm “main”[U+202E]Tube · overrides: not recorded');
+  });
   it('r4-1 uses the multi-mount evidence only once, ahead of the recorded fallback', () => {
     const run = { batch: true, flightConfig: 'Batch loadout not recorded', flightOverrides: [], batchMounts: [
       { mountId: 'a', mountName: 'Tube 1', role: 'candidate' as const, motor: 'E30T', count: 1 },

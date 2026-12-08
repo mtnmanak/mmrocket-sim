@@ -31,7 +31,7 @@ describe('strap-on field and explicit OFF', () => {
     await render({ motors: firing, unlitMotors, exitDiameterM: 0.02 });
     const comparison = host.querySelector('[data-nozzle="disagrees"]');
     expect(comparison?.textContent).toContain('the equivalent from the motor sources is 22.361 mm');
-    expect(comparison?.textContent).toContain('the difference moves apogee');
+    expect(comparison?.textContent).toContain('the difference can change apogee');
     const useAutomatic = comparison?.querySelector('button');
     expect(useAutomatic?.textContent).toMatch(/^Use automatic \(20 mm\b/);
     act(() => useAutomatic!.click());
@@ -550,7 +550,13 @@ describe('NozzleField — a figure that came from an imported motor file', () =>
     const comparison = host.querySelector('[data-nozzle="disagrees"]');
     expect(host.textContent).toContain('No installed motor is set to ignite');
     expect(comparison?.textContent).toContain('This design says');
-    expect(comparison?.textContent).not.toContain('the difference moves apogee');
+    expect(comparison?.textContent).not.toContain('the difference can change apogee');
+  });
+
+  it('W4N r3 describes the signed pressure correction in the mismatch warning', async () => {
+    await render({ motorIds: [EX_ID], motorLabel: 'B2', exitDiameterM: 2 * EX_EXIT_M });
+    const comparison = host.querySelector('[data-nozzle="disagrees"]');
+    expect(comparison?.textContent).toContain('raise thrust below standard sea-level pressure or lower it above');
   });
 
   it('shows the imported exit automatically without storing it', async () => {

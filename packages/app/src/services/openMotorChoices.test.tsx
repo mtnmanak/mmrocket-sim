@@ -510,6 +510,15 @@ describe('ask at open choices', () => {
     expect(resolved.working.m!.openNote).toBeDefined();
   });
 
+  it('neutralises the configuration name shown with an imported motor choice', async () => {
+    const { imported, resolved, snapshot } = await fixture();
+    const config = snapshot.savedConfigs.find(c => c.id === 'b')!;
+    config.name = 'Field\n\u202eName';
+    const groups = collectOpenMotorIdentities(imported, resolved, snapshot);
+    expect(groups[0]!.carriedBy.join(' ')).toContain('Field[U+202E]Name');
+    expect(config.name).toBe('Field\n\u202eName');
+  });
+
   it.each([
     ['AeroTech', 'G80NBT'], ['Cesaroni Technology Inc.', 'H123-SK'], ['unknown', 'H55'],
   ])('does not ask for the other unconfirmed kind: %s %s', async (manufacturer, designation) => {

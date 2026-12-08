@@ -1106,6 +1106,73 @@ describe('a stored run’s recovery weight', () => {
     expect(weight(staged!, 'Recovery weight (kg)')).toBe(0.0813);
   });
 
+  it('blanks a stamped recovery weight from a stored incomplete flight in both downloads', () => {
+    const [incomplete] = stored([mkRun('truncated', { burnoutMass: 0.1, burnoutMassSettled: true, groundHitVelocity: NaN,
+      landingRate: null, simWarnings: [{ key: 'INCOMPLETE_FLIGHT', priority: 'HIGH', message: 'Time limit' }] })]);
+    expect(incomplete!.burnoutMassSettled).toBe(false);
+    expect(weight(incomplete!)).toBe('');
+    expect(weight(incomplete!, 'Recovery weight (kg)')).toBe('');
+  });
+
+  it('W4N r3 blanks the stamped main recovery weight after an explicit abort with numeric landing data', () => {
+    const [run] = stored([mkRun('main-abort', { burnoutMass: 0.1, burnoutMassSettled: true, groundHitVelocity: 8,
+      landingRate: 5, simWarnings: [{ key: 'SIM_ABORT', priority: 'HIGH',
+        message: 'The flight stopped at T+8.00 s before it finished, so the numbers below are incomplete.' }] })]);
+    expect(run!.burnoutMass).toBeNull();
+    expect(run!.burnoutMassSettled).toBe(false);
+    expect(weight(run!)).toBe('');
+    expect(weight(run!, 'Recovery weight (kg)')).toBe('');
+  });
+
+  it.each([
+    ['SIM_ABORT', "The Booster stage's flight stopped at T+8.00 s before it finished, so that branch’s numbers below are incomplete."],
+    ['INCOMPLETE_FLIGHT', "The Booster stage's flight ended at T+8.00 s before ground contact was recorded."],
+  ])('blanks the booster with a stored %s warning even when its legacy landing rate is numeric', (key, message) => {
+    const branch = { name: 'Booster', apogee: 80, tumbles: false, deployments: [], landingRate: 5,
+      safeLandingRate: true, recoveryMass: 0.100 };
+    const [run] = stored([mkRun('stopped-booster', { burnoutMass: 0.2, burnoutMassSettled: true,
+      groundHitVelocity: 8, landingRate: 5, branches: [branch, { ...branch, name: 'Landed sibling' }],
+      simWarnings: [{ key, priority: 'HIGH', message }] })]);
+    expect(run?.branches?.map(b => b.recoveryMass)).toEqual([null, 0.100]);
+    expect(run?.burnoutMass).toBe(0.2);
+  });
+
+  it('clears a weight with absent booster landing data when a saved flight stopped', () => {
+    const branch = { name: 'Booster', apogee: 80, tumbles: false, deployments: [], landingRate: null,
+      safeLandingRate: null, recoveryMass: 0.100 };
+    const [run] = stored([mkRun('missing-booster-landing', { branches: [branch],
+      simWarnings: [{ key: 'INCOMPLETE_FLIGHT', priority: 'HIGH', message: 'Time limit' }] })]);
+    expect(run?.branches?.[0]?.recoveryMass).toBeNull();
+  });
+
+  it('W4N r3 blanks both legacy weights when an abort warning names two same-named boosters', () => {
+    const branch = { name: 'Booster', apogee: 80, tumbles: false, deployments: [], landingRate: 5,
+      safeLandingRate: true, recoveryMass: 0.100 };
+    const [run] = stored([mkRun('ambiguous-abort', { branches: [branch, { ...branch, recoveryMass: 0.150 },
+      { ...branch, name: 'Landed sibling' }],
+      simWarnings: [{ key: 'SIM_ABORT', priority: 'HIGH', message: "The Booster stage's flight stopped before it finished." }] })]);
+    expect(run?.branches?.map(b => b.recoveryMass)).toEqual([null, null, 0.100]);
+  });
+
+  it('W4N post-cap blanks both legacy weights when an incomplete-flight warning names two same-named boosters', () => {
+    const branch = { name: 'Booster', apogee: 80, tumbles: false, deployments: [], landingRate: 5,
+      safeLandingRate: true, recoveryMass: 0.100 };
+    const [run] = stored([mkRun('ambiguous-ended', { branches: [branch, { ...branch, recoveryMass: 0.150 },
+      { ...branch, name: 'Landed sibling' }],
+      simWarnings: [{ key: 'INCOMPLETE_FLIGHT', priority: 'HIGH',
+        message: "The Booster stage's flight ended at T+1200.00 s before ground contact was recorded." }] })]);
+    expect(run?.branches?.map(b => b.recoveryMass)).toEqual([null, null, 0.100]);
+  });
+
+  it('W4N post-cap blanks the stamped main weight after a main incomplete-flight warning with numeric landing data', () => {
+    const [run] = stored([mkRun('main-ended', { burnoutMass: 0.1, burnoutMassSettled: true, groundHitVelocity: NaN,
+      landingRate: 5, simWarnings: [{ key: 'INCOMPLETE_FLIGHT', priority: 'HIGH',
+        message: 'The flight ended at T+1200.00 s before ground contact was recorded.' }] })]);
+    expect(run!.burnoutMass).toBeNull();
+    expect(run!.burnoutMassSettled).toBe(false);
+    expect(weight(run!)).toBe('');
+  });
+
   it('heads its detail column "Recovery weight", not "Burnout mass" beside "Time to burnout"', () => {
     const { headers } = runsToTable([mkRun('a')]);
     expect(headers).toContain('Recovery weight (kg)');
@@ -1255,7 +1322,7 @@ describe('stored runs: a flight the time limit cut off (audit S6-1)', () => {
     expect(runStoppedEarly(r!)).toBe(true);
     expect(KERNEL_MAX_FLIGHT_TIME_S).toBe(1200);
     expect(r!.simWarnings![0]).toEqual(incompleteFlightWarning(undefined, r!.totalFlightTime, false));
-    expect(r!.simWarnings![0]!.message).toMatch(/^The flight ended at T\+1200\.\d\d s before ground contact was recorded\. Maximum flight time \(1200 s, Launch conditions\) stops the simulation even if the rocket is still in the air\. The flight is incomplete; landing rate and landing drift are unavailable\.$/);
+    expect(r!.simWarnings![0]!.message).toMatch(/^The flight ended at T\+1200\.\d\d s before ground contact was recorded\. Maximum flight time \(1200 s, Launch conditions\) stops the simulation even if the rocket is still in the air\. The flight is incomplete\. Landing rate and landing drift are unavailable\. The recovery weight is also unavailable\.$/);
     expect([r!.landingRate, r!.safeLandingRate, r!.landingDistanceM, r!.landingBearingDeg]).toEqual([null, null, null, null]);
     expect(r!.deployments!.map(d => [d.descentRate, d.groundSpeed])).toEqual([[20, 21], [null, null]]);
     expect(gradeBatchRun(r!, NO_CRITERIA)).toContain('flight stopped early');

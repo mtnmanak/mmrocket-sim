@@ -10,6 +10,7 @@ import { DEFAULT_CONDITIONS } from '../components/LaunchPanel.js';
 import { engineTree } from '../tree/treeModel.js';
 import { resolveFlightState } from './flightState.js';
 import { checkFormatLoss } from './formatLoss.js';
+import { exportMotorsMap } from './exportAssembly.js';
 
 const all = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap((n) => [n, ...all(n.children ?? [])]);
 const chute = (tree: RocketTree) => all(tree.components).find((n) => n.type === 'parachute')!;
@@ -46,6 +47,26 @@ it('fixup3: motorless recovery override loss is disclosed before save and on the
   exportRkt({ name: 'Powered', tree: source.tree, overrides, notes: poweredNotes,
     motors: { [Object.keys(source.configs[0]!.motors)[0]!]: { designation: 'E15', manufacturer: 'AeroTech', delay: 4, diameter: 0.024, length: 0.07 } } });
   expect(poweredNotes).not.toContain(loss);
+});
+
+it('keeps an ejection default and discloses an omitted Never override on a motorless save', () => {
+  const source = importRkt(fixture(event(12, 1), ''));
+  const overrides = { deployments: { [chute(source.tree).id!]: state({ deployEvent: 'never' }) } };
+  const notes: string[] = [];
+  const reopened = importRkt(exportRkt({ name: 'Motorless', tree: source.tree, overrides, notes }));
+  expect(chute(reopened.tree)).toMatchObject({ deployEvent: 'ejection' });
+  expect(notes.join(' ')).toContain('Recovery overrides are not saved in a motorless .rkt');
+});
+
+it('W4N r3 validates recovery settings in the preview with only an unresolved motor reference', () => {
+  const source = importRkt(fixture(event(12, 1), sim('', 4, 'UnresolvedW4N')));
+  const unmatchedRefs = source.configs[0]!.motors;
+  const motors = exportMotorsMap({ assigned: [], unmatchedRefs, tree: source.tree, activeConfigId: null, exLibrary: () => [] });
+  expect(Object.values(motors)).toMatchObject([{ designation: 'UnresolvedW4N', cdx1Omission: 'unmatched' }]);
+  const overrides = { deployments: { [chute(source.tree).id!]: state({ deployEvent: 'never' }) } };
+  const preview = checkFormatLoss('rkt', { tree: source.tree, motors, overrides,
+    configs: [], activeConfigId: null, launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null }, flightData: {} });
+  expect(preview.refused).toContain('Recovery device “Main”: .rkt cannot faithfully save never deployment');
 });
 
 describe('resolved RockSim recovery configurations', () => {

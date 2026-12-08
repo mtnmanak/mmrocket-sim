@@ -1690,7 +1690,6 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           .flatMap(wrap => Array.from(wrap.children)).filter(part => !omitRemovedPod(part));
         if (!parts.length) continue;
         attachedFinCount++;
-        if (attachedFinDetails.length >= 3) continue;
         const names: string[] = [];
         let truncated = false;
         for (let at = 0; at < parts.length; at++) {
@@ -1728,7 +1727,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   });
   if (attachedFinCount) {
     cautionNote(notes, 'I03.fin-attached', `Left out the parts attached to ${attachedFinCount === 1 ? '' : `${attachedFinCount} fin sets: `}`
-      + attachedFinDetails.join('; ') + (attachedFinCount > attachedFinDetails.length ? `; and ${attachedFinCount - attachedFinDetails.length} more fin sets` : '')
+      + attachedFinDetails.join('; ')
       + '. The app, like desktop OR, leaves out every part attached to a fin set.');
   }
 
@@ -2399,7 +2398,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
             // turned a set beside a 12-tube TubeCount 15° where the 8 tubes
             // that fly need 22.5° (seam review of audit 2026-09-22; finAlign.ts
             // made the same change for the one-click pass).
-            const matches = i > 65 ? [] : previous.flatMap((fin, j) => {
+            const matches = previous.flatMap((fin, j) => {
               const mode = meet(j, i);
               return mode ? [{ fin, mode }] : [];
             });
@@ -3161,7 +3160,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         const incoming = sites.get(simEls[folded.number - 1]!)!;
         const coordinatesDiffer = String(incoming.site.latitudeDeg) !== String(site.latitudeDeg)
           || String(incoming.site.longitudeDeg) !== String(site.longitudeDeg);
-        const altitudeDiffers = incoming.altitude !== retainedAltitude && !Object.is(incoming.altitude, retainedAltitude);
+        const altitudeDiffers = incoming.altitude !== alt && !Object.is(incoming.altitude, alt)
+          && incoming.altitude !== retainedAltitude && !Object.is(incoming.altitude, retainedAltitude);
         if (!coordinatesDiffer && !altitudeDiffers) continue;
         const describe = (coordinates: typeof site, other: typeof site, altitude: string) => {
           const coordinate = (degrees: number, otherDegrees: number) => {
@@ -3600,10 +3600,9 @@ export interface RktExportInput {
    * Per-component computed mass (kg, override-aware) and CG-from-front (m),
    * keyed by node id — from the engine's componentInfo. RockSim keeps both
    * numbers in one part whatever the flags say, so a partial override (mass
-   * without CG, or CG without mass) must export the CALCULATED other value;
-   * without this map the un-overridden half exports as 0, which any reader
-   * that couples the flags takes as "CG at the component's front" — a real
-   * data error in RockSim. App builds it with rktComponentInfo.
+   * without CG, or CG without mass) needs the calculated other value for the
+   * coupled flags. If that value is unavailable, the writer discloses the lost
+   * override. App builds this map with rktComponentInfo.
    */
   compInfo?: Record<string, RktPartInfo>;
   /**
@@ -3823,6 +3822,11 @@ export function exportRkt(input: RktExportInput): string {
       + ' these parts reopen on their parent’s centerline, which can change the flight. Save a .ork file to keep the offsets.');
   }
 
+  const missingRktOverrideCounterpart = (mass: number | undefined, cg: number | undefined,
+    computedMass: number | undefined, computedCG: number | undefined) =>
+    mass !== undefined && cg === undefined && !Number.isFinite(computedCG)
+    || cg !== undefined && mass === undefined && !Number.isFinite(computedMass);
+
   // Fold a synthesised base extension back into its cone's <BaseExtensionLen>.
   // Keep the original representation when the extension still shares its cone's
   // construction. An edited tube travels separately, including its zero override.
@@ -3858,10 +3862,15 @@ export function exportRkt(input: RktExportInput): string {
       // <BaseExtensionLen>0</BaseExtensionLen>, unlike the same tube without it.
       const massOv = numOpt(b, 'overrideMass');
       if (massOv !== undefined && massOv !== 0) continue;
-      // Reopening derives the extension's zero mass from the cone's coupled
-      // mass/CG flag. Keep a separate tube when that would change its mass.
-      if ((massOv === 0) !== (numOpt(a, 'overrideMass') !== undefined || numOpt(a, 'overrideCGX') !== undefined)) continue;
-      if (massOv === 0 && numOpt(a, 'overrideMass') === undefined) continue;
+      // Reopening derives the extension's zero mass from the cone's emitted
+      // mass override. Keep a separate tube when its pin would be lost.
+      const coneMass = numOpt(a, 'overrideMass');
+      const coneCG = numOpt(a, 'overrideCGX');
+      if ((massOv === 0) !== (coneMass !== undefined || coneCG !== undefined)) continue;
+      if (massOv === 0) {
+        const info = overrideFor(compInfo, a.id);
+        if (coneMass === undefined || (coneMass !== 0 && missingRktOverrideCounterpart(coneMass, coneCG, info?.mass, info?.cgX))) continue;
+      }
       if (numOpt(b, 'overrideCGX') !== undefined || numOpt(b, 'overrideCD') !== undefined) continue;
       baseExtOf.set(a.id, axialLength(b));
       folded.add(b);
@@ -4105,11 +4114,19 @@ export function exportRkt(input: RktExportInput): string {
       && rktRecoveryCount(node) > 1;
     const override = massOv !== undefined || cgOv !== undefined;
     const info = node.id ? overrideFor(compInfo, node.id) : undefined;
-    // BOTH values are always real whenever either override exists: the
-    // overridden one verbatim, the other from the computed component info. A 0
-    // in the un-overridden field is the data error the compInfo map exists to
-    // prevent, and it stays wrong even with the flag off — a reader is entitled
-    // to look at the number regardless.
+    const useKnown = opts?.useKnownCG ?? override;
+    const computedCG = opts?.massAt ?? info?.cgX;
+    const missingCounterpart = useKnown && !pt
+      && missingRktOverrideCounterpart(massOv, cgOv, opts?.knownMass ?? info?.mass, computedCG);
+    if (missingCounterpart && node.type !== 'tubefinset' && node.type.endsWith('finset') && node['crossSection'] === 'airfoil') {
+      // Without UseKnownCG, desktop pins an airfoil to CalcMass and CalcCG.
+      throw new Error(`Airfoil fin set “${noteField(nameOr(node, dfltName))}”: .rkt could not calculate both mass and CG. Desktop OpenRocket would use zero for missing values. Save as .ork to keep the override.`);
+    }
+    if (missingCounterpart && massOv === 0) {
+      notes?.push(`“${noteField(nameOr(node, dfltName))}”: the zero mass is saved under its own flag because the CG could not be calculated. A reader that couples mass and CG can use its computed mass instead. Check mass, CG and stability before flying.`);
+    } else if (missingCounterpart) {
+      notes?.push(`“${noteField(nameOr(node, dfltName))}”: the ${massOv !== undefined ? 'mass-only' : 'CG-only'} override is omitted because its ${massOv !== undefined ? 'CG' : 'mass'} could not be calculated. The receiving program will calculate both. Save as .ork to keep the override and check mass, CG and stability before flying.`);
+    }
     //
     // ONE COPY'S SHARE (review of the seam fixes). A cluster goes out as one
     // <BodyTube> per tube, each re-emitting the same node, and the kernel's
@@ -4119,14 +4136,14 @@ export function exportRkt(input: RktExportInput): string {
     // RockSim and desktop — which read the tubes as three parts — at 900 g,
     // and this app's reader, adding the tubes back together, would say so too.
     const share = opts?.copies ?? 1;
-    const knownMass = opts?.knownMass
+    const knownMass = missingCounterpart ? 0 : opts?.knownMass
       ?? ((massOv !== undefined ? massOv
         : override ? info?.mass ?? 0 : 0) * MASS) / share;
     emit(`<KnownMass>${knownMass}</KnownMass>`);
     if (massOv === 0) emit('<UseKnownMass>1</UseKnownMass>');
     // Keep the app's mass editable beside a known CG; desktop still receives
     // the current computed mass through its coupled UseKnownCG flag.
-    else if (unpinnedRecovery && cgOv !== undefined) emit('<UseKnownMass>0</UseKnownMass>');
+    else if (unpinnedRecovery && cgOv !== undefined && !missingCounterpart) emit('<UseKnownMass>0</UseKnownMass>');
     // Density is KIND-specific, mirroring the desktop's BasePartDTO. Soft goods
     // never carry node.density — orkFile stores them as surfaceDensity (chute /
     // streamer) or lineDensity (shock cord) — so emitting the bulk key made
@@ -4181,7 +4198,6 @@ export function exportRkt(input: RktExportInput): string {
     // mass AND a CG equal to the one it would have computed itself, so nothing
     // is wrong over there. Precision in our dialect is not worth a real user
     // losing a weight when they open the file somewhere else.
-    const useKnown = opts?.useKnownCG ?? override;
     // A MassObject's KnownCG is its Xb, always. Desktop MassObjectDTO.java:38-39
     // overrides BasePartDTO with `setKnownCG(getXb()); setUseKnownCG(1)` for EVERY
     // MassObject, and RockSim's own files do the same (28 of 28 in the corpus).
@@ -4189,21 +4205,21 @@ export function exportRkt(input: RktExportInput): string {
     // `<KnownCG>0</KnownCG><UseKnownCG>1</UseKnownCG>` — telling RockSim its CG sits
     // at the component's own front — because App.tsx only fills compInfo for nodes
     // carrying exactly ONE of the two overrides, so `info?.cgX ?? 0` yielded 0.
-    const knownCG = pt ? xbMm
+    const knownCG = missingCounterpart ? 0 : pt ? xbMm
       : cgOv !== undefined ? cgOv * LEN
-        : useKnown ? (opts?.massAt ?? info?.cgX ?? 0) * LEN : 0;
+        : useKnown ? (computedCG ?? 0) * LEN : 0;
     if (massOv !== undefined && massOv > 0 && cgOv === undefined && !pt
-      && node.type !== 'shockcord' && useKnown && (!info || knownCG > 0)) {
+      && node.type !== 'shockcord' && useKnown && knownCG > 0) {
       notes?.push(`“${noteField(nameOr(node, dfltName))}”: saving a mass-only override also pins the current computed CG on reopening. `
         + 'Later size edits will not move that balance point until you clear the CG override. Save as .ork to keep CG computed; check mass, CG and stability before flying.');
     }
     if (massOv === undefined && cgOv !== undefined && !unpinnedRecovery && !pt
-      && useKnown && (!info || knownMass > 0)) {
+      && useKnown && knownMass > 0) {
       notes?.push(`“${noteField(nameOr(node, dfltName))}”: saving a CG-only override also pins the current computed mass on reopening. `
         + 'Later size or material edits will not change that mass until you clear the mass override. Save as .ork to keep mass computed; check mass, CG and stability before flying.');
     }
     emit(`<KnownCG>${knownCG}</KnownCG>`);
-    emit(`<UseKnownCG>${useKnown ? 1 : 0}</UseKnownCG>`);
+    emit(`<UseKnownCG>${useKnown && !missingCounterpart ? 1 : 0}</UseKnownCG>`);
     emit(`<FinishCode>${FINISH_TO_CODE(node['finish'])}</FinishCode>`);
     emit(`<SerialNo>${serial}</SerialNo>`);
     emit(`<LocationMode>${mode}</LocationMode>`);
@@ -4792,21 +4808,28 @@ export function exportRkt(input: RktExportInput): string {
     // cannot preserve the editable override either way. Only this wording
     // changes: stageKnown above still owns exactly what goes into the XML.
     if (numOpt(s, 'overrideMass') === undefined && numOpt(s, 'overrideCGX') === undefined) return;
+    const cg = numOpt(s, 'overrideCGX');
+    const stageCg = fromStage[i]?.cgMm;
+    const cgSkipped = cg !== undefined && stageCg !== undefined && stageCg <= 0;
+    const skippedText = cgSkipped
+      ? ' The written stage balance point is at or ahead of the stage front. Desktop OpenRocket uses the CG it calculates from the parts instead. Check balance and stability before flying.'
+      : '';
     if (!(nnum(s, 'overrideMass', 0) > 0)) {
       notes?.push(`“${noteField(nameOr(s, `Stage ${i + 1}`))}”: Stage mass/CG overrides are not preserved as editable stage settings.`
         + ' Any computed stage weight reopens here as Measured mass & CG (multi-stage weights as a note only),'
-        + ' so the reopened design flies its parts until you apply it. Save a .ork file to keep the overrides.');
+        + ' so the reopened design flies its parts until you apply it. Save a .ork file to keep the overrides.'
+        + skippedText);
       return;
     }
-    const mass = numOpt(s, 'overrideMass') !== undefined;
-    const both = mass && numOpt(s, 'overrideCGX') !== undefined;
-      notes?.push(`“${noteField(nameOr(s, `Stage ${i + 1}`))}”: its ${both ? 'mass and CG overrides go' : `${mass ? 'mass' : 'CG'} override goes`}`
+    const both = cg !== undefined && !cgSkipped;
+    notes?.push(`“${noteField(nameOr(s, `Stage ${i + 1}`))}”: its ${both ? 'mass and CG overrides go' : 'mass override goes'}`
       + " out as RockSim's known mass for the stage, which RockSim and desktop OpenRocket fly in place of its parts. "
       + (stagesIn.length === 1
         ? 'This app opens that into Measured mass & CG on the Design tab instead of pinning the stage, so the design '
           + 're-opened here flies its parts until you apply it there.'
         : "This app opens a multi-stage rocket's stage masses as a note only, so the design re-opened here flies its parts.")
-      + ` Save a .ork file to keep ${both ? 'them' : 'it'}.`);
+      + skippedText
+      + ` Save a .ork file to keep ${both ? 'them' : cgSkipped ? 'the overrides' : 'it'}.`);
   });
   // Slots are top-down: our stage 0 (sustainer) = Stage3Parts.
   const slots = ['Stage3Parts', 'Stage2Parts', 'Stage1Parts'];

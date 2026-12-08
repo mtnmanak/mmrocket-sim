@@ -630,7 +630,9 @@ describe('RockSim import and save fidelity', () => {
     expect(saved).not.toMatch(/<MMRocketSim/);
     expect(notes.join('\n')).toMatch(/mass-only override also pins.*computed CG.*clear the CG override/s);
     const preview: string[] = [];
-    exportRkt({ name: r.name, tree: r.tree, notes: preview, dryRun: true });
+    const rocket = OrkRocket.buildTree(engineTree(r.tree));
+    exportRkt({ name: r.name, tree: r.tree, notes: preview, dryRun: true,
+      compInfo: rktComponentInfo(r.tree, id => rocket.componentInfo(id)) });
     expect(preview).toEqual(notes);
     const reopened = importRkt(saved);
     expect(named(reopened, 'Mass only')['overrideMass']).toBeCloseTo(0.025, 12);

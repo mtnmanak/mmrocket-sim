@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { exToDbEntry, parseEng } from './exMotors.js';
 import { findDbMotor } from './motorDb.js';
 import { matchImportedMotor } from './motorMatch.js';
 import type { OrkMotorRef } from './orkFile.js';
@@ -10,8 +11,28 @@ const ref = (designation = 'E15', rktBurnTimeS = 2.7225): OrkMotorRef => ({
   matchContext: { source: 'rocksim' },
 });
 const e15 = findDbMotor('E15', undefined, undefined, 'AeroTech')!;
+const syntheticMotor = exToDbEntry(parseEng('Test 29 100 7 0.05 0.1 Home\n0 0\n0.1 20\n1.293 0')[0]!);
 
 describe('RockSim published-curve disclosure', () => {
+  it('offers a distinct curve near the stored burnout even when the two curve ends are within the disagreement band', async () => {
+    const loaded = [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 20 }, { time: 1.293, thrust: 0 }];
+    const spec = samplesToMotorSpec(syntheticMotor, loaded, 7);
+    const samples = [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 20 }, { time: 1.5, thrust: 0 }];
+    const note = await rocksimCurveNote(ref('Test', 1.525), syntheticMotor, spec,
+      async () => [{ simfileId: 'alternative', samples }]);
+    expect(note).toContain('/simfiles/alternative/');
+  });
+  it('does not list the loaded curve itself when the short-burn duration bands overlap', async () => {
+    const samples = [{ time: 0, thrust: 0 }, { time: 0.06, thrust: 20 }, { time: 0.12, thrust: 0 }];
+    const spec = samplesToMotorSpec(syntheticMotor, samples, 7);
+    const same = { simfileId: 'loaded', samples };
+    const distinct = { simfileId: 'different', samples: samples.map(p => ({ ...p, thrust: p.thrust * 1.1 })) };
+    const shortBurn = ref('Test', 0.2);
+    expect(await rocksimCurveNote(shortBurn, syntheticMotor, spec, async () => [same])).toBeUndefined();
+    const note = await rocksimCurveNote(shortBurn, syntheticMotor, spec, async () => [same, distinct]);
+    expect(note).toContain('/simfiles/different/');
+    expect(note).not.toContain('/simfiles/loaded/');
+  });
   it('neutralises the file designation before adding its own quote delimiters', async () => {
     const spec = await bundledOnlyFetchSpec(e15, 7);
     const note = await rocksimCurveNote(ref('E15\n\r\u2028\u2029\u202e\u200b”forged'), e15, spec);

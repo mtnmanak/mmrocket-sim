@@ -17,6 +17,11 @@ const mass = (r: ReturnType<typeof importRkt>) => {
   resetEngine();
   return OrkRocket.buildTree(engineTree(r.tree)).componentInfo(device(r).id!).mass;
 };
+const saveWithComponentInfo = (r: ReturnType<typeof importRkt>) => {
+  resetEngine();
+  const rocket = OrkRocket.buildTree(engineTree(r.tree));
+  return exportRkt({ name: r.name, tree: r.tree, compInfo: rktComponentInfo(r.tree, id => rocket.componentInfo(id)) });
+};
 const chute = (count: string, known = '') => `<Parachute><Name>Recovery</Name><Dia>300</Dia>
   <ChuteCount>${count}</ChuteCount><SideCount>0</SideCount><SpillHoleDia>30</SpillHoleDia><DragCoefficient>1.1</DragCoefficient>
   <DensityType>1</DensityType><Density>0.0067</Density><ShroudLineCount>6</ShroudLineCount>
@@ -199,7 +204,7 @@ describe('RockSim recovery counts', () => {
     expect(mass(edited)).toBeCloseTo(mass(r), 12);
     delete device(edited)['overrideMass'];
     expect(mass(edited)).toBeGreaterThan(mass(r));
-    const reopened = importRkt(exportRkt({ name: r.name, tree: r.tree }));
+    const reopened = importRkt(saveWithComponentInfo(r));
     expect(device(reopened)['overrideMass']).toBeCloseTo(total, 12);
     expect(mass(reopened)).toBeCloseTo(mass(r), 12);
   });
@@ -234,9 +239,7 @@ describe('RockSim recovery counts', () => {
     'keeps an unpinned %s unpinned when saved with app component info (known CG: %s)', (type, knownCG) => {
     const r = importRkt(xml(type === 'parachute' ? chute('2') : '<Streamer><Name>Recovery</Name><Len>500</Len><Width>50</Width><StreamerCount>2</StreamerCount></Streamer>'));
     if (knownCG) device(r)['overrideCGX'] = 0.02;
-    resetEngine();
-    const rocket = OrkRocket.buildTree(engineTree(r.tree));
-    const saved = exportRkt({ name: r.name, tree: r.tree, compInfo: rktComponentInfo(r.tree, id => rocket.componentInfo(id)) });
+    const saved = saveWithComponentInfo(r);
     const reopened = importRkt(saved);
     expect(device(reopened)['overrideMass']).toBeUndefined();
     expect(device(reopened)['overrideCGX']).toBe(knownCG ? 0.02 : undefined);
@@ -280,7 +283,7 @@ describe('RockSim recovery counts', () => {
     expect(device(r)['overrideMass']).toBeCloseTo(0.0123, 12);
     expect(mass(r)).toBeCloseTo(0.0123, 12);
     expect(r.notes.join('\n')).toContain("mass override set to RockSim's stated 12.3 g (0.434 oz) for all 2 streamers");
-    expect(mass(importRkt(exportRkt({ name: r.name, tree: r.tree })))).toBeCloseTo(mass(r), 12);
+    expect(mass(importRkt(saveWithComponentInfo(r)))).toBeCloseTo(mass(r), 12);
   });
 
   it.each([[10, 20], [20, 10], [10, 10]])('compares total recovery masses before merging cluster tubes %j', (...totals) => {
@@ -292,7 +295,7 @@ describe('RockSim recovery counts', () => {
     expect(survivors).toHaveLength(totals[0] === totals[1] ? 1 : 2);
     survivors.forEach((n, i) => expect(n['overrideMass']).toBeCloseTo(totals[i]! / 1000 + Math.PI * (0.15 ** 2 - 0.015 ** 2) * 0.067, 12));
     expect(r.notes.filter(n => n.includes('mass override set to'))).toHaveLength(survivors.length);
-    const reopened = importRkt(exportRkt({ name: r.name, tree: r.tree }));
+    const reopened = importRkt(saveWithComponentInfo(r));
     expect(all(reopened.tree.components).filter(n => n.type === 'parachute').map(n => n['overrideMass']))
       .toEqual(survivors.map(n => n['overrideMass']));
   });

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import type { StabilityRange, StabilityRangeInput, StabilityCaseResult } from '../services/configStabilityRange.js';
 import { Note } from './Note.js';
+import { noteText } from '../services/noteField.js';
 
 type Answer = { input: StabilityRangeInput; attempt: number; result?: StabilityRange; error?: string };
 
@@ -60,7 +61,7 @@ export function ConfigStabilityRange({ input }: { input: StabilityRangeInput }) 
       {current && <>
         <strong>{result && !result.complete ? 'Partial stability range' : 'Stability range'}</strong>{' · '}
         {current.error ? 'unavailable' : rangeText}
-        {result?.min && <span className="range-worst">Lowest margin: {result.min.label}</span>}
+        {result?.min && <span className="range-worst">Lowest margin: {noteText(result.min.label)}</span>}
       </>}
     </div>
     {!current && <div><strong>Stability range</strong>{' · '}Calculating…</div>}
@@ -71,7 +72,7 @@ export function ConfigStabilityRange({ input }: { input: StabilityRangeInput }) 
     <details open={detailsOpen} onToggle={event => setDetailsOpen(event.currentTarget.open)} aria-busy={!current}>
       <summary>Configuration margins{result ? ` (${result.cases.length})` : ''}</summary>
       {result ? <ul>{result.cases.map((c, i) => <li key={`${c.id}-${i}`}>
-        <strong>{c.label}</strong>: {c.unavailable ? `unavailable — ${c.unavailable}` : format(c)}
+        <strong>{noteText(c.label)}</strong>: {c.unavailable ? `unavailable — ${c.unavailable}` : format(c)}
       </li>)}</ul> : <p className="hint">{current?.error ? 'Configuration margins are unavailable.' : 'Calculating…'}</p>}
     </details>
   </section>;

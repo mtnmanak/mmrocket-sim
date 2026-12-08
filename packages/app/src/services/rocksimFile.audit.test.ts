@@ -34,15 +34,16 @@ describe('RockSim audit regressions', () => {
     const file = xml('').replace('<Stage3Parts>', `<Stage3Parts>${wrapper}${fins}${wrapper ? '</Unknown>' : ''}`);
     expect(() => importRkt(file)).toThrow(/parts.*limit|limit.*parts|2,000/i);
   }, 30_000);
-  it('collapses fin attachment cautions to one count with the first few names', () => {
+  it('collapses fin attachment cautions to one count with every affected set', () => {
     const fins = Array.from({ length: 6 }, (_, i) => `<FinSet><Name>Wing${i}</Name><AttachedParts><Ring><Name>Ring${i}</Name></Ring></AttachedParts></FinSet>`).join('');
     const result = importRkt(xml(fins));
     const notes = result.noteTiers?.filter(n => n.kind === 'I03.fin-attached') ?? [];
     expect(notes).toHaveLength(1);
     expect(notes[0]!.tier).toBe('caution');
     expect(notes[0]!.text).toContain('6 fin sets');
-    for (const name of ['Wing0', 'Wing1', 'Wing2']) expect(notes[0]!.text).toContain(name);
-    expect(notes[0]!.text).not.toContain('Wing5');
+    for (let i = 0; i < 6; i++) {
+      expect(notes[0]!.text).toMatch(new RegExp(`Wing${i}.*?Ring${i}`));
+    }
   });
   it('includes dropped fins in the combined retained-part limit', () => {
     const file = xml('').replace('<Stage3Parts>', '<Stage3Parts>' + '<FinSet/>'.repeat(MAX_DESIGN_PARTS - 1));

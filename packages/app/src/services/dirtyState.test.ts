@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RocketTree } from '@online-openrocket/engine';
 import type { MountMotor, SavedConfig } from '../model/design.js';
-import { designFingerprint, isDirty, type DesignSnapshot } from './dirtyState.js';
+import { designFingerprint, isDirty, stableJson, type DesignSnapshot } from './dirtyState.js';
 import { withActiveConfigSynced } from './configSync.js';
 
 const tree = (name = 'My Rocket'): RocketTree => ({
@@ -22,6 +22,15 @@ const base = (): DesignSnapshot => ({
   savedConfigs: [],
   activeConfigId: null,
   measured: { massKg: null, cgM: null },
+});
+
+it('keeps the legacy canonical encoding for sparse arrays, missing keys and non-finite numbers', () => {
+  const samples = new Array<number | undefined>(4);
+  samples[1] = Infinity;
+  samples[2] = undefined;
+  samples[3] = -Infinity;
+  expect(stableJson({ z: samples, missing: undefined, a: { y: NaN, x: null } }))
+    .toBe('{"a":{"x":null,"y":"NaN"},"z":[,"Infinity",null,"-Infinity"]}');
 });
 
 describe('designFingerprint', () => {

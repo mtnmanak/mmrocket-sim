@@ -123,7 +123,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
   const body = [`<main class="report"><h1>${e(tree.name ?? 'Rocket')}</h1><h2>Current design</h2>`,
     ...header.slice(1).map(p),
     ...(failures.length ? [note(`The current build omits motors on ${failures.map(f => omitted(f.mountId)).join('; ')}. Its mass, CG and stability do not describe the complete assigned loadout. With all assigned motors, the rocket can have more mass and less stability margin.`, 'caution')] : []),
-    p(`Current configuration and motor assignments: ${input.currentLoadout ?? 'Unknown'}`),
+    p(`Current configuration and motor assignments: ${noteText(input.currentLoadout ?? 'Unknown')}`),
     ...failures.map(f => note(`Motor omitted from build on ${omitted(f.mountId)}: ${f.text}`, 'caution')),
     ...(info ? [] : [note('Design summary unavailable: the current design has no completed build.', 'caution')]),
     schematic(tree), p('Schematic is fitted to the report, not a 1:1 cutting template.'),
@@ -142,7 +142,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
     body.push(p(flightCardHeader(run)), p(`Run ID: ${run.id}`),
       // A batch row that records its flown loadout says it once, in the heading (closure review r4).
       ...(loadoutBatch(run) ? [p(`${runConfigurationHeading(run, u.altitude)}${motorConfigSuffix}`)]
-        : [p(`Configuration: ${recordedConfiguration(run) ?? 'Unknown'}${motorConfigSuffix}`),
+        : [p(`Configuration: ${noteText(recordedConfiguration(run) ?? 'Unknown')}${motorConfigSuffix}`),
           p(runConfigurationHeading(run, u.altitude))]),
       p(`Motor count (${countScope}): ${run.motorCount ?? 'Unknown'}`),
       p(installed ? `Complete flight motor count: ${installed.reduce((sum, m) => sum + m.count, 0)} (installed, including ${unlit} that never ignite).`

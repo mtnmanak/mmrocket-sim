@@ -304,7 +304,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
         </p>
       )}
       {limits && <p className="simdet-comments">
-        Limits used for this flight ({run.flightConfig ?? 'Working settings'}):{' '}
+        Limits used for this flight ({noteText(run.flightConfig ?? 'Working settings')}):{' '}
         {[
           limits.maxAirspeedMs !== undefined ? `maximum airspeed ${limitQuantity('velocity', limits.maxAirspeedMs)}` : null,
           limits.maxMach !== undefined ? `maximum Mach ${limits.maxMach}` : null,

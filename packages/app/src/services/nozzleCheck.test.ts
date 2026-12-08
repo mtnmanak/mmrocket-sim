@@ -235,7 +235,8 @@ describe('nozzleOversizeText', () => {
     const w = nozzleOversize(design(60), [['mount', mm(29)]])[0]!;
     const text = nozzleOversizeText(w, mmText);
     expect(text).toContain('Sustainer: the nozzle exit diameter is 60 mm, wider than the 29 mm casing');
-    expect(text).toMatch(/raises thrust as the rocket climbs/);
+    expect(text).toContain('adjusts thrust for ambient pressure and reduces base drag');
+    expect(text).toContain('can distort the apogee estimate');
     // CFG-3 (A4): its one editor is on Motors & Configuration now.
     expect(text).toContain('on Motors & Configuration, where it is edited');
     expect(text).not.toMatch(/Design tab/);

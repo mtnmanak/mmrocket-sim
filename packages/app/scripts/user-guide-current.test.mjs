@@ -551,3 +551,48 @@ describe('the motor-catalogue corrections the guide states', () => {
     expect(() => compileGuide({ markdown: doc, corrections: [] })).toThrow(/\{\{MOTOR_CORRECTIONS\}\} renders nothing/);
   });
 });
+it('W4N documents the charge-relative RockSim card', () => {
+  const row = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('| **.rkt** (RockSim)'));
+  expect(row).toContain('**Lower stage ejection charge + delay**');
+  expect(row).toContain('only the ignition delay stated in the file');
+});
+
+it('W4N r3 documents which RockSim saves include recovery overrides', () => {
+  const row = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('| **.rkt** (RockSim)'));
+  expect(row).toContain('Their overrides are omitted when the save writes no motor records');
+  expect(row).toContain('unsupported setting stops the save when it would be written');
+  expect(row).toContain('motor records, including unresolved references');
+  expect(row).toContain('the active recovery settings as one RockSim simulation');
+});
+
+it.each(['**Flight configuration** —', '| `.rkt` |', '**Files and older autosaves.**', 'The app writes recovery '])('W4N r3 limits saved active recovery settings to RockSim saves writing motor records (%s)', prefix => {
+  const line = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith(prefix));
+  expect(line).toMatch(/motor records, including unresolved references.*active recovery settings/i);
+});
+
+it('W4N r3 explains the nozzle correction and the thrust stand reference', () => {
+  const nozzle = readFileSync(SRC, 'utf8').split('## Nozzle exit diameter: power-on drag and pressure thrust')[1]?.split('\n## ')[0];
+  expect(nozzle).toContain('at the test stand’s ambient pressure');
+  expect(nozzle).toContain('raises thrust below standard sea-level pressure and lowers it above');
+});
+
+it('W4N describes the signed pressure-thrust adjustment in the walkthrough', () => {
+  const guide = readFileSync(SRC, 'utf8');
+  const intro = guide.split('\n').find(line => line.startsWith('**Pressure thrust:'));
+  const consequences = guide.split('\n').find(line => line.startsWith('`A_exit` is the area'));
+  expect(intro).toContain('adjusts thrust by multiplying the exit area by the difference between the reference and ambient pressures');
+  expect(consequences).toContain('higher below 101,325 Pa, lower above it and unchanged at exactly 101,325 Pa');
+  expect(guide).toContain('the correction is zero when ambient pressure equals the 101,325 Pa reference');
+  expect(guide).not.toContain('the **Thrust** plot sits above');
+});
+
+it.each(['Each separated booster has its own', '**Recovery mass / recovery weight** —'])('W4N requires a booster landing for its recovery weight (%s)', prefix => {
+  const line = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith(prefix));
+  expect(line).toMatch(/recorded ground contact.*\babort/);
+});
+
+it('W4N names the sustainer scope for the deployment scalar and drogue tile', () => {
+  const guide = readFileSync(SRC, 'utf8').split('\n');
+  expect(guide.find(line => line.startsWith('**Deployment velocity / opening speed**'))).toContain('first device on the sustainer branch');
+  expect(guide.find(line => line.startsWith('**Drogue**'))).toContain('first drogue on the sustainer branch');
+});

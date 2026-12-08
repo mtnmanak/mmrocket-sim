@@ -1057,6 +1057,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W2A S3c-g1 applies the existing dimension limit at the motor-length editor.
     // MotorLengthField.test covers oversized metric, imperial and exponent input.
     'components/MotorLengthField.tsx': reviewedCensus.app['components/MotorLengthField.tsx'] + 1,
+    // W4N S13a-11-6 names both signs of the existing pressure correction.
+    // NozzleField.test covers the mismatch copy. The reference pressure is unchanged.
+    'components/NozzleField.tsx': reviewedCensus.app['components/NozzleField.tsx'] + 1,
     // W3E bounds preference inputs, with stored and typed regressions in
     // flightAdvisories, printers and PreferencesDialog. Recovery adds limit
     // status text and a part-limit note lookup, neither with a new numeric threshold.
@@ -1096,7 +1099,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/importApply.ts': reviewedCensus.app['services/importApply.ts'] - 1,
     // W3A S2-9 removes "exceeded" from the Auto-selected model label.
     // The flight threshold is unchanged. aeroChoice and orkAero cover the label.
-    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] - 2,
+    // W4N S13a-11-6 also recognizes old one-sided pressure copy for display.
+    // simReport.test compares the stored wording with a fresh report.
+    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] - 1,
     // W2E S7c-3: remove the receipt-only approximate-equality check. The floor
     // now uses the same strict comparison as the kernel path. laneJ5 verifies
     // the selected site's snapshot, kernel settings and both host receipts.
@@ -1172,7 +1177,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // quantized flush-tail fixtures test the boundary and retained shift note.
     // W2N N5/N6 review engine-slot gates. N8 exercises radius and station
     // changes below display precision in rasaeroFile.test. No tolerance changed.
-    'services/rasaeroFile.ts': 287,
+    // W4N S13a-11-6 describes both signs of the pressure correction without
+    // deriving a value from the atmosphere. rasaeroFile.test covers the text.
+    'services/rasaeroFile.ts': 288,
     // W1G r2 adds a RASAero hardware child selector for the explicit clock-angle
     // marker. The .ork round-trip test covers absent and stated zero angles.
     // S7b-b3 adds the editor's existing 1 s maximum to import and restore.
@@ -1221,7 +1228,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // describes close site altitudes against the kept one. rocksimFile.wave2
     // exercises both delay orders, both altitude directions and the fin-clock guard.
     // W2-a exposes staging for a configuration that carries motors on multiple stages.
-    'services/rocksimFile.ts': 316,
+    // W4N S13a-7-2 and S13a-12-2 name what the receiver calculates when a
+    // counterpart is missing or the saved stage CG is nonpositive.
+    // rocksimFile.test covers both partial overrides, zero mass and the CG boundary.
+    'services/rocksimFile.ts': 318,
     'services/rocksimMotorEvidence.ts': 3,
     // W2I r4: CDX1 ignition copy names the omitted engine immediately below.
     // formatLoss.test covers adjacent, skipped and absent lower engines. No physical threshold changed.

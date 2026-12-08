@@ -841,8 +841,8 @@ export const FIELDS = lookupTable<FieldDef[]>({
     // Since 2026-09-08 the SAME number also buys thrust: under Rogers Kbf or
     // the supersonic model the kernel adds RASAero's pressure term
     // `A_exit x (101325 - P(h))` to this stage while its motor burns, so a
-    // published sea-level curve gains the exit area times the pressure the
-    // rocket has climbed out of. The label has to say so — it read
+    // published sea-level curve is adjusted for pressure above or below
+    // standard sea level. The label has to say so — it read
     // "0 = power-off drag" for two months, which is now half the truth, and a
     // value typed on the strength of the old label is spent on a safety
     // number. Both halves are off under Classic EB.
@@ -1275,25 +1275,91 @@ export function interleaveRotation(existing: ComponentNode, added?: ComponentNod
   const countOf = (n: ComponentNode) => Math.min(KERNEL_MAX_FINS,
     Math.max(1, Math.round(num(n, 'finCount', finCountDefault(n.type)))));
   if (!added) return num(existing, 'rotation', 0) + Math.PI / countOf(existing);
-  const pitch = 2 * Math.PI / countOf(added);
+  const addedCount = countOf(added);
+  const turn = 2 * Math.PI;
+  const pitch = turn / addedCount;
   // Each old fin forbids one rotation within the new set's pitch. The middle
   // of the widest circular gap maximizes clearance from every existing fin.
-  // In exceptionally crowded designs, still avoid the first set's fins.
-  const neighbours = others.length >= 65 ? [existing] : [existing, ...others];
-  const angles = neighbours.flatMap(n => Array.from({ length: countOf(n) }, (_, i) => {
-    const angle = num(n, 'rotation', 0) + 2 * Math.PI * i / countOf(n);
-    return ((angle % pitch) + pitch) % pitch;
-  })).sort((a, b) => a - b);
+  // After folding into one pitch, shared factors repeat the same angles.
+  const uniqueCounts = Array.from({ length: KERNEL_MAX_FINS + 1 }, (_, count) => {
+    let a = addedCount, b = count;
+    while (b) [a, b] = [b, a % b];
+    return count / a;
+  });
+  const angles: number[] = [];
+  for (const node of [existing, ...others]) {
+    const count = countOf(node);
+    const start = num(node, 'rotation', 0);
+    const resolvedCount = others.length >= 65 ? uniqueCounts[count]! : count;
+    for (let i = 0; i < resolvedCount; i++) {
+      const angle = start + turn * i / count;
+      angles.push(((angle % pitch) + pitch) % pitch);
+    }
+  }
   let widest = -1;
   let rotation = 0;
-  for (let i = 0; i < angles.length; i++) {
-    const start = angles[i]!;
-    const gap = (angles[i + 1] ?? angles[0]! + pitch) - start;
+  const considerGap = (start: number, end: number) => {
+    const gap = end - start;
     if (gap > widest + 1e-12) {
       widest = gap;
       rotation = (start + gap / 2) % pitch;
     }
+  };
+  const scan = (ordered: number[]) => {
+    for (let i = 1; i < ordered.length; i++) considerGap(ordered[i - 1]!, ordered[i]!);
+  };
+  if (others.length < 65 || angles.every((angle, i) => i === 0 || angles[i - 1]! <= angle)) {
+    if (others.length < 65) angles.sort((a, b) => a - b);
+    scan(angles);
+    considerGap(angles.at(-1)!, angles[0]! + pitch);
+    return rotation;
   }
+
+  let minimum = angles[0]!, maximum = minimum;
+  for (const angle of angles) {
+    if (angle < minimum) minimum = angle;
+    if (angle > maximum) maximum = angle;
+  }
+  const wrap = minimum + pitch;
+  // If all angles cluster on one side, even the full occupied span loses to
+  // the wrap gap. In particular, never sort a single interval with all angles.
+  if (wrap - maximum > maximum - minimum + 1e-12) {
+    considerGap(maximum, wrap);
+    return rotation;
+  }
+  // Visit pitch intervals in angle order. Their extrema give each crossing
+  // gap. The linked indices let us sort a bucket only when its span can beat
+  // the best gap so far, preserving the original tie order and tolerance.
+  const size = angles.length;
+  const heads = new Uint32Array(size);
+  const next = new Uint32Array(size);
+  const lows = new Float64Array(size);
+  const highs = new Float64Array(size);
+  const scale = size / pitch;
+  for (let i = 0; i < size; i++) {
+    const angle = angles[i]!;
+    const index = Math.min(size - 1, Math.floor(angle * scale));
+    const head = heads[index]!;
+    next[i] = head;
+    heads[index] = i + 1;
+    if (head === 0 || angle < lows[index]!) lows[index] = angle;
+    if (head === 0 || angle > highs[index]!) highs[index] = angle;
+  }
+  let previous: number | undefined;
+  const candidates: number[] = [];
+  for (let index = 0; index < size; index++) {
+    const head = heads[index]!;
+    if (head === 0) continue;
+    const low = lows[index]!, high = highs[index]!;
+    if (previous !== undefined) considerGap(previous, low);
+    if (next[head - 1] !== 0 && high - low > widest + 1e-12) {
+      candidates.length = 0;
+      for (let p = head; p !== 0; p = next[p - 1]!) candidates.push(angles[p - 1]!);
+      scan(candidates.sort((a, b) => a - b));
+    }
+    previous = high;
+  }
+  considerGap(previous!, wrap);
   return rotation;
 }
 

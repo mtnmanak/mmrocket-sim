@@ -22,9 +22,12 @@ export async function rocksimCurveNote(
   // a missing motor if the optional bundle cannot be read.
   const candidates = (await files().catch(() => [])).filter(f => {
     if (!f.simfileId || !isSampleList(f.samples)) return false;
-    const end = flownCurve(f.samples).samples.at(-1)?.time;
-    return end != null && Math.abs(end - duration) > 0.15 * stored
-      && Math.abs(end - stored) <= Math.max(0.1, 0.05 * stored);
+    const samples = flownCurve(f.samples).samples;
+    const end = samples.at(-1)?.time;
+    if (end == null || Math.abs(end - stored) > Math.max(0.1, 0.05 * stored)) return false;
+    // The short-burn sampling allowance can include the loaded curve itself.
+    return samples.length !== spec.times.length
+      || samples.some(({ time, thrust }, i) => time !== spec.times[i] || thrust !== spec.thrusts[i]);
   }).sort((a, b) => a.simfileId!.localeCompare(b.simfileId!));
   if (!candidates.length) return undefined;
   const impulse = spec.times.reduce((sum, t, i) => i === 0 ? sum
