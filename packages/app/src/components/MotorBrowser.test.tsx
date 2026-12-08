@@ -1822,6 +1822,23 @@ describe('MotorBrowser — two earlier fixes with no test until now (audit 2026-
     expect(styles).toMatch(/\.inline-numfield \.numfield input\s*\{\s*width: 100%;\s*box-sizing: border-box;/);
   });
 
+  it('W4-r30 keeps each min-to-max range together in a separate flex item', () => {
+    h = openBrowser({ mountDiameterMm: 29, filters: { showAll: true } });
+    const ranges = [...h.host.querySelectorAll('.motor-filter-row > .motor-filter-range')];
+    expect(ranges.map(range => ({
+      caption: range.querySelector('.motor-chip-caption')?.textContent,
+      separator: range.querySelector('.motor-db-meta')?.textContent,
+      bounds: [...range.querySelectorAll('input')].map(input => input.getAttribute('aria-label')),
+    }))).toEqual([
+      { caption: 'Burn (s)', separator: 'to', bounds: ['Shortest burn time, seconds', 'Longest burn time, seconds'] },
+      { caption: 'Impulse (Ns)', separator: 'to', bounds: ['Smallest total impulse, newton-seconds', 'Largest total impulse, newton-seconds'] },
+    ]);
+    const styles = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8');
+    const rangeRule = /\.motor-filter-range\s*\{([^}]+)\}/.exec(styles)?.[1];
+    expect(rangeRule).toMatch(/(?:^|;)\s*display:\s*flex\s*;/);
+    expect(rangeRule).toMatch(/(?:^|;)\s*flex-wrap:\s*nowrap\s*;/);
+  });
+
   it.each([
     ['Shortest burn time, seconds', 'burnMin'], ['Longest burn time, seconds', 'burnMax'],
     ['Smallest total impulse, newton-seconds', 'impulseMin'], ['Largest total impulse, newton-seconds', 'impulseMax'],

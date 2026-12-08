@@ -899,39 +899,43 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                   skewed (a few Ns to tens of thousands) is unusable, and a
                   typed bound is what "0.0 to 2.4 seconds" actually means. */}
               <div ref={rangeRow} className="motor-filter-row">
-                <span className="motor-chip-caption">Burn (s)</span>
-                <span className="inline-numfield" style={{ width: 74 }}>
-                  <NumField nullable min={0} step={0.1}
-                    ariaLabel="Shortest burn time, seconds"
-                    placeholder={ranges ? ranges.burnS[0].toFixed(2) : 'min'}
-                    value={filters.burnMin ?? undefined}
-                    onCommit={(v) => setFilters({ ...filters, burnMin: v })} />
-                </span>
-                <span className="motor-db-meta">to</span>
-                <span className="inline-numfield" style={{ width: 74 }}>
-                  <NumField nullable min={0} step={0.1}
-                    ariaLabel="Longest burn time, seconds"
-                    placeholder={ranges ? ranges.burnS[1].toFixed(2) : 'max'}
-                    value={filters.burnMax ?? undefined}
-                    onCommit={(v) => setFilters({ ...filters, burnMax: v })} />
-                </span>
+                <div className="motor-filter-range">
+                  <span className="motor-chip-caption">Burn (s)</span>
+                  <span className="inline-numfield" style={{ width: 74 }}>
+                    <NumField nullable min={0} step={0.1}
+                      ariaLabel="Shortest burn time, seconds"
+                      placeholder={ranges ? ranges.burnS[0].toFixed(2) : 'min'}
+                      value={filters.burnMin ?? undefined}
+                      onCommit={(v) => setFilters({ ...filters, burnMin: v })} />
+                  </span>
+                  <span className="motor-db-meta">to</span>
+                  <span className="inline-numfield" style={{ width: 74 }}>
+                    <NumField nullable min={0} step={0.1}
+                      ariaLabel="Longest burn time, seconds"
+                      placeholder={ranges ? ranges.burnS[1].toFixed(2) : 'max'}
+                      value={filters.burnMax ?? undefined}
+                      onCommit={(v) => setFilters({ ...filters, burnMax: v })} />
+                  </span>
+                </div>
 
-                <span className="motor-chip-caption" style={{ marginLeft: 10 }}>Impulse (Ns)</span>
-                <span className="inline-numfield" style={{ width: 74 }}>
-                  <NumField nullable min={0} step={10}
-                    ariaLabel="Smallest total impulse, newton-seconds"
-                    placeholder={ranges ? String(Math.round(ranges.impulseNs[0])) : 'min'}
-                    value={filters.impulseMin ?? undefined}
-                    onCommit={(v) => setFilters({ ...filters, impulseMin: v })} />
-                </span>
-                <span className="motor-db-meta">to</span>
-                <span className="inline-numfield" style={{ width: 74 }}>
-                  <NumField nullable min={0} step={10}
-                    ariaLabel="Largest total impulse, newton-seconds"
-                    placeholder={ranges ? String(Math.round(ranges.impulseNs[1])) : 'max'}
-                    value={filters.impulseMax ?? undefined}
-                    onCommit={(v) => setFilters({ ...filters, impulseMax: v })} />
-                </span>
+                <div className="motor-filter-range">
+                  <span className="motor-chip-caption">Impulse (Ns)</span>
+                  <span className="inline-numfield" style={{ width: 74 }}>
+                    <NumField nullable min={0} step={10}
+                      ariaLabel="Smallest total impulse, newton-seconds"
+                      placeholder={ranges ? String(Math.round(ranges.impulseNs[0])) : 'min'}
+                      value={filters.impulseMin ?? undefined}
+                      onCommit={(v) => setFilters({ ...filters, impulseMin: v })} />
+                  </span>
+                  <span className="motor-db-meta">to</span>
+                  <span className="inline-numfield" style={{ width: 74 }}>
+                    <NumField nullable min={0} step={10}
+                      ariaLabel="Largest total impulse, newton-seconds"
+                      placeholder={ranges ? String(Math.round(ranges.impulseNs[1])) : 'max'}
+                      value={filters.impulseMax ?? undefined}
+                      onCommit={(v) => setFilters({ ...filters, impulseMax: v })} />
+                  </span>
+                </div>
 
                 {hasRangeFilters && (
                   <button className="file-btn"

@@ -4601,6 +4601,28 @@ select.unit-chip:hover {
   flex-wrap: wrap;
 }
 
+.motor-filter-range {
+  display: flex;
+  gap: inherit;
+  align-items: center;
+  flex-wrap: nowrap;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.motor-filter-range:first-child {
+  padding-inline-end: 10px;
+}
+
+.motor-filter-range > .inline-numfield {
+  min-width: 0;
+}
+
+/* Only the fields shrink: the caption keeps its full width ("Impulse (Ns)"). */
+.motor-filter-range > .motor-chip-caption {
+  flex-shrink: 0;
+}
+
 .motor-filter-row input[type='search'] {
   font: inherit;
   font-family: var(--font-data);
