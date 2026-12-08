@@ -220,7 +220,7 @@ export function AftView({ tree, motors, hiddenIds, roll: rollProp, onRoll }: {
           styles.css scopes its stroke-width bump to :not(.aft-svg). */}
       <svg ref={svgRef} className="aft-svg" viewBox={`${-E} ${-E} ${2 * E} ${2 * E}`}
         style={{ width: '100%', height: 'auto', maxHeight: 360, display: 'block',
-          touchAction: 'none', cursor: zoom.k > 1 ? 'grab' : undefined }}
+          touchAction: zoom.k > 1 ? 'none' : 'auto', cursor: zoom.k > 1 ? 'grab' : undefined }}
         // role="group", not "img" (2026-09-08 audit, same fix as
         // TreeSchematic's interactive <svg> `role`). Every shape below carries a <title> naming
         // the part — "Fins x3", "Motor", "Camera shroud" — and role="img" made

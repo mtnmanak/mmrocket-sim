@@ -1,11 +1,13 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
+import guide from '../../user-guide.md?raw';
 import { ConfigOverview } from './ConfigOverview.js';
 import { ConfigPartEditors } from './ConfigPartEditors.js';
 import { ConfigPanel } from './ConfigPanel.js';
 import type { FlightOverrides, FlightTree, SavedConfig } from '../model/design.js';
+import * as design from '../model/design.js';
 import { describeFlightOverrides } from '../services/flightOverrideSummary.js';
 import { activeFlightOverrides } from '../services/flightState.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
@@ -69,6 +71,50 @@ it('S3c-g3 sorts across pages and keeps the original numbers for duplicate names
     localStorage.removeItem('online-openrocket.prefs.v1');
   }
 });
+
+it.each(['creation', 'motor', 'motor-desc', 'name', 'name-desc'] as const)(
+  'W3-r16 computes only the configuration labels needed for %s order',
+  sort => {
+    const host = document.createElement('div'), root = createRoot(host);
+    const tree: FlightTree = { components: [{ type: 'stage', children: Array.from({ length: 13 }, (_, i) => ({
+      type: 'streamer', id: `part-${i + 1}`,
+    })) }] };
+    const configs: SavedConfig[] = Array.from({ length: 256 }, (_, i) => ({
+      id: `cfg-${i + 1}`, name: null, isDefault: false, motors: {},
+    }));
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ configurationSort: sort }));
+    const label = vi.spyOn(design, 'savedConfigLabel');
+    try {
+      const render = (currentTree: FlightTree) => act(() => root.render(<PrefsProvider>
+        <ConfigOverview tree={currentTree} configs={configs} activeConfigId={null} onApply={noop} onShowPart={noop} />
+      </PrefsProvider>));
+      render(tree);
+      showGrid(host);
+      const needsAll = sort === 'name' || sort === 'name-desc';
+      expect(label.mock.calls.map(([config]) => config.id)).toEqual(
+        (needsAll ? configs : configs.slice(0, 16)).map(config => config.id));
+      label.mockClear();
+      const page = host.querySelector<HTMLSelectElement>('[aria-label="Configuration page"]')!;
+      act(() => { page.value = '1'; page.dispatchEvent(new Event('change', { bubbles: true })); });
+      const visibleConfigs = configs.slice(16, 32);
+      expect(label.mock.calls.map(([config]) => config.id)).toEqual(
+        (needsAll ? [] : visibleConfigs).map(config => config.id));
+
+      label.mockClear();
+      const partPage = host.querySelector<HTMLSelectElement>('[aria-label="Part page"]')!;
+      act(() => { partPage.value = '1'; partPage.dispatchEvent(new Event('change', { bubbles: true })); });
+      expect(label).toHaveBeenCalledTimes(0);
+
+      const updatedTree = { ...tree, components: [...tree.components, { type: 'stage' as const }] };
+      render(updatedTree);
+      expect(label.mock.calls).toEqual((needsAll ? configs : visibleConfigs).map(config => [config, updatedTree]));
+    } finally {
+      act(() => root.unmount());
+      label.mockRestore();
+      localStorage.removeItem('online-openrocket.prefs.v1');
+    }
+  },
+);
 
 it.each(['', '   '])('J4 r4 names blank configuration headers and navigation (%j)', name => {
   const host = document.createElement('div'), root = createRoot(host);
@@ -150,6 +196,108 @@ const config: SavedConfig = { id: 'a', name: 'Flight A', isDefault: true,
     top: { separationEvent: 'launch', separationDelay: 2, separationAltitude: 200 } },
   ignitions: { mount: { event: 'launch', delay: 2 }, gone: { event: 'never', delay: 0 } },
 };
+
+it('S3c-b8 moves focus to the newly active row heading after applying from its button', () => {
+  const host = document.createElement('div'), root = createRoot(host);
+  document.body.appendChild(host);
+  const configs = [config, { ...config, id: 'b', name: 'Flight B', isDefault: false }];
+  const onShowPart = vi.fn();
+  function Harness() {
+    const [active, setActive] = useState('a');
+    return <ConfigOverview tree={tree} configs={configs} activeConfigId={active}
+      onApply={cfg => setActive(cfg.id)} onShowPart={onShowPart} />;
+  }
+  try {
+    act(() => root.render(<Harness />));
+    showGrid(host);
+    const apply = host.querySelector<HTMLButtonElement>('tbody th button')!;
+    expect(apply.textContent).toBe('Flight B');
+    apply.focus();
+    expect(document.activeElement).toBe(apply);
+    act(() => apply.click());
+    const heading = host.querySelector('tr[aria-current="true"] th')!;
+    expect(heading.textContent).toBe('Flight B — active');
+    expect(document.activeElement).toBe(heading);
+    expect(onShowPart).not.toHaveBeenCalled();
+    act(() => host.querySelector<HTMLButtonElement>('tbody tr:first-child td button')!.click());
+    expect(onShowPart).toHaveBeenCalledWith('mount', 'ignition');
+    expect(document.activeElement).not.toBe(host.querySelector('tr[aria-current="true"] th'));
+  } finally { act(() => root.unmount()); host.remove(); }
+});
+
+it('S3c-b8 focuses the comparison region when applying moves a row off the current page', () => {
+  const host = document.createElement('div'), root = createRoot(host);
+  document.body.appendChild(host);
+  const motor = config.motors.mount!;
+  const makeConfig = (id: string, label: string): SavedConfig => ({
+    id, name: null, isDefault: false, motors: { mount: { ...motor, label } },
+  });
+  const target = makeConfig('target', 'A1');
+  const configs = [...Array.from({ length: 16 }, (_, i) => makeConfig(`cfg-${i}`, `B${i + 1}`)), target];
+  const onApply = vi.fn((applied: SavedConfig) => {
+    const refreshed = makeConfig(applied.id, 'Z1');
+    render(configs.map(cfg => cfg.id === applied.id ? refreshed : cfg), applied.id);
+  });
+  const render = (saved: SavedConfig[], activeId: string) => root.render(<PrefsProvider>
+    <ConfigOverview tree={tree} configs={saved} activeConfigId={activeId} onApply={onApply} onShowPart={noop} />
+  </PrefsProvider>);
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ configurationSort: 'motor' }));
+  try {
+    act(() => render(configs, 'cfg-0'));
+    showGrid(host);
+    const region = host.querySelector('[role="region"][aria-label="All configurations"]')!;
+    const apply = region.querySelector<HTMLButtonElement>('tbody tr:first-child th button')!;
+    expect(apply.textContent).toBe('[A1]');
+    apply.focus();
+    expect(document.activeElement).toBe(apply);
+
+    act(() => apply.click());
+    expect(onApply).toHaveBeenCalledWith(target);
+    expect(region.querySelector('tr[aria-current="true"]')).toBeNull();
+    expect(document.activeElement).toBe(region);
+
+    const page = host.querySelector<HTMLSelectElement>('[aria-label="Configuration page"]')!;
+    act(() => { page.value = '1'; page.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(region.querySelector('tr[aria-current="true"] th')?.textContent).toBe('[Z1] — active');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    localStorage.removeItem('online-openrocket.prefs.v1');
+  }
+});
+
+it('S3c-b8 documents the focus destination when applying moves a row off the current page', () => {
+  const entry = guide.split('\n').find(line => line.startsWith('**All configurations**, collapsed at the bottom'));
+  expect(entry).toContain('If sorting moves the row to another page, focus goes to the comparison table region.');
+});
+
+it.each([undefined, 'Unmatched\u202e motor'])(
+  'S13a-2-3 shows when an ignition override will apply to a mount with no loaded motor (%j)',
+  designation => {
+    const host = document.createElement('div'), root = createRoot(host);
+    const input: FlightTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', id: 'other', name: 'Other mount', motorMount: true },
+      { type: 'bodytube', id: 'mount', name: 'Test mount', motorMount: true },
+    ] }] };
+    const saved: SavedConfig = { ...config, motors: { other: config.motors.mount! },
+      ...(designation && { unmatchedRefs: { mount: { designation, manufacturer: 'Test', diameter: 0.018, length: 0.07, delay: 0 } } }) };
+    const render = (current: SavedConfig) => act(() => root.render(<ConfigOverview tree={input} configs={[current]}
+      activeConfigId="a" onApply={noop} onShowPart={noop} />));
+    try {
+      render(saved);
+      showGrid(host);
+      const cell = () => host.querySelector<HTMLButtonElement>('tbody td:nth-of-type(2) button')!;
+      const status = designation ? 'Unmatched[U+202E] motor (not loaded)' : 'No motor';
+      expect(cell().textContent).toContain(status);
+      const ignition = 'Launch + delay (timer), delay 2 s (applies when a motor is loaded) — override';
+      expect(cell().textContent).toContain(ignition);
+      expect(cell().getAttribute('aria-label')).toContain(ignition);
+      render({ ...saved, motors: { ...saved.motors, mount: config.motors.mount! } });
+      expect(cell().textContent).toContain(' — override');
+      expect(cell().textContent).not.toContain('applies when a motor is loaded');
+    } finally { act(() => root.unmount()); }
+  },
+);
 
 describe('CFG-1 comparison and summary', () => {
   it('A25:6-4 disables applying another configuration while loading but permits active navigation', () => {

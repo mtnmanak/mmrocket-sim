@@ -369,6 +369,13 @@ export function isWeighedCandidate(
     || (!weighed.pinned && `${entry.manufacturerAbbrev}/${entry.designation}` === weighed.identity);
 }
 
+/** Only separate-tube splits have a group that retains the original weighed mount. */
+export function mixedGroupUsesWeighing(
+  entry: Parameters<typeof isWeighedCandidate>[0], mounts: readonly string[] | undefined, weighed: BatchWeighed | undefined,
+): boolean {
+  return !!weighed && mounts?.includes(weighed.mountId) === true && isWeighedCandidate(entry, weighed);
+}
+
 /**
  * The spec a candidate flies: shifted by the weighed hardware ONLY when it is the weighed motor on the weighed mount. Delay is not part of the identity.
  * @internal Exported for components/BatchSimulate.test.tsx; no other module imports it.
@@ -1302,8 +1309,7 @@ async function runOwnedBatchSweep(
         // The split tree is what this candidate flies — its group mounts do
         // not exist in `tree`, and the replaced cluster mount's motor is not
         // aboard the shared Launch runner's probe.
-        const appliedWeighed = !!(split.mountGroups && weighed && groups.some((ids, k) => ids.includes(weighed.mountId)
-          && isWeighedCandidate(entries[k]!, weighed)));
+        const appliedWeighed = split.mountGroups?.some((ids, k) => mixedGroupUsesWeighing(entries[k]!, ids, weighed)) ?? false;
         const weights = await weightsFor(split.tree,
           new Map(groups.flatMap((ids, k) => ids.map(id => [id, entries[k]!.motorId] as const))),
           !!matchesLoaded && typedStageExitM !== null, split.mountGroups ? undefined : target.id);
