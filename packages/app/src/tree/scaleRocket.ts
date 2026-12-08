@@ -759,7 +759,7 @@ function scaleNode(n: ComponentNode, k: number, notes?: string[], units?: UnitSe
     // the result must share nothing with the input (cloneSubtree's rule, and
     // for the same reason).
     out['points'] = pts.map((p) => (Array.isArray(p) && p.length >= 2
-      && typeof p[0] === 'number' && typeof p[1] === 'number'
+      && Number.isFinite(p[0]) && Number.isFinite(p[1])
       ? [round((p[0] as number) * k), round((p[1] as number) * k)]
       : Array.isArray(p) ? [...p] : p));
   }
@@ -792,10 +792,7 @@ function scaleNode(n: ComponentNode, k: number, notes?: string[], units?: UnitSe
   // station — including the fixed-size ones, which is desktop's rule too
   // (its "Scale component offsets" box, on for a whole-rocket scale).
   const pos = n.position as ComponentPosition | undefined;
-  // A non-finite offset comes out the same on either branch (round(NaN · k)
-  // is NaN, round(±Infinity · k) is ±Infinity), so this test cannot change it.
-  // eslint-disable-next-line no-restricted-syntax -- a pass-through, not a read (audit row 522)
-  if (pos && typeof pos.offset === 'number') {
+  if (pos && Number.isFinite(pos.offset)) {
     Object.assign(out, limitPatch(n, { position: { ...pos, offset: round(pos.offset * k) } }, notes, units));
   } else if (pos && typeof pos === 'object') {
     // Nothing to scale, but still this tree's own object, not the input's.

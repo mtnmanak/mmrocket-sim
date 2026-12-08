@@ -27,20 +27,22 @@ const SRC = join(APP, 'src');
 const walk = (d: string, out: string[] = []): string[] => {
   for (const n of readdirSync(d)) {
     const p = join(d, n);
-    if (statSync(p).isDirectory()) { if (n !== '__fixtures__') walk(p, out); } else if (/\.(ts|tsx)$/.test(n)) out.push(p);
+    if (statSync(p).isDirectory()) { if (n !== '__fixtures__') walk(p, out); } else if (/\.(ts|tsx|mjs)$/.test(n)) out.push(p);
   }
   return out;
 };
 const rel = (p: string) => relative(APP, p).replace(/\\/g, '/');
-const all = walk(SRC);
-const isTest = (p: string) => /\.test\.tsx?$/.test(p);
+const browserScripts = ['manufacturers', 'motor-corrections', 'motor-digest', 'motor-samples']
+  .map(name => join(APP, 'scripts', name + '.mjs'));
+const all = [...walk(SRC), ...browserScripts];
+const isTest = (p: string) => /\.test\.(tsx?|mjs)$/.test(p);
 /** Comments out, so a sentence about DOMParser or a package is not a use. */
 const code = (p: string) => readFileSync(p, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 
 const NODE_SIDE = new Set(['src/services/xmlParseJs.ts', XML_JS_SETUP, 'src/services/xmlParseParity.ts', 'src/headless/index.ts']);
 // A package may be named bare or by a subpath ('@xmldom/xmldom/lib/dom-parser.js').
 // All three quotes count: import(`./services/xmlParseJs.js`) loads it too.
-const FORBIDDEN = /(?:from\s+|import\s*\(\s*|import\s+)['"`](?:(?:saxes|@xmldom\/xmldom|css-select)(?:\/[^'"`]*)?|[./]*(?:[\w-]+\/)*(?:xmlParse(?:Js|Parity)(?:\.js|\.ts)?|headless(?:\.[jt]s|\/[^'"`]*)?))['"`]/;
+const FORBIDDEN = /(?:from\s+|import\s*\(\s*|import\s+)['"`](?:(?:saxes|@xmldom\/xmldom|css-select)(?:\/[^'"`]*)?|[./]*(?:[\w-]+\/)*(?:xmlParse(?:Js|Parity)(?:\.[cm]?[jt]s)?|headless(?:\.[cm]?[jt]s|\/[^'"`]*)?))['"`]/;
 
 /**
  * Does a test file reach an importer? Three ways it can (verify-step2 finding 2,
@@ -71,13 +73,23 @@ describe('the XML parser seam', () => {
     'void import(`../headless/index.js`);',
     'export { simulateFile } from "./headless";',
     'import "./headless/index.ts";',
-  ])('finds a backtick-quoted forbidden specifier: %s', (src) => {
+    'void import("./xmlParseJs.mjs");',
+    'import { goldenRun } from "./xmlParseParity.cjs";',
+    'import "./headless.mjs";',
+  ])('finds a forbidden specifier: %s', (src) => {
     expect(FORBIDDEN.test(src)).toBe(true);
   });
 
   it('finds the files it guards (a scan that reads nothing passes everything)', () => {
     expect(all.length).toBeGreaterThan(200);
-    expect(all.map(rel)).toContain('src/services/orkFile.ts');
+    expect(all.map(rel)).toEqual(expect.arrayContaining([
+      'src/services/orkFile.ts',
+      'src/releaseLinks.mjs',
+      'scripts/manufacturers.mjs',
+      'scripts/motor-corrections.mjs',
+      'scripts/motor-digest.mjs',
+      'scripts/motor-samples.mjs',
+    ]));
     expect(FORBIDDEN.test("import { jsXmlParser } from './xmlParseJs.js';")).toBe(true);
     expect(FORBIDDEN.test("const m = await import('./services/xmlParseJs.js');")).toBe(true);
     expect(FORBIDDEN.test("import { SaxesParser } from 'saxes';")).toBe(true);

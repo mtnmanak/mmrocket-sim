@@ -62,59 +62,104 @@ import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 import jsxA11y from 'eslint-plugin-jsx-a11y';
 import globals from 'globals';
+import { builtinModules } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { gitInfoExclude } from './scripts/git-info-exclude.mjs';
 
 // `typeof <member> === 'number'` (or `!==`, `==`, `!=`; `x?.[k]` too): true of
-// NaN and of ±Infinity. The no-restricted-syntax rule in the browser-source
-// block below refuses it in two shapes; its comment says why and what it
-// leaves alone.
-const typeofNumber = (operator) => `BinaryExpression[operator=${operator}][left.operator='typeof']`
-  + "[left.argument.type=/^(MemberExpression|ChainExpression)$/][right.value='number']";
-const TYPEOF_NUMBER = typeofNumber('/^[!=]==?$/');
+// NaN and of ±Infinity. The source rules below check standalone comparisons
+// and comparisons used inside logical expressions.
+const TYPEOF_NUMBER = 'BinaryExpression[operator=/^[!=]==?$/]:matches('
+  + "[left.operator='typeof'][left.argument.type=/^(MemberExpression|ChainExpression)$/][right.value='number'], "
+  + "[right.operator='typeof'][right.argument.type=/^(MemberExpression|ChainExpression)$/][left.value='number'])";
 // Shape 1: standing on its own — the whole test of a conditional or an `if`,
 // a value, a return, an arrow body — rather than one operand of `&&` / `||`.
 const LONE_TYPEOF_NUMBER = `${TYPEOF_NUMBER}:not(LogicalExpression > BinaryExpression)`;
-// Shape 2: one operand of an `&&` / `||` chain that has nothing else in it to
-// refuse NaN. What refuses it depends on which way the test points. An ACCEPT
-// test (`=== 'number'`) goes on to use the value, so its partner must be FALSE
-// for NaN: a bare bound (`<`, `<=`, `>`, `>=`, all false for NaN) or a bare
-// Number.isFinite / Number.isInteger. A REJECT test (`!== 'number'`) picks the
-// fallback, so its partner must be TRUE for NaN: the same two, negated. A bound
-// in a reject chain (`!== 'number' || x <= 0`) or a negated one in an accept
-// chain (`=== 'number' && !(x <= 0)`) lets NaN through, and both were exempt
-// until re-verification of row 522 found it. esquery's `:has` takes
-// ONE `>` step reliably (`:has(> A > B)` matched the wrong nodes in esquery
-// 1.7, probed 2026-09-23), so each level of the chain is a :has of its own:
-// CHAIN_DEPTH levels are searched, down from each of the test's CHAIN_DEPTH + 1
-// nearest && / || ancestors. A deeper chain can only be over-reported, never
-// let through; 6 and 12 report the same lines on this tree (2026-09-23).
-const NAN_REFUSER = ':matches(BinaryExpression[operator=/^[<>]=?$/], '
-  + "CallExpression[callee.object.name='Number'][callee.property.name=/^is(Finite|Integer)$/])";
-const CHAIN_DEPTH = 6;
-const refuserWithin = (here, depth) => (depth === 0 ? `:matches(${here})`
-  : `:matches(${here}, :has(> LogicalExpression${refuserWithin(here, depth - 1)}))`);
-const unrefused = (test, here) => `LogicalExpression > ${test}:not(${Array.from({ length: CHAIN_DEPTH + 1 },
-  (_, up) => `LogicalExpression${refuserWithin(here, CHAIN_DEPTH)}${' > LogicalExpression'.repeat(up)} > ${test}`)
-  .join(', ')})`;
-const UNREFUSED_TYPEOF_NUMBER = [
-  unrefused(typeofNumber('/^===?$/'), `:has(> ${NAN_REFUSER})`),
-  unrefused(typeofNumber('/^!==?$/'), `:has(> UnaryExpression[operator='!']:has(> ${NAN_REFUSER}))`),
-].join(', ');
-// Both shapes as no-restricted-syntax options. Named because a later block
-// that adds entries of its own for one file REPLACES the rule's options there,
-// so it has to carry these along (App.tsx's markSaved block).
-const NUMBER_READ_RESTRICTIONS = [{
+// Keep this option when App.tsx adds its own no-restricted-syntax entries.
+const LONE_NUMBER_READ_RESTRICTION = {
   selector: LONE_TYPEOF_NUMBER,
   message: 'typeof-number accepts NaN and Infinity (typeof NaN is "number"), which the kernel reads '
     + 'as absent. Read the field with num / numOpt / numOrNull from tree/nodeNum.ts.',
-}, {
-  selector: UNREFUSED_TYPEOF_NUMBER,
-  message: 'typeof-number accepts NaN and Infinity (typeof NaN is "number"), and nothing else in this '
-    + '&& / || refuses them (a bound or Number.isFinite beside an === test, or one negated beside a !== '
-    + 'test). Read the field with num / numOpt / numOrNull '
-    + 'from tree/nodeNum.ts; if it is not a design number, say why in an eslint-disable-next-line comment.',
-}];
+};
+
+// Give equivalent static field spellings the same key. Comparisons involving
+// a call or a computed expression with side effects cannot establish a guard.
+function fieldPath(node) {
+  if (node.type === 'Identifier') return ['identifier', node.name];
+  if (node.type === 'ThisExpression') return ['this'];
+  if (['ChainExpression', 'TSAsExpression', 'TSTypeAssertion', 'TSNonNullExpression'].includes(node.type)) {
+    return fieldPath(node.expression);
+  }
+  if (node.type !== 'MemberExpression') return null;
+  const object = fieldPath(node.object);
+  if (object === null) return null;
+  if (!node.computed && node.property.type === 'Identifier') return [object, node.property.name];
+  if (node.computed && node.property.type === 'Literal') return [object, String(node.property.value)];
+  const property = fieldPath(node.property);
+  return property === null ? null : [object, 'computed', property];
+}
+function fieldKey(node) {
+  const path = fieldPath(node);
+  return path === null ? null : JSON.stringify(path);
+}
+
+function usesGlobalNumber(node, sourceCode) {
+  if (node.type !== 'Identifier' || node.name !== 'Number') return false;
+  for (let scope = sourceCode.getScope(node); scope; scope = scope.upper) {
+    const binding = scope.set.get('Number');
+    if (binding) return binding.defs.length === 0;
+  }
+  return true;
+}
+
+// A bound or the global Number.isFinite/isInteger on this field is false for NaN.
+// AND needs either side to force false, while OR needs both (and vice versa
+// for true). Calls and callbacks are barriers other than the two Number checks.
+// This checks the condition's result for NaN. It does not track reads that run
+// before a later finite check in the same condition.
+function forcesNaNResult(node, field, wanted, sourceCode) {
+  if (node.type === 'UnaryExpression' && node.operator === '!') {
+    return forcesNaNResult(node.argument, field, !wanted, sourceCode);
+  }
+  if (node.type === 'LogicalExpression' && node.operator !== '??') {
+    const left = forcesNaNResult(node.left, field, wanted, sourceCode);
+    const right = forcesNaNResult(node.right, field, wanted, sourceCode);
+    return (node.operator === '||') === wanted ? left || right : left && right;
+  }
+  if (wanted) return false;
+  if (node.type === 'BinaryExpression' && /^[<>]=?$/.test(node.operator)) {
+    return fieldKey(node.left) === field || fieldKey(node.right) === field;
+  }
+  return node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && !node.callee.computed
+    && /^is(Finite|Integer)$/.test(node.callee.property.name) && usesGlobalNumber(node.callee.object, sourceCode)
+    && node.arguments.length > 0 && fieldKey(node.arguments[0]) === field;
+}
+
+const compoundNumberGuard = {
+  create(context) {
+    return {
+      [`LogicalExpression > ${TYPEOF_NUMBER}`](node) {
+        const typeofOperand = node.left.operator === 'typeof' ? node.left : node.right;
+        const field = fieldKey(typeofOperand.argument);
+        let condition = node.parent;
+        let rejects = node.operator.startsWith('!');
+        // Parentheses do not create AST nodes. Each enclosing ! flips the
+        // result the full condition must force for NaN.
+        while (condition.parent?.type === 'LogicalExpression'
+          || (condition.parent?.type === 'UnaryExpression' && condition.parent.operator === '!')) {
+          condition = condition.parent;
+          if (condition.type === 'UnaryExpression') rejects = !rejects;
+        }
+        if (field !== null && forcesNaNResult(condition, field, rejects, context.sourceCode)) return;
+        context.report({
+          node,
+          message: 'This compound test can let NaN through. Check the same field on every path, '
+            + 'or use num / numOpt / numOrNull from tree/nodeNum.ts.',
+        });
+      },
+    };
+  },
+};
 
 /**
  * The pure-JS XML parser is for Node and Workers only (headless step 2,
@@ -129,8 +174,20 @@ const TEST_SUPPORT_RESTRICTION = {
   message: 'Test support belongs in tests, never in shipped source.',
 };
 
+function restrictDynamicImport(pattern, message) {
+  // esquery requires slash characters inside selector regexes to use a Unicode escape.
+  const source = pattern.source.replace(/\\?\//g, '\\u002f');
+  const value = `/${source}/${pattern.flags}`;
+  return {
+    selector: `ImportExpression:matches([source.type='Literal'][source.value=${value}], `
+      + `[source.type='TemplateLiteral'][source.expressions.length=0][source.quasis.0.value.cooked=${value}])`,
+    message,
+  };
+}
+
 const JS_XML_PARSER_RESTRICTION = {
-  group: ['saxes', '@xmldom/*', 'css-select', '**/xmlParseJs', '**/xmlParseJs.*', '**/xmlParseParity', '**/xmlParseParity.*',
+  group: ['saxes', 'saxes/**', '@xmldom/*', 'css-select', 'css-select/**',
+    '**/xmlParseJs', '**/xmlParseJs.*', '**/xmlParseParity', '**/xmlParseParity.*',
     '**/headless', '**/headless.*', '**/headless/**'],
   message: 'The JS XML parser is for Node and Workers only: the browser parses with its native DOMParser '
     + 'through services/xmlParse.ts. A non-browser ENTRY installs it with setXmlParser(jsXmlParser); '
@@ -289,7 +346,7 @@ export default tseslint.config(
       globals: { ...globals.browser },
       parserOptions: { ecmaFeatures: { jsx: true } },
     },
-    plugins: { 'react-hooks': reactHooks },
+    plugins: { 'react-hooks': reactHooks, mmr: { rules: { 'compound-number-guard': compoundNumberGuard } } },
     rules: {
       'react-hooks/rules-of-hooks': 'error',
       // WARN in an editor, but CI runs with --max-warnings 0 (2026-09-22), so a new
@@ -413,21 +470,16 @@ export default tseslint.config(
       //
       // Tests are included (they read nodes too), and so is packages/engine/src
       // (0 hits; there, test Number.isFinite). NOT matched, on purpose:
-      //  - a compound test with a bound (`<`, `<=`, `>`, `>=`) or a
-      //    Number.isFinite / Number.isInteger ANYWHERE in its && / || chain,
-      //    bare beside an accept test, negated beside a reject test (top of
-      //    file). The selector does not check whether the chain is && or ||.
-      //    A selector cannot tell whether that partner tests the same value:
-      //    scaleRocket's point scaler passes on `p.length >= 2`, a bound on
-      //    another number (harmless there — NaN · k is NaN on either branch).
-      //    A bound lets +Infinity through, which no source is known to write;
+      //  - a compound test that rejects NaN for the same field on every path.
+      //    A one-sided bound can still let Infinity through.
       //  - `typeof v === 'number'` on a plain variable, which is as often a
       //    union discriminator (`number | undefined`, `RktTrigger | number`)
       //    as a field read. The field reads among them went through nodeNum
       //    too (canopyVent's diameter, rocksimFile's shape parameter, the
       //    panel's field value); what is left is a discriminator, the load
       //    clamp's walk (sanitize), or a value validated where it was set.
-      'no-restricted-syntax': ['error', ...NUMBER_READ_RESTRICTIONS, NAMED_EXPORT_RESTRICTION],
+      'no-restricted-syntax': ['error', LONE_NUMBER_READ_RESTRICTION, NAMED_EXPORT_RESTRICTION],
+      'mmr/compound-number-guard': 'error',
     },
   },
 
@@ -476,7 +528,7 @@ export default tseslint.config(
         // this one), so App carries it here.
         patterns: [JS_XML_PARSER_RESTRICTION, TEST_SUPPORT_RESTRICTION],
       }],
-      'no-restricted-syntax': ['error', ...NUMBER_READ_RESTRICTIONS, NAMED_EXPORT_RESTRICTION, {
+      'no-restricted-syntax': ['error', LONE_NUMBER_READ_RESTRICTION, NAMED_EXPORT_RESTRICTION, {
         selector: "Identifier[name='markSaved']:not(ObjectPattern > Property[shorthand=true] > Identifier)",
         message: 'markSaved clears the unsaved-work guard, so the next Open or ✕ New discards without asking. '
           + 'Only a full-fidelity save (.ork), an import and ✕ New may mark; a new site needs '
@@ -618,67 +670,29 @@ export default tseslint.config(
   },
 
   {
-    // packages/app/scripts/manufacturers.mjs is the ONE file in a directory of Node-only
-    // build scripts that is ALSO imported by browser code (src/services/presets.ts and
-    // src/services/recoverySizing.ts), so it ships inside the app bundle — `grep -c
-    // semrocastronautics` finds it in the entry chunk. It is browser-safe today only
-    // because it has zero imports, and 12 of its 14 sibling scripts import node:
-    // builtins, so adding one here is the natural and wrong move. Nothing else would
-    // catch it: vitest runs it under Node, tsc never reads the .mjs (it reads the
-    // hand-written manufacturers.d.mts beside it), and vite would externalise node:fs
-    // with a warning nobody reads in CI. The app would then throw on the first preset
-    // match — the moment a user opens a .ork with a <PartMfg> in it.
-    // manufacturers.browserSafe.test.mjs scans the source text for the same thing and
-    // catches dynamic import() and require(), which this rule does not see.
-    files: ['packages/app/scripts/manufacturers.mjs'],
+    // These helpers run in Node build scripts and are also bundled for browsers.
+    files: [
+      'packages/app/src/releaseLinks.mjs',
+      'packages/app/scripts/manufacturers.mjs',
+      'packages/app/scripts/motor-corrections.mjs',
+      'packages/app/scripts/motor-digest.mjs',
+      'packages/app/scripts/motor-samples.mjs',
+    ],
     rules: {
+      'no-console': 'error',
+      'no-restricted-syntax': ['error', NAMED_EXPORT_RESTRICTION,
+        restrictDynamicImport(new RegExp(`^(?:node:|(?:${builtinModules.join('|')})$)`),
+          'This module also ships to browsers. Keep Node code in a sibling script.'),
+        restrictDynamicImport(/(?:^|\/)[^/]*\.testSupport(?:\.[^/]*)?$/i, TEST_SUPPORT_RESTRICTION.message),
+        restrictDynamicImport(/^(?:saxes|@xmldom\/[^/]+|css-select)(?:\/|$)|(?:^|\/)(?:xmlParse(?:Js|Parity)(?:\.[^/]*)?$|headless(?:\.[^/]*)?(?:\/|$))/i,
+          JS_XML_PARSER_RESTRICTION.message),
+      ],
       'no-restricted-imports': ['error', {
-        patterns: [{
-          group: ['node:*', 'fs', 'path', 'url', 'os', 'crypto', 'child_process'],
-          message:
-            'manufacturers.mjs is bundled into the browser app (imported by src/services/presets.ts '
-            + 'and src/services/recoverySizing.ts). A node: import here deploys a module that throws '
-            + 'on the first preset match. Put pipeline-only code in a sibling script instead.',
-        }],
-      }],
-    },
-  },
-
-  {
-    // packages/app/scripts/motor-corrections.mjs is the second such file (2026-10-01): the
-    // weekly catalogue refresh applies its sourced corrections, and so does the browser,
-    // to the live pull behind "Check thrustcurve.org" (src/services/catalogueOverlay.ts).
-    // Same reasons as the block above; motor-corrections.test.mjs scans for what this
-    // rule cannot see.
-    files: ['packages/app/scripts/motor-corrections.mjs'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [{
-          group: ['node:*', 'fs', 'path', 'url', 'os', 'crypto', 'child_process'],
-          message:
-            'motor-corrections.mjs is bundled into the browser app (imported by '
-            + 'src/services/catalogueOverlay.ts). A node: import here deploys a module that throws when '
-            + 'a user checks thrustcurve.org. Put pipeline-only code in fetch-motor-db.mjs instead.',
-        }],
-      }],
-    },
-  },
-
-  {
-    // packages/app/scripts/motor-digest.mjs is the third (board Tier 3, the thrust-curve
-    // picker): fetch-motor-curves.mjs stores each bundled file's desktop digest with it, and
-    // the browser computes one for a curve downloaded live (src/services/motorDigest.ts).
-    // motor-digest.test.mjs scans for what this rule cannot see.
-    files: ['packages/app/scripts/motor-digest.mjs', 'packages/app/scripts/motor-samples.mjs'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [{
-          group: ['node:*', 'fs', 'path', 'url', 'os', 'crypto', 'child_process'],
-          message:
-            'This motor helper is bundled into the browser app. '
-            + 'A node: import here deploys a module that throws when a design opens. Put pipeline-only '
-            + 'code in fetch-motor-curves.mjs instead.',
-        }],
+        paths: builtinModules,
+        patterns: [
+          { group: ['node:*'], message: 'This module also ships to browsers. Keep Node code in a sibling script.' },
+          JS_XML_PARSER_RESTRICTION, TEST_SUPPORT_RESTRICTION,
+        ],
       }],
     },
   },

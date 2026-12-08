@@ -63,7 +63,7 @@ export function paperRingDimensions(node: ComponentNode, ctx: SolidContext): { o
 /** C-A7: fabrication only; never invent dimensions or modify the design. */
 export function paperTemplateGeometry(node: ComponentNode, ctx: SolidContext, units: Pick<UnitSelection, 'length'> = INITIAL_UNITS, tree?: RocketTree): PaperTemplateGeometry {
   for (const key of ['length', 'outerRadius', 'innerRadius', 'foreRadius', 'aftRadius']) {
-    // eslint-disable-next-line no-restricted-syntax -- Reject non-finite authored numbers before kernelNum substitutes its default.
+    // eslint-disable-next-line mmr/compound-number-guard -- Reject non-finite authored numbers before kernelNum substitutes its default.
     if (typeof node[key] === 'number' && !Number.isFinite(node[key])) throw new Error('Check the finite dimensions before printing.');
   }
   const g: PaperTemplateGeometry = { name: nameOr(node, node.type), kind: 'disc', width: 0, height: 0,
