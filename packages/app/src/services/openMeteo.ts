@@ -565,7 +565,7 @@ export function parseCoordinates(text: string): ParsedCoordinates | null {
       const pin = data && /!3d([+-]?\d+(?:\.\d+)?)!4d([+-]?\d+(?:\.\d+)?)(?=!|$)/.exec(decodeMapText(data[1]!));
       if (pin) return checked(Number(pin[1]), Number(pin[2]));
       const label = mapValue(place[1]!);
-      const namedPin = looksLikeCoordinates(label) ? parseCoordinates(label) : null;
+      const namedPin = coordinateShape(label) ? parseCoordinates(label) : null;
       if (namedPin) return namedPin;
     }
     const query = t.split('#', 1)[0]!;
@@ -753,22 +753,34 @@ export const SEARCH_COPY = {
   postcodes: 'Postal-code search covers the US and a few other countries — try the town name.',
 } as const;
 
-function looksLikeCoordinates(text: string): boolean {
+function coordinateShape(text: string): 'pair' | 'prefix' | null {
   const pair = withoutGpsAltitude(text.replace(/[()[\]]/g, '').trim());
   if (/^[\d\sNSEW.,;+'"°º˚′’‘″”“−/-]+$/i.test(pair)
-    && /[.,;°º˚'"′″]/.test(pair) && /\d\D+\d/.test(pair)) return true;
+    && /[.,;°º˚'"′″]/.test(pair) && /\d\D+\d/.test(pair)) return 'pair';
 
   // A readable pair at the front still needs a local correction when it has
   // trailing text, with or without an altitude number before the text.
   const prefix = pair.split(/[a-z]{2,}|[^\d\sNSEW.,;+'"°º˚′’‘″”“−-]/i, 1)[0]!;
-  if (prefix === pair) return false;
+  if (prefix === pair) return null;
   const head = prefix.replace(/[\s,;+−-]+$/, '');
-  if (!/[.,;°º˚'"′″]/.test(head)) return false;
+  if (!/[.,;°º˚'"′″]/.test(head)) return null;
   // Two numbers with coordinate punctuation are refused even when the pair does not parse
   // ("40.123456, ++12.654321, 100 furlongs"): its digits never go to the geocoder.
-  if ((head.match(/\d+(?:[.,]\d+)?/g)?.length ?? 0) >= 2) return true;
+  if ((head.match(/\d+(?:[.,]\d+)?/g)?.length ?? 0) >= 2) return 'prefix';
   const beforeAltitude = head.replace(/(?:[,;]\s*|\s+)[+\-−]?\d+(?:[.,]\d+)?\s*$/, '');
-  return parseCoordinates(head) !== null || (head !== beforeAltitude && parseCoordinates(beforeAltitude) !== null);
+  return parseCoordinates(head) !== null || (head !== beforeAltitude && parseCoordinates(beforeAltitude) !== null)
+    ? 'prefix' : null;
+}
+
+/** A house number and compass abbreviation followed by a street name or number. */
+function isCompassStreetAddress(text: string): boolean {
+  const prefix = /^\d+(?:-\d+)?\s+(?:[NS]\.?[EW]|[NSEW])\.?\s+/i.exec(text);
+  if (!prefix) return false;
+  const street = text.slice(prefix[0].length);
+  return /^\p{L}{2,}(?![\p{L}\p{N}])/u.test(street)
+    // An ordinal ends at a space, comma or the end: "119th° W" is a malformed coordinate, not a street.
+    || /^\d+(?:st|nd|rd|th)(?=[\s,]|$)/i.test(street)
+    || /^\d+\s+(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|ct|court|pl|place|hwy|highway|pkwy|parkway|cir|circle|ter|terrace|trl|trail|aly|alley)\b/i.test(street);
 }
 
 /**
@@ -786,13 +798,15 @@ export async function searchPlace(text: string, countryCode: string | undefined,
       ? { kind: 'place', place: { label: coordinatesLabel(c.latitudeDeg, c.longitudeDeg), latitudeDeg: c.latitudeDeg, longitudeDeg: c.longitudeDeg, method: 'coordinates' } }
       : { kind: 'none', message: c.error };
   }
-  if (looksLikeCoordinates(q)) {
+  const shape = coordinateShape(q);
+  const streetAddress = isCompassStreetAddress(q);
+  if (shape === 'pair' || (shape === 'prefix' && !streetAddress)) {
     return { kind: 'none', message: 'Could not read those coordinates. Enter latitude and longitude separated by a comma.' };
   }
   const digits = isDigitsOnly(q);
   if (digits && !countryCode) return { kind: 'none', message: SEARCH_COPY.pickCountry };
   let found = await fetchGeocode(q, countryCode, o);
-  const retry = countryCode === 'US' && found.length === 0 ? usCommaRetry(q) : null;
+  const retry = countryCode === 'US' && found.length === 0 && !streetAddress ? usCommaRetry(q) : null;
   if (retry !== null) found = await fetchGeocode(retry, countryCode, o);
   if (found.length === 0) {
     return { kind: 'none', message: digits ? `${SEARCH_COPY.nothing} ${SEARCH_COPY.postcodes}` : SEARCH_COPY.nothing };

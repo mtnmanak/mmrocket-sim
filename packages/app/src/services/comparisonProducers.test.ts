@@ -1083,7 +1083,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/presets.ts': reviewedCensus.app['services/presets.ts'] + 1,
     // W3E S11-5 rewrites the check tooltip to describe the automatic cooldown.
     // MotorBrowser.test checks both waits and the immediate manual check.
-    'components/MotorBrowser.tsx': reviewedCensus.app['components/MotorBrowser.tsx'] - 1,
+    // W4-r30 adds two CSS class literals containing "range". MotorBrowser.test
+    // covers their layout wrappers. The filter bounds use the same thresholds.
+    'components/MotorBrowser.tsx': reviewedCensus.app['components/MotorBrowser.tsx'] + 1,
     // W3C S3b-b1 enforces the existing mount bore limit at the Scale writer.
     // scaleRocket.test covers rejected and accepted calls without the dialog.
     'tree/scaleRocket.ts': reviewedCensus.app['tree/scaleRocket.ts'] + 1,

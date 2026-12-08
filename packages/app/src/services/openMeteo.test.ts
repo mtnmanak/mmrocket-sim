@@ -451,6 +451,12 @@ describe('parseCoordinates', () => {
     expect(MAP_LINK_WITHOUT_COORDINATES).toMatch(/^That link has no coordinates in it/);
   });
 
+  it('W4-r31 reads a map pin with an encoded backtick minute mark', () => {
+    const [lat, lon] = at('https://www.google.com/maps/place/40%20N%20W119%C2%B03%60');
+    expect(lat).toBeCloseTo(40, 9);
+    expect(lon).toBeCloseTo(-119.05, 9);
+  });
+
   it('leaves a ZIP, a postcode, two bare numbers and a town name for the place search', () => {
     for (const t of ['89412', '10115', '12 34', 'Gerlach, NV', 'New York', 'Salt Lake City', '']) {
       expect(parseCoordinates(t), t).toBeNull();
@@ -558,6 +564,43 @@ describe('place search', () => {
       expect(await searchPlace(input, country, f)).toMatchObject({ kind: 'places' });
       expect(f.urls.length).toBeGreaterThan(0);
     });
+
+  it.each([
+    '100 W. 2nd St', '100 W 2nd St', 'St. Paul, MN', '1600 Pennsylvania Ave. 2', 'Mt. Hood 2',
+    '12 N. 3rd Ave', '5 E. 10 Rd', '100 N.W. 2nd St', '100-102 W. 2nd St', '42-10 E. Main St',
+    '5 E. 10 Road', '100 W. 2 Street', '5 E. 10 Trail, Helena', '100 W. 2 Alley',
+  ])('W4-r31 searches for %s as a place and never uses it as a map pin', async input => {
+    const f = fakeFetch(() => ({ body: fixture('geocode-none.json') }));
+    const result = await searchPlace(input, undefined, f);
+    expect(f.urls).toEqual([geocodeUrl(input)]);
+    expect(result).toEqual({ kind: 'none', message: SEARCH_COPY.nothing });
+    expect(parseCoordinates(input)).toBeNull();
+    const link = `https://www.google.com/maps/place/${encodeURIComponent(input)}`;
+    expect(parseCoordinates(link)).toEqual({ ok: false, error: MAP_LINK_WITHOUT_COORDINATES });
+    expect(parseCoordinates(`${link}/@40.111,-119.222,15z`))
+      .toMatchObject({ ok: false, error: expect.stringMatching(/map centre/i) });
+  });
+
+  it.each([
+    '40 N. 119 launch field', '40 N. 119 north gate', '40 N. 119 W', '40 N. 119, launch field',
+    '40 N. W 119', '40 N W119.25, launch field', '40 N W119.06 launch field',
+    '40 N W119.06, 100 furlongs', '40 N. W 119 launch field', '40 S E12.3456 pad',
+    '40 N. 119th° W',
+  ])('W4-r31 refuses malformed coordinates in %s locally', async input => {
+    const f = fakeFetch(() => ({ body: fixture('geocode-none.json') }));
+    const result = await searchPlace(input, undefined, f);
+    expect(f.urls).toEqual([]);
+    expect(result).toEqual({
+      kind: 'none', message: 'Could not read those coordinates. Enter latitude and longitude separated by a comma.',
+    });
+  });
+
+  it('W4-r31 makes one request for a street address with US selected', async () => {
+    const input = '100 W. 2nd St';
+    const f = fakeFetch(() => ({ body: fixture('geocode-none.json') }));
+    expect(await searchPlace(input, 'US', f)).toEqual({ kind: 'none', message: SEARCH_COPY.nothing });
+    expect(f.urls).toEqual([geocodeUrl(input, 'US')]);
+  });
 
   it('retries a US "Town ST" once with the comma it needs', async () => {
     expect(usCommaRetry('Gerlach NV')).toBe('Gerlach, NV');
