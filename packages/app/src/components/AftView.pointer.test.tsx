@@ -53,6 +53,16 @@ afterEach(() => {
   rectSpy.mockRestore();
 });
 
+it('S3b-b9 gives touch scrolling back to the page whenever the drawing fits', () => {
+  const touchAction = () => svgEl().style.touchAction;
+  const press = (label: string) => act(() => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
+  expect(touchAction()).toBe('auto');
+  press('Zoom in');
+  expect(touchAction()).toBe('none');
+  press('Zoom out');
+  expect(touchAction()).toBe('auto');
+});
+
 describe('the wheel is swallowed only when it zooms (audit 2026-09-22)', () => {
   // The drawing's preventDefault ran on EVERY wheel event, so at fit (or at
   // the 12x stop) the page could not scroll with the pointer over it — on the

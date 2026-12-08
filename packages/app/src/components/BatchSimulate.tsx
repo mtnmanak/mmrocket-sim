@@ -33,7 +33,7 @@ import {
 import { XLSX_MIME } from '../services/xlsx.js';
 import { TimeStepCaution, type LaunchConditions } from './LaunchPanel.js';
 import {
-  batchMirrorReason, batchMotorNames, batchSolverFlights, batchSplitCombination, deploysOnEjectionCharge, isWeighedCandidate, mixedComboCount, runBatchSweep,
+  batchMirrorReason, batchMotorNames, batchSolverFlights, batchSplitCombination, deploysOnEjectionCharge, isWeighedCandidate, mixedComboCount, mixedGroupUsesWeighing, runBatchSweep,
   type BatchModel, type BatchMountOption, type BatchRow, type BatchSplit, type BatchWeighed,
 } from '../services/batchSweep.js';
 import { useCatalogue } from './useCatalogue.js';
@@ -300,6 +300,10 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const pairSplit = useMemo<BatchSplit | null>(() => allMatching ? ringSplits?.pairs ?? null
     : disclosure.splitOmitsMotors ? null : splitClusterPairsTree(tree, sel.id), [tree, sel.id, allMatching, ringSplits, disclosure.splitOmitsMotors]);
   const effectiveIncludeSingles = includeSingles || (!clusterSplit && !pairSplit);
+  const splits: BatchSplit[] = [
+    ...(comboMode && clusterSplit ? [clusterSplit] : []),
+    ...(pairMode && pairSplit ? [pairSplit] : []),
+  ];
   const mirrorReason = useMemo(() => batchMirrorReason(tree, targetIds, assignedIgnitions,
     { assignedMountMotors, assignedAutoDelays, weighed, launch, model: batchModel }),
   [tree, targetIds, assignedIgnitions, assignedMountMotors, assignedAutoDelays, weighed, launch, batchModel]);
@@ -435,10 +439,6 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     setSweepSetup({ targetNames: disclosure.targetNames, targetIds, weighed });
     const ctrl = new AbortController();
     abort.current = ctrl;
-    const splits: BatchSplit[] = [
-      ...(comboMode && clusterSplit ? [clusterSplit] : []),
-      ...(pairMode && pairSplit ? [pairSplit] : []),
-    ];
     // try/finally, so `running` can never stick. Anything that throws outside
     // one flight — the lazy nozzle table failing to load, say — used to reject
     // this promise with `running` still true, and a running dialog cannot be
@@ -954,11 +954,19 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
           const delta = noticeQuantity('mass', weighed.deltaKg, prefs.units);
           const name = noteText(weighed.name ?? '') || 'the weighed motor';
           const mountLabel = noteText(mounts.find(m => m.id === weighed.mountId)?.label ?? 'another mount');
-          const matched = candidates.some((e) => isWeighedCandidate(e, weighed));
+          const matched = candidates.find(e => isWeighedCandidate(e, weighed));
+          const fliesMixed = splits.length > 0 && candidates.length > 1;
+          const weighedMixed = matched && fliesMixed && splits.some(split =>
+            split.mountGroups?.some(ids => mixedGroupUsesWeighing(matched, ids, weighed)));
           const text = targetIds.includes(weighed.mountId)
-            ? (matched
-              ? `Weighed pad mass: ${name} flies with ${delta} of hardware (adapter, retainer, closure), as on the design page — expect its apogee to read a little lower than another candidate of the same impulse. Every other candidate flies at its catalogue weight; only that motor was weighed.`
-              : `Weighed pad mass: ${name}, the motor it was weighed with, is not among these candidates, so every row flies at its catalogue weight.`)
+            ? (!matched
+              ? `Weighed pad mass: ${name}, the motor it was weighed with, is not among these candidates, so every row flies at its catalogue weight.`
+              : weighedMixed
+                ? `Weighed pad mass: ${name} carries ${delta} of hardware when loaded in ${mountLabel}. Mixed flights use the weighing only when that motor is in the weighed tube.`
+                : effectiveIncludeSingles
+                  ? `Weighed pad mass: ${name} flies with ${delta} of hardware (adapter, retainer, closure), as on the design page — expect its apogee to read a little lower than another candidate of the same impulse. Every other candidate flies at its catalogue weight; only that motor was weighed.`
+                    + (fliesMixed ? ' Only the all-same pass uses the weighing. Mixed flights use catalogue weights.' : '')
+                  : `Weighed pad mass: No selected pass uses the weighing for ${name}. Any mixed flights use catalogue weights.`)
             : refusedMountIds?.includes(weighed.mountId)
               ? `Weighed pad mass: the build refused the motor on ${mountLabel}, so its ${delta} of weighed hardware is omitted.`
               : `Weighed pad mass: ${name} on ${mountLabel} keeps its ${delta} of hardware in every flight; the candidates on this mount fly at their catalogue weight.`;

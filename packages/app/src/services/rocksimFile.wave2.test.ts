@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from 'vitest';
 import type { ComponentNode } from '@online-openrocket/engine';
+import guide from '../../user-guide.md?raw';
+import { CHANGELOG } from '../changelog.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
 import { finAnglesAmong } from '../tree/mountAngle.js';
 import * as treeModel from '../tree/treeModel.js';
@@ -147,6 +149,46 @@ it.each(['stored', 'loose'])('S1b-2 skips an empty engine set when placing a sta
     kind === 'stored' ? sim(sets) : `<Stage3Engines>${sets}</Stage3Engines>`));
   expect(r.configs[0]?.motorLoadoutRefusal).toBeUndefined();
   expect(partsOf(r, 'innertube').map(n => r.motors[n.id!]?.designation)).toEqual(['A8', 'B4']);
+});
+
+const sharedNonMountSerialParts = () => {
+  const mount = (serial: number) => `<SerialNo>${serial}</SerialNo><IsMotorMount>1</IsMotorMount>`;
+  return host(tube('First', 0, mount(1)) + tube('Second', Math.PI, mount(2))
+    + tube('Unrelated A', 0, '<SerialNo>99</SerialNo>') + tube('Unrelated B', Math.PI, '<SerialNo>99</SerialNo>'));
+};
+
+it('S13a-13-3 places a motor whose serial is shared only by non-mount parts on the first unclaimed mount', () => {
+  const imported = importRkt(file(sharedNonMountSerialParts(), sim(motor('1') + motor('99', 'B4'))));
+  expect(partsOf(imported, 'innertube').filter(node => node['motorMount']).map(node => [
+    node.name, imported.motors[node.id!]?.designation,
+  ])).toEqual([['First', 'A8'], ['Second', 'B4']]);
+});
+
+it.each([
+  ['in the same stage', '', sim(motor('1') + motor('2') + motor('99', 'B4')), 1, 'for mounts that no longer exist'],
+  ['across stages', '<Stage2Parts><BodyTube><Len>100</Len><OD>100</OD><ID>98</ID></BodyTube></Stage2Parts>',
+    sim(motor('2') + motor('99', 'B4'), `<Stage2Engines>${motor('1')}</Stage2Engines>`), 2, 'more than one motor to the same mount'],
+])('S13a-13-3 refuses the loadout when all mounts are claimed %s', (_case, booster, engines, count, reason) => {
+  const imported = importRkt(file(sharedNonMountSerialParts(), booster + engines, `<StageCount>${count}</StageCount>`));
+  expect(imported.configs).toHaveLength(1);
+  expect(imported.configs[0]?.motorLoadoutRefusal).toContain(reason);
+  expect(imported.configs[0]?.motorLoadoutRefusal).toContain('No motors from this configuration were loaded.');
+  expect(imported.configs[0]?.motors).toEqual({});
+  expect(imported.motors).toEqual({});
+});
+
+it('S13a-13-3 documents the RockSim refusal in the v0.217 release note', () => {
+  const note = CHANGELOG.find(entry => entry.version === '0.217')?.items.find(line => line.startsWith('WHAT FLIES.'));
+  expect(note).toContain('the first unclaimed mount in the stage');
+  expect(note).toContain('If there is no unclaimed mount for that motor, the app refuses the configuration and loads none of its motors.');
+  expect(note).toContain('An assignment listed under another stage can also claim a mount.');
+});
+
+it('S13a-13-3 documents the RockSim refusal in the guide', () => {
+  const entry = guide.split('\n').find(line => line.startsWith('RockSim motor assignments using a serial'));
+  expect(entry).toContain('the first unclaimed mount in that stage');
+  expect(entry).toContain('If there is no unclaimed mount for that motor, the app refuses the configuration and loads none of its motors.');
+  expect(entry).toContain('An assignment listed under another stage can also claim a mount.');
 });
 
 it('S1b-2 keeps two loaded copies in a three-tube loose motor group', () => {

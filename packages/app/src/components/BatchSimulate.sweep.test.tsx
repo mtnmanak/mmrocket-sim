@@ -6,14 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IgnitionEvent, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import type { DesignMatchKey, SimRun } from '../services/simReport.js';
-import { MOTOR_DB, MOTOR_DB_DATE, fitsMount, impulseClassesForMount, isAvailable, setCatalogueOverlay } from '../services/motorDb.js';
+import { MOTOR_DB, MOTOR_DB_DATE, fitsMount, getCatalogue, impulseClassesForMount, isAvailable, setCatalogueOverlay } from '../services/motorDb.js';
 import { batchLoadoutText } from '../services/batchLoadout.js';
+import { loadBatchMyMotors } from '../services/batchMyMotors.js';
+import { noteText } from '../services/noteField.js';
 import { testMotor, testResolution } from '../services/autoDelay.testSupport.js';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from './LaunchPanel.js';
 import { BatchSimulate } from './BatchSimulate.js';
 import { BATCH_TABLE_ROWS, batchCapNote } from '../services/batchCriteria.js';
 import {
-  candidateIdentity, mixedComboCount, runBatchSweep, type BatchMountOption, type BatchRow, type BatchSweepHooks, type BatchWeighed,
+  batchMotorNames, candidateIdentity, mixedComboCount, runBatchSweep, type BatchMountOption, type BatchRow, type BatchSweepHooks, type BatchWeighed,
 } from '../services/batchSweep.js';
 import * as batchSweepService from '../services/batchSweep.js';
 import * as treeModel from '../tree/treeModel.js';
@@ -779,6 +781,49 @@ it('r2-7 a three-candidate mixed-only 2+2 finishes as three flights', async () =
   expect(sweep.mock.calls[0]![0].includeSingles).toBe(false);
   expect(sweep.mock.calls[0]![0].candidates).toHaveLength(3);
   expect(host.querySelector('.batch-finished')!.textContent).toContain('simulated 3 flights;');
+});
+
+it.each(['cluster', 'separate tubes'])('S13a-9-3 discloses which passes use the weighing on %s', kind => {
+  const separate = kind === 'separate tubes';
+  const mounts = separate ? ['mount', 'm1', 'm2', 'm3'].map(id => ({ ...MOUNTS[0]!, id })) : CLUSTER_MOUNTS;
+  const tree: RocketTree = separate ? { components: [{ type: 'stage', id: 's', children: [{ type: 'bodytube', id: 'b',
+    children: mounts.map(({ id }, i) => ({ type: 'innertube', id, motorMount: true,
+      outerRadius: 0.0125, thickness: 0.0005, radialPosition: 0.025, radialDirection: i * Math.PI / 2 })),
+  }] }] } : CLUSTER_TREE;
+  const fitting = MOTOR_DB.find(m => fitsMount(24, m) && isAvailable(m))!;
+  const candidate = { ...fitting, motorId: 'weighing-test-long', designation: 'E100W4V', commonName: 'E100' };
+  const otherMotor = { ...fitting, motorId: 'weighing-test-short', designation: 'E10W4V', commonName: 'E10' };
+  const motors = [candidate, otherMotor];
+  setCatalogueOverlay({
+    baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(), liveCount: 0,
+    added: motors, changed: [], removed: [], rejected: [],
+  });
+  localStorage.setItem('online-openrocket.batch-my-motors.v1', JSON.stringify(motors.map(m => m.motorId)));
+  mount({ tree, mounts, weighed: { mountId: 'mount', identity: candidateIdentity(candidate), pinned: false,
+    name: candidate.designation, perMotorShiftKg: 0.01, deltaKg: separate ? 0.01 : 0.04 } });
+  act(() => checkbox('Fly only my motors').click());
+  const note = () => host.querySelector('.batch-weighed')!.textContent;
+  expect(note()).toContain(`${candidate.designation} flies with`);
+  act(() => checkbox('mixed 2+2').click());
+  act(() => checkbox('Also fly each motor in every position').click());
+  if (separate) {
+    expect(note()).toContain('Mixed flights use the weighing only when that motor is in the weighed tube.');
+    expect(note()).not.toContain('No selected pass');
+    act(() => buttons().find(button => button.textContent === 'Edit my motors')!.click());
+    const otherName = noteText(batchMotorNames(getCatalogue()).get(otherMotor.motorId)!);
+    const other = [...host.querySelectorAll<HTMLLabelElement>('[aria-label="My motors"] label')].find(label =>
+      label.textContent?.trim().split(' · Class ', 1)[0] === otherName && label.querySelector('input[type="checkbox"]:checked'));
+    expect(other).toBeDefined();
+    act(() => other!.querySelector('input')!.click());
+    expect(loadBatchMyMotors()).toEqual([candidate.motorId]);
+    expect(candidateCount()).toBe(1);
+    expect(note()).toContain('No selected pass uses the weighing');
+  } else {
+    expect(note()).toContain('No selected pass uses the weighing');
+    expect(note()).not.toContain('flies with');
+    act(() => checkbox('Also fly each motor in every position').click());
+    expect(note()).toContain('Only the all-same pass uses the weighing. Mixed flights use catalogue weights.');
+  }
 });
 
 it('136 mixed-only rows reach exports without an empty same-motor tab, and no selected pass is refused', async () => {
