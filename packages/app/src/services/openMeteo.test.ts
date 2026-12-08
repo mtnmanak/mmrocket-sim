@@ -569,6 +569,7 @@ describe('place search', () => {
     '100 W. 2nd St', '100 W 2nd St', 'St. Paul, MN', '1600 Pennsylvania Ave. 2', 'Mt. Hood 2',
     '12 N. 3rd Ave', '5 E. 10 Rd', '100 N.W. 2nd St', '100-102 W. 2nd St', '42-10 E. Main St',
     '5 E. 10 Road', '100 W. 2 Street', '5 E. 10 Trail, Helena', '100 W. 2 Alley',
+    '100 N. 2nd Way', '100 N. 2nd S.W.', '100 E. 2nd, Helena',
   ])('W4-r31 searches for %s as a place and never uses it as a map pin', async input => {
     const f = fakeFetch(() => ({ body: fixture('geocode-none.json') }));
     const result = await searchPlace(input, undefined, f);
@@ -586,6 +587,8 @@ describe('place search', () => {
     '40 N. W 119', '40 N W119.25, launch field', '40 N W119.06 launch field',
     '40 N W119.06, 100 furlongs', '40 N. W 119 launch field', '40 S E12.3456 pad',
     '40 N. 119th° W',
+    '40 N. 119th W, 500 ft',
+    '40 N. 119th W',
   ])('W4-r31 refuses malformed coordinates in %s locally', async input => {
     const f = fakeFetch(() => ({ body: fixture('geocode-none.json') }));
     const result = await searchPlace(input, undefined, f);

@@ -778,8 +778,9 @@ function isCompassStreetAddress(text: string): boolean {
   if (!prefix) return false;
   const street = text.slice(prefix[0].length);
   return /^\p{L}{2,}(?![\p{L}\p{N}])/u.test(street)
-    // An ordinal ends at a space, comma or the end: "119th° W" is a malformed coordinate, not a street.
-    || /^\d+(?:st|nd|rd|th)(?=[\s,]|$)/i.test(street)
+    // An ordinal ends at a space, comma or the end, and no lone hemisphere letter follows it: "119th° W" and
+    // "119th W, 500 ft" are malformed coordinates, not streets.
+    || /^\d+(?:st|nd|rd|th)(?=[\s,]|$)(?![\s,]*[NSEW]\.?(?:[\s,]|$))/i.test(street)
     || /^\d+\s+(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|ct|court|pl|place|hwy|highway|pkwy|parkway|cir|circle|ter|terrace|trl|trail|aly|alley)\b/i.test(street);
 }
 

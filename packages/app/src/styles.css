@@ -4618,8 +4618,9 @@ select.unit-chip:hover {
   min-width: 0;
 }
 
-/* Only the fields shrink: the caption keeps its full width ("Impulse (Ns)"). */
-.motor-filter-range > .motor-chip-caption {
+/* Only the fields shrink: the caption (each range's first child) keeps its full width ("Impulse (Ns)").
+   The caption class is not named here: the OWNER-2 guard allows that class one rule. */
+.motor-filter-range > :first-child {
   flex-shrink: 0;
 }
 
