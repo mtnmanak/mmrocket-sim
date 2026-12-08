@@ -206,7 +206,7 @@ function axisCentres(tree: RocketTree, node: ComponentNode): SectionPoint[] {
  * a bulkhead with a hole (`stopsMotor`) — covers any part of the motor's (audit
  * 2026-09-30).
  *
- * One INSIDE the mount always is: it is there to stop this motor. This used to
+ * An engine block that overlaps its own mount counts as a stop. This used to
  * be the rule for every stop in the mount's airframe, so a thrust ring inside
  * a shorter OUTBOARD tube beside a core mount stopped the core motor too —
  * 0.175 m "to engine block" on a 0.6 m airframe whose core has 0.6 m, which
@@ -227,10 +227,8 @@ function axisCentres(tree: RocketTree, node: ComponentNode): SectionPoint[] {
  */
 function inTheWay(
   tree: RocketTree, mount: ComponentNode, stop: ComponentNode,
-  motor: { centres: SectionPoint[]; r: number },
+  motor: { centres: SectionPoint[]; r: number }, overlapsMount: boolean,
 ): boolean {
-  // A holed bulkhead can pass the motor even when it sits inside the mount.
-  if (stop.type !== 'centeringring' && ancestorsOf(tree, stop.id ?? '').some((a) => a.id === mount.id)) return true;
   // An explicit radius as the kernel bridge takes it, else the automatic one:
   // the bore it sits in, resolved as the STL and DXF exports size this part.
   const outer = numOpt(stop, 'outerRadius') ?? solidContextFor(tree, stop).parentInnerRadius;
@@ -239,10 +237,14 @@ function inTheWay(
     ? Math.max(outer - num(stop, 'thickness', 0.00095), 0) // the bridge's default wall
     : stop.type === 'centeringring' ? num(stop, 'innerRadius', 0) // a holed bulkhead's own hole
     : 0;
-  return axisCentres(tree, stop).some((s) => motor.centres.some((m) => {
+  const intersects = axisCentres(tree, stop).some((s) => motor.centres.some((m) => {
     const d = Math.hypot(m.y - s.y, m.z - s.z);
     return d - motor.r < outer && d + motor.r > inner;
   }));
+  // Preserve the in-mount stop rule. A holed bulkhead or a stop wholly outside
+  // the mount can clear the case regardless of where it sits in the tree.
+  return intersects || (overlapsMount && stop.type !== 'centeringring'
+    && ancestorsOf(tree, stop.id ?? '').some((a) => a.id === mount.id));
 }
 
 export function estimateMotorRoom(tree: RocketTree, mountId: string): MotorRoom | null {
@@ -392,7 +394,8 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
         if (flushBulkhead || start + shift >= motorAft - STATION_TOLERANCE_M) continue;
         // The aft face meets the case first, even on a plate straddling the rim.
         const section = face >= mountAft - STATION_TOLERANCE_M ? exposedMotor : motor;
-        if (!inTheWay(tree, mount, node, section)) continue;
+        const overlapsMount = Math.min(face, mountAft) - Math.max(start + shift, mine.start) > STATION_TOLERANCE_M;
+        if (!inTheWay(tree, mount, node, section, overlapsMount)) continue;
         contact = Math.max(contact, face);
       }
     } else {

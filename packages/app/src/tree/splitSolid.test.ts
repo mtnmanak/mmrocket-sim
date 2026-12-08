@@ -11,7 +11,7 @@
  * The named case throughout is a 3" (76.2 mm) airframe with a 4:1 tangent
  * ogive nose: 304.8 mm of cone plus a 76.2 mm shoulder = 381 mm printed.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { INITIAL_UNITS, IMPERIAL_UNITS, noticeQuantity } from '../prefs/units.js';
 
 it('S4b-4 retries a legal two-piece cut when the midpoint cannot take a joint', () => {
@@ -91,7 +91,49 @@ it('W3-r20 reports the piece limit when the generated joints make both-piece pla
   const { plan, loops } = splitComponent(tube, {}, printer)!;
   expect(plan.segments).toBe(0);
   expect(loops).toEqual([]);
-  expect(plan.reason).toContain('Would need 3 pieces (limit 2)');
+  expect(plan.reason).toContain('Would need more than 2 pieces (limit 2)');
+});
+
+it.each<{
+  name: string; part: ComponentNode; z: number; firstCount: number; placements: number; mixedPairs: number; aftStarts: number;
+}>([
+  { name: '93 mm tube', part: { type: 'bodytube', length: 0.093, outerRadius: 0.0381, thickness: 0.002 },
+    z: 0.027, firstCount: 5, placements: 10 + 9, mixedPairs: 0, aftStarts: 1 },
+  { name: 'cylindrical transition', part: { type: 'transition', shape: 'conical', length: 0.093,
+    foreRadius: 0.0381, aftRadius: 0.0381, thickness: 0.002 },
+    z: 0.027, firstCount: 5, placements: 10 + 9, mixedPairs: 0, aftStarts: 1 },
+  { name: '77.31 mm tube with a shortened aft piece', part: { type: 'bodytube', length: 0.07731,
+    outerRadius: 0.0381, thickness: 0.002 },
+    z: 0.024, firstCount: 4, placements: 9 + 10 + 8, mixedPairs: 1, aftStarts: 2 },
+  { name: '15 mm wall tube', part: { type: 'bodytube', length: 0.09, outerRadius: 0.0381, thickness: 0.015 },
+    z: 0.027, firstCount: 4, placements: 4 + 10 + 7, mixedPairs: 3, aftStarts: 1 },
+  { name: '86 mm tube with a 15 mm wall', part: { type: 'bodytube', length: 0.086, outerRadius: 0.0381, thickness: 0.015 },
+    z: 0.027, firstCount: 4, placements: 9 + 10 + 7, mixedPairs: 3, aftStarts: 2 },
+])('W4-r19 fits a $name with individually placed cuts and bounded certification work', ({
+  part, z, firstCount, placements, mixedPairs, aftStarts,
+}) => {
+  const printer = { x: 0.2, y: 0.2, z, margin: 0 };
+  const profile = vi.spyOn(solidMesh, 'componentLoop');
+  try {
+    const { plan, loops } = splitComponent(part, {}, printer)!;
+    expect(plan.segments).toBe(6);
+    expect(loops).toHaveLength(6);
+    expectFitsBuildVolume(loops, printer);
+    for (const loop of loops) expect(isWatertight(revolveProfile(loop))).toBe(true);
+    expect(profile).toHaveBeenCalledWith(part, {}, plan.cuts);
+    // Excluding the initial measurement: unique fixed placements across the counts tried,
+    // eight refinements per adjacent joint/height pair, and up to aftStarts candidates per count.
+    expect(profile.mock.calls.length - 1).toBeLessThanOrEqual(placements + 8 * mixedPairs + aftStarts * (6 - firstCount + 1));
+  } finally {
+    profile.mockRestore();
+  }
+});
+
+it('W4-r19 keeps a tapered transition out of the constant-bore search', () => {
+  const part: ComponentNode = { type: 'transition', shape: 'conical', length: 0.093,
+    foreRadius: 0.038, aftRadius: 0.0381, thickness: 0.002 };
+  const { loop } = componentLoop(part, {})!;
+  expect(isStraightBore(loop, 0, 0.093, 0.0381)).toBe(false);
 });
 
 it('W3-r20 reports the piece limit for a 48-inch tube on the MK4S', () => {
@@ -99,15 +141,15 @@ it('W3-r20 reports the piece limit for a 48-inch tube on the MK4S', () => {
   const { plan, loops } = splitComponent(tube, {}, MK4S)!;
   expect(plan.segments).toBe(0);
   expect(loops).toEqual([]);
-  expect(plan.reason).toBe('Would need 7 pieces (limit 6) — at that many joints buy the tube rather than print it.');
+  expect(plan.reason).toBe('Would need more than 6 pieces (limit 6) — at that many joints buy the tube rather than print it.');
 });
 
-it.each([[2, 11], [1.4, 8]])('W3-r20 reports the nominal piece count for a %s m tube on the MK4S', (length, count) => {
+it.each([2, 1.4])('W3-r20 reports that a %s m tube exceeds the piece limit on the MK4S', (length) => {
   const tube: ComponentNode = { type: 'bodytube', length, outerRadius: 0.0381, thickness: 0.002 };
   const { plan, loops } = splitComponent(tube, {}, MK4S)!;
   expect(plan.segments).toBe(0);
   expect(loops).toEqual([]);
-  expect(plan.reason).toContain(`Would need ${count} pieces (limit 6)`);
+  expect(plan.reason).toContain('Would need more than 6 pieces (limit 6)');
 });
 
 it('W3-r20 reports when the nominal spigot leaves no usable height', () => {
@@ -157,10 +199,11 @@ it('finds a fractional lean inside a sub-degree fit window', () => {
   expect(Number(plan.reason.match(/leaned ([\d.]+)/)![1])).toBe(plan.leanDeg);
 });
 import type { ComponentNode } from '@online-openrocket/engine';
+import * as solidMesh from './solidMesh.js';
 import { componentLoop, isWatertight, revolveProfile, solidVolume } from './solidMesh.js';
 import { outerProfile } from './shapeProfile.js';
 import {
-  planAxialSplit, splitBodyLoop, splitComponent, SplitError, usableBox,
+  isStraightBore, planAxialSplit, splitBodyLoop, splitComponent, SplitError, usableBox,
   type PrinterVolume,
 } from './splitSolid.js';
 

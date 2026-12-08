@@ -287,7 +287,7 @@ export function printOffer(
 
   const n = plan.segments;
   const over = total - usableZ(printer);
-  const spigot = longestSpigot(split);
+  const spigot = dim(longestSpigot(split));
   const lead = over > 0
     ? `${dim(total)} — ${dim(over)} too long for your ${printerLabel}.`
     : `${dim(total)} — too big for your ${printerLabel} in one piece.`;
@@ -297,11 +297,11 @@ export function printOffer(
   const cost = overhead > OVERHEAD_WORTH_SAYING
     ? ` The ${n - 1} joints add about ${Math.round(overhead * 100)}% to the filament and print time.`
     : '';
+  const joints = n === 2 ? ` with a ${spigot} glued spigot.` : `. The longest glued spigot is ${spigot}.`;
   return {
     kind: 'split',
     button: `🖨 STL for printing — ${n} pieces`,
-    note: withShoulderNote(`${lead} Exports as ${n} segments with a ${dim(spigot)} glued spigot.`
-      + cost + clockingNote(node)),
+    note: withShoulderNote(`${lead} Exports as ${n} segments${joints}${cost}${clockingNote(node)}`),
     tone: 'warn',
     split,
   };

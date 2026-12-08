@@ -129,6 +129,46 @@ describe('estimateMotorRoom', () => {
     expect(measureMotorRoom(t, 'mt', 0.038)?.lengthM).toBeCloseTo(0.32, 10);
   });
 
+  it('W4-r19 checks the aperture of an engine block wholly behind its parent mount', () => {
+    const t = treeWith([{
+      type: 'engineblock', id: 'block', name: 'Block', length: 0.00127, outerRadius: 0.02,
+      thickness: 0.00085, position: { method: 'bottom', offset: 0.002 },
+    }], { outerRadius: 0.0203, thickness: 0.001, motorOverhang: 0.02 });
+    findIn(t, 'b1')['length'] = 0.3;
+
+    expect(measureMotorRoom(t, 'mt')).toMatchObject({ lengthM: expect.closeTo(0.018, 10), limitedBy: 'Block' });
+    expect(measureMotorRoom(t, 'mt', 0.038)).toMatchObject({
+      lengthM: expect.closeTo(0.32, 10), limitedBy: 'the front of the airframe',
+    });
+    expect(measureMotorRoom(t, 'mt', 0.0385)).toMatchObject({ lengthM: expect.closeTo(0.018, 10), limitedBy: 'Block' });
+    const motor = balanceMotor();
+    motor.spec.diameter = 0.038;
+    motor.spec.length = 0.1;
+    expect(motorFitWarnings(t, [['mt', motor]])).toEqual([]);
+
+    findIn(t, 'block').position = { method: 'bottom', offset: 0.001 };
+    expect(measureMotorRoom(t, 'mt', 0.038)).toMatchObject({ lengthM: expect.closeTo(0.019, 10), limitedBy: 'Block' });
+  });
+
+  it('W4-r19 clears a wide-aperture engine block wholly forward of its parent mount', () => {
+    const blockLength = 0.00127;
+    const t = treeWith([{
+      type: 'engineblock', id: 'block', name: 'Block', length: blockLength, outerRadius: 0.0203,
+      thickness: 0.00085, position: { method: 'top', offset: -0.002 },
+    }], { length: 0.2, outerRadius: 0.0203, thickness: 0.001, motorOverhang: 0.02 });
+    findIn(t, 'b1')['length'] = 0.3;
+
+    expect(estimateMotorRoom(t, 'mt')).toMatchObject({
+      lengthM: expect.closeTo(0.32, 10), limitedBy: 'the front of the airframe',
+    });
+
+    // Half a nanometre inside the fore rim is flush within station tolerance.
+    findIn(t, 'block').position = { method: 'top', offset: 0.5e-9 - blockLength };
+    expect(estimateMotorRoom(t, 'mt')).toMatchObject({
+      lengthM: expect.closeTo(0.32, 10), limitedBy: 'the front of the airframe',
+    });
+  });
+
   it.each([
     { overhang: 0.04, start: 0.610, length: 0.010, room: 0.020, stop: 'Near' },
     { overhang: 0.04, start: 0.635, length: 0.010, room: 0, stop: 'Near' },

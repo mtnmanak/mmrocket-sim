@@ -133,6 +133,17 @@ const goblin5in = (): ComponentNode => node('nosecone', {
 const tube = (length: number, extra: Record<string, unknown> = {}): ComponentNode =>
   node('bodytube', { outerRadius: R3IN, thickness: WALL, length, ...extra });
 
+it('W4-r19 offers six printable pieces for a 93 mm tube on a 27 mm usable bed height', () => {
+  const printer = { x: 0.2, y: 0.2, z: 0.027, margin: 0 };
+  const offer = printOffer(tube(0.093), {}, printer);
+  expect(offer.kind).toBe('split');
+  expect(offer.split?.loops).toHaveLength(6);
+  expect(offer.note).toContain('The longest glued spigot is 19.05 mm (0.75 in).');
+  const capped = printOffer(tube(0.093), {}, { ...printer, maxSegments: 5 });
+  expect(capped).toMatchObject({ kind: 'refuse', button: SINGLE_BUTTON, split: null });
+  expect(capped.note).toMatch(/Would need more than 5 pieces \(limit 5\).*exports the whole part/);
+});
+
 describe('printOffer — no printer configured (the compatibility guarantee)', () => {
   it('a part that any printer swallows offers the unchanged button and NO line', () => {
     const o = printOffer(tube(0.1), {}, null);
