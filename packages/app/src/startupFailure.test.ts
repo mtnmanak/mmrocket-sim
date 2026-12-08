@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Window } from 'happy-dom';
 import { parse } from 'acorn';
 import { BROWSER_REQUIREMENTS, INSECURE_CONTEXT_REQUIREMENTS } from './services/browserSupport.js';
-import { checkServedHeaders } from '../scripts/served-headers.mjs';
+import { checkServedHeaders, scriptElements } from '../scripts/served-headers.mjs';
 
 /**
  * NEVER A SILENTLY-BLANK PAGE, FROM THE FIRST BYTE (audit 2026-09-30).
@@ -21,14 +21,20 @@ import { checkServedHeaders } from '../scripts/served-headers.mjs';
  * own module script, which each case then fails in the way it is testing.
  */
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const APP_SCRIPT = /<script type="module" src="\/src\/bootstrap\.ts"><\/script>/;
+const APP_MODULE_SRC = '/src/bootstrap.ts';
+
+function appModule(source: string) {
+  const modules = scriptElements(source).filter(({ attrs }) => attrs.get('type') === 'module' && attrs.get('src') === APP_MODULE_SRC);
+  expect(modules, 'the app is started by one module script').toHaveLength(1);
+  return modules[0]!;
+}
 
 const open: Window[] = [];
 afterEach(async () => {
   for (const w of open.splice(0)) await w.happyDOM.close();
 });
 
-function boot(prepare?: (win: Window) => void): Window {
+function boot(prepare?: (win: Window) => void, source = html): Window {
   const win = new Window({
     url: 'https://mmrsim.example/',
     // The only code evaluated is this repo's own index.html, so happy-dom's
@@ -44,8 +50,8 @@ function boot(prepare?: (win: Window) => void): Window {
   Object.defineProperty(win, 'structuredClone', { configurable: true, value: structuredClone });
   Object.defineProperty(win, 'isSecureContext', { configurable: true, value: true });
   prepare?.(win);
-  expect(html, 'the app is started by one module script').toMatch(APP_SCRIPT);
-  win.document.write(html.replace(APP_SCRIPT, ''));
+  const { start, end } = appModule(source);
+  win.document.write(source.slice(0, start) + source.slice(end));
   return win;
 }
 
@@ -61,11 +67,21 @@ function failScript(win: Window, attrs: Record<string, string>): void {
 }
 
 describe('index.html — the startup-failure painter', () => {
+  it('removes the actual bootstrap module from the test page when quoted markup precedes it', () => {
+    const example = `<script type="module" src="${APP_MODULE_SRC}"></script>`;
+    const source = html.replace('<body>', `<body><div data-example='${example}'></div>`);
+    const win = boot(undefined, source);
+    expect(win.document.querySelector('script[type="module"]')).toBeNull();
+    expect(win.document.querySelector('[data-example]')?.getAttribute('data-example')).toBe(example);
+  });
+
   it('S6-4 runs an ES5 runtime gate before modern modules and carries its CSP hash', () => {
-    const gate = html.match(/<script data-browser-gate>([\s\S]*?)<\/script>/);
-    expect(gate).not.toBeNull();
-    expect(() => parse(gate![1]!, { ecmaVersion: 5 })).not.toThrow();
-    expect(html.indexOf('data-browser-gate')).toBeLessThan(html.indexOf('data-startup-painter'));
+    const scripts = scriptElements(html);
+    const gate = scripts.find(({ attrs }) => attrs.has('data-browser-gate'));
+    const painter = scripts.find(({ attrs }) => attrs.has('data-startup-painter'));
+    expect(gate).toBeDefined();
+    expect(() => parse(gate!.body, { ecmaVersion: 5 })).not.toThrow();
+    expect(gate!.start).toBeLessThan(painter!.start);
     expect(checkServedHeaders(html, readFileSync(new URL('../public/_headers', import.meta.url), 'utf8'))).toEqual([]);
   });
 
@@ -83,9 +99,9 @@ describe('index.html — the startup-failure painter', () => {
   });
 
   it('runs before the app: it is a classic inline script ahead of the module script', () => {
-    const at = html.indexOf('data-startup-painter');
-    expect(at, 'the painter script').toBeGreaterThan(-1);
-    expect(at).toBeLessThan(html.search(APP_SCRIPT));
+    const painter = scriptElements(html).find(({ attrs }) => attrs.has('data-startup-painter'));
+    expect(painter, 'the painter script').toBeDefined();
+    expect(painter!.start).toBeLessThan(appModule(html).start);
   });
 
   it('says the app could not start, and offers a reload, when the app’s module fails to load', () => {

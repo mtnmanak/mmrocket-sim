@@ -1,5 +1,6 @@
 import { exec } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,6 +25,31 @@ for (const [path, pkg] of Object.entries(lock.packages)) {
   expected[name] = [...new Set([...(expected[name] || []), pkg.version])].sort();
 }
 
+async function withFixtureCleanup(probe, cleanup) {
+  const failures = [];
+  try {
+    await probe();
+  } catch (error) {
+    failures.push(error);
+  }
+  try {
+    await cleanup();
+  } catch (error) {
+    failures.push(error);
+  }
+  if (failures.length === 2) {
+    throw new AggregateError(failures, 'Offline audit probe and fixture cleanup failed', { cause: failures[0] });
+  }
+  if (failures.length === 1) throw failures[0];
+}
+
+it('retains the primary probe failure when fixture cleanup also fails', async () => {
+  const primary = new Error('audit process timed out');
+  const cleanup = Object.assign(new Error('project directory still busy'), { code: 'EBUSY' });
+  await expect(withFixtureCleanup(async () => { throw primary; }, async () => { throw cleanup; }))
+    .rejects.toMatchObject({ cause: primary, errors: [primary, cleanup] });
+});
+
 it.each([
   { NODE_ENV: 'production' },
   { npm_config_omit: 'dev' },
@@ -47,7 +73,7 @@ it.each([
     });
   });
   const temp = mkdtempSync(join(tmpdir(), 'upstream-audit-coverage-'));
-  try {
+  await withFixtureCleanup(async () => {
     const project = join(temp, 'project');
     mkdirSync(project);
     writeFileSync(join(project, 'package.json'), JSON.stringify(manifest));
@@ -81,7 +107,11 @@ it.each([
     }, (path) => path.endsWith('package-lock.json') ? JSON.stringify(lock) : 'wranglerVersion: 4.136.3');
     const { shell, ...options } = auditOptions;
     expect(shell).toBe(true);
-    const { stdout } = await promisify(exec)(auditCommand, { ...options, env, timeout: 15_000 });
+    // Keep the shell and npm out of the disposable working directory. On a
+    // timeout the shell can close before its npm child releases Windows handles.
+    const prefix = process.platform === 'win32' ? '"%AUDIT_COVERAGE_PROJECT%"' : '"$AUDIT_COVERAGE_PROJECT"';
+    env.AUDIT_COVERAGE_PROJECT = options.cwd;
+    const { stdout } = await promisify(exec)(`${auditCommand} --prefix ${prefix}`, { ...options, cwd: root, env });
     expect(JSON.parse(stdout).vulnerabilities).toEqual({});
     expect(requests).toEqual(['POST /-/npm/v1/security/advisories/bulk']);
     expect(payloads).toHaveLength(1);
@@ -95,9 +125,11 @@ it.each([
     const missing = Object.entries(expected).flatMap(([name, versions]) =>
       versions.filter((v) => !(payload[name] ?? []).includes(v)).map((v) => `${name}@${v}`));
     expect(missing).toEqual([]);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-    // Windows: the offline npm child can still hold the folder for a moment after exit (EBUSY under load).
-    rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  }
-}, 20_000);
+  }, async () => {
+    await new Promise((resolve) => {
+      server.close(resolve);
+      server.closeAllConnections();
+    });
+    await rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+}, 45_000);

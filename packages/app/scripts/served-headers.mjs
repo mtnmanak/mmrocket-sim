@@ -2,8 +2,20 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { markupTagEnd } from '../../../scripts/markup-scan.mjs';
 
 const asciiLower = (value) => value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+const resourceAttributeReferences = { Tab: '\t', NewLine: '\n', sol: '/', plus: '+' };
+
+function decodeResourceAttribute(value) {
+  // These are the named references that can contribute to an ASCII resource token or its separators.
+  return value.replace(/&(?:#(?:[xX]([\da-fA-F]+)|(\d+));?|(Tab|NewLine|sol|plus);)/g, (_ref, hex, decimal, name) => {
+    if (name) return resourceAttributeReferences[name];
+    const codePoint = hex ? Number.parseInt(hex, 16) : Number.parseInt(decimal, 10);
+    if (codePoint === 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return '\ufffd';
+    return String.fromCodePoint(codePoint);
+  });
+}
 
 /** Path rules and their ordered header pairs; comments and blank lines are ignored. */
 export function parseHeaders(text) {
@@ -33,24 +45,84 @@ export function cspDirectives(value) {
   return directives;
 }
 
+function* scanPageElements(text) {
+  const tags = /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-z][^\t\n\f\r /<>]*)/gi;
+  const attributes = /([^\t\n\f\r "'<>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r >]*)))?/g;
+  // Depth of open <svg>/<math> elements. In foreign content `title`, `style` and `textarea` are ordinary elements,
+  // and a self-closing element (`<title/>`, `<script/>`) has no body to pair with a later closing tag.
+  let foreign = 0;
+  for (let match; (match = tags.exec(text));) {
+    if (!match[2]) continue; // Comment.
+    const start = match.index;
+    const attrsStart = tags.lastIndex;
+    const attrsEnd = markupTagEnd(text, start);
+    if (attrsEnd < 0) break;
+    // Skip the entire tag so that quoted markup never starts a new element.
+    tags.lastIndex = attrsEnd + 1;
+    const name = asciiLower(match[2]);
+    const opensForeign = name === 'svg' || name === 'math';
+    if (match[1]) {
+      if (opensForeign && foreign > 0) foreign--;
+      continue;
+    }
+    const selfClosing = text[attrsEnd - 1] === '/';
+    if (opensForeign && !selfClosing) foreign++;
+    let body = '';
+    const rawText = foreign > 0
+      ? name === 'script' && !selfClosing
+      : ['script', 'style', 'title', 'textarea'].includes(name);
+    if (rawText) {
+      const close = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, 'gi');
+      close.lastIndex = tags.lastIndex;
+      const endTag = close.exec(text);
+      // Foreign markup can spell a raw-text name without supplying an HTML closing tag.
+      if (!endTag) continue;
+      const end = markupTagEnd(text, endTag.index);
+      if (end < 0) continue;
+      body = text.slice(tags.lastIndex, endTag.index).replace(/\r\n?/g, '\n');
+      tags.lastIndex = end + 1;
+    }
+    if (name !== 'script' && name !== 'link') continue;
+    const attrs = new Map();
+    for (const [, key, doubleQuoted, singleQuoted, bare] of text.slice(attrsStart, attrsEnd).matchAll(attributes)) {
+      const attribute = asciiLower(key);
+      if (attrs.has(attribute)) continue;
+      const value = doubleQuoted ?? singleQuoted ?? bare ?? '';
+      attrs.set(attribute, attribute === 'type' || attribute === 'rel' ? decodeResourceAttribute(value) : value);
+    }
+    yield { name, attrs, body, start, end: tags.lastIndex };
+  }
+}
+
+/** Script elements and their source offsets in the original HTML. */
+export function scriptElements(html) {
+  return [...scanPageElements(html)].filter(({ name }) => name === 'script');
+}
+
+function scanPageResources(html) {
+  const hashes = [];
+  let hasModule = false;
+  let hasManifest = false;
+  for (const { name, attrs, body } of scanPageElements(html)) {
+    if (name === 'link') {
+      if (attrs.get('href') && asciiLower(attrs.get('rel') ?? '').split(/[\t\n\f\r ]+/).includes('manifest')) {
+        hasManifest = true;
+      }
+    } else {
+      const type = asciiLower(attrs.get('type') ?? '');
+      if (attrs.has('src')) {
+        if (attrs.get('src') && /^[\t\n\f\r ]*module[\t\n\f\r ]*$/.test(type)) hasModule = true;
+      } else if (type !== 'application/ld+json') {
+        hashes.push(`sha256-${createHash('sha256').update(body, 'utf8').digest('base64')}`);
+      }
+    }
+  }
+  return { hashes, hasModule, hasManifest };
+}
+
 /** Hash UTF-8 script text after the browser's HTML newline preprocessing. */
 export function inlineScriptHashes(html) {
-  // Consume whole scripts before looking for another comment: comment markers
-  // inside a script are body bytes, while commented-out script tags are inert.
-  const tags = /<!--[\s\S]*?(?:-->|$)|<script(?=[\t\n\f />])((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/script\s*>/gi;
-  const attributes = /([^\t\n\f "'<>/=]+)(?:[\t\n\f ]*=[\t\n\f ]*(?:"[^"]*"|'[^']*'|[^\t\n\f >]*))?/g;
-  return [...html.replace(/\r\n?/g, '\n').matchAll(tags)]
-    .filter((match) => {
-      if (match[1] === undefined) return false;
-      const attrs = [...match[1].matchAll(attributes)];
-      if (attrs.some(attribute => asciiLower(attribute[1]) === 'src')) return false;
-      // JSON-LD is an inert data block. Keep hashing every other type, and
-      // respect HTML's first-duplicate-attribute rule rather than hiding code.
-      const type = attrs.find(attribute => asciiLower(attribute[1]) === 'type');
-      const value = type?.[0].match(/=\s*(?:"([^"]*)"|'([^']*)'|([^\t\n\f >]*))/);
-      return asciiLower(value?.[1] ?? value?.[2] ?? value?.[3] ?? '') !== 'application/ld+json';
-    })
-    .map((match) => `sha256-${createHash('sha256').update(match[2], 'utf8').digest('base64')}`);
+  return scanPageResources(html).hashes;
 }
 
 /** Problems that must stop a build, rather than silently allowing new scripts. */
@@ -68,9 +140,12 @@ export function checkServedHeaders(html, headersText) {
   const policies = (blocks['/*'] ?? []).filter(([name]) => name.toLowerCase() === 'content-security-policy');
   if (policies.length !== 1) problems.push('Expected one Content-Security-Policy for /*');
   const directives = cspDirectives(policies[0]?.[1] ?? '');
-  const expected = new Set((Array.isArray(html) ? html : [html]).flatMap(inlineScriptHashes));
-  const names = [directives.has('script-src') ? 'script-src' : 'default-src'];
-  if (directives.has('script-src-elem')) names.push('script-src-elem');
+  const pages = (Array.isArray(html) ? html : [html]).map(scanPageResources);
+  const expected = new Set(pages.flatMap(({ hashes }) => hashes));
+  const scriptPolicy = directives.has('script-src') ? 'script-src' : 'default-src';
+  const scriptElementPolicy = directives.has('script-src-elem') ? 'script-src-elem' : scriptPolicy;
+  const manifestPolicy = directives.has('manifest-src') ? 'manifest-src' : 'default-src';
+  const names = new Set([scriptPolicy, scriptElementPolicy]);
   for (const name of names) {
     const scripts = directives.get(name) ?? [];
     const listed = new Set(scripts.filter((source) => /^'sha256-.*'$/.test(source)).map((source) => source.slice(1, -1)));
@@ -86,6 +161,23 @@ export function checkServedHeaders(html, headersText) {
       }
     }
   }
+  const requireSelf = (name, resource) => {
+    const sources = directives.get(name);
+    if (sources && !sources.some((source) => asciiLower(source) === "'self'")) {
+      problems.push(`Expected 'self' in ${name} for ${resource}`);
+    }
+  };
+  const hasModule = pages.some((page) => page.hasModule);
+  if (hasModule) {
+    requireSelf(scriptElementPolicy, 'the app entry module');
+    const beaconOrigin = 'https://static.cloudflareinsights.com';
+    const sources = directives.get(scriptElementPolicy);
+    if (sources && !sources.some((source) => asciiLower(source) === beaconOrigin)) {
+      problems.push(`Expected ${beaconOrigin} in ${scriptElementPolicy} for the Cloudflare analytics beacon`);
+    }
+  }
+  // Vite injects the same-origin manifest link into the app page at build time.
+  if (hasModule || pages.some((page) => page.hasManifest)) requireSelf(manifestPolicy, 'the PWA manifest');
   return problems;
 }
 

@@ -6,7 +6,9 @@ import { describe, expect, it } from 'vitest';
 import { NETWORK_HOSTS } from '../src/services/net.ts';
 import { CHANGELOG, PRE_VERSIONING_NOTE } from '../src/changelog.ts';
 import { renderReleaseNotes } from './release-notes.mjs';
-import { checkDistHtml, checkServedHeaders, cspDirectives, inlineScriptHashes, parseHeaders } from './served-headers.mjs';
+import {
+  checkDistHtml, checkServedHeaders, cspDirectives, inlineScriptHashes, parseHeaders, scriptElements,
+} from './served-headers.mjs';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const html = read('../index.html');
@@ -49,10 +51,11 @@ describe('row 122: served headers match the app and its deployed scripts', () =>
     const paragraph = read('../user-guide.md').split('\n').find((line) => line.startsWith('**What needs the network'));
     expect(paragraph).toBeTruthy();
     const hosts = [...paragraph.matchAll(/\b(?:static\.)?cloudflareinsights\.com\b/g)].map(([host]) => host);
-    expect(new Set(hosts).size).toBe(2);
-    for (const host of hosts) {
-      expect([...csp.values()].flat()).toContain(`https://${host}`);
-    }
+    expect(new Set(hosts)).toEqual(new Set(['static.cloudflareinsights.com', 'cloudflareinsights.com']));
+    const scriptSources = csp.get('script-src-elem') ?? csp.get('script-src') ?? csp.get('default-src');
+    const connectSources = csp.get('connect-src') ?? csp.get('default-src');
+    expect(scriptSources).toContain('https://static.cloudflareinsights.com');
+    expect(connectSources).toContain('https://cloudflareinsights.com');
   });
 
   it('keeps base, objects, workers, images, fonts and inline styles compatible', () => {
@@ -74,7 +77,9 @@ describe('row 122: served headers match the app and its deployed scripts', () =>
     expect(checkServedHeaders(changed, headersText)).toEqual([
       expect.stringContaining('Missing inline script hash'), expect.stringContaining('Stale inline script hash'),
     ]);
-    const removed = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/i, '');
+    const withExample = html.replace('<head>', `<head><meta data-example="<script>example()</script>">`);
+    const [{ start, end }] = scriptElements(withExample);
+    const removed = withExample.slice(0, start) + withExample.slice(end);
     expect(checkServedHeaders(removed, headersText)).toEqual([expect.stringContaining('Stale inline script hash')]);
     const hash = inlineScriptHashes(html)[0];
     expect(checkServedHeaders(html, headersText.replace(`'${hash}'`, '')))
@@ -127,6 +132,40 @@ describe('row 122: served headers match the app and its deployed scripts', () =>
     expect(inlineScriptHashes('<script data-note="src" SRC = "/app.js"></script><script src></script>')).toEqual([]);
   });
 
+  it('consumes quoted attributes on enclosing tags before looking for scripts', () => {
+    const example = `<div data-example="<script>example()</script>">Help</div>
+      <p data-example='> <SCRIPT>example()</SCRIPT>'>More help</p>`;
+    expect(inlineScriptHashes(example)).toEqual([]);
+    expect(inlineScriptHashes(`${example}<script>paint()</script>`))
+      .toEqual(inlineScriptHashes('<script>paint()</script>'));
+    expect(checkServedHeaders(`${html}${example}`, headersText)).toEqual([]);
+  });
+
+  it('requires the hash of a script after a self-closing SVG title', () => {
+    const body = 'paint()';
+    const hash = `sha256-${createHash('sha256').update(body, 'utf8').digest('base64')}`;
+    const page = html.replace('</body>', `<svg><title/></svg><script>${body}</script></body>`);
+    expect(checkServedHeaders(page, headersText)).toEqual([
+      `Missing inline script hash '${hash}' in script-src`,
+    ]);
+  });
+
+  it('does not pair a self-closing foreign title or style with a later closing tag', () => {
+    const body = 'paint()';
+    const hash = `sha256-${createHash('sha256').update(body, 'utf8').digest('base64')}`;
+    for (const markup of [
+      `<svg><title/></svg><script>${body}</script><svg><title>Icon</title></svg>`,
+      `<svg><style/></svg><script>${body}</script><style>.x{}</style>`,
+      `<math><title/></math><script>${body}</script><svg><title>Icon</title></svg>`,
+    ]) {
+      expect(inlineScriptHashes(markup)).toContain(hash);
+      expect(checkServedHeaders(html.replace('</body>', `${markup}</body>`), headersText))
+        .toContain(`Missing inline script hash '${hash}' in script-src`);
+    }
+    // An HTML title outside foreign content is still raw text: markup inside it is not a script.
+    expect(inlineScriptHashes('<title><script>x()</script></title>')).toEqual([]);
+  });
+
   it('ignores HTML comments outside scripts and preserves comments in script bodies', () => {
     expect(inlineScriptHashes('<!-- <script>old()</script> -->')).toEqual([]);
     const body = '<!-- old() -->\npaint()';
@@ -157,6 +196,48 @@ describe('row 122: served headers match the app and its deployed scripts', () =>
     const vector = 'sha256-XKI7Xbcvmcq2qswQIF4OeoFUzWDlte7nB1uI4t94ZXA=';
     expect(`sha256-${createHash('sha256').update(body, 'utf8').digest('base64')}`).toBe(vector);
     expect(inlineScriptHashes(`<script>${body}</script>`)).toEqual([vector]);
+  });
+
+  const hashes = inlineScriptHashes(html).map((hash) => `'${hash}'`).join(' ');
+  const withDirectives = (directives) => headersText.replace('; style-src', `; ${directives}; style-src`);
+
+  it.each([
+    ['manifest-src', withDirectives("manifest-src 'none'"), [expect.stringContaining('manifest-src')]],
+    ['script-src without self', headersText.replace("script-src 'self' ", 'script-src '), [
+      "Expected 'self' in script-src for the app entry module",
+    ]],
+    ['script-src-elem without self', withDirectives(`script-src-elem https://static.cloudflareinsights.com ${hashes}`), [
+      "Expected 'self' in script-src-elem for the app entry module",
+    ]],
+    ['script-src-elem without self and an encoded module type', withDirectives(`script-src-elem https://static.cloudflareinsights.com ${hashes}`), [
+      "Expected 'self' in script-src-elem for the app entry module",
+    ], html.replace('type="module"', 'type="m&#111;dule"')],
+    ['script-src-elem without the beacon', withDirectives(`script-src-elem 'self' ${hashes}`), [
+      'Expected https://static.cloudflareinsights.com in script-src-elem for the Cloudflare analytics beacon',
+    ]],
+    ['default-src', headersText.replace("default-src 'self'", "default-src 'none'"), [expect.stringContaining('default-src')]],
+    ['permitted overrides', withDirectives(`manifest-src 'self'; script-src-elem 'self' https://static.cloudflareinsights.com ${hashes}`), []],
+  ])('checks the source and emitted module and manifest policies with %s', (_name, policy, problems, source = html) => {
+    const dist = mkdtempSync(join(tmpdir(), 'served-headers-'));
+    try {
+      const emitted = source.replace('/src/bootstrap.ts', './assets/bootstrap-test.js')
+        .replace('</head>', '<link rel="manifest" href="./manifest.webmanifest"></head>');
+      writeFileSync(join(dist, 'index.html'), emitted);
+      expect([checkServedHeaders(source, policy), checkDistHtml(dist, policy)]).toEqual([problems, problems]);
+    } finally {
+      rmSync(dist, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ['plain', 'manifest'],
+    ['CRLF-separated', 'manifest\r\nicon'],
+    ['encoded space', 'manifest&#32;icon'],
+    ['named tab', 'manifest&Tab;icon'],
+  ])('checks a manifest-only page with a %s rel value', (_name, rel) => {
+    const policy = "/*\n  Content-Security-Policy: default-src 'self'; manifest-src 'none'\n";
+    expect(checkServedHeaders(`<link rel="${rel}" href="./manifest.webmanifest">`, policy))
+      .toEqual(["Expected 'self' in manifest-src for the PWA manifest"]);
   });
 
   it('checks every emitted HTML page against the combined policy hash inventory', () => {
