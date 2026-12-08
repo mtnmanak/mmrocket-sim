@@ -83,8 +83,9 @@ hold candidate values, which never enter the shipped bands. Reviewed
 or writing data; every discovered document still needs a reviewed AVERAGE_JOIN
 before regeneration. textAverageReview records the exact counts and positions.
 --watch-out also writes (or, with --check, compares) the upstream-watch snapshot:
-all published PDF URLs from the downloader, plus hashes of shipped delay source
-documents and withheld individual-sample scans. Run it in the same regeneration.
+all published PDF URLs from the downloader, plus hashes of shipped delay
+sources, wholly withheld measured reports, and candidate individual-sample scans.
+Run it in the same regeneration.
 """
 import argparse
 import hashlib
@@ -303,18 +304,24 @@ def word_rows(doc):
     return out
 
 
-def cells(row):
-    """A row's words as cells: a gap wider than CELL_GAP_PT starts a new one."""
-    out, cell, right = [], [], None
+def cell_spans(row):
+    """A row's cells with their left and right edges, split by CELL_GAP_PT."""
+    out, cell, left, right = [], [], None, None
     for x0, x1, text in row:
         if right is not None and x0 - right > CELL_GAP_PT:
-            out.append(tidy(' '.join(cell)))
+            out.append((left, right, tidy(' '.join(cell))))
             cell = []
+        if not cell:
+            left = x0
         cell.append(text)
         right = x1
     if cell:
-        out.append(tidy(' '.join(cell)))
+        out.append((left, right, tidy(' '.join(cell))))
     return out
+
+
+def cells(row):
+    return [text for _left, _right, text in cell_spans(row)]
 
 
 NUMBER = re.compile(r'^\d*\.\d+$|^\d+$')
@@ -332,6 +339,7 @@ def as_number(v):
 
 NOMINAL_CELL = re.compile(r'^(\d+) s$')
 VALUES_CELL = re.compile(r'^((?:\d*\.\d+|\d+)(?:,?\s*(?:\d*\.\d+|\d+))*)\s*s$')
+TMT_DELAY_END = re.compile(r'^Casing Temp\.(?: \[.*\])?$')
 
 
 def tmt_delays(rows, where):
@@ -349,27 +357,15 @@ def tmt_delays(rows, where):
         if out is not None:
             raise SystemExit(f'{where}: two "Delay Time Data" rows')
         out = {}
-        # Preserve both column positions: a measured-only row is an incomplete
-        # continuation, even when its nominal cell is entirely missing.
-        nominal_words = [w for w in row if w[2] == c[1].split()[0]] if len(c) > 1 else []
-        nominal_x = nominal_words[0][0] if nominal_words else None
-        measured_words = [w for w in row if w[2] == c[2].split()[0]
-                          and nominal_x is not None and w[0] > nominal_x] if len(c) > 2 else []
-        column_xs = [x for x in (nominal_x, measured_words[0][0] if measured_words else None) if x is not None]
-        lines = [(c[1:], True)] + [(cells(r), bool(r) and any(
-                  abs(r[0][0] - x) <= CELL_GAP_PT for x in column_xs)) for r in rows[i + 1:]]
-        for line, in_column in lines:
+        lines = [c[1:]] + [cells(r) for r in rows[i + 1:]]
+        for line_index, line in enumerate(lines):
+            if line_index and line and TMT_DELAY_END.fullmatch(line[0]):
+                break
             if line and all(cell == 'n.a.' for cell in line):
                 continue
             nominal_match = NOMINAL_CELL.fullmatch(line[0]) if line else None
-            if not nominal_match:
-                # A number-led row is still delay data when its nominal or
-                # readings wrap across cells/lines, or seconds are suffixed.
-                # Refuse it rather than silently terminating the table.
-                if in_column or re.match(r'^(?:\d*\.\d+|\d+)(?=\s|,|s|$)', ' '.join(line)):
-                    raise SystemExit(f'{where}: malformed delay continuation {line!r}')
-                break
-            if len(line) != 2:
+            # A stray label or wrapped cell cannot end the delay table.
+            if not nominal_match or len(line) != 2:
                 raise SystemExit(f'{where}: malformed delay continuation {line!r}')
             m = VALUES_CELL.match(line[1])
             if not m:
@@ -398,6 +394,7 @@ BURN_HEAD = re.compile(r'^(?:t-)?burn$', re.I)
 # F51-NT-10, F62FJ-10, I301W-18, G74-4, K750W-P (P: plugged).
 DESIGNATION = re.compile(r'^[A-O]\d+[A-Z]*(?:-[A-Z]+)?-(\d+|P)[A-Z]*$')
 TABLE_END = re.compile(r'^(?:average|avg)$', re.I)
+PLUGGED = ('p', 'plugged')
 
 
 def nar_tables(rows, where):
@@ -433,7 +430,7 @@ def nar_tables(rows, where):
                 if len(under) > 1:
                     raise SystemExit(f'{where}: two words under the Delay heading: {[w[2] for w in under]}')
                 measured = num(under[0][2]) if under else None
-                if under and measured is None and under[0][2].lower() not in ('plugged', 'p', 'data'):
+                if under and measured is None and under[0][2].lower() not in (*PLUGGED, 'data'):
                     raise SystemExit(f'{where}: {under[0][2]!r} under the Delay heading')
                 fired.append((nominal, measured))
             i += 1
@@ -449,20 +446,43 @@ def nar_averages(rows):
         # "Delay Time(sec.) | 4 | 7 | 10" ... "Delay(sec.) | 4.69 | 6.75 | 10.26"
         # "Delay Time (sec) | 4 | 7" ... "Avg. Measured Delay | 4.34 | 7.16"
         if re.match(r'^Delay Time ?\(sec\.?\)$', c[0]) and len(c) > 1 and all(t.isdigit() for t in c[1:]):
-            nominals = [int(t) for t in c[1:]]
-            for d in plain[i + 1:i + 4]:
-                if d[0] in ('Delay(sec.)', 'Avg. Measured Delay') and len(d) == len(c):
-                    for n, a in zip(nominals, d[1:]):
-                        if num(a) is not None:
-                            out[n] = float(a)
+            heads = [w for w in rows[i] if w[2].isdigit()]
+            for d, average_row in zip(plain[i + 1:i + 4], rows[i + 1:i + 4]):
+                if d[0] in ('Delay(sec.)', 'Avg. Measured Delay'):
+                    values = after_row_label(average_row)
+                    for head, (lo, hi) in zip(heads, column_bounds(heads)):
+                        words = [w for w in values if lo <= (w[0] + w[1]) / 2 < hi]
+                        if len(words) == 1 and num(words[0][2]) is not None:
+                            out[int(head[2])] = float(words[0][2])
                     break
         # "Delay Time | Measured Delay | Initial Mass ..." then "4 | 3.65 | 48.5 g"
         if c[:2] == ['Delay Time', 'Measured Delay']:
-            for d in plain[i + 1:]:
-                if len(d) < 2 or not d[0].isdigit() or num(d[1]) is None:
+            heads = cell_spans(rows[i])[:3]
+            (lo, hi), (m_lo, m_hi) = column_bounds(heads)[:2]
+            lo = max(lo, heads[0][0] - CELL_GAP_PT / 2)
+            if len(heads) == 3:
+                m_hi = min(m_hi, heads[2][0])
+            for row in rows[i + 1:]:
+                nominal = [w[2] for w in row if lo <= (w[0] + w[1]) / 2 < hi]
+                if len(nominal) != 1:
                     break
-                out[int(d[0])] = float(d[1])
+                if nominal[0].lower() in PLUGGED:
+                    continue
+                if not nominal[0].isdigit():
+                    break
+                measured = [w[2] for w in row if m_lo <= (w[0] + w[1]) / 2 < m_hi]
+                if not measured or (len(measured) == 1 and measured[0].lower() in ('n/a', *PLUGGED)):
+                    continue
+                if len(measured) != 1 or num(measured[0]) is None:
+                    break
+                out[int(nominal[0])] = float(measured[0])
     return out
+
+
+def after_row_label(row):
+    """Exclude the first cell so a wide data column cannot include label words."""
+    label_right = cell_spans(row)[0][1]
+    return [w for w in row if w[0] >= label_right]
 
 
 def column_bounds(heads):
@@ -496,8 +516,8 @@ def aligned_numbers(heads, row, count=None):
 def nar_text_averages(rows, positions=None):
     """NAR summary averages, requiring a complete, position-matched summary.
 
-    nar_averages recognises the existing summary layouts; this additional
-    coordinate check prevents equal cell counts from disguising a blank column.
+    Average-only documents need every value in the summary. The measured
+    document cross-check can also use a summary that has blank columns.
     """
     out = {}
     for i, row in enumerate(rows):
@@ -510,10 +530,11 @@ def nar_text_averages(rows, positions=None):
                           if cells(r)[0] in ('Delay(sec.)', 'Avg. Measured Delay')]
             if len(candidates) != 1:
                 return {}, 'NAR summary has no unique average row'
-            values = aligned_numbers(heads, candidates[0])
+            values = aligned_numbers(heads, after_row_label(candidates[0]))
             if values is None:
                 return {}, 'NAR summary has a blank or ambiguous average column'
-            if dict(zip((int(h[2]) for h in heads), values)) != nar_averages(rows[i:i + 4]):
+            printed = [num(t) for t in cells(candidates[0])[1:]]
+            if printed != values or c[1:] != [head[2] for head in heads]:
                 return {}, 'NAR summary cells disagree with coordinate columns'
             for column, (head, value) in enumerate(zip(heads, values), 1):
                 n = int(head[2])
@@ -711,45 +732,41 @@ def inventory_summary(inventory, eligible_only=False):
     }
 
 
-def nar_repeats(rows):
-    """{nominal: [numbers]} from the summary that prints each motor's delay again, under an "Actual" heading.
-
-    Its rows come in three orders ("4 | 2.5 to 5.5 | 4.57 | ... | 4.69", "2.5
-    to 5.5 | 4 | ...", "3 | TO | 5 | 4 | 4.33 | 4.28 | ..."). With the allowed
-    range ("a to b") taken out, the first number is the nominal in all three,
-    and the rest are each motor's delay and, in most, their average.
-    """
+def nar_repeats(rows, where):
+    """{nominal: [measured, ...]} from columns explicitly headed "Actual"."""
     out = {}
     for i, row in enumerate(rows):
-        if not any(w[2].lower() == 'actual' for w in row):
+        actual = [bounds for w, bounds in zip(row, column_bounds(row)) if w[2].lower() == 'actual']
+        if not actual:
             continue
         for r in rows[i + 1:i + 8]:
             toks = [w[2] for w in r]
-            if num(toks[0]) is None:
+            # The allowable range may precede or follow the nominal. Its
+            # first three words are "a to b" when it precedes the nominal.
+            nominal_index = 3 if len(toks) >= 3 and toks[1].lower() == 'to' else 0
+            nominal_text = toks[nominal_index] if nominal_index < len(toks) else ''
+            if nominal_text.lower() in PLUGGED:
+                continue
+            nominal = num(nominal_text)
+            if nominal is None or not nominal.is_integer() or num(toks[0]) is None:
                 break
-            kept, k = [], 0
-            while k < len(toks):
-                if k + 2 < len(toks) and toks[k + 1].lower() == 'to' and num(toks[k]) is not None and num(toks[k + 2]) is not None:
-                    k += 3
-                    continue
-                kept.append(toks[k])
-                k += 1
-            numbers = [num(t) for t in kept]
-            if len(numbers) < 2 or any(n is None for n in numbers) or not numbers[0].is_integer():
-                break
-            out[int(numbers[0])] = numbers[1:]
+            readings = []
+            for lo, hi in actual:
+                words = [w for w in r[nominal_index + 1:] if lo <= (w[0] + w[1]) / 2 < hi]
+                if not words:
+                    continue  # Some firings have no reading in the repeat table either.
+                if len(words) != 1 or num(words[0][2]) is None:
+                    raise SystemExit(f'{where}: unreadable Actual delay cell: {[w[2] for w in words]}')
+                readings.append(float(words[0][2]))
+            if readings:
+                out[int(nominal)] = readings
     return out
 
 
 def same_print(values, printed):
-    """Do `values` appear in `printed`, each matched to its own number, with at most one left over (the average)?"""
-    left = list(printed)
-    for v in values:
-        hit = next((j for j, p in enumerate(left) if abs(p - v) <= PRINT_TOLERANCE_S), None)
-        if hit is None:
-            return False
-        left.pop(hit)
-    return len(left) <= 1
+    """Compare every printed reading, including repeated values, at print precision."""
+    return len(values) == len(printed) and all(
+        abs(v - p) <= PRINT_TOLERANCE_S for v, p in zip(sorted(values), sorted(printed)))
 
 
 def checked_against_itself(by_nominal, rows, where):
@@ -757,7 +774,12 @@ def checked_against_itself(by_nominal, rows, where):
 
     Returns (delays, the number of nominals a second print confirmed).
     """
-    averages, repeats = nar_averages(rows), nar_repeats(rows)
+    averages, repeats = nar_averages(rows), nar_repeats(rows, where)
+    # Only numeric summaries assert a measured setting. Plugged or wholly
+    # unmeasured rows assert none, and reviewed disputes are checked below.
+    missing = (averages.keys() | repeats.keys()) - by_nominal.keys()
+    if missing:
+        raise SystemExit(f'{where}: summary settings {sorted(missing)} s missing from the motor table')
     bad_average, bad_repeat = set(), set()
     for nominal, values in by_nominal.items():
         if nominal in averages and abs(sum(values) / len(values) - averages[nominal]) > PRINT_TOLERANCE_S:
@@ -820,9 +842,9 @@ def read_document(path, where):
             no_data += 1
         else:
             by_nominal.setdefault(nominal, []).append(measured)
+    kept, confirmed = checked_against_itself(by_nominal, rows, where)
     if not by_nominal:
         return 'plugged' if plugged else 'none', None, {}
-    kept, confirmed = checked_against_itself(by_nominal, rows, where)
     return 'nar', kept, {'noData': no_data, 'confirmed': confirmed, 'nominals': len(kept)}
 
 
@@ -905,7 +927,7 @@ def checked_transcriptions(cert_docs, path):
                     if len(printed) != 1 or abs(sum(values) / len(values) - printed[0]) > PRINT_TOLERANCE_S:
                         raise SystemExit(f'{rel}: {nominal} s average disagrees')
                 elif check['kind'] == 'summary':
-                    if len(printed) != len(values) or not same_print(values, printed):
+                    if not same_print(values, printed):
                         raise SystemExit(f'{rel}: {nominal} s summary disagrees')
                 else:
                     raise SystemExit(f'{rel}: unknown cross-check kind {check["kind"]!r}')
@@ -937,7 +959,7 @@ def read_all(source, motors_path, join=None, transcriptions=DEFAULT_TRANSCRIPTIO
     for m in catalogue['motors']:
         by_name.setdefault((m['manufacturerAbbrev'], m['designation']), []).append(m)
     forms = {'tmt': 0, 'nar': 0, 'plugged': 0, 'none': 0, 'scan': 0, 'scan-reviewed': 0, 'text-average': 0}
-    motors, unjoined, seen = {}, [], set()
+    motors, unjoined, seen, withheld = {}, [], set(), set()
     for body in ('NAR', 'TRA'):
         root = os.path.join(cert_docs, body)
         for folder, _dirs, names in sorted(os.walk(root)):
@@ -964,7 +986,8 @@ def read_all(source, motors_path, join=None, transcriptions=DEFAULT_TRANSCRIPTIO
                     raise SystemExit(f'{rel}: measured delays and no JOIN entry')
                 seen.add(rel)
                 if join[rel] is None:
-                    unjoined.append(rel)
+                    if delays:
+                        unjoined.append(rel)
                     continue
                 rows = by_name.get(tuple(join[rel]), [])
                 if len(rows) != 1:
@@ -973,6 +996,9 @@ def read_all(source, motors_path, join=None, transcriptions=DEFAULT_TRANSCRIPTIO
                 check_hardware(rel, motor)
                 if rel not in urls:
                     raise SystemExit(f'{rel}: not in Download-CertDocs.ps1, so its URL is unknown')
+                if not delays:  # A recognized NAR report can have all settings withheld.
+                    withheld.add(rel)
+                    continue
                 if motor['motorId'] in motors:
                     raise SystemExit(f'{rel}: {motor["designation"]} already read from {motors[motor["motorId"]]["document"]}')
                 motors[motor['motorId']] = {
@@ -994,7 +1020,7 @@ def read_all(source, motors_path, join=None, transcriptions=DEFAULT_TRANSCRIPTIO
                             AVERAGE_DISPUTED if average_disputed is None else average_disputed,
                             average_forms)
     pairs = sum(len(m['delays']) for m in motors.values())
-    return {
+    data = {
         'source': 'AeroTech (RCS Rocket Motor Components) NAR and TRA certification documents: individual measured delays and separately labelled printed averages',
         'publishedOn': PUBLISHED_ON,
         'folder': 'docs/RCS Schematics/Cert Docs (local-only)',
@@ -1016,6 +1042,7 @@ def read_all(source, motors_path, join=None, transcriptions=DEFAULT_TRANSCRIPTIO
         'averagePairCount': sum(len(m['delays']) for m in averages.values()),
         'averages': averages,
     }
+    return data, withheld
 
 
 def check_hardware(rel, motor):
@@ -1105,7 +1132,7 @@ def main(argv):
     if args.text_average_inventory:
         print(json.dumps(inventory_summary(text_average_inventory(args.source)), ensure_ascii=False, indent=2))
         return 0
-    data = read_all(args.source, args.motors, join, args.transcriptions, average_join)
+    data, withheld = read_all(args.source, args.motors, join, args.transcriptions, average_join)
     outputs = {args.out: json.dumps(data, ensure_ascii=False, indent=2) + '\n'}
     if args.watch_out:
         cert_docs = os.path.join(args.source, 'Cert Docs')
@@ -1114,7 +1141,7 @@ def main(argv):
             review = json.load(fh)
         # Watch all index links, plus the bytes we consume or may consume after
         # Eric rules on the four count-only scans. Do not fetch 314 PDFs per run.
-        paths = {m['document'] for m in data['motors'].values()}
+        paths = withheld | {m['document'] for m in data['motors'].values()}
         paths.update(rel for m in data['averages'].values() for rel in m['documents'])
         paths.update(rel for rel, item in data['textAverageReview']['documents'].items() if item['averages'])
         paths.update(e['document'] for e in review['unread'] if e.get('candidateDelays'))

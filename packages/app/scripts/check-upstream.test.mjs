@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   checkMotorCorrections, checkOpenMeteoShape, checkThrustCurve, checkOpenMeteoTerms, main, motorCorrectionVerdicts, OPEN_METEO_HOURLY_UNITS,
-  openMeteoHourlyProblems, DEFAULT_CHECKS, checkCorrections, checkWatch,
+  openMeteoHourlyProblems, DEFAULT_CHECKS, checkCorrections, checkHead, checkWatch,
 } from '../../../scripts/check-upstream.mjs';
 import {
   auditFix, checkAdvisories, npmAdvisories, runtimeNodes, wranglerAdvisories, wranglerPins,
@@ -64,6 +64,28 @@ function runSection(npm = result(audit, 1), gh = result(github), read = reader) 
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+it.each([
+  ['GitHub raw .orc', () => checkWatch(undefined, [{ file: 'timeout-fixture.orc' }]), 'text'],
+  ['GitHub API', () => checkHead(), 'json'],
+  ['Open-Meteo', () => checkOpenMeteoTerms(), 'text'],
+])('times out a stalled %s response body after receiving headers', async (_name, check, reader) => {
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const deadline = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => timeout(10));
+  const read = vi.fn(signal => new Promise((_, reject) => {
+    if (!signal) reject(new Error('missing deadline'));
+    else if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  }));
+  vi.stubGlobal('fetch', async (_url, { signal }) => ({ ok: true, [reader]: () => read(signal) }));
+  try {
+    await expect(check()).rejects.toMatchObject({ name: 'TimeoutError' });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(deadline).toHaveBeenCalledWith(30_000);
+  } finally {
+    vi.stubGlobal('fetch', unexpectedFetch);
+  }
+});
 
 it('r4 names the machine profile when the material reference checkout is unconfigured', async () => {
   vi.doMock('../../../scripts/openrocket-src.mjs', () => ({ openrocketSrcRoot: () => null }));

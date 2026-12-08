@@ -109,7 +109,7 @@ export const LENGTH_UNITS = {
   mm: 0.001,
   in: 0.0254,
   inch: 0.0254,
-  'in/64': 0.0254 / 64,
+  'in/64': 0.0254, // OpenRocket uses 64 only when displaying fractional inches.
   ft: 0.3048,
 };
 
@@ -125,6 +125,8 @@ export const DENSITY_UNITS = {
   BULK: {
     'kg/m3': 1,
     'kg/m^3': 1,
+    'kg/dm3': 1000,
+    'kg/dm^3': 1000,
     'g/cm3': 1000,
     'g/cm^3': 1000,
     'lb/ft3': 0.45359237 / Math.pow(0.3048, 3), // 16.01846...
@@ -135,6 +137,10 @@ export const DENSITY_UNITS = {
   SURFACE: {
     'kg/m2': 1,
     'kg/m^2': 1,
+    'kg/dm2': 100,
+    'kg/dm^2': 100,
+    'kg/cm2': 10_000,
+    'kg/cm^2': 10_000,
     'g/cm2': 10,
     'g/cm^2': 10,
     'g/m2': 0.001,
@@ -148,6 +154,8 @@ export const DENSITY_UNITS = {
   },
   LINE: {
     'kg/m': 1,
+    'kg/dm': 10,
+    'kg/cm': 100,
     'g/m': 0.001,
     'g/cm': 0.1,
     'oz/in': 0.028349523125 / 0.0254,
@@ -179,6 +187,18 @@ const STRING_FIELDS = new Set(['Shape', 'FinishMaterial']);
 
 // Boolean fields.
 const BOOL_FIELDS = new Set(['Filled']);
+
+// A source row needs enough geometry to identify a usable preset. Optional
+// dimensions, masses and materials are still read when the source provides them.
+const TUBE_GEOMETRY = ['length', 'outsideDiameter'];
+const MINIMUM_GEOMETRY = new Map([
+  ...['BodyTube', 'TubeCoupler', 'CenteringRing', 'EngineBlock', 'LaunchLug', 'BulkHead', 'NoseCone']
+    .map(kind => [kind, TUBE_GEOMETRY]),
+  ['Transition', ['length', 'foreOutsideDiameter', 'aftOutsideDiameter']],
+  ['Parachute', ['diameter']],
+  ['Streamer', ['length', 'width']],
+  ['RailButton', ['height', 'outerDiameter']],
+]);
 
 // ---------------------------------------------------------------------------
 // Tiny tolerant XML helpers
@@ -329,7 +349,7 @@ export function convertDensity(value, unitsOfMeasure, type, context) {
   const table = Object.hasOwn(DENSITY_UNITS, type) ? DENSITY_UNITS[type] : undefined;
   if (!table) throw new Error(`unknown material type "${type}" (${context})`);
   if (!unitsOfMeasure) return value; // already SI
-  const key = unitsOfMeasure.trim().toLowerCase().replace(/\s+/g, '');
+  const key = unitsOfMeasure.trim().toLowerCase().replace(/\s+/g, '').replaceAll('²', '2').replaceAll('³', '3');
   const f = Object.hasOwn(table, key) ? table[key] : undefined;
   if (f === undefined) {
     throw new Error(`unknown density unit "${unitsOfMeasure}" for ${type} (${context})`);
@@ -390,7 +410,7 @@ export function parseMaterials(xml, fileName, warnings) {
  * Parse the <Components> section of one .orc file.
  * Material densities are resolved from the file's own <Materials> first,
  * falling back to `globalMaterials` (materials pooled from all files, e.g.
- * generic_materials.orc). Returns { presets, skippedComponents, warnings }.
+ * generic_materials.orc). Returns { presets, skippedComponents, skippedFiles, warnings }.
  */
 export function parseOrc(xml, fileName, globalMaterials) {
   const warnings = [];
@@ -434,7 +454,8 @@ export function parseOrc(xml, fileName, globalMaterials) {
   };
 
   // --- Components section ---
-  const materialsOnly = new Set(['generic_materials.orc', 'materials.orc']).has(fileName) && materials.size > 0;
+  const materialsOnly = ['generic_materials.orc', 'materials.orc'].includes(fileName.replace(/^desktop:/, ''))
+    && materials.size > 0;
   const componentsBlock = extractBlock(xml, 'Components');
   if (componentsBlock === null) {
     warnings.push(`${fileName}: no <Components> section found`);
@@ -461,6 +482,8 @@ export function parseOrc(xml, fileName, globalMaterials) {
         const unit = el.attrs.Unit;
         const ctx = `${kind} in ${fileName}`;
 
+        // The desktop rail-button DTO ignores this parachute field.
+        if (kind === 'RailButton' && tag === 'DragCoefficient') continue;
         if (tag === 'Manufacturer') preset.manufacturer = el.text;
         else if (tag === 'PartNumber') preset.partNo = el.text;
         else if (tag === 'Description') preset.description = el.text;
@@ -474,7 +497,9 @@ export function parseOrc(xml, fileName, globalMaterials) {
           if (tag === 'Material') material = mat;
           else lineMaterial = mat;
         } else if (MASS_FIELDS.has(tag)) {
-          const v = numericToken(el.text);
+          // Desktop's annotated nut mass uses a primitive double, which is zero for a blank value.
+          const blankNutMass = kind === 'RailButton' && tag === 'NutMass' && el.text === '';
+          const v = blankNutMass ? 0 : numericToken(el.text);
           if (!Number.isFinite(v)) throw new Error(`bad ${tag} "${el.text}"`);
           dims[camel(tag)] = round(convertMass(v, unit, ctx));
         } else if (BOOL_FIELDS.has(tag)) {
@@ -506,6 +531,29 @@ export function parseOrc(xml, fileName, globalMaterials) {
         }
       }
 
+      if (!preset.manufacturer || !preset.partNo) throw new Error('missing Manufacturer or PartNumber');
+      const required = MINIMUM_GEOMETRY.get(kind);
+      if (!required) throw new Error('unsupported component kind');
+      const endDiameters = [];
+      for (const field of required) {
+        // For .orc files using the other OpenRocket diameter spelling.
+        const alternate = field.replace('OutsideDiameter', 'OuterDiameter');
+        const value = dims[field] ?? dims[alternate];
+        if (!Number.isFinite(value)) throw new Error(`missing ${field}`);
+        if (kind === 'Transition' && field !== 'length') {
+          if (value < 0) throw new Error(`${field} must be nonnegative`);
+          endDiameters.push(value);
+        } else if (value <= 0) {
+          throw new Error(`${field} must be positive`);
+        }
+      }
+      if (kind === 'Transition' && endDiameters.every(value => value === 0)) {
+        throw new Error('at least one transition end diameter must be positive');
+      }
+      if (kind === 'BodyTube' && dims.filled !== true && !(dims.insideDiameter > 0 || dims.thickness > 0)) {
+        throw new Error('hollow body tube requires a positive inside diameter or wall thickness');
+      }
+
       if (material) preset.material = material;
       const { mass, ...rest } = dims;
       if (mass !== undefined) preset.mass = mass;
@@ -518,7 +566,7 @@ export function parseOrc(xml, fileName, globalMaterials) {
     }
   }
 
-  return { presets, skippedComponents, warnings };
+  return { presets, skippedComponents, warnings, skippedFiles: presets.length ? 0 : 1 };
 }
 
 // ---------------------------------------------------------------------------
@@ -527,13 +575,16 @@ export function parseOrc(xml, fileName, globalMaterials) {
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** `fetchImpl` and `sleep` are injectable so the test needs neither the network nor the waits. */
-export async function fetchWithRetry(url, { headers, fetchImpl = fetch, sleep = pause } = {}, attempts = 4) {
+/** The request deadline runs through the body read. Each retry gets a fresh signal. */
+export async function fetchWithRetry(url, {
+  headers, fetchImpl = fetch, sleep = pause, timeoutMs = 30_000, readBody = response => response.text(),
+} = {}, attempts = 4) {
   let lastErr;
   for (let i = 0; i < attempts; i++) {
     try {
       const res = await fetchImpl(url, {
         headers: { 'User-Agent': 'online-openrocket-preset-fetcher', ...headers },
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (res.status === 403 || res.status === 429) {
         await res.body?.cancel().catch(() => {});
@@ -555,7 +606,7 @@ export async function fetchWithRetry(url, { headers, fetchImpl = fetch, sleep = 
         await res.body?.cancel().catch(() => {});
         throw new Error(`HTTP ${res.status} for ${url}`);
       }
-      return res;
+      return await readBody(res);
     } catch (err) {
       lastErr = err;
       const waitMs = 2000 * (i + 1);
@@ -580,7 +631,7 @@ export async function main({
 } = {}) {
   const net = { fetchImpl, sleep };
   console.log(`Listing ${API_URL} ...`);
-  const listing = await (await fetchWithRetry(API_URL, net)).json();
+  const listing = await fetchWithRetry(API_URL, { ...net, readBody: response => response.json() });
   if (!Array.isArray(listing)) {
     throw new Error(`unexpected GitHub API response: ${JSON.stringify(listing).slice(0, 200)}`);
   }
@@ -610,8 +661,7 @@ export async function main({
   for (const file of orcFiles) {
     process.stdout.write(`  fetching ${file.name} ... `);
     try {
-      const res = await fetchWithRetry(file.download_url, net);
-      const xml = stripComments(await res.text());
+      const xml = stripComments(await fetchWithRetry(file.download_url, net));
       fetched.push({ name: file.name, xml });
       // (warnings from this pass are discarded; pass 2 re-parses and reports)
       for (const [name, byType] of parseMaterials(xml, file.name, [])) {
@@ -628,7 +678,8 @@ export async function main({
 
   // Local pass: the desktop's bundled internal .orc files (see constant docs).
   const localFiles = [];
-  if (existsSync(desktopDir)) {
+  const desktopAvailable = existsSync(desktopDir);
+  if (desktopAvailable) {
     for (const name of readdirSync(desktopDir).sort(byNtfsName)) {
       if (!/\.orc$/i.test(name)) continue;
       const xml = stripComments(readFileSync(join(desktopDir, name), 'utf8'));
@@ -659,9 +710,12 @@ export async function main({
     allWarnings.push(...warnings);
     console.log(`  ${name}: ${presets.length} presets${sk ? ` (${sk} skipped)` : ''}`);
   }
+  const githubParsed = allPresets.length;
+  let desktopParsed = 0;
   for (const { name, xml } of localFiles) {
     const { presets, skippedComponents: sk, warnings, skippedFiles: sf = 0 } = parseOrc(xml, name, globalMaterials);
     skippedFiles += sf;
+    desktopParsed += presets.length;
     let dupes = 0;
     for (const p of presets) {
       const key = presetKey(p);
@@ -675,7 +729,7 @@ export async function main({
     }
     skippedComponents += sk;
     allWarnings.push(...warnings);
-    console.log(`  ${name}: ${presets.length - dupes} presets added (${dupes} duplicates of github${sk ? `, ${sk} skipped` : ''})`);
+    console.log(`  ${name}: ${presets.length - dupes} presets added (${dupes} duplicates${sk ? `, ${sk} skipped` : ''})`);
   }
 
   if (!allPresets.length) {
@@ -744,7 +798,9 @@ export async function main({
     if (nonUnrec.length > 30) console.log(`  ... and ${nonUnrec.length - 30} more`);
   }
 
-  const totalAttempted = allPresets.length + skippedComponents;
+  const totalParsed = githubParsed + desktopParsed;
+  const totalAttempted = totalParsed + skippedComponents;
+  console.log(`Parsed ${totalParsed} of ${totalAttempted} component rows; retained ${allPresets.length} after the desktop merge.`);
   const skipPct = totalAttempted ? (100 * skippedComponents) / totalAttempted : 0;
   if (skippedFiles > 0 || skipPct > 5) {
     console.error(`\nWARNING: skip rate too high (${skipPct.toFixed(1)}% components, ${skippedFiles} files) — investigate.`);
@@ -756,9 +812,19 @@ export async function main({
     console.warn('--allow-partial: writing the catalogue anyway.');
   }
 
+  // These counts describe the raw refresh, before catalogue curation.
+  const sources = {
+    github: { available: true, parsed: githubParsed, retained: githubParsed },
+    desktop: { available: desktopAvailable, parsed: desktopParsed, retained: allPresets.length - githubParsed },
+  };
+  const source = [
+    sources.github.retained && 'github.com/openrocket/openrocket-database',
+    sources.desktop.retained && 'OpenRocket 24.12 datafiles/components/internal',
+  ].filter(Boolean).join(' + ');
   const out = {
     generated: new Date().toISOString().slice(0, 10),
-    source: 'github.com/openrocket/openrocket-database + OpenRocket 24.12 datafiles/components/internal',
+    source,
+    sources,
     count: allPresets.length,
     presets: allPresets,
   };

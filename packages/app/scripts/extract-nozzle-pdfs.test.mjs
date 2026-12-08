@@ -64,12 +64,18 @@ doc.save(sys.argv[1])
 const MAKE_SHEETS = `
 import sys, os, pymupdf
 root = sys.argv[1]
-def page_with(path, lines):
+def page_with(path, lines, staggered_header=False):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     doc = pymupdf.open()
     page = doc.new_page()
     for y, text in lines:
         page.insert_text((72, y), text, fontname="helv", fontsize=9)
+    if staggered_header:
+        # Put the word-box tops on opposite sides of the old 3 pt grid's 100.5 pt boundary.
+        ascent = 9 * pymupdf.Font('helv').ascender
+        for x, y, label in [(72, 100.4, 'QTY'), (120, 100.4, 'PART NUMBER'),
+                            (235, 100.6, 'DESCRIPTION'), (380, 100.6, 'ITEM')]:
+            page.insert_text((x, y + ascent), label, fontname='helv', fontsize=9)
     doc.save(path)
 NOTES = 'NOTES: 1. MOTOR ASSEMBLY SHOWN WITH SPECIFIED MOTOR HARDWARE & RELOAD KIT.'
 def reload_kit(case, file, title):
@@ -80,12 +86,12 @@ reload_kit('RMS-29-40-120', 'HP-G998T-14A Assembly.pdf', 'RMS-29/40-120 MOTOR WI
 reload_kit('RMS-18-20', 'C9.9-PT Assembly.pdf', 'RMS-18/20 MOTOR WITH C9.9-PT RELOAD KIT ASSY DWG')
 reload_kit('RMS & LMS 54-2800 High Power', 'K998W-P LMS Assembly.pdf', 'HP 54MM S/U K998W-P LOADABLE MOTOR SYSTEM ASSY DWG')
 page_with(os.path.join(root, 'DMS Motor Designs', '38mm', 'H998T-14A.pdf'),
-          [(72, 'H999T-14A DMS MOTOR ASSEMBLY 099914'), (100, 'QTY PART NUMBER DESCRIPTION ITEM'),
+          [(72, 'H999T-14A DMS MOTOR ASSEMBLY 099914'),
            (120, '1 01500-5 NOZZLE (F60/G80) DRILLED .228" 2'),
-           (140, 'BEFORE PROCEEDING WITH MOTOR ASSEMBLY!')])
+           (140, 'BEFORE PROCEEDING WITH MOTOR ASSEMBLY!')], staggered_header=True)
 page_with(os.path.join(root, 'Instructions', '75mm Kits', 'L9999M-PS.pdf'),
-          [(72, 'L9999M-PS Assembly Drawing and Instructions'), (100, 'QTY PART NUMBER DESCRIPTION ITEM'),
-           (120, '1 01770 HP 75MM NOZZLE (.685" DT UNDRILLED) 3')])
+          [(72, 'L9999M-PS Assembly Drawing and Instructions'),
+           (120, '1 01770 HP 75MM NOZZLE (.685" DT UNDRILLED) 3')], staggered_header=True)
 page_with(os.path.join(root, 'Instructions', '75mm Kits', 'L9998M-PS.pdf'), [(72, 'Not named, so never read')])
 `;
 
@@ -109,6 +115,9 @@ describe.runIf(hasPyMuPDF)('extract-nozzle-pdfs.py, the facts the builder checks
         ['RMS-54-1706 High Power/K9999T-L Assembly.pdf', 'K9999T-L', ['K9999T-L']],
         ['38mm/H998T-14A.pdf', 'H998T-14A', ['H999T-14A']],
       ]);
+      expect(out.assemblies.find(a => a.docFamily === 'dms')).toMatchObject({
+        foundLomHeader: true, lomRows: [{ qty: '1', part: '01500-5', item: '2' }],
+      });
       // The named sheet is read row by row; a named sheet that is not there is said so; the unnamed one is not read.
       expect(out.instructionSheets).toEqual([
         { file: '75mm Kits/L9999M-PS.pdf', found: true, pages: [{ page: 1, rows: [
