@@ -213,9 +213,11 @@
         "name": "Deploy gate on the refreshed data — tests",
         "run": "npm test",
         "if": null,
-        "envKeys": [],
+        "envKeys": ["REQUIRE_STABILITY_WORKER"],
         "configuration": [
           "name: Deploy gate on the refreshed data — tests",
+          "env:",
+          "REQUIRE_STABILITY_WORKER: '1'",
           "run: npm test"
         ]
       },

@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { posix, join } from 'node:path';
+import { deployWranglerProject } from './stage-deploy-wrangler.mjs';
 
 // open-items.md: “Nothing raises an advisory whose fix is a major version”
 // (Tier 0 row 43, approved 2026-09-30): report exposure, never gate a deploy.
@@ -47,11 +48,23 @@ export function npmAdvisories(report, lock) {
     throw new Error('npm audit returned no vulnerabilities object');
   }
   const runtime = runtimeNodes(lock);
+  let deployment;
+  let deploymentError;
   const lines = [];
   for (const [name, vuln] of Object.entries(report.vulnerabilities)) {
+    if (deployment === undefined) {
+      try {
+        const wrangler = lock.packages['node_modules/wrangler'];
+        deployment = wrangler ? deployWranglerProject(lock, {}, `wrangler@${wrangler.version}`).lockfile.packages : {};
+      } catch (err) {
+        deployment = null;
+        deploymentError = err.message;
+      }
+    }
     const nodes = vuln.nodes;
     const scope = nodes?.some((node) => runtime.has(node)) ? 'RUNTIME'
-      : nodes?.length && nodes.every((node) => lock.packages[node]) ? 'dev/build-only' : 'scope unknown';
+      : deployment && nodes?.some((node) => Object.hasOwn(deployment, node)) ? 'deployment'
+      : deployment && nodes?.length && nodes.every((node) => lock.packages[node]) ? 'dev/build-only' : 'scope unknown';
     const route = auditFix(vuln.fixAvailable);
     const own = new Map(vuln.via.filter((a) => typeof a === 'object').map((a) => [a.url, a]));
     for (const a of own.values()) {
@@ -59,6 +72,7 @@ export function npmAdvisories(report, lock) {
     }
     if (!own.size) lines.push(`${name} ${vuln.severity} (${scope}) only through ${vuln.via.join(', ')} — ${route}`);
   }
+  if (deploymentError) lines.push(`deployment scope could not be determined (${deploymentError})`);
   return lines;
 }
 
@@ -79,7 +93,7 @@ export function wranglerAdvisories(pages, pin) {
     // Wrangler is EXACTLY pinned: even a patch needs an explicit workflow edit.
     const route = !patches.length ? 'no fix published' : [...new Set(patches)].map((version) =>
       `${Number(version.split('.')[0]) > Number(pin.split('.')[0]) ? 'MAJOR' : 'outside exact pin'}: wrangler@${version}`).join('; ');
-    return `wrangler@${pin} ${a.severity} (dev/build-only; deploy, outside lockfile) ${a.ghsa_id} — ${route} — ${a.summary}`;
+    return `wrangler@${pin} ${a.severity} (deploy CLI) ${a.ghsa_id} — ${route} — ${a.summary}`;
   });
 }
 
@@ -108,14 +122,14 @@ export function checkAdvisories(root, say = console.log, run = spawnSync, read =
   }
   try {
     const pins = wranglerPins(read(join(root, '.github/workflows/deploy.yml'), 'utf8'));
-    say('  warn Deploy-path dependencies and bundled undici are not covered by the lockfile audit or the direct Wrangler package query. Their advisory status is unknown.');
+    say('  warn Bundled dependencies inside Wrangler, including its bundled undici, are outside the lockfile audit and direct package query.');
     if (pins.length > 1) say('  warn deploy.yml has different wrangler pins; checking each');
     for (const pin of pins) {
       try {
         const pages = commandJSON(run('gh', ['api', '--paginate', '--slurp',
           `/advisories?ecosystem=npm&affects=wrangler@${pin}&per_page=100`], options));
         const lines = wranglerAdvisories(pages, pin);
-        if (!lines.length) say(`  note wrangler@${pin} (deploy, outside lockfile): no direct package advisories`);
+        if (!lines.length) say(`  note wrangler@${pin} (deploy CLI): no direct package advisories`);
         for (const line of lines) say(`  note ${line}`);
       } catch (err) {
         say(`  warn could not check wrangler@${pin} advisories (${err.message}) — gh may be missing or offline`);

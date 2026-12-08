@@ -15,13 +15,13 @@
 #           Uploads index.js only.
 #   test    runs the full suite in parallel shards, with no secret and a read-only token.
 #           Build and test must both pass before deploy can upload.
-#   deploy  holds the token and runs none of the repository's dependencies. Environment
+#   deploy  holds the token and runs only Wrangler and its locked dependencies. Environment
 #           api-production (deployment branches: main only), whose CLOUDFLARE_API_TOKEN is the
 #           Workers deploy token - an account token with Workers Scripts Write, Workers Tail
 #           Read and Account Settings Read, plus Workers Routes Write on mountainmanrockets.com
 #           only. Inside this environment it shadows the repository's Pages token of the same
-#           name; CLOUDFLARE_ACCOUNT_ID is the repository secret. The pinned wrangler is
-#           installed in a step with no secret in it (deploy.yml explains why), then the built
+#           name; CLOUDFLARE_ACCOUNT_ID is the repository secret. The pinned Wrangler tree is
+#           installed in a step with no secret in it, then the built
 #           index.js is uploaded with --no-bundle; the Worker's name, compatibility date and
 #           limits (cpu_ms) come from the committed packages/api/wrangler.toml.
 #   delete  the same environment and the same install; `wrangler delete --force` on the name in
@@ -29,8 +29,8 @@
 #           check (nothing binds to this Worker).
 #
 # PINS. Actions by commit SHA with the release tag in a comment, as in deploy.yml. Wrangler is
-# EXACT at the version in packages/api/package.json, in four places below (two installs, two
-# wranglerVersion), held together with deploy.yml's two by packages/api/src/pins.test.ts.
+# EXACT at the version in packages/api/package.json, held together with deploy.yml's pin
+# by packages/api/src/pins.test.ts.
 
 name: API deploy
 
@@ -43,9 +43,9 @@ on:
         options: [deploy, delete]
         default: deploy
 
-# One at a time, and never cancel a run part-way through an upload or a delete.
+# Main checks run independently. Uploads and deletes share a write group after preflight.
 concurrency:
-  group: api-deploy
+  group: api-check-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -107,23 +107,46 @@ jobs:
     permissions:
       contents: read
 
-  deploy:
+  preflight:
     needs: [build, test]
-    if: inputs.action == 'deploy' && github.ref == 'refs/heads/main'
+    # Delete skips the bundling and suite jobs. Uploads wait for both to pass.
+    if: ${{ github.ref == 'refs/heads/main' && !cancelled() && (inputs.action == 'delete' || (needs.build.result == 'success' && needs.test.result == 'success')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require the current main commit
+        shell: bash
+        run: |
+          tip=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo "::error::This run is no longer at the tip of main. Start a new run from main."
+            exit 1
+          fi
+
+  # A failed-job rerun can reuse successful preflight. Both writers rerun their final tip check.
+  deploy:
+    needs: [build, test, preflight]
+    if: inputs.action == 'deploy' && github.ref == 'refs/heads/main' && needs.preflight.result == 'success'
+    concurrency:
+      group: api-deploy
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: api-production
     permissions:
       contents: read
     steps:
-      # The committed wrangler.toml (name, compatibility date, limits) and the .gitignore, nothing
-      # else: no package.json or lockfile, so the install below installs wrangler alone.
+      # The Worker config and inputs to the isolated Wrangler install under runner.temp.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
             /.gitignore
+            /package.json
+            /package-lock.json
             /packages/api/wrangler.toml
+            /scripts/is-main.mjs
+            /scripts/stage-deploy-wrangler.mjs
           sparse-checkout-cone-mode: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -135,24 +158,37 @@ jobs:
           name: api-worker
           path: packages/api/dist
 
-      - name: Install the pinned wrangler (no secret in this step)
+      - name: Stage the locked Wrangler install
+        run: node scripts/stage-deploy-wrangler.mjs "$RUNNER_TEMP/deploy-wrangler" wrangler@4.149.0
+
+      - name: Install Wrangler without Cloudflare credentials
+        run: npm ci --prefix "$RUNNER_TEMP/deploy-wrangler" --ignore-scripts --no-audit
+
+      - name: Require the current main commit
+        shell: bash
+        run: |
+          tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo "::error::This run is no longer at the tip of main. Start a new run from main."
+            exit 1
+          fi
+
+      - name: Upload the built Worker
         working-directory: packages/api
-        run: npm install --no-save --no-package-lock wrangler@4.149.0
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        # The build job already bundled and minified index.js.
+        run: '"$RUNNER_TEMP/deploy-wrangler/node_modules/.bin/wrangler" deploy dist/index.js --no-bundle --minify=false'
 
-      - uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          # EXACT, and the same as the install step: the action then skips its own install.
-          wranglerVersion: "4.149.0"
-          workingDirectory: packages/api
-          # --no-bundle uploads the build job's index.js as it is. --minify=false only silences
-          # wrangler's warning that wrangler.toml's minify (which the build job applied) cannot
-          # apply to an unbundled upload.
-          command: deploy dist/index.js --no-bundle --minify=false
-
+  # build and test are skipped on a delete, and a job with no status function gets an implicit
+  # success() that fails on a skipped ancestor: !cancelled() keeps the delete from skipping (green, nothing deleted).
   delete:
-    if: inputs.action == 'delete' && github.ref == 'refs/heads/main'
+    needs: preflight
+    if: ${{ !cancelled() && inputs.action == 'delete' && github.ref == 'refs/heads/main' && needs.preflight.result == 'success' }}
+    concurrency:
+      group: api-deploy
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: api-production
@@ -164,21 +200,35 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /.gitignore
+            /package.json
+            /package-lock.json
             /packages/api/wrangler.toml
+            /scripts/is-main.mjs
+            /scripts/stage-deploy-wrangler.mjs
           sparse-checkout-cone-mode: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
 
-      - name: Install the pinned wrangler (no secret in this step)
-        working-directory: packages/api
-        run: npm install --no-save --no-package-lock wrangler@4.149.0
+      - name: Stage the locked Wrangler install
+        run: node scripts/stage-deploy-wrangler.mjs "$RUNNER_TEMP/deploy-wrangler" wrangler@4.149.0
 
-      - uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          wranglerVersion: "4.149.0"
-          workingDirectory: packages/api
-          command: delete --force
+      - name: Install Wrangler without Cloudflare credentials
+        run: npm ci --prefix "$RUNNER_TEMP/deploy-wrangler" --ignore-scripts --no-audit
+
+      - name: Require the current main commit
+        shell: bash
+        run: |
+          tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo "::error::This run is no longer at the tip of main. Start a new run from main."
+            exit 1
+          fi
+
+      - name: Delete the Worker
+        working-directory: packages/api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: '"$RUNNER_TEMP/deploy-wrangler/node_modules/.bin/wrangler" delete --force'

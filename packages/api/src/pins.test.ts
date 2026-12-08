@@ -8,9 +8,8 @@ const wranglerPins = (workflow: string) => [...readFileSync(new URL(`../../../.g
 
 it('holds the API and every manually maintained deployment Wrangler pin together', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { devDependencies: { wrangler: string } };
-  // deploy.yml: one install + one wranglerVersion. api-deploy.yml: the same pair in its deploy and delete jobs.
   expect(wranglerPins('deploy.yml')).toEqual(Array(2).fill(pkg.devDependencies.wrangler));
-  expect(wranglerPins('api-deploy.yml')).toEqual(Array(4).fill(pkg.devDependencies.wrangler));
+  expect(wranglerPins('api-deploy.yml')).toEqual(Array(2).fill(pkg.devDependencies.wrangler));
 });
 
 it('keeps Wrangler out of automatic npm updates while its deployment pins are manual', () => {

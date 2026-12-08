@@ -21,8 +21,8 @@ function isolatedPinnedWorkflow(text: string): boolean {
   const jobs = properties(root.find(field => field.name === 'jobs')?.text ?? '', 2);
   const job = (name: string) => jobs.find(field => field.name === name)?.text ?? '';
   if (/^ {4}secrets:/m.test(job('test'))) return false;
-  if (['build', 'deploy', 'delete'].some(name => !/^ {4}runs-on: ubuntu-24\.04(?:\s*#.*)?$/m.test(job(name)))) return false;
-  if (secretReference.test(job('build')) || /^ {4}environment:/m.test(job('build'))) return false;
+  if (['build', 'preflight', 'deploy', 'delete'].some(name => !/^ {4}runs-on: ubuntu-24\.04(?:\s*#.*)?$/m.test(job(name)))) return false;
+  if (['build', 'preflight'].some(name => secretReference.test(job(name)) || /^ {4}environment:/m.test(job(name)))) return false;
   // Job/global env could expose secrets to npm before step-level checks apply.
   for (const name of ['deploy', 'delete']) {
     const fields = properties(job(name));
@@ -99,7 +99,7 @@ it('rejects bracket secret references anywhere in build and inherited workflow e
     ['  build:', "  build:\n    env:\n      TOKEN: ${{ secrets['X'] }}"],
     ['- run: npm ci', "- run: echo ${{ secrets['X'] }}"],
     ['jobs:', "env:\n  TOKEN: ${{ secrets['X'] }}\n\njobs:"],
-    ['run: npm install', "env:\n          TOKEN: ${{ secrets['X'] }}\n        run: npm install"],
+    ['run: npm ci --prefix', "env:\n          TOKEN: ${{ secrets['X'] }}\n        run: npm ci --prefix"],
   ]) {
     expect(workflow).toContain(from);
     expect(isolatedPinnedWorkflow(workflow.replace(from!, to!)), from).toBe(false);
@@ -130,7 +130,7 @@ it.each(['ci', 'install', 'i', 'clean-install', 'add', 'in', 'ic', 'it', 'isntal
   for (const scalar of ['', '|', '>', '|-', '>-', '|+', '>+']) {
     for (const quote of ['', "'", '"']) {
       const install = `${quote}run${quote}: ${scalar ? scalar + '\n          ' : ''}npm ${command}`;
-      const clean = workflow.replace(/run: npm install[^\n]*/, install);
+      const clean = workflow.replace(/run: npm ci --prefix[^\n]*/, install);
       expect.soft(isolatedPinnedWorkflow(clean), `clean ${command} ${scalar} ${quote}`).toBe(true);
       for (const reference of ['secrets.X', "secrets['X']", 'toJSON(secrets)']) {
         // Add an extra install so the required-install presence check cannot
@@ -150,7 +150,7 @@ it('handles final-round blank lines, comments and nine-space block contents', ()
   const workflow = readFileSync(new URL('../../../.github/workflows/api-deploy.yml', import.meta.url), 'utf8');
   for (const run of ['|\n          # install\n          npm i evil-pkg',
     '|\n          echo prep\n\n          npm i evil-pkg', '|\n         npm i evil-pkg']) {
-    const clean = workflow.replace(/run: npm install[^\n]*/, `run: ${run}`);
+    const clean = workflow.replace(/run: npm ci --prefix[^\n]*/, `run: ${run}`);
     expect.soft(isolatedPinnedWorkflow(clean), `clean ${run}`).toBe(true);
     for (const name of ['deploy', 'delete']) {
       const changed = workflow.replace(new RegExp(`(  ${name}:[\\s\\S]*?    steps:\\n)`),
@@ -206,13 +206,13 @@ it('rejects r4 secret-bearing flow-mapping installers', () => {
 it('rejects r3 punctuation anchors and equivalent install scalars', () => {
   const workflow = readFileSync(new URL('../../../.github/workflows/api-deploy.yml', import.meta.url), 'utf8');
   for (const name of ['.tok', ':tok', '?tok', '@tok', '\u96ea']) {
-    const anchored = workflow.replace('apiToken: $', `apiToken: &${name} $`);
+    const anchored = workflow.replace('CLOUDFLARE_API_TOKEN: $', `CLOUDFLARE_API_TOKEN: &${name} $`);
     expect.soft(isolatedPinnedWorkflow(anchored), `anchor ${name}`).toBe(false);
     expect.soft(isolatedPinnedWorkflow(anchored.replace('  delete:', `  delete:\n    env:\n      TOKEN: *${name}`)), `inherited ${name}`).toBe(false);
     expect.soft(isolatedPinnedWorkflow(workflow.replace('  delete:', `  delete:\n    env:\n      TOKEN: *${name}`)), `alias ${name}`).toBe(false);
   }
   for (const run of ['"npm ci"', "'npm i'", '>\n          npm\n          ci', 'NODE_ENV=production npm ci']) {
-    const clean = workflow.replace(/run: npm install[^\n]*/, `run: ${run}`);
+    const clean = workflow.replace(/run: npm ci --prefix[^\n]*/, `run: ${run}`);
     expect.soft(isolatedPinnedWorkflow(clean), `clean ${run}`).toBe(true);
     for (const name of ['deploy', 'delete']) {
       const changed = workflow.replace(new RegExp(`(  ${name}:[\\s\\S]*?    steps:\\n)`),
@@ -234,8 +234,8 @@ it('rejects r2 spaced keys, echoed installs, anchors and aliases', () => {
   }
   const extra = workflow.replace(/( {2}delete:[\s\S]*? {4}steps:\n)/, '$1      - "run" : npm i\n        env:\n          TOKEN: ${{ secrets.X }}\n');
   expect.soft(isolatedPinnedWorkflow(extra), 'extra spaced run with safe installer retained').toBe(false);
-  expect.soft(isolatedPinnedWorkflow(workflow.replaceAll('run: npm install', 'run: echo npm install')), 'echo is not install').toBe(false);
-  const anchored = workflow.replace('apiToken: $', 'apiToken: &tok $');
+  expect.soft(isolatedPinnedWorkflow(workflow.replaceAll('run: npm ci --prefix', 'run: echo npm ci --prefix')), 'echo is not install').toBe(false);
+  const anchored = workflow.replace('CLOUDFLARE_API_TOKEN: $', 'CLOUDFLARE_API_TOKEN: &tok $');
   expect.soft(isolatedPinnedWorkflow(anchored), 'anchor alone').toBe(false);
   expect.soft(isolatedPinnedWorkflow(anchored.replace('  delete:', '  delete:\n    env:\n      TOKEN: *tok')), 'secret alias').toBe(false);
   expect.soft(isolatedPinnedWorkflow(workflow.replace('  delete:', '  delete:\n    env:\n      TOKEN: *tok')), 'alias alone').toBe(false);
@@ -252,6 +252,8 @@ it.each(["'", '"'])('checks equivalent %s-quoted workflow keys', quote => {
 });
 
 /** Read the active block for each job, excluding comments and normalizing line endings. */
+const productionCheckout = '/.gitignore\n/package.json\n/package-lock.json\n/packages/api/wrangler.toml\n/scripts/is-main.mjs\n/scripts/stage-deploy-wrangler.mjs';
+
 function productionGuards(workflow: string): boolean {
   const source = normalizeKeys(workflow);
   const triggers = source.split(/^on:\s*$/m)[1]?.split(/^\S/m)[0] ?? '';
@@ -260,11 +262,17 @@ function productionGuards(workflow: string): boolean {
     const block = source.split(`\n  ${job}:`)[1]?.split(/\n {2}[a-z][\w-]*:/)[0] ?? '';
     const gate = job === 'delete' ? 'delete' : 'deploy';
     const condition = block.match(/^ {4}if: (.*)$/m)?.[1];
+    const mainCondition = `inputs.action == '${gate}' && github.ref == 'refs/heads/main'`;
     if (job === 'test' && /^ {4}uses:/m.test(block)) {
-      return !/^ {4}secrets:/m.test(block) && condition === `inputs.action == '${gate}' && github.ref == 'refs/heads/main'`;
+      return !/^ {4}secrets:/m.test(block) && condition === mainCondition;
     }
     const checkouts = block.split(/- uses: actions\/checkout@/).slice(1);
-    return condition === `inputs.action == '${gate}' && github.ref == 'refs/heads/main'`
+    // The delete job's ancestors build and test are skipped on a delete dispatch, so it needs an explicit status
+    // function (`!cancelled()`) or GitHub's implicit success() skips it; the main-only clauses are unchanged.
+    const expectedCondition = job === 'build' ? mainCondition
+      : job === 'delete' ? `\${{ !cancelled() && ${mainCondition} && needs.preflight.result == 'success' }}`
+        : `${mainCondition} && needs.preflight.result == 'success'`;
+    return condition === expectedCondition
       && (job === 'build' || /^ {4}environment: api-production$/m.test(block))
       && checkouts.length > 0 && checkouts.every(checkout => {
         const settings = checkout.split(/\n {6}- /)[0]!;
@@ -272,7 +280,7 @@ function productionGuards(workflow: string): boolean {
         if (job === 'build') return true;
         return /^ {10}sparse-checkout-cone-mode: false$/m.test(settings)
           && settings.match(/^ {10}sparse-checkout: \|\n((?: {12}[^\n]*\n)*)/m)?.[1]
-            ?.trim().split(/\n */).join('\n') === '/.gitignore\n/packages/api/wrangler.toml';
+            ?.trim().split(/\n */).join('\n') === productionCheckout;
       });
   });
 }
@@ -309,8 +317,8 @@ it('refuses missing, widened or cone-mode production checkouts', () => {
     const head = workflow.slice(0, at), tail = workflow.slice(at);
     for (const [from, to] of [
       ['          sparse-checkout-cone-mode: false', '          sparse-checkout-cone-mode: true'],
-      ['          sparse-checkout: |\n            /.gitignore\n            /packages/api/wrangler.toml\n', ''],
-      ['            /packages/api/wrangler.toml', '            /packages/api/wrangler.toml\n            /package.json'],
+      [`          sparse-checkout: |\n${productionCheckout.split('\n').map(line => `            ${line}\n`).join('')}`, ''],
+      ['            /packages/api/wrangler.toml', '            /packages/api/wrangler.toml\n            /packages/api/package.json'],
     ]) {
       expect(tail).toContain(from);
       expect(productionGuards(head + tail.replace(from!, to!)), `${job}: ${to}`).toBe(false);
@@ -337,7 +345,7 @@ it('requires checks of the checked-out SHA before uploading the Worker', () => {
     const test = job('test');
     expect(test).not.toMatch(/^ {4}secrets:/m);
     expect(test.match(/^ {4}permissions:\n((?: {6}[^\n]*\n)*)/m)?.[1]?.trim()).toBe('contents: read');
-    expect(job('deploy')).toMatch(/^ {4}needs: \[build, test\]$/m);
+    expect(job('deploy')).toMatch(/^ {4}needs: \[build, test, preflight\]$/m);
   };
   assertGate(workflow);
   for (const [from, to] of [
@@ -345,7 +353,7 @@ it('requires checks of the checked-out SHA before uploading the Worker', () => {
     ['- run: npm run lint -- --max-warnings 0', '- run: echo skip lint'],
     ['- run: npm ci', '- run: npm test'],
     ['uses: ./.github/workflows/test-suites.yml', 'uses: ./wrong.yml'],
-    ['needs: [build, test]', 'needs: build'], ['needs: [build, test]', 'needs: test'],
+    ['needs: [build, test, preflight]', 'needs: [build, preflight]'], ['needs: [build, test, preflight]', 'needs: [test, preflight]'],
     ['- run: npm ci', '- run: npm ci\n        continue-on-error: true'],
     ['- run: npm ci', "- run: npm ci\n        if: always()"],
     ['- run: npm run typecheck', '- run: npm run typecheck\n        if: false'],

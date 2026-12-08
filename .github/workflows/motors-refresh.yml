@@ -209,20 +209,16 @@ jobs:
       - name: Seal frozen artifact time window
         run: sleep 2
 
-      # Only the deploy gate needs dependencies; cached by setup-node.
+      # The checks below use dependencies cached by setup-node.
       - run: npm ci
 
-      # THE WHOLE DEPLOY GATE, not a hand-picked subset of it — because merging
-      # this PR runs these checks on main (deploy.yml's build and test jobs) and
-      # a red main blocks the deploy of everything else too. deploy.yml's
-      # pull_request run does not start for this PR: GitHub starts no workflow
-      # for a push or a PR made with a run's GITHUB_TOKEN, which is how the
-      # publish job below makes both. So the gate runs here serially, and
-      # packages/app/scripts/deploy-workflow.test.mjs holds the two
-      # lists together. It was `npm test` alone (audit 2026-09-30), but a
-      # refresh is something tsc checks: services/motorDb.ts imports
-      # motors.json as a typed module, and the userGuide.ts recompiled above is
-      # TypeScript.
+      # Run typecheck, lint, the test suite with the compiled stability worker,
+      # and the app build on the refreshed data — these checks also run on main
+      # after merge. The Pages build job separately probes the staged Wrangler
+      # install. GitHub skips the pull_request run for a PR opened with the
+      # publish job's GITHUB_TOKEN. The workflow test checks the npm commands
+      # shared by these jobs. Typecheck covers the typed motor catalogue import
+      # and the generated user guide.
       - name: Deploy gate on the refreshed data — typecheck
         run: npm run typecheck
 
@@ -251,9 +247,11 @@ jobs:
       # 4,000 tests in September 2026, 17.8 minutes of this job's 45 on
       # 26 October 2026. Deploy now runs typecheck, lint and build in its
       # 15-minute build job, and the suites in the sharded test job via
-      # test-suites.yml. This refresh still runs npm test serially. The full
-      # gate prevents a refreshed-data PR from turning main red.
+      # test-suites.yml. This refresh runs npm test serially to catch data
+      # regressions before the PR opens.
       - name: Deploy gate on the refreshed data — tests
+        env:
+          REQUIRE_STABILITY_WORKER: '1'
         run: npm test
 
       - name: Deploy gate on the refreshed data — build

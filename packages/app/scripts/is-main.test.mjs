@@ -69,6 +69,27 @@ it('runs the workspace check through a directory junction and diagnoses broken i
   expect(result.stderr).toContain('@test/broken: missing link');
 });
 
+it('stages the locked Wrangler project when invoked through a directory junction', () => {
+  const root = temp();
+  const real = join(root, 'real');
+  const link = join(root, 'link');
+  const destination = join(root, 'staged');
+  mkdirSync(join(real, 'scripts'), { recursive: true });
+  for (const file of ['package.json', 'package-lock.json', 'scripts/is-main.mjs', 'scripts/stage-deploy-wrangler.mjs']) {
+    cpSync(join(repo, file), join(real, file));
+  }
+  directoryLink(real, link);
+  const lock = JSON.parse(readFileSync(join(real, 'package-lock.json'), 'utf8'));
+  const version = lock.packages['node_modules/wrangler'].version;
+  const result = spawnSync(process.execPath, [join(link, 'scripts', 'stage-deploy-wrangler.mjs'), destination, `wrangler@${version}`], {
+    cwd: root, encoding: 'utf8', timeout: 10_000,
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stderr).toBe(0);
+  const staged = JSON.parse(readFileSync(join(destination, 'package-lock.json'), 'utf8'));
+  expect(staged.packages['node_modules/wrangler'].version).toBe(version);
+});
+
 // Keep argv[1]/module identity logic centralized, including aliases and multiline guards.
 function hasLocalIdentityCheck(source) {
   // Most tracked files contain neither side; avoid parsing generated engine code.
@@ -112,6 +133,12 @@ it('detects direct, reversed, URL, and aliased legacy guards', () => {
     `const invoked = ${argv};\nconst self = fileURLToPath(${meta});\nif (invoked === self) main();`,
   ]) expect(hasLocalIdentityCheck(source)).toBe(true);
   expect(hasLocalIdentityCheck('if (isMain(import.meta.url)) main();')).toBe(false);
+});
+
+it('uses the shared main guard for the Wrangler staging CLI', () => {
+  const source = readFileSync(join(repo, 'scripts/stage-deploy-wrangler.mjs'), 'utf8');
+  expect(hasLocalIdentityCheck(source)).toBe(false);
+  expect(source).toMatch(/if \(isMain\(import\.meta\.url\)\)/);
 });
 
 it('keeps tracked scripts free of local argv/module identity checks', () => {

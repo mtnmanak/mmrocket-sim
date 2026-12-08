@@ -45,8 +45,7 @@
 # the list or hold the package back; it is not a flake. happy-dom's own list
 # is a subset check and stays green when happy-dom gets closer to Chrome.
 #
-# The wrangler version in deploy.yml (`wranglerVersion` and the install step)
-# is not something Dependabot reads: bump those and packages/api together, by hand.
+# Bump the Wrangler pins in deploy.yml, api-deploy.yml and packages/api together by hand.
 
 version: 2
 updates:
@@ -63,7 +62,7 @@ updates:
       npm:
         patterns: ['*']
     ignore:
-      # Pinned by hand in deploy.yml and packages/api; bump both together,
+      # Pinned by hand in the deployment workflows and packages/api,
       # see packages/api/src/pins.test.ts.
       - dependency-name: wrangler
       - dependency-name: '*'

@@ -48,6 +48,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint -- --max-warnings 0
+      - name: Test the publisher and its workflow gates
+        working-directory: packages/app
+        run: npx vitest run --project app scripts/catalogue-source.test.mjs scripts/catalogue-publish.test.mjs scripts/deploy-workflow.test.mjs
 
   plan:
     needs: validate
@@ -125,6 +128,7 @@ jobs:
       - name: Plan the curated catalogue publication
         id: catalogue
         if: steps.input.outputs.eligible == 'true'
+        shell: bash
         env:
           CATALOGUE_BASE: https://catalogue.mountainmanrockets.com
           SOURCE_RUN_ID: ${{ steps.input.outputs.source_run_id }}
@@ -167,7 +171,7 @@ jobs:
 
   catalogue:
     needs: plan
-    if: ${{ !cancelled() && github.repository == 'mtnmanak/mmrocket-sim' && github.ref == 'refs/heads/main' && needs.plan.outputs.update == 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'mtnmanak/mmrocket-sim' && github.ref == 'refs/heads/main' && needs.plan.outputs.update == 'true' }}
     # Only eligible publications/checks compete for the approval slot; an
     # ineligible run must never replace an eligible pending publication.
     concurrency:

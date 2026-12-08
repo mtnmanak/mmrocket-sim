@@ -21,14 +21,12 @@
 # of them could have copied it out: to publish anything later, outside this
 # workflow, or to edit the account's other Pages projects. Now:
 #   build   holds no secret and a read-only token. It runs version pairing -> npm ci ->
-#           typecheck -> lint -> build -> copy version.json, and uploads the finished dist/.
+#           Wrangler smoke -> typecheck -> lint -> build -> copy version.json, and uploads dist/.
 #   test    runs the suite in parallel shards, also with no secret and a read-only token.
 #           Build and test must both pass before deploy can publish.
-#   deploy  holds the Cloudflare secrets and runs none of the repo's dependencies.
-#           It downloads that dist/ (the artifact is digest-checked), installs the
-#           one pinned wrangler in a step with no secret in it, and publishes.
-#           Wrangler's own code, and its dependency tree, do run with the token —
-#           it is what publishes — which is why its version is exact.
+#   deploy  downloads that dist/ (the artifact is digest-checked), installs only
+#           the pinned Wrangler and its locked dependency tree without secrets,
+#           then provides the Cloudflare credentials to the local CLI.
 # What the split does NOT do: keep hostile content off the live beta. A compromised
 # build-time dependency can still rewrite dist/ inside the build job, and deploy
 # publishes that artifact exactly as built. The split protects the credential, not
@@ -66,8 +64,9 @@ on:
   # check to pass before a merge (see BRANCH RULES above).
   # The weekly motors-refresh PR does not start this run: GitHub starts no
   # workflow for a push or a PR made with a run's own GITHUB_TOKEN, which is
-  # how that workflow opens and updates it. Its refresh job runs the same gate
-  # itself.
+  # how that workflow opens and updates it. Its refresh job runs the same
+  # typecheck, lint and test commands itself; the staged-Wrangler probe runs
+  # only in this workflow's build job.
   pull_request:
     branches: [main]
   # "Run workflow" from the Actions tab. From main it deploys; from any other
@@ -76,14 +75,10 @@ on:
   # would otherwise publish unmerged code to every tester.
   workflow_dispatch:
 
-# Never let two deploys race; a Pages deploy replaces the live build wholesale.
-# A pull request's run deploys nothing, so it gets a group of its own, one per
-# PR: in the deploy group it would hold up a deploy queued behind it, or
-# replace a deploy waiting its turn (GitHub keeps one pending run per group and
-# cancels the older one, cancel-in-progress or not). A newer push to the same
-# PR replaces that PR's run. Every other run keeps the one group, unchanged.
+# A newer push to the same PR replaces its run. Main checks run independently;
+# only a deploy that passes preflight joins the production write group below.
 concurrency:
-  group: deploy-${{ github.event_name == 'pull_request' && github.ref || 'online-open-rocket' }}
+  group: deploy-check-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -96,8 +91,8 @@ jobs:
     # The deploy job, test-suites.yml and the other workflows are pinned with it; move them together.
     runs-on: ubuntu-24.04
     # Measured 2026-11-02 on run 41445445548: without tests this job took about 4.7 min.
-    # Tests now run in the test job. Keep over 2x headroom while bounding how long a hung
-    # step can hold the concurrency group and delay a deploy, including a safety hotfix.
+    # Tests run in the test job. Keep over 2x headroom while bounding how long a hung
+    # build step can delay its deploy.
     timeout-minutes: 15
     permissions:
       contents: read
@@ -136,6 +131,19 @@ jobs:
           "
 
       - run: npm ci
+
+      - name: Verify the locked Wrangler install
+        shell: bash
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          pin=wrangler@4.149.0
+          stage="$RUNNER_TEMP/deploy-wrangler"
+          node scripts/stage-deploy-wrangler.mjs "$stage" "$pin"
+          npm ci --prefix "$stage" --ignore-scripts --no-audit
+          version=$("$stage/node_modules/.bin/wrangler" --version)
+          echo "Wrangler $version"
+          [[ "$version" == "${pin#wrangler@}" ]]
 
       # Typecheck early, and that is the whole point of the step. `tsc -b` already
       # ran inside `npm run build` further down, so a type error could never reach
@@ -193,7 +201,7 @@ jobs:
     permissions:
       contents: read
 
-  deploy:
+  preflight:
     needs: [build, test]
     # A push to main, or "Run workflow" from main — never a pull request. A
     # pull_request run's github.ref is refs/pull/<n>/merge, so the ref test
@@ -201,24 +209,42 @@ jobs:
     # changed to pull_request_target, whose github.ref is the BASE branch
     # (main) and whose runs hold this repository's secrets.
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require the current main commit
+        shell: bash
+        run: |
+          tip=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo "::error::This run is no longer at the tip of main. Start a new run from main."
+            exit 1
+          fi
+
+  deploy:
+    needs: [build, test, preflight]
+    # A failed-job rerun can reuse successful preflight. The final tip check runs again.
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.preflight.result == 'success'
+    concurrency:
+      group: deploy-online-open-rocket
+      cancel-in-progress: false
     runs-on: ubuntu-24.04 # pinned with the build job; see the note there
     timeout-minutes: 15
-    # Nothing here calls the GitHub API: the artifact comes from this same run,
-    # which needs no token, and the checkout below is of a public repository.
+    # The artifact comes from this run, and the main tip is read from the public repository.
     permissions:
       contents: read
     steps:
-      # ONLY for git metadata: wrangler reads the commit hash and message from the
-      # working directory and shows them against the deployment in Cloudflare's
-      # dashboard, as it did when this was one job. A sparse checkout of the root
-      # .gitignore alone: package.json and the lockfile stay OUT, so the wrangler
-      # install below cannot turn into an install of the repo's whole dependency
-      # tree, and the .gitignore keeps the downloaded dist/ and node_modules/ from
-      # reading as uncommitted changes.
+      # Wrangler reads git metadata for the Cloudflare dashboard. The manifest
+      # and lockfile are inputs to the isolated installer under runner.temp.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: /.gitignore
+          sparse-checkout: |
+            /.gitignore
+            /package.json
+            /package-lock.json
+            /scripts/is-main.mjs
+            /scripts/stage-deploy-wrangler.mjs
           sparse-checkout-cone-mode: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -230,28 +256,24 @@ jobs:
           name: app-dist
           path: packages/app/dist
 
-      # Installed HERE, in a step that holds no secret, not by the action below.
-      # wrangler-action exports CLOUDFLARE_API_TOKEN into its own environment
-      # BEFORE it runs `npm i wrangler@…` (v4.0.0, main(): authenticationSetup,
-      # then installWrangler), so every install script in wrangler's tree would
-      # have run with the token in reach. Given this exact version already
-      # installed, the action skips its own install. That keeps INSTALL-time
-      # scripts away from the token and no more: the code wrangler then runs to
-      # deploy necessarily has it (see the header). --no-package-lock keeps the
-      # working tree clean for wrangler's dirty check.
-      - name: Install the pinned wrangler (no secret in this step)
-        run: npm install --no-save --no-package-lock wrangler@4.149.0
+      - name: Stage the locked Wrangler install
+        run: node scripts/stage-deploy-wrangler.mjs "$RUNNER_TEMP/deploy-wrangler" wrangler@4.149.0
 
-      - uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          # EXACT, and the same as the install step above: a range here ("4")
-          # would let a different wrangler into the step that holds the token.
-          # 4.149.0 (published 2026-10-08) replaced 4.136.3, the version the last
-          # single-job deploy installed (v0.138, run 35851630491, 2026-09-23):
-          # 4.136.3's miniflare carried the dev-tree undici and sharp advisories.
-          wranglerVersion: "4.149.0"
-          # --branch is explicit because checkout leaves a detached HEAD, and
-          # without it the deploy would not be marked production.
-          command: pages deploy packages/app/dist --project-name=online-open-rocket --branch=main
+      - name: Install Wrangler without Cloudflare credentials
+        run: npm ci --prefix "$RUNNER_TEMP/deploy-wrangler" --ignore-scripts --no-audit
+
+      - name: Require the current main commit
+        shell: bash
+        run: |
+          tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo "::error::This run is no longer at the tip of main. Start a new run from main."
+            exit 1
+          fi
+
+      - name: Publish the Pages build
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        # Checkout leaves a detached HEAD, so identify the production branch explicitly.
+        run: '"$RUNNER_TEMP/deploy-wrangler/node_modules/.bin/wrangler" pages deploy packages/app/dist --project-name=online-open-rocket --branch=main'
