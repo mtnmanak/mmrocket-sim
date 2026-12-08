@@ -1364,6 +1364,25 @@ describe('K1 matching flight recovery', () => {
   const input = () => ({ tree: twoStage(), info: { mass: 0.342, massEmpty: 0.3 },
     motors: [['m1', { spec: C6() }], ['m2', { spec: C6() }]] as const,
     sectionMass: (id: string) => id === 's1' ? 0.2 : 0.1 });
+  it.each([
+    ['', 'booster', 'Booster'],
+    ['   ', 'booster', 'Booster'],
+    ['Side\u202e', 'Side[U+202E]', 'Side[U+202E]'],
+  ])('S7b-g7 names a booster safely in all static separation notes (%j)', (name, reasonName, noteName) => {
+    const i = input();
+    const booster = i.tree.components[1]!;
+    booster.name = name;
+    booster['separationEvent'] = 'ejection';
+    const plugged = { ...i, motors: [i.motors[0], ['m2', { spec: { ...C6(), ejectionDelay: Infinity } }]] as const };
+    expect.soft(recoveryMassByStage(plugged)).toMatchObject({
+      state: 'unavailable', reason: expect.stringContaining(`the ${reasonName} ejection separation cannot fire`),
+    });
+    expect.soft(recoveryMassTitle(recoveryMass(i))).toContain(`${noteName} separation on its configured trigger and delay`);
+    Object.assign(booster, { separationEvent: 'altitudeascending', separationAltitude: 200 });
+    expect.soft(recoveryMassTitle(recoveryMass(i))).toContain(`${noteName} separation at 200 m`);
+    Object.assign(booster, { separationEvent: 'burnout', separationDelay: NaN });
+    expect(recoveryMassTitle(recoveryMass(i))).toContain(`${noteName} staying attached because`);
+  });
   const burned = [{ type: 'BURNOUT', time: 2, motorMountId: 'm2' },
     { type: 'BURNOUT', time: 4, motorMountId: 'm1' }];
 

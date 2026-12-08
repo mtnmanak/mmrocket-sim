@@ -1597,8 +1597,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
    * `stageMassWithoutMotor` / `stageCgWithoutMotor`, in the STAGE's own frame:
    * the same arithmetic a later re-pick of this motor runs again
    * (`restateBackedOutMotor`), so the two land on one number. The motor's CG is
-   * the flown spec's `cgX` — `length / 2` on every path `thrustcurve.ts` builds
-   * today, desktop's `CGPoints[0].x`. Desktop's other branch (`CGPoints` null
+   * the flown spec's `cgX`, corresponding to desktop's `CGPoints[0].x`. An
+   * EX motor can supply a manual or captured CG. Desktop's other branch (`CGPoints` null
    * or a single point) returns the combined CG unchanged and is unreachable for
    * a real thrust curve, so only the back-out is mirrored. A curve that will
    * not load leaves the catalogue's figures, with the CG at the midpoint.

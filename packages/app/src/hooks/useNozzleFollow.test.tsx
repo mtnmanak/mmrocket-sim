@@ -327,6 +327,17 @@ describe('useNozzleFollow', () => {
     expect(exitOf(h.treeRef.current)).toBeUndefined();
   });
 
+  it('S13a-14-1 clears the typed exit when the last Never motor is unloaded', async () => {
+    const h = harness(tree(0.024));
+    const both = loadout('J1', 'K1')[0]!;
+    const firing = { ...both, motors: [both.motors[0]!] };
+    await h.show([{ ...firing, unlitMotors: [both.motors[1]!] }]);
+    expect(exitOf(h.treeRef.current)).toBe(0.024);
+    await h.show([firing]);
+    expect(exitOf(h.treeRef.current)).toBeUndefined();
+    expect(h.out.pending).toBe(false);
+  });
+
   it.each([0.012, 0.018])('keeps a positive exit committed for the new motor during a pending lookup (%s m)', async measured => {
     let release!: () => void;
     const gate = new Promise<void>(r => { release = r; });

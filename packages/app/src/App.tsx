@@ -4025,12 +4025,14 @@ export function App() {
     const plan = planMotorLink({ tree: snapshot.tree, mountIds: motorMounts(snapshot.tree).map(m => m.id!), params: link,
       loadedMountIds: Object.keys(snapshot.mountMotors), catalogue: getCatalogue(), units: prefs.units,
       catalogueDate: getCatalogueOverlay()?.snapshot?.generated ?? MOTOR_DB_DATE });
+    const notes: LinkNote[] = plan.notes.map(n => link.problems.includes(n.text) ? { ...n, tier: 'caution' } : n);
     const refusal = snapshot.savedConfigs.find(c => c.id === snapshot.activeConfigId)?.motorLoadoutRefusal;
     if (refusal) {
-      addNotes([...problems, { tier: 'caution', text: `The link's motor was not loaded: this configuration's motor loadout was refused. ${noteText(refusal)} No flight was run.` }]);
+      addNotes([...(plan.kind === 'no-flight' ? notes : problems),
+        { tier: 'caution', text: `The link's motor was not loaded: this configuration's motor loadout was refused. ${noteText(refusal)} No flight was run.` }]);
       return imported;
     }
-    if (plan.kind === 'no-flight') { addNotes(plan.notes.map(n => link.problems.includes(n.text) ? { ...n, tier: 'caution' } : n)); return imported; }
+    if (plan.kind === 'no-flight') { addNotes(notes); return imported; }
     let loaded: Awaited<ReturnType<typeof loadMotorForMount>>;
     try { loaded = await loadMotorForMount(plan.motor, plan.delay, { units: prefs.units, autoDelay: plan.autoDelay, signal: openSeq.signalFor(openId) }); }
     catch { addNotes([...problems, { tier: 'caution', text: motorLinkLoadFailure(plan.motor, plan.delay, plan.autoDelay) }]); return imported; }
@@ -4040,7 +4042,6 @@ export function App() {
     // writing its published figure into the stored tree.
     try { await nozzleForMotorId(plan.motor.motorId); } catch { /* the shared flight caution reports unavailable data */ }
     if (!openSeq.isCurrent(openId)) return imported;
-    const notes = plan.notes.map(n => link.problems.includes(n.text) ? { ...n, tier: 'caution' as const } : n);
     linkFileImports.current.set(imported, { imported: { ...imported, motors: { ...imported.motors },
       configs: imported.configs?.map(c => ({ ...c, motors: { ...c.motors } })) },
       resolved: { ...resolved, working: { ...resolved.working } } });

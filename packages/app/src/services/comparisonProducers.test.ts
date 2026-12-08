@@ -1169,7 +1169,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/flightDataCsv.ts': reviewedCensus.app['services/flightDataCsv.ts'] + 1,
     // W2D r5: the EX re-import gate compares flown endpoints with noticeEqual.
     // The receipt tests cover equal, near-equal, shorter and longer endpoints.
-    'services/exMotors.ts': reviewedCensus.app['services/exMotors.ts'] + 2,
+    // W4L classifies negative nozzle exits, checks numeric-name header dimensions
+    // and checks retained .rse masses. exMotors.test.ts covers those boundaries.
+    'services/exMotors.ts': reviewedCensus.app['services/exMotors.ts'] + 1,
     'services/importMotorFiles.ts': reviewedCensus.app['services/importMotorFiles.ts'],
     // S8-b1 replaces a header concatenation with a shared mass-availability check.
     'services/schematicExport.ts': reviewedCensus.app['services/schematicExport.ts'] - 1,

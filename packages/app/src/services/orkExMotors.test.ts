@@ -52,6 +52,17 @@ beforeEach(() => localStorage.clear());
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('EX design archives', () => {
+  it('S13a-10-3 keeps the captured CG when it differs from the source midpoint', async () => {
+    const source = { ...synthetic(), length: 200 };
+    const { xml } = saved(source);
+    const { ejectionDelay: _delay, ...snapshot } = exToMotorSpec(source, 5);
+    localStorage.clear();
+    const opened = importOrk(payload(xml, [{ ...source, flightSnapshot: { ...snapshot, cgX: 0.07 } }]));
+    const { motor } = await matchImportedMotor(Object.values(opened.motors)[0]!);
+    expect(motor?.spec.length).toBeCloseTo(0.2, 12);
+    expect(motor?.spec.cgX).toBeCloseTo(0.07, 12);
+  });
+
   it('leaves a refused embedded reference empty with the existing missing-definition note', async () => {
     const motor = synthetic();
     const { xml } = saved(motor);

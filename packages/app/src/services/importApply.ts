@@ -957,9 +957,11 @@ export function planConfigSwitch(
   // configuration it shows, so a switch loaded the rest in silence.
   const unconfirmed = unconfirmedNotes(Object.entries(cfg.motors)
     .filter(([id]) => mountIds.has(id)).map(([, m]) => m.openNote)).map(t => caution('I12.motor-unconfirmed', t));
+  const applied = `Flight configuration “${noteField(savedConfigLabel(cfg, state.tree))}” applied`;
+  const receipt: ImportNote = { kind: 'config-applied', tier: 'information', text: `${applied}.` };
   let note: ConfigSwitchPlan['note'];
   if (cfg.motorLoadoutRefusal) {
-    note = withSpent([caution('I12.loadout-refused', noteText(cfg.motorLoadoutRefusal))], 'warn');
+    note = withSpent([caution('I12.loadout-refused', `${receipt.text} ${noteText(cfg.motorLoadoutRefusal)}`)], 'warn');
   } else if (cfg.unmatched?.length) {
     // Quiet at import time (only the applied config reports) — the debt
     // comes due when the user actually loads this preset.
@@ -970,7 +972,7 @@ export function planConfigSwitch(
           : `Motor “${noteField(ref.designation)}” could not be loaded when the file was opened — the original reason was not saved. Pick one via “${MOTOR_PICKER_LABEL}”.`;
       })
       : cfg.unmatched.map(d => `Motor “${noteField(d)}” could not be loaded when the file was opened — the original reason was not saved. Pick one via “${MOTOR_PICKER_LABEL}”.`);
-    note = withSpent([...failures.map(t => caution('I12.motor-not-loaded', t)),
+    note = withSpent([...failures.map((t, i) => caution('I12.motor-not-loaded', i === 0 ? `${receipt.text} ${t}` : t)),
     ...unconfirmed], 'warn');
   } else {
     // "… and weighed pad mass" only when this configuration's primary record
@@ -978,7 +980,7 @@ export function planConfigSwitch(
     const primary = primaryMountOf(state.tree, Object.keys(cfg.motors));
     const pad = primary ? cfg.motors[primary]?.padMassKg : undefined;
     const hasPad = typeof pad === 'number' && Number.isFinite(pad) && pad > 0;
-    note = withSpent([{ kind: 'config-applied', tier: 'information', text: `Flight configuration “${noteField(savedConfigLabel(cfg, state.tree))}” applied — its motors and recovery settings`
+    note = withSpent([{ ...receipt, text: `${applied} — its motors and recovery settings`
       + `${hasPad ? ' and weighed pad mass' : ''} are now live.` }, ...unconfirmed],
     unconfirmed.length > 0 ? 'warn' : 'info');
   }

@@ -2,9 +2,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   EXIT_MAX_FRACTION_OF_CASE, EXIT_MIN_FRACTION_OF_CASE, addExMotors, exToDbEntry, exitDiameterFromRse,
-  getExMotor, impulseClassOf, loadExMotors, parseEng, parseRse, exToMotorSpec, validExMotor,
+  getExMotor, impulseClassOf, loadExMotors, parseEng, parseRse, restoreExMotors, exToMotorSpec, validExMotor, validImportedExMotor,
 } from './exMotors.js';
 import { defaultDelay, delayOptions, fetchMotorSpec, fileImpulseNs } from './thrustcurve.js';
+import { MAX_STATED_MASS_KG } from '../tree/schema.js';
 
 const ENG = `; AeroTech K550W
 ; converted from TMT test stand data
@@ -63,6 +64,19 @@ const RSE = `<engine-database>
   </engine>
  </engine-list>
 </engine-database>`;
+
+describe('W4L post-cap: a file is RASP only once a header parses', () => {
+  it('refuses a prose README with one header error, as before', () => {
+    const prose = Array.from({ length: 50 }, (_, i) => `This folder holds my motor files and line ${i} says more about them`).join('\n');
+    expect(() => parseEng(prose)).toThrow(/^Not a RASP header line: “This folder holds my motor files/);
+  });
+  it('still skips a malformed header after a valid motor', () => {
+    const notes: string[] = [];
+    const text = ['A8 18 70 3-5 0.0033 0.0164 Estes', '0.1 5', '0.5 0', 'B4 18 bad P 0.1 0.2 Maker', '0.1 4', '0.4 0'].join('\n');
+    expect(parseEng(text, notes).map(m => m.designation)).toEqual(['A8']);
+    expect(notes.join(' ')).toMatch(/skipped 1 motor/);
+  });
+});
 
 describe('R10 accepted mass residue round trips', () => {
   afterEach(() => localStorage.clear());
@@ -214,6 +228,38 @@ describe('parseEng (RASP)', () => {
     expect(() => parseEng('hello world')).toThrow(/RASP header/);
   });
 
+  it('S13a-14-4 accepts numeric motor designations with ordinary delay fields', () => {
+    for (const delay of ['0', 'P']) {
+      const motor = parseEng(ENG + `\n0.25 29 100 ${delay} 0.05 0.1 Maker\n0 0\n1 20\n2 0`).at(-1);
+      expect(motor?.designation).toBe('0.25');
+      expect(motor?.delays).toBe(delay);
+    }
+  });
+
+  const later = 'Later 29 100 P 0.05 0.1 Maker\n0 0\n1 20\n2 0';
+
+  it('S13a-14-4 keeps an unfamiliar delay field without prescribing a delay', () => {
+    const notes: string[] = [];
+    const motors = parseEng(`${ENG}\n0.25 29 100 S,M,L 0.05 0.1 Maker\n0 0\n1 20\n2 0\n${later}`, notes);
+    expect(motors.map(motor => motor.designation)).toEqual(['K550W', '0.25', 'Later']);
+    expect(delayOptions(exToDbEntry(motors[1]!))).toEqual([]);
+    expect(notes).toEqual([]);
+  });
+
+  it.each([
+    ['0.25 12.5 0 0, 0.1 0.2 Maker', /0\.25: diameter\/length/],
+    ['0.25 12.5 bad P 0.1 0.2 Maker', /0\.25: diameter\/length/],
+    ['0.25 12.5 0 0- 0.1 0.2 Maker', /0\.25: diameter\/length/],
+    ['0.25 12.5 0 0 0.1 0.2 Maker', /0\.25: diameter\/length/],
+    ['0.25 12.5 1 0 bad 0.2 Maker', /mass must be numbers in “0\.25/],
+    ['0.25 29 0 P 0.05 0.1 Maker', /0\.25: diameter\/length/],
+  ])('S13a-14-4 skips only the malformed header block (%s)', (header, reason) => {
+    const notes: string[] = [];
+    const motors = parseEng(`${ENG}\n${header}\nbroken sample\n${later}`, notes);
+    expect(motors.map(motor => motor.designation)).toEqual(['K550W', 'Later']);
+    expect(notes).toEqual([expect.stringMatching(reason)]);
+  });
+
   it('sorts the data by time before determining the final sample', () => {
     const [m] = parseEng('OOO 18 70 0 0.01 0.02 Test\n1.0 5\n1.5 0\n1.2 0\n');
     expect(m!.samples.map(p => p.time)).toEqual([0, 1.0, 1.2, 1.5]);
@@ -241,6 +287,56 @@ describe('parseRse (RockSim)', () => {
     expect(spec.times).toEqual([0, 1, 2]);
     expect(spec.masses[1]).toBeCloseTo(0.085, 12);
     expect(notes).toEqual([]);
+  });
+
+  it.each(['', ' m="-1"', ' m="999"', ' m="1e25"'])('W2-o ignores a discarded duplicate mass (%s)', duplicateMass => {
+    const xml = '<engine code="Mass" dia="29" len="120" initWt="100" propWt="50" auto-calc-mass="0"><data>'
+      + '<eng-data t="1" f="12" m="25"/><eng-data t="0" f="0" m="50"/>'
+      + '<eng-data t="1.5" f="22" m="10"/><eng-data t="2" f="0" m="0"/>'
+      + `<eng-data t="2" f="0"${duplicateMass}/></data></engine>`;
+    const notes: string[] = [];
+    const motor = parseRse(xml, notes)[0]!;
+    expect(validImportedExMotor(motor)).toBe(true);
+    const spec = exToMotorSpec(motor, 5);
+    expect(spec.times).toEqual([0, 1, 1.5, 2]);
+    expect(spec.masses[1]).toBeCloseTo(0.075, 12);
+    expect(spec.curveRepairs).toContain('dropped 1 duplicate data point');
+    expect(notes).toEqual([]);
+    parseRse(xml.replace(' m="25"', ''), notes);
+    expect(notes[0]).toContain('point 1 of 5 has no m');
+  });
+
+  it('W2-o stores an in-bounds placeholder for a discarded duplicate within the mass tolerance', () => {
+    localStorage.clear();
+    const loadedG = MAX_STATED_MASS_KG * 1000;
+    const xml = `<engine code="Ceiling" dia="29" len="120" initWt="${loadedG}" propWt="${loadedG}" auto-calc-mass="0"><data>`
+      + `<eng-data t="0" f="0" m="${loadedG}"/><eng-data t="1" f="20" m="${loadedG / 2}"/>`
+      + `<eng-data t="2" f="0" m="0"/><eng-data t="2" f="0" m="${loadedG * 1.005}"/></data></engine>`;
+    const notes: string[] = [];
+    const [motor] = parseRse(xml, notes);
+    const valid = validImportedExMotor(motor);
+    expect(addExMotors([motor!]).imported).toEqual(['Ceiling']);
+    expect(valid).toBe(true);
+    expect(motor!.sampleMassesKg?.at(-1)).toBe(MAX_STATED_MASS_KG);
+    expect(notes).toEqual([]);
+    localStorage.clear();
+  });
+
+  it('W2-o restores an older embedded definition using the ID of the matching import', () => {
+    localStorage.clear();
+    const [motor] = parseRse('<engine code="Mass" dia="29" len="120" initWt="100" propWt="50" auto-calc-mass="0"><data>'
+      + '<eng-data t="0" f="0" m="50"/><eng-data t="1" f="20" m="25"/>'
+      + '<eng-data t="2" f="0" m="0"/><eng-data t="2" f="0" m="0"/></data></engine>');
+    const [start, middle, end] = motor!.sampleMassesKg!;
+    const old = { ...motor!, sampleMassesKg: [start!, middle!, end!, end!] };
+    const distinct = { ...old, sampleMassesKg: [start!, 0.08, end!, end!] };
+    expect(old.sampleMassesKg.at(-1)).not.toBe(motor!.sampleMassesKg?.at(-1));
+    addExMotors([motor!, distinct]);
+    const notes: string[] = [];
+    expect(restoreExMotors([old], notes).get(old.motorId)).toBe(motor!.motorId);
+    expect(loadExMotors()).toHaveLength(2);
+    expect(notes).toEqual([]);
+    localStorage.clear();
   });
 
   it.each(['0', '1'])('S1c-b7 flies constant manual CG with auto-calc-mass=%s', autoMass => {
@@ -738,8 +834,17 @@ describe('a .rse nozzle exit diameter', () => {
   });
 
   it('reads NOTHING from the 1,274 files that state zero', () => {
-    const [m] = parseRse(rse('throatDia="0." exitDia="0."'));
+    const notes: string[] = [];
+    const [m] = parseRse(rse('throatDia="0." exitDia="0."'), notes);
     expect(m!.exitDiameterM).toBeUndefined();
+    expect(notes).toEqual([]);
+  });
+
+  it('S13a-14-11 names a negative RSE nozzle exit without dropping the motor', () => {
+    const notes: string[] = [];
+    const [motor] = parseRse(rse('exitDia="-1"'), notes);
+    expect(motor!.exitDiameterM).toBeUndefined();
+    expect(notes).toEqual([expect.stringMatching(/^B2: its nozzle exit, exitDia -1 mm.*negative.*was not used\.$/)]);
   });
 
   it('reads nothing when the attribute is absent, as every .eng is', () => {
@@ -788,10 +893,10 @@ describe('a .rse nozzle exit diameter', () => {
     const [m] = parseRse(rse('exitDia="1.5"'), notes);
     expect(m!.exitDiameterM).toBeUndefined();
     expect(notes).toHaveLength(1);
-    expect(notes[0]).toMatch(/^B2: its nozzle exit, exitDia 1\.5 \(only 8% of the 18 mm \[0\.709 in\] case.*inches.*was not used\.$/);
+    expect(notes[0]).toMatch(/^B2: its nozzle exit, exitDia 1\.5 mm \(only 8% of the 18 mm \[0\.709 in\] case.*inches.*was not used\.$/);
     const high: string[] = [];
     parseRse(rse('exitDia="18."'), high);
-    expect(high[0]).toMatch(/case diameter/);
+    expect(high[0]).toMatch(/exitDia 18 mm .*case diameter/);
     // A believable exit, or none at all, has nothing to say.
     const none: string[] = [];
     parseRse(rse('throatDia="3.6" exitDia="5."'), none);
@@ -918,7 +1023,7 @@ describe('lane C EX import regressions', () => {
   });
 
   it.each(['0x1d', '0b11101', '0o35'])('S1c-7/S1c-9 refuses a non-decimal .eng header (%s)', token => {
-    expect(() => parseEng('X ' + token + ' 100 P 0.05 0.1 Home\n0 0\n1 10')).toThrow(/Not a RASP header/);
+    expect(() => parseEng('X ' + token + ' 100 P 0.05 0.1 Home\n0 0\n1 10')).toThrow(/^X: diameter\/length/);
     expect(loadExMotors()).toEqual([]);
   });
 

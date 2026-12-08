@@ -183,6 +183,22 @@ describe('motor link plan', () => {
       { text: 'This design has no motor mount, so the motor in the link could not be loaded.' },
     ] });
   });
+  it('S13a-10-4 reports both the missing mount and the unknown motor', () => {
+    const unknown = '000000000000000000000000';
+    const check = input();
+    const catalogueDate = `${MOTOR_DB_DATE}+overlay`;
+    const plan = planMotorLink({ ...check, tree: { components: [] }, mountIds: [], catalogue: [], catalogueDate,
+      params: { ...check.params, motorId: unknown } });
+    expect(plan.kind).toBe('no-flight');
+    expect(plan.notes.map(note => note.text)).toEqual([
+      expect.stringContaining('no motor mount'),
+      expect.stringContaining(`motor ID “${unknown}”`),
+    ]);
+    expect(plan.notes[1]!.text).toContain(catalogueDate);
+    expect(plan.notes[1]!.text).not.toContain('pick one');
+    expect(planMotorLink({ ...check, catalogue: [], params: { ...check.params, motorId: unknown } }).notes[0]!.text)
+      .toContain('pick one on Motors & Configuration');
+  });
   it('uses the booster and notes the other mount; preserves suffix problems safely', () => {
     const staged = input();
     staged.tree = { components: [...tree.components, { type: 'stage', id: 'b', name: 'Booster', children: [tube('bm')] }] };

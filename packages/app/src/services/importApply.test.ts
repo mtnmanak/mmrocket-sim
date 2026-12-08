@@ -162,7 +162,7 @@ it('protects a file loadout refusal at open and retires its displayed form', () 
   expect(retired?.group?.lines.some(line => line.kind === 'I12.loadout-refused')).toBe(false);
 });
 
-it.each(['no published thrust curve', 'offline fetching the curve'])('keeps the motor load reason on configuration apply: %s', async reason => {
+it.each(['no published thrust curve', 'offline fetching the curve'])('S13a-7-5 names the configuration and motor load reason: %s', async reason => {
   const bad = ref('Z1\n\u2028\u202e\u200b”');
   const imported: ImportedDesign = { name: 'Reasons', tree: podTree(), motors: { mmt: ref('C6') }, notes: [],
     configs: [config('A', { mmt: ref('C6') }), config('B', { mmt: bad })], chosenConfigId: 'A' };
@@ -171,10 +171,12 @@ it.each(['no published thrust curve', 'offline fetching the curve'])('keeps the 
   const opened = planImport(imported, resolved, { launch: LAUNCH, text: TEXT });
   const target = JSON.parse(JSON.stringify(opened.snapshot.savedConfigs[1]!)) as SavedConfig;
   expect(target.motorLoadNotes).toEqual({ mmt: `Motor “C6” ${reason}\n\u200b\u202e` });
+  target.name = 'Renamed\u202e';
   target.stageMassNotes = ['Stage “Core”\n\u200b\u202e'];
   const switched = planConfigSwitch({ savedConfigs: [target], activeConfigId: null, tree: opened.snapshot.tree,
     mountMotors: {}, unmatchedRefs: {} }, target, TEXT);
   expect(switched.note.text).toContain(reason);
+  expect(switched.note.text).toContain('Flight configuration “Renamed[U+202E]” applied.');
   expect(switched.note.text).not.toContain("couldn't be matched");
   expect(switched.note.group?.lines).toHaveLength(2);
   for (const line of switched.note.group!.lines) expect(line.text).not.toMatch(/[\n\u2028\u202e\u200b]/u);
@@ -182,7 +184,15 @@ it.each(['no published thrust curve', 'offline fetching the curve'])('keeps the 
   const refused = { ...target, stageMassNotes: [], motorLoadoutRefusal: 'Refused “C6”\n\u200b\u202e' };
   const replay = planConfigSwitch({ savedConfigs: [refused], activeConfigId: null, tree: opened.snapshot.tree,
     mountMotors: {}, unmatchedRefs: {} }, refused, TEXT);
-  expect(replay.note.text).toBe('Refused “C6”[U+200B][U+202E]');
+  expect(replay.note.text).toContain('Flight configuration “Renamed[U+202E]” applied.');
+  expect(replay.note.group?.lines.at(-1)).toMatchObject({
+    kind: 'I12.loadout-refused',
+    text: 'Flight configuration “Renamed[U+202E]” applied. Refused “C6”[U+200B][U+202E]',
+  });
+  expect(retireLoadoutNote(replay.note, refused)).toMatchObject({
+    severity: 'info', text: 'Flight configuration “Renamed[U+202E]” applied.',
+    group: { lines: [{ kind: 'config-applied', tier: 'information', text: 'Flight configuration “Renamed[U+202E]” applied.' }] },
+  });
 });
 
 it.each([INITIAL_UNITS, { ...IMPERIAL_UNITS, length: 'ft' }])('R12 uses selected units for an absolute position resolved beyond bounds (%j)', units => {

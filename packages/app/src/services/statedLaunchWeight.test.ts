@@ -311,6 +311,18 @@ describe('the refusals — a wrong override is worse than none', () => {
     designation: 'M787', launchMassKg: massKg, lengthM, cgXFromFrontM: lengthM / 2,
   });
 
+  it.each([
+    ['', 'Stage'],
+    ['   ', 'Stage'],
+    ['Core\u202e', 'Core[U+202E]'],
+  ])('S7b-g7 names the stage safely when backing out and restating a motor (%j)', (name, shown) => {
+    const first = reconcileIncludedMotor(marked({ name }), 'bt', motor(0.25), TEXT)!;
+    expect.soft(first.note).toContain(`“${shown}”:`);
+    const restated = reconcileIncludedMotor(first.tree, 'bt', motor(0.5), TEXT)!;
+    expect(restated.note).toContain(`“${shown}”:`);
+    expect(restated.note).toContain('backed out again');
+  });
+
   it.each(['M787', 'K550'])('S7b-g6 treats nonfinite stated mass as absent for %s', designation => {
     const attached = { ...motor(1), designation };
     const invalid = reconcileIncludedMotor(marked({ overrideMass: Infinity }), 'bt', attached, TEXT)!;
