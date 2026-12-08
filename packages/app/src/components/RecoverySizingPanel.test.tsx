@@ -386,6 +386,15 @@ describe('RecoverySizingPanel', () => {
   /** The descent rate a row states, as a number in the displayed unit. */
   const rowRate = (r: Element) => parseFloat(r.querySelector('.recovery-part-rate')?.textContent ?? '');
 
+  it('S13a-8-2 explains the absent canopy mass next to an empty slot’s estimate', async () => {
+    vi.spyOn(presetService, 'loadPresets').mockResolvedValue([
+      { kind: 'Parachute', manufacturer: 'Home', partNo: 'Unknown mass', description: '',
+        diameter: 0.9, dragCoefficient: 0.8, packedDiameter: 0.02, packedLength: 0.05 },
+    ]);
+    await mount({ recovery: { state: 'ok', mass: 1, multiStage: false } });
+    expect(rows(0)[0]!.textContent).toContain('Canopy mass unknown. This estimate excludes it, so descent may be faster.');
+  });
+
   /**
    * K13 — a row carries ‡ exactly when the footnote's sentence ("has unverified
    * fit") is true of it, the footnote shows exactly when some row carries one,

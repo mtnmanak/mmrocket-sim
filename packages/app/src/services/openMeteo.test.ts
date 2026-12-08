@@ -353,11 +353,49 @@ describe('the hours of the site’s day', () => {
 });
 
 describe('parseCoordinates', () => {
+  it('S7d-b2 uses the selected Google Maps pin and refuses a place link with only a viewport', () => {
+    const viewport = 'https://www.google.com/maps/place/Field/@40.111,-119.222,15z';
+    expect(parseCoordinates(`${viewport}/data=!4m6!3m5!1sfield!8m2!3d40.87!4d-119.06!16sfield`))
+      .toMatchObject({ ok: true, latitudeDeg: 40.87, longitudeDeg: -119.06 });
+    expect(parseCoordinates(viewport)).toMatchObject({ ok: false, error: expect.stringMatching(/map centre/i) });
+  });
+
+  it('W4M post-cap reads coordinate parameters only from the link query, not its fragment', () => {
+    const viewport = 'https://www.google.com/maps/place/Field/@40.111,-119.222,15z';
+    expect(parseCoordinates(`${viewport}#?q=1,2`)).toMatchObject({ ok: false, error: expect.stringMatching(/map centre/i) });
+    expect(parseCoordinates('https://www.google.com/maps?q=40.87,-119.06#?q=1,2'))
+      .toMatchObject({ ok: true, latitudeDeg: 40.87, longitudeDeg: -119.06 });
+  });
+
+  it.each(['?foo=!3d1!4d2', '?foo=/data=!3d1!4d2', '#/data=!3d1!4d2'])(
+    'S7d-b2 r3 keeps an unrelated URL field %s out of the pin parser', suffix => {
+      const viewport = 'https://www.google.com/maps/place/Field/@40.111,-119.222,15z';
+      expect(parseCoordinates(viewport + suffix)).toMatchObject({ ok: false, error: expect.stringMatching(/map centre/i) });
+    },
+  );
+
   const at = (t: string) => {
     const c = parseCoordinates(t);
     if (!c || !c.ok) throw new Error(`${t}: ${JSON.stringify(c)}`);
     return [c.latitudeDeg, c.longitudeDeg] as const;
   };
+
+  it.each([
+    ['https://www.google.com/maps/@40.87,-119.06?entry=ttu', -119.06],
+    ['https://maps.google.com/?q=40.87,-119.06(Black+Rock)', -119.06],
+    ['https://www.google.com/maps/place/Field/@40.111,-119.222,15z/data=!3d40.87!4d+119.06', 119.06],
+  ])('S7d-b2 r2 reads the exact point in %s', (url, longitude) => {
+    expect(at(url)).toEqual([40.87, longitude]);
+  });
+
+  it.each([
+    'https://www.google.com/maps/@40.87,-119.06abc',
+    'https://maps.google.com/?q=40.87,-119.06abc',
+    'https://maps.google.com/?q=40.87,-119.06(Black+Rock)abc',
+    'https://www.google.com/maps/place/Field/data=!3d40.87!4d119.06abc',
+  ])('S7d-b2 r2 refuses a partial match in %s', (url) => {
+    expect(parseCoordinates(url)).toEqual({ ok: false, error: MAP_LINK_WITHOUT_COORDINATES });
+  });
 
   it('reads every common form to the same place', () => {
     const want = [40.87, -119.06];
@@ -394,7 +432,7 @@ describe('parseCoordinates', () => {
       'https://www.google.com/maps/search/?api=1&query=40.87,-119.06',
       'https://www.google.com/maps/search/?api=1&query=40.87%2C-119.06',
       'https://www.google.com/maps?q=40.87,+-119.06&z=15',
-      'https://www.google.com/maps/place/40%C2%B052%2712.0%22N+119%C2%B003%2736.0%22W/@40.87,-119.06,17z',
+      'https://www.google.com/maps/place/40%C2%B052%2712.0%22N+119%C2%B003%2736.0%22W/@41.87,-120.06,17z',
       'https://maps.apple.com/?ll=40.87,-119.06&q=Dropped%20Pin',
     ]) {
       const [lat, lon] = at(t);
@@ -458,6 +496,69 @@ describe('place search', () => {
     expect(f.urls).toEqual([]);
   });
 
+  it('S11-1 keeps signed coordinates and malformed coordinate pairs out of the geocoder', async () => {
+    const f = fakeFetch(() => ({ body: {} }));
+    expect(await searchPlace('40.123456, +12.654321', undefined, f)).toMatchObject({
+      kind: 'place', place: { latitudeDeg: 40.123456, longitudeDeg: 12.654321 },
+    });
+    for (const text of ['40.123456, ++12.654321', '40.123456N, 12.654321N', '40,123456; +12,654321;']) {
+      expect(await searchPlace(text, undefined, f)).toMatchObject({ kind: 'none', message: expect.stringMatching(/coordinates/i) });
+    }
+    expect(f.urls).toEqual([]);
+  });
+
+  it.each([
+    ['40.123456, +12.654321, 100 m', 12.654321],
+    ['(40.123456, -119.065432)', -119.065432],
+    ['[40.123456, +12.654321, 100 m]', 12.654321],
+  ])('S11-1 r2 resolves %s without sending a request', async (text, longitudeDeg) => {
+    const f = fakeFetch(() => ({ body: {} }));
+    expect(await searchPlace(text, undefined, f)).toMatchObject({
+      kind: 'place', place: { latitudeDeg: 40.123456, longitudeDeg, method: 'coordinates' },
+    });
+    expect(f.urls).toEqual([]);
+  });
+
+  it('S11-1 r2 refuses malformed wrapped GPS coordinates without sending a request', async () => {
+    const f = fakeFetch(() => ({ body: {} }));
+    expect(await searchPlace('(40.123456, ++12.654321, 100 m)', undefined, f)).toMatchObject({
+      kind: 'none', message: expect.stringMatching(/coordinates/i),
+    });
+    expect(f.urls).toEqual([]);
+  });
+
+  it.each(['meters', 'feet', 'metre', 'foot'])('S11-1 r3 reads a GPS altitude in %s locally', async unit => {
+    const f = fakeFetch(() => ({ body: {} }));
+    expect(await searchPlace(`40.123456, +12.654321, 100 ${unit}`, undefined, f)).toMatchObject({
+      kind: 'place', place: { latitudeDeg: 40.123456, longitudeDeg: 12.654321, method: 'coordinates' },
+    });
+    expect(f.urls).toEqual([]);
+  });
+
+  it.each([
+    '40.123456, +12.654321, 100 furlongs', '40.123456 +12.654321 launch field',
+    '[40,123456; +12,654321; 100 furlongs]', `40°52'12"N 119°03'36"W, 100 furlongs`,
+  ])('S11-1 r3 refuses trailing text after %s locally', async input => {
+    const f = fakeFetch(() => ({ body: {} }));
+    expect(await searchPlace(input, undefined, f)).toEqual({
+      kind: 'none', message: 'Could not read those coordinates. Enter latitude and longitude separated by a comma.',
+    });
+    expect(f.urls).toEqual([]);
+  });
+
+  it('W4M post-cap refuses an unparseable pair with coordinate punctuation locally', async () => {
+    const f = fakeFetch(() => ({ body: {} }));
+    expect(await searchPlace('40.123456, ++12.654321, 100 furlongs', undefined, f)).toMatchObject({ kind: 'none' });
+    expect(f.urls).toEqual([]);
+  });
+
+  it.each([['E1 6AN', 'GB'], ['N1 9GU', 'GB'], ['100 N 2nd St', 'US']])(
+    'W4M post-cap sends the postcode or address %s to the geocoder', async (input, country) => {
+      const f = fakeFetch(() => ({ body: fixture('geocode-gerlach.json') }));
+      expect(await searchPlace(input, country, f)).toMatchObject({ kind: 'places' });
+      expect(f.urls.length).toBeGreaterThan(0);
+    });
+
   it('retries a US "Town ST" once with the comma it needs', async () => {
     expect(usCommaRetry('Gerlach NV')).toBe('Gerlach, NV');
     expect(usCommaRetry('Gerlach, NV')).toBeNull();
@@ -504,12 +605,63 @@ describe('fetchWeather', () => {
     ? { body: { elevation: [1202.0] } }
     : { body: fixture('forecast-gerlach-0-1202m.json') });
 
+  it('S7d-b8 r2 fetches unambiguously historical dates when the forecast endpoint is down', async () => {
+    const f = fakeFetch(u => u.includes('/v1/forecast') ? { status: 503, body: {} } : route(u));
+    const now = () => Date.UTC(2026, 11, 5, 11, 30);
+    await expect(fetchWeather({ place: { latitudeDeg: place.latitudeDeg, longitudeDeg: place.longitudeDeg },
+      siteM: 0, date: '2026-09-01' }, { ...f, now }))
+      .resolves.toMatchObject({ date: '2026-09-01', endpoint: 'archive', timezone: place.timezone });
+    expect(f.urls.map(u => new URL(u).pathname)).toEqual(['/v1/elevation', '/v1/archive']);
+    expect(f.urls[1]).toContain('start_date=2026-08-31&end_date=2026-09-02');
+  });
+
+  it('S7d-b8 r3 fetches the same explicit forecast window across site calendars despite a metadata outage', async () => {
+    const f = fakeFetch(u => u.includes('forecast_days') ? { status: 503, body: {} } : route(u));
+    const now = () => Date.UTC(2026, 11, 5, 11, 30);
+    await expect(fetchWeather({ place: { latitudeDeg: place.latitudeDeg, longitudeDeg: place.longitudeDeg },
+      siteM: 0, date: '2026-12-10' }, { ...f, now }))
+      .resolves.toMatchObject({ date: '2026-12-10', endpoint: 'forecast', timezone: place.timezone });
+    expect(f.urls.map(u => new URL(u).pathname)).toEqual(['/v1/elevation', '/v1/forecast']);
+    expect(f.urls[1]).toContain('start_date=2026-12-09&end_date=2026-12-11');
+  });
+
+  it('S7d-b8 resolves the site zone before applying the default and forecast limit', async () => {
+    const site = { latitudeDeg: -36.84846, longitudeDeg: 174.76333 };
+    const now = () => Date.UTC(2026, 11, 5, 11, 30);
+    const f = fakeFetch(u => u.includes('start_date') || u.includes('/v1/elevation')
+      ? route(u) : { body: { timezone: 'Pacific/Auckland' } });
+    expect(ymdInZone(now(), 'America/Los_Angeles')).toBe('2026-12-05');
+    await expect(fetchWeather({ place: site, siteM: 0, date: undefined }, { ...f, now }))
+      .resolves.toMatchObject({ date: '2026-12-06' });
+    await expect(fetchWeather({ place: site, siteM: 0, date: '2026-12-21' }, { ...f, now }))
+      .resolves.toMatchObject({ date: '2026-12-21' });
+    await expect(fetchWeather({ place: site, siteM: 0, date: '2026-12-22' }, { ...f, now }))
+      .rejects.toMatchObject({ reason: 'too-far-ahead' });
+    const [zoneUrl] = f.urls;
+    expect(zoneUrl).toContain('latitude=-36.848&longitude=174.763&timezone=auto');
+    expect(f.urls.filter(u => u.includes('start_date')).map(u => new URL(u).searchParams.get('end_date')))
+      .toEqual(['2026-12-07', '2026-12-21']);
+  });
+
+  it.each([8.64e12 + 1, -8.64e12 - 1])('S7d-7 r3 rejects timestamp %s before caching the answer', async unix => {
+    const url = { ...place, endpoint: 'forecast' as const, elevationsM: [0],
+      startDate: '2026-09-25', endDate: '2026-09-27' };
+    const [body] = fixture('forecast-gerlach-0-1202m.json') as [{ hourly: { time: number[] } }];
+    const bad = { ...body, hourly: { ...body.hourly, time: [unix, ...body.hourly.time.slice(1)] } };
+    let response = bad;
+    const f = fakeFetch(() => ({ body: response }));
+    await expect(fetchForecast(url, f)).rejects.toMatchObject({ kind: 'shape' });
+    response = body;
+    await expect(fetchForecast(url, f)).resolves.toHaveLength(1);
+    expect(f.urls).toHaveLength(2);
+  });
+
   it.each([
-    { browserZone: 'Asia/Tokyo', latitudeDeg: 40.87, longitudeDeg: -119.06, date: '2026-10-07', endpoint: 'forecast', browserDate: '2026-09-23' },
-    { browserZone: 'America/New_York', latitudeDeg: 35.68, longitudeDeg: 139.69, date: '2026-06-22', endpoint: 'archive', browserDate: '2026-09-22' },
-    { browserZone: 'Asia/Tokyo', latitudeDeg: 21.31, longitudeDeg: -157.86, date: '2026-10-07', endpoint: 'forecast', browserDate: '2026-09-23' },
-  ])('S3b-1 uses longitude $longitudeDeg for the request window in a $browserZone browser', async ({
-    browserZone, latitudeDeg, longitudeDeg, date, endpoint, browserDate,
+    { browserZone: 'Asia/Tokyo', zone: 'America/Los_Angeles', latitudeDeg: 40.87, longitudeDeg: -119.06, date: '2026-10-07', endpoint: 'forecast', browserDate: '2026-09-23', end: '2026-10-07' },
+    { browserZone: 'America/New_York', zone: 'Asia/Tokyo', latitudeDeg: 35.68, longitudeDeg: 139.69, date: '2026-06-22', endpoint: 'archive', browserDate: '2026-09-22', end: '2026-06-22' },
+    { browserZone: 'Asia/Tokyo', zone: 'Pacific/Honolulu', latitudeDeg: 21.31, longitudeDeg: -157.86, date: '2026-10-07', endpoint: 'forecast', browserDate: '2026-09-23', end: '2026-10-07' },
+  ])('S3b-1 uses $zone for the request window in a $browserZone browser', async ({
+    browserZone, zone, latitudeDeg, longitudeDeg, date, endpoint, browserDate, end,
   }) => {
     const DateTimeFormat = Intl.DateTimeFormat;
     const format = vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locales, options) {
@@ -518,18 +670,18 @@ describe('fetchWeather', () => {
     try {
       const now = Date.UTC(2026, 8, 22, 18);
       expect(ymdInZone(now, undefined)).toBe(browserDate);
-      const f = fakeFetch(route);
+      const f = fakeFetch(u => u.includes('forecast_days') ? { body: { timezone: zone } } : route(u));
       await fetchWeather({ place: { latitudeDeg, longitudeDeg }, siteM: 0, date }, { fetchImpl: f.fetchImpl, now: () => now });
-      expect(f.urls).toHaveLength(2);
-      const request = new URL(f.urls[1]!);
+      expect(f.urls).toHaveLength(3);
+      const request = new URL(f.urls[2]!);
       expect(request.pathname).toBe(`/v1/${endpoint}`);
       expect(request.searchParams.get('start_date')).toBe(addDaysYmd(date, -1));
-      expect(request.searchParams.get('end_date')).toBe(date);
+      expect(request.searchParams.get('end_date')).toBe(end);
       expect(request.searchParams.get('timezone')).toBe('auto');
       if (endpoint === 'forecast') {
         await expect(fetchWeather({ place: { latitudeDeg, longitudeDeg }, siteM: 0, date: addDaysYmd(date, 1) },
           { fetchImpl: f.fetchImpl, now: () => now })).rejects.toMatchObject({ reason: 'too-far-ahead' });
-        expect(f.urls).toHaveLength(2);
+        expect(f.urls).toHaveLength(3);
       }
     } finally {
       format.mockRestore();

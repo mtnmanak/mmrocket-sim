@@ -892,7 +892,8 @@ export function openMeteoHourlyProblems(body, elevationM) {
     out.push(`elevation ${item.elevation} for ${elevationM} m asked`);
   }
   const time = item.hourly.time;
-  if (!Array.isArray(time) || time.length === 0 || time.some((t) => !Number.isFinite(t))) out.push('no usable hourly.time');
+  if (!Array.isArray(time) || time.length === 0 || time.some((t) =>
+    !Number.isFinite(t) || !Number.isFinite(new Date(t * 1000).getTime()))) out.push('no usable hourly.time');
   else {
     for (const k of Object.keys(OPEN_METEO_HOURLY_UNITS)) {
       if (k !== 'time' && (!Array.isArray(item.hourly[k]) || item.hourly[k].length !== time.length)) {

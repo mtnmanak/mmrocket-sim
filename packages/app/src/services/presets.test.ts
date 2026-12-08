@@ -43,6 +43,15 @@ it.each(['oops', '"0,05"', '50 mm', '0x10'])('J4 S7c-2 S7c-g7 refuses malformed 
   expect(csvToPresets('kind,manufacturer,partNo,mass\nParachute,Home,P, \n')).toHaveLength(1);
 });
 
+it('S7c-5 skips overflow cells without rejecting omitted optional cells', () => {
+  const notes: string[] = [];
+  const csv = 'kind,partNo,mass,length\nBodyTube,Last,0.05,1,5\nBodyTube,Middle,0,05,1\nBodyTube,Short,0.05\n';
+  expect(csvToPresets(csv, notes)).toEqual([
+    expect.objectContaining({ partNo: 'Short', mass: 0.05 }),
+  ]);
+  expect(notes).toEqual([expect.stringMatching(/row 2.*more cells/), expect.stringMatching(/row 3.*more cells/)]);
+});
+
 it('J4 S7c-g7 rejects an unclosed quote and preserves literal inch marks', () => {
   const notes: string[] = [];
   expect(csvToPresets('kind,partNo,description\nBodyTube,T,"unclosed\nBodyTube,U,lost', notes)).toEqual([]);

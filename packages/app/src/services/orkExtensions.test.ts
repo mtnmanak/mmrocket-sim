@@ -13,6 +13,7 @@ import { designStateFromSession } from './sessionRestore.js';
 import { gzipSync, strToU8, zipSync } from 'fflate';
 import { preservedSimulationExtensions } from './orkExtensions.js';
 import { autosaveToOrk } from './autosaveBackup.js';
+import { flightDataForExport, importedSummaryRuns, summaryDocument } from './orkFlightData.js';
 import { CONFORMANCE_DOCS, CONFORMANCE_QUERIES } from './xmlParseParity.js';
 
 // Hand-written XML, deliberately unlike a serializer's output (CRLF, entities,
@@ -187,6 +188,31 @@ describe('opaque desktop simulation extensions', () => {
     expect(sims.map(s => s.getAttribute('status'))).toEqual(['notsimulated', 'notsimulated', 'outdated']);
     expect(sims[0]!.querySelector('extension')?.getAttribute('extensionid')).toBe('info.openrocket.core.simulation.extension.impl.ScriptingExtension');
     expect(sims[1]!.querySelector('extension')?.getAttribute('extensionid')).toBe('net.sf.openrocket.simulation.extension.example.AirStart');
+  });
+
+  it.each([false, true])('S1a-14 saves the first of two historical summaries in one configuration (extensions %s)', withExtensions => {
+    const withData = (name: string, altitude: number, runId: string, extension: string) => sim('A',
+      (withExtensions ? extension : '') + `<flightdata maxaltitude="${altitude}"/><aeromodel runid="${runId}">classic</aeromodel>`, name);
+    const opened = importOrk(fixture(withData('First', 111, 'first-run', script)
+      + withData('Second', 222, 'second-run', air)));
+    expect(importedSummaryRuns(opened).map(run => [run.id, run.maxAltitude]))
+      .toEqual([['first-run', 111], ['second-run', 222]]);
+    const flightData = flightDataForExport({
+      importedDocument: summaryDocument(opened),
+      runs: importedSummaryRuns(opened),
+      savedConfigs: opened.configs.map(config => ({ id: config.id, name: config.name, isDefault: config.isDefault, motors: {} })),
+      activeConfigId: 'A', assigned: [], mountIds: [], designKey: '', conditionsKey: '',
+      model: { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false },
+      hasNozzle: false, hardwareDeltaKg: 0, motorSetKeyOf: () => '', primaryMountOf: () => null,
+    });
+    const saved = exportOrk({ ...opened, launch: DEFAULT_CONDITIONS, configs: opened.configs,
+      activeConfigId: 'A', flightData });
+    const reopened = importOrk(saved);
+    expect(reopened.storedSimulations).toEqual([
+      expect.objectContaining({ configId: 'A', status: 'outdated', data: expect.objectContaining({ runId: 'first-run', maxAltitude: 111 }) }),
+    ]);
+    expect(importedSummaryRuns(reopened).map(run => [run.id, run.maxAltitude])).toEqual([['first-run', 111]]);
+    expect(preservedSimulationExtensions(reopened.tree).map(owner => owner.name)).toEqual(withExtensions ? ['First', 'Second'] : []);
   });
 
   it('reports dropped extensions when their configuration is deleted, without moving them to the remaining one', () => {

@@ -3255,18 +3255,30 @@ export function App() {
   // which is the defect this guard exists for. Only a complete .ork marks.
   // flownForAutosave and flightDataNow are this render's flownAutoDelaysNow()
   // and flightDataForExport(), memoized: the check runs after every edit.
-  const lossInput = (format: LossyFormat, refresh = false): FormatLossInput => {
+  const lossInput = (format: LossyFormat, { refresh = false, forSave = false }: {
+    refresh?: boolean; forSave?: boolean;
+  } = {}): FormatLossInput => {
     const exportInput = refresh ? makeFlightExportInput() : null;
     const flown = exportInput ? flownAutoDelays(exportInput) : flownForAutosave;
+    const exportTree = format === 'cdx1' ? withFlownNozzles(tree, stageMotorLoadout, publishedExit).tree : tree;
+    const motors = exportMotorsMap(flown);
     return {
-      tree: format === 'cdx1' ? withFlownNozzles(tree, stageMotorLoadout, publishedExit).tree : tree,
+      tree: exportTree,
       storedNozzleTree: tree,
       overrides: activeOverrides, launch, measured, configs: savedConfigs, activeConfigId,
-      motors: exportMotorsMap(flown), flightData: exportInput ? flightDataForExportPure(exportInput, flown) : flightDataNow,
+      motors, flightData: exportInput ? flightDataForExportPure(exportInput, flown) : flightDataNow,
       fileMachAlt,
       distanceUnit: prefs.units.altitude,
       units: prefs.units,
       compInfo: format === 'rkt' && built ? rktComponentInfo(tree, id => built.rocket.componentInfo(id)) : {},
+      cdx1Figures: format === 'cdx1' && built ? {
+        launchMassKg: built.info.mass, launchCgM: built.info.cg,
+        // Only omission notes use these figures during a dry run.
+        launchStages: stageList.length > 1 && (forSave || Object.values(motors).some(m => Object.hasOwn(m, 'cdx1Omission')))
+          ? cdx1StageFigures(exportTree, Object.fromEntries(assigned.filter(([id]) => !refusedMountIds.includes(id))
+            .map(([id, mm]) => [id, flownSpec(id, mm.spec, built.hardware)])), built.info)
+          : undefined,
+      } : undefined,
     };
   };
   const lossyExportFailed = (format: LossyFormat, e: unknown, generation = documentGeneration.current) =>
@@ -3321,7 +3333,7 @@ export function App() {
     let data: FormatLossInput;
     let report: CheckedFormatLossReport;
     try {
-      data = lossInput(format, refresh);
+      data = lossInput(format, { refresh, forSave: true });
       report = checkFormatLossSafely(format, data);
     } catch (e) {
       // The input is the writer's own (the motor set): what cannot be
@@ -3334,17 +3346,13 @@ export function App() {
     const write = async () => {
       setLossDialog(null);
       try {
-        const cdxTree = data.tree;
-        if (format === 'cdx1' && stageList.length > 1 && !built) throw new Error('The app could not calculate the stage weights and CGs. Fix the design before saving .CDX1.');
+        if (format === 'cdx1' && stageList.length > 1 && !data.cdx1Figures) throw new Error('The app could not calculate the stage weights and CGs. Fix the design before saving .CDX1.');
         const xml = format === 'rkt'
           ? exportRkt({ name: tree.name ?? 'My Rocket', tree, overrides: activeOverrides, motors: data.motors, measured,
             compInfo: data.compInfo ?? {},
             ...(data.distanceUnit !== undefined ? { distanceUnit: data.distanceUnit } : {}) })
-          : exportCdx1({ name: tree.name ?? 'My Rocket', tree: cdxTree, overrides: activeOverrides, motors: data.motors, launch,
-            launchMassKg: built?.info.mass, launchCgM: built?.info.cg,
-            ...(built ? { launchStages: cdx1StageFigures(cdxTree,
-              Object.fromEntries(assigned.filter(([id]) => !refusedMountIds.includes(id))
-                .map(([id, mm]) => [id, flownSpec(id, mm.spec, built.hardware)])), built.info) } : {}),
+          : exportCdx1({ name: tree.name ?? 'My Rocket', tree: data.tree, overrides: activeOverrides, motors: data.motors, launch,
+            ...data.cdx1Figures,
             ...(fileMachAlt ? { machAlt: fileMachAlt } : {}) });
         const out = await download(xml, format === 'rkt' ? 'rkt' : 'CDX1', '', report.losses, undefined, generation, saveId);
         if (generation === documentGeneration.current

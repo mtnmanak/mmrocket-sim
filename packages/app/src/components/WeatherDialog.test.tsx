@@ -37,6 +37,7 @@ const GERLACH: Route = (u) => (u.includes('geocoding-api') ? { body: fixture('ge
 let host: HTMLDivElement;
 let root: Root;
 let urls: string[];
+let zoneUrls: string[];
 let applied: { patch: WeatherPatch; snapshot: WeatherSnapshot }[];
 let closed: number;
 
@@ -45,6 +46,7 @@ beforeEach(() => {
   document.body.appendChild(host);
   root = createRoot(host);
   urls = [];
+  zoneUrls = [];
   applied = [];
   closed = 0;
   clearWeatherCache();
@@ -62,6 +64,14 @@ function render(opts: { launch?: LaunchConditions; route?: Route; geolocation?: 
   const route = opts.route ?? GERLACH;
   const fetchImpl: typeof fetch = async (input) => {
     const url = String(input);
+    const params = new URL(url).searchParams;
+    if (params.has('forecast_days')) {
+      zoneUrls.push(url);
+      const lon = Number(params.get('longitude'));
+      const timezone = lon > 170 ? 'Pacific/Auckland' : lon > 130 ? 'Asia/Tokyo'
+        : lon > 70 ? 'Asia/Kolkata' : lon > -100 ? 'America/New_York' : 'America/Los_Angeles';
+      return Response.json({ timezone });
+    }
     urls.push(url);
     const { status = 200, body } = await route(url);
     return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
@@ -151,12 +161,37 @@ it('S3b-1 keeps October 8 for Tokyo coordinates when it is still September 22 in
   await click(button('Search'));
   typeInto(q('input[type="date"]'), '2026-10-08');
   await click(button('Fetch'));
+  expect(zoneUrls).toHaveLength(1);
   expect(urls).toHaveLength(2);
   const forecast = new URL(urls[1]!);
   expect(forecast.searchParams.get('end_date')).toBe('2026-10-08');
   expect(forecast.searchParams.get('timezone')).toBe('auto');
   expect(q<HTMLInputElement>('input[type="date"]')?.value).toBe('2026-10-08');
   expect(row('pressureHPa')).not.toBeNull();
+});
+
+it('S7d-b8 uses Auckland’s date on Fetch for pasted coordinates, and keeps a typed date', async () => {
+  const [captured] = fixture('forecast-gerlach-0-1202m.json') as Record<string, unknown>[];
+  render({ now: () => Date.UTC(2026, 11, 5, 11, 30), route: url => url.includes('/v1/elevation')
+    ? { body: { elevation: [0] } } : { body: { ...captured, timezone: 'Pacific/Auckland' } } });
+  typeInto(q('input[aria-label="Place"]'), '-36.84846, 174.76333');
+  await click(button('Search'));
+  const date = q<HTMLInputElement>('input[type="date"]')!;
+  expect(date.value).toBe('');
+  expect(zoneUrls).toEqual([]);
+  expect(urls).toEqual([]);
+  await click(button('Fetch'));
+  expect(date.value).toBe('2026-12-06');
+  expect(urls.at(-1)).toContain('start_date=2026-12-05&end_date=2026-12-07');
+  expect(zoneUrls).toHaveLength(1);
+  expect(Object.fromEntries(new URL(zoneUrls[0]!).searchParams)).toEqual({
+    latitude: '-36.848', longitude: '174.763', timezone: 'auto', forecast_days: '1',
+  });
+  typeInto(date, '2026-12-21');
+  await click(button('Fetch'));
+  expect(date.value).toBe('2026-12-21');
+  expect(urls.at(-1)).toContain('start_date=2026-12-20&end_date=2026-12-21');
+  expect(zoneUrls).toHaveLength(1);
 });
 
 it('S3b-13 ignores geolocation callbacks after unmount before reading the fix', async () => {
@@ -353,32 +388,33 @@ describe('the design-site longitude check', () => {
     expect(undoApply(next, snapshot)).toEqual(launch);
   });
 
-  it('preserves the untouched default date when correcting longitude across midnight', async () => {
+  it('S7d-b8 r2 preserves the reviewed default date when the corrected site is on a different day', async () => {
     vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(240);
-    let now = new Date(2026, 8, 26, 23, 59).getTime();
+    let now = Date.UTC(2026, 8, 26, 23, 59);
     render({ launch: LEM_SITE, route: LEM_WEATHER, now: () => now });
     await click(button(/^This design’s site/));
-    expect(q<HTMLInputElement>('input[type="date"]')!.value).toBe('2026-09-26');
+    expect(q<HTMLInputElement>('input[type="date"]')!.value).toBe('');
     await click(button('Fetch'));
+    expect(q<HTMLInputElement>('input[type="date"]')!.value).toBe('2026-09-27');
     expect(q('.weather-review')).toBeTruthy();
 
-    now = new Date(2026, 8, 27, 0, 1).getTime();
+    now = Date.UTC(2026, 8, 27, 0, 1);
+    expect(ymdInZone(now, 'America/New_York')).toBe('2026-09-26');
     await click(button('Fetch for 80.127° W instead'));
-    expect(q<HTMLInputElement>('input[type="date"]')!.value).toBe('2026-09-26');
+    expect(q<HTMLInputElement>('input[type="date"]')!.value).toBe('2026-09-27');
     const requests = urls.filter((u) => u.includes('/v1/forecast')).map((u) => new URL(u).searchParams);
     expect(requests).toHaveLength(2);
     expect(requests[1]!.get('longitude')).toBe('-80.127');
-    // The mirrored coordinates have no zone, so the range ends on the chosen date.
-    expect(requests[1]!.get('start_date')).toBe('2026-09-25');
-    expect(requests[1]!.get('end_date')).toBe('2026-09-26');
-    expect(q('.weather-review h3')!.textContent).toMatch(/26 Sep/);
+    expect(requests[1]!.get('start_date')).toBe('2026-09-26');
+    expect(requests[1]!.get('end_date')).toBe('2026-09-28');
+    expect(q('.weather-review h3')!.textContent).toMatch(/27 Sep/);
     expect(button('Apply')!.disabled).toBe(false);
     await click(button('Apply'));
     expect(applied).toHaveLength(1);
     const { patch, snapshot } = applied[0]!;
     expect(patch.longitudeDeg).toBe(-80.126879);
     expect(snapshot.timezone).toBe('America/New_York');
-    expect(ymdInZone(snapshot.validUnix * 1000, snapshot.timezone)).toBe('2026-09-26');
+    expect(ymdInZone(snapshot.validUnix * 1000, snapshot.timezone)).toBe('2026-09-27');
     expect(patch.windLevels![1]).toMatchObject({ altitude: 80, speed: 24 });
     expect(patch.windProfileSource).toMatchObject({ validUnix: snapshot.validUnix });
   });
@@ -856,7 +892,7 @@ describe('the weather dialog', () => {
     expect(urls).toEqual([]);
   });
 
-  it('refuses a date beyond the forecast window in every site calendar before any request', async () => {
+  it('S7d-b8 r2 refuses a date beyond every site’s forecast window without making a request', async () => {
     render();
     const regions = new Set(host.querySelectorAll('[role="status"]'));
     typeInto(q('input[aria-label="Place"]'), '40.87, -119.06');
@@ -867,6 +903,7 @@ describe('the weather dialog', () => {
     expect(q('.weather-note')!.closest('.weather-when')).not.toBeNull();
     expect(regions.has(q('.weather-note')!.closest('[role="status"]')!)).toBe(true);
     expect(urls).toEqual([]);
+    expect(zoneUrls).toEqual([]);
   });
 
   it('says a failure left everything unchanged, and applies nothing', async () => {
@@ -1004,7 +1041,7 @@ describe('the weather dialog', () => {
     expect(q('.weather-chosen')!.textContent).toContain('40.870° N, 119.060° W');
     expect(q<HTMLInputElement>('input[type="date"]')!.value).toBe('2026-09-26');
     await click(button('Fetch'));
-    expect(urls.at(-1)).toContain('start_date=2026-09-25&end_date=2026-09-26');
+    expect(urls.at(-1)).toContain('start_date=2026-09-25&end_date=2026-09-27');
   });
 
   it('keeps a date typed while a search was still out', async () => {

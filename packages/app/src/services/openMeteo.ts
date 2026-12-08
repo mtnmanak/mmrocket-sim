@@ -24,7 +24,7 @@ export { coordinatesLabel } from './coordinates.js';
  *  - `surface_pressure` — STATION pressure at the elevation asked about. NEVER
  *    `pressure_msl`: the sea-level-reduced figure is exactly the number the
  *    Station pressure field's help warns against (15 % dense at 3,900 ft).
- *  - An ELEVATION is always sent. Without it Open-Meteo answers for its own
+ *  - A weather request always sends an ELEVATION. Without it Open-Meteo answers for its own
  *    terrain model's height of the grid cell, and with the Site altitude at
  *    its default 0 the app would fly sea-level air at a high pad (1005.6
  *    against 878.1 hPa at Black Rock, 14.5 % too dense). See
@@ -35,7 +35,8 @@ export { coordinatesLabel } from './coordinates.js';
  *  - `wind_speed_unit=ms`, and the units every answer states are CHECKED
  *    (`HOURLY_UNITS`): a km/h answer read as m/s is 3.6x the wind, and nothing
  *    downstream could tell.
- *  - Never `current=`, `forecast_days` or `past_days`: one explicit date window.
+ *  - Weather uses one explicit date window. The separate site time zone lookup
+ *    requests only metadata and uses no date or elevation from the design.
  */
 
 export const FORECAST_API = 'https://api.open-meteo.com/v1/forecast';
@@ -345,7 +346,10 @@ export function parseForecast(body: unknown, elevationsM: readonly number[], not
     }
     const h = item['hourly'];
     const time = h['time'];
-    if (!Array.isArray(time) || time.some((t) => finiteOrNull(t) === null)) {
+    if (!Array.isArray(time) || time.some((t) => {
+      const unix = finiteOrNull(t);
+      return unix === null || !Number.isFinite(new Date(unix * 1000).getTime());
+    })) {
       throw new WeatherError('shape', 'Open-Meteo’s answer had no usable hours.');
     }
     const series = HOURLY_VARS.map((v) => {
@@ -512,6 +516,18 @@ export const MAP_LINK_WITHOUT_COORDINATES = 'That link has no coordinates in it 
  */
 const isLink = (t: string): boolean => /^https?:\/\//i.test(t) || /^(?:[\w-]+\.)+[a-z]{2,}\/\S*$/i.test(t);
 
+function decodeMapText(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text; // A stray '%': read the text as it stands.
+  }
+}
+
+const mapValue = (text: string): string => decodeMapText(text.replace(/\+/g, ' '));
+const withoutGpsAltitude = (text: string): string =>
+  text.replace(/(?:[,;]\s*|\s+)[+\-−]?\d+(?:[.,]\d+)?\s*(?:m|met(?:er|re)s?|ft|foot|feet)\s*$/i, '');
+
 /**
  * Typed or pasted coordinates, in any of the common forms — or null when the
  * text is not coordinates at all and should be searched as a place:
@@ -533,9 +549,6 @@ export function parseCoordinates(text: string): ParsedCoordinates | null {
     .replace(/[′’‘`]/g, "'").replace(/[″”“]/g, '"').replace(/''/g, '"')
     .replace(/[º˚]/g, '°').replace(/−/g, '-');
   if (t === '') return null;
-  // A Google Maps link: the pair right after the '@'.
-  const at = /@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/.exec(t);
-  if (at) return checked(Number(at[1]), Number(at[2]));
   // A map link that states the point as a query instead — Google's ?q=, the
   // Maps URLs API's ?query=, Apple's ?ll= — its comma often percent-encoded
   // and its space a '+'. Any OTHER link has no coordinates to read: a
@@ -544,15 +557,33 @@ export function parseCoordinates(text: string): ParsedCoordinates | null {
   // a town name, which answered "Nothing found. Put a comma between town and
   // state" (review of 2026-09-23).
   if (isLink(t)) {
-    let u = t.replace(/\+/g, ' ');
-    try {
-      u = decodeURIComponent(u);
-    } catch {
-      /* a stray '%': read the text as it stands */
+    const u = decodeMapText(t);
+    const place = /^(?:https?:\/\/)?(?:[\w-]+\.)?google\.(?:com|[a-z]{2}|(?:com|co)\.[a-z]{2})\/maps\/place\/([^/?#]*)/i.exec(t);
+    if (place) {
+      const path = t.slice(place[0].length).split(/[?#]/, 1)[0]!;
+      const data = /\/data=([^/]*)/i.exec(path);
+      const pin = data && /!3d([+-]?\d+(?:\.\d+)?)!4d([+-]?\d+(?:\.\d+)?)(?=!|$)/.exec(decodeMapText(data[1]!));
+      if (pin) return checked(Number(pin[1]), Number(pin[2]));
+      const label = mapValue(place[1]!);
+      const namedPin = looksLikeCoordinates(label) ? parseCoordinates(label) : null;
+      if (namedPin) return namedPin;
     }
-    const q = /[?&](?:q|query|ll|center|daddr|destination)=\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/i.exec(u);
-    return q ? checked(Number(q[1]), Number(q[2])) : { ok: false, error: MAP_LINK_WITHOUT_COORDINATES };
+    const query = t.split('#', 1)[0]!;
+    for (const [, value] of query.matchAll(/[?&](?:q|query|ll|daddr|destination)=([^&#]*)/gi)) {
+      const q = /^\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)(?:\s*\([^()]*\))?(?=\s*(?:\/|$))/.exec(mapValue(value!));
+      if (q) return checked(Number(q[1]), Number(q[2]));
+    }
+    const centre = /[?&]center=([^&#]*)/i.exec(query);
+    const viewport = /@([+-]?\d+(?:\.\d+)?),\s*([+-]?\d+(?:\.\d+)?)(?=\s*(?:[,?&#/]|$))/.exec(u)
+      ?? (centre && /^\s*([+-]?\d+(?:\.\d+)?),\s*([+-]?\d+(?:\.\d+)?)(?=\s*(?:[,/]|$))/.exec(mapValue(centre[1]!)));
+    if (viewport) return place
+      ? { ok: false, error: 'This place link only gives the map centre. Copy the selected pin’s coordinates and paste them here.' }
+      : checked(Number(viewport[1]), Number(viewport[2]));
+    return { ok: false, error: MAP_LINK_WITHOUT_COORDINATES };
   }
+  const wrapped = /^(?:\((.*)\)|\[(.*)\])$/s.exec(t);
+  if (wrapped) t = (wrapped[1] ?? wrapped[2]!).trim();
+  t = withoutGpsAltitude(t);
   // Decimal commas, the pair split by ';'.
   if (t.includes(';')) {
     const halves = t.split(';');
@@ -581,7 +612,7 @@ function oneCoordinate(s: string): Coord | null {
  * a stray symbol — and it is not coordinates (null).
  */
 function coordinateList(s: string): Coord[] | null {
-  const tokens = s.match(/-?\d+(?:\.\d+)?|[°'"]|[NSEW]|,|\s+|./g) ?? [];
+  const tokens = s.match(/[+-]?\d+(?:\.\d+)?|[°'"]|[NSEW]|,|\s+|./g) ?? [];
   const out: Coord[] = [];
   let cur: { deg: number | null; min: number | null; sec: number | null; hemi: string | null } =
     { deg: null, min: null, sec: null, hemi: null };
@@ -616,7 +647,7 @@ function coordinateList(s: string): Coord[] | null {
       }
       continue;
     }
-    if (/^-?\d/.test(tok)) {
+    if (/^[+-]?\d/.test(tok)) {
       let j = i + 1;
       while (j < tokens.length && /^\s+$/.test(tokens[j]!)) j++;
       const mark = tokens[j];
@@ -722,6 +753,24 @@ export const SEARCH_COPY = {
   postcodes: 'Postal-code search covers the US and a few other countries — try the town name.',
 } as const;
 
+function looksLikeCoordinates(text: string): boolean {
+  const pair = withoutGpsAltitude(text.replace(/[()[\]]/g, '').trim());
+  if (/^[\d\sNSEW.,;+'"°º˚′’‘″”“−/-]+$/i.test(pair)
+    && /[.,;°º˚'"′″]/.test(pair) && /\d\D+\d/.test(pair)) return true;
+
+  // A readable pair at the front still needs a local correction when it has
+  // trailing text, with or without an altitude number before the text.
+  const prefix = pair.split(/[a-z]{2,}|[^\d\sNSEW.,;+'"°º˚′’‘″”“−-]/i, 1)[0]!;
+  if (prefix === pair) return false;
+  const head = prefix.replace(/[\s,;+−-]+$/, '');
+  if (!/[.,;°º˚'"′″]/.test(head)) return false;
+  // Two numbers with coordinate punctuation are refused even when the pair does not parse
+  // ("40.123456, ++12.654321, 100 furlongs"): its digits never go to the geocoder.
+  if ((head.match(/\d+(?:[.,]\d+)?/g)?.length ?? 0) >= 2) return true;
+  const beforeAltitude = head.replace(/(?:[,;]\s*|\s+)[+\-−]?\d+(?:[.,]\d+)?\s*$/, '');
+  return parseCoordinates(head) !== null || (head !== beforeAltitude && parseCoordinates(beforeAltitude) !== null);
+}
+
 /**
  * Resolves what was typed in the place box: coordinates are read here with no
  * request at all; anything else is a place search. At most two requests (the
@@ -736,6 +785,9 @@ export async function searchPlace(text: string, countryCode: string | undefined,
     return c.ok
       ? { kind: 'place', place: { label: coordinatesLabel(c.latitudeDeg, c.longitudeDeg), latitudeDeg: c.latitudeDeg, longitudeDeg: c.longitudeDeg, method: 'coordinates' } }
       : { kind: 'none', message: c.error };
+  }
+  if (looksLikeCoordinates(q)) {
+    return { kind: 'none', message: 'Could not read those coordinates. Enter latitude and longitude separated by a comma.' };
   }
   const digits = isDigitsOnly(q);
   if (digits && !countryCode) return { kind: 'none', message: SEARCH_COPY.pickCountry };
@@ -952,6 +1004,23 @@ async function fetchGeocode(name: string, countryCode: string | undefined, o: Fe
   return parseGeocode(a.json);
 }
 
+/** Ask only for the metadata needed to plan a date on the site's calendar. */
+async function fetchSiteTimezone(latitudeDeg: number, longitudeDeg: number, o: FetchOpts): Promise<string> {
+  const url = `${FORECAST_API}?latitude=${dp3(latitudeDeg)}&longitude=${dp3(longitudeDeg)}&timezone=auto&forecast_days=1`;
+  return cached(url, async () => {
+    const a = await getJsonCapped(url, { ...REQUEST, ...o, timeoutMs: REQUEST_TIMEOUT_MS });
+    if (a.status < 200 || a.status >= 300) throw httpError(a.status, a.json);
+    const timezone = isObj(a.json) ? a.json['timezone'] : null;
+    if (typeof timezone === 'string' && timezone !== '') {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: timezone });
+        return timezone;
+      } catch { /* Report a malformed time zone with the same error as a missing one. */ }
+    }
+    throw new WeatherError('shape', 'Open-Meteo’s answer had no usable time zone for this site.');
+  }, o.now);
+}
+
 /** The terrain model's ground height, or null on ANY failure but a cancel — it is advice, not data. */
 export async function fetchElevation(latitudeDeg: number, longitudeDeg: number, o: FetchOpts = {}): Promise<number | null> {
   const url = elevationUrl(latitudeDeg, longitudeDeg);
@@ -999,7 +1068,7 @@ export interface WeatherAnswer {
   retrievedAt: string;
 }
 
-/** A date no endpoint answers — refused before any request. */
+/** A date no endpoint answers. */
 export class DateRefusal extends Error {
   readonly reason: 'too-far-ahead' | 'too-early' | 'bad-date';
   constructor(reason: 'too-far-ahead' | 'too-early' | 'bad-date') {
@@ -1010,36 +1079,54 @@ export class DateRefusal extends Error {
 }
 
 /**
- * One Fetch press: the date checked first (a refused date costs no request),
- * then the terrain height, then one forecast request at the elevation(s)
- * `requestElevations` picks against the SITE altitude the flight flies. At most
- * two requests, three with the place search, four with its US comma retry.
+ * One Fetch press: resolve the site's date window and get the terrain height
+ * and weather. Only dates that depend on an unknown zone need its metadata.
  */
 export async function fetchWeather(q: {
   place: Pick<WeatherPlace, 'latitudeDeg' | 'longitudeDeg' | 'timezone'>;
   /** The site altitude the flight flies (padAir's, clamped). */
   siteM: number;
-  date: string;
+  date: string | undefined;
   /** An explicit calendar date for callers that already know the site's today. */
   today?: string;
 }, o: FetchOpts = {}): Promise<WeatherAnswer> {
+  if (q.date !== undefined) {
+    if (!parseYmd(q.date)) throw new DateRefusal('bad-date');
+    if (q.date < ARCHIVE_FIRST_DATE) throw new DateRefusal('too-early');
+  }
+  const { latitudeDeg, longitudeDeg } = q.place;
   const now = (o.now ?? Date.now)();
-  const { timezone, longitudeDeg } = q.place;
-  // Coordinates alone give an approximate solar date, independent of the browser.
-  const today = q.today ?? (timezone
-    ? ymdInZone(now, timezone)
-    : ymdInZone(now + Math.round(longitudeDeg / 15) * 3_600_000, 'UTC'));
-  const w = planDateWindow(q.date, today);
+  let timezone = q.place.timezone;
+  let today = q.today;
+  if (today === undefined && timezone === undefined && q.date !== undefined) {
+    // Site calendars span UTC−12 to UTC+14. The earliest archive window is
+    // valid at any site. A forecast window needs the zone if its bounds vary.
+    const earliest = ymdInZone(now - 12 * 3600_000, 'UTC');
+    const latest = ymdInZone(now + 14 * 3600_000, 'UTC');
+    if (q.date > addDaysYmd(latest, FORECAST_DAYS_AHEAD)) throw new DateRefusal('too-far-ahead');
+    const window = planDateWindow(q.date, earliest);
+    if (window.ok && window.endpoint === 'archive') today = earliest;
+    else if (window.ok) {
+      const latestWindow = planDateWindow(q.date, latest);
+      if (latestWindow.ok && latestWindow.endpoint === 'forecast'
+        && latestWindow.startDate === window.startDate && latestWindow.endDate === window.endDate) today = earliest;
+    }
+  }
+  if (today === undefined) {
+    timezone ??= await fetchSiteTimezone(latitudeDeg, longitudeDeg, o);
+    today = ymdInZone(now, timezone);
+  }
+  const date = q.date ?? today;
+  const w = planDateWindow(date, today);
   if (!w.ok) throw new DateRefusal(w.reason);
   const demM = await fetchElevation(q.place.latitudeDeg, q.place.longitudeDeg, o);
   const elevationsM = requestElevations(q.siteM, demM);
   const { at, value: variants } = await fetchForecastWithTime({
     endpoint: w.endpoint, latitudeDeg: q.place.latitudeDeg, longitudeDeg: q.place.longitudeDeg,
-    // With an estimated site calendar, leave the following day out of the request.
-    elevationsM, startDate: w.startDate, endDate: timezone ? w.endDate : q.date,
+    elevationsM, startDate: w.startDate, endDate: w.endDate,
   }, o);
   return {
-    endpoint: w.endpoint, date: q.date, demM, elevationsM, variants,
+    endpoint: w.endpoint, date, demM, elevationsM, variants,
     timezone: variants[0]?.timezone ?? timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     retrievedAt: new Date(at).toISOString(),
   };

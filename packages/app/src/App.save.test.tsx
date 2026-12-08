@@ -51,6 +51,7 @@ import { downloadImage, snapshotWithHeader, svgToImage } from './services/schema
 import { openPrintDocument } from './services/printDocument.js';
 import * as recentDesigns from './services/recentDesigns.js';
 import * as designBuild from './services/buildDesign.js';
+import * as cdx1Figures from './services/cdx1StageFigures.js';
 import { isReloadHeld, startSwUpdate } from './services/swUpdate.js';
 import * as addComponent from './services/addComponent.js';
 import * as treeModel from './tree/treeModel.js';
@@ -588,6 +589,7 @@ it('RAS r2 E4-1 omits a build-refused engine from CDX1 save and names it in the 
   const preview = host.querySelector('[role="dialog"]')!;
   expect(preview.textContent).toContain(motor.spec.designation);
   expect(preview.textContent).toMatch(/engine is not saved.*build refused it/);
+  expect(preview.textContent).toContain('The launch weight excludes this motor.');
   await act(async () => { button(preview, 'Save .CDX1 anyway').click(); });
   await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'refused-engine CDX1 save');
   const xml = await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).text();
@@ -595,6 +597,49 @@ it('RAS r2 E4-1 omits a build-refused engine from CDX1 save and names it in the 
   expect(dryMassKg).toBeGreaterThan(0);
   // Four decimal places in pounds allow less than 0.1 g of output rounding.
   expect(Number(/<SustainerLaunchWt>([^<]+)/.exec(xml)![1]) / 2.20462262).toBeCloseTo(dryMassKg, 4);
+}, 30_000);
+
+it('S13a-14-2 r3 skips prefix builds for a staged CDX1 live check with no omitted engine', async () => {
+  const tree = defaultTree();
+  tree.components = [...asStageNodes(tree), { type: 'stage', id: 'booster', children: [
+    { type: 'bodytube', id: 'booster-tube', length: 0.4, outerRadius: 0.02 },
+  ] }];
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: {}, launch: DEFAULT_CONDITIONS,
+    appVersion: APP_VERSION, savedAt: Date.now(), configLayers: 1,
+    designFile: { name: 'staged.CDX1', format: 'cdx1', via: 'opened' } }));
+  const prefixes = vi.spyOn(cdx1Figures, 'cdx1StageFigures');
+  const liveCheck = vi.spyOn(formatLoss, 'checkFormatLossOf');
+  const host = await mountApp();
+  await waitFor(() => liveCheck.mock.calls.length > 0, 'debounced CDX1 loss check');
+  expect(liveCheck).toHaveBeenCalledWith('cdx1', expect.any(Function));
+  expect(prefixes).not.toHaveBeenCalled();
+
+  await saveAs(host, 'Save .CDX1');
+  await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'staged CDX1 save');
+  expect(prefixes).toHaveBeenCalled();
+  const xml = await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).text();
+  expect(Number(/<SustainerLaunchWt>([^<]+)/.exec(xml)![1])).toBeGreaterThan(0);
+}, 30_000);
+
+it('S1a-14 r3 keeps the first historical summary through the App Save command', async () => {
+  const sims = [111, 222].map((altitude, i) => `<simulation status="outdated"><name>Recorded ${i + 1}</name>
+    <conditions><configid>A</configid></conditions><flightdata maxaltitude="${altitude}"/>
+    <aeromodel runid="recorded-${i + 1}">classic</aeromodel></simulation>`).join('');
+  const xml = `<openrocket version="1.10"><rocket><name>Two historical simulations</name>
+    <motorconfiguration configid="A" default="true"><name>A</name></motorconfiguration>
+    <subcomponents><stage><name>Main</name><subcomponents><bodytube><length>0.3</length>
+    <radius>0.02</radius><thickness>0.001</thickness></bodytube></subcomponents></stage></subcomponents>
+    </rocket><simulations>${sims}</simulations></openrocket>`;
+  const host = await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  await pick(host, new File([xml], 'two-historical.ork'));
+  await waitFor(() => shownName(host) === 'Two historical simulations', 'historical simulations to open');
+  await saveAs(host, 'Save .ork');
+  await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'historical simulation to save');
+  const saved = await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).text();
+  expect(importOrk(saved).storedSimulations).toEqual([
+    expect.objectContaining({ configId: 'A', status: 'outdated', data: expect.objectContaining({ runId: 'recorded-1', maxAltitude: 111 }) }),
+  ]);
 }, 30_000);
 
 it.each([1, 2])('M3 allows a failed-build CDX1 save only with one stage (%i stages)', async count => {

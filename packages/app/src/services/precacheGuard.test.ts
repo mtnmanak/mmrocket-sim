@@ -148,6 +148,44 @@ describe('guardPrecache — unregister and reload, once, only where that heals',
     expect(seen.reloads).toBe(1);
   });
 
+  it('S13a-14-10 offers a retry when the server stops answering after unregister', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { e, seen } = env();
+    const { reg, unregister } = registration();
+    e.serverAnswers = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockResolvedValue(true);
+
+    expect(await guardPrecache(reg, e)).toBe('held');
+    expect(seen.reloads).toBe(0);
+    expect(e.serverAnswers).toHaveBeenCalledTimes(2);
+    expect(swUpdate.getSnapshot().reloadRequired).toBe(true);
+    await swUpdate.applyUpdate();
+    expect(unregister).toHaveBeenCalledOnce();
+    expect(seen.reloads).toBe(1);
+  });
+
+  it('S13a-14-10 r3 keeps the retry when connectivity drops during the cache read', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { e, seen } = env();
+    const { reg, unregister } = registration();
+    e.serverAnswers = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockResolvedValue(true);
+    expect(await guardPrecache(reg, e)).toBe('held');
+
+    const caches = e.caches;
+    e.caches = () => ({ ...caches()!, keys: async () => {
+      const keys = await caches()!.keys();
+      e.online = () => false;
+      return keys;
+    } });
+    await swUpdate.applyUpdate();
+    expect(seen.reloads).toBe(0);
+    expect(swUpdate.getSnapshot().reloadRequired).toBe(true);
+    e.caches = caches;
+    e.online = () => true;
+    await swUpdate.applyUpdate();
+    expect(seen.reloads).toBe(1);
+    expect(unregister).toHaveBeenCalledOnce();
+  });
+
   it('A25:5-4 offers an explicit reload when the direct repair goes offline after unregister', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { e, seen } = env();
@@ -292,7 +330,7 @@ describe('guardPrecache — unregister and reload, once, only where that heals',
     expect(unregister).toHaveBeenCalledTimes(1);
     expect(seen.reloads).toBe(1);
     expect(seen.flag).not.toBeNull();
-    expect(seen.server).toBe(1);
+    expect(seen.server).toBe(2);
     // Logged, for the bug report a second sighting would need.
     expect(console.warn).toHaveBeenCalledTimes(1);
   });
@@ -420,7 +458,7 @@ describe('guardPrecache — unregister and reload, once, only where that heals',
     const second = swUpdate.applyUpdate();
     answer(true);
     await Promise.all([first, second]);
-    expect(server).toHaveBeenCalledOnce();
+    expect(server).toHaveBeenCalledTimes(2);
     expect(unregister).toHaveBeenCalledOnce();
     expect(seen.reloads).toBe(1);
     expect(swUpdate.getSnapshot()).toMatchObject({ applying: false });

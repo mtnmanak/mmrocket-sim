@@ -244,6 +244,24 @@ it('W3C r2 sizes the delayed 300 m parachute when it opens after the 150 m parac
     Math.sqrt(diameterForRate(2.1, 0.8, result.rho, MAIN_BAND.target) ** 2 - 0.8 ** 2), 12);
 });
 
+it.each([false, true])('W3-r15 r3 gives the same advice before and after a streamer-only flight (disabled chute: %s)', disabled => {
+  const tree = tube(0.3, [{ type: 'streamer', id: 'streamer', deployEvent: 'apogee' },
+    ...(disabled ? [{ diameter: 0.8, deployEvent: 'never' }] : []),
+  ]);
+  const expected = { state: 'unavailable', reason: 'this recovery group has no parachute set to deploy' };
+  expect(sizing({ tree })).toEqual(expected);
+  expect(sizing({ tree, deployments: [{ sourceId: 'streamer', isLanding: true }] })).toEqual(expected);
+});
+
+it('S13a-8-2 flags an empty slot’s estimate when the candidate has no mass', () => {
+  const candidate: Preset = { kind: 'Parachute', manufacturer: 'Home', partNo: 'Unknown mass', description: '',
+    diameter: 0.9, dragCoefficient: 0.8, packedDiameter: 0.02, packedLength: 0.05 };
+  const result = ok(sizing({ presets: [candidate], recovery: { state: 'ok', mass: 1, multiStage: false } }));
+  expect(result.main.candidates).toEqual([expect.objectContaining({
+    partNo: candidate.partNo, mass: null, massExcluded: true,
+  })]);
+});
+
 it('W3C r3 preserves a recorded last group containing only a streamer', () => {
   const tree = tube(0.3, [
     { name: 'Higher chute', diameter: 1.1, deployEvent: 'altitude', deployAltitude: 300 },
@@ -615,6 +633,15 @@ describe('a pinned stage mass — swapping the canopy changes nothing', () => {
     rateOf(r, 'drogue', () => WILDMAN_KG);
   });
 
+  it('S13a-8-2 r2 leaves the missing canopy mass warning off when an empty slot is pinned', () => {
+    const candidate: Preset = { kind: 'Parachute', manufacturer: 'Home', partNo: 'Unknown mass', description: '',
+      diameter: 0.9, dragCoefficient: 0.8, packedDiameter: 0.02, packedLength: 0.05 };
+    const r = ok(sizing({ tree: pin(tube(0.3), { overrideMass: 1, overrideSubcomponentsMass: true }),
+      presets: [candidate], recovery: { state: 'ok', mass: 1, multiStage: false } }));
+    expect(r.main.candidates).toEqual([expect.objectContaining({ partNo: candidate.partNo, mass: null })]);
+    expect(r.main.candidates[0]!.massExcluded).toBeUndefined();
+  });
+
   it('needs BOTH halves of the override, as the kernel does', () => {
     // The flag with no value suppresses nothing (suppressingAncestor): the
     // candidate is still weighed with its own mass.
@@ -958,7 +985,7 @@ describe('classifyRecoveryDevices', () => {
         ],
       } as unknown as ComponentNode],
     };
-    expect(classifyRecoveryDevices(t)).toEqual({ main: null, drogue: null });
+    expect(classifyRecoveryDevices(t)).toEqual({ main: null, drogue: null, streamerOnly: true });
   });
 
   /**

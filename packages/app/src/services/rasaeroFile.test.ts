@@ -2684,7 +2684,7 @@ describe('RASAero import — nozzle exit diameter, per simulation with the Desig
     for (const cfg of r.configs) {
       expect(Object.values(cfg.nozzles!)).toEqual([0, 0]);
     }
-    expect(r.notes.join(' ')).not.toMatch(/Nozzle exit diameter/);
+    expect(r.notes.join(' ')).toMatch(/Nozzle exit diameter: .*OFF, .*OFF from the Design tab/);
   });
 
   it('ThreeCarbYen: Sustainer / Booster1 / Booster2 map to stages 0 / 1 / 2', () => {
@@ -2750,7 +2750,7 @@ describe('RASAero import — nozzle exit diameter, per simulation with the Desig
     expect(r.configs).toEqual([]);
     expect(stageNozzle(r, 0)).toBeCloseTo(1.25 / IN, 9);
     const note = r.notes.find((n) => /Nozzle exit diameter/.test(n))!;
-    expect(note).toMatch(/Sustainer 31\.75 mm \(1\.25 in\) from the RASAero simulation/);
+    expect(note).toMatch(/Sustainer 31\.75 mm \(1\.25 in\) from simulation 1/);
     expect(note).not.toMatch(/carries no simulation/);
   });
 
@@ -3176,8 +3176,8 @@ describe('RASAero export — a blank recovery field writes what the kernel flies
       { type: 'parachute', name: 'Drogue', deployEvent: 'apogee', deployDelay: 2 } as ComponentNode,
       { type: 'parachute', name: 'Not exported', deployDelay: 4 } as ComponentNode];
     const note = cdx1RecoveryDelayNote(d.tree);
-    expect(note).toContain('Main (3 s), Drogue (2 s)');
-    expect(note).toContain('at the deployment event with no delay, earlier than in the app');
+    expect(note).toContain('Drogue (2 s) loses its delay in slot 1. It uses the apogee trigger with no added delay.');
+    expect(note).toContain('Main (3 s) loses its delay in slot 2. It uses the altitude trigger with no added delay.');
     expect(note).not.toContain('Not exported');
     tube.children[1]!['deployDelay'] = 0;
     tube.children[2]!['deployEvent'] = 'none';
