@@ -245,10 +245,10 @@ export function NozzleField({
           {motors.length === 0
             ? (hasUnlitMotors ? 'No motor is set to fire in this stage, so the nozzle has no effect.'
               : 'No motor is loaded in this stage, so there is no nozzle.')
-            // "No published exit diameter" would be false when the figure could
+            // "No usable exit diameter" would be false when the figure could
             // not be LOOKED UP — the note below says that, and what blank does.
             : unavailable ? null
-            : `${motors.length > 1 ? 'A published exit diameter is missing for at least one loaded motor' : `No published exit diameter for ${motorLabel ?? 'this motor'}`}. Type one if you have measured it — blank means the pressure-thrust term and the power-on base-drag reduction are both off for this stage.`}
+            : `${motors.length > 1 ? 'A usable exit diameter is missing for at least one loaded motor' : `No usable exit diameter for ${motorLabel ?? 'this motor'}`}. Type one if you have measured it — blank means the pressure-thrust term and the power-on base-drag reduction are both off for this stage.`}
         </p>
       )}
       {/* Not on a stage switched OFF: nothing is filled or checked there anyway.
@@ -257,7 +257,7 @@ export function NozzleField({
       {unavailable && exitDiameterM !== 0 && (
         <p className="field-caution" style={{ margin: '3px 0 0' }} data-nozzle="unavailable">
           <strong>The nozzle data could not be loaded</strong>, so the flight cannot use
-          the published automatic exit. This field also cannot check a typed value against it.
+          the automatic exit. This field also cannot check a typed value against it.
           {exitDiameterM === null && ' Blank means the pressure-thrust term and the power-on base-drag reduction are both off for this stage.'}
           {' '}The connection may have dropped, or the app may have been updated since this page loaded.
           {' '}Save this tab&rsquo;s design as an .ork file before reloading: another tab may have replaced the shared autosave, and reloading can lose this tab&rsquo;s design.

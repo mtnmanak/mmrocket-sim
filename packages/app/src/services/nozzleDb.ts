@@ -1,7 +1,8 @@
 import type { MountMotor } from '../model/design.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
 /**
- * The manufacturers' own published nozzle exit diameters, looked up by motor.
+ * Nozzle exit diameters looked up by motor, from manufacturers' published
+ * figures or measurements of the nozzle itself.
  *
  * The database is `src/data/nozzles.json`, built by
  * `packages/app/scripts/build-nozzle-db.mjs` from Eric's local copies of two
@@ -147,7 +148,7 @@ export function loadNozzleDb(): Promise<'ready' | 'failed'> {
   return loading;
 }
 
-/** undefined means pending; null means no usable published exit (or failed chunk). */
+/** undefined means pending; null means no usable exit (or failed chunk). */
 export function publishedExitSync(motorId: string): number | null | undefined {
   if (!motorId) return null;
   if (motorId.startsWith('ex:')) {
@@ -157,7 +158,7 @@ export function publishedExitSync(motorId: string): number | null | undefined {
 }
 
 export const nozzleDbFailed = (): boolean => failed && byMotorId === null;
-export const nozzleLoadFailure = 'The published nozzle exit could not be loaded, so the flight used none — check Motors & Configuration.';
+export const nozzleLoadFailure = 'The automatic nozzle exit could not be loaded, so the flight used none — check Motors & Configuration.';
 
 function toEntry(m: RawMotor): NozzleEntry | null {
   // A row with no motorId cannot become an entry, because `NozzleEntry.motorId` is the key
@@ -229,7 +230,7 @@ async function db(): Promise<Map<string, NozzleEntry>> {
 }
 
 /**
- * The published nozzle for this thrustcurve.org motor id, or null.
+ * The usable nozzle exit for this thrustcurve.org motor id, or null.
  *
  * Keyed on `motorId` and NOT on the designation: designations repeat across
  * manufacturers and across a motor's own history, and the database is built

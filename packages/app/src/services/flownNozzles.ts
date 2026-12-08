@@ -51,7 +51,7 @@ export function nozzleLoadCaution(
     return node && typedShareLookup(node, [...stage.motors, ...(stage.unlitMotors ?? [])]);
   });
   return typed
-    ? 'The published nozzle exits could not be loaded, so typed stage areas were divided equally per motor copy; '
+    ? 'The automatic nozzle exits could not be loaded, so typed stage areas were divided equally per motor copy; '
       + 'this can change thrust and power-on drag when only some motors burn. '
       + (affected.some(stage => numOrNull(findNode(tree, stage.stageId)!, 'nozzleExitDiameter') === null)
         ? 'Automatic stages used no exit. ' : '')

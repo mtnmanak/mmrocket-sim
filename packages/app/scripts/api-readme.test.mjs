@@ -54,13 +54,15 @@ it('documents the retained branches in both SAX gate comments', () => {
 
 it('includes retained diagnostic branches in the comment on the API DOM budget', () => {
   const limits = readFileSync(new URL('../../api/src/xmlLimits.ts', import.meta.url), 'utf8').replace(/\n\/\/ /g, ' ');
-  expect(limits).toMatch(/ordinary stored \.ork sample branches are validated but omitted from the DOM/i);
-  expect(limits).toMatch(/<extension> or <parsererror> count toward the DOM budget/);
+  expect(limits).toMatch(/validates the contents of ordinary stored \.ork sample branches and omits them from the DOM/);
+  expect(limits).toMatch(/Each branch wrapper counts toward the DOM budget/);
+  expect(limits).toMatch(/<extension> or <parsererror> stays whole and counts in full/);
 });
 
 it('describes ZIP selection and the filename-derived mismatch check in the describe request', () => {
   const request = readmeLines.find(line => line.startsWith('**Request.** `POST /describe')) ?? '';
-  expect(request).toMatch(/ZIP.*filename suffix.*member.*XML root.*reader/);
+  expect(request).toMatch(/For ZIP uploads a supported design suffix \(otherwise `\.ork`\) sets the first member preference\./);
+  expect(request).toMatch(/The XML root of the selected file identifies the reader when recognized/);
   expect(request).toMatch(/import note.*disagrees with the filename-derived format hint/);
   expect(request).toMatch(/`archive\.zip`.*defaults to OpenRocket.*produces no mismatch note/);
 });

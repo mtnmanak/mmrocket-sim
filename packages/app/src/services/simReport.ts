@@ -2622,7 +2622,7 @@ export function buildSimRun(input: {
       + " Set the stage's Nozzle exit diameter to zero, or "
       + 'fly Classic Extended Barrowman, to fly the published curve. A blank nozzle field stays automatic.'
       + ' Pressure thrust and power-on base-drag relief use only the share of motors producing thrust at that instant. '
-      + 'Published exits weight each motor copy, including non-igniting copies in a typed total; if an exit is unknown, the typed stage area uses equal shares. '
+      + 'Usable exits weight each motor copy, including non-igniting copies in a typed total; if an exit is unknown, the typed stage area uses equal shares. '
       + 'Tail-off still uses the full geometric exit of each burning motor and can overstate thrust and apogee.');
   }
   if (safeLiftoffSpeed === false) {

@@ -14,13 +14,16 @@ import {
 import { runsToCsv, runsToTable } from './simStore.js';
 import { idFree } from './simulate.testSupport.js';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from '../components/LaunchPanel.js';
-import { engineTree, flownRecoveryDevices, stages } from '../tree/treeModel.js';
+import { defaultTree, engineTree, flownRecoveryDevices, motorMounts, stages } from '../tree/treeModel.js';
 import { stageMotorInfo } from './flightPipeline.js';
 import type { MountMotor } from '../model/design.js';
 import { densityAltitudeM } from './atmosphere.js';
 import { formatWarning } from './simWarnings.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS, uiToSi } from '../prefs/units.js';
 import { classifyRecoveryDevices } from './recoverySizing.js';
+import { nozzleData } from './nozzleData.js';
+import { nozzleForMotorId, resetNozzleDbCache } from './nozzleDb.js';
+import { simulateDesign } from './simulateDesign.js';
 
 it('J1 labels all frozen Launch mounts and legacy clusters in plot/report identities', () => {
   expect(formatRunLabel({ rocket: 'Rocket', motor: 'C6-5', manufacturer: 'Estes', motorCount: 3 }))
@@ -401,7 +404,8 @@ it.each(['missing', 'ambiguous'] as const)('ADV r2 keeps single-mount %s advice 
   expect(run.optimumDelayS).toBeNull();
   expect(run.recommendedDelayS).toBeNull();
   expect(run.delayResolution?.mounts[0]?.rawOptimum).toBeNull();
-  expect(runsToCsv([run])).not.toContain('4.9');
+  // Generated ISO timestamps (e.g. :24.925Z) can contain 4.9; the withheld delay must appear nowhere else.
+  expect(runsToCsv([run]).replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, '')).not.toContain('4.9');
 });
 
 it.each(['missing', 'ambiguous', 'nonfinite'] as const)('ADV S13b-g8 withholds %s fixed-mount optimum evidence', evidence => {
@@ -3299,6 +3303,38 @@ describe('the launch report says when thrust was corrected for ambient pressure'
     expect(said).not.toContain('read above the catalogue');
   });
 
+  it('uses source-neutral wording when a flight used a measured automatic exit', async () => {
+    const motorId = 'fixture-measured';
+    const tree = defaultTree();
+    const mountId = motorMounts(tree)[0]!.id!;
+    const mounted = testMotor(false, 5);
+    const chunk = await nozzleData.load();
+    type MotorRow = (typeof chunk.default.motors)[number];
+    const measured = { motorId, designation: mounted.spec.designation, exitSource: 'measured',
+      exitDiameterM: 0.003, exitConfidence: 'high' } as MotorRow;
+    resetNozzleDbCache();
+    const loader = vi.spyOn(nozzleData, 'load').mockResolvedValue({
+      ...chunk, default: { ...chunk.default, motors: [measured] },
+    });
+    try {
+      const { run, result } = await simulateDesign({
+        tree,
+        mountMotors: { [mountId]: { ...mounted, meta: { ...mounted.meta, motorId },
+          spec: { ...mounted.spec, diameter: 0.018, length: 0.07, cgX: 0.035 } } },
+        launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null }, savedConfigs: [],
+        activeConfigId: null, unmatchedRefs: {},
+      }, { aero: { aeroMode: 'classic', effectiveKbf: true, autoSupersonic: false } });
+      expect(await nozzleForMotorId(motorId)).toMatchObject({ exitSource: 'measured' });
+      expect(result.events.some(event => event.type === 'IGNITION')).toBe(true);
+      expect(run.nozzleStages).toHaveLength(1);
+      expect(line(run)).toContain('Usable exits weight each motor copy');
+      expect(line(run)).not.toContain('Published exits');
+    } finally {
+      loader.mockRestore();
+      resetNozzleDbCache();
+    }
+  }, 60_000);
+
   it('W4N r3 displays signed pressure wording for a base-format saved report', () => {
     const legacy = 'Thrust was corrected for ambient pressure: Sustainer carries a nozzle exit diameter, so the motor\'s '
       + 'published sea-level curve gains the exit area times the pressure the rocket has climbed out '
@@ -3312,8 +3348,12 @@ describe('the launch report says when thrust was corrected for ambient pressure'
     const saved: Pick<SimRun, 'comments' | 'commentLevels'> = {
       comments: `${legacy} | Another comment.`, commentLevels: ['info', 'caution'],
     };
+    // A saved note keeps the weighting clause it was flown with (no measured exits existed
+    // before v0.230); only the generated explanation is normalised, never names (agy, v0.230 merge).
+    expect(commentsOf(saved)[0]?.text).toContain('Published exits weight each motor copy');
     expect(commentsOf(saved)).toEqual([
-      { text: line(build({ nozzleStages: ['Sustainer'], aeroModel: 'supersonic' })), level: 'info' },
+      { text: line(build({ nozzleStages: ['Sustainer'], aeroModel: 'supersonic' }))!
+        .replace('Usable exits weight each motor copy', 'Published exits weight each motor copy'), level: 'info' },
       { text: 'Another comment.', level: 'caution' },
     ]);
     expect(saved.comments).toBe(`${legacy} | Another comment.`);

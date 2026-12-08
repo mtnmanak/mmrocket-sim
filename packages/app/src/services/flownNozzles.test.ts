@@ -38,7 +38,8 @@ it('KS2 r3 typed mixed mounts wait for published shares and disclose failed-load
   expect(withFlownNozzles(design, loads, () => undefined).unresolved).toBe(true);
   expect(withFlownNozzles(design, loads, () => null).unresolved).toBe(false);
   expect(nozzleLoadAffectsFlight(design, loads, () => null, aero)).toBe(true);
-  expect(nozzleLoadCaution(design, loads, () => null, aero)).toContain('divided equally per motor copy');
+  expect(nozzleLoadCaution(design, loads, () => null, aero))
+    .toContain('The automatic nozzle exits could not be loaded, so typed stage areas were divided equally per motor copy');
   expect(nozzleLoadCaution(design, loads, () => null, aero)).toContain('thrust and power-on drag');
   // Include never-igniting installed mounts in a typed total's lookup dependency.
   const idle = [{ ...loads[0]!, motors: loads[0]!.motors.slice(0, 1), unlitMotors: loads[0]!.motors.slice(1) }];

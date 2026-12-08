@@ -5,10 +5,9 @@
  * float that differs between the two.
  *
  *   - Root package.json's `engines.node` never admits a Node version that a
- *     package in package-lock.json refuses. That makes it the intersection of
- *     the toolchain's own ranges: ESLint 10 and its @eslint/* packages need
- *     ^22.13.0 on the 22 line (Vite alone would allow 22.12), and vitest 5
- *     skips the odd majors 23 and 25.
+ *     package in package-lock.json refuses. The range stays within the
+ *     toolchain's requirements and starts at 22.18 on the 22 line for the
+ *     type stripping used by scripts that import net.ts.
  *   - It admits the Node running this suite (CI's 22, the machines' 24) and
  *     the line .nvmrc names, and every setup-node step in .github/workflows/
  *     names that same line.

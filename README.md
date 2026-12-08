@@ -51,10 +51,10 @@ full GPLv3 text is in this repository's [`LICENSE`](LICENSE) file.
 
 ## Building
 
-Requires Node 22.13 or later on the 22 line, or Node 24: `engines` in
-`package.json` is the range the toolchain supports (ESLint 10 needs 22.13, and
-Vitest 5 skips Node 23 and 25). The deploy runs Node 22, which `.nvmrc` names
-too. The physics kernel ships as a committed build artifact
+Requires Node 22.18 or later on the 22 line, Node 24, or Node 26 and later, as
+specified by `engines` in `package.json`. Node 22.18 enables the TypeScript type
+stripping used by scripts that import `net.ts`. The deploy runs Node 22, which
+`.nvmrc` names too. The physics kernel ships as a committed build artifact
 (`packages/engine/vendor/orkengine.mjs`), so a normal build needs **no JDK**.
 
 ```bash

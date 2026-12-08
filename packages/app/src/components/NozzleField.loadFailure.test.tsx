@@ -132,7 +132,7 @@ describe('NozzleField — the nozzle data could not be loaded', () => {
     render({ exitDiameterM: null });
     await waitFor(() => note() !== null, 'the could-not-load note');
     expect(note()!.textContent).toMatch(/nozzle data could not be loaded/);
-    expect(note()!.textContent).toMatch(/the flight cannot use/);
+    expect(note()!.textContent).toMatch(/the flight cannot use\s+the automatic exit/);
     expect(note()!.textContent).toContain('Save this tab’s design as an .ork file before reloading');
     expect(note()!.closest('.message-caution')).not.toBeNull();
     // Blank is not "automatic" while nothing can fill it: say what blank does.
@@ -156,7 +156,7 @@ describe('NozzleField — the nozzle data could not be loaded', () => {
       clearedFor: { previousLabel: 'Prior motor', previousM: 0.012 }, nozzleFor: missing,
     }));
     expect(missing).toHaveBeenCalledWith('catalogue-fixture');
-    if (exitDiameterM === null) expect(text()).toContain('A published exit diameter is missing for at least one loaded motor');
+    if (exitDiameterM === null) expect(text()).toContain('A usable exit diameter is missing for at least one loaded motor');
     expect(text()).not.toContain('could not be loaded');
     expect(committed).toEqual([]);
   });
@@ -180,7 +180,7 @@ describe('NozzleField — the nozzle data could not be loaded', () => {
     expect(note()).toBeNull();
     expect(host.querySelector('[data-nozzle="cleared"]')).toBeNull();
     expect(host.querySelector('.message-caution')).toBeNull();
-    expect(text()).not.toContain('No published exit diameter');
+    expect(text()).not.toContain('No usable exit diameter');
     expect(text()).not.toMatch(/could not be loaded/);
   });
 
@@ -205,11 +205,11 @@ describe('NozzleField — the nozzle data could not be loaded', () => {
 
   it('does not tell a cleared stage its new motor publishes nothing when the data did not load', async () => {
     // useNozzleFollow clears the previous motor's exit when the new motor's
-    // figure cannot be loaded. "No published exit diameter" would then be
+    // figure cannot be loaded. "No usable exit diameter" would then be
     // false: the figure may exist, it could not be looked up.
     render({ exitDiameterM: null, clearedFor: { previousLabel: 'J350W', previousM: 0.012 } });
     await waitFor(() => note() !== null, 'the could-not-load note');
     expect(host.querySelector('[data-nozzle="cleared"]')?.textContent).toMatch(/was for J350W/);
-    expect(text()).not.toMatch(/No published exit diameter/);
+    expect(text()).not.toContain('No usable exit diameter');
   });
 });

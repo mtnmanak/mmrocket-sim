@@ -2493,10 +2493,10 @@ export function buildNozzleDb({
           return `The ${DMS_EXITS_READ_BACK_2026_09_13} DMS rows that carried an EXIT on 2026-09-13 were read back `
             + `from their own PDFs that day by readers other than the code that built them, and each of those exits `
             + `was then attacked by a second reader told to refute it. NONE was refuted. (There are ${dmsRows.length} `
-            + `DMS rows now, ${withExit} with an exit: `
+            + `DMS rows in the published-source baseline, ${withExit} with an exit: `
             + (since >= 0 ? `the ${since} added since were not part of that pass` : `${-since} fewer than that pass read back`)
             + `, and the rest publish no exit.) These are the differences between what the drawings show and what `
-            + `this file publishes, kept as a comparison — a drawing callout is an unlabelled number and is never an `
+            + `the published-source baseline records, kept as a comparison — a drawing callout is an unlabelled number and is never an `
             + `input here.`;
         })(),
         rows: observations,
