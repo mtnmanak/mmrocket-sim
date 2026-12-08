@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadNozzleDb, nozzleDbRevision, nozzleForMotorId, nozzleForMountedEx, publishedExitSync, resetNozzleDbCache, subscribeNozzleDb } from './nozzleDb.js';
 import { addExMotors, deleteExMotor, exToMotorSpec, parseEng } from './exMotors.js';
 import nozzles from '../data/nozzles.json';
+import { nozzleData } from './nozzleData.js';
 
 it('J23N r5 live EX entry wins over every mounted snapshot, even when it has no exit', () => {
   const ex = { ...parseEng('G100 18 70 5 0.01 0.025 Home\n0 0\n0.1 100\n1 0\n')[0]!, exitDiameterM: 0.008 };
@@ -31,6 +32,24 @@ it.each([NaN, Infinity, -0.01, 0, 0.001, 10])('J23N r5 refuses deleted-library m
  */
 describe('the published nozzle lookup', () => {
   beforeEach(resetNozzleDbCache);
+
+  it('keeps the exit source for both measured and published catalogue rows', async () => {
+    const published = nozzles.motors.find(m => m.motorId && m.exitDiameterM && m.exitSource !== 'measured')!;
+    type MotorRow = (typeof nozzles.motors)[number];
+    // The measured row has its own shape, absent from the checked-in JSON.
+    const measured = { motorId: 'fixture-measured', designation: 'Fixture motor', manufacturer: 'Loki',
+      exitSource: 'measured', exitDiameterM: 0.02, exitConfidence: 'high' } as MotorRow;
+    const chunk = await nozzleData.load();
+    const load = vi.spyOn(nozzleData, 'load').mockResolvedValue({
+      ...chunk, default: { ...nozzles, motors: [published, measured] },
+    });
+    try {
+      expect(await nozzleForMotorId(measured.motorId)).toMatchObject({ exitSource: 'measured', exitDiameterM: 0.02 });
+      expect(await nozzleForMotorId(published.motorId)).toMatchObject({ exitSource: published.exitSource });
+    } finally {
+      load.mockRestore();
+    }
+  });
 
   it('J23-N distinguishes pending from absent exits and announces readiness', async () => {
     const row = nozzles.motors.find(m => m.motorId && m.exitDiameterM)!;

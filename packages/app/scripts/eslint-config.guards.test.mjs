@@ -78,7 +78,8 @@ it('protocol scripts have service-worker globals and still refuse DOM and Node g
   expect(result.messages.map(message => message.message)).toEqual([
     "'window' is not defined.", "'process' is not defined.",
   ]);
-});
+  // Cold ESLint config initialization exceeded the default timeout under full-suite load.
+}, 30_000);
 
 describe('eslint.config.mjs — app accessibility guards', () => {
   const deferred = [
@@ -101,7 +102,6 @@ describe('eslint.config.mjs — app accessibility guards', () => {
     }
     const engine = await rulesFor('packages/engine/src/index.ts', enabled);
     expect(enabled.map((name) => engine[name])).toEqual(enabled.map(() => 'off'));
-    // First ESLint config load in the file: 0.3-2.5 s alone, ~11 s under full-suite load (2026-10-08).
   }, 30_000);
 
   it('rejects missing associations, alt text and invalid ARIA while accepting real labels and NumField', async () => {

@@ -30,6 +30,54 @@ const hasPyMuPDF = pythonProbe.status === 0;
 // A stub `python` (the Windows Store alias, an unconfigured pyenv shim) starts and exits non-zero: probe that it RUNS.
 const hasPython = hasPyMuPDF || spawnSync(python, ['-c', 'pass'], { stdio: 'ignore' }).status === 0;
 
+it.runIf(hasPyMuPDF)('counts only reviewed older certification scans and refuses changed or missing scans', { timeout: 60_000 }, () => {
+  const probe = spawnSync(python, ['-B', '-c', `
+import hashlib, os, runpy, sys, tempfile
+from pathlib import Path
+import pymupdf
+
+sys.path.insert(0, os.getcwd())
+extractor = runpy.run_path('extract-aerotech-certified.py')
+read_all = extractor['read_all']
+read_all.__globals__.update(TRANSCRIBED={}, download_urls=lambda _: {})
+with tempfile.TemporaryDirectory() as source:
+    path = Path(source) / 'Cert Docs' / 'TRA' / 'Unknown.pdf'
+    path.parent.mkdir(parents=True)
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.draw_rect(pymupdf.Rect(10, 10, 100, 100))
+        doc.save(str(path))
+
+    def refused(message):
+        try:
+            read_all(source)
+        except SystemExit as err:
+            assert message in str(err), str(err)
+        else:
+            raise AssertionError('Expected rejection: ' + message)
+
+    refused('unreviewed image-only')
+    path.rename(path.with_suffix('.bak'))
+    footer = path.with_name('Searchable-footer.pdf')
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.draw_rect(pymupdf.Rect(10, 10, 100, 100))
+        page.insert_text((50, 780), 'Tripoli Motor Testing archive footer')
+        doc.save(str(footer))
+    refused('Searchable-footer.pdf: unreviewed')
+    footer.unlink()
+    path.with_suffix('.bak').rename(path)
+    reviewed = {'Unknown.pdf': hashlib.sha256(path.read_bytes()).hexdigest()}
+    read_all.__globals__['OLDER_SCAN_HASHES'] = reviewed
+    assert read_all(source)['olderForms'] == {'withText': 0, 'scans': 1}
+    reviewed['Unknown.pdf'] = '0' * 64
+    refused('source hash changed')
+    path.unlink()
+    refused('reviewed older scans are missing')
+`], { cwd: here, encoding: 'utf8' });
+  expect(probe.status, probe.stderr).toBe(0);
+});
+
 it.skipIf(!hasPython)('resolves Python references in env/profile/docs order, rejecting foreign profiles and files', () => {
   const scratch = mkdtempSync(join(tmpdir(), 'python-references-'));
   try {
@@ -167,7 +215,8 @@ function run(letters, changedScan = false) {
   writeFileSync(join(dir, 'Cert Docs', 'Download-CertDocs.ps1'), `$Drawings = @(\n${entries.join('\n')}\n)\n`);
   const out = join(dir, 'out.json');
   // Synthetic scans stand in for reviewed bytes. Keep the production hash manifest immutable.
-  const driver = `import importlib.util, hashlib, os, sys\nsys.path.insert(0, os.path.dirname(sys.argv[1]))\nspec = importlib.util.spec_from_file_location('certified', sys.argv[1])\nm = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(m)\nroot = os.path.join(sys.argv[2], 'Cert Docs', 'TRA')\nm.TRANSCRIBED_HASHES = {p: hashlib.sha256(open(os.path.join(root, p), 'rb').read()).hexdigest() for p in m.TRANSCRIBED}\nif sys.argv[4] == 'changed':\n    p = os.path.join(root, next(iter(m.TRANSCRIBED)))\n    with open(p, 'ab') as f: f.write(b'\\n% revised scan bytes\\n')\nsys.argv = [sys.argv[1], '--source', sys.argv[2], '--out', sys.argv[3]]\nsys.exit(m.main(sys.argv[1:]))\n`;
+  const driver = `import importlib.util, hashlib, os, sys\nsys.path.insert(0, os.path.dirname(sys.argv[1]))\nspec = importlib.util.spec_from_file_location('certified', sys.argv[1])\nm = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(m)\nroot = os.path.join(sys.argv[2], 'Cert Docs', 'TRA')\nm.OLDER_SCAN_HASHES = {}
+m.TRANSCRIBED_HASHES = {p: hashlib.sha256(open(os.path.join(root, p), 'rb').read()).hexdigest() for p in m.TRANSCRIBED}\nif sys.argv[4] == 'changed':\n    p = os.path.join(root, next(iter(m.TRANSCRIBED)))\n    with open(p, 'ab') as f: f.write(b'\\n% revised scan bytes\\n')\nsys.argv = [sys.argv[1], '--source', sys.argv[2], '--out', sys.argv[3]]\nsys.exit(m.main(sys.argv[1:]))\n`;
   const res = spawnSync(python, ['-c', driver, extractor, dir, out, changedScan ? 'changed' : 'same'], { encoding: 'utf8' });
   return { ...res, json: existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : null };
 }
@@ -213,11 +262,17 @@ describe.skipIf(!hasPyMuPDF)('extract-aerotech-certified.py reads a letter by po
     expect(missing.stdout + missing.stderr).toMatch(/Test\/X99T\.pdf: no "Max Impulse" row/);
   });
 
-  it('passes over the older forms, which have no "Manufacturer\'s Designation" row', () => {
-    const older = letter({ "Manufacturer's Designation": null });
+  it('identifies an older form by the labels in its table', () => {
+    const older = [
+      [[72, 'Tripoli Motor Testing']],
+      [[72, 'Motor Manufacture:'], [288, 'AeroTech']],
+      [[72, 'Motor Designation:'], [288, 'X99T']],
+      [[72, 'TMT Metric Designation'], [288, '100 X99']],
+    ];
     const { status, stderr, json } = run({ 'Test/X99T.pdf': older });
     expect(status, stderr).toBe(0);
     expect(json.rows.some((r) => r.file === 'Test/X99T.pdf')).toBe(false);
+    expect(json.olderForms.withText).toBe(1);
   });
 
   it('refuses a transcription for a letter that now has a text layer: it must be read', () => {

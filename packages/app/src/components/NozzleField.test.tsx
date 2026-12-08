@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { NozzleField } from './NozzleField.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
-import { nozzleForMotorId } from '../services/nozzleDb.js';
+import { nozzleForMotorId, type NozzleEntry } from '../services/nozzleDb.js';
 import { addExMotors, getExMotor } from '../services/exMotors.js';
 import { MOTOR_DB } from '../services/motorDb.js';
 
@@ -167,6 +167,7 @@ const render = async (over: {
   unlitMotors?: { motorId: string; count: number }[];
   motorIds?: string[];
   motorLabel?: string | null;
+  nozzleFor?: typeof nozzleForMotorId;
   clearedFor?: { previousLabel: string; previousM: number } | null;
 } = {}) => {
   // `motorIds` is kept as a convenience for the single-motor cases: the field
@@ -185,6 +186,7 @@ const render = async (over: {
           motors={motors}
           unlitMotors={over.unlitMotors}
           motorLabel={over.motorLabel ?? 'D13-10'}
+          nozzleFor={over.nozzleFor}
           clearedFor={over.clearedFor ?? null}
           onCommit={(m) => { committed.push(m); }}
         />
@@ -195,6 +197,40 @@ const render = async (over: {
 };
 
 const text = () => host.textContent ?? '';
+
+it('credits measurements in nozzle provenance, comparisons and clustered exits', async () => {
+  const fixtureId = 'fixture-measured';
+  const publishedId = 'fixture-published';
+  const motorLabel = 'Fixture motor';
+  const entries = new Map<string, NozzleEntry>([
+    [fixtureId, { motorId: fixtureId, designation: motorLabel, manufacturer: 'Loki', drawings: [],
+      exitSource: 'measured', exitDiameterM: 0.02, confidence: 'high' }],
+    [publishedId, { motorId: publishedId, designation: 'Fixture published motor', manufacturer: 'AeroTech',
+      drawings: ['Fixture published drawing.pdf'], exitSource: 'assembly-description', exitDiameterM: 0.01, confidence: 'high' }],
+  ]);
+  const nozzleFor: typeof nozzleForMotorId = async id => id ? entries.get(id) ?? null : null;
+  const single = { motorIds: [fixtureId], motorLabel, nozzleFor };
+  await render(single);
+  expect(host.querySelector('[data-nozzle="published"]')?.textContent)
+    .toContain('a measurement of the nozzle itself for Fixture motor, not a published figure');
+  expect(text()).not.toContain('Loki’s published figure');
+
+  await render({ ...single, exitDiameterM: 0.01 });
+  const comparison = host.querySelector('[data-nozzle="disagrees"]');
+  expect(comparison?.textContent).toContain('a measurement of the nozzle says 20 mm');
+  expect(comparison?.textContent).not.toMatch(/Loki|published/);
+  const accept = comparison?.querySelector('button');
+  expect(accept?.textContent).toMatch(/^Use measured 20 mm\b/);
+  act(() => accept!.click());
+  expect(committed).toEqual([null]);
+
+  await render({ nozzleFor, motors: [{ motorId: fixtureId, count: 2 }] });
+  expect(host.querySelector('[data-nozzle="published"]')?.textContent).toContain('equivalent exit from the motor sources');
+  await render({ nozzleFor, motors: [{ motorId: publishedId, count: 1 }, { motorId: fixtureId, count: 1 }] });
+  expect(host.querySelector('[data-nozzle="published"]')?.textContent).toContain('equivalent exit from the motor sources');
+  expect(host.querySelector('[data-nozzle="sources"] li:first-child')?.textContent).toContain('Fixture published drawing.pdf');
+  expect(host.querySelector('[data-nozzle="sources"] li:last-child')?.textContent).toContain('nozzle measurement');
+});
 
 describe('NozzleField — a blank field flies automatically without a stored fill', () => {
   it('commits nothing and shows automatic provenance when the field is empty', async () => {

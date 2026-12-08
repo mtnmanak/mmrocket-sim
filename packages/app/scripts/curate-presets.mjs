@@ -301,7 +301,10 @@ const matches = (p, c) => {
  */
 export function planCurations(rows, curations = CURATIONS) {
   const plan = [];
-  for (const c of curations) {
+  // Read backwards so a superseded rename can recognize the later rule's
+  // already-applied row. Restore rule order before checking or applying edits.
+  const appliedRenames = new Map();
+  for (const c of curations.toReversed()) {
     // Numerical corrections stay in apply-preset-corrections. `describe`
     // addresses a label inside a duplicate group without touching its numbers.
     if (!['drop', 'rename', 'describe'].includes(c.action)) {
@@ -331,6 +334,13 @@ export function planCurations(rows, curations = CURATIONS) {
           });
           continue;
         }
+        if (!appliedRenames.has(c.key)) appliedRenames.set(c.key, new Set());
+        appliedRenames.get(c.key).add(done);
+        plan.push({ c, status: 'already' });
+        continue;
+      }
+      const laterRows = [...appliedRenames.get(c.key) ?? []].filter((p) => matches(p, c));
+      if (hits.length === 0 && laterRows.length === 1) {
         plan.push({ c, status: 'already' });
         continue;
       }
@@ -369,23 +379,33 @@ export function planCurations(rows, curations = CURATIONS) {
         continue;
       }
     }
-    if (c.action === 'rename') {
-      // A rename must land on a FREE number. 'Quest' → PNC35N landed on the
-      // desktop PNC35N and left two different nose cones under one key (audit
-      // 2026-09-22); fusing parts that way is exactly what the preset pipeline's
-      // dedupe exists to prevent, so it is an error here, never a silent merge.
-      const target = presetKey({ ...hits[0].p, partNo: c.to });
-      const taken = rows.find((p, i) => i !== hits[0].i && presetKey(p) === target);
-      if (taken) {
-        plan.push({
-          c, status: 'error',
-          detail: `the target ${c.to} is already taken by "${taken.description}" `
-            + `(${taken.source ?? 'no source'}) — drop one of the two instead of renaming`,
-        });
-        continue;
-      }
-    }
     plan.push({ c, status: 'todo', index: hits[0].i });
+  }
+  plan.reverse();
+
+  // Apply uses the last rename for each surviving row, so only that target
+  // can collide. Check it against the existing rows and other final targets.
+  const finalRenames = new Map();
+  const drops = new Set();
+  for (const entry of plan) {
+    if (entry.status !== 'todo') continue;
+    if (entry.c.action === 'rename') finalRenames.set(entry.index, entry);
+    if (entry.c.action === 'drop') drops.add(entry.index);
+  }
+  const reserved = new Map();
+  for (const entry of plan) {
+    const { c, index } = entry;
+    if (finalRenames.get(index) !== entry || drops.has(index)) continue;
+    const row = rows[index];
+    const target = presetKey({ ...row, partNo: c.to });
+    const taken = rows.find((p, i) => i !== index && presetKey(p) === target) ?? reserved.get(target);
+    if (taken) {
+      entry.status = 'error';
+      entry.detail = `the target ${c.to} is already taken by "${taken.description}" `
+        + `(${taken.source ?? 'no source'}) — drop one of the two instead of renaming`;
+    } else {
+      reserved.set(target, row);
+    }
   }
   return plan;
 }

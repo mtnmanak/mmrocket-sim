@@ -19,6 +19,6 @@ export function nozzleExportNotes(tree: RocketTree, format: '.rkt' | '.CDX1', ex
     if (format === '.CDX1' && s.type !== 'parallelstage') return [];
     return [`${name}: ${format} cannot preserve `
       + `${d === 0 ? 'the explicit nozzle OFF setting' : 'this nozzle exit diameter'}. `
-      + 'Keep an .ork copy. Reopening flies the published exit for the loaded motor when the field is blank.'];
+      + 'Keep an .ork copy. With the field blank, reopening uses automatic nozzle lookup.'];
   });
 }

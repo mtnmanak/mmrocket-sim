@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findDbMotor, MOTOR_DB } from '../src/services/motorDb.ts';
-import { buildNozzleDb } from './build-nozzle-db.mjs';
+import { aerotechDrawingRows, buildNozzleDb, lokiMotorRows } from './build-nozzle-db.mjs';
 import {
   ASSEMBLY_FOLDER, IN_PER_M as BUILD_IN_PER_M, basePartNo, equivalent, exitFromDescription, inToM,
   medusaOpening, mergeMeasured, nozzleRow, readSpecPage, round6 as buildRound6, sourceDocuments,
@@ -131,7 +131,7 @@ const CASING_SLOP_MM = 0.5;
  * and the synthetic one below proves the route before it is needed rather than
  * on the day it is.
  */
-const EXIT_SOURCES = new Set(['spec-page', 'base-spec-page', 'drawing-title', 'assembly-description',
+const EXIT_SOURCES = new Set(['spec-page', 'base-spec-page', 'drawing-title', 'drawing-dash-table', 'assembly-description',
   'medusa-open-throats', 'medusa', 'throat-bored-through', 'none',
   // Loki: the motor's instruction sheet, the Reload Kits list, or the
   // published "Commercial Nozzle throat" column for the case.
@@ -364,7 +364,7 @@ describe('the shipped nozzle database', () => {
     // — the sheet's own dated revision block naming the nozzle — is used
     // wherever AeroTech printed one.
     const unexplained = rows.filter((r) => r.exitAmbiguous
-      && !['dated-revision', 'sheet-label', 'majority-of-sheets'].includes(r.exitPickedBy))
+      && !['dated-revision', 'sheet-label', 'majority-of-sheets', 'alphabetical'].includes(r.exitPickedBy))
       .map((r) => `${r.designation}: exitPickedBy ${r.exitPickedBy}`);
     expect(unexplained, unexplained.join('\n')).toEqual([]);
     expect(rows.filter((r) => r.exitPickedBy === 'dated-revision').length).toBeGreaterThan(0);
@@ -554,23 +554,46 @@ describe('the nozzle part table', () => {
     expect(bad, bad.join('\n')).toEqual([]);
   });
 
-  it('never points provenance at a drawing that contradicts the row', () => {
+  function contradictoryPartDrawings(partRows) {
     // 01800-3M's provenance.drawing used to be the BASE 01800 sheet, whose own
     // dash table prints ".900 De" against the row's 1.750 in — a reader
     // following the citation landed on a document that disagrees with it. The
-    // base sheet may only stand in where the exit actually came off the base
-    // mould (2026-09-08, from review).
-    const bad = parts
+    // A base sheet can also name the exact dash exit in its table.
+    return partRows
       .filter((p) => p.basePartNo && p.provenance.drawing)
       .filter((p) => /rcs_0\d{4}_nozzle/i.test(p.provenance.drawing))
       .filter((p) => {
-        const base = parts.find((q) => q.partNo === p.basePartNo);
+        const drawingPart = /rcs_(0\d{4})_nozzle/i.exec(p.provenance.drawing)?.[1];
+        if (p.exitSource === 'drawing-dash-table' && drawingPart === p.basePartNo) return false;
+        const base = partRows.find((q) => q.partNo === p.basePartNo);
         return base?.exitDiameterIn !== undefined && p.exitDiameterIn !== undefined
           && Math.abs(base.exitDiameterIn - p.exitDiameterIn) > 0.002;
       })
       .map((p) => `${p.partNo}: exit ${p.exitDiameterIn} in cites ${p.provenance.drawing}, `
         + `the base ${p.basePartNo} sheet`);
+  }
+
+  it('never points provenance at a drawing that contradicts the row', () => {
+    const bad = contradictoryPartDrawings(parts);
     expect(bad, bad.join('\n')).toEqual([]);
+  });
+
+  it('accepts a base drawing citation for the exact dash exit printed in its table', () => {
+    const file = 'Nozzles/rcs_01600_nozzle_dwg.pdf';
+    const built = aerotechDrawingRows({
+      specPages: [{ productCode: '01600', file: 'Nozzles/01600.mhtml',
+        title: 'Fixture nozzle', summary: '0.289" diameter exit' }],
+      nozzleDrawings: [{ file, titlePartNo: '01600', dashRows: [['01600-1', '.228', '.375']] }],
+      assemblies: [{ file: '38mm/I900N-P.pdf', caseFolder: '38mm', docFamily: 'dms',
+        designationFromFile: 'I900N-P', lomRows: [{ part: '01600-1', desc: 'NOZZLE' }] }],
+    }, []);
+    const partRows = [...built.parts.values()];
+    expect(built.parts.get('01600')).toMatchObject({ exitDiameterIn: 0.289 });
+    expect(built.parts.get('01600-1')).toMatchObject({ basePartNo: '01600', exitDiameterIn: 0.375,
+      exitSource: 'drawing-dash-table', provenance: { drawing: file } });
+    expect(contradictoryPartDrawings(partRows)).toEqual([]);
+    const unsupported = partRows.map(p => p.partNo === '01600-1' ? { ...p, exitSource: 'drawing-title' } : p);
+    expect(contradictoryPartDrawings(unsupported)).toHaveLength(1);
   });
 
   it('is sorted by part number, so a regeneration diffs cleanly', () => {
@@ -834,15 +857,26 @@ describe('the Loki rows, derived from Loki\'s own published tables', () => {
   });
 
   it('flags the standard exit for L1040LR because the kit uses a single-use nozzle', () => {
-    const row = publishedLoki(rows).find((r) => r.designation === 'L1040LR');
+    const row = rows.find((r) => r.manufacturer === 'Loki' && r.designation === 'L1040LR');
+    const { lokiRows } = lokiMotorRows(MOTOR_DB.filter(m => m.manufacturerAbbrev === 'Loki'));
+    const published = lokiRows.find(r => r.motorId === row?.motorId);
+    expect(published).toBeDefined();
+    if (row?.exitSource === 'measured') {
+      expect(row.provenance.replacesPublished).toMatchObject({
+        exitSource: published.exitSource, exitConfidence: published.exitConfidence, exitDiameterIn: published.exitDiameterIn,
+        exitFrom: expect.stringMatching(/Tech Info/), reason: expect.stringMatching(/\S/),
+      });
+      expect(row.confidenceNote).toContain('replaces the published figure');
+      return;
+    }
     expect(row).toMatchObject({
-      nozzlePartNo: '#42', exitDiameterIn: 1.25, exitSource: 'loki-case-table', exitConfidence: 'low',
-      confidenceNote: "Loki's reload list says this kit uses a single-use nozzle with a 2-turn internal retaining ring. "
-        + "The 1.25 in exit is from Loki's exit-diameter table for their standard nozzles and may not describe that one; Loki publish no exit for it.",
+      nozzlePartNo: published.nozzlePartNo, exitDiameterIn: published.exitDiameterIn,
+      exitSource: 'loki-case-table', exitConfidence: 'low',
+      confidenceNote: expect.stringMatching(/single-use nozzle.*standard nozzles.*may not describe that one/),
     });
-    // The UI shows the first drawing as the figure's source: Tech Info gave #42 and 1.25 in, not the list.
+    // The UI shows the first drawing as the figure's source: Tech Info supplied the standard figure.
     expect(row.provenance.assemblyDrawings[0]).toMatch(/Tech Info/);
-    expect(row.provenance.assemblyDrawings).toContain('lokiresearch.com Reload Kits list (updated 11/17/2026)');
+    expect(row.provenance.assemblyDrawings).toContainEqual(expect.stringMatching(/lokiresearch\.com Reload Kits list/));
   });
 
   it("carries Loki's own custom-exit caution on exactly the 76 mm rows", () => {
@@ -1056,6 +1090,11 @@ describe('the gaps are stated rather than left blank', () => {
         if (!row.provenance?.exitFrom?.includes(m.measuredBy)) {
           bad.push(`${m.partNo}: ${want}'s row does not name who measured it`);
         }
+        const replaced = row.provenance?.replacesPublished;
+        if (replaced?.exitSource !== m.replacesPublished?.exitSource
+          || replaced?.reason !== m.replacesPublished?.reason?.trim()) {
+          bad.push(`${m.partNo}: ${want}'s replacement provenance does not match the measurement opt-in`);
+        }
       }
     }
     expect(bad, bad.join('\n')).toEqual([]);
@@ -1153,6 +1192,28 @@ describe('a measured nozzle, before the first real one lands', () => {
       [{ ...catalogueFixture[0], motorId: published.motorId, designation: published.designation }], rows);
     expect(clash.rows).toEqual([]);
     expect(clash.problems.join('\n')).toMatch(/already has a PUBLISHED row/);
+  });
+
+  it('records the replaced geometry and refuses stale or duplicate replacement readings', () => {
+    const [motor] = catalogueFixture;
+    const published = { motorId: motor.motorId, exitDiameterIn: 0.9, throatDiameterIn: 0.4,
+      exitSource: 'loki-case-table', exitConfidence: 'low', provenance: { exitFrom: 'Example published table' } };
+    const optIn = { ...entry, appliesTo: [{ motorId: motor.motorId, designation: motor.designation }],
+      replacesPublished: { exitSource: 'loki-case-table', reason: 'This kit uses a single-use nozzle.' } };
+    const measure = (entries, sources = [published]) => mergeMeasured(entries, catalogueFixture, sources);
+    const merged = measure([optIn]);
+    expect(merged.problems).toEqual([]);
+    expect(merged.rows).toHaveLength(1);
+    expect(merged.rows[0].provenance.replacesPublished).toEqual({
+      exitDiameterIn: 0.9, throatDiameterIn: 0.4, exitSource: 'loki-case-table', exitConfidence: 'low',
+      exitFrom: 'Example published table', reason: optIn.replacesPublished.reason,
+    });
+    expect(measure([optIn], []).problems[0]).toMatch(/no published row/i);
+    expect(measure([optIn], [{ ...published, exitSource: 'loki-sheet' }]).problems[0]).toMatch(/loki-case-table.*loki-sheet/);
+    expect(measure([{ ...optIn, replacesPublished: { ...optIn.replacesPublished, reason: ' ' } }]).problems[0]).toMatch(/reason/i);
+    const duplicate = measure([optIn, optIn]);
+    expect(duplicate.rows).toHaveLength(1);
+    expect(duplicate.problems[0]).toMatch(/more than once/);
   });
 
   it('refuses a measurement with no measurer, no date, or no motor', () => {

@@ -214,11 +214,9 @@ export const basePartNo = (p) => p.replace(/-[\w()]+$/, '');
  *
  * THREE RULES, all deliberate:
  *
- *  1. A measurement fills a motor that has NO row. It never overwrites a
- *     published one. If it names a motor already covered, it is a PROBLEM and
- *     the build fails rather than silently preferring one source over the
- *     other — that is a decision a person should make in the open, not a
- *     precedence rule hidden in a script.
+ *  1. A measurement fills a motor that has no row by default. To replace
+ *     published data, `replacesPublished` must name the current exit source
+ *     and give a reason. The measured row keeps the superseded figures.
  *  2. Provenance is mandatory, exactly as it is for a published row: who
  *     measured it and when. A measured number with no measurer is
  *     indistinguishable, downstream, from one read off a drawing.
@@ -246,6 +244,7 @@ export const basePartNo = (p) => p.replace(/-[\w()]+$/, '');
 export function mergeMeasured(measured, catalogueMotors, publishedRows) {
   const rows = [];
   const problems = [];
+  const measuredIds = new Set();
   for (const mn of measured) {
     if (!(mn.exitDiameterIn > 0)) { problems.push(`${mn.partNo}: no usable exitDiameterIn`); continue; }
     if (!mn.measuredBy || !mn.measuredOn) { problems.push(`${mn.partNo}: measurements need measuredBy and measuredOn`); continue; }
@@ -269,13 +268,39 @@ export function mergeMeasured(measured, catalogueMotors, publishedRows) {
         problems.push(`${mn.partNo}: ${want.motorId} is ${m.designation} in the catalogue, not ${want.designation} — check the id`);
         continue;
       }
-      if (publishedRows.some((r) => r.motorId === m.motorId)) {
+      const published = publishedRows.find((r) => r.motorId === m.motorId);
+      const override = mn.replacesPublished;
+      if (published && override === undefined) {
         problems.push(`${mn.partNo}: ${m.designation} already has a PUBLISHED row — a measurement must not `
           + 'silently replace one. Decide which source wins and say so here.');
         continue;
       }
+      if (override !== undefined) {
+        const prefix = `${mn.partNo}: ${m.designation} replacesPublished`;
+        if (!published) {
+          problems.push(`${prefix} names a motor with no published row`);
+          continue;
+        }
+        if (typeof override?.exitSource !== 'string' || override.exitSource !== published.exitSource) {
+          problems.push(`${prefix} names exitSource ${JSON.stringify(override?.exitSource)}, but the published row uses ${published.exitSource}`);
+          continue;
+        }
+        if (typeof override.reason !== 'string' || !override.reason.trim()) {
+          problems.push(`${prefix} needs a nonempty reason`);
+          continue;
+        }
+      }
+      if (measuredIds.has(m.motorId)) {
+        problems.push(`${mn.partNo}: ${m.designation} is named in measured entries more than once`);
+        continue;
+      }
+      measuredIds.add(m.motorId);
       const exitIn = mn.exitDiameterIn;
       const throatIn = mn.throatDiameterIn;
+      const measuredNote = `Measured from the hardware by ${mn.measuredBy} on ${mn.measuredOn}`;
+      const replacementNote = published?.exitDiameterIn == null
+        ? 'supplies the exit diameter missing from the published row'
+        : 'replaces the published figure';
       rows.push({
         motorId: m.motorId,
         manufacturer: m.manufacturerAbbrev,
@@ -292,14 +317,25 @@ export function mergeMeasured(measured, catalogueMotors, publishedRows) {
           : {}),
         exitSource: 'measured',
         exitConfidence: 'high',
-        confidenceNote: `Measured from the hardware by ${mn.measuredBy} on ${mn.measuredOn}, because `
-          + `${mn.manufacturer} publish no figure for this motor. Not a published number.`,
+        confidenceNote: published
+          ? `${measuredNote}. This measurement on the part in hand ${replacementNote}. ${override.reason.trim()}`
+          : `${measuredNote}, because ${mn.manufacturer} publish no figure for this motor. Not a published number.`,
         provenance: {
           lomDescription: `${mn.partNo} — measured exit ${exitIn} in`
             + (throatIn > 0 ? `, throat ${throatIn} in` : ''),
           matchedVia: m.designation,
           exitFrom: `Measured: ${mn.measuredBy}, ${mn.measuredOn}`,
           assemblyDrawings: [`Measured from the hardware (${mn.measuredBy}, ${mn.measuredOn})`],
+          ...(published ? {
+            replacesPublished: {
+              ...(published.exitDiameterIn !== undefined ? { exitDiameterIn: published.exitDiameterIn } : {}),
+              ...(published.throatDiameterIn !== undefined ? { throatDiameterIn: published.throatDiameterIn } : {}),
+              exitSource: published.exitSource,
+              exitConfidence: published.exitConfidence,
+              ...(published.provenance?.exitFrom ? { exitFrom: published.provenance.exitFrom } : {}),
+              reason: override.reason.trim(),
+            },
+          } : {}),
         },
       });
     }
