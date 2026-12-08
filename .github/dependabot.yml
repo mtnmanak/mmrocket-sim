@@ -46,6 +46,7 @@
 # is a subset check and stays green when happy-dom gets closer to Chrome.
 #
 # Bump the Wrangler pins in deploy.yml, api-deploy.yml and packages/api together by hand.
+# Bump actionlint's version and SHA-256 in deploy.yml by hand (download the release's checksums file and check GitHub's asset digest).
 
 version: 2
 updates:
