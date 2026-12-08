@@ -143,7 +143,7 @@ export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMou
   if (targetIds.length > 1) {
     const ring = batchRingSplits(tree, mounts.filter(m => targetIds.includes(m.id)));
     mixedUnavailable = ring.halves ? null
-      : `Mixed batches (2+2, 3+3) need four or six single inner tubes evenly spaced on one ring, with matching bores and a shared body tube or inner tube as parent.`;
+      : `Mixed batches (2+2, 3+3) need four or six single inner tubes evenly spaced on one ring, with matching bores and a shared body tube, inner tube or tube coupler as parent.`;
     if (mixedUnavailable && canSplitLayout && childMounts.length === 0) {
       const half = clusterCount(layout) / 2;
       mixedUnavailable += ` Untick Use all ${matchingMounts.length} matching mounts for mixed ${half}+${half} on ${nameOf(selected.id)}.`;

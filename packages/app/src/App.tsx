@@ -108,7 +108,7 @@ import { CHUNK_LOAD_GUIDANCE } from './services/lazyLoadFailure.js';
 import { PanelBoundary } from './components/PanelBoundary.js';
 import { designationForMotorIdentity, motorTooltip, restoreConfigLabels, restoreMotorLabels } from './services/motorLabels.js';
 import { recordedPrimaryMountId } from './services/batchLoadout.js';
-import { MOTOR_DB_DATE, getCatalogue, getCatalogueOverlay, subscribeCatalogue, type CatalogueOverlay, classLabel, diameterClass } from './services/motorDb.js';
+import { MOTOR_DB_DATE, getCatalogue, getCatalogueOverlay, subscribeCatalogue, type CatalogueChange, classLabel, diameterClass } from './services/motorDb.js';
 import { useCatalogue } from './components/useCatalogue.js';
 import { loadCatalogueMotor, matchImportedMotor } from './services/motorMatch.js';
 import { changedMotorsInDesign, designChangeLine, restoreCatalogueOverlay } from './services/catalogueOverlay.js';
@@ -359,6 +359,12 @@ function withFileNoteGroup(note: FileNote | null, group: NoteGroup): FileNote {
 function motorWaitsForExportNozzle(motor: MountMotor): boolean {
   const id = motor.meta.motorId;
   return !!id && !id.startsWith('ex:') && publishedExitSync(id) === undefined;
+}
+
+/** A loaded catalogue curve and mass vector survive delay edits and configuration copies. */
+function catalogueMotorNoticeKey(spec: MotorSpec, meta: MotorMeta): string {
+  return JSON.stringify([meta.motorId ?? motorIdentity(meta, spec.designation),
+    spec.times, spec.thrusts, spec.masses, spec.length, spec.diameter, spec.cgX]);
 }
 
 export function App() {
@@ -1379,28 +1385,36 @@ export function App() {
   // says so once, in the message strip; every other automatic result stays
   // silent. The button's own result says it in the motor browser instead, and
   // never arrives here.
-  // Derived, not stored: the notice lasts only while the very motor specs it was about are still
-  // loaded. Picking the motor again, a new design, an open or an import replaces the spec, and a
-  // Discard removes the overlay, so none of them leaves a stale "pick the motor again" behind
-  // (Gemini review of 28 Oct, verified). A label refresh keeps the spec, so it keeps the notice.
-  const [catalogueChange, setCatalogueChange] = useState<{ overlay: CatalogueOverlay; specs: ReadonlySet<MotorSpec> } | null>(null);
-  const loadedForCatalogue = (entries: MountMotor[]) => entries
-    .map((x) => ({ label: x.label, manufacturer: x.meta.manufacturer, motorId: x.meta.motorId }));
+  // Keep the change with the loaded motor data, including on inactive configurations.
+  const [catalogueChanges, setCatalogueChanges] = useState<ReadonlyMap<string, CatalogueChange[]>>(() => new Map());
   useEffect(() => subscribeAutomaticCatalogueResult((overlay) => {
-    const entries = Object.values(mountMotors);
-    if (changedMotorsInDesign(overlay, loadedForCatalogue(entries)).length) {
-      setCatalogueChange({ overlay, specs: new Set(entries.map((x) => x.spec)) });
-    }
-  }), [mountMotors]);
+    if (!overlay.changed.length) return;
+    const entries = [...Object.values(mountMotors), ...savedConfigs.flatMap(config => Object.values(config.motors))];
+    setCatalogueChanges(previous => {
+      const next = new Map<string, CatalogueChange[]>();
+      for (const { spec, label, meta } of entries) {
+        if (!spec || !meta) continue;
+        const key = catalogueMotorNoticeKey(spec, meta);
+        const matching = changedMotorsInDesign(overlay, [{ label, manufacturer: meta.manufacturer, motorId: meta.motorId }]);
+        const changes = matching.length ? matching : previous.get(key);
+        if (changes) next.set(key, changes);
+      }
+      return next;
+    });
+  }), [mountMotors, savedConfigs]);
   const catalogueNotice = useMemo<Notice | null>(() => {
-    if (!catalogueChange) return null;
-    const still = Object.values(mountMotors).filter((x) => catalogueChange.specs.has(x.spec));
-    const mine = changedMotorsInDesign(catalogueChange.overlay, loadedForCatalogue(still));
-    return mine.length ? { id: 'catalogue-changed-motor', severity: 'warn', text: designChangeLine(mine),
-      onDismiss: () => setCatalogueChange(null) } : null;
-  }, [catalogueChange, mountMotors]);
+    if (!catalogueChanges.size) return null;
+    const keys = Object.values(mountMotors).flatMap(({ spec, meta }) => spec && meta ? [catalogueMotorNoticeKey(spec, meta)] : []);
+    const mine = new Map(keys.flatMap(key => catalogueChanges.get(key) ?? []).map(change => [change.motorId, change]));
+    return mine.size ? { id: 'catalogue-changed-motor', severity: 'warn', text: designChangeLine([...mine.values()]),
+      onDismiss: () => setCatalogueChanges(previous => {
+        const remaining = new Map(previous);
+        for (const key of keys) remaining.delete(key);
+        return remaining;
+      }) } : null;
+  }, [catalogueChanges, mountMotors]);
   useEffect(() => subscribeCatalogue(() => {
-    if (!getCatalogueOverlay()) setCatalogueChange(null);
+    if (!getCatalogueOverlay()) setCatalogueChanges(new Map());
   }), []);
 
   const catalogue = useCatalogue();
@@ -1478,6 +1492,7 @@ export function App() {
     const { snapshot: fresh, mark } = newDesign;
     setDesignNotesEpoch(epoch => epoch + 1);
     commitTreeStep(fresh.tree);
+    setCatalogueChanges(new Map());
     setMountMotors({});
     setUnmatchedRefs({});
     setSavedConfigs([]);
@@ -2382,6 +2397,17 @@ export function App() {
     if (keepMountSettings) {
       const old = overrideFor(mountMotorsRef.current, targetMountId);
       plan.fresh = otherMountMotor(plan.fresh, old, plan.droppedRef);
+    } else {
+      // A picker refresh can confirm that the current catalogue still yields
+      // identical flight data. Clear only that data's notice.
+      setCatalogueChanges(previous => {
+        if (!previous.size) return previous;
+        const key = catalogueMotorNoticeKey(spec, meta);
+        if (!previous.has(key)) return previous;
+        const next = new Map(previous);
+        next.delete(key);
+        return next;
+      });
     }
     setMountMotors((prev) => assignMotorRecords(prev, live, targetMountId, plan));
     const { repairedConfig, repairNotice } = plan;
@@ -3572,6 +3598,8 @@ export function App() {
           severity: highestTier(lines) === 'information' ? plan.note.severity : 'warn' };
       }
       retireMotorChoice();
+      // The opened design loads its motors from the current catalogue: the replaced design's notice does not apply.
+      setCatalogueChanges(new Map());
       applyImportPlan(plan, {
         history: { reset: resetHistory },
         setMountMotors, setUnmatchedRefs, setSavedConfigs, setActiveConfigId, setDetachedOverrides, setLaunch, setMeasured,

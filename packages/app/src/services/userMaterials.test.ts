@@ -11,6 +11,12 @@ import {
 } from './userMaterials.js';
 
 const valid: UserMaterial = { kind: 'bulk', name: 'My laminate', density: 1234 };
+it('S7e-7 imports a quoted decimal comma and keeps CSV export locale-independent', () => {
+  const result = importUserMaterialsCsv('kind,name,density,unit\nline,My line,"1,5",kg/m\nline,Ambiguous,"1,500",kg/m\nline,Unquoted,1,5,kg/m', []);
+  expect(result.materials).toEqual([{ kind: 'line', name: 'My line', density: 1.5 }]);
+  expect(result.refused).toBe(2);
+  expect(userMaterialsToCsv(result.materials)).toContain('line,My line,1.5,kg/m');
+});
 it('S3c-g7 names the CSV density column unit even with non-SI preferences', () => {
   const result = importUserMaterialsCsv('kind,name,density,unit\nbulk,My mix,35000,kg/m3\n', [], { ...INITIAL_UNITS, density: 'g/cm³' });
   expect(result.reasons.join(' ')).toContain('30000 kg/m³');
@@ -86,13 +92,18 @@ it('reports blocked reads without stopping the panel', () => {
 });
 describe('materials CSV', () => {
   it.each([
-    ['1,5', /decimal point.*1\.5/],
-    ['0,067', /decimal point.*0\.067/],
-    ['0,008', /decimal point.*0\.008/],
-    [',125', /decimal point.*0\.125/],
-    ['1000,125', /decimal point.*1000\.125/],
-    ['1,0', /decimal point.*1\.0/],
-    ['0,00000001', /decimal point.*0\.00000001/],
+    ['1,5', 1.5],
+    ['0,067', 0.067],
+    ['0,008', 0.008],
+    [',125', 0.125],
+    ['1000,125', 1000.125],
+    ['1,0', 1],
+    ['0,00000001', 0.00000001],
+  ] as const)('imports unambiguous quoted density %s', (density, value) => {
+    const result = importUserMaterialsCsv(`kind,name,density,unit\nbulk,My mix,"${density}",kg/m3`, []);
+    expect(result).toMatchObject({ materials: [{ kind: 'bulk', name: 'My mix', density: value }], added: 1, refused: 0, reasons: [] });
+  });
+  it.each([
     ['1,850', /“1,850” could mean 1\.85 or 1850.*decimal point and no thousands separator/],
     ['-1,5', /density must be a finite number greater than zero/i],
     ['0,0', /density must be a finite number greater than zero/i],

@@ -310,6 +310,18 @@ describe('.rse files with missing mass data', () => {
   const rse = (engAttrs: string, dataPoints: string) =>
     `<engine-database><engine-list><engine ${engAttrs}><data>${dataPoints}</data></engine></engine-list></engine-database>`;
 
+  it('S1c-b11 flies the same manual masses when time zero is not the first XML point', () => {
+    const attrs = 'code="Manual" mfg="Test" dia="29" len="120" initWt="100" propWt="50" auto-calc-mass="0"';
+    const zero = '<eng-data t="0" f="0" m="50"/>';
+    const mid = '<eng-data t="0.5" f="40" m="40"/>';
+    const last = '<eng-data t="1" f="0" m="0"/>';
+    const ordered = exToMotorSpec(parseRse(rse(attrs, zero + mid + last))[0]!, 5);
+    const shuffled = exToMotorSpec(parseRse(rse(attrs, mid + last + zero))[0]!, 5);
+    expect(shuffled.times).toEqual(ordered.times);
+    expect(shuffled.masses).toEqual(ordered.masses);
+    expect(shuffled.masses[1]).toBeCloseTo(0.09, 10);
+  });
+
   it('does not treat an absent m attribute as a zero mass', () => {
     // Number(null) === 0 and 0 is finite, so this used to yield an all-zero
     // mass curve that was PREFERRED over the impulse-proportional fallback —

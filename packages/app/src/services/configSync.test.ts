@@ -516,6 +516,10 @@ const ref = (designation: string): OrkMotorRef => ({
   designation, manufacturer: 'Loki', diameter: 0.075, length: 0.6, delay: 0, digest: `d-${designation}`,
 });
 
+const matchingRef = (designation: string): OrkMotorRef => ({
+  ...ref(designation), manufacturer: 'AT', diameter: motor(designation).spec.diameter, length: motor(designation).spec.length,
+});
+
 const cfg = (id: string, motors: Record<string, MountMotor>, extra: Partial<SavedConfig> = {}): SavedConfig => ({
   id, name: id, isDefault: id === 'A', motors, ...extra,
 });
@@ -789,13 +793,13 @@ describe('assignMotorRecord — how a weighing survives loading a motor', () => 
     // the reference; the card said "Load that motor to use it". Loading it
     // must deliver — before this, the value was deleted and the note told the
     // user to re-weigh with the motor they had just loaded.
-    const ref550 = { ...ref('K550W'), padMassKg: 10.574 };
-    expect(adoptsRefPadMass(ref550, 'K550W')).toBe(10.574);
-    expect(adoptsRefPadMass(ref550, 'k550w')).toBe(10.574);                // findDbMotor's rank-0 rule
-    expect(adoptsRefPadMass(ref550, 'J350W')).toBeUndefined();
-    expect(adoptsRefPadMass(ref('K550W'), 'K550W')).toBeUndefined();     // no value on the reference
-    expect(adoptsRefPadMass({ ...ref('K550W'), padMassKg: 0 }, 'K550W')).toBeUndefined();
-    expect(adoptsRefPadMass(undefined, 'K550W')).toBeUndefined();
+    const ref550 = { ...matchingRef('K550W'), padMassKg: 10.574 };
+    expect(adoptsRefPadMass(ref550, motor('K550W'))).toBe(10.574);
+    expect(adoptsRefPadMass(ref550, motor('k550w'))).toBe(10.574);
+    expect(adoptsRefPadMass(ref550, motor('J350W'))).toBeUndefined();
+    expect(adoptsRefPadMass(matchingRef('K550W'), motor('K550W'))).toBeUndefined(); // no value on the reference
+    expect(adoptsRefPadMass({ ...matchingRef('K550W'), padMassKg: 0 }, motor('K550W'))).toBeUndefined();
+    expect(adoptsRefPadMass(undefined, motor('K550W'))).toBeUndefined();
 
     // Single mount: the value lands on the new record, keyed to that one motor.
     const alone = assignMotorRecord({}, 's-mmt', motor('K550W'), ctx({ droppedRef: ref550 }));
@@ -847,7 +851,7 @@ describe('assignMotorRecord — how a weighing survives loading a motor', () => 
         } as ComponentNode],
       } as ComponentNode],
     };
-    const ref550 = { ...ref('K550W'), padMassKg: 10.574 };
+    const ref550 = { ...matchingRef('K550W'), padMassKg: 10.574 };
     const out = assignMotorRecord({}, 'p-mmt', motor('K550W'),
       ctx({ tree: pods, droppedRef: ref550 }));
     expect(out['p-mmt']!.padMassKg).toBe(10.574);
@@ -859,19 +863,67 @@ describe('assignMotorRecord — how a weighing survives loading a motor', () => 
     const prev: Record<string, MountMotor> = {
       's-mmt': { ...motor('J540R'), padMassKg: 11.158, padMassWeighedWith: key },
     };
-    const out = assignMotorRecord(prev, 'b-mmt', motor('I284W'), ctx({ primaryMountId: 's-mmt' }));
+    const rekey = ctx({ primaryMountId: 's-mmt', droppedRef: matchingRef('I284W') });
+    const out = assignMotorRecord(prev, 'b-mmt', motor('I284W'), rekey);
     expect(out['s-mmt']!.padMassWeighedWith).toBe('[["b-mmt","AeroTech/I284W",2],["s-mmt","AeroTech/J540R",1]]');
     expect(out['s-mmt']!.padMassKg).toBe(11.158);
     expect(out['b-mmt']).toEqual(motor('I284W'));
     // Case-insensitive, as findDbMotor matches.
-    expect(assignMotorRecord(prev, 'b-mmt', motor('i284w'), ctx({ primaryMountId: 's-mmt' }))['s-mmt']!.padMassWeighedWith)
+    expect(assignMotorRecord(prev, 'b-mmt', motor('i284w'), rekey)['s-mmt']!.padMassWeighedWith)
       .toBe('[["b-mmt","AeroTech/i284w",2],["s-mmt","AeroTech/J540R",1]]');
     // A different motor there leaves the sentinel: the line will say the
     // file's motor is not loaded (stale-set 'changed').
-    expect(assignMotorRecord(prev, 'b-mmt', motor('J350W'), ctx({ primaryMountId: 's-mmt' }))['s-mmt']).toBe(prev['s-mmt']);
+    expect(assignMotorRecord(prev, 'b-mmt', motor('J350W'), rekey)['s-mmt']).toBe(prev['s-mmt']);
+    expect(assignMotorRecord(prev, 'b-mmt', motor('I284W'), ctx({ primaryMountId: 's-mmt' }))['s-mmt']).toBe(prev['s-mmt']);
     // A legacy key is never parsed.
     const legacy = { 's-mmt': { ...motor('J540R'), padMassKg: 11.158, padMassWeighedWith: LEGACY_PAD_MASS_KEY } };
-    expect(assignMotorRecord(legacy, 'b-mmt', motor('I284W'), ctx({ primaryMountId: 's-mmt' }))['s-mmt']).toBe(legacy['s-mmt']);
+    expect(assignMotorRecord(legacy, 'b-mmt', motor('I284W'), rekey)['s-mmt']).toBe(legacy['s-mmt']);
+  });
+
+  it.each([
+    { manufacturer: 'Loki' }, { diameter: 0.075 }, { length: 0.6 }, { exMotorId: 'ex:missing' },
+  ])('S7a-5 rejects an unresolved weighing even when a different motor shares its designation (%j)', differences => {
+    const fresh = motor('I284W');
+    const droppedRef = { ...ref('I284W'), manufacturer: 'AeroTech', diameter: fresh.spec.diameter,
+      length: fresh.spec.length, padMassKg: 10.574, ...differences };
+    expect(assignMotorRecord({}, 'b-mmt', fresh, ctx({ droppedRef }))['b-mmt']).toEqual(fresh);
+
+    const key = '[["b-mmt","unmatched:I284W",1],["s-mmt","AeroTech/J540R",1]]';
+    const primary = { ...motor('J540R'), padMassKg: 11.158, padMassWeighedWith: key };
+    expect(assignMotorRecord({ 's-mmt': primary }, 'b-mmt', fresh, ctx({ primaryMountId: 's-mmt', droppedRef }))['s-mmt'])
+      .toBe(primary);
+  });
+
+  it.each([
+    { maker: 'AeroTech', refMaker: 'AeroTech', exRef: '', exPick: undefined },
+    { maker: 'AeroTech', refMaker: 'AeroTech', exRef: '', exPick: '' },
+    { maker: 'Kosdon', refMaker: 'K', exRef: undefined, exPick: undefined },
+    { maker: 'KBA', refMaker: 'K', exRef: undefined, exPick: undefined },
+    { maker: 'Kosdon', refMaker: 'Kosdon by AeroTech', exRef: undefined, exPick: undefined },
+    { maker: 'Kosdon', refMaker: 'Kosdon-by-Aerot', exRef: undefined, exPick: undefined },
+  ])('S7a-5 leaves ambiguous or unreadable identities unmatched (%j)', ({ maker, refMaker, exRef, exPick }) => {
+    const picked = motor('I284W');
+    const fresh = { ...picked, meta: { ...picked.meta, manufacturer: maker, exMotorId: exPick } };
+    const droppedRef = { ...matchingRef('I284W'), manufacturer: refMaker, exMotorId: exRef, padMassKg: 10.574 };
+    const key = '[["b-mmt","unmatched:I284W",1],["s-mmt","AeroTech/J540R",1]]';
+    const primary = { ...motor('J540R'), padMassKg: 11.158, padMassWeighedWith: key };
+    expect.soft(assignMotorRecord({}, 'b-mmt', fresh, ctx({ droppedRef }))['b-mmt']).toEqual(fresh);
+    expect(assignMotorRecord({ 's-mmt': primary }, 'b-mmt', fresh, ctx({ primaryMountId: 's-mmt', droppedRef }))['s-mmt'])
+      .toBe(primary);
+  });
+
+  it.each(['KBA', 'Kosdon'])('W4K post-cap adopts the weighing when the file names the merged-family maker %s exactly', maker => {
+    const picked = motor('I284W');
+    const fresh = { ...picked, meta: { ...picked.meta, manufacturer: maker } };
+    const droppedRef = { ...matchingRef('I284W'), manufacturer: maker, padMassKg: 10.574 };
+    expect(assignMotorRecord({}, 'b-mmt', fresh, ctx({ droppedRef }))['b-mmt']).toHaveProperty('padMassKg', 10.574);
+  });
+
+  it('S7a-5 r2 adopts a weighing with the same usable EX ID', () => {
+    const picked = motor('I284W');
+    const fresh = { ...picked, meta: { ...picked.meta, manufacturer: 'EX', exMotorId: 'ex:fixture' } };
+    const droppedRef = { ...matchingRef('I284W'), exMotorId: 'ex:fixture', padMassKg: 10.574 };
+    expect(assignMotorRecord({}, 'b-mmt', fresh, ctx({ droppedRef }))['b-mmt']).toHaveProperty('padMassKg', 10.574);
   });
 });
 
@@ -1030,7 +1082,7 @@ describe('assignMotorRecord keys an adopted pad mass by the on-screen rule', () 
     const tree = podTree();
     const fresh = motor('J540R');
     const next = assignMotorRecord({}, 'p-mmt', fresh, {
-      tree, primaryMountId: null, droppedRef: { ...ref('J540R'), padMassKg: 2.4 }, remainingRefs: {},
+      tree, primaryMountId: null, droppedRef: { ...matchingRef('J540R'), padMassKg: 2.4 }, remainingRefs: {},
     });
     expect(next['p-mmt']!.padMassKg).toBe(2.4);
     expect(next['p-mmt']!.padMassWeighedWith).toBe(padMassSetKey(tree, next));

@@ -10,6 +10,8 @@ import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
 import type { RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides, MountMotor, SavedConfig } from '../model/design.js';
 import type { OrkMotorRef } from './orkFile.js';
+import { sameMotorManufacturer } from './motorDb.js';
+import { MOTOR_LENGTH_TOLERANCE_MM } from './motorMatch.js';
 import { stableJson } from './dirtyState.js';
 import {
   LEGACY_PAD_MASS_KEY, motorIdentity, motorSetIdentity, parseSetIdentity, rekeyUnmatched,
@@ -299,21 +301,31 @@ export function stripRefPadMass(refs: Record<string, OrkMotorRef>): Record<strin
 
 const sameDesignation = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
+function matchesWeighedMotor(ref: OrkMotorRef, { spec, meta }: MountMotor): boolean {
+  if (!sameDesignation(ref.designation, spec.designation)) return false;
+  if (ref.exMotorId !== undefined || meta.exMotorId !== undefined) {
+    if (!ref.exMotorId?.trim() || ref.exMotorId !== meta.exMotorId) return false;
+  } else if (!meta.manufacturer || !sameMotorManufacturer(ref.manufacturer, meta.manufacturer)) return false;
+  // Compare physical sizes at the catalogue's precision (file sizes are in SI).
+  return ref.diameter > 0 && ref.length > 0
+    && Math.abs(spec.diameter * 1000 - ref.diameter * 1000) <= 0.5
+    && Math.abs(spec.length * 1000 - ref.length * 1000) <= MOTOR_LENGTH_TOLERANCE_MM;
+}
+
 /**
  * The pad mass a file left on an unmatched reference, when the motor now
- * being loaded on that mount IS the reference's motor — designation equal
- * case-insensitively, the findDbMotor rank-0 rule. Undefined otherwise: a
+ * being loaded on that mount matches the file's motor identity. Undefined otherwise: a
  * different motor on that mount cannot inherit a weighing nobody made with
  * it. One rule, used by `assignMotorRecord` to attach and by App to word the
  * note (2026-09-08 review: the card had promised "Load that motor to use it"
  * while assignMotor dropped the value and told the user to re-weigh with the
  * motor they had just loaded).
  */
-export function adoptsRefPadMass(ref: OrkMotorRef | undefined, designation: string): number | undefined {
+export function adoptsRefPadMass(ref: OrkMotorRef | undefined, motor: MountMotor): number | undefined {
   if (!ref || typeof ref.padMassKg !== 'number' || !Number.isFinite(ref.padMassKg) || ref.padMassKg <= 0) {
     return undefined;
   }
-  return sameDesignation(ref.designation, designation) ? ref.padMassKg : undefined;
+  return matchesWeighedMotor(ref, motor) ? ref.padMassKg : undefined;
 }
 
 /**
@@ -334,8 +346,8 @@ export function adoptsRefPadMass(ref: OrkMotorRef | undefined, designation: stri
  *     when nothing else is missing and the line reads "load it to use the pad
  *     mass" when something is. A different motor there drops it: the caller
  *     deletes the reference, value and all, and says so.
- *  3. the primary's key names this mount `unmatched:<d>` and the loaded
- *     designation is <d>: that entry is rewritten to the loaded identity,
+ *  3. the primary's key names this mount `unmatched:<d>` and the loaded motor
+ *     matches its unresolved reference: that entry is rewritten to the loaded identity,
  *     count kept, so the file's own motor satisfies its own weighing.
  */
 export function assignMotorRecord(
@@ -363,7 +375,7 @@ export function assignMotorRecord(
   }
   const next: Record<string, MountMotor> = { ...prev, [mountId]: record };
   // 2. The file's value adopted by the file's own motor.
-  const adoptedKg = adoptsRefPadMass(droppedRef, fresh.spec.designation);
+  const adoptedKg = adoptsRefPadMass(droppedRef, fresh);
   if (adoptedKg !== undefined) {
     // THE key rule (padMassSetKey), over the in-tree records and references.
     // It counted each mount's CLUSTER here while the set on screen counts the
@@ -380,9 +392,9 @@ export function assignMotorRecord(
   // 3. The primary's sentinel for this mount satisfied.
   const pr = primaryMountId ? overrideFor(next, primaryMountId) : undefined;
   const key = pr?.padMassWeighedWith;
-  if (primaryMountId && pr && key && key !== LEGACY_PAD_MASS_KEY) {
+  if (primaryMountId && pr && key && key !== LEGACY_PAD_MASS_KEY && droppedRef && matchesWeighedMotor(droppedRef, fresh)) {
     const e = parseSetIdentity(key)?.find((x) => x[0] === mountId);
-    if (e && e[1].startsWith('unmatched:') && sameDesignation(e[1].slice('unmatched:'.length), fresh.spec.designation)) {
+    if (e && e[1].startsWith('unmatched:') && sameDesignation(e[1].slice('unmatched:'.length), droppedRef.designation)) {
       const rekeyed = rekeyUnmatched(key, mountId, identity);
       if (rekeyed !== key) next[primaryMountId] = { ...pr, padMassWeighedWith: rekeyed };
     }

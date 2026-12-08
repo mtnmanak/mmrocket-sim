@@ -34,7 +34,7 @@ export function batchRingSplits(tree: RocketTree, targets: readonly BatchMountOp
   };
   walk(tree.components);
   const first = nodes.get(targets[0]!.id);
-  if (!first?.parent || first.parent.type !== 'bodytube' && first.parent.type !== 'innertube') return absent;
+  if (!first?.parent || !['bodytube', 'innertube', 'tubecoupler'].includes(first.parent.type)) return absent;
   const stages = stageIdByNode(tree);
   const stage = stages.get(targets[0]!.id);
   if (stage === undefined || targets.some(m => {

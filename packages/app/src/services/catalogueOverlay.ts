@@ -1,6 +1,6 @@
 import { INITIAL_UNITS, noticeChange, noticeEqual, noticeNumber, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import {
-  MOTOR_DB, MOTOR_DB_DATE, getCatalogueOverlay, motorLabel, setCatalogueOverlay, type CatalogueChange, type CatalogueOverlay,
+  MOTOR_DB, MOTOR_DB_DATE, getCatalogue, getCatalogueOverlay, motorLabel, setCatalogueOverlay, type CatalogueChange, type CatalogueOverlay,
   type MotorDbEntry,
 } from './motorDb.js';
 import { baseDesignation } from './motorMatch.js';
@@ -484,6 +484,8 @@ export async function checkForCatalogueUpdates(
   opts: CheckOptions = {},
 ): Promise<{
   overlay: CatalogueOverlay; skipped: 'recent' | null; stored: boolean;
+  /** Changed figures in this tab's effective catalogue, for the re-pick notice. */
+  changedThisCheck: CatalogueChange[];
   /** Manufacturers the snapshot carries NO rows for, whose motors were therefore not marked removed. */
   silent: string[];
 }> {
@@ -492,7 +494,7 @@ export async function checkForCatalogueUpdates(
   const recent = overlayForCheck(startingSnapshot);
   if (recent && !opts.force && checkedRecently(recent, now())) {
     setCatalogueOverlay(recent);
-    return { overlay: recent, skipped: 'recent', stored: recent !== unstoredOverlay, silent: [] };
+    return { overlay: recent, skipped: 'recent', stored: recent !== unstoredOverlay, silent: [], changedThisCheck: [] };
   }
   const mine = supersedeRunningCheck();
   const ctrl = new AbortController();
@@ -513,6 +515,12 @@ export async function checkForCatalogueUpdates(
     const previous = overlayForCheck();
     const snapshot = snapshotRef(manifest);
     const install = async (build: (base: CatalogueOverlay | null) => [CatalogueOverlay, string[]?]) => {
+      const installAndCompare = (overlay: CatalogueOverlay): CatalogueChange[] => {
+        const before = getCatalogue();
+        setCatalogueOverlay(overlay);
+        const noLongerListed = new Set(overlay.removed);
+        return diffCatalogue(before, getCatalogue()).changed.filter(c => !noLongerListed.has(c.motorId));
+      };
       const commit = () => {
         current();
         const latest = loadStoredOverlay();
@@ -526,14 +534,14 @@ export async function checkForCatalogueUpdates(
           && (comparePublications(snapshot, latestSnapshot) <= 0
             || (startingRef && comparePublications(latestSnapshot, startingRef) < 0))) {
           unstoredOverlay = null;
-          setCatalogueOverlay(latest);
-          return { overlay: latest, skipped: null, stored: true, silent: [] };
+          const changedThisCheck = installAndCompare(latest);
+          return { overlay: latest, skipped: null, stored: true, silent: [], changedThisCheck };
         }
         const samePublication = latest && snapshotKey(latestSnapshot) === snapshotKey(previous?.snapshot);
         const [overlay, silent = []] = build(moved || samePublication ? latest : previous);
         const stored = storeOverlay(overlay);
-        setCatalogueOverlay(overlay);
-        return { overlay, skipped: null, stored, silent: silent.map(maker => noteField(maker)) };
+        const changedThisCheck = installAndCompare(overlay);
+        return { overlay, skipped: null, stored, silent: silent.map(maker => noteField(maker)), changedThisCheck };
       };
       // With Web Locks the storage comparison and write are one cross-tab
       // operation. If the browser cannot grant a lock, keep the late read.
@@ -777,7 +785,7 @@ export function designChangeLine(mine: readonly CatalogueChange[]): string {
 
 /** Prefer catalogue identity; older records without ids can match either side of a rename. */
 export function changedMotorsInDesign(
-  o: CatalogueOverlay,
+  o: Pick<CatalogueOverlay, 'changed'>,
   loaded: readonly { label: string; manufacturer?: string; motorId?: string }[],
 ): CatalogueChange[] {
   // motorMatch's one delay-strip rule, so a picker label on auto delay

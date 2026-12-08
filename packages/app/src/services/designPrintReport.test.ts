@@ -266,6 +266,51 @@ it('omits unused fillet materials from an imported freeform fin build sheet', ()
   expect(doc(designPrintHtml({ ...input, tree })).textContent).not.toContain('Fillet material');
 });
 it.each([
+  ['', 'Cardboard (default)', '0.68'],
+  ['<filletmaterial type="bulk" density="950">custom</filletmaterial>', 'Custom', '0.95'],
+  ['<filletmaterial type="bulk" density="0">Epoxy</filletmaterial>', 'Cardboard (default)', '0.68'],
+])('S13a-2-4 prints the effective fillet material and density from an imported fin (%s)', (material, name, density) => {
+  const { tree } = importOrk(`<openrocket version="1.10"><rocket><subcomponents><stage><subcomponents>
+    <bodytube><length>0.3</length><radius>0.02</radius><thickness>0.001</thickness><subcomponents>
+    <freeformfinset><name>Freeform</name><fincount>3</fincount><crosssection>rounded</crosssection>
+    <filletradius>0.003</filletradius>${material}
+    <finpoints><point x="0" y="0"/><point x="0.02" y="0.03"/><point x="0.06" y="0"/></finpoints>
+    </freeformfinset></subcomponents></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`);
+  const d = doc(designPrintHtml({ ...input, tree, units: { ...INITIAL_UNITS, density: 'g/cm³' } }));
+  const materials = d.querySelector('tbody tr:nth-child(2) td:nth-child(2)')!.textContent;
+  expect(materials).toContain(`Fillet material: ${name}`);
+  expect(materials).toContain(`Fillet material density (g/cm³): ${density}`);
+});
+
+it('S13a-2-4 uses the default for a stored finite zero fillet density', () => {
+  const { tree } = importOrk(`<openrocket version="1.10"><rocket><subcomponents><stage><subcomponents>
+    <bodytube><length>0.3</length><radius>0.02</radius><thickness>0.001</thickness><subcomponents>
+    <trapezoidfinset><rootchord>0.06</rootchord><tipchord>0.02</tipchord><height>0.03</height>
+    <filletradius>0.003</filletradius></trapezoidfinset>
+    </subcomponents></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`);
+  const fin = tree.components[0]!.children![0]!.children![0]!;
+  fin.filletMaterialName = 'Epoxy';
+  fin.filletDensity = 0;
+  const d = doc(designPrintHtml({ ...input, tree, units: { ...INITIAL_UNITS, density: 'g/cm³' } }));
+  const materials = d.querySelector('tbody tr:nth-child(2) td:nth-child(2)')!.textContent;
+  expect(materials).toContain('Fillet material: Cardboard (default)');
+  expect(materials).toContain('Fillet material density (g/cm³): 0.68');
+});
+
+it.each(['km', 'yd', 'mi'] as const)('S7d-g1 prints part event altitudes in %s', altitude => {
+  const tree: RocketTree = { components: [{ type: 'stage', children: [
+    { type: 'bodytube', length: 1, outerRadius: 0.025, children: [
+      { type: 'parachute', deployEvent: 'altitude', deployAltitude: 1609.344 },
+      { type: 'parallelstage', separationEvent: 'altitude', separationAltitude: 1609.344 },
+    ] },
+  ] }] };
+  const d = doc(designPrintHtml({ ...input, tree, units: { ...INITIAL_UNITS, altitude } }));
+  const values = { km: '1.60934', yd: '1760', mi: '1' };
+  const dimensions = [...d.querySelectorAll('tbody td:nth-child(3)')].map(cell => cell.textContent).join('\n');
+  expect(dimensions).toContain(`Deploy altitude (AGL) (${altitude}): ${values[altitude]}`);
+  expect(dimensions).toContain(`Separation altitude (AGL) (${altitude}): ${values[altitude]}`);
+});
+it.each([
   [INITIAL_UNITS, 'Material density (kg/m³): 680'],
   [{ ...INITIAL_UNITS, density: 'g/cm³' }, 'Material density (g/cm³): 0.68'],
   [IMPERIAL_UNITS, 'Material density (oz/in³): 0.393065'],

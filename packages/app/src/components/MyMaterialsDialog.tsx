@@ -95,7 +95,7 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
             finally { if (alive.current) setReading(false); }
           })(); }} />
       </div>
-      <p className="comp-stats">{CSV_APOSTROPHE_HELP}</p>
+      <p className="comp-stats">In CSV, use a decimal point or put an unambiguous decimal comma in quotes. {CSV_APOSTROPHE_HELP}</p>
       <div role="status">
         {reading && <p>Reading CSV…</p>}
         {note && <Note as="p" tier="caution">{note}</Note>}

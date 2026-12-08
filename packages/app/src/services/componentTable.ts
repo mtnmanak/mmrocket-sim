@@ -2,7 +2,7 @@ import type { ComponentInfo, ComponentNode, RocketTree } from '@online-openrocke
 import { numOpt } from '../tree/nodeNum.js';
 import { lineInstanceCount } from '../tree/counts.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
-import { DISPLAY_NAME, FIELDS, type FieldDef } from '../tree/schema.js';
+import { blankValue, DISPLAY_NAME, FIELDS, type FieldDef } from '../tree/schema.js';
 import { shroudEnds } from '../tree/shroud.js';
 import { asStageNodes, copiesInside, kernelStageIdByNode, nameOr } from '../tree/treeModel.js';
 import { siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
@@ -68,11 +68,15 @@ export interface ComponentTable {
   rows: Cell[][];
 }
 
+/** Fixed columns before the schema fields. Length is the only fixed dimension printed. */
+const LENGTH_COLUMN = 6;
+const FIRST_FIELD_COLUMN = 11;
+
 export function componentTable(
   tree: RocketTree,
   prefs: ComponentTablePrefs,
   infoFor?: (id: string) => ComponentInfo | null,
-): ComponentTable {
+): ComponentTable & { dimensionColumns: number[] } {
   const asDia = prefs.radiusMode === 'diameter';
   const lenSym = prefs.units.length;
   const massSym = prefs.units.mass;
@@ -124,6 +128,8 @@ export function componentTable(
     ...fieldCols.map(fieldHeader),
     'Surface material', 'Surface density (kg/m²)', 'Line material', 'Line density (kg/m)', 'Fillet material',
   ];
+  const dimensionColumns = [LENGTH_COLUMN, ...fieldCols.flatMap((f, i) =>
+    f.unit === 'mm' || f.unit === 'm' || f.unit === 'deg' ? [FIRST_FIELD_COLUMN + i] : [])];
 
   const rows: Cell[][] = [];
   const uiLen = (si: number): number => round(siToUi('length', lenSym, si));
@@ -169,10 +175,15 @@ export function componentTable(
     for (const n of nodes) {
       const info = infoOf(n);
       const section = info && (n.children ?? []).length > 0 ? flownSection(n, mult) : null;
+      const filletActive = ['trapezoidfinset', 'ellipticalfinset', 'freeformfinset'].includes(n.type)
+        && (numOpt(n, 'filletRadius') ?? 0) > 0;
+      const storedFilletDensity = numOpt(n, 'filletDensity') ?? 0;
+      const filletDensity = storedFilletDensity > 0 ? storedFilletDensity : undefined;
       const fieldCells = fieldCols.map((f): Cell => {
-        if (f.key === 'filletDensity' && !((numOpt(n, 'filletRadius') ?? 0) > 0)) return '';
         const own = fieldsFor(n.type).find((d) => d.key === f.key && fieldHeader(d) === fieldHeader(f));
         if (!own) return '';
+        if (f.key === 'filletDensity') return filletActive
+          ? toUi(f, filletDensity ?? blankValue(n.type, 'filletDensity')!) : '';
         if (f.key === 'instanceCount' && lineParts.has(n.type)) return lineInstanceCount(n);
         if (f.key === 'instanceSeparation' && n.type !== 'railbutton' && lineInstanceCount(n) === 1) return '';
         const raw = f.key === 'deployEvent' ? flownDeployEvent(n[f.key])
@@ -213,8 +224,7 @@ export function componentTable(
         ...fieldCells,
         surface ? material('surfaceMaterialName') : '', surface ? density('surfaceDensity') : '',
         lineMaterial, line ? density('lineDensity') : '',
-        ['trapezoidfinset', 'ellipticalfinset', 'freeformfinset'].includes(n.type)
-          && (numOpt(n, 'filletRadius') ?? 0) > 0 ? material('filletMaterialName') : '',
+        filletActive ? (filletDensity === undefined ? 'Cardboard (default)' : material('filletMaterialName') || 'Custom') : '',
       ]);
       walk(n.children ?? [], stageName, nameOr(n, DISPLAY_NAME[n.type] ?? n.type), mult * copiesInside(n));
     }
@@ -225,7 +235,7 @@ export function componentTable(
     walk(stage.children ?? [], stageName, stageName, 1);
   }
 
-  return { headers, rows };
+  return { headers, rows, dimensionColumns };
 }
 
 /** RFC-4180 CSV of the component table. */

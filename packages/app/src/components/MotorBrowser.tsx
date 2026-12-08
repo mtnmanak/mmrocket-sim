@@ -266,14 +266,17 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
     setCheckError(null);
     setCheckNote(null);
     try {
-      const { overlay: o, silent, stored } = await checkForCatalogueUpdates({ force: true, signal: ctrl.signal });
+      const { overlay: o, silent, stored, changedThisCheck } = await checkForCatalogueUpdates({ force: true, signal: ctrl.signal });
       const lines = describeOverlay(o, prefs.units);
       if (!stored) lines.push('This browser could not save the check result. Any new changes are available only in this tab until you reload or close it.');
       if (silent.length) {
         lines.push(`The catalogue lists no motors at all for ${silent.join(', ')} — `
           + 'read as a gap in the catalogue, so none of them were marked out of production.');
       }
-      const mine = changedMotorsInDesign(o, loadedMotors ?? []);
+      // A manual check can also remind the user of a bundled difference already installed.
+      const changed = new Map(o.changed.map(c => [c.motorId, c]));
+      for (const c of changedThisCheck) changed.set(c.motorId, c);
+      const mine = changedMotorsInDesign({ changed: [...changed.values()] }, loadedMotors ?? []);
       if (mine.length) {
         // The one line that matters most: a changed certified figure on a motor
         // that is IN THE DESIGN moves its apogee. Say so by name, first.
