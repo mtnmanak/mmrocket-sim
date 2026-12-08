@@ -43,6 +43,11 @@ const missing = (operation) => ({ status: 254, stderr: operation === 'get-object
   : 'An error occurred (404) when calling the HeadObject operation: Not Found' });
 const ok = { status: 0, stdout: '{}', stderr: '' };
 const response = (body, status = 200) => ({ ok: status === 200, status, arrayBuffer: async () => Buffer.from(body) });
+function streamed(chunks) {
+  const cancel = vi.fn(async () => {});
+  const read = vi.fn(async () => chunks.length ? { value: chunks.shift(), done: false } : { done: true });
+  return { ...response(''), body: { getReader: () => ({ read, cancel }) }, read, cancel };
+}
 
 // Real command arguments drive this offline bucket: GET writes the requested local
 // file and conditional PUTs enforce ETags/absence. No aws process or network runs.
@@ -229,12 +234,15 @@ it('refuses missing reader pins instead of silently discarding them', () => {
   expect(() => validatePreviousManifest(previous)).toThrow(/retained snapshot ids/);
 });
 
-it('refuses an oversized retained manifest without updating the pointer', async () => {
-  const previous = { ...manifest(), notice: 'x'.repeat(256 * 1024) };
+it('refuses an oversized retained manifest before any object PUT', async () => {
+  const pin = planPublication(inputs({ generated: '2026-10-21' })).entry;
+  const previous = { ...manifest(first(), undefined, [pin]), retainedSnapshotIds: [pin.id], notice: '' };
+  previous.notice = 'x'.repeat(256 * 1024 - bytes(previous).length - 1);
+  expect(bytes(previous).length).toBeLessThan(256 * 1024);
   const plan = planPublication({ ...inputs({ force: 2 }), previousManifest: previous, previousManifestBytes: bytes(previous) });
   const b = bucket([['manifest.json', bytes(previous)]]);
   await expect(uploadPublication(staged(plan), { env, now, runCommand: b.runCommand })).rejects.toThrow(/256 KiB/);
-  expect(puts(b)).not.toContain('manifest.json');
+  expect(puts(b)).toEqual([]);
   expect(b.objects.get('manifest.json')).toEqual(bytes(previous));
 });
 async function uploaded(plan = first(), b = bucket()) {
@@ -936,6 +944,37 @@ describe('uploadPublication', () => {
 
 describe('verifyPublication', () => {
   const base = 'https://catalogue.example.invalid';
+  it.each(['manifest', 'snapshot'])('rejects byte-identical redirected %s responses', async kind => {
+    const { dir, final } = await uploaded();
+    const { motorsBytes, curvesBytes } = inputs();
+    const data = kind === 'manifest' ? final : motorsBytes;
+    const cancel = vi.fn(async () => {});
+    const redirected = { ...response(data), redirected: true, body: { cancel } };
+    const fetchImpl = vi.fn().mockResolvedValueOnce(kind === 'manifest' ? redirected : response(final));
+    if (kind === 'snapshot') fetchImpl.mockResolvedValueOnce(redirected);
+    else fetchImpl.mockResolvedValueOnce(response(motorsBytes));
+    fetchImpl.mockResolvedValueOnce(response(curvesBytes));
+    await expect(verifyPublication(dir, { base, fetchImpl, attempts: 1 })).rejects.toThrow(/did not converge/);
+    expect(cancel).toHaveBeenCalledOnce();
+    for (const [, init] of fetchImpl.mock.calls) expect(init).toMatchObject({ redirect: 'error', credentials: 'omit' });
+  });
+
+  it.each(['manifest', 'snapshot'])('stops streaming oversized public %s responses at the reader limit', async kind => {
+    const { dir, final } = await uploaded();
+    const limit = kind === 'manifest' ? 256 * 1024 : inputs().motorsBytes.length;
+    const cancel = vi.fn(async () => {});
+    const read = vi.fn()
+      .mockResolvedValueOnce({ value: new Uint8Array(limit), done: false })
+      .mockResolvedValueOnce({ value: new Uint8Array(1), done: false });
+    const arrayBuffer = vi.fn(async () => new ArrayBuffer(limit + 1));
+    const large = { ...response(''), body: { getReader: () => ({ read, cancel }) }, arrayBuffer };
+    const fetchImpl = vi.fn().mockResolvedValue(large);
+    if (kind === 'snapshot') fetchImpl.mockResolvedValueOnce(response(final));
+    await expect(verifyPublication(dir, { base, fetchImpl, attempts: 1 })).rejects.toThrow(/did not converge/);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(arrayBuffer).not.toHaveBeenCalled();
+  });
   it.each(['manifest', 'snapshot'])('cancels refused public %s bodies before retrying', async kind => {
     const { dir, final } = await uploaded();
     const cancel = vi.fn(async () => { throw new Error('cleanup failed'); });
@@ -1001,6 +1040,46 @@ describe('verifyPublication', () => {
     expect(noUpdate.checkedUpdate).toBe(false);
     await verifyPublication(staged(noUpdate), { base, fetchImpl });
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe('fetch-previous CLI', () => {
+  const base = 'https://catalogue.example.invalid';
+
+  it('writes exact manifest bytes or reports an initial 404 as none', async () => {
+    const out = join(tmp(), 'previous.json'), stdout = vi.fn(), stderr = vi.fn();
+    const args = ['fetch-previous', '--base', base, '--out', out];
+    const data = bytes(manifest());
+    const initial = { ...response('', 404), body: { cancel: vi.fn(async () => {}) } };
+    const fetchImpl = vi.fn().mockResolvedValueOnce(initial).mockResolvedValueOnce(streamed([data]));
+    expect(await main(args, { fetchImpl, stdout, stderr })).toBe(0);
+    expect(stdout).toHaveBeenLastCalledWith('none\n');
+    expect(initial.body.cancel).toHaveBeenCalledOnce();
+    expect(existsSync(out)).toBe(false);
+    expect(await main(args, { fetchImpl, stdout, stderr })).toBe(0);
+    expect(stdout).toHaveBeenLastCalledWith(`${out}\n`);
+    expect(readFileSync(out)).toEqual(data);
+    expect(fetchImpl).toHaveBeenLastCalledWith(`${base}/manifest.json`, expect.objectContaining({ redirect: 'error', cache: 'no-cache' }));
+    expect(stderr).not.toHaveBeenCalled();
+  });
+
+  it('refuses redirects and oversized streaming manifests before writing a file', async () => {
+    const out = join(tmp(), 'previous.json'), stdout = vi.fn(), stderr = vi.fn();
+    const args = ['fetch-previous', '--base', base, '--out', out];
+    const cancel = vi.fn(async () => {});
+    const redirected = { ...response('', 404), redirected: true, body: { cancel } };
+    const oversized = streamed([new Uint8Array(256 * 1024), new Uint8Array(1), new Uint8Array(1)]);
+    const fetchImpl = vi.fn().mockResolvedValueOnce(redirected).mockResolvedValueOnce(oversized)
+      .mockResolvedValueOnce(response('', 503));
+    for (const message of [/came from somewhere else/, /ran past 256 KB/, /HTTP 503/]) {
+      expect(await main(args, { fetchImpl, stdout, stderr })).toBe(1);
+      expect(stderr.mock.calls.at(-1)[0]).toMatch(message);
+      expect(existsSync(out)).toBe(false);
+    }
+    expect(stdout).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(oversized.read).toHaveBeenCalledTimes(2);
+    expect(oversized.cancel).toHaveBeenCalledOnce();
   });
 });
 
@@ -1202,6 +1281,36 @@ describe('CLI main (all external dependencies faked)', () => {
     writeFileSync(oldMotors, old.motorsBytes); writeFileSync(oldCurves, old.curvesBytes);
     expect(await main([...args, '--previous-motors', oldMotors, '--previous-curves', oldCurves], { ...options, fetchImpl: () => { throw new Error('unexpected network'); } })).toBe(0);
     expect(readFileSync(summary, 'utf8')).not.toContain('UNAVAILABLE');
+  });
+
+  it('stops a planning snapshot at its byte cap and rejects shorter snapshots even with matching hashes', async () => {
+    const { dir, motors, curves } = files(inputs({ force: 2 }));
+    const prior = join(dir, 'previous.json'), summary = join(dir, 'summary.md');
+    const old = inputs();
+    const previous = manifest();
+    const args = ['plan', '--source-run-id', old.sourceRunId, '--fetched-at', old.fetchedAt, '--motors', motors,
+      '--curves', curves, '--previous', prior, '--out', join(dir, 'stage'), '--summary', summary, '--commit', commit];
+    const options = { env: {}, stdout: vi.fn(), stderr: vi.fn(), attempts: 1, runCommand: readTestNozzles };
+    writeFileSync(prior, bytes(previous));
+    const oversized = streamed([old.motorsBytes, new Uint8Array(1), new Uint8Array(1)]);
+    const fetchImpl = vi.fn().mockResolvedValueOnce(oversized).mockResolvedValueOnce(response(old.curvesBytes));
+    expect(await main(args, { ...options, fetchImpl })).toBe(0);
+    expect(oversized.read).toHaveBeenCalledTimes(2);
+    expect(oversized.cancel).toHaveBeenCalledOnce();
+    expect(fetchImpl.mock.calls[0][1]).toMatchObject({ redirect: 'error' });
+    expect(readFileSync(summary, 'utf8')).toMatch(/previous motors diff.*ran past/);
+
+    previous.snapshots[0].motors.bytes++;
+    writeFileSync(prior, bytes(previous));
+    const oldMotors = join(dir, 'old-motors.json');
+    writeFileSync(oldMotors, old.motorsBytes);
+    for (const inputs of [[], ['--previous-motors', oldMotors]]) {
+      const fetchImpl = vi.fn()
+        .mockResolvedValueOnce(response(inputs.length ? old.curvesBytes : old.motorsBytes))
+        .mockResolvedValueOnce(response(old.curvesBytes));
+      expect(await main([...args, ...inputs], { ...options, fetchImpl })).toBe(0);
+      expect(readFileSync(summary, 'utf8')).toMatch(/previous motors diff.*snapshot byte count mismatch/);
+    }
   });
 
   it('K17/K18: refuses JSON null/unknown schemas/options; prints AWS diagnostics while redacting both secret values', async () => {

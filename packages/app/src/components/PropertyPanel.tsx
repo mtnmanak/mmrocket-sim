@@ -74,10 +74,10 @@ import { printerName, toPrinterVolume } from '../prefs/printers.js';
 import { noticeComparison, noticeEqual, noticeQuantity, fmtFieldValue, fmtSi, fmtSig, niceStep, QUANTITY_LABEL, siToUi, uiToSi, type Quantity } from '../prefs/units.js';
 import { BULK_MATERIALS, LINE_MATERIALS, SURFACE_MATERIALS, type MaterialDef } from '../data/materials.js';
 import { elasticCordNote } from '../services/elasticCordNote.js';
-import { PresetPicker } from './PresetPicker.js';
+import { PresetPicker, ringDiameterWarning } from './PresetPicker.js';
 import { SaveMyPartDialog } from './SaveMyPartDialog.js';
 import {
-  catalogueDifferences, clusterCountPatch, detachPatch, KIND_FOR_TYPE, linkedPreset, loadPresets, presetPatch,
+  catalogueDifferences, clusterCountPatch, detachPatch, isBundledPreset, KIND_FOR_TYPE, linkedPreset, loadPresets, presetPatch,
   type CatalogueDifference, type Preset,
 } from '../services/presets.js';
 import { limitPatch, POSITION_LIMIT } from '../tree/sanitize.js';
@@ -767,6 +767,10 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
     && node['innerRadius'] === presetNoteFor.values['innerRadius']
     && node['presetPartNo'] === presetNoteFor.values['presetPartNo'] ? presetNoteFor.text : null;
   useEffect(() => { setPresetNoteFor(null); }, [node.id]);
+  const showPresetNote = (part: ComponentNode, text: string) => {
+    setPresetNoteFor(text ? { id: node.id, text,
+      values: { outerRadius: part['outerRadius'], innerRadius: part['innerRadius'], presetPartNo: part['presetPartNo'] } } : null);
+  };
   /**
    * A preset pick, held to the limits table on its way in (seam review of audit
    * 2026-09-22). The table was enforced by the typed commit below and by the
@@ -783,8 +787,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
     }, prefs.units) : null;
     if (fit) notes.push(...fit.notes);
     onPatch(limited);
-    setPresetNoteFor(notes.length > 0 ? { id: node.id, text: notes.join(' '),
-      values: { outerRadius: picked['outerRadius'], innerRadius: picked['innerRadius'], presetPartNo: picked['presetPartNo'] } } : null);
+    showPresetNote(picked, notes.join(' '));
   };
 
   /*
@@ -1441,12 +1444,20 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   return /Radius$|^length$|Length$|^thickness$/.test(d.key) ? lengthFigure(asDia ? v * 2 : v) : fmtFieldValue(v, prefs.fieldPrecision);
                 };
                 const figure = fig(d.want);
+                const warning = d.key === 'outerRadius' && row?.kind === 'CenteringRing' && isBundledPreset(row)
+                  ? ringDiameterWarning(row, prefs.units.length) : undefined;
                 return (
                   <span key={d.key} className="catalogue-diff-item">
                     {words}:{' '}
                     <CatalogueChip figure={figure} label={words}
                       tip={catalogueTip(d, figure, d.have === undefined ? 'nothing stated' : fig(d.have))}
-                      onUse={() => onPatch(limitCatalogue(d.patch))} />
+                      onUse={() => {
+                        if (warning) {
+                          showPresetNote(node, warning);
+                        } else {
+                          onPatch(limitCatalogue(d.patch));
+                        }
+                      }} />
                   </span>
                 );
               })}

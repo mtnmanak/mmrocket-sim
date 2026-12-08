@@ -310,6 +310,30 @@ describe('the conflict marker in the property panel — tier (b), the ≠ chip',
     expect(patches).toEqual([{ outerRadius: 0.04925 }]);
     expect(useButtons()).toHaveLength(0);
   });
+
+  it.each([true, false])('guards use of a disputed ring diameter only for bundled rows (bundled: %s)', async bundled => {
+    const real = await vi.importActual<typeof import('../services/presets.js')>('../services/presets.js');
+    const shipped = (await real.loadBundledPresets()).find(p => p.kind === 'CenteringRing'
+      && p.manufacturer === 'Rocketarium' && p.partNo === 'CR5055-F')!;
+    const ring = bundled ? shipped : { ...shipped };
+    loadPresets.mockResolvedValue([ring]);
+    const outerRadius = 1.283 * 0.0254 / 2;
+    await show({ type: 'centeringring', id: 'ring', ...presetPatch('centeringring', ring), outerRadius });
+    const use = useButtons().find(b => b.getAttribute('aria-label')?.endsWith('for outer diameter'))!;
+    expect(use).toBeDefined();
+    click(use);
+    const caution = host.querySelector('[role="status"].message-caution')?.textContent;
+    if (bundled) {
+      expect(patches).toEqual([]);
+      expect(current.outerRadius).toBe(outerRadius);
+      expect(caution).toContain('The description says 32.59 mm');
+      expect(caution).toContain('the catalogue lists 31.45 mm');
+      expect(caution).toContain('Measure the actual ring before cutting or printing.');
+    } else {
+      expect(patches).toEqual([{ outerRadius: 0.0314452 / 2 }]);
+      expect(caution).toBeUndefined();
+    }
+  });
 });
 
 describe('the conflict marker in the property panel — tier (c), the Catalogue line', () => {

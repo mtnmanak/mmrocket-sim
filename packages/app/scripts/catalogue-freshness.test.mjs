@@ -25,9 +25,12 @@ function fixture(change = () => {}) {
   return { manifest, plan, getBytes, now: Date.parse(day(15)) };
 }
 it('CAT-CHECKED accepts a recent checked date only for matching rows and curves', async () => {
-  const { getBytes, now } = fixture();
+  const { manifest, getBytes, now } = fixture();
   expect(await publishedCatalogueCheck(snapshot, curves, getBytes, now)).toBe(day(14));
   expect(getBytes).toHaveBeenCalledTimes(3);
+  expect(getBytes.mock.calls.map(([, init]) => init.maxBytes)).toEqual([
+    DEFAULT_MAX_JSON_BYTES, manifest.snapshots[0].motors.bytes, manifest.snapshots[0].curves.bytes,
+  ]);
 });
 it('accepts the manifest byte ceiling and refuses one byte over before reading snapshots', async () => {
   const { manifest, plan, now } = fixture();
@@ -86,4 +89,23 @@ it('CAT-CHECKED section 4 prints checked/unchanged instead of the age alarm, ret
   log.mockClear();
   await main([() => checkThrustCurve(probe, async () => { throw new Error('offline'); })], () => {});
   expect(log.mock.calls.flat().join('\n')).toContain('over the 8-day limit');
+});
+
+it.each(['manifest', 'snapshot'])('keeps the age alarm for a byte-identical redirected public %s', async kind => {
+  const { getBytes, now } = fixture();
+  vi.spyOn(Date, 'now').mockReturnValue(now);
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const cancel = vi.fn(async () => {});
+  const fetchImpl = vi.fn(async url => {
+    const redirected = url.endsWith(kind === 'manifest' ? '/manifest.json' : '/motors.json');
+    return { ok: true, status: 200, arrayBuffer: () => getBytes(url), redirected, ...(redirected ? { body: { cancel } } : {}) };
+  });
+  vi.stubGlobal('fetch', fetchImpl);
+  try {
+    const probe = async () => ({ manufacturers: [] });
+    await main([() => checkThrustCurve(probe)], () => {});
+    expect(log.mock.calls.flat().join('\n')).toContain('over the 8-day limit');
+    expect(cancel).toHaveBeenCalledOnce();
+    for (const [, init] of fetchImpl.mock.calls) expect(init.redirect).toBe('error');
+  } finally { vi.unstubAllGlobals(); }
 });

@@ -8,7 +8,7 @@
     "packages/*"
   ],
   "engines": {
-    "node": "^22.13.0 || ^24.0.0 || >=26.0.0"
+    "node": "^22.18.0 || ^24.0.0 || >=26.0.0"
   },
   "scripts": {
     "dev": "node scripts/check-workspace-links.mjs && npm run dev -w @online-openrocket/app",

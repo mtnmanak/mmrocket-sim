@@ -581,8 +581,8 @@ it('validates one immutable publisher checkout without write credentials before 
 
 // Dynamic imports and CommonJS entry points must not bypass the pre-install
 // dependency boundary. Ban computed imports and createRequire outright here.
-function importsOf(source) {
-  const file = ts.createSourceFile('dependency.js', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+function importsOf(source, filename = 'dependency.js') {
+  const file = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true);
   const imports = [];
   function literal(node) {
     expect(node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))).toBe(true);
@@ -723,10 +723,11 @@ describe('catalogue workflow isolation and approval boundary', () => {
     const planCommand = block.findIndex(line => line.startsWith('node packages/app/scripts/catalogue-publish.mjs plan '));
     expect(commitGuard).toBeGreaterThanOrEqual(0);
     expect(commitGuard).toBeLessThan(planCommand);
-    expect(block.slice(block.indexOf('case "$status" in'), block.indexOf('esac') + 1)).toEqual([
-      'case "$status" in', '200) previous_args=(--previous "$previous") ;;', '404) ;;',
-      // An ERR trap does not fire on an explicit exit: this line writes the summary itself.
-      '*) echo "Catalogue manifest GET failed: HTTP $status" | tee -a "$GITHUB_STEP_SUMMARY" >&2; exit 1 ;;', 'esac']);
+    expect(block.slice(1, 3)).toEqual([
+      'previous=$(node packages/app/scripts/catalogue-publish.mjs fetch-previous \\',
+      '--base "$CATALOGUE_BASE" --out "$RUNNER_TEMP/catalogue-previous.json")',
+    ]);
+    expect(block.join('\n')).toContain('--previous "$previous"');
     for (const text of ['--source-run-id "$SOURCE_RUN_ID" --fetched-at "$FETCHED_AT"',
       '--inputs "$RUNNER_TEMP/catalogue-input/inputs.json"', '>> "$GITHUB_STEP_SUMMARY"', '--commit "$SOURCE_COMMIT" --source-attempt "$SOURCE_ATTEMPT"']) {
       expect(CATALOGUE.join('\n')).toContain(text);
@@ -818,10 +819,11 @@ describe('catalogue workflow isolation and approval boundary', () => {
     function builtinOnly(url) {
       if (seen.has(url.href)) return;
       seen.add(url.href);
-      for (const spec of importsOf(readFileSync(url, 'utf8'))) if (spec.startsWith('.')) builtinOnly(new URL(spec, url));
+      for (const spec of importsOf(readFileSync(url, 'utf8'), url.pathname)) if (spec.startsWith('.')) builtinOnly(new URL(spec, url));
     }
     for (const file of ['fetch-motor-db.mjs', 'fetch-motor-curves.mjs', 'catalogue-publish.mjs', 'catalogue-source.mjs', '../../../scripts/build-user-guide.mjs']) builtinOnly(new URL(file, import.meta.url));
     expect(seen.size).toBeGreaterThanOrEqual(6);
+    expect(seen.has(new URL('../src/services/net.ts', import.meta.url).href)).toBe(true);
     for (const bad of ["await import('marked')", "import ( 'marked' )", "require('marked')", 'createRequire(import.meta.url)', 'import(variable)']) {
       expect(() => importsOf(bad)).toThrow();
     }

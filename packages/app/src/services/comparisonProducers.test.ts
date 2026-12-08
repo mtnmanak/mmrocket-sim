@@ -1094,7 +1094,11 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/simulateFile.ts': reviewedCensus.app['services/simulateFile.ts'] - 1,
     // W2H S7c-6 reports skipped exact identities and stale deletes. The My
     // parts picker tests cover the restore and link choices by identity.
-    'components/PresetPicker.tsx': reviewedCensus.app['components/PresetPicker.tsx'] + 1,
+    // W4R S10b-1 compares catalogue sizes at the description's rounding
+    // precision. Round r3 shares the caution with PropertyPanel and removes
+    // the picker's separate described-diameter presence check. PresetPicker.test
+    // checks both figures, and PropertyPanel.catalogue.test checks the linked action.
+    'components/PresetPicker.tsx': reviewedCensus.app['components/PresetPicker.tsx'] + 6,
     // W2H S7b-b6 explains the existing Auto-place clearance in the tooltip.
     // W2O O6 inserts the shared motor-picker label between two existing
     // "instead" phrases. Each JSX fragment is counted separately. This is

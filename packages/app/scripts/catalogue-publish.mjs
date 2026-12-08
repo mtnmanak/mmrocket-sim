@@ -31,6 +31,7 @@ import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { curveFileIdentity, curveFileMultiset, diffCurveFiles } from './curve-file-diff.mjs';
 import { projectNozzleRow } from '../src/services/nozzleProjection.mjs';
+import { DEFAULT_MAX_JSON_BYTES, getBytesCapped } from '../src/services/net.ts';
 
 const THRUSTCURVE_SOURCE = 'thrustcurve.org API v1, curated by MMRocket Sim (github.com/mtnmanak/mmrocket-sim)';
 const NOZZLE_SOURCE = 'nozzle data curated by MMRocket Sim from manufacturer documents';
@@ -44,6 +45,9 @@ const PUBLIC_BASE = 'https://catalogue.mountainmanrockets.com/';
 const NOZZLE_PATH = 'packages/app/src/data/nozzles.json';
 const run = (command, args, options) => spawnSync(command, args, { ...options, encoding: 'utf8' });
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const publicBytes = async (url, maxBytes, fetchImpl, cache) => Buffer.from(await getBytesCapped(url, {
+  maxBytes, fetchImpl, cache, timeoutMs: REQUEST_TIMEOUT_MS,
+}));
 // Match catalogueClient.ts. Measured as UTF-8 bytes, before JSON parsing.
 export const SNAPSHOT_MAX_BYTES = { motors: 4 * 1024 * 1024, curves: 8 * 1024 * 1024 };
 function checkSnapshotSize(kind, bytes) {
@@ -501,7 +505,7 @@ export async function uploadPublication(dir, {
       const manifest = { ...live, checkedAt: plan.input.fetchedAt, checkedRunId: plan.input.sourceRunId };
       validateCheckUpdate(live, manifest, now);
       const manifestBytes = jsonBytes(manifest), file = join(temp, 'checked-manifest.json');
-      if (manifestBytes.length > 256 * 1024) throw new Error('Checked manifest exceeds 256 KiB');
+      if (manifestBytes.length > DEFAULT_MAX_JSON_BYTES) throw new Error('Checked manifest exceeds 256 KiB');
       writeFileSync(file, manifestBytes);
       const put = await aws('put-object', 'manifest.json', ['--body', file, '--content-type', CONTENT_TYPE,
         '--cache-control', MANIFEST_CACHE, '--if-match', initial.etag]);
@@ -540,6 +544,17 @@ export async function uploadPublication(dir, {
       pending = undefined;
     }
     if (!pending) throw new Error('No free snapshot ID after 20 tries; different bytes or headers in orphan objects');
+    const publishedAt = new Date(now).toISOString();
+    entry = { ...entry, publishedAt };
+    // Preserve schema-1 extensions; only the pointer/publication fields change.
+    const retained = new Set([live?.current, ...(live?.retainedSnapshotIds ?? [])]);
+    const manifest = { ...live, schema: 1, current: entry.id, publishedAt, commit: entry.commit, source: SOURCE,
+      checkedAt: entry.fetchedAt, checkedRunId: entry.sourceRunId,
+      snapshots: [entry, ...(live?.snapshots ?? []).filter(snapshot => retained.has(snapshot.id))] };
+    validatePreviousManifest(manifest);
+    const manifestBytes = jsonBytes(manifest), finalFile = join(temp, 'final-manifest.json');
+    if (manifestBytes.length > DEFAULT_MAX_JSON_BYTES) throw new Error('Retained manifest exceeds the readers\' 256 KiB limit; no pins were dropped');
+    writeFileSync(finalFile, manifestBytes);
     for (const upload of pending) {
       let failed;
       try {
@@ -553,17 +568,6 @@ export async function uploadPublication(dir, {
         if (!matches) throw failed;
       }
     }
-    const publishedAt = new Date(now).toISOString();
-    entry = { ...entry, publishedAt };
-    // Preserve schema-1 extensions; only the pointer/publication fields change.
-    const retained = new Set([live?.current, ...(live?.retainedSnapshotIds ?? [])]);
-    const manifest = { ...live, schema: 1, current: entry.id, publishedAt, commit: entry.commit, source: SOURCE,
-      checkedAt: entry.fetchedAt, checkedRunId: entry.sourceRunId,
-      snapshots: [entry, ...(live?.snapshots ?? []).filter(snapshot => retained.has(snapshot.id))] };
-    validatePreviousManifest(manifest);
-    const manifestBytes = jsonBytes(manifest), finalFile = join(temp, 'final-manifest.json');
-    if (manifestBytes.length > 256 * 1024) throw new Error('Retained manifest exceeds the readers\' 256 KiB limit; no pins were dropped');
-    writeFileSync(finalFile, manifestBytes);
     let failed;
     try {
       const put = await aws('put-object', 'manifest.json', ['--body', finalFile, '--content-type', CONTENT_TYPE,
@@ -618,12 +622,7 @@ export async function verifyPublication(dir, { base, fetchImpl = fetch,
   let verified = false;
   for (let i = 0; i < attempts; i++) {
     try {
-      const response = await fetchImpl(new URL('manifest.json', root).href, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => {});
-        throw new Error(`HTTP ${response.status}`);
-      }
-      const bytes = Buffer.from(await response.arrayBuffer());
+      const bytes = await publicBytes(new URL('manifest.json', root).href, DEFAULT_MAX_JSON_BYTES, fetchImpl, 'no-cache');
       const manifest = JSON.parse(bytes.toString('utf8'));
       if (manifest.current === receipt.snapshotId && hash(bytes) === receipt.sha256) {
         verified = true; break;
@@ -633,17 +632,12 @@ export async function verifyPublication(dir, { base, fetchImpl = fetch,
   }
   if (!verified) throw new Error('Public manifest did not converge to the planned current snapshot/hash');
   for (const [i, upload] of plan.uploads.entries()) {
-    const key = currentEntry(finalManifest)[i === 0 ? 'motors' : 'curves'].path;
+    const { path: key, bytes: declaredBytes } = currentEntry(finalManifest)[i === 0 ? 'motors' : 'curves'];
     let verified = false;
     for (let attempt = 0; attempt < attempts; attempt++) {
       try {
-        const response = await fetchImpl(new URL(key, root).href, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-        if (!response.ok) {
-          await response.body?.cancel().catch(() => {});
-          throw new Error(`HTTP ${response.status}`);
-        }
-        const bytes = Buffer.from(await response.arrayBuffer());
-        if (hash(bytes) === hash(upload.bytes)) { verified = true; break; }
+        const bytes = await publicBytes(new URL(key, root).href, declaredBytes, fetchImpl);
+        if (bytes.length === declaredBytes && hash(bytes) === hash(upload.bytes)) { verified = true; break; }
       } catch { /* Retry transient snapshot failures, with the same cache budget. */ }
       if (attempt + 1 < attempts) await sleep(delayMs);
     }
@@ -658,11 +652,10 @@ export async function main(argv = process.argv.slice(2), { env = process.env, st
   try {
     const [command, ...args] = argv;
     const allowed = { plan: ['motors', 'curves', 'previous', 'out', 'summary', 'previous-motors', 'previous-curves', 'inputs', 'source-run-id', 'fetched-at', 'source-attempt', 'commit'],
-      freeze: ['motors', 'curves', 'out'], upload: ['plan'], verify: ['base', 'plan'] };
-    if (!allowed[command]) throw new Error('Expected freeze, plan, upload, or verify subcommand');
+      freeze: ['motors', 'curves', 'out'], upload: ['plan'], verify: ['base', 'plan'], 'fetch-previous': ['base', 'out'] };
+    if (!Object.hasOwn(allowed, command)) throw new Error('Expected fetch-previous, freeze, plan, upload, or verify subcommand');
     const { values } = parseArgs({ args, options: Object.fromEntries(allowed[command].map((k) => [k, { type: 'string' }])) });
-    const required = command === 'plan' ? ['motors', 'curves', 'previous', 'out', 'source-run-id', 'fetched-at'] : command === 'freeze' ? ['motors', 'curves', 'out']
-      : command === 'verify' ? ['base', 'plan'] : ['plan'];
+    const required = command === 'plan' ? ['motors', 'curves', 'previous', 'out', 'source-run-id', 'fetched-at'] : allowed[command];
     for (const key of required) if (!values[key]) throw new Error(`Missing --${key}`);
     if (command === 'upload') {
       const result = await uploadPublication(values.plan, { env, runCommand, now }) ?? 'unchanged';
@@ -679,6 +672,28 @@ export async function main(argv = process.argv.slice(2), { env = process.env, st
     }
     else if (command === 'verify') await verifyPublication(values.plan, { base: values.base, fetchImpl, sleep, attempts, delayMs });
     else if (command === 'freeze') freezeInputs({ motorsBytes: readFileSync(values.motors), curvesBytes: readFileSync(values.curves) }, values.out);
+    else if (command === 'fetch-previous') {
+      const base = new URL(values.base);
+      if (base.protocol !== 'https:') throw new Error('Previous manifest base must use HTTPS');
+      base.pathname = `${base.pathname.replace(/\/$/, '')}/`;
+      let status;
+      let bytes;
+      try {
+        bytes = await publicBytes(new URL('manifest.json', base).href, DEFAULT_MAX_JSON_BYTES, async (url, init) => {
+          const response = await fetchImpl(url, init);
+          status = response.status;
+          return response;
+        }, 'no-cache');
+      } catch (error) {
+        if (error.kind !== 'http' || status !== 404) throw error;
+        stdout('none\n');
+        return 0;
+      }
+      if (status !== 200) throw new Error(`Previous manifest GET failed: HTTP ${status}`);
+      validatePreviousManifest(JSON.parse(bytes.toString('utf8')));
+      writeFileSync(values.out, bytes);
+      stdout(`${values.out}\n`);
+    }
     else {
       const previousManifestBytes = values.previous === 'none' ? undefined : readFileSync(values.previous);
       const previousManifest = previousManifestBytes === undefined ? undefined : JSON.parse(previousManifestBytes.toString('utf8'));
@@ -706,15 +721,10 @@ export async function main(argv = process.argv.slice(2), { env = process.env, st
             try {
               let data;
               if (values[`previous-${kind}`]) data = readFileSync(values[`previous-${kind}`]);
-              else {
-                const response = await fetchImpl(new URL(current[kind].path, PUBLIC_BASE).href,
-                  { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-                if (!response.ok) {
-                  await response.body?.cancel().catch(() => {});
-                  throw new Error(`HTTP ${response.status}`);
-                }
-                data = Buffer.from(await response.arrayBuffer());
-              }
+              else data = await publicBytes(new URL(current[kind].path, PUBLIC_BASE).href,
+                Math.min(current[kind].bytes, SNAPSHOT_MAX_BYTES[kind]), fetchImpl);
+              checkSnapshotSize(kind, data);
+              if (data.length !== current[kind].bytes) throw new Error('snapshot byte count mismatch');
               if (hash(data) !== current[kind].sha256) throw new Error('sha256 mismatch');
               const doc = JSON.parse(data.toString('utf8'));
               if (kind === 'motors' ? !Array.isArray(doc.motors) : !doc.curves || typeof doc.curves !== 'object' || !Object.values(doc.curves).every(Array.isArray)) {

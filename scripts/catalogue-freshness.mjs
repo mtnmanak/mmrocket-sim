@@ -1,16 +1,15 @@
 import { createHash } from 'node:crypto';
 import { checkedTimestamp, contentHash, SNAPSHOT_MAX_BYTES, unorderedCurveContentHash, validatePreviousManifest } from '../packages/app/scripts/catalogue-publish.mjs';
 import { FIELDS } from '../packages/app/scripts/fetch-motor-db.mjs';
+import { DEFAULT_MAX_JSON_BYTES } from '../packages/app/src/services/net.ts';
 
 const BASE = 'https://catalogue.mountainmanrockets.com/';
-// catalogueClient uses net.ts's DEFAULT_MAX_JSON_BYTES for its manifest.
-const MANIFEST_MAX_BYTES = 256 * 1024;
 
 /** Read-only proof: a recent refresh checked the exact rows/curves we bundle. */
 export async function publishedCatalogueCheck(snapshot, curves, getBytes, now = Date.now(), maxAgeDays = 8) {
   try {
-    const manifestBytes = Buffer.from(await getBytes(`${BASE}manifest.json`));
-    if (manifestBytes.length > MANIFEST_MAX_BYTES) return null;
+    const manifestBytes = Buffer.from(await getBytes(`${BASE}manifest.json`, { maxBytes: DEFAULT_MAX_JSON_BYTES, cache: 'no-cache' }));
+    if (manifestBytes.length > DEFAULT_MAX_JSON_BYTES) return null;
     const manifest = JSON.parse(manifestBytes);
     validatePreviousManifest(manifest);
     const entry = manifest.snapshots.find(s => s.id === manifest.current);
@@ -22,7 +21,7 @@ export async function publishedCatalogueCheck(snapshot, curves, getBytes, now = 
       || Date.parse(at) > now || Math.floor((now - Date.parse(at)) / 86_400_000) > maxAgeDays) return null;
     const docs = {};
     for (const kind of ['motors', 'curves']) {
-      const bytes = Buffer.from(await getBytes(new URL(entry[kind].path, BASE).href));
+      const bytes = Buffer.from(await getBytes(new URL(entry[kind].path, BASE).href, { maxBytes: entry[kind].bytes }));
       if (bytes.length !== entry[kind].bytes || createHash('sha256').update(bytes).digest('hex') !== entry[kind].sha256) return null;
       docs[kind] = JSON.parse(bytes);
     }

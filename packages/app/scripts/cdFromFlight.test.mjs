@@ -27,7 +27,7 @@
  *   The expected numbers are written into the source anyway, so a regression is
  *   legible in a diff even where the test skips.
  */
-import { existsSync, readFileSync, writeFileSync, mkdtempSync, readdirSync, rmSync, symlinkSync, lstatSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdtempSync, readdirSync, rmSync, symlinkSync, linkSync, lstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -182,6 +182,16 @@ it('refuses an accelerometer trace that ends before the measured apogee', () => 
   const accelText = fx.accelCsv.split('\n').filter((line, i) => !i || (line && Number(line.split(',')[0]) <= 8)).join('\n');
   const opts = synthOpts(fx, { accelText, baroText: fx.baroCsv, padTempC: 15 });
   expect(() => solve(prepare(opts), opts)).toThrow(/R6:.*accelerometer.*cover/i);
+});
+
+it('requires a barometric reading strictly after the peak timestamp', () => {
+  const fx = synthFlight();
+  const rows = fx.baroCsv.trimEnd().split('\n').filter((row, i) => !i || Number(row.split(',')[0]) <= 8);
+  const last = rows.at(-1).split(',');
+  last[2] = String(Number(last[2]) + 1);
+  const opts = synthOpts(fx, { baroText: [...rows, last.join(',')].join('\n'), burnoutS: 5, padTempC: 15 });
+  expect(() => analyse(opts)).toThrow(/does not cover a confirmed apogee/);
+  expect(analyse({ ...opts, apogeeS: 8 }).apogeeS).toBe(8);
 });
 
 it.each([false, true])('accepts a given apogee between accelerometer samples with companion=%s', companion => {
@@ -476,21 +486,28 @@ describe('audit input and disclosure regressions', () => {
     expect(() => analyse({ ...options(synthFlight()), ...bad })).toThrow(/^R9:/);
   });
 
-  it('carries the low-rate caveat in programmatic, text and JSON results', () => {
+  it('carries the low-rate caveat in programmatic, text, JSON and standalone CSV results', () => {
     const fx = synthFlight({ rateHz: 25, baroRateHz: 25, padS: 4 });
     const summary = analyse(options(fx));
     expect(summary.lowRate).toBe(true);
     expect(formatReport(summary)).toContain('LOW RATE');
     const dir = mkdtempSync(join(tmpdir(), 'flight-rate-'));
     const logs = [];
+    const warnings = [];
     const log = console.log, error = console.error;
     try {
       console.log = line => logs.push(line);
-      console.error = () => {};
+      console.error = line => warnings.push(line);
       writeFileSync(join(dir, 'flight.csv'), fx.accelCsv);
-      expect(main(['node', 'cdFromFlight.mjs', '--json', join(dir, 'flight.csv'),
+      const csv = join(dir, 'samples.csv');
+      expect(main(['node', 'cdFromFlight.mjs', '--json', join(dir, 'flight.csv'), '--csv', csv,
         '--mass-kg', String(fx.massKg), '--diameter-m', String(fx.diameterM), '--site-elevation-m', '0'])).toBe(0);
       expect(JSON.parse(logs[0]).lowRate).toBe(true);
+      expect(warnings[0]).toMatch(/^warning: 25\.0 Hz from launch through apogee\./);
+      const [header, ...samples] = readFileSync(csv, 'utf8').trimEnd().split('\n');
+      expect(header).toMatch(/,launch_to_apogee_rate_hz,low_rate,rate_caution$/);
+      expect(samples.length).toBeGreaterThan(0);
+      for (const row of samples) expect(row).toMatch(/,25,true,Coarse sampling can bias Cd low\.$/);
     } finally {
       console.log = log; console.error = error;
       rmSync(dir, { recursive: true, force: true });
@@ -504,6 +521,63 @@ const synthOpts = (fx, extra = {}) => ({
   massKg: fx.massKg,
   diameterM: fx.diameterM,
   ...extra,
+});
+
+it('bases the rate floor and warning on launch through apogee even with a fast recovery tail', () => {
+  for (const rateHz of [25, 5]) {
+    const fx = synthFlight({ rateHz, baroRateHz: rateHz, padS: 20 });
+    const apogeeS = fx.truth.apogeeT;
+    const prefix = fx.accelCsv.trimEnd().split('\n').filter((row, i) => !i || Number(row.split(',')[0]) <= apogeeS);
+    const tail = Array.from({ length: 5000 }, (_, i) => `${(apogeeS + (i + 1) / 100).toFixed(5)},0,0,-1`);
+    const opts = synthOpts(fx, { accelText: [...prefix, ...tail].join('\n'),
+      siteElevationM: 0, burnoutS: 5, apogeeS: Number(prefix.at(-1).split(',')[0]) });
+    if (rateHz === 5) {
+      expect(() => analyse(opts)).toThrow(/below the 10 Hz floor/);
+    } else {
+      const summary = analyse(opts);
+      expect(summary.rateHz).toBeCloseTo(25, 9);
+      expect(summary.lowRate).toBe(true);
+      expect(summary.series).toEqual(analyse({ ...opts, accelText: prefix.join('\n') }).series);
+    }
+  }
+});
+
+it('accepts a nominal 10 Hz decimal clock and refuses a genuinely lower rate', () => {
+  const fx = synthFlight({ rateHz: 10, baroRateHz: 10, burnS: 2, padS: 9.4 });
+  const [header, ...rows] = fx.accelCsv.trimEnd().split('\n').filter((row, i) => !i || Number(row.split(',')[0]) <= 4);
+  const opts = synthOpts(fx, { siteElevationM: 0, burnoutS: 2, apogeeS: 4 });
+  const clock = interval => [header, ...rows.map((row, i) =>
+    [(interval * (i - 94)).toFixed(4), ...row.split(',').slice(1)].join(','))].join('\n');
+  expect(analyse({ ...opts, accelText: clock(0.1) }).rateHz).toBeCloseTo(10, 9);
+  expect(() => analyse({ ...opts, accelText: clock(0.1001) })).toThrow(/\(9\.99\d* Hz\), below the 10 Hz floor/);
+});
+
+it('does not warn about a nominal 50 Hz decimal clock', () => {
+  const fx = synthFlight({ rateHz: 50, baroRateHz: 50, padS: 4 });
+  const accelText = fx.accelCsv.trimEnd().split('\n').filter((row, i) => !i || Number(row.split(',')[0]) <= 8).join('\n');
+  expect(analyse(synthOpts(fx, { accelText, siteElevationM: 0, burnoutS: 5, apogeeS: 8 })).lowRate).toBe(false);
+});
+
+it('discloses accepted samples above the default Mach bins in the summary and report', () => {
+  const fx = synthFlight({ thrustN: 190, burnS: 4, diameterM: 0.015 });
+  const summary = analyse(synthOpts(fx, { siteElevationM: 0, burnoutS: 4, apogeeS: 5 }));
+  expect(summary.samples).toBeGreaterThan(0);
+  expect(summary.omittedFromBins).toMatchObject({ count: summary.samples });
+  expect(summary.omittedFromBins.minMach).toBeGreaterThanOrEqual(1.35);
+  expect(formatReport(summary)).toMatch(/samples outside the Mach bins/);
+
+  const dir = mkdtempSync(join(tmpdir(), 'flight-bins-'));
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    const path = join(dir, 'flight.csv');
+    writeFileSync(path, fx.accelCsv);
+    expect(main(['node', 'cdFromFlight.mjs', path, '--mass-kg', String(fx.massKg), '--diameter-m', String(fx.diameterM),
+      '--site-elevation-m', '0', '--burnout-s', '4', '--apogee-s', '5', '--json'])).toBe(0);
+    expect(JSON.parse(log.mock.calls[0][0]).omittedFromBins).toEqual(summary.omittedFromBins);
+  } finally {
+    log.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 it.each([
@@ -843,8 +917,9 @@ describe('it refuses, loudly, rather than producing a confident wrong number', (
   // Below 50 Hz the file's own pad segment falls under MIN_PAD_SAMPLES, so the
   // trend past there is unmeasured and MIN_RATE_HZ refuses rather than guesses.
   it('R6 — a 5 Hz log is refused: below the 10 Hz floor nothing has been measured', () => {
-    const fx = synthFlight({ rateHz: 5, baroRateHz: 5 });
-    expect(() => prepare(synthOpts(fx))).toThrow(/^R6:.*below the 10 Hz floor/);
+    const fx = synthFlight({ rateHz: 5, baroRateHz: 5, padS: 20 });
+    expect(() => analyse(synthOpts(fx, { siteElevationM: 0, burnoutS: 5, apogeeS: 8 })))
+      .toThrow(/^R6:.*below the 10 Hz floor/);
   });
 
   it('R7 — a coast-only trace has no initial condition for the velocity', () => {
@@ -1043,6 +1118,32 @@ describe('the CSV reader', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('importing this module', () => {
+  it.each(['accelerometer', 'barometer', 'hard link', ...(process.platform === 'win32' ? [] : ['symlink'])])(
+    'refuses CSV output aliasing the %s input and preserves both logs', alias => {
+      const dir = mkdtempSync(join(tmpdir(), 'flight-csv-alias-'));
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        const fx = synthFlight();
+        const accel = join(dir, 'flight.csv'), baro = join(dir, 'baro.csv');
+        writeFileSync(accel, fx.accelCsv);
+        writeFileSync(baro, fx.baroCsv);
+        let output = alias === 'barometer' ? baro : accel;
+        if (alias === 'hard link' || alias === 'symlink') {
+          output = join(dir, 'alias.csv');
+          (alias === 'hard link' ? linkSync : symlinkSync)(accel, output);
+        }
+        expect(main(['node', 'cdFromFlight.mjs', accel, '--baro', baro, '--mass-kg', String(fx.massKg),
+          '--diameter-m', String(fx.diameterM), '--site-elevation-m', '0', '--csv', output])).toBe(1);
+        expect(error).toHaveBeenCalledWith(expect.stringMatching(/CSV output.*input log/));
+        expect(readFileSync(accel, 'utf8')).toBe(fx.accelCsv);
+        expect(readFileSync(baro, 'utf8')).toBe(fx.baroCsv);
+      } finally {
+        error.mockRestore(); log.mockRestore();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
   it('writes CSV to devices and through symlinks without replacing them', () => {
     const dir = mkdtempSync(join(tmpdir(), 'flight-csv-'));
     const log = console.log;

@@ -271,14 +271,6 @@ export const RETIRED_MASS_CORRECTIONS = [
 ];
 
 /**
- * Issue #5 in the upstream tracker is fixed for the BMS BT-55 rings and NOT for
- * the Rocketarium ones: four rows still ship OD 1.238 in under a description
- * that says 1.283. We do NOT correct these — they are not rows this app has
- * been shown to get wrong for a user, and the fix belongs upstream — but the
- * checker watches them, because the day they move is the day to re-read the
- * BMS rows above (the same commit swept CR5060-W into that fix).
- */
-/**
  * MATERIAL-DENSITY CORRECTIONS (2026-09-05). Found by the second engineering
  * audit, which was told to hunt for numbers the app presents as real that are
  * not. Six upstream <Material> definitions are physically impossible, and the
@@ -449,6 +441,8 @@ export const MATERIAL_CORRECTIONS = [
 CORRECTIONS.push(...MATERIAL_CORRECTIONS);
 
 export const UPSTREAM_WATCH = [
+  // The preset picker flags these dimension conflicts. Keep watching the
+  // upstream value while the maker's exact ring dimensions are unverified.
   {
     file: 'ROCKETARIUM.ORC', element: 'CenteringRing',
     partNos: ['CR5055-P', 'CR5055-F', 'CR5055-W', 'CR50H55-W'],

@@ -1,16 +1,161 @@
-import { describe, expect, it } from 'vitest';
-import { audit, classify, parseResults } from './matcher-sweep.classify.mjs';
+import { describe, expect, it, vi } from 'vitest';
+import { audit, classify, classifySweep, parseResults } from './matcher-sweep.classify.mjs';
 import { matcherBoosterEnabled, simulationNumbers } from './matcher-inventory.mjs';
 import { Window } from 'happy-dom';
 import { mutations, replaceMutationAnchor, runMutations } from './matcher-sweep.mutate.mjs';
-import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { main, resetSweepOutput, sourceHash } from './matcher-sweep.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { readVerifiedInput } from './matcher-sweep.input.mjs';
 import { matchDbMotor, MOTOR_DB } from '../src/services/motorDb.js';
 import { matchImportedMotor, resolveDbRow } from '../src/services/motorMatch.js';
 import { G80_EQUIVALENT, MOTOR_MATCH_POLICY as P } from '../src/services/motorMatchPolicy.js';
+
+it('changes the working fingerprint when worker code, sample repair or engine exports change', () => {
+  const root = mkdtempSync(join(tmpdir(), 'matcher-hash-'));
+  try {
+    const src = join(root, 'packages/app/src'), scripts = join(root, 'packages/app/scripts');
+    mkdirSync(src, { recursive: true });
+    mkdirSync(scripts, { recursive: true });
+    writeFileSync(join(src, 'matcher.ts'), 'export const run = true;');
+    for (const name of ['motor-samples.mjs', 'matcher-sweep.loader.mjs', 'matcher-sweep.worker.mjs']) {
+      const path = join(scripts, name);
+      writeFileSync(path, 'export const run = true;');
+      const before = sourceHash(root);
+      writeFileSync(path, 'export const run = false;');
+      expect(sourceHash(root)).not.toBe(before);
+    }
+    const engine = join(root, 'packages/engine');
+    mkdirSync(engine, { recursive: true });
+    const pkg = join(engine, 'package.json');
+    writeFileSync(pkg, '{"exports":"./dist/one.js"}');
+    const before = sourceHash(root);
+    writeFileSync(pkg, '{"exports":"./dist/two.js"}');
+    expect(sourceHash(root)).not.toBe(before);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it('rejects an unknown baseline option before creating a sweep output directory', () => {
+  const root = mkdtempSync(join(tmpdir(), 'matcher-cli-'));
+  try {
+    const out = join(root, 'out');
+    const run = spawnSync(process.execPath, [fileURLToPath(new URL('./matcher-sweep.mjs', import.meta.url)),
+      '--manifest', 'unused.tsv', '--out', out, '--basline', 'wanted-ref'], { cwd: root, encoding: 'utf8' });
+    if (run.error) throw run.error;
+    expect(run.status).toBe(1);
+    expect(run.stderr).toMatch(/Unknown option '--basline'/);
+    expect(existsSync(out)).toBe(false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it.each(['packages/app/scripts/work-output', 'packages/app'])('rejects overlapping --out %s before writing', out => {
+  const root = mkdtempSync(join(tmpdir(), 'matcher-cli-'));
+  try {
+    const scripts = join(root, 'packages/app/scripts');
+    mkdirSync(scripts, { recursive: true });
+    const run = spawnSync(process.execPath, [fileURLToPath(new URL('./matcher-sweep.mjs', import.meta.url)),
+      '--manifest', 'unused.tsv', '--out', out], { cwd: root, encoding: 'utf8' });
+    if (run.error) throw run.error;
+    expect(run.status).toBe(1);
+    expect(run.stderr).toMatch(/--out overlaps a hashed source tree.*\.matcher-sweep/);
+    expect(readdirSync(join(root, 'packages/app'))).toEqual(['scripts']);
+    expect(readdirSync(scripts)).toEqual([]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+describe('matcher sweep launcher and classifier', () => {
+  function withSweep(test) {
+    const cwd = mkdtempSync(join(tmpdir(), 'matcher-run-'));
+    try {
+      const out = join(cwd, 'out');
+      const fixture = 'first-sim-unloadable.rkt';
+      const dir = join(cwd, 'packages/app/src/services/__fixtures__');
+      const data = join(cwd, 'packages/app/src/data');
+      const engine = join(cwd, 'packages/engine');
+      for (const folder of [out, dir, data, engine]) mkdirSync(folder, { recursive: true });
+      writeFileSync(join(dir, fixture), 'fixture bytes');
+      for (const file of ['motors.json', 'motorCurves.json']) writeFileSync(join(data, file), '{}');
+      const pkg = join(engine, 'package.json');
+      writeFileSync(pkg, '{"exports":"./dist/one.js"}');
+      writeFileSync(join(cwd, 'files.tsv'), `sample\t${join(dir, fixture)}\nfx:${fixture}\t${join(dir, fixture)}\n`);
+      const appendResults = env => {
+        for (const { key, sha256 } of JSON.parse(readFileSync(env.MATCHER_LIST, 'utf8'))) {
+          for (const side of ['baseline', 'current']) {
+            appendFileSync(env.MATCHER_OUT, JSON.stringify({ key, sha256, side, status: 'ok', raw: [], refs: [] }) + '\n');
+          }
+        }
+      };
+      const run = (batch, spawn, destination = 'out') => main(['--manifest', 'files.tsv', '--out', destination, '--batch', String(batch)], {
+        cwd, git: () => 'baseline', freeMemory: () => Infinity, spawn,
+      });
+      test({ run, cwd, out, appendResults, pkg });
+    } finally { rmSync(cwd, { recursive: true, force: true }); }
+  }
+
+  it('refuses an overlapping output even when the sweep is ready to write', () => withSweep(({ run, cwd }) => {
+    const destination = 'packages/app/scripts/work-output';
+    const worker = vi.fn();
+    expect(() => run(2, worker, destination)).toThrow(/--out overlaps a hashed source tree/);
+    expect(existsSync(join(cwd, destination))).toBe(false);
+    expect(worker).not.toHaveBeenCalled();
+  }));
+
+  it('resets reused output in main and classifies only the completed metadata and results', () => withSweep(({ run, out, appendResults }) => {
+    for (const name of ['meta.json', 'results.jsonl', 'batches.jsonl', 'complete.json']) writeFileSync(join(out, name), 'old\n');
+    writeFileSync(join(out, 'classification.json'), '{"pass":true}');
+    const spawn = vi.fn((_exe, _args, { env }) => {
+      expect(readFileSync(join(out, 'results.jsonl'), 'utf8')).toBe('');
+      expect(readFileSync(join(out, 'batches.jsonl'), 'utf8')).toBe('');
+      expect(existsSync(join(out, 'complete.json'))).toBe(false);
+      expect(existsSync(join(out, 'classification.json'))).toBe(false);
+      appendResults(env);
+      return { status: 0 };
+    });
+    run(2, spawn);
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(classifySweep(out)).toMatchObject({ pass: true, files: 2 });
+    for (const name of ['meta.json', 'results.jsonl']) {
+      const path = join(out, name);
+      const original = readFileSync(path);
+      appendFileSync(path, '\n');
+      expect(() => classifySweep(out)).toThrow(/completion record does not match/);
+      writeFileSync(path, original);
+    }
+    rmSync(join(out, 'complete.json'));
+    expect(() => classifySweep(out)).toThrow(/Missing or unreadable sweep completion record/);
+  }));
+
+  it.each([
+    { batch: 1, records: 2, label: 'before the next worker' },
+    { batch: 2, records: 4, label: 'after the final worker writes every pair' },
+  ])('aborts when engine exports change $label', ({ batch, records }) => withSweep(({ run, out, appendResults, pkg }) => {
+    writeFileSync(join(out, 'classification.json'), '{"pass":true}');
+    const spawn = vi.fn((_exe, _args, { env }) => {
+      appendResults(env);
+      writeFileSync(pkg, '{"exports":"./dist/two.js"}');
+      return { status: 0 };
+    });
+    expect(() => run(batch, spawn)).toThrow(/Working sources changed/);
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(parseResults(readFileSync(join(out, 'results.jsonl'), 'utf8'))).toHaveLength(records);
+    expect(() => classifySweep(out)).toThrow(/Missing or unreadable sweep completion record/);
+    expect(existsSync(join(out, 'classification.json'))).toBe(false);
+  }));
+});
+
+it('starts every matcher run with empty results and batch logs in a reused directory', () => {
+  const out = mkdtempSync(join(tmpdir(), 'matcher-output-'));
+  try {
+    for (const name of ['meta.json', 'results.jsonl', 'batches.jsonl']) writeFileSync(join(out, name), 'old\n');
+    resetSweepOutput(out, { baseline: 'new' });
+    expect(JSON.parse(readFileSync(join(out, 'meta.json'), 'utf8'))).toEqual({ baseline: 'new' });
+    for (const name of ['results.jsonl', 'batches.jsonl']) expect(readFileSync(join(out, name), 'utf8')).toBe('');
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
 
 it.each(['length', 'baseline', 'digest'])('census metadata describes the importer row with %s evidence', async evidence => {
   const base = { ...MOTOR_DB[0], manufacturerAbbrev: 'Estes', designation: 'C6W', commonName: 'C6',

@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished,
 import type { ComponentNode } from '@online-openrocket/engine';
 import { PresetPicker } from './PresetPicker.js';
 import { DEFAULT_PREFS, PrefsProvider, usePrefs } from '../prefs/PrefsContext.js';
-import { loadCustomPresets, loadPresets, mergeCustomPresetImport, presetPatch, saveCustomPresets, type Preset } from '../services/presets.js';
+import { loadBundledPresets, loadCustomPresets, loadPresets, mergeCustomPresetImport, presetPatch, saveCustomPresets, type Preset } from '../services/presets.js';
 import { sessionDebugLog } from '../services/sessionDebugLog.js';
 import * as saveFile from '../services/saveFile.js';
 
@@ -74,7 +74,8 @@ vi.mock('../data/presets.json', () => ({ default: { presets: [] } }));
 // Passed through by default; individual tests override one load or reload.
 vi.mock('../services/presets.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../services/presets.js')>();
-  return { ...real, loadPresets: vi.fn(real.loadPresets), mergeCustomPresetImport: vi.fn(real.mergeCustomPresetImport) };
+  return { ...real, loadBundledPresets: vi.fn(real.loadBundledPresets), loadPresets: vi.fn(real.loadPresets),
+    mergeCustomPresetImport: vi.fn(real.mergeCustomPresetImport) };
 });
 
 /**
@@ -224,6 +225,34 @@ it('passes a Caution about an inverted catalogue bore to the part panel on pick'
   act(() => { row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
   expect(onApply).toHaveBeenCalledWith(expect.not.objectContaining({ outerRadius: expect.anything() }),
     [expect.stringContaining('inside diameter is not smaller')]);
+});
+
+it('shows the conflicting Rocketarium ring outer diameters and warns on pick', async () => {
+  const { default: data } = await vi.importActual<{ default: { presets: Preset[] } }>('../data/presets.json');
+  const rings = data.presets.filter(p => p.kind === 'CenteringRing' && p.manufacturer === 'Rocketarium');
+  vi.mocked(loadPresets).mockResolvedValueOnce(rings);
+  vi.mocked(loadBundledPresets).mockResolvedValueOnce(rings);
+  const onApply = vi.fn();
+  await act(async () => {
+    root.render(<PrefsProvider><PresetPicker type="centeringring" onApply={onApply} onClose={() => {}} /></PrefsProvider>);
+  });
+  await flush();
+  const filter = host.querySelector<HTMLSelectElement>('select[aria-label="Filter by manufacturer"]')!;
+  await act(async () => {
+    filter.value = 'Rocketarium';
+    filter.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const rows = [...host.querySelectorAll<HTMLTableRowElement>('tbody tr')];
+  const flagged = rows.filter(row => row.textContent?.includes('Outside diameter conflict'));
+  expect(flagged.map(row => row.cells[1]?.textContent).sort()).toEqual([
+    'CR5052H-F', 'CR5055-F', 'CR5055-P', 'CR5055-W', 'CR50H55-W', 'CR520-W', 'CR6070-W',
+  ]);
+  const picked = flagged.find(row => row.cells[1]?.textContent === 'CR5055-F')!;
+  const warning = 'Outside diameter conflict. The description says 32.59 mm, and the catalogue lists 31.45 mm. '
+    + 'Measure the actual ring before cutting or printing.';
+  expect(picked.textContent).toContain(warning);
+  await act(async () => { picked.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+  expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ outerRadius: 0.0314452 / 2 }), [warning]);
 });
 
 it('C-H3 records a refused preset CSV without its text or file name', async () => {

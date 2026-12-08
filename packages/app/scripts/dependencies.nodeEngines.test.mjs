@@ -81,4 +81,9 @@ describe('engines.node — the Node versions the repo supports', () => {
     // next `npm install` rewrites the lockfile in an unrelated commit.
     expect(lock.packages[''].engines).toEqual(pkg.engines);
   });
+
+  it('requires default TypeScript stripping on the Node 22 line for plain-Node scripts', () => {
+    expect(semver.satisfies('22.17.99', ENGINES)).toBe(false);
+    expect(semver.satisfies('22.18.0', ENGINES)).toBe(true);
+  });
 });

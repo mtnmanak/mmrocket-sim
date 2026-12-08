@@ -10,7 +10,7 @@ import {
   editCustomPresets, CUSTOM_PRESETS_BACKED_UP, CUSTOM_PRESETS_BACKUP_FAILED, CUSTOM_PRESETS_UNREADABLE, type Preset,
 } from '../services/presets.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
-import { fmtSig, siToUi } from '../prefs/units.js';
+import { fmtSig, siToUi, uiToSi } from '../prefs/units.js';
 import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
 import { sessionDebugLog } from '../services/sessionDebugLog.js';
 import { numOpt } from '../tree/nodeNum.js';
@@ -31,6 +31,24 @@ const positive = (p: Preset, key: string): number | undefined => {
   const v = numOpt(p, key);
   return v !== undefined && v > 0 ? v : undefined;
 };
+
+/** Some bundled rings state OD × bore × thickness in inches in their description. */
+export function ringDiameterWarning(p: Preset, unit: string): string | undefined {
+  if (p.kind !== 'CenteringRing') return undefined;
+  const sizes = /^(\d*\.\d+)\s*[x×]\s*(\d*\.\d+)\s*[x×]\s*(\d*\.\d+)\s*thk\b/i.exec(p.description ?? '');
+  const od = positive(p, 'outsideDiameter');
+  if (!sizes || od === undefined) return undefined;
+  const describedOd = sizes[1]!, bore = sizes[2]!, thickness = sizes[3]!;
+  const matches = (value: number | undefined, inches: string) =>
+    value !== undefined && Math.abs(siToUi('length', 'in', value) - Number(inches))
+      <= 0.5 * 10 ** -(inches.length - inches.indexOf('.') - 1) + 1e-9;
+  // Check the bore and thickness to establish the ordering and units.
+  if (!matches(positive(p, 'insideDiameter'), bore) || !matches(positive(p, 'length'), thickness)
+    || matches(od, describedOd)) return undefined;
+  const len = (value: number) => `${fmtSig(siToUi('length', unit, value), 4, 2)} ${unit}`;
+  return `Outside diameter conflict. The description says ${len(uiToSi('length', 'in', Number(describedOd)))}, `
+    + `and the catalogue lists ${len(od)}. Measure the actual ring before cutting or printing.`;
+}
 
 function sortValue(p: Preset, key: SortKey): string | number | null | undefined {
   switch (key) {
@@ -474,8 +492,9 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
               </tr>
             </thead>
             <tbody ref={bodyRef}>
-              {shownRows.map((p, i) => (
-                <tr key={`${p.manufacturer}|${p.partNo}|${i}`} className="motor-row" aria-describedby={hintId}
+              {shownRows.map((p, i) => {
+                const diameterWarning = bundledRows.has(p) ? ringDiameterWarning(p, lenSym) : undefined;
+                return <tr key={`${p.manufacturer}|${p.partNo}|${i}`} className="motor-row" aria-describedby={hintId}
                   aria-keyshortcuts={!bundledRows.has(p) ? 'Delete Backspace' : undefined}
                   onKeyDownCapture={(e) => {
                     if (e.target === e.currentTarget && (e.key === 'Delete' || e.key === 'Backspace') && !bundledRows.has(p)) {
@@ -492,6 +511,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
                     const notes: string[] = [];
                     const patch = presetPatch(type, p, node && { node, presets: all ?? [] },
                       parentRadius !== undefined ? { parentRadius } : undefined, { saved: true, notes });
+                    if (diameterWarning) notes.push(diameterWarning);
                     if (notes.length) onApply(patch, notes); else onApply(patch);
                     onClose();
                   })}>
@@ -502,7 +522,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
                     <button type="button" className="file-btn" tabIndex={-1} title="Delete My part (Delete or Backspace on the focused row)" aria-label={`Delete My part: ${p.manufacturer} ${p.partNo}`}
                       onClick={(e) => { e.stopPropagation(); setDeleting(p); }}>Delete</button>
                   </>}</td>
-                  <td>{dim(p)}</td>
+                  <td>{dim(p)}{diameterWarning && <Note as="p" tier="caution">{diameterWarning}</Note>}</td>
                   <td>{p.material?.name ?? ''}</td>
                   {isChute && <>
                     <td>{measurement(p, 'mass')}</td>
@@ -510,8 +530,8 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
                     <td>{measurement(p, 'packedLength')}</td>
                     <td>{dragArea(p)}</td>
                   </>}
-                </tr>
-              ))}
+                </tr>;
+              })}
             </tbody>
           </table>
           {all && rows.length === 0 && (

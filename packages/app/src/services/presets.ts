@@ -94,6 +94,11 @@ export async function loadPresets(notes?: string[]): Promise<Preset[]> {
   return [...await loadBundledPresets(), ...loadCustomPresets(notes)];
 }
 
+/** Recognise a row from loadPresets by identity without reading the catalogue again. */
+export function isBundledPreset(row: Preset): boolean {
+  return bundled?.includes(row) ?? false;
+}
+
 const CUSTOM_KEY = 'online-openrocket.custom-presets.v1';
 const customPresetCsvRows = new WeakMap<Preset, number>();
 
