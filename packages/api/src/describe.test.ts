@@ -10,6 +10,7 @@ import { motorFreeOrk, motorFreeProjection } from '../../app/src/services/descri
 import { motorLinkParams } from '../../app/src/services/motorLink.js';
 import { openHeadlessDesign, planHeadlessImport } from '../../app/src/services/simulateFile.js';
 import { displayEcho } from './filenameEcho.js';
+import { warningName } from './fileStrings.js';
 import { API_XML_LIMITS } from './xmlLimits.js';
 import { autoBody, bytesOf, clusterBody, orkOf, rktWithMotor, stampOf, unbundledDigestCase } from './fixtures.testSupport.js';
 
@@ -65,6 +66,7 @@ async function described(worker: LocalWorker, name: string, body: Uint8Array, qu
 // the last bits (README); only arithmetic results (areas, bores, counts) are compared exactly.
 const close = (actual: number | null, expected: number | null) => {
   if (expected === null) { expect(actual).toBeNull(); return; }
+  expect(actual).not.toBeNull();
   expect(Math.abs(actual! - expected)).toBeLessThanOrEqual(1e-10 * Math.max(1, Math.abs(expected)));
 };
 /** The Worker's own name rule, so the Node oracle reads the name the API returns. */
@@ -78,6 +80,15 @@ async function sameAsNode(out: Described, node: DescribeFileResult) {
   close(a.cdEstimate.value, b.cdEstimate.value);
   close(a.cdEstimate.referenceAreaM2, b.cdEstimate.referenceAreaM2);
   expect(out.mounts).toEqual(node.mounts);
+  expect(out.stages).toHaveLength(node.stages.length);
+  for (const [i, stage] of node.stages.entries()) {
+    const actual = out.stages[i]!;
+    const numeric = ['foreM', 'lengthM', 'maxDiameterM', 'dryMassKg', 'dryCgM'] as const;
+    for (const key of numeric) close(actual[key], stage[key]);
+    expect({ ...actual, foreM: 0, lengthM: 0, maxDiameterM: 0, dryMassKg: 0, dryCgM: null }).toEqual({
+      ...stage, name: warningName(stage.name), foreM: 0, lengthM: 0, maxDiameterM: 0, dryMassKg: 0, dryCgM: null,
+    });
+  }
   expect(out.launchMount).toBe(node.launchMount);
   expect(motorLinkParams(out.fragment)).toEqual(motorLinkParams(node.fragment));
   expect(out.notes).toEqual(node.notes);
@@ -86,6 +97,15 @@ async function sameAsNode(out: Described, node: DescribeFileResult) {
 }
 
 describe('V1 POST /describe in real workerd', () => {
+  it('projects the stage name in the entry and its mount using the same warning rule', async () => {
+    const raw = 'Upper “shell”';
+    const xml = strFromU8(unzipSync(bytesOf('reference.ork'))['rocket.ork']!)
+      .replace(/(<stage>\s*<name>)Sustainer/, `$1${raw}`);
+    const out = await described(normal!, 'stage-name.ork', orkOf(xml));
+    expect(out.stages[0]).toMatchObject({ kind: 'stage', stageIndex: 0, name: warningName(raw), count: 1 });
+    expect(out.mounts[0]?.stageName).toBe(out.stages[0]?.name);
+  });
+
   it.each(['Body \u201cspoofed\u201d', 'Body ' + 'L'.repeat(1500)])('r7 shares warning string rules on both doors: %.30s', async name => {
     const xml = strFromU8(unzipSync(bytesOf('reference.ork'))['rocket.ork']!)
       .replace('<name>Body Tube</name>', `<name>${name}</name>`)
@@ -107,7 +127,7 @@ describe('V1 POST /describe in real workerd', () => {
     const body = bytesOf(name);
     const out = await described(normal!, name, body);
     expect(Object.keys(out).sort()).toEqual(['analysis', 'api', 'appVersion', 'catalogue', 'engine',
-      'fragment', 'launchMount', 'link', 'mounts', 'name', 'notes', 'sourceFormat'].sort());
+      'fragment', 'launchMount', 'link', 'mounts', 'name', 'notes', 'sourceFormat', 'stages'].sort());
     expect({ api: out.api, sourceFormat: out.sourceFormat }).toEqual({ api: '1', sourceFormat: format });
     const health = await (await normal!.fetch('http://local/health')).json() as Record<string, unknown>;
     expect({ appVersion: out.appVersion, engine: out.engine, catalogue: out.catalogue })
@@ -119,6 +139,10 @@ describe('V1 POST /describe in real workerd', () => {
     expect(out.analysis).toMatchObject({ aeroModel: 'classic', rogersKbf: true });
     expect(out.fragment).toMatch(/^#d=1\.[A-Za-z0-9_-]+(?:&delay=(?:P|\d{1,3}(?:\.\d{1,2})?))?$/);
     expect(Object.keys(out.mounts[0]!).sort()).toEqual(['boreAssumed', 'count', 'diameterM', 'key', 'maxMotorLengthM', 'name', 'stageIndex', 'stageName']);
+    expect(out.stages.length).toBeGreaterThan(0);
+    for (const mount of out.mounts) {
+      expect(out.stages.find(stage => stage.kind === 'stage' && stage.stageIndex === mount.stageIndex)?.name).toBe(mount.stageName);
+    }
     await sameAsNode(out, await describeFile(body, name, API_NAME));
   });
 

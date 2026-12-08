@@ -1,11 +1,13 @@
-import type { ComponentNode } from '@online-openrocket/engine';
-import { noteText } from './noteField.js';
+import type { ComponentNode, OrkRocket, RocketTree, StaticInfo } from '@online-openrocket/engine';
+import { noteField, noteText } from './noteField.js';
 import { formatWarningText } from './simWarnings.js';
 import type { FlightOverrides, FlightTree, SavedConfig } from '../model/design.js';
 import type { NoticeSeverity } from '../components/NoticeBar.js';
 import { motorLengthLimit } from '../tree/motorLength.js';
-import { mountBore } from '../tree/scaleRocket.js';
-import { findNode, launchMountOf, motorMounts, mountMotorCount, nameOr, stageIndexOf, stages } from '../tree/treeModel.js';
+import { numOpt } from '../tree/nodeNum.js';
+import { maxBodyDiameter, mountBore } from '../tree/scaleRocket.js';
+import { DISPLAY_NAME } from '../tree/schema.js';
+import { enclosingCopyCount, findNode, flownInstanceCount, launchMountOf, motorMounts, mountMotorCount, nameOr, stageIndexOf, stages } from '../tree/treeModel.js';
 import { hasAssumedMotorBore } from './assumedBore.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
 import { CD_REFERENCE_MACH, designCdOf } from './designCd.js';
@@ -23,7 +25,7 @@ import { openHeadlessDesign, planHeadlessImport } from './simulateFile.js';
 import type { ImportPlan } from './importApply.js';
 
 /**
- * V1 SERVICE: ONE UPLOAD: ITS DRY STATICS, ITS MOUNTS AND A MOTOR-INDEPENDENT
+ * V1 SERVICE: ONE UPLOAD: ITS DRY STATICS, STAGES, MOUNTS AND A MOTOR-INDEPENDENT
  * SHARE FRAGMENT.
  *
  * The file opens through the SAME door a headless flight uses
@@ -82,6 +84,29 @@ export interface DescribedMount {
   count: number;
 }
 
+export interface DescribedStage {
+  kind: 'stage' | 'strapOn';
+  /** The entry's axial stage or the stage carrying the strap-on, numbered as in mounts. */
+  stageIndex: number;
+  /** Unnamed strap-on sets use "Strap-on booster". */
+  name: string;
+  /** One for an axial stage; for a strap-on set, every copy that flies, enclosing pods and strap-ons multiplied in,
+   *  the copies its dryMassKg covers. */
+  count: number;
+  /** Forward end, metres from the whole rocket's nose tip. */
+  foreM: number;
+  /** Length of the entry's body, metres for one instance. */
+  lengthM: number;
+  /** Largest outside body diameter, metres for one instance, excluding pods and other entries. */
+  maxDiameterM: number;
+  /** Dry mass in kg, including every instance. Null when merged into another entry or the split fails. */
+  dryMassKg: number | null;
+  /** Metres from the whole rocket's nose tip. Null when mass is zero or the CG is unavailable. */
+  dryCgM: number | null;
+  /** True on an axial stage whose dry figures include one or more of its strap-on entries. */
+  massIncludesStrapOns: boolean;
+}
+
 export interface DescribeAnalysis {
   basis: typeof DESCRIBE_BASIS;
   aeroModel: string;
@@ -109,6 +134,7 @@ export interface DescribeFileResult {
   sourceFormat: DesignFormat;
   analysis: DescribeAnalysis;
   mounts: DescribedMount[];
+  stages: DescribedStage[];
   /** The request-local mounts[].key a motor link fills, or null when there is no mount. */
   launchMount: string | null;
   /** `#d=1.…`, exactly what the app's share link carries after its origin. */
@@ -125,6 +151,165 @@ export interface DescribeFileResult {
 /** The finite value, else null — JSON has no NaN or Infinity. */
 const finiteOrNull = (v: number | null | undefined): number | null =>
   typeof v === 'number' && Number.isFinite(v) ? v : null;
+
+type DryFigures = Pick<DescribedStage, 'dryMassKg' | 'dryCgM'>;
+
+function dryFigures(info: StaticInfo): DryFigures {
+  return { dryMassKg: info.massEmpty, dryCgM: info.massEmpty > 0 ? finiteOrNull(info.cgEmpty) : null };
+}
+
+// Allow one part in 10^9 of the mass or first-moment scale for floating-point
+// summation. Use absolute moment terms so the bound also works across the nose
+// datum, and mass x rocket length so it does not collapse to zero when every CG
+// sits at or near the nose tip (a 1e-17 residual there is roundoff, not a split error).
+const PARTITION_ROUNDOFF = 1e-9;
+/** At most this many separate dry figures (one intact-tree build each) per request: the builds run inside the kernel lock. */
+export const MAX_STAGE_PARTITIONS = 12;
+export function stagePartitionReconstructs(entries: readonly DryFigures[], expected: DryFigures, lengthScale: number): boolean {
+  if (expected.dryMassKg === null || !Number.isFinite(expected.dryMassKg) || expected.dryMassKg < 0) return false;
+  let mass = 0;
+  let moment = 0;
+  let momentScale = 0;
+  for (const entry of entries) {
+    if (entry.dryMassKg === null) continue;
+    const m = entry.dryMassKg;
+    if (!Number.isFinite(m) || m < 0) return false;
+    mass += m;
+    if (m === 0 || expected.dryCgM === null) continue;
+    if (entry.dryCgM === null) return false;
+    const term = m * entry.dryCgM;
+    moment += term;
+    momentScale += Math.abs(term);
+  }
+  if (!Number.isFinite(mass)
+    || Math.abs(mass - expected.dryMassKg) > PARTITION_ROUNDOFF * Math.max(mass, expected.dryMassKg)) return false;
+  if (expected.dryCgM === null) return true;
+  const expectedMoment = expected.dryMassKg * expected.dryCgM;
+  return Number.isFinite(momentScale) && Number.isFinite(expectedMoment)
+    && Math.abs(moment - expectedMoment)
+      <= PARTITION_ROUNDOFF * Math.max(momentScale, Math.abs(expectedMoment), expected.dryMassKg * Math.abs(lengthScale));
+}
+
+function axialStageName(node: ComponentNode | undefined, index: number): string {
+  return nameOr(node, index === 0 ? 'Sustainer' : `Booster ${index}`);
+}
+
+function describeStages(tree: RocketTree, rocket: OrkRocket, info: StaticInfo): { entries: DescribedStage[]; notes: string[] } {
+  const expected = dryFigures(info);
+  const lengthScale = Number.isFinite(info.length) ? info.length : 0;
+  const owners = new Map<ComponentNode, DescribedStage>();
+  const entries: DescribedStage[] = [];
+  const groups = stages(tree).map((stage, stageIndex) => {
+    const bodyIds = new Map<DescribedStage, Set<string>>();
+    const add = (node: ComponentNode, kind: DescribedStage['kind'], name: string, count: number): DescribedStage => {
+      const entry: DescribedStage = {
+        kind, stageIndex, name, count, foreM: node.id ? rocket.componentInfo(node.id).positionX ?? 0 : 0,
+        lengthM: 0, maxDiameterM: 0, dryMassKg: null, dryCgM: null, massIncludesStrapOns: false,
+      };
+      entries.push(entry);
+      bodyIds.set(entry, new Set());
+      return entry;
+    };
+    const core = add(stage, 'stage', axialStageName(stage, stageIndex), 1);
+    const strapOns: DescribedStage[] = [];
+    const merged = new Set<DescribedStage>();
+    const mergeOverrides = new Set<ComponentNode>();
+    const visit = (node: ComponentNode, entry: DescribedStage, inPod: boolean,
+      override?: { node: ComponentNode; owner: DescribedStage }) => {
+      if (node.type === 'parallelstage') {
+        entry = add(node, 'strapOn', nameOr(node, 'Strap-on booster'), flownInstanceCount(node) * enclosingCopyCount(tree, node.id));
+        strapOns.push(entry);
+        inPod = false;
+        if (override) {
+          merged.add(entry);
+          if (override.owner !== core) merged.add(override.owner);
+          mergeOverrides.add(override.node);
+        }
+      }
+      owners.set(node, entry);
+      if (!inPod && node.id && (node.type === 'bodytube' || node.type === 'nosecone' || node.type === 'transition')) {
+        bodyIds.get(entry)!.add(node.id);
+      }
+      if (!override && (numOpt(node, 'overrideMass') !== undefined || numOpt(node, 'overrideCGX') !== undefined)) {
+        override = { node, owner: entry };
+      }
+      for (const child of node.children ?? []) visit(child, entry, inPod || node.type === 'podset', override);
+    };
+    visit(stage, core, false);
+    for (const [entry, ids] of bodyIds) {
+      if (ids.size === 0) continue;
+      let fore = Infinity;
+      let aft = -Infinity;
+      for (const id of ids) {
+        const body = rocket.componentInfo(id);
+        fore = Math.min(fore, body.positionX);
+        aft = Math.max(aft, body.positionX + body.length);
+      }
+      entry.foreM = fore;
+      entry.lengthM = aft - fore;
+      entry.maxDiameterM = maxBodyDiameter(tree, node => !!node.id && ids.has(node.id));
+    }
+    return { stage, core, strapOns, merged, mergeOverrides };
+  });
+
+  const measure = (kept: ReadonlySet<DescribedStage>): DryFigures => {
+    const zeroOthers = (nodes: ComponentNode[]): ComponentNode[] => nodes.map(node => ({
+      ...node,
+      ...(kept.has(owners.get(node)!) ? {} : {
+        overrideMass: 0, overrideSubcomponentsMass: false, overrideCGX: undefined, overrideSubcomponentsCG: false,
+      }),
+      ...(node.children ? { children: zeroOthers(node.children) } : {}),
+    }));
+    try {
+      // Start from the exact tree buildDesign sent to the bridge, including any
+      // mass assigned while lowering app-only parts. All geometry stays in place.
+      const partition = KERNEL_HANDLES.build({ ...tree, components: zeroOthers(tree.components) });
+      try { return dryFigures(partition.staticInfo()); }
+      finally { partition.release(); }
+    } catch {
+      // A failed build invalidates this partition. A whole-stage retry can still succeed.
+      return { dryMassKg: NaN, dryCgM: null };
+    }
+  };
+  const partitionCount = entries.length - groups.reduce((count, group) => count + group.merged.size, 0);
+  if (partitionCount > MAX_STAGE_PARTITIONS) {
+    for (const entry of entries) Object.assign(entry, { dryMassKg: null, dryCgM: null, massIncludesStrapOns: false });
+    return { entries, notes: [`This design has ${partitionCount} stages and strap-on sets with separate dry figures. The app splits dry mass by stage for at most ${MAX_STAGE_PARTITIONS}, so no stage has a dry mass or CG of its own here.`] };
+  }
+  const notes = new Map<DescribedStage, string>();
+  const partName = (node: ComponentNode) => noteField(nameOr(node, DISPLAY_NAME[node.type] ?? node.type), 200);
+  for (const { stage, core, strapOns, merged, mergeOverrides } of groups) {
+    Object.assign(core, partitionCount === 1 ? expected : measure(new Set([core, ...merged])));
+    for (const strap of strapOns) if (!merged.has(strap)) Object.assign(strap, measure(new Set([strap])));
+    if (mergeOverrides.size > 0) {
+      core.massIncludesStrapOns = true;
+      const [first] = mergeOverrides;
+      const others = mergeOverrides.size - 1;
+      const where = first === stage ? '' : ` in “${noteField(core.name, 200)}”`;
+      const subject = others === 0 ? `A mass or CG override on “${first === stage ? noteField(core.name, 200) : partName(first!)}”${where} leaves`
+        : `Mass or CG overrides on “${first === stage ? noteField(core.name, 200) : partName(first!)}” and ${others} other part${others === 1 ? '' : 's'}${where} leave`;
+      notes.set(core, `${subject} the affected strap-ons without separate dry figures. The stage's dry mass and CG include them.`);
+    }
+  }
+  if (!stagePartitionReconstructs(entries, expected, lengthScale)) {
+    for (const { core, strapOns, merged } of groups) {
+      if (strapOns.length === merged.size) continue;
+      const stageEntries = [core, ...strapOns];
+      const wholeStage = partitionCount === stageEntries.length - merged.size ? expected : measure(new Set(stageEntries));
+      // A rocket-wide mismatch cannot identify a stage on its own. Compare
+      // each split with that axial stage's intact, combined measurement.
+      if (stagePartitionReconstructs(stageEntries, wholeStage, lengthScale)) continue;
+      Object.assign(core, wholeStage, { massIncludesStrapOns: true });
+      for (const strap of strapOns) Object.assign(strap, { dryMassKg: null, dryCgM: null });
+      notes.set(core, `The split dry figures for “${noteField(core.name, 200)}” did not match its combined figures, so its dry mass and CG include all its strap-ons. The strap-ons have no separate dry figures.`);
+    }
+    if (!stagePartitionReconstructs(entries, expected, lengthScale)) {
+      for (const entry of entries) Object.assign(entry, { dryMassKg: null, dryCgM: null, massIncludesStrapOns: false });
+      return { entries, notes: ["The app could not split this design's dry mass by stage, so no stage has a dry mass or CG of its own here."] };
+    }
+  }
+  return { entries, notes: [...notes.values()] };
+}
 
 /** The design state an open hands App, as the projection reads it. */
 type OpenedDesign = Pick<ImportPlan['snapshot'], 'tree' | 'mountMotors' | 'savedConfigs' | 'activeConfigId' | 'launch' | 'measured' | 'detachedOverrides'>;
@@ -300,11 +485,15 @@ export async function describeFile(
   const tree = state.tree;
   const effectiveSupersonic = effectiveSupersonicOf(aero.aeroMode, aero.autoSupersonic);
   const analysis = await withKernel(() => {
+    let kernelTree: RocketTree = tree;
     const built = buildDesign(designBuildInputOf({
       tree, assigned: [], effectiveKbf: aero.effectiveKbf, effectiveSupersonic,
       hybrid: aero.aeroMode === 'hybrid', measuredDryMassKg: opened.measured.massKg,
       primaryMountId: null, currentSetKey: currentSetKeyOf(tree, []),
-    }), KERNEL_HANDLES);
+    }), { ...KERNEL_HANDLES, build: engine => {
+      kernelTree = engine;
+      return KERNEL_HANDLES.build(engine);
+    } });
     if ('error' in built) throw new SimulateDesignError('build', built.error);
     // The Design tab's own figure (App's designCd memo), and its fallback: drag is a nicety.
     let cd: number | null = null;
@@ -314,14 +503,17 @@ export async function describeFile(
     } catch (e) {
       cdError = e instanceof Error ? e.message : String(e);
     }
-    // StaticInfo is parsed JSON; nothing below reads the handle.
-    return { info: built.info, cd, cdError };
+    try {
+      return { info: built.info, cd, cdError, stageReport: describeStages(kernelTree, built.rocket, built.info) };
+    } finally {
+      built.rocket.release();
+    }
   }, opts.signal, { deadHolderMs: opts.kernelDeadHolderMs }).catch((e: unknown) => {
     // As a flight's refusal does, carry the import note: it often says why.
     if (e instanceof SimulateDesignError) throw new SimulateDesignError(e.kind, e.message, { cause: e.cause, importNote: plan.note });
     throw e;
   });
-  const { info, cd, cdError } = analysis;
+  const { info, cd, cdError, stageReport } = analysis;
   const essential = (v: number, what: string) => {
     if (!Number.isFinite(v)) {
       throw new SimulateDesignError('build', `The design built, but its ${what} is not a finite number.`, { importNote: plan.note });
@@ -335,7 +527,7 @@ export async function describeFile(
   const force = hasAerodynamicForce(info);
   if (!force) notes.push('No part of the design produces aerodynamic normal force, so it has no centre of pressure and no stability margin to report.');
   const cpM = force ? finiteOrNull(shownCp(info)) : null;
-  const dryCgM = dryMassKg > 0 ? finiteOrNull(info.cgEmpty) : null;
+  const { dryCgM } = dryFigures(info);
   const stabilityCalibers = dryCgM !== null && cpM !== null ? finiteOrNull(shownStability(info)) : null;
   if (force && cpM === null) notes.push('The kernel returned no finite centre of pressure.');
   if (dryCgM !== null && cpM !== null && stabilityCalibers === null) notes.push('The kernel returned no finite stability margin.');
@@ -350,6 +542,7 @@ export async function describeFile(
   if (includesMotorMass(tree.components)) {
     notes.push('A mass override in this file states that it includes a motor the import could not back out, so the dry mass and CG include that motor.');
   }
+  notes.push(...stageReport.notes);
   const stageList = stages(tree);
   const mountNodes = motorMounts(tree);
   const names = mountNamesOf(mountNodes, opts.mountName, opts.boundNumberedMountName);
@@ -360,7 +553,7 @@ export async function describeFile(
       key: `m${i + 1}`,
       name: names[m.id!]!,
       stageIndex,
-      stageName: nameOr(stageList[stageIndex], stageIndex === 0 ? 'Sustainer' : `Booster ${stageIndex}`),
+      stageName: axialStageName(stageList[stageIndex], stageIndex),
       diameterM: mountBore(node),
       boreAssumed: hasAssumedMotorBore(node),
       maxMotorLengthM: motorLengthLimit(node),
@@ -403,6 +596,7 @@ export async function describeFile(
       },
     },
     mounts,
+    stages: stageReport.entries,
     launchMount,
     fragment,
     analysisWarningCount: info.warningTexts.length,

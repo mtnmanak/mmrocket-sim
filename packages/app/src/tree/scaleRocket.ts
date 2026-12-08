@@ -235,8 +235,8 @@ export interface ScaleOptions {
   assignedMotorDiameters?: Record<string, number>;
 }
 
-/** The rocket's greatest body diameter (m) — what a "scale to a tube" factor divides. */
-export function maxBodyDiameter(tree: RocketTree): number {
+/** Greatest body diameter (m). A body selection still resolves radii against the whole tree. */
+export function maxBodyDiameter(tree: RocketTree, include?: (node: ComponentNode) => boolean): number {
   let r = 0;
   const walk = (nodes: ComponentNode[]) => {
     for (const n of nodes) {
@@ -244,10 +244,12 @@ export function maxBodyDiameter(tree: RocketTree): number {
       // The radius each flies: a tube or nose with none is the kernel's 12 mm,
       // not 0. Resolve automatic transition ends too, including the kernel's
       // 25 mm fallback where there is no neighbour.
-      if (t === 'bodytube') r = Math.max(r, kernelNum(n, 'outerRadius'));
-      else if (t === 'nosecone') r = Math.max(r, kernelNum(n, 'aftRadius'));
-      else if (t === 'transition') {
-        r = Math.max(r, num(n, 'foreRadius') ?? 0, num(n, 'aftRadius') ?? 0);
+      if (!include || include(n)) {
+        if (t === 'bodytube') r = Math.max(r, kernelNum(n, 'outerRadius'));
+        else if (t === 'nosecone') r = Math.max(r, kernelNum(n, 'aftRadius'));
+        else if (t === 'transition') {
+          r = Math.max(r, num(n, 'foreRadius') ?? 0, num(n, 'aftRadius') ?? 0);
+        }
       }
       walk(n.children ?? []);
     }

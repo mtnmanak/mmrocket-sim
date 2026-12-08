@@ -7,14 +7,16 @@ import type { ComponentNode } from '@online-openrocket/engine';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
 import { designCdOf } from './designCd.js';
 import { designBuildInputOf, deriveLaunchInputs } from './designDerivation.js';
-import { DESCRIBE_BASIS, describeFile, motorFreeOrk, motorFreeProjection } from './describeFile.js';
+import { DESCRIBE_BASIS, describeFile, MAX_STAGE_PARTITIONS, motorFreeOrk, stagePartitionReconstructs, motorFreeProjection, type DescribeFileResult } from './describeFile.js';
 import { resolveFlightState } from './flightState.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { decodeShareFragment, encodeShareFragment, MAX_FRAGMENT_CHARS, MAX_INFLATED_BYTES, SHARE_TOO_LARGE_ERROR_NAME } from './shareLink.js';
 import { shownCp } from './simReport.js';
 import { APP_DEFAULT_AERO, resetKernelForTests, SimulateDesignError, withKernel } from './simulateDesign.js';
 import { openHeadlessDesign, planHeadlessImport, simulateFile } from './simulateFile.js';
-import { launchMountOf, motorMounts } from '../tree/treeModel.js';
+import { launchMountOf, motorMounts, stages } from '../tree/treeModel.js';
+import { drawnRadius } from '../tree/schematicLayout.js';
+import { resolveTransitionRadii } from '../tree/transitionRadii.js';
 import { DELAY_HINT_GRAMMAR, motorLinkParams } from './motorLink.js';
 import { MOTOR_DB } from './motorDb.js';
 import { bundleHasCurve, defaultDelay } from './thrustcurve.js';
@@ -50,6 +52,33 @@ const opened = async (data: Uint8Array, name: string) =>
   (await planHeadlessImport(await openHeadlessDesign(data, name, { network: 'forbid' }), { network: 'forbid' })).snapshot;
 const FORMATS = [['reference.ork', 'ork'], ['rocksimTestRocket1.rkt', 'rkt'], ['Show-off.CDX1', 'cdx1']] as const;
 
+function expectStageReconstruction(out: DescribeFileResult) {
+  let mass = 0;
+  let moment = 0;
+  for (const stage of out.stages) {
+    if (stage.dryMassKg === null || stage.dryMassKg === 0) {
+      expect(stage.dryCgM).toBeNull();
+      if (stage.dryMassKg === null) {
+        expect(stage.kind).toBe('strapOn');
+        expect(out.stages.find(core => core.kind === 'stage' && core.stageIndex === stage.stageIndex)?.massIncludesStrapOns).toBe(true);
+      }
+      continue;
+    }
+    expect(stage.dryCgM).not.toBeNull();
+    mass += stage.dryMassKg;
+    moment += stage.dryMassKg * stage.dryCgM!;
+  }
+  // Compare at one part in 10^10 of the intact mass and first moment in these fixtures.
+  expect(Math.abs(mass - out.analysis.dryMassKg)).toBeLessThanOrEqual(1e-10 * out.analysis.dryMassKg);
+  if (out.analysis.dryCgM !== null) {
+    const expected = out.analysis.dryMassKg * out.analysis.dryCgM;
+    expect(Math.abs(moment - expected)).toBeLessThanOrEqual(1e-10 * Math.abs(expected));
+  }
+  for (const mount of out.mounts) {
+    expect(out.stages.find(stage => stage.kind === 'stage' && stage.stageIndex === mount.stageIndex)?.name).toBe(mount.stageName);
+  }
+}
+
 const fetchSpy = vi.fn(() => { throw new Error('describe must not fetch'); });
 beforeEach(() => { fetchSpy.mockClear(); vi.stubGlobal('fetch', fetchSpy); });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); expect(fetchSpy).not.toHaveBeenCalled(); });
@@ -64,6 +93,9 @@ describe('describeFile: dry statics on the shipped data, no flight', () => {
     expect(out.analysis.dryCgM).toBeNull();
     expect(out.analysis.stabilityCalibers).toBeNull();
     expect(out.notes.analysis.join(' ')).toMatch(/zero dry mass/i);
+    expect(out.stages).toHaveLength(1);
+    expect(out.stages[0]).toMatchObject({ dryMassKg: 0, dryCgM: null, massIncludesStrapOns: false });
+    expectStageReconstruction(out);
   });
 
   it('S8-b2 preserves per-mount bore provenance', async () => {
@@ -250,7 +282,7 @@ describe('describeFile: mounts', () => {
           tube('Core', {}),
           { type: 'podset', id: 'p1', name: 'Pods', instanceCount: 3, radiusMethod: 'relative', radiusOffset: 0, angleOffset: 0,
             position: { method: 'bottom', offset: 0 }, children: [
-              { type: 'bodytube', id: 'pb', length: 0.25, outerRadius: 0.012, thickness: 0.0005, children: [tube('Pod mount', { cluster: '4-ring' })] },
+              { type: 'bodytube', id: 'pb', length: 0.7, outerRadius: 0.04, thickness: 0.0005, children: [tube('Pod mount', { cluster: '4-ring' })] },
             ] },
         ] },
       ] },
@@ -262,6 +294,16 @@ describe('describeFile: mounts', () => {
     expect(out.mounts.map(m => [m.key, m.name, m.stageIndex, m.stageName, m.count]))
       .toEqual([['m1', 'Core', 0, 'Upper', 1], ['m2', 'Pod mount', 0, 'Upper', 12], ['m3', 'Case', 1, 'Lower', 1]]);
     close(out.mounts[2]!.diameterM, 0.029);
+    expect(out.stages.map(stage => [stage.kind, stage.name])).toEqual([['stage', 'Upper'], ['stage', 'Lower']]);
+    close(out.stages[0]!.foreM, 0);
+    close(out.stages[0]!.lengthM, 0.6);
+    close(out.stages[0]!.maxDiameterM, 0.05);
+    const core = tree.components[0]!.children![1]!;
+    core.children = core.children!.filter(node => node.type !== 'podset');
+    const withoutPods = await describeFile(ork(exportOrk({ name: 'Without pods', tree })), 'without-pods.ork');
+    expect(out.stages[0]!.dryMassKg!).toBeGreaterThan(withoutPods.stages[0]!.dryMassKg!);
+    close(out.stages[1]!.dryMassKg, withoutPods.stages[1]!.dryMassKg!);
+    expectStageReconstruction(out);
   }, 60_000);
 
   it('multiplies by strap-on (parallel stage) instances and the strap-on mount\'s own cluster', async () => {
@@ -296,7 +338,252 @@ describe('describeFile: mounts', () => {
     // Instance counts and the cluster are this test's own inputs: 2 strap-ons × a 4-motor cluster.
     expect(out.mounts.map(m => [m.name, m.stageIndex, m.stageName, m.count]))
       .toEqual([['Core', 0, 'Core stage', 1], ['Strap-on mount', 0, 'Core stage', 8]]);
+    expect(out.stages).toMatchObject([
+      { kind: 'stage', stageIndex: 0, name: 'Core stage', count: 1, massIncludesStrapOns: false },
+      { kind: 'strapOn', stageIndex: 0, name: 'Strap-ons', count: 2, massIncludesStrapOns: false },
+    ]);
+    close(out.stages[1]!.foreM, 0.3);
+    close(out.stages[1]!.lengthM, 0.3);
+    close(out.stages[1]!.maxDiameterM, 0.024);
+    expect(out.stages[1]!.dryMassKg!).toBeGreaterThan(0);
+    expectStageReconstruction(out);
   }, 60_000);
+});
+
+describe('describeFile: stage geometry and dry mass partition', () => {
+  const stage = (id: string, children: ComponentNode[]): ComponentNode => ({ type: 'stage', id, name: id, children });
+  const shell = (id: string, length: number, outerRadius: number): ComponentNode => ({
+    type: 'bodytube', id, name: id, length, outerRadius, thickness: 0.001, density: 600,
+  });
+  const withStraps = (id: string, coreMass?: number, strapMass?: number): ComponentNode => stage(id, [{
+    ...shell(`${id} shell`, 0.5, 0.025), overrideMass: coreMass, children: [
+      { type: 'parallelstage', id: `${id} straps`, name: `${id} straps`, instanceCount: 2,
+        radiusMethod: 'relative', radiusOffset: 0, position: { method: 'bottom', offset: 0 },
+        children: [{ ...shell(`${id} strap shell`, 0.2, 0.012), overrideMass: strapMass }] },
+    ],
+  }]);
+  const design = (...components: ComponentNode[]) => ork(exportOrk({ name: 'Stage test', tree: { components } }));
+
+  it('uses the intact single-stage figures and body diameter', async () => {
+    const out = await describeFile(bytes('reference.ork'), 'reference.ork');
+    expect(out.stages).toHaveLength(1);
+    expect(out.stages[0]).toMatchObject({ kind: 'stage', stageIndex: 0, count: 1, foreM: 0 });
+    close(out.stages[0]!.lengthM, out.analysis.lengthM);
+    close(out.stages[0]!.maxDiameterM, out.analysis.referenceDiameterM);
+    expectStageReconstruction(out);
+  });
+
+  it('matches the drawing for both stages of the bundled two-stage example', async () => {
+    const input = new Uint8Array(readFileSync(join(repoRoot(), 'packages/app/src/data/examples/two-stage.ork')));
+    const out = await describeFile(input, 'two-stage.ork');
+    const drawing = resolveTransitionRadii((await opened(input, 'two-stage.ork')).tree);
+    expect(out.stages.map(entry => [entry.kind, entry.stageIndex, entry.name])).toEqual([
+      ['stage', 0, 'Sustainer'], ['stage', 1, 'Booster'],
+    ]);
+    for (const [index, node] of stages(drawing).entries()) {
+      const bodies = node.children!.filter(part => ['bodytube', 'nosecone', 'transition'].includes(part.type));
+      close(out.stages[index]!.maxDiameterM, 2 * Math.max(...bodies.map(drawnRadius)));
+    }
+    close(out.stages[1]!.foreM, out.stages[0]!.lengthM);
+    expectStageReconstruction(out);
+  });
+
+  it('reports three axial stages in order and honours a component subtree mass and CG override', async () => {
+    const covered: ComponentNode = {
+      ...shell('Covered shell', 0.4, 0.03),
+      overrideMass: 0.2, overrideCGX: 0.13, overrideSubcomponentsMass: true, overrideSubcomponentsCG: true,
+      children: [{ type: 'masscomponent', id: 'ballast', mass: 0.1, position: { method: 'top', offset: 0.2 } }],
+    };
+    const input = design(stage('Top', [shell('Top shell', 0.2, 0.02)]), stage('Middle', [covered]),
+      stage('Bottom', [shell('Bottom shell', 0.4, 0.035)]));
+    const out = await describeFile(input, 'three-stage.ork');
+    expect(out.stages.map(entry => entry.name)).toEqual(['Top', 'Middle', 'Bottom']);
+    close(out.stages[1]!.dryMassKg, 0.2);
+    close(out.stages[1]!.dryCgM, out.stages[1]!.foreM + 0.13);
+    expectStageReconstruction(out);
+  });
+
+  it('reconstructs the committed Three-stage rocket.CDX1 fixture', async () => {
+    const file = 'Three-stage rocket.CDX1';
+    const out = await describeFile(bytes(file), file);
+    expect(out.stages.map(entry => [entry.kind, entry.stageIndex])).toEqual([['stage', 0], ['stage', 1], ['stage', 2]]);
+    expectStageReconstruction(out);
+  });
+
+  it('reports zero masses and null CGs for two massless axial stages', async () => {
+    const massless = (name: string) => ({ ...stage(name, [shell(`${name} shell`, 0.3, 0.025)]),
+      overrideMass: 0, overrideSubcomponentsMass: true });
+    const out = await describeFile(design(massless('Upper'), massless('Lower')), 'massless-stages.ork');
+    expect(out.stages).toMatchObject([{ dryMassKg: 0, dryCgM: null }, { dryMassKg: 0, dryCgM: null }]);
+    expectStageReconstruction(out);
+  });
+
+  it.each([true, false])('merges a whole-stage override with its straps (subcomponents flag %s)', async flag => {
+    const core = { ...withStraps('Core', 0.04, 0.08), overrideMass: 0.1, overrideSubcomponentsMass: flag };
+    const out = await describeFile(design(core), 'whole-stage-override.ork');
+    expect(out.stages).toMatchObject([
+      { kind: 'stage', massIncludesStrapOns: true },
+      { kind: 'strapOn', count: 2, dryMassKg: null, dryCgM: null, massIncludesStrapOns: false },
+    ]);
+    expect(out.notes.analysis.filter(note => note.includes('strap-ons'))).toEqual([expect.stringContaining('A mass or CG override on “Core”')]);
+    expectStageReconstruction(out);
+  });
+
+  it('merges only the straps under an unflagged zero-CG override', async () => {
+    const core = withStraps('Core');
+    core.children![0]!['overrideCGX'] = 0;
+    core.children!.push(withStraps('Other').children![0]!);
+    const out = await describeFile(design(core), 'local-cg-override.ork');
+    expect(out.stages).toMatchObject([
+      { name: 'Core', massIncludesStrapOns: true }, { name: 'Core straps', dryMassKg: null, dryCgM: null },
+      { name: 'Other straps', massIncludesStrapOns: false },
+    ]);
+    expect(out.stages[2]!.dryMassKg!).toBeGreaterThan(0);
+    expect(out.notes.analysis.filter(note => note.includes('strap-ons'))).toEqual([expect.stringContaining('A mass or CG override on “Core shell”')]);
+    expectStageReconstruction(out);
+  });
+
+  it('books each stage its own override when two stages share a dry CG', async () => {
+    // Equal CGs: a swap of the two masses would keep the total and the first moment.
+    const upper = stage('Upper', [{ ...shell('Upper shell', 0.3, 0.025), overrideMass: 0.2, overrideCGX: 0.25 }]);
+    const lower = stage('Lower', [{ ...shell('Lower shell', 0.3, 0.025), overrideMass: 0.1, overrideCGX: -0.05 }]);
+    const out = await describeFile(design(upper, lower), 'same-cg.ork');
+    close(out.stages[0]!.dryCgM, out.stages[1]!.dryCgM!);
+    close(out.stages[0]!.dryMassKg, 0.2);
+    close(out.stages[1]!.dryMassKg, 0.1);
+    expectStageReconstruction(out);
+  });
+
+  it('keeps split figures when every dry CG sits at the nose tip', () => {
+    // Codex's shipped-kernel probe: 0.226 kg and 0.162 kg, each with its CG at 0 m; the intact build said 8.94e-18 m.
+    const entries = [{ dryMassKg: 0.226, dryCgM: 0 }, { dryMassKg: 0.162, dryCgM: 0 }];
+    const intact = { dryMassKg: 0.388, dryCgM: 8.94e-18 };
+    expect(stagePartitionReconstructs(entries, intact, 0.5)).toBe(true);
+    // A real split error at the same scale still fails.
+    expect(stagePartitionReconstructs(entries, { dryMassKg: 0.388, dryCgM: 1e-6 }, 0.5)).toBe(false);
+    expect(stagePartitionReconstructs(entries, { dryMassKg: 0.389, dryCgM: 0 }, 0.5)).toBe(false);
+  });
+
+  it.each([['podset', 3], ['parallelstage', 3]])('counts every flown copy of strap-ons nested in a %s', async (outer, copies) => {
+    const inner: ComponentNode = { type: 'parallelstage', id: 'inner', name: 'Inner straps', instanceCount: 2,
+      radiusMethod: 'relative', radiusOffset: 0, position: { method: 'bottom', offset: 0 }, children: [{
+        ...shell('Inner shell', 0.1, 0.008), children: [{ type: 'innertube', id: 'inner mount', name: 'Inner mount', length: 0.05,
+          outerRadius: 0.006, thickness: 0.0005, motorMount: true, position: { method: 'bottom', offset: 0 } }] }] };
+    const core = stage('Core', [{ ...shell('Core shell', 0.5, 0.025), children: [{ type: outer as ComponentNode['type'], id: 'outer', name: 'Outer',
+      instanceCount: copies, radiusMethod: 'relative', radiusOffset: 0, position: { method: 'bottom', offset: 0 },
+      children: [{ ...shell('Outer shell', 0.3, 0.012), children: [inner] }] }] }]);
+    const out = await describeFile(design(core), 'nested.ork');
+    const strap = out.stages.find(entry => entry.name === 'Inner straps')!;
+    const mount = out.mounts.find(m => m.name === 'Inner mount')!;
+    expect(strap.count).toBe(copies * 2);
+    expect(strap.count).toBe(mount.count);
+    expectStageReconstruction(out);
+  }, 60_000);
+
+  it('names the part that carries a merging override, and the stage once when the stage carries it', async () => {
+    // The .ork importer names an unnamed tube "Body Tube"; DISPLAY_NAME covers a tree that reaches the service unnamed.
+    const onTube = withStraps('Core');
+    delete onTube.children![0]!.name;
+    onTube.children![0]!['overrideMass'] = 0.05;
+    const tube = await describeFile(design(onTube), 'unnamed-tube.ork');
+    expect(tube.notes.analysis.filter(note => note.includes('strap-ons'))).toEqual([
+      'A mass or CG override on “Body Tube” in “Core” leaves the affected strap-ons without separate dry figures. The stage\'s dry mass and CG include them.',
+    ]);
+    const onStage = { ...withStraps('Core'), overrideMass: 0.1 };
+    const whole = await describeFile(design(onStage), 'stage-override.ork');
+    expect(whole.notes.analysis.filter(note => note.includes('strap-ons'))).toEqual([
+      'A mass or CG override on “Core” leaves the affected strap-ons without separate dry figures. The stage\'s dry mass and CG include them.',
+    ]);
+  });
+
+  it(`keeps every stage's dry figures at exactly ${MAX_STAGE_PARTITIONS} separate entries`, async () => {
+    const many = Array.from({ length: MAX_STAGE_PARTITIONS }, (_, i) => stage(`S${i}`, [shell(`S${i} shell`, 0.1, 0.02)]));
+    const out = await describeFile(design(...many), 'cap-stages.ork');
+    expect(out.stages.every(entry => entry.dryMassKg !== null && entry.dryMassKg > 0)).toBe(true);
+    expect(out.notes.analysis.some(note => note.includes('splits dry mass by stage for at most'))).toBe(false);
+    expectStageReconstruction(out);
+  }, 60_000);
+
+  it(`withholds every stage's dry figures past ${MAX_STAGE_PARTITIONS} separate entries`, async () => {
+    const build = vi.spyOn(KERNEL_HANDLES, 'build');
+    try {
+      const many = Array.from({ length: MAX_STAGE_PARTITIONS + 1 }, (_, i) => stage(`S${i}`, [shell(`S${i} shell`, 0.1, 0.02)]));
+      const out = await describeFile(design(...many), 'many-stages.ork');
+      expect(out.stages).toHaveLength(MAX_STAGE_PARTITIONS + 1);
+      expect(out.stages.every(entry => entry.dryMassKg === null && entry.dryCgM === null)).toBe(true);
+      expect(out.stages.every(entry => entry.lengthM > 0)).toBe(true);
+      expect(out.notes.analysis).toContain(`This design has ${MAX_STAGE_PARTITIONS + 1} stages and strap-on sets with separate dry figures. The app splits dry mass by stage for at most ${MAX_STAGE_PARTITIONS}, so no stage has a dry mass or CG of its own here.`);
+      // The intact build only: no partition builds ran.
+      expect(build).toHaveBeenCalledTimes(1);
+    } finally {
+      build.mockRestore();
+    }
+  }, 60_000);
+
+  it('charges an automatic transition to its own stage at the intact joint radius', async () => {
+    const joint: ComponentNode = { type: 'transition', id: 'joint', name: 'Joint', length: 0.1, foreRadius: 0.025, thickness: 0.001, density: 600 };
+    const tree = { components: [stage('Upper', [shell('Upper shell', 0.3, 0.025), joint]), stage('Lower', [shell('Lower shell', 0.3, 0.06)])] };
+    // Bare "auto" resolves during import; omit the element to exercise kernel auto geometry.
+    const input = ork(exportOrk({ name: 'Automatic joint', tree }).replace('<aftradius>auto</aftradius>', ''));
+    const source = await opened(input, 'joint.ork');
+    const upper = stages(source.tree)[0]!;
+    expect(upper.children![1]!['aftRadius']).toBeUndefined();
+    const massOfUpper = await withKernel(() => {
+      const rocket = KERNEL_HANDLES.build(source.tree);
+      try { return upper.children!.reduce((mass, part) => mass + rocket.componentInfo(part.id!).mass, 0); }
+      finally { rocket.release(); }
+    });
+    const out = await describeFile(input, 'joint.ork');
+    close(out.stages[0]!.maxDiameterM, 0.12);
+    close(out.stages[0]!.dryMassKg, massOfUpper);
+    expectStageReconstruction(out);
+  });
+
+  it.each([false, true])('checks the first moment, retries only the failing stage, and checks again (retry corrupt %s)', async corruptRetry => {
+    const upperStage = withStraps('Upper');
+    upperStage.children!.push(withStraps('Extra').children![0]!);
+    const input = design(upperStage, withStraps('Lower'));
+    const baseline = await describeFile(input, 'fallback.ork');
+    expectStageReconstruction(baseline);
+    const real = KERNEL_HANDLES.build;
+    const measured = vi.spyOn(KERNEL_HANDLES, 'build').mockImplementation(tree => {
+      const rocket = real(tree);
+      const [upper, lower] = tree.components;
+      const core = upper?.children?.[0];
+      const strap = core?.children?.[0]?.children?.[0];
+      if (lower?.['overrideMass'] === 0 && core?.['overrideMass'] === undefined && strap) {
+        const staticInfo = rocket.staticInfo.bind(rocket);
+        if (strap['overrideMass'] === 0) rocket.staticInfo = () => {
+          const info = staticInfo();
+          return { ...info, cgEmpty: info.cgEmpty + 0.1 };
+        };
+        else if (corruptRetry) rocket.staticInfo = () => {
+          const info = staticInfo();
+          // Corrupt only the retry mass, keeping its first moment intact.
+          return { ...info, massEmpty: info.massEmpty * 1.1, cgEmpty: info.cgEmpty / 1.1 };
+        };
+      }
+      return rocket;
+    });
+    const out = await describeFile(input, 'fallback.ork');
+    expect(measured.mock.calls.some(([tree]) => tree.components[1]?.['overrideMass'] === 0
+      && tree.components[0]?.children?.[0]?.children?.[0]?.children?.[0]?.['overrideMass'] === undefined)).toBe(true);
+    const geometry = (result: DescribeFileResult) => result.stages.map(entry =>
+      [entry.name, entry.kind, entry.count, entry.foreM, entry.lengthM, entry.maxDiameterM]);
+    expect(geometry(out)).toEqual(geometry(baseline));
+    if (corruptRetry) {
+      for (const entry of out.stages) expect(entry).toMatchObject({ dryMassKg: null, dryCgM: null, massIncludesStrapOns: false });
+      expect(out.notes.analysis).toContain("The app could not split this design's dry mass by stage, so no stage has a dry mass or CG of its own here.");
+    } else {
+      expect(out.stages[0]!.massIncludesStrapOns).toBe(true);
+      expect(out.stages.slice(1, 3)).toMatchObject([
+        { name: 'Upper straps', dryMassKg: null, dryCgM: null }, { name: 'Extra straps', dryMassKg: null, dryCgM: null },
+      ]);
+      expect(out.stages.slice(3)).toEqual(baseline.stages.slice(3));
+      expect(out.notes.analysis).toContain('The split dry figures for “Upper” did not match its combined figures, so its dry mass and CG include all its strap-ons. The strap-ons have no separate dry figures.');
+      expectStageReconstruction(out);
+    }
+  });
 });
 
 describe('describeFile: the motor-independent fragment', () => {

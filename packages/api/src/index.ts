@@ -133,6 +133,7 @@ function described(out: DescribeFileResult) {
   const notes = noteStrings({ ...out.notes, analysis: out.notes.analysis.slice(out.analysisWarningCount) });
   notes.analysis = [...out.notes.analysis.slice(0, out.analysisWarningCount).map(text => warningEcho(text)), ...notes.analysis];
   const { group: _group, ...importNote } = notes.import;
+  const stages = out.stages.map(stage => ({ ...stage, name: warningName(stage.name) }));
   return {
     api: '1',
     name: displayEcho(out.name),
@@ -141,6 +142,7 @@ function described(out: DescribeFileResult) {
     launchMount: out.launchMount,
     // Mount names were projected from raw names before duplicate numbering.
     mounts: out.mounts.map(mount => ({ ...mount, stageName: warningName(mount.stageName) })),
+    stages,
     fragment: out.fragment,
     link: `${APP_URL}/${out.fragment}`,
     notes: { ...notes, import: importNote },

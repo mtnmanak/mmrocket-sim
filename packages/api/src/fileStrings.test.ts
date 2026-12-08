@@ -325,10 +325,12 @@ describe('file-derived names and notes are safe at the API edge', () => {
     try {
       const response = await post('/describe', 'shaping-names.ork', ork(xml));
       expect(response.status).toBe(200);
-      const out = await response.json() as { mounts: { name: string; stageName: string }[] };
+      const out = await response.json() as { mounts: { name: string; stageName: string }[]; stages: { name: string }[] };
       const mount = out.mounts[0]!;
-      expect(projection.mock.calls).toEqual([[cutShapingName], [cutShapingName]]);
+      // Once per field from the raw name: the mount, its stage name, and the stages list's name.
+      expect(projection.mock.calls).toEqual([[cutShapingName], [cutShapingName], [cutShapingName]]);
       expect(mount.name).toBe(mount.stageName);
+      expect(out.stages[0]!.name).toBe(mount.stageName);
       expect(mount.name).toBe(warningName(cutShapingName));
       expect(mount.name).toContain('\u200d');
       expect(mount.name).not.toContain('[U+200D]');
