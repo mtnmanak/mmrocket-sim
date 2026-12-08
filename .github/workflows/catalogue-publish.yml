@@ -135,24 +135,16 @@ jobs:
           FETCHED_AT: ${{ steps.input.outputs.fetched_at }}
           SOURCE_COMMIT: ${{ steps.input.outputs.commit }}
           SOURCE_ATTEMPT: ${{ steps.input.outputs.source_attempt }}
-        # The trap covers curl/node failures; it does not fire on an explicit exit.
         run: |
           trap 'echo "Catalogue manifest/plan step failed; see the step diagnostic" >> "$GITHUB_STEP_SUMMARY"' ERR
-          previous="$RUNNER_TEMP/catalogue-previous.json"
-          status=$(curl --silent --show-error --location --max-time 30 --output "$previous" --write-out '%{http_code}' \
-            "$CATALOGUE_BASE/manifest.json")
-          previous_args=(--previous none)
-          case "$status" in
-            200) previous_args=(--previous "$previous") ;;
-            404) ;;
-            *) echo "Catalogue manifest GET failed: HTTP $status" | tee -a "$GITHUB_STEP_SUMMARY" >&2; exit 1 ;;
-          esac
+          previous=$(node packages/app/scripts/catalogue-publish.mjs fetch-previous \
+            --base "$CATALOGUE_BASE" --out "$RUNNER_TEMP/catalogue-previous.json")
           # A manually selected refresh may be from a different commit than this shallow checkout.
           git cat-file -e "$SOURCE_COMMIT^{commit}" || git fetch --no-tags --depth=1 origin "$SOURCE_COMMIT"
           node packages/app/scripts/catalogue-publish.mjs plan \
             --motors "$RUNNER_TEMP/catalogue-input/motors-full.json" \
             --curves "$RUNNER_TEMP/catalogue-input/motorCurves.json" \
-            --inputs "$RUNNER_TEMP/catalogue-input/inputs.json" "${previous_args[@]}" \
+            --inputs "$RUNNER_TEMP/catalogue-input/inputs.json" --previous "$previous" \
             --source-run-id "$SOURCE_RUN_ID" --fetched-at "$FETCHED_AT" \
             --commit "$SOURCE_COMMIT" --source-attempt "$SOURCE_ATTEMPT" \
             --out "$RUNNER_TEMP/catalogue-plan" --summary "$RUNNER_TEMP/catalogue-summary.md" >> "$GITHUB_OUTPUT"

@@ -8,10 +8,10 @@
  *   node packages/app/scripts/digest-census.mjs
  *
  * For every motor reference with a `<digest>` in every design it is given, it
- * asks what this app flies today — the app's own importer and matcher pick
- * the catalogue motor, pickSampleFile picks that motor's bundled file — and
- * compares the digest of every bundled file of that motor (motorDigest.ts,
- * over the raw file) with the stored one:
+ * asks what this app flies from the bundle — the importer and matcher pass
+ * the reference's digest to the bundle-only resolver — and
+ * compares the shipped digests with the stored one. Raw files must agree
+ * with the bundle before the report can rule out a digest:
  *   MATCH     the stored digest is the flown file's (or one with the same digest);
  *   MISMATCH  it is another bundled file of the same motor — the app flies a
  *             different curve than desktop did;
@@ -19,6 +19,7 @@
  *             a different motor than desktop loaded;
  *   NONE      no bundled file has it (a file changed or withdrawn upstream, or
  *             a desktop-only motor);
+ *   UNAVAILABLE raw digest evidence is incomplete for that conclusion;
  *   UNMATCHED the app loads no catalogue motor for the reference.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -26,7 +27,8 @@ import { describe, expect, it } from 'vitest';
 import { strFromU8 } from 'fflate';
 import { importOrk, type OrkMotorRef } from './orkFile.js';
 import { matchImportedMotor } from './motorMatch.js';
-import { bundledOnlyFetchSpec, bundledSimFiles, fileImpulseNs, flownCurve, headerMasses, pickSampleFile, type TcMotor } from './thrustcurve.js';
+import { MOTOR_DB } from './motorDb.js';
+import { bundledOnlyFetchSpec, bundledSimFiles, fileImpulseNs, flownCurve, headerMasses, motorCurveFiles, pickSampleFile, type CurveFiles, type TcSimFile } from './thrustcurve.js';
 import { digestMotorFile } from './motorDigest.js';
 import { gunzipCapped, unzipMember } from './zipMember.js';
 import { readVerifiedInput } from '../../scripts/matcher-sweep.input.mjs';
@@ -38,9 +40,10 @@ interface Manifest {
   raw: string;
   results: string;
 }
-interface RawFile { motorId: string; format?: string; source?: string; data: string }
+interface RawFile { motorId: string; format?: string; data: string }
+type BundleCurves = Record<string, Pick<TcSimFile, 'simfileId' | 'digests'>[]>;
 
-type Verdict = 'MATCH' | 'MISMATCH' | 'OTHER' | 'NONE' | 'UNMATCHED';
+type Verdict = 'MATCH' | 'MISMATCH' | 'OTHER' | 'NONE' | 'UNAVAILABLE' | 'UNMATCHED';
 
 /** The file's XML, for the two things importOrk does not report: its version and its raw digests. */
 function xmlOf(bytes: Uint8Array): string {
@@ -49,19 +52,137 @@ function xmlOf(bytes: Uint8Array): string {
   return strFromU8(bytes);
 }
 
+async function resolveCensusMotor(ref: OrkMotorRef) {
+  const result = await matchImportedMotor(ref, { fetchSpec: bundledOnlyFetchSpec }).catch(() => null);
+  if (!result?.motor) return null;
+  const read = motorCurveFiles(result.motor.spec);
+  return read ? { motor: result.motor, read } : null;
+}
+
+function indexDigestEvidence(curves: BundleCurves, raw: Record<string, RawFile>) {
+  const digestOf = new Map<string, string[]>();
+  const owners = new Map<string, { motorId: string; simfileId: string }[]>();
+  const confirmed = new Set<string>();
+  let unreadableRawFiles = 0;
+  let unconfirmedRawFiles = 0;
+  for (const [motorId, files] of Object.entries(curves)) {
+    for (const { simfileId, digests = [] } of files) {
+      if (!simfileId) throw new Error('Missing bundled simulator file ID');
+      digestOf.set(simfileId, digests);
+      for (const digest of digests) {
+        const entries = owners.get(digest) ?? [];
+        entries.push({ motorId, simfileId });
+        owners.set(digest, entries);
+      }
+      const file = raw[simfileId];
+      const fresh = file?.motorId === motorId ? digestMotorFile(Buffer.from(file.data, 'base64').toString('latin1'), file.format) : [];
+      if (!fresh.length) unreadableRawFiles++;
+      // Compare desktop digests, which retain detail the compact samples omit.
+      else if (fresh.every(digest => digests.includes(digest)) && digests.every(digest => fresh.includes(digest))) confirmed.add(simfileId);
+      else unconfirmedRawFiles++;
+    }
+  }
+  return { digestOf, owners, confirmed, unreadableRawFiles, unconfirmedRawFiles };
+}
+
+function describeCensusCurve(
+  digest: string,
+  { files, flown, usual }: Pick<CurveFiles, 'files' | 'flown' | 'usual'>,
+  evidence: ReturnType<typeof indexDigestEvidence>,
+) {
+  const { digestOf, owners, confirmed, unreadableRawFiles, unconfirmedRawFiles } = evidence;
+  const result = {
+    flown: flown.simfileId,
+    usual: usual.simfileId,
+    files: files.map(f => ({ simfileId: f.simfileId, format: f.format, source: f.source, digests: digestOf.get(f.simfileId ?? '') ?? null })),
+  };
+  const has = (f: TcSimFile) => (digestOf.get(f.simfileId ?? '') ?? []).includes(digest);
+  if (has(flown)) return { ...result, verdict: 'MATCH' satisfies Verdict };
+  if (!confirmed.has(flown.simfileId ?? '')) return { ...result, verdict: 'UNAVAILABLE' satisfies Verdict };
+  const named = files.find(has);
+  if (named) {
+    const impulse = (f: TcSimFile) => f.samples ? Math.round(fileImpulseNs({ samples: flownCurve(f.samples).samples }) * 10) / 10 : null;
+    // The desktop digest can distinguish files whose compacted curves and
+    // header masses make them fly identically here. Compare masses to 1e-9.
+    const a = headerMasses(flown), b = headerMasses(named);
+    const near = (x: number, y: number) => Math.abs(x - y) <= 1e-9 * Math.max(Math.abs(x), Math.abs(y));
+    const sameFlight = !!named.samples && JSON.stringify(flownCurve(flown.samples!).samples) === JSON.stringify(flownCurve(named.samples).samples)
+      && (a === null || b === null ? a === b : near(a.totalWeightG, b.totalWeightG) && near(a.propWeightG, b.propWeightG));
+    return { ...result, verdict: 'MISMATCH' satisfies Verdict, digestFile: named.simfileId, flownNs: impulse(flown), digestNs: impulse(named),
+      sameFlight, flownMasses: a, digestMasses: b };
+  }
+  if (files.some(file => !confirmed.has(file.simfileId ?? ''))) return { ...result, verdict: 'UNAVAILABLE' satisfies Verdict };
+  if (owners.has(digest)) return { ...result, verdict: 'OTHER' satisfies Verdict, digestOwners: owners.get(digest) };
+  return { ...result, verdict: (unreadableRawFiles || unconfirmedRawFiles ? 'UNAVAILABLE' : 'NONE') satisfies Verdict };
+}
+
+it('records the usable bundled sibling the imported digest selects', async () => {
+  for (const candidate of MOTOR_DB) {
+    const files = await bundledSimFiles(candidate.motorId);
+    if (files.length < 2) continue;
+    const usual = pickSampleFile(files, candidate);
+    const sibling = files.find(f => f.samples && f.simfileId && f !== usual
+      && f.digests?.some(digest => files.filter(other => other.digests?.includes(digest)).length === 1));
+    if (!usual || !sibling) continue;
+    const digest = sibling.digests!.find(d => files.filter(f => f.digests?.includes(d)).length === 1)!;
+    const selected = await resolveCensusMotor({
+      designation: candidate.designation, manufacturer: candidate.realManufacturer ?? candidate.manufacturerAbbrev,
+      diameter: candidate.diameter / 1000, length: candidate.length / 1000, delay: 0, digest,
+    });
+    if (selected?.motor.meta.motorId !== candidate.motorId) continue;
+    const evidence = indexDigestEvidence({ [candidate.motorId]: files }, {});
+    expect(describeCensusCurve(digest, selected.read, evidence)).toMatchObject({
+      flown: sibling.simfileId, usual: usual.simfileId, verdict: 'MATCH',
+    });
+    return;
+  }
+  throw new Error('No usable bundled sibling distinguished by its digest');
+});
+
+describe('digest census verdicts', () => {
+  const motorId = 'synthetic';
+  const rasp = (thrust: number) => `; synthetic motor\nG40 29 120 5 0.035 0.1 Test\n0.1 ${thrust}\n1 0\n`;
+  const raw = (text: string) => ({ motorId, format: 'RASP', data: Buffer.from(text).toString('base64') });
+  const flown = { simfileId: 'flown', digests: digestMotorFile(rasp(40), 'RASP') };
+  const sibling = { simfileId: 'sibling', digests: digestMotorFile(rasp(41), 'RASP') };
+  const files = [flown, sibling];
+  const selection = { files, flown, usual: flown };
+  const evidence = (flownRaw: string, siblingRaw: string) => indexDigestEvidence({ [motorId]: files }, {
+    flown: raw(flownRaw), sibling: raw(siblingRaw),
+  });
+  const absent = digestMotorFile(rasp(44), 'RASP')[0]!;
+
+  it('reports UNAVAILABLE for a negative verdict when a bundled sibling is unreadable', () => {
+    expect(describeCensusCurve(absent, selection, evidence(rasp(40), rasp(41))).verdict).toBe('NONE');
+    expect(describeCensusCurve(absent, selection, evidence(rasp(40), 'unreadable')).verdict).toBe('UNAVAILABLE');
+  });
+
+  it('uses shipped digests for a same-ID upstream revision and withholds negative verdicts', () => {
+    const revised = evidence(rasp(42), rasp(41));
+    const digest = flown.digests[0]!;
+    expect(digest).toBeTruthy();
+    expect(describeCensusCurve(digest, selection, revised)).toMatchObject({ verdict: 'MATCH', flown: flown.simfileId });
+    expect(describeCensusCurve(absent, selection, revised).verdict).toBe('UNAVAILABLE');
+    expect(describeCensusCurve(digestMotorFile(rasp(42), 'RASP')[0]!, selection, revised).verdict).toBe('UNAVAILABLE');
+    expect(revised.unconfirmedRawFiles).toBe(1);
+  });
+
+  it('withholds a negative verdict when duplicate raw digests hide a missing shipped digest', () => {
+    const multi = { ...flown, digests: digestMotorFile(rasp(40) + rasp(42), 'RASP') };
+    expect(multi.digests).toHaveLength(2);
+    const selection = { files: [multi], flown: multi, usual: multi };
+    const revised = indexDigestEvidence({ [motorId]: [multi] }, { flown: raw(rasp(40) + rasp(40)) });
+    expect(describeCensusCurve(absent, selection, revised).verdict).toBe('UNAVAILABLE');
+  });
+});
+
 describe.skipIf(!MANIFEST)('digest census', () => {
   it('measures', { timeout: 1_800_000 }, async () => {
     const manifest = JSON.parse(readFileSync(MANIFEST!, 'utf8')) as Manifest;
     const raw = JSON.parse(readFileSync(manifest.raw, 'utf8')) as Record<string, RawFile>;
 
-    // Every raw file's digest, and the reverse index over the whole bundle.
-    const digestOf = new Map<string, string[]>();
-    const owners = new Map<string, { motorId: string; simfileId: string }[]>();
-    for (const [simfileId, f] of Object.entries(raw)) {
-      const d = digestMotorFile(Buffer.from(f.data, 'base64').toString('latin1'), f.format);
-      digestOf.set(simfileId, d);
-      for (const x of d) owners.set(x, [...(owners.get(x) ?? []), { motorId: f.motorId, simfileId }]);
-    }
+    const bundle = JSON.parse(readFileSync(new URL('../data/motorCurves.json', import.meta.url), 'utf8')) as { curves: BundleCurves };
+    const evidence = indexDigestEvidence(bundle.curves, raw);
 
     const seen = new Set<string>();
     const rows: Record<string, unknown>[] = [];
@@ -96,54 +217,16 @@ describe.skipIf(!MANIFEST)('digest census', () => {
         }
       }
       for (const ref of refs.values()) {
-        let chosen: TcMotor | null = null;
-        await matchImportedMotor(ref, {
-          fetchSpec: async (m, d) => {
-            chosen = m;
-            return bundledOnlyFetchSpec(m, d);
-          },
-        }).catch(() => null);
+        const selected = await resolveCensusMotor(ref);
         const row: Record<string, unknown> = {
           path: file.path, version, manufacturer: ref.manufacturer, designation: ref.designation, digest: ref.digest,
         };
         rows.push(row);
-        const motor = chosen as TcMotor | null;
-        if (!motor) { row.verdict = 'UNMATCHED' satisfies Verdict; continue; }
-        const files = await bundledSimFiles(motor.motorId);
-        const flown = pickSampleFile(files, motor);
-        row.motorId = motor.motorId;
-        row.matched = `${motor.manufacturerAbbrev} ${motor.designation}`;
-        row.flown = flown?.simfileId;
-        row.files = files.map((f) => ({ simfileId: f.simfileId, format: f.format, source: f.source, digests: digestOf.get(f.simfileId ?? '') ?? null }));
-        const has = (id: string | undefined) => !!id && (digestOf.get(id) ?? []).includes(ref.digest!);
-        const impulse = (f: (typeof files)[number] | undefined | null) =>
-          f?.samples ? Math.round(fileImpulseNs({ samples: flownCurve(f.samples).samples }) * 10) / 10 : null;
-        if (has(flown?.simfileId)) {
-          row.verdict = 'MATCH' satisfies Verdict;
-        } else if (files.some((f) => has(f.simfileId))) {
-          const named = files.find((f) => has(f.simfileId))!;
-          row.verdict = 'MISMATCH' satisfies Verdict;
-          row.digestFile = named.simfileId;
-          row.flownNs = impulse(flown);
-          row.digestNs = impulse(named);
-          // Two files desktop tells apart (an .rse's per-sample masses or CGs
-          // are in its digest) can fly identically here, which reads only the
-          // samples and the two header masses.
-          // Masses to a part in 10^9, as pickSampleFile compares them: 1,400 g
-          // and 1,400.0000000000002 g are one mass.
-          const a = headerMasses(flown!), b = headerMasses(named);
-          const near = (x: number, y: number) => Math.abs(x - y) <= 1e-9 * Math.max(Math.abs(x), Math.abs(y));
-          row.sameFlight = JSON.stringify(flownCurve(flown!.samples!).samples) === JSON.stringify(flownCurve(named.samples!).samples)
-            && (a === null || b === null ? a === b
-              : near(a.totalWeightG, b.totalWeightG) && near(a.propWeightG, b.propWeightG));
-          row.flownMasses = headerMasses(flown!);
-          row.digestMasses = headerMasses(named);
-        } else if (owners.has(ref.digest!)) {
-          row.verdict = 'OTHER' satisfies Verdict;
-          row.digestOwners = owners.get(ref.digest!);
-        } else {
-          row.verdict = 'NONE' satisfies Verdict;
-        }
+        if (!selected) { row.verdict = 'UNMATCHED' satisfies Verdict; continue; }
+        const { motor, read } = selected;
+        row.motorId = read.motorId;
+        row.matched = `${motor.meta.manufacturer} ${motor.spec.designation}`;
+        Object.assign(row, describeCensusCurve(ref.digest!, read, evidence));
       }
     }
 
@@ -158,12 +241,14 @@ describe.skipIf(!MANIFEST)('digest census', () => {
       // "1.10" is later than "1.4": compare minor numbers, not decimals.
       digestsDroppedPre14: designs.filter((d) => /^1\.[0-3]$/.test(String(d.version)) && (d.rawDigests as number) > 0).length,
       unreadable: designs.filter((d) => d.error).length,
+      unreadableRawFiles: evidence.unreadableRawFiles,
+      unconfirmedRawFiles: evidence.unconfirmedRawFiles,
       motorsWithDigest: rows.length,
       mismatchFlyingDifferently: {
         motors: rows.filter((r) => r.verdict === 'MISMATCH' && !r.sameFlight).length,
         designs: new Set(rows.filter((r) => r.verdict === 'MISMATCH' && !r.sameFlight).map((r) => r.path)).size,
       },
-      ...Object.fromEntries((['MATCH', 'MISMATCH', 'OTHER', 'NONE', 'UNMATCHED'] as const).map((v) => [v, { motors: count(v), designs: designsWith(v) }])),
+      ...Object.fromEntries((['MATCH', 'MISMATCH', 'OTHER', 'NONE', 'UNAVAILABLE', 'UNMATCHED'] as const).map((v) => [v, { motors: count(v), designs: designsWith(v) }])),
     };
     writeFileSync(manifest.results, JSON.stringify({ summary, rows, designs }, null, 2));
     console.log(JSON.stringify(summary, null, 2));

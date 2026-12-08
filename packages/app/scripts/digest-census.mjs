@@ -5,8 +5,8 @@
  * Question: how many desktop .ork designs fly a DIFFERENT thrust-curve file
  * here than the one their stored `<digest>` names? Desktop writes the MD5
  * digest of the data file it loaded (services/motorDigest.ts is the port);
- * this app carries the digest for saving only and picks the file by its own
- * rule (thrustcurve.ts pickSampleFile).
+ * this app uses that digest to select the file when a usable sibling in the
+ * shipped bundle carries it.
  *
  *   node packages/app/scripts/digest-census.mjs [--out DIR] [--no-dropbox]
  *        [--dropbox DIR] [--list FILE]
@@ -19,7 +19,7 @@
  * --list FILE adds paths from a file, one per line, instead
  * of walking the Dropbox (a walk of a large Dropbox is slow).
  *
- * It downloads the RAW simulator file of every motor in the shipped bundle
+ * It downloads the RAW data for every simulator file in the shipped bundle
  * (src/data/motorCurves.json) from thrustcurve.org once — the bundle keeps
  * samples rounded to 0.01 N and no raw text, and the digest reads mN — and
  * caches it in DIR (default: the OS temp folder, never the repository). Then
@@ -37,6 +37,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { downloadRawFiles } from './fetch-motor-curves.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -82,57 +83,72 @@ export function localDesignPaths(repoRoot = ROOT) {
     .map(entry => entry.path);
 }
 
-/**
- * Why a cached raw-file map cannot stand for `bundle`, or null when it can: it
- * must parse to a map of raw files holding one at least for every motor with
- * curves in the bundle.
- */
-function cacheProblem(rawPath, bundle) {
+function isRawMap(held) {
+  return held && typeof held === 'object' && !Array.isArray(held);
+}
+
+function missingRawFiles(held, expected) {
+  return expected.filter(([simfileId, motorId]) => {
+    const f = held[simfileId];
+    return f?.motorId !== motorId || typeof f.data !== 'string' || !f.data.trim();
+  });
+}
+
+/** Check simulator-file identity and ownership, including siblings of the same motor. */
+function cacheProblem(rawPath, expected) {
   let held;
   try { held = JSON.parse(readFileSync(rawPath, 'utf8')); } catch (error) { return `unreadable (${error.message})`; }
-  if (!held || typeof held !== 'object' || Array.isArray(held)) return 'unreadable (not a map of raw files)';
-  const covered = new Set(Object.values(held).filter((f) => f && typeof f === 'object' && typeof f.data === 'string' && f.data)
-    .map((f) => f.motorId));
-  const missing = Object.keys(bundle.curves).filter((id) => bundle.curves[id].length && !covered.has(id));
-  return missing.length ? `incomplete (no raw file for ${missing.length} motor${missing.length === 1 ? '' : 's'} with curves)` : null;
+  if (!isRawMap(held)) return 'unreadable (not a map of raw files)';
+  const missing = missingRawFiles(held, expected);
+  if (missing.length) return `incomplete (${missing.length} bundled simulator files missing raw evidence)`;
+  return Object.keys(held).length === expected.length ? null : 'incomplete match (contains unbundled simulator files)';
 }
 
 /**
  * The raw files, once per bundle content, cached as DIR/raw-<generated>-<sha256>.json.
  * Same-day refreshes can change files without changing the generation date.
- * The cache is written only after a complete download: every motor asked for
- * has curves in `bundle`, so a batch with no usable raw file fails rather than
- * leave a short cache that would read as withdrawn files on every later run.
+ * The cache is written only after every bundled simulator file is accounted
+ * for. An incomplete download leaves the census without evidence for a NONE
+ * verdict, so stop and name the missing files.
  * An existing cache is read, not trusted: one written before that rule, or one
  * that cannot be read, is downloaded again (and replaced only on success).
  */
 export async function cachedRawFiles(bundle, out, { download = downloadRawFiles, log = (s) => process.stdout.write(s) } = {}) {
+  const expected = Object.entries(bundle.curves)
+    .flatMap(([motorId, files]) => files.map(file => [file.simfileId, motorId]));
+  if (expected.some(([simfileId]) => !simfileId) || new Set(expected.map(([id]) => id)).size !== expected.length) {
+    throw new Error('Raw digest evidence unavailable: bundled simulator file IDs must be present and unique.');
+  }
   const key = createHash('sha256').update(JSON.stringify(bundle)).digest('hex');
   const rawPath = join(out, `raw-${bundle.generated}-${key}.json`);
-  const problem = existsSync(rawPath) ? cacheProblem(rawPath, bundle) : 'absent';
+  const problem = existsSync(rawPath) ? cacheProblem(rawPath, expected) : 'absent';
   if (problem) {
     if (problem !== 'absent') log(`  cached raw files at ${rawPath} are ${problem}; downloading again\n`);
     const raw = await download(Object.keys(bundle.curves), { previous: bundle, log });
     log('\n');
-    atomicWriteFileSync(rawPath, JSON.stringify(raw));
+    if (!isRawMap(raw)) throw new Error('Raw digest evidence unavailable: invalid simulator file map.');
+    const missing = missingRawFiles(raw, expected);
+    if (missing.length) {
+      const examples = missing.slice(0, 10).map(([file, motor]) => `${motor}/${file}`).join(', ');
+      throw new Error(`Raw digest evidence unavailable for ${missing.length} bundled simulator file(s): ${examples}`);
+    }
+    atomicWriteFileSync(rawPath, JSON.stringify(Object.fromEntries(expected.map(([id]) => [id, raw[id]]))));
   }
   return rawPath;
 }
 
 export async function main(argv = process.argv.slice(2)) {
+  const options = { out: { type: 'string' }, dropbox: { type: 'string' }, list: { type: 'string' }, 'no-dropbox': { type: 'boolean' } };
   for (const [i, flag] of argv.entries()) {
-    if (['--out', '--dropbox', '--list'].includes(flag)
+    if (flag.startsWith('--') && options[flag.slice(2)]?.type === 'string'
       && (!argv[i + 1] || argv[i + 1].startsWith('--'))) throw new Error(`${flag} requires a value`);
   }
-  const opt = (name) => {
-    const i = argv.indexOf(name);
-    return i >= 0 ? argv[i + 1] : undefined;
-  };
-  const out = resolve(opt('--out') ?? join(tmpdir(), 'mmrsim-digest-census'));
-  const list = opt('--list');
+  const { values } = parseArgs({ args: argv, options });
+  const out = resolve(values.out ?? join(tmpdir(), 'mmrsim-digest-census'));
+  const list = values.list;
   let dropbox = null;
-  if (!argv.includes('--no-dropbox')) {
-    const settings = { key: 'dropbox', flag: opt('--dropbox'), isPath: true };
+  if (!values['no-dropbox']) {
+    const settings = { key: 'dropbox', flag: values.dropbox, isPath: true };
     if (list) {
       // A profile is optional for lists, including when stale or foreign.
       try { dropbox = resolveSetting(settings).value; } catch { /* use cwd */ }

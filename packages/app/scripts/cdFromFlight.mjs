@@ -78,7 +78,7 @@
  * test at all. Same guard, same reason.)
  */
 import { isMain } from '../../../scripts/is-main.mjs';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -201,6 +201,8 @@ export const BURNOUT_MIN_T = 0.5;
  */
 export const MIN_RATE_HZ = 10;
 export const WARN_RATE_HZ = 50;
+// A nanosecond accommodates subtraction of decimal logger timestamps at a rate cutoff.
+const RATE_CLOCK_TOLERANCE_S = 1e-9;
 
 /**
  * Accelerometer unit detection. A rocket sitting on the pad reads exactly 1 g
@@ -649,12 +651,12 @@ export function detectApogee(t, v, { tBurnout = 0, altitude = null } = {}) {
     // Never Math.max(...arr) on these traces — 192,000 arguments overflows the
     // call stack (hit while prototyping this).
     let best = -Infinity;
-    let bestT = t[t.length - 1];
+    let peak = -1;
     for (let i = 0; i < t.length; i++) {
       if (t[i] < tBurnout) continue;
-      if (Number.isFinite(altitude[i]) && altitude[i] > best) { best = altitude[i]; bestT = t[i]; }
+      if (Number.isFinite(altitude[i]) && altitude[i] > best) { best = altitude[i]; peak = i; }
     }
-    return { t: bestT, source: 'barometric altitude maximum' };
+    return { t: t[peak], peak, source: 'barometric altitude maximum' };
   }
   for (let i = 0; i < t.length; i++) {
     if (t[i] > tBurnout && v[i] <= 0) return { t: t[i], source: 'integrated velocity zero-crossing' };
@@ -1070,14 +1072,9 @@ export function prepare(options) {
   const t = column(rows, tc.index);
   const rawAxial = column(rows, ac.index);
 
+  // Preliminary cadence for burnout detection, before apogee is known.
   const dt = medianDt(t);
   const rateHz = 1 / dt;
-  if (rateHz < MIN_RATE_HZ) {
-    fail('R6', `the median sample interval is ${dt.toFixed(4)} s (${rateHz.toFixed(1)} Hz), below `
-      + `the ${MIN_RATE_HZ} Hz floor. Measured by decimating a real 500 Hz flight, the whole `
-      + 'extraction already moves 1.8 % at 50 Hz, and by 10 Hz a single sample spans 25 m of a '
-      + 'coast whose density is changing under it. Use the high-rate log.');
-  }
 
   // Pad-static window. This both identifies the unit and fixes the sign
   // convention — see detectAccelUnit.
@@ -1127,7 +1124,7 @@ export function solve(prepared, options) {
     fail('R9', '--settle-s must be a non-negative finite number.');
   }
 
-  const { aAxG, unit, rateHz } = prepared;
+  const { aAxG, unit, rateHz: burnoutDetectionRateHz } = prepared;
   let { t, baro } = prepared;
 
   // ── the scale factor k ──────────────────────────────────────────────────
@@ -1160,10 +1157,10 @@ export function solve(prepared, options) {
   // else can supply the time.
   let detectedBurnout = null;
   if (burnoutS == null) {
-    detectedBurnout = detectBurnout(t, aAxG, { rate: rateHz });
+    detectedBurnout = detectBurnout(t, aAxG, { rate: burnoutDetectionRateHz });
   } else {
     try {
-      detectedBurnout = detectBurnout(t, aAxG, { rate: rateHz });
+      detectedBurnout = detectBurnout(t, aAxG, { rate: burnoutDetectionRateHz });
     } catch (err) {
       if (err.code !== 'R7') throw err;
     }
@@ -1221,12 +1218,14 @@ export function solve(prepared, options) {
     apogee = { t: apogeeS, source: 'given (--apogee-s)' };
   } else if (hasBaroAlt) {
     apogee = detectApogee(baro.t, v, { tBurnout, altitude: baro.altitudeM });
-    const peak = Array.from(baro.t).indexOf(apogee.t);
-    if (!Number.isFinite(apogee.t) || peak <= 0 || peak >= baro.t.length - 1) {
+    const { peak } = apogee;
+    let after = peak + 1;
+    while (after < baro.t.length && baro.t[after] === apogee.t) after++;
+    if (peak <= 0 || after >= baro.t.length || !baro.t.subarray(0, peak).some(time => time < apogee.t)) {
       fail('R6', `${baro.label} does not cover a confirmed apogee; supply altitude readings before and after the peak, or pass --apogee-s with a known time.`);
     }
-    requireSamples(baro.t.subarray(peak, peak + 2), `${baro.label} time`, { increasing: true, offset: peak });
-    requireSamples(baro.altitudeM.subarray(peak, peak + 2), `${baro.label} altitude`, { offset: peak });
+    requireSamples(baro.t.subarray(peak, after + 1), `${baro.label} time`, { increasing: true, offset: peak });
+    requireSamples(baro.altitudeM.subarray(peak, after + 1), `${baro.label} altitude`, { offset: peak });
   } else {
     apogee = detectApogee(t, v, { tBurnout });
   }
@@ -1242,8 +1241,21 @@ export function solve(prepared, options) {
     if (t[i] <= 0) launch = i;
     else if (t[i] > 0) break;
   }
-  requireSamples(t.subarray(launch, usedEnd), `${prepared.label} time`, { increasing: true, offset: launch });
-  requireNoGaps(t.subarray(launch, usedEnd), medianDt(t.subarray(launch, usedEnd)), prepared.label);
+  const usedTimes = t.subarray(launch, usedEnd);
+  requireSamples(usedTimes, `${prepared.label} time`, { increasing: true, offset: launch });
+  const dt = medianDt(usedTimes);
+  const rateHz = 1 / dt;
+  // Decimal timestamp subtraction can put a nominal 10 Hz clock just over 0.1 s.
+  if (dt > 1 / MIN_RATE_HZ + RATE_CLOCK_TOLERANCE_S) {
+    const roundedRate = rateHz.toFixed(1);
+    // At 10 Hz the 1 ns interval allowance is about 0.0000001 Hz.
+    const displayedRate = roundedRate === MIN_RATE_HZ.toFixed(1) ? Number(rateHz.toFixed(7)) : roundedRate;
+    fail('R6', `the launch-through-apogee median sample interval is ${dt.toFixed(4)} s (${displayedRate} Hz), below `
+      + `the ${MIN_RATE_HZ} Hz floor. Measured by decimating a real 500 Hz flight, the whole `
+      + 'extraction already moves 1.8 % at 50 Hz, and by 10 Hz a single sample spans 25 m of a '
+      + 'coast whose density is changing under it. Use the high-rate log.');
+  }
+  requireNoGaps(usedTimes, dt, prepared.label);
   requireSamples(prepared.rawAxial.subarray(launch, usedEnd), `${prepared.label} ${prepared.accelColumnName}`, { offset: launch });
   t = t.subarray(0, usedEnd);
   if (baro && (useMeasured || hasBaroAlt)) {
@@ -1340,6 +1352,14 @@ export function solve(prepared, options) {
   const peakAll = peakBy(preSeries.concat(series), (s) => s.machNumber);
 
   const bins = binByMach(series, binEdges).sort((a, b) => b.lo - a.lo);
+  let omittedFromBins = null;
+  for (const { machNumber } of series) {
+    if (machNumber >= binEdges[0] && machNumber < binEdges.at(-1)) continue;
+    omittedFromBins ??= { count: 0, minMach: machNumber, maxMach: machNumber };
+    omittedFromBins.count++;
+    omittedFromBins.minMach = Math.min(omittedFromBins.minMach, machNumber);
+    omittedFromBins.maxMach = Math.max(omittedFromBins.maxMach, machNumber);
+  }
   return summarise(series, bins, {
     machBand,
     massKg,
@@ -1353,8 +1373,10 @@ export function solve(prepared, options) {
     padSd: unit.padSd / unit.perG,
     padSamples: unit.n,
     rateHz,
-    lowRate: rateHz < WARN_RATE_HZ,
-    dt: prepared.dt,
+    lowRate: dt > 1 / WARN_RATE_HZ + RATE_CLOCK_TOLERANCE_S,
+    dt,
+    burnoutDetectionRateHz,
+    omittedFromBins,
     rows: prepared.rows,
     label: prepared.label,
     accelColumnName: prepared.accelColumnName,
@@ -1427,15 +1449,18 @@ export function analyse(options) {
 
 const f = (x, d = 3) => (Number.isFinite(x) ? x.toFixed(d) : '—');
 const sci = (x, d = 3) => (Number.isFinite(x) ? x.toExponential(d) : '');
+const LOW_RATE_CAUTION = 'Coarse sampling can bias Cd low.';
 
 /** The human-readable report. --json emits `summary` itself, from the same fields. */
 export function formatReport(s) {
   const L = [];
   L.push('Cd from flight data');
-  if (s.lowRate) L.push(`[LOW RATE: ${s.rateHz.toFixed(1)} Hz — coarse sampling can bias Cd low]`);
+  if (s.lowRate) L.push(`[LOW RATE: ${s.rateHz.toFixed(1)} Hz — ${LOW_RATE_CAUTION}]`);
   for (const warning of s.baroFlagWarnings ?? []) L.push(`[WARNING: ${warning}]`);
   L.push('='.repeat(72));
-  L.push(`accelerometer   ${s.label}  (${s.rows} rows, ${f(s.rateHz, 1)} Hz, dt ${f(s.dt, 4)} s)`);
+  L.push(`accelerometer   ${s.label} (${s.rows} rows)`);
+  L.push(`                launch through apogee: ${f(s.rateHz, 1)} Hz, dt ${f(s.dt, 4)} s`);
+  L.push(`                burnout detection used the full log rate of ${f(s.burnoutDetectionRateHz, 1)} Hz`);
   L.push(`                axial channel "${s.accelColumnName}", clock "${s.timeColumnName}"`);
   if (s.baroLabel) L.push(`baro companion  ${s.baroLabel}`);
   L.push(`accel unit      ${s.accelUnit}, from a pad-static mean of ${f(s.padMeanG, 4)} `
@@ -1479,6 +1504,10 @@ export function formatReport(s) {
       + `${f(b.t0, 2)} - ${f(b.t1, 2)}`);
   }
   L.push(`  ${'-'.repeat(hasRe ? 60 : 48)}`);
+  if (s.omittedFromBins) {
+    const { count, minMach, maxMach } = s.omittedFromBins;
+    L.push(`  ${count} accepted samples outside the Mach bins (M ${f(minMach, 3)}–${f(maxMach, 3)}). See --csv for those samples.`);
+  }
   L.push(`  M ${f(s.band.lo, 2)} - ${f(s.band.hi, 2)}    ${f(s.band.cd, 4).padStart(6)}  `
     + `${String(s.band.n).padStart(6)}   headline mean`);
   if (thin) {
@@ -1503,9 +1532,10 @@ export function formatReport(s) {
 }
 
 /** The per-sample series, for --csv. Same numbers as the table, one row each. */
-export function seriesToCsv(series) {
+export function seriesToCsv({ series, rateHz, lowRate }) {
   const head = 't_s,mach,cd,reynolds,velocity_ms,density_kg_m3,temperature_k,pressure_pa,'
-    + 'altitude_m,axial_g';
+    + 'altitude_m,axial_g,launch_to_apogee_rate_hz,low_rate,rate_caution';
+  const rate = Number(rateHz.toFixed(6));
   const lines = [head];
   for (const s of series) {
     lines.push([
@@ -1513,6 +1543,7 @@ export function seriesToCsv(series) {
       s.reynolds == null ? '' : s.reynolds.toFixed(0),
       s.velocityMs.toFixed(4), s.densityKgM3.toFixed(6), s.temperatureK.toFixed(3),
       s.pressurePa.toFixed(1), s.altitudeM.toFixed(2), s.aAxG.toFixed(5),
+      rate, lowRate, lowRate ? LOW_RATE_CAUTION : '',
     ].join(','));
   }
   return `${lines.join('\n')}\n`;
@@ -1549,7 +1580,7 @@ Optional
   --mach-band lo,hi    Headline band, default ${REPORT_BAND[0]},${REPORT_BAND[1]}.
   --accel-column NAME  Exact header text of the axial channel.
   --time-column NAME   Exact header text of the flight clock.
-  --csv <out.csv>      Write the per-sample series.
+  --csv <out.csv>      Write the per-sample series with its input cadence and rate caution.
   --json               Emit the summary as JSON instead of the table.
 `.trimStart();
 
@@ -1627,14 +1658,24 @@ export function main(argv) {
     };
     const summary = analyse(options);
 
-    if (summary.rateHz < WARN_RATE_HZ) {
-      console.error(`warning: ${summary.rateHz.toFixed(1)} Hz log. Measured by decimating a real `
+    if (summary.lowRate) {
+      console.error(`warning: ${summary.rateHz.toFixed(1)} Hz from launch through apogee. Measured by decimating a real `
         + '500 Hz flight, the whole extraction reads about 2 % LOW on Cd by 50 Hz (0.2258 at '
         + '500 Hz, 0.2248 at 100 Hz, 0.2218 at 50 Hz); the number below is stamped LOW RATE for '
         + 'that reason.');
     }
     if (typeof args.csv === 'string') {
-      writeFileSync(args.csv, seriesToCsv(summary.series));
+      const output = statSync(args.csv, { bigint: true, throwIfNoEntry: false });
+      if (output?.isFile()) {
+        for (const path of [options.accelPath, options.baroPath]) {
+          if (!path) continue;
+          const input = statSync(path, { bigint: true });
+          if (input.dev === output.dev && input.ino === output.ino) {
+            fail('R9', 'CSV output points to an input log. Choose a different output file.');
+          }
+        }
+      }
+      writeFileSync(args.csv, seriesToCsv(summary));
       console.error(`wrote ${args.csv} (${summary.series.length} samples)`);
     }
     if (args.json) {

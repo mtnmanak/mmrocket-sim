@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { downloadRawFiles } from './fetch-motor-curves.mjs';
 
 /**
@@ -50,7 +52,9 @@ it.skipIf(process.platform !== 'win32')('counts local overlaps once when the ref
   expect(localDesignPaths(repo)).toEqual([file]);
 });
 
-const bundle = { generated: '2026-09-21', curves: { a: [{ samples: [[0, 0]] }], b: [{ samples: [[0, 0]] }] } };
+const bundle = { generated: '2026-09-21', curves: {
+  a: [{ simfileId: 'f-a', samples: [[0, 0]] }], b: [{ simfileId: 'f-b', samples: [[0, 0]] }],
+} };
 const raw = (motorId) => ({ motorId, simfileId: `f-${motorId}`, format: 'RASP', data: 'cmF3' });
 /** A download through the real downloadRawFiles, answering `pick(motorIds)`. */
 function stand(pick) {
@@ -79,6 +83,21 @@ it('imports without creating its output folder or downloading', () => {
   expect(typeof cachedRawFiles).toBe('function');
 });
 
+it('rejects a mistyped list flag before opening output or walking a valid Dropbox root', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'digest-cli-')); dirs.push(dir);
+  const marker = join(dir, 'marker');
+  writeFileSync(marker, 'untouched');
+  const out = join(marker, 'out');
+  const run = spawnSync(process.execPath, [fileURLToPath(new URL('./digest-census.mjs', import.meta.url)),
+    '--dropbox', dir, '--out', out, '--lsit', 'wanted.txt'], { cwd: dir, encoding: 'utf8' });
+  if (run.error) throw run.error;
+  expect(run.status).toBe(1);
+  expect(run.stderr).toMatch(/Unknown option '--lsit'/);
+  expect(run.stdout).toBe('');
+  expect(readdirSync(dir)).toEqual(['marker']);
+  expect(readFileSync(marker, 'utf8')).toBe('untouched');
+});
+
 it('writes no cache after an empty batch, so a later call downloads again', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'digest-census-')); dirs.push(dir);
   const empty = stand(() => []);
@@ -102,6 +121,26 @@ it('writes a good batch once, and a later call reads the cache without downloadi
   const again = stand(() => { throw new Error('downloaded again'); });
   expect(await cachedRawFiles(bundle, dir, { download: again.download, log: () => {} })).toBe(rawPath);
   expect(again.calls).toHaveLength(0);
+});
+
+it('rejects a cached or freshly downloaded missing sibling, even with one file for every motor', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'digest-census-')); dirs.push(dir);
+  const withSibling = structuredClone(bundle);
+  withSibling.curves.a.push({ simfileId: 'a-sibling', samples: [[0, 0]] });
+  const rawPath = cachePath(dir, withSibling);
+  const short = JSON.stringify({ 'f-a': raw('a'), 'f-b': raw('b') });
+  writeFileSync(rawPath, short);
+
+  const missing = stand(ids => [...ids.map(raw), { ...raw('b'), simfileId: 'a-sibling' }]);
+  await expect(cachedRawFiles(withSibling, dir, { download: missing.download, log: () => {} }))
+    .rejects.toThrow(/unavailable.*1 bundled simulator file/i);
+  expect(missing.calls).toHaveLength(1);
+  expect(readFileSync(rawPath, 'utf8')).toBe(short);
+
+  const complete = stand(ids => [...ids.map(raw), { ...raw('a'), simfileId: 'a-sibling' },
+    { ...raw('a'), simfileId: 'not-bundled' }]);
+  await expect(cachedRawFiles(withSibling, dir, { download: complete.download, log: () => {} })).resolves.toBe(rawPath);
+  expect(Object.keys(JSON.parse(readFileSync(rawPath, 'utf8'))).sort()).toEqual(['a-sibling', 'f-a', 'f-b']);
 });
 
 it.each([

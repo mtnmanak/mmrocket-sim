@@ -103,6 +103,7 @@ import { CORRECTIONS, UPSTREAM_WATCH } from '../packages/app/scripts/apply-prese
 import { MOTOR_CORRECTIONS } from '../packages/app/scripts/motor-corrections.mjs';
 import { manufacturerAbbreviations } from '../packages/app/scripts/thrustcurve-api-shapes.mjs';
 import { RETRYABLE_STATUSES, ThrustcurveChallengeError, ThrustcurveUnavailableError, thrustcurveFetch } from '../packages/app/scripts/thrustcurve-client.mjs';
+import { getBytesCapped } from '../packages/app/src/services/net.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const RAW = 'https://raw.githubusercontent.com/openrocket/openrocket-database/master/orc';
@@ -417,8 +418,9 @@ export function cataloguePopulationNote(bundled, upstream) {
     : `thrustcurve.org now lists ${upstream} motors, ${-d} FEWER than the bundled ${bundled} — motors have been withdrawn since this catalogue was built.`;
 }
 
-const readPublishedCatalogueBytes = url => request(url,
-  async res => Buffer.from(await res.arrayBuffer()), AbortSignal.timeout(30_000));
+const readPublishedCatalogueBytes = (url, options) => getBytesCapped(url, {
+  ...options, timeoutMs: 30_000, fetchImpl: (input, init) => fetch(input, { ...init, headers: UA }),
+});
 
 export async function checkThrustCurve(getJson = json, getPublishedBytes = readPublishedCatalogueBytes, readData = readFileSync) {
   say('');

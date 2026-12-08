@@ -2,6 +2,7 @@ import { isMain } from '../../../scripts/is-main.mjs';
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { atomicWriteFileSync as writeFileSync } from './atomic-write.mjs';
+import { sweepCompletion } from './matcher-sweep.mjs';
 const { identities: oracle, reviewedImportPlans } = JSON.parse(readFileSync(new URL('./matcher-sweep.oracle.json', import.meta.url), 'utf8'));
 export const classes = ['unchanged', 'right→wrong', 'right→nothing', 'none→wrong', 'none→right', 'wrong→right', 'wrong→wrong', 'wrong→nothing', 'UNVERIFIABLE'];
 export function classify(before, after, allowed) {
@@ -99,10 +100,26 @@ export function parseResults(text) {
   return text.split('\n').filter(line => line.trim()).map(JSON.parse);
 }
 
+export function classifySweep(out) {
+  let completion;
+  try {
+    completion = JSON.parse(readFileSync(`${out}/complete.json`, 'utf8'));
+  } catch (error) {
+    throw new Error('Missing or unreadable sweep completion record. Rerun the sweep.', { cause: error });
+  }
+  const meta = readFileSync(`${out}/meta.json`, 'utf8');
+  const results = readFileSync(`${out}/results.jsonl`, 'utf8');
+  const expected = sweepCompletion(meta, results);
+  if (completion?.metaSha256 !== expected.metaSha256 || completion?.resultsSha256 !== expected.resultsSha256) {
+    throw new Error('Sweep completion record does not match metadata and results. Rerun the sweep.');
+  }
+  return audit(JSON.parse(meta), parseResults(results));
+}
+
 if (isMain(import.meta.url)) {
   const out = process.argv[2];
   if (!out) throw new Error('Usage: node packages/app/scripts/matcher-sweep.classify.mjs OUTPUT_DIRECTORY');
-  const report = audit(JSON.parse(readFileSync(`${out}/meta.json`, 'utf8')), parseResults(readFileSync(`${out}/results.jsonl`, 'utf8')));
+  const report = classifySweep(out);
   writeFileSync(`${out}/classification.json`, JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ ...report, planChanges: report.planChanges.length, changes: report.changes.length, e31: report.e31.length, excluded: report.excluded.length, unsupportedFiles: report.unsupportedFiles.length, unmatchedImporterRefs: report.unmatchedImporterRefs.length }, null, 2));
   process.exitCode = report.pass ? 0 : 1;
