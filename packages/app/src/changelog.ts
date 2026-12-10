@@ -44,15 +44,15 @@ export const CHANGELOG: ChangelogEntry[] = [
     "date": "2026-12-10",
     "title": "Measured nozzles for three Loki motors",
     "summary": [
-      "The Loki L1040LR, L2050LW and M1378LR now fly with their measured nozzle exits. The L1040LR’s single-use nozzle is narrower at the exit than the standard nozzle figure the app used, and the two 54/4000 motors had no exit in the app before.",
-      "A rocket whose blank stage exit is filled from these motors now gets the thrust correction for air pressure while they burn, so flights to high altitude can go noticeably higher.",
-      "Two tester design files that fly the M1378LR to 60–66 km go 11 % and 21 % higher. Nothing else changed in the 139 tester files."
+      "The app now has measured nozzle exits for the Loki L1040LR, L2050LW and M1378LR. The L1040LR’s single-use nozzle measures 1.324 in at the exit, wider than the 1.25 in standard-nozzle figure the app used, and the two 54/4000 motors had no exit in the app before.",
+      "On a stage whose nozzle exit is left blank, the L2050LW and M1378LR now get the air-pressure thrust correction and the lower base drag while they burn, as other motors with a known exit already did, so flights that burn high can go noticeably higher.",
+      "Two tester design files that fly the M1378LR to 60–66 km go 11 % and 21 % higher. No other tester file’s compared figures changed."
     ],
     "items": [
       "WHAT FLIES DIFFERENTLY. Of 139 tester design files, the same 117 returned a simulation result on v0.233 and this version, and the other 22 were refused by both. Two files changed, both two-stage designs from the TRF RASAero file set that fly a Loki M1378LR on a stage whose nozzle exit is left blank. 2,4-D.rkt: apogee 60,722 m to 73,501 m (+21.0 %), top speed 1,331 to 1,437 m/s (+7.9 %), optimum delay 97.5 to 110.5 s. 38-54 2-stage.ork: apogee 65,887 m to 73,115 m (+11.0 %), top speed 1,343 to 1,372 m/s (+2.1 %), optimum delay 102.5 to 109.2 s. The .CDX1 twin of 2,4-D states its own exits (1.58 in for the M1378LR stage) and did not change. No other file flies these motors.",
       "MEASURED NOZZLES. The three exits and throats were measured on the hardware on 10 December 2026: L1040LR (54/2800) exit 1.324 in, throat 0.495 in; L2050LW (54/4000) exit 1.593 in, throat 0.825 in; M1378LR (54/4000) exit 1.562 in, throat 0.658 in. Loki’s documents name the 54/4000 nozzle only as single use, so these two motors had no exit in the app. For the L1040LR the app used 1.25 in from Loki’s exit table, marked low confidence because Loki’s reload list says the kit uses a single-use nozzle; the measured figure replaces it, and the nozzle list keeps the old figure in its record. 57 of the 60 Loki motors in the catalogue now have an exit; H500-LW, N3800-LW and N5500LW still do not.",
-      "WHEN THE EXIT IS USED. As before, a stage whose nozzle exit is blank flies its motors’ exit when every motor on the stage has one, on the default and Supersonic models: the motor’s sea-level thrust curve is corrected for the air pressure while it burns, and base drag is reduced. The correction is largest where the air is thinnest, so it matters most for flights that burn high. A stage that states its own exit keeps it.",
-      "KNOWN LIMITS. Each exit is a measurement of one nozzle. A different production lot can differ slightly; the motor’s own nozzle is the reference."
+      "WHEN THE EXIT IS USED. As before, a stage whose nozzle exit is blank flies its motors’ exit when every motor on the stage that fires has one, on the default and Supersonic models: the motor’s thrust curve, taken as measured at sea-level pressure, is corrected for the air pressure while it burns, and base drag is reduced. The correction is largest where the air is thinnest, so it matters most for flights that burn high. A stage that states its own exit keeps it.",
+      "KNOWN LIMITS. Each figure is from the hardware measured on 10 December 2026; the nozzle in your own kit is the reference."
     ]
   },
   {
