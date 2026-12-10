@@ -1,5 +1,5 @@
 {
-  "version": "0.233",
+  "version": "0.234",
   "released": "2026-12-10",
-  "note": "Short, wide rockets and fixed-delay motors."
+  "note": "Measured nozzles for three Loki motors."
 }
