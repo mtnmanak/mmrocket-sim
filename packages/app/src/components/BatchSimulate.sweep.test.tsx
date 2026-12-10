@@ -829,6 +829,24 @@ it('r2-7 typing in Search my motors filters the tick-list and clearing restores 
   expect(count()).toBeLessThan(before);
 });
 
+it('finds individual purchase names and shows a legacy single variant by its name', () => {
+  const f25 = { ...labelMotor('F25W', 'AeroTech', 'inventory-f25'), delays: '4,6,7,9' };
+  const c5 = { ...labelMotor('C5', 'Estes', 'inventory-c5'), delays: '3' };
+  vi.spyOn(catalogue, 'useCatalogue').mockReturnValue([f25, c5]);
+  localStorage.setItem('online-openrocket.batch-my-motors.v1', JSON.stringify([c5.motorId]));
+  mount();
+  expect(host.textContent).toContain('1 motor: Estes C5-3');
+  act(() => buttons().find(b => b.textContent === 'Edit my motors')!.click());
+  const panel = host.querySelector('[aria-label="My motors"]')!;
+  expect(panel.textContent).not.toContain('all sold delays selected');
+  const search = panel.querySelector<HTMLInputElement>('input[type="search"]')!;
+  type(search, 'f25-6w');
+  expect([...panel.querySelectorAll('label')].filter(label => label.querySelector('[type="checkbox"]'))
+    .map(label => label.textContent)).toEqual([expect.stringContaining('AeroTech F25-6W')]);
+  type(search, 'F25W');
+  expect(panel.querySelectorAll('[type="checkbox"]')).toHaveLength(3);
+});
+
 it('r2-7 a three-candidate mixed-only 2+2 finishes as three flights', async () => {
   const motors = ['E10', 'E20', 'E30'].map(name => ({ ...labelMotor(name), type: 'reload' }));
   vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(motors);

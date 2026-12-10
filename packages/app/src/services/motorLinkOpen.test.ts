@@ -122,6 +122,14 @@ describe('motor link plan', () => {
     expect(plan).toMatchObject({ kind: 'fly', delay: 0, autoDelay: true });
     expect(plan.notes).toEqual([{ tier: 'caution', text: expect.stringMatching(/requested 0 s.*uses Auto \(optimal\)/) }]);
   });
+  it('explains the newly verified E15W default for a link without a hint', () => {
+    const e15 = { ...motor, designation: 'E15W', manufacturerAbbrev: 'AeroTech', delays: '4,6,7,8,10' };
+    const check = input();
+    const plan = planMotorLink({ ...check, catalogue: [e15], params: { ...check.params, delayHint: null } });
+    expect(plan).toMatchObject({ kind: 'fly', delay: 7, autoDelay: false });
+    expect(plan.notes).toMatchObject([{ text: expect.stringMatching(/no ejection delay.*uses 7 s.*10 s default.*sold-delay list/) }]);
+  });
+
   it('carries a non-default offered hint and a mixed plugged choice', () => {
     const hint = delayOptions(motor).find(d => d !== defaultDelay(motor))!;
     expect(planMotorLink({ ...input(), params: { motorId: motor.motorId, delayHint: hint, problems: [] } }))

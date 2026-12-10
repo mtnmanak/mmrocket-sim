@@ -20,6 +20,8 @@ import { resolveTransitionRadii } from '../tree/transitionRadii.js';
 import { DELAY_HINT_GRAMMAR, motorLinkParams } from './motorLink.js';
 import { MOTOR_DB } from './motorDb.js';
 import { bundleHasCurve, defaultDelay } from './thrustcurve.js';
+import * as thrustcurve from './thrustcurve.js';
+import * as delayPolicy from './motorDelayPolicy.js';
 import * as fileServices from './simulateFile.js';
 import * as shareLinks from './shareLink.js';
 import { importRkt } from './rocksimFile.js';
@@ -88,6 +90,42 @@ beforeEach(() => { fetchSpy.mockClear(); vi.stubGlobal('fetch', fetchSpy); });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); expect(fetchSpy).not.toHaveBeenCalled(); });
 
 describe('describeFile: dry statics on the shipped data, no flight', () => {
+  it.each([false, true])('changes only import text when the E15W RockSim every-delay default changes (staged=%s)', async staged => {
+    const body = (serial: number) => `<BodyTube><SerialNo>${serial}</SerialNo>
+      <OD>40</OD><ID>38</ID><Len>300</Len><IsMotorMount>1</IsMotorMount></BodyTube>`;
+    const engine = (serial: number, delay: number, code: string, maker: string) => `<EngineSet><EngineCode>${code}</EngineCode>
+      <EngineMfg>${maker}</EngineMfg><MountSerialNo>${serial}</MountSerialNo>
+      <EjectionDelay>${delay}</EjectionDelay><IgnitionDelay>0</IgnitionDelay></EngineSet>`;
+    const xml = staged ? `<RockSimDocument><DesignInformation><RocketDesign><StageCount>2</StageCount>
+      <Stage3Parts>${body(3)}</Stage3Parts><Stage2Parts>${body(1)}${body(2)}</Stage2Parts>
+      <SimulationResultsList><SimulationResults><Stage3Engines>${engine(3, 5, 'C6', 'Estes')}</Stage3Engines>
+      <Stage2Engines>${engine(1, -1, 'E15W', 'AeroTech')}${engine(2, 10, 'E15W', 'AeroTech')}</Stage2Engines>
+      </SimulationResults></SimulationResultsList></RocketDesign></DesignInformation></RockSimDocument>`
+      : strFromU8(bytes('rocksimTestRocket1.rkt'))
+      .replace(/<EngineCode>[^<]*<\/EngineCode>/g, '<EngineCode>E15W</EngineCode>')
+      .replace(/<EngineMfg>[^<]*<\/EngineMfg>/g, '<EngineMfg>AeroTech</EngineMfg>')
+      .replace(/<EjectionDelay>[^<]*<\/EjectionDelay>/g, '<EjectionDelay>-1</EjectionDelay>');
+    const data = strToU8(xml);
+    const current = await describeFile(data, 'every-delay.rkt');
+    if (staged) {
+      const app = importRkt(xml);
+      expect(app.configs?.flatMap(c => Object.values(c.ignitions ?? {}))).not.toContainEqual({ event: 'ejectioncharge', delay: 0 });
+    }
+    const isE15 = (motor: delayPolicy.DelayPolicyMotor) => motor.designation === 'E15W' && motor.manufacturerAbbrev === 'AeroTech';
+    const currentDefault = thrustcurve.defaultDelay;
+    const currentDisclosure = delayPolicy.revisedFixedDefault;
+    vi.spyOn(thrustcurve, 'defaultDelay').mockImplementation(motor => isE15(motor) ? 10 : currentDefault(motor));
+    vi.spyOn(delayPolicy, 'revisedFixedDefault').mockImplementation(motor => isE15(motor) ? undefined : currentDisclosure(motor));
+    const previous = await describeFile(data, 'every-delay.rkt');
+    expect(previous.notes.import.text).toContain('this takes 10 s');
+    if (staged) {
+      const oldLink = importOrk(await decodeShareFragment(previous.fragment));
+      expect(oldLink.configs?.flatMap(c => Object.values(c.ignitions ?? {}))).toContainEqual({ event: 'ejectioncharge', delay: 0 });
+    }
+    expect(current).toEqual({ ...previous, notes: { ...previous.notes,
+      import: { ...previous.notes.import, text: current.notes.import.text } } });
+    expect(current.notes.import.text).toContain('uses 7 s, the longest verified delay sold');
+  });
   it('S8-b1 reports no dry CG or stability for a zero-mass design', async () => {
     const xml = referenceXml().replace('<stage>', '<stage><overridemass>0</overridemass>'
       + '<massoverridden>true</massoverridden><overridesubcomponentsmass>true</overridesubcomponentsmass>');

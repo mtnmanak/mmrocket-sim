@@ -11,7 +11,7 @@ import type { OrkExportMotor, OrkMotorRef } from './orkFile.js';
 import type { MotorMeta } from './simReport.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { namedMotorManufacturer } from './motorManufacturer.js';
-import { delayConstraint, motorDelayFacts, policyDelayOptions } from './motorDelayPolicy.js';
+import { delayPolicy, motorDelayFacts, policyDelayOptions, revisedFixedDefault } from './motorDelayPolicy.js';
 import { bundledDigestOwners, knownNoPublishedCurve, defaultDelay, fetchMotorSpec, motorCurveFiles, NoPublishedCurveError } from './thrustcurve.js';
 import { looseDesignation, stripDelay } from './designationText.js';
 import { rocksimCurveNote } from './rocksimCurveNote.js';
@@ -163,6 +163,7 @@ export interface MotorMatchResult {
 /** Injection points, so the network and the catalog can be stubbed in tests. */
 export interface MotorMatchDeps {
   units?: UnitSelection;
+  legacyRktDefaults?: boolean;
   findDb?: typeof findDbMotor;
   /** Keep match tiers, rivals and curve-equivalence policy on the chosen rows (2026-10-01). */
   catalogue?: MotorDbEntry[];
@@ -206,7 +207,7 @@ export function mountMotorFromDb(
       label,
       manufacturer: db.manufacturerAbbrev,
       availableDelays: policyDelayOptions(db),
-      ...(delayConstraint(db) ? { delayPolicyMotor: motorDelayFacts(db) } : {}),
+      ...(delayPolicy(db).kind !== 'unknown' ? { delayPolicyMotor: motorDelayFacts(db) } : {}),
       type: db.type,
       propellant: db.propInfo,
       motorCase: db.caseInfo,
@@ -392,7 +393,8 @@ async function matchImportedMotorOnce(
   if (dbMatch) {
     try {
       const loadedRow = how?.curveEquivalent ?? dbMatch;
-      const matchedDefault = ref.rktEveryDelay ? defaultDelay(loadedRow) : null;
+      const revised = ref.rktEveryDelay && deps.legacyRktDefaults ? revisedFixedDefault(loadedRow) : undefined;
+      const matchedDefault = ref.rktEveryDelay ? revised?.previousDelay ?? defaultDelay(loadedRow) : null;
       const matchedDelay = ref.rktEveryDelay ? matchedDefault ?? 0 : ref.delay;
       const autoDelay = ref.rktEveryDelay ? matchedDefault === null : ref.autoDelay;
       let spec;

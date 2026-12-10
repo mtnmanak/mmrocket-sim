@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { canReplayDelays, delayMountsOf, LATE_BURNOUT_CAUTION, resolutionMatches, resolutionMatchesPolicy, solveAutoDelays, validDelayResolution } from './autoDelaySolver.js';
 import { probeFlight, testMotor } from './autoDelay.testSupport.js';
+import { labelMotor } from './motorLabels.testSupport.js';
+import { mountMotorFromDb } from './motorMatch.js';
+
+function policyMotor(designation: string, delays: string, auto: boolean, delay: number) {
+  const motor = testMotor(auto, delay);
+  const row = { ...labelMotor(designation, 'AeroTech', 'offline-policy-fixture'), delays, diameter: 29,
+    delayAdjustable: designation === 'HP-H182R' };
+  return mountMotorFromDb(row, { ...motor.spec, designation }, delay, motor.ignition, { autoDelay: auto });
+}
 
 const mounts = () => delayMountsOf([['a', testMotor()], ['b', testMotor()]], { a: 'Core', b: 'Booster MMT' });
 const solve = (probe = () => probeFlight()) => solveAutoDelays({ mounts: mounts(), probe, budget: { probes: 0 }, yieldToUi: async () => {} });
@@ -162,6 +171,64 @@ describe('per-mount recovery-free fixed point', () => {
     const changed = mounts(); changed[1]!.mode = 'manual'; changed[1]!.delay = 7;
     expect(resolutionMatches(r, changed)).toBe(false);
     expect(resolutionMatchesPolicy(r, changed)).toBe(false);
+  });
+
+  it('records Custom on a checked plugged-only motor and keeps an old Auto selection plugged', async () => {
+    const manual = policyMotor('HP-I65W', 'P', false, 7);
+    expect(manual.meta.delayPolicyMotor?.delays).toBe('P');
+    const input = delayMountsOf([['manual', manual], ['auto', policyMotor('HP-I65W', 'P', true, 7)]]);
+    const r = await solveAutoDelays({ mounts: input, budget: { probes: 0 }, probe: () => { throw new Error('unexpected probe'); } });
+    expect(r.mounts).toMatchObject([
+      { mode: 'manual', flownDelay: 7, pluggedOnly: true, customDelay: true },
+      { mode: 'plugged', flownDelay: 'plugged', pluggedOnly: true },
+    ]);
+    expect(r.mounts[1]!.customDelay).toBeUndefined();
+    expect(resolutionMatches(JSON.parse(JSON.stringify(r)), input)).toBe(true);
+    expect(validDelayResolution({ ...r, mounts: [{ ...r.mounts[0], pluggedOnly: false }] })).toBe(false);
+  });
+
+  it('replays a historical Auto charge at its recorded setting for a now checked plugged-only motor', async () => {
+    const assigned = [['a', policyMotor('HP-I65W', 'P', true, Infinity)]] as const;
+    const [current] = delayMountsOf(assigned);
+    const former = { ...current!, mode: 'auto' as const, delay: Infinity, entry: undefined, legacyAuto: undefined };
+    const saved = await solveAutoDelays({ mounts: [former], budget: { probes: 0 }, probe: () => probeFlight(['a'], 9.1) });
+    expect(saved.policy).toBe('carrier-ballistic-v1');
+    expect(saved.mounts[0]!.flownDelay).toBe(7);
+    expect(canReplayDelays(saved, assigned, 'a', 7)).toBe(true);
+    expect(canReplayDelays(saved, assigned, 'a', 8)).toBe(false);
+  });
+
+  it('guards the catalogue constraint, recommended name, Custom flag and policy version', async () => {
+    const motor = policyMotor('F25W', '4,6,7,9', false, 7);
+    const mounts = delayMountsOf([['a', motor]], undefined, undefined, new Set(['a']));
+    const r = await solveAutoDelays({ mounts, budget: { probes: 0 }, probe: () => probeFlight(['a'], 8) });
+    expect(r.mounts[0]).toMatchObject({ flownDelay: 7, customDelay: true, recommendedDelay: 6, recommendedName: 'F25-6W' });
+    expect(validDelayResolution(r)).toBe(true);
+    expect(validDelayResolution({ ...r, policy: 'carrier-ballistic-v1' })).toBe(false);
+    for (const change of [
+      { constraint: { kind: 'fixed', soldDelays: [4, 6, 6, 9] } },
+      { recommendedName: '' }, { recommendedName: 6 }, { customDelay: false }, { flownDelay: 6 },
+    ]) expect(validDelayResolution({ ...r, mounts: [{ ...r.mounts[0], ...change }] })).toBe(false);
+  });
+
+  it('validates pre-rounding v2 adjustable receipts at their recorded fractional delay', async () => {
+    const mounts = delayMountsOf([['a', policyMotor('HP-H182R', '6,14', true, 14)]]);
+    const r = await solveAutoDelays({ mounts, budget: { probes: 0 }, probe: () => probeFlight(['a'], 11.25) });
+    expect(r.mounts[0]!.flownDelay).toBe(9);
+    const fractional = { ...r, mounts: [{ ...r.mounts[0], flownDelay: 9.25, recommendedDelay: 9.25 }] };
+    expect(validDelayResolution(fractional)).toBe(false);
+    expect(resolutionMatches({ ...fractional, policy: 'carrier-ballistic-v2' }, mounts)).toBe(true);
+  });
+
+  it('describes a negative optimum whose earliest selectable delay is later than burnout', async () => {
+    const mounts = delayMountsOf([['a', policyMotor('F25W', '4,6,7,9', true, 9)]]);
+    const p = probeFlight(['a'], 8);
+    p.delayProbe!.branches[0]!.events[0]!.time = 10;
+    const r = await solveAutoDelays({ mounts, budget: { probes: 0 }, probe: () => p });
+    expect(r.mounts[0]).toMatchObject({ rawOptimum: -2, flownDelay: 4 });
+    expect(r.mounts[0]!.caution).toContain('earliest selected charge');
+    expect(r.mounts[0]!.caution).not.toContain('0 s');
+    expect(validDelayResolution(r)).toBe(true);
   });
 
   it('rejects invented branch evidence on fixed records', async () => {

@@ -1,6 +1,6 @@
 import type { MountMotor } from '../model/design.js';
 import { motorLabel } from './motorDb.js';
-import { delayConstraint, policyDelayOptions } from './motorDelayPolicy.js';
+import { delayPolicy, fixedPluggedOnly, policyDelayOptions } from './motorDelayPolicy.js';
 import { labelCatalogue, mountedDelayEntry } from './motorLabels.js';
 
 /**
@@ -38,7 +38,7 @@ export function withDelay(mm: MountMotor, delay: number): MountMotor {
  */
 export function withPlugged(mm: MountMotor, plugged: boolean): MountMotor {
   const entry = mountedDelayEntry(mm);
-  const finite = (delayConstraint(entry)?.kind === 'fixed' ? policyDelayOptions(entry) : mm.meta.availableDelays ?? [])
+  const finite = (delayPolicy(entry).kind === 'fixed' ? policyDelayOptions(entry) : mm.meta.availableDelays ?? [])
     .filter(Number.isFinite);
   return withDelay(mm, plugged ? Infinity : finite[finite.length - 1] ?? 6);
 }
@@ -49,8 +49,9 @@ export function withPlugged(mm: MountMotor, plugged: boolean): MountMotor {
  */
 export function withAuto(mm: MountMotor, auto: boolean): MountMotor {
   const catalogue = labelCatalogue();
-  const label = motorLabel(mountedDelayEntry(mm, catalogue),
-    mm.spec.ejectionDelay, { autoDelay: auto }, catalogue);
+  const entry = mountedDelayEntry(mm, catalogue);
+  if (auto && fixedPluggedOnly(delayPolicy(entry))) return withDelay(mm, Infinity);
+  const label = motorLabel(entry, mm.spec.ejectionDelay, { autoDelay: auto }, catalogue);
   return {
     ...mm,
     meta: { ...mm.meta, autoDelay: auto, label },

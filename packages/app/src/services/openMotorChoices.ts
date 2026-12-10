@@ -9,7 +9,7 @@ import type { OrkMotorRef } from './orkFile.js';
 import { fetchSpecByDigest, fileMotorIdentity, matchingExMotors, MOTOR_LENGTH_TOLERANCE_MM, mountMotorFromDb, namesOtherMaker, type MotorMatchDeps } from './motorMatch.js';
 import { exToDbEntry, exToMotorSpec, type ExMotor } from './exMotors.js';
 import { defaultDelay } from './thrustcurve.js';
-import { delayConstraint, policyDelayOptions } from './motorDelayPolicy.js';
+import { delayPolicy, fixedPluggedOnly, policyDelayOptions } from './motorDelayPolicy.js';
 import { findNode, kernelStageIdByNode, motorMounts, mountName } from '../tree/treeModel.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { lookupTable } from './xmlUtil.js';
@@ -184,7 +184,7 @@ export async function applyOpenMotorChoices(
     const delayFor = () => {
       const fallback = defaultDelay(db) ?? 0;
       if (ref.rktEveryDelay) return fallback;
-      const customFixed = delayConstraint(db)?.kind === 'fixed'
+      const customFixed = delayPolicy(db).kind === 'fixed'
         && (previousDelay === Infinity || Number.isFinite(previousDelay) && previousDelay >= 0);
       return choice.kind === 'ex' || customFixed || policyDelayOptions(db).includes(previousDelay) ? previousDelay : fallback;
     };
@@ -214,7 +214,8 @@ export async function applyOpenMotorChoices(
       old?.ignition ?? { event: knownIgnitionEvent(ref.ignitionEvent) ?? 'automatic', delay: ref.ignitionDelay ?? 0 },
       { ...identity, ...(choice.kind === 'ex' ? { exMotorId: choice.motor.motorId } : {}),
         ...(exAuto || (choice.kind === 'catalogue' && (defaultDelay(db) === null
-          || (old?.meta.autoDelay && delayConstraint(db)?.kind === 'fixed'))) ? { autoDelay: true } : {}) });
+          || (!ref.rktEveryDelay && old?.meta.autoDelay && delayPolicy(db).kind === 'fixed'
+            && !fixedPluggedOnly(delayPolicy(db))))) ? { autoDelay: true } : {}) });
     // @atestani TRF #162, Eric 2026-10-06: the weighed-set key must still flag a changed loadout.
     const next = { ...old, ...motor };
     delete next.openNote;

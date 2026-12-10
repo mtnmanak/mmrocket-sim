@@ -266,6 +266,7 @@ async function flyFromCleanHandle(
   rocket: FlightHandle, input: LaunchInput, now: () => number,
 ): Promise<LaunchFlight> {
   const { primaryMountId, aeroMode } = input;
+  const mounts = delayMountsOf(input.assigned, input.mountNames, input.tree, input.adviseFixedDelays, input.candidateDelayEntries);
   let simOptions = input.simOptions;
   let execMs = 0;
   const hybrid = aeroMode === 'hybrid';
@@ -280,6 +281,10 @@ async function flyFromCleanHandle(
     input.onSupersonicUpgrade();
   };
   if (aeroMode === 'auto' && !usedSupersonic) {
+    for (const mount of mounts) {
+      const assigned = input.assigned.find(([id]) => id === mount.mountId)!;
+      if (assigned[1].spec.ejectionDelay !== mount.delay) writeMountDelay(rocket, input, mount.mountId, mount.delay);
+    }
     const probe = rocket.simulate({
       ...simOptions,
       maxTime: Math.min(simOptions.maxTime ?? Infinity, machProbeSeconds(input.assigned.map(([id, mm]) => ({
@@ -292,7 +297,7 @@ async function flyFromCleanHandle(
   let solverMs = 0;
   for (;;) {
     const delayResolution = await solveAutoDelays({
-      mounts: delayMountsOf(input.assigned, input.mountNames, input.tree, input.adviseFixedDelays, input.candidateDelayEntries), budget,
+      mounts, budget,
       signal: input.signal, yieldToUi: input.yieldToUi, catalogue: input.motorCatalogue,
       probe: (delays) => {
         for (const [id, delay] of delays) writeMountDelay(rocket, input, id, delay);

@@ -380,7 +380,7 @@ it('the tooltip keeps the full designation and label behind an abbreviated strip
   mm.label = 'J453-5';
   const legacyRow = { ...labelMotor(mm.spec.designation, 'Cesaroni'), type: 'reload', delayAdjustable: false };
   expect(motorTooltip(mm, [legacyRow])).toBe('Cesaroni 1013J453-16A, 5 s delay (J453-5)');
-  expect(motorTooltip(mm, [{ ...legacyRow, delayAdjustable: true }])).toBe('Cesaroni 1013J453-16A, 5 s delay (J453 (5 s))');
+  expect(motorTooltip(mm, [{ ...legacyRow, delayAdjustable: true }])).toBe('Cesaroni 1013J453-16A, 5 s delay (J453-5)');
 });
 
 // Review of b9-int, finding 4. v0.185 counted the detached maps whenever the

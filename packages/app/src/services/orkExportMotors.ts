@@ -4,6 +4,8 @@ import { motorMounts, mountsTie, primaryMountOf } from '../tree/treeModel.js';
 import type { ExMotor } from './exMotors.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
 import { refToExportMotor } from './motorMatch.js';
+import { delayConstraint, delayPolicy, fixedPluggedOnly, recommendedMotorDelay } from './motorDelayPolicy.js';
+import { mountedDelayEntry } from './motorLabels.js';
 import { manufacturerMatches, sameMotorManufacturer } from './motorDb.js';
 import type { OrkExportMotor, OrkMotorRef } from './orkFile.js';
 import { lookupTable } from './xmlUtil.js';
@@ -105,9 +107,16 @@ export function toOrkMotor(
     && mm.meta.orkMotorId === mm.meta.motorId && (!mm.meta.orkManufacturer || sameExMaker);
   // <type> uses desktop Motor.Type names. Retain a compatible file value
   // when its identity matches; omit it when neither source knows the type.
-  const auto = mm.meta?.autoDelay === true;
+  const autoSelected = mm.meta?.autoDelay === true;
+  const entry = autoSelected && mm.spec ? mountedDelayEntry(mm) : undefined;
+  const fixedPlugged = !!entry && fixedPluggedOnly(delayPolicy(entry));
+  const auto = autoSelected && !fixedPlugged;
   const soldPlugged = !!mm.meta?.availableDelays?.length && mm.meta.availableDelays.every(d => !Number.isFinite(d));
-  const provisionalDelay = auto && soldPlugged ? Infinity : mm.spec?.ejectionDelay ?? Infinity;
+  const selectedDelay = mm.spec?.ejectionDelay ?? Infinity;
+  const constraint = entry ? delayConstraint(entry) : undefined;
+  const provisionalDelay = fixedPlugged || (auto && soldPlugged) ? Infinity
+    : auto && constraint?.kind === 'adjustable' && Number.isFinite(selectedDelay)
+      ? recommendedMotorDelay(selectedDelay, constraint) : selectedDelay;
   const loadedType = ex ? undefined : mm.meta?.type === 'SU' ? 'single'
     : mm.meta?.type === 'reload' ? 'reload'
     : mm.meta?.type === 'hybrid' ? 'hybrid'

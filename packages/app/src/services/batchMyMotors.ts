@@ -28,7 +28,11 @@ function isOwnedEntry(value: unknown): value is OwnedBatchMotor {
 export function loadBatchMyMotors(): OwnedBatchMotor[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(BATCH_MY_MOTORS_KEY) ?? '[]');
-    return Array.isArray(value) ? [...new Map(value.filter(isOwnedEntry).map(entry => [ownedKey(entry), entry])).values()] : [];
+    if (!Array.isArray(value)) return [];
+    const entries = value.filter(isOwnedEntry);
+    const allVariants = new Set(entries.filter(entry => typeof entry === 'string'));
+    return [...new Map(entries.filter(entry => typeof entry === 'string' || !allVariants.has(entry.motorId))
+      .map(entry => [ownedKey(entry), entry])).values()];
   } catch { return []; }
 }
 
@@ -59,12 +63,19 @@ export function batchMyCandidates(entries: readonly OwnedBatchMotor[], motors: M
   const names = batchMotorNames(motors);
   const candidates: BatchCandidate[] = [];
   const excluded: string[] = [];
+  const unavailable = new Set<string>();
   for (const entry of entries) {
     const id = ownedBatchMotorId(entry);
+    if (unavailable.has(id)) continue;
     const m = byId.get(id);
-    if (!m) { excluded.push(`${noteText(id)}: unavailable in the catalogue or imported EX library`); continue; }
+    if (!m) {
+      excluded.push(`${noteText(id)}: unavailable in the catalogue or imported EX library`);
+      unavailable.add(id);
+      continue;
+    }
     const wide = targets.find(t => !t.boreAssumed && !fitsMount(t.diameterMm, m));
     const long = targets.find(t => t.maxMotorLengthM !== null && m.length / 1000 > t.maxMotorLengthM + 1e-9);
+    if (wide || long) unavailable.add(id);
     if (wide) excluded.push(`${noteText(names.get(id)!)}: too wide for ${noteText(wide.label)} (${noticeQuantity('motorDimensions', wide.diameterMm / 1000, units, { against: m.diameter / 1000 })} bore)`);
     else if (long) excluded.push(`${noteText(names.get(id)!)}: too long for ${noteText(long.label)} (max ${noticeQuantity('motorDimensions', long.maxMotorLengthM!, units, { against: m.length / 1000 })})`);
     else {

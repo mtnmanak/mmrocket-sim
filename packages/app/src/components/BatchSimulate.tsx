@@ -22,9 +22,11 @@ import { hasIgnitionSourceStage, motorMounts,
  } from '../tree/treeModel.js';
 import { sheetsToXlsx, type Sheet } from '../services/xlsx.js';
 import {
-  classLabel, classesFittingMount, fitsMount, manufacturersForMount, impulseClassesForMount, impulseLetter, filterMotors,
+  classLabel, classesFittingMount, fitsMount, manufacturersForMount, impulseClassesForMount, impulseLetter, filterMotors, matchesMotorText,
 } from '../services/motorDb.js';
 import { exToDbEntry, loadExMotors } from '../services/exMotors.js';
+import { delayPolicy, fixedPluggedOnly } from '../services/motorDelayPolicy.js';
+import { mountedDelayEntry } from '../services/motorLabels.js';
 import { runHasDanger, runStabilityState, SAFETY, type DesignMatchKey, type SimRun } from '../services/simReport.js';
 import { STABILITY_CLASS, STABILITY_GLYPH, STABILITY_WORD } from './stabilityWording.js';
 import { railNeededCell, railNeededHeader } from '../services/railNeeded.js';
@@ -397,13 +399,27 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     const motor = inventoryById.get(id);
     if (!motor) return `${noteText(id)} (unavailable)`;
     const variants = expandBatchCandidates([motor]);
-    if (typeof entry === 'string') return noteText(motorNames.get(id)!) + (variants[0]?.batchDelay !== undefined ? ' (all sold delays)' : '');
+    if (typeof entry === 'string') return variants.length > 1 ? `${noteText(motorNames.get(id)!)} (all sold delays)`
+      : noteText(batchCandidateLabel(variants[0]!, motorNames, true, allMotors));
     const variant = variants.find(m => m.batchDelay === (entry.delay === 'plugged' ? Infinity : entry.delay));
     return variant ? noteText(batchCandidateLabel(variant, motorNames, true, allMotors))
       : `${noteText(motorNames.get(id)!)} (saved delay unavailable)`;
   }), [myMotors, inventoryById, motorNames, allMotors]);
-  const editableMotors = useMemo(() => editMyMotors ? expandBatchCandidates(filterMotors({ boreMm: targetDiameterMm, manufacturers: new Set(), classes: new Set(),
-    includeOOP: true, text: mySearch }, allMotors)) : [], [editMyMotors, targetDiameterMm, mySearch, allMotors]);
+  const editableMotors = useMemo(() => {
+    if (!editMyMotors) return [];
+    const search = mySearch.trim().toLowerCase();
+    const fitting = filterMotors({ boreMm: targetDiameterMm, manufacturers: new Set(), classes: new Set(),
+      includeOOP: true, text: '' }, allMotors);
+    return fitting.flatMap(motor => {
+      const variants = expandBatchCandidates([motor]);
+      const matchesMotor = !search || matchesMotorText(motor, search);
+      return variants.flatMap(variant => {
+        const label = batchCandidateLabel(variant, motorNames, true, allMotors);
+        return matchesMotor || label.toLowerCase().includes(search)
+          ? [{ motor: variant, label, multiple: variants.length > 1 }] : [];
+      });
+    });
+  }, [editMyMotors, targetDiameterMm, mySearch, allMotors, motorNames]);
   // The candidates, through the maker chips that apply here (batchCandidates).
   const { candidates: normalCandidates, tooLongCount, tooWideCount, appliedMakers } = useMemo(() => {
     const selected = batchCandidates(criteria, { diameterMm: targetDiameterMm, maxMotorLengthM }, allMotors);
@@ -632,10 +648,13 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   ];
   const mixedOnly = !effectiveIncludeSingles && ticked.length > 0;
   const totalFlights = batchFlightCount(candidates.length, ticked, effectiveIncludeSingles);
-  const othersAuto = useMemo(() => motorMounts(tree).some(({ id }) => id !== undefined && !targetIds.includes(id)
-    && !refusedMountIds?.includes(id) && Object.hasOwn(assignedMotors, id) && assignedAutoDelays?.[id] === true
-    && !knownUnlitIgnition(batchTargetIgnition(tree, assignedIgnitions, id).event, !hasIgnitionSourceStage(tree, id))),
-  [tree, targetIds, refusedMountIds, assignedMotors, assignedAutoDelays, assignedIgnitions]);
+  const othersAuto = useMemo(() => motorMounts(tree).some(({ id }) => {
+    if (id === undefined || targetIds.includes(id) || refusedMountIds?.includes(id)
+      || !Object.hasOwn(assignedMotors, id) || assignedAutoDelays?.[id] !== true
+      || knownUnlitIgnition(batchTargetIgnition(tree, assignedIgnitions, id).event, !hasIgnitionSourceStage(tree, id))) return false;
+    const retained = Object.hasOwn(assignedMountMotors, id) ? assignedMountMotors[id] : undefined;
+    return !retained || !fixedPluggedOnly(delayPolicy(mountedDelayEntry(retained)));
+  }), [tree, targetIds, refusedMountIds, assignedMotors, assignedMountMotors, assignedAutoDelays, assignedIgnitions]);
   // How many of them search for their delay, by the sweep's own rule — with
   // the box unticked, still those of plugged-only motors on a design whose
   // recovery waits for the charge, and every flight while another mount's
@@ -702,11 +721,11 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
             <label>Search my motors <input type="search" value={mySearch} onChange={e => setMySearch(e.target.value)} /></label>
             <button className="file-btn" disabled={running} onClick={() => setOwned([])}>Clear list</button>
             <div style={{ maxHeight: 240, overflowY: 'auto' }}>
-              {editableMotors.map(m => <label key={batchCandidateKey(m)} style={{ display: 'block' }}>
+              {editableMotors.map(({ motor: m, label, multiple }) => <label key={batchCandidateKey(m)} style={{ display: 'block' }}>
                 <input type="checkbox" checked={ownsBatchMotor(myMotors, m)} disabled={running} style={{ width: 'auto' }}
                   onChange={() => setOwned(toggleBatchMotor(myMotors, m))} />
-                {noteText(batchCandidateLabel(m, motorNames, true, allMotors))}
-                {m.batchDelay !== undefined && myMotors.includes(m.motorId) && ' (all sold delays selected)'} · Class {impulseLetter(m)} · {noticeQuantity('motorDimensions', m.diameter / 1000, prefs.units)} × {noticeQuantity('motorDimensions', m.length / 1000, prefs.units)}
+                {noteText(label)}
+                {multiple && myMotors.includes(m.motorId) && ' (all sold delays selected)'} · Class {impulseLetter(m)} · {noticeQuantity('motorDimensions', m.diameter / 1000, prefs.units)} × {noticeQuantity('motorDimensions', m.length / 1000, prefs.units)}
               </label>)}
             </div>
           </div>}
@@ -1108,10 +1127,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
           )}
         </div>
 
-        {/* A plugged-only motor on a design that deploys on the ejection
-            charge: flown plugged it would never deploy, so its row flies the
-            optimum instead (services/batchSweep.ts, batchDelayRule) — and says
-            so, because that is a delay the motor is not sold with. */}
+        {/* Unknown-policy plugged-only candidates can use a hypothetical charge
+            under the legacy Batch rule (services/batchSweep.ts). */}
         {sorted.some((r) => r.optimumForPlugged) && (
           <p className="comp-stats batch-plugged" style={{ margin: '4px 0 0' }}>
             {'Hypothetical charge names the affected mount and delay: its motor is sold plugged and cannot supply that charge. '

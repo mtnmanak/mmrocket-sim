@@ -240,6 +240,23 @@ describe('ask at open choices', () => {
     expect(next.mountMotors.m!.spec.ejectionDelay).toBe(5);
     expect(next.mountMotors.m!.meta.autoDelay === true).toBe(!every);
   });
+  it.each([
+    ['F25W', false, true, 9], ['F25W', true, false, 9], ['HP-I65W', false, false, 7],
+  ] as const)('chooses %s with every-delay %s and preserves only the intended delay/Auto setting', async (designation, every, expectAuto, expectDelay) => {
+    const { state, groups } = await fixture();
+    const oldMotor = state.mountMotors.m!;
+    const old = { ...oldMotor, meta: { ...oldMotor.meta, autoDelay: designation === 'F25W' },
+      spec: { ...oldMotor.spec, ejectionDelay: 7 } };
+    const row = { ...classic, motorId: 'choice-policy', designation, delays: designation === 'F25W' ? '4,6,7,9' : 'P' };
+    const source = { ...ref, delay: 7, ...(every ? { rktEveryDelay: true as const } : {}) };
+    const group = { ...offerCatalogueRow(groups[0]!, row), locations: [{ configId: null, mountId: 'm', ref: source }] };
+    const next = await applyOpenMotorChoices({ ...state, mountMotors: { m: old } }, null,
+      [group], { [group.key]: { kind: 'catalogue', motor: row } }, fetchSpec);
+    const mounted = next.mountMotors.m!;
+    expect(mounted.spec.ejectionDelay).toBe(expectDelay);
+    expect(mounted.meta.autoDelay === true).toBe(expectAuto);
+    if (designation === 'HP-I65W') expect(mounted.label).toContain('Custom simulation, 7 s');
+  });
   it.each([['', '0,3,5', false, 5], ['0,3,5', '', true, 0]] as const)(
     'J4 r2 S7a-g6 recomputes every-delay Auto after refreshing %s to %s', async (before, after, auto, delay) => {
       const original = { ...MOTOR_DB[0]!, delays: before };

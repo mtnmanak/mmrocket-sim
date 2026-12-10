@@ -1,4 +1,4 @@
-import { AEROTECH_DELAY_POLICY, AEROTECH_DMS_WITH_SIX_SECOND_MINIMUM } from '../../scripts/aerotech-delay-policy.mjs';
+import { AEROTECH_DELAY_POLICY, AEROTECH_DMS_ALIASES, AEROTECH_DMS_WITH_SIX_SECOND_MINIMUM } from '../../scripts/aerotech-delay-policy.mjs';
 import type { TcMotor } from './thrustcurve.js';
 import { parseDecimal } from './xmlUtil.js';
 
@@ -62,6 +62,22 @@ export interface DelayPolicy {
   source?: string;
 }
 
+export function fixedPluggedOnly(policy: DelayPolicy): boolean {
+  return policy.kind === 'fixed' && policy.plugged && policy.soldDelays.length === 0;
+}
+
+export function isSoldDelay(policy: DelayPolicy, delay: number): boolean {
+  return delay === Infinity ? policy.plugged : policy.soldDelays.includes(delay);
+}
+
+/** Model spelling established by an adjustable DMS drawing or certification. */
+export function documentedDmsModel(motor: DelayPolicyMotor): string | undefined {
+  if (motor.manufacturerAbbrev !== 'AeroTech' || motor.type !== 'SU') return undefined;
+  const designation = motor.designation.replace(/^HP-|-(?:\d+(?:\.\d+)?A)$/gi, '');
+  const model = Object.hasOwn(AEROTECH_DMS_ALIASES, designation) ? AEROTECH_DMS_ALIASES[designation]! : designation;
+  return AEROTECH_DMS_WITH_SIX_SECOND_MINIMUM.has(model) ? model : undefined;
+}
+
 export type DelayConstraint =
   | { kind: 'fixed'; soldDelays: number[] }
   | { kind: 'adjustable'; shippedDelay: number; minimumDelay?: number };
@@ -77,12 +93,8 @@ export function delayConstraint(motor: DelayPolicyMotor): DelayConstraint | unde
   if (shippedDelay === undefined || !Number.isFinite(shippedDelay) || shippedDelay >= PLUGGED_DELAY_CODE) return undefined;
   // The general DMS instructions apply to these documented models. A bare
   // AeroTech SU type or a published list of delays does not establish a minimum.
-  const model = motor.designation.replace(/-\d+(?:\.\d+)?A$/i, '');
-  const documentedDms = AEROTECH_DMS_WITH_SIX_SECOND_MINIMUM.has(model)
-    || AEROTECH_DMS_WITH_SIX_SECOND_MINIMUM.has(model.replace(/^HP-/, ''));
   const diameter = motor.diameter ?? 0;
-  const minimumDelay = motor.manufacturerAbbrev === 'AeroTech' && motor.type === 'SU' && documentedDms
-    && diameter >= 29 && diameter <= 54 && shippedDelay >= 6 ? 6 : undefined;
+  const minimumDelay = diameter >= 29 && diameter <= 54 && shippedDelay >= 6 && documentedDmsModel(motor) ? 6 : undefined;
   return { kind: 'adjustable', shippedDelay, ...(minimumDelay === undefined ? {} : { minimumDelay }) };
 }
 
@@ -98,6 +110,16 @@ export function policyDelayOptions(motor: DelayPolicyMotor): number[] {
     ? [...policy.soldDelays, ...(policy.plugged ? [Infinity] : [])] : delayOptions(motor);
 }
 
+/** Explain a changed default only when the former catalogue setting is not sold. */
+export function revisedFixedDefault(motor: DelayPolicyMotor): { delay: number; previousDelay: number; note: string } | undefined {
+  const policy = delayPolicy(motor);
+  if (policy.kind !== 'fixed') return undefined;
+  const previous = delayOptions(motor).filter(Number.isFinite).at(-1);
+  const delay = policy.soldDelays.at(-1);
+  if (previous === undefined || delay === undefined || isSoldDelay(policy, previous)) return undefined;
+  return { delay, previousDelay: previous, note: `The app uses ${delay} s, the longest verified delay sold for this motor. The former ${previous} s default is not in the manufacturer's sold-delay list.` };
+}
+
 export function adjustableDelayRange(constraint?: DelayConstraint): string | undefined {
   if (constraint?.kind !== 'adjustable') return undefined;
   return constraint.minimumDelay === undefined ? `Shipped delay: ${constraint.shippedDelay} s`
@@ -106,7 +128,9 @@ export function adjustableDelayRange(constraint?: DelayConstraint): string | und
 
 export function recommendedMotorDelay(optimum: number, constraint?: DelayConstraint): number {
   if (!constraint) return Math.max(0, Math.round(optimum));
-  if (constraint.kind === 'adjustable') return Math.min(constraint.shippedDelay, Math.max(constraint.minimumDelay ?? 0, optimum));
+  if (constraint.kind === 'adjustable') {
+    return Math.min(Math.floor(constraint.shippedDelay), Math.max(Math.ceil(constraint.minimumDelay ?? 0), Math.round(optimum)));
+  }
   // Equally close settings use the later charge. Compare the raw target.
   return constraint.soldDelays.reduce((best, delay) => {
     const difference = Math.abs(delay - optimum) - Math.abs(best - optimum);
@@ -118,6 +142,9 @@ export function delayPolicy(motor: DelayPolicyMotor): DelayPolicy {
   const options = delayOptions(motor);
   const listed = { soldDelays: options.filter(Number.isFinite), plugged: options.includes(Infinity) };
   if (motor.manufacturerAbbrev === 'EX' || motor.motorId?.startsWith('ex:')) {
+    return { kind: 'unknown', ...listed };
+  }
+  if (motor.manufacturerAbbrev === 'AeroTech' && motor.type === 'reload' && listed.plugged && !listed.soldDelays.length) {
     return { kind: 'unknown', ...listed };
   }
   if (motor.delayAdjustable === true) return { kind: 'adjustable', ...listed, source: 'ThrustCurve' };

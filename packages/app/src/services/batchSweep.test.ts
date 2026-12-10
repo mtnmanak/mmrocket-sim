@@ -306,6 +306,24 @@ function exportedMountCells(run: SimRun) {
   return ['Batch candidate mount', 'Batch other mounts'].map(label => table.rows[0]![table.headers.indexOf(label)]);
 }
 
+it.each([false, true])('keeps checked plugged-only variants plugged with Batch Auto %s', async autoDelay => {
+  const tree = clusterRocket('4-ring', 'ejection');
+  const split = splitClusterTree(tree, 'mount')!;
+  const candidates = ['I65W', 'J125W'].map(designation => ({
+    ...entry(designation, 'AeroTech', designation, 'P'), type: 'SU',
+  }));
+  expect(batchSolverFlights({ candidates, groups: [2], autoDelay, deploysOnCharge: true, othersAuto: false })).toBe(0);
+  const data = input(tree, { target: { ...MOUNT, motorCount: 4 }, candidates, autoDelay, splits: [split] });
+  const out = await sweep(data, { fetchSpec: fetchFrom({ I65W: curve('I65W'), J125W: curve('J125W') }), nozzleFor: nozzles({}) });
+  expect(out.rows).toHaveLength(3);
+  expect(out.rows.filter(row => !row.combo).map(row => row.label)).toEqual(['AeroTech I65W-P', 'AeroTech J125W-P']);
+  expect(out.rows.every(row => row.run && !row.optimumForPlugged && !row.error)).toBe(true);
+  for (const row of out.rows) {
+    expect(row.run!.delayResolution!.probes).toBe(0);
+    expect(row.run!.delayResolution!.mounts.every(m => m.mode === 'plugged' && m.flownDelay === 'plugged')).toBe(true);
+  }
+}, 30_000);
+
 it.each([false, true])('136 mixed-only sweeps fetch specs and solve charge delays without single rows (auto=%s)', async autoDelay => {
   const tree = clusterRocket('4-ring');
   const split = splitClusterTree(tree, 'mount')!;

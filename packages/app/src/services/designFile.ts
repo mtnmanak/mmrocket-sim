@@ -94,6 +94,7 @@ export interface DesignFileOptions {
   horizontalDistanceUnit?: string;
   catalogue?: MotorDbEntry[];
   rktPodAngleFrame?: RktPodAngleFrame | (() => RktPodAngleFrame);
+  legacyRktDefaults?: boolean;
   aeroChoice?: AeroChoice;
   /** The curve load the flight's motor match uses, for a .CDX1's stated weight. */
   flownSpec?: (row: MotorDbEntry, ejectionDelay: number) => Promise<MotorSpec>;
@@ -203,7 +204,7 @@ async function readDesignFile(data: Uint8Array, format: DesignFormat, opts: Desi
   switch (format) {
     case 'rkt':
       return { ...importRkt(data, { units: opts.units, maxInflatedBytes: opts.maxInflatedBytes, presets: opts.presets, catalogue: opts.catalogue,
-        rktPodAngleFrame: opts.rktPodAngleFrame,
+        rktPodAngleFrame: opts.rktPodAngleFrame, legacyRktDefaults: opts.legacyRktDefaults,
         ...(opts.horizontalDistanceUnit !== undefined ? { horizontalDistanceUnit: opts.horizontalDistanceUnit } : {}),
         ...(opts.distanceUnit !== undefined ? { distanceUnit: opts.distanceUnit } : {}) }), sourceFormat: 'rkt' };
     case 'cdx1':

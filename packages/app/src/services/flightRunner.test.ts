@@ -593,6 +593,21 @@ describe('flight runner — a stored run re-flies at the delay it flew (real ker
     expect(refly.series['dynamicPressure']).toEqual(runA.result.series['dynamicPressure']);
   }, 60_000);
 
+  it('converges at the rounded in-range Auto delay on an AeroTech adjustable reload', async () => {
+    const [mount, f39] = motors(true).assigned[0]!;
+    const row = { ...labelMotor(f39.spec.designation, 'AeroTech', 'adjustable-kernel-fixture'),
+      type: 'reload', delays: '4,7,10', delayAdjustable: false };
+    const adjustable = mountMotorFromDb(row, f39.spec, f39.spec.ejectionDelay, f39.ignition, { autoDelay: true });
+    const run = await flyLaunch(rocket, { ...motors(true), assigned: [[mount, adjustable]] });
+    const evidence = run.delayResolution.mounts[0]!;
+    expect(evidence.rawOptimum!).toBeGreaterThan(4);
+    expect(evidence.rawOptimum!).toBeLessThan(10);
+    expect(Number.isInteger(evidence.rawOptimum)).toBe(false);
+    expect(run.flownDelayS).toBe(Math.round(evidence.rawOptimum!));
+    expect(evidence.flownDelay).toBe(run.flownDelayS);
+    expect(run.delayResolution.probes).toBeGreaterThan(1);
+  }, 60_000);
+
   it('a stored 9 s run re-flies at 9 s whatever delay the handle was left carrying', async () => {
     const runA = await flyLaunch(rocket, motors(false));
     // A foreign 7 s put on the handle directly — not by a Launch, whose own

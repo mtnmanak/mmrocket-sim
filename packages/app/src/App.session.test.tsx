@@ -425,6 +425,36 @@ it('N007 App Launch freezes personal limits in the selected imperial units', asy
   expect(loadRuns()[0]!.comments).toContain('10 ft/s (3 m/s)');
 }, 30_000);
 
+it.each([
+  ['D5', 'Quest', '4,6', 6, 'D5-P (Custom simulation, plugged)'],
+  ['D5-P', 'Quest', 'P', 6, 'D5-P'],
+  ['E15W', 'AeroTech', '4,6,7,8,10', 10, 'E15-PW'],
+] as const)('shows the plugged mount label for %s and explains a changed default on unplugging', async (designation, maker, delays, initial, label) => {
+  await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  await unmountAll();
+  const session = storedSession()!;
+  const [mountId, starter] = Object.entries(session.mountMotors!)[0]!;
+  const row = { ...labelMotor(designation, maker, 'plugged-label-fixture'), delays };
+  session.mountMotors![mountId] = mountMotorFromDb(row, { ...starter.spec, designation, ejectionDelay: initial }, initial, starter.ignition);
+  localStorage.setItem(SESSION_KEY, JSON.stringify(session, (_key, value) => value === Infinity ? 'Infinity' : value));
+  const host = await mountApp();
+  await act(async () => { button(host, 'Motors & Configuration').click(); });
+  const card = host.querySelector('.mount-card')!;
+  const plugged = [...card.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+    .find(el => el.closest('label')?.textContent?.trim() === 'plugged');
+  expect(plugged, card.textContent ?? '').toBeDefined();
+  await act(async () => { plugged!.click(); });
+  const loaded = card.querySelector<HTMLSelectElement>('select[id$="-motor"]');
+  expect(loaded?.selectedOptions[0]?.textContent?.trim() ?? card.textContent).toContain(label);
+  if (designation === 'D5-P') expect(card.textContent).not.toContain('D5-P (Custom simulation, plugged)');
+  if (designation === 'E15W') {
+    await act(async () => { plugged!.click(); });
+    expect(card.querySelector<HTMLSelectElement>('select[aria-label^="Ejection delay"]')!.value).toBe('7');
+    expect(card.textContent).toContain('uses 7 s, the longest verified delay sold');
+  }
+}, 30_000);
+
 it('N003 mount-card status stays mounted across fixed zero and Auto delay edits', async () => {
   await mountApp();
   await waitFor(starterStored, 'starter motor');

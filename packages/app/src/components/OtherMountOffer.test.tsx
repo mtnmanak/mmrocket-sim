@@ -7,6 +7,8 @@ import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS, noticeQuantity } from '../prefs/units.js';
 import { testMotor } from '../services/autoDelay.testSupport.js';
 import { noteField } from '../services/noteField.js';
+import { labelMotor } from '../services/motorLabels.testSupport.js';
+import { mountMotorFromDb } from '../services/motorMatch.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 afterEach(() => localStorage.clear());
@@ -48,5 +50,19 @@ it('round 3 discloses each target delay policy in both the offer and receipt', (
     expect(host.textContent).toContain('K550W (auto delay)');
     expect(host.textContent).toContain('K550W-7');
   }
+  act(() => root.unmount());
+});
+
+it('names the motor family in the receipt and the actual sold variant on each target', () => {
+  const host = document.createElement('div'); const root = createRoot(host);
+  const fixture = testMotor(false, 6);
+  const row = { ...labelMotor('F25W', 'AeroTech', 'receipt-f25'), delays: '4,6,9' };
+  const motor = mountMotorFromDb(row, { ...fixture.spec, designation: row.designation }, 6, fixture.ignition);
+  expect(motor.label).toBe('F25-6W');
+  const plan = { targets: [{ id: '2', name: 'MMT 2', loadLabel: 'F25-4W' }], skipped: [] };
+  act(() => root.render(<PrefsProvider><OtherMountOffer motor={motor} plan={plan} loaded
+    onLoad={() => {}} onUndo={() => {}} onDismiss={() => {}} /></PrefsProvider>));
+  expect(host.querySelector('p')!.textContent).toBe('Loaded F25W into 1 mount.');
+  expect(host.textContent).toContain('MMT 2: F25-4W');
   act(() => root.unmount());
 });

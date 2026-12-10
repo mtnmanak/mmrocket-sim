@@ -29,11 +29,20 @@ const dms = 'Instructions/High-Power Single-Use Motor Instructions/DMS 29-54mm D
 // H219T). A positive ThrustCurve adjustment flag is still required.
 export const AEROTECH_DMS_WITH_SIX_SECOND_MINIMUM = new Set([
   'F115SN', 'G72DM', 'G75M', 'G80NT', 'G80T', 'G125T', 'H115DM', 'H135W', 'H169WS', 'H182R', 'H195NT', 'I205W',
-  'H100W', 'H218T', 'H219T', 'H283ST', 'H550ST', 'I140W', 'I175WS', 'I280DM', 'I500T', 'J270W', 'J425R', 'J435WS',
+  'H100W', 'H219T', 'H283ST', 'H550ST', 'I140W', 'I175WS', 'I280DM', 'I500T', 'J270W', 'J425R', 'J435WS',
   'J250W', 'J450DM', 'J1265ST', 'K400C', 'K455NW', 'K535W', 'K850DM', 'L1000W',
-  // AeroTech also lists an earlier, different single-use H45W.
-  'HP-H45W',
 ]);
+
+// Raw catalogue or drawing filename aliases, checked against the DMS assembly
+// title blocks and TRA certifications. The H218T filename's title is H219T.
+/** @type {Readonly<Record<string, string>>} */
+export const AEROTECH_DMS_ALIASES = {
+  H100W_DMS: 'H100W',
+  H218T: 'H219T',
+  'H169WS-13': 'H169WS',
+  J1265T: 'J1265ST',
+  'K455NW-17': 'K455NW',
+};
 
 /**
  * @param {number[]} soldDelays

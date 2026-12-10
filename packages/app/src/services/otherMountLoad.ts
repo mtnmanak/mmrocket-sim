@@ -5,7 +5,7 @@ import { kernelStageIdByNode, motorMounts, mountName } from '../tree/treeModel.j
 import { motorLengthLimit } from '../tree/motorLength.js';
 import { diameterClass, fitsMount, MOUNT_TOLERANCE_MM } from './motorDb.js';
 import { motorIdentity } from './hardwareMass.js';
-import { delayConstraint } from './motorDelayPolicy.js';
+import { delayPolicy } from './motorDelayPolicy.js';
 import { mountedDelayEntry } from './motorLabels.js';
 import { withAuto, withDelay } from './mountDelayEdits.js';
 import { stableJson } from './dirtyState.js';
@@ -53,13 +53,17 @@ export function restoreOtherMountStages(tree: RocketTree, changes: ReturnType<ty
 export function otherMountMotor(fresh: MountMotor, old?: MountMotor, ref?: OrkMotorRef): MountMotor {
   const { padMassKg: _mass, padMassWeighedWith: _set, ...unweighed } = fresh;
   const next = { ...unweighed, ignition: old?.ignition ?? fresh.ignition };
-  if (fresh.spec.ejectionDelay === Infinity && !fresh.meta.autoDelay) return withAuto(next, false);
+  const entry = mountedDelayEntry(fresh);
+  const policy = delayPolicy(entry);
+  // An explicitly plugged pick takes precedence, except that a factory-plugged
+  // fixed family can inherit the target's explicit Custom delay.
+  if (fresh.spec.ejectionDelay === Infinity && !fresh.meta.autoDelay
+    && !(policy.kind === 'fixed' && policy.plugged && policy.soldDelays.length === 0)) return withAuto(next, false);
   if (!old && !ref) return next;
   if (old ? old.meta.autoDelay : ref?.autoDelay) return withAuto(next, true);
   const delay = old?.spec.ejectionDelay ?? ref!.delay;
-  const entry = mountedDelayEntry(fresh);
   // Preserve an inherited fixed-family setting as a labelled Custom simulation.
-  if (delayConstraint(entry)?.kind === 'fixed' && Number.isFinite(delay) && delay >= 0) return withDelay(next, delay);
+  if (policy.kind === 'fixed' && Number.isFinite(delay) && delay >= 0) return withDelay(next, delay);
   const options = fresh.meta.availableDelays ?? [];
   if (delay === Infinity || options.includes(delay)) return withDelay(next, delay);
   const finite = options.filter(Number.isFinite);

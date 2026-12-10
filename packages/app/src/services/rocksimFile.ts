@@ -40,6 +40,7 @@ import { evidenceGatedMotorId, findDbMotor, type MotorDbEntry } from './motorDb.
 import { physicalEvidenceFits, type MotorMatchContext } from './motorMatchPolicy.js';
 import { indexRocksimMotors, rocksimBurnTime, rocksimMotorEvidence, MAX_RKT_SERIAL_CHARACTERS, MAX_RKT_SERIAL_LENGTH, MAX_RKT_SERIAL_RECORDS } from './rocksimMotorEvidence.js';
 import { defaultDelay } from './thrustcurve.js';
+import { revisedFixedDefault } from './motorDelayPolicy.js';
 import { deployAltitudeText } from '../components/recoveryContext.js';
 import { declaresDoctype, parseXml, preflightXml, xmlLocalName, XmlDoctypeRefused, type XmlElement } from './xmlParse.js';
 import { importLaunchValue } from './launchConditions.js';
@@ -228,9 +229,11 @@ export type RktPodAngleFrame = 'local' | 'absolute';
 
 type RktDelayKind = 'plugged' | 'every' | 'every-auto' | 'every-unmatched';
 type RktPluggedField = number | 'legacy';
-type RktDelaySentinel = { kind: 'plugged'; field: RktPluggedField } | { kind: Exclude<RktDelayKind, 'plugged'> };
+type RktDelaySentinel = { kind: 'plugged'; field: RktPluggedField }
+  | { kind: Exclude<RktDelayKind, 'plugged'>; defaultNote?: string };
 
 interface RktStaging {
+  legacyDefaults?: true;
   stageOfMount: Record<string, number>;
   sentinels: Record<string, Record<string, RktDelaySentinel>>;
 }
@@ -295,10 +298,10 @@ const pluggedFieldText = (value: RktPluggedField) => value === 'legacy' ? 'legac
 // carries one set each, and PELTZER_Swarm_JR.rkt's twelve E30 mounts gave
 // twelve identical lines (seam review of audit 2026-09-22).
 function sentinelNotesFor(c: OrkFlightConfig, sentinelFor: (id: string) => RktDelaySentinel | undefined,
-  matched?: Readonly<Record<string, MountMotor>>): string[] {
+  matched?: Readonly<Record<string, MountMotor>>, legacyDefaults = false): string[] {
   const out: string[] = [];
   const sentinelNotes = new Map<string, {
-    ref: OrkMotorRef; kind: RktDelayKind; delay: number; source: string; field: string; mounts: number;
+    ref: OrkMotorRef; kind: RktDelayKind; delay: number; source: string; field: string; mounts: number; defaultNote?: string;
   }>();
   for (const [id, ref] of Object.entries(c.motors)) {
     const final = ref.rktEveryDelay ? overrideFor(matched, id) : undefined;
@@ -308,12 +311,16 @@ function sentinelNotesFor(c: OrkFlightConfig, sentinelFor: (id: string) => RktDe
     const delay = final?.spec.ejectionDelay ?? ref.delay;
     const source = final?.meta.exMotorId ? 'the selected EX motor' : 'the motor database';
     const field = sentinel?.kind === 'plugged' ? pluggedFieldText(sentinel.field) : '';
-    const key = `${kind}|${ref.manufacturer}|${ref.designation}|${delay}|${source}|${field}`;
+    const revised = final?.meta.delayPolicyMotor ? revisedFixedDefault(final.meta.delayPolicyMotor) : undefined;
+    const defaultSetting = legacyDefaults ? revised?.previousDelay : revised?.delay;
+    const defaultNote = final ? defaultSetting === delay ? revised?.note : undefined
+      : sentinel?.kind !== 'plugged' ? sentinel?.defaultNote : undefined;
+    const key = `${kind}|${ref.manufacturer}|${ref.designation}|${delay}|${source}|${field}|${defaultNote ?? ''}`;
     const seen = sentinelNotes.get(key);
     if (seen) seen.mounts++;
-    else sentinelNotes.set(key, { ref, kind, delay, source, field, mounts: 1 });
+    else sentinelNotes.set(key, { ref, kind, delay, source, field, mounts: 1, defaultNote });
   }
-  for (const { ref, kind, delay, source, field, mounts } of sentinelNotes.values()) {
+  for (const { ref, kind, delay, source, field, mounts, defaultNote } of sentinelNotes.values()) {
     const motor = `Motor ${noteField(ref.designation)}${mounts > 1 ? ` (${mounts} mounts)` : ''}`;
     const asks = `${motor}: the file asks for RockSim's “every delay” run (EjectionDelay −1), `;
     if (kind === 'plugged') {
@@ -329,9 +336,9 @@ function sentinelNotesFor(c: OrkFlightConfig, sentinelFor: (id: string) => RktDe
       // 2026-09-23: RockSim flies the delays in ITS motor list and this takes
       // the catalogue's. NukeProMax.RKT's H128W run flies 6, 10 and 14 s and
       // ejects at 15.5 s; thrustcurve.org lists 4, 6, 8 and 10, so this takes 10.
-      out.push(`${asks}which flies each listed delay in turn; `
+      out.push(`${asks}which flies each listed delay in turn${defaultNote ? '.' : ';'} `
         + (Number.isFinite(delay)
-          ? `this takes ${delay} s, the motor browser’s own default for it: the longest delay ${source} lists. `
+          ? (defaultNote ? `${defaultNote} ` : `this takes ${delay} s, the motor browser’s own default for it: the longest delay ${source} lists. `)
             + 'RockSim flies the delays in its own list, which can differ, so '
             + 'the delay its run reports may be another.'
           : `the only option ${source} lists is plugged, so it is taken plugged.`));
@@ -373,11 +380,11 @@ export function resolveRktStaging(staging: RktStaging, cfg: OrkFlightConfig, mat
   if (!emptied && !changed(matched, previouslyMatched)) return undefined;
 
   const previous = previouslyMatched && changed(previouslyMatched) ? previouslyMatched : undefined;
-  const previousNotes = sentinelNotesFor(cfg, sentinelFor, previous);
+  const previousNotes = sentinelNotesFor(cfg, sentinelFor, previous, staging.legacyDefaults);
   stageIgnitions(cfg.motors, staging.stageOfMount, kindOf, previousNotes, previous);
   const kept = emptied?.size ? { ...cfg, motors: Object.fromEntries(
     Object.entries(cfg.motors).filter(([id]) => !emptied.has(id))) } : cfg;
-  const notes = sentinelNotesFor(kept, sentinelFor, matched);
+  const notes = sentinelNotesFor(kept, sentinelFor, matched, staging.legacyDefaults);
   const ignitions = stageIgnitions(cfg.motors, staging.stageOfMount, kindOf, notes, matched, emptied);
   return { ignitions, notes, previousNotes };
 }
@@ -398,6 +405,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   presets?: readonly Preset[];
   /** Every-delay must use the same rows as the later match (2026-10-01); App defaults to live rows. */
   catalogue?: MotorDbEntry[];
+  /** /describe preserves its motor-free stage settings from before the default change. */
+  legacyRktDefaults?: boolean;
   /**
    * The user's altitude unit (`prefs.units.altitude`), for the recovery line's
    * deployment altitudes and site-altitude clamp readouts. This module holds no
@@ -2676,7 +2685,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     // See rktEjectionDelay. Resolved here, so no negative delay leaves the reader.
     const read = rktDelayValue(statedDelay);
     const matchContext = rocksimMotorEvidence(engineSet, motorIndex, elementByNode.get(mount) ?? null);
-    const every = read === 'every' ? rktEveryDelay(code, manufacturer, matchContext, opts?.catalogue) : null;
+    const every = read === 'every' ? rktEveryDelay(code, manufacturer, matchContext, opts?.catalogue, opts?.legacyRktDefaults) : null;
     const ref: OrkMotorRef = {
       designation: code,
       matchContext,
@@ -2944,11 +2953,12 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   // Every-delay matching also needs the evidence gathered by folding.
   for (const cfg of configs) for (const ref of Object.values(cfg.motors)) {
     if (!ref.rktEveryDelay) continue;
-    const every = rktEveryDelay(ref.designation, ref.manufacturer, ref.matchContext, opts?.catalogue);
+    const every = rktEveryDelay(ref.designation, ref.manufacturer, ref.matchContext, opts?.catalogue, opts?.legacyRktDefaults);
     ref.delay = every?.delay ?? Infinity;
     if (every?.autoDelay) ref.autoDelay = true;
     else delete ref.autoDelay;
-    sentinelRefs.set(ref, { kind: every === null ? 'every-unmatched' : every.autoDelay ? 'every-auto' : 'every' });
+    sentinelRefs.set(ref, { kind: every === null ? 'every-unmatched' : every.autoDelay ? 'every-auto' : 'every',
+      ...(every?.defaultNote ? { defaultNote: every.defaultNote } : {}) });
   }
   const stageIndex = Object.fromEntries(stageOfMount);
   const stagingNotes = new Map<OrkFlightConfig, string[]>();
@@ -3270,7 +3280,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     configLaunch,
     ...(configs.some(cfg => Object.values(cfg.motors).some(ref => ref.rktEveryDelay)
       || new Set(Object.keys(cfg.motors).map(id => stageOfMount.get(id))).size > 1) ? {
-      rktStaging: { stageOfMount: stageIndex, sentinels: Object.fromEntries(configs.map(cfg => [
+      rktStaging: { ...(opts?.legacyRktDefaults ? { legacyDefaults: true as const } : {}),
+        stageOfMount: stageIndex, sentinels: Object.fromEntries(configs.map(cfg => [
         cfg.id, Object.fromEntries(Object.entries(cfg.motors).flatMap(([id, ref]) => {
           const sentinel = sentinelRefs.get(ref);
           return sentinel ? [[id, sentinel] as const] : [];
@@ -3342,12 +3353,14 @@ export function rktDelayValue(statedDelay: number | 'legacy'): number | 'every' 
 export function rktEveryDelay(
   designation: string, manufacturer: string,
   context?: MotorMatchContext,
-  catalogue?: MotorDbEntry[],
-): { delay: number; autoDelay?: true } | null {
+  catalogue?: MotorDbEntry[], legacyDefault = false,
+): { delay: number; autoDelay?: true; defaultNote?: string } | null {
   const m = findDbMotor(designation, undefined, catalogue, manufacturer, context);
   if (!m) return null;
-  const dflt = defaultDelay(m);
-  return dflt !== null ? { delay: dflt } : { delay: 0, autoDelay: true };
+  const revised = revisedFixedDefault(m);
+  const dflt = (legacyDefault ? revised?.previousDelay : undefined) ?? defaultDelay(m);
+  const defaultNote = revised && (legacyDefault || revised.delay === dflt) ? revised.note : undefined;
+  return dflt !== null ? { delay: dflt, ...(defaultNote ? { defaultNote } : {}) } : { delay: 0, autoDelay: true };
 }
 
 /**

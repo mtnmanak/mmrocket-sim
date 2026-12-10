@@ -422,7 +422,7 @@ export function expandBatchCandidates(entries: readonly BatchCandidate[]): Batch
   const byKey = new Map<string, BatchCandidate>();
   for (const entry of entries) {
     const delays = entry.batchDelay === undefined ? delayPolicy(entry) : undefined;
-    const variants = delays?.kind === 'fixed' && delays.soldDelays.length
+    const variants = delays?.kind === 'fixed' && (delays.soldDelays.length || delays.plugged)
       ? [...delays.soldDelays, ...(delays.plugged ? [Infinity] : [])].map(batchDelay => ({ ...entry, batchDelay }))
       : [entry];
     for (const variant of variants) byKey.set(batchCandidateKey(variant), variant);
@@ -500,12 +500,13 @@ export function listsNoDelay(entry: TcMotor): boolean {
 }
 
 /** The same per-lit-leg policy for the flown metadata and the estimate. */
-function targetDelaySearch(litEntries: readonly TcMotor[], autoDelay: boolean, deploysOnCharge: boolean) {
-  const onlyPlugged = (entry: TcMotor) => policyDelayOptions(entry).every(d => !Number.isFinite(d)) && !listsNoDelay(entry);
-  const plugged = new Set(litEntries.filter(entry => (autoDelay || deploysOnCharge && litEntries.every(onlyPlugged))
-    && onlyPlugged(entry)));
-  const advises = new Set(litEntries.filter(entry => autoDelay && 'batchDelay' in entry && entry.batchDelay !== undefined));
-  return { plugged, advises, auto: new Set(litEntries.filter(entry => !advises.has(entry)
+function targetDelaySearch(litEntries: readonly BatchCandidate[], autoDelay: boolean, deploysOnCharge: boolean) {
+  const legacyPlugged = (entry: BatchCandidate) => entry.batchDelay === undefined && defaultDelay(entry) === Infinity;
+  const plugged = new Set(litEntries.filter(entry => (autoDelay || deploysOnCharge && litEntries.every(legacyPlugged))
+    && legacyPlugged(entry)));
+  const advises = new Set(litEntries.filter(entry => autoDelay && entry.batchDelay !== undefined
+    && delayPolicy(entry).soldDelays.length > 0));
+  return { plugged, advises, auto: new Set(litEntries.filter(entry => entry.batchDelay === undefined
     && (autoDelay || listsNoDelay(entry) || plugged.has(entry)))) };
 }
 
@@ -543,14 +544,19 @@ export function batchSolverFlights({ candidates: entries, groups, autoDelay, dep
     const search = targetDelaySearch([e], autoDelay, deploysOnCharge);
     return search.auto.size > 0 || search.advises.size > 0;
   }).length;
-  const listed = candidates.filter(e => targetDelaySearch([e], false, false).auto.size === 0).length;
-  const pluggedOnly = candidates.filter(e => targetDelaySearch([e], false, true).plugged.has(e)).length;
+  const quiet = new Set(candidates.filter(e => {
+    const search = targetDelaySearch([e], autoDelay, false);
+    return search.auto.size === 0 && search.advises.size === 0;
+  }));
+  const listed = quiet.size;
+  const pluggedEntries = new Set(deploysOnCharge && !autoDelay
+    ? candidates.filter(e => targetDelaySearch([e], false, true).plugged.has(e)) : []);
+  const pluggedOnly = pluggedEntries.size;
   let searching = includeSingles && targetsCanIgnite ? singleSearches : 0;
   for (const combination of groups) {
     const { groups: size, ordered, skipMirrors, litGroups } = typeof combination === 'number' ? { groups: combination } : combination;
     const lit = litGroups ? litGroups.filter(Boolean).length : targetsCanIgnite ? size : 0;
     if (lit === 0) continue;
-    if (autoDelay) { searching += mixedComboCount(n, combination); continue; }
     if (ordered && skipMirrors && lit < size) {
       // Representatives have non-decreasing candidate indices. Count them by
       // prefix sums, restricting only lit positions, without enumerating a
@@ -566,21 +572,18 @@ export function batchSolverFlights({ candidates: entries, groups, autoDelay, dep
         }
         return counts.reduce((sum, count) => sum + count, 0) - allowed.size;
       };
-      const listedEntries = new Set(candidates.filter(e => targetDelaySearch([e], false, false).auto.size === 0));
-      const pluggedEntries = new Set(candidates.filter(e => targetDelaySearch([e], false, true).plugged.has(e)));
-      searching += mixedComboCount(n, combination) - restricted(listedEntries)
-        + (deploysOnCharge ? restricted(pluggedEntries) : 0);
+      searching += mixedComboCount(n, combination) - restricted(quiet) + restricted(pluggedEntries);
     } else if (ordered && !skipMirrors) {
       // Count all assignments on lit groups, with free choices on unlit ones,
       // then remove all-same loadouts (the separate single pass). This stays
       // cheap even when the proposed sweep exceeds the flight ceiling.
-      searching += (n ** lit - listed ** lit + (deploysOnCharge ? pluggedOnly ** lit : 0)) * n ** (size - lit)
+      searching += (n ** lit - listed ** lit + pluggedOnly ** lit) * n ** (size - lit)
         - singleSearches;
     } else {
       // All-lit mirror representatives use the same multiset count as split
       // clusters, which inherit one source mount's ignition for every group.
       searching += mixedComboCount(n, combination) - mixedComboCount(listed, combination)
-        + (deploysOnCharge ? mixedComboCount(pluggedOnly, combination) : 0);
+        + mixedComboCount(pluggedOnly, combination);
     }
   }
   return searching;

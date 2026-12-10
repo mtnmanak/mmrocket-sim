@@ -25,7 +25,7 @@ import {
 import {
   bundledFiles, defaultDelay, headerMasses, knownNoPublishedCurve, pickSampleFile,
 } from '../services/thrustcurve.js';
-import { adjustableDelayRange, delayConstraint, policyDelayOptions } from '../services/motorDelayPolicy.js';
+import { adjustableDelayRange, delayConstraint, delayPolicy, fixedPluggedOnly, policyDelayOptions, revisedFixedDefault } from '../services/motorDelayPolicy.js';
 import { loadMotorForMount } from '../services/motorLoad.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { motorBoreLimitMm } from '../services/assumedBore.js';
@@ -153,12 +153,12 @@ const SORTABLE: { key: MotorSortKey; label: string }[] = [
 ];
 
 /**
- * Whether the Delay select offers `delay` for this motor: Auto, Custom and
- * Plugged always are (the select adds Plugged to every motor), a number of
- * seconds only when the motor lists it.
+ * Custom and Plugged are always offered. Auto needs a motor with a usable
+ * or unknown charge policy. Numeric choices come from the current list.
  */
 function delayOffered(motor: MotorDbEntry, delay: number | 'auto' | 'custom'): boolean {
-  return typeof delay !== 'number' || delay === Infinity || policyDelayOptions(motor).includes(delay);
+  if (delay === 'auto') return !fixedPluggedOnly(delayPolicy(motor));
+  return delay === 'custom' || delay === Infinity || policyDelayOptions(motor).includes(delay);
 }
 
 /** The impulse-class ramp, A (coldest) to O (hottest), as brand tokens. */
@@ -685,6 +685,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
   const backdrop = useBackdropClose(close);
   const soldChoices = picked ? fixedDelayChoices(picked) : [];
   const adjustableRange = picked ? adjustableDelayRange(delayConstraint(picked)) : undefined;
+  const revisedDefault = picked ? revisedFixedDefault(picked) : undefined;
 
   return (
     <div className="prefs-overlay" role="presentation" {...backdrop}>
@@ -1098,7 +1099,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                     setDelay(v === 'auto' || v === 'custom' ? v : Number(v));
                   }}
                 >
-                  <option value="auto">Auto (optimal)</option>
+                  {!fixedPluggedOnly(delayPolicy(picked)) && <option value="auto">Auto (optimal)</option>}
                   {/* Plugged is ALWAYS offered — flyers using electronic deploy
                       remove the ejection charge from any motor, not just ones
                       sold with a factory "P" option. */}
@@ -1115,6 +1116,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                 </select>
               </label>
               {adjustableRange && <span className="motor-db-meta">{adjustableRange}</span>}
+              {revisedDefault && delay === revisedDefault.delay && <span className="motor-db-meta">{revisedDefault.note}</span>}
               {delay === 'custom' && (
                 <span className="inline-numfield" style={{ width: 70 }}>
                   <NumField value={customDelay} step={1} max={60} clampToMax ariaLabel="Custom delay (s)"

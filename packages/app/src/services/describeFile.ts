@@ -501,6 +501,7 @@ export async function describeFile(
   const aero = APP_DEFAULT_AERO;
   const imported = await openHeadlessDesign(data, fileName, {
     network: 'forbid', maxInflatedBytes: opts.maxInflatedBytes, signal: opts.signal, aero, designName: opts.designName,
+    legacyRktDefaults: true,
   });
   const plan = await planHeadlessImport(imported, { network: 'forbid', signal: opts.signal,
     mountName: opts.mountName, boundNumberedMountName: opts.boundNumberedMountName });

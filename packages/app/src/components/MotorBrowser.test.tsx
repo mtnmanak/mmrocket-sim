@@ -2037,3 +2037,23 @@ it('lists fixed F25 variants by purchase name and leaves a Custom simulation cho
   });
   expect(h.host.querySelector('input[aria-label="Custom delay (s)"]')).not.toBeNull();
 });
+
+it.each([
+  ['E15W', '4,6,7,8,10', '7', 'E15-7W', true],
+  ['HP-I65W', 'P', 'Infinity', 'I65W-PS', false],
+] as const)('shows the verified fresh pick and Auto eligibility for %s', async (designation, delays, value, name, auto) => {
+  const row = { ...labelMotor(designation, 'AeroTech', 'default-picker'), delays };
+  setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: '', liveCount: 1,
+    added: [row], changed: [], removed: MOTOR_DB.filter(m => ['E15W', 'HP-I65W', 'I65W'].includes(m.designation))
+      .map(m => m.motorId), rejected: [] });
+  const h = openBrowser({ mountDiameterMm: 29 });
+  onTestFinished(() => closeBrowser(h));
+  search(h, designation);
+  await settle(100);
+  click(rowFor(h, 'AeroTech', designation.replace(/^HP-/, ''))!);
+  const select = delaySelect(h)!;
+  expect(select.value).toBe(value);
+  expect(select.selectedOptions[0]?.textContent).toBe(name);
+  expect(Array.from(select.options).some(option => option.value === 'auto')).toBe(auto);
+  if (designation === 'E15W') expect(h.host.textContent).toContain('uses 7 s, the longest verified delay sold');
+});

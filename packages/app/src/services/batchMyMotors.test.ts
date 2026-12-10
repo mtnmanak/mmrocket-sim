@@ -104,3 +104,24 @@ it('round-trips a single sold variant, drops corrupt entries and narrows a legac
   saveBatchMyMotors(toggleBatchMotor(loadBatchMyMotors(), variants[0]!));
   expect(delays()).toEqual([6]);
 });
+
+it.each(['HP-I65W', 'I65W', 'J125W', 'K1050W-SU', 'K250W'])('stores one checked plugged variant for %s', designation => {
+  const motor = { ...labelMotor(designation, 'AeroTech', 'owned-plugged'), delays: 'P' };
+  const variants = expandBatchCandidates([motor]);
+  expect(variants.map(m => m.batchDelay)).toEqual([Infinity]);
+  const selected = { motorId: motor.motorId, delay: 'plugged' as const };
+  saveBatchMyMotors(toggleBatchMotor([], variants[0]!));
+  expect(loadBatchMyMotors()).toEqual([selected]);
+  expect(batchMyCandidates(loadBatchMyMotors(), [motor], [], INITIAL_UNITS).candidates).toEqual(variants);
+  saveBatchMyMotors([selected, motor.motorId]);
+  expect(loadBatchMyMotors()).toEqual([motor.motorId]);
+});
+
+it('reports the physical fit exclusion once when several delays of a motor are owned', () => {
+  const motor = { ...labelMotor('F25W', 'AeroTech', 'too-wide-owned'), diameter: 29, delays: '4,6,9' };
+  const target = { id: 'a', label: 'Target', diameterMm: 18, motorCount: 1, maxMotorLengthM: null };
+  const { excluded } = batchMyCandidates([4, 6, 9].map(delay => ({ motorId: motor.motorId, delay })),
+    [motor], [target], INITIAL_UNITS);
+  expect(excluded).toHaveLength(1);
+  expect(excluded[0]).toContain('AeroTech F25W: too wide for Target');
+});

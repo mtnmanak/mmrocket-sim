@@ -576,6 +576,28 @@ describe('toOrkMotor — the Auto delay', () => {
       .toMatchObject({ delay: 5, autoDelay: true, autoDelayFrom: 'provisional' });
   });
 
+  it('writes a whole-second adjustable Auto placeholder and preserves an explicit or legacy flown delay', () => {
+    const mm = motor({ spec: { designation: 'HP-H182R', ejectionDelay: 8.7 },
+      meta: { autoDelay: true, manufacturer: 'AeroTech', motorId: 'export-adjustable-fixture', delayPolicyMotor: {
+        designation: 'HP-H182R', manufacturerAbbrev: 'AeroTech', motorId: 'export-adjustable-fixture',
+        type: 'SU', diameter: 29, delays: '6,14', delayAdjustable: true,
+      } } });
+    expect(toOrkMotor(mm, undefined, noLibrary)).toMatchObject({ delay: 9, autoDelayFrom: 'provisional' });
+    expect(toOrkMotor(mm, 8.7, noLibrary)).toMatchObject({ delay: 8.7, autoDelayFrom: 'flown' });
+    mm.meta.autoDelay = false;
+    expect(toOrkMotor(mm, undefined, noLibrary).delay).toBe(8.7);
+  });
+
+  it('exports an old Auto selection for a checked plugged-only motor as plugged', () => {
+    const mm = motor({ spec: { designation: 'HP-I65W', ejectionDelay: 7 },
+      meta: { autoDelay: true, manufacturer: 'AeroTech', motorId: 'export-plugged-fixture', delayPolicyMotor: {
+        designation: 'HP-I65W', manufacturerAbbrev: 'AeroTech', motorId: 'export-plugged-fixture', type: 'SU', delays: 'P',
+      } } });
+    const exported = toOrkMotor(mm, undefined, noLibrary);
+    expect(exported.delay).toBe(Infinity);
+    expect(exported).not.toHaveProperty('autoDelay');
+  });
+
   it('a typed delay ignores any flown figure and carries no Auto flags', () => {
     const fixed = toOrkMotor(motor(), 7, noLibrary);
     expect(fixed.delay).toBe(5);

@@ -1,8 +1,9 @@
 
 import { describe, expect, it } from 'vitest';
-import { fixedDelayChoices, flownMotorLabel, legacyMotorLabel, motorLabel, type MotorDbEntry } from './motorDb.js';
-import { adjustableDelayRange, delayConstraint, delayPolicy, recommendedMotorDelay } from './motorDelayPolicy.js';
+import { fixedDelayChoices, flownMotorLabel, legacyMotorLabel, motorLabel, MOTOR_DB, type MotorDbEntry } from './motorDb.js';
+import { adjustableDelayRange, delayConstraint, delayPolicy, documentedDmsModel, recommendedMotorDelay } from './motorDelayPolicy.js';
 import { loadoutMotorNames } from './motorLabels.js';
+import { AEROTECH_DELAY_POLICY, VERIFIED_FIXED_DELAY_SUFFIXES } from '../../scripts/aerotech-delay-policy.mjs';
 
 function row(designation: string, manufacturerAbbrev = 'AeroTech', options: Partial<MotorDbEntry> = {}): MotorDbEntry {
   return {
@@ -34,13 +35,10 @@ describe('motor delay policy and purchased names', () => {
   it.each([
     [row('HP-H182R', 'AeroTech', { delayAdjustable: true }), 14, 'H182R'],
     [row('G80T', 'AeroTech', { delayAdjustable: true }), 7, 'G80T'],
-    [row('J550ST-14', 'AeroTech', { type: 'reload', delayAdjustable: true, delays: '14' }), 10, 'J550ST'],
-    [row('F24W', 'AeroTech', { type: 'reload', delayAdjustable: true, delays: '4,7' }), 7, 'F24W'],
     [row('G72DM-14A', 'AeroTech', { delayAdjustable: true }), 8, 'G72DM'],
     [row('F115SN-12A', 'AeroTech', { delayAdjustable: true }), 10, 'F115SN'],
-    [row('1008J420-15A', 'Cesaroni', { delayAdjustable: true }), 9, 'J420'],
     [row('C6', 'Estes', { delayAdjustable: false, delays: '0,3,5,7' }), 5, 'C6-5'],
-    [row('1526K160-6', 'Cesaroni', { type: 'reload', delayAdjustable: true }), 6, 'K160'],
+    [row('HP-G75M'), 4, 'HP-G75-4M'],
     [row('1/2A3', 'Estes', { delays: '2,4' }), 2, '1/2A3-2T'],
     [row('A10', 'Estes', { delays: '0,3,P' }), Infinity, 'A10-PT'],
     [row('B4-4', 'Quest', { delays: '4' }), 4, 'B4-4'],
@@ -96,7 +94,7 @@ describe('motor delay policy and purchased names', () => {
     const rms = row('F24W-7A', 'AeroTech', { type: 'reload', delayAdjustable: false, delays: '4,10,7,P' });
     expect(delayPolicy(rms).kind).toBe('adjustable');
     expect(delayConstraint(rms)).toEqual({ kind: 'adjustable', shippedDelay: 10 });
-    expect(flownMotorLabel(rms, 8, [rms])).toBe('F24W');
+    expect(motorLabel(rms, 8, {}, [rms])).toBe('F24W-8');
     expect(recommendedMotorDelay(3, delayConstraint(rms))).toBe(3);
   });
 
@@ -137,7 +135,7 @@ it('offers the checked fixed settings and chooses against the raw target with ti
 it('applies only the limits established for an adjustable motor', () => {
   const dms = delayConstraint(row('HP-H182R', 'AeroTech', { delayAdjustable: true, delays: '6,8,10,12,14' }));
   expect(adjustableDelayRange(dms)).toBe('Allowed delay: 6 to 14 s');
-  expect([3, 9.25, 20].map(target => recommendedMotorDelay(target, dms))).toEqual([6, 9.25, 14]);
+  expect([3, 9.25, 20].map(target => recommendedMotorDelay(target, dms))).toEqual([6, 9, 14]);
   const reload = delayConstraint(row('Unknown reload-14A', 'Fixture', { delayAdjustable: true, type: 'reload' }));
   expect(adjustableDelayRange(reload)).toBe('Shipped delay: 14 s');
   expect(recommendedMotorDelay(3, reload)).toBe(3);
@@ -149,4 +147,72 @@ it('applies only the limits established for an adjustable motor', () => {
   expect(fixedDelayChoices(unknown, [])).toEqual([]);
   expect(delayConstraint(unknown)).toBeUndefined();
   expect(recommendedMotorDelay(7.49, delayConstraint(unknown))).toBe(7);
+});
+
+it.each([
+  ['H100W_DMS', 38, '6,8,10', 'H100W', 10],
+  ['H169WS-13', 29, '5,7,9,11,13', 'H169WS', 13],
+  ['J1265T', 54, '6,8,10,12,14', 'J1265ST', 14],
+  ['K455NW-17', 54, '7,9,11,13,15,17', 'K455NW', 17],
+  ['H218T', 38, '6,8,10,12,14', 'H219T', 14],
+  ['H219T', 38, '6,8,10,12,14', 'H219T', 14],
+  ['F115SN-12A', 29, '4,6,8,10,12', 'F115SN', 12],
+  ['I175WS', 38, '5,7,9,11,13', 'I175WS', 13],
+] as const)('resolves the documented DMS alias %s', (designation, diameter, delays, model, shippedDelay) => {
+  const motor = row(designation, 'AeroTech', { diameter, delays, delayAdjustable: true });
+  expect(delayConstraint(motor)).toEqual({ kind: 'adjustable', shippedDelay, minimumDelay: 6 });
+  expect(flownMotorLabel(motor, 6, [motor])).toBe(model);
+});
+
+it.each(['M2050X-P', 'L2775ST-PS'])('preserves legacy behavior for plugged-only AeroTech reload %s', designation => {
+  const motor = row(designation, 'AeroTech', { type: 'reload', delays: 'P' });
+  expect(delayPolicy(motor).kind).toBe('unknown');
+  expect(delayPolicy({ ...motor, delayAdjustable: true }).kind).toBe('unknown');
+  expect(motorLabel(motor, Infinity, {}, [motor])).toBe(designation);
+  expect(motorLabel(motor, 8, {}, [motor])).toBe(designation.replace(/-P$/, '') + '-8');
+});
+
+// The v0.232 loaded formatter, kept independent of today's display and
+// collision helpers so a change in those helpers cannot change the oracle.
+const stripLegacyDelay = (name: string) => name.replace(/-(?:\d{1,2}[A-Z]?|P)$/, '');
+function preLaneDesignation(name: string, maker: string) {
+  const unprefixed = name.replace(/^HP-/i, '');
+  return maker === 'Cesaroni' ? unprefixed.replace(/^\d+(?=[A-O]\d)/, '') : unprefixed;
+}
+const preLaneKey = (motor: MotorDbEntry) => `${motor.manufacturerAbbrev}\0${stripLegacyDelay(preLaneDesignation(motor.designation, motor.manufacturerAbbrev))}`;
+const preLaneGroups = new Map<string, Map<string, string>>();
+for (const motor of MOTOR_DB) {
+  const key = preLaneKey(motor);
+  const group = preLaneGroups.get(key) ?? new Map<string, string>();
+  group.set(motor.motorId, stripLegacyDelay(motor.designation));
+  preLaneGroups.set(key, group);
+}
+function preLaneLabel(motor: MotorDbEntry, delay: number, auto: boolean): string {
+  const maker = motor.manufacturerAbbrev;
+  const clash = maker && maker !== 'EX' && new Set(preLaneGroups.get(preLaneKey(motor))?.values()).size > 1;
+  const base = stripLegacyDelay(clash ? motor.designation : preLaneDesignation(motor.designation, maker));
+  if (!auto && delay !== Infinity && !Number.isFinite(delay)) return `${base} (unknown delay)`;
+  if (!auto && delay === Infinity && base.endsWith('-PS')) return base;
+  return auto ? `${base} (auto delay)` : `${base}-${Number.isFinite(delay) ? delay : 'P'}`;
+}
+
+it('agrees byte for byte with v0.232 for every shipped motor without verified spelling', () => {
+  const unverified = MOTOR_DB.filter(motor => {
+    const kind = delayPolicy(motor).kind;
+    if (kind === 'adjustable') return !documentedDmsModel(motor);
+    if (kind !== 'fixed') return true;
+    return motor.manufacturerAbbrev === 'AeroTech'
+      ? !Object.hasOwn(AEROTECH_DELAY_POLICY, motor.designation)
+      : !Object.hasOwn(VERIFIED_FIXED_DELAY_SUFFIXES[motor.manufacturerAbbrev] ?? {},
+        preLaneDesignation(motor.designation, motor.manufacturerAbbrev));
+  });
+  expect(unverified.some(motor => delayPolicy(motor).kind === 'adjustable')).toBe(true);
+  for (const motor of unverified) {
+    for (const delay of [0, 4, 6.5, 12, Infinity, NaN]) {
+      for (const auto of [false, true]) {
+        expect(motorLabel(motor, delay, { autoDelay: auto }, MOTOR_DB), motor.designation).toBe(preLaneLabel(motor, delay, auto));
+      }
+    }
+  }
+  expect(motorLabel(row('381I224-15A', 'Cesaroni', { delayAdjustable: true }), 12, {}, [])).toBe('I224-12');
 });

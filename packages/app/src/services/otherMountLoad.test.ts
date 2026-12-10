@@ -104,6 +104,16 @@ it('126 restores only target entries and deletes newly created ones', () => {
     .toEqual({ first: 1, second: 8 });
 });
 
+it('also-load inherits a finite Custom setting on a checked factory-plugged motor', () => {
+  const row = { ...labelMotor('HP-I65W', 'AeroTech', 'plugged-peer'), delays: 'P' };
+  const fresh = mountMotorFromDb(row, { ...motor.spec, designation: row.designation, ejectionDelay: Infinity },
+    Infinity, motor.ignition);
+  const inherited = otherMountMotor(fresh, testMotor(false, 7));
+  expect(inherited.spec.ejectionDelay).toBe(7);
+  expect(inherited.label).toBe('I65W (HP-I65W) (Custom simulation, 7 s)');
+  expect(otherMountMotor(fresh, testMotor(true, 7)).spec.ejectionDelay).toBe(Infinity);
+});
+
 it('round 3 keeps plugged picks plugged for occupied, imported and empty targets', () => {
   for (const availableDelays of [[5, Infinity], [Infinity]]) {
     const plugged = { ...motor, spec: { ...motor.spec, ejectionDelay: Infinity }, meta: { ...motor.meta, availableDelays } };

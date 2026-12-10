@@ -29,3 +29,12 @@ it('loads through the Motors tab curve path with its complete metadata and cance
   expect(auto.label).toBe(motorLabel(motor, delay, { autoDelay: true }));
   expect(auto.meta.autoDelay).toBe(true);
 });
+
+it('keeps the checked factory-plugged policy on a browser pick for offline Custom handling', async () => {
+  const motor = { ...labelMotor('HP-I65W', 'AeroTech'), diameter: 54, delays: 'P' };
+  const spec = { designation: motor.designation, ejectionDelay: Infinity } as Awaited<ReturnType<typeof thrustcurve.fetchMotorSpec>>;
+  vi.spyOn(thrustcurve, 'fetchMotorSpec').mockResolvedValue(spec);
+  const out = await loadMotorForMount(motor, Infinity, { units: INITIAL_UNITS });
+  expect(out).toMatchObject({ spec, label: 'I65W-PS', meta: { availableDelays: [Infinity],
+    delayPolicyMotor: { designation: 'HP-I65W', manufacturerAbbrev: 'AeroTech', type: 'SU', delays: 'P' } } });
+});

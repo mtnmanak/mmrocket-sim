@@ -101,7 +101,8 @@ export interface TimedSimulateFileResult extends SimulateFileResult {
  */
 export async function openHeadlessDesign(
   data: ArrayBuffer | Uint8Array, fileName: string,
-  opts: Pick<SimulateFileOptions, 'signal' | 'presets' | 'aero' | 'units' | 'maxInflatedBytes' | 'network' | 'designName'> = {},
+  opts: Pick<SimulateFileOptions, 'signal' | 'presets' | 'aero' | 'units' | 'maxInflatedBytes' | 'network' | 'designName'>
+    & { legacyRktDefaults?: boolean } = {},
 ): Promise<ImportedDesign> {
   const tooBig = designFileTooLarge(data.byteLength, fileName);
   if (tooBig) throw new SimulateDesignError('file', tooBig);
@@ -118,7 +119,7 @@ export async function openHeadlessDesign(
     imported = await openDesignFile(buffer, fileName, { units: opts.units ?? INITIAL_UNITS, maxInflatedBytes: opts.maxInflatedBytes, presets, distanceUnit: (opts.units ?? INITIAL_UNITS).altitude,
       horizontalDistanceUnit: (opts.units ?? INITIAL_UNITS).distance,
       aeroChoice: aero.aeroMode === 'classic' ? (aero.effectiveKbf ? 'kbf' : 'eb') : aero.aeroMode,
-      catalogue: opts.network === 'allow' ? undefined : MOTOR_DB,
+      catalogue: opts.network === 'allow' ? undefined : MOTOR_DB, legacyRktDefaults: opts.legacyRktDefaults,
       flownSpec: opts.network === 'allow' ? (m, d) => fetchMotorSpec(m, d, opts.signal, { units: opts.units })
         : (m, d) => bundledOnlyFetchSpec(m, d, undefined, opts.units) });
   } catch (e) {
@@ -162,12 +163,13 @@ export async function planHeadlessImport(
   // 'allow' is the app's own curve path with the caller's signal on the
   // download (fetchMotorSpec's third argument); nothing else about it changes.
   // Browser-local EX entries are not shipped inputs (audit 2026-10-11, S7a-6).
+  const legacyRktDefaults = imported.rktStaging?.legacyDefaults;
   const match = opts.match ?? (opts.network === 'allow'
     ? (ref: OrkMotorRef) => matchImportedMotor(ref, {
-      units: opts.units,
+      units: opts.units, legacyRktDefaults,
       fetchSpec: (m, d, digest) => fetchMotorSpec(m, d, signal, { digest, units: opts.units }),
     })
-    : (ref: OrkMotorRef) => matchImportedMotor(ref, { catalogue: MOTOR_DB, units: opts.units,
+    : (ref: OrkMotorRef) => matchImportedMotor(ref, { catalogue: MOTOR_DB, units: opts.units, legacyRktDefaults,
       fetchSpec: (m, d, digest) => bundledOnlyFetchSpec(m, d, digest, opts.units), exMotors: [] }));
   // The awaits of an open: every motor the file names, resolved — none after a
   // cancel. A download the cancel cut short is reported by the matcher as an

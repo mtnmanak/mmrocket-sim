@@ -19,6 +19,7 @@ import { loadBundledPresets, loadPresets, type Preset } from './presets.js';
 import { comparable, idFree } from './simulate.testSupport.js';
 import { simulateDesign, SimulateDesignError } from './simulateDesign.js';
 import { simulateFile, simulateImported } from './simulateFile.js';
+import { decodeShareFragment, encodeShareFragment } from './shareLink.js';
 import { addExMotors, deleteExMotor, exToMotorSpec, parseEng } from './exMotors.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { resetThrustcurveBackoffForTests } from './thrustcurveTraffic.js';
@@ -74,6 +75,44 @@ const buffer = (name: string): ArrayBuffer => {
 };
 
 describe('simulateFile flies a design file offline, on the shipped data', () => {
+  it.each([false, true])('opens and flies an explicit unsold .ork delay via share link %s', async fromShareLink => {
+    const tree = defaultTree();
+    const mount = motorMounts(tree)[0]!.id!;
+    const xml = exportOrk({ name: 'Recorded delay', tree, motors: { [mount]: {
+      designation: 'C6', manufacturer: 'Estes', diameter: 0.018, length: 0.07, delay: 4,
+    } } });
+    const source = fromShareLink ? await decodeShareFragment(await encodeShareFragment(xml)) : xml;
+    const out = await simulateFile(new TextEncoder().encode(source), 'recorded.ork');
+    expect(Object.values(out.plan.snapshot.mountMotors)[0]!.spec.ejectionDelay).toBe(4);
+    expect(out.flight.flownDelayS).toBe(4);
+    expect(out.flight.delayResolution.mounts[0]).toMatchObject({ mode: 'manual', flownDelay: 4, customDelay: true });
+  }, 30_000);
+
+  it.each([[-1, 7], [10, 10]])('flies RockSim E15W delay %s at %s s and explains the revised default only for every-delay', async (input, expected) => {
+    const xml = new TextDecoder().decode(bytes('rocksimTestRocket1.rkt'))
+      .replace(/<EngineCode>[^<]*<\/EngineCode>/g, '<EngineCode>E15W</EngineCode>')
+      .replace(/<EngineMfg>[^<]*<\/EngineMfg>/g, '<EngineMfg>AeroTech</EngineMfg>')
+      .replace(/<EjectionDelay>[^<]*<\/EjectionDelay>/g, `<EjectionDelay>${input}</EjectionDelay>`);
+    const out = await simulateFile(new TextEncoder().encode(xml), 'recorded.rkt');
+    expect(Object.values(out.plan.snapshot.mountMotors)[0]!.spec.ejectionDelay).toBe(expected);
+    expect(out.flight.flownDelayS).toBe(expected);
+    expect(out.importNote.text.includes('former 10 s default')).toBe(input === -1);
+    if (input === -1) expect(out.importNote.text).toContain('uses 7 s, the longest verified delay sold');
+  }, 30_000);
+
+  it('opens and flies an explicit unsold .CDX1 booster delay', async () => {
+    const xml = new TextDecoder().decode(bytes('Show-off.CDX1'))
+      .replace(/<Booster1Engine>[^<]*<\/Booster1Engine>/, '<Booster1Engine>C6-4  (ES)</Booster1Engine>')
+      .replace(/<SustainerEngine>[^<]*<\/SustainerEngine>/, '<SustainerEngine>A8-3  (ES)</SustainerEngine>')
+      .replace(/<SustainerLaunchWt>[^<]*<\/SustainerLaunchWt>/, '<SustainerLaunchWt>0</SustainerLaunchWt>')
+      .replace(/<\/Simulation>\s*<Simulation>[\s\S]*?<\/Simulation>/, '</Simulation>');
+    const out = await simulateFile(new TextEncoder().encode(xml), 'recorded.CDX1');
+    const booster = Object.entries(out.plan.snapshot.mountMotors).find(([, motor]) => motor.spec.designation === 'C6');
+    expect(booster, out.importNote.text).toBeDefined();
+    expect(booster![1].spec.ejectionDelay).toBe(4);
+    expect(out.flight.delayResolution.mounts.find(m => m.mountId === booster![0]))
+      .toMatchObject({ mode: 'manual', flownDelay: 4, customDelay: true });
+  }, 30_000);
   it.each([INITIAL_UNITS, { ...IMPERIAL_UNITS, length: 'ft' }])('R12 preserves selected position-repair units through headless import (%j)', async units => {
     const imported: ImportedDesign = { name: 'Absolute', motors: {}, notes: [], tree: { components: [{ type: 'stage', children: [
       { type: 'bodytube', id: 'a', length: 20 },

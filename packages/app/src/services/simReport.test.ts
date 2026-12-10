@@ -1359,6 +1359,14 @@ describe('buildSimRun — staged branches (Release C)', () => {
     expect(buildSimRun(input).branches![0]!.recoveryMass).toBeNull();
   });
 
+  it('uses the branch name for legacy stage motor evidence without a separation source id', () => {
+    const input = stagedInput(false, true);
+    for (const event of input.result.branches![1]!.events) {
+      if (event.type === 'STAGE_SEPARATION') delete event.sourceId;
+    }
+    expect(buildSimRun(input).branches![0]!.motorLabel).toBe('J420R-0');
+  });
+
   it('flags a chuteless booster above the high-power line loudly', () => {
     const run = buildSimRun(stagedInput(false, true));
     expect(run.comments).toMatch(/Booster has NO recovery device — a booster this size must recover actively/);

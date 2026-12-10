@@ -2422,12 +2422,17 @@ describe('RockSim ejection-delay sentinels', () => {
       // The motor the matcher will load for this reference — a .rkt carries no diameter.
       const found = findDbMotor(m.designation, undefined, undefined, m.manufacturerAbbrev)!;
       const pick = defaultDelay(found) ?? 'auto';
-      const read = rktEveryDelay(m.designation, m.manufacturerAbbrev);
+      const resolved = rktEveryDelay(m.designation, m.manufacturerAbbrev);
+      expect(resolved, m.motorId).not.toBeNull();
+      // The disclosure travels alongside the delay decision used by the browser.
+      const { defaultNote, ...read } = resolved!;
       if (pick === 'auto') {
         auto++;
         expect(read, m.motorId).toEqual({ delay: 0, autoDelay: true });
+        expect(defaultNote, m.motorId).toBeUndefined();
       } else {
         expect(read, m.motorId).toEqual({ delay: pick });
+        if (defaultNote !== undefined) expect(defaultNote, m.motorId).toContain(`uses ${pick} s`);
       }
     }
     // KBA G135R, G82W, H130W, H225R ("M") and K400S ("S,M,L") at the 2026-09-22 catalogue.

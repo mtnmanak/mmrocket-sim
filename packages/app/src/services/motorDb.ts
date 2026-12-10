@@ -2,7 +2,7 @@ import { INITIAL_UNITS, noticeEqual, noticeQuantity, type UnitSelection } from '
 import { usableMotorMasses } from './motorMass.js';
 import type { TcMotor } from './thrustcurve.js';
 import { VERIFIED_FIXED_DELAY_SUFFIXES } from '../../scripts/aerotech-delay-policy.mjs';
-import { delayPolicy, policyDelayOptions, type DelayPolicy, type DelayPolicyMotor } from './motorDelayPolicy.js';
+import { delayPolicy, documentedDmsModel, fixedPluggedOnly, isSoldDelay, policyDelayOptions, type DelayPolicy, type DelayPolicyMotor } from './motorDelayPolicy.js';
 import type { CatalogueSnapshotRef } from './catalogueClient.js';
 import { lookupTable } from './xmlUtil.js';
 import { IMPULSE_PREFIX, looseDesignation as loose, prefixWithoutSplit } from './designationText.js';
@@ -248,19 +248,12 @@ export function legacyMotorLabel(
   return autoDelay ? `${base} (auto delay)` : `${base}-${Number.isFinite(delay) ? delay : 'P'}`;
 }
 
-function adjustableModelName(entry: DelayPolicyMotor, catalogue: readonly MotorDbEntry[]): string {
-  const maker = entry.manufacturerAbbrev;
-  const clash = maker && maker !== 'EX' && catalogueLabelGroups(catalogue).get(labelKey(entry.designation, maker));
-  const name = clash ? entry.designation : displayDesignation(entry.designation, maker);
-  return name.replace(/-\d{1,2}(?:\.\d+)?A$/i, '')
-    .replace(/^((?:HP-)?\d*[A-O]\d+(?:\.\d+)?[A-Z]*)-\d{1,2}(?:\.\d+)?$/i, '$1');
-}
-
 function fixedNameParts(entry: DelayPolicyMotor): { stem: string; suffix: string; model: string } | undefined {
   const name = displayDesignation(entry.designation, entry.manufacturerAbbrev);
   if (entry.manufacturerAbbrev === 'AeroTech') {
-    const model = name.replace(/\/L$/i, '');
-    const match = /^([A-O]\d+(?:\.\d+)?)(?:-\d+(?:\.\d+)?)?([A-Z]+)(?:-\d+(?:\.\d+)?A?|-P)?$/i.exec(model);
+    // The cited 2010 release includes HP- in this fixed family's name.
+    const model = entry.designation === 'HP-G75M' ? entry.designation : name.replace(/\/L$/i, '');
+    const match = /^((?:HP-)?[A-O]\d+(?:\.\d+)?)(?:-\d+(?:\.\d+)?)?([A-Z]+)(?:-\d+(?:\.\d+)?A?|-P)?$/i.exec(model);
     return match ? { stem: match[1]!, suffix: match[2]!, model: match[1]! + match[2]! }
       : { stem: withoutLabelDelay(model), suffix: '', model: withoutLabelDelay(model) };
   }
@@ -273,10 +266,9 @@ function fixedNameParts(entry: DelayPolicyMotor): { stem: string; suffix: string
   return { stem, suffix, model: stem + suffix };
 }
 
-function verifiedMotorName(entry: DelayPolicyMotor, delay: number, policy: DelayPolicy,
-  catalogue: readonly MotorDbEntry[]): string | undefined {
+function verifiedMotorName(entry: DelayPolicyMotor, delay: number, policy: DelayPolicy): string | undefined {
   if (policy.kind === 'unknown') return undefined;
-  if (policy.kind === 'adjustable') return adjustableModelName(entry, catalogue);
+  if (policy.kind === 'adjustable') return documentedDmsModel(entry);
   const parts = fixedNameParts(entry);
   if (!parts) return undefined;
   if (delay === Infinity && policy.plugged) {
@@ -294,11 +286,11 @@ function catalogueEmittedNames(catalogue: readonly MotorDbEntry[]) {
     groups = new Map();
     for (const row of catalogue) {
       const policy = delayPolicy(row);
-      const model = verifiedMotorName(row, NaN, policy, catalogue);
+      const model = verifiedMotorName(row, NaN, policy);
       const names = [model ?? legacyLabelBase(row, catalogue)];
-      if (policy.kind !== 'adjustable') {
+      if (policy.kind !== 'adjustable' || model === undefined) {
         const delays = [...policy.soldDelays, ...(policy.plugged ? [Infinity] : [])];
-        names.push(...delays.map(delay => verifiedMotorName(row, delay, policy, catalogue)
+        names.push(...delays.map(delay => verifiedMotorName(row, delay, policy)
           ?? legacyMotorLabel(row, delay, {}, catalogue)));
       }
       for (const name of names) {
@@ -316,7 +308,7 @@ function catalogueEmittedNames(catalogue: readonly MotorDbEntry[]) {
 /** Verified purchase spelling or adjustable model name. Legacy labels handle other rows. */
 export function flownMotorLabel(entry: DelayPolicyMotor, delay: number, catalogue: readonly MotorDbEntry[] = getCatalogue()): string | undefined {
   const policy = delayPolicy(entry);
-  const name = verifiedMotorName(entry, delay, policy, catalogue);
+  const name = verifiedMotorName(entry, delay, policy);
   if (name === undefined || name === entry.designation || !entry.manufacturerAbbrev) return name;
   const rows = catalogueEmittedNames(catalogue).get(`${entry.manufacturerAbbrev}\0${name}`);
   const loadable = /\/L$/i.test(entry.designation);
@@ -340,12 +332,14 @@ export function motorLabel(
   { autoDelay = false }: { autoDelay?: boolean } = {},
   catalogue: readonly MotorDbEntry[] = getCatalogue(),
 ): string {
+  const policy = delayPolicy(entry);
+  const legacyPluggedAuto = autoDelay && fixedPluggedOnly(policy);
+  if (legacyPluggedAuto) return flownMotorLabel(entry, Infinity, catalogue) ?? legacyMotorLabel(entry, Infinity, {}, catalogue);
   const name = flownMotorLabel(entry, autoDelay ? NaN : delay, catalogue);
   if (name === undefined) return legacyMotorLabel(entry, delay, { autoDelay }, catalogue);
   if (autoDelay) return `${name} (auto delay)`;
-  const policy = delayPolicy(entry);
   const fixed = policy.kind === 'fixed';
-  if (fixed && (policy.soldDelays.includes(delay) || (delay === Infinity && policy.plugged))) return name;
+  if (fixed && isSoldDelay(policy, delay)) return name;
   const setting = Number.isFinite(delay) ? `${delay} s` : delay === Infinity ? 'plugged' : 'unknown delay';
   return `${name} (${fixed ? 'Custom simulation, ' : ''}${setting})`;
 }
@@ -588,6 +582,12 @@ export function propellantsForMount(
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
+export function matchesMotorText(motor: MotorDbEntry, text: string): boolean {
+  return motor.designation.toLowerCase().includes(text)
+    || displayDesignation(motor.designation, motor.manufacturerAbbrev).toLowerCase().includes(text)
+    || motor.commonName.toLowerCase().includes(text);
+}
+
 export function filterMotors(filter: MotorFilter, motors: MotorDbEntry[] = getCatalogue()): MotorDbEntry[] {
   const text = filter.text.trim().toLowerCase();
   const fitting = new Set(classesFittingMount(filter.boreMm, motors));
@@ -606,10 +606,7 @@ export function filterMotors(filter: MotorFilter, motors: MotorDbEntry[] = getCa
     if (filter.maxLengthM != null && m.length / 1000 > filter.maxLengthM + 1e-9) return false;
     if (!inWindow(m.burnTimeS, filter.burnS)) return false;
     if (!inWindow(m.totImpulseNs, filter.impulseNs)) return false;
-    if (text
-      && !m.designation.toLowerCase().includes(text)
-      && !displayDesignation(m.designation, m.manufacturerAbbrev).toLowerCase().includes(text)
-      && !m.commonName.toLowerCase().includes(text)) return false;
+    if (text && !matchesMotorText(m, text)) return false;
     return true;
   });
 }

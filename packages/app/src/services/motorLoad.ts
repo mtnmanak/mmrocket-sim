@@ -3,7 +3,7 @@ import type { UnitSelection } from '../prefs/units.js';
 import { isHighPower, motorLabel } from './motorDb.js';
 import type { MotorMeta } from './simReport.js';
 import { fetchMotorSpec, type TcMotor } from './thrustcurve.js';
-import { delayConstraint, motorDelayFacts, policyDelayOptions } from './motorDelayPolicy.js';
+import { delayPolicy, motorDelayFacts, policyDelayOptions } from './motorDelayPolicy.js';
 
 /** Shared curve choice and metadata for the Motors tab and motor links. */
 export async function loadMotorForMount(motor: TcMotor, delay: number, opts: {
@@ -15,7 +15,7 @@ export async function loadMotorForMount(motor: TcMotor, delay: number, opts: {
     label, manufacturer: motor.manufacturerAbbrev,
     ...(motor.motorId.startsWith('ex:') ? { exMotorId: motor.motorId } : { motorId: motor.motorId }),
     availableDelays: policyDelayOptions(motor), autoDelay: opts.autoDelay === true,
-    ...(delayConstraint(motor) ? { delayPolicyMotor: motorDelayFacts(motor) } : {}),
+    ...(delayPolicy(motor).kind !== 'unknown' ? { delayPolicyMotor: motorDelayFacts(motor) } : {}),
     type: 'type' in motor && typeof motor.type === 'string' ? motor.type : undefined,
     propellant: motor.propInfo, motorCase: motor.caseInfo, highPower: isHighPower(motor),
   } };

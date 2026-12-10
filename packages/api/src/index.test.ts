@@ -9,8 +9,8 @@ import {
   commentsOf, jsXmlParser, mountMotorCount, mountNamesOf, motorMounts, resolveFlightState, setXmlParser, simulateFile,
 } from '../../app/src/headless/index.js';
 import { boosterBranches } from '@online-openrocket/engine';
-import { flownMotorLabel } from '../../app/src/services/motorDb.js';
-import { motorLabelEntry } from '../../app/src/services/motorLabels.js';
+import { MOTOR_DB } from '../../app/src/services/motorDb.js';
+import { loadoutMotorNames, mountedDelayEntry } from '../../app/src/services/motorLabels.js';
 import { knownUnlitIgnition } from '../../app/src/services/ignitionEvent.js';
 import { hasIgnitionSourceStage } from '../../app/src/tree/treeModel.js';
 import {
@@ -81,6 +81,18 @@ afterAll(async () => {
 });
 
 describe('S1 in real workerd', () => {
+  it.each([[-1, 7], [10, 10]])('flies the RockSim E15W setting %s at %s s through the API', async (setting, delayS) => {
+    const response = await normal!.fetch('http://local/experimental/fly?filename=recorded.rkt',
+      { method: 'POST', body: rktWithMotor('E15W', 'AeroTech', setting) });
+    expect(response.status, await response.clone().text()).toBe(200);
+    const result = await response.json() as FlightResponse;
+    const expected = { designation: 'E15W', delayS, displayName: setting === -1 ? 'E15-7W' : 'E15W' };
+    if (setting === 10) expect(result.motors).toMatchObject([{ ...expected, customDelay: true }]);
+    else {
+      expect(result.motors).toMatchObject([expected]);
+      expect(result.notes.import.text).toContain('uses 7 s, the longest verified delay sold');
+    }
+  });
   it('S1b-g8 refuses escaped CDATA growth as 413 FILE_TOO_LARGE', async () => {
     const xml = '<RockSimDocument><DesignInformation><RocketDesign><Name><![CDATA['
       + '&'.repeat(16 * 1024 * 1024 - 512)
@@ -535,7 +547,8 @@ function expectedMotors(node: Awaited<ReturnType<typeof simulateFile>>) {
   return node.flight.delayResolution.mounts.flatMap(m => {
     const motor = state.mountMotors[m.mountId];
     return !motor || (ignited.size > 0 ? !ignited.has(m.mountId) : knownUnlitIgnition(motor.ignition?.event, !hasIgnitionSourceStage(state.tree, m.mountId))) ? [] : [{ mount: m.mountName, designation: motor.spec.designation,
-      displayName: flownMotorLabel(motorLabelEntry(motor), m.flownDelay === 'plugged' ? Infinity : m.flownDelay) ?? motor.spec.designation,
+      displayName: loadoutMotorNames([{ ...mountedDelayEntry(motor, MOTOR_DB),
+        flownDelay: m.flownDelay === 'plugged' ? Infinity : m.flownDelay }], MOTOR_DB)[0],
       manufacturer: motor.meta.manufacturer ?? '', count: mountMotorCount(state.tree, m.mountId), delayS: m.flownDelay }];
   });
 }

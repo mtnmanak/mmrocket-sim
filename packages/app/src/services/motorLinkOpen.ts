@@ -4,7 +4,7 @@ import { launchMountOf, nameOr, stageIndexOf, stages } from '../tree/treeModel.j
 import { motorLabel, type MotorDbEntry } from './motorDb.js';
 import type { DelayHint, MotorLinkParams } from './motorLink.js';
 import { noteField } from './noteField.js';
-import { policyDelayOptions } from './motorDelayPolicy.js';
+import { policyDelayOptions, revisedFixedDefault } from './motorDelayPolicy.js';
 import { defaultDelay, type TcMotor } from './thrustcurve.js';
 import type { UnitSelection } from '../prefs/units.js';
 import { fmtStepS } from './orkFile.js';
@@ -55,6 +55,10 @@ export function planMotorLink(input: {
       : `, so the app uses ${autoDelay ? 'Auto (optimal)' : setting(delay)}. If recovery uses the motor’s ejection charge, it can open at a different time.`;
     notes.push({ tier: 'caution',
       text: `The link requested ${setting(requested)} for ejection delay. This motor does not offer that setting${consequence}` });
+  }
+  if (requested === null) {
+    const revised = revisedFixedDefault(motor);
+    if (revised) notes.push({ tier: 'information', text: `The link contains no ejection delay. ${revised.note}` });
   }
   // The flight warning strip owns motor-fit advice on every entry path.
   const emptyOthers = input.mountIds.filter(id => id !== mountId && !input.loadedMountIds?.includes(id)).length;

@@ -4,7 +4,9 @@ import type { otherMountPlan } from '../services/otherMountLoad.js';
 import { noteField } from '../services/noteField.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity } from '../prefs/units.js';
+import { flownMotorLabel } from '../services/motorDb.js';
 import { baseLabel } from '../services/unitText.js';
+import { labelCatalogue, mountedDelayEntry } from '../services/motorLabels.js';
 
 export function OtherMountOffer({ motor, plan, loaded, onLoad, onUndo, onDismiss }: {
   motor: MountMotor;
@@ -20,16 +22,18 @@ export function OtherMountOffer({ motor, plan, loaded, onLoad, onUndo, onDismiss
     if (loaded) undoButton.current?.focus();
   }, [loaded]);
   const dimension = (m: number) => noticeQuantity('motorDimensions', m, prefs.units);
+  const catalogue = labelCatalogue();
+  const family = flownMotorLabel(mountedDelayEntry(motor, catalogue), NaN, catalogue) ?? baseLabel(motor.label);
   const count = plan.targets.length;
   const mounts = `${count} ${count === 1 ? 'mount' : 'mounts'}`;
   return <div className="other-mount-offer">
     {loaded ? <>
-      <p>Loaded {noteField(baseLabel(motor.label))} into {mounts}.</p>
+      <p>Loaded {noteField(family)} into {mounts}.</p>
       <p>{plan.targets.map(t => `${noteField(t.name)}: ${noteField(t.loadLabel ?? motor.label)}`).join('; ')}.</p>
       <button ref={undoButton} className="file-btn" onClick={onUndo}>Undo</button>
       <button className="file-btn" onClick={onDismiss}>Dismiss</button>
     </> : <>
-      <p>Also load {noteField(baseLabel(motor.label))} into the other {mounts} in this stage that {count === 1 ? 'fits' : 'fit'} (⌀{dimension(motor.spec.diameter)})?</p>
+      <p>Also load {noteField(family)} into the other {mounts} in this stage that {count === 1 ? 'fits' : 'fit'} (⌀{dimension(motor.spec.diameter)})?</p>
       <p>{plan.targets.map(t => `${noteField(t.name)}${t.replaces ? ` (replaces ${noteField(t.replaces)})` : ''}`).join(', ')}.</p>
       <p>{plan.targets.map(t => `${noteField(t.name)} will use ${noteField(t.loadLabel ?? motor.label)}`).join('; ')}.</p>
       <button className="file-btn" onClick={onLoad}>Load into {mounts}</button>
