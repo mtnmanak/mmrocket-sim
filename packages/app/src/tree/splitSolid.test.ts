@@ -136,6 +136,37 @@ it('W4-r19 keeps a tapered transition out of the constant-bore search', () => {
   expect(isStraightBore(loop, 0, 0.093, 0.0381)).toBe(false);
 });
 
+it.each([[0.038, 0.0381], [0.0381, 0.038]])('W4-r43 certifies six pieces for the taper from %s m to %s m', (foreRadius, aftRadius) => {
+  const part: ComponentNode = { type: 'transition', shape: 'conical', length: 0.093,
+    foreRadius, aftRadius, thickness: 0.002 };
+  const printer = { x: 0.2, y: 0.2, z: 0.027, margin: 0 };
+  const { plan, loops } = splitComponent(part, {}, printer)!;
+  expect(plan.segments).toBe(6);
+  expect(loops).toHaveLength(6);
+  expectFitsBuildVolume(loops, printer);
+  for (const loop of loops) expect(isWatertight(revolveProfile(loop))).toBe(true);
+});
+
+it('W4-r43 certifies six pieces for a straight transition with a 0.15 mm wall', () => {
+  const part: ComponentNode = { type: 'transition', shape: 'conical', length: 0.093,
+    foreRadius: 0.038, aftRadius: 0.038, thickness: 0.00015 };
+  const printer = { x: 0.2, y: 0.2, z: 0.027, margin: 0 };
+  const { plan, loops } = splitComponent(part, {}, printer)!;
+  expect(plan.segments).toBe(6);
+  expect(loops).toHaveLength(6);
+  expectFitsBuildVolume(loops, printer);
+  for (const loop of loops) expect(isWatertight(revolveProfile(loop))).toBe(true);
+});
+
+it('W4-r43 keeps a taper beyond 0.1 mm out of the planner’s constant-bore search', () => {
+  const part: ComponentNode = { type: 'transition', shape: 'conical', length: 0.093,
+    foreRadius: 0.038, aftRadius: 0.038101, thickness: 0.002 };
+  const printer = { x: 0.2, y: 0.2, z: 0.027, margin: 0 };
+  const { plan, loops } = splitComponent(part, {}, printer)!;
+  expect(plan.segments).toBe(0);
+  expect(loops).toEqual([]);
+});
+
 it('W3-r20 reports the piece limit for a 48-inch tube on the MK4S', () => {
   const tube: ComponentNode = { type: 'bodytube', length: 1.2192, outerRadius: 0.0381, thickness: 0.002 };
   const { plan, loops } = splitComponent(tube, {}, MK4S)!;

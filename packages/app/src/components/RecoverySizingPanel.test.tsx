@@ -352,7 +352,9 @@ describe('RecoverySizingPanel', () => {
     expect(text()).not.toContain('Looking through');
     expect(sizeLine(0)).not.toBe('');
     const retry = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Retry')!;
+    retry.focus();
     await act(async () => retry.click());
+    expect(document.activeElement?.textContent).toBe('Hide');
     expect(load).toHaveBeenCalledTimes(2);
     expect(text()).not.toContain('Parts catalogue could not be loaded');
     expect(text()).not.toContain('Looking through');

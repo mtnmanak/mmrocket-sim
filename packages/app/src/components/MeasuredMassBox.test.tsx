@@ -390,6 +390,24 @@ describe('S3c-1 obsolete Build allowance', () => {
     act(() => remove!.click());
     expect(removed).toBe(1);
   });
+
+  it.each([/Remove Build allowance/, /Add “Build allowance”/, /Pin “Sustainer”/])('returns %s focus to Measured mass', label => {
+    function Harness() {
+      const [acted, setActed] = useState(false);
+      const removing = label.source.startsWith('Remove');
+      const pinning = label.source.startsWith('Pin');
+      return <MeasuredMassBox bareMassKg={acted ? 1.1 : 1} bareCgM={0.5} rocketLengthM={1}
+        hasAllowance={removing && !acted} measured={{ massKg: removing ? 1 : 1.1, cgM: 0.5 }} onChange={() => {}}
+        blockedBy={pinning && !acted ? { name: 'Sustainer' } : null}
+        onPinStage={() => setActed(true)} onApply={() => setActed(true)} onRemove={() => setActed(true)} />;
+    }
+    act(() => root.render(<PrefsProvider><Harness /></PrefsProvider>));
+    const action = [...host.querySelectorAll('button')].find(b => label.test(b.textContent ?? ''))!;
+    action.focus();
+    act(() => action.click());
+    expect(action.isConnected).toBe(false);
+    expect(document.activeElement?.id).toBe('measured-mass');
+  });
 });
 
 

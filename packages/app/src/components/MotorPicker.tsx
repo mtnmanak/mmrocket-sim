@@ -7,6 +7,7 @@ import type { MotorMeta } from '../services/simReport.js';
 import { loadCatalogueMotor } from '../services/motorMatch.js';
 import { findDbMotor, fitsMount } from '../services/motorDb.js';
 import { MOTOR_PICKER_LABEL } from '../services/motorPickerLabel.js';
+import { handoffFocus } from './useFocusHandoff.js';
 export { MOTOR_PICKER_LABEL } from '../services/motorPickerLabel.js';
 
 /**
@@ -73,6 +74,7 @@ export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, sel
   const { prefs } = usePrefs();
   const [problem, setProblem] = useState<string | null>(null);
   const ownPicksId = useId();
+  const browseButton = useRef<HTMLButtonElement>(null);
 
   // The effective catalogue, so a catalogue-check overlay reaches the picks
   // the same way it reaches the browser.
@@ -146,7 +148,9 @@ export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, sel
             disabled={loading !== null}
             onChange={(e) => {
               const p = picks.find((q) => pickLabel(q) === e.target.value);
-              if (p) void pick(p);
+              if (!p) return;
+              handoffFocus(e.currentTarget, browseButton.current);
+              void pick(p);
             }}
           >
             {!current && (
@@ -174,6 +178,7 @@ export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, sel
         {problem && <p className="print-note print-note-warn">{problem}</p>}
       </div>
       <button
+        ref={browseButton}
         id={offerPicks ? undefined : primaryControlId}
         className="file-btn"
         style={{ marginTop: 8, width: '100%' }}

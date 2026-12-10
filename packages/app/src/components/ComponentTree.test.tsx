@@ -70,6 +70,16 @@ it('W4-r24 returns Show all focus to the selected component', () => {
   expect(document.activeElement).toBe(host.querySelector('[role="treeitem"][tabindex="0"]'));
 });
 
+it('W4-r44 returns Show all focus to the rocket row when no component is selected', () => {
+  const draw = (hidden: Set<string>) => show(null, true, hidden, () => draw(new Set()));
+  draw(new Set(['n1']));
+  const showAll = [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all')!;
+  showAll.focus();
+  act(() => showAll.click());
+  expect(showAll.disabled).toBe(true);
+  expect(document.activeElement).toBe(rootRow());
+});
+
 it.each(['', '   '])('J4 r4 names blank tree rows and add targets (%j)', name => {
   const tree: RocketTree = { components: [{ type: 'stage', id: 's', name, children: [
     { type: 'parallelstage', id: 'p', name, children: [{ type: 'bodytube', id: 'b', name }] },

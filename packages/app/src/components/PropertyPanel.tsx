@@ -1314,20 +1314,29 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
     const wallLabel = noticeQuantity('length', wall, prefs.units);
 
     let shoulderNotice;
-    if (raw !== undefined && (f.key === 'shoulderRadius' || f.key === 'foreShoulderRadius' || f.key === 'aftShoulderRadius')
-      && num(node, f.key.replace('Radius', 'Length'), 0) > 0) {
+    if (raw !== undefined && (f.key === 'shoulderRadius' || f.key === 'foreShoulderRadius' || f.key === 'aftShoulderRadius')) {
       const end = f.key === 'foreShoulderRadius' ? 'fore' : 'aft';
       const prefix = f.key === 'shoulderRadius' ? '' : end;
+      const length = num(node, f.key.replace('Radius', 'Length'), 0);
+      const shoulderWall = num(node, f.key.replace('Radius', 'Thickness'), 0);
+      // OpenRocket 24.12 Transition.MINFEATURE. Either end can enable both
+      // caps, but only an end longer than this contributes its own wall.
+      const minimumFlightLength = 0.001;
+      const otherLength = node.type === 'transition'
+        ? num(node, end === 'fore' ? 'aftShoulderLength' : 'foreShoulderLength', 0) : 0;
+      const capUsesRadius = otherLength > minimumFlightLength && shoulderWall < raw
+        && node[f.key.replace('Radius', 'Capped')] === true;
+      const usesFlightRadius = shoulderWall > 0 && (length > minimumFlightLength || capUsesRadius);
       // ComponentFactory clamps shoulders before attaching the part, when an
       // automatic transition end still uses the default radius. The printable STL
       // resolves the neighbours before applying its own clamp.
       const flightLimit = node.type === 'nosecone' ? kernelNum(node, 'aftRadius') : displayTransitionEnds(node)[end];
-      const meshLimit = printableShoulderEndRadius(node, automaticShoulderEnds ?? {}, prefix);
-      const flightClamped = raw > flightLimit && !noticeEqual(raw, flightLimit);
-      const meshClamped = raw - meshLimit > MESH_CLAMP_TOLERANCE_M;
+      const meshLimit = length > 0 ? printableShoulderEndRadius(node, automaticShoulderEnds ?? {}, prefix) : undefined;
+      const flightClamped = usesFlightRadius && raw > flightLimit && !noticeEqual(raw, flightLimit);
+      const meshClamped = meshLimit !== undefined && raw - meshLimit > MESH_CLAMP_TOLERANCE_M;
       if (flightClamped || meshClamped) {
         const size = asDiameter ? 'diameter' : 'radius';
-        const printedRadius = printableShoulderRadius(node, prefix, meshLimit);
+        const printedRadius = meshLimit === undefined ? undefined : printableShoulderRadius(node, prefix, meshLimit);
         shoulderNotice = <Note as="p" tier="caution" id={idFor(`${f.key}-shoulder-limit`)}>
           {flightClamped && <>The simulation uses a {lengthFigure(flightLimit * geomFactor)} {size} to calculate this shoulder’s mass and balance.{' '}</>}
           {printedRadius === undefined

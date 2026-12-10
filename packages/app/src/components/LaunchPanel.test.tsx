@@ -231,6 +231,7 @@ it('W2-WARN shows surface-wind Caution above 20 mph and leaves Launch enabled', 
   renderConditions({ windAverage: 9 });
   const note = document.getElementById(input.getAttribute('aria-describedby') ?? '');
   expect(note?.textContent).toContain('Surface wind average');
+  expect(note?.querySelector('.message-caution')).not.toBeNull();
   expect(statuses.has(note!.closest('[role="status"]')!)).toBe(true);
   expect(host.querySelector<HTMLButtonElement>('.launch-btn')?.disabled).toBe(false);
   renderConditions({ windAverage: 8.9408 });

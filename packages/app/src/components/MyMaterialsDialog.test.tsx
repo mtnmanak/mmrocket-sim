@@ -265,11 +265,18 @@ it('keeps the status region mounted while reading CSV and reporting its outcome'
   const picked = new File([], 'materials.csv');
   vi.spyOn(picked, 'text').mockReturnValue(pending);
   const field = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const openPicker = vi.spyOn(field, 'click').mockImplementation(() => {});
+  const importer = button('Import CSV into My materials');
+  importer.focus();
+  expect(document.activeElement).toBe(importer);
+  click(importer);
+  expect(openPicker).toHaveBeenCalledOnce();
   Object.defineProperty(field, 'files', { value: [picked], configurable: true });
   void act(() => field.dispatchEvent(new Event('change', { bubbles: true })));
   expect(host.querySelector('[role="status"]')).toBe(status);
   expect(status!.textContent).toBe('Reading CSV…');
   expect(button('Import CSV into My materials').disabled).toBe(true);
+  expect(document.activeElement).toBe(button('Close My materials'));
   await act(async () => { finish('kind,name,density,unit\nline,Cord,0.001,kg/m'); });
   expect(host.querySelector('[role="status"]')).toBe(status);
   expect(status!.textContent).toContain('1 added, 0 replaced, 0 refused.');

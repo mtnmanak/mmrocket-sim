@@ -54,6 +54,18 @@ const RUN = {
 } as SimRun;
 
 describe('FlyScreen', () => {
+  it('W4-r44 hands off a configuration select that disables while the loadout is pending', () => {
+    const configs = [{ id: 'pending', name: 'Pending', isDefault: false, motors: {} }];
+    mount({ configs, onApplyConfig: () => mount({ configs, configurationLoading: true }) });
+    const chooser = host.querySelector<HTMLSelectElement>('[aria-label="Flight configuration"]')!;
+    chooser.focus();
+    act(() => {
+      chooser.value = 'config:pending';
+      chooser.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(chooser.disabled).toBe(true);
+    expect(document.activeElement?.classList.contains('fly-motor')).toBe(true);
+  });
   it('ADV A25:6-1 hides partial-build stability and drawing markers', () => {
     mount({ completeLoadout: false });
     expect(host.querySelector('.fly-stability')).toBeNull();

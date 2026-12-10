@@ -236,11 +236,16 @@ describe('FirstRunTour', () => {
       await settle();
       const region = () => host.querySelector('.tour-announce')!;
       expect(region().getAttribute('aria-live')).toBe('polite');
-      act(() => { (host.querySelector('.tour-next') as HTMLButtonElement).click(); });
+      const next = () => act(() => host.querySelector<HTMLButtonElement>('.tour-next')!.click());
+      next();
+      next();
+      expect(region().textContent).toMatch(/^Step 3 of 7:/);
+      const back = host.querySelectorAll<HTMLButtonElement>('.tour-skip')[1]!;
+      act(() => { back.focus(); back.click(); });
+      expect(document.activeElement).toBe(back);
       expect(region().textContent).toBe(
         'Step 2 of 7: Build here. Every part of the rocket lives in this tree.'
         + ' Add and nest components — the drawing updates live.');
-      const back = host.querySelectorAll<HTMLButtonElement>('.tour-skip')[1]!;
       act(() => { back.focus(); back.click(); });
       expect(region().textContent).toMatch(/^Step 1 of 7: Light or dark\?\. /);
       expect(document.activeElement).toBe(host.querySelector('.tour-next'));

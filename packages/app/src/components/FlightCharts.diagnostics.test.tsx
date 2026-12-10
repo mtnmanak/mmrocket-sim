@@ -390,6 +390,7 @@ it.each(['panel', 'X', 'Y'])('S2-b5 describes the stability percent download inp
   expect(label).toContain('Active aerodynamic length');
   expect(label).toContain('subtract CG location from CP location, divide by Active aerodynamic length, and multiply by 100');
   expect(label).toContain('blank if CP, CG or that length is missing or invalid, and from recovery deployment or tumbling onward');
+  expect(label).toContain('Full flight-data exports include those three inputs and stability in calibers.');
   expect(label).not.toContain('download above holds every timestep');
 });
 

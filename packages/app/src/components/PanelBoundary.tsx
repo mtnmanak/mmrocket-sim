@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { DebugLogDownload } from './DebugLogDownload.js';
 import { sessionDebugLog } from '../services/sessionDebugLog.js';
+import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 
 /**
  * A boundary round ONE panel — the flight report, the plots, the drag chart,
@@ -46,7 +47,10 @@ export class PanelBoundary extends Component<
           design and the rest of the page still work.
         </p>
         <p className="hero-fallback-detail">{this.state.error}</p>
-        <button className="file-btn" onClick={() => this.setState({ error: null })}>↻ Try again</button>
+        <button className="file-btn" onClick={e => {
+          const workspace = e.currentTarget.closest('main');
+          handoffFocusAfterCommit(e.currentTarget, () => this.setState({ error: null }), () => workspace);
+        }}>↻ Try again</button>
         <DebugLogDownload />
       </div>
     );

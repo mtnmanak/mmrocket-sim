@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act } from 'react';
 import { strFromU8, unzipSync } from 'fflate';
 import { existsSync, readFileSync } from 'node:fs';
@@ -901,6 +901,60 @@ it('N032 header apogee and flight announcement follow Altitude with independent 
 // ---------------------------------------------------------------------------
 
 const c6 = async () => (await loadCatalogueMotor('Estes', 'C6', 5))!;
+
+it.each([
+  { control: 'Charts', outcome: 'plots' },
+  { control: 'Show charts', outcome: 'plots' },
+  { control: 'Show the last saved flight', outcome: 'plots' },
+  { control: 'Show the last saved flight', outcome: 'moved focus' },
+  { control: 'Show the last saved flight', outcome: 'failed after moving focus' },
+])('W4-r44 keeps focus predictable during saved-flight replay from $control ($outcome)', async ({ control, outcome }) => {
+  prefs(CLASSIC);
+  const tree = defaultTree();
+  let motor: MountMotor | null = null;
+  for (const row of MOTOR_DB) {
+    if (row.diameter > 18 || row.length > 70 || !/^C\d/.test(row.designation)) continue;
+    const delay = row.delays?.split(',').map(Number).find(value => value > 0 && Number.isFinite(value));
+    if (delay === undefined || !(await bundledSimFiles(row.motorId)).length) continue;
+    motor = await loadCatalogueMotor(row.manufacturerAbbrev, row.designation, delay, { fetchSpec: bundledOnlyFetchSpec });
+    if (motor) break;
+  }
+  if (!motor) throw new Error('No bundled small C-class motor for the saved-flight replay fixture');
+  const design = { tree, mountMotors: { [motorMounts(tree)[0]!.id!]: motor }, launch: DEFAULT_CONDITIONS,
+    measured: { massKg: null, cgM: null }, activeConfigId: null, savedConfigs: [] };
+  const { run } = await simulateDesign(design, { aero: CLASSIC });
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ ...design, savedAt: 1, appVersion: APP_VERSION }));
+  localStorage.setItem(RUNS_KEY, JSON.stringify([run]));
+  const host = await mountApp();
+  const findButton = (label: string) => [...host.querySelectorAll('button')]
+    .find(b => b.textContent?.trim().replace(/^📈 /u, '') === label)!;
+  await act(async () => findButton('Results').click());
+  await waitFor(() => !!findButton('Show the last saved flight'), 'saved flight available for replay');
+  if (control !== 'Show the last saved flight') {
+    const history = [...host.querySelectorAll('.panel')].find(p => p.querySelector('h2')?.textContent?.startsWith('Saved simulations'))!;
+    await act(async () => [...history.querySelectorAll('button')].find(b => b.textContent === 'Show')!.click());
+    if (control === 'Show charts') await act(async () => host.querySelector<HTMLElement>('.motor-row')!.click());
+  }
+  const source = findButton(control);
+  const movedTo = findButton('Design');
+  const results = host.querySelector('.results-column');
+  const failure = 'Test replay failed';
+  const replay = outcome === 'failed after moving focus'
+    ? vi.spyOn(flightRunner, 'reflyRun').mockImplementationOnce(() => { throw new Error(failure); }) : null;
+  if (replay) onTestFinished(() => replay.mockRestore());
+  source.focus();
+  act(() => source.click());
+  expect(document.activeElement === results).toBe(true);
+  if (outcome !== 'plots') movedTo.focus();
+  if (replay) {
+    await waitFor(() => host.textContent?.includes(failure) === true, 'replay failure');
+    expect(host.querySelector('.chart-panel')).toBeNull();
+  } else {
+    await waitFor(() => !!host.querySelector('.chart-panel'), 'replayed charts');
+  }
+  if (outcome === 'plots') expect(document.activeElement?.textContent).toBe('Flight plots');
+  else expect(document.activeElement === movedTo).toBe(true);
+}, 30_000);
 
 it.each([-149.765432, null, undefined])('bundle chart replay and full downloads keep the saved longitude %s after reload and a site edit', async longitudeDeg => {
   // Row 129: chart and full-series replay must retain the recorded flight limit.

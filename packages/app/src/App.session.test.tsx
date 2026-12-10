@@ -1151,7 +1151,10 @@ describe('another tab\'s autosave is not overwritten (audit 2026-09-22)', () => 
     window.dispatchEvent(new Event('pagehide')); // closing the tab flushes — and still holds back
     expect(storedSession()?.tree.name).toBe('The other tab\'s rocket');
 
-    await act(async () => { button(host, 'Keep this tab').click(); });
+    const keep = button(host, 'Keep this tab');
+    keep.focus();
+    await act(async () => keep.click());
+    expect(document.activeElement?.getAttribute('aria-current')).toBe('page');
     expect(storedSession()?.tree.name).toBe('My Rocket');
     expect(storedSession()?.measured?.massKg).toBeCloseTo(0.033, 9);
     expect(host.textContent).not.toContain(CONFLICT);

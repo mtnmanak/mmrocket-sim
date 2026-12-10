@@ -12,6 +12,7 @@ import {
   type UserMaterial,
 } from '../services/userMaterials.js';
 import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
+import { handoffFocus } from './useFocusHandoff.js';
 
 export const MATERIAL_STORAGE_FAILURE = 'My materials could not be saved in this browser. Storage may be full or blocked. Export CSV to keep a copy before trying again.';
 
@@ -33,6 +34,8 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
   // The file read is asynchronous; do not write storage after this dialog closes.
   const close = () => { alive.current = false; onClose(); };
   const file = useRef<HTMLInputElement>(null);
+  const importButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const editButtons = useRef(new Map<string, HTMLButtonElement>());
   const focusAfterEdit = useRef<string | null>(null);
@@ -58,7 +61,7 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
     <div style={{ overflowWrap: 'anywhere' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
         <h2 ref={heading} tabIndex={-1} style={{ flex: 1 }}>My materials</h2>
-        <button className="file-btn" type="button" onClick={close} aria-label="Close My materials">Close</button>
+        <button ref={closeButton} className="file-btn" type="button" onClick={close} aria-label="Close My materials">Close</button>
       </div>
       <p>Saved in this browser only. Export CSV to keep a copy or move your materials to another browser. Editing this library does not change parts already in a design.</p>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -73,7 +76,7 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
             if (alive.current) setMessage('The CSV could not be downloaded. Try Export CSV again.');
           }
         })(); }}>⬇ Export CSV</button>
-        <button className="file-btn" type="button" aria-label="Import CSV into My materials" aria-describedby={`${uid}-csv-density`}
+        <button ref={importButton} className="file-btn" type="button" aria-label="Import CSV into My materials" aria-describedby={`${uid}-csv-density`}
           disabled={reading} onClick={() => file.current?.click()}>⬆ Import CSV</button>
         <input ref={file} type="file" accept=".csv,text/csv" aria-label="Materials CSV file" hidden
           onChange={e => { void (async () => {
@@ -81,6 +84,7 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
             e.target.value = '';
             if (!picked) return;
             if (picked.size > 2 * 1024 * 1024) { setMessage('Materials CSV has a limit of 2 MiB. Split the file and try again.'); return; }
+            if (importButton.current) handoffFocus(importButton.current, closeButton.current);
             setReading(true);
             try {
               const csv = await picked.text();

@@ -931,6 +931,22 @@ describe('the weather dialog', () => {
     expect(applied).toHaveLength(0);
   });
 
+  it.each(['cancels', 'settles'])('W4-r44 returns focus to Place when a search %s with an empty query', async outcome => {
+    let reply!: (value: { body: unknown }) => void;
+    render({ route: () => new Promise(resolve => { reply = resolve; }) });
+    const place = q<HTMLInputElement>('input[aria-label="Place"]')!;
+    typeInto(place, 'Gerlach, NV');
+    await click(button('Search'));
+    typeInto(place, '');
+    const cancel = q<HTMLButtonElement>('.weather-place button')!;
+    cancel.focus();
+    if (outcome === 'cancels') await click(cancel);
+    reply({ body: fixture('geocode-none.json') });
+    await settle();
+    expect(button('Search')?.disabled).toBe(true);
+    expect(document.activeElement === place).toBe(true);
+  });
+
   it('shows only the LATEST search’s answer, however the network orders them', async () => {
     const pending: Array<(v: { body: unknown }) => void> = [];
     render({ route: () => new Promise((resolve) => { pending.push(resolve); }) });

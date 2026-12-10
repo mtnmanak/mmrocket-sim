@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installFatalErrorBar } from './fatalErrorBar.js';
+import * as focusHandoff from './focusHandoff.js';
 
 let stop: () => void;
 let root: HTMLDivElement;
@@ -108,6 +109,7 @@ it('also reports synchronous startup failures while the root is empty', () => {
 });
 
 it('allows one download at a time and enables retry when it finishes', async () => {
+  const handoff = vi.spyOn(focusHandoff, 'handoffFocus');
   let downloads = 0;
   let finish: () => void = () => {};
   stop = installFatalErrorBar({ downloadSessionDebugLog: () => {
@@ -116,8 +118,12 @@ it('allows one download at a time and enables retry when it finishes', async () 
   } });
   error('Flight panel failure');
   const download = bar()!.querySelector<HTMLButtonElement>('[data-debug-log]')!;
+  download.focus();
   download.click();
   expect(download.disabled).toBe(true);
+  const dismiss = bar()!.querySelector('[aria-label="Dismiss error"]');
+  expect(document.activeElement).toBe(dismiss);
+  expect(handoff).toHaveBeenCalledExactlyOnceWith(download, dismiss);
   download.click();
   await vi.waitFor(() => expect(downloads).toBe(1));
   finish();

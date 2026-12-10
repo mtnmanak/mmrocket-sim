@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { View3DBoundary, isChunkLoadError } from './View3DBoundary.js';
@@ -70,6 +70,29 @@ describe('the 3D view’s error boundary', () => {
     expect(btn).toBeDefined();
     act(() => { btn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(backs).toBe(1);
+  });
+
+  it('W4-r44 returns focus to the 3D opener when Back removes the fallback', () => {
+    function Drawing() {
+      const [is3D, setIs3D] = useState(false);
+      const opener = useRef<HTMLButtonElement>(null);
+      return <>
+        <button ref={opener} onClick={() => setIs3D(true)}>3D</button>
+        {is3D && <View3DBoundary opener={opener} onBack={() => setIs3D(false)}>
+          <Boom message="Error creating WebGL context." />
+        </View3DBoundary>}
+      </>;
+    }
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    act(() => root.render(<Drawing />));
+    const opener = host.querySelector('button')!;
+    act(() => opener.click());
+    const back = host.querySelector<HTMLButtonElement>('.hero-fallback button')!;
+    back.focus();
+    expect(document.activeElement === back).toBe(true);
+    act(() => back.click());
+    expect(back.isConnected).toBe(false);
+    expect(document.activeElement === opener).toBe(true);
   });
 
   it('is announced, so a screen reader is told the panel changed', () => {

@@ -23,15 +23,17 @@ const overrides: FlightOverrides = {
     top: { separationEvent: 'launch', separationDelay: 2, separationAltitude: 200 } },
 };
 
-function setup(props: Partial<Parameters<typeof ConfigPartEditors>[0]> = {}) {
+function setup(props: Partial<Parameters<typeof ConfigPartEditors>[0]> = {}, withPrefs = false) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
   const handlers = { onEdit: vi.fn(), onEditStart: vi.fn(), onEditEnd: vi.fn(), onEditCancel: vi.fn(),
     onReset: vi.fn(), onResetAll: vi.fn(), onEverywhere: vi.fn() };
-  const render = (next: Partial<Parameters<typeof ConfigPartEditors>[0]> = {}) => act(() => root.render(
-    <ConfigPartEditors tree={tree} overrides={overrides} ownerKey="a" configLabel="Flight A" detached={false}
-      {...handlers} {...props} {...next} />));
+  const render = (next: Partial<Parameters<typeof ConfigPartEditors>[0]> = {}) => act(() => {
+    const editors = <ConfigPartEditors tree={tree} overrides={overrides} ownerKey="a" configLabel="Flight A" detached={false}
+      {...handlers} {...props} {...next} />;
+    root.render(withPrefs ? <PrefsProvider>{editors}</PrefsProvider> : editors);
+  });
   render();
   const row = (id: string) => host.querySelector<HTMLElement>(`[id="cfg-part-${id}"]`)!;
   const click = (el: Element) => act(() => { (el as HTMLElement).click(); });
@@ -218,14 +220,15 @@ describe('CFG-3 ports from the Design deployment fields (ruling D2a moved their 
   });
 
   it.each(['deploy', 'separation'])('S3c-16 steps and types a negative %s altitude', verb => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { altitude: 'km' } }));
     const id = verb === 'deploy' ? 'chute' : 'lower';
     const key = verb === 'deploy' ? 'deployAltitude' : 'separationAltitude';
     const { row, click, buttonIn, handlers, cleanup } = setup({ overrides: verb === 'deploy'
       ? { deployments: { chute: { deployEvent: 'altitude', deployAltitude: -10, deployDelay: 0 } } }
-      : { separations: { lower: { separationEvent: 'altitude', separationAltitude: -10, separationDelay: 0 } } } });
+      : { separations: { lower: { separationEvent: 'altitude', separationAltitude: -10, separationDelay: 0 } } } }, true);
     try {
       click(buttonIn(row(id), 'Edit…')!);
-      const el = row(id).querySelector<HTMLInputElement>(`input[aria-label*=" ${verb} altitude"]`)!;
+      const el = row(id).querySelector<HTMLInputElement>(`input[aria-label$=" ${verb} altitude (km)"]`)!;
       act(() => el.focus());
       act(() => { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
       expect(handlers.onEdit).toHaveBeenCalledOnce();
@@ -237,7 +240,14 @@ describe('CFG-3 ports from the Design deployment fields (ruling D2a moved their 
       expect(handlers.onEdit).toHaveBeenCalledTimes(2);
       expect(handlers.onEdit.mock.lastCall?.[3][key]).toBeLessThan(0);
       expect(el.getAttribute('aria-invalid')).not.toBe('true');
-    } finally { cleanup(); }
+      act(() => {
+        // -1e308 m is finite and below the event-altitude floor.
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, '-1e305');
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(handlers.onEdit).toHaveBeenCalledTimes(2);
+      expect(el.getAttribute('aria-invalid')).toBe('true');
+    } finally { cleanup(); localStorage.removeItem('online-openrocket.prefs.v1'); }
   });
 
   it.each(['km', 'm'])('J6 flags a deployment altitude outside display representability (%s)', unit => {

@@ -71,9 +71,12 @@ it('H1 keeps the catalogue alert mounted before failure and through retry', asyn
   const failureRegion = [...host.querySelectorAll('[role="alert"]')]
     .find(a => a.textContent?.includes('Could not load the catalogue'))!;
   expect(alerts).toContain(failureRegion);
-  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Retry')!.click());
+  const retry = [...host.querySelectorAll('button')].find(b => b.textContent === 'Retry')!;
+  retry.focus();
+  await act(async () => retry.click());
   expect(failureRegion.isConnected).toBe(true);
   expect(failureRegion.textContent).toBe('');
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Close scale dialog');
 });
 
 it('H1 shows catalogue failure and retries without enabling an empty selector', async () => {

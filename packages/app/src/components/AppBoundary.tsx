@@ -1,7 +1,8 @@
 import { Note } from './Note.js';
 import { DebugLogDownload } from './DebugLogDownload.js';
 import { sessionDebugLog } from '../services/sessionDebugLog.js';
-import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { Component, createRef, type ErrorInfo, type ReactNode } from 'react';
+import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { autosavedDesignFile } from '../services/autosaveBackup.js';
 import { saveFile, saveOutcomeNote } from '../services/saveFile.js';
 import { setCrashReloadHold } from '../services/swUpdate.js';
@@ -53,6 +54,9 @@ export class AppBoundary extends Component<
   { error: string | null; note: string | null; confirming: boolean; held: boolean }
 > {
   override state = { error: null as string | null, note: null as string | null, confirming: false, held: false };
+  private startFreshButton = createRef<HTMLButtonElement>();
+  private cancelResetButton = createRef<HTMLButtonElement>();
+  private downloadButton = createRef<HTMLButtonElement>();
 
   /** The conflict and storage-failure subscriptions, while the panel is up. */
   private unsubscribe: (() => void) | null = null;
@@ -92,7 +96,7 @@ export class AppBoundary extends Component<
     e.returnValue = '';
   };
 
-  private download = async () => {
+  private download = async (source: HTMLButtonElement | null = null) => {
     try {
       const file = autosavedDesignFile();
       const held = heldSession() !== null;
@@ -110,13 +114,13 @@ export class AppBoundary extends Component<
       this.downloadedBackup = true;
       // The app's own after-save line, so a crash save names Firefox's ask-where setting too.
       const where = saveOutcomeNote(out)!.text;
-      this.setState({
+      handoffFocusAfterCommit(source, () => this.setState({
         note: file.ork
           ? [file.reopenable === false ? where : `${where} Open it with Open… once the app is running again.`,
             ...file.notes].join('\n')
           : `${where} The design could not be written as an .ork, so this is the autosave exactly as`
             + ' the browser holds it — keep it, and attach it to a bug report.',
-      });
+      }), () => this.downloadButton.current);
     } catch (e) {
       this.setState({ note: `Recovery download failed: ${noteText(e instanceof Error ? e.message : String(e))}` });
     }
@@ -161,7 +165,7 @@ export class AppBoundary extends Component<
         )}
         <p className="hero-fallback-detail">{this.state.error}</p>
         </Note>
-        <button className="file-btn" onClick={() => { void this.download(); }}>
+        <button ref={this.downloadButton} className="file-btn" onClick={() => { void this.download(); }}>
           ⬇ Download the autosaved design
         </button>
         <p role="status" className={this.state.note ? undefined : 'sr-only'} style={{ whiteSpace: 'pre-line' }}>{this.state.note}</p>
@@ -184,17 +188,21 @@ export class AppBoundary extends Component<
             )}
             </Note>
             {resetLoses && (
-              <button className="file-btn" onClick={() => { void this.download(); }}>
+              <button className="file-btn" onClick={e => { void this.download(e.currentTarget); }}>
                 ⬇ Download first
               </button>
             )}{' '}
             <button className="file-btn modal-danger" onClick={this.startFresh}>
               {othersInSlot ? 'Discard this tab’s changes and reload' : 'Delete the autosave and start fresh'}
             </button>
-            <button className="file-btn" onClick={() => this.setState({ confirming: false })}>Cancel</button>
+            <button ref={this.cancelResetButton} className="file-btn" onClick={e => {
+              handoffFocusAfterCommit(e.currentTarget, () => this.setState({ confirming: false }), () => this.startFreshButton.current);
+            }}>Cancel</button>
           </>
         ) : (
-          <button className="file-btn" onClick={() => this.setState({ confirming: true })}>
+          <button ref={this.startFreshButton} className="file-btn" onClick={e => {
+            handoffFocusAfterCommit(e.currentTarget, () => this.setState({ confirming: true }), () => this.cancelResetButton.current);
+          }}>
             Start fresh…
           </button>
         )}

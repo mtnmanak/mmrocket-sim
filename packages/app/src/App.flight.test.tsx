@@ -561,7 +561,7 @@ describe('Show charts and the flight-data download, while a Launch holds the eng
     }
   }, 30000);
 
-  it('W4-r24 returns focus to Results when saved-flight replay fails after the button loses focus', async () => {
+  it('W4-r44 leaves focus on body when saved-flight replay fails after Results is blurred', async () => {
     let host = await mountApp();
     await waitFor(starterStored, 'the starter motor to be autosaved');
     await launch(host);
@@ -571,16 +571,26 @@ describe('Show charts and the flight-data download, while a Launch holds the eng
     await openTab(host, 'Results');
     await waitFor(() => hasButton(host, '📈 Show the last saved flight'), 'the saved flight to be available');
     const action = button(host, '📈 Show the last saved flight');
-    vi.mocked(reflyRun).mockImplementationOnce(() => {
-      action.blur();
-      throw new Error('Test saved replay failed');
-    });
+    const results = host.querySelector<HTMLElement>('main.results-column')!;
+    vi.mocked(reflyRun).mockImplementationOnce(() => { throw new Error('Test saved replay failed'); });
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementationOnce(cb => frames.push(cb));
     action.focus();
-    await act(async () => action.click());
+    try {
+      act(() => action.click());
+      expect(document.activeElement).toBe(results);
+      expect(reflyRun).not.toHaveBeenCalled();
+      expect(frames).toHaveLength(1);
+      results.blur();
+      expect(document.activeElement).toBe(document.body);
+      await act(async () => frames[0]!(0));
+    } finally {
+      raf.mockRestore();
+    }
     await waitFor(() => (host.textContent ?? '').includes('Test saved replay failed'), 'the replay error');
     expect(reflyRun).toHaveBeenCalledOnce();
     expect(hasHeading(host, 'Flight plots')).toBe(false);
-    expect(document.activeElement).toBe(host.querySelector('main.results-column'));
+    expect(document.activeElement).toBe(document.body);
   }, 30000);
 
   it('and so do the Results panels’ own Show-charts buttons', async () => {

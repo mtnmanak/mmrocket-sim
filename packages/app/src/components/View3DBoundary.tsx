@@ -1,5 +1,6 @@
-import { Component, useState, type ErrorInfo, type ReactNode } from 'react';
+import { Component, useState, type ErrorInfo, type ReactNode, type RefObject } from 'react';
 import { ReloadPageButton } from './ReloadPageButton.js';
+import { handoffFocus } from './useFocusHandoff.js';
 import { isChunkLoadError } from '../services/lazyLoadFailure.js';
 export { isChunkLoadError } from '../services/lazyLoadFailure.js';
 
@@ -55,14 +56,20 @@ export { isChunkLoadError } from '../services/lazyLoadFailure.js';
  * That is why there is no reset key — one would be dead code. (Re-arming does
  * not help a failed download, for the React.lazy reason above.)
  */
-export function View3DBoundary(props: { children: ReactNode; onBack: () => void }) {
+interface View3DBoundaryProps {
+  children: ReactNode;
+  onBack: () => void;
+  opener?: RefObject<HTMLButtonElement | null>;
+}
+
+export function View3DBoundary(props: View3DBoundaryProps) {
   const [announcement, setAnnouncement] = useState('');
   return <><div className="sr-only" role="status">{announcement}</div>
     <View3DErrorBoundary {...props} onFailure={setAnnouncement} /></>;
 }
 
 class View3DErrorBoundary extends Component<
-  { children: ReactNode; onBack: () => void; onFailure: (text: string) => void },
+  View3DBoundaryProps & { onFailure: (text: string) => void },
   { failed: boolean; detail: string; download: boolean }
 > {
   override state = { failed: false, detail: '', download: false };
@@ -117,7 +124,10 @@ class View3DErrorBoundary extends Component<
         {this.state.download && (
           <ReloadPageButton />
         )}
-        <button className="file-btn" onClick={this.props.onBack}>← Back to the 2D view</button>
+        <button className="file-btn" onClick={e => {
+          handoffFocus(e.currentTarget, this.props.opener?.current);
+          this.props.onBack();
+        }}>← Back to the 2D view</button>
       </div>
     );
   }

@@ -240,6 +240,8 @@ it('S3b-10 uses the keyboard to zoom, pan and read a sample on the synced time p
   const altitude = live().find(p => p.series.length === 2 && p.series[1]!.label === 'Altitude (m)')!;
   expect(altitude.cursor.idx).toBe(3);
   expect(document.activeElement).toBe(control);
+  await press('-');
+  expect(live().map(bounds)).toEqual(live().map(() => [0, 4]));
 });
 
 it('returns FlightCharts reset focus to the first time chart explorer', async () => {
@@ -251,6 +253,22 @@ it('returns FlightCharts reset focus to the first time chart explorer', async ()
   await act(async () => { reset.focus(); reset.click(); });
 
   expect(live().map(bounds)).toEqual(live().map(() => [0, 4]));
+  expect(reset.disabled).toBe(true);
+  expect(document.activeElement).toBe(explore);
+});
+
+it('returns Reset time charts focus to the comparison when it is the only time chart', async () => {
+  await renderCharts();
+  await compare();
+  await act(async () => {
+    for (const chip of host.querySelectorAll<HTMLButtonElement>('[aria-label="Plot series"] button[aria-pressed="true"]')) chip.click();
+  });
+  expect(live()).toHaveLength(1);
+  const explore = button('Explore chart: Altitude + velocity');
+  await act(async () => explore.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true, cancelable: true })));
+  const reset = [...host.querySelectorAll('button')].find(b => b.textContent === 'Reset time charts')!;
+  expect(reset.disabled).toBe(false);
+  await act(async () => { reset.focus(); reset.click(); });
   expect(reset.disabled).toBe(true);
   expect(document.activeElement).toBe(explore);
 });
@@ -390,6 +408,28 @@ it('returns DragPanel reset focus to the chart region before disabling the butto
   expect(reset.disabled).toBe(true);
   expect(document.activeElement).toBe(cd.root.parentElement);
   expect(document.activeElement?.getAttribute('role')).toBe('region');
+});
+
+it('W4-r27 distinguishes hidden Drag lines from a sample with no recorded values', async () => {
+  const sweep = { machs: [0.3, 1, 2], cp: [0.4, 0.4, 0.4], cna: [2, 2, 2], hasNozzle: true,
+    powerOff: { total: [0.4, 0.4, null] }, powerOn: { total: [0.3, 0.3, null] }, components: [] };
+  const rocket = { dragSweep: () => sweep, staticInfo: () => ({ length: 1, cp: 0.4, cna: 2 }) } as unknown as OrkRocket;
+  await act(async () => root.render(<PrefsProvider><DragPanel rocket={rocket} open /></PrefsProvider>));
+  const explore = button('Explore chart: Drag coefficient vs Mach');
+  const status = () => explore.parentElement?.querySelector('[role="status"]')?.textContent;
+  const press = (key: string) => act(async () => explore.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+  explore.focus();
+  await press('Home');
+  expect(status()).toContain('0.4');
+  const cd = live()[0]!;
+  await act(async () => {
+    for (const legend of cd.root.querySelectorAll<HTMLElement>('.u-series .u-label')) legend.click();
+  });
+  expect(cd.series.slice(1).map(s => s.show)).toEqual([false, false]);
+  await press('Home');
+  expect(status()).toContain('No visible values at this sample.');
+  await press('End');
+  expect(status()).toContain('No recorded values at this sample.');
 });
 
 it('disables CP reset when a zoomed plot loses lift and unmounts', async () => {
