@@ -1570,9 +1570,9 @@ describe('the Launch button and simulateFile fly an opened file the same', () =>
     expect(out.run.motor).toBe('J90W');
     for (const run of [app.out.run, out.run]) {
       expect(run.branches).toEqual([expect.objectContaining({
-        name: 'Booster', motorLabel: 'I170G', recoveryFitted: false, deployments: [],
+        name: 'Booster', motorLabel: 'I170G-0', recoveryFitted: false, deployments: [],
       })]);
-      expect(run.boosterMotors).toEqual(['I170G']);
+      expect(run.boosterMotors).toEqual(['I170G-0']);
       expect(run.comments).toContain('Booster has NO recovery device');
     }
   }, 60000);
