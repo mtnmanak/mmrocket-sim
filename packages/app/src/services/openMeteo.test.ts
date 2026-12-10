@@ -432,6 +432,7 @@ describe('parseCoordinates', () => {
       'https://www.google.com/maps/search/?api=1&query=40.87,-119.06',
       'https://www.google.com/maps/search/?api=1&query=40.87%2C-119.06',
       'https://www.google.com/maps?q=40.87,+-119.06&z=15',
+      'https://www.google.com/maps?ll=40.87,-119.06',
       'https://www.google.com/maps/place/40%C2%B052%2712.0%22N+119%C2%B003%2736.0%22W/@41.87,-120.06,17z',
       'https://maps.apple.com/?ll=40.87,-119.06&q=Dropped%20Pin',
     ]) {
@@ -455,6 +456,39 @@ describe('parseCoordinates', () => {
     const [lat, lon] = at('https://www.google.com/maps/place/40%20N%20W119%C2%B03%60');
     expect(lat).toBeCloseTo(40, 9);
     expect(lon).toBeCloseTo(-119.05, 9);
+  });
+
+  it('W4-r41(c) reads a coordinate pin with a trailing comma', () => {
+    const pin = encodeURIComponent('5 E 10,');
+    expect(parseCoordinates(`https://www.google.com/maps/place/${pin}/@40.111,-119.222,15z`))
+      .toEqual({ ok: true, latitudeDeg: 10, longitudeDeg: 5 });
+  });
+
+  it('W4-r41(c) reads a selected pin with a street address label', () => {
+    const label = encodeURIComponent('100 W. 2nd St');
+    const viewport = `https://www.google.com/maps/place/${label}/@40.111,-119.222,15z`;
+    expect(parseCoordinates(`${viewport}/data=!3d40.87!4d-119.06`))
+      .toEqual({ ok: true, latitudeDeg: 40.87, longitudeDeg: -119.06 });
+  });
+
+  it.each([
+    ['https://www.google.com/maps/place/A&q=1,2/@40.111,-119.222,15z', /map centre/],
+    ['https://www.google.com/maps#@1,2', /no coordinates/i],
+    ['https://www.google.com/maps?ref=@1,2', /no coordinates/i],
+    ['https://www.google.com/maps?ref=?q=1,2', /no coordinates/i],
+    ['https://pin@1,2/maps', /no coordinates/i],
+    ['https://www.google.com/maps/search/Picnic%40%31%2C%32', /no coordinates/i],
+    ['https://www.google.com/maps/search/Picnic%2F%40%31%2C%32', /no coordinates/i],
+    ['https://www.google.com/maps/search/%401%2C2%2Fpicnic', /no coordinates/i],
+    ['https://www.google.com/maps/search/%401,2', /no coordinates/i],
+    ['https://www.google.com/maps/search/@1%2C2', /no coordinates/i],
+    ['https://www.google.com/maps/search/@1,2%2Fpicnic', /no coordinates/i],
+  ])('W4-r32 excludes coordinates in the wrong URL component (%s)', (url, error) => {
+    expect(parseCoordinates(url)).toMatchObject({ ok: false, error: expect.stringMatching(error) });
+  });
+
+  it('W4-r32 finds the real viewport after an encoded search segment', () => {
+    expect(at('https://www.google.com/maps/search/%401,2/@40.87,-119.06,15z')).toEqual([40.87, -119.06]);
   });
 
   it('leaves a ZIP, a postcode, two bare numbers and a town name for the place search', () => {
@@ -569,7 +603,9 @@ describe('place search', () => {
     '100 W. 2nd St', '100 W 2nd St', 'St. Paul, MN', '1600 Pennsylvania Ave. 2', 'Mt. Hood 2',
     '12 N. 3rd Ave', '5 E. 10 Rd', '100 N.W. 2nd St', '100-102 W. 2nd St', '42-10 E. Main St',
     '5 E. 10 Road', '100 W. 2 Street', '5 E. 10 Trail, Helena', '100 W. 2 Alley',
-    '100 N. 2nd Way', '100 N. 2nd S.W.', '100 E. 2nd, Helena',
+    '100 N. 2nd Way', '100 N. 2nd S.W.', '100 E. 2nd, Helena', '5 E. 10, Austin',
+    '40-52 N. Launch Field Rd', '40 N. 119th Street, Austin', '40 N. 119 Place, Austin',
+    '5 E. 10, Austin, TX 78701', '5 E. 10, Austin, TX 78701-1234',
   ])('W4-r31 searches for %s as a place and never uses it as a map pin', async input => {
     const f = fakeFetch(() => ({ body: fixture('geocode-none.json') }));
     const result = await searchPlace(input, undefined, f);
@@ -589,6 +625,10 @@ describe('place search', () => {
     '40 N. 119th° W',
     '40 N. 119th W, 500 ft',
     '40 N. 119th W',
+    '40-52 N. launch field', '40 N. 119 place', '40 N. 119th, launch field',
+    '40-52 N. launch field.', '40 N. 119th, launch field.', '40 N. 119th, launch field!',
+    '40 N. 119, north gate', '40 N. 119, 100 furlongs', '40 N. 119, W, 100 furlongs',
+    '5 N. 10, Austin', '5 E. 10, W', '5 E. 10, W, Austin', '5 E. 10, feet', '5 E. 10, Austin 2',
   ])('W4-r31 refuses malformed coordinates in %s locally', async input => {
     const f = fakeFetch(() => ({ body: fixture('geocode-none.json') }));
     const result = await searchPlace(input, undefined, f);

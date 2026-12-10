@@ -177,7 +177,7 @@ describe('the winds-aloft Apply patch (audit 2026-10-11, S3b-5)', () => {
     });
     expect(patch).toEqual({ windAverage: 1.75, windLevels: levels,
       windProfileSource: { kind: 'open-meteo', place: 'Gerlach, Nevada, US', validUnix: SAT_2PM,
-        surfaceFromDeg: 294, method: 'search' } });
+        surfaceFromDeg: 294, method: 'search', retrievedAt: TWO().retrievedAt } });
   });
 
   it.each(['unchecked', 'refused'] as const)('leaves the old profile alone when surface wind is %s', (why) => {

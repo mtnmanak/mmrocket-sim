@@ -348,7 +348,7 @@ it.each(['switch', 'rename', 'model change'])('S13a-3-1 qualifies the verified i
   const baseline = sessionStore.loadSession()!;
   const flownAutoDelays = { B: { [mount]: verifiedDelay } };
   localStorage.setItem(SESSION_KEY, JSON.stringify({ ...baseline, flownAutoDelays,
-    flownAutoDelayHardwareKey: autoDelayHardwareKey(baseline) }));
+    flownAutoDelayHardwareKey: autoDelayHardwareKey(baseline), flownAutoDelayModel: { aeroModel: 'classic', rogersKbf: true } }));
   expect(verifiedAutosaveDelays(sessionStore.loadSession()!)).toEqual(flownAutoDelays);
   const ex = parseEng('HeldSwap 18 70 3 0.010 0.024 Test\n0 0\n0.1 12\n1.2 0\n')[0]!;
   const replacement = mountMotorFromDb({ ...exToDbEntry(ex), motorId: 'held-swap-fixture' },
@@ -410,7 +410,8 @@ it.each(['switch', 'rename', 'model change'])('S13a-3-1 qualifies the verified i
   expect(Object.values(switched.motors)[0]?.delay).toBe(action === 'model change' ? inactive.spec.ejectionDelay : verifiedDelay);
 });
 
-it.each(['unchanged', 'changed delay', 'changed model'])('W4-r18(b) recovers a flown active edit after reload and switch (%s)', async scenario => {
+it.each(['unchanged', 'changed delay', 'changed model', 'component rename', 'longitude', 'legacy model', 'mixed model reload'])(
+  'W4-r18(b) and W4-r42(b) qualify recovery delays during a held lookup (%s)', async scenario => {
   const tree = defaultTree();
   const mount = motorMounts(tree)[0]!.id!;
   const motor = await bundledNozzleMotor();
@@ -448,9 +449,20 @@ it.each(['unchanged', 'changed delay', 'changed model'])('W4-r18(b) recovers a f
   expect(session.mountMotors?.[mount]?.spec.ejectionDelay).toBe(provisional);
   expect(session.savedConfigs?.find(config => config.id === 'A')?.motors[mount]?.spec.ejectionDelay).toBe(ready.spec.ejectionDelay);
   await unmountAll();
-  // Recovery has the stamped delay but no history from which to recompute it.
-  localStorage.removeItem(RUNS_KEY);
-  if (scenario === 'changed model') {
+  // The mixed-table case keeps the Classic run so it can qualify the fresh row.
+  if (scenario !== 'mixed model reload') localStorage.removeItem(RUNS_KEY);
+  const legacyDelay = 35;
+  if (scenario === 'mixed model reload') {
+    session.flownAutoDelays = { B: { [mount]: legacyDelay } };
+    delete session.flownAutoDelayModel;
+    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  }
+  if (scenario === 'legacy model') {
+    delete session.flownAutoDelayModel;
+    delete session.flownAutoDelayHardwareKey;
+    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  }
+  if (scenario === 'changed model' || scenario === 'legacy model') {
     localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, aeroModel: 'supersonic' }));
   }
   exit.mockImplementation(id => id === ready.meta.motorId ? null : undefined);
@@ -460,16 +472,50 @@ it.each(['unchanged', 'changed delay', 'changed model'])('W4-r18(b) recovers a f
   try {
     host = await mountApp();
     await waitFor(() => lookup.mock.calls.length > 0, 'the held lookup for Pending');
+    if (scenario === 'mixed model reload') {
+      window.dispatchEvent(new Event('pagehide'));
+      expect(verifiedAutosaveDelays(storedSession()!)).toEqual({ A: { [mount]: flown }, B: { [mount]: legacyDelay } });
+      await unmountAll();
+      localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, aeroModel: 'supersonic' }));
+      const requests = lookup.mock.calls.length;
+      await mountApp();
+      await waitFor(() => lookup.mock.calls.length > requests, 'the held lookup after reload');
+      const recovery = autosavedDesignFile();
+      expect(recovery?.ork).toBe(true);
+      const { configs } = importOrk(recovery!.data);
+      expect.soft(Object.values(configs.find(config => config.id === 'A')!.motors)[0]?.delay).toBe(provisional);
+      expect(Object.values(configs.find(config => config.id === 'B')!.motors)[0]?.delay).toBe(legacyDelay);
+      return;
+    }
     await openTab(host, 'Motors & Configuration');
     const currentDelay = scenario === 'changed delay' ? provisional + 1 : provisional;
     if (scenario === 'changed delay') await setAutoDelay(currentDelay);
+    if (scenario === 'longitude') {
+      await type(input(host, 'Longitude'), '10');
+      await act(async () => input(host, 'Longitude').dispatchEvent(new FocusEvent('blur', { bubbles: true })));
+    }
+    if (scenario === 'component rename') {
+      await openTab(host, 'Design');
+      const part = [...host.querySelectorAll<HTMLElement>('.tree-row')]
+        .find(r => r.querySelector('.tree-label')?.textContent === tree.components[0]!.name)!;
+      await act(async () => part.click());
+      await type(input(host, 'Component name'), 'Renamed stage');
+      await openTab(host, 'Motors & Configuration');
+    }
     await openConfigOverview(host);
     await act(async () => { button(host.querySelector('.config-overview')!, 'Pending').click(); });
     const recovery = autosavedDesignFile();
     expect(recovery?.ork).toBe(true);
     expect(storedSession()?.activeConfigId).toBe('B');
-    expect(Object.values(importOrk(recovery!.data).configs.find(config => config.id === 'A')!.motors)[0]?.delay)
-      .toBe(scenario === 'unchanged' ? flown : currentDelay);
+    const recovered = importOrk(recovery!.data);
+    if (scenario === 'longitude') expect(recovered.launch?.longitudeDeg).toBe(10);
+    if (scenario === 'component rename') expect(recovered.tree.components[0]!.name).toBe('Renamed stage');
+    if (scenario === 'legacy model') {
+      expect.soft(storedSession()?.flownAutoDelayModel).toBeUndefined();
+      expect.soft(storedSession()?.flownAutoDelayModels?.A).toBeUndefined();
+    }
+    expect(Object.values(recovered.configs.find(config => config.id === 'A')!.motors)[0]?.delay)
+      .toBe(scenario === 'changed delay' || scenario === 'changed model' ? currentDelay : flown);
   } finally { await act(async () => { release(); await gate; }); }
 });
 

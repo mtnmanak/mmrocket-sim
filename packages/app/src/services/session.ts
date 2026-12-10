@@ -97,8 +97,10 @@ export interface SessionState {
    */
   flownAutoDelays?: Record<string, Record<string, number>>;
   flownAutoDelayHardwareKey?: string;
-  /** Effective model that qualified the table. Absent on older autosaves. */
+  /** Effective model for a table written with one model. Absent on older autosaves. */
   flownAutoDelayModel?: AeroProvenance;
+  /** Pending lookup table's effective models by configuration id. Missing rows have unknown provenance. */
+  flownAutoDelayModels?: Record<string, AeroProvenance>;
   /** Prevents old filter preferences from returning after a mount is cleared. */
   motorLengthLimitsMigrated?: boolean;
   /** Legacy per-STAGE max motor length keyed by stage node id (SI m); null/absent = no limit. */

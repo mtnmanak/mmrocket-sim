@@ -6,7 +6,7 @@ import { PREFERRED_OPENING_SPEED_MS, MAX_CAUTION_OPENING_SPEED_MS } from './reco
 import type { RecordedFlightOverride } from './flightOverrideSummary.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { stageMotorInfo as motorInfoOf } from './flightPipeline.js';
-import { flownRecoveryDevices, hasIgnitionSourceStage, kernelStageIdByNode, motorMounts, stageRecoveryById, stages, type FlownRecoveryDevice } from '../tree/treeModel.js';
+import { flownRecoveryDevices, hasIgnitionSourceStage, kernelStageIdByNode, motorMounts, mountMotorCount, stageRecoveryById, stages, type FlownRecoveryDevice } from '../tree/treeModel.js';
 import { lineInstanceCount } from '../tree/counts.js';
 import { numOrNull, num } from '../tree/nodeNum.js';
 // Reports and live alerts share the Mach policy (audit 2026-10-11, S7a-7).
@@ -888,7 +888,7 @@ export interface DesignMatchKey {
   /** Whether this tree needs the K9/K15 kernel stamp to reproduce an older run. */
   requiresPhysicsRevision?: boolean;
   physicsRevisions?: readonly string[];
-  /** Two thrust-capable mounts and at most two enabled recovery devices. */
+  /** Two thrust-capable motor copies and at most two enabled recovery devices. */
   motorRecoveryOrderOnly?: boolean;
 }
 
@@ -1008,6 +1008,7 @@ export function expectedDelayMountsOf(
  * others is exactly how a stamp and a comparison drift apart.
  */
 export function designMatchKeyOf(input: DesignMatchInput): DesignMatchKey {
+  const tree = input.tree;
   return {
     delayMounts: expectedDelayMountsOf(input.assigned, input.refusedMountIds, input.tree),
     designKey: shortHash(input.physicsKey),
@@ -1021,9 +1022,10 @@ export function designMatchKeyOf(input: DesignMatchInput): DesignMatchKey {
     hasNozzle: input.hasNozzle,
     requiresPhysicsRevision: input.requiresPhysicsRevision,
     physicsRevisions: input.physicsRevisions,
-    motorRecoveryOrderOnly: input.physicsRevisions?.includes(MOTOR_RECOVERY_ORDER_REVISION) && input.tree !== undefined
-      && installedMounts(input.assigned, input.refusedMountIds).filter(([, motor]) => motor.ignition.event !== 'never').length === 2
-      && flownRecoveryDevices(input.tree).filter(device => device.deployEvent !== 'never').length <= 2,
+    motorRecoveryOrderOnly: input.physicsRevisions?.includes(MOTOR_RECOVERY_ORDER_REVISION) && tree !== undefined
+      && installedMounts(input.assigned, input.refusedMountIds).reduce((count, [id, motor]) =>
+        knownUnlitIgnition(motor.ignition.event, !hasIgnitionSourceStage(tree, id)) ? count : count + mountMotorCount(tree, id), 0) === 2
+      && flownRecoveryDevices(tree).filter(device => device.deployEvent !== 'never').length <= 2,
   };
 }
 
@@ -1151,9 +1153,17 @@ export function motorDataKeysMatch(saved: SimRun['motorDataKeys'], current: Desi
 export function changedSinceRun(run: SimRun, cur: DesignMatchKey | null): string[] | null {
   // The saved keys must identify the current design and loadout. Two physical
   // motors rule out order-dependent thrust sums even on clustered mounts.
-  const orderOnly = cur?.motorRecoveryOrderOnly === true && run.designKey === cur.designKey
-    && run.motorSetKey === cur.motorSetKey && run.motorCount === 2
-    && (run.completeMotorCount === true || launchMountCountsMatch(run));
+  let orderOnly = false;
+  if (cur?.motorRecoveryOrderOnly === true && run.designKey === cur.designKey && run.motorSetKey === cur.motorSetKey) {
+    if (!run.batch && !run.motorConfig && !run.importedSummary && validBatchMounts(run.batchMounts)) {
+      // Older Launch totals counted installed motors, including Never mounts.
+      const firingCount = run.batchMounts.reduce((sum, mount) =>
+        mount.role === 'empty' || mount.ignition === 'never' ? sum : sum + mount.count, 0);
+      orderOnly = firingCount === 2 && launchMountCountsMatch(run);
+    } else {
+      orderOnly = run.motorCount === 2 && (run.completeMotorCount === true || launchMountCountsMatch(run));
+    }
+  }
   return compareRun(run, cur, { includeSeriesRevisions: !orderOnly });
 }
 

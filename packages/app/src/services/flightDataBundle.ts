@@ -7,9 +7,8 @@ import { runsToCsv } from './simStore.js';
 import { flightDataCsv } from './flightDataCsv.js';
 import { CSV_BOM, stampedName } from './fileName.js';
 import { validRunExportContext } from './runExportContext.js';
-import { WEATHER_CREDIT, weatherUsesGeoNames } from './weatherSnapshot.js';
+import { WEATHER_CREDIT, weatherUsesGeoNames, windProfileUsesGeoNames } from './weatherSnapshot.js';
 import { flownLongitudeDeg } from './launchConditions.js';
-import { parseCoordinates } from './openMeteo.js';
 
 export interface FlightMeasurements {
   altimeterType: string;
@@ -62,10 +61,7 @@ export function flightDataBundleWeatherCredit(input: Pick<FlightDataBundleInput,
     .filter(p => p?.kind === 'open-meteo');
   return {
     openMeteo: !!context?.weather || profiles.length > 0,
-    geoNames: (!!context?.weather && weatherUsesGeoNames(context.weather)) || profiles.some(p => !!p?.place && (
-      // A v0.144 profile has no method: a place that does not read as coordinates came from a search
-      // (the same rule as the winds-aloft details' credit, WindProfile.tsx placeFromSearch).
-      p.method !== undefined ? p.method === 'search' : parseCoordinates(p.place)?.ok !== true)),
+    geoNames: (!!context?.weather && weatherUsesGeoNames(context.weather)) || profiles.some(windProfileUsesGeoNames),
   };
 }
 

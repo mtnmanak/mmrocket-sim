@@ -66,6 +66,7 @@ export interface AltitudeReview {
 
 export interface Proposal {
   windLevels: RelativeWindLevel[];
+  retrievedAt: WeatherAnswer['retrievedAt'];
   rows: ProposalRow[];
   altitude: AltitudeReview;
   /** The fetched hour of the variant the temperature and pressure come from. */
@@ -153,6 +154,7 @@ export function buildProposal(q: {
 
   return {
     windLevels: answer.endpoint === 'archive' ? [] : buildWindProfile(sample, launch.windStdDev),
+    retrievedAt: answer.retrievedAt,
     rows,
     altitude: {
       siteM, demM: dem, agree: dem !== null && answer.variants.length === 1, canChoose, choice,
@@ -210,9 +212,9 @@ export function patchOf(p: Proposal, ticked: ReadonlySet<ProposalRow['key']>, { 
   if (aloft && patch.windAverage !== undefined) {
     if (aloft.place && aloft.ticked && p.windLevels.length) {
       patch.windLevels = p.windLevels;
-      // The place method keeps GeoNames attribution with the profile after the snapshot.
+      // Keep attribution and fetch identity with the profile after the snapshot.
       patch.windProfileSource = { kind: 'open-meteo', place: aloft.place.label, validUnix: p.sample.unix,
-        surfaceFromDeg: p.sample.windFromDeg!, method: aloft.place.method };
+        surfaceFromDeg: p.sample.windFromDeg!, method: aloft.place.method, retrievedAt: p.retrievedAt };
     } else if (aloft.currentLevels?.length) {
       patch.windLevels = [];
     }

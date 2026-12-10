@@ -211,7 +211,7 @@ import { nozzleLoadCaution, withFlownNozzles } from './services/flownNozzles.js'
 import { stableJson, designFingerprint, type DesignSnapshot } from './services/dirtyState.js';
 import { lookupTable } from './services/xmlUtil.js';
 import { ownEntry } from './services/ownEntry.js';
-import { autoDelayHardwareKey, autosavedDesignFile, verifiedAutosaveDelays } from './services/autosaveBackup.js';
+import { autoDelayConfigKey, autoDelayHardwareKey, autosavedDesignFile, verifiedAutosaveDelays } from './services/autosaveBackup.js';
 import { designStateFromSession, type RankedPadMass } from './services/sessionRestore.js';
 import { createSequencer } from './services/latestWins.js';
 import { throwIfAborted } from './services/abortSignal.js';
@@ -3008,14 +3008,14 @@ export function App() {
     generation: number;
     snapshot: DelaySnapshot;
     delays: FlownAutoDelays | undefined;
-    model: AeroProvenance;
+    model: AeroProvenance | undefined;
+    models?: SessionState['flownAutoDelayModels'];
   }>({
     generation: documentGeneration.current,
     snapshot: session?.flownAutoDelayHardwareKey !== undefined ? session : designSnapshot,
     delays: session ? verifiedAutosaveDelays(session) : undefined,
-    // Older tables predate this stamp. Keep the restoration model as their
-    // baseline so a session model change still invalidates them.
-    model: session?.flownAutoDelayModel ?? autoDelayModel,
+    model: session?.flownAutoDelayModel,
+    models: session?.flownAutoDelayModels,
   });
   // Keep the working snapshot recoverable during the catalogue lookup. Never
   // attach provisional flight evidence while the nozzle inputs are unresolved.
@@ -3029,11 +3029,11 @@ export function App() {
       savedConfigs: withActiveConfigTreeSynced(designSnapshot.savedConfigs, designSnapshot.activeConfigId, workingTree),
     };
     const prior = lastAutosaveDelays.current;
-    const delayKey = (snapshot: Parameters<typeof autoDelayHardwareKey>[0]) =>
-      autoDelayHardwareKey({ ...snapshot, tree: { ...snapshot.tree, name: undefined } });
     let delays = flownForAutosave;
+    let delayModels: SessionState['flownAutoDelayModels'];
     if (nozzleFollowPending || exportNozzlePending) {
       delays = lookupTable({});
+      delayModels = lookupTable({});
       // Each configuration keeps only the delay evidence its own inputs qualify.
       // While the active exit is changing, only the other configurations qualify.
       const configKey = (snapshot: DelaySnapshot, id: string) => {
@@ -3043,7 +3043,7 @@ export function App() {
           motors: snapshot.mountMotors ?? {}, unmatchedRefs: snapshot.unmatchedRefs ?? saved.unmatchedRefs ?? {}, tree: snapshot.tree,
         })[0] : saved;
         if (!active && !config) return null;
-        return delayKey({
+        return autoDelayConfigKey({
           tree: !active && config ? configOntoTree(snapshot.tree, config) : snapshot.tree,
           mountMotors: !active && config ? config.motors : snapshot.mountMotors,
           savedConfigs: config ? [{ ...config, name: null, isDefault: false, unmatched: undefined,
@@ -3058,16 +3058,24 @@ export function App() {
       const activeId = working.activeConfigId ?? '';
       if (nozzleFollowPending) delete configMotors[activeId];
       else configMotors[activeId] = working.mountMotors;
-      const previousDelays = prior.generation === documentGeneration.current
-        && runMatchesModel(prior.model, { aeroMode, effectiveKbf, autoSupersonic }) === true ? prior.delays : undefined;
+      const previousDelays = prior.generation === documentGeneration.current ? prior.delays : undefined;
       for (const [id, motors] of Object.entries(configMotors)) {
         const awaitingLookup = Object.values(motors).some(motorWaitsForExportNozzle);
         const current = awaitingLookup ? undefined : ownEntry(flownForAutosave, id);
         const previous = ownEntry(previousDelays, id);
         if (!current && !previous) continue;
         const key = configKey(working, id);
-        if (current && key === configKey(designSnapshot, id)) delays[id] = current;
-        else if (previous && key === configKey(prior.snapshot, id)) delays[id] = previous;
+        if (current && key === configKey(designSnapshot, id)) {
+          delays[id] = current;
+          delayModels[id] = autoDelayModel;
+          continue;
+        }
+        const priorModel = prior.models === undefined ? prior.model : ownEntry(prior.models, id);
+        if (previous && (!priorModel || runMatchesModel(priorModel, { aeroMode, effectiveKbf, autoSupersonic }) === true)
+          && key === configKey(prior.snapshot, id)) {
+          delays[id] = previous;
+          if (priorModel) delayModels[id] = priorModel;
+        }
       }
     } else {
       lastAutosaveDelays.current = { generation: documentGeneration.current, snapshot: designSnapshot, delays, model: autoDelayModel };
@@ -3095,7 +3103,8 @@ export function App() {
       // while there is one, so a design with no Auto flight stores what it
       // always did.
       ...(Object.keys(delays).length > 0 ? { flownAutoDelays: delays,
-        flownAutoDelayHardwareKey: autoDelayHardwareKey(working), flownAutoDelayModel: autoDelayModel } : {}),
+        flownAutoDelayHardwareKey: autoDelayHardwareKey(working),
+        ...(delayModels === undefined ? { flownAutoDelayModel: autoDelayModel } : { flownAutoDelayModels: delayModels }) } : {}),
       // The build that PARSED this design, not the one writing the file — see
       // parsedByVersion. writeNow spreads `pending` AFTER its own
       // `appVersion: APP_VERSION`, so this value is the one that reaches
