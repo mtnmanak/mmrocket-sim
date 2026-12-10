@@ -200,7 +200,7 @@ it('an automatic result for an unloaded motor and a service-only check stay out 
 }, 30_000);
 
 it('S7d-b7 r3 keeps a catalogue correction through configuration copies and delay edits until a re-pick', async () => {
-  const original = { ...C6, totalWeightG: 24, propWeightG: 10 };
+  const original = { ...C6, type: 'SU', delayAdjustable: false, delays: '3,5,7', totalWeightG: 24, propWeightG: 10 };
   const changed = { ...original, totalWeightG: 25 };
   // A curve that uses the row's masses makes the re-pick observable regardless
   // of whether the currently shipped C6 curve has its own masses.
@@ -281,10 +281,12 @@ it('S7d-b7 r3 keeps a catalogue correction through configuration copies and dela
   expect.soft(notice(), 'after switching back to the duplicate').toContain(repick);
 
   await select(chooser, configA);
-  const delay = host.querySelector<HTMLInputElement>('input[id^="ejection-delay-"]')!;
+  const delay = host.querySelector<HTMLSelectElement>('select[id^="ejection-delay-"]')!;
+  await select(delay, 'custom');
+  const custom = host.querySelector<HTMLInputElement>('input[aria-label^="Custom delay (s)"]')!;
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(delay, '8');
-    delay.dispatchEvent(new Event('input', { bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(custom, '8');
+    custom.dispatchEvent(new Event('input', { bubbles: true }));
   });
   expect(loaded()?.spec).toEqual({ ...intermediateSpec, ejectionDelay: 8 });
   expect.soft(notice(), 'after typing a delay').toContain(repick);

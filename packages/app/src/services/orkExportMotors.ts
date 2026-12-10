@@ -29,7 +29,7 @@ import { lookupTable } from './xmlUtil.js';
 export type ExLibrary = () => readonly Pick<ExMotor, 'motorId' | 'designation' | 'realManufacturer'>[];
 
 /**
- * Each Auto mount's rounded optimum from one complete flight, by configuration
+ * Each Auto mount's flown delay from one complete flight, by configuration
  * id ('' for a design with none active) and mount id — orkFlightData's
  * flownAutoDelays, or the copy of it the session keeps for the crash path.
  */

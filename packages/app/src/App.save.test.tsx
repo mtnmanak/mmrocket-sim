@@ -24,6 +24,7 @@ import type { StageMassOverride } from './services/stageMassOverrides.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
 import { autoDelayHardwareKey, autosavedDesignFile, verifiedAutosaveDelays } from './services/autosaveBackup.js';
 import { loadCatalogueMotor, mountMotorFromDb } from './services/motorMatch.js';
+import { labelMotor } from './services/motorLabels.testSupport.js';
 import * as motorMatch from './services/motorMatch.js';
 import { addExMotors, exToDbEntry, exToMotorSpec, parseEng, type ExMotor } from './services/exMotors.js';
 import { MAX_EX_ARCHIVE_BYTES } from './services/exMotorArchive.js';
@@ -5995,7 +5996,7 @@ describe('M2 export notices', () => {
       expect(notes.match(/provisional 3 s/g)).toHaveLength(1);
       expect(notes).not.toContain('provisional 11 s');
       if (route !== 'autosave' && liveAuto) {
-        expect(notes).toContain('saved at 7 s, the rounded optimum');
+        expect(notes).toContain('saved at 7 s, the delay it flies on Auto');
         expect(notes.match(/saved at 7 s/g)).toHaveLength(1);
       }
       if (!liveAuto) expect(notes).not.toContain('saved at 7 s');
@@ -6043,7 +6044,7 @@ describe('an Auto mount flown in the active flight configuration', () => {
     const back = importOrk(vi.mocked(exportOrk).mock.results.at(-1)!.value as string);
     const backMount = motorMounts(back.tree)[0]!.id!;
     expect(back.configs.find((c) => c.id === 'A')?.motors[backMount]?.delay).toBe(flownS);
-    expect(document.body.textContent).toContain(`it is saved at ${flownS} s, the rounded optimum it flies on Auto`);
+    expect(document.body.textContent).toContain(`it is saved at ${flownS} s, the delay it flies on Auto`);
     expect(document.body.textContent).not.toContain('its provisional');
   }, 30000);
 });
@@ -6059,7 +6060,9 @@ describe('an unnamed active configuration whose motor changed', () => {
   it('records and shows the motors that fly, not the ones it was saved with', async () => {
     const tree = defaultTree();
     const mount = motorMounts(tree)[0]!.id!;
-    const c6 = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const starter = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const row = { ...labelMotor('C6', 'Estes', 'config-test-c6'), delays: '3,5' };
+    const c6 = mountMotorFromDb(row, starter.spec, 5, starter.ignition);
     localStorage.setItem(SESSION_KEY, JSON.stringify({
       tree, mountMotors: { [mount]: c6 }, launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(),
       activeConfigId: 'A', savedConfigs: [{ id: 'A', name: null, isDefault: true, motors: { [mount]: c6 } },
@@ -6071,10 +6074,11 @@ describe('an unnamed active configuration whose motor changed', () => {
     const chooser = () => host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
     expect(chooser().selectedOptions[0]!.textContent).toContain('[C6-5]');
     // The motor changes on the card: the delay is part of its label.
-    const delay = host.querySelector<HTMLInputElement>(`[id="ejection-delay-${mount}"]`)!;
-    await act(async () => { delay.focus(); });
-    await type(delay, '3');
-    await act(async () => { delay.blur(); });
+    const delay = host.querySelector<HTMLSelectElement>(`select[id="ejection-delay-${mount}"]`)!;
+    await act(async () => {
+      delay.value = '3';
+      delay.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     await settle(50);
     expect(chooser().selectedOptions[0]!.textContent).toContain('[C6-3]');
     await act(async () => {

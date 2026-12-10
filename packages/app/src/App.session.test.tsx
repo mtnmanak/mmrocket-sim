@@ -21,6 +21,8 @@ import { APP_VERSION } from './version.js';
 import { sanitizeTree } from './tree/sanitize.js';
 import { motorLengthLimit } from './tree/motorLength.js';
 import { MOTOR_DB, filterMotors } from './services/motorDb.js';
+import { labelMotor } from './services/motorLabels.testSupport.js';
+import { mountMotorFromDb } from './services/motorMatch.js';
 import { importedSummaryRuns } from './services/orkFlightData.js';
 import * as summaryImports from './services/orkFlightData.js';
 import * as warningImports from './services/storedRunIdentity.js';
@@ -362,8 +364,11 @@ it.each([JSON.stringify({ tree: null, launch: { ...DEFAULT_CONDITIONS, windAvera
   localStorage.setItem(SESSION_KEY, raw);
   const host = await mountApp();
   await act(async () => { button(host, 'Motors & Configuration').click(); });
-  await waitFor(() => !!host.querySelector('input[id^="ejection-delay-"]'), 'starter motor on screen');
-  expect(host.textContent).toContain('C6');
+  const starterDelay = () => host.querySelector<HTMLSelectElement>('.mount-card select[id^="ejection-delay-"]');
+  await waitFor(() => !!starterDelay(), 'starter motor on screen');
+  expect(starterDelay()!.value).toBe('5');
+  expect(starterDelay()!.selectedOptions[0]?.textContent).toBe('C6-5');
+  expect(starterDelay()!.closest('.mount-card')?.querySelector('button[aria-label^="Remove C6-5 from "]')).not.toBeNull();
   expect(host.querySelector('.autosave-paused-alert')?.textContent).toContain('could not be read');
   expect(button(host, 'Download the autosaved design (JSON)')).toBeDefined();
   await act(async () => { window.dispatchEvent(new Event('pagehide')); });
@@ -421,8 +426,15 @@ it('N007 App Launch freezes personal limits in the selected imperial units', asy
 }, 30_000);
 
 it('N003 mount-card status stays mounted across fixed zero and Auto delay edits', async () => {
-  const host = await mountApp();
+  await mountApp();
   await waitFor(starterStored, 'starter motor');
+  await unmountAll();
+  const session = storedSession()!;
+  const [mountId, starter] = Object.entries(session.mountMotors!)[0]!;
+  const row = { ...labelMotor('C6', 'Estes', 'mount-status-test-c6'), delays: '0,3,5' };
+  session.mountMotors![mountId] = mountMotorFromDb(row, starter.spec, 5, starter.ignition);
+  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  const host = await mountApp();
   await act(async () => { button(host, 'Motors & Configuration').click(); });
   const region = host.querySelector('.mount-card .zero-delay-recovery[role="status"]');
   expect(region).not.toBeNull();
@@ -431,13 +443,35 @@ it('N003 mount-card status stays mounted across fixed zero and Auto delay edits'
   const auto = [...card.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
     .find(el => el.closest('label')?.textContent?.includes('auto (optimal)'))!;
   if (auto.checked) await act(async () => { auto.click(); });
-  const delay = card.querySelector<HTMLInputElement>('input[aria-label^="Ejection delay"]')!;
-  await type(delay, '0');
+  const delay = card.querySelector<HTMLSelectElement>('select[aria-label^="Ejection delay"]')!;
+  const selectDelay = (value: string) => act(async () => {
+    delay.value = value;
+    delay.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await selectDelay('0');
+  expect(host.querySelector('.mount-card')).toBe(card);
   expect(host.querySelector('.mount-card .zero-delay-recovery[role="status"]')).toBe(region);
   expect(region!.textContent).toContain('zero-second');
   await act(async () => { auto.click(); });
+  expect(host.querySelector('.mount-card')).toBe(card);
   expect(host.querySelector('.mount-card .zero-delay-recovery[role="status"]')).toBe(region);
   expect(region!.textContent).toBe('');
+  expect(delay.value).toBe('auto');
+  expect(card.querySelector('input[aria-label^="Custom delay (s)"]')).toBeNull();
+  await act(async () => { auto.click(); });
+  expect(host.querySelector('.mount-card')).toBe(card);
+  expect(host.querySelector('.mount-card .zero-delay-recovery[role="status"]')).toBe(region);
+  expect(region!.textContent).toContain('zero-second');
+  expect(delay.value).toBe('0');
+
+  // Switching to Auto also closes a Custom edit that has no committed input.
+  await selectDelay('5');
+  await selectDelay('custom');
+  expect(card.querySelector('input[aria-label^="Custom delay (s)"]')).not.toBeNull();
+  await act(async () => { auto.click(); });
+  expect(host.querySelector('.mount-card')).toBe(card);
+  expect(delay.value).toBe('auto');
+  expect(card.querySelector('input[aria-label^="Custom delay (s)"]')).toBeNull();
 }, 30_000);
 
 it.each([
@@ -1214,10 +1248,8 @@ describe('a Results panel that throws stays in its panel (audit 2026-09-22)', ()
  * no "Auto (optimal)", and a Save wrote the motor's provisional first-flight
  * delay, so the file reopened flying that, not what Auto flew. It now names
  * the delay the primary's newest flight of the design flew, and says when no
- * flight says what that is. A flight at a FIXED delay, flown before Auto was
- * ticked, still matches the design (the motor-set key has no Auto flag), and
- * was taken for Auto's until the review of the seam fixes: the file said 3 s,
- * "the delay its last flight here flew", where Auto flies 5 s.
+ * flight says what that is. An earlier manual flight still matches the motor-set
+ * key, so use the delay evidence to distinguish that flight from Auto.
  */
 describe('an Auto-delay motor saved as .ork', () => {
   it('is written at the delay its last flight flew, or said to be provisional', async () => {
@@ -1228,9 +1260,8 @@ describe('an Auto-delay motor saved as .ork', () => {
       await mountApp();
       await waitFor(starterStored, 'the starter motor to be autosaved');
       await unmountAll();
-      // The starter's C6 put on Auto, as ticking "auto (optimal)" on its card
-      // does, over a 3 s delay — which Auto re-flies at 5 s on this rocket
-      // (the audit's own measurement), so the two delays can be told apart.
+      // Use the starter geometry and curve with a fixture's sold delays so
+      // the manual, optimum and flown delays are distinguishable.
       const s = storedSession()!;
       const [mountId, starter] = Object.entries(s.mountMotors!)[0]!;
       const parent = findParent(s.tree, mountId);
@@ -1243,8 +1274,9 @@ describe('an Auto-delay motor saved as .ork', () => {
       probeSpy = vi.spyOn(OrkRocket.prototype, 'simulate').mockImplementation(function (this: OrkRocket, options) {
         return options?.delayProbe ? probeFlight([mountId, 'auto-side']) : realSimulate.call(this, options);
       });
-      const fixed = { ...starter, spec: { ...starter.spec, ejectionDelay: 3 } };
-      const rec = { ...fixed, meta: { ...starter.meta, autoDelay: true } };
+      const row = { ...labelMotor('C6', 'Estes', 'auto-export-test-c6'), delays: '3,5,7,9' };
+      const fixed = mountMotorFromDb(row, { ...starter.spec, ejectionDelay: 3 }, 3, starter.ignition);
+      const rec = { ...fixed, meta: { ...fixed.meta, autoDelay: true } };
       const runs = () => JSON.parse(localStorage.getItem('online-openrocket.sim-runs.v1') ?? '[]') as
         { delayS: number; recommendedDelayS: number | null; delayResolution: DelayResolution }[];
       const launch = async (host: HTMLElement) => {
@@ -1277,19 +1309,19 @@ describe('an Auto-delay motor saved as .ork', () => {
       expect(before.delay).toBe(rec.spec.ejectionDelay);
       expect(before.autoDelayFrom).toBe('provisional');
       expect(document.body.textContent).toContain(`it is saved at its provisional ${rec.spec.ejectionDelay} s`);
-      // Launch: Auto re-flies at the rounded optimum, and the run records it.
+      // Auto uses the nearest sold delay on each mount and records the raw optimum.
       await launch(host);
       await waitFor(() => runs().length === 2, 'the flight to be saved');
       const [run] = runs();
-      expect([run!.delayS, run!.recommendedDelayS]).toEqual([10, 10]);
-      expect(run!.delayResolution.mounts.map((m) => m.flownDelay)).toEqual([10, 7]);
+      expect([run!.delayS, run!.recommendedDelayS]).toEqual([9, 9]);
+      expect(run!.delayResolution.mounts.map((m) => [m.rawOptimum, m.flownDelay])).toEqual([[10, 9], [7, 7]]);
       const after = await saveOrk();
       expect(after.delay).toBe(run!.delayS);
       expect(after.autoDelayFrom).toBe('flown');
       const savedMotors = vi.mocked(exportOrk).mock.calls.at(-1)![0].motors!;
       expect(savedMotors['auto-side']!.delay).toBe(7);
       expect(savedMotors['auto-side']!.autoDelayFrom).toBe('flown');
-      expect(document.body.textContent).toContain(`it is saved at ${run!.delayS} s, the rounded optimum it flies on Auto`);
+      expect(document.body.textContent).toContain(`it is saved at ${run!.delayS} s, the delay it flies on Auto`);
     } finally {
       probeSpy?.mockRestore();
       made.mockRestore();

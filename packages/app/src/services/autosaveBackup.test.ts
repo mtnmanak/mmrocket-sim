@@ -175,7 +175,7 @@ describe('autosavedDesignFile', () => {
     try {
       const out = autosaveToOrk(session);
       expect(out.notes).toHaveLength(3);
-      expect(out.notes.join('\n')).toContain('saved at 7 s, the rounded optimum');
+      expect(out.notes.join('\n')).toContain('saved at 7 s, the delay it flies on Auto');
       expect(out.notes.join('\n')).toContain('provisional 5 s');
       expect(out.notes).toContain('Writer caution');
       localStorage.setItem(KEY, JSON.stringify(session));
@@ -413,7 +413,7 @@ describe('autosavedDesignFile', () => {
 
   /**
    * AN AUTO MOUNT AT THE DELAY IT FLEW (audit 2026-09-30, item 23). A Save
-   * writes an Auto mount at the rounded optimum its newest qualifying flight
+   * writes an Auto mount at the delay its newest qualifying flight
    * flew; this file wrote the provisional delay, so the design reopened flying
    * a delay Auto never flew. The runs that say are judged against the build
    * and the model, which a crash leaves nothing of, so App keeps what a Save

@@ -406,7 +406,7 @@ describe('an Auto motor beside a pod motor the kernel refused', () => {
       await act(async () => { button(host.querySelector('.file-menu')!, 'Save .ork').click(); });
       await waitFor(() => (document.body.textContent ?? '').includes('is on Auto (optimal) delay'), 'the save line');
       const said = document.body.textContent ?? '';
-      expect(said).toContain(`it is saved at ${flownS} s, the rounded optimum it flies on Auto`);
+      expect(said).toContain(`it is saved at ${flownS} s, the delay it flies on Auto`);
       expect(said).not.toContain('Launch, then save');
     } finally {
       created.mockRestore();
@@ -462,7 +462,7 @@ describe('an Auto motor beside a pod motor the kernel refused', () => {
       await act(async () => { button(host.querySelector('.file-menu')!, 'Save .ork').click(); });
       await waitFor(() => (document.body.textContent ?? '').includes('is on Auto (optimal) delay'), 'the save line');
       const said = document.body.textContent ?? '';
-      expect(said).toContain(`it is saved at ${flownS} s, the rounded optimum it flies on Auto`);
+      expect(said).toContain(`it is saved at ${flownS} s, the delay it flies on Auto`);
       expect(said).not.toContain('Launch, then save');
     } finally {
       created.mockRestore();

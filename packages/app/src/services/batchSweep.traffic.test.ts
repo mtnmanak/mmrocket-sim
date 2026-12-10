@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import bundle from '../data/motorCurves.json';
 import type { BatchSweepInput } from './batchSweep.js';
+import { labelMotor } from './motorLabels.testSupport.js';
+import { delayPolicy } from './motorDelayPolicy.js';
 
 beforeEach(() => { vi.resetModules(); localStorage.clear(); });
 afterEach(() => { vi.unstubAllGlobals(); vi.doUnmock('../data/motorCurves.json'); localStorage.clear(); });
@@ -31,21 +33,43 @@ it('a Batch over every known no-curve catalogue motor makes zero requests, inclu
   const { input, sweep, MOTOR_DB } = await setup();
   const curves: Record<string, unknown> = bundle.curves;
   input.candidates = MOTOR_DB.filter((m) => !Object.hasOwn(curves, m.motorId));
-  expect(input.candidates.length).toBeGreaterThan(0);
-  // Cover all catalogue misses in the single pass; a small mixed pass keeps
-  // this test about traffic rather than generating 3,160 redundant labels.
+  expect(input.candidates.length).toBeGreaterThanOrEqual(2);
+  const expectedCounts = new Map(input.candidates.map(motor => {
+    const policy = delayPolicy(motor);
+    const variants = policy.kind === 'fixed' && policy.soldDelays.length
+      ? policy.soldDelays.length + Number(policy.plugged) : 1;
+    return [motor.motorId, variants];
+  }));
+  // Cover all catalogue misses in the single pass. Keep the mixed pass small.
   input.splits = [];
   const fetcher = vi.fn(async () => new Response('{"results":[]}'));
   vi.stubGlobal('fetch', fetcher);
   const out = await sweep();
-  expect(out.rows).toHaveLength(input.candidates.length);
+  const actualCounts = new Map<string, number>();
+  for (const { entry } of out.rows) {
+    actualCounts.set(entry.motorId, (actualCounts.get(entry.motorId) ?? 0) + 1);
+  }
+  expect(actualCounts).toEqual(expectedCounts);
+  expect(new Set(out.rows.map(row => row.key)).size).toBe(out.rows.length);
   expect(out.rows.every((r) => !r.run && r.error?.startsWith('No sample data available for '))).toBe(true);
   expect(fetcher).not.toHaveBeenCalled();
   const { splitClusterTree } = await import('../tree/treeModel.js');
-  input.candidates = input.candidates.slice(0, 3);
+  // Keep real catalogue-miss IDs but control their policies. The mixed pass
+  // includes two delays of the same motor and the other manufacturer's motor.
+  input.candidates = [
+    { ...labelMotor('TestA', 'Fixture A', input.candidates[0]!.motorId),
+      delayAdjustable: false, delays: '3,5' },
+    { ...labelMotor('TestB', 'Fixture B', input.candidates[1]!.motorId),
+      delayAdjustable: false, delays: '4' },
+  ];
   input.splits = [splitClusterTree(input.tree, input.target.id)!];
   const mixed = await sweep();
-  expect(mixed.rows).toHaveLength(6);
+  expect(mixed.rows.filter(row => !row.combo)).toHaveLength(3);
+  expect(mixed.rows.filter(row => row.combo).map(row => row.label)).toEqual([
+    '2× Fixture A TestA-3 + 2× Fixture A TestA-5',
+    '2× Fixture A TestA-3 + 2× Fixture B TestB-4',
+    '2× Fixture A TestA-5 + 2× Fixture B TestB-4',
+  ]);
   expect(mixed.rows.every((r) => !r.run && r.error?.startsWith('No sample data available for '))).toBe(true);
   expect(fetcher).not.toHaveBeenCalled();
 });
@@ -65,19 +89,19 @@ it('a failed curve bundle stops Batch before any download, while single Load ret
 
 it('a failed bundle still lets Batch fly candidates with cached curves without requests', async () => {
   vi.doMock('../data/motorCurves.json', () => { throw new Error('chunk gone'); });
-  const { input, sweep, MOTOR_DB } = await setup();
-  const candidate = MOTOR_DB.find(m => m.designation === 'C6' && m.manufacturerAbbrev === 'Estes')!;
+  const { input, sweep } = await setup();
+  const candidate = { ...labelMotor('C6', 'Estes', 'cached-traffic-c6'), diameter: 18,
+    impulseClass: 'C', avgThrustN: 6, totImpulseNs: 8, burnTimeS: 1.3, totalWeightG: 25, propWeightG: 11,
+    delayAdjustable: false, delays: '3,5,7' };
   input.candidates = [candidate];
   input.splits = [];
-  const files: Record<string, { samples: number[][] }[]> = bundle.curves;
-  const samples = files[candidate.motorId]![0]!.samples.map(([time, thrust]) => ({ time, thrust }));
+  const samples = [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 10 }, { time: 1, thrust: 8 }, { time: 1.3, thrust: 0 }];
   localStorage.setItem(`tc:samples:v7:${candidate.motorId}`, JSON.stringify({ samples, masses: null, curveEvidence: 2 }));
   const fetcher = vi.fn(async () => { throw new Error('unexpected download'); });
   vi.stubGlobal('fetch', fetcher);
   const out = await sweep();
-  expect(out.rows).toHaveLength(1);
-  expect(out.rows[0]!.error).toBeUndefined();
-  expect(out.rows[0]!.run).toBeDefined();
+  expect(out.rows.map(row => row.run?.delayS)).toEqual([3, 5, 7]);
+  expect(out.rows.every(row => !row.error)).toBe(true);
   expect(fetcher).not.toHaveBeenCalled();
 
   // Batch can use legacy cached samples even online, without refreshing.
@@ -85,11 +109,14 @@ it('a failed bundle still lets Batch fly candidates with cached curves without r
   localStorage.setItem(`tc:samples:v7:${candidate.motorId}`, JSON.stringify({ samples, masses: null }));
   try {
     const legacy = await sweep();
-    expect(legacy.rows[0]!.error).toBeUndefined();
+    expect(legacy.rows.map(row => row.run?.delayS)).toEqual([3, 5, 7]);
+    expect(legacy.rows.every(row => !row.error)).toBe(true);
     const { commentsOf } = await import('./simReport.js');
-    expect(commentsOf(legacy.rows[0]!.run!)).toContainEqual({
-      text: expect.stringContaining('The app used catalogue weights.'), level: 'caution',
-    });
+    for (const row of legacy.rows) {
+      expect(commentsOf(row.run!)).toContainEqual({
+        text: expect.stringContaining('The app used catalogue weights.'), level: 'caution',
+      });
+    }
   } finally { online.mockRestore(); }
   expect(fetcher).not.toHaveBeenCalled();
   localStorage.setItem(`tc:samples:v7:${candidate.motorId}`, JSON.stringify({ samples, masses: null, curveEvidence: 2 }));

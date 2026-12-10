@@ -119,17 +119,22 @@ it('W1B r3 discloses omissions and replacements beside a long imported motor nam
     expect(result.text).toBe('Omitted was refused at build time and is left empty for the next sweep. Sweep can receive a replacement candidate for the motor refused at build time.');
   } finally { spy.mockRestore(); }
 });
-it('Round 4 keeps different makers with the same designation separate in the picker', () => {
+it.each([
+  ['reload', 'Estes C6', 'Klima C6'],
+  ['SU', 'C6-5', 'C6'],
+])('Round 4 keeps different makers with the same designation separate in the picker (%s)', (type, estesName, klimaName) => {
   const mounts = ['a', 'b', 'c'].map(option);
   const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: mounts.map((m, i) => ({
     type: 'innertube', id: m.id, name: `MMT ${i + 1}`, motorMount: true,
   })) }] };
   const spec = { ...testMotor(false, 5).spec, designation: 'C6' };
-  const metadata = Object.fromEntries(['Estes', 'Klima'].map((manufacturer, i) => [i ? 'c' : 'b', {
-    spec, label: '', meta: { label: '', manufacturer }, ignition: { event: 'automatic' as const, delay: 0 },
-  }]));
-  expect(batchMountDisclosure(tree, mounts, mounts[0]!, { b: spec, c: spec }, metadata, {}, {}).text)
-    .toContain('MMT 2 keeps Estes C6 and MMT 3 keeps Klima C6');
+  const makers = ['Estes', 'Klima'];
+  const rows = makers.map(maker => ({ ...labelMotor('C6', maker, maker), type }));
+  const spy = vi.spyOn(motorDb, 'getCatalogue').mockReturnValue(rows);
+  try {
+    expect(batchMountDisclosure(tree, mounts, mounts[0]!, { b: spec, c: spec }, {}, { b: 'Estes', c: 'Klima' }, {}).text)
+      .toContain(`MMT 2 keeps ${estesName} and MMT 3 keeps ${klimaName} for every flight.`);
+  } finally { spy.mockRestore(); }
 });
 it.each([[0.00049, true], [0.00051, false]])('matches actual bores within half a millimetre: %s m', (difference, matching) => {
   const tube = (id: string, bore: number): ComponentNode => ({ type: 'innertube', id, outerRadius: bore / 2 + 0.001, thickness: 0.001, motorMount: true });

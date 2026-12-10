@@ -2621,10 +2621,8 @@ export function autoDelaySaveNote(m: OrkExportMotor, format: '.ork' | '.rkt', ac
     + `Recovery that depends on this motor's charge will not deploy; apogee or altitude electronics and other motors' charges keep their settings. `
     + `${advice}, to keep the delay Auto flies.`;
   return m.autoDelayFrom === 'flown'
-    // "The rounded optimum it flies on Auto", not "its last flight's delay":
-    // the flight it comes from is the newest that flew that optimum, and a
-    // newer one at a typed delay is passed over (flownAutoDelays).
-    ? `${has}: it is saved at ${m.delay} s, the rounded optimum it flies on Auto, and reopens fixed at that.`
+    // flownAutoDelays uses the newest qualifying Auto flight of this design.
+    ? `${has}: it is saved at ${m.delay} s, the delay it flies on Auto, and reopens fixed at that.`
     : `${has}, and no flight of the design as it stands says what Auto flies: it is saved at its provisional `
       + `${m.delay} s, and reopens fixed at that. ${advice}, to keep the delay Auto flies.`;
 }
