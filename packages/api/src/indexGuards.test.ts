@@ -39,13 +39,16 @@ it.each([[6, 'F25-6W'], [7, 'F25W']] as const)('adds the purchase name for the r
       motor.spec = { ...motor.spec, designation: 'F25W' };
       motor.meta = { ...motor.meta, manufacturer: 'AeroTech', motorId: 'fixture-f25' };
       record.flownDelay = delay;
+      if (delay === 7) record.customDelay = true;
     }
     return out;
   });
   try {
     const response = await worker.fetch(request(bytesOf('reference.ork'), 'reference.ork'), undefined, ctx);
     expect(response.status, await response.clone().text()).toBe(200);
-    expect((await response.json()).motors).toEqual([expect.objectContaining({ designation: 'F25W', displayName, delayS: delay })]);
+    const { motors } = await response.json();
+    expect(motors).toEqual([expect.objectContaining({ designation: 'F25W', displayName, delayS: delay })]);
+    expect(motors[0].customDelay).toBe(delay === 7 ? true : undefined);
   } finally { spy.mockRestore(); }
 });
 

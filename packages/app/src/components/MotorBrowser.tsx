@@ -15,7 +15,7 @@ import {
 import type { MotorSpec } from '@online-openrocket/engine';
 import {
   MOTOR_DB, MOTOR_DB_DATE, classLabel, classesFittingMount,
-  displayDesignation, displayMotorManufacturer, filterMotors, hasMassData, impulseClassesForMount, isAvailable,
+  displayDesignation, displayMotorManufacturer, filterMotors, fixedDelayChoices, hasMassData, impulseClassesForMount, isAvailable,
   manufacturersForMount, propellantsForMount, rangesForMount,
   sortMotors, type CatalogueChange, type MotorDbEntry, type MotorSortKey,
 } from '../services/motorDb.js';
@@ -23,8 +23,9 @@ import {
   deleteExMotor, exLibraryBackupNote, exToDbEntry, loadExMotors,
 } from '../services/exMotors.js';
 import {
-  bundledFiles, defaultDelay, delayOptions, headerMasses, knownNoPublishedCurve, pickSampleFile,
+  bundledFiles, defaultDelay, headerMasses, knownNoPublishedCurve, pickSampleFile,
 } from '../services/thrustcurve.js';
+import { adjustableDelayRange, delayConstraint, policyDelayOptions } from '../services/motorDelayPolicy.js';
 import { loadMotorForMount } from '../services/motorLoad.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { motorBoreLimitMm } from '../services/assumedBore.js';
@@ -157,7 +158,7 @@ const SORTABLE: { key: MotorSortKey; label: string }[] = [
  * seconds only when the motor lists it.
  */
 function delayOffered(motor: MotorDbEntry, delay: number | 'auto' | 'custom'): boolean {
-  return typeof delay !== 'number' || delay === Infinity || delayOptions(motor).includes(delay);
+  return typeof delay !== 'number' || delay === Infinity || policyDelayOptions(motor).includes(delay);
 }
 
 /** The impulse-class ramp, A (coldest) to O (hottest), as brand tokens. */
@@ -638,13 +639,8 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
     const superseded = () => ctrl.signal.aborted || loadChoice.current.picked !== picked
       || loadChoice.current.delay !== delay || loadChoice.current.customDelay !== customDelay;
     try {
-      const opts = delayOptions(picked);
-      // "auto" flies a provisional delay; each launch then re-runs with the
-      // simulated optimum rounded to the nearest whole second. "custom" is
-      // the drill-your-own value (delays get drilled to any whole second in
-      // the real world, whatever the manufacturer prescribes).
-      const finite = opts.filter((d) => Number.isFinite(d));
-      const chosen = delay === 'auto' ? finite[finite.length - 1] ?? (opts.includes(Infinity) ? Infinity : 0)
+      // Auto starts at the default and resolves its final setting on Launch.
+      const chosen = delay === 'auto' ? defaultDelay(picked) ?? 0
         : delay === 'custom' ? customDelay
         : delay;
       const loaded = await loadMotorForMount(picked, chosen, { units: prefs.units, signal: ctrl.signal, autoDelay: delay === 'auto' });
@@ -687,6 +683,8 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
   // selected in the search box or the table and dragged past the card's edge
   // keeps it open (audit 2026-09-22).
   const backdrop = useBackdropClose(close);
+  const soldChoices = picked ? fixedDelayChoices(picked) : [];
+  const adjustableRange = picked ? adjustableDelayRange(delayConstraint(picked)) : undefined;
 
   return (
     <div className="prefs-overlay" role="presentation" {...backdrop}>
@@ -1105,16 +1103,18 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                       remove the ejection charge from any motor, not just ones
                       sold with a factory "P" option. */}
                   {(() => {
-                    const opts = delayOptions(picked);
-                    return (opts.includes(Infinity) ? opts : [...opts, Infinity]).map((d) => (
+                    const opts = policyDelayOptions(picked);
+                    return (opts.includes(Infinity) ? opts : [...opts, Infinity]).map(d => (
                       <option key={d} value={d}>
-                        {Number.isFinite(d) ? `${d}s` : 'Plugged — no ejection charge'}
+                        {soldChoices.find(choice => choice.delay === d)?.label
+                          ?? (Number.isFinite(d) ? `${d}s` : soldChoices.length ? 'Custom (plugged)' : 'Plugged — no ejection charge')}
                       </option>
                     ));
                   })()}
-                  <option value="custom">Custom (drilled)…</option>
+                  <option value="custom">{soldChoices.length ? 'Custom (simulation)…' : 'Custom (drilled)…'}</option>
                 </select>
               </label>
+              {adjustableRange && <span className="motor-db-meta">{adjustableRange}</span>}
               {delay === 'custom' && (
                 <span className="inline-numfield" style={{ width: 70 }}>
                   <NumField value={customDelay} step={1} max={60} clampToMax ariaLabel="Custom delay (s)"

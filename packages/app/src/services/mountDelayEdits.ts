@@ -1,6 +1,7 @@
 import type { MountMotor } from '../model/design.js';
 import { motorLabel } from './motorDb.js';
-import { labelCatalogue, motorLabelEntry } from './motorLabels.js';
+import { delayConstraint, policyDelayOptions } from './motorDelayPolicy.js';
+import { labelCatalogue, mountedDelayEntry } from './motorLabels.js';
 
 /**
  * WHAT THE MOTOR CARD'S DELAY CONTROLS DO TO A MOUNT'S MOTOR — the typed
@@ -15,12 +16,11 @@ import { labelCatalogue, motorLabelEntry } from './motorLabels.js';
 // copy could drift (audit 2026-10-11, S7b-3).
 
 /**
- * A delay typed into the card. It overrides Auto — real motors get drilled to
- * whatever whole second the flyer wants.
+ * A delay chosen or typed into the card. It overrides Auto.
  */
 export function withDelay(mm: MountMotor, delay: number): MountMotor {
   const catalogue = labelCatalogue();
-  const label = motorLabel(motorLabelEntry(mm, catalogue), delay, {}, catalogue);
+  const label = motorLabel(mountedDelayEntry(mm, catalogue), delay, {}, catalogue);
   return {
     ...mm,
     spec: { ...mm.spec, ejectionDelay: delay },
@@ -37,7 +37,9 @@ export function withDelay(mm: MountMotor, delay: number): MountMotor {
  * Either way the delay is now a fixed one, so Auto goes off.
  */
 export function withPlugged(mm: MountMotor, plugged: boolean): MountMotor {
-  const finite = (mm.meta.availableDelays ?? []).filter((d) => Number.isFinite(d));
+  const entry = mountedDelayEntry(mm);
+  const finite = (delayConstraint(entry)?.kind === 'fixed' ? policyDelayOptions(entry) : mm.meta.availableDelays ?? [])
+    .filter(Number.isFinite);
   return withDelay(mm, plugged ? Infinity : finite[finite.length - 1] ?? 6);
 }
 
@@ -47,7 +49,7 @@ export function withPlugged(mm: MountMotor, plugged: boolean): MountMotor {
  */
 export function withAuto(mm: MountMotor, auto: boolean): MountMotor {
   const catalogue = labelCatalogue();
-  const label = motorLabel(motorLabelEntry(mm, catalogue),
+  const label = motorLabel(mountedDelayEntry(mm, catalogue),
     mm.spec.ejectionDelay, { autoDelay: auto }, catalogue);
   return {
     ...mm,

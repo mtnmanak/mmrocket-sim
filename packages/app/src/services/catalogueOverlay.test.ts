@@ -1189,11 +1189,11 @@ it.each(['restore', 'set', 'discard'] as const)('ignores another tab stored over
   const spec = { designation: before.designation, ejectionDelay: 9, masses: [0.1], length: 0.1 } as MotorSpec;
   const old = mountMotorFromDb(before, spec, 9, { event: 'automatic', delay: 0 });
   const edited = withDelay(old, 7);
-  expect(edited.label).toBe('F67C (7 s)');
-  expect(motorTooltip(edited, getCatalogue())).toBe('AeroTech F67C, 7 s delay (F67C (7 s))');
+  expect(edited.label).toBe('F67C (Custom simulation, 7 s)');
+  expect(motorTooltip(edited, getCatalogue())).toBe('AeroTech F67C, 7 s delay (F67C (Custom simulation, 7 s))');
   expect(motorTooltip(edited)).toBe(motorTooltip(edited, getCatalogue()));
   expect(withAuto(edited, true).label).toBe('F67C (auto delay)');
-  expect(withPlugged(edited, true).label).toBe('F67C (plugged)');
+  expect(withPlugged(edited, true).label).toBe('F67C (Custom simulation, plugged)');
   old.label = 'F67-9';
   old.meta.label = 'F67-9';
   const restored = restoreMotorLabels({ mount: old });

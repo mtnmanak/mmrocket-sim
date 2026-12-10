@@ -8,7 +8,7 @@ import { FIN_DRAWING_OMISSION_NOTE, hasOversizedFinOutline, kernelFinPoints, ove
 import { finRootChord } from '../tree/finTab.js';
 import { finOutline } from './finTemplate.js';
 import { paperRingDimensions, paperRingOuterRadius } from './paperTemplates.js';
-import { validDelayResolution } from './autoDelaySolver.js';
+import { catalogueDelayAdvice, validDelayResolution } from './autoDelaySolver.js';
 import { guideExitValueSources } from './guideExitValues.js';
 import { formatWarning } from './simWarnings.js';
 import { loadoutBatch, recordedConfiguration, runConfigurationHeading } from './runConfiguration.js';
@@ -184,13 +184,14 @@ export function designPrintHtml(input: DesignPrintInput): string {
         if (unlitMounts.has(m.mountId)) return `${mount}<td>${e(m.motorIdentity)}</td><td>—</td><td>${e(m.mode)}</td><td>Unavailable</td><td>Unavailable</td><td>Did not ignite</td>${anyPublished ? '<td>—</td>' : ''}</tr>`;
         const flown = m.flownDelay === 'plugged' ? 'plugged — no ejection charge' : sec(m.flownDelay);
         const marks = (m.exception === 'plugged-on-charge' ? ' · hypothetical charge (motor sold plugged)' : '')
-          + (m.mode === 'auto' && m.rawOptimum !== null && m.rawOptimum < 0 ? ' · limited by burnout' : '');
+          + (m.mode === 'auto' && m.rawOptimum !== null && m.rawOptimum < 0 ? ' · limited by burnout' : '')
+          + (m.customDelay ? ' · Custom simulation' : '');
         return `${mount}<td>${e(m.motorIdentity)}</td>
 <td>${e(m.branchName === null || m.branchId === null ? 'Unknown' : `${m.branchName} (${m.branchId})`)}</td>
 <td>${e(m.exception ? 'Auto (hypothetical charge)' : m.mode)}</td><td>${e(m.rawOptimum === null ? 'Unavailable' : sec(m.rawOptimum))}</td>
-<td>${e(m.recommendedDelay === null ? 'Unavailable' : sec(m.recommendedDelay))}</td><td>${e(flown + marks)}${m.caution ? note(m.caution, 'caution') : ''}</td>${anyPublished ? `<td>${e(bands[i] ? formatDelayBand(bands[i]) : averages[i] ? formatDelayAverage(averages[i]) : '—')}</td>` : ''}</tr>`;
+<td>${e(catalogueDelayAdvice(m) ?? (m.recommendedDelay === null ? 'Unavailable' : sec(m.recommendedDelay)))}</td><td>${e(flown + marks)}${m.caution ? note(m.caution, 'caution') : ''}</td>${anyPublished ? `<td>${e(bands[i] ? formatDelayBand(bands[i]) : averages[i] ? formatDelayAverage(averages[i]) : '—')}</td>` : ''}</tr>`;
       }).join('');
-      body.push(p('Auto targets each mount’s recovery-free branch apogee, rounded to a whole second.'),
+      body.push(p('Auto targets each mount’s recovery-free branch apogee and applies its motor delay policy.'),
         `<table aria-label="Per-mount ejection delays"><caption>Ejection delays by mount — selected flight</caption>
 <thead><tr><th scope="col">Mount</th><th scope="col">Motor</th><th scope="col">Recorded motor identity</th><th scope="col">Branch</th><th scope="col">Mode</th>
 <th scope="col">Ballistic optimum</th><th scope="col">Recommended</th><th scope="col">Flown delay</th>${anyPublished ? '<th scope="col">Published test delays</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>`);

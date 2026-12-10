@@ -3105,7 +3105,7 @@ describe('the Motor vitals designation and tooltip', () => {
     const edited = peekSession()!;
     expect(edited.savedMark).not.toBe(designFingerprint({ ...snapshot, ...edited }));
     await act(async () => { discardCatalogueOverlay(); });
-    expectDisplay('F67C', 7, 'F67C (7 s)');
+    expectDisplay('F67C', 7, 'F67C (Custom simulation, 7 s)');
     await settle(500);
     expect(peekSession()!.savedMark).toBe(edited.savedMark);
     expect(peekSession()!.savedMark).not.toBe(designFingerprint({ ...snapshot, ...peekSession()! }));
@@ -3187,7 +3187,7 @@ describe('the Motor vitals designation and tooltip', () => {
 
   it.each([
     [9, false, 'F67-9C', '9 s delay', 'F67-9C'],
-    [Infinity, false, 'F67C (plugged)', 'plugged', 'F67C'],
+    [Infinity, false, 'F67C (Custom simulation, plugged)', 'plugged', 'F67C'],
     [9, true, 'F67C (auto delay)', 'automatic delay', 'F67C'],
   ] as const)('restores the full label at %s s, auto %s', async (delay, autoDelay, label, delayText, name) => {
     const tree = defaultTree();

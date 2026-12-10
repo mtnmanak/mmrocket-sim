@@ -1,3 +1,5 @@
+export const AEROTECH_DMS_WITH_SIX_SECOND_MINIMUM: ReadonlySet<string>;
+
 export const AEROTECH_DELAY_POLICY: Readonly<Record<string, {
   kind: 'fixed';
   soldDelays: readonly number[];

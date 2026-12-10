@@ -331,7 +331,7 @@ describe('stored motor designation labels', () => {
     }
   });
 
-  it.each([[9, 'F67-9C'], [2.5, 'F67C (2.5 s)'], [Infinity, 'F67C (plugged)']] as const)('restores catalogue labels in the working set and unnamed configurations at %s s', (delay, expected) => {
+  it.each([[9, 'F67-9C'], [2.5, 'F67C (Custom simulation, 2.5 s)'], [Infinity, 'F67C (Custom simulation, plugged)']] as const)('restores catalogue labels in the working set and unnamed configurations at %s s', (delay, expected) => {
     const entry = MOTOR_DB.find(m => m.designation === 'F67C')!;
     const old = motor('F67C');
     old.label = 'F67-9';
@@ -368,7 +368,7 @@ it('label restoration keeps unresolved ids, resolves exact legacy identities, an
   const unresolved = { ...old, meta: { ...old.meta, motorId: 'missing-id' } };
   const missingEx = { ...old, meta: { ...old.meta, exMotorId: 'ex:missing' } };
   const restored = restoreMotorLabels({ old, unresolved, missingEx });
-  expect(restored['old']!.label).toBe('F67C (5 s)');
+  expect(restored['old']!.label).toBe('F67C (Custom simulation, 5 s)');
   expect(restored['unresolved']).toBe(unresolved);
   expect(restored['missingEx']).toBe(missingEx);
   expect(restoreMotorLabels(restored)).toBe(restored);

@@ -5,6 +5,17 @@ const lms = 'Instructions/Model Rocket LMS Loadable Motor Kit Instructions/';
 const releases = 'Other Docs/Information Releases/';
 const tra = 'Cert Docs/TRA/';
 const dms = 'Instructions/High-Power Single-Use Motor Instructions/DMS 29-54mm Disposable Motor System Instructions.pdf';
+// Adjustable DMS models documented by the 29, 38 and 54 mm DMS Motor Designs
+// drawings and the TRA DMS certification sheets (including F115SN, G80NT and
+// H219T). A positive ThrustCurve adjustment flag is still required.
+export const AEROTECH_DMS_WITH_SIX_SECOND_MINIMUM = new Set([
+  'F115SN', 'G72DM', 'G75M', 'G80NT', 'G80T', 'G125T', 'H115DM', 'H135W', 'H169WS', 'H182R', 'H195NT', 'I205W',
+  'H100W', 'H218T', 'H219T', 'H283ST', 'H550ST', 'I140W', 'I175WS', 'I280DM', 'I500T', 'J270W', 'J425R', 'J435WS',
+  'J250W', 'J450DM', 'J1265ST', 'K400C', 'K455NW', 'K535W', 'K850DM', 'L1000W',
+  // AeroTech also lists an earlier, different single-use H45W.
+  'HP-H45W',
+]);
+
 /**
  * @param {number[]} soldDelays
  * @param {string} source

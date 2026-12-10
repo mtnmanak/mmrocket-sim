@@ -8,7 +8,8 @@ import { getCatalogue, type MotorDbEntry } from './motorDb.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { fetchSpecByDigest, fileMotorIdentity, matchingExMotors, MOTOR_LENGTH_TOLERANCE_MM, mountMotorFromDb, namesOtherMaker, type MotorMatchDeps } from './motorMatch.js';
 import { exToDbEntry, exToMotorSpec, type ExMotor } from './exMotors.js';
-import { defaultDelay, delayOptions } from './thrustcurve.js';
+import { defaultDelay } from './thrustcurve.js';
+import { delayConstraint, policyDelayOptions } from './motorDelayPolicy.js';
 import { findNode, kernelStageIdByNode, motorMounts, mountName } from '../tree/treeModel.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { lookupTable } from './xmlUtil.js';
@@ -180,8 +181,13 @@ export async function applyOpenMotorChoices(
     const previousDelay = old?.meta.autoDelay ? defaultDelay(db) ?? 0 : old?.spec.ejectionDelay ?? ref.delay;
     // The chosen EX motor owns its every-delay list, just as it does on open
     // (audit 2026-10-11, S7a-2). Explicit Auto survives the choice as well.
-    const delayFor = () => ref.rktEveryDelay ? defaultDelay(db) ?? 0
-      : choice.kind === 'ex' || delayOptions(db).includes(previousDelay) ? previousDelay : defaultDelay(db) ?? 0;
+    const delayFor = () => {
+      const fallback = defaultDelay(db) ?? 0;
+      if (ref.rktEveryDelay) return fallback;
+      const customFixed = delayConstraint(db)?.kind === 'fixed'
+        && (previousDelay === Infinity || Number.isFinite(previousDelay) && previousDelay >= 0);
+      return choice.kind === 'ex' || customFixed || policyDelayOptions(db).includes(previousDelay) ? previousDelay : fallback;
+    };
     let delay = delayFor();
     // The file's <digest> goes along: on the motor the file named, it is the
     // curve desktop flew (thrustcurve.ts pickDigestFile); on another, it names
@@ -207,7 +213,8 @@ export async function applyOpenMotorChoices(
     const motor = mountMotorFromDb(db, spec, delay,
       old?.ignition ?? { event: knownIgnitionEvent(ref.ignitionEvent) ?? 'automatic', delay: ref.ignitionDelay ?? 0 },
       { ...identity, ...(choice.kind === 'ex' ? { exMotorId: choice.motor.motorId } : {}),
-        ...(exAuto || (choice.kind === 'catalogue' && defaultDelay(db) === null) ? { autoDelay: true } : {}) });
+        ...(exAuto || (choice.kind === 'catalogue' && (defaultDelay(db) === null
+          || (old?.meta.autoDelay && delayConstraint(db)?.kind === 'fixed'))) ? { autoDelay: true } : {}) });
     // @atestani TRF #162, Eric 2026-10-06: the weighed-set key must still flag a changed loadout.
     const next = { ...old, ...motor };
     delete next.openNote;

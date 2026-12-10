@@ -83,10 +83,11 @@ import { DEFAULT_CONDITIONS, kernelSimOptions } from '../components/LaunchPanel.
 import { applyStageNozzles, defaultTree, engineTree, motorMounts, splitClusterPairsTree, splitClusterTree } from '../tree/treeModel.js';
 import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, type MotorDbEntry } from './motorDb.js';
 import { labelMotor } from './motorLabels.testSupport.js';
+import { delayConstraint } from './motorDelayPolicy.js';
 import * as motorDb from './motorDb.js';
 import { diffCatalogue } from './catalogueOverlay.js';
 import type { NozzleEntry } from './nozzleDb.js';
-import { defaultDelay, delayOptions, fetchMotorSpec } from './thrustcurve.js';
+import { delayOptions, fetchMotorSpec } from './thrustcurve.js';
 import { changedSinceRun, commentLevelsAlign, commentsOf, motorDataKeyOf, motorSetKeyOf, recommendDelay, runMatchesDesign, storedSimCost } from './simReport.js';
 import * as simReport from './simReport.js';
 import { assignedMotorsOf, deriveLaunchInputs, designBuildInputOf, hardwareDeltaKgOf, physicsKeyOf, provenanceKeyOf, type DesignState } from './designDerivation.js';
@@ -96,6 +97,7 @@ import { padMassSetKey } from './configSync.js';
 import { historyMotorLabel } from '../components/SimResults.js';
 import { batchMountDisclosure } from './batchMountDisclosure.js';
 import { batchRingSplits } from './batchRing.js';
+import { batchMyCandidates } from './batchMyMotors.js';
 import { batchLoadoutText } from './batchLoadout.js';
 import { runsToCsv, runsToTable } from './simStore.js';
 import { matchingRecoveryEvents } from './recoveryFlight.js';
@@ -107,7 +109,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { buildFlightDataBundle } from './flightDataBundle.js';
 import type { WeatherSnapshot } from './weatherSnapshot.js';
 import {
-  batchMirrorReason, batchMirrorMembers, batchSplitCombination, mixedComboCount,
+  batchMirrorReason, batchMirrorMembers, batchSplitCombination, expandBatchCandidates, mixedComboCount,
   batchMotorIds, batchMotorNames, batchRowKey, batchSolverFlights, deploysOnEjectionCharge, listsNoDelay,
   provisionalDelay, runBatchSweep, type BatchMountOption, type BatchRow, type BatchSweepDeps, type BatchSweepInput,
 } from './batchSweep.js';
@@ -1398,52 +1400,23 @@ it('the shipped engine deploys at the switched altitude or delayed charge', () =
   }
 });
 
-describe('provisionalDelay — what a candidate flies before any optimum is known', () => {
-  it('is the longest prescribed delay in either mode', () => {
-    for (const auto of [false, true]) {
-      expect(provisionalDelay(entry('a', 'X', 'A', '3,5,7'), auto)).toBe(7);
-      expect(provisionalDelay(entry('a', 'X', 'A', '6,10,P'), auto)).toBe(10);
-      // No listed delay (delayOptions → [] since the row-363 fix): the first
-      // flight is at 0 in both modes, and flyLegs then re-flies it at the
-      // optimum — the browser's "Auto (optimal)" default for such a motor.
-      expect(provisionalDelay(entry('a', 'X', 'A', ''), auto)).toBe(0);
-      expect(listsNoDelay(entry('a', 'X', 'A', ''))).toBe(true);
-      expect(listsNoDelay(entry('a', 'X', 'A', '6,10,P'))).toBe(false);
-      expect(listsNoDelay(entry('a', 'X', 'A', 'P'))).toBe(false);
-    }
+describe('provisionalDelay', () => {
+  it('keeps the browser defaults for unknown motors', () => {
+    const picks = [
+      [entry('listed', 'X', 'A', '3,5,7'), 7],
+      [entry('with-plugged', 'X', 'A', '6,10,P'), 10],
+      [entry('plugged', 'X', 'A', 'P'), Infinity],
+      [entry('unlisted', 'X', 'A', ''), 0],
+    ] as const;
+    for (const [motor, expected] of picks) expect(provisionalDelay(motor)).toBe(expected);
+    expect(picks.map(([motor]) => listsNoDelay(motor))).toEqual([false, false, false, true]);
   });
 
-  it('J1 keeps a plugged-only motor provisional plugged in both delay modes, as the browser saves it', () => {
-    // The audit's case: unticked, `?? 0` flew this with a charge at burnout.
-    expect(provisionalDelay(entry('a', 'X', 'A', 'P'), false)).toBe(Infinity);
-    // Under auto delay 0 is only the FIRST flight, re-flown at the optimum.
-    expect(provisionalDelay(entry('a', 'X', 'A', 'P'), true)).toBe(Infinity);
-  });
-
-  /**
-   * The motor browser is where the design page's first flight comes from, and
-   * the batch has to start from the same one in the same mode (v0.135). Its two
-   * expressions are pinned in its source, then held against every motor in the
-   * shipped catalogue.
-   */
-  it("matches the motor browser's first flight in both modes, for every motor in the shipped catalogue", () => {
-    const browser = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../components/MotorBrowser.tsx'), 'utf8');
-    // Its default pick (defaultDelay, or "Auto (optimal)" for a motor that
-    // lists no delay), and what its auto load flies before App re-flies at the optimum.
-    expect(browser).toContain("if (picked) setDelay(defaultDelay(picked) ?? 'auto');");
-    expect(browser).toContain("const chosen = delay === 'auto' ? finite[finite.length - 1] ?? (opts.includes(Infinity) ? Infinity : 0)");
-    let pluggedOnly = 0;
-    for (const m of MOTOR_DB) {
-      const opts = delayOptions(m);
-      const finite = opts.filter((d) => Number.isFinite(d));
-      if (finite.length === 0 && opts.includes(Infinity)) pluggedOnly++;
-      // Unticked, the browser starts from defaultDelay; a null default is its
-      // "Auto" pick, whose first flight is the auto load's.
-      const pick = defaultDelay(m);
-      expect(provisionalDelay(m, false), m.designation).toBe(pick ?? (finite[finite.length - 1] ?? 0));
-      expect(provisionalDelay(m, true), m.designation).toBe(finite[finite.length - 1] ?? (opts.includes(Infinity) ? Infinity : 0));
-    }
-    expect(pluggedOnly).toBeGreaterThan(100);
+  it('starts an adjustable motor at the shipped setting and fixed variants at their own setting', () => {
+    const adjustable = { ...entry('shipped', 'Fixture', 'E20-8A', '6,8,10'), delayAdjustable: true };
+    expect(provisionalDelay(adjustable)).toBe(8);
+    const fixed = { ...entry('variants', 'AeroTech', 'F25W', '4,6,7,9'), delayAdjustable: false };
+    expect(expandBatchCandidates([fixed]).map(provisionalDelay)).toEqual([4, 6, 9]);
   });
 });
 
@@ -1488,13 +1461,64 @@ describe('batchMotorNames and batchRowKey — rows that can be told apart', () =
   });
 });
 
-it('names the sold F25 variant from the delay flown in a Batch row and its loadout', async () => {
-  const candidate = entry('fixture-f25', 'AeroTech', 'F25W', '4,6,7,9');
-  const { rows } = await sweep(input(rocket(), { candidates: [candidate], autoDelay: false }),
-    { fetchSpec: fetchFrom({ [candidate.motorId]: curve('F25W') }), nozzleFor: nozzles({}) });
-  expect(rows[0]).toMatchObject({ label: 'AeroTech F25-9W', run: { motor: 'F25W', motorDesignation: 'F25W',
-    motorDisplayName: 'F25-9W', delayS: 9, batchMounts: [expect.objectContaining({ motor: 'F25-9W' })] } });
-});
+it.each([false, true])('flies all F25 variants and their mixed layouts with Auto=%s', async autoDelay => {
+  const candidate = { ...entry('fixture-f25', 'AeroTech', 'F25W', '4,6,7,9'), delayAdjustable: false };
+  const tree = clusterRocket('4-ring', 'apogee');
+  const split = splitClusterTree(tree, 'mount')!;
+  const groups = [batchSplitCombination(split, { canIgnite: () => true })];
+  const data = input(tree, { candidates: [candidate], autoDelay, splits: [split], model: 'eb' });
+  const released = OrkRocket.prototype.simulate;
+  const installed = new WeakMap<OrkRocket, Map<string, number>>();
+  const setMotor = OrkRocket.prototype.setMotorById;
+  vi.spyOn(OrkRocket.prototype, 'setMotorById').mockImplementation(function (this: OrkRocket, id, spec) {
+    const state = installed.get(this) ?? new Map<string, number>();
+    installed.set(this, state.set(id, spec.ejectionDelay));
+    return setMotor.call(this, id, spec);
+  });
+  const flights: number[][] = [];
+  let probes = 0;
+  vi.spyOn(OrkRocket.prototype, 'simulate').mockImplementation(function (this: OrkRocket, options) {
+    const current = installed.get(this);
+    if (!current) return released.call(this, options);
+    if (options?.delayProbe) {
+      probes++;
+      const p = probeFlight([...current.keys()], 7.2);
+      for (const event of p.delayProbe!.branches[0]!.events) if (event.type === 'BURNOUT') event.time = 2;
+      return p;
+    }
+    flights.push([...current.values()]);
+    return released.call(this, options);
+  });
+  const onProgress = vi.fn();
+  const fetchSpec = vi.fn(fetchFrom({ [candidate.motorId]: curve('F25W') }));
+  const { rows } = await runBatchSweep(data, { signal: new AbortController().signal, onProgress },
+    { fetchSpec, nozzleFor: nozzles({}), yieldToUi: noYield });
+  expect(rows.map(r => r.error)).toEqual(Array(6).fill(undefined));
+  expect(rows.filter(r => !r.combo).map(r => [r.label, r.run?.delayS, r.run?.batchMounts?.[0]?.motor])).toEqual([
+    ['AeroTech F25-4W', 4, 'F25-4W'], ['AeroTech F25-6W', 6, 'F25-6W'], ['AeroTech F25-9W', 9, 'F25-9W'],
+  ]);
+  expect(rows.filter(r => !r.combo && r.bestSoldDelayMounts?.length).map(r => r.run?.delayS)).toEqual(autoDelay ? [6] : []);
+  expect(flights).toEqual([[4], [6], [9], [4, 6], [4, 9], [6, 9]]);
+  expect(rows.filter(r => r.combo).map(r => r.label)).toEqual([
+    expect.stringMatching(/F25-4W.*F25-6W/), expect.stringMatching(/F25-4W.*F25-9W/), expect.stringMatching(/F25-6W.*F25-9W/),
+  ]);
+  const estimate = batchFlightCount(expandBatchCandidates(data.candidates).length, groups);
+  expect(rows).toHaveLength(estimate);
+  expect(onProgress.mock.calls.map(([p]) => p.total)).toEqual(Array(estimate).fill(estimate));
+  expect(onProgress.mock.calls[1]?.[0]?.current).toBe('AeroTech F25-6W');
+  expect(new Set(rows.map(r => r.key)).size).toBe(estimate);
+  expect(fetchSpec).toHaveBeenCalledTimes(1);
+  expect(probes).toBe(batchSolverFlights({ candidates: data.candidates, groups, autoDelay, deploysOnCharge: false, othersAuto: false }));
+}, 60_000);
+
+it.each([false, true])('flies narrow My motors or all legacy F25 variants (legacy=%s)', async legacy => {
+  const motor = { ...entry('owned-f25', 'AeroTech', 'F25W', '4,6,7,9'), delayAdjustable: false };
+  const owned = legacy ? [motor.motorId] : [{ motorId: motor.motorId, delay: 6 }];
+  const { candidates } = batchMyCandidates(owned, [motor], [MOUNT], INITIAL_UNITS);
+  const { rows } = await sweep(input(rocket(), { candidates, autoDelay: false }),
+    { fetchSpec: fetchFrom({ [motor.motorId]: curve('F25W') }), nozzleFor: nozzles({}) });
+  expect(rows.map(r => r.run?.delayS)).toEqual(legacy ? [4, 6, 9] : [6]);
+}, 60_000);
 
 describe('the sweep, flown on the real kernel', () => {
   /**
@@ -2807,7 +2831,7 @@ describe('152 identical-tube mirror reduction', () => {
       });
     }
     const candidates = MOTOR_DB.filter(m => m.diameter === 24 && m.length <= 200
-      && delayOptions(m).some(Number.isFinite)).slice(0, 3);
+      && !delayConstraint(m) && delayOptions(m).some(Number.isFinite)).slice(0, 3);
     const deps = { fetchSpec: fetchFrom(Object.fromEntries(candidates.map((m, i) => [m.motorId,
       { ...curve(m.designation, 1 + i / 10), diameter: m.diameter / 1000, length: m.length / 1000,
         ...(process.env['B152_FOUR_MASS'] === '1' ? { masses: curve(m.designation).masses.map(mass => mass * (1 + i / 10)) } : {}),
@@ -2914,7 +2938,7 @@ describe('152 identical-tube mirror reduction', () => {
     '152 replaces loaded ring delays with candidate policy: %j', async ({ n, autoDelay }) => {
     const s = setup(n), ring = batchRingSplits(s.tree, s.mounts);
     const candidates = MOTOR_DB.filter(m => m.diameter === 24 && m.length <= 200
-      && delayOptions(m).some(Number.isFinite)).slice(0, 2);
+      && !delayConstraint(m) && delayOptions(m).some(Number.isFinite)).slice(0, 2);
     expect(candidates).toHaveLength(2);
     const assignedMountMotors = Object.fromEntries(s.targetMountIds.map((id, i) => [id, {
       spec: { ...curve(i % 2 ? 'Loaded B' : 'Loaded A'), ejectionDelay: i % 2 ? 7 : 5 },
@@ -2937,7 +2961,7 @@ describe('152 identical-tube mirror reduction', () => {
     for (const [, mm] of assigned) {
       const candidate = candidates.find(m => m.motorId === mm.meta.motorId)!;
       expect(candidate).toBeDefined();
-      expect(mm.spec.ejectionDelay).toBe(provisionalDelay(candidate, autoDelay));
+      expect(mm.spec.ejectionDelay).toBe(provisionalDelay(candidate));
       expect(mm.meta.autoDelay).toBe(autoDelay);
     }
   }, 60_000);
@@ -2989,7 +3013,7 @@ describe('152 identical-tube mirror reduction', () => {
     'flies only representatives and records every skipped loadout: %j', async ({ n, wind, tilt, model }) => {
     const s = setup(n), ring = batchRingSplits(s.tree, s.mounts);
     const candidates = MOTOR_DB.filter(m => m.diameter === 24 && m.length <= 200
-      && delayOptions(m).some(Number.isFinite)).slice(0, 3);
+      && !delayConstraint(m) && delayOptions(m).some(Number.isFinite)).slice(0, 3);
     expect(candidates).toHaveLength(3);
     const names = batchMotorNames(candidates);
     const inp = input(s.tree, { ...s, candidates, autoDelay: false, includeSingles: false, model,

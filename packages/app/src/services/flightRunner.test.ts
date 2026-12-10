@@ -10,6 +10,8 @@ import { defaultTree, engineTree, flownRecoveryDevices, motorMounts } from '../t
 import {
   applyAssignedMotors, flyLaunch, reflyRun, writeMountMotor, type FlightHandle, type LaunchInput,
 } from './flightRunner.js';
+import { labelMotor } from './motorLabels.testSupport.js';
+import { autoDelayCardText } from '../components/MountDelayReport.js';
 import { findDbMotor } from './motorDb.js';
 import { mountMotorFromDb } from './motorMatch.js';
 import { fetchMotorSpec } from './thrustcurve.js';
@@ -692,4 +694,45 @@ describe('R7 historical Batch refly', () => {
     expect(() => reflyRun(handle, { ...input, motorIdentityVerified: false })).toThrow('no longer match');
     expect(calls.some(c => c[0] === 'simulate')).toBe(false);
   });
+});
+
+it.each([
+  ['F25W', '4,6,7,9', false, 5.2, 6, 'Optimum 5.2 s; nearest delay sold: 6 s (F25-6W)'],
+  ['HP-H182R', '6,8,10,12,14', true, 3, 6, '6 s (clamped to the minimum delay)'],
+  ['HP-H182R', '6,8,10,12,14', true, 20, 14, '14 s (clamped to the shipped delay)'],
+] as const)('Launch applies %s delay policy to the actual flight at optimum %s', async (designation, delays, delayAdjustable, optimum, flown, advice) => {
+  const row = { ...labelMotor(designation, 'AeroTech', 'new-policy-fixture'), diameter: 29, delays, delayAdjustable };
+  const motor = mountMotorFromDb(row, { ...SPEC, designation, ejectionDelay: 9 }, 9, { event: 'launch', delay: 0 }, { autoDelay: true });
+  const { handle, calls } = recordingHandle({ optimumDelay: optimum });
+  const launch = await flyLaunch(handle, { ...staged(false), assigned: [['sustainer', motor]], yieldToUi: async () => {} });
+  expect(launch.flownDelayS).toBe(flown);
+  const final = calls.slice(0, calls.findLastIndex(c => c[0] === 'simulate'));
+  expect(final.filter(c => c[0] === 'motor').at(-1)).toEqual(['motor', 'sustainer', flown]);
+  expect(launch.delayResolution.mounts[0]!.rawOptimum).toBeCloseTo(optimum, 12);
+  expect(autoDelayCardText(launch.delayResolution.mounts[0], true)).toContain(advice);
+});
+
+it('reloads and replays a legacy Auto record at 7 s after the F25 policy becomes known', () => {
+  const row = { ...labelMotor('F25W', 'AeroTech', 'legacy-fixture'), delays: '4,6,7,9', delayAdjustable: false };
+  const motor = mountMotorFromDb(row, { ...SPEC, designation: row.designation, ejectionDelay: 9 }, 9,
+    { event: 'launch', delay: 0 }, { autoDelay: true });
+  const assigned: [string, MountMotor][] = [['sustainer', motor]];
+  const record = { policy: 'carrier-ballistic-v1', probes: 2, elapsedMs: 1, mounts: [{
+    mountId: 'sustainer', mountName: 'Mount', motorIdentity: row.motorId, mode: 'auto', status: 'resolved',
+    rawOptimum: 7.1, recommendedDelay: 7, flownDelay: 7, burnoutTime: 2, apogeeTime: 9.1,
+    branchId: 'carrier', branchName: 'Core',
+  }] } as const;
+  localStorage.clear();
+  addRun({ id: 'v1-f25-test', delayS: 7, delayResolution: structuredClone(record) } as unknown as SimRun);
+  try {
+    const saved = loadRuns().find(r => r.id === 'v1-f25-test')!;
+    expect(saved.delayResolution?.policy).toBe('carrier-ballistic-v1');
+    const { handle, calls } = recordingHandle();
+    reflyRun(handle, { assigned, hardware: undefined, primaryMountId: 'sustainer', delayS: saved.delayS,
+      delayResolution: saved.delayResolution, simOptions: {}, fly: { kbf: false, supersonic: false },
+      restore: { kbf: false, supersonic: false } });
+    expect(calls.slice(0, calls.findIndex(c => c[0] === 'simulate')).filter(c => c[0] === 'motor').at(-1))
+      .toEqual(['motor', 'sustainer', 7]);
+    expect(calls.filter(c => c[0] === 'simulate')).toHaveLength(1);
+  } finally { localStorage.clear(); }
 });

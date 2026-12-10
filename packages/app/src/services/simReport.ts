@@ -13,7 +13,9 @@ import { numOrNull, num } from '../tree/nodeNum.js';
 import { MACH_AUTO_THRESHOLD } from './machProbe.js';
 import { storedWarnings } from './storedWarnings.js';
 import { APP_HYBRID_BAND, validHybridBand, type AeroProvenance } from './aeroProvenance.js';
-import { delayMountsOf, resolutionMatchesPolicy, validDelayResolution, type DelayMount, type DelayResolution } from './autoDelaySolver.js';
+import { recommendedMotorDelay } from './motorDelayPolicy.js';
+import { mountedDelayEntry } from './motorLabels.js';
+import { delayMountsOf, delayRecommendation, resolutionMatchesPolicy, validDelayResolution, type DelayMount, type DelayResolution } from './autoDelaySolver.js';
 import { installedMounts } from './flightRunner.js';
 import { railProfileFromFlight, type RailProfile } from './railNeeded.js';
 import { profileSurface, type WindProfileConditions } from './windProfile.js';
@@ -58,6 +60,8 @@ export interface BatchMountRecord {
 
 /** App-side metadata about the loaded motor (engine's MotorSpec has no mfr). */
 export interface MotorMeta {
+  /** Catalogue evidence captured when this curve was loaded. */
+  delayPolicyMotor?: import('./motorDelayPolicy.js').DelayPolicyMotor;
   label: string;
   manufacturer?: string;
   /** Delays the motor is actually sold/drilled with (s). */
@@ -1858,14 +1862,11 @@ function boosterRecoveryMass(events: FlightEvent[], series: FlightSeries): numbe
 
 /**
  * Recommended delay = the optimum rounded to the nearest WHOLE second.
- * Real-world rule (the owner's): whatever the manufacturer prescribes, flyers
- * drill the delay to the whole second they want — so an optimal 12.7 s
- * recommends 13 s even if the prescribed list is 0/6/8/10/14. The
- * prescribed list stays informational only.
+ * Legacy scalar advice for flights without catalogue delay-policy evidence.
  */
 export function recommendDelay(optimum: number | null): number | null {
   if (optimum === null || !Number.isFinite(optimum)) return null;
-  return Math.max(0, Math.round(optimum));
+  return recommendedMotorDelay(optimum);
 }
 
 /**
@@ -2623,20 +2624,23 @@ export function buildSimRun(input: {
     const optimum = summary.optimumDelay! + lastBurnout - own[0]!;
     return Number.isFinite(optimum) && optimum >= 0 ? optimum : null;
   };
-  const optimumDelayS = primaryDelay?.mode === 'auto' ? primaryDelay.rawOptimum
+  const optimumDelayS = primaryDelay?.rawOptimum != null ? primaryDelay.rawOptimum
     : !onMainCarrier(input.primaryMountId ?? '') ? null
     : input.delayResolution ? fixedOptimum(input.primaryMountId ?? '') : summary.optimumDelay ?? null;
-  const recommendedDelayS = recommendDelay(optimumDelayS);
   // Fixed delays are flown unchanged; attach only advice established for this
   // mount on the main carrier. Detached or ambiguous burnouts stay unavailable.
   const delayResolution = input.delayResolution ? {
     ...input.delayResolution,
     mounts: input.delayResolution.mounts.map(m => {
-      if (m.mode === 'auto') return m;
+      if (m.mode === 'auto' || m.rawOptimum !== null) return m;
       const rawOptimum = fixedOptimum(m.mountId);
-      return { ...m, rawOptimum, recommendedDelay: recommendDelay(rawOptimum) };
+      const assigned = m.constraint ? input.advisoryMotors?.find(([id]) => id === m.mountId)?.[1] : undefined;
+      const entry = assigned ? mountedDelayEntry(assigned) : meta?.delayPolicyMotor;
+      return { ...m, rawOptimum, ...delayRecommendation(rawOptimum, m.constraint, entry) };
     }),
   } : undefined;
+  const recommendedDelayS = delayResolution?.mounts.find(m => m.mountId === input.primaryMountId)?.recommendedDelay
+    ?? recommendDelay(optimumDelayS);
 
   // Landing drift + peak roll rate come from the symbol-keyed series (Pl /
   // θl / dΦ) — null on an engine artifact that predates that export.

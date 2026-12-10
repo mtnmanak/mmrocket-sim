@@ -3,6 +3,7 @@ import { getExMotor, type ExMotor } from './exMotors.js';
 import { applyOverlay, displayMotorManufacturer, getCatalogue, isCatalogueOverlayInitialized, isHighPower, flownMotorLabel, legacyMotorLabel, motorLabel, withoutLabelDelay } from './motorDb.js';
 import { loadStoredOverlay } from './catalogueOverlay.js';
 import { fileImpulseNs, type RepairedMotorSpec } from './thrustcurve.js';
+import type { DelayPolicyMotor } from './motorDelayPolicy.js';
 import { noteText } from './noteField.js';
 
 let startupCatalogue: { base: ReturnType<typeof getCatalogue>; overlay: string; motors: ReturnType<typeof getCatalogue> } | undefined;
@@ -44,6 +45,19 @@ export function motorLabelEntry(mm: Pick<MountMotor, 'spec' | 'meta'>, catalogue
   return resolvedMotorEntry(mm, catalogue)
     ?? { designation: mm.spec.designation, manufacturerAbbrev: mm.meta.manufacturer,
       motorId: mm.meta.exMotorId ?? mm.meta.motorId };
+}
+
+/** Prefer the live row, with the loaded catalogue facts available offline. */
+export function mountedDelayEntry(mm: Pick<MountMotor, 'spec' | 'meta'>, catalogue = labelCatalogue()): DelayPolicyMotor {
+  const live = resolvedMotorEntry(mm, catalogue);
+  const stored = mm.meta.delayPolicyMotor;
+  if (!live && stored && stored.designation === mm.spec.designation && stored.motorId === mm.meta.motorId
+    && stored.manufacturerAbbrev === mm.meta.manufacturer
+    && (stored.delays === undefined || typeof stored.delays === 'string')
+    && (stored.type === undefined || typeof stored.type === 'string')
+    && (stored.diameter === undefined || Number.isFinite(stored.diameter))) return stored;
+  return live ?? { designation: mm.spec.designation, manufacturerAbbrev: mm.meta.manufacturer,
+    motorId: mm.meta.exMotorId ?? mm.meta.motorId, type: mm.meta.type };
 }
 
 /** One frozen loadout uses bare names unless different identities would collide.

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import type { MountMotor } from '../model/design.js';
 import { withAuto, withDelay, withPlugged } from '../services/mountDelayEdits.js';
+import { labelMotor } from '../services/motorLabels.testSupport.js';
 import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, diameterClass, displayDesignation, displayMotorManufacturer, fitsMount, hasMassData, impulseLetter, isAvailable, sortMotors, type MotorDbEntry } from '../services/motorDb.js';
 import { exportOrk, importOrk } from '../services/orkFile.js';
 import { resetThrustcurveBackoffForTests } from '../services/thrustcurveTraffic.js';
@@ -1969,7 +1970,7 @@ describe('the "only motors that fit" tooltip', () => {
 
 describe('MotorBrowser designation labels', () => {
   it.each([
-    ['F67C', 'F67-9C', 'F67C (8 s)', 'F67C (plugged)'],
+    ['F67C', 'F67-9C', 'F67C (Custom simulation, 8 s)', 'F67C (Custom simulation, plugged)'],
     ['F67W', 'F67W-9', 'F67W-8', 'F67W-P'],
   ] as const)('loads %s with its propellant letter and selected delay', async (designation, selected, manual, noCharge) => {
     const fetch = forbidNetwork();
@@ -1997,4 +1998,24 @@ describe('MotorBrowser designation labels', () => {
     expect([edited.meta.label, auto.meta.label, plugged.meta.label])
       .toEqual([edited.label, auto.label, plugged.label]);
   });
+});
+
+it('lists fixed F25 variants by purchase name and leaves a Custom simulation choice', async () => {
+  const row = { ...labelMotor('F25W', 'AeroTech', 'picker-f25'), delays: '4,6,7,9', delayAdjustable: false };
+  setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: '', liveCount: 1,
+    added: [row], changed: [], removed: MOTOR_DB.filter(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === row.designation).map(m => m.motorId), rejected: [] });
+  const h = openBrowser({ mountDiameterMm: 29 });
+  onTestFinished(() => closeBrowser(h));
+  search(h, 'F25W');
+  await settle(100);
+  click(rowFor(h, 'AeroTech', 'F25W')!);
+  expect(Array.from(delaySelect(h)!.options, option => [option.value, option.textContent?.trim()])).toEqual([
+    ['auto', 'Auto (optimal)'], ['4', 'F25-4W'], ['6', 'F25-6W'], ['9', 'F25-9W'],
+    ['Infinity', 'Custom (plugged)'], ['custom', 'Custom (simulation)…'],
+  ]);
+  act(() => {
+    delaySelect(h)!.value = 'custom';
+    delaySelect(h)!.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(h.host.querySelector('input[aria-label="Custom delay (s)"]')).not.toBeNull();
 });

@@ -1,7 +1,7 @@
 import { noteField } from './noteField.js';
 import { usableMotorMasses } from './motorMass.js';
 import { INITIAL_UNITS, fmtSig, noticeEqual, noticeNumber, noticeComparison, type UnitSelection } from '../prefs/units.js';
-import { delayOptions } from './motorDelayPolicy.js';
+import { delayConstraint, delayOptions, policyDelayOptions } from './motorDelayPolicy.js';
 import type { MotorSpec } from '@online-openrocket/engine';
 import { deadline, NetError } from './net.js';
 import { digestMotorFile, hasSingleMotorHeader, motorHeaderMasses } from './motorDigest.js';
@@ -901,7 +901,9 @@ function untilAborted<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
  * delay" sentinel on import (rocksimFile.ts).
  */
 export function defaultDelay(motor: TcMotor): number | null {
-  const opts = delayOptions(motor); // sorted, so the last finite entry IS the longest
+  const constraint = delayConstraint(motor);
+  if (constraint?.kind === 'adjustable') return constraint.shippedDelay;
+  const opts = policyDelayOptions(motor);
   const finite = opts.filter((d) => Number.isFinite(d));
   return finite[finite.length - 1] ?? opts[opts.length - 1] ?? null;
 }

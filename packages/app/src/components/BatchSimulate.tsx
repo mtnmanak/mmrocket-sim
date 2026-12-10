@@ -34,7 +34,7 @@ import {
 import { XLSX_MIME } from '../services/xlsx.js';
 import { TimeStepCaution, type LaunchConditions } from './LaunchPanel.js';
 import {
-  batchMirrorReason, batchMotorNames, batchSolverFlights, batchSplitCombination, deploysOnEjectionCharge, isWeighedCandidate, mixedComboCount, mixedGroupUsesWeighing, runBatchSweep,
+  batchCandidateKey, batchCandidateLabel, batchMirrorReason, batchMotorNames, expandBatchCandidates, batchSolverFlights, batchSplitCombination, deploysOnEjectionCharge, isWeighedCandidate, mixedComboCount, mixedGroupUsesWeighing, runBatchSweep,
   type BatchModel, type BatchMountOption, type BatchRow, type BatchSplit, type BatchWeighed,
 } from '../services/batchSweep.js';
 import { useCatalogue } from './useCatalogue.js';
@@ -53,7 +53,7 @@ import { batchLoadoutText, candidateDelayText, LOADOUT_UNAVAILABLE, SAME_MOTOR_C
 import { knownUnlitIgnition } from '../services/ignitionEvent.js';
 import { noteFlags } from '../services/importNotes.js';
 import { noteText } from '../services/noteField.js';
-import { batchMyCandidates, loadBatchMyMotors, saveBatchMyMotors } from '../services/batchMyMotors.js';
+import { batchMyCandidates, loadBatchMyMotors, ownedBatchMotorId, ownsBatchMotor, saveBatchMyMotors, toggleBatchMotor, type OwnedBatchMotor } from '../services/batchMyMotors.js';
 import { ImpulseBadge } from './MotorBrowser.js';
 import { motorBoreLimitMm } from '../services/assumedBore.js';
 import { handoffFocus } from './useFocusHandoff.js';
@@ -270,7 +270,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const [onlyMyMotors, setOnlyMyMotors] = useState(false);
   const [editMyMotors, setEditMyMotors] = useState(false);
   const [mySearch, setMySearch] = useState('');
-  const setOwned = (ids: string[]) => { setMyMotors(ids); saveBatchMyMotors(ids); };
+  const setOwned = (ids: OwnedBatchMotor[]) => { setMyMotors(ids); saveBatchMyMotors(ids); };
   // Which stages carry a nozzle exit diameter — what the sweep strips, and
   // what the note under the candidates row names. Empty under Classic EB on
   // purpose: neither half of the nozzle (thrust or base drag) is live in the
@@ -391,12 +391,23 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     [targetDiameterMm, criteria.includeOOP, allMotors]);
   const owned = useMemo(() => batchMyCandidates(myMotors, allMotors, targets, prefs.units), [myMotors, allMotors, targets, prefs.units]);
   const motorNames = useMemo(() => batchMotorNames(allMotors), [allMotors]);
-  const editableMotors = useMemo(() => editMyMotors ? filterMotors({ boreMm: targetDiameterMm, manufacturers: new Set(), classes: new Set(),
-    includeOOP: true, text: mySearch }, allMotors) : [], [editMyMotors, targetDiameterMm, mySearch, allMotors]);
+  const inventoryById = useMemo(() => new Map(allMotors.map(m => [m.motorId, m])), [allMotors]);
+  const ownedLabels = useMemo(() => myMotors.map(entry => {
+    const id = ownedBatchMotorId(entry);
+    const motor = inventoryById.get(id);
+    if (!motor) return `${noteText(id)} (unavailable)`;
+    const variants = expandBatchCandidates([motor]);
+    if (typeof entry === 'string') return noteText(motorNames.get(id)!) + (variants[0]?.batchDelay !== undefined ? ' (all sold delays)' : '');
+    const variant = variants.find(m => m.batchDelay === (entry.delay === 'plugged' ? Infinity : entry.delay));
+    return variant ? noteText(batchCandidateLabel(variant, motorNames))
+      : `${noteText(motorNames.get(id)!)} (saved delay unavailable)`;
+  }), [myMotors, inventoryById, motorNames]);
+  const editableMotors = useMemo(() => editMyMotors ? expandBatchCandidates(filterMotors({ boreMm: targetDiameterMm, manufacturers: new Set(), classes: new Set(),
+    includeOOP: true, text: mySearch }, allMotors)) : [], [editMyMotors, targetDiameterMm, mySearch, allMotors]);
   // The candidates, through the maker chips that apply here (batchCandidates).
   const { candidates: normalCandidates, tooLongCount, tooWideCount, appliedMakers } = useMemo(() => {
     const selected = batchCandidates(criteria, { diameterMm: targetDiameterMm, maxMotorLengthM }, allMotors);
-    const candidates = selected.candidates.filter(m => fitsMount(targetDiameterMm, m));
+    const candidates = expandBatchCandidates(selected.candidates.filter(m => fitsMount(targetDiameterMm, m)));
     const broad = batchCandidates(criteria, { diameterMm: mountDiameterMm, maxMotorLengthM }, allMotors);
     return { ...selected, candidates, tooWideCount: broad.candidates.filter(m => !fitsMount(targetDiameterMm, m)).length };
   }, [criteria, mountDiameterMm, targetDiameterMm, maxMotorLengthM, allMotors]);
@@ -404,8 +415,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   // What unticking "include OOP" would leave — the same filters, run again —
   // so the refusal offers it only when it is enough.
   const withoutOOP = useMemo(() => (criteria.includeOOP && !onlyMyMotors
-    ? batchCandidates({ ...criteria, includeOOP: false }, { diameterMm: targetDiameterMm, maxMotorLengthM }, allMotors)
-      .candidates.filter(m => fitsMount(targetDiameterMm, m)).length
+    ? expandBatchCandidates(batchCandidates({ ...criteria, includeOOP: false }, { diameterMm: targetDiameterMm, maxMotorLengthM }, allMotors)
+      .candidates.filter(m => fitsMount(targetDiameterMm, m))).length
     : null), [criteria, onlyMyMotors, targetDiameterMm, maxMotorLengthM, allMotors]);
 
   /**
@@ -685,19 +696,17 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                 onChange={e => setOnlyMyMotors(e.target.checked)} /> Fly only my motors
             </label>
             <button className="file-btn" aria-expanded={editMyMotors} onClick={() => setEditMyMotors(!editMyMotors)}>Edit my motors</button>
-            {!editMyMotors && <span className="motor-db-meta">{myMotors.length} {myMotors.length === 1 ? 'motor' : 'motors'}: {myMotors.slice(0, 5).map(id => {
-              const m = allMotors.find(m => m.motorId === id);
-              return m ? noteText(motorNames.get(m.motorId)!) : `${noteText(id)} (unavailable)`;
-            }).join(', ') || 'none selected'}{myMotors.length > 5 && `, … +${myMotors.length - 5} more`}</span>}
+            {!editMyMotors && <span className="motor-db-meta">{ownedLabels.slice(0, 5).join(', ') || 'No motors selected'}{myMotors.length > 5 && `, … +${myMotors.length - 5} more`}</span>}
           </div>
           {editMyMotors && <div aria-label="My motors" role="group">
             <label>Search my motors <input type="search" value={mySearch} onChange={e => setMySearch(e.target.value)} /></label>
             <button className="file-btn" disabled={running} onClick={() => setOwned([])}>Clear list</button>
             <div style={{ maxHeight: 240, overflowY: 'auto' }}>
-              {editableMotors.map(m => <label key={m.motorId} style={{ display: 'block' }}>
-                <input type="checkbox" checked={myMotors.includes(m.motorId)} disabled={running} style={{ width: 'auto' }}
-                  onChange={() => setOwned(toggle(myMotors, m.motorId))} />
-                {noteText(motorNames.get(m.motorId)!)} · Class {impulseLetter(m)} · {noticeQuantity('motorDimensions', m.diameter / 1000, prefs.units)} × {noticeQuantity('motorDimensions', m.length / 1000, prefs.units)}
+              {editableMotors.map(m => <label key={batchCandidateKey(m)} style={{ display: 'block' }}>
+                <input type="checkbox" checked={ownsBatchMotor(myMotors, m)} disabled={running} style={{ width: 'auto' }}
+                  onChange={() => setOwned(toggleBatchMotor(myMotors, m))} />
+                {noteText(batchCandidateLabel(m, motorNames))}
+                {m.batchDelay !== undefined && myMotors.includes(m.motorId) && ' (all sold delays selected)'} · Class {impulseLetter(m)} · {noticeQuantity('motorDimensions', m.diameter / 1000, prefs.units)} × {noticeQuantity('motorDimensions', m.length / 1000, prefs.units)}
               </label>)}
             </div>
           </div>}
@@ -1138,7 +1147,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                 {/* Keyed on the row's own identity (batchRowKey: configuration
                     plus the motor ids flown), never on its label or its sorted
                     position — see batchRowKey for what each of those broke. */}
-                {table.shown.map(({ key, entry, label, combo, run, exitM, error, failed, optimumForPlugged, weighed: mixedWeighed, mirrors }) => {
+                {table.shown.map(({ key, entry, label, combo, run, exitM, error, failed, optimumForPlugged, weighed: mixedWeighed, mirrors, bestSoldDelayMounts }) => {
                   const hasLoadout = validBatchMounts(run?.batchMounts);
                   const loadoutText = run && (hasLoadout || run.batchMounts === undefined) ? batchLoadoutText(run) : null;
                   // A row recorded without its loadout says so once, below, and never names the sentinel as a flight.
@@ -1166,7 +1175,11 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                         onClick={() => openRun(savedRun)}>Open</button>}
                       {!running && run && !savedRun && <div className="motor-db-meta">Unsaved</div>}
                     </td>
-                    <td>{batchDelayCell(run, optimumForPlugged)}</td>
+                    <td>{batchDelayCell(run, optimumForPlugged)}
+                      {!!bestSoldDelayMounts?.length && <div className="motor-db-meta">
+                        Best sold delay{combo && `: ${bestSoldDelayMounts.map(noteText).join(', ')}`}
+                      </div>}
+                    </td>
                     <td>{run ? fmtSi('altitude', alt, run.maxAltitude) : '—'}</td>
                     <td>{run?.rodExitVelocity != null ? fmtSi('velocity', vel, run.rodExitVelocity) : '—'}</td>
                     <td>{run && !run.importedSummary ? railNeededCell(run.railProfile, railThreshold, len, 'travel') : ''}</td>

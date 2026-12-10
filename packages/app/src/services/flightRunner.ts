@@ -189,6 +189,9 @@ export interface LaunchInput extends AssignedMotors {
   /** Reported flight's series set; full by default. Probes keep their summary default. */
   reportSeries?: 'full' | 'summary';
   mountNames?: Record<string, string>;
+  /** Fixed Batch variants get advice from the probe and keep their assigned delays. */
+  adviseFixedDelays?: ReadonlySet<string>;
+  candidateDelayEntries?: ReadonlyMap<string, import('./motorDelayPolicy.js').DelayPolicyMotor>;
   signal?: AbortSignal;
   yieldToUi?: () => Promise<void>;
   /** The mount whose motor drives the scalar report columns (App's `primaryMountId`). */
@@ -212,7 +215,7 @@ export interface LaunchFlight {
   delayResolution: DelayResolution;
   /** The ONE flight the report is built from. */
   result: FlightResult;
-  /** The ejection delay the primary FLEW — the rounded optimum under auto delay. */
+  /** The ejection delay the primary flew after applying its delay policy. */
   flownDelayS: number;
   /** Whether that flight was on the supersonic model. */
   usedSupersonic: boolean;
@@ -288,7 +291,7 @@ async function flyFromCleanHandle(
   let solverMs = 0;
   for (;;) {
     const delayResolution = await solveAutoDelays({
-      mounts: delayMountsOf(input.assigned, input.mountNames, input.tree), budget,
+      mounts: delayMountsOf(input.assigned, input.mountNames, input.tree, input.adviseFixedDelays, input.candidateDelayEntries), budget,
       signal: input.signal, yieldToUi: input.yieldToUi,
       probe: (delays) => {
         for (const [id, delay] of delays) writeMountDelay(rocket, input, id, delay);

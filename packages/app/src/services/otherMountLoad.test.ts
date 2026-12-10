@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { testMotor } from './autoDelay.testSupport.js';
+import { labelMotor } from './motorLabels.testSupport.js';
+import { mountMotorFromDb } from './motorMatch.js';
 import { otherMountMotor, otherMountPlan, otherMountShape, otherMountStageChanges, otherMountStagesHold,
   restoreOtherMounts, restoreOtherMountStages } from './otherMountLoad.js';
 import { fitsMount } from './motorDb.js';
@@ -227,4 +229,13 @@ it('round 4 restores raw stage reconciliation fields without reverting children 
     children: current.components[0]!.children });
   expect(restored.components[1]).toBe(current.components[1]);
   expect(otherMountStagesHold({ ...after, components: [] }, changes)).toBe(false);
+});
+
+it('keeps a fixed-family inherited non-sold setting as a Custom simulation', () => {
+  const row = { ...labelMotor('F25W', 'AeroTech', 'peer-f25'), delays: '4,6,7,9', delayAdjustable: false };
+  const deck = testMotor(false, 6);
+  const fresh = mountMotorFromDb(row, { ...deck.spec, designation: 'F25W' }, 6, deck.ignition);
+  const loaded = otherMountMotor(fresh, testMotor(false, 7));
+  expect(loaded).toMatchObject({ label: 'F25W (Custom simulation, 7 s)', spec: { ejectionDelay: 7 }, meta: { autoDelay: false } });
+  expect(otherMountMotor(fresh, testMotor(false, 4))).toMatchObject({ label: 'F25-4W', spec: { ejectionDelay: 4 } });
 });

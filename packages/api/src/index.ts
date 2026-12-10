@@ -116,6 +116,7 @@ function summary(out: TimedSimulateFileResult) {
           ?? motor.spec.designation),
         manufacturer: displayEcho(motor.meta.manufacturer ?? ''),
         count: mountMotorCount(state.tree, mount.mountId), delayS: mount.flownDelay,
+        ...(mount.customDelay ? { customDelay: true } : {}),
       }];
     }),
     warnings,

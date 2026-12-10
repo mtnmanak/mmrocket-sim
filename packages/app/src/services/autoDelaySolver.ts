@@ -5,8 +5,12 @@ import type { MountMotor } from '../model/design.js';
 import { motorIdentity } from './hardwareMass.js';
 import { knownUnlitIgnition } from './ignitionEvent.js';
 import { hasIgnitionSourceStage } from '../tree/treeModel.js';
+import { delayConstraint, delayPolicy, recommendedMotorDelay, type DelayConstraint, type DelayPolicyMotor } from './motorDelayPolicy.js';
+import { mountedDelayEntry } from './motorLabels.js';
+import { flownMotorLabel } from './motorDb.js';
 
 export const DELAY_POLICY = 'carrier-ballistic-v1';
+export const CATALOGUE_DELAY_POLICY = 'carrier-ballistic-v2';
 export const LATE_BURNOUT_CAUTION = "Burnout comes after this branch's ballistic apogee, so 0 s — the earliest possible charge — is used.";
 export type StoredDelay = number | 'plugged';
 export const storeDelay = (n: number): StoredDelay => n === Infinity ? 'plugged' : n;
@@ -18,11 +22,16 @@ export interface DelayMount {
   motorIdentity: string;
   mode: 'auto' | 'manual' | 'plugged';
   delay: number;
+  constraint?: DelayConstraint;
+  entry?: DelayPolicyMotor;
+  adviseFixed?: boolean;
 }
-export interface MountDelayRecord extends Omit<DelayMount, 'delay'> {
+export interface MountDelayRecord extends Omit<DelayMount, 'delay' | 'entry' | 'adviseFixed'> {
   flownDelay: StoredDelay;
   rawOptimum: number | null;
   recommendedDelay: number | null;
+  recommendedName?: string;
+  customDelay?: true;
   burnoutTime: number | null;
   apogeeTime: number | null;
   branchId: string | null;
@@ -33,32 +42,68 @@ export interface MountDelayRecord extends Omit<DelayMount, 'delay'> {
   exception?: 'plugged-on-charge';
 }
 export interface DelayResolution {
-  policy: typeof DELAY_POLICY;
+  policy: typeof DELAY_POLICY | typeof CATALOGUE_DELAY_POLICY;
   mounts: MountDelayRecord[];
   probes: number;
   elapsedMs: number;
 }
 
 export function delayMountsOf(assigned: readonly (readonly [string, MountMotor])[], names: Record<string, string> = {},
-  tree?: RocketTree): DelayMount[] {
-  return assigned.map(([id, mm]) => ({
-    mountId: id, mountName: Object.hasOwn(names, id) ? names[id]! : id,
-    motorIdentity: mm.meta.motorId ?? motorIdentity(mm.meta, mm.spec.designation),
-    // Keep a motor that cannot ignite in the replay vector at its provisional delay.
-    mode: mm.meta.autoDelay === true && !knownUnlitIgnition(mm.ignition?.event, tree !== undefined && !hasIgnitionSourceStage(tree, id))
-      ? 'auto' : mm.spec.ejectionDelay === Infinity ? 'plugged' : 'manual',
-    delay: mm.spec.ejectionDelay,
-  }));
+  tree?: RocketTree, adviseFixed?: ReadonlySet<string>, overrideEntries?: ReadonlyMap<string, DelayPolicyMotor>): DelayMount[] {
+  return assigned.map(([id, mm]) => {
+    const entry = overrideEntries?.get(id) ?? mountedDelayEntry(mm);
+    const constraint = delayConstraint(entry);
+    return {
+      mountId: id, mountName: Object.hasOwn(names, id) ? names[id]! : id,
+      motorIdentity: mm.meta.motorId ?? motorIdentity(mm.meta, mm.spec.designation),
+      // Keep a motor that cannot ignite in the replay vector at its provisional delay.
+      mode: mm.meta.autoDelay === true && !knownUnlitIgnition(mm.ignition?.event, tree !== undefined && !hasIgnitionSourceStage(tree, id))
+        ? 'auto' : mm.spec.ejectionDelay === Infinity ? 'plugged' : 'manual',
+      delay: mm.spec.ejectionDelay,
+      ...(constraint ? { constraint, entry } : {}),
+      ...(adviseFixed?.has(id) ? { adviseFixed: true } : {}),
+    };
+  });
 }
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 const validDelay = (n: unknown): n is StoredDelay => n === 'plugged' || (finite(n) && n >= 0);
 
+function validConstraint(c: DelayConstraint): boolean {
+  if (!c || typeof c !== 'object') return false;
+  if (c.kind === 'fixed') return Array.isArray(c.soldDelays) && c.soldDelays.length > 0
+    && c.soldDelays.every((d, i, all) => finite(d) && d >= 0 && (i === 0 || d > all[i - 1]!));
+  return c.kind === 'adjustable' && finite(c.shippedDelay) && c.shippedDelay >= 0
+    && (c.minimumDelay === undefined || (finite(c.minimumDelay) && c.minimumDelay >= 0 && c.minimumDelay <= c.shippedDelay));
+}
+
+export function delayRecommendation(optimum: number | null, constraint?: DelayConstraint, entry?: DelayPolicyMotor):
+  Pick<MountDelayRecord, 'recommendedDelay' | 'recommendedName'> {
+  if (optimum === null || !finite(optimum)) return { recommendedDelay: null };
+  const recommendedDelay = recommendedMotorDelay(optimum, constraint);
+  const recommendedName = constraint?.kind === 'fixed' && entry ? flownMotorLabel(entry, recommendedDelay) : undefined;
+  return { recommendedDelay, ...(recommendedName ? { recommendedName } : {}) };
+}
+
+export function catalogueDelayAdvice(record: MountDelayRecord): string | undefined {
+  const { rawOptimum, recommendedDelay, recommendedName, constraint } = record;
+  if (rawOptimum === null || recommendedDelay === null || !constraint) return undefined;
+  if (constraint.kind === 'fixed') return `nearest delay sold: ${recommendedDelay} s${recommendedName ? ` (${recommendedName})` : ''}`;
+  if (rawOptimum < (constraint.minimumDelay ?? 0)) return `${recommendedDelay} s (clamped to ${constraint.minimumDelay === undefined ? 'burnout' : 'the minimum delay'})`;
+  if (rawOptimum > constraint.shippedDelay) return `${recommendedDelay} s (clamped to the shipped delay)`;
+  return `${Number(recommendedDelay.toFixed(3))} s`;
+}
+
+function burnoutCaution(recommended: number): string {
+  return recommended === 0 ? LATE_BURNOUT_CAUTION
+    : "Burnout comes after this branch's ballistic apogee. The motor's delay policy sets the earliest selected charge.";
+}
+
 /** Validate persisted evidence before replay/export. A partial vector is not a flight. */
 export function validDelayResolution(value: unknown): value is DelayResolution {
   if (!value || typeof value !== 'object') return false;
   const r = value as DelayResolution;
-  if (r.policy !== DELAY_POLICY || !Array.isArray(r.mounts) || r.mounts.length === 0
+  if ((r.policy !== DELAY_POLICY && r.policy !== CATALOGUE_DELAY_POLICY) || !Array.isArray(r.mounts) || r.mounts.length === 0
     || !Number.isInteger(r.probes) || r.probes < 0 || r.probes > 8 || !finite(r.elapsedMs) || r.elapsedMs < 0) return false;
   const seen = new Set<string>();
   return r.mounts.every((m) => {
@@ -66,18 +111,24 @@ export function validDelayResolution(value: unknown): value is DelayResolution {
       || seen.has(m.mountId) || typeof m.mountName !== 'string' || typeof m.motorIdentity !== 'string'
       || !validDelay(m.flownDelay) || (m.caution !== undefined && typeof m.caution !== 'string')) return false;
     if (m.exception !== undefined && (m.exception !== 'plugged-on-charge' || m.mode !== 'auto')) return false;
+    if (m.constraint !== undefined && (r.policy !== CATALOGUE_DELAY_POLICY || !validConstraint(m.constraint))) return false;
+    if (m.recommendedName !== undefined && (m.constraint?.kind !== 'fixed' || typeof m.recommendedName !== 'string'
+      || !m.recommendedName || m.recommendedName.length > 1024)) return false;
+    if (m.customDelay !== undefined && (m.customDelay !== true || m.mode === 'auto' || m.constraint?.kind !== 'fixed'
+      || (finite(m.flownDelay) && m.constraint.soldDelays.includes(m.flownDelay)))) return false;
+    const recommendationMatches = (optimum: number) => m.recommendedDelay === recommendedMotorDelay(optimum, m.constraint);
     seen.add(m.mountId);
     if (m.mode === 'auto') return m.status === 'resolved' && r.probes > 0
       && finite(m.rawOptimum) && finite(m.burnoutTime) && m.burnoutTime >= 0
       && finite(m.apogeeTime) && m.apogeeTime >= 0
       && Math.abs(m.rawOptimum - (m.apogeeTime - m.burnoutTime)) < 1e-9
-      && m.recommendedDelay === Math.max(0, Math.round(m.rawOptimum))
+      && recommendationMatches(m.rawOptimum)
       && m.flownDelay === m.recommendedDelay
       && typeof m.branchId === 'string' && typeof m.branchName === 'string'
-      && (m.rawOptimum >= 0 || m.caution === LATE_BURNOUT_CAUTION);
+      && (m.rawOptimum >= 0 || m.caution === burnoutCaution(m.recommendedDelay!));
     return m.status === 'fixed' && (m.mode === 'manual' ? finite(m.flownDelay) : m.mode === 'plugged' && m.flownDelay === 'plugged')
       && ((m.rawOptimum === null && m.recommendedDelay === null)
-        || (finite(m.rawOptimum) && m.recommendedDelay === Math.max(0, Math.round(m.rawOptimum))))
+        || (finite(m.rawOptimum) && recommendationMatches(m.rawOptimum)))
       && m.burnoutTime === null && m.apogeeTime === null && m.branchId === null && m.branchName === null;
   });
 }
@@ -117,8 +168,10 @@ export function canReplayDelays(
     || (assigned.every(([, mm]) => mm.meta.autoDelay !== true) && delayS === primary.spec.ejectionDelay));
 }
 
+class AutoDelayTargetError extends Error {}
+
 function refuse(mounts: readonly DelayMount[], reason: string): never {
-  throw new Error(`Auto delay did not settle for ${mounts.map((m) => noteField(m.mountName)).join(', ')}: ${reason}. Choose a fixed delay and Launch again.`);
+  throw new AutoDelayTargetError(`Auto delay did not settle for ${mounts.map((m) => noteField(m.mountName)).join(', ')}: ${reason}. Choose a fixed delay and Launch again.`);
 }
 
 export class AutoDelayCarrierIncompleteError extends Error {
@@ -168,10 +221,11 @@ function targetFor(result: FlightResult, mount: DelayMount): Omit<MountDelayReco
   }
   if (apogee === null) return refuse([mount], 'no completed ballistic apogee was recorded');
   const rawOptimum = apogee - burnout;
+  const advice = delayRecommendation(rawOptimum, mount.constraint, mount.entry);
   return {
-    rawOptimum, recommendedDelay: Math.max(0, Math.round(rawOptimum)), burnoutTime: burnout,
+    rawOptimum, ...advice, burnoutTime: burnout,
     apogeeTime: apogee, branchId: b.id, branchName: b.name, status: 'resolved',
-    ...(rawOptimum < 0 ? { caution: LATE_BURNOUT_CAUTION } : {}),
+    ...(rawOptimum < 0 ? { caution: burnoutCaution(advice.recommendedDelay!) } : {}),
   };
 }
 
@@ -187,12 +241,20 @@ export async function solveAutoDelays(input: {
 }): Promise<DelayResolution> {
   const start = performance.now();
   const autos = input.mounts.filter((m) => m.mode === 'auto');
+  const advisory = input.mounts.filter((m) => m.adviseFixed && m.mode !== 'auto');
+  const policy = input.mounts.some(m => m.constraint) ? CATALOGUE_DELAY_POLICY : DELAY_POLICY;
   let vector = new Map(input.mounts.map((m) => [m.mountId, m.delay]));
-  const fixed = (): MountDelayRecord[] => input.mounts.map(({ delay, ...m }) => ({
-    ...m, flownDelay: storeDelay(delay), rawOptimum: null, recommendedDelay: null,
-    burnoutTime: null, apogeeTime: null, branchId: null, branchName: null, status: 'fixed',
-  }));
-  if (!autos.length) return { policy: DELAY_POLICY, mounts: fixed(), probes: input.budget.probes, elapsedMs: 0 };
+  const fixed = (): MountDelayRecord[] => input.mounts.map(({ delay, entry, adviseFixed: _advice, ...m }) => {
+    const custom = m.mode !== 'auto' && m.constraint?.kind === 'fixed'
+      && (delay === Infinity ? !entry || !delayPolicy(entry).plugged : !m.constraint.soldDelays.includes(delay));
+    return {
+      ...m, flownDelay: storeDelay(delay), rawOptimum: null, recommendedDelay: null,
+      ...(custom ? { customDelay: true } : {}),
+      burnoutTime: null, apogeeTime: null, branchId: null, branchName: null, status: 'fixed',
+    };
+  });
+  if (!autos.length && !advisory.length) return { policy, mounts: fixed(), probes: input.budget.probes, elapsedMs: 0 };
+  if (!autos.length && input.budget.probes >= 8) return { policy, mounts: fixed(), probes: input.budget.probes, elapsedMs: 0 };
   const seen = new Set<string>();
   while (input.budget.probes < 8) {
     throwIfAborted(input.signal);
@@ -211,7 +273,17 @@ export async function solveAutoDelays(input: {
     await (input.yieldToUi ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 0))))();
     throwIfAborted(input.signal);
     if (autos.every((m) => next.get(m.mountId) === vector.get(m.mountId))) {
-      return { policy: DELAY_POLICY, mounts: records, probes: input.budget.probes, elapsedMs: performance.now() - start };
+      for (const m of advisory) {
+        try {
+          const { rawOptimum, recommendedDelay, recommendedName } = targetFor(result, m);
+          Object.assign(records.find(r => r.mountId === m.mountId)!, { rawOptimum, recommendedDelay,
+            ...(recommendedName ? { recommendedName } : {}) });
+        } catch (error) {
+          if (!(error instanceof AutoDelayTargetError || error instanceof AutoDelayCarrierIncompleteError)) throw error;
+          // A missing recommendation must not stop a fixed-delay candidate flying.
+        }
+      }
+      return { policy, mounts: records, probes: input.budget.probes, elapsedMs: performance.now() - start };
     }
     vector = next;
   }

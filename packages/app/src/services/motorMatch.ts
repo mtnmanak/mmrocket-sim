@@ -11,7 +11,8 @@ import type { OrkExportMotor, OrkMotorRef } from './orkFile.js';
 import type { MotorMeta } from './simReport.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { namedMotorManufacturer } from './motorManufacturer.js';
-import { bundledDigestOwners, knownNoPublishedCurve, defaultDelay, delayOptions, fetchMotorSpec, motorCurveFiles, NoPublishedCurveError } from './thrustcurve.js';
+import { delayConstraint, motorDelayFacts, policyDelayOptions } from './motorDelayPolicy.js';
+import { bundledDigestOwners, knownNoPublishedCurve, defaultDelay, fetchMotorSpec, motorCurveFiles, NoPublishedCurveError } from './thrustcurve.js';
 import { looseDesignation } from './designationText.js';
 import { rocksimCurveNote } from './rocksimCurveNote.js';
 import { digestCurveNote } from './digestCurveNote.js';
@@ -206,7 +207,8 @@ export function mountMotorFromDb(
     meta: {
       label,
       manufacturer: db.manufacturerAbbrev,
-      availableDelays: delayOptions(db),
+      availableDelays: policyDelayOptions(db),
+      ...(delayConstraint(db) ? { delayPolicyMotor: motorDelayFacts(db) } : {}),
       type: db.type,
       propellant: db.propInfo,
       motorCase: db.caseInfo,

@@ -1,7 +1,7 @@
 
 import { describe, expect, it } from 'vitest';
-import { flownMotorLabel, motorLabel, type MotorDbEntry } from './motorDb.js';
-import { delayPolicy } from './motorDelayPolicy.js';
+import { fixedDelayChoices, flownMotorLabel, motorLabel, type MotorDbEntry } from './motorDb.js';
+import { adjustableDelayRange, delayConstraint, delayPolicy, recommendedMotorDelay } from './motorDelayPolicy.js';
 import { loadoutMotorNames } from './motorLabels.js';
 
 function row(designation: string, manufacturerAbbrev = 'AeroTech', options: Partial<MotorDbEntry> = {}): MotorDbEntry {
@@ -18,8 +18,8 @@ describe('motor delay policy and purchased names', () => {
     expect(delayPolicy(f25)).toMatchObject({ kind: 'fixed', soldDelays: [4, 6, 9] });
     expect([4, 6, 9].map(delay => flownMotorLabel(f25, delay, []))).toEqual(['F25-4W', 'F25-6W', 'F25-9W']);
     expect(flownMotorLabel(f25, 7, [])).toBe('F25W');
-    expect(motorLabel(f25, 7, {}, [])).toBe('F25W (7 s)');
-    expect(motorLabel(f25, Infinity, {}, [])).toBe('F25W (plugged)');
+    expect(motorLabel(f25, 7, {}, [])).toBe('F25W (Custom simulation, 7 s)');
+    expect(motorLabel(f25, Infinity, {}, [])).toBe('F25W (Custom simulation, plugged)');
     expect(motorLabel(f25, 6, { autoDelay: true }, [])).toBe('F25W (auto delay)');
     expect(flownMotorLabel(row('G77R/L'), 7, [])).toBe('G77-7R');
     expect(flownMotorLabel(row('G77R/L'), 6, [])).toBe('G77R');
@@ -67,4 +67,30 @@ describe('motor delay policy and purchased names', () => {
       .map(m => flownMotorLabel(m, 6, []))).toEqual([undefined, undefined, undefined]);
     expect(motorLabel(row('F25W', 'EX'), 6, {}, [])).toBe('F25W-6');
   });
+});
+
+it('offers the checked fixed settings and chooses against the raw target with ties going longer', () => {
+  const f25 = row('F25W', 'AeroTech', { delayAdjustable: false });
+  expect(fixedDelayChoices(f25, [])).toEqual([
+    { delay: 4, label: 'F25-4W' }, { delay: 6, label: 'F25-6W' }, { delay: 9, label: 'F25-9W' },
+  ]);
+  const constraint = delayConstraint(f25);
+  expect([4.99, 5, 5.2, 7.49, 7.5].map(target => recommendedMotorDelay(target, constraint))).toEqual([4, 6, 6, 6, 9]);
+});
+
+it('applies only the limits established for an adjustable motor', () => {
+  const dms = delayConstraint(row('HP-H182R', 'AeroTech', { delayAdjustable: true, delays: '6,8,10,12,14' }));
+  expect(adjustableDelayRange(dms)).toBe('Allowed delay: 6 to 14 s');
+  expect([3, 9.25, 20].map(target => recommendedMotorDelay(target, dms))).toEqual([6, 9.25, 14]);
+  const reload = delayConstraint(row('Unknown reload-14A', 'Fixture', { delayAdjustable: true, type: 'reload' }));
+  expect(adjustableDelayRange(reload)).toBe('Shipped delay: 14 s');
+  expect(recommendedMotorDelay(3, reload)).toBe(3);
+  expect(recommendedMotorDelay(20, reload)).toBe(14);
+  const unchecked = delayConstraint(row('F99T', 'AeroTech', { delayAdjustable: true }));
+  expect(adjustableDelayRange(unchecked)).toBe('Shipped delay: 9 s');
+  expect(recommendedMotorDelay(3, unchecked)).toBe(3);
+  const unknown = row('F99T', 'AeroTech', { delayAdjustable: false });
+  expect(fixedDelayChoices(unknown, [])).toEqual([]);
+  expect(delayConstraint(unknown)).toBeUndefined();
+  expect(recommendedMotorDelay(7.49, delayConstraint(unknown))).toBe(7);
 });

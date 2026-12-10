@@ -1001,7 +1001,7 @@ describe('motorLabel', () => {
   it.each([
     ['AeroTech', 'F67C', 9, false, 'F67-9C'],
     ['AeroTech', 'F67W', 9, false, 'F67W-9'],
-    ['AeroTech', 'D10W', Infinity, false, 'D10W (plugged)'],
+    ['AeroTech', 'D10W', Infinity, false, 'D10W (Custom simulation, plugged)'],
     ['AeroTech', 'D10W', 5, true, 'D10W (auto delay)'],
     ['AeroTech', 'L2775ST-PS', Infinity, false, 'L2775ST-PS'],
     ['AeroTech', 'N1975W-PS', Infinity, false, 'N1975W-PS'],

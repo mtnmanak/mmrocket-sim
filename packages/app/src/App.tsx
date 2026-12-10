@@ -107,9 +107,9 @@ import { AftView } from './components/AftView.js';
 import { View3DBoundary, isChunkLoadError } from './components/View3DBoundary.js';
 import { CHUNK_LOAD_GUIDANCE } from './services/lazyLoadFailure.js';
 import { PanelBoundary } from './components/PanelBoundary.js';
-import { designationForMotorIdentity, motorTooltip, restoreConfigLabels, restoreMotorLabels } from './services/motorLabels.js';
+import { designationForMotorIdentity, mountedDelayEntry, motorTooltip, restoreConfigLabels, restoreMotorLabels } from './services/motorLabels.js';
 import { recordedPrimaryMountId } from './services/batchLoadout.js';
-import { MOTOR_DB_DATE, getCatalogue, getCatalogueOverlay, subscribeCatalogue, type CatalogueChange, classLabel, diameterClass } from './services/motorDb.js';
+import { MOTOR_DB_DATE, getCatalogue, getCatalogueOverlay, subscribeCatalogue, type CatalogueChange, classLabel, diameterClass, fixedDelayChoices } from './services/motorDb.js';
 import { useCatalogue } from './components/useCatalogue.js';
 import { loadCatalogueMotor, matchImportedMotor } from './services/motorMatch.js';
 import { changedMotorsInDesign, designChangeLine, restoreCatalogueChanges, restoreCatalogueOverlay } from './services/catalogueOverlay.js';
@@ -123,6 +123,8 @@ import { noticeQuantity, fmtSi, INITIAL_UNITS } from './prefs/units.js';
 import type { FlownAutoDelays } from './services/orkExportMotors.js';
 import { withAuto, withDelay, withPlugged } from './services/mountDelayEdits.js';
 import { canReplayDelays, delayMountsOf, validDelayResolution, resolutionMatchesPolicy } from './services/autoDelaySolver.js';
+import { adjustableDelayRange, delayConstraint } from './services/motorDelayPolicy.js';
+import { FixedMotorDelayPicker } from './components/FixedMotorDelayPicker.js';
 import { autoDelayCardText } from './components/MountDelayReport.js';
 import { installedMounts, reflyRun } from './services/flightRunner.js';
 import { flyBuiltDesign } from './services/simulateDesign.js';
@@ -6075,6 +6077,11 @@ export function App() {
               const { count, countNote, autoBox } = mountCardGeometry!.get(m.id!)!;
               const delayRun = mountDelayHistory?.current ?? mountDelayHistory?.previous?.get(m.id!);
               const delayCurrent = !!mountDelayHistory?.current;
+              const delayEntry = mm ? mountedDelayEntry(mm) : undefined;
+              const fixedChoices = delayEntry ? fixedDelayChoices(delayEntry) : [];
+              const adjustmentRange = delayEntry ? adjustableDelayRange(delayConstraint(delayEntry)) : undefined;
+              // Edit the raw mount record so an active ignition override stays scoped to its configuration.
+              const setEjectionDelay = (value: number) => setMountMotors(prev => ({ ...prev, [m.id!]: withDelay(prev[m.id!]!, value) }));
               return (
                 <div key={m.id} id={m.id ? `cfg-mount-${m.id}` : undefined} tabIndex={-1} className="mount-card" style={{ marginBottom: 10, paddingTop: 6, borderTop: '1px solid var(--border)' }}>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
@@ -6157,13 +6164,17 @@ export function App() {
                           name that says which mount, as Max motor length's does. */}
                       <label htmlFor={`ejection-delay-${m.id!}`}>
                         Ejection delay (s)
-                        {mm.meta.availableDelays?.length
+                        {fixedChoices.length === 0 && mm.meta.availableDelays?.length
                           ? ` — prescribed: ${mm.meta.availableDelays.map((d) => (Number.isFinite(d) ? d : 'P')).join(', ')}`
                           : ''}
                       </label>
                       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                         <div style={{ flex: 1 }}>
-                          <NumField
+                          {fixedChoices.length && delayEntry ? <FixedMotorDelayPicker
+                            key={delayEntry.motorId ?? delayEntry.designation}
+                            id={`ejection-delay-${m.id!}`} name={displayMountNames[m.id!]!}
+                            delay={mm.spec.ejectionDelay} choices={fixedChoices} onDelay={setEjectionDelay} />
+                            : <NumField
                             id={`ejection-delay-${m.id!}`}
                             // A plugged motor has no numeric delay — blank the
                             // field (it used to render the literal "Infinity").
@@ -6173,14 +6184,9 @@ export function App() {
                             placeholder={mm.meta.autoDelay ? 'auto (optimal)' : mm.spec.ejectionDelay === Infinity ? 'plugged' : Number.isFinite(mm.spec.ejectionDelay) ? undefined : 'unknown'}
                             // The card heading's own fallback: never the internal id (audit 2026-09-30).
                             ariaLabel={`Ejection delay for ${displayMountNames[m.id!]!}`}
-                            onCommit={(v) => {
-                              if (v === null) return;
-                                                        // Typing a delay overrides auto (mountDelayEdits).
-                              // Edit the raw record, never bake a resolved ignition override
-                              // into its default (audit 2026-10-11, FC-4 fixup).
-                              setMountMotors((prev) => ({ ...prev, [m.id!]: withDelay(prev[m.id!]!, v) }));
-                            }}
-                          />
+                            onCommit={v => { if (v !== null) setEjectionDelay(v); }}
+                          />}
+                          {adjustmentRange && <span className="field-hint">{adjustmentRange}</span>}
                         </div>
                         <label className="motor-inline-label" style={{ whiteSpace: 'nowrap' }}
                           title="This motor has no ejection charge. Recovery set to Motor ejection charge needs another motor's charge in the same recovery assembly or it will not deploy. Set the deployment trigger to match if you use apogee or altitude electronics. An upper-stage motor that depends on this charge will not ignite without it.">
@@ -6199,7 +6205,7 @@ export function App() {
                         </label>
                         {autoBox && (
                           <label className="motor-inline-label" style={{ whiteSpace: 'nowrap' }}
-                            title="Auto targets this mount’s recovery-free branch apogee, rounded to a whole second.">
+                            title="Auto targets this mount's recovery-free branch apogee and applies its motor delay policy.">
                             <input
                               type="checkbox"
                               checked={mm.meta.autoDelay === true}

@@ -4,7 +4,7 @@ import { DELAY_POLICY, delayMountsOf, storeDelay, type DelayResolution } from '.
 
 /** A persisted record fixture, independent of live-kernel integration. */
 export function testResolution(assigned: [string, MountMotor][], delays: number[]): DelayResolution {
-  return { policy: DELAY_POLICY, probes: 2, elapsedMs: 1, mounts: delayMountsOf(assigned).map((m, i) => ({
+  return { policy: DELAY_POLICY, probes: 2, elapsedMs: 1, mounts: delayMountsOf(assigned).map(({ constraint: _constraint, entry: _entry, ...m }, i) => ({
     ...m, flownDelay: storeDelay(delays[i]!),
     rawOptimum: m.mode === 'auto' ? delays[i]! : null,
     recommendedDelay: m.mode === 'auto' ? delays[i]! : null,

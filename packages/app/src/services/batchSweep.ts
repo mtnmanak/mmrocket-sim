@@ -17,7 +17,8 @@ import { nozzleForMountedEx, nozzleForMotorId } from './nozzleDb.js';
 import { displayDesignation, displayMotorManufacturer, flownMotorLabel, fitsMount, motorLabel, isHighPower, type MotorDbEntry } from './motorDb.js';
 import { boundedLoadoutMotorNames, labelCatalogue, loadoutMotorNames, motorLabelEntry } from './motorLabels.js';
 import { keptBatchMotorLabels, mountLoadoutText, namedBatchMounts, validBatchMounts } from './batchLoadout.js';
-import { defaultDelay, delayOptions, fetchMotorSpec, requireCurveBundle, type TcMotor } from './thrustcurve.js';
+import { delayPolicy, policyDelayOptions } from './motorDelayPolicy.js';
+import { defaultDelay, fetchMotorSpec, requireCurveBundle, type TcMotor } from './thrustcurve.js';
 import { motorIdentity, shiftMotorMass } from './hardwareMass.js';
 import { buildSimRun, type BatchMountRecord, type MotorMeta, type SimRun } from './simReport.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
@@ -407,6 +408,35 @@ export function batchFlownSpec(
  * measured for this fix). Imported EX files can share even the raw name;
  * those names also carry their stable, complete motor id.
  */
+/** A catalogue curve may be bought with more than one fixed delay. */
+export interface BatchCandidate extends MotorDbEntry {
+  batchDelay?: number;
+}
+
+export function batchCandidateKey(entry: Pick<BatchCandidate, 'motorId' | 'batchDelay'>): string {
+  return entry.batchDelay === undefined ? entry.motorId
+    : JSON.stringify([entry.motorId, entry.batchDelay === Infinity ? 'plugged' : entry.batchDelay]);
+}
+
+export function expandBatchCandidates(entries: readonly BatchCandidate[]): BatchCandidate[] {
+  const byKey = new Map<string, BatchCandidate>();
+  for (const entry of entries) {
+    const delays = entry.batchDelay === undefined ? delayPolicy(entry) : undefined;
+    const variants = delays?.kind === 'fixed' && delays.soldDelays.length
+      ? [...delays.soldDelays, ...(delays.plugged ? [Infinity] : [])].map(batchDelay => ({ ...entry, batchDelay }))
+      : [entry];
+    for (const variant of variants) byKey.set(batchCandidateKey(variant), variant);
+  }
+  return [...byKey.values()];
+}
+
+export function batchCandidateLabel(entry: BatchCandidate, names: ReadonlyMap<string, string>,
+  showImportedMaker = true, catalogue = labelCatalogue()): string {
+  if (entry.batchDelay === undefined) return names.get(entry.motorId)!;
+  const maker = showImportedMaker ? displayMotorManufacturer(entry) : entry.manufacturerAbbrev;
+  return `${maker} ${flownMotorLabel(entry, entry.batchDelay, catalogue) ?? entry.designation}`;
+}
+
 export function batchMotorNames(
   candidates: readonly Pick<MotorDbEntry, 'motorId' | 'manufacturerAbbrev' | 'designation' | 'realManufacturer'>[],
   showImportedMaker = true,
@@ -449,10 +479,8 @@ export function batchRowKey(configTag: string, motorIds: readonly string[]): str
  * evidence of a flown charge. Unticked, the explicit charge-recovery exception
  * is applied only to lit plugged candidate legs by flyLegs.
  */
-export function provisionalDelay(entry: TcMotor, autoDelay: boolean): number {
-  const options = delayOptions(entry);
-  const finite = options.filter((d) => Number.isFinite(d));
-  return autoDelay ? finite[finite.length - 1] ?? (options.includes(Infinity) ? Infinity : 0) : defaultDelay(entry) ?? 0;
+export function provisionalDelay(entry: TcMotor & Pick<BatchCandidate, 'batchDelay'>): number {
+  return entry.batchDelay ?? defaultDelay(entry) ?? 0;
 }
 
 /**
@@ -467,10 +495,12 @@ export function listsNoDelay(entry: TcMotor): boolean {
 
 /** The same per-lit-leg policy for the flown metadata and the estimate. */
 function targetDelaySearch(litEntries: readonly TcMotor[], autoDelay: boolean, deploysOnCharge: boolean) {
-  const onlyPlugged = (entry: TcMotor) => delayOptions(entry).every(d => !Number.isFinite(d)) && !listsNoDelay(entry);
+  const onlyPlugged = (entry: TcMotor) => policyDelayOptions(entry).every(d => !Number.isFinite(d)) && !listsNoDelay(entry);
   const plugged = new Set(litEntries.filter(entry => (autoDelay || deploysOnCharge && litEntries.every(onlyPlugged))
     && onlyPlugged(entry)));
-  return { plugged, auto: new Set(litEntries.filter(entry => autoDelay || listsNoDelay(entry) || plugged.has(entry))) };
+  const advises = new Set(litEntries.filter(entry => autoDelay && 'batchDelay' in entry && entry.batchDelay !== undefined));
+  return { plugged, advises, auto: new Set(litEntries.filter(entry => !advises.has(entry)
+    && (autoDelay || listsNoDelay(entry) || plugged.has(entry)))) };
 }
 
 /**
@@ -486,8 +516,8 @@ function targetDelaySearch(litEntries: readonly TcMotor[], autoDelay: boolean, d
  * (optimumForPlugged). Only lit groups take part in that rule; unlit groups
  * still contribute candidate arrangements to the flight count.
  */
-export function batchSolverFlights({ candidates, groups, autoDelay, deploysOnCharge, othersAuto, targetsCanIgnite = true, includeSingles = true }: {
-  candidates: readonly TcMotor[];
+export function batchSolverFlights({ candidates: entries, groups, autoDelay, deploysOnCharge, othersAuto, targetsCanIgnite = true, includeSingles = true }: {
+  candidates: readonly BatchCandidate[];
   /** Each ticked split, with per-group ignition for separate tubes. */
   groups: readonly BatchCombination[];
   autoDelay: boolean;
@@ -499,10 +529,14 @@ export function batchSolverFlights({ candidates, groups, autoDelay, deploysOnCha
   targetsCanIgnite?: boolean;
   includeSingles?: boolean;
 }): number {
+  const candidates = expandBatchCandidates(entries);
   const all = batchFlightCount(candidates.length, groups, includeSingles);
   if (othersAuto) return all;
   const n = candidates.length;
-  const singleSearches = candidates.filter(e => targetDelaySearch([e], autoDelay, deploysOnCharge).auto.size > 0).length;
+  const singleSearches = candidates.filter(e => {
+    const search = targetDelaySearch([e], autoDelay, deploysOnCharge);
+    return search.auto.size > 0 || search.advises.size > 0;
+  }).length;
   const listed = candidates.filter(e => targetDelaySearch([e], false, false).auto.size === 0).length;
   const pluggedOnly = candidates.filter(e => targetDelaySearch([e], false, true).plugged.has(e)).length;
   let searching = includeSingles && targetsCanIgnite ? singleSearches : 0;
@@ -607,6 +641,7 @@ export interface BatchRow {
   exitM?: number | null;
   /** A plugged-only motor flown at its optimum delay — see batchDelayRule. */
   optimumForPlugged?: boolean;
+  bestSoldDelayMounts?: string[];
   /** Separate-ring mixed row carrying hardware on its recorded target mount. */
   weighed?: boolean;
   /** Unflown symmetric loadouts; no flight or delay values are assigned to them. */
@@ -628,7 +663,7 @@ export interface BatchSweepInput {
   target: BatchMountOption;
   /** Opt-in target set; omission preserves the original one-mount sweep. */
   targetMountIds?: readonly string[];
-  candidates: readonly MotorDbEntry[];
+  candidates: readonly BatchCandidate[];
   /** The combination splits to fly after the single-motor pass; empty for none. */
   splits: readonly BatchSplit[];
   /** Default on; off excludes every all-same loadout, even with no mixed split selected. */
@@ -716,9 +751,10 @@ async function runOwnedBatchSweep(
     yieldToUi = () => new Promise<void>((r) => { setTimeout(r, 0); }),
   } = deps;
   const {
-    tree, info, mounts, target, candidates, splits, assignedMotors, assignedMotorIds,
+    tree, info, mounts, target, candidates: entries, splits, assignedMotors, assignedMotorIds,
     weighed, model, autoDelay, launch, rocketName,
   } = input;
+  const candidates = expandBatchCandidates(entries);
   assertBatchStage(tree);
   for (const split of splits) assertBatchStage(split.tree);
   const assignedIgnitions = lookupTable(input.assignedIgnitions);
@@ -737,7 +773,8 @@ async function runOwnedBatchSweep(
     throw new Error('Mixed batches cannot keep the motors nested inside the cluster.');
   }
   const { signal } = hooks;
-  const cacheOnly = !deps.fetchSpec && candidates.some(m => !m.motorId.startsWith('ex:')) && await requireCurveBundle(candidates);
+  const curveEntries = [...new Map(candidates.map(c => [c.motorId, c])).values()];
+  const cacheOnly = !deps.fetchSpec && curveEntries.some(m => !m.motorId.startsWith('ex:')) && await requireCurveBundle(curveEntries);
   const retainedHardware = input.retainedHardware ?? weighed;
   const designMountIds = new Set(motorMounts(tree).map(m => m.id));
   const kbf = model !== 'eb';
@@ -926,13 +963,18 @@ async function runOwnedBatchSweep(
   const simOpts = kernelSimOptions(launch, { aeroMode, effectiveKbf: kbf });
   const supersonicSimOpts = kernelSimOptions(launch, { aeroMode: 'supersonic' });
   const deploysOnCharge = deploysOnEjectionCharge(tree);
-  const names = batchMotorNames(candidates);
+
   // Keep distinguishing prefixes even when the filters leave only one member of a catalogue clash.
   const catalogueById = new Map(labelCatalogue().map(m => [m.motorId, m]));
-  for (const candidate of candidates) catalogueById.set(candidate.motorId, candidate);
+  for (const candidate of curveEntries) catalogueById.set(candidate.motorId, candidate);
   const catalogue = [...catalogueById.values()];
   // @atestani, TRF #162, 2026-10-06: maker display must not rewrite exported runs.
-  const storedNames = batchMotorNames(candidates, false);
+  const namesFor = (showMaker: boolean) => {
+    const base = batchMotorNames(curveEntries, showMaker);
+    return new Map(candidates.map(entry => [batchCandidateKey(entry), batchCandidateLabel(entry, base, showMaker, catalogue)]));
+  };
+  const names = namesFor(true);
+  const storedNames = namesFor(false);
   const designMountNames = new Map(namedBatchMounts(motorMounts(tree).map(m => ({ id: m.id!, mountName: mountName(m) })))
     .map(m => [m.id, m.mountName]));
   const noteRefused = (run: SimRun) => {
@@ -1002,7 +1044,7 @@ async function runOwnedBatchSweep(
     rocket: OrkRocket,
     legs: readonly {
       mountId: string;
-      entry: MotorDbEntry;
+      entry: BatchCandidate;
       spec: MotorSpec;
       meta?: MotorMeta;
       noListedDelay?: boolean;
@@ -1052,6 +1094,7 @@ async function runOwnedBatchSweep(
       const meta = {
         autoDelay: delaySearch.auto.has(l.entry),
         ...l.meta,
+        delayPolicyMotor: l.entry,
       };
       if (unlit) meta.autoDelay = false;
       const label = motorLabel(l.entry, l.spec.ejectionDelay, meta);
@@ -1065,8 +1108,11 @@ async function runOwnedBatchSweep(
       const soldDelays = mm.meta.availableDelays;
       if (mm.meta.autoDelay && soldDelays?.length && soldDelays.every(d => !Number.isFinite(d))) pluggedLegs.add(id);
     }
+    const adviseFixedDelays = new Set(litLegs.filter(l => delaySearch.advises.has(l.entry)).map(l => l.mountId));
     const flight = await flyLaunch(rocket, {
-      assigned, tree: probeTree, refusedMountIds: [...refused], hardware: undefined, primaryMountId: legs[0]!.mountId,
+      assigned, tree: probeTree, adviseFixedDelays,
+      candidateDelayEntries: new Map(legs.map(l => [l.mountId, l.entry])),
+      refusedMountIds: [...refused], hardware: undefined, primaryMountId: legs[0]!.mountId,
       mountNames: Object.fromEntries([...mounts.map((m) => [m.id, m.label]),
         ...motorMounts(probeTree).filter(m => !mounts.some(original => original.id === m.id))
           .map(m => [m.id, displayNames.get(m.id!) ?? mountName(m)])]),
@@ -1078,11 +1124,13 @@ async function runOwnedBatchSweep(
     for (const m of flight.delayResolution.mounts) {
       if (pluggedLegs.has(m.mountId) && m.mode === 'auto' && Number.isFinite(m.flownDelay)) m.exception = 'plugged-on-charge';
     }
+    const bestSoldDelayMounts = flight.delayResolution.mounts.filter(m => adviseFixedDelays.has(m.mountId)
+      && m.recommendedDelay !== null && m.recommendedDelay === m.flownDelay).map(m => m.mountName);
     const optimumForPlugged = flight.delayResolution.mounts.some(m => m.exception === 'plugged-on-charge');
     return {
       res: flight.result, execMs: flight.execMs, flownDelay: flight.flownDelayS,
       delayResolution: flight.delayResolution, primaryMountId: legs[0]!.mountId,
-      optimumForPlugged, autoDelay: (autoDelay || !!legs[0]?.noListedDelay)
+      bestSoldDelayMounts, optimumForPlugged, autoDelay: (autoDelay || !!legs[0]?.noListedDelay)
         && assigned.find(([id]) => id === legs[0]!.mountId)?.[1].meta.autoDelay === true,
       aeroModel: aeroModelFor(aeroMode, flight.usedSupersonic),
       rogersKbf: rogersKbfFor(kbf, flight.usedSupersonic),
@@ -1116,14 +1164,20 @@ async function runOwnedBatchSweep(
   };
   // Cache the request too: mixed-only pair splits may need the same motor on
   // several legs at once. A failed request becomes a row error wherever used.
+  const curveCache = new Map<string, Promise<MotorSpec>>();
   const specCache = new Map<string, Promise<MotorSpec>>();
-  const specFor = (entry: MotorDbEntry): Promise<MotorSpec> => {
-    let spec = specCache.get(entry.motorId);
-    if (!spec) {
-      const delay = provisionalDelay(entry, autoDelay);
-      spec = cacheOnly ? fetchMotorSpec(entry, delay, signal, { cacheOnly }) : fetchSpec(entry, delay, signal);
-      specCache.set(entry.motorId, spec);
+  const specFor = (entry: BatchCandidate): Promise<MotorSpec> => {
+    const key = batchCandidateKey(entry);
+    const cached = specCache.get(key);
+    if (cached) return cached;
+    const delay = provisionalDelay(entry);
+    let curve = curveCache.get(entry.motorId);
+    if (!curve) {
+      curve = cacheOnly ? fetchMotorSpec(entry, delay, signal, { cacheOnly }) : fetchSpec(entry, delay, signal);
+      curveCache.set(entry.motorId, curve);
     }
+    const spec = entry.batchDelay === undefined ? curve : curve.then(loaded => ({ ...loaded, ejectionDelay: delay }));
+    specCache.set(key, spec);
     return spec;
   };
 
@@ -1132,8 +1186,9 @@ async function runOwnedBatchSweep(
   for (let i = 0; includeSingles && i < n; i++) {
     if (signal.aborted) break;
     const entry = candidates[i]!;
-    const label = names.get(entry.motorId)!;
-    const key = batchRowKey('single', [entry.motorId]);
+    const candidateKey = batchCandidateKey(entry);
+    const label = names.get(candidateKey)!;
+    const key = batchRowKey('single', [candidateKey]);
     hooks.onProgress?.({ done: i, total, current: label });
     await yieldToUi();
     try {
@@ -1174,7 +1229,7 @@ async function runOwnedBatchSweep(
         tree: withFlownNozzleWeights(keyTree, weights),
         // The plugged exception flew Auto, whose design-page placeholder is 0.
         assigned: f.assigned.map(([id, mm]) => [id, targetIds.includes(id) ? {
-          ...mm, spec: f.optimumForPlugged && mm.meta.autoDelay ? { ...spec, ejectionDelay: provisionalDelay(entry, true) } : spec,
+          ...mm, spec: f.optimumForPlugged && mm.meta.autoDelay ? { ...spec, ejectionDelay: provisionalDelay(entry) } : spec,
         } : mm]),
         hardwareDeltaKg: weighed && targetIds.includes(weighed.mountId) && isWeighedCandidate(entry, weighed) ? weighed.deltaKg : f.otherHardwareDeltaKg,
         launch,
@@ -1202,7 +1257,8 @@ async function runOwnedBatchSweep(
         meta: {
           label: motorLabel(entry, f.flownDelay, { autoDelay: f.autoDelay }),
           manufacturer: entry.manufacturerAbbrev,
-          availableDelays: delayOptions(entry).filter((d) => Number.isFinite(d)),
+          delayPolicyMotor: entry,
+          availableDelays: policyDelayOptions(entry).filter((d) => Number.isFinite(d)),
           autoDelay: f.autoDelay,
           type: entry.type,
           propellant: entry.propInfo,
@@ -1233,6 +1289,7 @@ async function runOwnedBatchSweep(
       out.push({
         key, entry, label: motorDisplayName === undefined ? label : `${displayMotorManufacturer(entry)} ${motorDisplayName}`, combo: false, run, exitM,
         ...(f.optimumForPlugged ? { optimumForPlugged: true } : {}),
+        ...(f.bestSoldDelayMounts.length ? { bestSoldDelayMounts: f.bestSoldDelayMounts } : {}),
       });
     } catch (e) {
       // Stop during a download is not a motor that "could not be flown".
@@ -1286,22 +1343,23 @@ async function runOwnedBatchSweep(
       const entries = idxs.map((i) => candidates[i]!);
       // Collapse equal groups for the label: [A,A,B] → "4× A + 2× B", each
       // group counted as the motors it fires (pods included).
-      const counts = new Map<string, { entry: MotorDbEntry; fires: number }>();
+      const counts = new Map<string, { entry: BatchCandidate; fires: number }>();
       entries.forEach((e, k) => {
-        const cur = counts.get(e.motorId);
+        const key = batchCandidateKey(e);
+        const cur = counts.get(key);
         if (cur) cur.fires += groupFires[k]!;
-        else counts.set(e.motorId, { entry: e, fires: groupFires[k]! });
+        else counts.set(key, { entry: e, fires: groupFires[k]! });
       });
       const label = [...counts.values()]
-        .map(({ entry: e, fires }) => `${fires}× ${names.get(e.motorId)!}`)
+        .map(({ entry: e, fires }) => `${fires}× ${names.get(batchCandidateKey(e))!}`)
         .join(' + ');
       const configTag = split.mountIds.length === 2
         ? `mixed ${split.groupSize}+${split.groupSize}`
         : counts.size === 2 ? 'mixed 4+2' : 'mixed 2+2+2';
-      const key = ordered ? `${configTag}:${JSON.stringify(groups.map((ids, k) => [ids, entries[k]!.motorId]))}`
-        : batchRowKey(configTag, entries.map((e) => e.motorId));
+      const key = ordered ? `${configTag}:${JSON.stringify(groups.map((ids, k) => [ids, batchCandidateKey(entries[k]!)]))}`
+        : batchRowKey(configTag, entries.map(batchCandidateKey));
       const arrangement = (assignment: readonly number[], motorNames = names) => groups.map((ids, k) =>
-        `${ids.map(id => noteText(splitMountNames.get(id)!)).join(', ')}: ${noteText(motorNames.get(candidates[assignment[k]!]!.motorId)!)}`).join('; ');
+        `${ids.map(id => noteText(splitMountNames.get(id)!)).join(', ')}: ${noteText(motorNames.get(batchCandidateKey(candidates[assignment[k]!]!))!)}`).join('; ');
       const mirrorMembers = skipMirrors ? batchMirrorMembers(idxs).slice(1) : [];
       const mirrors = mirrorMembers.map(member => arrangement(member));
       hooks.onProgress?.({ done, total, current: label });
@@ -1360,7 +1418,7 @@ async function runOwnedBatchSweep(
             const leg = groups.findIndex(ids => ids.includes(id));
             return [id, leg >= 0 && (f.optimumForPlugged || split.mountGroups) ? {
               ...mm, spec: { ...(split.mountGroups ? specs[leg]! : mm.spec),
-                ...(f.optimumForPlugged && mm.meta.autoDelay ? { ejectionDelay: provisionalDelay(entries[leg]!, true) } : {}) },
+                ...(f.optimumForPlugged && mm.meta.autoDelay ? { ejectionDelay: provisionalDelay(entries[leg]!) } : {}) },
             } : mm];
           }),
           hardwareDeltaKg: appliedWeighed ? weighed!.deltaKg : f.otherHardwareDeltaKg,
@@ -1411,7 +1469,7 @@ async function runOwnedBatchSweep(
         if (split.mountGroups) run.batchTargetMountIds = [...allSplitIds];
         // The stored designation is the combo label so saved runs read right.
         run.motor = [...counts.values()]
-          .map(({ entry: e, fires }) => `${fires}× ${storedNames.get(e.motorId)!}`)
+          .map(({ entry: e, fires }) => `${fires}× ${storedNames.get(batchCandidateKey(e))!}`)
           .join(' + ');
         const delayByMount = new Map(f.delayResolution.mounts.map(record => [record.mountId, record.flownDelay]));
         const flownCounts = new Map<string, { label: string; storedLabel: string; count: number }>();
@@ -1422,9 +1480,9 @@ async function runOwnedBatchSweep(
             const delay = delayByMount.get(id);
             const purchased = flownMotorLabel(entry, delay === 'plugged' ? Infinity : delay ?? NaN, catalogue);
             knownPolicy ||= purchased !== undefined;
-            const display = purchased === undefined ? names.get(entry.motorId)! : `${displayMotorManufacturer(entry)} ${purchased}`;
-            const storedLabel = purchased === undefined ? storedNames.get(entry.motorId)! : `${entry.manufacturerAbbrev} ${purchased}`;
-            const key = JSON.stringify([entry.motorId, storedLabel]);
+            const display = purchased === undefined ? names.get(batchCandidateKey(entry))! : `${displayMotorManufacturer(entry)} ${purchased}`;
+            const storedLabel = purchased === undefined ? storedNames.get(batchCandidateKey(entry))! : `${entry.manufacturerAbbrev} ${purchased}`;
+            const key = JSON.stringify([batchCandidateKey(entry), storedLabel]);
             const count = mountMotorCount(split.tree, id);
             const prior = flownCounts.get(key);
             if (prior) prior.count += count;
@@ -1447,6 +1505,7 @@ async function runOwnedBatchSweep(
           ...(mirrors.length ? { mirrors } : {}),
           ...(appliedWeighed ? { weighed: true } : {}),
           ...(f.optimumForPlugged ? { optimumForPlugged: true } : {}),
+          ...(f.bestSoldDelayMounts.length ? { bestSoldDelayMounts: f.bestSoldDelayMounts } : {}),
         });
       } catch (e) {
         if (signal.aborted) break;

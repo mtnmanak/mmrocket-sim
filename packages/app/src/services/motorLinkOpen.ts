@@ -4,7 +4,8 @@ import { launchMountOf, nameOr, stageIndexOf, stages } from '../tree/treeModel.j
 import { motorLabel, type MotorDbEntry } from './motorDb.js';
 import type { DelayHint, MotorLinkParams } from './motorLink.js';
 import { noteField } from './noteField.js';
-import { defaultDelay, delayOptions, type TcMotor } from './thrustcurve.js';
+import { policyDelayOptions } from './motorDelayPolicy.js';
+import { defaultDelay, type TcMotor } from './thrustcurve.js';
 import type { UnitSelection } from '../prefs/units.js';
 import { fmtStepS } from './orkFile.js';
 
@@ -16,7 +17,7 @@ export type MotorLinkPlan =
 /** Same provisional delay as the Motors tab when no prescribed delays exist. */
 export function chooseLinkDelay(motor: TcMotor, hint: DelayHint | null): number {
   const wanted = hint === 'plugged' ? Infinity : hint;
-  return wanted !== null && delayOptions(motor).includes(wanted) ? wanted : defaultDelay(motor) ?? 0;
+  return wanted !== null && policyDelayOptions(motor).includes(wanted) ? wanted : defaultDelay(motor) ?? 0;
 }
 
 // Keep all motor-link user copy here so it can be reviewed together.
@@ -45,7 +46,7 @@ export function planMotorLink(input: {
   if (!motor) notes.push({ tier: 'information', text: copy.unknown(params.motorId, input.catalogueDate, mountId !== null) });
   if (mountId === null || !motor) return { kind: 'no-flight', notes };
   const delay = chooseLinkDelay(motor, params.delayHint);
-  const autoDelay = delayOptions(motor).length === 0;
+  const autoDelay = policyDelayOptions(motor).length === 0;
   const requested = params.delayHint === 'plugged' ? Infinity : params.delayHint;
   if (requested !== null && (requested !== delay || autoDelay)) {
     const setting = (seconds: number) => seconds === Infinity ? 'plugged' : `${fmtStepS(seconds)} s`;

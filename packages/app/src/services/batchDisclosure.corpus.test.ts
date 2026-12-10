@@ -181,7 +181,7 @@ it.skipIf(!designFile)(`124/125 owner Goblin ${format} all-mount batch matches o
     expect(out.rows).toHaveLength(2);
     expect(out.rows.every(r => r.run && !r.error)).toBe(true);
     const row = out.rows[0]!;
-    const spec = await fetchMotorSpec(candidate, provisionalDelay(candidate, true));
+    const spec = await fetchMotorSpec(candidate, provisionalDelay(candidate));
     const motors: Record<string, MountMotor> = { ...assignedMountMotors };
     for (const m of all ? matching : [target]) motors[m.id] = { spec, label: candidate.designation,
       meta: { label: candidate.designation, manufacturer: candidate.manufacturerAbbrev, motorId: candidate.motorId, autoDelay: true },
@@ -234,7 +234,7 @@ it.skipIf(!file)('Round 2 owner empty targets match ordinary Launch with configu
     }, { signal: new AbortController().signal }, { yieldToUi: async () => {} });
     for (const row of out.rows) {
       expect(row.error).toBeUndefined();
-      const spec = await fetchMotorSpec(row.entry, provisionalDelay(row.entry, true));
+      const spec = await fetchMotorSpec(row.entry, provisionalDelay(row.entry));
       const assigned = Object.fromEntries(mounts.map(m => [m.id, { spec, label: row.entry.designation,
         meta: { label: row.entry.designation, motorId: row.entry.motorId, manufacturer: row.entry.manufacturerAbbrev, autoDelay: true },
         ignition: { event: 'automatic' as const, delay: 0 } }]));
@@ -268,7 +268,7 @@ it.skipIf(!file).each([0, 0.09])('Round 3 owner mixed configuration matches Laun
   const candidates = [...new Set(Object.values(motorIds))].map(id => MOTOR_DB.find(m => m.motorId === id)!);
   const motors = Object.fromEntries(await Promise.all(Object.entries(resolved).map(async ([id, mm]) => {
     const candidate = candidates.find(c => c.motorId === motorIds[id])!;
-    return [id, { ...mm, spec: await fetchMotorSpec(candidate, provisionalDelay(candidate, false)),
+    return [id, { ...mm, spec: await fetchMotorSpec(candidate, provisionalDelay(candidate)),
       meta: { ...mm.meta, autoDelay: false }, ignition: config.ignitions?.[id] ?? mm.ignition }] as const;
   })));
   const stageId = stageIdByNode(loaded.tree).get(target.id)!;

@@ -3,7 +3,8 @@ import type { ComponentNode } from '@online-openrocket/engine';
 import { getCatalogue, MOTOR_DB_DATE } from './motorDb.js';
 import { defaultDelay, delayOptions } from './thrustcurve.js';
 import { chooseLinkDelay, planMotorLink, motorLinkLoadFailure } from './motorLinkOpen.js';
-import type { MotorLinkParams } from './motorLink.js';
+import { labelMotor } from './motorLabels.testSupport.js';
+import { motorLinkParams, type MotorLinkParams } from './motorLink.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS, noticeQuantity } from '../prefs/units.js';
 
 import { motorFitWarnings } from './motorFitWarnings.js';
@@ -221,4 +222,16 @@ it('J23-L7 the real build keeps exactly one strip warning per motor-fit fact', (
   expect(built).not.toHaveProperty('error');
   if ('error' in built) throw new Error(built.error);
   expect(built.info.warningTexts.filter(w => w.includes('[Warning.MOTOR_TOO_LONG]'))).toHaveLength(1);
+});
+
+it('declines a 7 s F25W link hint and discloses the sold 9 s fallback', () => {
+  const motorId = '000000000000000000000025';
+  const f25 = { ...labelMotor('F25W', 'AeroTech', motorId), delays: '4,6,7,9', delayAdjustable: false };
+  const check = { ...input(), catalogue: [f25] };
+  const plan = planMotorLink({ ...check, params: motorLinkParams(`#design&motor=${motorId}&delay=7`) });
+  expect(plan).toMatchObject({ kind: 'fly', delay: 9, autoDelay: false, notes: [
+    { tier: 'caution', text: expect.stringMatching(/requested 7 s.*uses 9 s/) },
+  ] });
+  expect(planMotorLink({ ...check, params: motorLinkParams(`#design&motor=${motorId}&delay=6`) }))
+    .toMatchObject({ kind: 'fly', delay: 6, notes: [] });
 });

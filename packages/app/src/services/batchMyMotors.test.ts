@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
-import { BATCH_MY_MOTORS_KEY, batchMyCandidates, loadBatchMyMotors, saveBatchMyMotors } from './batchMyMotors.js';
+import { BATCH_MY_MOTORS_KEY, batchMyCandidates, loadBatchMyMotors, saveBatchMyMotors, toggleBatchMotor } from './batchMyMotors.js';
+import { labelMotor } from './motorLabels.testSupport.js';
+import { expandBatchCandidates } from './batchSweep.js';
 import { MOTOR_DB } from './motorDb.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS } from '../prefs/units.js';
 import * as unitsModule from '../prefs/units.js';
@@ -82,4 +84,23 @@ it('138 names width, length and unavailable exclusions and keeps OOP/EX without 
   expect(batchMyCandidates(['long'], boundary, targets, INITIAL_UNITS).candidates).toHaveLength(1);
   boundary[0]!.length = 100 + 2e-6;
   expect(batchMyCandidates(['long'], boundary, targets, INITIAL_UNITS).excluded[0]).toContain('too long');
+});
+
+it('round-trips a single sold variant, drops corrupt entries and narrows a legacy all-variants id', () => {
+  const f25 = { ...labelMotor('F25W', 'AeroTech', 'owned-f25'), delays: '4,6,7,9', delayAdjustable: false };
+  const selected = { motorId: f25.motorId, delay: 6 };
+  saveBatchMyMotors([selected]);
+  expect(loadBatchMyMotors()).toEqual([selected]);
+  localStorage.setItem(BATCH_MY_MOTORS_KEY, JSON.stringify([selected, false, selected, null,
+    { motorId: f25.motorId, delay: '6' }, { motorId: f25.motorId, delay: -1 }]));
+  const delays = () => batchMyCandidates(loadBatchMyMotors(), [f25], [], INITIAL_UNITS).candidates.map(m => m.batchDelay);
+  expect(loadBatchMyMotors()).toEqual([selected]);
+  expect(delays()).toEqual([6]);
+  saveBatchMyMotors([f25.motorId]);
+  expect(delays()).toEqual([4, 6, 9]);
+  const variants = expandBatchCandidates([f25]);
+  saveBatchMyMotors(toggleBatchMotor(loadBatchMyMotors(), variants[2]!));
+  expect(delays()).toEqual([4, 6]);
+  saveBatchMyMotors(toggleBatchMotor(loadBatchMyMotors(), variants[0]!));
+  expect(delays()).toEqual([6]);
 });

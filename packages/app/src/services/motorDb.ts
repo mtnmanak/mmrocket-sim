@@ -1,7 +1,7 @@
 import { INITIAL_UNITS, noticeEqual, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { usableMotorMasses } from './motorMass.js';
 import type { TcMotor } from './thrustcurve.js';
-import { delayPolicy, type DelayPolicyMotor } from './motorDelayPolicy.js';
+import { delayConstraint, delayPolicy, policyDelayOptions, type DelayPolicyMotor } from './motorDelayPolicy.js';
 import type { CatalogueSnapshotRef } from './catalogueClient.js';
 import { lookupTable } from './xmlUtil.js';
 import { IMPULSE_PREFIX, looseDesignation as loose, prefixWithoutSplit } from './designationText.js';
@@ -305,6 +305,11 @@ export function flownMotorLabel(entry: DelayPolicyMotor, delay: number, catalogu
   return `${name} (${entry.designation})`;
 }
 
+export function fixedDelayChoices(entry: DelayPolicyMotor, catalogue: readonly MotorDbEntry[] = getCatalogue()) {
+  if (delayConstraint(entry)?.kind !== 'fixed') return [];
+  return policyDelayOptions(entry).map(delay => ({ delay, label: flownMotorLabel(entry, delay, catalogue)! }));
+}
+
 /** Loaded labels also display the selected setting when it is separate from the purchase name. */
 export function motorLabel(
   entry: DelayPolicyMotor,
@@ -320,7 +325,8 @@ export function motorLabel(
   if (autoDelay) return `${model} (auto delay)`;
   if (name !== undefined && ((delay === Infinity && /-P(?:S)?$/i.test(name)) || name !== flownMotorLabel(entry, NaN, catalogue))) return name;
   const setting = Number.isFinite(delay) ? `${delay} s` : delay === Infinity ? 'plugged' : 'unknown delay';
-  return `${model} (${setting})`;
+  const custom = delayConstraint(entry)?.kind === 'fixed' ? 'Custom simulation, ' : '';
+  return `${model} (${custom}${setting})`;
 }
 
 /**
