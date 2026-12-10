@@ -563,9 +563,12 @@ export function planImport(
         const maker = mm.meta.manufacturer;
         // A file EX id must be the loaded one. A file without one can match a motor in
         // the local EX library: such a motor loads with the maker 'EX', and its real maker
-        // is the library's own record, compared with the matcher's maker test.
-        const exMaker = ref.exMotorId === undefined && mm.meta.exMotorId !== undefined
-          ? loadExMotorIdentities().find(ex => ex.motorId === mm.meta.exMotorId)?.realManufacturer : undefined;
+        // is in the definition it loaded with (the library record only as a fallback, the
+        // order Save uses), compared with the matcher's maker test.
+        const exMaker = validPadMass && ref.exMotorId === undefined && mm.meta.exMotorId !== undefined
+          ? (mm.spec as RepairedMotorSpec).exDefinition?.realManufacturer
+            ?? loadExMotorIdentities().find(ex => ex.motorId === mm.meta.exMotorId)?.realManufacturer
+          : undefined;
         const otherMotor = ref.exMotorId !== undefined
           ? !ref.exMotorId.trim() || ref.exMotorId !== mm.meta.exMotorId
           : mm.meta.exMotorId !== undefined
