@@ -5,7 +5,7 @@ import type { MountMotor } from '../model/design.js';
 import { addChild, defaultTree, motorMounts } from '../tree/treeModel.js';
 import { MAX_DESIGN_PARTS } from '../tree/sanitize.js';
 import { DEFAULT_CONDITIONS } from '../components/LaunchPanel.js';
-import { autoDelayHardwareKey, autosavedDesignFile, autosaveToOrk } from './autosaveBackup.js';
+import { autoDelayConfigKey, autoDelayHardwareKey, autosavedDesignFile, autosaveToOrk } from './autosaveBackup.js';
 import { importOrk } from './orkFile.js';
 import * as orkFile from './orkFile.js';
 import { discardSession, saveSessionDebounced, type SessionState } from './session.js';
@@ -44,6 +44,16 @@ afterEach(() => {
   discardSession();
   vi.useRealTimers();
   localStorage.clear();
+});
+
+describe('autoDelayConfigKey', () => {
+  it('keys a stored session without launch conditions as the defaults instead of throwing (closure V232A-N1)', () => {
+    const base = { tree: defaultTree(), mountMotors: {}, savedConfigs: [], activeConfigId: null };
+    const withDefaults = autoDelayConfigKey({ ...base, launch: DEFAULT_CONDITIONS });
+    for (const launch of [undefined, null]) {
+      expect(autoDelayConfigKey({ ...base, launch: launch as unknown as SessionState['launch'] })).toBe(withDefaults);
+    }
+  });
 });
 
 describe('autosavedDesignFile', () => {
