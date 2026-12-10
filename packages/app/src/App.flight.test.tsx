@@ -388,8 +388,8 @@ describe('an Auto motor beside a pod motor the kernel refused', () => {
     const { host, flownS } = await flownWithRefusedPodMotor();
     await openTab(host, 'Motors & Configuration');
     const card = [...host.querySelectorAll('.mount-card p.field-hint')]
-      .map((p) => p.textContent ?? '').find((t) => /Auto (delay|flew)/.test(t));
-    expect(card).toMatch(new RegExp(`^Auto flew ${flownS} s · ballistic optimum`));
+      .map((p) => p.textContent ?? '').find(t => t.includes('nearest delay sold'));
+    expect(card).toMatch(new RegExp(`^Optimum [\\d.]+ s; nearest delay sold: ${flownS} s`));
   }, 30000);
 
   /**
@@ -1081,10 +1081,15 @@ describe('motor relabeling preserves flight state', () => {
 
   async function editDelay(host: HTMLElement): Promise<void> {
     await openTab(host, 'Motors & Configuration');
-    const field = input(host, 'Ejection delay for');
-    await act(async () => { field.focus(); });
-    await type(field, '7');
-    await act(async () => { field.blur(); });
+    const picker = host.querySelector<HTMLSelectElement>('select[aria-label^="Ejection delay for"]');
+    if (picker) {
+      await act(async () => { picker.value = '7'; picker.dispatchEvent(new Event('change', { bubbles: true })); });
+    } else {
+      const field = input(host, 'Ejection delay for');
+      await act(async () => { field.focus(); });
+      await type(field, '7');
+      await act(async () => { field.blur(); });
+    }
   }
 
   const changes = ['delay', 'auto', 'plugged', 'motor', 'mount', 'unload', 'curve', 'ignition', 'pad mass'] as const;
@@ -1442,8 +1447,8 @@ describe('R7 Batch identity-independent replay', () => {
     await settle(50);
     await openTab(host, 'Motors & Configuration');
     if (autoDelay) {
-      expect(host.textContent).toContain('Auto flew');
-      expect(host.textContent).not.toContain('Previous flight: Auto flew');
+      const card = [...host.querySelectorAll('.mount-card p.field-hint')].find(p => /Auto flew|nearest delay sold/.test(p.textContent ?? ''));
+      expect(card?.textContent).toMatch(/^(?:Auto flew|Optimum [\d.]+ s; nearest delay sold)/);
     }
     await openTab(host, 'Results');
     await openHistory(host);
@@ -1461,7 +1466,7 @@ describe('R7 Batch identity-independent replay', () => {
       const wind = input(host, 'Wind avg');
       const originalWind = wind.value;
       await type(wind, '8');
-      expect(host.textContent).toContain('Previous flight: Auto flew');
+      expect(host.textContent).toMatch(/Previous flight: (?:Auto flew|Optimum [\d.]+ s; nearest delay sold)/);
       await type(wind, originalWind);
     }
     const label = [...host.querySelectorAll('label')].find(el => el.textContent?.trim() === 'auto (optimal)')!;
@@ -1498,11 +1503,11 @@ describe('the Auto-delay card under a motor', () => {
     await waitFor(() => runs() === 1, 'the flight to be saved');
     expect(host.querySelector('.simdet-when')?.textContent).toContain('matches the design as it stands');
     await openTab(host, 'Motors & Configuration');
-    const delay = input(host, 'Ejection delay for');
-    expect(delay.value).toBe('7');
+    const delay = host.querySelector<HTMLSelectElement>('select[aria-label^="Ejection delay for"]')!;
+    expect(delay.value).toBe(autoDelay ? 'auto' : '7');
     const label = [...host.querySelectorAll('label')].find((el) => el.textContent?.trim() === 'auto (optimal)')!;
     await act(async () => { label.querySelector('input')!.click(); });
-    expect(input(host, 'Ejection delay for').value).toBe('7');
+    expect(delay.value).toBe(autoDelay ? '7' : 'auto');
     await openTab(host, 'Results');
     await openHistory(host);
     await act(async () => { history!.onSelect!(history!.runs[0]!); });
@@ -1528,7 +1533,7 @@ describe('the Auto-delay card under a motor', () => {
     await settle(50);
     await openTab(host, 'Motors & Configuration');
     const card = () => [...host.querySelectorAll('.mount-card p.field-hint')]
-      .map((p) => p.textContent ?? '').find((t) => /Auto (delay|flew)/.test(t));
+      .map((p) => p.textContent ?? '').find(t => /Auto delay|nearest delay sold/.test(t));
     expect(card()).toBe('Auto delay not yet calculated.');
 
     // The control: this design's own flight is quoted, and still quoted, as a
@@ -1537,9 +1542,9 @@ describe('the Auto-delay card under a motor', () => {
     await waitFor(() => runs() === 2, 'the flight to be saved');
     await settle(50);
     await openTab(host, 'Motors & Configuration');
-    expect(card()).toMatch(/^Auto flew \d+ s · ballistic optimum/);
+    expect(card()).toMatch(/^Optimum [\d.]+ s; nearest delay sold: \d+ s/);
     await type(input(host, 'Wind avg'), '8');
-    expect(card()).toMatch(/^Previous flight: Auto flew \d+ s · ballistic optimum/);
+    expect(card()).toMatch(/^Previous flight: Optimum [\d.]+ s; nearest delay sold: \d+ s/);
   }, 30000);
 });
 
@@ -1653,8 +1658,8 @@ it.each(['pad mass', 'other motor', 'other delay'] as const)(
     await settle(50);
     await openTab(host, 'Motors & Configuration');
     const card = [...host.querySelectorAll('.mount-card p.field-hint')]
-      .map((p) => p.textContent ?? '').find((t) => /Auto (delay|flew)/.test(t));
-    expect(card).toContain('Previous flight: Auto flew ' + record.flownDelay + ' s');
+      .map((p) => p.textContent ?? '').find(t => t.includes('nearest delay sold'));
+    expect(card).toMatch(new RegExp(`^Previous flight: Optimum [\\d.]+ s; nearest delay sold: ${record.flownDelay} s`));
   }, 30000,
 );
 

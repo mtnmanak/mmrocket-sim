@@ -225,7 +225,7 @@ export async function simulateImported(
   try {
     const out = await simulateDesign(
       { tree, mountMotors, launch, measured, savedConfigs, activeConfigId, detachedOverrides, unmatchedRefs: plan.unmatchedRefs },
-      { ...opts, publishedExit: opts.publishedExit ?? (id => {
+      { ...opts, motorCatalogue: opts.network === 'allow' ? undefined : MOTOR_DB, publishedExit: opts.publishedExit ?? (id => {
         if (!id.startsWith('ex:')) return publishedExitSync(id);
         const embedded = plan.embeddedExMotors?.find(m => m.motorId === id);
         if (embedded) return exNozzleEntry(embedded)?.exitDiameterM ?? null;

@@ -41,19 +41,19 @@ it.each(['alternate', 'empty', 'empty with an unmatched mount'] as const)('W2-a 
   const engine = (serial: number, delay: number, code: string) => `<EngineSet><EngineCode>${code}</EngineCode>
     <EngineMfg>AeroTech</EngineMfg><MountSerialNo>${serial}</MountSerialNo>
     <EjectionDelay>${delay}</EjectionDelay><IgnitionDelay>${serial === 3 ? 1.1 : 0}</IgnitionDelay></EngineSet>`;
-  const rows = [{ ...classic, delays: '3' }, { ...white, delays: '6' }];
+  const rows = [{ ...classic, designation: 'F65C', delays: '3' }, { ...white, delays: '6' }];
   const alternate = { ...rows[0]!, motorId: 'fixture-alternate', delays: '6' };
   const unmatched = choice === 'empty with an unmatched mount';
   const imported = importRkt(`<RockSimDocument><DesignInformation><RocketDesign><StageCount>2</StageCount>
     <Stage3Parts>${body(3)}</Stage3Parts><Stage2Parts>${body(1)}${body(2)}${unmatched ? body(4) : ''}</Stage2Parts><Stage1Parts/>
     <SimulationResultsList><SimulationResults><Stage3Engines>${engine(3, 6, 'F67W')}</Stage3Engines>
-      <Stage2Engines>${engine(1, 3, 'F67C')}${engine(2, 6, 'F67W')}${unmatched ? engine(4, 3, 'Z999') : ''}</Stage2Engines>
+      <Stage2Engines>${engine(1, 3, 'F65C')}${engine(2, 6, 'F67W')}${unmatched ? engine(4, 3, 'Z999') : ''}</Stage2Engines>
     </SimulationResults></SimulationResultsList></RocketDesign></DesignInformation></RockSimDocument>`, { catalogue: rows });
   const config = imported.configs![0]!;
   const resolved = await resolveImportMotors(imported, r => matchImportedMotor(r, { catalogue: rows, fetchSpec, exMotors: [] }));
   const mountMotors = Object.fromEntries(Object.entries(resolved.working).flatMap(([id, result]) => result.motor ? [[id, result.motor]] : []));
   const upperId = Object.keys(config.motors).find(id => config.motors[id]?.ignitionDelay === 1.1)!;
-  const chosenId = Object.keys(config.motors).find(id => config.motors[id]?.designation === 'F67C')!;
+  const chosenId = Object.keys(config.motors).find(id => config.motors[id]?.designation === 'F65C')!;
   const ref = config.motors[chosenId]!;
   expect(mountMotors[upperId]?.ignition).toEqual({ event: 'burnout', delay: 1.1 });
   const unmatchedRefs = Object.fromEntries(Object.entries(config.motors).filter(([id]) => !mountMotors[id]));

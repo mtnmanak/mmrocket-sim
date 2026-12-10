@@ -100,7 +100,7 @@ export function mountLoadoutText(mounts: readonly BatchMountRecord[]): string {
 }
 
 type LoadoutRun = Pick<SimRun, 'batch' | 'batchMounts' | 'delayResolution' | 'completeMotorCount' | 'batchLoadoutUnavailable'>
-  & Partial<Pick<SimRun, 'manufacturer'>>;
+  & Partial<Pick<SimRun, 'manufacturer' | 'motorConfig' | 'batchTargetMountIds'>>;
 
 /** Older Launch rows can still prove their total when only display bounds failed. */
 export function launchMountCountsMatch(run: Pick<SimRun, 'batch' | 'batchMounts' | 'motorConfig' | 'motorCount' | 'importedSummary'>): boolean {
@@ -270,7 +270,8 @@ export function batchLoadoutText(run: LoadoutRun): string | null {
     // A homogeneous sweep can now target several mounts; separate-ring mixes
     // also need their tube names. Legacy split-cluster group labels already
     // carry their counts and retain their compact configuration heading.
-    const severalTargets = run.batchMounts.length > 1 && (run.batchMounts.every(m => m.motor === run.batchMounts![0]!.motor)
+    const severalTargets = run.batchMounts.length > 1 && ((!run.motorConfig?.startsWith('mixed') && hasMultipleBatchTargets(run))
+      || run.batchMounts.every(m => m.motor === run.batchMounts![0]!.motor)
       || run.batchMounts.every(m => m.count === 1));
     const only = run.batchMounts.length === 1 ? run.batchMounts[0]! : undefined;
     const maker = only?.role === 'candidate' && typeof run.manufacturer === 'string' ? noteText(run.manufacturer).trim() : '';

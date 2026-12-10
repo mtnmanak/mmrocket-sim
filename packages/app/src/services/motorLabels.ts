@@ -1,9 +1,10 @@
 import type { MountMotor, SavedConfig } from '../model/design.js';
 import { getExMotor, type ExMotor } from './exMotors.js';
-import { applyOverlay, displayMotorManufacturer, getCatalogue, isCatalogueOverlayInitialized, isHighPower, flownMotorLabel, legacyMotorLabel, motorLabel, withoutLabelDelay } from './motorDb.js';
+import { applyOverlay, displayMotorManufacturer, getCatalogue, isCatalogueOverlayInitialized, isHighPower, flownMotorLabel, legacyLabelBase, motorLabel, withoutLabelDelay } from './motorDb.js';
 import { loadStoredOverlay } from './catalogueOverlay.js';
+import { stripDelay } from './designationText.js';
 import { fileImpulseNs, type RepairedMotorSpec } from './thrustcurve.js';
-import type { DelayPolicyMotor } from './motorDelayPolicy.js';
+import { delayPolicy, type DelayPolicyMotor } from './motorDelayPolicy.js';
 import { noteText } from './noteField.js';
 
 let startupCatalogue: { base: ReturnType<typeof getCatalogue>; overlay: string; motors: ReturnType<typeof getCatalogue> } | undefined;
@@ -60,10 +61,16 @@ export function mountedDelayEntry(mm: Pick<MountMotor, 'spec' | 'meta'>, catalog
     motorId: mm.meta.exMotorId ?? mm.meta.motorId, type: mm.meta.type };
 }
 
+/** The label on the hardware, with any adjustable or simulation-only setting removed. */
+export function mountedMotorName(mm: Pick<MountMotor, 'label' | 'spec' | 'meta'>, catalogue = labelCatalogue()): string {
+  const delay = mm.meta.autoDelay ? NaN : mm.spec.ejectionDelay;
+  return flownMotorLabel(mountedDelayEntry(mm, catalogue), delay, catalogue) ?? stripDelay(mm.label);
+}
+
 /** One frozen loadout uses bare names unless different identities would collide.
  * EX realManufacturer is display-only and must never reach stored/exported names.
  */
-export function loadoutMotorNames(entries: readonly (Parameters<typeof flownMotorLabel>[0] & { motorId?: string; flownDelay?: number })[],
+export function loadoutMotorNames(entries: readonly (Parameters<typeof flownMotorLabel>[0] & { motorId?: string; flownDelay?: number; displayName?: string })[],
   catalogue = labelCatalogue()): string[] {
   const catalogueById = new Map(catalogue.map(m => [m.motorId, m]));
   // Catalogue and EX ids identify curves. Legacy maker/designation evidence
@@ -76,9 +83,9 @@ export function loadoutMotorNames(entries: readonly (Parameters<typeof flownMoto
     names.forEach((name, i) => groups.set(name, (groups.get(name) ?? new Set()).add(ids[i]!)));
     return groups;
   };
-  const purchased = entries.map(e => e.flownDelay === undefined ? undefined : flownMotorLabel(e, e.flownDelay, catalogue));
+  const purchased = entries.map(e => e.displayName ?? (e.flownDelay === undefined ? undefined : flownMotorLabel(e, e.flownDelay, catalogue)));
   const bare = entries.map((e, i) => noteText(purchased[i] ?? (e.motorId === e.designation && e.manufacturerAbbrev === undefined
-    ? e.designation : legacyMotorLabel(e, 0, {}, catalogue).replace(/-0$/, ''))));
+    ? e.designation : legacyLabelBase(e, catalogue))));
   const bareGroups = clashes(bare);
   const prefix = entries.map((e, i) => bareGroups.get(bare[i]!)!.size > 1 ? noteText(e.manufacturerAbbrev ?? '') : '');
   const prefixed = (name: string, i: number) => `${prefix[i]!} ${name}`.trim();
@@ -203,12 +210,14 @@ export function motorTooltip(mm: MountMotor, catalogue = labelCatalogue()): stri
   const isEx = mm.meta.exMotorId || mm.meta.motorId?.startsWith('ex:');
   const entry = isEx
     ? exLabelEntry((mm.spec as RepairedMotorSpec).exDefinition, mm.spec.designation)
-    : motorLabelEntry(mm, catalogue);
+    : mountedDelayEntry(mm, catalogue);
   const manufacturer = displayMotorManufacturer(entry);
   const label = motorLabel(entry, mm.spec.ejectionDelay, mm.meta, catalogue);
   const delay = mm.meta.autoDelay ? 'automatic delay'
     : Number.isFinite(mm.spec.ejectionDelay) ? `${mm.spec.ejectionDelay} s delay`
       : mm.spec.ejectionDelay === Infinity ? 'plugged' : 'unknown delay';
-  const designation = flownMotorLabel(entry, mm.meta.autoDelay ? NaN : mm.spec.ejectionDelay, catalogue) ?? entry.designation;
+  const bought = delayPolicy(entry).kind === 'fixed'
+    ? flownMotorLabel(entry, mm.meta.autoDelay ? NaN : mm.spec.ejectionDelay, catalogue) : undefined;
+  const designation = bought ?? entry.designation;
   return `${[manufacturer, designation].filter(Boolean).join(' ')}, ${delay} (${label})`;
 }

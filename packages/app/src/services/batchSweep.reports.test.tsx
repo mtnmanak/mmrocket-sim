@@ -80,6 +80,13 @@ it('Round 6 preserves each colliding EX motor name from sweep through both repor
     assertReports(run, [['Mount B', 'EX K500 (2)'], ['Mount A', 'EX K500 (1)']]);
     assertReports({ ...run, delayResolution: { ...run.delayResolution!, mounts: [...run.delayResolution!.mounts].reverse() } },
       [['Mount A', 'EX K500 (1)'], ['Mount B', 'EX K500 (2)']]);
+    const mixedName = '2× AeroTech F25-6W + 2× Estes C6-5';
+    const mixed = { ...run, motorConfig: 'mixed 2+2', manufacturer: 'AeroTech+Estes', motor: 'F25W + C6',
+      motorDisplayName: mixedName };
+    const mixedPrint = new DOMParser().parseFromString(designPrintHtml({ tree, info, units: INITIAL_UNITS,
+      radiusMode: 'diameter', withMotors: true, appVersion: 'test', run: mixed, changedSince: [] }), 'text/html');
+    expect([...mixedPrint.querySelectorAll('p')].some(p => p.textContent?.startsWith(`Ordinal bird — ${mixedName} — flown`))).toBe(true);
+
     // Frozen evidence must also survive a library edit and a missing mount record.
     lookup.mockReturnValue({ ...ex, designation: 'Renamed' });
     assertReports(run, [['Mount B', 'EX K500 (2)'], ['Mount A', 'EX K500 (1)']]);

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { timeStepCostFactor } from './launchConditions.js';
 import { batchSolverFlights, mixedComboCount } from './batchSweep.js';
 import { MOTOR_DB } from './motorDb.js';
+import { labelMotor } from './motorLabels.testSupport.js';
 import { batchDelayProbeText, gradeBatchRun, type Criteria } from './batchCriteria.js';
 import type { SimRun } from './simReport.js';
 
@@ -77,7 +78,7 @@ it.each([
   expect(batchFlightCount(max + 1, [mode])).toBeGreaterThan(BATCH_MAX_FLIGHTS);
   expect(batchRefusal({ candidates: max, modes: [mode], withoutOOP: null, solverFlights: 0 })).toBeNull();
   expect(batchRefusal({ candidates: max + 1, modes: [mode], withoutOOP: null, solverFlights: 0 })).toContain('more than one batch');
-  const candidates = MOTOR_DB.slice(0, 3);
+  const candidates = ['E15', 'E25', 'E35'].map(name => ({ ...labelMotor(name), type: 'reload' }));
   expect(batchSolverFlights({ candidates, groups: [mode], autoDelay: true, deploysOnCharge: false, othersAuto: false })).toBe(count);
 });
 

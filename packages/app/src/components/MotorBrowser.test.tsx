@@ -1130,6 +1130,23 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
     expect(note.textContent).toMatch(/The catalogue lists no motors at all for Klima/);
   });
 
+  it('omits the first delay policy flag from the manual catalogue change count', async () => {
+    const fixture = labelMotor('E59', 'Acme', 'fixture-first-delay-policy');
+    const originalCount = MOTOR_DB.length;
+    MOTOR_DB.push(fixture);
+    onTestFinished(() => { MOTOR_DB.splice(originalCount); });
+    await stubCatalogue(MOTOR_DB.map(row => row === fixture ? { ...row, delayAdjustable: false } : row));
+    h = openBrowser({ mountDiameterMm: 24, loadedMotors: [{ label: 'E59-5', motorId: fixture.motorId }] });
+    click(checkButton(h));
+    const region = h.host.querySelector('.motor-check-status')!;
+    for (let i = 0; i < 200 && !region.querySelector('.file-note'); i++) await settleReal(10);
+    expect(region.textContent).toContain('0 new, 0 changed, 0 no longer listed');
+    expect(region.textContent).not.toContain('pick the motor again');
+    expect(h.host.textContent).not.toContain("1 changed since the app's built-in data");
+    const { getCatalogueOverlay } = await import('../services/motorDb.js');
+    expect(getCatalogueOverlay()?.changed.find(change => change.motorId === fixture.motorId)?.after.delayAdjustable).toBe(false);
+  });
+
   it('S7d-b7 offers to re-pick a loaded motor when a manual check restores its bundled mass', async () => {
     const shipped = MOTOR_DB.find(m => m.manufacturerAbbrev === 'Estes' && m.totalWeightG != null)!;
     const { checkForCatalogueUpdates } = await import('../services/catalogueOverlay.js');
@@ -1282,6 +1299,7 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
     const sample = MOTOR_DB.find(m => fitsMount(18, m) && hasMassData(m))!;
     const fixture = (motorId: string, designation: string, delays: string): MotorDbEntry => ({
       ...sample, motorId, designation, commonName: designation, delays, availability: 'regular',
+      manufacturerAbbrev: 'Acme', type: 'reload', delayAdjustable: false,
     });
     const changed = fixture('delay-change-fixture', 'C60ChangeFixture', '3,7');
     const removed = fixture('delay-remove-fixture', 'C60RemoveFixture', '2,6');

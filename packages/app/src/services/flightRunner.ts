@@ -192,6 +192,7 @@ export interface LaunchInput extends AssignedMotors {
   /** Fixed Batch variants get advice from the probe and keep their assigned delays. */
   adviseFixedDelays?: ReadonlySet<string>;
   candidateDelayEntries?: ReadonlyMap<string, import('./motorDelayPolicy.js').DelayPolicyMotor>;
+  motorCatalogue?: readonly import('./motorDb.js').MotorDbEntry[];
   signal?: AbortSignal;
   yieldToUi?: () => Promise<void>;
   /** The mount whose motor drives the scalar report columns (App's `primaryMountId`). */
@@ -292,7 +293,7 @@ async function flyFromCleanHandle(
   for (;;) {
     const delayResolution = await solveAutoDelays({
       mounts: delayMountsOf(input.assigned, input.mountNames, input.tree, input.adviseFixedDelays, input.candidateDelayEntries), budget,
-      signal: input.signal, yieldToUi: input.yieldToUi,
+      signal: input.signal, yieldToUi: input.yieldToUi, catalogue: input.motorCatalogue,
       probe: (delays) => {
         for (const [id, delay] of delays) writeMountDelay(rocket, input, id, delay);
         return rocket.simulate({ ...simOptions, delayProbe: true });

@@ -10,12 +10,14 @@ import { MOTOR_DB, MOTOR_DB_DATE, fitsMount, getCatalogue, impulseClassesForMoun
 import { batchLoadoutText } from '../services/batchLoadout.js';
 import { loadBatchMyMotors } from '../services/batchMyMotors.js';
 import { noteText } from '../services/noteField.js';
+import { labelMotor } from '../services/motorLabels.testSupport.js';
+import * as catalogue from './useCatalogue.js';
 import { testMotor, testResolution } from '../services/autoDelay.testSupport.js';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from './LaunchPanel.js';
 import { BatchSimulate } from './BatchSimulate.js';
 import { BATCH_TABLE_ROWS, batchCapNote } from '../services/batchCriteria.js';
 import {
-  batchMotorNames, candidateIdentity, mixedComboCount, runBatchSweep, type BatchMountOption, type BatchRow, type BatchSweepHooks, type BatchWeighed,
+  batchMotorNames, candidateIdentity, expandBatchCandidates, mixedComboCount, runBatchSweep, type BatchMountOption, type BatchRow, type BatchSweepHooks, type BatchWeighed,
 } from '../services/batchSweep.js';
 import * as batchSweepService from '../services/batchSweep.js';
 import * as treeModel from '../tree/treeModel.js';
@@ -782,9 +784,9 @@ it('r2-3 lets disabled filter chips shrink inside their fieldset', () => {
 });
 
 it('r2-4 uses collision-aware names in the owned list and singular/plural summary', () => {
-  const base = MOTOR_DB.find(m => fitsMount(24, m))!;
-  const added = ['123E999-9A', '234E999-9A'].map((designation, i) => ({ ...base,
-    motorId: `collision-${i}`, manufacturerAbbrev: 'Cesaroni', designation }));
+  const added = ['123E999-9A', '234E999-9A'].map((designation, i) => ({
+    ...labelMotor(designation, 'Cesaroni', `collision-${i}`), type: 'reload',
+  }));
   setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date(0).toISOString(), liveCount: 0,
     added, changed: [], removed: [], rejected: [] });
   localStorage.setItem('online-openrocket.batch-my-motors.v1', JSON.stringify(added.map(m => m.motorId)));
@@ -828,7 +830,8 @@ it('r2-7 typing in Search my motors filters the tick-list and clearing restores 
 });
 
 it('r2-7 a three-candidate mixed-only 2+2 finishes as three flights', async () => {
-  const motors = MOTOR_DB.filter(m => fitsMount(24, m)).slice(0, 3);
+  const motors = ['E10', 'E20', 'E30'].map(name => ({ ...labelMotor(name), type: 'reload' }));
+  vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(motors);
   localStorage.setItem('online-openrocket.batch-my-motors.v1', JSON.stringify(motors.map(m => m.motorId)));
   const rows = motors.map((_, i) => ({ ...row(`mix-${i}`, `Mix ${i}`, 300), combo: true }));
   sweep.mockResolvedValue({ rows, stopped: false });
@@ -937,25 +940,27 @@ it('137 renders the current bore impulse chips, loads legacy criteria, and persi
 });
 
 it('138 My motors overrides OOP and chips, feeds combinations, persists editing, and refuses an empty list', async () => {
-  const fitting = MOTOR_DB.filter(m => fitsMount(24, m));
-  const oop = fitting.find(m => !isAvailable(m))!;
-  const other = fitting.find(m => m.motorId !== oop.motorId)!;
+  const oop = { ...labelMotor('E10'), availability: 'OOP' };
+  const other = { ...labelMotor('E20'), delays: '4,6' };
+  vi.spyOn(catalogue, 'useCatalogue').mockReturnValue([oop, other]);
   localStorage.setItem('online-openrocket.batch-my-motors.v1', JSON.stringify([oop.motorId, other.motorId]));
   localStorage.setItem('online-openrocket.batch-criteria.v1', JSON.stringify({ manufacturers: ['Invisible'], classes: [1], impulse: ['Z'] }));
   sweep.mockResolvedValue({ rows: [], stopped: false });
   mount({ tree: CLUSTER_TREE, mounts: CLUSTER_MOUNTS });
   act(() => checkbox('Fly only my motors').click());
   act(() => checkbox('mixed 2+2').click());
-  expect(candidateCount()).toBe(2);
+  expect(candidateCount()).toBe(3);
   expect(checkbox('include OOP').disabled).toBe(true);
   expect(host.querySelector('fieldset')!.disabled).toBe(true);
   expect(host.textContent).toContain('your choices are kept');
   await start();
-  expect(sweep.mock.calls[0]![0].candidates.map(m => m.motorId).sort()).toEqual([oop.motorId, other.motorId].sort());
+  expect(sweep.mock.calls[0]![0].candidates.map(m => [m.motorId, m.batchDelay])).toEqual([
+    [oop.motorId, 5], [other.motorId, 4], [other.motorId, 6],
+  ]);
   expect(sweep.mock.calls[0]![0].splits).toHaveLength(1);
   act(() => buttons().find(b => b.textContent === 'Edit my motors')!.click());
   const panel = host.querySelector('[aria-label="My motors"]')!;
-  expect(panel.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(2);
+  expect(panel.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(3);
   act(() => buttons().find(b => b.textContent === 'Clear list')!.click());
   expect(JSON.parse(localStorage.getItem('online-openrocket.batch-my-motors.v1')!)).toEqual([]);
   expect(primary().disabled).toBe(true);
@@ -989,22 +994,24 @@ it('Round 5 filters every target bore and names the limiting mount, preserving b
   const mounts = [{ ...MOUNTS[0]!, diameterMm: 17, label: 'Wide MMT' },
     { ...MOUNTS[0]!, id: 'narrow', diameterMm: 16, label: 'Narrow MMT' }];
   sweep.mockResolvedValue({ rows: [], stopped: false });
+  const narrow = { ...labelMotor('C25'), diameter: 13, delays: '4,6' };
+  const wide = { ...labelMotor('D25'), diameter: 18, delays: '3,5,7' };
+  vi.spyOn(catalogue, 'useCatalogue').mockReturnValue([narrow, wide]);
   mount({ tree, mounts });
-  const expected = MOTOR_DB.filter(m => isAvailable(m) && mounts.every(target => fitsMount(target.diameterMm, m)));
-  expect(candidateCount()).toBe(expected.length);
+  expect(candidateCount()).toBe(2);
   expect(host.textContent).toContain('excluded — too wide for Narrow MMT');
   await start();
-  expect(sweep.mock.calls[0]![0].candidates).toEqual(expect.arrayContaining(expected));
-  expect(sweep.mock.calls[0]![0].candidates).toHaveLength(expected.length);
+  expect(sweep.mock.calls[0]![0].candidates).toEqual([4, 6].map(batchDelay => ({ ...narrow, batchDelay })));
   const allBox = [...host.querySelectorAll('label')].find(l => l.textContent?.includes('Use all'))!.querySelector('input')!;
   act(() => allBox.click());
-  const selectedOnly = MOTOR_DB.filter(m => isAvailable(m) && fitsMount(17, m));
-  expect(selectedOnly.some(m => m.diameter === 18)).toBe(true);
-  expect(candidateCount()).toBe(selectedOnly.length);
+  expect(candidateCount()).toBe(5);
   expect(host.textContent).not.toContain('excluded — too wide for');
   await start();
   expect(sweep.mock.calls[1]![0].targetMountIds).toBeUndefined();
-  expect(sweep.mock.calls[1]![0].candidates).toHaveLength(selectedOnly.length);
+  expect(sweep.mock.calls[1]![0].candidates).toEqual([
+    ...[4, 6].map(batchDelay => ({ ...narrow, batchDelay })),
+    ...[3, 5, 7].map(batchDelay => ({ ...wide, batchDelay })),
+  ]);
 });
 
 it('r4-5 distinguishes six-ring arrangements with identical motor totals in Open accessible names', async () => {
@@ -1083,7 +1090,8 @@ it.each([4, 6])('152 keeps mirror skipping off and offers wide %s-ring reduction
     Array.from({ length: n }, (_, i) => ({ type: 'innertube', id: i ? `m${i}` : 'mount', name: `MMT ${i + 1}`, motorMount: true,
       length: 0.2, outerRadius: 0.0125, thickness: 0.0005, radialPosition: 0.025, radialDirection: i * 2 * Math.PI / n })) }] }] };
   const mounts = Array.from({ length: n }, (_, i) => ({ ...MOUNTS[0]!, id: i ? `m${i}` : 'mount' }));
-  const motors = MOTOR_DB.filter(m => fitsMount(24, m) && isAvailable(m)).slice(0, 3);
+  const motors = ['E10', 'E20', 'E30'].map(name => ({ ...labelMotor(name), type: 'reload' }));
+  vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(motors);
   localStorage.setItem('online-openrocket.batch-my-motors.v1', JSON.stringify(motors.map(m => m.motorId)));
   const r = { ...row('representative', 'Representative', 300), combo: true, mirrors: ['MMT 1: B; MMT 2: A'] };
   r.run = { ...r.run!, batch: true, batchMounts: [
@@ -1479,7 +1487,7 @@ describe('a maker chosen where this mount does not offer it', () => {
   });
 
   it('a stored maker the mount DOES offer still applies beside one it does not', () => {
-    const klima = MOTOR_DB.filter((m) => m.manufacturerAbbrev === 'Klima' && m.diameter <= 24 && isAvailable(m)).length;
+    const klima = expandBatchCandidates(MOTOR_DB.filter((m) => m.manufacturerAbbrev === 'Klima' && m.diameter <= 24 && isAvailable(m))).length;
     expect(klima).toBeGreaterThan(0);
     store({ manufacturers: ['Loki', 'Klima'] });
     mount();

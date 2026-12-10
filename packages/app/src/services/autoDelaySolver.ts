@@ -7,10 +7,10 @@ import { knownUnlitIgnition } from './ignitionEvent.js';
 import { hasIgnitionSourceStage } from '../tree/treeModel.js';
 import { delayConstraint, delayPolicy, recommendedMotorDelay, type DelayConstraint, type DelayPolicyMotor } from './motorDelayPolicy.js';
 import { mountedDelayEntry } from './motorLabels.js';
-import { flownMotorLabel } from './motorDb.js';
+import { flownMotorLabel, type MotorDbEntry } from './motorDb.js';
 
 export const DELAY_POLICY = 'carrier-ballistic-v1';
-export const CATALOGUE_DELAY_POLICY = 'carrier-ballistic-v2';
+const CATALOGUE_DELAY_POLICY = 'carrier-ballistic-v2';
 export const LATE_BURNOUT_CAUTION = "Burnout comes after this branch's ballistic apogee, so 0 s — the earliest possible charge — is used.";
 export type StoredDelay = number | 'plugged';
 export const storeDelay = (n: number): StoredDelay => n === Infinity ? 'plugged' : n;
@@ -77,11 +77,12 @@ function validConstraint(c: DelayConstraint): boolean {
     && (c.minimumDelay === undefined || (finite(c.minimumDelay) && c.minimumDelay >= 0 && c.minimumDelay <= c.shippedDelay));
 }
 
-export function delayRecommendation(optimum: number | null, constraint?: DelayConstraint, entry?: DelayPolicyMotor):
+export function delayRecommendation(optimum: number | null, constraint?: DelayConstraint, entry?: DelayPolicyMotor,
+  catalogue?: readonly MotorDbEntry[]):
   Pick<MountDelayRecord, 'recommendedDelay' | 'recommendedName'> {
   if (optimum === null || !finite(optimum)) return { recommendedDelay: null };
   const recommendedDelay = recommendedMotorDelay(optimum, constraint);
-  const recommendedName = constraint?.kind === 'fixed' && entry ? flownMotorLabel(entry, recommendedDelay) : undefined;
+  const recommendedName = constraint?.kind === 'fixed' && entry ? flownMotorLabel(entry, recommendedDelay, catalogue) : undefined;
   return { recommendedDelay, ...(recommendedName ? { recommendedName } : {}) };
 }
 
@@ -184,7 +185,7 @@ export class AutoDelayCarrierIncompleteError extends Error {
 }
 
 /** Highest completed altitude peak in the carrier's trace, including inherited ascent. */
-function targetFor(result: FlightResult, mount: DelayMount): Omit<MountDelayRecord, keyof DelayMount | 'flownDelay'> {
+function targetFor(result: FlightResult, mount: DelayMount, catalogue?: readonly MotorDbEntry[]): Omit<MountDelayRecord, keyof DelayMount | 'flownDelay'> {
   const branches = result.delayProbe?.version === 1 ? result.delayProbe.branches : undefined;
   if (!branches?.length) return refuse([mount], 'recovery-free telemetry is unavailable');
   const carriers = branches.filter((b) => b.mountIds.includes(mount.mountId));
@@ -221,7 +222,7 @@ function targetFor(result: FlightResult, mount: DelayMount): Omit<MountDelayReco
   }
   if (apogee === null) return refuse([mount], 'no completed ballistic apogee was recorded');
   const rawOptimum = apogee - burnout;
-  const advice = delayRecommendation(rawOptimum, mount.constraint, mount.entry);
+  const advice = delayRecommendation(rawOptimum, mount.constraint, mount.entry, catalogue);
   return {
     rawOptimum, ...advice, burnoutTime: burnout,
     apogeeTime: apogee, branchId: b.id, branchName: b.name, status: 'resolved',
@@ -234,6 +235,7 @@ export interface DelayBudget { probes: number }
 /** Simultaneous fixed-point iteration. The accepted vector is the one actually probed. */
 export async function solveAutoDelays(input: {
   mounts: readonly DelayMount[];
+  catalogue?: readonly MotorDbEntry[];
   probe: (delays: ReadonlyMap<string, number>) => FlightResult;
   budget: DelayBudget;
   signal?: AbortSignal;
@@ -266,7 +268,7 @@ export async function solveAutoDelays(input: {
     const records = fixed();
     const next = new Map(vector);
     for (const m of autos) {
-      const target = targetFor(result, m);
+      const target = targetFor(result, m, input.catalogue);
       next.set(m.mountId, target.recommendedDelay!);
       Object.assign(records.find((r) => r.mountId === m.mountId)!, target, { flownDelay: target.recommendedDelay });
     }
@@ -275,7 +277,7 @@ export async function solveAutoDelays(input: {
     if (autos.every((m) => next.get(m.mountId) === vector.get(m.mountId))) {
       for (const m of advisory) {
         try {
-          const { rawOptimum, recommendedDelay, recommendedName } = targetFor(result, m);
+          const { rawOptimum, recommendedDelay, recommendedName } = targetFor(result, m, input.catalogue);
           Object.assign(records.find(r => r.mountId === m.mountId)!, { rawOptimum, recommendedDelay,
             ...(recommendedName ? { recommendedName } : {}) });
         } catch (error) {

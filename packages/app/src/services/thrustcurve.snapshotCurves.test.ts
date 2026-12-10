@@ -325,10 +325,12 @@ it.each(['unchanged', 'changed'] as const)('W2-f first loads a retained %s shipp
   expect(fetcher.seen.map(r => new URL(r.url).pathname)).toContain('/' + first.entry.curves.path);
 });
 
-it('W2-f loads the verified predecessor curve after a fresh browser first installs the silent publication', async () => {
+it.each([false, true])('W2-f recovers the verified predecessor curve at first install with a policy change=%s', async changedPolicy => {
   const { checkForCatalogueUpdates, restoreCatalogueOverlay } = await import('./catalogueOverlay.js');
   const firstDate = daysAfter(db.MOTOR_DB_DATE, 1);
-  const first = await publication(firstDate, db.MOTOR_DB, { [curveless.motorId]: [file(40)] });
+  const priorRows = db.MOTOR_DB.map(m => changedPolicy && m.motorId === curveless.motorId
+    ? { ...m, delayAdjustable: !m.delayAdjustable } : m);
+  const first = await publication(firstDate, priorRows, { [curveless.motorId]: [file(40)] });
   const silent = db.MOTOR_DB.filter(m => m.manufacturerAbbrev !== curveless.manufacturerAbbrev);
   const second = await publication(daysAfter(firstDate, 1), silent);
   const fetcher = catalogueFetch(manifestOf(second, [first]), [first, second]);

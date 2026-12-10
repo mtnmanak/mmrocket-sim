@@ -31,6 +31,14 @@ it('retains purchase names on new exported rows and the original name on old row
   expect(csv.match(/F25W/g)).toHaveLength(2);
 });
 
+it.each(['  ', { toString: null }])('falls back to the existing motor name for unreadable purchase name %j', bad => {
+  clearRuns();
+  addRun(mkRun('bad-name', { motorDisplayName: bad as string }));
+  const [restored] = loadRuns();
+  expect(restored).not.toHaveProperty('motorDisplayName');
+  expect(runsToCsv([restored!])).toContain('C6');
+});
+
 it('J6 leaves the export date empty for an uncoercible stored timestamp', () => {
   const run = { ...mkRun('bad-date'), when: { toString: 0 } } as unknown as SimRun;
   const table = runsToTable([run]);

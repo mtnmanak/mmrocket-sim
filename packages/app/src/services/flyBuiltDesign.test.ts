@@ -7,7 +7,8 @@ import type {
 } from '@online-openrocket/engine';
 import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import { flownMotorLabel } from './motorDb.js';
-import { boundedLoadoutMotorNames, motorLabelEntry } from './motorLabels.js';
+import { boundedLoadoutMotorNames, labelCatalogue, motorLabelEntry } from './motorLabels.js';
+import { labelMotor } from './motorLabels.testSupport.js';
 import { knownUnlitIgnition } from './ignitionEvent.js';
 import { hasIgnitionSourceStage,
   addChild, addStage, defaultTree, isOnLaunchStage, motorisedStagesWithNozzle, stagesWithRecoveryDevice, stageRecoveryById, motorMounts, mountMotorCount,
@@ -157,6 +158,7 @@ function recorded(over: { mach?: number; aeroMode?: AeroState['aeroMode']; super
   const input: BuiltLaunchInput<FlightHandle & { staticInfo: () => StaticInfo }> = {
     built,
     tree: TREE,
+    motorCatalogue: [{ ...labelMotor('H128-10', 'AeroTech', 'fixture-headless-h128'), delays: '6,10', delayAdjustable: false }],
     derived: {
       mounts: motorMounts(TREE),
       stageList: TREE.components,
@@ -248,6 +250,9 @@ describe('flyBuiltDesign hands flyLaunch what onLaunch handed it', () => {
     const a = flyArg();
     expect(a.assigned).toBe(input.derived.assigned);
     expect(a.tree).toBe(input.tree);
+    expect(a.motorCatalogue).toBe(input.motorCatalogue);
+    expect(a.candidateDelayEntries?.get('m-sus')).toBe(input.motorCatalogue![0]);
+    expect([...a.candidateDelayEntries!.keys()]).toEqual(['m-sus', 'm-boo', 'm-ref']);
     expect(a.hardware).toBe(input.built.hardware);
     expect(a.refusedMountIds).toEqual(['m-ref']);
     expect(a.primaryMountId).toBe('m-sus');
@@ -262,7 +267,7 @@ describe('flyBuiltDesign hands flyLaunch what onLaunch handed it', () => {
     // App passes no signal and no clock: the keys are absent, not undefined.
     expect('signal' in a).toBe(false);
     expect('now' in a).toBe(false);
-    expect(Object.keys(a)).toEqual(['assigned', 'tree', 'mountNames', 'refusedMountIds', 'hardware', 'primaryMountId',
+    expect(Object.keys(a)).toEqual(['assigned', 'tree', 'candidateDelayEntries', 'motorCatalogue', 'mountNames', 'refusedMountIds', 'hardware', 'primaryMountId',
       'simOptions', 'supersonicSimOptions', 'aeroMode', 'supersonic', 'isOnLaunchStage', 'onSupersonicUpgrade']);
   });
 
@@ -341,6 +346,7 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       advisoryLimits: input.advisoryLimits,
       advisoryTree: tree,
       advisoryMotors: installedMounts(assigned, refusedMountIdsOf(built.motorFailures)),
+      motorCatalogue: input.motorCatalogue,
       result: flight.result,
       delayResolution: flight.delayResolution, primaryMountId,
       inactiveStagesFlown: [],
@@ -384,6 +390,7 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       expect(run).toMatchObject(verdict);
       expect(flight.usedSupersonic).toBe(mach > 0.9);
       expect(runArg()).toStrictEqual(expected(input, flight));
+      expect(runArg().motorCatalogue).toBe(input.motorCatalogue);
       // W3: sigma is report metadata; the kernel options remain pinned above.
       expect(runArg().launch.windStdDev).toBe(input.launch.windStdDev);
       // W3: retain the untouched kernel summary for the separate desktop comparison value.
@@ -562,6 +569,7 @@ async function referenceLaunch(x: {
     advisoryLimits: undefined,
     advisoryTree: tree,
     advisoryMotors: installed.map(named),
+    motorCatalogue: labelCatalogue(),
     result: res,
     delayResolution, primaryMountId: leadId, batchMounts, completeMotorCount: true,
     ...(firing.length === 0 ? { launchAllUnlit: true } : {}),
@@ -695,7 +703,8 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
       batchMounts: [expect.objectContaining({ motor: displayName })],
     });
     expect(historyMotorLabel(out.run)).toBe(`AeroTech ${displayName}`);
-    expect(flightMotorSummary(out.run)).toBe(`AeroTech ${displayName} (${delay} s)`);
+    const expectedSummary = delay === 6 ? 'AeroTech F25-6W' : 'AeroTech F25W (7 s)';
+    expect(flightMotorSummary(out.run)).toBe(expectedSummary);
     expect(out.run.simWarnings).toContainEqual(expect.objectContaining({
       key: 'MOTOR_TOO_LONG', message: expect.stringContaining(displayName),
     }));

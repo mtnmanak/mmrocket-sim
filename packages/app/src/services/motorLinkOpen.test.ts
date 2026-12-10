@@ -51,13 +51,13 @@ it('uses the motor browser length tolerance at the mount limit', () => {
   expect(planMotorLink(check).notes).toEqual([]);
 });
 // Diameter > 14 mm so the 12.7 mm-bore case never fits within fitsMount's 1 mm allowance, whatever the catalogue order.
-const motor = catalogue.find(m => m.diameter > 14 && m.diameter <= 29 && delayOptions(m).filter(Number.isFinite).length >= 2)!;
+const motor = { ...labelMotor('E25'), diameter: 24, type: 'reload', delays: '3,5' };
 const tube = (id: string, bore = 0.029, limit = 10): ComponentNode => ({
   type: 'bodytube', id, motorMount: true, outerRadius: bore / 2, thickness: 0,
   length: limit, maxMotorLength: limit, children: [],
 });
 const tree = { components: [{ type: 'stage', id: 's', name: 'Sustainer', children: [tube('m')] }] as ComponentNode[] };
-const input = () => ({ tree, mountIds: ['m'], catalogue, catalogueDate: MOTOR_DB_DATE,
+const input = () => ({ tree, mountIds: ['m'], catalogue: [motor, ...catalogue], catalogueDate: MOTOR_DB_DATE,
   params: { motorId: motor.motorId, delayHint: null, problems: [] } as MotorLinkParams });
 
 it('r5 motor links warn on estimated room without an explicit limit', () => {

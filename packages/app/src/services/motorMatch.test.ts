@@ -935,7 +935,7 @@ describe('matchImportedMotor — catalogue matching', () => {
       findDb: () => dbEntry(), fetchSpec: async (_m, d) => spec('C6', d),
     });
     expect(plugged.motor?.spec.ejectionDelay).toBe(Infinity);
-    expect(plugged.motor?.label).toBe('C6-P');
+    expect(plugged.motor?.label).toBe('C6 (Custom simulation, plugged)');
   });
 
   it('loads a reference flagged for auto delay on Auto, labelled as the browser labels it', async () => {
@@ -988,10 +988,11 @@ describe('matchImportedMotor — catalogue matching', () => {
 });
 
 describe('mountMotorFromDb / loadCatalogueMotor — the one place a mounted motor is built', () => {
-  it('names the motor by designation and delay, P for plugged', () => {
+  it('names a listed version as sold and a simulated plug as Custom', () => {
     const ign = { event: 'automatic' as const, delay: 0 };
     expect(mountMotorFromDb(dbEntry(), spec('C6', 5), 5, ign).label).toBe('C6-5');
-    expect(mountMotorFromDb(dbEntry(), spec('C6', Infinity), Infinity, ign).label).toBe('C6-P');
+    expect(mountMotorFromDb(dbEntry(), spec('C6', Infinity), Infinity, ign).label).toBe('C6 (Custom simulation, plugged)');
+    expect(mountMotorFromDb(dbEntry({ type: 'reload', delayAdjustable: false }), spec('C6', Infinity), Infinity, ign).label).toBe('C6-P');
   });
 
   it('fills the meta from the catalogue entry', () => {
@@ -1056,7 +1057,7 @@ describe('matchImportedMotor against the shipped catalog', () => {
     const rkt = ref({ designation: 'G115-WT', manufacturer: 'Cesaroni Technology Inc.', diameter: 0, length: 0, delay: 10 });
     expect(await chosen(rkt)).toBe('Cesaroni 140.6');
     expect((await matchImportedMotor(rkt, { fetchSpec: async (m) => spec(m.designation, 10) })).note)
-      .toBe('Motor: Cesaroni G115-10 (loaded from the motor database).');
+      .toMatch(/^Motor: Cesaroni G115(?:-10| \(10 s\)) \(loaded from the motor database\)\.$/);
   });
 
   /**

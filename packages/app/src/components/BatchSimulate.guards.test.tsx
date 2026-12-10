@@ -10,11 +10,11 @@ import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { DEFAULT_CONDITIONS } from './LaunchPanel.js';
 import { BatchSimulate } from './BatchSimulate.js';
 import {
-  BATCH_CONFIRM_ABOVE_FLIGHTS, BATCH_ESTIMATE_ABOVE_FLIGHTS, BATCH_MAX_FLIGHTS, batchCandidates,
+  BATCH_CONFIRM_ABOVE_FLIGHTS, BATCH_ESTIMATE_ABOVE_FLIGHTS, BATCH_MAX_FLIGHTS,
   batchEstimate, batchFlightCount, batchMaxCandidates,
 } from '../services/batchCriteria.js';
-import { batchSolverFlights, mixedComboCount, type BatchMountOption } from '../services/batchSweep.js';
-import { MOTOR_DB } from '../services/motorDb.js';
+import { mixedComboCount, type BatchMountOption } from '../services/batchSweep.js';
+import { labelMotor } from '../services/motorLabels.testSupport.js';
 import * as batchSweep from '../services/batchSweep.js';
 import * as catalogue from './useCatalogue.js';
 import { testMotor } from '../services/autoDelay.testSupport.js';
@@ -215,10 +215,14 @@ describe('the batch dialog', () => {
     { id: 'mount', label: '38 mm mount', diameterMm: 38, motorCount: 1, maxMotorLengthM: null },
     { id: 'side', label: 'Side mount', diameterMm: 24, motorCount: 1, maxMotorLengthM: null },
   ];
-  /** This mount's candidates, as the dialog lists them. */
-  const at38 = () => batchCandidates(
-    { manufacturers: [], classes: [], includeOOP: false }, { diameterMm: 38, maxMotorLengthM: null }, MOTOR_DB,
-  ).candidates;
+  // 120 plugged-only rows and 120 two-delay single-use rows. Only the
+  // plugged-only rows need a search when the recovery device waits for a charge.
+  const chuteCatalogue = Array.from({ length: 240 }, (_, i) => ({
+    ...labelMotor(`F${i + 1}`), delays: i < 120 ? 'P' : '3,5',
+  }));
+  const chuteFlights = 360;
+  const chuteSearches = 120;
+  const useChuteCatalogue = () => vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(chuteCatalogue);
 
   it.each([
     { flights: 2, searching: 1 },
@@ -226,7 +230,7 @@ describe('the batch dialog', () => {
     { flights: 2, searching: 0 },
     { flights: 2400, searching: 1200 },
   ])('R4-1 describes $searching of $flights delay searches and prices that same subset', ({ flights, searching }) => {
-    const template = at38()[0]!;
+    const template = labelMotor('F99');
     const candidates = Array.from({ length: flights }, (_, i) => ({
       ...template, motorId: `r4-${i}`, delays: i < searching ? '' : '5',
     }));
@@ -258,15 +262,11 @@ describe('the batch dialog', () => {
   });
 
   it('prices a flight that still searches for its delay, "optimal delay per motor" unticked, at the solver’s pace', () => {
+    useChuteCatalogue();
     mount(CHUTE_TREE, CHUTE_MOUNTS);
     expect(host.textContent).not.toContain('Use all');
     act(() => { box('optimal delay per motor').click(); });
-    const candidates = at38();
-    const searching = batchSolverFlights({
-      candidates, groups: [], autoDelay: false, deploysOnCharge: true, othersAuto: false,
-    });
-    expect(searching, 'the shipped catalogue still sells some 38 mm motors plugged only').toBeGreaterThan(0);
-    const n = candidates.length;
+    const { flights: n, solverFlights: searching } = { flights: chuteFlights, solverFlights: chuteSearches };
     expect(primaryText()).toBe(`Simulate ${en(n)} motors · ${batchEstimate({ flights: n, solverFlights: searching })}`);
     // Every flight at a fixed delay reads shorter, which is what it said.
     expect(batchEstimate({ flights: n, solverFlights: searching }))
@@ -274,35 +274,39 @@ describe('the batch dialog', () => {
   });
 
   it('prices every flight as searching while a motor on another mount is on Auto, which is solved on each', () => {
+    useChuteCatalogue();
     mount(CHUTE_TREE, CHUTE_MOUNTS, { assignedMotors: { side: testMotor().spec }, assignedAutoDelays: { side: true } });
     act(() => { box('optimal delay per motor').click(); });
-    const n = at38().length;
+    const n = chuteFlights;
     expect(primaryText()).toBe(`Simulate ${en(n)} motors · ${batchEstimate({ flights: n, solverFlights: n })}`);
   });
 
   it('does not count the batch mount’s own motor on Auto as another mount’s: its candidates replace it', () => {
     // The motor loaded in the mount the batch sweeps is swapped out for each
     // candidate, so its Auto delay is never solved; only ANOTHER mount's is.
+    useChuteCatalogue();
     mount(CHUTE_TREE, CHUTE_MOUNTS, { assignedMotors: { mount: testMotor().spec }, assignedAutoDelays: { mount: true } });
     act(() => { box('optimal delay per motor').click(); });
-    const candidates = at38();
-    const n = candidates.length;
-    const searching = batchSolverFlights({
-      candidates, groups: [], autoDelay: false, deploysOnCharge: true, othersAuto: false,
-    });
+    const n = chuteFlights;
+    const searching = chuteSearches;
     expect(batchEstimate({ flights: n, solverFlights: searching }), 'the two prices differ on this mount')
       .not.toBe(batchEstimate({ flights: n, solverFlights: n }));
     expect(primaryText()).toBe(`Simulate ${en(n)} motors · ${batchEstimate({ flights: n, solverFlights: searching })}`);
   });
 
+  const seedMediumSweep = () => vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(
+    Array.from({ length: 130 }, (_, i) => labelMotor(`F${i + 1}`)),
+  );
+
   it('asks a second time before a sweep past the second-ask threshold, and does not start on the first click', () => {
+    seedMediumSweep();
     mount();
     const n = candidateCount();
     act(() => { halvesBox().click(); });
     // 3+3 on this mount's candidates sits between the two thresholds.
     const total = n + mixedComboCount(n, 2);
     expect(total).toBeGreaterThan(BATCH_CONFIRM_ABOVE_FLIGHTS);
-    expect(total).toBeLessThanOrEqual(BATCH_MAX_FLIGHTS);
+    expect(total).toBe(8515);
 
     act(() => { primary().click(); });
     // Armed, not started: the alert is up, the Stop button is not, and the
@@ -314,6 +318,7 @@ describe('the batch dialog', () => {
   });
 
   it('disarms when the sweep shrinks again', () => {
+    seedMediumSweep();
     mount();
     act(() => { halvesBox().click(); });
     act(() => { primary().click(); });
@@ -324,13 +329,16 @@ describe('the batch dialog', () => {
   });
 
   it('opens confirmation above 20,000 flights, cancels without starting, and starts only with Run anyway', async () => {
-    // Use the shipped 29 mm AeroTech catalogue and the actual three-pair split.
-    // Stub only execution: this test must not fly 37,820 real kernel flights.
+    // Fifty-nine reloads plus three versions of the checked F25W make 62 candidates.
+    // The actual three-pair split produces 41,664 flights.
+    vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(Array.from({ length: 60 }, (_, i) => ({
+      ...labelMotor(`F${i + 1}W`, 'AeroTech'), diameter: 29, type: i === 24 ? 'SU' : 'reload', delays: '5,7',
+    })));
     const sweep = vi.mocked(batchSweep.runBatchSweep);
     localStorage.setItem(CRITERIA_KEY, JSON.stringify({ manufacturers: ['AeroTech'], classes: [29] }));
     mount(TREE, [{ ...MOUNTS[0]!, label: '29 mm cluster', diameterMm: 29 }]);
     act(() => { pairsBox().click(); });
-    expect(primaryText()).toContain('37,820 flights');
+    expect(primaryText()).toContain('41,664 flights');
     expect(primary().disabled).toBe(false);
     const modal = () => host.querySelector('[role="dialog"][aria-label="Run a large batch?"]');
     const action = (name: string) => Array.from(modal()!.querySelectorAll('button'))
@@ -344,7 +352,7 @@ describe('the batch dialog', () => {
     expect(modal()!.contains(warning)).toBe(true);
     expect(warning!.hasAttribute('role')).toBe(false);
     expect(warning!.textContent)
-      .toContain(`37,820 flights is a very long run — ${batchEstimate({ flights: 37820, solverFlights: 37820 })}`);
+      .toContain(`41,664 flights is a very long run — ${batchEstimate({ flights: 41664, solverFlights: 41664 })}`);
     expect(sweep).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(action('Cancel'));
     await click(action('Cancel'));
@@ -366,7 +374,8 @@ describe('the batch dialog', () => {
     expect(sweep).toHaveBeenCalledOnce();
     const input = sweep.mock.calls[0]![0];
     expect(batchFlightCount(input.candidates.length, input.splits!.map(split => split.mountIds.length)))
-      .toBe(37820);
+      .toBe(41664);
+    expect(input.candidates.filter(m => m.designation === 'F25W').map(m => m.batchDelay)).toEqual([4, 6, 9]);
     await act(async () => finish());
   });
 
@@ -455,16 +464,19 @@ describe('the batch dialog', () => {
   });
 
   it('and offers it when it is enough', () => {
-    // 342 candidates with OOP, 312 without: halves cross the 50,000 ceiling.
-    localStorage.setItem(CRITERIA_KEY, JSON.stringify({
-      includeOOP: true, manufacturers: ['AeroTech', 'Cesaroni', 'Loki'],
-    }));
+    // 350 candidates with OOP, 300 without: halves cross the 50,000 ceiling.
+    vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(Array.from({ length: 350 }, (_, i) => ({
+      ...labelMotor(`F${i + 1}`), availability: i < 300 ? 'regular' : 'OOP',
+    })));
+    localStorage.setItem(CRITERIA_KEY, JSON.stringify({ includeOOP: true }));
     mount(...fourRing(38));
     act(() => { box('mixed 2+2').click(); });
-    expect(primary().disabled, 'the shipped catalogue still puts this sweep over the cap').toBe(true);
+    expect(primary().disabled).toBe(true);
+    expect(primaryText()).toContain('61,425 flights');
     expect(refusedText()).toContain('or by unticking include OOP.');
     act(() => { box('include OOP').click(); });
     expect(primary().disabled).toBe(false);
+    expect(primaryText()).toContain('45,150 flights');
     expect(refusedText()).toBe('');
   });
 

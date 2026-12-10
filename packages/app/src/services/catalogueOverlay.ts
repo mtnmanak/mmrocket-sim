@@ -646,7 +646,7 @@ function bundleIsSnapshot(manifest: ManifestSnapshot): boolean {
     && manifest.curves.sha256 === bundled.curvesSha256 && manifest.motors.count === MOTOR_DB.length;
 }
 
-/** Recover only rows a verified predecessor actually listed with the same catalogue data. */
+/** Recover a verified predecessor curve when the row agrees on every field except delay policy. */
 async function recoverShippedCurveSources(overlay: CatalogueOverlay, current: ManifestSnapshot,
   predecessor: ManifestSnapshot, source: CatalogueSnapshotRef, io: Parameters<typeof readSnapshotMotors>[1],
   currentRows?: MotorDbEntry[],
@@ -662,7 +662,7 @@ async function recoverShippedCurveSources(overlay: CatalogueOverlay, current: Ma
     const prior = priorRows.get(id);
     return prior && !answered.has(m.manufacturerAbbrev) && !listed.has(id) && !removed.has(id)
       && !Object.hasOwn(overlay.carriedCurveSnapshots ?? {}, id)
-      && CATALOGUE_FIELDS.every(f => same(f, field(m, f), field(prior, f)));
+      && CATALOGUE_FIELDS.every(f => f === 'delayAdjustable' || same(f, field(m, f), field(prior, f)));
   });
   const bundled = await Promise.all(candidates.map(m => bundleHasCurve(m.motorId)));
   if (bundled.includes(null)) return undefined;
@@ -808,7 +808,7 @@ export function changedMotorsInDesign(
   const base = baseDesignation;
   return reportedCatalogueChanges(o.changed).filter((c) => loaded.some((l) => {
     if (l.motorId) return l.motorId === c.motorId;
-    const loadedName = base(l.label.replace(/ \((?:\d+(?:\.\d+)? s|plugged|unknown delay)\)$/i, ''));
+    const loadedName = base(l.label);
     return [c.before, c.after].some(entry => {
       if (l.manufacturer !== undefined && l.manufacturer !== entry.manufacturerAbbrev) return false;
       if ([entry.designation, entry.commonName ?? '', legacyMotorLabel(entry, 0)].some(name => base(name) === loadedName)) return true;

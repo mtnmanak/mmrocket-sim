@@ -13,7 +13,7 @@ import { knownIgnitionEvent } from './ignitionEvent.js';
 import { namedMotorManufacturer } from './motorManufacturer.js';
 import { delayConstraint, motorDelayFacts, policyDelayOptions } from './motorDelayPolicy.js';
 import { bundledDigestOwners, knownNoPublishedCurve, defaultDelay, fetchMotorSpec, motorCurveFiles, NoPublishedCurveError } from './thrustcurve.js';
-import { looseDesignation } from './designationText.js';
+import { looseDesignation, stripDelay } from './designationText.js';
 import { rocksimCurveNote } from './rocksimCurveNote.js';
 import { digestCurveNote } from './digestCurveNote.js';
 import { E31_CONFLICT, G80_EQUIVALENT, isE31Conflict } from './motorMatchPolicy.js';
@@ -66,10 +66,7 @@ import { exToDbEntry, exToMotorSpec, loadExMotors, type ExMotor } from './exMoto
  * on auto delay was never named as loaded. App's labels and the overlay's
  * matcher both call this now.
  */
-export function stripDelay(label: string): string {
-  // Strip once: ROS-40 on Auto keeps -40, and AMW case impulses are not delays.
-  return label.trim().replace(/(?: \(auto delay\)|-(?:\d{1,2}(?:\.\d+)?|P))$/i, '');
-}
+export { stripDelay };
 
 /**
  * `stripDelay`, lower-cased: the key two spellings of one motor share
@@ -196,11 +193,12 @@ export function mountMotorFromDb(
   delay: number,
   ignition: MountMotor['ignition'],
   extraMeta: Partial<MotorMeta> = {},
+  catalogue?: readonly MotorDbEntry[],
 ): MountMotor {
   // Plugged motors (Infinity delay) display the standard "-P" suffix, and an
   // auto-delay motor the browser's own "(auto delay)" — `delay` is then only
   // its provisional first flight (MotorBrowser.load).
-  const label = motorLabel(db, delay, extraMeta);
+  const label = motorLabel(db, delay, extraMeta, catalogue);
   return {
     label,
     spec,
@@ -440,7 +438,7 @@ async function matchImportedMotorOnce(
       // Every-delay gets its provisional setting and Auto policy from the row
       // whose curve loaded, including on a catalogue retry or substitution.
       const motor = mountMotorFromDb(dbMatch, spec, matchedDelay, ignition,
-        autoDelay ? { ...identity, autoDelay: true } : identity);
+        autoDelay ? { ...identity, autoDelay: true } : identity, deps.catalogue);
       const openNote = [(unconfirmedMatchNote(ref, dbMatch, how, deps.units) ?? '') + exCandidatesNote, await rocksimCurveNote(ref, dbMatch, spec),
         await digestCurveNote(ref, dbMatch, undefined, motorCurveFiles(spec))]
         .filter(Boolean).join('\n') || undefined;

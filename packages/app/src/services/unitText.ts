@@ -1,5 +1,7 @@
 import { noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
-import { stripDelay } from './motorMatch.js';
+import { stripDelay } from './designationText.js';
+import { mountedMotorName } from './motorLabels.js';
+import type { MotorDbEntry } from './motorDb.js';
 import type { PadMassText } from './padMassReconcile.js';
 import type { StatedWeightText } from './statedLaunchWeight.js';
 
@@ -33,7 +35,7 @@ export function statedWeightTextFor(units: UnitSelection): StatedWeightText {
  * A motor label with its delay suffix stripped ("H220-14" / "H220-P" /
  * "H220 (auto delay)" → "H220"). The pad-mass field and the batch note name
  * the motor by this: the weighing belongs to the motor, not to its delay grain.
- * The rule is motorMatch's stripDelay, the one copy.
+ * The shared stripDelay rule also handles the setting shown for Auto and Custom.
  */
 export function baseLabel(label: string): string {
   return stripDelay(label);
@@ -43,6 +45,6 @@ export function baseLabel(label: string): string {
  * The words a pad-mass note is written with (services/padMassReconcile.ts):
  * the user's mass unit, and a motor named without its delay grain.
  */
-export function padMassTextFor(units: UnitSelection): PadMassText {
-  return { mass: massTextFor(units), motorName: baseLabel };
+export function padMassTextFor(units: UnitSelection, catalogue?: MotorDbEntry[]): PadMassText {
+  return { mass: massTextFor(units), motorName: (label, mount) => mount ? mountedMotorName(mount, catalogue) : baseLabel(label) };
 }

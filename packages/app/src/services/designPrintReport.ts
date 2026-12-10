@@ -250,9 +250,10 @@ export function designPrintHtml(input: DesignPrintInput): string {
  */
 function flightCardHeader(run: SimRun): string {
   const text = runLabelText;
+  const motorName = text(runMotorName(run));
   const named = (run.motorConfig ?? '').startsWith('mixed')
-    && text(run.manufacturer).split('+').every(m => text(run.motor).includes(`${m} `));
+    && text(run.manufacturer).split('+').every(m => motorName.includes(`${m} `));
   const motor = (run.batch !== true ? flownLoadoutText(run) : null)
-    ?? ([named ? '' : text(run.manufacturer), text(runMotorName(run))].filter(Boolean).join(' ') || 'Unknown motor');
+    ?? ([named ? '' : text(run.manufacturer), motorName].filter(Boolean).join(' ') || 'Unknown motor');
   return [text(run.rocket), motor, `flown ${formatRunWhenProse(run.when)}`].filter(Boolean).join(' — ');
 }

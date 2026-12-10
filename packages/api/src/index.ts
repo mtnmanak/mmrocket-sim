@@ -5,8 +5,8 @@ import {
   commentsOf, formatWarning, createJsXmlParser, XmlBudgetExceededError, mountMotorCount, mountNamesOf, motorMounts, resolveFlightState, setXmlParser,
   simulateFile, SimulateDesignError, type TimedSimulateFileResult, describeFile, type DescribeFileResult, SHARE_TOO_LARGE_ERROR_NAME,
 } from '../../app/src/headless/index.js';
-import { flownMotorLabel } from '../../app/src/services/motorDb.js';
-import { motorLabelEntry } from '../../app/src/services/motorLabels.js';
+import { MOTOR_DB } from '../../app/src/services/motorDb.js';
+import { loadoutMotorNames, mountedDelayEntry } from '../../app/src/services/motorLabels.js';
 import { displayEcho, filenameEcho } from './filenameEcho.js';
 import { hasNoMotorsFiredAbort, knownUnlitIgnition } from '../../app/src/services/ignitionEvent.js';
 import { AutoDelayCarrierIncompleteError } from '../../app/src/services/autoDelaySolver.js';
@@ -110,10 +110,11 @@ function summary(out: TimedSimulateFileResult) {
       const motor = state.mountMotors[mount.mountId];
       // A flown mount with no motor entry (no known input) is left out, not a 500 after the flight.
       if (!motor || (ignited.size > 0 ? !ignited.has(mount.mountId) : knownUnlitIgnition(motor.ignition?.event, !hasIgnitionSourceStage(state.tree, mount.mountId)))) return [];
+      const flownDelay = mount.flownDelay === 'plugged' ? Infinity : mount.flownDelay;
+      const [displayName] = loadoutMotorNames([{ ...mountedDelayEntry(motor, MOTOR_DB), flownDelay }], MOTOR_DB);
       return [{
         mount: mountNames[mount.mountId] ?? warningName(mount.mountName), designation: displayEcho(motor.spec.designation),
-        displayName: displayEcho(flownMotorLabel(motorLabelEntry(motor), mount.flownDelay === 'plugged' ? Infinity : mount.flownDelay)
-          ?? motor.spec.designation),
+        displayName: displayEcho(displayName!),
         manufacturer: displayEcho(motor.meta.manufacturer ?? ''),
         count: mountMotorCount(state.tree, mount.mountId), delayS: mount.flownDelay,
         ...(mount.customDelay ? { customDelay: true } : {}),

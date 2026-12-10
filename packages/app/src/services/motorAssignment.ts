@@ -13,7 +13,7 @@ import type { NoteTier } from '../components/Note.js';
 import type { OrkMotorRef } from './orkFile.js';
 import type { MotorMeta } from './simReport.js';
 import { reconcileIncludedMotor, type StatedWeightText } from './statedLaunchWeight.js';
-import { baseLabel } from './unitText.js';
+import { mountedMotorName } from './motorLabels.js';
 
 interface MotorAssignmentInput {
   tree: RocketTree;
@@ -55,7 +55,7 @@ export function planMotorAssignment(input: MotorAssignmentInput) {
   const adoptedKg = adoptsRefPadMass(droppedRef, fresh);
   if (adoptedKg !== undefined) {
     padMassNote = `The file's weighed pad mass (${massText(adoptedKg)}) was weighed with ${noteField(droppedRef!.designation)},`
-      + ` which is loaded now — it sits under ${noteField(baseLabel(label))} on this mount, and the line there says what`
+      + ` which is loaded now — it sits under ${noteField(mountedMotorName(fresh))} on this mount, and the line there says what`
       + ' it carries.';
     padMassTier = 'information';
   } else if (droppedRef && typeof droppedRef.padMassKg === 'number' && droppedRef.padMassKg > 0) {
@@ -74,7 +74,7 @@ export function planMotorAssignment(input: MotorAssignmentInput) {
     };
     const original = describe(droppedRef.exDefinition?.realManufacturer || droppedRef.manufacturer, droppedRef.designation,
       droppedRef.diameter, droppedRef.length, droppedRef.exMotorId);
-    const replacement = describe(pickedMaker || meta.manufacturer, label,
+    const replacement = describe(pickedMaker || meta.manufacturer, mountedMotorName(fresh),
       spec.diameter, spec.length, meta.exMotorId);
     padMassNote = `The file’s pad mass was weighed with ${original}. Re-weigh with ${replacement} installed.`;
     padMassTier = 'caution';

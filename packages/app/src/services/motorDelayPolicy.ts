@@ -72,7 +72,8 @@ export function delayConstraint(motor: DelayPolicyMotor): DelayConstraint | unde
   if (policy.kind === 'fixed' && policy.soldDelays.length) return { kind: 'fixed', soldDelays: policy.soldDelays };
   if (policy.kind !== 'adjustable') return undefined;
   const suffix = /-(\d+(?:\.\d+)?)A$/i.exec(motor.designation);
-  const shippedDelay = suffix ? Number(suffix[1]) : policy.soldDelays.at(-1);
+  const rms = motor.manufacturerAbbrev === 'AeroTech' && motor.type === 'reload';
+  const shippedDelay = !rms && suffix ? Number(suffix[1]) : policy.soldDelays.at(-1);
   if (shippedDelay === undefined || !Number.isFinite(shippedDelay) || shippedDelay >= PLUGGED_DELAY_CODE) return undefined;
   // The general DMS instructions apply to these documented models. A bare
   // AeroTech SU type or a published list of delays does not establish a minimum.
@@ -93,7 +94,7 @@ export function motorDelayFacts(motor: DelayPolicyMotor): DelayPolicyMotor {
 
 export function policyDelayOptions(motor: DelayPolicyMotor): number[] {
   const policy = delayPolicy(motor);
-  return policy.kind === 'fixed' && policy.soldDelays.length
+  return policy.kind === 'fixed'
     ? [...policy.soldDelays, ...(policy.plugged ? [Infinity] : [])] : delayOptions(motor);
 }
 
@@ -114,24 +115,21 @@ export function recommendedMotorDelay(optimum: number, constraint?: DelayConstra
 }
 
 export function delayPolicy(motor: DelayPolicyMotor): DelayPolicy {
-  if (motor.manufacturerAbbrev === 'EX' || motor.motorId?.startsWith('ex:') || motor.type?.toLowerCase() === 'hybrid') {
-    const options = delayOptions(motor);
-    return { kind: 'unknown', soldDelays: options.filter(Number.isFinite), plugged: options.includes(Infinity) };
-  }
-  const checked = motor.manufacturerAbbrev === 'AeroTech' && Object.hasOwn(AEROTECH_DELAY_POLICY, motor.designation)
-    ? AEROTECH_DELAY_POLICY[motor.designation] : undefined;
-  if (checked) {
-    const { kind, soldDelays, plugged, pluggedName, source } = checked;
-    return { kind, soldDelays: [...soldDelays], plugged, ...(pluggedName ? { pluggedName } : {}), source };
-  }
   const options = delayOptions(motor);
-  // A fixed AeroTech single-use row can include historical delays in ThrustCurve.
-  const needsReview = motor.manufacturerAbbrev === 'AeroTech' && motor.delayAdjustable === false
-    && (motor.type === 'SU' || /\/L$/i.test(motor.designation));
-  return {
-    kind: motor.delayAdjustable === true ? 'adjustable' : motor.delayAdjustable === false ? 'fixed' : 'unknown',
-    soldDelays: needsReview ? [] : options.filter(Number.isFinite),
-    plugged: options.includes(Infinity),
-    ...(typeof motor.delayAdjustable === 'boolean' ? { source: 'ThrustCurve' } : {}),
-  };
+  const listed = { soldDelays: options.filter(Number.isFinite), plugged: options.includes(Infinity) };
+  if (motor.manufacturerAbbrev === 'EX' || motor.motorId?.startsWith('ex:')) {
+    return { kind: 'unknown', ...listed };
+  }
+  if (motor.delayAdjustable === true) return { kind: 'adjustable', ...listed, source: 'ThrustCurve' };
+  if (motor.manufacturerAbbrev === 'AeroTech') {
+    const checked = Object.hasOwn(AEROTECH_DELAY_POLICY, motor.designation) ? AEROTECH_DELAY_POLICY[motor.designation] : undefined;
+    if (checked) {
+      const { kind, soldDelays, plugged, pluggedName, source } = checked;
+      return { kind, soldDelays: [...soldDelays], plugged, ...(pluggedName ? { pluggedName } : {}), source };
+    }
+    if (motor.type === 'reload') return { kind: 'adjustable', ...listed, source: 'AeroTech RMS' };
+  } else if (motor.type === 'SU' && listed.soldDelays.length) {
+    return { kind: 'fixed', ...listed, source: 'ThrustCurve' };
+  }
+  return { kind: 'unknown', ...listed };
 }

@@ -38,7 +38,7 @@ export interface PadMassText {
   /** A mass in the user's unit ("7480 g"). */
   mass: (kg: number) => string;
   /** A motor named without its delay grain ("H220", not "H220-14"): the weighing belongs to the motor. */
-  motorName: (label: string) => string;
+  motorName: (label: string, mount?: MountMotor) => string;
 }
 
 /**
@@ -72,9 +72,9 @@ export function restoredPadMassNote(
       severity: 'info',
       // D7 I16: the weighing now rides a different flown carrier — Caution.
       tier: 'caution',
-      text: `The weighed pad mass (${text.mass(ranked.kg)}) now sits under ${to ? noteField(text.motorName(to.label)) : 'another motor'}`
+      text: `The weighed pad mass (${text.mass(ranked.kg)}) now sits under ${to ? noteField(text.motorName(to.label, to)) : 'another motor'}`
         + ` on ${noteField(names.get(ranked.to) ?? mountName(findNode(tree, ranked.to), 'its mount'))}, not under`
-        + ` ${from ? noteField(text.motorName(from.label)) : 'the motor'} on ${noteField(names.get(ranked.from) ?? mountName(findNode(tree, ranked.from), 'its mount'))}:`
+        + ` ${from ? noteField(text.motorName(from.label, from)) : 'the motor'} on ${noteField(names.get(ranked.from) ?? mountName(findNode(tree, ranked.from), 'its mount'))}:`
         + ' the weighed hardware now rides with the core\'s motor ahead of a pod\'s or a strap-on\'s, where it used'
         + ' to ride with whichever was picked first. The value itself is unchanged.',
     };
@@ -133,7 +133,7 @@ export function reconcileLegacyPadMass(input: LegacyPadMassInput): LegacyPadMass
   // eslint-disable-next-line mmr/compound-number-guard -- a pad-mass record, read as it stands (audit row 522)
   if (!rec || rec.padMassWeighedWith !== LEGACY_PAD_MASS_KEY || typeof rec.padMassKg !== 'number') return null;
   const kg = rec.padMassKg;
-  const name = text.motorName(rec.label);
+  const name = text.motorName(rec.label, rec);
   // The file's primary is a reference the app could not load (a v0.117
   // session with the sustainer unmatched and the booster loaded): the field
   // is withheld on that card and the export gate keeps the reference's

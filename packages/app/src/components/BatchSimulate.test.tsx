@@ -2,14 +2,16 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { IgnitionEvent, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { AERO_NAME, PrefsProvider, type AeroChoice } from '../prefs/PrefsContext.js';
-import { MOTOR_DB, diameterClass, filterMotors, sortMotors } from '../services/motorDb.js';
+import { MOTOR_DB, filterMotors, sortMotors } from '../services/motorDb.js';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from './LaunchPanel.js';
 import { BatchSimulate } from './BatchSimulate.js';
+import * as catalogue from './useCatalogue.js';
+import { labelMotor } from '../services/motorLabels.testSupport.js';
 import { batchEstimate, batchSummary, batchUnavailableReason } from '../services/batchCriteria.js';
 import {
   batchFlownSpec, candidateIdentity, isWeighedCandidate, mixedComboCount,
@@ -126,6 +128,7 @@ describe('the batch dialog', () => {
   });
   afterEach(() => {
     act(() => root.unmount());
+    vi.restoreAllMocks();
     host.remove();
     localStorage.clear();
   });
@@ -203,11 +206,12 @@ describe('the batch dialog', () => {
   it.each([false, true])('S8-b2 filters the Batch catalogue only for a measured bore (assumed=%s)', boreAssumed => {
     const setup = separateMounts([36]);
     Object.assign(setup.tree.components[0]!.children![0]!.children![0]!, { outerRadius: 0.02, thickness: 0.002 });
+    vi.spyOn(catalogue, 'useCatalogue').mockReturnValue([
+      { ...labelMotor('E19'), delays: '5,7' },
+      { ...labelMotor('G80'), diameter: 38, delays: '5,7,9' },
+    ]);
     mount({}, { ...setup, mounts: [{ ...setup.mounts[0]!, boreAssumed }] });
-    const expected = filterMotors({ boreMm: boreAssumed ? Infinity : 36,
-      manufacturers: new Set(), classes: new Set(), includeOOP: false, text: '' }, MOTOR_DB);
-    expect(expected.some(m => diameterClass(m.diameter) === 38 && m.diameter <= 39)).toBe(boreAssumed);
-    expect(host.textContent).toContain(`${expected.length} candidate motors`);
+    expect(host.textContent).toContain(`${boreAssumed ? 5 : 2} candidate motors`);
     expect(host.textContent?.includes('estimated bore')).toBe(boreAssumed);
   });
   it.each(['never', 'burnout', 'ejectioncharge'] as const)(
@@ -255,9 +259,12 @@ describe('the batch dialog', () => {
   });
   it('i1 neither announces nor prices probes when every target is Never', () => {
     const extra = separateMounts([75, 75]);
+    vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(Array.from({ length: 150 }, (_, i) => ({
+      ...labelMotor(`F${i + 1}`), delays: '5,7',
+    })));
     mount({}, { ...extra, assignedIgnitions: { mount: { event: 'never', delay: 0 }, side1: { event: 'never', delay: 0 } } });
     expect(host.textContent).not.toContain('for a delay (probe count varies)');
-    const count = filterMotors({ boreMm: 75, manufacturers: new Set(), classes: new Set(), includeOOP: false, text: '' }, MOTOR_DB).length;
+    const count = 300;
     const primary = [...host.querySelectorAll('button')].find(b => b.textContent?.trim().startsWith('Simulate '))!;
     expect(primary.textContent).toContain(batchEstimate({ flights: count, solverFlights: 0 }));
     expect(batchEstimate({ flights: count, solverFlights: 0 })).not.toBe(batchEstimate({ flights: count, solverFlights: count }));
@@ -437,21 +444,23 @@ describe('the batch dialog', () => {
   });
 
   it('switches candidate and exclusion counts with the selected mount limit', () => {
-    const pool = filterMotors({ manufacturers: new Set(), classes: new Set(), boreMm: 24, includeOOP: false, text: '' }, MOTOR_DB);
+    const pool = [
+      { ...labelMotor('E25'), delays: '4,6' },
+      { ...labelMotor('E30'), length: 90, delays: '4,6,8' },
+    ];
+    vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(pool);
     const boundary = pool[0]!.length / 1000;
-    const fitting = pool.filter((m) => m.length / 1000 <= boundary).length;
     mount({}, { mounts: [
       { ...MOUNTS[0]!, maxMotorLengthM: 0 },
       { ...MOUNTS[0]!, id: 'pod', label: 'Pod', maxMotorLengthM: boundary },
     ] });
     const counts = () => host.querySelector('.motor-load-row')!.textContent!;
     expect(counts()).toContain('0 candidate motors');
-    expect(counts()).toContain(pool.length + ' excluded');
+    expect(counts()).toContain('2 excluded');
     const select = [...host.querySelectorAll('select')].find((el) => [...el.options].some((o) => o.value === 'pod'))!;
     act(() => { select.value = 'pod'; select.dispatchEvent(new Event('change', { bubbles: true })); });
-    expect(counts()).toContain(fitting + ' candidate motors');
-    if (pool.length > fitting) expect(counts()).toContain((pool.length - fitting) + ' excluded');
-    expect(fitting).toBeGreaterThan(0); // equality fits
+    expect(counts()).toContain('2 candidate motors'); // both versions at the exact length limit
+    expect(counts()).toContain('1 excluded');
   });
 
   it('says nothing about the time step at the default', () => {

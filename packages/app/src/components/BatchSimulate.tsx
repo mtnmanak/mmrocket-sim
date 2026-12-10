@@ -399,9 +399,9 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     const variants = expandBatchCandidates([motor]);
     if (typeof entry === 'string') return noteText(motorNames.get(id)!) + (variants[0]?.batchDelay !== undefined ? ' (all sold delays)' : '');
     const variant = variants.find(m => m.batchDelay === (entry.delay === 'plugged' ? Infinity : entry.delay));
-    return variant ? noteText(batchCandidateLabel(variant, motorNames))
+    return variant ? noteText(batchCandidateLabel(variant, motorNames, true, allMotors))
       : `${noteText(motorNames.get(id)!)} (saved delay unavailable)`;
-  }), [myMotors, inventoryById, motorNames]);
+  }), [myMotors, inventoryById, motorNames, allMotors]);
   const editableMotors = useMemo(() => editMyMotors ? expandBatchCandidates(filterMotors({ boreMm: targetDiameterMm, manufacturers: new Set(), classes: new Set(),
     includeOOP: true, text: mySearch }, allMotors)) : [], [editMyMotors, targetDiameterMm, mySearch, allMotors]);
   // The candidates, through the maker chips that apply here (batchCandidates).
@@ -696,7 +696,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                 onChange={e => setOnlyMyMotors(e.target.checked)} /> Fly only my motors
             </label>
             <button className="file-btn" aria-expanded={editMyMotors} onClick={() => setEditMyMotors(!editMyMotors)}>Edit my motors</button>
-            {!editMyMotors && <span className="motor-db-meta">{ownedLabels.slice(0, 5).join(', ') || 'No motors selected'}{myMotors.length > 5 && `, … +${myMotors.length - 5} more`}</span>}
+            {!editMyMotors && <span className="motor-db-meta">{ownedLabels.length ? `${ownedLabels.length} ${ownedLabels.length === 1 ? 'motor' : 'motors'}: ${ownedLabels.slice(0, 5).join(', ')}` : 'No motors selected'}{myMotors.length > 5 && `, … +${myMotors.length - 5} more`}</span>}
           </div>
           {editMyMotors && <div aria-label="My motors" role="group">
             <label>Search my motors <input type="search" value={mySearch} onChange={e => setMySearch(e.target.value)} /></label>
@@ -705,7 +705,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
               {editableMotors.map(m => <label key={batchCandidateKey(m)} style={{ display: 'block' }}>
                 <input type="checkbox" checked={ownsBatchMotor(myMotors, m)} disabled={running} style={{ width: 'auto' }}
                   onChange={() => setOwned(toggleBatchMotor(myMotors, m))} />
-                {noteText(batchCandidateLabel(m, motorNames))}
+                {noteText(batchCandidateLabel(m, motorNames, true, allMotors))}
                 {m.batchDelay !== undefined && myMotors.includes(m.motorId) && ' (all sold delays selected)'} · Class {impulseLetter(m)} · {noticeQuantity('motorDimensions', m.diameter / 1000, prefs.units)} × {noticeQuantity('motorDimensions', m.length / 1000, prefs.units)}
               </label>)}
             </div>

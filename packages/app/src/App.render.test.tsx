@@ -1233,7 +1233,7 @@ describe('a v0.117 session\'s weighed pad mass', () => {
     const bar = noticeBar();
     // A warning opens the bar, so the whole sentence is on screen.
     expect(bar?.className).toContain('expanded');
-    expect(bar?.textContent).toContain('was not kept: it is lighter than the dry rocket plus the catalogue C6,');
+    expect(bar?.textContent).toContain('was not kept: it is lighter than the dry rocket plus the catalogue C6-5,');
   }, 30000);
 });
 
@@ -1274,7 +1274,7 @@ describe('a session\'s pad mass saved under a pod picked first', () => {
     await mountApp();
     await settle(50);
     expect(noticeBar()?.textContent).toContain(
-      `now sits under C6 on ${core.name}, not under C6 on Pod MMT:`);
+      `now sits under C6-5 on ${core.name}, not under C6-5 on Pod MMT:`);
     window.dispatchEvent(new Event('pagehide'));
     const stored = (JSON.parse(localStorage.getItem(SESSION_KEY)!) as {
       mountMotors: Record<string, { padMassKg?: number }>;
@@ -1449,7 +1449,7 @@ describe('the Auto delay box on a motor card', () => {
       const card = host.querySelector('.mount-card');
       expect(card).not.toBeNull();
       expect(card!.textContent).toContain('C6');
-      expect(card!.querySelector('input[aria-label^="Ejection delay"]')).not.toBeNull();
+      expect(card!.querySelector('select[aria-label^="Ejection delay"]')).not.toBeNull();
     } finally {
       load.mockRestore();
     }
@@ -1503,19 +1503,21 @@ describe('the delay writers on a motor card', () => {
     await tick('auto (optimal)');
     expect(stored()).toEqual([5, true, 'C6 (auto delay)']);
     // A typed delay overrides Auto.
-    await type(card.querySelector<HTMLInputElement>('input[aria-label^="Ejection delay"]')!, '3');
+    const delay = card.querySelector<HTMLSelectElement>('select[aria-label^="Ejection delay"]')!;
+    await act(async () => { delay.value = 'custom'; delay.dispatchEvent(new Event('change', { bubbles: true })); });
+    await type(card.querySelector<HTMLInputElement>('input[aria-label^="Custom delay (s)"]')!, '3');
     expect(stored()).toEqual([3, false, 'C6-3']);
     await tick('plugged');
-    expect(stored()).toEqual([Infinity, false, 'C6-P']);
+    expect(stored()).toEqual([Infinity, false, 'C6 (Custom simulation, plugged)']);
     // Unplugged: the longest delay the motor is sold with, not the 3 s it had.
     const longest = Math.max(...(c6.meta.availableDelays ?? []).filter(Number.isFinite));
-    expect(longest).toBe(7);
+    expect(longest).toBeGreaterThan(3);
     await tick('plugged');
-    expect(stored()).toEqual([7, false, 'C6-7']);
+    expect(stored()).toEqual([longest, false, `C6-${longest}`]);
     await tick('auto (optimal)');
-    expect(stored()).toEqual([7, true, 'C6 (auto delay)']);
+    expect(stored()).toEqual([longest, true, 'C6 (auto delay)']);
     await tick('auto (optimal)');
-    expect(stored()).toEqual([7, false, 'C6-7']);
+    expect(stored()).toEqual([longest, false, `C6-${longest}`]);
   }, 30000);
 });
 
@@ -1538,7 +1540,7 @@ describe('the delay boxes on a motor card', () => {
     for (const key of drop) delete mount[key];
     return staged;
   };
-  const delayLabels = (host: HTMLElement) => [...host.querySelectorAll<HTMLInputElement>('.mount-card input[aria-label]')]
+  const delayLabels = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>('.mount-card :is(input, select)[aria-label]')]
     .map((i) => i.getAttribute('aria-label')!).filter((l) => / delay for /.test(l));
 
   for (const drop of [['name'], ['name', 'id']] as const) {

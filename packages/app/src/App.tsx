@@ -107,7 +107,7 @@ import { AftView } from './components/AftView.js';
 import { View3DBoundary, isChunkLoadError } from './components/View3DBoundary.js';
 import { CHUNK_LOAD_GUIDANCE } from './services/lazyLoadFailure.js';
 import { PanelBoundary } from './components/PanelBoundary.js';
-import { designationForMotorIdentity, mountedDelayEntry, motorTooltip, restoreConfigLabels, restoreMotorLabels } from './services/motorLabels.js';
+import { designationForMotorIdentity, mountedDelayEntry, mountedMotorName, motorTooltip, restoreConfigLabels, restoreMotorLabels } from './services/motorLabels.js';
 import { recordedPrimaryMountId } from './services/batchLoadout.js';
 import { MOTOR_DB_DATE, getCatalogue, getCatalogueOverlay, subscribeCatalogue, type CatalogueChange, classLabel, diameterClass, fixedDelayChoices } from './services/motorDb.js';
 import { useCatalogue } from './components/useCatalogue.js';
@@ -202,7 +202,7 @@ import { dismissLegacyPositions, preserveLegacyPositionCheck } from './services/
 import {
   legacyPadMassWrite, restoredPadMassNote, typedPadMass, type PadMassText,
 } from './services/padMassReconcile.js';
-import { baseLabel, massTextFor, padMassTextFor, statedWeightTextFor } from './services/unitText.js';
+import { massTextFor, padMassTextFor, statedWeightTextFor } from './services/unitText.js';
 import {
   assignedMotorsOf, currentSetKeyOf, designBuildInputOf, effectiveSupersonicOf, filePrimaryOf, hardwareDeltaKgOf,
   flightBuildKeyOf, launchPrimaryOf, legacyPadMassStepOf, mountNamesOf, physicsKeyOf, provenanceKeyOf, refusedMountIdsOf,
@@ -2139,7 +2139,7 @@ export function App() {
       mountId: h.appliedTo,
       identity: motorIdentity(mm.meta, mm.spec.designation),
       pinned: !!mm.meta.exMotorId,
-      name: baseLabel(mm.label),
+      name: mountedMotorName(mm),
       perMotorShiftKg: h.perMotorShiftKg,
       deltaKg: h.deltaKg,
     };
@@ -6173,7 +6173,8 @@ export function App() {
                           {fixedChoices.length && delayEntry ? <FixedMotorDelayPicker
                             key={delayEntry.motorId ?? delayEntry.designation}
                             id={`ejection-delay-${m.id!}`} name={displayMountNames[m.id!]!}
-                            delay={mm.spec.ejectionDelay} choices={fixedChoices} onDelay={setEjectionDelay} />
+                            delay={mm.spec.ejectionDelay} autoDelay={mm.meta.autoDelay === true}
+                            choices={fixedChoices} onDelay={setEjectionDelay} />
                             : <NumField
                             id={`ejection-delay-${m.id!}`}
                             // A plugged motor has no numeric delay — blank the
@@ -6255,7 +6256,7 @@ export function App() {
                   {mm && m.id === primaryMountId && filePrimaryMountId === primaryMountId && (
                         <MotorPadMass
                           mountId={m.id!}
-                          motorLabel={baseLabel(mm.label)}
+                          motorLabel={mountedMotorName(mm)}
                           mountName={displayMountNames[m.id!]!}
                           multiMotor={assigned.length > 1 || count > 1}
                           valueKg={mm.padMassKg ?? null}

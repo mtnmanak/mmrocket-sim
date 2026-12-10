@@ -19,6 +19,8 @@ import { importMark, type ImportedDesign } from './services/importApply.js';
 import { DEFAULT_CONDITIONS } from './services/launchConditions.js';
 import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './services/motorDb.js';
 import { loadCatalogueMotor } from './services/motorMatch.js';
+import { labelMotor } from './services/motorLabels.testSupport.js';
+import * as catalogueHooks from './components/useCatalogue.js';
 import type { HeldNote } from './services/notices.js';
 import type { OrkMotorRef } from './services/orkFile.js';
 import { peekSession } from './services/session.js';
@@ -1159,17 +1161,26 @@ it('141/143 opens a saved mixed row in Results and bundles that exact flown load
       { type: 'parachute', id: 'p', name: 'Main', diameter: 0.5, deployEvent: 'apogee' },
     ] },
   ] }] };
-  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: {}, launch: DEFAULT_CONDITIONS,
+  // This bundle fixture uses a guide long enough to clear the default rod-exit check.
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: {}, launch: { ...DEFAULT_CONDITIONS, launchRodLengthM: 2 },
     measured: { massKg: null, cgM: null }, savedAt: 1, appVersion: APP_VERSION }));
   localStorage.setItem('online-openrocket.batch-criteria.v1', JSON.stringify({
     minRodExit: null, minThrustToWeight: null, minApogee: null, maxApogee: null, autoDelay: false,
   }));
+  const motors = [(await loadCatalogueMotor('Estes', 'B6', 4))!, await c6()];
+  const candidates = motors.map((motor, i) => ({
+    ...labelMotor(motor.spec.designation, 'Estes', `fixture-bundle-${i}`), diameter: 18,
+    delays: String(motor.spec.ejectionDelay),
+  }));
+  const catalogue = vi.spyOn(catalogueHooks, 'useCatalogue').mockReturnValue(candidates);
   const realSweep = batchSweep.runBatchSweep;
-  const sweep = vi.spyOn(batchSweep, 'runBatchSweep').mockImplementation(async (input, hooks) => {
-    const available = await Promise.all(input.candidates.map(async entry => (await bundledSimFiles(entry.motorId)).length > 0));
-    return realSweep({ ...input, candidates: input.candidates.filter((_entry, i) => available[i]).slice(0, 2) }, hooks,
-      { nozzleFor: async () => null });
-  });
+  const sweep = vi.spyOn(batchSweep, 'runBatchSweep').mockImplementation((input, hooks) =>
+    realSweep(input, hooks, {
+      fetchSpec: async (entry, delay) => ({
+        ...motors[candidates.findIndex(row => row.motorId === entry.motorId)]!.spec, ejectionDelay: delay,
+      }),
+      nozzleFor: async () => null,
+    }));
   try {
     const host = await mountApp();
     await waitFor(() => shownName(host) === tree.name, 'mixed batch design');
@@ -1183,6 +1194,7 @@ it('141/143 opens a saved mixed row in Results and bundles that exact flown load
     await act(async () => mixed.click());
     const simulate = dialog.querySelector<HTMLButtonElement>('.launch-btn')!;
     await waitFor(() => !simulate.disabled, 'mixed candidates');
+    expect(simulate.textContent).toContain('Simulate 3 flights');
     await act(async () => simulate.click());
     await waitFor(() => !!dialog.querySelector('.batch-finished'), 'mixed batch finished');
     const saved = (JSON.parse(localStorage.getItem(RUNS_KEY) ?? '[]') as FreshSimRun[]).find(run => run.motorConfig === 'mixed 2+2');
@@ -1200,6 +1212,7 @@ it('141/143 opens a saved mixed row in Results and bundles that exact flown load
     await act(async () => [...history.querySelectorAll('button')].find(b => b.textContent === 'Show')!.click());
     expect(host.querySelector('.motor-row-picked')!.textContent).toContain(label);
     await click('Export flight-data bundle');
+    await waitFor(() => !!host.querySelector('[role="dialog"][aria-label="Export flight-data bundle"]'), 'mixed-run bundle dialog');
     vi.mocked(saveFile).mockClear();
     await click('Download ZIP');
     const zip = unzipSync(new Uint8Array(await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).arrayBuffer()));
@@ -1215,7 +1228,7 @@ it('141/143 opens a saved mixed row in Results and bundles that exact flown load
     const identities = new Set(bundled.delayResolution!.mounts.map(m => m.motorIdentity));
     expect(identities.size).toBe(2);
     for (const identity of identities) {
-      const motor = MOTOR_DB.find(m => m.motorId === identity)!;
+      const motor = candidates.find(m => m.motorId === identity)!;
       expect(bundled.motorSetKey).toContain(`${motor.manufacturerAbbrev}/${motor.designation}`);
     }
     expect(bundled.flightConfigId).toBeUndefined();
@@ -1223,7 +1236,7 @@ it('141/143 opens a saved mixed row in Results and bundles that exact flown load
     expect(strFromU8(files['run.csv']!)).toContain(label);
     expect(bundled.motorDisplayName).toBe(label);
     expect(bundled.motor).toBe(saved!.motor);
-  } finally { sweep.mockRestore(); }
+  } finally { sweep.mockRestore(); catalogue.mockRestore(); }
 }, 60_000);
 
 it('bundle metadata retains scalar applied weather through Batch simulate and saved-run export', async () => {
@@ -1249,9 +1262,10 @@ it('bundle metadata retains scalar applied weather through Batch simulate and sa
   localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: {}, launch: launchSettings, weather,
     measured: { massKg: null, cgM: null }, savedAt: 1, appVersion: APP_VERSION }));
   const realSweep = batchSweep.runBatchSweep;
-  // One candidate keeps this wiring test small; the sweep, kernel, store and ZIP writer stay real.
+  // One sold variant keeps this wiring test small; the real sweep still expands the row.
+  const candidate = { ...labelMotor('C6', 'Estes', 'fixture-weather-c6'), diameter: 18, delays: '5' };
   const sweep = vi.spyOn(batchSweep, 'runBatchSweep').mockImplementation((input, hooks) =>
-    realSweep({ ...input, candidates: [MOTOR_DB.find(m => m.manufacturerAbbrev === 'Estes' && m.designation === 'C6')!] }, hooks,
+    realSweep({ ...input, candidates: [candidate] }, hooks,
       { fetchSpec: async (_entry, delay) => ({ ...motor.spec, ejectionDelay: delay }), nozzleFor: async () => null }));
   try {
     const host = await mountApp();
@@ -1556,8 +1570,9 @@ describe('the Launch button and simulateFile fly an opened file the same', () =>
     expect(out.run.motor).toBe('J90W');
     for (const run of [app.out.run, out.run]) {
       expect(run.branches).toEqual([expect.objectContaining({
-        name: 'Booster', motorLabel: 'I170G-0', recoveryFitted: false, deployments: [],
+        name: 'Booster', motorLabel: 'I170G', recoveryFitted: false, deployments: [],
       })]);
+      expect(run.boosterMotors).toEqual(['I170G']);
       expect(run.comments).toContain('Booster has NO recovery device');
     }
   }, 60000);
@@ -1688,7 +1703,8 @@ it('r5 Auto with a plugged provisional delay does not claim the charge is disabl
     .querySelector<HTMLInputElement>('input')!;
   expect(box('auto (optimal)').checked).toBe(true);
   expect(box('plugged').checked).toBe(false);
-  expect(host.querySelector<HTMLInputElement>('[aria-label^="Ejection delay for"]')!.placeholder).toBe('auto (optimal)');
+  const delay = host.querySelector<HTMLSelectElement>('select[aria-label^="Ejection delay for"]')!;
+  expect(delay.selectedOptions[0]?.textContent).toBe('Auto (optimal)');
   // Selecting Plugged explicitly removes the simulated charge and turns Auto off.
   await act(async () => { box('plugged').click(); });
   expect(box('plugged').checked).toBe(true);
@@ -1726,8 +1742,11 @@ it.each(['auto', 'plugged', 'delay'])('FC-4 fixup native ignition survives %s co
   const { host, click, choose, number, select, fly } = await nativeIgnitionCase();
   await choose('launch');
   await number('[aria-label^="Ignition delay for"]', '2');
-  if (control === 'delay') await number('[aria-label^="Ejection delay for"]', '4');
-  else await act(async () => {
+  if (control === 'delay') {
+    const picker = host.querySelector<HTMLSelectElement>('select[aria-label^="Ejection delay for"]')!;
+    await act(async () => { picker.value = 'custom'; picker.dispatchEvent(new Event('change', { bubbles: true })); });
+    await number('[aria-label^="Custom delay (s)"]', '4');
+  } else await act(async () => {
     [...host.querySelectorAll('label')].find(l => l.textContent?.trim().startsWith(control))!
       .querySelector<HTMLInputElement>('input')!.click();
   });

@@ -17,6 +17,7 @@ import { usePrefs } from '../prefs/PrefsContext.js';
 import { sortConfigurations } from '../prefs/configurationSort.js';
 import { weatherPlaceLabel } from '../services/coordinates.js';
 import { legacyMotorLabel } from '../services/motorDb.js';
+import { nameIncludesMotorDelay } from '../services/designationText.js';
 import { fmtSi } from '../prefs/units.js';
 import { recoveryMassTitle, type RecoveryMass } from '../services/recoveryMass.js';
 import {
@@ -336,7 +337,8 @@ export function flightMotorSummary(run: SimRun): string {
   const designation = run.motorDesignation || run.motor;
   const missingBreakdown = hasLegacyLaunchPeers(run);
   const flownSetting = Number.isFinite(run.delayS) ? ` (${run.delayS} s)` : run.delayS === Infinity ? ' (plugged)' : '';
-  const bought = run.motorDisplayName === undefined ? undefined : run.motorDisplayName + flownSetting;
+  const bought = run.motorDisplayName === undefined ? undefined : run.motorDisplayName
+    + (nameIncludesMotorDelay(run.motorDisplayName, run.delayS) ? '' : flownSetting);
   const lead = `${run.manufacturer ? `${run.manufacturer} ` : ''}${bought ?? (designation ? legacyMotorLabel(
     { designation, manufacturerAbbrev: run.manufacturer }, run.delayS) : '—')}`;
   if (missingBreakdown) return `${noteText(`${lead}${others}`)} · mount breakdown unavailable`;

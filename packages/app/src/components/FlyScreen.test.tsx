@@ -433,6 +433,12 @@ describe('FlyScreen', () => {
       expect(notes()[0]).toContain('the design and the launch conditions changed since');
     });
 
+    it('prints a verified plugged purchase name once in the stale-run notice', () => {
+      const run = { ...FLOWN, manufacturer: 'AeroTech', motor: 'I65W', motorDisplayName: 'I65W-PS', delayS: Infinity };
+      mount({ run, changedSince: ['the design'] });
+      expect(notes()[0]).toContain('Flown with AeroTech I65W-PS at ');
+    });
+
     it('names a plugged motor as plugged, not as an Infinity-second delay', () => {
       mount({ run: { ...FLOWN, delayS: Infinity }, changedSince: ['the design'] });
       expect(notes()[0]).toContain('Estes C6-P');

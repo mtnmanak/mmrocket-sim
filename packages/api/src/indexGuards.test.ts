@@ -30,16 +30,20 @@ function clusterOfTwo() {
 /** /health's own stamp keys: every error body carries them beside `error`. */
 const STAMP = stampOf(await (await worker.fetch(new Request('http://local/health'), undefined, ctx)).json());
 
-it.each([[6, 'F25-6W'], [7, 'F25W']] as const)('adds the purchase name for the recorded %s second delay', async (delay, displayName) => {
+it.each([
+  { designation: 'F25W', maker: 'AeroTech', delay: 6, displayName: 'F25-6W', custom: undefined },
+  { designation: 'F25W', maker: 'AeroTech', delay: 7, displayName: 'F25W', custom: true },
+  { designation: 'HP-I1410X', maker: 'Loki', delay: 7, displayName: 'I1410X', custom: undefined },
+] as const)('reports the app display name for $designation at $delay s', async ({ designation, maker, delay, displayName, custom }) => {
   const fly = headless.simulateFile;
   const spy = vi.spyOn(headless, 'simulateFile').mockImplementation(async (...args) => {
     const out = await fly(...args);
     for (const record of out.flight.delayResolution.mounts) {
       const motor = out.state.mountMotors[record.mountId]!;
-      motor.spec = { ...motor.spec, designation: 'F25W' };
-      motor.meta = { ...motor.meta, manufacturer: 'AeroTech', motorId: 'fixture-f25' };
+      motor.spec = { ...motor.spec, designation };
+      motor.meta = { ...motor.meta, manufacturer: maker, motorId: 'display-name-fixture', delayPolicyMotor: undefined };
       record.flownDelay = delay;
-      if (delay === 7) record.customDelay = true;
+      record.customDelay = custom;
     }
     return out;
   });
@@ -47,8 +51,8 @@ it.each([[6, 'F25-6W'], [7, 'F25W']] as const)('adds the purchase name for the r
     const response = await worker.fetch(request(bytesOf('reference.ork'), 'reference.ork'), undefined, ctx);
     expect(response.status, await response.clone().text()).toBe(200);
     const { motors } = await response.json();
-    expect(motors).toEqual([expect.objectContaining({ designation: 'F25W', displayName, delayS: delay })]);
-    expect(motors[0].customDelay).toBe(delay === 7 ? true : undefined);
+    expect(motors).toEqual([expect.objectContaining({ designation, displayName, delayS: delay })]);
+    expect(motors[0].customDelay).toBe(custom);
   } finally { spy.mockRestore(); }
 });
 

@@ -1,6 +1,6 @@
 import { noteField, noteText } from './noteField.js';
-import { flownMotorLabel } from './motorDb.js';
-import { boundedLoadoutMotorNames, labelCatalogue, motorLabelEntry } from './motorLabels.js';
+import { flownMotorLabel, type MotorDbEntry } from './motorDb.js';
+import { boundedLoadoutMotorNames, labelCatalogue, mountedDelayEntry } from './motorLabels.js';
 import { installedMounts } from './flightRunner.js';
 import { hasNoMotorsFiredAbort, knownUnlitIgnition } from './ignitionEvent.js';
 import { recordFlightOverrides, type RecordedFlightOverride } from './flightOverrideSummary.js';
@@ -82,6 +82,8 @@ export interface BuiltLaunchInput<R extends BuildHandle = OrkRocket> {
   weatherSnapshot?: WeatherSnapshot | null;
   units?: UnitSelection;
   advisoryLimits?: FlightAdvisories;
+  /** The headless file path supplies the same catalogue that matched its motors. */
+  motorCatalogue?: MotorDbEntry[];
   /** App: `built` (this render's). */
   built: BuiltDesign<R>;
   tree: RocketTree;
@@ -135,6 +137,8 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const refusal = savedConfigs.find(c => c.id === activeConfigId)?.motorLoadoutRefusal;
   if (refusal) throw new Error(noteText(refusal));
   const { mounts, stageList, assigned, effectiveSupersonic, primaryMountId } = derived;
+  const catalogue = input.motorCatalogue ?? labelCatalogue();
+  const delayEntries = new Map(assigned.map(([id, motor]) => [id, mountedDelayEntry(motor, catalogue)]));
   const { aeroMode, effectiveKbf } = aero;
   const flightOverrides = input.flightOverrides === undefined ? undefined : structuredClone(input.flightOverrides);
   const activeConfig = activeConfigId === null ? undefined : savedConfigs.find(c => c.id === activeConfigId);
@@ -149,7 +153,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   // The tree supplies ignition sources. Optional host controls are included
   // only when the caller supplies them.
   const flight = await flyLaunch(built.rocket, {
-    assigned, tree,
+    assigned, tree, candidateDelayEntries: delayEntries, motorCatalogue: catalogue,
     // What the report's delay table and the Auto-delay refusal call each
     // mount: the card heading's own fallback, never the internal id.
     mountNames,
@@ -193,10 +197,9 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const primary: MountMotor = installed.find(([id]) => id === reportedId)![1];
   const reportedDelay = delayResolution.mounts.find(m => m.mountId === reportedId)?.flownDelay;
   const mountDelays = new Map(delayResolution.mounts.map(record => [record.mountId, record.flownDelay]));
-  const catalogue = labelCatalogue();
   const purchasedEntries = installed.map(([id, mm]) => {
     const delay = mountDelays.get(id);
-    return { ...motorLabelEntry(mm, catalogue), flownDelay: delay === 'plugged' ? Infinity : delay ?? NaN };
+    return { ...(delayEntries.get(id) ?? mountedDelayEntry(mm, catalogue)), flownDelay: delay === 'plugged' ? Infinity : delay ?? NaN };
   });
   const installedNames = boundedLoadoutMotorNames(purchasedEntries, catalogue);
   const purchaseNames = new Map(installed.map(([id], i) => {
@@ -230,6 +233,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     advisoryLimits,
     advisoryTree: tree,
     advisoryMotors: installed.map(named),
+    motorCatalogue: catalogue,
     ...(input.mountName ? { displayMountName: input.mountName, advisoryMountNames: mountNames } : {}),
     result: res,
     delayResolution, primaryMountId: reportedId,
@@ -315,6 +319,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
 export const APP_DEFAULT_AERO: AeroState = { ...effectiveAero(DEFAULT_PREFS, null), autoSupersonic: false };
 
 export interface SimulateDesignOptions {
+  motorCatalogue?: MotorDbEntry[];
   /** Host display rules for fit warnings and numbered names in flight reports. */
   mountName?: BuiltLaunchInput['mountName'];
   boundNumberedMountName?: BuiltLaunchInput['boundNumberedMountName'];
@@ -583,7 +588,7 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
   // and the same writes, then the same rebuild. At most one step: after it the
   // record carries no legacy key.
   const step = legacyPadMassStepOf({
-    state, derived, hardware: built.hardware, text: padMassTextFor(opts.units ?? INITIAL_UNITS),
+    state, derived, hardware: built.hardware, text: padMassTextFor(opts.units ?? INITIAL_UNITS, opts.motorCatalogue),
   });
   if (step) {
     state = applyLegacyPadMassStep(state, step);
@@ -607,6 +612,7 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
       ...(opts.reportSeries ? { reportSeries: opts.reportSeries } : {}),
       units: opts.units,
       advisoryLimits: opts.advisoryLimits,
+      motorCatalogue: opts.motorCatalogue,
       built,
       tree: state.tree,
       ...(nozzleDbFailed() ? { nozzleCaution: nozzleLoadCaution(storedTree,

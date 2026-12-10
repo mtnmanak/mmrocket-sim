@@ -26,7 +26,7 @@ import type { MountMotor } from '../model/design.js';
 import { runExportContext, type RunExportContext } from './runExportContext.js';
 import type { WeatherSnapshot } from './weatherSnapshot.js';
 import { motorIdentity } from './hardwareMass.js';
-import { displayDesignation } from './motorDb.js';
+import { displayDesignation, type MotorDbEntry } from './motorDb.js';
 import { formatWarningText, staticWarningTier, warningTier } from './simWarnings.js';
 import { motorFitWarnings } from './motorFitWarnings.js';
 import { asymmetricThrustWarnings } from './asymmetricThrust.js';
@@ -1164,10 +1164,13 @@ export function formatRunLabel(run: Pick<SimRun, 'rocket' | 'motor' | 'motorDisp
   return missingBreakdown ? `${noteText(heading)} · mount breakdown unavailable` : heading;
 }
 
-/** Charts show the flown setting alongside the purchase name on a single-motor flight. */
+/** A scalar delay can describe a single mount, including a cluster on that mount. */
 export function formatFlightChartLabel(run: SimRun): string {
   const title = formatRunLabel(run);
-  if (run.motorDisplayName === undefined || flownLoadoutText(run)) return title;
+  const multipleMounts = (run.delayResolution?.mounts.length ?? 0) > 1
+    || (validBatchMounts(run.batchMounts) && run.batchMounts.filter(m => m.motor !== null).length > 1);
+  if (run.motorDisplayName === undefined || run.motorConfig?.startsWith('mixed') || multipleMounts
+    || hasLegacyLaunchPeers(run) || run.batchLoadoutUnavailable) return title;
   const delay = run.delayS === Infinity ? 'Plugged' : Number.isFinite(run.delayS) ? `${run.delayS} s delay` : '';
   return delay ? `${title} · ${delay}` : title;
 }
@@ -2300,6 +2303,7 @@ export function buildSimRun(input: {
   displayMountName?: (name: string) => string;
   advisoryMountNames?: Record<string, string>;
   advisoryMotors?: readonly (readonly [string, MountMotor])[];
+  motorCatalogue?: MotorDbEntry[];
   delayResolution?: DelayResolution;
   /** SimRun.refusedMountIds: stamped only when the build refused a mount. */
   refusedMountIds?: readonly string[];
@@ -2635,8 +2639,8 @@ export function buildSimRun(input: {
       if (m.mode === 'auto' || m.rawOptimum !== null) return m;
       const rawOptimum = fixedOptimum(m.mountId);
       const assigned = m.constraint ? input.advisoryMotors?.find(([id]) => id === m.mountId)?.[1] : undefined;
-      const entry = assigned ? mountedDelayEntry(assigned) : meta?.delayPolicyMotor;
-      return { ...m, rawOptimum, ...delayRecommendation(rawOptimum, m.constraint, entry) };
+      const entry = assigned ? mountedDelayEntry(assigned, input.motorCatalogue) : meta?.delayPolicyMotor;
+      return { ...m, rawOptimum, ...delayRecommendation(rawOptimum, m.constraint, entry, input.motorCatalogue) };
     }),
   } : undefined;
   const recommendedDelayS = delayResolution?.mounts.find(m => m.mountId === input.primaryMountId)?.recommendedDelay

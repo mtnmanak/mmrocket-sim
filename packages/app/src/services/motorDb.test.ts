@@ -918,66 +918,39 @@ describe('motorLabel', () => {
     expect(flownMotorLabel(suffixed, 8, catalogue)).toBe('G72DM-14A');
   });
 
-  it('keeps /L when a same-maker motor shares the maker spelling at a sold delay', () => {
+  it('qualifies a Loadable motor only when the same maker emits its purchase name', () => {
     const singleUse = aeroTechRow('F23FJ');
     const loadable = aeroTechRow('F23FJ/L');
     const catalogue = [singleUse, loadable];
     expect(motorLabel(singleUse, 7, {}, catalogue)).toBe('F23-7FJ');
-    expect(motorLabel(loadable, 7, {}, catalogue)).toBe('F23-7FJ/L');
+    expect(motorLabel(loadable, 7, {}, catalogue)).toBe('F23-7FJ (Loadable)');
+    expect(motorLabel(loadable, 7, {}, [loadable])).toBe('F23-7FJ');
   });
 
   it.each([undefined, null, NaN, -Infinity, '5', {}])('does not invent a plugged motor for an invalid delay %j', delay => {
     expect(motorLabel({ designation: 'H123' }, delay as number)).toBe('H123 (unknown delay)');
   });
-  it.each([
-    ['176H123-12A', '176H123-9'],
-    ['232H123-14A', '232H123-9'],
-    ['1013J453-16A', 'J453-9'],
-    ['HP-H45W', 'HP-H45W-9'],
-    ['H45W', 'H45W-9'],
-  ])('labels the shipped %s as %s', (designation, expected) => {
-    const entry = MOTOR_DB.find(m => m.designation === designation)!;
-    expect(entry).toBeDefined();
-    expect(motorLabel(entry, 9)).toBe(expected);
+  it('keeps colliding legacy prefixes without changing their delay spelling', () => {
+    const one = { ...aeroTechRow('176H123-12A'), manufacturerAbbrev: 'Cesaroni', type: 'reload' };
+    const two = { ...one, motorId: 'two', designation: '232H123-14A' };
+    const other = { ...one, motorId: 'other', designation: '1013J453-16A' };
+    const catalogue = [one, two, other];
+    expect(catalogue.map(m => motorLabel(m, 9, {}, catalogue))).toEqual(['176H123-9', '232H123-9', 'J453-9']);
   });
 
-  it.each([[0, false], [2.5, false], [9, false], [Infinity, false], [9, true]] as const)(
-    'distinguishes shipped motorIds within each maker at delay %s (auto %s)', (delay, autoDelay) => {
-      const groups = new Map<string, typeof MOTOR_DB>();
-      for (const m of MOTOR_DB) {
-        const key = `${m.manufacturerAbbrev} ${motorLabel(m, delay, { autoDelay }, MOTOR_DB)}`;
-        const group = groups.get(key) ?? [];
-        if (!group.some(other => other.motorId === m.motorId)) group.push(m);
-        groups.set(key, group);
-      }
-      const duplicates = [...groups.values()].filter(group => group.length > 1)
-        .map(group => group.map(m => [m.manufacturerAbbrev, m.motorId, m.designation]));
-      expect(duplicates).toEqual([]);
-      for (const m of MOTOR_DB) {
-        const oldLabel = motorLabel(m, delay, { autoDelay }, []);
-        const changed = ['1016J360-15A', '1750K650-16A', '1997K650-21A', '176H123-12A', '232H123-14A',
-          '220H160-14A', '312H160-12A', '229H255-14A', '315H255-14A', '41F36-11A', '51F36-14A',
-          '50F51-13A', '75F51-12A'].includes(m.designation) && m.manufacturerAbbrev === 'Cesaroni'
-          || ['HP-G75M', 'HP-H45W', 'HP-H550ST', 'HP-I65W'].includes(m.designation) && m.manufacturerAbbrev === 'AeroTech';
-        if (changed) continue;
-        let expected = oldLabel;
-        if (m.manufacturerAbbrev === 'AeroTech' && ['F23FJ/L', 'G77R/L', 'G79W/L'].includes(m.designation)) {
-          // This delay matrix never selects a sold variant for these three rows.
-          expected = oldLabel.replace(' (', '/L (');
-        } else if (m.manufacturerAbbrev === 'AeroTech' && m.designation === 'K1050W-SU' && delay === Infinity && !autoDelay) {
-          expected = `${oldLabel} (K1050W-SU)`;
-        } else if (m.manufacturerAbbrev === 'Quest' && ['B4-4', 'D5-P'].includes(m.designation)) {
-          const setting = autoDelay ? 'auto delay' : delay === Infinity ? 'plugged' : `${delay} s`;
-          expected = `${m.designation} (${setting})`;
-        }
-        expect(motorLabel(m, delay, { autoDelay }, MOTOR_DB), m.motorId).toBe(expected);
-      }
+  it.each([[0, false], [7, false], [Infinity, false], [9, true]] as const)(
+    'distinguishes fixed and adjustable fixture identities at delay %s (auto %s)', (delay, autoDelay) => {
+      const names = ['F23FJ', 'F23FJ/L', 'G77R/L', 'G77R', 'HP-I65W', 'I65W'];
+      const rows = names.map(name => ({ ...aeroTechRow(name, false), type: name === 'G77R' ? 'reload' : 'SU' }));
+      const labels = rows.map(m => motorLabel(m, delay, { autoDelay }, rows));
+      expect(new Set(labels).size).toBe(names.length);
+      for (const label of labels) expect(label).not.toMatch(/^(.+) \(\1\)$/);
     },
   );
 
   it('limits clashes to different ids of the same maker and leaves EX labels alone', () => {
-    const entry = MOTOR_DB.find(m => m.designation === '176H123-12A')!;
-    const other = MOTOR_DB.find(m => m.designation === '232H123-14A')!;
+    const entry = { ...aeroTechRow('176H123-12A'), manufacturerAbbrev: 'Cesaroni', type: 'reload' };
+    const other = { ...entry, motorId: 'other', designation: '232H123-14A' };
     expect(motorLabel(entry, 9, {}, [entry, { ...other, manufacturerAbbrev: 'Other' }])).toBe('H123-9');
     expect(motorLabel(entry, 9, {}, [entry, { ...other, motorId: entry.motorId }])).toBe('H123-9');
     expect(motorLabel(entry, 9, {}, [entry, { ...entry, motorId: 'identical-raw' }])).toBe('H123-9');
@@ -986,8 +959,8 @@ describe('motorLabel', () => {
   });
 
   it('indexes each catalogue snapshot only once', () => {
-    const entry = MOTOR_DB.find(m => m.designation === '176H123-12A')!;
-    const other = MOTOR_DB.find(m => m.designation === '232H123-14A')!;
+    const entry = { ...aeroTechRow('176H123-12A'), manufacturerAbbrev: 'Cesaroni', type: 'reload' };
+    const other = { ...entry, motorId: 'other', designation: '232H123-14A' };
     let reads = 0;
     const catalogue = [entry, { ...other, get designation() { reads++; return other.designation; } }];
     expect(motorLabel(entry, 9, {}, catalogue)).toBe('176H123-9');

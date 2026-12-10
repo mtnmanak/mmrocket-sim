@@ -77,7 +77,7 @@ import { canReplayDelays } from './autoDelaySolver.js';
 import { flightDataForExport, flownAutoDelays } from './orkFlightData.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { OrkRocket, type ComponentNode, type MotorSpec, type RocketTree } from '@online-openrocket/engine';
 import { DEFAULT_CONDITIONS, kernelSimOptions } from '../components/LaunchPanel.js';
 import { applyStageNozzles, defaultTree, engineTree, motorMounts, splitClusterPairsTree, splitClusterTree } from '../tree/treeModel.js';
@@ -287,7 +287,8 @@ const curve = (designation: string, k = 1): MotorSpec => ({
 
 const entry = (motorId: string, manufacturerAbbrev: string, designation: string, delays: string): MotorDbEntry => ({
   motorId, manufacturerAbbrev, designation, commonName: designation, impulseClass: 'E', diameter: 24, length: 70,
-  type: 'SU', avgThrustN: 20, maxThrustN: 48, totImpulseNs: 40, burnTimeS: 2, totalWeightG: 70, propWeightG: 40,
+  // Generic fixtures exercise legacy delay policy. Fixed single-use tests set their type explicitly.
+  type: 'reload', avgThrustN: 20, maxThrustN: 48, totImpulseNs: 40, burnTimeS: 2, totalWeightG: 70, propWeightG: 40,
   delays, availability: 'regular',
 });
 
@@ -1415,7 +1416,7 @@ describe('provisionalDelay', () => {
   it('starts an adjustable motor at the shipped setting and fixed variants at their own setting', () => {
     const adjustable = { ...entry('shipped', 'Fixture', 'E20-8A', '6,8,10'), delayAdjustable: true };
     expect(provisionalDelay(adjustable)).toBe(8);
-    const fixed = { ...entry('variants', 'AeroTech', 'F25W', '4,6,7,9'), delayAdjustable: false };
+    const fixed = { ...entry('variants', 'AeroTech', 'F25W', '4,6,7,9'), type: 'SU', delayAdjustable: false };
     expect(expandBatchCandidates([fixed]).map(provisionalDelay)).toEqual([4, 6, 9]);
   });
 });
@@ -1462,8 +1463,9 @@ describe('batchMotorNames and batchRowKey — rows that can be told apart', () =
 });
 
 it.each([false, true])('flies all F25 variants and their mixed layouts with Auto=%s', async autoDelay => {
-  const candidate = { ...entry('fixture-f25', 'AeroTech', 'F25W', '4,6,7,9'), delayAdjustable: false };
+  const candidate = { ...entry('fixture-f25', 'AeroTech', 'F25W', '4,6,7,9'), type: 'SU', delayAdjustable: false };
   const tree = clusterRocket('4-ring', 'apogee');
+  motorMounts(tree)[0]!['maxMotorLength'] = 0.06;
   const split = splitClusterTree(tree, 'mount')!;
   const groups = [batchSplitCombination(split, { canIgnite: () => true })];
   const data = input(tree, { candidates: [candidate], autoDelay, splits: [split], model: 'eb' });
@@ -1502,6 +1504,13 @@ it.each([false, true])('flies all F25 variants and their mixed layouts with Auto
   expect(rows.filter(r => r.combo).map(r => r.label)).toEqual([
     expect.stringMatching(/F25-4W.*F25-6W/), expect.stringMatching(/F25-4W.*F25-9W/), expect.stringMatching(/F25-6W.*F25-9W/),
   ]);
+  expect(rows[0]!.run!.simWarnings).toContainEqual(expect.objectContaining({
+    key: 'MOTOR_TOO_LONG', message: expect.stringContaining('F25-4W'),
+  }));
+  const mixedWarnings = rows.find(r => r.combo)!.run!.simWarnings!.filter(w => w.key === 'MOTOR_TOO_LONG');
+  expect(mixedWarnings.map(w => w.message)).toEqual(expect.arrayContaining([
+    expect.stringContaining('F25-4W'), expect.stringContaining('F25-6W'),
+  ]));
   const estimate = batchFlightCount(expandBatchCandidates(data.candidates).length, groups);
   expect(rows).toHaveLength(estimate);
   expect(onProgress.mock.calls.map(([p]) => p.total)).toEqual(Array(estimate).fill(estimate));
@@ -1511,8 +1520,33 @@ it.each([false, true])('flies all F25 variants and their mixed layouts with Auto
   expect(probes).toBe(batchSolverFlights({ candidates: data.candidates, groups, autoDelay, deploysOnCharge: false, othersAuto: false }));
 }, 60_000);
 
+it('uses the flown adjustable model name in both single and mixed fit warnings', async () => {
+  const fixed = { ...entry('fixed-fit', 'AeroTech', 'F25W', '4,6,9'), type: 'SU', batchDelay: 6 };
+  const adjustable = { ...entry('adjustable-fit', 'AeroTech', 'G72DM-14A', '14'), type: 'SU', delayAdjustable: true };
+  const tree = clusterRocket('4-ring', 'apogee');
+  motorMounts(tree)[0]!['maxMotorLength'] = 0.06;
+  const split = splitClusterTree(tree, 'mount')!;
+  const { rows } = await sweep(input(tree, { candidates: [fixed, adjustable], splits: [split], autoDelay: false }), {
+    fetchSpec: fetchFrom({ [fixed.motorId]: curve(fixed.designation), [adjustable.motorId]: curve(adjustable.designation) }),
+    nozzleFor: nozzles({}),
+  });
+  const names = (row: BatchRow) => row.run?.simWarnings?.filter(w => w.key === 'MOTOR_TOO_LONG')
+    .map(w => w.sources?.[1]?.name);
+  expect(rows.map(row => names(row)?.sort())).toEqual([['F25-6W'], ['G72DM'], ['F25-6W', 'G72DM']]);
+}, 30_000);
+
+it('uses the legacy delay-suffixed names for each spelling-unverified single-use variant', async () => {
+  const motor = { ...entry('fixture-scr', 'SCR', 'SCR-C6', '3,5'), type: 'SU', delayAdjustable: false };
+  const { rows } = await sweep(input(rocket(), { candidates: [motor], autoDelay: false }),
+    { fetchSpec: fetchFrom({ [motor.motorId]: curve('SCR-C6') }), nozzleFor: nozzles({}) });
+  expect(rows.map(r => [r.label, r.run?.motorDisplayName, r.run?.batchMounts?.[0]?.motor, r.run?.delayS])).toEqual([
+    ['SCR SCR-C6-3', 'SCR-C6-3', 'SCR-C6-3', 3],
+    ['SCR SCR-C6-5', 'SCR-C6-5', 'SCR-C6-5', 5],
+  ]);
+}, 60_000);
+
 it.each([false, true])('flies narrow My motors or all legacy F25 variants (legacy=%s)', async legacy => {
-  const motor = { ...entry('owned-f25', 'AeroTech', 'F25W', '4,6,7,9'), delayAdjustable: false };
+  const motor = { ...entry('owned-f25', 'AeroTech', 'F25W', '4,6,7,9'), type: 'SU', delayAdjustable: false };
   const owned = legacy ? [motor.motorId] : [{ motorId: motor.motorId, delay: 6 }];
   const { candidates } = batchMyCandidates(owned, [motor], [MOUNT], INITIAL_UNITS);
   const { rows } = await sweep(input(rocket(), { candidates, autoDelay: false }),
@@ -2024,12 +2058,15 @@ const loadedMotor = (id: string, designation: string): MountMotor => ({
   ignition: { event: 'automatic', delay: 0 },
 });
 
-it.each([false, true])('R7 ID-less Estes C6 Batch target stays current with Auto=%s until its policy changes', async (autoDelay) => {
+it.each([false, true])('R7 ID-less legacy-policy Batch target stays current with Auto=%s until its policy changes', async (autoDelay) => {
   const tree = defaultTree();
   const mountId = motorMounts(tree)[0]!.id!;
-  const candidate = MOTOR_DB.find(m => m.manufacturerAbbrev === 'Estes' && m.designation === 'C6')!;
-  const spec = await fetchMotorSpec(candidate, 7);
-  const motor: MountMotor = { label: 'C6-7', spec, meta: { label: 'C6-7', manufacturer: 'Estes', autoDelay },
+  const candidate = entry('fixture-idless', 'Acme', 'E20', '3,7');
+  onTestFinished(() => setCatalogueOverlay(null));
+  setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date(0).toISOString(), liveCount: 1,
+    added: [candidate], changed: [], removed: [], rejected: [] });
+  const spec = { ...curve('E20'), ejectionDelay: 7 };
+  const motor: MountMotor = { label: 'E20-7', spec, meta: { label: 'E20-7', manufacturer: 'Acme', autoDelay },
     ignition: { event: 'automatic', delay: 0 } };
   const assigned: [string, MountMotor][] = [[mountId, motor]];
   const motors = { [mountId]: motor };
@@ -2042,7 +2079,7 @@ it.each([false, true])('R7 ID-less Estes C6 Batch target stays current with Auto
   const run = { ...rows[0]!.run!, flightConfigId: 'c1' };
   const key = designPageKey(state);
   expect(run.delayResolution!.mounts[0]!.motorIdentity).toBe(candidate.motorId);
-  expect(key.delayMounts![0]!.motorIdentity).toBe('Estes/C6');
+  expect(key.delayMounts![0]!.motorIdentity).toBe('Acme/E20');
   expect(run.motorSetKey).toBe(key.motorSetKey);
   expect(run.motorDataKey).toBe(key.motorDataKey);
   // 143: Batch is never a design configuration's flight. Retain the policy

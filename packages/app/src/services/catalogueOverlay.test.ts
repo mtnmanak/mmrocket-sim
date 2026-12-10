@@ -6,7 +6,7 @@ import {
 } from './motorDb.js';
 import {
   OVERLAY_KEY, RECHECK_MIN_MS, changedMotorsInDesign, checkForCatalogueUpdates as checkUpdates, describeOverlay,
-  diffCatalogue, discardCatalogueOverlay, loadStoredOverlay, restoreCatalogueOverlay, screenEntry, designChangeLine, reportedCatalogueChanges,
+  diffCatalogue, discardCatalogueOverlay, loadStoredOverlay, restoreCatalogueOverlay, screenEntry, designChangeLine, reportedCatalogueChanges, restoreCatalogueChanges,
 } from './catalogueOverlay.js';
 import { mountMotorFromDb } from './motorMatch.js';
 import type { MotorSpec } from '@online-openrocket/engine';
@@ -541,6 +541,7 @@ it('installs first-published delay policy without a change reminder', () => {
   expect(changed).toHaveLength(1);
   expect(changed[0]!.after.delayAdjustable).toBe(false);
   expect(changedMotorsInDesign({ changed }, [{ motorId: base.motorId, label: 'Z9-5' }])).toEqual([]);
+  expect(restoreCatalogueChanges(changed, new Map([[now.motorId, now]]))).toEqual([]);
   const actual = diffCatalogue([base], [{ ...now, delayAdjustable: false, avgThrustN: 6 }]).changed;
   expect(reportedCatalogueChanges(actual)[0]!.fields).toEqual(['avgThrustN']);
   expect(reportedCatalogueChanges(diffCatalogue([now], [{ ...now, delayAdjustable: true }]).changed)[0]!.fields)
@@ -563,6 +564,7 @@ it('matches a loaded purchase label during a real catalogue change on an older i
   const { changed } = diffCatalogue([before], [{ ...before, avgThrustN: 25 }]);
   expect(changedMotorsInDesign({ changed }, [{ label: 'F25-6W', manufacturer: 'AeroTech' }])).toEqual(changed);
   expect(changedMotorsInDesign({ changed }, [{ label: 'F25W (7 s)', manufacturer: 'AeroTech' }])).toEqual(changed);
+  expect(changedMotorsInDesign({ changed }, [{ label: 'F25W (Custom simulation, 7 s)', manufacturer: 'AeroTech' }])).toEqual(changed);
   expect(changedMotorsInDesign({ changed }, [{ label: 'F25-7W', manufacturer: 'AeroTech' }])).toEqual([]);
 });
 
@@ -1073,44 +1075,47 @@ it.each([false, true])('refreshes label clashes when the overlay changes (instal
   const { getCatalogue, motorLabel, setCatalogueOverlay } = await import('./motorDb.js');
   const { labelCatalogue, motorTooltip, restoreConfigLabels, restoreMotorLabels } = await import('./motorLabels.js');
   const { withAuto, withDelay, withPlugged } = await import('./mountDelayEdits.js');
-  const entry = MOTOR_DB.find(m => m.designation === '1013J453-16A')!;
-  const added = { ...entry, motorId: 'overlay-clash', designation: '999J453-12A' };
-  const overlay: CatalogueOverlay = { baseGenerated: MOTOR_DB_DATE, fetchedAt: '2026-10-06T00:00:00Z',
-    liveCount: MOTOR_DB.length + 1, added: [added], changed: [], removed: [], rejected: [] };
+  const entry = row({ motorId: 'fixture-j899', designation: '1013J899-16A', manufacturerAbbrev: 'Cesaroni', type: 'reload' });
+  const added = { ...entry, motorId: 'overlay-clash', designation: '999J899-12A' };
+  const first: CatalogueOverlay = { baseGenerated: MOTOR_DB_DATE, fetchedAt: daysAfter(MOTOR_DB_DATE, 1),
+    liveCount: MOTOR_DB.length + 1, added: [entry], changed: [], removed: [], rejected: [] };
+  const overlay = { ...first, added: [entry, added] };
   const mm = mountMotorFromDb(entry, { designation: entry.designation, ejectionDelay: 9 } as MotorSpec,
     9, { event: 'automatic', delay: 0 });
-  const before = labelCatalogue();
-  expect(restoreMotorLabels({ mount: mm }).mount!.label).toBe('J453-9');
   const install = (next: CatalogueOverlay | null) => {
     if (installed) setCatalogueOverlay(next);
     else if (next) localStorage.setItem(OVERLAY_KEY, JSON.stringify(next));
     else localStorage.removeItem(OVERLAY_KEY);
   };
+  const bundled = getCatalogue();
+  install(first);
+  const before = labelCatalogue();
+  expect(restoreMotorLabels({ mount: mm }).mount!.label).toBe('J899-9');
   install(overlay);
   const catalogue = labelCatalogue();
   expect(catalogue).not.toBe(before);
   expect(labelCatalogue()).toBe(catalogue);
   const restored = restoreMotorLabels({ mount: mm }).mount!;
-  expect(restored.label).toBe('1013J453-9');
+  expect(restored.label).toBe('1013J899-9');
   expect(restored.meta.label).toBe(restored.label);
   expect(restored.spec).toBe(mm.spec);
-  expect(motorLabel(added, 9, {}, catalogue)).toBe('999J453-9');
+  expect(motorLabel(added, 9, {}, catalogue)).toBe('999J899-9');
   expect(restoreConfigLabels({ id: 'A', name: null, isDefault: true, motors: { mount: mm } }).motors.mount!.label)
     .toBe(restored.label);
-  expect(motorTooltip(mm)).toBe('Cesaroni 1013J453-16A, 9 s delay (1013J453-9)');
-  expect(withDelay(mm, 8).label).toBe('1013J453-8');
-  expect(withAuto(mm, true).label).toBe('1013J453 (auto delay)');
-  expect(withPlugged(mm, true).label).toBe('1013J453-P');
-  if (installed) expect(motorLabel(entry, 9)).toBe('1013J453-9');
-  else expect(getCatalogue()).toBe(before);
-  install({ ...overlay, added: [{ ...added, designation: '999J454-12A' }] });
-  expect(restoreMotorLabels({ mount: restored }).mount!.label).toBe('J453-9');
-  expect(motorTooltip(mm)).toBe('Cesaroni 1013J453-16A, 9 s delay (J453-9)');
+  expect(motorTooltip(mm)).toBe('Cesaroni 1013J899-16A, 9 s delay (1013J899-9)');
+  expect(withDelay(mm, 8).label).toBe('1013J899-8');
+  expect(withAuto(mm, true).label).toBe('1013J899 (auto delay)');
+  expect(withPlugged(mm, true).label).toBe('1013J899-P');
+  if (installed) expect(motorLabel(entry, 9)).toBe('1013J899-9');
+  else expect(getCatalogue()).toBe(bundled);
+  install({ ...overlay, added: [entry, { ...added, designation: '999J898-12A' }] });
+  expect(restoreMotorLabels({ mount: restored }).mount!.label).toBe('J899-9');
+  expect(motorTooltip(mm)).toBe('Cesaroni 1013J899-16A, 9 s delay (J899-9)');
   install(overlay);
-  expect(withDelay(mm, 8).label).toBe('1013J453-8');
-  install(null);
-  expect(restoreMotorLabels({ mount: restored }).mount!.label).toBe('J453-9');
-  expect(withDelay(mm, 8).label).toBe('J453-8');
+  expect(withDelay(mm, 8).label).toBe('1013J899-8');
+  install(first);
+  expect(restoreMotorLabels({ mount: restored }).mount!.label).toBe('J899-9');
+  expect(withDelay(mm, 8).label).toBe('J899-8');
 });
 
 it('does not confuse AMW case impulses when naming changed loaded motors', () => {
@@ -1312,13 +1317,12 @@ it('D returns a stored overlay with no extra fields unchanged', () => {
 it.each(extraField)('D labels a loaded motor at startup past a stored realManufacturer %s', async (_name, real) => {
   vi.resetModules();
   const { motorTooltip } = await import('./motorLabels.js');
-  const entry = MOTOR_DB.find(m => m.designation === '1013J453-16A')!;
-  localStorage.setItem(OVERLAY_KEY, JSON.stringify({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(),
-    liveCount: MOTOR_DB.length, added: [], changed: [{ motorId: entry.motorId, before: entry,
-      after: { ...entry, length: entry.length + 1, realManufacturer: real }, fields: ['length'] }], removed: [], rejected: [] }));
+  const entry = row({ motorId: 'fixture-j899', designation: '1013J899-16A', manufacturerAbbrev: 'Cesaroni', type: 'reload' });
+  localStorage.setItem(OVERLAY_KEY, JSON.stringify({ baseGenerated: MOTOR_DB_DATE, fetchedAt: daysAfter(MOTOR_DB_DATE, 1),
+    liveCount: MOTOR_DB.length + 1, added: [{ ...entry, realManufacturer: real }], changed: [], removed: [], rejected: [] }));
   const mm = mountMotorFromDb(entry, { designation: entry.designation, ejectionDelay: 9 } as MotorSpec,
     9, { event: 'automatic', delay: 0 });
-  expect(motorTooltip(mm)).toBe('Cesaroni 1013J453-16A, 9 s delay (J453-9)');
+  expect(motorTooltip(mm)).toBe('Cesaroni 1013J899-16A, 9 s delay (J899-9)');
 });
 
 /** B.5 — the snapshot record an overlay keeps, re-validated on every restore. */

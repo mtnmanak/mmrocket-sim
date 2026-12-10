@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { INITIAL_UNITS, IMPERIAL_UNITS, type UnitSelection } from '../prefs/units.js';
 import { baseLabel, massTextFor, padMassTextFor, statedWeightTextFor } from './unitText.js';
+import { labelMotor } from './motorLabels.testSupport.js';
+import { testMotor } from './autoDelay.testSupport.js';
 
 /**
  * The words App's notes are written with, in the user's units — moved out of
@@ -30,6 +32,15 @@ describe('unitText', () => {
     expect(t.length(0.0123)).toBe('0.484 in (12.3 mm)');
   });
 
+  it('keeps a verified fixed product on the pad-mass card and in its notices', () => {
+    const mount = testMotor(false, 5);
+    const motor = { ...labelMotor('C6', 'Estes', 'fixture-estes-c6'), delays: '3,5,7' };
+    mount.label = 'C6-5';
+    mount.spec.designation = 'C6';
+    mount.meta = { ...mount.meta, manufacturer: 'Estes', motorId: motor.motorId, delayPolicyMotor: motor };
+    expect(padMassTextFor(INITIAL_UNITS).motorName(mount.label, mount)).toBe('C6-5');
+  });
+
   it('names a motor by its base label for a pad-mass note: no delay grain, no auto tag', () => {
     const t = padMassTextFor(INITIAL_UNITS);
     expect(t.mass(0.1)).toBe('100 g (3.53 oz)');
@@ -37,6 +48,9 @@ describe('unitText', () => {
     expect(t.motorName('H220-P')).toBe('H220');
     expect(t.motorName('H220 (auto delay)')).toBe('H220');
     expect(baseLabel('C6-5')).toBe('C6');
+    for (const setting of ['14 s', '9.25 s', 'plugged', 'unknown delay', 'Custom simulation, 7 s', 'Custom simulation, plugged']) {
+      expect(t.motorName(`H182R (${setting})`)).toBe('H182R');
+    }
     expect(baseLabel('BB-54-2550 (auto delay)')).toBe('BB-54-2550');
     expect(t.motorName('BB-54-2550-P')).toBe('BB-54-2550');
     for (const suffix of ['', '-9', ' (auto delay)']) {

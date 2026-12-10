@@ -3,6 +3,7 @@ import type { ComponentNode, MotorSpec, RocketTree } from '@online-openrocket/en
 import { savedConfigLabel } from '../model/design.js';
 import { restoreMotorLabels, motorTooltip } from './motorLabels.js';
 import { MOTOR_DB, motorLabel } from './motorDb.js';
+import { labelMotor } from './motorLabels.testSupport.js';
 import { exToMotorSpec, parseEng } from './exMotors.js';
 import type { MountMotor, SavedConfig } from '../model/design.js';
 import { normalizeTree, freshId, addStage, defaultTree, motorMounts, reserveNodeIds } from '../tree/treeModel.js';
@@ -377,7 +378,9 @@ it('the tooltip keeps the full designation and label behind an abbreviated strip
   const mm = motor('1013J453-16A');
   mm.meta.manufacturer = 'Cesaroni';
   mm.label = 'J453-5';
-  expect(motorTooltip(mm)).toBe('Cesaroni 1013J453-16A, 5 s delay (J453-5)');
+  const legacyRow = { ...labelMotor(mm.spec.designation, 'Cesaroni'), type: 'reload', delayAdjustable: false };
+  expect(motorTooltip(mm, [legacyRow])).toBe('Cesaroni 1013J453-16A, 5 s delay (J453-5)');
+  expect(motorTooltip(mm, [{ ...legacyRow, delayAdjustable: true }])).toBe('Cesaroni 1013J453-16A, 5 s delay (J453 (5 s))');
 });
 
 // Review of b9-int, finding 4. v0.185 counted the detached maps whenever the

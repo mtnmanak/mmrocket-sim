@@ -17,7 +17,8 @@ import { motorTooltip } from './motorLabels.js';
 const motor = (over: { delay?: number; meta?: Partial<MotorMeta>; label?: string } = {}): MountMotor => ({
   label: over.label ?? 'H220-14',
   spec: { designation: 'H220T', diameter: 0.029, length: 0.194, ejectionDelay: over.delay ?? 14 } as MotorSpec,
-  meta: { label: 'H220-14', manufacturer: 'AeroTech', availableDelays: [6, 10, 14, Infinity], ...over.meta },
+  meta: { label: 'H220-14', manufacturer: 'AeroTech', motorId: 'fixture-unknown-policy',
+    availableDelays: [6, 10, 14, Infinity], ...over.meta },
   ignition: { event: 'automatic', delay: 0 },
   padMassKg: 1.2,
   padMassWeighedWith: 'AeroTech/H220T',
@@ -86,10 +87,15 @@ describe('withAuto — the auto box', () => {
   });
 });
 
-it('keeps designation letters through fixed, plugged and automatic delay edits', () => {
-  const mm = { ...motor(), spec: { ...motor().spec, designation: 'F115SN-12A' } };
+it('keeps an adjustable motor’s model through manual, plugged and automatic delay edits', () => {
+  const designation = 'F115SN-12A';
+  const motorId = 'fixture-f115';
+  const before = motor({ meta: { motorId, delayPolicyMotor: {
+    motorId, manufacturerAbbrev: 'AeroTech', designation, type: 'SU', delayAdjustable: true, delays: '12',
+  } } });
+  const mm = { ...before, spec: { ...before.spec, designation } };
   for (const [next, label] of [
-    [withDelay(mm, 8), 'F115SN-8'], [withPlugged(mm, true), 'F115SN-P'],
+    [withDelay(mm, 8), 'F115SN (8 s)'], [withPlugged(mm, true), 'F115SN (plugged)'],
     [withAuto(mm, true), 'F115SN (auto delay)'],
   ] as const) {
     expect(next.label).toBe(label);

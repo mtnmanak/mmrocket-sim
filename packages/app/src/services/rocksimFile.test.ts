@@ -2416,7 +2416,7 @@ describe('RockSim ejection-delay sentinels', () => {
     const browser = readFileSync(join(here, '../components/MotorBrowser.tsx'), 'utf8');
     // Its default pick, and what its Auto load flies before App re-flies at the optimum.
     expect(browser).toContain("if (picked) setDelay(defaultDelay(picked) ?? 'auto');");
-    expect(browser).toContain("const chosen = delay === 'auto' ? finite[finite.length - 1] ?? (opts.includes(Infinity) ? Infinity : 0)");
+    expect(browser).toContain("const chosen = delay === 'auto' ? defaultDelay(picked) ?? 0");
     let auto = 0;
     for (const m of MOTOR_DB) {
       // The motor the matcher will load for this reference — a .rkt carries no diameter.
@@ -2425,8 +2425,7 @@ describe('RockSim ejection-delay sentinels', () => {
       const read = rktEveryDelay(m.designation, m.manufacturerAbbrev);
       if (pick === 'auto') {
         auto++;
-        const finite = delayOptions(found).filter((d) => Number.isFinite(d));
-        expect(read, m.motorId).toEqual({ delay: finite[finite.length - 1] ?? 0, autoDelay: true });
+        expect(read, m.motorId).toEqual({ delay: 0, autoDelay: true });
       } else {
         expect(read, m.motorId).toEqual({ delay: pick });
       }

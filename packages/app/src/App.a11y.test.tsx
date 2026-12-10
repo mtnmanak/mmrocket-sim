@@ -449,9 +449,13 @@ describe('App — accessibility, as rendered', () => {
     const delay = labels.find((l) => l.textContent?.startsWith('Ejection delay (s)'));
     expect(delay, 'a loaded motor shows its delay field').toBeTruthy();
     const box = delay!.control;
-    expect(box?.tagName).toBe('INPUT');
+    expect(box?.tagName).toBe('SELECT');
     const mount = card.querySelector('.mount-card-title')!.firstChild!.textContent;
     expect(box!.getAttribute('aria-label')).toBe(`Ejection delay for ${mount}`);
+    const select = box as HTMLSelectElement;
+    expect([...select.options].map(option => option.text)).toContain('C6-5');
+    await act(async () => { select.value = 'custom'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(card.querySelector(`input[aria-label="Custom delay (s) for ${mount}"]`)).not.toBeNull();
   }, 30000);
 
   /**

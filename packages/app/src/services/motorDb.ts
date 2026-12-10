@@ -1,7 +1,8 @@
 import { INITIAL_UNITS, noticeEqual, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { usableMotorMasses } from './motorMass.js';
 import type { TcMotor } from './thrustcurve.js';
-import { delayConstraint, delayPolicy, policyDelayOptions, type DelayPolicyMotor } from './motorDelayPolicy.js';
+import { VERIFIED_FIXED_DELAY_SUFFIXES } from '../../scripts/aerotech-delay-policy.mjs';
+import { delayPolicy, policyDelayOptions, type DelayPolicy, type DelayPolicyMotor } from './motorDelayPolicy.js';
 import type { CatalogueSnapshotRef } from './catalogueClient.js';
 import { lookupTable } from './xmlUtil.js';
 import { IMPULSE_PREFIX, looseDesignation as loose, prefixWithoutSplit } from './designationText.js';
@@ -222,7 +223,7 @@ function catalogueLabelGroups(catalogue: readonly MotorDbEntry[]): Map<string, b
   return groups;
 }
 
-function legacyLabelBase(
+export function legacyLabelBase(
   entry: { designation: string; manufacturerAbbrev?: string },
   catalogue: readonly MotorDbEntry[],
 ): string {
@@ -247,67 +248,89 @@ export function legacyMotorLabel(
   return autoDelay ? `${base} (auto delay)` : `${base}-${Number.isFinite(delay) ? delay : 'P'}`;
 }
 
-function purchaseName(entry: DelayPolicyMotor, delay: number, policy: ReturnType<typeof delayPolicy>, catalogue: readonly MotorDbEntry[]): string {
+function adjustableModelName(entry: DelayPolicyMotor, catalogue: readonly MotorDbEntry[]): string {
   const maker = entry.manufacturerAbbrev;
   const clash = maker && maker !== 'EX' && catalogueLabelGroups(catalogue).get(labelKey(entry.designation, maker));
   const name = clash ? entry.designation : displayDesignation(entry.designation, maker);
-  if (policy.kind === 'adjustable') {
-    return name.replace(/-\d{1,2}(?:\.\d+)?A$/i, '')
-      .replace(/^((?:HP-)?\d*[A-O]\d+(?:\.\d+)?[A-Z]+)-\d{1,2}(?:\.\d+)?$/i, '$1');
-  }
-
-  const aeroTech = maker === 'AeroTech';
-  const undecorated = aeroTech ? name.replace(/\/L$/i, '') : name;
-  const aero = aeroTech && /^((?:HP-)?[A-O]\d+(?:\.\d+)?)(?:-\d+(?:\.\d+)?)?([A-Z]+)(?:-\d+(?:\.\d+)?A?|-P)?$/i.exec(undecorated);
-  const base = aero ? aero[1]! + aero[2]! : withoutLabelDelay(undecorated.replace(/-\d{1,2}\.\d+$/u, ''));
-  if (delay === Infinity && policy.plugged) {
-    return policy.pluggedName ?? (/-P(?:S)?$/i.test(undecorated) ? undecorated : `${base}-P`);
-  }
-  if (!policy.soldDelays.includes(delay)) return base;
-  return aero ? `${aero[1]!}-${delay}${aero[2]!}` : `${base}-${delay}`;
+  return name.replace(/-\d{1,2}(?:\.\d+)?A$/i, '')
+    .replace(/^((?:HP-)?\d*[A-O]\d+(?:\.\d+)?[A-Z]*)-\d{1,2}(?:\.\d+)?$/i, '$1');
 }
 
-const purchaseNameClashes = new WeakMap<readonly MotorDbEntry[], Set<string>>();
+function fixedNameParts(entry: DelayPolicyMotor): { stem: string; suffix: string; model: string } | undefined {
+  const name = displayDesignation(entry.designation, entry.manufacturerAbbrev);
+  if (entry.manufacturerAbbrev === 'AeroTech') {
+    const model = name.replace(/\/L$/i, '');
+    const match = /^([A-O]\d+(?:\.\d+)?)(?:-\d+(?:\.\d+)?)?([A-Z]+)(?:-\d+(?:\.\d+)?A?|-P)?$/i.exec(model);
+    return match ? { stem: match[1]!, suffix: match[2]!, model: match[1]! + match[2]! }
+      : { stem: withoutLabelDelay(model), suffix: '', model: withoutLabelDelay(model) };
+  }
+  const maker = entry.manufacturerAbbrev ?? '';
+  if (!Object.hasOwn(VERIFIED_FIXED_DELAY_SUFFIXES, maker)) return undefined;
+  const suffixes = VERIFIED_FIXED_DELAY_SUFFIXES[maker]!;
+  if (!Object.hasOwn(suffixes, name)) return undefined;
+  const suffix = suffixes[name]!;
+  const stem = withoutLabelDelay(suffix && name.endsWith(suffix) ? name.slice(0, -suffix.length) : name);
+  return { stem, suffix, model: stem + suffix };
+}
 
-function needsDesignation(entry: DelayPolicyMotor, base: string, catalogue: readonly MotorDbEntry[]): boolean {
-  const maker = entry.manufacturerAbbrev;
-  if (!maker || maker === 'EX' || entry.designation === base) return false;
-  let clashes = purchaseNameClashes.get(catalogue);
-  if (!clashes) {
-    const groups = new Map<string, Map<string, string>>();
+function verifiedMotorName(entry: DelayPolicyMotor, delay: number, policy: DelayPolicy,
+  catalogue: readonly MotorDbEntry[]): string | undefined {
+  if (policy.kind === 'unknown') return undefined;
+  if (policy.kind === 'adjustable') return adjustableModelName(entry, catalogue);
+  const parts = fixedNameParts(entry);
+  if (!parts) return undefined;
+  if (delay === Infinity && policy.plugged) {
+    return policy.pluggedName ?? (/-PS$/i.test(parts.model) ? parts.model
+      : entry.manufacturerAbbrev === 'AeroTech' ? `${parts.model}-P` : `${parts.stem}-P${parts.suffix}`);
+  }
+  return policy.soldDelays.includes(delay) ? `${parts.stem}-${delay}${parts.suffix}` : parts.model;
+}
+
+const emittedMotorNames = new WeakMap<readonly MotorDbEntry[], Map<string, Map<string, string>>>();
+
+function catalogueEmittedNames(catalogue: readonly MotorDbEntry[]) {
+  let groups = emittedMotorNames.get(catalogue);
+  if (!groups) {
+    groups = new Map();
     for (const row of catalogue) {
       const policy = delayPolicy(row);
-      const names = [policy.kind === 'unknown' ? legacyLabelBase(row, catalogue) : purchaseName(row, NaN, policy, catalogue)];
-      if (policy.pluggedName) names.push(withoutLabelDelay(policy.pluggedName));
+      const model = verifiedMotorName(row, NaN, policy, catalogue);
+      const names = [model ?? legacyLabelBase(row, catalogue)];
+      if (policy.kind !== 'adjustable') {
+        const delays = [...policy.soldDelays, ...(policy.plugged ? [Infinity] : [])];
+        names.push(...delays.map(delay => verifiedMotorName(row, delay, policy, catalogue)
+          ?? legacyMotorLabel(row, delay, {}, catalogue)));
+      }
       for (const name of names) {
         const key = `${row.manufacturerAbbrev}\0${name}`;
-        const designations = groups.get(key) ?? new Map<string, string>();
-        designations.set(row.motorId, row.designation);
-        groups.set(key, designations);
+        const rows = groups.get(key) ?? new Map<string, string>();
+        rows.set(row.motorId, row.designation);
+        groups.set(key, rows);
       }
     }
-    clashes = new Set([...groups].filter(([, rows]) => new Set(rows.values()).size > 1).map(([key]) => key));
-    purchaseNameClashes.set(catalogue, clashes);
+    emittedMotorNames.set(catalogue, groups);
   }
-  return clashes.has(`${maker}\0${base}`);
+  return groups;
 }
 
-/** Purchase name for a known policy. Callers retain their legacy label for unknown policy. */
+/** Verified purchase spelling or adjustable model name. Legacy labels handle other rows. */
 export function flownMotorLabel(entry: DelayPolicyMotor, delay: number, catalogue: readonly MotorDbEntry[] = getCatalogue()): string | undefined {
   const policy = delayPolicy(entry);
-  if (policy.kind === 'unknown') return undefined;
-  const name = purchaseName(entry, delay, policy, catalogue);
-  const base = delay === Infinity && policy.pluggedName ? withoutLabelDelay(policy.pluggedName)
-    : purchaseName(entry, NaN, policy, catalogue);
-  if (!needsDesignation(entry, base, catalogue)) return name;
+  const name = verifiedMotorName(entry, delay, policy, catalogue);
+  if (name === undefined || name === entry.designation || !entry.manufacturerAbbrev) return name;
+  const rows = catalogueEmittedNames(catalogue).get(`${entry.manufacturerAbbrev}\0${name}`);
+  const loadable = /\/L$/i.test(entry.designation);
+  const clash = rows && [...rows].some(([id, designation]) => id !== entry.motorId && designation !== entry.designation
+    && (loadable || !/\/L$/i.test(designation)));
+  if (!clash) return name;
   if (policy.kind === 'adjustable') return entry.designation;
-  if (/\/L$/i.test(entry.designation)) return `${name}/L`;
-  return `${name} (${entry.designation})`;
+  const qualifier = loadable ? 'Loadable' : entry.designation;
+  return qualifier === name ? name : `${name} (${qualifier})`;
 }
 
 export function fixedDelayChoices(entry: DelayPolicyMotor, catalogue: readonly MotorDbEntry[] = getCatalogue()) {
-  if (delayConstraint(entry)?.kind !== 'fixed') return [];
-  return policyDelayOptions(entry).map(delay => ({ delay, label: flownMotorLabel(entry, delay, catalogue)! }));
+  if (delayPolicy(entry).kind !== 'fixed') return [];
+  return policyDelayOptions(entry).map(delay => ({ delay, label: motorLabel(entry, delay, {}, catalogue) }));
 }
 
 /** Loaded labels also display the selected setting when it is separate from the purchase name. */
@@ -315,18 +338,16 @@ export function motorLabel(
   entry: DelayPolicyMotor,
   delay: number,
   { autoDelay = false }: { autoDelay?: boolean } = {},
-  catalogue = getCatalogue(),
+  catalogue: readonly MotorDbEntry[] = getCatalogue(),
 ): string {
   const name = flownMotorLabel(entry, autoDelay ? NaN : delay, catalogue);
-  if (name === undefined && !needsDesignation(entry, legacyLabelBase(entry, catalogue), catalogue)) {
-    return legacyMotorLabel(entry, delay, { autoDelay }, catalogue);
-  }
-  const model = name ?? entry.designation;
-  if (autoDelay) return `${model} (auto delay)`;
-  if (name !== undefined && ((delay === Infinity && /-P(?:S)?$/i.test(name)) || name !== flownMotorLabel(entry, NaN, catalogue))) return name;
+  if (name === undefined) return legacyMotorLabel(entry, delay, { autoDelay }, catalogue);
+  if (autoDelay) return `${name} (auto delay)`;
+  const policy = delayPolicy(entry);
+  const fixed = policy.kind === 'fixed';
+  if (fixed && (policy.soldDelays.includes(delay) || (delay === Infinity && policy.plugged))) return name;
   const setting = Number.isFinite(delay) ? `${delay} s` : delay === Infinity ? 'plugged' : 'unknown delay';
-  const custom = delayConstraint(entry)?.kind === 'fixed' ? 'Custom simulation, ' : '';
-  return `${model} (${custom}${setting})`;
+  return `${name} (${fixed ? 'Custom simulation, ' : ''}${setting})`;
 }
 
 /**

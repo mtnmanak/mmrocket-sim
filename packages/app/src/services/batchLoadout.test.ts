@@ -5,9 +5,29 @@ import { batchLoadoutText, batchOtherMountsText, candidateDelayText, delayReport
 import { canReplayDelays } from './autoDelaySolver.js';
 import { runConfigurationHeading, runConfigurationLabel } from './runConfiguration.js';
 import { designationForMotorIdentity } from './motorLabels.js';
-import { MOTOR_DB, motorLabel } from './motorDb.js';
+import { MOTOR_DB } from './motorDb.js';
+import { labelMotor } from './motorLabels.testSupport.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
-import { formatRunLabel, type BatchMountRecord } from './simReport.js';
+import { formatFlightChartLabel, formatRunLabel, type BatchMountRecord, type SimRun } from './simReport.js';
+
+it('retains both sold-delay names and counts in a homogeneous two-mount Batch run', () => {
+  const run = { batch: true, motorConfig: 'single', batchTargetMountIds: ['m1', 'm2'],
+    batchMounts: [mount(1, 'candidate', 'F25-6W', 2), mount(2, 'candidate', 'F25-9W', 2)] };
+  expect(batchLoadoutText(run)).toBe('F25-6W ×2 in 75mm MMT 1; F25-9W ×2 in 75mm MMT 2');
+});
+
+it('uses a scalar chart delay for one clustered mount and omits it for a mixed loadout', () => {
+  const single = { rocket: 'Cluster', motor: 'F25W', manufacturer: 'AeroTech', motorDisplayName: 'F25W',
+    batchMounts: [mount(1, 'candidate', 'F25W', 2)], delayS: 7 } as SimRun;
+  expect(formatFlightChartLabel(single)).toBe('Cluster · F25W ×2 in 75mm MMT 1 · 7 s delay');
+  expect(formatFlightChartLabel({ ...single, delayS: Infinity })).toMatch(/ · Plugged$/);
+  const mixed = { ...single, batch: true, motorConfig: 'mixed 2+2', batchTargetMountIds: ['m1', 'm2'],
+    batchMounts: [mount(1, 'candidate', 'F25-6W', 2), mount(2, 'candidate', 'F25-9W', 2)],
+    motorDisplayName: '2× AeroTech F25-6W + 2× AeroTech F25-9W', delayS: 6 };
+  expect(formatFlightChartLabel(mixed)).toBe(formatRunLabel(mixed));
+  const multi = { ...single, delayResolution: testResolution([['m1', testMotor()], ['m2', testMotor()]], [6, 9]) };
+  expect(formatFlightChartLabel(multi)).toBe(formatRunLabel(multi));
+});
 
 it.each(['missing', 'invalid', 'unlit kept motor'] as const)('leaves one shown delay unqualified with %s loadout evidence', kind => {
   const batchMounts = kind === 'missing' ? undefined : kind === 'invalid' ? []
@@ -279,8 +299,8 @@ describe('Round 3 bounded and uniquely named evidence', () => {
 });
 
 it('resolves catalogue, EX, maker/designation and unknown recorded motor identities', async () => {
-  const m = MOTOR_DB[0]!;
-  expect(designationForMotorIdentity(m.motorId, MOTOR_DB)).toBe(motorLabel(m, 0).replace(/-0$/, ''));
+  const known = labelMotor('HP-I1410X', 'Loki', 'fixture-known');
+  expect(designationForMotorIdentity(known.motorId, [known])).toBe('I1410X');
   expect(designationForMotorIdentity('AeroTech/K1499N', MOTOR_DB)).toBe('K1499N');
   expect(designationForMotorIdentity('/K1499N', MOTOR_DB)).toBe('K1499N');
   expect(designationForMotorIdentity('unresolved-id', MOTOR_DB)).toBe('unknown motor');

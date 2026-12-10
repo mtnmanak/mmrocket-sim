@@ -305,7 +305,7 @@ describe('simulateFile reads the shipped data only', () => {
     const ids = new Set(Object.values(plain.state.mountMotors).map((m) => m.meta.motorId));
     expect(ids.size).toBeGreaterThan(0);
     const overlay = diffCatalogue(MOTOR_DB, MOTOR_DB.map((m) => ids.has(m.motorId)
-      ? { ...m, length: m.length + 1, delays: '1' } : m));
+      ? { ...m, length: m.length + 1, delays: '1', delayAdjustable: !m.delayAdjustable } : m));
     expect(overlay.changed).toHaveLength(ids.size);
     setCatalogueOverlay({ ...overlay, baseGenerated: MOTOR_DB_DATE,
       fetchedAt: '2026-10-01T00:00:00Z', liveCount: MOTOR_DB.length, rejected: [] });

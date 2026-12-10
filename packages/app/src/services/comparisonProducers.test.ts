@@ -1038,6 +1038,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     app: comparisonCensus(fileURLToPath(new NodeURL('../', import.meta.url))),
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
+    // DLY validates a persisted policy marker and its delay constraint before replay.
+    // flightRunner tests cover both recorded legacy delays and catalogue limits.
+    'services/autoDelaySolver.ts': reviewedCensus.app['services/autoDelaySolver.ts'] + 1,
     // W4H S3c-16 converts the existing schema floor to display units.
     // ConfigPartEditors.test covers the retained negative values and the ceiling.
     'components/ConfigPartEditors.tsx': reviewedCensus.app['components/ConfigPartEditors.tsx'] + 1,
