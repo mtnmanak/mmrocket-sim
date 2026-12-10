@@ -1,5 +1,7 @@
 import { noteField, noteText } from './noteField.js';
 import { flownMotorLabel, type MotorDbEntry } from './motorDb.js';
+import { stripDelay } from './designationText.js';
+import { delayPolicy } from './motorDelayPolicy.js';
 import { boundedLoadoutMotorNames, labelCatalogue, mountedDelayEntry } from './motorLabels.js';
 import { installedMounts } from './flightRunner.js';
 import { hasNoMotorsFiredAbort, knownUnlitIgnition } from './ignitionEvent.js';
@@ -217,7 +219,10 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   // naming rule, and the reason it is not simply the stage's name, lives
   // with the function in services/flightPipeline.ts.
   const named = ([id, mm]: readonly [string, MountMotor]) => {
-    const label = purchaseNames.get(id);
+    // An adjustable motor is one motor at any delay: with no verified purchase name its branch label is
+    // the loaded label without the delay, as before the delay-policy work (a staged booster reads "I170G").
+    const label = purchaseNames.get(id)
+      ?? (delayPolicy(delayEntries.get(id) ?? mountedDelayEntry(mm, catalogue)).kind === 'adjustable' ? stripDelay(mm.label) : undefined);
     return [id, label === undefined ? mm : { ...mm, label }] as const;
   };
   const flownFiring = firing.map(named);

@@ -1,6 +1,6 @@
 import * as flightRunner from './flightRunner.js';
 import { batchFlightCount, batchSweepSeconds, BATCH_FLIGHT_S, gradeBatchRun } from './batchCriteria.js';
-import { notePluggedAtOptimum } from './batchSweep.js';
+import { targetDelaySearch, notePluggedAtOptimum } from './batchSweep.js';
 import type { SimRun } from './simReport.js';
 
 it('r2 describes a hypothetical charge without inventing a recovery outcome or mixing pronouns', () => {
@@ -3555,3 +3555,18 @@ it('Round 3 plugged exception provenance preserves unlit legs in both passes', a
     expect(canReplayDelays(row.run!.delayResolution, assigned, assigned[0]![0], row.run!.delayS, true)).toBe(true);
   }
 }, 60000);
+
+describe('targetDelaySearch: a checked plugged-only variant beside an unknown-policy plugged motor (closure check)', () => {
+  const unknownPlugged = { motorId: 'u', designation: 'I599N-P', manufacturerAbbrev: 'AeroTech', delays: 'P', type: 'reload' } as unknown as Parameters<typeof targetDelaySearch>[0][number];
+  const checkedPlugged = { ...unknownPlugged, motorId: 'c', designation: 'HP-I65W', batchDelay: Infinity };
+  const withDelay = { ...unknownPlugged, motorId: 'd', designation: 'H128W', delays: '6,10' };
+  it('keeps the legacy hypothetical charge on the unknown motor and leaves the checked variant plugged', () => {
+    const search = targetDelaySearch([checkedPlugged, unknownPlugged], false, true);
+    expect([...search.plugged]).toEqual([unknownPlugged]);
+    expect(search.auto.has(unknownPlugged)).toBe(true);
+    expect(search.auto.has(checkedPlugged)).toBe(false);
+  });
+  it('does not invent a charge when another lit motor has its own', () => {
+    expect(targetDelaySearch([withDelay, unknownPlugged], false, true).plugged.size).toBe(0);
+  });
+});

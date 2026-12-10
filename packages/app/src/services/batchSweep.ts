@@ -500,9 +500,12 @@ export function listsNoDelay(entry: TcMotor): boolean {
 }
 
 /** The same per-lit-leg policy for the flown metadata and the estimate. */
-function targetDelaySearch(litEntries: readonly BatchCandidate[], autoDelay: boolean, deploysOnCharge: boolean) {
+export function targetDelaySearch(litEntries: readonly BatchCandidate[], autoDelay: boolean, deploysOnCharge: boolean) {
   const legacyPlugged = (entry: BatchCandidate) => entry.batchDelay === undefined && defaultDelay(entry) === Infinity;
-  const plugged = new Set(litEntries.filter(entry => (autoDelay || deploysOnCharge && litEntries.every(legacyPlugged))
+  // "Every lit motor is plugged" counts a checked fixed plugged-only variant too: it stays plugged itself, and
+  // an unknown-policy plugged motor beside it keeps the legacy hypothetical charge (closure check).
+  const allPlugged = litEntries.every(entry => legacyPlugged(entry) || entry.batchDelay === Infinity);
+  const plugged = new Set(litEntries.filter(entry => (autoDelay || deploysOnCharge && allPlugged)
     && legacyPlugged(entry)));
   const advises = new Set(litEntries.filter(entry => autoDelay && entry.batchDelay !== undefined
     && delayPolicy(entry).soldDelays.length > 0));

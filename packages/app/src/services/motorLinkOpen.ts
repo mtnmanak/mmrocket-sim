@@ -4,7 +4,7 @@ import { launchMountOf, nameOr, stageIndexOf, stages } from '../tree/treeModel.j
 import { motorLabel, type MotorDbEntry } from './motorDb.js';
 import type { DelayHint, MotorLinkParams } from './motorLink.js';
 import { noteField } from './noteField.js';
-import { policyDelayOptions, revisedFixedDefault } from './motorDelayPolicy.js';
+import { delayOptions, delayPolicy, isSoldDelay, policyDelayOptions, revisedFixedDefault } from './motorDelayPolicy.js';
 import { defaultDelay, type TcMotor } from './thrustcurve.js';
 import type { UnitSelection } from '../prefs/units.js';
 import { fmtStepS } from './orkFile.js';
@@ -17,7 +17,10 @@ export type MotorLinkPlan =
 /** Same provisional delay as the Motors tab when no prescribed delays exist. */
 export function chooseLinkDelay(motor: TcMotor, hint: DelayHint | null): number {
   const wanted = hint === 'plugged' ? Infinity : hint;
-  return wanted !== null && policyDelayOptions(motor).includes(wanted) ? wanted : defaultDelay(motor) ?? 0;
+  // An explicit delay the catalogue lists is flown as recorded, as before the delay-policy work, even when it
+  // is not one the motor is sold with (a link made earlier must fly what it flew).
+  return wanted !== null && (policyDelayOptions(motor).includes(wanted) || delayOptions(motor).includes(wanted))
+    ? wanted : defaultDelay(motor) ?? 0;
 }
 
 // Keep all motor-link user copy here so it can be reviewed together.
@@ -55,6 +58,10 @@ export function planMotorLink(input: {
       : `, so the app uses ${autoDelay ? 'Auto (optimal)' : setting(delay)}. If recovery uses the motor’s ejection charge, it can open at a different time.`;
     notes.push({ tier: 'caution',
       text: `The link requested ${setting(requested)} for ejection delay. This motor does not offer that setting${consequence}` });
+  }
+  const policy = delayPolicy(motor);
+  if (requested !== null && requested === delay && !autoDelay && policy.kind === 'fixed' && !isSoldDelay(policy, delay)) {
+    notes.push({ tier: 'information', text: `The link's ejection delay of ${fmtStepS(delay)} s is not one this motor is sold with. The app flies it as a Custom simulation; check the delays the motor is sold with before buying.` });
   }
   if (requested === null) {
     const revised = revisedFixedDefault(motor);

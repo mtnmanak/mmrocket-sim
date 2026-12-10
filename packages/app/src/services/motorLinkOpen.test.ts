@@ -232,13 +232,17 @@ it('J23-L7 the real build keeps exactly one strip warning per motor-fit fact', (
   expect(built.info.warningTexts.filter(w => w.includes('[Warning.MOTOR_TOO_LONG]'))).toHaveLength(1);
 });
 
-it('declines a 7 s F25W link hint and discloses the sold 9 s fallback', () => {
+it('flies a 7 s F25W link hint as recorded and says it is not a sold delay; an unlisted hint still falls back', () => {
   const motorId = '000000000000000000000025';
   const f25 = { ...labelMotor('F25W', 'AeroTech', motorId), delays: '4,6,7,9', delayAdjustable: false };
   const check = { ...input(), catalogue: [f25] };
   const plan = planMotorLink({ ...check, params: motorLinkParams(`#design&motor=${motorId}&delay=7`) });
-  expect(plan).toMatchObject({ kind: 'fly', delay: 9, autoDelay: false, notes: [
-    { tier: 'caution', text: expect.stringMatching(/requested 7 s.*uses 9 s/) },
+  // v0.232 flew a listed 7 s; the link must keep flying it (closure check, both lenses).
+  expect(plan).toMatchObject({ kind: 'fly', delay: 7, autoDelay: false, notes: [
+    { tier: 'information', text: expect.stringMatching(/7 s is not one this motor is sold with.*Custom simulation/) },
+  ] });
+  expect(planMotorLink({ ...check, params: motorLinkParams(`#design&motor=${motorId}&delay=5`) })).toMatchObject({ kind: 'fly', delay: 9, notes: [
+    { tier: 'caution', text: expect.stringMatching(/requested 5 s.*uses 9 s/) },
   ] });
   expect(planMotorLink({ ...check, params: motorLinkParams(`#design&motor=${motorId}&delay=6`) }))
     .toMatchObject({ kind: 'fly', delay: 6, notes: [] });
