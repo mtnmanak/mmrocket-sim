@@ -71,6 +71,12 @@ const correctedRows = () => MOTOR_CORRECTIONS.map((c) => ({
 }));
 
 describe('fetchCatalogue', () => {
+  it.each([null, 'false', 0])('refuses a non-boolean delayAdjustable (%j) before projection', async delayAdjustable => {
+    const motors = catalogue();
+    motors[0] = { ...motors[0], delayAdjustable };
+    const { fetchImpl } = fakeApi({ motors });
+    await expect(fetchCatalogue({ fetchImpl, log: quiet })).rejects.toThrow(/delayAdjustable/);
+  });
   it.each([{ avgThrustN: -100 }, { avgThrustN: 0 }, { avgThrustN: undefined },
     { avgThrustN: Infinity }, { maxThrustN: -1 }, { maxThrustN: NaN }])('rejects invalid thrust %j before projection', async patch => {
     const motors = [{ ...catalogue()[0], ...patch }];
@@ -189,8 +195,10 @@ describe('main', () => {
     vi.setSystemTime(new Date('2026-10-22T12:00:00Z'));
     try {
       const extras = { manufacturer: 'Small Motors', certOrg: 'TRA', dataFiles: 2,
-        infoUrl: 'https://example.invalid/motor', delayAdjustable: true, sparky: false, updatedOn: '2026-10-01' };
-      const motors = [...catalogue(), ...correctedRows()].map((m) => ({ ...m, ...extras }));
+        infoUrl: 'https://example.invalid/motor', sparky: false, updatedOn: '2026-10-01' };
+      const motors = [...catalogue(), ...correctedRows()].map((m, i) => ({ ...m, ...extras,
+        ...(i % 3 === 0 ? { delayAdjustable: true } : i % 3 === 1 ? { delayAdjustable: false } : {}),
+      }));
       const without = fakeApi({ motors }), withFull = fakeApi({ motors });
       const outPath = join(dir, 'motors.json'), fullOutPath = join(dir, 'nested', 'full.json');
       expect(await main({ outPath, fetchImpl: without.fetchImpl, log: quiet })).toBe(0);
@@ -199,7 +207,10 @@ describe('main', () => {
       expect(readFileSync(outPath, 'utf8')).toBe(baseline);
       const full = JSON.parse(readFileSync(fullOutPath, 'utf8'));
       const app = JSON.parse(baseline);
-      expect(FIELDS).toHaveLength(18);
+      expect(FIELDS).toHaveLength(19);
+      expect(app.motors.some(m => m.delayAdjustable === true)).toBe(true);
+      expect(app.motors.some(m => m.delayAdjustable === false)).toBe(true);
+      expect(app.motors.some(m => !Object.hasOwn(m, 'delayAdjustable'))).toBe(true);
       expect(full.fields).toEqual([...FIELDS, ...Object.keys(extras)]);
       expect(FULL_FIELDS).toHaveLength(25);
       expect(full.generated).toBe(app.generated);

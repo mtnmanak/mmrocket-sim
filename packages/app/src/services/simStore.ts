@@ -14,7 +14,7 @@ import { normalizeFlightAdvisories } from '../prefs/flightAdvisories.js';
 import { PAD_GUST_SETTING_LABEL, validWindLevels, validWindProfileSource } from './windProfile.js';
 import { batchLoadoutText, batchOtherMountsText, candidateDelayText, completeFlightMotorCount, flownLoadoutText, keptBatchMotorLabels,
   launchMountCountsMatch, motorCountScope, mountLoadoutText, namedBatchMounts, oversizedBatchMounts, reportedLaunchMotor,
-  SAME_MOTOR_CONFIG_LABEL, validBatchMounts, validBatchTargetMountIds } from './batchLoadout.js';
+  runMotorName, SAME_MOTOR_CONFIG_LABEL, validBatchMounts, validBatchTargetMountIds } from './batchLoadout.js';
 import { noteField, noteText } from './noteField.js';
 import { guideExitValueSources } from './guideExitValues.js';
 import { boundedOrkRunId } from './orkSummaryRunId.js';
@@ -125,9 +125,10 @@ export function loadRuns(): SimRun[] {
         || !r.launchGuideDesignValues.every(key => key === 'cg' || key === 'cp' || key === 'stability')) {
         delete r.launchGuideDesignValues;
       }
-      for (const key of ['motorSetKey', 'designKey', 'conditionsKey', 'motorConfig', 'flightConfig', 'flightConfigId', 'motorType', 'propellant', 'motorCase', 'motorDesignation', 'importedRunId', 'delayMountId'] as const) {
+      for (const key of ['motorSetKey', 'designKey', 'conditionsKey', 'motorConfig', 'flightConfig', 'flightConfigId', 'motorType', 'propellant', 'motorCase', 'motorDesignation', 'motorDisplayName', 'importedRunId', 'delayMountId'] as const) {
         if (typeof r[key] !== 'string') delete r[key];
       }
+      if (r.motorDisplayName !== undefined && !r.motorDisplayName.trim()) delete r.motorDisplayName;
       if (r.importedSummary === true) {
         if (r.importedRunId) r.importedRunId = boundedOrkRunId(r.importedRunId);
         const base = boundedOrkRunId(r.id);
@@ -745,7 +746,7 @@ function exportDesignation(run: SimRun): string {
     return mountLoadoutText(namedBatchMounts(run.batchMounts).map(m => m.role === 'candidate'
       ? { ...m, mountName: `${m.mountName} (reported motor)` } : m));
   }
-  return flownLoadoutText(run) ?? run.motor;
+  return flownLoadoutText(run) ?? runMotorName(run);
 }
 
 function firstBoosterBranch(run: SimRun): string {

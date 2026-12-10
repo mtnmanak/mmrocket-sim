@@ -39,6 +39,16 @@ it.each([{ format: undefined }, { source: 2 }, { simfileId: null }])('refuses ma
   Object.assign(curves.curves.a[0], patch);
   expect(() => planPublication({ ...input, curvesBytes: bytes(curves) })).toThrow(/simulator-file metadata/);
 });
+it('preserves optional delay adjustability through the publication inputs', () => {
+  const motors = [{ motorId: 'a', delayAdjustable: true }, { motorId: 'b', delayAdjustable: false }, { motorId: 'c' }];
+  const joined = joinedInput(inputs({ motors }));
+  expect(JSON.parse(joined.motorsBytes).motors).toEqual(motors);
+  expect(() => planPublication(joined)).not.toThrow();
+  for (const delayAdjustable of [null, 'false']) {
+    const invalid = inputs({ motors: [{ motorId: 'a', delayAdjustable }] });
+    expect(() => planPublication(invalid)).toThrow(/delayAdjustable/);
+  }
+});
 const first = () => planPublication(inputs());
 function manifest(plan = first(), publishedAt = '2026-10-22T12:00:00.000Z', history = []) {
   return { schema: 1, current: plan.snapshotId, publishedAt, commit, source: 'thrustcurve.org API v1, curated by MMRocket Sim (github.com/mtnmanak/mmrocket-sim)',

@@ -10,7 +10,7 @@ import { useCatalogue, useCatalogueOverlay } from './useCatalogue.js';
 import { useOnline } from '../hooks/useOnline.js';
 import { handoffFocus, handoffFocusAfterCommit } from './useFocusHandoff.js';
 import {
-  changedMotorsInDesign, checkForCatalogueUpdates, designChangeLine, describeOverlay, discardCatalogueOverlay,
+  reportedCatalogueChanges, changedMotorsInDesign, checkForCatalogueUpdates, designChangeLine, describeOverlay, discardCatalogueOverlay,
 } from '../services/catalogueOverlay.js';
 import type { MotorSpec } from '@online-openrocket/engine';
 import {
@@ -236,6 +236,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
   // automatic one on load — left in this browser; see catalogueOverlay.ts.
   const catalogue = useCatalogue();
   const overlay = useCatalogueOverlay();
+  const changedCount = useMemo(() => overlay ? reportedCatalogueChanges(overlay.changed).length : 0, [overlay]);
   const [checking, setChecking] = useState(false);
   const [checkNote, setCheckNote] = useState<string[] | null>(null);
   const [checkError, setCheckError] = useState<string | null>(null);
@@ -707,8 +708,8 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
               {/* The age is always shown: the catalogue sat 63 days unrefreshed
                   once and nobody could see it. */}
               {catalogueAgeDays > 0 ? ` (${catalogueAgeDays} day${catalogueAgeDays === 1 ? '' : 's'} old)` : ''}
-              {overlay && (overlay.added.length || overlay.changed.length || overlay.removed.length)
-                ? ` · +${overlay.added.length} new, ${overlay.changed.length} changed since the app's built-in data of ${formatDate(MOTOR_DB_DATE)}`
+              {overlay && (overlay.added.length || changedCount || overlay.removed.length)
+                ? ` · +${overlay.added.length} new, ${changedCount} changed since the app's built-in data of ${formatDate(MOTOR_DB_DATE)}`
                 : ''}
               {overlay ? ` · this browser last looked ${formatDate(overlay.fetchedAt)}` : ''}
               {' '}· mount ⌀ {dimUi(mountDiameterMm).toFixed(1)} {motorSym}

@@ -1980,7 +1980,7 @@ it.skipIf(!CORPUS || !existsSync(corpus('atestani files/LEM-1-2026_2.ork')))('LW
       expect(description).not.toBeNull();
       expect(launch.nextElementSibling).toBe(description.closest('.launch-override-warning'));
       expect(description.parentElement?.classList.contains('launch-override-callout')).toBe(true);
-      expect(description.textContent).toContain('[4× F67C-9]');
+      expect(description.textContent).toContain('[4× F67-9C]');
       expect(description.textContent).toContain('2 parachutes');
       expect(description.textContent).toContain('Motor ejection charge');
       expect(description.textContent).toContain('300 ft');
@@ -1990,7 +1990,7 @@ it.skipIf(!CORPUS || !existsSync(corpus('atestani files/LEM-1-2026_2.ork')))('LW
       if (launch.classList.contains('vitals-launch')) {
         const warning = description.closest('.launch-override-warning')!;
         expect(warning.parentElement?.classList.contains('vitals-strip')).toBe(true);
-        expect(warning.querySelector('.launch-override-short')?.textContent).toBe('Flight configuration “[4× F67C-9]” overrides 2 parachutes — they deploy at Motor ejection charge.');
+        expect(warning.querySelector('.launch-override-short')?.textContent).toBe('Flight configuration “[4× F67-9C]” overrides 2 parachutes — they deploy at Motor ejection charge.');
       }
     }
   };

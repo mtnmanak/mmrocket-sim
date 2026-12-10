@@ -1,6 +1,6 @@
 import type { MountMotor, SavedConfig } from '../model/design.js';
 import { getExMotor, type ExMotor } from './exMotors.js';
-import { applyOverlay, displayMotorManufacturer, getCatalogue, isCatalogueOverlayInitialized, isHighPower, motorLabel, withoutLabelDelay } from './motorDb.js';
+import { applyOverlay, displayMotorManufacturer, getCatalogue, isCatalogueOverlayInitialized, isHighPower, flownMotorLabel, legacyMotorLabel, motorLabel, withoutLabelDelay } from './motorDb.js';
 import { loadStoredOverlay } from './catalogueOverlay.js';
 import { fileImpulseNs, type RepairedMotorSpec } from './thrustcurve.js';
 import { noteText } from './noteField.js';
@@ -49,7 +49,7 @@ export function motorLabelEntry(mm: Pick<MountMotor, 'spec' | 'meta'>, catalogue
 /** One frozen loadout uses bare names unless different identities would collide.
  * EX realManufacturer is display-only and must never reach stored/exported names.
  */
-export function loadoutMotorNames(entries: readonly { designation: string; manufacturerAbbrev?: string; motorId?: string }[],
+export function loadoutMotorNames(entries: readonly (Parameters<typeof flownMotorLabel>[0] & { motorId?: string; flownDelay?: number })[],
   catalogue = labelCatalogue()): string[] {
   const catalogueById = new Map(catalogue.map(m => [m.motorId, m]));
   // Catalogue and EX ids identify curves. Legacy maker/designation evidence
@@ -62,8 +62,9 @@ export function loadoutMotorNames(entries: readonly { designation: string; manuf
     names.forEach((name, i) => groups.set(name, (groups.get(name) ?? new Set()).add(ids[i]!)));
     return groups;
   };
-  const bare = entries.map(e => noteText(e.motorId === e.designation && e.manufacturerAbbrev === undefined
-    ? e.designation : motorLabel(e, 0, {}, catalogue).replace(/-0$/, '')));
+  const purchased = entries.map(e => e.flownDelay === undefined ? undefined : flownMotorLabel(e, e.flownDelay, catalogue));
+  const bare = entries.map((e, i) => noteText(purchased[i] ?? (e.motorId === e.designation && e.manufacturerAbbrev === undefined
+    ? e.designation : legacyMotorLabel(e, 0, {}, catalogue).replace(/-0$/, ''))));
   const bareGroups = clashes(bare);
   const prefix = entries.map((e, i) => bareGroups.get(bare[i]!)!.size > 1 ? noteText(e.manufacturerAbbrev ?? '') : '');
   const prefixed = (name: string, i: number) => `${prefix[i]!} ${name}`.trim();
@@ -80,8 +81,8 @@ export function loadoutMotorNames(entries: readonly { designation: string; manuf
     const suffixClash = motor && catalogue.some(m => m.motorId !== motor.motorId
       && m.manufacturerAbbrev === motor.manufacturerAbbrev && m.designation !== motor.designation
       && withoutLabelDelay(m.designation) === withoutLabelDelay(motor.designation));
-    if (suffixClash) return prefixed(noteText(motor.designation), i);
-    if (makerGroups.get(name)!.size === 1) return name;
+    if (suffixClash && purchased[i] === undefined) return prefixed(noteText(motor.designation), i);
+    if (makerGroups.get(name)!.size === 1 || purchased[i] !== undefined) return name;
     return prefixed(rawGroups.get(prefixed(raw[i]!, i))!.size === 1 || !motor ? raw[i]! : noteText(motor.designation), i);
   });
   const groups = clashes(names);
@@ -194,5 +195,6 @@ export function motorTooltip(mm: MountMotor, catalogue = labelCatalogue()): stri
   const delay = mm.meta.autoDelay ? 'automatic delay'
     : Number.isFinite(mm.spec.ejectionDelay) ? `${mm.spec.ejectionDelay} s delay`
       : mm.spec.ejectionDelay === Infinity ? 'plugged' : 'unknown delay';
-  return `${[manufacturer, entry.designation].filter(Boolean).join(' ')}, ${delay} (${label})`;
+  const designation = flownMotorLabel(entry, mm.meta.autoDelay ? NaN : mm.spec.ejectionDelay, catalogue) ?? entry.designation;
+  return `${[manufacturer, designation].filter(Boolean).join(' ')}, ${delay} (${label})`;
 }

@@ -6,6 +6,7 @@ import type {
   ComponentNode, FlightResult, IgnitionEvent, MotorSpec, RocketTree, StaticInfo,
 } from '@online-openrocket/engine';
 import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
+import { flownMotorLabel } from './motorDb.js';
 import { boundedLoadoutMotorNames, motorLabelEntry } from './motorLabels.js';
 import { knownUnlitIgnition } from './ignitionEvent.js';
 import { hasIgnitionSourceStage,
@@ -23,13 +24,15 @@ import { planConfigSwitch, planImport, resolveImportMotors } from './importApply
 import { DEFAULT_CONDITIONS, flownMaxFlightTimeS, kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { loadCatalogueMotor } from './motorMatch.js';
 import { importOrk } from './orkFile.js';
-import { buildSimRun, runStabilityState, type DesignMatchKey, type FreshSimRun } from './simReport.js';
+import { buildSimRun, formatFlightChartLabel, formatRunLabel, runStabilityState, type DesignMatchKey, type FreshSimRun } from './simReport.js';
 import { comparable } from './simulate.testSupport.js';
 import { flyBuiltDesign, type BuiltLaunchInput } from './simulateDesign.js';
 import { statedWeightTextFor } from './unitText.js';
 import { testResolution } from './autoDelay.testSupport.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
 import { runConfigurationHeading } from './runConfiguration.js';
+import { historyMotorLabel } from '../components/SimResults.js';
+import { flightMotorSummary } from '../components/FlyScreen.js';
 import { addRuns, loadRuns, runsToTable } from './simStore.js';
 
 /**
@@ -348,6 +351,7 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       completeMotorCount: true,
       refusedMountIds: refusedMountIdsOf(built.motorFailures),
       info: built.info,
+      motorDisplayName: undefined,
       motor: { ...primary.spec, ejectionDelay: flight.flownDelayS },
       meta: { ...primary.meta, motorCount: 3 },
       launch: input.launch,
@@ -534,13 +538,22 @@ async function referenceLaunch(x: {
   const leadId = firing.some(([id]) => id === primaryMountId) ? primaryMountId : firing[0]?.[0] ?? primaryMountId;
   const primary = installed.find(([id]) => id === leadId)![1];
   const leadDelay = delayResolution.mounts.find(m => m.mountId === leadId)!.flownDelay;
-  const labels = boundedLoadoutMotorNames(installed.map(([, mm]) => motorLabelEntry(mm)));
+  const labels = boundedLoadoutMotorNames(installed.map(([id, mm]) => {
+    const delay = delayResolution.mounts.find(record => record.mountId === id)?.flownDelay;
+    return { ...motorLabelEntry(mm), flownDelay: delay === 'plugged' ? Infinity : delay ?? NaN };
+  }));
   const names = mountNamesOf(mounts);
   const batchMounts = labels ? installed.map(([id, mm], i) => ({
     mountId: id, mountName: names[id]!, role: id === leadId ? 'candidate' as const : 'kept' as const,
     motor: labels[i]!, count: mountMotorCount(tree, id), ...(unlit(id, mm) ? { ignition: 'never' as const } : {}),
   })) : undefined;
-  const branchMotors = stageMotorInfo(tree, firing, stageList);
+  const named = ([id, mm]: readonly [string, MountMotor]) => {
+    const delay = delayResolution.mounts.find(record => record.mountId === id)?.flownDelay;
+    const label = flownMotorLabel(motorLabelEntry(mm), delay === 'plugged' ? Infinity : delay ?? NaN);
+    return [id, label === undefined ? mm : { ...mm, label }] as const;
+  };
+  const flownFiring = firing.map(named);
+  const branchMotors = stageMotorInfo(tree, flownFiring, stageList);
   const activeConfig = activeConfigId === null ? undefined
     : savedConfigs.find((c) => c.id === activeConfigId);
   const run = buildSimRun({
@@ -548,11 +561,12 @@ async function referenceLaunch(x: {
     weatherSnapshot: null,
     advisoryLimits: undefined,
     advisoryTree: tree,
-    advisoryMotors: installed,
+    advisoryMotors: installed.map(named),
     result: res,
     delayResolution, primaryMountId: leadId, batchMounts, completeMotorCount: true,
     ...(firing.length === 0 ? { launchAllUnlit: true } : {}),
     info: built.info,
+    motorDisplayName: flownMotorLabel(motorLabelEntry(primary), leadDelay === 'plugged' ? Infinity : leadDelay),
     motor: { ...primary.spec, ejectionDelay: leadDelay === 'plugged' ? Infinity : leadDelay },
     meta: {
       ...primary.meta,
@@ -562,12 +576,12 @@ async function referenceLaunch(x: {
     rocketName: tree.name ?? 'Rocket',
     execMs,
     stageMotorInfo: branchMotors,
-    boosterMotors: firing
+    boosterMotors: flownFiring
       .filter(([id]) => id !== leadId)
       .map(([id, mm]) => `${mountMotorCount(tree, id) > 1 ? `${mountMotorCount(tree, id)}× ` : ''}${mm.label}`),
     aeroModel: aeroModelFor(aeroMode, usedSupersonic),
     rogersKbf: rogersKbfFor(effectiveKbf, usedSupersonic),
-    flightConfig: activeConfig ? savedConfigLabel({ ...activeConfig, motors: Object.fromEntries(firing),
+    flightConfig: activeConfig ? savedConfigLabel({ ...activeConfig, motors: Object.fromEntries(flownFiring),
       unmatched: undefined, unmatchedRefs: undefined }, tree) : assigned.length ? 'working settings' : 'none',
     ...(activeConfigId !== null ? { flightConfigId: activeConfigId } : {}),
     // RES-1 changes report metadata only; the flight oracle stays unchanged.
@@ -665,6 +679,30 @@ const fixture = (name: string): ArrayBuffer => {
 };
 
 describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number', () => {
+  it.each([[6, 'F25-6W'], [7, 'F25W']] as const)('freezes the purchase name in a %s second Launch', async (delay, displayName) => {
+    const tree = defaultTree();
+    const mount = motorMounts(tree)[0]!;
+    mount['maxMotorLength'] = 0.05;
+    const id = mount.id!;
+    const motor = mm('F25W', { spec: { ...SPEC, designation: 'F25W', diameter: 0.018, length: 0.07, ejectionDelay: delay },
+      meta: { label: 'F25W', manufacturer: 'AeroTech', motorId: 'fixture-f25' } });
+    const motors = { [id]: motor };
+    const config: SavedConfig = { id: 'fixture-config', name: null, isDefault: true, motors };
+    const { out } = await bothWays(blank(tree, motors, { savedConfigs: [config], activeConfigId: config.id }), CLASSIC);
+    expect(out.run).toMatchObject({
+      motor: 'F25W', motorDesignation: 'F25W', motorDisplayName: displayName, delayS: delay,
+      flightConfig: `[${displayName}]`,
+      batchMounts: [expect.objectContaining({ motor: displayName })],
+    });
+    expect(historyMotorLabel(out.run)).toBe(`AeroTech ${displayName}`);
+    expect(flightMotorSummary(out.run)).toBe(`AeroTech ${displayName} (${delay} s)`);
+    expect(out.run.simWarnings).toContainEqual(expect.objectContaining({
+      key: 'MOTOR_TOO_LONG', message: expect.stringContaining(displayName),
+    }));
+    expect(formatRunLabel(out.run)).toContain(`${displayName} (AeroTech)`);
+    expect(formatFlightChartLabel(out.run)).toContain(`${displayName} (AeroTech) · ${delay} s delay`);
+  });
+
   it('a weighed pad mass: the hardware flies, and the set key carries it', async () => {
     const tree = defaultTree();
     const mount = motorMounts(tree)[0]!.id!;

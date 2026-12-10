@@ -16,10 +16,10 @@ export async function sha256(bytes: Uint8Array): Promise<string> {
   return [...hash].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** The seven fields fetch-motor-db.mjs's FULL_FIELDS adds to the app's eighteen. */
+/** Fields present in the full snapshot outside the app projection. */
 export const withFullFields = <T extends object>(m: T): T & Record<string, unknown> => ({
   ...m, manufacturer: 'Full name', certOrg: 'NAR', dataFiles: 1, infoUrl: 'https://example.invalid/motor',
-  delayAdjustable: false, sparky: false, updatedOn: '2026-01-01',
+  sparky: false, updatedOn: '2026-01-01',
 });
 
 export interface Publication {

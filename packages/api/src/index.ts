@@ -5,6 +5,8 @@ import {
   commentsOf, formatWarning, createJsXmlParser, XmlBudgetExceededError, mountMotorCount, mountNamesOf, motorMounts, resolveFlightState, setXmlParser,
   simulateFile, SimulateDesignError, type TimedSimulateFileResult, describeFile, type DescribeFileResult, SHARE_TOO_LARGE_ERROR_NAME,
 } from '../../app/src/headless/index.js';
+import { flownMotorLabel } from '../../app/src/services/motorDb.js';
+import { motorLabelEntry } from '../../app/src/services/motorLabels.js';
 import { displayEcho, filenameEcho } from './filenameEcho.js';
 import { hasNoMotorsFiredAbort, knownUnlitIgnition } from '../../app/src/services/ignitionEvent.js';
 import { AutoDelayCarrierIncompleteError } from '../../app/src/services/autoDelaySolver.js';
@@ -110,6 +112,8 @@ function summary(out: TimedSimulateFileResult) {
       if (!motor || (ignited.size > 0 ? !ignited.has(mount.mountId) : knownUnlitIgnition(motor.ignition?.event, !hasIgnitionSourceStage(state.tree, mount.mountId)))) return [];
       return [{
         mount: mountNames[mount.mountId] ?? warningName(mount.mountName), designation: displayEcho(motor.spec.designation),
+        displayName: displayEcho(flownMotorLabel(motorLabelEntry(motor), mount.flownDelay === 'plugged' ? Infinity : mount.flownDelay)
+          ?? motor.spec.designation),
         manufacturer: displayEcho(motor.meta.manufacturer ?? ''),
         count: mountMotorCount(state.tree, mount.mountId), delayS: mount.flownDelay,
       }];

@@ -474,24 +474,25 @@ describe('renderMarkdown', () => {
 });
 
 /**
- * The highest-value tests in this file. The 18-field catalogue projection lives in TWO
+ * The highest-value tests in this file. The catalogue projection lives in TWO
  * places: FIELDS in fetch-motor-db.mjs (the writer, imported by motor-diff-summary.mjs
  * since 2026-09-22) and CATALOGUE_FIELDS in catalogueOverlay.ts, browser TypeScript that
  * the pipeline cannot import — so that one is pinned by reading it as text.
  */
-describe('the 18-field catalogue projection has not drifted', () => {
+describe('the catalogue projection has not drifted', () => {
   const namesIn = (text, re) => (re.exec(text)?.[1].match(/'([^']+)'/g) ?? [])
     .map((q) => q.slice(1, -1));
 
   it('is FIELDS in fetch-motor-db.mjs, which is the writer and the authority', () => {
     expect(CATALOGUE_FIELDS).toBe(FIELDS);
-    expect(FIELDS).toHaveLength(18);
+    expect(FIELDS).toHaveLength(19);
+    expect(FIELDS).toContain('delayAdjustable');
   });
 
   it('matches CATALOGUE_FIELDS in src/services/catalogueOverlay.ts, the in-app differ', () => {
     const src = readFileSync(join(here, '..', 'src', 'services', 'catalogueOverlay.ts'), 'utf8');
     const fields = namesIn(src, /CATALOGUE_FIELDS\s*=\s*\[([\s\S]*?)\]\s*as const;/);
-    expect(fields.length, 'could not parse CATALOGUE_FIELDS out of catalogueOverlay.ts').toBe(18);
+    expect(fields.length, 'could not parse CATALOGUE_FIELDS out of catalogueOverlay.ts').toBe(19);
     expect(
       fields,
       'The two copies must agree, and fetch-motor-db.mjs (the writer) is the authority. '

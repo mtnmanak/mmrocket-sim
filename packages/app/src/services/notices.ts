@@ -1,3 +1,5 @@
+import { flownMotorLabel } from './motorDb.js';
+import { motorLabelEntry } from './motorLabels.js';
 import { noteField } from './noteField.js';
 import type { NoteTier } from '../components/Note.js';
 import type { RocketTree } from '@online-openrocket/engine';
@@ -123,9 +125,10 @@ export function curveNotes(assigned: NoticeInput['assigned']): { id: string; tex
     const entries = Array.isArray(raw) ? raw.filter((e): e is string => typeof e === 'string') : [];
     const repairs = entries.filter((e) => !isImpulseNote(e));
     if (repairs.length) {
+      const name = flownMotorLabel(motorLabelEntry(mm), mm.meta.autoDelay ? NaN : mm.spec.ejectionDelay) ?? mm.spec.designation;
       out.push({
         id: `curve-repair:${mountId}`,
-        text: `${noteField(mm.spec.designation)}: its published thrust curve needed repair `
+        text: `${noteField(name)}: its published thrust curve needed repair `
           + `before it could be flown (${repairs.join('; ')}). This is a fault in the `
           + 'motor file, not in your design.',
       });

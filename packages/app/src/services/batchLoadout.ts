@@ -5,6 +5,11 @@ import { noteText } from './noteField.js';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { mountName } from '../tree/treeModel.js';
 
+/** Frozen purchase name, with the recorded designation for older runs. */
+export function runMotorName(run: Pick<SimRun, 'motor' | 'motorDisplayName'>): string {
+  return typeof run.motorDisplayName === 'string' && run.motorDisplayName.trim() ? run.motorDisplayName : run.motor;
+}
+
 const MAX_RECORDED_MOUNTS = 64;
 export const LOADOUT_UNAVAILABLE = 'Complete motor loadout unavailable';
 
@@ -124,14 +129,14 @@ export function motorCountScope(run: Pick<SimRun, 'importedSummary' | 'batch' | 
 }
 
 /** The recorded Launch motor whose metadata and delay the report shows. */
-export function reportedLaunchMotor(run: Pick<SimRun, 'batch' | 'importedSummary' | 'batchMounts' | 'motorConfig' | 'completeMotorCount' | 'motor' | 'manufacturer' | 'boosterMotors'>): string {
+export function reportedLaunchMotor(run: Pick<SimRun, 'batch' | 'importedSummary' | 'batchMounts' | 'motorConfig' | 'completeMotorCount' | 'motor' | 'motorDisplayName' | 'manufacturer' | 'boosterMotors'>): string {
   if (run.batch === true || run.motorConfig || run.importedSummary) return '';
   if (validBatchMounts(run.batchMounts)) {
     const lead = namedBatchMounts(run.batchMounts).filter(m => m.role === 'candidate');
     if (lead.length === 1) return `${noteText(lead[0]!.motor!)} in ${noteText(lead[0]!.mountName)}`;
   }
-  return (completeFlightMotorCount(run) || hasLegacyLaunchPeers(run)) && run.motor
-    ? `${noteText(run.motor)}${run.manufacturer ? ` (${noteText(run.manufacturer)})` : ''} · mount unavailable` : '';
+  return (completeFlightMotorCount(run) || hasLegacyLaunchPeers(run)) && runMotorName(run)
+    ? `${noteText(runMotorName(run))}${run.manufacturer ? ` (${noteText(run.manufacturer)})` : ''} · mount unavailable` : '';
 }
 
 /** Use the actual source of the scalar delay, including a non-primary Batch target. */
@@ -160,7 +165,7 @@ export function separatelyScopedMotorMetadata(run: LoadoutRun & Pick<SimRun, 'mo
 }
 
 /** Frozen installed loadout, also captured by Launch; never read today's picker. */
-export function flownLoadoutText(run: LoadoutRun & Pick<SimRun, 'importedSummary' | 'motorConfig' | 'motor' | 'manufacturer'>): string | null {
+export function flownLoadoutText(run: LoadoutRun & Pick<SimRun, 'importedSummary' | 'motorConfig' | 'motor' | 'motorDisplayName' | 'manufacturer'>): string | null {
   if (run.batch === true) return batchLoadoutText(run);
   if (validBatchMounts(run.batchMounts)) {
     const first = run.batchMounts[0]!;
@@ -168,7 +173,7 @@ export function flownLoadoutText(run: LoadoutRun & Pick<SimRun, 'importedSummary
       ? null : mountLoadoutText(run.batchMounts);
   }
   if (!completeFlightMotorCount(run)) return null;
-  const motor = noteText(run.motor || 'Unknown motor');
+  const motor = noteText(runMotorName(run) || 'Unknown motor');
   return `${motor}${run.manufacturer ? ` (${noteText(run.manufacturer)})` : ''} · mount breakdown unavailable`;
 }
 

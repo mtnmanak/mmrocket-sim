@@ -6,7 +6,7 @@ import {
 } from './motorDb.js';
 import {
   OVERLAY_KEY, RECHECK_MIN_MS, changedMotorsInDesign, checkForCatalogueUpdates as checkUpdates, describeOverlay,
-  diffCatalogue, discardCatalogueOverlay, loadStoredOverlay, restoreCatalogueOverlay, screenEntry, designChangeLine,
+  diffCatalogue, discardCatalogueOverlay, loadStoredOverlay, restoreCatalogueOverlay, screenEntry, designChangeLine, reportedCatalogueChanges,
 } from './catalogueOverlay.js';
 import { mountMotorFromDb } from './motorMatch.js';
 import type { MotorSpec } from '@online-openrocket/engine';
@@ -36,7 +36,7 @@ const row = (over: Partial<MotorDbEntry> = {}): MotorDbEntry => ({
 
 /**
  * A fetch that serves the curated catalogue: a manifest whose current snapshot
- * lists `live` (with the seven extra fields the published file carries), and
+ * lists `live` (with the extra fields the published file carries), and
  * that snapshot's files, as real Responses. Each stub is a NEW snapshot — its
  * own id and sha — unless `same` reuses an earlier stub's publication.
  * `generated` dates the snapshot (default: a day after the shipped catalogue).
@@ -508,7 +508,7 @@ it('C an overlay a curated check wrote with no snapshot is described as the cura
   expect(describeOverlay({ ...overlay, fetchedAt: `${daysAfter(CURATED_CHECK_SINCE, -1)}T00:00:00.000Z` })[0]).toContain('thrustcurve.org checked');
 });
 
-it('B.2 installs only the 18 catalogue fields of a row, and nothing a __proto__ or constructor key carries', async () => {
+it('B.2 installs only catalogue fields of a row, and nothing a __proto__ or constructor key carries', async () => {
   const hostile = JSON.parse(`{${JSON.stringify(row({ motorId: 'proto-row' })).slice(1, -1)},
     "__proto__": { "polluted": true, "realManufacturer": 7 }, "constructor": { "prototype": { "polluted": true } },
     "realManufacturer": 7}`) as object;
@@ -521,6 +521,49 @@ it('B.2 installs only the 18 catalogue fields of a row, and nothing a __proto__ 
   expect(displayMotorManufacturer(added)).toBe('Estes');
   // The full-field publication's extras never arrive either.
   for (const m of getCatalogue()) expect(Object.hasOwn(m, 'certOrg') || Object.hasOwn(m, 'infoUrl')).toBe(false);
+});
+
+it('retains true, false and absent delay policy in the curated reader and stored overlay', async () => {
+  const live = [row({ motorId: 'fixture-fixed', delayAdjustable: false }),
+    row({ motorId: 'fixture-adjustable', delayAdjustable: true }), row({ motorId: 'fixture-unknown' })];
+  const malformed = { ...row({ motorId: 'fixture-malformed' }), delayAdjustable: 'false' };
+  const { overlay } = await checkForCatalogueUpdates({ force: true, fetchImpl: stubCatalogue([...live, malformed]) });
+  expect(overlay.added.filter(m => m.motorId.startsWith('fixture-'))).toEqual(live);
+  expect(loadStoredOverlay()?.added.filter(m => m.motorId.startsWith('fixture-'))).toEqual(live);
+  expect(Object.hasOwn(overlay.added[2]!, 'delayAdjustable')).toBe(false);
+  expect(overlay.rejected).toContainEqual({ entry: malformed, reason: 'delayAdjustable is not a boolean' });
+});
+
+it('installs first-published delay policy without a change reminder', () => {
+  const base = row({ motorId: 'fixture-fixed' });
+  const now = { ...base, delayAdjustable: false };
+  const { changed } = diffCatalogue([base], [now]);
+  expect(changed).toHaveLength(1);
+  expect(changed[0]!.after.delayAdjustable).toBe(false);
+  expect(changedMotorsInDesign({ changed }, [{ motorId: base.motorId, label: 'Z9-5' }])).toEqual([]);
+  const actual = diffCatalogue([base], [{ ...now, delayAdjustable: false, avgThrustN: 6 }]).changed;
+  expect(reportedCatalogueChanges(actual)[0]!.fields).toEqual(['avgThrustN']);
+  expect(reportedCatalogueChanges(diffCatalogue([now], [{ ...now, delayAdjustable: true }]).changed)[0]!.fields)
+    .toEqual(['delayAdjustable']);
+});
+
+it('installs newly published delay policy without reporting a re-pick change after a refresh', async () => {
+  const base = row({ motorId: 'fixture-existing-motor' });
+  await checkForCatalogueUpdates({ force: true, fetchImpl: stubCatalogue([base]) });
+  const known = { ...base, delayAdjustable: false };
+  const refresh = await checkForCatalogueUpdates({ force: true, fetchImpl: stubCatalogue([known], {
+    generated: daysAfter(MOTOR_DB_DATE, 2),
+  }) });
+  expect(getCatalogue().find(m => m.motorId === base.motorId)).toEqual(known);
+  expect(refresh.changedThisCheck).toEqual([]);
+});
+
+it('matches a loaded purchase label during a real catalogue change on an older id-less mount', () => {
+  const before = row({ motorId: 'fixture-f25', manufacturerAbbrev: 'AeroTech', designation: 'F25W', commonName: 'F25' });
+  const { changed } = diffCatalogue([before], [{ ...before, avgThrustN: 25 }]);
+  expect(changedMotorsInDesign({ changed }, [{ label: 'F25-6W', manufacturer: 'AeroTech' }])).toEqual(changed);
+  expect(changedMotorsInDesign({ changed }, [{ label: 'F25W (7 s)', manufacturer: 'AeroTech' }])).toEqual(changed);
+  expect(changedMotorsInDesign({ changed }, [{ label: 'F25-7W', manufacturer: 'AeroTech' }])).toEqual([]);
 });
 
 it('B.2 / A.3 a catalogue failure never touches thrustcurve.org\'s back-off, and an open back-off does not block a check', async () => {
@@ -1020,7 +1063,7 @@ it('restores an overlay-only motor label before App installs the stored overlay'
   const old = mountMotorFromDb(added, spec, 9, { event: 'automatic', delay: 0 });
   old.label = 'F67-9';
   const got = restoreMotorLabels({ mount: old })['mount']!;
-  expect(got.label).toBe('F67C-9');
+  expect(got.label).toBe('F67-9C');
   expect(got.spec).toBe(spec);
   expect(getCatalogueOverlay()).toBeNull();
 });
@@ -1146,22 +1189,22 @@ it.each(['restore', 'set', 'discard'] as const)('ignores another tab stored over
   const spec = { designation: before.designation, ejectionDelay: 9, masses: [0.1], length: 0.1 } as MotorSpec;
   const old = mountMotorFromDb(before, spec, 9, { event: 'automatic', delay: 0 });
   const edited = withDelay(old, 7);
-  expect(edited.label).toBe('F67C-7');
-  expect(motorTooltip(edited, getCatalogue())).toBe('AeroTech F67C, 7 s delay (F67C-7)');
+  expect(edited.label).toBe('F67C (7 s)');
+  expect(motorTooltip(edited, getCatalogue())).toBe('AeroTech F67C, 7 s delay (F67C (7 s))');
   expect(motorTooltip(edited)).toBe(motorTooltip(edited, getCatalogue()));
   expect(withAuto(edited, true).label).toBe('F67C (auto delay)');
-  expect(withPlugged(edited, true).label).toBe('F67C-P');
+  expect(withPlugged(edited, true).label).toBe('F67C (plugged)');
   old.label = 'F67-9';
   old.meta.label = 'F67-9';
   const restored = restoreMotorLabels({ mount: old });
-  expect(restored['mount']?.label).toBe('F67C-9');
+  expect(restored['mount']?.label).toBe('F67-9C');
   expect(restored['mount']?.spec).toBe(spec);
   const config: SavedConfig = { id: 'A', name: null, isDefault: true, motors: { mount: old } };
-  expect(restoreConfigLabels(config).motors['mount']?.label).toBe('F67C-9');
+  expect(restoreConfigLabels(config).motors['mount']?.label).toBe('F67-9C');
   const plan = planConfigSwitch({ tree: { name: 'empty', components: [] }, savedConfigs: [config], activeConfigId: null,
     mountMotors: {}, unmatchedRefs: {} }, config, statedWeightTextFor(DEFAULT_PREFS.units));
-  expect(plan.mountMotors['mount']?.label).toBe('F67C-9');
-  expect(plan.savedConfigs[0]?.motors['mount']?.label).toBe('F67C-9');
+  expect(plan.mountMotors['mount']?.label).toBe('F67-9C');
+  expect(plan.savedConfigs[0]?.motors['mount']?.label).toBe('F67-9C');
   expect(getCatalogueOverlay()).toBeNull();
 });
 
@@ -1174,7 +1217,7 @@ it('names a renamed loaded motor by id, with both rename sides as the no-id fall
     .toEqual(overlay.changed);
   expect(changedMotorsInDesign(overlay, [{ motorId: 'another-motor', manufacturer: 'AeroTech', label: 'F67C-9' }]))
     .toEqual([]);
-  for (const label of ['F67C-9', 'F67C-UPDATED-9', 'F67-9', 'F67-UPDATED-9']) {
+  for (const label of ['F67-9C', 'F67C-9', 'F67C-UPDATED-9', 'F67-9', 'F67-UPDATED-9']) {
     expect(changedMotorsInDesign(overlay, [{ manufacturer: 'AeroTech', label }])).toEqual(overlay.changed);
     expect(changedMotorsInDesign(overlay, [{ manufacturer: 'Quest', label }])).toEqual([]);
   }

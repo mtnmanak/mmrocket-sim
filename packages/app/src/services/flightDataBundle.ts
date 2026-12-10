@@ -37,7 +37,7 @@ export function flightDataBundleFiles(hasSeries: boolean, attachmentName?: strin
   return [
     { path: 'manifest.json', description: 'App versions, selected run, design comparison, units and file list' },
     { path: 'design.ork', description: 'Current design, motors and saved configurations, as the app writes them' },
-    { path: 'run.json', description: 'Selected saved run: recorded inputs, results, model and provenance' },
+    { path: 'run.json', description: 'Selected saved run: recorded inputs, results, model and provenance. When present, motorDisplayName holds the label recorded for that flight, including the sold variant when known. motorDesignation remains the raw designation and delayS the flown delay.' },
     { path: 'run.csv', description: 'Existing run-table export, one selected row; fixed flight-day columns and SI detail columns, with units in headers' },
     { path: 'launch-and-weather.json', description: 'Launch settings and applied weather receipt recorded with this run, or null if unavailable' },
     { path: 'measurements.json', description: 'Your measured values and notes; blank values are null' },

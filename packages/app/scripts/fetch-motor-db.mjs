@@ -54,10 +54,10 @@ export const FIELDS = [
   'motorId', 'manufacturerAbbrev', 'designation', 'commonName', 'impulseClass',
   'diameter', 'length', 'type', 'avgThrustN', 'maxThrustN', 'totImpulseNs',
   'burnTimeS', 'totalWeightG', 'propWeightG', 'delays', 'availability',
-  'propInfo', 'caseInfo',
+  'propInfo', 'caseInfo', 'delayAdjustable',
 ];
 export const FULL_FIELDS = [...FIELDS,
-  'manufacturer', 'certOrg', 'dataFiles', 'infoUrl', 'delayAdjustable', 'sparky', 'updatedOn',
+  'manufacturer', 'certOrg', 'dataFiles', 'infoUrl', 'sparky', 'updatedOn',
 ];
 
 const project = (row, fields) => Object.fromEntries(fields.map((f) => [f, row[f]]));
@@ -147,6 +147,9 @@ export async function fetchCatalogue({ fetchImpl = thrustcurveFetch, log = (s) =
 
   for (const row of byId.values()) {
     if (!(Number.isFinite(row.avgThrustN) && row.avgThrustN > 0)) throw new Error('Catalogue avgThrustN must be positive and finite');
+    if (row.delayAdjustable !== undefined && typeof row.delayAdjustable !== 'boolean') {
+      throw new Error('Catalogue delayAdjustable, when supplied, must be a boolean');
+    }
     if (row.maxThrustN !== undefined && !(Number.isFinite(row.maxThrustN) && row.maxThrustN > 0)) {
       throw new Error('Catalogue maxThrustN, when supplied, must be positive and finite');
     }

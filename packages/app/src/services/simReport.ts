@@ -1,5 +1,5 @@
 import { noteField, noteText } from './noteField.js';
-import { flownLoadoutText, hasLegacyLaunchPeers, launchMountCountsMatch, validBatchMounts } from './batchLoadout.js';
+import { flownLoadoutText, runMotorName, hasLegacyLaunchPeers, launchMountCountsMatch, validBatchMounts } from './batchLoadout.js';
 import { NO_LIFTOFF_ABORT_DETAIL } from './guideExitValues.js';
 import { noticeEqual, INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { PREFERRED_OPENING_SPEED_MS, MAX_CAUTION_OPENING_SPEED_MS } from './recoveryLimits.js';
@@ -615,6 +615,8 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   motor: string;
   /** Raw flown designation for clash-aware labels; absent on older stored runs. */
   motorDesignation?: string;
+  /** Frozen motor label for a flight with known delay policy, including a sold variant when established. */
+  motorDisplayName?: string;
   manufacturer: string;
   motorDiameterMm: number;
   /** 'single-use' | 'reload' | 'hybrid' (optional: older stored runs lack it). */
@@ -1144,11 +1146,11 @@ export function designMatchKeyOf(input: DesignMatchInput): DesignMatchKey {
 }
 
 /** The launch report's compact identity, taken from the flight as flown. */
-export function formatRunLabel(run: Pick<SimRun, 'rocket' | 'motor' | 'manufacturer' | 'importedSummary' | 'motorConfig' | 'motorCount' | 'completeMotorCount' | 'boosterMotors' | 'batch' | 'batchMounts' | 'batchLoadoutUnavailable' | 'delayResolution'>): string {
+export function formatRunLabel(run: Pick<SimRun, 'rocket' | 'motor' | 'motorDisplayName' | 'manufacturer' | 'importedSummary' | 'motorConfig' | 'motorCount' | 'completeMotorCount' | 'boosterMotors' | 'batch' | 'batchMounts' | 'batchLoadoutUnavailable' | 'delayResolution'>): string {
   // A stored run can lack any of the three (loadRuns blanks a non-string one);
   // the print card's rule (designPrintReport.flightCardHeader): a missing rocket
   // is left out and a missing motor reads "Unknown motor", for every run.
-  const rocket = runLabelText(run.rocket), motor = runLabelText(run.motor), maker = runLabelText(run.manufacturer);
+  const rocket = runLabelText(run.rocket), motor = runLabelText(runMotorName(run)), maker = runLabelText(run.manufacturer);
   const frozen = flownLoadoutText(run);
   const missingBreakdown = !frozen && hasLegacyLaunchPeers(run);
   const count = Number.isFinite(run.motorCount) ? run.motorCount! : 1;
@@ -1156,6 +1158,14 @@ export function formatRunLabel(run: Pick<SimRun, 'rocket' | 'motor' | 'manufactu
   const loadout = frozen ?? [lead, ...(run.boosterMotors ?? [])].join(' + ');
   const heading = `${rocket ? `${rocket} · ` : ''}${loadout}`;
   return missingBreakdown ? `${noteText(heading)} · mount breakdown unavailable` : heading;
+}
+
+/** Charts show the flown setting alongside the purchase name on a single-motor flight. */
+export function formatFlightChartLabel(run: SimRun): string {
+  const title = formatRunLabel(run);
+  if (run.motorDisplayName === undefined || flownLoadoutText(run)) return title;
+  const delay = run.delayS === Infinity ? 'Plugged' : Number.isFinite(run.delayS) ? `${run.delayS} s delay` : '';
+  return delay ? `${title} · ${delay}` : title;
 }
 
 /** A stored run's rocket, motor or manufacturer as a label reads it: a non-blank string, else ''. */
@@ -2296,6 +2306,7 @@ export function buildSimRun(input: {
   result: FlightResult;
   info: DesignStaticInfo;
   motor: MotorSpec;
+  motorDisplayName?: string;
   meta?: MotorMeta;
   launch: LaunchConditions;
   /** The limit handed to the flight, explicitly recorded by app runners. */
@@ -2943,6 +2954,7 @@ export function buildSimRun(input: {
     rocket: rocketName,
     motor: displayDesignation(motor.designation, meta?.manufacturer),
     motorDesignation: motor.designation,
+    ...(input.motorDisplayName !== undefined ? { motorDisplayName: input.motorDisplayName } : {}),
     manufacturer: meta?.manufacturer ?? '',
     motorDiameterMm: Math.round(motor.diameter * 1000 * 10) / 10,
     motorType: motorTypeLabel(meta?.type),

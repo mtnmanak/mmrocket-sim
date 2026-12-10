@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
-import { designNotices, type NoticeDismissers, type NoticeInput } from './notices.js';
+import { curveNotes, designNotices, type NoticeDismissers, type NoticeInput } from './notices.js';
 import { impulseNote, repairSamples } from './thrustcurve.js';
 
 /**
@@ -65,6 +65,12 @@ const one = (over: Partial<NoticeInput>, d = dismissers()) => {
   expect(out).toHaveLength(1);
   return out[0]!;
 };
+
+it('names the loaded fixed version in a curve repair notice', () => {
+  const loaded = mm(spec('F25W', 29, { ejectionDelay: 6, curveRepairs: ['repaired time'] }));
+  loaded.meta = { ...loaded.meta, manufacturer: 'AeroTech' };
+  expect(curveNotes([['m', loaded]])[0]?.text).toMatch(/^F25-6W:/);
+});
 
 describe('designNotices', () => {
   it('assigns consequence tiers to failures, changed thrust and capped history only', () => {

@@ -1,6 +1,7 @@
 import { INITIAL_UNITS, noticeEqual, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { usableMotorMasses } from './motorMass.js';
 import type { TcMotor } from './thrustcurve.js';
+import { delayPolicy, type DelayPolicyMotor } from './motorDelayPolicy.js';
 import type { CatalogueSnapshotRef } from './catalogueClient.js';
 import { lookupTable } from './xmlUtil.js';
 import { IMPULSE_PREFIX, looseDesignation as loose, prefixWithoutSplit } from './designationText.js';
@@ -192,7 +193,7 @@ export function displayDesignation(designation: string, manufacturer?: string): 
   return d;
 }
 
-const labelGroups = new WeakMap<MotorDbEntry[], Map<string, boolean>>();
+const labelGroups = new WeakMap<readonly MotorDbEntry[], Map<string, boolean>>();
 
 export function withoutLabelDelay(designation: string): string {
   // Three or more digits can be an AMW case's impulse, not a delay.
@@ -203,7 +204,7 @@ function labelKey(designation: string, manufacturer: string): string {
   return `${manufacturer}\0${withoutLabelDelay(displayDesignation(designation, manufacturer))}`;
 }
 
-function catalogueLabelGroups(catalogue: MotorDbEntry[]): Map<string, boolean> {
+function catalogueLabelGroups(catalogue: readonly MotorDbEntry[]): Map<string, boolean> {
   let groups = labelGroups.get(catalogue);
   if (!groups) {
     const rows = new Map<string, Map<string, string>>();
@@ -221,12 +222,12 @@ function catalogueLabelGroups(catalogue: MotorDbEntry[]): Map<string, boolean> {
   return groups;
 }
 
-/** A loaded motor keeps its propellant letters and replaces only a trailing delay. */
-export function motorLabel(
+/** Historical loaded-label spelling for records without a frozen purchase name. */
+export function legacyMotorLabel(
   entry: { designation: string; manufacturerAbbrev?: string },
   delay: number,
   { autoDelay = false }: { autoDelay?: boolean } = {},
-  catalogue: MotorDbEntry[] = getCatalogue(),
+  catalogue: readonly MotorDbEntry[] = getCatalogue(),
 ): string {
   const maker = entry.manufacturerAbbrev;
   // Keep prefixes only where tidying would hide another motor of this maker
@@ -237,6 +238,44 @@ export function motorLabel(
   if (!autoDelay && delay !== Infinity && !Number.isFinite(delay)) return `${base} (unknown delay)`;
   if (!autoDelay && delay === Infinity && base.endsWith('-PS')) return base;
   return autoDelay ? `${base} (auto delay)` : `${base}-${Number.isFinite(delay) ? delay : 'P'}`;
+}
+
+/** Purchase name for a known policy. Callers retain their legacy label for unknown policy. */
+export function flownMotorLabel(entry: DelayPolicyMotor, delay: number, catalogue: readonly MotorDbEntry[] = getCatalogue()): string | undefined {
+  const policy = delayPolicy(entry);
+  if (policy.kind === 'unknown') return undefined;
+  const maker = entry.manufacturerAbbrev;
+  const clash = maker && maker !== 'EX' && catalogueLabelGroups(catalogue).get(labelKey(entry.designation, maker));
+  const name = clash ? entry.designation : displayDesignation(entry.designation, maker);
+  if (policy.kind === 'adjustable') {
+    return name.replace(/-\d{1,2}(?:\.\d+)?A$/i, '')
+      .replace(/^((?:HP-)?\d*[A-O]\d+(?:\.\d+)?[A-Z]+)-\d{1,2}(?:\.\d+)?$/i, '$1');
+  }
+
+  const aeroTech = maker === 'AeroTech';
+  const undecorated = aeroTech ? name.replace(/\/L$/i, '') : name;
+  const aero = aeroTech && /^((?:HP-)?[A-O]\d+(?:\.\d+)?)(?:-\d+(?:\.\d+)?)?([A-Z]+)(?:-\d+(?:\.\d+)?A?|-P)?$/i.exec(undecorated);
+  const base = aero ? aero[1]! + aero[2]! : withoutLabelDelay(undecorated.replace(/-\d{1,2}\.\d+$/u, ''));
+  if (delay === Infinity && policy.plugged) {
+    return policy.pluggedName ?? (/-P(?:S)?$/i.test(undecorated) ? undecorated : `${base}-P`);
+  }
+  if (!policy.soldDelays.includes(delay)) return base;
+  return aero ? `${aero[1]!}-${delay}${aero[2]!}` : `${base}-${delay}`;
+}
+
+/** Loaded labels also display the selected setting when it is separate from the purchase name. */
+export function motorLabel(
+  entry: DelayPolicyMotor,
+  delay: number,
+  { autoDelay = false }: { autoDelay?: boolean } = {},
+  catalogue = getCatalogue(),
+): string {
+  const name = flownMotorLabel(entry, autoDelay ? NaN : delay, catalogue);
+  if (name === undefined) return legacyMotorLabel(entry, delay, { autoDelay }, catalogue);
+  if (autoDelay) return `${name} (auto delay)`;
+  if ((delay === Infinity && /-P(?:S)?$/i.test(name)) || name !== flownMotorLabel(entry, NaN, catalogue)) return name;
+  const setting = Number.isFinite(delay) ? `${delay} s` : delay === Infinity ? 'plugged' : 'unknown delay';
+  return `${name} (${setting})`;
 }
 
 /**

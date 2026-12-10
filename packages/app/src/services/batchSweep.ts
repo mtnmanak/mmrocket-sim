@@ -14,8 +14,8 @@ import { withFlownNozzles, withFlownNozzleWeights } from './flownNozzles.js';
 import { num, numOpt, numOrNull } from '../tree/nodeNum.js';
 import { noteField, noteText } from './noteField.js';
 import { nozzleForMountedEx, nozzleForMotorId } from './nozzleDb.js';
-import { displayDesignation, displayMotorManufacturer, fitsMount, motorLabel, isHighPower, type MotorDbEntry } from './motorDb.js';
-import { boundedLoadoutMotorNames, loadoutMotorNames, motorLabelEntry } from './motorLabels.js';
+import { displayDesignation, displayMotorManufacturer, flownMotorLabel, fitsMount, motorLabel, isHighPower, type MotorDbEntry } from './motorDb.js';
+import { boundedLoadoutMotorNames, labelCatalogue, loadoutMotorNames, motorLabelEntry } from './motorLabels.js';
 import { keptBatchMotorLabels, mountLoadoutText, namedBatchMounts, validBatchMounts } from './batchLoadout.js';
 import { defaultDelay, delayOptions, fetchMotorSpec, requireCurveBundle, type TcMotor } from './thrustcurve.js';
 import { motorIdentity, shiftMotorMass } from './hardwareMass.js';
@@ -26,6 +26,7 @@ import { aeroModelFor, rogersKbfFor, type AeroMode } from './flightPipeline.js';
 import type { MountMotor } from '../model/design.js';
 import { overrideFor } from './flightState.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
+import type { DelayResolution } from './autoDelaySolver.js';
 import { flyLaunch, writeMountMotor } from './flightRunner.js';
 import { flownMaxFlightTimeS, kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { NON_PHYSICAL_COMPONENT_KEYS, physicsKeyOf, provenanceKeyOf } from './designDerivation.js';
@@ -926,6 +927,10 @@ async function runOwnedBatchSweep(
   const supersonicSimOpts = kernelSimOptions(launch, { aeroMode: 'supersonic' });
   const deploysOnCharge = deploysOnEjectionCharge(tree);
   const names = batchMotorNames(candidates);
+  // Keep distinguishing prefixes even when the filters leave only one member of a catalogue clash.
+  const catalogueById = new Map(labelCatalogue().map(m => [m.motorId, m]));
+  for (const candidate of candidates) catalogueById.set(candidate.motorId, candidate);
+  const catalogue = [...catalogueById.values()];
   // @atestani, TRF #162, 2026-10-06: maker display must not rewrite exported runs.
   const storedNames = batchMotorNames(candidates, false);
   const designMountNames = new Map(namedBatchMounts(motorMounts(tree).map(m => ({ id: m.id!, mountName: mountName(m) })))
@@ -938,24 +943,38 @@ async function runOwnedBatchSweep(
     run.refusedMountIds = [...refused];
   };
 
+  const advisoryMotorsFor = (assigned: readonly (readonly [string, MountMotor])[], delays: DelayResolution['mounts'],
+    candidateEntries: ReadonlyMap<string, MotorDbEntry>) => {
+    const delayByMount = new Map(delays.map(record => [record.mountId, record.flownDelay]));
+    return assigned.map(([id, mm]) => {
+      const entry = candidateEntries.get(id) ?? motorLabelEntry(mm, catalogue);
+      const delay = delayByMount.get(id);
+      const label = flownMotorLabel(entry, delay === 'plugged' ? Infinity : delay ?? NaN, catalogue);
+      return [id, label === undefined ? mm : { ...mm, label }] as const;
+    });
+  };
+
   // Read the completed flight's installed vector, not the requested assignments:
   // a refused ignition was never installed. This changes no flight inputs.
   const batchMountsFor = (flownTree: RocketTree, candidateEntries: ReadonlyMap<string, MotorDbEntry>,
-    installedIds: readonly string[], displayNames = designMountNames, result?: import('@online-openrocket/engine').FlightResult,
+    delays: DelayResolution['mounts'], displayNames = designMountNames, result?: import('@online-openrocket/engine').FlightResult,
     candidateIgnitionSourceId?: string): BatchMountRecord[] | undefined => {
     const motors: Parameters<typeof loadoutMotorNames>[0][number][] = [];
+    const delayByMount = new Map(delays.map(record => [record.mountId, record.flownDelay]));
     const ignitionIds = new Set([...(result?.events ?? []), ...(result?.branches ?? []).flatMap(b => b.events)]
       .filter(e => e.type === 'IGNITION' && e.motorMountId).map(e => e.motorMountId));
     const noMotorsFired = hasNoMotorsFiredAbort(result?.events);
     const records = motorMounts(flownTree).map(m => {
       const id = m.id!;
-      const candidate = installedIds.includes(id) ? candidateEntries.get(id) : undefined;
+      const actual = delayByMount.get(id);
+      const candidate = actual !== undefined ? candidateEntries.get(id) : undefined;
       const spec = overrideFor(assignedMotors, id);
-      const kept = candidate === undefined && installedIds.includes(id) && spec !== undefined;
+      const kept = candidate === undefined && actual !== undefined && spec !== undefined;
       const loaded = kept ? motorLabelEntry({ spec, meta: {
         ...overrideFor(input.assignedMountMotors, id)?.meta, label: '', motorId: overrideFor(assignedMotorIds, id),
-      } }) : undefined;
-      if (candidate || loaded) motors.push(candidate ?? { ...loaded!, motorId: overrideFor(assignedMotorIds, id) ?? loaded!.motorId });
+      } }, catalogue) : undefined;
+      const entry = candidate ?? loaded;
+      if (entry) motors.push({ ...entry, flownDelay: actual === 'plugged' ? Infinity : actual });
       return {
         mountId: id, mountName: noteText(displayNames.get(id) ?? mountName(m)),
         role: candidate !== undefined ? 'candidate' as const : kept ? 'kept' as const : 'empty' as const,
@@ -967,7 +986,7 @@ async function runOwnedBatchSweep(
           ? { ignition: 'never' as const } : {}),
       };
     });
-    const motorNames = boundedLoadoutMotorNames(motors);
+    const motorNames = boundedLoadoutMotorNames(motors, catalogue);
     if (!motorNames) return undefined;
     let index = 0;
     const labelled = records.map(m => ({ ...m, motor: m.motor === null ? null : noteText(motorNames[index++]!) }));
@@ -1161,12 +1180,16 @@ async function runOwnedBatchSweep(
         launch,
         aero,
       });
-      const batchMounts = batchMountsFor(tree, new Map(targetIds.map(id => [id, entry])), f.delayResolution.mounts.map(m => m.mountId), designMountNames, f.res);
+      const candidateEntries = new Map(targetIds.map(id => [id, entry]));
+      const batchMounts = batchMountsFor(tree, candidateEntries, f.delayResolution.mounts, designMountNames, f.res);
+      const motorDisplayName = flownMotorLabel(entry, f.flownDelay, catalogue);
       const run = buildSimRun({
+        motorDisplayName,
         maxFlightTimeS: flownMaxFlightTimeS(launch),
         units,
         weatherSnapshot,
-        advisoryLimits, advisoryTree: keyTree, advisoryMotors: f.assigned,
+        advisoryLimits, advisoryTree: keyTree,
+        advisoryMotors: advisoryMotorsFor(f.assigned, f.delayResolution.mounts, candidateEntries),
         flightOverrides: configuration?.flightOverrides, batch: true,
         inactiveStagesFlown: configuration?.inactiveStagesFlown,
         flightConfig: batchMounts ? mountLoadoutText(batchMounts) : 'Batch loadout not recorded',
@@ -1208,7 +1231,7 @@ async function runOwnedBatchSweep(
       noteRefused(run);
       if (f.optimumForPlugged) notePluggedAtOptimum(run, 1);
       out.push({
-        key, entry, label, combo: false, run, exitM,
+        key, entry, label: motorDisplayName === undefined ? label : `${displayMotorManufacturer(entry)} ${motorDisplayName}`, combo: false, run, exitM,
         ...(f.optimumForPlugged ? { optimumForPlugged: true } : {}),
       });
     } catch (e) {
@@ -1344,15 +1367,16 @@ async function runOwnedBatchSweep(
           launch,
           aero,
         });
-        const batchMounts = batchMountsFor(split.tree, new Map(groups.flatMap((ids, k) => ids.map(id => [id, entries[k]!] as const))),
-          f.delayResolution.mounts.map(m => m.mountId), splitMountNames, f.res, split.mountGroups ? undefined : target.id);
+        const candidateEntries = new Map(groups.flatMap((ids, k) => ids.map(id => [id, entries[k]!] as const)));
+        const batchMounts = batchMountsFor(split.tree, candidateEntries,
+          f.delayResolution.mounts, splitMountNames, f.res, split.mountGroups ? undefined : target.id);
         const run = buildSimRun({
           maxFlightTimeS: flownMaxFlightTimeS(launch),
           units, advisoryLimits,
           weatherSnapshot,
           advisoryTree: kbf && stageIdOfTarget !== '' && (exitM !== null || typedStageExitM !== null)
             ? applyStageNozzles(split.tree, { [stageIdOfTarget]: exitM }) : split.tree,
-          advisoryMotors: f.assigned,
+          advisoryMotors: advisoryMotorsFor(f.assigned, f.delayResolution.mounts, candidateEntries),
           flightOverrides: configuration?.flightOverrides, batch: true,
           inactiveStagesFlown: configuration?.inactiveStagesFlown,
           flightConfig: batchMounts ? mountLoadoutText(batchMounts) : 'Batch loadout not recorded',
@@ -1389,6 +1413,27 @@ async function runOwnedBatchSweep(
         run.motor = [...counts.values()]
           .map(({ entry: e, fires }) => `${fires}× ${storedNames.get(e.motorId)!}`)
           .join(' + ');
+        const delayByMount = new Map(f.delayResolution.mounts.map(record => [record.mountId, record.flownDelay]));
+        const flownCounts = new Map<string, { label: string; storedLabel: string; count: number }>();
+        let knownPolicy = false;
+        groups.forEach((ids, k) => {
+          const entry = entries[k]!;
+          for (const id of ids) {
+            const delay = delayByMount.get(id);
+            const purchased = flownMotorLabel(entry, delay === 'plugged' ? Infinity : delay ?? NaN, catalogue);
+            knownPolicy ||= purchased !== undefined;
+            const display = purchased === undefined ? names.get(entry.motorId)! : `${displayMotorManufacturer(entry)} ${purchased}`;
+            const storedLabel = purchased === undefined ? storedNames.get(entry.motorId)! : `${entry.manufacturerAbbrev} ${purchased}`;
+            const key = JSON.stringify([entry.motorId, storedLabel]);
+            const count = mountMotorCount(split.tree, id);
+            const prior = flownCounts.get(key);
+            if (prior) prior.count += count;
+            else flownCounts.set(key, { label: display, storedLabel, count });
+          }
+        });
+        const comboLabel = (field: 'label' | 'storedLabel') => [...flownCounts.values()]
+          .map(e => `${e.count}× ${e[field]}`).join(' + ');
+        if (knownPolicy) run.motorDisplayName = comboLabel('storedLabel');
         noteRefused(run);
         if (f.optimumForPlugged) notePluggedAtOptimum(run, entries.length);
         if (mirrors.length) {
@@ -1398,7 +1443,7 @@ async function runOwnedBatchSweep(
           if (run.commentLevels) run.commentLevels = [...run.commentLevels, 'info'];
         }
         out.push({
-          key, entry: entries[0]!, label, combo: true, run, exitM,
+          key, entry: entries[0]!, label: knownPolicy ? comboLabel('label') : label, combo: true, run, exitM,
           ...(mirrors.length ? { mirrors } : {}),
           ...(appliedWeighed ? { weighed: true } : {}),
           ...(f.optimumForPlugged ? { optimumForPlugged: true } : {}),

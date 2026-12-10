@@ -65,6 +65,15 @@ it('J1 directs an unticked separate-tube ring to the matching checkbox for mixed
   const result = batchMountDisclosure(tree, mounts, mounts[0]!, {}, {}, {}, {});
   expect(result.mixedUnavailable).toBe('Tick Use all 4 matching mounts for mixed batches on this ring of separate tubes.');
 });
+it('names the fixed version already loaded on a retained mount', () => {
+  const mounts = ['target', 'kept'].map(option);
+  const tree: RocketTree = { components: mounts.map(m => ({ type: 'innertube', id: m.id, name: m.id, motorMount: true })) };
+  const motor = testMotor(false, 6);
+  const kept = { ...motor, spec: { ...motor.spec, designation: 'F25W' }, meta: { ...motor.meta, manufacturer: 'AeroTech' } };
+  const result = batchMountDisclosure(tree, mounts, mounts[0]!, { kept: kept.spec }, { kept }, {}, {});
+  expect(result.text).toContain('kept keeps F25-6W');
+});
+
 it('Round 5 picker retains impulse prefixes for synthetic kept catalogue reloads', () => {
   const reloads = ['229H255-14A', '315H255-14A'].map(d => labelMotor(d, 'Cesaroni'));
   const spy = vi.spyOn(motorDb, 'getCatalogue').mockReturnValue(reloads);

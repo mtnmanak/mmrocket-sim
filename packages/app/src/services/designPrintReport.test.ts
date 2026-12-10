@@ -33,6 +33,12 @@ const input = { tree, info, units: IMPERIAL_UNITS, radiusMode: 'diameter' as con
   stabilityUnit: 'both' as const, withMotors: true, appVersion: 'test', run, changedSince: ['the design'], };
 function doc(html: string) { return new DOMParser().parseFromString(html, 'text/html').body; }
 
+it('prints the frozen purchase name for the selected run', () => {
+  const body = doc(designPrintHtml({ ...input, run: { ...run, motor: 'F25W', motorDisplayName: 'F25-6W', manufacturer: 'AeroTech', delayS: 6 } }));
+  expect(body.textContent).toContain('Earlier design');
+  expect(body.textContent).toContain('AeroTech F25-6W');
+});
+
 it('prints extent figures for a retained oversized freeform outline', () => {
   const points = [[0, 0], ...Array.from({ length: 139_999 }, (_, i) => [0.01 + i / 140_001 * 0.05, 0.04]), [0.08, 0]];
   const fin: ComponentNode = { type: 'freeformfinset', id: 'fin', name: 'Retained fin', points };

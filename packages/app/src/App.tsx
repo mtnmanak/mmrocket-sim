@@ -151,7 +151,7 @@ import {
 } from './services/session.js';
 import {
   AERO_MODEL_CHANGED, aeroModelLabel, changedSinceRun, commentsOf,
-  currentModelLabel, formatRunLabel, formatRunWhenProse, formatStability, describeRunChanges,
+  currentModelLabel, formatFlightChartLabel, formatRunWhenProse, formatStability, describeRunChanges,
   hasAerodynamicForce, hasLoadedCg, shownStability, runMatchesDesign, runMatchesModel,
   runStoppedEarly, storedSimCost,
   type DesignMatchKey, type MotorMeta, type SimRun,
@@ -6460,7 +6460,7 @@ export function App() {
               </PanelBoundary>
               <PanelBoundary what="The flight plots" resetKey={shownResult}>
                 <FlightCharts result={shownResult} onFullSeries={fetchFullSeriesResult} headingRef={flightPlotsHeading}
-                  flightName={formatRunLabel(lastRun)}
+                  flightName={formatFlightChartLabel(lastRun)}
                   designName={tree.name}
                   /* The two downloads re-fly the design AS IT STANDS, so they
                      refuse where the 📈 Charts button already does. The

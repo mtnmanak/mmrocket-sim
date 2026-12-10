@@ -14,6 +14,14 @@ const e15 = findDbMotor('E15', undefined, undefined, 'AeroTech')!;
 const syntheticMotor = exToDbEntry(parseEng('Test 29 100 7 0.05 0.1 Home\n0 0\n0.1 20\n1.293 0')[0]!);
 
 describe('RockSim published-curve disclosure', () => {
+  it('names the fixed version that the imported curve was loaded with', async () => {
+    const motor = { ...syntheticMotor, designation: 'F25W', manufacturerAbbrev: 'AeroTech', motorId: 'fixture-f25' };
+    const loaded = [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 20 }, { time: 1.293, thrust: 0 }];
+    const spec = samplesToMotorSpec(motor, loaded, 6);
+    const note = await rocksimCurveNote({ ...ref('F25W', 3), delay: 6 }, motor, spec, async () => []);
+    expect(note).toContain('the AeroTech F25-6W curve loaded at import');
+  });
+
   it('offers a distinct curve near the stored burnout even when the two curve ends are within the disagreement band', async () => {
     const loaded = [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 20 }, { time: 1.293, thrust: 0 }];
     const spec = samplesToMotorSpec(syntheticMotor, loaded, 7);

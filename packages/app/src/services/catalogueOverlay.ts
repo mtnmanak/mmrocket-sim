@@ -1,6 +1,6 @@
 import { INITIAL_UNITS, noticeChange, noticeEqual, noticeNumber, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import {
-  MOTOR_DB, MOTOR_DB_DATE, getCatalogue, getCatalogueOverlay, motorLabel, setCatalogueOverlay, type CatalogueChange, type CatalogueOverlay,
+  MOTOR_DB, MOTOR_DB_DATE, getCatalogue, getCatalogueOverlay, flownMotorLabel, legacyMotorLabel, setCatalogueOverlay, type CatalogueChange, type CatalogueOverlay,
   type MotorDbEntry,
 } from './motorDb.js';
 import { baseDesignation } from './motorMatch.js';
@@ -10,6 +10,7 @@ import {
   CatalogueError, MOTORS_MAX_BYTES, fetchCatalogueFile, fetchCatalogueManifest, isThrustcurvePull, readSnapshotRef, validSnapshotRef,
   type CatalogueSnapshotRef, type ManifestSnapshot,
 } from './catalogueClient.js';
+import { delayPolicy } from './motorDelayPolicy.js';
 import { correctMotorRow } from '../../scripts/motor-corrections.mjs';
 import { bundledSnapshot } from './bundledSnapshot.js';
 import { noteField, noteText } from './noteField.js';
@@ -92,12 +93,12 @@ export function checkedRecently(o: Pick<CatalogueOverlay, 'fetchedAt'> | null, n
   return Number.isFinite(at) && at <= now && now - at < RECHECK_MIN_MS;
 }
 
-/** The same 18 fields fetch-motor-db.mjs's FIELDS projects — keep the two lists identical. */
+/** The same fields fetch-motor-db.mjs's FIELDS projects — keep the two lists identical. */
 const CATALOGUE_FIELDS = [
   'motorId', 'manufacturerAbbrev', 'designation', 'commonName', 'impulseClass',
   'diameter', 'length', 'type', 'avgThrustN', 'maxThrustN', 'totImpulseNs',
   'burnTimeS', 'totalWeightG', 'propWeightG', 'delays', 'availability',
-  'propInfo', 'caseInfo',
+  'propInfo', 'caseInfo', 'delayAdjustable',
 ] as const;
 
 const CATALOGUE_FIELD_SET: ReadonlySet<string> = new Set(CATALOGUE_FIELDS);
@@ -125,6 +126,10 @@ export function screenEntry(m: Partial<MotorDbEntry>, units: UnitSelection = INI
     // check, so the refusal names what the row said; anything else of the
     // wrong type (an object's own toString can throw) is refused here.
     if (typeof m[key] === 'string' && QUOTED_NUMERIC_FIELDS.has(key)) continue;
+    if (key === 'delayAdjustable') {
+      if (m[key] !== undefined && typeof m[key] !== 'boolean') return 'delayAdjustable is not a boolean';
+      continue;
+    }
     if (m[key] != null && typeof m[key] !== (NUMERIC_FIELDS.has(key) ? 'number' : 'string')) {
       return `${key} is not ${NUMERIC_FIELDS.has(key) ? 'a number' : 'text'}`;
     }
@@ -433,7 +438,7 @@ const object = (v: unknown): v is Record<string, unknown> => v !== null && typeo
 
 /**
  * The snapshot's motors file, refused whole unless it is the catalogue it says
- * it is, then projected to the same 18 fields the shipped catalogue carries
+ * it is, then projected to the same fields the shipped catalogue carries
  * and corrected the way the shipped catalogue is, so the diff compares like
  * with like.
  */
@@ -455,8 +460,8 @@ async function readSnapshotMotors(current: ManifestSnapshot, opts: { signal: Abo
   // Projected, not screened: screening belongs to the rows the diff would
   // apply (checkForCatalogueUpdates), so a shipped row the catalogue still
   // lists unchanged is neither "refused" nor mistaken for "removed". The file
-  // carries seven fields more than the app's 18 (fetch-motor-db.mjs
-  // FULL_FIELDS); only own catalogue fields are copied, so neither those nor a
+  // carries additional fields from fetch-motor-db.mjs's FULL_FIELDS.
+  // Only own catalogue fields are copied, so neither those extras nor a
   // `__proto__` or `constructor` key reaches the screen, the overlay, or
   // displayMotorManufacturer (rescreen's row-D note).
   //
@@ -519,7 +524,7 @@ export async function checkForCatalogueUpdates(
         const before = getCatalogue();
         setCatalogueOverlay(overlay);
         const noLongerListed = new Set(overlay.removed);
-        return diffCatalogue(before, getCatalogue()).changed.filter(c => !noLongerListed.has(c.motorId));
+        return reportedCatalogueChanges(diffCatalogue(before, getCatalogue()).changed).filter(c => !noLongerListed.has(c.motorId));
       };
       const commit = () => {
         current();
@@ -743,14 +748,24 @@ function overlayFrom(live: MotorDbEntry[], previous: CatalogueOverlay | null, fe
 
 // ------------------------------------------------------------------- copy
 
+/** The first publication of delay policy is metadata, not a certification change. */
+export function reportedCatalogueChanges(changes: readonly CatalogueChange[]): CatalogueChange[] {
+  return changes.flatMap(change => {
+    if (change.before.delayAdjustable !== undefined) return [change];
+    const fields = change.fields.filter(key => key !== 'delayAdjustable');
+    return fields.length ? [{ ...change, fields }] : [];
+  });
+}
+
 /** "12 new, 3 changed, 0 removed" and the per-field detail, for the browser's note. */
 export function describeOverlay(o: CatalogueOverlay, units: UnitSelection = INITIAL_UNITS): string[] {
   const scalar = (v: unknown): string => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? noteField(String(v)) : '?';
   const lines: string[] = [];
-  lines.push(`${o.added.length} new, ${o.changed.length} changed, ${o.removed.length} no longer listed`
+  const changed = reportedCatalogueChanges(o.changed);
+  lines.push(`${o.added.length} new, ${changed.length} changed, ${o.removed.length} no longer listed`
     + (o.rejected.length ? `, ${o.rejected.length} refused as implausible` : '')
     + ` — ${o.snapshot ? `curated catalogue ${noteField(o.snapshot.id)}` : isThrustcurvePull(o) ? 'thrustcurve.org' : 'curated catalogue'} checked ${o.fetchedAt ? noteField(o.fetchedAt.slice(0, 10)) : "on an unknown date"} against the catalogue of ${noteField(o.baseGenerated)}.`);
-  for (const c of o.changed.slice(0, 12)) {
+  for (const c of changed.slice(0, 12)) {
     const parts = c.fields.map((f) => {
       const a = field(c.before, f); const b = field(c.after, f);
       const quantity = f === 'diameter' || f === 'length' ? 'motorDimensions'
@@ -764,7 +779,7 @@ export function describeOverlay(o: CatalogueOverlay, units: UnitSelection = INIT
     });
     lines.push(`${noteField(c.after.manufacturerAbbrev)} ${noteField(c.after.designation)}: ${parts.join(', ')}`);
   }
-  if (o.changed.length > 12) lines.push(`…and ${o.changed.length - 12} more changed.`);
+  if (changed.length > 12) lines.push(`…and ${changed.length - 12} more changed.`);
   for (const r of o.rejected.slice(0, 5)) {
     const reason = screenEntry(r.entry, units);
     lines.push(`Refused ${scalar(r.entry.manufacturerAbbrev)} ${scalar(r.entry.designation)}: ${noteText(reason && !reason.startsWith('no ') ? reason : r.reason)}.`);
@@ -791,12 +806,19 @@ export function changedMotorsInDesign(
   // motorMatch's one delay-strip rule, so a picker label on auto delay
   // ("C6 (auto delay)") is known as the C6 it is.
   const base = baseDesignation;
-  return o.changed.filter((c) => loaded.some((l) => {
+  return reportedCatalogueChanges(o.changed).filter((c) => loaded.some((l) => {
     if (l.motorId) return l.motorId === c.motorId;
-    return [c.before, c.after].some(entry =>
-      (l.manufacturer === undefined || l.manufacturer === entry.manufacturerAbbrev)
-      && (base(l.label) === base(motorLabel(entry, 0))
-        || base(l.label) === base(entry.designation) || base(l.label) === base(entry.commonName ?? '')));
+    const loadedName = base(l.label.replace(/ \((?:\d+(?:\.\d+)? s|plugged|unknown delay)\)$/i, ''));
+    return [c.before, c.after].some(entry => {
+      if (l.manufacturer !== undefined && l.manufacturer !== entry.manufacturerAbbrev) return false;
+      if ([entry.designation, entry.commonName ?? '', legacyMotorLabel(entry, 0)].some(name => base(name) === loadedName)) return true;
+      const policy = delayPolicy(entry);
+      const choices = [NaN, ...policy.soldDelays, ...(policy.plugged ? [Infinity] : [])];
+      return choices.some(delay => {
+        const name = flownMotorLabel(entry, delay);
+        return name !== undefined && base(name) === loadedName;
+      });
+    });
   }));
 }
 
@@ -810,8 +832,8 @@ export function restoreCatalogueChanges(
     if (!change?.before || !change.after || screenEntry(change.before) || screenEntry(change.after)) continue;
     const current = installed.get(change.motorId);
     if (!current || current.motorId !== change.before.motorId || current.motorId !== change.after.motorId
-      || diffCatalogue([change.after], [current]).changed.length) continue;
-    changes.push(...diffCatalogue([change.before], [current]).changed);
+      || reportedCatalogueChanges(diffCatalogue([change.after], [current]).changed).length) continue;
+    changes.push(...reportedCatalogueChanges(diffCatalogue([change.before], [current]).changed));
   }
   return changes;
 }

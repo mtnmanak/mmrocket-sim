@@ -74,9 +74,10 @@ export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMou
   const entries = others.flatMap(m => {
     if (refused.has(m.id)) return [];
     const spec = overrideFor(motors, m.id);
-    return spec ? [motorLabelEntry({ spec, meta: {
-      ...overrideFor(metadata, m.id)?.meta, label: '', motorId: overrideFor(ids, m.id),
-    } })] : [];
+    if (!spec) return [];
+    const meta = overrideFor(metadata, m.id)?.meta;
+    const entry = motorLabelEntry({ spec, meta: { ...meta, label: '', motorId: overrideFor(ids, m.id) } });
+    return [{ ...entry, flownDelay: meta?.autoDelay ? NaN : spec.ejectionDelay }];
   });
   const motorNames = boundedLoadoutMotorNames(entries);
   const ignitionSuffix = (id: string) => {

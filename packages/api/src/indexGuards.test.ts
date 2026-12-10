@@ -30,6 +30,25 @@ function clusterOfTwo() {
 /** /health's own stamp keys: every error body carries them beside `error`. */
 const STAMP = stampOf(await (await worker.fetch(new Request('http://local/health'), undefined, ctx)).json());
 
+it.each([[6, 'F25-6W'], [7, 'F25W']] as const)('adds the purchase name for the recorded %s second delay', async (delay, displayName) => {
+  const fly = headless.simulateFile;
+  const spy = vi.spyOn(headless, 'simulateFile').mockImplementation(async (...args) => {
+    const out = await fly(...args);
+    for (const record of out.flight.delayResolution.mounts) {
+      const motor = out.state.mountMotors[record.mountId]!;
+      motor.spec = { ...motor.spec, designation: 'F25W' };
+      motor.meta = { ...motor.meta, manufacturer: 'AeroTech', motorId: 'fixture-f25' };
+      record.flownDelay = delay;
+    }
+    return out;
+  });
+  try {
+    const response = await worker.fetch(request(bytesOf('reference.ork'), 'reference.ork'), undefined, ctx);
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect((await response.json()).motors).toEqual([expect.objectContaining({ designation: 'F25W', displayName, delayS: delay })]);
+  } finally { spy.mockRestore(); }
+});
+
 it('reports an out-of-motor EX snapshot as an import refusal before installation', async () => {
   const body = secondaryBody('refused');
   const node = await simulateFile(body, 'refused.ork', { network: 'forbid', reportSeries: 'summary' });

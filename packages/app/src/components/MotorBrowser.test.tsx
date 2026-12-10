@@ -1968,7 +1968,10 @@ describe('the "only motors that fit" tooltip', () => {
 });
 
 describe('MotorBrowser designation labels', () => {
-  it.each(['F67C', 'F67W'])('loads %s with its propellant letter and selected delay', async (designation) => {
+  it.each([
+    ['F67C', 'F67-9C', 'F67C (8 s)', 'F67C (plugged)'],
+    ['F67W', 'F67W-9', 'F67W-8', 'F67W-P'],
+  ] as const)('loads %s with its propellant letter and selected delay', async (designation, selected, manual, noCharge) => {
     const fetch = forbidNetwork();
     const motor = MOTOR_DB.find(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === designation)!;
     expect(await thrustcurve.bundleHasCurve(motor.motorId)).toBe(true);
@@ -1983,14 +1986,14 @@ describe('MotorBrowser designation labels', () => {
     });
     click(loadButton(h)!);
     for (let i = 0; i < 30 && !h.selected.length; i++) await settle(10);
-    expect(h.selected).toEqual([{ label: designation + '-9', ejectionDelay: 9 }]);
+    expect(h.selected).toEqual([{ label: selected, ejectionDelay: 9 }]);
     expect(h.specs[0]!.designation).toBe(designation);
     expect(fetch).not.toHaveBeenCalled();
     const edited = withDelay(h.motors[0]!, 8);
     const auto = withAuto(edited, true);
     const plugged = withPlugged(auto, true);
     expect([edited.label, auto.label, plugged.label])
-      .toEqual([designation + '-8', designation + ' (auto delay)', designation + '-P']);
+      .toEqual([manual, designation + ' (auto delay)', noCharge]);
     expect([edited.meta.label, auto.meta.label, plugged.meta.label])
       .toEqual([edited.label, auto.label, plugged.label]);
   });

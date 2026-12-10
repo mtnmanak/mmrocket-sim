@@ -1248,11 +1248,11 @@ it('loads designation labels and import notes without stacking catalogue delays'
   expect(result.motor?.spec).toEqual(spec(db.designation, 12));
 });
 
-it.each(['F67C', 'F67W'])('the shared mount constructor names %s and unnamed configurations', (designation) => {
+it.each([['F67C', 'F67-9C'], ['F67W', 'F67W-9']] as const)('the shared mount constructor names %s and unnamed configurations', (designation, label) => {
   const db = dbEntry({ designation, commonName: 'F67', manufacturerAbbrev: 'AeroTech' });
   const mm = mountMotorFromDb(db, spec(designation, 9), 9, { event: 'automatic', delay: 0 });
-  expect(mm.label).toBe(designation + '-9');
-  expect(savedConfigLabel({ id: 'A', name: null, isDefault: true, motors: { mount: mm } })).toBe('[' + designation + '-9]');
+  expect(mm.label).toBe(label);
+  expect(savedConfigLabel({ id: 'A', name: null, isDefault: true, motors: { mount: mm } })).toBe(`[${label}]`);
 });
 it('an embedded EX import uses its file designation and the selected delay in its note', async () => {
   const ex = parseEng('F67 29 100 9 0.02 0.05 Home\n0 0\n0.5 67\n1 0\n')[0]!;

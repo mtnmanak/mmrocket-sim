@@ -14,6 +14,23 @@ import { summaryOf } from './storedRunIdentity.js';
 import { escapeXmlAttr } from './xmlUtil.js';
 import { unreadableBackupKey } from './storeBackup.js';
 
+it('retains purchase names on new exported rows and the original name on old rows', () => {
+  localStorage.clear();
+  addRuns([mkRun('legacy', { motor: 'F25W', motorDesignation: 'F25W', delayS: 6 }),
+    mkRun('new', { motor: 'F25W', motorDesignation: 'F25W', motorDisplayName: 'F25-6W', delayS: 6 }),
+    mkRun('unlisted', { motor: 'F25W', motorDesignation: 'F25W', motorDisplayName: 'F25W', delayS: 7 })]);
+  const loaded = loadRuns();
+  const table = runsToTable(loaded);
+  const designation = table.headers.indexOf('Designation');
+  const delay = table.headers.indexOf('Delay (s)');
+  expect(table.rows.map(cells => [cells[designation], cells[delay]])).toEqual(loaded.map(r => r.id === 'new'
+    ? ['F25-6W', 6] : ['F25W', r.id === 'unlisted' ? 7 : 6]));
+  expect(loadRuns().find(r => r.id === 'legacy')).not.toHaveProperty('motorDisplayName');
+  const csv = runsToCsv(loaded);
+  expect(csv.match(/F25-6W/g)).toHaveLength(1);
+  expect(csv.match(/F25W/g)).toHaveLength(2);
+});
+
 it('J6 leaves the export date empty for an uncoercible stored timestamp', () => {
   const run = { ...mkRun('bad-date'), when: { toString: 0 } } as unknown as SimRun;
   const table = runsToTable([run]);

@@ -1,6 +1,6 @@
 import { savedConfigLabel, type SavedConfig } from '../model/design.js';
 import { recordedConfiguration, runConfigurationLabel } from '../services/runConfiguration.js';
-import { batchLoadoutText, candidateDelayText, flownLoadoutText, hasLegacyLaunchPeers } from '../services/batchLoadout.js';
+import { batchLoadoutText, candidateDelayText, flownLoadoutText, hasLegacyLaunchPeers, runMotorName } from '../services/batchLoadout.js';
 import { noSavedConfigurationsText } from '../services/flightState.js';
 import { LaunchOverrideWarning, type LaunchOverrideProps } from './LaunchOverrideWarning.js';
 import { GroundWindNote } from './GroundWindNote.js';
@@ -16,7 +16,7 @@ import { ThrustBalanceNotes } from './ThrustBalanceNotes.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { sortConfigurations } from '../prefs/configurationSort.js';
 import { weatherPlaceLabel } from '../services/coordinates.js';
-import { motorLabel } from '../services/motorDb.js';
+import { legacyMotorLabel } from '../services/motorDb.js';
 import { fmtSi } from '../prefs/units.js';
 import { recoveryMassTitle, type RecoveryMass } from '../services/recoveryMass.js';
 import {
@@ -184,7 +184,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
             // below shows the one loaded now, which may not be it.
             <p className="fly-stale message-tier message-caution">
               ⚠ Flown with{' '}
-              <strong>{flownMotorLabel(run)}</strong>{' '}
+              <strong>{flightMotorSummary(run)}</strong>{' '}
               {formatRunWhenProse(run.when)} — <strong>{describeRunChanges(changedSince)}</strong>.
               {' '}Press Launch to fly the current design.
             </p>
@@ -324,19 +324,21 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
  * with the delay hung on the last leg alone. It is named as the launch
  * report's header names it instead, with no delay.
  */
-function flownMotorLabel(run: SimRun): string {
+export function flightMotorSummary(run: SimRun): string {
   const frozen = flownLoadoutText(run);
   if (frozen) return frozen;
   const others = run.boosterMotors?.length ? ` + ${run.boosterMotors.join(' + ')}` : '';
   if (run.motorConfig?.startsWith('mixed')) {
     // A stored run can lack its motor (closure audit of v0.194, row E); '—' as below.
-    return `${run.motor || '—'}${run.manufacturer ? ` (${run.manufacturer})` : ''}${others}`;
+    return `${runMotorName(run) || '—'}${run.manufacturer ? ` (${run.manufacturer})` : ''}${others}`;
   }
   // A stored run's missing motor is read back as '' (loadRuns): no delay is hung on a bare '—'.
   const designation = run.motorDesignation || run.motor;
   const missingBreakdown = hasLegacyLaunchPeers(run);
-  const lead = `${run.manufacturer ? `${run.manufacturer} ` : ''}${designation ? motorLabel(
-    { designation, manufacturerAbbrev: run.manufacturer }, run.delayS) : '—'}`;
+  const flownSetting = Number.isFinite(run.delayS) ? ` (${run.delayS} s)` : run.delayS === Infinity ? ' (plugged)' : '';
+  const bought = run.motorDisplayName === undefined ? undefined : run.motorDisplayName + flownSetting;
+  const lead = `${run.manufacturer ? `${run.manufacturer} ` : ''}${bought ?? (designation ? legacyMotorLabel(
+    { designation, manufacturerAbbrev: run.manufacturer }, run.delayS) : '—')}`;
   if (missingBreakdown) return `${noteText(`${lead}${others}`)} · mount breakdown unavailable`;
   if (!designation) return lead;
   return `${run.motorCount && run.motorCount > 1 ? `${run.motorCount}× ` : ''}${lead}${others}`;

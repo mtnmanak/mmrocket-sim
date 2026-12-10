@@ -1488,6 +1488,14 @@ describe('batchMotorNames and batchRowKey — rows that can be told apart', () =
   });
 });
 
+it('names the sold F25 variant from the delay flown in a Batch row and its loadout', async () => {
+  const candidate = entry('fixture-f25', 'AeroTech', 'F25W', '4,6,7,9');
+  const { rows } = await sweep(input(rocket(), { candidates: [candidate], autoDelay: false }),
+    { fetchSpec: fetchFrom({ [candidate.motorId]: curve('F25W') }), nozzleFor: nozzles({}) });
+  expect(rows[0]).toMatchObject({ label: 'AeroTech F25-9W', run: { motor: 'F25W', motorDesignation: 'F25W',
+    motorDisplayName: 'F25-9W', delayS: 9, batchMounts: [expect.objectContaining({ motor: 'F25-9W' })] } });
+});
+
 describe('the sweep, flown on the real kernel', () => {
   /**
    * AUDIT 2026-09-22, MEASURED THERE ON THE F13-RCT: with "optimal delay per

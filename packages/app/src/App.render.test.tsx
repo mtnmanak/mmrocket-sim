@@ -2964,19 +2964,19 @@ describe('the vitals strip Flight item', () => {
   const cases: [string, Over, string, string[]][] = [
     ['a named configuration',
       (m, mm) => ({ savedConfigs: [{ id: 'c', name: 'Club field', isDefault: true, motors: { [m]: mm } }], activeConfigId: 'c' }),
-      'Club field · F67C-9', ['Flight configuration “Club field”', 'AeroTech F67C, 9 s delay (F67C-9)']],
+      'Club field · F67-9C', ['Flight configuration “Club field”', 'AeroTech F67-9C, 9 s delay (F67-9C)']],
     ['an unnamed configuration',
       (m, mm) => ({ savedConfigs: [{ id: 'c', name: null, isDefault: true, motors: { [m]: mm } }], activeConfigId: 'c' }),
-      'F67C-9', ['Flight configuration “[F67C-9]”', 'AeroTech F67C, 9 s delay (F67C-9)']],
+      'F67-9C', ['Flight configuration “[F67-9C]”', 'AeroTech F67-9C, 9 s delay (F67-9C)']],
     ['detached working settings beside a saved configuration',
       (m, mm) => ({ savedConfigs: [{ id: 'c', name: 'Other', isDefault: true, motors: { [m]: mm } }], activeConfigId: null }),
-      'Working settings · F67C-9', ['Working settings (not saved', 'AeroTech F67C, 9 s delay (F67C-9)']],
+      'Working settings · F67-9C', ['Working settings (not saved', 'AeroTech F67-9C, 9 s delay (F67-9C)']],
     // CFG-3 review, finding 5: the strip says Working settings exactly when
     // the chooser says "Working settings (not saved)" — with no saved
     // configuration too (the starter rocket, or the only one deleted)…
     ['loaded motors with no saved configuration',
       () => ({ savedConfigs: [], activeConfigId: null }),
-      'Working settings · F67C-9', ['Working settings (not saved', 'AeroTech F67C, 9 s delay (F67C-9)']],
+      'Working settings · F67-9C', ['Working settings (not saved', 'AeroTech F67-9C, 9 s delay (F67-9C)']],
     // …and when the one thing loaded is a motor the file named that the
     // database did not match.
     ['only an unmatched motor beside a saved configuration',
@@ -3077,11 +3077,11 @@ describe('the Motor vitals designation and tooltip', () => {
     await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Check the motor catalogue for newer motors"]')!.click(); });
     await waitFor(() => !!host.querySelector('.motor-check-status .file-note'), 'catalogue check');
     expect(host.querySelector('.motor-check-status')?.textContent).toContain('In this design: AeroTech F67C-UPDATED');
-    const expectDisplay = (base: string, delay = 9) => {
+    const expectDisplay = (base: string, delay = 9, label = `${base}-${delay}`) => {
       const value = host.querySelector('.vitals-motor-label')!;
-      expect(value.textContent).toBe(`${base}-${delay}`);
-      expect(value.closest('.vitals-item')?.getAttribute('title')).toContain(`AeroTech ${base}, ${delay} s delay (${base}-${delay})`);
-      expect(host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!.selectedOptions[0]!.textContent).toContain(`[${base}-${delay}]`); // the live motor (review of b9-int, finding 1)
+      expect(value.textContent).toBe(label);
+      expect(value.closest('.vitals-item')?.getAttribute('title')).toContain(`AeroTech ${base}, ${delay} s delay (${label})`);
+      expect(host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!.selectedOptions[0]!.textContent).toContain(`[${label}]`); // the live motor (review of b9-int, finding 1)
     };
     expectDisplay('F67C-UPDATED');
     await settle(500);
@@ -3090,7 +3090,7 @@ describe('the Motor vitals designation and tooltip', () => {
     expect(installed.savedConfigs![0]!.motors[mount]!.spec).toEqual(original.savedConfigs![0]!.motors[mount]!.spec);
     expect(installed.savedMark).toBe(designFingerprint({ ...snapshot, ...installed }));
     await act(async () => { discardCatalogueOverlay(); });
-    expectDisplay('F67C');
+    expectDisplay('F67-9C', 9, 'F67-9C');
     await settle(500);
     expect(peekSession()!.savedMark).toBe(original.savedMark);
     // Repeat installation, then edit delay: all three views keep the updated base.
@@ -3105,7 +3105,7 @@ describe('the Motor vitals designation and tooltip', () => {
     const edited = peekSession()!;
     expect(edited.savedMark).not.toBe(designFingerprint({ ...snapshot, ...edited }));
     await act(async () => { discardCatalogueOverlay(); });
-    expectDisplay('F67C', 7);
+    expectDisplay('F67C', 7, 'F67C (7 s)');
     await settle(500);
     expect(peekSession()!.savedMark).toBe(edited.savedMark);
     expect(peekSession()!.savedMark).not.toBe(designFingerprint({ ...snapshot, ...peekSession()! }));
@@ -3186,10 +3186,10 @@ describe('the Motor vitals designation and tooltip', () => {
   });
 
   it.each([
-    [9, false, 'F67C-9', '9 s delay'],
-    [Infinity, false, 'F67C-P', 'plugged'],
-    [9, true, 'F67C (auto delay)', 'automatic delay'],
-  ] as const)('restores the full label at %s s, auto %s', async (delay, autoDelay, label, delayText) => {
+    [9, false, 'F67-9C', '9 s delay', 'F67-9C'],
+    [Infinity, false, 'F67C (plugged)', 'plugged', 'F67C'],
+    [9, true, 'F67C (auto delay)', 'automatic delay', 'F67C'],
+  ] as const)('restores the full label at %s s, auto %s', async (delay, autoDelay, label, delayText, name) => {
     const tree = defaultTree();
     const mount = motorMounts(tree)[0]!.id!;
     const mm = (await loadCatalogueMotor('AeroTech', 'F67C', delay))!;
@@ -3202,13 +3202,13 @@ describe('the Motor vitals designation and tooltip', () => {
     const host = await mountApp();
     const value = host.querySelector('.vitals-motor-label')!;
     expect(value.textContent).toBe(label);
-    expect(value.closest('.vitals-item')?.getAttribute('title')).toContain('AeroTech F67C, ' + delayText);
+    expect(value.closest('.vitals-item')?.getAttribute('title')).toContain(`AeroTech ${name}, ${delayText}`);
     expect(value.closest('.vitals-item')?.getAttribute('title')).toContain(label);
     expect(value.parentElement?.querySelector('button')?.textContent).toContain('Unload');
   });
 });
 
-it('the Batch weighed-pad note receives the loaded designation without its delay', async () => {
+it('the Batch weighed-pad note receives the loaded purchase name', async () => {
   const tree = defaultTree();
   const mount = motorMounts(tree)[0]!.id!;
   const mm = (await loadCatalogueMotor('AeroTech', 'F67C', 9))!;
@@ -3223,7 +3223,7 @@ it('the Batch weighed-pad note receives the loaded designation without its delay
   await openTab(host, 'Motors & Configuration');
   await act(async () => { button(host, 'Batch simulate motors…').click(); });
   await waitFor(() => batchDialog !== null, 'batch dialog');
-  expect(batchDialog!.weighed?.name).toBe('F67C');
+  expect(batchDialog!.weighed?.name).toBe('F67-9C');
   expect(batchDialog!.retainedHardware?.mountId).toBe(mount);
   expect(batchDialog!.retainedHardware?.deltaKg).toBeCloseTo(0.005, 8);
 });

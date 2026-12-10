@@ -1,7 +1,7 @@
 import { noteField } from './noteField.js';
 import { usableMotorMasses } from './motorMass.js';
 import { INITIAL_UNITS, fmtSig, noticeEqual, noticeNumber, noticeComparison, type UnitSelection } from '../prefs/units.js';
-import { parseDecimal } from './xmlUtil.js';
+import { delayOptions } from './motorDelayPolicy.js';
 import type { MotorSpec } from '@online-openrocket/engine';
 import { deadline, NetError } from './net.js';
 import { digestMotorFile, hasSingleMotorHeader, motorHeaderMasses } from './motorDigest.js';
@@ -26,7 +26,7 @@ import { assertThrustcurveAvailable, recordThrustcurveFailure, thrustcurveFetch,
  */
 export const API = 'https://www.thrustcurve.org/api/v1';
 // ThrustCurveMotor.Builder's MAX_THRUST, in newtons (desktop OR 24.12).
-export { MAX_MOTOR_THRUST_N, repairSamples, flownCurve };
+export { MAX_MOTOR_THRUST_N, repairSamples, flownCurve, delayOptions };
 export type { RepairedCurve } from '../../scripts/motor-samples.mjs';
 
 export interface TcMotor {
@@ -47,6 +47,8 @@ export interface TcMotor {
   propWeightG: number;
   /** e.g. "0,3,5" */
   delays?: string;
+  /** Missing when the catalogue does not know whether the delay is adjustable. */
+  delayAdjustable?: boolean;
   availability: string;
   /** Propellant name (e.g. "Classic", "White Lightning"). */
   propInfo?: string;
@@ -887,56 +889,6 @@ function untilAborted<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
     signal.addEventListener('abort', stop, { once: true });
     p.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
   });
-}
-
-/** Desktop's RockSimMotorLoader.DELAY_LIMIT: a listed delay this long means "no charge". */
-const PLUGGED_DELAY_CODE = 90;
-
-/**
- * Delay options parsed from the motor's delays string ("0,3,5" → [0,3,5]).
- * "P" (plugged — no ejection charge) becomes Infinity, always listed last;
- * 623 motors in the bundled DB carry it and it used to be silently dropped
- * (a "P"-only motor even showed a bogus 0 s delay).
- *
- * A number of 90 or more is ALSO plugged (audit 2026-09-22). RASP and RockSim
- * files write "no ejection charge" as 100 or 1000 — 125 of the 891 motors in a
- * tester's rasp.eng say 1000 and 26 say 100 — and read as seconds those were
- * the "longest" option: the browser picked them and the report printed
- * "Flown delay 1000s vs optimal 7.3s". 90 is desktop's own line for RockSim
- * files (RockSimMotorLoader.DELAY_LIMIT, "any delay longer than this will be
- * interpreted as a plugged motor"); no real motor is drilled that long.
- *
- * And a field with nothing usable in it — absent, or KBA's "S,M,L" — gives
- * `[]`, never `[0]`: 0 s is a real delay (a booster's charge at burnout), so
- * inventing it put a chute out at burnout on a motor whose delay is simply
- * unknown. Callers read "no options" as "no prescribed delay"; see defaultDelay.
- *
- * The prescribed delays come back SORTED, shortest first, once each —
- * desktop's RASPMotorLoader sorts them too (Collections.sort). Every caller that
- * wants "the longest" takes the last finite entry (defaultDelay, the un-plug
- * restore in App, the batch run's provisional flight), and a RASP file lists
- * them in whatever order its author typed: 70 of the 889 motors in a tester's
- * rasp.eng do not end on their longest, and five end on 0 — E6T "2-4-8-0",
- * I115W "6-10-14-0" — so those defaulted to a charge AT BURNOUT (review of the
- * audit 2026-09-22 fixes). The shipped catalogue is always ascending, which is
- * why nothing caught it.
- */
-export function delayOptions(motor: TcMotor): number[] {
-  if (!motor.delays) return [];
-  const opts: number[] = [];
-  let plugged = false;
-  for (const raw of motor.delays.split(',')) {
-    const s = raw.trim().toUpperCase();
-    if (s === 'P' || s === 'PLUGGED') { plugged = true; continue; }
-    if (s === '') continue; // Number('') is 0 — an empty item is not a 0 s delay
-    const n = parseDecimal(s);
-    if (!Number.isFinite(n) || n < 0) continue;
-    if (n >= PLUGGED_DELAY_CODE) { plugged = true; continue; }
-    opts.push(n);
-  }
-  const sorted = [...new Set(opts)].sort((a, b) => a - b);
-  if (plugged) sorted.push(Infinity);
-  return sorted;
 }
 
 /**

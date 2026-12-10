@@ -1,5 +1,6 @@
 import { noteField, noteText } from './noteField.js';
-import { boundedLoadoutMotorNames, motorLabelEntry } from './motorLabels.js';
+import { flownMotorLabel } from './motorDb.js';
+import { boundedLoadoutMotorNames, labelCatalogue, motorLabelEntry } from './motorLabels.js';
 import { installedMounts } from './flightRunner.js';
 import { hasNoMotorsFiredAbort, knownUnlitIgnition } from './ignitionEvent.js';
 import { recordFlightOverrides, type RecordedFlightOverride } from './flightOverrideSummary.js';
@@ -188,13 +189,21 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const didNotIgnite = (id: string, mm: MountMotor) => ignitionIds.size > 0 ? !ignitionIds.has(id)
     : noMotorsFired || knownUnlitIgnition(mm.ignition.event, !hasIgnitionSourceStage(tree, id));
   const firing = installed.filter(([id, mm]) => !didNotIgnite(id, mm));
-  const flightConfig = configName === undefined ? (assigned.length ? 'working settings' : 'none')
-    : configName || noteText(savedConfigLabel({ ...activeConfig!, name: null, motors: Object.fromEntries(firing),
-      unmatched: undefined, unmatchedRefs: undefined }, tree));
   const reportedId = firing.some(([id]) => id === primaryMountId) ? primaryMountId : firing[0]?.[0] ?? primaryMountId;
   const primary: MountMotor = installed.find(([id]) => id === reportedId)![1];
   const reportedDelay = delayResolution.mounts.find(m => m.mountId === reportedId)?.flownDelay;
-  const installedNames = boundedLoadoutMotorNames(installed.map(([, mm]) => motorLabelEntry(mm)));
+  const mountDelays = new Map(delayResolution.mounts.map(record => [record.mountId, record.flownDelay]));
+  const catalogue = labelCatalogue();
+  const purchasedEntries = installed.map(([id, mm]) => {
+    const delay = mountDelays.get(id);
+    return { ...motorLabelEntry(mm, catalogue), flownDelay: delay === 'plugged' ? Infinity : delay ?? NaN };
+  });
+  const installedNames = boundedLoadoutMotorNames(purchasedEntries, catalogue);
+  const purchaseNames = new Map(installed.map(([id], i) => {
+    const entry = purchasedEntries[i]!;
+    return [id, flownMotorLabel(entry, entry.flownDelay, catalogue)] as const;
+  }));
+  const motorDisplayName = purchaseNames.get(reportedId);
   const frozenMounts = installedNames ? installed.map(([id, mm], i) => ({
     mountId: id, mountName: mountNames[id]!, role: id === reportedId ? 'candidate' as const : 'kept' as const,
     motor: installedNames[i]!, count: mountMotorCount(tree, id),
@@ -204,7 +213,15 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   // (a chuteless booster above the high-power line must warn). The branch
   // naming rule, and the reason it is not simply the stage's name, lives
   // with the function in services/flightPipeline.ts.
-  const branchMotors = stageMotorInfo(tree, firing, stageList);
+  const named = ([id, mm]: readonly [string, MountMotor]) => {
+    const label = purchaseNames.get(id);
+    return [id, label === undefined ? mm : { ...mm, label }] as const;
+  };
+  const flownFiring = firing.map(named);
+  const branchMotors = stageMotorInfo(tree, flownFiring, stageList);
+  const flightConfig = configName === undefined ? (assigned.length ? 'working settings' : 'none')
+    : configName || noteText(savedConfigLabel({ ...activeConfig!, name: null, motors: Object.fromEntries(flownFiring),
+      unmatched: undefined, unmatchedRefs: undefined }, tree));
   // The configuration identity and override tuples were captured before flight.
   const run = buildSimRun({
     maxFlightTimeS: flownMaxFlightTimeS(launch),
@@ -212,7 +229,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     ...(input.units ? { units } : {}),
     advisoryLimits,
     advisoryTree: tree,
-    advisoryMotors: installed,
+    advisoryMotors: installed.map(named),
     ...(input.mountName ? { displayMountName: input.mountName, advisoryMountNames: mountNames } : {}),
     result: res,
     delayResolution, primaryMountId: reportedId,
@@ -225,6 +242,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     // configuration is active, nothing else can say (orkFlightData).
     refusedMountIds,
     info: built.info,
+    motorDisplayName,
     motor: { ...primary.spec, ejectionDelay: reportedDelay === 'plugged' ? Infinity : reportedDelay ?? flownDelay },
     meta: {
       ...primary.meta,
@@ -235,7 +253,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     rocketName: tree.name ?? 'Rocket',
     execMs,
     stageMotorInfo: branchMotors,
-    boosterMotors: firing
+    boosterMotors: flownFiring
       .filter(([id]) => id !== reportedId)
       .map(([id, mm]) => installedMotorLabel(mm.label, mountMotorCount(tree, id))),
     // Both stamps are permanent on the stored run, so both live in

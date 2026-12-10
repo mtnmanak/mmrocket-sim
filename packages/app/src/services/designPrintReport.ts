@@ -22,7 +22,7 @@ import { escapeXml } from './xmlUtil.js';
 import { printDocument } from './printDocument.js';
 import { couplerRingFitNote } from '../components/ringFit.js';
 import { noteText } from './noteField.js';
-import { completeFlightMotorCount, delayReportMotorNames, flownLoadoutText, missingLaunchLoadoutDelayText, motorCountScope, SAME_MOTOR_CONFIG_LABEL, unavailableBatchDelayText, unlitMountIds, validBatchMounts } from './batchLoadout.js';
+import { runMotorName, completeFlightMotorCount, delayReportMotorNames, flownLoadoutText, missingLaunchLoadoutDelayText, motorCountScope, SAME_MOTOR_CONFIG_LABEL, unavailableBatchDelayText, unlitMountIds, validBatchMounts } from './batchLoadout.js';
 import { formatDelayAverage, formatDelayBand, publishedDelayAverage, publishedDelayBand, PRINTED_AVERAGE_NOTE, PUBLISHED_DELAYS_URL } from './publishedDelays.js';
 
 export interface DesignPrintInput {
@@ -252,6 +252,6 @@ function flightCardHeader(run: SimRun): string {
   const named = (run.motorConfig ?? '').startsWith('mixed')
     && text(run.manufacturer).split('+').every(m => text(run.motor).includes(`${m} `));
   const motor = (run.batch !== true ? flownLoadoutText(run) : null)
-    ?? ([named ? '' : text(run.manufacturer), text(run.motor)].filter(Boolean).join(' ') || 'Unknown motor');
+    ?? ([named ? '' : text(run.manufacturer), text(runMotorName(run))].filter(Boolean).join(' ') || 'Unknown motor');
   return [text(run.rocket), motor, `flown ${formatRunWhenProse(run.when)}`].filter(Boolean).join(' — ');
 }

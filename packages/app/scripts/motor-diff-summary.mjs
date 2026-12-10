@@ -19,7 +19,7 @@
  *     flipped" and "the API changed shape and all 1,155 rows moved". It is not even a
  *     scale indicator.
  *
- * So this compares the 18 catalogue fields row by row and the curve bundle file by file,
+ * So this compares the projected catalogue fields row by row and the curve bundle file by file,
  * ignoring the two date stamps and the three derived counts, and renders the result as a
  * PR body a person can read in a minute.
  *
@@ -64,7 +64,7 @@ import { FIELDS } from './fetch-motor-db.mjs';
 import { diffCurveFiles } from './curve-file-diff.mjs';
 
 /**
- * The 18 fields the catalogue projects — FIELDS in fetch-motor-db.mjs, the WRITER and
+ * The fields the catalogue projects — FIELDS in fetch-motor-db.mjs, the WRITER and
  * therefore the authority, IMPORTED rather than copied. This file used to hold its own
  * copy because fetch-motor-db.mjs did its work at module top level and could not be
  * imported; since 2026-09-22 it runs only as an entry point, so the copy is gone. One

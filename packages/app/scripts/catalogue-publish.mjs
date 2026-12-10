@@ -212,6 +212,9 @@ export function planPublication({ motorsBytes, curvesBytes, previousManifest, pr
   if (!Object.values(curves.curves).every(files => files.every(hasSimFileIdentity))) {
     throw new Error('Invalid simulator-file metadata in curve bundle.');
   }
+  if (motors.motors.some(m => m.delayAdjustable !== undefined && typeof m.delayAdjustable !== 'boolean')) {
+    throw new Error('Invalid catalogue delayAdjustable. Expected a boolean when supplied.');
+  }
   const ids = new Set(motors.motors.map((m) => m.motorId));
   if (Object.keys(curves.curves).some((id) => !ids.has(id))) throw new Error('Pair mismatch: curve motor id absent from catalogue rows');
   const motorsHash = hash(motorsBytes), curvesHash = hash(curvesBytes);

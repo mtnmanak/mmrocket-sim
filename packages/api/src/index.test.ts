@@ -9,6 +9,8 @@ import {
   commentsOf, jsXmlParser, mountMotorCount, mountNamesOf, motorMounts, resolveFlightState, setXmlParser, simulateFile,
 } from '../../app/src/headless/index.js';
 import { boosterBranches } from '@online-openrocket/engine';
+import { flownMotorLabel } from '../../app/src/services/motorDb.js';
+import { motorLabelEntry } from '../../app/src/services/motorLabels.js';
 import { knownUnlitIgnition } from '../../app/src/services/ignitionEvent.js';
 import { hasIgnitionSourceStage } from '../../app/src/tree/treeModel.js';
 import {
@@ -34,7 +36,7 @@ interface FlightResponse {
   maxVelocityMs: number;
   maxMach: number;
   flightTimeS: number;
-  motors: { mount: string; manufacturer: string; designation: string; count: number; delayS: number | 'plugged' }[];
+  motors: { mount: string; manufacturer: string; designation: string; displayName: string; count: number; delayS: number | 'plugged' }[];
   warnings: { message: string }[];
   notes: { api: string[]; import: { text: string; group: { lines: { text: string }[] } }; padMass: unknown; flight: unknown[] };
   timing: { basis: string; parseMs: number; flyMs: number; totalMs: number };
@@ -533,6 +535,7 @@ function expectedMotors(node: Awaited<ReturnType<typeof simulateFile>>) {
   return node.flight.delayResolution.mounts.flatMap(m => {
     const motor = state.mountMotors[m.mountId];
     return !motor || (ignited.size > 0 ? !ignited.has(m.mountId) : knownUnlitIgnition(motor.ignition?.event, !hasIgnitionSourceStage(state.tree, m.mountId))) ? [] : [{ mount: m.mountName, designation: motor.spec.designation,
+      displayName: flownMotorLabel(motorLabelEntry(motor), m.flownDelay === 'plugged' ? Infinity : m.flownDelay) ?? motor.spec.designation,
       manufacturer: motor.meta.manufacturer ?? '', count: mountMotorCount(state.tree, m.mountId), delayS: m.flownDelay }];
   });
 }

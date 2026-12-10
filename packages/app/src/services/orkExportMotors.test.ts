@@ -777,7 +777,7 @@ it('motor label migration preserves .ork, .rkt and .CDX1 export bytes', () => {
   mm.meta.label = 'F67-9';
   const before = { [mount]: mm };
   const after = restoreMotorLabels(before);
-  expect(after[mount]!.label).toBe('F67C-9');
+  expect(after[mount]!.label).toBe('F67-9C');
   const oldMotor = toOrkMotor(mm, undefined, noLibrary);
   const newMotor = toOrkMotor(after[mount]!, undefined, noLibrary);
   expect(newMotor).toEqual(oldMotor);

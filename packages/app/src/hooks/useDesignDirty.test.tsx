@@ -417,8 +417,8 @@ describe('motor-label migration saved mark', () => {
     expect(h.current.dirty).toBe(false);
     expect(h.current.savedMark.current).toBe(designFingerprint(restored.state));
     expect(h.current.savedMark.current).not.toBe(session.savedMark);
-    if (where !== 'config') expect(restored.state.mountMotors['mmt']?.label).toBe('F67C-9');
-    if (where !== 'working') expect(restored.state.savedConfigs[0]?.motors['mmt']?.label).toBe('F67C-9');
+    if (where !== 'config') expect(restored.state.mountMotors['mmt']?.label).toBe('F67-9C');
+    if (where !== 'working') expect(restored.state.savedConfigs[0]?.motors['mmt']?.label).toBe('F67-9C');
     if (where === 'combined') {
       expect(restored.state.mountMotors['mmt']?.padMassKg).toBe(0.25);
       expect(restored.preRankRestore?.motors).toBe(before.mountMotors);
@@ -447,7 +447,7 @@ describe('motor-label migration saved mark', () => {
     const restored = designStateFromSession(session, { legacyMaxMotorLengthM: null });
     expect(restored.state.savedConfigs).toEqual([]);
     expect(restored.state.activeConfigId).toBeNull();
-    expect(restored.state.mountMotors['mmt']?.label).toBe('F67C-9');
+    expect(restored.state.mountMotors['mmt']?.label).toBe('F67-9C');
     const h = mount(restored.state, session, restored.preRankRestore, restored.preLengthRestore, restored.preConfigRestore);
     expect(h.current.dirty).toBe(false);
     expect(h.current.savedMark.current).toBe(designFingerprint(restored.state));

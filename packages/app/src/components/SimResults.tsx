@@ -1,5 +1,5 @@
 import { recordedConfiguration, runConfigurationHeading, runConfigurationLabel, runStatus } from '../services/runConfiguration.js';
-import { batchLoadoutText, candidateDelayText, flownLoadoutText, missingLaunchLoadoutDelayText, motorCountScope, reportedLaunchMotor, separatelyScopedMotorMetadata, unavailableBatchDelayText } from '../services/batchLoadout.js';
+import { batchLoadoutText, candidateDelayText, flownLoadoutText, missingLaunchLoadoutDelayText, motorCountScope, reportedLaunchMotor, runMotorName, separatelyScopedMotorMetadata, unavailableBatchDelayText } from '../services/batchLoadout.js';
 import { guideExitValueLabel } from '../services/guideExitValues.js';
 import type { DesignMatchKey } from '../services/simReport.js';
 import { deploymentRole, openingPolicy } from '../services/simReport.js';
@@ -525,16 +525,16 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
  * ("3× H128W + 3× H255-14A") names none of them and keeps its prefix.
  * @internal Exported for services/batchSweep.test.ts; no other module imports it.
  */
-export function historyMotorLabel(r: Pick<SimRun, 'manufacturer' | 'motor' | 'motorConfig' | 'batch' | 'batchMounts' | 'delayResolution' | 'completeMotorCount' | 'batchLoadoutUnavailable'>): string {
+export function historyMotorLabel(r: Pick<SimRun, 'manufacturer' | 'motor' | 'motorDisplayName' | 'motorConfig' | 'batch' | 'batchMounts' | 'delayResolution' | 'completeMotorCount' | 'batchLoadoutUnavailable'>): string {
   const frozen = flownLoadoutText(r);
   if (frozen) return frozen;
   // A run with no motor reads as the run label does (formatRunLabel): "Unknown
   // motor", with its maker when one is recorded (owner ruling 113-10(a)).
-  if (!runLabelText(r.motor)) {
+  const motor = runLabelText(runMotorName(r));
+  if (!motor) {
     const maker = runLabelText(r.manufacturer);
     return maker ? `Unknown motor (${maker})` : 'Unknown motor';
   }
-  const motor = r.motor ?? '';
   if (!r.manufacturer) return motor;
   const named = (r.motorConfig ?? '').startsWith('mixed')
     && r.manufacturer.split('+').every((m) => motor.includes(`${m} `));
@@ -616,7 +616,7 @@ export function SimHistory({
   if (runs.length === 0 && undo === null) return <div ref={emptyHistory} tabIndex={-1}
     role="region" aria-label="Saved simulations" className="sr-only">No saved simulations.</div>;
 
-  const runName = (r: SimRun) => [r.rocket, r.motor].filter(Boolean).join(' ');
+  const runName = (r: SimRun) => [r.rocket, runMotorName(r)].filter(Boolean).join(' ');
   const removeRun = (r: SimRun) => {
     const i = runs.findIndex((x) => x.id === r.id);
     setUndo({ run: r, beforeId: runs[i + 1]?.id ?? null });
@@ -831,7 +831,7 @@ export function SimHistory({
                           fire the row's own select. */}
                       {onShowCharts && !hasChartsFor?.(r) && canShowCharts?.(r) && (
                         <button className="file-btn" style={{ marginRight: 6, fontSize: 11, padding: '2px 6px' }}
-                          aria-label={`${reflyingId === r.id ? 'Re-flying charts for' : 'Show charts for'} ${[r.rocket, r.motor].filter(Boolean).join(' ')}`.trim()}
+                          aria-label={`${reflyingId === r.id ? 'Re-flying charts for' : 'Show charts for'} ${[r.rocket, runMotorName(r)].filter(Boolean).join(' ')}`.trim()}
                           disabled={reflyingId != null || flightRunning}
                           title="Re-fly the design at this run's conditions to draw its plots. Deterministic — the same flight, not a new one — and it does not add a row here."
                           onClick={(e) => {
@@ -851,7 +851,7 @@ export function SimHistory({
                           many of these and "Delete run" alone does not say
                           which. */}
                       <button className="fin-row-del" title="Delete run"
-                        aria-label={`Delete run ${[r.rocket, r.motor].filter(Boolean).join(' ')}`.trim()}
+                        aria-label={`Delete run ${[r.rocket, runMotorName(r)].filter(Boolean).join(' ')}`.trim()}
                         onClick={(e) => { e.stopPropagation(); removeRun(r); }}>✕</button>
                     </td>
                   </tr>

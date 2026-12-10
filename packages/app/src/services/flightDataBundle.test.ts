@@ -170,6 +170,14 @@ describe('flight-data bundle', () => {
     expect(JSON.parse(strFromU8(filesOf()['manifest.json']!)).siteLongitudeComparison).toBe('unknown');
   });
 
+  it('exports and documents the recorded purchase name beside the raw designation and delay', () => {
+    const x = input();
+    const files = filesOf({ ...x, run: { ...x.run, motor: 'F25W', motorDisplayName: 'F25-6W', motorDesignation: 'F25W', delayS: 6 } });
+    expect(JSON.parse(strFromU8(files['run.json']!))).toMatchObject({ motor: 'F25W', motorDisplayName: 'F25-6W', motorDesignation: 'F25W', delayS: 6 });
+    expect(strFromU8(files['run.csv']!)).toContain('F25-6W');
+    expect(strFromU8(files['manifest.json']!)).toContain('motorDisplayName');
+  });
+
   it('documents mixed JSON units and CSV column units without converting saved values', () => {
     const x = input();
     const selected = { ...run, motorDiameterMm: 18, execMs: 411.25, when: 1700000000123,
