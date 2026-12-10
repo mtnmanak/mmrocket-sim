@@ -251,29 +251,44 @@ it.each(["'", '"'])('checks equivalent %s-quoted workflow keys', quote => {
   expect(isolatedPinnedWorkflow(quoted(unpinned))).toBe(false);
 });
 
-/** Read the active block for each job, excluding comments and normalizing line endings. */
 const productionCheckout = '/.gitignore\n/package.json\n/package-lock.json\n/packages/api/wrangler.toml\n/scripts/is-main.mjs\n/scripts/stage-deploy-wrangler.mjs';
+const automaticEligibilityClauses = [
+  "github.event_name == 'workflow_run'",
+  "github.event.workflow_run.conclusion == 'success'",
+  "github.event.workflow_run.head_branch == 'main'",
+  'github.event.workflow_run.head_repository.full_name == github.repository',
+  "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')",
+  'github.event.workflow_run.head_sha == github.sha',
+];
+const automaticEligibility = automaticEligibilityClauses.join(' && ');
+const dispatchDelete = "inputs.action == 'delete'";
+const mainRef = "github.ref == 'refs/heads/main'";
+const deployAction = `((github.event_name == 'workflow_dispatch' && inputs.action == 'deploy') || (${automaticEligibility}))`;
+const deployFromMain = `${deployAction} && ${mainRef}`;
+const preflightPassed = "needs.preflight.result == 'success'";
+const productionConditions = {
+  build: deployFromMain,
+  test: deployFromMain,
+  preflight: `\${{ ${mainRef} && !cancelled() && (${dispatchDelete} || (${deployAction} && needs.build.result == 'success' && needs.test.result == 'success')) }}`,
+  deploy: `${deployFromMain} && ${preflightPassed}`,
+  // Delete skips build and test. The explicit status function bypasses the implicit success() on skipped ancestors.
+  delete: `\${{ !cancelled() && ${dispatchDelete} && ${mainRef} && ${preflightPassed} }}`,
+};
 
 function productionGuards(workflow: string): boolean {
   const source = normalizeKeys(workflow);
   const triggers = source.split(/^on:\s*$/m)[1]?.split(/^\S/m)[0] ?? '';
-  if ([...triggers.matchAll(/^ {2}([\w_]+):/gm)].map(m => m[1]).join(',') !== 'workflow_dispatch') return false;
-  return ['build', 'test', 'deploy', 'delete'].every(job => {
+  if ([...triggers.matchAll(/^ {2}([\w-]+):/gm)].map(m => m[1]).join(',') !== 'workflow_run,workflow_dispatch') return false;
+  const workflowRun = triggers.match(/^ {2}workflow_run:\n([\s\S]*?)(?=^ {2}\S)/m)?.[1]?.trimEnd();
+  if (workflowRun !== '    workflows: [Deploy]\n    types: [completed]\n    branches: [main]') return false;
+  return Object.entries(productionConditions).every(([job, expectedCondition]) => {
     const block = source.split(`\n  ${job}:`)[1]?.split(/\n {2}[a-z][\w-]*:/)[0] ?? '';
-    const gate = job === 'delete' ? 'delete' : 'deploy';
     const condition = block.match(/^ {4}if: (.*)$/m)?.[1];
-    const mainCondition = `inputs.action == '${gate}' && github.ref == 'refs/heads/main'`;
-    if (job === 'test' && /^ {4}uses:/m.test(block)) {
-      return !/^ {4}secrets:/m.test(block) && condition === mainCondition;
-    }
+    if (condition !== expectedCondition) return false;
+    if (job === 'test') return /^ {4}uses:/m.test(block) && !/^ {4}secrets:/m.test(block);
+    if (job === 'preflight') return true;
     const checkouts = block.split(/- uses: actions\/checkout@/).slice(1);
-    // The delete job's ancestors build and test are skipped on a delete dispatch, so it needs an explicit status
-    // function (`!cancelled()`) or GitHub's implicit success() skips it; the main-only clauses are unchanged.
-    const expectedCondition = job === 'build' ? mainCondition
-      : job === 'delete' ? `\${{ !cancelled() && ${mainCondition} && needs.preflight.result == 'success' }}`
-        : `${mainCondition} && needs.preflight.result == 'success'`;
-    return condition === expectedCondition
-      && (job === 'build' || /^ {4}environment: api-production$/m.test(block))
+    return (job === 'build' || /^ {4}environment: api-production$/m.test(block))
       && checkouts.length > 0 && checkouts.every(checkout => {
         const settings = checkout.split(/\n {6}- /)[0]!;
         if (!/^ {10}persist-credentials: false$/m.test(settings)) return false;
@@ -285,15 +300,16 @@ function productionGuards(workflow: string): boolean {
   });
 }
 
-it('pins main-only build/test/deploy/delete, the production environment and credential-free checkouts in the actual workflow', () => {
+it('pins main-only API job conditions, the production environment and credential-free checkouts in the actual workflow', () => {
   const workflow = readFileSync(new URL('../../../.github/workflows/api-deploy.yml', import.meta.url), 'utf8');
   expect(productionGuards(workflow)).toBe(true);
   const reusableDeploy = workflow.replace(/\n {2}deploy:[\s\S]*?(?=\n {2}delete:)/,
-    "\n  deploy:\n    if: inputs.action == 'deploy' && github.ref == 'refs/heads/main'\n    uses: ./.github/workflows/test-suites.yml\n");
+    `\n  deploy:\n    if: ${productionConditions.deploy}\n    uses: ./.github/workflows/test-suites.yml\n`);
   expect(reusableDeploy).not.toBe(workflow);
   expect(productionGuards(reusableDeploy)).toBe(false);
   for (const key of ['secrets:', '"secrets":', "'secrets' :", 'secrets :']) {
     const changed = workflow.replace('  test:', `  test:\n    ${key} inherit`);
+    expect(changed).not.toBe(workflow);
     expect(isolatedPinnedWorkflow(changed), key).toBe(false);
     expect(productionGuards(changed), key).toBe(false);
   }
@@ -301,17 +317,55 @@ it('pins main-only build/test/deploy/delete, the production environment and cred
     // Prove every occurrence is guarded without modifying the workflow file.
     let start = workflow.indexOf(token);
     while (start >= 0) {
-      expect(productionGuards(workflow.slice(0, start) + workflow.slice(start + token.length)), token).toBe(false);
+      const changed = workflow.slice(0, start) + workflow.slice(start + token.length);
+      expect(changed).not.toBe(workflow);
+      expect(productionGuards(changed), token).toBe(false);
       start = workflow.indexOf(token, start + token.length);
     }
   }
 });
 
-it('refuses missing, widened or cone-mode production checkouts', () => {
+it('pins the automatic trigger to completed Deploy runs on main alongside manual dispatch', () => {
   const workflow = readFileSync(new URL('../../../.github/workflows/api-deploy.yml', import.meta.url), 'utf8');
   for (const trigger of ['push', 'pull_request_target']) {
-    expect(productionGuards(workflow.replace('on:\n', `on:\n  ${trigger}:\n`))).toBe(false);
+    const changed = workflow.replace('on:\n', `on:\n  ${trigger}:\n`);
+    expect(changed).not.toBe(workflow);
+    expect(productionGuards(changed), trigger).toBe(false);
   }
+  for (const [from, to] of [
+    ['    workflows: [Deploy]\n', '    workflows: [API deploy]\n'],
+    ['    types: [completed]\n', ''],
+    ['    types: [completed]\n', '    types: [requested]\n'],
+    ['    branches: [main]\n', ''],
+    ['    branches: [main]\n', '    branches: [other]\n'],
+  ] as const) {
+    const changed = workflow.replace(from, to);
+    expect(changed).not.toBe(workflow);
+    expect(productionGuards(changed), `${from.trim()} -> ${to.trim()}`).toBe(false);
+  }
+});
+
+it('requires every automatic eligibility clause for each deploy job and rejects automatic deletes', () => {
+  const workflow = readFileSync(new URL('../../../.github/workflows/api-deploy.yml', import.meta.url), 'utf8');
+  for (const job of ['build', 'test', 'preflight', 'deploy'] as const) {
+    const startOfJob = workflow.indexOf(`\n  ${job}:`);
+    const condition = productionConditions[job];
+    for (const [index, clause] of automaticEligibilityClauses.entries()) {
+      const reduced = automaticEligibilityClauses.filter((_, i) => i !== index).join(' && ');
+      const changed = workflow.slice(0, startOfJob) + workflow.slice(startOfJob)
+        .replace(condition, condition.replace(automaticEligibility, reduced));
+      expect(changed).not.toBe(workflow);
+      expect(productionGuards(changed), `${job}: ${clause}`).toBe(false);
+    }
+  }
+  const changed = workflow.replace(productionConditions.delete,
+    productionConditions.delete.replace(dispatchDelete, `(${dispatchDelete} || ${automaticEligibility})`));
+  expect(changed).not.toBe(workflow);
+  expect(productionGuards(changed)).toBe(false);
+});
+
+it('refuses missing, widened or cone-mode production checkouts', () => {
+  const workflow = readFileSync(new URL('../../../.github/workflows/api-deploy.yml', import.meta.url), 'utf8');
   for (const job of ['deploy', 'delete']) {
     const at = workflow.indexOf(`\n  ${job}:`);
     const head = workflow.slice(0, at), tail = workflow.slice(at);
@@ -321,7 +375,9 @@ it('refuses missing, widened or cone-mode production checkouts', () => {
       ['            /packages/api/wrangler.toml', '            /packages/api/wrangler.toml\n            /packages/api/package.json'],
     ]) {
       expect(tail).toContain(from);
-      expect(productionGuards(head + tail.replace(from!, to!)), `${job}: ${to}`).toBe(false);
+      const changed = head + tail.replace(from!, to!);
+      expect(changed).not.toBe(workflow);
+      expect(productionGuards(changed), `${job}: ${to}`).toBe(false);
     }
   }
 });

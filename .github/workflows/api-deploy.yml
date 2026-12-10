@@ -1,9 +1,13 @@
 # Deploy the headless API Worker (packages/api; Worker name mmrsim-api) to Cloudflare Workers,
-# or delete it. RUN BY HAND ONLY ("Run workflow" in the Actions tab), and only from main.
+# or delete it. A successful app deploy on main starts this workflow automatically. The upload
+# waits for the owner's approval on api-production (required reviewer). A manual dispatch
+# ("Run workflow" in the Actions tab) from main also asks for approval. Delete is dispatch-only.
+# If main has advanced, approving a superseded run fails the tip check. Approve the newest
+# pending run and reject older ones.
 #
 # Go-live configuration: api.mmrsim.mountainmanrockets.com as a Workers Custom Domain.
 # The default and preview hosts are disabled. Configure the API_KEYS Worker secret before use;
-# absent keys or the rate-limit binding fail closed. This manual workflow does not provision keys.
+# absent keys or the rate-limit binding fail closed. This workflow does not provision keys.
 # Custom-domain token sufficiency must be checked by the owner before deployment: installed
 # Wrangler source identifies the account domain-record endpoints but not their token permissions.
 #
@@ -35,6 +39,10 @@
 name: API deploy
 
 on:
+  workflow_run:
+    workflows: [Deploy]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       action:
@@ -54,7 +62,7 @@ permissions:
 jobs:
   build:
     # "Run workflow" offers every branch; only main is ever built for upload.
-    if: inputs.action == 'deploy' && github.ref == 'refs/heads/main'
+    if: ((github.event_name == 'workflow_dispatch' && inputs.action == 'deploy') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_sha == github.sha)) && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04 # pinned with deploy.yml's jobs; move them together
     timeout-minutes: 15 # tests moved to the test job
     permissions:
@@ -102,7 +110,7 @@ jobs:
           retention-days: 3
 
   test:
-    if: inputs.action == 'deploy' && github.ref == 'refs/heads/main'
+    if: ((github.event_name == 'workflow_dispatch' && inputs.action == 'deploy') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_sha == github.sha)) && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/test-suites.yml
     permissions:
       contents: read
@@ -110,7 +118,7 @@ jobs:
   preflight:
     needs: [build, test]
     # Delete skips the bundling and suite jobs. Uploads wait for both to pass.
-    if: ${{ github.ref == 'refs/heads/main' && !cancelled() && (inputs.action == 'delete' || (needs.build.result == 'success' && needs.test.result == 'success')) }}
+    if: ${{ github.ref == 'refs/heads/main' && !cancelled() && (inputs.action == 'delete' || (((github.event_name == 'workflow_dispatch' && inputs.action == 'deploy') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_sha == github.sha)) && needs.build.result == 'success' && needs.test.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -126,7 +134,7 @@ jobs:
   # A failed-job rerun can reuse successful preflight. Both writers rerun their final tip check.
   deploy:
     needs: [build, test, preflight]
-    if: inputs.action == 'deploy' && github.ref == 'refs/heads/main' && needs.preflight.result == 'success'
+    if: ((github.event_name == 'workflow_dispatch' && inputs.action == 'deploy') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_sha == github.sha)) && github.ref == 'refs/heads/main' && needs.preflight.result == 'success'
     concurrency:
       group: api-deploy
       cancel-in-progress: false

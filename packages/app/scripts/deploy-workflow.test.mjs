@@ -377,12 +377,22 @@ const productionJobs = productionWrites.map(([workflow, job]) => ({
   workflow, job, writer: `${workflow === API_DEPLOY ? 'Worker' : 'Pages'} ${job}`,
 }));
 
+const apiAutomaticEligibility = [
+  "github.event_name == 'workflow_run'",
+  "github.event.workflow_run.conclusion == 'success'",
+  "github.event.workflow_run.head_branch == 'main'",
+  'github.event.workflow_run.head_repository.full_name == github.repository',
+  "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')",
+  'github.event.workflow_run.head_sha == github.sha',
+].join(' && ');
+const apiDeployAction = `((github.event_name == 'workflow_dispatch' && inputs.action == 'deploy') || (${apiAutomaticEligibility}))`;
+
 it.each(productionJobs)('lets $writer reuse successful preflight on retry', ({ workflow, job }) => {
   const preflight = path(workflow, 'jobs', 'preflight');
   const write = path(workflow, 'jobs', job);
   const api = workflow === API_DEPLOY;
   const expectedCondition = api
-    ? `inputs.action == '${job}' && github.ref == 'refs/heads/main'`
+    ? `${job === 'delete' ? "inputs.action == 'delete'" : apiDeployAction} && github.ref == 'refs/heads/main'`
     : "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'";
   expect(value(write, 'needs')).toBe(job === 'delete' ? 'preflight' : '[build, test, preflight]');
   // A delete dispatch skips build and test. The delete job's only dependency is preflight, but GitHub's implicit
@@ -395,7 +405,7 @@ it.each(productionJobs)('lets $writer reuse successful preflight on retry', ({ w
   expect(child(preflight, 'concurrency')).toBeNull();
   expect(value(preflight, 'needs')).toBe('[build, test]');
   expect(value(preflight, 'if')).toBe(api
-    ? "${{ github.ref == 'refs/heads/main' && !cancelled() && (inputs.action == 'delete' || (needs.build.result == 'success' && needs.test.result == 'success')) }}"
+    ? `\${{ github.ref == 'refs/heads/main' && !cancelled() && (inputs.action == 'delete' || (${apiDeployAction} && needs.build.result == 'success' && needs.test.result == 'success')) }}`
     : expectedCondition);
   expect(preflight.filter(isContent).join('\n')).not.toMatch(/\bsecrets\b|environment:|continue-on-error/);
   const [check] = steps(workflow, 'preflight');
@@ -410,8 +420,8 @@ it.each(productionJobs)('lets $writer reuse successful preflight on retry', ({ w
   ]);
 });
 
-// `queue:` is left out on purpose: api-deploy.yml runs only when the owner dispatches it, so branch CI cannot prove
-// GitHub accepts a key that no repository workflow has used before (W4A round 3; board row W4-r10).
+// The automatic API trigger follows a successful Deploy from main. Verification of a new `queue:` key in the
+// production writer would still require a main run (W4A round 3; board row W4-r10).
 it.each(productionJobs)('serialises $writer in its production group without cancelling', ({ workflow, job }) => {
   const concurrency = path(workflow, 'jobs', job, 'concurrency');
   expect(value(concurrency, 'group')).toBe(workflow === API_DEPLOY ? 'api-deploy' : 'deploy-online-open-rocket');
