@@ -22,7 +22,7 @@ import { LEGACY_PAD_MASS_KEY } from './hardwareMass.js';
 import type { Sequencer } from './latestWins.js';
 import { throwIfAborted } from './abortSignal.js';
 import { matchImportedMotor, resolveDbRow, withMountCount, type MotorMatchResult } from './motorMatch.js';
-import { ambiguousMotorManufacturer, getCatalogue, manufacturerMatches } from './motorDb.js';
+import { ambiguousMotorManufacturer, getCatalogue, manufacturerMatches, sameMotorManufacturer } from './motorDb.js';
 import {
   fmtStepS, type MeasuredFigures, type OrkFlightConfig, type OrkImportResult, type OrkMotorRef,
   type OrkTreeImportResult,
@@ -555,12 +555,16 @@ export function planImport(
         : ownEntry(ownEntry(resolved.configResults, cfg.id), nodeId);
       if (mm) {
         cfgMotors[nodeId] = mm;
-        // The identity gate needs a maker the file actually names. The old writer's
-        // `custom` sentinel (and an empty maker) names none: such a weighing is kept
-        // as in v0.231, where only a named other maker dropped it.
-        if (validPadMass && weighingMismatch === undefined && namedMotorManufacturer(ref.manufacturer) !== null
-          && adoptsRefPadMass({ ...ref, padMassKg }, mm) === undefined) {
-          const maker = mm.meta.manufacturer;
+        // The matcher has already settled the designation (spelling variants, a
+        // digest) and the case size (a missing dimension), so on Open the weighing
+        // asks one more question only: is this the maker (or EX motor) the file
+        // named? The old writer's `custom` sentinel and an empty maker name none:
+        // such a weighing is kept, as in v0.231.
+        const maker = mm.meta.manufacturer;
+        const otherMotor = ref.exMotorId !== undefined || mm.meta.exMotorId !== undefined
+          ? !ref.exMotorId?.trim() || ref.exMotorId !== mm.meta.exMotorId
+          : !!maker && !sameMotorManufacturer(ref.manufacturer, maker);
+        if (validPadMass && weighingMismatch === undefined && namedMotorManufacturer(ref.manufacturer) !== null && otherMotor) {
           const namedMaker = noteField(ref.manufacturer);
           // "Ambiguous maker" only when the maker is the one thing that fails the check.
           weighingMismatch = !ref.exMotorId && !mm.meta.exMotorId && maker && manufacturerMatches(ref.manufacturer, maker)

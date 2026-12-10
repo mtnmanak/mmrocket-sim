@@ -584,12 +584,15 @@ describe('planImport — one plan, applied and marked', () => {
     { designation: 'C6', maker: 'Estes', loadedMaker: 'Estes' },
     // The old writer's sentinel names no maker: kept, as in v0.231 (V232B r3 HIGH).
     { designation: 'C6', maker: 'custom', loadedMaker: 'Estes' },
+    // The matcher settles spelling and a missing size; the weighing gate asks only about the maker (closure HIGH).
+    { designation: 'C6', fileDesignation: 'C-6', maker: 'Estes', loadedMaker: 'Estes' },
+    { designation: 'C6', maker: 'Estes', loadedMaker: 'Estes', noDiameter: true },
     // An ambiguous maker that ALSO fails on size is a different motor, not an ambiguous name.
     { designation: 'I170S', maker: 'Kosdon by AeroTech', loadedMaker: 'KBA', lengthOffsetMm: 20,
       reason: 'because a different motor loaded for Kosdon by AeroTech I170S' },
-  ])('applies the weighing identity rule to a real $maker $designation match', async ({ designation, maker, loadedMaker, reason, lengthOffsetMm }) => {
+  ])('applies the weighing identity rule to a real $maker $designation match', async ({ designation, maker, loadedMaker, reason, lengthOffsetMm, fileDesignation, noDiameter }) => {
     const row = weighingRow(designation, loadedMaker);
-    const named = { ...ref(designation), manufacturer: maker, diameter: row.diameter / 1000,
+    const named = { ...ref(fileDesignation ?? designation), manufacturer: maker, diameter: noDiameter ? 0 : row.diameter / 1000,
       length: (row.length + (lengthOffsetMm ?? 0)) / 1000 };
     const motors = { mmt: named };
     const imported: ImportedDesign = { name: 'x', tree: podTree(), notes: [], motors,
