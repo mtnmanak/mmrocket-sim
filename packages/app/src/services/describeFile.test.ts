@@ -90,7 +90,7 @@ beforeEach(() => { fetchSpy.mockClear(); vi.stubGlobal('fetch', fetchSpy); });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); expect(fetchSpy).not.toHaveBeenCalled(); });
 
 describe('describeFile: dry statics on the shipped data, no flight', () => {
-  it.each([false, true])('changes only import text when the E15W RockSim every-delay default changes (staged=%s)', async staged => {
+  it.each([false, true])('keeps the v0.232 E15W RockSim every-delay default and its text on /describe (staged=%s)', async staged => {
     const body = (serial: number) => `<BodyTube><SerialNo>${serial}</SerialNo>
       <OD>40</OD><ID>38</ID><Len>300</Len><IsMotorMount>1</IsMotorMount></BodyTube>`;
     const engine = (serial: number, delay: number, code: string, maker: string) => `<EngineSet><EngineCode>${code}</EngineCode>
@@ -122,9 +122,9 @@ describe('describeFile: dry statics on the shipped data, no flight', () => {
       const oldLink = importOrk(await decodeShareFragment(previous.fragment));
       expect(oldLink.configs?.flatMap(c => Object.values(c.ignitions ?? {}))).toContainEqual({ event: 'ejectioncharge', delay: 0 });
     }
-    expect(current).toEqual({ ...previous, notes: { ...previous.notes,
-      import: { ...previous.notes.import, text: current.notes.import.text } } });
-    expect(current.notes.import.text).toContain('uses 7 s, the longest verified delay sold');
+    // /describe keeps v0.232's default (10 s) and must not claim the app uses 7 s (v0.233 claim check).
+    expect(current).toEqual(previous);
+    expect(current.notes.import.text).not.toContain('uses 7 s');
   });
   it('S8-b1 reports no dry CG or stability for a zero-mass design', async () => {
     const xml = referenceXml().replace('<stage>', '<stage><overridemass>0</overridemass>'

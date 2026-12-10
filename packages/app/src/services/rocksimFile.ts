@@ -313,7 +313,7 @@ function sentinelNotesFor(c: OrkFlightConfig, sentinelFor: (id: string) => RktDe
     const field = sentinel?.kind === 'plugged' ? pluggedFieldText(sentinel.field) : '';
     const revised = final?.meta.delayPolicyMotor ? revisedFixedDefault(final.meta.delayPolicyMotor) : undefined;
     const defaultSetting = legacyDefaults ? revised?.previousDelay : revised?.delay;
-    const defaultNote = final ? defaultSetting === delay ? revised?.note : undefined
+    const defaultNote = final ? !legacyDefaults && defaultSetting === delay ? revised?.note : undefined
       : sentinel?.kind !== 'plugged' ? sentinel?.defaultNote : undefined;
     const key = `${kind}|${ref.manufacturer}|${ref.designation}|${delay}|${source}|${field}|${defaultNote ?? ''}`;
     const seen = sentinelNotes.get(key);
@@ -3359,7 +3359,8 @@ export function rktEveryDelay(
   if (!m) return null;
   const revised = revisedFixedDefault(m);
   const dflt = (legacyDefault ? revised?.previousDelay : undefined) ?? defaultDelay(m);
-  const defaultNote = revised && (legacyDefault || revised.delay === dflt) ? revised.note : undefined;
+  // The legacy (v0.232) default keeps v0.232's text too: the revised-default note says the app flies the new one.
+  const defaultNote = revised && !legacyDefault && revised.delay === dflt ? revised.note : undefined;
   return dflt !== null ? { delay: dflt, ...(defaultNote ? { defaultNote } : {}) } : { delay: 0, autoDelay: true };
 }
 
