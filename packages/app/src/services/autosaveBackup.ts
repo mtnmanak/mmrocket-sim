@@ -11,6 +11,7 @@ import { stableJson } from './dirtyState.js';
 import { conditionsKeyOf, shortHash } from './simReport.js';
 import { syncActiveConfig } from './configSync.js';
 import { physicsKeyOf } from './designDerivation.js';
+import { DEFAULT_CONDITIONS, type LaunchConditions } from './launchConditions.js';
 
 type DelayInputs = Pick<SessionState, 'tree' | 'mountMotors' | 'savedConfigs' | 'measured' | 'activeConfigId' | 'launch' | 'detachedOverrides'>;
 
@@ -26,7 +27,9 @@ export function autoDelayHardwareKey(s: DelayInputs): string {
 /** Compare one resolved configuration while retaining the existing on-disk stamp. */
 export function autoDelayConfigKey(s: DelayInputs): string {
   const { name: _name, components, ...root } = s.tree;
-  return autoDelayKey(s, { ...root, components: physicsKeyOf(components) }, conditionsKeyOf(s.launch));
+  // A stored session may lack launch (restore falls back to the defaults the same way); never throw in autosave.
+  const launch = (s.launch as LaunchConditions | null | undefined) ?? DEFAULT_CONDITIONS;
+  return autoDelayKey(s, { ...root, components: physicsKeyOf(components) }, conditionsKeyOf(launch));
 }
 
 /** The restore-time negative-delay clamp's note code (ejectionDelay.ts). */
