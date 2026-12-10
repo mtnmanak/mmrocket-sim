@@ -625,6 +625,8 @@ describe('planImport — one plan, applied and marked', () => {
   it.each([
     { fileMaker: 'Enerjet', loadedMaker: 'Enerjet', kept: true },
     { fileMaker: 'Estes', loadedMaker: 'Enerjet', kept: false },
+    // A maker name in a script the catalogue normaliser drops entirely (closure re-check 2).
+    { fileMaker: '火箭社', loadedMaker: '火箭社', kept: true },
   ])('keeps a weighing on a local EX motor only for the file’s maker ($fileMaker -> $loadedMaker; closure re-check)', ({ fileMaker, loadedMaker, kept }) => {
     const named = { ...ref('F67'), manufacturer: fileMaker };
     const imported: ImportedDesign = { name: 'x', tree: podTree(), notes: [], motors: { mmt: named },
@@ -643,6 +645,28 @@ describe('planImport — one plan, applied and marked', () => {
     } else {
       expect(loaded.padMassKg).toBeUndefined();
       expect(plan.note.text).toContain('Re-weigh');
+    }
+  });
+
+  it.each([
+    { definitionMaker: 'Estes', libraryMaker: undefined, kept: false },
+    { definitionMaker: 'Enerjet', libraryMaker: 'Estes', kept: true },
+  ])('reads a local EX motor’s maker from its loaded definition first ($definitionMaker; library $libraryMaker)', ({ definitionMaker, libraryMaker, kept }) => {
+    const named = { ...ref('F67'), manufacturer: 'Enerjet' };
+    const imported: ImportedDesign = { name: 'x', tree: podTree(), notes: [], motors: { mmt: named },
+      configs: [config('A', { mmt: named }, { padMassKg: 1.5 })], chosenConfigId: 'A' };
+    const library = libraryMaker ? JSON.stringify([{ motorId: 'ex:local-1', designation: 'F67', realManufacturer: libraryMaker,
+      delays: '6', samples: [] }]) : null;
+    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'online-openrocket.ex-motors.v1' ? library : null });
+    const base = motor('F67', 'ex:local-1');
+    const ex: MountMotor = { ...base,
+      spec: { ...base.spec, exDefinition: { motorId: 'ex:local-1', designation: 'F67', realManufacturer: definitionMaker } } as MountMotor['spec'],
+      meta: { ...base.meta, manufacturer: 'EX', exMotorId: 'ex:local-1' } };
+    try {
+      const plan = planImport(imported, { working: { mmt: { motor: ex, note: '' } }, configs: {} }, { launch: LAUNCH, text: TEXT });
+      expect(plan.snapshot.mountMotors.mmt!.padMassKg).toBe(kept ? 1.5 : undefined);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 
