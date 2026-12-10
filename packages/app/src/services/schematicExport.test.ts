@@ -188,7 +188,8 @@ describe('dataHeaderLines — CP and margin, real kernel', () => {
     const line = header(info);
     expect(line).toContain('CP 32.356 mm from nose tip');
     expect(line).not.toContain('301.611');
-    expect(line).toContain('margin -7.47 cal');
+    expect(line).toContain('margin ⚠ -7.47 cal');
+    expect(line).toContain('under-stable');
   }, 30000);
 
   it('a three-fin rocket is unchanged — the two CPs are one', async () => {

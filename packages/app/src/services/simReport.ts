@@ -176,7 +176,6 @@ export type StabilityState = 'ok' | 'under' | 'short-ok' | 'over';
 
 /** App-side screening inputs carried with the kernel's unmodified figures. */
 export type DesignStaticInfo = StaticInfo & {
-  physicalAerodynamicLengthM?: number | null;
   stabilityFloorCal?: number;
   hasPossibleBaseDragModel?: boolean;
 };
@@ -240,18 +239,22 @@ export const shownStability = (
   info: Pick<StaticInfo, 'stabilityCalibers' | 'stabilityCalibersWorst'>,
 ): number => info.stabilityCalibersWorst ?? info.stabilityCalibers;
 
-export function stabilityState(cal: number | null | undefined, floorCal: number = SAFETY.minStaticMargin): StabilityState | null {
-  if (cal == null || !Number.isFinite(cal)) return null;
-  const floor = typeof floorCal === 'number' && floorCal > 0 && floorCal <= SAFETY.minStaticMargin
+export function normalizeStabilityFloor(floorCal: unknown): number {
+  return typeof floorCal === 'number' && floorCal > 0 && floorCal <= SAFETY.minStaticMargin
     ? floorCal : SAFETY.minStaticMargin;
+}
+
+export function stabilityState(cal: number | null | undefined, floorCal?: number): StabilityState | null {
+  if (cal == null || !Number.isFinite(cal)) return null;
+  const floor = normalizeStabilityFloor(floorCal);
   if (cal < floor) return 'under';
   if (cal < SAFETY.minStaticMargin) return 'short-ok';
   if (cal > SAFETY.maxStaticMargin) return 'over';
   return 'ok';
 }
 
-export function runStabilityState(run: Pick<SimRun, 'launchStaticMarginCal' | 'stabilityFloorCal'>): StabilityState | null {
-  return stabilityState(run.launchStaticMarginCal, run.stabilityFloorCal);
+export function runStabilityState(run: Pick<SimRun, 'launchStaticMarginCal' | 'stabilityFloorCal' | 'importedSummary'>): StabilityState | null {
+  return run.importedSummary ? null : stabilityState(run.launchStaticMarginCal, run.stabilityFloorCal);
 }
 
 export function isStabilityCaution(state: StabilityState | null): boolean {
@@ -260,6 +263,12 @@ export function isStabilityCaution(state: StabilityState | null): boolean {
 
 export function stabilityLength(info: Pick<StaticInfo, 'length'> & { lengthAerodynamic?: number }): number {
   return info.lengthAerodynamic && info.lengthAerodynamic > 0 ? info.lengthAerodynamic : info.length;
+}
+
+/** Kernel-modeled span, including a measured zero. Older payloads omit it. */
+export function aerodynamicLength(info: Pick<StaticInfo, 'length'> & { lengthAerodynamic?: number }): number | null {
+  const length = Number.isFinite(info.lengthAerodynamic) ? info.lengthAerodynamic! : info.length;
+  return Number.isFinite(length) && length >= 0 ? length : null;
 }
 
 /**
@@ -651,7 +660,10 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   safeLiftoffSpeed: boolean | null;
   safeThrustToWeight: boolean | null;
   safeDeployment: DeploymentVerdict;
+  /** True when there is no under- or over-stable warning, including short-rocket cautions. */
   staticMarginOk: boolean | null;
+  /** Explicit verdict in runs recorded after the short-rocket allowance was added. */
+  staticMarginState?: StabilityState | null;
   weathercockRisk: 'low' | 'moderate' | 'high' | null;
 
   /**
@@ -834,7 +846,12 @@ const LEGACY_PRESSURE_THRUST_EXPLANATION = 'published sea-level curve gains the 
  * fields that code always writes are always there. Saying so here is what
  * keeps the optional-on-disk fields from forcing a `!` on every fresh run.
  */
-export type FreshSimRun = SimRun & { deployments: DeploymentReport[]; physicsRevision: string; maxFlightTimeS: number };
+export type FreshSimRun = SimRun & {
+  deployments: DeploymentReport[];
+  physicsRevision: string;
+  maxFlightTimeS: number;
+  staticMarginState: StabilityState | null;
+};
 
 /**
  * The launch panel's time-step-caution cost reference when this session has
@@ -2548,7 +2565,12 @@ export function buildSimRun(input: {
     ? thrustToWeightAtRod >= SAFETY.minThrustToWeight : null;
   const missedRecoveryDeployment = missedRecovery.length ? true : undefined;
   const safeDeployment = deploymentVerdict({ deployments, branches, velocityAtDeployment, missedRecoveryDeployment });
-  const floorCal = info.stabilityFloorCal ?? SAFETY.minStaticMargin;
+  const marginSampleTime = sampleAt(series.time, iRodClear);
+  const separatedByMarginSample = marginSampleTime !== null && [result, ...boosterBranches(result)].some(
+    branch => branch.events.some(e => e.type === 'STAGE_SEPARATION' && e.time <= marginSampleTime),
+  );
+  // The pad stack's allowance no longer applies once any part of it separates.
+  const floorCal = separatedByMarginSample ? SAFETY.minStaticMargin : normalizeStabilityFloor(info.stabilityFloorCal);
   const marginState = stabilityState(launchStaticMarginCal, floorCal);
   const staticMarginOk = marginState === null ? null : marginState === 'ok' || marginState === 'short-ok';
   const hasMarginAdvisory = marginState === 'under' || isStabilityCaution(marginState);
@@ -2775,15 +2797,28 @@ export function buildSimRun(input: {
     say(`Landing ${landingText(landingRate!)}`, 'warning');
   }
   if (hasMarginAdvisory && launchStaticMarginCal !== null) {
-    const margin = `Static margin ${launchStaticMarginCal.toFixed(2)} cal`;
+    const boundary = marginState === 'under' ? floorCal
+      : marginState === 'short-ok' ? SAFETY.minStaticMargin : SAFETY.maxStaticMargin;
+    const digits = Number(launchStaticMarginCal.toFixed(2)) === Number(boundary.toFixed(2)) ? 3 : 2;
+    const shownMargin = launchStaticMarginCal.toFixed(digits);
+    const shownBoundary = boundary.toFixed(digits);
+    const sameRoundedValue = Number(shownMargin) === Number(shownBoundary);
+    const margin = `Static margin ${shownMargin} cal`;
     const baseDragNote = info.hasPossibleBaseDragModel ? ` Possible base-drag model. ${BASE_DRAG_MARGIN_NOTE}` : '';
     if (marginState === 'under') {
-      const floor = floorCal < SAFETY.minStaticMargin ? ` (below the ${floorCal.toFixed(2)} cal floor)` : '';
-      say(`${margin} — under-stable${floor}.${baseDragNote}`, 'warning');
+      const floor = floorCal < SAFETY.minStaticMargin ? ` (below the ${shownBoundary} cal floor)` : '';
+      const verdict = sameRoundedValue
+        ? `Static margin just below the ${shownBoundary} cal floor — under-stable`
+        : `${margin} — under-stable${floor}`;
+      say(`${verdict}.${baseDragNote}`, 'warning');
     } else if (marginState === 'short-ok') {
-      say(`${margin} — under 1 caliber and meets the ${floorCal.toFixed(2)} cal floor for a rocket this short (10 % of its length). Check its speed off the launch guide and the wind.${baseDragNote}`, 'caution');
+      const shownFloor = floorCal.toFixed(digits);
+      const floor = shownFloor === shownBoundary ? 'floor' : `${shownFloor} cal floor`;
+      const verdict = sameRoundedValue ? 'Static margin just under 1 caliber' : `${margin} — under 1 caliber`;
+      say(`${verdict} and meets the ${floor} for a rocket this short (10 % of its length). Check its speed off the launch guide and the wind.${baseDragNote}`, 'caution');
     } else {
-      say(`${margin} — over-stable (weathercocks readily).${baseDragNote}`, 'caution');
+      const verdict = sameRoundedValue ? 'Static margin just above 3 calibers' : margin;
+      say(`${verdict} — over-stable (weathercocks readily).${baseDragNote}`, 'caution');
     }
   }
   const chargeStages = input.advisoryTree ? kernelStageIdByNode(input.advisoryTree) : undefined;
@@ -2911,6 +2946,7 @@ export function buildSimRun(input: {
     safeThrustToWeight,
     safeDeployment,
     staticMarginOk,
+    staticMarginState: marginState,
     weathercockRisk,
     // Preserve an old artifact's absent warnings unless flight events themselves
     // establish an abort or an incomplete branch.

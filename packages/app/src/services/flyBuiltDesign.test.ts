@@ -23,7 +23,7 @@ import { planConfigSwitch, planImport, resolveImportMotors } from './importApply
 import { DEFAULT_CONDITIONS, flownMaxFlightTimeS, kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { loadCatalogueMotor } from './motorMatch.js';
 import { importOrk } from './orkFile.js';
-import { buildSimRun, type DesignMatchKey, type FreshSimRun } from './simReport.js';
+import { buildSimRun, runStabilityState, type DesignMatchKey, type FreshSimRun } from './simReport.js';
 import { comparable } from './simulate.testSupport.js';
 import { flyBuiltDesign, type BuiltLaunchInput } from './simulateDesign.js';
 import { statedWeightTextFor } from './unitText.js';
@@ -374,7 +374,10 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
   it.each<[string, number]>([['flown on the classic model', 0.4], ['upgraded by Auto past Mach 0.9', 1.2]])(
     'every field, %s', async (_what, mach) => {
       const input = recorded({ mach, aeroMode: 'auto' });
-      const { flight } = await flyBuiltDesign(input);
+      const verdict = { staticMarginState: 'short-ok', staticMarginOk: true } as const;
+      vi.mocked(buildSimRun).mockReturnValueOnce({ id: 'stub', ...verdict } as FreshSimRun);
+      const { flight, run } = await flyBuiltDesign(input);
+      expect(run).toMatchObject(verdict);
       expect(flight.usedSupersonic).toBe(mach > 0.9);
       expect(runArg()).toStrictEqual(expected(input, flight));
       // W3: sigma is report metadata; the kernel options remain pinned above.
@@ -623,6 +626,11 @@ async function bothWays(state: DesignState, aero: AeroState) {
   expect(comparable(out.run)).toStrictEqual(comparable(ref.run));
   expect(out.run.stabilityFloorCal).toBe(b.built.info.stabilityFloorCal);
   expect(ref.run.stabilityFloorCal).toBe(a.built.info.stabilityFloorCal);
+  for (const run of [out.run, ref.run]) {
+    const state = runStabilityState(run);
+    expect(run.staticMarginState).toBe(state);
+    expect(run.staticMarginOk).toBe(state === null ? null : state === 'ok' || state === 'short-ok');
+  }
   expect(out.run.exportContext).toMatchObject({ launch: state.launch, weather: null });
   // W3: both independently flown reports retain the launch's gust sigma.
   expect(out.run.windSigma).toBe(state.launch.windStdDev);

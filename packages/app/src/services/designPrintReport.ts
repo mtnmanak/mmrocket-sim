@@ -12,9 +12,9 @@ import { validDelayResolution } from './autoDelaySolver.js';
 import { guideExitValueSources } from './guideExitValues.js';
 import { formatWarning } from './simWarnings.js';
 import { loadoutBatch, recordedConfiguration, runConfigurationHeading } from './runConfiguration.js';
-import { dataHeaderLines, EXPORT_VARS } from './schematicExport.js';
+import { dataHeader, EXPORT_VARS } from './schematicExport.js';
 import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, describeRunChanges,
-  hasAerodynamicForce, hasLoadedCg, runLabelText, runStabilityState, shownStability, stabilityState,
+  runLabelText, runStabilityState,
   SHARED_RECOVERY_NAME, STORED_DEPLOYMENT_SPEED_LABEL,
   type DesignStaticInfo, type DeploymentReport, type SimRun, type StabilityUnit } from './simReport.js';
 import { stabilityReadout } from '../components/stabilityWording.js';
@@ -113,7 +113,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
     return `<tr><td>${e(row[0])}<br>${e(row[1])}<br>${e(row[2])}</td><td>${[e(row[4] || 'Unknown'), ...materials.map(e)].join('<br>')}</td>
 <td>${e([dimensions, ...finDimensions, ...ringDimensions].filter(Boolean).join('; ') || 'Unknown')}${ringCaution}</td><td>${e(row[7])}</td><td>${e(row[8] === '' ? 'Unknown' : row[8])}</td></tr>`;
   }).join('');
-  const header = dataHeaderLines({ name: tree.name ?? 'Rocket', info, units: u, stabilityUnit: input.stabilityUnit ?? 'cal', withMotors: input.withMotors,
+  const { lines: header, stability: designStability } = dataHeader({ name: tree.name ?? 'Rocket', info, units: u, stabilityUnit: input.stabilityUnit ?? 'cal', withMotors: input.withMotors,
     appVersion: input.appVersion, omittedFins: hasOversizedFinOutline(tree.components) });
   const failures = input.motorFailures ?? [];
   const omitted = (id: string) => `${mountName(nodes.find(n => n.id === id))} (${id})`;
@@ -122,10 +122,10 @@ export function designPrintHtml(input: DesignPrintInput): string {
     header[2] = `Dry mass ${val('mass', info.massEmpty)}; loaded mass for the complete assigned loadout: Unknown`;
     header[3] = 'CG, CP and stability for the complete assigned loadout: Unknown';
   }
-  const shortDesign = info && !failures.length && hasAerodynamicForce(info) && hasLoadedCg(info)
-    && stabilityState(shownStability(info), info.stabilityFloorCal) === 'short-ok';
   const headerLines = header.slice(1).map(p);
-  if (shortDesign) headerLines[2] = `<p class="caution">${e(header[3]!)}</p>`;
+  if (designStability && !failures.length) {
+    headerLines[designStability.index - 1] = `<p class="${designStability.tier}">${e(header[designStability.index]!)}</p>`;
+  }
   const body = [`<main class="report"><h1>${e(tree.name ?? 'Rocket')}</h1><h2>Current design</h2>`,
     ...headerLines,
     ...(failures.length ? [note(`The current build omits motors on ${failures.map(f => omitted(f.mountId)).join('; ')}. Its mass, CG and stability do not describe the complete assigned loadout. With all assigned motors, the rocket can have more mass and less stability margin.`, 'caution')] : []),

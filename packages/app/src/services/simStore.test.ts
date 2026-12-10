@@ -37,6 +37,35 @@ const mkRun = (id: string, over: Partial<SimRun> = {}): SimRun =>
     ...over,
   }) as SimRun;
 
+it('drops invalid stored floors and exports the measured margin state ahead of the legacy flag', () => {
+  const runs = [
+    ...[0, -0.5, 1.2, '0.67', null].map((floor, i) => mkRun(`bad-${i}`, {
+      launchStaticMarginCal: 0.85, stabilityFloorCal: floor as number, staticMarginOk: true, staticMarginState: 'short-ok',
+    })),
+    mkRun('over', { launchStaticMarginCal: 3.1, staticMarginOk: true }),
+    mkRun('ok', { launchStaticMarginCal: 1.5, staticMarginOk: false, stabilityFloorCal: 1 }),
+    mkRun('unknown', { launchStaticMarginCal: null, staticMarginOk: true }),
+    mkRun('imported', { importedSummary: true, launchStaticMarginCal: 0.85, stabilityFloorCal: 0.67, staticMarginOk: true }),
+    mkRun('stopped', { launchStaticMarginCal: 0.85, stabilityFloorCal: 0.67, staticMarginOk: true,
+      simWarnings: [{ key: 'INCOMPLETE_FLIGHT', message: 'Flight stopped.' }] }),
+  ];
+  clearRuns();
+  addRuns(runs);
+  const saved = loadRuns();
+  const take = (id: string) => saved.find(run => run.id === id)!;
+  for (let i = 0; i < 5; i++) {
+    expect(take(`bad-${i}`)).not.toHaveProperty('stabilityFloorCal');
+    expect(take(`bad-${i}`).staticMarginState).toBe('under');
+  }
+  expect(take('ok').stabilityFloorCal).toBe(1);
+  expect(take('stopped').stabilityFloorCal).toBe(0.67);
+  const inOrder = runs.map(run => take(run.id));
+  const table = runsToTable(inOrder);
+  const column = table.headers.indexOf('Static margin OK');
+  expect(table.rows.map(row => row[column])).toEqual(['NO', 'NO', 'NO', 'NO', 'NO', 'NO', 'yes', 'yes', '', 'caution']);
+  expect(runsToTable([runs[8]!]).rows[0]![column]).toBe('');
+});
+
 it.each(['SIM_ABORT', 'INCOMPLETE_FLIGHT'])('A25:6-2 exports measured failures after %s', key => {
   for (const passing of [false, true]) {
     const saved = mkRun('stopped', { safeLiftoffSpeed: passing, safeThrustToWeight: passing,

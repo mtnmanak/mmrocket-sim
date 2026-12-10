@@ -170,7 +170,7 @@ describe('V1 POST /describe in real workerd', () => {
   beforeAll(startWorkers);
   afterAll(async () => { await Promise.all([normal?.dispose(), trapped?.dispose()]); });
 
-  it.each(['finned', 'virtual cone', 'no fins', 'zero length'] as const)('describes physical length and floor with %s', async shape => {
+  it.each(['finned', 'virtual cone', 'no fins', 'zero length'] as const)('describes modeled aerodynamic length and floor with %s', async shape => {
     const finned = shape === 'finned' || shape === 'virtual cone';
     const fins = finned ? `<subcomponents><trapezoidfinset>
       <fincount>3</fincount><rootchord>0.08</rootchord><tipchord>0.04</tipchord>
@@ -179,16 +179,18 @@ describe('V1 POST /describe in real workerd', () => {
     const cone = shape === 'virtual cone' ? `<transition><name>Base drag cone</name>
       <length>0.1</length><foreradius>0.00001</foreradius><aftradius>0.025</aftradius>
       <overridemass>0</overridemass></transition>` : '';
-    const airframe = shape === 'zero length' ? '<bodytube><length>0</length><radius>0.025</radius></bodytube>' : `
+    const airframe = shape === 'zero length' ? `<bodytube><length>0</length><radius>0.025</radius>
+      <subcomponents><innertube><length>0.3</length><outerradius>0.0095</outerradius></innertube></subcomponents>
+      </bodytube>` : `
       <nosecone><length>0.08</length><shape>ogive</shape><aftradius>0.025</aftradius></nosecone>
       <bodytube><length>0.17</length><radius>0.025</radius><thickness>0.002</thickness>${fins}</bodytube>${cone}`;
     const body = orkOf(`<openrocket version="1.10"><rocket><name>Short fixture</name>
       <subcomponents><stage><subcomponents>${airframe}</subcomponents></stage></subcomponents></rocket></openrocket>`);
     const { analysis } = await described(normal!, 'short.ork', body);
     const { aerodynamicLengthM, minStabilityCalibers, referenceDiameterM } = analysis;
-    close(aerodynamicLengthM, shape === 'zero length' ? 0 : 0.25);
-    close(minStabilityCalibers, finned ? 0.1 * aerodynamicLengthM! / referenceDiameterM : 1);
-    if (shape === 'virtual cone') expect(analysis.lengthM).toBeGreaterThan(aerodynamicLengthM!);
+    close(aerodynamicLengthM, shape === 'zero length' ? 0 : shape === 'virtual cone' ? 0.35 : 0.25);
+    close(minStabilityCalibers, shape === 'finned' ? 0.1 * aerodynamicLengthM! / referenceDiameterM : 1);
+    if (shape === 'zero length') expect(analysis.lengthM).toBeGreaterThan(0);
     if (shape === 'no fins') expect(analysis.cpM).not.toBeNull();
   });
 

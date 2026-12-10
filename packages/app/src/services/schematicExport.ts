@@ -31,8 +31,13 @@ export interface ExportData {
 
 /** RockSim-style header block: the numbers a cert reviewer wants on the page. */
 export function dataHeaderLines(d: ExportData): string[] {
+  return dataHeader(d).lines;
+}
+
+export function dataHeader(d: ExportData) {
   const u = d.units;
   const lines: string[] = [d.name];
+  let stability: { index: number; tier: 'danger' | 'caution' } | null = null;
   const incomplete = !!(d.omittedMotors?.length || d.unresolvedMotors?.length);
   if (incomplete) {
     lines.push('Complete-loadout mass, CG and stability unavailable: some motors were refused or remain unresolved.');
@@ -67,7 +72,10 @@ export function dataHeaderLines(d: ExportData): string[] {
         // A printed template carries both margin units.
         const margin = cp ? formatStability(i, d.stabilityUnit ?? 'both') : '';
         const state = cp ? stabilityState(shownStability(i), i.stabilityFloorCal) : null;
-        lines.push(cp ? `${cg}, ${cp}, margin ${state === 'short-ok' ? stabilityReadout(state, margin) : margin}`
+        if (state === 'under' || state === 'short-ok') {
+          stability = { index: lines.length, tier: state === 'under' ? 'danger' : 'caution' };
+        }
+        lines.push(cp ? `${cg}, ${cp}, margin ${state === 'under' || state === 'short-ok' ? stabilityReadout(state, margin) : margin}`
           : `${cg} from nose tip, no CP or margin — no lift yet`);
       } else {
         lines.push(`${cp ?? 'no CP — no lift yet'}, CG and margin unavailable`);
@@ -76,8 +84,10 @@ export function dataHeaderLines(d: ExportData): string[] {
   }
   if (d.omittedFins) lines.push(FIN_DRAWING_OMISSION_NOTE);
   lines.push(`MMRocket Sim v${d.appVersion} — ${new Date().toISOString().slice(0, 10)}`);
-  return lines;
+  return { lines, stability };
 }
+
+const UNDER_STABLE_INK = '#ad2436'; // brand light --mmr-danger
 
 /** Light-theme values for the CSS variables the schematic markup uses, and
  *  ONLY those (schematicExport.test holds the list to the markup both ways):
@@ -111,7 +121,7 @@ export const EXPORT_VARS: [string, string][] = [
   ['var(--on-accent)', '#ffffff'], // --mmr-btn-primary-text
   ['var(--status-good)', '#226b47'], // --mmr-success
   ['var(--status-warn)', '#855300'], // --mmr-warning
-  ['var(--status-serious)', '#ad2436'], // --mmr-danger
+  ['var(--status-serious)', UNDER_STABLE_INK],
 ];
 
 /**
@@ -165,20 +175,21 @@ export function schematicSvg(
   const fs = Math.max(11, Math.round(viewW * 0.016));
   const lineH = Math.round(fs * 1.45);
   const left = Math.round(fs * 0.8);
-  const lines = dataHeaderLines(d);
+  const { lines, stability } = dataHeader(d);
   if (clone.querySelector('[data-wall]')) lines.push('Schematic cutaway: wall bands show thickness');
   const labels = lines.flatMap((line, i) => {
     const title = i === 0;
     const size = title ? Math.round(fs * 1.25) : fs;
-    return wrapSvgLabel(line, viewW - 2 * left, size).map(text => ({ text, size, title }));
+    const danger = stability?.index === i && stability.tier === 'danger';
+    return wrapSvgLabel(line, viewW - 2 * left, size).map(text => ({ text, size, title, danger }));
   });
   const headerH = lineH * (labels.length + 1);
   const totalH = viewH + headerH;
 
   const mm = (px: number) => (px / pxPerM) * 1000;
-  const header = labels.map(({ text, size, title }, i) =>
+  const header = labels.map(({ text, size, title, danger }, i) =>
     `<text x="${left}" y="${lineH * (i + 1)}" font-size="${size}"`
-    + `${title ? ' font-weight="bold"' : ''}>${escapeXml(text)}</text>`).join('\n');
+    + `${title ? ' font-weight="bold"' : ''}${danger ? ` fill="${UNDER_STABLE_INK}"` : ''}>${escapeXml(text)}</text>`).join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${viewW} ${totalH}"
@@ -278,7 +289,7 @@ export function snapshotWithHeader(glCanvas: HTMLCanvasElement, d: ExportData, f
   const w = glCanvas.width;
   const fs = Math.max(12, Math.round(w * 0.016));
   const lineH = Math.round(fs * 1.45);
-  const lines = dataHeaderLines(d);
+  const { lines, stability } = dataHeader(d);
 
   const canvas = document.createElement('canvas');
   canvas.width = w;
@@ -294,14 +305,15 @@ export function snapshotWithHeader(glCanvas: HTMLCanvasElement, d: ExportData, f
   const wrapped = lines.flatMap((text, i) => {
     const font = `${i === 0 ? 'bold ' : ''}${i === 0 ? Math.round(fs * 1.25) : fs}px Arial, Helvetica, sans-serif`;
     c.font = font;
-    return wrapCanvasLine(text, c, textWidth).map(line => ({ line, font }));
+    const danger = stability?.index === i && stability.tier === 'danger';
+    return wrapCanvasLine(text, c, textWidth).map(line => ({ line, font, danger }));
   });
   const headerH = lineH * (wrapped.length + 1);
   if (canvas.height !== headerH + glCanvas.height) canvas.height = headerH + glCanvas.height;
   c.fillStyle = '#ffffff';
   c.fillRect(0, 0, canvas.width, canvas.height);
-  c.fillStyle = '#03254f'; // brand light --mmr-text, as the SVG header
-  wrapped.forEach(({ line, font }, i) => {
+  wrapped.forEach(({ line, font, danger }, i) => {
+    c.fillStyle = danger ? UNDER_STABLE_INK : '#03254f'; // brand light --mmr-text
     c.font = font;
     c.fillText(line, x, lineH * (i + 1), textWidth);
   });

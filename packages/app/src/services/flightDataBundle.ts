@@ -2,7 +2,7 @@ import { strToU8, zipSync } from 'fflate';
 import type { FlightResult } from '@online-openrocket/engine';
 import { APP_VERSION } from '../version.js';
 import { exportOrk, type OrkTreeExportInput } from './orkFile.js';
-import type { SimRun } from './simReport.js';
+import { runStabilityState, type SimRun } from './simReport.js';
 import { runsToCsv } from './simStore.js';
 import { flightDataCsv } from './flightDataCsv.js';
 import { CSV_BOM, stampedName } from './fileName.js';
@@ -99,7 +99,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
   const files: Record<string, Uint8Array> = {};
   const json = (path: string, value: unknown) => { files[path] = strToU8(JSON.stringify(value, (_key, v: unknown) => v === Infinity ? 'Infinity' : v, 2) + '\n'); };
   files['design.ork'] = strToU8(xml);
-  const run = clean(input.run);
+  const run = clean({ ...input.run, staticMarginState: runStabilityState(input.run) });
   json('run.json', run);
   files['run.csv'] = strToU8(CSV_BOM + runsToCsv([run]));
   json('launch-and-weather.json', clean(context));
@@ -122,6 +122,10 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
     runSource: input.run.importedSummary ? 'imported summary' : 'saved simulation',
     series: result ? 'available in memory; may be sampled' : 'not available',
     launchAndWeather: context ? 'recorded with selected run' : 'not recorded',
+    runStability: {
+      staticMarginState: 'Guide-exit stability verdict. Values are ok, short-ok (short-rocket caution), under, over, or null (unavailable).',
+      staticMarginOk: 'Legacy check. True for ok or short-ok, false for under or over, and null when the check is unavailable.',
+    },
     coordinatesIncluded: includeCoordinates,
     units: 'JSON retains the existing schemas and mixed units documented in jsonUnits; no values are converted. CSV headers govern each column, including coordinate degrees and dimensionless columns. run.csv retains the existing fixed ft/mph/G/g flight-day columns and SI detail columns.',
     jsonUnits: {

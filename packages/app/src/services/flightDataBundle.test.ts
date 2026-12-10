@@ -173,7 +173,7 @@ describe('flight-data bundle', () => {
   it('documents mixed JSON units and CSV column units without converting saved values', () => {
     const x = input();
     const selected = { ...run, motorDiameterMm: 18, execMs: 411.25, when: 1700000000123,
-      launchStaticMarginCal: 1.5, launchStaticMarginPct: 12, stabilityFloorCal: 0.67, maxMach: 0.2,
+      launchStaticMarginCal: 0.85, launchStaticMarginPct: 12, stabilityFloorCal: 0.67, staticMarginOk: true, maxMach: 0.2,
       delayResolution: { policy: 'carrier-ballistic-v1' as const, mounts: [{ mountId: 'mount', mountName: 'Motor mount',
         motorIdentity: 'Estes C6', mode: 'manual' as const, flownDelay: 5, rawOptimum: null, recommendedDelay: null,
         burnoutTime: null, apogeeTime: null, branchId: null, branchName: null, status: 'fixed' as const }], probes: 0, elapsedMs: 25.5 },
@@ -191,8 +191,11 @@ describe('flight-data bundle', () => {
     expect(manifest.jsonUnits.suffixes).toMatchObject({ Mm: 'mm', Deg: 'degrees', Pct: '%', Cal: 'calibers (body diameters)' });
     expect(manifest.units).toContain('CSV headers govern each column');
     expect(manifest.units).toContain('coordinate degrees');
+    expect(manifest.runStability.staticMarginState).toContain('short-ok (short-rocket caution)');
+    expect(manifest.runStability.staticMarginOk).toContain('True for ok or short-ok');
     expect(JSON.parse(strFromU8(files['run.json']!))).toMatchObject({ motorDiameterMm: 18, execMs: 411.25,
-      when: 1700000000123, launchStaticMarginCal: 1.5, launchStaticMarginPct: 12, stabilityFloorCal: 0.67, maxMach: 0.2,
+      when: 1700000000123, launchStaticMarginCal: 0.85, launchStaticMarginPct: 12, stabilityFloorCal: 0.67,
+      staticMarginState: 'short-ok', staticMarginOk: true, maxMach: 0.2,
       delayResolution: { elapsedMs: 25.5 } });
     expect(manifest.runTimeUnixMs).toBe(1700000000123);
     expect(JSON.parse(strFromU8(files['launch-and-weather.json']!)).launch).toMatchObject({ temperatureC: 12, pressureHPa: 1000 });

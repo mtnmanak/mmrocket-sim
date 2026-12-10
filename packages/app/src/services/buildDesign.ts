@@ -3,14 +3,14 @@ import {
 } from '@online-openrocket/engine';
 import type { UnitSelection } from '../prefs/units.js';
 import type { MountMotor } from '../model/design.js';
-import { railInterferenceWarnings, wakeShadowWarnings } from '../tree/mountAngle.js';
+import { hasAerodynamicFinArea, railInterferenceWarnings, wakeShadowWarnings } from '../tree/mountAngle.js';
 import { prepareBuildFailure, oversizedFinProblems } from '../tree/sanitize.js';
 import { engineTree, flownRecoveryDevices, type FlownRecoveryDevice } from '../tree/treeModel.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { writeMountMotor, type FlightHandle } from './flightRunner.js';
 import { flownSpec, hardwareMass, LEGACY_PAD_MASS_KEY, type HardwareMassResult } from './hardwareMass.js';
 import { baseDragCandidates, baseDragImportNotes } from './baseDragImportNotes.js';
-import { hasAerodynamicForce, stabilityFloorCal, stabilityLength, type DesignStaticInfo } from './simReport.js';
+import { aerodynamicLength, hasAerodynamicForce, SAFETY, stabilityFloorCal, type DesignStaticInfo } from './simReport.js';
 import { motorFitWarnings } from './motorFitWarnings.js';
 
 /**
@@ -48,8 +48,6 @@ export interface HandleFactory<R extends BuildHandle> {
   reset(): void;
   /** Build a handle from an ENGINE tree (`treeModel.engineTree`'s output). */
   build(engine: RocketTree): R;
-  /** Measure the aerodynamic span of a physical airframe on a temporary handle. */
-  measureLength?(engine: RocketTree): number;
   /** The user's length unit, which the kernel's airframe-step warnings round in (`setEngineLengthUnit`). */
   setLengthUnit?(symbol: string): void;
 }
@@ -58,11 +56,6 @@ export interface HandleFactory<R extends BuildHandle> {
 export const KERNEL_HANDLES: HandleFactory<OrkRocket> = {
   reset: resetEngine,
   build: (engine) => OrkRocket.buildTree(engine),
-  measureLength: (engine) => {
-    const probe = OrkRocket.buildTree(engine);
-    try { return stabilityLength(probe.staticInfo()); }
-    finally { probe.release(); }
-  },
   setLengthUnit: setEngineLengthUnit,
 };
 
@@ -117,24 +110,8 @@ export function buildDesign<R extends BuildHandle>(
   return buildWithRefusals(input, handles, new Map(), deferDisplay);
 }
 
-function hasFinSet(nodes: readonly ComponentNode[]): boolean {
-  return nodes.some(node => node.type.endsWith('finset') || hasFinSet(node.children ?? []));
-}
-
-function withoutBaseDragModels(tree: RocketTree, excluded: ReadonlySet<ComponentNode>): RocketTree {
-  const keep = (nodes: ComponentNode[]): ComponentNode[] => nodes
-    .filter(node => !excluded.has(node))
-    .map(node => node.children ? { ...node, children: keep(node.children) } : node);
-  return { ...tree, components: keep(tree.components) };
-}
-
-function measurePhysicalLength<R extends BuildHandle>(handles: HandleFactory<R>, tree: RocketTree): number | null {
-  try {
-    return handles.measureLength?.(engineTree(tree)) ?? null;
-  } catch {
-    // A failed auxiliary build cannot justify a reduced floor.
-    return null;
-  }
+function hasRealFins(nodes: readonly ComponentNode[], parent?: ComponentNode): boolean {
+  return nodes.some(node => hasAerodynamicFinArea(node, parent) || hasRealFins(node.children ?? [], node));
 }
 
 function buildWithRefusals<R extends BuildHandle>(
@@ -270,18 +247,13 @@ function buildWithRefusals<R extends BuildHandle>(
     // Re-evaluate the live tree for opened, restored and edited designs alike.
     const baseDrag = baseDragCandidates(tree);
     const baseDragWarnings = baseDragImportNotes(tree, baseDrag);
-    const physicalTree = baseDrag.length
-      ? withoutBaseDragModels(tree, new Set(baseDrag.map(candidate => candidate.node))) : tree;
-    // The kernel measures the full aerodynamic span. Removing each cone's
-    // nominal length from that span would double-count overlapping branches.
-    const measuredLength = physicalTree === tree ? stabilityLength(info) : measurePhysicalLength(handles, physicalTree);
-    const physicalAerodynamicLengthM = measuredLength !== null && Number.isFinite(measuredLength) && measuredLength >= 0
-      ? measuredLength : null;
+    const hasPossibleBaseDragModel = baseDrag.length > 0;
     const screenedInfo: DesignStaticInfo = Object.assign(info, {
-      physicalAerodynamicLengthM,
-      stabilityFloorCal: stabilityFloorCal(physicalAerodynamicLengthM, info.refDiameter,
-        hasFinSet(physicalTree.components), hasAerodynamicForce(info)),
-      hasPossibleBaseDragModel: baseDrag.length > 0,
+      // A flagged part can inflate the modeled margin, so it cannot earn an allowance.
+      stabilityFloorCal: hasPossibleBaseDragModel ? SAFETY.minStaticMargin
+        : stabilityFloorCal(aerodynamicLength(info), info.refDiameter,
+          hasRealFins(tree.components), hasAerodynamicForce(info)),
+      hasPossibleBaseDragModel,
     });
     const appWarningsFor = (units?: UnitSelection) => [
       ...railInterferenceWarnings(tree, units),

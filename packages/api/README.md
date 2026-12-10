@@ -165,8 +165,8 @@ Success includes `Cache-Control: private, max-age=3600` and `Vary: Authorization
     mach: 0.3,
     angleOfAttackRad: 0,
     lengthM: number,
-    aerodynamicLengthM: number | null,      // physical aerodynamic span excluding flagged virtual base-drag parts
-    minStabilityCalibers: number,           // warning floor for the static stability screen
+    aerodynamicLengthM: number | null,      // modeled kernel aerodynamic span (lengthM if unavailable)
+    minStabilityCalibers: number,           // static stability warning floor, 1 for flagged base-drag designs
     referenceDiameterM: number,             // the kernel's aerodynamic reference diameter
     dryMassKg: number,
     dryCgM: number | null,                  // unavailable when dry mass is zero

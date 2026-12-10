@@ -1128,7 +1128,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // simReport.test compares the stored wording with a fresh report.
     // STAB1 adds a length-aware floor. simReport.test covers invalid lengths
     // and the exact floor, one-caliber and three-caliber boundaries.
-    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 4,
+    // Round 2 covers the separation sample boundary and the precision of
+    // the warning and caution copy in simReport.test and buildDesign.test.
+    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 8,
     // W2E S7c-3: remove the receipt-only approximate-equality check. The floor
     // now uses the same strict comparison as the kernel path. laneJ5 verifies
     // the selected site's snapshot, kernel settings and both host receipts.
@@ -1182,6 +1184,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // cover those paths without changing any measured safety threshold.
     'services/finTemplate.ts': reviewedCensus.app['services/finTemplate.ts'] + 1,
     'services/flightDataCsv.ts': reviewedCensus.app['services/flightDataCsv.ts'] + 1,
+    // STAB1 round 2 documents the saved stability verdict and legacy flag.
+    // flightDataBundle.test covers the manifest and run.json fields.
+    'services/flightDataBundle.ts': reviewedCensus.app['services/flightDataBundle.ts'] + 2,
     // W2D r5: the EX re-import gate compares flown endpoints with noticeEqual.
     // The receipt tests cover equal, near-equal, shorter and longer endpoints.
     // W4L classifies negative nozzle exits, checks numeric-name header dimensions
@@ -1189,7 +1194,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/exMotors.ts': reviewedCensus.app['services/exMotors.ts'] + 1,
     'services/importMotorFiles.ts': reviewedCensus.app['services/importMotorFiles.ts'],
     // S8-b1 replaces a header concatenation with a shared mass-availability check.
-    'services/schematicExport.ts': reviewedCensus.app['services/schematicExport.ts'] - 1,
+    // STAB1 round 2 applies the shared verdict to header text and warning ink.
+    // schematicExport.test and TreeSchematic.test cover the word, glyph and color.
+    'services/schematicExport.ts': reviewedCensus.app['services/schematicExport.ts'] + 2,
     // W3I S4b-2 discloses drawing omission at the existing outline point limit.
     // The side and aft regressions cover retained oversized outlines. Flight
     // validation keeps its existing point limit and refusal.

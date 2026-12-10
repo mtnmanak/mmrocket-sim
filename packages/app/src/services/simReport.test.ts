@@ -3,7 +3,7 @@ import { delayMountsOf, solveAutoDelays } from './autoDelaySolver.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, FlightResult, FlightSeries, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import {
-  launchGuideExplanation, buildSimRun, commentLevelsAlign, commentsOf, conditionsKeyOf, extractLandingDrift, extractMaxRollRate,
+  aerodynamicLength, launchGuideExplanation, buildSimRun, commentLevelsAlign, commentsOf, conditionsKeyOf, extractLandingDrift, extractMaxRollRate,
   formatRunLabel, formatStability, openingVerdict, deploymentVerdict, deploymentRole, openingPolicy,
   recommendDelay, PHYSICS_REVISION,
   AERO_MODEL_CHANGED, changedSinceRun, formatRunWhen, formatRunWhenProse, listAnd,
@@ -546,6 +546,11 @@ describe('short-rocket stability screen', () => {
     expect(stabilityFloorCal(null, 0.05, true, true)).toBe(1);
   });
 
+  it('preserves the modeled zero aerodynamic span for describe and the floor', () => {
+    expect(aerodynamicLength({ lengthAerodynamic: 0, length: 0.35 })).toBe(0);
+    expect(aerodynamicLength({ length: 0.35 })).toBe(0.35);
+  });
+
   it('screens four states with inclusive floor, 1-cal and 3-cal boundaries', () => {
     expect([0.66, 0.67, 0.99, 1, 3, 3.01].map(cal => stabilityState(cal, 0.67)))
       .toEqual(['under', 'short-ok', 'short-ok', 'ok', 'ok', 'over']);
@@ -670,17 +675,18 @@ function fakeResult(): FlightResult {
 
 describe('short-rocket launch report and CSV', () => {
   it.each([
-    [0.66, 'warning', 'under-stable (below the 0.67 cal floor)', false, 'NO'],
-    [0.67, 'caution', 'meets the 0.67 cal floor', true, 'caution'],
-    [0.85, 'caution', 'Check its speed off the launch guide and the wind.', true, 'caution'],
-    [1.01, null, '', true, 'yes'],
-    [3.01, 'caution', 'over-stable (weathercocks readily)', false, 'NO'],
-  ] as const)('reports a %s cal guide-exit sample with the appropriate tier', (cal, level, wording, ok, csv) => {
+    [0.66, 'under', 'warning', 'under-stable (below the 0.67 cal floor)', false, 'NO'],
+    [0.67, 'short-ok', 'caution', 'meets the 0.67 cal floor', true, 'caution'],
+    [0.85, 'short-ok', 'caution', 'Check its speed off the launch guide and the wind.', true, 'caution'],
+    [1.01, 'ok', null, '', true, 'yes'],
+    [3.01, 'over', 'caution', 'over-stable (weathercocks readily)', false, 'NO'],
+  ] as const)('reports a %s cal guide-exit sample with the appropriate tier', (cal, state, level, wording, ok, csv) => {
     const result = fakeResult();
     result.series.stability = result.series.time.map(() => cal);
     const run = buildSimRun({ result, info: { ...info, stabilityFloorCal: 0.67 }, motor,
       launch: DEFAULT_CONDITIONS, rocketName: 'Fixture', execMs: 1 });
     expect(run.stabilityFloorCal).toBe(0.67);
+    expect(run.staticMarginState).toBe(state);
     expect(run.staticMarginOk).toBe(ok);
     const note = commentsOf(run).find(comment => comment.text.startsWith('Static margin '));
     if (level) expect(note).toMatchObject({ level, text: expect.stringContaining(wording) });
@@ -689,12 +695,12 @@ describe('short-rocket launch report and CSV', () => {
     expect(table.rows[0]![table.headers.indexOf('Static margin OK')]).toBe(csv);
   });
 
-  it.each([[0.6, 'warning'], [0.85, 'caution'], [1.1, 'info'], [3.1, 'caution']] as const)(
+  it.each([[0.6, 'warning'], [0.85, 'warning'], [1.1, 'info'], [3.1, 'caution']] as const)(
     'discloses a possible base-drag model at %s cal', (cal, level) => {
       const result = fakeResult();
       result.series.stability = result.series.time.map(() => cal);
       const part = 'Possible base-drag model: "Base cone" has an approximately zero mass override.';
-      const run = buildSimRun({ result, info: { ...info, stabilityFloorCal: 0.67, hasPossibleBaseDragModel: true,
+      const run = buildSimRun({ result, info: { ...info, stabilityFloorCal: 1, hasPossibleBaseDragModel: true,
         warningTexts: [`${part} ${BASE_DRAG_MARGIN_NOTE}`] }, motor,
         launch: DEFAULT_CONDITIONS, rocketName: 'Fixture', execMs: 1 });
       const notes = commentsOf(run);
@@ -704,6 +710,44 @@ describe('short-rocket launch report and CSV', () => {
       expect(notes).toContainEqual({ level: 'info', text: expect.stringContaining(part) });
       if (level === 'info') expect(notes.some(note => note.text.startsWith('Static margin '))).toBe(false);
     });
+
+  it.each([0, -0.5, NaN, Infinity, 1.2, '0.67'])('normalizes invalid run floors before persisting and wording: %s', floor => {
+    const result = fakeResult();
+    result.series.stability.fill(0.85);
+    const run = buildSimRun({ result, info: { ...info, stabilityFloorCal: floor as number }, motor,
+      launch: DEFAULT_CONDITIONS, rocketName: 'Fixture', execMs: 1 });
+    expect(run.stabilityFloorCal).toBe(1);
+    expect(run.staticMarginState).toBe('under');
+    expect(commentsOf(run)).toContainEqual({ level: 'warning', text: 'Static margin 0.85 cal — under-stable.' });
+  });
+
+  it.each([[0.15, 1, 'under'], [0.151, 0.67, 'short-ok']] as const)(
+    'compares separation at %s s with the margin sample, not the earlier guide event', (time, floor, state) => {
+      const result = fakeResult();
+      result.events.find(event => event.type === 'LAUNCHROD')!.time = 0.1;
+      result.series.cpLocation[0] = NaN;
+      result.series.stability.fill(0.85);
+      result.events.splice(2, 0, { type: 'STAGE_SEPARATION', time, sourceId: 'strap-on' });
+      const run = buildSimRun({ result, info: { ...info, stabilityFloorCal: 0.67 }, motor,
+        launch: DEFAULT_CONDITIONS, rocketName: 'Fixture', execMs: 1 });
+      expect(run.stabilityFloorCal).toBe(floor);
+      expect(run.staticMarginState).toBe(state);
+    });
+
+  it.each([
+    [0.669, 0.67, 'Static margin 0.669 cal — under-stable (below the 0.670 cal floor).'],
+    [0.999, 0.997, 'Static margin 0.999 cal — under 1 caliber and meets the 0.997 cal floor'],
+    [0.6699, 0.67, 'Static margin just below the 0.670 cal floor — under-stable.'],
+    [0.9999, 0.9998, 'Static margin just under 1 caliber and meets the floor'],
+    [3.001, 0.67, 'Static margin 3.001 cal — over-stable'],
+  ] as const)('keeps the displayed margin %s consistent with its threshold', (cal, floor, text) => {
+    const result = fakeResult();
+    result.series.stability.fill(cal);
+    const run = buildSimRun({ result, info: { ...info, stabilityFloorCal: floor }, motor,
+      launch: DEFAULT_CONDITIONS, rocketName: 'Fixture', execMs: 1 });
+    expect(commentsOf(run)).toContainEqual({ level: cal < floor ? 'warning' : 'caution',
+      text: expect.stringContaining(text) });
+  });
 });
 
 const motor = {

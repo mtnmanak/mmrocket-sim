@@ -14,7 +14,7 @@ import { findDbMotor } from './motorDb.js';
 import { fetchMotorSpec } from './thrustcurve.js';
 import { designStateFromSession } from './sessionRestore.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
-import { shownCp, shownStability, stabilityState } from './simReport.js';
+import { buildSimRun, commentsOf, hasAerodynamicForce, shownCp, shownStability, stabilityState } from './simReport.js';
 
 /**
  * THE DESIGN BUILD (audit 2026-09-22, row 494, extraction #2). App's build
@@ -252,7 +252,7 @@ describe('buildDesign — the warning strip', () => {
     tree, assigned: [], kbf: true, supersonic: false, measuredDryMassKg: null, primaryMountId: null,
     currentSetKey: '',
   });
-  it('screens a short finned rocket and measures physical length without a flagged cone', () => {
+  it('uses one caliber when a short finned design has a flagged base-drag cone', () => {
     const tree: RocketTree = { name: 'Short fixture', components: [
       { type: 'stage', id: 'stage', children: [
         { type: 'nosecone', id: 'nose', length: 0.08, aftRadius: 0.025, thickness: 0.002 },
@@ -280,9 +280,67 @@ describe('buildDesign — the warning strip', () => {
     const modeled = build();
     expect(modeled.hasPossibleBaseDragModel).toBe(true);
     expect(modeled.lengthAerodynamic).toBeGreaterThan(physical.lengthAerodynamic);
-    expect(modeled.physicalAerodynamicLengthM).toBeCloseTo(physical.lengthAerodynamic, 12);
-    expect(modeled.stabilityFloorCal).toBeCloseTo(floor, 12);
+    expect(modeled.stabilityFloorCal).toBe(1);
     expect(shownCp(modeled)).toBeGreaterThan(shownCp(physical));
+  });
+  it('requires positive fin area even when the nose supplies aerodynamic normal force', () => {
+    const fin = { type: 'trapezoidfinset' as const, id: 'zero', name: 'Fins', rootChord: 0.08, height: 0 };
+    const body = { type: 'bodytube' as const, id: 'body', length: 0.17, outerRadius: 0.025,
+      children: [fin] };
+    const tree: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'nosecone', length: 0.08, aftRadius: 0.025 }, body,
+    ] }] };
+    const build = () => {
+      const built = buildDesign(noMotors(tree), KERNEL_HANDLES);
+      if ('error' in built) throw new Error(built.error);
+      return built.info;
+    };
+    const zero = build();
+    expect(hasAerodynamicForce(zero)).toBe(true);
+    expect(zero.stabilityFloorCal).toBe(1);
+    body.children.push({ ...fin, id: 'real', height: 0.04 });
+    expect(build().stabilityFloorCal).toBeLessThan(1);
+  });
+  it('uses one caliber when the finned booster separates before the guide-exit sample', () => {
+    const tree: RocketTree = { components: [
+      { type: 'stage', id: 'sustain', overrideCGX: 0.025, overrideSubcomponentsCG: true,
+        overrideMass: 0.06, overrideSubcomponentsMass: true, children: [
+        { type: 'nosecone', id: 'nose', shape: 'conical', length: 0.12, aftRadius: 0.025 },
+        { type: 'bodytube', id: 'core', length: 0.06, outerRadius: 0.025, children: [
+          { type: 'innertube', id: 'sustainer-motor', length: 0.06, outerRadius: 0.0095, motorMount: true },
+        ] },
+      ] },
+      { type: 'stage', id: 'boost', separationEvent: 'launch', separationDelay: 0.055, children: [
+        { type: 'bodytube', id: 'booster', length: 0.10, outerRadius: 0.025, children: [
+          { type: 'trapezoidfinset', id: 'fins', height: 0.04, rootChord: 0.075, crossSection: 'rounded' },
+          { type: 'innertube', id: 'booster-motor', length: 0.07, outerRadius: 0.0095, motorMount: true },
+        ] },
+      ] },
+    ] };
+    const motor: MotorSpec = { designation: 'Fixture', diameter: 0.018, length: 0.07,
+      times: [0, 0.01, 0.5, 0.6], thrusts: [0, 8, 8, 0], masses: [0.01, 0.01, 0.008, 0.007],
+      cgX: 0.035, ejectionDelay: 5 };
+    const mount: MountMotor = { label: 'Fixture', spec: motor, meta: { label: 'Fixture' },
+      ignition: { event: 'launch', delay: 0 } };
+    const launch = { ...DEFAULT_CONDITIONS, launchRodLengthM: 1, windAverage: 0, windStdDev: 0 };
+    const built = buildDesign({ ...noMotors(tree), assigned: [
+      ['sustainer-motor', mount], ['booster-motor', mount],
+    ] }, KERNEL_HANDLES);
+    if ('error' in built) throw new Error(built.error);
+    expect(built.motorFailures).toEqual([]);
+    const result = built.rocket.simulate(kernelSimOptions(launch));
+    const exitTime = result.events.find(event => event.type === 'LAUNCHROD')?.time;
+    const separation = result.events.find(event => event.type === 'STAGE_SEPARATION');
+    expect(separation?.time).toBeLessThan(exitTime!);
+    const iSample = result.series.cpLocation.findIndex(value => Number.isFinite(value));
+    expect(result.series.time[iSample]).toBeGreaterThan(separation!.time);
+    const run = buildSimRun({ result, info: built.info, motor, launch, rocketName: 'Short two-stage fixture', execMs: 1 });
+    expect(run.launchStaticMarginCal).toBe(result.series.stability[iSample]);
+    expect(run.launchStaticMarginCal).toBeGreaterThan(built.info.stabilityFloorCal!);
+    expect(run.launchStaticMarginCal).toBeLessThan(1);
+    expect(run.stabilityFloorCal).toBe(1);
+    expect(run.staticMarginState).toBe('under');
+    expect(commentsOf(run)).toContainEqual({ level: 'warning', text: expect.stringContaining('under-stable') });
   });
   it('S2-b4 formats deferred warnings in current units and keeps the same handle', () => {
     const { calls, handles } = recordingFactory({ warningTexts: ['[Warning.OTHER]'] });

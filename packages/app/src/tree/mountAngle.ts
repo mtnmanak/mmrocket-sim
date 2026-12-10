@@ -16,7 +16,7 @@ import { isAssembly, resolveAssemblyRadius } from './assembly.js';
 // holds the kernel in its eager entry chunk.
 import { mountRadiusOf, nameOr } from './treeModel.js';
 import { lookupTable } from '../services/xmlUtil.js';
-import { enclosesArea } from './polygon.js';
+import { enclosesArea, signedArea } from './polygon.js';
 import { finOnMount, flatMount, profileMount } from './finRoot.js';
 import { finPlanformPoints } from './finPlanform.js';
 import { oversizedFinOutline } from './finOutline.js';
@@ -89,6 +89,18 @@ export const isFinSet = (n: ComponentNode, parent?: ComponentNode, options?: { n
   if (n.type === 'trapezoidfinset' && !(kernelNum(n, 'rootChord') + kernelNum(n, 'tipChord') > 0)) return false;
   return n.type.endsWith('finset') && kernelNum(n, 'height') > 0;
 };
+
+/** The positive planform needed by the stability screen. FinSetCalc emits
+ * ZERO_AREA_FIN when its planform is below MathUtil.EPSILON (1e-8 m²). */
+export function hasAerodynamicFinArea(n: ComponentNode, parent?: ComponentNode): boolean {
+  if (n.type === 'tubefinset') return axialLength(n) > 0 && tubeFinRadius(n, mountRadiusOf(parent)) > 0;
+  if (!n.type.endsWith('finset')) return false;
+  const points = n.type === 'freeformfinset' && n['points'] === undefined
+    ? KERNEL_DEFAULT_FIN_POINTS : finPlanformPoints(n);
+  if (!points) return false;
+  const { lobes } = mountedOutline(n, parent, points);
+  return lobes.reduce((area, lobe) => area + Math.abs(signedArea(lobe)), 0) >= 1e-8;
+}
 
 /** Outermost radius of the exposed fin, independent of its cross-section. */
 function finReach(n: ComponentNode, parent: ComponentNode | undefined, radius: number): number | null {

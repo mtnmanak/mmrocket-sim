@@ -160,6 +160,12 @@ it('prints the short-rocket caution in amber for the current design and selected
   ]));
 });
 
+it('prints the under-stable warning in red in the current-design section', () => {
+  const body = doc(designPrintHtml({ ...input, stabilityUnit: 'cal', run: null,
+    info: { ...info, stabilityCalibersWorst: 0.45, stabilityFloorCal: 0.60 } }));
+  expect(body.querySelector('p.danger')?.textContent).toContain('margin ⚠ 0.45 cal — under-stable');
+});
+
 it.each(['G80T in Inner Tube', 'E30T in Tube 1, Tube 3; E20 in Tube 2, Tube 4', 'Batch loadout not recorded'])(
   'r4-1 prints the batch loadout once without a quoted configuration: %s', flightConfig => {
     const body = doc(designPrintHtml({ ...input, run: { ...run, batch: true, flightConfig } }));

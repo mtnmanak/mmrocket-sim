@@ -104,6 +104,19 @@ it('S7c-b10 wraps a wide design name within the exported schematic', () => {
   }
 });
 
+it('colors the under-stable warning in the drawing export header', () => {
+  const info = { ...infoOf(0.45), stabilityFloorCal: 0.60 };
+  mount(info);
+  const exported = schematicSvg(host.querySelector('svg')!, 100, 900, 300, {
+    name: 'Under-stable fixture', info, stabilityUnit: 'cal', units: INITIAL_UNITS, withMotors: false, appVersion: 'test',
+  });
+  const doc = new DOMParser().parseFromString(exported, 'image/svg+xml');
+  const header = doc.documentElement.children[1]!;
+  const warning = Array.from(header.children).filter(text => text.getAttribute('fill') === '#ad2436')
+    .map(text => text.textContent).join(' ');
+  expect(warning).toContain('margin ⚠ 0.45 cal — under-stable');
+});
+
 /**
  * The leader-line callout group. Selected by CONTENT, not just by
  * pointer-events: the CG/CP marker groups are pointer-transparent too now

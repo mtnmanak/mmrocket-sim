@@ -3,7 +3,7 @@ import { validRunExportContext } from './runExportContext.js';
 import type { DesignMatchKey } from './simReport.js';
 import { restoredWarnings, storedWarnings } from './storedWarnings.js';
 import { csvCell } from './csvUtil.js';
-import { deploymentVerdict, openingVerdict, descentVerdict, incompleteFlightWarning, runStabilityState, runStoppedEarly, SAFETY, type SimRun } from './simReport.js';
+import { deploymentVerdict, openingVerdict, descentVerdict, incompleteFlightWarning, normalizeStabilityFloor, runStabilityState, runStoppedEarly, SAFETY, type SimRun } from './simReport.js';
 import { flownMaxFlightTimeS, MAX_FLIGHT_TIME_S_RANGE } from './launchConditions.js';
 import { isAeroModel } from './aeroProvenance.js';
 import { railNeeded, railNeededResultCell, railNeededHeader } from './railNeeded.js';
@@ -120,6 +120,8 @@ export function loadRuns(): SimRun[] {
       && typeof (r as { id?: unknown }).id === 'string');
     const runIds = new Set(list.map(r => r.id));
     for (const r of list) {
+      if (r.stabilityFloorCal !== normalizeStabilityFloor(r.stabilityFloorCal)) delete r.stabilityFloorCal;
+      if (r.staticMarginState !== undefined) r.staticMarginState = runStabilityState(r);
       if (!Array.isArray(r.launchGuideDesignValues)
         || !r.launchGuideDesignValues.every(key => key === 'cg' || key === 'cp' || key === 'stability')) {
         delete r.launchGuideDesignValues;
@@ -644,7 +646,12 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   ['Lift-off speed OK', (r) => flightFlag(r, r.safeLiftoffSpeed)],
   ['Thrust:weight OK', (r) => flightFlag(r, r.safeThrustToWeight)],
   ['Safe deployment', (r) => { const v = deploymentVerdict(r); return v === 'caution' ? 'caution' : flightFlag(r, v); }],
-  ['Static margin OK', (r) => runStabilityState(r) === 'short-ok' ? 'caution' : flightFlag(r, r.staticMarginOk)],
+  ['Static margin OK', (r) => {
+    if (r.importedSummary) return '';
+    const state = runStabilityState(r);
+    if (state === 'short-ok') return 'caution';
+    return flightFlag(r, state === null ? r.staticMarginOk : state === 'ok');
+  }],
   ['Weathercock risk', (r) => r.weathercockRisk ?? ''],
   ['Motor count', (r) => completeBatchCount(r) ?? (r.motorCount === undefined ? (r.importedSummary ? '' : 1)
     : Number.isFinite(r.motorCount) ? r.motorCount : '')],

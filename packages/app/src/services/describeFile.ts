@@ -19,7 +19,7 @@ import type { LaunchConditions } from './launchConditions.js';
 import { exportOrk, ORK_MACH_ALT_LOSS } from './orkFile.js';
 import { encodeShareFragment, MAX_FRAGMENT_CHARS, SHARE_TOO_LARGE_ERROR_NAME } from './shareLink.js';
 import { motorLinkParams, withDelayHint, type DelayHint } from './motorLink.js';
-import { hasAerodynamicForce, SAFETY, shownCp, shownStability } from './simReport.js';
+import { aerodynamicLength, hasAerodynamicForce, SAFETY, shownCp, shownStability } from './simReport.js';
 import { APP_DEFAULT_AERO, SimulateDesignError, withKernel } from './simulateDesign.js';
 import { openHeadlessDesign, planHeadlessImport } from './simulateFile.js';
 import type { ImportPlan } from './importApply.js';
@@ -118,7 +118,7 @@ export interface DescribeAnalysis {
   mach: number;
   angleOfAttackRad: 0;
   lengthM: number;
-  /** Physical aerodynamic span used for the floor, excluding flagged virtual parts. */
+  /** Kernel aerodynamic span as modeled, falling back to total length when unavailable. */
   aerodynamicLengthM: number | null;
   minStabilityCalibers: number;
   referenceDiameterM: number;
@@ -631,7 +631,7 @@ export async function describeFile(
       mach: CD_REFERENCE_MACH,
       angleOfAttackRad: 0,
       lengthM,
-      aerodynamicLengthM: info.physicalAerodynamicLengthM ?? null,
+      aerodynamicLengthM: aerodynamicLength(info),
       minStabilityCalibers: info.stabilityFloorCal ?? SAFETY.minStaticMargin,
       referenceDiameterM, dryMassKg, dryCgM, cpM, stabilityCalibers,
       cdEstimate: {
