@@ -1211,7 +1211,11 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/motorFitWarnings.ts': 8,
     // S1c-4 names the requested and selected delay. motorLinkOpen.test covers
     // a missing numeric delay and a plugged request falling back to Auto.
-    'services/motorLinkOpen.ts': 1,
+    // DLY closure: an explicit link delay that equals the flown one but is not a sold
+    // delay of a fixed motor gets a Custom-simulation note. No tolerance: delays are
+    // whole listed values compared for identity; motorLinkOpen.test covers 7 s on a
+    // 4/6/9 motor (kept) and an unlisted 5 s (falls back).
+    'services/motorLinkOpen.ts': 2,
     // S7a-4 checks the stated length for EX confirmation and rechecks changed
     // catalogue rows. openMotorChoices.test covers stale offers and EX length.
     'services/openMotorChoices.ts': 1,
