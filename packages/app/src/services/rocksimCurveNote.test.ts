@@ -18,7 +18,8 @@ describe('RockSim published-curve disclosure', () => {
     const motor = { ...syntheticMotor, designation: 'F25W', manufacturerAbbrev: 'AeroTech', motorId: 'fixture-f25' };
     const loaded = [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 20 }, { time: 1.293, thrust: 0 }];
     const spec = samplesToMotorSpec(motor, loaded, 6);
-    const note = await rocksimCurveNote({ ...ref('F25W', 3), delay: 6 }, motor, spec, async () => []);
+    const alternative = { simfileId: 'alternative', samples: [...loaded.slice(0, -1), { time: 3, thrust: 0 }] };
+    const note = await rocksimCurveNote({ ...ref('F25W', 3), delay: 6 }, motor, spec, async () => [alternative]);
     expect(note).toContain('the AeroTech F25-6W curve loaded at import');
   });
 

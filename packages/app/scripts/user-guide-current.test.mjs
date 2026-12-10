@@ -118,7 +118,7 @@ describe('W4Q guide disclosures', () => {
   });
 
   it('S13a-8-5 documents the distinguishing prefix in a loaded motor label', () => {
-    expect(paragraph('**Motor designation / common name**')).toContain('Loaded labels keep a distinguishing prefix when tidying would make motors from the same maker collide.');
+    expect(paragraph('**Motor designation / common name**')).toContain('Motor labels keep a distinguishing prefix or suffix when tidying would make motors from the same maker collide.');
     expect(paragraph('**Schematic (2D)**')).toContain('loaded label');
   });
 

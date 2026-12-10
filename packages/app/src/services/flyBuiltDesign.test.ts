@@ -684,7 +684,7 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     const mount = motorMounts(tree)[0]!;
     mount['maxMotorLength'] = 0.05;
     const id = mount.id!;
-    const motor = mm('F25W', { spec: { ...SPEC, designation: 'F25W', diameter: 0.018, length: 0.07, ejectionDelay: delay },
+    const motor = mm('F25W', { spec: { ...SPEC, designation: 'F25W', diameter: 0.018, length: 0.07, cgX: 0.035, ejectionDelay: delay },
       meta: { label: 'F25W', manufacturer: 'AeroTech', motorId: 'fixture-f25' } });
     const motors = { [id]: motor };
     const config: SavedConfig = { id: 'fixture-config', name: null, isDefault: true, motors };

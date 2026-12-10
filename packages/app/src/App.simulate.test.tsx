@@ -1190,13 +1190,15 @@ it('141/143 opens a saved mixed row in Results and bundles that exact flown load
     const open = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b =>
       b.textContent === 'Open' && b.closest('tr')!.textContent!.includes(' + '))!;
     expect(open).toBeDefined();
-    const label = open.getAttribute('aria-label')!.slice('Open '.length, -' in Results'.length);
+    const label = saved!.motorDisplayName!;
+    expect(label).toBeTruthy();
+    expect(open.getAttribute('aria-label')).toContain(`Open ${label}`);
     await act(async () => open.click());
     expect(host.querySelector('[aria-label="Batch simulate motors"]')).toBeNull();
     expect(host.querySelector('.workspace-tabs button.active')!.textContent!.trim()).toBe('Results');
     const history = [...host.querySelectorAll('.panel')].find(p => p.querySelector('h2')?.textContent?.startsWith('Saved simulations'))!;
     await act(async () => [...history.querySelectorAll('button')].find(b => b.textContent === 'Show')!.click());
-    expect(host.querySelector('.motor-row-picked')!.textContent).toContain(saved!.motor);
+    expect(host.querySelector('.motor-row-picked')!.textContent).toContain(label);
     await click('Export flight-data bundle');
     vi.mocked(saveFile).mockClear();
     await click('Download ZIP');
@@ -1219,7 +1221,8 @@ it('141/143 opens a saved mixed row in Results and bundles that exact flown load
     expect(bundled.flightConfigId).toBeUndefined();
     expect(bundled.flightConfig).not.toBe('none');
     expect(strFromU8(files['run.csv']!)).toContain(label);
-    expect(bundled.motor).toBe(label);
+    expect(bundled.motorDisplayName).toBe(label);
+    expect(bundled.motor).toBe(saved!.motor);
   } finally { sweep.mockRestore(); }
 }, 60_000);
 

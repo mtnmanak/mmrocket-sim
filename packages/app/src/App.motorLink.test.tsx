@@ -426,7 +426,8 @@ it('reports a curve failure without flying', async () => {
   vi.mocked(loadMotorForMount).mockRejectedValueOnce(new Error('curve failed'));
   await open(`&motor=${motor.motorId}`);
   await waitFor(() => host.textContent!.includes('no flight was run'));
-  expect(host.textContent).toContain(motor.designation);
+  // The notice names the motor as bought (DLY: a fixed-delay motor carries its delay), so match its class and thrust.
+  expect(host.textContent).toMatch(new RegExp(`The link's motor “[^”]*${motor.commonName}[^”]*” could not be loaded`));
   expect(runs()).toHaveLength(0);
 });
 it.each(['unknown', 'failure'])('merges the %s caution with the import format caution', async kind => {
