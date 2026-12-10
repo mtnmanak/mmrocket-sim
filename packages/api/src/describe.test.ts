@@ -101,10 +101,11 @@ async function expectSingleMount(out: Described, body: Uint8Array, overhang: num
 
 async function sameAsNode(out: Described, node: DescribeFileResult) {
   const a = out.analysis, b = node.analysis;
-  expect({ ...a, lengthM: 0, referenceDiameterM: 0, dryMassKg: 0, dryCgM: 0, cpM: 0, stabilityCalibers: 0,
-    cdEstimate: { ...a.cdEstimate, value: 0, referenceAreaM2: 0 } }).toEqual({ ...b, lengthM: 0, referenceDiameterM: 0,
+  expect({ ...a, lengthM: 0, aerodynamicLengthM: 0, minStabilityCalibers: 0, referenceDiameterM: 0, dryMassKg: 0, dryCgM: 0, cpM: 0, stabilityCalibers: 0,
+    cdEstimate: { ...a.cdEstimate, value: 0, referenceAreaM2: 0 } }).toEqual({ ...b, lengthM: 0, aerodynamicLengthM: 0, minStabilityCalibers: 0, referenceDiameterM: 0,
     dryMassKg: 0, dryCgM: 0, cpM: 0, stabilityCalibers: 0, cdEstimate: { ...b.cdEstimate, value: 0, referenceAreaM2: 0 } });
-  for (const key of ['lengthM', 'referenceDiameterM', 'dryMassKg', 'dryCgM', 'cpM', 'stabilityCalibers'] as const) close(a[key], b[key]);
+  for (const key of ['lengthM', 'aerodynamicLengthM', 'minStabilityCalibers', 'referenceDiameterM',
+    'dryMassKg', 'dryCgM', 'cpM', 'stabilityCalibers'] as const) close(a[key], b[key]);
   close(a.cdEstimate.value, b.cdEstimate.value);
   close(a.cdEstimate.referenceAreaM2, b.cdEstimate.referenceAreaM2);
   expect(out.mounts).toHaveLength(node.mounts.length);
@@ -168,6 +169,28 @@ it('OWNER-3 serializes an unavailable mount station and its analysis note throug
 describe('V1 POST /describe in real workerd', () => {
   beforeAll(startWorkers);
   afterAll(async () => { await Promise.all([normal?.dispose(), trapped?.dispose()]); });
+
+  it.each(['finned', 'virtual cone', 'no fins', 'zero length'] as const)('describes physical length and floor with %s', async shape => {
+    const finned = shape === 'finned' || shape === 'virtual cone';
+    const fins = finned ? `<subcomponents><trapezoidfinset>
+      <fincount>3</fincount><rootchord>0.08</rootchord><tipchord>0.04</tipchord>
+      <sweeplength>0.02</sweeplength><height>0.04</height><thickness>0.002</thickness>
+      <crosssection>rounded</crosssection></trapezoidfinset></subcomponents>` : '';
+    const cone = shape === 'virtual cone' ? `<transition><name>Base drag cone</name>
+      <length>0.1</length><foreradius>0.00001</foreradius><aftradius>0.025</aftradius>
+      <overridemass>0</overridemass></transition>` : '';
+    const airframe = shape === 'zero length' ? '<bodytube><length>0</length><radius>0.025</radius></bodytube>' : `
+      <nosecone><length>0.08</length><shape>ogive</shape><aftradius>0.025</aftradius></nosecone>
+      <bodytube><length>0.17</length><radius>0.025</radius><thickness>0.002</thickness>${fins}</bodytube>${cone}`;
+    const body = orkOf(`<openrocket version="1.10"><rocket><name>Short fixture</name>
+      <subcomponents><stage><subcomponents>${airframe}</subcomponents></stage></subcomponents></rocket></openrocket>`);
+    const { analysis } = await described(normal!, 'short.ork', body);
+    const { aerodynamicLengthM, minStabilityCalibers, referenceDiameterM } = analysis;
+    close(aerodynamicLengthM, shape === 'zero length' ? 0 : 0.25);
+    close(minStabilityCalibers, finned ? 0.1 * aerodynamicLengthM! / referenceDiameterM : 1);
+    if (shape === 'virtual cone') expect(analysis.lengthM).toBeGreaterThan(aerodynamicLengthM!);
+    if (shape === 'no fins') expect(analysis.cpM).not.toBeNull();
+  });
 
   it('projects the stage name in the entry and its mount using the same warning rule', async () => {
     const raw = 'Upper “shell”';

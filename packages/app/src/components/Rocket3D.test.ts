@@ -579,6 +579,8 @@ describe('calloutGadget — the offset CG/CP gadget', () => {
     expect(at(0.42)).toMatchObject({ text: '⚠ 0.42 cal — under-stable', color: '#ff9ea5' });
     expect(at(0.42).color).toBe(BRAND_COLOR['danger-dark']);
     expect(at(3.5)).toMatchObject({ text: '△ 3.50 cal — over-stable', color: '#ffb23e' });
+    expect(calloutGadget({ ...infoOf({ stabilityCalibers: 0.85 }), stabilityFloorCal: 0.67 }, MAX_R, LEN)!.margin)
+      .toMatchObject({ text: '△ 0.85 cal — short-rocket caution', color: BRAND_COLOR['warning-dark'] });
   });
 
   it('skips the margin when stability is unknown, the whole gadget without CG+CP', () => {
@@ -815,7 +817,7 @@ describe('3D scene inks are the vendored brand values', () => {
 
   it('markers, rings, glows and margin inks', () => {
     expect(SCENE_INK).toEqual({
-      margin: { ok: c['success-dark'], over: c['warning-dark'], under: c['danger-dark'] },
+      margin: { ok: c['success-dark'], over: c['warning-dark'], 'short-ok': c['warning-dark'], under: c['danger-dark'] },
       cp: c.orange, cpGlow: c['action-active'],
       cg: c.paper, cgGlow: c.control,
       ring: c.navy, halo: c.paper,

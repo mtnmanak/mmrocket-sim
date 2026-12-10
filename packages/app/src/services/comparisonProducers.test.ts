@@ -1060,7 +1060,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'components/WeatherDialog.tsx': reviewedCensus.app['components/WeatherDialog.tsx'] + 1,
     // W4J S3b-15 / S3b-g6 format the recorded vent diameter for display, with
     // metric and inch fixtures in SimResults.test. There is no new threshold.
-    'components/SimResults.tsx': reviewedCensus.app['components/SimResults.tsx'] + 2,
+    // STAB1 consolidates stability comparisons and draws the shared verdict.
+    // SimResults and stabilityWording tests cover the displayed states.
+    'components/SimResults.tsx': reviewedCensus.app['components/SimResults.tsx'] - 2,
+    'components/StatTiles.tsx': reviewedCensus.app['components/StatTiles.tsx'] - 4,
     // W4J S3c-8 counts four CSS child selectors, with no physical comparison.
     // useDialog.test and BatchSimulate.sweep.test cover the focus boundaries.
     'components/useDialog.ts': 4,
@@ -1123,7 +1126,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // The flight threshold is unchanged. aeroChoice and orkAero cover the label.
     // W4N S13a-11-6 also recognizes old one-sided pressure copy for display.
     // simReport.test compares the stored wording with a fresh report.
-    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] - 1,
+    // STAB1 adds a length-aware floor. simReport.test covers invalid lengths
+    // and the exact floor, one-caliber and three-caliber boundaries.
+    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 4,
     // W2E S7c-3: remove the receipt-only approximate-equality check. The floor
     // now uses the same strict comparison as the kernel path. laneJ5 verifies
     // the selected site's snapshot, kernel settings and both host receipts.
@@ -1163,7 +1168,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W1C print rows add an HTML row literal and label installed count scope
     // when mount records are unavailable. These are disclosure and markup
     // with no measured threshold. Batch print and export cases verify both.
-    'services/designPrintReport.ts': reviewedCensus.app['services/designPrintReport.ts'] + 3,
+    // STAB1 uses the shared verdict to color the printed design and launch margin.
+    // designPrintReport.test exercises both caution lines with their recorded floors.
+    'services/designPrintReport.ts': reviewedCensus.app['services/designPrintReport.ts'] + 5,
     // S8-b4 counts XML root-name syntax, with mismatched-suffix coverage.
     'services/designFile.ts': reviewedCensus.app['services/designFile.ts'] + 1,
     // S1a-12 shares one CDATA opener literal across counting and rewriting.

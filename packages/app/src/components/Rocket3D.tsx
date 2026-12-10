@@ -17,7 +17,7 @@ import { shroudLengthOmissionNotice } from '../services/meshExportNotes.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import {
   formatStability, hasAerodynamicForce, hasLoadedCg, shownCp, shownStability, stabilityState,
-  type StabilityState, type StabilityUnit,
+  type DesignStaticInfo, type StabilityState, type StabilityUnit,
 } from '../services/simReport.js';
 import { stabilityReadout } from './stabilityWording.js';
 import { ImageExportMenu, type ImageExportOptions } from './ImageExportMenu.js';
@@ -78,6 +78,7 @@ export const SCENE_INK = {
   margin: {
     ok: BRAND['success-dark'],
     over: BRAND['warning-dark'],
+    'short-ok': BRAND['warning-dark'],
     // 7.74:1 on the navy halo (the 1.0.2 #FF8A93 was 6.74).
     under: BRAND['danger-dark'],
   } satisfies Record<StabilityState, string>,
@@ -158,7 +159,7 @@ export function markerVisibility(pref: string | undefined): { axis: boolean; cal
 }
 
 export function calloutGadget(
-  info: StaticInfo | null,
+  info: DesignStaticInfo | null,
   maxR: number,
   totalLen: number,
   stabilityUnit: StabilityUnit = 'cal',
@@ -175,7 +176,7 @@ export function calloutGadget(
   const aero = hasAerodynamicForce(info);
   const cg = hasLoadedCg(info);
   if (!aero && !cg) return null;
-  const state = aero && cg ? stabilityState(shownStability(info)) : null;
+  const state = aero && cg ? stabilityState(shownStability(info), info.stabilityFloorCal) : null;
   return {
     off,
     r: markerR * 0.55,
@@ -467,7 +468,7 @@ function CalloutLabel({ text, color, position, height, gap, place = 'right' }: {
 export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, beginExportFeedback }: {
   hiddenIds?: ReadonlySet<string>;
   tree: RocketTree;
-  info: StaticInfo | null;
+  info: DesignStaticInfo | null;
   /** Loaded motor cases keyed by mount node id — rendered seated at the
    *  mount's aft end, showing through the translucent shell (S5). */
   motors?: MotorDims;

@@ -14,6 +14,7 @@ import { findDbMotor } from './motorDb.js';
 import { fetchMotorSpec } from './thrustcurve.js';
 import { designStateFromSession } from './sessionRestore.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
+import { shownCp, shownStability, stabilityState } from './simReport.js';
 
 /**
  * THE DESIGN BUILD (audit 2026-09-22, row 494, extraction #2). App's build
@@ -250,6 +251,38 @@ describe('buildDesign — the warning strip', () => {
   const noMotors = (tree: RocketTree): DesignBuildInput => ({
     tree, assigned: [], kbf: true, supersonic: false, measuredDryMassKg: null, primaryMountId: null,
     currentSetKey: '',
+  });
+  it('screens a short finned rocket and measures physical length without a flagged cone', () => {
+    const tree: RocketTree = { name: 'Short fixture', components: [
+      { type: 'stage', id: 'stage', children: [
+        { type: 'nosecone', id: 'nose', length: 0.08, aftRadius: 0.025, thickness: 0.002 },
+        { type: 'bodytube', id: 'body', length: 0.17, outerRadius: 0.025, thickness: 0.002, children: [
+          { type: 'freeformfinset', id: 'fins', finCount: 3, thickness: 0.002, crossSection: 'rounded',
+            points: [[0, 0], [0.03, 0.045], [0.06, 0.045], [0.075, 0]] },
+        ] },
+      ] },
+    ] };
+    const build = () => {
+      const built = buildDesign(noMotors(tree), KERNEL_HANDLES);
+      if ('error' in built) throw new Error(built.error);
+      return built.info;
+    };
+    const initial = build();
+    const stage = tree.components[0]!;
+    stage['overrideCGX'] = shownCp(initial) - 0.75 * initial.refDiameter;
+    stage['overrideSubcomponentsCG'] = true;
+    const physical = build();
+    const floor = Math.min(1, 0.1 * physical.lengthAerodynamic / physical.refDiameter);
+    expect(physical.stabilityFloorCal).toBeCloseTo(floor, 12);
+    expect(stabilityState(shownStability(physical), physical.stabilityFloorCal)).toBe('short-ok');
+    stage.children!.push({ type: 'transition', id: 'base', name: 'Base drag cone', length: 0.1,
+      foreRadius: 0.00001, aftRadius: 0.025, overrideMass: 0 });
+    const modeled = build();
+    expect(modeled.hasPossibleBaseDragModel).toBe(true);
+    expect(modeled.lengthAerodynamic).toBeGreaterThan(physical.lengthAerodynamic);
+    expect(modeled.physicalAerodynamicLengthM).toBeCloseTo(physical.lengthAerodynamic, 12);
+    expect(modeled.stabilityFloorCal).toBeCloseTo(floor, 12);
+    expect(shownCp(modeled)).toBeGreaterThan(shownCp(physical));
   });
   it('S2-b4 formats deferred warnings in current units and keeps the same handle', () => {
     const { calls, handles } = recordingFactory({ warningTexts: ['[Warning.OTHER]'] });

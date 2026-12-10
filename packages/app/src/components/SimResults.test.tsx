@@ -272,9 +272,14 @@ it.each(['INCOMPLETE_FLIGHT', 'SIM_ABORT'].flatMap(key => [undefined, 1, 'true']
   });
 
 it.each(['SIM_ABORT', 'INCOMPLETE_FLIGHT'])('A25:6-2 retains measured failures and cautions after %s', key => {
-  for (const margin of [0.5, 4]) {
+  for (const [margin, verdict, style] of [
+    [0.5, 'under-stable', 'stability-bad'],
+    [0.85, 'short-rocket caution', 'stability-warn'],
+    [4, 'over-stable', 'stability-warn'],
+  ] as const) {
     render(<SimRunDetails key={margin} run={{ ...run(), safeLiftoffSpeed: false, safeThrustToWeight: false,
       safeLandingRate: false, launchStaticMarginCal: margin, deployments: [], velocityAtDeployment: 30,
+      stabilityFloorCal: 0.67,
       simWarnings: [{ key, message: 'Flight stopped.' }] }} />);
     act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
     const cell = (label: string) => [...host.querySelectorAll('tr')]
@@ -283,7 +288,8 @@ it.each(['SIM_ABORT', 'INCOMPLETE_FLIGHT'])('A25:6-2 retains measured failures a
       expect(cell(label).textContent).toContain('NO');
       expect(cell(label).className).toBe('stability-bad');
     }
-    expect(cell('Static margin').textContent).toContain(margin < 1 ? 'under-stable' : 'over-stable');
+    expect(cell('Static margin').textContent).toContain(verdict);
+    expect(cell('Static margin').className).toBe(style);
   }
 });
 it('A25:6-2 retains a measured deployment caution on a stopped flight', () => {
@@ -1160,13 +1166,15 @@ it('S3b-3 names every Safe verdict for assistive technology', () => {
   const passed = run();
   const failed = { ...passed, id: 'failed', safeLandingRate: false };
   const caution = { ...passed, id: 'caution', launchStaticMarginCal: 6 };
+  const short = { ...passed, id: 'short', launchStaticMarginCal: 0.85, stabilityFloorCal: 0.67 };
   const unknown = { ...passed, id: 'unknown', importedSummary: true };
-  render(<SimHistory runs={[passed, failed, caution, unknown]} onRunsChange={() => {}} />);
+  render(<SimHistory runs={[passed, failed, caution, short, unknown]} onRunsChange={() => {}} />);
   openTable();
   const rows = [...host.querySelectorAll('tr.motor-row')];
   expect(rows.map(row => row.querySelector('.sr-only')?.textContent)).toEqual([
-    'Passed checks', 'Failed checks', 'Caution', 'Checks unavailable',
+    'Passed checks', 'Failed checks', 'Caution', 'Caution', 'Checks unavailable',
   ]);
+  expect(rows[3]!.querySelector('td.stability-warn')?.textContent).toContain('short-rocket caution');
   expect(rows.every(row => row.querySelector('span[aria-hidden="true"]'))).toBe(true);
 });
 

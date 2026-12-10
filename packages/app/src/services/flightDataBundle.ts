@@ -133,6 +133,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
         validUnix: 'Unix epoch s', exportedAt: 'ISO 8601 UTC timestamp', retrievedAt: 'ISO 8601 timestamp',
         temperatureC: 'degrees Celsius', pressureHPa: 'hPa',
         launchStaticMarginCal: 'calibers (body diameters)', launchStaticMarginPct: '%',
+        stabilityFloorCal: 'calibers (body diameters)',
         maxMach: 'dimensionless', thrustToWeightAtRod: 'dimensionless', cd: 'dimensionless', cdNominal: 'dimensionless',
         'windLevels[].altitude': 'm above launch', 'windLevels[].speed': 'm/s',
         'windLevels[].standardDeviation': 'm/s', 'windLevels[].direction': 'rad relative to surface wind',

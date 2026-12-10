@@ -1,9 +1,9 @@
-import type { StaticInfo } from '@online-openrocket/engine';
 import { fmtSi, type UnitSelection } from '../prefs/units.js';
 import { FIN_DRAWING_OMISSION_NOTE } from '../tree/finOutline.js';
 import { escapeXml } from './xmlUtil.js';
 import { wrapSvgLabel } from './svgLabels.js';
-import { formatStability, hasAerodynamicForce, hasLoadedCg, shownCp } from './simReport.js';
+import { formatStability, hasAerodynamicForce, hasLoadedCg, shownCp, shownStability, stabilityState, type DesignStaticInfo, type StabilityUnit } from './simReport.js';
+import { stabilityReadout } from '../components/stabilityWording.js';
 import { downloadBlob as saveBlob, type ExportReceipt } from './saveFile.js';
 
 /**
@@ -17,7 +17,8 @@ import { downloadBlob as saveBlob, type ExportReceipt } from './saveFile.js';
 
 export interface ExportData {
   name: string;
-  info: StaticInfo | null;
+  info: DesignStaticInfo | null;
+  stabilityUnit?: StabilityUnit;
   units: UnitSelection;
   /** Measured transverse span including fins and pods (m). */
   spanM?: number;
@@ -64,7 +65,9 @@ export function dataHeaderLines(d: ExportData): string[] {
       if (hasLoadedCg(i)) {
         const cg = `CG ${fmtSi('length', u.length, i.cg, 3)} ${u.length}`;
         // A printed template carries both margin units.
-        lines.push(cp ? `${cg}, ${cp}, margin ${formatStability(i, 'both')}`
+        const margin = cp ? formatStability(i, d.stabilityUnit ?? 'both') : '';
+        const state = cp ? stabilityState(shownStability(i), i.stabilityFloorCal) : null;
+        lines.push(cp ? `${cg}, ${cp}, margin ${state === 'short-ok' ? stabilityReadout(state, margin) : margin}`
           : `${cg} from nose tip, no CP or margin — no lift yet`);
       } else {
         lines.push(`${cp ?? 'no CP — no lift yet'}, CG and margin unavailable`);

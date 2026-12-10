@@ -141,7 +141,7 @@ function recorded(over: { mach?: number; aeroMode?: AeroState['aeroMode']; super
   const hardware = { state: 'ok', appliedTo: 'm-sus', deltaKg: 0.02 } as HardwareMassResult;
   const built: BuiltDesign<FlightHandle & { staticInfo: () => StaticInfo }> = {
     rocket: { ...recordingHandle(over.mach ?? 0.4), staticInfo: () => ({}) as StaticInfo },
-    info: { mass: 1.5 } as StaticInfo,
+    info: { mass: 1.5, stabilityFloorCal: 0.67 } as BuiltDesign['info'],
     motorFailures: [{ mountId: 'm-ref', text: 'refused' }],
     flownRecovery: [{ id: 'chute', name: 'Chute', cd: null, cdNominal: null, diameter: null, spillHoleDiameter: null }],
     hardware,
@@ -390,6 +390,7 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       expect(runArg().nozzleStages).toEqual(['Sustainer']);
       expect(runArg().boosterMotors).toEqual(['J350-14']);
       expect(runArg().info).toBe(input.built.info);
+      expect(runArg().info.stabilityFloorCal).toBe(0.67);
       expect(runArg().flownRecovery).toBe(input.built.flownRecovery);
     });
 
@@ -620,6 +621,8 @@ async function bothWays(state: DesignState, aero: AeroState) {
   });
   expect(upgraded).toBe(refUpgraded);
   expect(comparable(out.run)).toStrictEqual(comparable(ref.run));
+  expect(out.run.stabilityFloorCal).toBe(b.built.info.stabilityFloorCal);
+  expect(ref.run.stabilityFloorCal).toBe(a.built.info.stabilityFloorCal);
   expect(out.run.exportContext).toMatchObject({ launch: state.launch, weather: null });
   // W3: both independently flown reports retain the launch's gust sigma.
   expect(out.run.windSigma).toBe(state.launch.windStdDev);

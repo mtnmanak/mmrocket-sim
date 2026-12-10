@@ -20,7 +20,8 @@ import { Modal } from './Modal.js';
 import { UnitChip } from './UnitChip.js';
 import {
   launchGuideExplanation, aeroModelLabel, commentsOf, deploymentVerdict, openingVerdict, descentVerdict, formatRunLabel, formatRunStability, formatRunWhen, formatRunWhenProse, describeRunChanges,
-  ROLL_RATE_MEANINGFUL_RAD_S, runLabelText, runHasCaution, runHasDanger, runStoppedEarly, SAFETY, stabilityState, WIND_BLOWS_TOWARD_DEG,
+  ROLL_RATE_MEANINGFUL_RAD_S, runLabelText, runHasCaution, runHasDanger, runStoppedEarly, SAFETY,
+  isStabilityCaution, runStabilityState, WIND_BLOWS_TOWARD_DEG,
   SHARED_RECOVERY_NAME, STORED_DEPLOYMENT_SPEED_LABEL, type DeploymentReport, type DeploymentVerdict, type SimRun,
 } from '../services/simReport.js';
 import { clearRuns, deleteRun, restoreRun, runsToCsv, runsToTable } from '../services/simStore.js';
@@ -29,6 +30,7 @@ import { CSV_BOM, downloadBlob, stampedName } from '../services/fileName.js';
 import { tableToXlsx, XLSX_MIME } from '../services/xlsx.js';
 import { noteText } from '../services/noteField.js';
 import { DEFAULT_RUN_COLUMNS, RUN_SUMMARY_COLUMNS, summaryCell, summaryUnitSuffix } from '../services/runSummaryColumns.js';
+import { STABILITY_GLYPH, STABILITY_WORD } from './stabilityWording.js';
 
 /**
  * Detailed launch report (the full attribute list from the owner's flight-day
@@ -232,10 +234,11 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
   const mass = prefs.units.mass;
   const acc = prefs.units.acceleration;
   const stoppedEarly = runStoppedEarly(run);
+  const launchStability = runStabilityState(run);
   const scopedMetadata = separatelyScopedMotorMetadata(run);
   const unavailableDelay = unavailableBatchDelayText(run) ?? missingLaunchLoadoutDelayText(run);
   const visibleCheck = <T,>(value: T): T | null => stoppedEarly
-    && value !== false && value !== 'caution' && value !== 'under' && value !== 'over' ? null : value;
+    && value !== false && value !== 'caution' && value !== 'under' && value !== 'over' && value !== 'short-ok' ? null : value;
   const safeDeployment = visibleCheck(deploymentVerdict(run));
   const motorScope = motorCountScope(run);
   const reportedMotor = open ? reportedLaunchMotor(run) : '';
@@ -427,8 +430,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
                   run.launchStaticMarginCal, run.launchStaticMarginPct, prefs.stabilityUnit);
                 return (
                   <Row label={guideExitValueLabel(run, 'stability')} value={m.value} unit={m.unit}
-                    bad={stabilityState(run.launchStaticMarginCal) === 'under'}
-                    warn={stabilityState(run.launchStaticMarginCal) === 'over'} />
+                    bad={launchStability === 'under'} warn={isStabilityCaution(launchStability)} />
                 );
               })()}
               {(run.deployments ?? []).length === 0 && (
@@ -479,14 +481,11 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
               <Row label="Safe deployment" good={safeDeployment === true} {...(() => { const v = verdict(safeDeployment); return { value: v.text, bad: v.bad, warn: v.warn }; })()} />
               <Row label={`Landing rate OK (≤ ${noticeQuantity('velocity', SAFETY.maxLandingRate, prefs.units, { parenthesized: true, defined: { value: 20, symbol: 'ft/s' } })})`} {...(() => { const v = verdict(visibleCheck(run.safeLandingRate ?? null)); return { value: v.text, bad: v.bad }; })()} />
               <Row label="Static margin" {...(() => {
-                // Tiered: under-stable is the red failure; over-stable is a
-                // yellow caution (weathercocks in wind), matching the design
-                // page (issue 2026-08-05a #4/#6).
-                const st = visibleCheck(stabilityState(run.launchStaticMarginCal));
-                return st === null ? { value: '—' }
-                  : st === 'under' ? { value: '⚠ under-stable', bad: true }
-                  : st === 'over' ? { value: '△ over-stable (caution)', warn: true }
-                  : { value: '✓ ok' };
+                const st = visibleCheck(launchStability);
+                return st === null ? { value: '—' } : {
+                  value: `${STABILITY_GLYPH[st]} ${STABILITY_WORD[st]}${st === 'over' ? ' (caution)' : ''}`,
+                  bad: st === 'under', warn: isStabilityCaution(st),
+                };
               })()} />
               <Row label="Weathercocking" value={run.weathercockRisk ?? '—'}
                 bad={run.weathercockRisk === 'high'} />
@@ -766,15 +765,15 @@ export function SimHistory({
             <tbody>
               {runs.map((r) => {
                 const status = statuses!.get(r)!;
-                // Over-stability is a caution (△), not a failure — only real
-                // failures paint the row's Safe cell red. A flight the kernel
+                // The Safe cell marks any caution or failure. A flight the kernel
                 // stopped early is one whatever its verdicts say: they describe
                 // a truncated flight, and for a rocket that never left the pad
                 // they are all blank (audit 2026-09-30). The batch's grade asks
                 // the same predicate.
+                const stability = runStabilityState(r);
                 const unsafe = runStoppedEarly(r) || runHasDanger(r)
                   || r.safeLiftoffSpeed === false || deploymentVerdict(r) === false
-                  || stabilityState(r.launchStaticMarginCal) === 'under'
+                  || stability === 'under'
                   || r.safeThrustToWeight === false
                   || r.safeLandingRate === false
                   || (r.deployments ?? []).some((d) => descentVerdict(d) === false)
@@ -783,7 +782,7 @@ export function SimHistory({
                 const caution = !unsafe && (runHasCaution(r) || deploymentVerdict(r) === 'caution'
                   || (r.deployments ?? []).some((d) => descentVerdict(d) === 'caution')
                   || (r.branches ?? []).some((b) => b.deployments?.some((d) => descentVerdict(d) === 'caution'))
-                  || stabilityState(r.launchStaticMarginCal) === 'over');
+                  || isStabilityCaution(stability));
                 // A tab stop and Enter/Space, not a bare onClick. `onSelect` is
                 // the ONLY path that loads a stored run into the launch report,
                 // so with a mouse-only row a keyboard user could reach the ✕
@@ -806,12 +805,17 @@ export function SimHistory({
                     <td title={recordedConfiguration(r) === undefined && batchLoadoutText(r) === null ? 'Not recorded' : undefined}>{runConfigurationLabel(r)}</td>
                     <td>{candidateDelayText(r, 'flownDelay', v => `${v}s`) ?? (Number.isFinite(r.delayS) ? `${r.delayS}s`
                       : r.delayS === Infinity ? 'P' : '—')}</td>
-                    {columns.map(column => <td key={column.id}>{summaryCell(column, r, prefs.units)}</td>)}
+                    {columns.map(column => <td key={column.id}
+                      className={column.guideValue === 'stability' && stability === 'short-ok' ? 'stability-warn' : undefined}>
+                      {summaryCell(column, r, prefs.units)}
+                    </td>)}
                     <td className={r.importedSummary ? undefined : unsafe ? 'stability-bad' : caution ? 'stability-warn' : 'stability-good'}>
                       <span aria-hidden="true">{r.importedSummary ? '—' : unsafe ? '⚠' : caution ? '△' : '✓'}</span>
                       <span className="sr-only">{r.importedSummary ? 'Checks unavailable' : unsafe ? 'Failed checks' : caution ? 'Caution' : 'Passed checks'}</span>
                       {!r.importedSummary && runHasDanger(r)
                         && <span className="stability-bad"> ⚠ danger</span>}
+                      {!r.importedSummary && stability === 'short-ok'
+                        && <span className="stability-warn"> {STABILITY_WORD[stability]}</span>}
                     </td>
                     <td title={status.title}>{status.label}</td>
                     <td>{r.windLevels?.length ? `${r.windLevels.length} levels` : r.importedSummary ? '—' : "No"}</td>

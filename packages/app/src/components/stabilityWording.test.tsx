@@ -53,20 +53,22 @@ afterEach(() => {
 describe('stabilityReadout', () => {
   it('is glyph, margin, then the verdict in words', () => {
     expect(stabilityReadout('under', '0.42 cal')).toBe('⚠ 0.42 cal — under-stable');
+    expect(stabilityReadout('short-ok', '0.85 cal')).toBe('△ 0.85 cal — short-rocket caution');
     expect(stabilityReadout('ok', '1.67 cal')).toBe('✓ 1.67 cal — ok');
     expect(stabilityReadout('over', '3.50 cal')).toBe('△ 3.50 cal — over-stable');
   });
 
-  it('carries a distinct glyph and word for all three states', () => {
+  it('carries distinct wording and shares the caution glyph', () => {
     expect(new Set(Object.values(STABILITY_GLYPH)).size).toBe(3);
-    expect(new Set(Object.values(STABILITY_WORD)).size).toBe(3);
+    expect(STABILITY_GLYPH['short-ok']).toBe(STABILITY_GLYPH.over);
+    expect(new Set(Object.values(STABILITY_WORD)).size).toBe(4);
   });
 });
 
 describe('the 2D and 3D margin readouts', () => {
-  for (const [label, cal] of [['under', 0.42], ['ok', 1.67], ['over', 3.5]] as const) {
+  for (const [label, cal] of [['under', 0.42], ['short-ok', 0.85], ['ok', 1.67], ['over', 3.5]] as const) {
     it(`agree word for word on an ${label}-stable rocket`, () => {
-      const info = infoOf(cal);
+      const info = { ...infoOf(cal), stabilityFloorCal: 0.67 };
       act(() => root.render(<TreeSchematic tree={TREE} info={info} />));
       const twoD = [...host.querySelectorAll('text')]
         .map((t) => t.textContent ?? '')

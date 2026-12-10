@@ -44,7 +44,7 @@ const infoOf = (cal: number): StaticInfo => ({
 });
 
 type Props = Parameters<typeof TreeSchematic>[0];
-const mount = (info: StaticInfo | null, extra: Partial<Props> = {}) => act(() => root.render(
+const mount = (info: Props['info'], extra: Partial<Props> = {}) => act(() => root.render(
   <TreeSchematic tree={tree} info={info} {...extra} />,
 ));
 
@@ -229,6 +229,12 @@ describe('TreeSchematic — CG/CP callouts', () => {
     mount(infoOf(0.70));
     const margin = texts().find((t) => t.textContent === '⚠ 0.70 cal — under-stable')!;
     expect(margin.getAttribute('fill')).toBe('var(--status-serious)');
+  });
+
+  it('short finned rocket within the allowance: amber margin text', () => {
+    mount({ ...infoOf(0.85), stabilityFloorCal: 0.67 });
+    const margin = texts().find(t => t.textContent === '△ 0.85 cal — short-rocket caution');
+    expect(margin?.getAttribute('fill')).toBe('var(--status-warn)');
   });
 
   it('over-stable rocket: amber margin text', () => {

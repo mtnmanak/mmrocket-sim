@@ -149,6 +149,17 @@ it('J10 prints static fallback provenance beside the flight values', () => {
   expect(body.textContent).toContain('Static margin: design estimate; no guide-exit sample');
 });
 
+it('prints the short-rocket caution in amber for the current design and selected flight', () => {
+  const body = doc(designPrintHtml({ ...input, stabilityUnit: 'cal',
+    info: { ...info, stabilityCalibersWorst: 0.85, stabilityFloorCal: 0.67 },
+    run: { ...run, launchStaticMarginCal: 0.79, stabilityFloorCal: 0.67 } }));
+  const cautions = [...body.querySelectorAll('p.caution')].map(line => line.textContent);
+  expect(cautions).toEqual(expect.arrayContaining([
+    expect.stringContaining('margin △ 0.85 cal — short-rocket caution'),
+    'Launch stability: △ 0.79 cal — short-rocket caution',
+  ]));
+});
+
 it.each(['G80T in Inner Tube', 'E30T in Tube 1, Tube 3; E20 in Tube 2, Tube 4', 'Batch loadout not recorded'])(
   'r4-1 prints the batch loadout once without a quoted configuration: %s', flightConfig => {
     const body = doc(designPrintHtml({ ...input, run: { ...run, batch: true, flightConfig } }));

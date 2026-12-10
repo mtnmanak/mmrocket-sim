@@ -38,6 +38,7 @@ import { completedRecoveryEvents, type RecoveryEvent } from './recoveryMass.js';
 import { branchLandings, flightLimitAdvice, groundWindAdvice, peakAirspeed, pluggedChargeFlightAdvice, zeroDelayRecoveryAdvice } from './flightAdvisories.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { cachedCurveFallbackNote } from './thrustcurve.js';
+import { BASE_DRAG_MARGIN_NOTE } from './baseDragImportNotes.js';
 
 export interface BatchMountRecord {
   mountId: string;
@@ -163,21 +164,29 @@ export const SAFETY = {
   warnDeploymentVelocity: MAX_CAUTION_OPENING_SPEED_MS,
   /** Landing descent rate: 20 ft/s or lower (the owner). */
   maxLandingRate: 6.1,
-  /** Static margin sanity band (calibers). */
+  /** Interim stability screen approved 2026-12-10 (rows 178/179a).
+   * Below the length-aware floor is a warning. Below 1 cal but within the
+   * short-rocket allowance is a caution, as is a margin above 3 cal. */
   minStaticMargin: 1.0,
   maxStaticMargin: 3.0,
+  shortRocketLengthFraction: 0.1,
 } as const;
 
-/**
- * Tiered stability verdict — one rule for the design page, vitals strip and
- * launch report (they used to disagree: design showed a green check with no
- * upper bound while the report red-flagged the same rocket as over-stable).
- * Under-stability is the DANGEROUS case (red); over-stability mostly means
- * weathercocking in wind — a caution (yellow), not a failure. Thresholds are
- * provisional pending the owner's call (docs/testing/archive/response-2026-08-05a.md #4 —
- * that batch was archived 2026-09-01; the call is still open).
- */
-export type StabilityState = 'ok' | 'under' | 'over';
+export type StabilityState = 'ok' | 'under' | 'short-ok' | 'over';
+
+/** App-side screening inputs carried with the kernel's unmodified figures. */
+export type DesignStaticInfo = StaticInfo & {
+  physicalAerodynamicLengthM?: number | null;
+  stabilityFloorCal?: number;
+  hasPossibleBaseDragModel?: boolean;
+};
+
+export function stabilityFloorCal(physicalLengthM: number | null, refDiameter: number, hasFins: boolean, hasLift: boolean): number {
+  if (!hasFins || !hasLift || physicalLengthM === null
+    || !Number.isFinite(physicalLengthM) || physicalLengthM <= 0
+    || !Number.isFinite(refDiameter) || refDiameter <= 0) return SAFETY.minStaticMargin;
+  return Math.min(SAFETY.minStaticMargin, SAFETY.shortRocketLengthFraction * (physicalLengthM / refDiameter));
+}
 /**
  * Does this design generate any aerodynamic normal force at all?
  *
@@ -231,11 +240,26 @@ export const shownStability = (
   info: Pick<StaticInfo, 'stabilityCalibers' | 'stabilityCalibersWorst'>,
 ): number => info.stabilityCalibersWorst ?? info.stabilityCalibers;
 
-export function stabilityState(cal: number | null | undefined): StabilityState | null {
+export function stabilityState(cal: number | null | undefined, floorCal: number = SAFETY.minStaticMargin): StabilityState | null {
   if (cal == null || !Number.isFinite(cal)) return null;
-  if (cal < SAFETY.minStaticMargin) return 'under';
+  const floor = typeof floorCal === 'number' && floorCal > 0 && floorCal <= SAFETY.minStaticMargin
+    ? floorCal : SAFETY.minStaticMargin;
+  if (cal < floor) return 'under';
+  if (cal < SAFETY.minStaticMargin) return 'short-ok';
   if (cal > SAFETY.maxStaticMargin) return 'over';
   return 'ok';
+}
+
+export function runStabilityState(run: Pick<SimRun, 'launchStaticMarginCal' | 'stabilityFloorCal'>): StabilityState | null {
+  return stabilityState(run.launchStaticMarginCal, run.stabilityFloorCal);
+}
+
+export function isStabilityCaution(state: StabilityState | null): boolean {
+  return state === 'short-ok' || state === 'over';
+}
+
+export function stabilityLength(info: Pick<StaticInfo, 'length'> & { lengthAerodynamic?: number }): number {
+  return info.lengthAerodynamic && info.lengthAerodynamic > 0 ? info.lengthAerodynamic : info.length;
 }
 
 /**
@@ -247,9 +271,7 @@ export function stabilityState(cal: number | null | undefined): StabilityState |
  */
 export function stabilityPercent(info: Pick<StaticInfo, 'cp' | 'cg' | 'length'>
   & { lengthAerodynamic?: number; cpWorst?: number }): number | null {
-  const ref = info.lengthAerodynamic && info.lengthAerodynamic > 0
-    ? info.lengthAerodynamic
-    : info.length;
+  const ref = stabilityLength(info);
   if (!ref || !Number.isFinite(ref) || ref <= 0) return null;
   return ((shownCp(info) - info.cg) / ref) * 100;
 }
@@ -581,6 +603,8 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   launchCG: number | null;
   launchCP: number | null;
   launchStaticMarginCal: number | null;
+  /** Persist the floor as flown. Older runs use the original one-caliber floor. */
+  stabilityFloorCal?: number;
   /** Explicit fallback provenance. Absent on older saved runs; [] means no design substitutes. */
   launchGuideDesignValues?: ('cg' | 'cp' | 'stability')[];
   /**
@@ -2180,7 +2204,7 @@ export function buildSimRun(input: {
   refusedMountIds?: readonly string[];
   primaryMountId?: string;
   result: FlightResult;
-  info: StaticInfo;
+  info: DesignStaticInfo;
   motor: MotorSpec;
   meta?: MotorMeta;
   launch: LaunchConditions;
@@ -2337,10 +2361,7 @@ export function buildSimRun(input: {
   // stability-unit preference without re-deriving anything.
   const launchStaticMarginPct = launchStaticMarginCal === null
     ? null
-    : (launchStaticMarginCal * info.refDiameter)
-        / ((info.lengthAerodynamic && info.lengthAerodynamic > 0)
-          ? info.lengthAerodynamic
-          : info.length) * 100;
+    : (launchStaticMarginCal * info.refDiameter) / stabilityLength(info) * 100;
 
   const altitudeAtDeployment = tDeploy !== null ? at(series.time, series.altitude, tDeploy) : null;
 
@@ -2527,10 +2548,10 @@ export function buildSimRun(input: {
     ? thrustToWeightAtRod >= SAFETY.minThrustToWeight : null;
   const missedRecoveryDeployment = missedRecovery.length ? true : undefined;
   const safeDeployment = deploymentVerdict({ deployments, branches, velocityAtDeployment, missedRecoveryDeployment });
-  const staticMarginOk = launchStaticMarginCal !== null
-    ? launchStaticMarginCal >= SAFETY.minStaticMargin
-      && launchStaticMarginCal <= SAFETY.maxStaticMargin
-    : null;
+  const floorCal = info.stabilityFloorCal ?? SAFETY.minStaticMargin;
+  const marginState = stabilityState(launchStaticMarginCal, floorCal);
+  const staticMarginOk = marginState === null ? null : marginState === 'ok' || marginState === 'short-ok';
+  const hasMarginAdvisory = marginState === 'under' || isStabilityCaution(marginState);
 
   // Weathercocking: how much the wind can rotate the velocity vector while
   // the rocket is slow. Ratio of wind speed to rod-exit speed is the standard
@@ -2621,7 +2642,10 @@ export function buildSimRun(input: {
   for (const t of info.warningTexts) {
     if (/^\[Warning\.MOTOR_TOO_(LONG|WIDE)\]/.test(t)) continue;
     const tier = staticWarningTier(t);
-    say(formatWarningText(t, units), tier === 'danger' ? 'warning' : tier === 'caution' ? 'caution' : 'info');
+    // The margin verdict carries the CP caveat. Keep the part and remedy here.
+    const text = hasMarginAdvisory && info.hasPossibleBaseDragModel
+      && t.startsWith('Possible base-drag model:') ? t.replace(` ${BASE_DRAG_MARGIN_NOTE}`, '') : t;
+    say(formatWarningText(text, units), tier === 'danger' ? 'warning' : tier === 'caution' ? 'caution' : 'info');
   }
   // Supersonic flight on the classic model: the flyer should know a validated
   // model exists — and that switching changes the model for the WHOLE flight.
@@ -2750,13 +2774,17 @@ export function buildSimRun(input: {
   if (deployments.length === 0 && safeLandingRate === false) {
     say(`Landing ${landingText(landingRate!)}`, 'warning');
   }
-  if (staticMarginOk === false && launchStaticMarginCal !== null) {
-    say(launchStaticMarginCal < SAFETY.minStaticMargin
-      ? `Static margin ${launchStaticMarginCal.toFixed(2)} cal — under-stable.`
-      : `Static margin ${launchStaticMarginCal.toFixed(2)} cal — over-stable (weathercocks readily).`,
-    // Under-stable is a flight-safety failure; over-stable is a flight
-    // characteristic that costs altitude and drifts, not a danger.
-    launchStaticMarginCal < SAFETY.minStaticMargin ? 'warning' : 'caution');
+  if (hasMarginAdvisory && launchStaticMarginCal !== null) {
+    const margin = `Static margin ${launchStaticMarginCal.toFixed(2)} cal`;
+    const baseDragNote = info.hasPossibleBaseDragModel ? ` Possible base-drag model. ${BASE_DRAG_MARGIN_NOTE}` : '';
+    if (marginState === 'under') {
+      const floor = floorCal < SAFETY.minStaticMargin ? ` (below the ${floorCal.toFixed(2)} cal floor)` : '';
+      say(`${margin} — under-stable${floor}.${baseDragNote}`, 'warning');
+    } else if (marginState === 'short-ok') {
+      say(`${margin} — under 1 caliber and meets the ${floorCal.toFixed(2)} cal floor for a rocket this short (10 % of its length). Check its speed off the launch guide and the wind.${baseDragNote}`, 'caution');
+    } else {
+      say(`${margin} — over-stable (weathercocks readily).${baseDragNote}`, 'caution');
+    }
   }
   const chargeStages = input.advisoryTree ? kernelStageIdByNode(input.advisoryTree) : undefined;
   const chargeStage = input.primaryMountId ? chargeStages?.get(input.primaryMountId) : undefined;
@@ -2862,6 +2890,7 @@ export function buildSimRun(input: {
     launchCG,
     launchCP,
     launchStaticMarginCal,
+    stabilityFloorCal: floorCal,
     launchGuideDesignValues,
     launchStaticMarginPct,
     altitudeAtDeployment,

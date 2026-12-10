@@ -1307,6 +1307,19 @@ it.each([
   expect(loadRuns()).toEqual([]);
 });
 
+it('shows a short-rocket caution and keeps a row that meets the batch criteria', async () => {
+  const short = row('short', 'Short fixture motor', 300);
+  Object.assign(short.run!, { launchStaticMarginCal: 0.85, stabilityFloorCal: 0.67, staticMarginOk: true,
+    comments: 'Static margin 0.85 cal meets the short-rocket floor.', commentLevels: ['caution'] });
+  sweep.mockResolvedValue({ rows: [short], stopped: false });
+  mount();
+  await start();
+  const verdict = bodyRows()[0]!.querySelector('td:last-child')!;
+  expect(verdict.className).toBe('stability-warn');
+  expect(verdict.textContent).toContain('△ short-rocket caution');
+  expect(host.textContent).toContain('1 met your criteria');
+});
+
 describe('the candidates', () => {
   it.each(['synchronous', 'ignition', 'weighed'] as const)('Round 4 six-ring tooltip and visible counts agree for %s groups', async reason => {
     localStorage.setItem('online-openrocket.batch-criteria.v1', JSON.stringify({ manufacturers: ['Klima'] }));

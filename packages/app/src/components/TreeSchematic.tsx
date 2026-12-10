@@ -2,7 +2,7 @@ import { guideToPx, pxToGuide, type GuideAxis } from '../services/rulerGuides.js
 import { caliperReadout, schematicSnapTargets, snapCaliperPoint, type CaliperPoint } from '../services/schematicCaliper.js';
 import { createElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FIN_DRAWING_OMISSION_NOTE, hasOversizedFinOutline } from '../tree/finOutline.js';
-import type { ComponentNode, RocketTree, StaticInfo } from '@online-openrocket/engine';
+import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { arrowPan, releasedDuring, startsGesture, wheelNotches } from '../chartPanZoom.js';
 import {
   layoutSchematic, RULER_LEFT, RULER_TOP, schematicFrame, type SchematicShape, type ShapePart,
@@ -26,7 +26,7 @@ import { NumField } from './NumField.js';
 import { MAX_DIMENSION_M } from '../tree/schema.js';
 import {
   formatStability, hasAerodynamicForce, hasLoadedCg, shownCp, shownStability, stabilityState,
-  type StabilityState,
+  type DesignStaticInfo, type StabilityState,
 } from '../services/simReport.js';
 import { stabilityReadout } from './stabilityWording.js';
 import { clickable as keyActivation } from './clickable.js';
@@ -70,7 +70,7 @@ const marginHalfW = (text: string) => (text.length * 7.2) / 2;
 /** Colour is the THIRD carrier of the verdict here; the glyph and the word
  *  come from components/stabilityWording.ts, shared with the 3D callout. */
 const STABILITY_VAR: Record<StabilityState, string> = {
-  under: 'var(--status-serious)', over: 'var(--status-warn)', ok: 'var(--status-good)',
+  under: 'var(--status-serious)', 'short-ok': 'var(--status-warn)', over: 'var(--status-warn)', ok: 'var(--status-good)',
 };
 
 export interface CalloutLayout {
@@ -119,7 +119,7 @@ export function calloutLayout(
 export function TreeSchematic({ tree, info, motors, completeLoadout = true, hiddenIds, onPatchNode, maxHeight = 480, selectedId, onSelect, exportData, onError, beginExportFeedback, vertical, fillHeight, onNaturalHeight, topReserve = 0, roll: rollProp, onRoll }: {
   hiddenIds?: ReadonlySet<string>;
   tree: RocketTree;
-  info: StaticInfo | null;
+  info: DesignStaticInfo | null;
   /** False when an assigned motor was refused by the current build. */
   completeLoadout?: boolean;
   /** Loaded motor case dimensions (m) keyed by mount node id — drawn to
@@ -635,7 +635,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
   // unstable-looking rocket beside tiles saying "no lift yet" (audit
   // 2026-09-22). The margin text already needed the force; now the CP does too.
   const cpX = info && aero && showLoadout ? ctx.x0 + shownCp(info) * scale : null;
-  const stab = info && aero && cgX !== null ? stabilityState(shownStability(info)) : null;
+  const stab = info && aero && cgX !== null ? stabilityState(shownStability(info), info.stabilityFloorCal) : null;
   // One builder for both views — components/stabilityWording.ts. The 3D
   // callout printed the bare number until v0.105, so the whole verdict rode on
   // colour there while this view spelled it out.

@@ -16,11 +16,15 @@ import type { StabilityState } from '../services/simReport.js';
  * Same tiered vocabulary as StatTiles and SimResults.
  */
 export const STABILITY_GLYPH: Record<StabilityState, string> = {
-  under: '⚠', over: '△', ok: '✓',
+  under: '⚠', 'short-ok': '△', over: '△', ok: '✓',
 };
 
 export const STABILITY_WORD: Record<StabilityState, string> = {
-  under: 'under-stable', over: 'over-stable', ok: 'ok',
+  under: 'under-stable', 'short-ok': 'short-rocket caution', over: 'over-stable', ok: 'ok',
+};
+
+export const STABILITY_CLASS: Record<StabilityState, string> = {
+  under: 'stability-bad', 'short-ok': 'stability-warn', over: 'stability-warn', ok: 'stability-good',
 };
 
 /**

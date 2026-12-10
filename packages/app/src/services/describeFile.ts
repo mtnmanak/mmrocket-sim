@@ -19,7 +19,7 @@ import type { LaunchConditions } from './launchConditions.js';
 import { exportOrk, ORK_MACH_ALT_LOSS } from './orkFile.js';
 import { encodeShareFragment, MAX_FRAGMENT_CHARS, SHARE_TOO_LARGE_ERROR_NAME } from './shareLink.js';
 import { motorLinkParams, withDelayHint, type DelayHint } from './motorLink.js';
-import { hasAerodynamicForce, shownCp, shownStability } from './simReport.js';
+import { hasAerodynamicForce, SAFETY, shownCp, shownStability } from './simReport.js';
 import { APP_DEFAULT_AERO, SimulateDesignError, withKernel } from './simulateDesign.js';
 import { openHeadlessDesign, planHeadlessImport } from './simulateFile.js';
 import type { ImportPlan } from './importApply.js';
@@ -118,6 +118,9 @@ export interface DescribeAnalysis {
   mach: number;
   angleOfAttackRad: 0;
   lengthM: number;
+  /** Physical aerodynamic span used for the floor, excluding flagged virtual parts. */
+  aerodynamicLengthM: number | null;
+  minStabilityCalibers: number;
   referenceDiameterM: number;
   dryMassKg: number;
   dryCgM: number | null;
@@ -627,7 +630,10 @@ export async function describeFile(
       rogersKbf: rogersKbfFor(aero.effectiveKbf, effectiveSupersonic),
       mach: CD_REFERENCE_MACH,
       angleOfAttackRad: 0,
-      lengthM, referenceDiameterM, dryMassKg, dryCgM, cpM, stabilityCalibers,
+      lengthM,
+      aerodynamicLengthM: info.physicalAerodynamicLengthM ?? null,
+      minStabilityCalibers: info.stabilityFloorCal ?? SAFETY.minStaticMargin,
+      referenceDiameterM, dryMassKg, dryCgM, cpM, stabilityCalibers,
       cdEstimate: {
         value: cdValue, mach: CD_REFERENCE_MACH, angleOfAttackRad: 0, powerState: 'off',
         atmosphere: DESCRIBE_ATMOSPHERE, referenceAreaM2: Math.PI * referenceDiameterM ** 2 / 4,

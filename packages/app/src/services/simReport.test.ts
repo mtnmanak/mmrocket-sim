@@ -8,10 +8,11 @@ import {
   recommendDelay, PHYSICS_REVISION,
   AERO_MODEL_CHANGED, changedSinceRun, formatRunWhen, formatRunWhenProse, listAnd,
   pressureThrustActive, PRESSURE_THRUST_CHANGED, runCarriesNozzleStamp,
-  ROLL_RATE_MEANINGFUL_RAD_S, runMatchesDesign, runStoppedEarly, SAFETY, stabilityPercent, storedSimCost,
+  ROLL_RATE_MEANINGFUL_RAD_S, runMatchesDesign, runStoppedEarly, SAFETY, stabilityFloorCal, stabilityLength, stabilityPercent, stabilityState, storedSimCost,
   kernelGravity, physicsRevisionsMissed, physicsChangeLabels, describeRunChanges, type DesignMatchKey, type SimRun,
 } from './simReport.js';
 import { runsToCsv, runsToTable } from './simStore.js';
+import { BASE_DRAG_MARGIN_NOTE } from './baseDragImportNotes.js';
 import { idFree } from './simulate.testSupport.js';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from '../components/LaunchPanel.js';
 import { defaultTree, engineTree, flownRecoveryDevices, motorMounts, stages } from '../tree/treeModel.js';
@@ -522,6 +523,38 @@ const info: StaticInfo = {
   cp: 0.29, cna: 8, stabilityCalibers: 1.3, refDiameter: 0.024,
   warnings: 0, warningTexts: [],
 };
+
+describe('short-rocket stability screen', () => {
+  it.each([[4.85, 0.485], [6.7, 0.67], [10, 1], [15, 1]])('uses the capped length fraction at L/D %s', (ratio, floor) => {
+    const diameterM = 0.05;
+    expect(stabilityFloorCal(ratio * diameterM, diameterM, true, true)).toBeCloseTo(floor, 12);
+  });
+
+  it.each([[false, true], [true, false]])('requires a fin set (%s) and normal force (%s)', (fins, lift) => {
+    expect(stabilityFloorCal(0.25, 0.05, fins, lift)).toBe(1);
+  });
+
+  it.each([0, -1, NaN, Infinity])('keeps the one-caliber floor for invalid geometry (%s)', invalid => {
+    expect(stabilityFloorCal(invalid, 0.05, true, true)).toBe(1);
+    expect(stabilityFloorCal(0.25, invalid, true, true)).toBe(1);
+  });
+
+  it('uses the overall length when the aerodynamic span is missing or zero', () => {
+    expect(stabilityLength({ lengthAerodynamic: 0.25, length: 0.35 })).toBe(0.25);
+    expect(stabilityLength({ lengthAerodynamic: 0, length: 0.35 })).toBe(0.35);
+    expect(stabilityLength({ length: 0.35 })).toBe(0.35);
+    expect(stabilityFloorCal(null, 0.05, true, true)).toBe(1);
+  });
+
+  it('screens four states with inclusive floor, 1-cal and 3-cal boundaries', () => {
+    expect([0.66, 0.67, 0.99, 1, 3, 3.01].map(cal => stabilityState(cal, 0.67)))
+      .toEqual(['under', 'short-ok', 'short-ok', 'ok', 'ok', 'over']);
+    expect(stabilityState(0.85)).toBe('under');
+    for (const invalidFloor of [NaN, -1, 0, 1.1]) expect(stabilityState(0.85, invalidFloor)).toBe('under');
+    expect(stabilityState(1.05, 1.1)).toBe('ok');
+    for (const unavailable of [null, undefined, NaN, Infinity]) expect(stabilityState(unavailable, 0.67)).toBeNull();
+  });
+});
 it('formats a full stored history without rebuilding locale formatters per row', () => {
   const Format = Intl.DateTimeFormat;
   const constructors = vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locales, options) {
@@ -634,6 +667,44 @@ function fakeResult(): FlightResult {
     },
   };
 }
+
+describe('short-rocket launch report and CSV', () => {
+  it.each([
+    [0.66, 'warning', 'under-stable (below the 0.67 cal floor)', false, 'NO'],
+    [0.67, 'caution', 'meets the 0.67 cal floor', true, 'caution'],
+    [0.85, 'caution', 'Check its speed off the launch guide and the wind.', true, 'caution'],
+    [1.01, null, '', true, 'yes'],
+    [3.01, 'caution', 'over-stable (weathercocks readily)', false, 'NO'],
+  ] as const)('reports a %s cal guide-exit sample with the appropriate tier', (cal, level, wording, ok, csv) => {
+    const result = fakeResult();
+    result.series.stability = result.series.time.map(() => cal);
+    const run = buildSimRun({ result, info: { ...info, stabilityFloorCal: 0.67 }, motor,
+      launch: DEFAULT_CONDITIONS, rocketName: 'Fixture', execMs: 1 });
+    expect(run.stabilityFloorCal).toBe(0.67);
+    expect(run.staticMarginOk).toBe(ok);
+    const note = commentsOf(run).find(comment => comment.text.startsWith('Static margin '));
+    if (level) expect(note).toMatchObject({ level, text: expect.stringContaining(wording) });
+    else expect(note).toBeUndefined();
+    const table = runsToTable([run]);
+    expect(table.rows[0]![table.headers.indexOf('Static margin OK')]).toBe(csv);
+  });
+
+  it.each([[0.6, 'warning'], [0.85, 'caution'], [1.1, 'info'], [3.1, 'caution']] as const)(
+    'discloses a possible base-drag model at %s cal', (cal, level) => {
+      const result = fakeResult();
+      result.series.stability = result.series.time.map(() => cal);
+      const part = 'Possible base-drag model: "Base cone" has an approximately zero mass override.';
+      const run = buildSimRun({ result, info: { ...info, stabilityFloorCal: 0.67, hasPossibleBaseDragModel: true,
+        warningTexts: [`${part} ${BASE_DRAG_MARGIN_NOTE}`] }, motor,
+        launch: DEFAULT_CONDITIONS, rocketName: 'Fixture', execMs: 1 });
+      const notes = commentsOf(run);
+      expect(notes.filter(note => note.text.includes('can move the center of pressure (CP) aft'))).toEqual([
+        { level, text: expect.stringContaining('can overstate the stability margin') },
+      ]);
+      expect(notes).toContainEqual({ level: 'info', text: expect.stringContaining(part) });
+      if (level === 'info') expect(notes.some(note => note.text.startsWith('Static margin '))).toBe(false);
+    });
+});
 
 const motor = {
   designation: 'C6', diameter: 0.018, length: 0.07,

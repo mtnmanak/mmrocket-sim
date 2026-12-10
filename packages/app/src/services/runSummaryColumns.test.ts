@@ -41,6 +41,16 @@ describe('saved-run summary columns (N058)', () => {
     expect(summaryCell(calibers, run!, INITIAL_UNITS)).toBe('');
     expect(summaryCell(percentage, run!, INITIAL_UNITS)).toBe('3.5 (source not recorded)');
   });
+  it('restores the recorded short-rocket caution alongside a guide-exit substitute', () => {
+    const key = 'online-openrocket.sim-runs.v1';
+    localStorage.setItem(key, JSON.stringify([{ id: 'short', stabilityFloorCal: 0.67,
+      launchStaticMarginCal: 0.85, launchGuideDesignValues: ['stability'] }]));
+    const [run] = loadRuns();
+    localStorage.removeItem(key);
+    const column = RUN_SUMMARY_COLUMNS.find(c => c.id === 'launchStaticMarginCal')!;
+    expect(summaryCell(column, run!, INITIAL_UNITS))
+      .toBe('△ 0.85 — short-rocket caution (design estimate; no guide-exit sample)');
+  });
   it('N032 separates apogee, deployment and load heights from landing drift', () => {
     const units = { ...INITIAL_UNITS, altitude: 'ft', distance: 'km' };
     const peak = { value: 1, time: 1, altitude: 304.8, mach: 0.1, aoa: 0.01 };

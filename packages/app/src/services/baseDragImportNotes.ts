@@ -19,7 +19,7 @@ export const BASE_DRAG_DECLARATION_TAG = 'mmrbasedragdeclaration';
  * CDX1 has no component mass/wall/name data: require an explicit declaration in its
  * design comments, never infer a massless part from the importer's default material.
  */
-function baseDragCandidates(tree: RocketTree, description = '') {
+export function baseDragCandidates(tree: RocketTree, description = '') {
   const declared = /(?:massless|virtual)[^\r\n]{0,80}base[\s-]*drag|base[\s-]*drag[^\r\n]{0,80}(?:massless|virtual)/i.test(description);
   const serialStageOf = new Map<ComponentNode, ComponentNode>();
   for (const stage of tree.components) {
@@ -90,13 +90,13 @@ export function retainBaseDragDeclaration(tree: RocketTree, description: string)
   }
 }
 
+export const BASE_DRAG_MARGIN_NOTE = 'If this is a virtual part rather than part of the real rocket, its aerodynamic contribution can move the center of pressure (CP) aft and so can overstate the stability margin: the app shows more stability margin than the rocket really has.';
+
 /** Live design advisory; importers retain provenance but do not also display it. */
-export function baseDragImportNotes(tree: RocketTree): string[] {
-  return baseDragCandidates(tree).map(({ node: n, evidence }) =>
+export function baseDragImportNotes(tree: RocketTree, candidates = baseDragCandidates(tree)): string[] {
+  return candidates.map(({ node: n, evidence }) =>
     `Possible base-drag model: “${noteField(nameOr(n, n.type))}” is an aft ${n.type}
-with ${evidence}. If this is a virtual part rather than part of the real rocket, its aerodynamic contribution
-can move the center of pressure (CP) aft and so can overstate the stability margin:
-the app shows more stability margin than the rocket really has.
+with ${evidence}. ${BASE_DRAG_MARGIN_NOTE}
 The app keeps the part as modeled. To model the real airframe without it, use Delete on this part in the
 component tree, then run the simulation again.`.replace(/\n/g, ' '));
 }

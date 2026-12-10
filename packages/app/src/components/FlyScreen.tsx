@@ -8,7 +8,7 @@ import { useId, useRef } from 'react';
 import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { groundWindAdvice } from '../services/flightAdvisories.js';
 import { windProfileSummary } from '../services/windProfile.js';
-import type { EngineWarning, RocketTree, StaticInfo } from '@online-openrocket/engine';
+import type { EngineWarning, RocketTree } from '@online-openrocket/engine';
 import { formatWarning } from '../services/simWarnings.js';
 import { noteField, noteText } from '../services/noteField.js';
 import { Note } from './Note.js';
@@ -20,7 +20,8 @@ import { motorLabel } from '../services/motorDb.js';
 import { fmtSi } from '../prefs/units.js';
 import { recoveryMassTitle, type RecoveryMass } from '../services/recoveryMass.js';
 import {
-  formatRunWhenProse, formatStability, hasAerodynamicForce, hasLoadedCg, describeRunChanges, shownStability, type SimRun,
+  formatRunWhenProse, formatStability, hasAerodynamicForce, hasLoadedCg, describeRunChanges, shownStability,
+  type DesignStaticInfo, type SimRun,
 } from '../services/simReport.js';
 import { staleness, weatherPlaceUsesGeoNames, type WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { separateWeatherReceipt } from './WeatherStrip.js';
@@ -55,7 +56,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
   onApplyConfig?: (config: SavedConfig) => void;
   onClearConfig?: () => void;
   tree: RocketTree;
-  info: StaticInfo | null;
+  info: DesignStaticInfo | null;
   /** The newest flight (current result's summary, else the last stored run). */
   run: SimRun | null;
   motorLabel: string | null;
@@ -115,7 +116,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
   const windNoteId = useId();
   const windAdvice = groundWindAdvice(launch.windAverage, prefs.units);
   const stab = completeLoadout && info && hasAerodynamicForce(info) && hasLoadedCg(info)
-    ? stabilityGlyphClass(shownStability(info)) : null;
+    ? stabilityGlyphClass(shownStability(info), info.stabilityFloorCal) : null;
   const descent = run ? (run.landingRate ?? run.groundHitVelocity) : null;
   const mountOptimum = run ? candidateDelayText(run, 'rawOptimum', v => `${v.toFixed(1)} s`) : null;
 
@@ -135,7 +136,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
         <span className="fly-name">{tree.name || 'Rocket'}</span>
         {info && stab && (
           <span className={`fly-stability ${stab.cls}`}>
-            <span aria-hidden="true">{stab.glyph}</span><span className="sr-only">{stab.label} </span> {formatStability(info, prefs.stabilityUnit)}
+            <span aria-hidden="true">{stab.glyph}</span><span className={stab.short ? undefined : 'sr-only'}>{stab.label} </span> {formatStability(info, prefs.stabilityUnit)}
           </span>
         )}
       </div>

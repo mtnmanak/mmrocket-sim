@@ -263,7 +263,8 @@ it.each(['eb', 'kbf', 'auto', 'supersonic', 'hybrid'] as const)('flies every exa
     expect(out.build.motorFailures, example.id).toEqual([]);
     expect(out.build.info.warningTexts, example.id).toEqual([]);
     // C-A3: Design's tier is separate from kernel warnings and guide-exit margin.
-    expect(stabilityState(shownStability(out.build.info)), `${example.id}: loaded Design stability`).toBe('ok');
+    expect(stabilityState(shownStability(out.build.info), out.build.info.stabilityFloorCal),
+      `${example.id}: loaded Design stability`).toBe('ok');
     expect(out.run.simWarnings, example.id).toEqual([]);
     expect(out.run.commentLevels?.filter(l => l !== 'info'), `${example.id}: ${out.run.comments}`).toEqual([]);
     expect(out.result.summary.maxAltitude, example.id).toBeGreaterThan(100);

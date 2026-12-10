@@ -1,6 +1,5 @@
 import { candidateDelayText } from '../services/batchLoadout.js';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { StaticInfo } from '@online-openrocket/engine';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { RULER_LEFT, RULER_TOP } from './TreeSchematic.js';
 import { ROLL_COL } from './RollControl.js';
@@ -8,24 +7,23 @@ import { fmtSi, type Quantity } from '../prefs/units.js';
 import {
   formatRunStability, formatStability, hasAerodynamicForce, hasLoadedCg, shownCp, shownStability,
   stabilityPercent, stabilityState,
-  type SimRun, type StabilityUnit,
+  type DesignStaticInfo, type SimRun, type StabilityUnit,
 } from '../services/simReport.js';
 import { recoveryMassTitle, type RecoveryMass } from '../services/recoveryMass.js';
 import { CD_REFERENCE_MACH } from '../services/designCd.js';
 import { guideExitValueSource } from '../services/guideExitValues.js';
 import { UnitChip } from './UnitChip.js';
+import { STABILITY_CLASS, STABILITY_GLYPH, STABILITY_WORD } from './stabilityWording.js';
 
-/** Shared tiered styling: under-stable = red, over-stable = yellow caution. */
-export function stabilityGlyphClass(cal: number | null | undefined): { glyph: string; cls: string; label: string } {
-  const st = stabilityState(cal);
+export function stabilityGlyphClass(cal: number | null | undefined, floorCal?: number) {
+  const st = stabilityState(cal, floorCal);
   // `null` means "not known", and it used to fall through to the ✓ — so an
   // absent or non-finite margin painted the same green tick as a good one.
   // Unknown gets its own neutral glyph. Words also name every tier to screen
   // readers, where a triangle alone is meaningless (audit 2026-10-11, S2-5).
-  return st === null ? { glyph: '–', cls: 'stability-unknown', label: 'unknown' }
-    : st === 'under' ? { glyph: '⚠', cls: 'stability-bad', label: 'under-stable' }
-    : st === 'over' ? { glyph: '△', cls: 'stability-warn', label: 'over-stable' }
-    : { glyph: '✓', cls: 'stability-good', label: 'stable' };
+  return st === null ? { glyph: '–', cls: 'stability-unknown', label: 'unknown', short: false }
+    : { glyph: STABILITY_GLYPH[st], cls: STABILITY_CLASS[st],
+      label: st === 'ok' ? 'stable' : STABILITY_WORD[st], short: st === 'short-ok' };
 }
 
 function Tile({ label, value, unit, quantity, className, title }: {
@@ -55,7 +53,7 @@ function Tile({ label, value, unit, quantity, className, title }: {
 export { CD_REFERENCE_MACH };
 
 export function DesignStats({ info, motorLabel, cd, recovery, unresolvedLoadout }: {
-  info: StaticInfo;
+  info: DesignStaticInfo;
   motorLabel?: string;
   /**
    * Power-off total Cd at CD_REFERENCE_MACH, or null while it is unavailable.
@@ -78,7 +76,8 @@ export function DesignStats({ info, motorLabel, cd, recovery, unresolvedLoadout 
   const aero = hasAerodynamicForce(info);
   const loadedCg = hasLoadedCg(info);
   const marginAvailable = aero && loadedCg;
-  const { glyph, cls, label: stabilityLabel } = stabilityGlyphClass(marginAvailable ? shownStability(info) : null);
+  const { glyph, cls, label: stabilityLabel, short } = stabilityGlyphClass(
+    marginAvailable ? shownStability(info) : null, info.stabilityFloorCal);
   const pct = marginAvailable ? stabilityPercent(info) : null;
   // Only worth showing when the clocking actually changes the answer: three or
   // more fins measure identically swept or not.
@@ -127,7 +126,7 @@ export function DesignStats({ info, motorLabel, cd, recovery, unresolvedLoadout 
         />
         <Tile
           label="Stability"
-          value={loadedCg ? <><span aria-hidden="true">{glyph}</span><span className="sr-only">{stabilityLabel} </span> {aero ? shownStability(info).toFixed(2) : 'no lift yet'}</> : '—'}
+          value={loadedCg ? <><span aria-hidden="true">{glyph}</span><span className={short ? undefined : 'sr-only'}>{stabilityLabel} </span> {aero ? shownStability(info).toFixed(2) : 'no lift yet'}</> : '—'}
           unit={marginAvailable ? 'cal' : undefined}
           className={cls}
         />
@@ -252,7 +251,7 @@ export function clampToVisible(
 }
 
 export function StatsChip({ info, drawerOpen = false, tight = false, unresolvedLoadout }: {
-  info: StaticInfo;
+  info: DesignStaticInfo;
   drawerOpen?: boolean;
   unresolvedLoadout?: string | null;
   /**
@@ -268,7 +267,8 @@ export function StatsChip({ info, drawerOpen = false, tight = false, unresolvedL
   const len = prefs.units.length;
   const aero = hasAerodynamicForce(info);
   const loadedCg = hasLoadedCg(info);
-  const { glyph, cls, label: stabilityLabel } = stabilityGlyphClass(aero && loadedCg ? shownStability(info) : null);
+  const { glyph, cls, label: stabilityLabel, short } = stabilityGlyphClass(
+    aero && loadedCg ? shownStability(info) : null, info.stabilityFloorCal);
   const [chip, setChip] = useState(loadChipState);
   const ref = useRef<HTMLDivElement | null>(null);
   // Drag bookkeeping: pointer-to-chip offset at grab, and whether the pointer
@@ -534,7 +534,7 @@ export function StatsChip({ info, drawerOpen = false, tight = false, unresolvedL
         ? (
           <div className="stats-chip-row">
             <span className={`stats-chip-value ${cls}`}>
-              {loadedCg ? <><span aria-hidden="true">{glyph}</span><span className="sr-only">{stabilityLabel} </span> {aero ? formatStability(info, prefs.stabilityUnit) : 'no lift'}</> : '—'}
+              {loadedCg ? <><span aria-hidden="true">{glyph}</span><span className={short ? undefined : 'sr-only'}>{stabilityLabel} </span> {aero ? formatStability(info, prefs.stabilityUnit) : 'no lift'}</> : '—'}
             </span>
           </div>
         )
@@ -548,7 +548,7 @@ export function StatsChip({ info, drawerOpen = false, tight = false, unresolvedL
             {/* The same "no force, no CP" rule as the drawer's CP tile — this
                 row printed the kernel's 0 as "CP 0.000" (audit 2026-09-22). */}
             {row('CP', aero ? `${fmtSi('length', len, shownCp(info), 3)} ${len}` : '—')}
-            {row('Stability', loadedCg ? <><span aria-hidden="true">{glyph}</span><span className="sr-only">{stabilityLabel} </span> {aero ? formatStability(info, prefs.stabilityUnit) : 'no lift yet'}</> : '—', cls)}
+            {row('Stability', loadedCg ? <><span aria-hidden="true">{glyph}</span><span className={short ? undefined : 'sr-only'}>{stabilityLabel} </span> {aero ? formatStability(info, prefs.stabilityUnit) : 'no lift yet'}</> : '—', cls)}
           </>
         )}
     </div>
@@ -564,7 +564,7 @@ interface TileSpec {
   render: (
     run: SimRun,
     u: { alt: string; vel: string; acc: string; mass: string; stability?: StabilityUnit },
-  ) => { value: string; quantity?: Quantity; unit?: string; qualification?: string };
+  ) => { value: string; quantity?: Quantity; unit?: string; qualification?: string; className?: string };
 }
 
 /** What a tile shows when the kernel produced no number for it. */
@@ -676,9 +676,13 @@ export const RESULT_TILE_METRICS: TileSpec[] = [
     id: 'staticMargin', label: 'Static margin',
     render: (r, u) => {
       const source = guideExitValueSource(r, 'stability');
+      const margin = formatRunStability(r.launchStaticMarginCal, r.launchStaticMarginPct, u.stability);
+      const verdict = stabilityGlyphClass(r.launchStaticMarginCal, r.stabilityFloorCal);
+      const qualification = source === 'flight sample' || source === 'unavailable' ? undefined : source;
       return {
-        ...formatRunStability(r.launchStaticMarginCal, r.launchStaticMarginPct, u.stability),
-        qualification: source === 'flight sample' || source === 'unavailable' ? undefined : source,
+        ...margin,
+        ...(verdict.short ? { value: `${verdict.glyph} ${margin.value}`, className: verdict.cls } : {}),
+        qualification: verdict.short ? [verdict.label, qualification].filter(Boolean).join('; ') : qualification,
       };
     },
   },
@@ -719,7 +723,7 @@ export function FlightStats({ run }: { run: SimRun }) {
         {shown.map((m) => {
           const v = m.render(run, u);
           const label = v.qualification ? `${m.label} (${v.qualification})` : m.label;
-          return <Tile key={m.id} label={label} value={v.value} quantity={v.quantity} unit={v.unit} />;
+          return <Tile key={m.id} label={label} value={v.value} quantity={v.quantity} unit={v.unit} className={v.className} />;
         })}
         {/* A bare ⚙ at 12 px, top-aligned against a row of tall stat tiles, was
             "almost unnoticeable" (the owner, 2026-08-23). It carries its name now,

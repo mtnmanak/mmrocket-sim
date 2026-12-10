@@ -25,7 +25,8 @@ import {
   classLabel, classesFittingMount, fitsMount, manufacturersForMount, impulseClassesForMount, impulseLetter, filterMotors,
 } from '../services/motorDb.js';
 import { exToDbEntry, loadExMotors } from '../services/exMotors.js';
-import { runHasDanger, SAFETY, type DesignMatchKey, type SimRun } from '../services/simReport.js';
+import { runHasDanger, runStabilityState, SAFETY, type DesignMatchKey, type SimRun } from '../services/simReport.js';
+import { STABILITY_GLYPH, STABILITY_WORD } from './stabilityWording.js';
 import { railNeededCell, railNeededHeader } from '../services/railNeeded.js';
 import {
   addRuns, runHistoryWriteFailure, runCapNote, runsEvictedByLastWrite, runsToCsv, runsToTable, runsUnsavedByLastWrite,
@@ -1145,6 +1146,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                   const loadoutUnavailable = !loadout && !hasLoadout;
                   const flownWeighed = sweepSetup?.weighed;
                   const savedRun = run && savedRuns.get(run.id);
+                  const shortCaution = run && runStabilityState(run) === 'short-ok';
                   return (
                   <tr key={key} className={failed.length ? 'motor-row-long' : ''}>
                     <td>
@@ -1172,10 +1174,12 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                     <td>{run?.thrustToWeightAtRod != null ? run.thrustToWeightAtRod.toFixed(1) : '—'}</td>
                     <td>{run ? candidateDelayText(run, 'rawOptimum', v => `${v.toFixed(1)}s`)
                       ?? (run.optimumDelayS != null && Number.isFinite(run.optimumDelayS) ? `${run.optimumDelayS.toFixed(1)}s` : '—') : '—'}</td>
-                    <td className={failed.length ? 'stability-bad' : 'stability-good'}>
+                    <td className={failed.length ? 'stability-bad' : shortCaution ? 'stability-warn' : 'stability-good'}>
                       {!run ? `error: ${error?.trim() || 'No failure details were reported.'}`
                         : failed.includes('danger') ? `⚠ ${failed.join(', ')}` : failed.length ? `✗ ${failed.join(', ')}` : '✓ accepted'}
                       {run && !failed.includes('danger') && runHasDanger(run) && <span className="stability-bad"> · ⚠ danger</span>}
+                      {shortCaution
+                        && <span className="stability-warn"> · {STABILITY_GLYPH['short-ok']} {STABILITY_WORD['short-ok']}</span>}
                       <ThrustBalanceMark warnings={run?.simWarnings ?? []} />
                       <MotorFitMark warnings={run?.simWarnings ?? []} units={prefs.units} />
                       {run?.simWarnings?.filter(w => w.key === 'PLUGGED_CHARGE_MISSING').map(w =>

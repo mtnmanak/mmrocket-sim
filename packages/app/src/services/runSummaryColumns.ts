@@ -1,5 +1,6 @@
 import { fmtSi, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
-import type { SimRun } from './simReport.js';
+import { runStabilityState, type SimRun } from './simReport.js';
+import { stabilityReadout } from '../components/stabilityWording.js';
 import { candidateDelayText } from './batchLoadout.js';
 import { guideExitValueSource, type GuideExitValue } from './guideExitValues.js';
 
@@ -82,5 +83,7 @@ export function summaryCell(column: RunColumn, run: SimRun, units: UnitSelection
     : column.id === 'optimumDelayS' ? `${value.toFixed(1)}s` : roundedUnitless(value);
   if (column.id === 'velocityAtDeployment' && run.importedSummary) return `${text} (imported, opening order unknown)`;
   const source = column.guideValue ? guideExitValueSource(run, column.guideValue, value) : 'flight sample';
-  return source === 'flight sample' || source === 'unavailable' ? text : `${text} (${source})`;
+  const shortCaution = column.guideValue === 'stability' && runStabilityState(run) === 'short-ok';
+  const readout = shortCaution ? stabilityReadout('short-ok', text) : text;
+  return source === 'flight sample' || source === 'unavailable' ? readout : `${readout} (${source})`;
 }

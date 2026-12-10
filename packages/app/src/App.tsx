@@ -5349,7 +5349,7 @@ export function App() {
           {built ? (
             <>
               <span className="vitals-item vitals-item-stability"
-                title="Static stability margin. ✓ = 1–3 cal, △ = over-stable (weathercocks in wind), ⚠ = under-stable. Calibers or % of length: Preferences → Display.">
+                title="Static stability margin. ✓ = 1–3 cal, △ = short-rocket caution or over-stable, ⚠ = below the stability floor. Calibers or % of length: Preferences → Display.">
                 <span className="vitals-label">Stability</span>
                 {(() => {
                   // A design with no aerodynamic normal force has no margin to
@@ -5357,11 +5357,11 @@ export function App() {
                   // neutral glyph rather than a green tick.
                   const hasAero = completeLoadout && hasAerodynamicForce(built.info);
                   const hasCg = hasLoadedCg(built.info);
-                  const { glyph, cls, label } = stabilityGlyphClass(
-                    hasAero && hasCg ? shownStability(built.info) : null);
+                  const { glyph, cls, label, short } = stabilityGlyphClass(
+                    hasAero && hasCg ? shownStability(built.info) : null, built.info.stabilityFloorCal);
                   return (
                     <span className={`vitals-value ${cls}`}>
-                      <span aria-hidden="true">{glyph}</span><span className="sr-only">{label}; stable band 1–3 cal. </span> {hasAero && hasCg
+                      <span aria-hidden="true">{glyph}</span><span className={short ? undefined : 'sr-only'}>{label}{short ? ' ' : '; stable band 1–3 cal. '}</span> {hasAero && hasCg
                         ? formatStability(built.info, prefs.stabilityUnit)
                         : completeLoadout ? (hasCg ? 'no lift yet' : 'unavailable — no center of gravity') : 'unavailable — motor omitted from build'}
                     </span>

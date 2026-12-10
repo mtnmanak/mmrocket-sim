@@ -1,5 +1,5 @@
 import {
-  OrkRocket, resetEngine, setEngineLengthUnit, type RocketTree, type StaticInfo,
+  OrkRocket, resetEngine, setEngineLengthUnit, type ComponentNode, type RocketTree,
 } from '@online-openrocket/engine';
 import type { UnitSelection } from '../prefs/units.js';
 import type { MountMotor } from '../model/design.js';
@@ -9,7 +9,8 @@ import { engineTree, flownRecoveryDevices, type FlownRecoveryDevice } from '../t
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { writeMountMotor, type FlightHandle } from './flightRunner.js';
 import { flownSpec, hardwareMass, LEGACY_PAD_MASS_KEY, type HardwareMassResult } from './hardwareMass.js';
-import { baseDragImportNotes } from './baseDragImportNotes.js';
+import { baseDragCandidates, baseDragImportNotes } from './baseDragImportNotes.js';
+import { hasAerodynamicForce, stabilityFloorCal, stabilityLength, type DesignStaticInfo } from './simReport.js';
 import { motorFitWarnings } from './motorFitWarnings.js';
 
 /**
@@ -47,6 +48,8 @@ export interface HandleFactory<R extends BuildHandle> {
   reset(): void;
   /** Build a handle from an ENGINE tree (`treeModel.engineTree`'s output). */
   build(engine: RocketTree): R;
+  /** Measure the aerodynamic span of a physical airframe on a temporary handle. */
+  measureLength?(engine: RocketTree): number;
   /** The user's length unit, which the kernel's airframe-step warnings round in (`setEngineLengthUnit`). */
   setLengthUnit?(symbol: string): void;
 }
@@ -55,6 +58,11 @@ export interface HandleFactory<R extends BuildHandle> {
 export const KERNEL_HANDLES: HandleFactory<OrkRocket> = {
   reset: resetEngine,
   build: (engine) => OrkRocket.buildTree(engine),
+  measureLength: (engine) => {
+    const probe = OrkRocket.buildTree(engine);
+    try { return stabilityLength(probe.staticInfo()); }
+    finally { probe.release(); }
+  },
   setLengthUnit: setEngineLengthUnit,
 };
 
@@ -90,7 +98,7 @@ export interface DesignBuildInput {
 
 export interface BuiltDesign<R extends BuildHandle = OrkRocket> {
   rocket: R;
-  info: StaticInfo;
+  info: DesignStaticInfo;
   motorFailures: { mountId: string; text: string }[];
   flownRecovery: FlownRecoveryDevice[];
   /** What the weighed pad mass derived, and on which mount it is carried. */
@@ -107,6 +115,26 @@ export function buildDesign<R extends BuildHandle>(
   input: DesignBuildInput, handles: HandleFactory<R>, { deferDisplay = false } = {},
 ): DesignBuild<R> {
   return buildWithRefusals(input, handles, new Map(), deferDisplay);
+}
+
+function hasFinSet(nodes: readonly ComponentNode[]): boolean {
+  return nodes.some(node => node.type.endsWith('finset') || hasFinSet(node.children ?? []));
+}
+
+function withoutBaseDragModels(tree: RocketTree, excluded: ReadonlySet<ComponentNode>): RocketTree {
+  const keep = (nodes: ComponentNode[]): ComponentNode[] => nodes
+    .filter(node => !excluded.has(node))
+    .map(node => node.children ? { ...node, children: keep(node.children) } : node);
+  return { ...tree, components: keep(tree.components) };
+}
+
+function measurePhysicalLength<R extends BuildHandle>(handles: HandleFactory<R>, tree: RocketTree): number | null {
+  try {
+    return handles.measureLength?.(engineTree(tree)) ?? null;
+  } catch {
+    // A failed auxiliary build cannot justify a reduced floor.
+    return null;
+  }
 }
 
 function buildWithRefusals<R extends BuildHandle>(
@@ -172,7 +200,7 @@ function buildWithRefusals<R extends BuildHandle>(
     // decides. If the build refused any assigned motor, the weighing is
     // suspended: its mass cannot be assigned to hardware on the primary.
     //
-    // TWO staticInfo() CALLS when a pad mass is set, and only then. The dry
+    // TWO staticInfo() CALLS on the flight handle when a pad mass is set. The dry
     // mass the arithmetic needs (massEmpty) is only knowable from the kernel
     // after the build, so the shifted motor goes on after the first call and
     // the second reads the loaded mass and CG with it. Measured 2026-09-07
@@ -240,8 +268,21 @@ function buildWithRefusals<R extends BuildHandle>(
     // looking. It must sit AFTER the THICK_FIN fairing-name filter above, or a
     // shroud named like a fin gets filtered out of its own sentence.
     // Re-evaluate the live tree for opened, restored and edited designs alike.
-    // Importers retain declarations on parts; this strip is the sole display.
-    const baseDragWarnings = baseDragImportNotes(tree);
+    const baseDrag = baseDragCandidates(tree);
+    const baseDragWarnings = baseDragImportNotes(tree, baseDrag);
+    const physicalTree = baseDrag.length
+      ? withoutBaseDragModels(tree, new Set(baseDrag.map(candidate => candidate.node))) : tree;
+    // The kernel measures the full aerodynamic span. Removing each cone's
+    // nominal length from that span would double-count overlapping branches.
+    const measuredLength = physicalTree === tree ? stabilityLength(info) : measurePhysicalLength(handles, physicalTree);
+    const physicalAerodynamicLengthM = measuredLength !== null && Number.isFinite(measuredLength) && measuredLength >= 0
+      ? measuredLength : null;
+    const screenedInfo: DesignStaticInfo = Object.assign(info, {
+      physicalAerodynamicLengthM,
+      stabilityFloorCal: stabilityFloorCal(physicalAerodynamicLengthM, info.refDiameter,
+        hasFinSet(physicalTree.components), hasAerodynamicForce(info)),
+      hasPossibleBaseDragModel: baseDrag.length > 0,
+    });
     const appWarningsFor = (units?: UnitSelection) => [
       ...railInterferenceWarnings(tree, units),
       ...wakeShadowWarnings(tree, units),
@@ -249,7 +290,7 @@ function buildWithRefusals<R extends BuildHandle>(
       ...motorFitWarnings(tree, accepted, units, input.displayMountName, { boundNumberedName: input.boundNumberedMountName })
         .map(w => `[Warning.${w.key}] ${w.message}`),
     ];
-    const built = { rocket, info, motorFailures, flownRecovery, hardware };
+    const built = { rocket, info: screenedInfo, motorFailures, flownRecovery, hardware };
     if (deferDisplay) {
       const kernelWarningsFor = (lengthUnit: string) => {
         if (!handles.setLengthUnit) return info.warningTexts;
