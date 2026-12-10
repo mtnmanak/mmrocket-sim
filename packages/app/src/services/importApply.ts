@@ -8,7 +8,7 @@ import { ownEntry } from './ownEntry.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { hasSimulationExtensions } from './orkExtensions.js';
 import { restoreConfigLabels } from './motorLabels.js';
-import { restoreExMotors, type ExMotor } from './exMotors.js';
+import { loadExMotorIdentities, restoreExMotors, type ExMotor } from './exMotors.js';
 import { bundledDigestOwners, type RepairedMotorSpec } from './thrustcurve.js';
 import { launchFieldLabels } from './formatLoss.js';
 import type { RocketTree } from '@online-openrocket/engine';
@@ -562,13 +562,15 @@ export function planImport(
         // such a weighing is kept, as in v0.231.
         const maker = mm.meta.manufacturer;
         // A file EX id must be the loaded one. A file without one can match a motor in
-        // the local EX library, whose maker is whatever its file said: the matcher's own
-        // maker test (manufacturerMatches) decides there, not the catalogue's stricter one.
+        // the local EX library: such a motor loads with the maker 'EX', and its real maker
+        // is the library's own record, compared with the matcher's maker test.
+        const exMaker = ref.exMotorId === undefined && mm.meta.exMotorId !== undefined
+          ? loadExMotorIdentities().find(ex => ex.motorId === mm.meta.exMotorId)?.realManufacturer : undefined;
         const otherMotor = ref.exMotorId !== undefined
           ? !ref.exMotorId.trim() || ref.exMotorId !== mm.meta.exMotorId
-          : !!maker && (mm.meta.exMotorId !== undefined
-            ? !manufacturerMatches(ref.manufacturer, maker)
-            : !sameMotorManufacturer(ref.manufacturer, maker));
+          : mm.meta.exMotorId !== undefined
+            ? exMaker !== undefined && !manufacturerMatches(ref.manufacturer, exMaker)
+            : !!maker && !sameMotorManufacturer(ref.manufacturer, maker);
         if (validPadMass && weighingMismatch === undefined && namedMotorManufacturer(ref.manufacturer) !== null && otherMotor) {
           const namedMaker = noteField(ref.manufacturer);
           // "Ambiguous maker" only when the maker is the one thing that fails the check.
