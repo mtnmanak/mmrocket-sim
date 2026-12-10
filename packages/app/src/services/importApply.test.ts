@@ -629,9 +629,13 @@ describe('planImport — one plan, applied and marked', () => {
     const named = { ...ref('F67'), manufacturer: fileMaker };
     const imported: ImportedDesign = { name: 'x', tree: podTree(), notes: [], motors: { mmt: named },
       configs: [config('A', { mmt: named }, { padMassKg: 1.5 })], chosenConfigId: 'A' };
-    const base = motor('F67', 'ex-local-1');
-    const ex: MountMotor = { ...base, meta: { ...base.meta, manufacturer: loadedMaker, exMotorId: 'ex-local-1' } };
+    // As the matcher loads a library motor: maker 'EX', the real maker only in the library record.
+    const library = JSON.stringify([{ motorId: 'ex:local-1', designation: 'F67', realManufacturer: loadedMaker, delays: '6', samples: [] }]);
+    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'online-openrocket.ex-motors.v1' ? library : null });
+    const base = motor('F67', 'ex:local-1');
+    const ex: MountMotor = { ...base, meta: { ...base.meta, manufacturer: 'EX', exMotorId: 'ex:local-1' } };
     const plan = planImport(imported, { working: { mmt: { motor: ex, note: '' } }, configs: {} }, { launch: LAUNCH, text: TEXT });
+    vi.unstubAllGlobals();
     const loaded = plan.snapshot.mountMotors.mmt!;
     if (kept) {
       expect(loaded.padMassKg).toBe(1.5);
