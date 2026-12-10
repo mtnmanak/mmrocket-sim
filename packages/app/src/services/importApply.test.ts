@@ -587,6 +587,9 @@ describe('planImport — one plan, applied and marked', () => {
     // The matcher settles spelling and a missing size; the weighing gate asks only about the maker (closure HIGH).
     { designation: 'C6', fileDesignation: 'C-6', maker: 'Estes', loadedMaker: 'Estes' },
     { designation: 'C6', maker: 'Estes', loadedMaker: 'Estes', noDiameter: true },
+    // A size the file left out is not a conflict: the reason is still the ambiguous maker.
+    { designation: 'I170S', maker: 'Kosdon by AeroTech', loadedMaker: 'KBA', noDiameter: true,
+      reason: 'because the file’s maker name “Kosdon by AeroTech” can mean more than one manufacturer' },
     // An ambiguous maker that ALSO fails on size is a different motor, not an ambiguous name.
     { designation: 'I170S', maker: 'Kosdon by AeroTech', loadedMaker: 'KBA', lengthOffsetMm: 20,
       reason: 'because a different motor loaded for Kosdon by AeroTech I170S' },
@@ -615,6 +618,26 @@ describe('planImport — one plan, applied and marked', () => {
       expect(loaded.padMassKg).toBeUndefined();
       expect(loaded.padMassWeighedWith).toBeUndefined();
       expect(plan.note.text).toContain(reason);
+      expect(plan.note.text).toContain('Re-weigh');
+    }
+  });
+
+  it.each([
+    { fileMaker: 'Enerjet', loadedMaker: 'Enerjet', kept: true },
+    { fileMaker: 'Estes', loadedMaker: 'Enerjet', kept: false },
+  ])('keeps a weighing on a local EX motor only for the file’s maker ($fileMaker -> $loadedMaker; closure re-check)', ({ fileMaker, loadedMaker, kept }) => {
+    const named = { ...ref('F67'), manufacturer: fileMaker };
+    const imported: ImportedDesign = { name: 'x', tree: podTree(), notes: [], motors: { mmt: named },
+      configs: [config('A', { mmt: named }, { padMassKg: 1.5 })], chosenConfigId: 'A' };
+    const base = motor('F67', 'ex-local-1');
+    const ex: MountMotor = { ...base, meta: { ...base.meta, manufacturer: loadedMaker, exMotorId: 'ex-local-1' } };
+    const plan = planImport(imported, { working: { mmt: { motor: ex, note: '' } }, configs: {} }, { launch: LAUNCH, text: TEXT });
+    const loaded = plan.snapshot.mountMotors.mmt!;
+    if (kept) {
+      expect(loaded.padMassKg).toBe(1.5);
+      expect(plan.note.text).not.toContain('Re-weigh');
+    } else {
+      expect(loaded.padMassKg).toBeUndefined();
       expect(plan.note.text).toContain('Re-weigh');
     }
   });

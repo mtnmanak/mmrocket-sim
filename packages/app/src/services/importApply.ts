@@ -561,15 +561,23 @@ export function planImport(
         // named? The old writer's `custom` sentinel and an empty maker name none:
         // such a weighing is kept, as in v0.231.
         const maker = mm.meta.manufacturer;
-        const otherMotor = ref.exMotorId !== undefined || mm.meta.exMotorId !== undefined
-          ? !ref.exMotorId?.trim() || ref.exMotorId !== mm.meta.exMotorId
-          : !!maker && !sameMotorManufacturer(ref.manufacturer, maker);
+        // A file EX id must be the loaded one. A file without one can match a motor in
+        // the local EX library, whose maker is whatever its file said: the matcher's own
+        // maker test (manufacturerMatches) decides there, not the catalogue's stricter one.
+        const otherMotor = ref.exMotorId !== undefined
+          ? !ref.exMotorId.trim() || ref.exMotorId !== mm.meta.exMotorId
+          : !!maker && (mm.meta.exMotorId !== undefined
+            ? !manufacturerMatches(ref.manufacturer, maker)
+            : !sameMotorManufacturer(ref.manufacturer, maker));
         if (validPadMass && weighingMismatch === undefined && namedMotorManufacturer(ref.manufacturer) !== null && otherMotor) {
           const namedMaker = noteField(ref.manufacturer);
           // "Ambiguous maker" only when the maker is the one thing that fails the check.
           weighingMismatch = !ref.exMotorId && !mm.meta.exMotorId && maker && manufacturerMatches(ref.manufacturer, maker)
             && ambiguousMotorManufacturer(ref.manufacturer)
-            && adoptsRefPadMass({ ...ref, manufacturer: maker, padMassKg }, mm) !== undefined
+            // A size the file left out cannot conflict: compare with the loaded motor's.
+            && adoptsRefPadMass({ ...ref, manufacturer: maker, padMassKg,
+              diameter: ref.diameter > 0 ? ref.diameter : mm.spec.diameter,
+              length: ref.length > 0 ? ref.length : mm.spec.length }, mm) !== undefined
             ? `the file’s maker name “${namedMaker}” can mean more than one manufacturer`
             : `a different motor loaded for ${namedMaker} ${noteField(ref.designation)}`;
         }
