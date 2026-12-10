@@ -569,7 +569,10 @@ export function planImport(
         const otherMotor = ref.exMotorId !== undefined
           ? !ref.exMotorId.trim() || ref.exMotorId !== mm.meta.exMotorId
           : mm.meta.exMotorId !== undefined
-            ? exMaker !== undefined && !manufacturerMatches(ref.manufacturer, exMaker)
+            // The matcher took this library motor on an exact maker name (any script);
+            // the looser catalogue test covers abbreviations.
+            ? exMaker !== undefined && exMaker.trim().toLowerCase() !== ref.manufacturer?.trim().toLowerCase()
+              && !manufacturerMatches(ref.manufacturer, exMaker)
             : !!maker && !sameMotorManufacturer(ref.manufacturer, maker);
         if (validPadMass && weighingMismatch === undefined && namedMotorManufacturer(ref.manufacturer) !== null && otherMotor) {
           const namedMaker = noteField(ref.manufacturer);

@@ -625,6 +625,8 @@ describe('planImport — one plan, applied and marked', () => {
   it.each([
     { fileMaker: 'Enerjet', loadedMaker: 'Enerjet', kept: true },
     { fileMaker: 'Estes', loadedMaker: 'Enerjet', kept: false },
+    // A maker name in a script the catalogue normaliser drops entirely (closure re-check 2).
+    { fileMaker: '火箭社', loadedMaker: '火箭社', kept: true },
   ])('keeps a weighing on a local EX motor only for the file’s maker ($fileMaker -> $loadedMaker; closure re-check)', ({ fileMaker, loadedMaker, kept }) => {
     const named = { ...ref('F67'), manufacturer: fileMaker };
     const imported: ImportedDesign = { name: 'x', tree: podTree(), notes: [], motors: { mmt: named },
