@@ -1048,7 +1048,9 @@ export function App() {
   const feedbackRef = useMenuPopup(showFeedback, () => setShowFeedback(false));
   const fileMenuButton = useRef<HTMLButtonElement>(null);
   const recentButton = useRef<HTMLButtonElement>(null);
+  const versionBadgeButton = useRef<HTMLButtonElement>(null);
   const motorWorkspaceButton = useRef<HTMLButtonElement>(null);
+  const view3DButton = useRef<HTMLButtonElement>(null);
   const workspaceTabs = useRef<HTMLElement>(null);
   const handoffHeaderFocus = (from: HTMLButtonElement, to: HTMLButtonElement | null) => {
     handoffFocus(from, to, workspaceTabs.current?.querySelector<HTMLButtonElement>('[aria-current="page"]'));
@@ -1352,7 +1354,7 @@ export function App() {
     : pendingDesignOpen || openMotorQuestion !== null || pageActivity.importsInProgress() > 0
       ? 'Save this tab’s design as an .ork file and finish or cancel the pending open first. Reloading can lose this tab’s work.'
       : null;
-  const onApplyUpdate = (confirmed = false) => {
+  const onApplyUpdate = (source: HTMLButtonElement, confirmed = false) => {
     if (pendingDesignOpen || motorQuestionPending.current || pageActivity.importsInProgress() > 0) {
       setFileNote('Finish or cancel the pending open before reloading. Save this tab’s design as an .ork file first if you want to keep it.', 'warn', true, 'caution');
       return;
@@ -1367,6 +1369,7 @@ export function App() {
       setConfirmUpdate(true);
       return;
     }
+    handoffHeaderFocus(source, versionBadgeButton.current);
     setConfirmUpdate(false);
     const mark = committedDesign.current.mark;
     const outgoingTree = treeRef.current;
@@ -2822,7 +2825,7 @@ export function App() {
    * re-fly is handed the delay the run FLEW; services/flightRunner.ts
    * `reflyRun` owns that and the rest of the handle protocol.
    */
-  const replayFocus = useRef<{ runId: string; button: HTMLButtonElement } | null>(null);
+  const replayFocus = useRef<string | null>(null);
   const flightPlotsHeading = useRef<HTMLHeadingElement>(null);
   const showChartsFor = useCallback(async (run: SimRun, keyboardButton?: HTMLButtonElement): Promise<void> => {
     // Not while a flight holds this handle. A Launch yields between its
@@ -2833,6 +2836,7 @@ export function App() {
     // the gate behind them.
     if (!built || !primaryMountId || flightHoldsHandle.current || !canShowCharts(run)) return;
     const focusPlots = keyboardButton && document.activeElement === keyboardButton;
+    if (focusPlots) handoffFocus(keyboardButton, resultsMainRef.current);
     flightHoldsHandle.current = true;
     setReflying(run.id);
     setLastRun(run);
@@ -2854,12 +2858,11 @@ export function App() {
         fly: current,
         restore: current,
       });
-      if (focusPlots) replayFocus.current = { runId: run.id, button: keyboardButton };
+      if (focusPlots) replayFocus.current = run.id;
       cacheFlight(run.id, res);
       setSimError(null);
     } catch (e) {
       setSimError(e instanceof Error ? e.message : String(e));
-      if (focusPlots && openModalCount() === 0) handoffFocus(document.body, resultsMainRef.current);
     } finally {
       flightHoldsHandle.current = false;
       setReflying(null);
@@ -4502,10 +4505,8 @@ export function App() {
   useLayoutEffect(() => {
     const replay = replayFocus.current;
     replayFocus.current = null;
-    const active = document.activeElement;
-    if (replay && replay.runId === reportRun?.id && openModalCount() === 0
-      && (active === replay.button || active === document.body)) {
-      flightPlotsHeading.current?.focus();
+    if (replay && replay === reportRun?.id && resultsMainRef.current && openModalCount() === 0) {
+      handoffFocus(resultsMainRef.current, flightPlotsHeading.current);
     }
   }, [reportRun?.id, shownResult]);
   // The Results column's classic-model Mach warning, read by its always-mounted region.
@@ -4670,6 +4671,7 @@ export function App() {
               </span>
             </h1>
             <button
+              ref={versionBadgeButton}
               className="version-badge"
               title="What's new in this build"
               onClick={() => setShowChangelog(true)}
@@ -4689,8 +4691,12 @@ export function App() {
               {confirmUpdate && <span className="reload-confirmation">
                 Save this tab’s design as an .ork file before applying the update.
                 Reloading can lose this tab’s work because the tabs share one autosave.{' '}
-                <button className="file-btn" onClick={() => onApplyUpdate(true)}>Apply update and reload anyway</button>{' '}
-                <button className="file-btn" onClick={() => setConfirmUpdate(false)}>Keep working</button>
+                <button className="file-btn" onClick={e => onApplyUpdate(e.currentTarget, true)}>Apply update and reload anyway</button>{' '}
+                <button className="file-btn" onClick={e => {
+                  const update = e.currentTarget.closest('.version-check')?.querySelector<HTMLButtonElement>('button.version-update:not(:disabled)');
+                  handoffFocus(e.currentTarget, update, versionBadgeButton.current);
+                  setConfirmUpdate(false);
+                }}>Keep working</button>
               </span>}
               {swUpdateState.repairFailed && <span>Couldn’t repair the offline copy. Check your connection and try again. </span>}
               {swUpdateState.checking ? (
@@ -4701,11 +4707,11 @@ export function App() {
               ) : swUpdateState.reloadRequired ? (
                 <button className="version-update" disabled={swUpdateState.applying}
                   title={reloadWarning ?? 'Reload to finish updating this tab or repairing its offline copy.'}
-                  onClick={() => onApplyUpdate()}>↻ Reload to finish the update</button>
+                  onClick={e => onApplyUpdate(e.currentTarget)}>↻ Reload to finish the update</button>
               ) : swUpdateState.kind === 'ready' ? (
                 <button className="version-update" disabled={swUpdateState.applying}
                   title={reloadWarning ?? 'The download is finished. Reload updates the app; other tabs with unsaved changes wait.'}
-                  onClick={() => onApplyUpdate()}>
+                  onClick={e => onApplyUpdate(e.currentTarget)}>
                   {swUpdateState.readyVersion && versionEarlierThan(APP_VERSION, swUpdateState.readyVersion)
                     ? `↻ v${swUpdateState.readyVersion} ready — Reload` : '↻ New version ready — Reload'}
                 </button>
@@ -4719,7 +4725,7 @@ export function App() {
                   {swUpdateState.kind === 'failed' && <span>The download did not start. Check your connection and try again. </span>}
                   <button className="version-update"
                     title={reloadWarning ?? `v${updateState.latest.version}${updateState.latest.released ? ` (released ${updateState.latest.released})` : ''} is deployed. Check its download, then reload when ready; other tabs with unsaved changes wait.`}
-                    onClick={() => onApplyUpdate()}>
+                    onClick={e => onApplyUpdate(e.currentTarget)}>
                     ↻ v{updateState.latest.version} available — Reload
                   </button>
                 </>
@@ -4736,7 +4742,10 @@ export function App() {
                     // posture for a failed background fetch is to degrade
                     // quietly.
                     : 'Could not reach the server to check — you may be offline. Click to try again.'}
-                  onClick={recheckVersion}>
+                  onClick={e => {
+                    handoffHeaderFocus(e.currentTarget, versionBadgeButton.current);
+                    recheckVersion();
+                  }}>
                   {updateState.kind === 'current' ? '✓ Up to date'
                     : updateState.kind === 'checking' ? 'Checking…'
                     : 'Version unknown'}
@@ -4981,7 +4990,10 @@ export function App() {
             ⚠ This design was changed in another tab. This tab has stopped
             autosaving so it does not overwrite that work — changes made here
             are not kept until you choose.{' '}
-            <button className="file-btn" onClick={takeOverSession}
+            <button className="file-btn" onClick={e => {
+              handoffFocusAfterCommit(e.currentTarget, takeOverSession,
+                () => workspaceTabs.current?.querySelector<HTMLButtonElement>('[aria-current="page"]'));
+            }}
               title="Autosave this tab's design over the other tab's. The other tab will then show this same warning.">
               Keep this tab&apos;s design
             </button>{' '}
@@ -5643,7 +5655,7 @@ export function App() {
           )}
         </aside>
 
-        <main>
+        <main tabIndex={-1}>
           {/* S1 (batch 08-21c): the canvas IS the center column now — it
               flexes to the viewport, the stat grid lives in a drawer overlay,
               and the five constants float in a chip on the canvas sky. */}
@@ -5660,7 +5672,7 @@ export function App() {
               <div className="view-toggle" role="group" aria-label="Drawing view">
                 <button className={view === '2d' ? 'active' : ''}
                   aria-pressed={view === '2d'} onClick={() => setView('2d')}>2D</button>
-                <button className={view === '3d' ? 'active' : ''}
+                <button ref={view3DButton} className={view === '3d' ? 'active' : ''}
                   aria-pressed={view === '3d'} onClick={() => setView('3d')}>3D</button>
                 <button className={view === 'aft' ? 'active' : ''}
                   title="Looking at the rocket from behind — clusters, pods and fin counts as they really sit"
@@ -5714,7 +5726,7 @@ export function App() {
                   ? (
                     // Boundary OUTSIDE the Suspense on purpose: that is what
                     // makes a lazy chunk that fails to DOWNLOAD land here too.
-                    <View3DBoundary onBack={() => setView('2d')}>
+                    <View3DBoundary opener={view3DButton} onBack={() => setView('2d')}>
                       <Suspense fallback={<div className="hero-loading">Loading 3D view…</div>}>
                         <Rocket3D tree={tree} hiddenIds={hiddenPartIds} info={built?.info ?? null} motors={motorDims} exportData={viewExportData}
                           beginExportFeedback={() => beginHeroExportFeedback('3d')} />

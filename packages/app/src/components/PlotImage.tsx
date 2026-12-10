@@ -3,6 +3,7 @@ import { safeName } from '../services/fileName.js';
 import { captureExportDownloadFallback, exportDownloadFallbackNote, saveFile, saveOutcomeNote } from '../services/saveFile.js';
 import { Note } from './Note.js';
 import { SAMPLE_WIDTH, drawLineSample, type LegendEntry } from '../chartLegend.js';
+import { handoffFocus } from './useFocusHandoff.js';
 import tokens from 'virtual:mmr-brand-tokens';
 
 /** Caption text is prose, so the brand's display face (body text at 400). A
@@ -120,7 +121,10 @@ export function PlotImage({ container, title, captions = [], legend = [] }: {
     } finally { if (button.current) setBusy(false); }
   };
   return <div className="plot-image-control">
-    <button ref={button} className="chart-btn" disabled={busy} aria-label={`Save image: ${title}`} onClick={() => void save()}>
+    <button ref={button} className="chart-btn" disabled={busy} aria-label={`Save image: ${title}`} onClick={e => {
+      handoffFocus(e.currentTarget, e.currentTarget.closest('.chart-panel')?.querySelector<HTMLButtonElement>('.chart-keyboard-controls button'));
+      void save();
+    }}>
       {busy ? 'Saving image…' : 'Save image'}
     </button>
     <div role="status">{message && <Note as="p" tier={message.severity === 'warn' ? 'caution' : 'information'}>{message.text}</Note>}</div>

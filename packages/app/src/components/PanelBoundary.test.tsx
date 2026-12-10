@@ -21,10 +21,10 @@ const Chart = ({ label }: { label: string }) => {
 };
 
 const view = (key: unknown) => (
-  <div>
+  <main tabIndex={-1}>
     <PanelBoundary what="The flight plots" resetKey={key}><Chart label="run A" /></PanelBoundary>
     <p>the run table</p>
-  </div>
+  </main>
 );
 
 beforeEach(() => {
@@ -66,9 +66,10 @@ describe('PanelBoundary', () => {
     explode = true;
     act(() => root.render(view(1)));
     explode = false;
-    act(() => {
-      [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Try again'))!.click();
-    });
+    const retry = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Try again'))!;
+    retry.focus();
+    act(() => retry.click());
     expect(host.textContent).toContain('run A drawn');
+    expect(document.activeElement === host.querySelector('main')).toBe(true);
   });
 });

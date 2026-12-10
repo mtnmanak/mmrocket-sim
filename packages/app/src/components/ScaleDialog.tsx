@@ -1,6 +1,6 @@
 import { Note } from './Note.js';
 import { CHUNK_LOAD_GUIDANCE } from '../services/lazyLoadFailure.js';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RocketTree } from '@online-openrocket/engine';
 import { NumField } from './NumField.js';
 import { useBackdropClose, useDialog } from './useDialog.js';
@@ -14,6 +14,7 @@ import {
 } from '../tree/scaleRocket.js';
 import { lookupTable } from '../services/xmlUtil.js';
 import { numOpt } from '../tree/nodeNum.js';
+import { handoffFocus } from './useFocusHandoff.js';
 
 /** The factor box's range, which every other way of setting the factor now honours too. */
 const FACTOR_MIN = 0.01;
@@ -59,6 +60,7 @@ export function ScaleDialog({
   const dialogRef = useDialog(onClose);
   const backdrop = useBackdropClose(onClose);
   const { prefs } = usePrefs();
+  const closeButton = useRef<HTMLButtonElement>(null);
   const lenSym = prefs.units.length;
 
   const baseD = maxBodyDiameter(tree);
@@ -267,11 +269,14 @@ export function ScaleDialog({
       >
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
           <h2 style={{ flex: 1 }}>Scale rocket</h2>
-          <button className="file-btn" onClick={onClose} aria-label="Close scale dialog">✕ Close</button>
+          <button ref={closeButton} className="file-btn" onClick={onClose} aria-label="Close scale dialog">✕ Close</button>
         </div>
 
         <div role="alert">{catalogueFailed && <>Could not load the catalogue. You can still scale by diameter or factor. {CHUNK_LOAD_GUIDANCE}{' '}
-          <button type="button" onClick={() => { setCatalogueFailed(false); setCatalogueAttempt(n => n + 1); }}>Retry</button>
+          <button type="button" onClick={e => {
+            handoffFocus(e.currentTarget, closeButton.current);
+            setCatalogueFailed(false); setCatalogueAttempt(n => n + 1);
+          }}>Retry</button>
         </>}</div>
         {baseD <= 0 ? (
           <p className="comp-stats">

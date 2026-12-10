@@ -47,15 +47,19 @@ export function ChartKeyboardControls({ title, plotRef, peers, formatX, cursorSa
     }
 
     let anchor: { value: number; scale: string } | undefined;
+    let hasRecordedValue = false;
     const values = plot.series.slice(1).flatMap((series, i) => {
       const value = plot.data[i + 1]?.[index];
-      if (series.show === false || value == null || !Number.isFinite(value)) return [];
+      if (value == null || !Number.isFinite(value)) return [];
+      hasRecordedValue = true;
+      if (series.show === false) return [];
       anchor ??= { value, scale: series.scale ?? 'y' };
       const label = typeof series.label === 'string' ? series.label : series.label?.textContent ?? '';
       const formatted = typeof series.value === 'function' ? series.value(plot, value, i + 1, index) : formatReadout(value);
       return `${label} ${formatted}`;
     });
-    setReadout(`${formatX(x)}. ${values.length ? values.join('. ') : 'No recorded values at this sample.'}`);
+    const empty = hasRecordedValue ? 'No visible values at this sample.' : 'No recorded values at this sample.';
+    setReadout(`${formatX(x)}. ${values.length ? values.join('. ') : empty}`);
     // uPlot applies setScale in its queued commit. Place the cursor in the settled window.
     queueMicrotask(() => {
       if (plotRef.current !== plot || sample.current?.plot !== plot || sample.current.index !== index) return;

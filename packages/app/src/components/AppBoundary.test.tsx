@@ -109,8 +109,21 @@ describe('AppBoundary', () => {
   it('C-H3 records caught rendering errors and offers a debug log beside recovery actions', async () => {
     renderCrashed();
     expect(sessionDebugLog.text()).toContain('app-error: Error: Cannot read properties of undefined (property omitted)');
-    await act(async () => { button('Download session debug log').click(); });
+    const log = button('Download session debug log');
+    log.focus();
+    await act(async () => { log.click(); });
+    expect(document.activeElement?.id).toBe(log.getAttribute('aria-describedby'));
     expect(vi.mocked(saveFile).mock.calls.at(-1)?.[1].suggestedName).toBe('mmrocket-sim-session-debug.txt');
+  });
+  it('W4-r44 hands focus between Start fresh and Cancel', () => {
+    renderCrashed();
+    const start = button('Start fresh');
+    start.focus();
+    act(() => start.click());
+    const cancel = button('Cancel');
+    expect(document.activeElement).toBe(cancel);
+    act(() => cancel.click());
+    expect(document.activeElement).toBe(button('Start fresh'));
   });
   it('fills actual reset loss, then keeps a downloaded backup receipt and reset quiet', async () => {
     renderCrashed();
@@ -129,10 +142,12 @@ describe('AppBoundary', () => {
     // Adjacent to the destructive action, after the loss block.
     expect(first.previousElementSibling?.classList.contains('message-danger')).toBe(true);
     expect(first.nextElementSibling?.textContent).toContain('start fresh');
+    first.focus();
     await act(async () => { first.click(); });
     expect(vi.mocked(saveFile)).toHaveBeenCalled();
     // Downloaded: nothing unprotected remains, so neither the fill nor the extra button.
     expect(button('Download first')).toBeUndefined();
+    expect(document.activeElement).toBe(button('Download the autosaved design'));
   });
   it('keeps and downloads the latest design when storage refuses the write after a crash', async () => {
     const storage = localStorage;

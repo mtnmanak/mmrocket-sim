@@ -4,7 +4,8 @@ import { batchLoadoutText, candidateDelayText, flownLoadoutText, hasLegacyLaunch
 import { noSavedConfigurationsText } from '../services/flightState.js';
 import { LaunchOverrideWarning, type LaunchOverrideProps } from './LaunchOverrideWarning.js';
 import { GroundWindNote } from './GroundWindNote.js';
-import { useId } from 'react';
+import { useId, useRef } from 'react';
+import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { groundWindAdvice } from '../services/flightAdvisories.js';
 import { windProfileSummary } from '../services/windProfile.js';
 import type { EngineWarning, RocketTree, StaticInfo } from '@online-openrocket/engine';
@@ -108,6 +109,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
   weather?: WeatherSnapshot | null;
 }) {
   const { prefs } = usePrefs();
+  const motorButton = useRef<HTMLButtonElement>(null);
   const staleWeather = weather ? staleness(launch, weather) : null;
   const separateWeather = weather ? separateWeatherReceipt(launch, weather) : null;
   const windNoteId = useId();
@@ -230,11 +232,10 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
               disabled={configurationLoading} title={configurationLoading ? 'Wait for the motor to finish loading' : undefined}
               value={activeConfigId !== null && configs.some(c => c.id === activeConfigId) ? `config:${activeConfigId}` : hasWorkingSettings ? 'working' : 'none'}
               onChange={e => {
-                if (e.target.value === 'none') onClearConfig?.();
-                else {
-                  const config = configs.find(c => `config:${c.id}` === e.target.value);
-                  if (config) onApplyConfig?.(config);
-                }
+                const value = e.currentTarget.value;
+                const config = configs.find(c => `config:${c.id}` === value);
+                const commit = config ? () => onApplyConfig?.(config) : value === 'none' ? onClearConfig : undefined;
+                if (commit) handoffFocusAfterCommit(e.currentTarget, commit, () => motorButton.current);
               }}>
               {sortConfigurations(configs, prefs.configurationSort, c => savedConfigLabel(c, tree)).map(c => <option key={c.id} value={`config:${c.id}`}>
                 {savedConfigLabel(c, tree)}{c.isDefault ? ' — file default' : ''}
@@ -247,7 +248,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
           {configs.length === 0 && hasWorkingSettings && <p className="download-caption">
             {noSavedConfigurationsText({ configs: 0, working: true, hasMotors: motorLabel !== null })}
           </p>}
-          <button className="fly-motor" onClick={onChangeMotor}
+          <button ref={motorButton} className="fly-motor" onClick={onChangeMotor}
             title={motorTitle ?? 'Pick or swap motors in the Motors & Configuration workspace'}>
             <span>
               <span className="stat-label">Motor</span>

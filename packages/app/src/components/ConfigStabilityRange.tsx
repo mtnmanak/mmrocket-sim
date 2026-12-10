@@ -3,6 +3,7 @@ import { usePrefs } from '../prefs/PrefsContext.js';
 import type { StabilityRange, StabilityRangeInput, StabilityCaseResult } from '../services/configStabilityRange.js';
 import { Note } from './Note.js';
 import { noteText } from '../services/noteField.js';
+import { handoffFocus } from './useFocusHandoff.js';
 
 type Answer = { input: StabilityRangeInput; attempt: number; result?: StabilityRange; error?: string };
 
@@ -13,6 +14,7 @@ export function ConfigStabilityRange({ input }: { input: StabilityRangeInput }) 
   const [attempt, setAttempt] = useState(0);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const worker = useRef<Worker>();
+  const margins = useRef<HTMLElement>(null);
   const sequence = useRef(0);
   useEffect(() => {
     const id = ++sequence.current;
@@ -67,10 +69,13 @@ export function ConfigStabilityRange({ input }: { input: StabilityRangeInput }) 
     {!current && <div><strong>Stability range</strong>{' · '}Calculating…</div>}
     <p className="hint">Static, at Mach 0.3, using the most-forward CP across roll planes. Includes the empty rocket and all saved flight configurations; this is not the margin throughout a flight.</p>
     {current?.error && <p className="hint">{current.error}{' '}
-      <button type="button" className="file-btn" onClick={() => setAttempt(a => a + 1)}>Retry</button></p>}
+      <button type="button" className="file-btn" onClick={e => {
+        handoffFocus(e.currentTarget, margins.current);
+        setAttempt(a => a + 1);
+      }}>Retry</button></p>}
     {result && !result.complete && <Note tier="caution" as="p">Some cases are unavailable and excluded. The calculated minimum may show more margin than the rocket really has in an uncalculated case.</Note>}
     <details open={detailsOpen} onToggle={event => setDetailsOpen(event.currentTarget.open)} aria-busy={!current}>
-      <summary>Configuration margins{result ? ` (${result.cases.length})` : ''}</summary>
+      <summary ref={margins}>Configuration margins{result ? ` (${result.cases.length})` : ''}</summary>
       {result ? <ul>{result.cases.map((c, i) => <li key={`${c.id}-${i}`}>
         <strong>{noteText(c.label)}</strong>: {c.unavailable ? `unavailable — ${c.unavailable}` : format(c)}
       </li>)}</ul> : <p className="hint">{current?.error ? 'Configuration margins are unavailable.' : 'Calculating…'}</p>}

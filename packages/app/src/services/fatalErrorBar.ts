@@ -1,3 +1,5 @@
+import { handoffFocus } from './focusHandoff.js';
+
 export interface FatalErrorBarOptions {
   /** W3-DIAG / C-H3 seam: register the tools lane's local download action here. */
   downloadSessionDebugLog?: () => void | string | Promise<void | string>;
@@ -64,6 +66,7 @@ export function installFatalErrorBar(options: FatalErrorBarOptions = {}): (() =>
     }
     download.addEventListener('click', () => {
       if (downloadPending || !options.downloadSessionDebugLog) return;
+      handoffFocus(download, dismiss);
       downloadPending = true;
       download.disabled = true;
       detail.textContent = '';

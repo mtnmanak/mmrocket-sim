@@ -30,7 +30,9 @@ it('H1 cancels an EX import when the open-motor dialog unmounts', async () => {
   Object.defineProperty(file, 'arrayBuffer', { value: () => new Promise<ArrayBuffer>(resolve => { finish = resolve; }) });
   const input = host.querySelector<HTMLInputElement>('input[type=file]')!;
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  button('Import .eng/.rse/.txt…').focus();
   act(() => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(document.activeElement?.textContent).toBe('Choose motors for this file');
   act(() => root.render(null));
   await act(async () => { finish(new TextEncoder().encode(enerjetEng).buffer); await new Promise(resolve => setTimeout(resolve, 20)); });
   expect(loadExMotors()).toEqual([]);
@@ -229,8 +231,16 @@ describe('open motor dialog', () => {
   });
   it('reuses the real EX import and selects its unique matching curve', async () => {
     render();
-    act(() => button('Import .eng/.rse/.txt…').click());
     const input = host.querySelector<HTMLInputElement>('input[type=file]')!;
+    const openPicker = vi.spyOn(input, 'click').mockImplementation(() => {});
+    const importer = button('Import .eng/.rse/.txt…');
+    try {
+      importer.focus();
+      act(() => importer.click());
+      expect(openPicker).toHaveBeenCalledOnce();
+    } finally {
+      openPicker.mockRestore();
+    }
     const file = new File(['F67 28.6 127 6 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0'], 'Enerjet.eng');
     Object.defineProperty(input, 'files', { value: [file] });
     await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
@@ -240,9 +250,15 @@ describe('open motor dialog', () => {
     expect(apply.mock.calls[0]![0]['0']).toMatchObject({ kind: 'ex', motor: { realManufacturer: 'Enerjet', designation: 'F67' } });
   });
   it('keeps choices and shows a failed Apply, allowing retry', async () => {
-    apply.mockRejectedValueOnce(new Error('Curve unavailable'));
+    let reject!: (error: Error) => void;
+    apply.mockReturnValueOnce(new Promise<void>((_, fail) => { reject = fail; }));
     render();
-    await act(async () => button('Apply').click());
+    const source = button('Apply');
+    source.focus();
+    act(() => source.click());
+    expect(source.disabled).toBe(true);
+    expect(document.activeElement?.textContent).toBe('Choose motors for this file');
+    await act(async () => reject(new Error('Curve unavailable')));
     expect(host.querySelector('[role=alert]')!.textContent).toBe('⚠ Caution: Curve unavailable');
     expect(button('Apply').disabled).toBe(false);
     expect(host.querySelectorAll('input[type=radio]:checked')).toHaveLength(2);

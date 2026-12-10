@@ -280,6 +280,29 @@ describe('ConfigPanel', () => {
     expect(onDuplicate).toHaveBeenCalledTimes(1);
   });
 
+  it('W4-r44 hands off focus when Duplicate reaches the configuration limit', () => {
+    const configs = Array.from({ length: 256 }, (_, i) => ({ ...CONFIGS[0]!, id: String(i) }));
+    const onDuplicate = () => mount({ configs, activeConfigId: '0', onDuplicate });
+    mount({ configs: configs.slice(1), activeConfigId: '1', onDuplicate });
+    const duplicate = button('Duplicate');
+    duplicate.focus();
+    act(() => duplicate.click());
+    expect(duplicate.disabled).toBe(true);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Flight configuration');
+  });
+
+  it('W4-r44 hands off a configuration select that disables while the loadout is pending', () => {
+    mount({ onApply: () => mount({ configurationLoading: true }) });
+    const chooser = host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
+    chooser.focus();
+    act(() => {
+      chooser.selectedIndex = 1;
+      chooser.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(chooser.disabled).toBe(true);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Sort configurations');
+  });
+
   it('renames with Enter/blur, trims, clears to unnamed, and Escape preserves the old name', () => {
     const renamed = vi.fn();
     function Harness() {

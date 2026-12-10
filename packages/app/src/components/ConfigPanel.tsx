@@ -9,6 +9,7 @@ import { ThrustBalanceNotes } from './ThrustBalanceNotes.js';
 import { describeFlightOverrides } from '../services/flightOverrideSummary.js';
 import type { OrkMotorRef } from '../services/orkFile.js';
 import { Note } from './Note.js';
+import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 
 const NO_OVERRIDES: FlightOverrides = {};
 
@@ -45,6 +46,7 @@ export function ConfigPanel({ configs, activeConfigId, hasMotors, tree, motors, 
   onEmpty?: () => void;
 }) {
   const { prefs, editPrefs } = usePrefs();
+  const sortChooser = useRef<HTMLSelectElement>(null);
   const summaryId = useId();
   const [editing, setEditing] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -103,9 +105,11 @@ export function ConfigPanel({ configs, activeConfigId, hasMotors, tree, motors, 
         <select ref={chooser} aria-label="Flight configuration" value={active ? configOptionValue(active.id) : working ? WORKING_OPTION : ''}
           disabled={configurationLoading} title={configurationLoading ? 'Wait for the motor to finish loading' : undefined}
           aria-describedby={summaryId} onChange={e => {
+            const value = e.currentTarget.value;
             setEditing(null); setDeleting(null); setResetting(false);
-            if (!e.target.value) onClear();
-            else { const c = configs.find(row => configOptionValue(row.id) === e.target.value); if (c) onApply(c); }
+            const config = configs.find(row => configOptionValue(row.id) === value);
+            const commit = config ? () => onApply(config) : value === '' ? onClear : null;
+            if (commit) handoffFocusAfterCommit(e.currentTarget, commit, () => sortChooser.current);
           }}>
           {displayed.map(c => <option key={c.id} value={configOptionValue(c.id)}>{configLabels.get(c)!}{c.isDefault ? ' — file default' : ''}</option>)}
           {working && <option value={WORKING_OPTION} disabled>Working settings (not saved)</option>}
@@ -113,7 +117,7 @@ export function ConfigPanel({ configs, activeConfigId, hasMotors, tree, motors, 
         </select>
       </label>
       <label className="config-chooser config-sort">Sort configurations
-        <select aria-label="Sort configurations" value={sort}
+        <select ref={sortChooser} aria-label="Sort configurations" value={sort}
           onChange={e => editPrefs(latest => ({ ...latest, configurationSort: e.target.value as NonNullable<typeof prefs.configurationSort> }))}>
           <option value="creation">Creation order (file order)</option>
           <option value="name">Name A–Z</option>
@@ -129,7 +133,9 @@ export function ConfigPanel({ configs, activeConfigId, hasMotors, tree, motors, 
         onClick={() => { const id = onCreate(); if (id) { setDeleting(null); setEditing(id); } }}>
         + New from loaded motors
       </button>
-      <button className="file-btn" disabled={configurationLoading || !active || atLimit} onClick={onDuplicate}
+      <button className="file-btn" disabled={configurationLoading || !active || atLimit} onClick={e => {
+        if (onDuplicate) handoffFocusAfterCommit(e.currentTarget, onDuplicate, () => chooser.current);
+      }}
         title={configurationLoading ? 'Wait for the motor to finish loading' : atLimit ? `The ${MAX_ORK_CONFIGURATIONS}-configuration limit has been reached.` : 'Copy the active configuration and its settings'}>Duplicate</button>
       <button className="file-btn" ref={renameButton} disabled={!active}
         aria-label={active ? `Rename ${labelOf(active)}` : 'Rename configuration'}

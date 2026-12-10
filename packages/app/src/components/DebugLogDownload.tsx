@@ -2,6 +2,7 @@ import { useId, useRef, useState } from 'react';
 import { sessionDebugLog } from '../services/sessionDebugLog.js';
 import { captureExportDownloadFallback, exportDownloadFallbackNote, saveFile, saveOutcomeNote } from '../services/saveFile.js';
 import { Note } from './Note.js';
+import { handoffFocus } from './useFocusHandoff.js';
 
 /** C-H3: the same local export and privacy explanation in Feedback and crash panels. */
 export function DebugLogDownload() {
@@ -30,8 +31,11 @@ export function DebugLogDownload() {
   };
   return <div className="debug-log-download" onClick={e => e.stopPropagation()}>
     <button ref={button} className="file-btn" disabled={busy} aria-describedby={description}
-      onClick={() => { void download(); }}>Download session debug log</button>
-    <Note as="p" id={description} tier="information" className="comp-stats">
+      onClick={e => {
+        handoffFocus(e.currentTarget, document.getElementById(description));
+        void download();
+      }}>Download session debug log</button>
+    <Note as="p" id={description} tabIndex={-1} tier="information" className="comp-stats">
       Contains the app version, browser UA, viewport size, display, unit, aerodynamics, tour and configuration-sort
       preferences, elapsed app events and privacy-filtered errors from this tab. No design, file names or contents,
       coordinates or weather searches. Keeps up to the last 200 events in memory until reload; the file is at most 64 KiB, so long messages can push older events out sooner.

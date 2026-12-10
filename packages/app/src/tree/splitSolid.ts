@@ -867,13 +867,14 @@ function placeCuts(
   return cuts;
 }
 
-/** A cylindrical annulus has two axial walls and two radial end faces, within EPS (1 nm). */
-export function isStraightBore(loop: ReadonlyArray<[number, number]>, x0: number, x1: number, outer: number): boolean {
+/** A tube profile has two axial walls within the allowed radial change and two radial end faces. */
+export function isStraightBore(loop: ReadonlyArray<[number, number]>, x0: number, x1: number, outer: number, radialTolerance = EPS): boolean {
   const bore = Math.min(...loop.map(([, r]) => r));
-  return bore > EPS && outer - bore > EPS && loop.every(([x, r], i) => {
+  const minWall = radialTolerance === EPS ? EPS : 2 * radialTolerance;
+  return bore > EPS && outer - bore > minWall && loop.every(([x, r], i) => {
     const [nextX, nextR] = loop[(i + 1) % loop.length]!;
-    return (r - bore <= EPS && nextR - bore <= EPS)
-      || (outer - r <= EPS && outer - nextR <= EPS)
+    return (r - bore <= radialTolerance && nextR - bore <= radialTolerance)
+      || (outer - r <= radialTolerance && outer - nextR <= radialTolerance)
       || (x - x0 <= EPS && nextX - x0 <= EPS)
       || (x1 - x <= EPS && x1 - nextX <= EPS);
   });
@@ -983,7 +984,11 @@ export function splitComponent(
   if (shortestPlan.segments < 2) return { plan, label: first.label, wholeVolume, loops: [] };
   const spans = [...new Set([u.z - spigot, u.z - minimum])];
   const clearance = Math.max(printer.clearance ?? DEFAULT_CLEARANCE, 0);
-  const straightBore = isStraightBore(first.loop, x0, x1, maxRadius);
+  // Keep the strict tube predicate for thin cylindrical walls. A near-cylinder
+  // can also share the cut placement and still goes through joint and bed checks.
+  const straightBore = isStraightBore(first.loop, x0, x1, maxRadius, EPS)
+    || (node.type === 'transition' && (node['shape'] ?? 'conical') === 'conical'
+      && isStraightBore(first.loop, x0, x1, maxRadius, 0.0001 + Number.EPSILON));
   // The shortest piece a joint can be built on: MIN_SPIGOT of plug, plus the
   // lead-in ramp the piece's own aft joint cuts out of the same bore (D4).
   const minPiece = MIN_SPIGOT + clearance + SPIGOT_WALL;

@@ -1,6 +1,6 @@
 import { MAX_DIMENSION_M, MAX_STATED_MASS_KG } from '../tree/schema.js';
 import { Note } from './Note.js';
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { NumField } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
 import { useAfterMount } from '../hooks/useAfterMount.js';
@@ -9,6 +9,7 @@ import { noticeQuantity, fmtSi, niceStep, siToUi, uiToSi } from '../prefs/units.
 import { solveBallast, type BallastSolution } from '../services/buildAllowance.js';
 import type { MeasuredFigures } from '../services/orkFile.js';
 import { nameOr } from '../tree/treeModel.js';
+import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 
 /**
  * "Measured mass & CG" (issues-2026-08-23a.md §5).
@@ -55,6 +56,10 @@ export function MeasuredMassBox({
 }) {
   const { prefs } = usePrefs();
   const afterMount = useAfterMount();
+  const box = useRef<HTMLDivElement>(null);
+  const actOnMeasurement = (from: HTMLButtonElement, apply: () => void) => {
+    handoffFocusAfterCommit(from, apply, () => box.current?.querySelector<HTMLElement>('#measured-mass'));
+  };
   const massSym = prefs.units.mass;
   const lenSym = prefs.units.length;
 
@@ -73,11 +78,11 @@ export function MeasuredMassBox({
   const mass = (kg: number) => noticeQuantity('mass', kg, prefs.units);
   const len = (m: number) => noticeQuantity('length', m, prefs.units);
   const shown = solution && verdict({
-    solution, hasAllowance, onApply, mass, len, blockedBy: blockedBy ?? null, onPinStage,
+    solution, hasAllowance, onApply, mass, len, blockedBy: blockedBy ?? null, onPinStage, actOnMeasurement,
   });
 
   return (
-    <div className="panel measured-box">
+    <div className="panel measured-box" ref={box}>
       <h2>Measured mass &amp; CG</h2>
       <p className="measured-hint">
         Weigh and balance the airframe <strong>with the motor out</strong>, then type what you
@@ -178,7 +183,7 @@ export function MeasuredMassBox({
       <div role="status">{afterMount && shown?.text}</div>
       {shown?.action}
       {hasAllowance && solution && ['matches', 'cg-only', 'overweight-model'].includes(solution.kind) && (
-        <button className="file-btn measured-apply" onClick={onRemove}>Remove Build allowance</button>
+        <button className="file-btn measured-apply" onClick={e => actOnMeasurement(e.currentTarget, onRemove)}>Remove Build allowance</button>
       )}
     </div>
   );
@@ -189,7 +194,7 @@ export function MeasuredMassBox({
  * announces, and the button that acts on it, which must stay out of that
  * region (see the call site).
  */
-function verdict({ solution, hasAllowance, onApply, mass, len, blockedBy, onPinStage }: {
+function verdict({ solution, hasAllowance, onApply, mass, len, blockedBy, onPinStage, actOnMeasurement }: {
   solution: BallastSolution;
   hasAllowance: boolean;
   onApply: (s: Extract<BallastSolution, { kind: 'ok' }>) => void;
@@ -197,6 +202,7 @@ function verdict({ solution, hasAllowance, onApply, mass, len, blockedBy, onPinS
   len: (m: number) => string;
   blockedBy: { name?: string; kind?: 'mass' | 'cg' } | null;
   onPinStage?: () => void;
+  actOnMeasurement: (from: HTMLButtonElement, apply: () => void) => void;
 }): { text: ReactNode; action?: ReactNode } {
   switch (solution.kind) {
     case 'matches':
@@ -238,7 +244,7 @@ function verdict({ solution, hasAllowance, onApply, mass, len, blockedBy, onPinS
             </Note>
           ),
           action: onPinStage && (
-            <button className="file-btn measured-apply" onClick={onPinStage}>
+            <button className="file-btn measured-apply" onClick={e => actOnMeasurement(e.currentTarget, onPinStage)}>
               Pin “{who}” to my measured mass &amp; CG
             </button>
           ),
@@ -251,7 +257,7 @@ function verdict({ solution, hasAllowance, onApply, mass, len, blockedBy, onPinS
           </p>
         ),
         action: (
-          <button className="file-btn measured-apply" onClick={() => onApply(solution)}>
+          <button className="file-btn measured-apply" onClick={e => actOnMeasurement(e.currentTarget, () => onApply(solution))}>
             {hasAllowance ? 'Update “Build allowance”' : 'Add “Build allowance”'}
           </button>
         ),

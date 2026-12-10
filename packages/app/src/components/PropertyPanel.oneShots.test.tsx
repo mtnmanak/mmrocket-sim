@@ -349,12 +349,12 @@ describe('Fit tab to motor tube', () => {
 });
 
 it.each([
-  { part: { type: 'nosecone', aftRadius: 0.02, shoulderRadius: 0.03, shoulderLength: 0.01 }, label: 'Shoulder' },
-  { part: { type: 'nosecone', flipped: true, aftRadius: 0.02, shoulderRadius: 0.03, shoulderLength: 0.01 }, label: 'Shoulder' },
+  { part: { type: 'nosecone', aftRadius: 0.02, shoulderRadius: 0.03, shoulderLength: 0.01, shoulderThickness: 0.001 }, label: 'Shoulder' },
+  { part: { type: 'nosecone', flipped: true, aftRadius: 0.02, shoulderRadius: 0.03, shoulderLength: 0.01, shoulderThickness: 0.001 }, label: 'Shoulder' },
   { part: { type: 'transition', foreRadius: 0.02, aftRadius: 0.04, foreShoulderRadius: 0.03, foreShoulderLength: 0.01,
-    aftShoulderRadius: 0.04, aftShoulderLength: 0.01 }, label: 'Fore shoulder' },
+    foreShoulderThickness: 0.001, aftShoulderRadius: 0.04, aftShoulderLength: 0.01 }, label: 'Fore shoulder' },
   { part: { type: 'transition', foreRadius: 0.04, aftRadius: 0.02, aftShoulderRadius: 0.03, aftShoulderLength: 0.01,
-    foreShoulderRadius: 0.03, foreShoulderLength: 0.01 }, label: 'Aft shoulder' },
+    aftShoulderThickness: 0.001, foreShoulderRadius: 0.03, foreShoulderLength: 0.01 }, label: 'Aft shoulder' },
 ])('S5-12 discloses the $label size used for $part.type without changing the entered size', ({ part, label }) => {
   const tree = stageOf([{ ...part, id: 'oversize', length: 0.1, thickness: 0.001 }]);
   render(tree, find(tree, 'oversize'));
@@ -371,7 +371,7 @@ it.each([
 it('S5-12 distinguishes the limits on an automatic transition end', () => {
   const tree = stageOf([
     { id: 'sleeve', type: 'bodytube', length: 0.2, outerRadius: 0.02 },
-    { id: 'transition', type: 'transition', length: 0.1, foreShoulderRadius: 0.03, foreShoulderLength: 0.01 },
+    { id: 'transition', type: 'transition', length: 0.1, foreShoulderRadius: 0.03, foreShoulderLength: 0.01, foreShoulderThickness: 0.001 },
   ]);
   render(tree, find(tree, 'transition'));
   expect.soft(host.textContent).toContain('The simulation uses a 50 mm diameter to calculate this shoulder’s mass and balance.');
@@ -422,7 +422,7 @@ it.each([
 it('S5-12 names the shoulder when only STL for printing limits its size', () => {
   const tree = stageOf([
     { id: 'sleeve', type: 'bodytube', length: 0.2, outerRadius: 0.015 },
-    { id: 'transition', type: 'transition', length: 0.1, foreShoulderRadius: 0.02, foreShoulderLength: 0.01 },
+    { id: 'transition', type: 'transition', length: 0.1, foreShoulderRadius: 0.02, foreShoulderLength: 0.01, foreShoulderThickness: 0.001 },
   ]);
   render(tree, find(tree, 'transition'));
   const notice = host.querySelector('[id$="foreShoulderRadius-shoulder-limit"]')?.textContent;
@@ -430,10 +430,41 @@ it('S5-12 names the shoulder when only STL for printing limits its size', () => 
   expect(notice).not.toContain('The simulation uses');
 });
 
+it.each([
+  { length: 0, wall: 0.001, usesFlightRadius: true },
+  { length: 0.001, wall: 0.001, usesFlightRadius: false },
+  { length: 0.001001, wall: 0.001, usesFlightRadius: true },
+  { length: 0.001001, wall: 0, usesFlightRadius: false },
+])('W4-r23 discloses simulation use separately from STL at $length m with a $wall m wall', ({ length, wall, usesFlightRadius }) => {
+  const tree = stageOf([{ id: 't', type: 'transition', length: 0.1, thickness: 0.001,
+    foreRadius: 0.02, foreShoulderRadius: 0.03, foreShoulderLength: length, foreShoulderThickness: wall,
+    foreShoulderCapped: true, aftRadius: 0.02,
+    aftShoulderLength: length === 0 ? 0.01 : 0, aftShoulderRadius: 0.015, aftShoulderThickness: 0.001 }]);
+  render(tree, find(tree, 't'));
+  const notice = host.querySelector('[id$="foreShoulderRadius-shoulder-limit"]')?.textContent ?? '';
+  expect(notice.includes('The simulation uses')).toBe(usesFlightRadius);
+  expect(notice).toContain(length === 0 ? 'The STL for printing export leaves out this shoulder.' : 'The STL for printing export');
+});
+
+it.each([true, false])('W4-r23 discloses simulation use for a zero-length aft shoulder with capped=%s', capped => {
+  const tree = stageOf([{ id: 't', type: 'transition', length: 0.1, thickness: 0.001,
+    foreRadius: 0.02, foreShoulderLength: 0.01, foreShoulderRadius: 0.015, foreShoulderThickness: 0.001,
+    aftRadius: 0.02, aftShoulderRadius: 0.03, aftShoulderLength: 0, aftShoulderThickness: 0.001, aftShoulderCapped: capped }]);
+  render(tree, find(tree, 't'));
+  const notice = host.querySelector('[id$="aftShoulderRadius-shoulder-limit"]');
+  if (capped) {
+    const text = notice?.textContent ?? '';
+    expect(text).toContain('The simulation uses a 40 mm diameter');
+    expect(text).toContain('The STL for printing export leaves out this shoulder.');
+  } else {
+    expect(notice).toBeNull();
+  }
+});
+
 it('S5-12 ignores inch round-trip residue at the shoulder size limit', () => {
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { length: 'in' } }));
   const tree = stageOf([{
-    id: 'nose', type: 'nosecone', aftRadius: 0.025, shoulderRadius: 0.025000000000027, shoulderLength: 0.01,
+    id: 'nose', type: 'nosecone', aftRadius: 0.025, shoulderRadius: 0.025000000000027, shoulderLength: 0.01, shoulderThickness: 0.001,
   }]);
   render(tree, find(tree, 'nose'));
   const field = [...host.querySelectorAll('label')].find(el => el.textContent?.startsWith('Shoulder diameter'))!;

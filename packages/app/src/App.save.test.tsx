@@ -3702,7 +3702,7 @@ describe('flight configuration editing in App', () => {
     expect(reopened.chosenConfigId).toBe(storedSession()!.activeConfigId);
   }, 30000);
 
-  it('untouched Create editor preserves its notice; unchanged rename stays saved; last empty delete keeps focus', async () => {
+  it('untouched Create editor preserves its notice; unchanged rename stays saved; delete and unload preserve focus', async () => {
     const host = await mountApp();
     await waitFor(starterStored, 'starter motor');
     await openTab(host, 'Motors & Configuration');
@@ -3723,9 +3723,15 @@ describe('flight configuration editing in App', () => {
     const saved = storedSession()!;
     await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label^="Delete "]')!.click(); });
     await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label^="Confirm delete "]')!.click(); });
-    await chooseConfiguration(host, '');
-    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!.value).toBe('');
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('Flight configuration');
+    const chooser = host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
+    expect(document.activeElement === chooser).toBe(true);
+    act(() => {
+      chooser.value = '';
+      chooser.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await waitFor(() => !chooser.disabled, 'unload to settle');
+    expect(chooser.value).toBe('');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Sort configurations');
     expect(document.activeElement?.isConnected).toBe(true);
     await unmountAll();
     localStorage.setItem(SESSION_KEY, JSON.stringify(saved));
@@ -3736,6 +3742,30 @@ describe('flight configuration editing in App', () => {
     await enter(restored, '   ');
     await openTab(restored, 'Design');
     expect(await guarded(restored)).toBe(false);
+  }, 30000);
+
+  it.each([
+    ['Motors & Configuration', 'select[aria-label="Sort configurations"]'],
+    ['Fly', 'button.fly-motor'],
+  ] as const)('W4-r44 hands off a focused %s configuration chooser while unloading a settled motor', async (tab, destination) => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    await openTab(host, tab);
+    const chooser = host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
+    await waitFor(() => !chooser.disabled, 'configuration chooser to settle');
+    const empty = [...chooser.options].find(option => option.textContent === 'None (no motors)')!;
+    expect(chooser.value).not.toBe(empty.value);
+    chooser.focus();
+    expect(document.activeElement === chooser).toBe(true);
+    act(() => {
+      chooser.value = empty.value;
+      chooser.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(chooser.disabled).toBe(true);
+    expect(document.activeElement === host.querySelector(destination)).toBe(true);
+    await waitFor(() => !chooser.disabled, 'unload to settle');
+    expect(chooser.value).toBe(empty.value);
+    expect(document.activeElement === host.querySelector(destination)).toBe(true);
   }, 30000);
 
   it('create, rename and delete each guard unsaved work; autosave, share and .ork retain the new row', async () => {

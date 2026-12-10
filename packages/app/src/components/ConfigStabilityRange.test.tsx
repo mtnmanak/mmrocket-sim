@@ -61,14 +61,18 @@ it('labels a partial range and its worst configuration, rejects a stale answer, 
 it('keeps a worker failure beside the qualified readout and offers a retry', () => {
   vi.useFakeTimers(); vi.stubGlobal('Worker', RangeWorker);
   const host = document.createElement('div'); const root = createRoot(host);
+  document.body.append(host);
   cleanup = () => { act(() => root.unmount()); host.remove(); };
   act(() => root.render(<PrefsProvider><ConfigStabilityRange input={input} /></PrefsProvider>));
   act(() => { vi.advanceTimersByTime(250); });
   act(() => RangeWorker.instance.onerror!());
   expect(host.textContent).toContain('unavailable');
   expect(host.querySelector('button')?.textContent).toBe('Retry');
-  act(() => host.querySelector<HTMLButtonElement>('button')!.click());
+  const retry = host.querySelector<HTMLButtonElement>('button')!;
+  retry.focus();
+  act(() => retry.click());
   expect(host.textContent).toContain('Calculating');
+  expect(document.activeElement).toBe(host.querySelector('summary'));
 });
 
 it('recovers when worker startup fails during a replacement input debounce', () => {

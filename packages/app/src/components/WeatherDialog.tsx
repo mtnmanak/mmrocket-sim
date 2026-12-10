@@ -20,7 +20,7 @@ import { weatherPlaceUsesGeoNames, type WeatherPatch, type WeatherSnapshot } fro
 import { densityAltitudeM, padAir } from '../services/atmosphere.js';
 import { sigmaFromGust } from '../services/gustSigma.js';
 import { useDialog } from './useDialog.js';
-import { handoffFocusAfterCommit } from './useFocusHandoff.js';
+import { handoffFocus, handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { WeatherCredit } from './WeatherCredit.js';
 import { WeatherSkyInfo } from './WeatherSkyInfo.js';
 import { WindProfileTable } from './WindProfile.js';
@@ -201,6 +201,8 @@ export function WeatherDialog({
   const countries = useMemo(countryOptions, []);
 
   const [query, setQuery] = useState(memory.lastQuery ?? '');
+  const placeInput = useRef<HTMLInputElement>(null);
+  const searchCancel = useRef<HTMLButtonElement>(null);
   const [country, setCountry] = useState(memory.country ?? browserCountry());
   const [places, setPlaces] = useState<GeoPlace[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -251,7 +253,13 @@ export function WeatherDialog({
     setError(null);
     return { id: seq.current.begin(), signal: ctrl?.signal };
   };
+  const focusEmptyPlace = () => {
+    if (searchCancel.current && placeInput.current?.value.trim() === '') {
+      handoffFocus(searchCancel.current, placeInput.current);
+    }
+  };
   const cancel = () => {
+    focusEmptyPlace();
     abort.current?.abort();
     seq.current.begin(); // whatever was running is no longer current
     setBusy(null);
@@ -297,7 +305,10 @@ export function WeatherDialog({
     } catch (err) {
       if (seq.current.isCurrent(id) && !isCancel(err)) setError(weatherErrorText(err));
     } finally {
-      if (seq.current.isCurrent(id)) setBusy(null);
+      if (seq.current.isCurrent(id)) {
+        focusEmptyPlace();
+        setBusy(null);
+      }
     }
   };
 
@@ -423,7 +434,7 @@ export function WeatherDialog({
         <p className="comp-stats weather-intro">{WEATHER_DIALOG_COPY.intro}</p>
 
         <form className="weather-place" role="search" onSubmit={(e) => { e.preventDefault(); void runSearch(); }}>
-          <input type="text" value={query} onChange={(e) => setQuery(e.target.value)}
+          <input ref={placeInput} type="text" value={query} onChange={(e) => setQuery(e.target.value)}
             placeholder={WEATHER_DIALOG_COPY.placeholder} aria-label="Place" autoComplete="off" />
           <label className="weather-country">
             Country{' '}
@@ -433,7 +444,7 @@ export function WeatherDialog({
             </select>
           </label>
           {busy === 'search'
-            ? <button type="button" className="file-btn" onClick={cancel}>Cancel</button>
+            ? <button ref={searchCancel} type="button" className="file-btn" onClick={cancel}>Cancel</button>
             : <button type="submit" className={tier('search')} disabled={busy !== null || query.trim() === ''}>Search</button>}
         </form>
         <div className="weather-place-alt">

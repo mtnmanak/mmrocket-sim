@@ -3,6 +3,7 @@ import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity } from '../prefs/units.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Modal } from './Modal.js';
+import { handoffFocus } from './useFocusHandoff.js';
 import { describeRow, matchingExMotors } from '../services/motorMatch.js';
 import { importMotorFiles } from '../services/importMotorFiles.js';
 import { noteFlags } from '../services/importNotes.js';
@@ -36,11 +37,16 @@ export function OpenMotorDialog({ identities, onApply, onLater }: {
   const fileInputs = useRef(new Map<string, HTMLInputElement>());
   const pending = useRef(false);
   const importing = useRef<AbortController | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => () => { importing.current?.abort(); }, []);
   const choose = (key: string, choice: OpenMotorChoice) => setChoices(prev => ({ ...prev, [key]: choice }));
   const later = () => { if (!pending.current) onLater(); };
   const run = async (action: () => Promise<void>) => {
     if (pending.current) return;
+    const active = document.activeElement;
+    if (active?.matches('button, input') && heading.current?.closest('[role="dialog"]')?.contains(active)) {
+      handoffFocus(active, heading.current);
+    }
     pending.current = true;
     setBusy(true);
     setError(null);
@@ -100,7 +106,7 @@ export function OpenMotorDialog({ identities, onApply, onLater }: {
   });
   return (
     <Modal label="Choose motors for this file" onClose={later}>
-      <h2>Choose motors for this file</h2>
+      <h2 ref={heading} tabIndex={-1}>Choose motors for this file</h2>
       <div className="open-motor-choices" aria-busy={busy}>
       {identities.map((group, index) => {
         const selected = choices[group.key];

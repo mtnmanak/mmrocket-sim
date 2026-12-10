@@ -22,7 +22,11 @@ it('copies the current canvas onto an opaque themed PNG with wrapped identity, u
 it('reports PNG failures and allows a retry that saves the identified plot', async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
+  host.className = 'chart-panel';
   const ref = { current: host };
+  const explorer = document.createElement('div'); explorer.className = 'chart-keyboard-controls';
+  const explore = document.createElement('button'); explore.textContent = 'Explore chart';
+  explorer.append(explore); host.append(explorer);
   const canvas = document.createElement('canvas'); canvas.width = 300; canvas.height = 200; host.append(canvas);
   const controls = document.createElement('div'); host.append(controls); const root = createRoot(controls);
   const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
@@ -31,7 +35,10 @@ it('reports PNG failures and allows a retry that saves the identified plot', asy
   const status = controls.querySelector('[role="status"]');
   expect(status).not.toBeNull();
   expect(status!.textContent).toBe('');
-  await act(async () => controls.querySelector('button')!.click());
+  const source = controls.querySelector('button')!;
+  source.focus();
+  await act(async () => source.click());
+  expect(document.activeElement).toBe(explore);
   expect(controls.querySelector('[role="status"]')).toBe(status);
   expect(controls.textContent).toContain('Image could not be saved'); expect(save).not.toHaveBeenCalled();
   const text = vi.fn();

@@ -253,7 +253,7 @@ it.each(['held reload', 'waiting worker', 'stale version'].flatMap(mode => [fals
   vi.mocked(useVersionCheck).mockReturnValue({ state: { kind: 'stale', latest: { version: '0.999' } }, recheck: vi.fn(), checking: false });
   vi.mocked(useSwUpdate).mockReturnValue({ kind: mode === 'stale version' ? 'idle' : 'ready', applying: false, reloadRequired: mode === 'held reload' });
   const confirm = vi.fn(() => false); vi.stubGlobal('confirm', confirm);
-  const host = document.createElement('div'); const root = createRoot(host);
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
   try {
     await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
     const button = host.querySelector<HTMLButtonElement>('.version-update')!;
@@ -267,12 +267,18 @@ it.each(['held reload', 'waiting worker', 'stale version'].flatMap(mode => [fals
     expect(confirm).not.toHaveBeenCalled();
     expect(applyUpdate).not.toHaveBeenCalled();
     expect(host.textContent).toContain('before applying the update');
-    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Keep working')!.click());
+    const keep = [...host.querySelectorAll('button')].find(b => b.textContent === 'Keep working')!;
+    keep.focus();
+    await act(async () => keep.click());
+    expect(document.activeElement === button).toBe(true);
     expect(applyUpdate).not.toHaveBeenCalled();
     await act(async () => button.click());
-    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Apply update and reload anyway')!.click());
+    const apply = [...host.querySelectorAll('button')].find(b => b.textContent === 'Apply update and reload anyway')!;
+    apply.focus();
+    await act(async () => apply.click());
+    expect(document.activeElement?.classList.contains('version-badge')).toBe(true);
     expect(applyUpdate).toHaveBeenCalledOnce();
-  } finally { await act(async () => root.unmount()); }
+  } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
 it('r3 reloads a clean tab on the first click from a failed lazy modal', async () => {
@@ -552,8 +558,10 @@ it('renders ready, downloading, available and version-check states in one polite
     expect(region.getAttribute('aria-live')).toBe('polite');
     let button = region.querySelector('button')!;
     expect(button.textContent).toBe('↻ v0.998 ready — Reload');
+    button.focus();
     await act(async () => button.click());
     expect(applyUpdate).toHaveBeenCalledTimes(1);
+    expect(document.activeElement?.classList.contains('version-badge')).toBe(true);
     vi.mocked(useSwUpdate).mockReturnValue({ kind: 'ready', applying: true });
     await render();
     expect(region.querySelector('button')?.disabled).toBe(true);
@@ -597,7 +605,7 @@ it('renders ready, downloading, available and version-check states in one polite
     await render();
     expect(region.querySelector('button')).toBe(button);
     expect(button.textContent).toBe('Version unknown');
-    expect(document.activeElement).toBe(button);
+    expect(document.activeElement?.classList.contains('version-badge')).toBe(true);
 
     vi.mocked(useSwUpdate).mockReturnValue({ kind: 'ready', applying: false });
     await render();

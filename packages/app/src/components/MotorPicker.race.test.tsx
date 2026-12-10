@@ -72,9 +72,12 @@ const render = (beginSelection?: () => () => boolean) => act(() => root.render(
   </PrefsProvider>,
 ));
 
+const quickPicks = () => [...host.querySelectorAll('label')].find((l) => l.textContent === 'Quick picks')!
+  .control as HTMLSelectElement;
+const browseButton = () => [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Browse motors'))!;
+
 const quickPick = () => {
-  const sel = [...host.querySelectorAll('label')].find((l) => l.textContent === 'Quick picks')!
-    .control as HTMLSelectElement;
+  const sel = quickPicks();
   const label = [...sel.options].find(option => option.value !== '')!.value;
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, label);
@@ -84,7 +87,7 @@ const quickPick = () => {
 };
 
 const clickBrowserPick = () => {
-  const open = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Browse motors'))!;
+  const open = browseButton();
   act(() => { open.click(); });
   act(() => { host.querySelector<HTMLButtonElement>('#browser-pick')!.click(); });
 };
@@ -111,7 +114,10 @@ describe('MotorPicker — the latest choice wins', () => {
     const slow = deferred();
     vi.mocked(loadCatalogueMotor).mockReturnValueOnce(slow.promise);
     render();
+    quickPicks().focus();
     const label = quickPick();
+    expect(quickPicks().disabled).toBe(true);
+    expect(document.activeElement).toBe(browseButton());
     await act(async () => {
       slow.resolve(pickedMotor(label));
       await slow.promise;

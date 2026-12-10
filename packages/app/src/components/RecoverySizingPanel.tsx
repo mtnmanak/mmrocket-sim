@@ -2,7 +2,8 @@ import { UnitChip } from './UnitChip.js';
 import { CHUNK_LOAD_GUIDANCE } from '../services/lazyLoadFailure.js';
 import type { AtmosphereModel } from '../services/atmosphere.js';
 import { effectiveAero } from '../prefs/aeroChoice.js';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { handoffFocus } from './useFocusHandoff.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity, fmtSi, fmtSig, siToUi } from '../prefs/units.js';
@@ -63,6 +64,7 @@ export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMas
   deviceMass: (node: ComponentNode) => number | null;
 }) {
   const { prefs, aeroOverride } = usePrefs();
+  const panelToggle = useRef<HTMLButtonElement>(null);
   const atmosphereModel = useMemo(() => flownAtmosphere ?? effectiveAero(prefs, aeroOverride),
     [flownAtmosphere, prefs, aeroOverride]);
   const lenSym = prefs.units.length;
@@ -168,10 +170,13 @@ export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMas
   const fmt = { roughLength, rate, lenSym, velSym, massSym, altSym };
 
   return (
-    <Shell summary={summary}>
+    <Shell summary={summary} toggleRef={panelToggle}>
       <div role="status">{catalogueFailed && (
         <p className="recovery-sizing-hint">
-          Parts catalogue could not be loaded. {CHUNK_LOAD_GUIDANCE}{' '}<button type="button" className="file-btn" onClick={() => setCatalogueFailed(false)}>Retry</button>
+          Parts catalogue could not be loaded. {CHUNK_LOAD_GUIDANCE}{' '}<button type="button" className="file-btn" onClick={e => {
+            handoffFocus(e.currentTarget, panelToggle.current);
+            setCatalogueFailed(false);
+          }}>Retry</button>
         </p>
       )}</div>
       {objects.map((o, i) => (
@@ -325,7 +330,9 @@ function readOpen(): boolean {
   }
 }
 
-function Shell({ summary, children }: { summary: string; children: React.ReactNode }) {
+function Shell({ summary, children, toggleRef }: {
+  summary: string; children: React.ReactNode; toggleRef?: React.RefObject<HTMLButtonElement>;
+}) {
   const [open, setOpen] = useState(readOpen);
   const toggle = (): void => {
     setOpen((v) => {
@@ -342,7 +349,7 @@ function Shell({ summary, children }: { summary: string; children: React.ReactNo
       <div className="panel-head">
         <h2 style={{ flex: 1 }}>Recovery sizing</h2>
         {!open && <span className="recovery-sizing-summary">{summary}</span>}
-        <button className="file-btn" aria-expanded={open} onClick={toggle}
+        <button ref={toggleRef} className="file-btn" aria-expanded={open} onClick={toggle}
           title={open ? 'Collapse the recovery sizing panel' : 'Show the full recommendation'}>
           {open ? 'Hide' : 'Show'}
         </button>

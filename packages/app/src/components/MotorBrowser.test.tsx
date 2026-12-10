@@ -19,9 +19,12 @@ import { catalogueFetch, daysAfter, manifestOf, publication } from '../services/
 import { OVERLAY_KEY } from '../services/catalogueOverlay.js';
 import { runDate } from '../services/simReport.js';
 import { mountBore } from '../tree/scaleRocket.js';
+import { testMotor } from '../services/autoDelay.testSupport.js';
 
 it('S3a-g13 keeps the propellant-chip comment free of the retired cap', () => {
-  expect(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'MotorBrowser.tsx'), 'utf8')).not.toMatch(/fourteen chips/);
+  const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'MotorBrowser.tsx'), 'utf8');
+  expect(source).not.toMatch(/fourteen chips/);
+  expect(source).toContain('Every offered propellant has a chip.');
 });
 
 /**
@@ -1273,22 +1276,28 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
     expect(h.host.querySelector('.motor-check-status')!.textContent).not.toMatch(/six hours/);
   });
 
-  const C6_ID = '5f4294d20002310000000015';
-  /**
-   * The catalogue as the whole shipped catalogue, with Estes C6 given a 9 s
-   * delay and one motor added — and, when `drop` names one, that motor gone.
-   */
-  const stubWithChanges = async ({ drop }: { drop?: string } = {}) => {
-    const { MOTOR_DB } = await import('../services/motorDb.js');
-    const c6 = MOTOR_DB.find((m) => m.motorId === C6_ID)!;
-    expect(c6.delays, 'the shipped C6 this test changes').toBe('0,3,5,7');
-    const d12 = MOTOR_DB.find((m) => m.manufacturerAbbrev === 'Estes' && m.designation === 'D12')!;
-    const live = [
-      ...MOTOR_DB.filter((m) => m.motorId !== C6_ID && m.motorId !== drop),
-      { ...c6, delays: '0,3,5,7,9' },
-      { ...d12, motorId: 'overlay-only-e99', designation: 'E99', commonName: 'E99', availability: 'regular' },
-    ];
-    await stubCatalogue(live);
+  /** A built-in fixture gains a delay, another row arrives, and an optional fixture is delisted. */
+  const stubWithChanges = async ({ drop = false } = {}) => {
+    const sample = MOTOR_DB.find(m => fitsMount(18, m) && hasMassData(m))!;
+    const fixture = (motorId: string, designation: string, delays: string): MotorDbEntry => ({
+      ...sample, motorId, designation, commonName: designation, delays, availability: 'regular',
+    });
+    const changed = fixture('delay-change-fixture', 'C60ChangeFixture', '3,7');
+    const removed = fixture('delay-remove-fixture', 'C60RemoveFixture', '2,6');
+    const added = fixture('delay-add-fixture', 'C60AddFixture', '8');
+    const originalCount = MOTOR_DB.length;
+    MOTOR_DB.push(changed, ...(drop ? [removed] : []));
+    const fetchSpec = thrustcurve.fetchMotorSpec;
+    const curves = vi.spyOn(thrustcurve, 'fetchMotorSpec').mockImplementation((motor, delay, ...args) => {
+      if (motor.motorId === changed.motorId || motor.motorId === removed.motorId) {
+        return Promise.resolve(testMotor(false, delay).spec);
+      }
+      return fetchSpec(motor, delay, ...args);
+    });
+    onTestFinished(() => { MOTOR_DB.splice(originalCount); curves.mockRestore(); });
+    await stubCatalogue([...MOTOR_DB.filter(m => m !== changed && m !== removed),
+      { ...changed, delays: '3,7,9' }, added]);
+    return { changed, removed };
   };
   /** Presses `button` (the Check button by default) and waits for the result it reports. */
   const check = async (h: Harness, button: Element = checkButton(h)) => {
@@ -1316,36 +1325,42 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
    */
   describe('Discard fetched changes', () => {
     it('a motor that existed only in the fetched changes is no longer picked, so it cannot be loaded', async () => {
-      await stubWithChanges();
+      // A pickable template: the browser refuses a row without mass data.
+      const sample = MOTOR_DB.find(m => fitsMount(24, m) && hasMassData(m))!;
+      const designation = 'DiscardFocusFixture';
+      const added = { ...sample, motorId: 'discard-focus-fixture', designation, commonName: designation,
+        availability: 'regular', delays: '8' };
+      await stubCatalogue([...MOTOR_DB, added]);
       h = openBrowser({ mountDiameterMm: 24 });
-      await check(h);
-      search(h, 'E99');
-      click(rowFor(h, 'Estes', 'E99')!);
-      expect(loadRow(h)).toMatch(/Estes E99/);
+      click(checkButton(h));
+      for (let i = 0; i < 200 && !discardButton(h); i++) await settleReal(10);
+      search(h, designation);
+      click(rowFor(h, displayMotorManufacturer(added), designation)!);
+      expect(loadRow(h)).toContain(designation);
       discardButton(h).focus();
       discard(h);
       expect(discardButton(h)).toBeUndefined();
       expect(document.activeElement).toBe(checkButton(h));
-      expect(rowFor(h, 'Estes', 'E99')).toBeUndefined();
-      expect(loadRow(h)).not.toMatch(/E99/);
+      expect(rowFor(h, displayMotorManufacturer(added), designation)).toBeUndefined();
+      expect(loadRow(h)).not.toContain(designation);
       expect(loadButton(h)).toBeUndefined();
     });
 
     it('a changed motor stays picked and loads as the app shipped it, not as fetched', async () => {
-      await stubWithChanges();
+      const { changed } = await stubWithChanges();
       h = openBrowser({ mountDiameterMm: 18 });
       await check(h);
-      search(h, 'C6');
-      click(rowFor(h, 'Estes', 'C6')!);
+      search(h, changed.designation);
+      click(rowFor(h, displayMotorManufacturer(changed), changed.designation)!);
       // The fetched row's longest delay.
       expect(delaySelect(h)!.value).toBe('9');
       discard(h);
       // Still picked — the motor is in the shipped catalogue — at the shipped row's delay.
-      expect(loadRow(h)).toMatch(/Estes C6/);
+      expect(loadRow(h)).toContain(changed.designation);
       expect(Array.from(delaySelect(h)!.options).map((o) => o.value)).not.toContain('9');
       expect(delaySelect(h)!.value).toBe('7');
       await loadAndWait(h);
-      expect(h.selected).toEqual([{ label: 'C6-7', ejectionDelay: 7 }]);
+      expect(h.selected).toEqual([{ label: `${changed.designation}-7`, ejectionDelay: 7 }]);
     });
 
     it('an imported motor stays picked through a check and a discard — it was never in the catalogue', async () => {
@@ -1378,25 +1393,25 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     });
     it('through a repeat check of the same snapshot, which writes the stored result back', async () => {
-      await stubWithChanges();
+      const { changed } = await stubWithChanges();
       h = openBrowser({ mountDiameterMm: 18 });
       await check(h);
-      search(h, 'C6');
-      click(rowFor(h, 'Estes', 'C6')!);
+      search(h, changed.designation);
+      click(rowFor(h, displayMotorManufacturer(changed), changed.designation)!);
       chooseDelay(h, '3');
       await check(h);
       expect(delaySelect(h)!.value).toBe('3');
       await loadAndWait(h);
-      expect(h.selected).toEqual([{ label: 'C6-3', ejectionDelay: 3 }]);
+      expect(h.selected).toEqual([{ label: `${changed.designation}-3`, ejectionDelay: 3 }]);
     });
 
     it('through a check that changes the motor itself, while its new row still offers that delay', async () => {
-      await stubWithChanges();
+      const { changed } = await stubWithChanges();
       h = openBrowser({ mountDiameterMm: 18 });
-      search(h, 'C6');
-      click(rowFor(h, 'Estes', 'C6')!);
+      search(h, changed.designation);
+      click(rowFor(h, displayMotorManufacturer(changed), changed.designation)!);
       chooseDelay(h, '3');
-      // The check gives C6 a 9 s delay: the pick becomes the fetched row, and
+      // The check adds a 9 s delay: the pick becomes the fetched row, and
       // 3 s is still one of its delays.
       await check(h);
       expect(Array.from(delaySelect(h)!.options).map((o) => o.value)).toContain('9');
@@ -1405,7 +1420,7 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
       discard(h);
       expect(delaySelect(h)!.value).toBe('3');
       await loadAndWait(h);
-      expect(h.selected).toEqual([{ label: 'C6-3', ejectionDelay: 3 }]);
+      expect(h.selected).toEqual([{ label: `${changed.designation}-3`, ejectionDelay: 3 }]);
     });
 
     it('Plugged on a motor that lists no plugged delay, through a check and a discard', async () => {
@@ -1413,10 +1428,10 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
       // the row's own delay list: the re-resolve must still count it as offered,
       // or a chosen Plugged snaps back to the longest delay and Load loads a
       // charge the flyer removed.
-      await stubWithChanges();
+      const { changed } = await stubWithChanges();
       h = openBrowser({ mountDiameterMm: 18 });
-      search(h, 'C6');
-      click(rowFor(h, 'Estes', 'C6')!);
+      search(h, changed.designation);
+      click(rowFor(h, displayMotorManufacturer(changed), changed.designation)!);
       expect(Array.from(delaySelect(h)!.options).map((o) => o.value)).toContain('Infinity');
       chooseDelay(h, 'Infinity');
       await check(h);
@@ -1429,12 +1444,11 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
     });
 
     it('for a motor the check marks no longer listed, through two repeat checks', async () => {
-      const B6_ID = '5f4294d20002310000000010';
-      await stubWithChanges({ drop: B6_ID });
+      const { removed } = await stubWithChanges({ drop: true });
       h = openBrowser({ mountDiameterMm: 18, filters: { includeOOP: true } });
       await check(h);
-      search(h, 'B6');
-      click(rowFor(h, 'Estes', 'B6')!);
+      search(h, removed.designation);
+      click(rowFor(h, displayMotorManufacturer(removed), removed.designation)!);
       expect(delaySelect(h)!.value).toBe('6');
       chooseDelay(h, '2');
       await check(h);
@@ -1442,7 +1456,7 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
       await check(h);
       expect(delaySelect(h)!.value).toBe('2');
       await loadAndWait(h);
-      expect(h.selected).toEqual([{ label: 'B6-2', ejectionDelay: 2 }]);
+      expect(h.selected).toEqual([{ label: `${removed.designation}-2`, ejectionDelay: 2 }]);
     });
   });
 });
@@ -1461,6 +1475,7 @@ describe('MotorBrowser — filters that persist where they cannot be seen (audit
     const added: MotorDbEntry[] = [
       { ...sample, motorId: 'folded-test-short', designation: 'FoldedTestShort', propInfo: propellant, burnTimeS: 1, availability: 'regular' },
       { ...sample, motorId: 'folded-test-long', designation: 'FoldedTestLong', propInfo: propellant, burnTimeS: 2, availability: 'OOP' },
+      { ...sample, motorId: 'folded-test-other', designation: 'FoldedTestOther', propInfo: 'Other test propellant', burnTimeS: 1, availability: 'regular' },
     ];
     setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: '', liveCount: MOTOR_DB.length + added.length,
       added, changed: [], removed: [], rejected: [] });
@@ -1468,12 +1483,13 @@ describe('MotorBrowser — filters that persist where they cannot be seen (audit
     h = openBrowser({ mountDiameterMm: 29, filters: { propellants: [propellant], burnMax: 1, showAll: false, includeOOP: true } });
     search(h, 'FoldedTest');
     expect(bodyRows(h)).toHaveLength(1);
+    expect(rowFor(h, displayMotorManufacturer(sample), 'FoldedTestShort')).toBeDefined();
     expect(allFilters(h).textContent).toMatch(/All filters · 2 hidden/);
     const clear = h.host.querySelector<HTMLButtonElement>('button[aria-label="Clear the 2 hidden filters"]')!;
     clear.focus();
     click(clear);
     expect(allFilters(h).textContent).not.toMatch(/hidden/);
-    expect(bodyRows(h)).toHaveLength(2);
+    expect(bodyRows(h)).toHaveLength(3);
     expect(stored()['propellants']).toEqual([]);
     expect(stored()['burnMax']).toBeNull();
     expect(stored()['includeOOP']).toBe(true);
