@@ -4,7 +4,7 @@ import type { MountMotor, SavedConfig } from '../model/design.js';
 import { DEFAULT_CONDITIONS, kernelSimOptions, type LaunchConditions } from '../components/LaunchPanel.js';
 import { designFingerprint, isDirty, type DesignSnapshot } from './dirtyState.js';
 import { LEGACY_PAD_MASS_KEY, motorIdentity, motorSetIdentity } from './hardwareMass.js';
-import { MOTOR_DB, MOTOR_DB_DATE, getCatalogue, setCatalogueOverlay } from './motorDb.js';
+import { MOTOR_DB, MOTOR_DB_DATE, getCatalogue, setCatalogueOverlay, type MotorDbEntry } from './motorDb.js';
 import { savedConfigLabel } from '../model/design.js';
 import { matchImportedMotor, mountMotorFromDb, resolveDbRow, type MotorMatchResult } from './motorMatch.js';
 import { parseEng } from './exMotors.js';
@@ -69,6 +69,12 @@ const motor = (designation: string, motorId = `db-${designation}`): MountMotor =
 
 const ref = (designation: string): OrkMotorRef => ({
   designation, manufacturer: 'AeroTech', diameter: 0.029, length: 0.2, delay: 10,
+});
+
+const weighingRow = (designation: string, manufacturerAbbrev: string): MotorDbEntry => ({
+  motorId: `fixture-${manufacturerAbbrev}-${designation}`, designation, commonName: designation, manufacturerAbbrev,
+  type: 'reload', impulseClass: designation[0]!, diameter: 29, length: 200, delays: '10',
+  avgThrustN: 170, totImpulseNs: 350, burnTimeS: 2, totalWeightG: 200, propWeightG: 100, availability: 'regular',
 });
 
 /** A stage whose motor mount sits inside a pod set of TWO: the kernel flies two motors. */
@@ -436,18 +442,18 @@ describe('planImport — one plan, applied and marked', () => {
    * sentence was never on screen at all. And a cluster built as separate mounts
    * said the same three sentences once per mount (PELTZER_Swarm_JR.rkt, twelve).
    */
-  describe('an unconfirmed motor in a cluster, and in a configuration the open does not show', () => {
-    const twoMounts = (): RocketTree => ({
-      name: 'Swarm',
-      components: [{
-        type: 'stage', id: 's1', name: 'Sustainer', children: [{
-          type: 'bodytube', id: 'b1', length: 0.4, outerRadius: 0.03, thickness: 0.001, children: [
-            { type: 'innertube', id: 'm1', length: 0.2, outerRadius: 0.0155, thickness: 0.0005, motorMount: true } as ComponentNode,
-            { type: 'innertube', id: 'm2', length: 0.2, outerRadius: 0.0155, thickness: 0.0005, motorMount: true } as ComponentNode,
-          ],
-        } as ComponentNode],
+  const twoMounts = (): RocketTree => ({
+    name: 'Swarm',
+    components: [{
+      type: 'stage', id: 's1', name: 'Sustainer', children: [{
+        type: 'bodytube', id: 'b1', length: 0.4, outerRadius: 0.03, thickness: 0.001, children: [
+          { type: 'innertube', id: 'm1', length: 0.2, outerRadius: 0.0155, thickness: 0.0005, motorMount: true } as ComponentNode,
+          { type: 'innertube', id: 'm2', length: 0.2, outerRadius: 0.0155, thickness: 0.0005, motorMount: true } as ComponentNode,
+        ],
       } as ComponentNode],
-    });
+    } as ComponentNode],
+  });
+  describe('an unconfirmed motor in a cluster, and in a configuration the open does not show', () => {
     const said = 'Motor “F32”: the file names Quest, but it loaded as AeroTech F32T (24 mm, 64.4 Ns, Blue Thunder).';
     const unconfirmed = (): MountMotor => ({ ...motor('F32T'), openNote: said });
     const imported = (chosen: string): ImportedDesign => ({
@@ -548,7 +554,69 @@ describe('planImport — one plan, applied and marked', () => {
     expect(unmatched.note.text).toContain('could not be loaded');
   });
 
-  it('carries no NaN or infinite pad mass, as the .ork reader keeps none (audit row 522)', () => {
+  it.each([true, false])('does not adopt a weighing after an other-maker match (active configuration: %s)', active => {
+    const named = { ...ref('H100'), manufacturer: 'Loki' };
+    const motors = { m1: ref('H100'), m2: named };
+    const original = motor('H100');
+    const alternate = motor('H100', 'substitute');
+    const offered = { motor: alternate, note: '', otherMaker: { ref: named, candidates: [] } };
+    const imported: ImportedDesign = {
+      name: 'x', tree: twoMounts(), notes: [], motors: active ? motors : { m1: motors.m1 },
+      configs: [config('A', motors, { padMassKg: 1.5 }), config('B', { m1: motors.m1 })],
+      chosenConfigId: active ? 'A' : 'B',
+    };
+    const plan = planImport(imported, {
+      working: active ? { m1: { motor: original, note: '' }, m2: offered } : { m1: { motor: original, note: '' } },
+      configs: active ? { B: { m1: original } } : { A: { m1: original, m2: alternate } },
+      configResults: active ? {} : { A: { m1: { motor: original, note: '' }, m2: offered } },
+    }, { launch: LAUNCH, text: TEXT });
+    const saved = plan.snapshot.savedConfigs.find(cfg => cfg.id === 'A')!;
+    expect(saved.motors.m2).toBe(alternate);
+    expect(saved.motors.m1!.padMassKg).toBeUndefined();
+    expect(plan.note.text).toContain('Re-weigh');
+    if (active) expect(plan.snapshot.mountMotors.m1!.padMassKg).toBeUndefined();
+  });
+
+  it.each([
+    { designation: 'I170S', maker: 'Kosdon', loadedMaker: 'KBA', reason: 'because a different motor loaded for Kosdon I170S' },
+    { designation: 'I170S', maker: 'Kosdon by AeroTech', loadedMaker: 'KBA', reason: 'because the file’s maker name “Kosdon by AeroTech” can mean more than one manufacturer' },
+    { designation: 'I170S', maker: 'KBA', loadedMaker: 'KBA' },
+    { designation: 'C6', maker: 'Estes', loadedMaker: 'Estes' },
+    // The old writer's sentinel names no maker: kept, as in v0.231 (V232B r3 HIGH).
+    { designation: 'C6', maker: 'custom', loadedMaker: 'Estes' },
+    // An ambiguous maker that ALSO fails on size is a different motor, not an ambiguous name.
+    { designation: 'I170S', maker: 'Kosdon by AeroTech', loadedMaker: 'KBA', lengthOffsetMm: 20,
+      reason: 'because a different motor loaded for Kosdon by AeroTech I170S' },
+  ])('applies the weighing identity rule to a real $maker $designation match', async ({ designation, maker, loadedMaker, reason, lengthOffsetMm }) => {
+    const row = weighingRow(designation, loadedMaker);
+    const named = { ...ref(designation), manufacturer: maker, diameter: row.diameter / 1000,
+      length: (row.length + (lengthOffsetMm ?? 0)) / 1000 };
+    const motors = { mmt: named };
+    const imported: ImportedDesign = { name: 'x', tree: podTree(), notes: [], motors,
+      configs: [config('A', motors, { padMassKg: 1.5 })], chosenConfigId: 'A' };
+    const resolved = await resolveImportMotors(imported, input => matchImportedMotor(input, {
+      catalogue: [row],
+      fetchSpec: async (entry, ejectionDelay) => ({ ...motor(entry.designation).spec,
+        diameter: entry.diameter / 1000, length: entry.length / 1000, ejectionDelay }),
+    }));
+    expect(resolved.working.mmt?.motor?.meta.motorId).toBe(row.motorId);
+    expect(resolved.working.mmt?.otherMaker).toBeUndefined();
+    const plan = planImport(imported, resolved, { launch: LAUNCH, text: TEXT });
+    const loaded = plan.snapshot.mountMotors.mmt!;
+    expect(loaded.meta.manufacturer).toBe(loadedMaker);
+    if (!reason) {
+      expect(loaded.padMassKg).toBe(1.5);
+      expect(loaded.padMassWeighedWith).toBe(padMassSetKey(plan.snapshot.tree, plan.snapshot.mountMotors));
+      expect(plan.note.text).not.toContain('Re-weigh');
+    } else {
+      expect(loaded.padMassKg).toBeUndefined();
+      expect(loaded.padMassWeighedWith).toBeUndefined();
+      expect(plan.note.text).toContain(reason);
+      expect(plan.note.text).toContain('Re-weigh');
+    }
+  });
+
+  it('ignores invalid pad mass without a substitution caution (audit row 522)', () => {
     const plan = (extra: Partial<OrkFlightConfig>) => {
       const imported: ImportedDesign = {
         name: 'x', tree: podTree(), notes: [], motors: { mmt: ref('H100') },
@@ -556,10 +624,12 @@ describe('planImport — one plan, applied and marked', () => {
       };
       return planImport(imported, resolvedAll(imported), { launch: LAUNCH, text: TEXT });
     };
-    for (const bad of [NaN, Infinity]) {
+    const without = plan({});
+    for (const bad of [NaN, Infinity, 0, -1]) {
       const got = plan({ padMassKg: bad });
-      expect(got.snapshot.mountMotors['mmt'], String(bad)).toEqual(plan({}).snapshot.mountMotors['mmt']);
+      expect(got.snapshot.mountMotors['mmt'], String(bad)).toEqual(without.snapshot.mountMotors['mmt']);
       expect(got.snapshot.mountMotors['mmt']!.padMassKg, String(bad)).toBeUndefined();
+      expect(got.note.text, String(bad)).toBe(without.note.text);
     }
   });
 });

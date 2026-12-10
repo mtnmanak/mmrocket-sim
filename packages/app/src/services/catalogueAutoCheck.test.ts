@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  catalogueCheckSettled, resetCatalogueAutoCheckForTests, startCatalogueAutoCheck, subscribeAutomaticCatalogueResult, type CatalogueAutoCheckEnv,
+  catalogueCheckSettled, resetCatalogueAutoCheckForTests, startCatalogueAutoCheck, subscribeCatalogueCheckResult, type CatalogueAutoCheckEnv,
 } from './catalogueAutoCheck.js';
 import {
   OVERLAY_KEY, RECHECK_MIN_MS, checkForCatalogueUpdates, discardCatalogueOverlay, loadCatalogueCheck, loadStoredOverlay, restoreCatalogueOverlay,
@@ -270,7 +270,7 @@ describe('beside the button and Discard', () => {
     vi.spyOn(console, 'debug').mockImplementation(() => {});
     const { impl, release } = gated();
     const results = vi.fn();
-    const stop = subscribeAutomaticCatalogueResult(results);
+    const stop = subscribeCatalogueCheckResult(results);
     const outcome = startCatalogueAutoCheck(env({ fetchImpl: impl }));
     await vi.waitFor(() => expect(impl).toHaveBeenCalledOnce());
     const buttonPub = await publication(`${daysAfter(MOTOR_DB_DATE, 2)}.3`, [...MOTOR_DB, added('button-new')]);
@@ -290,7 +290,7 @@ describe('beside the button and Discard', () => {
     pub = await publication(`${daysAfter(MOTOR_DB_DATE, 2)}.2`, rows(1));
     fetchImpl = catalogueFetch(manifestOf(pub), [pub]);
     const changes = vi.fn();
-    const stop = subscribeAutomaticCatalogueResult(o => changes(o.changed));
+    const stop = subscribeCatalogueCheckResult(o => changes(o.changed));
     await startCatalogueAutoCheck(env());
     now = T0 + RECHECK_MIN_MS;
     reload();
@@ -322,7 +322,7 @@ describe('beside the button and Discard', () => {
 
   it('an automatic result reaches its subscribers (positive control for the above)', async () => {
     const results = vi.fn();
-    const stop = subscribeAutomaticCatalogueResult(results);
+    const stop = subscribeCatalogueCheckResult(results);
     await startCatalogueAutoCheck(env());
     stop();
     expect(results).toHaveBeenCalledOnce();

@@ -32,7 +32,7 @@ const walk = (d: string, out: string[] = []): string[] => {
   return out;
 };
 const rel = (p: string) => relative(APP, p).replace(/\\/g, '/');
-const browserScripts = ['manufacturers', 'motor-corrections', 'motor-digest', 'motor-samples']
+const browserScripts = ['manufacturers', 'motor-corrections', 'motor-digest', 'motor-samples', 'simfile-identity', 'matcher-engine-name']
   .map(name => join(APP, 'scripts', name + '.mjs'));
 const all = [...walk(SRC), ...browserScripts];
 const isTest = (p: string) => /\.test\.(tsx?|mjs)$/.test(p);
@@ -43,6 +43,7 @@ const NODE_SIDE = new Set(['src/services/xmlParseJs.ts', XML_JS_SETUP, 'src/serv
 // A package may be named bare or by a subpath ('@xmldom/xmldom/lib/dom-parser.js').
 // All three quotes count: import(`./services/xmlParseJs.js`) loads it too.
 const FORBIDDEN = /(?:from\s+|import\s*\(\s*|import\s+)['"`](?:(?:saxes|@xmldom\/xmldom|css-select)(?:\/[^'"`]*)?|[./]*(?:[\w-]+\/)*(?:xmlParse(?:Js|Parity)(?:\.[cm]?[jt]s)?|headless(?:\.[cm]?[jt]s|\/[^'"`]*)?))['"`]/;
+const NODE_SPECIFIER = /(?:from\s+|import\s*\(\s*|import\s+)['"`]node:[^'"`]+['"`]/;
 
 /**
  * Does a test file reach an importer? Three ways it can (verify-step2 finding 2,
@@ -89,6 +90,8 @@ describe('the XML parser seam', () => {
       'scripts/motor-corrections.mjs',
       'scripts/motor-digest.mjs',
       'scripts/motor-samples.mjs',
+      'scripts/simfile-identity.mjs',
+      'scripts/matcher-engine-name.mjs',
     ]));
     expect(FORBIDDEN.test("import { jsXmlParser } from './xmlParseJs.js';")).toBe(true);
     expect(FORBIDDEN.test("const m = await import('./services/xmlParseJs.js');")).toBe(true);
@@ -125,6 +128,11 @@ describe('the XML parser seam', () => {
   it('shipped source never imports the JS parser, its packages, or the parity cases', () => {
     const offenders = all.filter((p) => !isTest(p) && !NODE_SIDE.has(rel(p)) && FORBIDDEN.test(code(p))).map(rel);
     expect(offenders).toEqual([]);
+  });
+
+  it('browser-bundled scripts never import node: builtins', () => {
+    expect(NODE_SPECIFIER.test("import 'node:fs';")).toBe(true);
+    expect(browserScripts.filter(p => NODE_SPECIFIER.test(code(p))).map(rel)).toEqual([]);
   });
 
   it('only xmlParse.ts touches DOMParser in shipped source', () => {

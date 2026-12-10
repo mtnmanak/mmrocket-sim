@@ -13,10 +13,12 @@ import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { exportRkt } from './rocksimFile.js';
 import { exportCdx1 } from './rasaeroFile.js';
 import { restoreMotorLabels } from './motorLabels.js';
-import { displayDesignation, manufacturerMatches, matchDbMotor, MOTOR_DB } from './motorDb.js';
+import { displayDesignation, manufacturerMatches, matchDbMotor, MOTOR_DB, type MotorDbEntry } from './motorDb.js';
 import { bundledOnlyFetchSpec, bundledSimFiles, pickDigestFile } from './thrustcurve.js';
 import type { MotorMeta } from './simReport.js';
 import { typedPadMass } from './padMassReconcile.js';
+import { padMassSetKey } from './configSync.js';
+import { planImport, resolveImportMotors } from './importApply.js';
 import { exToDbEntry, exToMotorSpec, parseEng } from './exMotors.js';
 
 /**
@@ -128,6 +130,47 @@ describe('toOrkMotor — an EX motor’s manufacturer', () => {
 });
 
 describe('toOrkMotor — identity, type and pad mass', () => {
+  it.each([false, true])('keeps a new weighing on an ambiguous-maker Open/Save/Open (second mount: %s)', async secondMount => {
+    const { tree, starter } = tieTree();
+    const row: MotorDbEntry = { motorId: 'fixture-kba-i170s', manufacturerAbbrev: 'KBA', designation: 'I170S',
+      commonName: 'I170', impulseClass: 'I', type: 'reload', diameter: 18, length: 70, delays: '5',
+      totImpulseNs: 350, avgThrustN: 170, burnTimeS: 2, totalWeightG: 62, propWeightG: 32, availability: 'regular' };
+    const named = { manufacturer: 'Kosdon by AeroTech', designation: row.designation,
+      diameter: row.diameter / 1000, length: row.length / 1000, delay: 5 };
+    const open = async (xml: string) => {
+      const imported = importOrk(xml);
+      const resolved = await resolveImportMotors(imported, r => matchImportedMotor(r, { catalogue: [row],
+        fetchSpec: async (_entry, delay) => ({ designation: row.designation, diameter: named.diameter,
+          length: named.length, cgX: named.length / 2, ejectionDelay: delay,
+          times: [0, 1], thrusts: [0, 0], masses: [0.062, 0.03] }),
+      }));
+      return planImport(imported, resolved, { launch: DEFAULT_CONDITIONS, text: { mass: String, length: String } });
+    };
+    const first = await open(exportOrk({ name: 'KBA weighing', tree,
+      motors: { [starter]: named, ...(secondMount ? { 'mmt-b': named } : {}) } }));
+    const { tree: openedTree, mountMotors, activeConfigId } = first.snapshot;
+    const mounts = Object.keys(mountMotors);
+    expect(mounts).toHaveLength(secondMount ? 2 : 1);
+    expect(Object.values(mountMotors).map(m => m.meta.motorId)).toEqual(mounts.map(() => row.motorId));
+    const save = (records: Record<string, MountMotor>) => exportOrk({ name: 'KBA weighing', tree: openedTree,
+      motors: orkMotorSet({ records, tree: openedTree, configKey: activeConfigId ?? '', exLibrary: noLibrary, first: 'records' }),
+    });
+    expect(save(mountMotors)).toContain('<manufacturer>Kosdon by AeroTech</manufacturer>');
+    const setKey = padMassSetKey(openedTree, mountMotors);
+    const weighed = typedPadMass(openedTree, mounts[0]!, 1.5, setKey)(mountMotors);
+    expect(toOrkMotor(weighed[mounts[0]!]!, undefined, noLibrary).manufacturer).toBe('KBA');
+    const xml = save(weighed);
+    expect(xml).toContain('<measuredpadmass');
+    expect(xml).not.toContain('<manufacturer>Kosdon by AeroTech</manufacturer>');
+    const reopened = await open(xml);
+    const { tree: reopenedTree, mountMotors: reopenedMotors } = reopened.snapshot;
+    expect(Object.values(reopenedMotors).map(m => m.meta.motorId)).toEqual(mounts.map(() => row.motorId));
+    expect(Object.values(reopenedMotors).find(m => m.padMassKg !== undefined)).toMatchObject({
+      padMassKg: 1.5, padMassWeighedWith: padMassSetKey(reopenedTree, reopenedMotors),
+    });
+    expect(reopened.note.text).not.toContain('Re-weigh');
+  });
+
   it('writes the file’s own manufacturer and digest, but corrects a conflicting catalogue type', () => {
     expect(toOrkMotor(motor({ meta: { ...fileMotorIdentity(ref({ designation: 'C6', manufacturer: 'Estes Industries', motorType: 'reload', digest: 'abc' })),
       motorId: 'confirmed-row', orkMotorId: 'confirmed-row' } }),

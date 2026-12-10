@@ -4,13 +4,15 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { App } from './App.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
-import { MOTOR_DB, MOTOR_DB_DATE, getCatalogueOverlay, setCatalogueOverlay } from './services/motorDb.js';
+import { MOTOR_DB, MOTOR_DB_DATE, getCatalogue, getCatalogueOverlay, setCatalogueOverlay } from './services/motorDb.js';
 import { checkForCatalogueUpdates, discardCatalogueOverlay, RECHECK_MIN_MS } from './services/catalogueOverlay.js';
-import { resetCatalogueAutoCheckForTests, startCatalogueAutoCheck } from './services/catalogueAutoCheck.js';
+import { resetCatalogueAutoCheckForTests, startCatalogueAutoCheck, subscribeCatalogueCheckResult } from './services/catalogueAutoCheck.js';
 import { CATALOGUE_BASE } from './services/catalogueClient.js';
 import { catalogueFetch, daysAfter, manifestOf, publication } from './services/catalogueFixture.testSupport.js';
 import * as thrustcurve from './services/thrustcurve.js';
 import type { SessionState } from './services/session.js';
+import { MOTOR_PICKER_LABEL } from './services/motorPickerLabel.js';
+import * as designFile from './services/designFile.js';
 
 /**
  * The automatic catalogue check beside the running App (row 110, part C):
@@ -179,7 +181,7 @@ it('a new design\'s starter motor retires the replaced design\'s catalogue notic
   expect(notice()).not.toMatch(/In this design/);
 }, 30_000);
 
-it('an automatic result that changes no loaded motor shows nothing; the button\'s result never reaches the strip', async () => {
+it('an automatic result for an unloaded motor and a service-only check stay out of the strip', async () => {
   const other = MOTOR_DB.find(m => m.motorId !== C6.motorId && m.manufacturerAbbrev === 'AeroTech')!;
   const pub = await publication(`${daysAfter(MOTOR_DB_DATE, 2)}.2`, MOTOR_DB.map(m => m.motorId === other.motorId ? { ...m, totImpulseNs: m.totImpulseNs + 1 } : m));
   stubFetch(catalogueFetch(manifestOf(pub), [pub]));
@@ -189,7 +191,7 @@ it('an automatic result that changes no loaded motor shows nothing; the button\'
   await settle(200);
   expect(getCatalogueOverlay()?.changed).toHaveLength(1);
   expect(notice()).not.toMatch(/In this design/);
-  // A button check that does change the loaded C6: still nothing in the strip.
+  // A service-only check installs the new row without publishing a UI receipt.
   const pub2 = await publication(`${daysAfter(MOTOR_DB_DATE, 2)}.3`, MOTOR_DB.map(m => m.motorId === C6.motorId ? { ...m, totImpulseNs: m.totImpulseNs + 1 } : m));
   await act(async () => { await checkForCatalogueUpdates({ force: true, fetchImpl: catalogueFetch(manifestOf(pub2), [pub2]) }); });
   await settle(200);
@@ -198,7 +200,8 @@ it('an automatic result that changes no loaded motor shows nothing; the button\'
 }, 30_000);
 
 it('S7d-b7 r3 keeps a catalogue correction through configuration copies and delay edits until a re-pick', async () => {
-  const changed = { ...C6, totalWeightG: C6.totalWeightG! + 1 };
+  const original = { ...C6, totalWeightG: 24, propWeightG: 10 };
+  const changed = { ...original, totalWeightG: 25 };
   // A curve that uses the row's masses makes the re-pick observable regardless
   // of whether the currently shipped C6 curve has its own masses.
   const fetchSpec = thrustcurve.fetchMotorSpec;
@@ -207,14 +210,14 @@ it('S7d-b7 r3 keeps a catalogue correction through configuration copies and dela
       designation: motor.designation, diameter: motor.diameter / 1000, length: motor.length / 1000,
       cgX: motor.length / 2000, ejectionDelay: delay,
       times: [0, 0.5, 1], thrusts: [0, 12, 0],
-      masses: [0, 0.5, 1].map(burned => (motor.totalWeightG! - burned * motor.propWeightG!) / 1000),
+      masses: [0, 0.5, 1].map(burned => ((motor.totalWeightG ?? original.totalWeightG) - burned * original.propWeightG) / 1000),
     }) : fetchSpec(motor, delay, signal, opts));
   const date = daysAfter(MOTOR_DB_DATE, 2);
-  const intermediate = await publication(`${date}.2`, MOTOR_DB.map(m => m === C6 ? changed : m));
+  const intermediate = await publication(`${date}.2`, MOTOR_DB.map(m => m.motorId === C6.motorId ? changed : m));
   await checkForCatalogueUpdates({ force: true, now: () => Date.now() - RECHECK_MIN_MS - 1,
     fetchImpl: catalogueFetch(manifestOf(intermediate), [intermediate]) });
-  expect(getCatalogueOverlay()?.changed.map(c => c.after)).toEqual([changed]);
-  const restored = await publication(`${date}.3`, MOTOR_DB);
+  expect(getCatalogue().find(m => m.motorId === C6.motorId)).toMatchObject({ totalWeightG: 25, propWeightG: 10 });
+  const restored = await publication(`${date}.3`, MOTOR_DB.map(m => m.motorId === C6.motorId ? original : m));
   const restoringFetch = catalogueFetch(manifestOf(restored, [intermediate]), [intermediate, restored]);
   stubFetch(restoringFetch);
   const host = await mountApp();
@@ -243,11 +246,21 @@ it('S7d-b7 r3 keeps a catalogue correction through configuration copies and dela
   await waitFor(() => loaded()?.meta.motorId === C6.motorId && !chooser.disabled, 'the intermediate-catalogue motor');
   const configA = await create();
   const intermediateSpec = loaded()!.spec;
+  expect(intermediateSpec.masses[0]).toBeCloseTo(0.025, 9);
   await select(chooser, configB);
   expect(loaded()?.spec.designation).toBe('B6');
 
-  await act(async () => { expect(await startCatalogueAutoCheck()).toBe('checked'); });
-  expect(getCatalogueOverlay()?.changed).toEqual([]);
+  const received = vi.fn();
+  const unsubscribe = subscribeCatalogueCheckResult(received);
+  try {
+    await act(async () => { expect(await startCatalogueAutoCheck()).toBe('checked'); });
+  } finally {
+    unsubscribe();
+  }
+  expect(received).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ changed: [
+    expect.objectContaining({ before: changed, after: original, fields: ['totalWeightG'] }),
+  ] }));
+  expect(getCatalogue().find(m => m.motorId === C6.motorId)).toMatchObject({ totalWeightG: 24, propWeightG: 10 });
   expect(notice()).not.toContain('In this design');
   await select(chooser, configA);
   expect(loaded()?.spec).toEqual(intermediateSpec);
@@ -285,7 +298,7 @@ it('S7d-b7 r3 keeps a catalogue correction through configuration copies and dela
   expect.soft(notice(), 'after plugging the motor').toContain(repick);
 
   await select(quickPicks, 'Estes C6-5');
-  await waitFor(() => loaded()?.spec.masses[0] === C6.totalWeightG! / 1000 && !chooser.disabled, 'the refreshed motor');
+  await waitFor(() => loaded()?.spec.masses[0] === original.totalWeightG / 1000 && !chooser.disabled, 'the refreshed motor');
   expect(loaded()?.meta.motorId).toBe(C6.motorId);
   expect(notice()).not.toContain('In this design');
   await select(chooser, configA);
@@ -293,4 +306,166 @@ it('S7d-b7 r3 keeps a catalogue correction through configuration copies and dela
   await select(quickPicks, 'Estes B6-4');
   await waitFor(() => loaded()?.spec.designation === 'B6' && !chooser.disabled, 'the replacement motor');
   expect(notice()).not.toContain('In this design');
+}, 30_000);
+
+it('Open retires the prior catalogue notice even when the replacement reuses its motor and mount identity', async () => {
+  const pub = await publication(`${daysAfter(MOTOR_DB_DATE, 2)}.2`,
+    MOTOR_DB.map(m => m === C6 ? { ...m, totImpulseNs: m.totImpulseNs + 0.5 } : m));
+  stubFetch(catalogueFetch(manifestOf(pub), [pub]));
+  const host = await mountApp();
+  await waitFor(starterStored, 'the starter motor');
+  const before = session()!;
+  const [mountId, loaded] = Object.entries(before.mountMotors!)[0]!;
+  await act(async () => { expect(await startCatalogueAutoCheck()).toBe('checked'); });
+  expect(notice()).toContain('In this design');
+
+  // Feed the Open handler decoded data with the same mount ID, so only
+  // retiring the old notice can prevent it from matching the replacement.
+  const name = 'Replacement with the same motor';
+  vi.spyOn(designFile, 'openDesignFile').mockResolvedValue({
+    name, tree: { ...before.tree, name }, sourceFormat: 'ork', notes: [],
+    motors: { [mountId]: { manufacturer: C6.manufacturerAbbrev, designation: C6.designation,
+      diameter: loaded.spec.diameter, length: loaded.spec.length, delay: loaded.spec.ejectionDelay } },
+    resolvedMotors: { working: { [mountId]: { motor: loaded, note: '' } }, configs: {} },
+  });
+  const picker = host.querySelector<HTMLInputElement>('input[aria-label="Open a design file"]')!;
+  Object.defineProperty(picker, 'files', { configurable: true, value: [new File(['fixture'], 'Replacement.ork')] });
+  await act(async () => { picker.dispatchEvent(new Event('change', { bubbles: true })); });
+  await waitFor(() => session()?.tree.name === name, 'the replacement design');
+  expect(session()?.mountMotors?.[mountId]?.spec).toEqual(loaded.spec);
+  expect(notice()).not.toContain('In this design');
+}, 30_000);
+
+it.each(['automatic', 'manual'] as const)('tracks a %s delay-list correction separately for each configuration', async mode => {
+  const date = daysAfter(MOTOR_DB_DATE, 2);
+  const publishedDelays = thrustcurve.delayOptions(C6);
+  const staleDelay = Array.from({ length: 20 }, (_, index) => index + 6).find(delay => !publishedDelays.includes(delay))!;
+  const intermediate = await publication(`${date}.2`, MOTOR_DB.map(m => m === C6 ? { ...m, delays: `3,5,${staleDelay}` } : m));
+  await checkForCatalogueUpdates({ force: true, now: () => Date.now() - RECHECK_MIN_MS - 1,
+    fetchImpl: catalogueFetch(manifestOf(intermediate), [intermediate]) });
+  const restored = await publication(`${date}.3`, MOTOR_DB);
+  stubFetch(catalogueFetch(manifestOf(restored, [intermediate]), [intermediate, restored]));
+  const host = await mountApp();
+  await waitFor(starterStored, 'the starter motor');
+  const button = (label: string) => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === label)!;
+  await act(async () => { button('Motors & Configuration').click(); });
+  const chooser = host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
+  const quickPicks = [...host.querySelectorAll('label')].find(l => l.textContent === 'Quick picks')!.control as HTMLSelectElement;
+  const select = (control: HTMLSelectElement, value: string) =>
+    act(async () => { control.value = value; control.dispatchEvent(new Event('change', { bubbles: true })); });
+  const loaded = () => {
+    window.dispatchEvent(new Event('pagehide'));
+    return Object.values(session()?.mountMotors ?? {})[0];
+  };
+  await act(async () => { button('+ New from loaded motors').click(); });
+  await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+  const configA = chooser.value;
+  const old = loaded()!;
+  expect(old.meta.availableDelays).toContain(staleDelay);
+  await act(async () => { button('Duplicate').click(); });
+  await select(quickPicks, 'Estes B6-4');
+  await waitFor(() => loaded()?.spec.designation === 'B6' && !chooser.disabled, 'the unaffected configuration');
+
+  const repick = 'In this design: Estes C6 (delays) — pick the motor again to fly the new figures.';
+  if (mode === 'automatic') {
+    await act(async () => { expect(await startCatalogueAutoCheck()).toBe('checked'); });
+  } else {
+    await act(async () => { button(`🔎 ${MOTOR_PICKER_LABEL}`).click(); });
+    const check = button('↻ Check for newer motors');
+    await act(async () => { check.click(); });
+    await waitFor(() => !check.disabled, 'the manual catalogue receipt');
+    expect.soft(host.querySelector('[role="dialog"]')?.textContent).toContain(repick);
+    const priorRequests = catalogueRequests().length;
+    await act(async () => { check.click(); });
+    await waitFor(() => !check.disabled, 'the repeat check');
+    expect(catalogueRequests()).toHaveLength(priorRequests + 1);
+    expect.soft(host.querySelector('[role="dialog"]')?.textContent).toContain(repick);
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Close motor browser"]')!.click(); });
+  }
+  expect(notice()).not.toContain(repick);
+  await select(chooser, configA);
+  expect.soft(notice()).toContain(repick);
+  await act(async () => { button('Duplicate').click(); });
+  const copy = chooser.value;
+  vi.spyOn(thrustcurve, 'fetchMotorSpec').mockImplementation(async (_motor, ejectionDelay) => ({ ...old.spec, ejectionDelay }));
+  await select(quickPicks, 'Estes C6-5');
+  await waitFor(() => !loaded()?.meta.availableDelays?.includes(staleDelay) && !chooser.disabled, 'the corrected delays');
+  expect(notice()).not.toContain(repick);
+  await select(chooser, configA);
+  expect(loaded()?.meta.availableDelays).toContain(staleDelay);
+  expect(notice()).toContain(repick);
+  await select(chooser, copy);
+  expect(notice()).not.toContain(repick);
+}, 30_000);
+
+it('keeps a metadata-only notice in the original configuration after refreshing its copy', async () => {
+  const rows = MOTOR_DB.map(m => m === C6 ? { ...m, totImpulseNs: m.totImpulseNs + 0.5 } : m);
+  const pub = await publication(`${daysAfter(MOTOR_DB_DATE, 2)}.2`, rows);
+  stubFetch(catalogueFetch(manifestOf(pub), [pub]));
+  let host = await mountApp();
+  await waitFor(starterStored, 'the starter motor');
+  const before = Object.values(session()!.mountMotors!)[0]!;
+  vi.spyOn(thrustcurve, 'fetchMotorSpec').mockImplementation(async (_motor, ejectionDelay) => ({ ...before.spec, ejectionDelay }));
+  const button = (label: string) => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === label)!;
+  const select = (control: HTMLSelectElement, value: string) =>
+    act(async () => { control.value = value; control.dispatchEvent(new Event('change', { bubbles: true })); });
+  await act(async () => { button('Motors & Configuration').click(); });
+  const configSelect = () => host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
+  const picks = () => [...host.querySelectorAll('label')].find(l => l.textContent === 'Quick picks')!.control as HTMLSelectElement;
+  await act(async () => { button('+ New from loaded motors').click(); });
+  await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+  const original = configSelect().value;
+  await act(async () => { expect(await startCatalogueAutoCheck()).toBe('checked'); });
+  const repick = 'In this design: Estes C6 (totImpulseNs) — pick the motor again to fly the new figures.';
+  expect(notice()).toContain(repick);
+  await act(async () => { button('Duplicate').click(); });
+  const copy = configSelect().value;
+  expect(copy).not.toBe(original);
+  expect.soft(notice(), 'the copy inherits the pending notice').toContain(repick);
+
+  const refresh = async () => {
+    const plugged = [...host.querySelectorAll('label')].find(l => l.textContent?.trim() === 'plugged')!.querySelector('input')!;
+    await act(async () => { plugged.click(); });
+    expect(plugged.checked).toBe(true);
+    await select(picks(), 'Estes C6-5');
+    await waitFor(() => !plugged.checked && !configSelect().disabled, 'the same curve to be picked again');
+    window.dispatchEvent(new Event('pagehide'));
+    const refreshed = Object.values(session()!.mountMotors!)[0]!;
+    expect(refreshed.spec).toEqual(before.spec);
+    expect(refreshed.meta.availableDelays).toEqual(before.meta.availableDelays);
+    expect(notice()).not.toContain(repick);
+  };
+  await refresh();
+  await select(configSelect(), original);
+  expect.soft(notice(), 'refreshing the copy leaves the original pending').toContain(repick);
+
+  await select(configSelect(), copy);
+  window.dispatchEvent(new Event('pagehide'));
+  const previous = mounted.pop()!;
+  await act(async () => { previous.root.unmount(); });
+  previous.host.remove();
+  setCatalogueOverlay(null);
+  host = await mountApp();
+  await act(async () => { button('Motors & Configuration').click(); });
+  expect(configSelect().value).toBe(copy);
+  expect(notice()).not.toContain(repick);
+  await select(configSelect(), original);
+  expect.soft(notice(), 'the original remains pending after autosave reload').toContain(repick);
+
+  await act(async () => { button(`🔎 ${MOTOR_PICKER_LABEL}`).click(); });
+  const repeatCheck = button('↻ Check for newer motors');
+  await act(async () => { repeatCheck.click(); });
+  await waitFor(() => !repeatCheck.disabled, 'the manual catalogue receipt after reload');
+  expect.soft(host.querySelector('[role="dialog"]')?.textContent).toContain(repick);
+  await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Close motor browser"]')!.click(); });
+  await refresh();
+
+  await act(async () => { button(`🔎 ${MOTOR_PICKER_LABEL}`).click(); });
+  const check = button('↻ Check for newer motors');
+  await act(async () => { check.click(); });
+  await waitFor(() => !check.disabled, 'the repeat manual catalogue receipt');
+  const receipt = host.querySelector('[role="dialog"]')?.textContent;
+  expect(receipt).toContain('0 new, 1 changed, 0 no longer listed');
+  expect(receipt).toContain('Estes C6: totImpulseNs');
+  expect(receipt).not.toContain('pick the motor again');
 }, 30_000);

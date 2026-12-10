@@ -4,7 +4,7 @@ import { motorMounts, mountsTie, primaryMountOf } from '../tree/treeModel.js';
 import type { ExMotor } from './exMotors.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
 import { refToExportMotor } from './motorMatch.js';
-import { manufacturerMatches } from './motorDb.js';
+import { manufacturerMatches, sameMotorManufacturer } from './motorDb.js';
 import type { OrkExportMotor, OrkMotorRef } from './orkFile.js';
 import { lookupTable } from './xmlUtil.js';
 
@@ -79,7 +79,9 @@ function exIdentity(mm: MountMotor, exLibrary: ExLibrary): Pick<OrkExportMotor, 
  * `meta` and `ignition` are read with `?.`: the crash path reads a stored
  * session, which anything can have written.
  */
-export function toOrkMotor(mm: MountMotor, flownS: number | undefined, exLibrary: ExLibrary): OrkExportMotor {
+export function toOrkMotor(
+  mm: MountMotor, flownS: number | undefined, exLibrary: ExLibrary, weighed = hasPadMass(mm),
+): OrkExportMotor {
   // EX motors: the file gets the REAL manufacturer from the imported
   // .eng/.rse, never the "EX" browser badge (the desktop would hunt for a
   // manufacturer literally named EX and lose the motor), and never a
@@ -114,6 +116,8 @@ export function toOrkMotor(mm: MountMotor, flownS: number | undefined, exLibrary
   // are authoritative, including when a legacy record carries a stale type.
   const type = (sameExMotor || (sameMotor && (!loadedType || mm.meta?.orkType === loadedType)) ? mm.meta?.orkType : undefined)
     ?? loadedType;
+  const maker = mm.meta?.manufacturer;
+  const fileMaker = sameMotor ? mm.meta?.orkManufacturer ?? maker : maker;
   return {
     designation,
     ...(ex ? { exMotorSpec: mm.spec,
@@ -122,7 +126,7 @@ export function toOrkMotor(mm: MountMotor, flownS: number | undefined, exLibrary
     // The confirmed file identity wins over the display abbreviation — but the
     // thrustcurve abbrevs (AeroTech/Cesaroni/Estes…) are registered desktop
     // alternate names, so a database-picked motor still matches.
-    ...(ex ? exFields : { manufacturer: sameMotor ? mm.meta?.orkManufacturer ?? mm.meta?.manufacturer : mm.meta?.manufacturer }),
+    ...(ex ? exFields : { manufacturer: weighed ? manufacturerForWeighing(fileMaker, maker) : fileMaker }),
     ...(type ? { type } : {}),
     ...(sameMotor && mm.meta?.orkDigest ? { digest: mm.meta.orkDigest } : {}),
     diameter: mm.spec?.diameter ?? 0,
@@ -136,8 +140,17 @@ export function toOrkMotor(mm: MountMotor, flownS: number | undefined, exLibrary
     // writer lifts it to a rocket-level <measuredpadmass configid> and never
     // puts it inside <motor>. The set key is NOT written — it is rebuilt at
     // open from the file's own set.
-    ...(typeof mm.padMassKg === 'number' && mm.padMassKg > 0 ? { padMassKg: mm.padMassKg } : {}),
+    ...(hasPadMass(mm) ? { padMassKg: mm.padMassKg } : {}),
   };
+}
+
+function hasPadMass(motor: Pick<MountMotor, 'padMassKg'>): boolean {
+  const kg = motor.padMassKg;
+  return typeof kg === 'number' && Number.isFinite(kg) && kg > 0;
+}
+
+function manufacturerForWeighing(fileMaker: string | undefined, maker: string | undefined): string | undefined {
+  return fileMaker && maker && !sameMotorManufacturer(fileMaker, maker) ? maker : fileMaker;
 }
 
 /**
@@ -235,8 +248,18 @@ export function orkMotorSet(input: OrkMotorSetInput): Record<string, OrkExportMo
   if (first === 'refs') addRefs();
   for (const [id, mm] of Object.entries(records)) {
     if (!mountIds.has(id)) continue;
-    motors[id] = toOrkMotor(mm, flownDelay(flown, configKey, id), exLibrary);
+    motors[id] = toOrkMotor(mm, flownDelay(flown, configKey, id), exLibrary, false);
   }
   if (first !== 'refs') addRefs();
-  return padMassOnPrimaryOnly(motors, tree);
+  const kept = padMassOnPrimaryOnly(motors, tree);
+  // The reader checks every motor in the weighed configuration, even though
+  // only one mount carries the mass. Use the loaded maker for any ambiguous
+  // file spelling once we know the configuration will actually write a mass.
+  if (Object.values(kept).some(hasPadMass)) {
+    for (const [id, m] of Object.entries(kept)) {
+      if (m.exMotorId || m.unresolvedReference) continue;
+      m.manufacturer = manufacturerForWeighing(m.manufacturer, own(records, id)?.meta?.manufacturer);
+    }
+  }
+  return kept;
 }

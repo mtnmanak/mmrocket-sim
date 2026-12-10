@@ -176,7 +176,7 @@ describe('an added motor', () => {
     const digest = 'b'.repeat(32);
     localStorage.setItem(`tc:samples:v7:${bundled.motorId}`, JSON.stringify({
       samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 40 }, { time: 2, thrust: 0 }],
-      digests: [matches ? digest : 'a'.repeat(32)], source: 'old', origin: 'download', curveEvidence: 2,
+      digests: [matches ? digest : 'a'.repeat(32)], source: 'old', origin: 'download', curveEvidence: 2, downloadIdentityChecked: true,
     }));
     vi.resetModules();
     vi.doMock('../data/motorCurves.json', () => { throw new Error('chunk failed'); });
@@ -186,7 +186,7 @@ describe('an added motor', () => {
     if (current) {
       const key = `tc:samples:v7:${bundled.motorId}`;
       localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!),
-        source: overlay.snapshot!.curves.sha256, motorDigestsSource: `v4:${overlay.snapshot!.curves.sha256}`, motorDigests: ['a'.repeat(32)] }));
+        source: overlay.snapshot!.curves.sha256, motorDigestsSource: `v5:${overlay.snapshot!.curves.sha256}`, motorDigests: ['a'.repeat(32)] }));
     }
     await thrusts(bundled, { digest });
     expect(tc.lastCurveFiles(bundled.motorId)?.digest?.named).toBe(matches ? 'flown' : current ? 'absent' : 'unknown');
@@ -216,7 +216,7 @@ describe('an added motor', () => {
     const motors = db.MOTOR_DB.slice(0, 3);
     for (const motor of motors) localStorage.setItem(`tc:samples:v7:${motor.motorId}`, JSON.stringify({
       samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 40 }, { time: 2, thrust: 0 }],
-      source: 'old', origin: 'download', curveEvidence: 2,
+      source: 'old', origin: 'download', curveEvidence: 2, downloadIdentityChecked: true,
     }));
     vi.resetModules();
     vi.doMock('../data/motorCurves.json', () => { throw new Error('chunk failed'); });
@@ -236,7 +236,7 @@ describe('an added motor', () => {
     await miss(tc.fetchMotorSpec(addedMotor, 5));
     expect(tcRequests).toHaveLength(1);
     await install({ [bundled.motorId]: [file(12)] }, { added: [addedMotor], revision: 3,
-      tcAnswer: () => new Response(JSON.stringify({ results: [{ motorId: addedMotor.motorId,
+      tcAnswer: () => new Response(JSON.stringify({ results: [{ motorId: addedMotor.motorId, format: 'RASP', source: 'cert',
         samples: [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 80 }, { time: 1, thrust: 0 }] }] })) });
     expect(Math.max(...await thrusts(addedMotor))).toBeCloseTo(80, 9);
     expect(tcRequests).toHaveLength(2);

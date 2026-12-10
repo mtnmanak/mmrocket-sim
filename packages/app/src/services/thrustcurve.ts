@@ -1142,6 +1142,8 @@ export function samplesToMotorSpec(
  * the samples. Older entries refresh online. If that fails or the browser
  * is offline, the cached masses can fly if the bundle corroborates them.
  * Otherwise usable catalogue masses can still fly the cached samples.
+ * Downloads with verified evidence also need `downloadIdentityChecked` to
+ * serve online. Earlier downloads remain available offline as before.
  *
  * `source` (2026-11-02) binds the usual cached curve to the curves sha even
  * when no file has a digest. A newer snapshot can therefore correct that
@@ -1321,8 +1323,9 @@ function writeCurveCache(cacheKey: string, file: TcSimFile, origin: CachedCurveO
     .filter(digest => !flyableDigests.has(digest));
   const entry = JSON.stringify({
     samples: file.samples, masses: headerMasses(file), curveEvidence: CURVE_EVIDENCE_VERSION, t: Date.now(), origin, source,
+    ...(origin === 'download' ? { downloadIdentityChecked: true } : {}),
     ...(digests.length ? { digests } : {}),
-    ...(motorDigests ? { motorDigests, motorDigestsSource: digestCoverageSource(source) } : {}),
+    ...(motorDigests ? { motorDigests, motorDigestsSource: digestCoverageSource(source, origin) } : {}),
     ...(unusableDigests.length ? { unusableDigests } : {}),
   });
   try {
@@ -1341,8 +1344,9 @@ function writeCurveCache(cacheKey: string, file: TcSimFile, origin: CachedCurveO
   }
 }
 
-// Earlier readers could declare a partial file list complete.
-const digestCoverageSource = (source: string): string => `v4:${source}`;
+// Earlier live readers could declare a partial list complete. Snapshot coverage is unchanged.
+const digestCoverageSource = (source: string, origin: CachedCurveOrigin | undefined): string =>
+  `${origin === 'snapshot' ? 'v4' : 'v5'}:${source}`;
 
 /** This browser's entry for a motor, checked, or null (none, corrupt — then dropped — or no storage). */
 function readCurveCache(cacheKey: string): CachedCurve | null {
@@ -1368,6 +1372,7 @@ function readCurveCache(cacheKey: string): CachedCurve | null {
     const source = typeof tags['source'] === 'string' ? tags['source'] : undefined;
     const masses = isHeaderMasses(parsed.masses) ? parsed.masses : null;
     if (tags['curveEvidence'] !== CURVE_EVIDENCE_VERSION) return { samples: parsed.samples, masses, origin, verifiedEvidence: false };
+    if (origin === 'download' && tags['downloadIdentityChecked'] !== true && !isOffline()) return null;
     const digests = digestList(tags['digests']);
     const motorDigests = digestList(tags['motorDigests']);
     const unusableDigests = digestList(tags['unusableDigests']);
@@ -1578,7 +1583,7 @@ export async function curveFiles(
     if (digest && DESKTOP_DIGEST.test(digest) && cached.source === source
       && cached.unusableDigests?.includes(digest)) return fromCache(cached, 'unusable');
     if (digest && (!DESKTOP_DIGEST.test(digest)
-      || (cached.motorDigestsSource === digestCoverageSource(source) && cached.motorDigests?.every(d => DESKTOP_DIGEST.test(d))
+      || (cached.motorDigestsSource === digestCoverageSource(source, cached.origin) && cached.motorDigests?.every(d => DESKTOP_DIGEST.test(d))
         && !cached.motorDigests.includes(digest)))) return fromCache(cached, 'absent');
   }
   // The snapshot's curves file may take 120 s to give up (catalogueClient.ts).
@@ -1720,19 +1725,30 @@ async function curveFilesFromNetwork(motor: TcMotor, ctx: {
   // properties of null" from pickSampleFile (audit 2026-09-22).
   const listed = body?.results;
   const results: TcSimFile[] = [];
+  let incomplete = false;
+  let hasRequestedFile = false;
   if (Array.isArray(listed)) for (const f of listed) {
-    if (!plainObject(f) || f['motorId'] !== motor.motorId) continue;
-    const { simfileId, source, format, samples, data, digests } = f;
+    if (!plainObject(f) || typeof f['motorId'] !== 'string' || !f['motorId'].trim()) {
+      incomplete = true;
+      continue;
+    }
+    if (f['motorId'] !== motor.motorId) continue;
+    hasRequestedFile = true;
+    const { samples, data, digests } = f;
+    if (!hasSimFileIdentity(f)) {
+      incomplete = true;
+      continue;
+    }
+    const { simfileId, source, format } = f;
     results.push({ motorId: motor.motorId, samples: Array.isArray(samples) ? samples as TcSample[] : undefined,
-      simfileId: typeof simfileId === 'string' ? simfileId : undefined, source: typeof source === 'string' ? source : undefined,
-      format: typeof format === 'string' ? format : undefined, data: typeof data === 'string' ? data : undefined,
+      simfileId, source, format, data: typeof data === 'string' ? data : undefined,
       // Raw data that is present but not text cannot be inspected, so its supplied digests are not trusted.
       digests: data !== undefined && data !== null && typeof data !== 'string' ? undefined : digestList(digests) });
   }
-  if (Array.isArray(listed) && listed.length > 0 && results.length === 0) {
+  if (Array.isArray(listed) && listed.length > 0 && !hasRequestedFile) {
     throw new Error(`thrustcurve.org returned no files belonging to ${noteField(motor.designation)}. Try again, or import its .eng, .rse or .txt file.`);
   }
-  const evidence = [...snapshotEvidence, ...results];
+  const evidence = [...snapshotEvidence, ...results, ...(incomplete ? [{}] : [])];
   const read = chosen('download', results, evidence);
   if (!read) {
     // Report the actual problem; numeric curves can exceed the thrust
@@ -1742,6 +1758,10 @@ async function curveFilesFromNetwork(motor: TcMotor, ctx: {
       throw new Error(`thrustcurve.org returned a thrust curve for ${noteField(motor.designation)} that cannot be simulated: `
         + `${sampleListProblem(rejected.samples) ?? 'its samples are unusable'}. `
         + 'Pick another motor, or import its .eng, .rse or .txt file.');
+    }
+    if (hasRequestedFile) {
+      throw new Error(`thrustcurve.org returned a curve for ${noteField(motor.designation)} with missing or invalid file identity. `
+        + 'Try again, or import its .eng, .rse or .txt file.');
     }
     if (unusableSnapshot) throw unusableSnapshot;
     // Only an explicit empty list establishes absence.

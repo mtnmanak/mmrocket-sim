@@ -308,7 +308,7 @@ it('S7c-3 flies both host limits after a RockSim simulation re-pick', async () =
 }, 30_000);
 
 it('S7c-b8 discloses a dropped weighing on an inactive .ork configuration in the open receipt', async () => {
-  const loaded = importOrk(ork('<bodytube><length>0.3</length><radius>0.0125</radius><thickness>0.0005</thickness><motormount><motor configid="a"><designation>E15</designation>'
+  const loaded = importOrk(ork('<bodytube><length>0.3</length><radius>0.0125</radius><thickness>0.0005</thickness><motormount><motor configid="a"><designation>E15</designation><manufacturer>AeroTech</manufacturer>'
     + '<diameter>0.024</diameter><length>0.07</length><delay>4</delay></motor></motormount></bodytube>',
   '<motorconfiguration configid="a" default="true"><name>Flyable default</name></motorconfiguration>'
     + '<motorconfiguration configid="b"><name>Motorless preset</name></motorconfiguration>'
@@ -317,7 +317,7 @@ it('S7c-b8 discloses a dropped weighing on an inactive .ork configuration in the
   const resolved = await resolveImportMotors(loaded, async () => ({ motor: {
     label: 'E15', spec: { designation: 'E15', diameter: 0.024, length: 0.07, cgX: 0.035,
       times: [0, 1], thrusts: [0, 0], masses: [0.05, 0.03], ejectionDelay: 4 },
-    meta: { label: 'E15' }, ignition: { event: 'automatic', delay: 0 },
+    meta: { label: 'E15', manufacturer: 'AeroTech' }, ignition: { event: 'automatic', delay: 0 },
   }, note: '' }));
   const plan = planImport(loaded, resolved, { launch: DEFAULT_CONDITIONS, text: { mass: kg => `${kg} kg`, length: String } });
   expect(plan.snapshot.activeConfigId).toBe('a');

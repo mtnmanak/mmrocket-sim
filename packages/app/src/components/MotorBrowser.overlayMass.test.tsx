@@ -47,7 +47,7 @@ it.each(['overlay', 'shipped'])('loads network masses for a %s motor absent from
     liveCount: MOTOR_DB.length + 1, added: source === 'overlay' ? [motor] : [], changed: [], removed: [], rejected: [] };
   setCatalogueOverlay(source === 'overlay' ? overlay : null);
   if (source === 'shipped') expect(await knownNoPublishedCurve(motor.motorId)).toBe(true);
-  const fetcher = vi.fn(async () => new Response(JSON.stringify({ results: [{ motorId: motor.motorId, format: 'RASP',
+  const fetcher = vi.fn(async () => new Response(JSON.stringify({ results: [{ motorId: motor.motorId, format: 'RASP', source: 'cert',
     samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 40 }, { time: 2, thrust: 0 }],
     data: btoa('ClosureNew 29 100 P 0.05 0.1 Home\n0 0\n1 40\n2 0'),
   }] }), { headers: { 'Content-Type': 'application/json' } }));

@@ -163,7 +163,7 @@ it('a newer legacy check retries a shipped absent curve once per catalogue check
   // A legacy check can discover a curve only while it is newer than the bundle.
   db.setCatalogueOverlay({ baseGenerated: db.MOTOR_DB_DATE, fetchedAt: legacyDate(3),
     liveCount: 0, added: [], changed: [], removed: [], rejected: [] });
-  fetcher.mockImplementation(async () => response({ results: [{ motorId: noCurveMotor.motorId, samples }] }));
+  fetcher.mockImplementation(async () => response({ results: [{ motorId: noCurveMotor.motorId, format: 'RASP', source: 'cert', samples }] }));
   if (Date.parse(legacyDate(3)) > Date.parse(db.MOTOR_DB_DATE)) {
     expect((await tc.fetchMotorSpec(noCurveMotor, 5)).thrusts).toEqual([0, 12, 0]);
     expect(fetcher).toHaveBeenCalledTimes([1, 2, 3].filter(n => Date.parse(legacyDate(n)) > Date.parse(db.MOTOR_DB_DATE)).length);
@@ -201,7 +201,7 @@ it.each([-1, 0, 1])('legacy retries survive a bundle refreshed cutover %i days',
 });
 
 it('keeps an answer whose only requested file has one sample out of the absence cache', async () => {
-  const fetcher = vi.fn(async () => response({ results: [{ motorId: motor.motorId, samples: [{ time: 0.1, thrust: 5 }] }] }));
+  const fetcher = vi.fn(async () => response({ results: [{ motorId: motor.motorId, format: 'RASP', source: 'cert', samples: [{ time: 0.1, thrust: 5 }] }] }));
   vi.stubGlobal('fetch', fetcher);
   expect((await miss(tc.fetchMotorSpec(motor, 5))).message).toContain('cannot be simulated');
   expect(localStorage.getItem(KEY)).toBeNull();
@@ -211,7 +211,7 @@ it('keeps an answer whose only requested file has one sample out of the absence 
 
 it('S1c-7 does not treat a legacy negative cache entry as evidence of absence', async () => {
   localStorage.setItem('online-openrocket.no-curve.v1', JSON.stringify({ [motor.motorId]: db.MOTOR_DB_DATE }));
-  const fetcher = vi.fn(async () => response({ results: [{ motorId: motor.motorId, samples }] }));
+  const fetcher = vi.fn(async () => response({ results: [{ motorId: motor.motorId, format: 'RASP', source: 'cert', samples }] }));
   vi.stubGlobal('fetch', fetcher);
   await expect(tc.fetchMotorSpec(motor, 5)).resolves.toBeDefined();
   expect(fetcher).toHaveBeenCalledOnce();
@@ -221,7 +221,7 @@ it.each([
   '', '{', '[]', '{"new-motor":5}', '{"new-motor":"garbage"}', '{"new-motor":"2026-02-31"}', '{"new-motor":"2026-10-09","bad":false}',
 ])('drops a corrupt negative cache (%s) and still downloads', async (raw) => {
   localStorage.setItem(KEY, raw);
-  const fetcher = vi.fn(async () => response({ results: [{ motorId: motor.motorId, samples }] }));
+  const fetcher = vi.fn(async () => response({ results: [{ motorId: motor.motorId, format: 'RASP', source: 'cert', samples }] }));
   vi.stubGlobal('fetch', fetcher);
   await tc.fetchMotorSpec(motor, 5);
   expect(fetcher).toHaveBeenCalledOnce();
@@ -271,7 +271,7 @@ it('a bundled file that cannot be picked is not mistaken for an absent file', as
     curves: { [shipped.motorId]: [{ samples: [[0, 0]] }] },
   } }));
   const client = await import('./thrustcurve.js');
-  const fetcher = vi.fn(async () => response({ results: [{ motorId: shipped.motorId, samples }] }));
+  const fetcher = vi.fn(async () => response({ results: [{ motorId: shipped.motorId, format: 'RASP', source: 'cert', samples }] }));
   vi.stubGlobal('fetch', fetcher);
   expect((await client.fetchMotorSpec({ ...motor, motorId: shipped.motorId }, 5)).thrusts).toEqual([0, 12, 0]);
   expect(fetcher).toHaveBeenCalledOnce();
@@ -294,7 +294,7 @@ it('a partial bundle cannot establish that a shipped motor has no published curv
   vi.resetModules();
   vi.doMock('../data/motorCurves.json', () => ({ default: { ...original.default, complete: undefined } }));
   const client = await import('./thrustcurve.js');
-  const fetcher = vi.fn(async () => response({ results: [{ motorId: noCurveMotor.motorId, samples }] }));
+  const fetcher = vi.fn(async () => response({ results: [{ motorId: noCurveMotor.motorId, format: 'RASP', source: 'cert', samples }] }));
   vi.stubGlobal('fetch', fetcher);
   expect((await client.fetchMotorSpec(noCurveMotor, 5)).thrusts).toEqual([0, 12, 0]);
   expect(fetcher).toHaveBeenCalledOnce();
@@ -356,7 +356,7 @@ it('offline TypeError leaves requests available after reconnecting', async () =>
   expect(() => traffic.assertThrustcurveAvailable()).not.toThrow();
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
   window.dispatchEvent(new Event('online'));
-  const good = vi.fn(async () => response({ results: [{ motorId: motor.motorId, samples }] }));
+  const good = vi.fn(async () => response({ results: [{ motorId: motor.motorId, format: 'RASP', source: 'cert', samples }] }));
   vi.stubGlobal('fetch', good);
   await tc.fetchMotorSpec(motor, 5);
   expect(good).toHaveBeenCalledOnce();
@@ -367,7 +367,7 @@ it('reconnecting closes an already open breaker', async () => {
   await miss(tc.fetchMotorSpec(motor, 5));
   expect(() => traffic.assertThrustcurveAvailable()).toThrow();
   window.dispatchEvent(new Event('online'));
-  const good = vi.fn(async () => response({ results: [{ motorId: motor.motorId, samples }] }));
+  const good = vi.fn(async () => response({ results: [{ motorId: motor.motorId, format: 'RASP', source: 'cert', samples }] }));
   vi.stubGlobal('fetch', good);
   await tc.fetchMotorSpec(motor, 5);
   expect(good).toHaveBeenCalledOnce();
@@ -484,7 +484,7 @@ it.each([
   await expect(tc.fetchMotorSpec(motor, 5)).rejects.toThrow(/about 1 minute\./);
   expect(fetcher).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(1);
-  fetcher.mockImplementation(async () => response({ results: [{ motorId: motor.motorId, samples }] }));
+  fetcher.mockImplementation(async () => response({ results: [{ motorId: motor.motorId, format: 'RASP', source: 'cert', samples }] }));
   await tc.fetchMotorSpec(motor, 5);
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(() => traffic.assertThrustcurveAvailable()).not.toThrow();
@@ -530,7 +530,7 @@ it.each(['download', 'catalogue'] as const)('%s Stop leaves the breaker closed',
   expect(fetcher).toHaveBeenCalledOnce();
   ctrl.abort();
   expect((await p).name).toBe('AbortError');
-  fetcher.mockImplementation(async () => response({ results: [{ motorId: motor.motorId, samples }] }));
+  fetcher.mockImplementation(async () => response({ results: [{ motorId: motor.motorId, format: 'RASP', source: 'cert', samples }] }));
   await tc.fetchMotorSpec(motor, 5);
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
@@ -540,7 +540,7 @@ it('a catalogue 503 leaves thrustcurve.org\'s back-off empty and its downloads o
   const first = await miss(catalogue.checkForCatalogueUpdates({ force: true, fetchImpl: curated }));
   expect(first.message).toBe('catalogue.mountainmanrockets.com answered HTTP 503.');
   expect(traffic.thrustcurveBackoffMessage()).toBe('');
-  const download = vi.fn(async () => response({ results: [{ motorId: motor.motorId, samples }] }));
+  const download = vi.fn(async () => response({ results: [{ motorId: motor.motorId, format: 'RASP', source: 'cert', samples }] }));
   vi.stubGlobal('fetch', download);
   await tc.fetchMotorSpec(motor, 5);
   expect(download).toHaveBeenCalledOnce();

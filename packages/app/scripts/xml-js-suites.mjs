@@ -241,6 +241,7 @@ export const XML_JS_SUITES = [
 
 /** Files that call an importer but are NOT run twice, each with the reason. */
 export const XML_JS_EXCLUDED = {
+  'src/App.catalogueCheck.test.tsx': 'mocks the Open reader to let two designs reuse a mount ID when checking notice retirement.',
   'src/services/headless.node.test.ts': 'installs the JS parser explicitly to test the public headless path in plain Node without browser globals',
   'src/services/simulateFile.series.test.ts': 'installs the JS parser explicitly in plain Node to test the public headless series options',
   'src/services/uiBounds.tester.test.ts': 'optionally measures numeric bounds in local tester files; the headless '

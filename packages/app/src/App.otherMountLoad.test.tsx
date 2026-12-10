@@ -22,6 +22,7 @@ import type { OrkMotorRef } from './services/orkFile.js';
 import type { Notice } from './components/NoticeBar.js';
 import { reconcileIncludedMotor } from './services/statedLaunchWeight.js';
 import { captureStageMass } from './services/stageMassOverrides.js';
+import { publishCatalogueCheckResult } from './services/catalogueAutoCheck.js';
 
 const held = vi.hoisted(() => ({ picks: new Map<string, ComponentProps<typeof MotorPicker>>(), history: null as TreeHistory | null,
   notices: [] as Notice[] }));
@@ -189,6 +190,71 @@ it('126 offers the other three mounts after a pick, loads once and undoes only t
   await click('Undo'); act(flush);
   expect(Object.keys(stored().mountMotors!)).toEqual(['1']);
   expect(stored().mountMotors!['1']!.spec).toEqual(picked.spec);
+});
+
+async function announceImpulseCorrection(row = db) {
+  const changed = { ...row, totImpulseNs: row.totImpulseNs + 0.5 };
+  await act(async () => publishCatalogueCheckResult({ baseGenerated: motorDb.MOTOR_DB_DATE,
+    fetchedAt: new Date().toISOString(), liveCount: motorDb.MOTOR_DB.length, added: [], removed: [], rejected: [],
+    changed: [{ motorId: row.motorId, before: row, after: changed, fields: ['totImpulseNs'] }],
+  }));
+}
+const catalogueNotice = () => held.notices.find(n => n.id === 'catalogue-changed-motor')?.text;
+const repickCatalogueMotor = 'pick the motor again to fly the new figures';
+const fixedDelayMotor = () => record({ spec: { ...catalogueMotor.spec, ejectionDelay: 5 },
+  meta: { ...catalogueMotor.meta, autoDelay: false } });
+
+it('keeps a metadata-only notice on the other mount until Load into 1 mount refreshes it', async () => {
+  const old = fixedDelayMotor();
+  await open(tree([mount('1'), mount('2')]), { '1': old, '2': old });
+  await announceImpulseCorrection();
+  expect(catalogueNotice()).toContain(repickCatalogueMotor);
+  picked = { ...old, spec: { ...old.spec, ejectionDelay: Infinity } };
+  await pick();
+  expect(stored().mountMotors!['1']!.spec).toEqual(picked.spec);
+  expect(stored().mountMotors!['2']!.spec).toEqual(old.spec);
+  expect.soft(catalogueNotice() ?? '', 'the untouched mount still needs a refresh').toContain(repickCatalogueMotor);
+  await click('Load into 1 mount'); act(flush);
+  expect(stored().mountMotors!['2']!.spec).toEqual(picked.spec);
+  expect(catalogueNotice()).toBeUndefined();
+  await click('Undo'); act(flush);
+  expect(stored().mountMotors!['2']!.spec).toEqual(old.spec);
+  expect(catalogueNotice()).toContain(repickCatalogueMotor);
+});
+
+it('keeps the target pending if a catalogue check makes the offered motor stale before loading it', async () => {
+  const old = fixedDelayMotor();
+  await open(tree([mount('1'), mount('2')]), { '1': old });
+  picked = { ...old, spec: { ...old.spec, ejectionDelay: Infinity } };
+  await pick();
+  await announceImpulseCorrection();
+  await click('Load into 1 mount'); act(flush);
+  expect(stored().mountMotors!['2']!.spec).toEqual(picked.spec);
+  picked = old;
+  await pick();
+  expect(catalogueNotice() ?? '').toContain(repickCatalogueMotor);
+});
+
+it('bulk Undo restores the target notice and keeps an intervening notice for another motor', async () => {
+  const old = fixedDelayMotor();
+  const otherRow = { ...db, motorId: 'unrelated-motor', designation: 'C6' };
+  const other = record({ label: 'C6-5', meta: { ...old.meta, motorId: otherRow.motorId },
+    spec: { ...old.spec, designation: otherRow.designation, diameter: 0.018 } });
+  await open(tree([mount('1'), mount('2'), mount('3', 0.018)]), { '1': old, '2': old, '3': other });
+  await announceImpulseCorrection();
+  picked = { ...old, spec: { ...old.spec, ejectionDelay: Infinity } };
+  await pick();
+  await click('Load into 1 mount');
+  expect(catalogueNotice()).toBeUndefined();
+  await announceImpulseCorrection(otherRow);
+  const unrelated = `${otherRow.manufacturerAbbrev} ${otherRow.designation} (totImpulseNs)`;
+  const target = `${db.manufacturerAbbrev} ${db.designation} (totImpulseNs)`;
+  expect(catalogueNotice()).toContain(unrelated);
+  expect(catalogueNotice()).not.toContain(target);
+  await click('Undo'); act(flush);
+  expect(stored().mountMotors!['2']!.spec).toEqual(old.spec);
+  expect.soft(catalogueNotice()).toContain(target);
+  expect(catalogueNotice()).toContain(unrelated);
 });
 
 it('S2-10 updates the offer and undo receipt after a duplicate on another stage is renamed', async () => {
