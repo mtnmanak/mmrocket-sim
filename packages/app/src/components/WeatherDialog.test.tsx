@@ -896,6 +896,24 @@ describe('the weather dialog', () => {
     expect(links()).toContain('https://www.geonames.org/');
   });
 
+  it('W4-r42(d) drops the GeoNames credit when typed coordinates replace a searched town', async () => {
+    render();
+    const links = () => [...host.querySelectorAll('.weather-credit a')].map((a) => a.getAttribute('href'));
+    typeInto(q('input[aria-label="Place"]'), 'Gerlach, NV');
+    choose(q('.weather-country select'), 'US');
+    await click(button('Search'));
+    expect(links()).toContain('https://www.geonames.org/');
+    typeInto(q('input[aria-label="Place"]'), '40.87, -119.06');
+    await click(button('Search'));
+    expect(links()).toEqual(['https://open-meteo.com/', 'https://creativecommons.org/licenses/by/4.0/']);
+  });
+
+  it('W4-r42(d) keeps the weather credit when a saved place has no label to credit to GeoNames', () => {
+    render({ initialPlace: { method: 'search', label: '', latitudeDeg: 40.87, longitudeDeg: -119.06 } });
+    const links = [...host.querySelectorAll('.weather-credit a')].map(a => a.getAttribute('href'));
+    expect(links).toEqual(['https://open-meteo.com/', 'https://creativecommons.org/licenses/by/4.0/']);
+  });
+
   it('refuses a postal code with no country before asking anyone', async () => {
     render();
     typeInto(q('input[aria-label="Place"]'), '10115');

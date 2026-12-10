@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import type { RocketTree } from '@online-openrocket/engine';
 import { runConfigurationLabel, runConfigurationHeading, runOverrideText, runStatus } from './runConfiguration.js';
-import type { SimRun, DesignMatchKey } from './simReport.js';
+import { designMatchKeyOf, type SimRun, type DesignMatchKey } from './simReport.js';
+import { testMotor, testResolution } from './autoDelay.testSupport.js';
+import type { MountMotor } from '../model/design.js';
+import { DEFAULT_CONDITIONS } from './launchConditions.js';
 
 const records: NonNullable<SimRun['flightOverrides']> = [{ family: 'recovery', kind: 'parachute', partName: 'Main',
   flies: { deployEvent: 'altitude', deployAltitude: 91.44, deployDelay: 0 },
@@ -94,5 +98,31 @@ describe('RES-1 frozen run configuration', () => {
     const status = runStatus({ designKey: 'previous' } as SimRun, key);
     expect(status.label).toBe('Changed');
     expect(status.title).toContain('the design');
+  });
+
+  it.each([
+    { clustered: false, event: 'never' }, { clustered: true, event: 'never' }, { clustered: false, event: 'burnout' },
+  ] as const)('W4-r42(c) keeps a v0.217 result current with an unlit $event mount (clustered: $clustered)', ({ clustered, event }) => {
+    const firingIds = clustered ? ['a'] : ['a', 'b'];
+    const assigned: [string, MountMotor][] = firingIds.map(id => [id, testMotor(false, 3)]);
+    assigned.push(['c', { ...testMotor(false, 3), ignition: { event, delay: 0 } }]);
+    const tree: RocketTree = { components: [{ type: 'stage', id: 'stage', children: assigned.map(([id]) => ({
+      type: 'innertube', id, motorMount: true, ...(id === 'a' && clustered ? { cluster: 'double' } : {}),
+    })) }] };
+    const key = designMatchKeyOf({ physicsKey: 'design', tree, assigned, hardwareDeltaKg: 0, launch: DEFAULT_CONDITIONS,
+      aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false, hasNozzle: false,
+      physicsRevisions: ['motor-recovery-order-v7a'] });
+    const delayResolution = testResolution(assigned, assigned.map(() => 3));
+    const firing = firingIds.map((mountId, i) => ({ mountName: 'Mount', motor: 'Test', mountId,
+      role: i === 0 ? 'candidate' as const : 'kept' as const, count: clustered ? 2 : 1 }));
+    const third = { mountName: 'Mount', motor: 'Test', mountId: 'c', role: 'kept' as const, count: 1 };
+    const run = { designKey: key.designKey, motorSetKey: key.motorSetKey, conditionsKey: key.conditionsKey,
+      physicsRevision: 'geopotential-isa-v7', motorCount: 3, aeroModel: 'classic', rogersKbf: false,
+      delayResolution, batchMounts: [...firing, { ...third, ignition: 'never' }],
+    } as SimRun;
+    expect.soft(runStatus(run, key).label).toBe('Current');
+    expect(runStatus(run, { ...key, conditionsKey: 'changed-launch' }).label).toBe('Changed');
+    expect(runStatus({ ...run, batchMounts: firing }, key).label).toBe('Changed');
+    expect(runStatus({ ...run, batchMounts: [...firing, third] }, key).label).toBe('Changed');
   });
 });

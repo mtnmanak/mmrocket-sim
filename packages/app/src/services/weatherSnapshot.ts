@@ -1,7 +1,7 @@
 import { DEFAULT_CONDITIONS, validStoredLaunchNumber, type LaunchConditions } from './launchConditions.js';
 import { padAir } from './atmosphere.js';
-import type { Endpoint, PlaceMethod } from './openMeteo.js';
-import { editProfileSurface, reconcileProfileSurface, validWindLevels, validWindProfileSource, type WindProfileConditions } from './windProfile.js';
+import { parseCoordinates, type Endpoint, type PlaceMethod } from './openMeteo.js';
+import { editProfileSurface, reconcileProfileSurface, validWindLevels, validWindProfileSource, type WindProfileConditions, type WindProfileSource } from './windProfile.js';
 
 /**
  * WHERE THE LAUNCH CONDITIONS' WEATHER CAME FROM (weather build, step 3).
@@ -253,27 +253,52 @@ export function weatherReceiptOrigins(launch: LaunchConditions, snap: WeatherSna
   ]);
   const currentKey = sourceKey(snap);
   const origins = new Set([temperature, pressure].filter(source => source !== undefined).map(sourceKey));
-  if (!origins.size || (origins.size === 1 && origins.has(currentKey))) return null;
+  const profile = launch.windLevels?.length ? launch.windProfileSource : undefined;
+  const appliedProfile = snap.applied.windProfileSource;
+  // A surface edit can rescale the levels without changing their source.
+  const sameProfileSource = profile?.kind === 'open-meteo' && appliedProfile?.kind === 'open-meteo'
+    && profile.place === appliedProfile.place && profile.validUnix === appliedProfile.validUnix
+    && profile.method === appliedProfile.method && profile.surfaceFromDeg === appliedProfile.surfaceFromDeg
+    && (profile.retrievedAt === undefined || profile.retrievedAt === appliedProfile.retrievedAt);
+  // The receipt that applied the profile may have been replaced or consumed by Undo.
+  const profileSharesAirSource = profile?.kind === 'open-meteo' && [temperature, pressure].some(source =>
+    source?.endpoint === 'forecast' && profile.place === source.place.label && profile.validUnix === source.validUnix
+    && (profile.retrievedAt === undefined || profile.retrievedAt === source.retrievedAt)
+    && (profile.method === undefined || profile.method === source.place.method)
+    && profile.surfaceFromDeg === source.fetched.windFromDeg);
+  const aloft = sameProfileSource || profileSharesAirSource ? undefined : profile;
+  if (!aloft && (!origins.size || (origins.size === 1 && origins.has(currentKey)))) return null;
   const estimatedSigma = sigmaEstimateForWeather(snap);
   const suppliesOtherFields = APPLY_KEYS.some(key => key !== 'temperatureC' && key !== 'pressureHPa'
     && snap.applied[key] !== undefined && sameValue(launch[key], snap.applied[key]))
-    || (snap.applied.windLevels?.length && JSON.stringify(launch.windLevels) === JSON.stringify(snap.applied.windLevels))
+    || sameProfileSource
+    || (!profile && snap.applied.windLevels?.length && JSON.stringify(launch.windLevels) === JSON.stringify(snap.applied.windLevels))
     || (estimatedSigma !== undefined && sameValue(launch.windStdDev, estimatedSigma));
   const other = suppliesOtherFields && !origins.has(currentKey) ? snap : undefined;
   if (other) origins.add(currentKey);
-  return { temperature, pressure, other, mixed: origins.size > 1 };
+  return { temperature, pressure, other, aloft, mixed: origins.size + (aloft ? 1 : 0) > 1 };
 }
 
 /** A dialog can reuse a place and hour when the receipt points to one fetch. */
 export function weatherDialogSource(launch: LaunchConditions, snap: WeatherSnapshot) {
   const origins = weatherReceiptOrigins(launch, snap);
-  return origins?.mixed ? null : origins?.temperature ?? origins?.pressure ?? snap;
+  return origins?.mixed || origins?.aloft ? null : origins?.temperature ?? origins?.pressure ?? snap;
+}
+
+export function weatherPlaceUsesGeoNames(place: { label?: unknown; method?: unknown } | null | undefined): boolean {
+  return place?.method === 'search' && typeof place.label === 'string' && !!place.label.trim();
+}
+
+/** v0.144 profiles did not record the selection method. */
+export function windProfileUsesGeoNames(source: WindProfileSource | undefined): boolean {
+  return source?.kind === 'open-meteo' && typeof source.place === 'string' && !!source.place.trim()
+    && (source.method === undefined ? parseCoordinates(source.place)?.ok !== true : source.method === 'search');
 }
 
 /** A bundle carries the current receipt and both sets of earlier readings. */
 export function weatherUsesGeoNames(snap: WeatherSnapshot): boolean {
-  return snap.place.method === 'search' || AIR_KEYS.some(key =>
-    snap.retainedAir?.[key]?.source?.place?.method === 'search' || snap.beforeAir?.[key]?.source?.place?.method === 'search');
+  return weatherPlaceUsesGeoNames(snap.place) || AIR_KEYS.some(key =>
+    weatherPlaceUsesGeoNames(snap.retainedAir?.[key]?.source?.place) || weatherPlaceUsesGeoNames(snap.beforeAir?.[key]?.source?.place));
 }
 
 export function carryWeatherProvenance(prev: WeatherSnapshot | null, next: WeatherSnapshot,

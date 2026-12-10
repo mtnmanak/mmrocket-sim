@@ -16,7 +16,7 @@ import {
   applicable, buildProposal, defaultAltitudeChoice, densityAfter, patchOf, snapshotOf,
   type AltitudeChoice, type ProposalRow, type RowRefusal,
 } from '../services/weatherProposal.js';
-import type { WeatherPatch, WeatherSnapshot } from '../services/weatherSnapshot.js';
+import { weatherPlaceUsesGeoNames, type WeatherPatch, type WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { densityAltitudeM, padAir } from '../services/atmosphere.js';
 import { sigmaFromGust } from '../services/gustSigma.js';
 import { useDialog } from './useDialog.js';
@@ -203,7 +203,6 @@ export function WeatherDialog({
   const [query, setQuery] = useState(memory.lastQuery ?? '');
   const [country, setCountry] = useState(memory.country ?? browserCountry());
   const [places, setPlaces] = useState<GeoPlace[] | null>(null);
-  const [searched, setSearched] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [locateNote, setLocateNote] = useState<string | null>(null);
   const [locatedHere, setLocatedHere] = useState(false);
@@ -292,7 +291,6 @@ export function WeatherDialog({
       if (out.kind === 'place') choosePlace(out.place);
       else if (out.kind === 'none') setNote(out.message);
       else {
-        setSearched(true);
         if (out.places.length === 1) choosePlace(placeFromGeo(out.places[0]!));
         else setPlaces(out.places);
       }
@@ -689,7 +687,7 @@ export function WeatherDialog({
         </div>
 
         <p className="weather-credit">
-          <WeatherCredit geoNames={searched || place?.method === 'search'} />
+          <WeatherCredit geoNames={!!places?.length || weatherPlaceUsesGeoNames(place)} />
         </p>
       </div>
     </div>

@@ -8,7 +8,7 @@ import { noteField } from '../services/noteField.js';
 import type { LaunchConditions } from './LaunchPanel.js';
 import { formatDay, formatValidTime } from '../services/openMeteo.js';
 import {
-  fieldProvenance, staleness, weatherReceiptOrigins, type ApplyKey, type WeatherSnapshot,
+  fieldProvenance, staleness, weatherDialogSource, weatherPlaceUsesGeoNames, weatherReceiptOrigins, windProfileUsesGeoNames, type ApplyKey, type WeatherSnapshot,
 } from '../services/weatherSnapshot.js';
 import { WEATHER_OFFLINE_TITLE } from './WeatherButton.js';
 import { WeatherCredit } from './WeatherCredit.js';
@@ -19,17 +19,23 @@ export function separateWeatherReceipt(launch: LaunchConditions, weather: Weathe
   if (!sources) return null;
   const describe = (source: NonNullable<typeof sources.temperature>) => {
     const place = noteField(weatherPlaceLabel(source.place));
-    return `${place} (${formatValidTime(source.validUnix, source.timezone, showsYear(source.endpoint))})`;
+    const archive = source.endpoint === 'archive' ? 'ERA5 reanalysis · ' : '';
+    return `${place} (${archive}${formatValidTime(source.validUnix, source.timezone, showsYear(source.endpoint))})`;
   };
+  const aloft = sources.aloft;
+  const aloftText = aloft?.kind === 'open-meteo'
+    ? `Winds aloft from ${noteField(aloft.place) || 'Open-Meteo'} (${formatValidTime(aloft.validUnix, 'UTC', true)}).`
+    : aloft && 'Winds aloft from the imported design.';
   return {
-    mixed: sources.mixed,
     text: [
       sources.mixed && 'Mixed weather sources.',
       sources.temperature && `Temperature from ${describe(sources.temperature)}.`,
       sources.pressure && `Station pressure from ${describe(sources.pressure)}.`,
       sources.other && `Other settings from ${describe(sources.other)}.`,
+      aloftText,
     ].filter(Boolean).join(' '),
-    geoNames: [sources.temperature, sources.pressure, sources.other].some(source => source?.place.method === 'search'),
+    geoNames: [sources.temperature, sources.pressure, sources.other].some(source => weatherPlaceUsesGeoNames(source?.place))
+      || windProfileUsesGeoNames(aloft),
   };
 }
 
@@ -75,7 +81,7 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
       <span role="status" data-weather="status">
         {separate ? separate.text : weather && <>
           {sourceHeading(weather.endpoint)}{' '}
-          <strong>{weatherPlaceLabel(weather.place)}</strong> · {formatValidTime(weather.validUnix, weather.timezone, year)} · fetched {fetchedText}
+          <strong>{noteField(weatherPlaceLabel(weather.place))}</strong> · {formatValidTime(weather.validUnix, weather.timezone, year)} · fetched {fetchedText}
         </>}
       </span>
       {weather && <>
@@ -91,7 +97,7 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
         <button type="button" className="file-btn file-btn-ghost" onClick={e => editWeather(e.currentTarget, onDismiss)}
           title="Keep every value, an estimated Wind gusts σ included, and stop showing where they came from">Dismiss</button>
         {' — '}
-        <WeatherCredit geoNames={separate?.geoNames ?? (weather.place.method === 'search')} />
+        <WeatherCredit geoNames={separate?.geoNames ?? weatherPlaceUsesGeoNames(weather.place)} />
       </>}
       <div className={stale ? 'weather-stale' : undefined} data-weather={stale ? 'stale' : undefined} data-weather-slot="stale">
         <span role="status">{stale && weather && <>
@@ -99,9 +105,9 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
           now {alt(stale.nowAltitudeM)}.</> : <>These came from the {sourceWord(weather.endpoint)} for {alt(stale.forAltitudeM)}; Site altitude is
           now {alt(stale.nowAltitudeM)}.</>}
         </>}</span>
-        {stale && <>
+        {stale && weather && <>
           {' '}
-          {separate?.mixed ? <>Use Get weather to choose the place and time.</> : onFetchAgain && (
+          {weatherDialogSource(launch, weather) === null ? <>Use Get weather to choose the place and time.</> : onFetchAgain && (
             <button type="button" className="file-btn" onClick={onFetchAgain} disabled={!online}
               title={online ? undefined : WEATHER_OFFLINE_TITLE}>Fetch again</button>
           )}

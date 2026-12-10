@@ -3,24 +3,13 @@ import type { LaunchConditions } from './LaunchPanel.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { fmtAltitude, fmtSi } from '../prefs/units.js';
 import { UnitChip } from './UnitChip.js';
-import { compassPoint, formatValidTime, parseCoordinates } from '../services/openMeteo.js';
+import { compassPoint, formatValidTime } from '../services/openMeteo.js';
+import { noteField } from '../services/noteField.js';
+import { windProfileUsesGeoNames } from '../services/weatherSnapshot.js';
 import {
-  windProfileSummary, type RelativeWindLevel, type WindProfileConditions, type WindProfileSource,
+  windProfileSummary, type RelativeWindLevel, type WindProfileConditions,
 } from '../services/windProfile.js';
 import { WeatherCredit } from './WeatherCredit.js';
-
-/**
- * Whether a fetched profile's place name is GeoNames data — a place a search
- * found. A profile saved by v0.144 did not record how its place was chosen, so
- * then the label decides: the app names a pasted or device position by its
- * coordinates, and a search result by name, region and country, which never
- * reads as coordinates. Anything that is not plainly coordinates gets the
- * credit — one link too many costs nothing; one too few breaches the licence.
- */
-function placeFromSearch(source: Extract<WindProfileSource, { kind: 'open-meteo' }>): boolean {
-  if (source.method !== undefined) return source.method === 'search';
-  return parseCoordinates(source.place)?.ok !== true;
-}
 
 export function WindProfileTable({ levels, surfaceFromDeg }: {
   levels: readonly RelativeWindLevel[]; surfaceFromDeg?: number;
@@ -62,8 +51,8 @@ export function WindProfile({ value, onChange }: { value: LaunchConditions; onCh
     <details><summary>View winds aloft</summary>
       <WindProfileTable levels={levels} surfaceFromDeg={source?.kind === 'open-meteo' ? source.surfaceFromDeg : undefined} />
       {source?.kind === 'open-meteo' && <p className="weather-small">
-        {source.place} · {formatValidTime(source.validUnix, 'UTC', true)} ·{' '}
-        <WeatherCredit geoNames={placeFromSearch(source)} />
+        {noteField(source.place)} · {formatValidTime(source.validUnix, 'UTC', true)} ·{' '}
+        <WeatherCredit geoNames={windProfileUsesGeoNames(source)} />
       </p>}
     </details>
     <p className="weather-small">Wind avg is the surface wind and scales the profile’s speeds. Wind gusts σ scales the level settings. If levels straddle the pad, the field shows their settings blended by height. The flight blends the wind vectors, including their directions.</p>

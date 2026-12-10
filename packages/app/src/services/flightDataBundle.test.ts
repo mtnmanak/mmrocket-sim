@@ -60,6 +60,13 @@ describe('flight-data bundle', () => {
     const privateFiles = filesOf({ ...bundle, includeCoordinates: false });
     expect(JSON.parse(strFromU8(privateFiles['manifest.json']!)).weatherCredit).not.toHaveProperty('places');
     expect(strFromU8(privateFiles['launch-and-weather.json']!)).not.toContain('Earlier town');
+    // The saved run retains its raw export context after validation. A method
+    // alone cannot establish that it contains any GeoNames place label.
+    const unlabelled = JSON.parse(JSON.stringify(bundle));
+    unlabelled.run.exportContext.weather[field].temperatureC.source.place = { method: 'search' };
+    expect(JSON.parse(strFromU8(filesOf(unlabelled)['manifest.json']!)).weatherCredit).not.toHaveProperty('places');
+    unlabelled.run.exportContext.weather[field].temperatureC.source.place.label = ' \t ';
+    expect(JSON.parse(strFromU8(filesOf(unlabelled)['manifest.json']!)).weatherCredit).not.toHaveProperty('places');
 
     const host = document.createElement('div');
     document.body.appendChild(host);

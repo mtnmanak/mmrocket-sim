@@ -263,6 +263,7 @@ describe('weather wind profile', () => {
     for (const method of ['gps', '', 1, null]) {
       expect(validWindProfileSource({ ...profile.windProfileSource, method }), String(method)).toBe(false);
     }
+    expect(validWindProfileSource({ ...profile.windProfileSource, retrievedAt: 1 })).toBe(false);
     for (const v of [null, {}, { kind: 'x' }, { ...profile.windProfileSource, kind: 'unknown' }, { kind: 'open-meteo', place: 1, validUnix: 1, surfaceFromDeg: 0 },
       { ...profile.windProfileSource, validUnix: NaN }, { ...profile.windProfileSource, surfaceFromDeg: Infinity }]) expect(validWindProfileSource(v)).toBe(false);
   });
@@ -603,11 +604,12 @@ describe('profile persistence', () => {
     }
   });
 
-  it('round trips how the place was chosen, and still reads a v0.144 file that never said', async () => {
+  it('round trips how the place was chosen and when the forecast was fetched, and still reads a v0.144 file', async () => {
     // `profile` itself is the v0.144 shape (no method); the round trip above
     // already proves such a file still opens with its source intact.
     const searched: LaunchConditions = {
-      ...profile, windProfileSource: { kind: 'open-meteo', place: 'Gerlach, Nevada, US', validUnix: 1, surfaceFromDeg: 350, method: 'search' },
+      ...profile, windProfileSource: { kind: 'open-meteo', place: 'Gerlach, Nevada, US', validUnix: 1, surfaceFromDeg: 350,
+        method: 'search', retrievedAt: '2026-09-22T18:00:00.000Z' },
     };
     const written = exportOrk({ tree, name: tree.name, launch: searched });
     for (const input of [written, await decodeShareFragment(await encodeShareFragment(written))]) {

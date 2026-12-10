@@ -19,6 +19,8 @@ export type WindProfileSource =
      * on a profile saved by v0.144, which did not record it.
      */
     method?: PlaceMethod;
+    /** When the forecast was fetched (ISO 8601). Older profiles omit it. */
+    retrievedAt?: string;
   }
   | { kind: 'ork' };
 
@@ -169,6 +171,7 @@ export function validWindProfileSource(x: unknown): x is WindProfileSource {
   const s = x as WindProfileSource;
   return s.kind === 'ork' || (s.kind === 'open-meteo' && typeof s.place === 'string'
     && Number.isFinite(s.validUnix) && Number.isFinite(s.surfaceFromDeg)
+    && (s.retrievedAt === undefined || typeof s.retrievedAt === 'string')
     && (s.method === undefined || (typeof s.method === 'string' && Object.hasOwn(PLACE_METHODS, s.method))));
 }
 

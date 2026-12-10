@@ -9,7 +9,7 @@ import { groundWindAdvice } from '../services/flightAdvisories.js';
 import { windProfileSummary } from '../services/windProfile.js';
 import type { EngineWarning, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { formatWarning } from '../services/simWarnings.js';
-import { noteText } from '../services/noteField.js';
+import { noteField, noteText } from '../services/noteField.js';
 import { Note } from './Note.js';
 import { ThrustBalanceNotes } from './ThrustBalanceNotes.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
@@ -21,7 +21,7 @@ import { recoveryMassTitle, type RecoveryMass } from '../services/recoveryMass.j
 import {
   formatRunWhenProse, formatStability, hasAerodynamicForce, hasLoadedCg, describeRunChanges, shownStability, type SimRun,
 } from '../services/simReport.js';
-import { staleness, type WeatherSnapshot } from '../services/weatherSnapshot.js';
+import { staleness, weatherPlaceUsesGeoNames, type WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { separateWeatherReceipt } from './WeatherStrip.js';
 import { Icon } from './Icon.js';
 import {
@@ -284,8 +284,8 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
               {onGetWeather && <WeatherButton onClick={onGetWeather} />}
               {weather && (
                 <span>
-                  {separateWeather?.text ?? `Weather for ${weatherPlaceLabel(weather.place)}`} —{' '}
-                  <WeatherCredit geoNames={separateWeather?.geoNames ?? (weather.place.method === 'search')} />
+                  {separateWeather?.text ?? `${weather.endpoint === 'archive' ? 'ERA5 reanalysis' : 'Weather'} for ${noteField(weatherPlaceLabel(weather.place))}`} —{' '}
+                  <WeatherCredit geoNames={separateWeather?.geoNames ?? weatherPlaceUsesGeoNames(weather.place)} />
                 </span>
               )}
               {/* The status region stays mounted so the caution is announced when it appears. */}

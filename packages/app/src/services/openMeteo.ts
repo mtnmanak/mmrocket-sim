@@ -557,10 +557,13 @@ export function parseCoordinates(text: string): ParsedCoordinates | null {
   // a town name, which answered "Nothing found. Put a comma between town and
   // state" (review of 2026-09-23).
   if (isLink(t)) {
-    const u = decodeMapText(t);
-    const place = /^(?:https?:\/\/)?(?:[\w-]+\.)?google\.(?:com|[a-z]{2}|(?:com|co)\.[a-z]{2})\/maps\/place\/([^/?#]*)/i.exec(t);
+    const link = t.split('#', 1)[0]!;
+    const queryAt = link.indexOf('?');
+    const address = queryAt === -1 ? link : link.slice(0, queryAt);
+    const query = queryAt === -1 ? '' : link.slice(queryAt + 1);
+    const place = /^(?:https?:\/\/)?(?:[\w-]+\.)?google\.(?:com|[a-z]{2}|(?:com|co)\.[a-z]{2})\/maps\/place\/([^/]*)/i.exec(address);
     if (place) {
-      const path = t.slice(place[0].length).split(/[?#]/, 1)[0]!;
+      const path = address.slice(place[0].length);
       const data = /\/data=([^/]*)/i.exec(path);
       const pin = data && /!3d([+-]?\d+(?:\.\d+)?)!4d([+-]?\d+(?:\.\d+)?)(?=!|$)/.exec(decodeMapText(data[1]!));
       if (pin) return checked(Number(pin[1]), Number(pin[2]));
@@ -568,13 +571,16 @@ export function parseCoordinates(text: string): ParsedCoordinates | null {
       const namedPin = coordinateShape(label) ? parseCoordinates(label) : null;
       if (namedPin) return namedPin;
     }
-    const query = t.split('#', 1)[0]!;
-    for (const [, value] of query.matchAll(/[?&](?:q|query|ll|daddr|destination)=([^&#]*)/gi)) {
+    for (const [, value] of query.matchAll(/(?:^|&)(?:q|query|ll|daddr|destination)=([^&]*)/gi)) {
       const q = /^\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)(?:\s*\([^()]*\))?(?=\s*(?:\/|$))/.exec(mapValue(value!));
       if (q) return checked(Number(q[1]), Number(q[2]));
     }
-    const centre = /[?&]center=([^&#]*)/i.exec(query);
-    const viewport = /@([+-]?\d+(?:\.\d+)?),\s*([+-]?\d+(?:\.\d+)?)(?=\s*(?:[,?&#/]|$))/.exec(u)
+    const centre = /(?:^|&)center=([^&]*)/i.exec(query);
+    const path = address.replace(/^(?:https?:\/\/)?[^/]+/i, '');
+    // Encoded search text cannot introduce a viewport marker or delimiters.
+    const viewport = path.split('/')
+      .map(segment => /^@([+-]?\d+(?:\.\d+)?),\s*([+-]?\d+(?:\.\d+)?)(?=\s*(?:,|$))/.exec(segment))
+      .find(match => match !== null)
       ?? (centre && /^\s*([+-]?\d+(?:\.\d+)?),\s*([+-]?\d+(?:\.\d+)?)(?=\s*(?:[,/]|$))/.exec(mapValue(centre[1]!)));
     if (viewport) return place
       ? { ok: false, error: 'This place link only gives the map centre. Copy the selected pin’s coordinates and paste them here.' }
@@ -774,14 +780,32 @@ function coordinateShape(text: string): 'pair' | 'prefix' | null {
 
 /** A house number and compass abbreviation followed by a street name or number. */
 function isCompassStreetAddress(text: string): boolean {
-  const prefix = /^\d+(?:-\d+)?\s+(?:[NS]\.?[EW]|[NSEW])\.?\s+/i.exec(text);
+  const prefix = /^\d+(?:-\d+)?\s+([NS]\.?[EW]|[NSEW])\.?\s+/i.exec(text);
   if (!prefix) return false;
   const street = text.slice(prefix[0].length);
-  return /^\p{L}{2,}(?![\p{L}\p{N}])/u.test(street)
+  // A dotted latitude followed by a launch-site description or a three-digit
+  // longitude and ambiguous suffix still needs the coordinate correction.
+  const site = /^(?:launch|landing)\s+(?:field|site|pad)\p{P}*$/iu;
+  if (/^\d{1,2}-[0-5]?\d\s+[NS]\.\s/i.test(prefix[0]) && site.test(street)) return false;
+  if (/^(?:[0-8]?\d|90)\s+[NS]\.\s/i.test(prefix[0])) {
+    if (/^(?:1[0-7]\d|180)\s+place\.?$/i.test(street)) return false;
+    const trailingSite = /^\d{1,3}(?:st|nd|rd|th)?,\s*/i.exec(street);
+    if (trailingSite && site.test(street.slice(trailingSite[0].length))) return false;
+  }
+  if (/^\p{L}{2,}(?![\p{L}\p{N}])/u.test(street)
     // An ordinal ends at a space, comma or the end, and no lone hemisphere letter follows it: "119th° W" and
     // "119th W, 500 ft" are malformed coordinates, not streets.
     || /^\d+(?:st|nd|rd|th)(?=[\s,]|$)(?![\s,]*[NSEW]\.?(?:[\s,]|$))/i.test(street)
-    || /^\d+\s+(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|ct|court|pl|place|hwy|highway|pkwy|parkway|cir|circle|ter|terrace|trl|trail|aly|alley)\b/i.test(street);
+    || /^\d+\s+(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|ct|court|pl|place|hwy|highway|pkwy|parkway|cir|circle|ter|terrace|trl|trail|aly|alley)\b/i.test(street)) return true;
+
+  // A bare numbered east/west street needs a locality, optionally followed by a state and ZIP.
+  const locality = /^[EW]$/i.test(prefix[1]!) ? /^\d+,\s*(.+)$/u.exec(street)?.[1] : undefined;
+  const names = locality?.replace(/,\s*[a-z]{2}\s+\d{5}(?:-?\d{4})?$/i, '');
+  return names !== undefined && names.split(',').every(part => {
+    const name = part.trim();
+    return /^\p{L}[\p{L}\p{M}\s.'’-]*$/u.test(name)
+      && !/^(?:[NSEW]|m|km|met(?:er|re)s?|kilomet(?:er|re)s?|ft|foot|feet|yd|yards?|mi|miles?|furlongs?)\.?$/i.test(name);
+  });
 }
 
 /**

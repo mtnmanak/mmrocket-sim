@@ -8,12 +8,25 @@ import { preserveImportedFlightSummaries } from './orkFlightData.js';
 import { flushSession, heldSession, peekSession, sessionPayload, type SessionState } from './session.js';
 import { noteFlags } from './importNotes.js';
 import { stableJson } from './dirtyState.js';
-import { shortHash } from './simReport.js';
+import { conditionsKeyOf, shortHash } from './simReport.js';
 import { syncActiveConfig } from './configSync.js';
+import { physicsKeyOf } from './designDerivation.js';
+
+type DelayInputs = Pick<SessionState, 'tree' | 'mountMotors' | 'savedConfigs' | 'measured' | 'activeConfigId' | 'launch' | 'detachedOverrides'>;
+
+function autoDelayKey(s: DelayInputs, tree: unknown, launch: unknown): string {
+  return shortHash(stableJson([tree, s.mountMotors, s.savedConfigs, s.measured, s.activeConfigId, launch, s.detachedOverrides]));
+}
 
 /** Bind cached delay evidence to the inputs that can change weighed hardware. */
-export function autoDelayHardwareKey(s: Pick<SessionState, 'tree' | 'mountMotors' | 'savedConfigs' | 'measured' | 'activeConfigId' | 'launch' | 'detachedOverrides'>): string {
-  return shortHash(stableJson([s.tree, s.mountMotors, s.savedConfigs, s.measured, s.activeConfigId, s.launch, s.detachedOverrides]));
+export function autoDelayHardwareKey(s: DelayInputs): string {
+  return autoDelayKey(s, s.tree, s.launch);
+}
+
+/** Compare one resolved configuration while retaining the existing on-disk stamp. */
+export function autoDelayConfigKey(s: DelayInputs): string {
+  const { name: _name, components, ...root } = s.tree;
+  return autoDelayKey(s, { ...root, components: physicsKeyOf(components) }, conditionsKeyOf(s.launch));
 }
 
 /** The restore-time negative-delay clamp's note code (ejectionDelay.ts). */

@@ -117,9 +117,11 @@ it.each([
   ['a searched place', { place: 'Gerlach, Nevada, US', method: 'search' }, true],
   ['pasted coordinates', { place: '40.870° N, 119.060° W', method: 'coordinates' }, false],
   ['a device position', { place: '40.870° N, 119.060° W', method: 'device' }, false],
+  ['a searched place with a withheld label', { place: '', method: 'search' }, false],
   // Saved by v0.144, before the profile recorded how its place was chosen.
   ['an older save of a searched place', { place: 'Gerlach, Nevada, US' }, true],
   ['an older save of coordinates', { place: '40.870° N, 119.060° W' }, false],
+  ['an older save with a withheld label', { place: '' }, false],
 ] as const)('credits GeoNames in the winds-aloft details only for a searched place: %s', (_what, place, geoNames) => {
   const host = document.createElement('div'); document.body.appendChild(host);
   const root = createRoot(host);
