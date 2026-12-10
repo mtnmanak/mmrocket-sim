@@ -2,8 +2,8 @@
 # or delete it. A successful app deploy on main starts this workflow automatically. The upload
 # waits for the owner's approval on api-production (required reviewer). A manual dispatch
 # ("Run workflow" in the Actions tab) from main also asks for approval. Delete is dispatch-only.
-# If main has advanced, approving a superseded run fails the tip check. Approve the newest
-# pending run and reject older ones.
+# If an older API run is still waiting for approval, reject it first, then approve the newest.
+# Before a manual delete, reject or cancel any API run waiting for approval.
 #
 # Go-live configuration: api.mmrsim.mountainmanrockets.com as a Workers Custom Domain.
 # The default and preview hosts are disabled. Configure the API_KEYS Worker secret before use;
@@ -107,7 +107,7 @@ jobs:
           name: api-worker
           path: packages/api/dist/index.js
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 35
 
   test:
     if: ((github.event_name == 'workflow_dispatch' && inputs.action == 'deploy') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_sha == github.sha)) && github.ref == 'refs/heads/main'

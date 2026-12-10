@@ -4,6 +4,12 @@ import { expect, it } from 'vitest';
 const normalizeKeys = (text: string) => text.replace(/\r\n/g, '\n').replace(/^[ \t]*#[^\n]*/gm, '')
   .replace(/^(\s*(?:- )?)(?:"([\w-]+)"|'([\w-]+)'|([\w-]+))[ \t]*:/gm, '$1$2$3$4:');
 
+// Workflow/job keys are unordered. Bound each value by the next peer key.
+const properties = (block: string, indent = 4) => {
+  const keys = [...block.matchAll(new RegExp(`^ {${indent}}["']?([\\w-]+)["']?:`, 'gm'))];
+  return keys.map((key, i) => ({ name: key[1], text: block.slice(key.index, keys[i + 1]?.index) }));
+};
+
 function isolatedPinnedWorkflow(text: string): boolean {
   // These owned workflows need no YAML references; reject rather than resolve them.
   if (/(?:^[ \t]*|:[ \t]+|[[{,][ \t]*|^[ \t]*-[ \t]+)[&*][^\s[\]{},]+/m.test(text)) return false;
@@ -12,13 +18,9 @@ function isolatedPinnedWorkflow(text: string): boolean {
   if (!uses.length || !uses.every(action => action.startsWith('./') || /^[\w-]+\/[\w-]+@[a-f0-9]{40}$/.test(action))) return false;
   // The context can be passed whole (toJSON(secrets)), not just indexed.
   const secretReference = /\bsecrets\b/i;
-  // Workflow/job keys are unordered. Bound each value by the next peer key.
-  const properties = (block: string, indent = 4) => {
-    const keys = [...block.matchAll(new RegExp(`^ {${indent}}["']?([\\w-]+)["']?:`, 'gm'))];
-    return keys.map((key, i) => ({ name: key[1], text: block.slice(key.index, keys[i + 1]?.index) }));
-  };
   const root = properties(source, 0);
-  const jobs = properties(root.find(field => field.name === 'jobs')?.text ?? '', 2);
+  const jobs = productionJobs(root.find(field => field.name === 'jobs')?.text ?? '');
+  if (!jobs) return false;
   const job = (name: string) => jobs.find(field => field.name === name)?.text ?? '';
   if (/^ {4}secrets:/m.test(job('test'))) return false;
   if (['build', 'preflight', 'deploy', 'delete'].some(name => !/^ {4}runs-on: ubuntu-24\.04(?:\s*#.*)?$/m.test(job(name)))) return false;
@@ -275,23 +277,57 @@ const productionConditions = {
   delete: `\${{ !cancelled() && ${dispatchDelete} && ${mainRef} && ${preflightPassed} }}`,
 };
 
-function productionGuards(workflow: string): boolean {
+function productionJobs(block: string) {
+  const jobs = properties(block, 2);
+  const expected = Object.keys(productionConditions);
+  const directLines = block.match(/^ {2}\S/gm) ?? [];
+  if (!/^jobs:[ \t]*(?:#.*)?$/m.test(block) || directLines.length !== jobs.length || jobs.length !== expected.length
+    || !expected.every(name => jobs.some(job => job.name === name))) return undefined;
+  return jobs;
+}
+
+const testSuites = readFileSync(new URL('../../../.github/workflows/test-suites.yml', import.meta.url), 'utf8');
+
+function checkoutSettings(block: string): string[] {
+  return block.split(/^ {6}- +/m).slice(1).filter(step => /\bactions\/checkout@/i.test(step))
+    .map(step => step.match(/(?:^|\n {8})with:[ \t]*(?:#.*)?\n((?:[ \t]*\n| {9,}\S[^\n]*(?:\n|$))*)/)?.[1] ?? '');
+}
+
+function usesEventCheckoutRef(settings: string): boolean {
+  // Check every direct input key. Checkout inputs in these workflows use block mappings.
+  const keys = settings.match(/^ {10}\S.*$/gm) ?? [];
+  return keys.length > 0 && keys.every(key => /^ {10}(?!ref:)[\w-]+:/i.test(key));
+}
+
+function productionGuards(workflow: string, suites = testSuites): boolean {
   const source = normalizeKeys(workflow);
   const triggers = source.split(/^on:\s*$/m)[1]?.split(/^\S/m)[0] ?? '';
-  if ([...triggers.matchAll(/^ {2}([\w-]+):/gm)].map(m => m[1]).join(',') !== 'workflow_run,workflow_dispatch') return false;
+  const triggerFields = properties(triggers, 2);
+  if (triggerFields.map(field => field.name).join(',') !== 'workflow_run,workflow_dispatch') return false;
   const workflowRun = triggers.match(/^ {2}workflow_run:\n([\s\S]*?)(?=^ {2}\S)/m)?.[1]?.trimEnd();
   if (workflowRun !== '    workflows: [Deploy]\n    types: [completed]\n    branches: [main]') return false;
+
+  const inputs = properties(triggerFields[1]!.text, 4).find(field => field.name === 'inputs');
+  const action = properties(inputs?.text ?? '', 6).find(field => field.name === 'action');
+  const actionFields = properties(action?.text ?? '', 8).map(field => field.text.trim());
+  if (!['type: choice', 'options: [deploy, delete]', 'default: deploy'].every(field => actionFields.includes(field))) return false;
+
+  const jobs = productionJobs(properties(source, 0).find(field => field.name === 'jobs')?.text ?? '');
+  if (!jobs) return false;
   return Object.entries(productionConditions).every(([job, expectedCondition]) => {
-    const block = source.split(`\n  ${job}:`)[1]?.split(/\n {2}[a-z][\w-]*:/)[0] ?? '';
+    const block = jobs.find(field => field.name === job)?.text ?? '';
     const condition = block.match(/^ {4}if: (.*)$/m)?.[1];
     if (condition !== expectedCondition) return false;
-    if (job === 'test') return /^ {4}uses:/m.test(block) && !/^ {4}secrets:/m.test(block);
+    if (job === 'test') {
+      const checkouts = checkoutSettings(normalizeKeys(suites));
+      return /^ {4}uses:/m.test(block) && !/^ {4}secrets:/m.test(block)
+        && checkouts.length > 0 && checkouts.every(usesEventCheckoutRef);
+    }
     if (job === 'preflight') return true;
-    const checkouts = block.split(/- uses: actions\/checkout@/).slice(1);
+    const checkouts = checkoutSettings(block);
     return (job === 'build' || /^ {4}environment: api-production$/m.test(block))
-      && checkouts.length > 0 && checkouts.every(checkout => {
-        const settings = checkout.split(/\n {6}- /)[0]!;
-        if (!/^ {10}persist-credentials: false$/m.test(settings)) return false;
+      && checkouts.length > 0 && checkouts.every(settings => {
+        if (!usesEventCheckoutRef(settings) || !/^ {10}persist-credentials: false$/m.test(settings)) return false;
         if (job === 'build') return true;
         return /^ {10}sparse-checkout-cone-mode: false$/m.test(settings)
           && settings.match(/^ {10}sparse-checkout: \|\n((?: {12}[^\n]*\n)*)/m)?.[1]
@@ -342,6 +378,58 @@ it('pins the automatic trigger to completed Deploy runs on main alongside manual
     const changed = workflow.replace(from, to);
     expect(changed).not.toBe(workflow);
     expect(productionGuards(changed), `${from.trim()} -> ${to.trim()}`).toBe(false);
+  }
+});
+
+it('allows only build, test, preflight, deploy and delete in the API workflow', () => {
+  const workflow = readFileSync(new URL('../../../.github/workflows/api-deploy.yml', import.meta.url), 'utf8');
+  expect(productionGuards(workflow)).toBe(true);
+  expect(isolatedPinnedWorkflow(workflow)).toBe(true);
+  const changed = `${workflow}
+  extra:
+    runs-on: ubuntu-24.04
+    environment: api-production
+    steps:
+      - run: echo extra job
+        env:
+          TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
+`;
+  expect(changed).not.toBe(workflow);
+  expect(productionGuards(changed)).toBe(false);
+  expect(isolatedPinnedWorkflow(changed)).toBe(false);
+});
+
+it('pins manual dispatch to a deploy or delete choice with deploy as the default', () => {
+  const workflow = readFileSync(new URL('../../../.github/workflows/api-deploy.yml', import.meta.url), 'utf8');
+  expect(productionGuards(workflow)).toBe(true);
+  for (const [from, to] of [
+    ['type: choice', 'type: string'],
+    ['options: [deploy, delete]', 'options: [deploy]'],
+    ['default: deploy', 'default: delete'],
+  ] as const) {
+    const changed = workflow.replace(from, to);
+    expect(changed).not.toBe(workflow);
+    expect(productionGuards(changed), to).toBe(false);
+  }
+});
+
+it('requires the event SHA in every API and reusable suite checkout', () => {
+  const workflow = readFileSync(new URL('../../../.github/workflows/api-deploy.yml', import.meta.url), 'utf8');
+  expect(productionGuards(workflow, testSuites)).toBe(true);
+  for (const [source, job] of [
+    [workflow, 'build'], [workflow, 'deploy'], [workflow, 'delete'],
+    [testSuites, 'suite'], [testSuites, 'stability-worker'],
+  ] as const) {
+    const jobs = properties(source, 0).find(field => field.name === 'jobs')?.text ?? '';
+    const block = properties(jobs, 2).find(field => field.name === job)?.text ?? '';
+    const checkout = block.match(/(- uses: actions\/checkout@[^\n]*\n {8}with:\n)( {10}persist-credentials: false)/);
+    expect(checkout, job).not.toBeNull();
+    for (const input of ['ref: main', "'ref' : old-branch", '"ref": 123abc', 'ref:']) {
+      const changed = source.replace(block, () => block.replace(checkout![0], `${checkout![1]}          ${input}\n${checkout![2]}`));
+      expect(changed).not.toBe(source);
+      const guarded = source === workflow ? productionGuards(changed, testSuites) : productionGuards(workflow, changed);
+      expect(guarded, `${job}: ${input}`).toBe(false);
+    }
   }
 });
 

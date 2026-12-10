@@ -387,6 +387,19 @@ const apiAutomaticEligibility = [
 ].join(' && ');
 const apiDeployAction = `((github.event_name == 'workflow_dispatch' && inputs.action == 'deploy') || (${apiAutomaticEligibility}))`;
 
+it('retains the API Worker artifact for 35 days to cover the approval window', () => {
+  const assertRetention = (workflow) => {
+    const upload = steps(workflow, 'build').find(step => value(step, 'uses')?.startsWith('actions/upload-artifact@')
+      && value(child(step, 'with'), 'name') === 'api-worker');
+    expect(upload).toBeDefined();
+    expect(value(child(upload, 'with'), 'retention-days')).toBe('35');
+  };
+  assertRetention(API_DEPLOY);
+  const changed = API_DEPLOY.map(line => line.replace('retention-days: 35', 'retention-days: 3'));
+  expect(changed).not.toEqual(API_DEPLOY);
+  expect(() => assertRetention(changed)).toThrow();
+});
+
 it.each(productionJobs)('lets $writer reuse successful preflight on retry', ({ workflow, job }) => {
   const preflight = path(workflow, 'jobs', 'preflight');
   const write = path(workflow, 'jobs', job);
