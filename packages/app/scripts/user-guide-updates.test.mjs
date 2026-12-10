@@ -1,6 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 
+it('describes the landing threshold as the app’s descent-rate screening limit', () => {
+  const guide = readFileSync(new URL('../user-guide.md', import.meta.url), 'utf8');
+  const landingRow = guide.split('\n').find(line => line.startsWith('| Landing rate (vertical descent'));
+  expect(landingRow?.split('|').slice(2, 4).map(cell => cell.trim())).toEqual([
+    '≤ 6.1 m/s (20 ft/s)', 'Meets the app’s vertical descent-rate screening limit',
+  ]);
+});
+
 it('V211-1 explains held-tab download failures and the save-first reload limit', () => {
   const guide = readFileSync(new URL('../user-guide.md', import.meta.url), 'utf8');
   const updates = guide.split('### Updates\n')[1].split('\n### ')[0];

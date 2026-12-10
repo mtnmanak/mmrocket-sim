@@ -5,8 +5,8 @@ import { RULER_LEFT, RULER_TOP } from './TreeSchematic.js';
 import { ROLL_COL } from './RollControl.js';
 import { fmtSi, type Quantity } from '../prefs/units.js';
 import {
-  formatRunStability, formatStability, hasAerodynamicForce, hasLoadedCg, shownCp, shownStability,
-  stabilityPercent, stabilityState,
+  formatRunStability, formatStability, hasAerodynamicForce, hasLoadedCg, runStabilityState, runStoppedEarly, shownCp, shownStability,
+  normalizeStabilityFloor, stabilityDisplay, stabilityPercent, stabilityState,
   type DesignStaticInfo, type SimRun, type StabilityUnit,
 } from '../services/simReport.js';
 import { recoveryMassTitle, type RecoveryMass } from '../services/recoveryMass.js';
@@ -126,7 +126,7 @@ export function DesignStats({ info, motorLabel, cd, recovery, unresolvedLoadout 
         />
         <Tile
           label="Stability"
-          value={loadedCg ? <><span aria-hidden="true">{glyph}</span><span className={short ? undefined : 'sr-only'}>{stabilityLabel} </span> {aero ? shownStability(info).toFixed(2) : 'no lift yet'}</> : '—'}
+          value={loadedCg ? <><span aria-hidden="true">{glyph}</span><span className={short ? undefined : 'sr-only'}>{stabilityLabel} </span> {aero ? stabilityDisplay(shownStability(info), normalizeStabilityFloor(info.stabilityFloorCal), stabilityState(shownStability(info), info.stabilityFloorCal)).value : 'no lift yet'}</> : '—'}
           unit={marginAvailable ? 'cal' : undefined}
           className={cls}
         />
@@ -676,13 +676,14 @@ export const RESULT_TILE_METRICS: TileSpec[] = [
     id: 'staticMargin', label: 'Static margin',
     render: (r, u) => {
       const source = guideExitValueSource(r, 'stability');
-      const margin = formatRunStability(r.launchStaticMarginCal, r.launchStaticMarginPct, u.stability);
-      const verdict = stabilityGlyphClass(r.launchStaticMarginCal, r.stabilityFloorCal);
+      const state = runStabilityState(r);
+      const margin = formatRunStability(r, u.stability, state);
+      const verdict = state === 'ok' && runStoppedEarly(r) ? null : state;
       const qualification = source === 'flight sample' || source === 'unavailable' ? undefined : source;
       return {
         ...margin,
-        ...(verdict.short ? { value: `${verdict.glyph} ${margin.value}`, className: verdict.cls } : {}),
-        qualification: verdict.short ? [verdict.label, qualification].filter(Boolean).join('; ') : qualification,
+        ...(verdict ? { value: `${STABILITY_GLYPH[verdict]} ${margin.value}`, className: STABILITY_CLASS[verdict] } : {}),
+        qualification: verdict ? [STABILITY_WORD[verdict], qualification].filter(Boolean).join('; ') : qualification,
       };
     },
   },

@@ -1,5 +1,5 @@
 import { fmtSi, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
-import { runStabilityState, type SimRun } from './simReport.js';
+import { formatRunStability, runStabilityState, type SimRun } from './simReport.js';
 import { stabilityReadout } from '../components/stabilityWording.js';
 import { candidateDelayText } from './batchLoadout.js';
 import { guideExitValueSource, type GuideExitValue } from './guideExitValues.js';
@@ -83,7 +83,14 @@ export function summaryCell(column: RunColumn, run: SimRun, units: UnitSelection
     : column.id === 'optimumDelayS' ? `${value.toFixed(1)}s` : roundedUnitless(value);
   if (column.id === 'velocityAtDeployment' && run.importedSummary) return `${text} (imported, opening order unknown)`;
   const source = column.guideValue ? guideExitValueSource(run, column.guideValue, value) : 'flight sample';
-  const shortCaution = column.guideValue === 'stability' && runStabilityState(run) === 'short-ok';
-  const readout = shortCaution ? stabilityReadout('short-ok', text) : text;
+  let readout = text;
+  if (column.guideValue === 'stability') {
+    const state = runStabilityState(run);
+    if (run.importedSummary) return '';
+    if (state && state !== 'ok') {
+      const margin = formatRunStability(run, column.id === 'launchStaticMarginCal' ? 'cal' : 'pct', state);
+      readout = stabilityReadout(state, margin.unit ? text : margin.value);
+    }
+  }
   return source === 'flight sample' || source === 'unavailable' ? readout : `${readout} (${source})`;
 }

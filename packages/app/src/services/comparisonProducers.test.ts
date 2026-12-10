@@ -1130,7 +1130,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // and the exact floor, one-caliber and three-caliber boundaries.
     // Round 2 covers the separation sample boundary and the precision of
     // the warning and caution copy in simReport.test and buildDesign.test.
-    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 8,
+    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13, // round 3: boundary-aware wording and saved-verdict reconciliation
     // W2E S7c-3: remove the receipt-only approximate-equality check. The floor
     // now uses the same strict comparison as the kernel path. laneJ5 verifies
     // the selected site's snapshot, kernel settings and both host receipts.
@@ -1172,7 +1172,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // with no measured threshold. Batch print and export cases verify both.
     // STAB1 uses the shared verdict to color the printed design and launch margin.
     // designPrintReport.test exercises both caution lines with their recorded floors.
-    'services/designPrintReport.ts': reviewedCensus.app['services/designPrintReport.ts'] + 5,
+    'services/designPrintReport.ts': reviewedCensus.app['services/designPrintReport.ts'] + 6, // round 3: danger tier on the selected-flight row
     // S8-b4 counts XML root-name syntax, with mismatched-suffix coverage.
     'services/designFile.ts': reviewedCensus.app['services/designFile.ts'] + 1,
     // S1a-12 shares one CDATA opener literal across counting and rewriting.
@@ -1196,7 +1196,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // S8-b1 replaces a header concatenation with a shared mass-availability check.
     // STAB1 round 2 applies the shared verdict to header text and warning ink.
     // schematicExport.test and TreeSchematic.test cover the word, glyph and color.
-    'services/schematicExport.ts': reviewedCensus.app['services/schematicExport.ts'] + 2,
+    'services/schematicExport.ts': reviewedCensus.app['services/schematicExport.ts'] + 1, // round 3: one tier lookup replaces two comparisons
     // W3I S4b-2 discloses drawing omission at the existing outline point limit.
     // The side and aft regressions cover retained oversized outlines. Flight
     // validation keeps its existing point limit and refusal.

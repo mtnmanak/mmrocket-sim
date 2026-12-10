@@ -301,6 +301,64 @@ describe('buildDesign — the warning strip', () => {
     body.children.push({ ...fin, id: 'real', height: 0.04 });
     expect(build().stabilityFloorCal).toBeLessThan(1);
   });
+  it.each([
+    ['zero bore', { outerRadius: 0.01, thickness: 0.01 }, false],
+    ['below the radius cutoff', { outerRadius: 0.0005, thickness: 0.0001 }, false],
+    ['at the radius cutoff', { outerRadius: 0.001, thickness: 0.0001 }, true],
+    ['zero length', { outerRadius: 0.01, thickness: 0.001, length: 0 }, false],
+    ['an inherited wall that fills the bore', { outerRadius: 0.002 }, false],
+    ['an automatic radius and inherited wall', {}, true],
+  ] as const)('screens tube fins with %s against the kernel rules', (_case, fields, eligible) => {
+    const fin = { type: 'tubefinset' as const, id: 'fin', length: 0.04, ...fields };
+    const body = { type: 'bodytube' as const, length: 0.17, outerRadius: 0.025, thickness: 0.002, children: [fin] };
+    const tree: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'nosecone', length: 0.08, aftRadius: 0.025 }, body,
+    ] }] };
+    const built = buildDesign(noMotors(tree), KERNEL_HANDLES);
+    if ('error' in built) throw new Error(built.error);
+    // Zero chord leaves the tube-fin slope undefined in the kernel, so even
+    // the otherwise lifting nose does not produce a usable total CNa.
+    expect(hasAerodynamicForce(built.info)).toBe(!('length' in fields));
+    expect(built.info.stabilityFloorCal! < 1).toBe(eligible);
+  });
+  it.each([
+    ['tiny elliptical root', { type: 'ellipticalfinset', rootChord: 5e-8, height: 0.03 }],
+    ['zero-root-chord swept fin', { type: 'trapezoidfinset', rootChord: 0, tipChord: 0.04, sweep: -0.04, height: 0.04 }],
+  ] as const)('uses the length floor for %s with modeled fin lift', (_case, fin) => {
+    const tree: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'nosecone', length: 0.08, aftRadius: 0.025 },
+      { type: 'bodytube', length: 0.17, outerRadius: 0.025, children: [{ ...fin }] },
+    ] }] };
+    const built = buildDesign(noMotors(tree), KERNEL_HANDLES);
+    if ('error' in built) throw new Error(built.error);
+    expect(built.info.stabilityFloorCal).toBeCloseTo(0.1 * built.info.lengthAerodynamic / built.info.refDiameter, 12);
+  });
+  it.each([[1, 0], [2, 0], [1, 90], [2, 90], [2, 45]])('keeps the one-caliber floor for a set of %i planar fins rotated %i degrees (it can be edge-on to the wind)', (finCount, rotation) => {
+    const tree: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'nosecone', length: 0.08, aftRadius: 0.025 },
+      { type: 'bodytube', length: 0.17, outerRadius: 0.025, children: [{ type: 'trapezoidfinset', rootChord: 0.06, height: 0.04, finCount, rotation }] },
+    ] }] };
+    const built = buildDesign(noMotors(tree), KERNEL_HANDLES);
+    if ('error' in built) throw new Error(built.error);
+    expect(built.info.stabilityFloorCal).toBe(1);
+  });
+  it.each([
+    ['reviewer boat-tail outline', 0.05, 0.012, [[0, 0], [0.05, -0.014], [0.10, -0.026], [0.10, -0.038]], false],
+    ['boat-tail fin with modeled lift', 0.05, 0.012, [[0, 0], [0.05, 0.005], [0.10, -0.026], [0.10, -0.038]], true],
+    ['buried fin on a flare', 0.012, 0.05, [[0, 0], [0.05, 0.015], [0.10, 0.030], [0.10, 0.038]], false],
+  ] as const)('follows kernel CNa for an automatic-radius %s', (_case, foreRadius, aftRadius, points, eligible) => {
+    const fin = { type: 'freeformfinset' as const, points, position: { method: 'top' as const, offset: 0 } };
+    const tree: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'nosecone', length: 0.08, aftRadius: foreRadius },
+      { type: 'bodytube', length: 0.08, outerRadius: foreRadius },
+      { type: 'transition', length: 0.10, foreRadius, children: [fin] },
+      { type: 'bodytube', length: 0.10, outerRadius: aftRadius },
+    ] }] };
+    const built = buildDesign(noMotors(tree), KERNEL_HANDLES);
+    if ('error' in built) throw new Error(built.error);
+    expect(hasAerodynamicForce(built.info)).toBe(true);
+    expect(built.info.stabilityFloorCal! < 1).toBe(eligible);
+  });
   it('uses one caliber when the finned booster separates before the guide-exit sample', () => {
     const tree: RocketTree = { components: [
       { type: 'stage', id: 'sustain', overrideCGX: 0.025, overrideSubcomponentsCG: true,

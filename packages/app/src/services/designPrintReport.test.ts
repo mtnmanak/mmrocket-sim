@@ -166,6 +166,19 @@ it('prints the under-stable warning in red in the current-design section', () =>
   expect(body.querySelector('p.danger')?.textContent).toContain('margin ⚠ 0.45 cal — under-stable');
 });
 
+it.each([
+  [0.45, false, 'danger', '⚠ 0.45 cal — under-stable'],
+  [0.9999, false, 'caution', '△ just under 1 caliber — short-rocket caution'],
+  [3.1, false, 'caution', '△ 3.10 cal — over-stable'],
+  [0.85, true, '', '—'],
+] as const)('prints the selected-flight verdict for %s cal (imported %s)', (margin, importedSummary, tier, text) => {
+  const body = doc(designPrintHtml({ ...input, stabilityUnit: 'cal',
+    run: { ...run, launchStaticMarginCal: margin, stabilityFloorCal: 0.67, importedSummary } }));
+  const row = [...body.querySelectorAll('p')].find(line => line.textContent?.startsWith('Launch stability:'));
+  expect(row?.textContent).toBe(`Launch stability: ${text}`);
+  expect(row?.className).toBe(tier);
+});
+
 it.each(['G80T in Inner Tube', 'E30T in Tube 1, Tube 3; E20 in Tube 2, Tube 4', 'Batch loadout not recorded'])(
   'r4-1 prints the batch loadout once without a quoted configuration: %s', flightConfig => {
     const body = doc(designPrintHtml({ ...input, run: { ...run, batch: true, flightConfig } }));

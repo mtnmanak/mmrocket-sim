@@ -160,7 +160,8 @@ it('ignores unresolved references whose mounts are no longer in the design', asy
   const d = new DOMParser().parseFromString(vi.mocked(openPrintDocument).mock.calls[0]![0], 'text/html').body;
   expect(d.textContent).toContain('no motors loaded');
   expect(d.textContent).not.toContain('Removed-reference');
-  expect(d.querySelector('.caution')).toBeNull();
+  // The default design with no motor is over 3 calibers, so its margin line is the one caution (STAB1).
+  expect([...d.querySelectorAll('.caution')].filter(el => !/margin/.test(el.textContent ?? ''))).toEqual([]);
 }, 15000);
 
 it.each(['preview', 'preparation'] as const)('keeps the export-menu %s error visible and permits a successful retry', async failure => {

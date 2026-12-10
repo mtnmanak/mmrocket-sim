@@ -104,17 +104,21 @@ it('S7c-b10 wraps a wide design name within the exported schematic', () => {
   }
 });
 
-it('colors the under-stable warning in the drawing export header', () => {
-  const info = { ...infoOf(0.45), stabilityFloorCal: 0.60 };
+it.each([
+  [0.45, '#ad2436', '⚠ 0.45 cal — under-stable'],
+  [0.9999, '#855300', '△ just under 1 caliber — short-rocket caution'],
+  [3.10, '#855300', '△ 3.10 cal — over-stable'],
+] as const)('colors the %s cal verdict in the drawing export header', (cal, ink, label) => {
+  const info = { ...infoOf(cal), stabilityFloorCal: 0.60 };
   mount(info);
   const exported = schematicSvg(host.querySelector('svg')!, 100, 900, 300, {
     name: 'Under-stable fixture', info, stabilityUnit: 'cal', units: INITIAL_UNITS, withMotors: false, appVersion: 'test',
   });
   const doc = new DOMParser().parseFromString(exported, 'image/svg+xml');
   const header = doc.documentElement.children[1]!;
-  const warning = Array.from(header.children).filter(text => text.getAttribute('fill') === '#ad2436')
+  const warning = Array.from(header.children).filter(text => text.getAttribute('fill') === ink)
     .map(text => text.textContent).join(' ');
-  expect(warning).toContain('margin ⚠ 0.45 cal — under-stable');
+  expect(warning).toContain(`margin ${label}`);
 });
 
 /**

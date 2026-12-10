@@ -3,7 +3,7 @@ import { delayMountsOf, solveAutoDelays } from './autoDelaySolver.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, FlightResult, FlightSeries, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import {
-  aerodynamicLength, launchGuideExplanation, buildSimRun, commentLevelsAlign, commentsOf, conditionsKeyOf, extractLandingDrift, extractMaxRollRate,
+  aerodynamicLength, launchGuideExplanation, buildSimRun, reconcileRunStability, commentLevelsAlign, commentsOf, conditionsKeyOf, extractLandingDrift, extractMaxRollRate,
   formatRunLabel, formatStability, openingVerdict, deploymentVerdict, deploymentRole, openingPolicy,
   recommendDelay, PHYSICS_REVISION,
   AERO_MODEL_CHANGED, changedSinceRun, formatRunWhen, formatRunWhenProse, listAnd,
@@ -737,9 +737,11 @@ describe('short-rocket launch report and CSV', () => {
   it.each([
     [0.669, 0.67, 'Static margin 0.669 cal — under-stable (below the 0.670 cal floor).'],
     [0.999, 0.997, 'Static margin 0.999 cal — under 1 caliber and meets the 0.997 cal floor'],
-    [0.6699, 0.67, 'Static margin just below the 0.670 cal floor — under-stable.'],
+    [0.6699, 0.67, 'Static margin just under its length floor — under-stable.'],
+    [0.67001, 0.67002, 'Static margin just under its length floor — under-stable.'],
     [0.9999, 0.9998, 'Static margin just under 1 caliber and meets the floor'],
     [3.001, 0.67, 'Static margin 3.001 cal — over-stable'],
+    [3.0001, 0.67, 'Static margin just above 3 calibers — over-stable'],
   ] as const)('keeps the displayed margin %s consistent with its threshold', (cal, floor, text) => {
     const result = fakeResult();
     result.series.stability.fill(cal);
@@ -3921,5 +3923,22 @@ describe('formatRunLabel', () => {
     const text = formatRunLabel(run as Parameters<typeof formatRunLabel>[0]);
     expect(text).toBe(label);
     expect(text).not.toMatch(/ · $|\(\s*\)| {2}|undefined/);
+  });
+});
+
+describe('reconcileRunStability leaves other comments alone (STAB1 final review)', () => {
+  const stored = (fields: Record<string, unknown>) => ({ id: 'r', launchStaticMarginCal: 1.5, ...fields }) as unknown as SimRun;
+  it('keeps a warning that only begins with a part named "Static margin"', () => {
+    const run = stored({ comments: 'Static margin opens at 30.0 m/s — hard opening.', commentLevels: ['warning'] });
+    reconcileRunStability(run);
+    expect(run.comments).toBe('Static margin opens at 30.0 m/s — hard opening.');
+    expect(run.commentLevels).toEqual(['warning']);
+  });
+  it('drops a stale advisory and a misaligned level list with it', () => {
+    const sep = ' | ';
+    const run = stored({ comments: ['Static margin 0.85 cal — under-stable.', 'Flight note.'].join(sep), commentLevels: ['warning'] });
+    reconcileRunStability(run);
+    expect(run.comments).toBe('Flight note.');
+    expect(run.commentLevels).toBeUndefined();
   });
 });

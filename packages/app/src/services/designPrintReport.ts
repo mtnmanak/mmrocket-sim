@@ -13,8 +13,8 @@ import { guideExitValueSources } from './guideExitValues.js';
 import { formatWarning } from './simWarnings.js';
 import { loadoutBatch, recordedConfiguration, runConfigurationHeading } from './runConfiguration.js';
 import { dataHeader, EXPORT_VARS } from './schematicExport.js';
-import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, describeRunChanges,
-  runLabelText, runStabilityState,
+import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, describeRunChanges, isStabilityCaution,
+  reconcileRunStability, runLabelText, runStabilityState,
   SHARED_RECOVERY_NAME, STORED_DEPLOYMENT_SPEED_LABEL,
   type DesignStaticInfo, type DeploymentReport, type SimRun, type StabilityUnit } from './simReport.js';
 import { stabilityReadout } from '../components/stabilityWording.js';
@@ -58,7 +58,9 @@ function schematic(tree: RocketTree): string {
 
 /** C-A6: the selected flight never borrows figures from today's build. */
 export function designPrintHtml(input: DesignPrintInput): string {
-  const { tree, info, units: u, run } = input;
+  const { tree, info, units: u } = input;
+  const run = input.run ? { ...input.run } : null;
+  if (run) reconcileRunStability(run);
   const val = (q: Quantity, v: number | null | undefined, digits?: number) =>
     v === null || v === undefined || !Number.isFinite(v) ? 'Unknown' : `${fmtSi(q, u[q], v, digits)} ${u[q]}`;
   const sec = (v: number | null | undefined) => v == null || !Number.isFinite(v) ? 'Unknown' : `${Number(v.toFixed(3))} s`;
@@ -138,11 +140,12 @@ export function designPrintHtml(input: DesignPrintInput): string {
     '<h2>Selected flight / range card</h2>'];
   if (!run) body.push(p('No flight selected. Open a saved simulation or launch a flight, then print again.'));
   else {
-    const stability = formatRunStability(run.launchStaticMarginCal, run.launchStaticMarginPct, input.stabilityUnit);
-    const stabilityText = `${stability.value} ${stability.unit}`;
     const stabilityVerdict = runStabilityState(run);
-    const stabilityRow = stabilityVerdict === 'short-ok'
-      ? `<p class="caution">Launch stability: ${e(stabilityReadout(stabilityVerdict, stabilityText))}</p>`
+    const stability = formatRunStability(run, input.stabilityUnit, stabilityVerdict);
+    const stabilityText = stability.unit ? `${stability.value} ${stability.unit}` : stability.value;
+    const stabilityTier = stabilityVerdict === 'under' ? 'danger' : isStabilityCaution(stabilityVerdict) ? 'caution' : null;
+    const stabilityRow = stabilityVerdict && stabilityTier
+      ? `<p class="${stabilityTier}">Launch stability: ${e(stabilityReadout(stabilityVerdict, stabilityText))}</p>`
       : p(`Launch stability: ${stabilityText}`);
     const countScope = run.importedSummary ? 'scope not recorded' : motorCountScope(run);
     const installed = validBatchMounts(run.batchMounts)

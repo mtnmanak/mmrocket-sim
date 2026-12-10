@@ -41,11 +41,14 @@ it('drops invalid stored floors and exports the measured margin state ahead of t
   const runs = [
     ...[0, -0.5, 1.2, '0.67', null].map((floor, i) => mkRun(`bad-${i}`, {
       launchStaticMarginCal: 0.85, stabilityFloorCal: floor as number, staticMarginOk: true, staticMarginState: 'short-ok',
+      comments: 'First note. | Static margin 0.85 cal — under 1 caliber and meets the 0.67 cal floor. | Last note.',
+      commentLevels: ['info', 'caution', 'warning'],
     })),
     mkRun('over', { launchStaticMarginCal: 3.1, staticMarginOk: true }),
     mkRun('ok', { launchStaticMarginCal: 1.5, staticMarginOk: false, stabilityFloorCal: 1 }),
     mkRun('unknown', { launchStaticMarginCal: null, staticMarginOk: true }),
-    mkRun('imported', { importedSummary: true, launchStaticMarginCal: 0.85, stabilityFloorCal: 0.67, staticMarginOk: true }),
+    mkRun('imported', { importedSummary: true, launchStaticMarginCal: 0.85, stabilityFloorCal: 0.67, staticMarginOk: true,
+      comments: 'Static margin 0.85 cal — under-stable. | Imported flight summary.', commentLevels: ['warning', 'info'] }),
     mkRun('stopped', { launchStaticMarginCal: 0.85, stabilityFloorCal: 0.67, staticMarginOk: true,
       simWarnings: [{ key: 'INCOMPLETE_FLIGHT', message: 'Flight stopped.' }] }),
   ];
@@ -55,15 +58,26 @@ it('drops invalid stored floors and exports the measured margin state ahead of t
   const take = (id: string) => saved.find(run => run.id === id)!;
   for (let i = 0; i < 5; i++) {
     expect(take(`bad-${i}`)).not.toHaveProperty('stabilityFloorCal');
-    expect(take(`bad-${i}`).staticMarginState).toBe('under');
+    expect(take(`bad-${i}`)).toMatchObject({ staticMarginState: 'under', staticMarginOk: false });
+    expect(commentsOf(take(`bad-${i}`))).toEqual([
+      { text: 'First note.', level: 'info' },
+      { text: 'Static margin 0.85 cal — under-stable.', level: 'warning' },
+      { text: 'Last note.', level: 'warning' },
+    ]);
   }
   expect(take('ok').stabilityFloorCal).toBe(1);
+  expect(take('ok').staticMarginOk).toBe(true);
+  expect(take('over').staticMarginOk).toBe(false);
+  expect(take('unknown').staticMarginOk).toBe(true);
+  expect(take('imported')).toMatchObject({ staticMarginOk: null, comments: 'Imported flight summary.', commentLevels: ['info'] });
   expect(take('stopped').stabilityFloorCal).toBe(0.67);
   const inOrder = runs.map(run => take(run.id));
   const table = runsToTable(inOrder);
   const column = table.headers.indexOf('Static margin OK');
   expect(table.rows.map(row => row[column])).toEqual(['NO', 'NO', 'NO', 'NO', 'NO', 'NO', 'yes', 'yes', '', 'caution']);
   expect(runsToTable([runs[8]!]).rows[0]![column]).toBe('');
+  expect(table.rows[8]![table.headers.indexOf('Static margin at launch guide exit (cal)')]).toBe('');
+  expect(runsToCsv([runs[0]!])).not.toContain('meets the 0.67 cal floor');
 });
 
 it.each(['SIM_ABORT', 'INCOMPLETE_FLIGHT'])('A25:6-2 exports measured failures after %s', key => {
@@ -1366,7 +1380,7 @@ describe('stored runs: a flight the time limit cut off (audit S6-1)', () => {
     ['landed before later queued events', airborne({ groundHitVelocity: 0, totalFlightTime: 1300 })],
     ['already stopped early', airborne({ simWarnings: [{ key: 'SIM_ABORT', priority: 'HIGH', message: 'Stopped.' }] })],
     ['already incomplete', airborne({ simWarnings: [{ key: 'INCOMPLETE_FLIGHT', priority: 'HIGH', message: 'Ended.' }] })],
-    ['imported from a file', airborne({ importedSummary: true } as Partial<SimRun>)],
+    ['imported from a file', airborne({ importedSummary: true, staticMarginOk: null })],
     ['with no flight time', airborne({ totalFlightTime: undefined as never })],
   ] as [string, SimRun][])('leaves a %s run byte-identical through the store and the CSV', (_name, run) => {
     const raw = JSON.stringify([run]);

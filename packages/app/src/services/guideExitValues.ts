@@ -9,7 +9,7 @@ const DESIGN_ESTIMATE = 'design estimate; no guide-exit sample';
 
 /** Missing provenance on older runs cannot establish a flight sample. */
 export function guideExitValueSource(run: SimRun, key: GuideExitValue, value = run[FIELD[key]]): string {
-  if (!Number.isFinite(value)) return 'unavailable';
+  if ((key === 'stability' && run.importedSummary) || !Number.isFinite(value)) return 'unavailable';
   if (Array.isArray(run.launchGuideDesignValues)) return run.launchGuideDesignValues.includes(key) ? DESIGN_ESTIMATE : 'flight sample';
   // Older runs kept the app's abort warning instead of the engine event.
   // Only the main flight's specific no-liftoff cause establishes a substitute.

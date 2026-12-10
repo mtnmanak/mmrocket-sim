@@ -203,6 +203,30 @@ describe('flight-data bundle', () => {
   });
 
   it.each([
+    [0, 0.85, false, 'under', false, 'Static margin 0.85 cal — under-stable.'],
+    [0.67, 0.85, false, 'short-ok', true, 'meets the 0.67 cal floor'],
+    [0.67, 1.50, false, 'ok', true, ''],
+    [0.67, 3.10, false, 'over', false, 'Static margin 3.10 cal — over-stable'],
+    [0.67, 0.85, true, null, null, ''],
+  ] as const)('reconciles a stale bundle verdict at floor %s and margin %s (imported %s)',
+    (stabilityFloorCal, launchStaticMarginCal, importedSummary, staticMarginState, staticMarginOk, text) => {
+      const x = input();
+      const selected: SimRun = { ...run, stabilityFloorCal, launchStaticMarginCal, importedSummary,
+        staticMarginState: 'short-ok', staticMarginOk: staticMarginOk !== true,
+        comments: 'Static margin 0.05 cal — under 1 caliber. | Flight note.', commentLevels: ['caution', 'info'] };
+      const files = unzipSync(buildFlightDataBundle({ ...x, run: selected }).bytes);
+      const saved = JSON.parse(strFromU8(files['run.json']!));
+      expect(saved).toMatchObject({ staticMarginState, staticMarginOk });
+      if (stabilityFloorCal === 0) expect(saved).not.toHaveProperty('stabilityFloorCal');
+      else expect(saved.stabilityFloorCal).toBe(stabilityFloorCal);
+      if (text) expect(saved.comments).toContain(text);
+      else expect(saved.comments).toBe('Flight note.');
+      expect(saved.comments).not.toContain('Static margin 0.05 cal');
+      expect(strFromU8(files['run.csv']!)).not.toContain('Static margin 0.05 cal');
+      expect(selected.staticMarginState).toBe('short-ok');
+    });
+
+  it.each([
     { includeCoordinates: false, imported: false }, { includeCoordinates: true, imported: false },
     { includeCoordinates: false, imported: true }, { includeCoordinates: true, imported: true },
   ])('retains profile-only forecast provenance with coordinate consent $includeCoordinates (imported $imported)', ({ includeCoordinates, imported }) => {

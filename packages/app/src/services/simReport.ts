@@ -261,6 +261,65 @@ export function isStabilityCaution(state: StabilityState | null): boolean {
   return state === 'short-ok' || state === 'over';
 }
 
+export function stabilityDisplay(cal: number, floorCal: number, state: StabilityState | null) {
+  const boundary = state === 'under' ? floorCal
+    : state === 'short-ok' ? SAFETY.minStaticMargin
+      : state === 'over' ? SAFETY.maxStaticMargin : null;
+  const digits = boundary !== null && cal.toFixed(2) === boundary.toFixed(2) ? 3 : 2;
+  const value = cal.toFixed(digits);
+  const relative = boundary === null || value !== boundary.toFixed(digits) ? null
+    : state === 'under' ? (floorCal < SAFETY.minStaticMargin ? 'just under its length floor' : 'just under its floor')
+      : state === 'short-ok' ? 'just under 1 caliber' : 'just above 3 calibers';
+  return { value, digits, relative };
+}
+
+function stabilityAdvisory(cal: number, floorCal: number, state: StabilityState | null, baseDrag: boolean) {
+  if (state === 'ok' || state === null) return null;
+  const { value, digits, relative } = stabilityDisplay(cal, floorCal, state);
+  const margin = `Static margin ${relative ?? `${value} cal`}`;
+  const baseDragNote = baseDrag ? ` Possible base-drag model. ${BASE_DRAG_MARGIN_NOTE}` : '';
+  if (state === 'under') {
+    const floor = floorCal < SAFETY.minStaticMargin && !relative ? ` (below the ${floorCal.toFixed(digits)} cal floor)` : '';
+    return { text: `${margin} — under-stable${floor}.${baseDragNote}`, level: 'warning' as const };
+  }
+  if (state === 'short-ok') {
+    const shownFloor = floorCal.toFixed(digits);
+    const floor = shownFloor === SAFETY.minStaticMargin.toFixed(digits) ? 'floor' : `${shownFloor} cal floor`;
+    const verdict = relative ? margin : `${margin} — under 1 caliber`;
+    return { text: `${verdict} and meets the ${floor} for a rocket this short (10 % of its length). Check its speed off the launch guide and the wind.${baseDragNote}`,
+      level: 'caution' as const };
+  }
+  return { text: `${margin} — over-stable (weathercocks readily).${baseDragNote}`, level: 'caution' as const };
+}
+
+/** Keep the persisted verdict, legacy flag and existing stability advisory in agreement. */
+export function reconcileRunStability(run: SimRun): void {
+  const floor = normalizeStabilityFloor(run.stabilityFloorCal);
+  if (run.stabilityFloorCal !== floor) delete run.stabilityFloorCal;
+  const state = runStabilityState(run);
+  if (run.staticMarginState !== undefined) run.staticMarginState = state;
+  if (state !== null) run.staticMarginOk = state === 'ok' || state === 'short-ok';
+  else if (run.importedSummary) run.staticMarginOk = null;
+
+  if (typeof run.comments !== 'string') return;
+  const comments = run.comments.split(COMMENT_SEP);
+  // Only the app's own advisory: a part named "Static margin" starts other warnings ("Static margin opens at…").
+  const isStabilityComment = (text: string) => /^Static margin (?:[+-]?\d[\d.]* cal\b|just (?:under|below|above)\b)/.test(text);
+  const first = comments.findIndex(isStabilityComment);
+  if (first === -1) return;
+  const advisory = run.launchStaticMarginCal == null ? null : stabilityAdvisory(run.launchStaticMarginCal,
+    floor, state, comments.some(text => isStabilityComment(text) && text.includes(BASE_DRAG_MARGIN_NOTE)));
+  const levels = Array.isArray(run.commentLevels) && commentLevelsAlign(run) ? run.commentLevels : undefined;
+  const kept = comments.flatMap((text, index) => {
+    if (!isStabilityComment(text)) return [{ text, level: levels?.[index] ?? 'info' as const }];
+    return index === first && advisory ? [advisory] : [];
+  });
+  run.comments = kept.map(comment => comment.text).join(COMMENT_SEP);
+  if (levels || advisory) run.commentLevels = kept.map(comment => comment.level);
+  // A misaligned legacy array must not line up by accident with the shortened list.
+  else delete run.commentLevels;
+}
+
 export function stabilityLength(info: Pick<StaticInfo, 'length'> & { lengthAerodynamic?: number }): number {
   return info.lengthAerodynamic && info.lengthAerodynamic > 0 ? info.lengthAerodynamic : info.length;
 }
@@ -297,15 +356,13 @@ export type StabilityUnit = 'cal' | 'pct' | 'both';
  */
 export function formatStability(
   info: Pick<StaticInfo, 'cp' | 'cg' | 'length' | 'stabilityCalibers'>
-    & { lengthAerodynamic?: number; cpWorst?: number; stabilityCalibersWorst?: number },
+    & { lengthAerodynamic?: number; cpWorst?: number; stabilityCalibersWorst?: number; stabilityFloorCal?: number },
   unit: StabilityUnit = 'cal',
 ): string {
-  const cal = `${shownStability(info).toFixed(2)} cal`;
-  if (unit === 'cal') return cal;
-  const pct = stabilityPercent(info);
-  if (pct === null) return cal;
-  const pctText = `${pct.toFixed(1)}%`;
-  return unit === 'pct' ? pctText : `${cal} · ${pctText}`;
+  const cal = shownStability(info);
+  const floor = normalizeStabilityFloor(info.stabilityFloorCal);
+  const margin = formatStabilityValues(cal, unit === 'cal' ? null : stabilityPercent(info), unit, floor, stabilityState(cal, floor));
+  return margin.value + (margin.unit === 'cal' ? ' cal' : margin.unit);
 }
 
 /**
@@ -313,17 +370,33 @@ export function formatStability(
  * predates `launchStaticMarginPct` — a saved flight cannot be re-measured.
  */
 export function formatRunStability(
-  cal: number | null,
-  pct: number | null | undefined,
+  run: Pick<SimRun, 'launchStaticMarginCal' | 'launchStaticMarginPct' | 'stabilityFloorCal' | 'importedSummary'>,
   unit: StabilityUnit = 'cal',
+  state = runStabilityState(run),
 ): { value: string; unit: string } {
-  if (cal === null || !Number.isFinite(cal)) return { value: '—', unit: 'cal' };
-  const calText = cal.toFixed(2);
+  if (state === null || run.launchStaticMarginCal == null) return { value: '—', unit: '' };
+  return formatStabilityValues(run.launchStaticMarginCal, run.launchStaticMarginPct, unit,
+    normalizeStabilityFloor(run.stabilityFloorCal), state);
+}
+
+function formatStabilityValues(
+  cal: number, pct: number | null | undefined, unit: StabilityUnit, floor: number, state: StabilityState | null,
+): { value: string; unit: string } {
+  const { value, relative } = stabilityDisplay(cal, floor, state);
+  if (relative) return { value: relative, unit: '' };
   if (unit === 'cal' || pct == null || !Number.isFinite(pct)) {
-    return { value: calText, unit: 'cal' };
+    return { value, unit: 'cal' };
   }
-  if (unit === 'pct') return { value: pct.toFixed(1), unit: '%' };
-  return { value: `${calText} cal · ${pct.toFixed(1)}`, unit: '%' };
+  const boundary = state === 'under' ? floor
+    : state === 'short-ok' ? SAFETY.minStaticMargin : state === 'over' ? SAFETY.maxStaticMargin : null;
+  const pctBoundary = boundary !== null && cal !== 0 ? pct / cal * boundary : null;
+  const digits = pctBoundary !== null && pct.toFixed(1) === pctBoundary.toFixed(1) ? 2 : 1;
+  const pctText = pct.toFixed(digits);
+  if (pctBoundary !== null && pctText === pctBoundary.toFixed(digits)) {
+    return { value, unit: 'cal' };
+  }
+  if (unit === 'pct') return { value: pctText, unit: '%' };
+  return { value: `${value} cal · ${pctText}`, unit: '%' };
 }
 
 
@@ -2797,29 +2870,8 @@ export function buildSimRun(input: {
     say(`Landing ${landingText(landingRate!)}`, 'warning');
   }
   if (hasMarginAdvisory && launchStaticMarginCal !== null) {
-    const boundary = marginState === 'under' ? floorCal
-      : marginState === 'short-ok' ? SAFETY.minStaticMargin : SAFETY.maxStaticMargin;
-    const digits = Number(launchStaticMarginCal.toFixed(2)) === Number(boundary.toFixed(2)) ? 3 : 2;
-    const shownMargin = launchStaticMarginCal.toFixed(digits);
-    const shownBoundary = boundary.toFixed(digits);
-    const sameRoundedValue = Number(shownMargin) === Number(shownBoundary);
-    const margin = `Static margin ${shownMargin} cal`;
-    const baseDragNote = info.hasPossibleBaseDragModel ? ` Possible base-drag model. ${BASE_DRAG_MARGIN_NOTE}` : '';
-    if (marginState === 'under') {
-      const floor = floorCal < SAFETY.minStaticMargin ? ` (below the ${shownBoundary} cal floor)` : '';
-      const verdict = sameRoundedValue
-        ? `Static margin just below the ${shownBoundary} cal floor — under-stable`
-        : `${margin} — under-stable${floor}`;
-      say(`${verdict}.${baseDragNote}`, 'warning');
-    } else if (marginState === 'short-ok') {
-      const shownFloor = floorCal.toFixed(digits);
-      const floor = shownFloor === shownBoundary ? 'floor' : `${shownFloor} cal floor`;
-      const verdict = sameRoundedValue ? 'Static margin just under 1 caliber' : `${margin} — under 1 caliber`;
-      say(`${verdict} and meets the ${floor} for a rocket this short (10 % of its length). Check its speed off the launch guide and the wind.${baseDragNote}`, 'caution');
-    } else {
-      const verdict = sameRoundedValue ? 'Static margin just above 3 calibers' : margin;
-      say(`${verdict} — over-stable (weathercocks readily).${baseDragNote}`, 'caution');
-    }
+    const advisory = stabilityAdvisory(launchStaticMarginCal, floorCal, marginState, info.hasPossibleBaseDragModel === true);
+    if (advisory) say(advisory.text, advisory.level);
   }
   const chargeStages = input.advisoryTree ? kernelStageIdByNode(input.advisoryTree) : undefined;
   const chargeStage = input.primaryMountId ? chargeStages?.get(input.primaryMountId) : undefined;

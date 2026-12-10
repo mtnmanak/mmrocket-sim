@@ -133,6 +133,26 @@ describe('snapshotWithHeader — a refused canvas is named', () => {
     expect((out as { ok: Blob }).ok).toBe(png);
   });
 
+  it.each([
+    [0.45, '#ad2436', '⚠ 0.45 cal — under-stable'],
+    [0.9999, '#855300', '△ just under 1 caliber — short-rocket caution'],
+    [3.1, '#855300', '△ 3.10 cal — over-stable'],
+  ] as const)('paints the snapshot header verdict at %s cal', async (stabilityCalibers, ink, text) => {
+    const painted: { text: string; ink: string }[] = [];
+    const ctx = {
+      fillStyle: '', fillRect: vi.fn(), drawImage: vi.fn(), measureText: () => ({ width: 100 }),
+      fillText(text: string) { painted.push({ text, ink: this.fillStyle }); },
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob')
+      .mockImplementation((cb: BlobCallback) => { cb(new Blob(['image'])); });
+    const info = { length: 0.4, refDiameter: 0.1, mass: 0.5, massEmpty: 0.5, cg: 0.16, cp: 0.25, cna: 2,
+      stabilityCalibers, stabilityFloorCal: 0.67 } as import('./simReport.js').DesignStaticInfo;
+    await snapshotWithHeader(glCanvas(), { ...DATA, info, stabilityUnit: 'cal' }, 'png');
+    expect(painted.find(line => line.text.includes(text))?.ink).toBe(ink);
+  });
+
   it.each(['png', 'jpeg'] as const)('S7c-b10 wraps the measured 3D snapshot title for %s', async format => {
     const name = 'W'.repeat(100);
     const frame = Object.assign(glCanvas(), { width: 1920, height: 1080 });

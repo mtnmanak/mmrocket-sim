@@ -2,7 +2,7 @@ import { fmtSi, type UnitSelection } from '../prefs/units.js';
 import { FIN_DRAWING_OMISSION_NOTE } from '../tree/finOutline.js';
 import { escapeXml } from './xmlUtil.js';
 import { wrapSvgLabel } from './svgLabels.js';
-import { formatStability, hasAerodynamicForce, hasLoadedCg, shownCp, shownStability, stabilityState, type DesignStaticInfo, type StabilityUnit } from './simReport.js';
+import { formatStability, hasAerodynamicForce, hasLoadedCg, isStabilityCaution, shownCp, shownStability, stabilityState, type DesignStaticInfo, type StabilityUnit } from './simReport.js';
 import { stabilityReadout } from '../components/stabilityWording.js';
 import { downloadBlob as saveBlob, type ExportReceipt } from './saveFile.js';
 
@@ -72,10 +72,10 @@ export function dataHeader(d: ExportData) {
         // A printed template carries both margin units.
         const margin = cp ? formatStability(i, d.stabilityUnit ?? 'both') : '';
         const state = cp ? stabilityState(shownStability(i), i.stabilityFloorCal) : null;
-        if (state === 'under' || state === 'short-ok') {
+        if (state === 'under' || isStabilityCaution(state)) {
           stability = { index: lines.length, tier: state === 'under' ? 'danger' : 'caution' };
         }
-        lines.push(cp ? `${cg}, ${cp}, margin ${state === 'under' || state === 'short-ok' ? stabilityReadout(state, margin) : margin}`
+        lines.push(cp ? `${cg}, ${cp}, margin ${state && stability ? stabilityReadout(state, margin) : margin}`
           : `${cg} from nose tip, no CP or margin — no lift yet`);
       } else {
         lines.push(`${cp ?? 'no CP — no lift yet'}, CG and margin unavailable`);
@@ -88,6 +88,8 @@ export function dataHeader(d: ExportData) {
 }
 
 const UNDER_STABLE_INK = '#ad2436'; // brand light --mmr-danger
+const CAUTION_INK = '#855300'; // brand light --mmr-warning
+const STABILITY_INK = { danger: UNDER_STABLE_INK, caution: CAUTION_INK };
 
 /** Light-theme values for the CSS variables the schematic markup uses, and
  *  ONLY those (schematicExport.test holds the list to the markup both ways):
@@ -180,16 +182,16 @@ export function schematicSvg(
   const labels = lines.flatMap((line, i) => {
     const title = i === 0;
     const size = title ? Math.round(fs * 1.25) : fs;
-    const danger = stability?.index === i && stability.tier === 'danger';
-    return wrapSvgLabel(line, viewW - 2 * left, size).map(text => ({ text, size, title, danger }));
+    const ink = stability?.index === i ? STABILITY_INK[stability.tier] : undefined;
+    return wrapSvgLabel(line, viewW - 2 * left, size).map(text => ({ text, size, title, ink }));
   });
   const headerH = lineH * (labels.length + 1);
   const totalH = viewH + headerH;
 
   const mm = (px: number) => (px / pxPerM) * 1000;
-  const header = labels.map(({ text, size, title, danger }, i) =>
+  const header = labels.map(({ text, size, title, ink }, i) =>
     `<text x="${left}" y="${lineH * (i + 1)}" font-size="${size}"`
-    + `${title ? ' font-weight="bold"' : ''}${danger ? ` fill="${UNDER_STABLE_INK}"` : ''}>${escapeXml(text)}</text>`).join('\n');
+    + `${title ? ' font-weight="bold"' : ''}${ink ? ` fill="${ink}"` : ''}>${escapeXml(text)}</text>`).join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${viewW} ${totalH}"
@@ -305,15 +307,15 @@ export function snapshotWithHeader(glCanvas: HTMLCanvasElement, d: ExportData, f
   const wrapped = lines.flatMap((text, i) => {
     const font = `${i === 0 ? 'bold ' : ''}${i === 0 ? Math.round(fs * 1.25) : fs}px Arial, Helvetica, sans-serif`;
     c.font = font;
-    const danger = stability?.index === i && stability.tier === 'danger';
-    return wrapCanvasLine(text, c, textWidth).map(line => ({ line, font, danger }));
+    const ink = stability?.index === i ? STABILITY_INK[stability.tier] : undefined;
+    return wrapCanvasLine(text, c, textWidth).map(line => ({ line, font, ink }));
   });
   const headerH = lineH * (wrapped.length + 1);
   if (canvas.height !== headerH + glCanvas.height) canvas.height = headerH + glCanvas.height;
   c.fillStyle = '#ffffff';
   c.fillRect(0, 0, canvas.width, canvas.height);
-  wrapped.forEach(({ line, font, danger }, i) => {
-    c.fillStyle = danger ? UNDER_STABLE_INK : '#03254f'; // brand light --mmr-text
+  wrapped.forEach(({ line, font, ink }, i) => {
+    c.fillStyle = ink ?? '#03254f'; // brand light --mmr-text
     c.font = font;
     c.fillText(line, x, lineH * (i + 1), textWidth);
   });

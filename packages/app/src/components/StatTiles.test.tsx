@@ -77,6 +77,22 @@ const GOOD = {
   staticMarginOk: true, weathercockRisk: 'low',
 } as unknown as SimRun;
 
+it.each([
+  [0.45, false, '⚠ 0.45', 'stability-bad', 'under-stable'],
+  [0.85, false, '△ 0.85', 'stability-warn', 'short-rocket caution'],
+  [3.10, false, '△ 3.10', 'stability-warn', 'over-stable'],
+  [1.30, false, '✓ 1.30', 'stability-good', 'ok'],
+  [0.85, true, '—', undefined, undefined],
+] as const)('shows the run verdict in the optional margin tile at %s cal (imported %s)',
+  (launchStaticMarginCal, importedSummary, value, className, qualification) => {
+    const metric = RESULT_TILE_METRICS.find(m => m.id === 'staticMargin')!;
+    const tile = metric.render({ ...GOOD, launchStaticMarginCal, importedSummary, stabilityFloorCal: 0.67,
+      launchGuideDesignValues: [] }, U);
+    expect(tile.value).toBe(value);
+    expect(tile.className).toBe(className);
+    expect(tile.qualification).toBe(qualification);
+  });
+
 /**
  * The result fields the bridge can null out. Listed by name rather than
  * "every numeric key" so that a new SimRun field has to be considered here —
@@ -195,7 +211,7 @@ describe('FlightStats — the aborted flight must not unmount the app', () => {
     localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([GOOD]));
     const [run] = loadRuns();
     render(<FlightStats run={run!} />);
-    expect(host.querySelector('.stat-label')?.textContent).toBe('Static margin (source not recorded)');
+    expect(host.querySelector('.stat-label')?.textContent).toBe('Static margin (ok; source not recorded)');
     expect(host.querySelector('.stat-value')?.textContent).toMatch(/1\.30\s*cal/);
   });
 

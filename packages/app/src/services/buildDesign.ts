@@ -3,7 +3,10 @@ import {
 } from '@online-openrocket/engine';
 import type { UnitSelection } from '../prefs/units.js';
 import type { MountMotor } from '../model/design.js';
-import { hasAerodynamicFinArea, railInterferenceWarnings, wakeShadowWarnings } from '../tree/mountAngle.js';
+import { railInterferenceWarnings, wakeShadowWarnings } from '../tree/mountAngle.js';
+import { kernelNum } from '../tree/kernelDefaults.js';
+import { numOpt } from '../tree/nodeNum.js';
+import { tubeFinWall } from '../tree/tubefins.js';
 import { prepareBuildFailure, oversizedFinProblems } from '../tree/sanitize.js';
 import { engineTree, flownRecoveryDevices, type FlownRecoveryDevice } from '../tree/treeModel.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
@@ -110,8 +113,70 @@ export function buildDesign<R extends BuildHandle>(
   return buildWithRefusals(input, handles, new Map(), deferDisplay);
 }
 
-function hasRealFins(nodes: readonly ComponentNode[], parent?: ComponentNode): boolean {
-  return nodes.some(node => hasAerodynamicFinArea(node, parent) || hasRealFins(node.children ?? [], node));
+const planarFinNames: Partial<Record<ComponentNode['type'], string>> = {
+  trapezoidfinset: '[TrapezoidFinSet.TrapezoidFinSet]',
+  ellipticalfinset: '[EllipticalFinSet.Ellipticalfinset]',
+  freeformfinset: '[FreeformFinSet.FreeformFinSet]',
+};
+
+function tubeFinHasBore(fin: ComponentNode, body: ComponentNode): boolean {
+  // ComponentFactory and TubeFinSet resolve count, radius and inherited wall
+  // on the parent body tube. TubeFinSetCalc has a strict 1 mm radius cutoff.
+  const count = Math.max(1, Math.min(8, Math.trunc(numOpt(fin, 'finCount') ?? 6)));
+  const bodyRadius = kernelNum(body, 'outerRadius');
+  const explicitRadius = numOpt(fin, 'outerRadius');
+  const sine = Math.sin(Math.PI / count);
+  const automaticRadius = count < 3 ? bodyRadius : bodyRadius * (sine / (1 - sine));
+  const radius = explicitRadius === undefined ? automaticRadius : Math.max(0, explicitRadius);
+  const bodyWall = body['filled'] === true ? bodyRadius : kernelNum(body, 'thickness');
+  return kernelNum(fin, 'length') > 0 && radius >= 0.001 && radius > tubeFinWall(fin, radius, bodyWall);
+}
+
+function hasKernelFinLift(
+  input: DesignBuildInput, rocket: BuildHandle, info: DesignStaticInfo,
+): boolean {
+  if (!(rocket instanceof OrkRocket)) return false;
+  const areaWarnings = info.warningTexts.filter(text => text.startsWith('[Warning.ZERO_AREA_FIN]'));
+  const warnedSources = new Set(areaWarnings.map(text => /^\[Warning\.ZERO_AREA_FIN\]:\s*"([\s\S]*)"$/.exec(text)?.[1]));
+  let removed = false;
+  const withoutCandidateFins = (nodes: ComponentNode[], parent?: ComponentNode): ComponentNode[] =>
+    nodes.flatMap(node => {
+      const fallback = planarFinNames[node.type];
+      // A one- or two-fin set can be edge-on to the reference plane, where it adds no
+      // lift to compare; it earns no allowance (the floor stays 1 caliber).
+      const planar = fallback && Math.trunc(numOpt(node, 'finCount') ?? 3) >= 3 && !warnedSources.has(undefined)
+        && !warnedSources.has(node.name && !/^[ \t\n\r\f\v]*$/.test(node.name) ? node.name : fallback);
+      if (planar || (node.type === 'tubefinset' && parent?.type === 'bodytube' && tubeFinHasBore(node, parent))) {
+        removed = true;
+        return [];
+      }
+      return [node.children ? { ...node, children: withoutCandidateFins(node.children, node) } : node];
+    });
+  const components = withoutCandidateFins(input.tree.components);
+  if (!removed) return false;
+
+  // The bridge exposes total CNa, and FinSetCalc can clear its own zero-area
+  // warning. Compare the same airframe with the eligible sets removed. Both
+  // kernel builds resolve automatic mounts, including transition radii.
+  const mach = 0.3; // staticInfo's Mach at zero AoA
+  const addsLift = (full: number | null | undefined, reduced: number | null | undefined) =>
+    typeof full === 'number' && typeof reduced === 'number'
+    && Number.isFinite(full) && Number.isFinite(reduced)
+    && full - reduced > Math.max(1e-8, Math.abs(full) * 1e-12);
+  let reduced: OrkRocket | undefined;
+  try {
+    // The injected factory can capture the tree for the returned flight
+    // handle, as /describe does. Keep this temporary handle independent.
+    reduced = OrkRocket.buildTree(engineTree({ ...input.tree, components }));
+    reduced.setRogersModifiedBarrowman(input.hybrid || input.kbf);
+    reduced.setHybridAero(input.hybrid ?? false);
+    reduced.setSupersonicAero(input.supersonic);
+    return addsLift(info.cna, reduced.forceSamples([mach])[0]?.[3]);
+  } catch {
+    return false;
+  } finally {
+    reduced?.release();
+  }
 }
 
 function buildWithRefusals<R extends BuildHandle>(
@@ -248,11 +313,11 @@ function buildWithRefusals<R extends BuildHandle>(
     const baseDrag = baseDragCandidates(tree);
     const baseDragWarnings = baseDragImportNotes(tree, baseDrag);
     const hasPossibleBaseDragModel = baseDrag.length > 0;
+    const lengthFloor = stabilityFloorCal(aerodynamicLength(info), info.refDiameter, true, hasAerodynamicForce(info));
     const screenedInfo: DesignStaticInfo = Object.assign(info, {
       // A flagged part can inflate the modeled margin, so it cannot earn an allowance.
-      stabilityFloorCal: hasPossibleBaseDragModel ? SAFETY.minStaticMargin
-        : stabilityFloorCal(aerodynamicLength(info), info.refDiameter,
-          hasRealFins(tree.components), hasAerodynamicForce(info)),
+      stabilityFloorCal: !hasPossibleBaseDragModel && lengthFloor < SAFETY.minStaticMargin
+        && hasKernelFinLift(input, rocket, info) ? lengthFloor : SAFETY.minStaticMargin,
       hasPossibleBaseDragModel,
     });
     const appWarningsFor = (units?: UnitSelection) => [

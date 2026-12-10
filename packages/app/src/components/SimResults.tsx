@@ -30,7 +30,7 @@ import { CSV_BOM, downloadBlob, stampedName } from '../services/fileName.js';
 import { tableToXlsx, XLSX_MIME } from '../services/xlsx.js';
 import { noteText } from '../services/noteField.js';
 import { DEFAULT_RUN_COLUMNS, RUN_SUMMARY_COLUMNS, summaryCell, summaryUnitSuffix } from '../services/runSummaryColumns.js';
-import { STABILITY_GLYPH, STABILITY_WORD } from './stabilityWording.js';
+import { STABILITY_CLASS, STABILITY_GLYPH, STABILITY_WORD } from './stabilityWording.js';
 
 /**
  * Detailed launch report (the full attribute list from the owner's flight-day
@@ -426,8 +426,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
               <Row label={guideExitValueLabel(run, 'cp')}
                 value={run.launchCP === null ? '—' : fmtSi('length', len, run.launchCP, 3)} quantity="length" />
               {(() => {
-                const m = formatRunStability(
-                  run.launchStaticMarginCal, run.launchStaticMarginPct, prefs.stabilityUnit);
+                const m = formatRunStability(run, prefs.stabilityUnit, launchStability);
                 return (
                   <Row label={guideExitValueLabel(run, 'stability')} value={m.value} unit={m.unit}
                     bad={launchStability === 'under'} warn={isStabilityCaution(launchStability)} />
@@ -806,7 +805,7 @@ export function SimHistory({
                     <td>{candidateDelayText(r, 'flownDelay', v => `${v}s`) ?? (Number.isFinite(r.delayS) ? `${r.delayS}s`
                       : r.delayS === Infinity ? 'P' : '—')}</td>
                     {columns.map(column => <td key={column.id}
-                      className={column.guideValue === 'stability' && stability === 'short-ok' ? 'stability-warn' : undefined}>
+                      className={column.guideValue === 'stability' && stability && stability !== 'ok' ? STABILITY_CLASS[stability] : undefined}>
                       {summaryCell(column, r, prefs.units)}
                     </td>)}
                     <td className={r.importedSummary ? undefined : unsafe ? 'stability-bad' : caution ? 'stability-warn' : 'stability-good'}>
@@ -814,8 +813,8 @@ export function SimHistory({
                       <span className="sr-only">{r.importedSummary ? 'Checks unavailable' : unsafe ? 'Failed checks' : caution ? 'Caution' : 'Passed checks'}</span>
                       {!r.importedSummary && runHasDanger(r)
                         && <span className="stability-bad"> ⚠ danger</span>}
-                      {!r.importedSummary && stability === 'short-ok'
-                        && <span className="stability-warn"> {STABILITY_WORD[stability]}</span>}
+                      {stability && stability !== 'ok'
+                        && <span className={STABILITY_CLASS[stability]}> {STABILITY_WORD[stability]}</span>}
                     </td>
                     <td title={status.title}>{status.label}</td>
                     <td>{r.windLevels?.length ? `${r.windLevels.length} levels` : r.importedSummary ? '—' : "No"}</td>

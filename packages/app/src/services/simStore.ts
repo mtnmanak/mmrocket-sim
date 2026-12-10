@@ -3,7 +3,7 @@ import { validRunExportContext } from './runExportContext.js';
 import type { DesignMatchKey } from './simReport.js';
 import { restoredWarnings, storedWarnings } from './storedWarnings.js';
 import { csvCell } from './csvUtil.js';
-import { deploymentVerdict, openingVerdict, descentVerdict, incompleteFlightWarning, normalizeStabilityFloor, runStabilityState, runStoppedEarly, SAFETY, type SimRun } from './simReport.js';
+import { deploymentVerdict, openingVerdict, descentVerdict, formatRunStability, incompleteFlightWarning, reconcileRunStability, runStabilityState, runStoppedEarly, SAFETY, type SimRun } from './simReport.js';
 import { flownMaxFlightTimeS, MAX_FLIGHT_TIME_S_RANGE } from './launchConditions.js';
 import { isAeroModel } from './aeroProvenance.js';
 import { railNeeded, railNeededResultCell, railNeededHeader } from './railNeeded.js';
@@ -120,8 +120,7 @@ export function loadRuns(): SimRun[] {
       && typeof (r as { id?: unknown }).id === 'string');
     const runIds = new Set(list.map(r => r.id));
     for (const r of list) {
-      if (r.stabilityFloorCal !== normalizeStabilityFloor(r.stabilityFloorCal)) delete r.stabilityFloorCal;
-      if (r.staticMarginState !== undefined) r.staticMarginState = runStabilityState(r);
+      reconcileRunStability(r);
       if (!Array.isArray(r.launchGuideDesignValues)
         || !r.launchGuideDesignValues.every(key => key === 'cg' || key === 'cp' || key === 'stability')) {
         delete r.launchGuideDesignValues;
@@ -625,7 +624,12 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
     (r) => round(scaled(r.rodExitAoa, 180 / Math.PI), 2)],
   [`CG at launch guide exit (${sym('length', 'm')})`, (r) => cv('length', r.launchCG, 4)],
   [`CP at launch guide exit (${sym('length', 'm')})`, (r) => cv('length', r.launchCP, 4)],
-  ['Static margin at launch guide exit (cal)', (r) => round(r.launchStaticMarginCal)],
+  ['Static margin at launch guide exit (cal)', (r) => {
+    const state = runStabilityState(r);
+    if (state === null || r.launchStaticMarginCal == null) return '';
+    const margin = formatRunStability(r, 'cal', state);
+    return margin.unit ? Number(margin.value) : r.launchStaticMarginCal;
+  }],
   [`Altitude at deployment (${sym('altitude', 'm')})`, (r) => cv('altitude', r.altitudeAtDeployment)],
   [`Velocity at deployment (${sym('velocity', 'm/s')})`, (r) => cv('velocity', r.velocityAtDeployment)],
   ['Deployments', (r) => (r.deployments ?? [])
@@ -671,7 +675,12 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   // Machine keys, not prose — greppable/filterable in a spreadsheet; the
   // report renders the plain-language version (simWarnings.ts).
   ['Sim warnings', (r) => warningKeysCell(r.simWarnings)],
-  ['Comments', (r) => runStoppedEarly(r) ? `${r.comments}${r.comments ? ' | ' : ''}Flight incomplete: results must not be read as safe; check Maximum flight time and flight warnings.` : r.comments],
+  ['Comments', (r) => {
+    const exported = { ...r };
+    reconcileRunStability(exported);
+    const { comments } = exported;
+    return runStoppedEarly(r) ? `${comments}${comments ? ' | ' : ''}Flight incomplete: results must not be read as safe; check Maximum flight time and flight warnings.` : comments;
+  }],
   // Trailing on purpose (Stage B): existing spreadsheet imports keep their
   // column positions; runs stored before the field export an empty cell.
   // The table's own label, so a Batch row says "Batch · <label>" here too: a

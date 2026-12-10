@@ -51,6 +51,16 @@ describe('saved-run summary columns (N058)', () => {
     expect(summaryCell(column, run!, INITIAL_UNITS))
       .toBe('△ 0.85 — short-rocket caution (design estimate; no guide-exit sample)');
   });
+  it('uses the run verdict in both history margin units and leaves imported margins blank', () => {
+    const cal = RUN_SUMMARY_COLUMNS.find(c => c.id === 'launchStaticMarginCal')!;
+    const pct = RUN_SUMMARY_COLUMNS.find(c => c.id === 'launchStaticMarginPct')!;
+    const run = { launchStaticMarginCal: 0.45, launchStaticMarginPct: 6.75, stabilityFloorCal: 0.67,
+      launchGuideDesignValues: [] } as unknown as SimRun;
+    expect(summaryCell(cal, run, INITIAL_UNITS)).toBe('⚠ 0.45 — under-stable');
+    expect(summaryCell(pct, run, INITIAL_UNITS)).toBe('⚠ 6.75 — under-stable');
+    expect(summaryCell(cal, { ...run, importedSummary: true }, INITIAL_UNITS)).toBe('');
+    expect(summaryCell(pct, { ...run, importedSummary: true }, INITIAL_UNITS)).toBe('');
+  });
   it('N032 separates apogee, deployment and load heights from landing drift', () => {
     const units = { ...INITIAL_UNITS, altitude: 'ft', distance: 'km' };
     const peak = { value: 1, time: 1, altitude: 304.8, mach: 0.1, aoa: 0.01 };
