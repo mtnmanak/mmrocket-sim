@@ -1417,9 +1417,10 @@ const NO_EXIT_NOTES = {
  * LOKI: this paragraph used to say nothing published had been found and that
  * the owner would measure the line. Both halves turned out to be published by
  * Loki, and since 2026-09-13 the LOKI section below reads them. What is left for
- * a caliper is the two 54/4000 one-time-use nozzles (L2050LW, M1378LR), whose
- * commercial-throat cell reads "Single Use"; the owner has them and will
- * measure. Those go in MEASURED_NOZZLES below, never by hand into nozzles.json
+ * a caliper was the two 54/4000 one-time-use nozzles (L2050LW, M1378LR), whose
+ * commercial-throat cell reads "Single Use", and the L1040LR's single-use nozzle;
+ * the owner measured all three on 2026-12-10. They are in MEASURED_NOZZLES below,
+ * never by hand in nozzles.json
  * (a hand edit is wiped by the next run of this script). Testers' own RASAero
  * files are NOT a source, and they show why a user-typed number is not data:
  * four type 0.9 in for the 54 mm K627LR, and the same corpus types 0, 0.91 and
@@ -1444,6 +1445,27 @@ const MEASURED_NOZZLES = [
   // the published row still exists and has the stated exitSource.
   // Each entry reaches `measured` for the record and `motors` for the app.
   // `appliesTo` names each motor by its motors.json id and designation.
+  // Measured by the owner on the hardware, 2026-12-10 (docs/testing/issues-2026-12-10b.md).
+  {
+    manufacturer: 'Loki', partNo: '54/2800 single-use (L1040LR)', exitDiameterIn: 1.324, throatDiameterIn: 0.495,
+    measuredBy: 'the owner', measuredOn: '2026-12-10',
+    appliesTo: [{ motorId: '5f4294d2000231000000043d', designation: 'L1040LR' }],
+    replacesPublished: {
+      exitSource: 'loki-case-table',
+      reason: 'Loki\'s reload list says the L1040 kit uses a single-use nozzle with a 2-turn internal retaining ring; '
+        + 'the measured exit is that nozzle\'s, while the 1.25 in case-table figure describes the standard #42 nozzle.',
+    },
+  },
+  {
+    manufacturer: 'Loki', partNo: '54/4000 single-use (L2050LW)', exitDiameterIn: 1.593, throatDiameterIn: 0.825,
+    measuredBy: 'the owner', measuredOn: '2026-12-10',
+    appliesTo: [{ motorId: '5f4294d2000231000000043e', designation: 'L2050LW' }],
+  },
+  {
+    manufacturer: 'Loki', partNo: '54/4000 single-use (M1378LR)', exitDiameterIn: 1.562, throatDiameterIn: 0.658,
+    measuredBy: 'the owner', measuredOn: '2026-12-10',
+    appliesTo: [{ motorId: '5f4294d2000231000000044c', designation: 'M1378LR' }],
+  },
 ];
 
 /**
@@ -2334,8 +2356,6 @@ export function buildNozzleDb({
   const lokiWithoutExit = LOKI.filter((m) => !lokiExitIds.has(m.motorId)).map((m) => m.designation).sort();
   const lokiRowlessReasons = {
     N5500LW: 'Loki lists its 98 mm hardware as Historical Information Only — Not In Production and publishes no exit band above 76 mm.',
-    L2050LW: 'Loki identifies its 54/4000 nozzle as Single Use. It needs a nozzle measurement.',
-    M1378LR: 'Loki identifies its 54/4000 nozzle as Single Use. It needs a nozzle measurement.',
     'H500-LW': 'The catalogue lists the motor as out of production with no case stated.',
   };
   const lokiRowIds = new Set(outputLokiRows.map(m => m.motorId));

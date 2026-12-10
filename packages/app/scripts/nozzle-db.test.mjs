@@ -1090,10 +1090,8 @@ describe('the gaps are stated rather than left blank', () => {
     // `nozzleDb.ts` reads `motors` and nothing else, so a measurement would
     // have reached this file and not the app. The builder now merges them.
     //
-    // ⚠ THIS TEST IS VACUOUS WHILE `measured` IS EMPTY, and it is today. That
-    // is deliberate and it is said out loud: it goes live the moment the first
-    // measurement lands (Eric is measuring L2050LW and M1378LR), which is
-    // exactly when a silent regression here would cost something. The merge
+    // Live since 2026-12-10: the owner's readings of L1040LR, L2050LW and M1378LR
+    // are in `measured`. Until then this test was vacuous, and said so. The merge
     // itself was proved by hand on 2026-09-13 with a temporary entry: two rows
     // appeared in `motors` at exitSource "measured" and Loki 54 mm coverage
     // went 14/16 to 16/16. Do not read a green tick here as proof of the merge

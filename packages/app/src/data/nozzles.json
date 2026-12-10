@@ -12,13 +12,13 @@
   "distinctNozzleParts": 115,
   "partsWithExitDiameter": 93,
   "partsResolvedPerMotor": 20,
-  "motorsWithExit": 291,
-  "motorsMatchedToCatalogue": 291,
-  "motorsLoadableWithExit": 284,
+  "motorsWithExit": 293,
+  "motorsMatchedToCatalogue": 293,
+  "motorsLoadableWithExit": 286,
   "aerotechMatched": 235,
-  "lokiMatched": 56,
+  "lokiMatched": 58,
   "aerotechMatchedInProduction": 233,
-  "lokiMatchedInProduction": 55,
+  "lokiMatchedInProduction": 57,
   "motorsWithTwoNozzleOptions": 9,
   "catalogueMotors": 1157,
   "catalogueAeroTech": 308,
@@ -30,15 +30,15 @@
   "dmsInProductionWithExit": 38,
   "lokiSheetsRead": 21,
   "lokiMotorsOnASheet": 43,
-  "lokiRows": 56,
-  "lokiRowsWithExit": 55,
+  "lokiRows": 58,
+  "lokiRowsWithExit": 57,
   "lokiRowsFromReloadList": 4,
-  "lokiRowsFromCaseTable": 9,
+  "lokiRowsFromCaseTable": 8,
   "catalogueLoki": 60,
   "catalogueLokiInProduction": 58
  },
  "gaps": {
-  "Loki": "Loki's Tech Info page gives exit diameters by casing and nozzle-number band. The kit's instruction sheet or Loki's Reload Kits list can identify a motor's nozzle. A standard exit for a single-use nozzle is low confidence. Caliper readings are recorded in measured. 55 of 60 catalogued Loki motors carry an exit. Exit still unknown for H500-LW, L2050LW, M1378LR, N3800-LW, N5500LW. See the motor notes for throat-only rows and uncovered for motors with no row. H500-LW: The catalogue lists the motor as out of production with no case stated. L2050LW: Loki identifies its 54/4000 nozzle as Single Use. It needs a nozzle measurement. M1378LR: Loki identifies its 54/4000 nozzle as Single Use. It needs a nozzle measurement. N5500LW: Loki lists its 98 mm hardware as Historical Information Only — Not In Production and publishes no exit band above 76 mm.",
+  "Loki": "Loki's Tech Info page gives exit diameters by casing and nozzle-number band. The kit's instruction sheet or Loki's Reload Kits list can identify a motor's nozzle. A standard exit for a single-use nozzle is low confidence. Caliper readings are recorded in measured. 57 of 60 catalogued Loki motors carry an exit. Exit still unknown for H500-LW, N3800-LW, N5500LW. See the motor notes for throat-only rows and uncovered for motors with no row. H500-LW: The catalogue lists the motor as out of production with no case stated. N5500LW: Loki lists its 98 mm hardware as Historical Information Only — Not In Production and publishes no exit band above 76 mm.",
   "Cesaroni": "No published nozzle exit diameter found in the 2026-10-01 re-check. Four 2001 Tripoli throat readings are recorded in crossCheck.tripoliCesaroni for comparison only (owner ruling 2026-10-02); three identify catalogue motors, two OOP, and 133G69-A is unmatched. None supplies an exit or affects pressure thrust or power-on drag. Current exits still require measurements or Cesaroni in writing.",
   "AeroTechSingleUse": "AeroTech publish an assembly drawing for RELOADABLE motors, because the drawing is the reload kit's parts list — that is the \"Motor Assembly Drawings\" folder. SINCE 2026-09-13 THE SINGLE-USE DMS LINE IS READ TOO, from \"DMS Motor Designs\": 51 sheets, 29 mm to 152 mm, in the identical LIST OF MATERIAL format and naming the same nozzle part families, which is worth 38 more motors with a published exit. That folder was FOUND on 2026-09-08 and left unread for five days behind a deferral (\"adding a document family is a decision rather than a fix\") that was recorded here and never actually put to the owner — he asked why on 2026-09-13 and there was no good answer. STILL NOT COVERED: 39 in-production AeroTech motors have no row here, because no document this build reads joins a nozzle to them. By the catalogue's own type (`coverage.byManufacturer.AeroTech.missingByType`): reload kits 8 (F62FJ, F63R, H130W, H550ST, I180W, J550ST-14, L2775ST-PS, M1305M); single-use 31, 28 of them 29 mm or smaller and 3 larger (I350R, N3120X-PS, O6000W). Every one is named in `uncovered` too. Until 2026-10-01 this sentence was written by hand and called them all the older single-use line, with neither a reload kit nor a DMS sheet; that day 12 of the 40 were reload kits or DMS motors."
  },
@@ -227,12 +227,9 @@
      },
      "54": {
       "inProduction": 16,
-      "withNozzleRow": 14,
-      "withExitDiameter": 14,
-      "missing": [
-       "L2050LW",
-       "M1378LR"
-      ]
+      "withNozzleRow": 16,
+      "withExitDiameter": 16,
+      "missing": []
      },
      "76": {
       "inProduction": 13,
@@ -251,10 +248,6 @@
     },
     "missingByType": {
      "reload": {
-      "54": [
-       "L2050LW",
-       "M1378LR"
-      ],
       "98": [
        "N5500LW"
       ]
@@ -327,10 +320,6 @@
   "AeroTech 75 mm RMS-75/5120": [
    "L1120W",
    "M2030G-P"
-  ],
-  "Loki 54 mm 54/4000": [
-   "L2050LW",
-   "M1378LR"
   ],
   "AeroTech 152 mm single-use (no reload case)": [
    "O6000W"
@@ -414,7 +403,54 @@
    "N5500LW"
   ]
  },
- "measured": [],
+ "measured": [
+  {
+   "manufacturer": "Loki",
+   "partNo": "54/2800 single-use (L1040LR)",
+   "exitDiameterIn": 1.324,
+   "throatDiameterIn": 0.495,
+   "measuredBy": "the owner",
+   "measuredOn": "2026-12-10",
+   "appliesTo": [
+    {
+     "motorId": "5f4294d2000231000000043d",
+     "designation": "L1040LR"
+    }
+   ],
+   "replacesPublished": {
+    "exitSource": "loki-case-table",
+    "reason": "Loki's reload list says the L1040 kit uses a single-use nozzle with a 2-turn internal retaining ring; the measured exit is that nozzle's, while the 1.25 in case-table figure describes the standard #42 nozzle."
+   }
+  },
+  {
+   "manufacturer": "Loki",
+   "partNo": "54/4000 single-use (L2050LW)",
+   "exitDiameterIn": 1.593,
+   "throatDiameterIn": 0.825,
+   "measuredBy": "the owner",
+   "measuredOn": "2026-12-10",
+   "appliesTo": [
+    {
+     "motorId": "5f4294d2000231000000043e",
+     "designation": "L2050LW"
+    }
+   ]
+  },
+  {
+   "manufacturer": "Loki",
+   "partNo": "54/4000 single-use (M1378LR)",
+   "exitDiameterIn": 1.562,
+   "throatDiameterIn": 0.658,
+   "measuredBy": "the owner",
+   "measuredOn": "2026-12-10",
+   "appliesTo": [
+    {
+     "motorId": "5f4294d2000231000000044c",
+     "designation": "M1378LR"
+    }
+   ]
+  }
+ ],
  "crossCheck": {
   "note": "Tripoli certification letters that print a measured throat and exit. All are 1997-2001 tests on 98 mm motors, predating AeroTech's 2003 \"REDESIGNED FOR NET MOLDED EXIT/THROAT\" revision, so the throats corroborate this database and the exits describe the older hardware. Comparison only — never an input.",
   "tripoli": [
@@ -11315,22 +11351,29 @@
    "commonName": "L1040",
    "caseFamily": "54/2800",
    "casingDiameterMm": 54,
-   "nozzlePartNo": "#42",
-   "exitDiameterM": 0.03175,
-   "exitDiameterIn": 1.25,
-   "throatDiameterM": 0.01667,
-   "throatDiameterIn": 0.6563,
-   "exitSource": "loki-case-table",
-   "exitConfidence": "low",
-   "confidenceNote": "Loki's reload list says this kit uses a single-use nozzle with a 2-turn internal retaining ring. The 1.25 in exit is from Loki's exit-diameter table for their standard nozzles and may not describe that one; Loki publish no exit for it.",
+   "nozzlePartNo": "54/2800 single-use (L1040LR)",
+   "exitDiameterM": 0.03363,
+   "exitDiameterIn": 1.324,
+   "throatDiameterM": 0.012573,
+   "throatDiameterIn": 0.495,
+   "exitSource": "measured",
+   "exitConfidence": "high",
+   "confidenceNote": "Measured from the hardware by the owner on 2026-12-10. This measurement on the part in hand replaces the published figure. Loki's reload list says the L1040 kit uses a single-use nozzle with a 2-turn internal retaining ring; the measured exit is that nozzle's, while the 1.25 in case-table figure describes the standard #42 nozzle.",
    "provenance": {
-    "lomDescription": "Commercial Nozzle throat #42 for the 54/2800 case (Tech Info table)",
-    "matchedVia": "L1040",
-    "exitFrom": "lokiresearch.com Tech Info (published nozzle exit diameter table): 54 mm, #29 and up = 1.250 in",
+    "lomDescription": "54/2800 single-use (L1040LR) — measured exit 1.324 in, throat 0.495 in",
+    "matchedVia": "L1040LR",
+    "exitFrom": "Measured: the owner, 2026-12-10",
     "assemblyDrawings": [
-     "lokiresearch.com Tech Info (published nozzle exit diameter table)",
-     "lokiresearch.com Reload Kits list (updated 11/17/2026)"
-    ]
+     "Measured from the hardware (the owner, 2026-12-10)"
+    ],
+    "replacesPublished": {
+     "exitDiameterIn": 1.25,
+     "throatDiameterIn": 0.6563,
+     "exitSource": "loki-case-table",
+     "exitConfidence": "low",
+     "exitFrom": "lokiresearch.com Tech Info (published nozzle exit diameter table): 54 mm, #29 and up = 1.250 in",
+     "reason": "Loki's reload list says the L1040 kit uses a single-use nozzle with a 2-turn internal retaining ring; the measured exit is that nozzle's, while the 1.25 in case-table figure describes the standard #42 nozzle."
+    }
    }
   },
   {
@@ -11381,6 +11424,31 @@
     "assemblyDrawings": [
      "Loki instruction sheet \"76mm Blue.pdf\" (docs/Loki Data)",
      "lokiresearch.com Tech Info (published nozzle exit diameter table)"
+    ]
+   }
+  },
+  {
+   "motorId": "5f4294d2000231000000043e",
+   "manufacturer": "Loki",
+   "designation": "L2050LW",
+   "catalogDesignation": "L2050LW",
+   "commonName": "L2050",
+   "caseFamily": "54/4000",
+   "casingDiameterMm": 54,
+   "nozzlePartNo": "54/4000 single-use (L2050LW)",
+   "exitDiameterM": 0.040462,
+   "exitDiameterIn": 1.593,
+   "throatDiameterM": 0.020955,
+   "throatDiameterIn": 0.825,
+   "exitSource": "measured",
+   "exitConfidence": "high",
+   "confidenceNote": "Measured from the hardware by the owner on 2026-12-10, because Loki publish no figure for this motor. Not a published number.",
+   "provenance": {
+    "lomDescription": "54/4000 single-use (L2050LW) — measured exit 1.593 in, throat 0.825 in",
+    "matchedVia": "L2050LW",
+    "exitFrom": "Measured: the owner, 2026-12-10",
+    "assemblyDrawings": [
+     "Measured from the hardware (the owner, 2026-12-10)"
     ]
    }
   },
@@ -11512,6 +11580,31 @@
     "assemblyDrawings": [
      "Loki instruction sheet \"76mm Spitfire.pdf\" (docs/Loki Data)",
      "lokiresearch.com Tech Info (published nozzle exit diameter table)"
+    ]
+   }
+  },
+  {
+   "motorId": "5f4294d2000231000000044c",
+   "manufacturer": "Loki",
+   "designation": "M1378LR",
+   "catalogDesignation": "M1378LR",
+   "commonName": "M1378",
+   "caseFamily": "54/4000",
+   "casingDiameterMm": 54,
+   "nozzlePartNo": "54/4000 single-use (M1378LR)",
+   "exitDiameterM": 0.039675,
+   "exitDiameterIn": 1.562,
+   "throatDiameterM": 0.016713,
+   "throatDiameterIn": 0.658,
+   "exitSource": "measured",
+   "exitConfidence": "high",
+   "confidenceNote": "Measured from the hardware by the owner on 2026-12-10, because Loki publish no figure for this motor. Not a published number.",
+   "provenance": {
+    "lomDescription": "54/4000 single-use (M1378LR) — measured exit 1.562 in, throat 0.658 in",
+    "matchedVia": "M1378LR",
+    "exitFrom": "Measured: the owner, 2026-12-10",
+    "assemblyDrawings": [
+     "Measured from the hardware (the owner, 2026-12-10)"
     ]
    }
   },
