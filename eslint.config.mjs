@@ -701,6 +701,8 @@ export default tseslint.config(
       'packages/app/scripts/motor-corrections.mjs',
       'packages/app/scripts/motor-digest.mjs',
       'packages/app/scripts/motor-samples.mjs',
+      'packages/app/scripts/simfile-identity.mjs',
+      'packages/app/scripts/matcher-engine-name.mjs',
     ],
     rules: {
       'no-console': 'error',

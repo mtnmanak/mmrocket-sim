@@ -676,6 +676,18 @@ export function sameMotorManufacturer(fileName: string, abbrev: string): boolean
     && !getCatalogue().some(m => matchesOther(m.manufacturerAbbrev));
 }
 
+/** A file spelling can leave more than one maker possible even with a ranked match. */
+export function ambiguousMotorManufacturer(fileName: string): boolean {
+  const name = normName(fileName);
+  const makers = new Set([...MAKER_FAMILIES.flat(), ...getCatalogue().map(m => normName(m.manufacturerAbbrev))]);
+  if (makers.has(name)) return false;
+  let matches = 0;
+  for (const maker of makers) {
+    if (makerStanding(fileName, maker) > 0 && ++matches > 1) return true;
+  }
+  return false;
+}
+
 /**
  * {@link manufacturerMatches} with how: 2 the name pairs with this maker, 1
  * only with another of its {@link MAKER_FAMILIES}, 0 neither. The matcher

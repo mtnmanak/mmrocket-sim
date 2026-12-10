@@ -112,8 +112,8 @@ import { recordedPrimaryMountId } from './services/batchLoadout.js';
 import { MOTOR_DB_DATE, getCatalogue, getCatalogueOverlay, subscribeCatalogue, type CatalogueChange, classLabel, diameterClass } from './services/motorDb.js';
 import { useCatalogue } from './components/useCatalogue.js';
 import { loadCatalogueMotor, matchImportedMotor } from './services/motorMatch.js';
-import { changedMotorsInDesign, designChangeLine, restoreCatalogueOverlay } from './services/catalogueOverlay.js';
-import { subscribeAutomaticCatalogueResult } from './services/catalogueAutoCheck.js';
+import { changedMotorsInDesign, designChangeLine, restoreCatalogueChanges, restoreCatalogueOverlay } from './services/catalogueOverlay.js';
+import { subscribeCatalogueCheckResult } from './services/catalogueAutoCheck.js';
 import { PreferencesDialog } from './components/PreferencesDialog.js';
 import { SiteBand, SiteBandFooter } from './components/SiteBand.js';
 import { MMR_NAV_FALLBACK, useMmrNav } from './services/useMmrNav.js';
@@ -363,9 +363,9 @@ function motorWaitsForExportNozzle(motor: MountMotor): boolean {
   return !!id && !id.startsWith('ex:') && publishedExitSync(id) === undefined;
 }
 
-/** A loaded catalogue curve and mass vector survive delay edits and configuration copies. */
-function catalogueMotorNoticeKey(spec: MotorSpec, meta: MotorMeta): string {
-  return JSON.stringify([meta.motorId ?? motorIdentity(meta, spec.designation),
+/** A notice stays with this mount and configuration through delay edits. */
+function catalogueMotorNoticeKey(configId: string | null, mountId: string, { spec, meta }: MountMotor): string {
+  return JSON.stringify([configId, mountId, meta.motorId ?? motorIdentity(meta, spec.designation), meta.availableDelays,
     spec.times, spec.thrusts, spec.masses, spec.length, spec.diameter, spec.cgX]);
 }
 
@@ -649,8 +649,8 @@ export function App() {
     loadedMotorDiameterMm?: number;
     plan: ReturnType<typeof otherMountPlan>;
     before?: { motors: Record<string, MountMotor>; refs: Record<string, OrkMotorRef>; configs: SavedConfig[];
-      fileNote: HeldNote | null; repairNotice: Notice | null };
-    after?: { fileNote: HeldNote | null; repairNotice: Notice | null };
+      fileNote: HeldNote | null; repairNotice: Notice | null; catalogueChanges: ReadonlyMap<string, CatalogueChange[]> };
+    after?: { fileNote: HeldNote | null; repairNotice: Notice | null; catalogueChanges: ReadonlyMap<string, CatalogueChange[]> };
     stages?: ReturnType<typeof otherMountStageChanges>;
   } | null>(null);
   const [mountMotors, setMountMotorsRaw] = useState<Record<string, MountMotor>>(restored.state.mountMotors);
@@ -689,7 +689,27 @@ export function App() {
   // is newer than the base it was diffed against. Runs BEFORE the
   // starter-motor effect below on purpose, and before the automatic check
   // installs anything (services/catalogueAutoCheck.ts waits for it).
-  useEffect(() => { restoreCatalogueOverlay(); }, []);
+  const [catalogueChanges, setCatalogueChanges] = useState<ReadonlyMap<string, CatalogueChange[]>>(() => new Map());
+  useEffect(() => {
+    const overlay = restoreCatalogueOverlay();
+    if (!overlay || !Array.isArray(session?.catalogueNotices) || !session.catalogueNotices.length) return;
+    const removed = new Set(overlay.removed);
+    const rows = new Map(getCatalogue().filter(row => !removed.has(row.motorId)).map(row => [row.motorId, row]));
+    const { activeConfigId: active, mountMotors: working, savedConfigs: configs } = restored.state;
+    const loadouts = new Map<string | null, Record<string, MountMotor>>(configs.map(config => [config.id, config.motors]));
+    loadouts.set(active, working);
+    const next = new Map<string, CatalogueChange[]>();
+    for (const notice of session.catalogueNotices) {
+      if (!notice || typeof notice.mountId !== 'string') continue;
+      const motors = loadouts.get(notice.configId);
+      const motor = motors && ownEntry(motors, notice.mountId);
+      if (!motor) continue;
+      const changes = changedMotorsInDesign({ changed: restoreCatalogueChanges(notice.changes, rows) },
+        [{ label: motor.label, manufacturer: motor.meta.manufacturer, motorId: motor.meta.motorId }]);
+      if (changes.length) next.set(catalogueMotorNoticeKey(notice.configId, notice.mountId, motor), changes);
+    }
+    setCatalogueChanges(next);
+  }, [restored, session]);
 
   const wantsStarterMotor = !session?.mountMotors && !session?.motor && !!defaultMountId;
   /**
@@ -1411,30 +1431,32 @@ export function App() {
     document.title = documentTitle(tree.name, designFile, dirty);
   }, [tree.name, designFile, dirty]);
 
-  // An automatic catalogue check that changed a motor loaded in this design
-  // says so once, in the message strip; every other automatic result stays
-  // silent. The button's own result says it in the motor browser instead, and
-  // never arrives here.
-  // Keep the change with the loaded motor data, including on inactive configurations.
-  const [catalogueChanges, setCatalogueChanges] = useState<ReadonlyMap<string, CatalogueChange[]>>(() => new Map());
-  useEffect(() => subscribeAutomaticCatalogueResult((overlay) => {
-    if (!overlay.changed.length) return;
-    const entries = [...Object.values(mountMotors), ...savedConfigs.flatMap(config => Object.values(config.motors))];
+  // Keep the check's effective changes with the loaded motors, including on
+  // inactive configurations. A repeat check of the same publication has no new
+  // delta, so the original notices stay in place.
+  const catalogueLoadouts = useMemo(() => [
+    { id: activeConfigId, motors: mountMotors },
+    ...savedConfigs.filter(config => config.id !== activeConfigId),
+  ], [activeConfigId, mountMotors, savedConfigs]);
+  useEffect(() => subscribeCatalogueCheckResult(({ changed }) => {
+    if (!changed.length) return;
     setCatalogueChanges(previous => {
       const next = new Map<string, CatalogueChange[]>();
-      for (const { spec, label, meta } of entries) {
-        if (!spec || !meta) continue;
-        const key = catalogueMotorNoticeKey(spec, meta);
-        const matching = changedMotorsInDesign(overlay, [{ label, manufacturer: meta.manufacturer, motorId: meta.motorId }]);
-        const changes = matching.length ? matching : previous.get(key);
-        if (changes) next.set(key, changes);
+      for (const { id, motors } of catalogueLoadouts) {
+        for (const [mountId, motor] of Object.entries(motors)) {
+          const { label, meta } = motor;
+          const key = catalogueMotorNoticeKey(id, mountId, motor);
+          const matching = changedMotorsInDesign({ changed }, [{ label, manufacturer: meta.manufacturer, motorId: meta.motorId }]);
+          const changes = matching.length ? matching : previous.get(key);
+          if (changes) next.set(key, changes);
+        }
       }
       return next;
     });
-  }), [mountMotors, savedConfigs]);
+  }), [catalogueLoadouts]);
   const catalogueNotice = useMemo<Notice | null>(() => {
     if (!catalogueChanges.size) return null;
-    const keys = Object.values(mountMotors).flatMap(({ spec, meta }) => spec && meta ? [catalogueMotorNoticeKey(spec, meta)] : []);
+    const keys = Object.entries(mountMotors).map(([id, motor]) => catalogueMotorNoticeKey(activeConfigId, id, motor));
     const mine = new Map(keys.flatMap(key => catalogueChanges.get(key) ?? []).map(change => [change.motorId, change]));
     return mine.size ? { id: 'catalogue-changed-motor', severity: 'warn', text: designChangeLine([...mine.values()]),
       onDismiss: () => setCatalogueChanges(previous => {
@@ -1442,9 +1464,23 @@ export function App() {
         for (const key of keys) remaining.delete(key);
         return remaining;
       }) } : null;
-  }, [catalogueChanges, mountMotors]);
+  }, [activeConfigId, catalogueChanges, mountMotors]);
+  const copyCatalogueNotices = (id: string | null) => setCatalogueChanges(previous => {
+    if (!previous.size) return previous;
+    const next = new Map(previous);
+    for (const [mountId, motor] of Object.entries(mountMotors)) {
+      const changes = previous.get(catalogueMotorNoticeKey(activeConfigId, mountId, motor));
+      const destination = catalogueMotorNoticeKey(id, mountId, motor);
+      if (changes) next.set(destination, changes);
+      else next.delete(destination);
+    }
+    return next;
+  });
   useEffect(() => subscribeCatalogue(() => {
-    if (!getCatalogueOverlay()) setCatalogueChanges(new Map());
+    if (getCatalogueOverlay()) return;
+    setCatalogueChanges(new Map());
+    setOtherMountOffer(offer => offer?.before?.catalogueChanges.size
+      ? { ...offer, before: { ...offer.before, catalogueChanges: new Map() } } : offer);
   }), []);
 
   const catalogue = useCatalogue();
@@ -2412,7 +2448,7 @@ export function App() {
     tree.components, legacyPositionCheck, treeRef, writeTree, assigned, prefs.units.motorDimensions]);
 
   /** Assigns a motor to a mount, with the propellant-aware ignition default. */
-  const assignMotor = (targetMountId: string, label: string, spec: MotorSpec, meta: MotorMeta, keepMountSettings = false) => {
+  const assignMotor = (targetMountId: string, label: string, spec: MotorSpec, meta: MotorMeta, sourceMountId?: string) => {
     retireMotorChoice(targetMountId);
     // THE LIVE TREE, not this render's (2026-09-08, from review). Both motor
     // pickers call `onSelect` only after an AWAITED thrust-curve fetch, so the
@@ -2424,21 +2460,23 @@ export function App() {
     // Pure decisions; keep the live reads and React effect order here (audit 2026-10-11, S2-8).
     const plan = planMotorAssignment({ tree: live, targetMountId, label, spec, meta,
       refs: unmatchedRefsRef.current, savedConfigs, activeConfigId, massText, statedWeightText });
-    if (keepMountSettings) {
+    if (sourceMountId !== undefined) {
       const old = overrideFor(mountMotorsRef.current, targetMountId);
       plan.fresh = otherMountMotor(plan.fresh, old, plan.droppedRef);
-    } else {
-      // A picker refresh can confirm that the current catalogue still yields
-      // identical flight data. Clear only that data's notice.
-      setCatalogueChanges(previous => {
-        if (!previous.size) return previous;
-        const key = catalogueMotorNoticeKey(spec, meta);
-        if (!previous.has(key)) return previous;
-        const next = new Map(previous);
-        next.delete(key);
-        return next;
-      });
     }
+    // A fresh pick can yield identical flight data. An offered bulk pick can
+    // also go stale if a catalogue check lands before the user applies it.
+    setCatalogueChanges(previous => {
+      if (!previous.size) return previous;
+      const key = catalogueMotorNoticeKey(activeConfigId, targetMountId, plan.fresh);
+      const sourceChanges = sourceMountId === undefined ? undefined
+        : previous.get(catalogueMotorNoticeKey(activeConfigId, sourceMountId, plan.fresh));
+      if (previous.get(key) === sourceChanges) return previous;
+      const next = new Map(previous);
+      if (sourceChanges) next.set(key, sourceChanges);
+      else next.delete(key);
+      return next;
+    });
     setMountMotors((prev) => assignMotorRecords(prev, live, targetMountId, plan));
     const { repairedConfig, repairNotice } = plan;
     if (repairedConfig && repairNotice) {
@@ -2494,18 +2532,18 @@ export function App() {
   }, [otherMountOffer, otherMountOfferApplies]);
   useEffect(() => {
     if (otherMountOffer?.before && !otherMountOffer.after) {
-      setOtherMountOffer({ ...otherMountOffer, after: { fileNote: fileNoteState, repairNotice: motorLoadoutRepair } });
+      setOtherMountOffer({ ...otherMountOffer, after: { fileNote: fileNoteState, repairNotice: motorLoadoutRepair, catalogueChanges } });
     }
-  }, [otherMountOffer, fileNoteState, motorLoadoutRepair]);
+  }, [otherMountOffer, fileNoteState, motorLoadoutRepair, catalogueChanges]);
   const loadOtherMounts = () => {
     if (!otherMountOffer || !otherMountOfferApplies) return;
     const { sourceId, plan } = otherMountOffer;
     const source = overrideFor(mountMotorsRef.current, sourceId);
     if (!source) return;
     const before = { motors: mountMotorsRef.current, refs: unmatchedRefsRef.current, configs: savedConfigs,
-      fileNote: fileNoteState, repairNotice: motorLoadoutRepair };
+      fileNote: fileNoteState, repairNotice: motorLoadoutRepair, catalogueChanges };
     const beforeTree = treeRef.current;
-    for (const target of plan.targets) assignMotor(target.id, source.label, source.spec, source.meta, true);
+    for (const target of plan.targets) assignMotor(target.id, source.label, source.spec, source.meta, sourceId);
     const loadedMotorDiameterMm = source.spec.diameter * 1000;
     setOtherMountOffer({ ...otherMountOffer, before, loadedMotorDiameterMm,
       shape: otherMountShape(treeRef.current, sourceId, loadedMotorDiameterMm),
@@ -2515,6 +2553,7 @@ export function App() {
     if (!otherMountOffer?.before || !otherMountOfferApplies) return;
     const { before, plan, configId } = otherMountOffer;
     const ids = plan.targets.map(t => t.id);
+    const loaded = mountMotorsRef.current;
     setMountMotors(prev => {
       const next = restoreOtherMounts(prev, before.motors, ids);
       // Normal assignment can satisfy a primary mount's unmatched-motor weighing
@@ -2535,6 +2574,22 @@ export function App() {
     }));
     if (fileNoteState === otherMountOffer.after?.fileNote) setFileNoteState(before.fileNote);
     if (motorLoadoutRepair === otherMountOffer.after?.repairNotice) setMotorLoadoutRepair(before.repairNotice);
+    const afterNotices = otherMountOffer.after?.catalogueChanges;
+    setCatalogueChanges(current => {
+      const next = new Map(current);
+      for (const id of ids) {
+        const old = overrideFor(before.motors, id);
+        const replacement = overrideFor(loaded, id);
+        const oldKey = old && catalogueMotorNoticeKey(configId, id, old);
+        const replacementKey = replacement && catalogueMotorNoticeKey(configId, id, replacement);
+        if (replacementKey && replacementKey !== oldKey) next.delete(replacementKey);
+        if (!oldKey || (oldKey === replacementKey && current.get(oldKey) !== afterNotices?.get(oldKey))) continue;
+        const changes = before.catalogueChanges.get(oldKey);
+        if (changes) next.set(oldKey, changes);
+        else next.delete(oldKey);
+      }
+      return next;
+    });
     if (otherMountOffer.stages?.length) writeTree(restoreOtherMountStages(treeRef.current, otherMountOffer.stages));
     document.getElementById(`cfg-mount-${otherMountOffer.sourceId}-motor`)?.focus({ preventScroll: true });
   };
@@ -3022,6 +3077,12 @@ export function App() {
   });
   // Keep the working snapshot recoverable during the catalogue lookup. Never
   // attach provisional flight evidence while the nozzle inputs are unresolved.
+  const catalogueNotices = useMemo(() => catalogueChanges.size
+    ? catalogueLoadouts.flatMap(({ id: configId, motors }) => Object.entries(motors).flatMap(([mountId, motor]) => {
+        const changes = catalogueChanges.get(catalogueMotorNoticeKey(configId, mountId, motor));
+        return changes ? [{ configId, mountId, changes }] : [];
+      }))
+    : [], [catalogueChanges, catalogueLoadouts]);
   useEffect(() => {
     if (autosavePaused) return;
     // A positive exit from the previous motor clears to automatic regardless of
@@ -3085,6 +3146,9 @@ export function App() {
     }
     saveSessionDebounced({
       ...working,
+      // A metadata-only correction can leave the saved curve and masses
+      // identical after a re-pick. Keep the per-mount reminder with its loadout.
+      ...(catalogueNotices.length ? { catalogueNotices } : {}),
       configLayers: 1,
       workingRefsMarkVersion: 1,
       ...(motorLinkMark === currentMark ? { motorLinkMark } : {}),
@@ -3121,7 +3185,7 @@ export function App() {
   // them costs no runs — and dirtyTick is how they announce a change. `weather`
   // (weather build, step 3) and `flownForAutosave` ride in the same payload,
   // outside the design snapshot, so they are dependencies too.
-  }, [motorLinkMark, autosavePaused, exportNozzlePending, nozzleFollowPending, pendingExitClears, designSnapshot, importedDocument, dirtyTick, savedMark, flownSinceSave, weather, flownForAutosave, fileMachAlt, designFile, lossySaved, currentMark, lossyFlights, autoDelayModel, aeroMode, effectiveKbf, autoSupersonic]);
+  }, [motorLinkMark, autosavePaused, exportNozzlePending, nozzleFollowPending, pendingExitClears, designSnapshot, catalogueNotices, importedDocument, dirtyTick, savedMark, flownSinceSave, weather, flownForAutosave, fileMachAlt, designFile, lossySaved, currentMark, lossyFlights, autoDelayModel, aeroMode, effectiveKbf, autoSupersonic]);
 
   const downloadAutosavedDesign = async () => {
     setAutosaveDownloadError(null);
@@ -3912,6 +3976,7 @@ export function App() {
     if (!next) return null;
     // Older scale companions cannot restore configurations created after them.
     resetHistory();
+    copyCatalogueNotices(next.activeConfigId);
     setSavedConfigs(next.savedConfigs);
     setActiveConfigId(next.activeConfigId);
     setDetachedOverrides(next.detachedOverrides);
@@ -3924,6 +3989,7 @@ export function App() {
     const next = duplicateActiveConfig({ savedConfigs, activeConfigId, tree, mountMotors, unmatchedRefs });
     if (!next) return;
     resetHistory();
+    copyCatalogueNotices(next.activeConfigId);
     setSavedConfigs(next.savedConfigs);
     setActiveConfigId(next.activeConfigId);
     setFileNote('Flight configuration duplicated.');
@@ -3938,6 +4004,7 @@ export function App() {
   const deleteFlightConfig = (config: SavedConfig) => {
     if (configurationLoading && config.id === activeConfigId) return;
     const next = deleteConfig(savedConfigs, activeConfigId, config.id, detachedOverrides);
+    if (next.activeConfigId !== activeConfigId) copyCatalogueNotices(next.activeConfigId);
     setSavedConfigs(next.savedConfigs);
     setActiveConfigId(next.activeConfigId);
     setDetachedOverrides(next.detachedOverrides);
@@ -4293,8 +4360,11 @@ export function App() {
     return { current, previous };
   }, [showMountCards, mounts, runs, provenanceKey, flownDelayMounts]);
   const loadedPickerMotors = useMemo(() => showMountCards
-    ? mountedMotorRecords.map(m => ({ label: m.label, manufacturer: m.meta.manufacturer, motorId: m.meta.motorId }))
-    : [], [showMountCards, mountedMotorRecords]);
+    ? catalogueLoadouts.flatMap(({ id, motors }) => Object.entries(motors).map(([mountId, motor]) => ({
+        label: motor.label, manufacturer: motor.meta.manufacturer, motorId: motor.meta.motorId,
+        pendingChanges: catalogueChanges.get(catalogueMotorNoticeKey(id, mountId, motor)),
+      })))
+    : [], [showMountCards, catalogueLoadouts, catalogueChanges]);
   const chargeAdvice = useMemo(() => new Map((tab === 'motors' ? mounts : []).map(m => {
     const mm = overrideFor(flightState.mountMotors, m.id!);
     if (!mm || knownUnlitIgnition(mm.ignition?.event, !hasIgnitionSourceStage(flightTree, m.id!))) return [m.id!, null];
@@ -4722,7 +4792,7 @@ export function App() {
                 </span>
               ) : updateState.kind === 'stale' ? (
                 <>
-                  {swUpdateState.kind === 'failed' && <span>The download did not start. Check your connection and try again. </span>}
+                  {swUpdateState.kind === 'failed' && <span>The download did not complete. Check your connection and try again. </span>}
                   <button className="version-update"
                     title={reloadWarning ?? `v${updateState.latest.version}${updateState.latest.released ? ` (released ${updateState.latest.released})` : ''} is deployed. Check its download, then reload when ready; other tabs with unsaved changes wait.`}
                     onClick={e => onApplyUpdate(e.currentTarget)}>

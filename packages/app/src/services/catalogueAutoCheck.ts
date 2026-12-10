@@ -66,13 +66,17 @@ export function catalogueCheckSettled(timeoutMs: number): Promise<void> {
 const listeners = new Set<(overlay: CatalogueOverlay) => void>();
 
 /**
- * App's message strip learns of an automatic result here; the button's own results never arrive.
+ * App's message strip learns of both automatic and manual check results here.
  * A listener gets the installed overlay with `changed` reporting changes to the active
  * catalogue during this check, including figures restored to their bundled values.
  */
-export function subscribeAutomaticCatalogueResult(fn: (overlay: CatalogueOverlay) => void): () => void {
+export function subscribeCatalogueCheckResult(fn: (overlay: CatalogueOverlay) => void): () => void {
   listeners.add(fn);
   return () => { listeners.delete(fn); };
+}
+
+export function publishCatalogueCheckResult(overlay: CatalogueOverlay): void {
+  for (const fn of listeners) fn(overlay);
 }
 
 /** @internal Test isolation only: the check starts once per page. */
@@ -115,8 +119,7 @@ export async function startCatalogueAutoCheck(env: CatalogueAutoCheckEnv = brows
         if (!(err instanceof Error && err.name === 'AbortError')) recordCatalogueFailure(env.now());
         throw err;
       });
-    const fresh = { ...overlay, changed: changedThisCheck };
-    for (const fn of listeners) fn(fresh);
+    publishCatalogueCheckResult({ ...overlay, changed: changedThisCheck });
     return 'checked';
   } catch (err) {
     console.debug(`MMRocket Sim: the automatic motor catalogue check did not complete: ${err instanceof Error ? err.message : String(err)}`);

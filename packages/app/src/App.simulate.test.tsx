@@ -1483,9 +1483,10 @@ describe('the Launch button and simulateDesign fly a stored design the same', ()
   }, 60000);
 });
 
-/** reference.ork's XML (unzipped: the .ork reader takes plain XML too) with `extra` as the rocket's first children. */
+/** A weighed copy of reference.ork whose file motor names the maker of the one that will fly. */
 function referenceWith(extra: string): Uint8Array {
-  const xml = new TextDecoder().decode(unzipMember(fixture('reference.ork'), '.ork', '.ork'));
+  const xml = new TextDecoder().decode(unzipMember(fixture('reference.ork'), '.ork', '.ork'))
+    .replace('<manufacturer>custom</manufacturer>', '<manufacturer>Estes</manufacturer>');
   const at = xml.indexOf('<rocket>');
   expect(at).toBeGreaterThan(-1);
   const end = at + '<rocket>'.length;
@@ -1584,7 +1585,7 @@ describe('the Launch button and simulateFile fly an opened file the same', () =>
    * is re-keyed and flown; one lighter than the rocket is dropped.
    */
   it('F8: a .ork with a legacy pad mass that checks out — re-keyed and flown', async () => {
-    const probe = await simulateFile(fixture('reference.ork'), 'reference.ork');
+    const probe = await simulateFile(referenceWith(''), 'reference.ork');
     const kg = probe.build.info.massEmpty + catalogueMotorMass(probe.state.tree, Object.entries(probe.state.mountMotors))! + 0.005;
     const { out } = await fileCase(referenceWithLegacyPadMass(kg), 'reference.ork', CLASSIC);
     expect(out.plan.snapshot.mountMotors[Object.keys(out.plan.snapshot.mountMotors)[0]!]!.padMassWeighedWith)
@@ -1593,7 +1594,7 @@ describe('the Launch button and simulateFile fly an opened file the same', () =>
   }, 60000);
 
   it('F10: a .ork with a Measured mass and a weighed pad mass — the measured dry mass sets the hardware', async () => {
-    const probe = await simulateFile(fixture('reference.ork'), 'reference.ork');
+    const probe = await simulateFile(referenceWith(''), 'reference.ork');
     const dry = probe.build.info.massEmpty * 1.1;
     const kg = dry + catalogueMotorMass(probe.state.tree, Object.entries(probe.state.mountMotors))! + 0.01;
     const { out } = await fileCase(referenceWith(`<measuredmass>${dry}</measuredmass>`

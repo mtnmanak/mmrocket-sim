@@ -29,6 +29,7 @@ import { repairFlightSnapshot, massesDoNotRise, validExMotor, validStoredExDefin
 import { MAX_DIMENSION_M, MAX_STATED_MASS_KG } from '../tree/schema.js';
 import { repairTreeShape } from '../tree/treeModel.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
+import type { CatalogueChange } from './motorDb.js';
 import { STATED_STAGE_FIGURES, statedFiguresOf } from './statedLaunchWeight.js';
 
 /**
@@ -51,6 +52,8 @@ export interface SessionState {
   treeRestoreNotes?: string[];
   /** Per-mount motors (v0.009+). */
   mountMotors?: Record<string, MountMotor>;
+  /** Pending catalogue notices for the loadouts in this autosave. */
+  catalogueNotices?: { configId: string | null; mountId: string; changes: CatalogueChange[] }[];
   /** Legacy single-motor fields (pre-v0.009 sessions) — migrated on load. */
   motorLabel?: string;
   motor?: MotorSpec;

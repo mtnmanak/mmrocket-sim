@@ -38,11 +38,11 @@ it('S11-g2 and S11-g3 put update checking and failure feedback in the live regio
     expect(checking.querySelector('button')?.disabled).toBe(true);
     expect(checking.textContent).toContain('Checking for the update');
     const failed = await render({ kind: 'failed', applying: false });
-    expect(failed.textContent).toContain('The download did not start');
+    expect(failed.textContent).toContain('The download did not complete');
     expect(failed.querySelector('button')?.title).toContain('unsaved changes');
     const finishing = await render({ kind: 'failed', applying: false, reloadRequired: true });
     expect(finishing.querySelector('button')?.textContent).toContain('Reload to finish the update');
-    expect(finishing.textContent).not.toContain('The download did not start');
+    expect(finishing.textContent).not.toContain('The download did not complete');
     const repair = await render({ kind: 'ready', applying: false, reloadRequired: true, repairFailed: true });
     expect(repair.textContent).toContain('Couldn’t repair the offline copy');
     expect(repair.querySelector('button')?.textContent).toContain('Reload to finish the update');
@@ -63,7 +63,7 @@ it.each([
     await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
     const region = host.querySelector('.version-check')!;
     expect(region.textContent).toContain(label);
-    expect(region.textContent).not.toContain('The download did not start');
+    expect(region.textContent).not.toContain('The download did not complete');
   } finally { await act(async () => root.unmount()); }
 }, 30_000);
 
@@ -579,12 +579,12 @@ it('renders ready, downloading, available and version-check states in one polite
     expect(region.textContent).not.toContain('0.999');
     expect(region.querySelector('.version-update')?.getAttribute('title')).toContain('offer a reload when it is ready');
 
-    for (const kind of ['idle', 'failed'] as const) {
+    for (const kind of ['failed', 'idle'] as const) {
       vi.mocked(useSwUpdate).mockReturnValue({ kind, applying: false });
       await render();
       button = region.querySelector('button')!;
       expect(button.textContent).toContain('↻ v0.999 available — Reload');
-      if (kind === 'failed') expect(region.textContent).toContain('The download did not start. Check your connection and try again.');
+      if (kind === 'failed') expect(region.textContent).toContain('The download did not complete. Check your connection and try again.');
       await act(async () => button.click());
     }
     expect(applyUpdate).toHaveBeenCalledTimes(3);

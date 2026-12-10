@@ -22,12 +22,13 @@ import { LEGACY_PAD_MASS_KEY } from './hardwareMass.js';
 import type { Sequencer } from './latestWins.js';
 import { throwIfAborted } from './abortSignal.js';
 import { matchImportedMotor, resolveDbRow, withMountCount, type MotorMatchResult } from './motorMatch.js';
-import { getCatalogue } from './motorDb.js';
+import { ambiguousMotorManufacturer, getCatalogue, manufacturerMatches } from './motorDb.js';
 import {
   fmtStepS, type MeasuredFigures, type OrkFlightConfig, type OrkImportResult, type OrkMotorRef,
   type OrkTreeImportResult,
 } from './orkFile.js';
-import { padMassSetKey, syncActiveConfig } from './configSync.js';
+import { adoptsRefPadMass, padMassSetKey, syncActiveConfig } from './configSync.js';
+import { namedMotorManufacturer } from './motorManufacturer.js';
 import {
   reconcileAllIncludedMotors, type AttachedMotor, type StatedWeightText,
 } from './statedLaunchWeight.js';
@@ -538,6 +539,10 @@ export function planImport(
     const unmatched: string[] = [];
     const motorLoadNotes: Record<string, string> = lookupTable({});
     const cfgUnmatchedRefs: Record<string, OrkMotorRef> = lookupTable({});
+    const padMassKg = cfg.padMassKg;
+    // The .ork reader keeps only a finite, positive weighing.
+    const validPadMass = typeof padMassKg === 'number' && Number.isFinite(padMassKg) && padMassKg > 0;
+    let weighingMismatch: string | undefined;
     for (const [nodeId, ref] of Object.entries(cfg.motors)) {
       // The applied config's motors were matched (and reported) above —
       // reused rather than re-fetching the same thrust curves; the reader's
@@ -545,12 +550,28 @@ export function planImport(
       const mm = cfg.id === chosenId ? nextMotors[nodeId]
         : cfg.id === imported.chosenConfigId ? ownEntry(resolved.working, nodeId)?.motor
           : ownEntry(ownEntry(resolved.configs, cfg.id), nodeId);
-      if (mm) cfgMotors[nodeId] = mm;
+      const result = cfg.id === chosenId ? ownEntry(openMatches, nodeId)
+        : cfg.id === imported.chosenConfigId ? ownEntry(resolved.working, nodeId)
+        : ownEntry(ownEntry(resolved.configResults, cfg.id), nodeId);
+      if (mm) {
+        cfgMotors[nodeId] = mm;
+        // The identity gate needs a maker the file actually names. The old writer's
+        // `custom` sentinel (and an empty maker) names none: such a weighing is kept
+        // as in v0.231, where only a named other maker dropped it.
+        if (validPadMass && weighingMismatch === undefined && namedMotorManufacturer(ref.manufacturer) !== null
+          && adoptsRefPadMass({ ...ref, padMassKg }, mm) === undefined) {
+          const maker = mm.meta.manufacturer;
+          const namedMaker = noteField(ref.manufacturer);
+          // "Ambiguous maker" only when the maker is the one thing that fails the check.
+          weighingMismatch = !ref.exMotorId && !mm.meta.exMotorId && maker && manufacturerMatches(ref.manufacturer, maker)
+            && ambiguousMotorManufacturer(ref.manufacturer)
+            && adoptsRefPadMass({ ...ref, manufacturer: maker, padMassKg }, mm) !== undefined
+            ? `the file’s maker name “${namedMaker}” can mean more than one manufacturer`
+            : `a different motor loaded for ${namedMaker} ${noteField(ref.designation)}`;
+        }
+      }
       else {
         unmatched.push(ref.designation); cfgUnmatchedRefs[nodeId] = ref;
-        const result = cfg.id === chosenId ? ownEntry(openMatches, nodeId)
-          : cfg.id === imported.chosenConfigId ? ownEntry(resolved.working, nodeId)
-            : ownEntry(ownEntry(resolved.configResults, cfg.id), nodeId);
         if (result?.note) motorLoadNotes[nodeId] = result.note;
       }
     }
@@ -567,12 +588,15 @@ export function planImport(
     // the chosen configuration shares its records with `nextMotors`, so the
     // object is replaced in both places, never mutated. Any configuration
     // without a primary loses the value and is named in the open receipt.
-    // A finite weighing only, as the .ork reader keeps (audit row 522): the
-    // configuration is an interface, so nodeNum's readers cannot take it.
-    if (typeof cfg.padMassKg === 'number' && Number.isFinite(cfg.padMassKg)) {
-      const padMassKg = cfg.padMassKg;
+    if (validPadMass) {
       const primary = primaryMountOf(importedTree, Object.keys(cfg.motors));
-      if (!primary) {
+      if (weighingMismatch) {
+        if (cfg.id === chosenId) padMassTrouble = true;
+        padMassDropped = true;
+        cautionNote(notes, 'I16.pad-mass-dropped', `This file's weighed pad mass (${massText(padMassKg)}) was not kept for configuration`
+          + ` “${noteField(cfg.name || cfg.id)}” because ${weighingMismatch}. `
+          + 'Re-weigh with the loaded motors before relying on launch mass, center of gravity or stability.');
+      } else if (!primary) {
         if (cfg.id === chosenId) padMassTrouble = true;
         padMassDropped = true;
         cautionNote(notes, 'I16.pad-mass-dropped', `This file's weighed pad mass (${massText(padMassKg)}) has no motor to attach to in configuration`

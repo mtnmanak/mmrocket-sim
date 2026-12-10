@@ -71,7 +71,7 @@ const COMPOUND_READER = 'mmr/compound-number-guard';
 const READER = ['no-restricted-syntax', COMPOUND_READER];
 
 it.each(['src/releaseLinks.mjs', 'scripts/manufacturers.mjs', 'scripts/motor-corrections.mjs',
-  'scripts/motor-digest.mjs', 'scripts/motor-samples.mjs'])('keeps %s safe to ship to browsers', async (path) => {
+  'scripts/motor-digest.mjs', 'scripts/motor-samples.mjs', 'scripts/simfile-identity.mjs', 'scripts/matcher-engine-name.mjs'])('keeps %s safe to ship to browsers', async (path) => {
   const ruleNames = ['no-restricted-imports', 'no-console'];
   const rules = await rulesFor(`packages/app/${path}`, ruleNames);
   for (const specifier of ['node:fs', 'fs', 'saxes', 'saxes/saxes.js', './xmlParseJs.mjs']) {
@@ -82,7 +82,7 @@ it.each(['src/releaseLinks.mjs', 'scripts/manufacturers.mjs', 'scripts/motor-cor
 });
 
 it.each(['src/releaseLinks.mjs', 'scripts/manufacturers.mjs', 'scripts/motor-corrections.mjs',
-  'scripts/motor-digest.mjs', 'scripts/motor-samples.mjs'])('blocks restricted literal dynamic imports in %s', async (path) => {
+  'scripts/motor-digest.mjs', 'scripts/motor-samples.mjs', 'scripts/simfile-identity.mjs', 'scripts/matcher-engine-name.mjs'])('blocks restricted literal dynamic imports in %s', async (path) => {
   const rules = await rulesFor(`packages/app/${path}`, ['no-restricted-syntax']);
   for (const specifier of ['node:fs', 'fs', 'fs/promises', './x.testSupport', '../fixtures/x.testSupport.ts']) {
     for (const quote of ["'", '`']) {

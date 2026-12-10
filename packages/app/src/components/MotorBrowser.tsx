@@ -17,7 +17,7 @@ import {
   MOTOR_DB, MOTOR_DB_DATE, classLabel, classesFittingMount,
   displayDesignation, displayMotorManufacturer, filterMotors, hasMassData, impulseClassesForMount, isAvailable,
   manufacturersForMount, propellantsForMount, rangesForMount,
-  sortMotors, type MotorDbEntry, type MotorSortKey,
+  sortMotors, type CatalogueChange, type MotorDbEntry, type MotorSortKey,
 } from '../services/motorDb.js';
 import {
   deleteExMotor, exLibraryBackupNote, exToDbEntry, loadExMotors,
@@ -29,6 +29,7 @@ import { loadMotorForMount } from '../services/motorLoad.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { motorBoreLimitMm } from '../services/assumedBore.js';
 import { noticeQuantity, siToUi } from '../prefs/units.js';
+import { publishCatalogueCheckResult } from '../services/catalogueAutoCheck.js';
 import { NumField } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
 import type { MotorMeta } from '../services/simReport.js';
@@ -206,6 +207,13 @@ function FilterChip({ on, onToggle, children, title }: {
   );
 }
 
+export interface CatalogueReceiptMotor {
+  label: string;
+  manufacturer?: string;
+  motorId?: string;
+  pendingChanges?: readonly CatalogueChange[];
+}
+
 export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, onSelect, onClose, loadedMotors, recoveryAdviceFor, beginSelection, fileMotorIds }: {
   beginSelection?: () => (() => boolean) & { settled?: () => void };
   /** Motors carried by the opened file on this mount, even when too wide. */
@@ -218,7 +226,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
   onSelect: (label: string, spec: MotorSpec, meta: MotorMeta) => void;
   onClose: () => void;
   /** Every motor loaded in the design, so a catalogue check can name the ones it changed. */
-  loadedMotors?: readonly { label: string; manufacturer?: string; motorId?: string }[];
+  loadedMotors?: readonly CatalogueReceiptMotor[];
 }) {
   const { prefs } = usePrefs();
   const motorSym = prefs.units.motorDimensions;
@@ -289,21 +297,16 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
     setCheckNote(null);
     try {
       const { overlay: o, silent, stored, changedThisCheck } = await checkForCatalogueUpdates({ force: true, signal: ctrl.signal });
+      publishCatalogueCheckResult({ ...o, changed: changedThisCheck });
       const lines = describeOverlay(o, prefs.units);
       if (!stored) lines.push('This browser could not save the check result. Any new changes are available only in this tab until you reload or close it.');
       if (silent.length) {
         lines.push(`The catalogue lists no motors at all for ${silent.join(', ')} — `
           + 'read as a gap in the catalogue, so none of them were marked out of production.');
       }
-      // A manual check can also remind the user of a bundled difference already installed.
-      const changed = new Map(o.changed.map(c => [c.motorId, c]));
-      for (const c of changedThisCheck) changed.set(c.motorId, c);
-      const mine = changedMotorsInDesign({ changed: [...changed.values()] }, loadedMotors ?? []);
-      if (mine.length) {
-        // The one line that matters most: a changed certified figure on a motor
-        // that is IN THE DESIGN moves its apogee. Say so by name, first.
-        lines.unshift(designChangeLine(mine));
-      }
+      const pending = new Map(loadedMotors?.flatMap(m => m.pendingChanges ?? []).map(c => [c.motorId, c]));
+      for (const c of changedMotorsInDesign({ changed: changedThisCheck }, loadedMotors ?? [])) pending.set(c.motorId, c);
+      if (pending.size) lines.unshift(designChangeLine([...pending.values()]));
       setCheckNote(lines);
     } catch (e) {
       if (e instanceof Error && e.name === 'AbortError') setCheckNote(['Stopped. Nothing was changed.']);

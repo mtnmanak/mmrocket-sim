@@ -1116,7 +1116,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/shareLink.ts': reviewedCensus.app['services/shareLink.ts'] + 1,
     // S8-b3: the import receipt now names the Time step setting. C43–C46
     // cover the same bounds and precision without changing either floor.
-    'services/importApply.ts': reviewedCensus.app['services/importApply.ts'] - 1,
+    // W4-r21(c) follows the .ork reader's positive-weighing rule. The Open
+    // planner test covers zero, a negative value and non-finite values.
+    'services/importApply.ts': reviewedCensus.app['services/importApply.ts'],
     // W3A S2-9 removes "exceeded" from the Auto-selected model label.
     // The flight threshold is unchanged. aeroChoice and orkAero cover the label.
     // W4N S13a-11-6 also recognizes old one-sided pressure copy for display.

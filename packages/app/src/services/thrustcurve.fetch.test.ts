@@ -87,20 +87,20 @@ it('does not cache another motor\'s files as no published curve and retries the 
   const fetcher = stubDownload([{ motorId: 'some-other-motor', samples: GOOD_SAMPLES }]);
   await expect(tc.fetchMotorSpec(QUEST_C6, 3)).rejects.not.toBeInstanceOf(tc.NoPublishedCurveError);
   expect(localStorage.getItem('online-openrocket.no-curve.v2') ?? '').not.toContain(QUEST_C6.motorId);
-  fetcher.mockResolvedValue(okResponse({ results: [{ motorId: QUEST_C6.motorId, samples: GOOD_SAMPLES }] }));
+  fetcher.mockResolvedValue(okResponse({ results: [{ motorId: QUEST_C6.motorId, format: 'RASP', source: 'cert', samples: GOOD_SAMPLES }] }));
   await expect(tc.fetchMotorSpec(QUEST_C6, 3)).resolves.toBeDefined();
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
 it.each([undefined, {}, [GOOD_SAMPLES[0]!]])('S1c-7 treats an incomplete published file as retryable (%j)', async samples => {
   const tc = await freshModule();
-  const fetcher = vi.fn().mockResolvedValue(okResponse({ results: [{ motorId: QUEST_C6.motorId, samples }] }));
+  const fetcher = vi.fn().mockResolvedValue(okResponse({ results: [{ motorId: QUEST_C6.motorId, format: 'RASP', source: 'cert', samples }] }));
   vi.stubGlobal('fetch', fetcher);
   const error = await tc.fetchMotorSpec(QUEST_C6, 3).catch((err: unknown) => err);
   expect(error).not.toBeInstanceOf(tc.NoPublishedCurveError);
   expect(error).toMatchObject({ message: expect.stringContaining('cannot be simulated') });
   expect(localStorage.getItem('online-openrocket.no-curve.v2') ?? '').not.toContain(QUEST_C6.motorId);
-  fetcher.mockResolvedValue(okResponse({ results: [{ motorId: QUEST_C6.motorId, samples: GOOD_SAMPLES }] }));
+  fetcher.mockResolvedValue(okResponse({ results: [{ motorId: QUEST_C6.motorId, format: 'RASP', source: 'cert', samples: GOOD_SAMPLES }] }));
   await expect(tc.fetchMotorSpec(QUEST_C6, 3)).resolves.toBeDefined();
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
@@ -299,7 +299,7 @@ const okResponse = (body: unknown): Response =>
 
 /** Stubs fetch with one canned download.json body; returns the spy. */
 function stubDownload(results: TcSimFile[], motorId = QUEST_C6.motorId): ReturnType<typeof vi.fn> {
-  const spy = vi.fn(async () => okResponse({ results: results.map(f => ({ motorId, ...f })) }));
+  const spy = vi.fn(async () => okResponse({ results: results.map(f => ({ motorId, format: 'RASP', source: 'cert', ...f })) }));
   vi.stubGlobal('fetch', spy);
   return spy;
 }
@@ -377,6 +377,88 @@ describe('isHeaderMasses — the one mass test, shared by file and cache', () =>
 });
 
 describe('download motor identity', () => {
+  const preGuardEntry = { samples: GOOD_SAMPLES, origin: 'download', curveEvidence: 2,
+    masses: { totalWeightG: 25, propWeightG: 12 }, digests: ['b'.repeat(32)] };
+
+  it('rechecks an unmarked download online and caches only the guarded replacement', async () => {
+    const tc = await freshModule();
+    const [digest] = preGuardEntry.digests;
+    const stored = JSON.stringify(preGuardEntry);
+    localStorage.setItem(CACHE_KEY, stored);
+    const invalid = { motorId: QUEST_C6.motorId, samples: GOOD_SAMPLES, digests: [digest] };
+    const fetcher = vi.fn(async () => okResponse({ results: [invalid] }));
+    vi.stubGlobal('fetch', fetcher);
+    await expect(tc.curveFiles(QUEST_C6, { digest })).rejects.toThrow(/file identity/);
+    expect(localStorage.getItem(CACHE_KEY)).toBe(stored);
+
+    const replacement = GOOD_SAMPLES.map(sample => ({ ...sample, thrust: sample.thrust * 2 }));
+    fetcher.mockImplementation(async () => okResponse({ results: [
+      { ...invalid, format: 'RASP', source: 'cert', samples: replacement },
+    ] }));
+    expect(await tc.curveFiles(QUEST_C6, { digest })).toMatchObject({
+      origin: 'download', digest: { named: 'flown' }, flown: { samples: replacement },
+    });
+    expect(JSON.parse(localStorage.getItem(CACHE_KEY)!)).toMatchObject({ downloadIdentityChecked: true });
+    expect(await tc.curveFiles(QUEST_C6)).toMatchObject({ origin: 'cache', flown: { samples: replacement } });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the samples, verified header weights and digest of an unmarked download offline', async () => {
+    const tc = await freshModule();
+    const [digest] = preGuardEntry.digests;
+    localStorage.setItem(CACHE_KEY, JSON.stringify(preGuardEntry));
+    vi.stubGlobal('navigator', { onLine: false });
+    const fetcher = stubDownload([]);
+    const spec = await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest });
+    expect(spec.thrusts).toEqual(GOOD_SAMPLES.map(sample => sample.thrust));
+    expect(spec.masses[0]).toBeCloseTo(preGuardEntry.masses.totalWeightG / 1000, 9);
+    expect(tc.motorCurveFiles(spec)).toMatchObject({ origin: 'cache', cachedFrom: 'download', digest: { named: 'flown' } });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([{}, { format: 'RASP' }, { source: 'cert' }, { format: 'RASP', source: 'cert', simfileId: 42 }])(
+    'refuses usable samples with incomplete or invalid file identity %j', async identity => {
+      const tc = await freshModule();
+      vi.stubGlobal('fetch', vi.fn(async () => okResponse({ results: [
+        { motorId: QUEST_C6.motorId, samples: GOOD_SAMPLES, ...identity },
+      ] })));
+      await expect(tc.fetchMotorSpec(QUEST_C6, 5)).rejects.toThrow(/file identity/);
+      expect(localStorage.getItem(CACHE_KEY)).toBeNull();
+    },
+  );
+
+  it.each([[null, 'unknown'], [{ samples: GOOD_SAMPLES }, 'unknown'], [{ motorId: ' \t ' }, 'unknown'],
+    [{ motorId: 'another-motor' }, 'absent']])(
+    'checks live and offline digest coverage with an extra row %j', async (extra, expected) => {
+      const tc = await freshModule();
+      const digest = 'a'.repeat(32);
+      const named = 'b'.repeat(32);
+      const valid = { motorId: QUEST_C6.motorId, format: 'RASP', source: 'cert', samples: GOOD_SAMPLES, digests: [named] };
+      vi.stubGlobal('fetch', vi.fn(async () => okResponse({ results: [extra, valid] })));
+      expect(await tc.curveFiles(QUEST_C6, { digest })).toMatchObject({
+        origin: 'download', digest: { named: expected }, flown: { samples: GOOD_SAMPLES },
+      });
+      expect((await tc.curveFiles(QUEST_C6, { digest: named })).digest?.named).toBe('flown');
+      vi.stubGlobal('navigator', { onLine: false });
+      expect(await tc.curveFiles(QUEST_C6, { digest })).toMatchObject({ origin: 'cache', digest: { named: expected } });
+    },
+  );
+
+  it('keeps an old live curve while retiring its potentially incomplete digest coverage', async () => {
+    const tc = await freshModule();
+    const named = 'b'.repeat(32);
+    stubDownload([{ samples: GOOD_SAMPLES, digests: [named] }]);
+    await tc.curveFiles(QUEST_C6);
+    const entry = JSON.parse(localStorage.getItem(CACHE_KEY)!);
+    expect(entry.motorDigestsSource).toBe(`v5:${entry.source}`);
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ ...entry, motorDigestsSource: `v4:${entry.source}` }));
+    vi.stubGlobal('navigator', { onLine: false });
+    expect(await tc.curveFiles(QUEST_C6, { digest: 'a'.repeat(32) })).toMatchObject({
+      origin: 'cache', digest: { named: 'unknown' }, flown: { samples: GOOD_SAMPLES },
+    });
+    expect((await tc.curveFiles(QUEST_C6, { digest: named })).digest?.named).toBe('flown');
+  });
+
   it.each([undefined, 'another-motor'])('refuses a file for motorId %s without flying or caching it', async motorId => {
     const tc = await freshModule();
     vi.stubGlobal('fetch', vi.fn(async () => okResponse({ results: [{ motorId, samples: GOOD_SAMPLES }] })));
@@ -389,8 +471,8 @@ describe('download motor identity', () => {
     const tc = await freshModule();
     const digest = 'a'.repeat(32);
     vi.stubGlobal('fetch', vi.fn(async () => okResponse({ results: [
-      { motorId: 'another-motor', samples: GOOD_SAMPLES, digests: [digest] },
-      { motorId: QUEST_C6.motorId, samples: GOOD_SAMPLES.map(s => ({ ...s, thrust: s.thrust * 2 })) },
+      { motorId: 'another-motor', format: 'RASP', source: 'cert', samples: GOOD_SAMPLES, digests: [digest] },
+      { motorId: QUEST_C6.motorId, format: 'RASP', source: 'cert', samples: GOOD_SAMPLES.map(s => ({ ...s, thrust: s.thrust * 2 })) },
     ] })));
     const read = await tc.curveFiles(QUEST_C6, { digest });
     expect(read.digest?.named).toBe('unknown');
@@ -461,7 +543,7 @@ describe('a damaged curve from thrustcurve.org never reaches the kernel as NaN',
     await expect(tc.fetchMotorSpec(QUEST_C6, 5)).rejects.toThrow(/no files belonging to C6/);
     // …and a sound file beside the junk is still found on a fresh attempt.
     localStorage.removeItem('online-openrocket.no-curve.v2');
-    const fetcher = vi.fn(async () => okResponse({ results: [null, { motorId: QUEST_C6.motorId, format: 'RASP', samples: GOOD_SAMPLES }] }));
+    const fetcher = vi.fn(async () => okResponse({ results: [null, { motorId: QUEST_C6.motorId, format: 'RASP', source: 'cert', samples: GOOD_SAMPLES }] }));
     vi.stubGlobal('fetch', fetcher);
     const spec = await tc.fetchMotorSpec(QUEST_C6, 5);
     expect(fetcher).toHaveBeenCalledOnce();
@@ -472,7 +554,7 @@ describe('a damaged curve from thrustcurve.org never reaches the kernel as NaN',
     // Audit 2026-09-22: `res.json()` read any size of body whole. This one
     // is well-formed JSON a little over 4 MB — the old reader flew it.
     const tc = await freshModule();
-    const big = JSON.stringify({ results: [{ motorId: QUEST_C6.motorId, format: 'RASP', samples: GOOD_SAMPLES }], pad: 'x'.repeat(4.5e6) });
+    const big = JSON.stringify({ results: [{ motorId: QUEST_C6.motorId, format: 'RASP', source: 'cert', samples: GOOD_SAMPLES }], pad: 'x'.repeat(4.5e6) });
     vi.stubGlobal('fetch', vi.fn(async () => new Response(big, { status: 200 })));
     await expect(tc.fetchMotorSpec(QUEST_C6, 5)).rejects.toThrow(/answer for C6 ran past 4 MB/);
   });
@@ -480,7 +562,7 @@ describe('a damaged curve from thrustcurve.org never reaches the kernel as NaN',
   it('reads an ordinary streamed body exactly as before', async () => {
     const tc = await freshModule();
     vi.stubGlobal('fetch', vi.fn(async () =>
-      new Response(JSON.stringify({ results: [{ motorId: QUEST_C6.motorId, format: 'RASP', samples: GOOD_SAMPLES }] }), { status: 200 })));
+      new Response(JSON.stringify({ results: [{ motorId: QUEST_C6.motorId, format: 'RASP', source: 'cert', samples: GOOD_SAMPLES }] }), { status: 200 })));
     const spec = await tc.fetchMotorSpec(QUEST_C6, 5);
     expect(spec.masses.every((m) => Number.isFinite(m))).toBe(true);
   });

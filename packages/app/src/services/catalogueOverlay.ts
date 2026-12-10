@@ -799,3 +799,19 @@ export function changedMotorsInDesign(
         || base(l.label) === base(entry.designation) || base(l.label) === base(entry.commonName ?? '')));
   }));
 }
+
+/** Restore pending notices only for the effective catalogue rows still installed. */
+export function restoreCatalogueChanges(
+  saved: readonly CatalogueChange[], installed: ReadonlyMap<string, MotorDbEntry>,
+): CatalogueChange[] {
+  if (!Array.isArray(saved)) return [];
+  const changes: CatalogueChange[] = [];
+  for (const change of saved as readonly CatalogueChange[]) {
+    if (!change?.before || !change.after || screenEntry(change.before) || screenEntry(change.after)) continue;
+    const current = installed.get(change.motorId);
+    if (!current || current.motorId !== change.before.motorId || current.motorId !== change.after.motorId
+      || diffCatalogue([change.after], [current]).changed.length) continue;
+    changes.push(...diffCatalogue([change.before], [current]).changed);
+  }
+  return changes;
+}

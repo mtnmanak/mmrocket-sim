@@ -13,7 +13,7 @@ import { configUuid, MAX_ORK_CONFIGURATIONS, snapshotLoadedConfig } from './conf
 import { isLoneEmptyConfig } from './emptyConfig.js';
 import { INITIAL_UNITS, noticeEqual, noticeNumber, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import type { StageMassOverride } from './stageMassOverrides.js';
-import { KERNEL_DEFAULT_FIN_POINTS, kernelDefault, kernelNum } from '../tree/kernelDefaults.js';
+import { KERNEL_DEFAULT_FIN_POINTS, KERNEL_DEFAULT_MATERIALS, kernelDefault, kernelNum } from '../tree/kernelDefaults.js';
 import { BASE_DRAG_DECLARATION, BASE_DRAG_DECLARATION_TAG } from './baseDragImportNotes.js';
 import { isAeroModel, validHybridBand, type AeroProvenance } from './aeroProvenance.js';
 import { boundedOrkRunId } from './orkSummaryRunId.js';
@@ -65,6 +65,8 @@ import { deployOverrideNote, flightParameterOverrideNote, sameDeployment, type D
 import { archiveExMotors, EX_MOTOR_ID_TAG, EX_MOTOR_NOTES_TAG, EX_MOTORS_TAG, readArchivedExMotors } from './exMotorArchive.js';
 import type { ExMotor } from './exMotors.js';
 import { checkLegacyPositions, currentPlacementStamp, legacyPositionCandidates, recordCurrentPlacement } from './legacyPositionCheck.js';
+
+const ORK_FILLET_FALLBACK_ATTRIBUTE = 'mmrsim-fillet-fallback';
 
 /**
  * .ork import/export for full component trees (P2.5 — all 17 editor types).
@@ -3246,12 +3248,16 @@ export function exportOrk({
    */
   const filletXml = (depth: number, node: ComponentNode) => {
     emit(depth, `<filletradius>${n(node, 'filletRadius', 0)}</filletradius>`);
-    const density = n(node, 'filletDensity', 680);
+    const storedDensity = numOpt(node, 'filletDensity');
+    const hasName = typeof node['filletMaterialName'] === 'string';
+    const explicitDensity = storedDensity !== undefined && storedDensity > 0 ? storedDensity : undefined;
+    const density = explicitDensity ?? KERNEL_DEFAULT_MATERIALS.bulk.density;
+    // Desktop reads the effective density and ignores the app's fallback marker.
+    const fallback = hasName && explicitDensity === undefined ? ` ${ORK_FILLET_FALLBACK_ATTRIBUTE}="true"` : '';
     const group = typeof node['filletMaterialGroup'] === 'string'
       ? ` group="${escapeXmlAttr(node['filletMaterialGroup'] as string)}"` : '';
-    const matName = typeof node['filletMaterialName'] === 'string'
-      ? node['filletMaterialName'] as string : numOpt(node, 'filletDensity') !== undefined ? 'custom' : 'Cardboard';
-    emit(depth, `<filletmaterial type="bulk" density="${density}"${group}>`
+    const matName = hasName ? node['filletMaterialName'] as string : explicitDensity !== undefined ? 'custom' : KERNEL_DEFAULT_MATERIALS.bulk.name;
+    emit(depth, `<filletmaterial type="bulk" density="${density}"${group}${fallback}>`
       + `${escapeXml(matName)}</filletmaterial>`);
   };
 
@@ -4867,15 +4873,22 @@ function zeroBulkMaterial(el: XmlElement): boolean {
 }
 
 /** A material setter owns its density, name and group together. */
+interface OrkMaterial {
+  density: number;
+  name?: string;
+  group?: string;
+  field: XmlElement;
+}
+
 function readMaterial(el: XmlElement, kind: 'bulk' | 'surface' | 'line', notes?: string[],
-    selector = ':scope > material', invalidAction?: string): { density: number; name?: string; group?: string } | null {
-  return replayXml<{ density: number; name?: string; group?: string } | null>(el, selector, null, (raw, field) => {
+    selector = ':scope > material', invalidAction?: string): OrkMaterial | null {
+  return replayXml<OrkMaterial | null>(el, selector, null, (raw, field) => {
     if ((field.getAttribute('type') ?? kind) !== kind) return undefined;
     const density = parseDecimal(field.getAttribute('density'));
     if (!(Number.isFinite(density) && density >= 0)) return undefined;
     const name = raw.trim();
     const group = field.getAttribute('group');
-    return { density, ...(name.toLowerCase() !== 'custom' ? { name } : {}), ...(group ? { group } : {}) };
+    return { density, field, ...(name.toLowerCase() !== 'custom' ? { name } : {}), ...(group ? { group } : {}) };
   }, (field, previous) => {
     if (!notes) return;
     if ((field.getAttribute('type') ?? kind) !== kind) {
@@ -4968,7 +4981,9 @@ function readFillet(el: XmlElement, node: ComponentNode, notes: string[], units:
     `using the default fillet density (${zeroDensityStandIn(units, true)}), which changes fin mass`);
   if (!m) return;
   const d = m.density;
-  if (Number.isFinite(d) && d > 0) node['filletDensity'] = d;
+  const savedFallback = m.name && d === KERNEL_DEFAULT_MATERIALS.bulk.density
+    && m.field.getAttribute(ORK_FILLET_FALLBACK_ATTRIBUTE) === 'true';
+  if (d > 0 && !savedFallback) node['filletDensity'] = d;
   else if (d === 0) {
     if (r > 0 && numOpt(node, 'overrideMass') === undefined) zeroBulkDensityNote(notes, `${text(el, ':scope > name', notes) ?? el.tagName} fillets`, units);
   }

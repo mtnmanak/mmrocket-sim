@@ -64,4 +64,21 @@ describe('fillet export loss', () => {
     expect(back['filletDensity']).toBe(1250);
     expect(xml).not.toContain('session-fins');
   });
+
+  it.each([0, 680, 1250])('round-trips the fillet name and density %s from an .ork', density => {
+    const xml = exportOrk({ name: 'Fillets', tree: treeFor({ filletMaterialGroup: 'Custom' }) })
+      .replace(/(<filletmaterial type="bulk" density=")1250/, `$1${density}`);
+    const first = importOrk(xml);
+    const saved = exportOrk({ name: 'Fillets', tree: first.tree });
+    const reopened = importOrk(saved);
+    const back = fin(reopened.tree);
+    if (density === 0) expect(first.notes.join(' ')).toContain('Saving replaces the zero density');
+    expect.soft(saved).toContain(`<filletmaterial type="bulk" density="${density || 680}"`);
+    expect.soft(reopened.notes.join(' ')).not.toContain('Saving replaces the zero density');
+    expect(back['filletRadius']).toBe(0.003);
+    expect(back['filletMaterialName']).toBe('Imported epoxy');
+    expect(back['filletMaterialGroup']).toBe('Custom');
+    expect(back['filletDensity']).toBe(density || undefined);
+    expect(back['filletDensity']).toBe(fin(first.tree)['filletDensity']);
+  });
 });
