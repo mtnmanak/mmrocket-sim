@@ -2,7 +2,7 @@
  "generated": "2026-10-01",
  "source": "AeroTech / RCS Rocket Motor Components published drawings and store pages; Loki Research published instruction sheets, Reload Kits list and Tech Info tables",
  "sourceNote": "docs/RCS Schematics and docs/Loki Data (both LOCAL-ONLY, gitignored). Regenerate with packages/app/scripts/build-nozzle-db.mjs.",
- "catalogueGenerated": "2026-12-07",
+ "catalogueGenerated": "2026-12-10",
  "rule": "A dash number drills the THROAT; the moulded EXIT is unchanged — AeroTech's own note, printed on 14 of the 23 nozzle drawing files. The 98mm 01800 \"M\" mould is the documented exception (1.750 in exit against the base 0.900 in) and is resolved from part-specific sources.",
  "counts": {
   "assemblyDrawings": 375,
@@ -606,7 +606,7 @@
    ]
   },
   "dmsSheetObservations": {
-   "note": "The 41 DMS rows that carried an EXIT on 2026-09-13 were read back from their own PDFs that day by readers other than the code that built them, and each of those exits was then attacked by a second reader told to refute it. NONE was refuted. (There are 49 DMS rows now, 44 with an exit: the 3 added since were not part of that pass, and the rest publish no exit.) These are the differences between what the drawings show and what this file publishes, kept as a comparison — a drawing callout is an unlabelled number and is never an input here.",
+   "note": "The 41 DMS rows that carried an EXIT on 2026-09-13 were read back from their own PDFs that day by readers other than the code that built them, and each of those exits was then attacked by a second reader told to refute it. NONE was refuted. (There are 49 DMS rows in the published-source baseline, 44 with an exit: the 3 added since were not part of that pass, and the rest publish no exit.) These are the differences between what the drawings show and what the published-source baseline records, kept as a comparison — a drawing callout is an unlabelled number and is never an input here.",
    "rows": [
     {
      "motors": [
