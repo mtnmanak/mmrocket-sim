@@ -269,7 +269,9 @@ for (const [name, spec] of scoredAnchors) {
 
 out.push('## Summary');
 out.push('');
-out.push(`**Gate points: ${gatePass}/${gateTotal} within tolerance** (${((100 * gatePass) / gateTotal).toFixed(1)}%). Informational rows excluded.`);
+out.push(gateTotal > 0
+  ? `**Gate points: ${gatePass}/${gateTotal} within tolerance** (${((100 * gatePass) / gateTotal).toFixed(1)}%). Informational rows excluded.`
+  : '**No gated points** in the selected dataset(s); every row is informational.');
 out.push('');
 console.log(out.join('\n'));
 

@@ -148,6 +148,47 @@ describe('fin thickness wave drag: transonic shape (Phase 6) and LE-sonic sweep 
       .toEqual(finPressure({ sweep: 0, airfoilSection: 'biconvex' }, 'kbf', undefined, false).cd);
   }, 60_000);
 
+  it('Kbf named hexagonal, asymmetric faces on a tapered swept fin: the two-edge factor matches the reference', () => {
+    // Independent reference: a port of the research script
+    // docs/research/datcom-comparison-2026-12-11/sweep-fable/scripts/candidate.py (family, p_slender),
+    // NOT of the Java. Under Kbf a named section keeps the old wave ramp, and with
+    // experimentalKbfSectionSweep off its sweep factor is cos^2(Gamma_LE); with it on, the factor is
+    //   wf*family(beta, tanLE, Lf) + (1-wf)*family(beta, tanTE, La),  beta = sqrt(max(M,1.2)^2 - 1),
+    // hexagonal wf = a2/(a1+a2), Lf = a1, La = a2 (the LE and TE diamond lengths). So the fin's
+    // pressure CD on/off is exactly that factor over cos^2(Gamma_LE). Equal face weights (0.5) at
+    // M1.5 would move it by over 10 %: the asymmetric weights are what this pins.
+    const root = 0.06, tip = 0.03, span = 0.05, sweep = 0.1, a1 = 0.012, a2 = 0.024;
+    const tanLE = sweep / span, tanTE = (sweep + tip - root) / span;
+    const phi = (l: number) => {
+      const d = Math.abs(1 - l);
+      return (1 + l) ** 2 * Math.log(1 + l) + (d > 1e-12 ? d * d * Math.log(d) : 0) - 2 * l * l * Math.log(l);
+    };
+    const pSlender = (l: number) => (l <= 1e-9 ? 0 : phi(l) / (Math.PI * l));
+    const family = (beta: number, tan: number, len: number) => {
+      const chi = beta / tan;
+      if (chi >= 1) return 1;
+      const pp = pSlender(len / (span * tan));
+      return Math.min(1, chi * (pp + (1 - pp) * chi ** 4));
+    };
+    const reference = (m: number, wf: number) => {
+      const beta = Math.sqrt(Math.max(m, 1.2) ** 2 - 1);
+      return (wf * family(beta, tanLE, a1) + (1 - wf) * family(beta, tanTE, a2)) * (1 + tanLE * tanLE);
+    };
+    const fins = { rootChord: root, tipChord: tip, height: span, sweep, airfoilSection: 'hexagonal',
+      airfoilLeDiamond: a1, airfoilTeDiamond: a2 };
+    const on = finPressure(fins, 'kbf', undefined, true);
+    const off = finPressure(fins, 'kbf', undefined, false);
+    const wf = a2 / (a1 + a2);
+    for (const m of [1.5, 1.75, 2, 2.5, 3]) {
+      const i = on.machs.findIndex((x) => Math.abs(x - m) < 1e-9);
+      const ratio = on.cd[i]! / off.cd[i]!;
+      const want = reference(m, wf);
+      expect(Math.abs(ratio / want - 1), `M${m} kernel ${ratio} vs reference ${want}`).toBeLessThan(1e-9);
+    }
+    // The fixture discriminates: equal weights differ from the reference by > 1 % at M1.5.
+    expect(Math.abs(reference(1.5, 0.5) / reference(1.5, wf) - 1)).toBeGreaterThan(0.01);
+  }, 60_000);
+
   it('a NAMED sharp section takes the same shape and sweep fade under the Supersonic model', () => {
     // biconvex: factor 16/3, sharp edges, no base - the sectionPressureCD path, whose wave and
     // sweep terms are wrapped in `supersonicAero` (Kbf keeps the older ramp there).

@@ -1337,8 +1337,12 @@ public class FinSetCalc extends RocketComponentCalc {
 	 *   hexbluntbase:  tau^2/beta * (1/a1)  + base
 	 *   singlewedge:   tau^2/beta           + base
 	 *
-	 * Wave terms blend in over M0.9-1.2 (zero subsonic — profile drag lives in
-	 * the friction form factor) and are swept by cos^2(GammaLead). Blunt-base
+	 * Reached only in Kbf and Supersonic (Classic never calls it). Under Kbf the
+	 * wave terms blend in over M0.9-1.2 (zero subsonic — profile drag lives in
+	 * the friction form factor); under Supersonic they follow thicknessWave().
+	 * Both are swept by thicknessWaveSweepFactor(): the two-edge law (Kbf behind
+	 * experimentalKbfSectionSweep, Supersonic behind experimentalSweepWave, both
+	 * on since v0.235), cos^2(GammaLead) / the legacy fade with them off. Blunt-base
 	 * sections carry fin base drag baseCD*tau at ALL Mach (RASAero's "Fin
 	 * Base" component). An explicit LE radius adds swept-cylinder bluntness
 	 * drag on its 2r frontal height (the kernel's rounded-LE Mach fit).
