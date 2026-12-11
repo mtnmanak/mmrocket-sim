@@ -18,7 +18,7 @@ import { catalogueMotorMass, LEGACY_PAD_MASS_KEY } from './services/hardwareMass
 import { importMark, type ImportedDesign } from './services/importApply.js';
 import { DEFAULT_CONDITIONS } from './services/launchConditions.js';
 import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './services/motorDb.js';
-import { loadCatalogueMotor } from './services/motorMatch.js';
+import { loadCatalogueMotor, mountMotorFromDb } from './services/motorMatch.js';
 import { labelMotor } from './services/motorLabels.testSupport.js';
 import * as catalogueHooks from './components/useCatalogue.js';
 import type { HeldNote } from './services/notices.js';
@@ -45,7 +45,7 @@ import * as batchSweep from './services/batchSweep.js';
 import * as flightRunner from './services/flightRunner.js';
 import { flightDataBundleContents } from './services/flightDataBundle.js';
 import type { FlightDataBundleInput } from './services/flightDataBundle.js';
-import { bundledOnlyFetchSpec, bundledSimFiles } from './services/thrustcurve.js';
+import { bundleHasCurve, bundledOnlyFetchSpec, bundledSimFiles } from './services/thrustcurve.js';
 import { runsToTable } from './services/simStore.js';
 import { testMotor } from './services/autoDelay.testSupport.js';
 
@@ -1512,6 +1512,11 @@ function referenceWith(extra: string): Uint8Array {
 /** A v0.116-style bare <measuredpadmass> (no configid): opened keyed 'legacy'. */
 const referenceWithLegacyPadMass = (kg: number) => referenceWith(`<measuredpadmass>${kg}</measuredpadmass>`);
 
+const f5Motors = await Promise.all(['J90W', 'I170G', 'J180T', 'I215R'].map(async designation => {
+  const row = MOTOR_DB.find(motor => motor.designation === designation && motor.manufacturerAbbrev === 'AeroTech');
+  return row !== undefined && await bundleHasCurve(row.motorId);
+}));
+
 describe('the Launch button and simulateFile fly an opened file the same', () => {
   // Headless isolation must not change App's own Open/Launch (2026-10-01).
   // Store a real overlay so the mount's restore effect takes the browser path.
@@ -1564,12 +1569,18 @@ describe('the Launch button and simulateFile fly an opened file the same', () =>
     expect(Object.keys(out.state.mountMotors).length).toBeGreaterThan(1);
   }, 60000);
 
-  it('F5: a two-stage .CDX1 that names itself generically — named after its file', async () => {
+  const boosterLabel = 'I170G \u2014 Custom (simulation), 0 s';
+  it('labels a saved 0 s booster delay as Custom with an owned RMS-54/426 row', () => {
+    const row = { ...labelMotor('I170G', 'AeroTech', 'fixture-f5-booster'), type: 'reload', delays: '4,6,8,10' };
+    const { spec, ignition } = testMotor(false, 0);
+    expect(mountMotorFromDb(row, { ...spec, designation: row.designation }, 0, ignition, {}, [row]).label).toBe(boosterLabel);
+  });
+
+  it.skipIf(!f5Motors.every(Boolean))('F5: a two-stage .CDX1 that names itself generically — named after its file', async () => {
     const { app, out } = await fileCase(fixture('Complex.Two-Stage.CDX1'), 'My_Test_Rocket.CDX1', CLASSIC);
     expect(out.run.rocket).toBe('My Test Rocket');
     expect(out.run.motor).toBe('J90W');
     // The 11 December RMS-54/426 ruling and DLY-r6 make the CDX1's 0 s import a Custom setting.
-    const boosterLabel = 'I170G \u2014 Custom (simulation), 0 s';
     for (const run of [app.out.run, out.run]) {
       expect(run.branches).toEqual([expect.objectContaining({
         name: 'Booster', motorLabel: boosterLabel, recoveryFitted: false, deployments: [],

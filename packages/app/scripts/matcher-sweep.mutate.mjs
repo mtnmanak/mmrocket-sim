@@ -36,7 +36,7 @@ export const mutations = [
   ['config-evidence-splitting', 'rocksimFile.ts', 'if (kept?.physical && incoming && evidenceGatedMotorId(ref.designation, ref.manufacturer)) {', 'if (false) {'],
   ['every-delay-context', 'rocksimFile.ts', 'findDbMotor(designation, undefined, catalogue, manufacturer, context, legacyDefault)', 'findDbMotor(designation, undefined, catalogue, manufacturer, undefined, legacyDefault)'],
   ['rasaero-context', 'rasaeroFile.ts', "eng.delay !== undefined\n          ?", "false\n          ?"],
-  ['rasaero-subtraction', 'rasaeroFile.ts', 'findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer, ref.matchContext)', 'findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer)'],
+  ['rasaero-subtraction', 'rasaeroFile.ts', 'findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer, ref.matchContext, opts?.legacyRktDefaults)', 'findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer, undefined, opts?.legacyRktDefaults)'],
   ['open-note', 'motorMatch.ts', "(unconfirmedMatchNote(ref, dbMatch, how, deps.units) ?? '') + exCandidatesNote", 'exCandidatesNote'],
   ['j360-note-certainty', 'motorMatch.ts', 'plausible alternative for this incomplete identity', 'confirmed identical motor'],
   ['sweep-parse', '../scripts/matcher-sweep.classify.mjs', " || b.status !== 'ok' || c.status !== 'ok'", ''],

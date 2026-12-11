@@ -208,7 +208,7 @@ export function mountMotorFromDb(
       label,
       manufacturer: db.manufacturerAbbrev,
       availableDelays: policyDelayOptions(db),
-      ...(delayPolicy(db).kind !== 'unknown' ? { delayPolicyMotor: motorDelayFacts(db) } : {}),
+      ...(delayPolicy(db, legacyRktDefaults).kind !== 'unknown' ? { delayPolicyMotor: motorDelayFacts(db) } : {}),
       type: db.type,
       propellant: db.propInfo,
       motorCase: db.caseInfo,
@@ -443,7 +443,8 @@ async function matchImportedMotorOnce(
       // whose curve loaded, including on a catalogue retry or substitution.
       const motor = mountMotorFromDb(dbMatch, spec, matchedDelay, ignition,
         autoDelay ? { ...identity, autoDelay: true } : identity, deps.catalogue, deps.legacyRktDefaults);
-      const openNote = [(unconfirmedMatchNote(ref, dbMatch, how, deps.units) ?? '') + exCandidatesNote, await rocksimCurveNote(ref, dbMatch, spec),
+      const openNote = [(unconfirmedMatchNote(ref, dbMatch, how, deps.units) ?? '') + exCandidatesNote,
+        await rocksimCurveNote(ref, dbMatch, spec, undefined, deps.legacyRktDefaults),
         await digestCurveNote(ref, dbMatch, undefined, motorCurveFiles(spec))]
         .filter(Boolean).join('\n') || undefined;
       return {

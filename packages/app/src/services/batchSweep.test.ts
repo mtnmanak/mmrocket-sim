@@ -99,6 +99,7 @@ import { batchMountDisclosure } from './batchMountDisclosure.js';
 import { batchRingSplits } from './batchRing.js';
 import { batchMyCandidates } from './batchMyMotors.js';
 import { batchLoadoutText } from './batchLoadout.js';
+import { runConfigurationLabel } from './runConfiguration.js';
 import { runsToCsv, runsToTable } from './simStore.js';
 import { matchingRecoveryEvents } from './recoveryFlight.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS, uiToSi } from '../prefs/units.js';
@@ -821,7 +822,26 @@ it('Round 4 groups a legacy kept catalogue motor with the same swept motor', asy
   expect(out.rows[0]?.error).toBeUndefined();
   expect(out.rows[0]?.run?.batchMounts?.map(m => m.motor)).toEqual(['I224', 'I224']);
   expect(batchLoadoutText(out.rows[0]!.run!)).toBe('I224 in Motor mount 1, Motor mount 2');
+  expect(runConfigurationLabel(out.rows[0]!.run!)).toBe('Batch \u00b7 I224 in Motor mount 1, Motor mount 2');
 }, 60_000);
+
+it.each([['M1780NT', 'M1780NT-PS'], ['K1499N', 'K1499N-PS']])(
+  'distinguishes a plugged %s candidate from a kept finite-delay instance', async (designation, purchaseName) => {
+    const candidate = entry('factory-plugged', 'AeroTech', designation, 'P');
+    vi.spyOn(motorDb, 'getCatalogue').mockReturnValue([candidate]);
+    const spec = curve(designation);
+    const out = await sweep(input(rocket({ sideMount: true, deployEvent: 'apogee' }), {
+      autoDelay: false, candidates: [candidate], assignedMotors: { side: spec },
+      assignedMountMotors: { side: { spec, label: designation,
+        meta: { label: designation, manufacturer: 'AeroTech', motorId: candidate.motorId },
+        ignition: { event: 'automatic', delay: 0 } } },
+    }), { fetchSpec: fetchFrom({ [candidate.motorId]: spec }), nozzleFor: nozzles({}) });
+    expect(out.rows[0]?.error).toBeUndefined();
+    const run = out.rows[0]!.run!;
+    expect(run.batchMounts?.map(m => m.motor)).toEqual([purchaseName, designation]);
+    expect(runConfigurationLabel(run)).toBe(`Batch \u00b7 ${purchaseName} in Motor mount 1; ${designation} in Motor mount 2`);
+    expect(exportedMountCells(run)).toEqual(['Motor mount 1', `${designation} in Motor mount 2`]);
+  }, 60_000);
 
 it('Round 7 preserves typographic quotes in frozen records and both export columns', async () => {
   const tree = rocket({ sideMount: true });

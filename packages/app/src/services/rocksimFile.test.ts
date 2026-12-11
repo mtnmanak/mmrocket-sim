@@ -2201,15 +2201,18 @@ describe('.rkt ignition delays — read and written for every event RockSim can 
     expect(notes).toEqual([expect.stringMatching(/which never comes on the stage that leaves the pad, so it does not light here either\. .* lights it 1 s after launch\./)]);
   });
 
-  it('38-54 2-stage.CDX1: the launch-stage delay is ignored before the .rkt round trip', () => {
-    const r = importCdx1(fixture('38-54 2-stage.CDX1'));
+  it.each([['M1350W', 'burnout'], ['M1350W-0', 'ejectioncharge']])(
+    '38-54 2-stage.CDX1: the launch-stage ignition delay for %s is ignored before the .rkt round trip', (designation, upperEvent) => {
+    const row = { ...labelMotor('M1350W', 'AeroTech'), delays: 'P' };
+    const xml = fixture('38-54 2-stage.CDX1').replaceAll('<Booster1Engine>M1350W  (AT)', '<Booster1Engine>' + designation + '  (AT)');
+    const r = importCdx1(xml, { catalogue: [row] });
     const motors = Object.fromEntries(Object.entries(r.motors).map(([id, ref]) => [id, refToExportMotor(ref)]));
     const m1350 = Object.values(r.motors).find((m) => m.designation === 'M1350W')!;
     expect([m1350.ignitionEvent, m1350.ignitionDelay]).toEqual(['automatic', 0]);
     const back = reread(exportRkt({ name: '38-54', tree: r.tree, motors,
       overrides: r.configs.find(c => c.id === r.chosenConfigId) }));
     expect([back['M1350W']!.ignitionEvent ?? 'automatic', back['M1350W']!.ignitionDelay ?? 0]).toEqual(['automatic', 0]);
-    expect([back['K627LR']!.ignitionEvent, back['K627LR']!.ignitionDelay]).toEqual(['ejectioncharge', 22]);
+    expect([back['K627LR']!.ignitionEvent, back['K627LR']!.ignitionDelay]).toEqual([upperEvent, 22]);
   });
 
   // The owner's own file, local-only: simulation 3 lights six H115DM 2 s after the I599N.
@@ -2422,6 +2425,16 @@ describe('RockSim ejection-delay sentinels', () => {
     expect(rktEveryDelay(designation, 'AeroTech', undefined, [row])).toMatchObject({ delay: stock });
   });
 
+  it('attributes plugged E6 on an every-delay open to the verified factory policy', () => {
+    const row = { ...labelMotor('E6', 'AeroTech'), delays: '4,6,8,P' };
+    const xml = cluster('E6', 'AeroTech', '-1');
+    const opened = importRkt(xml, { catalogue: [row] });
+    expect(opened.notes).toContainEqual(expect.stringContaining(
+      'It is taken plugged under the verified factory-plugged motor policy.'));
+    const legacy = importRkt(xml, { catalogue: [row], legacyRktDefaults: true });
+    expect(legacy.notes).toContainEqual(expect.stringContaining('this takes 8 s,'));
+  });
+
   it("pins the −1 rule to the motor browser's default pick, for every motor in the shipped catalogue", () => {
     const browser = readFileSync(join(here, '../components/MotorBrowser.tsx'), 'utf8');
     // Its default pick, and what its Auto load flies before App re-flies at the optimum.
@@ -2442,7 +2455,8 @@ describe('RockSim ejection-delay sentinels', () => {
         expect(defaultNote, m.motorId).toBeUndefined();
       } else {
         expect(read, m.motorId).toEqual({ delay: pick });
-        if (defaultNote !== undefined) expect(defaultNote, m.motorId).toContain(`uses ${pick} s`);
+        if (defaultNote !== undefined) expect(defaultNote, m.motorId).toContain(Number.isFinite(pick)
+          ? `uses ${pick} s` : 'verified factory-plugged motor policy');
       }
     }
     // KBA G135R, G82W, H130W, H225R ("M") and K400S ("S,M,L") at the 2026-09-22 catalogue.

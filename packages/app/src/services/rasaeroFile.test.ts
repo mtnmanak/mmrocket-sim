@@ -1750,6 +1750,33 @@ describe('RASAero engine export (gated — see CDX1_ENGINE_EXPORT)', () => {
   const g80Motor = { designation: g80.designation, manufacturer: g80.manufacturerAbbrev,
     diameter: g80.diameter / 1000, length: g80.length / 1000 };
 
+  it.each([
+    ['K270W', 'K270W', 'reload', 'P', Infinity, undefined],
+    ['I599N', 'I599N', 'reload', 'P', Infinity, undefined],
+    ['E6', 'E6', 'SU', '4,6,8,P', Infinity, undefined],
+    ['I599N-P', 'I599N', 'reload', 'P', Infinity, 'plugged'],
+    ['I599N-7', 'I599N', 'reload', 'P', 7, 7],
+    ['I170G-7', 'I170G', 'reload', '4,6,8,10', 7, 7],
+  ] as const)('reads the booster delay for %s and retains a bare factory-plugged setting on save', (name, designation, type, delays, delay, statedDelay) => {
+    const row = { ...labelMotor(designation, 'AeroTech'), type, delays };
+    const xml = fixture('Complex.Two-Stage.CDX1').replace('I170G  (AT)', name + '  (AT)');
+    const imported = importCdx1(xml, { catalogue: [row] });
+    const config = imported.configs[0]!;
+    const ref = Object.values(config.motors).find(ref => ref.designation === designation)!;
+    expect(ref.delay).toBe(delay);
+    expect(ref.statedDelay).toBe(statedDelay);
+    if (statedDelay === undefined) {
+      const saved = exportCdx1({ tree: g80Tree, name: 'Plugged booster', motors: {
+        'lower-tube': { designation, manufacturer: 'AeroTech', delay: ref.delay },
+      } });
+      expect(saved).toContain('<Booster1Engine>' + designation + '  (AT)</Booster1Engine>');
+      expect(Object.values(importCdx1(saved, { catalogue: [row] }).configs[0]!.motors))
+        .toContainEqual(expect.objectContaining({ designation, delay: Infinity }));
+      expect(Object.values(importCdx1(xml, { catalogue: [row], legacyRktDefaults: true }).configs[0]!.motors))
+        .toContainEqual(expect.objectContaining({ designation, delay: 0 }));
+    }
+  });
+
   it('writes the raw G80T key and reads its four purchase aliases', () => {
     const notes: string[] = [];
     const g80Cdx = exportCdx1({ name: 'G80T booster', tree: g80Tree, notes,

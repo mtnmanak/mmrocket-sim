@@ -13,6 +13,7 @@ import { bundledSimFiles, fileImpulseNs, flownCurve, isSampleList, type TcMotor,
 export async function rocksimCurveNote(
   ref: OrkMotorRef, motor: TcMotor, spec: MotorSpec,
   files: () => Promise<TcSimFile[]> = () => bundledSimFiles(motor.motorId),
+  legacyRktDefaults = false,
 ): Promise<string | undefined> {
   const stored = ref.rktBurnTimeS;
   const duration = spec.times.at(-1);
@@ -36,8 +37,9 @@ export async function rocksimCurveNote(
   const describe = (f: TcSimFile): string => `${noteField(f.source ?? 'unknown source')} ${noteField(f.format ?? 'file')} `
     + `(${fileImpulseNs({ samples: flownCurve(f.samples!).samples }).toFixed(1)} N·s, ${flownCurve(f.samples!).samples.at(-1)!.time.toFixed(2)} s to curve end): `
     + `https://www.thrustcurve.org/simfiles/${encodeURIComponent(f.simfileId!)}/`;
+  const label = flownMotorLabel(motor, ref.autoDelay ? NaN : spec.ejectionDelay, undefined, legacyRktDefaults) ?? motor.designation;
   return `Motor “${noteField(ref.designation)}”: this RockSim record stores ${stored.toFixed(2)} s from ignition to burnout; `
-    + `the ${noteField(motor.manufacturerAbbrev)} ${noteField(flownMotorLabel(motor, ref.autoDelay ? NaN : spec.ejectionDelay) ?? motor.designation)} curve loaded at import ends at ${duration.toFixed(2)} s `
+    + `the ${noteField(motor.manufacturerAbbrev)} ${noteField(label)} curve loaded at import ends at ${duration.toFixed(2)} s `
     + `(${impulse.toFixed(1)} N·s). A different published curve may explain part of a flight-result difference. `
     + `Published alternatives with similar duration: ${candidates.map(describe).join('; ')}. `
     + 'Duration alone does not identify the curve or motor revision. Check which motor you own; to use its file, '
