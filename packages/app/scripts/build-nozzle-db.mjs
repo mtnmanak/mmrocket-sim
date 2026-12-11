@@ -1249,6 +1249,8 @@ export function oneRowPerMotor(rows, assemblies) {
           throatDiameterM: r.throatDiameterM,
           assemblyDrawing: drawingRef(r),
           lomDescription: r.provenance.lomDescription,
+          // Only multiple open exits produce a combined-area diameter.
+          ...(r.medusa?.openOuterThroats > 0 ? { medusa: r.medusa } : {}),
         }));
       const others = out.alternatives.map((a) => `${a.nozzlePartNo} ${a.exitDiameterIn} in`);
       // APPEND, NEVER ASSIGN (2026-09-14, from review) — a LATENT fix, and the record of what
@@ -1721,7 +1723,10 @@ const LOKI_RELOAD_LIST = [
 ];
 
 const LOKI_RELOAD_LIST_SOURCE = 'lokiresearch.com Reload Kits list (updated 11/17/2026)';
+const LOKI_RELOAD_LIST_READ_ON = '2026-12-07';
 const LOKI_TECH_INFO = 'lokiresearch.com Tech Info (published nozzle exit diameter table)';
+const LOKI_TECH_INFO_READ_ON = '2026-09-13';
+const LOKI_SHEETS_READ_ON = '2026-09-13';
 
 // Source bytes for the existing sheet readings, measured 2026-11-08.
 // A replacement requires reviewing the sheet and its transcription together.
@@ -1921,10 +1926,10 @@ export function lokiMotorRows(loki, sheets = LOKI_SHEETS, reloadList = LOKI_RELO
       confidenceNote = `Loki's reload list says this kit uses a single-use nozzle${listed.nozzleDetail ? ` ${listed.nozzleDetail}` : ''}. `
         + `The ${exitIn} in exit is from Loki's exit-diameter table for their standard nozzles and may not describe that one; Loki publish no exit for it.`;
     } else if (!hasMotorSpecificNozzle) {
-      confidenceNote = 'No instruction sheet for this motor is on disk. The nozzle is the one Loki\'s own '
-        + `"Commercial Nozzle throat" column gives for the ${m.caseInfo} case (#${nozzleNo}); every one of `
-        + `the ${lokiSheetVsTable.length} motors whose sheet IS on disk agrees with that column, but this `
-        + 'row is the column and not the sheet.';
+      confidenceNote = `Loki's case table gives nozzle #${nozzleNo} for the ${m.caseInfo} case. `
+        + 'The figure is unconfirmed for this motor. '
+        + "Loki's Reload Kits list gives different nozzle numbers for four other motors that had used the case table. "
+        + 'Check the nozzle in your kit.';
     }
 
     lokiRows.push({
@@ -2212,30 +2217,27 @@ export function buildNozzleDb({
     };
   }).sort((a, b) => a.designation.localeCompare(b.designation, 'en'));
 
-  /**
-   * The newest mtime among the source documents this build actually read, as a
-   * date. It was `new Date()` — the clock — which made a rebuild from identical
-   * inputs produce a different artifact every day, so a re-run for any reason
-   * showed a diff whether or not anything had changed. Falls back to the clock
-   * only if nothing can be stat'ed, which cannot happen on a run that got this
-   * far (the extractor read all of them).
-   *
-   * EVERY family, since 2026-09-22: the list joined every assembly to "Motor
-   * Assembly Drawings", so the DMS sheets were looked for where they are not and
-   * the Loki sheets were not looked for at all, and neither could move the date
-   * (`sourceDocuments` in nozzle-db-helpers.mjs, where the join is tested).
-   *
-   * And a store page read live (STORE_PAGES_READ_LIVE) counts from the day it
-   * was read, since 2026-10-01: it has no file to stat, and a figure read that
-   * day is in the file.
-   */
+  // The old fallback — the build clock — made identical undated inputs vary across days.
   const sourceDate = (() => {
-    let newest = 0;
+    const datedReadings = [
+      ...storePages.map((page) => page.readOn),
+      ...measured.map((reading) => reading.measuredOn),
+      ...rows.map((row) => row.provenance.ruledInference?.date),
+    ];
+    const publishedLoki = motorRows.filter((row) => row.manufacturer === 'Loki' && row.exitSource !== 'measured');
+    if (publishedLoki.length) datedReadings.push(LOKI_TECH_INFO_READ_ON);
+    if (lokiSheets === LOKI_SHEETS && publishedLoki.some((row) => lokiFromSheet.has(row.commonName))) {
+      datedReadings.push(LOKI_SHEETS_READ_ON);
+    }
+    if (publishedLoki.some((row) => row.provenance.assemblyDrawings.includes(LOKI_RELOAD_LIST_SOURCE))) {
+      datedReadings.push(LOKI_RELOAD_LIST_READ_ON);
+    }
+    let newest = Math.max(...datedReadings.filter(Boolean).map((date) => Date.parse(`${date}T00:00:00Z`)).filter(Number.isFinite));
     for (const doc of sourceDocuments(read, lokiSheets.map((x) => x.file))) {
       try { newest = Math.max(newest, mtimeMs(doc)); } catch { /* moved or renamed */ }
     }
-    for (const page of storePages) newest = Math.max(newest, Date.parse(`${page.readOn}T00:00:00Z`) || 0);
-    return new Date(newest > 0 ? newest : Date.now()).toISOString().slice(0, 10);
+    if (!Number.isFinite(newest)) throw new BuildRefused(['No dated nozzle sources found.']);
+    return new Date(newest).toISOString().slice(0, 10);
   })();
 
   /**
@@ -2364,7 +2366,7 @@ export function buildNozzleDb({
     .map(m => `${m.designation}: ${lokiRowlessReasons[m.designation]}`).sort().join(' ');
   const db = {
     generated: sourceDate,
-    source: 'AeroTech / RCS Rocket Motor Components published drawings and store pages; Loki Research published instruction sheets, Reload Kits list and Tech Info tables',
+    source: 'Blocks with exitSource "measured" use Mountain Man Rockets\' own caliper measurements, and all other blocks use manufacturer documents from AeroTech / RCS Rocket Motor Components and Loki Research.',
     sourceNote: 'docs/RCS Schematics and docs/Loki Data (both LOCAL-ONLY, gitignored). Regenerate with packages/app/scripts/build-nozzle-db.mjs.',
     catalogueGenerated: motorsDb.generated,
     rule: 'A dash number drills the THROAT; the moulded EXIT is unchanged — AeroTech\'s own note, printed on 14 of the 23 nozzle drawing files. The 98mm 01800 "M" mould is the documented exception (1.750 in exit against the base 0.900 in) and is resolved from part-specific sources.',

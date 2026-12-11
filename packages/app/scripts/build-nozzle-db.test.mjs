@@ -271,6 +271,25 @@ describe('the AeroTech rows, one per drawing and then one per motor', () => {
     expect(k.confidenceNote).toContain('three nozzles');
   });
 
+  it('keeps the geometry of a Medusa alternative with multiple exits open', async () => {
+    const { aerotechDrawingRows, oneRowPerMotor } = await builder();
+    const raw = RAW();
+    raw.specPages.push(specPage('01700', 'Medusa nozzle for 54mm motors. 0.192" diameter center throat '
+      + '0.500" diameter center exit 0.125" diameter plugged outer throats x 6 '
+      + '0.375" diameter outer exits x 6 Weight = 80 grams'));
+    raw.assemblies[1].lomRows[1] = { part: '01700-10', desc: 'MEDUSA NOZZLE (1C .359" + 3M .297" DT DRILLED)' };
+    const collapse = () => oneRowPerMotor(aerotechDrawingRows(raw, aerotechOf(CATALOGUE())).rows, raw.assemblies)[0];
+    const motor = collapse();
+    expect(motor.exitDiameterIn).toBe(1.25);
+    expect(motor.alternatives).toMatchObject([{
+      nozzlePartNo: '01700-10', exitDiameterIn: 0.8197,
+      medusa: { openOuterThroats: 3, outerCountAssumed: false, centerExitIn: 0.5, outerExitIn: 0.375,
+        centerThroatIn: 0.359, outerThroatIn: 0.297 },
+    }]);
+    raw.assemblies[1].lomRows[1].desc = 'MEDUSA NOZZLE CENTER DRILL TO .266"';
+    expect(collapse().alternatives[0]).not.toHaveProperty('medusa');
+  });
+
   it('lets a sheet\'s own dated nozzle revision outrank its filename', async () => {
     const { aerotechDrawingRows, oneRowPerMotor } = await builder();
     const raw = RAW();
@@ -635,6 +654,7 @@ describe('the Loki rows', () => {
       exitDiameterM: round6(inToM(0.63)),
       exitSource: 'loki-case-table',
       exitConfidence: 'medium',
+      confidenceNote: expect.stringMatching(/unconfirmed for this motor.*four other motors.*Check the nozzle in your kit/),
     });
   });
 
@@ -1013,6 +1033,7 @@ describe('buildNozzleDb, the whole composition', () => {
   it('puts both makers in one table in one order, and counts what it holds', async () => {
     const { db } = await build();
     expect(db.generated).toBe('2026-09-13'); // the newest source document, not the clock
+    expect(db.source).toMatch(/measured.*Mountain Man Rockets' own caliper measurements.*all other blocks use manufacturer documents/);
     expect(db.catalogueGenerated).toBe('2026-09-19');
     expect(db.motors.map((m) => `${m.manufacturer} ${m.designation}`))
       .toEqual(['AeroTech K1100T-L', 'AeroTech M1000W-L', 'Loki H90-LR']);
@@ -1225,6 +1246,7 @@ describe('buildNozzleDb, the whole composition', () => {
     const fills = { manufacturer: 'Loki', partNo: 'synthetic-c', exitDiameterIn: 1.2, throatDiameterIn: 0.9, ...measuredBy,
       appliesTo: [{ motorId: 'loki-n5500', designation: 'N5500LW' }] };
     const { db } = await build({ measured: [fills] });
+    expect(db.generated).toBe(measuredBy.measuredOn);
     expect(db.measured).toEqual([fills]);
     expect(db.motors.map((m) => `${m.manufacturer} ${m.designation}`))
       .toEqual(['AeroTech K1100T-L', 'AeroTech M1000W-L', 'Loki H90-LR', 'Loki N5500LW']);
@@ -1295,6 +1317,17 @@ describe('buildNozzleDb, the whole composition', () => {
     expect(asked).toContain('loki:synthetic.pdf');
     expect(asked).toContain(`rcs:Motor Assembly Drawings/${M_SHEET}`);
     expect(asked).toContain('rcs:Nozzles/01650.mhtml');
+  });
+
+  it('counts the Loki reload list reading when it contributes to a row', async () => {
+    const lokiReloadList = [{ commonName: 'H90', nozzleNo: 19, quote: 'Requires a #19 nozzle.' }];
+    const { db } = await build({ lokiReloadList });
+    expect(db.generated).toBe('2026-12-07');
+    const { db: withSheet } = await build({
+      lokiReloadList: [{ ...lokiReloadList[0], nozzleNo: 16 }],
+      lokiSheets: [{ file: 'synthetic.pdf', rows: [['H90', 16, 0.250]] }],
+    });
+    expect(withSheet.generated).toBe('2026-09-13');
   });
 });
 

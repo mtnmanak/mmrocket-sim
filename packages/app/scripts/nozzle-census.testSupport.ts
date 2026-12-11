@@ -8,7 +8,7 @@ const rowFields = new Set([
   'exitSource', 'exitConfidence', 'confidenceNote', 'throatVariants', 'exitAmbiguous', 'exitPickedBy',
   'alternatives', 'medusa', 'customExitNote', 'provenance',
 ]);
-const alternativeFields = new Set(['nozzlePartNo', 'exitDiameterM', 'exitDiameterIn', 'throatDiameterM', 'lomDescription', 'assemblyDrawing']);
+const alternativeFields = new Set(['nozzlePartNo', 'exitDiameterM', 'exitDiameterIn', 'throatDiameterM', 'lomDescription', 'assemblyDrawing', 'medusa']);
 const medusaFields = new Set(['openOuterThroats', 'outerCountAssumed', 'centerExitIn', 'outerExitIn', 'centerThroatIn', 'outerThroatIn']);
 const unreviewedFields = (rows: readonly object[], reviewed: Set<string>) =>
   [...new Set(rows.flatMap(Object.keys))].filter(field => !reviewed.has(field));
@@ -17,6 +17,6 @@ export function expectReviewedNozzleFields(rows: readonly (typeof data.motors)[n
   expect({
     motors: unreviewedFields(rows, rowFields),
     alternatives: unreviewedFields(rows.flatMap(row => row.alternatives ?? []), alternativeFields),
-    medusa: unreviewedFields(rows.flatMap(row => row.medusa ? [row.medusa] : []), medusaFields),
+    medusa: unreviewedFields(rows.flatMap(row => [row.medusa, ...(row.alternatives ?? []).map(alternative => (alternative as { medusa?: object }).medusa)].filter((m): m is NonNullable<typeof m> => !!m)), medusaFields),
   }).toEqual({ motors: [], alternatives: [], medusa: [] });
 }

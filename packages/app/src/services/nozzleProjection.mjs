@@ -13,7 +13,10 @@ function pick(row, fields) {
 
 export function projectNozzleRow(row) {
   return { ...pick(row, MOTOR_FIELDS),
-    ...(row.alternatives ? { alternatives: row.alternatives.map(alternative => pick(alternative, ALTERNATIVE_FIELDS)) } : {}),
+    ...(row.alternatives ? { alternatives: row.alternatives.map(alternative => ({
+      ...pick(alternative, ALTERNATIVE_FIELDS),
+      ...(alternative.medusa ? { medusa: pick(alternative.medusa, MEDUSA_FIELDS) } : {}),
+    })) } : {}),
     ...(row.medusa ? { medusa: pick(row.medusa, MEDUSA_FIELDS) } : {}),
   };
 }
