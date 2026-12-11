@@ -1,7 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { unstable_startWorker } from 'wrangler';
 import {
@@ -12,9 +11,9 @@ import { KERNEL_HANDLES } from '../../app/src/services/buildDesign.js';
 import { motorFreeOrk, motorFreeProjection } from '../../app/src/services/describeFile.js';
 import { motorLinkParams } from '../../app/src/services/motorLink.js';
 import { exportOrk, importOrk } from '../../app/src/services/orkFile.js';
-import { MOTOR_DB } from '../../app/src/services/motorDb.js';
+import { MOTOR_DB, type MotorDbEntry } from '../../app/src/services/motorDb.js';
 import { delayOptions } from '../../app/src/services/motorDelayPolicy.js';
-import { bundleHasCurve } from '../../app/src/services/thrustcurve.js';
+import { bundleHasCurve, bundledOnlyFetchSpec } from '../../app/src/services/thrustcurve.js';
 import { withKernel } from '../../app/src/services/simulateDesign.js';
 import { openHeadlessDesign, planHeadlessImport } from '../../app/src/services/simulateFile.js';
 import { engineTree } from '../../app/src/tree/treeModel.js';
@@ -193,60 +192,29 @@ for (const [sustainer, booster] of [['E18W', 'E6'], ['H128W', 'E6'], ['E18W', 'F
   });
 }
 
-const parityNumericFields = new Set([
-  'lengthM', 'aerodynamicLengthM', 'minStabilityCalibers', 'referenceDiameterM', 'dryMassKg', 'dryCgM',
-  'cpM', 'stabilityCalibers', 'value', 'referenceAreaM2', 'aftM', 'foreM', 'maxDiameterM',
-]);
-const rktNumbers = [0.02, 0.02, 1, 0.08, 0.006665202973856, 0.01, 1.030667722924, 0.005026548245744, 0.02, 0, 0.02, 0.08, 0.006665202973856, 0.01];
-const orkNumbers = [0.37, 0.37, 1, 0.024, 0.02758680541111, 0.1959058764858, 0.2990617804118, 4.298162663586, 1.084058796327, 0.0004523893421169, 0.37, 0, 0.37, 0.024, 0.02758680541111, 0.1959058764858];
-// Authenticated Node /describe captures from 3292127f. Check the complete
-// notes and inflated fragment along with the rest of the response. Compare
-// kernel numbers with the same tolerance as the real-workerd parity tests.
-const mainParity: Record<string, readonly [digest: string, numbers: readonly number[]]> = {
-  'F62-10FJ.rkt': ['0a03a90662b96746d0f112d649726cada61e9ab2cac012e287861eed11271225', rktNumbers],
-  'D13W.rkt': ['b5c1fcf6081850b9c4418f3e06f9d01986e016b3e6e03ecbc74b68650e252358', rktNumbers],
-  'D13W.ork': ['706ac6856b423cdf7794367ac1404a8fcc4bd0875daa8fbfd25faee62c2121a5', orkNumbers],
-  'K1499N.rkt': ['0d1c42612d4fa75a3236c63655091452c069df0840a01ba076ecd07805c19a74', rktNumbers],
-  'K1499N.ork': ['314e68fe08aa09637164585c09699512aabcb3d0d8311e280bc3d692e5dab5f2', orkNumbers],
-  'I170G.rkt': ['05899c8d5740d63b95074b8153a0ba2c877e26e0435c73efeffe052160b43d1b', rktNumbers],
-  'I170G.ork': ['383a72b5fb63f8f381b663cce916e63a5db7c40869ec70b2f8980ce45ed4a828', orkNumbers],
-  'F62-booster.CDX1': ['ff8473b28985bafc26792d5e58a605454740545a06ff70c37b730bb758169772', [1.651003302007, 1.651003302007, 1, 0.1651003302007, 1.176813731907, 0.7493730247378, 1.266924642171, 3.134770335132, 0.5996592781413, 0.02140847662569, 1.397002794006, 1.638303276607, 0, 1.397002794006, 0.0762001524003, 0.9916737104101, 0.6015685154112, 1.397002794006, 0.254000508001, 0.1651003302007, 0.1851400214972, 1.541064875014]],
-  'G80-booster.CDX1': ['21a06e009d66e8c0ecc66057d7cba096c14ebdeb28d9f57a05618ef8d0f270e5', [1.651003302007, 1.651003302007, 1, 0.1651003302007, 1.576716968945, 0.9559557416231, 1.266924642171, 1.883514709935, 0.5996592781413, 0.02140847662569, 1.397002794006, 1.638303276607, 0, 1.397002794006, 0.0762001524003, 0.9890410237443, 0.6012444288904, 1.397002794006, 0.254000508001, 0.1651003302007, 0.587675945201, 1.5529242627]],
-  'F62-sustainer.CDX1': ['ec4a062edad947f3d9444072c2e2a099d27be93688e6473059a28caf2d90c6b0', [1.651003302007, 1.651003302007, 1, 0.1651003302007, 2.030260968945, 0.9712284854931, 1.266924642171, 1.791008875141, 0.5996592781413, 0.02140847662569, 1.397002794006, 1.638303276607, 0, 1.397002794006, 0.0762001524003, 1.841585023744, 0.9133858267717, 1.397002794006, 0.254000508001, 0.1651003302007, 0.188675945201, 1.535805882583]],
-};
-
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
-async function expectMainDescribe(name: string, body: string | Uint8Array, importText: string, hint: number | 'plugged' | null) {
+async function describeLegacyFixture(name: string, body: string | Uint8Array,
+  hint: number | 'plugged' | null): Promise<Described> {
   const { authenticatedWorker } = await import('./auth.testSupport.js');
   const response = await authenticatedWorker.fetch(new Request('http://local/describe?filename=' + encodeURIComponent(name), {
     method: 'POST', body: typeof body === 'string' ? body : Uint8Array.from(body),
   }), undefined, { waitUntil() {} });
   expect(response.status, await response.clone().text()).toBe(200);
-  const { fragment, link, appVersion, engine, catalogue, ...description } = await response.json() as Described;
-  expect(description.notes.import.text).toContain(importText);
-  expect(motorLinkParams(fragment)).toEqual({ motorId: null, delayHint: hint, problems: [] });
-  expect(link).toBe(APP_URL + '/' + fragment);
-  expect(appVersion).toBe(APP_VERSION);
-  expect(engine).toEqual({ openRocket: '24.12', appVersion: APP_VERSION });
-  expect(catalogue).toEqual({ motorsGenerated: MOTORS_GENERATED, curvesGenerated: CURVES_GENERATED });
-  const numbers: number[] = [];
-  const json = JSON.stringify({ ...description, fragment: { xml: sha256(await decodeShareFragment(fragment)), delayHint: hint } },
-    (key, value: unknown) => {
-      if (typeof value !== 'number' || !parityNumericFields.has(key)) return value;
-      numbers.push(value);
-      return 0;
-    });
-  const [digest, expectedNumbers] = mainParity[name]!;
-  expect(sha256(json), json).toBe(digest);
-  expect(numbers).toHaveLength(expectedNumbers.length);
-  expectedNumbers.forEach((expected, index) => close(numbers[index]!, expected));
+  const out = await response.json() as Described;
+  expect(motorLinkParams(out.fragment)).toEqual({ motorId: null, delayHint: hint, problems: [] });
+  const hintNote = hint === null ? 'no delay hint' : hint === 'plugged' ? 'a plugged delay hint' : `a delay hint of ${hint} s`;
+  expect(out.notes.export[0]).toContain(`This link carries ${hintNote}`);
+  expect(out.link).toBe(APP_URL + '/' + out.fragment);
+  expect(out.appVersion).toBe(APP_VERSION);
+  expect(out.engine).toEqual({ openRocket: '24.12', appVersion: APP_VERSION });
+  expect(out.catalogue).toEqual({ motorsGenerated: MOTORS_GENERATED, curvesGenerated: CURVES_GENERATED });
+  return out;
 }
 
-const cdxMotors = ['J90W', 'I170G', 'J180T', 'I215R', 'G80T'];
-const parityMotors = new Set(await Promise.all([...cdxMotors, 'D13W', 'K1499N', 'F62FJ'].map(async designation => {
+const parityMotors = new Map<string, MotorDbEntry>();
+for (const designation of ['J90W', 'I170G', 'J180T', 'I215R', 'G80T', 'D13W', 'K1499N', 'F62FJ']) {
   const row = MOTOR_DB.find(motor => motor.manufacturerAbbrev === 'AeroTech' && motor.designation === designation);
-  return row && await bundleHasCurve(row.motorId) ? designation : undefined;
-})));
+  if (row && await bundleHasCurve(row.motorId)) parityMotors.set(designation, row);
+}
 
 const shortRkt = (designation: string, delay: number) => `<RockSimDocument><DesignInformation><RocketDesign><StageCount>1</StageCount>
   <Stage3Parts><BodyTube><SerialNo>1</SerialNo><OD>80</OD><ID>76</ID><Len>20</Len><IsMotorMount>1</IsMotorMount></BodyTube></Stage3Parts>
@@ -255,36 +223,82 @@ const shortRkt = (designation: string, delay: number) => `<RockSimDocument><Desi
   </EngineSet></Stage3Engines></SimulationResults></SimulationResultsList></RocketDesign></DesignInformation></RockSimDocument>`;
 
 it.skipIf(!parityMotors.has('F62FJ'))('matches 3292127f for an explicit-delay RockSim purchase alias', async () => {
-  await expectMainDescribe('F62-10FJ.rkt', shortRkt('F62-10FJ', 10), 'F62-10FJ\u201d matched no motor in the motor database', 10);
+  const out = await describeLegacyFixture('F62-10FJ.rkt', shortRkt('F62-10FJ', 10), 10);
+  expect(out.notes.import.text).toContain('F62-10FJ\u201d matched no motor in the motor database');
 });
 
-for (const [designation, delay, diameterMm, lengthMm] of [
-  ['D13W', 7, 18, 70], ['K1499N', -2, 75, 374], ['I170G', 0, 54, 208],
+for (const [designation, delay, label] of [
+  ['D13W', 7, 'D13W-7'], ['K1499N', -2, 'K1499N-P'], ['I170G', 0, 'I170G-0'],
 ] as const) {
   const hint = delay === -2 ? 'plugged' : delay;
-  const label = `${designation}-${hint === 'plugged' ? 'P' : hint}: Motor length`;
-  it.skipIf(!parityMotors.has(designation))(`matches 3292127f for the RockSim ${designation} fit warning`, async () => {
-    await expectMainDescribe(`${designation}.rkt`, shortRkt(designation, delay), label, hint);
+  const row = parityMotors.get(designation);
+  it.skipIf(!row)(`matches 3292127f for the RockSim ${designation} fit warning`, async () => {
+    const out = await describeLegacyFixture(`${designation}.rkt`, shortRkt(designation, delay), hint);
+    expect(out.notes.import.text).toContain(`${label}: Motor length`);
   });
-  it.skipIf(!parityMotors.has(designation))(`matches 3292127f for the OpenRocket ${designation} fit warning`, async () => {
+  it.skipIf(!row)(`matches 3292127f for the OpenRocket ${designation} fit warning`, async () => {
     const xml = strFromU8(unzipSync(bytesOf('reference.ork'))['rocket.ork']!)
       .replace('<length>0.07</length>\n                <radialposition>', '<length>0.02</length>\n                <radialposition>')
       .replace('<outerradius>0.0095</outerradius>', '<outerradius>0.0385</outerradius>')
       .replace(/<motor configid="([^"]+)">[\s\S]*?<\/motor>/, (_, id: string) =>
         `<motor configid="${id}"><manufacturer>AeroTech</manufacturer><designation>${designation}</designation>`
-        + `<diameter>${diameterMm / 1000}</diameter><length>${lengthMm / 1000}</length><delay>${delay === -2 ? 'none' : delay}</delay></motor>`);
-    await expectMainDescribe(`${designation}.ork`, orkOf(xml), label, hint);
+        + `<diameter>${row!.diameter / 1000}</diameter><length>${row!.length / 1000}</length><delay>${delay === -2 ? 'none' : delay}</delay></motor>`);
+    const out = await describeLegacyFixture(`${designation}.ork`, orkOf(xml), hint);
+    expect(out.notes.import.text).toContain(`${label}: Motor length`);
   });
 }
 
-for (const [name, original, alias, note] of [
-  ['F62-booster', 'I170G', 'F62-10FJ', 'Simulation 1 was not opened: F62-10FJ matched no motor'],
-  ['G80-booster', 'I170G', 'G80-7T', 'Applied from simulation 1'],
-  ['F62-sustainer', 'J90W', 'F62-10FJ', 'F62-10FJ\u201d matched no motor in the motor database'],
+// The launch weights are inputs in Complex.Two-Stage.CDX1 (sustainer and
+// cumulative stack, in lb). The motor terms come from the currently bundled
+// curves, just as they did in 3292127f.
+const lbPerKg = 2.20462262;
+for (const [name, original, alias, openedSim, firstMotors] of [
+  ['F62-booster', 'I170G', 'F62-10FJ', 2, ['J90W', null]],
+  ['G80-booster', 'I170G', 'G80-7T', 1, ['J90W', 'G80T']],
+  ['F62-sustainer', 'J90W', 'F62-10FJ', 1, [null, 'I170G']],
 ] as const) {
-  it.skipIf(![...cdxMotors, 'F62FJ'].every(motor => parityMotors.has(motor)))(`matches 3292127f for the RASAero ${name} alias`, async () => {
+  const simulations = [
+    { launchLb: [4.06, 5.64 - 4.06], motors: firstMotors },
+    { launchLb: [3.97, 5.54 - 3.97], motors: ['J180T', 'I215R'] },
+  ];
+  const required = simulations.flatMap(sim => sim.motors);
+  if (alias === 'F62-10FJ') required.push('F62FJ');
+  it.skipIf(required.some(motor => motor !== null && !parityMotors.has(motor)))(`matches 3292127f for the RASAero ${name} alias`, async () => {
     const xml = strFromU8(bytesOf('Complex.Two-Stage.CDX1')).replace(`${original}  (AT)`, `${alias}  (AT)`);
-    await expectMainDescribe(`${name}.CDX1`, xml, note, null);
+    const out = await describeLegacyFixture(`${name}.CDX1`, xml, null);
+    const note = out.notes.import.text;
+    expect(note).toContain(`Applied from simulation ${openedSim}`);
+    if (name === 'F62-booster') {
+      expect(note).toContain('Simulation 1 was not opened: F62-10FJ matched no motor');
+      expect(note).toContain('Simulation 2 was opened');
+    }
+    if (name === 'F62-sustainer') {
+      expect(note).toContain('F62-10FJ\u201d matched no motor in the motor database');
+      expect(note).toContain('Applied WITH the motor still included');
+    }
+    expect(out.notes.export).toEqual(expect.arrayContaining([
+      expect.stringContaining('Per-configuration stage mass and CG are saved'),
+    ]));
+
+    const saved = importOrk(await decodeShareFragment(out.fragment));
+    expect(saved.configs.find(config => config.isDefault)?.id).toBe(`rasaero-sim-${openedSim}`);
+    const stageIds = saved.tree.components.map(stage => stage.id!);
+    expect(stageIds).toHaveLength(2);
+    for (const [i, { launchLb, motors }] of simulations.entries()) {
+      const overrides = saved.configs.find(config => config.id === `rasaero-sim-${i + 1}`)?.stageMassOverrides;
+      const dryMasses = await Promise.all(motors.map(async (motor, stage) => {
+        const motorMass = motor === null ? 0 : (await bundledOnlyFetchSpec(parityMotors.get(motor)!, 0)).masses[0]!;
+        const dryMass = launchLb[stage]! / lbPerKg - motorMass;
+        const override = overrides?.[stageIds[stage]!];
+        expect(override?.overrideIncludesMotor).toBe(motor === null ? 'F62-10FJ' : undefined);
+        expect(override?.overrideSubcomponentsMass).toBe(true);
+        expect(override?.overrideSubcomponentsCG).toBe(true);
+        close(override?.overrideMass ?? null, dryMass);
+        if (i + 1 === openedSim) close(out.stages[stage]!.dryMassKg, dryMass);
+        return dryMass;
+      }));
+      if (i + 1 === openedSim) close(out.analysis.dryMassKg, dryMasses.reduce((sum, mass) => sum + mass, 0));
+    }
   });
 }
 

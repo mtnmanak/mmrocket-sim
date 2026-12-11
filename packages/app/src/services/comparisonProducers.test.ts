@@ -1290,7 +1290,11 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W4N S13a-7-2 and S13a-12-2 name what the receiver calculates when a
     // counterpart is missing or the saved stage CG is nonpositive.
     // rocksimFile.test covers both partial overrides, zero mass and the CG boundary.
-    'services/rocksimFile.ts': 318,
+    // DLY r7 inventory review: rocksimFile 318 -> 319 adds the static
+    // "under the verified factory-plugged motor policy" notice. Scope
+    // exemption: it attributes a categorical policy and compares no measured
+    // quantity. rocksimFile.test covers the ordinary E6 note and legacy text.
+    'services/rocksimFile.ts': 319,
     'services/rocksimMotorEvidence.ts': 3,
     // W2I r4: CDX1 ignition copy names the omitted engine immediately below.
     // formatLoss.test covers adjacent, skipped and absent lower engines. No physical threshold changed.
