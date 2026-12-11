@@ -6,7 +6,7 @@ import { OrkRocket, type RocketTree } from './orkEngine.js';
 //   - effectiveBaseCD: the Hoerner 0.25/M base law is capped at 1.2/M^2 above M1 (about 0.85 of
 //     the vacuum limit 2/(gamma M^2)); the crossover is M4.8. With the flag off it stays 0.25/M.
 //   - calculateFrictionCoefficient: the turbulent compressibility factor 1/(1+0.15 M^2)^0.58
-//     fades to the Van Driest II fit 1/(1+0.144 M^2)^0.65 over M3.5-4.5. With the flag off it
+//     fades to the engineering fit 1/(1+0.144 M^2)^0.65 (not Van Driest II) over M3.5-4.5. With the flag off it
 //     keeps the former.
 // Neither was asserted anywhere in this package; difftest has no stored baseline.
 //
@@ -69,7 +69,7 @@ describe('Supersonic model, high-Mach base and friction', () => {
     }
   }, 30_000);
 
-  it('fades turbulent skin friction to Van Driest II over M3.5-4.5; Kbf with the flag off keeps the 0.58 power law', () => {
+  it('fades turbulent skin friction to the 0.144/0.65 fit over M3.5-4.5; Kbf with the flag off keeps the 0.58 power law', () => {
     // A mirror finish keeps the turbulent Cf above the roughness limit at every Mach here, so the
     // ratio of the two models' friction is the ratio of their compressibility factors (Cf, the
     // wetted areas and the body correction cancel). On the default paint finish the roughness

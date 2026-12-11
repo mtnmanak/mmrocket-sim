@@ -566,7 +566,7 @@ public final class OrkEngine {
         ((RocketCtx) get(rocketHandle)).hybridAero = enabled;
     }
 
-    /** Research C1, off by default and active only in Kbf, Supersonic and Hybrid. */
+    /** C1 supersonic base; on by default since v0.235 (RocketCtx), active only in Kbf, Supersonic and Hybrid. */
     @JSExport
     public static void setExperimentalSupersonicBase(int rocketHandle, boolean enabled) {
         ((RocketCtx) get(rocketHandle)).experimentalSupersonicBase = enabled;

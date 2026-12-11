@@ -895,17 +895,17 @@ export class OrkRocket {
     ork.setHybridAero(this.handle, enabled);
   }
 
-  /** Research C1, off by default. Floors the shared base coefficient over Mach 1.3–4 in non-Classic models. */
+  /** C1 supersonic base: floors the shared base coefficient over Mach 1.3–4 in non-Classic models. On by default since v0.235; pass false for the pre-v0.235 law. */
   setExperimentalSupersonicBase(enabled: boolean): void {
     ork.setExperimentalSupersonicBase(this.handle, enabled);
   }
 
-  /** Research switch for the two-edge multiplier in existing wave-sweep paths. Off by default. */
+  /** Two-edge fin thickness-wave sweep relief in non-Classic models. On by default since v0.235; pass false for the pre-v0.235 single-cosine law. */
   setExperimentalSweepWave(enabled: boolean): void {
     ork.setExperimentalSweepWave(this.handle, enabled);
   }
 
-  /** Independent research switch for named-section wave sweep in Kbf. Off by default. */
+  /** Kbf named-section wave sweep, independent of {@link setExperimentalSweepWave}. On by default since v0.235; pass false for the pre-v0.235 cos² law. */
   setExperimentalKbfSectionSweep(enabled: boolean): void {
     ork.setExperimentalKbfSectionSweep(this.handle, enabled);
   }

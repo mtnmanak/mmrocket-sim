@@ -8,7 +8,9 @@ import { finsOnBudgets } from './digitize/d4013-finson-budget.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const anchors = JSON.parse(readFileSync(new URL('anchors.json', import.meta.url), 'utf8'));
-const gateScores = { '': 8, '--kbf': 30, '--supersonic': 68, '--hybrid': 69 };
+// v0.235: C1 supersonic base, two-edge sweep relief and the Kbf named-section sweep on by default,
+// and the HB-2 fixture on the AEDC drawing contour (Classic 8 -> 15 is the fixture alone).
+const gateScores = { '': 15, '--kbf': 45, '--supersonic': 79, '--hybrid': 80 };
 const cases = [
   [82, 1.78, 0.438, 0.142, 0.007],
   [83, 1.78, 0.700, 0.114, 0.005],
@@ -291,5 +293,20 @@ test('the TN D-4013 fins-on gates use tested Machs and report budgets; fairing r
     assert.deepEqual(copy.points, parent.points, `${id} points drifted from arcas-short`);
     assert.equal(copy.tol, parent.tol);
     assert.equal(copy.gate, parent.gate);
+  }
+});
+
+test('v0.235 switches: --no-* flags score the pre-v0.235 laws; the old --experimental-* flags are refused', { timeout: 60_000 }, () => {
+  const off = ['--no-supersonic-base', '--no-sweep-wave', '--no-kbf-section-sweep'];
+  // All three off: Kbf 37 and Supersonic 75 of 178 on today's fixtures (register 11 December 2026 (c)).
+  for (const [flag, want] of [['--kbf', 37], ['--supersonic', 75]]) {
+    const result = spawnSync(process.execPath, ['validation/score.mjs', flag, ...off], { cwd: root, encoding: 'utf8' });
+    assert.equal(result.stderr, '');
+    assert.ok(result.stdout.includes(`Gate points: ${want}/178 within tolerance`), `${flag} with all three off`);
+  }
+  for (const old of ['--experimental-supersonic-base', '--experimental-sweep-wave', '--experimental-kbf-section-sweep']) {
+    const result = spawnSync(process.execPath, ['validation/score.mjs', old], { cwd: root, encoding: 'utf8' });
+    assert.equal(result.status, 2, old);
+    assert.ok(result.stderr.includes(`use --no-${old.slice(15)} to turn it off`), old);
   }
 });

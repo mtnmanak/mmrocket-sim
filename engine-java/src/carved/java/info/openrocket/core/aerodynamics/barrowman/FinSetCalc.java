@@ -1282,8 +1282,9 @@ public class FinSetCalc extends RocketComponentCalc {
 		if ((supersonicAero || rogersKbf) && crossSection == FinSet.CrossSection.AIRFOIL) {
 			double tc = (macLength > MathUtil.EPSILON) ? thickness / macLength : 0;
 			double wave = thicknessWave(mach, 16.0 / 3.0, tc);
-			// PATCH (feature #1 Phase 5): sweep relief fades out once the LE is
-			// supersonic-normal (see sweepWaveFactor). Flag-on path already.
+			// PATCH (feature #1 Phase 5; v0.235): sweep relief. thicknessWaveSweepFactor
+			// applies the two-edge law when experimentalSweepWave is on (the default
+			// since v0.235) and the legacy sweepWaveFactor fade when it is off.
 			return wave * thicknessWaveSweepFactor(mach, tc, false, 0.5, 0.5, 0.5)
 					* finArea / conditions.getRefArea();
 		}
@@ -1413,8 +1414,8 @@ public class FinSetCalc extends RocketComponentCalc {
 		// the old ramp verbatim: the section model is INPUT-gated rather than
 		// flag-gated, so an ungated change here would move CLASSIC numbers for
 		// every design that names an airfoil section, and classic is
-		// desktop-OpenRocket parity. Same boundary, and the same open Eric
-		// decision, as the Phase-5 sweep fade below.
+		// desktop-OpenRocket parity. Under Kbf the ramp stays; only its sweep
+		// factor moves, behind experimentalKbfSectionSweep (on since v0.235).
 		double wave = 0;
 		if (supersonicAero) {
 			wave = thicknessWave(mach, thicknessFactor, tau);

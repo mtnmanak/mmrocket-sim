@@ -15,6 +15,8 @@
   coefficient and the linearly interpolated NASA TR R-100 Fig. 3 3-D
   turbulent base-pressure magnitude. Other Mach numbers and Classic keep
   the original law.
+- The table ends at M4.00 (0.0638), above the 0.25/M branch there (0.0625), so the
+  coefficient steps down 0.0013 (2 %) just above M4.0; kept as measured (v0.235 review).
 - This changes the coefficient at its shared source for body bases, annular
   and short contracting steps, blunt fin trailing edges, and base-scaled Kbf
   boattails, plus the existing tube-fin and launch-lug pressure terms that
@@ -24,7 +26,8 @@
 
 ## Two-edge fin thickness-wave sweep relief — SHIPPED v0.235, on by default (fix/aero235)
 
-- **v0.235:** both switches below on by default (FinSetCalc fields and OrkEngine's
+- **v0.235:** both switches below on by default (BarrowmanCalculator's fields, which
+  it copies into each FinSetCalc it creates, FinSetCalc's own fields, and OrkEngine's
   RocketCtx), setters kept for `score.mjs --no-sweep-wave --no-kbf-section-sweep`;
   Classic never reaches either call site. `finThicknessWave.test.ts` pins the legacy
   single-cosine law with the switch off and the default against it.

@@ -396,7 +396,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		return c;
 	}
 
-	/** Research C1: opt in to the R-100 base coefficient floor in non-Classic models. */
+	/** C1: the R-100 base coefficient floor in non-Classic models; on by default since v0.235. */
 	public void setExperimentalSupersonicBase(boolean enabled) {
 		this.experimentalSupersonicBase = enabled;
 	}
@@ -1711,6 +1711,9 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		if (supersonicAero && m > 1) {
 			cd = Math.min(cd, 1.2 / (m * m));
 		}
+		// The R-100 table ends at M4.00 (0.0638), above the 0.25/M branch there (0.0625), so the
+		// base coefficient steps down by 0.0013 (2 %) just above M4.0. Kept as measured (v0.235
+		// review, LOW): a taper above M4 would be a new law with no data behind it.
 		if (experimentalSupersonicBase && (rogersKbf || supersonicAero) && m >= 1.3 && m <= 4.0) {
 			int upper = 1;
 			while (upper < R100_MACH.length - 1 && m > R100_MACH[upper]) {

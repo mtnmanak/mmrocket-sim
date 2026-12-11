@@ -42,18 +42,21 @@ const rocket = (fins: Record<string, unknown> | null): RocketTree => ({
 } as unknown as RocketTree);
 
 // sweep: undefined = the shipped default (two-edge sweep relief on since v0.235), else explicit.
-function pressure(t: RocketTree, model: Model, sweep?: boolean) {
+// sectionSweep: the Kbf named-section switch on its own; undefined follows `sweep`.
+function pressure(t: RocketTree, model: Model, sweep?: boolean, sectionSweep?: boolean) {
   const r = OrkRocket.buildTree(t);
   r.setRogersModifiedBarrowman(model !== 'ssOnly');
   r.setSupersonicAero(model !== 'kbf');
-  if (sweep !== undefined) { r.setExperimentalSweepWave(sweep); r.setExperimentalKbfSectionSweep(sweep); }
+  if (sweep !== undefined) r.setExperimentalSweepWave(sweep);
+  const section = sectionSweep ?? sweep;
+  if (section !== undefined) r.setExperimentalKbfSectionSweep(section);
   const s = r.dragSweep({ machMin: 0.5, machMax: 5, machStep: 0.05 });
   return { machs: s.machs, p: s.powerOff.pressure };
 }
 
-function finPressure(fins: Record<string, unknown>, model: Model, sweep?: boolean) {
-  const a = pressure(rocket(fins), model, sweep);
-  const b = pressure(rocket(null), model, sweep);
+function finPressure(fins: Record<string, unknown>, model: Model, sweep?: boolean, sectionSweep?: boolean) {
+  const a = pressure(rocket(fins), model, sweep, sectionSweep);
+  const b = pressure(rocket(null), model, sweep, sectionSweep);
   return { machs: a.machs, cd: a.p.map((v, i) => v - b.p[i]!) };
 }
 
@@ -124,6 +127,25 @@ describe('fin thickness wave drag: transonic shape (Phase 6) and LE-sonic sweep 
       // Mutation: the switch left off by default makes these equal.
       expect(def.cd.some((v, i) => Math.abs(v - off.cd[i]!) > 1e-6), `${model} swept moves`).toBe(true);
     }
+  }, 60_000);
+
+  it('v0.235 default: the Kbf named-section sweep is on through the bridge, on its own switch', () => {
+    // A named section under Kbf takes the sectionPressureCD path; experimentalKbfSectionSweep replaces
+    // its cos^2(LE) sweep factor with the two-edge law, free-stream beta floored at M1.2 (LEDGER.md). Its default lives in TWO places, the calculator and
+    // OrkEngine's RocketCtx (LEDGER.md); this goes through the bridge, so it pins RocketCtx's.
+    // Mutation: RocketCtx.experimentalKbfSectionSweep = false makes def equal off.
+    const fins = { sweep: 3 * SPAN, airfoilSection: 'biconvex' };
+    const def = finPressure(fins, 'kbf');
+    expect(def.cd, 'default is the switch on').toEqual(finPressure(fins, 'kbf', undefined, true).cd);
+    const off = finPressure(fins, 'kbf', undefined, false);
+    expect(def.cd.some((v, i) => Math.abs(v - off.cd[i]!) > 1e-6), 'the switch moves a swept named section').toBe(true);
+    // Independent of the two-edge switch: with that one off, this one still moves the section.
+    const twoEdgeOff = (s: boolean) => finPressure(fins, 'kbf', false, s).cd;
+    const on2 = twoEdgeOff(true), off2 = twoEdgeOff(false);
+    expect(on2.some((v, i) => Math.abs(v - off2[i]!) > 1e-6), 'independent of the two-edge switch').toBe(true);
+    // An unswept named section is untouched by it (the switch changes only the sweep factor).
+    expect(finPressure({ sweep: 0, airfoilSection: 'biconvex' }, 'kbf', undefined, true).cd)
+      .toEqual(finPressure({ sweep: 0, airfoilSection: 'biconvex' }, 'kbf', undefined, false).cd);
   }, 60_000);
 
   it('a NAMED sharp section takes the same shape and sweep fade under the Supersonic model', () => {
