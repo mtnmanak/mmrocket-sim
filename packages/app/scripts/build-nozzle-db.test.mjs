@@ -654,7 +654,8 @@ describe('the Loki rows', () => {
       exitDiameterM: round6(inToM(0.63)),
       exitSource: 'loki-case-table',
       exitConfidence: 'medium',
-      confidenceNote: expect.stringMatching(/unconfirmed for this motor.*four other motors.*Check the nozzle in your kit/),
+      // No reload list here, so no overturned motors to quote (the count is computed, never typed).
+      confidenceNote: "Loki's case table gives nozzle #16 for the 38/240 case. The figure is unconfirmed for this motor. Check the nozzle in your kit.",
     });
   });
 
@@ -1304,19 +1305,26 @@ describe('buildNozzleDb, the whole composition', () => {
 
   it('dates the file by its NEWEST source document, a Loki sheet included, past one it cannot read', async () => {
     const JULY_2 = Date.UTC(2026, 6, 2, 12);
+    // Later than the in-code Loki Tech Info date (2026-09-13), so only the sheet's mtime can give it.
+    const SEPT_20 = Date.UTC(2026, 8, 20, 12);
     const asked = [];
     const { db } = await build({
       lokiSheets: [{ file: 'synthetic.pdf', rows: [['H90', 16, 0.250]] }],
       mtimeMs: ({ root, file }) => {
         asked.push(`${root}:${file}`);
         if (file === 'Nozzles/01650.mhtml') throw new Error('moved'); // skipped, not fatal
-        return root === 'loki' ? SEPT_13 : JULY_2;
+        return root === 'loki' ? SEPT_20 : JULY_2;
       },
     });
-    expect(db.generated).toBe('2026-09-13');
+    expect(db.generated).toBe('2026-09-20');
     expect(asked).toContain('loki:synthetic.pdf');
     expect(asked).toContain(`rcs:Motor Assembly Drawings/${M_SHEET}`);
     expect(asked).toContain('rcs:Nozzles/01650.mhtml');
+  });
+
+  it('ignores a non-finite document time instead of refusing the build', async () => {
+    const { db } = await build({ mtimeMs: () => Number.NaN });
+    expect(db.generated).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
   it('counts the Loki reload list reading when it contributes to a row', async () => {

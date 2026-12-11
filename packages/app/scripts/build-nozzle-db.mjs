@@ -1901,6 +1901,15 @@ export function lokiMotorRows(loki, sheets = LOKI_SHEETS, reloadList = LOKI_RELO
     throw new BuildRefused(['Loki reload list readings do not hold together:', ...reloadListProblems.map((p) => `  ${p}`)]);
   }
 
+  // How many reload-list motors (with no sheet) Loki moved off their case-table nozzle:
+  // quoted in the case-table note, so it is counted, never typed.
+  const overturnedByReloadList = loki.filter((m) => {
+    const listedNo = lokiFromReloadList.get(m.commonName)?.nozzleNo;
+    const tableNo = m.caseInfo ? lokiCommercialThroat(m.caseInfo) : undefined;
+    return !lokiFromSheet.has(m.commonName) && listedNo !== undefined && tableNo !== undefined && listedNo !== tableNo;
+  }).length;
+  const countWords = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+  const overturnedText = `${countWords[overturnedByReloadList] ?? overturnedByReloadList} other motor${overturnedByReloadList === 1 ? '' : 's'}`;
   const lokiRows = [];
   for (const m of loki) {
     const read = lokiFromSheet.get(m.commonName);
@@ -1928,7 +1937,9 @@ export function lokiMotorRows(loki, sheets = LOKI_SHEETS, reloadList = LOKI_RELO
     } else if (!hasMotorSpecificNozzle) {
       confidenceNote = `Loki's case table gives nozzle #${nozzleNo} for the ${m.caseInfo} case. `
         + 'The figure is unconfirmed for this motor. '
-        + "Loki's Reload Kits list gives different nozzle numbers for four other motors that had used the case table. "
+        + (overturnedByReloadList > 0
+          ? `Loki's Reload Kits list gives different nozzle numbers for ${overturnedText} that had used the case table. `
+          : '')
         + 'Check the nozzle in your kit.';
     }
 
@@ -2222,7 +2233,7 @@ export function buildNozzleDb({
     const datedReadings = [
       ...storePages.map((page) => page.readOn),
       ...measured.map((reading) => reading.measuredOn),
-      ...rows.map((row) => row.provenance.ruledInference?.date),
+      ...motorRows.map((row) => row.provenance?.ruledInference?.date),
     ];
     const publishedLoki = motorRows.filter((row) => row.manufacturer === 'Loki' && row.exitSource !== 'measured');
     if (publishedLoki.length) datedReadings.push(LOKI_TECH_INFO_READ_ON);
@@ -2234,7 +2245,10 @@ export function buildNozzleDb({
     }
     let newest = Math.max(...datedReadings.filter(Boolean).map((date) => Date.parse(`${date}T00:00:00Z`)).filter(Number.isFinite));
     for (const doc of sourceDocuments(read, lokiSheets.map((x) => x.file))) {
-      try { newest = Math.max(newest, mtimeMs(doc)); } catch { /* moved or renamed */ }
+      try {
+        const t = mtimeMs(doc);
+        if (Number.isFinite(t)) newest = Math.max(newest, t);
+      } catch { /* moved or renamed */ }
     }
     if (!Number.isFinite(newest)) throw new BuildRefused(['No dated nozzle sources found.']);
     return new Date(newest).toISOString().slice(0, 10);
