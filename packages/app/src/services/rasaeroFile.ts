@@ -398,10 +398,11 @@ export function parseCdx1Engine(s: string, catalogue?: MotorDbEntry[]): {
   let delay: number | undefined;
   // D5-P, B4-4 and BB-54-1750 can be exact motor identities.
   const whole = findDbMotor(designation, undefined, catalogue, manufacturer);
-  const purchased = whole && purchaseDelay(whole, designation, catalogue);
-  if (whole && purchased != null) return { designation: whole.designation, manufacturer, delay: purchased,
-    explicitDelay: purchased === Infinity ? 'plugged' : purchased };
   const exact = whole?.designation.toLowerCase() === designation.toLowerCase();
+  const purchased = whole && purchaseDelay(whole, designation, catalogue);
+  // A purchase alias can supply the delay without rewriting an exact file identity.
+  if (whole && purchased != null) return { designation: exact ? designation : whole.designation, manufacturer, delay: purchased,
+    explicitDelay: purchased === Infinity ? 'plugged' : purchased };
   const dm = exact && withoutLabelDelay(designation.toUpperCase()) === designation.toUpperCase() ? null : designation.match(/-([0-9]+|[pP])$/);
   if (dm) {
     if (!exact) designation = designation.slice(0, designation.lastIndexOf('-'));

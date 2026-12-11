@@ -23,6 +23,8 @@ import type { Notice } from './components/NoticeBar.js';
 import { reconcileIncludedMotor } from './services/statedLaunchWeight.js';
 import { captureStageMass } from './services/stageMassOverrides.js';
 import { publishCatalogueCheckResult } from './services/catalogueAutoCheck.js';
+import { labelMotor } from './services/motorLabels.testSupport.js';
+import { mountMotorFromDb } from './services/motorMatch.js';
 
 const held = vi.hoisted(() => ({ picks: new Map<string, ComponentProps<typeof MotorPicker>>(), history: null as TreeHistory | null,
   notices: [] as Notice[] }));
@@ -72,6 +74,13 @@ const tree = (mounts = [mount('1'), mount('2'), mount('3'), mount('4')]): Rocket
 });
 const record = (extra: Partial<MountMotor> = {}): MountMotor => ({ ...catalogueMotor,
   ignition: { event: 'automatic', delay: 0 }, ...extra });
+// Tier 0 row 182 makes K1000T factory plugged. These delay controls need a
+// charge-capable fixture with its own sold settings.
+const delayMotor = (delay: number, autoDelay = false, delays = '5,7,10'): MountMotor => {
+  const row = { ...labelMotor('K999X', 'Fixture'), diameter: db.diameter, length: db.length, delays };
+  const spec = { ...catalogueMotor.spec, designation: row.designation, ejectionDelay: delay };
+  return mountMotorFromDb(row, spec, delay, { event: 'automatic', delay: 0 }, { autoDelay });
+};
 const stored = () => JSON.parse(localStorage.getItem(key)!, (_key, value: unknown) => value === 'Infinity' ? Infinity : value) as SessionState;
 
 it('S1c-b6 passes the measured fit boundary to the motor picker and keeps file choices', async () => {
@@ -104,8 +113,7 @@ it('BH-2 shows the same Caution when the mount card is switched to plugged', asy
   design.components[0]!.children![0]!.children!.push({
     type: 'parachute', id: 'drogue', name: 'Drogue', deployEvent: 'ejection',
   });
-  await open(design, { '1': record({ spec: { ...catalogueMotor.spec, ejectionDelay: 5 },
-    meta: { ...catalogueMotor.meta, autoDelay: false, availableDelays: [5] } }) });
+  await open(design, { '1': delayMotor(5) });
   const note = () => host.querySelector('.zero-delay-recovery .message-caution')?.textContent;
   const pluggedLabel = [...host.querySelectorAll('label')].find(label => label.textContent?.trim() === 'plugged')!;
   expect(pluggedLabel.title).toContain('same recovery assembly');
@@ -119,6 +127,7 @@ it('BH-2 shows the same Caution when the mount card is switched to plugged', asy
   expect(plugged.checked).toBe(true);
   expect(note()).toContain(pickAdvice);
   await act(async () => plugged.click());
+  expect(plugged.checked).toBe(false);
   expect(note()).toBeUndefined();
 });
 
@@ -358,11 +367,9 @@ it.each(['single', 'other stage', 'parallel stage', 'identical'] as const)('126 
 });
 
 it('126 keeps each ignition, Auto policy, overhang and mount-owned weighing, and the other configuration', async () => {
-  picked = { ...catalogueMotor, spec: { ...catalogueMotor.spec, ejectionDelay: 5 },
-    meta: { ...catalogueMotor.meta, availableDelays: [5, 7] } };
-  const old = record({ label: 'Old motor', spec: { ...picked.spec, ejectionDelay: 2 },
-    meta: { ...picked.meta, autoDelay: true }, ignition: { event: 'burnout', delay: 1.7 },
-    padMassKg: 7, padMassWeighedWith: 'weighed-here' });
+  picked = delayMotor(5);
+  const old: MountMotor = { ...delayMotor(2, true), label: 'Old motor',
+    ignition: { event: 'burnout', delay: 1.7 }, padMassKg: 7, padMassWeighedWith: 'weighed-here' };
   old.spec = { ...old.spec, thrusts: old.spec.thrusts.map(t => t * 0.9) };
   const configs: SavedConfig[] = [
     { id: 'a', name: 'Editing', isDefault: true, motors: { '2': old } },
@@ -390,6 +397,7 @@ it('126 loads an EX motor with the same id and flown curve', async () => {
 });
 
 it.each(['dismiss', 'delay', 'remove', 'another pick'] as const)('126 retires the prompt on %s', async change => {
+  if (change === 'delay') picked = delayMotor(5);
   await open(); await pick(); expect(offer()).not.toBeNull();
   if (change === 'dismiss') await click('No thanks');
   if (change === 'remove') {
@@ -397,11 +405,14 @@ it.each(['dismiss', 'delay', 'remove', 'another pick'] as const)('126 retires th
     await act(async () => remove.click());
   }
   if (change === 'delay') {
-    const input = host.querySelector<HTMLInputElement>('#ejection-delay-1')!;
+    // Tier 0 rows 180/182 present sold delays in a select.
+    const select = host.querySelector<HTMLSelectElement>('select#ejection-delay-1')!;
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-      setter.call(input, '8'); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('blur', { bubbles: true }));
+      select.value = '7';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
     });
+    act(flush);
+    expect(stored().mountMotors!['1']!.spec.ejectionDelay).toBe(7);
   }
   if (change === 'another pick') { await pick('2'); expect(host.querySelector('#cfg-mount-1 .other-mount-offer')).toBeNull(); return; }
   expect(offer()).toBeNull();
@@ -457,11 +468,10 @@ it('126 retires an offer on configuration switch and never applies it to that co
 });
 
 it.each([true, false])('round 2 keeps target Auto %s through the bulk assignment', async auto => {
-  picked = { ...catalogueMotor, spec: { ...catalogueMotor.spec, ejectionDelay: 5 },
-    meta: { ...catalogueMotor.meta, availableDelays: [5, 7], autoDelay: !auto } };
+  picked = delayMotor(5, !auto);
+  const old = delayMotor(2, auto);
   await open(tree([mount('1'), mount('2'), mount('empty')]), {
-    '2': record({ meta: { ...catalogueMotor.meta, autoDelay: auto },
-      spec: { ...catalogueMotor.spec, ejectionDelay: 2, thrusts: catalogueMotor.spec.thrusts.map(t => t * 0.9) } }),
+    '2': { ...old, spec: { ...old.spec, thrusts: old.spec.thrusts.map(t => t * 0.9) } },
   });
   await pick(); await click('Load into 2 mounts'); act(flush);
   expect(stored().mountMotors!['2']!.meta.autoDelay).toBe(auto);
@@ -561,17 +571,15 @@ it('round 3 Undo does not resurrect a dismissed post-load file note or repair no
 });
 
 it('round 3 bulk load preserves a target fixed delay and defaults delayless motors to Auto', async () => {
-  picked = { ...catalogueMotor, spec: { ...catalogueMotor.spec, ejectionDelay: 0 },
-    meta: { ...catalogueMotor.meta, autoDelay: true, availableDelays: [5, 7, 10] } };
-  await open(tree([mount('1'), mount('2'), mount('empty')]), { '2': record({
-    meta: { ...catalogueMotor.meta, autoDelay: false }, spec: { ...catalogueMotor.spec, ejectionDelay: 7 } }) });
+  picked = delayMotor(0, true);
+  await open(tree([mount('1'), mount('2'), mount('empty')]), { '2': delayMotor(7) });
   await pick();
   // A different flown spec forces a replacement, even though the identity matches.
   // Keeping a valid fixed delay on an otherwise identical target needs no offer.
   expect(offer()?.textContent).not.toContain('MMT 2');
   await click('Load into 1 mount'); act(flush);
   expect(stored().mountMotors!['2']!.spec.ejectionDelay).toBe(7);
-  picked = { ...picked, meta: { ...picked.meta, availableDelays: [] } };
+  picked = delayMotor(0, true, '');
   await pick(); await click('Load into 1 mount'); act(flush);
   expect(stored().mountMotors!['2']).toMatchObject({ meta: { autoDelay: true }, spec: { ejectionDelay: 0 } });
 });

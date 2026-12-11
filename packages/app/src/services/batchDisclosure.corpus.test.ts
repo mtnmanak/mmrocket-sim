@@ -10,6 +10,7 @@ import { importRkt } from './rocksimFile.js';
 import { importCdx1 } from './rasaeroFile.js';
 import { matchImportedMotor } from './motorMatch.js';
 import { MOTOR_DB, fitsMount, isAvailable } from './motorDb.js';
+import { delayPolicy } from './motorDelayPolicy.js';
 import { provisionalDelay, runBatchSweep } from './batchSweep.js';
 import { applyStageNozzles, clearStageNozzles, engineTree, hasParallelStage, motorMounts, mountMotorCount, mountName, stageIdByNode, stages } from '../tree/treeModel.js';
 import { mountBore } from '../tree/scaleRocket.js';
@@ -72,9 +73,11 @@ it.skipIf(!file)('discloses the owner’s four separate mounts on two real batch
     expect(row.error).toBeUndefined();
     const run = row.run!;
     const text = runConfigurationLabel(run);
-    expect(text).toBe(row.entry.motorId === baseline.motorId
-      ? `Batch · K1499N in ${target.label}, ${others.map(m => m.label).join(', ')}`
-      : `Batch · M1780NT in ${target.label}; K1499N in ${others.map(m => m.label).join(', ')}`);
+    // Tier 0 row 182 gives the newly flown plugged candidate its purchase name.
+    const candidateName = delayPolicy(row.entry).pluggedName ?? row.entry.designation;
+    expect(text).toBe(candidateName === baseline.designation
+      ? `Batch \u00b7 ${candidateName} in ${target.label}, ${others.map(m => m.label).join(', ')}`
+      : `Batch \u00b7 ${candidateName} in ${target.label}; ${baseline.designation} in ${others.map(m => m.label).join(', ')}`);
     const expectedTail = [target.label, `${baseline.designation} in ${others.map(m => m.label).join(', ')}`];
     const table = runsToTable([run]);
     expect(['Batch candidate mount', 'Batch other mounts'].map(header => table.rows[0]?.[table.headers.indexOf(header)]))
@@ -280,8 +283,10 @@ it.skipIf(!file).each([0, 0.09])('Round 3 owner mixed configuration matches Laun
     assignedMotorIds: motorIds, assignedIgnitions: Object.fromEntries(Object.entries(motors).map(([id, mm]) => [id, mm.ignition])),
     autoDelay: false, model: 'auto', launch: DEFAULT_CONDITIONS, rocketName: loaded.name,
   }, { signal: new AbortController().signal }, { yieldToUi: async () => {} });
-  const row = out.rows.find(r => r.combo && r.run?.batchMounts?.every(m => m.role !== 'candidate'
-    || m.motor === resolved[m.mountId]?.spec.designation))!;
+  // Tier 0 row 182 names each of these plugged candidates by its purchase name.
+  const expectedNames = new Map(candidates.map(m => [m.motorId, delayPolicy(m).pluggedName ?? m.designation]));
+  const row = out.rows.find(r => r.combo && r.run?.batchMounts?.length === mounts.length
+    && r.run.batchMounts.every(m => m.role === 'candidate' && m.motor === expectedNames.get(motorIds[m.mountId]!)))!;
   expect(row, JSON.stringify(out.rows.map(r => ({ error: r.error, mounts: r.run?.batchMounts })))).toBeDefined();
   console.log('Round 3 owner mixed row SI:', { typedExitM: exit, flownExitM: row.exitM, launchMassKg: row.run!.launchMass, apogeeM: row.run!.maxAltitude });
   expect(row.exitM).toBe(exit);

@@ -1568,11 +1568,13 @@ describe('the Launch button and simulateFile fly an opened file the same', () =>
     const { app, out } = await fileCase(fixture('Complex.Two-Stage.CDX1'), 'My_Test_Rocket.CDX1', CLASSIC);
     expect(out.run.rocket).toBe('My Test Rocket');
     expect(out.run.motor).toBe('J90W');
+    // The 11 December RMS-54/426 ruling and DLY-r6 make the CDX1's 0 s import a Custom setting.
+    const boosterLabel = 'I170G \u2014 Custom (simulation), 0 s';
     for (const run of [app.out.run, out.run]) {
       expect(run.branches).toEqual([expect.objectContaining({
-        name: 'Booster', motorLabel: 'I170G-0', recoveryFitted: false, deployments: [],
+        name: 'Booster', motorLabel: boosterLabel, recoveryFitted: false, deployments: [],
       })]);
-      expect(run.boosterMotors).toEqual(['I170G-0']);
+      expect(run.boosterMotors).toEqual([boosterLabel]);
       expect(run.comments).toContain('Booster has NO recovery device');
     }
   }, 60000);

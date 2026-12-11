@@ -430,9 +430,20 @@ it.each(['unchanged', 'changed delay', 'changed model', 'component rename', 'lon
   await openTab(host, 'Motors & Configuration');
   const provisional = 40;
   const setAutoDelay = async (delay: number) => {
-    await type(host.querySelector<HTMLInputElement>(`[id="ejection-delay-${mount}"]`)!, String(delay));
-    const auto = [...host.querySelectorAll<HTMLInputElement>('input[type=checkbox]')]
+    const card = host.querySelector(`[id="cfg-mount-${mount}"]`)!;
+    const select = card.querySelector<HTMLSelectElement>(`select[id="ejection-delay-${mount}"]`);
+    // Tier 0 rows 180/182 put sold delays in a select. Enter the provisional
+    // delay through its Custom editor when the shipped motor uses that control.
+    if (select) await act(async () => {
+      select.value = 'custom';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const editor = card.querySelector<HTMLInputElement>(select ? 'input[aria-label^="Custom delay (s)"]'
+      : `input[id="ejection-delay-${mount}"]`)!;
+    await type(editor, String(delay));
+    const auto = [...card.querySelectorAll<HTMLInputElement>('input[type=checkbox]')]
       .find(box => box.closest('label')?.textContent?.trim() === 'auto (optimal)')!;
+    expect(auto.checked).toBe(false);
     await act(async () => auto.click());
   };
   await setAutoDelay(provisional);

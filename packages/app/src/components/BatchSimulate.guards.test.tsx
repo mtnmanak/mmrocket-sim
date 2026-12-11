@@ -10,9 +10,10 @@ import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { DEFAULT_CONDITIONS } from './LaunchPanel.js';
 import { BatchSimulate } from './BatchSimulate.js';
 import {
-  BATCH_CONFIRM_ABOVE_FLIGHTS, BATCH_ESTIMATE_ABOVE_FLIGHTS, BATCH_MAX_FLIGHTS,
+  BATCH_CONFIRM_ABOVE_FLIGHTS, BATCH_ESTIMATE_ABOVE_FLIGHTS, BATCH_MAX_FLIGHTS, BATCH_RUN_ANYWAY_ABOVE_FLIGHTS,
   batchEstimate, batchFlightCount, batchMaxCandidates,
 } from '../services/batchCriteria.js';
+import { policyDelayOptions } from '../services/motorDelayPolicy.js';
 import { mixedComboCount, type BatchMountOption } from '../services/batchSweep.js';
 import { labelMotor } from '../services/motorLabels.testSupport.js';
 import * as batchSweep from '../services/batchSweep.js';
@@ -329,16 +330,24 @@ describe('the batch dialog', () => {
   });
 
   it('opens confirmation above 20,000 flights, cancels without starting, and starts only with Run anyway', async () => {
-    // Fifty-nine reloads plus three versions of the checked F25W make 62 candidates.
-    // The actual three-pair split produces 41,664 flights.
-    vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(Array.from({ length: 60 }, (_, i) => ({
-      ...labelMotor(`F${i + 1}W`, 'AeroTech'), diameter: 29, type: i === 24 ? 'SU' : 'reload', delays: '5,7',
-    })));
+    // Tier 0 rows 180/182 add a flight candidate per sold F25W and F52T delay.
+    const adjustable = Array.from({ length: 58 }, (_, i) => ({
+      ...labelMotor(`F${i + 1}-Fixture`, 'AeroTech'), diameter: 29, type: 'reload' as const, delays: '5,7',
+    }));
+    const fixed = [
+      { ...labelMotor('F25W', 'AeroTech'), diameter: 29 },
+      { ...labelMotor('F52T', 'AeroTech'), diameter: 29, type: 'reload' as const },
+    ];
+    vi.spyOn(catalogue, 'useCatalogue').mockReturnValue([...adjustable, ...fixed]);
+    const n = adjustable.length + fixed.reduce((count, motor) => count + policyDelayOptions(motor).length, 0);
+    const flights = batchFlightCount(n, [3]);
+    expect(flights).toBeGreaterThan(BATCH_RUN_ANYWAY_ABOVE_FLIGHTS);
+    expect(flights).toBeLessThanOrEqual(BATCH_MAX_FLIGHTS);
     const sweep = vi.mocked(batchSweep.runBatchSweep);
     localStorage.setItem(CRITERIA_KEY, JSON.stringify({ manufacturers: ['AeroTech'], classes: [29] }));
     mount(TREE, [{ ...MOUNTS[0]!, label: '29 mm cluster', diameterMm: 29 }]);
     act(() => { pairsBox().click(); });
-    expect(primaryText()).toContain('41,664 flights');
+    expect(primaryText()).toContain(`${en(flights)} flights`);
     expect(primary().disabled).toBe(false);
     const modal = () => host.querySelector('[role="dialog"][aria-label="Run a large batch?"]');
     const action = (name: string) => Array.from(modal()!.querySelectorAll('button'))
@@ -352,7 +361,7 @@ describe('the batch dialog', () => {
     expect(modal()!.contains(warning)).toBe(true);
     expect(warning!.hasAttribute('role')).toBe(false);
     expect(warning!.textContent)
-      .toContain(`41,664 flights is a very long run — ${batchEstimate({ flights: 41664, solverFlights: 41664 })}`);
+      .toContain(`${en(flights)} flights is a very long run \u2014 ${batchEstimate({ flights, solverFlights: flights })}`);
     expect(sweep).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(action('Cancel'));
     await click(action('Cancel'));
@@ -374,8 +383,11 @@ describe('the batch dialog', () => {
     expect(sweep).toHaveBeenCalledOnce();
     const input = sweep.mock.calls[0]![0];
     expect(batchFlightCount(input.candidates.length, input.splits!.map(split => split.mountIds.length)))
-      .toBe(41664);
-    expect(input.candidates.filter(m => m.designation === 'F25W').map(m => m.batchDelay)).toEqual([4, 6, 9]);
+      .toBe(flights);
+    for (const motor of fixed) {
+      expect(input.candidates.filter(m => m.motorId === motor.motorId).map(m => m.batchDelay))
+        .toEqual(policyDelayOptions(motor));
+    }
     await act(async () => finish());
   });
 
@@ -408,15 +420,26 @@ describe('the batch dialog', () => {
   const refusedText = () => host.querySelector('.batch-refused')?.textContent ?? '';
 
   it('with both boxes ticked, names only the one whose unticking brings the sweep under the cap', () => {
+    // Tier 0 rows 180/182 moved the live 24 mm catalogue past the 3+3 cap.
+    const n = batchMaxCandidates([2]);
+    vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(
+      Array.from({ length: n }, (_, i) => labelMotor(`F${i + 1}`)),
+    );
     mount();
+    expect(candidateCount()).toBe(n);
     act(() => { halvesBox().click(); });
     act(() => { pairsBox().click(); });
+    expect(refusedText()).toContain(`${en(batchFlightCount(n, [2, 3]))} flights`);
     expect(refusedText()).toContain('Untick mixed 4+2 / 2+2+2, or bring the candidates down to '
       + `${batchMaxCandidates([2, 3])} or fewer`);
     // Unticking 3+3 alone leaves the split that explodes: still refused.
     expect(refusedText()).not.toContain('Untick mixed 3+3');
     act(() => { halvesBox().click(); });
     expect(primary().disabled).toBe(true);
+    // Keeping only 3+3 takes the same catalogue under the cap.
+    act(() => { halvesBox().click(); pairsBox().click(); });
+    expect(primary().disabled).toBe(false);
+    expect(refusedText()).toBe('');
   });
 
   /** A 4-ring: its one combination box is "mixed 2+2". */

@@ -59,7 +59,7 @@ export const IMPULSE_PREFIX = /^(\d+)[-\s_]?(?=[a-o]\d)/i;
 
 export function stripDelay(label: string): string {
   // Strip once: ROS-40 on Auto keeps -40, and AMW case impulses are not delays.
-  return label.trim().replace(/(?: — Custom \(simulation\), [\d.e+-]+ s| set to \d+ s| \((?:auto delay|(?:Custom simulation, )?(?:[\d.e+-]+ s|plugged|unknown delay))\)|-(?:\d{1,2}(?:\.\d+)?|P))$/i, '');
+  return label.trim().replace(/(?: \u2014 Custom \(simulation\), [\d.e+-]+ s| set to \d+ s| \((?:auto delay|(?:Custom simulation, )?(?:[\d.e+-]+ s|plugged|unknown delay))\)|-(?:\d{1,2}(?:\.\d+)?|P))$/i, '');
 }
 
 /** Whether a saved purchase name already shows the setting beside its model. */
