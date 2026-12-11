@@ -78,6 +78,9 @@ const matrixPlugged = {
     'D7-RCT', 'E6-RCT', 'E7-RCT', 'E12-RCJ', 'F13-RCT', 'F16-RCJ', 'G12-RCT',
     'I40N-P', 'K76WN-P', 'L2775ST-PS', 'N2700W-PS', 'N4000W-PS', 'N1100W-PS', 'N1975W-PS', 'O5500X-PS',
   ].map(name => [name, name])),
+  // Eric's ruling, 11 Dec 2026: "the AeroTech E6 was only sold as a E6-RCT model,
+  // so it was a glider motor that was plugged and had no delays". The OOP SU
+  // record's 4,6,8,P delays are not a product that was sold.
   E6: 'E6-RCT',
   'HP-H45W': 'H45W-PS',
   'K1800ST-P': 'K1800ST-PS',
@@ -179,8 +182,11 @@ export const AEROTECH_G80T_DELAY = {
 };
 
 // Matrix RMS SKU suffixes give the shipped delay. K270W is factory-plugged.
-// The RMS-54/426 I115W, I117FJ, I170G, I215R and I229T rows also conflict:
-// their -14A names accompany a 10 s Time Delay cell. Keep the listed fallback.
+// RMS-54/426: Eric's ruling, 11 Dec 2026: "all the AT 54/426 motors shipped with
+// a 14 second delay, except the I599 which is plugged". The matrix's 10 s Time
+// Delay cell for I115W, I117FJ, I170G, I215R and I229T, and the instructions
+// index's "I170G-10A", are wrong; their -14A SKU names are right. I599N stays
+// plugged-only (matrixPlugged above).
 export const AEROTECH_RMS_SHIPPED_DELAYS = new Map([
   ...['G25W', 'G75J', 'H97J', 'H73J', 'H112J', 'I154J', 'I195J'].map(model => /** @type {const} */ ([model, 10])),
   ['J520W', 13],
@@ -193,6 +199,7 @@ export const AEROTECH_RMS_SHIPPED_DELAYS = new Map([
     'J90W', 'J180T', 'J250FJ', 'J275W', 'J315R', 'J460T',
     'J135W', 'J401FJ', 'J415W', 'J540R', 'J800T', 'K185W', 'K456DM', 'K513FJ', 'K540M', 'K550W',
     'K695R', 'K1103X', 'K1100T', 'K990DM',
+    'I115W', 'I117FJ', 'I170G', 'I215R', 'I229T',
   ].map(model => /** @type {const} */ ([model, 14])),
 ]);
 export const AEROTECH_RMS_SHIPPED_DELAY_SOURCE = matrix;

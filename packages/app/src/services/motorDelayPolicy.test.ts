@@ -232,10 +232,29 @@ it('keeps the discontinued AeroTech G101T adjustable under the RMS policy', () =
   expect(delayConstraint(g101)).toEqual({ kind: 'adjustable', minimumDelay: 4, shippedDelay: 14 });
 });
 
-it.each(['I115W', 'I117FJ', 'I170G', 'I215R', 'I229T'])('uses the listed shipped delay for conflicting matrix row %s', designation => {
+it.each(['I115W', 'I117FJ', 'I170G', 'I215R', 'I229T'])('ships the RMS-54/426 reload %s with 14 s (Eric, 11 Dec 2026)', designation => {
+  // "all the AT 54/426 motors shipped with a 14 second delay, except the I599 which is plugged"
   const motor = row(designation, 'AeroTech', { type: 'reload', delays: '4,6,8,10', caseInfo: 'RMS-54/426' });
-  expect(delayConstraint(motor)).toEqual({ kind: 'adjustable', shippedDelay: 10, minimumDelay: 4 });
-  expect(defaultDelay(motor)).toBe(10);
+  expect(AEROTECH_RMS_SHIPPED_DELAYS.get(designation)).toBe(14);
+  expect(delayConstraint(motor)).toEqual({ kind: 'adjustable', shippedDelay: 14, minimumDelay: 4 });
+  expect(policyDelayOptions(motor)).toEqual([4, 6, 8, 10, 14]);
+  expect(defaultDelay(motor)).toBe(14);
+});
+
+it('keeps the RMS-54/426 I599N plugged-only (Eric, 11 Dec 2026)', () => {
+  const i599 = row('I599N', 'AeroTech', { type: 'reload', delays: 'P', caseInfo: 'RMS-54/426' });
+  expect(AEROTECH_RMS_SHIPPED_DELAYS.has('I599N')).toBe(false);
+  expect(delayPolicy(i599)).toMatchObject({ kind: 'fixed', soldDelays: [], plugged: true, pluggedName: 'I599N-P' });
+  expect(policyDelayOptions(i599)).toEqual([Infinity]);
+});
+
+it('maps the OOP E6 SU record to the plugged-only E6-RCT glider motor (Eric, 11 Dec 2026)', () => {
+  // "the AeroTech E6 was only sold as a E6-RCT model, so it was a glider motor that was plugged and had no delays"
+  const e6 = row('E6', 'AeroTech', { type: 'SU', delays: '4,6,8,P', availability: 'OOP', delayAdjustable: false });
+  expect(delayPolicy(e6)).toMatchObject({ kind: 'fixed', soldDelays: [], plugged: true, pluggedName: 'E6-RCT' });
+  expect(policyDelayOptions(e6)).toEqual([Infinity]);
+  expect(defaultDelay(e6)).toBe(Infinity);
+  expect(motorLabel(e6, Infinity, {}, [e6])).toBe('E6-RCT');
 });
 
 it('uses the RMS matrix shipped delay for choices, defaults and Auto targets', () => {
