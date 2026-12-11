@@ -182,6 +182,12 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		return scale;
 	}
 
+	// v0.235 (Eric, 2026-12-11: "ship all three"): on by default. The setters stay so the
+	// research A/B harness and score.mjs can turn each one off; Classic never reads them.
+	private boolean experimentalSupersonicBase = true;
+	private boolean experimentalSweepWave = true;
+	private boolean experimentalKbfSectionSweep = true;
+
 	private final double stallAngle = 17.5 * Math.PI / 180;
 	// PATCH (OR #3093): no mutable stallMargin; see getStallAngle().
 	
@@ -229,7 +235,29 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 
 		@Override
 		public BarrowmanCalculator newInstance() {
-			return hybrid(low, high);
+			BarrowmanCalculator copy = hybrid(low, high);
+			copy.setExperimentalSupersonicBase(kbf.experimentalSupersonicBase);
+			copy.setExperimentalSweepWave(kbf.experimentalSweepWave);
+			copy.setExperimentalKbfSectionSweep(kbf.experimentalKbfSectionSweep);
+			return copy;
+		}
+
+		@Override
+		public void setExperimentalSupersonicBase(boolean enabled) {
+			kbf.setExperimentalSupersonicBase(enabled);
+			supersonic.setExperimentalSupersonicBase(enabled);
+		}
+
+		@Override
+		public void setExperimentalSweepWave(boolean enabled) {
+			kbf.setExperimentalSweepWave(enabled);
+			supersonic.setExperimentalSweepWave(enabled);
+		}
+
+		@Override
+		public void setExperimentalKbfSectionSweep(boolean enabled) {
+			kbf.setExperimentalKbfSectionSweep(enabled);
+			supersonic.setExperimentalKbfSectionSweep(enabled);
 		}
 
 		private double weight(FlightConditions conditions) {
@@ -362,7 +390,31 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		BarrowmanCalculator c = new BarrowmanCalculator();
 		c.rogersKbf = this.rogersKbf; // PATCH: preserve the opt-in flag on clone
 		c.supersonicAero = this.supersonicAero; // PATCH (feature #1 Phase 1)
+		c.experimentalSupersonicBase = this.experimentalSupersonicBase;
+		c.experimentalSweepWave = this.experimentalSweepWave;
+		c.experimentalKbfSectionSweep = this.experimentalKbfSectionSweep;
 		return c;
+	}
+
+	/** Research C1: opt in to the R-100 base coefficient floor in non-Classic models. */
+	public void setExperimentalSupersonicBase(boolean enabled) {
+		this.experimentalSupersonicBase = enabled;
+	}
+
+	/** Research switch for the two-edge multiplier in existing wave-sweep paths. */
+	public void setExperimentalSweepWave(boolean enabled) {
+		if (experimentalSweepWave != enabled) {
+			experimentalSweepWave = enabled;
+			calcMap = null;
+		}
+	}
+
+	/** Independent research switch for named-section wave sweep in Kbf. */
+	public void setExperimentalKbfSectionSweep(boolean enabled) {
+		if (experimentalKbfSectionSweep != enabled) {
+			experimentalKbfSectionSweep = enabled;
+			calcMap = null;
+		}
 	}
 
 	/**
@@ -1212,10 +1264,12 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			}
 			if (mach > 0.9) {
 				c2 = 1 / Math.pow(1 + 0.15 * pow2(mach), 0.58);
-				// PATCH (feature #1 Phase 4): the ^0.58 fit tracks Van Driest II
-				// only to M≈4. Flag on: above M4 fade to the standard VD-II
-				// adiabatic-wall engineering fit 1/(1+0.144 M^2)^0.65
-				// (Hopkins & Inouye, NASA TN D-6945), fully in by M4.5.
+				// PATCH (feature #1 Phase 4): Supersonic only, from M3.5, fade the
+				// ^0.58 fit linearly into 1/(1+0.144 M^2)^0.65, fully in by M4.5.
+				// That second fit is an engineering curve, NOT Van Driest II
+				// (validation/supersonic-model.md E34; the DATCOM comparison of
+				// 2026-12-11 re-derived VD-II and it differs). Whether friction above
+				// M3.5 is right is open research (Tier 0 row 181, ruled: no change).
 				if (supersonicAero && mach > 3.5) {
 					double cVD = 1 / Math.pow(1 + 0.144 * pow2(mach), 0.65);
 					double t = MathUtil.clamp((mach - 3.5) / 1.0, 0, 1);
@@ -1657,8 +1711,26 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		if (supersonicAero && m > 1) {
 			cd = Math.min(cd, 1.2 / (m * m));
 		}
+		if (experimentalSupersonicBase && (rogersKbf || supersonicAero) && m >= 1.3 && m <= 4.0) {
+			int upper = 1;
+			while (upper < R100_MACH.length - 1 && m > R100_MACH[upper]) {
+				upper++;
+			}
+			int lower = upper - 1;
+			double fraction = (m - R100_MACH[lower]) / (R100_MACH[upper] - R100_MACH[lower]);
+			double r100 = R100_BASE_CD[lower] + fraction * (R100_BASE_CD[upper] - R100_BASE_CD[lower]);
+			return Math.max(cd, r100);
+		}
 		return cd;
 	}
+
+	// NASA TR R-100 Fig. 3, 3-D base-pressure magnitude with turbulent flow ahead of the base.
+	private static final double[] R100_MACH = {
+			1.30, 1.50, 1.70, 1.95, 2.00, 2.30, 2.36, 2.55, 3.00, 3.50, 3.90, 4.00
+	};
+	private static final double[] R100_BASE_CD = {
+			0.189, 0.178, 0.165, 0.1514, 0.1475, 0.1287, 0.1255, 0.1153, 0.0953, 0.0779, 0.0662, 0.0638
+	};
 	
 	
 	
@@ -1924,6 +1996,8 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			FinSetCalc finCalc = new FinSetCalc((FinSet) comp);
 			finCalc.setRogersKbf(rogersKbf);
 			finCalc.setSupersonicAero(supersonicAero); // PATCH (feature #1 Phase 1)
+			finCalc.setExperimentalSweepWave(experimentalSweepWave);
+			finCalc.setExperimentalKbfSectionSweep(experimentalKbfSectionSweep);
 			return finCalc;
 		}
 		if (comp instanceof TubeFinSet)

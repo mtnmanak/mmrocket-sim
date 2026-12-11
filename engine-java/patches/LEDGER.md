@@ -1,5 +1,54 @@
 # Patch ledger
 
+## Supersonic shared base coefficient C1 — SHIPPED v0.235, on by default (fix/aero235)
+
+- **v0.235 (Eric, 2026-12-11: "ship all three", Tier 0 row 181's gate):** on by
+  default in BOTH places that hold the default — the BarrowmanCalculator field
+  AND OrkEngine's RocketCtx (the bridge's own per-rocket copy; flipping only the
+  calculator left the app on the old law, caught by GoldenMain's new
+  default-equals-on assertion). The setter stays so `score.mjs --no-supersonic-base`
+  and tests can reach the pre-v0.235 law. Engine tests pin the old law with the
+  switch off and the default against it (`supersonicBaseFriction.test.ts`).
+- Per-rocket `setExperimentalSupersonicBase` switch for Kbf,
+  Supersonic and both Hybrid endpoints. Calculator clones carry the setting.
+- At Mach 1.3–4.0 inclusive, take the greater of the existing effective base
+  coefficient and the linearly interpolated NASA TR R-100 Fig. 3 3-D
+  turbulent base-pressure magnitude. Other Mach numbers and Classic keep
+  the original law.
+- This changes the coefficient at its shared source for body bases, annular
+  and short contracting steps, blunt fin trailing edges, and base-scaled Kbf
+  boattails, plus the existing tube-fin and launch-lug pressure terms that
+  share it. The Supersonic endpoint's Prandtl–Meyer boattail law stays intact.
+  Measurements: `docs/research/datcom-comparison-2026-12-11/` (local-only) and
+  register *11 December 2026 (c)*.
+
+## Two-edge fin thickness-wave sweep relief — SHIPPED v0.235, on by default (fix/aero235)
+
+- **v0.235:** both switches below on by default (FinSetCalc fields and OrkEngine's
+  RocketCtx), setters kept for `score.mjs --no-sweep-wave --no-kbf-section-sweep`;
+  Classic never reaches either call site. `finThicknessWave.test.ts` pins the legacy
+  single-cosine law with the switch off and the default against it.
+- Same release, comments only: BarrowmanCalculator's M3.5+ friction fade no longer
+  calls the 1/(1+0.144 M^2)^0.65 curve Van Driest II (row 181: no physics change);
+  SymmetricComponentCalc's slope Javadoc says the slopes are an empirical fit (SUP-2,
+  parked). `validation/fixtures/hb2.json` now uses the AEDC drawing contour.
+
+- `setExperimentalSweepWave` replaces the legacy multiplier at its existing
+  unnamed AIRFOIL and Supersonic named-section call sites. It weights the
+  forward and aft face families separately using the Fable verifier's Ward
+  slender-body slope and the thickness-corrected beta at Mach 1.05 or above.
+  Both sweep cosines come from the sampled chord edges. Section weights and
+  face lengths use the existing MAC and clamped/defaulted section fractions.
+- `setExperimentalKbfSectionSweep` independently opts named Kbf sections
+  into the same geometry law with free-stream beta floored at Mach 1.2.
+  Both switches are per rocket and survive calculator cloning,
+  including both Hybrid endpoints. Classic and non-airfoil legacy branches
+  retain their original paths. Base drag and LE-radius drag use their existing
+  laws. An unknown named section still raises the existing exception.
+- Golden: GoldenMain's A53D02 factors match the Python reference to 12 digits
+  (0.260822296179 / 0.403802229604 / 0.609555885213 / 0.882251050352 at
+  M1.5 / 1.95 / 2.5 / 3.0); JVM and TeaVM agree (difftest).
+
 ## Burning nozzle shares and radius-ring instances (KS2, 2026-11-29)
 
 - **S7b-2:** the bridge accepts flight-only `nozzleExitWeight` on motor mounts.

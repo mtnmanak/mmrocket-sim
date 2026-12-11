@@ -285,7 +285,7 @@ describe('OrkRocket (real OpenRocket kernel via TeaVM)', () => {
     // change that moves the JVM and TeaVM together. Without this, the default
     // model's apogee could move 21 % on a Mach 1.9 design with everything green.
     const COARSE = { machMin: 0.3, machMax: 2.0, machStep: 0.1 };
-    const mk = (cross: string, kbf: boolean, supersonic = false, opts = COARSE) => {
+    const mk = (cross: string, kbf: boolean, supersonic = false, opts = COARSE, c1Off = false) => {
       const r = OrkRocket.buildTree({
         components: [
           { type: 'nosecone', shape: 'conical', length: 0.085, aftRadius: 0.015, thickness: 0.0015 },
@@ -301,6 +301,7 @@ describe('OrkRocket (real OpenRocket kernel via TeaVM)', () => {
       });
       r.setRogersModifiedBarrowman(kbf);
       r.setSupersonicAero(supersonic);
+      if (c1Off) r.setExperimentalSupersonicBase(false);
       return r.dragSweep(opts);
     };
 
@@ -338,8 +339,11 @@ describe('OrkRocket (real OpenRocket kernel via TeaVM)', () => {
     const roundedKbf = mk('rounded', true);
     const squareKbf = mk('square', true);
     expect(roundedKbf.powerOff.pressure).not.toEqual(squareKbf.powerOff.pressure);
+    // Since v0.235 Kbf's C1 supersonic base (on by default) moves this array from
+    // M1.3 on for every cross-section, on purpose; the fin gate is what this pins,
+    // so the Kbf side is built with C1 off. supersonicBaseFriction.test.ts pins C1.
     for (const cross of ['square', 'rounded']) {
-      expect(mk(cross, true).powerOff.pressure).toEqual(mk(cross, false).powerOff.pressure);
+      expect(mk(cross, true, false, COARSE, true).powerOff.pressure).toEqual(mk(cross, false).powerOff.pressure);
     }
 
     // Subsonic the sharp treatment is exactly zero fore-drag (thicknessWave is 0

@@ -39,6 +39,9 @@ declare module '*orkengine.mjs' {
   export function setRogersModifiedBarrowman(rocket: number, enabled: boolean): void;
   export function setSupersonicAero(rocket: number, enabled: boolean): void;
   export function setHybridAero(rocket: number, enabled: boolean): void;
+  export function setExperimentalSupersonicBase(rocket: number, enabled: boolean): void;
+  export function setExperimentalSweepWave(rocket: number, enabled: boolean): void;
+  export function setExperimentalKbfSectionSweep(rocket: number, enabled: boolean): void;
   export function setHybridBand(rocket: number, low: number, high: number): void;
   export function getAeroDiagnostics(rocket: number, mach: number, aoa: number, clone: boolean): string;
   export function getForceSamples(rocket: number, machs: number[], aoa: number,

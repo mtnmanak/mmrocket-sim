@@ -5,9 +5,15 @@ import info.openrocket.core.masscalc.RigidBody;
 import info.openrocket.core.material.Material;
 import info.openrocket.core.models.atmosphere.AtmosphericConditions;
 import info.openrocket.core.models.atmosphere.ExtendedISAModel;
+import info.openrocket.core.aerodynamics.BarrowmanCalculator;
+import info.openrocket.core.aerodynamics.FlightConditions;
+import info.openrocket.core.aerodynamics.barrowman.FinSetCalc;
+import info.openrocket.core.logging.WarningSet;
 import info.openrocket.core.rocketcomponent.AxialStage;
 import info.openrocket.core.rocketcomponent.BodyTube;
 import info.openrocket.core.rocketcomponent.FlightConfiguration;
+import info.openrocket.core.rocketcomponent.FinSet;
+import info.openrocket.core.rocketcomponent.FreeformFinSet;
 import info.openrocket.core.rocketcomponent.InnerTube;
 import info.openrocket.core.rocketcomponent.NoseCone;
 import info.openrocket.core.rocketcomponent.Parachute;
@@ -15,6 +21,7 @@ import info.openrocket.core.rocketcomponent.Rocket;
 import info.openrocket.core.rocketcomponent.Transition;
 import info.openrocket.core.rocketcomponent.TrapezoidFinSet;
 import info.openrocket.core.util.Coordinate;
+import info.openrocket.core.util.MathUtil;
 import info.openrocket.core.util.Quaternion;
 
 /**
@@ -65,6 +72,270 @@ public final class GoldenMain {
         tumbleReleaseScenarios();
         overrideReferenceAreaScenarios();
         normalizedShroudSeparationScenarios();
+        experimentalSupersonicBaseScenarios();
+        experimentalSweepScenarios();
+    }
+
+    // Research C1 rows are appended so the original default-off prefix can be compared byte for byte.
+    private static void experimentalSupersonicBaseScenarios() {
+        String tube = "{\"components\":[{\"type\":\"bodytube\",\"length\":0.4,"
+                + "\"outerRadius\":0.025,\"thickness\":0.002}]}";
+        double[] machs = {1.29, 1.30, 1.40, 2.00, 2.15, 4.00, 4.0001, 5.00};
+        // The isolated tube has base area equal to reference area. The two
+        // interpolated points are exact midpoints of their chart intervals.
+        double[] floor = {0, 0.189, (0.189 + 0.178) / 2, 0.1475,
+                (0.1475 + 0.1287) / 2, 0.0638, 0, 0};
+        String[] models = {"classic", "kbf", "supersonic", "hybrid"};
+        for (int model = 0; model < models.length; model++) {
+            int rocket = api.OrkEngine.buildRocket(tube);
+            api.OrkEngine.setRogersModifiedBarrowman(rocket, model == 1);
+            api.OrkEngine.setSupersonicAero(rocket, model == 2);
+            api.OrkEngine.setHybridAero(rocket, model == 3);
+            // Cover each endpoint as well as a point inside the blend while C1 is active.
+            if (model == 3) api.OrkEngine.setHybridBand(rocket, 1.5, 3.0);
+
+            // v0.235: C1 is on by default; the default must equal the explicit "on".
+            double[] byDefault = supersonicBaseSamples(rocket, machs);
+            api.OrkEngine.setExperimentalSupersonicBase(rocket, false);
+            double[] off = supersonicBaseSamples(rocket, machs);
+            api.OrkEngine.setExperimentalSupersonicBase(rocket, true);
+            double[] on = supersonicBaseSamples(rocket, machs);
+            api.OrkEngine.setExperimentalSupersonicBase(rocket, false);
+            double[] restored = supersonicBaseSamples(rocket, machs);
+            for (int i = 0; i < machs.length; i++) {
+                double expected = model == 0 ? off[i] : Math.max(off[i], floor[i]);
+                if (!(Math.abs(on[i] - expected) < 1e-12) || restored[i] != off[i] || byDefault[i] != on[i]) {
+                    throw new AssertionError("C1 " + models[model] + " Mach " + machs[i]
+                            + ": expected " + expected + ", got " + on[i]);
+                }
+            }
+            line("supersonicbase.off." + models[model], off);
+            line("supersonicbase.on." + models[model], on);
+        }
+
+        Rocket reference = buildReferenceRocket();
+        FlightConfiguration configuration = reference.getSelectedConfiguration();
+        FlightConditions conditions = new FlightConditions(configuration);
+        conditions.setMach(2.15);
+        conditions.setAOA(0);
+        for (BarrowmanCalculator calc : new BarrowmanCalculator[] {
+                new BarrowmanCalculator(), BarrowmanCalculator.hybrid(1.5, 3.0) }) {
+            calc.setRogersKbf(true);
+            double byDefault = calc.getAerodynamicForces(configuration, conditions, new WarningSet()).getBaseCD();
+            calc.setExperimentalSupersonicBase(false);
+            double off = calc.getAerodynamicForces(configuration, conditions, new WarningSet()).getBaseCD();
+            calc.setExperimentalSupersonicBase(true);
+            double on = calc.getAerodynamicForces(configuration, conditions, new WarningSet()).getBaseCD();
+            double cloned = calc.newInstance().getAerodynamicForces(configuration, conditions, new WarningSet()).getBaseCD();
+            if (!(on > off) || cloned != on) throw new AssertionError("C1 clone did not preserve base drag");
+            if (byDefault != on) throw new AssertionError("C1 is not on by default");
+        }
+    }
+
+    private static double[] supersonicBaseSamples(int rocket, double[] machs) {
+        String samples = api.OrkEngine.getForceSamples(rocket, machs, 0, 0, 0, 0);
+        java.util.List<?> rows = (java.util.List<?>) api.JsonLite.parseObject("{\"rows\":" + samples + "}").get("rows");
+        double[] base = new double[machs.length];
+        for (int i = 0; i < base.length; i++) {
+            base[i] = ((Number) ((java.util.List<?>) rows.get(i)).get(15)).doubleValue();
+        }
+        return base;
+    }
+
+    // Append after C1 so the existing JVM golden prefix can be compared byte for byte.
+    private static void experimentalSweepScenarios() {
+        TrapezoidFinSet a53 = new TrapezoidFinSet(4, 0.01905, 0.009525, 0.009525, 0.003175);
+        a53.setThickness(0.0005715);
+        a53.setAirfoilSection("hexbluntbase");
+        a53.setAirfoilLeDiamond(0.0048006);
+
+        TrapezoidFinSet arcas = new TrapezoidFinSet(4, 0.085852, 0.054991, 0.030861, 0.0534162);
+        arcas.setThickness(0.0031242);
+        arcas.setAirfoilSection("doublewedge");
+        arcas.setAirfoilLeDiamond(0.0377521);
+        arcas.setAirfoilTeDiamond(0.0326695);
+
+        TrapezoidFinSet rectangle = new TrapezoidFinSet(3, 0.08, 0.08, 0, 0.05);
+        rectangle.setAirfoilSection("biconvex");
+        TrapezoidFinSet delta45 = new TrapezoidFinSet(3, 0.08, 0.03, 0.05, 0.05);
+        delta45.setAirfoilSection("naca");
+        TrapezoidFinSet delta60 = new TrapezoidFinSet(3, 0.08, 0.03, 0.05 * Math.sqrt(3), 0.05);
+        delta60.setAirfoilSection("hexagonal");
+        delta60.setAirfoilLeDiamond(0.01);
+        delta60.setAirfoilTeDiamond(0.02);
+
+        FreeformFinSet freeform = new FreeformFinSet();
+        freeform.setPoints(new Coordinate[] {new Coordinate(0, 0), new Coordinate(0, 0.06),
+                new Coordinate(0.1425, 0.06), new Coordinate(0.1125, 0.035), new Coordinate(0.06, 0)});
+        if (freeform.isOutlineRefused()) throw new AssertionError("Sweep freeform fixture was refused");
+
+        double[] machs = {1.05, 1.1, 1.3, 1.5, 1.95, 2.5, 3.0, 3.3};
+        FinSet[] fins = {a53, arcas, rectangle, delta45, delta60, freeform};
+        String[] names = {"a53d02", "arcas", "rectangle", "delta45", "delta60", "freeform"};
+        Rocket a53Rocket = null;
+        for (int i = 0; i < fins.length; i++) {
+            FinSet fin = fins[i];
+            if (i >= 2) fin.setThickness(0.002);
+            fin.setCrossSection(FinSet.CrossSection.AIRFOIL);
+            Rocket rocket = new Rocket();
+            AxialStage stage = new AxialStage();
+            rocket.addChild(stage);
+            BodyTube body = new BodyTube(0.4, i == 0 ? 0.003175 : 0.025, 0.002);
+            stage.addChild(body);
+            body.addChild(fin);
+            rocket.enableEvents();
+            if (i == 0) a53Rocket = rocket;
+            FlightConditions conditions = new FlightConditions(rocket.getSelectedConfiguration());
+            SweepProbe calc = new SweepProbe(fin);
+            for (boolean supersonic : new boolean[] {true, false}) {
+                sweepFactorRows(calc, conditions, names[i], machs, supersonic, fin.getAirfoilSection() != null);
+            }
+        }
+        sweepBridgeAndCloneChecks(a53Rocket);
+    }
+
+    private static void sweepFactorRows(SweepProbe calc, FlightConditions conditions, String fixture,
+            double[] machs, boolean supersonic, boolean named) {
+        calc.setSupersonicAero(supersonic);
+        calc.setRogersKbf(!supersonic);
+        String tag = "sweep." + fixture + (supersonic ? ".supersonic." : ".kbf.");
+        String[] options = {"off", "wave", "section", "both"};
+        boolean rectangle = fixture.equals("rectangle");
+        WarningSet warnings = new WarningSet();
+        double[] singleSwitch = null;
+        for (int setting = 0; setting < options.length; setting++) {
+            boolean waveOn = (setting & 1) != 0;
+            boolean sectionOn = (setting & 2) != 0;
+            boolean active = named && !supersonic ? sectionOn : waveOn;
+            calc.setExperimentalSweepWave(waveOn);
+            calc.setExperimentalKbfSectionSweep(sectionOn);
+            double[] values = new double[machs.length];
+            double previous = 0;
+            boolean differs = false;
+            for (int i = 0; i < machs.length; i++) {
+                double mach = machs[i];
+                conditions.setMach(mach);
+                calc.factor = Double.NaN;
+                calc.calculatePressureCD(conditions, 0, 0, warnings);
+                double value = calc.factor;
+                double legacy = calc.legacy(mach, named && !supersonic);
+                if (!(value > 0 && value <= 1.0) || value < previous || (rectangle && value != 1.0)
+                        || (!active && Double.doubleToLongBits(value) != Double.doubleToLongBits(legacy))) {
+                    throw new AssertionError(tag + options[setting] + " at Mach " + mach + ": " + value
+                            + " (legacy " + legacy + ", prior " + previous + ")");
+                }
+                if (active && i == machs.length - 1 && value != 1.0) {
+                    throw new AssertionError(tag + options[setting] + " did not reach exactly one");
+                }
+                differs |= value != legacy;
+                values[i] = value;
+                previous = value;
+            }
+            if (active && !rectangle && !differs) {
+                throw new AssertionError(tag + options[setting] + " did not change the sweep factor");
+            }
+            if (named && !supersonic && active && values[0] != values[1]) {
+                throw new AssertionError(tag + options[setting] + " did not keep the Mach 1.2 beta floor");
+            }
+            if (active && setting < 3) singleSwitch = values;
+            if (setting == 3 && !java.util.Arrays.equals(values, singleSwitch)) {
+                throw new AssertionError(tag + "both switches produced a different factor than the active switch alone");
+            }
+            line(tag + options[setting], values);
+        }
+    }
+
+    private static final class SweepProbe extends FinSetCalc {
+        double factor;
+
+        SweepProbe(FinSet fin) {
+            super(fin);
+        }
+
+        @Override
+        protected double thicknessWaveSweepFactor(double mach, double tau, boolean namedSection,
+                double forwardWeight, double forwardFraction, double aftFraction) {
+            factor = super.thicknessWaveSweepFactor(mach, tau, namedSection, forwardWeight, forwardFraction, aftFraction);
+            return factor;
+        }
+
+        double legacy(double mach, boolean kbfNamed) {
+            // Original factor evaluated independently in the same floating-point order.
+            double c2 = cosGammaLead * cosGammaLead;
+            double mn = mach * cosGammaLead;
+            if (kbfNamed || mn <= 0.9) return c2;
+            if (mn < 1.05) {
+                double t = (mn - 0.9) / 0.15;
+                double s = t * t * (3 - 2 * t);
+                return c2 + (1 - c2) * s;
+            }
+            double beta = MathUtil.safeSqrt(mach * mach - 1);
+            double betaN = MathUtil.safeSqrt(mn * mn - 1);
+            return Math.min(1.0, Math.max(c2, beta * cosGammaLead / betaN));
+        }
+    }
+
+    private static void sweepBridgeAndCloneChecks(Rocket reference) {
+        String tree = "{\"components\":[{\"type\":\"bodytube\",\"length\":0.4,\"outerRadius\":0.003175,"
+                + "\"thickness\":0.002,\"children\":[{\"type\":\"trapezoidfinset\",\"finCount\":4,"
+                + "\"rootChord\":0.01905,\"tipChord\":0.009525,\"sweep\":0.009525,\"height\":0.003175,"
+                + "\"thickness\":0.0005715,\"crossSection\":\"airfoil\",\"airfoilSection\":\"hexbluntbase\","
+                + "\"airfoilLeDiamond\":0.0048006}]}]}";
+        FlightConfiguration config = reference.getSelectedConfiguration();
+        FlightConditions conditions = new FlightConditions(config);
+        conditions.setMach(1.95);
+        conditions.setAOA(0);
+        for (String model : new String[] {"classic", "kbf", "supersonic", "hybrid"}) {
+            boolean kbf = model.equals("kbf");
+            boolean supersonic = model.equals("supersonic");
+            boolean hybrid = model.equals("hybrid");
+            int handle = api.OrkEngine.buildRocket(tree);
+            api.OrkEngine.setRogersModifiedBarrowman(handle, kbf);
+            api.OrkEngine.setSupersonicAero(handle, supersonic);
+            api.OrkEngine.setHybridAero(handle, hybrid);
+            if (hybrid) api.OrkEngine.setHybridBand(handle, 1.5, 3.0);
+            BarrowmanCalculator calc = hybrid ? BarrowmanCalculator.hybrid(1.5, 3.0) : new BarrowmanCalculator();
+            if (!hybrid) {
+                calc.setRogersKbf(kbf);
+                calc.setSupersonicAero(supersonic);
+            }
+            WarningSet warnings = new WarningSet();
+            // v0.235: both sweep switches are on by default; measure "off" explicitly.
+            double byDefault = calc.getAerodynamicForces(config, conditions, warnings).getPressureCD();
+            String bridgeDefault = api.OrkEngine.getForceSamples(handle, new double[] {1.95}, 0, 0, 0, 0);
+            api.OrkEngine.setExperimentalSweepWave(handle, false);
+            api.OrkEngine.setExperimentalKbfSectionSweep(handle, false);
+            calc.setExperimentalSweepWave(false);
+            calc.setExperimentalKbfSectionSweep(false);
+            double off = calc.getAerodynamicForces(config, conditions, warnings).getPressureCD();
+            String bridgeOff = api.OrkEngine.getForceSamples(handle, new double[] {1.95}, 0, 0, 0, 0);
+            calc.setExperimentalSweepWave(true);
+            calc.setExperimentalKbfSectionSweep(true);
+            double bothOn = calc.getAerodynamicForces(config, conditions, warnings).getPressureCD();
+            if (byDefault != bothOn) throw new AssertionError("Sweep switches are not on by default in " + model);
+            if (model.equals("classic") && (byDefault != off || !bridgeDefault.equals(bridgeOff))) {
+                throw new AssertionError("Sweep switches moved Classic");
+            }
+            for (boolean wave : new boolean[] {true, false}) {
+                boolean changed = wave ? supersonic || hybrid : kbf || hybrid;
+                api.OrkEngine.setExperimentalSweepWave(handle, wave);
+                api.OrkEngine.setExperimentalKbfSectionSweep(handle, !wave);
+                calc.setExperimentalSweepWave(wave);
+                calc.setExperimentalKbfSectionSweep(!wave);
+                double on = calc.getAerodynamicForces(config, conditions, warnings).getPressureCD();
+                double clone = calc.newInstance().getAerodynamicForces(config, conditions, warnings).getPressureCD();
+                String bridgeOn = api.OrkEngine.getForceSamples(handle, new double[] {1.95}, 0, 0, 0, 0);
+                if ((changed ? !(on > off) : on != off) || clone != on || changed == bridgeOn.equals(bridgeOff)) {
+                    throw new AssertionError("Sweep flag routing/clone failure in " + model + " (wave=" + wave + ")");
+                }
+            }
+            calc.setExperimentalKbfSectionSweep(false);
+            api.OrkEngine.setExperimentalKbfSectionSweep(handle, false);
+            if (calc.getAerodynamicForces(config, conditions, warnings).getPressureCD() != off
+                    || !bridgeOff.equals(api.OrkEngine.getForceSamples(handle, new double[] {1.95}, 0, 0, 0, 0))) {
+                throw new AssertionError("Sweep switch-off did not restore " + model);
+            }
+        }
     }
 
     // J7-K2: APPEND ONLY. Full-series flight exercises the flag on both branches.

@@ -895,6 +895,21 @@ export class OrkRocket {
     ork.setHybridAero(this.handle, enabled);
   }
 
+  /** Research C1, off by default. Floors the shared base coefficient over Mach 1.3–4 in non-Classic models. */
+  setExperimentalSupersonicBase(enabled: boolean): void {
+    ork.setExperimentalSupersonicBase(this.handle, enabled);
+  }
+
+  /** Research switch for the two-edge multiplier in existing wave-sweep paths. Off by default. */
+  setExperimentalSweepWave(enabled: boolean): void {
+    ork.setExperimentalSweepWave(this.handle, enabled);
+  }
+
+  /** Independent research switch for named-section wave sweep in Kbf. Off by default. */
+  setExperimentalKbfSectionSweep(enabled: boolean): void {
+    ork.setExperimentalKbfSectionSweep(this.handle, enabled);
+  }
+
   /** Experiment band, Mach units. Defaults to 0.8-1.2; requires finite 0 <= low < high. */
   setHybridBand(low: number, high: number): void {
     if (!Number.isFinite(low) || !Number.isFinite(high) || low < 0 || high <= low) {

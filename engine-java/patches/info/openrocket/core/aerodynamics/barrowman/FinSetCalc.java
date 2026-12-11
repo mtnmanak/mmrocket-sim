@@ -37,6 +37,7 @@ public class FinSetCalc extends RocketComponentCalc {
 	protected double span = Double.NaN; // Fin span
 	protected double cosGamma = Double.NaN; // Cosine of midchord sweep angle
 	protected double cosGammaLead = Double.NaN; // Cosine of leading edge sweep angle
+	private double cosGammaTrail = Double.NaN; // Cosine of trailing edge sweep angle
 	protected double rollSum = Double.NaN; // Roll damping sum term
 	
 	protected int interferenceFinCount = -1; // No. of fins in interference
@@ -107,6 +108,17 @@ public class FinSetCalc extends RocketComponentCalc {
 	/** PATCH (feature #1 Phase 1): enable the opt-in supersonic aero model. */
 	public void setSupersonicAero(boolean enabled) {
 		this.supersonicAero = enabled;
+	}
+
+	private boolean experimentalSweepWave = true;
+	private boolean experimentalKbfSectionSweep = true;
+
+	public void setExperimentalSweepWave(boolean enabled) {
+		this.experimentalSweepWave = enabled;
+	}
+
+	public void setExperimentalKbfSectionSweep(boolean enabled) {
+		this.experimentalKbfSectionSweep = enabled;
 	}
 	
 	/**
@@ -526,6 +538,7 @@ public class FinSetCalc extends RocketComponentCalc {
 		macSpan = 0;
 		cosGamma = 0;
 		cosGammaLead = 0;
+		cosGammaTrail = 0;
 		rollSum = 0;
 		double area = 0;
 		double radius = component.getFinFront().y;
@@ -553,6 +566,12 @@ public class FinSetCalc extends RocketComponentCalc {
 				if (hypot != 0) {
 					cosGammaLead += dy / hypot;
 				}
+
+				dx = chordTrail[i] - chordTrail[i - 1];
+				hypot = MathUtil.hypot(dx, dy);
+				if (hypot != 0) {
+					cosGammaTrail += dy / hypot;
+				}
 			}
 		}
 		
@@ -573,6 +592,7 @@ public class FinSetCalc extends RocketComponentCalc {
 		}
 		cosGamma /= (DIVISIONS - 1);
 		cosGammaLead /= (DIVISIONS - 1);
+		cosGammaTrail /= (DIVISIONS - 1);
 	}
 	
 	///////////////  CNa1 calculation  ////////////////
@@ -793,6 +813,67 @@ public class FinSetCalc extends RocketComponentCalc {
 		double beta = MathUtil.safeSqrt(mach * mach - 1);
 		double betaN = MathUtil.safeSqrt(mn * mn - 1);
 		return Math.min(1.0, Math.max(c2, beta * cosGammaLead / betaN));
+	}
+
+	/** Sweep multiplier shared by the named sections and the unnamed airfoil. */
+	protected double thicknessWaveSweepFactor(double mach, double tau, boolean namedSection,
+			double forwardWeight, double forwardFraction, double aftFraction) {
+		double beta;
+		if (namedSection && !supersonicAero) {
+			if (!rogersKbf || !experimentalKbfSectionSweep) {
+				return pow2(cosGammaLead);
+			}
+			beta = Math.sqrt(pow2(Math.max(mach, 1.2)) - 1);
+		} else {
+			if (!experimentalSweepWave) {
+				return sweepWaveFactor(mach);
+			}
+			beta = betaEffThickness(Math.max(mach, WAVE_PEAK_MACH), tau);
+		}
+		return sectionSweepFactor(beta, forwardWeight, forwardFraction, aftFraction);
+	}
+
+	private double sectionSweepFactor(double beta, double forwardWeight, double forwardFraction, double aftFraction) {
+		if (!(span > 0) || !Double.isFinite(span) || !(beta > 0) || !Double.isFinite(beta)) {
+			return 1.0;
+		}
+		double forward = sweepFamily(beta, cosGammaLead, forwardFraction * macLength);
+		if (forwardWeight == 1.0) {
+			return forward;
+		}
+		double aft = sweepFamily(beta, cosGammaTrail, aftFraction * macLength);
+		if (forward == 1.0 && aft == 1.0) {
+			return 1.0;
+		}
+		return forwardWeight * forward + (1 - forwardWeight) * aft;
+	}
+
+	private double sweepFamily(double beta, double cosine, double faceLength) {
+		if (cosine >= 1) {
+			return 1.0;
+		}
+		if (!(cosine >= Double.MIN_NORMAL)) {
+			return 0.0; // Limit of infinite sweep at finite beta.
+		}
+		double tangent = Math.sqrt(1 - pow2(cosine)) / cosine;
+		if (tangent <= beta) {
+			return 1.0;
+		}
+		double chi = beta / tangent;
+		double p = slenderSweepSlope(faceLength / span / tangent);
+		return Math.min(1.0, chi * (p + (1 - p) * pow2(pow2(chi))));
+	}
+
+	private static double slenderSweepSlope(double lambda) {
+		if (!(lambda > 1e-9) || !Double.isFinite(lambda)) {
+			return 0.0;
+		}
+		// p(lambda) = p(1/lambda). Use the reciprocal above one to avoid
+		// cancellation between large logarithmic terms and overflow when squaring.
+		double x = lambda > 1 ? 1 / lambda : lambda;
+		double delta = 1 - x;
+		double middle = delta > 1e-12 ? pow2(delta) * Math.log1p(-x) : 0.0;
+		return (pow2(1 + x) * Math.log1p(x) + middle - 2 * pow2(x) * Math.log(x)) / (Math.PI * x);
 	}
 
 	/** PATCH (feature #1 Phase 6): thickness-wave transonic band edges. */
@@ -1203,7 +1284,8 @@ public class FinSetCalc extends RocketComponentCalc {
 			double wave = thicknessWave(mach, 16.0 / 3.0, tc);
 			// PATCH (feature #1 Phase 5): sweep relief fades out once the LE is
 			// supersonic-normal (see sweepWaveFactor). Flag-on path already.
-			return wave * sweepWaveFactor(mach) * finArea / conditions.getRefArea();
+			return wave * thicknessWaveSweepFactor(mach, tc, false, 0.5, 0.5, 0.5)
+					* finArea / conditions.getRefArea();
 		}
 
 		// Pressure fore-drag
@@ -1274,12 +1356,18 @@ public class FinSetCalc extends RocketComponentCalc {
 		double thicknessFactor; // cd_wave = thicknessFactor * tau^2 / beta
 		double baseFrac = 0;    // blunt-base height as a fraction of thickness
 		double leR = finLeRadius;
+		double forwardWeight = 0.5;
+		double forwardFraction = 0.5;
+		double aftFraction = 0.5;
 
 		switch (airfoilSection) {
 			case "hexagonal": {
 				double f1 = Double.isNaN(a1) ? 1.0 / 3.0 : a1;
 				double f2 = Double.isNaN(a2) ? 1.0 / 3.0 : a2;
 				thicknessFactor = 1 / f1 + 1 / f2;
+				forwardWeight = f2 / (f1 + f2);
+				forwardFraction = f1;
+				aftFraction = f2;
 				break;
 			}
 			case "naca":
@@ -1289,6 +1377,9 @@ public class FinSetCalc extends RocketComponentCalc {
 			case "doublewedge": {
 				double m = Double.isNaN(a1) ? 0.5 : MathUtil.clamp(a1, 0.1, 0.9);
 				thicknessFactor = 1 / (m * (1 - m));
+				forwardWeight = 1 - m;
+				forwardFraction = m;
+				aftFraction = 1 - m;
 				break;
 			}
 			case "biconvex":
@@ -1298,11 +1389,17 @@ public class FinSetCalc extends RocketComponentCalc {
 				double f1 = Double.isNaN(a1) ? 1.0 / 3.0 : a1;
 				thicknessFactor = 1 / f1;
 				baseFrac = 1;
+				forwardWeight = 1;
+				forwardFraction = f1;
+				aftFraction = 0;
 				break;
 			}
 			case "singlewedge":
 				thicknessFactor = 1;
 				baseFrac = 1;
+				forwardWeight = 1;
+				forwardFraction = 1;
+				aftFraction = 0;
 				break;
 			default:
 				throw new UnsupportedOperationException(
@@ -1331,13 +1428,7 @@ public class FinSetCalc extends RocketComponentCalc {
 				wave = wave12 * (mach - 0.9) / 0.3;
 			}
 		}
-		// PATCH (feature #1 Phase 5): LE-sonic fade of the sweep relief. The
-		// section model itself is INPUT-gated, not flag-gated, so this one is
-		// wrapped in supersonicAero deliberately: classic mode is desktop-
-		// OpenRocket parity and this session is not the place to move it. If the
-		// flag boundary is ever ruled the other way (docs handoff 6a step 2),
-		// deleting the ternary is the whole change.
-		wave *= supersonicAero ? sweepWaveFactor(mach) : pow2(cosGammaLead);
+		wave *= thicknessWaveSweepFactor(mach, tau, true, forwardWeight, forwardFraction, aftFraction);
 
 		// Blunt trailing edge: fin base drag on the base frontal height.
 		double base = baseFrac * baseCD * tau;

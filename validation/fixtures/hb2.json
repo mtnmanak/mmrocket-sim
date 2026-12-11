@@ -1,15 +1,121 @@
 {
-  "name": "AGARD/STA HB-2 hypersonic standard model (75 mm, approximated)",
+  "name": "AGARD/STA HB-2 hypersonic standard model (75 mm, AEDC drawing contour)",
   "_notes": [
-    "Geometry from docs/research/validation-anchors-2026-08-03.md section 3.2. d = 75 mm; overall 4.900 d = 0.3675 m; base 1.600 d.",
-    "APPROXIMATIONS (kernel limits, to be revisited when nose bluntness lands): the 0.300 d spherical nose cap + 25 deg cone + 0.700 d fairing arc are modeled as a sharp cone ending at the true shoulder-cylinder tangency (0.818 d); the 4.000 d cylinder-flare fairing arc is split into cylinder to the fairing-flare tangency (3.553 d) + a conical flare to the base.",
-    "No fins - pure body aero (that is the point of this fixture).",
-    "Finish: polished (machined tunnel model).",
-    "DATASET REFERENCE AREA IS THE CYLINDER (d), NOT THE BASE: the kernel references the max diameter (1.6 d), so scored coefficients are multiplied by 2.56 (refAreaScale in anchors.json)."
+    "validation-anchors-2026-08-03.md section 3.2. Cylinder d = 75 mm. Coefficients retain the stock cylinder reference area.",
+    "The half-ellipsoid cap preserves the sphere-cone join station and radius and the vertical tip tangent. Its cap profile and slope at the cone joint differ from the spherical segment.",
+    "Continuous tangent ogive for the circular shoulder. Six conical frusta through circular-arc stations for the convex cylinder-to-flare fairing.",
+    "Tangencies solved from the stated radii, angles, base radius and total length instead of imposing the separately rounded stations.",
+    "DATASET REFERENCE AREA IS THE CYLINDER (d), NOT THE BASE: the kernel references the max diameter (1.6 d), so scored coefficients are multiplied by 2.56 (refAreaScale in anchors.json).",
+    "Replaced 2026-12-11 (Tier 0 row 181, ruled): the drawing contour replaces the earlier approximation (0.300 d cap as a cone, single-frustum fairings). The earlier geometry is this file as it stood before v0.235 (git history)."
   ],
   "components": [
-    { "type": "nosecone", "finish": "polished", "shape": "conical", "length": 0.061350, "aftRadius": 0.0375, "thickness": 0.0015 },
-    { "type": "bodytube", "finish": "polished", "length": 0.205125, "outerRadius": 0.0375, "thickness": 0.0015 },
-    { "type": "transition", "finish": "polished", "shape": "conical", "length": 0.101025, "foreRadius": 0.0375, "aftRadius": 0.060, "thickness": 0.0015 }
+    {
+      "type": "nosecone",
+      "name": "Cap",
+      "finish": "polished",
+      "length": 0.012991089110834,
+      "thickness": 0.0015,
+      "shape": "ellipsoid",
+      "aftRadius": 0.020391925208325
+    },
+    {
+      "type": "transition",
+      "name": "25 deg cone",
+      "finish": "polished",
+      "length": 0.026139895834711,
+      "thickness": 0.0015,
+      "shape": "conical",
+      "foreRadius": 0.020391925208325,
+      "aftRadius": 0.032581158819424
+    },
+    {
+      "type": "transition",
+      "name": "Shoulder fairing",
+      "finish": "polished",
+      "length": 0.022187458741387,
+      "thickness": 0.0015,
+      "shape": "ogive",
+      "foreRadius": 0.032581158819424,
+      "aftRadius": 0.0375,
+      "shapeParameter": 1
+    },
+    {
+      "type": "bodytube",
+      "name": "Cylinder",
+      "finish": "polished",
+      "length": 0.15233111631389,
+      "thickness": 0.0015,
+      "outerRadius": 0.0375
+    },
+    {
+      "type": "transition",
+      "name": "Flare fairing 1",
+      "finish": "polished",
+      "length": 0.0086824088833465,
+      "thickness": 0.0015,
+      "shape": "conical",
+      "foreRadius": 0.0375,
+      "aftRadius": 0.037625666693559
+    },
+    {
+      "type": "transition",
+      "name": "Flare fairing 2",
+      "finish": "polished",
+      "length": 0.0086824088833465,
+      "thickness": 0.0015,
+      "shape": "conical",
+      "foreRadius": 0.037625666693559,
+      "aftRadius": 0.038002983146861
+    },
+    {
+      "type": "transition",
+      "name": "Flare fairing 3",
+      "finish": "polished",
+      "length": 0.0086824088833465,
+      "thickness": 0.0015,
+      "shape": "conical",
+      "foreRadius": 0.038002983146861,
+      "aftRadius": 0.038632902473622
+    },
+    {
+      "type": "transition",
+      "name": "Flare fairing 4",
+      "finish": "polished",
+      "length": 0.0086824088833465,
+      "thickness": 0.0015,
+      "shape": "conical",
+      "foreRadius": 0.038632902473622,
+      "aftRadius": 0.039517026634544
+    },
+    {
+      "type": "transition",
+      "name": "Flare fairing 5",
+      "finish": "polished",
+      "length": 0.0086824088833465,
+      "thickness": 0.0015,
+      "shape": "conical",
+      "foreRadius": 0.039517026634544,
+      "aftRadius": 0.040657627014674
+    },
+    {
+      "type": "transition",
+      "name": "Flare fairing 6",
+      "finish": "polished",
+      "length": 0.0086824088833465,
+      "thickness": 0.0015,
+      "shape": "conical",
+      "foreRadius": 0.040657627014674,
+      "aftRadius": 0.042057674096338
+    },
+    {
+      "type": "transition",
+      "name": "10 deg flare",
+      "finish": "polished",
+      "length": 0.1017559866991,
+      "thickness": 0.0015,
+      "shape": "conical",
+      "foreRadius": 0.042057674096338,
+      "aftRadius": 0.06
+    }
   ]
 }

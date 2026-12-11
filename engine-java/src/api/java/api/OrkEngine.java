@@ -566,6 +566,24 @@ public final class OrkEngine {
         ((RocketCtx) get(rocketHandle)).hybridAero = enabled;
     }
 
+    /** Research C1, off by default and active only in Kbf, Supersonic and Hybrid. */
+    @JSExport
+    public static void setExperimentalSupersonicBase(int rocketHandle, boolean enabled) {
+        ((RocketCtx) get(rocketHandle)).experimentalSupersonicBase = enabled;
+    }
+
+    /** Research switch for the two-edge multiplier in existing wave-sweep paths. */
+    @JSExport
+    public static void setExperimentalSweepWave(int rocketHandle, boolean enabled) {
+        ((RocketCtx) get(rocketHandle)).experimentalSweepWave = enabled;
+    }
+
+    /** Independent research switch for named-section wave sweep in Kbf. */
+    @JSExport
+    public static void setExperimentalKbfSectionSweep(int rocketHandle, boolean enabled) {
+        ((RocketCtx) get(rocketHandle)).experimentalKbfSectionSweep = enabled;
+    }
+
     @JSExport
     public static void setHybridBand(int rocketHandle, double low, double high) {
         if (!Double.isFinite(low) || !Double.isFinite(high) || low < 0 || high <= low) {
@@ -583,10 +601,17 @@ public final class OrkEngine {
     }
 
     private static BarrowmanCalculator aerodynamicCalculator(RocketCtx ctx) {
-        if (ctx.hybridAero) return BarrowmanCalculator.hybrid(ctx.hybridLow, ctx.hybridHigh);
-        BarrowmanCalculator calc = new BarrowmanCalculator();
-        calc.setRogersKbf(ctx.rogersKbf);
-        calc.setSupersonicAero(ctx.supersonicAero);
+        BarrowmanCalculator calc;
+        if (ctx.hybridAero) {
+            calc = BarrowmanCalculator.hybrid(ctx.hybridLow, ctx.hybridHigh);
+        } else {
+            calc = new BarrowmanCalculator();
+            calc.setRogersKbf(ctx.rogersKbf);
+            calc.setSupersonicAero(ctx.supersonicAero);
+        }
+        calc.setExperimentalSupersonicBase(ctx.experimentalSupersonicBase);
+        calc.setExperimentalSweepWave(ctx.experimentalSweepWave);
+        calc.setExperimentalKbfSectionSweep(ctx.experimentalKbfSectionSweep);
         return calc;
     }
 
@@ -1288,6 +1313,10 @@ public final class OrkEngine {
         /** Opt-in supersonic aerodynamics (feature #1 Phase 1). */
         boolean supersonicAero = false;
         boolean hybridAero = false;
+        // v0.235 (Eric, 2026-12-11): on by default, as in BarrowmanCalculator; Classic never reads them.
+        boolean experimentalSupersonicBase = true;
+        boolean experimentalSweepWave = true;
+        boolean experimentalKbfSectionSweep = true;
         double hybridLow = BarrowmanCalculator.M_LOW;
         double hybridHigh = BarrowmanCalculator.M_HIGH;
 

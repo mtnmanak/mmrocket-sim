@@ -41,17 +41,19 @@ const rocket = (fins: Record<string, unknown> | null): RocketTree => ({
   ],
 } as unknown as RocketTree);
 
-function pressure(t: RocketTree, model: Model) {
+// sweep: undefined = the shipped default (two-edge sweep relief on since v0.235), else explicit.
+function pressure(t: RocketTree, model: Model, sweep?: boolean) {
   const r = OrkRocket.buildTree(t);
   r.setRogersModifiedBarrowman(model !== 'ssOnly');
   r.setSupersonicAero(model !== 'kbf');
+  if (sweep !== undefined) { r.setExperimentalSweepWave(sweep); r.setExperimentalKbfSectionSweep(sweep); }
   const s = r.dragSweep({ machMin: 0.5, machMax: 5, machStep: 0.05 });
   return { machs: s.machs, p: s.powerOff.pressure };
 }
 
-function finPressure(fins: Record<string, unknown>, model: Model) {
-  const a = pressure(rocket(fins), model);
-  const b = pressure(rocket(null), model);
+function finPressure(fins: Record<string, unknown>, model: Model, sweep?: boolean) {
+  const a = pressure(rocket(fins), model, sweep);
+  const b = pressure(rocket(null), model, sweep);
   return { machs: a.machs, cd: a.p.map((v, i) => v - b.p[i]!) };
 }
 
@@ -90,23 +92,39 @@ describe('fin thickness wave drag: transonic shape (Phase 6) and LE-sonic sweep 
     }
   }, 30_000);
 
-  it('a swept fin keeps cos^2 relief only while its leading edge is subsonic-normal', () => {
+  it('a swept fin keeps cos^2 relief only while its leading edge is subsonic-normal (pre-v0.235 law, switch off)', () => {
     // tan(Gamma_LE) = 3 (NACA RM A53D02's fins): cos^2 = 0.1, LE sonic from M2.85 to 3.32.
+    // The legacy single-cosine law, reached with the v0.235 two-edge sweep relief
+    // switched off; the default is pinned against it in the next test.
     const sweepLen = 3 * SPAN;
     const cosG = 1 / Math.sqrt(10);
     for (const model of ['kbf', 'ssOnly', 'supersonic'] as const) {
-      const swept = finPressure({ sweep: sweepLen }, model);
+      const swept = finPressure({ sweep: sweepLen }, model, false);
       swept.machs.forEach((m, i) => {
         const want = thicknessWave(m) * sweepWaveFactor(m, cosG) * AREA;
         expect(Math.abs(swept.cd[i]! - want), `${model} swept M${m.toFixed(2)}`).toBeLessThan(1e-12 + 1e-9 * want);
       });
       const at = (m: number) => swept.machs.findIndex((x) => Math.abs(x - m) < 1e-9);
-      const straight = finPressure({ sweep: 0 }, model);
+      const straight = finPressure({ sweep: 0 }, model, false);
       // Fully relieved below the LE-sonic band, no relief at all above it.
       expect(swept.cd[at(2)]! / straight.cd[at(2)]! - 0.1).toBeCloseTo(0, 9);
       expect(swept.cd[at(4)]! / straight.cd[at(4)]! - 1).toBeCloseTo(0, 9);
     }
   }, 30_000);
+
+  it('v0.235 default: two-edge sweep relief is on, leaves an unswept fin alone and changes the swept one', () => {
+    // The exact law is pinned against the Python reference in the JVM golden
+    // (GoldenMain, A53D02 factors at M1.5/1.95/2.5/3.0); this pins the default.
+    const sweepLen = 3 * SPAN;
+    for (const model of ['kbf', 'ssOnly', 'supersonic'] as const) {
+      const def = finPressure({ sweep: sweepLen }, model);
+      expect(def.cd, `${model} default is the switch on`).toEqual(finPressure({ sweep: sweepLen }, model, true).cd);
+      expect(finPressure({ sweep: 0 }, model).cd, `${model} unswept unchanged`).toEqual(finPressure({ sweep: 0 }, model, false).cd);
+      const off = finPressure({ sweep: sweepLen }, model, false);
+      // Mutation: the switch left off by default makes these equal.
+      expect(def.cd.some((v, i) => Math.abs(v - off.cd[i]!) > 1e-6), `${model} swept moves`).toBe(true);
+    }
+  }, 60_000);
 
   it('a NAMED sharp section takes the same shape and sweep fade under the Supersonic model', () => {
     // biconvex: factor 16/3, sharp edges, no base - the sectionPressureCD path, whose wave and

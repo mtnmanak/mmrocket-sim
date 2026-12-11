@@ -23,17 +23,22 @@ const rocket = (finish: string): RocketTree => ({
   ],
 } as unknown as RocketTree);
 
-function sweep(finish: string, supersonic: boolean) {
+// c1: undefined = the shipped default (on since v0.235), else explicit.
+function sweep(finish: string, supersonic: boolean, c1?: boolean) {
   const r = OrkRocket.buildTree(rocket(finish));
   r.setRogersModifiedBarrowman(true);
   r.setSupersonicAero(supersonic);
+  if (c1 !== undefined) r.setExperimentalSupersonicBase(c1);
   return r.dragSweep({ machMin: 0.5, machMax: 10, machStep: 0.25 });
 }
 
 describe('Supersonic model, high-Mach base and friction', () => {
   it('caps base drag at 1.2/M^2 above M1; Kbf with the flag off keeps 0.25/M', () => {
-    const kbf = sweep('normal', false);
-    const ss = sweep('normal', true);
+    // The pre-v0.235 base law, reached with the C1 supersonic base switched off
+    // (DATCOM comparison 2026-12-11; Eric: "ship all three"). The default is
+    // pinned against it in the next test.
+    const kbf = sweep('normal', false, false);
+    const ss = sweep('normal', true, false);
     kbf.machs.forEach((m, i) => {
       // One aft base of the reference diameter: the base CD is the law itself.
       const hoerner = m <= 1 ? 0.12 + 0.13 * m * m : 0.25 / m;
@@ -45,6 +50,23 @@ describe('Supersonic model, high-Mach base and friction', () => {
     const at = (m: number) => ss.machs.findIndex((x) => Math.abs(x - m) < 1e-9);
     expect(ss.powerOff.base[at(4.5)]).toBe(kbf.powerOff.base[at(4.5)]);
     expect(ss.powerOff.base[at(5)]!).toBeLessThan(kbf.powerOff.base[at(5)]!);
+  }, 30_000);
+
+  it('C1 (on by default since v0.235) raises base drag only from M1.3 to M4.0, never lowers it', () => {
+    for (const supersonic of [false, true]) {
+      const def = sweep('normal', supersonic);
+      const on = sweep('normal', supersonic, true);
+      const off = sweep('normal', supersonic, false);
+      expect(def.powerOff.base, 'default is C1 on').toEqual(on.powerOff.base);
+      let raised = 0;
+      def.machs.forEach((m, i) => {
+        const d = def.powerOff.base[i]!, o = off.powerOff.base[i]!;
+        if (m < 1.3 - 1e-9 || m > 4.0 + 1e-9) expect(d, `outside the band M${m}`).toBe(o);
+        else { expect(d, `never lower M${m}`).toBeGreaterThanOrEqual(o); if (d > o) raised++; }
+      });
+      // Mutation: C1 left off by default makes every in-band row equal.
+      expect(raised, supersonic ? 'supersonic' : 'kbf').toBeGreaterThan(3);
+    }
   }, 30_000);
 
   it('fades turbulent skin friction to Van Driest II over M3.5-4.5; Kbf with the flag off keeps the 0.58 power law', () => {

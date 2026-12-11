@@ -55,9 +55,10 @@ public class SymmetricComponentCalc extends RocketComponentCalc {
 	 * opt-in supersonic aerodynamics. When enabled, a NOSE component's CNa
 	 * grows with Mach above M1 instead of staying frozen at the slender-body
 	 * value: CNa(M) = CNa_slender * (1 + g*(min(M,5)-1)), with g per nose
-	 * shape (0.10 conical, 0.07 ogive-class). The slopes are bracketed by
-	 * exact Taylor-Maccoll cone / ogive theory (Sims NASA SP-3004 class
-	 * values reach ~1.2-1.4x slender by M4-5) and calibrated against the
+	 * shape (0.10 conical, 0.07 ogive-class). The slopes are an empirical
+	 * fit, NOT bracketed by theory: tangent-cone theory gives only about
+	 * 1.01-1.03x slender and X-653's bare cone measures 0.86x (DATCOM
+	 * comparison 2026-12-11, SUP-2, parked as research). Calibrated against the
 	 * ARCAS (TN D-4013/D-4014) and Basic Finner (DREV-TM-9703) CP/CNa
 	 * anchors — see docs/research/validation-anchors-2026-08-03.md and
 	 * validation/score.mjs. Transitions/boattails keep slender values (their
