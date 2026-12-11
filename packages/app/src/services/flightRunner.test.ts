@@ -595,11 +595,13 @@ describe('flight runner — a stored run re-flies at the delay it flew (real ker
 
   it('converges at the rounded in-range Auto delay on an AeroTech adjustable reload', async () => {
     const [mount, f39] = motors(true).assigned[0]!;
-    const row = { ...labelMotor(f39.spec.designation, 'AeroTech', 'adjustable-kernel-fixture'),
-      type: 'reload', delays: '4,7,10', delayAdjustable: false };
-    const adjustable = mountMotorFromDb(row, f39.spec, f39.spec.ejectionDelay, f39.ignition, { autoDelay: true });
+    const row = { ...labelMotor('H128W', 'AeroTech', 'adjustable-kernel-fixture'),
+      type: 'reload' as const, delays: '4,7,10', delayAdjustable: false };
+    const adjustable = mountMotorFromDb(row, { ...f39.spec, designation: row.designation }, f39.spec.ejectionDelay,
+      f39.ignition, { autoDelay: true });
     const run = await flyLaunch(rocket, { ...motors(true), assigned: [[mount, adjustable]] });
     const evidence = run.delayResolution.mounts[0]!;
+    expect(evidence.constraint).toEqual({ kind: 'adjustable', shippedDelay: 14, minimumDelay: 4 });
     expect(evidence.rawOptimum!).toBeGreaterThan(4);
     expect(evidence.rawOptimum!).toBeLessThan(10);
     expect(Number.isInteger(evidence.rawOptimum)).toBe(false);

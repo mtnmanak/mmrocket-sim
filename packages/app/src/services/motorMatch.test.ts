@@ -1,8 +1,15 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { MotorSpec } from '@online-openrocket/engine';
-import { findDbMotor, getCatalogue, matchDbMotor, MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, type MotorDbEntry } from './motorDb.js';
+import { findDbMotor, namedDelayChoices, getCatalogue, matchDbMotor, MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, type MotorDbEntry } from './motorDb.js';
+import { delayOptions, delayPolicy } from './motorDelayPolicy.js';
 import { MOTOR_MATCH_POLICY as P } from './motorMatchPolicy.js';
-import type { OrkMotorRef } from './orkFile.js';
+import { importOrk, type OrkMotorRef } from './orkFile.js';
+import { importRkt } from './rocksimFile.js';
+import { parseCdx1Engine } from './rasaeroFile.js';
+import { AEROTECH_PURCHASE_NAME_MODELS } from '../../scripts/aerotech-delay-policy.mjs';
+import { setXmlParser, currentXmlParser } from './xmlParse.js';
+import { jsXmlParser } from './xmlParseJs.js';
+import { labelMotor } from './motorLabels.testSupport.js';
 import {
   baseDesignation, stripDelay, loadCatalogueMotor, matchImportedMotor, mountMotorFromDb, refToExportMotor,
   withMountCount, resolveDbRow,
@@ -30,6 +37,52 @@ const dbEntry = (over: Partial<MotorDbEntry> = {}): MotorDbEntry => ({
   avgThrustN: 4.7, maxThrustN: 14.1, totImpulseNs: 8.82, burnTimeS: 1.86,
   totalWeightG: 25.5, propWeightG: 12.5, delays: '3,5,7', availability: 'regular',
   ...over,
+});
+
+it('matches a RASAero purchase name to the LMS kit and keeps its 4 s delay', () => {
+  const kit = { ...labelMotor('G77R/L', 'AeroTech'), commonName: 'G77', length: 124, diameter: 29, propInfo: 'Redline' };
+  const rms = { ...labelMotor('G77R', 'AeroTech'), commonName: 'G77', length: 150, diameter: 29, propInfo: 'Redline',
+    type: 'reload' as const, delays: '4,6,8,10' };
+  const catalogue = [rms, kit];
+  const parsed = parseCdx1Engine('G77-4R/L  (AT)', catalogue)!;
+  expect(parsed).toEqual({ designation: 'G77R/L', manufacturer: 'AT', delay: 4, explicitDelay: 4 });
+  expect(resolveDbRow(ref({ ...parsed, diameter: 0, length: 0 }), { catalogue }).dbMatch).toBe(kit);
+});
+
+it('round-trips the shipped catalogue purchase spellings through name-based imports', () => {
+  const previous = currentXmlParser();
+  setXmlParser(jsXmlParser);
+  onTestFinished(() => setXmlParser(previous));
+  const rows = MOTOR_DB.filter(m => m.manufacturerAbbrev === 'AeroTech' && AEROTECH_PURCHASE_NAME_MODELS.has(m.designation));
+  const entries = rows.flatMap(row => namedDelayChoices(row, MOTOR_DB).map(choice => ({ row, ...choice })));
+  expect(entries.length).toBeGreaterThanOrEqual(20);
+  for (const { row, delay, label } of entries) {
+    const cdx = parseCdx1Engine(`${label}  (AT)`)!;
+    expect(cdx.delay, label).toBe(delay);
+    expect(findDbMotor(cdx.designation, undefined, MOTOR_DB, cdx.manufacturer)?.designation, label).toBe(row.designation);
+    const ork = importOrk(`<openrocket version="1.10"><rocket><subcomponents><stage><subcomponents>
+      <bodytube><motormount><motor configid="one"><manufacturer>AeroTech</manufacturer><designation>${label}</designation>
+      <diameter>${row.diameter / 1000}</diameter><length>${row.length / 1000}</length><delay>${delay}</delay></motor>
+      </motormount></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`);
+    const orkRef = Object.values(ork.motors)[0]!;
+    expect(orkRef.delay, label).toBe(delay);
+    expect(resolveDbRow(orkRef, { catalogue: MOTOR_DB }).dbMatch?.designation, label).toBe(row.designation);
+    const rkt = importRkt(`<RockSimDocument><DesignInformation><RocketDesign><StageCount>1</StageCount>
+      <Stage3Parts><BodyTube><OD>${row.diameter + 2}</OD><ID>${row.diameter}</ID><Len>${row.length}</Len>
+      <IsMotorMount>1</IsMotorMount><SerialNo>7</SerialNo></BodyTube></Stage3Parts>
+      <SimulationResultsList><SimulationResults><Stage3Engines><EngineSet><EngineCode>${label}</EngineCode>
+      <EngineMfg>AeroTech</EngineMfg><MountSerialNo>7</MountSerialNo><EjectionDelay>${delay === Infinity ? -2 : delay}</EjectionDelay>
+      </EngineSet></Stage3Engines></SimulationResults></SimulationResultsList></RocketDesign></DesignInformation></RockSimDocument>`);
+    const rktRef = Object.values(rkt.motors)[0]!;
+    expect(rktRef.delay, label).toBe(delay);
+    expect(resolveDbRow(rktRef, { catalogue: MOTOR_DB }).dbMatch?.designation, label).toBe(row.designation);
+    // A RASP header's designation is one token. Use the raw catalogue identity
+    // when the UI adds a separate disambiguation qualifier to the maker name.
+    const engName = /\s/.test(label) ? row.designation : label;
+    const [eng] = parseEng(`${engName} ${row.diameter} ${row.length} ${delay === Infinity ? 'P' : delay} 0.01 0.03 AeroTech\n0 0\n0.2 20\n1 0`);
+    expect(findDbMotor(eng!.designation, eng!.diameter, MOTOR_DB, eng!.realManufacturer)?.designation, label).toBe(row.designation);
+    expect(delayOptions(eng!), label).toEqual([delay]);
+  }
 });
 
 it.each(['K700', 'K700-P', 'K700-10', 'K700P', 'K700-P-14', 'K700-14P'])('discloses both AMW K700 propellants while keeping the existing %s pick', async designation => {
@@ -63,7 +116,8 @@ it.each([
   ['5', '10', false, 5, 5, false],
 ] as const)('S7a-b2 resolves RockSim every-delay against a refreshed row (%j to %j, every %s)',
   async (before, after, every, parsedDelay, expected, auto) => {
-    const row = MOTOR_DB.find(m => /^[A-Z]\d+$/.test(m.designation))!;
+    const row = MOTOR_DB.find(m => m.type === 'SU' && /^[A-Z]\d+$/.test(m.designation)
+      && delayPolicy(m).kind === 'unknown')!;
     const install = (delays: string) => setCatalogueOverlay({
       baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length,
       added: [], changed: [{ motorId: row.motorId, before: row, after: { ...row, delays }, fields: ['delays'] }],
@@ -1249,7 +1303,7 @@ it('loads designation labels and import notes without stacking catalogue delays'
   expect(result.motor?.spec).toEqual(spec(db.designation, 12));
 });
 
-it.each([['F67C', 'F67-9C'], ['F67W', 'F67W-9']] as const)('the shared mount constructor names %s and unnamed configurations', (designation, label) => {
+it.each([['F67C', 'F67-9C'], ['F67W', 'F67-9W']] as const)('the shared mount constructor names %s and unnamed configurations', (designation, label) => {
   const db = dbEntry({ designation, commonName: 'F67', manufacturerAbbrev: 'AeroTech' });
   const mm = mountMotorFromDb(db, spec(designation, 9), 9, { event: 'automatic', delay: 0 });
   expect(mm.label).toBe(label);

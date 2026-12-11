@@ -10,8 +10,9 @@ import { App } from './App.js';
 import * as mountAngle from './tree/mountAngle.js';
 import { testMotor, testResolution } from './services/autoDelay.testSupport.js';
 import { delayMountsOf } from './services/autoDelaySolver.js';
-import { catalogueSuffixPair } from './services/motorLabels.testSupport.js';
+import { catalogueSuffixPair, labelMotor } from './services/motorLabels.testSupport.js';
 import { DEFAULT_CONDITIONS, hasLaunchGuides, rodLengthHelp } from './components/LaunchPanel.js';
+import { FixedMotorDelayPicker } from './components/FixedMotorDelayPicker.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
 import { INITIAL_UNITS, noticeQuantity } from './prefs/units.js';
 import { findAllowance, solePinnedStage } from './services/buildAllowance.js';
@@ -246,12 +247,12 @@ async function waitFor(pred: () => boolean, what: string, timeoutMs = 8000): Pro
   }
 }
 
-async function mountApp(): Promise<HTMLElement> {
+async function mountApp(content = <App />): Promise<HTMLElement> {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
   mounted.push({ root, host });
-  await act(async () => { root.render(<PrefsProvider><App /></PrefsProvider>); });
+  await act(async () => { root.render(<PrefsProvider>{content}</PrefsProvider>); });
   return host;
 }
 
@@ -1533,6 +1534,112 @@ describe('the delay writers on a motor card', () => {
  * heading, its ✕ and its Max motor length box already said "Motor mount".
  */
 describe('the delay boxes on a motor card', () => {
+  it.each([true, false])('shows a checked factory-plugged motor safely with legacy Auto=%s', async autoDelay => {
+    const tree = defaultTree();
+    const id = motorMounts(tree)[0]!.id!;
+    const { spec, ignition } = testMotor(true, 8);
+    const row = { ...labelMotor('E6', 'AeroTech', 'plugged-card-fixture'), delays: '4,6,8,P' };
+    const motor = motorMatch.mountMotorFromDb(row, { ...spec, designation: row.designation }, 8, ignition,
+      { autoDelay, availableDelays: [4, 6, 8] });
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [id]: motor },
+      launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now() }));
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    const card = host.querySelector<HTMLElement>(`#cfg-mount-${id}`)!;
+    const picker = card.querySelector<HTMLSelectElement>(`select#ejection-delay-${id}`)!;
+    expect(Array.from(picker.options, option => option.value)).toEqual(autoDelay ? ['Infinity'] : ['Infinity', 'custom']);
+    expect(picker.value).toBe(autoDelay ? 'Infinity' : 'custom');
+    if (!autoDelay) expect(picker.selectedOptions[0]).toMatchObject({ text: 'Custom (simulation), 8 s', disabled: true });
+    expect(card.querySelector(`input#ejection-delay-${id}, input[aria-label^="Custom delay (s)"]`)).toBeNull();
+    const plugged = [...card.querySelectorAll('label')].find(label => label.textContent?.trim() === 'plugged')!;
+    expect(plugged.querySelector('input')).toMatchObject({ checked: autoDelay, disabled: autoDelay });
+  });
+
+  it('labels a non-finite factory-plugged delay as Unknown delay', async () => {
+    const host = await mountApp(<FixedMotorDelayPicker id="bad-delay" name="Motor mount" delay={NaN} autoDelay={false}
+      choices={[{ delay: Infinity, label: 'E6-RCT' }]} allowCustom={false} onDelay={vi.fn()} />);
+    expect(host.querySelector('select')?.selectedOptions[0]).toMatchObject({ text: 'Unknown delay', disabled: true });
+    expect(host.querySelector('input')).toBeNull();
+  });
+
+  it('lets a G80T Custom edit continue past a named delay and shows plugged without an editor', async () => {
+    const tree = defaultTree();
+    const id = motorMounts(tree)[0]!.id!;
+    const { spec, ignition } = testMotor(true, 14);
+    const row = { ...labelMotor('G80T', 'AeroTech', 'g80t-card-fixture'), delays: '6,7,8,9,10,11,12,13,14' };
+    const motor = motorMatch.mountMotorFromDb(row, { ...spec, designation: row.designation }, 14, ignition, { autoDelay: true });
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [id]: motor },
+      launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now() }));
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    const card = host.querySelector<HTMLElement>(`#cfg-mount-${id}`)!;
+    const picker = card.querySelector<HTMLSelectElement>(`select#ejection-delay-${id}`)!;
+    const editor = () => card.querySelector<HTMLInputElement>('input[aria-label^="Custom delay (s)"]');
+    await act(async () => { picker.value = 'custom'; picker.dispatchEvent(new Event('change', { bubbles: true })); });
+    const field = editor()!;
+    await act(async () => { field.focus(); });
+    for (const prefix of ['9', '9.', '9.5']) {
+      await type(field, prefix);
+      expect(editor()).toBe(field);
+      expect(field.value).toBe(prefix);
+    }
+    await act(async () => { field.blur(); });
+    expect(picker.value).toBe('custom');
+    expect(editor()?.value).toBe('9.5');
+    window.dispatchEvent(new Event('pagehide'));
+    expect(peekSession()!.mountMotors![id]!.spec.ejectionDelay).toBe(9.5);
+
+    const plugged = [...card.querySelectorAll('label')].find(label => label.textContent?.trim() === 'plugged')!
+      .querySelector<HTMLInputElement>('input')!;
+    await act(async () => { plugged.click(); });
+    expect(plugged.checked).toBe(true);
+    expect(picker.selectedOptions[0]?.text).toBe('Plugged — no ejection charge');
+    expect(editor()).toBeNull();
+  });
+
+  it('shows only the documented J615ST-20A steps as prescribed on the mount', async () => {
+    const tree = defaultTree();
+    const id = motorMounts(tree)[0]!.id!;
+    const { spec, ignition } = testMotor(false, 13);
+    const row = { ...labelMotor('J615ST-20A', 'AeroTech', 'stepped-card-fixture'), type: 'reload', delays: '4,8,12,20' };
+    const motor = motorMatch.mountMotorFromDb(row, { ...spec, designation: row.designation }, 13, ignition);
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [id]: motor },
+      launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now() }));
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    const card = host.querySelector<HTMLElement>(`#cfg-mount-${id}`)!;
+    const field = card.querySelector<HTMLInputElement>(`input#ejection-delay-${id}`)!;
+    const hints = () => [...card.querySelectorAll('.field-hint')].map(hint => hint.textContent);
+    expect(card.querySelector(`label[for="ejection-delay-${id}"]`)?.textContent).toContain('prescribed: 12, 14, 16, 18, 20');
+    expect(hints()).toEqual(expect.arrayContaining(['Allowed delays: 12, 14, 16, 18, 20 s', 'Custom (simulation)']));
+    expect(card.querySelector('input[aria-label="Weighed pad mass with this motor (J615ST)"]')).not.toBeNull();
+    await type(field, '14');
+    expect(hints()).not.toContain('Custom (simulation)');
+  });
+
+  it('labels restored and newly typed out-of-range delays on the mount card', async () => {
+    const tree = defaultTree();
+    const id = motorMounts(tree)[0]!.id!;
+    const { spec, ignition } = testMotor(false, 3);
+    const row = { ...labelMotor('H128W', 'AeroTech', 'adjustable-card-fixture'), type: 'reload' as const, delays: '4,6,8,10' };
+    const motor = motorMatch.mountMotorFromDb(row, { ...spec, designation: row.designation, diameter: 0.018 }, 3, ignition);
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [id]: motor },
+      launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now() }));
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    const card = host.querySelector<HTMLElement>(`#cfg-mount-${id}`)!;
+    const field = card.querySelector<HTMLInputElement>(`#ejection-delay-${id}`)!;
+    const hint = () => [...card.querySelectorAll('.field-hint')].map(n => n.textContent);
+    expect(field.value).toBe('3');
+    expect(hint()).toContain('Custom (simulation)');
+    expect(card.querySelector('input[aria-label="Weighed pad mass with this motor (H128W)"]')).not.toBeNull();
+    await type(field, '8');
+    expect(hint()).not.toContain('Custom (simulation)');
+    await type(field, '15');
+    expect(field.value).toBe('15');
+    expect(hint()).toContain('Custom (simulation)');
+  });
+
   /** A two-stage design, so the ignition box shows, whose mount has lost `drop`. */
   const bareMount = (...drop: ('name' | 'id')[]) => (t: RocketTree): RocketTree => {
     const staged = structuredClone(addStage(t).tree);

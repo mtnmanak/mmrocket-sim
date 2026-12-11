@@ -94,6 +94,7 @@ export interface DesignFileOptions {
   horizontalDistanceUnit?: string;
   catalogue?: MotorDbEntry[];
   rktPodAngleFrame?: RktPodAngleFrame | (() => RktPodAngleFrame);
+  /** Preserve /describe's established import matching and delay semantics. */
   legacyRktDefaults?: boolean;
   aeroChoice?: AeroChoice;
   /** The curve load the flight's motor match uses, for a .CDX1's stated weight. */
@@ -209,9 +210,12 @@ async function readDesignFile(data: Uint8Array, format: DesignFormat, opts: Desi
         ...(opts.distanceUnit !== undefined ? { distanceUnit: opts.distanceUnit } : {}) }), sourceFormat: 'rkt' };
     case 'cdx1':
       return { ...await importCdx1Flown(data, { units: opts.units, maxInflatedBytes: opts.maxInflatedBytes, catalogue: opts.catalogue, aeroChoice: opts.aeroChoice,
+        legacyRktDefaults: opts.legacyRktDefaults,
         ...(opts.distanceUnit !== undefined ? { distanceUnit: opts.distanceUnit } : {}),
         ...(opts.flownSpec ? { flownSpec: opts.flownSpec } : {}) }), sourceFormat: 'cdx1' };
     case 'ork':
+      // The parser keeps the file's motor references. The headless plan
+      // applies /describe compatibility when it resolves them.
       return { ...importOrk(data, { units: opts.units, maxInflatedBytes: opts.maxInflatedBytes, presets: opts.presets,
         ...(opts.horizontalDistanceUnit !== undefined ? { horizontalDistanceUnit: opts.horizontalDistanceUnit } : {}),
         ...(opts.distanceUnit !== undefined ? { distanceUnit: opts.distanceUnit } : {}) }), sourceFormat: 'ork' };

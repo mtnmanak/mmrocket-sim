@@ -157,13 +157,12 @@ export async function simulateFile(
 export async function planHeadlessImport(
   imported: ImportedDesign,
   opts: Pick<SimulateFileOptions, 'signal' | 'match' | 'network' | 'units' | 'launch' | 'mountName' | 'boundNumberedMountName' | 'minTimeStepS'>
-    & { hostSetsMaxFlightTime?: boolean } = {},
+    & { hostSetsMaxFlightTime?: boolean; legacyRktDefaults?: boolean } = {},
 ): Promise<ImportPlan> {
-  const { signal } = opts;
+  const { signal, legacyRktDefaults } = opts;
   // 'allow' is the app's own curve path with the caller's signal on the
   // download (fetchMotorSpec's third argument); nothing else about it changes.
   // Browser-local EX entries are not shipped inputs (audit 2026-10-11, S7a-6).
-  const legacyRktDefaults = imported.rktStaging?.legacyDefaults;
   const match = opts.match ?? (opts.network === 'allow'
     ? (ref: OrkMotorRef) => matchImportedMotor(ref, {
       units: opts.units, legacyRktDefaults,
@@ -179,7 +178,7 @@ export async function planHeadlessImport(
   const resolved = await resolveImportMotors(imported, (ref) => {
     refuseIfAborted(signal);
     return match(ref);
-  });
+  }, undefined, { legacyRktDefaults });
   // What goes on screen, decided as App decides it: the file's conditions
   // merged onto the panel's, the configuration to open, the import note.
   return planImport(imported, resolved, {

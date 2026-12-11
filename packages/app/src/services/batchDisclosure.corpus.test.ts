@@ -9,7 +9,8 @@ import { importOrk } from './orkFile.js';
 import { importRkt } from './rocksimFile.js';
 import { importCdx1 } from './rasaeroFile.js';
 import { matchImportedMotor } from './motorMatch.js';
-import { MOTOR_DB, fitsMount, isAvailable } from './motorDb.js';
+import { MOTOR_DB, fitsMount, isAvailable, type MotorDbEntry } from './motorDb.js';
+import { delayPolicy } from './motorDelayPolicy.js';
 import { provisionalDelay, runBatchSweep } from './batchSweep.js';
 import { applyStageNozzles, clearStageNozzles, engineTree, hasParallelStage, motorMounts, mountMotorCount, mountName, stageIdByNode, stages } from '../tree/treeModel.js';
 import { mountBore } from '../tree/scaleRocket.js';
@@ -18,7 +19,7 @@ import { runConfigurationLabel } from './runConfiguration.js';
 import { runsToCsv, runsToTable } from './simStore.js';
 import { batchMatchingMounts, batchMountDisclosure, batchTargetsDefault } from './batchMountDisclosure.js';
 import { batchRingSplits } from './batchRing.js';
-import { fetchMotorSpec } from './thrustcurve.js';
+import { bundleHasCurve, fetchMotorSpec } from './thrustcurve.js';
 import { simulateDesign } from './simulateDesign.js';
 import type { FlightTree, MountMotor } from '../model/design.js';
 import { batchTargetIgnition } from './batchSweep.js';
@@ -37,8 +38,15 @@ function ownedDesign(root: string | null, name = '8 in Goblin 4 x 75mm v2.ork'):
   return undefined;
 }
 const file = corpus ? ownedDesign(corpus) : undefined;
+const goblinRkt = corpus ? ownedDesign(corpus, '8 in Goblin 4 x 75mm v2.rkt') : undefined;
+async function bundledMotor(designation: string): Promise<MotorDbEntry | undefined> {
+  const row = MOTOR_DB.find(m => m.designation === designation && m.manufacturerAbbrev === 'AeroTech');
+  return row && await bundleHasCurve(row.motorId) ? row : undefined;
+}
+const [m1780, k1499, k828] = file || goblinRkt
+  ? await Promise.all(['M1780NT', 'K1499N', 'K828FJ'].map(bundledMotor)) : [];
 
-it.skipIf(!file)('discloses the owner’s four separate mounts on two real batch candidates', async () => {
+it.skipIf(!file || !m1780 || !k1499)('discloses the owner’s four separate mounts on two real batch candidates', async () => {
   const loaded = importOrk(new Uint8Array(readFileSync(file!)));
   const tree = loaded.tree;
   const resolved = await Promise.all(Object.entries(loaded.motors).map(async ([id, ref]) => {
@@ -52,7 +60,7 @@ it.skipIf(!file)('discloses the owner’s four separate mounts on two real batch
     motorCount: mountMotorCount(tree, m.id!), maxMotorLengthM: null }));
   const target = mounts.find(m => /MMT 1$/.test(m.label))!;
   expect(target).toBeDefined();
-  const candidate = MOTOR_DB.find(m => m.designation === 'M1780NT')!;
+  const candidate = m1780!;
   const baseline = MOTOR_DB.find(m => m.motorId === assignedMountMotors[target.id]!.meta.motorId)!;
   expect(candidate).toBeDefined(); expect(baseline).toBeDefined();
   const out = await runBatchSweep({ tree, info: OrkRocket.buildTree(engineTree(tree)).staticInfo(), mounts, target,
@@ -72,9 +80,9 @@ it.skipIf(!file)('discloses the owner’s four separate mounts on two real batch
     expect(row.error).toBeUndefined();
     const run = row.run!;
     const text = runConfigurationLabel(run);
-    expect(text).toBe(row.entry.motorId === baseline.motorId
-      ? `Batch · K1499N in ${target.label}, ${others.map(m => m.label).join(', ')}`
-      : `Batch · M1780NT in ${target.label}; K1499N in ${others.map(m => m.label).join(', ')}`);
+    // Tier 0 row 182 gives the newly flown plugged candidate its purchase name.
+    const candidateName = delayPolicy(row.entry).pluggedName ?? row.entry.designation;
+    expect(text).toBe(`Batch \u00b7 ${candidateName} in ${target.label}; ${baseline.designation} in ${others.map(m => m.label).join(', ')}`);
     const expectedTail = [target.label, `${baseline.designation} in ${others.map(m => m.label).join(', ')}`];
     const table = runsToTable([run]);
     expect(['Batch candidate mount', 'Batch other mounts'].map(header => table.rows[0]?.[table.headers.indexOf(header)]))
@@ -140,8 +148,8 @@ it.skipIf(!corpus || !existsSync(corpus))('124/125 measures target-set eligibili
     newlyAvailableMixedRings: affected.filter(f => f.mixedRing).length }));
 }, 120_000);
 
-for (const [format, designFile] of [['ork', file], ['rkt', ownedDesign(corpus, '8 in Goblin 4 x 75mm v2.rkt')]] as const) {
-it.skipIf(!designFile)(`124/125 owner Goblin ${format} all-mount batch matches ordinary Launch; off preserves the one-mount loadout`, async () => {
+for (const [format, designFile] of [['ork', file], ['rkt', goblinRkt]] as const) {
+it.skipIf(!designFile || !m1780 || !k1499)(`124/125 owner Goblin ${format} all-mount batch matches ordinary Launch; off preserves the one-mount loadout`, async () => {
   const bytes = new Uint8Array(readFileSync(designFile!));
   const loaded = format === 'ork' ? importOrk(bytes) : importRkt(bytes);
   const tree = loaded.tree;
@@ -168,7 +176,7 @@ it.skipIf(!designFile)(`124/125 owner Goblin ${format} all-mount batch matches o
   expect(batchMountDisclosure(tree, mounts, target, assignedMotors, assignedMountMotors, assignedMotorIds, assignedIgnitions)
     .matchingLabel).toContain('Use all 4 matching mounts');
   expect(batchRingSplits(tree, matching).halves?.mountGroups?.every(g => g.length === 2)).toBe(true);
-  const candidate = MOTOR_DB.find(m => m.designation === 'M1780NT')!;
+  const candidate = m1780!;
   const baseline = MOTOR_DB.find(m => m.motorId === assignedMotorIds[target.id])!;
   const base = { tree, info: OrkRocket.buildTree(engineTree(tree)).staticInfo(), mounts, target,
     candidates: [candidate, baseline], splits: [], assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions,
@@ -203,15 +211,14 @@ it.skipIf(!designFile)(`124/125 owner Goblin ${format} all-mount batch matches o
 }, 120_000);
 }
 
-it.skipIf(!file)('Round 2 owner empty targets match ordinary Launch with configuration or own ignition', async () => {
+it.skipIf(!file || !m1780 || !k1499 || !k828)('Round 2 owner empty targets match ordinary Launch with configuration or own ignition', async () => {
   const loaded = importOrk(new Uint8Array(readFileSync(file!)));
   const config = loaded.configs.find(c => c.id === 'rocksim-sim-3')!;
   expect(config).toBeDefined();
   const mounts = motorMounts(loaded.tree).map(m => ({ id: m.id!, label: mountName(m), diameterMm: mountBore(m) * 1000,
     motorCount: mountMotorCount(loaded.tree, m.id!), maxMotorLengthM: null }));
   const target = mounts.find(m => /MMT 1$/.test(m.label))!;
-  const candidateIds = ['M1780NT', 'K1499N'];
-  const candidates = candidateIds.map(name => MOTOR_DB.find(m => m.designation === name)!);
+  const candidates = [m1780!, k1499!];
   const sourceMotors = Object.fromEntries(await Promise.all(Object.entries(config.motors).map(async ([id, ref]) => {
     const matched = await matchImportedMotor(ref);
     expect(matched.motor, matched.note).toBeDefined();
@@ -253,7 +260,7 @@ it.skipIf(!file)('Round 2 owner empty targets match ordinary Launch with configu
   }
 }, 120000);
 
-it.skipIf(!file).each([0, 0.09])('Round 3 owner mixed configuration matches Launch at stage exit %s m', async exit => {
+it.skipIf(!file || !k1499 || !k828).each([0, 0.09])('Round 3 owner mixed configuration matches Launch at stage exit %s m', async exit => {
   const loaded = importOrk(new Uint8Array(readFileSync(file!)));
   const config = loaded.configs.find(c => c.id === 'rocksim-sim-3')!;
   const resolved = Object.fromEntries(await Promise.all(Object.entries(config.motors).map(async ([id, ref]) => {
@@ -280,8 +287,10 @@ it.skipIf(!file).each([0, 0.09])('Round 3 owner mixed configuration matches Laun
     assignedMotorIds: motorIds, assignedIgnitions: Object.fromEntries(Object.entries(motors).map(([id, mm]) => [id, mm.ignition])),
     autoDelay: false, model: 'auto', launch: DEFAULT_CONDITIONS, rocketName: loaded.name,
   }, { signal: new AbortController().signal }, { yieldToUi: async () => {} });
-  const row = out.rows.find(r => r.combo && r.run?.batchMounts?.every(m => m.role !== 'candidate'
-    || m.motor === resolved[m.mountId]?.spec.designation))!;
+  // Tier 0 row 182 names each of these plugged candidates by its purchase name.
+  const expectedNames = new Map(candidates.map(m => [m.motorId, delayPolicy(m).pluggedName ?? m.designation]));
+  const row = out.rows.find(r => r.combo && r.run?.batchMounts?.length === mounts.length
+    && r.run.batchMounts.every(m => m.role === 'candidate' && m.motor === expectedNames.get(motorIds[m.mountId]!)))!;
   expect(row, JSON.stringify(out.rows.map(r => ({ error: r.error, mounts: r.run?.batchMounts })))).toBeDefined();
   console.log('Round 3 owner mixed row SI:', { typedExitM: exit, flownExitM: row.exitM, launchMassKg: row.run!.launchMass, apogeeM: row.run!.maxAltitude });
   expect(row.exitM).toBe(exit);

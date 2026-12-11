@@ -10,7 +10,10 @@ import { decodeShareFragment, MAX_INFLATED_BYTES, SHARE_TOO_LARGE_ERROR_NAME } f
 import { KERNEL_HANDLES } from '../../app/src/services/buildDesign.js';
 import { motorFreeOrk, motorFreeProjection } from '../../app/src/services/describeFile.js';
 import { motorLinkParams } from '../../app/src/services/motorLink.js';
-import { exportOrk } from '../../app/src/services/orkFile.js';
+import { exportOrk, importOrk } from '../../app/src/services/orkFile.js';
+import { MOTOR_DB, type MotorDbEntry } from '../../app/src/services/motorDb.js';
+import { delayOptions } from '../../app/src/services/motorDelayPolicy.js';
+import { bundleHasCurve, bundledOnlyFetchSpec } from '../../app/src/services/thrustcurve.js';
 import { withKernel } from '../../app/src/services/simulateDesign.js';
 import { openHeadlessDesign, planHeadlessImport } from '../../app/src/services/simulateFile.js';
 import { engineTree } from '../../app/src/tree/treeModel.js';
@@ -139,6 +142,165 @@ it('OWNER-3 matches the kernel aft station through the authenticated /describe h
   expect(response.status, await response.clone().text()).toBe(200);
   await expectSingleMount(await response.json() as Described, body, 0);
 });
+
+function longestListed(designation: string) {
+  const row = MOTOR_DB.find(motor => motor.manufacturerAbbrev === 'AeroTech' && motor.designation === designation);
+  return row && delayOptions(row).filter(Number.isFinite).at(-1);
+}
+
+for (const [sustainer, booster] of [['E18W', 'E6'], ['H128W', 'E6'], ['E18W', 'F62-10FJ']] as const) {
+  const upperDelay = longestListed(sustainer);
+  const purchaseAlias = booster === 'F62-10FJ';
+  const lowerDelay = longestListed(purchaseAlias ? 'F62FJ' : booster);
+  it.skipIf(upperDelay === undefined || lowerDelay === undefined)(`preserves legacy /describe every-delay staging with ${sustainer} and ${booster}`, async () => {
+    const body = (serial: number, length = 300) => `<BodyTube><SerialNo>${serial}</SerialNo>
+      <OD>40</OD><ID>38</ID><Len>${length}</Len><IsMotorMount>1</IsMotorMount></BodyTube>`;
+    const engine = (serial: number, designation: string) => `<EngineSet><EngineCode>${designation}</EngineCode>
+      <EngineMfg>AeroTech</EngineMfg><MountSerialNo>${serial}</MountSerialNo><EjectionDelay>-1</EjectionDelay></EngineSet>`;
+    const xml = `<RockSimDocument><DesignInformation><RocketDesign><StageCount>2</StageCount>
+      <Stage3Parts>${body(1, purchaseAlias ? 20 : 300)}</Stage3Parts><Stage2Parts>${body(2)}</Stage2Parts>
+      <SimulationResultsList><SimulationResults><Stage3Engines>${engine(1, sustainer)}</Stage3Engines>
+      <Stage2Engines>${engine(2, booster)}</Stage2Engines></SimulationResults></SimulationResultsList>
+      </RocketDesign></DesignInformation></RockSimDocument>`;
+    const { authenticatedWorker } = await import('./auth.testSupport.js');
+    const response = await authenticatedWorker.fetch(new Request('http://local/describe?filename=legacy-staged.rkt', {
+      method: 'POST', body: xml,
+    }), undefined, { waitUntil() {} });
+    expect(response.status, await response.clone().text()).toBe(200);
+    const out = await response.json() as Described;
+    const lines = out.notes.import.text.split('\n');
+    expect(lines.find(line => line.includes(`Motor ${sustainer}:`))).toContain(`this takes ${upperDelay} s`);
+    if (purchaseAlias) {
+      // origin/main's matcher does not recognize the F62 purchase spelling.
+      // Its unresolved every-delay reference keeps the upper ignition at burnout.
+      expect(lines.find(line => line.includes('Motor F62-10FJ:'))).toContain(
+        'this motor matched nothing in the motor database, so there is no list to take one from.');
+      expect(out.notes.import.text).toContain('Motor “F62-10FJ” matched no motor in the motor database');
+      expect(lines.find(line => line.includes(`${sustainer}-${upperDelay}`))).toContain('length');
+      const opened = await openHeadlessDesign(strToU8(xml), 'legacy-staged.rkt', { network: 'forbid' });
+      const plan = await planHeadlessImport(opened, { network: 'forbid' });
+      expect(Object.values(plan.snapshot.mountMotors).map(m => m.spec.designation)).toContain('F62FJ');
+    } else {
+      expect(lines.find(line => line.includes(`Motor ${booster}:`))).toContain(`this takes ${lowerDelay} s`);
+    }
+    expect(out.notes.import.text).not.toContain('shipped delay in AeroTech');
+    const reopened = importOrk(await decodeShareFragment(out.fragment));
+    const upperMount = motorMounts(reopened.tree)[0]!.id!;
+    const ignition = reopened.configs.find(config => config.isDefault)?.ignitions?.[upperMount]
+      ?? reopened.tree.ignitionDefaults?.[upperMount];
+    expect(ignition).toEqual({ event: purchaseAlias ? 'burnout' : 'ejectioncharge', delay: 0 });
+  });
+}
+
+async function describeLegacyFixture(name: string, body: string | Uint8Array,
+  hint: number | 'plugged' | null): Promise<Described> {
+  const { authenticatedWorker } = await import('./auth.testSupport.js');
+  const response = await authenticatedWorker.fetch(new Request('http://local/describe?filename=' + encodeURIComponent(name), {
+    method: 'POST', body: typeof body === 'string' ? body : Uint8Array.from(body),
+  }), undefined, { waitUntil() {} });
+  expect(response.status, await response.clone().text()).toBe(200);
+  const out = await response.json() as Described;
+  expect(motorLinkParams(out.fragment)).toEqual({ motorId: null, delayHint: hint, problems: [] });
+  const hintNote = hint === null ? 'no delay hint' : hint === 'plugged' ? 'a plugged delay hint' : `a delay hint of ${hint} s`;
+  expect(out.notes.export[0]).toContain(`This link carries ${hintNote}`);
+  expect(out.link).toBe(APP_URL + '/' + out.fragment);
+  expect(out.appVersion).toBe(APP_VERSION);
+  expect(out.engine).toEqual({ openRocket: '24.12', appVersion: APP_VERSION });
+  expect(out.catalogue).toEqual({ motorsGenerated: MOTORS_GENERATED, curvesGenerated: CURVES_GENERATED });
+  return out;
+}
+
+const parityMotors = new Map<string, MotorDbEntry>();
+for (const designation of ['J90W', 'I170G', 'J180T', 'I215R', 'G80T', 'D13W', 'K1499N', 'F62FJ']) {
+  const row = MOTOR_DB.find(motor => motor.manufacturerAbbrev === 'AeroTech' && motor.designation === designation);
+  if (row && await bundleHasCurve(row.motorId)) parityMotors.set(designation, row);
+}
+
+const shortRkt = (designation: string, delay: number) => `<RockSimDocument><DesignInformation><RocketDesign><StageCount>1</StageCount>
+  <Stage3Parts><BodyTube><SerialNo>1</SerialNo><OD>80</OD><ID>76</ID><Len>20</Len><IsMotorMount>1</IsMotorMount></BodyTube></Stage3Parts>
+  <SimulationResultsList><SimulationResults><Stage3Engines><EngineSet>
+  <EngineCode>${designation}</EngineCode><EngineMfg>AeroTech</EngineMfg><MountSerialNo>1</MountSerialNo><EjectionDelay>${delay}</EjectionDelay>
+  </EngineSet></Stage3Engines></SimulationResults></SimulationResultsList></RocketDesign></DesignInformation></RockSimDocument>`;
+
+it.skipIf(!parityMotors.has('F62FJ'))('matches 3292127f for an explicit-delay RockSim purchase alias', async () => {
+  const out = await describeLegacyFixture('F62-10FJ.rkt', shortRkt('F62-10FJ', 10), 10);
+  expect(out.notes.import.text).toContain('F62-10FJ\u201d matched no motor in the motor database');
+});
+
+for (const [designation, delay, label] of [
+  ['D13W', 7, 'D13W-7'], ['K1499N', -2, 'K1499N-P'], ['I170G', 0, 'I170G-0'],
+] as const) {
+  const hint = delay === -2 ? 'plugged' : delay;
+  const row = parityMotors.get(designation);
+  it.skipIf(!row)(`matches 3292127f for the RockSim ${designation} fit warning`, async () => {
+    const out = await describeLegacyFixture(`${designation}.rkt`, shortRkt(designation, delay), hint);
+    expect(out.notes.import.text).toContain(`${label}: Motor length`);
+  });
+  it.skipIf(!row)(`matches 3292127f for the OpenRocket ${designation} fit warning`, async () => {
+    const xml = strFromU8(unzipSync(bytesOf('reference.ork'))['rocket.ork']!)
+      .replace('<length>0.07</length>\n                <radialposition>', '<length>0.02</length>\n                <radialposition>')
+      .replace('<outerradius>0.0095</outerradius>', '<outerradius>0.0385</outerradius>')
+      .replace(/<motor configid="([^"]+)">[\s\S]*?<\/motor>/, (_, id: string) =>
+        `<motor configid="${id}"><manufacturer>AeroTech</manufacturer><designation>${designation}</designation>`
+        + `<diameter>${row!.diameter / 1000}</diameter><length>${row!.length / 1000}</length><delay>${delay === -2 ? 'none' : delay}</delay></motor>`);
+    const out = await describeLegacyFixture(`${designation}.ork`, orkOf(xml), hint);
+    expect(out.notes.import.text).toContain(`${label}: Motor length`);
+  });
+}
+
+// The launch weights are inputs in Complex.Two-Stage.CDX1 (sustainer and
+// cumulative stack, in lb). The motor terms come from the currently bundled
+// curves, just as they did in 3292127f.
+const lbPerKg = 2.20462262;
+for (const [name, original, alias, openedSim, firstMotors] of [
+  ['F62-booster', 'I170G', 'F62-10FJ', 2, ['J90W', null]],
+  ['G80-booster', 'I170G', 'G80-7T', 1, ['J90W', 'G80T']],
+  ['F62-sustainer', 'J90W', 'F62-10FJ', 1, [null, 'I170G']],
+] as const) {
+  const simulations = [
+    { launchLb: [4.06, 5.64 - 4.06], motors: firstMotors },
+    { launchLb: [3.97, 5.54 - 3.97], motors: ['J180T', 'I215R'] },
+  ];
+  const required = simulations.flatMap(sim => sim.motors);
+  if (alias === 'F62-10FJ') required.push('F62FJ');
+  it.skipIf(required.some(motor => motor !== null && !parityMotors.has(motor)))(`matches 3292127f for the RASAero ${name} alias`, async () => {
+    const xml = strFromU8(bytesOf('Complex.Two-Stage.CDX1')).replace(`${original}  (AT)`, `${alias}  (AT)`);
+    const out = await describeLegacyFixture(`${name}.CDX1`, xml, null);
+    const note = out.notes.import.text;
+    expect(note).toContain(`Applied from simulation ${openedSim}`);
+    if (name === 'F62-booster') {
+      expect(note).toContain('Simulation 1 was not opened: F62-10FJ matched no motor');
+      expect(note).toContain('Simulation 2 was opened');
+    }
+    if (name === 'F62-sustainer') {
+      expect(note).toContain('F62-10FJ\u201d matched no motor in the motor database');
+      expect(note).toContain('Applied WITH the motor still included');
+    }
+    expect(out.notes.export).toEqual(expect.arrayContaining([
+      expect.stringContaining('Per-configuration stage mass and CG are saved'),
+    ]));
+
+    const saved = importOrk(await decodeShareFragment(out.fragment));
+    expect(saved.configs.find(config => config.isDefault)?.id).toBe(`rasaero-sim-${openedSim}`);
+    const stageIds = saved.tree.components.map(stage => stage.id!);
+    expect(stageIds).toHaveLength(2);
+    for (const [i, { launchLb, motors }] of simulations.entries()) {
+      const overrides = saved.configs.find(config => config.id === `rasaero-sim-${i + 1}`)?.stageMassOverrides;
+      const dryMasses = await Promise.all(motors.map(async (motor, stage) => {
+        const motorMass = motor === null ? 0 : (await bundledOnlyFetchSpec(parityMotors.get(motor)!, 0)).masses[0]!;
+        const dryMass = launchLb[stage]! / lbPerKg - motorMass;
+        const override = overrides?.[stageIds[stage]!];
+        expect(override?.overrideIncludesMotor).toBe(motor === null ? 'F62-10FJ' : undefined);
+        expect(override?.overrideSubcomponentsMass).toBe(true);
+        expect(override?.overrideSubcomponentsCG).toBe(true);
+        close(override?.overrideMass ?? null, dryMass);
+        if (i + 1 === openedSim) close(out.stages[stage]!.dryMassKg, dryMass);
+        return dryMass;
+      }));
+      if (i + 1 === openedSim) close(out.analysis.dryMassKg, dryMasses.reduce((sum, mass) => sum + mass, 0));
+    }
+  });
+}
 
 it('OWNER-3 serializes an unavailable mount station and its analysis note through /describe', async () => {
   const { authenticatedWorker } = await import('./auth.testSupport.js');

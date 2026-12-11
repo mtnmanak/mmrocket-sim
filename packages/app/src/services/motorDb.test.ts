@@ -9,6 +9,15 @@ import {
   propellantsForMount, rangesForMount, sortMotors,
 } from './motorDb.js';
 import type { MotorDbEntry, MotorFilter } from './motorDb.js';
+import { labelMotor } from './motorLabels.testSupport.js';
+
+it.each(['G80-7T', 'G80-10T', 'G80-13T', 'G80T-14A'])('finds the combined G80T catalogue row by %s', text => {
+  const g80t = { ...labelMotor('G80T', 'AeroTech'), commonName: 'G80', delays: '6,7,8,9,10,11,12,13,14' };
+  const other = { ...labelMotor('G80NT', 'AeroTech'), commonName: 'G80', delays: '6,10,14' };
+  const filter: MotorFilter = { manufacturers: new Set(), classes: new Set(), boreMm: 24, includeOOP: false, text };
+  expect(filterMotors(filter, [other, g80t])).toEqual([g80t]);
+  expect(matchDbMotor(text, undefined, [other, g80t], 'AeroTech')).toMatchObject({ motor: g80t, tier: 0, rivals: [] });
+});
 
 describe('EXF imported file types', () => {
   it('filters EX by source without affecting catalogue motors or an empty selection', () => {
@@ -973,7 +982,7 @@ describe('motorLabel', () => {
 
   it.each([
     ['AeroTech', 'F67C', 9, false, 'F67-9C'],
-    ['AeroTech', 'F67W', 9, false, 'F67W-9'],
+    ['AeroTech', 'F67W', 9, false, 'F67-9W'],
     ['AeroTech', 'D10W', Infinity, false, 'D10W (Custom simulation, plugged)'],
     ['AeroTech', 'D10W', 5, true, 'D10W (auto delay)'],
     ['AeroTech', 'L2775ST-PS', Infinity, false, 'L2775ST-PS'],
@@ -982,12 +991,12 @@ describe('motorLabel', () => {
     ['AeroTech', 'N3120X-PS', Infinity, false, 'N3120X-PS'],
     ['AeroTech', 'N4000W-PS', Infinity, false, 'N4000W-PS'],
     ['AeroTech', 'O5500X-PS', Infinity, false, 'O5500X-PS'],
-    ['AeroTech', 'N1975W-PS', 9, false, 'N1975W-PS-9'],
-    ['AeroTech', 'N1975W-PS', Infinity, true, 'N1975W-PS (auto delay)'],
+    ['AeroTech', 'N1975W-PS', 9, false, 'N1975W-PS (Custom simulation, 9 s)'],
+    ['AeroTech', 'N1975W-PS', Infinity, true, 'N1975W-PS'],
     ['Cesaroni', '1013J453-16A', 12, false, 'J453-12'],
     ['Cesaroni', '10133M795-P', Infinity, false, 'M795-P'],
     ['AeroTech', 'F115SN-12A', 8, false, 'F115SN-8'],
-    ['AeroTech', 'E12-RCJ', 4, false, 'E12-RCJ-4'],
+    ['AeroTech', 'E12-RCJ', 4, false, 'E12-RCJ (Custom simulation, 4 s)'],
     ['Quest', 'A8-3', 5, false, 'A8-5'],
     ['ZEVETA', 'ROS-40-5', 3, false, 'ROS-40-3'],
     ['Hypertek', '1685CC098L-L200', 9, false, '1685CC098L-L200-9'],

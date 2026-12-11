@@ -40,7 +40,7 @@ import { evidenceGatedMotorId, findDbMotor, type MotorDbEntry } from './motorDb.
 import { physicalEvidenceFits, type MotorMatchContext } from './motorMatchPolicy.js';
 import { indexRocksimMotors, rocksimBurnTime, rocksimMotorEvidence, MAX_RKT_SERIAL_CHARACTERS, MAX_RKT_SERIAL_LENGTH, MAX_RKT_SERIAL_RECORDS } from './rocksimMotorEvidence.js';
 import { defaultDelay } from './thrustcurve.js';
-import { revisedFixedDefault } from './motorDelayPolicy.js';
+import { delayPolicy, fixedPluggedOnly, legacyRktDefaultDelay, revisedFixedDefault, rmsShippedDelayNote, type DelayPolicyMotor } from './motorDelayPolicy.js';
 import { deployAltitudeText } from '../components/recoveryContext.js';
 import { declaresDoctype, parseXml, preflightXml, xmlLocalName, XmlDoctypeRefused, type XmlElement } from './xmlParse.js';
 import { importLaunchValue } from './launchConditions.js';
@@ -297,6 +297,14 @@ const pluggedFieldText = (value: RktPluggedField) => value === 'legacy' ? 'legac
 // meaning, however many mounts carry it: a cluster built as separate mounts
 // carries one set each, and PELTZER_Swarm_JR.rkt's twelve E30 mounts gave
 // twelve identical lines (seam review of audit 2026-09-22).
+function rktDefaultNote(motor: DelayPolicyMotor, delay: number): string | undefined {
+  if (delay === Infinity && fixedPluggedOnly(delayPolicy(motor))) {
+    return 'It is taken plugged under the verified factory-plugged motor policy.';
+  }
+  const revised = revisedFixedDefault(motor);
+  return revised?.delay === delay ? revised.note : rmsShippedDelayNote(motor);
+}
+
 function sentinelNotesFor(c: OrkFlightConfig, sentinelFor: (id: string) => RktDelaySentinel | undefined,
   matched?: Readonly<Record<string, MountMotor>>, legacyDefaults = false): string[] {
   const out: string[] = [];
@@ -311,10 +319,10 @@ function sentinelNotesFor(c: OrkFlightConfig, sentinelFor: (id: string) => RktDe
     const delay = final?.spec.ejectionDelay ?? ref.delay;
     const source = final?.meta.exMotorId ? 'the selected EX motor' : 'the motor database';
     const field = sentinel?.kind === 'plugged' ? pluggedFieldText(sentinel.field) : '';
-    const revised = final?.meta.delayPolicyMotor ? revisedFixedDefault(final.meta.delayPolicyMotor) : undefined;
-    const defaultSetting = legacyDefaults ? revised?.previousDelay : revised?.delay;
-    const defaultNote = final ? !legacyDefaults && defaultSetting === delay ? revised?.note : undefined
-      : sentinel?.kind !== 'plugged' ? sentinel?.defaultNote : undefined;
+    const entry = final?.meta.delayPolicyMotor;
+    const defaultNote = legacyDefaults ? undefined
+      : final ? entry && rktDefaultNote(entry, delay)
+        : sentinel?.kind !== 'plugged' ? sentinel?.defaultNote : undefined;
     const key = `${kind}|${ref.manufacturer}|${ref.designation}|${delay}|${source}|${field}|${defaultNote ?? ''}`;
     const seen = sentinelNotes.get(key);
     if (seen) seen.mounts++;
@@ -334,14 +342,13 @@ function sentinelNotesFor(c: OrkFlightConfig, sentinelFor: (id: string) => RktDe
       //
       // NOT "the one RockSim's own run reports", which it said until audit
       // 2026-09-23: RockSim flies the delays in ITS motor list and this takes
-      // the catalogue's. NukeProMax.RKT's H128W run flies 6, 10 and 14 s and
-      // ejects at 15.5 s; thrustcurve.org lists 4, 6, 8 and 10, so this takes 10.
+      // the same setting the browser starts with.
       out.push(`${asks}which flies each listed delay in turn${defaultNote ? '.' : ';'} `
         + (Number.isFinite(delay)
           ? (defaultNote ? `${defaultNote} ` : `this takes ${delay} s, the motor browser’s own default for it: the longest delay ${source} lists. `)
             + 'RockSim flies the delays in its own list, which can differ, so '
             + 'the delay its run reports may be another.'
-          : `the only option ${source} lists is plugged, so it is taken plugged.`));
+          : defaultNote ?? `the only option ${source} lists is plugged, so it is taken plugged.`));
     } else if (kind === 'every-auto') {
       out.push(`${asks}which flies each listed delay in turn; ${source} lists no numeric delay `
         + 'for it, so it is set to Auto (optimal), the motor browser’s own default for it.'
@@ -2866,9 +2873,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           physicalEvidenceFits(incomingContext, { totalWeightG: physical.motorMassG, burnTimeS: physical.burnTimeS })
           && physicalEvidenceFits({ ...context, physical, foldedPhysical: undefined },
             { totalWeightG: incoming.motorMassG, burnTimeS: incoming.burnTimeS }));
-        if (!agree || findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer, context)?.motorId
+        if (!agree || findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer, context, opts?.legacyRktDefaults)?.motorId
           !== findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer,
-            { ...context, physical: incoming, foldedPhysical: undefined })?.motorId) return false;
+            incomingContext, opts?.legacyRktDefaults)?.motorId) return false;
       }
       const burn = cfg.motors[id]?.rktBurnTimeS;
       return burn === undefined || ref.rktBurnTimeS === undefined
@@ -3355,12 +3362,10 @@ export function rktEveryDelay(
   context?: MotorMatchContext,
   catalogue?: MotorDbEntry[], legacyDefault = false,
 ): { delay: number; autoDelay?: true; defaultNote?: string } | null {
-  const m = findDbMotor(designation, undefined, catalogue, manufacturer, context);
+  const m = findDbMotor(designation, undefined, catalogue, manufacturer, context, legacyDefault);
   if (!m) return null;
-  const revised = revisedFixedDefault(m);
-  const dflt = (legacyDefault ? revised?.previousDelay : undefined) ?? defaultDelay(m);
-  // The legacy (v0.232) default keeps v0.232's text too: the revised-default note says the app flies the new one.
-  const defaultNote = revised && !legacyDefault && revised.delay === dflt ? revised.note : undefined;
+  const dflt = legacyDefault ? legacyRktDefaultDelay(m) : defaultDelay(m);
+  const defaultNote = legacyDefault || dflt === null ? undefined : rktDefaultNote(m, dflt);
   return dflt !== null ? { delay: dflt, ...(defaultNote ? { defaultNote } : {}) } : { delay: 0, autoDelay: true };
 }
 

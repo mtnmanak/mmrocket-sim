@@ -184,7 +184,8 @@ export async function applyOpenMotorChoices(
     const delayFor = () => {
       const fallback = defaultDelay(db) ?? 0;
       if (ref.rktEveryDelay) return fallback;
-      const customFixed = delayPolicy(db).kind === 'fixed'
+      const policy = delayPolicy(db);
+      const customFixed = policy.kind === 'fixed' && !fixedPluggedOnly(policy)
         && (previousDelay === Infinity || Number.isFinite(previousDelay) && previousDelay >= 0);
       return choice.kind === 'ex' || customFixed || policyDelayOptions(db).includes(previousDelay) ? previousDelay : fallback;
     };

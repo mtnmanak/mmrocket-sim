@@ -14,6 +14,7 @@ import { exportCdx1, importCdx1 } from './rasaeroFile.js';
 import { matchImportedMotor, refToExportMotor } from './motorMatch.js';
 import { loadPresets } from './presets.js';
 import { findDbMotor, MOTOR_DB } from './motorDb.js';
+import { labelMotor } from './motorLabels.testSupport.js';
 import { bundledSimFiles, defaultDelay, delayOptions } from './thrustcurve.js';
 import { clusterOffsets } from '../tree/cluster.js';
 import { estimateMotorRoom } from '../tree/motorRoom.js';
@@ -2200,15 +2201,18 @@ describe('.rkt ignition delays — read and written for every event RockSim can 
     expect(notes).toEqual([expect.stringMatching(/which never comes on the stage that leaves the pad, so it does not light here either\. .* lights it 1 s after launch\./)]);
   });
 
-  it('38-54 2-stage.CDX1: the launch-stage delay is ignored before the .rkt round trip', () => {
-    const r = importCdx1(fixture('38-54 2-stage.CDX1'));
+  it.each([['M1350W', 'burnout'], ['M1350W-0', 'ejectioncharge']])(
+    '38-54 2-stage.CDX1: the launch-stage ignition delay for %s is ignored before the .rkt round trip', (designation, upperEvent) => {
+    const row = { ...labelMotor('M1350W', 'AeroTech'), delays: 'P' };
+    const xml = fixture('38-54 2-stage.CDX1').replaceAll('<Booster1Engine>M1350W  (AT)', '<Booster1Engine>' + designation + '  (AT)');
+    const r = importCdx1(xml, { catalogue: [row] });
     const motors = Object.fromEntries(Object.entries(r.motors).map(([id, ref]) => [id, refToExportMotor(ref)]));
     const m1350 = Object.values(r.motors).find((m) => m.designation === 'M1350W')!;
     expect([m1350.ignitionEvent, m1350.ignitionDelay]).toEqual(['automatic', 0]);
     const back = reread(exportRkt({ name: '38-54', tree: r.tree, motors,
       overrides: r.configs.find(c => c.id === r.chosenConfigId) }));
     expect([back['M1350W']!.ignitionEvent ?? 'automatic', back['M1350W']!.ignitionDelay ?? 0]).toEqual(['automatic', 0]);
-    expect([back['K627LR']!.ignitionEvent, back['K627LR']!.ignitionDelay]).toEqual(['ejectioncharge', 22]);
+    expect([back['K627LR']!.ignitionEvent, back['K627LR']!.ignitionDelay]).toEqual([upperEvent, 22]);
   });
 
   // The owner's own file, local-only: simulation 3 lights six H115DM 2 s after the I599N.
@@ -2288,17 +2292,18 @@ describe('RockSim ejection-delay sentinels', () => {
    * until audit 2026-09-23. It is the catalogue's: RockSim's multi-delay run
    * flies the list in ITS motor data. NukeProMax.RKT's H128W run flies 6, 10
    * and 14 s (<DelayTime>6.,10.,14.) and ejects at 15.5 s; thrustcurve.org
-   * lists 4, 6, 8 and 10, so the app takes 10.
+   * lists 4, 6, 8 and 10, but the app uses the matrix's shipped 14 s.
    */
   it('−1 says the delay is the catalogue default the browser picks, not the one RockSim reports', () => {
+    const motor = { ...labelMotor('H128W', 'AeroTech'), type: 'reload' as const, delays: '4,6,8,10' };
     const r = importRkt(rkt(['<EjectionDelay>-1.</EjectionDelay>'])
       .replace('<EngineCode>C6</EngineCode><EngineMfg>Estes</EngineMfg>',
-        '<EngineCode>H128W</EngineCode><EngineMfg>Aerotech</EngineMfg>'));
+        '<EngineCode>H128W</EngineCode><EngineMfg>Aerotech</EngineMfg>'), { catalogue: [motor] });
     const ref = Object.values(r.motors)[0]!;
-    expect(ref.delay).toBe(10);
+    expect(ref.delay).toBe(14);
     const note = r.notes.find((n) => /EjectionDelay −1/.test(n))!;
     expect(note).toMatch(
-      /this takes 10 s, the motor browser’s own default for it: the longest delay the motor database lists\./);
+      /uses 14 s, the shipped delay in AeroTech's matrix and the motor browser's default\./);
     expect(note).toMatch(/RockSim flies the delays in its own list, which can differ/);
     expect(note).not.toMatch(/RockSim's own run reports|the longest, /);
   });
@@ -2412,6 +2417,24 @@ describe('RockSim ejection-delay sentinels', () => {
       .toEqual([expect.stringMatching(/^Motor C6 \(3 mounts\): plugged/)]);
   });
 
+  it.each([
+    ['E18W', 'reload', '4,7,9', 9, 7], ['E6', 'SU', '4,6,8,P', 8, Infinity], ['H128W', 'reload', '4,6,8,10', 10, 14],
+  ] as const)('uses the pre-matrix default for %s only on a legacy every-delay read', (designation, type, delays, legacy, stock) => {
+    const row = { ...labelMotor(designation, 'AeroTech'), type, delays };
+    expect(rktEveryDelay(designation, 'AeroTech', undefined, [row], true)).toEqual({ delay: legacy });
+    expect(rktEveryDelay(designation, 'AeroTech', undefined, [row])).toMatchObject({ delay: stock });
+  });
+
+  it('attributes plugged E6 on an every-delay open to the verified factory policy', () => {
+    const row = { ...labelMotor('E6', 'AeroTech'), delays: '4,6,8,P' };
+    const xml = cluster('E6', 'AeroTech', '-1');
+    const opened = importRkt(xml, { catalogue: [row] });
+    expect(opened.notes).toContainEqual(expect.stringContaining(
+      'It is taken plugged under the verified factory-plugged motor policy.'));
+    const legacy = importRkt(xml, { catalogue: [row], legacyRktDefaults: true });
+    expect(legacy.notes).toContainEqual(expect.stringContaining('this takes 8 s,'));
+  });
+
   it("pins the −1 rule to the motor browser's default pick, for every motor in the shipped catalogue", () => {
     const browser = readFileSync(join(here, '../components/MotorBrowser.tsx'), 'utf8');
     // Its default pick, and what its Auto load flies before App re-flies at the optimum.
@@ -2432,7 +2455,8 @@ describe('RockSim ejection-delay sentinels', () => {
         expect(defaultNote, m.motorId).toBeUndefined();
       } else {
         expect(read, m.motorId).toEqual({ delay: pick });
-        if (defaultNote !== undefined) expect(defaultNote, m.motorId).toContain(`uses ${pick} s`);
+        if (defaultNote !== undefined) expect(defaultNote, m.motorId).toContain(Number.isFinite(pick)
+          ? `uses ${pick} s` : 'verified factory-plugged motor policy');
       }
     }
     // KBA G135R, G82W, H130W, H225R ("M") and K400S ("S,M,L") at the 2026-09-22 catalogue.

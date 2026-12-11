@@ -23,6 +23,16 @@ describe('RockSim published-curve disclosure', () => {
     expect(note).toContain('the AeroTech F25-6W curve loaded at import');
   });
 
+  it('uses the legacy curve label only when requested', async () => {
+    const motor = { ...syntheticMotor, designation: 'D13W', manufacturerAbbrev: 'AeroTech', motorId: 'fixture-d13' };
+    const loaded = [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 20 }, { time: 1.293, thrust: 0 }];
+    const spec = samplesToMotorSpec(motor, loaded, 7);
+    const files = async () => [{ simfileId: 'alternative', samples: [...loaded.slice(0, -1), { time: 3, thrust: 0 }] }];
+    const source = ref(motor.designation, 3);
+    expect(await rocksimCurveNote(source, motor, spec, files)).toContain('the AeroTech D13-7W curve loaded at import');
+    expect(await rocksimCurveNote(source, motor, spec, files, true)).toContain('the AeroTech D13W curve loaded at import');
+  });
+
   it('offers a distinct curve near the stored burnout even when the two curve ends are within the disagreement band', async () => {
     const loaded = [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 20 }, { time: 1.293, thrust: 0 }];
     const spec = samplesToMotorSpec(syntheticMotor, loaded, 7);

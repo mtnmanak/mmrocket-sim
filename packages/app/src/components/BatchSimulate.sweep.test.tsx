@@ -11,6 +11,7 @@ import { batchLoadoutText } from '../services/batchLoadout.js';
 import { loadBatchMyMotors } from '../services/batchMyMotors.js';
 import { noteText } from '../services/noteField.js';
 import { labelMotor } from '../services/motorLabels.testSupport.js';
+import { delayPolicy, policyDelayOptions } from '../services/motorDelayPolicy.js';
 import * as catalogue from './useCatalogue.js';
 import { testMotor, testResolution } from '../services/autoDelay.testSupport.js';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from './LaunchPanel.js';
@@ -1410,11 +1411,12 @@ describe('the candidates', () => {
     sweep.mockResolvedValue({ rows: [], stopped: false });
     mount();
     const before = candidateCount();
-    const shipped = MOTOR_DB.find((m) => m.diameter === 24 && isAvailable(m))!;
+    const shipped = MOTOR_DB.find(m => m.diameter === 24 && isAvailable(m)
+      && delayPolicy(m).kind === 'fixed' && delayPolicy(m).soldDelays.length > 1)!;
     const changed = { ...shipped, totImpulseNs: shipped.totImpulseNs + 1 };
-    const added = { ...shipped, motorId: 'overlay-added', designation: 'E99-T', commonName: 'E99' };
+    const added = labelMotor('E99-T', 'Fixture', 'overlay-added');
     act(() => setCatalogueOverlay({
-      baseGenerated: MOTOR_DB_DATE, fetchedAt: '2026-09-22T00:00:00Z', liveCount: 0,
+      baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date(0).toISOString(), liveCount: 0,
       added: [added],
       changed: [{ motorId: shipped.motorId, before: shipped, after: changed, fields: ['totImpulseNs'] }],
       removed: [], rejected: [],
@@ -1422,10 +1424,11 @@ describe('the candidates', () => {
     expect(candidateCount()).toBe(before + 1);
     await start();
     const flown = sweep.mock.calls[0]![0].candidates;
-    expect(flown).toContain(added);
-    // The changed row flies as thrustcurve.org now publishes it, not as shipped.
-    expect(flown).toContain(changed);
-    expect(flown).not.toContain(shipped);
+    // Tier 0 rows 180/182 create a candidate per sold delay from the live row.
+    expect(flown.filter(m => m.motorId === added.motorId)).toEqual([{ ...added, batchDelay: 5 }]);
+    expect(flown.filter(m => m.motorId === shipped.motorId)).toEqual(
+      policyDelayOptions(shipped).map(batchDelay => ({ ...changed, batchDelay })),
+    );
   });
 });
 

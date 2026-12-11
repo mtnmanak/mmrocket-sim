@@ -365,7 +365,8 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
         losses.push(`Motor “${noteField(m.designation)}” is omitted: its manufacturer has no supported RASAero engine abbreviation.`);
         continue;
       }
-      add(m.delay !== undefined || Boolean(m.autoDelay), `Motor “${noteField(m.designation)}”: selected ejection delay (including plugged/Auto) is not kept; the reader chooses its own delay.`);
+      add((m.delay !== undefined || Boolean(m.autoDelay)) && !engineSlots.some(slot => slot.motor === m && slot.delayLossNoted),
+        `Motor “${noteField(m.designation)}”: selected ejection delay (including plugged/Auto) is not kept; the reader chooses its own delay.`);
       const ignition = knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic';
       const chargeHandledByWriter = ignition === 'ejectioncharge' && engineSlots.some(slot => slot.engine && slot.motor === m);
       add(!launchDelayNoted(m) && !chargeHandledByWriter && (!['automatic', 'burnout'].includes(ignition) || (ignition !== 'burnout' && (m.ignitionDelay ?? 0) !== 0)),

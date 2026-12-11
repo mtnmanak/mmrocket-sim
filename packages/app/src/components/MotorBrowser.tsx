@@ -15,7 +15,7 @@ import {
 import type { MotorSpec } from '@online-openrocket/engine';
 import {
   MOTOR_DB, MOTOR_DB_DATE, classLabel, classesFittingMount,
-  displayDesignation, displayMotorManufacturer, filterMotors, fixedDelayChoices, hasMassData, impulseClassesForMount, isAvailable,
+  displayDesignation, displayMotorManufacturer, filterMotors, hasMassData, impulseClassesForMount, isAvailable, namedDelayChoices,
   manufacturersForMount, propellantsForMount, rangesForMount,
   sortMotors, type CatalogueChange, type MotorDbEntry, type MotorSortKey,
 } from '../services/motorDb.js';
@@ -157,8 +157,8 @@ const SORTABLE: { key: MotorSortKey; label: string }[] = [
  * or unknown charge policy. Numeric choices come from the current list.
  */
 function delayOffered(motor: MotorDbEntry, delay: number | 'auto' | 'custom'): boolean {
-  if (delay === 'auto') return !fixedPluggedOnly(delayPolicy(motor));
-  return delay === 'custom' || delay === Infinity || policyDelayOptions(motor).includes(delay);
+  if (delay === 'auto' || delay === 'custom') return !fixedPluggedOnly(delayPolicy(motor));
+  return delay === Infinity || policyDelayOptions(motor).includes(delay);
 }
 
 /** The impulse-class ramp, A (coldest) to O (hottest), as brand tokens. */
@@ -683,8 +683,11 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
   // selected in the search box or the table and dragged past the card's edge
   // keeps it open (audit 2026-09-22).
   const backdrop = useBackdropClose(close);
-  const soldChoices = picked ? fixedDelayChoices(picked) : [];
-  const adjustableRange = picked ? adjustableDelayRange(delayConstraint(picked)) : undefined;
+  const namedChoices = picked ? namedDelayChoices(picked) : [];
+  const pickedPolicy = picked ? delayPolicy(picked) : undefined;
+  const onlyPlugged = pickedPolicy && fixedPluggedOnly(pickedPolicy);
+  const constraint = picked ? delayConstraint(picked) : undefined;
+  const adjustableRange = adjustableDelayRange(constraint);
   const revisedDefault = picked ? revisedFixedDefault(picked) : undefined;
 
   return (
@@ -1099,7 +1102,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                     setDelay(v === 'auto' || v === 'custom' ? v : Number(v));
                   }}
                 >
-                  {!fixedPluggedOnly(delayPolicy(picked)) && <option value="auto">Auto (optimal)</option>}
+                  {!onlyPlugged && <option value="auto">Auto (optimal)</option>}
                   {/* Plugged is ALWAYS offered — flyers using electronic deploy
                       remove the ejection charge from any motor, not just ones
                       sold with a factory "P" option. */}
@@ -1107,19 +1110,19 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                     const opts = policyDelayOptions(picked);
                     return (opts.includes(Infinity) ? opts : [...opts, Infinity]).map(d => (
                       <option key={d} value={d}>
-                        {soldChoices.find(choice => choice.delay === d)?.label
-                          ?? (Number.isFinite(d) ? `${d}s` : soldChoices.length ? 'Custom (plugged)' : 'Plugged — no ejection charge')}
+                        {namedChoices.find(choice => choice.delay === d)?.label
+                          ?? (Number.isFinite(d) ? `${d}s` : pickedPolicy?.kind === 'fixed' ? 'Custom (plugged)' : 'Plugged — no ejection charge')}
                       </option>
                     ));
                   })()}
-                  <option value="custom">{soldChoices.length ? 'Custom (simulation)…' : 'Custom (drilled)…'}</option>
+                  {!onlyPlugged && <option value="custom">Custom (simulation)…</option>}
                 </select>
               </label>
               {adjustableRange && <span className="motor-db-meta">{adjustableRange}</span>}
               {revisedDefault && delay === revisedDefault.delay && <span className="motor-db-meta">{revisedDefault.note}</span>}
-              {delay === 'custom' && (
+              {!onlyPlugged && delay === 'custom' && (
                 <span className="inline-numfield" style={{ width: 70 }}>
-                  <NumField value={customDelay} step={1} max={60} clampToMax ariaLabel="Custom delay (s)"
+                  <NumField value={customDelay} step={1} max={60} clampToMax={constraint?.kind !== 'adjustable'} ariaLabel="Custom delay (s)"
                     onCommit={(v) => { if (v !== null) setCustomDelay(v); }} />
                 </span>
               )}

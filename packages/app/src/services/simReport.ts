@@ -15,7 +15,7 @@ import { storedWarnings } from './storedWarnings.js';
 import { APP_HYBRID_BAND, validHybridBand, type AeroProvenance } from './aeroProvenance.js';
 import { recommendedMotorDelay } from './motorDelayPolicy.js';
 import { mountedDelayEntry } from './motorLabels.js';
-import { delayMountsOf, delayRecommendation, resolutionMatchesPolicy, validDelayResolution, type DelayMount, type DelayResolution } from './autoDelaySolver.js';
+import { canReplayDelays, delayMountsOf, delayRecommendation, resolutionMatchesPolicy, validDelayResolution, type DelayMount, type DelayResolution } from './autoDelaySolver.js';
 import { installedMounts } from './flightRunner.js';
 import { railProfileFromFlight, type RailProfile } from './railNeeded.js';
 import { profileSurface, type WindProfileConditions } from './windProfile.js';
@@ -1301,6 +1301,7 @@ export function changedSinceRun(run: SimRun, cur: DesignMatchKey | null): string
 function compareRun(
   run: SimRun, cur: DesignMatchKey | null,
   options?: PhysicsRevisionOptions,
+  recordedDelaysMatch = false,
 ): string[] | null {
   if (!cur) return null;
   const changed: string[] = [];
@@ -1324,7 +1325,7 @@ function compareRun(
     || !motorDataKeysMatch(run.motorDataKeys, cur.motorDataKeys)) && !changed.includes('the motor')) {
     changed.push('the motor');
   }
-  const delayMatch = runMatchesDelayPolicy(run, cur);
+  const delayMatch = recordedDelaysMatch || runMatchesDelayPolicy(run, cur);
   if (delayMatch === false && !changed.includes('the motor')) changed.push('the motor delay policy');
   if (run.conditionsKey && run.conditionsKey !== cur.conditionsKey) {
     changed.push('the launch conditions');
@@ -1365,9 +1366,16 @@ export function listAnd(items: readonly string[]): string {
 }
 
 export function runMatchesDesign(run: SimRun, cur: DesignMatchKey, options?: PhysicsRevisionOptions): boolean {
-  // One comparison owns both the report's claim and replay eligibility.
   // Unknown evidence (null) refuses a match just as a named change does.
   return compareRun(run, cur, options)?.length === 0;
+}
+
+/** Replay the recorded settings when the design and flown motor provenance match. */
+export function runMatchesReplayDesign(run: SimRun, cur: DesignMatchKey,
+  assigned: readonly (readonly [string, MountMotor])[], primaryId: string, tree: RocketTree): boolean {
+  return validDelayResolution(run.delayResolution)
+    && canReplayDelays(run.delayResolution, assigned, primaryId, run.delayS, true, tree)
+    && compareRun(run, cur, undefined, true)?.length === 0;
 }
 
 /**

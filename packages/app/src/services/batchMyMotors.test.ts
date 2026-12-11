@@ -10,9 +10,11 @@ import * as unitsModule from '../prefs/units.js';
 afterEach(() => { localStorage.clear(); vi.restoreAllMocks(); });
 
 it('S8-b2 checks owned motors against measured target bores only', () => {
-  const motor = { ...MOTOR_DB[0]!, diameter: 38 };
-  const assumed = { id: 'a', label: 'Estimated', diameterMm: 24, boreAssumed: true, motorCount: 1, maxMotorLengthM: null };
-  expect(batchMyCandidates([motor.motorId], [motor], [assumed], INITIAL_UNITS).candidates).toEqual([motor]);
+  const motor = { ...labelMotor('E6', 'AeroTech'), delays: '4,6,8,P' };
+  const assumed = { id: 'a', label: 'Estimated', diameterMm: 18, boreAssumed: true, motorCount: 1, maxMotorLengthM: null };
+  // The 11 December E6-RCT ruling gives an owned E6 one plugged Batch variant.
+  expect(batchMyCandidates([motor.motorId], [motor], [assumed], INITIAL_UNITS).candidates)
+    .toEqual([{ ...motor, batchDelay: Infinity }]);
   const measured = { ...assumed, id: 'b', label: 'Measured', boreAssumed: false };
   const result = batchMyCandidates([motor.motorId], [motor], [assumed, measured], INITIAL_UNITS);
   expect(result.candidates).toEqual([]);

@@ -2,9 +2,53 @@ import { describe, expect, it } from 'vitest';
 import { displayMotorManufacturer } from './motorDb.js';
 import { exToDbEntry, exToMotorSpec, parseEng } from './exMotors.js';
 import { mountMotorFromDb } from './motorMatch.js';
-import { restoreMotorLabels, motorTooltip, loadoutMotorNames, motorEntryForIdentity, designationForMotorIdentity } from './motorLabels.js';
+import { restoreMotorLabels, motorTooltip, loadoutMotorNames, motorEntryForIdentity, designationForMotorIdentity, mountedDelayEntry, mountedMotorName } from './motorLabels.js';
 import { batchMotorNames, candidateIdentity } from './batchSweep.js';
 import { catalogueSuffixPair, labelMotor } from './motorLabels.testSupport.js';
+import { testMotor } from './autoDelay.testSupport.js';
+import { changedMotorsInDesign, diffCatalogue } from './catalogueOverlay.js';
+import { nameIncludesMotorDelay, stripDelay } from './designationText.js';
+import { delayPolicy, motorDelayFacts } from './motorDelayPolicy.js';
+
+function delayFixture(designation: string, delay: number, { autoDelay = false, type = 'reload', caseInfo, delays = '4,6,8,10' }:
+  { autoDelay?: boolean; type?: string; caseInfo?: string; delays?: string } = {}) {
+  const row = { ...labelMotor(designation, 'AeroTech', `${designation}-offline-fixture`), type, caseInfo, delays };
+  const { spec, ignition } = testMotor(autoDelay, delay);
+  const motor = mountMotorFromDb(row, { ...spec, designation }, delay, ignition, { autoDelay });
+  return { row, motor };
+}
+
+it('describes an old Auto selection on a verified glider as plugged', () => {
+  const { motor } = delayFixture('E6', 8, { autoDelay: true, type: 'SU', delays: '4,6,8,P' });
+  expect(motorTooltip(motor, [])).toBe('AeroTech E6-RCT, plugged (E6-RCT)');
+});
+
+it.each([['H128W', 3, 'H128W'], ['J615ST-20A', 13, 'J615ST']] as const)(
+  'strips the simulation setting on %s from hardware names and legacy catalogue matches', (designation, delay, name) => {
+    const { row, motor } = delayFixture(designation, delay);
+    expect(motor.label).toBe(`${name} — Custom (simulation), ${delay} s`);
+    expect(mountedMotorName(motor, [])).toBe(name);
+    expect(stripDelay(motor.label)).toBe(name);
+    const overlay = diffCatalogue([row], [{ ...row, totalWeightG: row.totalWeightG! + 2 }]);
+    expect(changedMotorsInDesign(overlay, [{ label: motor.label, manufacturer: 'AeroTech' }]))
+      .toMatchObject([{ motorId: row.motorId }]);
+  });
+
+it('recognizes a displayed LMS or DMS setting without repeating its delay', () => {
+  expect(nameIncludesMotorDelay('G77-7R/L', 7)).toBe(true);
+  expect(nameIncludesMotorDelay('G77-7R/L (Loadable)', 4)).toBe(false);
+  expect(nameIncludesMotorDelay('G80T-14A set to 9 s', 9)).toBe(true);
+  expect(stripDelay('G80T-14A set to 9 s')).toBe('G80T-14A');
+});
+
+it('validates stored caseInfo before using it for offline delay policy', () => {
+  const { row, motor } = delayFixture('F99T', 8, { caseInfo: 'RMS-29/40-120' });
+  const saved = { ...motor, meta: { ...motor.meta, delayPolicyMotor: motorDelayFacts(row) } };
+  expect(delayPolicy(mountedDelayEntry(saved, [])).kind).toBe('unknown');
+  const bad = { ...saved, meta: { ...saved.meta, delayPolicyMotor: { ...saved.meta.delayPolicyMotor, caseInfo: 3 as never } } };
+  expect(mountedDelayEntry(bad, [])).not.toHaveProperty('caseInfo');
+  expect(delayPolicy(mountedDelayEntry(bad, [])).kind).toBe('adjustable');
+});
 
 describe('Round 4 loadout motor identities', () => {
   it('Round 7 preserves quoted motor names on unquoted loadout surfaces', () => {

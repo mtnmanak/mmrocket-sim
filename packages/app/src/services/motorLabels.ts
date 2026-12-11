@@ -4,7 +4,7 @@ import { applyOverlay, displayMotorManufacturer, getCatalogue, isCatalogueOverla
 import { loadStoredOverlay } from './catalogueOverlay.js';
 import { stripDelay } from './designationText.js';
 import { fileImpulseNs, type RepairedMotorSpec } from './thrustcurve.js';
-import { delayPolicy, type DelayPolicyMotor } from './motorDelayPolicy.js';
+import { delayPolicy, fixedPluggedOnly, isCombinedG80T, type DelayPolicyMotor } from './motorDelayPolicy.js';
 import { noteText } from './noteField.js';
 
 let startupCatalogue: { base: ReturnType<typeof getCatalogue>; overlay: string; motors: ReturnType<typeof getCatalogue> } | undefined;
@@ -56,6 +56,7 @@ export function mountedDelayEntry(mm: Pick<MountMotor, 'spec' | 'meta'>, catalog
     && stored.manufacturerAbbrev === mm.meta.manufacturer
     && (stored.delays === undefined || typeof stored.delays === 'string')
     && (stored.type === undefined || typeof stored.type === 'string')
+    && (stored.caseInfo === undefined || typeof stored.caseInfo === 'string')
     && (stored.diameter === undefined || Number.isFinite(stored.diameter))) return stored;
   return live ?? { designation: mm.spec.designation, manufacturerAbbrev: mm.meta.manufacturer,
     motorId: mm.meta.exMotorId ?? mm.meta.motorId, type: mm.meta.type };
@@ -63,8 +64,10 @@ export function mountedDelayEntry(mm: Pick<MountMotor, 'spec' | 'meta'>, catalog
 
 /** The label on the hardware, with any adjustable or simulation-only setting removed. */
 export function mountedMotorName(mm: Pick<MountMotor, 'label' | 'spec' | 'meta'>, catalogue = labelCatalogue()): string {
+  const entry = mountedDelayEntry(mm, catalogue);
   const delay = mm.meta.autoDelay ? NaN : mm.spec.ejectionDelay;
-  return flownMotorLabel(mountedDelayEntry(mm, catalogue), delay, catalogue) ?? stripDelay(mm.label);
+  const name = flownMotorLabel(entry, delay, catalogue);
+  return name && !isCombinedG80T(entry) ? name : stripDelay(name ?? mm.label);
 }
 
 /** One frozen loadout uses bare names unless different identities would collide.
@@ -213,11 +216,13 @@ export function motorTooltip(mm: MountMotor, catalogue = labelCatalogue()): stri
     : mountedDelayEntry(mm, catalogue);
   const manufacturer = displayMotorManufacturer(entry);
   const label = motorLabel(entry, mm.spec.ejectionDelay, mm.meta, catalogue);
-  const delay = mm.meta.autoDelay ? 'automatic delay'
-    : Number.isFinite(mm.spec.ejectionDelay) ? `${mm.spec.ejectionDelay} s delay`
-      : mm.spec.ejectionDelay === Infinity ? 'plugged' : 'unknown delay';
-  const bought = delayPolicy(entry).kind === 'fixed'
-    ? flownMotorLabel(entry, mm.meta.autoDelay ? NaN : mm.spec.ejectionDelay, catalogue) : undefined;
+  const policy = delayPolicy(entry);
+  const legacyPluggedAuto = mm.meta.autoDelay && fixedPluggedOnly(policy);
+  const auto = mm.meta.autoDelay && !legacyPluggedAuto;
+  const setting = legacyPluggedAuto ? Infinity : mm.spec.ejectionDelay;
+  const delay = auto ? 'automatic delay' : Number.isFinite(setting) ? `${setting} s delay`
+    : setting === Infinity ? 'plugged' : 'unknown delay';
+  const bought = policy.kind === 'fixed' ? flownMotorLabel(entry, auto ? NaN : setting, catalogue) : undefined;
   const designation = bought ?? entry.designation;
   return `${[manufacturer, designation].filter(Boolean).join(' ')}, ${delay} (${label})`;
 }

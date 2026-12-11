@@ -1,4 +1,5 @@
 import { ownEntry } from './ownEntry.js';
+import { orkMotorDelay } from './orkExportMotors.js';
 import type { RocketTree } from '@online-openrocket/engine';
 import { restoredWarnings, storedWarnings } from './storedWarnings.js';
 import { delayMountsOf, readDelay, resolutionMatchesPolicy, type DelayResolution } from './autoDelaySolver.js';
@@ -392,7 +393,8 @@ export function flightDataForExport(
     // and carries no flight data.
     if (!resolutionMatchesPolicy(resolution, delayMountsOf(motors, undefined, input.tree))) continue;
     if (!motors.every(([id, mm]) => {
-      const named = mm.meta.autoDelay ? ownEntry(ownEntry(autoDelays, r.flightConfigId!), id) ?? mm.spec.ejectionDelay : mm.spec.ejectionDelay;
+      const { delay: named } = orkMotorDelay(mm, ownEntry(ownEntry(autoDelays, r.flightConfigId!), id),
+        input.tree && { tree: input.tree, mountId: id });
       return readDelay(resolution.mounts.find((m) => m.mountId === id)!.flownDelay) === named;
     })) continue;
     const active = r.flightConfigId === input.activeConfigId;

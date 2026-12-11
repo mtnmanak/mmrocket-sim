@@ -1,8 +1,9 @@
-import { AEROTECH_DELAY_POLICY, AEROTECH_DMS_ALIASES, AEROTECH_DMS_WITH_SIX_SECOND_MINIMUM } from '../../scripts/aerotech-delay-policy.mjs';
+import { AEROTECH_ADJUSTABLE_DELAY_SETTINGS, AEROTECH_DELAY_POLICY, AEROTECH_DMS_ALIASES, AEROTECH_DMS_WITH_SIX_SECOND_MINIMUM, AEROTECH_G80T_DELAY, AEROTECH_RMS_SHIPPED_DELAYS, AEROTECH_RMS_SHIPPED_DELAY_SOURCE, LEGACY_AEROTECH_DELAY_POLICY } from '../../scripts/aerotech-delay-policy.mjs';
 import type { TcMotor } from './thrustcurve.js';
 import { parseDecimal } from './xmlUtil.js';
 
 const PLUGGED_DELAY_CODE = 90;
+const AEROTECH_RMS_MINIMUM = 4;
 
 /**
  * Delay options parsed from the motor's delays string ("0,3,5" → [0,3,5]).
@@ -52,13 +53,15 @@ export function delayOptions(motor: Pick<TcMotor, 'delays'>): number[] {
 }
 
 export type DelayPolicyMotor = Pick<TcMotor, 'designation'> &
-  Partial<Pick<TcMotor, 'manufacturerAbbrev' | 'delayAdjustable' | 'delays' | 'diameter' | 'motorId'>> & { type?: string };
+  Partial<Pick<TcMotor, 'manufacturerAbbrev' | 'delayAdjustable' | 'delays' | 'diameter' | 'motorId' | 'caseInfo'>> & { type?: string };
 
 export interface DelayPolicy {
   kind: 'fixed' | 'adjustable' | 'unknown';
   soldDelays: number[];
   plugged: boolean;
   pluggedName?: string;
+  adjustmentSettings?: readonly number[];
+  shippedDelay?: number;
   source?: string;
 }
 
@@ -68,6 +71,34 @@ export function fixedPluggedOnly(policy: DelayPolicy): boolean {
 
 export function isSoldDelay(policy: DelayPolicy, delay: number): boolean {
   return delay === Infinity ? policy.plugged : policy.soldDelays.includes(delay);
+}
+
+export function isCombinedG80T(motor: DelayPolicyMotor): boolean {
+  return motor.manufacturerAbbrev === 'AeroTech' && motor.type === 'SU' && motor.designation === 'G80T'
+    && delayOptions(motor).includes(AEROTECH_G80T_DELAY.settings.at(-1)!);
+}
+
+/** Keep /describe's RockSim every-delay default and resulting staging stable. */
+export function legacyRktDefaultDelay(motor: DelayPolicyMotor): number | null {
+  const listed = delayOptions(motor);
+  const longest = listed.filter(Number.isFinite).at(-1);
+  const aeroTech = motor.manufacturerAbbrev === 'AeroTech';
+  const reload = aeroTech && motor.type === 'reload';
+  const ex = motor.manufacturerAbbrev === 'EX' || motor.motorId?.startsWith('ex:');
+  if (!ex && motor.delayAdjustable === true && !reload) {
+    const shipped = /-(\d+(?:\.\d+)?)A$/i.exec(motor.designation);
+    if (shipped && Number(shipped[1]) < PLUGGED_DELAY_CODE) return Number(shipped[1]);
+  }
+  if (!ex && aeroTech && motor.delayAdjustable !== true && !(reload && longest === undefined && listed.includes(Infinity))
+    && Object.hasOwn(LEGACY_AEROTECH_DELAY_POLICY, motor.designation)) {
+    const checked = LEGACY_AEROTECH_DELAY_POLICY[motor.designation]!;
+    // /describe already kept the old listed default when it was removed from
+    // a verified, nonempty fixed list (for example E15W's former 10 s default).
+    const sold = checked.soldDelays.at(-1);
+    if (sold !== undefined) return longest !== undefined && !checked.soldDelays.includes(longest) ? longest : sold;
+    return checked.plugged ? Infinity : null;
+  }
+  return longest ?? listed.at(-1) ?? null;
 }
 
 /** Model spelling established by an adjustable DMS drawing or certification. */
@@ -80,7 +111,13 @@ export function documentedDmsModel(motor: DelayPolicyMotor): string | undefined 
 
 export type DelayConstraint =
   | { kind: 'fixed'; soldDelays: number[] }
-  | { kind: 'adjustable'; shippedDelay: number; minimumDelay?: number };
+  | { kind: 'adjustable'; shippedDelay: number; minimumDelay?: number; settings?: readonly number[] };
+
+export function isCustomAdjustableDelay(constraint: DelayConstraint | undefined, delay: number): boolean {
+  if (constraint?.kind !== 'adjustable' || !Number.isFinite(delay)) return false;
+  return constraint.settings ? !constraint.settings.includes(delay)
+    : delay < (constraint.minimumDelay ?? 0) || delay > constraint.shippedDelay;
+}
 
 /** Only finite settings can take part in the ballistic target calculation. */
 export function delayConstraint(motor: DelayPolicyMotor): DelayConstraint | undefined {
@@ -89,8 +126,13 @@ export function delayConstraint(motor: DelayPolicyMotor): DelayConstraint | unde
   if (policy.kind !== 'adjustable') return undefined;
   const suffix = /-(\d+(?:\.\d+)?)A$/i.exec(motor.designation);
   const rms = motor.manufacturerAbbrev === 'AeroTech' && motor.type === 'reload';
-  const shippedDelay = !rms && suffix ? Number(suffix[1]) : policy.soldDelays.at(-1);
+  const settings = policy.adjustmentSettings;
+  const shippedDelay = settings?.at(-1) ?? policy.shippedDelay
+    ?? (!rms && suffix ? Number(suffix[1]) : policy.soldDelays.at(-1));
   if (shippedDelay === undefined || !Number.isFinite(shippedDelay) || shippedDelay >= PLUGGED_DELAY_CODE) return undefined;
+  if (settings) return { kind: 'adjustable', shippedDelay, minimumDelay: settings[0], settings };
+  // AeroTech's RMS delay guidance sets a 4 s floor for shortened delays.
+  if (rms && shippedDelay >= AEROTECH_RMS_MINIMUM) return { kind: 'adjustable', shippedDelay, minimumDelay: AEROTECH_RMS_MINIMUM };
   // The general DMS instructions apply to these documented models. A bare
   // AeroTech SU type or a published list of delays does not establish a minimum.
   const diameter = motor.diameter ?? 0;
@@ -100,14 +142,16 @@ export function delayConstraint(motor: DelayPolicyMotor): DelayConstraint | unde
 
 /** The catalogue fields needed to interpret a mounted delay, including offline. */
 export function motorDelayFacts(motor: DelayPolicyMotor): DelayPolicyMotor {
-  const { designation, manufacturerAbbrev, delayAdjustable, delays, diameter, motorId, type } = motor;
-  return { designation, manufacturerAbbrev, delayAdjustable, delays, diameter, motorId, type };
+  const { designation, manufacturerAbbrev, delayAdjustable, delays, diameter, motorId, type, caseInfo } = motor;
+  return { designation, manufacturerAbbrev, delayAdjustable, delays, diameter, motorId, type, caseInfo };
 }
 
 export function policyDelayOptions(motor: DelayPolicyMotor): number[] {
   const policy = delayPolicy(motor);
-  return policy.kind === 'fixed'
-    ? [...policy.soldDelays, ...(policy.plugged ? [Infinity] : [])] : delayOptions(motor);
+  const { shippedDelay } = policy;
+  const options = shippedDelay === undefined ? policy.adjustmentSettings ?? policy.soldDelays
+    : [...policy.soldDelays.filter(d => d >= AEROTECH_RMS_MINIMUM && d < shippedDelay), shippedDelay];
+  return [...options, ...(policy.plugged ? [Infinity] : [])];
 }
 
 /** Explain a changed default only when the former catalogue setting is not sold. */
@@ -120,41 +164,71 @@ export function revisedFixedDefault(motor: DelayPolicyMotor): { delay: number; p
   return { delay, previousDelay: previous, note: `The app uses ${delay} s, the longest verified delay sold for this motor. The former ${previous} s default is not in the manufacturer's sold-delay list.` };
 }
 
+export function rmsShippedDelayNote(motor: DelayPolicyMotor): string | undefined {
+  const { shippedDelay } = delayPolicy(motor);
+  return shippedDelay === undefined ? undefined : `The app uses ${shippedDelay} s, the shipped delay in AeroTech's matrix and the motor browser's default.`;
+}
+
 export function adjustableDelayRange(constraint?: DelayConstraint): string | undefined {
   if (constraint?.kind !== 'adjustable') return undefined;
+  if (constraint.settings) return `Allowed delays: ${constraint.settings.join(', ')} s`;
   return constraint.minimumDelay === undefined ? `Shipped delay: ${constraint.shippedDelay} s`
     : `Allowed delay: ${constraint.minimumDelay} to ${constraint.shippedDelay} s`;
 }
 
 export function recommendedMotorDelay(optimum: number, constraint?: DelayConstraint): number {
   if (!constraint) return Math.max(0, Math.round(optimum));
-  if (constraint.kind === 'adjustable') {
+  if (constraint.kind === 'adjustable' && !constraint.settings) {
     return Math.min(Math.floor(constraint.shippedDelay), Math.max(Math.ceil(constraint.minimumDelay ?? 0), Math.round(optimum)));
   }
   // Equally close settings use the later charge. Compare the raw target.
-  return constraint.soldDelays.reduce((best, delay) => {
+  const settings = constraint.kind === 'fixed' ? constraint.soldDelays : constraint.settings!;
+  return settings.reduce((best, delay) => {
     const difference = Math.abs(delay - optimum) - Math.abs(best - optimum);
     return difference < 0 || (difference === 0 && delay > best) ? delay : best;
   });
 }
 
-export function delayPolicy(motor: DelayPolicyMotor): DelayPolicy {
+export function delayPolicy(motor: DelayPolicyMotor, legacyRktDefaults = false): DelayPolicy {
   const options = delayOptions(motor);
   const listed = { soldDelays: options.filter(Number.isFinite), plugged: options.includes(Infinity) };
   if (motor.manufacturerAbbrev === 'EX' || motor.motorId?.startsWith('ex:')) {
     return { kind: 'unknown', ...listed };
   }
-  if (motor.manufacturerAbbrev === 'AeroTech' && motor.type === 'reload' && listed.plugged && !listed.soldDelays.length) {
-    return { kind: 'unknown', ...listed };
-  }
-  if (motor.delayAdjustable === true) return { kind: 'adjustable', ...listed, source: 'ThrustCurve' };
   if (motor.manufacturerAbbrev === 'AeroTech') {
-    const checked = Object.hasOwn(AEROTECH_DELAY_POLICY, motor.designation) ? AEROTECH_DELAY_POLICY[motor.designation] : undefined;
-    if (checked) {
+    if (!legacyRktDefaults && isCombinedG80T(motor)) {
+      return { kind: 'adjustable', soldDelays: [...AEROTECH_G80T_DELAY.fixed.keys()], plugged: false,
+        adjustmentSettings: AEROTECH_G80T_DELAY.settings, source: AEROTECH_G80T_DELAY.source };
+    }
+    const reload = motor.type === 'reload';
+    const listedPluggedOnly = listed.plugged && !listed.soldDelays.length;
+    if (legacyRktDefaults && reload && listedPluggedOnly) return { kind: 'unknown', ...listed };
+    const policies = legacyRktDefaults ? LEGACY_AEROTECH_DELAY_POLICY : AEROTECH_DELAY_POLICY;
+    const checked = Object.hasOwn(policies, motor.designation) ? policies[motor.designation] : undefined;
+    if (checked && (motor.delayAdjustable !== true || !legacyRktDefaults && (reload || (checked.plugged && !checked.soldDelays.length)))) {
       const { kind, soldDelays, plugged, pluggedName, source } = checked;
       return { kind, soldDelays: [...soldDelays], plugged, ...(pluggedName ? { pluggedName } : {}), source };
     }
-    if (motor.type === 'reload') return { kind: 'adjustable', ...listed, source: 'AeroTech RMS' };
+    const shippedDelay = !legacyRktDefaults && reload && motor.delayAdjustable !== true
+      ? AEROTECH_RMS_SHIPPED_DELAYS.get(motor.designation.replace(/-\d+A$/i, '')) : undefined;
+    if (shippedDelay !== undefined) {
+      return { kind: 'adjustable', ...listed, shippedDelay, source: AEROTECH_RMS_SHIPPED_DELAY_SOURCE };
+    }
+    // HobbyLine case names do not imply a drillable delay. High-power-style
+    // products, including HP-G138T, can use the same casing.
+    const hobbyCase = /^RMS(?:[- ](?:18\/20|24\/40|24\/60|29\/40-120)$|[- ]R\/C(?:[- ]|$))/i.test(motor.caseInfo?.trim() ?? '');
+    const highPowerStyle = /^HP-|-\d+(?:\.\d+)?A$/i.test(motor.designation);
+    if (!legacyRktDefaults && reload && (listedPluggedOnly || (hobbyCase && !highPowerStyle))) {
+      return { kind: 'unknown', ...listed };
+    }
+    if (motor.delayAdjustable === true || reload) {
+      const adjustment = !legacyRktDefaults && Object.hasOwn(AEROTECH_ADJUSTABLE_DELAY_SETTINGS, motor.designation)
+        ? AEROTECH_ADJUSTABLE_DELAY_SETTINGS[motor.designation] : undefined;
+      return { kind: 'adjustable', ...listed, ...(adjustment ? { adjustmentSettings: adjustment.settings } : {}),
+        source: adjustment?.source ?? (motor.delayAdjustable === true ? 'ThrustCurve' : 'AeroTech RMS') };
+    }
+  } else if (motor.delayAdjustable === true) {
+    return { kind: 'adjustable', ...listed, source: 'ThrustCurve' };
   } else if (motor.type === 'SU' && listed.soldDelays.length) {
     return { kind: 'fixed', ...listed, source: 'ThrustCurve' };
   }

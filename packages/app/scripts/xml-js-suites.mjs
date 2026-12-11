@@ -33,6 +33,7 @@ export const XML_JS_SUITES = [
   // J23: motor-fit and flight-disclosure regressions.
   'src/services/flightDisclosures.test.ts',
   'src/services/motorFitWarnings.test.ts',
+  'src/services/motorMatch.test.ts',
   // Row 129: selected-simulation maxtime, clamps and round trips under both parsers.
   'src/services/maxFlightTime.test.ts',
   'src/services/asymmetricThrust.tester.test.ts',

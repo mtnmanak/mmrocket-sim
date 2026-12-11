@@ -35,7 +35,8 @@ import { MAX_DIMENSION_M } from '../tree/schema.js';
 import {
   isaPressurePa, PAD_PRESSURE_HPA_RANGE, PAD_TEMP_C_RANGE, padAir, padPressureIssue, SITE_ALTITUDE_M_RANGE,
 } from './atmosphere.js';
-import { findDbMotor, hasMassData, withoutLabelDelay, type MotorDbEntry } from './motorDb.js';
+import { findDbMotor, hasMassData, purchaseDelay, withoutLabelDelay, type MotorDbEntry } from './motorDb.js';
+import { delayPolicy, fixedPluggedOnly } from './motorDelayPolicy.js';
 import { decodeXml, escapeXml as esc, lookupTable, parseDecimal, xmlNum, xmlText as text } from './xmlUtil.js';
 import { matcherEngineName } from '../../scripts/matcher-engine-name.mjs';
 import { gunzipCapped, unzipMember } from './zipMember.js';
@@ -389,7 +390,7 @@ function javaDoubleText(value: string | null): value is string {
 }
 
 /** Keep a catalogue suffix on the motor identity while reading a stated ejection delay. */
-export function parseCdx1Engine(s: string, catalogue?: MotorDbEntry[]): {
+export function parseCdx1Engine(s: string, catalogue?: MotorDbEntry[], legacyRktDefaults = false): {
   designation: string; manufacturer: string; delay?: number; explicitDelay?: number | 'plugged';
 } | null {
   const parts = matcherEngineName(s);
@@ -397,8 +398,12 @@ export function parseCdx1Engine(s: string, catalogue?: MotorDbEntry[]): {
   let [designation, manufacturer] = parts;
   let delay: number | undefined;
   // D5-P, B4-4 and BB-54-1750 can be exact motor identities.
-  const whole = findDbMotor(designation, undefined, catalogue, manufacturer);
+  const whole = findDbMotor(designation, undefined, catalogue, manufacturer, undefined, legacyRktDefaults);
   const exact = whole?.designation.toLowerCase() === designation.toLowerCase();
+  const purchased = !legacyRktDefaults && whole ? purchaseDelay(whole, designation, catalogue) : undefined;
+  // A purchase alias can supply the delay without rewriting an exact file identity.
+  if (whole && purchased != null) return { designation: exact ? designation : whole.designation, manufacturer, delay: purchased,
+    explicitDelay: purchased === Infinity ? 'plugged' : purchased };
   const dm = exact && withoutLabelDelay(designation.toUpperCase()) === designation.toUpperCase() ? null : designation.match(/-([0-9]+|[pP])$/);
   if (dm) {
     if (!exact) designation = designation.slice(0, designation.lastIndexOf('-'));
@@ -415,6 +420,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   units?: UnitSelection;
   /** Subtracted motor mass and moment must agree with the later match (2026-10-01). */
   catalogue?: MotorDbEntry[];
+  legacyRktDefaults?: boolean;
   /** Choice when the import began, including a session override. Omit when unknown. */
   aeroChoice?: AeroChoice;
   /** Altitude unit for new height notes (N032); legacy name matches the file door. */
@@ -1337,6 +1343,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     nozzleSource.set(cfgId, sources);
     return out;
   };
+  const motorRowOf = (ref: OrkMotorRef) =>
+    findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer, ref.matchContext, opts?.legacyRktDefaults);
   for (const [simIdx, sim] of sims.entries()) {
     const cfgMotors: Record<string, OrkMotorRef> = {};
     const separations: Record<string, SeparationTuple> = {};
@@ -1355,7 +1363,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       const engineStr = text(sim, `:scope > ${slot.engine}`);
       if (!engineStr || engineStr.includes('NoThrust')) continue;
-      const eng = parseCdx1Engine(engineStr, opts?.catalogue);
+      const eng = parseCdx1Engine(engineStr, opts?.catalogue, opts?.legacyRktDefaults);
       const stage = stages[stageIdx];
       const mount = aftTube(stage);
       if (!eng || !stage?.id || !mount?.id) {
@@ -1381,6 +1389,12 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         ignitionEvent: 'burnout',
         ignitionDelay: 'ignitionDelay' in slot ? num(sim, slot.ignitionDelay, 0) : 0,
       };
+      // The writer keeps the raw catalogue name. A verified plugged-only
+      // booster with that bare name has no charge, even with no file suffix.
+      if (!opts?.legacyRktDefaults && stageIdx > 0 && eng.delay === undefined) {
+        const row = motorRowOf(ref);
+        if (row && fixedPluggedOnly(delayPolicy(row))) ref.delay = Infinity;
+      }
       cfgMotors[mount.id] = ref;
       placed.push({ stageIdx, ref });
       if (stageIdx > 0 && 'include' in slot) { // include gate passed above
@@ -1557,7 +1571,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     // groups in the shipped catalogue — the mass and moment subtracted here
     // could come from a different motor than the one that flies. Worst real
     // case measured: Contrail K456 at 2.220 kg against the other K456.
-    const db = findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer, ref.matchContext);
+    const db = motorRowOf(ref);
     // NO catalog entry at all is not the same as an entry we cannot trust, and
     // the two must not skip together. With no entry App.matchImportedMotor
     // mounts NOTHING and says so, so the rocket really does fly with no motor
@@ -2580,7 +2594,7 @@ export function cdx1EngineSlots({ tree, motors, engineExport, notes }: Pick<Cdx1
   // .CDX1 export — and the first fix filled a parallel delays array by
   // side-effect pushes on each of the map's exit paths, one future
   // early-return away from writing Booster1's delay into the Sustainer cell.
-  return stagesIn.map((st, stIdx): { engine: string | null; ignitionDelay: number; motor?: Cdx1ExportEngine } => {
+  return stagesIn.map((st, stIdx): { engine: string | null; ignitionDelay: number; motor?: Cdx1ExportEngine; delayLossNoted?: true } => {
     if (!engineOn || !motors) return { engine: null, ignitionDelay: 0 };
     let found: Cdx1ExportEngine | undefined;
     let motorCount = 0;
@@ -2620,10 +2634,17 @@ export function cdx1EngineSlots({ tree, motors, engineExport, notes }: Pick<Cdx1
       notes?.push(`Motor “${noteField(found.designation)}”: .CDX1 cannot keep the launch-stage ignition delay of ${found.ignitionDelay ?? 0} s. `
         + 'On reopen it ignites at launch with no delay, which can change the flight. Save .ork to keep this timing.');
     }
+    const g80tDelayLoss = abbrev === 'AT' && found?.designation === 'G80T'
+      ? found.autoDelay ? 'the Auto (optimal) ejection delay'
+        : found.delay === Infinity ? 'the plugged setting'
+          : typeof found.delay === 'number' && Number.isFinite(found.delay) ? `the ${found.delay} s ejection delay` : undefined
+      : undefined;
+    if (g80tDelayLoss) notes?.push(`.CDX1 drops ${g80tDelayLoss} for G80T. Save .ork to keep the motor delay.`);
     return {
       engine: found && abbrev ? `${found.designation}  (${abbrev})` : null,
       ignitionDelay,
       ...(found ? { motor: found } : {}),
+      ...(g80tDelayLoss ? { delayLossNoted: true } : {}),
     };
   });
 }

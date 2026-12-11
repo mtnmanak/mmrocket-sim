@@ -5,7 +5,7 @@ import { kernelStageIdByNode, motorMounts, mountName } from '../tree/treeModel.j
 import { motorLengthLimit } from '../tree/motorLength.js';
 import { diameterClass, fitsMount, MOUNT_TOLERANCE_MM } from './motorDb.js';
 import { motorIdentity } from './hardwareMass.js';
-import { delayPolicy } from './motorDelayPolicy.js';
+import { delayPolicy, fixedPluggedOnly } from './motorDelayPolicy.js';
 import { mountedDelayEntry } from './motorLabels.js';
 import { withAuto, withDelay } from './mountDelayEdits.js';
 import { stableJson } from './dirtyState.js';
@@ -55,10 +55,8 @@ export function otherMountMotor(fresh: MountMotor, old?: MountMotor, ref?: OrkMo
   const next = { ...unweighed, ignition: old?.ignition ?? fresh.ignition };
   const entry = mountedDelayEntry(fresh);
   const policy = delayPolicy(entry);
-  // An explicitly plugged pick takes precedence, except that a factory-plugged
-  // fixed family can inherit the target's explicit Custom delay.
-  if (fresh.spec.ejectionDelay === Infinity && !fresh.meta.autoDelay
-    && !(policy.kind === 'fixed' && policy.plugged && policy.soldDelays.length === 0)) return withAuto(next, false);
+  if (fixedPluggedOnly(policy)) return withDelay(next, Infinity);
+  if (fresh.spec.ejectionDelay === Infinity && !fresh.meta.autoDelay) return withAuto(next, false);
   if (!old && !ref) return next;
   if (old ? old.meta.autoDelay : ref?.autoDelay) return withAuto(next, true);
   const delay = old?.spec.ejectionDelay ?? ref!.delay;
