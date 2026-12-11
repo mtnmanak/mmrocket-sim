@@ -11,7 +11,8 @@ import { withFlownNozzles } from './flownNozzles.js';
 import { designFingerprint, type DesignSnapshot } from './dirtyState.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS } from '../prefs/units.js';
 import { getCatalogue, MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './motorDb.js';
-import { matchImportedMotor, type fetchSpecByDigest } from './motorMatch.js';
+import { delayPolicy } from './motorDelayPolicy.js';
+import { matchImportedMotor, mountMotorFromDb, type fetchSpecByDigest } from './motorMatch.js';
 import { toOrkMotor } from './orkExportMotors.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { defaultTree, motorMounts } from '../tree/treeModel.js';
@@ -20,6 +21,7 @@ import { planConfigSwitch, resolveImportMotors, type ImportedDesign } from './im
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { acceptedOtherMakerNotes, applyOpenMotorChoices, collectOpenMotorIdentities, commitOpenMotorChoices, type OpenMotorState } from './openMotorChoices.js';
 import { importRkt } from './rocksimFile.js';
+import { labelMotor } from './motorLabels.testSupport.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const fetchSpec = vi.fn<typeof fetchSpecByDigest>(async (row, delay) => ({
@@ -34,6 +36,7 @@ const classic = { ...exToDbEntry(shortFixture), motorId: 'fixture-classic', manu
   designation: 'F67C', commonName: 'F67', diameter: 29, delays: '4,6,9', propInfo: 'Classic' };
 const white = { ...classic, motorId: 'fixture-white', designation: 'F67W', propInfo: 'White Lightning' };
 const catalogue = [classic, white];
+const catalogueDelayFixture = () => MOTOR_DB.find(m => m.type === 'SU' && delayPolicy(m).kind === 'unknown')!;
 
 it.each(['alternate', 'empty', 'empty with an unmatched mount'] as const)('W2-a stages a clustered RockSim booster from the confirmed %s choice', async choice => {
   const body = (serial: number) => `<BodyTube><SerialNo>${serial}</SerialNo>
@@ -96,6 +99,26 @@ function offerCatalogueRow(group: Awaited<ReturnType<typeof fixture>>['groups'][
 }
 
 describe('ask at open choices', () => {
+  it.each(['E6-RCT', 'F13-RCT', 'N3120X-PS'])('does not transfer a finite charge to a replacement %s', async designation => {
+    const row = { ...labelMotor(designation, 'AeroTech', `chosen-${designation}`), delays: '4,6,8,P' };
+    const charged = labelMotor('F67', 'Enerjet');
+    const source = { ...ref, diameter: row.diameter / 1000, length: row.length / 1000 };
+    const choice = { kind: 'catalogue' as const, motor: row };
+    const group = { key: 'replacement', ref: source, candidates: [row], carriedBy: [],
+      locations: [{ configId: null, mountId: 'm', ref: source }] };
+    const ignition = { event: 'launch' as const, delay: 0 };
+    const old = mountMotorFromDb(charged, await fetchSpec(charged, source.delay), source.delay, ignition);
+    const state = { tree: { components: [] }, mountMotors: { m: old }, savedConfigs: [], unmatchedRefs: {} };
+    const next = await applyOpenMotorChoices(state, null, [group], { replacement: choice }, fetchSpec);
+    expect(next.mountMotors.m?.spec.ejectionDelay).toBe(Infinity);
+    expect(fetchSpec).toHaveBeenLastCalledWith(row, Infinity, source.digest);
+
+    const saved = mountMotorFromDb(row, await fetchSpec(row, 8), 8, ignition);
+    const kept = await applyOpenMotorChoices({ ...state, mountMotors: { m: saved } }, null, [group],
+      { replacement: choice }, fetchSpec);
+    expect(kept.mountMotors.m?.spec.ejectionDelay).toBe(8);
+  });
+
   it('S7a-4 separates identical references with different offers', async () => {
     const { imported, resolved, snapshot } = await fixture();
     const result = resolved.working.n!;
@@ -232,7 +255,7 @@ describe('ask at open choices', () => {
     const { state, groups } = await fixture();
     const old = { ...state.mountMotors.m!, meta: { ...state.mountMotors.m!.meta, autoDelay: true },
       spec: { ...state.mountMotors.m!.spec, ejectionDelay: 0 } };
-    const row = { ...MOTOR_DB.find(m => m.motorId !== old.meta.motorId)!, motorId: 'choice-test', delays: '0,3,5' };
+    const row = { ...catalogueDelayFixture(), motorId: 'choice-test', delays: '0,3,5' };
     const source = { ...ref, autoDelay: true as const, ...(every ? { rktEveryDelay: true as const } : {}) };
     const group = { ...offerCatalogueRow(groups[0]!, row), locations: [{ configId: null, mountId: 'm', ref: source }] };
     const next = await applyOpenMotorChoices({ ...state, mountMotors: { m: old } }, null,
@@ -241,7 +264,7 @@ describe('ask at open choices', () => {
     expect(next.mountMotors.m!.meta.autoDelay === true).toBe(!every);
   });
   it.each([
-    ['F25W', false, true, 9], ['F25W', true, false, 9], ['HP-I65W', false, false, 7],
+    ['F25W', false, true, 9], ['F25W', true, false, 9], ['HP-I65W', false, false, Infinity],
   ] as const)('chooses %s with every-delay %s and preserves only the intended delay/Auto setting', async (designation, every, expectAuto, expectDelay) => {
     const { state, groups } = await fixture();
     const oldMotor = state.mountMotors.m!;
@@ -255,15 +278,16 @@ describe('ask at open choices', () => {
     const mounted = next.mountMotors.m!;
     expect(mounted.spec.ejectionDelay).toBe(expectDelay);
     expect(mounted.meta.autoDelay === true).toBe(expectAuto);
-    if (designation === 'HP-I65W') expect(mounted.label).toContain('Custom simulation, 7 s');
+    if (designation === 'HP-I65W') expect(mounted.label).toBe('I65W-PS');
   });
   it.each([['', '0,3,5', false, 5], ['0,3,5', '', true, 0]] as const)(
     'J4 r2 S7a-g6 recomputes every-delay Auto after refreshing %s to %s', async (before, after, auto, delay) => {
-      const original = { ...MOTOR_DB[0]!, delays: before };
+      const shipped = catalogueDelayFixture();
+      const original = { ...shipped, delays: before };
       const changed = { ...original, delays: after };
       const install = (row: typeof original) => setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE,
         fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length, added: [],
-        changed: [{ motorId: original.motorId, before: MOTOR_DB[0]!, after: row, fields: ['delays'] }], removed: [], rejected: [] });
+        changed: [{ motorId: original.motorId, before: shipped, after: row, fields: ['delays'] }], removed: [], rejected: [] });
       install(original);
       const source = { ...ref, rktEveryDelay: true as const };
       const group = { key: 'refresh', ref: source, candidates: [original], carriedBy: [],
@@ -330,7 +354,7 @@ describe('ask at open choices', () => {
 
   it.each(['before', 'during'] as const)('loads the live catalogue row when an overlay changes %s the curve wait', async when => {
     setCatalogueOverlay(null);
-    const original = MOTOR_DB[0]!;
+    const original = catalogueDelayFixture();
     const changed = { ...original, propInfo: 'updated propellant', length: original.length + 10, delays: '11' };
     const reference = { ...ref, delay: 6 };
     const group = { key: 'g', ref: reference, candidates: [original], carriedBy: [],
@@ -555,12 +579,16 @@ describe('ask at open choices', () => {
     const next = await applyOpenMotorChoices(state, 'a', groups, { [groups[0]!.key]: { kind: 'catalogue', motor: row } }, fetchSpec);
     // The file's <digest> goes along to the curve load (its third argument),
     // so the motor the file named loads the curve desktop flew.
-    expect(fetchSpec).toHaveBeenCalled();
-    for (const call of fetchSpec.mock.calls) expect(call).toEqual([row, 6, 'file-digest']);
-    for (const motor of [next.mountMotors.m!, next.mountMotors.n!, next.savedConfigs[0]!.motors.m!, next.savedConfigs[1]!.motors.m!]) {
+    expect(new Set(fetchSpec.mock.calls.map(([, delay]) => delay))).toEqual(new Set([6, 9]));
+    for (const [loadedRow, , digest] of fetchSpec.mock.calls) {
+      expect(loadedRow).toEqual(row);
+      expect(digest).toBe('file-digest');
+    }
+    for (const [motor, delay] of [[next.mountMotors.m!, 6], [next.mountMotors.n!, 6],
+      [next.savedConfigs[0]!.motors.m!, 6], [next.savedConfigs[1]!.motors.m!, 9]] as const) {
       expect(motor.meta.motorId).toBe(row.motorId);
       expect(motor.openNote).toBeUndefined();
-      expect(motor.spec.ejectionDelay).toBe(6);
+      expect(motor.spec.ejectionDelay).toBe(delay);
       expect(motor.ignition).toEqual({ event: 'burnout', delay: 1.5 });
       expect(motor.meta.orkManufacturer).toBeUndefined();
       expect(motor.meta.orkDigest).toBe('file-digest');

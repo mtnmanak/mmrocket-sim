@@ -14,6 +14,7 @@ import { exportCdx1, importCdx1 } from './rasaeroFile.js';
 import { matchImportedMotor, refToExportMotor } from './motorMatch.js';
 import { loadPresets } from './presets.js';
 import { findDbMotor, MOTOR_DB } from './motorDb.js';
+import { labelMotor } from './motorLabels.testSupport.js';
 import { bundledSimFiles, defaultDelay, delayOptions } from './thrustcurve.js';
 import { clusterOffsets } from '../tree/cluster.js';
 import { estimateMotorRoom } from '../tree/motorRoom.js';
@@ -2288,17 +2289,18 @@ describe('RockSim ejection-delay sentinels', () => {
    * until audit 2026-09-23. It is the catalogue's: RockSim's multi-delay run
    * flies the list in ITS motor data. NukeProMax.RKT's H128W run flies 6, 10
    * and 14 s (<DelayTime>6.,10.,14.) and ejects at 15.5 s; thrustcurve.org
-   * lists 4, 6, 8 and 10, so the app takes 10.
+   * lists 4, 6, 8 and 10, but the app uses the matrix's shipped 14 s.
    */
   it('−1 says the delay is the catalogue default the browser picks, not the one RockSim reports', () => {
+    const motor = { ...labelMotor('H128W', 'AeroTech'), type: 'reload' as const, delays: '4,6,8,10' };
     const r = importRkt(rkt(['<EjectionDelay>-1.</EjectionDelay>'])
       .replace('<EngineCode>C6</EngineCode><EngineMfg>Estes</EngineMfg>',
-        '<EngineCode>H128W</EngineCode><EngineMfg>Aerotech</EngineMfg>'));
+        '<EngineCode>H128W</EngineCode><EngineMfg>Aerotech</EngineMfg>'), { catalogue: [motor] });
     const ref = Object.values(r.motors)[0]!;
-    expect(ref.delay).toBe(10);
+    expect(ref.delay).toBe(14);
     const note = r.notes.find((n) => /EjectionDelay −1/.test(n))!;
     expect(note).toMatch(
-      /this takes 10 s, the motor browser’s own default for it: the longest delay the motor database lists\./);
+      /uses 14 s, the shipped delay in AeroTech's matrix and the motor browser's default\./);
     expect(note).toMatch(/RockSim flies the delays in its own list, which can differ/);
     expect(note).not.toMatch(/RockSim's own run reports|the longest, /);
   });
@@ -2410,6 +2412,14 @@ describe('RockSim ejection-delay sentinels', () => {
     expect(Object.values(back.motors)).toHaveLength(3);
     expect(back.notes.filter((n) => /plugged/.test(n)))
       .toEqual([expect.stringMatching(/^Motor C6 \(3 mounts\): plugged/)]);
+  });
+
+  it.each([
+    ['E18W', 'reload', '4,7,9', 9, 7], ['E6', 'SU', '4,6,8,P', 8, Infinity], ['H128W', 'reload', '4,6,8,10', 10, 14],
+  ] as const)('uses the pre-matrix default for %s only on a legacy every-delay read', (designation, type, delays, legacy, stock) => {
+    const row = { ...labelMotor(designation, 'AeroTech'), type, delays };
+    expect(rktEveryDelay(designation, 'AeroTech', undefined, [row], true)).toEqual({ delay: legacy });
+    expect(rktEveryDelay(designation, 'AeroTech', undefined, [row])).toMatchObject({ delay: stock });
   });
 
   it("pins the −1 rule to the motor browser's default pick, for every motor in the shipped catalogue", () => {

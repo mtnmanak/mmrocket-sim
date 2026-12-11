@@ -1,8 +1,8 @@
 import { INITIAL_UNITS, noticeEqual, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { usableMotorMasses } from './motorMass.js';
 import type { TcMotor } from './thrustcurve.js';
-import { VERIFIED_FIXED_DELAY_SUFFIXES } from '../../scripts/aerotech-delay-policy.mjs';
-import { delayPolicy, documentedDmsModel, fixedPluggedOnly, isSoldDelay, policyDelayOptions, type DelayPolicy, type DelayPolicyMotor } from './motorDelayPolicy.js';
+import { AEROTECH_G80T_DELAY, AEROTECH_MATRIX_LOADABLES, AEROTECH_PURCHASE_NAME_MODELS, VERIFIED_FIXED_DELAY_SUFFIXES } from '../../scripts/aerotech-delay-policy.mjs';
+import { delayConstraint, delayPolicy, documentedDmsModel, fixedPluggedOnly, isCombinedG80T, isCustomAdjustableDelay, isSoldDelay, policyDelayOptions, type DelayPolicy, type DelayPolicyMotor } from './motorDelayPolicy.js';
 import type { CatalogueSnapshotRef } from './catalogueClient.js';
 import { lookupTable } from './xmlUtil.js';
 import { IMPULSE_PREFIX, looseDesignation as loose, prefixWithoutSplit } from './designationText.js';
@@ -251,6 +251,7 @@ export function legacyMotorLabel(
 function fixedNameParts(entry: DelayPolicyMotor): { stem: string; suffix: string; model: string } | undefined {
   const name = displayDesignation(entry.designation, entry.manufacturerAbbrev);
   if (entry.manufacturerAbbrev === 'AeroTech') {
+    if (name === 'G33') return { stem: name, suffix: 'J', model: name };
     // The cited 2010 release includes HP- in this fixed family's name.
     const model = entry.designation === 'HP-G75M' ? entry.designation : name.replace(/\/L$/i, '');
     const match = /^((?:HP-)?[A-O]\d+(?:\.\d+)?)(?:-\d+(?:\.\d+)?)?([A-Z]+)(?:-\d+(?:\.\d+)?A?|-P)?$/i.exec(model);
@@ -266,8 +267,13 @@ function fixedNameParts(entry: DelayPolicyMotor): { stem: string; suffix: string
   return { stem, suffix, model: stem + suffix };
 }
 
-function verifiedMotorName(entry: DelayPolicyMotor, delay: number, policy: DelayPolicy): string | undefined {
+function verifiedMotorName(entry: DelayPolicyMotor, delay: number, policy: DelayPolicy, legacyRktDefaults: boolean): string | undefined {
   if (policy.kind === 'unknown') return undefined;
+  if (!legacyRktDefaults && isCombinedG80T(entry)) {
+    const { adjustableName, fixed, settings } = AEROTECH_G80T_DELAY;
+    return fixed.get(delay) ?? (settings.includes(delay) && delay !== settings.at(-1)
+      ? `${adjustableName} set to ${delay} s` : adjustableName);
+  }
   if (policy.kind === 'adjustable') return documentedDmsModel(entry);
   const parts = fixedNameParts(entry);
   if (!parts) return undefined;
@@ -275,22 +281,28 @@ function verifiedMotorName(entry: DelayPolicyMotor, delay: number, policy: Delay
     return policy.pluggedName ?? (/-PS$/i.test(parts.model) ? parts.model
       : entry.manufacturerAbbrev === 'AeroTech' ? `${parts.model}-P` : `${parts.stem}-P${parts.suffix}`);
   }
-  return policy.soldDelays.includes(delay) ? `${parts.stem}-${delay}${parts.suffix}` : parts.model;
+  if (!policy.soldDelays.includes(delay)) return parts.model;
+  const designation = displayDesignation(entry.designation, entry.manufacturerAbbrev);
+  if (!legacyRktDefaults && entry.manufacturerAbbrev === 'AeroTech' && designation.endsWith(`-${delay}`)) return designation;
+  const loadableSuffix = !legacyRktDefaults && entry.manufacturerAbbrev === 'AeroTech' && AEROTECH_MATRIX_LOADABLES.has(designation) ? '/L' : '';
+  return `${parts.stem}-${delay}${parts.suffix}${loadableSuffix}`;
 }
 
 const emittedMotorNames = new WeakMap<readonly MotorDbEntry[], Map<string, Map<string, string>>>();
+const legacyEmittedMotorNames = new WeakMap<readonly MotorDbEntry[], Map<string, Map<string, string>>>();
 
-function catalogueEmittedNames(catalogue: readonly MotorDbEntry[]) {
-  let groups = emittedMotorNames.get(catalogue);
+function catalogueEmittedNames(catalogue: readonly MotorDbEntry[], legacyRktDefaults: boolean) {
+  const cache = legacyRktDefaults ? legacyEmittedMotorNames : emittedMotorNames;
+  let groups = cache.get(catalogue);
   if (!groups) {
     groups = new Map();
     for (const row of catalogue) {
-      const policy = delayPolicy(row);
-      const model = verifiedMotorName(row, NaN, policy);
+      const policy = delayPolicy(row, legacyRktDefaults);
+      const model = verifiedMotorName(row, NaN, policy, legacyRktDefaults);
       const names = [model ?? legacyLabelBase(row, catalogue)];
       if (policy.kind !== 'adjustable' || model === undefined) {
         const delays = [...policy.soldDelays, ...(policy.plugged ? [Infinity] : [])];
-        names.push(...delays.map(delay => verifiedMotorName(row, delay, policy)
+        names.push(...delays.map(delay => verifiedMotorName(row, delay, policy, legacyRktDefaults)
           ?? legacyMotorLabel(row, delay, {}, catalogue)));
       }
       for (const name of names) {
@@ -300,17 +312,18 @@ function catalogueEmittedNames(catalogue: readonly MotorDbEntry[]) {
         groups.set(key, rows);
       }
     }
-    emittedMotorNames.set(catalogue, groups);
+    cache.set(catalogue, groups);
   }
   return groups;
 }
 
 /** Verified purchase spelling or adjustable model name. Legacy labels handle other rows. */
-export function flownMotorLabel(entry: DelayPolicyMotor, delay: number, catalogue: readonly MotorDbEntry[] = getCatalogue()): string | undefined {
-  const policy = delayPolicy(entry);
-  const name = verifiedMotorName(entry, delay, policy);
+export function flownMotorLabel(entry: DelayPolicyMotor, delay: number, catalogue: readonly MotorDbEntry[] = getCatalogue(),
+  legacyRktDefaults = false): string | undefined {
+  const policy = delayPolicy(entry, legacyRktDefaults);
+  const name = verifiedMotorName(entry, delay, policy, legacyRktDefaults);
   if (name === undefined || name === entry.designation || !entry.manufacturerAbbrev) return name;
-  const rows = catalogueEmittedNames(catalogue).get(`${entry.manufacturerAbbrev}\0${name}`);
+  const rows = catalogueEmittedNames(catalogue, legacyRktDefaults).get(`${entry.manufacturerAbbrev}\0${name}`);
   const loadable = /\/L$/i.test(entry.designation);
   const clash = rows && [...rows].some(([id, designation]) => id !== entry.motorId && designation !== entry.designation
     && (loadable || !/\/L$/i.test(designation)));
@@ -320,24 +333,62 @@ export function flownMotorLabel(entry: DelayPolicyMotor, delay: number, catalogu
   return qualifier === name ? name : `${name} (${qualifier})`;
 }
 
-export function fixedDelayChoices(entry: DelayPolicyMotor, catalogue: readonly MotorDbEntry[] = getCatalogue()) {
-  if (delayPolicy(entry).kind !== 'fixed') return [];
+export function namedDelayChoices(entry: DelayPolicyMotor, catalogue: readonly MotorDbEntry[] = getCatalogue()) {
+  if (delayPolicy(entry).kind !== 'fixed' && !isCombinedG80T(entry)) return [];
   return policyDelayOptions(entry).map(delay => ({ delay, label: motorLabel(entry, delay, {}, catalogue) }));
+}
+
+const purchaseAliases = new WeakMap<readonly MotorDbEntry[], Map<string, Map<MotorDbEntry, number>>>();
+const g80tPurchases: readonly (readonly [number, string])[] = [
+  ...AEROTECH_G80T_DELAY.fixed,
+  [AEROTECH_G80T_DELAY.settings.at(-1)!, AEROTECH_G80T_DELAY.adjustableName],
+];
+const g80tPurchaseNames = g80tPurchases.map(([, name]) => name.toLowerCase());
+
+function aeroTechPurchaseAliases(catalogue: readonly MotorDbEntry[], name: string) {
+  let aliases = purchaseAliases.get(catalogue);
+  if (!aliases) {
+    aliases = new Map();
+    for (const row of catalogue) {
+      const variants = isCombinedG80T(row) ? g80tPurchases
+        : row.manufacturerAbbrev === 'AeroTech' && AEROTECH_PURCHASE_NAME_MODELS.has(row.designation)
+          && delayPolicy(row).kind === 'fixed'
+          ? policyDelayOptions(row).map(delay => [delay, flownMotorLabel(row, delay, catalogue)] as const) : [];
+      for (const [delay, name] of variants) {
+        if (!name) continue;
+        const label = name.toLowerCase();
+        const matches = aliases.get(label) ?? new Map<MotorDbEntry, number>();
+        matches.set(row, delay);
+        aliases.set(label, matches);
+      }
+    }
+    purchaseAliases.set(catalogue, aliases);
+  }
+  return aliases.get(name.trim().toLowerCase());
+}
+
+/** Delay embedded in a verified maker spelling, for formats with no delay field. */
+export function purchaseDelay(entry: MotorDbEntry, designation: string, catalogue: readonly MotorDbEntry[] = getCatalogue()): number | undefined {
+  return aeroTechPurchaseAliases(catalogue, designation)?.get(entry);
 }
 
 /** Loaded labels also display the selected setting when it is separate from the purchase name. */
 export function motorLabel(
   entry: DelayPolicyMotor,
   delay: number,
-  { autoDelay = false }: { autoDelay?: boolean } = {},
+  { autoDelay = false, legacyRktDefaults = false }: { autoDelay?: boolean; legacyRktDefaults?: boolean } = {},
   catalogue: readonly MotorDbEntry[] = getCatalogue(),
 ): string {
-  const policy = delayPolicy(entry);
+  const policy = delayPolicy(entry, legacyRktDefaults);
   const legacyPluggedAuto = autoDelay && fixedPluggedOnly(policy);
-  if (legacyPluggedAuto) return flownMotorLabel(entry, Infinity, catalogue) ?? legacyMotorLabel(entry, Infinity, {}, catalogue);
-  const name = flownMotorLabel(entry, autoDelay ? NaN : delay, catalogue);
+  if (legacyPluggedAuto) return flownMotorLabel(entry, Infinity, catalogue, legacyRktDefaults) ?? legacyMotorLabel(entry, Infinity, {}, catalogue);
+  const name = flownMotorLabel(entry, autoDelay ? NaN : delay, catalogue, legacyRktDefaults);
+  if (!legacyRktDefaults && !autoDelay && policy.kind === 'adjustable' && isCustomAdjustableDelay(delayConstraint(entry), delay)) {
+    return `${name ?? legacyLabelBase(entry, catalogue)} — Custom (simulation), ${delay} s`;
+  }
   if (name === undefined) return legacyMotorLabel(entry, delay, { autoDelay }, catalogue);
   if (autoDelay) return `${name} (auto delay)`;
+  if (!legacyRktDefaults && Number.isFinite(delay) && isCombinedG80T(entry)) return name;
   const fixed = policy.kind === 'fixed';
   if (fixed && isSoldDelay(policy, delay)) return name;
   const setting = Number.isFinite(delay) ? `${delay} s` : delay === Infinity ? 'plugged' : 'unknown delay';
@@ -585,7 +636,8 @@ export function propellantsForMount(
 export function matchesMotorText(motor: MotorDbEntry, text: string): boolean {
   return motor.designation.toLowerCase().includes(text)
     || displayDesignation(motor.designation, motor.manufacturerAbbrev).toLowerCase().includes(text)
-    || motor.commonName.toLowerCase().includes(text);
+    || motor.commonName.toLowerCase().includes(text)
+    || isCombinedG80T(motor) && g80tPurchaseNames.some(name => name.includes(text));
 }
 
 export function filterMotors(filter: MotorFilter, motors: MotorDbEntry[] = getCatalogue()): MotorDbEntry[] {
@@ -1045,6 +1097,14 @@ export function evidenceGatedMotorId(designation: string, manufacturer?: string)
  * Finds the bundled-DB motor a design file refers to, with how firmly it was
  * found. {@link findDbMotor} is this without the detail.
  */
+interface MotorMatchIdentity {
+  digestOwners?: readonly string[];
+  diameterToleranceMm?: number;
+  lengthMm?: number;
+  unique?: boolean;
+  legacyRktDefaults?: boolean;
+}
+
 export function matchDbMotor(
   designation: string,
   diameterMm?: number,
@@ -1053,7 +1113,7 @@ export function matchDbMotor(
   context?: MotorMatchContext,
   units: UnitSelection = INITIAL_UNITS,
   outcome?: { conflict?: boolean },
-  identity: { digestOwners?: readonly string[]; diameterToleranceMm?: number; lengthMm?: number; unique?: boolean } = {},
+  identity: MotorMatchIdentity = {},
 ): DbMotorMatch | null {
   if (outcome) outcome.conflict = false;
   const versionCatalogue = motors;
@@ -1141,10 +1201,11 @@ function rankMatches(
   manufacturer: string | undefined,
   admit: (m: MotorDbEntry) => boolean,
   context?: MotorMatchContext,
-  identity: { digestOwners?: readonly string[]; diameterToleranceMm?: number; lengthMm?: number; unique?: boolean } = {},
+  identity: MotorMatchIdentity = {},
   versionCatalogue: MotorDbEntry[] = motors,
 ): DbMotorMatch | null {
   const looseWant = loose(want);
+  const purchase = identity.legacyRktDefaults ? undefined : aeroTechPurchaseAliases(versionCatalogue, want);
   // A catalogue designation begins the reference. One with no digit in it —
   // Quest's “MICRO_MAXX_II” — is still a whole designation, so it may begin
   // “MICRO_MAXX_II-1”; prefixWithoutSplit refuses a digit-free short side
@@ -1163,7 +1224,7 @@ function rankMatches(
   const tierOf = (m: MotorDbEntry): number => {
     const raw = m.designation.toLowerCase();
     const disp = displayDesignation(m.designation, m.manufacturerAbbrev).toLowerCase();
-    if (raw === want || disp === want || loose(raw) === looseWant || loose(disp) === looseWant) return 0;
+    if (raw === want || disp === want || purchase?.has(m) || loose(raw) === looseWant || loose(disp) === looseWant) return 0;
     // The file omitting the delay or propellant letter the catalog lists
     // ("I224" for "I224-15A", "h128" for "H128W") — never by cutting a number.
     if (prefixWithoutSplit(want, raw) || prefixWithoutSplit(want, disp)
@@ -1437,8 +1498,9 @@ export function findDbMotor(
   motors: MotorDbEntry[] = getCatalogue(),
   manufacturer?: string,
   context?: MotorMatchContext,
+  legacyRktDefaults?: boolean,
 ): MotorDbEntry | null {
-  const match = matchDbMotor(designation, diameterMm, motors, manufacturer, context);
+  const match = matchDbMotor(designation, diameterMm, motors, manufacturer, context, undefined, undefined, { legacyRktDefaults });
   // Synchronous import decisions (every-delay, RASAero mass subtraction) use
   // the same intended row. As for any catalogue lookup, loading still requires
   // fetchMotorSpec to succeed; the equivalent's explanatory note waits for it.

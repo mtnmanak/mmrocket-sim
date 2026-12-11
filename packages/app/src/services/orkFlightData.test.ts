@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
 import { testResolution } from './autoDelay.testSupport.js';
+import { delayMountsOf, solveAutoDelays } from './autoDelaySolver.js';
+import { labelMotor } from './motorLabels.testSupport.js';
+import { mountMotorFromDb } from './motorMatch.js';
 import { describe, expect, it } from 'vitest';
 import { flightDataForExport, flownAutoDelays, importedSummaryRuns, planSummaryImport, summaryImportCounts, summaryDocument, summaryOf, type FlightDataForExportInput } from './orkFlightData.js';
 import { addRuns, appendImportedRuns, deleteRun, restoreRun, loadRuns, runCapNote, runsEvictedByLastWrite, runsUnsavedByLastWrite } from './simStore.js';
@@ -8,11 +11,13 @@ import type { MountMotor, SavedConfig } from '../model/design.js';
 import { exportOrk, importOrk, type OrkExportFlightData, type OrkImportResult } from './orkFile.js';
 import { DEFAULT_CONDITIONS } from '../components/LaunchPanel.js';
 import { createLoadedConfig, deleteConfig } from './configSync.js';
-import { orkMotorSet } from './orkExportMotors.js';
+import { orkMotorSet, toOrkMotor } from './orkExportMotors.js';
 import { runConfigurationHeading, runConfigurationLabel } from './runConfiguration.js';
 import { checkFormatLoss } from './formatLoss.js';
 import { RUN_SUMMARY_COLUMNS, summaryCell } from './runSummaryColumns.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
+import { exportRkt, importRkt } from './rocksimFile.js';
+import { exportConfigs } from './exportAssembly.js';
 
 /**
  * SIX INDEPENDENT REFUSAL RULES, none of which had a test until this function
@@ -867,6 +872,96 @@ describe('flightDataForExport — the flown delay must be the one the file names
     expect(ids({ runs: [{ ...RUN, delayS: Infinity,
       delayResolution: testResolution([['m1', plugged]], [Infinity]),
     } as SimRun], assigned: [['m1', plugged]] })).toEqual(['c1']);
+  });
+
+  it('exports a fresh plugged flight for an E6 design saved at 8 s Auto in v0.233', async () => {
+    const row = { ...labelMotor('E6', 'AeroTech', 'old-e6-fixture'), delays: '4,6,8,P' };
+    const mounted = mountMotorFromDb(row, { ...MOTOR.spec, designation: row.designation, ejectionDelay: 8 },
+      8, MOTOR.ignition, { autoDelay: true });
+    const assigned: [string, MountMotor][] = [['m1', mounted]];
+    const old = testResolution([['m1', { ...mounted, meta: { ...mounted.meta, manufacturer: 'Fixture', delayPolicyMotor: undefined } }]], [8]);
+    const fresh = await solveAutoDelays({ mounts: delayMountsOf(assigned), budget: { probes: 0 },
+      probe: () => { throw new Error('factory-plugged motor should not probe'); } });
+    const input = (delayResolution: typeof fresh, delayS: number) => base({ assigned,
+      savedConfigs: [{ ...CONFIG, motors: { m1: mounted } }],
+      runs: [{ ...RUN, delayResolution, delayS, motorDataKey: motorDataKeyOf(assigned) }] });
+    expect(flownAutoDelays(input(old, 8))).toEqual({});
+    expect(flightDataForExport(input(old, 8))).toEqual({});
+    expect(toOrkMotor(mounted, undefined, () => [])).toMatchObject({ designation: 'E6', delay: Infinity });
+    expect(fresh.mounts[0]).toMatchObject({ mode: 'plugged', flownDelay: 'plugged' });
+    expect(Object.keys(flightDataForExport(input(fresh, Infinity)))).toEqual(['c1']);
+  });
+
+  it.each([
+    ['E6', 'SU', '4,6,8,P', 8, Infinity],
+    ['D13W', 'reload', '4,7,10', 8, 8],
+    ['G80T', 'SU', '6,7,8,9,10,11,12,13,14', 5, 5],
+    ['G80T', 'SU', '6,7,8,9,10,11,12,13,14', 15, 15],
+    ['H128W', 'reload', '4,6,8,10', 3, 3],
+    ['J615ST-20A', 'reload', '8,12,16,20', 8, 8],
+  ] as const)('writes the fresh two-mount summary with unlit %s %s (%s) at %i s Auto',
+    async (designation, type, delays, selected, expected) => {
+    const row = { ...labelMotor(designation, 'AeroTech', `unlit-${designation}-fixture`), type, delays };
+    const tree = { components: [{ type: 'stage' as const, id: 'stage', children: ['m1', 'm2'].map(id => ({
+      type: 'bodytube' as const, id, motorMount: true, length: 0.3, outerRadius: 0.02, thickness: 0.001,
+    })) }] };
+    for (const event of ['never', 'burnout', 'ejectioncharge'] as const) {
+      // This one-stage tree has no source for either lower-stage trigger.
+      const ignition = { event, delay: 0 };
+      const unlit = mountMotorFromDb(row, { ...MOTOR.spec, designation, ejectionDelay: selected },
+        selected, ignition, { autoDelay: true });
+      const assigned: [string, MountMotor][] = [['m1', MOTOR], ['m2', unlit]];
+      const records = Object.fromEntries(assigned);
+      const fresh = await solveAutoDelays({ mounts: delayMountsOf(assigned, undefined, tree), budget: { probes: 0 },
+        probe: () => { throw new Error('manual and unlit mounts should not probe'); } });
+      expect(fresh.mounts.find(m => m.mountId === 'm2')).toMatchObject(expected === Infinity
+        ? { mode: 'plugged', flownDelay: 'plugged' } : { mode: 'manual', flownDelay: expected });
+      const run = { ...RUN, delayResolution: fresh, motorDataKey: motorDataKeyOf(assigned) };
+      const flightData = flightDataForExport(base({ tree, assigned, mountIds: ['m1', 'm2'], runs: [run],
+        savedConfigs: [{ ...CONFIG, motors: records }] }));
+      expect(flightData['c1']).toEqual(summaryOf(run));
+      const motors = orkMotorSet({ records, tree, configKey: 'c1', exLibrary: () => [], first: 'records' });
+      const [config] = exportConfigs([{ ...CONFIG, ignitions: { m2: ignition },
+        motors: { ...records, m2: { ...unlit, ignition: MOTOR.ignition } } }], tree, () => []);
+      expect(config?.motors.m2?.delay).toBe(expected);
+      const saved = exportOrk({ name: 'Unlit mount', tree, launch: DEFAULT_CONDITIONS, motors, flightData,
+        configs: [config!], activeConfigId: 'c1' });
+      expect(saved).toContain('<simulation status="uptodate">');
+      expect(Object.values(importOrk(saved).motors)).toContainEqual(expect.objectContaining({ designation, delay: expected, ignitionEvent: event }));
+    }
+  });
+
+  it('round-trips a combined G80T setting with its raw identity in .ork and .rkt', () => {
+    const row = { ...labelMotor('G80T', 'AeroTech'), delays: '6,7,8,9,10,11,12,13,14' };
+    const motor = mountMotorFromDb(row, { ...MOTOR.spec, designation: row.designation, ejectionDelay: 9 }, 9, MOTOR.ignition);
+    const tree = { components: [{ type: 'stage' as const, id: 'stage', children: [
+      { type: 'bodytube' as const, id: 'm1', motorMount: true, length: 0.3, outerRadius: 0.02, thickness: 0.001 },
+    ] }] };
+    const motors = { m1: toOrkMotor(motor, undefined, () => []) };
+    const design = { name: 'G80T setting', tree, motors };
+    const ork = importOrk(exportOrk({ ...design, launch: DEFAULT_CONDITIONS, configs: [{ ...CONFIG, motors }], activeConfigId: 'c1' }));
+    const rkt = importRkt(exportRkt(design), { catalogue: [row] });
+    expect(motor.label).toBe('G80T-14A set to 9 s');
+    for (const reopened of [ork, rkt]) {
+      expect(Object.values(reopened.motors)).toMatchObject([{ designation: 'G80T', delay: 9 }]);
+    }
+  });
+
+  it('reopens and exports an off-step manual delay without clamping it', async () => {
+    const row = { ...labelMotor('J615ST-20A', 'AeroTech'), type: 'reload' as const, delayAdjustable: true };
+    const motor = mountMotorFromDb(row, { ...MOTOR.spec, designation: row.designation, ejectionDelay: 13 }, 13, MOTOR.ignition);
+    const tree = { components: [{ type: 'stage' as const, id: 'stage', children: [
+      { type: 'bodytube' as const, id: 'm1', motorMount: true, length: 0.3, outerRadius: 0.02, thickness: 0.001 },
+    ] }] };
+    const motors = { m1: toOrkMotor(motor, undefined, () => []) };
+    const xml = exportOrk({ name: 'Off-step simulation', tree, launch: DEFAULT_CONDITIONS, motors,
+      configs: [{ ...CONFIG, motors }], activeConfigId: 'c1' });
+    const reopened = Object.values(importOrk(xml).configs[0]!.motors)[0]!;
+    expect(reopened).toMatchObject({ designation: row.designation, delay: 13 });
+    expect(motor.label).toContain('Custom (simulation), 13 s');
+    const delayResolution = await solveAutoDelays({ mounts: delayMountsOf([['m1', motor]]),
+      budget: { probes: 0 }, probe: () => { throw new Error('manual delay should not probe'); } });
+    expect(delayResolution.mounts[0]).toMatchObject({ flownDelay: 13, customDelay: true });
   });
 });
 

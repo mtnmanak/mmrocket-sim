@@ -1003,15 +1003,15 @@ it.each([undefined, {}])('opening a file without guide allowance resets a previo
   expect(importedLaunch({ ...DEFAULT_CONDITIONS, launchGuideAllowance: false }, fileLaunch).launchGuideAllowance).not.toBe(false);
 });
 
-it('refreshes stored configuration labels when applying a configuration', () => {
-  const entry = MOTOR_DB.find(m => m.designation === 'F67W')!;
-  const old = motor(entry.designation, entry.motorId);
+const f67w = MOTOR_DB.find(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === 'F67W');
+it.skipIf(!f67w)('refreshes a saved F67W custom delay label when applying a configuration', () => {
+  const old = motor(f67w!.designation, f67w!.motorId);
   old.label = 'F67-10';
   old.meta.label = 'F67-10';
   const config: SavedConfig = { id: 'old', name: null, isDefault: true, motors: { m1: old } };
   const plan = planConfigSwitch({ tree: { name: 'empty', components: [] }, savedConfigs: [config], activeConfigId: null,
     mountMotors: {}, unmatchedRefs: {} }, config, TEXT);
-  expect(plan.mountMotors['m1']?.label).toBe('F67W-10');
+  expect(plan.mountMotors['m1']?.label).toBe('F67W (Custom simulation, 10 s)');
   expect(plan.mountMotors['m1']?.spec).toBe(old.spec);
-  expect(savedConfigLabel(plan.savedConfigs[0]!)).toBe('[F67W-10]');
+  expect(savedConfigLabel(plan.savedConfigs[0]!)).toBe('[F67W (Custom simulation, 10 s)]');
 });

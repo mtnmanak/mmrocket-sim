@@ -1295,13 +1295,13 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
   });
 
   /** A built-in fixture gains a delay, another row arrives, and an optional fixture is delisted. */
-  const stubWithChanges = async ({ drop = false } = {}) => {
+  const stubWithChanges = async ({ drop = false, becomesPlugged = false } = {}) => {
     const sample = MOTOR_DB.find(m => fitsMount(18, m) && hasMassData(m))!;
     const fixture = (motorId: string, designation: string, delays: string): MotorDbEntry => ({
       ...sample, motorId, designation, commonName: designation, delays, availability: 'regular',
       manufacturerAbbrev: 'Acme', type: 'reload', delayAdjustable: false,
     });
-    const changed = fixture('delay-change-fixture', 'C60ChangeFixture', '3,7');
+    const changed = fixture('delay-change-fixture', becomesPlugged ? 'E6-RCT' : 'C60ChangeFixture', '3,7');
     const removed = fixture('delay-remove-fixture', 'C60RemoveFixture', '2,6');
     const added = fixture('delay-add-fixture', 'C60AddFixture', '8');
     const originalCount = MOTOR_DB.length;
@@ -1314,8 +1314,9 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
       return fetchSpec(motor, delay, ...args);
     });
     onTestFinished(() => { MOTOR_DB.splice(originalCount); curves.mockRestore(); });
-    await stubCatalogue([...MOTOR_DB.filter(m => m !== changed && m !== removed),
-      { ...changed, delays: '3,7,9' }, added]);
+    const updated = becomesPlugged ? { ...changed, manufacturerAbbrev: 'AeroTech', delays: 'P' }
+      : { ...changed, delays: '3,7,9' };
+    await stubCatalogue([...MOTOR_DB.filter(m => m !== changed && m !== removed), updated, added]);
     return { changed, removed };
   };
   /** Presses `button` (the Check button by default) and waits for the result it reports. */
@@ -1440,6 +1441,20 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
       expect(delaySelect(h)!.value).toBe('3');
       await loadAndWait(h);
       expect(h.selected).toEqual([{ label: `${changed.designation}-3`, ejectionDelay: 3 }]);
+    });
+
+    it('replaces an open Custom choice when the same catalogue ID refreshes to factory-plugged', async () => {
+      const { changed } = await stubWithChanges({ becomesPlugged: true });
+      h = openBrowser({ mountDiameterMm: 18 });
+      search(h, changed.designation);
+      click(rowFor(h, displayMotorManufacturer(changed), changed.designation)!);
+      chooseDelay(h, 'custom');
+      expect(delaySelect(h)!.value).toBe('custom');
+      await check(h);
+      expect(delaySelect(h)!.value).toBe('Infinity');
+      expect(Array.from(delaySelect(h)!.options, option => option.value)).toEqual(['Infinity']);
+      await loadAndWait(h);
+      expect(h.selected).toEqual([{ label: 'E6-RCT', ejectionDelay: Infinity }]);
     });
 
     it('Plugged on a motor that lists no plugged delay, through a check and a discard', async () => {
@@ -1989,7 +2004,7 @@ describe('the "only motors that fit" tooltip', () => {
 describe('MotorBrowser designation labels', () => {
   it.each([
     ['F67C', 'F67-9C', 'F67C (Custom simulation, 8 s)', 'F67C (Custom simulation, plugged)'],
-    ['F67W', 'F67W-9', 'F67W-8', 'F67W-P'],
+    ['F67W', 'F67-9W', 'F67W (Custom simulation, 8 s)', 'F67W (Custom simulation, plugged)'],
   ] as const)('loads %s with its propellant letter and selected delay', async (designation, selected, manual, noCharge) => {
     const fetch = forbidNetwork();
     const motor = MOTOR_DB.find(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === designation)!;
@@ -2056,4 +2071,42 @@ it.each([
   expect(select.selectedOptions[0]?.textContent).toBe(name);
   expect(Array.from(select.options).some(option => option.value === 'auto')).toBe(auto);
   if (designation === 'E15W') expect(h.host.textContent).toContain('uses 7 s, the longest verified delay sold');
+});
+
+it('offers only the plugged setting for an AeroTech E6-RCT glider reload', async () => {
+  const motor = { ...labelMotor('E6-RCT', 'AeroTech'), delays: 'P', type: 'reload' as const };
+  setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: '', liveCount: 1, added: [motor], changed: [],
+    removed: MOTOR_DB.filter(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === motor.designation).map(m => m.motorId), rejected: [] });
+  const h = openBrowser({ mountDiameterMm: motor.diameter });
+  onTestFinished(() => closeBrowser(h));
+  search(h, motor.designation);
+  await settle(100);
+  click(rowFor(h, motor.manufacturerAbbrev, motor.designation)!);
+  expect(Array.from(delaySelect(h)!.options, option => [option.value, option.textContent])).toEqual([['Infinity', 'E6-RCT']]);
+});
+
+it('labels an out-of-range browser edit Custom simulation and loads the typed seconds', async () => {
+  const motor = { ...labelMotor('H128W', 'AeroTech', 'picker-rms'), diameter: 29,
+    delays: '2,4,6,8,10,16', type: 'reload' as const };
+  setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: '', liveCount: 1, added: [motor], changed: [],
+    removed: MOTOR_DB.filter(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === motor.designation).map(m => m.motorId), rejected: [] });
+  const fetchSpec = vi.spyOn(thrustcurve, 'fetchMotorSpec').mockImplementation(async (m, ejectionDelay) =>
+    ({ ...testMotor().spec, designation: m.designation, ejectionDelay }));
+  onTestFinished(() => fetchSpec.mockRestore());
+  const h = openBrowser({ mountDiameterMm: motor.diameter });
+  onTestFinished(() => closeBrowser(h));
+  search(h, motor.designation);
+  await settle(100);
+  click(rowFor(h, motor.manufacturerAbbrev, motor.designation)!);
+  const select = delaySelect(h)!;
+  expect(select.value).toBe('14');
+  expect(Array.from(select.options, option => option.value)).toEqual(['auto', '4', '6', '8', '10', '14', 'Infinity', 'custom']);
+  act(() => { select.value = 'custom'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(select.selectedOptions[0]?.textContent).toContain('Custom (simulation)');
+  const field = h.host.querySelector<HTMLInputElement>('input[aria-label="Custom delay (s)"]')!;
+  act(() => field.focus());
+  typeInto(field, '3');
+  click(loadButton(h)!);
+  await settle(20);
+  expect(h.selected).toEqual([{ label: expect.stringContaining('Custom (simulation), 3 s'), ejectionDelay: 3 }]);
 });

@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { MountMotor } from '../model/design.js';
 import { DEFAULT_CONDITIONS } from '../components/LaunchPanel.js';
-import { testResolution } from './autoDelay.testSupport.js';
-import { canReplayDelays, delayMountsOf } from './autoDelaySolver.js';
+import { probeFlight, testResolution } from './autoDelay.testSupport.js';
+import { canReplayDelays, delayMountsOf, solveAutoDelays } from './autoDelaySolver.js';
+import { labelMotor } from './motorLabels.testSupport.js';
+import { mountMotorFromDb } from './motorMatch.js';
 import { withAuto } from './mountDelayEdits.js';
 import { matchingRecoveryEvents } from './recoveryFlight.js';
 import { flightDataForExport } from './orkFlightData.js';
 import {
-  changedSinceRun, conditionsKeyOf, designMatchKeyOf, motorDataKeyOf, motorSetKeyOf, runMatchesDesign, shortHash,
+  changedSinceRun, conditionsKeyOf, designMatchKeyOf, motorDataKeyOf, motorSetKeyOf, runMatchesDesign, runMatchesReplayDesign, shortHash,
   PHYSICS_REVISION, type DesignMatchInput, type DesignMatchKey, type SimRun,
 } from './simReport.js';
 
@@ -182,6 +184,33 @@ const INPUT: DesignMatchInput = {
   hasNozzle: false,
 };
 
+it.each(['single', 'ring', 'changed RMS range'] as const)(
+  'replays an older Auto receipt for the %s design without marking it current', async scenario => {
+    const e6 = { ...labelMotor('E6', 'AeroTech', 'fixture-e6'), delays: '4,6,8,P' };
+    const reload = { ...labelMotor(scenario === 'ring' ? 'HP-G138T' : 'H128W', 'AeroTech'),
+      delays: '4,6,8,10', type: 'reload' as const };
+    const mount = (row: typeof e6, delay: number) => {
+      const base = mm({ manufacturer: 'AeroTech', designation: row.designation, delay });
+      return mountMotorFromDb(row, base.spec, delay, base.ignition, { autoDelay: true });
+    };
+    const assigned: [string, MountMotor][] = scenario === 'single' ? [['core', mount(e6, 8)]]
+      : [['core', mount(reload, 10)], ...(scenario === 'ring' ? [['ring', mount(e6, 8)] as [string, MountMotor]] : [])];
+    const former = delayMountsOf(assigned).map(m => m.legacyAuto
+      ? { ...m, mode: 'auto' as const, delay: 8, entry: undefined, legacyAuto: undefined }
+      : scenario === 'changed RMS range' ? { ...m, constraint: { kind: 'adjustable' as const, minimumDelay: 4, shippedDelay: 10 } } : m);
+    const delayResolution = await solveAutoDelays({ mounts: former, budget: { probes: 0 },
+      probe: () => probeFlight(assigned.map(([id]) => id), scenario === 'single' ? 10 : 14) });
+    expect(delayResolution.policy).toBe(scenario === 'single' ? 'carrier-ballistic-v1' : 'carrier-ballistic-v3');
+    const key = designMatchKeyOf({ ...INPUT, assigned });
+    const run = JSON.parse(JSON.stringify({ ...INPUT_RUN, ...key, delayResolution,
+      delayS: delayResolution.mounts[0]!.flownDelay })) as SimRun;
+    const tree = { components: [] };
+    expect(changedSinceRun(run, key)).toEqual(['the motor delay policy']);
+    expect(runMatchesDesign(run, key)).toBe(false);
+    expect(runMatchesReplayDesign(run, key, assigned, 'core', tree)).toBe(true);
+    expect(runMatchesReplayDesign(run, { ...key, motorDataKey: 'different-curve' }, assigned, 'core', tree)).toBe(false);
+  });
+
 describe('report and replay share provenance checks', () => {
   const key = () => designMatchKeyOf(INPUT);
 
@@ -235,7 +264,7 @@ describe('R7 delay policy provenance', () => {
   ])('R7: legacy $name stays unknown under either current policy', ({ count, delay, flown, recommended }) => {
     for (const auto of [false, true]) {
       const assigned: [string, MountMotor][] = Array.from({ length: count }, (_, i) =>
-        [`m${i + 1}`, withAuto(mm({ delay }), auto)]);
+        [`m${i + 1}`, withAuto(mm({ delay, manufacturer: 'Fixture' }), auto)]);
       const key = designMatchKeyOf({ ...INPUT, assigned });
       const run = { ...INPUT_RUN, designKey: key.designKey, motorSetKey: key.motorSetKey,
         motorDataKey: undefined, delayResolution: undefined, delayS: flown,
@@ -262,7 +291,8 @@ describe('R7 delay policy provenance', () => {
   });
 
   it.each([false, true])('rejects a same-number policy toggle from Auto=%s on either mount', (auto) => {
-    const assigned: [string, MountMotor][] = [['m1', withAuto(mm({ delay: 7 }), auto)], ['m2', withAuto(mm({ delay: 7 }), auto)]];
+    const fixture = withAuto(mm({ delay: 7, manufacturer: 'Fixture' }), auto);
+    const assigned: [string, MountMotor][] = [['m1', fixture], ['m2', fixture]];
     const key = designMatchKeyOf({ ...INPUT, assigned });
     const run = { ...INPUT_RUN, ...key, flightConfigId: 'cfg',
       delayResolution: testResolution(assigned, auto ? [4, 6] : [7, 7]),

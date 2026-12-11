@@ -31,16 +31,18 @@ export function withDelay(mm: MountMotor, delay: number): MountMotor {
 
 /**
  * The plugged box. Ticked: no ejection charge (removed for electronic
- * deployment, or a factory -P motor). Unticked: the longest delay the motor
- * is sold with — the last finite one, as delayOptions lists them ascending —
- * or 6 s when it lists none, not whatever it had before it was plugged.
+ * deployment, or a factory -P motor). A factory plugged-only motor stays
+ * plugged. Otherwise, unticking takes the checked stock setting, the longest
+ * listed delay, or 6 s when the motor lists none.
  * Either way the delay is now a fixed one, so Auto goes off.
  */
 export function withPlugged(mm: MountMotor, plugged: boolean): MountMotor {
   const entry = mountedDelayEntry(mm);
-  const finite = (delayPolicy(entry).kind === 'fixed' ? policyDelayOptions(entry) : mm.meta.availableDelays ?? [])
-    .filter(Number.isFinite);
-  return withDelay(mm, plugged ? Infinity : finite[finite.length - 1] ?? 6);
+  const policy = delayPolicy(entry);
+  if (plugged || fixedPluggedOnly(policy)) return withDelay(mm, Infinity);
+  const checkedOptions = policy.kind === 'fixed' || policy.shippedDelay !== undefined || policy.adjustmentSettings !== undefined;
+  const finite = (checkedOptions ? policyDelayOptions(entry) : mm.meta.availableDelays ?? []).filter(Number.isFinite);
+  return withDelay(mm, finite[finite.length - 1] ?? 6);
 }
 
 /**

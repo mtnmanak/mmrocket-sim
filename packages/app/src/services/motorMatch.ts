@@ -11,7 +11,7 @@ import type { OrkExportMotor, OrkMotorRef } from './orkFile.js';
 import type { MotorMeta } from './simReport.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { namedMotorManufacturer } from './motorManufacturer.js';
-import { delayPolicy, motorDelayFacts, policyDelayOptions, revisedFixedDefault } from './motorDelayPolicy.js';
+import { delayPolicy, legacyRktDefaultDelay, motorDelayFacts, policyDelayOptions } from './motorDelayPolicy.js';
 import { bundledDigestOwners, knownNoPublishedCurve, defaultDelay, fetchMotorSpec, motorCurveFiles, NoPublishedCurveError } from './thrustcurve.js';
 import { looseDesignation, stripDelay } from './designationText.js';
 import { rocksimCurveNote } from './rocksimCurveNote.js';
@@ -195,11 +195,12 @@ export function mountMotorFromDb(
   ignition: MountMotor['ignition'],
   extraMeta: Partial<MotorMeta> = {},
   catalogue?: readonly MotorDbEntry[],
+  legacyRktDefaults?: boolean,
 ): MountMotor {
   // Plugged motors (Infinity delay) display the standard "-P" suffix, and an
   // auto-delay motor the browser's own "(auto delay)" — `delay` is then only
   // its provisional first flight (MotorBrowser.load).
-  const label = motorLabel(db, delay, extraMeta, catalogue);
+  const label = motorLabel(db, delay, { autoDelay: extraMeta.autoDelay, legacyRktDefaults }, catalogue);
   return {
     label,
     spec,
@@ -302,10 +303,11 @@ export function resolveDbRow(ref: OrkMotorRef, deps: MotorMatchDeps = {}, digest
   const diameterMm = ref.diameter > 0 ? ref.diameter * 1000 : undefined;
   const length = Number.isFinite(ref.length) && ref.length > 0 ? { lengthMm: ref.length * 1000 } : {};
   const outcome: { conflict?: boolean } = {};
-  let how = deps.findDb ? null : matchDbMotor(ref.designation, diameterMm, deps.catalogue, ref.manufacturer, ref.matchContext, deps.units, outcome, { digestOwners, ...length });
+  const identity = { digestOwners, ...length, legacyRktDefaults: deps.legacyRktDefaults };
+  let how = deps.findDb ? null : matchDbMotor(ref.designation, diameterMm, deps.catalogue, ref.manufacturer, ref.matchContext, deps.units, outcome, identity);
   if (!deps.findDb && !how && !outcome.conflict && diameterMm !== undefined) {
     how = matchDbMotor(ref.designation, diameterMm, deps.catalogue, ref.manufacturer, ref.matchContext, deps.units, outcome,
-      { digestOwners, diameterToleranceMm: 5, ...length, unique: true });
+      { ...identity, diameterToleranceMm: 5, unique: true });
     if (how) how.reason = [how.reason,
       `The file gives a motor diameter of ${noticeQuantity('motorDimensions', ref.diameter, deps.units ?? INITIAL_UNITS)}, but this catalogue motor is ${noticeQuantity('motorDimensions', how.motor.diameter / 1000, deps.units ?? INITIAL_UNITS)} — a difference of ${noticeQuantity('motorDimensions', Math.abs(how.motor.diameter - diameterMm) / 1000, deps.units ?? INITIAL_UNITS)}. Different motors can change thrust, mass and flight results.`]
       .filter(Boolean).join(' ');
@@ -393,8 +395,8 @@ async function matchImportedMotorOnce(
   if (dbMatch) {
     try {
       const loadedRow = how?.curveEquivalent ?? dbMatch;
-      const revised = ref.rktEveryDelay && deps.legacyRktDefaults ? revisedFixedDefault(loadedRow) : undefined;
-      const matchedDefault = ref.rktEveryDelay ? revised?.previousDelay ?? defaultDelay(loadedRow) : null;
+      const everyDelayDefault = deps.legacyRktDefaults ? legacyRktDefaultDelay : defaultDelay;
+      const matchedDefault = ref.rktEveryDelay ? everyDelayDefault(loadedRow) : null;
       const matchedDelay = ref.rktEveryDelay ? matchedDefault ?? 0 : ref.delay;
       const autoDelay = ref.rktEveryDelay ? matchedDefault === null : ref.autoDelay;
       let spec;
@@ -440,7 +442,7 @@ async function matchImportedMotorOnce(
       // Every-delay gets its provisional setting and Auto policy from the row
       // whose curve loaded, including on a catalogue retry or substitution.
       const motor = mountMotorFromDb(dbMatch, spec, matchedDelay, ignition,
-        autoDelay ? { ...identity, autoDelay: true } : identity, deps.catalogue);
+        autoDelay ? { ...identity, autoDelay: true } : identity, deps.catalogue, deps.legacyRktDefaults);
       const openNote = [(unconfirmedMatchNote(ref, dbMatch, how, deps.units) ?? '') + exCandidatesNote, await rocksimCurveNote(ref, dbMatch, spec),
         await digestCurveNote(ref, dbMatch, undefined, motorCurveFiles(spec))]
         .filter(Boolean).join('\n') || undefined;

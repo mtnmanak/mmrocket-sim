@@ -65,9 +65,27 @@ describe('withPlugged — the plugged box', () => {
   it('turns Auto off unticked as well', () => {
     expect(withPlugged(motor({ meta: { autoDelay: true } }), false).meta.autoDelay).toBe(false);
   });
+
+  it('keeps a verified glider motor plugged even with older finite options in the mount', () => {
+    const before = motor({ delay: Infinity, meta: { motorId: 'glider-fixture' } });
+    const glider = { ...before, spec: { ...before.spec, designation: 'E6-RCT' } };
+    expect(fields(withPlugged(glider, false))).toEqual([Infinity, false, 'E6-RCT']);
+  });
+
+  it('restores the matrix shipped delay when unplugging an RMS reload with older options', () => {
+    const before = motor({ delay: Infinity, meta: { type: 'reload', availableDelays: [4, 6, 8, 10, Infinity] } });
+    const plugged = { ...before, spec: { ...before.spec, designation: 'H128W' } };
+    expect(withPlugged(plugged, false).spec.ejectionDelay).toBe(14);
+  });
 });
 
 describe('withAuto — the auto box', () => {
+  it('rejects Auto on a verified glider even with an older saved Auto flag and charge', () => {
+    const before = motor({ delay: 8, meta: { autoDelay: true } });
+    const glider = { ...before, spec: { ...before.spec, designation: 'E6-RCT' } };
+    expect(fields(withAuto(glider, true))).toEqual([Infinity, false, 'E6-RCT']);
+  });
+
   it('on: labelled "(auto delay)", the delay left as it was', () => {
     expect(fields(withAuto(motor(), true))).toEqual([14, true, 'H220T (auto delay)']);
   });

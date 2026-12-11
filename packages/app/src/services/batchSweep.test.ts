@@ -83,7 +83,7 @@ import { DEFAULT_CONDITIONS, kernelSimOptions } from '../components/LaunchPanel.
 import { applyStageNozzles, defaultTree, engineTree, motorMounts, splitClusterPairsTree, splitClusterTree } from '../tree/treeModel.js';
 import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, type MotorDbEntry } from './motorDb.js';
 import { labelMotor } from './motorLabels.testSupport.js';
-import { delayConstraint } from './motorDelayPolicy.js';
+import { delayConstraint, delayPolicy, fixedPluggedOnly, policyDelayOptions } from './motorDelayPolicy.js';
 import * as motorDb from './motorDb.js';
 import { diffCatalogue } from './catalogueOverlay.js';
 import type { NozzleEntry } from './nozzleDb.js';
@@ -1360,22 +1360,24 @@ it('r2 hands the built recovery snapshot to both Batch report producers', async 
   }
 }, 30000);
 
-it('Batch builds and flies the switched recovery tree and retains the existing plugged policy', async () => {
+const verifiedGliderWithCurve = MOTOR_DB.find((m) => m.manufacturerAbbrev === 'AeroTech' && m.designation === 'F13-RCT');
+
+it.skipIf(!verifiedGliderWithCurve)('Batch builds the switched recovery tree and keeps the verified F13-RCT plugged', async () => {
   const config = (deployEvent: string, deployAltitude = 200) => ({
     motors: {}, deployments: { chute: { deployEvent, deployAltitude, deployDelay: 0 } }, separations: {},
   });
   const base = rocket();
   const ejection = resolveFlightState(base, [], null, config('ejection'), {}).tree;
   const back = resolveFlightState(base, [], null, config('altitude', 50), {}).tree;
-  const f13 = MOTOR_DB.find((m) => m.manufacturerAbbrev === 'AeroTech' && m.designation === 'F13-RCT')!;
+  const f13 = verifiedGliderWithCurve!;
   for (const [tree, charge] of [[ejection, true], [back, false]] as const) {
     expect(deploysOnEjectionCharge(tree)).toBe(charge);
     const inp = input(tree, { candidates: [f13], autoDelay: false });
     const build = vi.spyOn(OrkRocket, 'buildTree');
     const result = await sweep(inp, { fetchSpec: fetchMotorSpec, nozzleFor: nozzles({}) });
     expect(result.rows[0]!.error).toBeUndefined();
-    expect(result.rows[0]!.optimumForPlugged === true).toBe(charge);
-    expect(Number.isFinite(result.rows[0]!.run!.delayS)).toBe(charge);
+    expect(result.rows[0]!.optimumForPlugged).toBeUndefined();
+    expect(result.rows[0]!.run!.delayS).toBe(Infinity);
     expect(build.mock.calls.length).toBeGreaterThan(0);
     for (const [builtTree] of build.mock.calls) {
       expect(JSON.stringify(builtTree)).toContain(`"deployEvent":"${charge ? 'ejection' : 'altitude'}"`);
@@ -1573,22 +1575,32 @@ it.each([false, true])('flies narrow My motors or all legacy F25 variants (legac
 }, 60_000);
 
 describe('the sweep, flown on the real kernel', () => {
+  it('starts unticked Batch at the documented RMS shipped delay', () => {
+    const motor = { ...labelMotor('H128W', 'AeroTech'), type: 'reload' as const, delays: '4,6,8,10' };
+    expect(provisionalDelay(motor)).toBe(14);
+  });
   /**
    * AUDIT 2026-09-22, MEASURED THERE ON THE F13-RCT: with "optimal delay per
    * motor" unticked a plugged-only motor flew `?? 0`, deploying at burnout —
    * 32.6 % low, graded "too low" and ranked last. This flies the real
-   * catalogue row through the real (bundled, offline) curve.
+   * bundled, offline curve with an unverified policy to exercise the legacy
+   * hypothetical charge. The verified F13-RCT policy keeps its real charge absent.
    */
-  const f13 = MOTOR_DB.find((m) => m.manufacturerAbbrev === 'AeroTech' && m.designation === 'F13-RCT')!;
 
-  it('the F13-RCT is still plugged-only in the shipped catalogue', () => {
-    expect(f13.delays).toBe('P');
+  it('F13-RCT has a verified plugged-only policy', () => {
+    const fixture = { ...labelMotor('F13-RCT', 'AeroTech'), delays: 'P' };
+    expect(policyDelayOptions(fixture)).toEqual([Infinity]);
+    expect(fixedPluggedOnly(delayPolicy(fixture))).toBe(true);
   });
 
-  it('flies a plugged-only motor at its optimum, marked, when the recovery waits for the charge — never at 0', async () => {
+  it.skipIf(!verifiedGliderWithCurve)('flies a plugged-only motor at its optimum, marked, when the recovery waits for the charge — never at 0', async () => {
+    const f13 = verifiedGliderWithCurve!;
     const tree = rocket();
-    const deps = { fetchSpec: fetchMotorSpec, nozzleFor: nozzles({}) };
-    const { rows } = await sweep(input(tree, { candidates: [f13], autoDelay: false }), deps);
+    const legacy = { ...f13, motorId: 'unverified-glider', manufacturerAbbrev: 'Fixture', designation: 'F13 fixture',
+      delays: 'P', delayAdjustable: false };
+    const deps = { fetchSpec: async (_motor, delay) => ({ ...await fetchMotorSpec(f13, delay),
+      designation: legacy.designation }), nozzleFor: nozzles({}) } satisfies Partial<BatchSweepDeps>;
+    const { rows } = await sweep(input(tree, { candidates: [legacy], autoDelay: false }), deps);
     const row = rows[0]!;
     expect(row.error).toBeUndefined();
     expect(row.optimumForPlugged).toBe(true);
@@ -1611,7 +1623,7 @@ describe('the sweep, flown on the real kernel', () => {
 
     // With the recovery on electronics it flies plugged — exactly how it
     // would fly — and reaches the same top, because nothing deploys before it.
-    const apogee = await sweep(input(rocket({ deployEvent: 'apogee' }), { candidates: [f13], autoDelay: false }), deps);
+    const apogee = await sweep(input(rocket({ deployEvent: 'apogee' }), { candidates: [legacy], autoDelay: false }), deps);
     expect(apogee.rows[0]!.optimumForPlugged).toBeUndefined();
     expect(apogee.rows[0]!.run!.delayS).toBe(Infinity);
     expect(apogee.rows[0]!.run!.comments).not.toContain('the batch flew it');
@@ -2886,7 +2898,7 @@ describe('152 identical-tube mirror reduction', () => {
       });
     }
     const candidates = MOTOR_DB.filter(m => m.diameter === 24 && m.length <= 200
-      && !delayConstraint(m) && delayOptions(m).some(Number.isFinite)).slice(0, 3);
+      && !delayConstraint(m) && policyDelayOptions(m).some(Number.isFinite)).slice(0, 3);
     const deps = { fetchSpec: fetchFrom(Object.fromEntries(candidates.map((m, i) => [m.motorId,
       { ...curve(m.designation, 1 + i / 10), diameter: m.diameter / 1000, length: m.length / 1000,
         ...(process.env['B152_FOUR_MASS'] === '1' ? { masses: curve(m.designation).masses.map(mass => mass * (1 + i / 10)) } : {}),
@@ -2993,7 +3005,7 @@ describe('152 identical-tube mirror reduction', () => {
     '152 replaces loaded ring delays with candidate policy: %j', async ({ n, autoDelay }) => {
     const s = setup(n), ring = batchRingSplits(s.tree, s.mounts);
     const candidates = MOTOR_DB.filter(m => m.diameter === 24 && m.length <= 200
-      && !delayConstraint(m) && delayOptions(m).some(Number.isFinite)).slice(0, 2);
+      && !delayConstraint(m) && policyDelayOptions(m).some(Number.isFinite)).slice(0, 2);
     expect(candidates).toHaveLength(2);
     const assignedMountMotors = Object.fromEntries(s.targetMountIds.map((id, i) => [id, {
       spec: { ...curve(i % 2 ? 'Loaded B' : 'Loaded A'), ejectionDelay: i % 2 ? 7 : 5 },
@@ -3068,7 +3080,7 @@ describe('152 identical-tube mirror reduction', () => {
     'flies only representatives and records every skipped loadout: %j', async ({ n, wind, tilt, model }) => {
     const s = setup(n), ring = batchRingSplits(s.tree, s.mounts);
     const candidates = MOTOR_DB.filter(m => m.diameter === 24 && m.length <= 200
-      && !delayConstraint(m) && delayOptions(m).some(Number.isFinite)).slice(0, 3);
+      && !delayConstraint(m) && policyDelayOptions(m).some(Number.isFinite)).slice(0, 3);
     expect(candidates).toHaveLength(3);
     const names = batchMotorNames(candidates);
     const inp = input(s.tree, { ...s, candidates, autoDelay: false, includeSingles: false, model,

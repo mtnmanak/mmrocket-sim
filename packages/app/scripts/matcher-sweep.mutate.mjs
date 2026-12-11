@@ -34,7 +34,7 @@ export const mutations = [
   ['rkt-context', 'rocksimFile.ts', "const matchContext = rocksimMotorEvidence(engineSet, motorIndex, elementByNode.get(mount) ?? null);", 'const matchContext = undefined;'],
   ['config-evidence-folding', 'rocksimFile.ts', '(kept.foldedPhysical ??= []).push(physical);', 'void physical;'],
   ['config-evidence-splitting', 'rocksimFile.ts', 'if (kept?.physical && incoming && evidenceGatedMotorId(ref.designation, ref.manufacturer)) {', 'if (false) {'],
-  ['every-delay-context', 'rocksimFile.ts', 'findDbMotor(designation, undefined, catalogue, manufacturer, context)', 'findDbMotor(designation, undefined, catalogue, manufacturer)'],
+  ['every-delay-context', 'rocksimFile.ts', 'findDbMotor(designation, undefined, catalogue, manufacturer, context, legacyDefault)', 'findDbMotor(designation, undefined, catalogue, manufacturer, undefined, legacyDefault)'],
   ['rasaero-context', 'rasaeroFile.ts', "eng.delay !== undefined\n          ?", "false\n          ?"],
   ['rasaero-subtraction', 'rasaeroFile.ts', 'findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer, ref.matchContext)', 'findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer)'],
   ['open-note', 'motorMatch.ts', "(unconfirmedMatchNote(ref, dbMatch, how, deps.units) ?? '') + exCandidatesNote", 'exCandidatesNote'],

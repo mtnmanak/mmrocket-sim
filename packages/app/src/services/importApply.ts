@@ -208,7 +208,8 @@ export async function resolveImportMotors(
   let catalogue = getCatalogue();
   const owners = new Map<string, readonly string[]>();
   const row = (ref: OrkMotorRef) => {
-    return JSON.stringify(resolveDbRow(ref, {}, ref.digest ? owners.get(ref.digest) : undefined));
+    return JSON.stringify(resolveDbRow(ref, { legacyRktDefaults: imported.rktStaging?.legacyDefaults },
+      ref.digest ? owners.get(ref.digest) : undefined));
   };
   const matches: { ref: OrkMotorRef; before: string | undefined; apply: (result: MotorMatchResult) => void }[] = [];
   const applyMatch = async (ref: OrkMotorRef, apply: (result: MotorMatchResult) => void) => {

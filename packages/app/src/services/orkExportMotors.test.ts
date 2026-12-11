@@ -7,6 +7,7 @@ import { orkMotorSet, toOrkMotor, type ExLibrary } from './orkExportMotors.js';
 import { exportOrk, importOrk, type OrkMotorRef } from './orkFile.js';
 import { fileMotorIdentity, matchImportedMotor } from './motorMatch.js';
 import { autosaveToOrk } from './autosaveBackup.js';
+import { delayMountsOf } from './autoDelaySolver.js';
 import { exportConfigs, exportMotorsMap } from './exportAssembly.js';
 import { decodeShareFragment, encodeShareFragment } from './shareLink.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
@@ -43,6 +44,7 @@ const noLibrary: ExLibrary = () => [];
 
 it.each([0, 6])('r4 exports an unresolved sold-plugged Auto delay %s as plugged through Save and Share', async provisional => {
   const mm = motor({ spec: { ejectionDelay: provisional }, meta: { autoDelay: true, availableDelays: [Infinity] } });
+  expect(delayMountsOf([['m1', mm]])[0]).toMatchObject({ mode: 'auto', delay: provisional });
   const saved = toOrkMotor(mm, undefined, noLibrary);
   expect(saved.delay).toBe(Infinity);
   expect(saved.autoDelayFrom).toBe('provisional');

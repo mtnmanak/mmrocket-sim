@@ -59,13 +59,13 @@ export const IMPULSE_PREFIX = /^(\d+)[-\s_]?(?=[a-o]\d)/i;
 
 export function stripDelay(label: string): string {
   // Strip once: ROS-40 on Auto keeps -40, and AMW case impulses are not delays.
-  return label.trim().replace(/(?: \((?:auto delay|(?:Custom simulation, )?(?:[\d.e+-]+ s|plugged|unknown delay))\)|-(?:\d{1,2}(?:\.\d+)?|P))$/i, '');
+  return label.trim().replace(/(?: — Custom \(simulation\), [\d.e+-]+ s| set to \d+ s| \((?:auto delay|(?:Custom simulation, )?(?:[\d.e+-]+ s|plugged|unknown delay))\)|-(?:\d{1,2}(?:\.\d+)?|P))$/i, '');
 }
 
 /** Whether a saved purchase name already shows the setting beside its model. */
 export function nameIncludesMotorDelay(name: string, delay: number): boolean {
   const product = name.replace(/ \([^()]+\)$/, '');
   if (delay === Infinity) return /-P(?:S|T|W)?$/i.test(product);
-  const setting = /-(\d+(?:\.\d+)?)(?:[A-Z]+)?$/i.exec(product);
+  const setting = /(?:-| set to )(\d+(?:\.\d+)?)(?:[A-Z]+(?:\/L)?| s)?$/i.exec(product);
   return setting !== null && Number(setting[1]) === delay;
 }

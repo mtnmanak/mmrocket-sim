@@ -87,9 +87,11 @@ function motorSet(
   motors: Record<string, MountMotor> | undefined,
   refs: Record<string, OrkMotorRef> | undefined,
   first: OrkMotorSetInput['first'],
+  configIgnitions: OrkMotorSetInput['ignitions'],
 ): Record<string, OrkExportMotor> {
   return orkMotorSet({
     records: motors ?? {}, refs, tree: s.tree, flown: s.flownAutoDelays, configKey, exLibrary: loadExMotorIdentities, first,
+    ignitions: { ...s.tree.ignitionDefaults, ...configIgnitions },
   });
 }
 
@@ -125,13 +127,14 @@ export function autosaveToOrk(s: SessionState): { xml: string; notes: string[]; 
   // without expanding instances or substituting the starter design.
   if (!restored.refused) s = { ...restored.session!, ...restored.state };
   const active = s.savedConfigs?.find((c) => c.id === s.activeConfigId);
-  const motors = motorSet(s, s.activeConfigId ?? '', s.mountMotors, s.unmatchedRefs ?? active?.unmatchedRefs, 'records');
+  const motors = motorSet(s, s.activeConfigId ?? '', s.mountMotors, s.unmatchedRefs ?? active?.unmatchedRefs, 'records',
+    (active ?? s.detachedOverrides)?.ignitions);
   const configs = syncActiveConfig(s.savedConfigs ?? [], s.activeConfigId ?? null,
     { tree: s.tree, motors: s.mountMotors ?? {}, unmatchedRefs: s.unmatchedRefs ?? active?.unmatchedRefs ?? {} }).map((c) => ({
     id: c.id, name: c.name, isDefault: c.isDefault,
     ...(c.stageActiveness ? { stageActiveness: c.stageActiveness } : {}),
     ...(c.motorLoadoutRefusal ? { motorLoadoutRefusal: c.motorLoadoutRefusal } : {}),
-    motors: motorSet(s, c.id, c.motors, c.unmatchedRefs, 'refs'),
+    motors: motorSet(s, c.id, c.motors, c.unmatchedRefs, 'refs', c.ignitions),
     ...(c.ignitions ? { ignitions: c.ignitions } : {}),
     ...(c.deployments ? { deployments: c.deployments } : {}),
     ...(c.separations ? { separations: c.separations } : {}),

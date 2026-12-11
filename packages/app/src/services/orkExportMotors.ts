@@ -1,11 +1,10 @@
 import type { RocketTree } from '@online-openrocket/engine';
-import type { MountMotor } from '../model/design.js';
+import type { FlightOverrides, MountMotor } from '../model/design.js';
 import { motorMounts, mountsTie, primaryMountOf } from '../tree/treeModel.js';
 import type { ExMotor } from './exMotors.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
 import { refToExportMotor } from './motorMatch.js';
-import { delayConstraint, delayPolicy, fixedPluggedOnly, recommendedMotorDelay } from './motorDelayPolicy.js';
-import { mountedDelayEntry } from './motorLabels.js';
+import { mountedDelaySelection, type MountDelayContext } from './autoDelaySolver.js';
 import { manufacturerMatches, sameMotorManufacturer } from './motorDb.js';
 import type { OrkExportMotor, OrkMotorRef } from './orkFile.js';
 import { lookupTable } from './xmlUtil.js';
@@ -71,6 +70,17 @@ function exIdentity(mm: MountMotor, exLibrary: ExLibrary): Pick<OrkExportMotor, 
     exMotorId: mm.meta.exMotorId ?? entry?.motorId ?? 'ex:snapshot' };
 }
 
+/** The exact delay and Auto mode exported for this mount. */
+export function orkMotorDelay(mm: MountMotor, flownS: number | undefined, context?: MountDelayContext) {
+  const { autoSelected, auto, delay } = mountedDelaySelection(mm, context);
+  const flown = auto ? flownS : undefined;
+  // Until eligible Auto has flown, write a sold-plugged motor without a charge.
+  const listed = mm.meta?.availableDelays;
+  const provisional = auto && listed?.length && listed.every(d => !Number.isFinite(d)) ? Infinity : delay;
+  // Keep the user's Auto selection if this mount can be enabled again.
+  return { delay: flown ?? provisional, auto: autoSelected, fromFlight: flown !== undefined };
+}
+
 /**
  * One mounted motor for the writer. `flownS`: the delay its Auto flew, when a
  * flight says. An Auto mount is written at it — what it flies — rather than at
@@ -82,7 +92,7 @@ function exIdentity(mm: MountMotor, exLibrary: ExLibrary): Pick<OrkExportMotor, 
  * session, which anything can have written.
  */
 export function toOrkMotor(
-  mm: MountMotor, flownS: number | undefined, exLibrary: ExLibrary, weighed = hasPadMass(mm),
+  mm: MountMotor, flownS: number | undefined, exLibrary: ExLibrary, weighed = hasPadMass(mm), context?: MountDelayContext,
 ): OrkExportMotor {
   // EX motors: the file gets the REAL manufacturer from the imported
   // .eng/.rse, never the "EX" browser badge (the desktop would hunt for a
@@ -107,16 +117,7 @@ export function toOrkMotor(
     && mm.meta.orkMotorId === mm.meta.motorId && (!mm.meta.orkManufacturer || sameExMaker);
   // <type> uses desktop Motor.Type names. Retain a compatible file value
   // when its identity matches; omit it when neither source knows the type.
-  const autoSelected = mm.meta?.autoDelay === true;
-  const entry = autoSelected && mm.spec ? mountedDelayEntry(mm) : undefined;
-  const fixedPlugged = !!entry && fixedPluggedOnly(delayPolicy(entry));
-  const auto = autoSelected && !fixedPlugged;
-  const soldPlugged = !!mm.meta?.availableDelays?.length && mm.meta.availableDelays.every(d => !Number.isFinite(d));
-  const selectedDelay = mm.spec?.ejectionDelay ?? Infinity;
-  const constraint = entry ? delayConstraint(entry) : undefined;
-  const provisionalDelay = fixedPlugged || (auto && soldPlugged) ? Infinity
-    : auto && constraint?.kind === 'adjustable' && Number.isFinite(selectedDelay)
-      ? recommendedMotorDelay(selectedDelay, constraint) : selectedDelay;
+  const { delay, auto, fromFlight } = orkMotorDelay(mm, flownS, context);
   const loadedType = ex ? undefined : mm.meta?.type === 'SU' ? 'single'
     : mm.meta?.type === 'reload' ? 'reload'
     : mm.meta?.type === 'hybrid' ? 'hybrid'
@@ -140,9 +141,9 @@ export function toOrkMotor(
     ...(sameMotor && mm.meta?.orkDigest ? { digest: mm.meta.orkDigest } : {}),
     diameter: mm.spec?.diameter ?? 0,
     length: mm.spec?.length ?? 0,
-    delay: (auto ? flownS : undefined) ?? provisionalDelay,
+    delay,
     ...(auto ? { autoDelay: true as const } : {}),
-    ...(auto ? { autoDelayFrom: flownS !== undefined ? 'flown' as const : 'provisional' as const } : {}),
+    ...(auto ? { autoDelayFrom: fromFlight ? 'flown' as const : 'provisional' as const } : {}),
     ignitionEvent: mm.ignition?.event,
     ignitionDelay: mm.ignition?.delay,
     // The weighed pad mass rides out with the motor it was weighed with; the
@@ -207,6 +208,8 @@ export interface OrkMotorSetInput {
   /** The motors the file named that nothing could load, keyed by mount id. */
   refs?: Readonly<Record<string, OrkMotorRef>>;
   tree: RocketTree;
+  /** Effective ignition overrides for records that have not been resolved. */
+  ignitions?: FlightOverrides['ignitions'];
   /** Every configuration's flown Auto delays; this set's are `flown[configKey]`. */
   flown?: FlownAutoDelays;
   /** This set's configuration: its id, or '' for a design with none active. */
@@ -257,7 +260,8 @@ export function orkMotorSet(input: OrkMotorSetInput): Record<string, OrkExportMo
   if (first === 'refs') addRefs();
   for (const [id, mm] of Object.entries(records)) {
     if (!mountIds.has(id)) continue;
-    motors[id] = toOrkMotor(mm, flownDelay(flown, configKey, id), exLibrary, false);
+    const ignitionEvent = own(input.ignitions, id)?.event;
+    motors[id] = toOrkMotor(mm, flownDelay(flown, configKey, id), exLibrary, false, { tree, mountId: id, ignitionEvent });
   }
   if (first !== 'refs') addRefs();
   const kept = padMassOnPrimaryOnly(motors, tree);

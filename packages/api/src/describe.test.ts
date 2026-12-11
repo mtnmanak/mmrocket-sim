@@ -10,7 +10,9 @@ import { decodeShareFragment, MAX_INFLATED_BYTES, SHARE_TOO_LARGE_ERROR_NAME } f
 import { KERNEL_HANDLES } from '../../app/src/services/buildDesign.js';
 import { motorFreeOrk, motorFreeProjection } from '../../app/src/services/describeFile.js';
 import { motorLinkParams } from '../../app/src/services/motorLink.js';
-import { exportOrk } from '../../app/src/services/orkFile.js';
+import { exportOrk, importOrk } from '../../app/src/services/orkFile.js';
+import { MOTOR_DB } from '../../app/src/services/motorDb.js';
+import { delayOptions } from '../../app/src/services/motorDelayPolicy.js';
 import { withKernel } from '../../app/src/services/simulateDesign.js';
 import { openHeadlessDesign, planHeadlessImport } from '../../app/src/services/simulateFile.js';
 import { engineTree } from '../../app/src/tree/treeModel.js';
@@ -139,6 +141,55 @@ it('OWNER-3 matches the kernel aft station through the authenticated /describe h
   expect(response.status, await response.clone().text()).toBe(200);
   await expectSingleMount(await response.json() as Described, body, 0);
 });
+
+function longestListed(designation: string) {
+  const row = MOTOR_DB.find(motor => motor.manufacturerAbbrev === 'AeroTech' && motor.designation === designation);
+  return row && delayOptions(row).filter(Number.isFinite).at(-1);
+}
+
+for (const [sustainer, booster] of [['E18W', 'E6'], ['H128W', 'E6'], ['E18W', 'F62-10FJ']] as const) {
+  const upperDelay = longestListed(sustainer);
+  const purchaseAlias = booster === 'F62-10FJ';
+  const lowerDelay = longestListed(purchaseAlias ? 'F62FJ' : booster);
+  it.skipIf(upperDelay === undefined || lowerDelay === undefined)(`preserves legacy /describe every-delay staging with ${sustainer} and ${booster}`, async () => {
+    const body = (serial: number, length = 300) => `<BodyTube><SerialNo>${serial}</SerialNo>
+      <OD>40</OD><ID>38</ID><Len>${length}</Len><IsMotorMount>1</IsMotorMount></BodyTube>`;
+    const engine = (serial: number, designation: string) => `<EngineSet><EngineCode>${designation}</EngineCode>
+      <EngineMfg>AeroTech</EngineMfg><MountSerialNo>${serial}</MountSerialNo><EjectionDelay>-1</EjectionDelay></EngineSet>`;
+    const xml = `<RockSimDocument><DesignInformation><RocketDesign><StageCount>2</StageCount>
+      <Stage3Parts>${body(1, purchaseAlias ? 20 : 300)}</Stage3Parts><Stage2Parts>${body(2)}</Stage2Parts>
+      <SimulationResultsList><SimulationResults><Stage3Engines>${engine(1, sustainer)}</Stage3Engines>
+      <Stage2Engines>${engine(2, booster)}</Stage2Engines></SimulationResults></SimulationResultsList>
+      </RocketDesign></DesignInformation></RockSimDocument>`;
+    const { authenticatedWorker } = await import('./auth.testSupport.js');
+    const response = await authenticatedWorker.fetch(new Request('http://local/describe?filename=legacy-staged.rkt', {
+      method: 'POST', body: xml,
+    }), undefined, { waitUntil() {} });
+    expect(response.status, await response.clone().text()).toBe(200);
+    const out = await response.json() as Described;
+    const lines = out.notes.import.text.split('\n');
+    expect(lines.find(line => line.includes(`Motor ${sustainer}:`))).toContain(`this takes ${upperDelay} s`);
+    if (purchaseAlias) {
+      // origin/main's matcher does not recognize the F62 purchase spelling.
+      // Its unresolved every-delay reference keeps the upper ignition at burnout.
+      expect(lines.find(line => line.includes('Motor F62-10FJ:'))).toContain(
+        'this motor matched nothing in the motor database, so there is no list to take one from.');
+      expect(out.notes.import.text).toContain('Motor “F62-10FJ” matched no motor in the motor database');
+      expect(lines.find(line => line.includes(`${sustainer}-${upperDelay}`))).toContain('length');
+      const opened = await openHeadlessDesign(strToU8(xml), 'legacy-staged.rkt', { network: 'forbid' });
+      const plan = await planHeadlessImport(opened, { network: 'forbid' });
+      expect(Object.values(plan.snapshot.mountMotors).map(m => m.spec.designation)).toContain('F62FJ');
+    } else {
+      expect(lines.find(line => line.includes(`Motor ${booster}:`))).toContain(`this takes ${lowerDelay} s`);
+    }
+    expect(out.notes.import.text).not.toContain('shipped delay in AeroTech');
+    const reopened = importOrk(await decodeShareFragment(out.fragment));
+    const upperMount = motorMounts(reopened.tree)[0]!.id!;
+    const ignition = reopened.configs.find(config => config.isDefault)?.ignitions?.[upperMount]
+      ?? reopened.tree.ignitionDefaults?.[upperMount];
+    expect(ignition).toEqual({ event: purchaseAlias ? 'burnout' : 'ejectioncharge', delay: 0 });
+  });
+}
 
 it('OWNER-3 serializes an unavailable mount station and its analysis note through /describe', async () => {
   const { authenticatedWorker } = await import('./auth.testSupport.js');

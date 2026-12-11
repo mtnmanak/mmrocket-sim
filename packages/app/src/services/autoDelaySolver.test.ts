@@ -3,16 +3,53 @@ import { canReplayDelays, delayMountsOf, LATE_BURNOUT_CAUTION, resolutionMatches
 import { probeFlight, testMotor } from './autoDelay.testSupport.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { mountMotorFromDb } from './motorMatch.js';
+import { defaultDelay } from './thrustcurve.js';
 
 function policyMotor(designation: string, delays: string, auto: boolean, delay: number) {
   const motor = testMotor(auto, delay);
   const row = { ...labelMotor(designation, 'AeroTech', 'offline-policy-fixture'), delays, diameter: 29,
-    delayAdjustable: designation === 'HP-H182R' };
+    type: designation === 'HP-H182R' ? 'SU' : 'reload',
+    delayAdjustable: designation === 'HP-H182R' || designation === 'J615ST-20A' } as const;
   return mountMotorFromDb(row, { ...motor.spec, designation }, delay, motor.ignition, { autoDelay: auto });
 }
 
 const mounts = () => delayMountsOf([['a', testMotor()], ['b', testMotor()]], { a: 'Core', b: 'Booster MMT' });
 const solve = (probe = () => probeFlight()) => solveAutoDelays({ mounts: mounts(), probe, budget: { probes: 0 }, yieldToUi: async () => {} });
+
+it.each([
+  ['D13W', '4,7,10', 8, 7, 'D13-7W'],
+  ['J615ST-20A', '4,8,12,16,20', 15, 16, undefined],
+  ['H128W', '4,6,8,10', 16, 14, undefined],
+] as const)('Auto resolves %s to a documented delay', async (designation, delays, optimum, delay, recommendedName) => {
+  const row = { ...labelMotor(designation, 'AeroTech'), delays, type: 'reload' as const };
+  const provisional = defaultDelay(row)!;
+  const { spec, ignition } = testMotor(true, provisional);
+  const motor = mountMotorFromDb(row, { ...spec, designation: row.designation }, provisional, ignition, { autoDelay: true });
+  const result = await solveAutoDelays({ mounts: delayMountsOf([['a', motor]]),
+    budget: { probes: 0 }, yieldToUi: async () => {}, probe: () => probeFlight(['a'], optimum + 2) });
+  expect(result.mounts[0]).toMatchObject({ rawOptimum: optimum, flownDelay: delay });
+  expect(result.mounts[0]?.recommendedName).toBe(recommendedName);
+  expect(validDelayResolution(result)).toBe(true);
+});
+
+it.each([[3, 6], [8.8, 9], [17, 14]])('uses the combined G80T settings for an Auto target of %s s', async (optimum, delay) => {
+  const row = { ...labelMotor('G80T', 'AeroTech'), delays: '6,7,8,9,10,11,12,13,14', delayAdjustable: false } as const;
+  const { spec, ignition } = testMotor(true, 14);
+  const motor = mountMotorFromDb(row, { ...spec, designation: row.designation }, 14, ignition, { autoDelay: true });
+  const result = await solveAutoDelays({ mounts: delayMountsOf([['a', motor]]),
+    budget: { probes: 0 }, probe: () => probeFlight(['a'], optimum + 2) });
+  expect(result.mounts[0]).toMatchObject({ mode: 'auto', flownDelay: delay, recommendedDelay: delay });
+  expect(validDelayResolution(result)).toBe(true);
+});
+
+it.each([[3, 'H128W'], [15, 'H128W'], [13, 'J615ST-20A']] as const)(
+  'flies a custom adjustable delay of %i s without changing it', async (delay, designation) => {
+  const mount = policyMotor(designation, '4,6,8,10', false, delay);
+  const record = await solveAutoDelays({ mounts: delayMountsOf([['a', mount]]),
+    budget: { probes: 0 }, probe: () => { throw new Error('manual delay should not probe'); } });
+  expect(record.mounts[0]).toMatchObject({ mode: 'manual', flownDelay: delay, customDelay: true });
+  expect(validDelayResolution(record)).toBe(true);
+});
 
 it('solves and cancels with a floor-browser signal lacking throwIfAborted', async () => {
   const reason = new Error('Stopped during yield');
@@ -217,7 +254,21 @@ describe('per-mount recovery-free fixed point', () => {
     expect(r.mounts[0]!.flownDelay).toBe(9);
     const fractional = { ...r, mounts: [{ ...r.mounts[0], flownDelay: 9.25, recommendedDelay: 9.25 }] };
     expect(validDelayResolution(fractional)).toBe(false);
-    expect(resolutionMatches({ ...fractional, policy: 'carrier-ballistic-v2' }, mounts)).toBe(true);
+    const saved = { ...fractional, policy: 'carrier-ballistic-v2' };
+    expect(validDelayResolution(saved)).toBe(true);
+    expect(resolutionMatches(saved, mounts)).toBe(false);
+    expect(canReplayDelays(saved, [['a', policyMotor('HP-H182R', '6,14', true, 14)]], 'a', 9.25)).toBe(true);
+  });
+
+  it('rejects malformed discrete settings in an otherwise valid manual delay receipt', async () => {
+    const mounts = delayMountsOf([['a', policyMotor('J615ST-20A', '12,14,16,18,20', false, 14)]]);
+    const valid = await solveAutoDelays({ mounts, budget: { probes: 0 }, probe: () => probeFlight(['a']) });
+    expect(validDelayResolution(valid)).toBe(true);
+    const mount = valid.mounts[0]!;
+    for (const settings of [[], [12, 14], [14, 20], [12, 14, 14, 20], [12, 16, 14, 20], [12, NaN, 20], '12,20']) {
+      const malformed = { ...valid, mounts: [{ ...mount, constraint: { ...mount.constraint, settings } }] };
+      expect(validDelayResolution(malformed), JSON.stringify(settings)).toBe(false);
+    }
   });
 
   it('describes a negative optimum whose earliest selectable delay is later than burnout', async () => {

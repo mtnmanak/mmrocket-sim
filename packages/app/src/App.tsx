@@ -109,7 +109,7 @@ import { CHUNK_LOAD_GUIDANCE } from './services/lazyLoadFailure.js';
 import { PanelBoundary } from './components/PanelBoundary.js';
 import { designationForMotorIdentity, mountedDelayEntry, mountedMotorName, motorTooltip, restoreConfigLabels, restoreMotorLabels } from './services/motorLabels.js';
 import { recordedPrimaryMountId } from './services/batchLoadout.js';
-import { MOTOR_DB_DATE, getCatalogue, getCatalogueOverlay, subscribeCatalogue, type CatalogueChange, classLabel, diameterClass, fixedDelayChoices, flownMotorLabel } from './services/motorDb.js';
+import { MOTOR_DB_DATE, getCatalogue, getCatalogueOverlay, subscribeCatalogue, type CatalogueChange, classLabel, diameterClass, flownMotorLabel, namedDelayChoices } from './services/motorDb.js';
 import { useCatalogue } from './components/useCatalogue.js';
 import { loadCatalogueMotor, matchImportedMotor } from './services/motorMatch.js';
 import { changedMotorsInDesign, designChangeLine, restoreCatalogueChanges, restoreCatalogueOverlay } from './services/catalogueOverlay.js';
@@ -122,8 +122,8 @@ import { UnitChip } from './components/UnitChip.js';
 import { noticeQuantity, fmtSi, INITIAL_UNITS } from './prefs/units.js';
 import type { FlownAutoDelays } from './services/orkExportMotors.js';
 import { withAuto, withDelay, withPlugged } from './services/mountDelayEdits.js';
-import { canReplayDelays, delayMountsOf, validDelayResolution, resolutionMatchesPolicy } from './services/autoDelaySolver.js';
-import { adjustableDelayRange, delayConstraint, delayPolicy, fixedPluggedOnly, isSoldDelay, revisedFixedDefault } from './services/motorDelayPolicy.js';
+import { delayMountsOf, validDelayResolution, resolutionMatchesPolicy } from './services/autoDelaySolver.js';
+import { adjustableDelayRange, delayConstraint, delayPolicy, fixedPluggedOnly, isCustomAdjustableDelay, isSoldDelay, policyDelayOptions, revisedFixedDefault } from './services/motorDelayPolicy.js';
 import { FixedMotorDelayPicker } from './components/FixedMotorDelayPicker.js';
 import { autoDelayCardText } from './components/MountDelayReport.js';
 import { installedMounts, reflyRun } from './services/flightRunner.js';
@@ -154,7 +154,7 @@ import {
 import {
   AERO_MODEL_CHANGED, aeroModelLabel, changedSinceRun, commentsOf,
   currentModelLabel, formatFlightChartLabel, formatRunWhenProse, formatStability, describeRunChanges,
-  hasAerodynamicForce, hasLoadedCg, shownStability, runMatchesDesign, runMatchesModel,
+  hasAerodynamicForce, hasLoadedCg, shownStability, runMatchesDesign, runMatchesModel, runMatchesReplayDesign,
   runStoppedEarly, storedSimCost,
   type DesignMatchKey, type MotorMeta, type SimRun,
 } from './services/simReport.js';
@@ -2855,9 +2855,8 @@ export function App() {
     if (reflightCache.has(run.id)) return false;
     // The mounts the run FLEW, as reflyRun will see them — a refused motor
     // was never in its delay vector (flightRunner.installedMounts).
-    return runMatchesDesign(run, currentMatchKey)
-      && canReplayDelays(run.delayResolution, installedMounts(assigned, refusedMountIds), recordedPrimaryMountId(run, primaryMountId), run.delayS,
-        true, flightTree);
+    return runMatchesReplayDesign(run, currentMatchKey, installedMounts(assigned, refusedMountIds),
+      recordedPrimaryMountId(run, primaryMountId), flightTree);
   }, [currentMatchKey, built, primaryMountId, reflightCache, assigned, refusedMountIds, flightTree]);
 
   /**
@@ -2946,8 +2945,9 @@ export function App() {
     const wasSupersonic = lastRun.aeroModel === 'supersonic'
       || lastRun.aeroModel === 'auto-supersonic';
     const wasKbf = lastRun.rogersKbf ?? effectiveKbf;
-    if (!runMatchesDesign(lastRun, { ...provenanceKey,
-      aeroMode: lastRun.aeroModel === 'hybrid' ? 'hybrid' : wasSupersonic ? 'supersonic' : 'classic', effectiveKbf: wasKbf, autoSupersonic: false })) {
+    if (!runMatchesReplayDesign(lastRun, { ...provenanceKey,
+      aeroMode: lastRun.aeroModel === 'hybrid' ? 'hybrid' : wasSupersonic ? 'supersonic' : 'classic', effectiveKbf: wasKbf, autoSupersonic: false },
+    installedMounts(assigned, refusedMountIds), recordedPrimaryMountId(lastRun, primaryMountId), flightTree)) {
       throw new Error('This flight can no longer be reproduced — press Launch before downloading flight data.');
     }
     // Holds `built.rocket` across the paint below — no undo until it is done
@@ -6078,9 +6078,13 @@ export function App() {
               const delayRun = mountDelayHistory?.current ?? mountDelayHistory?.previous?.get(m.id!);
               const delayCurrent = !!mountDelayHistory?.current;
               const delayEntry = mm ? mountedDelayEntry(mm) : undefined;
-              const fixedChoices = delayEntry ? fixedDelayChoices(delayEntry) : [];
-              const adjustmentRange = delayEntry ? adjustableDelayRange(delayConstraint(delayEntry)) : undefined;
+              const namedChoices = delayEntry ? namedDelayChoices(delayEntry) : [];
+              const adjustment = delayEntry ? delayConstraint(delayEntry) : undefined;
+              const adjustmentRange = adjustableDelayRange(adjustment);
               const policy = delayEntry ? delayPolicy(delayEntry) : undefined;
+              const prescribedDelays = policy?.shippedDelay !== undefined && delayEntry ? policyDelayOptions(delayEntry)
+                : policy?.adjustmentSettings ?? mm?.meta.availableDelays;
+              const customAdjustment = mm && !mm.meta.autoDelay && isCustomAdjustableDelay(adjustment, mm.spec.ejectionDelay);
               const onlyPlugged = policy && fixedPluggedOnly(policy);
               const legacyPluggedAuto = onlyPlugged && mm?.meta.autoDelay === true;
               const customUnverifiedPlug = mm && delayEntry && policy?.kind === 'fixed' && !mm.meta.autoDelay
@@ -6171,17 +6175,19 @@ export function App() {
                           name that says which mount, as Max motor length's does. */}
                       <label htmlFor={`ejection-delay-${m.id!}`}>
                         Ejection delay (s)
-                        {fixedChoices.length === 0 && mm.meta.availableDelays?.length
-                          ? ` — prescribed: ${mm.meta.availableDelays.map((d) => (Number.isFinite(d) ? d : 'P')).join(', ')}`
+                        {namedChoices.length === 0 && prescribedDelays?.length
+                          ? ` — prescribed: ${prescribedDelays.map((d) => (Number.isFinite(d) ? d : 'P')).join(', ')}`
                           : ''}
                       </label>
                       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                         <div style={{ flex: 1 }}>
-                          {fixedChoices.length && delayEntry ? <FixedMotorDelayPicker
+                          {namedChoices.length && delayEntry ? <FixedMotorDelayPicker
                             key={delayEntry.motorId ?? delayEntry.designation}
                             id={`ejection-delay-${m.id!}`} name={displayMountNames[m.id!]!}
                             delay={legacyPluggedAuto ? Infinity : mm.spec.ejectionDelay} autoDelay={!onlyPlugged && mm.meta.autoDelay === true}
-                            choices={fixedChoices} onDelay={setEjectionDelay} />
+                            choices={policy?.kind === 'adjustable' && mm.spec.ejectionDelay === Infinity
+                              ? [...namedChoices, { delay: Infinity, label: 'Plugged — no ejection charge' }] : namedChoices}
+                            allowCustom={!onlyPlugged} onDelay={setEjectionDelay} />
                             : <NumField
                             id={`ejection-delay-${m.id!}`}
                             // A plugged motor has no numeric delay — blank the
@@ -6195,6 +6201,7 @@ export function App() {
                             onCommit={v => { if (v !== null) setEjectionDelay(v); }}
                           />}
                           {adjustmentRange && <span className="field-hint">{adjustmentRange}</span>}
+                          {customAdjustment && <span className="field-hint">Custom (simulation)</span>}
                           {revisedDefault && !mm.meta.autoDelay && mm.spec.ejectionDelay === revisedDefault.delay
                             && <span className="field-hint">{revisedDefault.note}</span>}
                         </div>
@@ -6203,6 +6210,7 @@ export function App() {
                           <input
                             type="checkbox"
                             checked={legacyPluggedAuto || (!mm.meta.autoDelay && mm.spec.ejectionDelay === Infinity)}
+                            disabled={onlyPlugged && (legacyPluggedAuto || mm.spec.ejectionDelay === Infinity)}
                             style={{ width: 'auto' }}
                             onChange={(e) => {
                               // Un-plugging restores the longest prescribed
@@ -6513,7 +6521,7 @@ export function App() {
                       repeating them here put two "Press Launch" buttons and two
                       accounts of the same fact on one screen. */}
                   {canShowCharts(lastRun)
-                    ? ' This design still matches the run, so it can be flown again to redraw them — the physics is deterministic, so it reproduces this exact flight.'
+                    ? ' The app can redraw them by replaying this flight with its recorded settings.'
                     : currentMatchKey && changedSinceRun(lastRun, currentMatchKey)?.length === 0
                       && !runMatchesDesign(lastRun, currentMatchKey)
                       ? ' Plots cannot be redrawn because the app now orders simultaneous events differently from the version that flew this run.'

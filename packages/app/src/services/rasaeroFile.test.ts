@@ -20,6 +20,7 @@ import { MAX_DESIGN_PARTS } from '../tree/sanitize.js';
 import { planImport, resolveImportMotors } from './importApply.js';
 import { MOTOR_DB, hasMassData } from './motorDb.js';
 import { openDesignFile } from './designFile.js';
+import { labelMotor } from './motorLabels.testSupport.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = (name: string) => readFileSync(join(here, '__fixtures__', name), 'utf8');
@@ -1732,6 +1733,49 @@ describe('RASAero engine export (gated — see CDX1_ENGINE_EXPORT)', () => {
     expect(back.configs.length).toBe(1);
     const designations = Object.values(back.configs[0]!.motors).map((m) => m.designation).sort();
     expect(designations).toEqual(['J350W', 'K550W']);
+
+    const kit = { ...labelMotor('G77R/L', 'AeroTech'), commonName: 'G77', propInfo: 'Redline' };
+    const reload = { ...labelMotor('G77R', 'AeroTech'), commonName: 'G77', propInfo: 'Redline', type: 'reload' as const };
+    const loadable = exportCdx1({ ...twoStage, motors: { ...twoStage.motors,
+      b1: { designation: kit.designation, manufacturer: 'AeroTech', delay: 4 } } });
+    expect(loadable).toContain('<Booster1Engine>G77R/L  (AT)</Booster1Engine>');
+    const reopened = importCdx1(loadable.replace('G77R/L  (AT)', 'G77-4R/L  (AT)'), { catalogue: [reload, kit] });
+    expect(Object.values(reopened.configs[0]!.motors)).toContainEqual(expect.objectContaining({ designation: 'G77R/L', delay: 4 }));
+  });
+
+  const g80 = { ...labelMotor('G80T', 'AeroTech'), delays: '6,7,8,9,10,11,12,13,14' };
+  const g80Tree: RocketTree = { components: ['upper', 'lower'].map(id => ({
+    type: 'stage', id, children: [{ type: 'bodytube', id: `${id}-tube`, length: 0.5, outerRadius: 0.0381, thickness: 0.001 }],
+  })) };
+  const g80Motor = { designation: g80.designation, manufacturer: g80.manufacturerAbbrev,
+    diameter: g80.diameter / 1000, length: g80.length / 1000 };
+
+  it('writes the raw G80T key and reads its four purchase aliases', () => {
+    const notes: string[] = [];
+    const g80Cdx = exportCdx1({ name: 'G80T booster', tree: g80Tree, notes,
+      motors: { 'lower-tube': { ...g80Motor, delay: 9 } } });
+    expect(g80Cdx).toContain('<Booster1Engine>G80T  (AT)</Booster1Engine>');
+    expect(notes).toContain('.CDX1 drops the 9 s ejection delay for G80T. Save .ork to keep the motor delay.');
+    const parsedG80 = importCdx1(g80Cdx, { catalogue: [g80] });
+    expect(Object.values(parsedG80.configs[0]!.motors)).toContainEqual(expect.objectContaining({ designation: 'G80T', delay: 0 }));
+
+    for (const [name, delay] of [['G80-7T', 7], ['G80-10T', 10], ['G80-13T', 13], ['G80T-14A', 14]] as const) {
+      const parsed = importCdx1(g80Cdx.replace('G80T  (AT)', `${name}  (AT)`), { catalogue: [g80] });
+      expect(Object.values(parsed.configs[0]!.motors)).toContainEqual(expect.objectContaining({ designation: 'G80T', delay }));
+    }
+  });
+
+  it.each([
+    ['the 9 s ejection delay', { delay: 9 }],
+    ['the Auto (optimal) ejection delay', { delay: 14, autoDelay: true }],
+    ['the plugged setting', { delay: Infinity }],
+  ] as const)('discloses the G80T loss of %s once in the CDX1 preview', (phrase, selection) => {
+    const motors = { 'lower-tube': { ...g80Motor, ...selection } };
+    const losses = checkFormatLoss('cdx1', { tree: g80Tree, motors, launch: DEFAULT_CONDITIONS,
+      configs: [], activeConfigId: null, measured: { massKg: null, cgM: null }, flightData: {} }).losses;
+    expect(losses.filter(note => note.includes('G80T') && /ejection delay|plugged setting/.test(note))).toEqual([
+      `.CDX1 drops ${phrase} for G80T. Save .ork to keep the motor delay.`,
+    ]);
   });
 
   it('round-trips staged separation timers (Booster1SeparationDelay / Booster2Delay)', () => {

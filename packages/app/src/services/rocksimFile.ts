@@ -40,7 +40,7 @@ import { evidenceGatedMotorId, findDbMotor, type MotorDbEntry } from './motorDb.
 import { physicalEvidenceFits, type MotorMatchContext } from './motorMatchPolicy.js';
 import { indexRocksimMotors, rocksimBurnTime, rocksimMotorEvidence, MAX_RKT_SERIAL_CHARACTERS, MAX_RKT_SERIAL_LENGTH, MAX_RKT_SERIAL_RECORDS } from './rocksimMotorEvidence.js';
 import { defaultDelay } from './thrustcurve.js';
-import { revisedFixedDefault } from './motorDelayPolicy.js';
+import { legacyRktDefaultDelay, revisedFixedDefault, rmsShippedDelayNote } from './motorDelayPolicy.js';
 import { deployAltitudeText } from '../components/recoveryContext.js';
 import { declaresDoctype, parseXml, preflightXml, xmlLocalName, XmlDoctypeRefused, type XmlElement } from './xmlParse.js';
 import { importLaunchValue } from './launchConditions.js';
@@ -311,10 +311,11 @@ function sentinelNotesFor(c: OrkFlightConfig, sentinelFor: (id: string) => RktDe
     const delay = final?.spec.ejectionDelay ?? ref.delay;
     const source = final?.meta.exMotorId ? 'the selected EX motor' : 'the motor database';
     const field = sentinel?.kind === 'plugged' ? pluggedFieldText(sentinel.field) : '';
-    const revised = final?.meta.delayPolicyMotor ? revisedFixedDefault(final.meta.delayPolicyMotor) : undefined;
-    const defaultSetting = legacyDefaults ? revised?.previousDelay : revised?.delay;
-    const defaultNote = final ? !legacyDefaults && defaultSetting === delay ? revised?.note : undefined
-      : sentinel?.kind !== 'plugged' ? sentinel?.defaultNote : undefined;
+    const entry = final?.meta.delayPolicyMotor;
+    const revised = entry && !legacyDefaults ? revisedFixedDefault(entry) : undefined;
+    const defaultNote = legacyDefaults ? undefined
+      : final ? (revised?.delay === delay ? revised?.note : undefined) ?? (entry ? rmsShippedDelayNote(entry) : undefined)
+        : sentinel?.kind !== 'plugged' ? sentinel?.defaultNote : undefined;
     const key = `${kind}|${ref.manufacturer}|${ref.designation}|${delay}|${source}|${field}|${defaultNote ?? ''}`;
     const seen = sentinelNotes.get(key);
     if (seen) seen.mounts++;
@@ -334,8 +335,7 @@ function sentinelNotesFor(c: OrkFlightConfig, sentinelFor: (id: string) => RktDe
       //
       // NOT "the one RockSim's own run reports", which it said until audit
       // 2026-09-23: RockSim flies the delays in ITS motor list and this takes
-      // the catalogue's. NukeProMax.RKT's H128W run flies 6, 10 and 14 s and
-      // ejects at 15.5 s; thrustcurve.org lists 4, 6, 8 and 10, so this takes 10.
+      // the same setting the browser starts with.
       out.push(`${asks}which flies each listed delay in turn${defaultNote ? '.' : ';'} `
         + (Number.isFinite(delay)
           ? (defaultNote ? `${defaultNote} ` : `this takes ${delay} s, the motor browser’s own default for it: the longest delay ${source} lists. `)
@@ -2866,9 +2866,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           physicalEvidenceFits(incomingContext, { totalWeightG: physical.motorMassG, burnTimeS: physical.burnTimeS })
           && physicalEvidenceFits({ ...context, physical, foldedPhysical: undefined },
             { totalWeightG: incoming.motorMassG, burnTimeS: incoming.burnTimeS }));
-        if (!agree || findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer, context)?.motorId
+        if (!agree || findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer, context, opts?.legacyRktDefaults)?.motorId
           !== findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer,
-            { ...context, physical: incoming, foldedPhysical: undefined })?.motorId) return false;
+            incomingContext, opts?.legacyRktDefaults)?.motorId) return false;
       }
       const burn = cfg.motors[id]?.rktBurnTimeS;
       return burn === undefined || ref.rktBurnTimeS === undefined
@@ -3355,12 +3355,11 @@ export function rktEveryDelay(
   context?: MotorMatchContext,
   catalogue?: MotorDbEntry[], legacyDefault = false,
 ): { delay: number; autoDelay?: true; defaultNote?: string } | null {
-  const m = findDbMotor(designation, undefined, catalogue, manufacturer, context);
+  const m = findDbMotor(designation, undefined, catalogue, manufacturer, context, legacyDefault);
   if (!m) return null;
-  const revised = revisedFixedDefault(m);
-  const dflt = (legacyDefault ? revised?.previousDelay : undefined) ?? defaultDelay(m);
-  // The legacy (v0.232) default keeps v0.232's text too: the revised-default note says the app flies the new one.
-  const defaultNote = revised && !legacyDefault && revised.delay === dflt ? revised.note : undefined;
+  const revised = legacyDefault ? undefined : revisedFixedDefault(m);
+  const dflt = legacyDefault ? legacyRktDefaultDelay(m) : defaultDelay(m);
+  const defaultNote = legacyDefault ? undefined : revised?.delay === dflt ? revised?.note : rmsShippedDelayNote(m);
   return dflt !== null ? { delay: dflt, ...(defaultNote ? { defaultNote } : {}) } : { delay: 0, autoDelay: true };
 }
 
