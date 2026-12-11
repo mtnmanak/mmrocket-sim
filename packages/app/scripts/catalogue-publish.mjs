@@ -35,7 +35,7 @@ import { projectNozzleRow } from '../src/services/nozzleProjection.mjs';
 import { DEFAULT_MAX_JSON_BYTES, getBytesCapped } from '../src/services/net.ts';
 
 const THRUSTCURVE_SOURCE = 'thrustcurve.org API v1, curated by MMRocket Sim (github.com/mtnmanak/mmrocket-sim)';
-const NOZZLE_SOURCE = 'nozzle data curated by MMRocket Sim from manufacturer documents';
+const NOZZLE_SOURCE = 'nozzle data curated by MMRocket Sim uses Mountain Man Rockets\' own caliper measurements for blocks with exitSource "measured" and manufacturer documents for all other blocks';
 const SOURCE = `${THRUSTCURVE_SOURCE}; ${NOZZLE_SOURCE}`;
 const CONTENT_TYPE = 'application/json; charset=utf-8';
 const IMMUTABLE = 'public, max-age=31536000, immutable';

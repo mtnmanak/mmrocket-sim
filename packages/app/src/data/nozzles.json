@@ -1,6 +1,6 @@
 {
- "generated": "2026-10-01",
- "source": "AeroTech / RCS Rocket Motor Components published drawings and store pages; Loki Research published instruction sheets, Reload Kits list and Tech Info tables",
+ "generated": "2026-12-10",
+ "source": "Blocks with exitSource \"measured\" use Mountain Man Rockets' own caliper measurements, and all other blocks use manufacturer documents from AeroTech / RCS Rocket Motor Components and Loki Research.",
  "sourceNote": "docs/RCS Schematics and docs/Loki Data (both LOCAL-ONLY, gitignored). Regenerate with packages/app/scripts/build-nozzle-db.mjs.",
  "catalogueGenerated": "2026-12-10",
  "rule": "A dash number drills the THROAT; the moulded EXIT is unchanged — AeroTech's own note, printed on 14 of the 23 nozzle drawing files. The 98mm 01800 \"M\" mould is the documented exception (1.750 in exit against the base 0.900 in) and is resolved from part-specific sources.",
@@ -6673,7 +6673,15 @@
      "exitDiameterIn": 0.7289,
      "throatDiameterM": 0.01003,
      "assemblyDrawing": "RMS-54-426 High Power/I599N-P Assembly (Original Medusa Nozzle).pdf",
-     "lomDescription": "NOZZLE (54MM MEDUSA) 1 X .228C / 2 x .228M)"
+     "lomDescription": "NOZZLE (54MM MEDUSA) 1 X .228C / 2 x .228M)",
+     "medusa": {
+      "openOuterThroats": 2,
+      "outerCountAssumed": false,
+      "centerExitIn": 0.5,
+      "outerExitIn": 0.375,
+      "centerThroatIn": 0.228,
+      "outerThroatIn": 0.228
+     }
     }
    ],
    "confidenceNote": "AeroTech publish two nozzles for this motor (01550-5 0.688 in against 01700-14 0.7289 in). The one used here is the one that sheet's own dated revision block calls current (2009-12-09); check which nozzle is in your reload kit before trusting the exit area."
@@ -7832,7 +7840,15 @@
      "exitDiameterIn": 1.0458,
      "throatDiameterM": 0.015629,
      "assemblyDrawing": "RMS-54-1706 High Power/K1100T-M Assembly.pdf",
-     "lomDescription": "NOZZLE ( 54MM MEDUSA)1x.297\"/ 6x.220\""
+     "lomDescription": "NOZZLE ( 54MM MEDUSA)1x.297\"/ 6x.220\"",
+     "medusa": {
+      "openOuterThroats": 6,
+      "outerCountAssumed": false,
+      "centerExitIn": 0.5,
+      "outerExitIn": 0.375,
+      "centerThroatIn": 0.297,
+      "outerThroatIn": 0.22
+     }
     }
    ],
    "confidenceNote": "AeroTech publish two nozzles for this motor (01670-3 1.25 in against 01700-12 1.0458 in). The one used here is the one that sheet's own dated revision block calls current (2004-08-19); check which nozzle is in your reload kit before trusting the exit area."
@@ -8378,7 +8394,15 @@
      "exitDiameterIn": 0.8197,
      "throatDiameterM": 0.011552,
      "assemblyDrawing": "RMS-54-1706 High Power/K550W-M Assembly.pdf",
-     "lomDescription": "NOZZLE ( 54MM MEDUSA)1x.266\"/ 3x.213\""
+     "lomDescription": "NOZZLE ( 54MM MEDUSA)1x.266\"/ 3x.213\"",
+     "medusa": {
+      "openOuterThroats": 3,
+      "outerCountAssumed": false,
+      "centerExitIn": 0.5,
+      "outerExitIn": 0.375,
+      "centerThroatIn": 0.266,
+      "outerThroatIn": 0.213
+     }
     }
    ],
    "confidenceNote": "AeroTech publish two nozzles for this motor (01670 1.25 in against 01700-10 0.8197 in). The one used here is the one that sheet's own dated revision block calls current (2004-08-19); check which nozzle is in your reload kit before trusting the exit area."
@@ -9994,7 +10018,15 @@
      "exitDiameterIn": 1.3512,
      "throatDiameterM": 0.015083,
      "assemblyDrawing": "RMS-75-6400 High Power/M650W-P Assembly (Older Medusa Nozzle).pdf",
-     "lomDescription": "NOZZLE (75MM MEDUSA) 4M DRILLED.242\""
+     "lomDescription": "NOZZLE (75MM MEDUSA) 4M DRILLED.242\"",
+     "medusa": {
+      "openOuterThroats": 4,
+      "outerCountAssumed": false,
+      "centerExitIn": 0.75,
+      "outerExitIn": 0.562,
+      "centerThroatIn": 0.344,
+      "outerThroatIn": 0.242
+     }
     }
    ],
    "confidenceNote": "AeroTech publish two nozzles for this motor (01780-1 1.25 in against 01750-2 1.3512 in). The one used here is the one that sheet's own dated revision block calls current (2021-10-19); check which nozzle is in your reload kit before trusting the exit area."
@@ -10583,7 +10615,7 @@
    "throatDiameterIn": 0.1563,
    "exitSource": "loki-case-table",
    "exitConfidence": "medium",
-   "confidenceNote": "No instruction sheet for this motor is on disk. The nozzle is the one Loki's own \"Commercial Nozzle throat\" column gives for the 38/120 case (#10); every one of the 43 motors whose sheet IS on disk agrees with that column, but this row is the column and not the sheet.",
+   "confidenceNote": "Loki's case table gives nozzle #10 for the 38/120 case. The figure is unconfirmed for this motor. Loki's Reload Kits list gives different nozzle numbers for four other motors that had used the case table. Check the nozzle in your kit.",
    "provenance": {
     "lomDescription": "Commercial Nozzle throat #10 for the 38/120 case (Tech Info table)",
     "matchedVia": "G94",
@@ -10783,7 +10815,7 @@
    "throatDiameterIn": 0.3438,
    "exitSource": "loki-case-table",
    "exitConfidence": "medium",
-   "confidenceNote": "No instruction sheet for this motor is on disk. The nozzle is the one Loki's own \"Commercial Nozzle throat\" column gives for the 38/740 case (#22); every one of the 43 motors whose sheet IS on disk agrees with that column, but this row is the column and not the sheet.",
+   "confidenceNote": "Loki's case table gives nozzle #22 for the 38/740 case. The figure is unconfirmed for this motor. Loki's Reload Kits list gives different nozzle numbers for four other motors that had used the case table. Check the nozzle in your kit.",
    "provenance": {
     "lomDescription": "Commercial Nozzle throat #22 for the 38/740 case (Tech Info table)",
     "matchedVia": "J326",
@@ -10808,7 +10840,7 @@
    "throatDiameterIn": 0.4375,
    "exitSource": "loki-case-table",
    "exitConfidence": "medium",
-   "confidenceNote": "No instruction sheet for this motor is on disk. The nozzle is the one Loki's own \"Commercial Nozzle throat\" column gives for the 38/1200 case (#28); every one of the 43 motors whose sheet IS on disk agrees with that column, but this row is the column and not the sheet.",
+   "confidenceNote": "Loki's case table gives nozzle #28 for the 38/1200 case. The figure is unconfirmed for this motor. Loki's Reload Kits list gives different nozzle numbers for four other motors that had used the case table. Check the nozzle in your kit.",
    "provenance": {
     "lomDescription": "Commercial Nozzle throat #28 for the 38/1200 case (Tech Info table)",
     "matchedVia": "J1000",
@@ -10883,7 +10915,7 @@
    "throatDiameterIn": 0.375,
    "exitSource": "loki-case-table",
    "exitConfidence": "medium",
-   "confidenceNote": "No instruction sheet for this motor is on disk. The nozzle is the one Loki's own \"Commercial Nozzle throat\" column gives for the 54/1200 case (#24); every one of the 43 motors whose sheet IS on disk agrees with that column, but this row is the column and not the sheet.",
+   "confidenceNote": "Loki's case table gives nozzle #24 for the 54/1200 case. The figure is unconfirmed for this motor. Loki's Reload Kits list gives different nozzle numbers for four other motors that had used the case table. Check the nozzle in your kit.",
    "provenance": {
     "lomDescription": "Commercial Nozzle throat #24 for the 54/1200 case (Tech Info table)",
     "matchedVia": "J300",
@@ -11083,7 +11115,7 @@
    "throatDiameterIn": 0.375,
    "exitSource": "loki-case-table",
    "exitConfidence": "medium",
-   "confidenceNote": "No instruction sheet for this motor is on disk. The nozzle is the one Loki's own \"Commercial Nozzle throat\" column gives for the 54/1200 case (#24); every one of the 43 motors whose sheet IS on disk agrees with that column, but this row is the column and not the sheet.",
+   "confidenceNote": "Loki's case table gives nozzle #24 for the 54/1200 case. The figure is unconfirmed for this motor. Loki's Reload Kits list gives different nozzle numbers for four other motors that had used the case table. Check the nozzle in your kit.",
    "provenance": {
     "lomDescription": "Commercial Nozzle throat #24 for the 54/1200 case (Tech Info table)",
     "matchedVia": "J670",
@@ -11233,7 +11265,7 @@
    "throatDiameterIn": 0.4531,
    "exitSource": "loki-case-table",
    "exitConfidence": "medium",
-   "confidenceNote": "No instruction sheet for this motor is on disk. The nozzle is the one Loki's own \"Commercial Nozzle throat\" column gives for the 54/2000 case (#29); every one of the 43 motors whose sheet IS on disk agrees with that column, but this row is the column and not the sheet.",
+   "confidenceNote": "Loki's case table gives nozzle #29 for the 54/2000 case. The figure is unconfirmed for this motor. Loki's Reload Kits list gives different nozzle numbers for four other motors that had used the case table. Check the nozzle in your kit.",
    "provenance": {
     "lomDescription": "Commercial Nozzle throat #29 for the 54/2000 case (Tech Info table)",
     "matchedVia": "K527",
@@ -11519,7 +11551,7 @@
    "throatDiameterIn": 0.625,
    "exitSource": "loki-case-table",
    "exitConfidence": "medium",
-   "confidenceNote": "No instruction sheet for this motor is on disk. The nozzle is the one Loki's own \"Commercial Nozzle throat\" column gives for the 76/3600 case (#40); every one of the 43 motors whose sheet IS on disk agrees with that column, but this row is the column and not the sheet.",
+   "confidenceNote": "Loki's case table gives nozzle #40 for the 76/3600 case. The figure is unconfirmed for this motor. Loki's Reload Kits list gives different nozzle numbers for four other motors that had used the case table. Check the nozzle in your kit.",
    "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). Their standard exit for this motor is 1.5 in; 2.0 in is 78 % more exit area.",
    "provenance": {
     "lomDescription": "Commercial Nozzle throat #40 for the 76/3600 case (Tech Info table)",
@@ -11623,7 +11655,7 @@
    "throatDiameterIn": 0.8125,
    "exitSource": "loki-case-table",
    "exitConfidence": "medium",
-   "confidenceNote": "No instruction sheet for this motor is on disk. The nozzle is the one Loki's own \"Commercial Nozzle throat\" column gives for the 76/6000 case (#52); every one of the 43 motors whose sheet IS on disk agrees with that column, but this row is the column and not the sheet.",
+   "confidenceNote": "Loki's case table gives nozzle #52 for the 76/6000 case. The figure is unconfirmed for this motor. Loki's Reload Kits list gives different nozzle numbers for four other motors that had used the case table. Check the nozzle in your kit.",
    "customExitNote": "Loki will machine a 76 mm exit out to 2.0 in on request (their own note, for a machining fee). Their standard exit for this motor is 1.818 in; 2.0 in is 21 % more exit area.",
    "provenance": {
     "lomDescription": "Commercial Nozzle throat #52 for the 76/6000 case (Tech Info table)",

@@ -157,6 +157,25 @@ it('serves only reviewed fields from a loaded motor, alternative and Medusa reco
   expect(nozzles.motors).toEqual([publicRow]);
 });
 
+it('serves only reviewed Medusa fields on an alternative (v0.235, CAT-5)', async () => {
+  const altMedusa = { openOuterThroats: 3, outerCountAssumed: false, centerExitIn: 0.5, outerExitIn: 0.375, centerThroatIn: 0.266, outerThroatIn: 0.213 };
+  const alternative = { nozzlePartNo: 'test alternative', exitDiameterM: 0.02, exitDiameterIn: 0.79, throatDiameterM: 0.006, lomDescription: 'Test Medusa alternative', medusa: altMedusa };
+  const publicRow = {
+    motorId: unknownId, manufacturer: 'Test manufacturer', designation: 'Test motor', caseFamily: 'Test case',
+    nozzlePartNo: 'test nozzle', exitSource: 'Test source', exitConfidence: 'Test confidence', alternatives: [alternative],
+  };
+  const sourcePath = 'C:\\private\\drawing.pdf';
+  const fixture = { ...data, motors: [{
+    ...publicRow, provenance: { assemblyDrawings: [sourcePath] },
+    alternatives: [{ ...alternative, assemblyDrawing: sourcePath, medusa: { ...altMedusa, unreviewedField: 'Unreviewed text', sourcePath } }],
+  }] };
+  vi.spyOn(nozzleData, 'load').mockResolvedValue({ ...fixture, default: fixture } as unknown as Awaited<ReturnType<typeof nozzleData.load>>);
+
+  const response = await fetchNozzles();
+  expect(response.status).toBe(200);
+  expect((await response.json()).nozzles.motors).toEqual([publicRow]);
+});
+
 it('serves a keyed GET even when upload and kernel checks would refuse designs', async () => {
   const poisoned = vi.spyOn(headless, 'kernelPoisoned').mockReturnValue(true);
   const busy = vi.spyOn(admission, 'kernelBusy').mockReturnValue(true);

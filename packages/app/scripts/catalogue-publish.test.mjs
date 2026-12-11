@@ -1135,7 +1135,8 @@ describe('CLI main (all external dependencies faked)', () => {
     freezeInputs(input, frozen);
     const frozenInputs = join(frozen, 'inputs.json');
     const sourcePath = 'C:\\private\\drawing.pdf';
-    const alternative = { nozzlePartNo: 'N2', exitDiameterIn: 0.5, lomDescription: 'Alternate' };
+    const alternative = { nozzlePartNo: 'N2', exitDiameterIn: 0.5, lomDescription: 'Alternate',
+      medusa: { openOuterThroats: 3, centerExitIn: 0.25 } };
     const medusa = { openOuterThroats: 2, centerExitIn: 0.3 };
     const nozzle = {
       manufacturer: 'Nozzle maker', designation: 'Nozzle name', catalogDesignation: 'Listed name',
@@ -1145,7 +1146,8 @@ describe('CLI main (all external dependencies faked)', () => {
     const { motors: _motors, ...metadata } = nozzleSnapshot;
     const runCommand = vi.fn().mockResolvedValue(committedNozzles({ ...metadata, sourceNote: sourcePath, motors: [
       { motorId: 'a', ...nozzle, ...unreviewed, provenance: { assemblyDrawings: [sourcePath] },
-        alternatives: [{ ...alternative, ...unreviewed, assemblyDrawing: sourcePath }], medusa: { ...medusa, ...unreviewed } },
+        alternatives: [{ ...alternative, ...unreviewed, assemblyDrawing: sourcePath,
+          medusa: { ...alternative.medusa, ...unreviewed } }], medusa: { ...medusa, ...unreviewed } },
       { motorId: 'unknown', designation: 'Unmatched nozzle' }, { designation: 'Unkeyed nozzle' },
     ] }));
     const stdout = vi.fn(), stderr = vi.fn();
@@ -1258,7 +1260,7 @@ describe('CLI main (all external dependencies faked)', () => {
     const b = bucket();
     expect(await main(['upload', '--plan', out], { env, now, runCommand: b.runCommand, stdout, stderr })).toBe(0);
     const published = JSON.parse(b.objects.get('manifest.json'));
-    expect(published.source).toBe(`${manifest().source}; nozzle data curated by MMRocket Sim from manufacturer documents`);
+    expect(published.source).toBe(`${manifest().source}; nozzle data curated by MMRocket Sim uses Mountain Man Rockets' own caliper measurements for blocks with exitSource "measured" and manufacturer documents for all other blocks`);
     const fetchImpl = vi.fn(async (url) => response(b.objects.get(new URL(url).pathname.slice(1))));
     expect(await main(['verify', '--base', 'https://example.invalid', '--plan', out], { fetchImpl, stdout, stderr })).toBe(0);
     expect(stderr).not.toHaveBeenCalled();
