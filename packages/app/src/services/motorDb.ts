@@ -404,9 +404,11 @@ export function motorLabel(
 export function configurationMotorLabel(entry: DelayPolicyMotor, delay: number,
   catalogue: readonly MotorDbEntry[] = getCatalogue()): string | undefined {
   const name = flownMotorLabel(entry, delay, catalogue);
-  if (name === undefined || Number.isNaN(delay)) return name;
-  const custom = delayPolicy(entry).kind === 'fixed' || isCustomAdjustableDelay(delayConstraint(entry), delay);
-  return custom ? motorLabel(entry, delay, {}, catalogue) : name;
+  if (Number.isNaN(delay)) return name;
+  // A custom adjustable setting is qualified even when the motor has no verified purchase name (RMS reloads).
+  if (isCustomAdjustableDelay(delayConstraint(entry), delay)) return motorLabel(entry, delay, {}, catalogue);
+  if (name === undefined) return undefined;
+  return delayPolicy(entry).kind === 'fixed' ? motorLabel(entry, delay, {}, catalogue) : name;
 }
 
 /**

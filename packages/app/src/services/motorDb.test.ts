@@ -1045,6 +1045,13 @@ describe('configurationMotorLabel (DLY-r8): an unnamed configuration keeps a set
     expect(configurationMotorLabel(adjustable, 1, catalogue)).toBe(motorLabel(adjustable, 1, {}, catalogue));
     expect(configurationMotorLabel(adjustable, 1, catalogue)).toContain('Custom (simulation), 1 s');
   });
+  it('an adjustable motor with no verified purchase name still qualifies a custom setting', () => {
+    const reload = catalogue.find(m => delayPolicy(m).kind === 'adjustable' && isCustomAdjustableDelay(delayConstraint(m), 1)
+      && !named(m, 1))!;
+    expect(reload).toBeDefined();
+    expect(configurationMotorLabel(reload, 1, catalogue)).toBe(motorLabel(reload, 1, {}, catalogue));
+    expect(configurationMotorLabel(reload, 1, catalogue)).toContain('Custom (simulation), 1 s');
+  });
   it('an unknown delay (auto, not yet resolved) is the purchase name', () => {
     expect(configurationMotorLabel(fixed, NaN, catalogue)).toBe(flownMotorLabel(fixed, NaN, catalogue));
   });
