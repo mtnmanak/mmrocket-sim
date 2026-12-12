@@ -7,7 +7,6 @@ export interface CuratedCurveFile {
 }
 export const PREFERRED_CURVE_FILES: readonly CuratedCurveFile[];
 export const QUARANTINED_CURVE_FILES: readonly CuratedCurveFile[];
-export const SIMFILE_OBJECT_ID: RegExp;
 export function isQuarantinedCurveFile(simfileId: unknown): boolean;
 export function curveQuarantineVersion(motorId: string): string;
 export function simfileCreatedDate(simfileId: unknown): string | undefined;

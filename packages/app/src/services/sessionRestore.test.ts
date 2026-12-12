@@ -42,7 +42,7 @@ it('preserves quarantined catalogue assignments as unresolved references on sess
   expect(restored.state.mountMotors.core).toBeUndefined();
   expect(restored.state.unmatchedRefs.core).toMatchObject({ designation: 'K600TR-P', manufacturer: 'RATT' });
   expect(restored.state.savedConfigs[0]?.motors.core?.spec).toBe(current.spec);
-  expect(restored.restoreNotes).toContainEqual(expect.stringContaining('quarantine'));
+  expect(restored.restoreNotes).toContainEqual(expect.stringContaining("another motor's data"));
 });
 
 function oldQuarantinedMotor(): MountMotor {
@@ -66,12 +66,12 @@ it.each([false, true])('warns when applying a restored loadout with a withheld m
   }), NO_LIMIT);
   // After another reload the startup note has gone; Apply still explains the empty mount.
   const { state, restoreNotes } = designStateFromSession(restored.session, NO_LIMIT);
-  expect(restoreNotes).not.toContainEqual(expect.stringContaining('quarantine'));
+  expect(restoreNotes).not.toContainEqual(expect.stringContaining("another motor's data"));
   const target = state.savedConfigs[1]!;
   const applied = planConfigSwitch(state, target, { mass: String, length: String });
   expect(applied.mountMotors.core).toBeUndefined();
   expect(applied.note.severity).toBe('warn');
-  expect(applied.note.text).toContain('RATT K600TR-P: the stored thrust curve is covered by a quarantine.');
+  expect(applied.note.text).toContain("RATT K600TR-P: the app withheld the stored thrust curve because it contains another motor's data.");
   expect(target.unmatched).toEqual(other ? ['C8', 'K600TR-P'] : ['K600TR-P']);
   if (other) expect(applied.note.text).toContain('No matching case for C8.');
 });

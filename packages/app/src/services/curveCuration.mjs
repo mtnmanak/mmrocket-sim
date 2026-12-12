@@ -101,7 +101,7 @@ export const curveQuarantineVersion = (motorId) => QUARANTINED_CURVE_FILES
   .sort()
   .join('.');
 
-export const SIMFILE_OBJECT_ID = /^[0-9a-f]{24}$/i;
+const SIMFILE_OBJECT_ID = /^[0-9a-f]{24}$/i;
 
 export function simfileCreatedDate(simfileId) {
   if (typeof simfileId !== 'string' || !SIMFILE_OBJECT_ID.test(simfileId)) return undefined;

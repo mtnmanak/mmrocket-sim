@@ -41,8 +41,8 @@ function restoreCuratedMotors(motors: Record<string, MountMotor>, refs: Record<s
       ignitionEvent: ignition.event, ignitionDelay: ignition.delay, padMassKg,
       ...(meta.autoDelay ? { autoDelay: true } : {}),
     } };
-    const message = `${noteText(meta.manufacturer ?? '')} ${noteText(designation)}: the stored thrust curve is covered by a quarantine. `
-      + 'Load a current catalogue curve if available, or import the correct .eng or .rse file as an experimental motor.';
+    const message = `${noteText(meta.manufacturer ?? '')} ${noteText(designation)}: the app withheld the stored thrust curve because it contains another motor's data. `
+      + 'To fly this motor, import a correct curve file (.eng, .rse) as an experimental motor.';
     motorLoadNotes[mountId] = message;
     if (!notes.includes(message)) cautionNote(notes, 'G04.motors-removed', message);
   }
