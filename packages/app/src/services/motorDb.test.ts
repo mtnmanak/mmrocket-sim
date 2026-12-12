@@ -1012,3 +1012,40 @@ describe('motorLabel', () => {
     expect(motorLabel({ manufacturerAbbrev, designation }, delay, { autoDelay })).toBe(expected);
   });
 });
+
+describe('configurationMotorLabel (DLY-r8): an unnamed configuration keeps a setting the motor is not sold with', async () => {
+  const { configurationMotorLabel, flownMotorLabel, motorLabel } = await import('./motorDb.js');
+  const { delayConstraint, delayPolicy, isCustomAdjustableDelay, isSoldDelay } = await import('./motorDelayPolicy.js');
+  const catalogue = getCatalogue();
+  const named = (m: MotorDbEntry, d: number) => flownMotorLabel(m, d, catalogue) !== undefined;
+  // Rows are chosen from the shipped catalogue at run time; no motor or delay is pinned.
+  const fixed = catalogue.find(m => { const p = delayPolicy(m);
+    return p.kind === 'fixed' && !p.plugged && p.soldDelays.length > 0 && !p.soldDelays.includes(0) && named(m, p.soldDelays[0]!); })!;
+  const pluggedOnly = catalogue.find(m => { const p = delayPolicy(m);
+    return p.kind === 'fixed' && p.plugged && p.soldDelays.length === 0 && named(m, 0); })!;
+  const adjustable = catalogue.find(m => delayPolicy(m).kind === 'adjustable' && isCustomAdjustableDelay(delayConstraint(m), 1) && named(m, 1))!;
+
+  it('finds the three kinds of motor in the shipped catalogue', () => {
+    expect([fixed, pluggedOnly, adjustable].every(Boolean)).toBe(true);
+  });
+  it('a sold delay is the purchase name; an unsold delay and an unsold plug carry the Custom qualifier', () => {
+    const sold = delayPolicy(fixed).soldDelays[0]!;
+    expect(configurationMotorLabel(fixed, sold, catalogue)).toBe(flownMotorLabel(fixed, sold, catalogue));
+    expect(configurationMotorLabel(fixed, 0, catalogue)).toBe(`${flownMotorLabel(fixed, 0, catalogue)} (Custom simulation, 0 s)`);
+    expect(isSoldDelay(delayPolicy(fixed), Infinity)).toBe(false);
+    expect(configurationMotorLabel(fixed, Infinity, catalogue)).toBe(`${flownMotorLabel(fixed, Infinity, catalogue)} (Custom simulation, plugged)`);
+  });
+  it('a plugged-only motor flown at 0 s keeps the 0 s; flown plugged it is the purchase name', () => {
+    expect(configurationMotorLabel(pluggedOnly, 0, catalogue)).toBe(`${flownMotorLabel(pluggedOnly, 0, catalogue)} (Custom simulation, 0 s)`);
+    expect(configurationMotorLabel(pluggedOnly, Infinity, catalogue)).toBe(flownMotorLabel(pluggedOnly, Infinity, catalogue));
+  });
+  it('an adjustable motor names its model at a setting it allows and qualifies a custom one', () => {
+    const shipped = (delayConstraint(adjustable) as { shippedDelay: number }).shippedDelay;
+    expect(configurationMotorLabel(adjustable, shipped, catalogue)).toBe(flownMotorLabel(adjustable, shipped, catalogue));
+    expect(configurationMotorLabel(adjustable, 1, catalogue)).toBe(motorLabel(adjustable, 1, {}, catalogue));
+    expect(configurationMotorLabel(adjustable, 1, catalogue)).toContain('Custom (simulation), 1 s');
+  });
+  it('an unknown delay (auto, not yet resolved) is the purchase name', () => {
+    expect(configurationMotorLabel(fixed, NaN, catalogue)).toBe(flownMotorLabel(fixed, NaN, catalogue));
+  });
+});

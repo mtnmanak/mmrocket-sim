@@ -1,6 +1,5 @@
 import { noteField, noteText } from './noteField.js';
-import { flownMotorLabel, motorLabel, type MotorDbEntry } from './motorDb.js';
-import { delayPolicy } from './motorDelayPolicy.js';
+import { configurationMotorLabel, flownMotorLabel, type MotorDbEntry } from './motorDb.js';
 import { boundedLoadoutMotorNames, labelCatalogue, mountedDelayEntry } from './motorLabels.js';
 import { installedMounts } from './flightRunner.js';
 import { hasNoMotorsFiredAbort, knownUnlitIgnition } from './ignitionEvent.js';
@@ -208,14 +207,10 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     return [id, flownMotorLabel(entry, entry.flownDelay, catalogue)] as const;
   }));
   const motorDisplayName = purchaseNames.get(reportedId);
-  // DLY-r8: an unnamed configuration's label drops a sold delay (the Delay column carries it), but a fixed-delay
-  // motor flown at a delay it is not sold with keeps the setting, as its loaded label does:
-  // "K1499N (Custom simulation, 0 s)", never a bare "K1499N" that reads as the motor as bought.
+  // DLY-r8: an unnamed configuration's label keeps a setting the motor is not sold with.
   const configNames = new Map(installed.map(([id], i) => {
     const entry = purchasedEntries[i]!;
-    const name = purchaseNames.get(id);
-    return [id, name !== undefined && Number.isFinite(entry.flownDelay) && delayPolicy(entry).kind === 'fixed'
-      ? motorLabel(entry, entry.flownDelay, {}, catalogue) : name] as const;
+    return [id, configurationMotorLabel(entry, entry.flownDelay, catalogue)] as const;
   }));
   const frozenMounts = installedNames ? installed.map(([id, mm], i) => ({
     mountId: id, mountName: mountNames[id]!, role: id === reportedId ? 'candidate' as const : 'kept' as const,
