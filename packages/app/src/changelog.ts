@@ -40,6 +40,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.236",
+    "date": "2026-12-12",
+    "title": "Configuration names keep custom delays, and a withheld RATT curve",
+    "summary": [
+      "A flight configuration you have not named takes its name from its motors. Since v0.235 that name dropped a delay the motor is not sold with: a K1499N flown at 0 s read K1499N, the name of the plugged motor AeroTech sells. The name now carries the same Custom (simulation) mark as the motor’s label, for example K1499N (Custom simulation, 0 s).",
+      "The app no longer flies thrustcurve.org’s simulator file for the RATT K600TR-P. It is the only file published for that motor and it holds another motor’s data, with about 73 % less impulse than the K600TR-P’s listed 2,170 N·s, so a design that flies it now leaves that mount empty and says why.",
+      "To fly the K600TR-P, import a correct .eng or .rse file as an experimental motor. No other motor’s thrust curve changed."
+    ],
+    "items": [
+      "CONFIGURATION NAMES. When a flight configuration has no name of its own, the app names it after the motors it flies. v0.235 used each motor’s purchase name there even when the motor flew a setting it is not sold with, so a design flying four K1499N at 0 s was named [K1499N ×4], although AeroTech sells the K1499N only plugged, as the K1499N-PS. The name now carries the same Custom (simulation) mark as the motor’s label: [K1499N (Custom simulation, 0 s) ×4]. The same applies to a fixed-delay motor flown plugged when it is not sold plugged, such as F25W (Custom simulation, plugged), and to an adjustable motor set to a delay it does not allow, such as H182R — Custom (simulation), 3 s. A motor flown at a delay it is sold with keeps its purchase name, and a configuration you named yourself keeps your name. The name appears with each run in Saved simulations, its exports and the flight-limit line of the results.",
+      "RATT K600TR-P. thrustcurve.org publishes one simulator file for the RATT K600TR-P, and it holds another motor’s data: an I-class curve with 72.6 % less impulse than the 2,170 N·s the K600TR-P’s record lists. The app no longer flies that file from its bundled curves, from a newer catalogue, from a download or from an older copy saved in your browser. Picking the motor, opening a design or saved session that uses it, or flying it in Batch now says the curve was withheld and leaves that mount empty instead of flying the wrong curve. To fly it, import a correct .eng or .rse file as an experimental motor. The app’s bundled curves drop from 1,944 files for 1,076 motors to 1,943 files for 1,075 motors; no other motor’s curve changed, and the app still picks among a motor’s published files the same way."
+    ]
+  },
+  {
     "version": "0.235",
     "date": "2026-12-11",
     "title": "Drag on fast flights, and AeroTech delays as sold",

@@ -1,5 +1,5 @@
 {
-  "version": "0.235",
-  "released": "2026-12-11",
-  "note": "Drag on fast flights, and AeroTech delays as sold."
+  "version": "0.236",
+  "released": "2026-12-12",
+  "note": "Configuration names keep custom delays, and a withheld RATT curve."
 }
