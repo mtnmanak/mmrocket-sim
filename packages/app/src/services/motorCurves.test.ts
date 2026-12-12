@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PREFERRED_CURVE_FILES } from './curveCuration.mjs';
 import { MOTOR_DB, findDbMotor } from './motorDb.js';
 import {
   bundledSimFiles, fetchMotorSpec, headerMasses, pickSampleFile, type TcMotor, type TcSimFile,
@@ -82,6 +83,24 @@ describe('the shipped curve bundle', () => {
 
   it('returns [] for a motor it does not know, and never throws', async () => {
     expect(await bundledSimFiles('no-such-motor')).toEqual([]);
+  });
+
+  it('keeps preferred metadata separate from the usual picker', async () => {
+    const preferredIds = new Set(PREFERRED_CURVE_FILES.map(f => f.simfileId));
+    const differences = [];
+    for (const motorId of new Set(PREFERRED_CURVE_FILES.map(f => f.motorId))) {
+      const row = MOTOR_DB.find(m => m.motorId === motorId)!;
+      const files = await bundledSimFiles(motorId);
+      const marked = files.map(f => ({ ...f, preferred: preferredIds.has(f.simfileId ?? '') }));
+      const usual = pickSampleFile(marked, row);
+      expect(usual?.simfileId).toBe(pickSampleFile(files, row)?.simfileId);
+      const preferred = pickSampleFile(marked.filter(f => f.preferred), row);
+      if (preferred && preferred.simfileId !== usual?.simfileId) {
+        differences.push([row.manufacturerAbbrev, row.designation, usual?.simfileId, preferred.simfileId]);
+      }
+    }
+    expect(differences.length).toBeGreaterThan(0);
+    if (process.env.REPORT_PREFERRED_PICKS === '1') console.log(JSON.stringify(differences));
   });
 
   it('expands to the same shape a live download has, masses included', async () => {

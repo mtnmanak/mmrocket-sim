@@ -336,8 +336,9 @@ function flyablePick(imported: ImportedDesign, resolved: ResolvedImportMotors): 
     const d = noteField(chosen.motors[id]!.designation);
     const missing = ownEntry(resolved.working, id)?.missing;
     return missing === 'database' ? `${d} matched no motor in the motor database`
-      : missing === 'curve' ? `${d} is in the motor database but has no thrust curve`
-        : `${d} could not be loaded`;
+      : missing === 'quarantined' ? `${d} has a withheld thrust curve that contains another motor's data`
+        : missing === 'curve' ? `${d} is in the motor database but has no thrust curve`
+          : `${d} could not be loaded`;
   });
   const skipNote = `${noteText(ownEntry(sources, chosen.id) ?? 'The first simulation')} was not opened: `
     + `${[...new Set(why)].join('; ')}, so it could not leave the pad.`;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -225,6 +225,29 @@ with pymupdf.open() as doc:
 `;
 
 describe.runIf(hasPyMuPDF)('extract-nozzle-pdfs.py, the facts the builder checks its entries against', () => {
+  it.each([
+    ['Mon, 7 Sep 2026 23:30:00 -0400', '2026-09-08'],
+    ['Mon, 7 Sep 2026 23:30:00', '2026-09-07'],
+    ['Mon, 30 Feb 2026 23:30:00', null],
+  ])('normalizes the saved page Date header %s in UTC', (header, readOn) => {
+    const root = mkdtempSync(join(tmpdir(), 'nozzle-extract-'));
+    try {
+      const nozzles = join(root, 'Nozzles');
+      mkdirSync(nozzles);
+      writeFileSync(join(nozzles, '01600.mhtml'), [
+        'MIME-Version: 1.0', `Date: ${header}`, 'Content-Type: text/html; charset=utf-8',
+        '', '<p>Product Code: 01600 Summary nozzle dimensions Related Products</p>',
+      ].join('\r\n'));
+      const run = spawnSync(python, [join(here, 'extract-nozzle-pdfs.py'), root], {
+        encoding: 'utf8', env: { ...process.env, TZ: 'UTC+11' },
+      });
+      expect(run.status, run.stderr).toBe(0);
+      expect(JSON.parse(run.stdout).specPages[0]).toMatchObject({ productCode: '01600', readOn });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('separates a title block from dash dimensions and joins table cells on their own rows', { timeout: 60_000 }, () => {
     const root = mkdtempSync(join(tmpdir(), 'nozzle-extract-'));
     try {

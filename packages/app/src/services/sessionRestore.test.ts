@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { savedConfigLabel } from '../model/design.js';
 import { restoreMotorLabels, motorTooltip } from './motorLabels.js';
+import { curveQuarantineVersion, QUARANTINED_CURVE_FILES } from './curveCuration.mjs';
 import { MOTOR_DB, motorLabel } from './motorDb.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { exToMotorSpec, parseEng } from './exMotors.js';
@@ -14,6 +15,8 @@ import type { OrkMotorRef } from './orkFile.js';
 import type { SessionState } from './session.js';
 import { designStateFromSession } from './sessionRestore.js';
 import { designFingerprint, isDirty, legacyDesignFingerprint } from './dirtyState.js';
+import { withActiveConfigSynced } from './configSync.js';
+import { planConfigSwitch } from './importApply.js';
 
 /**
  * A STORED SESSION, RESTORED (2026-10-01). Every migration App's state
@@ -28,6 +31,67 @@ import { designFingerprint, isDirty, legacyDesignFingerprint } from './dirtyStat
  */
 
 const NO_LIMIT = { legacyMaxMotorLengthM: null };
+it('preserves quarantined catalogue assignments as unresolved references on session restore', () => {
+  const { motorId } = QUARANTINED_CURVE_FILES[0]!;
+  const stored = motor('K600TR-P');
+  const selected = { ...stored, meta: { ...stored.meta, manufacturer: 'RATT', motorId } };
+  const current = { ...selected, spec: { ...selected.spec, curveQuarantineVersion: curveQuarantineVersion(motorId) } };
+  const restored = designStateFromSession(session({
+    mountMotors: { core: selected }, savedConfigs: [{ id: 'other', name: 'Other', isDefault: false, motors: { core: current } }],
+  }), NO_LIMIT);
+  expect(restored.state.mountMotors.core).toBeUndefined();
+  expect(restored.state.unmatchedRefs.core).toMatchObject({ designation: 'K600TR-P', manufacturer: 'RATT' });
+  expect(restored.state.savedConfigs[0]?.motors.core?.spec).toBe(current.spec);
+  expect(restored.restoreNotes).toContainEqual(expect.stringContaining('quarantine'));
+});
+
+function oldQuarantinedMotor(): MountMotor {
+  const { motorId } = QUARANTINED_CURVE_FILES[0]!;
+  const stored = motor('K600TR-P');
+  return { ...stored, meta: { ...stored.meta, manufacturer: 'RATT', motorId } };
+}
+
+it.each([false, true])('warns when applying a restored loadout with a withheld motor (other unmatched: %s)', other => {
+  const active: SavedConfig = { id: 'active', name: 'Active', isDefault: true, motors: { core: motor('C6') } };
+  const preset: SavedConfig = {
+    id: 'preset', name: 'Preset', isDefault: false, motors: { core: oldQuarantinedMotor() },
+    ...(other ? {
+      unmatched: ['C8'],
+      unmatchedRefs: { 'pod-mmt': { manufacturer: 'Example', designation: 'C8', diameter: 0.018, length: 0.07, delay: 5 } },
+      motorLoadNotes: { 'pod-mmt': 'No matching case for C8.' },
+    } : {}),
+  };
+  const restored = designStateFromSession(session({
+    mountMotors: active.motors, savedConfigs: [active, preset], activeConfigId: active.id, configLayers: 1,
+  }), NO_LIMIT);
+  // After another reload the startup note has gone; Apply still explains the empty mount.
+  const { state, restoreNotes } = designStateFromSession(restored.session, NO_LIMIT);
+  expect(restoreNotes).not.toContainEqual(expect.stringContaining('quarantine'));
+  const target = state.savedConfigs[1]!;
+  const applied = planConfigSwitch(state, target, { mass: String, length: String });
+  expect(applied.mountMotors.core).toBeUndefined();
+  expect(applied.note.severity).toBe('warn');
+  expect(applied.note.text).toContain('RATT K600TR-P: the stored thrust curve is covered by a quarantine.');
+  expect(target.unmatched).toEqual(other ? ['C8', 'K600TR-P'] : ['K600TR-P']);
+  if (other) expect(applied.note.text).toContain('No matching case for C8.');
+});
+
+it('keeps a clean restored active configuration clean through working-set sync', () => {
+  const active: SavedConfig = { id: 'active', name: 'Active', isDefault: true, motors: { core: oldQuarantinedMotor() } };
+  const design = {
+    tree: PODS, launch: DEFAULT_CONDITIONS, mountMotors: active.motors, savedConfigs: [active], activeConfigId: active.id,
+    measured: { massKg: null, cgM: null }, detachedOverrides: {},
+  };
+  const input = session({
+    ...design, configLayers: 1, workingRefsMarkVersion: 1, savedMark: designFingerprint(design),
+  });
+  const restored = designStateFromSession(input, NO_LIMIT);
+  const state = restored.state;
+  const savedConfigs = withActiveConfigSynced(state.savedConfigs, state.activeConfigId, state.mountMotors, state.unmatchedRefs);
+  expect(savedConfigs).toBe(state.savedConfigs);
+  expect(isDirty(designFingerprint({ ...state, savedConfigs }), restored.session?.savedMark, false)).toBe(false);
+});
+
 it('upgrades a pre-reference save mark but keeps a newly added working reference dirty on reload', () => {
   const start = designStateFromSession({ tree: defaultTree(), launch: DEFAULT_CONDITIONS, savedAt: 1 }, NO_LIMIT).state;
   const mount = motorMounts(start.tree)[0]!.id!;

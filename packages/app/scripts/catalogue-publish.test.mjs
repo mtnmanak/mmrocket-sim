@@ -5,9 +5,27 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { contentHash, freezeInputs, joinCatalogueNozzles, main, planPublication, publicationSummary, readPublication, stagePublication,
   uploadPublication, validateCheckUpdate, validateInputs, validatePreviousManifest, verifyPublication } from './catalogue-publish.mjs';
+import { QUARANTINED_CURVE_FILES } from '../src/services/curveCuration.mjs';
 import { FULL_FIELDS } from './fetch-motor-db.mjs';
 import { expectReviewedNozzleFields } from './nozzle-census.testSupport.ts';
 import { MOTORS_MAX_BYTES, CURVES_MAX_BYTES, validateCatalogueManifest } from '../src/services/catalogueClient.ts';
+
+it('reports the record and curve contradictions in the shipped pair', () => {
+  const motors = readFileSync(new URL('../src/data/motors.json', import.meta.url));
+  const curves = readFileSync(new URL('../src/data/motorCurves.json', import.meta.url));
+  const nozzles = JSON.parse(readFileSync(new URL('../src/data/nozzles.json', import.meta.url)));
+  const joined = JSON.parse(joinCatalogueNozzles(motors, nozzles, curves).motorsBytes);
+  const flagged = code => joined.motors.filter(row => row.dataConflicts?.some(conflict => conflict.code === code));
+  const names = code => flagged(code).map(row => `${row.manufacturerAbbrev} ${row.designation}`);
+  expect(names('AVG_ABOVE_MAX')).toEqual(['AeroTech F62T', 'AeroTech G75J', 'Cesaroni 650J270-13A', 'Contrail I747-HP']);
+  expect(names('CURVE_PEAK_ABOVE_MAX')).toEqual(['Contrail I747-HP']);
+  expect(flagged('CURVE_PEAK_ABOVE_MAX')[0].dataConflicts.filter(c => c.code === 'CURVE_PEAK_ABOVE_MAX')
+    .map(c => c.simfileId).sort()).toEqual(['5f4294d20002e900000004ae', '6ab5579584e29c0002a65eb2']);
+  expect(names('CURVE_QUARANTINED')).toEqual(['RATT K600TR-P']);
+  expect(flagged('CURVE_QUARANTINED')[0].dataConflicts[0]).toMatchObject({
+    simfileId: QUARANTINED_CURVE_FILES[0].simfileId, text: expect.stringContaining("another motor's data"),
+  });
+});
 
 const bundledDate = JSON.parse(readFileSync(new URL('../src/data/motors.json', import.meta.url))).generated;
 const checkedDay = days => new Date(Date.parse(bundledDate) + days * 86_400_000).toISOString().slice(0, 10);
@@ -33,12 +51,51 @@ function inputs({ fetchedAt = '2026-10-25T00:00:00.000Z', sourceRunId = '123', g
       curves: { a: [{ simfileId: 'file-a', format: 'RASP', source: 'cert', samples: [[0, 0], [1, force]] }] } }), commit, fetchedAt, sourceRunId };
 }
 
-it.each([{ format: undefined }, { source: 2 }, { simfileId: null }])('refuses malformed simulator-file metadata %j before publishing', patch => {
+it.each([{ format: undefined }, { source: 2 }, { simfileId: null }, { preferred: false }, { preferred: 'true' },
+  { fileCreated: 20261022 }, { fileCreated: '2026-10-22' }])('refuses malformed simulator-file metadata %j before publishing', patch => {
   const input = inputs();
   const curves = JSON.parse(input.curvesBytes);
   Object.assign(curves.curves.a[0], patch);
   expect(() => planPublication({ ...input, curvesBytes: bytes(curves) })).toThrow(/simulator-file metadata/);
 });
+it('can flag legacy curve files without simulator-file IDs', () => {
+  const input = inputs({ motors: [{ motorId: 'a', avgThrustN: 5, maxThrustN: 8 }] });
+  const doc = JSON.parse(input.curvesBytes);
+  doc.curves.a = [undefined, 'file-b'].map(simfileId =>
+    ({ simfileId, source: 'cert', format: 'RASP', samples: [[0, 0], [1, 25]] }));
+  doc.files = 2;
+  const curvesBytes = bytes(doc);
+  const { motorsBytes } = joinCatalogueNozzles(input.motorsBytes, nozzleSnapshot, curvesBytes);
+  expect(JSON.parse(motorsBytes).motors[0].dataConflicts).toEqual([
+    { code: 'CURVE_PEAK_ABOVE_MAX', text: "The curve peaks at 25 N against the record's 8 N maximum thrust." },
+    { code: 'CURVE_PEAK_ABOVE_MAX', text: "The curve peaks at 25 N against the record's 8 N maximum thrust.", simfileId: 'file-b' },
+  ]);
+  expect(() => planPublication({ ...input, motorsBytes, curvesBytes })).not.toThrow();
+});
+
+it('refuses a stale bundle that includes a quarantined file', () => {
+  const input = inputs();
+  const curves = JSON.parse(input.curvesBytes);
+  curves.curves.a[0].simfileId = QUARANTINED_CURVE_FILES[0].simfileId;
+  expect(() => planPublication({ ...input, curvesBytes: bytes(curves) })).toThrow(/Quarantined simulator file/);
+});
+
+it.each(['preferred', 'fileCreated', 'dataConflicts'])('publishes a change in %s alone', field => {
+  const input = inputs();
+  const curves = JSON.parse(input.curvesBytes);
+  curves.curves.a[0].simfileId = '5f4294d20002e90000000001';
+  input.curvesBytes = bytes(curves);
+  const old = planPublication(input);
+  const motors = JSON.parse(input.motorsBytes);
+  if (field === 'dataConflicts') motors.motors[0].dataConflicts = [{ code: 'AVG_ABOVE_MAX', text: 'A conflict' }];
+  else curves.curves.a[0][field] = field === 'preferred' ? true : '2020-08-23';
+  const next = planPublication({ ...input, motorsBytes: bytes(motors), curvesBytes: bytes(curves),
+    previousManifest: manifest(old), previousMotorsBytes: input.motorsBytes, previousCurvesBytes: input.curvesBytes });
+  expect(next.changed).toBe(true);
+  expect(next.uploads[0].bytes).toEqual(bytes(motors));
+  expect(next.uploads[1].bytes).toEqual(bytes(curves));
+});
+
 it('preserves optional delay adjustability through the publication inputs', () => {
   const motors = [{ motorId: 'a', delayAdjustable: true }, { motorId: 'b', delayAdjustable: false }, { motorId: 'c' }];
   const joined = joinedInput(inputs({ motors }));
@@ -1122,7 +1179,7 @@ describe('CLI main (all external dependencies faked)', () => {
     expect(nozzleData.count).toBe(expected.size);
     expect(joined.unusedNozzleRows).toBe(nozzles.motors.filter(row => row.motorId && !ids.has(row.motorId)).length);
     expect(joined.motorsBytes.length).toBeLessThanOrEqual(MOTORS_MAX_BYTES);
-    expect(motors).toEqual(originals.map(row => expected.has(row.motorId) ? { ...row, nozzle: expected.get(row.motorId) } : row));
+    expect(motors.map(({ dataConflicts: _conflicts, ...row }) => row)).toEqual(originals.map(row => expected.has(row.motorId) ? { ...row, nozzle: expected.get(row.motorId) } : row));
   });
 
   it('joins only reviewed nozzle fields from the source commit and verifies their published bytes', async () => {
@@ -1157,7 +1214,7 @@ describe('CLI main (all external dependencies faked)', () => {
     const planned = readPublication(out), [motorUpload, curveUpload] = planned.uploads;
     const raw = JSON.parse(input.motorsBytes), joined = JSON.parse(motorUpload.bytes);
     expect(joined).toEqual({ ...raw, source: expect.stringMatching(/manufacturer documents/),
-      fields: [...raw.fields, 'nozzle'], nozzleData: { ...metadata, count: 1 },
+      fields: [...raw.fields, 'nozzle', 'dataConflicts'], nozzleData: { ...metadata, count: 1 },
       motors: [{ ...raw.motors[0], nozzle }, raw.motors[1]],
     });
     expect(joined.source).toContain(raw.source);

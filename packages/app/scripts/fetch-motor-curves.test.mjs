@@ -4,7 +4,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileDigests as appFileDigests, headerMasses as appHeaderMasses, isSampleList } from '../src/services/thrustcurve.ts';
-import { BATCH, addDigests, addDigestsMain, compactFile, curvesDocument, downloadRawFiles, fetchCurves, headerMasses, main, rawDigests } from './fetch-motor-curves.mjs';
+import { BATCH, addDigests, addDigestsMain, compactFile, curvesDocument, downloadRawFiles, fetchCurves, headerMasses, main, rawDigests, recurate } from './fetch-motor-curves.mjs';
+import { hasCurveCurationMetadata, PREFERRED_CURVE_FILES, QUARANTINED_CURVE_FILES } from '../src/services/curveCuration.mjs';
 import { digestMotorFile, hasSingleMotorHeader } from './motor-digest.mjs';
 import { ThrustcurveChallengeError, ThrustcurveUnavailableError } from './thrustcurve-client.mjs';
 
@@ -48,6 +49,147 @@ it.each([
   expect(sleep.mock.calls).toEqual([[250], [250]]);
 });
 
+const [preferred] = PREFERRED_CURVE_FILES;
+const [quarantined] = QUARANTINED_CURVE_FILES;
+const countedFile = ({ simfileId, motorId }) => ({
+  ...simFile, simfileId, motorId, samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }],
+});
+
+it('validates curation IDs, ownership and separation against the shipped bundle', () => {
+  const shipped = JSON.parse(readFileSync(new URL('../src/data/motorCurves.json', import.meta.url)));
+  const all = [...PREFERRED_CURVE_FILES, ...QUARANTINED_CURVE_FILES];
+  const ids = all.map(entry => entry.simfileId);
+  expect(new Set(ids).size).toBe(ids.length);
+  for (const entry of all) expect(entry.simfileId).toMatch(/^[0-9a-f]{24}$/);
+  for (const { motorId, simfileId } of PREFERRED_CURVE_FILES) {
+    expect(shipped.curves[motorId]).toContainEqual(expect.objectContaining({ simfileId, preferred: true }));
+  }
+  const files = Object.values(shipped.curves).flat();
+  expect(files.filter(f => f.preferred === true)).toHaveLength(PREFERRED_CURVE_FILES.length);
+  for (const file of files) {
+    expect(hasCurveCurationMetadata(file)).toBe(true);
+    if (/^[0-9a-f]{24}$/i.test(file.simfileId)) expect(file.fileCreated).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  }
+  for (const { simfileId } of QUARANTINED_CURVE_FILES) {
+    expect(files.some(f => f.simfileId === simfileId)).toBe(false);
+  }
+});
+
+it('curates a refresh and accepts an owner whose only held file was quarantined', async () => {
+  const sibling = { ...preferred, simfileId: '5f4294d20002e90000000001' };
+  const anonymousDate = { motorId: preferred.motorId, simfileId: 'legacy-id' };
+  const motors = [preferred, quarantined].map(entry => ({ motorId: entry.motorId, designation: entry.motorId }));
+  const previous = { curves: { [quarantined.motorId]: [compactFile(countedFile(quarantined))] } };
+  const refresh = async results => fetchCurves(motors, {
+    fetchImpl: async () => ({ ok: true, json: async () => ({ results: results.map(countedFile) }) }),
+    sleep: async () => {}, log: () => {}, previous,
+  });
+  const output = await refresh([quarantined, preferred, sibling, anonymousDate]);
+  expect(output).toMatchObject({ failed: [], files: 3, points: 6 });
+  expect(output.curves).not.toHaveProperty(quarantined.motorId);
+  const doc = curvesDocument(output, '2026-12-10', '2026-12-11');
+  expect(doc.complete).toBe(true);
+  expect(doc.curves[preferred.motorId]).toEqual([
+    { ...compactFile(countedFile(preferred)), fileCreated: '2026-10-27', preferred: true },
+    { ...compactFile(countedFile(sibling)), fileCreated: '2020-08-23' },
+    compactFile(countedFile(anonymousDate)),
+  ]);
+  expect((await refresh([preferred])).failed).toEqual([]);
+  previous.curves[quarantined.motorId].push(compactFile(countedFile({ ...quarantined, simfileId: 'other' })));
+  expect((await refresh([preferred])).failed).toHaveLength(1);
+});
+
+it.each([
+  ['owner', 'batch'], ['different motor', 'batch'],
+  ['owner', 'retry'], ['different motor', 'retry'],
+])('fails a previously curved %s when only a quarantined file is returned in the %s', async (owner, request) => {
+  const motorId = owner === 'owner' ? quarantined.motorId : 'm1';
+  const motor = { motorId, manufacturerAbbrev: 'Test', designation: 'C6' };
+  const previous = { curves: { [motorId]: [compactFile(countedFile({ motorId, simfileId: 'good' }))] } };
+  const withheld = countedFile({ ...quarantined, motorId });
+  const foreign = countedFile({ motorId: 'foreign', simfileId: 'foreign' });
+  const fetchImpl = vi.fn().mockImplementationOnce(async () => ({
+    ok: true, json: async () => ({ results: [request === 'retry' ? foreign : withheld] }),
+  })).mockImplementationOnce(async () => ({ ok: true, json: async () => ({ results: [withheld] }) }));
+  const got = await fetchCurves([motor], { fetchImpl, sleep: async () => {}, log: () => {}, previous });
+  expect(fetchImpl).toHaveBeenCalledTimes(request === 'retry' ? 2 : 1);
+  expect(got.curves).toEqual({});
+  expect(got.failed).toEqual([expect.stringMatching(/Test C6:.*had curves/)]);
+  expect(curvesDocument(got, '2026-12-10', '2026-12-11').complete).toBeUndefined();
+});
+
+it.each(['batch', 'individual retry'])('rejects a foreign quarantined row in the %s for a new motor', async (request) => {
+  const motor = { motorId: 'new', manufacturerAbbrev: 'Test', designation: 'C6' };
+  const withheld = countedFile(quarantined);
+  const foreign = countedFile({ motorId: 'foreign', simfileId: 'foreign' });
+  const answer = file => async () => ({ ok: true, json: async () => ({ results: [file] }) });
+  const fetchImpl = vi.fn()
+    .mockImplementationOnce(answer(request === 'batch' ? withheld : foreign))
+    .mockImplementationOnce(answer(request === 'batch' ? foreign : withheld));
+  const got = await fetchCurves([motor], { fetchImpl, sleep: async () => {}, log: () => {} });
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect(got.curves).toEqual({});
+  expect(got.failed).toEqual(['Test C6: download.json returned no usable file for the requested motor after individual retry']);
+  expect(curvesDocument(got, '2026-12-10', '2026-12-11').complete).toBeUndefined();
+});
+
+it('recurates offline, preserving record evidence and becoming byte-idempotent', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'recurate-'));
+  try {
+    const path = join(fixture, 'motorCurves.json');
+    const held = { ...compactFile(countedFile(preferred)), masses: { totalWeightG: 89, propWeightG: 42 }, digests: ['a'.repeat(32)] };
+    const dates = { generated: '2026-12-11', catalogueGenerated: '2026-12-10' };
+    writeFileSync(path, JSON.stringify({ complete: true, ...dates, motors: 2, files: 2,
+      curves: { [quarantined.motorId]: [compactFile(countedFile(quarantined))], [preferred.motorId]: [held] } }));
+    expect(recurate(path)).toBe(0);
+    const result = readFileSync(path);
+    expect(JSON.parse(result)).toEqual({ complete: true, ...dates, motors: 1, files: 1,
+      curves: { [preferred.motorId]: [{ ...held, fileCreated: '2026-10-27', preferred: true }] } });
+    expect(recurate(path)).toBe(0);
+    expect(readFileSync(path)).toEqual(result);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+const heldForRecuration = compactFile(countedFile({ motorId: 'm1', simfileId: 'held' }));
+it.each([
+  [{ curves: [] }, /curves.*object/],
+  [{ curves: null }, /curves.*object/],
+  [{ curves: { m1: null } }, /m1.*array/],
+  [{ curves: { m1: [null] } }, /m1.*identity/],
+  [{ curves: { m1: [{ ...heldForRecuration, simfileId: 4 }] } }, /m1.*identity/],
+  [{ curves: { m1: [{ ...heldForRecuration, samples: 'corrupt' }] } }, /m1.*samples/],
+  [{ curves: { m1: [{ ...heldForRecuration, samples: [[0, 0], [1, -1]] }] } }, /m1.*samples/],
+  [{ curves: { m1: [{ ...heldForRecuration, masses: 'corrupt' }] } }, /m1.*masses/],
+  [{ curves: { m1: [{ ...heldForRecuration, masses: { totalWeightG: '89', propWeightG: 42 } }] } }, /m1.*masses/],
+  [{ curves: { m1: [{ ...heldForRecuration, digests: 'a'.repeat(32) }] } }, /m1.*digests/],
+  [{ curves: { m1: [{ ...heldForRecuration, digests: [] }] } }, /m1.*digests/],
+  [{ curves: { m1: [{ ...heldForRecuration, digests: ['a'.repeat(32), 'corrupt'] }] } }, /m1.*digests/],
+  [{ curves: { m1: [{ ...heldForRecuration, fileCreated: '2026-11-01' }] } }, /m1.*fileCreated/],
+  [{ curves: { m1: [{ ...heldForRecuration, preferred: false }] } }, /m1.*preferred/],
+  [{ complete: false }, /complete/],
+  [{ generated: '2026-02-30' }, /generated/],
+  [{ catalogueGenerated: 'Dec 15, 2026' }, /catalogueGenerated/],
+])('refuses to recurate malformed input %j without changing its bytes', (patch, reason) => {
+  const dir = mkdtempSync(join(tmpdir(), 'recurate-'));
+  const path = join(dir, 'motorCurves.json');
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const before = JSON.stringify({
+      complete: true, generated: '2026-12-11', catalogueGenerated: '2026-12-10', motors: 1, files: 1,
+      curves: { m1: [heldForRecuration] }, ...patch,
+    });
+    writeFileSync(path, before);
+    expect(recurate(path)).toBe(1);
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(reason));
+    expect(readFileSync(path, 'utf8')).toBe(before);
+  } finally {
+    error.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 const b64 = (text) => Buffer.from(text, 'utf8').toString('base64');
 
 it.each(['mislabelled', 'unusable'])('classifies a %s first-pull motor beside a good batch-mate', async kind => {
@@ -82,7 +224,7 @@ it('warns once and completes when own listed files have unusable samples and val
     fetchImpl: async () => ({ ok: true, json: async () => ({ results: [
       { ...simFile, motorId: 'new', simfileId: 'held', samples: [{ time: 0, thrust: 0 }] },
       { ...simFile, motorId: 'new', simfileId: 'other', samples: [] },
-    ] }) }), sleep: async () => {}, log, previous: { curves: { new: [{ ...simFile, simfileId: 'held' }] } },
+    ] }) }), sleep: async () => {}, log,
   });
   expect(got.failed).toEqual([]);
   expect(got.curves).toEqual({});
@@ -290,10 +432,10 @@ describe('compactFile', () => {
   ])('keeps the digest through JSON bundle rounding: %j', (...samples) => {
     const rounded = samples.map(p => ({ time: Number(p.time.toFixed(4)), thrust: Number(p.thrust.toFixed(2)) }));
     expect(isSampleList(rounded)).toBe(true);
-    const file = { ...simFile, motorId: 'm', simfileId: 'f', samples,
+    const file = { ...simFile, motorId: 'm', simfileId: '5f4294d20002e90000000001', samples,
       data: b64('C6 18 70 3 .0125 .025 Estes\n0 0\n1 10\n2 0\n') };
     const held = compactFile(file);
-    const bundle = JSON.parse(JSON.stringify({ curves: { m: [held] } }));
+    const bundle = JSON.parse(JSON.stringify({ curves: { m: [{ ...held, fileCreated: '2020-08-23', preferred: true }] } }));
     expect(held.digests).toHaveLength(1);
     expect(bundle.curves.m[0].samples).toEqual(rounded.map(p => [p.time || 0, p.thrust || 0]));
     expect(addDigests(bundle, [file])).toEqual({ added: 1, changed: 0, missing: 0 });
@@ -542,10 +684,10 @@ describe('ci-3: a 200 batch with no usable file for motors that had curves', () 
       expect(got.failed[0]).toMatch(/no usable file/);
       expect(curvesDocument(got, 'x', 'y').complete).toBeUndefined();
     }
-    // Own unusable files answer no usable curve, with a warning rather than failure.
+    // An unusable answer also leaves these previously curved motors without a usable file.
     const unusable = await fetchCurves(motors.slice(0, 2), { fetchImpl: answer((ids) => ids.map((id) => ({ ...sample(id), samples: [] }))),
       sleep: noSleep, log: quiet, previous });
-    expect(unusable.failed).toHaveLength(0);
+    expect(unusable.failed).toHaveLength(2);
   });
 
   it('passes a batch of motors that never had curves, and any batch with no previous bundle', async () => {
@@ -573,10 +715,10 @@ describe('ci-3: a 200 batch with no usable file for motors that had curves', () 
     expect(got.failed).toEqual(motors.slice(15).map((m) => `${m.manufacturerAbbrev} ${m.designation}: download.json returned `
       + 'no usable file for a motor that had curves'));
     expect(curvesDocument(got, 'x', 'y').complete).toBeUndefined();
-    // Own unusable files are answered; only absent answers still fail.
+    // Only the motor with a usable file can complete.
     const unusable = await fetchCurves(motors.slice(0, 2), {
       fetchImpl: answer((ids) => [sample(ids[0]), { ...sample(ids[1]), samples: [] }]), sleep: noSleep, log: quiet, previous });
-    expect(unusable.failed).toEqual([]);
+    expect(unusable.failed).toHaveLength(1);
   });
 
   it('S2-2: attaches and counts no file for a motor the batch did not ask for', async () => {

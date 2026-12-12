@@ -8,7 +8,8 @@ import bundle from '../data/motorCurves.json';
 // BundledSimFile permits absent masses (thrustcurve.ts); retain complete real
 // file records and samples, removing only that optional header information.
 vi.mock('../data/motorCurves.json', async importOriginal => {
-  const real = await importOriginal<{ default: typeof bundle }>();
+  const real = await importOriginal<{ default: { catalogueGenerated: string; complete?: boolean;
+    curves: Record<string, Record<string, unknown>[]> } }>();
   const [id, files] = Object.entries(real.default.curves).find(([, files]) => files.length > 0)!;
   return { default: { ...real.default, curves: { [id]: files.map(file => ({ ...file, masses: undefined })) } } };
 });

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import bundle from '../data/motorCurves.json';
+import { QUARANTINED_CURVE_FILES } from './curveCuration.mjs';
 import type { BatchSweepInput } from './batchSweep.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { delayPolicy } from './motorDelayPolicy.js';
@@ -51,15 +52,24 @@ it('a Batch over every known no-curve catalogue motor makes zero requests, inclu
   }
   expect(actualCounts).toEqual(expectedCounts);
   expect(new Set(out.rows.map(row => row.key)).size).toBe(out.rows.length);
-  expect(out.rows.every((r) => !r.run && r.error?.startsWith('No sample data available for '))).toBe(true);
+  const withheld = new Set(QUARANTINED_CURVE_FILES.map(file => file.motorId));
+  const quarantined = out.rows.filter(row => withheld.has(row.entry.motorId));
+  expect(quarantined.length).toBeGreaterThan(0);
+  for (const row of quarantined) {
+    expect(row.run).toBeUndefined();
+    expect(row.error).toMatch(/withheld.*another motor's data/);
+  }
+  expect(out.rows.filter(row => !withheld.has(row.entry.motorId))
+    .every(row => !row.run && row.error?.startsWith('No sample data available for '))).toBe(true);
   expect(fetcher).not.toHaveBeenCalled();
   const { splitClusterTree } = await import('../tree/treeModel.js');
   // Keep real catalogue-miss IDs but control their policies. The mixed pass
   // includes two delays of the same motor and the other manufacturer's motor.
+  const ordinary = input.candidates.filter(motor => !withheld.has(motor.motorId));
   input.candidates = [
-    { ...labelMotor('TestA', 'Fixture A', input.candidates[0]!.motorId),
+    { ...labelMotor('TestA', 'Fixture A', ordinary[0]!.motorId),
       delayAdjustable: false, delays: '3,5' },
-    { ...labelMotor('TestB', 'Fixture B', input.candidates[1]!.motorId),
+    { ...labelMotor('TestB', 'Fixture B', ordinary[1]!.motorId),
       delayAdjustable: false, delays: '4' },
   ];
   input.splits = [splitClusterTree(input.tree, input.target.id)!];
