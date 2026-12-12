@@ -103,7 +103,7 @@ describe('U: catalogue, fabrication and density notification units', () => {
     // Real sample-cache shape: thrustcurve.ts reads samples plus nullable header
     // masses. No header means the catalogue masses must be checked, with the
     // loader's default fetchSpec forwarding this user's units.
-    const key = `tc:samples:v7:${invalid.motorId}`;
+    const key = `tc:samples:v8:${invalid.motorId}`;
     localStorage.setItem(key, JSON.stringify({ samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 1 }], masses: null, curveEvidence: 2 }));
     try {
       await expect(loadCatalogueMotor(invalid.manufacturerAbbrev, invalid.designation, 0, { units, catalogue: [invalid] }))
@@ -131,7 +131,7 @@ it('rounds converted weather zero points without floating-point residue', () => 
 
 it('keeps preferred units in the digest adapter mass refusal', async () => {
   const row = { ...MOTOR_DB[0]!, motorId: 'unit-digest-refusal', totalWeightG: 100, propWeightG: 200 };
-  const key = 'tc:samples:v7:unit-digest-refusal';
+  const key = 'tc:samples:v8:unit-digest-refusal';
   localStorage.setItem(key, JSON.stringify({ samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }, { time: 2, thrust: 0 }], masses: null, curveEvidence: 2, t: Date.now() }));
   try {
     await expect(fetchSpecByDigest(row, 0, undefined, IMPERIAL_UNITS))

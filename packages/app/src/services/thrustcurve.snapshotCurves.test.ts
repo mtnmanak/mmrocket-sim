@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { QUARANTINED_CURVE_FILES } from './curveCuration.mjs';
+import { PREFERRED_CURVE_FILES, QUARANTINED_CURVE_FILES, isPreferredFlightCurve } from './curveCuration.mjs';
 import type { TcMotor } from './thrustcurve.js';
 import type { CatalogueOverlay, MotorDbEntry } from './motorDb.js';
 import { CATALOGUE_BASE, CURATED_CHECK_SINCE } from './catalogueClient.js';
@@ -52,7 +52,11 @@ beforeEach(async () => {
   tcRequests = [];
   catalogueRequests = [];
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.doUnmock('../data/motorCurves.json'); localStorage.clear(); });
+afterEach(() => {
+  vi.unstubAllGlobals(); vi.restoreAllMocks();
+  vi.doUnmock('../data/motorCurves.json'); vi.doUnmock('./curveCuration.mjs');
+  localStorage.clear();
+});
 
 /** A snapshot whose curves file holds `curves`, installed as the active overlay; fetch serves it, and refuses thrustcurve.org with `tcAnswer`. */
 async function install(curves: Record<string, unknown[]>, opts: {
@@ -84,6 +88,153 @@ const thrusts = async (m: TcMotor, opts?: Parameters<Client['fetchMotorSpec']>[3
 /** E: the failure for a curves file that could not be read — never "none exists". */
 const unreadable = (err: Error): boolean => !(err instanceof tc.NoPublishedCurveError)
   && /^The curated catalogue's curves file, the only source of a curve for .+, could not be read\./.test(err.message);
+
+async function installPreferredSnapshot() {
+  const { motorId, simfileId } = PREFERRED_CURVE_FILES.find(f => isPreferredFlightCurve(f.motorId, f.simfileId))!;
+  const motor: MotorDbEntry = { motorId, designation: 'CuratedFixture', commonName: 'CuratedFixture', manufacturerAbbrev: 'Fixture',
+    diameter: 18, length: 70, type: 'SU', impulseClass: 'C', availability: 'regular', delays: '5',
+    avgThrustN: 20, totImpulseNs: 0, burnTimeS: 1, totalWeightG: 30, propWeightG: 12 };
+  const digest = 'c'.repeat(32);
+  const correctedDigest = 'd'.repeat(32);
+  const curated = file(35, { simfileId, source: 'user', digests: [digest, correctedDigest] });
+  const alias = file(40, { digests: [digest], masses: { totalWeightG: 40, propWeightG: 15 } });
+  vi.resetModules();
+  vi.doMock('../data/motorCurves.json', () => ({ default: { complete: true, curves: {} } }));
+  tc = await import('./thrustcurve.js');
+  db = await import('./motorDb.js');
+  const { pub } = await install({ [motorId]: [alias, curated] }, { added: [motor] });
+  return { motor, digest, correctedDigest, curated, alias, source: pub.entry.curves.sha256 };
+}
+
+const snapshotSamples = (f: ReturnType<typeof file>) => f.samples.map(([time, thrust]) => ({ time, thrust }));
+
+it('flies a preferred snapshot file by ID, without a preferred flag', async () => {
+  const { motor, curated } = await installPreferredSnapshot();
+  expect(await tc.curveFiles(motor)).toMatchObject({ origin: 'snapshot', usual: { simfileId: curated.simfileId },
+    flown: { simfileId: curated.simfileId } });
+  expect(tcRequests).toEqual([]);
+});
+
+it.each(['cold', 'warm'])('ranks digest aliases as before with a %s snapshot cache', async cache => {
+  const { motor, digest, curated, alias } = await installPreferredSnapshot();
+  if (cache === 'warm') await tc.curveFiles(motor);
+  const key = 'tc:samples:v8:' + motor.motorId;
+  const before = localStorage.getItem(key);
+  if (cache === 'cold') expect(before).toBeNull();
+  else expect(before).not.toBeNull();
+  expect(await tc.curveFiles(motor, { digest })).toMatchObject({ origin: 'snapshot',
+    usual: { simfileId: curated.simfileId }, flown: { simfileId: alias.simfileId }, digest: { named: 'flown' } });
+  expect(localStorage.getItem(key)).toBe(before);
+  expect(tcRequests).toEqual([]);
+});
+
+it('caches the usual correction and filtered digests on a cold snapshot digest read', async () => {
+  const { motor, digest, correctedDigest, curated, source } = await installPreferredSnapshot();
+  const key = 'tc:samples:v8:' + motor.motorId;
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(await tc.curveFiles(motor, { digest: correctedDigest })).toMatchObject({ origin: 'snapshot',
+    usual: { simfileId: curated.simfileId }, flown: { simfileId: curated.simfileId }, digest: { named: 'flown' } });
+  const stored = localStorage.getItem(key);
+  expect(stored).not.toBeNull();
+  expect(JSON.parse(stored!)).toEqual({
+    samples: snapshotSamples(curated), masses: curated.masses, curveEvidence: 2, t: expect.any(Number),
+    origin: 'snapshot', source, digests: [correctedDigest], motorDigests: [digest, correctedDigest],
+    motorDigestsSource: 'v4:' + source,
+  });
+  expect(tcRequests).toEqual([]);
+});
+
+describe('v0.236 cache parity for motors whose usual pick was unchanged', () => {
+  const digest = 'b'.repeat(32);
+  const alternateDigest = 'c'.repeat(32);
+  const usual = file(40, { digests: [digest] });
+  const alternative = file(35, { source: 'user', digests: [alternateDigest] });
+
+  it('keeps a matching cached digest across a snapshot switch while refreshing a plain load', async () => {
+    const motor = { ...addedMotor, totImpulseNs: 0, burnTimeS: 1 };
+    const key = 'tc:samples:v8:' + motor.motorId;
+    const { pub } = await install({ [motor.motorId]: [usual, alternative] }, { added: [motor] });
+    expect(await tc.curveFiles(motor, { digest: alternateDigest })).toMatchObject({ origin: 'snapshot',
+      flown: { simfileId: alternative.simfileId }, usual: { simfileId: usual.simfileId }, digest: { named: 'flown' } });
+    expect(Object.keys(localStorage).filter(k => k.startsWith(key))).toEqual([]);
+    expect(await tc.curveFiles(motor)).toMatchObject({ origin: 'snapshot', flown: { simfileId: usual.simfileId } });
+    const original = localStorage.getItem(key)!;
+    expect(JSON.parse(original)).toEqual({
+      samples: snapshotSamples(usual), masses: usual.masses, curveEvidence: 2, t: expect.any(Number),
+      origin: 'snapshot', source: pub.entry.curves.sha256, digests: [digest], motorDigests: [digest, alternateDigest],
+      motorDigestsSource: 'v4:' + pub.entry.curves.sha256,
+    });
+    expect(Object.keys(localStorage).filter(k => k.startsWith(key))).toEqual([key]);
+
+    const next = file(41, { digests: [digest] });
+    await install({ [motor.motorId]: [next] }, { added: [motor], revision: 3 });
+    for (const label of [digest, 'non-desktop-digest']) {
+      const read = await tc.curveFiles(motor, { digest: label });
+      expect(read).toMatchObject({ origin: 'cache', flown: { samples: snapshotSamples(usual) },
+        digest: { named: label === digest ? 'flown' : 'absent' } });
+      expect(read.cacheFallback).toBeUndefined();
+    }
+    expect(localStorage.getItem(key)).toBe(original);
+    expect(catalogueRequests).toHaveLength(1);
+    expect(await tc.curveFiles(motor)).toMatchObject({ origin: 'snapshot', flown: { simfileId: next.simfileId } });
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ samples: snapshotSamples(next) });
+    expect(catalogueRequests).toHaveLength(2);
+    expect(tcRequests).toEqual([]);
+  });
+
+  it.each([false, true])('uses a verified older entry with no active snapshot (offline: %s)', async offline => {
+    const motor = { ...addedMotor, totImpulseNs: 0, burnTimeS: 1 };
+    const key = 'tc:samples:v8:' + motor.motorId;
+    await install({ [motor.motorId]: [usual] }, { added: [motor] });
+    await tc.curveFiles(motor);
+    const original = localStorage.getItem(key);
+    legacy(daysAfter(db.MOTOR_DB_DATE, 3), [motor]);
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(!offline);
+    for (const saved of [undefined, digest]) {
+      const read = await tc.curveFiles(motor, { digest: saved });
+      expect(read).toMatchObject({ origin: 'cache', cachedFrom: 'snapshot', flown: { samples: snapshotSamples(usual) } });
+      expect(read.digest?.named).toBe(saved ? 'flown' : undefined);
+      expect(read.cacheFallback).toBeUndefined();
+    }
+    expect(localStorage.getItem(key)).toBe(original);
+    expect(catalogueRequests).toHaveLength(1);
+    expect(tcRequests).toEqual([]);
+  });
+
+  it.each([false, true])('preserves the failed-bundle and cacheOnly order (offline: %s)', async offline => {
+    const motor = db.MOTOR_DB.find(m => !PREFERRED_CURVE_FILES.some(f => f.motorId === m.motorId)
+      && !QUARANTINED_CURVE_FILES.some(f => f.motorId === m.motorId))!;
+    const key = 'tc:samples:v8:' + motor.motorId;
+    vi.resetModules();
+    vi.doMock('../data/motorCurves.json', () => { throw new Error('chunk failed'); });
+    tc = await import('./thrustcurve.js');
+    db = await import('./motorDb.js');
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(!offline);
+    const older = await install({});
+    const active = await install({ [motor.motorId]: [file(41)] }, { revision: 3 });
+    const record = (source: string) => JSON.stringify({ samples: snapshotSamples(usual), masses: usual.masses,
+      origin: 'snapshot', source, curveEvidence: 2, digests: [digest], motorDigests: [digest], motorDigestsSource: 'v4:' + source });
+    const original = record(older.pub.entry.curves.sha256);
+    localStorage.setItem(key, original);
+    expect(await tc.curveFiles(motor)).toMatchObject({ origin: 'cache', cacheFallback: 'failed',
+      flown: { samples: snapshotSamples(usual) } });
+    const saved = await tc.curveFiles(motor, { digest });
+    expect(saved).toMatchObject({ origin: 'cache', digest: { named: 'flown' } });
+    expect(saved.cacheFallback).toBeUndefined();
+    expect(localStorage.getItem(key)).toBe(original);
+    const current = record(active.pub.entry.curves.sha256);
+    localStorage.setItem(key, current);
+    for (const saved of [digest, alternateDigest, undefined]) {
+      const read = await tc.curveFiles(motor, { cacheOnly: true, digest: saved });
+      expect(read).toMatchObject({ origin: 'cache', cacheFallback: offline ? 'offline' : 'failed',
+        flown: { samples: snapshotSamples(usual) } });
+      expect(read.digest?.named).toBe(saved ? 'unknown' : undefined);
+    }
+    expect(localStorage.getItem(key)).toBe(current);
+    expect(catalogueRequests).toEqual([]);
+    expect(tcRequests).toEqual([]);
+  });
+});
 
 describe('quarantined curve files', () => {
   const { motorId, simfileId } = QUARANTINED_CURVE_FILES[0]!;
@@ -128,7 +279,7 @@ describe('quarantined curve files', () => {
   });
 
   it('drops a legacy cache entry before following a saved digest or a cache-only request', async () => {
-    const key = `tc:samples:v7:${motorId}`;
+    const key = `tc:samples:v8:${motorId}`;
     const entry = JSON.stringify({ samples: bad.samples.map(([time, thrust]) => ({ time, thrust })),
       curveEvidence: 2, origin: 'snapshot', digests: [digest] });
     localStorage.setItem(key, entry);
@@ -243,7 +394,7 @@ describe('an added motor', () => {
 
   it.each([[false, false], [true, false], [false, true]])('checks a shipped cache digest before failed-bundle fallback (matches: %s, current: %s)', async (matches, current) => {
     const digest = 'b'.repeat(32);
-    localStorage.setItem(`tc:samples:v7:${bundled.motorId}`, JSON.stringify({
+    localStorage.setItem(`tc:samples:v8:${bundled.motorId}`, JSON.stringify({
       samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 40 }, { time: 2, thrust: 0 }],
       digests: [matches ? digest : 'a'.repeat(32)], source: 'old', origin: 'download', curveEvidence: 2, downloadIdentityChecked: true,
     }));
@@ -253,7 +404,7 @@ describe('an added motor', () => {
     db = await import('./motorDb.js');
     const { overlay } = await install({}, { tcAnswer: () => new Response('down', { status: 503 }) });
     if (current) {
-      const key = `tc:samples:v7:${bundled.motorId}`;
+      const key = `tc:samples:v8:${bundled.motorId}`;
       localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!),
         source: overlay.snapshot!.curves.sha256, motorDigestsSource: `v5:${overlay.snapshot!.curves.sha256}`, motorDigests: ['a'.repeat(32)] }));
     }
@@ -283,7 +434,7 @@ describe('an added motor', () => {
   it('uses shipped motors cached curves without network when the bundle chunk fails under a snapshot', async () => {
     await install({});
     const motors = db.MOTOR_DB.slice(0, 3);
-    for (const motor of motors) localStorage.setItem(`tc:samples:v7:${motor.motorId}`, JSON.stringify({
+    for (const motor of motors) localStorage.setItem(`tc:samples:v8:${motor.motorId}`, JSON.stringify({
       samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 40 }, { time: 2, thrust: 0 }],
       source: 'old', origin: 'download', curveEvidence: 2, downloadIdentityChecked: true,
     }));
@@ -313,7 +464,7 @@ describe('an added motor', () => {
   it.each(['snapshot', 'download', 'legacy'] as const)('refreshes a digest-less %s cache when the active snapshot changes', async origin => {
     await install({ [addedMotor.motorId]: [file(40)] }, { added: [addedMotor] });
     await thrusts(addedMotor);
-    const key = `tc:samples:v7:${addedMotor.motorId}`;
+    const key = `tc:samples:v8:${addedMotor.motorId}`;
     const entry = JSON.parse(localStorage.getItem(key)!);
     if (origin === 'legacy') {
       delete entry.origin; delete entry.source; delete entry.motorDigestsSource;
@@ -341,7 +492,7 @@ describe('an added motor', () => {
   it('caches the curve the way a download does', async () => {
     await install({ [addedMotor.motorId]: [file(40)] }, { added: [addedMotor] });
     await thrusts(addedMotor);
-    const cached = JSON.parse(localStorage.getItem(`tc:samples:v7:${addedMotor.motorId}`)!) as { samples: unknown[]; masses: unknown };
+    const cached = JSON.parse(localStorage.getItem(`tc:samples:v8:${addedMotor.motorId}`)!) as { samples: unknown[]; masses: unknown };
     expect(cached.samples).toHaveLength(4);
     expect(cached.masses).toEqual({ totalWeightG: 30, propWeightG: 12 });
   });
@@ -723,7 +874,7 @@ describe('D.7: the no-curve date does not churn under a snapshot', () => {
     expect(Math.max(...await thrusts(addedMotor))).toBeCloseTo(44, 9);
     expect(download).toHaveBeenCalledTimes(2);
     expect(secondFetcher.seen.some(r => r.url.endsWith(second.entry.curves.path))).toBe(false);
-    expect(JSON.parse(localStorage.getItem(`tc:samples:v7:${addedMotor.motorId}`)!))
+    expect(JSON.parse(localStorage.getItem(`tc:samples:v8:${addedMotor.motorId}`)!))
       .toMatchObject({ origin: 'download', source: first.entry.curves.sha256 });
   });
 
@@ -938,7 +1089,7 @@ describe('A: a warm cache does not beat the file a desktop digest names (no bund
     const [, motor, extra] = cases()[which]!;
     await install({ [motor.motorId]: [usualFile(), namedFile()] }, extra);
     expect(Math.max(...await thrusts(motor))).toBeCloseTo(40, 9);
-    expect(localStorage.getItem(`tc:samples:v7:${motor.motorId}`)).not.toBeNull();
+    expect(localStorage.getItem(`tc:samples:v8:${motor.motorId}`)).not.toBeNull();
     expect(Math.max(...await thrusts(motor, { digest: NAMED }))).toBeCloseTo(77, 9);
     expect(tc.lastCurveFiles(motor.motorId)).toMatchObject({ origin: 'snapshot', digest: { value: NAMED, named: 'flown' } });
     expect(tcRequests).toEqual([]);
@@ -947,7 +1098,7 @@ describe('A: a warm cache does not beat the file a desktop digest names (no bund
   it.each([false, true])('S1c-8 keeps incomplete snapshot digests unverified (old cache: %s)', async oldCache => {
     const motor = curveless;
     const { overlay } = await install({ [motor.motorId]: [usualFile(), file(77, { digests: { bad: true } })] });
-    const key = `tc:samples:v7:${motor.motorId}`;
+    const key = `tc:samples:v8:${motor.motorId}`;
     if (oldCache) {
       await thrusts(motor);
       // The old reader discarded the second file and trusted the first digest as a complete list.
@@ -973,7 +1124,7 @@ describe('A: a warm cache does not beat the file a desktop digest names (no bund
     const [, motor, extra] = cases()[which]!;
     const { overlay } = await install({ [motor.motorId]: [usualFile()] }, extra);
     await thrusts(motor);
-    const key = `tc:samples:v7:${motor.motorId}`;
+    const key = `tc:samples:v8:${motor.motorId}`;
     const cached = localStorage.getItem(key)!;
     expect(JSON.parse(cached)).toMatchObject({ motorDigests: ['a'.repeat(32)], motorDigestsSource: `v4:${overlay.snapshot!.curves.sha256}` });
     await thrusts(motor, { digest: NAMED });
@@ -990,7 +1141,7 @@ describe('A: a warm cache does not beat the file a desktop digest names (no bund
   it('S1c-8 r3 retires incomplete v2 coverage and retains a named snapshot file with invalid samples', async () => {
     const motor = curveless;
     const { overlay } = await install({ [motor.motorId]: [usualFile(), file(77, { samples: null, digests: [NAMED] })] });
-    const key = `tc:samples:v7:${motor.motorId}`;
+    const key = `tc:samples:v8:${motor.motorId}`;
     await thrusts(motor);
     const cached = JSON.parse(localStorage.getItem(key)!);
     delete cached.unusableDigests;
@@ -1011,7 +1162,7 @@ describe('A: a warm cache does not beat the file a desktop digest names (no bund
 
   it('S10a-3 refreshes a legacy entry even when its source matches the snapshot', async () => {
     const { overlay } = await install({ [curveless.motorId]: [usualFile()] });
-    const key = `tc:samples:v7:${curveless.motorId}`;
+    const key = `tc:samples:v8:${curveless.motorId}`;
     localStorage.setItem(key, JSON.stringify({ samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 2 }, { time: 2, thrust: 0 }],
       origin: 'snapshot', source: overlay.snapshot!.curves.sha256, massParser: 1 }));
     expect(Math.max(...await thrusts(curveless))).toBeCloseTo(40, 9);
@@ -1081,7 +1232,7 @@ describe('A: a warm cache does not beat the file a desktop digest names (no bund
   it.each(['offline', 'failed', 'untagged'] as const)('a stale digest list keeps its cached stand-in when %s', async kind => {
     await install({ [addedMotor.motorId]: [usualFile()] }, { added: [addedMotor] });
     await thrusts(addedMotor);
-    const key = `tc:samples:v7:${addedMotor.motorId}`;
+    const key = `tc:samples:v8:${addedMotor.motorId}`;
     if (kind === 'untagged') {
       const cached = JSON.parse(localStorage.getItem(key)!);
       delete cached.motorDigestsSource;
@@ -1139,7 +1290,7 @@ describe('A: a warm cache does not beat the file a desktop digest names (no bund
 });
 
 describe('B: a cached curve never beats a curve the loaded bundle has (audit S5-3, 113-9b, 113-16e)', () => {
-  const hot = (m: MotorDbEntry, over: Record<string, unknown> = {}) => localStorage.setItem(`tc:samples:v7:${m.motorId}`, JSON.stringify({
+  const hot = (m: MotorDbEntry, over: Record<string, unknown> = {}) => localStorage.setItem(`tc:samples:v8:${m.motorId}`, JSON.stringify({
     samples: [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 999 }, { time: 1, thrust: 0 }], masses: null, massParser: 1, t: 1, ...over }));
   const shipped = async () => tc.samplesToMotorSpec(bundled, tc.pickSampleFile(await tc.bundledFiles(bundled.motorId), bundled)!.samples!, 5,
     tc.headerMasses(tc.pickSampleFile(await tc.bundledFiles(bundled.motorId), bundled)!));

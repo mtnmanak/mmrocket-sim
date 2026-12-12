@@ -399,8 +399,8 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
    * rows the table used to lock out, 14 of them in production (Estes 1/2A6,
    * Cesaroni 320H565-14A, Klima B2, ...), and desktop flies every one. Found
    * the way fetchMotorSpec will find the curve: the same bundle and the same
-   * pickSampleFile. Empty until the bundle chunk loads, so a row unlocks a
-   * moment after the dialog opens. Unknown evidence after a chunk failure
+   * pickSampleFile, including curated corrections. Empty until the bundle
+   * chunk loads, so a row unlocks a moment after the dialog opens. Unknown evidence after a chunk failure
    * also permits an on-demand load, whose mass validation still applies.
    */
   const [massLoadable, setMassLoadable] = useState<ReadonlySet<string>>(() => new Set());

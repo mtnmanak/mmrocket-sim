@@ -81,6 +81,21 @@ export const PREFERRED_CURVE_FILES = Object.freeze([
   source: preferredSource,
 })));
 
+// Held from the usual pick pending the curator's explanation. The catalogue
+// still publishes the preference, and a saved digest may still name the file.
+export const HELD_PREFERRED_CURVE_FILES = Object.freeze([
+  Object.freeze({
+    motorId: '5f4294d2000231000000012e',
+    simfileId: '6ab557e084e29c0002a6603b',
+    reason: 'Contrail K234-BG integrates to 1,597 N·s versus 1,656.95 N·s listed',
+  }),
+  Object.freeze({
+    motorId: '5f4294d20002310000000143',
+    simfileId: '5f4294d20002e90000000123',
+    reason: 'Cesaroni 2486K510-P integrates to 2,428.6 N·s versus 2,486 N·s listed',
+  }),
+]);
+
 export const QUARANTINED_CURVE_FILES = Object.freeze([Object.freeze({
   motorId: '5f4294d2000231000000038c',
   simfileId: '692f10f500b9e000020f7816',
@@ -89,10 +104,23 @@ export const QUARANTINED_CURVE_FILES = Object.freeze([Object.freeze({
   source: 'Motor Dashboard curve census, recorded 5 Dec 2026, and Eric’s ruling, 11 Dec 2026',
 })]);
 
-const quarantinedIds = new Set(QUARANTINED_CURVE_FILES.map(file => file.simfileId));
+export function makeCurveFlightRules(preferred, held, quarantined) {
+  const curveKey = (motorId, simfileId) => `${motorId}:${simfileId.toLowerCase()}`;
+  const heldKeys = new Set(held.map(({ motorId, simfileId }) => curveKey(motorId, simfileId)));
+  const preferredKeys = new Set(preferred.map(({ motorId, simfileId }) => curveKey(motorId, simfileId)));
+  const quarantinedIds = new Set(quarantined.map(file => file.simfileId.toLowerCase()));
+  const isQuarantinedCurveFile = (simfileId) =>
+    typeof simfileId === 'string' && quarantinedIds.has(simfileId.toLowerCase());
+  const isPreferredFlightCurve = (motorId, simfileId) => {
+    if (typeof simfileId !== 'string' || isQuarantinedCurveFile(simfileId)) return false;
+    const key = curveKey(motorId, simfileId);
+    return preferredKeys.has(key) && !heldKeys.has(key);
+  };
+  return { isQuarantinedCurveFile, isPreferredFlightCurve };
+}
 
-export const isQuarantinedCurveFile = (simfileId) =>
-  typeof simfileId === 'string' && quarantinedIds.has(simfileId.toLowerCase());
+export const { isQuarantinedCurveFile, isPreferredFlightCurve } =
+  makeCurveFlightRules(PREFERRED_CURVE_FILES, HELD_PREFERRED_CURVE_FILES, QUARANTINED_CURVE_FILES);
 
 // A new quarantine for a motor invalidates every older cache entry for it.
 export const curveQuarantineVersion = (motorId) => QUARANTINED_CURVE_FILES
