@@ -546,8 +546,11 @@ describe('pickSampleFile — the guide states its order', () => {
   it('explains the offline limit for a saved digest and how to reopen with its own curve', () => {
     const guide = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'user-guide.md'), 'utf8');
     const paragraph = guide.split('\n').find(line => line.startsWith('The app ships every thrust curve'));
-    expect(paragraph).toMatch(/desktop OR .* offline or the curve sources fail.*approved corrected curve from the cache.*saved digest/);
-    expect(paragraph).toMatch(/digest could not be checked.*Reconnect and reopen the design to fly its own file/);
+    // v0.237 claim check: the bundle answers first, offline too, so the cache
+    // stand-in applies only after the bundled curves fail to load.
+    expect(paragraph).toMatch(/bundled curves answer first, offline too.*digest names a bundled file flies that file/);
+    expect(paragraph).toMatch(/bundled curves fail to load and you open such a design offline or the curve sources fail.*approved corrected curve from the cache.*saved digest/);
+    expect(paragraph).toMatch(/saved desktop OR thrust curve could not be checked.*cached curve.*total impulse.*Reopen the design once the bundled curves load.*fly its own bundled file/);
   });
 });
 

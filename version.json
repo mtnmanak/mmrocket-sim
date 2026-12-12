@@ -1,5 +1,5 @@
 {
-  "version": "0.236",
+  "version": "0.237",
   "released": "2026-12-12",
-  "note": "Configuration names keep custom delays, and a withheld RATT curve."
+  "note": "Approved corrected curve files for 25 motors."
 }
