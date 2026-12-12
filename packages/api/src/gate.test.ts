@@ -61,13 +61,17 @@ it.each([undefined, { limit: async () => ({ success: false }) }])('refuses a mis
 });
 it('shares three admission slots across routes and retains them after abort until work settles', async () => {
   // Authentication may take longer than the former admission polling window. The aborted request
-  // authenticates last, so its work is admitted after the others': each request's work is
-  // settled by name, never by arrival order (API-FLAKE-1: CI runners admitted the three in a
-  // different order, the test settled another request's work and then waited forever).
+  // finishes authenticating only after the other two have been admitted (a gate, not a timer), and
+  // each request's work is settled by name, never by arrival order (API-FLAKE-1: CI runners admitted
+  // the three in another order, the test settled another request's work and then waited forever).
+  let openGate!: () => void;
+  const othersAdmitted = new Promise<void>(resolve => { openGate = resolve; });
   const digest = crypto.subtle.digest.bind(crypto.subtle);
   let digests = 0;
   vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (...args) => {
-    await new Promise(resolve => setTimeout(resolve, ++digests === 1 ? 2500 : 2000));
+    const first = ++digests === 1;
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    if (first) await othersAdmitted;
     return digest(...args);
   });
   const reject = new Map<string, (e: Error) => void>();
@@ -75,6 +79,7 @@ it('shares three admission slots across routes and retains them after abort unti
   let cleaning = false;
   const work = (_data: unknown, filename: string) => new Promise<never>((_, no) => {
     admitted.push(filename);
+    if (admitted.includes('fly.ork') && admitted.includes('describe.ork')) openGate();
     if (cleaning) no(new Error('Test cleanup.'));
     else reject.set(filename, no);
   });
@@ -106,6 +111,7 @@ it('shares three admission slots across routes and retains them after abort unti
     await vi.waitFor(() => { expect(reject.has('later.ork'), 'A settled slot must admit the later request.').toBe(true); }, { timeout: 10000, interval: 5 });
   } finally {
     cleaning = true;
+    openGate();
     for (const no of reject.values()) no(new Error('Test cleanup.'));
     await Promise.all(active);
     await Promise.all(pending);
