@@ -12,7 +12,7 @@ import type { MotorMeta } from './simReport.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { namedMotorManufacturer } from './motorManufacturer.js';
 import { delayPolicy, legacyRktDefaultDelay, motorDelayFacts, policyDelayOptions } from './motorDelayPolicy.js';
-import { bundledDigestOwners, knownNoPublishedCurve, defaultDelay, fetchMotorSpec, motorCurveFiles, NoPublishedCurveError } from './thrustcurve.js';
+import { bundledDigestOwners, knownNoPublishedCurve, defaultDelay, fetchMotorSpec, motorCurveFiles, NoPublishedCurveError, QuarantinedCurveError } from './thrustcurve.js';
 import { looseDesignation, stripDelay } from './designationText.js';
 import { rocksimCurveNote } from './rocksimCurveNote.js';
 import { digestCurveNote } from './digestCurveNote.js';
@@ -145,7 +145,7 @@ export interface MotorMatchResult {
    * without the note's "pick one via Browse motor database" — the wrong advice
    * when the file has another configuration that flies (importApply.planImport).
    */
-  missing?: 'database' | 'curve';
+  missing?: 'database' | 'curve' | 'quarantined';
   /**
    * Said at the open even though a motor loaded, because the match was not a
    * confirmed one ({@link unconfirmedMatchNote}): another maker's motor than
@@ -477,6 +477,9 @@ async function matchImportedMotorOnce(
   // (audit 2026-09-30): it said "publishes none" for every one, and a user
   // went looking for a file they did not need.
   if (dbMatch) {
+    if (failure instanceof QuarantinedCurveError) {
+      return { note: `${noteText(failure.message)}${exCandidatesNote}`, missing: 'quarantined' };
+    }
     if (failure instanceof NoPublishedCurveError || await knownNoPublishedCurve(dbMatch.motorId)) {
       return {
         note: `Motor “${noteField(ref.designation)}” is in the motor database but has no thrust curve — thrustcurve.org publishes none for it. Import its .eng/.rse/.txt via “${MOTOR_PICKER_LABEL}”.${exCandidatesNote}`,

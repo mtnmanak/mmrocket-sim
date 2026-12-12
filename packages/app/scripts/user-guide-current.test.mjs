@@ -83,6 +83,15 @@ describe('W4Q guide disclosures', () => {
   const markdown = readFileSync(SRC, 'utf8');
   const paragraph = (start) => markdown.split('\n\n').find((text) => text.startsWith(start));
 
+  it('explains the withheld catalogue curve wherever it describes the bundled coverage', () => {
+    expect(paragraph('With the airframe drawn')).toContain('curves it has cleared for use');
+    const database = paragraph('The app bundles **{{MOTOR_COUNT}} thrustcurve.org motors**');
+    expect(database).toContain('{{CURVE_MISSING}} motors without a bundled curve');
+    expect(database).toMatch(/RATT K600TR-P.*withheld.*another motor's data/);
+    expect(paragraph('**What is in the offline copy:')).toContain('bundled thrust curves');
+    expect(markdown.match(/RATT K600TR-P/g)).toHaveLength(1);
+  });
+
   it('S13a-1-1 distinguishes the peak-moment cutoff from the lone-burn radius', () => {
     const thrust = paragraph('**Unbalanced thrust** is checked');
     expect(thrust).toMatch(/peak-moment rating.*offset.*below 1 mm/);

@@ -684,7 +684,7 @@ describe('"no curve exists" is said only when thrustcurve.org says so', () => {
     vi.stubGlobal('fetch', offlineSpy);
     const offline = (await failure(tc.fetchMotorSpec(noCurve, 5))).message;
     const guide = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'user-guide.md'), 'utf8');
-    const paragraph = guide.split('\n').find((l) => l.includes('with no bundled curve are the one gap')) ?? '';
+    const paragraph = guide.split('\n').find((l) => l.startsWith('**The {{CURVE_MISSING}} catalogued motors with no bundled curve')) ?? '';
     expect(paragraph).not.toBe('');
     expect(online).toBe(offline);
     expect(online.toLowerCase()).toContain('no sample data');
@@ -1345,5 +1345,32 @@ describe('lane C sample and bundle guards', () => {
   it.each(['constructor', 'toString', '__proto__'])('S1c-g4 treats prototype key %s as absent from the bundle', async id => {
     const tc = await freshModule();
     expect(await tc.bundleHasCurve(id)).toBe(false);
+  });
+});
+
+describe('CAT-7: a withheld thrustcurve.org file never flies from a live download', () => {
+  const QUARANTINED = '692f10f500b9e000020f7816';
+  const SPIKE: TcSample[] = [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 99 }, { time: 2.5, thrust: 0 }];
+
+  it('the ruled quarantine holds RATT K600TR-P\'s file (owner ruling, 11 Dec 2026)', async () => {
+    const { QUARANTINED_CURVE_FILES, isQuarantinedCurveFile } = await import('./curveCuration.mjs');
+    expect(QUARANTINED_CURVE_FILES).toContainEqual(expect.objectContaining(
+      { motorId: '5f4294d2000231000000038c', simfileId: QUARANTINED }));
+    expect(isQuarantinedCurveFile(QUARANTINED.toUpperCase())).toBe(true);
+  });
+
+  it('flies the other published file when the reply also carries the withheld one', async () => {
+    const tc = await freshModule();
+    stubDownload([{ simfileId: QUARANTINED, samples: SPIKE }, { simfileId: '5f4294d20002e9000000ffff', samples: GOOD_SAMPLES }]);
+    const spec = await tc.fetchMotorSpec(QUEST_C6, 3);
+    expect(Math.max(...spec.thrusts)).toBeCloseTo(11.75, 9);
+  });
+
+  it('refuses with the withholding message when the withheld file is the only one', async () => {
+    const tc = await freshModule();
+    stubDownload([{ simfileId: QUARANTINED, samples: SPIKE }]);
+    const error = await tc.fetchMotorSpec(QUEST_C6, 3).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(tc.QuarantinedCurveError);
+    expect(localStorage.getItem(CACHE_KEY)).toBeNull();
   });
 });

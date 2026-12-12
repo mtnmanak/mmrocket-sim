@@ -617,7 +617,10 @@ it('documents no thrustcurve.org requests for known missing curves and the reloa
   expect(guide.indexOf('The app ships every thrust curve')).toBeLessThan(guide.indexOf('Three filter rows'));
   expect(guide).toContain('the app stops asking for a while and says so');
   expect(guide).toContain('loaded, opened in a design or flown in **Batch simulate**');
-  expect(guide.match(/a newer catalogue can supply a curve the app did not ship, from the curated catalogue rather than thrustcurve\.org/gi)).toHaveLength(2);
+  expect(guide).toMatch(/a newer catalogue can supply a curve the app did not ship, from the curated catalogue rather than thrustcurve\.org/i);
+  const offline = guide.split('\n').find(line => line.startsWith('**The {{CURVE_MISSING}} catalogued motors'));
+  expect(offline).toContain('A newer curated catalogue can supply a usable curve the app did not ship.');
+  expect(offline).toContain('picking a shipped motor with no bundled curve checks its curves file');
   expect(guide).toContain('unless every candidate already has a cached curve');
 });
 

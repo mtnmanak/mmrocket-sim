@@ -12,7 +12,7 @@ import { parseSetIdentity } from './hardwareMass.js';
 import { migrateLegacyPadMass, restoreUnmatchedRefs } from './configSync.js';
 import type { DesignState } from './designDerivation.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
-import type { MeasuredFigures } from './orkFile.js';
+import type { MeasuredFigures, OrkMotorRef } from './orkFile.js';
 import { sessionUnreadable, type SessionState } from './session.js';
 import { labelCatalogue, restoreMotorLabels, restoreConfigLabels } from './motorLabels.js';
 import { checkLegacyPositions } from './legacyPositionCheck.js';
@@ -21,6 +21,33 @@ import { TOO_MANY_INSTANCES_ERROR_NAME } from '../tree/sanitize.js';
 import { fitsMount } from './motorDb.js';
 import { mountBore } from '../tree/scaleRocket.js';
 import { recoverAssumedBores } from './assumedBore.js';
+import { curveQuarantineVersion } from './curveCuration.mjs';
+import type { RepairedMotorSpec } from './thrustcurve.js';
+
+function restoreCuratedMotors(motors: Record<string, MountMotor>, refs: Record<string, OrkMotorRef>, notes: string[]) {
+  let kept = motors;
+  let unmatchedRefs = refs;
+  const motorLoadNotes: Record<string, string> = Object.create(null);
+  for (const [mountId, { spec, meta, ignition, padMassKg }] of Object.entries(motors)) {
+    const version = meta.motorId && curveQuarantineVersion(meta.motorId);
+    if (!version || (spec as RepairedMotorSpec).curveQuarantineVersion === version) continue;
+    if (kept === motors) kept = { ...motors };
+    delete kept[mountId];
+    const designation = spec.designation;
+    unmatchedRefs = { ...unmatchedRefs, [mountId]: {
+      mountId, designation, manufacturer: meta.orkManufacturer ?? meta.manufacturer ?? '',
+      diameter: spec.diameter, length: spec.length, delay: spec.ejectionDelay,
+      digest: meta.orkDigest, motorType: meta.orkType,
+      ignitionEvent: ignition.event, ignitionDelay: ignition.delay, padMassKg,
+      ...(meta.autoDelay ? { autoDelay: true } : {}),
+    } };
+    const message = `${noteText(meta.manufacturer ?? '')} ${noteText(designation)}: the stored thrust curve is covered by a quarantine. `
+      + 'Load a current catalogue curve if available, or import the correct .eng or .rse file as an experimental motor.';
+    motorLoadNotes[mountId] = message;
+    if (!notes.includes(message)) cautionNote(notes, 'G04.motors-removed', message);
+  }
+  return { motors: kept, unmatchedRefs, motorLoadNotes };
+}
 
 /**
  * A STORED SESSION, TURNED INTO THE DESIGN THE APP RESTORES (2026-10-01).
@@ -191,8 +218,21 @@ export function designStateFromSession(
     ? null : session?.activeConfigId ?? null;
   const catalogue = labelCatalogue();
   const motorRestore = { repairHighPower: true };
-  const labelledMotors = restoreMotorLabels(mountMotors, catalogue, motorRestore);
-  const labelledConfigs = savedConfigs.map(c => restoreConfigLabels(c, catalogue, motorRestore));
+  const workingRefs = restoreUnmatchedRefs(session?.savedConfigs, session?.activeConfigId, session?.mountMotors ?? {},
+    session?.unmatchedRefs);
+  const curated = restoreCuratedMotors(mountMotors, workingRefs, restoreNotes);
+  const labelledMotors = restoreMotorLabels(curated.motors, catalogue, motorRestore);
+  const labelledConfigs = savedConfigs.map(c => {
+    const restored = restoreCuratedMotors(c.motors, c.unmatchedRefs ?? {}, restoreNotes);
+    if (restored.motors === c.motors) return restoreConfigLabels(c, catalogue, motorRestore);
+    return restoreConfigLabels({
+      ...c,
+      motors: restored.motors,
+      unmatchedRefs: restored.unmatchedRefs,
+      unmatched: Object.values(restored.unmatchedRefs).map(ref => ref.designation),
+      motorLoadNotes: { ...c.motorLoadNotes, ...restored.motorLoadNotes },
+    }, catalogue, motorRestore);
+  });
   // Older autosaves predate the browser's file-motor exceptions. Seed hidden
   // oversized choices once; fitting motors need no exception or identity edit.
   // Later restores retain original choices; current autosaves never infer file
@@ -232,8 +272,7 @@ export function designStateFromSession(
       activeConfigId,
       // The session's copy minus any mount that has a record; a session written
       // before they were stored falls back to the ACTIVE configuration's refs.
-      unmatchedRefs: restoreUnmatchedRefs(session?.savedConfigs, session?.activeConfigId, session?.mountMotors ?? {},
-        session?.unmatchedRefs),
+      unmatchedRefs: curated.unmatchedRefs,
     };
   // All established normalizations precede the layer migration (FC-4).
   const normalizedSession: SessionState = { ...session, ...normalized, maxMotorLengthByStage: {}, savedAt: session?.savedAt ?? 0 };

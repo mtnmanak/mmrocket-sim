@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { QUARANTINED_CURVE_FILES } from './curveCuration.mjs';
 import type { TcMotor } from './thrustcurve.js';
 import type { CatalogueOverlay, MotorDbEntry } from './motorDb.js';
 import { CATALOGUE_BASE, CURATED_CHECK_SINCE } from './catalogueClient.js';
@@ -83,6 +84,74 @@ const thrusts = async (m: TcMotor, opts?: Parameters<Client['fetchMotorSpec']>[3
 /** E: the failure for a curves file that could not be read — never "none exists". */
 const unreadable = (err: Error): boolean => !(err instanceof tc.NoPublishedCurveError)
   && /^The curated catalogue's curves file, the only source of a curve for .+, could not be read\./.test(err.message);
+
+describe('quarantined curve files', () => {
+  const { motorId, simfileId } = QUARANTINED_CURVE_FILES[0]!;
+  const digest = 'b'.repeat(32);
+  const validDigest = 'c'.repeat(32);
+  const bad = file(91, { simfileId, digests: [digest] });
+  const good = file(40, { digests: [validDigest] });
+  const ratt = () => db.MOTOR_DB.find(m => m.motorId === motorId)!;
+
+  it('keeps the withheld file and its digest out of an old app bundle', async () => {
+    vi.resetModules();
+    const old = { curves: { [motorId]: [bad] }, complete: true, catalogueGenerated: db.MOTOR_DB_DATE };
+    vi.doMock('../data/motorCurves.json', () => ({ default: old }));
+    tc = await import('./thrustcurve.js');
+    expect(await tc.bundledDigestOwners(digest)).toEqual([]);
+    await expect(tc.bundledOnlyFetchSpec(ratt(), 5, digest)).rejects.toThrow(/another motor's data/);
+  });
+
+  it('accepts optional snapshot curve metadata and screens malformed values', async () => {
+    const valid = file(40, { simfileId: '5f4294d20002e90000000001', fileCreated: '2020-08-23', preferred: true,
+      digests: [validDigest] });
+    const malformed = file(90, { preferred: false, digests: [digest] });
+    await install({ [motorId]: [valid, malformed] });
+    const read = await tc.curveFiles(ratt(), { digest });
+    expect(read.flown.simfileId).toBe(valid.simfileId);
+    expect(read.digest?.named).toBe('unusable');
+  });
+
+  it('reports a quarantined sole file in an older snapshot', async () => {
+    await install({ [motorId]: [bad] });
+    await expect(tc.fetchMotorSpec(ratt(), 5)).rejects.toThrow(/RATT K600TR-P:.*another motor's data/);
+    expect(tcRequests).toEqual([]);
+  });
+
+  it('rules out a quarantined snapshot digest and loads a usable replacement', async () => {
+    await install({ [motorId]: [bad, good] });
+    const read = await tc.curveFiles(ratt(), { digest });
+    expect(read.digest?.named).toBe('absent');
+    expect(read.flown.simfileId).toBe(good.simfileId);
+    const cached = await tc.curveFiles(ratt(), { cacheOnly: true, digest: validDigest });
+    expect(cached.origin).toBe('cache');
+  });
+
+  it('drops a legacy cache entry before following a saved digest or a cache-only request', async () => {
+    const key = `tc:samples:v7:${motorId}`;
+    const entry = JSON.stringify({ samples: bad.samples.map(([time, thrust]) => ({ time, thrust })),
+      curveEvidence: 2, origin: 'snapshot', digests: [digest] });
+    localStorage.setItem(key, entry);
+    await expect(tc.curveFiles(ratt(), { cacheOnly: true })).rejects.toThrow(/another motor's data/);
+    expect(localStorage.getItem(key)).toBeNull();
+    localStorage.setItem(key, entry);
+    await expect(tc.curveFiles(ratt(), { digest })).rejects.toThrow(/another motor's data/);
+  });
+
+  it('drops a quarantined live file before considering its digest', async () => {
+    vi.resetModules();
+    vi.doMock('../data/motorCurves.json', () => { throw new Error('chunk failed'); });
+    tc = await import('./thrustcurve.js');
+    const live = (file: typeof bad) => ({ ...file, motorId, samples: file.samples.map(([time, thrust]) => ({ time, thrust })) });
+    const answer = (results: unknown[]) => new Response(JSON.stringify({ results }));
+    const fetcher = vi.fn().mockImplementationOnce(() => answer([live(bad)]))
+      .mockImplementationOnce(() => answer([live(bad), live(good)]));
+    vi.stubGlobal('fetch', fetcher);
+    await expect(tc.curveFiles(ratt(), { digest })).rejects.toThrow(/another motor's data/);
+    expect((await tc.curveFiles(ratt(), { digest })).flown.simfileId).toBe(good.simfileId);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe('an added motor', () => {
   it('S7c-b2 loads a retained motor for the first time from its previous snapshot after restore', async () => {

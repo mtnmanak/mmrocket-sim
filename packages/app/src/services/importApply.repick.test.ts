@@ -101,7 +101,10 @@ describe('planImport — opens a configuration that can leave the pad', () => {
    * selected one. So a .ork (no `configSources`) is opened on it even when its
    * motor cannot load here.
    */
-  it('leaves a .ork on the configuration the file names', async () => {
+  it.each([
+    ['database', 'ZQ9999X matched no motor in the motor database'],
+    ['quarantined', "ZQ9999X has a withheld thrust curve that contains another motor's data"],
+  ] as const)('leaves an .ork on its named configuration when a motor is %s', async (missing, reason) => {
     const tree: RocketTree = {
       name: 'ork',
       components: [{ type: 'stage', id: 's', children: [
@@ -118,12 +121,12 @@ describe('planImport — opens a configuration that can leave the pad', () => {
     };
     const stub = async (r: OrkMotorRef): Promise<MotorMatchResult> => (r.designation === 'C6'
       ? { motor: motor('C6'), note: '' }
-      : { note: `Motor “${r.designation}” matched no motor in the motor database — pick one via “Browse motors / import EX (.eng, .rse, .txt)…”.`, missing: 'database' });
+      : { note: reason, missing });
     expect((await open(imported, stub)).snapshot.activeConfigId).toBe('A');
     // The same file read by a reader that CHOSE (configSources): re-picked.
     const chose = await open({ ...imported, configSources: { A: 'Simulation 1', B: 'Simulation 2' } }, stub);
     expect(chose.snapshot.activeConfigId).toBe('B');
-    expect(chose.note.text).toContain('Simulation 1 was not opened: ZQ9999X matched no motor in the motor database');
+    expect(chose.note.text).toContain(`Simulation 1 was not opened: ${reason}`);
   });
 
   /**
