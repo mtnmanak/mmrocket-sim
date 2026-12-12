@@ -1,5 +1,5 @@
 import { noteField, noteText } from './noteField.js';
-import { flownMotorLabel, type MotorDbEntry } from './motorDb.js';
+import { configurationMotorLabel, flownMotorLabel, type MotorDbEntry } from './motorDb.js';
 import { boundedLoadoutMotorNames, labelCatalogue, mountedDelayEntry } from './motorLabels.js';
 import { installedMounts } from './flightRunner.js';
 import { hasNoMotorsFiredAbort, knownUnlitIgnition } from './ignitionEvent.js';
@@ -207,6 +207,11 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     return [id, flownMotorLabel(entry, entry.flownDelay, catalogue)] as const;
   }));
   const motorDisplayName = purchaseNames.get(reportedId);
+  // DLY-r8: an unnamed configuration's label keeps a setting the motor is not sold with.
+  const configNames = new Map(installed.map(([id], i) => {
+    const entry = purchasedEntries[i]!;
+    return [id, configurationMotorLabel(entry, entry.flownDelay, catalogue)] as const;
+  }));
   const frozenMounts = installedNames ? installed.map(([id, mm], i) => ({
     mountId: id, mountName: mountNames[id]!, role: id === reportedId ? 'candidate' as const : 'kept' as const,
     motor: installedNames[i]!, count: mountMotorCount(tree, id),
@@ -223,7 +228,10 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const flownFiring = firing.map(named);
   const branchMotors = stageMotorInfo(tree, flownFiring, stageList);
   const flightConfig = configName === undefined ? (assigned.length ? 'working settings' : 'none')
-    : configName || noteText(savedConfigLabel({ ...activeConfig!, name: null, motors: Object.fromEntries(flownFiring),
+    : configName || noteText(savedConfigLabel({ ...activeConfig!, name: null, motors: Object.fromEntries(firing.map(([id, mm]) => {
+      const label = configNames.get(id);
+      return [id, label === undefined ? mm : { ...mm, label }] as const;
+    })),
       unmatched: undefined, unmatchedRefs: undefined }, tree));
   // The configuration identity and override tuples were captured before flight.
   const run = buildSimRun({

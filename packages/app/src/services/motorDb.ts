@@ -396,6 +396,22 @@ export function motorLabel(
 }
 
 /**
+ * An unnamed configuration's name for one flown motor (DLY-r8). Motors are named as bought and the
+ * flown delay has its own field, but a setting the motor is not sold with stays in the name, as the
+ * loaded label shows it: "K1499N (Custom simulation, 0 s)", "F25W (Custom simulation, plugged)",
+ * "H182R — Custom (simulation), 3 s". Without that, a bare name reads as the motor as bought.
+ */
+export function configurationMotorLabel(entry: DelayPolicyMotor, delay: number,
+  catalogue: readonly MotorDbEntry[] = getCatalogue()): string | undefined {
+  const name = flownMotorLabel(entry, delay, catalogue);
+  if (Number.isNaN(delay)) return name;
+  // A custom adjustable setting is qualified even when the motor has no verified purchase name (RMS reloads).
+  if (isCustomAdjustableDelay(delayConstraint(entry), delay)) return motorLabel(entry, delay, {}, catalogue);
+  if (name === undefined) return undefined;
+  return delayPolicy(entry).kind === 'fixed' ? motorLabel(entry, delay, {}, catalogue) : name;
+}
+
+/**
  * Average thrust over 80 N, or total impulse over 160 Ns.
  *
  * ⚠ THIS NO LONGER DECIDES IGNITION, and the name it used to be given here —

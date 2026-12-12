@@ -6,7 +6,7 @@ import type {
   ComponentNode, FlightResult, IgnitionEvent, MotorSpec, RocketTree, StaticInfo,
 } from '@online-openrocket/engine';
 import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
-import { flownMotorLabel } from './motorDb.js';
+import { configurationMotorLabel, flownMotorLabel } from './motorDb.js';
 import { boundedLoadoutMotorNames, labelCatalogue, motorLabelEntry } from './motorLabels.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { knownUnlitIgnition } from './ignitionEvent.js';
@@ -560,6 +560,13 @@ async function referenceLaunch(x: {
     return [id, label === undefined ? mm : { ...mm, label }] as const;
   };
   const flownFiring = firing.map(named);
+  // DLY-r8: the unnamed configuration's label keeps a fixed motor's unsold setting.
+  const configNamed = ([id, mm]: readonly [string, MountMotor]) => {
+    const delay = delayResolution.mounts.find(record => record.mountId === id)?.flownDelay;
+    const flown = delay === 'plugged' ? Infinity : delay ?? NaN;
+    const label = configurationMotorLabel(motorLabelEntry(mm), flown);
+    return [id, label === undefined ? mm : { ...mm, label }] as const;
+  };
   const branchMotors = stageMotorInfo(tree, flownFiring, stageList);
   const activeConfig = activeConfigId === null ? undefined
     : savedConfigs.find((c) => c.id === activeConfigId);
@@ -589,7 +596,7 @@ async function referenceLaunch(x: {
       .map(([id, mm]) => `${mountMotorCount(tree, id) > 1 ? `${mountMotorCount(tree, id)}× ` : ''}${mm.label}`),
     aeroModel: aeroModelFor(aeroMode, usedSupersonic),
     rogersKbf: rogersKbfFor(effectiveKbf, usedSupersonic),
-    flightConfig: activeConfig ? savedConfigLabel({ ...activeConfig, motors: Object.fromEntries(flownFiring),
+    flightConfig: activeConfig ? savedConfigLabel({ ...activeConfig, motors: Object.fromEntries(firing.map(configNamed)),
       unmatched: undefined, unmatchedRefs: undefined }, tree) : assigned.length ? 'working settings' : 'none',
     ...(activeConfigId !== null ? { flightConfigId: activeConfigId } : {}),
     // RES-1 changes report metadata only; the flight oracle stays unchanged.
@@ -687,7 +694,9 @@ const fixture = (name: string): ArrayBuffer => {
 };
 
 describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number', () => {
-  it.each([[6, 'F25-6W'], [7, 'F25W']] as const)('freezes the purchase name in a %s second Launch', async (delay, displayName) => {
+  // DLY-r8: at a delay it is not sold with, the unnamed configuration's label keeps the Custom qualifier.
+  it.each([[6, 'F25-6W', 'F25-6W'], [7, 'F25W', 'F25W (Custom simulation, 7 s)'],
+    [Infinity, 'F25W', 'F25W (Custom simulation, plugged)']] as const)('freezes the purchase name in a %s second Launch', async (delay, displayName, configLabel) => {
     const tree = defaultTree();
     const mount = motorMounts(tree)[0]!;
     mount['maxMotorLength'] = 0.05;
@@ -699,17 +708,17 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     const { out } = await bothWays(blank(tree, motors, { savedConfigs: [config], activeConfigId: config.id }), CLASSIC);
     expect(out.run).toMatchObject({
       motor: 'F25W', motorDesignation: 'F25W', motorDisplayName: displayName, delayS: delay,
-      flightConfig: `[${displayName}]`,
+      flightConfig: `[${configLabel}]`,
       batchMounts: [expect.objectContaining({ motor: displayName })],
     });
     expect(historyMotorLabel(out.run)).toBe(`AeroTech ${displayName}`);
-    const expectedSummary = delay === 6 ? 'AeroTech F25-6W' : 'AeroTech F25W (7 s)';
+    const expectedSummary = delay === 6 ? 'AeroTech F25-6W' : delay === 7 ? 'AeroTech F25W (7 s)' : 'AeroTech F25W (plugged)';
     expect(flightMotorSummary(out.run)).toBe(expectedSummary);
     expect(out.run.simWarnings).toContainEqual(expect.objectContaining({
       key: 'MOTOR_TOO_LONG', message: expect.stringContaining(displayName),
     }));
     expect(formatRunLabel(out.run)).toContain(`${displayName} (AeroTech)`);
-    expect(formatFlightChartLabel(out.run)).toContain(`${displayName} (AeroTech) · ${delay} s delay`);
+    expect(formatFlightChartLabel(out.run)).toContain(`${displayName} (AeroTech) · ${Number.isFinite(delay) ? `${delay} s delay` : 'Plugged'}`);
   });
 
   it('a weighed pad mass: the hardware flies, and the set key carries it', async () => {
