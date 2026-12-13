@@ -42,6 +42,7 @@ const rkt = `<RockSimDocument><FileVersion>4</FileVersion><DesignInformation><Ro
 const cdx = `<RASAeroDocument><RocketDesign><NoseCone><Length>6</Length><Diameter>4</Diameter></NoseCone>
   <BodyTube><Length>20</Length><Diameter>4</Diameter></BodyTube>
   <FinCan><Length>6</Length><Diameter>4</Diameter><ShoulderLength>1</ShoulderLength>
+  <Location>25</Location><Offset>-6</Offset>
   <Fin><Count>3</Count><RootChord>4</RootChord><TipChord>2</TipChord><Span>3</Span><SweepDistance>1</SweepDistance></Fin>
   </FinCan></RocketDesign></RASAeroDocument>`;
 it.each([['rkt', () => importRkt(rkt)], ['cdx1', () => importCdx1(cdx)]] as const)(

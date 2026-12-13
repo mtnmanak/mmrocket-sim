@@ -17,7 +17,7 @@ import {
   flownRodAimDeg, importLaunchValue, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE, WIND_MS_RANGE, type LaunchConditions,
 } from './launchConditions.js';
 import { asStageNodes, flownInstanceCount, freshId, mountMotorCount, mountsIn, nameOr, protuberanceFrontalArea } from '../tree/treeModel.js';
-import { KERNEL_DEFAULT_FIN_POINTS, kernelNum, kernelRecoveryCd } from '../tree/kernelDefaults.js';
+import { KERNEL_DEFAULT_FIN_POINTS, KERNEL_DEFAULT_MATERIALS, kernelNum, kernelRecoveryCd } from '../tree/kernelDefaults.js';
 import { flownTransitionEnds } from '../tree/transitionRadii.js';
 import { outerProfile } from '../tree/shapeProfile.js';
 import { signedArea } from '../tree/polygon.js';
@@ -51,6 +51,8 @@ import type { LayeredOrkFlightConfig, LayeredOrkImportResult } from './orkFile.j
 import { overrideFor, resolveFlightState, sparsify } from './flightState.js';
 import { repairImportedFinOutline } from './importFinOutline.js';
 import { degreesFromRadians, radiansFromDegrees } from './fileAngles.js';
+
+const CDX1_ASSUMED_WALL_M = 0.002;
 import { deploymentTuple, exportIgnitions } from './foreignConfigLayers.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import type { Cdx1StageFigures } from './cdx1StageFigures.js';
@@ -689,7 +691,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       name,
       length: num(el, 'Length', 12) / IN,
       outerRadius: num(el, 'Diameter', 4) / IN / 2,
-      thickness: 0.002, // RASAero has no wall data — the desktop fakes 2 mm too
+      thickness: CDX1_ASSUMED_WALL_M, // RASAero has no wall data — the desktop fakes 2 mm too
       boreAssumed: true,
     };
     readFin(el, tube, ordinal);
@@ -737,10 +739,10 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
    *
    * RASAero's part list is flat, but two of its part kinds OVERLAP the part in
    * front of them and so contribute NO length to the airframe:
-   *  - <FinCan> is a tube that slides OVER the tube ahead of it. Desktop models
-   *    it as an inline PodSet on that tube (FinCanHandler.java:46-58 ctor,
-   *    :82-93 endHandler): instanceCount 1, RadiusMethod.FREE 0,
-   *    AxialMethod.BOTTOM, holding a conical shoulder + the can tube.
+   *  - <FinCan> is a tube that slides OVER the tube ahead of it. A flush can
+   *    replaces the covered exterior with its own shoulder and tube. Other
+   *    overlaps use Desktop's inline PodSet form (FinCanHandler.java:46-58,
+   *    :82-93).
    *  - <BoatTail> sitting above a <Booster> is recessed INTO that booster, so
    *    the booster starts where the boat tail starts (BoattailHandler.java:52-65).
    * Stacking either one end-to-end lengthened the rocket by its whole <Length>:
@@ -862,7 +864,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
             children: [trans],
           } as unknown as ComponentNode);
           notes.push('The boat tail slides inside the booster below it, so it is imported as a pod on '
-            + '“Body tube” — the booster starts where the boat tail starts, as it does in RASAero.');
+            + `“${noteField(nameOr(lastTube, 'Body tube'))}”. The booster starts where the boat tail starts, as it does in RASAero.`);
           // stationIn, stationAftRadius and lastTube all stay where they were.
           break;
         }
@@ -872,19 +874,6 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         break;
       }
       case 'FinCan': {
-        // A RASAero fin can is a tube that slides OVER the tube in front of it,
-        // not another tube stacked behind it. We used to push it through mkTube
-        // as an ordinary stage-level body tube and say so in a note; that added
-        // its whole <Length> to the airframe — 6 in on Complex.Two-Stage
-        // (74.00 in against the file's own 65.00), 8 in on @Buckeye's MESOS
-        // files (160.82 against 147.32), and dragged CP and stability with it.
-        //
-        // Desktop builds an inline PodSet on the previous body tube holding a
-        // conical shoulder plus the can tube — FinCanHandler.java:46-58 sets
-        // instanceCount 1, RadiusMethod.FREE radius 0, AxialMethod.BOTTOM and
-        // angleOffset 0; :82-93 prepends the shoulder (fore = InsideDiameter/2,
-        // aft = the can's own OD). A pod contributes no axial length, which is
-        // the whole point.
         const canTube = mkTube(el, 'Fin can tube', ordinal);
         if (!lastTube || sustainer.children!.at(-1) !== lastTube) {
           // No body tube immediately ahead of it to slide over. Desktop THROWS here
@@ -899,18 +888,16 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
           stationAftRadius = canTube['outerRadius'] as number;
           break;
         }
-        const shLen = num(el, 'ShoulderLength', 0) / IN;
+        const shLen = Math.max(0, num(el, 'ShoulderLength', 0)) / IN;
         const insideDia = num(el, 'InsideDiameter', 0);
-        const insideR = insideDia > 0 ? insideDia / IN / 2 : lastTube['outerRadius'] as number;
-        const podKids: ComponentNode[] = [];
-        if (shLen > 0) {
-          podKids.push({
-            type: 'transition', id: freshId(), name: 'Fin can shoulder',
-            length: shLen, foreRadius: insideR, aftRadius: canTube['outerRadius'] as number,
-            thickness: 0.002, shape: 'conical',
-          } as unknown as ComponentNode);
-        }
-        podKids.push(canTube);
+        const hostR = lastTube['outerRadius'] as number;
+        const canR = canTube['outerRadius'] as number;
+        const insideR = insideDia > 0 ? insideDia / IN / 2 : hostR;
+        const shoulder: ComponentNode | undefined = shLen > 0 ? {
+          type: 'transition', id: freshId(), name: 'Fin can shoulder',
+          length: shLen, foreRadius: insideR, aftRadius: canR,
+          thickness: CDX1_ASSUMED_WALL_M, shape: 'conical',
+        } : undefined;
         // Desktop hard-codes BOTTOM/0 and never reads <Location> or <Offset> —
         // RASAeroCommonConstants has no Offset constant at all, and
         // BaseHandler.java:52-53 parses <Location> into a field no handler
@@ -923,31 +910,60 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         // exercises.
         const locIn = num(el, 'Location', NaN);
         const offIn = num(el, 'Offset', NaN);
-        const lenIn = num(el, 'Length', 12);
+        const canLen = canTube['length'] as number;
         let bottomOffM = 0;
         if (Number.isFinite(locIn) && Number.isFinite(offIn)) {
-          const delta = (locIn + offIn + lenIn) - stationIn; // inches; 0 in every corpus file
-          if (Math.abs(delta) > 0.001) {
+          const delta = (locIn + offIn + num(el, 'Length', 12)) - stationIn; // inches
+          if (Math.abs(delta) > 0.001 + 1e-9) {
             bottomOffM = delta / IN;
             notes.push(`This file’s fin can is not flush with the tube’s aft end — its <Location> ${locIn} `
               + `and <Offset> ${offIn} put it ${noticeQuantity('length', Math.abs(delta) / IN, units)} `
-              + `${delta > 0 ? 'aft of' : 'ahead of'} that tube’s end. Imported that way; no RASAero file `
-              + 'we hold does this, so check it.');
+              + `${delta > 0 ? 'aft of' : 'ahead of'} that tube’s end. The pod keeps that offset. Check it against the original design.`);
           }
+        }
+        const covered = canLen + shLen;
+        const hostLen = lastTube['length'] as number;
+        const hostName = noteField(nameOr(lastTube, 'Body tube'));
+        stationAftRadius = canR;
+        if (bottomOffM === 0 && covered > 0 && hostLen > covered && lastTube['rasaeroPart'] !== 'fincan'
+          && canLen >= 0 && canR >= hostR && (!shoulder || insideR <= canR)) {
+          const shortened = hostLen - covered;
+          lastTube['length'] = shortened;
+          for (const child of lastTube.children ?? []) {
+            const pos = child.position;
+            if (pos?.method === 'bottom') pos.offset += covered;
+            // CDX1 supplies area alone for these drag parts. Keep their assumed placement.
+            if (pos?.method === 'middle' && !((child.type as string) === 'protuberance'
+              && child['mass'] === 0 && pos.offset === 0)) pos.offset += covered / 2;
+            if (child.type === 'launchlug') {
+              const spare = shortened - (child['length'] as number);
+              const margin = Math.min(0.0254, Math.max(0, spare / 2));
+              child.position = { method: 'top', offset: margin };
+              child['instanceSeparation'] = Math.max(0, spare - 2 * margin);
+            }
+          }
+          canTube['rasaeroPart'] = 'fincan';
+          (canTube.children ??= []).push({
+            type: 'innertube', id: freshId(), name: 'Fin can liner', rasaeroPart: 'fincanliner',
+            outerRadius: hostR, thickness: CDX1_ASSUMED_WALL_M, length: covered,
+            position: { method: 'bottom', offset: 0 },
+          });
+          if (shoulder) sustainer.children!.push(shoulder);
+          sustainer.children!.push(canTube);
+          lastTube = canTube;
+          notes.push(`The RASAero fin can replaces the covered end of “${hostName}” in the airframe. `
+            + 'The inner liner carries the covered tube’s mass and the overall length stays the same.');
+          break;
         }
         (lastTube.children ??= []).push({
           type: 'podset', id: freshId(), name: 'Fin can',
           instanceCount: 1, radiusOffset: 0, radiusMethod: 'free', angleOffset: 0,
           position: { method: 'bottom', offset: bottomOffM },
-          children: podKids,
+          children: shoulder ? [shoulder, canTube] : [canTube],
         } as unknown as ComponentNode);
         notes.push('The RASAero fin can slides over the tube in front of it, so it is imported as a pod '
-          + `on “Body tube”${bottomOffM === 0 ? ', flush with that tube’s aft end' : ''} — it adds no length. It shows in the tree `
+          + `on “${hostName}”${bottomOffM === 0 ? ', flush with that tube’s aft end' : ''} — it adds no length. It shows in the tree `
           + 'as “Fin can”.');
-        // The can's OD is the airframe radius at this station now — a following
-        // boat tail narrows from IT, not from the tube it covers.
-        stationAftRadius = canTube['outerRadius'] as number;
-        // stationIn and lastTube deliberately unchanged: a pod occupies no chain.
         break;
       }
       case 'Booster': {
@@ -2351,6 +2367,35 @@ const cdx1FinSetOf = (parent: ComponentNode): ComponentNode | undefined => {
 const cdx1ExternalChain = (stage: ComponentNode | undefined): ComponentNode[] =>
   (stage?.children ?? []).filter((c) => c.type === 'nosecone' || c.type === 'bodytube' || c.type === 'transition');
 
+interface Cdx1SteppedCan {
+  can: ComponentNode;
+  shoulder?: ComponentNode;
+}
+
+/** Consecutive exterior parts that can be recombined into RASAero's overlapping fin can. */
+function cdx1SteppedCans(chain: ComponentNode[], ends: TransitionEnds): Map<ComponentNode, Cdx1SteppedCan> {
+  const cans = new Map<ComponentNode, Cdx1SteppedCan>();
+  for (let i = 0; i < chain.length; i++) {
+    const host = chain[i]!;
+    if (host.type !== 'bodytube') continue;
+    const next = chain[i + 1];
+    const shoulder = next?.type === 'transition' ? next : undefined;
+    const can = shoulder ? chain[i + 2] : next;
+    if (can?.type !== 'bodytube' || can['rasaeroPart'] !== 'fincan') continue;
+    const canRadius = nnum(can, 'outerRadius', 0.012);
+    if (canRadius < nnum(host, 'outerRadius', 0.012)) continue;
+    if (shoulder) {
+      const { fore, aft } = ends(shoulder);
+      if (String(shoulder['shape'] ?? 'conical') !== 'conical' || fore === undefined || aft === undefined
+        || fore > aft || Math.abs(aft - canRadius) > 1e-9
+        || (shoulder.children ?? []).some(c => c.type.endsWith('finset'))) continue;
+    }
+    cans.set(host, { can, shoulder });
+    i += shoulder ? 2 : 1;
+  }
+  return cans;
+}
+
 /** The launch lug whose size a written tube or fin can carries: its first. */
 const cdx1LugOf = (tube: ComponentNode): ComponentNode | undefined =>
   (tube.children ?? []).find((c) => c.type === 'launchlug');
@@ -2470,6 +2515,9 @@ export interface Cdx1WrittenParts {
   exterior: Set<ComponentNode>;
   /** A fin can's leading transition: only its length is written, as conical, without fins. */
   canShoulders: Set<ComponentNode>;
+  /** Marked cans written as FinCan and their generated liners recreated on reopen. */
+  steppedCans: Set<ComponentNode>;
+  canLiners: Set<ComponentNode>;
   /** The fin sets the file carries. */
   fins: Set<ComponentNode>;
   /** The launch lug whose size each written tube carries (its first). */
@@ -2492,7 +2540,7 @@ export interface Cdx1WrittenParts {
  * chain, pod fin cans and boat tails, the fin-can shoulders, the fin sets, the
  * two parachute slots and their order — and nothing tied the two together.
  * exportCdx1 decides with the same classifiers (cdx1ExternalChain, cdx1LugOf,
- * cdx1PodPart, cdx1BoosterParts, cdx1FinSetOf, cdx1RecoverySlots). Never throws: a part the writer would
+ * cdx1SteppedCans, cdx1PodPart, cdx1BoosterParts, cdx1FinSetOf, cdx1RecoverySlots). Never throws: a part the writer would
  * refuse is simply not listed, and the refusal is the writer's to raise.
  */
 export function cdx1WrittenParts(tree: RocketTree): Cdx1WrittenParts {
@@ -2500,6 +2548,7 @@ export function cdx1WrittenParts(tree: RocketTree): Cdx1WrittenParts {
   const stages = asStageNodes(tree);
   const out: Cdx1WrittenParts = {
     stages, exterior: new Set(), canShoulders: new Set(), fins: new Set(), lugs: new Set(), hardware: new Set(), pods: new Map(),
+    steppedCans: new Set(), canLiners: new Set(),
     boosterShoulders: new Map(), boosterBoatTails: new Map(), recovery: cdx1RecoverySlots(tree),
   };
   const finsOn = (p: ComponentNode) => { const f = cdx1FinSetOf(p); if (f) out.fins.add(f); };
@@ -2509,7 +2558,32 @@ export function cdx1WrittenParts(tree: RocketTree): Cdx1WrittenParts {
     if (guide) out.hardware.add(guide);
     for (const shoe of shoes) out.hardware.add(shoe);
   };
-  for (const n of cdx1ExternalChain(stages[0])) {
+  const chain = cdx1ExternalChain(stages[0]);
+  const writtenLength = (lengthM: number) => Number(cdx1FinLengthText(lengthM)) / IN;
+  for (const [host, { can, shoulder }] of cdx1SteppedCans(chain, ends)) {
+    out.steppedCans.add(can);
+    if (shoulder) out.canShoulders.add(shoulder);
+    const canLength = axialLength(can);
+    const shoulderLength = shoulder ? axialLength(shoulder) : 0;
+    const covered = writtenLength(canLength) + writtenLength(shoulderLength);
+    const fullLength = writtenLength(axialLength(host) + (canLength + shoulderLength));
+    if (!(covered > 0 && fullLength - covered > 1e-9)) continue;
+    const hostRadius = writtenLength(nnum(host, 'outerRadius', 0.012) * 2) / 2;
+    const { name, density } = KERNEL_DEFAULT_MATERIALS.bulk;
+    const liner = can.children?.find(c => {
+      if (c.type !== 'innertube' || c['rasaeroPart'] !== 'fincanliner') return false;
+      const pos = positionOf(c);
+      return (c['cluster'] ?? 'single') === 'single' && nnum(c, 'radialPosition', 0) === 0
+        && pos.method === 'bottom' && pos.offset === 0
+        && Math.abs(kernelNum(c, 'outerRadius') - hostRadius) <= 1e-9
+        && Math.abs(axialLength(c) - covered) <= 1e-9
+        && c['filled'] !== true && !c.children?.length
+        && kernelNum(c, 'thickness') === CDX1_ASSUMED_WALL_M
+        && (c['materialName'] ?? name) === name && (c.density ?? density) === density;
+    });
+    if (liner) out.canLiners.add(liner);
+  }
+  for (const n of chain) {
     out.exterior.add(n);
     if (n.type === 'nosecone') continue;
     finsOn(n);
@@ -2773,6 +2847,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   const foreR = (n: ComponentNode, placeholder: number) => transitionEnds(n).fore ?? placeholder;
   const aftR = (n: ComponentNode, placeholder: number) => transitionEnds(n).aft ?? placeholder;
   const sustainerChain = cdx1ExternalChain(stagesIn[0]);
+  const steppedCans = cdx1SteppedCans(sustainerChain, transitionEnds);
   const chainLengthM = sustainerChain.reduce((total, node) => total + axialLength(node), 0);
 
   let locM = 0; // running absolute location (nose tip origin)
@@ -3004,28 +3079,34 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     locM += len;
   };
 
-  /**
-   * The two RASAero parts that live in an INLINE POD on a body tube rather than
-   * in the axial chain — a `<FinCan>` sliding over the tube, and a `<BoatTail>`
-   * recessed into the booster below — written back out as siblings of the
-   * `</BodyTube>` they hang off, in the corpus's own part order (fin can, then
-   * boat tail).
-   *
-   * This is the mirror of the importer's fin-can and boat-tail branches, and it
-   * has to exist in the same change: once those two stopped being stage-level
-   * children, the stage walk below (nosecone|bodytube|transition) stopped seeing
-   * them at all, and a Show-off round trip dropped from 6 parts to 5 — a new
-   * silent data loss worse than the mis-stationed `<BodyTube>` it replaced.
-   *
-   * It also goes BEYOND desktop, which loses both on export: RocketDesignDTO.java
-   * :87-120 walks `sustainer.getChild(i)` and handles only BodyTube, NoseCone
-   * and Transition — a PodSet falls to the `else` and is reported as an export
-   * error, so a desktop-imported fin can never comes back out. Round-tripping
-   * our own import matters more here than matching that.
-   *
-   * `locM` must NOT move for either — a pod occupies no axial length, which is
-   * the whole point of this item.
-   */
+  // Both the stepped airframe and legacy pod forms write the same FinCan fields.
+  const finCanXml = (host: ComponentNode, can: ComponentNode, shoulder: ComponentNode | undefined,
+    locationIn: number, bottomOffsetM: number) => {
+    const canLen = axialLength(can);
+    const shoulderIn = fmt((shoulder ? axialLength(shoulder) : 0) * IN);
+    const insideRadius = shoulder ? foreR(shoulder, 0.012) : nnum(host, 'outerRadius', 0.012);
+    const insideDiameterIn = fmt(insideRadius * 2 * IN);
+    if (shoulder && positive(shoulderIn) && !positive(insideDiameterIn)) {
+      noteForeRadius(shoulder, insideRadius, fmt(nnum(host, 'outerRadius', 0.012) * 2 * IN));
+    }
+    previousDiameterIn = fmt(nnum(can, 'outerRadius', 0.012) * 2 * IN);
+    reopenedParts += 2 + Number(positive(shoulderIn)); // Can, liner or pod, and optional shoulder.
+    emit('<FinCan>');
+    emit('<PartType>FinCan</PartType>');
+    emit(`<Length>${fmt(canLen * IN)}</Length>`);
+    emit(`<Diameter>${previousDiameterIn}</Diameter>`);
+    emit(`<InsideDiameter>${insideDiameterIn}</InsideDiameter>`);
+    lugXml(can);
+    hardwareXml([can]);
+    emit(`<Location>${fmt(locationIn)}</Location>`);
+    emit(`<ShoulderLength>${shoulderIn}</ShoulderLength>`);
+    emit(`<Offset>${fmt((bottomOffsetM - canLen) * IN)}</Offset>`);
+    emit('<Color>Black</Color>');
+    // No RASAero-written fin can in the corpus carries a <Protuberance> block.
+    finXml(can);
+    emit('</FinCan>');
+  };
+
   const emittedTails = new Set<ComponentNode>();
   const podXml = (host: ComponentNode, hostLen: number, hostLocM: number, kind: 'finCan' | 'boatTail', throughStation = Infinity) => {
     for (const pod of (host.children ?? []).filter((c) => (c.type as string) === 'podset')) {
@@ -3047,30 +3128,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
           : pos.method === 'top' ? pos.offset + chainLen - hostLen
             : pos.method === 'middle' ? pos.offset + (chainLen - hostLen) / 2
               : 0; // 'absolute' has no host-relative meaning here
-        const shoulderIn = fmt((shoulder ? axialLength(shoulder) : 0) * IN);
-        const insideRadius = shoulder ? foreR(shoulder, 0.012) : nnum(host, 'outerRadius', 0.012);
-        const insideDiameterIn = fmt(insideRadius * 2 * IN);
-        if (shoulder && positive(shoulderIn) && !positive(insideDiameterIn)) {
-          noteForeRadius(shoulder, insideRadius, fmt(nnum(host, 'outerRadius', 0.012) * 2 * IN));
-        }
-        previousDiameterIn = fmt(nnum(canTube, 'outerRadius', 0.012) * 2 * IN);
-        reopenedParts += 2 + Number(positive(shoulderIn)); // Pod, tube, optional shoulder.
-        emit('<FinCan>');
-        emit('<PartType>FinCan</PartType>');
-        emit(`<Length>${fmt(canLen * IN)}</Length>`);
-        emit(`<Diameter>${previousDiameterIn}</Diameter>`);
-        emit(`<InsideDiameter>${insideDiameterIn}</InsideDiameter>`);
-        lugXml(canTube);
-        hardwareXml([canTube]);
-        emit(`<Location>${fmt((hostLocM + hostLen) * IN)}</Location>`);
-        emit(`<ShoulderLength>${shoulderIn}</ShoulderLength>`);
-        emit(`<Offset>${fmt((bottomOff - canLen) * IN)}</Offset>`);
-        emit('<Color>Black</Color>');
-        // No <Protuberance> here: no RASAero-written fin can in the 54-design
-        // corpus carries one, and this parser is rigid — the same reasoning
-        // that keeps the block out of <Booster>.
-        finXml(canTube);
-        emit('</FinCan>');
+        finCanXml(host, canTube, shoulder, (hostLocM + hostLen) * IN, bottomOff);
         continue;
       }
       // RECESSED BOAT TAIL. The importer builds it TOP / hostLen, so its
@@ -3119,8 +3177,8 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     }
   };
 
-  const tubeXml = (node: ComponentNode) => {
-    const len = axialLength(node);
+  const tubeXml = (node: ComponentNode, canSpan = 0) => {
+    const len = axialLength(node) + canSpan;
     const lengthIn = fmt(len * IN);
     previousDiameterIn = fmt(nnum(node, 'outerRadius', 0.012) * 2 * IN);
     reopenedParts++;
@@ -3137,10 +3195,10 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     emit('<BoattailRearDiameter>0</BoattailRearDiameter>');
     emit('<BoattailOffset>0</BoattailOffset>');
     emit('<Overhang>0</Overhang>');
-    finXml(node);
+    finXml(node, canSpan);
     protuberanceXml(node);
     emit('</BodyTube>');
-    podXml(node, len, locM, 'finCan');
+    podXml(node, axialLength(node), locM, 'finCan');
     locM += len;
   };
 
@@ -3178,8 +3236,22 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     if (pendingTail) podXml(pendingTail.host, axialLength(pendingTail.host), pendingTail.station, 'boatTail', throughStation);
     if (throughStation === Infinity) pendingTail = undefined;
   };
-  for (const node of sustainerChain) {
+  for (let i = 0; i < sustainerChain.length; i++) {
+    const node = sustainerChain[i]!;
     flushTail(node.type === 'transition' ? locM : Infinity);
+    const stepped = steppedCans.get(node);
+    if (stepped) {
+      const { can, shoulder } = stepped;
+      const hostStation = locM;
+      const canLen = axialLength(can);
+      tubeXml(node, canLen + (shoulder ? axialLength(shoulder) : 0));
+      finCanXml(node, can, shoulder, reopenedStationIn, 0);
+      podXml(node, axialLength(node), hostStation, 'boatTail');
+      pendingTail = { host: can, station: locM - canLen };
+      podXml(can, canLen, pendingTail.station, 'finCan');
+      i += shoulder ? 2 : 1;
+      continue;
+    }
     if (node.type === 'bodytube') pendingTail = { host: node, station: locM };
     if (node.type === 'nosecone') noseXml(node);
     else if (node.type === 'bodytube') tubeXml(node);

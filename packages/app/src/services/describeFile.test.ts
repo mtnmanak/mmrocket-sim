@@ -2078,7 +2078,7 @@ describe('describeFile: the motor-independent fragment', () => {
   it.each([
     ['reference.ork', '9611ad8206e96c662fd646d58ebff7e752180856bee4cbc4c01c72dfee0e3233'],
     ['rocksimTestRocket1.rkt', 'c357b173a52cfe9c2337cd0b5f6ffe8f4c441d2646b90d20a7e369c36e1f84d9'],
-    ['Show-off.CDX1', '77e890f970df788b031ea2ec9817131a26176d1d39aaada7fd4c76912a33277e'],
+    ['Show-off.CDX1', '82744079e952547ce3592003e6304e0995ba0499f995acf0ec3498354e0f28ee'],
     ['lemiv-motors.ork', 'edfe8b44864ff3393ed329e288c6327b0826c0755d9a3a86ff575d5be9c7eabb'],
   ])(
     '%s ordinary .ork bytes match base 186df605 outside intentional angle precision', async (file, expected) => {

@@ -264,8 +264,8 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
   } else {
     add(Boolean(input.tree.name?.includes('\n')), 'Rocket name text after the first line is not restored when this file is reopened.');
     // What the writer writes is the writer's own selection (cdx1WrittenParts),
-    // never a copy of it here: the external chain, pod fin cans and boat
-    // tails, fin-can shoulders, fin sets, launch lugs and recovery slots.
+    // never a copy of it here. This includes the stepped fin-can pattern
+    // and the liner the reader recreates from its exported geometry.
     const written = cdx1WrittenParts(input.tree);
     for (const shoulder of written.canShoulders) {
       add((shoulder.children ?? []).some(n => n.type.endsWith('finset')), `fins on ${named(shoulder)}: not in the file.`);
@@ -279,7 +279,8 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     const innerKinds: Record<string, string> = { innertube: 'inner tubes', tubecoupler: 'couplers', centeringring: 'centering rings',
       bulkhead: 'bulkheads', engineblock: 'engine blocks', shockcord: 'shock cords', masscomponent: 'mass objects', fairing: 'camera shrouds' };
     // Unknown restored types must not read Object.prototype (audit 2026-10-11, S1d-6).
-    const kinds = [...new Set(nodes.map(n => Object.hasOwn(innerKinds, n.type) ? innerKinds[n.type] : undefined).filter(Boolean))];
+    const kinds = [...new Set(nodes.filter(n => !written.canLiners.has(n))
+      .map(n => Object.hasOwn(innerKinds, n.type) ? innerKinds[n.type] : undefined).filter(Boolean))];
     add(kinds.length > 0, `Inner parts (${kinds.join(', ')}) are kept only in the cumulative stage weights and CGs of stages saved as included (a booster saved with no engine is excluded, and its mass is not kept); their geometry, placement and individual settings are not kept.`);
     add(input.measured.massKg != null || input.measured.cgM != null, 'Measured mass & CG entries are not kept as editable measurements.');
     parts(n => has(n, 'overrideMass', 'overrideCGX'), 'Individual mass and CG overrides are kept only in the cumulative stage weights and CGs of stages saved as included (a booster saved with no engine is excluded, and its mass is not kept); individual overrides and included-motor settings are not editable after reopening');
@@ -303,6 +304,8 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     for (const lug of written.lugs) recreatedNames.set(lug, 'Launch lug');
     for (const hardware of written.hardware) recreatedNames.set(hardware,
       hardware['rasaeroHardware'] === 'railguide' ? 'RASAero rail guides' : 'RASAero launch shoes');
+    for (const n of written.steppedCans) recreatedNames.set(n, 'Fin can tube');
+    for (const n of written.canLiners) recreatedNames.set(n, 'Fin can liner');
     for (const n of written.canShoulders) recreatedNames.set(n, 'Fin can shoulder');
     for (const [pod, part] of written.pods) {
       if (part.kind === 'finCan') {
@@ -317,8 +320,9 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       if (slot.eventType !== 'None') recreatedNames.set(slot.chute, i === 0 ? 'Drogue' : 'Main');
     });
     parts(n => Boolean(n.name) && n.name !== recreatedNames.get(n), 'Component and stage names are replaced with the reader’s names');
-    parts(n => has(n, 'materialName', 'density', 'surfaceMaterialName', 'surfaceDensity', 'lineMaterialName', 'lineDensity', 'filled')
-      || (!planar(n) && has(n, 'thickness')),
+    parts(n => !written.canLiners.has(n)
+      && (has(n, 'materialName', 'density', 'surfaceMaterialName', 'surfaceDensity', 'lineMaterialName', 'lineDensity', 'filled')
+        || (!planar(n) && has(n, 'thickness'))),
       'Materials and walls (except fin thickness) are not kept; the reader supplies its own construction defaults');
     parts(n => ['nosecone', 'transition'].includes(n.type) && has(n, 'shoulderRadius', 'shoulderLength', 'shoulderThickness', 'shoulderCapped',
       'foreShoulderRadius', 'foreShoulderLength', 'foreShoulderThickness', 'foreShoulderCapped', 'aftShoulderRadius', 'aftShoulderLength', 'aftShoulderThickness', 'aftShoulderCapped', 'clipped'),

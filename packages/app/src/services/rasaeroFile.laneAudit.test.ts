@@ -354,6 +354,11 @@ describe('FMT RASAero fidelity', () => {
     const notes: string[] = [];
     const saved = exportCdx1({ name: first.name, tree: first.tree, launch: DEFAULT_CONDITIONS, notes });
     const second = importCdx1(saved);
+    if (tag === 'FinCan') {
+      const can = second.tree.components[0]!.children!.at(-1)!;
+      expect(can['rasaeroPart']).toBe('fincan');
+      expect(can.children!.some(n => n['rasaeroPart'] === 'fincanliner')).toBe(true);
+    }
     expect(all(second.tree.components).filter(n => n['rasaeroHardware'])).toHaveLength(4);
     const extraGuide = all(first.tree.components).filter(n => n['rasaeroHardware'] === 'railguide')[1]!;
     extraGuide['dragClass'] = 'streamlined';
