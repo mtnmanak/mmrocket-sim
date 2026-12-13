@@ -14,8 +14,8 @@ import { withFlownNozzles, withFlownNozzleWeights } from './flownNozzles.js';
 import { num, numOpt, numOrNull } from '../tree/nodeNum.js';
 import { noteField, noteText } from './noteField.js';
 import { nozzleForMountedEx, nozzleForMotorId } from './nozzleDb.js';
-import { displayDesignation, displayMotorManufacturer, flownMotorLabel, fitsMount, legacyMotorLabel, motorLabel, isHighPower, type MotorDbEntry } from './motorDb.js';
-import { boundedLoadoutMotorNames, labelCatalogue, loadoutMotorNames, motorLabelEntry } from './motorLabels.js';
+import { configurationMotorLabel, displayDesignation, displayMotorManufacturer, fitsMount, flownMotorLabel, legacyMotorLabel, motorLabel, isHighPower, type MotorDbEntry } from './motorDb.js';
+import { labelCatalogue, loadoutMotorNames, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
 import { keptBatchMotorLabels, mountLoadoutText, namedBatchMounts, validBatchMounts } from './batchLoadout.js';
 import { delayPolicy, policyDelayOptions } from './motorDelayPolicy.js';
 import { defaultDelay, fetchMotorSpec, requireCurveBundle, type TcMotor } from './thrustcurve.js';
@@ -432,14 +432,15 @@ export function expandBatchCandidates(entries: readonly BatchCandidate[]): Batch
 
 export function batchCandidateLabel(entry: BatchCandidate, names: ReadonlyMap<string, string>,
   showImportedMaker = true, catalogue = labelCatalogue()): string {
-  if (entry.batchDelay === undefined) return names.get(entry.motorId)!;
+  const delay = entry.batchDelay ?? (delayPolicy(entry).kind === 'adjustable' ? provisionalDelay(entry) : undefined);
+  if (delay === undefined) return names.get(entry.motorId)!;
   const maker = showImportedMaker ? displayMotorManufacturer(entry) : entry.manufacturerAbbrev;
-  return `${maker} ${motorLabel(entry, entry.batchDelay, {}, catalogue)}`;
+  return `${maker} ${motorLabel(entry, delay, {}, catalogue)}`;
 }
 
-function batchFlownName(entry: Parameters<typeof flownMotorLabel>[0] & Pick<BatchCandidate, 'batchDelay'>,
-  delay: number, catalogue: MotorDbEntry[]): string | undefined {
-  return flownMotorLabel(entry, delay, catalogue)
+function batchFlownName(entry: Parameters<typeof configurationMotorLabel>[0] & Pick<BatchCandidate, 'batchDelay'>,
+  delay: number, catalogue: MotorDbEntry[], labelFor = configurationMotorLabel): string | undefined {
+  return labelFor(entry, delay, catalogue)
     ?? (entry.batchDelay !== undefined && entry.batchDelay === delay ? legacyMotorLabel(entry, delay, {}, catalogue) : undefined);
 }
 
@@ -1021,15 +1022,19 @@ async function runOwnedBatchSweep(
     run.refusedMountIds = [...refused];
   };
 
-  const advisoryMotorsFor = (assigned: readonly (readonly [string, MountMotor])[], delays: DelayResolution['mounts'],
+  const motorAdvisoriesFor = (assigned: readonly (readonly [string, MountMotor])[], delays: DelayResolution['mounts'],
     candidateEntries: ReadonlyMap<string, BatchCandidate>) => {
     const delayByMount = new Map(delays.map(record => [record.mountId, record.flownDelay]));
-    return assigned.map(([id, mm]) => {
-      const entry = candidateEntries.get(id) ?? motorLabelEntry(mm, catalogue);
+    const fitMotorNames = new Map<string, string>();
+    const advisoryMotors = assigned.map(([id, mm]) => {
+      const entry = candidateEntries.get(id) ?? mountedDelayEntry(mm, catalogue);
       const delay = delayByMount.get(id);
-      const label = batchFlownName(entry, delay === 'plugged' ? Infinity : delay ?? NaN, catalogue);
+      const flownDelay = delay === 'plugged' ? Infinity : delay ?? NaN;
+      fitMotorNames.set(id, batchFlownName(entry, flownDelay, catalogue, flownMotorLabel) ?? mm.label);
+      const label = batchFlownName(entry, flownDelay, catalogue);
       return [id, label === undefined ? mm : { ...mm, label }] as const;
     });
+    return { advisoryMotors, fitMotorNames };
   };
 
   // Read the completed flight's installed vector, not the requested assignments:
@@ -1048,8 +1053,9 @@ async function runOwnedBatchSweep(
       const candidate = actual !== undefined ? candidateEntries.get(id) : undefined;
       const spec = overrideFor(assignedMotors, id);
       const kept = candidate === undefined && actual !== undefined && spec !== undefined;
-      const loaded = kept ? motorLabelEntry({ spec, meta: {
-        ...overrideFor(input.assignedMountMotors, id)?.meta, label: '', motorId: overrideFor(assignedMotorIds, id),
+      const meta = overrideFor(input.assignedMountMotors, id)?.meta;
+      const loaded = kept ? mountedDelayEntry({ spec, meta: {
+        ...meta, label: '', motorId: overrideFor(assignedMotorIds, id) ?? meta?.motorId,
       } }, catalogue) : undefined;
       const entry = candidate ?? loaded;
       if (entry) {
@@ -1068,7 +1074,7 @@ async function runOwnedBatchSweep(
           ? { ignition: 'never' as const } : {}),
       };
     });
-    const motorNames = boundedLoadoutMotorNames(motors, catalogue);
+    const motorNames = recordedLoadoutMotorNames(motors, catalogue);
     if (!motorNames) return undefined;
     let index = 0;
     const labelled = records.map(m => ({ ...m, motor: m.motor === null ? null : noteText(motorNames[index++]!) }));
@@ -1109,18 +1115,19 @@ async function runOwnedBatchSweep(
       .filter(([id]) => liveMountIds.has(id) && !refused.has(id) && id !== replacedMountId && !legs.some((l) => l.mountId === id))
       .map(([id, spec]) => {
         const keptAutoDelay = overrideFor(input.assignedAutoDelays, id) === true && !unlitTarget(id, probeTree);
-        const label = motorLabel(motorLabelEntry({ spec,
-          meta: { ...overrideFor(input.assignedMountMotors, id)?.meta, label: '', motorId: overrideFor(assignedMotorIds, id) } }), spec.ejectionDelay,
-        { autoDelay: keptAutoDelay });
+        const meta = overrideFor(input.assignedMountMotors, id)?.meta;
+        const motorId = overrideFor(assignedMotorIds, id) ?? meta?.motorId;
+        const entry = mountedDelayEntry({ spec, meta: { ...meta, label: '', motorId } }, catalogue);
+        const label = motorLabel(entry, spec.ejectionDelay, { autoDelay: keptAutoDelay }, catalogue);
         return [id, {
           spec, label,
           meta: {
             // Legacy motors without either ID use manufacturer/designation,
             // exactly as Launch and the design-page delay evidence do.
-            ...overrideFor(input.assignedMountMotors, id)?.meta,
+            ...meta,
             label,
-            motorId: overrideFor(assignedMotorIds, id),
-            ...(overrideFor(assignedMotorIds, id)?.startsWith('ex:') ? { exMotorId: overrideFor(assignedMotorIds, id) } : {}),
+            motorId,
+            ...(motorId?.startsWith('ex:') ? { exMotorId: motorId } : {}),
             autoDelay: keptAutoDelay,
           },
           ignition: targetIgnition(id),
@@ -1284,7 +1291,7 @@ async function runOwnedBatchSweep(
         units,
         weatherSnapshot,
         advisoryLimits, advisoryTree: keyTree,
-        advisoryMotors: advisoryMotorsFor(f.assigned, f.delayResolution.mounts, candidateEntries),
+        ...motorAdvisoriesFor(f.assigned, f.delayResolution.mounts, candidateEntries),
         flightOverrides: configuration?.flightOverrides, batch: true,
         inactiveStagesFlown: configuration?.inactiveStagesFlown,
         flightConfig: batchMounts ? mountLoadoutText(batchMounts) : 'Batch loadout not recorded',
@@ -1494,7 +1501,7 @@ async function runOwnedBatchSweep(
           weatherSnapshot,
           advisoryTree: kbf && stageIdOfTarget !== '' && (exitM !== null || typedStageExitM !== null)
             ? applyStageNozzles(split.tree, { [stageIdOfTarget]: exitM }) : split.tree,
-          advisoryMotors: advisoryMotorsFor(f.assigned, f.delayResolution.mounts, candidateEntries),
+          ...motorAdvisoriesFor(f.assigned, f.delayResolution.mounts, candidateEntries),
           flightOverrides: configuration?.flightOverrides, batch: true,
           inactiveStagesFlown: configuration?.inactiveStagesFlown,
           flightConfig: batchMounts ? mountLoadoutText(batchMounts) : 'Batch loadout not recorded',
@@ -1539,11 +1546,12 @@ async function runOwnedBatchSweep(
         groups.forEach((ids, k) => {
           const entry = entries[k]!;
           for (const id of ids) {
-            const delay = delayByMount.get(id);
-            const purchased = batchFlownName(entry, delay === 'plugged' ? Infinity : delay ?? NaN, catalogue);
-            knownPolicy ||= purchased !== undefined;
-            const display = purchased === undefined ? names.get(batchCandidateKey(entry))! : `${displayMotorManufacturer(entry)} ${purchased}`;
-            const storedLabel = purchased === undefined ? storedNames.get(batchCandidateKey(entry))! : `${entry.manufacturerAbbrev} ${purchased}`;
+            const actual = delayByMount.get(id);
+            const delay = actual === 'plugged' ? Infinity : actual ?? NaN;
+            const motorName = batchFlownName(entry, delay, catalogue);
+            knownPolicy ||= motorName !== undefined;
+            const display = motorName === undefined ? names.get(batchCandidateKey(entry))! : `${displayMotorManufacturer(entry)} ${motorName}`;
+            const storedLabel = motorName === undefined ? storedNames.get(batchCandidateKey(entry))! : `${entry.manufacturerAbbrev} ${motorName}`;
             const key = JSON.stringify([batchCandidateKey(entry), storedLabel]);
             const count = mountMotorCount(split.tree, id);
             const prior = flownCounts.get(key);

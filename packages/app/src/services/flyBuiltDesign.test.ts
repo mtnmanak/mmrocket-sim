@@ -7,7 +7,8 @@ import type {
 } from '@online-openrocket/engine';
 import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import { configurationMotorLabel, flownMotorLabel } from './motorDb.js';
-import { boundedLoadoutMotorNames, labelCatalogue, motorLabelEntry } from './motorLabels.js';
+import { labelCatalogue, motorLabelEntry, recordedLoadoutMotorNames } from './motorLabels.js';
+import { validDelayResolution } from './autoDelaySolver.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { knownUnlitIgnition } from './ignitionEvent.js';
 import { hasIgnitionSourceStage,
@@ -34,7 +35,7 @@ import { INITIAL_UNITS } from '../prefs/units.js';
 import { runConfigurationHeading } from './runConfiguration.js';
 import { historyMotorLabel } from '../components/SimResults.js';
 import { flightMotorSummary } from '../components/FlyScreen.js';
-import { addRuns, loadRuns, runsToTable } from './simStore.js';
+import { addRuns, loadRuns, runsToCsv, runsToTable } from './simStore.js';
 
 /**
  * WHAT THE LAUNCH BUTTON HANDS THE KERNEL AND THE REPORT (2026-10-01).
@@ -182,6 +183,22 @@ const flyArg = () => vi.mocked(flyLaunch).mock.calls[0]![1];
 const runArg = () => vi.mocked(buildSimRun).mock.calls[0]![0];
 
 describe('flyBuiltDesign hands flyLaunch what onLaunch handed it', () => {
+  it('records the sold Apogee name when Auto resolves to 4 s', async () => {
+    const input = recorded();
+    const row = labelCatalogue().find(m => m.manufacturerAbbrev === 'Apogee' && m.designation === '1/2A2')!;
+    const label = '1/2A2 (auto delay)';
+    const motor = mm(label, { spec: { ...SPEC, designation: row.designation, ejectionDelay: 6 },
+      meta: { label, manufacturer: row.manufacturerAbbrev, motorId: row.motorId, autoDelay: true } });
+    input.motorCatalogue = [row];
+    input.derived.assigned = [['m-sus', motor]];
+    input.savedConfigs = [{ id: 'c1', name: null, isDefault: true, motors: { 'm-sus': motor } }];
+    vi.mocked(flyLaunch).mockResolvedValueOnce({ result: { summary: {}, events: [], series: {} } as unknown as FlightResult,
+      flownDelayS: 4, usedSupersonic: false, execMs: 1, delayResolution: testResolution(input.derived.assigned, [4]) });
+    await flyBuiltDesign(input);
+    expect(runArg().flightConfig).toBe('[2× 1/2A2-4]');
+    expect(runArg().motorDisplayName).toBe('1/2A2-4');
+  });
+
   it.each(['sold plugged', 'removed charge', 'unknown sale', 'fixed plugged', 'unlit'])(
     'r5 discloses ordinary Launch hypothetical charges only with resolved sold evidence: %s', async scenario => {
       const input = recorded({ activeConfigId: null });
@@ -219,6 +236,46 @@ describe('flyBuiltDesign hands flyLaunch what onLaunch handed it', () => {
     expect(runArg().batchMounts?.find(m => m.mountId === 'core')).toMatchObject({ role: 'candidate' });
     expect(runArg().batchMounts?.find(m => m.mountId === 'core')).not.toHaveProperty('ignition');
   });
+
+  it.each([
+    ['AeroTech', 'F25W', 7, 'F25W (Custom simulation, 7 s)', false],
+    ['Apogee', '1/2A2', 4, '1/2A2-4', true],
+  ] as const)('uses the flown %s %s setting for the other Launch motor and its branch',
+    async (maker, designation, delay, label, autoDelay) => {
+      const input = recorded();
+      input.built.info.warningTexts = [];
+      const row = labelCatalogue().find(m => m.manufacturerAbbrev === maker && m.designation === designation)!;
+      const savedLabel = autoDelay ? `${designation} (auto delay)` : designation;
+      const booster = mm(savedLabel, { spec: { ...SPEC, designation, ejectionDelay: delay },
+        meta: { label: savedLabel, manufacturer: maker, motorId: row.motorId, autoDelay } });
+      const core = input.derived.assigned[0]!;
+      const assigned: [string, MountMotor][] = [core, ['m-boo', booster]];
+      input.derived.assigned = assigned;
+      input.motorCatalogue = [...input.motorCatalogue!, row];
+      const series = { time: [], altitude: [], velocity: [], acceleration: [], mass: [], thrust: [], drag: [],
+        mach: [], stability: [], cpLocation: [], cgLocation: [], aoa: [] };
+      const events = [{ type: 'IGNITION', time: 0, motorMountId: 'm-sus' }];
+      const result: FlightResult = {
+        summary: { maxMachNumber: 0.2, maxAltitude: 100, maxVelocity: 60, maxAcceleration: 20, timeToApogee: 4,
+          flightTime: 10, groundHitVelocity: 10, launchRodVelocity: 15, deploymentVelocity: null, optimumDelay: null },
+        events, series, branches: [
+          { name: 'Sustainer', events, series },
+          { name: 'Booster', events: [{ type: 'IGNITION', time: 0, motorMountId: 'm-boo' },
+            { type: 'STAGE_SEPARATION', time: 2, sourceId: 'boo' }], series },
+        ],
+      };
+      vi.mocked(buildSimRun).mockImplementationOnce(realBuildSimRun);
+      vi.mocked(flyLaunch).mockResolvedValueOnce({ result, flownDelayS: core[1].spec.ejectionDelay,
+        usedSupersonic: false, execMs: 1, delayResolution: testResolution(assigned, [core[1].spec.ejectionDelay, delay]) });
+      const { run } = await flyBuiltDesign(input);
+      expect(run.boosterMotors).toEqual([label]);
+      expect(runArg().stageMotorInfo?.Booster?.label).toBe(label);
+      expect(run.branches?.[0]).toMatchObject({ stageId: 'boo', motorLabel: label });
+      const table = runsToTable([run]);
+      expect(table.rows[0]![table.headers.indexOf('Other motors')]).toBe(label);
+      const [headers, values] = runsToCsv([run]).split(/\r?\n/).map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
+      expect(values![headers!.indexOf('Other motors')]).toBe(label.includes(',') ? `"${label}"` : label);
+    });
   it('W2-WARN passes frozen limits only to reporting, never to flight options', async () => {
     const input = recorded({});
     input.advisoryLimits = { maxMach: 0.5 };
@@ -346,6 +403,7 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       advisoryLimits: input.advisoryLimits,
       advisoryTree: tree,
       advisoryMotors: installedMounts(assigned, refusedMountIdsOf(built.motorFailures)),
+      fitMotorNames: new Map([['m-sus', 'H128-10'], ['m-boo', 'J350-14']]),
       motorCatalogue: input.motorCatalogue,
       result: flight.result,
       delayResolution: flight.delayResolution, primaryMountId,
@@ -551,7 +609,7 @@ async function referenceLaunch(x: {
   const leadId = firing.some(([id]) => id === primaryMountId) ? primaryMountId : firing[0]?.[0] ?? primaryMountId;
   const primary = installed.find(([id]) => id === leadId)![1];
   const leadDelay = delayResolution.mounts.find(m => m.mountId === leadId)!.flownDelay;
-  const labels = boundedLoadoutMotorNames(installed.map(([id, mm]) => {
+  const labels = recordedLoadoutMotorNames(installed.map(([id, mm]) => {
     const delay = delayResolution.mounts.find(record => record.mountId === id)?.flownDelay;
     return { ...motorLabelEntry(mm), flownDelay: delay === 'plugged' ? Infinity : delay ?? NaN };
   }));
@@ -565,14 +623,15 @@ async function referenceLaunch(x: {
     const label = flownMotorLabel(motorLabelEntry(mm), delay === 'plugged' ? Infinity : delay ?? NaN);
     return [id, label === undefined ? mm : { ...mm, label }] as const;
   };
-  const flownFiring = firing.map(named);
-  // DLY-r8: the unnamed configuration's label keeps a fixed motor's unsold setting.
+  // DLY-r9/r10 use the setting in the report labels, with hardware fit evidence
+  // retaining the purchase or original loaded name.
   const configNamed = ([id, mm]: readonly [string, MountMotor]) => {
     const delay = delayResolution.mounts.find(record => record.mountId === id)?.flownDelay;
     const flown = delay === 'plugged' ? Infinity : delay ?? NaN;
     const label = configurationMotorLabel(motorLabelEntry(mm), flown);
     return [id, label === undefined ? mm : { ...mm, label }] as const;
   };
+  const flownFiring = firing.map(configNamed);
   const branchMotors = stageMotorInfo(tree, flownFiring, stageList);
   const activeConfig = activeConfigId === null ? undefined
     : savedConfigs.find((c) => c.id === activeConfigId);
@@ -581,7 +640,8 @@ async function referenceLaunch(x: {
     weatherSnapshot: null,
     advisoryLimits: undefined,
     advisoryTree: tree,
-    advisoryMotors: installed.map(named),
+    advisoryMotors: installed.map(configNamed),
+    fitMotorNames: new Map(installed.map(named).map(([id, mm]) => [id, mm.label])),
     motorCatalogue: labelCatalogue(),
     result: res,
     delayResolution, primaryMountId: leadId, batchMounts, completeMotorCount: true,
@@ -589,7 +649,7 @@ async function referenceLaunch(x: {
     mountPaths: new Map([...motorMountPaths(tree)].map(([id, mountPath]) => [id, { mountPath }])),
     ...(firing.length === 0 ? { launchAllUnlit: true } : {}),
     info: built.info,
-    motorDisplayName: flownMotorLabel(motorLabelEntry(primary), leadDelay === 'plugged' ? Infinity : leadDelay),
+    motorDisplayName: configurationMotorLabel(motorLabelEntry(primary), leadDelay === 'plugged' ? Infinity : leadDelay),
     motor: { ...primary.spec, ejectionDelay: leadDelay === 'plugged' ? Infinity : leadDelay },
     meta: {
       ...primary.meta,
@@ -605,7 +665,7 @@ async function referenceLaunch(x: {
     aeroModel: aeroModelFor(aeroMode, usedSupersonic),
     rogersKbf: rogersKbfFor(effectiveKbf, usedSupersonic),
     flightConfig: activeConfig ? savedConfigLabel({ ...activeConfig, motors: Object.fromEntries(firing.map(configNamed)),
-      unmatched: undefined, unmatchedRefs: undefined }, tree) : assigned.length ? 'working settings' : 'none',
+      unmatched: undefined, unmatchedRefs: undefined }, tree, mm => mm.label) : assigned.length ? 'working settings' : 'none',
     ...(activeConfigId !== null ? { flightConfigId: activeConfigId } : {}),
     // RES-1 changes report metadata only; the flight oracle stays unchanged.
     flightOverrides: x.flightOverrides,
@@ -704,7 +764,7 @@ const fixture = (name: string): ArrayBuffer => {
 describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number', () => {
   // DLY-r8: at a delay it is not sold with, the unnamed configuration's label keeps the Custom qualifier.
   it.each([[6, 'F25-6W', 'F25-6W'], [7, 'F25W', 'F25W (Custom simulation, 7 s)'],
-    [Infinity, 'F25W', 'F25W (Custom simulation, plugged)']] as const)('freezes the purchase name in a %s second Launch', async (delay, displayName, configLabel) => {
+    [Infinity, 'F25W', 'F25W (Custom simulation, plugged)']] as const)('freezes the displayed setting in a %s second Launch', async (delay, purchaseName, displayName) => {
     const tree = defaultTree();
     const mount = motorMounts(tree)[0]!;
     mount['maxMotorLength'] = 0.05;
@@ -716,17 +776,39 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     const { out } = await bothWays(blank(tree, motors, { savedConfigs: [config], activeConfigId: config.id }), CLASSIC);
     expect(out.run).toMatchObject({
       motor: 'F25W', motorDesignation: 'F25W', motorDisplayName: displayName, delayS: delay,
-      flightConfig: `[${configLabel}]`,
+      flightConfig: `[${displayName}]`,
       batchMounts: [expect.objectContaining({ motor: displayName })],
     });
     expect(historyMotorLabel(out.run)).toBe(`AeroTech ${displayName}`);
-    const expectedSummary = delay === 6 ? 'AeroTech F25-6W' : delay === 7 ? 'AeroTech F25W (7 s)' : 'AeroTech F25W (plugged)';
-    expect(flightMotorSummary(out.run)).toBe(expectedSummary);
+    expect(flightMotorSummary(out.run)).toBe(`AeroTech ${displayName}`);
+    const [headers, values] = runsToCsv([out.run]).split(/\r?\n/).map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
+    expect(values![headers!.indexOf('Designation')]).toBe(displayName.includes(',') ? `"${displayName}"` : displayName);
     expect(out.run.simWarnings).toContainEqual(expect.objectContaining({
-      key: 'MOTOR_TOO_LONG', message: expect.stringContaining(displayName),
+      key: 'MOTOR_TOO_LONG', sources: [expect.anything(), { name: purchaseName }],
     }));
     expect(formatRunLabel(out.run)).toContain(`${displayName} (AeroTech)`);
-    expect(formatFlightChartLabel(out.run)).toContain(`${displayName} (AeroTech) · ${Number.isFinite(delay) ? `${delay} s delay` : 'Plugged'}`);
+    expect(formatFlightChartLabel(out.run)).toBe(`${tree.name ?? 'Rocket'} · ${displayName} (AeroTech)`);
+  });
+
+  it.each([
+    ['Apogee', '1/2A2', 0, '1/2A2-0', '1/2A2 (Custom simulation, 0 s)', true],
+    ['Apogee', '1/2A2', Infinity, '1/2A2-P', '1/2A2 (Custom simulation, plugged)', true],
+    ['Apogee', '1/2A2', 4, '1/2A2-4', '1/2A2-4', false],
+    ['AeroTech', 'H128W', 6, 'H128W-6', 'H128W', false],
+    ['AeroTech', 'H128W', 3, 'H128W — Custom (simulation), 3 s', 'H128W — Custom (simulation), 3 s', true],
+    ['AeroTech', 'H128W', Infinity, 'H128W-P', 'H128W (Custom simulation, plugged)', true],
+  ] as const)('DLY-r10 records the unnamed configuration for %s %s at %s', async (maker, designation, delay, storedLabel, configLabel, custom) => {
+    const tree = defaultTree();
+    const id = motorMounts(tree)[0]!.id!;
+    const entry = labelCatalogue().find(m => m.manufacturerAbbrev === maker && m.designation === designation)!;
+    const motor = mm(storedLabel, { spec: { ...SPEC, designation, ejectionDelay: delay },
+      meta: { label: storedLabel, manufacturer: maker, motorId: entry.motorId } });
+    const motors = { [id]: motor };
+    const config: SavedConfig = { id: 'fixture-config', name: null, isDefault: true, motors };
+    const { out } = await bothWays(blank(tree, motors, { savedConfigs: [config], activeConfigId: config.id }), CLASSIC);
+    expect(out.run.flightConfig).toBe(`[${configLabel}]`);
+    expect(out.run.delayResolution?.mounts[0]?.customDelay).toBe(custom ? true : undefined);
+    expect(validDelayResolution(out.run.delayResolution)).toBe(true);
   });
 
   it('a weighed pad mass: the hardware flies, and the set key carries it', async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MotorSpec } from '@online-openrocket/engine';
 import { savedConfigLabel, type MountMotor, type SavedConfig } from './design.js';
+import { MOTOR_DB } from '../services/motorDb.js';
 
 /**
  * The configuration label the Flight configurations panel and the run's
@@ -45,6 +46,14 @@ describe('savedConfigLabel', () => {
 
   it('a nameless one reads as its motor set, never as its id', () => {
     expect(savedConfigLabel(config({ motors: { a: mm('H128-10'), b: mm('F39-6') } }))).toBe('[H128-10, F39-6]');
+  });
+
+  it('uses the same bare adjustable model in the picker as in a flown configuration', () => {
+    const row = MOTOR_DB.find(m => m.designation === 'H128W' && m.manufacturerAbbrev === 'AeroTech')!;
+    const motor = mm('H128W-6');
+    motor.spec = { ...motor.spec, designation: row.designation, ejectionDelay: 6 };
+    motor.meta = { ...motor.meta, motorId: row.motorId, manufacturer: row.manufacturerAbbrev };
+    expect(savedConfigLabel(config({ motors: { a: motor } }))).toBe('[H128W]');
   });
 
   it('names the motors the import could not match too, or an unmatched-only set reads "No motors"', () => {

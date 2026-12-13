@@ -72,13 +72,13 @@ function exIdentity(mm: MountMotor, exLibrary: ExLibrary): Pick<OrkExportMotor, 
 
 /** The exact delay and Auto mode exported for this mount. */
 export function orkMotorDelay(mm: MountMotor, flownS: number | undefined, context?: MountDelayContext) {
-  const { autoSelected, auto, delay } = mountedDelaySelection(mm, context);
-  const flown = auto ? flownS : undefined;
+  const { autoSelected, auto, legacyAuto, delay } = mountedDelaySelection(mm, context);
+  const flown = auto || legacyAuto ? flownS : undefined;
   // Until eligible Auto has flown, write a sold-plugged motor without a charge.
   const listed = mm.meta?.availableDelays;
   const provisional = auto && listed?.length && listed.every(d => !Number.isFinite(d)) ? Infinity : delay;
   // Keep the user's Auto selection if this mount can be enabled again.
-  return { delay: flown ?? provisional, auto: autoSelected, fromFlight: flown !== undefined };
+  return { delay: flown ?? provisional, auto: autoSelected || flown !== undefined, fromFlight: flown !== undefined };
 }
 
 /**

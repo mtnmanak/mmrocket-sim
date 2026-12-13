@@ -89,13 +89,14 @@ import * as motorDb from './motorDb.js';
 import { diffCatalogue } from './catalogueOverlay.js';
 import type { NozzleEntry } from './nozzleDb.js';
 import { delayOptions, fetchMotorSpec } from './thrustcurve.js';
-import { changedSinceRun, commentLevelsAlign, commentsOf, motorDataKeyOf, motorSetKeyOf, recommendDelay, runMatchesDesign, storedSimCost } from './simReport.js';
+import { changedSinceRun, commentLevelsAlign, commentsOf, formatFlightChartLabel, motorDataKeyOf, motorSetKeyOf, recommendDelay, runMatchesDesign, storedSimCost } from './simReport.js';
 import * as simReport from './simReport.js';
 import { assignedMotorsOf, deriveLaunchInputs, designBuildInputOf, hardwareDeltaKgOf, physicsKeyOf, provenanceKeyOf, type DesignState } from './designDerivation.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
 import { flownSpec, LEGACY_PAD_MASS_KEY, motorIdentity } from './hardwareMass.js';
 import { padMassSetKey } from './configSync.js';
 import { historyMotorLabel } from '../components/SimResults.js';
+import { flightMotorSummary } from '../components/FlyScreen.js';
 import { batchMountDisclosure } from './batchMountDisclosure.js';
 import { batchRingSplits } from './batchRing.js';
 import { batchMyCandidates } from './batchMyMotors.js';
@@ -942,9 +943,10 @@ it.each([['M1780NT', 'M1780NT-PS'], ['K1499N', 'K1499N-PS']])(
     }), { fetchSpec: fetchFrom({ [candidate.motorId]: spec }), nozzleFor: nozzles({}) });
     expect(out.rows[0]?.error).toBeUndefined();
     const run = out.rows[0]!.run!;
-    expect(run.batchMounts?.map(m => m.motor)).toEqual([purchaseName, designation]);
-    expect(runConfigurationLabel(run)).toBe(`Batch \u00b7 ${purchaseName} in Motor mount 1; ${designation} in Motor mount 2`);
-    expect(exportedMountCells(run)).toEqual(['Motor mount 1', `${designation} in Motor mount 2`]);
+    const keptName = `${designation} (Custom simulation, 5 s)`;
+    expect(run.batchMounts?.map(m => m.motor)).toEqual([purchaseName, keptName]);
+    expect(runConfigurationLabel(run)).toBe(`Batch \u00b7 ${purchaseName} in Motor mount 1; ${keptName} in Motor mount 2`);
+    expect(exportedMountCells(run)).toEqual(['Motor mount 1', `${keptName} in Motor mount 2`]);
   }, 60_000);
 
 it('Round 7 preserves typographic quotes in frozen records and both export columns', async () => {
@@ -1188,13 +1190,50 @@ it('bundle metadata freezes scalar weather before single and mixed batch flights
   }
 }, 30_000);
 
+it('N003 Batch and Launch name the same kept custom setting in the recovery caution', async () => {
+  const motor = labelMotor('F25W', 'AeroTech');
+  const tree = rocket({ sideMount: true, deployEvent: 'ejection' });
+  findNode(tree, 'side')!['maxMotorLength'] = 0.06;
+  const mountMotor = (delay: number): MountMotor => ({
+    spec: { ...curve(motor.designation), ejectionDelay: delay },
+    label: motor.designation,
+    meta: { label: motor.designation, motorId: motor.motorId, manufacturer: motor.manufacturerAbbrev },
+    ignition: { event: 'automatic', delay: 0 },
+  });
+  const side = mountMotor(0);
+  const { rows } = await sweep(input(tree, {
+    candidates: [{ ...motor, batchDelay: 6 }], autoDelay: false, model: 'eb',
+    mounts: [MOUNT, { ...MOUNT, id: 'side', label: 'Side' }], assignedMountMotors: { side },
+    assignedMotors: { side: side.spec }, assignedMotorIds: { side: motor.motorId },
+  }), { fetchSpec: fetchFrom({ [motor.motorId]: side.spec }), nozzleFor: nozzles({}) });
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.error).toBeUndefined();
+  const batch = rows[0]!.run!;
+  const { run: launch } = await simulateDesign(designState(tree, { mount: mountMotor(6), side }), {
+    aero: { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false }, publishedExit: () => null, yieldToUi: noYield,
+  });
+  const cautions = (run: typeof batch) => commentsOf(run).filter(note => note.text.includes('zero-second'))
+    .map(note => ({ ...note, text: note.text.slice(`${run.flightConfig} — `.length) }));
+  expect(cautions(launch)).toEqual([{ level: 'caution', text: expect.stringContaining(
+    'F25W (Custom simulation, 0 s): Configuration caution: This motor\'s zero-second delay',
+  ) }]);
+  expect(cautions(batch)).toEqual(cautions(launch));
+  for (const run of [batch, launch]) {
+    expect(run.simWarnings).toContainEqual(expect.objectContaining({
+      key: 'MOTOR_TOO_LONG', sources: [expect.anything(), { name: 'F25W' }],
+    }));
+  }
+}, 30_000);
+
 it('N003 mixed zero-delay rows keep the recovery caution for both temporary group mounts', async () => {
   const tree = clusterRocket('4-ring', 'ejection');
   const split = splitClusterTree(tree, 'mount')!;
+  const custom = { ...labelMotor('F25W', 'AeroTech'), batchDelay: 0 };
   const { rows } = await sweep(input(tree, { autoDelay: false, splits: [split],
-    candidates: [entry('a', 'Acme', 'E20', '0'), entry('b', 'Acme', 'E22', '0')], units: IMPERIAL_UNITS,
+    candidates: [custom, entry('b', 'Acme', 'E22', '0')], units: IMPERIAL_UNITS,
     advisoryLimits: { maxAirspeedMs: uiToSi('velocity', 'ft/s', 1) },
-  }), { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles({ a: 0.005, b: 0.006 }) });
+  }), { fetchSpec: fetchFrom({ [custom.motorId]: curve(custom.designation), b: curve('E22') }),
+    nozzleFor: nozzles({ [custom.motorId]: 0.005, b: 0.006 }) });
   expect(rows).toHaveLength(3);
   for (const row of rows) {
     expect(row.error).toBeUndefined();
@@ -1204,8 +1243,8 @@ it('N003 mixed zero-delay rows keep the recovery caution for both temporary grou
     expect(notes.every(c => c.level === 'caution' && c.text.includes('Main'))).toBe(true);
     if (row.combo) {
       expect(row.run!.delayResolution!.mounts.every(m => m.mountName.includes('Mount') || m.mountName.includes('mount'))).toBe(true);
-      expect(notes.some(c => c.text.includes('E20'))).toBe(true);
-      expect(notes.some(c => c.text.includes('E22'))).toBe(true);
+      expect(notes.some(c => c.text.includes(' — F25W (Custom simulation, 0 s): Configuration caution:'))).toBe(true);
+      expect(notes.some(c => c.text.includes(' — E22'))).toBe(true);
     }
   }
 }, 30_000);
@@ -1687,6 +1726,76 @@ it('uses the legacy delay-suffixed names for each spelling-unverified single-use
     ['SCR SCR-C6-3', 'SCR-C6-3', 'SCR-C6-3', 3],
     ['SCR SCR-C6-5', 'SCR-C6-5', 'SCR-C6-5', 5],
   ]);
+}, 60_000);
+
+it('DLY-r9 distinguishes custom candidates in the completed Batch row, loadout and CSV', async () => {
+  const motor = { ...entry('custom-f25', 'AeroTech', 'F25W', '4,6,7,9'), type: 'SU', delayAdjustable: false };
+  const { rows } = await sweep(input(rocket(), {
+    candidates: [7, 8, 9].map(batchDelay => ({ ...motor, batchDelay })), autoDelay: false,
+  }), { fetchSpec: fetchFrom({ [motor.motorId]: curve(motor.designation) }), nozzleFor: nozzles({}) });
+  expect(new Set(rows.map(row => row.key)).size).toBe(3);
+  const names = ['F25W (Custom simulation, 7 s)', 'F25W (Custom simulation, 8 s)', 'F25-9W'];
+  expect(rows.map(row => row.label)).toEqual(names.map(name => `AeroTech ${name}`));
+  const runs = rows.map(row => row.run!);
+  expect(runs.map(run => run.batchMounts?.[0]?.motor)).toEqual(names);
+  for (const [i, name] of names.entries()) {
+    expect(runConfigurationLabel(runs[i]!)).toContain(`${name} in `);
+    expect(formatFlightChartLabel(runs[i]!)).toContain(name);
+    expect(flightMotorSummary(runs[i]!)).toBe(`AeroTech ${name}`);
+  }
+  const csv = runsToCsv(runs, INITIAL_UNITS);
+  const [headers, ...values] = csv.split(/\r?\n/).map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
+  expect(values.map(row => row[headers!.indexOf('Designation')])).toEqual([
+    '"F25W (Custom simulation, 7 s)"', '"F25W (Custom simulation, 8 s)"', 'F25-9W',
+  ]);
+}, 60_000);
+
+it('records an unsold H128W plug consistently in a single Batch run', async () => {
+  const motor = { ...entry('custom-h128w', 'AeroTech', 'H128W', '4,6,8,10'), batchDelay: Infinity };
+  const { rows } = await sweep(input(rocket(), { candidates: [motor], autoDelay: false }),
+    { fetchSpec: fetchFrom({ [motor.motorId]: curve(motor.designation) }), nozzleFor: nozzles({}) });
+  const row = rows[0]!;
+  const name = 'H128W (Custom simulation, plugged)';
+  expect(row.label).toBe(`AeroTech ${name}`);
+  expect(row.run?.motorDisplayName).toBe(name);
+  expect(row.run?.batchMounts?.[0]?.motor).toBe(name);
+  expect(row.run?.delayResolution?.mounts[0]).toMatchObject({ flownDelay: 'plugged', customDelay: true });
+  expect(flightMotorSummary(row.run!)).toBe(`AeroTech ${name}`);
+}, 60_000);
+
+it('distinguishes custom settings in the mixed-row headline and frozen loadout', async () => {
+  const tree = clusterRocket('4-ring', 'apogee');
+  const motor = { ...entry('mixed-custom-f25', 'AeroTech', 'F25W', '4,6,9'), type: 'SU' };
+  const { rows } = await sweep(input(tree, {
+    candidates: [7, 8].map(batchDelay => ({ ...motor, batchDelay })),
+    splits: [splitClusterTree(tree, 'mount')!], autoDelay: false, includeSingles: false,
+  }), { fetchSpec: fetchFrom({ [motor.motorId]: curve(motor.designation) }), nozzleFor: nozzles({}) });
+  expect(rows).toHaveLength(1);
+  const row = rows[0]!;
+  expect(row.error).toBeUndefined();
+  const headline = '2× AeroTech F25W (Custom simulation, 7 s) + 2× AeroTech F25W (Custom simulation, 8 s)';
+  expect(row.label).toBe(headline);
+  expect(row.run?.motorDisplayName).toBe(headline);
+  expect(row.run?.batchMounts?.map(m => m.motor)).toEqual([
+    'F25W (Custom simulation, 7 s)', 'F25W (Custom simulation, 8 s)',
+  ]);
+}, 60_000);
+
+it('groups sold Apogee settings across Batch candidate and kept mounts', async () => {
+  const motor = { ...entry('sold-apogee', 'Apogee', '1/2A2', '2,4,6'), type: 'SU' };
+  const tree = rocket({ sideMount: true });
+  const keptSpec = { ...curve(motor.designation), ejectionDelay: 4 };
+  const { rows } = await sweep(input(tree, {
+    candidates: [2, 4, 6].map(batchDelay => ({ ...motor, batchDelay })), autoDelay: false,
+    mounts: [MOUNT, { ...MOUNT, id: 'side', label: 'Side' }],
+    assignedMotors: { side: keptSpec },
+    assignedMountMotors: { side: { spec: keptSpec, label: '1/2A2-4',
+      meta: { label: '1/2A2-4', motorId: motor.motorId, manufacturer: motor.manufacturerAbbrev, delayPolicyMotor: motor },
+      ignition: { event: 'automatic', delay: 0 } } },
+  }), { fetchSpec: fetchFrom({ [motor.motorId]: curve(motor.designation) }), nozzleFor: nozzles({}) });
+  expect(rows.map(r => r.run?.batchMounts?.map(m => m.motor)))
+    .toEqual([['1/2A2-2', '1/2A2-4'], ['1/2A2-4', '1/2A2-4'], ['1/2A2-6', '1/2A2-4']]);
+  expect(rows[1]?.run?.flightConfig).toMatch(/^1\/2A2-4 in [^;]+, [^;]+$/);
 }, 60_000);
 
 it.each([false, true])('flies narrow My motors or all legacy F25 variants (legacy=%s)', async legacy => {

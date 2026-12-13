@@ -2,7 +2,7 @@ import { INITIAL_UNITS, noticeEqual, noticeQuantity, type UnitSelection } from '
 import { usableMotorMasses } from './motorMass.js';
 import type { TcMotor } from './thrustcurve.js';
 import { AEROTECH_G80T_DELAY, AEROTECH_MATRIX_LOADABLES, AEROTECH_PURCHASE_NAME_MODELS, VERIFIED_FIXED_DELAY_SUFFIXES } from '../../scripts/aerotech-delay-policy.mjs';
-import { delayConstraint, delayPolicy, documentedDmsModel, fixedPluggedOnly, isCombinedG80T, isCustomAdjustableDelay, isSoldDelay, policyDelayOptions, type DelayPolicy, type DelayPolicyMotor } from './motorDelayPolicy.js';
+import { delayConstraint, delayPolicy, documentedDmsModel, fixedPluggedOnly, isCombinedG80T, isCustomMotorDelay, isSoldDelay, policyDelayOptions, type DelayPolicy, type DelayPolicyMotor } from './motorDelayPolicy.js';
 import type { CatalogueSnapshotRef } from './catalogueClient.js';
 import { lookupTable } from './xmlUtil.js';
 import { IMPULSE_PREFIX, looseDesignation as loose, prefixWithoutSplit } from './designationText.js';
@@ -372,23 +372,36 @@ export function purchaseDelay(entry: MotorDbEntry, designation: string, catalogu
   return aeroTechPurchaseAliases(catalogue, designation)?.get(entry);
 }
 
-/** Loaded labels also display the selected setting when it is separate from the purchase name. */
+/** A known setting outside the motor's policy. */
+function customSimulationMotorLabel(entry: DelayPolicyMotor, delay: number, policy: DelayPolicy,
+  catalogue: readonly MotorDbEntry[]): string | undefined {
+  if (!isCustomMotorDelay(policy, policy.kind === 'adjustable' ? delayConstraint(entry) : undefined, delay)) return undefined;
+  // A plugged-only designation like Quest's D5-P identifies a different row from D5.
+  const pluggedSuffix = fixedPluggedOnly(policy) && /-P$/i.test(entry.designation) ? '-P' : '';
+  const model = flownMotorLabel(entry, delay, catalogue) ?? legacyLabelBase(entry, catalogue) + pluggedSuffix;
+  if (policy.kind === 'fixed' || delay === Infinity) {
+    return `${model} (Custom simulation, ${delay === Infinity ? 'plugged' : `${delay} s`})`;
+  }
+  return `${model} — Custom (simulation), ${delay} s`;
+}
+
+/** A mounted motor's name while its selected delay may still be awaiting Auto resolution. */
 export function motorLabel(
   entry: DelayPolicyMotor,
   delay: number,
   { autoDelay = false, legacyRktDefaults = false }: { autoDelay?: boolean; legacyRktDefaults?: boolean } = {},
   catalogue: readonly MotorDbEntry[] = getCatalogue(),
 ): string {
+  if (!legacyRktDefaults && !autoDelay && (Number.isFinite(delay) || delay === Infinity)) {
+    const label = configurationMotorLabel(entry, delay, catalogue);
+    if (label !== undefined) return label;
+  }
   const policy = delayPolicy(entry, legacyRktDefaults);
   const legacyPluggedAuto = autoDelay && fixedPluggedOnly(policy);
   if (legacyPluggedAuto) return flownMotorLabel(entry, Infinity, catalogue, legacyRktDefaults) ?? legacyMotorLabel(entry, Infinity, {}, catalogue);
   const name = flownMotorLabel(entry, autoDelay ? NaN : delay, catalogue, legacyRktDefaults);
-  if (!legacyRktDefaults && !autoDelay && policy.kind === 'adjustable' && isCustomAdjustableDelay(delayConstraint(entry), delay)) {
-    return `${name ?? legacyLabelBase(entry, catalogue)} — Custom (simulation), ${delay} s`;
-  }
   if (name === undefined) return legacyMotorLabel(entry, delay, { autoDelay }, catalogue);
   if (autoDelay) return `${name} (auto delay)`;
-  if (!legacyRktDefaults && Number.isFinite(delay) && isCombinedG80T(entry)) return name;
   const fixed = policy.kind === 'fixed';
   if (fixed && isSoldDelay(policy, delay)) return name;
   const setting = Number.isFinite(delay) ? `${delay} s` : delay === Infinity ? 'plugged' : 'unknown delay';
@@ -403,12 +416,13 @@ export function motorLabel(
  */
 export function configurationMotorLabel(entry: DelayPolicyMotor, delay: number,
   catalogue: readonly MotorDbEntry[] = getCatalogue()): string | undefined {
-  const name = flownMotorLabel(entry, delay, catalogue);
-  if (Number.isNaN(delay)) return name;
-  // A custom adjustable setting is qualified even when the motor has no verified purchase name (RMS reloads).
-  if (isCustomAdjustableDelay(delayConstraint(entry), delay)) return motorLabel(entry, delay, {}, catalogue);
-  if (name === undefined) return undefined;
-  return delayPolicy(entry).kind === 'fixed' ? motorLabel(entry, delay, {}, catalogue) : name;
+  if (!Number.isFinite(delay) && delay !== Infinity) return flownMotorLabel(entry, delay, catalogue);
+  const policy = delayPolicy(entry);
+  const name = customSimulationMotorLabel(entry, delay, policy, catalogue) ?? flownMotorLabel(entry, delay, catalogue);
+  if (name !== undefined) return name;
+  if (policy.kind === 'fixed' && isSoldDelay(policy, delay)) return legacyMotorLabel(entry, delay, {}, catalogue);
+  if (policy.kind === 'adjustable') return legacyLabelBase(entry, catalogue);
+  return undefined;
 }
 
 /**

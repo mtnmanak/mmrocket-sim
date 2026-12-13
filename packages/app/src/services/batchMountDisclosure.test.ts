@@ -74,8 +74,26 @@ it('names the fixed version already loaded on a retained mount', () => {
   expect(result.text).toContain('kept keeps F25-6W');
 });
 
+it.each([
+  ['Apogee', '1/2A2', [2, 6], ['1/2A2-2', '1/2A2-6']],
+  ['Klima', 'C6', [5, Infinity], ['C6-5', 'C6-P']],
+  ['AeroTech', 'F25W', [7, 8], ['F25W (Custom simulation, 7 s)', 'F25W (Custom simulation, 8 s)']],
+  ['AeroTech', 'H128W', [6, Infinity], ['H128W', 'H128W (Custom simulation, plugged)']],
+] as const)('discloses distinct kept %s %s settings in the next sweep', (maker, designation, delays, names) => {
+  const mounts = ['a', 'b', 'c'].map(option);
+  const tree: RocketTree = { components: mounts.map(m => ({ type: 'innertube', id: m.id, name: m.id, motorMount: true })) };
+  const row = motorDb.MOTOR_DB.find(m => m.manufacturerAbbrev === maker && m.designation === designation)!;
+  const kept = (delay: number) => {
+    const motor = testMotor(false, delay);
+    return { ...motor, spec: { ...motor.spec, designation }, meta: { ...motor.meta, manufacturer: maker, motorId: row.motorId } };
+  };
+  const b = kept(delays[0]), c = kept(delays[1]);
+  const preview = batchMountDisclosure(tree, mounts, mounts[0]!, { b: b.spec, c: c.spec }, { b, c }, {}, {});
+  expect(preview.text).toContain(`b keeps ${names[0]} and c keeps ${names[1]} for every flight.`);
+});
+
 it('Round 5 picker retains impulse prefixes for synthetic kept catalogue reloads', () => {
-  const reloads = ['229H255-14A', '315H255-14A'].map(d => labelMotor(d, 'Cesaroni'));
+  const reloads = ['229H255-14A', '315H255-14A'].map(d => ({ ...labelMotor(d, 'Cesaroni'), type: 'reload' as const }));
   const spy = vi.spyOn(motorDb, 'getCatalogue').mockReturnValue(reloads);
   try {
     const mounts = ['a', 'b', 'c'].map(option);
@@ -121,7 +139,7 @@ it('W1B r3 discloses omissions and replacements beside a long imported motor nam
 });
 it.each([
   ['reload', 'Estes C6', 'Klima C6'],
-  ['SU', 'C6-5', 'C6'],
+  ['SU', 'Estes C6-5', 'Klima C6-5'],
 ])('Round 4 keeps different makers with the same designation separate in the picker (%s)', (type, estesName, klimaName) => {
   const mounts = ['a', 'b', 'c'].map(option);
   const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: mounts.map((m, i) => ({

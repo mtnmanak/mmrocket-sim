@@ -5,7 +5,7 @@ import type { MountMotor } from '../model/design.js';
 import { motorIdentity } from './hardwareMass.js';
 import { knownUnlitIgnition } from './ignitionEvent.js';
 import { hasIgnitionSourceStage } from '../tree/treeModel.js';
-import { delayConstraint, delayPolicy, fixedPluggedOnly, isCustomAdjustableDelay, isSoldDelay, recommendedMotorDelay, type DelayConstraint, type DelayPolicyMotor } from './motorDelayPolicy.js';
+import { delayConstraint, delayOptions, delayPolicy, fixedPluggedOnly, isCustomMotorDelay, recommendedMotorDelay, type DelayConstraint, type DelayPolicyMotor } from './motorDelayPolicy.js';
 import { stableJson } from './dirtyState.js';
 import { mountedDelayEntry } from './motorLabels.js';
 import { flownMotorLabel, type MotorDbEntry } from './motorDb.js';
@@ -27,7 +27,7 @@ export interface DelayMount {
   constraint?: DelayConstraint;
   entry?: DelayPolicyMotor;
   adviseFixed?: boolean;
-  /** A previously stored Auto selection superseded by a checked plugged-only policy. */
+  /** An eligible stored Auto selection superseded by a plugged-only policy. */
   legacyAuto?: true;
 }
 export interface MountDelayRecord extends Omit<DelayMount, 'delay' | 'entry' | 'adviseFixed' | 'legacyAuto'> {
@@ -68,15 +68,16 @@ export function mountedDelaySelection(mm: MountMotor, context?: MountDelayContex
   const entry = overrideEntry ?? (mm.meta && mm.spec ? mountedDelayEntry(mm) : undefined);
   const policy = entry && delayPolicy(entry);
   const constraint = entry && delayConstraint(entry);
-  const legacyAuto = mm.meta?.autoDelay === true && !!policy && fixedPluggedOnly(policy);
-  const autoSelected = mm.meta?.autoDelay === true && !legacyAuto;
-  const auto = autoSelected && !knownUnlitIgnition(context?.ignitionEvent ?? mm.ignition?.event,
+  const pluggedAuto = mm.meta?.autoDelay === true && !!policy && fixedPluggedOnly(policy);
+  const autoSelected = mm.meta?.autoDelay === true && !pluggedAuto;
+  const autoEligible = mm.meta?.autoDelay === true && !knownUnlitIgnition(context?.ignitionEvent ?? mm.ignition?.event,
     context !== undefined && !hasIgnitionSourceStage(context.tree, context.mountId));
+  const auto = autoSelected && autoEligible;
   const selected = mm.spec?.ejectionDelay ?? Infinity;
-  const delay = legacyAuto ? Infinity
+  const delay = pluggedAuto ? Infinity
     : auto && constraint?.kind === 'adjustable' && Number.isFinite(selected)
       ? recommendedMotorDelay(selected, constraint) : selected;
-  return { entry, policy, constraint, legacyAuto, autoSelected, auto, delay };
+  return { entry, policy, constraint, legacyAuto: pluggedAuto && autoEligible, autoSelected, auto, delay };
 }
 
 export function delayMountsOf(assigned: readonly (readonly [string, MountMotor])[], names: Record<string, string> = {},
@@ -152,10 +153,13 @@ export function validDelayResolution(value: unknown): value is DelayResolution {
       || !m.recommendedName || m.recommendedName.length > 1024)) return false;
     if (m.pluggedOnly !== undefined && (r.policy !== CATALOGUE_DELAY_POLICY || m.pluggedOnly !== true || m.constraint
       || m.mode === 'auto' || m.rawOptimum !== null || m.recommendedDelay !== null)) return false;
-    if (m.customDelay !== undefined && (m.customDelay !== true || m.mode === 'auto'
-      || (m.pluggedOnly ? !finite(m.flownDelay) : m.constraint?.kind === 'fixed'
-        ? finite(m.flownDelay) && m.constraint.soldDelays.includes(m.flownDelay)
-        : !finite(m.flownDelay) || !isCustomAdjustableDelay(m.constraint, m.flownDelay)))) return false;
+    if (m.customDelay !== undefined) {
+      if (m.customDelay !== true || m.mode === 'auto') return false;
+      const custom = m.flownDelay === 'plugged'
+        ? !m.pluggedOnly && (m.constraint?.kind === 'fixed' || r.policy === CATALOGUE_DELAY_POLICY)
+        : m.pluggedOnly || isCustomMotorDelay(undefined, m.constraint, m.flownDelay);
+      if (!custom) return false;
+    }
     const recommendationMatches = (optimum: number) => {
       const c = m.constraint;
       // v2 stored the unrounded target. Replay uses the accepted vector from
@@ -181,7 +185,8 @@ export function validDelayResolution(value: unknown): value is DelayResolution {
 }
 
 /** Compare policy by mount after the caller has checked the run's motor provenance. */
-export function resolutionMatchesPolicy(r: unknown, mounts: readonly DelayMount[]): r is DelayResolution {
+export function resolutionMatchesPolicy(r: unknown, mounts: readonly DelayMount[],
+  { allowLegacyAuto = false }: { allowLegacyAuto?: boolean } = {}): r is DelayResolution {
   const policy = policyVersionFor(mounts);
   return validDelayResolution(r) && r.mounts.length === mounts.length && mounts.every((m) => {
     const flown = r.mounts.find((x) => x.mountId === m.mountId);
@@ -189,14 +194,25 @@ export function resolutionMatchesPolicy(r: unknown, mounts: readonly DelayMount[
       // An unconstrained v1 target uses the same rounding as v3 even if
       // another mount now has a checked policy and advances the vector version.
       const sameVersion = r.policy === policy || (!m.constraint && r.policy === DELAY_POLICY);
-      return m.mode === 'auto' && sameVersion && stableJson(flown.constraint) === stableJson(m.constraint);
+      // A corrected mixed-delay listing needs explicit evidence that Auto
+      // treated the charge as hypothetical. A plug-only listing establishes it.
+      const retainedAuto = allowLegacyAuto && m.legacyAuto === true
+        && (flown.exception === 'plugged-on-charge'
+          || (m.entry !== undefined && delayOptions(m.entry)[0] === Infinity));
+      return (m.mode === 'auto' || retainedAuto)
+        && sameVersion && stableJson(flown.constraint) === stableJson(m.constraint);
     }
     return flown?.mode === m.mode && readDelay(flown.flownDelay) === m.delay;
   });
 }
 
 function policyVersionFor(mounts: readonly DelayMount[]): DelayResolution['policy'] {
-  return mounts.some(m => m.constraint || m.entry && fixedPluggedOnly(delayPolicy(m.entry)))
+  return mounts.some(m => {
+    if (m.constraint) return true;
+    if (!m.entry) return false;
+    const policy = delayPolicy(m.entry);
+    return fixedPluggedOnly(policy) || m.delay === Infinity && isCustomMotorDelay(policy, undefined, m.delay);
+  })
     ? CATALOGUE_DELAY_POLICY : DELAY_POLICY;
 }
 
@@ -313,9 +329,7 @@ export async function solveAutoDelays(input: {
   const fixed = (): MountDelayRecord[] => input.mounts.map(({ delay, entry, adviseFixed: _advice, legacyAuto: _legacyAuto, ...m }) => {
     const motorPolicy = entry ? delayPolicy(entry) : undefined;
     const pluggedOnly = !!motorPolicy && fixedPluggedOnly(motorPolicy);
-    const custom = m.mode !== 'auto' && (motorPolicy?.kind === 'fixed' ? !isSoldDelay(motorPolicy, delay)
-      : m.constraint?.kind === 'fixed' ? !m.constraint.soldDelays.includes(delay)
-        : isCustomAdjustableDelay(m.constraint, delay));
+    const custom = m.mode !== 'auto' && isCustomMotorDelay(motorPolicy, m.constraint, delay);
     return {
       ...m, flownDelay: storeDelay(delay), rawOptimum: null, recommendedDelay: null,
       ...(custom ? { customDelay: true } : {}),

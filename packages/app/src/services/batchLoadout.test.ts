@@ -4,7 +4,7 @@ import * as motorLabels from './motorLabels.js';
 import { batchLoadoutText, batchOtherMountsText, candidateDelayText, delayReportMotorNames, namedBatchMounts, recordedPrimaryMountId, validBatchMounts } from './batchLoadout.js';
 import { canReplayDelays } from './autoDelaySolver.js';
 import { runConfigurationHeading, runConfigurationLabel } from './runConfiguration.js';
-import { designationForMotorIdentity } from './motorLabels.js';
+import { designationForMotorIdentity, recordedLoadoutMotorNames } from './motorLabels.js';
 import { MOTOR_DB } from './motorDb.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
@@ -14,6 +14,30 @@ it('retains both sold-delay names and counts in a homogeneous two-mount Batch ru
   const run = { batch: true, motorConfig: 'single', batchTargetMountIds: ['m1', 'm2'],
     batchMounts: [mount(1, 'candidate', 'F25-6W', 2), mount(2, 'candidate', 'F25-9W', 2)] };
   expect(batchLoadoutText(run)).toBe('F25-6W ×2 in 75mm MMT 1; F25-9W ×2 in 75mm MMT 2');
+});
+
+it('DLY-r9 groups matching custom settings and separates the other settings by mount', () => {
+  const f25 = MOTOR_DB.find(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === 'F25W')!;
+  const names = recordedLoadoutMotorNames([7, 8, 8, 9].map(flownDelay => ({ ...f25, flownDelay })), MOTOR_DB)!;
+  const run = { batch: true, batchMounts: names.map((name, i) => mount(i + 1, i === 0 ? 'candidate' : 'kept', name)) };
+  expect(batchLoadoutText(run)).toBe('F25W (Custom simulation, 7 s) in 75mm MMT 1; F25W (Custom simulation, 8 s) in 75mm MMT 2, 75mm MMT 3; F25-9W in 75mm MMT 4');
+  expect(batchOtherMountsText(run)).toBe('F25W (Custom simulation, 8 s) in 75mm MMT 2, 75mm MMT 3; F25-9W in 75mm MMT 4');
+});
+
+it('DLY-r9 qualifies unsold unverified settings and keeps allowed adjustable loadout names', () => {
+  const apogee = MOTOR_DB.find(m => m.manufacturerAbbrev === 'Apogee' && m.designation === '1/2A2')!;
+  const rms = MOTOR_DB.find(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === 'H128W')!;
+  const klima = MOTOR_DB.find(m => m.manufacturerAbbrev === 'Klima' && m.designation === 'C6')!;
+  const names = recordedLoadoutMotorNames([
+    { ...apogee, flownDelay: 0 }, { ...apogee, flownDelay: Infinity }, { ...apogee, flownDelay: 4 },
+    { ...rms, flownDelay: 6 }, { ...rms, flownDelay: 3 }, { ...rms, flownDelay: Infinity },
+    { ...apogee, flownDelay: 2 }, { ...apogee, flownDelay: 6 }, { ...klima, flownDelay: 5 }, { ...klima, flownDelay: Infinity },
+  ], MOTOR_DB);
+  expect(names).toEqual([
+    '1/2A2 (Custom simulation, 0 s)', '1/2A2 (Custom simulation, plugged)', '1/2A2-4',
+    'H128W', 'H128W — Custom (simulation), 3 s', 'H128W (Custom simulation, plugged)',
+    '1/2A2-2', '1/2A2-6', 'C6-5', 'C6-P',
+  ]);
 });
 
 it('uses a scalar chart delay for one clustered mount and omits it for a mixed loadout', () => {

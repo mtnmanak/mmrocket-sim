@@ -1,6 +1,6 @@
 import type { MountMotor, SavedConfig } from '../model/design.js';
 import { getExMotor, type ExMotor } from './exMotors.js';
-import { applyOverlay, displayMotorManufacturer, getCatalogue, isCatalogueOverlayInitialized, isHighPower, flownMotorLabel, legacyLabelBase, motorLabel, withoutLabelDelay } from './motorDb.js';
+import { applyOverlay, configurationMotorLabel, displayMotorManufacturer, getCatalogue, isCatalogueOverlayInitialized, isHighPower, flownMotorLabel, legacyLabelBase, motorLabel, withoutLabelDelay } from './motorDb.js';
 import { loadStoredOverlay } from './catalogueOverlay.js';
 import { stripDelay } from './designationText.js';
 import { fileImpulseNs, type RepairedMotorSpec } from './thrustcurve.js';
@@ -48,18 +48,35 @@ export function motorLabelEntry(mm: Pick<MountMotor, 'spec' | 'meta'>, catalogue
       motorId: mm.meta.exMotorId ?? mm.meta.motorId };
 }
 
-/** Prefer the live row, with the loaded catalogue facts available offline. */
-export function mountedDelayEntry(mm: Pick<MountMotor, 'spec' | 'meta'>, catalogue = labelCatalogue()): DelayPolicyMotor {
-  const live = resolvedMotorEntry(mm, catalogue);
+function savedDelayEntry(mm: Pick<MountMotor, 'spec' | 'meta'>): DelayPolicyMotor | undefined {
   const stored = mm.meta.delayPolicyMotor;
-  if (!live && stored && stored.designation === mm.spec.designation && stored.motorId === mm.meta.motorId
+  if (stored && stored.designation === mm.spec.designation && stored.motorId === mm.meta.motorId
     && stored.manufacturerAbbrev === mm.meta.manufacturer
     && (stored.delays === undefined || typeof stored.delays === 'string')
+    && (stored.delayAdjustable === undefined || typeof stored.delayAdjustable === 'boolean')
     && (stored.type === undefined || typeof stored.type === 'string')
     && (stored.caseInfo === undefined || typeof stored.caseInfo === 'string')
     && (stored.diameter === undefined || Number.isFinite(stored.diameter))) return stored;
-  return live ?? { designation: mm.spec.designation, manufacturerAbbrev: mm.meta.manufacturer,
+  return undefined;
+}
+
+/** Prefer the live row, with the loaded catalogue facts available offline. */
+export function mountedDelayEntry(mm: Pick<MountMotor, 'spec' | 'meta'>, catalogue = labelCatalogue()): DelayPolicyMotor {
+  return resolvedMotorEntry(mm, catalogue) ?? savedDelayEntry(mm) ?? {
+    designation: mm.spec.designation, manufacturerAbbrev: mm.meta.manufacturer,
     motorId: mm.meta.exMotorId ?? mm.meta.motorId, type: mm.meta.type };
+}
+
+/** Configuration pickers show a known setting and keep pending Auto visible. */
+export function configuredMountMotorLabel(mm: MountMotor): string {
+  if (!mm.spec || !mm.meta) return mm.label;
+  const catalogue = labelCatalogue();
+  return knownMountedMotorLabel(mm, mountedDelayEntry(mm, catalogue), catalogue) ?? mm.label;
+}
+
+function knownMountedMotorLabel(mm: MountMotor, entry: DelayPolicyMotor, catalogue: ReturnType<typeof getCatalogue>) {
+  if (mm.meta.autoDelay && !fixedPluggedOnly(delayPolicy(entry))) return undefined;
+  return configurationMotorLabel(entry, mm.meta.autoDelay ? Infinity : mm.spec.ejectionDelay, catalogue);
 }
 
 /** The label on the hardware, with any adjustable or simulation-only setting removed. */
@@ -132,6 +149,15 @@ export function boundedLoadoutMotorNames(entries: Parameters<typeof loadoutMotor
   return names.every(name => name.length <= 1024 && noteText(name).trim()) ? names : null;
 }
 
+/** Resolve settings before grouping and keep the names frozen with the run. */
+export function recordedLoadoutMotorNames(entries: Parameters<typeof loadoutMotorNames>[0], catalogue = labelCatalogue()): string[] | null {
+  return boundedLoadoutMotorNames(entries.map(entry => ({
+    ...entry,
+    displayName: entry.displayName ?? (entry.flownDelay === undefined ? undefined
+      : configurationMotorLabel(entry, entry.flownDelay, catalogue)),
+  })), catalogue);
+}
+
 /** Preserve resolved identities so a whole historical loadout can share clash handling. */
 export function motorEntryForIdentity(identity: string, catalogue = labelCatalogue()) {
   const motor = catalogue.find(m => m.motorId === identity);
@@ -182,13 +208,15 @@ export function restoreMotorLabels(
     // (audit 2026-10-11, FC-4); labels must not prevent that download.
     if (!mm.spec || !mm.meta) continue;
     const entry = resolvedMotorEntry(mm, catalogue);
-    if (!entry) continue;
-    const label = motorLabel(entry, mm.spec.ejectionDelay, mm.meta, catalogue);
+    const saved = entry ? undefined : savedDelayEntry(mm);
+    if (!entry && !saved) continue;
+    const label = entry ? motorLabel(entry, mm.spec.ejectionDelay, mm.meta, catalogue) : saved
+      ? knownMountedMotorLabel(mm, saved, catalogue) ?? mm.label : mm.label;
     let highPower = mm.meta.highPower;
     // Repair a stale flag only when the catalogue row's class describes the
     // curve this motor still flies: a later catalogue correction must not
     // clear a valid flag (and the warnings it drives) for the old curve.
-    if (options.repairHighPower && highPower !== undefined && 'avgThrustN' in entry
+    if (options.repairHighPower && highPower !== undefined && entry && 'avgThrustN' in entry
         && Number.isFinite(entry.avgThrustN) && entry.avgThrustN > 0
         && Number.isFinite(entry.totImpulseNs) && entry.totImpulseNs > 0
         && storedCurveHighPower(mm.spec) === isHighPower(entry)) {

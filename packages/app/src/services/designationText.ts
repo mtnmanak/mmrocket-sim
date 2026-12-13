@@ -62,8 +62,10 @@ export function stripDelay(label: string): string {
   return label.trim().replace(/(?: \u2014 Custom \(simulation\), [\d.e+-]+ s| set to \d+ s| \((?:auto delay|(?:Custom simulation, )?(?:[\d.e+-]+ s|plugged|unknown delay))\)|-(?:\d{1,2}(?:\.\d+)?|P))$/i, '');
 }
 
-/** Whether a saved purchase name already shows the setting beside its model. */
+/** Whether a saved name already shows this setting beside its model. */
 export function nameIncludesMotorDelay(name: string, delay: number): boolean {
+  const custom = /(?: \(Custom simulation, (?:(plugged)|([\d.e+-]+) s)\)| \u2014 Custom \(simulation\), ([\d.e+-]+) s)$/i.exec(name);
+  if (custom) return (custom[1] ? Infinity : Number(custom[2] ?? custom[3])) === delay;
   const product = name.replace(/ \([^()]+\)$/, '');
   if (delay === Infinity) return /-P(?:S|T|W)?$/i.test(product);
   const setting = /(?:-| set to )(\d+(?:\.\d+)?)(?:[A-Z]+(?:\/L)?| s)?$/i.exec(product);

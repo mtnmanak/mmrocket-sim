@@ -113,7 +113,7 @@ it('keeps an adjustable motor’s model through manual, plugged and automatic de
   } } });
   const mm = { ...before, spec: { ...before.spec, designation } };
   for (const [next, label] of [
-    [withDelay(mm, 8), 'F115SN (8 s)'], [withPlugged(mm, true), 'F115SN (plugged)'],
+    [withDelay(mm, 8), 'F115SN'], [withPlugged(mm, true), 'F115SN (Custom simulation, plugged)'],
     [withAuto(mm, true), 'F115SN (auto delay)'],
   ] as const) {
     expect(next.label).toBe(label);

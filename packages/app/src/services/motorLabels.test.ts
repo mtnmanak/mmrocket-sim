@@ -213,3 +213,12 @@ it.each([
   expect(motorTooltip(mm)).toContain(`${name}, 5 s delay (${name}-5)`);
   expect(restored.mount!.spec).toBe(spec);
 });
+
+it.each([
+  ['F25W (Custom simulation, 7 s)', 7, 8],
+  ['1/2A2 (Custom simulation, plugged)', Infinity, 4],
+  ['H128W — Custom (simulation), 3 s', 3, 6],
+] as const)('recognizes the matching custom setting in %s', (name, delay, differentDelay) => {
+  expect(nameIncludesMotorDelay(name, delay)).toBe(true);
+  expect(nameIncludesMotorDelay(name, differentDelay)).toBe(false);
+});

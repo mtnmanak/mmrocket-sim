@@ -195,8 +195,8 @@ describe('the batch dialog', () => {
 
   /**
    * One 38 mm mount and a side mount, and a parachute that waits for the
-   * motor's charge: a motor sold plugged only then flies at its optimum delay
-   * even with "optimal delay per motor" unticked (batchSweep's flyLegs).
+   * motor's charge: a legacy plugged listing without a fixed policy can still
+   * search for a delay with "optimal delay per motor" unticked.
    */
   const CHUTE_TREE: RocketTree = {
     name: 'Chute bird',
@@ -216,14 +216,16 @@ describe('the batch dialog', () => {
     { id: 'mount', label: '38 mm mount', diameterMm: 38, motorCount: 1, maxMotorLengthM: null },
     { id: 'side', label: 'Side mount', diameterMm: 24, motorCount: 1, maxMotorLengthM: null },
   ];
-  // 120 plugged-only rows and 120 two-delay single-use rows. Only the
-  // plugged-only rows need a search when the recovery device waits for a charge.
-  const chuteCatalogue = Array.from({ length: 240 }, (_, i) => ({
+  // Legacy reload listings supply the 120 searches. The 120 fixed rows
+  // contribute two flights apiece without a search.
+  const chuteCatalogue = (pluggedSingleUse: boolean) => Array.from({ length: 240 }, (_, i) => ({
     ...labelMotor(`F${i + 1}`), delays: i < 120 ? 'P' : '3,5',
+    type: i < 120 && !pluggedSingleUse ? 'reload' : 'SU',
   }));
   const chuteFlights = 360;
   const chuteSearches = 120;
-  const useChuteCatalogue = () => vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(chuteCatalogue);
+  const useChuteCatalogue = (pluggedSingleUse = false) =>
+    vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(chuteCatalogue(pluggedSingleUse));
 
   it.each([
     { flights: 2, searching: 1 },
@@ -272,6 +274,13 @@ describe('the batch dialog', () => {
     // Every flight at a fixed delay reads shorter, which is what it said.
     expect(batchEstimate({ flights: n, solverFlights: searching }))
       .not.toBe(batchEstimate({ flights: n, solverFlights: 0 }));
+  });
+
+  it('prices plugged-only single-use candidates as fixed flights', () => {
+    useChuteCatalogue(true);
+    mount(CHUTE_TREE, CHUTE_MOUNTS);
+    act(() => { box('optimal delay per motor').click(); });
+    expect(primaryText()).toBe(`Simulate ${en(chuteFlights)} motors · ${batchEstimate({ flights: chuteFlights, solverFlights: 0 })}`);
   });
 
   it('prices every flight as searching while a motor on another mount is on Auto, which is solved on each', () => {

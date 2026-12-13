@@ -1122,8 +1122,9 @@ describe('matchImportedMotor against the shipped catalog', () => {
   it('a RockSim G115-WT flies Cesaroni’s 38 mm G115, never AeroTech’s G11', async () => {
     const rkt = ref({ designation: 'G115-WT', manufacturer: 'Cesaroni Technology Inc.', diameter: 0, length: 0, delay: 10 });
     expect(await chosen(rkt)).toBe('Cesaroni 140.6');
-    expect((await matchImportedMotor(rkt, { fetchSpec: async (m) => spec(m.designation, 10) })).note)
-      .toMatch(/^Motor: Cesaroni G115(?:-10| \(10 s\)) \(loaded from the motor database\)\.$/);
+    const result = await matchImportedMotor(rkt, { fetchSpec: async m => spec(m.designation, 10) });
+    expect(result.note).toBe('Motor: Cesaroni G115 (loaded from the motor database).');
+    expect(result.motor?.spec.ejectionDelay).toBe(10);
   });
 
   /**
@@ -1306,12 +1307,12 @@ describe('an ignition event nothing knows', () => {
 });
 
 it('loads designation labels and import notes without stacking catalogue delays', async () => {
-  const db = dbEntry({ manufacturerAbbrev: 'Cesaroni', designation: '1013J453-16A', commonName: 'J453' });
+  const db = dbEntry({ manufacturerAbbrev: 'Cesaroni', designation: '1013J453-16A', commonName: 'J453', delayAdjustable: true });
   const result = await matchImportedMotor(ref({ designation: db.designation, manufacturer: 'Cesaroni', delay: 12 }),
     { findDb: () => db, fetchSpec: async () => spec(db.designation, 12) });
-  expect(result.motor?.label).toBe('J453-12');
-  expect(result.motor?.meta.label).toBe('J453-12');
-  expect(result.note).toContain('Cesaroni J453-12 (loaded');
+  expect(result.motor?.label).toBe('J453');
+  expect(result.motor?.meta.label).toBe('J453');
+  expect(result.note).toContain('Cesaroni J453 (loaded');
   expect(result.motor?.spec).toEqual(spec(db.designation, 12));
 });
 

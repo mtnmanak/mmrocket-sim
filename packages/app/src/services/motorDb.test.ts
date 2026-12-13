@@ -1052,6 +1052,44 @@ describe('configurationMotorLabel (DLY-r8): an unnamed configuration keeps a set
     expect(configurationMotorLabel(reload, 1, catalogue)).toBe(motorLabel(reload, 1, {}, catalogue));
     expect(configurationMotorLabel(reload, 1, catalogue)).toContain('Custom (simulation), 1 s');
   });
+  it.each([
+    [0, '1/2A2 (Custom simulation, 0 s)'],
+    [Infinity, '1/2A2 (Custom simulation, plugged)'],
+    [2, '1/2A2-2'], [4, '1/2A2-4'], [6, '1/2A2-6'],
+  ])('DLY-r10 uses the legacy model spelling for Apogee 1/2A2 at %s', (delay, label) => {
+    const apogee = catalogue.find(m => m.manufacturerAbbrev === 'Apogee' && m.designation === '1/2A2')!;
+    expect(flownMotorLabel(apogee, delay, catalogue)).toBeUndefined();
+    expect(motorLabel(apogee, delay, {}, catalogue)).toBe(label);
+    expect(configurationMotorLabel(apogee, delay, catalogue)).toBe(label);
+  });
+  it('DLY-r10 uses the bare H128W configuration name at 6 s and qualifies 3 s', () => {
+    const rms = catalogue.find(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === 'H128W')!;
+    expect(flownMotorLabel(rms, 6, catalogue)).toBeUndefined();
+    expect(delayConstraint(rms)).toMatchObject({ kind: 'adjustable', minimumDelay: 4, shippedDelay: 14 });
+    expect(delayPolicy(rms).plugged).toBe(false);
+    expect(configurationMotorLabel(rms, 6, catalogue)).toBe('H128W');
+    expect(configurationMotorLabel(rms, 3, catalogue)).toBe('H128W — Custom (simulation), 3 s');
+    expect(motorLabel(rms, 6, {}, catalogue)).toBe('H128W');
+    expect(motorLabel(rms, Infinity, {}, catalogue)).toBe('H128W (Custom simulation, plugged)');
+    expect(configurationMotorLabel(rms, Infinity, catalogue)).toBe('H128W (Custom simulation, plugged)');
+    const soldPlug = { ...rms, delays: '4,6,8,10,P' };
+    expect(motorLabel(soldPlug, Infinity, {}, catalogue)).toBe('H128W');
+    expect(configurationMotorLabel(soldPlug, Infinity, catalogue)).toBe('H128W');
+  });
+  it('recognizes Quest D5-P as a distinct plugged-only motor and qualifies an unsold finite setting', () => {
+    const motor = catalogue.find(m => m.manufacturerAbbrev === 'Quest' && m.designation === 'D5-P')!;
+    expect(delayPolicy(motor)).toMatchObject({ kind: 'fixed', soldDelays: [], plugged: true });
+    expect(motorLabel(motor, 5, {}, catalogue)).toBe('D5-P (Custom simulation, 5 s)');
+    expect(configurationMotorLabel(motor, 5, catalogue)).toBe('D5-P (Custom simulation, 5 s)');
+    expect(configurationMotorLabel(motor, Infinity, catalogue)).toBe('D5-P');
+    expect(motorLabel(motor, Infinity, {}, catalogue)).toBe('D5-P');
+  });
+  it.each([[12, 'J453'], [18, 'J453 — Custom (simulation), 18 s']] as const)(
+    'uses the stripped Cesaroni model at %s seconds', (delay, label) => {
+      const motor = catalogue.find(m => m.manufacturerAbbrev === 'Cesaroni' && m.designation === '1013J453-16A')!;
+      expect(motorLabel(motor, delay, {}, catalogue)).toBe(label);
+      expect(configurationMotorLabel(motor, delay, catalogue)).toBe(label);
+    });
   it('an unknown delay (auto, not yet resolved) is the purchase name', () => {
     expect(configurationMotorLabel(fixed, NaN, catalogue)).toBe(flownMotorLabel(fixed, NaN, catalogue));
   });
