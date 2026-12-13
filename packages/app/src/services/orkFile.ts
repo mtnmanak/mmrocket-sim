@@ -1170,6 +1170,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         readMotor(el, n);
         const boreAssumed = text(el, ':scope > mmrsim-bore-assumed');
         if (boreAssumed === 'true' || boreAssumed === 'false') n['boreAssumed'] = boreAssumed === 'true';
+        if (text(el, ':scope > rasaeropart') === 'fincan') n['rasaeroPart'] = 'fincan';
         const mml = num(el, 'maxmotorlength', NaN, notes, LENGTH, { valid: nonnegative });
         if (mml >= 0) n['maxMotorLength'] = mml;
         // Extension tag: sub-minimum flag (motor case is the airframe).
@@ -1276,6 +1277,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       case 'innertube': {
         const n = base('innertube', true);
+        if (text(el, ':scope > rasaeropart') === 'fincanliner') n['rasaeroPart'] = 'fincanliner';
         n['length'] = num(el, 'length', 0.07, notes, LENGTH);
         n['outerRadius'] = num(el, 'outerradius', 0.0095, notes, LENGTH);
         n['thickness'] = num(el, 'thickness', 0.0005, notes, LENGTH);
@@ -3592,6 +3594,7 @@ export function exportOrk({
         }
         header(depth + 1, node, 'Body Tube');
         chainPosition(depth + 1, node);
+        if (!forFingerprint && node['rasaeroPart'] === 'fincan') emit(depth + 1, '<rasaeropart>fincan</rasaeropart>');
         finishXml(depth + 1, node);
         material(depth + 1, node);
         emit(depth + 1, `<length>${axialLength(node)}</length>`);
@@ -3710,6 +3713,7 @@ export function exportOrk({
         open('innertube');
         header(depth + 1, node, 'Inner Tube');
         position(depth + 1, node, 'bottom');
+        if (!forFingerprint && node['rasaeroPart'] === 'fincanliner') emit(depth + 1, '<rasaeropart>fincanliner</rasaeropart>');
         material(depth + 1, node);
         emit(depth + 1, `<length>${n(node, 'length', 0.07)}</length>`);
         emit(depth + 1, `<radialposition>${n(node, 'radialPosition', 0)}</radialposition>`);
@@ -4886,6 +4890,7 @@ const SCALAR_ENUMS = lookupTable<readonly string[]>({
   windmodeltype: ['average', 'multilevel'], type: ['single', 'reload', 'hybrid', 'unknown'],
   clusterconfiguration: ['single', ...Object.keys(CLUSTER_POINTS)],
   fairingshape: ['streamlined', 'halfround', 'box'], rasaerohardware: ['railguide', 'launchshoe'],
+  rasaeropart: ['fincan', 'fincanliner'],
 });
 const BOOLEAN_TAGS = new Set(['isflipped', 'shapeclipped', 'aftshouldercapped', 'foreshouldercapped',
   'caseairframe', 'mmrsim-bore-assumed', 'holedbulkhead', 'conformal', 'launchguideallowance', 'launchintowind',
@@ -4895,7 +4900,7 @@ const BOOLEAN_TAGS = new Set(['isflipped', 'shapeclipped', 'aftshouldercapped', 
 // text: the deployment bridge only folds case and would fly ejection instead.
 const CANONICAL_SCALAR_ENUMS = new Set(['airfoilsection', 'separationevent', 'ignitionevent']);
 const EXACT_SCALAR_ENUMS = new Set(['clusterconfiguration', 'fairingshape', 'fairingforeshape', 'fairingaftshape',
-  'dragclass', 'rasaerohardware', 'referencetype', 'type']);
+  'dragclass', 'rasaerohardware', 'rasaeropart', 'referencetype', 'type']);
 
 /** All importer text reads use the same replay as numeric and atomic setters. */
 function scalarText(el: XmlElement, selector: string, notes?: string[], fallback: string | null = null): string | null {

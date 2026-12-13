@@ -1250,7 +1250,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Row 191 removes the altimeter caution and discloses the ISA conversion.
     // rasaeroFile.test covers the sea-level and station bands, the supported
     // envelope, user units and the export disclosure for out-of-band values.
-    'services/rasaeroFile.ts': 285,
+    // Lane I nets one entry for the stepped fin-can geometry and fallback copy.
+    // rasaeroFile.test covers both flush tolerance and host length boundaries.
+    'services/rasaeroFile.ts': 286,
     // W1G r2 adds a RASAero hardware child selector for the explicit clock-angle
     // marker. The .ork round-trip test covers absent and stated zero angles.
     // S7b-b3 adds the editor's existing 1 s maximum to import and restore.
@@ -1272,7 +1274,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // and Show-off round trips cover values between four-decimal degree steps.
     // Round 7b adds two fingerprint-only XML tags for the resolved curve and
     // EX nozzle source. The census matches markup, with no new notice or threshold.
-    'services/orkFile.ts': 537,
+    // The two RASAero part markers add two XML reads and two writes.
+    // Scope exemption for format syntax. rasaeroFile.test covers their round trip.
+    'services/orkFile.ts': 541,
     // The canonicalizer has two markup literals (closing the XML declaration
     // and emitting a start tag). Motor inputs now serialize in orkFile above.
     'services/designFingerprint.ts': 2,

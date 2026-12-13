@@ -106,6 +106,8 @@ describe('N6 RASAero import regressions', () => {
     expect(r.notes.join(' ')).not.toContain('flush with that tube');
     const pod = nodes(r.tree.components).find(n => n.name === 'Fin can')!;
     expect(pod.position).toEqual({ method: 'bottom', offset: 2 / 39.37 });
+    expect(r.tree.components[0]!.children!.map(n => n.type)).toEqual(['bodytube']);
+    expect(pod.children?.[0]?.['rasaeroPart']).toBeUndefined();
   });
 
   it('C-F4-5 also preserves rounded sections on freeform transition fins', () => {

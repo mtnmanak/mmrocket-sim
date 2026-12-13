@@ -1,15 +1,17 @@
 // @vitest-environment happy-dom
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { referenceRoots } from '../../../../scripts/reference-docs.mjs';
 import { IMPERIAL_UNITS, INITIAL_UNITS, noticeEqual, noticeQuantity } from '../prefs/units.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
+import type { MountMotor } from '../model/design.js';
 import { applyStageNozzles, protuberanceFrontalArea } from '../tree/treeModel.js';
 import { KERNEL_DEFAULT_FIN_POINTS, kernelNum, kernelRecoveryCd } from '../tree/kernelDefaults.js';
 import { flownTransitionEnds } from '../tree/transitionRadii.js';
-import { railInterferenceFindings } from '../tree/mountAngle.js';
+import { railInterferenceFindings, wakeShadowWarnings } from '../tree/mountAngle.js';
+import { estimateMotorRoom, measureMotorRoom } from '../tree/motorRoom.js';
 import { CDX1_ENGINE_EXPORT, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, importCdx1, rasaeroManufacturerAbbrev } from './rasaeroFile.js';
 import { DEFAULT_CONDITIONS, kernelSimOptions } from '../components/LaunchPanel.js';
 import { isaPressurePa, PAD_PRESSURE_HPA_RANGE } from './atmosphere.js';
@@ -19,9 +21,13 @@ import { checkFormatLoss } from './formatLoss.js';
 import { resolveFlightState } from './flightState.js';
 import { MAX_DESIGN_PARTS } from '../tree/sanitize.js';
 import { planImport, resolveImportMotors } from './importApply.js';
-import { MOTOR_DB, hasMassData } from './motorDb.js';
+import { MOTOR_DB, findDbMotor, hasMassData } from './motorDb.js';
 import { openDesignFile } from './designFile.js';
 import { labelMotor } from './motorLabels.testSupport.js';
+import { exportOrk, importOrk } from './orkFile.js';
+import { parseXml } from './xmlParse.js';
+import { motorFitWarnings } from './motorFitWarnings.js';
+import { STATED_STAGE_FIGURES, type StatedStageFigures } from './statedLaunchWeight.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = (name: string) => readFileSync(join(here, '__fixtures__', name), 'utf8');
@@ -113,7 +119,7 @@ describe('W2I CDX1 import and save regressions', () => {
     }
   }, 30000); // load-flaky under the full suite; passes alone (v0.229 integration)
 
-  it('S1c-6/S1c-g2 counts reconstructed pods, recovery and booster geometry', () => {
+  it('S1c-6/S1c-g2 counts the reconstructed fin can, tail pod, recovery and booster geometry', () => {
     const host: ComponentNode = { ...body, children: [
       { type: 'parachute', deployEvent: 'apogee', diameter: 0.2 },
       { type: 'parachute', deployEvent: 'never', diameter: 0.1 },
@@ -133,8 +139,10 @@ describe('W2I CDX1 import and save regressions', () => {
       { type: 'transition', length: 0.1, foreRadius: 0.05, aftRadius: 0.03 },
     ] });
     const roundTrip = importCdx1(exportCdx1({ name: 'Recreated parts', tree }));
-    const rebuilt = flatten(roundTrip.tree.components).length;
-    expect(rebuilt).toBe(12); // Two stages, both pod assemblies, one active chute, one merged booster tube.
+    const parts = flatten(roundTrip.tree.components);
+    expect(parts).toContainEqual(expect.objectContaining({ type: 'innertube', rasaeroPart: 'fincanliner' }));
+    const rebuilt = parts.length;
+    expect(rebuilt).toBe(12); // Two stages, can with liner and shoulder, tail pod, one active chute, merged booster body.
     tree.components[0]!.children!.unshift(...Array.from({ length: MAX_DESIGN_PARTS + 1 - rebuilt },
       (_, i) => ({ ...body, id: `tube-${i}` })));
     expect(preview(tree).losses).toContainEqual(expect.stringContaining(`would import as ${(MAX_DESIGN_PARTS + 1).toLocaleString('en-US')} parts`));
@@ -573,11 +581,10 @@ describe('RASAero import — desktop fixture files', () => {
  * stability all dragged aft with the length, and two phantom DISCONTINUITY
  * warnings at the joints that only existed because of the stacking.
  *
- * Desktop OpenRocket models both as inline pod sets (FinCanHandler.java:46-58,
- * BoattailHandler.java:52-65) and so do we now. A pod contributes no axial
- * length, which is the whole fix.
+ * A stepped can takes over part of the host's original length. The recessed
+ * boat tail stays in an inline pod above the booster.
  */
-describe('RASAero import — overlapping parts become inline pods', () => {
+describe('RASAero import — stepped fin cans and recessed boat tails', () => {
   const IN = 39.37;
   const stageTubes = (stage: ComponentNode) => (stage.children ?? []).filter((c) => c.type === 'bodytube');
   const podsOn = (node: ComponentNode) =>
@@ -587,8 +594,7 @@ describe('RASAero import — overlapping parts become inline pods', () => {
     const xml = fixture('Complex.Two-Stage.CDX1').replace(/(<FinCan>[\s\S]*?<Count>)5<\/Count>/,
       (_, prefix: string) => `${prefix}4</Count>`);
     const { tree } = importCdx1(xml);
-    const host = stageTubes(tree.components[0]!).at(-1)!;
-    const canTube = stageTubes(podsOn(host).find(p => p.name === 'Fin can')!)[0]!;
+    const [host, canTube] = stageTubes(tree.components[0]!).slice(-2) as [ComponentNode, ComponentNode];
     const fins = canTube.children!.find(c => c.type.endsWith('finset'))!;
     const hostFins = host.children!.find(c => c.type.endsWith('finset'))!;
     expect(canTube['outerRadius']).toBeGreaterThan(host['outerRadius'] as number);
@@ -603,44 +609,26 @@ describe('RASAero import — overlapping parts become inline pods', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('slides a fin can over the tube in front of it instead of stacking it', () => {
+  it('replaces the covered tube exterior and retains its wall as a liner', () => {
     const r = importCdx1(fixture('Complex.Two-Stage.CDX1'));
     const sustainer = r.tree.components[0]!;
-    // Nothing named "Fin can" is a stage-level body tube any more.
-    expect((sustainer.children ?? []).some((c) => c.type === 'bodytube' && /Fin can/.test(String(c.name))))
-      .toBe(false);
-
-    const host = stageTubes(sustainer).at(-1)!;
-    const pod = podsOn(host).find((p) => p.name === 'Fin can')!;
-    expect(pod).toBeDefined();
-    // Desktop's exact placement: one instance, RadiusMethod.FREE radius 0,
-    // AxialMethod.BOTTOM offset 0 (FinCanHandler.java:49-57).
-    expect(pod['instanceCount']).toBe(1);
-    expect(pod['radiusMethod']).toBe('free');
-    expect(pod['radiusOffset']).toBe(0);
-    expect(pod['angleOffset']).toBe(0);
-    expect(pod.position?.method).toBe('bottom');
-    expect(pod.position?.offset).toBeCloseTo(0, 9);
-
-    // …holding the conical shoulder then the can tube (FinCanHandler.java:93
-    // prepends the shoulder at index 0).
-    const kids = pod.children ?? [];
-    expect(kids.map((c) => [c.type, c.name])).toEqual([
-      ['transition', 'Fin can shoulder'],
-      ['bodytube', 'Fin can tube'],
-    ]);
-    expect((kids[0]!['length'] as number) * IN).toBeCloseTo(0.25, 6); // <ShoulderLength>
-    expect((kids[0]!['foreRadius'] as number) * 2 * IN).toBeCloseTo(3, 6); // <InsideDiameter>
-    expect((kids[0]!['aftRadius'] as number) * 2 * IN).toBeCloseTo(3.25, 6); // the can's own OD
-    expect((kids[1]!['length'] as number) * IN).toBeCloseTo(6, 6);
-
-    // The fins came with it — they are the reason a fin can matters at all.
-    const fins = (kids[1]!.children ?? []).find((c) => c.type === 'trapezoidfinset')!;
+    const [host, shoulder, can] = sustainer.children!.slice(-3) as [ComponentNode, ComponentNode, ComponentNode];
+    expect(host.type).toBe('bodytube');
+    expect(shoulder).toMatchObject({ type: 'transition', name: 'Fin can shoulder', shape: 'conical' });
+    expect(can).toMatchObject({ type: 'bodytube', name: 'Fin can tube', rasaeroPart: 'fincan' });
+    expect((shoulder['length'] as number) * IN).toBeCloseTo(0.25, 6);
+    expect((shoulder['foreRadius'] as number) * 2 * IN).toBeCloseTo(3, 6);
+    expect((shoulder['aftRadius'] as number) * 2 * IN).toBeCloseTo(3.25, 6);
+    expect((can['length'] as number) * IN).toBeCloseTo(6, 6);
+    const liner = can.children!.find(c => c.type === 'innertube')!;
+    expect(liner).toMatchObject({ rasaeroPart: 'fincanliner', outerRadius: host['outerRadius'],
+      thickness: host['thickness'], position: { method: 'bottom', offset: 0 } });
+    expect((liner['length'] as number) * IN).toBeCloseTo(6.25, 6);
+    const fins = can.children!.find((c) => c.type === 'trapezoidfinset')!;
     expect(fins['finCount']).toBe(5);
     expect((fins['rootChord'] as number) * IN).toBeCloseTo(6, 6);
 
-    expect(r.notes.join(' ')).toMatch(/fin can slides over the tube in front of it/);
-    expect(r.notes.join(' ')).not.toMatch(/the sliding overlap is not modeled/);
+    expect(r.notes.join(' ')).toMatch(/fin can replaces the covered end/);
   });
 
   it('recesses a boat tail into the booster below it', () => {
@@ -661,7 +649,7 @@ describe('RASAero import — overlapping parts become inline pods', () => {
     expect(pod.position?.offset).toBeCloseTo(host['length'] as number, 12);
     expect((pod.children ?? []).map((c) => [c.type, c.name])).toEqual([['transition', 'Boat tail']]);
 
-    expect(r.notes.join(' ')).toMatch(/boat tail slides inside the booster below it/);
+    expect(r.notes.join(' ')).toMatch(/boat tail slides inside the booster below it.*pod on “Fin can tube”/);
   });
 
   it('a boat tail behind a fin can still narrows from the FIN CAN’s diameter', () => {
@@ -695,21 +683,13 @@ describe('RASAero import — overlapping parts become inline pods', () => {
     expect(flatten(r.tree.components).some((c) => (c.type as string) === 'podset')).toBe(false);
   });
 
-  it('leaves the stage motor mount on the host tube, not inside the pod', () => {
-    // Desktop's getMotorMountForStage (SimulationHandler.java:219-228) walks
-    // DIRECT stage children only, and a PodSet is not a MotorMount — so the
-    // host body tube stays the mount. It is also numerically identical: the
-    // pod is bottom-flush, both tubes end at the same station (55 in on this
-    // file), and OpenRocket seats a motor from the mount's AFT face.
+  it('mounts the sustainer motor at the aft face of the stepped can', () => {
     const r = importCdx1(fixture('Complex.Two-Stage.CDX1'));
-    const mount = stageTubes(r.tree.components[0]!).at(-1)!;
-    expect(mount.name).toBe('Body tube');
+    const [host, mount] = stageTubes(r.tree.components[0]!).slice(-2) as [ComponentNode, ComponentNode];
+    expect(mount.name).toBe('Fin can tube');
     expect(mount['motorMount']).toBe(true);
     expect(r.motors[mount.id!]!.designation).toBe('J90W');
-    // …and the can's tube is NOT a mount.
-    const canTube = podsOn(mount).find((p) => p.name === 'Fin can')!.children!
-      .find((c) => c.type === 'bodytube')!;
-    expect(canTube['motorMount']).toBeUndefined();
+    expect(host['motorMount']).toBeUndefined();
   });
 
   it('reports a booster whose stored <Location> disagrees with the parts above it', () => {
@@ -764,23 +744,396 @@ describe('RASAero import — overlapping parts become inline pods', () => {
     resetEngine();
     const complex = OrkRocket.buildTree(engineTree(importCdx1(fixture('Complex.Two-Stage.CDX1')).tree))
       .staticInfo().warningTexts;
-    // Was: DISCONTINUITY "Body tube","Fin can" and "Boat tail","Booster
-    // shoulder" — both artefacts of stacking parts that overlap. What is left
-    // is the one real step, into the 6 in booster shoulder.
     expect(complex.some((w) => /DISCONTINUITY/.test(w) && /Fin can|Boat tail/.test(w))).toBe(false);
-    expect(complex.some((w) => /DISCONTINUITY/.test(w) && /"Body tube", "Booster shoulder"/.test(w))).toBe(true);
-    // The overlap the pod really is, said honestly (desktop raises it too).
-    expect(complex.some((w) => /PODSET_OVERLAP/.test(w) && /Fin can/.test(w))).toBe(true);
+    expect(complex.some((w) => /PODSET_OVERLAP/.test(w) && /Fin can/.test(w))).toBe(false);
 
-    // Show-off GAINS a truthful one: its 1.5 in tube really does step to
-    // 2.73 in, a step the stacked fin can used to bridge. Ship the honest
-    // warning rather than hide it.
     resetEngine();
     const showoff = OrkRocket.buildTree(engineTree(importCdx1(fixture('Show-off.CDX1')).tree))
       .staticInfo().warningTexts;
-    expect(showoff.some((w) => /DISCONTINUITY/.test(w) && /"Body tube", "Body tube"/.test(w))).toBe(true);
-    expect(showoff.some((w) => /DISCONTINUITY/.test(w) && /Fin can|Boat tail/.test(w))).toBe(false);
+    expect(showoff.some((w) => /DISCONTINUITY/.test(w))).toBe(false);
   }, 120000);
+});
+
+describe('RASAero fin-can round trips', () => {
+  const IN = 39.37;
+  const tubeXml = '<BodyTube><Length>20</Length><Diameter>3</Diameter></BodyTube>';
+  const canXml = '<FinCan><Length>4</Length><Diameter>3.2</Diameter>';
+  const design = (parts: string) => `<RASAeroDocument><RocketDesign>${parts}</RocketDesign></RASAeroDocument>`;
+  const fields = ['Length', 'Diameter', 'InsideDiameter', 'ShoulderLength', 'Location', 'Offset'];
+  const allCanFields = (xml: string) => Array.from(parseXml(xml, 'RASAero').querySelectorAll('FinCan'),
+    can => fields.map(field => Number(can.querySelector(`:scope > ${field}`)!.textContent)));
+  const canFields = (xml: string) => allCanFields(xml)[0];
+  const lossesFor = (tree: RocketTree) => checkFormatLoss('cdx1', { tree, launch: DEFAULT_CONDITIONS, motors: {},
+    configs: [], activeConfigId: null, flightData: {}, measured: { massKg: null, cgM: null } }).losses;
+  const fitMotor = (designation: string, diameterMm: number, lengthMm: number): MountMotor => ({
+    label: designation, meta: { label: designation }, ignition: { event: 'automatic', delay: 0 },
+    spec: { designation, diameter: diameterMm / 1000, length: lengthMm / 1000, ejectionDelay: 0, cgX: lengthMm / 2000,
+      times: [0, 1], thrusts: [1, 1], masses: [1, 1] },
+  });
+  const canFixtures = readdirSync(join(here, '__fixtures__')).filter(name => /\.CDX1$/i.test(name)
+    && fixture(name).includes('<FinCan>'));
+
+  it.each(canFixtures)('keeps the fin-can fields and host fin location in %s through .ork and .CDX1', name => {
+    const original = fixture(name);
+    const loaded = importCdx1(original);
+    if (name === 'Complex.Two-Stage.CDX1') {
+      // The strict booster writer refuses the fixture's widening aft flare.
+      expect(() => exportCdx1({ name, tree: loaded.tree })).toThrow(/transitions/);
+      const booster = loaded.tree.components[1]!;
+      expect(booster.children!.at(-1)!.type).toBe('transition');
+      booster.children!.pop();
+    }
+    const { tree } = importOrk(exportOrk({ name, tree: loaded.tree }));
+    const parts = cdx1WrittenParts(tree);
+    expect([...parts.steppedCans].map(n => n.name)).toEqual(['Fin can tube']);
+    expect([...parts.canLiners].map(n => n.name)).toEqual(['Fin can liner']);
+    const saved = exportCdx1({ name, tree });
+    expect(canFields(saved)).toEqual(canFields(original));
+    const hostFinLocation = (xml: string) => {
+      const parts = Array.from(parseXml(xml, 'RASAero').querySelector('RocketDesign')!.children);
+      return parts[parts.findIndex(part => part.tagName === 'FinCan') - 1]?.querySelector('Fin > Location')?.textContent;
+    };
+    expect(hostFinLocation(saved)).toBe(hostFinLocation(original));
+    const reopened = importCdx1(saved);
+    expect(canFields(exportCdx1({ name, tree: reopened.tree }))).toEqual(canFields(original));
+    expect(cdx1WrittenParts(reopened.tree).canLiners.size).toBe(1);
+  });
+
+  it('rejects uppercase .ork fin-can markers and keeps valid markers before an invalid repeat', () => {
+    const loaded = importCdx1(design(tubeXml + canXml + '</FinCan>'));
+    const saved = exportOrk({ name: loaded.name, tree: loaded.tree });
+    const markers = (xml: string) => flatten(importOrk(xml).tree.components).flatMap(n => n['rasaeroPart'] ?? []);
+    const repeated = saved.replace(/<rasaeropart>[^<]+<\/rasaeropart>/g, '$&<rasaeropart>bogus</rasaeropart>');
+    const uppercase = saved.replace(/<rasaeropart>([^<]+)<\/rasaeropart>/g,
+      (_, value: string) => `<rasaeropart>${value.toUpperCase()}</rasaeropart>`);
+    expect(markers(repeated)).toEqual(['fincan', 'fincanliner']);
+    expect(markers(uppercase)).toEqual([]);
+  });
+
+  it('keeps the MESOS stated launch weights on their original basis', () => {
+    const { tree } = importCdx1(fixture('MESOS_Last_Preflight_File.CDX1'));
+    const weights = tree.components.map(stage => (stage[STATED_STAGE_FIGURES] as StatedStageFigures).launchKg!);
+    expect(weights[0]! * 2.20462262).toBeCloseTo(23.31, 8);
+    expect((weights[0]! + weights[1]!) * 2.20462262).toBeCloseTo(87.05, 8);
+  });
+
+  it('keeps a shoulderless can inside the flush tolerance and uses a pod outside it or when the host is too short', () => {
+    const input = (loc: number, length = 4) => importCdx1(design(tubeXml + canXml.replace('>4<', `>${length}<`)
+      + `<Location>${loc}</Location><Offset>-${length}</Offset></FinCan>`));
+    const stepped = input(20.001);
+    expect(stepped.tree.components[0]!.children!.map(c => c.type)).toEqual(['bodytube', 'bodytube']);
+    expect(canFields(exportCdx1({ name: stepped.name, tree: stepped.tree }))).toEqual([4, 3.2, 3, 0, 20, -4]);
+    for (const legacy of [input(20.0011), input(20, 20), input(20, 21)]) {
+      expect(legacy.tree.components[0]!.children!.map(c => c.type)).toEqual(['bodytube']);
+      expect(legacy.tree.components[0]!.children![0]!.children![0]!.type).toBe('podset');
+      expect(cdx1WrittenParts(legacy.tree).canLiners.size).toBe(0);
+      expect(exportCdx1({ name: legacy.name, tree: legacy.tree })).toContain('<FinCan>');
+    }
+  });
+
+  it('keeps the assumed guide at the shortened host midpoint and recomputes the lug separation', () => {
+    const equipment = '<LaunchLugDiameter>0.25</LaunchLugDiameter><LaunchLugLength>0.5</LaunchLugLength>'
+      + '<RailGuideDiameter>0.4</RailGuideDiameter><RailGuideHeight>0.2</RailGuideHeight>';
+    const loaded = importCdx1(design(tubeXml.replace('</BodyTube>', equipment + '</BodyTube>')
+      + canXml + '<ShoulderLength>1</ShoulderLength></FinCan>'));
+    const saved = exportCdx1({ name: loaded.name, tree: loaded.tree });
+    const writtenEquipment = parseXml(saved, 'RASAero').querySelector('BodyTube')!;
+    expect(writtenEquipment.querySelector('LaunchLugLength')?.textContent).toBe('0.5');
+    expect(writtenEquipment.querySelector('RailGuideHeight')?.textContent).toBe('0.2');
+    const host = loaded.tree.components[0]!.children![0]!;
+    const lug = host.children!.find(c => c.type === 'launchlug')!;
+    const guide = host.children!.find(c => c['rasaeroHardware'] === 'railguide')!;
+    expect(host['length']).toBeCloseTo(15 / IN, 10);
+    expect(lug.position).toEqual({ method: 'top', offset: 0.0254 });
+    expect(lug['instanceSeparation']).toBeCloseTo(14.5 / IN - 0.0508, 10);
+    expect(guide.position).toEqual({ method: 'middle', offset: 0 });
+  });
+
+  it('keeps unplaced hardware at the shortened host midpoint without warning of a guide or shoe wake', () => {
+    const nose = '<NoseCone><Length>10</Length><Diameter>3</Diameter></NoseCone>';
+    const hostXml = '<BodyTube><Length>12</Length><Diameter>3</Diameter>'
+      + '<RailGuideDiameter>0.5</RailGuideDiameter><RailGuideHeight>0.5</RailGuideHeight><LaunchShoeArea>0.25</LaunchShoeArea>'
+      + '<Protuberance><StreamlinedNoBaseDrag>0.25</StreamlinedNoBaseDrag></Protuberance></BodyTube>';
+    const fin = '<Fin><Count>3</Count><Chord>4</Chord><TipChord>2</TipChord><Span>3</Span>'
+      + '<SweepDistance>1</SweepDistance><Location>4</Location></Fin>';
+    const { tree } = importCdx1(design(nose + hostXml + canXml + fin + '</FinCan>'));
+    const host = tree.components[0]!.children![1]!;
+    expect(host['length']).toBeCloseTo(8 / IN, 10);
+    expect(host.children).toHaveLength(3);
+    for (const child of host.children!) expect(child.position).toEqual({ method: 'middle', offset: 0 });
+    expect(wakeShadowWarnings(tree).join('\n')).not.toMatch(/RASAero rail guides|RASAero launch shoes/);
+    // A known aft shift would put the hardware close enough to shadow the fins.
+    host.children!.find(c => c['rasaeroHardware'] === 'railguide')!.position!.offset = 2 / IN;
+    expect(wakeShadowWarnings(tree).join('\n')).toContain('RASAero rail guides');
+  });
+
+  it.each([[1, 0.25], [2, 0]])('bounds a %s in lug pair on a shortened 1.5 in host', (length, margin) => {
+    const hostXml = '<BodyTube><Length>6</Length><Diameter>3</Diameter>'
+      + `<LaunchLugDiameter>0.25</LaunchLugDiameter><LaunchLugLength>${length}</LaunchLugLength></BodyTube>`;
+    const { tree } = importCdx1(design(hostXml + canXml.replace('>4<', '>4.5<') + '</FinCan>'));
+    const host = tree.components[0]!.children![0]!;
+    const lug = host.children![0]!;
+    expect(host['length']).toBeCloseTo(1.5 / IN, 10);
+    expect(lug.position?.method).toBe('top');
+    expect(lug.position?.offset).toBeCloseTo(margin / IN, 10);
+    expect(lug['instanceSeparation']).toBe(0);
+  });
+
+  it('round-trips a second consecutive fin can as a pod on the first', () => {
+    const first = canXml.replace('>4<', '>6<') + '<ShoulderLength>1</ShoulderLength><Location>20</Location><Offset>-6</Offset></FinCan>';
+    const second = '<FinCan><Length>2</Length><Diameter>3.4</Diameter><ShoulderLength>0.5</ShoulderLength>'
+      + '<Location>20</Location><Offset>-2</Offset></FinCan>';
+    const assertParts = (tree: RocketTree) => {
+      const chain = tree.components[0]!.children!;
+      expect(chain.map(n => n.type)).toEqual(['bodytube', 'transition', 'bodytube']);
+      const can = chain[2]!;
+      expect(can['length']).toBeCloseTo(6 / IN, 10);
+      expect(can.children?.find(n => n['rasaeroPart'] === 'fincanliner')?.['length']).toBeCloseTo(7 / IN, 10);
+      const pod = can.children?.find(n => n.type === 'podset');
+      expect(pod?.position).toEqual({ method: 'bottom', offset: 0 });
+      expect(pod?.children?.at(-1)?.['length']).toBeCloseTo(2 / IN, 10);
+    };
+    const loaded = importCdx1(design(tubeXml + first + second));
+    assertParts(loaded.tree);
+    const saved = exportCdx1({ name: loaded.name, tree: loaded.tree });
+    expect(allCanFields(saved)).toEqual([[6, 3.2, 3, 1, 20, -6], [2, 3.4, 3.2, 0.5, 20, -2]]);
+    assertParts(importCdx1(saved).tree);
+  });
+
+  it('treats negative fin-can shoulder length as zero', () => {
+    const { tree } = importCdx1(design(tubeXml + canXml + '<ShoulderLength>-1</ShoulderLength></FinCan>'));
+    const chain = tree.components[0]!.children!;
+    expect(chain.map(n => n.type)).toEqual(['bodytube', 'bodytube']);
+    expect(chain[0]!['length']).toBeCloseTo(16 / IN, 10);
+    expect(chain[1]!.children?.[0]?.['length']).toBeCloseTo(4 / IN, 10);
+  });
+
+  it('ignores an out-of-range inside diameter when the can has no shoulder', () => {
+    const { tree } = importCdx1(design(tubeXml + canXml + '<InsideDiameter>4</InsideDiameter></FinCan>'));
+    expect(tree.components[0]!.children!.map(n => n.type)).toEqual(['bodytube', 'bodytube']);
+  });
+
+  it.each([
+    ['zero covered length', 0, 3.2, 3, 0],
+    ['negative can length', -1, 3.2, 3, 3],
+    ['can narrower than the host', 4, 2.9, 2.8, 1],
+    ['inside diameter wider than the can', 4, 3.2, 3.5, 1],
+  ])('uses pod geometry for %s', (_reason, length, diameter, inside, shoulder) => {
+    const can = `<FinCan><Length>${length}</Length><Diameter>${diameter}</Diameter>`
+      + `<InsideDiameter>${inside}</InsideDiameter><ShoulderLength>${shoulder}</ShoulderLength></FinCan>`;
+    const { tree } = importCdx1(design(tubeXml + can));
+    const chain = tree.components[0]!.children!;
+    expect(chain.map(n => n.type)).toEqual(['bodytube']);
+    expect(chain[0]!['length']).toBeCloseTo(20 / IN, 10);
+    expect(chain[0]!.children?.[0]?.type).toBe('podset');
+  });
+
+  it.each(['marker', 'narrow can', 'narrowing shoulder', 'shoulder mismatch', 'shoulder fins'])('exports plain parts when an edit breaks the pattern: %s', edit => {
+    const loaded = importCdx1(design(tubeXml + canXml + '<ShoulderLength>1</ShoulderLength></FinCan>'));
+    const [host, shoulder, can] = loaded.tree.components[0]!.children! as [ComponentNode, ComponentNode, ComponentNode];
+    const losses = () => lossesFor(loaded.tree).join('\n');
+    expect(losses()).not.toMatch(/Fin can liner|Inner parts \(inner tubes\)/);
+    expect(lossesFor(loaded.tree).find(note => note.startsWith('Component and stage names')) ?? '').not.toContain('Fin can tube');
+    if (edit === 'marker') delete can['rasaeroPart'];
+    if (edit === 'narrow can') {
+      const radius = (host['outerRadius'] as number) - 0.001;
+      can['outerRadius'] = radius;
+      shoulder['aftRadius'] = radius;
+      shoulder['foreRadius'] = radius - 0.001;
+    }
+    if (edit === 'narrowing shoulder') shoulder['foreRadius'] = (can['outerRadius'] as number) + 0.001;
+    if (edit === 'shoulder mismatch') shoulder['aftRadius'] = (can['outerRadius'] as number) + 0.001;
+    if (edit === 'shoulder fins') shoulder.children = [{ type: 'trapezoidfinset' }];
+    const saved = exportCdx1({ name: loaded.name, tree: loaded.tree });
+    expect(saved).not.toContain('<FinCan>');
+    expect((saved.match(/<BodyTube>/g) ?? [])).toHaveLength(2);
+    expect(saved).toContain('<Transition>');
+    expect(losses()).toMatch(/Inner parts \(inner tubes\)/);
+  });
+
+  it('refuses an edited non-conical fin-can shoulder', () => {
+    const loaded = importCdx1(design(tubeXml + canXml + '<ShoulderLength>1</ShoulderLength></FinCan>'));
+    loaded.tree.components[0]!.children![1]!['shape'] = 'ogive';
+    expect(() => exportCdx1({ name: loaded.name, tree: loaded.tree })).toThrow(/transitions must be conical/);
+  });
+
+  it.each([
+    ['radius', { outerRadius: 0.03 }],
+    ['length', { length: 0.14 }],
+    ['position method', { position: { method: 'top', offset: 0 } }],
+    ['position offset', { position: { method: 'bottom', offset: 0.002 } }],
+    ['radial position', { radialPosition: 0.001 }],
+    ['cluster', { cluster: '3-ring' }],
+    ['fill', { filled: true }],
+    ['children', { children: [{ type: 'masscomponent', id: 'liner-mass' }] }],
+    ['thickness', { thickness: 0.005 }],
+    ['material', { materialName: 'Fiberglass' }],
+    ['density', { density: 1850 }],
+  ])('discloses a liner edit to %s as CDX1 format loss', (_field, edit) => {
+    const { tree } = importCdx1(design(tubeXml + canXml + '<ShoulderLength>1</ShoulderLength></FinCan>'));
+    const liner = tree.components[0]!.children!.at(-1)!.children!.find(n => n['rasaeroPart'] === 'fincanliner')!;
+    Object.assign(liner, edit);
+    const notes = lossesFor(tree).join('\n');
+    expect(cdx1WrittenParts(tree).canLiners.size).toBe(0);
+    expect(notes).toMatch(/Inner parts \(inner tubes(?:, mass objects)?\)/);
+    expect(notes).toMatch(/Materials and walls[^\n]*“Fin can liner”/);
+  });
+
+  it.each([
+    ['the remaining host', 1e-6, 4 / IN, 4 / IN],
+    ['the covered section', 16 / IN, 1e-6, 0],
+  ])('discloses liner loss when CDX1 precision removes %s', (_part, hostLength, canLength, linerLength) => {
+    const loaded = importCdx1(design(tubeXml + canXml + '</FinCan>'));
+    const [host, can] = loaded.tree.components[0]!.children!;
+    host!['length'] = hostLength;
+    can!['length'] = canLength;
+    can!.children![0]!['length'] = linerLength;
+    const saved = exportCdx1({ name: loaded.name, tree: loaded.tree });
+    expect(cdx1WrittenParts(importCdx1(saved).tree).canLiners.size).toBe(0);
+    expect(lossesFor(loaded.tree).join('\n')).toMatch(/Inner parts \(inner tubes\)/);
+  });
+
+  it.each(['Complex.Two-Stage.CDX1', 'Show-off.CDX1'])('estimates the same motor room as the flush pod in %s', name => {
+    const source = fixture(name);
+    const { tree } = importCdx1(source);
+    const legacy = importCdx1(source.replace(/(<FinCan>[\s\S]*?<Offset>)([^<]+)/,
+      (_, prefix: string, offset: string) => prefix + (Number(offset) + 0.01)));
+    const can = tree.components[0]!.children!.find(n => n['rasaeroPart'] === 'fincan')!;
+    const host = legacy.tree.components[0]!.children!.find(n => n.children?.some(p => p.name === 'Fin can'))!;
+    host.children!.find(p => p.name === 'Fin can')!.position!.offset = 0;
+    const room = estimateMotorRoom(tree, can.id!);
+    const previous = estimateMotorRoom(legacy.tree, host.id!);
+    expect(room?.lengthM).toBeCloseTo(previous!.lengthM, 10);
+    expect(room?.limitedBy).toBe(previous!.limitedBy);
+    expect(room!.lengthM).toBeGreaterThan(can['length'] as number);
+  });
+
+  const minimumDiameterCan = (diameter = 2.40) => importCdx1(design(
+    '<BodyTube><Length>30</Length><Diameter>2.26</Diameter></BodyTube>'
+    + `<FinCan><Length>6</Length><Diameter>${diameter}</Diameter><ShoulderLength>0.5</ShoulderLength></FinCan>`)).tree;
+
+  it.each([2.40, 2.50])('checks a 54 mm case through both assumed walls on a %s in stepped can', diameter => {
+    const tree = minimumDiameterCan(diameter);
+    const can = tree.components[0]!.children!.at(-1)!;
+    const motor = fitMotor('54 mm case', 54, 326);
+    expect(measureMotorRoom(tree, can.id!, motor.spec.diameter)?.lengthM).toBeCloseTo(30 / IN, 10);
+    expect(motorFitWarnings(tree, [[can.id!, motor]])).toEqual([]);
+  });
+
+  it.each([
+    ['a measured fin can', { boreAssumed: false }],
+    ['an assumed-bore tube without the can marker', { rasaeroPart: undefined }],
+  ])('keeps the restrictive forward bore for %s', (_kind, edit) => {
+    const tree = minimumDiameterCan();
+    const can = tree.components[0]!.children!.at(-1)!;
+    Object.assign(can, edit);
+    expect(measureMotorRoom(tree, can.id!, 0.054)).toMatchObject({ limitedBy: 'Fin can shoulder' });
+    expect(measureMotorRoom(tree, can.id!, 0.054)!.lengthM).toBeLessThan(0.326);
+  });
+
+  it('keeps a measured host wall as a real motor obstruction', () => {
+    const tree = minimumDiameterCan();
+    const [host, , can] = tree.components[0]!.children!;
+    host!['boreAssumed'] = false;
+    expect(measureMotorRoom(tree, can!.id!, 0.054)).toMatchObject({ limitedBy: 'Body tube' });
+  });
+
+  it('limits the unloaded estimate when the measured host has no open bore', () => {
+    const { tree } = importCdx1(design(tubeXml + canXml + '</FinCan>'));
+    const [host, can] = tree.components[0]!.children!;
+    host!['boreAssumed'] = false;
+    host!['thickness'] = host!['outerRadius'];
+    expect(estimateMotorRoom(tree, can!.id!)).toMatchObject({ limitedBy: 'Body tube' });
+  });
+
+  it.each([
+    ['a measured wall', { thickness: 0.003 }, 0.054],
+    ['an ogive shape', { shape: 'ogive' }, 0.054],
+    ['an aft radius that no longer meets the can', { aftRadius: 0.029 }, 0.054],
+    ['a profile that widens going forward', { foreRadius: 0.035 }, 0.0585],
+  ])('keeps the shoulder wall when it has %s', (_kind, edit, diameter) => {
+    const tree = minimumDiameterCan();
+    const [, shoulder, can] = tree.components[0]!.children!;
+    Object.assign(shoulder!, edit);
+    expect(measureMotorRoom(tree, can!.id!, diameter)).toMatchObject({ limitedBy: 'Fin can shoulder' });
+  });
+
+  it('matches the flush pod mass, CG and inertias to 1e-9 relative', async () => {
+    const { OrkRocket } = await import('@online-openrocket/engine');
+    const { engineTree } = await import('../tree/treeModel.js');
+    const shape = tubeXml + canXml + '<ShoulderLength>1</ShoulderLength>';
+    const stepped = importCdx1(design(shape + '</FinCan>')).tree;
+    const legacy = importCdx1(design(shape + '<Location>21</Location><Offset>-4</Offset></FinCan>')).tree;
+    const pod = legacy.components[0]!.children![0]!.children![0]!;
+    expect(pod.type).toBe('podset');
+    pod.position!.offset = 0;
+    const compare = (tree: RocketTree) => {
+      const rocket = OrkRocket.buildTree(engineTree(tree));
+      try { return rocket.staticInfo(); } finally { rocket.release(); }
+    };
+    const actual = compare(stepped);
+    const expected = compare(legacy);
+    for (const key of ['massEmpty', 'cgEmpty', 'rotationalInertiaEmpty', 'longitudinalInertiaEmpty'] as const) {
+      expect(Math.abs(actual[key] / expected[key] - 1), key).toBeLessThan(1e-9);
+    }
+  });
+
+  it.each([
+    ['Complex.Two-Stage.CDX1', 1, 0.941, 0.950],
+    ['Show-off.CDX1', (1 / 2.73) ** 2, 0.950, 0.958],
+    ['MESOS_Last_Preflight_File.CDX1', (3.75 / 4.68) ** 2, 0.964, 0.970],
+  ] as const)('uses exposed base area and removes covered friction in %s', async (name, areaRatio, classicRatio, modifiedRatio) => {
+    const { OrkRocket } = await import('@online-openrocket/engine');
+    const { engineTree } = await import('../tree/treeModel.js');
+    const xml = fixture(name);
+    const stepped = importCdx1(xml);
+    const legacy = importCdx1(xml.replace(/(<FinCan>[\s\S]*?<Offset>)([^<]+)/,
+      (_, prefix: string, offset: string) => prefix + (Number(offset) + 0.01)));
+    const pod = flatten(legacy.tree.components).find(n => n.type === 'podset' && n.name === 'Fin can')!;
+    pod.position!.offset = 0;
+    const fitNotes = (result: typeof stepped, configIndex: number) => {
+      // The MESOS curve headers in statedLaunchWeight.test.ts supply the
+      // dimensions that the shipped catalogue lacks.
+      const mesosMotors = new Map([['M787', fitMotor('M787', 75, 954)], ['O4374', fitMotor('O4374', 114, 1508)]]);
+      const mounts = Object.entries(result.configs[configIndex]!.motors).flatMap<readonly [string, MountMotor]>(([id, ref]) => {
+        const known = name === 'MESOS_Last_Preflight_File.CDX1' ? mesosMotors.get(ref.designation) : undefined;
+        if (known) return [[id, known]];
+        const entry = findDbMotor(ref.designation);
+        return entry ? [[id, fitMotor(ref.designation, entry.diameter, entry.length)]] : [];
+      });
+      if (name === 'MESOS_Last_Preflight_File.CDX1') expect(mounts.map(([, motor]) => motor.label)).toEqual(['M787', 'O4374']);
+      const fit = motorFitWarnings(result.tree, mounts);
+      return fit.map(w => ({ key: w.key, motor: w.sources?.at(-1)?.name, evidence: 'motorFit' in w ? w.motorFit : undefined }));
+    };
+    stepped.configs.forEach((_, index) => {
+      const prior = fitNotes(legacy, index);
+      for (const warning of fitNotes(stepped, index)) {
+        expect(prior, JSON.stringify(warning)).toContainEqual(warning);
+      }
+    });
+    const mach = 0.3;
+    const law = 0.12 + 0.13 * mach * mach;
+    for (const model of ['classic', 'kbf', 'supersonic']) {
+      const sweep = (tree: RocketTree) => {
+        const rocket = OrkRocket.buildTree(engineTree(tree));
+        try {
+          rocket.setRogersModifiedBarrowman(model === 'kbf');
+          rocket.setSupersonicAero(model === 'supersonic');
+          return rocket.dragSweep({ machMin: mach, machMax: mach, machStep: 1 }).powerOff;
+        } finally {
+          rocket.release();
+        }
+      };
+      const actual = sweep(stepped.tree);
+      const before = sweep(legacy.tree);
+      expect(actual.base[0]! / (law * areaRatio), model).toBeCloseTo(1, 9);
+      expect(Math.abs(actual.base[0]! - before.base[0]!), model).toBeLessThan(1e-9);
+      // Three decimal places match the measured fixture ratios. The comparison
+      // is against the same file with a flush, overlapping legacy pod.
+      expect(actual.friction[0]! / before.friction[0]!, model)
+        .toBeCloseTo(model === 'classic' ? classicRatio : modifiedRatio, 3);
+    }
+  });
 });
 
 describe('RASAero import — supersonic airfoils, launch site, simulations', () => {
@@ -1621,17 +1974,7 @@ describe('RASAero export', () => {
     }
   });
 
-  it('writes an inline fin-can / boat-tail pod back out as <FinCan> and <BoatTail>', async () => {
-    // The importer's two pods are invisible to the stage walk (nosecone |
-    // bodytube | transition), so without this the export lost both parts
-    // outright: Show-off went from 6 parts to 5, a silent round-trip loss
-    // worse than the mis-stationed <BodyTube> it replaced. Desktop loses them
-    // too — its RocketDesignDTO walks only the axial chain — so this goes
-    // deliberately beyond desktop parity.
-    //
-    // Show-off, not Complex.Two-Stage: Complex's BOOSTER boat tail WIDENS
-    // (6 → 6.5 in) and the booster writer refuses it for unrelated reasons,
-    // which the "refuses a booster with extra transitions" test already pins.
+  it('writes the stepped fin can and recessed boat tail in Show-off at their original stations', async () => {
     const { OrkRocket, resetEngine } = await import('@online-openrocket/engine');
     const { engineTree } = await import('../tree/treeModel.js');
     const first = importCdx1(fixture('Show-off.CDX1'));
@@ -1650,6 +1993,7 @@ describe('RASAero export', () => {
     expect(finCan).toMatch(/<Fin>/); // the fins came back with it
 
     const boatTail = /<BoatTail>[\s\S]*?<\/BoatTail>/.exec(xml)![0];
+    expect(xml.indexOf('</FinCan>')).toBeLessThan(xml.indexOf('<BoatTail>'));
     expect(boatTail).toMatch(/<PartType>BoatTail<\/PartType>/);
     expect(boatTail).toMatch(/<Location>19<\/Location>/);
     expect(boatTail).toMatch(/<RearDiameter>0\.25<\/RearDiameter>/);
@@ -3413,7 +3757,7 @@ describe('RASAero export — a blank temperature is the site’s standard one', 
  * counts the RockSim reader.
  */
 describe('RASAero import — a part hung under a tube does not copy its siblings', () => {
-  // 995: a fin can or recessed boat tail imports as a pod set and its tube, so
+  // 995: an offset fin can or recessed boat tail imports as a pod and its tube, so
   // this many fit under the 2,000-part limit at open (board row 84).
   const N = 995;
   const cdx = (inTube: string, after: string) => `<?xml version="1.0"?><RASAeroDocument><RocketDesign>
@@ -3426,7 +3770,7 @@ describe('RASAero import — a part hung under a tube does not copy its siblings
   it.each([
     ['protuberances', cdx(many('<Protuberance><StreamlinedNoBaseDrag>0.1</StreamlinedNoBaseDrag></Protuberance>'), ''),
       'protuberance'],
-    ['fin cans', cdx('', many('<FinCan><PartType>FinCan</PartType><Length>2</Length><Diameter>3.2</Diameter></FinCan>')),
+    ['fin cans', cdx('', many('<FinCan><Length>2</Length><Diameter>3.2</Diameter><Location>31</Location><Offset>-2</Offset></FinCan>')),
       'podset'],
     ['recessed boat tails', cdx('', many('<BoatTail><PartType>BoatTail</PartType><Length>2</Length><Diameter>3</Diameter>'
       + '<RearDiameter>2.5</RearDiameter></BoatTail>')
@@ -3625,7 +3969,8 @@ describe('a blank part goes out as the part the kernel flies (B1)', () => {
         part('trapezoidfinset', 'fins'), part('launchlug', 'lug'), part('protuberance', 'bump'),
         part('parachute', 'chuteA'), part('parachute', 'chuteB', { deployEvent: 'altitude' }),
         part('podset', 'can', { instanceCount: 1, radiusMethod: 'free', radiusOffset: 0, children: [
-          part('transition', 'canShoulder'), part('bodytube', 'canTube', { children: [part('trapezoidfinset', 'canFins')] })] }),
+          part('transition', 'canShoulder'), part('bodytube', 'canTube', { children: [part('trapezoidfinset', 'canFins')] })],
+          position: { method: 'bottom', offset: 0.01 } }),
       ] }),
       part('transition', 'neck', { aftRadius: 0.01 }),
       part('bodytube', 'aftTube', { outerRadius: 0.01, children: [part('freeformfinset', 'freeFins')] }),

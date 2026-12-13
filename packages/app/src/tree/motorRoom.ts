@@ -1,4 +1,5 @@
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
+import { hasAssumedMotorBore } from '../services/assumedBore.js';
 import { isAssembly } from './assembly.js';
 import { clusterOffsets } from './cluster.js';
 import { lineInstanceCount } from './counts.js';
@@ -305,20 +306,49 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
   // so there is no room to estimate. Measured anyway, a section of radius 0
   // slipped past a bulkhead on the axis and the room ran on to the nose cone.
   if (!(motor.r > 0)) return null;
-  const exposedMotor = loadedDiameterM !== undefined && Number.isFinite(loadedDiameterM) && loadedDiameterM > 0
-    ? { ...motor, r: loadedDiameterM / 2 } : motor;
+  const loadedRadius = loadedDiameterM !== undefined && Number.isFinite(loadedDiameterM) && loadedDiameterM > 0
+    ? loadedDiameterM / 2 : undefined;
+  const exposedMotor = loadedRadius === undefined ? motor : { ...motor, r: loadedRadius };
   const offset = Math.max(...motor.centres.map(m => Math.hypot(m.y, m.z)));
   const reach = offset + motor.r;
   const exposedReach = offset + exposedMotor.r;
+  const assumedCan = mount['rasaeroPart'] === 'fincan' && hasAssumedMotorBore(mount);
+  let forwardReach = reach;
+  let assumedShoulder: ComponentNode | undefined;
+  if (assumedCan) {
+    forwardReach = exposedReach;
+    const orderedStations = Array.from(stations.values());
+    const precedingShell = (station: number) => orderedStations.find(s => s.parent === mine.parent
+      && CHAIN.has(s.node.type) && s.end - s.start > STATION_TOLERANCE_M
+      && Math.abs(s.end - station) <= STATION_TOLERANCE_M);
+    const previous = precedingShell(mine.start);
+    const shoulder = previous?.node.type === 'transition' ? previous : undefined;
+    const host = (shoulder ? precedingShell(shoulder.start) : previous)?.node;
+    if (host?.type === 'bodytube') {
+      // The pod form measured from the host bore. The larger can shell is
+      // only the seat for the case, so use the host bore for an unloaded estimate.
+      const hostBore = mountBore(host) / 2;
+      if (loadedRadius === undefined && hostBore > 0) forwardReach = offset + Math.min(motor.r, hostBore);
+      if (shoulder) {
+        const { node } = shoulder;
+        const aft = numOpt(node, 'aftRadius');
+        if (node['shape'] === 'conical' && aft !== undefined && num(node, 'foreRadius', Infinity) <= aft
+          && Math.abs(aft - kernelNum(mount, 'outerRadius')) <= RADIAL_TOLERANCE_M
+          && kernelNum(node, 'thickness') === 0.002) assumedShoulder = node;
+      }
+    }
+  }
+  const loadedAssumedCan = assumedCan && loadedRadius !== undefined;
 
   // The mount protects the case along its own length. There can be exposed
   // stock both forward of the mount and between its aft end and the motor seat.
   const exposedContact = (fore: number, aft: number, boreAt?: (station: number) => number) =>
     shellStop(Math.max(fore, mountAft), Math.min(aft, motorAft), exposedReach, boreAt);
   const forwardContact = (fore: number, aft: number, boreAt?: (station: number) => number) =>
-    shellStop(fore, Math.min(aft, mine.start), reach, boreAt);
-  const shellContact = (fore: number, aft: number, boreAt?: (station: number) => number) =>
-    Math.max(exposedContact(fore, aft, boreAt), forwardContact(fore, aft, boreAt));
+    shellStop(fore, Math.min(aft, mine.start), forwardReach, boreAt);
+  const shellContact = (fore: number, aft: number, boreAt?: (station: number) => number,
+    forwardBore = boreAt) =>
+    Math.max(exposedContact(fore, aft, boreAt), forwardContact(fore, aft, forwardBore));
 
   for (const { start, end, node } of stations.values()) {
     if (node.id === mountId || !frame.has(node.id)) continue;
@@ -336,9 +366,9 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
       const reachesForward = mine.start - start > STATION_TOLERANCE_M;
       const transition = node.type === 'transition';
       const openForward = transition || mountAncestors.has(node.id);
-      const profileContact = (boreAt?: (station: number) => number) => Math.max(
+      const profileContact = (boreAt?: (station: number) => number, forwardBore = boreAt) => Math.max(
         reachesOverhang ? exposedContact(start, end, boreAt) : -Infinity,
-        forwardContact(start, end, openForward ? boreAt : undefined),
+        forwardContact(start, end, openForward ? forwardBore : undefined),
       );
       contact = profileContact();
       if (!filled && (reachesOverhang || (reachesForward && openForward))) {
@@ -351,7 +381,9 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
           const radiusAt = profileRadius(shape, numOpt(node, 'shapeParameter'), end - start, foreRadius, aftRadius,
             typeof node['clipped'] === 'boolean' ? node['clipped'] : undefined);
           const boreAt = (station: number) => radiusAt(station - start) - wall;
-          contact = profileContact(boreAt);
+          // CDX1 does not give the wall thickness for this manufactured step.
+          contact = profileContact(boreAt,
+            loadedAssumedCan && node === assumedShoulder ? station => radiusAt(station - start) : boreAt);
         }
       }
       // A shoulder is stock of its own: checked whether or not the body is
@@ -377,8 +409,10 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
         }
       }
     } else if (node.type === 'bodytube') {
-      const bore = kernelNum(node, 'outerRadius') - kernelNum(node, 'thickness');
-      contact = shellContact(start, end, node['filled'] === true ? undefined : () => bore);
+      const outer = kernelNum(node, 'outerRadius');
+      const bore = outer - kernelNum(node, 'thickness');
+      const boreAt = node['filled'] === true ? undefined : () => bore;
+      contact = shellContact(start, end, boreAt, loadedAssumedCan && hasAssumedMotorBore(node) ? () => outer : boreAt);
     } else if (bulkhead || node.type === 'engineblock') {
       contact = -Infinity;
       // The station map holds instance zero. Preserve the flush bulkhead

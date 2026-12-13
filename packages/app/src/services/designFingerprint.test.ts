@@ -177,6 +177,20 @@ describe('flight design fingerprint', () => {
     expect(await fingerprintOf(design)).toBe(before);
   });
 
+  it('keeps fin-can provenance in ordinary Saves and ignores it in the flight fingerprint', async () => {
+    const { design } = fixture();
+    const can = design.tree.components[0]!.children![0]!;
+    const liner: ComponentNode = { type: 'innertube', id: 'liner', length: 0.2, outerRadius: 0.02 };
+    can.children!.push(liner);
+    const before = await fingerprintOf(design);
+    can['rasaeroPart'] = 'fincan';
+    liner['rasaeroPart'] = 'fincanliner';
+    const saved = exportOrk({ name: 'Stepped airframe', tree: design.tree });
+    expect(saved).toContain('<rasaeropart>fincan</rasaeropart>');
+    expect(saved).toContain('<rasaeropart>fincanliner</rasaeropart>');
+    expect(await fingerprintOf(design)).toBe(before);
+  });
+
   it.each([['filletRadius', 0.003], ['filletDensity', 850]])('hashes %s on an active fillet', async (key, value) => {
     const { design, fin } = fixture();
     Object.assign(fin, { filletRadius: 0.002, filletDensity: 700 });
