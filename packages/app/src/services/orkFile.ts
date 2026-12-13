@@ -551,7 +551,11 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   if (stages.length === 0) throw new Error('No stage found');
 
   // ---- automatic dimensions (see makeAutoRadii) -------------------------
-  const autoRadii = makeAutoRadii(rocketEl);
+  // The 22.02 savers stored the manual setting after `auto` (OpenRocket #871).
+  // The format version describes the XML, so only the creator identifies these files.
+  const legacyAutoRadius = /^OpenRocket\s+22\.02(?:\.\d+)*(?:\.(?:alpha|beta|rc)(?:\.\d+)?)?$/i
+    .test(doc.documentElement.getAttribute('creator')?.trim() ?? '');
+  const autoRadii = makeAutoRadii(rocketEl, legacyAutoRadius);
   // Lines resolve here; cords resolve after the stages are known, before preset checks.
   const autoRecoveryLengths = new Map<string, 'lineLength' | 'cordLength'>();
   const recoveryLength = (el: XmlElement, node: ComponentNode, tag: string, key: 'lineLength' | 'cordLength'): number | undefined => {
@@ -565,6 +569,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     return value;
   };
   const autoInferred: { name: string; radius: number }[] = [];
+  const autoReplaced = new Map<number, string[]>();
   // Carries the radius each name ACTUALLY got, not just the name: the fallback
   // is 25 mm for a centreline component and 5 mm for a mass object (see
   // autoDim below), and the note has to state the number this reader used.
@@ -572,17 +577,16 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   /** Automatic radii inside a part with no cavity (resolver answered 0): they keep their own size. */
   const autoNoCavity: { el: XmlElement; name: string; radius: number }[] = [];
   /**
-   * A dimension the desktop may write as a number, as `auto <lastvalue>`, or
-   * as a BARE `auto`. The first two parse to the number the desktop itself had
-   * resolved; the third has to be resolved here, from the neighbouring
-   * component, because `ComponentFactory` has no automatic path for it.
+   * Bare `auto` resolves here because `ComponentFactory` takes a number for
+   * these fields. A 22.02 `auto <number>` resolves the same way, with the
+   * stored manual setting as its fallback. Newer savers store the resolved size.
    *
    * A resolved value is always a NUMBER on the node, never an omission: the 2D
    * schematic, the 3D mesh and the aft view all fall back to hard 12 mm/9 mm
    * defaults for a missing radius, so a 4-inch airframe would draw as a stub
    * (docs/testing/findings-2026-08-22-import-fidelity.md item 6).
    */
-  const autoDim = (el: XmlElement, tag: string, fallback: number,
+  const autoDim = (el: XmlElement, tag: keyof typeof AUTO_RADIUS_FIELDS, fallback: number,
       resolve: (el: XmlElement) => number,
       // What an UNRESOLVABLE automatic radius becomes. Centreline components
       // take the desktop's own 25 mm SymmetricComponent.DEFAULT_RADIUS; a mass
@@ -604,13 +608,25 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     if (raw === undefined && tag === 'packedradius') return fallback;
     raw ??= 'auto';
     const last = automaticDimensionNumber(raw);
-    if (Number.isFinite(last)) return last; // plain number, or `auto <lastvalue>`
+    const hasStoredRadius = Number.isFinite(last);
+    if (hasStoredRadius && !(legacyAutoRadius && hasAutoRadiusPrefix(raw))) return last;
     const label = text(el, ':scope > name') ?? el.tagName;
     const r = resolve(el);
     if (r > 0) {
-      autoInferred.push({ name: label, radius: r });
+      if (!hasStoredRadius) autoInferred.push({ name: label, radius: r });
+      else {
+        const key = tag === 'packedradius' && el.tagName === 'masscomponent' ? 'radius' : AUTO_RADIUS_FIELDS[tag];
+        const used = boundedDimension(el, key, r);
+        if (used !== boundedDimension(el, key, last)) {
+          const side = el.tagName === 'transition' ? (tag === 'foreradius' ? ' (front)' : ' (rear)') : '';
+          const names = autoReplaced.get(used) ?? [];
+          names.push(`${label}${side}`);
+          autoReplaced.set(used, names);
+        }
+      }
       return r;
     }
+    if (hasStoredRadius) return last;
     if (r === 0) {
       autoNoCavity.push({ el, name: label, radius: noCavity });
       return noCavity;
@@ -624,9 +640,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
    * its CG half the packed length behind its front. Never read until KB1
    * (2026-10-01), and written back as a literal 0.025 / 0.0125, so a 254 mm
    * packed main flew and saved as 25 mm. An ABSENT tag stays absent — the
-   * kernel's own 25 mm x 12.5 mm, as before. `auto <r>` keeps the radius
-   * desktop resolved; a bare `auto` resolves to the cavity it sits in, as a
-   * mass component's does, else the kernel's 12.5 mm.
+   * kernel's own 25 mm x 12.5 mm, as before. Automatic values follow the same
+   * rules as a mass component, using the cavity when the value needs resolving.
    */
   const readPackedSize = (el: XmlElement, n: ComponentNode): void => {
     if (el.querySelector(':scope > packedlength')) n['packedLength'] = num(el, 'packedlength', 0.025, notes, LENGTH);
@@ -1683,15 +1698,26 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       ? `${uniq.slice(0, 4).join(', ')} and ${uniq.length - 4} more`
       : uniq.join(', ');
   };
+  const inferredDiameter = (radius: number): string => noticeQuantity('length', 2 * radius, units);
   if (autoInferred.length > 0) {
     const k = autoInferred.length;
-    const dias = [...new Set(autoInferred.map((a) => noticeQuantity('length', a.radius * 2, units)))].join(' / ');
+    const dias = [...new Set(autoInferred.map((a) => inferredDiameter(a.radius)))].join(' / ');
     notes.push(
       `${k} component${k === 1 ? '' : 's'} (${nameList(autoInferred.map((a) => a.name))}) `
       + 'had an automatic diameter with no value stored — how OpenRocket 15.03 and earlier '
       + `wrote one. ${k === 1 ? 'It was' : 'They were'} sized from the neighbouring component `
       + `the way OpenRocket does (${dias}); saving writes that number rather than “auto”. `
       + 'Worth a check against your build.');
+  }
+  if (autoReplaced.size > 0) {
+    const sizes = [...autoReplaced].map(([radius, names]) => {
+      const counts = new Map<string, number>();
+      for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+      const parts = [...counts].map(([name, count]) => `${noteField(name)}${count > 1 ? ` (${count} parts)` : ''}`);
+      return `${inferredDiameter(radius)} for ${parts.join(', ')}`;
+    });
+    notes.push(`This OpenRocket 22.02 file stored manual diameters for some automatic parts. `
+      + `The app used the neighbouring part or cavity to set ${sizes.join(' and ')}.`);
   }
   if (autoUnresolved.length > 0) {
     // Group by the fallback each name ACTUALLY got. A centreline component
@@ -4439,13 +4465,25 @@ function autoNum(el: XmlElement, tag: string, notes: string[], shown: NumDefault
  * has to be turned into a number HERE or the component silently takes a hard
  * fallback — 12 mm for a body tube, which is the defect this exists to fix.
  *
- * **OpenRocket 15.03 wrote all eight as a BARE `auto`**; 23.09+ append the last
- * resolved value, which autoDim reads from the trailing token.
- * That is why only 15.03-era files were affected, and they are exactly the files
- * a long-standing builder has in their archive.
+ * OpenRocket 15.03 could write bare `auto` for airframe radii. The 22.02
+ * savers append the stored manual radius to the four numbered forms above.
+ * From 23.09 the savers append the resolved radius instead (OpenRocket #2096).
  */
 /** Component tags that sit on the centreline (kernel `SymmetricComponent`). */
 const SYMMETRIC_TAGS = new Set(['nosecone', 'bodytube', 'transition']);
+
+const AUTO_RADIUS_FIELDS = {
+  radius: 'outerRadius', foreradius: 'foreRadius', aftradius: 'aftRadius', packedradius: 'packedRadius',
+};
+
+function hasAutoRadiusPrefix(raw: string): boolean {
+  return /^auto(?:\s|$)/i.test(raw.trim());
+}
+
+function boundedDimension(el: XmlElement, key: string, value: number): number {
+  const limit = fieldLimit(el.tagName as ComponentType, key);
+  return limit ? applyFieldLimit(limit, value) : value;
+}
 
 /**
  * `SymmetricComponent.DEFAULT_RADIUS` — what the desktop shows for an automatic
@@ -4521,7 +4559,7 @@ interface AutoRadii {
  * component. This reader answers `UNRESOLVED` for both, which becomes
  * DEFAULT_AUTO_RADIUS and the "no neighbour" note instead.
  */
-function makeAutoRadii(rocketEl: XmlElement): AutoRadii {
+function makeAutoRadii(rocketEl: XmlElement, legacyAutoRadius: boolean): AutoRadii {
   // Centreline chains. The rocket's axial stages share ONE chain — desktop's
   // getPreviousSymmetricComponent walks across stage boundaries — while a
   // parallel stage or pod set gets its own, with the body tube it hangs off
@@ -4557,12 +4595,10 @@ function makeAutoRadii(rocketEl: XmlElement): AutoRadii {
   };
 
   /**
-   * The number the AUTHOR stated for a dimension, or null when they left it
-   * automatic. `auto 0.0508` counts as stated: the desktop writes the value it
-   * had just resolved, so trusting it reproduces the desktop exactly and keeps
-   * every 23.09+ file importing bit-identically to before this existed.
+   * A radius that can anchor a neighbour's automatic setting. For 22.02, the
+   * stored automatic number only belongs to that part as its own fallback.
    */
-  const stated = (el: XmlElement, tag: string): number | null => {
+  const stated = (el: XmlElement, tag: string, allowStoredFallback = false): number | null => {
     // parseDecimal, like num() below: the neighbour's radius must read the
     // way the neighbour's own node reads it.
     const ringRadius = (tag === 'outerradius' || tag === 'innerradius')
@@ -4572,7 +4608,8 @@ function makeAutoRadii(rocketEl: XmlElement): AutoRadii {
       const t = raw.trim();
       if ((ringRadius || automatic) && t.toLowerCase() === 'auto') return null;
       const v = automatic ? automaticDimensionNumber(t) : parseDecimal(t);
-      return Number.isFinite(v) && (!ringRadius || nonnegative(v)) ? v : undefined;
+      if (!Number.isFinite(v) || (ringRadius && !nonnegative(v))) return undefined;
+      return automatic && legacyAutoRadius && !allowStoredFallback && hasAutoRadiusPrefix(t) ? null : v;
     });
   };
 
@@ -4660,11 +4697,16 @@ function makeAutoRadii(rocketEl: XmlElement): AutoRadii {
     const r = p ? front(p, new Set([el])) : UNRESOLVED;
     return r > 0 ? r : UNRESOLVED;
   };
-  const resolved = (v: number | null, fb: () => number): number =>
-    v !== null ? v : fb();
-  const dimension = (el: XmlElement, key: string, value: number): number => {
-    const limit = fieldLimit(el.tagName as ComponentNode['type'], key);
-    return limit ? applyFieldLimit(limit, value) : value;
+  // A packed object uses its host's resulting size, including the host's own
+  // stored fallback when the host cannot resolve a neighbour.
+  const resolved = (el: XmlElement, tag: keyof typeof AUTO_RADIUS_FIELDS,
+      resolve: (el: XmlElement) => number, fallback = UNRESOLVED): number => {
+    const value = stated(el, tag);
+    if (value !== null) return value;
+    const r = resolve(el);
+    if (r !== UNRESOLVED) return r;
+    const stored = legacyAutoRadius ? stated(el, tag, true) : null;
+    return stored === null ? fallback : boundedDimension(el, AUTO_RADIUS_FIELDS[tag], stored);
   };
   /** `BodyTube.getInnerRadius()`: the bore of a body tube, its own radius resolved as `packed` below describes. */
   const tubeBore = (tube: XmlElement): number => {
@@ -4674,12 +4716,9 @@ function makeAutoRadii(rocketEl: XmlElement): AutoRadii {
     // with a 0. The word `filled` read as no wall gave the full radius.
     const thickness = specialNum(tube, 'thickness', 0.002, 'filled');
     if (thickness === 'filled') return 0;
-    const r = dimension(tube, 'outerRadius', resolved(stated(tube, 'radius'), () => {
-      if (!tube.querySelector(':scope > radius')) return 0.012;
-      const b = bodyTube(tube);
-      return b > 0 ? b : DEFAULT_AUTO_RADIUS;
-    }));
-    const wall = dimension(tube, 'thickness', thickness);
+    const b = resolved(tube, 'radius', el => el.querySelector(':scope > radius') ? bodyTube(el) : 0.012, DEFAULT_AUTO_RADIUS);
+    const r = boundedDimension(tube, 'outerRadius', b);
+    const wall = boundedDimension(tube, 'thickness', thickness);
     return r > 0 ? Math.max(r - wall, 0) : UNRESOLVED;
   };
   /**
@@ -4700,9 +4739,9 @@ function makeAutoRadii(rocketEl: XmlElement): AutoRadii {
       // An omitted wall is read exactly as the importer reads it: 0 for a coupler or engine block (desktop OR's
       // constructor wall, clamped to the 0 outer radius it has before any parent), else the kernel default.
       const omitted = el.tagName === 'engineblock' || el.tagName === 'tubecoupler' ? 0 : kernelDefault(el.tagName, 'thickness') ?? 0.0005;
-      wall += dimension(el, 'thickness', stated(el, 'thickness') ?? omitted);
+      wall += boundedDimension(el, 'thickness', stated(el, 'thickness') ?? omitted);
       const outer = stated(el, 'outerradius') ?? (el.tagName === 'innertube' ? 0.0095 : null);
-      if (outer !== null) return Math.max(dimension(el, 'outerRadius', outer) - wall, 0);
+      if (outer !== null) return Math.max(boundedDimension(el, 'outerRadius', outer) - wall, 0);
       const host: XmlElement | null = el.parentElement?.parentElement ?? null;
       if (host?.tagName === 'bodytube') {
         const bore = tubeBore(host);
@@ -4726,12 +4765,12 @@ function makeAutoRadii(rocketEl: XmlElement): AutoRadii {
       // part it is drawn in.
       case 'nosecone': {
         // The base: from the part behind, or on a tail cone the part ahead.
-        const base = resolved(stated(owner, 'aftradius'), () => (flippedNose(owner) ? fore(owner) : aft(owner)));
+        const base = resolved(owner, 'aftradius', flippedNose(owner) ? fore : aft);
         return base === UNRESOLVED ? DEFAULT_AUTO_RADIUS : base;
       }
       case 'transition': {
-        const f = resolved(stated(owner, 'foreradius'), () => fore(owner));
-        const a = resolved(stated(owner, 'aftradius'), () => aft(owner));
+        const f = resolved(owner, 'foreradius', fore);
+        const a = resolved(owner, 'aftradius', aft);
         return Math.max(f, a) > 0 ? Math.max(f, a) : f === UNRESOLVED && a === UNRESOLVED ? DEFAULT_AUTO_RADIUS : UNRESOLVED;
       }
       case 'bodytube':
