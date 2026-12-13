@@ -378,7 +378,7 @@ function validFlownAutoDelays(v: unknown): Record<string, Record<string, number>
 /** The launch keys this build reads; any other is a newer build's, kept when it can be keyed. */
 const LAUNCH_KEYS: ReadonlySet<string> = new Set(['launchRodLengthM', 'launchGuideAllowance', 'launchRodAngleDeg',
   'launchRodAimDeg', 'windAverage', 'windStdDev', 'launchAltitudeM', 'temperatureC', 'pressureHPa', 'latitudeDeg',
-  'longitudeDeg', 'geodeticMethod', 'timeStepS', 'maxFlightTimeS', 'windLevels', 'windProfileSource']);
+  'longitudeDeg', 'geodeticMethod', 'timeStepS', 'maxFlightTimeS', 'windLevels', 'windProfileSource', 'cdx1PressureConversion']);
 const REQUIRED_LAUNCH_NUMBERS = ['launchRodLengthM', 'launchRodAngleDeg', 'windAverage', 'windStdDev',
   'launchAltitudeM', 'latitudeDeg'] as const;
 const finiteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -411,6 +411,9 @@ function repairStoredLaunch(l: Record<string, unknown>): boolean {
   }
   drop('launchGuideAllowance', v => typeof v === 'boolean');
   drop('geodeticMethod', v => GEODETIC_METHODS.some(m => m.value === v));
+  drop('cdx1PressureConversion', v => isTable(v)
+    && validStoredLaunchNumber('pressureHPa', v['pressureHPa'])
+    && validStoredLaunchNumber('launchAltitudeM', v['launchAltitudeM']) && v['launchAltitudeM'] > 0);
   // A newer build's key is hashed as stored; one String() cannot print is not.
   for (const key of Object.keys(l)) {
     if (!LAUNCH_KEYS.has(key)) drop(key, v => v === null || ['string', 'number', 'boolean'].includes(typeof v));

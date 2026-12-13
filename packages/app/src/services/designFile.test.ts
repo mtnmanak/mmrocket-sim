@@ -336,9 +336,10 @@ it.each(['ork', 'rkt'])('uses a units-only preference for %s longitude evidence'
     const baseline = await parseDesignFile(data, 'heights.CDX1', { presets: [] });
     const imported = await parseDesignFile(data, 'heights.CDX1', { presets: [], distanceUnit });
     expect(imported.notes.find(note => note.includes('Mach-Alt conditions table'))).toContain(`3 points, to ${top})`);
-    expect(imported.notes.find(note => note.startsWith('Launch site:'))).toContain(`the pad is at ${pad} where`);
+    // The disclosure now gives the converted pressure and the altitude used to convert it.
+    expect(imported.notes.find(note => note.startsWith('Launch site:'))).toContain(`At a site altitude of ${pad},`);
     expect(baseline.notes.find(note => note.includes('Mach-Alt conditions table'))).toContain('to 304.8 m [1000 ft])');
-    expect(baseline.notes.find(note => note.startsWith('Launch site:'))).toContain('at 1188.7 m (3900 ft) where');
+    expect(baseline.notes.find(note => note.startsWith('Launch site:'))).toContain('At a site altitude of 1188.7 m (3900 ft),');
     expect(imported.machAlt).toEqual(baseline.machAlt);
     expect(imported.launch).toEqual(baseline.launch);
     // RASAero's existing approximate feet conversion differs by under 0.1 mm.

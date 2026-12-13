@@ -33,7 +33,7 @@ import { isAssembly } from '../tree/assembly.js';
 import { ventLimit } from '../tree/canopyVent.js';
 import { MAX_DIMENSION_M } from '../tree/schema.js';
 import {
-  isaPressurePa, PAD_PRESSURE_HPA_RANGE, PAD_TEMP_C_RANGE, padAir, padPressureIssue, SITE_ALTITUDE_M_RANGE,
+  isaPressurePa, PAD_PRESSURE_HPA_RANGE, PAD_PRESSURE_SEA_LEVEL_MARGIN, PAD_TEMP_C_RANGE, padAir, SITE_ALTITUDE_M_RANGE,
 } from './atmosphere.js';
 import { findDbMotor, hasMassData, purchaseDelay, withoutLabelDelay, type MotorDbEntry } from './motorDb.js';
 import { delayPolicy, fixedPluggedOnly } from './motorDelayPolicy.js';
@@ -80,6 +80,36 @@ const FT = 3.28084;
 const LB = 2.20462262;
 const MPH = 2.23694; // mph per m/s (the desktop's OPENROCKET_TO_RASAERO_SPEED)
 const INHG = 33.8639; // hPa per in-Hg (RASAero's launch-site pressure unit)
+const CDX1_SEA_LEVEL_HPA = isaPressurePa(0) / 100;
+// FAA AIM §7-2 (altimeter errors and procedures) treats settings below
+// 28.00 inHg as abnormally low and above 31.00 inHg as abnormally high.
+// https://www.faa.gov/air_traffic/publications/aim_html/chap7_section_2.html
+const CDX1_NORMAL_ALTIMETER_HPA = [28 * INHG, 31 * INHG] as const;
+
+function pressureInRange(hPa: number, [low, high]: readonly [number, number]): number | null {
+  const bounded = Math.min(high, Math.max(low, hPa));
+  return noticeEqual(hPa, bounded) ? bounded : null;
+}
+
+function cdx1PadPressure(statedHPa: number, altitudeM: number):
+  { hPa: number; fromStation: boolean; bothCredible: boolean } | null {
+  const stated = pressureInRange(statedHPa, PAD_PRESSURE_HPA_RANGE);
+  if (stated === null) return null;
+
+  const standardHPa = isaPressurePa(altitudeM) / 100;
+  const margin = PAD_PRESSURE_SEA_LEVEL_MARGIN;
+  const credibleStation = pressureInRange(stated, [standardHPa * (1 - margin), standardHPa * (1 + margin)]) !== null;
+  const normalAltimeter = pressureInRange(stated, CDX1_NORMAL_ALTIMETER_HPA) !== null;
+  if (!normalAltimeter && credibleStation) {
+    return { hPa: stated, fromStation: true, bothCredible: false };
+  }
+  // Keep accepting unusually high sea-level readings within the existing
+  // pressure envelope, and readings with a zero reduction altitude.
+  if (!normalAltimeter && altitudeM > 0 && stated < CDX1_NORMAL_ALTIMETER_HPA[0]) return null;
+  // RASAero II Users Manual p. 80: station = stated * p_ISA(h) / p_ISA(0).
+  const reduced = pressureInRange(stated * (standardHPa / CDX1_SEA_LEVEL_HPA), PAD_PRESSURE_HPA_RANGE);
+  return reduced === null ? null : { hPa: reduced, fromStation: false, bothCredible: credibleStation };
+}
 
 const NOSE_SHAPES: Record<string, { shape: string; param?: number }> = lookupTable({
   'Conical': { shape: 'conical' },
@@ -1162,9 +1192,9 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     // and the <Altitude> reached the atmosphere unclamped (150,000 ft once made
     // an import note read "about NaN mbar").
     const ft = (m: number, against?: number): string => noticeQuantity('altitude', m, units, { against });
-    const alt = num(site, 'Altitude', NaN);
+    const alt = num(site, 'Altitude', NaN) / FT;
     if (!Number.isNaN(alt)) {
-      launch.launchAltitudeM = importLaunchValue(alt / FT, SITE_ALTITUDE_M_RANGE,
+      launch.launchAltitudeM = importLaunchValue(alt, SITE_ALTITUDE_M_RANGE,
         { what: 'launch site altitude', field: 'Site altitude', show: ft,
           showField: opts?.distanceUnit === undefined ? undefined : (x) => deployAltitudeText(x, altitudeUnit) }, notes);
     }
@@ -1176,7 +1206,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     // (<Pressure>1013.25</Pressure>) is 34,313 hPa and flew 34x sea-level
     // density; <Temperature>-300</Temperature> (°F) flew 88.7 K. Out of range
     // the field is left blank — the site's standard day, as a blank flies —
-    // and the note says so, in the file's own units.
+    // and the note says so in the user's units.
     const temp = num(site, 'Temperature', NaN);
     if (!Number.isNaN(temp)) {
       const c = (temp - 32) * 5 / 9;
@@ -1200,18 +1230,33 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     // pressure would let a stale barometric reading survive into this import.
     const press = num(site, 'Pressure', 0);
     const hPa = press * INHG;
-    if (press === 0) {
-      launch.pressureHPa = null;
-    } else if (noticeEqual(hPa, Math.min(PAD_PRESSURE_HPA_RANGE[1], Math.max(PAD_PRESSURE_HPA_RANGE[0], hPa)))) {
-      launch.pressureHPa = Math.min(PAD_PRESSURE_HPA_RANGE[1], Math.max(PAD_PRESSURE_HPA_RANGE[0], hPa));
-    } else {
-      launch.pressureHPa = null;
-      const toInHg = (b: number) => noticeQuantity('pressure', b * 100, units);
-      const loIn = toInHg(PAD_PRESSURE_HPA_RANGE[0]);
-      const hiIn = toInHg(PAD_PRESSURE_HPA_RANGE[1]);
-      cautionNote(notes, 'I25.pressure', `Launch site: this file's pressure, ${noticeComparison('pressure', hPa * 100, (hPa < PAD_PRESSURE_HPA_RANGE[0] ? PAD_PRESSURE_HPA_RANGE[0] : PAD_PRESSURE_HPA_RANGE[1]) * 100, units)[0].startsWith('just ') ? 'just outside the supported range' : noticeQuantity('pressure', hPa * 100, units)}, `
-        + `is outside the ${loIn} to ${hiIn} the Station pressure `
-        + 'field accepts. (That file field holds in-Hg: sea level is 29.92 in it, not 1013.25.) '
+    // Use the altitude the app flies, including any clamp applied above.
+    const pressureAltitude = launch.launchAltitudeM;
+    const pad = press > 0 ? cdx1PadPressure(hPa, pressureAltitude ?? 0) : null;
+    launch.pressureHPa = pad?.hPa ?? null;
+    const showPressure = (value: number) => noticeQuantity('pressure', value * 100, units);
+    if (pad) {
+      const source = `Launch site: RASAero stores sea-level pressure. The file states ${showPressure(hPa)}`;
+      const used = pressureAltitude === undefined
+        ? `. With no usable site altitude in the file, the app flies ${showPressure(pad.hPa)} at the pad.`
+        : pad.fromStation
+          ? ', which fits this site’s station pressure. The app keeps it as a station reading and flies it at the pad.'
+          : (pad.bothCredible ? ', which could also be a station reading here. The app reads it as sea-level pressure.' : '.')
+            + ` At a site altitude of ${ft(pressureAltitude)}, the app flies ${showPressure(pad.hPa)} at the pad.`;
+      if (!pad.fromStation && pressureAltitude !== undefined && pressureAltitude > 0) {
+        launch.cdx1PressureConversion = { pressureHPa: pad.hPa, launchAltitudeM: pressureAltitude };
+      }
+      notes.push(source + used);
+    } else if (press !== 0) {
+      const [low, high] = PAD_PRESSURE_HPA_RANGE;
+      const against = (hPa < low ? low : high) * 100;
+      const rejected = noticeComparison('pressure', hPa * 100, against, units)[0].startsWith('just ')
+        ? 'just outside the supported range' : showPressure(hPa);
+      const reason = pressureInRange(hPa, PAD_PRESSURE_HPA_RANGE) === null
+        ? `${rejected}, is outside the ${showPressure(low)} to ${showPressure(high)} the Station pressure `
+          + 'field accepts. (That file field holds in-Hg: sea level is 29.92 in it, not 1013.25.) '
+        : `${showPressure(hPa)}, does not yield a supported pad pressure for this site. `;
+      cautionNote(notes, 'I25.pressure', `Launch site: this file's pressure, ${reason}`
         + 'The pressure reading was ignored. The app uses the standard pressure for the site altitude. '
         + 'Set the station pressure under Launch conditions if you know it.');
     }
@@ -1933,32 +1978,6 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       + 'the format of the machine it ran on. Re-saving the file on a machine set to a period '
       + 'decimal separator fixes it.');
   }
-  // ---- the pad's own pressure (2026-09-08, narrowed 2026-09-08b) ----
-  // Down from three branches to one, for the same reason PadPressureCaution
-  // is: a file that states no pressure is no longer a problem to warn about.
-  // `kernelSimOptions` fills a blank pressure from the site altitude on its
-  // own, so the 24-of-33 corpus files that give a temperature and no pressure
-  // now import and fly correctly with nothing to say. Warning about them was
-  // warning about the app's own fallback.
-  //
-  // What survives is the file that states a pressure which is really an
-  // altimeter setting (Wildman2Stage: 30 in-Hg at 3,900 ft, where a barometer
-  // reads about 25.94). That is a wrong number the file actually carries, the
-  // import is the only place its owner hears about it, and clearing the field
-  // is now a real fix rather than half of a "type both" instruction.
-  if (launch?.launchAltitudeM !== undefined) {
-    const issue = padPressureIssue(launch);
-    const altitude = noticeQuantity('altitude', launch.launchAltitudeM, units);
-    const standingMbar = isaPressurePa(launch.launchAltitudeM) / 100;
-    const standing = noticeQuantity('pressure', standingMbar * 100, units);
-    if (issue === 'sea-level') {
-      notes.push(`Launch site: this file's pressure, ${noticeQuantity('pressure', launch.pressureHPa! * 100, units)}, `
-        + `is about sea-level pressure, and the pad is at ${altitude} where a barometer reads about `
-        + `${standing}. That is an altimeter setting rather than the pressure at the pad. Clear the `
-        + 'field under Launch conditions and the app uses the standing pressure for the site; left '
-        + 'as it is, the air is too dense and the motor loses the extra thrust thin air gives it.');
-    }
-  }
   if (machAlt) {
     const top = noticeQuantity('altitude', machAlt.reduce((top, [, altitude]) => Math.max(top, altitude), 0), units, { parenthesized: true });
     notes.push(`This file carries a Mach-Alt conditions table (${machAlt.length} point${machAlt.length === 1 ? '' : 's'}, `
@@ -2401,13 +2420,31 @@ export function cdx1DoubleWedgeLosesTrailingEdge(fin: ComponentNode, te: number 
   return te === undefined || te === 0 || Math.abs(te - doubleWedgeTrailingEdge(plan.root, plan.tip, leM)) > 1e-9;
 }
 
-function cdx1PressureText(pressureHPa: number): string {
-  const inHg = pressureHPa / INHG;
+function cdx1SeaLevelPressureHPa(pressureHPa: number, altitudeM: number): number {
+  return pressureHPa / (isaPressurePa(altitudeM) / 100 / CDX1_SEA_LEVEL_HPA);
+}
+
+function cdx1PressureText(pressureHPa: number, altitudeM: number, units: UnitSelection, notes?: string[]): string {
+  const seaLevelHPa = cdx1SeaLevelPressureHPa(pressureHPa, altitudeM);
+  const inHg = seaLevelHPa / INHG;
   const rounded = cdx1FormatNumber(inHg);
-  const reopenedHPa = Number(rounded) * INHG;
-  const [low, high] = PAD_PRESSURE_HPA_RANGE;
-  // Use more digits if the usual rounding would make a valid pressure unreadable.
-  return pressureHPa >= low && pressureHPa <= high && (reopenedHPa < low || reopenedHPa > high) ? String(inHg) : rounded;
+  const full = cdx1PadPressure(seaLevelHPa, altitudeM);
+  const roundedHPa = Number(rounded) * INHG;
+  const roundedPad = cdx1PadPressure(roundedHPa, altitudeM);
+  const normal = pressureInRange(seaLevelHPa, CDX1_NORMAL_ALTIMETER_HPA) !== null;
+  const roundedNormal = pressureInRange(roundedHPa, CDX1_NORMAL_ALTIMETER_HPA) !== null;
+  // Keep the unrounded value whenever four decimals could change the interpretation.
+  const keepPrecision = full?.fromStation !== roundedPad?.fromStation || normal !== roundedNormal;
+  const reopened = keepPrecision ? full : roundedPad;
+  if (notes && (!normal || !reopened || reopened.fromStation)) {
+    const reading = noticeQuantity('pressure', reopened ? reopened.hPa * 100 : isaPressurePa(altitudeM), units);
+    const outcome = reopened
+      ? `Reopening in the app sets Station pressure to ${reading}.`
+      : `Reopening in the app leaves Station pressure blank and flies the standard site pressure (${reading}).`;
+    notes.push('The saved sea-level equivalent of Station pressure is outside the normal CDX1 altimeter band '
+      + 'or yields a pad pressure the app cannot use. ' + outcome + ' Save .ork to keep the original station reading.');
+  }
+  return keepPrecision ? String(inHg) : rounded;
 }
 
 /** Exactly the hardware pairs the writer can represent, including its precision. */
@@ -3289,13 +3326,22 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   // 2026-09-22). A blank used to be written as 59 °F, sea level's, whatever the
   // site: at 2,682 m that re-opened 17.4 °C too warm, 0.8824 kg/m³ against the
   // 0.9393 flown. 59 °F is still what a sea-level site writes.
-  const padTempK = padAir(launch ?? {}).temperatureK;
+  const air = padAir(launch ?? {});
+  let altitudeFt = fmt(air.altitudeM * FT);
+  const pressureHPa = air.pressurePa / 100;
+  // A rounded altitude can move a sea-level equivalent off a closed band edge.
+  if (!air.pressureFromSite
+    && pressureInRange(cdx1SeaLevelPressureHPa(pressureHPa, air.altitudeM), CDX1_NORMAL_ALTIMETER_HPA) !== null
+    && pressureInRange(cdx1SeaLevelPressureHPa(pressureHPa, Number(altitudeFt) / FT), CDX1_NORMAL_ALTIMETER_HPA) === null) {
+    altitudeFt = String(air.altitudeM * FT);
+  }
   emit('<LaunchSite>');
-  emit(`<Altitude>${fmt((launch?.launchAltitudeM ?? 0) * FT)}</Altitude>`);
-  emit(`<Pressure>${launch ? (launch.pressureHPa != null ? cdx1PressureText(launch.pressureHPa) : '0') : '29.92'}</Pressure>`);
+  emit(`<Altitude>${altitudeFt}</Altitude>`);
+  emit(`<Pressure>${air.pressureFromSite
+    ? '0' : cdx1PressureText(pressureHPa, Number(altitudeFt) / FT, units, notes)}</Pressure>`);
   emit(`<RodAngle>${fmt(launch?.launchRodAngleDeg ?? 0)}</RodAngle>`);
   emit(`<RodLength>${launch?.launchRodLengthM != null ? fmt(launch.launchRodLengthM * FT) : '10'}</RodLength>`);
-  emit(`<Temperature>${fmt((padTempK - 273.15) * 9 / 5 + 32)}</Temperature>`);
+  emit(`<Temperature>${fmt((air.temperatureK - 273.15) * 9 / 5 + 32)}</Temperature>`);
   emit(`<WindSpeed>${fmt((launch?.windAverage ?? 0) * MPH)}</WindSpeed>`);
   emit('</LaunchSite>');
 

@@ -50,7 +50,7 @@ exports[`FC-3 foreign configuration layers > preserves pre-FC-3 no-override CDX1
 </RocketDesign>
 <LaunchSite>
 <Altitude>0</Altitude>
-<Pressure>29.92</Pressure>
+<Pressure>0</Pressure>
 <RodAngle>0</RodAngle>
 <RodLength>10</RodLength>
 <Temperature>59</Temperature>
@@ -170,7 +170,7 @@ exports[`FC-3 foreign configuration layers > preserves pre-FC-3 no-override CDX1
 </RocketDesign>
 <LaunchSite>
 <Altitude>0</Altitude>
-<Pressure>29.92</Pressure>
+<Pressure>0</Pressure>
 <RodAngle>0</RodAngle>
 <RodLength>10</RodLength>
 <Temperature>59</Temperature>

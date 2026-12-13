@@ -230,6 +230,7 @@ export const XML_JS_SUITES = [
   // C-A3: the bundled example rockets open through importOrk.
   'src/App.examples.test.tsx',
   'src/components/ExampleDesignsDialog.test.tsx',
+  'src/components/LaunchPanel.test.tsx', // row 191: imports a .CDX1 to check the launch-pressure provenance
   'src/data/exampleDesigns.test.ts',
   'src/data/exampleMaterials.test.tsx',
   // Flight-data bundle: its design.ork is read back through the importer.

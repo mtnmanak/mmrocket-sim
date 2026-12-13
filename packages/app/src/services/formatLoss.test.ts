@@ -440,7 +440,7 @@ describe('design-specific format losses', () => {
     ['launchGuideAllowance', false, 'Allow for lug', true],
     ['windAverage', 5, 'Wind avg', false], ['windStdDev', 1, 'Wind gusts', true],
     ['launchAltitudeM', 100, 'Site altitude', false], ['temperatureC', 25, 'Temperature', false],
-    ['pressureHPa', 900, 'Station pressure', false], ['latitudeDeg', 45, 'Latitude', true],
+    ['pressureHPa', 1000, 'Station pressure', false], ['latitudeDeg', 45, 'Latitude', true],
     ['longitudeDeg', 20, 'Longitude', true], ['geodeticMethod', 'flat', 'Geodetic calculations', true],
     ['timeStepS', 0.01, 'Time step', true],
   ] as const)('checks the actual default for %s', (key, value, label, cdxLoss) => {
@@ -448,6 +448,13 @@ describe('design-specific format losses', () => {
     expect(line('rkt', d, label)).toBe(true);
     expect(line('cdx1', d, label)).toBe(cdxLoss);
     expect(line('rkt', input(), label)).toBe(false);
+  });
+  it('previews the reopened pressure when a CDX1 sea-level equivalent is outside 28–31 inHg', () => {
+    const d = input();
+    d.launch.pressureHPa = 900;
+    expect(checkFormatLoss('cdx1', d).losses).toContainEqual(expect.stringMatching(
+      /outside the normal CDX1 altimeter band.*Reopening in the app sets Station pressure to 900(?:\.\d+)? mbar/,
+    ));
   });
   it.each(['rkt', 'cdx1'] as const)('%s detects measurements, motors and summaries', format => {
     const d = input(); d.measured.cgM = 0.2;

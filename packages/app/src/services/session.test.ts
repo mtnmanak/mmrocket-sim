@@ -2065,6 +2065,23 @@ describe('stored-state siblings: launch conditions', () => {
     expect(designStateFromSession(loaded, { legacyMaxMotorLengthM: null }).state.launch).toEqual(DEFAULT_CONDITIONS);
   });
 
+  it('restores matching CDX1 pressure provenance without changing the flight key', () => {
+    const conditions = { ...state().launch, launchAltitudeM: 1189, pressureHPa: 924.7 };
+    const cdx1PressureConversion = { launchAltitudeM: 1189, pressureHPa: 924.7 };
+    localStorage.setItem(KEY, JSON.stringify({ ...state(), launch: { ...conditions, cdx1PressureConversion } }));
+    const loaded = loadSession()!;
+    expect(loaded.launch.cdx1PressureConversion).toEqual(cdx1PressureConversion);
+    expect(conditionsKeyOf(loaded.launch)).toBe(conditionsKeyOf(conditions));
+  });
+
+  it('drops invalid CDX1 pressure provenance while keeping the station pressure', () => {
+    const conditions = { ...state().launch, launchAltitudeM: 1200, pressureHPa: 924.7 };
+    const cdx1PressureConversion = { launchAltitudeM: 1189, pressureHPa: '924.7' };
+    const { loaded } = restoreLaunch({ ...conditions, cdx1PressureConversion });
+    expect(loaded.launch.cdx1PressureConversion).toBeUndefined();
+    expect(loaded.launch.pressureHPa).toBe(924.7);
+  });
+
   const REQUIRED = ['launchRodLengthM', 'launchRodAngleDeg', 'windAverage', 'windStdDev', 'launchAltitudeM', 'latitudeDeg'] as const;
   const badValues: unknown[] = [null, '1', '<x/>', { toString: 0 }, true, []];
   it.each(REQUIRED.flatMap(key => [...badValues.map(v => [key, v]), [key, 'absent']]) as [string, unknown][])(

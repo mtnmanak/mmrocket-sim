@@ -12,6 +12,8 @@ import { boosterBranches } from '@online-openrocket/engine';
 import { MOTOR_DB } from '../../app/src/services/motorDb.js';
 import { loadoutMotorNames, mountedDelayEntry } from '../../app/src/services/motorLabels.js';
 import { knownUnlitIgnition } from '../../app/src/services/ignitionEvent.js';
+import { importOrk } from '../../app/src/services/orkFile.js';
+import { decodeShareFragment } from '../../app/src/services/shareLink.js';
 import { hasIgnitionSourceStage } from '../../app/src/tree/treeModel.js';
 import {
   autoBody, bytesOf, clusterBody, missingCurveBody, rktWithMotor, secondaryBody, stampOf, timeStepBody, unbundledDigestCase,
@@ -216,6 +218,25 @@ describe('S1 in real workerd', () => {
       engine: { openRocket: '24.12', appVersion: APP_VERSION },
       catalogue: { motorsGenerated: MOTORS_GENERATED, curvesGenerated: CURVES_GENERATED } });
     expect(response.headers.get('access-control-allow-origin')).toBeNull();
+  });
+
+  it('uses CDX1 sea-level pressure for flight and carries the station pressure in the describe link', async () => {
+    const body = strToU8(strFromU8(bytesOf('Show-off.CDX1'))
+      .replace(/<Altitude>[^<]*<\/Altitude>/, '<Altitude>2400</Altitude>')
+      .replace('<Pressure>2</Pressure>', '<Pressure>30.05</Pressure>'));
+    const fly = await normal!.fetch('http://local/experimental/fly?filename=pressure.CDX1', { method: 'POST', body });
+    expect(fly.status, await fly.clone().text()).toBe(200);
+    const flight = await fly.json() as FlightResponse;
+    expect(flight.notes.import.text).toMatch(/RASAero stores sea-level pressure.*30\.05 inHg.*27\.534 inHg.*at the pad/);
+    const local = await simulateFile(body, 'pressure.CDX1', { network: 'forbid' });
+    expect(local.state.launch.pressureHPa! / 33.8639).toBeCloseTo(27.534, 3);
+    close(flight.apogeeM, local.result.summary.maxAltitude);
+
+    const description = await normal!.fetch('http://local/describe?filename=pressure.CDX1', { method: 'POST', body });
+    expect(description.status, await description.clone().text()).toBe(200);
+    const { fragment } = await description.json() as { fragment: string };
+    const shared = importOrk(await decodeShareFragment(fragment));
+    expect(shared.launch!.pressureHPa! / 33.8639).toBeCloseTo(27.534, 3);
   });
 
   it.each(FIXTURES)('%s matches plain Node and returns first/warm timing previews', async (name) => {
