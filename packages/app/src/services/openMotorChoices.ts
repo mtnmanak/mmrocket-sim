@@ -3,10 +3,10 @@ import type { MountMotor, SavedConfig } from '../model/design.js';
 import { overrideFor } from './flightState.js';
 import { ownEntry } from './ownEntry.js';
 import { savedConfigLabel } from '../model/design.js';
-import { applyRktIgnitions, type ImportedDesign, type ResolvedImportMotors } from './importApply.js';
+import { applyRktIgnitions, unconfirmedNotes, type ImportedDesign, type ResolvedImportMotors } from './importApply.js';
 import { getCatalogue, type MotorDbEntry } from './motorDb.js';
 import type { OrkMotorRef } from './orkFile.js';
-import { fetchSpecByDigest, fileMotorIdentity, matchingExMotors, MOTOR_LENGTH_TOLERANCE_MM, mountMotorFromDb, namesOtherMaker, type MotorMatchDeps } from './motorMatch.js';
+import { catalogueCurveNote, fetchSpecByDigest, fileMotorIdentity, matchingExMotors, MOTOR_LENGTH_TOLERANCE_MM, mountMotorFromDb, namesOtherMaker, type MotorMatchDeps } from './motorMatch.js';
 import { exToDbEntry, exToMotorSpec, type ExMotor } from './exMotors.js';
 import { defaultDelay } from './thrustcurve.js';
 import { delayPolicy, fixedPluggedOnly, policyDelayOptions } from './motorDelayPolicy.js';
@@ -14,7 +14,6 @@ import { findNode, kernelStageIdByNode, motorMounts, mountName } from '../tree/t
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { lookupTable } from './xmlUtil.js';
 import type { DesignSnapshot } from './dirtyState.js';
-import type { MotorMatchResult } from './motorMatch.js';
 import { motorFitWarnings, refreshFileMotorIds } from './motorFitWarnings.js';
 import { noteFlags, tierLines, type ImportNote } from './importNotes.js';
 import { resolveRktStaging } from './rocksimFile.js';
@@ -47,7 +46,7 @@ export interface OpenMotorIdentity {
   key: string;
   ref: OrkMotorRef;
   candidates: MotorDbEntry[];
-  locations: { configId: string | null; mountId: string; ref: OrkMotorRef; candidates?: readonly MotorDbEntry[] }[];
+  locations: { configId: string | null; mountId: string; ref: OrkMotorRef; candidates?: readonly MotorDbEntry[]; makerNote?: string }[];
   carriedBy: string[];
 }
 
@@ -79,19 +78,6 @@ const identityKey = (ref: OrkMotorRef, candidates: readonly MotorDbEntry[]) => J
   ref.diameter, ref.length, ref.digest ?? '', candidates.map(m => m.motorId),
 ]);
 
-export function acceptedOtherMakerNotes(resolved: ResolvedImportMotors): ResolvedImportMotors {
-  const clear = (results: Record<string, MotorMatchResult>) => Object.fromEntries(
-    Object.entries(results).map(([id, result]) => {
-      if (!result.otherMaker) return [id, result];
-      const { openNote: _note, ...rest } = result;
-      if (!rest.motor) return [id, rest];
-      const { openNote: _motorNote, ...motor } = rest.motor;
-      return [id, { ...rest, motor }];
-    }));
-  return { ...resolved, working: clear(resolved.working),
-    configResults: Object.fromEntries(Object.entries(resolved.configResults ?? {}).map(([id, results]) => [id, clear(results)])) };
-}
-
 // @atestani TRF #162, Eric 2026-10-06: a question belongs to the file identity,
 // including configurations not on screen, rather than to the substituted motor.
 export function collectOpenMotorIdentities(
@@ -117,7 +103,7 @@ export function collectOpenMotorIdentities(
         group = { key, ref, candidates: [...candidates], locations: [], carriedBy: [] };
         groups.set(key, group);
       }
-      group.locations.push({ configId: set.configId, mountId, ref, candidates });
+      group.locations.push({ configId: set.configId, mountId, ref, candidates, makerNote: result.otherMakerNote });
       const config = snapshot.savedConfigs.find(c => c.id === set.configId);
       const number = mounts.findIndex(m => m.id === mountId) + 1;
       const mount = noteText(mountName(findNode(snapshot.tree, mountId)));
@@ -134,7 +120,9 @@ export async function applyOpenMotorChoices(
   choices: Record<string, OpenMotorChoice>, fetchSpec?: NonNullable<MotorMatchDeps['fetchSpec']>, units: UnitSelection = INITIAL_UNITS,
   rocksim?: Pick<ImportedDesign, 'rktStaging' | 'configs'>,
 ): Promise<OpenMotorState & Pick<DesignSnapshot, 'tree'> & {
-  fitNotes: ImportNote[]; stagingNotes?: { previousNotes: string[]; lines: ImportNote[] };
+  fitNotes: ImportNote[];
+  motorNotes: { removed: Set<string>; added: ImportNote[] };
+  stagingNotes?: { previousNotes: string[]; lines: ImportNote[] };
 }> {
   const loadSpec = fetchSpec ?? ((motor, delay, digest) => fetchSpecByDigest(motor, delay, digest, units));
   const mountMotors = Object.assign(Object.create(null) as Record<string, MountMotor>, state.mountMotors);
@@ -142,7 +130,7 @@ export async function applyOpenMotorChoices(
   const savedConfigs = state.savedConfigs.map(c => ({ ...c, motors: Object.assign(Object.create(null) as Record<string, MountMotor>, c.motors) }));
   const stageOfMount = kernelStageIdByNode(state.tree);
   const replace = async (motors: Record<string, MountMotor>, mountId: string,
-    ref: OrkMotorRef, choice: OpenMotorChoice, group: OpenMotorIdentity) => {
+    ref: OrkMotorRef, choice: OpenMotorChoice, group: OpenMotorIdentity, makerNote?: string) => {
     const old = overrideFor(motors, mountId);
     if (choice.kind === 'empty') { delete motors[mountId]; return; }
     const offersChanged = () => {
@@ -168,9 +156,10 @@ export async function applyOpenMotorChoices(
     // silences its question; its file delay and offline curve are already valid.
     if (choice.kind === 'catalogue' && choice.motor.motorId === old?.meta.motorId) {
       if (!stillFitsQuestion(ref, choice.motor, loadedDimensions(old))) offersChanged();
-      const kept = { ...old };
-      delete kept.openNote;
-      Object.defineProperty(motors, mountId, { value: kept, enumerable: true, writable: true, configurable: true });
+      const { openNote, ...kept } = old;
+      const remaining = openNote?.split('\n').filter(line => line !== makerNote).join('\n');
+      Object.defineProperty(motors, mountId, { value: remaining ? { ...kept, openNote: remaining } : kept,
+        enumerable: true, writable: true, configurable: true });
       return;
     }
     const catalogueRow = (offered: MotorDbEntry): MotorDbEntry => {
@@ -220,13 +209,17 @@ export async function applyOpenMotorChoices(
     // @atestani TRF #162, Eric 2026-10-06: the weighed-set key must still flag a changed loadout.
     const next = { ...old, ...motor };
     delete next.openNote;
+    if (choice.kind === 'catalogue') {
+      const openNote = await catalogueCurveNote(ref, db, spec);
+      if (openNote) next.openNote = openNote;
+    }
     Object.defineProperty(motors, mountId, { value: next, enumerable: true, writable: true, configurable: true });
   };
   const emptiedByConfig = new Map<string, Set<string>>();
   for (const group of groups) {
     const choice = ownEntry(choices, group.key);
     if (!choice) throw new Error(`Choose a motor for ${noteField(group.ref.manufacturer ?? '')} ${noteField(group.ref.designation)}.`);
-    for (const { configId, mountId, ref, candidates } of group.locations) {
+    for (const { configId, mountId, ref, candidates, makerNote } of group.locations) {
       if (rocksim?.rktStaging && configId !== null) {
         let emptied = emptiedByConfig.get(configId);
         if (!emptied) { emptied = new Set(); emptiedByConfig.set(configId, emptied); }
@@ -242,7 +235,7 @@ export async function applyOpenMotorChoices(
       const config = savedConfigs.find(c => c.id === configId);
       if (config) {
         const old = overrideFor(config.motors, mountId);
-        await replace(config.motors, mountId, ref, selected, group);
+        await replace(config.motors, mountId, ref, selected, group, makerNote);
         const stageId = stageOfMount.get(mountId);
         // @atestani TRF #162, Eric 2026-10-06: inactive configurations have
         // no nozzle-follow effect. Clear only a nozzle this configuration owns;
@@ -259,7 +252,7 @@ export async function applyOpenMotorChoices(
         }
       }
       if (configId === activeConfigId) {
-        await replace(mountMotors, mountId, ref, selected, group);
+        await replace(mountMotors, mountId, ref, selected, group, makerNote);
         delete unmatchedRefs[mountId];
       }
     }
@@ -287,7 +280,14 @@ export async function applyOpenMotorChoices(
   const tree = refreshOpenMotorFileIds(state.tree, { mountMotors, savedConfigs, unmatchedRefs }, activeConfigId, groups);
   const fitNotes: ImportNote[] = motorFitWarnings(tree, Object.entries(mountMotors), units)
     .map(w => ({ kind: 'I12.motor-fit', tier: 'caution', text: w.message }));
-  return { mountMotors, savedConfigs, unmatchedRefs, tree, fitNotes, stagingNotes };
+  // The notice describes the working configuration. Count all its mounts so
+  // a line still carried by an unchanged mount keeps the appropriate count.
+  const before = new Set(unconfirmedNotes(Object.values(state.mountMotors).map(m => m.openNote)));
+  const after = new Set(unconfirmedNotes(Object.values(mountMotors).map(m => m.openNote)));
+  const removed = new Set([...before].filter(text => !after.has(text)));
+  const added = [...after].filter(text => !before.has(text))
+    .map((text): ImportNote => ({ kind: 'I12.motor-unconfirmed', tier: 'caution', text }));
+  return { mountMotors, savedConfigs, unmatchedRefs, tree, fitNotes, motorNotes: { removed, added }, stagingNotes };
 }
 
 /** @atestani TRF #162, Eric 2026-10-06: capture before writing, for one atomic undo step. */

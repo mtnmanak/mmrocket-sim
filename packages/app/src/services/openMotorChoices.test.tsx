@@ -12,16 +12,17 @@ import { designFingerprint, type DesignSnapshot } from './dirtyState.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS } from '../prefs/units.js';
 import { getCatalogue, MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './motorDb.js';
 import { delayPolicy } from './motorDelayPolicy.js';
-import { matchImportedMotor, mountMotorFromDb, type fetchSpecByDigest } from './motorMatch.js';
+import { matchImportedMotor, mountMotorFromDb, withMountCount, type fetchSpecByDigest } from './motorMatch.js';
 import { toOrkMotor } from './orkExportMotors.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { defaultTree, motorMounts } from '../tree/treeModel.js';
-import { exToDbEntry, parseEng } from './exMotors.js';
+import { exToDbEntry, parseEng, type ExMotor } from './exMotors.js';
 import { planConfigSwitch, resolveImportMotors, type ImportedDesign } from './importApply.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
-import { acceptedOtherMakerNotes, applyOpenMotorChoices, collectOpenMotorIdentities, commitOpenMotorChoices, type OpenMotorState } from './openMotorChoices.js';
+import { applyOpenMotorChoices, collectOpenMotorIdentities, commitOpenMotorChoices, type OpenMotorState } from './openMotorChoices.js';
 import { importRkt } from './rocksimFile.js';
 import { labelMotor } from './motorLabels.testSupport.js';
+import * as thrustcurve from './thrustcurve.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const fetchSpec = vi.fn<typeof fetchSpecByDigest>(async (row, delay) => ({
@@ -72,17 +73,17 @@ it.each(['alternate', 'empty', 'empty with an unmatched mount'] as const)('W2-a 
   expect(next.stagingNotes?.previousNotes.join(' ')).toContain('different delays');
 });
 
-async function fixture() {
+async function fixture(source = ref, working = { m: source, n: source }, exMotors: ExMotor[] = []) {
   const imported: ImportedDesign = {
     name: 'Two mounts', tree: { components: [] }, notes: ['Keep this unrelated warning.'],
-    chosenConfigId: 'a', motors: { m: ref, n: ref },
+    chosenConfigId: 'a', motors: working,
     configs: [
-      { id: 'a', name: 'First', isDefault: true, deployments: {}, separations: {}, motors: { m: ref, n: ref } },
-      { id: 'b', name: 'Second', isDefault: false, deployments: {}, separations: {}, motors: { m: { ...ref, delay: 9 } } },
+      { id: 'a', name: 'First', isDefault: true, deployments: {}, separations: {}, motors: working },
+      { id: 'b', name: 'Second', isDefault: false, deployments: {}, separations: {}, motors: { m: { ...source, delay: 9 } } },
       { id: 'c', name: 'Other maker', isDefault: false, deployments: {}, separations: {}, motors: { m: { ...ref, manufacturer: 'AeroTech', designation: 'F67C' } } },
     ],
   };
-  const resolved = await resolveImportMotors(imported, r => matchImportedMotor(r, { catalogue, fetchSpec, exMotors: [] }));
+  const resolved = await resolveImportMotors(imported, r => matchImportedMotor(r, { catalogue, fetchSpec, exMotors }));
   const snapshot: DesignSnapshot = {
     tree: imported.tree, launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null }, activeConfigId: 'a',
     mountMotors: Object.fromEntries(Object.entries(resolved.working).map(([id, result]) => [id, result.motor!])),
@@ -99,6 +100,66 @@ function offerCatalogueRow(group: Awaited<ReturnType<typeof fixture>>['groups'][
 }
 
 describe('ask at open choices', () => {
+  it.each(['confirm', 'replace', 'EX alongside confirmed mounts'] as const)(
+    'PREF-1 updates three-line curve disclosures on %s', async action => {
+      const source = { ...ref, digest: 'c'.repeat(32), matchContext: { source: 'rocksim' as const }, rktBurnTimeS: 2 };
+      const files = vi.spyOn(thrustcurve, 'bundledSimFiles').mockImplementation(async motorId => [{
+        simfileId: `curve-${motorId}`, source: 'cert', format: 'RASP', digests: ['a'.repeat(32)],
+        samples: [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 60 }, { time: 2, thrust: 0 }],
+      }]);
+      try {
+        const working = { m: source, n: source, p: source };
+        const secondEx = { ...shortFixture, motorId: `${shortFixture.motorId}-variant` };
+        const { imported, resolved, snapshot, state, groups } = await fixture(source, working, [shortFixture, secondEx]);
+        const group = groups[0]!;
+        expect(groups).toHaveLength(1);
+        expect(group.locations).toHaveLength(4);
+        const loaded = state.mountMotors.m!;
+        const [maker, rocksim, digest] = loaded.openNote!.split('\n');
+        expect(maker).toContain('the file names Enerjet');
+        expect(maker).toContain('Your imported EX motors include 2');
+        expect(rocksim).toContain('this RockSim record stores');
+        expect(digest).toContain('saved with in desktop OR');
+        const [original, alternate] = group.candidates;
+        const replacing = action === 'replace';
+        const mixing = action === 'EX alongside confirmed mounts';
+        // Different offers make independently answerable identities whose curve notes are identical.
+        resolved.working.p!.otherMaker = { ref: source, candidates: [original!] };
+        const answered = mixing ? collectOpenMotorIdentities(imported, resolved, snapshot) : groups;
+        const exGroup = answered.find(g => g.locations.some(l => l.mountId === 'p'))!;
+        if (mixing) expect(exGroup.locations).toHaveLength(1);
+        fetchSpec.mockClear();
+        const next = await applyOpenMotorChoices(state, 'a', answered, {
+          [group.key]: { kind: 'catalogue', motor: replacing ? alternate! : original! },
+          ...(mixing ? { [exGroup.key]: { kind: 'ex' as const, motor: shortFixture } } : {}),
+        }, fetchSpec);
+        if (mixing) {
+          expect(next.mountMotors.p!.meta.exMotorId).toBe(shortFixture.motorId);
+          expect(next.mountMotors.p!.openNote).toBeUndefined();
+          expect(next.savedConfigs[0]!.motors.p!.openNote).toBeUndefined();
+        }
+        if (replacing) {
+          const lines = next.mountMotors.m!.openNote?.split('\n');
+          expect(lines).toHaveLength(2);
+          expect(lines![0]).toContain('this RockSim record stores');
+          expect(lines![1]).toContain('saved with in desktop OR');
+          expect(lines!.every(line => line.includes(`/simfiles/curve-${alternate!.motorId}/`))).toBe(true);
+        } else {
+          expect(next.mountMotors.m!.openNote).toBe([rocksim, digest].join('\n'));
+          expect(next.mountMotors.m!.spec).toBe(loaded.spec);
+          expect(fetchSpec).not.toHaveBeenCalled();
+        }
+        const inactive = next.savedConfigs[1]!.motors.m!.openNote;
+        if (replacing) expect(inactive).toContain(`/simfiles/curve-${alternate!.motorId}/`);
+        else expect(inactive).toBe(state.savedConfigs[1]!.motors.m!.openNote!.split('\n').slice(1).join('\n'));
+        const previousNotes = [maker!, rocksim!, digest!].map(line => withMountCount(line, 3));
+        const kept = next.mountMotors.m!.openNote!.split('\n');
+        expect([...next.motorNotes.removed]).toEqual(replacing || mixing ? previousNotes : [previousNotes[0]]);
+        expect(next.motorNotes.added.map(line => line.text)).toEqual(replacing || mixing
+          ? kept.map(line => withMountCount(line, mixing ? 2 : 3)) : []);
+      } finally { files.mockRestore(); }
+    });
+
   it.each(['E6-RCT', 'F13-RCT', 'N3120X-PS'])('does not transfer a finite charge to a replacement %s', async designation => {
     const row = { ...labelMotor(designation, 'AeroTech', `chosen-${designation}`), delays: '4,6,8,P' };
     const charged = labelMotor('F67', 'Enerjet');
@@ -545,10 +606,7 @@ describe('ask at open choices', () => {
     expect(groups[0]!.candidates.map(m => m.designation)).toEqual(expect.arrayContaining(['F67C', 'F67W']));
     const unchanged = { ...resolved.working.m!, otherMaker: undefined };
     expect(collectOpenMotorIdentities({ ...imported, configs: [] }, { working: { m: unchanged }, configs: {} }, snapshot)).toEqual([]);
-    const quiet = acceptedOtherMakerNotes({ ...resolved, working: { ...resolved.working, other: unchanged } });
-    expect(quiet.working.m!.openNote).toBeUndefined();
-    expect(quiet.working.other).toBe(unchanged);
-    expect(resolved.working.m!.openNote).toBeDefined();
+    expect(groups[0]!.locations[0]!.makerNote).toBe(resolved.working.m!.openNote);
   });
 
   it('neutralises the configuration name shown with an imported motor choice', async () => {

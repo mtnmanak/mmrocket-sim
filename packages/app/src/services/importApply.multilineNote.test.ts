@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { matchImportedMotor, type fetchSpecByDigest } from './motorMatch.js';
 import { planImport, resolveImportMotors, type ImportedDesign } from './importApply.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
-import { acceptedOtherMakerNotes } from './openMotorChoices.js';
-import { groupOf, withoutLines, zeroBulkDensityNote } from './importNotes.js';
+import { applyOpenMotorChoices, collectOpenMotorIdentities } from './openMotorChoices.js';
+import { groupOf, zeroBulkDensityNote } from './importNotes.js';
 import { statedWeightTextFor } from './unitText.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
 
@@ -12,8 +12,8 @@ import { INITIAL_UNITS } from '../prefs/units.js';
  * A desktop OR .ork motor matched under another maker (Enerjet F67 loads as AeroTech F67C)
  * carries desktop's 32-hex curve digest, which never names the other maker's files, so its
  * open note is two sentences: the unconfirmed match and the unmatched digest (cloud lane 16).
- * Each must be its own note line, or App's line-by-line removal of an answered question
- * (acceptedLines, split on '\n') leaves the whole caution behind (Gemini review, 28 Oct).
+ * Each line gets its own mount count so answering the maker question can leave
+ * the counted digest disclosure in the import notice.
  */
 const fetchSpec = vi.fn<typeof fetchSpecByDigest>(async (row, delay) => ({
   designation: row.designation, diameter: row.diameter / 1000, length: row.length / 1000,
@@ -21,7 +21,7 @@ const fetchSpec = vi.fn<typeof fetchSpecByDigest>(async (row, delay) => ({
 }));
 
 describe('a two-sentence open note', () => {
-  it('becomes one note line per sentence, each counted, and all of it goes once answered', async () => {
+  it('counts each line separately and retires only the answered maker line', async () => {
     const ref = { manufacturer: 'Enerjet', designation: 'F67', diameter: 0.0286, length: 0.127,
       delay: 6, digest: '0123456789abcdef0123456789abcdef', motorType: 'single', ignitionEvent: 'burnout', ignitionDelay: 1.5 };
     const imported = {
@@ -33,16 +33,19 @@ describe('a two-sentence open note', () => {
     expect(resolved.working.m!.openNote?.split('\n')).toHaveLength(2);
     const ctx = { launch: DEFAULT_CONDITIONS, text: statedWeightTextFor(INITIAL_UNITS), units: INITIAL_UNITS };
     const plan = planImport(imported, resolved, ctx);
-    const lines = groupOf(plan.note).lines.map(l => l.text);
-    const f67 = lines.filter(l => l.includes('F67'));
+    const lines = groupOf(plan.note).lines;
+    const f67 = lines.filter(l => l.kind === 'I12.motor-unconfirmed').map(l => l.text);
     expect(f67).toHaveLength(2);
     expect(f67.every(l => !l.includes('\n'))).toBe(true);
     expect(f67.filter(l => l.startsWith('Motor “')).every(l => l.includes('(2 mounts)'))).toBe(true);
-    // App's removal once the question is answered, as App.tsx does it.
-    const quiet = new Set(planImport(imported, acceptedOtherMakerNotes(resolved), ctx).note.text.split('\n'));
-    const accepted = plan.note.text.split('\n').filter(l => !quiet.has(l));
-    const after = withoutLines(groupOf(plan.note), new Set(accepted)).lines.map(l => l.text);
-    expect(after.filter(l => l.includes('F67'))).toEqual([]);
+    const groups = collectOpenMotorIdentities(imported, resolved, plan.snapshot);
+    const group = groups[0]!;
+    const next = await applyOpenMotorChoices({ ...plan.snapshot, unmatchedRefs: plan.unmatchedRefs }, 'a', groups,
+      { [group.key]: { kind: 'catalogue', motor: group.candidates[0]! } }, fetchSpec);
+    expect([...next.motorNotes.removed]).toEqual([expect.stringContaining('the file names Enerjet')]);
+    expect(next.motorNotes.added).toEqual([]);
+    const after = lines.filter(l => !next.motorNotes.removed.has(l.text)).map(l => l.text);
+    expect(after).toContain(f67[1]);
     expect(after).toContain('Keep this unrelated warning.');
   });
 });

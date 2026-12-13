@@ -128,6 +128,8 @@ export function refToExportMotor(ref: OrkMotorRef): OrkExportMotor {
 export interface MotorMatchResult {
   /** @atestani TRF #162, Eric 2026-10-06: UI asks from match evidence, not warning text. */
   otherMaker?: { ref: OrkMotorRef; candidates: MotorDbEntry[] };
+  /** The exact line answered by the other-maker question, including any EX candidates. */
+  otherMakerNote?: string;
   motor?: MountMotor;
   /**
    * What happened, for the import note. The importer surfaces it only when
@@ -181,6 +183,15 @@ export interface MotorMatchDeps {
 /** fetchMotorSpec in MotorMatchDeps.fetchSpec's shape. */
 export const fetchSpecByDigest = (motor: MotorDbEntry, ejectionDelay: number, digest?: string, units?: UnitSelection): Promise<MotorSpec> =>
   fetchMotorSpec(motor, ejectionDelay, undefined, { digest, units });
+
+/** Curve disclosures for the catalogue row and the spec that actually loaded. */
+export async function catalogueCurveNote(ref: OrkMotorRef, row: MotorDbEntry, spec: MotorSpec, legacyRktDefaults?: boolean): Promise<string | undefined> {
+  const notes = await Promise.all([
+    rocksimCurveNote(ref, row, spec, undefined, legacyRktDefaults),
+    digestCurveNote(ref, row, undefined, motorCurveFiles(spec)),
+  ]);
+  return notes.filter(Boolean).join('\n') || undefined;
+}
 
 /**
  * A catalogue motor with its curve loaded, shaped the way App keeps a mounted
@@ -443,15 +454,15 @@ async function matchImportedMotorOnce(
       // whose curve loaded, including on a catalogue retry or substitution.
       const motor = mountMotorFromDb(dbMatch, spec, matchedDelay, ignition,
         autoDelay ? { ...identity, autoDelay: true } : identity, deps.catalogue, deps.legacyRktDefaults);
-      const openNote = [(unconfirmedMatchNote(ref, dbMatch, how, deps.units) ?? '') + exCandidatesNote,
-        await rocksimCurveNote(ref, dbMatch, spec, undefined, deps.legacyRktDefaults),
-        await digestCurveNote(ref, dbMatch, undefined, motorCurveFiles(spec))]
-        .filter(Boolean).join('\n') || undefined;
+      const matchNote = (unconfirmedMatchNote(ref, dbMatch, how, deps.units) ?? '') + exCandidatesNote;
+      const curveNote = await catalogueCurveNote(ref, dbMatch, spec, deps.legacyRktDefaults);
+      const openNote = [matchNote, curveNote].filter(Boolean).join('\n') || undefined;
       return {
         motor: openNote ? { ...motor, openNote } : motor,
-        ...(namesOtherMaker(ref, dbMatch) ? { otherMaker: {
-          ref, candidates: [dbMatch, ...(how?.motor.motorId === dbMatch.motorId ? how.rivals : [])],
-        } } : {}),
+        ...(namesOtherMaker(ref, dbMatch) ? {
+          otherMaker: { ref, candidates: [dbMatch, ...(how?.motor.motorId === dbMatch.motorId ? how.rivals : [])] },
+          otherMakerNote: matchNote,
+        } : {}),
         note: `Motor: ${noteField(dbMatch.manufacturerAbbrev)} ${noteField(motor.label)} (loaded from the motor database).`,
         ...(openNote ? { openNote } : {}),
       };

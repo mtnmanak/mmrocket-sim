@@ -24,7 +24,7 @@ import { OtherMountOffer } from './components/OtherMountOffer.js';
 import { prepareOrkExport, exportMotorsMap as assembleExportMotors,
   flightExportInput as assembleFlightExportInput } from './services/exportAssembly.js';
 import { OpenMotorDialog } from './components/OpenMotorDialog.js';
-import { acceptedOtherMakerNotes, applyOpenMotorChoices, collectOpenMotorIdentities, commitOpenMotorChoices, refreshOpenMotorFileIds, type OpenMotorIdentity, type OpenMotorState } from './services/openMotorChoices.js';
+import { applyOpenMotorChoices, collectOpenMotorIdentities, commitOpenMotorChoices, refreshOpenMotorFileIds, type OpenMotorIdentity, type OpenMotorState } from './services/openMotorChoices.js';
 import { activeFlightOverrides, holdsOverrides, overrideFor, resolveFlightState, resetOverride, setOverride, sparsify,
   workingSettingsOwnOverrides, isWorkingSettings, inactiveStageNames } from './services/flightState.js';
 import type { ComponentFlightTuple } from './services/flightOverrideText.js';
@@ -197,7 +197,7 @@ import { convertShrouds, type ShroudCandidate } from './tree/shroudConvert.js';
 import { mountBore } from './tree/scaleRocket.js';
 import { hasAssumedMotorBore } from './services/assumedBore.js';
 import { designNotices, type HeldNote } from './services/notices.js';
-import { groupOf, groupText, highestTier, tierLines, withoutLines, noteFlags, type ImportNote, type NoteGroup } from './services/importNotes.js';
+import { groupOf, groupText, highestTier, tierLines, noteFlags, type ImportNote, type NoteGroup } from './services/importNotes.js';
 import { motorFitWarnings } from './services/motorFitWarnings.js';
 import { dismissLegacyPositions, preserveLegacyPositionCheck } from './services/legacyPositionCheck.js';
 import {
@@ -352,7 +352,7 @@ function replayLaunchFor(run: SimRun, launch: LaunchConditions): LaunchCondition
 }
 
 type FileNote = HeldNote & {
-  stagingAnswer?: { revision: object; provisional: ImportNote[]; confirmed: ImportNote[] };
+  motorAnswer?: { revision: object; provisional: ImportNote[]; confirmed: ImportNote[] };
 };
 
 function withFileNoteGroup(note: FileNote | null, group: NoteGroup): FileNote {
@@ -509,7 +509,7 @@ export function App() {
   const motorAnswerRevision = useRef<object>({});
   const restoringMotors = useRef<Record<string, MountMotor> | null>(null);
   const [openMotorQuestion, setMotorQuestionState] = useState<{ identities: OpenMotorIdentity[]; openId: number; generation: number;
-    acceptedLines: string[]; rocksim?: Pick<ImportedDesign, 'rktStaging' | 'configs'> } | null>(null);
+    rocksim?: Pick<ImportedDesign, 'rktStaging' | 'configs'> } | null>(null);
   const motorQuestionPending = useRef(false);
   const setOpenMotorQuestion = (question: typeof openMotorQuestion) => {
     // File reading can finish before React commits the question it opened.
@@ -562,8 +562,8 @@ export function App() {
         const currentRevision = motorAnswerRevision.current;
         motorAnswerRevision.current = motorRevision;
         setFileNoteState(note => {
-          if (!note?.stagingAnswer) return note;
-          const answer = note.stagingAnswer;
+          if (!note?.motorAnswer) return note;
+          const answer = note.motorAnswer;
           const undoAnswer = answer.revision === currentRevision;
           if (!undoAnswer && answer.revision !== motorRevision) return note;
           const outgoing = new Set(undoAnswer ? answer.confirmed : answer.provisional);
@@ -3770,9 +3770,6 @@ export function App() {
           plan.snapshot.tree = updateNode(plan.snapshot.tree, mount.id!, { fileMotorIds: ids });
         }
       }
-      const quietLines = new Set(planImport(imported, acceptedOtherMakerNotes(resolved),
-        { launch: launchRef.current, text: statedWeightText, units: prefs.units }).note.text.split('\n'));
-      const acceptedLines = plan.note.text.split('\n').filter(line => !quietLines.has(line));
       if (filePlan) {
         // The original motor-free import owns the orphan weighing caution.
         const lines = [...plan.note.group.lines.filter(n => !n.kind.startsWith('I16.')),
@@ -3797,7 +3794,7 @@ export function App() {
       setDesignNotesEpoch(epoch => epoch + 1);
       const identities = collectOpenMotorIdentities(imported, resolved, plan.snapshot);
       setOpenMotorQuestion(identities.length ? {
-        identities, openId, generation: documentGeneration.current, acceptedLines,
+        identities, openId, generation: documentGeneration.current,
         ...(imported.rktStaging ? { rocksim: { rktStaging: imported.rktStaging, configs: imported.configs } } : {}),
       } : null);
       const storedCount = imported.storedSimulations?.length ?? 0;
@@ -5351,7 +5348,7 @@ export function App() {
         <OpenMotorDialog key={openMotorQuestion.openId} identities={openMotorQuestion.identities}
           onLater={() => setOpenMotorQuestion(null)}
           onApply={async choices => {
-            const { identities, generation, acceptedLines, rocksim } = openMotorQuestion;
+            const { identities, generation, rocksim } = openMotorQuestion;
             const next = await applyOpenMotorChoices({ tree, mountMotors, savedConfigs, unmatchedRefs },
               activeConfigId, identities, choices, undefined, prefs.units, rocksim);
             if (documentGeneration.current !== generation) return;
@@ -5372,20 +5369,23 @@ export function App() {
             });
             setOpenMotorQuestion(null);
             setFileNoteState(prev => {
-              if (!prev && !fitNotes.length && !next.stagingNotes?.lines.length) return null;
+              const { motorNotes, stagingNotes: staging } = next;
+              if (!prev && !fitNotes.length && !staging?.lines.length && !motorNotes.added.length) return null;
               // @atestani TRF #162, Eric 2026-10-06: edit the CURRENT notice,
               // preserving embedded-EX/storage lines and literal dollars in names.
               // Its group loses the same lines and gains the reconcile's, each
               // keeping its tier (D7 §4).
               const original = prev ? groupOf(prev) : { lines: [] };
-              const staging = next.stagingNotes;
               const stagingTexts = new Set(staging?.previousNotes);
-              const group = withoutLines(original, new Set([...acceptedLines, ...stagingTexts]));
-              const lines = [...group.lines.filter(line => line.kind !== 'I12.motor-fit'), ...(staging?.lines ?? []), ...fitNotes,
+              const retired = (line: ImportNote) => stagingTexts.has(line.text)
+                || (line.kind === 'I12.motor-unconfirmed' && motorNotes.removed.has(line.text));
+              const provisional = original.lines.filter(retired);
+              const confirmed = [...motorNotes.added, ...(staging?.lines ?? [])];
+              const lines = [...original.lines.filter(line => line.kind !== 'I12.motor-fit' && !retired(line)), ...confirmed, ...fitNotes,
                 ...tierLines(spent.notes, noteFlags(spent.notes))];
-              const note = withFileNoteGroup(prev, { ...group, lines });
-              return staging ? { ...note, stagingAnswer: { revision: answerRevision,
-                provisional: original.lines.filter(line => stagingTexts.has(line.text)), confirmed: staging.lines } } : note;
+              const note = withFileNoteGroup(prev, { ...original, lines });
+              return provisional.length || confirmed.length
+                ? { ...note, motorAnswer: { revision: answerRevision, provisional, confirmed } } : note;
             });
           }} />
       )}

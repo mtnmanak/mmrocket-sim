@@ -19,6 +19,7 @@ import { sessionDebugLog } from './services/sessionDebugLog.js';
 import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './services/motorDb.js';
 import { matchImportedMotor } from './services/motorMatch.js';
 import * as motorMatch from './services/motorMatch.js';
+import * as thrustcurve from './services/thrustcurve.js';
 import { testMotor } from './services/autoDelay.testSupport.js';
 import { defaultTree, motorMounts } from './tree/treeModel.js';
 import type { ComponentProps } from 'react';
@@ -232,8 +233,8 @@ beforeEach(async () => {
 });
 afterEach(async () => { act(() => { flush(); }); await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
-async function open(name = 'Ask motor', extra = '', simulations = '', radius = 0.016) {
-  const motor = (id: string) => `<motor configid="${id}"><manufacturer>Enerjet</manufacturer><designation>F67</designation><diameter>0.0286</diameter><length>0.127</length><delay>9</delay></motor>`;
+async function open(name = 'Ask motor', extra = '', simulations = '', radius = 0.016, digest = '') {
+  const motor = (id: string) => `<motor configid="${id}"><manufacturer>Enerjet</manufacturer><designation>F67</designation><diameter>0.0286</diameter><length>0.127</length><delay>9</delay>${digest ? `<digest>${digest}</digest>` : ''}</motor>`;
   const xml = `<openrocket version="1.10" creator="OpenRocket 24.12"><rocket><name>${escapeXml(name)}</name>${extra}
     <motorconfiguration configid="a" default="true"><name>First</name></motorconfiguration>
     <motorconfiguration configid="b"><name>Second</name></motorconfiguration>
@@ -489,6 +490,82 @@ it('the real file-open dialog applies all configurations, marks dirty, and undoe
   flush();
   expect(stored().mountMotors).toEqual(after.mountMotors);
   expect(stored().savedConfigs).toEqual(after.savedConfigs);
+}, 20000);
+
+it('PREF-1 keeps one digest caution through confirm, Undo, Redo and re-Apply', async () => {
+  const notice = () => host.querySelector('[aria-label="Notices"]')!.textContent!;
+  const digestText = 'saved with in desktop OR';
+  await open('Confirm with digest', '', '', 0.016, 'c'.repeat(32));
+  const before = stored();
+  expect(notice()).toContain('the file names Enerjet');
+  expect(notice().split(digestText)).toHaveLength(2);
+  await act(async () => button('Apply').click());
+  await waitFor(() => !host.querySelector('[aria-label="Choose motors for this file"]'));
+  flush();
+  const confirmed = stored();
+  expect(notice()).not.toContain('the file names Enerjet');
+  expect(notice().split(digestText)).toHaveLength(2);
+  for (const config of confirmed.savedConfigs!) {
+    expect(Object.values(config.motors)[0]!.openNote).toBe(Object.values(confirmed.mountMotors!)[0]!.openNote);
+    expect(Object.values(config.motors)[0]!.openNote?.split('\n')).toEqual([expect.stringContaining(digestText)]);
+  }
+  for (const redo of [false, true]) {
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: redo })));
+    flush();
+    expect(stored().mountMotors).toEqual((redo ? confirmed : before).mountMotors);
+    expect(notice().split(digestText)).toHaveLength(2);
+    // Undo brings the answered maker question back; Redo retires it again.
+    if (redo) expect(notice()).not.toContain('the file names Enerjet');
+    else expect(notice()).toContain('the file names Enerjet');
+  }
+  await open('Confirm with digest', '', '', 0.016, 'c'.repeat(32));
+  await act(async () => button('Apply').click());
+  await waitFor(() => !host.querySelector('[aria-label="Choose motors for this file"]'));
+  expect(notice()).not.toContain('the file names Enerjet');
+  expect(notice().split(digestText)).toHaveLength(2);
+}, 20000);
+
+it('PREF-1 shows the replacement catalogue curve caution in place of the old one', async () => {
+  const ex = parseEng('F67 28.6 127 9 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0')[0]!;
+  const alternate = { ...exToDbEntry(ex), motorId: 'pref1-alternate', manufacturerAbbrev: 'Fixture', designation: 'F67X' };
+  const real = await vi.importActual<typeof import('./services/importApply.js')>('./services/importApply.js');
+  vi.mocked(resolveImportMotors).mockImplementationOnce(async imported => {
+    const resolved = await real.resolveImportMotors(imported);
+    for (const results of [resolved.working, ...Object.values(resolved.configResults ?? {})]) {
+      for (const match of Object.values(results)) match.otherMaker?.candidates.push(alternate);
+    }
+    return resolved;
+  });
+  const bundled = thrustcurve.bundledSimFiles;
+  const files = vi.spyOn(thrustcurve, 'bundledSimFiles').mockImplementation(async id => id === alternate.motorId ? [{
+    simfileId: 'pref1-new-curve', source: 'cert', format: 'RASP', digests: ['a'.repeat(32)],
+    samples: [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 80 }, { time: 1, thrust: 0 }],
+  }] : bundled(id));
+  const load = vi.spyOn(motorMatch, 'fetchSpecByDigest').mockImplementation(async (_row, delay) => exToMotorSpec(ex, delay));
+  const notice = () => host.querySelector('[aria-label="Notices"]')!.textContent!;
+  const digestText = 'saved with in desktop OR';
+  try {
+    await open('Replace with digest', '', '', 0.016, 'c'.repeat(32));
+    expect(notice()).toContain(digestText);
+    expect(notice()).toContain('bundled curves for the AeroTech');
+    const dialog = host.querySelector('[aria-label="Choose motors for this file"]')!;
+    const option = [...dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
+      .find(input => input.closest('label')?.textContent?.includes('Fixture'))!;
+    await act(async () => option.click());
+    await act(async () => button('Apply').click());
+    await waitFor(() => !host.querySelector('[aria-label="Choose motors for this file"]'));
+    flush();
+    expect(Object.values(stored().mountMotors!)[0]!.meta.motorId).toBe(alternate.motorId);
+    expect(notice()).not.toContain('the file names Enerjet');
+    expect(notice()).not.toContain('bundled curves for the AeroTech');
+    expect(notice()).toContain('bundled curves for the Fixture F67X');
+    expect(notice().split(digestText)).toHaveLength(2);
+    for (const redo of [false, true]) {
+      await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: redo })));
+      expect(notice()).toContain(`bundled curves for the ${redo ? 'Fixture F67X' : 'AeroTech'}`);
+      expect(notice().split(digestText)).toHaveLength(2);
+    }
+  } finally { files.mockRestore(); load.mockRestore(); }
 }, 20000);
 
 it('Escape leaves the imported motors and repeating notes untouched', async () => {
