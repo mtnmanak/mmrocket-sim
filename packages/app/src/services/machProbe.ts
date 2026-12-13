@@ -11,6 +11,9 @@ import type { IgnitionEvent, MotorSpec } from '@online-openrocket/engine';
  */
 export const MACH_AUTO_THRESHOLD = 0.9;
 
+/** Classic and Kbf show too little stability margin in the published CP comparisons above this Mach. */
+export const MACH_BARROWMAN_MARGIN_THRESHOLD = 2.0;
+
 /** One mount's motor as the probe needs to see it. */
 export interface ProbeMotor {
   spec: MotorSpec;

@@ -11,7 +11,7 @@ import { flownRecoveryDevices, hasIgnitionSourceStage, kernelStageIdByNode, moto
 import { lineInstanceCount } from '../tree/counts.js';
 import { numOrNull, num } from '../tree/nodeNum.js';
 // Reports and live alerts share the Mach policy (audit 2026-10-11, S7a-7).
-import { MACH_AUTO_THRESHOLD } from './machProbe.js';
+import { MACH_AUTO_THRESHOLD, MACH_BARROWMAN_MARGIN_THRESHOLD } from './machProbe.js';
 import { storedWarnings } from './storedWarnings.js';
 import { APP_HYBRID_BAND, validHybridBand, type AeroProvenance } from './aeroProvenance.js';
 import { recommendedMotorDelay } from './motorDelayPolicy.js';
@@ -1870,6 +1870,67 @@ function inFlightDeployTime(events: FlightEvent[]): number | null {
     && (ground === undefined || e.time < ground))?.time ?? null;
 }
 
+/** Main-flight samples before apogee, recovery, tumbling or abort. */
+function fastBarrowmanMarginNote(
+  result: FlightResult, guideExit: number | null, deploy: number | null, floorCal: number, model: string,
+): { text: string; level: CommentLevel } {
+  const { series, events } = result;
+  const abort = events.find(e => e.type === 'SIM_ABORT');
+  const tumble = eventTime(result, 'TUMBLE') ?? (abort?.cause === 'TUMBLE_UNDER_THRUST' ? abort.time : null);
+  const end = Math.min(eventTime(result, 'APOGEE') ?? Infinity, deploy ?? Infinity,
+    tumble ?? Infinity, abort?.time ?? Infinity);
+  const limit = `Above about Mach 2 the ${model} model places the centre of pressure too far forward`;
+  const alternative = `the ${AERO_NAME.supersonic} model (Preferences → Aerodynamics)`;
+
+  if (guideExit !== null && tumble !== null && tumble >= guideExit && tumble === end) {
+    // The kernel stores the abort point without a stepper step, so its Mach is
+    // empty (null) on a TUMBLE_UNDER_THRUST abort: fall back to the last finite
+    // sample at or before the tumble, the step the tumble detector itself read.
+    let mach = at(series.time, series.mach, tumble);
+    if (mach === null || !Number.isFinite(mach)) {
+      mach = null;
+      for (let i = series.time.length - 1; i >= 0; i--) {
+        const t = series.time[i]!;
+        const m = series.mach[i];
+        if (t > tumble) continue;
+        if (t < guideExit) break;
+        if (m != null && Number.isFinite(m)) { mach = m; break; }
+      }
+    }
+    if (mach !== null && mach >= MACH_BARROWMAN_MARGIN_THRESHOLD) {
+      return { level: 'caution', text: `The simulated rocket lost stability at Mach ${mach.toFixed(2)}. `
+        + limit + ', so a simulated flight can tumble when the real rocket would not. '
+        + 'This does not show the rocket is stable either. '
+        + `Fly it on ${alternative} and compare the two before trusting this apogee.` };
+    }
+  }
+
+  let lowest: { margin: number; mach: number } | undefined;
+  if (guideExit !== null) for (let i = 0; i < series.time.length; i++) {
+    const t = series.time[i]!;
+    const mach = series.mach[i]!;
+    const margin = series.stability[i]!;
+    if (t < guideExit || t >= end || !Number.isFinite(mach) || mach < MACH_BARROWMAN_MARGIN_THRESHOLD
+      || !Number.isFinite(margin)) continue;
+    if (!lowest || margin < lowest.margin) lowest = { margin, mach };
+  }
+
+  if (!lowest) {
+    return { level: 'info', text: limit + '. That can make the predicted stability margin too low. '
+      + `To compare, fly it on ${alternative}.` };
+  }
+  const { margin, mach } = lowest;
+  const reading = `${margin.toFixed(2)} cal at Mach ${mach.toFixed(2)}`;
+  if (margin < floorCal) {
+    return { level: 'caution', text: `Stability margin fell to ${reading}. ` + limit
+      + ', so it shows less margin there than the rocket really has. The low figure may come from the model and not from the rocket. '
+      + `It does not show the rocket is stable either. Fly it on ${alternative} and compare before changing the design.` };
+  }
+  return { level: 'info', text: limit + '. The stability margin shown for that part of this flight '
+    + `(lowest ${margin.toFixed(2)} cal, at Mach ${mach.toFixed(2)}) is lower than the rocket's real margin. `
+    + `To compare, fly it on ${alternative}.` };
+}
+
 /** Shared sampling instant for each branch (open-items: Booster recovery weight in the launch report). */
 function recoveryMassTime(events: FlightEvent[]): number | null {
   const lastOf = (type: string): number | null => {
@@ -2801,7 +2862,14 @@ export function buildSimRun(input: {
   }
   // Supersonic flight on the classic model: the flyer should know a validated
   // model exists — and that switching changes the model for the WHOLE flight.
-  if ((aeroModel ?? 'classic') === 'classic' && summary.maxMachNumber > MACH_AUTO_THRESHOLD) {
+  // The Mach-2 note needs the stamp (it names Classic or Kbf); an unstamped run
+  // keeps the older Mach-0.9 note below, as it did before the Mach-2 note existed.
+  if (aeroModel !== undefined && summary.maxMachNumber > MACH_BARROWMAN_MARGIN_THRESHOLD) {
+    if (aeroModel === 'classic') {
+      const note = fastBarrowmanMarginNote(result, tRodExit, tDeploy, floorCal, aeroModelLabel(aeroModel, rogersKbf));
+      say(note.text, note.level);
+    }
+  } else if ((aeroModel ?? 'classic') === 'classic' && summary.maxMachNumber > MACH_AUTO_THRESHOLD) {
     say(
       `Flight reaches Mach ${summary.maxMachNumber.toFixed(2)} on the classic aero model, `
       + `which is approximate past ~Mach ${MACH_AUTO_THRESHOLD} (supersonic CP travel is not modeled). `

@@ -538,7 +538,7 @@ describe('DragPanel — sweep conditions', () => {
 
   it('puts the model limitation in the chart titles, under the footnotes’ own conditions (D7 §5, R27)', () => {
     const titles = () => [...host.querySelectorAll('.chart-panel-head h3')].map((h) => h.textContent ?? '');
-    const render = (props: { supersonicModel?: boolean; hybridModel?: boolean }) => act(() => root.render(
+    const render = (props: { supersonicModel?: boolean; hybridModel?: boolean; effectiveKbf?: boolean }) => act(() => root.render(
       <PrefsProvider><DragPanel rocket={stubRocket(calls)} {...props} /></PrefsProvider>));
     render({ supersonicModel: true });
     openPanel();
@@ -547,7 +547,19 @@ describe('DragPanel — sweep conditions', () => {
     expect(titles()[0]).toContain('Drag coefficient vs Mach — Barrowman estimate above Mach 1.5, approximate');
     expect(titles()[1]).toContain('Normal force slope (CNα) vs Mach — Barrowman: body normal-force slope is Mach-independent; fins vary with Mach');
     expect(titles()[2]).toContain('— Barrowman: body CP frozen above Mach 1');
+    const fastHint = 'CP can be too far forward and show too little stability margin';
+    const mach = () => host.querySelector<HTMLSelectElement>('select')!;
+    for (const effectiveKbf of [false, true]) {
+      render({ supersonicModel: false, effectiveKbf });
+      setSelect(mach(), '2');
+      expect(titles()[2]).not.toContain(fastHint);
+      setSelect(mach(), '3');
+      expect(titles()[2]).toContain(fastHint);
+    }
+    render({ supersonicModel: true });
+    expect(titles()[2]).not.toContain(fastHint);
     render({ supersonicModel: true, hybridModel: true });
+    expect(titles()[2]).not.toContain(fastHint);
     expect(titles()[0]).toContain('— Hybrid (experimental): flight accuracy not established');
     expect(titles()[1]).toContain('— Hybrid (experimental): flight accuracy not established');
     expect(titles()[2]).toContain('— Hybrid (experimental): flight accuracy not established');

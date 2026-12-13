@@ -557,6 +557,23 @@ it('names the classic model’s Mach limit beside the report title, only past th
   }
 });
 
+it.each([
+  ['classic', false, 2, false],
+  ['classic', false, 2.01, true],
+  ['classic', true, 2.01, true],
+  ['supersonic', false, 2.01, false],
+  ['auto-supersonic', false, 2.01, false],
+  ['hybrid', true, 2.01, false],
+  [undefined, undefined, 2.01, false],
+] as const)('193(b) renders the title hint from the saved stamp %s, Kbf=%s and peak Mach %s', (aeroModel, rogersKbf, maxMach, show) => {
+  const imported = importedSummaryRuns({ name: 'Saved design', storedSimulations: [{ name: 'Saved flight', configId: null,
+    data: { maxAltitude: 123, aeroModel, rogersKbf, maxMach } }] })[0]!;
+  render(<SimRunDetails run={imported} />);
+  expect(host.querySelector('.panel-head h2')!.textContent!.includes(
+    '; shows less stability margin than the rocket has above about Mach 2',
+  )).toBe(show);
+});
+
 /** The run table starts collapsed — the rows (and their buttons) need it open.
  *  A no-op once it already is (re-rendering into the same root keeps state). */
 const openTable = () => act(() => {

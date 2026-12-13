@@ -1052,7 +1052,11 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // an edit check, with no measurement threshold. App.save covers it.
     // W3-r9 moves the late edit's replacement wording to the shared dialog.
     // This edit check still uses no measurement threshold.
-    'App.tsx': reviewedCensus.app['App.tsx'] - 2,
+    // 193(b) adds the Mach 2 boundary to the classic-model alert (App) and the CP chart hint
+    // (DragPanel). simReport.threshold covers peaks 2.00 and 2.01 for both stamps; App.liveRegions
+    // and DragPanel tests cover the two surfaces. The flight and its numbers are unchanged.
+    'App.tsx': reviewedCensus.app['App.tsx'] - 2 + 1,
+    'components/DragPanel.tsx': reviewedCensus.app['components/DragPanel.tsx'] + 1,
     'components/DesignConfirms.tsx': reviewedCensus.app['components/DesignConfirms.tsx'] + 1,
     // S7d-2 displays the existing altitude comparison on Fly. App.weather
     // covers retained air after a second Apply without adding a threshold.
@@ -1065,7 +1069,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // metric and inch fixtures in SimResults.test. There is no new threshold.
     // STAB1 consolidates stability comparisons and draws the shared verdict.
     // SimResults and stabilityWording tests cover the displayed states.
-    'components/SimResults.tsx': reviewedCensus.app['components/SimResults.tsx'] - 2,
+    // 193(b) adds the Mach 2 suffix to the report title hint; SimResults.test covers 2.00 and above.
+    'components/SimResults.tsx': reviewedCensus.app['components/SimResults.tsx'] - 2 + 1,
     'components/StatTiles.tsx': reviewedCensus.app['components/StatTiles.tsx'] - 4,
     // W4J S3c-8 counts four CSS child selectors, with no physical comparison.
     // useDialog.test and BatchSimulate.sweep.test cover the focus boundaries.
@@ -1133,7 +1138,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // and the exact floor, one-caliber and three-caliber boundaries.
     // Round 2 covers the separation sample boundary and the precision of
     // the warning and caution copy in simReport.test and buildDesign.test.
-    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13, // round 3: boundary-aware wording and saved-verdict reconciliation
+    // 193(b) adds the Mach 2 margin note: the strict Mach 2 peak, the Mach 2 sample window, the
+    // report floor and the tumble Mach (simReport.threshold covers each boundary).
+    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13 + 4, // round 3: boundary-aware wording and saved-verdict reconciliation
     // W2E S7c-3: remove the receipt-only approximate-equality check. The floor
     // now uses the same strict comparison as the kernel path. laneJ5 verifies
     // the selected site's snapshot, kernel settings and both host receipts.

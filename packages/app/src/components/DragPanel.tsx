@@ -2,6 +2,7 @@ import { Note } from './Note.js';
 import { ISA_RADIUS_M, ISA_TOP_M, usesGeopotentialIsa } from '../services/atmosphere.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { noteText } from '../services/noteField.js';
+import { MACH_BARROWMAN_MARGIN_THRESHOLD } from '../services/machProbe.js';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import type { DragSweep, OrkRocket, StaticInfo } from '@online-openrocket/engine';
@@ -655,7 +656,9 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
   const hybridLimit = 'Hybrid (experimental): flight accuracy not established';
   const cdLimit = hybridModel ? hybridLimit
     : !supersonicModel && machTop > 1.5 ? 'Barrowman estimate above Mach 1.5, approximate' : null;
-  const cpLimit = hybridModel ? hybridLimit : !supersonicModel ? 'Barrowman: body CP frozen above Mach 1' : null;
+  const cpLimit = hybridModel ? hybridLimit : supersonicModel ? null
+    : 'Barrowman: body CP frozen above Mach 1' + (machTop > MACH_BARROWMAN_MARGIN_THRESHOLD
+      ? '. Above about Mach 2, CP can be too far forward and show too little stability margin.' : '');
   const cnaLimit = hybridModel ? hybridLimit
     : !supersonicModel ? 'Barrowman: body normal-force slope is Mach-independent; fins vary with Mach' : null;
   // Apply both fallbacks in one write so they cannot overwrite each other.
