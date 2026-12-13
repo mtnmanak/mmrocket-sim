@@ -143,14 +143,22 @@ describe('193(b): supersonic margin advice', () => {
     const result = fastResult(peak, margin);
     if (tumble) result.events.splice(3, 0, { type: 'TUMBLE', time: 2 });
     const { run, note } = barrowmanRun(result, 'classic', rogersKbf);
+    const comments = commentsOf(run);
+    const transonic = comments.findIndex(c => c.text.includes('Near Mach 1 it can show too much stability margin'));
+    expect(transonic).toBeGreaterThanOrEqual(0);
+    expect(comments[transonic]).toMatchObject({ level: 'info', text: expect.stringContaining('approximate past ~Mach 0.7') });
+    expect(comments[transonic]?.text).toContain('changes the model for the entire flight');
     if (peak === 2) {
       expect(note).toBeUndefined();
-      expect(run.comments).toContain('supersonic CP travel is not modeled');
       return;
     }
 
-    expect(run.comments).not.toContain('supersonic CP travel is not modeled');
+    expect(comments[transonic + 1]).toEqual(note);
     expect(note?.text).toContain(`the ${AERO_NAME[rogersKbf ? 'kbf' : 'eb']} model`);
+    expect(note?.text).toContain('every rocket measured (four slender, tail-finned configurations)');
+    expect(note?.text).toContain('Kbf showed 0.4–2.4 calibers less margin than measured');
+    expect(note?.text).toContain('Classic showed 0.9–4.3 calibers less');
+    expect(note?.text).toContain('Real rockets also lose stability margin');
     expect(note?.text).toContain('Supersonic model (Preferences → Aerodynamics)');
     const caution = tumble || margin < 1;
     expect(note?.level).toBe(caution ? 'caution' : 'info');
@@ -164,8 +172,7 @@ describe('193(b): supersonic margin advice', () => {
     const { note, run } = barrowmanRun(fastResult(), stamp, true);
     expect(note).toBeUndefined();
     // An unstamped run keeps the Mach-0.9 note it carried before the Mach-2 note existed.
-    if (stamp === undefined) expect(run.comments).toContain('supersonic CP travel is not modeled');
-    else expect(run.comments).not.toContain('supersonic CP travel is not modeled');
+    expect(run.comments?.includes('Near Mach 1 it can show too much stability margin') ?? false).toBe(stamp === undefined);
   });
 
   it.each([undefined, 0.75, 0.8] as const)('compares 0.75 cal with the report floor %s', floor => {
@@ -267,7 +274,7 @@ describe('193(b): supersonic margin advice', () => {
     const result = fastResult(2.01, NaN);
     result.series.stability[3] = NaN;
     const { note } = barrowmanRun(result, 'classic', false);
-    expect(note).toMatchObject({ level: 'info', text: expect.stringContaining('can make the predicted stability margin too low') });
+    expect(note).toMatchObject({ level: 'info', text: expect.stringContaining('every rocket measured') });
     expect(note?.text).not.toMatch(/lowest|NaN/);
   });
 });

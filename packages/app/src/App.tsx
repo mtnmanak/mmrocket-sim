@@ -153,7 +153,7 @@ import {
   sessionConflicted, sessionPredatesThisBuild, sessionSaveFailing, takeOverSession, versionEarlierThan, type SessionState,
 } from './services/session.js';
 import {
-  AERO_MODEL_CHANGED, aeroModelLabel, changedSinceRun, commentsOf,
+  AERO_MODEL_CHANGED, BARROWMAN_TRANSONIC_MARGIN_NOTE, aeroModelLabel, barrowmanMach2Evidence, changedSinceRun, commentsOf,
   currentModelLabel, formatFlightChartLabel, formatRunWhenProse, formatStability, describeRunChanges,
   hasAerodynamicForce, hasLoadedCg, shownStability, runMatchesDesign, runMatchesModel, runMatchesReplayDesign,
   runStoppedEarly, storedSimCost,
@@ -6451,9 +6451,9 @@ export function App() {
             <div className="file-note file-note-warn">
               ⚠ This flight reaches <strong>Mach {shownResult.summary.maxMachNumber.toFixed(2)}</strong> on
               the {fastBarrowmanAlert ? aeroModelLabel('classic', lastRun?.rogersKbf) : 'classic aero'} model,
-              which is approximate past ~Mach {MACH_AUTO_THRESHOLD}{fastBarrowmanAlert
-                ? ". Above about Mach 2 it places the centre of pressure too far forward: the stability margin it shows there is lower than the rocket's real margin, and a simulated flight can tumble when the real rocket would not."
-                : ' — supersonic CP travel (the stability hazard on fast flights) is not modeled.'}{' '}
+              which is approximate past ~Mach {MACH_AUTO_THRESHOLD}. {BARROWMAN_TRANSONIC_MARGIN_NOTE}{' '}
+              {fastBarrowmanAlert && `${barrowmanMach2Evidence(aeroModelLabel('classic', lastRun?.rogersKbf))} `
+                + 'A simulated flight can tumble even when the real rocket flies straight. '}
               A wind-tunnel-validated
               supersonic model is available. Note: a model applies to the <strong>entire
               flight</strong>, subsonic portions included, so stability and apogee will shift when
