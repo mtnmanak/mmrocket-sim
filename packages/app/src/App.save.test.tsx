@@ -9,6 +9,7 @@ import type { Window as HappyWindow } from 'happy-dom';
 import { PerspectiveCamera, Scene } from 'three';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { flyBuiltDesign } from './services/simulateDesign.js';
+import { describeFile } from './services/describeFile.js';
 import { App } from './App.js';
 import * as exportAssembly from './services/exportAssembly.js';
 import * as bundleDialog from './components/FlightDataBundleDialog.js';
@@ -121,6 +122,11 @@ vi.mock('./services/orkFile.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./services/orkFile.js')>();
   return { ...real, exportOrk: vi.fn(real.exportOrk) };
 });
+
+function lastSaveXml(): string {
+  const { calls, results } = vi.mocked(exportOrk).mock;
+  return results[calls.findLastIndex(([input]) => !input.forFingerprint)]!.value as string;
+}
 vi.mock('./services/motorMatch.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./services/motorMatch.js')>();
   return { ...real, loadCatalogueMotor: vi.fn(real.loadCatalogueMotor) };
@@ -669,7 +675,7 @@ it('J23N r3 a flight finished during Save readiness remains unsaved', async () =
   await waitFor(() => host.textContent!.includes('Flight complete'), 'flight during readiness');
   await act(async () => { release(); await gate; });
   await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'Save after flight');
-  expect(vi.mocked(exportOrk).mock.calls.at(-1)![0].flightData).toEqual({});
+  expect(vi.mocked(exportOrk).mock.calls.filter(c => !c[0].forFingerprint).at(-1)![0].flightData).toEqual({});
   window.dispatchEvent(new Event('pagehide'));
   expect(storedSession()!.flownSinceSave).toBe(true);
   await openTab(host, 'Design');
@@ -708,14 +714,14 @@ it('F-D-1 shows differing nozzle notes through Save, share and recovery', async 
   await saveAs(host, 'Save .ork');
   await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'nozzle Save');
   expect(host.querySelector('[aria-label="Notices"]')!.textContent).toContain('Nozzle exit diameters differ');
-  expect(vi.mocked(exportOrk).mock.calls.at(-1)![0].configs?.[1]?.nozzles).toEqual(configs[1]!.nozzles);
+  expect(vi.mocked(exportOrk).mock.calls.filter(c => !c[0].forFingerprint).at(-1)![0].configs?.[1]?.nozzles).toEqual(configs[1]!.nozzles);
   const writeText = vi.fn(async (_url: string) => {});
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
   try {
     await saveAs(host, 'Copy share link');
     await waitFor(() => writeText.mock.calls.length === 1, 'nozzle share');
     expect(host.querySelector('[aria-label="Notices"]')!.textContent).toContain('Nozzle exit diameters differ');
-    expect(vi.mocked(exportOrk).mock.calls.at(-1)![0].configs?.[1]?.nozzles).toEqual(configs[1]!.nozzles);
+    expect(vi.mocked(exportOrk).mock.calls.filter(c => !c[0].forFingerprint).at(-1)![0].configs?.[1]?.nozzles).toEqual(configs[1]!.nozzles);
     window.dispatchEvent(new Event('pagehide'));
     expect(autosavedDesignFile()!.notes.join('\n')).toContain('Nozzle exit diameters differ');
   } finally { delete (navigator as { clipboard?: unknown }).clipboard; }
@@ -1992,7 +1998,7 @@ describe('AS1 preserved autosave replacement', () => {
     const dirtyQuestion = host.querySelector('[aria-label="Start a new design"]')!;
     await act(async () => { button(dirtyQuestion, 'Save .ork first').click(); });
     await waitFor(() => vi.mocked(saveFile).mock.calls.length > 0, 'starter file');
-    expect(vi.mocked(exportOrk).mock.calls.at(-1)![0].tree.name).toBe('Edited starter');
+    expect(vi.mocked(exportOrk).mock.calls.filter(c => !c[0].forFingerprint).at(-1)![0].tree.name).toBe('Edited starter');
     expect(localStorage.getItem(SESSION_KEY)).toBe(raw);
     await act(async () => { button(dirtyQuestion, 'Discard & start new').click(); });
     expect(host.querySelector('[aria-label="Start a new design"]')).toBeNull();
@@ -2273,7 +2279,7 @@ describe('AS1 preserved autosave replacement', () => {
       expect(question(host)).toBeNull();
       const offer = host.querySelector('[aria-label="Open design from link"]')!;
       await act(async () => { button(offer, 'Save mine first').click(); });
-      expect(vi.mocked(exportOrk).mock.calls.at(-1)![0].tree.name).toBe('Edited starter');
+      expect(vi.mocked(exportOrk).mock.calls.filter(c => !c[0].forFingerprint).at(-1)![0].tree.name).toBe('Edited starter');
       expect(localStorage.getItem(SESSION_KEY)).toBe(raw);
       await act(async () => { button(offer, 'Keep my design').click(); });
       expect(question(host)).toBeNull();
@@ -2287,7 +2293,7 @@ describe('AS1 preserved autosave replacement', () => {
       const offer = host.querySelector('[aria-label="Unsaved changes"]')!;
       await act(async () => { button(offer, 'Save .ork, then open').click(); });
       await waitFor(() => question(host) !== null, 'file preservation question');
-      expect(vi.mocked(exportOrk).mock.calls.at(-1)![0].tree.name).toBe('Edited starter');
+      expect(vi.mocked(exportOrk).mock.calls.filter(c => !c[0].forFingerprint).at(-1)![0].tree.name).toBe('Edited starter');
       expect(host.querySelectorAll('[role="dialog"][aria-modal="true"]')).toHaveLength(1);
       expect(localStorage.getItem(SESSION_KEY)).toBe(raw);
       await act(async () => { button(question(host)!, 'Cancel').click(); });
@@ -3183,6 +3189,87 @@ describe('lane H regressions', () => {
     expect(host.querySelector('.earlier-save-note')?.textContent).toBe('');
   }, 30000);
 
+  it('shares fp1 across Batch after choosing None, native Save and /describe', async () => {
+    const input = new Uint8Array(readFileSync(join(here, 'services', '__fixtures__', 'reference.ork')));
+    const original = await describeFile(input, 'reference.ork');
+    expect(original.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    await pick(host, new File([input], 'reference.ork'));
+    await waitFor(() => shownName(host) === 'Reference Rocket', 'the reference design');
+    await openTab(host, 'Motors & Configuration');
+    const chooser = host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
+    const none = [...chooser.options].find(option => option.textContent === 'None (no motors)')!;
+    await waitFor(() => !chooser.disabled && chooser.value !== none.value, 'the saved configuration');
+    await chooseConfiguration(host, none.value);
+    await waitFor(() => !chooser.disabled && chooser.value === none.value, 'None to settle');
+
+    const sweep = vi.spyOn(batchSweep, 'runBatchSweep').mockResolvedValue({ stopped: false, rows: [] });
+    await act(async () => button(host, 'Batch simulate motors').click());
+    const batch = host.querySelector('[aria-label="Batch simulate motors"]')!;
+    await act(async () => button(batch, 'Simulate').click());
+    expect(sweep).toHaveBeenCalledOnce();
+    const batchHash = await sweep.mock.calls[0]![1].designFingerprint;
+    expect(batchHash).toBe(original.designFingerprint);
+    await act(async () => button(batch, 'Close').click());
+
+    await saveAs(host, 'Save .ork');
+    await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'the saved file');
+    const saved = vi.mocked(saveFile).mock.calls[0]![0] as Blob;
+    const described = await describeFile(new Uint8Array(await saved.arrayBuffer()), 'saved.ork');
+    expect(described.designFingerprint).toBe(batchHash);
+  }, 30000);
+
+  it('hashes a live nozzle exit masked by a saved C6 configuration under None', async () => {
+    const tree = defaultTree();
+    const stage = tree.components[0]!;
+    stage.nozzleExitDiameter = 0.012;
+    const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const saved: SavedConfig = { id: 'C6', name: 'Saved C6', isDefault: true,
+      motors: { [motorMounts(tree)[0]!.id!]: motor }, nozzles: { [stage.id!]: 0.012 } };
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: {}, launch: DEFAULT_CONDITIONS,
+      savedConfigs: [saved], activeConfigId: null, configLayers: 1, appVersion: APP_VERSION, savedAt: Date.now() }));
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    const chooser = host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
+    expect(chooser.selectedOptions[0]?.textContent).toBe('None (no motors)');
+
+    const sweep = vi.spyOn(batchSweep, 'runBatchSweep').mockResolvedValue({ stopped: false, rows: [] });
+    const hashBatch = async () => {
+      await act(async () => button(host, 'Batch simulate motors').click());
+      const batch = host.querySelector('[aria-label="Batch simulate motors"]')!;
+      await act(async () => button(batch, 'Simulate').click());
+      const hash = await sweep.mock.lastCall?.[1].designFingerprint;
+      expect(hash).toMatch(/^fp1:[a-f0-9]{64}$/);
+      await act(async () => button(batch, 'Close').click());
+      return hash;
+    };
+    const saveAndDescribe = async () => {
+      vi.mocked(saveFile).mockClear();
+      await saveAs(host, 'Save .ork');
+      await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'native Save');
+      const file = vi.mocked(saveFile).mock.lastCall![0] as Blob;
+      return new Uint8Array(await file.arrayBuffer());
+    };
+    const twelve = await hashBatch();
+    expect((await describeFile(await saveAndDescribe(), 'saved.ork')).designFingerprint).toBe(twelve);
+
+    await type(input(host, 'Nozzle exit diameter for Sustainer'), '8');
+    const eight = await hashBatch();
+    expect(eight).not.toBe(twelve);
+
+    // Native .ork keeps the 8 mm stage value and drops the saved row's 12 mm layer.
+    const data = await saveAndDescribe();
+    const reopened = importOrk(data);
+    expect(reopened.tree.components[0]!.nozzleExitDiameter).toBe(0.008);
+    expect(reopened.configs).toHaveLength(1);
+    expect(reopened.configs[0]?.nozzles).toBeUndefined();
+    const described = await describeFile(data, 'saved.ork');
+    expect(host.querySelector('[aria-label="Notices"]')?.textContent).toContain('Nozzle exit diameters differ');
+    expect(described.designFingerprint).not.toBe(eight);
+    expect(described.designFingerprint).not.toBe(twelve);
+  }, 30000);
+
   it('W2-s keeps both Batch folder fallbacks after Batch closes and another design opens', async () => {
     const host = await mountApp();
     await waitFor(starterStored, 'starter motor');
@@ -3539,7 +3626,7 @@ describe('flight configuration editing in App', () => {
     expect(chooser.value).toBe('');
     expect(storedSession()!.unmatchedRefs).toEqual({});
     await saveAs(host, 'Save .ork');
-    const xml = vi.mocked(exportOrk).mock.results.at(-1)!.value as string;
+    const xml = lastSaveXml();
     expect(xml).not.toContain('ZQ9999X');
     const reopened = importOrk(xml);
     expect(reopened.configs).toHaveLength(1);
@@ -3629,7 +3716,7 @@ describe('flight configuration editing in App', () => {
           : { overrideMass: 24, overrideCGX: 1.6 };
         expect(storedSession()!.tree.components[0]).toMatchObject(expected);
         await saveAs(host, 'Save .ork');
-        const reopened = importOrk(vi.mocked(exportOrk).mock.results.at(-1)!.value as string);
+        const reopened = importOrk(lastSaveXml());
         expect(reopened.tree.components[0]).toMatchObject(expected);
         expect(reopened.configs.find(c => c.name === 'C')!.stageMassOverrides![reopened.tree.components[0]!.id!])
           .toEqual(expected);
@@ -3685,7 +3772,7 @@ describe('flight configuration editing in App', () => {
     await waitFor(starterStored, 'starter motor');
     await act(async () => { button(host, 'Unload').click(); });
     await saveAs(host, 'Save .ork');
-    const dry = vi.mocked(exportOrk).mock.results.at(-1)!.value as string;
+    const dry = lastSaveXml();
     expect(dry.match(/<motorconfiguration /g)).toHaveLength(1);
     expect(dry.match(/<simulation /g)).toHaveLength(1);
     expect(importOrk(dry).configs).toEqual([]);
@@ -3709,7 +3796,7 @@ describe('flight configuration editing in App', () => {
     flush();
     expect(storedSession()!.savedConfigs).toHaveLength(2);
     await saveAs(host, 'Save .ork');
-    const reopened = importOrk(vi.mocked(exportOrk).mock.results.at(-1)!.value as string);
+    const reopened = importOrk(lastSaveXml());
     expect(reopened.configs.map(c => Object.values(c.motors).map(m => m.designation))).toEqual([['C6'], ['B6']]);
     expect(reopened.chosenConfigId).toBe(storedSession()!.activeConfigId);
   }, 30000);
@@ -3804,7 +3891,7 @@ describe('flight configuration editing in App', () => {
     await openTab(host, 'Design');
     expect(await guarded(host)).toBe(true);
     await saveAs(host, 'Save .ork');
-    const xml = vi.mocked(exportOrk).mock.results.at(-1)!.value as string;
+    const xml = lastSaveXml();
     expect(importOrk(xml).configs).toMatchObject([{ id, name, isDefault: true }]);
     const writeText = vi.fn(async (_url: string) => {});
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
@@ -3835,7 +3922,7 @@ describe('flight configuration editing in App', () => {
     await openTab(host, 'Design');
     expect(await guarded(host)).toBe(true);
     await saveAs(host, 'Save .ork');
-    const reopened = importOrk(vi.mocked(exportOrk).mock.results.at(-1)!.value as string);
+    const reopened = importOrk(lastSaveXml());
     expect(reopened.configs).toHaveLength(1);
     expect(reopened.configs[0]).toMatchObject({ name: null, isDefault: true });
     expect(reopened.configs[0]!.id).not.toBe(id);
@@ -3866,7 +3953,7 @@ describe('flight configuration editing in App', () => {
     // Deleting the selected owner leaves a detached set; select a survivor before saving two.
     await chooseConfiguration(host, 'a');
     await saveAs(host, 'Save .ork');
-    const saved = vi.mocked(exportOrk).mock.results.at(-1)!.value as string;
+    const saved = lastSaveXml();
     expect(saved).not.toContain('<flightdata');
     await pick(host, new File([saved], 'two.ork'));
     await settle(50);
@@ -4301,7 +4388,7 @@ describe('C-A2 and C-B8 file workflow', () => {
     await waitFor(() => vi.mocked(recentDesigns.rememberRecentDesign).mock.calls.length === 1, 'saved copy');
     const [name, bytes] = vi.mocked(recentDesigns.rememberRecentDesign).mock.calls[0]!;
     expect(name).toBe('Recent_save.ork');
-    expect(new TextDecoder().decode(bytes)).toBe(vi.mocked(exportOrk).mock.results.at(-1)!.value);
+    expect(new TextDecoder().decode(bytes)).toBe(lastSaveXml());
     expect(host.textContent).toContain('No unsaved changes');
     expect(host.textContent).toContain('could not keep a copy in Recent');
   });
@@ -4331,7 +4418,7 @@ describe('C-A2 and C-B8 file workflow', () => {
     window.dispatchEvent(new Event('pagehide')); expect(storedSession()!.tree.components[0]!['comment']).toBeUndefined();
     await act(async () => { button(host, 'Redo').click(); });
     await saveAs(host, 'Save .ork');
-    expect(importOrk(vi.mocked(exportOrk).mock.results.at(-1)!.value as string).tree.components[0]!['comment'])
+    expect(importOrk(lastSaveXml()).tree.components[0]!['comment'])
       .toBe('As built\n钛 & <epoxy>');
     await unmountAll(); host = await mountApp(); window.dispatchEvent(new Event('pagehide'));
     expect(storedSession()!.tree.components[0]!['comment']).toBe('As built\n钛 & <epoxy>');
@@ -4396,7 +4483,7 @@ describe('lane C2 save and share fidelity', () => {
     await act(async () => { button(document, 'Scale to 200').click(); });
     const snapshots = async () => {
       await saveAs(host, 'Save .ork');
-      const r = importOrk(vi.mocked(exportOrk).mock.results.at(-1)!.value as string);
+      const r = importOrk(lastSaveXml());
       return r.configs.map(c => c.stageMassOverrides?.[r.tree.components[0]!.id!]);
     };
     const scaled: StageMassOverride[] = [{ ...a, overrideMass: 24, overrideCGX: 1.6 },
@@ -4441,7 +4528,7 @@ describe('lane C2 save and share fidelity', () => {
       expect(result.configs.map(c => c.stageMassOverrides?.[id])).toEqual([first, second]);
     };
     await saveAs(host, 'Save .ork');
-    check(vi.mocked(exportOrk).mock.results.at(-1)!.value as string);
+    check(lastSaveXml());
     expect(host.textContent).toContain('OpenRocket desktop uses the active configuration');
     window.dispatchEvent(new Event('pagehide'));
     check(autosavedDesignFile()!.data);
@@ -4533,7 +4620,7 @@ describe('lane C2 save and share fidelity', () => {
     try {
       for (let round = 0; round < 2; round++) {
         await saveAs(host, 'Save .ork');
-        expectInactive(vi.mocked(exportOrk).mock.results.at(-1)!.value as string);
+        expectInactive(lastSaveXml());
         expect(host.textContent).toContain('Inactive stages are preserved in this .ork file.');
         await saveAs(host, 'Copy share link');
         await waitFor(() => writeText.mock.calls.length === round + 1, 'share copy');
@@ -4571,7 +4658,7 @@ describe('lane C2 save and share fidelity', () => {
         expect(launch.disabled).toBe(true);
         expect(launch.title).toContain('Launch refused');
         await saveAs(host, 'Save .ork');
-        expectRefused(vi.mocked(exportOrk).mock.results.at(-1)!.value as string);
+        expectRefused(lastSaveXml());
         await saveAs(host, 'Copy share link');
         await waitFor(() => writeText.mock.calls.length === round + 1, 'share copy');
         expectRefused(await decodeShareFragment(new URL(writeText.mock.calls.at(-1)![0]).hash));
@@ -5155,7 +5242,7 @@ describe('only a full-fidelity save clears the unsaved-work guard', () => {
     await act(async () => { written({ kind: 'saved', name: 'My Rocket.ork' }); });
     await settle(0);
     // The file holds 31 g; the screen says 32.
-    expect(vi.mocked(exportOrk).mock.calls.at(-1)![0].measured?.massKg).toBeCloseTo(0.031, 9);
+    expect(vi.mocked(exportOrk).mock.calls.filter(c => !c[0].forFingerprint).at(-1)![0].measured?.massKg).toBeCloseTo(0.031, 9);
     expect(await guarded(host)).toBe(true);
     // Saved again, with nothing moving behind it, the 32 g design is saved.
     await saveAs(host, 'Save .ork');
@@ -5562,7 +5649,7 @@ describe('a reload keeps the motor a file names but the catalogue lacks', () => 
     await settle(50);
     await saveAs(host, 'Save .ork');
     await settle(0);
-    const written = vi.mocked(exportOrk).mock.calls.at(-1)![0].motors!;
+    const written = vi.mocked(exportOrk).mock.calls.filter(c => !c[0].forFingerprint).at(-1)![0].motors!;
     expect(Object.values(written).map((m) => m.designation)).toEqual(['ZQ9999X']);
     expect(Object.values(written)[0]).toMatchObject({
       manufacturer: 'AeroTech', delay: 5,
@@ -5787,7 +5874,7 @@ describe('what a Save .ork hands the writer for each motor', () => {
     await saveAs(host, 'Save .ork');
     await settle(0);
 
-    const written = vi.mocked(exportOrk).mock.calls.at(-1)![0];
+    const written = vi.mocked(exportOrk).mock.calls.filter(c => !c[0].forFingerprint).at(-1)![0];
     const size = { diameter: c6.spec.diameter, length: c6.spec.length };
     const ignition = { ignitionEvent: c6.ignition.event, ignitionDelay: c6.ignition.delay };
     // No flight yet, so the Auto mount goes out at its provisional delay, and says so.
@@ -5868,7 +5955,7 @@ describe('a pad mass on one of two mounts in the same stage', () => {
     await settle(0);
 
     const padMasses = (xml: string) => Object.fromEntries(importOrk(xml).configs.map((c) => [c.id, c.padMassKg]));
-    expect(padMasses(vi.mocked(exportOrk).mock.results.at(-1)!.value as string)).toEqual({ W: 0.42, X: 0.5 });
+    expect(padMasses(lastSaveXml())).toEqual({ W: 0.42, X: 0.5 });
     // The crash-recovery file, from the session App stored, keeps the same.
     expect(padMasses(autosavedDesignFile()!.data)).toEqual({ W: 0.42, X: 0.5 });
   }, 30000);
@@ -5907,7 +5994,7 @@ describe('a file’s pad mass on a tied mount whose motor cannot load', () => {
     const padMasses = (doc: string) => importOrk(doc).configs.map((c) => c.padMassKg);
     await saveAs(host, 'Save .ork');
     await settle(0);
-    expect(padMasses(vi.mocked(exportOrk).mock.results.at(-1)!.value as string)).toEqual([0.5]);
+    expect(padMasses(lastSaveXml())).toEqual([0.5]);
     const writeText = vi.fn(async (_url: string) => {});
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     try {
@@ -5992,7 +6079,7 @@ describe('M2 export notices', () => {
         await saveAs(host, 'Copy share link');
         await waitFor(() => writeText.mock.calls.length === 1, 'share copy');
       }
-      const xml = vi.mocked(exportOrk).mock.results.at(-1)!.value as string;
+      const xml = lastSaveXml();
       // Recovery must preserve a tree that the app refuses to expand on import.
       const written = parseXml(xml.replace(/^\uFEFF?\s*<\?xml[^?]*\?>/, ''), 'Invalid export');
       const delay = written.querySelector('motormount > motor[configid="A"] > delay');
@@ -6052,7 +6139,7 @@ describe('an Auto mount flown in the active flight configuration', () => {
     await saveAs(host, 'Save .ork');
     await settle(0);
 
-    const back = importOrk(vi.mocked(exportOrk).mock.results.at(-1)!.value as string);
+    const back = importOrk(lastSaveXml());
     const backMount = motorMounts(back.tree)[0]!.id!;
     expect(back.configs.find((c) => c.id === 'A')?.motors[backMount]?.delay).toBe(flownS);
     expect(document.body.textContent).toContain(`it is saved at ${flownS} s, the delay it flies on Auto`);
@@ -6867,7 +6954,7 @@ describe('a hand-edited autosave', () => {
       expect(notice).toBeTruthy();
       expect(notice!.classList.contains('message-caution')).toBe(missing);
       expect(notice!.textContent).not.toContain('original maker');
-      const xml = vi.mocked(exportOrk).mock.results.at(-1)!.value as string;
+      const xml = lastSaveXml();
       expect(xml).not.toContain('Wrong maker');
     } finally {
       if (previousPrompt) Object.defineProperty(window, 'prompt', previousPrompt);
@@ -6895,7 +6982,7 @@ describe('a hand-edited autosave', () => {
     await saveAs(host, 'Save .ork');
     await settle();
     expect(host.textContent).not.toContain('Save .ork failed');
-    const xml = vi.mocked(exportOrk).mock.results.at(-1)!.value as string;
+    const xml = lastSaveXml();
     expect(importOrk(xml).embeddedExMotors).toEqual([ex]);
   });
 

@@ -103,6 +103,7 @@ async function expectSingleMount(out: Described, body: Uint8Array, overhang: num
 }
 
 async function sameAsNode(out: Described, node: DescribeFileResult) {
+  expect(out.designFingerprint).toBe(node.designFingerprint);
   const a = out.analysis, b = node.analysis;
   expect({ ...a, lengthM: 0, aerodynamicLengthM: 0, minStabilityCalibers: 0, referenceDiameterM: 0, dryMassKg: 0, dryCgM: 0, cpM: 0, stabilityCalibers: 0,
     cdEstimate: { ...a.cdEstimate, value: 0, referenceAreaM2: 0 } }).toEqual({ ...b, lengthM: 0, aerodynamicLengthM: 0, minStabilityCalibers: 0, referenceDiameterM: 0,
@@ -127,6 +128,7 @@ async function sameAsNode(out: Described, node: DescribeFileResult) {
     });
   }
   expect(out.launchMount).toBe(node.launchMount);
+  expect(out.mountPath).toBe(node.mountPath);
   expect(motorLinkParams(out.fragment)).toEqual(motorLinkParams(node.fragment));
   expect(out.notes).toEqual(node.notes);
   // Deflate output may differ between runtimes; the design it carries must not.
@@ -141,6 +143,22 @@ it('OWNER-3 matches the kernel aft station through the authenticated /describe h
   }), undefined, { waitUntil() {} });
   expect(response.status, await response.clone().text()).toBe(200);
   await expectSingleMount(await response.json() as Described, body, 0);
+});
+
+it('returns HTTP 200 and a null fingerprint when the design digest rejects', async () => {
+  const { authenticatedWorker } = await import('./auth.testSupport.js');
+  const subtle = crypto.subtle;
+  const realDigest = subtle.digest.bind(subtle);
+  const digest = vi.spyOn(subtle, 'digest').mockImplementationOnce(realDigest)
+    .mockRejectedValueOnce(new Error('design digest failed'));
+  try {
+    const out = await authenticatedWorker.fetch(new Request('http://local/describe?filename=reference.ork', {
+      method: 'POST', body: bytesOf('reference.ork'),
+    }), undefined, { waitUntil() {} });
+    expect(out.status, await out.clone().text()).toBe(200);
+    expect((await out.json() as Described).designFingerprint).toBeNull();
+    expect(digest).toHaveBeenCalledTimes(2);
+  } finally { digest.mockRestore(); }
 });
 
 function longestListed(designation: string) {
@@ -385,9 +403,10 @@ describe('V1 POST /describe in real workerd', () => {
   it.each(FIXTURES)('%s: v1 schema, version stamps, SI basis and Node parity', async (name, format) => {
     const body = bytesOf(name);
     const out = await described(normal!, name, body);
-    expect(Object.keys(out).sort()).toEqual(['analysis', 'api', 'appVersion', 'catalogue', 'engine',
-      'fragment', 'launchMount', 'link', 'mounts', 'name', 'notes', 'sourceFormat', 'stages'].sort());
+    expect(Object.keys(out).sort()).toEqual(['analysis', 'api', 'appVersion', 'catalogue', 'designFingerprint', 'engine',
+      'fragment', 'launchMount', 'link', 'mountPath', 'mounts', 'name', 'notes', 'sourceFormat', 'stages'].sort());
     expect({ api: out.api, sourceFormat: out.sourceFormat }).toEqual({ api: '1', sourceFormat: format });
+    expect(out.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
     const health = await (await normal!.fetch('http://local/health')).json() as Record<string, unknown>;
     expect({ appVersion: out.appVersion, engine: out.engine, catalogue: out.catalogue })
       .toEqual({ appVersion: health['appVersion'], engine: health['engine'], catalogue: health['catalogue'] });
@@ -398,7 +417,7 @@ describe('V1 POST /describe in real workerd', () => {
     expect(out.analysis).toMatchObject({ aeroModel: 'classic', rogersKbf: true });
     expect(out.fragment).toMatch(/^#d=1\.[A-Za-z0-9_-]+(?:&delay=(?:P|\d{1,3}(?:\.\d{1,2})?))?$/);
     expect(Object.keys(out.mounts[0]!).sort()).toEqual([
-      'aftM', 'boreAssumed', 'count', 'diameterM', 'key', 'maxMotorLengthM', 'motorOverhangM', 'name', 'stageIndex', 'stageName',
+      'aftM', 'boreAssumed', 'count', 'diameterM', 'key', 'maxMotorLengthM', 'motorOverhangM', 'mountPath', 'name', 'stageIndex', 'stageName',
     ]);
     expect(out.stages.length).toBeGreaterThan(0);
     for (const mount of out.mounts) {

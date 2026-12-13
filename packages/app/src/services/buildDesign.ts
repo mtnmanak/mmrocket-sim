@@ -11,7 +11,7 @@ import { prepareBuildFailure, oversizedFinProblems } from '../tree/sanitize.js';
 import { engineTree, flownRecoveryDevices, type FlownRecoveryDevice } from '../tree/treeModel.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { writeMountMotor, type FlightHandle } from './flightRunner.js';
-import { flownSpec, hardwareMass, LEGACY_PAD_MASS_KEY, type HardwareMassResult } from './hardwareMass.js';
+import { effectiveWeighedWith, flownSpec, hardwareMass, type HardwareMassResult } from './hardwareMass.js';
 import { baseDragCandidates, baseDragImportNotes } from './baseDragImportNotes.js';
 import { aerodynamicLength, hasAerodynamicForce, SAFETY, stabilityFloorCal, type DesignStaticInfo } from './simReport.js';
 import { motorFitWarnings } from './motorFitWarnings.js';
@@ -257,10 +257,9 @@ function buildWithRefusals<R extends BuildHandle>(
     // the curve) rather than step 1 answering 'no-pad-mass' under a visible
     // number — the v0.116 class this release removes (2026-09-08 review).
     const primaryRecord = assigned.find(([id]) => id === primaryMountId)?.[1];
-    const key = primaryRecord?.padMassWeighedWith;
     const hardware = hardwareMass({
       padMassKg: primaryRecord?.padMassKg ?? null,
-      weighedWith: key === LEGACY_PAD_MASS_KEY ? undefined : key,
+      weighedWith: effectiveWeighedWith(primaryRecord?.padMassWeighedWith),
       currentSetKey,
       measuredDryMassKg, // the airframe box's dry mass still wins over massEmpty
       computedDryMassKg: info.massEmpty,

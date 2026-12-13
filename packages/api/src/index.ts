@@ -144,8 +144,10 @@ function described(out: DescribeFileResult) {
     api: '1',
     name: displayEcho(out.name),
     sourceFormat: out.sourceFormat,
+    designFingerprint: out.designFingerprint,
     analysis: out.analysis,
     launchMount: out.launchMount,
+    mountPath: out.mountPath,
     // Mount names were projected from raw names before duplicate numbering.
     mounts: out.mounts.map(mount => ({ ...mount, stageName: warningName(mount.stageName) })),
     stages,
@@ -248,7 +250,7 @@ export const worker = {
       // Summary carries local sound speed (Vs): the shared report grades the
       // first opening on Mach * Vs, with ground speed for older missing series.
       const flight = kernelJob(() => simulateFile(data, filename, {
-        network: 'forbid', reportSeries: 'summary', yieldToUi: () => Promise.resolve(),
+        network: 'forbid', reportSeries: 'summary', yieldToUi: () => Promise.resolve(), computeDesignFingerprint: false,
         kernelDeadHolderMs: 10_000, minTimeStepS: MIN_API_TIME_STEP_S, maxInflatedBytes: MAX_API_INFLATED_BYTES,
         maxFlightTimeS: MAX_API_FLIGHT_TIME_S,
         mountName: warningName, boundNumberedMountName: boundWarningName,

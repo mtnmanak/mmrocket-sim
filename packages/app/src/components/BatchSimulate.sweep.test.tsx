@@ -28,6 +28,7 @@ import { importedSummaryRuns } from '../services/orkFlightData.js';
 import { asymmetricThrustWarnings } from '../services/asymmetricThrust.js';
 import { balanceMotor, balanceTree } from '../services/asymmetricThrust.testSupport.js';
 import { motorFitWarnings } from '../services/motorFitWarnings.js';
+import * as designFingerprint from '../services/designFingerprint.js';
 
 /**
  * THE DIALOG AROUND A SWEEP — what BatchSimulate does with the rows, the
@@ -148,11 +149,12 @@ const CLUSTER_TREE: RocketTree = {
 const CLUSTER_MOUNTS: BatchMountOption[] = [{ ...MOUNTS[0]!, label: '24 mm cluster', motorCount: 4 }];
 
 function mount({ strict = false, launch = DEFAULT_CONDITIONS, tree = TREE, mounts = MOUNTS, weighed, retainedHardware, provenance,
-  assignedIgnitions = {}, assignedMotors = {}, assignedAutoDelays, refusedMountIds }: {
+  assignedIgnitions = {}, assignedMotors = {}, assignedAutoDelays, refusedMountIds, fingerprintDesign }: {
   strict?: boolean; launch?: LaunchConditions; tree?: RocketTree; mounts?: BatchMountOption[]; weighed?: BatchWeighed;
   retainedHardware?: Pick<BatchWeighed, 'mountId' | 'deltaKg'>; provenance?: DesignMatchKey | null;
   assignedIgnitions?: Record<string, { event: IgnitionEvent; delay: number }>;
   assignedMotors?: Record<string, MotorSpec>; assignedAutoDelays?: Record<string, boolean>; refusedMountIds?: string[];
+  fingerprintDesign?: designFingerprint.FingerprintDesign;
 } = {}) {
   const dialog = (
     <PrefsProvider>
@@ -160,6 +162,7 @@ function mount({ strict = false, launch = DEFAULT_CONDITIONS, tree = TREE, mount
         tree={tree} info={{} as never} mounts={mounts} initialMountId="mount"
         assignedMountMotors={{}} assignedMotors={assignedMotors} assignedMotorIds={{}} assignedIgnitions={assignedIgnitions}
         assignedAutoDelays={assignedAutoDelays} refusedMountIds={refusedMountIds}
+        fingerprintDesign={fingerprintDesign}
         launch={launch} rocketName="Sweep bird" weighed={weighed}
         retainedHardware={retainedHardware}
         {...(provenance !== undefined ? { provenance } : {})}
@@ -188,6 +191,16 @@ const type = (input: HTMLInputElement, text: string) => act(() => {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 });
 const start = () => act(async () => { primary().click(); });
+
+it('passes the editor refusals when fingerprinting a Batch sweep', async () => {
+  const fingerprint = vi.spyOn(designFingerprint, 'flightDesignFingerprint');
+  const design = { tree: TREE, savedConfigs: [], activeConfigId: null, mountMotors: {},
+    measured: { massKg: null, cgM: null } };
+  sweep.mockResolvedValue({ rows: [], stopped: false });
+  mount({ fingerprintDesign: design, refusedMountIds: ['other'] });
+  await start();
+  expect(fingerprint).toHaveBeenCalledWith(design, expect.any(Array), ['other']);
+});
 
 it('J23N r5 leaves candidate nozzle lookup to the actual batch runner', async () => {
   sweep.mockResolvedValue({ rows: [], stopped: false });

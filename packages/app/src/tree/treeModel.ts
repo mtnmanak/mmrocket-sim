@@ -422,6 +422,29 @@ export function ancestorsOf(tree: RocketTree, id: string): ComponentNode[] {
   return chain;
 }
 
+export function isMotorMount(node: ComponentNode): boolean {
+  return (node.type === 'innertube' || node.type === 'bodytube') && node['motorMount'] === true;
+}
+
+/** Paths use zero-based stage and same-type sibling indices, independent of file and session IDs. */
+export function motorMountPaths(tree: RocketTree): Map<string, string> {
+  const paths = new Map<string, string>();
+  const visit = (children: readonly ComponentNode[], parent: string) => {
+    const counts = new Map<ComponentNode['type'], number>();
+    for (const node of children) {
+      const index = counts.get(node.type) ?? 0;
+      counts.set(node.type, index + 1);
+      const path = `${parent}/${node.type}[${index}]`;
+      if (node.id && isMotorMount(node)) {
+        paths.set(node.id, path);
+      }
+      visit(node.children ?? [], path);
+    }
+  };
+  asStageNodes(tree).forEach((stage, index) => visit(stage.children ?? [], `mp1:stage[${index}]`));
+  return paths;
+}
+
 /**
  * How many motors the KERNEL flies for this mount: its own cluster count times
  * the instance count of every enclosing pod set and parallel stage.
@@ -2246,7 +2269,7 @@ export function mountsIn(nodes: ComponentNode[]): ComponentNode[] {
   const out: ComponentNode[] = [];
   const walk = (list: ComponentNode[]) => {
     for (const n of list) {
-      if ((n.type === 'innertube' || n.type === 'bodytube') && n['motorMount'] === true) out.push(n);
+      if (isMotorMount(n)) out.push(n);
       walk(n.children ?? []);
     }
   };

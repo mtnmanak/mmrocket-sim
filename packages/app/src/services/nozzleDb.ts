@@ -297,8 +297,10 @@ export function resetNozzleDbCache(): void {
 }
 
 /** Live EX library first; only a deleted entry falls back to its mounted file. */
-export function nozzleForMountedEx(id: string, motors: readonly MountMotor[]): NozzleEntry | null {
-  const live = getExMotor(id);
+export function nozzleForMountedEx(
+  id: string, motors: readonly MountMotor[], lookup = getExMotor,
+): NozzleEntry | null {
+  const live = lookup(id);
   const mounted = motors.find(m => m.meta.exMotorId === id);
   return exNozzleEntry(live ?? (mounted?.spec as RepairedMotorSpec | undefined)?.exDefinition);
 }

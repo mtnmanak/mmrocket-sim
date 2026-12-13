@@ -17,6 +17,8 @@ import {
 import { bundledOnlyFetchSpec, fetchMotorSpec } from './thrustcurve.js';
 import { statedWeightTextFor } from './unitText.js';
 import { exNozzleEntry, publishedExitSync } from './nozzleDb.js';
+import { flightDesignFingerprint } from './designFingerprint.js';
+import { loadExMotors } from './exMotors.js';
 
 /**
  * ONE DESIGN FILE, START TO FINISH, WITH NO REACT MOUNTED (2026-10-01;
@@ -51,6 +53,8 @@ import { exNozzleEntry, publishedExitSync } from './nozzleDb.js';
  */
 
 export interface SimulateFileOptions extends SimulateDesignOptions {
+  /** Hosts that discard the run fingerprint can skip the digest. */
+  computeDesignFingerprint?: boolean;
   /** Host policy (API): override the uploaded limit, with an import disclosure. */
   maxFlightTimeS?: number;
   /** Optional inflated XML cap; absent retains the browser default. */
@@ -232,6 +236,13 @@ export async function simulateImported(
         if (embedded) return exNozzleEntry(embedded)?.exitDiameterM ?? null;
         return opts.network === 'allow' ? publishedExitSync(id) : null;
       }) });
+    if (opts.computeDesignFingerprint !== false) {
+      const library = opts.network === 'allow' ? loadExMotors() : [];
+      const exById = new Map([...library, ...plan.embeddedExMotors ?? []].map(ex => [ex.motorId, ex]));
+      const fingerprint = await flightDesignFingerprint(out.state, [...exById.values()]);
+      refuseIfAborted(opts.signal);
+      if (fingerprint) out.run.designFingerprint = fingerprint;
+    }
     limitNote(true);
     return { ...out, plan, importNote: plan.note, ...(timeStepFloor ? { timeStepFloor } : {}) };
   } catch (e) {

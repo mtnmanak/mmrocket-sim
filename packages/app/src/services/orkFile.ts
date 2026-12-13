@@ -9,6 +9,7 @@ import { cleanDocumentMaterials, readDocumentMaterials } from './documentMateria
 import { extensionXmlBySimulation, hasSimulationExtensions, preserveSimulationExtensions, preservedSimulationExtensions, simulationConfigId } from './orkExtensions.js';
 import { tubeHoleMarks } from '../tree/tubeHoles.js';
 import { captureStageMass, completeStageMass, replaceStageMass } from './stageMassOverrides.js';
+import { boundedNozzleDiameter } from '../tree/nozzles.js';
 import { configUuid, MAX_ORK_CONFIGURATIONS, snapshotLoadedConfig } from './configSnapshot.js';
 import { isLoneEmptyConfig } from './emptyConfig.js';
 import { INITIAL_UNITS, noticeEqual, noticeNumber, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
@@ -1183,8 +1184,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         n['sweep'] = num(el, 'sweeplength', 0.02, notes, LENGTH);
         n['height'] = num(el, 'height', 0.03, notes, LENGTH);
         n['thickness'] = num(el, 'thickness', 0.003, notes, LENGTH);
-        const cantDeg = num(el, 'cant', 0, notes);
-        if (cantDeg !== 0) n['cant'] = radiansFromDegrees(cantDeg);
+        readAngularSetters(el, n, notes, ['cant'], 'cant');
         const cs = text(el, ':scope > crosssection');
         if (cs && cs !== 'square') n['crossSection'] = cs;
         readAirfoil(el, n, notes, units);
@@ -1196,8 +1196,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         const n = base('freeformfinset', true);
         n['finCount'] = finCount(el, 3, notes);
         n['thickness'] = num(el, 'thickness', 0.003, notes, LENGTH);
-        const cantDegF = num(el, 'cant', 0, notes);
-        if (cantDegF !== 0) n['cant'] = radiansFromDegrees(cantDegF);
+        readAngularSetters(el, n, notes, ['cant'], 'cant');
         const csF = text(el, ':scope > crosssection');
         if (csF && csF !== 'square') n['crossSection'] = csF;
         readAirfoil(el, n, notes, units);
@@ -1256,8 +1255,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         n['rootChord'] = num(el, 'rootchord', 0.05, notes, LENGTH);
         n['height'] = num(el, 'height', 0.03, notes, LENGTH);
         n['thickness'] = num(el, 'thickness', 0.003, notes, LENGTH);
-        const cantDegE = num(el, 'cant', 0, notes);
-        if (cantDegE !== 0) n['cant'] = radiansFromDegrees(cantDegE);
+        readAngularSetters(el, n, notes, ['cant'], 'cant');
         const csE = text(el, ':scope > crosssection');
         if (csE && csE !== 'square') n['crossSection'] = csE;
         readAirfoil(el, n, notes, units);
@@ -1286,7 +1284,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (cluster && cluster !== 'single') {
           n['cluster'] = cluster;
           n['clusterScale'] = num(el, 'clusterscale', 1, notes);
-          n['clusterRotation'] = radiansFromDegrees(num(el, 'clusterrotation', 0, notes, 'degrees', { valid: validClockDegrees }));
+          n['clusterRotation'] = 0;
+          readAngularSetters(el, n, notes, ['clusterrotation'], 'clusterRotation');
         }
         // Our extension tag: the mount's physical motor-length limit.
         const mml = num(el, 'maxmotorlength', NaN, notes, LENGTH, { valid: nonnegative });
@@ -1495,7 +1494,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (radius) { n['radiusOffset'] = radius.value; n['radiusMethod'] = radius.method; }
         const angle = replayXml<{ value: number; method: string } | null>(el, ':scope > angleoffset', null, (raw, field) => {
           const value = parseDecimal(raw);
-          return validClockDegrees(value) ? { value: radiansFromDegrees(value),
+          return validClockDegrees(value) ? { value: angularRadians(value, field),
             method: (field.getAttribute('method') ?? 'relative').toLowerCase() === 'fixed' ? 'fixed' : 'relative' } : undefined;
         }, () => invalidNumberNote(el, 'angleoffset', notes, 'keeping the previous or default angle'));
         if (angle) {
@@ -2556,11 +2555,17 @@ function readLaunchConditions(
 // ============================ EXPORT ============================
 
 export interface OrkExportMotor {
+  /** Canonical flight inputs from the resolved spec, for the fingerprint only. */
+  fingerprintCurve?: string;
+  /** Starting delay and solver constraint for Auto, for the fingerprint only. */
+  fingerprintAuto?: string;
   exMotorId?: string;
   exMotorMissing?: true;
   /** Archive the loaded curve independently of subsequent library changes. */
   exMotorSpec?: MotorSpec;
   exDefinition?: ExMotor;
+  /** Effective published EX exit, injected only for the design fingerprint. */
+  fingerprintExExit?: number | null;
   /** Available delays captured in older sessions without the source definition. */
   exDelays?: string;
   designation: string;
@@ -2629,6 +2634,8 @@ export function autoDelaySaveNote(m: OrkExportMotor, format: '.ork' | '.rkt', ac
 
 /** One flight configuration to write (Stage B) — the stable id from import. */
 export interface OrkExportConfig {
+  /** Fingerprint-only location of the mount carrying the weighed hardware. */
+  fingerprintPadMass?: { kg: number; path: string };
   ignitions?: FlightOverrides['ignitions'];
   motorLoadoutRefusal?: string;
   stageMassOverrides?: Record<string, StageMassOverride>;
@@ -2664,6 +2671,11 @@ export interface OrkTreeExportInput {
   /** Presentation only: a motor was omitted from the written archive. */
   onOmittedMotor?: () => void;
   workingOverrides?: FlightOverrides;
+  /** Include flight inputs the ordinary .ork format cannot round-trip. Only for hashing. */
+  forFingerprint?: boolean;
+  /** Preserve the current v1 /describe fragment bytes. */
+  legacyAngleText?: boolean;
+  exLibrary?: () => readonly ExMotor[];
   /**
    * Headless only: the source of every `<id>` and of a minted configuration's
    * id. Absent (App's saves and share links): a fresh random UUID each, as
@@ -2919,7 +2931,7 @@ export function flightDataAttrs(fd: OrkExportFlightData | undefined): string | n
 
 export function exportOrk({
   name, tree, motors, launch, configs, activeConfigId, measured, flightData,
-  flightDataDefault, notes, onOmittedMotor, workingOverrides = {}, newId,
+  flightDataDefault, notes, onOmittedMotor, workingOverrides = {}, newId, forFingerprint = false, legacyAngleText = false, exLibrary,
 }: OrkTreeExportInput): string {
   const uuid = newId ?? configUuid;
   const checkSavedOutline = notes && savedFinOutlineBudget(notes);
@@ -2988,37 +3000,41 @@ export function exportOrk({
     name: string | null;
     /** The caller's own maps, uncopied: read only. */
     motors: Readonly<Record<string, OrkExportMotor>>;
+    fingerprintPadMass?: { kg: number; path: string };
     deployments: Record<string, OrkDeployOverride>;
     separations: Record<string, OrkSeparationOverride>;
     ignitions?: FlightOverrides['ignitions'];
     motorLoadoutRefusal?: string;
     stageActiveness?: Record<string, boolean>;
     stageMassOverrides?: Record<string, StageMassOverride>;
+    nozzles?: Record<string, number | null>;
   }> =
     configs && configs.length > 0
       ? configs.map((c) => ({
         id: c.id,
         name: c.name,
         motors: c === active ? motorMap : c.motors,
+        fingerprintPadMass: c.fingerprintPadMass,
         deployments: c.deployments ?? {},
         separations: c.separations ?? {},
         ignitions: c.ignitions,
         stageActiveness: c.stageActiveness,
         ...(c.motorLoadoutRefusal ? { motorLoadoutRefusal: c.motorLoadoutRefusal } : {}),
         stageMassOverrides: c.stageMassOverrides,
+        nozzles: c.nozzles,
       }))
       : [{ ...snapshotLoadedConfig(tree, motorMap, { deployments: false, separations: false }),
         ...(newId ? { id: newId() } : {}), ...workingOverrides }];
   // Active = none with working inputs: mint an extra config carrying the live
   // set, unnamed (the desktop renders unnamed configs as their motor list).
-  const minted = configs && configs.length > 0 && !active && (Object.keys(motorMap).length > 0
+  const minted = !forFingerprint && configs && configs.length > 0 && !active && (Object.keys(motorMap).length > 0
     || configs.some(c => !!c.stageMassOverrides)
     || Object.values(workingOverrides).some(map => Object.keys(map ?? {}).length > 0))
     ? { ...snapshotLoadedConfig(tree, motorMap, { deployments: false, separations: false,
       stageMass: configs.some(c => !!c.stageMassOverrides) }), ...(newId ? { id: newId() } : {}), ...workingOverrides }
     : null;
   if (minted) writeConfigs.push(minted);
-  if (writeConfigs.length > MAX_ORK_CONFIGURATIONS) {
+  if (!forFingerprint && writeConfigs.length > MAX_ORK_CONFIGURATIONS) {
     throw new Error(`This design would write ${writeConfigs.length} flight configurations, past the ${MAX_ORK_CONFIGURATIONS} the app will open. Choose a saved configuration in the Flight configuration chooser, or remove an unused configuration, before saving.`);
   }
   // default="true" (also what <simulation> references): the active config,
@@ -3071,9 +3087,9 @@ export function exportOrk({
     // below, not trusted because today's importers whitelist it: a future path
     // that kept a file-sourced method would write it raw into an attribute —
     // one `"` and the saved file is broken (audit 2026-09-22).
-    const method = AXIAL_METHODS.includes(pos.method) ? pos.method : dflt;
+    const method = AXIAL_METHODS.includes(pos.method) ? pos.method : forFingerprint ? 'top' : dflt;
     emit(depth, `<axialoffset method="${method}">${pos.offset}</axialoffset>`);
-    emit(depth, `<position type="${method}">${pos.offset}</position>`);
+    if (!forFingerprint) emit(depth, `<position type="${method}">${pos.offset}</position>`);
   };
 
   /**
@@ -3146,7 +3162,7 @@ export function exportOrk({
     emit(depth, `<id>${uuid()}</id>`);
     if (typeof node['comment'] === 'string' && node['comment']) emit(depth, `<comment>${escapeXml(node['comment'])}</comment>`);
     presetLink(depth, node);
-    overrides(depth, node);
+    overrides(depth, node, !forFingerprint || node.type !== 'parallelstage');
   };
 
   // A ring/coupler radius: the author's number when they set one, `auto`
@@ -3161,15 +3177,15 @@ export function exportOrk({
   };
 
   // Mass/CG/Cd overrides, exactly as the desktop RocketComponentSaver writes them.
-  const overrides = (depth: number, node: ComponentNode) => {
+  const overrides = (depth: number, node: ComponentNode, includeMass = true) => {
     const sub = (key: string) => (node[key] === true ? 'true' : 'false');
     const mass = numOpt(node, 'overrideMass');
-    if (mass !== undefined) {
+    if (includeMass && mass !== undefined) {
       emit(depth, `<overridemass>${mass}</overridemass>`);
       emit(depth, `<overridesubcomponentsmass>${sub('overrideSubcomponentsMass')}</overridesubcomponentsmass>`);
     }
     const cg = numOpt(node, 'overrideCGX');
-    if (cg !== undefined) {
+    if (includeMass && cg !== undefined) {
       emit(depth, `<overridecg>${cg}</overridecg>`);
       emit(depth, `<overridesubcomponentscg>${sub('overrideSubcomponentsCG')}</overridesubcomponentscg>`);
     }
@@ -3197,10 +3213,23 @@ export function exportOrk({
     }
   };
 
-  /** One block per recovery override, even with one configuration (audit 2026-10-11, FC-2). */
+  /** Recovery defaults and overrides for Save, effective values for the fingerprint. */
   const deploymentConfigs = (depth: number, node: ComponentNode) => {
+    const deployEvent = deployEventXml(node);
+    const deployAltitude = n(node, 'deployAltitude', 200);
+    const deployDelay = n(node, 'deployDelay', 0);
+    if (!forFingerprint) {
+      emit(depth, `<deployevent>${escapeXml(deployEvent)}</deployevent>`);
+      emit(depth, `<deployaltitude>${deployAltitude}</deployaltitude>`);
+      emit(depth, `<deploydelay>${deployDelay}</deploydelay>`);
+    }
     for (const c of writeConfigs) {
-      const o = node.id ? c.deployments[node.id] ?? {} : {};
+      const explicit = node.id && Object.hasOwn(c.deployments, node.id) ? c.deployments[node.id] : undefined;
+      const o = forFingerprint ? {
+        deployEvent: explicit?.deployEvent ?? deployEvent,
+        deployAltitude: explicit?.deployAltitude ?? deployAltitude,
+        deployDelay: explicit?.deployDelay ?? deployDelay,
+      } : explicit ?? {};
       if (Object.keys(o).length === 0) continue;
       emit(depth, `<deploymentconfiguration configid="${escapeXmlAttr(c.id)}">`);
       if (o.deployEvent !== undefined) emit(depth + 1, `<deployevent>${escapeXml(foldDeployEvent(o.deployEvent))}</deployevent>`);
@@ -3227,10 +3256,10 @@ export function exportOrk({
       emit(d, `<separationaltitude>${alt}</separationaltitude>`);
       emit(d, `<separationdelay>${delay}</separationdelay>`);
     };
-    sep(depth, liveEv, liveDelay, liveAlt);
+    if (!forFingerprint) sep(depth, liveEv, liveDelay, liveAlt);
     for (const c of writeConfigs) {
       const o = node.id && Object.hasOwn(c.separations, node.id) ? c.separations[node.id] : undefined;
-      if (!o) continue;
+      if (!forFingerprint && !o) continue;
       emit(depth, `<separationconfiguration configid="${escapeXmlAttr(c.id)}">`);
       sep(depth + 1, o?.separationEvent ?? liveEv, o?.separationDelay ?? liveDelay,
         o?.separationAltitude ?? liveAlt);
@@ -3309,54 +3338,73 @@ export function exportOrk({
     const withMotor = mountConfigs(nodeId);
     // Defaults belong to the mount. Existing API callers without a default
     // layer retain the previous default-config/first-motor fallback.
-    const bare = (withMotor.find((c) => c.id === defaultId) ?? withMotor[0])?.motors[nodeId!];
+    const bare = forFingerprint ? undefined : (withMotor.find((c) => c.id === defaultId) ?? withMotor[0])?.motors[nodeId!];
     const own = nodeId && tree.ignitionDefaults && Object.hasOwn(tree.ignitionDefaults, nodeId)
       ? tree.ignitionDefaults[nodeId] : undefined;
     const ev = knownIgnitionEvent(own?.event ?? bare?.ignitionEvent ?? null) ?? 'automatic';
     const evDelay = own?.delay ?? bare?.ignitionDelay ?? 0;
     // Desktop ignores unknown attributes, unlike unknown child elements.
-    const appIgnitions = writeConfigs.flatMap(c => {
+    const appIgnitions = forFingerprint ? [] : writeConfigs.flatMap(c => {
       const ignition = nodeId && c.ignitions && Object.hasOwn(c.ignitions, nodeId) ? c.ignitions[nodeId] : undefined;
       return ignition && !Object.hasOwn(c.motors, nodeId!)
         ? [[c.id, knownIgnitionEvent(ignition.event) ?? 'automatic', ignition.delay]] : [];
     });
     emit(depth, `<motormount${appIgnitions.length ? ` mmrignitions="${escapeXmlAttr(JSON.stringify(appIgnitions))}"` : ''}>`);
-    emit(depth + 1, `<ignitionevent>${escapeXml(ev)}</ignitionevent>`);
-    emit(depth + 1, `<ignitiondelay>${evDelay}</ignitiondelay>`);
+    if (!forFingerprint) {
+      emit(depth + 1, `<ignitionevent>${escapeXml(ev)}</ignitionevent>`);
+      emit(depth + 1, `<ignitiondelay>${evDelay}</ignitiondelay>`);
+    }
     emit(depth + 1, `<overhang>${overhangM}</overhang>`);
     for (const c of withMotor) {
       const m = c.motors[nodeId!]!;
       if (m.unresolvedReference) configsWithUnresolvedMotors.add(c.id);
-      emit(depth + 1, `<motor configid="${escapeXmlAttr(c.id)}">`);
-      if (m.exMotorId !== undefined) emit(depth + 2, `<${EX_MOTOR_ID_TAG}>${escapeXml(m.exMotorId)}</${EX_MOTOR_ID_TAG}>`);
+      emit(depth + 1, `<motor configid="${escapeXmlAttr(c.id)}"${forFingerprint && m.unresolvedReference ? ' unresolved="true"' : ''}>`);
+      if (!forFingerprint && m.exMotorId !== undefined) {
+        emit(depth + 2, `<${EX_MOTOR_ID_TAG}>${escapeXml(m.exMotorId)}</${EX_MOTOR_ID_TAG}>`);
+      }
       // Desktop element order (RocketComponentSaver): type, manufacturer,
       // digest, designation, diameter, length, delay. Unknown identity is
       // OMITTED, never guessed: the desktop matcher treats a missing field
       // as "match anything", while a wrong <type> or an unregistered
       // manufacturer (the old 'custom' fallback, and our own 'unknown'
       // sentinel) fails every description-tier match and loses the motor.
-      if (m.type) emit(depth + 2, `<type>${escapeXml(m.type)}</type>`);
+      if (m.type && (!forFingerprint || m.fingerprintCurve === undefined)) {
+        emit(depth + 2, `<type>${escapeXml(m.type)}</type>`);
+      }
       if (namedMotorManufacturer(m.manufacturer) && m.manufacturer) {
         emit(depth + 2, `<manufacturer>${escapeXml(m.manufacturer)}</manufacturer>`);
       }
-      if (m.digest) emit(depth + 2, `<digest>${escapeXml(m.digest)}</digest>`);
+      if (m.digest && (!forFingerprint || m.fingerprintCurve === undefined)) {
+        emit(depth + 2, `<digest>${escapeXml(m.digest)}</digest>`);
+      }
       emit(depth + 2, `<designation>${escapeXml(m.designation)}</designation>`);
       if (m.diameter > 0) emit(depth + 2, `<diameter>${m.diameter}</diameter>`);
       if (m.length > 0) emit(depth + 2, `<length>${m.length}</length>`);
       // Plugged (no ejection charge) → the desktop's literal "none".
-      emit(depth + 2, `<delay>${Number.isFinite(m.delay) ? m.delay : 'none'}</delay>`);
+      const delay = (forFingerprint ? m.fingerprintAuto : undefined) ?? (Number.isFinite(m.delay) ? m.delay : 'none');
+      emit(depth + 2, `<delay${forFingerprint && m.autoDelay ? ' auto="true"' : ''}>${delay}</delay>`);
+      if (forFingerprint && m.fingerprintCurve !== undefined) {
+        emit(depth + 2, `<mmrsim-motor-curve>${escapeXml(m.fingerprintCurve)}</mmrsim-motor-curve>`);
+        if (m.fingerprintExExit !== undefined) {
+          emit(depth + 2, `<mmrsim-ex-nozzle>${m.fingerprintExExit ?? 'unknown'}</mmrsim-ex-nozzle>`);
+        }
+      }
       emit(depth + 1, '</motor>');
     }
     for (const c of writeConfigs) {
       // Explicit layer maps include unloaded mounts. For legacy API callers
       // without a mount default, difference motor ignition against the fallback.
       const m = nodeId && Object.hasOwn(c.motors, nodeId) ? c.motors[nodeId] : undefined;
-      const ignition = (nodeId && c.ignitions && Object.hasOwn(c.ignitions, nodeId) ? c.ignitions[nodeId] : undefined) ?? (!own && m ? sparsify(
+      const explicit = nodeId && c.ignitions && Object.hasOwn(c.ignitions, nodeId) ? c.ignitions[nodeId] : undefined;
+      const ignition = explicit ?? (forFingerprint ? {
+        event: knownIgnitionEvent(own?.event ?? m?.ignitionEvent ?? null) ?? 'automatic',
+        delay: own?.delay ?? m?.ignitionDelay ?? 0,
+      } : !own && m ? sparsify(
         { event: knownIgnitionEvent(ev) ?? 'automatic', delay: evDelay },
         { event: knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic', delay: m.ignitionDelay ?? 0 }) : undefined);
       if (!ignition) continue;
       // Desktop applies a motorless configuration's block to the mount default.
-      if (!m) continue;
+      if (!m && !forFingerprint) continue;
       const tag = 'ignitionconfiguration';
       emit(depth + 1, `<${tag} configid="${escapeXmlAttr(c.id)}">`);
       emit(depth + 2, `<ignitionevent>${escapeXml(knownIgnitionEvent(ignition.event) ?? 'automatic')}</ignitionevent>`);
@@ -3366,15 +3414,29 @@ export function exportOrk({
     emit(depth, '</motormount>');
   };
 
-  /** Mounting angle out, rad -> DEGREES. Was hard-coded 180.0 until v0.087. */
-  const deg = (node: ComponentNode, key: string, fb = 0): string => {
-    const raw = nodeNum(node, key, fb);
+  const chainPosition = (depth: number, node: ComponentNode) => {
+    if (!forFingerprint) return;
+    // SymmetricComponent.isAfter() forces the chain position in setAxialOffset,
+    // except when the explicit method is ABSOLUTE (handled before isAfter).
+    if (node.position?.method === 'absolute') position(depth, node);
+    else emit(depth, '<axialoffset method="after">0</axialoffset>');
+  };
+
+  const angleXml = (node: ComponentNode, key: string, tag: string, attrs = '', fixed = false): string => {
+    const raw = nodeNum(node, key, 0);
     // Desktop clamps these two setters; write the equivalent angle the app flies.
     // Keep both legal endpoints so +180 degrees retains its canonical spelling.
     const angle = key === 'angleOffset' && (node.type === 'launchlug' || node.type === 'railbutton')
       && Math.abs(raw) > Math.PI ? reducePi(raw) : raw;
-    const written = degreesFromRadians(angle).toFixed(4);
-    return written === '-0.0000' && Math.abs(raw) > Math.PI ? '0.0000' : written;
+    if (forFingerprint) return `<${tag}${attrs}>${angle}</${tag}>`;
+    const degrees = degreesFromRadians(angle);
+    const rounded = fixed ? degrees.toFixed(4) : String(degrees);
+    const written = legacyAngleText || radiansFromDegrees(Number(rounded)) === angle ? rounded : String(degrees);
+    // Degree conversion can lose a bit even at full precision. Preserve the
+    // exact SI value alongside the interoperable degree value when needed.
+    const exact = legacyAngleText || radiansFromDegrees(Number(written)) === angle ? '' : ` mmr-radians="${angle}"`;
+    const value = written === '-0.0000' && Math.abs(raw) > Math.PI ? '0.0000' : written;
+    return `<${tag}${attrs}${exact}>${value}</${tag}>`;
   };
   // The one node-number reader (tree/nodeNum.ts), under the short name this
   // writer's hundred-odd fields use. Its private copy wrote a NaN field out
@@ -3386,6 +3448,33 @@ export function exportOrk({
   const shapeParamXml = (depth: number, node: ComponentNode) => {
     const dflt = shapeParamDefault(String(node['shape'] ?? 'ogive'));
     emit(depth, `<shapeparameter>${n(node, 'shapeParameter', dflt)}</shapeparameter>`);
+  };
+
+  const nozzleXml = (depth: number, node: ComponentNode) => {
+    const value = node['nozzleExitDiameter'];
+    const nozzle = typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+    if (!forFingerprint) {
+      if (nozzle !== null) emit(depth, `<nozzleexitdiameter>${nozzle}</nozzleexitdiameter>`);
+      return;
+    }
+    for (const c of writeConfigs) {
+      const exit = node.id && c.nozzles && Object.hasOwn(c.nozzles, node.id)
+        ? boundedNozzleDiameter(c.nozzles[node.id]) : nozzle;
+      emit(depth, `<nozzleconfiguration configid="${escapeXmlAttr(c.id)}">${exit ?? 'auto'}</nozzleconfiguration>`);
+    }
+  };
+
+  const stageMassXml = (depth: number, node: ComponentNode) => {
+    for (const c of writeConfigs) {
+      const owns = node.type === 'stage' && node.id && c.stageMassOverrides && Object.hasOwn(c.stageMassOverrides, node.id);
+      if (!forFingerprint && !owns) continue;
+      const value = owns && c.id !== active?.id ? c.stageMassOverrides![node.id!]! : captureStageMass(node);
+      emit(depth, `<stagemassconfiguration configid="${escapeXmlAttr(c.id)}">`);
+      overrides(depth + 1, { type: 'stage', ...value });
+      if (value.overrideIncludesMotor) emit(depth + 1,
+        `<overrideincludesmotor>${escapeXml(value.overrideIncludesMotor)}</overrideincludesmotor>`);
+      emit(depth, '</stagemassconfiguration>');
+    }
   };
 
   const emitChildren = (node: ComponentNode, depth: number) => {
@@ -3407,7 +3496,7 @@ export function exportOrk({
       // Extension parameter, directly under the component (not subcomponents).
       // Desktop 24.12 ComponentParameterHandler warns and ignores unknown
       // parameters. This preserves provenance only, never a physics setting.
-      if (node[BASE_DRAG_DECLARATION] === true) {
+      if (!forFingerprint && node[BASE_DRAG_DECLARATION] === true) {
         emit(depth + 1, `<${BASE_DRAG_DECLARATION_TAG}>true</${BASE_DRAG_DECLARATION_TAG}>`);
       }
       emitChildren(node, depth + 1);
@@ -3418,6 +3507,7 @@ export function exportOrk({
       case 'nosecone': {
         open('nosecone');
         header(depth + 1, node, 'Nose Cone');
+        chainPosition(depth + 1, node);
         finishXml(depth + 1, node);
         material(depth + 1, node);
         // A chain member's length is the kernel's (axialLength): a cleared one
@@ -3441,6 +3531,7 @@ export function exportOrk({
       case 'transition': {
         open('transition');
         header(depth + 1, node, 'Transition');
+        chainPosition(depth + 1, node);
         finishXml(depth + 1, node);
         material(depth + 1, node);
         emit(depth + 1, `<length>${axialLength(node)}</length>`);
@@ -3500,6 +3591,7 @@ export function exportOrk({
           emit(depth + 1, '</mmrsim-tube-holes>');
         }
         header(depth + 1, node, 'Body Tube');
+        chainPosition(depth + 1, node);
         finishXml(depth + 1, node);
         material(depth + 1, node);
         emit(depth + 1, `<length>${axialLength(node)}</length>`);
@@ -3514,7 +3606,7 @@ export function exportOrk({
           emit(depth + 1, `<maxmotorlength>${maxMotorLength}</maxmotorlength>`);
         }
         // Min-diameter: the body tube itself is the motor mount.
-        if (node['boreAssumed'] === true || node['boreAssumed'] === false) emit(depth + 1, `<mmrsim-bore-assumed>${String(node['boreAssumed'])}</mmrsim-bore-assumed>`);
+        if (!forFingerprint && typeof node['boreAssumed'] === 'boolean') emit(depth + 1, `<mmrsim-bore-assumed>${String(node['boreAssumed'])}</mmrsim-bore-assumed>`);
         if (node['motorMount'] === true || mountConfigs(node.id).length > 0) {
           motorMountXml(depth + 1, node.id, n(node, 'motorOverhang', 0));
         }
@@ -3528,14 +3620,14 @@ export function exportOrk({
         emit(depth + 1, `<fincount>${n(node, 'finCount', 3)}</fincount>`);
         emit(depth + 1, '<radiusoffset method="surface">0.0</radiusoffset>');
         emit(depth + 1, '<angleoffset method="relative">0.0</angleoffset>');
-        emit(depth + 1, `<rotation>${degreesFromRadians(n(node, 'rotation', 0))}</rotation>`);
+        emit(depth + 1, angleXml(node, 'rotation', 'rotation'));
         position(depth + 1, node, 'bottom');
         finishXml(depth + 1, node);
         material(depth + 1, node);
         emit(depth + 1, `<thickness>${n(node, 'thickness', 0.003)}</thickness>`);
         emit(depth + 1, `<crosssection>${escapeXml(String(node['crossSection'] ?? 'square'))}</crosssection>`);
         airfoilXml(depth + 1, node);
-        emit(depth + 1, `<cant>${degreesFromRadians(n(node, 'cant', 0))}</cant>`);
+        emit(depth + 1, angleXml(node, 'cant', 'cant'));
         finTabsXml(depth + 1, node);
         filletXml(depth + 1, node);
         emit(depth + 1, `<rootchord>${n(node, 'rootChord', 0.05)}</rootchord>`);
@@ -3552,14 +3644,14 @@ export function exportOrk({
         emit(depth + 1, `<fincount>${n(node, 'finCount', 3)}</fincount>`);
         emit(depth + 1, '<radiusoffset method="surface">0.0</radiusoffset>');
         emit(depth + 1, '<angleoffset method="relative">0.0</angleoffset>');
-        emit(depth + 1, `<rotation>${degreesFromRadians(n(node, 'rotation', 0))}</rotation>`);
+        emit(depth + 1, angleXml(node, 'rotation', 'rotation'));
         position(depth + 1, node, 'bottom');
         finishXml(depth + 1, node);
         material(depth + 1, node);
         emit(depth + 1, `<thickness>${n(node, 'thickness', 0.003)}</thickness>`);
         emit(depth + 1, `<crosssection>${escapeXml(String(node['crossSection'] ?? 'square'))}</crosssection>`);
         airfoilXml(depth + 1, node);
-        emit(depth + 1, `<cant>${degreesFromRadians(n(node, 'cant', 0))}</cant>`);
+        emit(depth + 1, angleXml(node, 'cant', 'cant'));
         finTabsXml(depth + 1, node);
         filletXml(depth + 1, node);
         emit(depth + 1, '<finpoints>');
@@ -3579,14 +3671,14 @@ export function exportOrk({
         emit(depth + 1, `<fincount>${n(node, 'finCount', 3)}</fincount>`);
         emit(depth + 1, '<radiusoffset method="surface">0.0</radiusoffset>');
         emit(depth + 1, '<angleoffset method="relative">0.0</angleoffset>');
-        emit(depth + 1, `<rotation>${degreesFromRadians(n(node, 'rotation', 0))}</rotation>`);
+        emit(depth + 1, angleXml(node, 'rotation', 'rotation'));
         position(depth + 1, node, 'bottom');
         finishXml(depth + 1, node);
         material(depth + 1, node);
         emit(depth + 1, `<thickness>${n(node, 'thickness', 0.003)}</thickness>`);
         emit(depth + 1, `<crosssection>${escapeXml(String(node['crossSection'] ?? 'square'))}</crosssection>`);
         airfoilXml(depth + 1, node);
-        emit(depth + 1, `<cant>${degreesFromRadians(n(node, 'cant', 0))}</cant>`);
+        emit(depth + 1, angleXml(node, 'cant', 'cant'));
         finTabsXml(depth + 1, node);
         filletXml(depth + 1, node);
         emit(depth + 1, `<rootchord>${n(node, 'rootChord', 0.05)}</rootchord>`);
@@ -3601,7 +3693,7 @@ export function exportOrk({
         emit(depth + 1, `<fincount>${n(node, 'finCount', 6)}</fincount>`);
         emit(depth + 1, '<radiusoffset method="coaxial">0.0</radiusoffset>');
         emit(depth + 1, '<angleoffset method="fixed">0.0</angleoffset>');
-        emit(depth + 1, `<rotation>${degreesFromRadians(n(node, 'rotation', 0))}</rotation>`);
+        emit(depth + 1, angleXml(node, 'rotation', 'rotation'));
         position(depth + 1, node, 'bottom');
         finishXml(depth + 1, node);
         material(depth + 1, node);
@@ -3621,13 +3713,13 @@ export function exportOrk({
         material(depth + 1, node);
         emit(depth + 1, `<length>${n(node, 'length', 0.07)}</length>`);
         emit(depth + 1, `<radialposition>${n(node, 'radialPosition', 0)}</radialposition>`);
-        emit(depth + 1, `<radialdirection>${deg(node, 'radialDirection')}</radialdirection>`);
+        emit(depth + 1, angleXml(node, 'radialDirection', 'radialdirection', '', true));
         emit(depth + 1, `<outerradius>${n(node, 'outerRadius', 0.0095)}</outerradius>`);
         emit(depth + 1, `<thickness>${n(node, 'thickness', 0.0005)}</thickness>`);
         // Desktop stores cluster rotation in DEGREES; we keep radians inside.
         emit(depth + 1, `<clusterconfiguration>${escapeXml(typeof node['cluster'] === 'string' ? (node['cluster'] as string) : 'single')}</clusterconfiguration>`);
         emit(depth + 1, `<clusterscale>${n(node, 'clusterScale', 1)}</clusterscale>`);
-        emit(depth + 1, `<clusterrotation>${degreesFromRadians(n(node, 'clusterRotation', 0))}</clusterrotation>`);
+        emit(depth + 1, angleXml(node, 'clusterRotation', 'clusterrotation'));
         const maxMotorLength = numOpt(node, 'maxMotorLength');
         if (maxMotorLength !== undefined) {
           // Extension tag (desktop warns-and-ignores): the mount's physical
@@ -3647,7 +3739,7 @@ export function exportOrk({
         material(depth + 1, node);
         emit(depth + 1, `<length>${n(node, 'length', 0.05)}</length>`);
         emit(depth + 1, `<radialposition>${n(node, 'radialPosition', 0)}</radialposition>`);
-        emit(depth + 1, `<radialdirection>${deg(node, 'radialDirection')}</radialdirection>`);
+        emit(depth + 1, angleXml(node, 'radialDirection', 'radialdirection', '', true));
         ringRadii(depth + 1, node, false);
         emit(depth + 1, `<thickness>${n(node, 'thickness', 0.0005)}</thickness>`);
         close('tubecoupler');
@@ -3663,7 +3755,7 @@ export function exportOrk({
         material(depth + 1, node);
         emit(depth + 1, `<length>${n(node, 'length', 0.002)}</length>`);
         emit(depth + 1, `<radialposition>${n(node, 'radialPosition', 0)}</radialposition>`);
-        emit(depth + 1, `<radialdirection>${deg(node, 'radialDirection')}</radialdirection>`);
+        emit(depth + 1, angleXml(node, 'radialDirection', 'radialdirection', '', true));
         ringRadii(depth + 1, node, t === 'centeringring');
         // Extension tag (desktop warns-and-ignores): a bulkhead with a hole,
         // flown as this ring with that bore, which still stops a motor its
@@ -3681,7 +3773,7 @@ export function exportOrk({
         material(depth + 1, node);
         emit(depth + 1, `<length>${n(node, 'length', 0.005)}</length>`);
         emit(depth + 1, `<radialposition>${n(node, 'radialPosition', 0)}</radialposition>`);
-        emit(depth + 1, `<radialdirection>${deg(node, 'radialDirection')}</radialdirection>`);
+        emit(depth + 1, angleXml(node, 'radialDirection', 'radialdirection', '', true));
         ringRadii(depth + 1, node, false);
         emit(depth + 1, `<thickness>${kernelNum(node, 'thickness')}</thickness>`);
         close('engineblock');
@@ -3710,7 +3802,7 @@ export function exportOrk({
         }
         emit(depth + 1, `<conformal>${isConformal(node) ? 'true' : 'false'}</conformal>`);
         emit(depth + 1, `<mass>${n(node, 'mass', 0.03)}</mass>`);
-        emit(depth + 1, `<angleoffset method="relative">${deg(node, 'angleOffset')}</angleoffset>`);
+        emit(depth + 1, angleXml(node, 'angleOffset', 'angleoffset', ' method="relative"', true));
         close('fairing');
         break;
       }
@@ -3725,7 +3817,7 @@ export function exportOrk({
         const hardware = node['rasaeroHardware'];
         const proxy = hardware === 'railguide' || hardware === 'launchshoe';
         const clockAngle = numOpt(node, 'angleOffset');
-        if (proxy) {
+        if (proxy && !forFingerprint) {
           const stated = clockAngle !== undefined ? ' angleset="true"' : '';
           emit(depth + 1, `<rasaerohardware${stated}>${hardware}</rasaerohardware>`);
         }
@@ -3734,7 +3826,7 @@ export function exportOrk({
         emit(depth + 1, `<length>${n(node, 'length', 0.06)}</length>`);
         emit(depth + 1, `<count>${Math.max(1, Math.round(n(node, 'count', 1)))}</count>`);
         emit(depth + 1, `<plateangle>${n(node, 'plateAngle', Math.PI / 4)}</plateangle>`);
-        if (!proxy || clockAngle !== undefined) emit(depth + 1, `<angleoffset method="relative">${deg(node, 'angleOffset')}</angleoffset>`);
+        if (forFingerprint || !proxy || clockAngle !== undefined) emit(depth + 1, angleXml(node, 'angleOffset', 'angleoffset', ' method="relative"', true));
         if (typeof node['cdFrontal'] === 'number' && Number.isFinite(node['cdFrontal'])) {
           emit(depth + 1, `<cdfrontal>${node['cdFrontal'] as number}</cdfrontal>`);
         }
@@ -3747,8 +3839,8 @@ export function exportOrk({
         header(depth + 1, node, 'Launch Lug');
         emit(depth + 1, `<instancecount>${n(node, 'instanceCount', 1)}</instancecount>`);
         emit(depth + 1, `<instanceseparation>${n(node, 'instanceSeparation', 0)}</instanceseparation>`);
-        emit(depth + 1, `<angleoffset method="relative">${deg(node, 'angleOffset')}</angleoffset>`);
-        emit(depth + 1, `<radialdirection>${deg(node, 'angleOffset')}</radialdirection>`);
+        emit(depth + 1, angleXml(node, 'angleOffset', 'angleoffset', ' method="relative"', true));
+        emit(depth + 1, angleXml(node, 'angleOffset', 'radialdirection', '', true));
         position(depth + 1, node, 'middle');
         finishXml(depth + 1, node);
         material(depth + 1, node);
@@ -3761,9 +3853,10 @@ export function exportOrk({
       case 'railbutton': {
         open('railbutton');
         header(depth + 1, node, 'Rail Button');
+        if (forFingerprint && node['launchGuide'] === false) emit(depth + 1, '<launchguide>false</launchguide>');
         emit(depth + 1, `<instancecount>${n(node, 'instanceCount', 1)}</instancecount>`);
         emit(depth + 1, `<instanceseparation>${n(node, 'instanceSeparation', 0)}</instanceseparation>`);
-        emit(depth + 1, `<angleoffset method="relative">${deg(node, 'angleOffset')}</angleoffset>`);
+        emit(depth + 1, angleXml(node, 'angleOffset', 'angleoffset', ' method="relative"', true));
         position(depth + 1, node, 'middle');
         finishXml(depth + 1, node);
         // SIX LITERALS USED TO STAND HERE, and a save wrote them straight over
@@ -3801,12 +3894,9 @@ export function exportOrk({
         position(depth + 1, node, 'top');
         packedXml(depth + 1, node);
         emit(depth + 1, `<radialposition>${n(node, 'radialPosition', 0)}</radialposition>`);
-        emit(depth + 1, `<radialdirection>${deg(node, 'radialDirection')}</radialdirection>`);
+        emit(depth + 1, angleXml(node, 'radialDirection', 'radialdirection', '', true));
         emit(depth + 1, `<cd>${numOpt(node, 'cd') ?? 'auto'}</cd>`);
         material(depth + 1, node, 'surface');
-        emit(depth + 1, `<deployevent>${escapeXml(deployEventXml(node))}</deployevent>`);
-        emit(depth + 1, `<deployaltitude>${n(node, 'deployAltitude', 200)}</deployaltitude>`);
-        emit(depth + 1, `<deploydelay>${n(node, 'deployDelay', 0)}</deploydelay>`);
         deploymentConfigs(depth + 1, node);
         emit(depth + 1, `<diameter>${n(node, 'diameter', 0.3)}</diameter>`);
         if (typeof node['spillHoleDiameter'] === 'number' && (node['spillHoleDiameter'] as number) > 0) {
@@ -3831,12 +3921,9 @@ export function exportOrk({
         position(depth + 1, node, 'top');
         packedXml(depth + 1, node);
         emit(depth + 1, `<radialposition>${n(node, 'radialPosition', 0)}</radialposition>`);
-        emit(depth + 1, `<radialdirection>${deg(node, 'radialDirection')}</radialdirection>`);
+        emit(depth + 1, angleXml(node, 'radialDirection', 'radialdirection', '', true));
         emit(depth + 1, `<cd>${numOpt(node, 'cd') ?? 'auto'}</cd>`);
         material(depth + 1, node, 'surface');
-        emit(depth + 1, `<deployevent>${escapeXml(deployEventXml(node))}</deployevent>`);
-        emit(depth + 1, `<deployaltitude>${n(node, 'deployAltitude', 200)}</deployaltitude>`);
-        emit(depth + 1, `<deploydelay>${n(node, 'deployDelay', 0)}</deploydelay>`);
         deploymentConfigs(depth + 1, node);
         emit(depth + 1, `<striplength>${n(node, 'stripLength', 0.5)}</striplength>`);
         emit(depth + 1, `<stripwidth>${n(node, 'stripWidth', 0.05)}</stripwidth>`);
@@ -3849,7 +3936,7 @@ export function exportOrk({
         position(depth + 1, node, 'top');
         packedXml(depth + 1, node);
         emit(depth + 1, `<radialposition>${n(node, 'radialPosition', 0)}</radialposition>`);
-        emit(depth + 1, `<radialdirection>${deg(node, 'radialDirection')}</radialdirection>`);
+        emit(depth + 1, angleXml(node, 'radialDirection', 'radialdirection', '', true));
         emit(depth + 1, `<cordlength>${n(node, 'cordLength', 0.3)}</cordlength>`);
         material(depth + 1, node, 'line');
         close('shockcord');
@@ -3862,7 +3949,7 @@ export function exportOrk({
         emit(depth + 1, `<packedlength>${n(node, 'length', 0.02)}</packedlength>`);
         emit(depth + 1, `<packedradius>${n(node, 'radius', 0.005)}</packedradius>`);
         emit(depth + 1, `<radialposition>${n(node, 'radialPosition', 0)}</radialposition>`);
-        emit(depth + 1, `<radialdirection>${deg(node, 'radialDirection')}</radialdirection>`);
+        emit(depth + 1, angleXml(node, 'radialDirection', 'radialdirection', '', true));
         emit(depth + 1, `<mass>${n(node, 'mass', 0.01)}</mass>`);
         // Legal values = MassComponent.MassComponentType lowercased:
         // masscomponent, altimeter, flightcomputer, deploymentcharge,
@@ -3883,13 +3970,11 @@ export function exportOrk({
         emit(depth + 1, `<radiusoffset method="${rMethod}">${n(node, 'radiusOffset', 0)}</radiusoffset>`); // metres
         const aMethod = node['angleMethod'] === 'fixed' ? 'fixed' : 'relative';
         // angleOffset is stored in radians → DEGREES on disk (same as cant).
-        emit(depth + 1, `<angleoffset method="${aMethod}">${degreesFromRadians(n(node, 'angleOffset', 0))}</angleoffset>`);
+        emit(depth + 1, angleXml(node, 'angleOffset', 'angleoffset', ` method="${aMethod}"`));
         position(depth + 1, node, 'bottom');
         if (t === 'parallelstage') {
-          const nozzle = node['nozzleExitDiameter'];
-          if (typeof nozzle === 'number' && Number.isFinite(nozzle) && nozzle >= 0) {
-            emit(depth + 1, `<nozzleexitdiameter>${nozzle}</nozzleexitdiameter>`);
-          }
+          if (forFingerprint) stageMassXml(depth + 1, node);
+          nozzleXml(depth + 1, node);
           // Same separation block a booster <stage> writes (bare default + config).
           separationBlocks(depth + 1, node);
         }
@@ -3906,7 +3991,7 @@ export function exportOrk({
   };
 
   emit(0, "<?xml version='1.0' encoding='utf-8'?>");
-  emit(0, `<openrocket version="1.10" creator="${ORK_CREATOR}"${currentPlacementStamp(tree)}>`);
+  emit(0, `<openrocket version="1.10" creator="${ORK_CREATOR}"${forFingerprint ? '' : currentPlacementStamp(tree)}>`);
   emit(1, '<rocket>');
   emit(2, `<name>${escapeXml(name)}</name>`);
   emit(2, `<id>${uuid()}</id>`);
@@ -3917,12 +4002,12 @@ export function exportOrk({
   // PlainTextHandler, then warns and ignores their contents. MotorHandler has
   // no native embedded-curve form; it resolves references with MotorFinder.
   const exNotes: string[] = [];
-  const exArchive = archiveExMotors(writeConfigs.flatMap(c => Object.values(c.motors)), exNotes);
-  if ([...exArchive.ids.values()].some(id => id === null)) onOmittedMotor?.();
+  const exArchive = forFingerprint ? undefined : archiveExMotors(writeConfigs.flatMap(c => Object.values(c.motors)), exNotes, exLibrary);
+  if (exArchive && [...exArchive.ids.values()].some(id => id === null)) onOmittedMotor?.();
   const configsMissingMotor = new Set<string>();
   // Copy only EX maps: never rewrite caller-owned configurations or loaded ids.
   for (const c of writeConfigs) {
-    if (!Object.values(c.motors).some(m => exArchive.ids.has(m))) continue;
+    if (!exArchive || !Object.values(c.motors).some(m => exArchive.ids.has(m))) continue;
     c.motors = Object.fromEntries(Object.entries(c.motors).flatMap(([mount, motor]) => {
       const id = exArchive.ids.get(motor);
       if (id === null) configsMissingMotor.add(c.id);
@@ -3933,7 +4018,7 @@ export function exportOrk({
     if (notes) appendNotes(notes, exNotes);
     emit(2, `<${EX_MOTOR_NOTES_TAG}>${escapeXml(exNotes.join('\n'))}</${EX_MOTOR_NOTES_TAG}>`);
   }
-  if (exArchive.json) {
+  if (exArchive?.json) {
     emit(2, `<${EX_MOTORS_TAG} version="1">${escapeXml(exArchive.json)}</${EX_MOTORS_TAG}>`);
     notes?.push('Used EX motors are embedded for the app. Desktop OpenRocket ignores the embedded curves; install the original .eng/.rse there.');
   }
@@ -3975,8 +4060,12 @@ export function exportOrk({
     typeof m.padMassKg === 'number' && Number.isFinite(m.padMassKg) && m.padMassKg > 0)?.padMassKg;
   const ordered = [...writeConfigs].sort((a, b) => (a.id === defaultId ? -1 : 0) - (b.id === defaultId ? -1 : 0));
   for (const c of ordered) {
-    const pm = padMassOf(c);
-    if (pm !== undefined) emit(2, `<measuredpadmass configid="${escapeXmlAttr(c.id)}">${pm}</measuredpadmass>`);
+    const weighed = forFingerprint ? c.fingerprintPadMass : undefined;
+    const pm = weighed?.kg ?? padMassOf(c);
+    if (pm !== undefined) {
+      const path = weighed ? ` mountpath="${escapeXmlAttr(weighed.path)}"` : '';
+      emit(2, `<measuredpadmass configid="${escapeXmlAttr(c.id)}"${path}>${pm}</measuredpadmass>`);
+    }
   }
   // Stage nodes at the top level export as sibling <stage> blocks (the
   // desktop model); legacy flat trees wrap into one implicit stage.
@@ -4015,29 +4104,19 @@ export function exportOrk({
     // when none are set, so a plain design round-trips byte-identically — but
     // without this a whole-stage Cd or weighed mass typed in the app was
     // applied to the simulation and then thrown away on Save.
-    overrides(4, st);
-    for (const c of writeConfigs) {
-      if (!st.id || !c.stageMassOverrides || !Object.hasOwn(c.stageMassOverrides, st.id)) continue;
-      const value = c.id === active?.id ? captureStageMass(st) : c.stageMassOverrides[st.id]!;
-      emit(4, `<stagemassconfiguration configid="${escapeXmlAttr(c.id)}">`);
-      overrides(5, { type: 'stage', ...value });
-      if (value.overrideIncludesMotor) emit(5,
-        `<overrideincludesmotor>${escapeXml(value.overrideIncludesMotor)}</overrideincludesmotor>`);
-      emit(4, '</stagemassconfiguration>');
-    }
+    overrides(4, st, !forFingerprint);
+    stageMassXml(4, st);
     // RASAero power-on base-drag input (metres, no conversion). Non-standard
     // element (OpenRocket desktop ignores it); only emitted when finite and nonnegative so a
     // plain design round-trips exactly. Applies to every stage incl. sustainer.
-    if (typeof st['nozzleExitDiameter'] === 'number' && Number.isFinite(st['nozzleExitDiameter']) && (st['nozzleExitDiameter'] as number) >= 0) {
-      emit(4, `<nozzleexitdiameter>${st['nozzleExitDiameter']}</nozzleexitdiameter>`);
-    }
+    nozzleXml(4, st);
     // The mass override above is a LAUNCH weight that still holds an
     // unidentified motor's weight (RASAero import; services/statedLaunchWeight.ts).
     // Non-standard element, desktop ignores it, emitted only when the mark is
     // set — so every other design still round-trips byte-identically. It has to
     // survive Save: without it, a design saved before the motor was found comes
     // back looking like a dry mass, and loading that motor doubles it again.
-    if (typeof st[OVERRIDE_INCLUDES_MOTOR] === 'string' && st[OVERRIDE_INCLUDES_MOTOR] !== '') {
+    if (!forFingerprint && typeof st[OVERRIDE_INCLUDES_MOTOR] === 'string' && st[OVERRIDE_INCLUDES_MOTOR] !== '') {
       emit(4, `<${OVERRIDE_INCLUDES_MOTOR.toLowerCase()}>`
         + `${escapeXml(st[OVERRIDE_INCLUDES_MOTOR] as string)}`
         + `</${OVERRIDE_INCLUDES_MOTOR.toLowerCase()}>`);
@@ -4056,6 +4135,10 @@ export function exportOrk({
   }
   emit(2, '</subcomponents>');
   emit(1, '</rocket>');
+  if (forFingerprint) {
+    emit(0, '</openrocket>');
+    return lines.join('\n') + '\n';
+  }
   emit(1, '<simulations>');
   const preservedExtensions = preservedSimulationExtensions(tree);
   const mappedExtensions = new Set<typeof preservedExtensions[number]>();
@@ -5021,9 +5104,8 @@ function readMountAngle(el: XmlElement, node: ComponentNode, notes: string[]): v
  */
 function readRadialPlacement(el: XmlElement, node: ComponentNode, notes: string[]): void {
   const pos = num(el, 'radialposition', 0, notes);
-  const dir = num(el, 'radialdirection', 0, notes, 'degrees', { valid: validClockDegrees });
   if (pos !== 0) node['radialPosition'] = pos;
-  if (dir !== 0) node['radialDirection'] = radiansFromDegrees(dir);
+  readAngularSetters(el, node, notes, ['radialdirection'], 'radialDirection');
   if (pos !== 0 && ['tubecoupler', 'centeringring', 'bulkhead', 'engineblock'].includes(node.type)) {
     cautionNote(notes, 'I21.radial-offset', `“${noteField(nameOr(node, node.type))}”: its radial offset is kept when saving .ork, but the app and desktop OpenRocket both fly this part on the centerline, so the offset does not affect the simulated inertia.`);
   }
@@ -5034,13 +5116,24 @@ function readFinRotation(el: XmlElement, node: ComponentNode, notes: string[]): 
   readAngularSetters(el, node, notes, ['rotation', 'angleoffset'], 'rotation');
 }
 
+function angularRadians(degrees: number, field: XmlElement): number {
+  const exact = parseDecimal(field.getAttribute('mmr-radians'));
+  return Number.isFinite(exact) && degreesFromRadians(exact) === degrees ? exact : radiansFromDegrees(degrees);
+}
+
 function readAngularSetters(el: XmlElement, node: ComponentNode, notes: string[], tags: string[], key: string): void {
-  const value = replayXml<number | null>(el, Array.from(el.children).filter(field => tags.includes(field.tagName)), null, raw => {
+  const numericDefault = key === 'cant' || key === 'clusterRotation' || key === 'radialDirection';
+  let previousDegrees: number | undefined;
+  const value = replayXml<number | null>(el, Array.from(el.children).filter(field => tags.includes(field.tagName)), null, (raw, field) => {
     const degrees = parseDecimal(raw);
-    return validClockDegrees(degrees) ? radiansFromDegrees(degrees) : undefined;
-  }, setter => invalidNumberNote(el, setter.tagName, notes, 'keeping the previous or default angle'));
+    if (!(key === 'cant' ? Number.isFinite(degrees) : validClockDegrees(degrees))) return undefined;
+    previousDegrees = degrees;
+    return angularRadians(degrees, field);
+  }, setter => invalidNumberNote(el, setter.tagName, notes, numericDefault
+    ? fallbackAction(previousDegrees ?? 0, key === 'cant' ? undefined : 'degrees', previousDegrees !== undefined)
+    : 'keeping the previous or default angle'));
   if (value !== null) {
-    if (key === 'rotation' && value === 0) delete node[key];
+    if (value === 0 && (key === 'rotation' || key === 'cant' || key === 'radialDirection')) delete node[key];
     else node[key] = value;
   }
 }

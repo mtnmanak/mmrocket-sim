@@ -1437,7 +1437,8 @@ describe('R7 Batch identity-independent replay', () => {
       launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now() }));
     let host = await mountApp();
     await launch(host);
-    await waitFor(() => runs() === 1, 'the reference flight');
+    await waitFor(() => (JSON.parse(localStorage.getItem(RUNS_KEY) ?? '[]') as SimRun[])[0]?.designFingerprint !== undefined,
+      'the reference flight fingerprint');
     await unmountAll();
     const saved: SimRun[] = JSON.parse(localStorage.getItem(RUNS_KEY)!);
     saved[0]!.delayResolution!.mounts[0]!.motorIdentity = target ? original.meta.motorId! : '/E22';

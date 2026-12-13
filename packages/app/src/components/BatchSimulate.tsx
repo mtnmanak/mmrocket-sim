@@ -13,6 +13,7 @@ import {
 export { batchUnavailableReason } from '../services/batchCriteria.js';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { MountMotor } from '../model/design.js';
+import { flightDesignFingerprint, type FingerprintDesign } from '../services/designFingerprint.js';
 import type { WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { useBackdropClose, useDialog } from './useDialog.js';
 import type { IgnitionEvent, MotorSpec, RocketTree, StaticInfo } from '@online-openrocket/engine';
@@ -143,7 +144,7 @@ function batchNozzleMark(run: SimRun, exitM: BatchRow['exitM']): ReactNode {
   return exitM === null ? <div className="motor-db-meta">Stage nozzle exit unavailable</div> : null;
 }
 
-export function BatchSimulate({ configurationForMount, overrideSummaryForMount, onShowOverride, provenance = null, info, tree, mounts, initialMountId, assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays, refusedMountIds, weighed, retainedHardware, launch, weatherSnapshot, rocketName, onRunsChange, onOpenRun, onClose }: {
+export function BatchSimulate({ configurationForMount, overrideSummaryForMount, onShowOverride, provenance = null, info, tree, mounts, initialMountId, assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays, refusedMountIds, weighed, retainedHardware, launch, weatherSnapshot, fingerprintDesign, rocketName, onRunsChange, onOpenRun, onClose }: {
   /** The editing tree — the batch builds its OWN engine handles from it, so
    *  the design's shared handle is never touched (no restore, no stale
    *  motors left on unassigned mounts). */
@@ -199,6 +200,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   retainedHardware?: Pick<BatchWeighed, 'mountId' | 'deltaKg'>;
   launch: LaunchConditions;
   weatherSnapshot?: WeatherSnapshot | null;
+  fingerprintDesign?: FingerprintDesign;
   rocketName: string;
   onRunsChange: (runs: SimRun[]) => void;
   onClose: () => void;
@@ -358,6 +360,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   // The controller is per-run and is replaced at every start, because an
   // aborted signal stays aborted.
   const abort = useRef<AbortController | null>(null);
+  const batchFingerprint = useRef<string | undefined>(undefined);
 
   const setCriteria = (next: Criteria) => {
     setCriteriaRaw(next);
@@ -470,6 +473,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     exportSequence.current.value++;
     setExportError(null);
     setExportReceipt(null);
+    batchFingerprint.current = undefined;
     setRows([]);
     setSavedRuns(new Map());
     setSweepSetup({ targetNames: disclosure.targetNames, targetIds, weighed });
@@ -481,6 +485,15 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     // closed: ✕ is disabled, the backdrop is inert and Escape is guarded
     // (audit 2026-09-22). Now it ends the sweep and says why.
     try {
+      const exLibrary = loadExMotors();
+      const design = fingerprintDesign ?? {
+        tree, mountMotors: assignedMountMotors ?? {}, savedConfigs: [], activeConfigId: null,
+        measured: { massKg: null, cgM: null },
+      };
+      const designFingerprint = Promise.resolve().then(() => flightDesignFingerprint(design, exLibrary, refusedMountIds)).then(fingerprint => {
+        if (abort.current === ctrl && !ctrl.signal.aborted) batchFingerprint.current = fingerprint;
+        return fingerprint;
+      });
       const { rows: out, stopped } = await runBatchSweep({
         units: prefs.units,
         advisoryLimits: prefs.flightAdvisories,
@@ -490,7 +503,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
         configuration: configurationForMount?.(allMatching ? undefined : sel.id, allMatching ? targetIds : undefined),
         assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays, refusedMountIds, weighed, retainedHardware,
         model: batchModel, autoDelay: criteria.autoDelay, launch, weatherSnapshot, rocketName,
-      }, { signal: ctrl.signal, onProgress: setProgress, onRows: setRows });
+      }, { signal: ctrl.signal, onProgress: setProgress, onRows: setRows, designFingerprint });
       // The run ENDING used to be invisible: the progress bar and its
       // "simulating 173/226" line simply disappeared, the Stop button turned
       // back into Simulate, and nothing ever said the batch was done. On a
@@ -577,7 +590,9 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     return i < 0 ? CONFIG_ORDER.length : i;
   };
   const exportRuns = (): SimRun[] => {
-    const runsOnly = sorted.filter((r) => r.run).map((r) => r.run!);
+    const fingerprint = batchFingerprint.current;
+    const runsOnly = sorted.flatMap(({ run }) => run
+      ? [fingerprint ? { ...run, designFingerprint: fingerprint } : run] : []);
     if (!runsOnly.some((r) => r.motorConfig?.startsWith('mixed'))) return runsOnly;
     return [...runsOnly].sort((a, b) => configRank(a) - configRank(b));
   };
@@ -680,11 +695,11 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const sweepIdentity = useMemo(() => ({
     totalFlights, candidates, criteria, mountId, allMatching, comboMode, pairMode, clusterSplit, pairSplit, includeSingles: effectiveIncludeSingles, skipMirrors: effectiveSkipMirrors, onlyMyMotors,
     tree, info, mounts, sel, assignedMountMotors, assignedMotors, assignedMotorIds,
-    assignedIgnitions, assignedAutoDelays, weighed, retainedHardware, batchModel, launch, rocketName,
+    assignedIgnitions, assignedAutoDelays, weighed, retainedHardware, batchModel, launch, fingerprintDesign, rocketName,
   }), [
     totalFlights, candidates, criteria, mountId, allMatching, comboMode, pairMode, clusterSplit, pairSplit, effectiveIncludeSingles, effectiveSkipMirrors, onlyMyMotors,
     tree, info, mounts, sel, assignedMountMotors, assignedMotors, assignedMotorIds,
-    assignedIgnitions, assignedAutoDelays, weighed, retainedHardware, batchModel, launch, rocketName,
+    assignedIgnitions, assignedAutoDelays, weighed, retainedHardware, batchModel, launch, fingerprintDesign, rocketName,
   ]);
   const [confirmedSweep, setConfirmedSweep] = useState<object | null>(null);
   const armed = batchConfirmationArmed(confirmedSweep, sweepIdentity, totalFlights, refusal);

@@ -346,7 +346,7 @@ describe('.ork tree import', () => {
 });
 
 describe('.ork tree round trip', () => {
-  it('preserves a RASAero proxy’s unset clock angle and stated angles, including rounded zero', () => {
+  it('preserves a RASAero proxy’s unset clock angle, stated zero and tiny nonzero angle', () => {
     const xml = automaticRecoveryXml().replace('<parachute>', '<protuberance><rasaerohardware>railguide</rasaerohardware>'
       + '<axialoffset method="middle">0</axialoffset><angleoffset method="relative">0</angleoffset></protuberance><parachute>');
     const opened = importOrk(xml);
@@ -362,7 +362,7 @@ describe('.ork tree round trip', () => {
       expect(reopened.position).toEqual({ method: 'middle', offset: 0 });
     }
     proxy['angleOffset'] = 1e-7;
-    expect(roundTrip()['angleOffset']).toBe(0);
+    expect(roundTrip()['angleOffset']).toBe(1e-7);
     proxy.position = { method: 'top', offset: 0.1 };
     delete proxy['angleOffset'];
     expect(roundTrip()).toMatchObject({ rasaeroHardware: 'railguide', position: proxy.position });

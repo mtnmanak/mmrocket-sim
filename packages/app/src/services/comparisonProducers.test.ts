@@ -1250,7 +1250,20 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W2F r2 adds Save limit notices and formats the retained/default plate
     // angle. The lane tests cover the outline/simulation limits and the
     // plate range and positive step parser predicates. No tolerance changed.
-    'services/orkFile.ts': 555,
+    // MMH round 3 adds fingerprint-only XML for stored flight settings. The
+    // fingerprint suite compares values across configurations and the four
+    // fixture saves pin normal .ork bytes. No comparison threshold changes.
+    // Round 4 resolves those settings in fingerprint-only blocks and simplifies
+    // the Save's provenance checks. The same fixtures pin the ordinary writer.
+    // MMH r5 centralizes the angle elements and preserves exact stored angle
+    // values. The census drops repeated XML template syntax. The rail-angle
+    // and Show-off round trips cover values between four-decimal degree steps.
+    // Round 7b adds two fingerprint-only XML tags for the resolved curve and
+    // EX nozzle source. The census matches markup, with no new notice or threshold.
+    'services/orkFile.ts': 537,
+    // The canonicalizer has two markup literals (closing the XML declaration
+    // and emitting a start tag). Motor inputs now serialize in orkFile above.
+    'services/designFingerprint.ts': 2,
     // S1d-b6 compares the restored step with the Launch panel minimum.
     'services/session.ts': 15,
     'services/importFinOutline.ts': 2,

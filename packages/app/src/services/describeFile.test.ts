@@ -1,30 +1,55 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { act, createElement, useMemo } from 'react';
+import { createRoot } from 'react-dom/client';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import type { ComponentNode } from '@online-openrocket/engine';
+import { OrkRocket, type ComponentNode } from '@online-openrocket/engine';
+import { flightDesignFingerprint } from './designFingerprint.js';
+import { prepareOrkExport } from './exportAssembly.js';
+import { applyConfigSwitchPlan, planConfigSwitch } from './importApply.js';
+import { createLoadedConfig, duplicateActiveConfig } from './configSync.js';
+import { loadCatalogueMotor, matchImportedMotor } from './motorMatch.js';
+import { addExMotors, exToMotorSpec, flightIdentity, loadExMotors, parseEng, parseRse } from './exMotors.js';
+import { applyStageNozzles, defaultTree, makeNode } from '../tree/treeModel.js';
+import { runBatchSweep } from './batchSweep.js';
+import { useNozzleFollow } from '../hooks/useNozzleFollow.js';
+import { DEFAULT_CONDITIONS } from './launchConditions.js';
+import type { DesignSnapshot } from './dirtyState.js';
+import type { FlightTree, MountMotor, SavedConfig } from '../model/design.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
 import { designCdOf } from './designCd.js';
 import { designBuildInputOf, deriveLaunchInputs } from './designDerivation.js';
 import { DESCRIBE_BASIS, describeFile, MAX_STAGE_PARTITIONS, motorFreeOrk, stagePartitionReconstructs, motorFreeProjection, type DescribeFileResult } from './describeFile.js';
 import { resolveFlightState } from './flightState.js';
+import { applyStageMass } from './stageMassOverrides.js';
+import { mountedDelaySelection } from './autoDelaySolver.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { decodeShareFragment, encodeShareFragment, MAX_FRAGMENT_CHARS, MAX_INFLATED_BYTES, SHARE_TOO_LARGE_ERROR_NAME } from './shareLink.js';
 import { shownCp } from './simReport.js';
-import { APP_DEFAULT_AERO, resetKernelForTests, SimulateDesignError, withKernel } from './simulateDesign.js';
+import { APP_DEFAULT_AERO, KernelUnavailableError, resetKernelForTests, inspectDesignIdentity, simulateDesign, SimulateDesignError, withKernel } from './simulateDesign.js';
+import { loadNozzleDb, nozzleForMountedEx, publishedExitSync, resetNozzleDbCache } from './nozzleDb.js';
+import { nozzleData } from './nozzleData.js';
+import { stageMotors } from './nozzleFollow.js';
+import { withAuto, withDelay } from './mountDelayEdits.js';
+import { loadSession } from './session.js';
+import { designStateFromSession } from './sessionRestore.js';
 import { openHeadlessDesign, planHeadlessImport, simulateFile } from './simulateFile.js';
 import { engineTree, launchMountOf, motorMounts, stages } from '../tree/treeModel.js';
 import { drawnRadius } from '../tree/schematicLayout.js';
 import { resolveTransitionRadii } from '../tree/transitionRadii.js';
 import { DELAY_HINT_GRAMMAR, motorLinkParams } from './motorLink.js';
-import { MOTOR_DB } from './motorDb.js';
+import { findDbMotor, getCatalogueOverlay, MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './motorDb.js';
 import { bundleHasCurve, defaultDelay } from './thrustcurve.js';
 import * as thrustcurve from './thrustcurve.js';
 import * as delayPolicy from './motorDelayPolicy.js';
 import * as fileServices from './simulateFile.js';
 import * as shareLinks from './shareLink.js';
-import { importRkt } from './rocksimFile.js';
+import { exportRkt, importRkt } from './rocksimFile.js';
+import { currentXmlParser, setXmlParser } from './xmlParse.js';
+import { jsXmlParser } from './xmlParseJs.js';
 
 /**
  * THE /describe v1 SERVICE (describeFile.ts), on the committed fixtures only.
@@ -57,6 +82,51 @@ const close = (actual: number | null, expected: number) => {
 const opened = async (data: Uint8Array, name: string) =>
   (await planHeadlessImport(await openHeadlessDesign(data, name, { network: 'forbid' }), { network: 'forbid' })).snapshot;
 const FORMATS = [['reference.ork', 'ork'], ['rocksimTestRocket1.rkt', 'rkt'], ['Show-off.CDX1', 'cdx1']] as const;
+
+async function fingerprintOf(...args: Parameters<typeof flightDesignFingerprint>): Promise<string> {
+  const result = await flightDesignFingerprint(...args);
+  expect(result).toMatch(/^fp1:[a-f0-9]{64}$/);
+  return result!;
+}
+
+function twoMountDesign() {
+  const tree = defaultTree();
+  const first = motorMounts(tree)[0]!;
+  const body = tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+  const second = { ...first, id: 'second-mount', radialPosition: 0.005 };
+  body.children!.push(second);
+  return { tree, first: first.id!, second: second.id };
+}
+
+const savedOrk = (snapshot: DesignSnapshot) => {
+  const { design } = prepareOrkExport({ snapshot, assigned: Object.entries(snapshot.mountMotors),
+    unmatchedRefs: snapshot.unmatchedRefs ?? {}, exLibrary: () => [], flown: {}, flightData: {} });
+  return ork(exportOrk(design));
+};
+
+async function sweepUnderNone(snapshot: DesignSnapshot, motor: MountMotor, allMounts = false) {
+  const none = { ...snapshot, activeConfigId: null, mountMotors: {}, unmatchedRefs: {}, detachedOverrides: {} };
+  const { tree } = resolveFlightState(none.tree, none.savedConfigs, none.activeConfigId, none.detachedOverrides, none.mountMotors);
+  const mounts = motorMounts(tree).map(mount => ({ id: mount.id!, label: mount.name ?? 'Mount',
+    diameterMm: 18, motorCount: 1, maxMotorLengthM: null }));
+  const handle = OrkRocket.buildTree(engineTree(tree));
+  const info = handle.staticInfo();
+  handle.release();
+  const entry = findDbMotor('C6', 18, MOTOR_DB, 'Estes')!;
+  const targets = allMounts ? mounts : mounts.slice(0, 1);
+  const result = await runBatchSweep({ tree, info, mounts, target: targets[0]!, targetMountIds: targets.map(mount => mount.id),
+    splits: [], candidates: [{ ...entry, batchDelay: 5 }], assignedMountMotors: none.mountMotors,
+    assignedMotors: {}, assignedMotorIds: {}, assignedIgnitions: {}, model: 'eb', autoDelay: false,
+    launch: none.launch, rocketName: tree.name! },
+  { signal: new AbortController().signal, designFingerprint: fingerprintOf(none) },
+  { fetchSpec: async () => motor.spec, nozzleFor: async () => null, yieldToUi: () => Promise.resolve() });
+  expect(result.rows).toHaveLength(1);
+  expect(result.rows[0]?.error).toBeUndefined();
+  const run = result.rows[0]!.run!;
+  expect(run.batchMounts?.map(mount => mount.role)).toEqual(mounts.map(mount => targets.includes(mount) ? 'candidate' : 'empty'));
+  expect(run.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
+  return run;
+}
 
 function expectStageReconstruction(out: DescribeFileResult) {
   let mass = 0;
@@ -107,6 +177,7 @@ describe('describeFile: dry statics on the shipped data, no flight', () => {
       .replace(/<EjectionDelay>[^<]*<\/EjectionDelay>/g, '<EjectionDelay>-1</EjectionDelay>');
     const data = strToU8(xml);
     const current = await describeFile(data, 'every-delay.rkt');
+    expect(current.designFingerprint).toBe(await fingerprintOf(await opened(data, 'every-delay.rkt')));
     if (staged) {
       const app = importRkt(xml);
       expect(app.configs?.flatMap(c => Object.values(c.ignitions ?? {}))).not.toContainEqual({ event: 'ejectioncharge', delay: 0 });
@@ -123,7 +194,7 @@ describe('describeFile: dry statics on the shipped data, no flight', () => {
       expect(oldLink.configs?.flatMap(c => Object.values(c.ignitions ?? {}))).toContainEqual({ event: 'ejectioncharge', delay: 0 });
     }
     // /describe keeps v0.232's default (10 s) and must not claim the app uses 7 s (v0.233 claim check).
-    expect(current).toEqual(previous);
+    expect({ ...current, designFingerprint: null }).toEqual({ ...previous, designFingerprint: null });
     expect(current.notes.import.text).not.toContain('uses 7 s');
   });
   it('S8-b1 reports no dry CG or stability for a zero-mass design', async () => {
@@ -1003,6 +1074,976 @@ describe('describeFile: the motor-independent fragment', () => {
     expect(motorFreeOrk(motorFreeProjection(b))).toBe(motorFreeOrk(motorFreeProjection(a)));
   }, 60_000);
 
+  it('fingerprints the motor fields the writer emits with or without the C6 catalogue row', async () => {
+    const data = bytes('reference.ork');
+    const parsed = await openHeadlessDesign(data, 'reference.ork');
+    const loaded = (await planHeadlessImport(parsed)).snapshot;
+    const unresolved = (await planHeadlessImport(parsed, {
+      match: ref => matchImportedMotor(ref, { catalogue: [], exMotors: [] }),
+    })).snapshot;
+    expect(Object.values(loaded.mountMotors).map(m => m.spec.designation)).toEqual(['C6']);
+    expect(Object.values(unresolved.unmatchedRefs ?? {}).map(m => m.designation)).toEqual(['C6']);
+    expect(strFromU8(unzipSync(savedOrk(loaded))['rocket.ork']!)).toContain('<manufacturer>Estes</manufacturer>');
+    expect(await fingerprintOf(unresolved)).not.toBe(await fingerprintOf(loaded));
+  });
+
+  it('keeps the default design fingerprint when .ork wraps its working loadout', async () => {
+    const tree = defaultTree();
+    const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const source = { tree, mountMotors: { [motorMounts(tree)[0]!.id!]: motor }, launch: DEFAULT_CONDITIONS,
+      savedConfigs: [], activeConfigId: null, measured: { massKg: null, cgM: null } } satisfies DesignSnapshot;
+    const after = await opened(savedOrk(source), 'default.ork');
+    expect(after.savedConfigs).toHaveLength(1);
+    expect(await fingerprintOf(after)).toBe(await fingerprintOf(source));
+  });
+
+  it('keeps the EX fingerprint across import times and .ork save', async () => {
+    const tree = defaultTree();
+    const exBytes = strFromU8(bytes('synthetic-ex-labs.rse'));
+    const time = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    const first = parseRse(exBytes)[0]!;
+    time.mockReturnValue(2000);
+    const second = parseRse(exBytes)[0]!;
+    expect(second.addedAt).not.toBe(first.addedAt);
+    const design = (ex: typeof first): DesignSnapshot => ({ tree, launch: DEFAULT_CONDITIONS,
+      mountMotors: { [motorMounts(tree)[0]!.id!]: { label: 'EX', spec: exToMotorSpec(ex, 5),
+        meta: { label: 'EX', manufacturer: 'EX', motorId: ex.motorId, exMotorId: ex.motorId },
+        ignition: { event: 'automatic', delay: 0 } } },
+      savedConfigs: [], activeConfigId: null, measured: { massKg: null, cgM: null } });
+    const before = await fingerprintOf(design(first));
+    expect(before).toMatch(/^fp1:/);
+    const reopenedEx = design({ ...second, motorId: 'ex:fresh' });
+    expect(await fingerprintOf(reopenedEx)).toBe(before);
+    const [legacy] = Object.values(reopenedEx.mountMotors);
+    legacy!.meta = { ...legacy!.meta, orkMotorId: 'ex:fresh', orkType: 'reload' };
+    expect(await fingerprintOf(reopenedEx)).toBe(before);
+    legacy!.meta = { label: 'EX', motorId: 'ex:fresh' };
+    expect(await fingerprintOf(reopenedEx)).toBe(before);
+    expect(await fingerprintOf(design({ ...second, exitDiameterM: 0.02 }))).not.toBe(before);
+    time.mockRestore();
+    const reopened = await opened(savedOrk(design(first)), 'experimental.ork');
+    expect(await fingerprintOf(reopened)).toBe(before);
+  });
+
+  it('keeps the EX fingerprint across motor assignment orders and save/reopen', async () => {
+    const { tree, first, second } = twoMountDesign();
+    const curves = parseRse(strFromU8(bytes('synthetic-ex-labs.rse')));
+    expect(curves).toHaveLength(2);
+    const records = curves.map(ex => ({ label: ex.designation, spec: exToMotorSpec(ex, 5),
+      meta: { label: ex.designation, manufacturer: 'EX', exMotorId: ex.motorId },
+      ignition: { event: 'automatic' as const, delay: 0 } }));
+    const source = { tree, mountMotors: { [first]: records[0]!, [second]: records[1]! },
+      savedConfigs: [], activeConfigId: null, launch: DEFAULT_CONDITIONS,
+      measured: { massKg: null, cgM: null } } satisfies DesignSnapshot;
+    const before = await fingerprintOf(source);
+    const reverse = { ...source, mountMotors: { [second]: records[1]!, [first]: records[0]! } };
+    expect(await fingerprintOf(reverse)).toBe(before);
+    for (const state of [source, reverse]) {
+      expect(await fingerprintOf(await opened(savedOrk(state), 'ex-pair.ork'))).toBe(before);
+    }
+  });
+
+  it('distinguishes the EX nozzle source when the resolved flight curve is identical to a catalogue curve', async () => {
+    const tree = defaultTree();
+    const mount = motorMounts(tree)[0]!.id!;
+    const picked = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const catalogue = { ...picked, meta: { ...picked.meta, type: undefined } };
+    const definition = { ...parseRse(strFromU8(bytes('synthetic-ex-labs.rse')))[0]!, designation: picked.spec.designation,
+      realManufacturer: 'Estes', exitDiameterM: undefined, flightSnapshot: picked.spec };
+    const ex = { ...catalogue, spec: exToMotorSpec(definition, 5),
+      meta: { ...catalogue.meta, manufacturer: 'EX', motorId: undefined, exMotorId: definition.motorId } };
+    expect(flightIdentity(ex.spec)).toBe(flightIdentity(catalogue.spec));
+    const state = { tree, activeConfigId: null, savedConfigs: [], measured: { massKg: null, cgM: null } };
+    expect(await fingerprintOf({ ...state, mountMotors: { [mount]: ex } })).not.toBe(
+      await fingerprintOf({ ...state, mountMotors: { [mount]: catalogue } }));
+  });
+
+  it('tracks the live EX nozzle after a same-id motor reimport', async () => {
+    const text = strFromU8(bytes('synthetic-ex-labs.rse'));
+    const source = (exit: number) => parseRse(text.replace('dia="75"', `dia="75" exitDia="${exit}"`))[0]!;
+    const original = source(15);
+    const updated = source(20);
+    expect(updated.motorId).toBe(original.motorId);
+    const tree = defaultTree();
+    const motor = { label: original.designation, spec: exToMotorSpec(original, 5),
+      meta: { label: original.designation, manufacturer: 'EX', exMotorId: original.motorId },
+      ignition: { event: 'automatic' as const, delay: 0 } };
+    const design = { tree, savedConfigs: [], activeConfigId: null, mountMotors: { [motorMounts(tree)[0]!.id!]: motor },
+      measured: { massKg: null, cgM: null } };
+    addExMotors([original]);
+    expect(nozzleForMountedEx(original.motorId, [motor])?.exitDiameterM).toBe(0.015);
+    const before = await fingerprintOf(design, loadExMotors());
+    addExMotors([updated]);
+    expect(nozzleForMountedEx(original.motorId, [motor])?.exitDiameterM).toBe(0.020);
+    expect(await fingerprintOf(design, loadExMotors())).not.toBe(before);
+    expect(await fingerprintOf(design)).toBe(before);
+  });
+
+  it('distinguishes an exactly matching unresolved reference from the loaded motor', async () => {
+    const { tree, first, second } = twoMountDesign();
+    const id = 'c6-pair';
+    const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const common = { tree, activeConfigId: id, launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null } };
+    const config = { id, name: null, isDefault: true, ignitions: { [second]: { event: 'automatic' as const, delay: 0 } } };
+    const loadedMotors = { [first]: motor, [second]: motor };
+    const loaded = { ...common, mountMotors: loadedMotors, savedConfigs: [{ ...config, motors: loadedMotors }] };
+    const ref = { designation: motor.spec.designation, manufacturer: 'Estes', motorType: 'single',
+      diameter: motor.spec.diameter, length: motor.spec.length, delay: motor.spec.ejectionDelay };
+    const partial = { ...loaded, mountMotors: { [first]: motor }, unmatchedRefs: { [second]: ref } };
+    const ordinaryMotors = (snapshot: DesignSnapshot) => strFromU8(unzipSync(savedOrk(snapshot))['rocket.ork']!)
+      .match(/<motor configid=[\s\S]*?<\/motor>/g);
+    expect(ordinaryMotors(loaded)).toHaveLength(2);
+    expect(ordinaryMotors(partial)).toEqual(ordinaryMotors(loaded));
+    expect(await fingerprintOf(partial)).not.toBe(await fingerprintOf(loaded));
+  });
+
+  it('leaves an editor-library-only EX reference unresolved on offline headless routes', async () => {
+    const ex = parseEng('Z99999 18 70 5 0.01 0.025 EditorLaboratory\n0 0\n0.1 10\n0.8 6\n1 0\n')[0]!;
+    addExMotors([ex]);
+    const file = 'unembedded.ork';
+    const data = ork(referenceXml().replace(/(<motor configid="[^"]+">)[\s\S]*?<\/motor>/,
+      '$1<manufacturer>EditorLaboratory</manufacturer><designation>Z99999</designation>'
+      + '<diameter>0.018</diameter><length>0.07</length><delay>5</delay></motor>'));
+    const parsed = await openHeadlessDesign(data, file, { network: 'forbid' });
+    const editor = (await planHeadlessImport(parsed, { match: ref => matchImportedMotor(ref, {
+      catalogue: MOTOR_DB, exMotors: loadExMotors(),
+    }) })).snapshot;
+    expect(Object.values(editor.mountMotors)[0]?.meta.exMotorId).toBe(ex.motorId);
+    const { run } = await simulateDesign(editor, { yieldToUi: () => Promise.resolve(), publishedExit: () => null });
+    expect(run.mountPath).toBe('mp1:stage[0]/bodytube[0]/innertube[0]');
+    const headless = await opened(data, file);
+    expect(Object.keys(headless.mountMotors)).toHaveLength(0);
+    expect(Object.values(headless.unmatchedRefs ?? {})[0]).toMatchObject({
+      designation: ex.designation, manufacturer: ex.realManufacturer,
+    });
+    const described = await describeFile(data, file);
+    expect(described.mountPath).toBeNull();
+    expect(described.designFingerprint).toBe(await fingerprintOf(headless));
+    expect(described.designFingerprint).not.toBe(await fingerprintOf(editor, loadExMotors()));
+    await expect(simulateFile(data, file, { network: 'forbid' })).rejects.toMatchObject({ kind: 'no-motor' });
+  });
+
+  it('changes fp1 with live EX exit or maker text even when a typed exit leaves the flight identical', async () => {
+    const picked = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const source = { ...parseRse(strFromU8(bytes('synthetic-ex-labs.rse')))[0]!,
+      designation: picked.spec.designation, flightSnapshot: picked.spec, diameter: picked.spec.diameter * 1000,
+      length: picked.spec.length * 1000, exitDiameterM: 0.005, realManufacturer: 'Home Laboratory' };
+    const snapshot = await opened(bytes('reference.ork'), 'reference.ork');
+    const stage = snapshot.tree.components[0]!.id!;
+    const mount = motorMounts(snapshot.tree)[0]!.id!;
+    const fly = async (definition: typeof source, library: typeof source) => {
+      const state = { ...snapshot, tree: applyStageNozzles(snapshot.tree, { [stage]: 0.012 }),
+        mountMotors: { [mount]: { ...picked, spec: exToMotorSpec(definition, 5),
+          meta: { label: 'EX', manufacturer: 'EX', exMotorId: definition.motorId } } } };
+      return {
+        fingerprint: await fingerprintOf(state, [library]),
+        flight: (await simulateDesign(state, { aero: { aeroMode: 'hybrid', effectiveKbf: true, autoSupersonic: false },
+          publishedExit: id => id === library.motorId ? library.exitDiameterM : null,
+          yieldToUi: () => Promise.resolve() })).result,
+      };
+    };
+    const before = await fly(source, source);
+    const otherExit = await fly(source, { ...source, exitDiameterM: 0.006 });
+    const otherMaker = { ...source, realManufacturer: 'EX' };
+    const maker = await fly(otherMaker, otherMaker);
+    expect(before.flight.summary.maxAltitude).toBeGreaterThan(250);
+    for (const changed of [otherExit, maker]) {
+      expect(changed.fingerprint).not.toBe(before.fingerprint);
+      expect(changed.flight).toEqual(before.flight);
+    }
+  });
+
+  it('uses the first design mount when equally ranked launched motors were assigned in reverse', async () => {
+    const { tree, first, second } = twoMountDesign();
+    const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const source = { tree, mountMotors: { [second]: motor, [first]: motor }, savedConfigs: [],
+      activeConfigId: null, launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null } };
+    const described = await describeFile(savedOrk(source), 'pair.ork');
+    const flight = await simulateDesign(source);
+    expect(described.launchMount).toBe('m1');
+    expect(flight.run.mountPath).toBe(described.mounts[0]!.mountPath);
+    expect(flight.run.mountPath).not.toBe(described.mounts[1]!.mountPath);
+  });
+
+  it('matches the flown scalar mount path when only the second of two mounts is loaded', async () => {
+    const { tree, second } = twoMountDesign();
+    const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const data = savedOrk({ tree, mountMotors: { [second]: motor }, savedConfigs: [],
+      activeConfigId: null, launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null } });
+    const described = await describeFile(data, 'second.ork');
+    const flight = await simulateFile(data, 'second.ork');
+    expect(described.launchMount).toBe('m1');
+    expect(described.mountPath).toBe(described.mounts[1]!.mountPath);
+    expect(flight.run.mountPath).toBe(described.mountPath);
+  });
+
+  it('preserves a rail button angle whose exact radians cannot round trip through degrees', () => {
+    const angle = 0.0011111111021111103;
+    const tree = defaultTree();
+    const body = tree.components[0]!.children!.find(node => node.type === 'bodytube')!;
+    body.children!.push({ ...makeNode('railbutton'), angleOffset: angle });
+    const xml = exportOrk({ name: 'Guide', tree });
+    expect(xml).toContain('mmr-radians="' + angle.toString() + '"');
+    const savedBody = importOrk(xml).tree.components[0]!.children!.find(node => node.type === 'bodytube')!;
+    expect(savedBody.children!.find(node => node.type === 'railbutton')?.angleOffset).toBe(angle);
+  });
+
+  it('changes the fingerprint when the first RockSim body tube moves to absolute 150 mm', async () => {
+    const file = 'rocksimTestRocket1.rkt';
+    const stock = bytes(file);
+    const xml = strFromU8(stock);
+    const movedXml = xml.replace(/<BodyTube>[\s\S]*?<\/BodyTube>/, body => body
+      .replace(/<LocationMode>[^<]+/, '<LocationMode>1')
+      .replace(/<Xb>[^<]+/, '<Xb>150'));
+    expect(movedXml).not.toBe(xml);
+    const before = await describeFile(stock, file);
+    const after = await describeFile(strToU8(movedXml), file);
+    expect(before.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
+    expect(after.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
+    expect(after.designFingerprint).not.toBe(before.designFingerprint);
+  });
+
+  it('treats an imported Estes Industries alias like the same Estes catalogue pick', async () => {
+    const xml = referenceXml().replace(/<manufacturer>[^<]+<\/manufacturer>/, '<manufacturer>Estes Industries</manufacturer>')
+      .replace(/<digest>[^<]+<\/digest>/, '');
+    const aliased = await opened(ork(xml), 'alias.ork');
+    const [id, imported] = Object.entries(aliased.mountMotors)[0]!;
+    expect(imported.meta.orkManufacturer).toBe('Estes Industries');
+    const picked = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    expect(picked.meta.motorId).toBe(imported.meta.motorId);
+    expect(await fingerprintOf(aliased)).toBe(await fingerprintOf({ ...aliased, mountMotors: { [id]: picked } }));
+  });
+
+  it('keeps the resolved reference.ork curve across describe, restore, delay edits and warm-cache open, and hashes config copies', async () => {
+    const picked = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const read = thrustcurve.motorCurveFiles(picked.spec)!;
+    const digests = read.files.flatMap(thrustcurve.fileDigests);
+    const defaultDigest = digests.find(d => thrustcurve.pickDigestFile(read.files, d) === read.usual)!;
+    const alternateDigest = digests.find(d => {
+      const file = thrustcurve.pickDigestFile(read.files, d);
+      return file !== null && file !== read.usual;
+    })!;
+    expect(defaultDigest).toBeTruthy();
+    expect(alternateDigest).toBeTruthy();
+    const xml = referenceXml().replace(/<digest>[^<]+<\/digest>/, '');
+    const file = 'reference.ork';
+    const withDigest = (digest: string) => ork(xml.replace('</motor>', `<digest>${digest}</digest></motor>`));
+    const data = withDigest(defaultDigest);
+    const plain = await opened(ork(xml), file);
+    const same = await opened(data, file);
+    const different = await opened(withDigest(alternateDigest), file);
+    const motorOf = (state: typeof plain) => Object.values(state.mountMotors)[0]!;
+    expect(motorOf(same).meta.orkDigest).toBe(defaultDigest);
+    expect(motorOf(different).meta.orkDigest).toBe(alternateDigest);
+    expect(motorOf(same).spec).toEqual(motorOf(plain).spec);
+    expect(motorOf(different).spec.thrusts).not.toEqual(motorOf(plain).spec.thrusts);
+    const original = await fingerprintOf(same);
+    expect((await describeFile(data, file)).designFingerprint).toBe(original);
+
+    const sessionKey = 'online-openrocket.session.v1';
+    localStorage.setItem(sessionKey, JSON.stringify({ ...same, savedAt: Date.now(), configLayers: 1,
+      nozzleModeVersion: 1, emptyConfigVersion: 1, fileMotorProvenanceVersion: 1, timeStepMigrationVersion: 1 }));
+    try {
+      const session = loadSession();
+      expect(session).not.toBeNull();
+      const restored = designStateFromSession(session, { legacyMaxMotorLengthM: null }).state;
+      expect(motorOf(restored).spec).toEqual(motorOf(same).spec);
+      expect(await fingerprintOf(restored), 'after a session JSON round trip').toBe(original);
+    } finally {
+      localStorage.removeItem(sessionKey);
+    }
+
+    expect(await fingerprintOf(plain)).toBe(original);
+    expect(await fingerprintOf(different)).not.toBe(original);
+    const [id, motor] = Object.entries(same.mountMotors)[0]!;
+    const with3 = withDelay(motor, 3);
+    expect(with3.spec.ejectionDelay).toBe(3);
+    const edit = (delayMotor: typeof motor) => ({ ...same, mountMotors: { [id]: delayMotor } });
+    expect(await fingerprintOf(edit(with3))).not.toBe(original);
+    expect(await fingerprintOf(edit(withDelay(with3, 5)))).toBe(original);
+
+    for (const copyConfig of [createLoadedConfig, duplicateActiveConfig]) {
+      const copy = copyConfig({ ...same, unmatchedRefs: same.unmatchedRefs ?? {} })!;
+      expect(copy.savedConfigs).toHaveLength(same.savedConfigs.length + 1);
+      const cloned = copy.savedConfigs.find(c => c.id === copy.activeConfigId)!.motors;
+      expect(cloned[id]!.spec).not.toBe(motor.spec);
+      expect(cloned[id]!.spec).toEqual(motor.spec);
+      expect(await fingerprintOf({ ...same, ...copy, mountMotors: cloned })).not.toBe(original);
+    }
+
+    const { design } = prepareOrkExport({ snapshot: same, assigned: Object.entries(same.mountMotors),
+      unmatchedRefs: same.unmatchedRefs ?? {}, exLibrary: () => [], flown: {}, flightData: {} });
+    expect(exportOrk(design)).toContain(`<digest>${defaultDigest}</digest>`);
+
+    // Prime the verified cache with the same source samples and header masses.
+    // An editor open consults this cache when the shipped chunk cannot load.
+    const cacheKey = `tc:samples:v7:${read.motorId}`;
+    localStorage.setItem(cacheKey, JSON.stringify({ curveEvidence: 2, t: Date.now(),
+      samples: read.usual.samples, masses: thrustcurve.headerMasses(read.usual), digests: [defaultDigest] }));
+    vi.resetModules();
+    vi.doMock('../data/motorCurves.json', () => { throw new Error('Bundled curve load failed'); });
+    try {
+      const cacheReader = await import('./thrustcurve.js');
+      const parsed = await openHeadlessDesign(data, file);
+      const warm = (await planHeadlessImport(parsed, { match: ref => matchImportedMotor(ref, {
+        catalogue: MOTOR_DB, exMotors: [], fetchSpec: (row, delay, digest) => cacheReader.fetchMotorSpec(row, delay, undefined, { digest }),
+      }) })).snapshot;
+      expect(cacheReader.motorCurveFiles(motorOf(warm).spec)).toMatchObject({ origin: 'cache', digest: { named: 'flown' } });
+      expect(motorOf(warm).spec).toEqual(motor.spec);
+      expect(await fingerprintOf(warm)).toBe(original);
+    } finally {
+      vi.doUnmock('../data/motorCurves.json');
+      vi.resetModules();
+      localStorage.removeItem(cacheKey);
+    }
+  });
+
+  it('gives the two bundled AeroTech J1799N files with equal flight specs one fingerprint', async () => {
+    const row = findDbMotor('J1799N', 54, MOTOR_DB, 'AeroTech')!;
+    const spec = await thrustcurve.fetchMotorSpec(row, Infinity, undefined, { bundleOnly: true });
+    const read = thrustcurve.motorCurveFiles(spec)!;
+    const equivalents = [];
+    for (const digest of read.files.flatMap(thrustcurve.fileDigests)) {
+      if (thrustcurve.pickDigestFile(read.files, digest, row) === read.usual) continue;
+      const other = await thrustcurve.fetchMotorSpec(row, Infinity, undefined, { bundleOnly: true, digest });
+      if (JSON.stringify(other) === JSON.stringify(spec)) equivalents.push(digest);
+    }
+    expect(equivalents.length).toBeGreaterThan(0);
+    const xml = referenceXml().replace(/<motor configid="[^"]+">[\s\S]*?<\/motor>/, motor => motor
+      .replace(/<manufacturer>[^<]+/, '<manufacturer>AeroTech').replace(/<designation>[^<]+/, '<designation>J1799N')
+      .replace(/<diameter>[^<]+/, '<diameter>0.054').replace(/<length>[^<]+/, '<length>0.33')
+      .replace(/<delay>[^<]+/, '<delay>none').replace(/<digest>[^<]+<\/digest>/, ''));
+    const plain = await opened(ork(xml), 'j1799n.ork');
+    const picked = await opened(ork(xml.replace('</motor>', `<digest>${equivalents[0]!}</digest></motor>`)), 'j1799n.ork');
+    const [a] = Object.values(plain.mountMotors);
+    const [b] = Object.values(picked.mountMotors);
+    expect(a?.spec.designation).toBe('J1799N');
+    expect(b?.meta.orkDigest).toBe(equivalents[0]);
+    expect(b?.spec).toEqual(a?.spec);
+    expect(await fingerprintOf(picked)).toBe(await fingerprintOf(plain));
+  });
+
+  it('keeps effective ignition when an unresolved motor saves its ignition as a mount default', async () => {
+    const { tree, first, second } = twoMountDesign();
+    tree.components.push(defaultTree().components[0]!);
+    const ref = { designation: 'Unknown C6', manufacturer: 'Unknown', diameter: 0, length: 0, delay: 5,
+      ignitionEvent: 'burnout' as const, ignitionDelay: 1.5 };
+    const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const source = { tree, unmatchedRefs: { [first]: ref }, mountMotors: { [second]: motor }, savedConfigs: [],
+      activeConfigId: null, launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null } };
+    expect((tree as FlightTree).ignitionDefaults).toBeUndefined();
+    const reopened = await opened(savedOrk(source), 'unresolved.ork');
+    const mount = motorMounts(reopened.tree)[0]!.id!;
+    expect(reopened.unmatchedRefs?.[mount]?.designation).toBe(ref.designation);
+    expect((reopened.tree as FlightTree).ignitionDefaults?.[mount]).toEqual({ event: 'burnout', delay: 1.5 });
+    expect(await fingerprintOf(reopened)).toBe(await fingerprintOf(source));
+  });
+
+  it('keeps the fingerprint when a new staged design saves its non-automatic ignition as a mount default', async () => {
+    const tree = defaultTree();
+    tree.components.push(defaultTree().components[0]!);
+    const [sustainer, booster] = motorMounts(tree);
+    const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const ignition = { event: 'burnout' as const, delay: 0.8 };
+    const source = { tree, mountMotors: { [sustainer!.id!]: { ...motor, ignition }, [booster!.id!]: motor },
+      savedConfigs: [], activeConfigId: null, launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null } };
+    const after = await opened(savedOrk(source), 'staged.ork');
+    expect((after.tree as FlightTree).ignitionDefaults?.[motorMounts(after.tree)[0]!.id!]).toEqual(ignition);
+    expect(await fingerprintOf(after)).toBe(await fingerprintOf(source));
+  });
+
+  it('drops a preserved simulation extension before hashing its opaque XML', async () => {
+    const ordinary = savedOrk(await opened(bytes('reference.ork'), 'reference.ork'));
+    const xml = strFromU8(unzipSync(ordinary)['rocket.ork']!);
+    const opaque = "<extension extensionid='custom' xmlns:cfg='urn:example'><cfg:entry><!-- stay --><![CDATA[<data/>]]></cfg:entry></extension>";
+    const parser = currentXmlParser();
+    // The browser test DOM rejects CDATA. Use the app's independent XML parser here.
+    setXmlParser(jsXmlParser);
+    try {
+      const source = await opened(ork(xml.replace('</simulation>', opaque + '</simulation>')), 'extension.ork');
+      expect(strFromU8(unzipSync(savedOrk(source))['rocket.ork']!)).toContain(opaque);
+      expect(await fingerprintOf(source)).toBe(await fingerprintOf(await opened(ork(xml), 'plain.ork')));
+      expect(await fingerprintOf({ ...source, launch: undefined })).toBe(await fingerprintOf(source));
+    } finally { setXmlParser(parser); }
+  });
+
+  it('releases the legacy weighing handle and honours the kernel dead-holder timeout', async () => {
+    const data = ork(referenceXml().replace('</rocket>', '<measuredpadmass>0.073</measuredpadmass></rocket>'));
+    const design = await opened(data, 'legacy.ork');
+    const release = vi.spyOn(OrkRocket.prototype, 'release');
+    await inspectDesignIdentity(design, {});
+    expect(release).toHaveBeenCalledTimes(2);
+    let finish = () => {};
+    const holder = withKernel(() => new Promise<void>(resolve => { finish = resolve; }));
+    try {
+      await expect(inspectDesignIdentity(design, { kernelDeadHolderMs: 10 }))
+        .rejects.toBeInstanceOf(KernelUnavailableError);
+    } finally {
+      finish();
+      await holder;
+    }
+  }, 5000);
+
+  it('propagates an abort when /describe is awaiting the legacy fingerprint', async () => {
+    const ctrl = new AbortController();
+    const abort = new Error('caller cancelled');
+    vi.spyOn(crypto.subtle, 'digest').mockImplementation(async () => {
+      ctrl.abort(abort);
+      return new Uint8Array(32).buffer;
+    });
+    const data = ork(referenceXml().replace('</rocket>', '<measuredpadmass>0.073</measuredpadmass></rocket>'));
+    await expect(describeFile(data, 'legacy.ork', { signal: ctrl.signal })).rejects.toBe(abort);
+  });
+
+  it('skips the digest for a host that discards the fingerprint', async () => {
+    const digest = vi.spyOn(crypto.subtle, 'digest');
+    const out = await simulateFile(bytes('reference.ork'), 'reference.ork', {
+      computeDesignFingerprint: false, reportSeries: 'summary', network: 'forbid',
+    });
+    expect(out.run.maxAltitude).toBeGreaterThan(0);
+    expect(out.run.designFingerprint).toBeUndefined();
+    expect(digest).not.toHaveBeenCalled();
+  });
+
+  it('returns the completed file flight when its digest rejects after the kernel unlocks', async () => {
+    const unlocked = vi.fn(() => 'available');
+    const digest = vi.spyOn(crypto.subtle, 'digest').mockImplementation(async () => {
+      await withKernel(unlocked, undefined, { deadHolderMs: 100 });
+      throw new Error('digest failed');
+    });
+    const out = await simulateFile(bytes('reference.ork'), 'reference.ork', { reportSeries: 'summary' });
+    expect(digest).toHaveBeenCalledOnce();
+    expect(unlocked).toHaveBeenCalledOnce();
+    expect(out.run).not.toHaveProperty('designFingerprint');
+    expect(out.run.maxAltitude).toBeGreaterThan(0);
+  });
+
+  it('changes the fingerprint when an ordinary .ork motor delay changes from 5 to 3 seconds', async () => {
+    const source = await opened(bytes('reference.ork'), 'reference.ork');
+    const xml = strFromU8(unzipSync(savedOrk(source))['rocket.ork']!);
+    const changed = xml.replace('<delay>5</delay>', '<delay>3</delay>');
+    expect(changed).not.toBe(xml);
+    const before = await describeFile(ork(xml), 'delay-five.ork');
+    const after = await describeFile(ork(changed), 'delay-three.ork');
+    expect(before.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
+    expect(after.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
+    expect(after.designFingerprint).not.toBe(before.designFingerprint);
+  });
+
+  it('hashes different C6 Auto starting delays even when the single-stage flight is the same', async () => {
+    const snapshot = await opened(bytes('reference.ork'), 'reference.ork');
+    expect(stages(snapshot.tree)).toHaveLength(1);
+    const [mount, motor] = Object.entries(snapshot.mountMotors)[0]!;
+    const auto = (delay: number) => ({ ...snapshot, mountMotors: { [mount]: withAuto(withDelay(motor, delay), true) } });
+    const short = auto(3);
+    const long = auto(5);
+    expect(short.mountMotors[mount]!.spec.ejectionDelay).toBe(3);
+    expect(long.mountMotors[mount]!.spec.ejectionDelay).toBe(5);
+    expect(mountedDelaySelection(short.mountMotors[mount]!).constraint).toEqual({ kind: 'fixed', soldDelays: [0, 3, 5, 7] });
+    const fly = (state: typeof short) => simulateDesign(state, { yieldToUi: () => Promise.resolve(), publishedExit: () => null });
+    const first = await fly(short);
+    const second = await fly(long);
+    expect(first.run.delayResolution?.mounts[0]).toMatchObject({ mode: 'auto', status: 'resolved' });
+    expect(second.run.delayResolution?.mounts).toEqual(first.run.delayResolution?.mounts);
+    expect(second.result).toEqual(first.result);
+    expect(await fingerprintOf(long)).not.toBe(await fingerprintOf(short));
+  });
+
+  it('fingerprints the D12 Auto seed when its charge drives staging', async () => {
+    const input = strFromU8(unzipSync(twoStageOrk())['rocket.ork']!);
+    const staged = input.replace('<separationevent>burnout</separationevent>', '<separationevent>ejection</separationevent>')
+      .replace('<ignitionevent>burnout</ignitionevent>', '<ignitionevent>ejectioncharge</ignitionevent>');
+    const snapshot = await opened(ork(staged), 'two-stage.ork');
+    const [booster, motor] = Object.entries(snapshot.mountMotors).find(([, mm]) => mm.spec.designation === 'D12')!;
+    const auto = (seed: number) => ({ ...snapshot,
+      mountMotors: { ...snapshot.mountMotors, [booster]: withAuto(withDelay(motor, seed), true) } });
+    const zero = auto(0);
+    const three = auto(3);
+    const fly = (state: typeof zero) => simulateDesign(state, { yieldToUi: () => Promise.resolve(), publishedExit: () => null });
+    const first = await fly(zero);
+    const second = await fly(three);
+    expect(first.run.delayResolution?.mounts.find(m => m.mountId === booster)).toMatchObject({ mode: 'auto', flownDelay: 0 });
+    expect(second.run.delayResolution?.mounts.find(m => m.mountId === booster)).toMatchObject({ mode: 'auto', flownDelay: 5 });
+    expect(first.run.maxAltitude).toBeCloseTo(534.90, 1);
+    expect(second.run.maxAltitude).toBeCloseTo(622.63, 1);
+    expect(await fingerprintOf(zero)).not.toBe(await fingerprintOf(three));
+  }, 15000);
+
+  it('reads the live Auto policy for fp1 after an offline flight used the shipped policy', async () => {
+    const input = bytes('reference.ork');
+    const row = findDbMotor('C6', 18, MOTOR_DB, 'Estes')!;
+    const oldOverlay = getCatalogueOverlay();
+    const offline = () => simulateFile(input, 'reference.ork', {
+      network: 'forbid', publishedExit: () => null, yieldToUi: () => Promise.resolve(),
+      match: ref => matchImportedMotor({ ...ref, autoDelay: true }, { catalogue: MOTOR_DB, exMotors: [] }),
+    });
+    try {
+      setCatalogueOverlay(null);
+      const before = await offline();
+      setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: '2026-12-12T00:00:00Z',
+        liveCount: MOTOR_DB.length, added: [], removed: [], rejected: [],
+        changed: [{ motorId: row.motorId, before: row, after: { ...row, delays: '3' }, fields: ['delays'] }] });
+      const after = await offline();
+      expect(before.run.delayResolution?.mounts[0]).toMatchObject({ mode: 'auto', flownDelay: 5 });
+      expect(after.run.delayResolution?.mounts[0]).toMatchObject({ mode: 'auto', flownDelay: 5 });
+      expect(after.result.summary).toEqual(before.result.summary);
+      expect(after.result.series).toEqual(before.result.series);
+      expect(before.run.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
+      expect(after.run.designFingerprint).not.toBe(before.run.designFingerprint);
+      expect(after.run.designFingerprint).toBe(await fingerprintOf(before.state));
+      const live = await simulateDesign(before.state, { publishedExit: () => null, yieldToUi: () => Promise.resolve() });
+      expect(live.run.delayResolution?.mounts[0]).toMatchObject({ mode: 'auto', flownDelay: 3 });
+    } finally {
+      setCatalogueOverlay(oldOverlay);
+    }
+  });
+
+  it('hashes legacy Auto on a factory plugged-only motor as plugged', async () => {
+    const picked = (await loadCatalogueMotor('AeroTech', 'E6-RCT', Infinity))!;
+    const legacy = withDelay(picked, 5);
+    legacy.meta.autoDelay = true;
+    expect(mountedDelaySelection(legacy)).toMatchObject({ legacyAuto: true, autoSelected: false, delay: Infinity });
+    const snapshot = await opened(bytes('reference.ork'), 'reference.ork');
+    const mount = motorMounts(snapshot.tree)[0]!.id!;
+    const withMotor = (motor: typeof legacy) => ({ ...snapshot, mountMotors: { [mount]: motor } });
+    expect(await fingerprintOf(withMotor(legacy))).toBe(await fingerprintOf(withMotor(withDelay(picked, Infinity))));
+    expect(await fingerprintOf(withMotor(legacy))).not.toBe(await fingerprintOf(withMotor(withDelay(picked, 5))));
+  });
+
+  it('ignores a resolved legacy C6 orkType in fp1 but keeps it in ordinary Save', async () => {
+    const snapshot = await opened(bytes('reference.ork'), 'reference.ork');
+    const [mount, motor] = Object.entries(snapshot.mountMotors)[0]!;
+    expect(motor.spec.designation).toBe('C6');
+    const legacy = (orkType: 'single' | undefined) => ({ ...snapshot, mountMotors: { [mount]: {
+      ...motor, meta: { ...motor.meta, type: undefined, orkMotorId: motor.meta.motorId, orkType },
+    } } });
+    const typed = legacy('single');
+    const untyped = legacy(undefined);
+    const xml = (design: DesignSnapshot) => strFromU8(unzipSync(savedOrk(design))['rocket.ork']!);
+    expect(xml(typed)).toMatch(/<motor configid="[^"]+">\s*<type>single<\/type>/);
+    expect(xml(untyped)).not.toMatch(/<motor configid="[^"]+">\s*<type>/);
+    const fly = (state: DesignSnapshot) => simulateDesign(state, { yieldToUi: () => Promise.resolve(), publishedExit: () => null });
+    expect((await fly(typed)).result).toEqual((await fly(untyped)).result);
+    expect(await fingerprintOf(typed)).toBe(await fingerprintOf(untyped));
+  });
+
+  it('distinguishes C6 motor matches by 13 x 83 mm versus 18 x 70 mm cases', async () => {
+    const xml = referenceXml().replace(/<manufacturer>[^<]*<\/manufacturer>/, '').replace(/<digest>[^<]*<\/digest>/, '');
+    const small = xml.replace(/<motor configid=[\s\S]*?<\/motor>/, motor =>
+      motor.replace(/<diameter>[^<]*<\/diameter>/, '<diameter>0.013</diameter>')
+        .replace(/<length>[^<]*<\/length>/, '<length>0.083</length>'));
+    const big = await opened(ork(xml), 'big.ork');
+    const narrow = await opened(ork(small), 'small.ork');
+    expect(Object.values(big.mountMotors).map(m => [m.spec.designation, m.meta.manufacturer])).toEqual([['C6', 'Estes']]);
+    expect(Object.values(narrow.mountMotors).map(m => [m.spec.designation, m.meta.manufacturer])).toEqual([['C6', 'Apogee']]);
+    expect(await fingerprintOf(narrow)).not.toBe(await fingerprintOf(big));
+    // With both refs unresolved, case dimensions still distinguish the design.
+    const unresolved = async (input: string) => (await planHeadlessImport(await openHeadlessDesign(ork(input), 'case.ork'),
+      { match: ref => matchImportedMotor(ref, { catalogue: [], exMotors: [] }) })).snapshot;
+    expect(await fingerprintOf(await unresolved(small))).not.toBe(await fingerprintOf(await unresolved(xml)));
+  });
+
+  it('uses current RASAero import rules for the fingerprint of a bare plugged booster', async () => {
+    const filename = 'plugged.CDX1';
+    const data = strToU8(strFromU8(bytes('Complex.Two-Stage.CDX1'))
+      .replace(/<Booster1Engine>[^<]*<\/Booster1Engine>/g, '<Booster1Engine>E6-RCT  (AT)</Booster1Engine>'));
+    const current = await opened(data, filename);
+    const legacy = await planHeadlessImport(await openHeadlessDesign(data, filename, { legacyRktDefaults: true }),
+      { legacyRktDefaults: true });
+    const before = await fingerprintOf(current);
+    expect(before).toMatch(/^fp1:/);
+    expect(await fingerprintOf(legacy.snapshot)).not.toBe(before);
+    expect((await describeFile(data, filename)).designFingerprint).toBe(before);
+  });
+
+  it.each([0.073, 0.001])('agrees with headless Launch on a legacy %s kg pad weighing', async kg => {
+    const data = ork(referenceXml().replace('</rocket>', `<measuredpadmass>${kg}</measuredpadmass></rocket>`));
+    const out = await describeFile(data, 'legacy.ork');
+    const flown = await simulateFile(data, 'legacy.ork', { reportSeries: 'summary', network: 'forbid' });
+    expect(out.designFingerprint).toMatch(/^fp1:/);
+    expect(flown.run.designFingerprint).toBe(out.designFingerprint);
+  });
+
+  it('keeps the fingerprint through a native RockSim save and reopen', async () => {
+    const file = 'rocksimTestRocket1.rkt';
+    const xml = strFromU8(bytes(file)).replace(/(<BodyTube>[\s\S]*?<AttachedParts>)/,
+      '$1\n<LaunchLug><Name>2 mm lug</Name><OD>2.0</OD><ID>1.8</ID><Len>15</Len><LocationMode>0</LocationMode><Xb>150</Xb></LaunchLug>'
+      + '\n<LaunchLug><Name>4 mm lug</Name><OD>4.0</OD><ID>2.03</ID><Len>15</Len><LocationMode>0</LocationMode><Xb>150</Xb></LaunchLug>'
+      + '\n<TubeFinSet><Name>Tube fins</Name><OD>30</OD><ID>29.2</ID><Len>50</Len><TubeCount>3</TubeCount></TubeFinSet>'
+      + '\n<Ring><Name>Motor block</Name><OD>30</OD><ID>29.2</ID><Len>5</Len><UsageCode>2</UsageCode><Xb>20</Xb></Ring>'
+      + '\n<Ring><Name>Coupler</Name><OD>30</OD><ID>29.2</ID><Len>10</Len><UsageCode>4</UsageCode><Xb>40</Xb></Ring>');
+    expect(xml).toContain('<Name>2 mm lug</Name>');
+    const snapshot = await opened(strToU8(xml), file);
+    const { design } = prepareOrkExport({ snapshot, assigned: Object.entries(snapshot.mountMotors),
+      unmatchedRefs: snapshot.unmatchedRefs ?? {}, exLibrary: () => [], flown: {}, flightData: {} });
+    const native = exportRkt({ name: snapshot.tree.name ?? 'Rocket', tree: snapshot.tree,
+      motors: design.motors, measured: snapshot.measured });
+    const before = await fingerprintOf(snapshot);
+    expect(await fingerprintOf(await opened(strToU8(native), 'native.rkt'))).toBe(before);
+    expect(native).toMatch(/<LaunchLug>[\s\S]*?<OD>2<\/OD>\s*<ID>1\.8<\/ID>/);
+    expect(native).toMatch(/<LaunchLug>[\s\S]*?<OD>4<\/OD>\s*<ID>2\.03<\/ID>/);
+    expect(native).toMatch(/<TubeFinSet>[\s\S]*?<OD>30<\/OD>\s*<ID>29\.2<\/ID>/);
+    for (const usage of [2, 4]) {
+      const ring = native.match(/<Ring>[\s\S]*?<\/Ring>/g)?.find(part => part.includes(`<UsageCode>${usage}</UsageCode>`));
+      expect(ring).toMatch(/<OD>30<\/OD>\s*<ID>29\.2<\/ID>/);
+    }
+  });
+
+  it('distinguishes an inherited nozzle cleared on Apply from an owned nozzle, regardless of selection', async () => {
+    const snapshot = await opened(bytes('reference.ork'), 'reference.ork');
+    const stage = snapshot.tree.components[0]!.id!;
+    const mount = motorMounts(snapshot.tree)[0]!.id!;
+    const b6 = (await loadCatalogueMotor('Estes', 'B6', 4))!;
+    const c6 = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const nozzles = { [stage]: 0.012 };
+    const tree = applyStageNozzles(snapshot.tree, nozzles);
+    const active = { id: 'a', name: null, isDefault: true, motors: { [mount]: b6 }, nozzles };
+    const inactive = { id: 'b', name: null, isDefault: false, motors: { [mount]: c6 } };
+    type Design = DesignSnapshot & { unmatchedRefs: NonNullable<DesignSnapshot['unmatchedRefs']> };
+    const makeDesign = (owned: boolean): Design => ({ ...snapshot, tree, activeConfigId: active.id,
+      savedConfigs: [active, owned ? { ...inactive, nozzles } : inactive], mountMotors: active.motors, unmatchedRefs: {} });
+    const apply = async (design: Design, targetId: string): Promise<Design> => {
+      const treeRef = { current: design.tree };
+      let follow: ReturnType<typeof useNozzleFollow> | undefined;
+      const lookup = async () => null;
+      const writeTree = (next: typeof tree) => { treeRef.current = next; };
+      function Probe({ state }: { state: Design }) {
+        const loadout = useMemo(() => {
+          const effective = resolveFlightState(state.tree, state.savedConfigs, state.activeConfigId, {}, state.mountMotors);
+          return stageMotors(effective.tree, Object.entries(effective.mountMotors));
+        }, [state]);
+        follow = useNozzleFollow({ loadout, treeRef, writeTree, lookup });
+        return null;
+      }
+      const root = createRoot(document.createElement('div'));
+      try {
+        await act(async () => { root.render(createElement(Probe, { state: design })); });
+        const target = design.savedConfigs.find(c => c.id === targetId)!;
+        const plan = planConfigSwitch(design, target, { mass: String, length: String });
+        const after = { ...design };
+        await act(async () => {
+          applyConfigSwitchPlan(plan, design.savedConfigs, {
+            seedNozzleFollow: follow!.seed, history: { reset: next => { if (next) writeTree(next); } }, setNote: () => {},
+            setSavedConfigs: configs => { after.savedConfigs = configs; },
+            setActiveConfigId: id => { after.activeConfigId = id; },
+            setMountMotors: motors => { after.mountMotors = motors; },
+            setUnmatchedRefs: refs => { after.unmatchedRefs = refs; },
+          });
+          after.tree = treeRef.current;
+          root.render(createElement(Probe, { state: after }));
+        });
+        expect(follow?.pending).toBe(false);
+        return { ...after, tree: treeRef.current };
+      } finally {
+        await act(async () => { root.unmount(); });
+      }
+    };
+
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const inherited = makeDesign(false);
+    const owned = makeDesign(true);
+    const inheritedFingerprint = await fingerprintOf(inherited);
+    const ownedFingerprint = await fingerprintOf(owned);
+    expect(ownedFingerprint).not.toBe(inheritedFingerprint);
+    const apogees = [];
+    for (const [design, before, expectedExit] of [[inherited, inheritedFingerprint, undefined], [owned, ownedFingerprint, 0.012]] as const) {
+      const selected = await apply(design, inactive.id);
+      expect(selected.tree.components[0]!['nozzleExitDiameter']).toBe(expectedExit);
+      const { run } = await simulateDesign(selected, { aero: { aeroMode: 'hybrid', effectiveKbf: true, autoSupersonic: false },
+        publishedExit: () => null, yieldToUi: () => Promise.resolve() });
+      expect(run.maxAltitude).toBeGreaterThan(250);
+      apogees.push(run.maxAltitude);
+      expect(await fingerprintOf(selected)).toBe(before);
+      expect(await fingerprintOf(await apply(selected, active.id))).toBe(before);
+    }
+    expect(apogees[1]! - apogees[0]!).toBeGreaterThan(4);
+  });
+
+  it('counts the inheriting row and projects its exit from the selected configuration', async () => {
+    const snapshot = await opened(bytes('reference.ork'), 'reference.ork');
+    const stage = snapshot.tree.components[0]!.id!;
+    const a = { id: 'a', name: null, isDefault: true, motors: snapshot.mountMotors, nozzles: { [stage]: 0.012 } };
+    const b = { id: 'b', name: null, isDefault: false, motors: snapshot.mountMotors };
+    const c = { ...a, id: 'c', isDefault: false, nozzles: { [stage]: 0.008 } };
+    const source: DesignSnapshot & { unmatchedRefs: NonNullable<DesignSnapshot['unmatchedRefs']> } = {
+      ...snapshot, tree: applyStageNozzles(snapshot.tree, a.nozzles), activeConfigId: a.id,
+      savedConfigs: [a, b, c], unmatchedRefs: {} };
+    const owned = { ...source, savedConfigs: [a, { ...b, nozzles: a.nozzles }, c] };
+    const apply = (design: typeof source, target: SavedConfig) => ({
+      ...design, ...planConfigSwitch(design, target, { mass: String, length: String }),
+    });
+    const fromA = await fingerprintOf(source);
+    expect(await fingerprintOf({ ...source, savedConfigs: [a, c] })).not.toBe(fromA);
+    expect(await fingerprintOf(owned)).toBe(fromA);
+    const fromC = apply(source, c);
+    expect(await fingerprintOf(fromC)).not.toBe(fromA);
+    expect(await fingerprintOf(apply(owned, c))).toBe(fromA);
+    const options = { aero: { aeroMode: 'hybrid' as const, effectiveKbf: true, autoSupersonic: false },
+      publishedExit: () => null, yieldToUi: () => Promise.resolve() };
+    const inherited = await simulateDesign(apply(fromC, b), options);
+    const explicit = await simulateDesign(apply(apply(owned, c), owned.savedConfigs[1]!), options);
+    expect(inherited.state.tree.components[0]!['nozzleExitDiameter']).toBe(0.008);
+    expect(explicit.state.tree.components[0]!['nozzleExitDiameter']).toBe(0.012);
+    expect(inherited.run.maxAltitude).toBeGreaterThan(250);
+    expect(explicit.run.maxAltitude - inherited.run.maxAltitude).toBeCloseTo(2.76, 1);
+  });
+
+  it('projects inherited stage mass and CG from the selected configuration', async () => {
+    const snapshot = await opened(bytes('reference.ork'), 'reference.ork');
+    const stage = snapshot.tree.components[0]!.id!;
+    const mount = motorMounts(snapshot.tree)[0]!.id!;
+    const motors = { [mount]: (await loadCatalogueMotor('Estes', 'C6', 5))! };
+    const config = (id: string, mass: number, cg?: number): SavedConfig => ({
+      id, name: null, isDefault: id === 'a', motors,
+      stageMassOverrides: { [stage]: { overrideMass: mass, overrideSubcomponentsMass: true,
+        ...(cg === undefined ? {} : { overrideCGX: cg, overrideSubcomponentsCG: true }) } },
+    });
+    const b: SavedConfig = { id: 'b', name: null, isDefault: false, motors };
+    const options = { aero: { aeroMode: 'hybrid' as const, effectiveKbf: true, autoSupersonic: false },
+      publishedExit: () => null, yieldToUi: () => Promise.resolve() };
+    for (const [a, c] of [[config('a', 0.2), config('c', 0.3)],
+      [config('a', 0.2, 0.12), config('c', 0.2, 0.18)]] as const) {
+      const source = { ...snapshot, tree: applyStageMass(snapshot.tree, a.stageMassOverrides), activeConfigId: a.id, mountMotors: motors,
+        savedConfigs: [a, b, c], unmatchedRefs: {} };
+      const ownedB = { ...b, stageMassOverrides: a.stageMassOverrides };
+      const owned = { ...source, savedConfigs: [a, ownedB, c] };
+      const apply = (state: typeof source, target: SavedConfig) => ({
+        ...state, ...planConfigSwitch(state, target, { mass: String, length: String }),
+      });
+      const fromA = await fingerprintOf(source);
+      expect(await fingerprintOf(owned)).toBe(fromA);
+      const fromC = apply(source, c);
+      expect(await fingerprintOf(fromC)).not.toBe(fromA);
+      expect(await fingerprintOf(apply(owned, c))).toBe(fromA);
+      const inherited = await simulateDesign(apply(fromC, b), options);
+      const explicit = await simulateDesign(apply(apply(owned, c), ownedB), options);
+      if (c.stageMassOverrides![stage]!.overrideCGX === undefined) {
+        expect(inherited.build.info.mass).toBeCloseTo(0.3 + motors[mount]!.spec.masses[0]!, 9);
+        expect(explicit.build.info.mass).toBeCloseTo(0.2 + motors[mount]!.spec.masses[0]!, 9);
+        expect(explicit.run.maxAltitude - inherited.run.maxAltitude).toBeGreaterThan(20);
+      } else {
+        expect(inherited.state.tree.components[0]!['overrideCGX']).toBe(0.18);
+        expect(explicit.state.tree.components[0]!['overrideCGX']).toBe(0.12);
+        expect(inherited.build.info.cg - explicit.build.info.cg).toBeGreaterThan(0.05);
+      }
+    }
+  });
+
+  it('keeps a detached row with a real deployment override', async () => {
+    const snapshot = await opened(bytes('reference.ork'), 'reference.ork');
+    const chute = engineTree(snapshot.tree).components[0]!.children!
+      .flatMap(node => node.children ?? []).find(node => node.type === 'parachute')!;
+    const none = { ...snapshot, activeConfigId: null, mountMotors: {}, unmatchedRefs: {}, detachedOverrides: {} };
+    const detached = { ...none, detachedOverrides: { deployments: {
+      [chute.id!]: { deployEvent: 'apogee', deployDelay: 4, deployAltitude: 200 },
+    } } };
+    const before = await fingerprintOf(none);
+    const after = await fingerprintOf(detached);
+    expect(after).not.toBe(before);
+    expect((await describeFile(savedOrk(detached), 'detached.ork')).designFingerprint).toBe(after);
+  });
+
+  it('records different Batch flights and fingerprints for an empty mount’s ignition delay', async () => {
+    const { tree, first, second } = twoMountDesign();
+    const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const entry = findDbMotor('C6', 18, MOTOR_DB, 'Estes')!;
+    const saved = [{ id: 'C6', name: 'C6', isDefault: true, motors: { [first]: motor } }];
+    const sweep = async (delay: number) => {
+      const source = { ...tree, ignitionDefaults: { [second]: { event: 'automatic' as const, delay } } };
+      const data = savedOrk({ tree: source, mountMotors: saved[0]!.motors, savedConfigs: saved, activeConfigId: 'C6',
+        launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null } });
+      const savedXml = strFromU8(unzipSync(data)['rocket.ork']!);
+      expect(savedXml).toMatch(new RegExp(`<ignitionevent>automatic</ignitionevent>\\s*<ignitiondelay>${delay}</ignitiondelay>\\s*<overhang>[^<]+</overhang>\\s*</motormount>`));
+      const snapshot = await opened(data, 'empty-mount.ork');
+      const mounts = motorMounts(snapshot.tree).map(mount => ({ id: mount.id!, label: mount.name ?? 'Mount',
+        diameterMm: 18, motorCount: 1, maxMotorLengthM: null }));
+      const [kept, target] = mounts;
+      const handle = OrkRocket.buildTree(engineTree(snapshot.tree));
+      const info = handle.staticInfo();
+      handle.release();
+      const result = await runBatchSweep({ tree: snapshot.tree, info, mounts, target: target!, splits: [],
+        candidates: [{ ...entry, batchDelay: 5 }], assignedMountMotors: snapshot.mountMotors,
+        assignedMotors: { [kept!.id]: motor.spec }, assignedMotorIds: { [kept!.id]: entry.motorId }, assignedIgnitions: {},
+        model: 'eb', autoDelay: false, launch: snapshot.launch, rocketName: snapshot.tree.name! },
+      { signal: new AbortController().signal, designFingerprint: fingerprintOf(snapshot) },
+      { fetchSpec: async () => motor.spec, nozzleFor: async () => null, yieldToUi: () => Promise.resolve() });
+      expect(result.rows).toHaveLength(1);
+      expect(result.rows[0]?.error).toBeUndefined();
+      const run = result.rows[0]!.run!;
+      expect(run.batchMounts?.map(mount => mount.role).sort()).toEqual(['candidate', 'kept']);
+      expect(run.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
+      return run;
+    };
+    const immediate = await sweep(0);
+    const delayed = await sweep(1);
+    expect(immediate.maxAltitude).toBeCloseTo(438.96, 1);
+    expect(delayed.maxAltitude).toBeCloseTo(452.64, 1);
+    expect(immediate.designFingerprint).not.toBe(delayed.designFingerprint);
+  }, 15000);
+
+  it('fingerprints a masked ignition default used by Batch under None', async () => {
+    const { tree, first, second } = twoMountDesign();
+    const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const override = { event: 'automatic' as const, delay: 0.5 };
+    const saved: SavedConfig = { id: 'C6', name: 'C6', isDefault: true, motors: { [first]: motor },
+      ignitions: { [second]: override } };
+    const sweep = async (delay: number) => {
+      const source = { ...tree, ignitionDefaults: { [second]: { event: 'automatic' as const, delay } } };
+      const data = savedOrk({ tree: source, mountMotors: saved.motors, savedConfigs: [saved], activeConfigId: saved.id,
+        launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null } });
+      const snapshot = await opened(data, 'masked-ignition.ork');
+      const empty = motorMounts(snapshot.tree)[1]!.id!;
+      expect(snapshot.mountMotors[empty]).toBeUndefined();
+      expect(snapshot.savedConfigs[0]?.ignitions?.[empty]).toEqual(override);
+      expect((snapshot.tree as FlightTree).ignitionDefaults?.[empty]).toEqual({ event: 'automatic', delay });
+      return sweepUnderNone(snapshot, motor, true);
+    };
+    const immediate = await sweep(0);
+    const delayed = await sweep(1);
+    expect(immediate.maxAltitude).toBeCloseTo(438.96, 1);
+    expect(delayed.maxAltitude).toBeCloseTo(452.64, 1);
+    expect(immediate.designFingerprint).not.toBe(delayed.designFingerprint);
+  }, 15000);
+
+  it('fingerprints a masked recovery default used by Batch under None', async () => {
+    const { tree, first } = twoMountDesign();
+    const chuteOf = (tree: DesignSnapshot['tree']) => tree.components[0]!.children!
+      .flatMap(node => node.children ?? []).find(node => node.type === 'parachute')!;
+    const chute = chuteOf(tree);
+    const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const override = { deployEvent: 'ejection', deployAltitude: 200, deployDelay: 0 };
+    const saved: SavedConfig = { id: 'C6', name: 'C6', isDefault: true, motors: { [first]: motor },
+      deployments: { [chute.id!]: override } };
+    const sweep = async (event: 'apogee' | 'never') => {
+      chute.deployEvent = event;
+      const data = savedOrk({ tree, mountMotors: saved.motors, savedConfigs: [saved], activeConfigId: saved.id,
+        launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null } });
+      const snapshot = await opened(data, 'masked-recovery.ork');
+      const reopenedChute = chuteOf(snapshot.tree);
+      expect(reopenedChute['deployEvent']).toBe(event);
+      expect(snapshot.savedConfigs[0]?.deployments?.[reopenedChute.id!]).toEqual(override);
+      return sweepUnderNone(snapshot, motor);
+    };
+    const apogee = await sweep('apogee');
+    const never = await sweep('never');
+    expect(apogee.deployments).toHaveLength(1);
+    expect(never.deployments ?? []).toHaveLength(0);
+    expect(apogee.groundHitVelocity).toBeCloseTo(3.41, 1);
+    expect(never.groundHitVelocity).toBeCloseTo(9.64, 1);
+    expect(apogee.designFingerprint).not.toBe(never.designFingerprint);
+  }, 15000);
+
+  it('keeps fp1 when a legacy D13W gains its published exit after native Save and reopen', async () => {
+    expect(await loadNozzleDb()).toBe('ready');
+    const snapshot = await opened(bytes('reference.ork'), 'reference.ork');
+    const mount = motorMounts(snapshot.tree)[0]!.id!;
+    const picked = (await loadCatalogueMotor('AeroTech', 'D13', 10))!;
+    expect(picked.spec.designation).toBe('D13W');
+    const legacy = { ...snapshot, mountMotors: { [mount]: { ...picked, meta: { ...picked.meta, motorId: undefined } } } };
+    const data = savedOrk(legacy);
+    const reopened = await opened(data, 'legacy-d13.ork');
+    const resolved = Object.values(reopened.mountMotors)[0]!;
+    expect(resolved.meta.motorId).toBe(picked.meta.motorId);
+    expect(publishedExitSync(resolved.meta.motorId!)).toBeCloseTo(0.004775, 8);
+    const options = { aero: { aeroMode: 'hybrid' as const, effectiveKbf: true, autoSupersonic: false },
+      publishedExit: publishedExitSync, yieldToUi: () => Promise.resolve() };
+    const before = await simulateDesign(legacy, options);
+    const after = await simulateDesign(reopened, options);
+    expect(before.run.maxAltitude).toBeGreaterThan(400);
+    expect(after.run.maxAltitude - before.run.maxAltitude).toBeGreaterThan(1);
+    const unchanged = await fingerprintOf(legacy);
+    expect(await fingerprintOf(reopened)).toBe(unchanged);
+    expect((await describeFile(data, 'legacy-d13.ork')).designFingerprint).toBe(unchanged);
+  });
+
+  it('keeps fp1 when the separate published nozzle chunk fails to load for D13W', async () => {
+    const snapshot = await opened(bytes('reference.ork'), 'reference.ork');
+    const mount = motorMounts(snapshot.tree)[0]!.id!;
+    const motor = (await loadCatalogueMotor('AeroTech', 'D13', 10))!;
+    expect(motor.spec.designation).toBe('D13W');
+    const state = { ...snapshot, mountMotors: { [mount]: motor } };
+    const options = { aero: { aeroMode: 'hybrid' as const, effectiveKbf: true, autoSupersonic: false },
+      publishedExit: publishedExitSync, yieldToUi: () => Promise.resolve() };
+    resetNozzleDbCache();
+    const load = vi.spyOn(nozzleData, 'load').mockRejectedValue(new Error('offline nozzle chunk'));
+    try {
+      expect(await loadNozzleDb()).toBe('failed');
+      expect(publishedExitSync(motor.meta.motorId!)).toBeNull();
+      const failed = await simulateDesign(state, options);
+      const failedHash = await fingerprintOf(failed.state);
+      load.mockRestore();
+      expect(await loadNozzleDb()).toBe('ready');
+      expect(publishedExitSync(motor.meta.motorId!)).toBeCloseTo(0.004775, 8);
+      const ready = await simulateDesign(state, options);
+      expect(failed.run.maxAltitude).toBeCloseTo(422.55, 1);
+      expect(ready.run.maxAltitude).toBeCloseTo(423.81, 1);
+      expect(await fingerprintOf(ready.state)).toBe(failedHash);
+    } finally {
+      load.mockRestore();
+      resetNozzleDbCache();
+    }
+  }, 15000);
+
+  it('fingerprints the mass flown from an inactive configuration’s recorded launch figures', async () => {
+    const snapshot = await opened(bodyMountOrk(), 'body-mount.ork');
+    const stage = snapshot.tree.components[0]!.id!;
+    const mount = motorMounts(snapshot.tree)[0]!.id!;
+    const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const active = { id: 'A', name: 'A', isDefault: true, motors: {} };
+    const stored = (launchKg: number) => ({ id: 'B', name: 'B', isDefault: false, motors: { [mount]: motor },
+      stageMassOverrides: { [stage]: { overrideMass: 0.1, overrideSubcomponentsMass: true,
+        statedStageFigures: { motor: motor.spec.designation, mountId: mount, massKg: 0.1, launchKg } } } });
+    const flights = [];
+    const fingerprints = [];
+    for (const launchKg of [0.125, 0.15]) {
+      const inactive = stored(launchKg);
+      const state = { ...snapshot, activeConfigId: active.id, savedConfigs: [active, inactive], mountMotors: active.motors,
+        unmatchedRefs: {}, measured: { massKg: null, cgM: null } };
+      fingerprints.push(await fingerprintOf(state));
+      const plan = planConfigSwitch(state, inactive, { mass: String, length: String });
+      const flight = await simulateDesign({ ...state, ...plan }, { publishedExit: () => null, yieldToUi: () => Promise.resolve() });
+      expect(flight.build.info.mass).toBeCloseTo(launchKg, 9);
+      expect(flight.run.maxAltitude).toBeGreaterThan(0);
+      flights.push(flight.run.maxAltitude);
+    }
+    expect(flights[0]).toBeGreaterThan(flights[1]!);
+    expect(fingerprints[0]).not.toBe(fingerprints[1]);
+  });
+
+  it('fingerprints the CG flown from an inactive configuration’s recorded launch figures', async () => {
+    const snapshot = await opened(bodyMountOrk(), 'body-mount.ork');
+    const stage = snapshot.tree.components[0]!.id!;
+    const mount = motorMounts(snapshot.tree)[0]!.id!;
+    const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const launchKg = 0.125;
+    const dryKg = launchKg - motor.spec.masses[0]!;
+    const active = { id: 'A', name: 'A', isDefault: true, motors: {} };
+    const fingerprints = [];
+    for (const launchCgM of [0.15, 0.2]) {
+      const inactive = { id: 'B', name: 'B', isDefault: false, motors: { [mount]: motor },
+        stageMassOverrides: { [stage]: { overrideMass: dryKg, overrideSubcomponentsMass: true,
+          overrideCGX: 0.12, overrideSubcomponentsCG: true,
+          statedStageFigures: { motor: motor.spec.designation, mountId: mount, massKg: dryKg, launchKg, cgM: 0.12, launchCgM },
+        } } };
+      const state = { ...snapshot, activeConfigId: active.id, savedConfigs: [active, inactive], mountMotors: active.motors,
+        unmatchedRefs: {}, measured: { massKg: null, cgM: null } };
+      const plan = planConfigSwitch(state, inactive, { mass: String, length: String });
+      const flight = await simulateDesign({ ...state, ...plan }, { publishedExit: () => null, yieldToUi: () => Promise.resolve() });
+      expect(flight.build.info.mass).toBeCloseTo(launchKg, 9);
+      expect(flight.build.info.cg).toBeCloseTo(launchCgM, 9);
+      fingerprints.push(await fingerprintOf(state));
+    }
+    expect(fingerprints[0]).not.toBe(fingerprints[1]);
+  });
+
+  it('keeps describing the file when the digest rejects', async () => {
+    vi.spyOn(crypto.subtle, 'digest').mockRejectedValue(new Error('digest failed'));
+    const out = await describeFile(bytes('reference.ork'), 'reference.ork');
+    expect(out.designFingerprint).toBeNull();
+    expect(out.analysis.lengthM).toBeGreaterThan(0);
+    expect(out.fragment).toBeTruthy();
+  });
+
   it('writes the same bytes for the same upload whatever this isolate opened before', async () => {
     const first = await describeFile(bytes('Show-off.CDX1'), 'Show-off.CDX1');
     await describeFile(bytes('lemiv-motors.ork'), 'lemiv-motors.ork');
@@ -1013,6 +2054,47 @@ describe('describeFile: the motor-independent fragment', () => {
     const xml = await decodeShareFragment(first.fragment);
     expect(xml).not.toMatch(/\bc\d+\b/);
   }, 120_000);
+
+  it.each(FORMATS)('%s keeps its mount paths over separate opens, the share link and an ordinary .ork save', async file => {
+    const first = await describeFile(bytes(file), file);
+    const source = await opened(bytes(file), file);
+    const paths = first.mounts.map(m => m.mountPath);
+    expect(paths.length).toBeGreaterThan(0);
+    expect(new Set(paths).size).toBe(paths.length);
+    expect(paths.every(path => /^mp1:stage\[\d+\](\/\w+\[\d+\])+$/.test(path))).toBe(true);
+    const second = await describeFile(bytes(file), file);
+    expect(second.mounts.map(m => m.mountPath)).toEqual(paths);
+    expect(second.designFingerprint).toBe(first.designFingerprint);
+    expect(first.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
+    const shareXml = await decodeShareFragment(first.fragment);
+    expect((await describeFile(ork(shareXml), 'share.ork')).mounts.map(m => m.mountPath)).toEqual(paths);
+    expect(first.designFingerprint).toBe(await fingerprintOf(source));
+    const saved = savedOrk(source);
+    expect((await describeFile(saved, 'saved.ork')).mounts.map(m => m.mountPath)).toEqual(paths);
+    const reopened = await opened(saved, 'saved.ork');
+    expect(await fingerprintOf(reopened)).toBe(first.designFingerprint);
+  }, 60_000);
+
+  it.each([
+    ['reference.ork', '9611ad8206e96c662fd646d58ebff7e752180856bee4cbc4c01c72dfee0e3233'],
+    ['rocksimTestRocket1.rkt', 'c357b173a52cfe9c2337cd0b5f6ffe8f4c441d2646b90d20a7e369c36e1f84d9'],
+    ['Show-off.CDX1', '77e890f970df788b031ea2ec9817131a26176d1d39aaada7fd4c76912a33277e'],
+    ['lemiv-motors.ork', 'edfe8b44864ff3393ed329e288c6327b0826c0755d9a3a86ff575d5be9c7eabb'],
+  ])(
+    '%s ordinary .ork bytes match base 186df605 outside intentional angle precision', async (file, expected) => {
+      let xml = strFromU8(unzipSync(savedOrk(await opened(bytes(file), file)))['rocket.ork']!);
+      if (file === 'Show-off.CDX1') {
+        for (const tag of ['<angleoffset method="relative">', '<radialdirection>']) {
+          expect(xml).toContain(tag + '-62.21742174552633');
+          xml = xml.replace(tag + '-62.21742174552633', tag + '-62.2174');
+        }
+      }
+      let id = 0;
+      const normalized = xml.replace(/<id>[^<]+<\/id>/g, () => `<id>${++id}</id>`);
+      expect(id).toBeGreaterThan(0);
+      const digest = createHash('sha256').update(normalized).digest('hex');
+      expect(digest).toBe(expected);
+    });
 
   it('the app\'s own saves keep random ids; only an injected id source is deterministic', () => {
     const tree = importOrk(referenceXml()).tree;

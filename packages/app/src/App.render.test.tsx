@@ -46,6 +46,7 @@ import { openPrintDocument } from './services/printDocument.js';
 import { MotorPicker } from './components/MotorPicker.js';
 import { publishedExitSync } from './services/nozzleDb.js';
 import * as nozzleDb from './services/nozzleDb.js';
+import * as formatLoss from './services/formatLoss.js';
 
 vi.mock('./components/MotorPicker.js', async importOriginal => {
   const real = await importOriginal<typeof import('./components/MotorPicker.js')>();
@@ -727,6 +728,67 @@ describe('A30-6 structural walks on unrelated renders', () => {
       await openTab(host, 'Design');
       expect(heroSchematic!.exportData!.omittedMotors).toEqual(['Renamed refused mount']);
     } finally { vi.mocked(buildDesign).mockImplementation(originalBuild); }
+  }, 30000);
+
+  it('does not walk the tree when a deferred fingerprint lands while Save As is open', async () => {
+    const c6 = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    await seedStarterSession({ edit: t => podTree(t), motor: { ...c6, meta: { ...c6.meta, autoDelay: true } } });
+    const host = await mountApp();
+    let finish!: (buffer: ArrayBuffer) => void;
+    const pending = new Promise<ArrayBuffer>(resolve => { finish = resolve; });
+    const digest = vi.spyOn(crypto.subtle, 'digest').mockReturnValue(pending);
+    try {
+      await act(async () => host.querySelector<HTMLButtonElement>('.vitals-launch')!.click());
+      await waitFor(() => digest.mock.calls.length > 0, 'fingerprint pending');
+      await openTab(host, 'Results');
+      expect(runDetails!.run.delayResolution?.mounts[0]?.mode).toBe('auto');
+      const order = runDetails!.mountOrder;
+      const before = walks();
+      await act(async () => {
+        button(host, 'Save As / Export').click();
+        finish(new Uint8Array(32).fill(3).buffer);
+      });
+      expect(runDetails!.run.designFingerprint).toBe('fp1:' + '03'.repeat(32));
+      expect(runDetails!.mountOrder).toBe(order);
+      expect(walks()).toEqual(before);
+    } finally {
+      digest.mockRestore();
+    }
+  }, 30000);
+
+  it('does not restart the native RockSim loss preview when the Launch fingerprint lands', async () => {
+    const name = 'rocksimTestRocket1.rkt';
+    const path = join(dirname(fileURLToPath(import.meta.url)), 'services', '__fixtures__', name);
+    const file = new File([new Uint8Array(readFileSync(path))], name);
+    const host = await mountApp();
+    const input = host.querySelector<HTMLInputElement>('input[type=file][accept=".ork,.rkt,.CDX1"]')!;
+    const preview = vi.spyOn(formatLoss, 'checkFormatLossOf');
+    let finish!: (buffer: ArrayBuffer) => void;
+    const pending = new Promise<ArrayBuffer>(resolve => { finish = resolve; });
+    const digest = vi.spyOn(crypto.subtle, 'digest').mockReturnValue(pending);
+    try {
+      await waitFor(starterStored, 'starter saved');
+      await act(async () => {
+        Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      const launch = host.querySelector<HTMLButtonElement>('.vitals-launch')!;
+      await waitFor(() => preview.mock.calls.some(([format]) => format === 'rkt') && !launch.disabled, 'open RockSim preview and Launch');
+      const beforeLaunch = preview.mock.calls.length;
+      await act(async () => launch.click());
+      await waitFor(() => digest.mock.calls.length === 1 && preview.mock.calls.length > beforeLaunch, 'pending fingerprint after the post-flight preview');
+      await openTab(host, 'Results');
+      const before = walks();
+      const previews = preview.mock.calls.length;
+      await act(async () => finish(new Uint8Array(32).fill(3).buffer));
+      expect(runDetails!.run.designFingerprint).toBe('fp1:' + '03'.repeat(32));
+      await settle(600);
+      expect(preview.mock.calls).toHaveLength(previews);
+      expect(walks()).toEqual(before);
+    } finally {
+      preview.mockRestore();
+      digest.mockRestore();
+    }
   }, 30000);
 
   it('reuses mount order on unrelated Results renders, with and without series', async () => {

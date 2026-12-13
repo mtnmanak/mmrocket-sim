@@ -4,7 +4,7 @@ import {
   type StaticInfo,
 } from '@online-openrocket/engine';
 import { hasIgnitionSourceStage,
-  applyStageNozzles, clearStageNozzles, engineTree, findNode, hasParallelStage, isOnLaunchStage, mountMotorCount, motorMounts, stageIdByNode, stages,
+  applyStageNozzles, clearStageNozzles, engineTree, findNode, hasParallelStage, isOnLaunchStage, mountMotorCount, motorMountPaths, motorMounts, stageIdByNode, stages,
   stagesWithRecoveryDevice, flownRecoveryDevices, mountName,
   stageRecoveryById,
   type ClusterSplit,
@@ -20,7 +20,7 @@ import { keptBatchMotorLabels, mountLoadoutText, namedBatchMounts, validBatchMou
 import { delayPolicy, policyDelayOptions } from './motorDelayPolicy.js';
 import { defaultDelay, fetchMotorSpec, requireCurveBundle, type TcMotor } from './thrustcurve.js';
 import { motorIdentity, shiftMotorMass } from './hardwareMass.js';
-import { buildSimRun, type BatchMountRecord, type MotorMeta, type SimRun } from './simReport.js';
+import { buildSimRun, type BatchMountRecord, type MotorMeta, type RunMountPath, type SimRun } from './simReport.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
 import { aeroModelFor, rogersKbfFor, type AeroMode } from './flightPipeline.js';
@@ -712,6 +712,7 @@ export interface BatchSweepHooks {
   onProgress?: (p: { done: number; total: number; current: string }) => void;
   /** After at least eight new rows and 250 ms, plus the complete final snapshot. */
   onRows?: (rows: BatchRow[]) => void;
+  designFingerprint?: Promise<string | undefined>;
 }
 
 /** What a test swaps out: the network, the lazy nozzle table, and the yield to the browser. */
@@ -738,12 +739,33 @@ export async function runBatchSweep(
   hooks: BatchSweepHooks,
   deps: Partial<BatchSweepDeps> = {},
 ): Promise<{ rows: BatchRow[]; stopped: boolean }> {
+  const { signal } = hooks;
+  let fingerprint: string | undefined;
+  let published: BatchRow[] | undefined;
+  const stamp = (rows: BatchRow[], value = fingerprint) => value === undefined ? rows : rows.map(row =>
+    row.run && row.run.designFingerprint !== value
+      ? { ...row, run: { ...row.run, designFingerprint: value } } : row);
+  const publish = (rows: BatchRow[]) => {
+    published = rows;
+    hooks.onRows?.(stamp(rows));
+  };
+  const digest = hooks.designFingerprint?.then(value => {
+    if (signal.aborted) return;
+    fingerprint = value;
+    if (value && published) publish(published);
+  }, () => undefined);
   const ownedHandles = new Set<OrkRocket>();
-  try {
-    return await runOwnedBatchSweep(input, hooks, deps, ownedHandles);
-  } finally {
+  const result = await runOwnedBatchSweep(input, { ...hooks, onRows: publish }, deps, ownedHandles).finally(() => {
     for (const handle of ownedHandles) handle.release();
+  });
+  if (digest && !fingerprint && !signal.aborted) {
+    // Flights have been published. Stop can finish while a digest is still pending.
+    let onAbort = () => {};
+    const stopped = new Promise<void>(resolve => { onAbort = () => resolve(); });
+    signal.addEventListener('abort', onAbort, { once: true });
+    await Promise.race([digest, stopped]).finally(() => signal.removeEventListener('abort', onAbort));
   }
+  return { rows: stamp(result.rows), stopped: signal.aborted };
 }
 
 async function runOwnedBatchSweep(
@@ -769,6 +791,8 @@ async function runOwnedBatchSweep(
   const candidates = expandBatchCandidates(entries);
   assertBatchStage(tree);
   for (const split of splits) assertBatchStage(split.tree);
+  const originalPaths = motorMountPaths(tree);
+  const mountPaths = new Map<string, RunMountPath>([...originalPaths].map(([id, mountPath]) => [id, { mountPath }]));
   const assignedIgnitions = lookupTable(input.assignedIgnitions);
   const matching = batchMatchingMounts(tree, mounts, target);
   const targets = input.targetMountIds && input.targetMountIds.length > 1
@@ -1268,11 +1292,13 @@ async function runOwnedBatchSweep(
         boosterMotors: keptBatchMotorLabels(batchMounts),
         result: f.res,
         delayResolution: f.delayResolution, primaryMountId: f.primaryMountId,
+        mountPaths,
         info,
         motor: { ...flown, ejectionDelay: f.flownDelay },
         meta: {
           label: motorLabel(entry, f.flownDelay, { autoDelay: f.autoDelay }),
           manufacturer: entry.manufacturerAbbrev,
+          motorId: entry.motorId,
           delayPolicyMotor: entry,
           availableDelays: policyDelayOptions(entry).filter((d) => Number.isFinite(d)),
           autoDelay: f.autoDelay,
@@ -1326,6 +1352,24 @@ async function runOwnedBatchSweep(
     if (signal.aborted) break;
     const groups = split.mountGroups ?? split.mountIds.map(id => [id]);
     const allSplitIds = groups.flat();
+    const splitPaths = new Map(mountPaths);
+    const recordSplitPath = (original: ComponentNode, copy: ComponentNode, group: number) => {
+      const mountPath = original.id && originalPaths.get(original.id);
+      if (mountPath && copy.id) splitPaths.set(copy.id, { mountPath, group });
+      original.children?.forEach((child, i) => {
+        const clonedChild = copy.children?.[i];
+        if (clonedChild) recordSplitPath(child, clonedChild, group);
+      });
+    };
+    groups.forEach((ids, i) => ids.forEach(id => {
+      if (split.mountGroups) {
+        const mountPath = originalPaths.get(id);
+        if (mountPath) splitPaths.set(id, { mountPath, group: i + 1 });
+      } else {
+        const original = findNode(tree, target.id), copy = findNode(split.tree, id);
+        if (original && copy) recordSplitPath(original, copy, i + 1);
+      }
+    }));
     const splitMountNames = new Map(designMountNames);
     const reservedNames = new Set(designMountNames.values());
     const originalName = mountName(findNode(tree, target.id));
@@ -1458,11 +1502,13 @@ async function runOwnedBatchSweep(
           boosterMotors: keptBatchMotorLabels(batchMounts),
           result: f.res,
           delayResolution: f.delayResolution, primaryMountId: f.primaryMountId,
+          mountPaths: splitPaths,
           info,
           motor: { ...specs[0]!, ejectionDelay: f.flownDelay },
           meta: {
             label,
             manufacturer: manuf,
+            motorId: entries[0]!.motorId,
             autoDelay: f.autoDelay,
             motorCount: groupFires.reduce((a, b) => a + b, 0),
             highPower: entries.some((e) => isHighPower(e)),

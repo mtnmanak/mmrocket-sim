@@ -2,17 +2,64 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   addRun, addRuns, appendImportedRuns, clearRuns, deleteRun, dismissRunHistoryRecovery, loadRuns, persistFailed, restoreRun, runCapNote, runHistoryRecovery, runsEvictedByLastWrite, runsEvictedForUndoByLastWrite,
-  runsToCsv, runsToTable, runsUnsavedByLastWrite,
+  runsToCsv, runsToTable, runsUnsavedByLastWrite, stampRunDesignFingerprint,
 } from './simStore.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS, noticeQuantity } from '../prefs/units.js';
 import { densityAltitudeM } from './atmosphere.js';
 import { commentsOf, deploymentVerdict, incompleteFlightWarning, KERNEL_MAX_FLIGHT_TIME_S, runStoppedEarly, SAFETY, type DesignMatchKey, type SimRun } from './simReport.js';
 import { gradeBatchRun } from './batchCriteria.js';
+import { runExportContext } from './runExportContext.js';
+import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { runStatus } from './runConfiguration.js';
 import { MAX_STORED_WARNINGS } from './storedWarnings.js';
 import { summaryOf } from './storedRunIdentity.js';
 import { escapeXmlAttr } from './xmlUtil.js';
+import { testMotor, testResolution } from './autoDelay.testSupport.js';
 import { unreadableBackupKey } from './storeBackup.js';
+
+it('attaches a late fingerprint by run ID and leaves a deleted run out of history', () => {
+  localStorage.clear();
+  addRun(mkRun('launch'));
+  addRun(mkRun('newer'));
+  const fingerprint = 'fp1:' + 'ab'.repeat(32);
+  expect(stampRunDesignFingerprint('launch', fingerprint)).toBe(true);
+  expect(loadRuns().map(r => [r.id, r.designFingerprint])).toEqual([['newer', undefined], ['launch', fingerprint]]);
+  deleteRun('launch');
+  expect(stampRunDesignFingerprint('launch', fingerprint)).toBe(false);
+  expect(loadRuns().map(r => r.id)).toEqual(['newer']);
+});
+
+it('drops only invalid optional mount metadata from restored runs', () => {
+  const delay = testResolution([['a', testMotor()], ['b', testMotor()]], [5, 5]);
+  const good = { mountPath: 'mp1:stage[0]/bodytube[0]', group: 1, count: 2, motorId: 'motor' };
+  const bad = { mountPath: { invalid: true }, motorId: 44, group: 1.5, count: -1 };
+  const badBatch = { mountId: 'a', mountName: 'A', motor: 'C6', role: 'candidate', count: 1, group: 0, mountPath: 44 };
+  const goodBatch = { mountId: 'b', mountName: 'B', motor: 'C6', role: 'kept', ...good };
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([{
+    ...mkRun('nested-metadata'), delayResolution: { ...delay, mounts: [
+      { ...delay.mounts[0], ...bad }, { ...delay.mounts[1], ...good },
+    ] }, batchMounts: [badBatch, goodBatch],
+  }]));
+  const [restored] = loadRuns();
+  expect(restored!.id).toBe('nested-metadata');
+  expect(restored!.delayResolution!.mounts[0]).toEqual(delay.mounts[0]);
+  expect(restored!.delayResolution!.mounts[1]).toMatchObject(good);
+  expect(restored!.batchMounts![0]).toEqual({ mountId: 'a', mountName: 'A', motor: 'C6', role: 'candidate', count: 1 });
+  expect(restored!.batchMounts![1]).toEqual(goodBatch);
+});
+
+it('keeps the successful history write status when the optional fingerprint exceeds quota', () => {
+  localStorage.clear();
+  addRun(mkRun('launch'));
+  const original = localStorage.getItem('online-openrocket.sim-runs.v1');
+  expect(persistFailed()).toBe(false);
+  jamWrites();
+  try {
+    expect(stampRunDesignFingerprint('launch', 'fp1:' + 'ab'.repeat(32))).toBe(false);
+    expect(persistFailed()).toBe(false);
+    expect(localStorage.getItem('online-openrocket.sim-runs.v1')).toBe(original);
+  } finally { vi.unstubAllGlobals(); }
+});
 
 it('retains purchase names on new exported rows and the original name on old rows', () => {
   localStorage.clear();
@@ -273,7 +320,15 @@ it('retains a valid stored wind profile and its source', () => {
   const windLevels = [{ altitude: 0, speed: 5, direction: 0 }];
   const windProfileSource = { kind: 'open-meteo', place: 'Field', validUnix: 1, surfaceFromDeg: 0, method: 'search' };
   localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([{ ...mkRun('source'), windLevels, windProfileSource }]));
-  expect(loadRuns()[0]).toMatchObject({ windLevels, windProfileSource });
+  const run = loadRuns()[0]!;
+  expect(run).toMatchObject({ windLevels, windProfileSource });
+  const include = { includeWeatherPlace: true };
+  const context = runExportContext(DEFAULT_CONDITIONS);
+  const blankPlace = runExportContext({ ...DEFAULT_CONDITIONS, windLevels, windProfileSource: { ...windProfileSource, place: '', kind: 'open-meteo', method: 'search' } });
+  for (const candidate of [run, { ...run, exportContext: context }, { ...run, exportContext: blankPlace }]) {
+    expect(runsToCsv([candidate], undefined, undefined, null, include).split('\n')[1]).toMatch(/Field\r?$/);
+    expect(runsToCsv([candidate]).split('\n')[1]).toMatch(/,\r?$/);
+  }
 });
 
 it.each(['', '0x10', true, null])('S1d-4 blanks nonnumeric lead and detail values: %j', value => {
@@ -435,14 +490,14 @@ it.each([-1, '2', {}, Infinity])('invalid stored last deployment ground speed %j
 it('appends the pad gust setting to CSV/XLSX in wind units, leaving legacy cells blank', () => {
   const list = [mkRun('calm', { windSigma: 0 }), mkRun('gusty', { windSigma: 1 }), mkRun('old', { conditionsKey: '{"windStdDev":9}' })];
   const table = runsToTable(list, IMPERIAL_UNITS);
-  const suffix = ['Wind gust setting at pad (mph)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK'];
-  expect(table.headers.slice(-9)).toEqual(suffix);
-  expect(table.rows.map(row => row.slice(-9, -6))).toEqual([[0, '', ''], [2.2, '', ''], ['', '', '']]);
+  const suffix = ['Wind gust setting at pad (mph)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK', 'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place'];
+  expect(table.headers.slice(78)).toEqual(suffix);
+  expect(table.rows.map(row => row.slice(78, 81))).toEqual([[0, '', ''], [2.2, '', ''], ['', '', '']]);
   const csv = runsToCsv(list, IMPERIAL_UNITS).split('\n');
   const source = 'CG: unavailable; CP: unavailable; Static margin: unavailable';
   expect(csv[0]?.endsWith(suffix.join(','))).toBe(true);
-  expect(csv[2]?.endsWith(`,2.2,,,scope unknown,${source},,,,`)).toBe(true);
-  expect(csv[3]?.endsWith(`,,,,scope unknown,${source},,,,`)).toBe(true);
+  expect(csv[2]?.endsWith(`,2.2,,,scope unknown,${source},,,,,,,,,`)).toBe(true);
+  expect(csv[3]?.endsWith(`,,,,scope unknown,${source},,,,,,,,,`)).toBe(true);
 });
 
 it.each([null, -1, '2', {}, Infinity])('invalid stored gust sigma %j becomes unknown', windSigma => {

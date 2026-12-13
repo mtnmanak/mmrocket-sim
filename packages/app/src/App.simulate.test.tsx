@@ -14,11 +14,13 @@ import { diffCatalogue, OVERLAY_KEY } from './services/catalogueOverlay.js';
 import { padMassSetKey } from './services/configSync.js';
 import { applyDesignNameFallback } from './services/designFile.js';
 import { deriveLaunchInputs, type AeroState, type DesignState } from './services/designDerivation.js';
+import { flightDesignFingerprint } from './services/designFingerprint.js';
 import { catalogueMotorMass, LEGACY_PAD_MASS_KEY } from './services/hardwareMass.js';
 import { importMark, type ImportedDesign } from './services/importApply.js';
 import { DEFAULT_CONDITIONS } from './services/launchConditions.js';
 import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './services/motorDb.js';
 import { loadCatalogueMotor, mountMotorFromDb } from './services/motorMatch.js';
+import { withAuto } from './services/mountDelayEdits.js';
 import { labelMotor } from './services/motorLabels.testSupport.js';
 import * as catalogueHooks from './components/useCatalogue.js';
 import type { HeldNote } from './services/notices.js';
@@ -40,13 +42,14 @@ import { resolveFlightState } from './services/flightState.js';
 import { APP_VERSION } from './version.js';
 import { saveFile } from './services/saveFile.js';
 import { downloadBlob } from './services/fileName.js';
+import * as nozzleDb from './services/nozzleDb.js';
 import { savedConfigLabel } from './model/design.js';
 import * as batchSweep from './services/batchSweep.js';
 import * as flightRunner from './services/flightRunner.js';
 import { flightDataBundleContents } from './services/flightDataBundle.js';
 import type { FlightDataBundleInput } from './services/flightDataBundle.js';
 import { bundleHasCurve, bundledOnlyFetchSpec, bundledSimFiles } from './services/thrustcurve.js';
-import { runsToTable } from './services/simStore.js';
+import { runHistoryWriteFailure, runsToTable } from './services/simStore.js';
 import { testMotor } from './services/autoDelay.testSupport.js';
 
 /**
@@ -234,7 +237,8 @@ async function unmountAll(): Promise<void> {
   mounted = [];
 }
 
-const runs = (): number => (JSON.parse(localStorage.getItem(RUNS_KEY) ?? '[]') as unknown[]).length;
+const writtenRuns = (): FreshSimRun[] => JSON.parse(localStorage.getItem(RUNS_KEY) ?? '[]');
+const runs = (): number => writtenRuns().length;
 const shownName = (host: HTMLElement) => host.querySelector('.vitals-item-name .vitals-value')?.textContent;
 const starterStored = () => Object.keys(peekSession()?.mountMotors ?? {}).length > 0;
 
@@ -695,7 +699,7 @@ async function launchInApp(host: HTMLElement, presses = 1, onShown?: (side: AppS
   for (let n = 1; n <= presses; n++) {
     await launch(host);
     await waitFor(() => runs() === n, `flight ${n} to be saved`);
-    await settle(50);
+    await waitFor(() => !!writtenRuns()[0]?.designFingerprint, `flight ${n} fingerprint`);
   }
   // The button went through the shared path, once a press.
   expect(vi.mocked(flyBuiltDesign)).toHaveBeenCalledTimes(presses);
@@ -765,7 +769,7 @@ const renumbered = (x: unknown, ids: Map<string, string>): unknown => {
  * the headless input was read from App's autosave (a first visit), so the state
  * is compared as the autosave holds it.
  */
-function expectSameLaunch(app: AppSide, out: SimulateDesignResult, aero: AeroState, stored = false): void {
+async function expectSameLaunch(app: AppSide, out: SimulateDesignResult, aero: AeroState, stored = false): Promise<void> {
   const same = (a: unknown, b: unknown) => (stored ? expect(plain(a)).toStrictEqual(plain(b)) : expect(a).toStrictEqual(b));
   const effective = resolveFlightState(out.state.tree, out.state.savedConfigs, out.state.activeConfigId,
     out.state.detachedOverrides ?? {}, out.state.mountMotors);
@@ -774,8 +778,12 @@ function expectSameLaunch(app: AppSide, out: SimulateDesignResult, aero: AeroSta
       out.build.motorFailures.map(f => f.mountId)), publishedExitSync).tree;
   same(effective.tree, app.args.tree);
   // The flight and the run.
-  expect(comparable(out.run)).toStrictEqual(comparable(app.out.run));
-  expect(plain(comparable(app.persistedRun))).toStrictEqual(plain(comparable(out.run)));
+  const { designFingerprint, ...flightRun } = out.run;
+  expect(comparable(flightRun)).toStrictEqual(comparable(app.out.run));
+  const expectedFingerprint = designFingerprint ?? await flightDesignFingerprint(out.state);
+  expect(expectedFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
+  expect(app.persistedRun.designFingerprint).toBe(expectedFingerprint);
+  expect(plain(comparable(app.persistedRun))).toStrictEqual(plain(comparable({ ...flightRun, designFingerprint: expectedFingerprint })));
   // Series and separated branches are part of the answer too (2026-10-01);
   // summary/events alone let a truncated FlightResult agree with App.
   expect(out.result).toStrictEqual(app.out.flight.result);
@@ -816,7 +824,7 @@ async function sessionCase(seed: object | null, aero: AeroState, opts: { presses
   const app = await launchInApp(host, opts.presses);
   const headless = opts.headless ?? aero;
   const out = await simulateDesign(input, { aero: headless });
-  expectSameLaunch(app, out, headless, !seeded);
+  await expectSameLaunch(app, out, headless, !seeded);
   return { app, out, input };
 }
 
@@ -860,7 +868,7 @@ async function fileCase(bytes: Uint8Array, name: string, aero: AeroState,
   };
   for (const note of retained) expect(out.importNote.text).not.toContain(note.text);
   expect(out.importNote).toStrictEqual(expectedNote);
-  expectSameLaunch(app, out, aero);
+  await expectSameLaunch(app, out, aero);
   // The bytes door: its own parse, its own presets, its own unit words.
   const viaBytes = await simulateFile(bytes, name, { aero,
     units: feet ? { ...INITIAL_UNITS, altitude: 'ft', distance: 'km' } : INITIAL_UNITS });
@@ -968,8 +976,9 @@ it.each([-149.765432, null, undefined])('bundle chart replay and full downloads 
     launch: { ...DEFAULT_CONDITIONS, longitudeDeg, maxFlightTimeS: 3600 },
     measured: { massKg: null, cgM: null }, savedAt: 1, appVersion: APP_VERSION }));
   let host = await mountApp();
+  await waitFor(() => [...host.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Launch' && !b.disabled), 'Launch enabled');
   await launch(host);
-  await waitFor(() => runs() === 1, 'saved flight');
+  await waitFor(() => !!writtenRuns()[0]?.designFingerprint, 'saved flight with fingerprint');
   const historyBefore = localStorage.getItem(RUNS_KEY);
   await unmountAll();
   host = await mountApp();
@@ -1073,6 +1082,177 @@ it('exports the selected saved summary as a local bundle without launching or ma
 /** The pad mass that carries 20 g of hardware over `motor` on `tree` with a 100 g Measured dry mass. */
 const weighed = (tree: RocketTree, mount: string, motor: Awaited<ReturnType<typeof c6>>) =>
   0.1 + catalogueMotorMass(tree, [[mount, motor]])! + 0.02;
+
+it.each(['history', 'bundle', 'bundle after stamp', 'bundle preparing', 'undo', 'exports after quota failure'])('records Launch while fingerprinting is pending, then updates %s by run id', async target => {
+  prefs(CLASSIC);
+  const tree = defaultTree();
+  const state = { tree, mountMotors: { [motorMounts(tree)[0]!.id!]: await c6() }, launch: DEFAULT_CONDITIONS,
+    measured: { massKg: null, cgM: null }, activeConfigId: null, savedConfigs: [] };
+  const quota = target === 'exports after quota failure';
+  const other = quota ? { ...(await simulateDesign(state)).run, id: 'other-run', rocket: 'Other rocket' } : null;
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ ...state, savedAt: 1, appVersion: APP_VERSION }));
+  if (other) localStorage.setItem(RUNS_KEY, JSON.stringify([other]));
+  const host = await mountApp();
+  await waitFor(() => [...host.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Launch' && !b.disabled), 'Launch enabled');
+  let finish!: (buffer: ArrayBuffer) => void;
+  const ready = new Promise<ArrayBuffer>(resolve => { finish = resolve; });
+  const digest = vi.spyOn(crypto.subtle, 'digest').mockReturnValue(ready);
+  try {
+    await launch(host);
+    await waitFor(() => digest.mock.calls.length === 1, 'digest started');
+    expect(digest.mock.invocationCallOrder[0]).toBeGreaterThan(vi.mocked(flyBuiltDesign).mock.invocationCallOrder[0]!);
+    expect(writtenRuns()).toHaveLength(quota ? 2 : 1);
+    const [run] = writtenRuns();
+    expect(run).not.toHaveProperty('designFingerprint');
+    window.dispatchEvent(new Event('pagehide'));
+    expect(peekSession()?.flownSinceSave).toBe(true);
+
+    const clickBundle = () => act(async () => {
+      [...host.querySelectorAll('button')].find(b => b.textContent === 'Export flight-data bundle')!.click();
+    });
+    const bundle = () => host.querySelector('[role=dialog][aria-label="Export flight-data bundle"]');
+    let finishPreparation: (() => void) | undefined;
+    if (target === 'bundle preparing') {
+      const pending = new Promise<'ready'>(resolve => { finishPreparation = () => resolve('ready'); });
+      const readiness = vi.spyOn(nozzleDb, 'loadNozzleDb').mockReturnValueOnce(pending);
+      try {
+        await clickBundle();
+        expect(readiness).toHaveBeenCalledOnce();
+        expect(bundle()).toBeNull();
+      } finally { readiness.mockRestore(); }
+    } else if (target === 'bundle') {
+      await clickBundle();
+      expect(bundle()).not.toBeNull();
+    }
+    if (target === 'undo') {
+      const history = [...host.querySelectorAll('.panel')].find(p => p.querySelector('h2')?.textContent?.startsWith('Saved simulations'))!;
+      await act(async () => [...history.querySelectorAll('button')].find(b => b.textContent === 'Show')!.click());
+      await act(async () => history.querySelector<HTMLButtonElement>('button[title="Delete run"]')!.click());
+      expect(writtenRuns()).toEqual([]);
+    }
+    const designFingerprint = 'fp1:' + '02'.repeat(32);
+    const storage = localStorage;
+    const write = vi.fn((key: string, value: string) => {
+      if (key === RUNS_KEY && value.includes(designFingerprint)) throw new DOMException('quota', 'QuotaExceededError');
+      storage.setItem(key, value);
+    });
+    if (quota) vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.getItem(key), setItem: write,
+      removeItem: (key: string) => storage.removeItem(key),
+    });
+    try {
+      await act(async () => { finish(new Uint8Array(32).fill(2).buffer); });
+    } finally {
+      if (quota) vi.stubGlobal('localStorage', storage);
+    }
+    if (target === 'undo') {
+      expect(writtenRuns()).toEqual([]);
+      await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label^="Undo: put back run"]')!.click());
+    }
+    expect(writtenRuns()).toEqual(other ? [run, other] : [{ ...run, designFingerprint }]);
+    if (quota) {
+      expect(write).toHaveBeenCalledWith(RUNS_KEY, expect.stringContaining(designFingerprint));
+      expect(runHistoryWriteFailure()).toBeNull();
+    }
+    const expectLiveExports = async () => {
+      vi.mocked(downloadBlob).mockClear();
+      await act(async () => {
+        [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Run table (.csv)'))!.click();
+      });
+      const downloaded = vi.mocked(downloadBlob).mock.lastCall?.[0];
+      expect(await downloaded?.text()).toContain(designFingerprint);
+      if (quota) {
+        await act(async () => {
+          [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Run table (.xlsx)'))!.click();
+        });
+        await waitFor(() => vi.mocked(downloadBlob).mock.calls.length === 2, 'live run workbook');
+        const workbook = vi.mocked(downloadBlob).mock.calls[1]![0];
+        const files = unzipSync(new Uint8Array(await workbook.arrayBuffer()));
+        expect(strFromU8(files['xl/worksheets/sheet1.xml']!)).toContain(designFingerprint);
+      }
+    };
+    if (target === 'history' || quota) await expectLiveExports();
+    if (target === 'bundle after stamp' || quota) await clickBundle();
+    if (finishPreparation) await act(async () => finishPreparation?.());
+    if (target.startsWith('bundle') || quota) {
+      expect(bundle()).not.toBeNull();
+      vi.mocked(saveFile).mockClear();
+      await act(async () => {
+        [...host.querySelectorAll('button')].find(b => b.textContent === 'Download ZIP')!.click();
+      });
+      await waitFor(() => vi.mocked(saveFile).mock.calls.length > 0, 'bundle download');
+      const zip = vi.mocked(saveFile).mock.calls[0]![0] as Blob;
+      const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+      expect(JSON.parse(strFromU8(files['run.json']!))).toMatchObject({ id: run!.id, designFingerprint });
+      expect(strFromU8(files['run.csv']!)).toContain(designFingerprint);
+    }
+    if (other) {
+      const history = [...host.querySelectorAll('.panel')].find(p => p.querySelector('h2')?.textContent?.startsWith('Saved simulations'))!;
+      const show = [...history.querySelectorAll('button')].find(b => b.textContent === 'Show');
+      if (show) await act(async () => show.click());
+      const otherRow = [...history.querySelectorAll('tbody tr')].find(row => row.textContent?.includes(other.rocket))!;
+      await act(async () => otherRow.querySelector<HTMLButtonElement>('button[title="Delete run"]')!.click());
+      expect(writtenRuns()).toEqual([run]);
+      await expectLiveExports();
+
+      await waitFor(() => [...host.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Launch' && !b.disabled), 'later Launch enabled');
+      digest.mockResolvedValueOnce(new Uint8Array(32).fill(3).buffer);
+      await launch(host);
+      const nextFingerprint = 'fp1:' + '03'.repeat(32);
+      await waitFor(() => writtenRuns()[0]?.designFingerprint === nextFingerprint, 'later Launch fingerprint');
+      expect(writtenRuns()).toHaveLength(2);
+      expect(writtenRuns()[1]).toEqual(run);
+      await expectLiveExports();
+    }
+  } finally { digest.mockRestore(); }
+}, 30000);
+
+it('records the newer catalogue policy in fp1 after Launch flies with the earlier policy', async () => {
+  prefs(CLASSIC);
+  const tree = defaultTree();
+  const motor = withAuto(await c6(), true);
+  const row = MOTOR_DB.find(entry => entry.motorId === motor.meta.motorId)!;
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree,
+    mountMotors: { [motorMounts(tree)[0]!.id!]: motor }, launch: DEFAULT_CONDITIONS,
+    measured: { massKg: null, cgM: null }, savedAt: 1, appVersion: APP_VERSION }));
+  const host = await mountApp();
+  await waitFor(() => [...host.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Launch' && !b.disabled), 'Launch enabled');
+  window.dispatchEvent(new Event('pagehide'));
+  const { state } = designStateFromSession(peekSession(), { legacyMaxMotorLengthM: null });
+  const initialHash = await flightDesignFingerprint(state);
+  const fly = vi.mocked(flyBuiltDesign);
+  const real = fly.getMockImplementation()!;
+  fly.mockImplementationOnce(async input => {
+    const flight = await real(input);
+    setCatalogueOverlay({ ...diffCatalogue(MOTOR_DB, MOTOR_DB.map(entry => entry === row ? { ...row, delays: '3' } : entry)),
+      baseGenerated: MOTOR_DB_DATE, fetchedAt: '2026-12-12T00:00:00Z', liveCount: MOTOR_DB.length, rejected: [] });
+    return flight;
+  });
+  await launch(host);
+  await waitFor(() => !!writtenRuns()[0]?.designFingerprint, 'Launch with deferred fingerprint');
+  const [run] = writtenRuns();
+  expect(run?.delayResolution?.mounts[0]).toMatchObject({ mode: 'auto', flownDelay: 5 });
+  expect(run?.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
+  expect(run?.designFingerprint).toBe(await flightDesignFingerprint(state));
+  expect(run?.designFingerprint).not.toBe(initialHash);
+}, 30000);
+
+it('persists the Launch flight if the digest rejects', async () => {
+  prefs(CLASSIC);
+  const tree = defaultTree();
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree,
+    mountMotors: { [motorMounts(tree)[0]!.id!]: await c6() }, launch: DEFAULT_CONDITIONS,
+    measured: { massKg: null, cgM: null }, savedAt: 1, appVersion: APP_VERSION }));
+  const host = await mountApp();
+  await waitFor(() => [...host.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Launch' && !b.disabled), 'Launch enabled');
+  const digest = vi.spyOn(crypto.subtle, 'digest').mockRejectedValue(new Error('digest failed'));
+  try {
+    await launch(host);
+    await waitFor(() => digest.mock.calls.length === 1, 'digest rejected');
+    expect(writtenRuns()).toHaveLength(1);
+    expect(writtenRuns()[0]).not.toHaveProperty('designFingerprint');
+  } finally { digest.mockRestore(); }
+}, 30000);
 
 it('bundle metadata retains the applied weather receipt from Launch in the saved run', async () => {
   prefs(CLASSIC);
@@ -1225,6 +1405,20 @@ it('141/143 opens a saved mixed row in Results and bundles that exact flown load
     const bundled = JSON.parse(strFromU8(files['run.json']!)) as FreshSimRun;
     expect(bundled.id).toBe(saved!.id);
     expect(bundled.motorConfig).toBe('mixed 2+2');
+    const originalPath = 'mp1:stage[0]/bodytube[0]/innertube[0]';
+    expect(bundled.mountPath).toBe(originalPath);
+    expect(bundled.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
+    const sweptRuns = JSON.parse(localStorage.getItem(RUNS_KEY) ?? '[]') as FreshSimRun[];
+    expect([...new Set(sweptRuns.map(run => run.designFingerprint))]).toEqual([bundled.designFingerprint]);
+    expect(bundled.delayResolution!.mounts.map(m => [m.mountPath, m.group, m.motorId, m.count])).toEqual([
+      [originalPath, 1, candidates[0]!.motorId, 2],
+      [originalPath, 2, candidates[1]!.motorId, 2],
+    ]);
+    expect(bundled.batchMounts!.map(m => [m.mountPath, m.group, m.count])).toEqual([
+      [originalPath, 1, 2], [originalPath, 2, 2],
+    ]);
+    expect(bundled.motorId).toBe(candidates[0]!.motorId);
+    expect(strFromU8(files['run.csv']!)).toContain(bundled.designFingerprint!);
     const identities = new Set(bundled.delayResolution!.mounts.map(m => m.motorIdentity));
     expect(identities.size).toBe(2);
     for (const identity of identities) {

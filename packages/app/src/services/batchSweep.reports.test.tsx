@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { OrkRocket, type MotorSpec, type RocketTree } from '@online-openrocket/engine';
 import * as exMotors from './exMotors.js';
 import { runBatchSweep, type BatchMountOption } from './batchSweep.js';
+import { flightDesignFingerprint } from './designFingerprint.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { engineTree } from '../tree/treeModel.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
@@ -33,13 +34,17 @@ it('Round 6 preserves each colliding EX motor name from sweep through both repor
   const mounts: BatchMountOption[] = ['a', 'b'].map(id => ({ id, label: `Mount ${id.toUpperCase()}`,
     diameterMm: 24, motorCount: 1, maxMotorLengthM: null }));
   const info = OrkRocket.buildTree(engineTree(tree)).staticInfo();
+  const assignedMountMotors = { b: { spec, label: 'K500-5',
+    meta: { label: 'K500-5', manufacturer: 'EX', exMotorId: 'ex:beta' },
+    ignition: { event: 'automatic' as const, delay: 0 } } };
+  const designFingerprint = flightDesignFingerprint({ tree, savedConfigs: [], activeConfigId: null,
+    mountMotors: assignedMountMotors, measured: { massKg: null, cgM: null } }, [{ ...ex, motorId: 'ex:beta' }]);
   const out = await runBatchSweep({ tree, info, mounts, target: mounts[0]!, candidates: [candidate], splits: [],
     assignedMotors: { b: spec }, assignedMotorIds: { b: 'ex:beta' }, assignedIgnitions: {},
-    assignedMountMotors: { b: { spec, label: 'K500-5', meta: { label: 'K500-5', manufacturer: 'EX', exMotorId: 'ex:beta' },
-      ignition: { event: 'automatic', delay: 0 } } },
+    assignedMountMotors,
     autoDelay: false, model: 'kbf', launch: DEFAULT_CONDITIONS, rocketName: tree.name!,
     configuration: { flightConfig: 'Base' },
-  }, { signal: new AbortController().signal }, {
+  }, { signal: new AbortController().signal, designFingerprint }, {
     fetchSpec: async () => spec, nozzleFor: async () => null, yieldToUi: async () => {},
   });
   expect(out.rows).toHaveLength(1);
@@ -56,9 +61,16 @@ it('Round 6 preserves each colliding EX motor name from sweep through both repor
   expect(runConfigurationLabel(run)).toBe(label);
   const tabular = runsToTable([run]);
   expect(tabular.rows[0]?.[tabular.headers.indexOf('Flight config')]).toBe(label);
-  expect(tabular.headers.slice(-8)).toEqual(['Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK']);
-  expect(tabular.rows[0]?.slice(-8, -6)).toEqual(['Mount A', 'EX K500 (2) in Mount B']);
+  expect(tabular.headers.slice(79)).toEqual(['Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK', 'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place']);
+  expect(tabular.rows[0]?.slice(79, 81)).toEqual(['Mount A', 'EX K500 (2) in Mount B']);
   expect(runsToCsv([run])).toContain('Mount A,EX K500 (2) in Mount B');
+  expect(run.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
+  expect(tabular.rows[0]?.slice(87, 92)).toEqual([
+    '', 'mp1:stage[0]/bodytube[0]/innertube[0]', JSON.stringify([
+      { mountPath: 'mp1:stage[0]/bodytube[0]/innertube[1]', motorId: '', count: 1 },
+      { mountPath: 'mp1:stage[0]/bodytube[0]/innertube[0]', motorId: '', count: 1 },
+    ]), run.designFingerprint, '',
+  ]);
 
   const host = document.createElement('div');
   const root = createRoot(host);

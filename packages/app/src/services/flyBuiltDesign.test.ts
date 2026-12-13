@@ -11,7 +11,7 @@ import { boundedLoadoutMotorNames, labelCatalogue, motorLabelEntry } from './mot
 import { labelMotor } from './motorLabels.testSupport.js';
 import { knownUnlitIgnition } from './ignitionEvent.js';
 import { hasIgnitionSourceStage,
-  addChild, addStage, defaultTree, isOnLaunchStage, motorisedStagesWithNozzle, stagesWithRecoveryDevice, stageRecoveryById, motorMounts, mountMotorCount,
+  addChild, addStage, defaultTree, isOnLaunchStage, launchMountOf, motorMountPaths, motorisedStagesWithNozzle, stagesWithRecoveryDevice, stageRecoveryById, motorMounts, mountMotorCount,
  } from '../tree/treeModel.js';
 import { buildDesign, KERNEL_HANDLES, type BuiltDesign } from './buildDesign.js';
 import { padMassSetKey } from './configSync.js';
@@ -349,6 +349,12 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       motorCatalogue: input.motorCatalogue,
       result: flight.result,
       delayResolution: flight.delayResolution, primaryMountId,
+      launchMountId: 'm-boo',
+      mountPaths: new Map([
+        ['m-sus', { mountPath: 'mp1:stage[0]/bodytube[0]/podset[0]/bodytube[0]/innertube[0]' }],
+        ['m-boo', { mountPath: 'mp1:stage[1]/bodytube[0]/innertube[0]' }],
+        ['m-ref', { mountPath: 'mp1:stage[1]/bodytube[0]/innertube[1]' }],
+      ]),
       inactiveStagesFlown: [],
       batchMounts: [
         { mountId: 'm-sus', mountName: 'Pod MMT', role: 'candidate', motor: 'H128', count: 2 },
@@ -572,6 +578,8 @@ async function referenceLaunch(x: {
     motorCatalogue: labelCatalogue(),
     result: res,
     delayResolution, primaryMountId: leadId, batchMounts, completeMotorCount: true,
+    launchMountId: launchMountOf(tree, installed.map(([id]) => id)) ?? undefined,
+    mountPaths: new Map([...motorMountPaths(tree)].map(([id, mountPath]) => [id, { mountPath }])),
     ...(firing.length === 0 ? { launchAllUnlit: true } : {}),
     info: built.info,
     motorDisplayName: flownMotorLabel(motorLabelEntry(primary), leadDelay === 'plugged' ? Infinity : leadDelay),
@@ -778,6 +786,11 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     expect(d.primaryMountId).toBe(sustainer);
     const { out } = await bothWays(state, CLASSIC);
     expect(out.run.motor).toBe(c6.spec.designation);
+    expect(out.run.motorId).toBe(c6.meta.motorId);
+    expect(out.run.mountPath).toBe('mp1:stage[1]/bodytube[0]/innertube[0]');
+    expect(out.run.delayResolution!.mounts.find(m => m.mountId === 'boo-mmt')).toMatchObject({
+      mountPath: out.run.mountPath, motorId: b6.meta.motorId, count: 1,
+    });
     expect(out.run.boosterMotors).toEqual([b6.label]);
 
     const allActive = { id: 'all', name: 'All active', isDefault: true, motors: state.mountMotors };

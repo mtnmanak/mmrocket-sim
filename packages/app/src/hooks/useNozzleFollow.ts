@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { RocketTree } from '@online-openrocket/engine';
 import { exNozzleEntry, nozzleForMotorId, type NozzleEntry } from '../services/nozzleDb.js';
 import {
-  equivalentExitDiameterM, followNozzle, motorNozzleKey, stageMotorKey, type StageMotors,
+  equivalentExitDiameterM, followNozzle, installedStageMotorKey, installedStageMotors, motorNozzleKey,
+  stageMotorIdentity, stageMotorKey, type StageMotors,
 } from '../services/nozzleFollow.js';
 import { numOrNull } from '../tree/nodeNum.js';
 import { applyStageNozzles, findNode } from '../tree/treeModel.js';
@@ -47,9 +48,6 @@ export interface NozzleCleared { previousLabel: string; previousM: number }
 /** One stage's loadout as the follow bookkeeping records it. */
 interface Seen { key: string; label: string; installed: string }
 
-const installedMotors = (s: StageMotors) => [...s.motors, ...(s.unlitMotors ?? [])]
-  .sort((a, b) => a.mountId.localeCompare(b.mountId));
-const motorIdentity = (m: StageMotors['motors'][number]) => [m.mountId, m.motorId, m.count, m.identity];
 const loadoutLabel = (motors: StageMotors['motors']): string => motors.map(m => {
   const name = noteField(m.label).trim();
   return name && m.count > 1 ? `${m.count} × ${name}` : name;
@@ -97,7 +95,7 @@ export function useNozzleFollow(opts: {
   const nozzleKeys = useRef(new Map<string, string>());
   // Keep stamping every new tree for undo, but only read the EX library when
   // the key inputs change (audit 2026-10-11, S3c-2 integration).
-  const loadoutKey = JSON.stringify(loadout.map(s => [s.stageId, s.motors.map(motorIdentity), s.unlitMotors?.map(motorIdentity)]));
+  const loadoutKey = JSON.stringify(loadout.map(s => [s.stageId, s.motors.map(stageMotorIdentity), s.unlitMotors?.map(stageMotorIdentity)]));
   const { motorKeys, currentKeys, installedKeys } = useMemo(() => {
     const motorKeys = new Map<string, string>();
     for (const s of loadout) for (const m of s.motors) {
@@ -110,10 +108,7 @@ export function useNozzleFollow(opts: {
       // ignores ignition: switching a motor between Never and a firing event
       // is not a motor change. The automatic lookup key above still follows
       // only firing motors and their published exits.
-      installedKeys: new Map(loadout.map(s => {
-        const motors = installedMotors(s);
-        return [s.stageId, motors.length ? JSON.stringify(motors.map(motorIdentity)) : ''];
-      })),
+      installedKeys: new Map(loadout.map(s => [s.stageId, installedStageMotorKey(s)])),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- loadoutKey covers every key input; libraryRevision invalidates external EX data
   }, [loadoutKey, libraryRevision]);
@@ -158,7 +153,7 @@ export function useNozzleFollow(opts: {
       for (const s of loadout) {
         seen.current.set(s.stageId, {
           key: keys.get(s.stageId)!,
-          label: loadoutLabel(installedMotors(s)),
+          label: loadoutLabel(installedStageMotors(s)),
           installed: installedKeys.get(s.stageId)!,
         });
       }

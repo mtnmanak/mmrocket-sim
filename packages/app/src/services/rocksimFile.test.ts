@@ -30,6 +30,55 @@ import { IMPERIAL_UNITS } from '../prefs/units.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
+it.each([
+  [6, 0.5, '0.5000000000000004'],
+  [4, 2.03, '2.03'],
+])('exports the exact-wall lug at %s mm OD and %s mm ID as %s', (od, id, exportedId) => {
+  const source = `<RockSimDocument><DesignInformation><RocketDesign><StageCount>1</StageCount>
+    <Stage3Parts><BodyTube><Len>200</Len><OD>24</OD><ID>23</ID><AttachedParts>
+      <LaunchLug><Len>30</Len><OD>${od}</OD><ID>${id}</ID></LaunchLug>
+    </AttachedParts></BodyTube></Stage3Parts></RocketDesign></DesignInformation></RockSimDocument>`;
+  const { tree } = importRkt(source);
+  const exported = exportRkt({ name: 'Lug', tree });
+  expect(exported.match(/<LaunchLug>[\s\S]*?<\/LaunchLug>/)?.[0]).toContain(`<ID>${exportedId}</ID>`);
+  const lug = (root: typeof tree) => root.components[0]!.children![0]!.children!.find(n => n.type === 'launchlug')!;
+  expect(lug(tree)['thickness']).toBe((od - id) / 2000);
+  expect(lug(importRkt(exported).tree)['thickness']).toBe(lug(tree)['thickness']);
+});
+
+it('preserves seeded millimetre bore-pair walls through native Save and reopen', () => {
+  let seed = 0x401203;
+  const next = () => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return seed; };
+  const expected = new Map<string, number>();
+  const parts = Array.from({ length: 96 }, (_, index) => {
+    // Derive the OD the writer will emit, so the source ID is a witness
+    // that this wall is representable by a diameter pair at that OD.
+    const odMm = index === 0 ? 4 : ((400 + next() % 8300) / 200000) * 2000;
+    const idMm = index === 0 ? 2.03 : (1 + next() % (Math.floor(odMm * 100) - 1)) / 100;
+    const part = (tag: string, name: string, extra = '', children = '') => {
+      const label = `${name} ${index}`;
+      expected.set(label, (odMm - idMm) / 2000);
+      return `<${tag}><Name>${label}</Name><Len>100</Len><OD>${odMm}</OD><ID>${idMm}</ID>${extra}${children}</${tag}>`;
+    };
+    const attached = part('BodyTube', 'Inner tube', '<IsInsideTube>1</IsInsideTube>')
+      + part('Ring', 'Block', '<UsageCode>2</UsageCode>')
+      + part('Ring', 'Coupler', '<UsageCode>4</UsageCode>')
+      + part('LaunchLug', 'Lug')
+      + part('TubeFinSet', 'Tube fins', '<TubeCount>3</TubeCount>');
+    return part('BodyTube', 'Body tube', '', `<AttachedParts>${attached}</AttachedParts>`);
+  });
+  const imported = importRkt(`<RockSimDocument><DesignInformation><RocketDesign>
+    <Name>Wall-pair property</Name><StageCount>1</StageCount><Stage3Parts>${parts.join('')}</Stage3Parts>
+    </RocketDesign></DesignInformation></RockSimDocument>`);
+  const walls = (nodes: ComponentNode[]): [string, unknown][] => nodes.flatMap(node => [
+    ...(node.name && expected.has(node.name) ? [[node.name, node['thickness']] as [string, unknown]] : []),
+    ...walls(node.children ?? []),
+  ]);
+  expect(new Map(walls(imported.tree.components))).toEqual(expected);
+  const reopened = importRkt(exportRkt({ name: 'Wall-pair property', tree: imported.tree }));
+  expect(new Map(walls(reopened.tree.components))).toEqual(expected);
+});
+
 describe('RKT r2 scalar integer and name siblings', () => {
   const all = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap(n => [n, ...all(n.children ?? [])]);
   const read = (parts: string, extra = '', stages = '1', chain = false) => importRkt(`<RockSimDocument><DesignInformation><RocketDesign>

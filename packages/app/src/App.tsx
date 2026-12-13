@@ -73,7 +73,7 @@ import { handoffFocus, handoffFocusAfterCommit } from './components/useFocusHand
 import { NumField } from './components/NumField.js';
 import { PropertyPanel } from './components/PropertyPanel.js';
 import { PreflightAudit } from './components/PreflightAudit.js';
-import { SimHistory, SimRunDetails } from './components/SimResults.js';
+import { SimHistory, SimRunDetails, type SimHistoryHandle } from './components/SimResults.js';
 import { FlightDataBundleDialog, type FlightDataBundleSource } from './components/FlightDataBundleDialog.js';
 import { DesktopPredictions } from './components/DesktopPredictions.js';
 import {
@@ -128,9 +128,10 @@ import { FixedMotorDelayPicker } from './components/FixedMotorDelayPicker.js';
 import { autoDelayCardText } from './components/MountDelayReport.js';
 import { installedMounts, reflyRun } from './services/flightRunner.js';
 import { flyBuiltDesign } from './services/simulateDesign.js';
+import { flightDesignFingerprint } from './services/designFingerprint.js';
 import { buildDesign, KERNEL_HANDLES, type DesignBuild } from './services/buildDesign.js';
 import { preflightAudit, readAuditMasses } from './services/preflightAudit.js';
-import { loadExMotorIdentities, subscribeExMotors } from './services/exMotors.js';
+import { loadExMotorIdentities, loadExMotors, subscribeExMotors } from './services/exMotors.js';
 import { asymmetricThrustWarnings } from './services/asymmetricThrust.js';
 import { exportOrk, importOrk, type MeasuredFigures, type OrkMotorRef } from './services/orkFile.js';
 import {
@@ -164,7 +165,7 @@ import { formatWarning, staticWarningTier } from './services/simWarnings.js';
 import { StaticWarning } from './components/WarningCode.js';
 import { railInterferenceFindings } from './tree/mountAngle.js';
 import {
-  addRun, appendImportedRuns, dismissRunHistoryRecovery, loadRuns, MAX_RUNS, runHistoryWriteFailure, runHistoryRecovery, runsEvictedByLastWrite, runsUnsavedByLastWrite, runsEvictedForUndoByLastWrite,
+  addRun, stampRunDesignFingerprint, appendImportedRuns, dismissRunHistoryRecovery, loadRuns, MAX_RUNS, runHistoryWriteFailure, runHistoryRecovery, runsEvictedByLastWrite, runsUnsavedByLastWrite, runsEvictedForUndoByLastWrite,
 } from './services/simStore.js';
 import { APP_VERSION } from './version.js';
 import { useVersionCheck } from './services/versionCheck.js';
@@ -176,7 +177,7 @@ import { sessionDebugLog } from './services/sessionDebugLog.js';
 import { offlineStatusText, useOfflineStatus } from './services/offlineStatus.js';
 import { hasIgnitionSourceStage,
   addChild, addStage, nozzleStages, nozzleEditableStageIds, applyStageNozzles, autoDelayBox, cloneSubtree, duplicateNode, findNode,
-  hasParallelStage, motorMounts, moveNode,
+  hasParallelStage, motorMountPaths, motorMounts, moveNode,
   isPristineDefault, mountCountNote, mountMotorCount, mountName, nameOr, removeNode, stageIndexOf, stages,
   suppressingAncestor, updateAllNodes, updateNode,
  } from './tree/treeModel.js';
@@ -911,6 +912,15 @@ export function App() {
    */
   const [lastSimCost, setLastSimCost] = useState<{ ms: number; timeStepS?: number } | null>(null);
   const [runs, setRuns] = useState<SimRun[]>(() => loadRuns());
+  const unstoredFingerprints = useRef(new Map<string, string>());
+  const [historyRevision, setHistoryRevision] = useState(0);
+  // A fingerprint stamp updates the displayed rows without invalidating flight evidence.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- recordRuns increments the revision on every evidence change
+  const flightHistory = useMemo(() => runs, [historyRevision]);
+  const preparingBundles = useRef(new Set<{ id: string; designFingerprint?: string }>());
+  const historyRef = useRef<SimHistoryHandle>(null);
+  const stampEpoch = useRef(0);
+  useLayoutEffect(() => () => { stampEpoch.current++; }, []);
   // Every synchronous history mutation either raises or clears this warning.
   const [runsWriteFailure, setRunsWriteFailure] = useState<ReturnType<typeof runHistoryWriteFailure>>(null);
   const [historyRecovery, setHistoryRecovery] = useState(runHistoryRecovery);
@@ -921,7 +931,11 @@ export function App() {
   // more than 500 can do the second, and they are not "the oldest" of anything.
   const [runsCapped, setRunsCapped] = useState({ evicted: 0, unsaved: 0, undoEvicted: 0 });
   const recordRuns = useCallback((next: SimRun[]) => {
-    setRuns(next);
+    setRuns(unstoredFingerprints.current.size ? next.map(run => {
+      const designFingerprint = unstoredFingerprints.current.get(run.id);
+      return designFingerprint && !run.designFingerprint ? { ...run, designFingerprint } : run;
+    }) : next);
+    setHistoryRevision(revision => revision + 1);
     setInspectedSummary((selected) => selected
       ? next.find((r) => r.importedSummary && sameStoredFlight(r, selected)) ?? null : null);
     setRunsWriteFailure(runHistoryWriteFailure());
@@ -1680,6 +1694,8 @@ export function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- tree.components deliberately: a rename must not re-run this
   const mounts = useMemo(() => motorMounts(tree), [tree.components]);
   const mountOrder = useMemo(() => mounts.map(m => m.id!), [mounts]);
+  const mountPaths = useMemo(() => new Map([...motorMountPaths({ components: tree.components })]
+    .map(([id, mountPath]) => [id, { mountPath }])), [tree.components]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- tree.components deliberately: a rename must not re-run this
   const stageList = useMemo(() => stages(tree), [tree.components]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- tree.components deliberately: a rename must not re-run this
@@ -1828,11 +1844,19 @@ export function App() {
   const assigned = useMemo(() => assignedMotorsOf(flightState.mountMotors, mounts), [flightState.mountMotors, mounts]);
   const nozzleRevision = useSyncExternalStore(subscribeNozzleDb, nozzleDbRevision);
   const mountedMotorRecords = useMemo(() => Object.values(mountMotors), [mountMotors]);
+  const exLibrary = useMemo(() => {
+    const isEx = (motor: MountMotor) => motor.meta.exMotorId !== undefined || motor.meta.manufacturer === 'EX'
+      || motor.meta.motorId?.startsWith('ex:') === true;
+    return mountedMotorRecords.some(isEx) || savedConfigs.some(c => Object.values(c.motors).some(isEx))
+      ? loadExMotors() : [];
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- an EX import can replace a library entry under the same id
+  }, [mountedMotorRecords, savedConfigs, exLibraryRevision]);
   const publishedExit = useCallback((id: string) => id.startsWith('ex:')
-    ? nozzleForMountedEx(id, mountedMotorRecords)?.exitDiameterM ?? null : publishedExitSync(id),
+    ? nozzleForMountedEx(id, mountedMotorRecords, key => exLibrary.find(m => m.motorId === key))?.exitDiameterM ?? null
+    : publishedExitSync(id),
   // Revisions invalidate external library/database data used by the build.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- external store revisions
-  [mountedMotorRecords, exLibraryRevision, nozzleRevision]);
+  [mountedMotorRecords, exLibrary, nozzleRevision]);
   const fieldNozzleFor = useCallback((id: string | undefined) => id?.startsWith('ex:')
     ? Promise.resolve(nozzleForMountedEx(id, mountedMotorRecords)) : nozzleForMotorId(id),
   // eslint-disable-next-line react-hooks/exhaustive-deps -- external library revision
@@ -2666,6 +2690,7 @@ export function App() {
       ? options as { fromLink: true; onRun: (runId: string) => void } : null;
     if (launchMotorRefusal) { setSimError(noteText(launchMotorRefusal)); return; }
     if (!built || !primaryMountId || !launchReady || flightHoldsHandle.current) return;
+    const launchStampEpoch = stampEpoch.current;
     flightHoldsHandle.current = true;
     sessionDebugLog.record('launch-start');
     // The design this flight flies: this render's, the one `built` was built
@@ -2707,6 +2732,7 @@ export function App() {
           advisoryLimits: prefs.flightAdvisories,
           built,
           tree: flownTree,
+          mountPaths,
           ...(nozzleDbFailed() ? { nozzleCaution: nozzleLoadCaution(flightTree, stageMotorLoadout, publishedExit, { aeroMode, effectiveKbf }) } : {}),
           flightOverrides: launchOverrideSummary?.records ?? [],
           derived: { mounts, stageList, assigned, effectiveSupersonic, primaryMountId },
@@ -2730,6 +2756,26 @@ export function App() {
         // since — a Launch press never simply vanishes.
         recordRuns(addRun(run));
         sessionDebugLog.record('launch-complete');
+        // Hash the snapshot captured by this click, after completing the flight.
+        // Read history again when it settles so deletions and newer runs win.
+        setTimeout(() => {
+          if (stampEpoch.current !== launchStampEpoch) return;
+          void flightDesignFingerprint(designSnapshot, exLibrary, refusedMountIds).then(designFingerprint => {
+            if (!designFingerprint || stampEpoch.current !== launchStampEpoch) return;
+            const stamp = <R extends SimRun | null,>(entry: R): R =>
+              entry?.id === run.id ? { ...entry, designFingerprint } : entry;
+            if (!stampRunDesignFingerprint(run.id, designFingerprint)) {
+              unstoredFingerprints.current.set(run.id, designFingerprint);
+            }
+            setRuns(current => current.some(entry => entry.id === run.id) ? current.map(stamp) : current);
+            setLastRun(stamp);
+            setBundleSource(current => current?.run.id === run.id ? { ...current, run: stamp(current.run) } : current);
+            historyRef.current?.stampUndo(run.id, designFingerprint);
+            for (const request of preparingBundles.current) {
+              if (request.id === run.id) request.designFingerprint = designFingerprint;
+            }
+          });
+        }, 0);
         if (!stillFlown()) {
           // Undo can restore the saved design and make this history entry
           // eligible for its .ork export again.
@@ -2798,17 +2844,17 @@ export function App() {
     physicsKey, tree: flownTree, assigned, hardwareDeltaKg, launch, aero: { aeroMode, effectiveKbf, autoSupersonic },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- tree.components deliberately: a rename must not re-run this
   }), [physicsKey, assigned, refusedMountIds, hardwareDeltaKg, launch, aeroMode, effectiveKbf, autoSupersonic, flownTree.components]);
-  const recoveryEvents = useMemo(() => matchingRecoveryEvents(runs, provenanceKey,
+  const recoveryEvents = useMemo(() => matchingRecoveryEvents(flightHistory, provenanceKey,
     (id) => result?.runId === id ? result.value : reflightCache.get(id)),
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Show charts fills the ref-backed cache before clearing reflying
-  [runs, provenanceKey, result, reflightCache, reflying]);
+  [flightHistory, provenanceKey, result, reflightCache, reflying]);
   const recoveryFlight = useMemo(() => {
-    const run = runs.find(r => !r.importedSummary && runMatchesDesign(r, provenanceKey, { includeSeriesRevisions: false }));
+    const run = flightHistory.find(r => !r.importedSummary && runMatchesDesign(r, provenanceKey, { includeSeriesRevisions: false }));
     if (run && !run.refusedMountIds?.length && Number.isFinite(run.maxAltitude) && !runStoppedEarly(run)) {
       return run;
     }
     return undefined;
-  }, [runs, provenanceKey]);
+  }, [flightHistory, provenanceKey]);
   const recovery = useMemo((): RecoveryMass => (
     recoveryLoadoutIssue ? { state: 'unavailable', reason: `${recoveryLoadoutIssue}. Recovery weight and canopy sizing need the complete loadout` }
       : recoveryInput ? recoveryMass({ ...recoveryInput, flightEvents: recoveryEvents, distanceUnit: prefs.units.altitude }) : { state: 'no-motor' }
@@ -2839,6 +2885,13 @@ export function App() {
     () => lastSimCost ?? storedSimCost(runs, provenanceKey, tree.name ?? 'Rocket'),
     [lastSimCost, runs, provenanceKey, tree.name]);
 
+  // The provenance vector includes refused Auto mounts for change reporting.
+  // Replay needs the installed subset, whose ignition and delay rules are already resolved.
+  const replayDelayMounts = useMemo(() => {
+    const ids = new Set(installedAssigned.map(([id]) => id));
+    return provenanceKey.delayMounts.filter(mount => ids.has(mount.mountId));
+  }, [installedAssigned, provenanceKey.delayMounts]);
+
   /**
    * Whether a stored run's charts can be recovered by re-flying it here.
    *
@@ -2855,9 +2908,9 @@ export function App() {
     if (reflightCache.has(run.id)) return false;
     // The mounts the run FLEW, as reflyRun will see them — a refused motor
     // was never in its delay vector (flightRunner.installedMounts).
-    return runMatchesReplayDesign(run, currentMatchKey, installedMounts(assigned, refusedMountIds),
-      recordedPrimaryMountId(run, primaryMountId), flightTree);
-  }, [currentMatchKey, built, primaryMountId, reflightCache, assigned, refusedMountIds, flightTree]);
+    return runMatchesReplayDesign(run, currentMatchKey, installedAssigned,
+      recordedPrimaryMountId(run, primaryMountId), flightTree, replayDelayMounts);
+  }, [currentMatchKey, built, primaryMountId, reflightCache, installedAssigned, flightTree, replayDelayMounts]);
 
   /**
    * The newest stored run this design could still reproduce — what the
@@ -2947,7 +3000,7 @@ export function App() {
     const wasKbf = lastRun.rogersKbf ?? effectiveKbf;
     if (!runMatchesReplayDesign(lastRun, { ...provenanceKey,
       aeroMode: lastRun.aeroModel === 'hybrid' ? 'hybrid' : wasSupersonic ? 'supersonic' : 'classic', effectiveKbf: wasKbf, autoSupersonic: false },
-    installedMounts(assigned, refusedMountIds), recordedPrimaryMountId(lastRun, primaryMountId), flightTree)) {
+    installedAssigned, recordedPrimaryMountId(lastRun, primaryMountId), flightTree, replayDelayMounts)) {
       throw new Error('This flight can no longer be reproduced — press Launch before downloading flight data.');
     }
     // Holds `built.rocket` across the paint below — no undo until it is done
@@ -2974,7 +3027,7 @@ export function App() {
     } finally {
       fullSeriesHolds.current -= 1;
     }
-  }, [built, primaryMountId, lastRun, assigned, refusedMountIds, flightTree, launch, effectiveSupersonic, effectiveKbf, effectiveHybrid, provenanceKey, flightHoldsHandle]);
+  }, [built, primaryMountId, lastRun, assigned, refusedMountIds, flightTree, launch, effectiveSupersonic, effectiveKbf, effectiveHybrid, provenanceKey, flightHoldsHandle, installedAssigned, replayDelayMounts]);
 
   // ---- design file I/O (.ork native, .rkt RockSim) ----
   /**
@@ -3018,14 +3071,14 @@ export function App() {
     const key = provenanceKeyOf({ tree: resolved, physicsKey: physicsKeyOf(resolved.components),
       assigned, refusedMountIds, hardwareDeltaKg, launch, aero: { aeroMode, effectiveKbf, autoSupersonic } });
     return assembleFlightExportInput({
-    runs, importedDocument, savedConfigs, activeConfigId, assigned, unmatchedRefs, refusedMountIds, mounts, provenanceKey: key,
+    runs: flightHistory, importedDocument, savedConfigs, activeConfigId, assigned, unmatchedRefs, refusedMountIds, mounts, provenanceKey: key,
     aeroMode, effectiveKbf, autoSupersonic, hardwareDeltaKg, tree: exportFlightTree, detachedOverrides, mountMotors, launch,
     measuredDryMassKg: measured.massKg, publishedExit,
     }, exportHardwareCache.current);
   };
   const flightExportInput = useMemo(() => makeFlightExportInput(),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the factory's data inputs, not its per-render identity
-    [runs, importedDocument, savedConfigs, activeConfigId, assigned, unmatchedRefs, refusedMountIds, mounts,
+    [flightHistory, importedDocument, savedConfigs, activeConfigId, assigned, unmatchedRefs, refusedMountIds, mounts,
     aeroMode, effectiveKbf, autoSupersonic, hardwareDeltaKg, exportFlightTree, detachedOverrides, mountMotors, launch, measured.massKg, publishedExit, flightTree.components, stageMotorLoadout]);
   // Share one Auto-delay pass and the per-configuration cache across save,
   // loss previews and autosave. Name and notes edits keep the same inputs.
@@ -3035,7 +3088,7 @@ export function App() {
     if (dirty || deferredFlightMarks.current.size === 0) return;
     // An exact Undo can restore a flight that completed during an edit. Use
     // the current .ork inputs, because the session model can change since Launch.
-    const deferred = new Set(runs.filter(run => deferredFlightMarks.current.get(run.id) === currentMark).map(run => run.id));
+    const deferred = new Set(flightHistory.filter(run => deferredFlightMarks.current.get(run.id) === currentMark).map(run => run.id));
     if (deferred.size === 0) return;
     const saved = savedOrkFlight.current;
     const key = activeConfigId ?? '';
@@ -3048,10 +3101,10 @@ export function App() {
     }
     const delays = flownForAutosave[key];
     if (!delays) return;
-    const withoutDeferred = flownAutoDelays({ ...flightExportInput, runs: runs.filter(run => !deferred.has(run.id)) })[key];
+    const withoutDeferred = flownAutoDelays({ ...flightExportInput, runs: flightHistory.filter(run => !deferred.has(run.id)) })[key];
     if (Object.entries(delays).some(([id, delay]) => delay !== withoutDeferred?.[id]
       && delay !== (saved ? saved.delays[id] : mountMotors[id]?.spec.ejectionDelay))) markFlown();
-  }, [dirty, runs, currentMark, activeConfigId, flightDataNow, importedDocument, flownForAutosave, flightExportInput, mountMotors, markFlown]);
+  }, [dirty, flightHistory, currentMark, activeConfigId, flightDataNow, importedDocument, flownForAutosave, flightExportInput, mountMotors, markFlown]);
 
   // Autosave the working state so a closed tab or crash never loses work.
   useEffect(() => {
@@ -3456,7 +3509,7 @@ export function App() {
       setLiveLoss({ file, report: checkFormatLossOf(format, () => lossInputRef.current(format)) });
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [designFile, designSnapshot, unmatchedRefs, runs, importedDocument, simulating, reflying, flightExportInput,
+  }, [designFile, designSnapshot, unmatchedRefs, flightHistory, importedDocument, simulating, reflying, flightExportInput,
     prefs.units.altitude, prefs.units.length, built, catalogue, exLibraryRevision, fileMachAlt, flightHoldsHandle]);
   // The Open, ✕ New and share confirms say what the .rkt or .CDX1 on disk does
   // not keep. Computed now, from the design on screen, while one is open: the
@@ -4339,14 +4392,14 @@ export function App() {
   }, [showMountCards, components, mounts]);
   const mountDelayHistory = useMemo(() => {
     if (!showMountCards) return null;
-    const current = runs.find(r => runMatchesDesign(r, provenanceKey, { includeSeriesRevisions: false })
+    const current = flightHistory.find(r => runMatchesDesign(r, provenanceKey, { includeSeriesRevisions: false })
       && resolutionMatchesPolicy(r.delayResolution, flownDelayMounts));
     if (current) return { current, previous: null };
     // A mount's previous Auto delay belongs to this design and motor,
     // including saved batch candidates. Mount IDs alone are not unique.
     const previous = new Map(mounts.map(m => {
       const motorIdentity = flownDelayMounts.find(mount => mount.mountId === m.id)?.motorIdentity;
-      return [m.id!, runs.find((r) => r.designKey === provenanceKey.designKey
+      return [m.id!, flightHistory.find((r) => r.designKey === provenanceKey.designKey
           && (typeof r.motorDataKeys === 'object' && r.motorDataKeys !== null && !Array.isArray(r.motorDataKeys)
             ? overrideFor(r.motorDataKeys, m.id!) !== undefined
               && overrideFor(r.motorDataKeys, m.id!) === overrideFor(provenanceKey.motorDataKeys, m.id!)
@@ -4360,7 +4413,7 @@ export function App() {
               || d.motorIdentity === motorIdentity)))];
     }));
     return { current, previous };
-  }, [showMountCards, mounts, runs, provenanceKey, flownDelayMounts]);
+  }, [showMountCards, mounts, flightHistory, provenanceKey, flownDelayMounts]);
   const loadedPickerMotors = useMemo(() => showMountCards
     ? catalogueLoadouts.flatMap(({ id, motors }) => Object.entries(motors).map(([mountId, motor]) => ({
         label: motor.label, manufacturer: motor.meta.manufacturer, motorId: motor.meta.motorId,
@@ -5209,6 +5262,7 @@ export function App() {
           provenance={provenanceKey}
           info={built.info}
           tree={flightTree}
+          fingerprintDesign={designSnapshot}
           // Every mount is batchable — a cluster ring around a central mount
           // (the owner's Darkstar) needs the RING selectable, not just the primary.
           mounts={batchMounts}
@@ -6460,17 +6514,22 @@ export function App() {
           {reportRun && <div className="panel">
             <button className="file-btn" disabled={nozzleFollowPending} title={nozzleSaveTitle} onClick={() => {
               const generation = documentGeneration.current;
+              const request = { id: reportRun.id, designFingerprint: reportRun.designFingerprint };
+              preparingBundles.current.add(request);
               void (async () => {
                 try {
                   const { design } = await prepareCurrentOrk();
                   if (generation !== documentGeneration.current) return;
                   setBundleSource({
                     design,
-                    run: reportRun, changedSince: inspectedSummary ? null : changedSince,
+                    run: request.designFingerprint ? { ...reportRun, designFingerprint: request.designFingerprint } : reportRun,
+                    changedSince: inspectedSummary ? null : changedSince,
                     ...(!inspectedSummary && shownResult ? { result: shownResult } : {}),
                   });
                 } catch (e) {
                   documentNote(generation, `Flight-data bundle could not be prepared: ${noteText(e instanceof Error ? e.message : String(e))}`, 'error', undefined, 'information');
+                } finally {
+                  preparingBundles.current.delete(request);
                 }
               })();
             }}>Export flight-data bundle</button>
@@ -6478,7 +6537,7 @@ export function App() {
           </div>}
           {!inspectedSummary && shownResult && lastRun ? (
             <>
-              <PanelBoundary what="This flight's report" resetKey={lastRun}>
+              <PanelBoundary what="This flight's report" resetKey={lastRun.id}>
                 <FlightStats run={lastRun} />
                 <SimRunDetails run={lastRun} hasSeries changedSince={changedSince} mountOrder={mountOrder} />
               </PanelBoundary>
@@ -6505,7 +6564,7 @@ export function App() {
             // The tiles and the report come from the stored scalars; the plots
             // need series, which run history does not carry.
             <>
-              <PanelBoundary what="This flight's report" resetKey={reportRun}>
+              <PanelBoundary what="This flight's report" resetKey={reportRun.id}>
                 <FlightStats run={reportRun} />
                 <SimRunDetails run={reportRun} changedSince={inspectedSummary ? null : changedSince} mountOrder={mountOrder} />
               </PanelBoundary>
@@ -6593,11 +6652,12 @@ export function App() {
             </Note>
           )}
           </div>
-          <PanelBoundary what="The run history" resetKey={runs}>
+          <PanelBoundary what="The run history" resetKey={historyRevision}>
             <SimHistory
               provenance={provenanceKey}
               documentGeneration={documentGeneration.current}
               runs={runs}
+              historyRef={historyRef}
               onRunsChange={recordRuns}
               selectedId={reportRun?.id ?? null}
               // Selecting a row no longer destroys the in-memory flight: the

@@ -103,7 +103,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
   reconcileRunStability(run);
   const exportedRun = clean(run);
   json('run.json', exportedRun);
-  files['run.csv'] = strToU8(CSV_BOM + runsToCsv([exportedRun]));
+  files['run.csv'] = strToU8(CSV_BOM + runsToCsv([exportedRun], undefined, undefined, null, { includeWeatherPlace: includeCoordinates }));
   json('launch-and-weather.json', clean(context));
   for (const key of ['apogeeM', 'maxVelocityMs', 'liftoffMassKg'] as const) {
     const n = input.measurements[key];

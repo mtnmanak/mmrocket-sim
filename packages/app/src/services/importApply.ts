@@ -32,7 +32,7 @@ import { namedMotorManufacturer } from './motorManufacturer.js';
 import {
   reconcileAllIncludedMotors, type AttachedMotor, type StatedWeightText,
 } from './statedLaunchWeight.js';
-import { stageMotors, type StageMotors } from './nozzleFollow.js';
+import { followNozzle, installedStageMotorKey, stageMotors, type StageMotors } from './nozzleFollow.js';
 import { inactiveStageNames, resolveFlightState, sparsify } from './flightState.js';
 import { resolveRktStaging, type RktImportResult } from './rocksimFile.js';
 import { inactiveStagesDisclosure } from './runConfiguration.js';
@@ -40,6 +40,7 @@ import {
   appendNotes, carryFlags, cautionNote, groupText, noteFlags, renameNote, tierLines, type ImportNote, type NoteGroup,
 } from './importNotes.js';
 import type { TreeHistory } from '../hooks/useTreeHistory.js';
+import { numOrNull } from '../tree/nodeNum.js';
 import { findShroudCandidates, type ShroudCandidate } from '../tree/shroudConvert.js';
 import {
   applyStageNozzles, asStageNodes, emptyTree, findNode, motorMounts, mountName, mountsIn, normalizeTree, primaryMountOf, updateNode,
@@ -373,6 +374,35 @@ export function configOntoTree(
   // Recovery, separation and ignition are resolved for flight, never baked here.
   const next = applyStageMass(tree, cfg.stageMassOverrides);
   return cfg.nozzles ? applyStageNozzles(next, cfg.nozzles) : next;
+}
+
+/** Apply the stored stage settings and reconcile them with the loadout that comes with them. */
+export function reconcileConfigTree(
+  tree: RocketTree, cfg: SavedConfig, text: StatedWeightText, previousLoadout?: ReadonlyMap<string, string>,
+) {
+  const spent = reconcileAllIncludedMotors(configOntoTree(tree, cfg), attachedSet(cfg.motors), text);
+  const stated = cfg.nozzles ?? {};
+  if (!previousLoadout && Object.keys(stated).length === 0) return { ...spent, nozzleStated: [] };
+  const effective = resolveFlightState(spent.tree, [cfg], cfg.id, {}, cfg.motors);
+  const mountIds = new Set(motorMounts(effective.tree).map(m => m.id));
+  const loadout = stageMotors(effective.tree, Object.entries(effective.mountMotors).filter(([id]) => mountIds.has(id)));
+  const nozzleStated = loadout.filter(stage => Object.hasOwn(stated, stage.stageId));
+  // Apply seeds the stated stages and lets the editor's follow effect issue its
+  // notices. The inactive-row projection needs only the settled tree: either
+  // result of the published-exit lookup clears an old manual exit to automatic.
+  if (!previousLoadout) return { ...spent, nozzleStated };
+  const clears = lookupTable<null>({});
+  for (const stage of loadout) {
+    const id = stage.stageId;
+    const previous = previousLoadout.get(id);
+    if (!previous || Object.hasOwn(stated, id) || previous === installedStageMotorKey(stage)) continue;
+    const node = findNode(spent.tree, id);
+    if (node && followNozzle({ hadMotorsBefore: true, previousLabel: '',
+      currentValueM: numOrNull(node, 'nozzleExitDiameter'), publishedM: null }).kind !== 'none') {
+      clears[id] = null;
+    }
+  }
+  return { ...spent, tree: Object.keys(clears).length ? applyStageNozzles(spent.tree, clears) : spent.tree, nozzleStated };
 }
 
 /**
@@ -956,21 +986,10 @@ export function planConfigSwitch(
   const selected = synced.find((c) => c.id === requested.id) ?? requested;
   const cfg = restoreConfigLabels(selected);
   const savedConfigs = cfg === selected ? synced : synced.map(c => c === selected ? cfg : c);
-  // Apply the two tree families that retain working-state semantics.
-  const hasNozzles = cfg.nozzles && Object.keys(cfg.nozzles).length > 0;
-  let next = configOntoTree(state.tree, cfg);
-  // Applying a configuration is the THIRD way a motor lands on a mount, and
-  // until 2026-09-08 it was the one that ran no reconcile at all — so a
-  // RASAero stage still holding an unidentified motor's weight got the new
-  // configuration's motor stacked on top of it in one click. Measured on
-  // `PePe2.CDX1`: simulation 1 names N5800-CS (which the matcher could not
-  // find until audit 2026-09-23) over a stated 47 lb, so the stage imported
-  // marked; switching to simulation 6
-  // (M1297W, catalogued, 10.22 lb) weighed the stage 57.2 lb against that
-  // simulation's own 24.2 lb, +136 %, with nothing on screen. Same call as
-  // the open path, folded into the same tree.
-  const spent = reconcileAllIncludedMotors(next, attachedSet(cfg.motors), text);
-  next = spent.tree;
+  // A stored RASAero override can include the weight of an unresolved motor,
+  // or describe a previous back-out. Reconcile it with the loadout being applied.
+  const spent = reconcileConfigTree(state.tree, cfg, text);
+  const next = spent.tree;
   // Switching working motors cannot create file-origin exceptions. Import and
   // explicit open-motor answers already record the file's choices.
   const fitNotes: ImportNote[] = motorFitWarnings(next, Object.entries(cfg.motors), units)
@@ -1030,11 +1049,6 @@ export function planConfigSwitch(
       + `${hasPad ? ' and weighed pad mass' : ''} are now live.` }, ...unconfirmed],
     unconfirmed.length > 0 ? 'warn' : 'info');
   }
-  const effective = resolveFlightState(next, savedConfigs, cfg.id, {}, cfg.motors);
-  const nozzleStated = hasNozzles
-    ? stageMotors(effective.tree, Object.entries(effective.mountMotors).filter(([id]) => mountIds.has(id)))
-      .filter((s) => Object.hasOwn(cfg.nozzles!, s.stageId))
-    : [];
   return {
     savedConfigs,
     config: cfg,
@@ -1045,7 +1059,7 @@ export function planConfigSwitch(
     unmatchedRefs: cfg.unmatchedRefs ?? {},
     activeConfigId: cfg.id,
     tree: next,
-    nozzleStated,
+    nozzleStated: spent.nozzleStated,
     note,
   };
 }

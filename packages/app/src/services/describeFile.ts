@@ -7,20 +7,22 @@ import { motorLengthLimit } from '../tree/motorLength.js';
 import { num, numOpt } from '../tree/nodeNum.js';
 import { maxBodyDiameter, mountBore } from '../tree/scaleRocket.js';
 import { DISPLAY_NAME } from '../tree/schema.js';
-import { enclosingCopyCount, findNode, flownInstanceCount, launchMountOf, motorMounts, mountMotorCount, nameOr, stageIndexOf, stages } from '../tree/treeModel.js';
+import { enclosingCopyCount, findNode, flownInstanceCount, launchMountOf, motorMountPaths, motorMounts, mountMotorCount, nameOr, stageIndexOf, stages } from '../tree/treeModel.js';
 import { hasAssumedMotorBore } from './assumedBore.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
 import { CD_REFERENCE_MACH, designCdOf } from './designCd.js';
 import { currentSetKeyOf, designBuildInputOf, effectiveSupersonicOf, mountNamesOf } from './designDerivation.js';
+import { flightDesignFingerprint } from './designFingerprint.js';
 import type { DesignFormat } from './designFile.js';
 import { aeroModelFor, rogersKbfFor } from './flightPipeline.js';
 import { resolveFlightState } from './flightState.js';
 import type { LaunchConditions } from './launchConditions.js';
+import { publishedExitSync } from './nozzleDb.js';
 import { exportOrk, ORK_MACH_ALT_LOSS } from './orkFile.js';
 import { encodeShareFragment, MAX_FRAGMENT_CHARS, SHARE_TOO_LARGE_ERROR_NAME } from './shareLink.js';
 import { motorLinkParams, withDelayHint, type DelayHint } from './motorLink.js';
 import { aerodynamicLength, hasAerodynamicForce, SAFETY, shownCp, shownStability } from './simReport.js';
-import { APP_DEFAULT_AERO, SimulateDesignError, withKernel } from './simulateDesign.js';
+import { APP_DEFAULT_AERO, KernelUnavailableError, refuseIfAborted, inspectDesignIdentity, SimulateDesignError, withKernel } from './simulateDesign.js';
 import { openHeadlessDesign, planHeadlessImport } from './simulateFile.js';
 import type { ImportPlan } from './importApply.js';
 
@@ -71,6 +73,7 @@ export interface DescribeFileOptions {
 export interface DescribedMount {
   /** Request-local traversal key ("m1", "m2", … in motorMounts order). Not a placement instruction. */
   key: string;
+  mountPath: string;
   name: string;
   stageIndex: number;
   stageName: string;
@@ -139,11 +142,14 @@ export interface DescribeAnalysis {
 export interface DescribeFileResult {
   name: string;
   sourceFormat: DesignFormat;
+  designFingerprint: string | null;
   analysis: DescribeAnalysis;
   mounts: DescribedMount[];
   stages: DescribedStage[];
   /** The request-local mounts[].key a motor link fills, or null when there is no mount. */
   launchMount: string | null;
+  /** Design-relative path of the selected configuration's installed launch mount. */
+  mountPath: string | null;
   /** `#d=1.…`, exactly what the app's share link carries after its origin. */
   fragment: string;
   /** Internal provenance: only this leading analysis prefix comes from kernel warnings. */
@@ -453,7 +459,7 @@ export function motorFreeOrk(p: MotorFreeProjection, notes: string[] = []): stri
   return exportOrk({
     name: p.tree.name ?? 'My Rocket', tree: p.tree, motors: {}, launch: p.launch,
     configs: p.savedConfigs, activeConfigId: p.activeConfigId, measured: p.measured,
-    workingOverrides: p.detachedOverrides, notes,
+    workingOverrides: p.detachedOverrides, notes, legacyAngleText: true,
     // No flightData: every <simulation> is written notsimulated, with its conditions.
     newId: () => `00000000-0000-4000-9000-${String(++n).padStart(12, '0')}`,
   });
@@ -479,6 +485,27 @@ function exportNotes(p: MotorFreeProjection, opened: OpenedDesign, workingUnmatc
 function includesMotorMass(nodes: readonly ComponentNode[]): boolean {
   return nodes.some(n => (typeof n['overrideIncludesMotor'] === 'string' && n['overrideIncludesMotor'] !== '')
     || includesMotorMass(n.children ?? []));
+}
+
+async function describeIdentity(data: ArrayBuffer | Uint8Array, fileName: string, opts: DescribeFileOptions): Promise<Pick<DescribeFileResult, 'designFingerprint' | 'mountPath'>> {
+  try {
+    // Keep the legacy import for the public link and statics. Identity follows App Open.
+    const options = { network: 'forbid', maxInflatedBytes: opts.maxInflatedBytes, signal: opts.signal,
+      designName: opts.designName, mountName: opts.mountName, boundNumberedMountName: opts.boundNumberedMountName } as const;
+    const plan = await planHeadlessImport(await openHeadlessDesign(data, fileName, options), options);
+    const { design, mountPath } = await inspectDesignIdentity(plan.snapshot, {
+      signal: opts.signal, kernelDeadHolderMs: opts.kernelDeadHolderMs,
+      publishedExit: id => id.startsWith('ex:')
+        ? plan.embeddedExMotors?.find(m => m.motorId === id)?.exitDiameterM ?? null : publishedExitSync(id),
+    });
+    const fingerprint = await flightDesignFingerprint(design, plan.embeddedExMotors);
+    refuseIfAborted(opts.signal);
+    return { designFingerprint: fingerprint ?? null, mountPath };
+  } catch (error) {
+    refuseIfAborted(opts.signal);
+    if (error instanceof KernelUnavailableError || (error instanceof Error && error.name === 'AbortError')) throw error;
+    return { designFingerprint: null, mountPath: null };
+  }
 }
 
 function componentExtent(rocket: OrkRocket, id: string | undefined): { fore: number; aft: number } | null {
@@ -575,6 +602,7 @@ export async function describeFile(
   notes.push(...stageReport.notes);
   const stageList = stages(tree);
   const names = mountNamesOf(mountNodes, opts.mountName, opts.boundNumberedMountName);
+  const mountPaths = motorMountPaths(opened.tree);
   const mounts = mountNodes.map((m, i): DescribedMount => {
     const stageIndex = stageIndexOf(tree, m.id!);
     const node = m.id ? findNode(tree, m.id) ?? m : m;
@@ -588,6 +616,7 @@ export async function describeFile(
     }
     return {
       key: `m${i + 1}`,
+      mountPath: mountPaths.get(m.id!)!,
       name,
       stageIndex,
       stageName: axialStageName(stageList[stageIndex], stageIndex),
@@ -625,6 +654,7 @@ export async function describeFile(
   return {
     name: opened.tree.name ?? imported.name ?? 'Rocket',
     sourceFormat: imported.sourceFormat ?? 'ork',
+    ...await describeIdentity(data, fileName, opts),
     analysis: {
       basis: DESCRIBE_BASIS,
       aeroModel: aeroModelFor(aero.aeroMode, effectiveSupersonic)!,

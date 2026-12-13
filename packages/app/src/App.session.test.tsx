@@ -598,7 +598,8 @@ describe('a SOLID motor mount on Motors & Configuration', () => {
         await act(async () => { button(host, 'Save As / Export').click(); });
         await act(async () => { button(host, 'Save .ork — OpenRocket design').click(); });
         await settle(50);
-        const xml = vi.mocked(exportOrk).mock.results.at(-1)!.value as string;
+        const { calls, results } = vi.mocked(exportOrk).mock;
+        const xml = results[calls.findLastIndex(([input]) => !input.forFingerprint)]!.value as string;
         return importOrk(xml);
       };
       await open('A', 123);
@@ -1330,7 +1331,7 @@ describe('an Auto-delay motor saved as .ork', () => {
         await act(async () => { button(host, 'Save As / Export').click(); });
         await act(async () => { button(host, 'Save .ork — OpenRocket design').click(); });
         await settle(50);
-        const motors = vi.mocked(exportOrk).mock.calls.at(-1)![0].motors!;
+        const motors = vi.mocked(exportOrk).mock.calls.filter(c => !c[0].forFingerprint).at(-1)![0].motors!;
         return motors[mountId]!;
       };
       // No flight ON AUTO yet — the 3 s one flew another delay — so the
@@ -1348,7 +1349,7 @@ describe('an Auto-delay motor saved as .ork', () => {
       const after = await saveOrk();
       expect(after.delay).toBe(run!.delayS);
       expect(after.autoDelayFrom).toBe('flown');
-      const savedMotors = vi.mocked(exportOrk).mock.calls.at(-1)![0].motors!;
+      const savedMotors = vi.mocked(exportOrk).mock.calls.filter(c => !c[0].forFingerprint).at(-1)![0].motors!;
       expect(savedMotors['auto-side']!.delay).toBe(7);
       expect(savedMotors['auto-side']!.autoDelayFrom).toBe('flown');
       expect(document.body.textContent).toContain(`it is saved at ${run!.delayS} s, the delay it flies on Auto`);

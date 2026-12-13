@@ -208,6 +208,8 @@ export interface OrkMotorSetInput {
   /** The motors the file named that nothing could load, keyed by mount id. */
   refs?: Readonly<Record<string, OrkMotorRef>>;
   tree: RocketTree;
+  /** A caller that already indexed this revision can reuse its mount ids. */
+  mountIds?: ReadonlySet<string>;
   /** Effective ignition overrides for records that have not been resolved. */
   ignitions?: FlightOverrides['ignitions'];
   /** Every configuration's flown Auto delays; this set's are `flown[configKey]`. */
@@ -251,7 +253,7 @@ export function orkMotorSet(input: OrkMotorSetInput): Record<string, OrkExportMo
   // desktop's silent-match tier — was gone from their only copy. A mount
   // that HAS a matched motor writes that motor: the user's choice wins (with
   // the references first, it replaces its mount's reference, in its place).
-  const mountIds = new Set(motorMounts(tree).map((m) => m.id));
+  const mountIds = input.mountIds ?? new Set(motorMounts(tree).map((m) => m.id));
   const addRefs = (): void => {
     for (const [id, ref] of Object.entries(refs ?? {})) {
       if (!Object.hasOwn(motors, id) && mountIds.has(id)) motors[id] = { ...refToExportMotor(ref), unresolvedReference: true };

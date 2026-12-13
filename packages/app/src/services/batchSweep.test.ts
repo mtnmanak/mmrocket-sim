@@ -66,6 +66,7 @@ it('H1 per-mount plugged advice preserves warning levels with separators in name
 });
 import { flyLaunch } from './flightRunner.js';
 import { simulateDesign } from './simulateDesign.js';
+import { flightDesignFingerprint } from './designFingerprint.js';
 import { withFlownNozzles, type PublishedExitLookup } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
 import { publishedExitSync } from './nozzleDb.js';
@@ -80,7 +81,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { OrkRocket, type ComponentNode, type MotorSpec, type RocketTree } from '@online-openrocket/engine';
 import { DEFAULT_CONDITIONS, kernelSimOptions } from '../components/LaunchPanel.js';
-import { applyStageNozzles, defaultTree, engineTree, motorMounts, splitClusterPairsTree, splitClusterTree } from '../tree/treeModel.js';
+import { applyStageNozzles, defaultTree, engineTree, findNode, motorMountPaths, motorMounts, splitClusterPairsTree, splitClusterTree } from '../tree/treeModel.js';
 import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, type MotorDbEntry } from './motorDb.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { delayConstraint, delayPolicy, fixedPluggedOnly, policyDelayOptions } from './motorDelayPolicy.js';
@@ -419,6 +420,109 @@ it.each(['never', 'burnout', 'ejectioncharge'] as const)('S7a-g3 excludes a kept
   expect(result.rows[0]?.exitM).toBeCloseTo(0.04, 12);
   expect(result.rows[0]?.run?.batchMounts?.find(m => m.mountId === 'side')?.ignition).toBe('never');
 }, 60_000);
+
+it('keeps original paths and group numbers on unloaded nested mounts of a split 4-ring', async () => {
+  const tree = clusterRocket('4-ring');
+  findNode(tree, 'mount')!.children = [{ type: 'innertube', id: 'nested', length: 0.05,
+    outerRadius: 0.006, thickness: 0.0005, motorMount: true }];
+  const result = await sweep(input(tree, {
+    autoDelay: false, launch: { ...DEFAULT_CONDITIONS, maxFlightTimeS: 5 },
+    candidates: [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')],
+    splits: [splitClusterTree(tree, 'mount')!],
+  }), { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles({}) });
+  const nestedPath = motorMountPaths(tree).get('nested');
+  expect(result.rows.find(row => row.combo)?.run?.batchMounts?.filter(m => m.role === 'empty')
+    .map(m => [m.mountPath, m.group])).toEqual([[nestedPath, 1], [nestedPath, 2]]);
+}, 60_000);
+
+it('completes a batch flight with a blank fingerprint when the digest rejects', async () => {
+  const digest = vi.spyOn(crypto.subtle, 'digest').mockRejectedValue(new Error('digest failed'));
+  try {
+    const tree = rocket();
+    const designFingerprint = flightDesignFingerprint({ tree, savedConfigs: [], activeConfigId: null,
+      mountMotors: {}, measured: { massKg: null, cgM: null } });
+    const { rows } = await runBatchSweep(input(tree, {
+      launch: { ...DEFAULT_CONDITIONS, maxFlightTimeS: 5 }, autoDelay: false,
+      candidates: [entry('a', 'Acme', 'E20', '5')],
+    }), { signal: new AbortController().signal, designFingerprint },
+    { yieldToUi: noYield, fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: nozzles({}) });
+    expect(digest).toHaveBeenCalledOnce();
+    expect(rows[0]?.run?.maxAltitude).toBeGreaterThan(0);
+    expect(rows[0]!.run).not.toHaveProperty('designFingerprint');
+  } finally { digest.mockRestore(); }
+}, 60_000);
+
+it.each(['before sweep', 'before Stop'])('includes a fingerprint resolved %s in completed Batch rows', async timing => {
+  const controller = new AbortController();
+  const fingerprint = 'fp1:' + 'ab'.repeat(32);
+  const published: BatchRow[][] = [];
+  let resolveFingerprint!: (value: string) => void;
+  const designFingerprint = new Promise<string>(resolve => { resolveFingerprint = resolve; });
+  if (timing === 'before sweep') resolveFingerprint(fingerprint);
+  const flight = runBatchSweep(input(rocket(), {
+    launch: { ...DEFAULT_CONDITIONS, maxFlightTimeS: 5 }, autoDelay: false,
+    candidates: [entry('a', 'Acme', 'E20', '5')],
+  }), { signal: controller.signal, designFingerprint, onRows: rows => { published.push(rows); } },
+  { yieldToUi: noYield, fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: nozzles({}) });
+  if (timing === 'before Stop') {
+    await vi.waitFor(() => expect(published[0]?.[0]?.run).toBeDefined());
+    expect(published[0]![0]!.run!.designFingerprint).toBeUndefined();
+    resolveFingerprint(fingerprint);
+    await designFingerprint;
+    controller.abort();
+  }
+  const result = await flight;
+  const publishedFlight = timing === 'before sweep' ? published[0] : published.at(-1);
+  expect(publishedFlight?.[0]?.run?.designFingerprint).toBe(fingerprint);
+  expect(result.rows[0]?.run?.designFingerprint).toBe(fingerprint);
+  expect(result.stopped).toBe(timing === 'before Stop');
+}, 5000);
+
+it('does not stamp completed Batch rows when the digest first resolves after Stop', async () => {
+  const controller = new AbortController();
+  let resolveFingerprint!: (value: string) => void;
+  const designFingerprint = new Promise<string>(resolve => { resolveFingerprint = resolve; });
+  const result = await runBatchSweep(input(rocket(), {
+    launch: { ...DEFAULT_CONDITIONS, maxFlightTimeS: 5 }, autoDelay: false,
+    candidates: [entry('a', 'Acme', 'E20', '5')],
+  }), {
+    signal: controller.signal, designFingerprint, onRows: rows => {
+      if (rows[0]?.run) {
+        controller.abort();
+        resolveFingerprint('fp1:' + 'ab'.repeat(32));
+      }
+    },
+  }, { yieldToUi: noYield, fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: nozzles({}) });
+  expect(result.stopped).toBe(true);
+  expect(result.rows[0]?.run?.maxAltitude).toBeGreaterThan(0);
+  expect(result.rows[0]!.run).not.toHaveProperty('designFingerprint');
+}, 5000);
+
+it('publishes completed Batch rows and allows Stop during a pending digest', async () => {
+  const controller = new AbortController();
+  const tree = rocket();
+  const digest = vi.spyOn(crypto.subtle, 'digest').mockReturnValue(new Promise(() => {}));
+  try {
+    const designFingerprint = flightDesignFingerprint({ tree, savedConfigs: [], activeConfigId: null,
+      mountMotors: {}, measured: { massKg: null, cgM: null } });
+    const published = vi.fn();
+    const flight = runBatchSweep(input(tree, {
+      launch: { ...DEFAULT_CONDITIONS, maxFlightTimeS: 5 }, autoDelay: false,
+      candidates: [entry('a', 'Acme', 'E20', '5')],
+    }), { signal: controller.signal, designFingerprint, onRows: published },
+    { yieldToUi: noYield, fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: nozzles({}) });
+    await vi.waitFor(() => expect(published.mock.lastCall?.[0][0]?.run?.maxAltitude).toBeGreaterThan(0));
+    expect(digest).toHaveBeenCalledOnce();
+    controller.abort();
+    const result = await flight;
+    expect(result.stopped).toBe(true);
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]!.run).not.toHaveProperty('designFingerprint');
+  } finally {
+    controller.abort();
+    digest.mockRestore();
+  }
+}, 5000);
 
 it('S7a-g3 runs both Classic Extended Barrowman Batch passes without the nozzle chunk', async () => {
   const tree = clusterRocket('4-ring');
@@ -938,9 +1042,9 @@ it('records actual ordinary and mixed loadouts in tree order, including kept-nev
     const records = row.run!.batchMounts!;
     expect(records.map(m => m.mountId)).toEqual(motorMounts(row.combo ? split.tree : tree).map(m => m.id));
     expect(records.find(m => m.mountId === 'side')).toEqual({ mountId: 'side', mountName: 'Other mount',
-      role: 'kept', motor: 'Side', count: 1, ignition: 'never' });
+      mountPath: 'mp1:stage[0]/bodytube[0]/innertube[1]', role: 'kept', motor: 'Side', count: 1, ignition: 'never' });
     expect(records.find(m => m.mountId === 'empty')).toEqual({ mountId: 'empty', mountName: 'Empty mount',
-      role: 'empty', motor: null, count: 1 });
+      mountPath: 'mp1:stage[0]/bodytube[0]/innertube[2]', role: 'empty', motor: null, count: 1 });
     const candidates = records.filter(m => m.role === 'candidate');
     if (!row.combo) expect(candidates[0]?.mountName).not.toContain('Picker label');
     expect(candidates.map(m => [m.motor, m.count])).toEqual(row.combo ? [['E20', 2], ['E22', 2]] : [[row.entry.designation, 4]]);
@@ -3324,7 +3428,16 @@ it.each([4, 6])('Round 4: 125 flies every separate %s-ring arrangement into symm
   for (let index = cands.length; index < result.rows.length; index++) {
     const assigned = fly.mock.calls[index]![1].assigned;
     expect(assigned).toHaveLength(n);
-    expect(result.rows[index]!.run!.batchMounts?.every(m => m.role === 'candidate')).toBe(true);
+    const run = result.rows[index]!.run!;
+    expect(run.batchMounts?.every(m => m.role === 'candidate')).toBe(true);
+    const split = n === 4 || run.motorConfig === 'mixed 3+3' ? ring.halves! : ring.pairs!;
+    const expectedGroups = new Map(split.mountGroups!.flatMap((ids, group) => ids.map(id => [id, group + 1])));
+    for (const mount of run.delayResolution!.mounts) {
+      const identity = { mountPath: `mp1:stage[0]/bodytube[0]/innertube[${mount.mountId.slice(4)}]`,
+        group: expectedGroups.get(mount.mountId), count: 1 };
+      expect(mount).toMatchObject(identity);
+      expect(run.batchMounts!.find(m => m.mountId === mount.mountId)).toMatchObject(identity);
+    }
     expect(result.rows[index]!.run!.motorCount).toBe(n);
     const moment = assigned.reduce((sum, [id, mm]) => {
       const angle = Number(findMount(id)['radialDirection']);

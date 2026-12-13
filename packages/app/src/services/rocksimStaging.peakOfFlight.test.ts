@@ -96,14 +96,18 @@ describe('Peak of Flight RockSim separation timers (121)', () => {
       (cfg.ignitions ??= {})[id] = { event: 'burnout', delay: stated };
     }
     const old = await simulateImported(imported, { presets: [] });
-    const oldReport = idFree(old.run);
-    // Only this explicitly changed trigger's recorded metadata differs when
-    // the lower charge is zero. Preserve and compare every other report field.
+    const { designFingerprint: historicalFingerprint, ...oldReport } = idFree(old.run);
+    const { designFingerprint, ...report } = idFree(out.run);
+    // Ignition settings are part of the design even when the two triggers
+    // occur at the same instant for this motor and delay.
+    expect(historicalFingerprint).toMatch(/^fp1:[0-9a-f]{64}$/);
+    expect(designFingerprint).toMatch(/^fp1:[0-9a-f]{64}$/);
+    expect(designFingerprint).not.toBe(historicalFingerprint);
     const translated = oldReport.flightOverrides?.filter(o => o.family === 'ignition' && o.flies.event === 'burnout' && o.flies.delay === stated);
     expect(translated).toHaveLength(1);
     const expectedOverrides = oldReport.flightOverrides?.map(o => o.family === 'ignition' && o.flies.event === 'burnout' && o.flies.delay === stated
       ? { ...o, flies: { ...o.flies, event: 'ejectioncharge' } } : o);
-    expect(idFree(out.run)).toEqual({ ...oldReport, flightOverrides: expectedOverrides });
+    expect(report).toEqual({ ...oldReport, flightOverrides: expectedOverrides });
     expect(out.result.series).toEqual(old.result.series);
     const withoutIds = (result: FlightResult) => result.events.map(({ sourceId: _source, motorMountId: _mount, ...event }) => event);
     expect(withoutIds(out.result)).toEqual(withoutIds(old.result));

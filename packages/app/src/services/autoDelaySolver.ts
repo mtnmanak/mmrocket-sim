@@ -31,6 +31,10 @@ export interface DelayMount {
   legacyAuto?: true;
 }
 export interface MountDelayRecord extends Omit<DelayMount, 'delay' | 'entry' | 'adviseFixed' | 'legacyAuto'> {
+  mountPath?: string;
+  group?: number;
+  motorId?: string;
+  count?: number;
   flownDelay: StoredDelay;
   rawOptimum: number | null;
   recommendedDelay: number | null;
@@ -209,14 +213,15 @@ export function resolutionMatches(r: unknown, mounts: readonly DelayMount[]): r 
  */
 export function canReplayDelays(
   resolution: unknown, assigned: readonly (readonly [string, MountMotor])[], primaryId: string, delayS: number,
-  motorIdentityVerified = false, tree?: RocketTree,
+  motorIdentityVerified = false, tree?: RocketTree, delayMounts?: readonly DelayMount[],
 ): boolean {
   if (!(delayS === Infinity || (finite(delayS) && delayS >= 0))) return false;
   if (resolution !== undefined) {
     if (!validDelayResolution(resolution) || resolution.mounts.length !== assigned.length) return false;
+    if (delayMounts && delayMounts.length !== assigned.length) return false;
     const recorded = new Map(resolution.mounts.map(m => [m.mountId, m]));
     return recorded.has(primaryId) && readDelay(recorded.get(primaryId)!.flownDelay) === delayS
-      && delayMountsOf(assigned, undefined, tree).every(m => {
+      && (delayMounts ?? delayMountsOf(assigned, undefined, tree)).every(m => {
         const flown = recorded.get(m.mountId);
         if (!flown || (!motorIdentityVerified && flown.motorIdentity !== m.motorIdentity)) return false;
         if (flown.mode === 'auto') return m.mode === 'auto' || m.legacyAuto === true;

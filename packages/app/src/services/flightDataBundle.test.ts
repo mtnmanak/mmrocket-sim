@@ -14,7 +14,7 @@ import { carryWeatherProvenance, undoApply, validWeatherSnapshot, type WeatherSn
 import { exportOrk, importOrk } from './orkFile.js';
 import type { WindProfileSource } from './windProfile.js';
 import { exportConfigs } from './exportAssembly.js';
-import { loadRuns } from './simStore.js';
+import { loadRuns, runsToCsv, runsToTable } from './simStore.js';
 import { FlightDataBundleDialog } from '../components/FlightDataBundleDialog.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 
@@ -33,6 +33,34 @@ const input = () => ({ design: { name: 'Test', tree: defaultTree(),
 const filesOf = (x = input()) => unzipSync(buildFlightDataBundle(x).bytes);
 
 describe('flight-data bundle', () => {
+  it('exports the recorded fingerprint and shares the recorded weather place only with bundle consent', () => {
+    const x = input();
+    const weather: WeatherSnapshot = {
+      v: 1, provider: 'open-meteo', endpoint: 'forecast', model: 'best_match',
+      place: { label: 'Recorded town', latitudeDeg: 40, longitudeDeg: -119, method: 'search' },
+      grid: { latitudeDeg: 40, longitudeDeg: -119 }, demElevationM: null, forAltitudeM: 0,
+      timezone: 'UTC', validUnix: 1700000000, retrievedAt: '2023-11-14T22:13:20Z',
+      fetched: { temperatureC: 20, pressureHPa: null, windSpeedMs: null, windGustMs: null, windFromDeg: null },
+      applied: { temperatureC: 20 }, before: {},
+    };
+    const designFingerprint = 'fp1:' + 'a'.repeat(64);
+    const selected = { ...run, designFingerprint, exportContext: runExportContext(x.design.launch, weather) };
+    const editedDesign = { ...x.design, name: 'New design at export' };
+    const opts = { ...x, design: editedDesign, run: selected };
+    const withLocation = filesOf({ ...opts, includeCoordinates: true });
+    const withoutLocation = filesOf(opts);
+    for (const files of [withLocation, withoutLocation]) {
+      expect(JSON.parse(strFromU8(files['run.json']!)).designFingerprint).toBe(designFingerprint);
+      expect(strFromU8(files['design.ork']!)).toContain(editedDesign.name);
+    }
+    expect(strFromU8(withLocation['run.csv']!)).toMatch(/,Recorded town$/);
+    expect(strFromU8(withoutLocation['run.csv']!)).toMatch(new RegExp(designFingerprint + ',$'));
+    expect(Object.values(withoutLocation).map(file => strFromU8(file)).join('')).not.toContain('Recorded town');
+    expect(runsToCsv([selected])).toMatch(new RegExp(designFingerprint + ',$'));
+    expect(runsToTable([selected]).rows[0]!.at(-1)).toBe('');
+    expect(strFromU8(filesOf({ ...x, includeCoordinates: true })['run.csv']!)).toMatch(/,,,,,$/);
+  });
+
   it.each(['retainedAir', 'beforeAir'] as const)('W4-r18(d) credits a searched place carried in %s', field => {
     const x = input();
     const current: WeatherSnapshot = {

@@ -22,6 +22,8 @@ import * as sessionService from './services/session.js';
 import { PHYSICS_REVISION, type SimRun } from './services/simReport.js';
 import { loadNozzleDb, nozzleForMotorId, publishedExitSync, resetNozzleDbCache } from './services/nozzleDb.js';
 import { buildDesign } from './services/buildDesign.js';
+import { flightDesignFingerprint } from './services/designFingerprint.js';
+import * as batchSweep from './services/batchSweep.js';
 import { reflyRun } from './services/flightRunner.js';
 import type { MotorPicker } from './components/MotorPicker.js';
 import type { FlightCharts } from './components/FlightCharts.js';
@@ -103,6 +105,10 @@ vi.mock('./components/SimResults.js', async (importOriginal) => {
 vi.mock('./services/buildDesign.js', async importOriginal => {
   const real = await importOriginal<typeof import('./services/buildDesign.js')>();
   return { ...real, buildDesign: vi.fn(real.buildDesign) };
+});
+vi.mock('./services/designFingerprint.js', async importOriginal => {
+  const real = await importOriginal<typeof import('./services/designFingerprint.js')>();
+  return { ...real, flightDesignFingerprint: vi.fn(real.flightDesignFingerprint) };
 });
 vi.mock('./services/flightRunner.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./services/flightRunner.js')>();
@@ -309,6 +315,7 @@ beforeEach(() => {
   vi.mocked(exportOrk).mockClear();
   vi.mocked(exportCdx1).mockClear();
   vi.mocked(reflyRun).mockClear();
+  vi.mocked(flightDesignFingerprint).mockClear();
 });
 
 afterEach(async () => {
@@ -595,7 +602,7 @@ describe('a stored run from before the pressure-thrust term, on a design with a 
       await act(async () => { button(host, 'Save As / Export').click(); });
       await act(async () => { button(host.querySelector('.file-menu')!, 'Save .ork').click(); });
       await settle(0);
-      const flightData = vi.mocked(exportOrk).mock.calls.at(-1)![0].flightData ?? {};
+      const flightData = vi.mocked(exportOrk).mock.calls.filter(c => !c[0].forFingerprint).at(-1)![0].flightData ?? {};
       await unmountAll();
       return { offered, flightData: Object.keys(flightData).length };
     };
@@ -645,7 +652,7 @@ describe('K9/K15 upgrade with an unchanged design, motor and conditions', () => 
         await act(async () => { button(host, 'Save As / Export').click(); });
         await act(async () => { button(host.querySelector('.file-menu')!, 'Save .ork').click(); });
         await settle();
-        return vi.mocked(exportOrk).mock.calls.at(-1)![0];
+        return vi.mocked(exportOrk).mock.calls.filter(c => !c[0].forFingerprint).at(-1)![0];
       };
       host = await mountApp();
       await settle(50);
@@ -718,7 +725,7 @@ describe('K9/K15 upgrade with an unchanged design, motor and conditions', () => 
   );
 });
 
-it('blocks Launch while a motor swap is waiting for its nozzle lookup', async () => {
+it('blocks Launch and hashes the pending exit in Batch while a motor swap waits for its nozzle lookup', async () => {
   const tree = defaultTree();
   const mount = motorMounts(tree)[0]!;
   seedSession(tree, { [mount.id!]: await c6() });
@@ -728,6 +735,7 @@ it('blocks Launch while a motor swap is waiting for its nozzle lookup', async ()
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
   vi.mocked(nozzleForMotorId).mockImplementation(async () => { await gate; return null; });
+  const sweep = vi.spyOn(batchSweep, 'runBatchSweep').mockResolvedValue({ stopped: false, rows: [] });
   try {
     const a8 = (await loadCatalogueMotor('Estes', 'A8', 3))!;
     await act(async () => { pickerProps.onSelect(a8.label, a8.spec, a8.meta); });
@@ -736,10 +744,23 @@ it('blocks Launch while a motor swap is waiting for its nozzle lookup', async ()
     expect(launchButton.disabled).toBe(true);
     await act(async () => { launchButton.click(); });
     expect(storedRuns()).toHaveLength(0);
+    await act(async () => button(host, 'Batch simulate motors').click());
+    await waitFor(() => !!host.querySelector('[aria-label="Batch simulate motors"]'), 'Batch during nozzle lookup');
+    const batch = host.querySelector<HTMLElement>('[aria-label="Batch simulate motors"]')!;
+    await act(async () => button(batch, 'Simulate').click());
+    expect(sweep).toHaveBeenCalledOnce();
+    expect(await sweep.mock.calls[0]![1].designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
+    expect(vi.mocked(flightDesignFingerprint).mock.lastCall?.[0].tree.components[0]!.nozzleExitDiameter).toBe(0.005);
+    expect(launchButton.disabled).toBe(true);
+    await act(async () => button(batch, 'Close').click());
     await act(async () => { release(); await gate; });
     await waitFor(() => !host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled, 'the nozzle decision');
     expect(input(host, 'Nozzle exit diameter for Sustainer').value).toBe('');
-  } finally { vi.mocked(nozzleForMotorId).mockRestore(); }
+  } finally {
+    release();
+    sweep.mockRestore();
+    vi.mocked(nozzleForMotorId).mockRestore();
+  }
 }, 30000);
 
 it.each([false, true])('keeps a positive exit committed during a delayed motor swap (same value %s)', async sameValue => {
@@ -925,6 +946,7 @@ it('KS2 r3 Launch waits for typed mixed-motor shares and reports a failed lookup
   try {
     expect(host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled).toBe(true);
     expect(storedRuns()).toHaveLength(0);
+    expect(flightDesignFingerprint).not.toHaveBeenCalled();
     await act(async () => { release(); await gate; });
     await waitFor(() => !host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled, 'typed shares lookup settled');
     await launch(host);
@@ -957,6 +979,8 @@ it('KS2 r3 App rebuilds typed shares after a refused motor without a published e
       .toEqual([0.01 ** 2, 0.02 ** 2, undefined]);
     await launch(host);
     expect(storedRuns()).toHaveLength(1);
+    await waitFor(() => !!storedRuns()[0]?.designFingerprint, 'stored fingerprint');
+    expect(vi.mocked(flightDesignFingerprint).mock.calls[0]?.[2]).toEqual(['bad']);
   } finally { vi.mocked(publishedExitSync).mockImplementation(previousLookup); }
 }, 30000);
 

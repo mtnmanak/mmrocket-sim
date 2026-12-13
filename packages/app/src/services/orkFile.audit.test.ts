@@ -18,24 +18,25 @@ const all = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap(n => [n, 
 
 describe('audit import/export regressions', () => {
   it.each([[300, -60], [-300, 60], [180, 180], [-180, -180], [181, -179], [-181, 179],
-    [360, 0], [540, -180], [-200, 160], [359.99999, 0]])('A25:7-1 saves guide angles %s degrees as %s', (degrees, expected) => {
+    [360, 0], [540, -180], [-200, 160], [359.99999, -0.00001]])('A25:7-1 saves guide angles %s degrees as %s', (degrees, expected) => {
     const angle = degrees * Math.PI / 180;
     const tree: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', length: 0.5,
       outerRadius: 0.03, children: ['launchlug', 'railbutton'].map(type => ({
         type: type as ComponentNode['type'], name: type, angleOffset: angle,
       })) }] }] };
     const saved = exportOrk({ name: 'Angles', tree });
-    const angles = [...saved.matchAll(/<(?:angleoffset[^>]*|radialdirection)>([^<]+)<\//g)].map(m => Number(m[1]));
-    expect(angles).toEqual([expected, expected, expected]);
+    const angles = [...saved.matchAll(/<(?:angleoffset|radialdirection)[^>]*>([^<]+)<\//g)].map(m => Number(m[1]));
+    expect(angles).toHaveLength(3);
+    for (const degrees of angles) expect(degrees).toBeCloseTo(expected, 11);
     expect(saved).not.toContain('>-0.0000</');
     const reopened = importOrk(saved);
     for (const type of ['launchlug', 'railbutton']) {
       const part = all(reopened.tree.components).find(n => n.type === type)!;
       const flown = all(engineTree(tree).components).find(n => n.type === type)!;
       const flownAgain = all(engineTree(reopened.tree).components).find(n => n.type === type)!;
-      // Four decimal degrees on disk; compare physical orientation across +/- pi.
-      expect(reducePi(Number(part['angleOffset']) - Number(flown['angleOffset']))).toBeCloseTo(0, 6);
-      expect(reducePi(Number(flownAgain['angleOffset']) - Number(flown['angleOffset']))).toBeCloseTo(0, 6);
+      // Angles stay in the desktop setter's signed range.
+      expect(reducePi(Number(part['angleOffset']) - Number(flown['angleOffset']))).toBeCloseTo(0, 14);
+      expect(reducePi(Number(flownAgain['angleOffset']) - Number(flown['angleOffset']))).toBeCloseTo(0, 14);
     }
     const rkt = exportRkt({ name: 'Angles', tree });
     const diskAngle = Number(rkt.match(/<LaunchLug>[\s\S]*?<RadialAngle>([^<]+)/)![1]);

@@ -1,4 +1,5 @@
 import { recordedConfiguration, runConfigurationLabel, runOverrideText, runStatus } from './runConfiguration.js';
+import { validDelayResolution } from './autoDelaySolver.js';
 import { validRunExportContext } from './runExportContext.js';
 import type { DesignMatchKey } from './simReport.js';
 import { restoredWarnings, storedWarnings } from './storedWarnings.js';
@@ -85,6 +86,10 @@ export const MAX_RUNS = 500;
  */
 const ARRAY_FIELDS = ['deployments', 'branches', 'boosterMotors', 'simWarnings'] as const;
 
+function positiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
 export function loadRuns(): SimRun[] {
   historyRecovery = undefined;
   try {
@@ -125,7 +130,7 @@ export function loadRuns(): SimRun[] {
         || !r.launchGuideDesignValues.every(key => key === 'cg' || key === 'cp' || key === 'stability')) {
         delete r.launchGuideDesignValues;
       }
-      for (const key of ['motorSetKey', 'designKey', 'conditionsKey', 'motorConfig', 'flightConfig', 'flightConfigId', 'motorType', 'propellant', 'motorCase', 'motorDesignation', 'motorDisplayName', 'importedRunId', 'delayMountId'] as const) {
+      for (const key of ['motorSetKey', 'designKey', 'conditionsKey', 'motorConfig', 'flightConfig', 'flightConfigId', 'motorType', 'propellant', 'motorCase', 'motorDesignation', 'motorDisplayName', 'importedRunId', 'delayMountId', 'designFingerprint', 'motorId', 'mountPath'] as const) {
         if (typeof r[key] !== 'string') delete r[key];
       }
       if (r.motorDisplayName !== undefined && !r.motorDisplayName.trim()) delete r.motorDisplayName;
@@ -165,7 +170,23 @@ export function loadRuns(): SimRun[] {
       if (r.completeMotorCount !== true) delete r.completeMotorCount;
       if (r.batchLoadoutUnavailable !== true) delete r.batchLoadoutUnavailable;
       if (r.batch === true && oversizedBatchMounts(r.batchMounts)) r.batchLoadoutUnavailable = true;
-      if (r.batchMounts !== undefined && !validBatchMounts(r.batchMounts)) {
+      const delayMounts: unknown = r.delayResolution?.mounts;
+      if (Array.isArray(delayMounts)) {
+        for (const item of delayMounts as unknown[]) {
+          if (item === null || typeof item !== 'object') continue;
+          const mount = item as { mountPath?: unknown; motorId?: unknown; group?: unknown; count?: unknown };
+          if (typeof mount.mountPath !== 'string') delete mount.mountPath;
+          if (typeof mount.motorId !== 'string') delete mount.motorId;
+          if (!positiveInteger(mount.group)) delete mount.group;
+          if (!positiveInteger(mount.count)) delete mount.count;
+        }
+      }
+      if (validBatchMounts(r.batchMounts)) {
+        for (const mount of r.batchMounts) {
+          if (typeof mount.mountPath !== 'string') delete mount.mountPath;
+          if (!positiveInteger(mount.group)) delete mount.group;
+        }
+      } else if (r.batchMounts !== undefined) {
         if (completeFlightMotorCount(r) || launchMountCountsMatch(r)) r.completeMotorCount = true;
         delete r.batchMounts;
       }
@@ -416,6 +437,22 @@ export function addRun(run: SimRun): SimRun[] {
   return persist([run, ...loadRuns()], 1);
 }
 
+/** Patch optional metadata in place, preserving the history write status and every other row. */
+export function stampRunDesignFingerprint(id: string, designFingerprint: string): boolean {
+  try {
+    const runs: unknown = JSON.parse(localStorage.getItem(KEY) ?? 'null');
+    if (!Array.isArray(runs)) return false;
+    const row = (runs as unknown[]).find((run): run is Record<string, unknown> =>
+      typeof run === 'object' && run !== null && 'id' in run && run.id === id);
+    if (!row) return false;
+    row['designFingerprint'] = designFingerprint;
+    localStorage.setItem(KEY, JSON.stringify(runs));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function addRuns(newRuns: SimRun[]): SimRun[] {
   return persist([...newRuns, ...loadRuns()], newRuns.length);
 }
@@ -543,7 +580,7 @@ const G_MS2 = 9.80665;
  * is passed; without one they stay SI (tests, back-compat).
  */
 function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodExitVelocity, provenance: DesignMatchKey | null = null,
-  spreadsheet = false): [string, (r: SimRun) => string | number][] {
+  spreadsheet = false, includeWeatherPlace = false): [string, (r: SimRun) => string | number][] {
   const delayText = (r: SimRun, field: Parameters<typeof candidateDelayText>[1], format: (value: number) => string = String) =>
     candidateDelayText(r, field, format, spreadsheet ? 'workbook' : 'display');
   // Convert an SI value to the user's unit for `quantity` (SI when no prefs).
@@ -730,7 +767,37 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
     return flightFlag(r, branches.some(b => b.safeLandingRate === false) ? false
       : branches.length && branches.every(b => b.safeLandingRate === true) ? true : null);
   }],
+  ['Motor ID', r => typeof r.motorId === 'string' ? r.motorId : ''],
+  ['Mount path', r => typeof r.mountPath === 'string' ? r.mountPath : ''],
+  ['Mount composition', mountComposition],
+  ['Design fingerprint', r => typeof r.designFingerprint === 'string' ? r.designFingerprint : ''],
+  ['Weather place', r => includeWeatherPlace ? runWeatherPlace(r) : ''],
   ];
+}
+
+function mountComposition(run: SimRun): string {
+  const resolution = run.delayResolution;
+  if (!validDelayResolution(resolution)) return '';
+  const mounts = resolution.mounts.map(({ mountPath, motorId, count, group }) => ({
+    mountPath,
+    motorId: typeof motorId === 'string' ? motorId : '',
+    count,
+    ...(Number.isInteger(group) && group! > 0 ? { group } : {}),
+  }));
+  return mounts.every(m => typeof m.mountPath === 'string' && Number.isInteger(m.count) && m.count! > 0)
+    ? JSON.stringify(mounts) : '';
+}
+
+function runWeatherPlace(run: SimRun): string {
+  const context = run.exportContext;
+  if (validRunExportContext(context)) {
+    if (context.weather?.place.label.trim()) return noteText(context.weather.place.label);
+    const source = context.launch.windProfileSource;
+    if (source?.kind === 'open-meteo' && source.place.trim()) return noteText(source.place);
+  }
+  const source = run.windProfileSource;
+  return run.windLevels?.length && validWindLevels(run.windLevels) && validWindProfileSource(source) && source.kind === 'open-meteo'
+    ? noteText(source.place) : '';
 }
 
 function completeBatchCount(run: SimRun): number | null {
@@ -789,8 +856,9 @@ function flag(v: boolean | null): string {
  * preferred units (headers carry the unit); omitted = SI detail columns.
  * Lead apogee follows Altitude; the other flight-day comparison units stay fixed.
  */
-export function runsToCsv(runs: SimRun[], units?: UnitSelection, railThreshold: number = SAFETY.minRodExitVelocity, provenance: DesignMatchKey | null = null): string {
-  const cols = buildColumns(units, railThreshold, provenance);
+export function runsToCsv(runs: SimRun[], units?: UnitSelection, railThreshold: number = SAFETY.minRodExitVelocity,
+  provenance: DesignMatchKey | null = null, { includeWeatherPlace = false } = {}): string {
+  const cols = buildColumns(units, railThreshold, provenance, false, includeWeatherPlace);
   const header = cols.map(([label]) => csvCell(label)).join(',');
   const rows = runs.map((r) => cols.map(([, f]) => csvCell(f(r))).join(','));
   return [header, ...rows].join('\n');

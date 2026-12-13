@@ -12,7 +12,7 @@ import { FlightLoadStats } from './FlightLoadStats.js';
 import { LOAD_WINDOW } from '../services/flightLoads.js';
 import { MACH_AUTO_THRESHOLD } from '../services/machProbe.js';
 import { PAD_GUST_SETTING_LABEL, windProfileSummary } from '../services/windProfile.js';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity, fmtAltitude, fmtSi } from '../prefs/units.js';
 import { clickable } from './clickable.js';
@@ -541,12 +541,17 @@ export function historyMotorLabel(r: Pick<SimRun, 'manufacturer' | 'motor' | 'mo
   return named ? motor : `${r.manufacturer} ${motor}`.trim();
 }
 
+export interface SimHistoryHandle {
+  stampUndo: (id: string, designFingerprint: string) => void;
+}
+
 export function SimHistory({
-  runs, onRunsChange, onSelect, selectedId,
+  runs, onRunsChange, onSelect, selectedId, historyRef,
   canShowCharts, onShowCharts, reflyingId, flightRunning, hasChartsFor, designName, documentGeneration, provenance = null,
 }: {
   provenance?: DesignMatchKey | null;
   runs: SimRun[];
+  historyRef?: Ref<SimHistoryHandle>;
   onRunsChange: (runs: SimRun[]) => void;
   /** Click a row to load that run into the launch report. */
   onSelect?: (run: SimRun) => void;
@@ -603,6 +608,10 @@ export function SimHistory({
   const statuses = useMemo(() => open
     ? new Map(runs.map(run => [run, runStatus(run, provenance)])) : null, [open, runs, provenance]);
   const [undo, setUndo] = useState<{ run: SimRun; beforeId: string | null } | null>(null);
+  useImperativeHandle(historyRef, () => ({
+    stampUndo: (id, designFingerprint) => setUndo(entry => entry?.run.id === id
+      ? { ...entry, run: { ...entry.run, designFingerprint } } : entry),
+  }), []);
   const undoRef = useRef<HTMLButtonElement>(null);
   const historyToggle = useRef<HTMLButtonElement>(null);
   const emptyHistory = useRef<HTMLDivElement>(null);
@@ -612,7 +621,8 @@ export function SimHistory({
     restoreUndoFocus.current = false;
   });
   // The ✕ that had the focus went with its row; Undo takes it.
-  useEffect(() => { if (undo) undoRef.current?.focus(); }, [undo]);
+  const undoId = undo?.run.id;
+  useEffect(() => { if (undoId !== undefined) undoRef.current?.focus(); }, [undoId]);
   if (runs.length === 0 && undo === null) return <div ref={emptyHistory} tabIndex={-1}
     role="region" aria-label="Saved simulations" className="sr-only">No saved simulations.</div>;
 

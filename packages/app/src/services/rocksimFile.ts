@@ -82,6 +82,45 @@ export const MAX_RKT_SIMULATION_RECORDS = 4096;
 const LEN = 1000; // mm → m
 const RAD = 2000; // mm diameter → m radius
 
+const wallFromDiameters = (odMm: number, idMm: number): number => Math.max(0, (odMm - idMm) / RAD);
+
+/** Keep the original bore text if exact, otherwise seek a round-trippable value. */
+function boreForWall(outerRadiusM: number, wallM: number): number {
+  const odMm = outerRadiusM * RAD;
+  const base = Math.max(0, outerRadiusM - wallM) * RAD;
+  if (wallFromDiameters(odMm, base) === wallM) return base;
+  const fallback = Math.max(0, odMm - wallM * RAD);
+  const solidWall = wallFromDiameters(odMm, 0);
+  if (wallM === solidWall) return 0;
+  if (wallM === 0) return odMm;
+  if (!(wallM > 0 && wallM < solidWall && Number.isFinite(odMm))) return fallback;
+
+  // The reader is monotone in the bore. Find the first double whose wall
+  // is at or below the target. A rounding step can skip the target entirely.
+  let lo = 0;
+  let hi = odMm;
+  for (;;) {
+    const mid = lo + (hi - lo) / 2;
+    if (mid === lo || mid === hi) break;
+    if (wallFromDiameters(odMm, mid) > wallM) lo = mid;
+    else hi = mid;
+  }
+  if (wallFromDiameters(odMm, hi) !== wallM) return fallback;
+
+  // At each precision, test the decimal nearest the lower boundary and the
+  // next one above it. Use integer digits so a 17-digit step stays exact.
+  for (let digits = 1; digits <= 17; digits++) {
+    const [significand, exponent] = hi.toExponential(digits - 1).split('e');
+    const nearest = Number(`${significand!}e${exponent!}`);
+    if (wallFromDiameters(odMm, nearest) === wallM) return nearest;
+    if (nearest >= hi) continue;
+    const next = BigInt(significand!.replace('.', '')) + 1n;
+    const above = Number(`${next}e${Number(exponent) - digits + 1}`);
+    if (wallFromDiameters(odMm, above) === wallM) return above;
+  }
+  return hi;
+}
+
 /**
  * RockSim's `<MotorDia>` (file units) for a mount node — through `mountBore`,
  * which is the one definition of what a mount's bore IS.
@@ -919,7 +958,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
 
   const tubeThickness = (el: XmlElement): number | undefined => {
     const id = num(el, 'ID', NaN);
-    return Number.isFinite(id) && id >= 0 ? Math.max(0, (num(el, 'OD', 24) - id) / RAD) : undefined;
+    return Number.isFinite(id) && id >= 0 ? wallFromDiameters(num(el, 'OD', 24), id) : undefined;
   };
 
   /**
@@ -1426,7 +1465,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         const od = num(el, 'OD', 5);
         const id = num(el, 'ID', NaN);
         n['outerRadius'] = od / RAD;
-        n['thickness'] = Number.isFinite(id) && id >= 0 ? Math.max(0, (od - id) / RAD) : 0.0004;
+        n['thickness'] = Number.isFinite(id) && id >= 0 ? wallFromDiameters(od, id) : 0.0004;
         // Where the lug sits around the body (RockSim RadialAngle, RADIANS —
         // same convention this file already reads for tube fins and pods).
         // Dropped until v0.103, which is why Level 3 Rocket's two lugs, stored
@@ -4278,8 +4317,10 @@ export function exportRkt(input: RktExportInput): string {
   ) => {
     emit('<BodyTube>');
     common(node, parent, `Inner Tube${suffix}`, { copies });
-    emit(`<OD>${nnum(node, 'outerRadius', 0.0095) * RAD}</OD>`);
-    emit(`<ID>${Math.max(0, nnum(node, 'outerRadius', 0.0095) - nnum(node, 'thickness', 0.0005)) * RAD}</ID>`);
+    // The reader subtracts the two diameters before converting the wall to SI.
+    const outerRadius = nnum(node, 'outerRadius', 0.0095);
+    emit(`<OD>${outerRadius * RAD}</OD>`);
+    emit(`<ID>${boreForWall(outerRadius, nnum(node, 'thickness', 0.0005))}</ID>`);
     emit(`<Len>${nnum(node, 'length', 0.07) * LEN}</Len>`);
     emit(`<IsMotorMount>${node['motorMount'] === true ? 1 : 0}</IsMotorMount>`);
     emit(`<MotorDia>${motorDia(node, 0.0095)}</MotorDia>`);
@@ -4372,10 +4413,11 @@ export function exportRkt(input: RktExportInput): string {
       case 'bodytube': {
         emit('<BodyTube>');
         common(node, parent, 'Body tube');
-        emit(`<OD>${nnum(node, 'outerRadius', 0.012) * RAD}</OD>`);
+        const outerRadius = nnum(node, 'outerRadius', 0.012);
+        emit(`<OD>${outerRadius * RAD}</OD>`);
         // RockSim sees a solid rod. Keep the flag and hollow wall for app round trips.
         emit(`<ID>${node['filled'] === true ? 0
-          : Math.max(0, nnum(node, 'outerRadius', 0.012) - kernelNum(node, 'thickness')) * RAD}</ID>`);
+          : boreForWall(outerRadius, kernelNum(node, 'thickness'))}</ID>`);
         if (node['filled'] === true) {
           emit('<mmrsim-filled>true</mmrsim-filled>');
           emit(`<mmrsim-hollow-wall-mm>${kernelNum(node, 'thickness') * LEN}</mmrsim-hollow-wall-mm>`);
@@ -4456,16 +4498,19 @@ export function exportRkt(input: RktExportInput): string {
             : nnum(parent, 'outerRadius', 0.012) - nnum(parent, 'thickness', 0.0005)
           : 0.012));
         const od = nnum(node, 'outerRadius', parentInner);
-        emit(`<OD>${od * RAD}</OD>`);
-        const id = node.type === 'bulkhead' ? 0
-          : node.type === 'centeringring' ? nnum(node, 'innerRadius', Math.min(ctx.mountOuterRadius ?? 0, od))
-          : nnum(node, 'innerRadius', Math.max(0, od - kernelNum(node, 'thickness')));
+        const odMm = od * RAD;
+        emit(`<OD>${odMm}</OD>`);
+        const explicitInnerRadius = numOpt(node, 'innerRadius');
+        const idMm = node.type === 'bulkhead' ? 0
+          : explicitInnerRadius !== undefined ? explicitInnerRadius * RAD
+          : node.type === 'centeringring' ? Math.min(ctx.mountOuterRadius ?? 0, od) * RAD
+          : boreForWall(od, kernelNum(node, 'thickness'));
         if (node.type === 'centeringring' && usage === 0 && numOpt(node, 'innerRadius') === 0) {
           notes?.push(`“${noteField(nameOr(node, 'Centering ring'))}”: a solid centering ring is saved with inside diameter 0, `
             + 'which RockSim files use for an automatic hole; it reopens with a hole sized to the motor tube. '
             + 'Save as .ork to keep it solid.');
         }
-        emit(`<ID>${id * RAD}</ID>`);
+        emit(`<ID>${idMm}</ID>`);
         emit(`<Len>${kernelNum(node, 'length') * LEN}</Len>`);
         emit(`<UsageCode>${usage}</UsageCode>`);
         emit('</Ring>');
@@ -4624,8 +4669,9 @@ export function exportRkt(input: RktExportInput): string {
       case 'launchlug': {
         emit('<LaunchLug>');
         common(node, parent, 'Launch lug');
-        emit(`<OD>${nnum(node, 'outerRadius', 0.0022) * RAD}</OD>`);
-        emit(`<ID>${Math.max(0, nnum(node, 'outerRadius', 0.0022) - nnum(node, 'thickness', 0.0003)) * RAD}</ID>`);
+        const outerRadius = nnum(node, 'outerRadius', 0.0022);
+        emit(`<OD>${outerRadius * RAD}</OD>`);
+        emit(`<ID>${boreForWall(outerRadius, nnum(node, 'thickness', 0.0003))}</ID>`);
         emit(`<Len>${nnum(node, 'length', 0.05) * LEN}</Len>`);
         // The clock angle around the body, in RADIANS — desktop's own mapping
         // (rocksim/export/LaunchLugDTO.java:39 setRadialAngle(getAngleOffset()),
@@ -4656,11 +4702,11 @@ export function exportRkt(input: RktExportInput): string {
         const host = parent?.type === 'bodytube' ? parent : undefined;
         const tubeR = host && numOpt(node, 'outerRadius') === undefined
           ? tubeFinRadius(node, kernelNum(host, 'outerRadius')) : nnum(node, 'outerRadius', 0.012);
-        const tubeIR = host
-          ? tubeR - tubeFinWall(node, tubeR, host['filled'] === true ? kernelNum(host, 'outerRadius') : kernelNum(host, 'thickness'))
-          : Math.max(0, tubeR - nnum(node, 'thickness', 0.0005));
+        const wall = host
+          ? tubeFinWall(node, tubeR, host['filled'] === true ? kernelNum(host, 'outerRadius') : kernelNum(host, 'thickness'))
+          : nnum(node, 'thickness', 0.0005);
         emit(`<OD>${tubeR * RAD}</OD>`);
-        emit(`<ID>${tubeIR * RAD}</ID>`);
+        emit(`<ID>${boreForWall(tubeR, wall)}</ID>`);
         emit(`<Len>${nnum(node, 'length', 0.1) * LEN}</Len>`);
         const rotation = podAngle === null ? nnum(node, 'rotation', 0) : reducePi(nnum(node, 'rotation', 0) + podAngle);
         if (rotation !== 0) {

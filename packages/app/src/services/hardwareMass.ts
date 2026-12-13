@@ -205,6 +205,11 @@ export interface HardwareMassInput {
  */
 export const LEGACY_PAD_MASS_KEY = 'legacy';
 
+/** A legacy weighing must be checked against the loaded mass before it is keyed. */
+export function effectiveWeighedWith(key: string | undefined): string | undefined {
+  return key === LEGACY_PAD_MASS_KEY ? undefined : key;
+}
+
 /**
  * ONE spelling of a motor's identity: the EX library id when it is one, else
  * manufacturer/designation. Byte-identical to the term `motorSetKeyOf` (now

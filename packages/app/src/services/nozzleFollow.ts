@@ -51,6 +51,17 @@ export interface StageMotors {
   unlitMotors?: StageMotors['motors'];
 }
 
+export const installedStageMotors = (stage: StageMotors) => [...stage.motors, ...(stage.unlitMotors ?? [])]
+  .sort((a, b) => a.mountId.localeCompare(b.mountId));
+
+export const stageMotorIdentity = (m: StageMotors['motors'][number]) => [m.mountId, m.motorId, m.count, m.identity];
+
+/** A typed exit belongs to the whole installed set, including unlit motors. */
+export function installedStageMotorKey(stage: StageMotors): string {
+  const motors = installedStageMotors(stage);
+  return motors.length ? JSON.stringify(motors.map(stageMotorIdentity)) : '';
+}
+
 /**
  * Every stage in the tree with the motors loaded in it — including stages with
  * no motor at all, because "the motor was removed" is the change this whole

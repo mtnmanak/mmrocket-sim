@@ -10,6 +10,7 @@ import { useNozzleFollow, type NozzleCleared, type NozzleLookup } from './useNoz
 import { HISTORY_COALESCE_MS, useTreeHistory, type TreeHistory } from './useTreeHistory.js';
 import { addExMotors, deleteExMotor, exToMotorSpec, parseEng, parseRse } from '../services/exMotors.js';
 import { nozzleForMountedEx, nozzleForMotorId } from '../services/nozzleDb.js';
+import { flightDesignFingerprint } from '../services/designFingerprint.js';
 
 /**
  * The nozzle-follow rule as App runs it (Eric, 2026-09-13): the stage's exit
@@ -773,15 +774,27 @@ describe('useNozzleFollow under the undo history', () => {
     const gate = new Promise<void>((r) => { release = r; });
     const slow: NozzleLookup = async (id) => { await gate; return lookup(id); };
     const m = mountMini(withMount(0.012), 'J1', { look: slow });
+    const fingerprint = async () => {
+      const value = await flightDesignFingerprint({ tree: m.current.h.treeRef.current, savedConfigs: [], activeConfigId: null,
+        mountMotors: { [MOUNT]: record('K1') }, measured: { massKg: null, cgM: null } });
+      expect(value).toMatch(/^fp1:[a-f0-9]{64}$/);
+      return value;
+    };
     await settle();
     await swap(m, 'K1');                                 // pending: the tree still holds J1's 12 mm
+    expect(m.current.pending).toBe(true);
+    const pending = await fingerprint();
     await edit(m, (t) => ({ ...t, name: 'renamed' }));   // pushes that 12 mm state
     await act(async () => { release(); await gate; });
     await settle();
+    expect(m.current.pending).toBe(false);
     expect(exitOf(m.current.h.treeRef.current)).toBeUndefined();
+    const settled = await fingerprint();
+    expect(settled).not.toBe(pending);
     await undo(m);
     expect(m.current.h.treeRef.current.name).toBe('r');
     expect(exitOf(m.current.h.treeRef.current)).toBeUndefined();
+    expect(await fingerprint()).toBe(settled);
   });
 
   it('undoing a nozzle typed for the motor still loaded puts back the value before it', async () => {

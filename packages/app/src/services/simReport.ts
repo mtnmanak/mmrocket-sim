@@ -42,8 +42,21 @@ import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/fligh
 import { cachedCurveFallbackNote } from './thrustcurve.js';
 import { BASE_DRAG_MARGIN_NOTE } from './baseDragImportNotes.js';
 
+/** The catalogue ID comes from loaded metadata, never a delay identity or an EX library ID. */
+function catalogueMotorId(id: string | undefined): string | undefined {
+  return id && !id.startsWith('ex:') ? id : undefined;
+}
+
+export interface RunMountPath {
+  mountPath: string;
+  /** One-based combination group within the run. */
+  group?: number;
+}
+
 export interface BatchMountRecord {
   mountId: string;
+  mountPath?: string;
+  group?: number;
   mountName: string;
   role: 'candidate' | 'kept' | 'empty';
   motor: string | null;
@@ -594,6 +607,9 @@ export interface BranchReport {
 export interface SimRun extends WindProfileConditions, AeroProvenance {
   /** Optional on older runs. Metadata for local flight-data bundles, never a replay input. */
   exportContext?: RunExportContext;
+  designFingerprint?: string;
+  motorId?: string;
+  mountPath?: string;
   /** N007/N010: frozen limits; later preference edits cannot rewrite this flight. */
   advisoryLimits?: FlightAdvisories;
   /** Air-relative peak from Mach × local sound speed; absent on older runs without Vs. */
@@ -1372,9 +1388,10 @@ export function runMatchesDesign(run: SimRun, cur: DesignMatchKey, options?: Phy
 
 /** Replay the recorded settings when the design and flown motor provenance match. */
 export function runMatchesReplayDesign(run: SimRun, cur: DesignMatchKey,
-  assigned: readonly (readonly [string, MountMotor])[], primaryId: string, tree: RocketTree): boolean {
+  assigned: readonly (readonly [string, MountMotor])[], primaryId: string, tree: RocketTree,
+  delayMounts?: readonly DelayMount[]): boolean {
   return validDelayResolution(run.delayResolution)
-    && canReplayDelays(run.delayResolution, assigned, primaryId, run.delayS, true, tree)
+    && canReplayDelays(run.delayResolution, assigned, primaryId, run.delayS, true, tree, delayMounts)
     && compareRun(run, cur, undefined, true)?.length === 0;
 }
 
@@ -2316,6 +2333,9 @@ export function buildSimRun(input: {
   /** SimRun.refusedMountIds: stamped only when the build refused a mount. */
   refusedMountIds?: readonly string[];
   primaryMountId?: string;
+  launchMountId?: string;
+  mountPaths?: ReadonlyMap<string, RunMountPath>;
+  designFingerprint?: string;
   result: FlightResult;
   info: DesignStaticInfo;
   motor: MotorSpec;
@@ -2641,9 +2661,15 @@ export function buildSimRun(input: {
     : input.delayResolution ? fixedOptimum(input.primaryMountId ?? '') : summary.optimumDelay ?? null;
   // Fixed delays are flown unchanged; attach only advice established for this
   // mount on the main carrier. Detached or ambiguous burnouts stay unavailable.
+  const catalogueIds = new Map(input.advisoryMotors?.map(([id, mm]) => [id, catalogueMotorId(mm.meta.motorId)]));
   const delayResolution = input.delayResolution ? {
     ...input.delayResolution,
-    mounts: input.delayResolution.mounts.map(m => {
+    mounts: input.delayResolution.mounts.map(record => {
+      const path = input.mountPaths?.get(record.mountId);
+      const motorId = catalogueIds.get(record.mountId);
+      const m = path ? { ...record, ...path, ...(motorId ? { motorId } : {}),
+        ...(input.advisoryTree ? { count: mountMotorCount(input.advisoryTree, record.mountId) } : {}),
+      } : record;
       if (m.mode === 'auto' || m.rawOptimum !== null) return m;
       const rawOptimum = fixedOptimum(m.mountId);
       const assigned = m.constraint ? input.advisoryMotors?.find(([id]) => id === m.mountId)?.[1] : undefined;
@@ -2963,6 +2989,8 @@ export function buildSimRun(input: {
     { names: input.advisoryMountNames }) : [];
   const thrustWarnings = input.advisoryTree ? asymmetricThrustWarnings(input.advisoryTree,
     (input.advisoryMotors ?? []).filter(([id]) => !input.refusedMountIds?.includes(id)), result, input.advisoryMountNames) : [];
+  const mountPath = input.mountPaths?.get(input.launchMountId ?? input.primaryMountId ?? '')?.mountPath;
+  const motorId = catalogueMotorId(meta?.motorId);
   return {
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
     when: Date.now(),
@@ -2970,6 +2998,9 @@ export function buildSimRun(input: {
     rocket: rocketName,
     motor: displayDesignation(motor.designation, meta?.manufacturer),
     motorDesignation: motor.designation,
+    ...(motorId ? { motorId } : {}),
+    ...(mountPath ? { mountPath } : {}),
+    ...(input.designFingerprint ? { designFingerprint: input.designFingerprint } : {}),
     ...(input.motorDisplayName !== undefined ? { motorDisplayName: input.motorDisplayName } : {}),
     manufacturer: meta?.manufacturer ?? '',
     motorDiameterMm: Math.round(motor.diameter * 1000 * 10) / 10,
@@ -3060,7 +3091,7 @@ export function buildSimRun(input: {
     ...(input.launchAllUnlit ? { launchAllUnlit: true } : {}),
     ...(input.flightOverrides !== undefined ? { flightOverrides: structuredClone(input.flightOverrides) } : {}),
     ...(input.batch ? { batch: true } : {}),
-    ...(validBatchMounts(input.batchMounts) ? { batchMounts: input.batchMounts } : {}),
+    ...(validBatchMounts(input.batchMounts) ? { batchMounts: input.batchMounts.map(m => ({ ...m, ...input.mountPaths?.get(m.mountId) })) } : {}),
     ...(input.batchLoadoutUnavailable ? { batchLoadoutUnavailable: true } : {}),
     ...(input.primaryMountId ? { delayMountId: input.primaryMountId } : {}),
     // Provenance for the .ork <flightdata> guard. Absent inputs stay absent

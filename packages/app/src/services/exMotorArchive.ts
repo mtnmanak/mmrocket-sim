@@ -25,13 +25,15 @@ function snapshotId(identity: string): string {
 }
 
 /** Save loaded data even when its browser library changed or disappeared. */
-export function archiveExMotors(mounted: readonly OrkExportMotor[], notes: string[]): {
+export function archiveExMotors(
+  mounted: readonly OrkExportMotor[], notes: string[], exLibrary: () => readonly ExMotor[] = loadExMotors,
+): {
   json: string | null; ids: Map<OrkExportMotor, string | null>;
 } {
   const ids = new Map<OrkExportMotor, string | null>();
   const exRefs = mounted.filter(m => m.exMotorId !== undefined || m.exMotorSpec);
   if (!exRefs.length) return { json: null, ids };
-  const library = new Map(loadExMotors().map(m => [m.motorId, m]));
+  const library = new Map(exLibrary().map(m => [m.motorId, m]));
   const definitions = new Map<string, ExMotor>();
   const identities = new Map<string, string>();
   const candidates: { ref: OrkExportMotor; motor: ExMotor; identity: string }[] = [];

@@ -48,6 +48,15 @@ const state = (tree: RocketTree, mountMotors: Record<string, MountMotor>, over: 
 });
 const c6 = async () => (await loadCatalogueMotor('Estes', 'C6', 5))!;
 
+it('completes a headless design flight without using Web Crypto', async () => {
+  const s = await starter();
+  const digest = vi.spyOn(crypto.subtle, 'digest').mockRejectedValue(new Error('digest failed'));
+  const out = await simulateDesign(s, { aero: CLASSIC });
+  expect(digest).not.toHaveBeenCalled();
+  expect(out.run).not.toHaveProperty('designFingerprint');
+  expect(out.run.maxAltitude).toBeGreaterThan(0);
+});
+
 it('S7b-2 the shared API/headless runner emits the same flight weights as the app projection', async () => {
   const s = await starter();
   const mount = motorMounts(s.tree)[0]!;

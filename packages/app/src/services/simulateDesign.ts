@@ -11,8 +11,9 @@ import { effectiveAero } from '../prefs/aeroChoice.js';
 import { DEFAULT_PREFS } from '../prefs/preferences.js';
 import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
 import type { OrkMotorRef } from './orkFile.js';
-import { hasIgnitionSourceStage, isOnLaunchStage, motorisedStagesWithNozzle, mountMotorCount, stageRecoveryById, stagesWithRecoveryDevice  } from '../tree/treeModel.js';
+import { hasIgnitionSourceStage, isOnLaunchStage, launchMountOf, motorisedStagesWithNozzle, motorMountPaths, mountMotorCount, stageRecoveryById, stagesWithRecoveryDevice  } from '../tree/treeModel.js';
 import { APP_VERSION } from '../version.js';
+import { LEGACY_PAD_MASS_KEY } from './hardwareMass.js';
 import { buildDesign, KERNEL_HANDLES, type BuildHandle, type BuiltDesign, type HandleFactory } from './buildDesign.js';
 import {
   deriveLaunchInputs, designBuildInputOf, flightBuildKeyOf, hardwareDeltaKgOf, legacyPadMassStepOf, mountNamesOf, provenanceKeyOf,
@@ -23,7 +24,7 @@ import { flyLaunch, type LaunchFlight } from './flightRunner.js';
 import { DEFAULT_TIME_STEP_S, flownMaxFlightTimeS, kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { applyLegacyPadMassStep } from './padMassReconcile.js';
 import type { HeldNote } from './notices.js';
-import { buildSimRun, type DesignMatchKey, type FreshSimRun } from './simReport.js';
+import { buildSimRun, type DesignMatchKey, type FreshSimRun, type RunMountPath } from './simReport.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { padMassTextFor } from './unitText.js';
 import type { WeatherSnapshot } from './weatherSnapshot.js';
@@ -87,6 +88,7 @@ export interface BuiltLaunchInput<R extends BuildHandle = OrkRocket> {
   /** App: `built` (this render's). */
   built: BuiltDesign<R>;
   tree: RocketTree;
+  mountPaths?: ReadonlyMap<string, RunMountPath>;
   /** What App's memos derived; the caller has already applied the Launch gate. */
   derived: Pick<LaunchDerivation, 'mounts' | 'stageList' | 'effectiveSupersonic'> & {
     assigned: Assigned;
@@ -137,6 +139,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const refusal = savedConfigs.find(c => c.id === activeConfigId)?.motorLoadoutRefusal;
   if (refusal) throw new Error(noteText(refusal));
   const { mounts, stageList, assigned, effectiveSupersonic, primaryMountId } = derived;
+  const mountPaths = input.mountPaths ?? new Map([...motorMountPaths(tree)].map(([id, mountPath]) => [id, { mountPath }]));
   const catalogue = input.motorCatalogue ?? labelCatalogue();
   const delayEntries = new Map(assigned.map(([id, motor]) => [id, mountedDelayEntry(motor, catalogue)]));
   const { aeroMode, effectiveKbf } = aero;
@@ -237,6 +240,8 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     ...(input.mountName ? { displayMountName: input.mountName, advisoryMountNames: mountNames } : {}),
     result: res,
     delayResolution, primaryMountId: reportedId,
+    launchMountId: installedLaunchMountOf(tree, mounts, installed) ?? undefined,
+    mountPaths,
     batchMounts: frozenMounts,
     completeMotorCount: true,
     ...(firing.length === 0 ? { launchAllUnlit: true } : {}),
@@ -532,7 +537,8 @@ export async function simulateDesign(state: DesignState, opts: SimulateDesignOpt
   if (opts.kernelDeadHolderMs !== undefined && opts.yieldToUi === undefined) {
     opts = { ...opts, yieldToUi: () => Promise.resolve() };
   }
-  return withKernel(() => simulateDesignNow(state, opts), opts.signal, { deadHolderMs: opts.kernelDeadHolderMs });
+  return withKernel(() => simulateDesignNow(state, opts), opts.signal,
+    { deadHolderMs: opts.kernelDeadHolderMs });
 }
 
 function buildOrThrow(
@@ -556,14 +562,7 @@ function buildOrThrow(
   return { derived, built };
 }
 
-async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions): Promise<SimulateDesignResult> {
-  if (opts.minTimeStepS !== undefined && (input.launch.timeStepS ?? DEFAULT_TIME_STEP_S) < opts.minTimeStepS) {
-    input = { ...input, launch: { ...input.launch, timeStepS: opts.minTimeStepS } };
-  }
-  const refusal = input.savedConfigs.find(c => c.id === input.activeConfigId)?.motorLoadoutRefusal;
-  if (refusal) throw new SimulateDesignError('flight', noteText(refusal));
-  const aero = opts.aero ?? APP_DEFAULT_AERO;
-  const handles = opts.handles ?? KERNEL_HANDLES;
+function prepareFlight(input: DesignState, aero: AeroState, handles: HandleFactory<OrkRocket>, opts: SimulateDesignOptions) {
   // audit 2026-10-11, FC-4: every build and re-flight shares this projection.
   const resolved = resolveFlightState(input.tree, input.savedConfigs, input.activeConfigId, input.detachedOverrides ?? {}, input.mountMotors);
   let state = resolved.tree === input.tree && resolved.mountMotors === input.mountMotors ? input : { ...input, ...resolved };
@@ -578,6 +577,7 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
       stageMotors(storedTree, derived.assigned, refusedMountIdsOf(built.motorFailures)), lookup).tree;
     if (flightBuildKeyOf(accepted.components) !== flightBuildKeyOf(state.tree.components)) {
       state = { ...state, tree: accepted };
+      built.rocket.release();
       ({ derived, built } = buildOrThrow(state, aero, handles, opts));
     }
   }
@@ -590,6 +590,59 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
   const step = legacyPadMassStepOf({
     state, derived, hardware: built.hardware, text: padMassTextFor(opts.units ?? INITIAL_UNITS, opts.motorCatalogue),
   });
+  return { state, derived, built, step, storedTree, lookup };
+}
+
+/** Choose in design order among motors the build actually installed. */
+function installedLaunchMountOf(tree: RocketTree, mounts: LaunchDerivation['mounts'], installed: ReturnType<typeof installedMounts>): string | null {
+  const ids = new Set(installed.map(([id]) => id));
+  return launchMountOf(tree, mounts.flatMap(({ id }) => id && ids.has(id) ? [id] : []));
+}
+
+/** Resolve the selected configuration's installed mount and any legacy weighing without flying. */
+export async function inspectDesignIdentity(input: DesignState, opts: SimulateDesignOptions): Promise<{
+  design: DesignState; mountPath: string | null;
+}> {
+  const unloaded = { design: input, mountPath: null };
+  refuseIfAborted(opts.signal);
+  if (!Object.keys(input.mountMotors).length) return unloaded;
+  const legacy = Object.values(input.mountMotors).some(m => m.padMassWeighedWith === LEGACY_PAD_MASS_KEY);
+  await loadNozzleDb();
+  return withKernel(() => {
+    try {
+      let { state, derived, built, step } = prepareFlight(input, APP_DEFAULT_AERO, KERNEL_HANDLES, opts);
+      const design = step ? applyLegacyPadMassStep(input, step) : input;
+      if (step) {
+        built.rocket.release();
+        state = applyLegacyPadMassStep(state, step);
+        ({ derived, built } = buildOrThrow(state, APP_DEFAULT_AERO, KERNEL_HANDLES, opts));
+      }
+      try {
+        const refused = input.savedConfigs.find(c => c.id === input.activeConfigId)?.motorLoadoutRefusal;
+        const installed = installedMounts(derived.assigned, refusedMountIdsOf(built.motorFailures));
+        const id = refused ? null : installedLaunchMountOf(state.tree, derived.mounts, installed);
+        return { design, mountPath: id === null ? null : motorMountPaths(input.tree).get(id) ?? null };
+      } finally {
+        built.rocket.release();
+      }
+    } catch (error) {
+      if (!legacy && error instanceof SimulateDesignError && error.kind === 'build') return unloaded;
+      throw error;
+    }
+  }, opts.signal, { deadHolderMs: opts.kernelDeadHolderMs });
+}
+
+async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions): Promise<SimulateDesignResult> {
+  if (opts.minTimeStepS !== undefined && (input.launch.timeStepS ?? DEFAULT_TIME_STEP_S) < opts.minTimeStepS) {
+    input = { ...input, launch: { ...input.launch, timeStepS: opts.minTimeStepS } };
+  }
+  const refusal = input.savedConfigs.find(c => c.id === input.activeConfigId)?.motorLoadoutRefusal;
+  if (refusal) throw new SimulateDesignError('flight', noteText(refusal));
+  const aero = opts.aero ?? APP_DEFAULT_AERO;
+  const handles = opts.handles ?? KERNEL_HANDLES;
+  const prepared = prepareFlight(input, aero, handles, opts);
+  const { step, storedTree, lookup } = prepared;
+  let { state, derived, built } = prepared;
   if (step) {
     state = applyLegacyPadMassStep(state, step);
     ({ derived, built } = buildOrThrow(state, aero, handles, opts));
@@ -603,6 +656,8 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
     physicsKey: derived.physicsKey, tree: state.tree, assigned: derived.assigned,
     hardwareDeltaKg: hardwareDeltaKgOf(built), launch: state.launch, aero,
   });
+  const settledDesign = step ? applyLegacyPadMassStep(input, step) : input;
+  // Retain the editor design before the solver changes any flight inputs.
   let upgraded = false;
   let flown: Awaited<ReturnType<typeof flyBuiltDesign>>;
   try {
@@ -646,7 +701,7 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
     flight,
     autoSupersonic: aero.autoSupersonic || upgraded,
     build: { info: built.info, motorFailures: built.motorFailures, hardware: built.hardware, flownRecovery: built.flownRecovery },
-    state: step ? applyLegacyPadMassStep(input, step) : input,
+    state: settledDesign,
     provenance,
     appVersion: APP_VERSION,
     padMassNote: step?.note ?? null,

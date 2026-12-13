@@ -168,6 +168,12 @@ it.each(['batch', 'launch', 'archived', 'one-target batch'])('S3a-1 exports dist
     if (kind === 'one-target batch') expect(table.headers).not.toContain(details);
     else expect(table.rows[0]![table.headers.indexOf(details)]).toBe(expected);
   }
+  const identityColumns = ['Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place'];
+  expect(csvHeaders!.slice(87)).toEqual(identityColumns);
+  expect(table.headers.slice(87)).toEqual(kind === 'one-target batch' ? identityColumns : [
+    ...identityColumns, 'Delay by mount (s)', 'Optimal delay by mount (s)', 'Recommended delay by mount (s)',
+  ]);
+  expect(table.rows[0]!.slice(87, 92)).toEqual(['', '', '', '', '']);
   if (kind === 'one-target batch') {
     const xml = strFromU8(unzipSync(tableToXlsx(table.headers, table.rows))['xl/worksheets/sheet1.xml']!);
     expect(xml).toMatch(/<c r="L2" s="\d+"><v>5<\/v><\/c>/);
@@ -267,7 +273,7 @@ it('S13b-g7 drops invalid saved target IDs and keeps real multi-mount scope', ()
 
 it('appends batch tail columns shared by CSV and XLSX, preserving all previous positions', () => {
   const table = runsToTable([row('batch', { batch: true, batchMounts: mounts }), row('ordinary', { batchMounts: mounts }), row('legacy', { batch: true })]);
-  expect(table.headers.slice(0, -8)).toEqual([
+  expect(table.headers.slice(0, 79)).toEqual([
     'Designation', 'Apogee (ft)', 'Velocity (mph)', 'Manufacturer', 'Diameter (mm)', 'Type', 'Propellant', 'Case',
     'T:W', 'Guide (mph)', 'Accel (Gs)', 'Delay (s)', 'Pad Weight (g)', 'Recovery Weight (g)', 'Date', 'Rocket',
     'Max altitude (m)', 'Max velocity (m/s)', 'Max Mach', 'Max acceleration (m/s2)', 'Max roll rate (r/s)',
@@ -286,23 +292,23 @@ it('appends batch tail columns shared by CSV and XLSX, preserving all previous p
     'Angle of attack at max q·α (rad)', 'Angle of attack at max q·α (deg)', 'Hybrid band lower (Mach)',
     'Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status', 'Wind gust setting at pad (m/s)',
   ]);
-  expect(table.headers.slice(-8)).toEqual(['Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK']);
-  expect(table.rows.map(r => r.slice(-8, -6))).toEqual([['MMT 1', 'K1499N in MMT 2'], ['', ''], ['', '']]);
+  expect(table.headers.slice(79)).toEqual(['Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK', 'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place']);
+  expect(table.rows.map(r => r.slice(79, 81))).toEqual([['MMT 1', 'K1499N in MMT 2'], ['', ''], ['', '']]);
   expect(table.rows[0]?.[table.headers.indexOf('Motor count')]).toBe(2);
   expect(table.rows[0]?.[table.headers.indexOf('Other motors')]).toBe('K1499N');
   expect(table.rows[0]?.[table.headers.indexOf('Flight config')]).toBe('Batch · M1780NT in MMT 1; K1499N in MMT 2');
   expect(table.rows[2]?.[table.headers.indexOf('Flight config')]).toBe('');
   const csv = runsToCsv([row('batch', { batch: true, batchMounts: mounts })]).split('\n');
   expect(csv[0]).toBe(table.headers.join(','));
-  expect(csv[1]?.endsWith(',MMT 1,K1499N in MMT 2,installed in complete flight,CG: unavailable; CP: unavailable; Static margin: unavailable,,,,')).toBe(true);
+  expect(csv[1]?.endsWith(',MMT 1,K1499N in MMT 2,installed in complete flight,CG: unavailable; CP: unavailable; Static margin: unavailable,,,,,,,,,')).toBe(true);
 });
 
 it('Round 2 keeps duplicate mount numbering across both export columns and rejects truthy flags', () => {
   const batchMounts = [mounts[0]!, mounts[1]!, { ...mounts[1]!, mountId: 'c' }, { ...mounts[1]!, mountId: 'd' }]
     .map(m => ({ ...m, mountName: 'Inner Tube' }));
   const table = runsToTable([row('batch', { batch: true, batchMounts }), row('bad-flag', { batch: 'true' as never, batchMounts })]);
-  expect(table.rows[0]?.slice(-8, -6)).toEqual(['Inner Tube 1', 'K1499N in Inner Tube 2, Inner Tube 3, Inner Tube 4']);
-  expect(table.rows[1]?.slice(-8, -6)).toEqual(['', '']);
+  expect(table.rows[0]?.slice(79, 81)).toEqual(['Inner Tube 1', 'K1499N in Inner Tube 2, Inner Tube 3, Inner Tube 4']);
+  expect(table.rows[1]?.slice(79, 81)).toEqual(['', '']);
   const csv = runsToCsv([row('batch', { batch: true, batchMounts })]);
   expect(csv).toContain('Inner Tube 1,"K1499N in Inner Tube 2, Inner Tube 3, Inner Tube 4"');
 });
