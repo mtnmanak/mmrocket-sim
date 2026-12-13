@@ -930,7 +930,7 @@ jl_Object_toString = $this => {
     var$1 = jl_Class_getName(jl_Object_getClass($this));
     var$2 = jl_Integer_toHexString(jl_Object_identity($this));
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, var$1), 64), var$2);
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$3, var$1), 64), var$2);
     return jl_StringBuilder_toString(var$3);
 },
 jl_Object_identity = $this => {
@@ -2320,7 +2320,7 @@ iocr_RocketComponent_getDebugName = $this => {
     var$1 = $this.$name0;
     var$2 = jl_String_substring($this.$id.$toString(), 0, 8);
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, var$1), 47), var$2);
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$3, var$1), 47), var$2);
     return jl_StringBuilder_toString(var$3);
 },
 iocr_RocketComponent_newID = $this => {
@@ -3640,7 +3640,7 @@ iocr_ComponentChangeEvent_toString = $this => {
     if (jl_String_length($s) > 0)
         $s = jl_String_substring0($s, 1);
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$2, $rt_s(57)), $s), 93);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$2, $rt_s(57)), $s), 93);
     return jl_StringBuilder_toString(var$2);
 },
 iocr_ComponentChangeEvent__clinit_ = () => {
@@ -3760,7 +3760,7 @@ jur_AbstractSet_getQualifiedName = $this => {
     var$1 = $this.$index7;
     var$2 = $this.$getName();
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(var$3, 60), var$1), 58), var$2), 62);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(var$3, 60), var$1), 58), var$2), 62);
     return jl_StringBuilder_toString(var$3);
 },
 jur_AbstractSet_toString = $this => {
@@ -3984,7 +3984,7 @@ ioca_FlightConditions_setAOA0 = ($this, $aoa, $sinAOA) => {
     if (!ioca_FlightConditions_$assertionsDisabled && !(jl_Math_abs(jl_Math_sin(var$3) - var$4) < 1.0E-4)) {
         var$5 = new jl_AssertionError;
         var$6 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$6, $rt_s(59)), var$3), $rt_s(60)), var$4);
+        jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$6, $rt_s(59)), var$3), $rt_s(60)), var$4);
         jl_AssertionError__init_0(var$5, jl_StringBuilder_toString(var$6));
         $rt_throw(var$5);
     }
@@ -4102,7 +4102,7 @@ ioca_FlightConditions_toString = $this => {
     var$2 = $this.$atmosphericConditions;
     var$2 = var$2.$toString();
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(61)), var$1), $rt_s(62)), var$2), 93);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(61)), var$1), $rt_s(62)), var$2), 93);
     var$2 = jl_StringBuilder_toString(var$3);
     var$4 = $rt_createArray(jl_Object, 7);
     var$5 = var$4.data;
@@ -4596,7 +4596,7 @@ iocu_MathUtil_map = ($value, $fromMin, $fromMax, $toMin, $toMax) => {
         return ($value - $fromMin) / ($fromMax - $fromMin) * ($toMax - $toMin) + $toMin;
     var$6 = new jl_IllegalArgumentException;
     var$7 = jl_StringBuilder__init_();
-    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$7, $rt_s(65)), $value), $rt_s(66)), $fromMin), $rt_s(67)), $fromMax), $rt_s(68)), $toMin), $rt_s(69)), $toMax);
+    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$7, $rt_s(65)), $value), $rt_s(66)), $fromMin), $rt_s(67)), $fromMax), $rt_s(68)), $toMin), $rt_s(69)), $toMax);
     jl_IllegalArgumentException__init_(var$6, jl_StringBuilder_toString(var$7));
     $rt_throw(var$6);
 },
@@ -4652,7 +4652,7 @@ iocu_MathUtil_safeSqrt = $d => {
     if ($d < 0.01) {
         var$2 = iocu_MathUtil_log;
         var$3 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append(var$3, $rt_s(70)), $d), 41);
+        jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, $rt_s(70)), $d), 41);
         var$2.$warn(jl_StringBuilder_toString(var$3));
     }
     return 0.0;
@@ -4800,7 +4800,7 @@ iocmw_PinkNoiseWindModel_getWindVelocity = ($this, $time, $altitude) => {
     if ($time < 0.0) {
         var$3 = new jl_IllegalArgumentException;
         var$4 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(var$4, $rt_s(71)), $time);
+        jl_StringBuilder_append0(jl_StringBuilder_append(var$4, $rt_s(71)), $time);
         jl_IllegalArgumentException__init_(var$3, jl_StringBuilder_toString(var$4));
         $rt_throw(var$3);
     }
@@ -4916,7 +4916,7 @@ iocl_Message_addSourcesToMessageText = ($text, $sources) => {
                 else {
                     var$7 = iocr_RocketComponent_getName(var$3[$i]);
                     var$8 = jl_StringBuilder__init_();
-                    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(var$8, 34), var$7), 34);
+                    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(var$8, 34), var$7), 34);
                     var$7 = jl_StringBuilder_toString(var$8);
                 }
                 $sourceNames.data[$i] = var$7;
@@ -5311,7 +5311,7 @@ iocs_RK4SimulationStepper_step = ($this, $status, $maxTimeStep) => {
     var$6 = iocs_RK4SimulationStepper_log;
     var$7 = $this.$store.$timeStep;
     var$11 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$11, $rt_s(88)), var$7), $rt_s(89)), $limitingValue), 41);
+    jl_StringBuilder_append1(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$11, $rt_s(88)), var$7), $rt_s(89)), $limitingValue), 41);
     var$6.$trace(jl_StringBuilder_toString(var$11));
     $minTimeStep = ($status.$getSimulationConditions()).$getTimeStep() / 20.0;
     if (jl_Math_abs($maxTimeStep - $this.$store.$timeStep) < $minTimeStep) {
@@ -5319,14 +5319,14 @@ iocs_RK4SimulationStepper_step = ($this, $status, $maxTimeStep) => {
         var$6 = iocs_RK4SimulationStepper_log;
         var$7 = $this.$store.$timeStep;
         var$11 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(var$11, $rt_s(90)), var$7);
+        jl_StringBuilder_append0(jl_StringBuilder_append(var$11, $rt_s(90)), var$7);
         var$6.$trace(jl_StringBuilder_toString(var$11));
     }
     if ($this.$store.$timeStep < $minTimeStep) {
         var$6 = iocs_RK4SimulationStepper_log;
         var$7 = $this.$store.$timeStep;
         var$11 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$11, $rt_s(91)), var$7), $rt_s(89)), $limitingValue), $rt_s(92)), $minTimeStep), $rt_s(93));
+        jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$11, $rt_s(91)), var$7), $rt_s(89)), $limitingValue), $rt_s(92)), $minTimeStep), $rt_s(93));
         var$6.$trace(jl_StringBuilder_toString(var$11));
         $this.$store.$timeStep = $minTimeStep;
     }
@@ -5368,7 +5368,7 @@ iocs_RK4SimulationStepper_step = ($this, $status, $maxTimeStep) => {
         var$6 = new jl_IllegalArgumentException;
         var$7 = $this.$store.$timeStep;
         var$11 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(var$11, $rt_s(95)), var$7);
+        jl_StringBuilder_append0(jl_StringBuilder_append(var$11, $rt_s(95)), var$7);
         jl_IllegalArgumentException__init_(var$6, jl_StringBuilder_toString(var$11));
         $rt_throw(var$6);
     }
@@ -7210,7 +7210,7 @@ jt_AttributedCharacterIterator$Attribute_toString = $this => {
     var$1 = jl_Class_getName(jl_Object_getClass($this));
     var$2 = $this.$getName();
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, var$1), 40), var$2), 41);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$3, var$1), 40), var$2), 41);
     return jl_StringBuilder_toString(var$3);
 },
 jt_AttributedCharacterIterator$Attribute__clinit_ = () => {
@@ -9224,7 +9224,7 @@ iocu_Unit_toStringUnit = ($this, $value) => {
     $s = $this.$toString2($value);
     if ($this.$hasSpace()) {
         var$3 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append(var$3, $s), 32);
+        jl_StringBuilder_append1(jl_StringBuilder_append(var$3, $s), 32);
         $s = jl_StringBuilder_toString(var$3);
     }
     var$3 = $this.$unit;
@@ -9321,7 +9321,7 @@ iocu_FractionalUnit_toString = ($this, $value) => {
         var$14 = iocu_FractionalUnit_numeratorString($this, (jl_Double_valueOf($frac)).$intValue());
         var$15 = iocu_FractionalUnit_denominatorString($this, (jl_Double_valueOf($fracBase)).$intValue());
         var$16 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$16, var$13), 32), var$14), 8260), var$15);
+        jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$16, var$13), 32), var$14), 8260), var$15);
         var$13 = jl_StringBuilder_toString(var$16);
         return var$13;
     }
@@ -9329,7 +9329,7 @@ iocu_FractionalUnit_toString = ($this, $value) => {
     var$14 = iocu_FractionalUnit_numeratorString($this, (jl_Double_valueOf($frac)).$intValue());
     var$15 = iocu_FractionalUnit_denominatorString($this, (jl_Double_valueOf($fracBase)).$intValue());
     var$16 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$16, var$13), var$14), 8260), var$15);
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$16, var$13), var$14), 8260), var$15);
     var$13 = jl_StringBuilder_toString(var$16);
     return var$13;
 },
@@ -9370,7 +9370,7 @@ iocu_FractionalUnit_toStringUnit = ($this, $value) => {
     $s = $this.$toString2($value);
     var$3 = $this.$unitLabel;
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$4, $s), 32), var$3);
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$4, $s), 32), var$3);
     var$3 = jl_StringBuilder_toString(var$4);
     return var$3;
 },
@@ -9481,14 +9481,14 @@ iocr_DeploymentConfiguration_toString = $this => {
     if ($this.$deployDelay > 0.0) {
         var$2 = $this.$deployDelay;
         var$3 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $description), $rt_s(366)), var$2), 115);
+        jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $description), $rt_s(366)), var$2), 115);
         $description = jl_StringBuilder_toString(var$3);
     }
     if ($this.$deployEvent === iocr_DeploymentConfiguration$DeployEvent_ALTITUDE && $this.$deployAltitude !== 0.0) {
         iocu_UnitGroup_$callClinit();
         var$3 = iocu_UnitGroup_UNITS_DISTANCE.$toString2($this.$deployAltitude);
         var$4 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$4, $description), 32), var$3);
+        jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$4, $description), 32), var$3);
         $description = jl_StringBuilder_toString(var$4);
     }
     return $description;
@@ -9651,7 +9651,7 @@ iocl_Warning$LargeAOA_getMessageDescription = $this => {
     var$3 = $this.$aoa;
     var$2 = var$2.$toStringUnit(var$3);
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$4, var$1), var$2), 41);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$4, var$1), var$2), 41);
     var$1 = jl_StringBuilder_toString(var$4);
     return var$1;
 },
@@ -11509,7 +11509,7 @@ iocr_RailButton_getComponentCG = $this => {
         var$12 = new iocu_BugException;
         var$13 = iocr_RocketComponent_getName($this);
         var$14 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$14, $rt_s(406)), var$13), $rt_s(407)), $heightCM);
+        jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$14, $rt_s(406)), var$13), $rt_s(407)), $heightCM);
         iocu_BugException__init_(var$12, jl_StringBuilder_toString(var$14));
         $rt_throw(var$12);
     }
@@ -14663,11 +14663,11 @@ jl_Class_getName = $this => {
                 if ($itemName !== null) {
                     if ($itemType[$rt_meta].itemType !== null) {
                         var$5 = jl_StringBuilder__init_();
-                        jl_StringBuilder_append(jl_StringBuilder_append0(var$5, 91), $itemName);
+                        jl_StringBuilder_append(jl_StringBuilder_append1(var$5, 91), $itemName);
                         $result = jl_StringBuilder_toString(var$5);
                     } else {
                         var$5 = jl_StringBuilder__init_();
-                        jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(442)), $itemName), 59);
+                        jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(442)), $itemName), 59);
                         $result = jl_StringBuilder_toString(var$5);
                     }
                 }
@@ -15167,7 +15167,7 @@ iocr_ExternalComponent$Finish_toString = $this => {
     iocu_UnitGroup_$callClinit();
     var$2 = iocu_UnitGroup_UNITS_ROUGHNESS.$toStringUnit($this.$roughnessSize);
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, var$1), $rt_s(449)), var$2), 41);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, var$1), $rt_s(449)), var$2), 41);
     return jl_StringBuilder_toString(var$3);
 },
 iocr_ExternalComponent$Finish_$values = () => {
@@ -15531,7 +15531,7 @@ jur_CharSet_getName = $this => {
     let var$1, var$2;
     var$1 = $this.$ch0;
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(var$2, var$1);
+    jl_StringBuilder_append1(var$2, var$1);
     return jl_StringBuilder_toString(var$2);
 },
 jur_CharSet_getChar = $this => {
@@ -15689,7 +15689,7 @@ iocu_SafetyMutex$ConcreteSafetyMutex_lock = ($this, $location) => {
         if (iocu_SafetyMutex$ConcreteSafetyMutex_STORE_LOCKING_LOCATION) {
             var$3 = new jl_Throwable;
             var$4 = jl_StringBuilder__init_();
-            jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(493)), $location), 39);
+            jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(493)), $location), 39);
             jl_Throwable__init_(var$3, jl_StringBuilder_toString(var$4));
             $this.$lockingLocation = var$3;
         }
@@ -16955,7 +16955,7 @@ iocab_SymmetricComponentCalc_calculateNoseInterpolator = $this => {
     var$4 = new iocu_BugException;
     var$5 = jl_String_valueOf($this.$shape);
     var$6 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$6, $rt_s(516)), $p), $rt_s(517)), var$5);
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$6, $rt_s(516)), $p), $rt_s(517)), var$5);
     iocu_BugException__init_(var$4, jl_StringBuilder_toString(var$6));
     $rt_throw(var$4);
 },
@@ -17725,7 +17725,7 @@ jur_LowSurrogateCharSet_getName = $this => {
     let var$1, var$2;
     var$1 = $this.$low;
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(var$2, var$1);
+    jl_StringBuilder_append1(var$2, var$1);
     return jl_StringBuilder_toString(var$2);
 },
 jur_LowSurrogateCharSet_first = ($this, $set) => {
@@ -20177,7 +20177,7 @@ iocr_StageSeparationConfiguration_toString = $this => {
     var$1 = $this.$separationEvent.$toString();
     var$2 = $this.$separationDelay;
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$3, var$1), $rt_s(366)), var$2), 115);
+    jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$3, var$1), $rt_s(366)), var$2), 115);
     return jl_StringBuilder_toString(var$3);
 },
 iocr_StageSeparationConfiguration_clone = $this => {
@@ -20460,7 +20460,7 @@ iocmw_MultiLevelPinkNoiseWindModel_addWindLevel = ($this, $altitude, $speed, $di
     }
     var$8 = new jl_IllegalArgumentException;
     var$9 = jl_StringBuilder__init_();
-    jl_StringBuilder_append1(jl_StringBuilder_append(var$9, $rt_s(564)), $altitude);
+    jl_StringBuilder_append0(jl_StringBuilder_append(var$9, $rt_s(564)), $altitude);
     jl_IllegalArgumentException__init_(var$8, jl_StringBuilder_toString(var$9));
     $rt_throw(var$8);
 },
@@ -20570,7 +20570,7 @@ iocmw_MultiLevelPinkNoiseWindModel_addWindLevel0 = ($this, $altitude, $speed, $d
     }
     var$9 = new jl_IllegalArgumentException;
     var$10 = jl_StringBuilder__init_();
-    jl_StringBuilder_append1(jl_StringBuilder_append(var$10, $rt_s(564)), $altitude);
+    jl_StringBuilder_append0(jl_StringBuilder_append(var$10, $rt_s(564)), $altitude);
     jl_IllegalArgumentException__init_(var$9, jl_StringBuilder_toString(var$10));
     $rt_throw(var$9);
 },
@@ -20669,7 +20669,7 @@ ju_MapEntry_toString = $this => {
     var$1 = jl_String_valueOf($this.$key);
     var$2 = jl_String_valueOf($this.$value0);
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, var$1), 61), var$2);
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$3, var$1), 61), var$2);
     return jl_StringBuilder_toString(var$3);
 };
 function ju_IdentityHashMap$HashEntry() {
@@ -20724,7 +20724,7 @@ iocu_WorldCoordinate_toString = $this => {
     var$2 = $this.$getLongitudeDeg();
     var$3 = $this.$getAltitude();
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$4, $rt_s(565)), var$1), $rt_s(566)), var$2), $rt_s(567)), var$3), 93);
+    jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$4, $rt_s(565)), var$1), $rt_s(566)), var$2), $rt_s(567)), var$3), 93);
     return jl_StringBuilder_toString(var$4);
 },
 iocu_WorldCoordinate_equals = ($this, $obj) => {
@@ -20853,7 +20853,7 @@ iocm_ThrustCurveMotor$Builder_build = $this => {
                     var$1 = new jl_IllegalArgumentException;
                     var$5 = $this.$motor.$time.data[0];
                     var$3 = jl_StringBuilder__init_();
-                    jl_StringBuilder_append1(jl_StringBuilder_append(var$3, $rt_s(570)), var$5);
+                    jl_StringBuilder_append0(jl_StringBuilder_append(var$3, $rt_s(570)), var$5);
                     jl_IllegalArgumentException__init_(var$1, jl_StringBuilder_toString(var$3));
                     $rt_throw(var$1);
                 }
@@ -20919,7 +20919,7 @@ iocm_ThrustCurveMotor$Builder_build = $this => {
                                     var$10 = $this.$motor.$cg0;
                                     var$11 = var$6[(ju_Arrays_asList(var$10)).$indexOf($c)];
                                     var$3 = jl_StringBuilder__init_();
-                                    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$3, $rt_s(577)), var$5), $rt_s(578)), var$11);
+                                    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, $rt_s(577)), var$5), $rt_s(578)), var$11);
                                     jl_IllegalArgumentException__init_(var$1, jl_StringBuilder_toString(var$3));
                                     $rt_throw(var$1);
                                 }
@@ -20945,7 +20945,7 @@ iocm_ThrustCurveMotor$Builder_build = $this => {
                 }
                 var$1 = new jl_IllegalArgumentException;
                 var$3 = jl_StringBuilder__init_();
-                jl_StringBuilder_append1(jl_StringBuilder_append(var$3, $rt_s(581)), $t);
+                jl_StringBuilder_append0(jl_StringBuilder_append(var$3, $rt_s(581)), $t);
                 jl_IllegalArgumentException__init_(var$1, jl_StringBuilder_toString(var$3));
                 $rt_throw(var$1);
             }
@@ -20961,7 +20961,7 @@ iocm_ThrustCurveMotor$Builder_build = $this => {
         var$14 = $this.$motor.$time.data[$i_0];
         var$15 = $this.$motor.$thrust.data[$i_0];
         var$3 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$3, $rt_s(582)), $i), $rt_s(583)), var$5), $rt_s(584)), var$11), $rt_s(585)), $i_0), $rt_s(583)), var$14), $rt_s(584)), var$15);
+        jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$3, $rt_s(582)), $i), $rt_s(583)), var$5), $rt_s(584)), var$11), $rt_s(585)), $i_0), $rt_s(583)), var$14), $rt_s(584)), var$15);
         jl_IllegalArgumentException__init_(var$1, jl_StringBuilder_toString(var$3));
         $rt_throw(var$1);
     }
@@ -22224,7 +22224,7 @@ juc_MapEntry_toString = $this => {
     var$1 = jl_String_valueOf($this.$key1);
     var$2 = jl_String_valueOf($this.$value2);
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, var$1), 61), var$2);
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$3, var$1), 61), var$2);
     return jl_StringBuilder_toString(var$3);
 };
 function juc_ConcurrentHashMap$HashEntry() {
@@ -22940,7 +22940,7 @@ iocu_Pair_toString = $this => {
     var$1 = jl_String_valueOf($this.$u);
     var$2 = jl_String_valueOf($this.$v0);
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(var$3, 91), var$1), 59), var$2), 93);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(var$3, 91), var$1), 59), var$2), 93);
     return jl_StringBuilder_toString(var$3);
 };
 function iocl_SimulationAbort$Cause() {
@@ -23382,7 +23382,7 @@ iocs_AbstractEulerStepper_step = ($this, $status, $maxTimeStep) => {
     var$6 = iocs_AbstractEulerStepper_log;
     var$7 = $this.$store0.$timeStep;
     var$8 = jl_StringBuilder__init_();
-    jl_StringBuilder_append1(jl_StringBuilder_append(var$8, $rt_s(635)), var$7);
+    jl_StringBuilder_append0(jl_StringBuilder_append(var$8, $rt_s(635)), var$7);
     var$6.$trace(jl_StringBuilder_toString(var$8));
     $newVals = iocs_AbstractEulerStepper_eulerIntegrate($this, $status.$getRocketPosition(), $status.$getRocketVelocity(), $linearAcceleration, $this.$store0.$timeStep);
     $a = $linearAcceleration.$z;
@@ -23393,13 +23393,13 @@ iocs_AbstractEulerStepper_step = ($this, $status, $maxTimeStep) => {
         $t = ( -$v - jl_Math_sqrt($v * $v - 2.0 * $a * $z)) / $a;
         var$6 = iocs_AbstractEulerStepper_log;
         var$8 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(var$8, $rt_s(636)), $t);
+        jl_StringBuilder_append0(jl_StringBuilder_append(var$8, $rt_s(636)), $t);
         var$6.$trace(jl_StringBuilder_toString(var$8));
     } else if ($v * $newVals.$vel.$z < 0.0) {
         $t = jl_Math_abs($v / $a);
         var$14 = iocs_AbstractEulerStepper_log;
         var$6 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(var$6, $rt_s(637)), $t);
+        jl_StringBuilder_append0(jl_StringBuilder_append(var$6, $rt_s(637)), $t);
         var$14.$trace(jl_StringBuilder_toString(var$6));
     } else {
         $CdA = $this.$store0.$forces.$getCD() * ($status.$getConfiguration()).$getReferenceArea();
@@ -23415,7 +23415,7 @@ iocs_AbstractEulerStepper_step = ($this, $status, $maxTimeStep) => {
             $t = jl_Math_abs($a / $jerk.$z);
             var$14 = iocs_AbstractEulerStepper_log;
             var$6 = jl_StringBuilder__init_();
-            jl_StringBuilder_append1(jl_StringBuilder_append(var$6, $rt_s(638)), $t);
+            jl_StringBuilder_append0(jl_StringBuilder_append(var$6, $rt_s(638)), $t);
             var$14.$trace(jl_StringBuilder_toString(var$6));
         }
     }
@@ -23809,7 +23809,7 @@ ju_Hashtable$Entry_toString = $this => {
     var$1 = jl_String_valueOf($this.$key);
     var$2 = jl_String_valueOf($this.$value0);
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, var$1), 61), var$2);
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$3, var$1), 61), var$2);
     return jl_StringBuilder_toString(var$3);
 },
 jur_FinalSet = $rt_classWithoutFields(jur_FSet),
@@ -24062,7 +24062,7 @@ jag_Point2D$Double_toString = $this => {
     var$1 = $this.$x1;
     var$2 = $this.$y1;
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$3, $rt_s(657)), var$1), $rt_s(2)), var$2), 93);
+    jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, $rt_s(657)), var$1), $rt_s(2)), var$2), 93);
     return jl_StringBuilder_toString(var$3);
 },
 iocrp_RadiusMethod$3 = $rt_classWithoutFields(iocrp_RadiusMethod),
@@ -24797,7 +24797,7 @@ ju_AbstractMap$SimpleEntry_toString = $this => {
     var$1 = jl_String_valueOf($this.$getKey());
     var$2 = jl_String_valueOf($this.$getValue());
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, var$1), 61), var$2);
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$3, var$1), 61), var$2);
     return jl_StringBuilder_toString(var$3);
 };
 function iocr_ClusterConfiguration() {
@@ -25489,7 +25489,7 @@ ju_UUID_randomUUID = () => {
     var$7 = ju_UUID_s4();
     var$8 = ju_UUID_s4();
     var$9 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$9, var$1), var$2), 45), var$3), 45), var$4), 45), var$5), 45), var$6), var$7), var$8);
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$9, var$1), var$2), 45), var$3), 45), var$4), 45), var$5), 45), var$6), var$7), var$8);
     $value = jl_StringBuilder_toString(var$9);
     return ju_UUID__init_($value);
 },
@@ -25820,7 +25820,7 @@ iocr_FreeformFinSet_intersects = ($this, $targetIndex) => {
         var$2 = iocr_FreeformFinSet_log;
         var$3 = $this.$points.$size();
         var$4 = jl_StringBuilder__init_();
-        jl_StringBuilder_append2(jl_StringBuilder_append0(jl_StringBuilder_append2(jl_StringBuilder_append(var$4, $rt_s(823)), $targetIndex), 47), var$3);
+        jl_StringBuilder_append2(jl_StringBuilder_append1(jl_StringBuilder_append2(jl_StringBuilder_append(var$4, $rt_s(823)), $targetIndex), 47), var$3);
         var$2.$error2(jl_StringBuilder_toString(var$4));
     }
     $pt1 = jag_Point2D$Double__init_0(($this.$points.$get0($targetIndex)).$x, ($this.$points.$get0($targetIndex)).$y);
@@ -25923,7 +25923,7 @@ iocl_MessageSet_add1 = ($this, $m, $d) => {
     let var$3, var$4;
     var$3 = $m.$toString();
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, var$3), $rt_s(828)), $d), 34);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, var$3), $rt_s(828)), $d), 34);
     return $this.$add10(jl_StringBuilder_toString(var$4));
 },
 iocl_MessageSet_get = ($this, $m) => {
@@ -25970,7 +25970,7 @@ iocl_MessageSet_toString = $this => {
     }
     var$2 = jl_String_valueOf($s);
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(830)), var$2), 93);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(830)), var$2), 93);
     return jl_StringBuilder_toString(var$4);
 },
 iocl_MessageSet_add = ($this, var$1) => {
@@ -27652,7 +27652,7 @@ ju_AbstractMap$SimpleImmutableEntry_toString = $this => {
     var$1 = jl_String_valueOf($this.$getKey());
     var$2 = jl_String_valueOf($this.$getValue());
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, var$1), 61), var$2);
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$3, var$1), 61), var$2);
     return jl_StringBuilder_toString(var$3);
 },
 jur_AbstractCharClass$LazyJavaTitleCase = $rt_classWithoutFields(jur_AbstractCharClass$LazyCharClass),
@@ -28088,7 +28088,7 @@ iocu_FixedPrecisionUnit__init_0 = ($this, $unit, $p, $multiplier, $displayTraili
         $decimals = $decimals + 1 | 0;
     }
     var$6 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append2(jl_StringBuilder_append(var$6, $rt_s(845)), $decimals), 102);
+    jl_StringBuilder_append1(jl_StringBuilder_append2(jl_StringBuilder_append(var$6, $rt_s(845)), $decimals), 102);
     $this.$formatString0 = jl_StringBuilder_toString(var$6);
     $symbols = jt_DecimalFormatSymbols__init_1();
     $pattern = jl_StringBuilder__init_0($rt_s(338));
@@ -28523,6 +28523,8 @@ ioca_AbstractAerodynamicCalculator_voidAerodynamicCache = $this => {
 function ioca_BarrowmanCalculator() {
     let a = this; ioca_AbstractAerodynamicCalculator.call(a);
     a.$calcMap = null;
+    a.$inlinePodBaseIndex = null;
+    a.$inlinePodBaseModID = null;
     a.$cacheDiameter = 0.0;
     a.$cacheLength = 0.0;
     a.$rogersKbf = 0;
@@ -28541,6 +28543,7 @@ function ioca_BarrowmanCalculator() {
 }
 let ioca_BarrowmanCalculator_log = null,
 ioca_BarrowmanCalculator_geometryCheckCalls = 0,
+ioca_BarrowmanCalculator_inlinePodBaseCovers = 0,
 ioca_BarrowmanCalculator_R100_MACH = null,
 ioca_BarrowmanCalculator_R100_BASE_CD = null,
 ioca_BarrowmanCalculator_axialDragPoly1 = null,
@@ -28614,6 +28617,8 @@ ioca_BarrowmanCalculator__init_0 = $this => {
     ioca_BarrowmanCalculator_$callClinit();
     ioca_AbstractAerodynamicCalculator__init_($this);
     $this.$calcMap = null;
+    $this.$inlinePodBaseIndex = null;
+    $this.$inlinePodBaseModID = null;
     $this.$cacheDiameter = (-1.0);
     $this.$cacheLength = (-1.0);
     $this.$rogersKbf = 0;
@@ -29213,16 +29218,19 @@ ioca_BarrowmanCalculator_calculatePressureCD = ($this, $configuration, $conditio
     return $total;
 },
 ioca_BarrowmanCalculator_calculateBaseCD = ($this, $configuration, $conditions, $forceMap, $warnings) => {
-    let $base, $total, $imap, $podCredits, var$9, $entry, $c, $s, $foreRadius, $componentMaxR, $instanceCount, $nextComponent, $nextRadius, $area, $stage, $nozzleDia, var$21, $credits, $nozzleArea, $share, $cd;
+    let $rocket, $base, $total, $imap, $podCredits, var$10, $entry, $c, $s, $foreRadius, $componentMaxR, $instanceCount, $nextRadius, $area, $stage, $nozzleDia, var$21, var$22, $credits, $nozzleArea, $share, $cd;
     if ($this.$calcMap === null)
         ioca_BarrowmanCalculator_buildCalcMap($this, $configuration);
+    $rocket = $configuration.$getRocket();
+    if ($this.$inlinePodBaseModID !== $rocket.$getAerodynamicModID())
+        ioca_BarrowmanCalculator_rebuildInlinePodBaseIndex($this, $rocket);
     $base = ioca_BarrowmanCalculator_effectiveBaseCD($this, $conditions.$getMach());
     $total = 0.0;
     $imap = $configuration.$getActiveInstances();
     $podCredits = null;
-    var$9 = ($imap.$entrySet()).$iterator();
-    while (var$9.$hasNext()) {
-        $entry = var$9.$next();
+    var$10 = ($imap.$entrySet()).$iterator();
+    while (var$10.$hasNext()) {
+        $entry = var$10.$next();
         $c = $entry.$getKey();
         if (!($c instanceof iocr_SymmetricComponent))
             continue;
@@ -29236,8 +29244,7 @@ ioca_BarrowmanCalculator_calculateBaseCD = ($this, $configuration, $conditions, 
         if ($s.$getLength() === 0.0)
             $componentMaxR = jl_Math_max($foreRadius, $componentMaxR);
         $instanceCount = ($entry.$getValue()).$size();
-        $nextComponent = iocr_SymmetricComponent_getNextSymmetricComponent($s);
-        $nextRadius = $nextComponent !== null && $configuration.$isComponentActive($nextComponent) ? $nextComponent.$getForeRadius() : 0.0;
+        $nextRadius = ioca_BarrowmanCalculator_baseCoverRadius($s, $componentMaxR, $configuration, $this.$inlinePodBaseIndex);
         if ($nextRadius < $componentMaxR) {
             $area = 3.141592653589793 * (iocu_MathUtil_pow2($componentMaxR) - iocu_MathUtil_pow2($nextRadius));
             $stage = ioca_BarrowmanCalculator_nozzleStage($s);
@@ -29247,12 +29254,13 @@ ioca_BarrowmanCalculator_calculateBaseCD = ($this, $configuration, $conditions, 
                     $podCredits = ju_HashMap__init_();
                 if (!$podCredits.$containsKey($stage)) {
                     var$21 = $conditions.$getStageBurningShare($stage.$getStageNumber());
-                    $podCredits.$put($stage, ioca_BarrowmanCalculator_podsOnlyNozzleCredits($configuration, $stage, $imap, var$21));
+                    var$22 = $this.$inlinePodBaseIndex;
+                    $podCredits.$put($stage, ioca_BarrowmanCalculator_podsOnlyNozzleCredits($configuration, $stage, $imap, var$21, var$22));
                 }
                 $credits = $podCredits.$get($stage);
                 if ($credits !== null)
                     $area = jl_Math_max(0.0, $area - ($credits.$getOrDefault($s, jl_Double_valueOf(0.0))).$doubleValue());
-                else if (ioca_BarrowmanCalculator_isStageAftBase($s, $stage)) {
+                else if (ioca_BarrowmanCalculator_isStageAftBase($s, $stage, $this.$inlinePodBaseIndex)) {
                     $nozzleArea = 3.141592653589793 * iocu_MathUtil_pow2($nozzleDia / 2.0);
                     $share = $conditions.$getStageBurningShare($stage.$getStageNumber());
                     if ($share !== 1.0)
@@ -29269,19 +29277,145 @@ ioca_BarrowmanCalculator_calculateBaseCD = ($this, $configuration, $conditions, 
     $this.$lastBodyBaseCD = $total;
     return $total;
 },
-ioca_BarrowmanCalculator_podsOnlyNozzleCredits = ($configuration, $stage, $imap, $burningShare) => {
-    let $mounts, $declaredMounts, var$7, $c, var$9, $motor, $bases, var$12, $stageInstances, $capacity, $base, $exitArea, $fraction, $mount, $line, $i, $child;
+ioca_BarrowmanCalculator_isInlinePod = $component => {
+    let $pod, $method, var$4;
+    ioca_BarrowmanCalculator_$callClinit();
+    if ($component instanceof iocr_PodSet) {
+        $pod = $component;
+        if ($pod.$getInstanceCount() == 1) {
+            a: {
+                b: {
+                    $method = $pod.$getRadiusMethod();
+                    iocrp_RadiusMethod_$callClinit();
+                    if ($method !== iocrp_RadiusMethod_COAXIAL) {
+                        if ($method !== iocrp_RadiusMethod_FREE)
+                            break b;
+                        if (!iocu_MathUtil_equals($pod.$getRadiusOffset(), 0.0))
+                            break b;
+                    }
+                    var$4 = 1;
+                    break a;
+                }
+                var$4 = 0;
+            }
+            return var$4;
+        }
+    }
+    return 0;
+},
+ioca_BarrowmanCalculator_hostsInlinePod = $component => {
+    let var$2, $attachment, var$4, $child;
+    ioca_BarrowmanCalculator_$callClinit();
+    var$2 = (iocr_RocketComponent_getChildren($component)).$iterator();
+    while (var$2.$hasNext()) {
+        $attachment = var$2.$next();
+        if (!ioca_BarrowmanCalculator_isInlinePod($attachment))
+            continue;
+        var$4 = (iocr_RocketComponent_getChildren($attachment)).$iterator();
+        while (var$4.$hasNext()) {
+            $child = var$4.$next();
+            if ($child instanceof iocr_SymmetricComponent)
+                return 1;
+        }
+    }
+    return 0;
+},
+ioca_BarrowmanCalculator_buildInlinePodBaseIndex = $rocket => {
+    let var$2, $child, var$4, $body, $component, $index, $line, $stage;
+    ioca_BarrowmanCalculator_$callClinit();
+    var$2 = (iocr_RocketComponent_getChildren($rocket)).$iterator();
+    while (var$2.$hasNext()) {
+        $child = var$2.$next();
+        if (!($child instanceof iocr_AxialStage))
+            continue;
+        if ($child instanceof iocr_ParallelStage)
+            continue;
+        var$4 = (iocr_RocketComponent_getChildren($child)).$iterator();
+        while (var$4.$hasNext()) {
+            $body = var$4.$next();
+            if ($body instanceof iocr_SymmetricComponent) {
+                $component = $body;
+                if (ioca_BarrowmanCalculator_hostsInlinePod($component)) {
+                    $index = ioca_BarrowmanCalculator$InlinePodBaseIndex__init_();
+                    var$2 = (iocr_RocketComponent_getChildren($rocket)).$iterator();
+                    while (var$2.$hasNext()) {
+                        $line = var$2.$next();
+                        if ($line instanceof iocr_AxialStage) {
+                            $stage = $line;
+                            if (!($stage instanceof iocr_ParallelStage))
+                                ioca_BarrowmanCalculator$InlinePodBaseIndex_addLine($index, $stage, $stage, 0);
+                        }
+                    }
+                    return $index;
+                }
+            }
+        }
+    }
+    ioca_BarrowmanCalculator$InlinePodBaseIndex_$callClinit();
+    return ioca_BarrowmanCalculator$InlinePodBaseIndex_EMPTY;
+},
+ioca_BarrowmanCalculator_rebuildInlinePodBaseIndex = ($this, $rocket) => {
+    $this.$inlinePodBaseIndex = ioca_BarrowmanCalculator_buildInlinePodBaseIndex($rocket);
+    $this.$inlinePodBaseModID = $rocket.$getAerodynamicModID();
+},
+ioca_BarrowmanCalculator_effectiveAftRadius = $component => {
+    ioca_BarrowmanCalculator_$callClinit();
+    return $component.$getLength() !== 0.0 ? $component.$getAftRadius() : jl_Math_max($component.$getForeRadius(), $component.$getAftRadius());
+},
+ioca_BarrowmanCalculator_baseCoverRadius = ($s, $aftRadius, $configuration, $index) => {
+    let $station, $nextComponent, $nextRadius, $cover, $before, $after, var$11, $other, $radius, var$14;
+    ioca_BarrowmanCalculator_$callClinit();
+    ioca_BarrowmanCalculator$InlinePodBaseIndex_$callClinit();
+    $station = $index === ioca_BarrowmanCalculator$InlinePodBaseIndex_EMPTY ? null : $index.$byComponent.$get($s);
+    if (!ioca_BarrowmanCalculator$InlinePodBaseIndex_usesGeometricCover($index, $station, $configuration)) {
+        $nextComponent = iocr_SymmetricComponent_getNextSymmetricComponent($s);
+        $nextRadius = $nextComponent !== null && $configuration.$isComponentActive($nextComponent) ? $nextComponent.$getForeRadius() : 0.0;
+        return $nextRadius;
+    }
+    ioca_BarrowmanCalculator_inlinePodBaseCovers = ioca_BarrowmanCalculator_inlinePodBaseCovers + 1 | 0;
+    $cover = 0.0;
+    $before = $station.$xAft - 1.0E-6;
+    $after = $station.$xAft + 1.0E-6;
+    var$11 = $index.$stations.$iterator();
+    while (var$11.$hasNext()) {
+        $other = var$11.$next();
+        if ($other === $station)
+            continue;
+        if (!$configuration.$isComponentActive($other.$component0))
+            continue;
+        a: {
+            if (jl_Math_abs($other.$xFore - $station.$xAft) <= 1.0E-6 && $other.$xAft > $after)
+                $cover = jl_Math_max($cover, $other.$component0.$getForeRadius());
+            else if ($other.$xFore < $before && $other.$xAft > $after)
+                $cover = jl_Math_max($cover, $other.$component0.$getRadius0($station.$xAft - $other.$xFore));
+            else if (jl_Math_abs($other.$xAft - $station.$xAft) <= 1.0E-6) {
+                $radius = ioca_BarrowmanCalculator_effectiveAftRadius($other.$component0);
+                var$14 = $rt_compare_less($radius, $aftRadius);
+                if (var$14 <= 0) {
+                    if (var$14)
+                        break a;
+                    if ($other.$order >= $station.$order)
+                        break a;
+                }
+                $cover = jl_Math_max($cover, $radius);
+            }
+        }
+    }
+    return $cover;
+},
+ioca_BarrowmanCalculator_podsOnlyNozzleCredits = ($configuration, $stage, $imap, $burningShare, $index) => {
+    let $mounts, $declaredMounts, var$8, $c, var$10, $motor, $bases, $stageInstances, $capacity, $base, $exitArea, $fraction, $mount, $line, $i, $child;
     ioca_BarrowmanCalculator_$callClinit();
     $mounts = ju_ArrayList__init_();
     $declaredMounts = ju_ArrayList__init_();
-    var$7 = ($imap.$keySet()).$iterator();
-    while (var$7.$hasNext()) {
-        $c = var$7.$next();
+    var$8 = ($imap.$keySet()).$iterator();
+    while (var$8.$hasNext()) {
+        $c = var$8.$next();
         if ($rt_isInstance($c, iocr_MotorMount)) {
-            var$9 = $c;
-            if (var$9.$isMotorMount() && ioca_BarrowmanCalculator_nozzleStage($c) === $stage) {
+            var$10 = $c;
+            if (var$10.$isMotorMount() && ioca_BarrowmanCalculator_nozzleStage($c) === $stage) {
                 $declaredMounts.$add($c);
-                $motor = var$9.$getMotorConfig($configuration.$getFlightConfigurationID());
+                $motor = var$10.$getMotorConfig($configuration.$getFlightConfigurationID());
                 if (!$motor.$isEmpty())
                     $mounts.$add($c);
             }
@@ -29292,30 +29426,30 @@ ioca_BarrowmanCalculator_podsOnlyNozzleCredits = ($configuration, $stage, $imap,
     if ($declaredMounts.$isEmpty())
         return null;
     $bases = ju_LinkedHashMap__init_();
-    var$12 = $declaredMounts.$iterator();
+    var$10 = $declaredMounts.$iterator();
     while (true) {
-        if (!var$12.$hasNext()) {
+        if (!var$10.$hasNext()) {
             $stageInstances = ($stage.$getComponentLocations()).data.length;
             $capacity = 0.0;
-            var$12 = ($bases.$entrySet()).$iterator();
-            while (var$12.$hasNext()) {
-                $base = var$12.$next();
+            var$8 = ($bases.$entrySet()).$iterator();
+            while (var$8.$hasNext()) {
+                $base = var$8.$next();
                 $capacity = $capacity + ($base.$getValue()).$doubleValue() * ($imap.$get($base.$getKey())).$size() / $stageInstances;
             }
             $exitArea = 3.141592653589793 * iocu_MathUtil_pow2($stage.$getNozzleExitDiameter() / 2.0);
             if ($burningShare !== 1.0)
                 $exitArea = $exitArea * $burningShare;
             $fraction = !($capacity > 0.0) ? 0.0 : jl_Math_min0(1.0, $exitArea / $capacity);
-            var$9 = ($bases.$entrySet()).$iterator();
-            while (var$9.$hasNext()) {
-                $base = var$9.$next();
+            var$8 = ($bases.$entrySet()).$iterator();
+            while (var$8.$hasNext()) {
+                $base = var$8.$next();
                 $base.$setValue0(jl_Double_valueOf(($base.$getValue()).$doubleValue() * $fraction));
             }
             return $bases;
         }
-        $mount = var$12.$next();
+        $mount = var$10.$next();
         $line = iocr_RocketComponent_getParent($mount);
-        while ($line !== null && $line !== $stage && !($line instanceof iocr_PodSet) && !($line instanceof iocr_AxialStage)) {
+        while ($line !== null && $line !== $stage && !($line instanceof iocr_PodSet && !$index.$inlinePods.$contains($line)) && !($line instanceof iocr_AxialStage)) {
             $line = iocr_RocketComponent_getParent($line);
         }
         if (!($line instanceof iocr_PodSet))
@@ -29332,7 +29466,7 @@ ioca_BarrowmanCalculator_podsOnlyNozzleCredits = ($configuration, $stage, $imap,
             }
             $base = $child;
             if ($imap.$containsKey($base))
-                $bases.$put($base, jl_Double_valueOf(ioca_BarrowmanCalculator_exposedNozzleBaseArea($base, $configuration)));
+                $bases.$put($base, jl_Double_valueOf(ioca_BarrowmanCalculator_exposedNozzleBaseArea($base, $configuration, $index)));
         }
     }
     return null;
@@ -29346,17 +29480,43 @@ ioca_BarrowmanCalculator_nozzleStage = $current => {
     }
     return null;
 },
-ioca_BarrowmanCalculator_exposedNozzleBaseArea = ($s, $configuration) => {
-    let $aft, $next, $fore;
+ioca_BarrowmanCalculator_exposedNozzleBaseArea = ($s, $configuration, $index) => {
+    let $aft, $fore;
     ioca_BarrowmanCalculator_$callClinit();
-    $aft = $s.$getLength() !== 0.0 ? $s.$getAftRadius() : jl_Math_max($s.$getForeRadius(), $s.$getAftRadius());
-    $next = iocr_SymmetricComponent_getNextSymmetricComponent($s);
-    $fore = $next !== null && $configuration.$isComponentActive($next) ? $next.$getForeRadius() : 0.0;
+    $aft = ioca_BarrowmanCalculator_effectiveAftRadius($s);
+    $fore = ioca_BarrowmanCalculator_baseCoverRadius($s, $aft, $configuration, $index);
     return !($aft > $fore) ? 0.0 : 3.141592653589793 * (iocu_MathUtil_pow2($aft) - iocu_MathUtil_pow2($fore));
-},
-ioca_BarrowmanCalculator_isStageAftBase = ($s, $stage) => {
-    let $i, $child;
+};
+let ioca_BarrowmanCalculator_isStageAftBase = ($s, $stage, $index) => {
+    let $aftmost, var$5, $station, $base, $largestRadius, $first, $radius, $i, $child;
     ioca_BarrowmanCalculator_$callClinit();
+    ioca_BarrowmanCalculator$InlinePodBaseIndex_$callClinit();
+    if ($index !== ioca_BarrowmanCalculator$InlinePodBaseIndex_EMPTY && $index.$podStages.$contains($stage)) {
+        $aftmost = (-Infinity);
+        var$5 = $index.$stations.$iterator();
+        while (var$5.$hasNext()) {
+            $station = var$5.$next();
+            if ($station.$stage === $stage)
+                $aftmost = jl_Math_max($aftmost, $station.$xAft);
+        }
+        $base = null;
+        $largestRadius = (-Infinity);
+        $first = $aftmost - 1.0E-6;
+        var$5 = $index.$stations.$iterator();
+        while (var$5.$hasNext()) {
+            $station = var$5.$next();
+            if ($station.$stage !== $stage)
+                continue;
+            if ($station.$xAft < $first)
+                continue;
+            $radius = ioca_BarrowmanCalculator_effectiveAftRadius($station.$component0);
+            if ($radius > $largestRadius) {
+                $base = $station;
+                $largestRadius = $radius;
+            }
+        }
+        return $base !== null && $base.$component0 === $s ? 1 : 0;
+    }
     if (iocr_RocketComponent_getParent($s) !== $stage)
         return 0;
     $i = iocr_RocketComponent_getChildCount($stage) - 1 | 0;
@@ -29473,8 +29633,8 @@ ioca_BarrowmanCalculator_calculateDampingMoments = ($this, $configuration, $cond
     $yawDampingMomentMagnitude = iocu_MathUtil_min(var$4 * iocu_MathUtil_pow2($yawRate / $velocity), $total.$getCyaw());
     $total.$setPitchDampingMoment(iocu_MathUtil_sign($pitchRate) * $pitchDampingMomentMagnitude);
     $total.$setYawDampingMoment(iocu_MathUtil_sign($yawRate) * $yawDampingMomentMagnitude);
-};
-let ioca_BarrowmanCalculator_getDampingMultiplier = ($this, $configuration, $conditions, $cgx) => {
+},
+ioca_BarrowmanCalculator_getDampingMultiplier = ($this, $configuration, $conditions, $cgx) => {
     let $area, var$5, $c, $s, $mul, var$9, var$10, $f, var$12, var$13, var$14;
     if ($this.$cacheDiameter < 0.0) {
         $area = 0.0;
@@ -29512,6 +29672,8 @@ let ioca_BarrowmanCalculator_getDampingMultiplier = ($this, $configuration, $con
 ioca_BarrowmanCalculator_voidAerodynamicCache = $this => {
     ioca_AbstractAerodynamicCalculator_voidAerodynamicCache($this);
     $this.$calcMap = null;
+    $this.$inlinePodBaseIndex = null;
+    $this.$inlinePodBaseModID = null;
     $this.$bodyReferenceProbe = null;
     $this.$fullBodyReference = NaN;
     $this.$normalizedBodyScales.$clear();
@@ -29521,6 +29683,7 @@ ioca_BarrowmanCalculator_voidAerodynamicCache = $this => {
 ioca_BarrowmanCalculator_buildCalcMap = ($this, $configuration) => {
     let var$2, $comp, $calcObj, $$je;
     $this.$calcMap = ju_HashMap__init_();
+    ioca_BarrowmanCalculator_rebuildInlinePodBaseIndex($this, $configuration.$getRocket());
     iocab_FinSetCalc_beginSiblingFinScope();
     a: {
         try {
@@ -29579,6 +29742,7 @@ ioca_BarrowmanCalculator__clinit_ = () => {
     let $interpolator, var$2, var$3, var$4, var$5;
     ioca_BarrowmanCalculator_log = os_LoggerFactory_getLogger($rt_cls(ioca_BarrowmanCalculator));
     ioca_BarrowmanCalculator_geometryCheckCalls = 0;
+    ioca_BarrowmanCalculator_inlinePodBaseCovers = 0;
     ioca_BarrowmanCalculator_R100_MACH = $rt_createDoubleArrayFromData([1.3, 1.5, 1.7, 1.95, 2.0, 2.3, 2.36, 2.55, 3.0, 3.5, 3.9, 4.0]);
     ioca_BarrowmanCalculator_R100_BASE_CD = $rt_createDoubleArrayFromData([0.189, 0.178, 0.165, 0.1514, 0.1475, 0.1287, 0.1255, 0.1153, 0.0953, 0.0779, 0.0662, 0.0638]);
     $interpolator = new iocu_PolyInterpolator;
@@ -30727,7 +30891,7 @@ iocab_TubeFinSetCalc__init_ = ($this, $component) => {
     var$15 = $this.$ar0;
     var$16 = $this.$cnaconst;
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$3, $rt_s(915)), var$15), $rt_s(916)), var$16);
+    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, $rt_s(915)), var$15), $rt_s(916)), var$16);
     var$2.$debug(jl_StringBuilder_toString(var$3));
 },
 iocab_TubeFinSetCalc__init_0 = var_0 => {
@@ -30756,7 +30920,7 @@ iocab_TubeFinSetCalc_calculateNonaxialForces = ($this, $conditions, $transform, 
         var$6 = $this.$bodyRadius0;
         var$7 = $conditions.$getRefArea();
         var$8 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$8, $rt_s(917)), var$6), $rt_s(918)), var$7);
+        jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$8, $rt_s(917)), var$6), $rt_s(918)), var$7);
         var$5.$debug(jl_StringBuilder_toString(var$8));
     }
     $cna = $this.$cnaconst / $conditions.$getRefArea();
@@ -31390,22 +31554,24 @@ a_OrkEngine_setLengthUnit = $symbol => {
     }
 },
 a_OrkEngine_takeWorkCounters = () => {
-    let var$1, var$2, var$3, var$4, var$5, var$6, $json;
+    let var$1, var$2, var$3, var$4, var$5, var$6, var$7, $json;
     a_OrkEngine_$callClinit();
     iocr_RocketComponent_$callClinit();
     var$1 = iocr_RocketComponent_structureScanSteps;
     ioca_BarrowmanCalculator_$callClinit();
     var$2 = ioca_BarrowmanCalculator_geometryCheckCalls;
-    var$3 = iocr_RocketComponent_siblingScanSteps;
+    var$3 = ioca_BarrowmanCalculator_inlinePodBaseCovers;
+    var$4 = iocr_RocketComponent_siblingScanSteps;
     iocl_MessageSet_$callClinit();
-    var$4 = iocl_MessageSet_messageScanSteps;
+    var$5 = iocl_MessageSet_messageScanSteps;
     iocr_Rocket_$callClinit();
-    var$5 = iocr_Rocket_stageScanSteps;
-    var$6 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$6, $rt_s(921)), var$1), $rt_s(922)), var$2), $rt_s(923)), var$3), $rt_s(924)), var$4), $rt_s(925)), var$5), 125);
-    $json = jl_StringBuilder_toString(var$6);
+    var$6 = iocr_Rocket_stageScanSteps;
+    var$7 = jl_StringBuilder__init_();
+    jl_StringBuilder_append1(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$7, $rt_s(921)), var$1), $rt_s(922)), var$2), $rt_s(923)), var$3), $rt_s(924)), var$4), $rt_s(925)), var$5), $rt_s(926)), var$6), 125);
+    $json = jl_StringBuilder_toString(var$7);
     iocr_RocketComponent_structureScanSteps = 0;
     ioca_BarrowmanCalculator_geometryCheckCalls = 0;
+    ioca_BarrowmanCalculator_inlinePodBaseCovers = 0;
     iocr_RocketComponent_siblingScanSteps = 0;
     iocl_MessageSet_messageScanSteps = 0;
     iocr_Rocket_stageScanSteps = 0;
@@ -31428,17 +31594,17 @@ a_OrkEngine_buildRocket = $treeJson => {
     a_OrkEngine_$callClinit();
     $tree = a_JsonLite_parseObject($treeJson);
     $rocket = iocr_Rocket__init_();
-    $name = a_JsonLite_str($tree, $rt_s(926), null);
+    $name = a_JsonLite_str($tree, $rt_s(927), null);
     if ($name !== null)
         iocr_RocketComponent_setName($rocket, $name);
-    $comps = $tree.$get($rt_s(927));
+    $comps = $tree.$get($rt_s(928));
     $topLevel = !$rt_isInstance($comps, ju_List) ? ju_Collections_emptyList() : $comps;
     $staged = 0;
     var$8 = $topLevel.$iterator();
     a: {
         while (var$8.$hasNext()) {
             $o = var$8.$next();
-            if ($rt_isInstance($o, ju_Map) && jl_String_equals($rt_s(928), $o.$get($rt_s(929)))) {
+            if ($rt_isInstance($o, ju_Map) && jl_String_equals($rt_s(929), $o.$get($rt_s(930)))) {
                 $staged = 1;
                 break a;
             }
@@ -31455,30 +31621,30 @@ a_OrkEngine_buildRocket = $treeJson => {
             while (true) {
                 if (!var$12.$hasNext()) {
                     if ($firstStage === null)
-                        $rt_throw(jl_IllegalArgumentException__init_0($rt_s(930)));
+                        $rt_throw(jl_IllegalArgumentException__init_0($rt_s(931)));
                     break b;
                 }
                 $o = var$12.$next();
                 if (!$rt_isInstance($o, ju_Map))
                     break;
                 var$8 = $o;
-                if (!jl_String_equals($rt_s(928), var$8.$get($rt_s(929))))
+                if (!jl_String_equals($rt_s(929), var$8.$get($rt_s(930))))
                     break;
                 $stage = iocr_AxialStage__init_();
-                $stageName = a_JsonLite_str(var$8, $rt_s(926), null);
+                $stageName = a_JsonLite_str(var$8, $rt_s(927), null);
                 if ($stageName !== null)
                     iocr_RocketComponent_setName($stage, $stageName);
                 iocr_RocketComponent_addChild($rocket, $stage);
                 if ($firstStage === null)
                     $firstStage = $stage;
-                $stageId = a_JsonLite_str(var$8, $rt_s(931), null);
+                $stageId = a_JsonLite_str(var$8, $rt_s(932), null);
                 if ($stageId !== null)
                     $ids.$put($stageId, $stage);
                 a_OrkEngine_applySeparationConfig($stage, var$8);
                 a_ComponentFactory_applyOverrides($stage, var$8);
                 a_ComponentFactory_attachChildren($stage, var$8, $ids);
             }
-            $rt_throw(jl_IllegalArgumentException__init_0($rt_s(932)));
+            $rt_throw(jl_IllegalArgumentException__init_0($rt_s(933)));
         }
     }
     $fcid = iocr_FlightConfigurationId__init_();
@@ -31488,7 +31654,7 @@ a_OrkEngine_buildRocket = $treeJson => {
     $ctx.$ids.$putAll($ids);
     if (!$staged) {
         $stageNode = ju_LinkedHashMap__init_();
-        $stageNode.$put($rt_s(933), $tree.$get($rt_s(927)));
+        $stageNode.$put($rt_s(934), $tree.$get($rt_s(928)));
         a_ComponentFactory_attachChildren($firstStage, $stageNode, $ctx.$ids);
     }
     $rocket.$enableEvents0();
@@ -31497,12 +31663,12 @@ a_OrkEngine_buildRocket = $treeJson => {
 let a_OrkEngine_applySeparationConfig = ($stage, $stageNode) => {
     let $nozzleExitDiameter, $event, $delay, $altitude, $sep;
     a_OrkEngine_$callClinit();
-    $nozzleExitDiameter = a_JsonLite_dbl($stageNode, $rt_s(934), NaN);
+    $nozzleExitDiameter = a_JsonLite_dbl($stageNode, $rt_s(935), NaN);
     if (!(isNaN($nozzleExitDiameter) ? 1 : 0))
         $stage.$setNozzleExitDiameter($nozzleExitDiameter);
-    $event = a_JsonLite_str($stageNode, $rt_s(935), null);
-    $delay = a_JsonLite_dbl($stageNode, $rt_s(936), NaN);
-    $altitude = a_JsonLite_dbl($stageNode, $rt_s(937), NaN);
+    $event = a_JsonLite_str($stageNode, $rt_s(936), null);
+    $delay = a_JsonLite_dbl($stageNode, $rt_s(937), NaN);
+    $altitude = a_JsonLite_dbl($stageNode, $rt_s(938), NaN);
     if ($event === null && (isNaN($delay) ? 1 : 0) && (isNaN($altitude) ? 1 : 0))
         return;
     $sep = iocr_StageSeparationConfiguration__init_();
@@ -31518,51 +31684,51 @@ a_OrkEngine_separationEventOf = $name => {
     let var$2, var$3, var$4;
     a_OrkEngine_$callClinit();
     a: {
-        var$2 = jl_String_replace(jl_String_toLowerCase($name), $rt_s(938), $rt_s(13));
+        var$2 = jl_String_replace(jl_String_toLowerCase($name), $rt_s(939), $rt_s(13));
         var$3 = (-1);
         switch (jl_String_hashCode(var$2)) {
             case -1865686897:
-                if (!jl_String_equals(var$2, $rt_s(939)))
+                if (!jl_String_equals(var$2, $rt_s(940)))
                     break a;
                 var$3 = 4;
                 break a;
             case -1792139881:
-                if (!jl_String_equals(var$2, $rt_s(940)))
+                if (!jl_String_equals(var$2, $rt_s(941)))
                     break a;
                 var$3 = 3;
                 break a;
             case -1515173395:
-                if (!jl_String_equals(var$2, $rt_s(941)))
+                if (!jl_String_equals(var$2, $rt_s(942)))
                     break a;
                 var$3 = 1;
                 break a;
             case -1411096281:
-                if (!jl_String_equals(var$2, $rt_s(942)))
+                if (!jl_String_equals(var$2, $rt_s(943)))
                     break a;
                 var$3 = 6;
                 break a;
             case -1109843021:
-                if (!jl_String_equals(var$2, $rt_s(943)))
+                if (!jl_String_equals(var$2, $rt_s(944)))
                     break a;
                 var$3 = 0;
                 break a;
             case 104712844:
-                if (!jl_String_equals(var$2, $rt_s(944)))
+                if (!jl_String_equals(var$2, $rt_s(945)))
                     break a;
                 var$3 = 8;
                 break a;
             case 239327007:
-                if (!jl_String_equals(var$2, $rt_s(945)))
+                if (!jl_String_equals(var$2, $rt_s(946)))
                     break a;
                 var$3 = 2;
                 break a;
             case 920537718:
-                if (!jl_String_equals(var$2, $rt_s(946)))
+                if (!jl_String_equals(var$2, $rt_s(947)))
                     break a;
                 var$3 = 5;
                 break a;
             case 1803457306:
-                if (!jl_String_equals(var$2, $rt_s(947)))
+                if (!jl_String_equals(var$2, $rt_s(948)))
                     break a;
                 var$3 = 7;
                 break a;
@@ -31599,7 +31765,7 @@ a_OrkEngine_separationEventOf = $name => {
         default:
             var$2 = new jl_IllegalArgumentException;
             var$4 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(948)), $name);
+            jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(949)), $name);
             jl_IllegalArgumentException__init_(var$2, jl_StringBuilder_toString(var$4));
             $rt_throw(var$2);
     }
@@ -31617,7 +31783,7 @@ a_OrkEngine_setMotorById = ($rocketHandle, $componentId, $designation, $diameter
     }
     var$13 = new jl_IllegalArgumentException;
     var$14 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$14, $rt_s(949)), $componentId), $rt_s(950));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$14, $rt_s(950)), $componentId), $rt_s(951));
     jl_IllegalArgumentException__init_(var$13, jl_StringBuilder_toString(var$14));
     $rt_throw(var$13);
 },
@@ -31628,7 +31794,7 @@ a_OrkEngine_addNoseCone = ($rocketHandle, $length, $aftRadius, $thickness, $shap
     $nose = iocr_NoseCone__init_0(a_OrkEngine_shapeOf($shape), $length, $aftRadius);
     $nose.$setThickness($thickness);
     a_OrkEngine_setBulkMaterial($nose, $materialDensity);
-    iocr_RocketComponent_addChild($ctx.$stage, $nose);
+    iocr_RocketComponent_addChild($ctx.$stage0, $nose);
     return a_OrkEngine_register($nose, $rocketHandle);
 },
 a_OrkEngine_addBodyTube = ($rocketHandle, $length, $outerRadius, $thickness, $materialDensity) => {
@@ -31637,7 +31803,7 @@ a_OrkEngine_addBodyTube = ($rocketHandle, $length, $outerRadius, $thickness, $ma
     $ctx = a_OrkEngine_get($rocketHandle);
     $tube = iocr_BodyTube__init_($length, $outerRadius, $thickness);
     a_OrkEngine_setBulkMaterial($tube, $materialDensity);
-    iocr_RocketComponent_addChild($ctx.$stage, $tube);
+    iocr_RocketComponent_addChild($ctx.$stage0, $tube);
     return a_OrkEngine_register($tube, $rocketHandle);
 },
 a_OrkEngine_addTrapezoidFins = ($parentHandle, $finCount, $rootChord, $tipChord, $sweep, $height, $thickness, $materialDensity) => {
@@ -31693,7 +31859,7 @@ a_OrkEngine_applyMotor = ($ctx, $mount, $designation, $diameter, $length, $times
         $i = $i + 1 | 0;
     }
     var$15 = iocm_ThrustCurveMotor$Builder__init_();
-    var$15 = var$15.$setManufacturer(iocm_Manufacturer_getManufacturer($rt_s(951)));
+    var$15 = var$15.$setManufacturer(iocm_Manufacturer_getManufacturer($rt_s(952)));
     var$15 = var$15.$setDesignation($designation);
     var$15 = var$15.$setCommonName($designation);
     iocm_Motor$Type_$callClinit();
@@ -31708,7 +31874,7 @@ a_OrkEngine_applyMotor = ($ctx, $mount, $designation, $diameter, $length, $times
     var$15 = var$15.$setThrustPoints($thrusts);
     var$16 = var$15.$setCGPoints($cgPoints);
     var$17 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$17, $rt_s(952)), $designation);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$17, $rt_s(953)), $designation);
     var$15 = jl_StringBuilder_toString(var$17);
     var$15 = var$16.$setDigest(var$15);
     $motor = var$15.$build();
@@ -31725,7 +31891,7 @@ a_OrkEngine_setMotorIgnitionById = ($rocketHandle, $componentId, $ignitionEvent,
     if (!$rt_isInstance($comp, iocr_MotorMount)) {
         var$7 = new jl_IllegalArgumentException;
         var$8 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(949)), $componentId), $rt_s(950));
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(950)), $componentId), $rt_s(951));
         jl_IllegalArgumentException__init_(var$7, jl_StringBuilder_toString(var$8));
         $rt_throw(var$7);
     }
@@ -31737,7 +31903,7 @@ a_OrkEngine_setMotorIgnitionById = ($rocketHandle, $componentId, $ignitionEvent,
     }
     var$7 = new jl_IllegalArgumentException;
     var$8 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(953)), $componentId), $rt_s(954));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(954)), $componentId), $rt_s(955));
     jl_IllegalArgumentException__init_(var$7, jl_StringBuilder_toString(var$8));
     $rt_throw(var$7);
 },
@@ -31745,31 +31911,31 @@ a_OrkEngine_ignitionEventOf = $name => {
     let var$2, var$3, var$4;
     a_OrkEngine_$callClinit();
     a: {
-        var$2 = jl_String_replace(jl_String_toLowerCase($name), $rt_s(938), $rt_s(13));
+        var$2 = jl_String_replace(jl_String_toLowerCase($name), $rt_s(939), $rt_s(13));
         var$3 = (-1);
         switch (jl_String_hashCode(var$2)) {
             case -1109843021:
-                if (!jl_String_equals(var$2, $rt_s(943)))
+                if (!jl_String_equals(var$2, $rt_s(944)))
                     break a;
                 var$3 = 1;
                 break a;
             case 104712844:
-                if (!jl_String_equals(var$2, $rt_s(944)))
+                if (!jl_String_equals(var$2, $rt_s(945)))
                     break a;
                 var$3 = 4;
                 break a;
             case 239327007:
-                if (!jl_String_equals(var$2, $rt_s(945)))
+                if (!jl_String_equals(var$2, $rt_s(946)))
                     break a;
                 var$3 = 3;
                 break a;
             case 1673671211:
-                if (!jl_String_equals(var$2, $rt_s(955)))
+                if (!jl_String_equals(var$2, $rt_s(956)))
                     break a;
                 var$3 = 0;
                 break a;
             case 1913156363:
-                if (!jl_String_equals(var$2, $rt_s(956)))
+                if (!jl_String_equals(var$2, $rt_s(957)))
                     break a;
                 var$3 = 2;
                 break a;
@@ -31794,7 +31960,7 @@ a_OrkEngine_ignitionEventOf = $name => {
         default:
             var$2 = new jl_IllegalArgumentException;
             var$4 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(957)), $name);
+            jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(958)), $name);
             jl_IllegalArgumentException__init_(var$2, jl_StringBuilder_toString(var$4));
             $rt_throw(var$2);
     }
@@ -31870,7 +32036,7 @@ a_OrkEngine_getForceSamples = ($rocketHandle, $machs, $aoa, $pitchRate, $yawRate
     $conditions.$setPitchRate($pitchRate);
     $conditions.$setYawRate($yawRate);
     $conditions.$setRollRate($rollRate);
-    $sb = jl_StringBuilder__init_0($rt_s(958));
+    $sb = jl_StringBuilder__init_0($rt_s(959));
     $i = 0;
     while (true) {
         var$13 = $machs.data;
@@ -31919,7 +32085,7 @@ a_OrkEngine_getAeroDiagnostics = ($rocketHandle, $mach, $aoa, $clone) => {
     $conditions.$setMach($mach);
     $conditions.$setAOA($aoa);
     $cp = $calc.$getCP0($config, $conditions, iocl_WarningSet__init_());
-    $sb = jl_StringBuilder__init_0($rt_s(959));
+    $sb = jl_StringBuilder__init_0($rt_s(960));
     var$11 = $rt_createDoubleArray(4);
     var$12 = var$11.data;
     var$12[0] = $cp.$x;
@@ -31928,7 +32094,7 @@ a_OrkEngine_getAeroDiagnostics = ($rocketHandle, $mach, $aoa, $clone) => {
     var$12[3] = $cp.$weight0;
     a_OrkEngine_nums($sb, var$11);
     $worst = $calc.$getWorstCP($config, $conditions, iocl_WarningSet__init_());
-    $sb.$append1($rt_s(960));
+    $sb.$append1($rt_s(961));
     var$12 = $rt_createDoubleArray(4);
     var$11 = var$12.data;
     var$11[0] = $worst.$x;
@@ -31936,7 +32102,7 @@ a_OrkEngine_getAeroDiagnostics = ($rocketHandle, $mach, $aoa, $clone) => {
     var$11[2] = $worst.$z;
     var$11[3] = $worst.$weight0;
     a_OrkEngine_nums($sb, var$12);
-    $sb.$append1($rt_s(961));
+    $sb.$append1($rt_s(962));
     $i = 0;
     while ($i < 360) {
         if ($i > 0)
@@ -31953,7 +32119,7 @@ a_OrkEngine_getAeroDiagnostics = ($rocketHandle, $mach, $aoa, $clone) => {
         $i = $i + 1 | 0;
     }
     $conditions.$setTheta(0.0);
-    var$16 = ($sb.$append1($rt_s(962))).$append4($calc.$getStallAngle() - $conditions.$getAOA());
+    var$16 = ($sb.$append1($rt_s(963))).$append4($calc.$getStallAngle() - $conditions.$getAOA());
     var$16 = (var$16.$append0(125)).$toString();
     return var$16;
 },
@@ -31980,29 +32146,29 @@ a_OrkEngine_getStaticInfo = $rocketHandle => {
     $cpWorstX = !$anyForce ? 0.0 : $cpWorst.$x;
     $cnaWorst = !$anyForce ? 0.0 : $cpWorst.$weight0;
     $stabilityCalWorst = !$anyForce ? $stabilityCal : ($cpWorstX - $cg) / $conditions.$getRefLength();
-    $sb = jl_StringBuilder__init_0($rt_s(963));
-    (a_OrkEngine_num($sb, $rt_s(964), $ctx.$rocket0.$getLength())).$append0(44);
+    $sb = jl_StringBuilder__init_0($rt_s(964));
+    (a_OrkEngine_num($sb, $rt_s(965), $ctx.$rocket0.$getLength())).$append0(44);
     var$19 = $ctx.$rocket0;
     var$20 = (var$19.$getSelectedConfiguration()).$getLengthAerodynamic();
-    var$21 = a_OrkEngine_num($sb, $rt_s(965), var$20);
+    var$21 = a_OrkEngine_num($sb, $rt_s(966), var$20);
     var$21.$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(966), $structure.$getMass())).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(967), $empty.$getMass())).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(968), ($empty.$getCM()).$x)).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(969), $structure.$getRotationalInertia())).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(970), $structure.$getLongitudinalInertia())).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(971), $empty.$getRotationalInertia())).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(972), $empty.$getLongitudinalInertia())).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(973), $cg)).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(974), $cp.$x)).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(975), $cp.$weight0)).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(976), $stabilityCal)).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(977), $cpWorstX)).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(978), $cnaWorst)).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(979), $stabilityCalWorst)).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(980), $refDiameter)).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(981), $warnings.$size())).$append0(44);
-    $sb.$append1($rt_s(982));
+    (a_OrkEngine_num($sb, $rt_s(967), $structure.$getMass())).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(968), $empty.$getMass())).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(969), ($empty.$getCM()).$x)).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(970), $structure.$getRotationalInertia())).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(971), $structure.$getLongitudinalInertia())).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(972), $empty.$getRotationalInertia())).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(973), $empty.$getLongitudinalInertia())).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(974), $cg)).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(975), $cp.$x)).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(976), $cp.$weight0)).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(977), $stabilityCal)).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(978), $cpWorstX)).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(979), $cnaWorst)).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(980), $stabilityCalWorst)).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(981), $refDiameter)).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(982), $warnings.$size())).$append0(44);
+    $sb.$append1($rt_s(983));
     $first = 1;
     var$21 = $warnings.$iterator();
     while (var$21.$hasNext()) {
@@ -32023,19 +32189,19 @@ a_OrkEngine_getComponentInfo = ($rocketHandle, $componentId) => {
     if ($c === null) {
         var$5 = new jl_IllegalArgumentException;
         var$6 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(983)), $componentId), 39);
+        jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(984)), $componentId), 39);
         jl_IllegalArgumentException__init_(var$5, jl_StringBuilder_toString(var$6));
         $rt_throw(var$5);
     }
     $locations = $c.$getComponentLocations();
     var$8 = $locations.data;
     $absX = var$8.length <= 0 ? NaN : var$8[0].$x;
-    $sb = jl_StringBuilder__init_0($rt_s(963));
-    (a_OrkEngine_num($sb, $rt_s(964), $c.$getLength())).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(966), iocr_RocketComponent_getMass($c))).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(984), iocr_RocketComponent_getSectionMass($c))).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(985), (iocr_RocketComponent_getCG($c)).$x)).$append0(44);
-    a_OrkEngine_num($sb, $rt_s(986), $absX);
+    $sb = jl_StringBuilder__init_0($rt_s(964));
+    (a_OrkEngine_num($sb, $rt_s(965), $c.$getLength())).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(967), iocr_RocketComponent_getMass($c))).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(985), iocr_RocketComponent_getSectionMass($c))).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(986), (iocr_RocketComponent_getCG($c)).$x)).$append0(44);
+    a_OrkEngine_num($sb, $rt_s(987), $absX);
     return ($sb.$append0(125)).$toString();
 },
 a_OrkEngine_getDragSweep = ($rocketHandle, $optionsJson) => {
@@ -32044,10 +32210,10 @@ a_OrkEngine_getDragSweep = ($rocketHandle, $optionsJson) => {
     $ctx = a_OrkEngine_get($rocketHandle);
     $config = $ctx.$rocket0.$getSelectedConfiguration();
     $o = a_JsonLite_parseObject($optionsJson);
-    $m = a_JsonLite_dbl($o, $rt_s(987), 0.05);
-    $machMax = a_JsonLite_dbl($o, $rt_s(988), 3.0);
-    $machStep = a_JsonLite_dbl($o, $rt_s(989), 0.05);
-    $aoa = jl_Math_toRadians(a_JsonLite_dbl($o, $rt_s(990), 0.0));
+    $m = a_JsonLite_dbl($o, $rt_s(988), 0.05);
+    $machMax = a_JsonLite_dbl($o, $rt_s(989), 3.0);
+    $machStep = a_JsonLite_dbl($o, $rt_s(990), 0.05);
+    $aoa = jl_Math_toRadians(a_JsonLite_dbl($o, $rt_s(991), 0.0));
     if ($machStep <= 0.0)
         $machStep = 0.05;
     $machList = ju_ArrayList__init_();
@@ -32058,7 +32224,7 @@ a_OrkEngine_getDragSweep = ($rocketHandle, $optionsJson) => {
     $n = $machList.$size();
     $maMach = null;
     $maAlt = null;
-    $maRaw = $o.$get($rt_s(991));
+    $maRaw = $o.$get($rt_s(992));
     if (!$rt_isInstance($maRaw, ju_List)) {
         var$15 = $maMach;
         var$16 = $maAlt;
@@ -32205,18 +32371,18 @@ a_OrkEngine_getDragSweep = ($rocketHandle, $optionsJson) => {
         $machArr.data[$i] = ($machList.$get0($i)).$doubleValue();
         $i = $i + 1 | 0;
     }
-    $sb = jl_StringBuilder__init_0($rt_s(992));
+    $sb = jl_StringBuilder__init_0($rt_s(993));
     a_OrkEngine_nums($sb, $machArr);
-    ($sb.$append1($rt_s(993))).$append18($hasNozzle);
-    $sb.$append1($rt_s(994));
-    a_OrkEngine_nums($sb, $cp);
+    ($sb.$append1($rt_s(994))).$append18($hasNozzle);
     $sb.$append1($rt_s(995));
-    a_OrkEngine_nums($sb, $cna);
+    a_OrkEngine_nums($sb, $cp);
     $sb.$append1($rt_s(996));
-    a_OrkEngine_dragBlock($sb, $offTotal, $offFric, $offPress, $offBase);
+    a_OrkEngine_nums($sb, $cna);
     $sb.$append1($rt_s(997));
-    a_OrkEngine_dragBlock($sb, $onTotal, $onFric, $onPress, $onBase);
+    a_OrkEngine_dragBlock($sb, $offTotal, $offFric, $offPress, $offBase);
     $sb.$append1($rt_s(998));
+    a_OrkEngine_dragBlock($sb, $onTotal, $onFric, $onPress, $onBase);
+    $sb.$append1($rt_s(999));
     $first = 1;
     $usedNames = ju_HashSet__init_();
     var$17 = ($byComp.$entrySet()).$iterator();
@@ -32230,26 +32396,26 @@ a_OrkEngine_getDragSweep = ($rocketHandle, $optionsJson) => {
         var$26 = $base;
         while (!$usedNames.$add(var$26)) {
             var$26 = jl_StringBuilder__init_();
-            jl_StringBuilder_append0(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append(var$26, $base), $rt_s(449)), $k), 41);
+            jl_StringBuilder_append1(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append(var$26, $base), $rt_s(449)), $k), 41);
             var$26 = jl_StringBuilder_toString(var$26);
             $k = $k + 1 | 0;
         }
-        (($sb.$append1($rt_s(999))).$append1(a_OrkEngine_escape(var$26))).$append1($rt_s(1000));
+        (($sb.$append1($rt_s(1000))).$append1(a_OrkEngine_escape(var$26))).$append1($rt_s(1001));
         a_OrkEngine_nums($sb, $e.$getValue());
         $sb.$append0(125);
     }
-    $sb.$append1($rt_s(1001));
+    $sb.$append1($rt_s(1002));
     return $sb.$toString();
 },
 a_OrkEngine_dragBlock = ($sb, $total, $fric, $press, $base) => {
     a_OrkEngine_$callClinit();
-    $sb.$append1($rt_s(1002));
-    a_OrkEngine_nums($sb, $total);
     $sb.$append1($rt_s(1003));
-    a_OrkEngine_nums($sb, $fric);
+    a_OrkEngine_nums($sb, $total);
     $sb.$append1($rt_s(1004));
-    a_OrkEngine_nums($sb, $press);
+    a_OrkEngine_nums($sb, $fric);
     $sb.$append1($rt_s(1005));
+    a_OrkEngine_nums($sb, $press);
+    $sb.$append1($rt_s(1006));
     a_OrkEngine_nums($sb, $base);
     $sb.$append0(125);
 },
@@ -32274,7 +32440,7 @@ a_OrkEngine_simulate = ($rocketHandle, $launchRodLength, $launchRodAngle, $windA
     let var$8;
     a_OrkEngine_$callClinit();
     var$8 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$8, $rt_s(1006)), $launchRodLength), $rt_s(1007)), $launchRodAngle), $rt_s(1008)), $windAverage), $rt_s(1009)), $windStdDeviation), $rt_s(1010)), $launchAltitude), $rt_s(1011)), $timeStep),
+    jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$8, $rt_s(1007)), $launchRodLength), $rt_s(1008)), $launchRodAngle), $rt_s(1009)), $windAverage), $rt_s(1010)), $windStdDeviation), $rt_s(1011)), $launchAltitude), $rt_s(1012)), $timeStep),
     125);
     return a_OrkEngine_simulateJson($rocketHandle, jl_StringBuilder_toString(var$8));
 },
@@ -32283,27 +32449,27 @@ a_OrkEngine_simulateJson = ($rocketHandle, $optionsJson) => {
     a_OrkEngine_$callClinit();
     $ctx = a_OrkEngine_get($rocketHandle);
     $o = a_JsonLite_parseObject($optionsJson);
-    $launchAltitude = a_JsonLite_dbl($o, $rt_s(1012), 0.0);
-    $temperature = a_JsonLite_dbl($o, $rt_s(1013), NaN);
-    $pressure = a_JsonLite_dbl($o, $rt_s(1014), NaN);
-    $timeStep = a_JsonLite_dbl($o, $rt_s(1015), 0.05);
-    $seriesMode = a_JsonLite_str($o, $rt_s(1016), $rt_s(1017));
-    if (!jl_String_equals($rt_s(1017), $seriesMode) && !jl_String_equals($rt_s(1018), $seriesMode)) {
+    $launchAltitude = a_JsonLite_dbl($o, $rt_s(1013), 0.0);
+    $temperature = a_JsonLite_dbl($o, $rt_s(1014), NaN);
+    $pressure = a_JsonLite_dbl($o, $rt_s(1015), NaN);
+    $timeStep = a_JsonLite_dbl($o, $rt_s(1016), 0.05);
+    $seriesMode = a_JsonLite_str($o, $rt_s(1017), $rt_s(1018));
+    if (!jl_String_equals($rt_s(1018), $seriesMode) && !jl_String_equals($rt_s(1019), $seriesMode)) {
         var$10 = new jl_IllegalArgumentException;
         var$11 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$11, $rt_s(1019)), $seriesMode);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$11, $rt_s(1020)), $seriesMode);
         jl_IllegalArgumentException__init_(var$10, jl_StringBuilder_toString(var$11));
         $rt_throw(var$10);
     }
-    $fullSeries = jl_String_equals($rt_s(1018), $seriesMode);
+    $fullSeries = jl_String_equals($rt_s(1019), $seriesMode);
     $conditions = iocs_SimulationConditions__init_();
     $conditions.$setSimulation(iocd_Simulation__init_($ctx.$rocket0, $ctx.$fcid1));
-    $conditions.$setLaunchRodLength(a_JsonLite_dbl($o, $rt_s(1020), 1.0));
-    $conditions.$setLaunchRodAngle(a_JsonLite_dbl($o, $rt_s(1021), 0.0));
-    $conditions.$setLaunchRodDirection(a_JsonLite_dbl($o, $rt_s(1022), 1.5707963267948966));
+    $conditions.$setLaunchRodLength(a_JsonLite_dbl($o, $rt_s(1021), 1.0));
+    $conditions.$setLaunchRodAngle(a_JsonLite_dbl($o, $rt_s(1022), 0.0));
+    $conditions.$setLaunchRodDirection(a_JsonLite_dbl($o, $rt_s(1023), 1.5707963267948966));
     var$11 = new iocu_WorldCoordinate;
-    var$14 = a_JsonLite_dbl($o, $rt_s(1023), 28.61);
-    iocu_WorldCoordinate__init_0(var$11, var$14, a_JsonLite_dbl($o, $rt_s(1024), (-80.6)), $launchAltitude);
+    var$14 = a_JsonLite_dbl($o, $rt_s(1024), 28.61);
+    iocu_WorldCoordinate__init_0(var$11, var$14, a_JsonLite_dbl($o, $rt_s(1025), (-80.6)), $launchAltitude);
     $conditions.$setLaunchSite(var$11);
     $conditions.$setGeodeticComputation(a_OrkEngine_geodeticFor($o));
     if ((isNaN($temperature) ? 1 : 0) && (isNaN($pressure) ? 1 : 0))
@@ -32319,25 +32485,25 @@ a_OrkEngine_simulateJson = ($rocketHandle, $optionsJson) => {
     }
     $conditions.$setGravityModel(iocmg_WGSGravityModel__init_());
     $aeroCalc = a_OrkEngine_aerodynamicCalculator($ctx);
-    $randomSeed = a_JsonLite_dbl($o, $rt_s(1025), 42.0) | 0;
+    $randomSeed = a_JsonLite_dbl($o, $rt_s(1026), 42.0) | 0;
     $conditions.$setWindModel(a_OrkEngine_windModelFor($o, $randomSeed));
     $conditions.$setAerodynamicCalculator($aeroCalc);
     $conditions.$setMassCalculator(iocm_MassCalculator__init_());
     if (!($timeStep > 0.0))
         $timeStep = 0.05;
     $conditions.$setTimeStep($timeStep);
-    $conditions.$setMaxSimulationTime(a_JsonLite_dbl($o, $rt_s(1026), 1200.0));
+    $conditions.$setMaxSimulationTime(a_JsonLite_dbl($o, $rt_s(1027), 1200.0));
     $conditions.$setRandomSeed($randomSeed);
     ($conditions.$getSimulationListenerList()).$add(a_ActiveLengthListener__init_0());
     jl_Boolean_$callClinit();
-    $delayProbe = !jl_Boolean_TRUE.$equals1($o.$get($rt_s(1027))) ? null : a_DelayProbeListener__init_0();
+    $delayProbe = !jl_Boolean_TRUE.$equals1($o.$get($rt_s(1028))) ? null : a_DelayProbeListener__init_0();
     if ($delayProbe !== null)
         ($conditions.$getSimulationListenerList()).$add($delayProbe);
     a: {
         try {
             var$10 = ($conditions.$getRocket()).$getFlightConfiguration($conditions.$getFlightConfigurationID());
             var$18 = $conditions.$getLaunchRodLength();
-            var$19 = a_JsonLite_bool($o, $rt_s(1028), 1);
+            var$19 = a_JsonLite_bool($o, $rt_s(1029), 1);
             $guide = iocs_SimulationStatus_launchGuide(var$10, var$18, var$19);
             ($conditions.$getSimulationListenerList()).$add(a_OrkEngine$1__init_0($guide));
             $engine = iocs_BasicEventSimulationEngine__init_();
@@ -32349,7 +32515,7 @@ a_OrkEngine_simulateJson = ($rocketHandle, $optionsJson) => {
             var$19 = $guide.$ignoredButtons;
             var$11 = jl_String_substring0($json, 1);
             var$24 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append3(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$24, $rt_s(1029)), var$18), $rt_s(1030)), var$10), $rt_s(1031)), var$19), 44), var$11);
+            jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append3(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$24, $rt_s(1030)), var$18), $rt_s(1031)), var$10), $rt_s(1032)), var$19), 44), var$11);
             var$10 = jl_StringBuilder_toString(var$24);
         } catch ($$e) {
             $$je = $rt_wrapException($$e);
@@ -32364,26 +32530,26 @@ a_OrkEngine_simulateJson = ($rocketHandle, $optionsJson) => {
     }
     var$10 = a_OrkEngine_escape(jl_String_valueOf($e.$getMessage()));
     var$11 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$11, $rt_s(1032)), var$10), $rt_s(1033));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$11, $rt_s(1033)), var$10), $rt_s(1034));
     return jl_StringBuilder_toString(var$11);
 },
 a_OrkEngine_geodeticFor = $o => {
     let $method, var$3, var$4, var$5;
     a_OrkEngine_$callClinit();
-    if (!$o.$containsKey($rt_s(1034))) {
+    if (!$o.$containsKey($rt_s(1035))) {
         iocu_GeodeticComputationStrategy_$callClinit();
         return iocu_GeodeticComputationStrategy_SPHERICAL;
     }
-    $method = $o.$get($rt_s(1034));
-    if (jl_String_equals($rt_s(1035), $method)) {
-        iocu_GeodeticComputationStrategy_$callClinit();
-        return iocu_GeodeticComputationStrategy_SPHERICAL;
-    }
+    $method = $o.$get($rt_s(1035));
     if (jl_String_equals($rt_s(1036), $method)) {
+        iocu_GeodeticComputationStrategy_$callClinit();
+        return iocu_GeodeticComputationStrategy_SPHERICAL;
+    }
+    if (jl_String_equals($rt_s(1037), $method)) {
         iocu_GeodeticComputationStrategy_$callClinit();
         return iocu_GeodeticComputationStrategy_FLAT;
     }
-    if (jl_String_equals($rt_s(1037), $method)) {
+    if (jl_String_equals($rt_s(1038), $method)) {
         iocu_GeodeticComputationStrategy_$callClinit();
         return iocu_GeodeticComputationStrategy_WGS84;
     }
@@ -32393,38 +32559,38 @@ a_OrkEngine_geodeticFor = $o => {
     else {
         var$4 = jl_String_valueOf($method);
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(var$5, 34), var$4), 34);
+        jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(var$5, 34), var$4), 34);
         var$4 = jl_StringBuilder_toString(var$5);
     }
     var$5 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1038)), var$4);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1039)), var$4);
     jl_IllegalArgumentException__init_(var$3, jl_StringBuilder_toString(var$5));
     $rt_throw(var$3);
 },
 a_OrkEngine_windModelFor = ($o, $randomSeed) => {
     let $raw, var$4, $rows, $levels, $i, $reference, $ref, var$10, $wind, $k, var$13, $row, $level, var$16, var$17, var$18, $v;
     a_OrkEngine_$callClinit();
-    $raw = $o.$get($rt_s(1039));
+    $raw = $o.$get($rt_s(1040));
     if ($rt_isInstance($raw, ju_List)) {
         var$4 = $raw;
         if (!var$4.$isEmpty()) {
-            $rows = a_JsonLite_objList($o, $rt_s(1039));
+            $rows = a_JsonLite_objList($o, $rt_s(1040));
             if ($rows.$size() != var$4.$size())
-                $rt_throw(jl_IllegalArgumentException__init_0($rt_s(1040)));
+                $rt_throw(jl_IllegalArgumentException__init_0($rt_s(1041)));
             $levels = $rt_createArray($rt_arraycls($rt_doublecls), $rows.$size());
             $i = 0;
             a: while (true) {
                 if ($i >= $rows.$size()) {
                     ju_Arrays_sort($levels, a_OrkEngine$windModelFor$lambda$_44_0__init_0());
-                    $reference = a_JsonLite_str($o, $rt_s(1041), $rt_s(1042));
-                    if (jl_String_equals($rt_s(1042), $reference)) {
+                    $reference = a_JsonLite_str($o, $rt_s(1042), $rt_s(1043));
+                    if (jl_String_equals($rt_s(1043), $reference)) {
                         iocmw_WindModel$AltitudeReference_$callClinit();
                         $ref = iocmw_WindModel$AltitudeReference_MSL;
                     } else {
-                        if (!jl_String_equals($rt_s(1043), $reference)) {
+                        if (!jl_String_equals($rt_s(1044), $reference)) {
                             var$4 = new jl_IllegalArgumentException;
                             var$10 = jl_StringBuilder__init_();
-                            jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$10, $rt_s(1044)), $reference), 34);
+                            jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$10, $rt_s(1045)), $reference), 34);
                             jl_IllegalArgumentException__init_(var$4, jl_StringBuilder_toString(var$10));
                             $rt_throw(var$4);
                         }
@@ -32447,10 +32613,10 @@ a_OrkEngine_windModelFor = ($o, $randomSeed) => {
                 $row = $rows.$get0($i);
                 $level = $rt_createDoubleArray(4);
                 var$13 = $level.data;
-                var$13[0] = a_JsonLite_dbl($row, $rt_s(1045), NaN);
-                var$13[1] = a_JsonLite_dbl($row, $rt_s(1046), NaN);
-                var$13[2] = a_JsonLite_dbl($row, $rt_s(1047), NaN);
-                var$16 = !$row.$containsKey($rt_s(1048)) ? 0.0 : a_JsonLite_dbl($row, $rt_s(1048), NaN);
+                var$13[0] = a_JsonLite_dbl($row, $rt_s(1046), NaN);
+                var$13[1] = a_JsonLite_dbl($row, $rt_s(1047), NaN);
+                var$13[2] = a_JsonLite_dbl($row, $rt_s(1048), NaN);
+                var$16 = !$row.$containsKey($rt_s(1049)) ? 0.0 : a_JsonLite_dbl($row, $rt_s(1049), NaN);
                 var$13[3] = var$16;
                 var$17 = var$13.length;
                 var$18 = 0;
@@ -32467,14 +32633,14 @@ a_OrkEngine_windModelFor = ($o, $randomSeed) => {
             }
             var$4 = new jl_IllegalArgumentException;
             var$10 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$10, $rt_s(1049)), $i), $rt_s(1050));
+            jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$10, $rt_s(1050)), $i), $rt_s(1051));
             jl_IllegalArgumentException__init_(var$4, jl_StringBuilder_toString(var$10));
             $rt_throw(var$4);
         }
     }
     $wind = iocmw_PinkNoiseWindModel__init_2($randomSeed);
-    $wind.$setAverage(a_JsonLite_dbl($o, $rt_s(1051), 0.0));
-    $wind.$setStandardDeviation(a_JsonLite_dbl($o, $rt_s(1052), 0.0));
+    $wind.$setAverage(a_JsonLite_dbl($o, $rt_s(1052), 0.0));
+    $wind.$setStandardDeviation(a_JsonLite_dbl($o, $rt_s(1053), 0.0));
     return $wind;
 },
 a_OrkEngine_shapeOf = $name => {
@@ -32485,32 +32651,32 @@ a_OrkEngine_shapeOf = $name => {
         var$3 = (-1);
         switch (jl_String_hashCode(var$2)) {
             case 99032304:
-                if (!jl_String_equals(var$2, $rt_s(1053)))
+                if (!jl_String_equals(var$2, $rt_s(1054)))
                     break a;
                 var$3 = 4;
                 break a;
             case 105683968:
-                if (!jl_String_equals(var$2, $rt_s(1054)))
+                if (!jl_String_equals(var$2, $rt_s(1055)))
                     break a;
                 var$3 = 5;
                 break a;
             case 106858757:
-                if (!jl_String_equals(var$2, $rt_s(1055)))
+                if (!jl_String_equals(var$2, $rt_s(1056)))
                     break a;
                 var$3 = 2;
                 break a;
             case 951200583:
-                if (!jl_String_equals(var$2, $rt_s(1056)))
+                if (!jl_String_equals(var$2, $rt_s(1057)))
                     break a;
                 var$3 = 0;
                 break a;
             case 1554829059:
-                if (!jl_String_equals(var$2, $rt_s(1057)))
+                if (!jl_String_equals(var$2, $rt_s(1058)))
                     break a;
                 var$3 = 1;
                 break a;
             case 1944592185:
-                if (!jl_String_equals(var$2, $rt_s(1058)))
+                if (!jl_String_equals(var$2, $rt_s(1059)))
                     break a;
                 var$3 = 3;
                 break a;
@@ -32550,7 +32716,7 @@ a_OrkEngine_setBulkMaterial = ($c, $density) => {
     if ($density <= 0.0)
         return;
     iocm_Material$Type_$callClinit();
-    $m = iocm_Material_newMaterial(iocm_Material$Type_BULK, $rt_s(951), $density, 1);
+    $m = iocm_Material_newMaterial(iocm_Material$Type_BULK, $rt_s(952), $density, 1);
     if ($c instanceof iocr_ExternalComponent)
         $c.$setMaterial($m);
     else if ($c instanceof iocr_StructuralComponent)
@@ -32559,36 +32725,36 @@ a_OrkEngine_setBulkMaterial = ($c, $density) => {
 a_OrkEngine_flightDataToJson = ($data, $fullSeries, $ctx, $delayProbe) => {
     let $sb, $i, $b, var$8, $config, $first, $c, $id, $split, $j, $found, $ev;
     a_OrkEngine_$callClinit();
-    $sb = jl_StringBuilder__init_0($rt_s(1059));
-    (a_OrkEngine_num($sb, $rt_s(1060), $data.$getMaxAltitude())).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(1061), $data.$getMaxVelocity())).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(1062), $data.$getMaxAcceleration())).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(1063), $data.$getMaxMachNumber())).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(1064), $data.$getTimeToApogee())).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(1065), $data.$getFlightTime())).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(1066), $data.$getGroundHitVelocity())).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(1067), $data.$getLaunchRodVelocity())).$append0(44);
-    (a_OrkEngine_num($sb, $rt_s(1068), $data.$getDeploymentVelocity())).$append0(44);
-    a_OrkEngine_num($sb, $rt_s(1069), $data.$getOptimumDelay());
-    $sb.$append1($rt_s(1070));
-    a_OrkEngine_appendWarnings($sb, $data.$getWarningSet(), $ctx);
+    $sb = jl_StringBuilder__init_0($rt_s(1060));
+    (a_OrkEngine_num($sb, $rt_s(1061), $data.$getMaxAltitude())).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(1062), $data.$getMaxVelocity())).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(1063), $data.$getMaxAcceleration())).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(1064), $data.$getMaxMachNumber())).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(1065), $data.$getTimeToApogee())).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(1066), $data.$getFlightTime())).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(1067), $data.$getGroundHitVelocity())).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(1068), $data.$getLaunchRodVelocity())).$append0(44);
+    (a_OrkEngine_num($sb, $rt_s(1069), $data.$getDeploymentVelocity())).$append0(44);
+    a_OrkEngine_num($sb, $rt_s(1070), $data.$getOptimumDelay());
     $sb.$append1($rt_s(1071));
-    a_OrkEngine_appendWarningTexts($sb, $data.$getWarningSet());
+    a_OrkEngine_appendWarnings($sb, $data.$getWarningSet(), $ctx);
     $sb.$append1($rt_s(1072));
-    a_OrkEngine_appendEvents($sb, $data.$getBranch(0), $ctx);
+    a_OrkEngine_appendWarningTexts($sb, $data.$getWarningSet());
     $sb.$append1($rt_s(1073));
+    a_OrkEngine_appendEvents($sb, $data.$getBranch(0), $ctx);
+    $sb.$append1($rt_s(1074));
     a_OrkEngine_appendBranchSeries($sb, $data.$getBranch(0), $fullSeries);
     if ($data.$getBranchCount() > 1) {
-        $sb.$append1($rt_s(1074));
+        $sb.$append1($rt_s(1075));
         $i = 0;
         while ($i < $data.$getBranchCount()) {
             if ($i > 0)
                 $sb.$append0(44);
             $b = $data.$getBranch($i);
-            var$8 = ($sb.$append1($rt_s(999))).$append1(a_OrkEngine_escape(jl_String_valueOf($b.$getName())));
-            var$8.$append1($rt_s(1075));
+            var$8 = ($sb.$append1($rt_s(1000))).$append1(a_OrkEngine_escape(jl_String_valueOf($b.$getName())));
+            var$8.$append1($rt_s(1076));
             a_OrkEngine_appendEvents($sb, $b, $ctx);
-            $sb.$append1($rt_s(1073));
+            $sb.$append1($rt_s(1074));
             a_OrkEngine_appendBranchSeries($sb, $b, $fullSeries);
             $sb.$append0(125);
             $i = $i + 1 | 0;
@@ -32596,15 +32762,15 @@ a_OrkEngine_flightDataToJson = ($data, $fullSeries, $ctx, $delayProbe) => {
         $sb.$append0(93);
     }
     if ($delayProbe !== null) {
-        $sb.$append1($rt_s(1076));
+        $sb.$append1($rt_s(1077));
         $i = 0;
         while ($i < $data.$getBranchCount()) {
             if ($i > 0)
                 $sb.$append0(44);
             a: {
                 $b = $data.$getBranch($i);
-                var$8 = (($sb.$append1($rt_s(1077))).$append3($i)).$append1($rt_s(1078));
-                (var$8.$append1(a_OrkEngine_escape($b.$getName()))).$append1($rt_s(1079));
+                var$8 = (($sb.$append1($rt_s(1078))).$append3($i)).$append1($rt_s(1079));
+                (var$8.$append1(a_OrkEngine_escape($b.$getName()))).$append1($rt_s(1080));
                 $config = $delayProbe.$configurations.$get($b);
                 $first = 1;
                 if ($config !== null) {
@@ -32649,18 +32815,18 @@ a_OrkEngine_flightDataToJson = ($data, $fullSeries, $ctx, $delayProbe) => {
                             break;
                         $j = $j + 1 | 0;
                     }
-                    (($sb.$append1($rt_s(1080))).$append3($j)).$append0(34);
-                    a_OrkEngine_num($sb.$append0(44), $rt_s(1081), $split.$getTime());
+                    (($sb.$append1($rt_s(1081))).$append3($j)).$append0(34);
+                    a_OrkEngine_num($sb.$append0(44), $rt_s(1082), $split.$getTime());
                 }
             }
-            $sb.$append1($rt_s(1072));
-            a_OrkEngine_appendEvents($sb, $b, $ctx);
             $sb.$append1($rt_s(1073));
+            a_OrkEngine_appendEvents($sb, $b, $ctx);
+            $sb.$append1($rt_s(1074));
             a_OrkEngine_appendBranchSeries($sb, $b, 0);
             $sb.$append0(125);
             $i = $i + 1 | 0;
         }
-        $sb.$append1($rt_s(1001));
+        $sb.$append1($rt_s(1002));
     }
     return ($sb.$append0(125)).$toString();
 },
@@ -32675,9 +32841,9 @@ a_OrkEngine_appendWarnings = ($sb, $warnings, $ctx) => {
         if (!$first)
             $sb.$append0(44);
         $first = 0;
-        var$7 = ($sb.$append1($rt_s(1082))).$append1(a_OrkEngine_escape(a_OrkEngine_warningKey($w)));
-        var$7 = (var$7.$append1($rt_s(1083))).$append1(a_OrkEngine_escape(jl_String_valueOf($w)));
-        var$7 = var$7.$append1($rt_s(1084));
+        var$7 = ($sb.$append1($rt_s(1083))).$append1(a_OrkEngine_escape(a_OrkEngine_warningKey($w)));
+        var$7 = (var$7.$append1($rt_s(1084))).$append1(a_OrkEngine_escape(jl_String_valueOf($w)));
+        var$7 = var$7.$append1($rt_s(1085));
         (var$7.$append1(iocl_MessagePriority_getExportLabel($w.$getPriority()))).$append0(34);
         a_OrkEngine_appendWarningQuantity($sb, $w);
         a_OrkEngine_appendWarningSources($sb, $w, $ctx);
@@ -32689,24 +32855,24 @@ a_OrkEngine_appendWarningQuantity = ($sb, $w) => {
     let $kind, $value, var$5;
     a_OrkEngine_$callClinit();
     if ($w instanceof iocl_Warning$HighSpeedDeployment) {
-        $kind = $rt_s(1085);
+        $kind = $rt_s(1086);
         $value = $w.$getSpeed();
     } else {
         if (!($w instanceof iocl_Warning$LargeAOA))
             return;
-        $kind = $rt_s(1086);
+        $kind = $rt_s(1087);
         $value = $w.$getAOA();
     }
     if (isFinite($value) ? 1 : 0) {
-        var$5 = ($sb.$append1($rt_s(1087))).$append1($kind);
-        ((var$5.$append1($rt_s(1088))).$append4($value)).$append0(125);
+        var$5 = ($sb.$append1($rt_s(1088))).$append1($kind);
+        ((var$5.$append1($rt_s(1089))).$append4($value)).$append0(125);
     }
 },
 a_OrkEngine_appendWarningSources = ($sb, $w, $ctx) => {
     let $sources, var$5, $first, var$7, var$8, $source, $id;
     a_OrkEngine_$callClinit();
     a: {
-        $sb.$append1($rt_s(1089));
+        $sb.$append1($rt_s(1090));
         $sources = $w.$getSources();
         if ($sources !== null) {
             var$5 = $sources.data;
@@ -32723,10 +32889,10 @@ a_OrkEngine_appendWarningSources = ($sb, $w, $ctx) => {
                 if ($source === null)
                     $sb.$append1($rt_s(38));
                 else {
-                    (($sb.$append1($rt_s(999))).$append1(a_OrkEngine_escape(iocr_RocketComponent_getName($source)))).$append0(34);
+                    (($sb.$append1($rt_s(1000))).$append1(a_OrkEngine_escape(iocr_RocketComponent_getName($source)))).$append0(34);
                     $id = a_OrkEngine_componentId($ctx, $source);
                     if ($id !== null)
-                        (($sb.$append1($rt_s(1090))).$append1(a_OrkEngine_escape($id))).$append0(34);
+                        (($sb.$append1($rt_s(1091))).$append1(a_OrkEngine_escape($id))).$append0(34);
                     $sb.$append0(125);
                 }
                 var$8 = var$8 + 1 | 0;
@@ -32754,18 +32920,18 @@ a_OrkEngine_warningKey = $w => {
     let $text, $end;
     a_OrkEngine_$callClinit();
     if ($w instanceof iocl_Warning$LargeAOA)
-        return $rt_s(1091);
-    if ($w instanceof iocl_Warning$HighSpeedDeployment)
         return $rt_s(1092);
-    if ($w instanceof iocl_Warning$EventAfterLanding)
+    if ($w instanceof iocl_Warning$HighSpeedDeployment)
         return $rt_s(1093);
-    if ($w instanceof iocl_Warning$MissingMotor)
+    if ($w instanceof iocl_Warning$EventAfterLanding)
         return $rt_s(1094);
+    if ($w instanceof iocl_Warning$MissingMotor)
+        return $rt_s(1095);
     $text = $w.$getMessageDescription();
-    if ($text !== null && jl_String_startsWith($text, $rt_s(1095))) {
+    if ($text !== null && jl_String_startsWith($text, $rt_s(1096))) {
         $end = jl_String_indexOf1($text, 93);
-        if ($end > jl_String_length($rt_s(1095)))
-            return jl_String_substring($text, jl_String_length($rt_s(1095)), $end);
+        if ($end > jl_String_length($rt_s(1096)))
+            return jl_String_substring($text, jl_String_length($rt_s(1096)), $end);
     }
     return $rt_s(875);
 },
@@ -32793,23 +32959,23 @@ a_OrkEngine_appendEvents = ($sb, $branch, $ctx) => {
         if (!$first)
             $sb.$append0(44);
         $first = 0;
-        var$7 = (($sb.$append1($rt_s(1096))).$append1(jl_Enum_name($ev.$getType0()))).$append1($rt_s(1097));
+        var$7 = (($sb.$append1($rt_s(1097))).$append1(jl_Enum_name($ev.$getType0()))).$append1($rt_s(1098));
         var$7.$append4($ev.$getTime());
         $sourceId = a_OrkEngine_componentId($ctx, $ev.$getSource());
         if ($sourceId !== null)
-            (($sb.$append1($rt_s(1098))).$append1(a_OrkEngine_escape($sourceId))).$append0(34);
+            (($sb.$append1($rt_s(1099))).$append1(a_OrkEngine_escape($sourceId))).$append0(34);
         if ($ev.$getData() instanceof iocs_MotorClusterState) {
             var$7 = ($ev.$getData()).$getMount();
             $mountId = a_OrkEngine_componentId($ctx, var$7);
             if ($mountId !== null)
-                (($sb.$append1($rt_s(1099))).$append1(a_OrkEngine_escape($mountId))).$append0(34);
+                (($sb.$append1($rt_s(1100))).$append1(a_OrkEngine_escape($mountId))).$append0(34);
         }
         $src = $ev.$getSource();
         if ($src !== null && iocr_RocketComponent_getName($src) !== null)
-            (($sb.$append1($rt_s(1100))).$append1(a_OrkEngine_escape(iocr_RocketComponent_getName($src)))).$append0(34);
+            (($sb.$append1($rt_s(1101))).$append1(a_OrkEngine_escape(iocr_RocketComponent_getName($src)))).$append0(34);
         if ($ev.$getData() instanceof iocl_SimulationAbort) {
             $abort = $ev.$getData();
-            (($sb.$append1($rt_s(1101))).$append1(jl_Enum_name($abort.$getCause()))).$append0(34);
+            (($sb.$append1($rt_s(1102))).$append1(jl_Enum_name($abort.$getCause()))).$append0(34);
         }
         $sb.$append0(125);
     }
@@ -32820,21 +32986,21 @@ a_OrkEngine_appendBranchSeries = ($sb, $branch, $fullSeries) => {
     a_OrkEngine_$callClinit();
     $sb.$append0(123);
     iocs_FlightDataType_$callClinit();
-    (a_OrkEngine_appendSeries($sb, $rt_s(1102), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_TIME))).$append0(44);
-    (a_OrkEngine_appendSeries($sb, $rt_s(1045), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_ALTITUDE))).$append0(44);
-    (a_OrkEngine_appendSeries($sb, $rt_s(1085), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_VELOCITY_TOTAL))).$append0(44);
-    (a_OrkEngine_appendSeries($sb, $rt_s(1103), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_ACCELERATION_TOTAL))).$append0(44);
-    (a_OrkEngine_appendSeries($sb, $rt_s(966), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_MASS))).$append0(44);
+    (a_OrkEngine_appendSeries($sb, $rt_s(1103), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_TIME))).$append0(44);
+    (a_OrkEngine_appendSeries($sb, $rt_s(1046), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_ALTITUDE))).$append0(44);
+    (a_OrkEngine_appendSeries($sb, $rt_s(1086), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_VELOCITY_TOTAL))).$append0(44);
+    (a_OrkEngine_appendSeries($sb, $rt_s(1104), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_ACCELERATION_TOTAL))).$append0(44);
+    (a_OrkEngine_appendSeries($sb, $rt_s(967), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_MASS))).$append0(44);
     (a_OrkEngine_appendSeries($sb, $rt_s(101), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_THRUST_FORCE))).$append0(44);
-    (a_OrkEngine_appendSeries($sb, $rt_s(1104), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_DRAG_FORCE))).$append0(44);
-    (a_OrkEngine_appendSeries($sb, $rt_s(1105), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_MACH_NUMBER))).$append0(44);
-    (a_OrkEngine_appendSeries($sb, $rt_s(1106), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_STABILITY))).$append0(44);
-    (a_OrkEngine_appendSeries($sb, $rt_s(1107), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_CP_LOCATION))).$append0(44);
-    (a_OrkEngine_appendSeries($sb, $rt_s(1108), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_CG_LOCATION))).$append0(44);
-    a_OrkEngine_appendSeries($sb, $rt_s(1109), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_AOA));
+    (a_OrkEngine_appendSeries($sb, $rt_s(1105), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_DRAG_FORCE))).$append0(44);
+    (a_OrkEngine_appendSeries($sb, $rt_s(1106), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_MACH_NUMBER))).$append0(44);
+    (a_OrkEngine_appendSeries($sb, $rt_s(1107), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_STABILITY))).$append0(44);
+    (a_OrkEngine_appendSeries($sb, $rt_s(1108), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_CP_LOCATION))).$append0(44);
+    (a_OrkEngine_appendSeries($sb, $rt_s(1109), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_CG_LOCATION))).$append0(44);
+    a_OrkEngine_appendSeries($sb, $rt_s(1110), $branch.$getValuesCopy(iocs_FlightDataType_TYPE_AOA));
     $sb.$append0(44);
     a_ActiveLengthListener_$callClinit();
-    a_OrkEngine_appendSeries($sb, $rt_s(1110), $branch.$getValuesCopy(a_ActiveLengthListener_LENGTH));
+    a_OrkEngine_appendSeries($sb, $rt_s(1111), $branch.$getValuesCopy(a_ActiveLengthListener_LENGTH));
     var$4 = ($branch.$getTypes()).data;
     var$5 = var$4.length;
     var$6 = 0;
@@ -32871,7 +33037,7 @@ a_OrkEngine_appendSeries = ($sb, $name, $values) => {
     let $i, var$5, $v;
     a_OrkEngine_$callClinit();
     a: {
-        (($sb.$append0(34)).$append1($name)).$append1($rt_s(1111));
+        (($sb.$append0(34)).$append1($name)).$append1($rt_s(1112));
         if ($values !== null) {
             $i = 0;
             while (true) {
@@ -32890,7 +33056,7 @@ a_OrkEngine_appendSeries = ($sb, $name, $values) => {
 },
 a_OrkEngine_num = ($sb, $key, $value) => {
     a_OrkEngine_$callClinit();
-    (($sb.$append0(34)).$append1($key)).$append1($rt_s(1112));
+    (($sb.$append0(34)).$append1($key)).$append1($rt_s(1113));
     if (!(isNaN($value) ? 1 : 0) && !jl_Double_isInfinite($value))
         return $sb.$append4($value);
     return $sb.$append1($rt_s(38));
@@ -32907,28 +33073,28 @@ a_OrkEngine_escape = $s => {
                 case 9:
                     break;
                 case 10:
-                    $sb.$append1($rt_s(1113));
-                    break a;
-                case 13:
                     $sb.$append1($rt_s(1114));
                     break a;
-                case 34:
+                case 13:
                     $sb.$append1($rt_s(1115));
                     break a;
-                case 92:
+                case 34:
                     $sb.$append1($rt_s(1116));
+                    break a;
+                case 92:
+                    $sb.$append1($rt_s(1117));
                     break a;
                 default:
                     if ($c >= 32) {
                         $sb.$append0($c);
                         break a;
                     }
-                    $sb.$append1($rt_s(1117));
+                    $sb.$append1($rt_s(1118));
                     $sb.$append0(jl_Character_forDigit($c >> 4 & 15, 16));
                     $sb.$append0(jl_Character_forDigit($c & 15, 16));
                     break a;
             }
-            $sb.$append1($rt_s(1118));
+            $sb.$append1($rt_s(1119));
         }
         $i = $i + 1 | 0;
     }
@@ -32940,13 +33106,13 @@ a_OrkEngine_unknownOrStale = $handle => {
     if (0 < $handle && $handle < a_OrkEngine_nextHandle) {
         var$2 = new jl_IllegalArgumentException;
         var$3 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$3, $rt_s(1119)), $handle), $rt_s(1120));
+        jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$3, $rt_s(1120)), $handle), $rt_s(1121));
         jl_IllegalArgumentException__init_(var$2, jl_StringBuilder_toString(var$3));
         return var$2;
     }
     var$2 = new jl_IllegalArgumentException;
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append2(jl_StringBuilder_append(var$3, $rt_s(1121)), $handle);
+    jl_StringBuilder_append2(jl_StringBuilder_append(var$3, $rt_s(1122)), $handle);
     jl_IllegalArgumentException__init_(var$2, jl_StringBuilder_toString(var$3));
     return var$2;
 },
@@ -33429,7 +33595,7 @@ jur_EOLSet_hasConsumed = ($this, $matchResult) => {
     return $res;
 },
 jur_EOLSet_getName = $this => {
-    return $rt_s(1122);
+    return $rt_s(1123);
 };
 function jur_Lexer() {
     let a = this; jl_Object.call(a);
@@ -33847,7 +34013,7 @@ jur_Lexer_movePointer = $this => {
                                         if ($nonCap > 57)
                                             break a;
                                         if ($nameBuilder === null) {
-                                            var$8 = jur_PatternSyntaxException__init_($rt_s(1123), $this.$toString(), $this.$index0);
+                                            var$8 = jur_PatternSyntaxException__init_($rt_s(1124), $this.$toString(), $this.$index0);
                                             $rt_throw(var$8);
                                         }
                                         $nameBuilder.$append0($nonCap);
@@ -33938,7 +34104,7 @@ jur_Lexer_parseCharClassName = $this => {
         if ($this.$pattern0.data[$this.$index0] != 123) {
             var$2 = jl_String__init_($this.$pattern0, jur_Lexer_nextIndex($this), 1);
             var$3 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1124)), var$2);
+            jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1125)), var$2);
             return jl_StringBuilder_toString(var$3);
         }
         jur_Lexer_nextIndex($this);
@@ -33959,15 +34125,15 @@ jur_Lexer_parseCharClassName = $this => {
     $res = $sb.$toString();
     if (jl_String_length($res) == 1) {
         var$2 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$2, $rt_s(1124)), $res);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$2, $rt_s(1125)), $res);
         return jl_StringBuilder_toString(var$2);
     }
     b: {
         c: {
             if (jl_String_length($res) > 3) {
-                if (jl_String_startsWith($res, $rt_s(1124)))
-                    break c;
                 if (jl_String_startsWith($res, $rt_s(1125)))
+                    break c;
+                if (jl_String_startsWith($res, $rt_s(1126)))
                     break c;
             }
             break b;
@@ -34303,7 +34469,7 @@ iocu_BugException = $rt_classWithoutFields(iocu_FatalException),
 iocu_BugException__init_ = ($this, $message) => {
     let var$2;
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$2, $rt_s(1126)), $message);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$2, $rt_s(1127)), $message);
     iocu_FatalException__init_0($this, jl_StringBuilder_toString(var$2));
 },
 iocu_BugException__init_0 = var_0 => {
@@ -34315,7 +34481,7 @@ iocu_BugException__init_3 = ($this, $cause) => {
     let var$2, var$3;
     var$2 = $cause.$getMessage();
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1126)), var$2);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1127)), var$2);
     iocu_FatalException__init_($this, jl_StringBuilder_toString(var$3), $cause);
 },
 iocu_BugException__init_4 = var_0 => {
@@ -34326,7 +34492,7 @@ iocu_BugException__init_4 = var_0 => {
 iocu_BugException__init_2 = ($this, $message, $cause) => {
     let var$3;
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1126)), $message);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1127)), $message);
     iocu_FatalException__init_($this, jl_StringBuilder_toString(var$3), $cause);
 },
 iocu_BugException__init_1 = (var_0, var_1) => {
@@ -34387,7 +34553,7 @@ iocr_EllipticalFinSet_getSpan = $this => {
 },
 iocr_EllipticalFinSet_getComponentName = $this => {
     iocr_EllipticalFinSet_$callClinit();
-    return iocr_EllipticalFinSet_trans.$get1($rt_s(1127));
+    return iocr_EllipticalFinSet_trans.$get1($rt_s(1128));
 },
 iocr_EllipticalFinSet_setHeight = ($this, $height) => {
     let var$2, $listener;
@@ -34466,7 +34632,7 @@ iocm_Material_getName = ($this, $u) => {
     var$2 = $this.$name1;
     var$3 = $u.$toStringUnit($this.$density);
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, var$2), $rt_s(449)), var$3), 41);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, var$2), $rt_s(449)), var$3), 41);
     return jl_StringBuilder_toString(var$4);
 },
 iocm_Material_isDocumentMaterial = $this => {
@@ -34832,7 +34998,7 @@ jl_Thread_currentThread = () => {
     return jl_Thread_currentThread0;
 },
 jl_Thread__clinit_ = () => {
-    jl_Thread_mainThread = jl_Thread__init_1($rt_s(1128));
+    jl_Thread_mainThread = jl_Thread__init_1($rt_s(1129));
     jl_Thread_currentThread0 = jl_Thread_mainThread;
     jl_Thread_nextId = 1;
     jl_Thread_activeCount = 1;
@@ -34901,7 +35067,7 @@ otciu_CLDRHelper_getCode = ($language, $country) => {
     let var$3;
     if (!jl_String_isEmpty($country)) {
         var$3 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, $language), 45), $country);
+        jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$3, $language), 45), $country);
         $language = jl_StringBuilder_toString(var$3);
     }
     return $language;
@@ -35276,7 +35442,7 @@ jur_UCIBackReferenceSet_getName = $this => {
     let var$1, var$2;
     var$1 = $this.$groupIndex1;
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append2(jl_StringBuilder_append(var$2, $rt_s(1129)), var$1);
+    jl_StringBuilder_append2(jl_StringBuilder_append(var$2, $rt_s(1130)), var$1);
     return jl_StringBuilder_toString(var$2);
 },
 jur_DotAllQuantifierSet = $rt_classWithoutFields(jur_QuantifierSet),
@@ -35303,7 +35469,7 @@ jur_DotAllQuantifierSet_find = ($this, $stringIndex, $testString, $matchResult) 
     return (-1);
 },
 jur_DotAllQuantifierSet_getName = $this => {
-    return $rt_s(1130);
+    return $rt_s(1131);
 };
 function iocr_AxialStage() {
     let a = this; iocr_ComponentAssembly.call(a);
@@ -35332,7 +35498,7 @@ iocr_AxialStage__init_ = () => {
 },
 iocr_AxialStage_getComponentName = $this => {
     iocr_AxialStage_$callClinit();
-    return iocr_AxialStage_trans.$get1($rt_s(1131));
+    return iocr_AxialStage_trans.$get1($rt_s(1132));
 },
 iocr_AxialStage_getSeparationConfigurations = $this => {
     return $this.$separations;
@@ -36165,7 +36331,7 @@ iocab_FinSetCalc_calculatePressureCD = ($this, $conditions, $stagnationCD, $base
             var$10 = new jl_UnsupportedOperationException;
             var$6 = jl_String_valueOf($this.$crossSection);
             var$11 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(var$11, $rt_s(1132)), var$6);
+            jl_StringBuilder_append(jl_StringBuilder_append(var$11, $rt_s(1133)), var$6);
             jl_UnsupportedOperationException__init_0(var$10, jl_StringBuilder_toString(var$11));
             $rt_throw(var$10);
         }
@@ -36195,32 +36361,32 @@ iocab_FinSetCalc_sectionPressureCD = ($this, $conditions, $baseCD) => {
         var$13 = (-1);
         switch (jl_String_hashCode(var$12)) {
             case -1710013588:
-                if (!jl_String_equals(var$12, $rt_s(1133)))
+                if (!jl_String_equals(var$12, $rt_s(1134)))
                     break a;
                 var$13 = 5;
                 break a;
             case -1596024445:
-                if (!jl_String_equals(var$12, $rt_s(1134)))
+                if (!jl_String_equals(var$12, $rt_s(1135)))
                     break a;
                 var$13 = 2;
                 break a;
             case -1359660469:
-                if (!jl_String_equals(var$12, $rt_s(1135)))
+                if (!jl_String_equals(var$12, $rt_s(1136)))
                     break a;
                 var$13 = 0;
                 break a;
             case -444400121:
-                if (!jl_String_equals(var$12, $rt_s(1136)))
+                if (!jl_String_equals(var$12, $rt_s(1137)))
                     break a;
                 var$13 = 4;
                 break a;
             case 3373393:
-                if (!jl_String_equals(var$12, $rt_s(1137)))
+                if (!jl_String_equals(var$12, $rt_s(1138)))
                     break a;
                 var$13 = 1;
                 break a;
             case 635517422:
-                if (!jl_String_equals(var$12, $rt_s(1138)))
+                if (!jl_String_equals(var$12, $rt_s(1139)))
                     break a;
                 var$13 = 3;
                 break a;
@@ -36273,7 +36439,7 @@ iocab_FinSetCalc_sectionPressureCD = ($this, $conditions, $baseCD) => {
         var$15 = new jl_UnsupportedOperationException;
         var$12 = $this.$airfoilSection0;
         var$16 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$16, $rt_s(1139)), var$12);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$16, $rt_s(1140)), var$12);
         jl_UnsupportedOperationException__init_0(var$15, jl_StringBuilder_toString(var$16));
         $rt_throw(var$15);
     }
@@ -36304,7 +36470,7 @@ iocab_FinSetCalc_calculateInterferenceFinCount = ($this, $component) => {
     let $parent, $lead, $trail, var$5, $c, $finLead, $finTrail, var$9, var$10, var$11, var$12;
     $parent = iocr_RocketComponent_getParent($component);
     if ($parent === null)
-        $rt_throw(jl_IllegalStateException__init_($rt_s(1140)));
+        $rt_throw(jl_IllegalStateException__init_($rt_s(1141)));
     a: {
         iocu_Coordinate_$callClinit();
         $lead = (iocr_RocketComponent_toRelative($component, iocu_Coordinate_NUL, $parent)).data[0].$x;
@@ -36338,7 +36504,7 @@ iocab_FinSetCalc_calculateInterferenceFinCount = ($this, $component) => {
     var$11 = $component.$getFinCount();
     var$5 = ju_Arrays_toString0($component.$getFinPoints());
     var$12 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$12, $rt_s(1141)), var$10), $rt_s(1142)), var$11), $rt_s(1143)), var$5);
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$12, $rt_s(1142)), var$10), $rt_s(1143)), var$11), $rt_s(1144)), var$5);
     iocu_BugException__init_(var$9, jl_StringBuilder_toString(var$12));
     $rt_throw(var$9);
 },
@@ -36979,7 +37145,7 @@ iocm_Manufacturer$ManufacturerList_add = ($this, $m) => {
             var$4 = jl_String_valueOf(var$4);
             var$5 = jl_String_valueOf($m);
             var$6 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1144)), var$4), $rt_s(1145)), var$5), $rt_s(1146)), $s);
+            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1145)), var$4), $rt_s(1146)), var$5), $rt_s(1147)), $s);
             jl_IllegalStateException__init_0(var$2, jl_StringBuilder_toString(var$6));
             $rt_throw(var$2);
         }
@@ -37036,11 +37202,11 @@ iocm_Material$Type__clinit_ = () => {
     let var$1;
     var$1 = new iocm_Material$Type;
     iocu_UnitGroup_$callClinit();
-    iocm_Material$Type__init_0(var$1, $rt_s(1147), 0, $rt_s(1148), iocu_UnitGroup_UNITS_DENSITY_BULK);
+    iocm_Material$Type__init_0(var$1, $rt_s(1148), 0, $rt_s(1149), iocu_UnitGroup_UNITS_DENSITY_BULK);
     iocm_Material$Type_BULK = var$1;
-    iocm_Material$Type_SURFACE = iocm_Material$Type__init_($rt_s(654), 1, $rt_s(1149), iocu_UnitGroup_UNITS_DENSITY_SURFACE);
-    iocm_Material$Type_LINE = iocm_Material$Type__init_($rt_s(1150), 2, $rt_s(1151), iocu_UnitGroup_UNITS_DENSITY_LINE);
-    iocm_Material$Type_CUSTOM = iocm_Material$Type__init_($rt_s(1152), 3, $rt_s(1153), iocu_UnitGroup_UNITS_DENSITY_BULK);
+    iocm_Material$Type_SURFACE = iocm_Material$Type__init_($rt_s(654), 1, $rt_s(1150), iocu_UnitGroup_UNITS_DENSITY_SURFACE);
+    iocm_Material$Type_LINE = iocm_Material$Type__init_($rt_s(1151), 2, $rt_s(1152), iocu_UnitGroup_UNITS_DENSITY_LINE);
+    iocm_Material$Type_CUSTOM = iocm_Material$Type__init_($rt_s(1153), 3, $rt_s(1154), iocu_UnitGroup_UNITS_DENSITY_BULK);
     iocm_Material$Type_$VALUES = iocm_Material$Type_$values();
 },
 iocu_Inertia = $rt_classWithoutFields(),
@@ -37186,7 +37352,7 @@ otcit_DoubleAnalyzer$Result__init_ = () => {
 };
 function iocr_InstanceContext() {
     let a = this; jl_Object.call(a);
-    a.$component0 = null;
+    a.$component1 = null;
     a.$instanceNumber = 0;
     a.$transform2 = null;
 }
@@ -37195,14 +37361,14 @@ let iocr_InstanceContext_equals = ($this, $obj) => {
     if ($this === $obj)
         return 1;
     $other = $obj;
-    return $this.$component0.$equals1($other.$component0) && $this.$transform2.$equals1($other.$transform2) ? 1 : 0;
+    return $this.$component1.$equals1($other.$component1) && $this.$transform2.$equals1($other.$transform2) ? 1 : 0;
 },
 iocr_InstanceContext_hashCode = $this => {
-    return $this.$component0.$hashCode();
+    return $this.$component1.$hashCode();
 },
 iocr_InstanceContext__init_ = ($this, $_component, $_instanceNumber, $_transform) => {
     jl_Object__init_($this);
-    $this.$component0 = $_component;
+    $this.$component1 = $_component;
     $this.$instanceNumber = $_instanceNumber;
     $this.$transform2 = $_transform;
 },
@@ -37215,9 +37381,9 @@ iocr_InstanceContext_toString = $this => {
     let var$1, var$2;
     var$1 = $rt_createArray(jl_Object, 2);
     var$2 = var$1.data;
-    var$2[0] = iocr_RocketComponent_toString($this.$component0);
+    var$2[0] = iocr_RocketComponent_toString($this.$component1);
     var$2[1] = jl_Integer_valueOf($this.$instanceNumber);
-    return jl_String_format($rt_s(1154), var$1);
+    return jl_String_format($rt_s(1155), var$1);
 },
 iocr_InstanceContext_getLocation = $this => {
     let var$1;
@@ -37262,7 +37428,7 @@ iocr_ParallelStage__init_0 = () => {
 },
 iocr_ParallelStage_getComponentName = $this => {
     iocr_ParallelStage_$callClinit();
-    return iocr_ParallelStage_trans.$get1($rt_s(1155));
+    return iocr_ParallelStage_trans.$get1($rt_s(1156));
 },
 iocr_ParallelStage_getComponentBounds = $this => {
     let $bounds, $x_min, $x_max, $r_max, $instanceLocations, var$6, var$7, var$8, $currentInstanceLocation;
@@ -37546,8 +37712,8 @@ function iocu_DegreeUnit() {
     this.$decFormat = null;
 }
 let iocu_DegreeUnit__init_ = $this => {
-    iocu_GeneralUnit__init_0($this, 0.017453292519943295, $rt_s(1156));
-    $this.$decFormat = jt_DecimalFormat__init_($rt_s(1157));
+    iocu_GeneralUnit__init_0($this, 0.017453292519943295, $rt_s(1157));
+    $this.$decFormat = jt_DecimalFormat__init_($rt_s(1158));
 },
 iocu_DegreeUnit__init_0 = () => {
     let var_0 = new iocu_DegreeUnit();
@@ -37755,7 +37921,7 @@ iocm_ThrustCurveMotor_computeStatistics = $this => {
             var$1 = $this.$thrust;
             var$10 = ju_Arrays_toString(var$1);
             var$11 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$11, $rt_s(1158)), var$9), $rt_s(1159)), $thrustLimit), $rt_s(1160)), var$10);
+            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$11, $rt_s(1159)), var$9), $rt_s(1160)), $thrustLimit), $rt_s(1161)), var$10);
             iocu_BugException__init_(var$8, jl_StringBuilder_toString(var$11));
             $rt_throw(var$8);
         }
@@ -37782,7 +37948,7 @@ iocm_ThrustCurveMotor_computeStatistics = $this => {
             var$1 = $this.$thrust;
             var$10 = ju_Arrays_toString(var$1);
             var$11 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$11, $rt_s(1161)), var$9), $rt_s(1159)), $thrustLimit), $rt_s(1160)), var$10);
+            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$11, $rt_s(1162)), var$9), $rt_s(1160)), $thrustLimit), $rt_s(1161)), var$10);
             iocu_BugException__init_(var$8, jl_StringBuilder_toString(var$11));
             $rt_throw(var$8);
         }
@@ -37961,7 +38127,7 @@ jur_SequenceSet_getName = $this => {
     let var$1, var$2;
     var$1 = $this.$string1;
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$2, $rt_s(1162)), var$1);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$2, $rt_s(1163)), var$1);
     return jl_StringBuilder_toString(var$2);
 },
 jur_SequenceSet_first = ($this, $set) => {
@@ -38126,8 +38292,8 @@ iocmw_WindModel$AltitudeReference_$values = () => {
     return var$1;
 },
 iocmw_WindModel$AltitudeReference__clinit_ = () => {
-    iocmw_WindModel$AltitudeReference_MSL = iocmw_WindModel$AltitudeReference__init_($rt_s(1042), 0);
-    iocmw_WindModel$AltitudeReference_AGL = iocmw_WindModel$AltitudeReference__init_($rt_s(1043), 1);
+    iocmw_WindModel$AltitudeReference_MSL = iocmw_WindModel$AltitudeReference__init_($rt_s(1043), 0);
+    iocmw_WindModel$AltitudeReference_AGL = iocmw_WindModel$AltitudeReference__init_($rt_s(1044), 1);
     iocmw_WindModel$AltitudeReference_$VALUES = iocmw_WindModel$AltitudeReference_$values();
 },
 otcic_JsConsolePrintStream = $rt_classWithoutFields(ji_PrintStream),
@@ -38136,7 +38302,7 @@ otcic_JsConsolePrintStream__init_ = $this => {
 },
 otcic_JsConsolePrintStream_println0 = ($this, $s) => {
     $this.$print($s);
-    $this.$print($rt_s(1163));
+    $this.$print($rt_s(1164));
 },
 otcic_JsConsolePrintStream_println = ($this, $s) => {
     $this.$println0(ju_Objects_toString($s));
@@ -38340,7 +38506,7 @@ jur_BackReferenceSet_getName = $this => {
     let var$1, var$2;
     var$1 = $this.$groupIndex;
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append2(jl_StringBuilder_append(var$2, $rt_s(1164)), var$1);
+    jl_StringBuilder_append2(jl_StringBuilder_append(var$2, $rt_s(1165)), var$1);
     return jl_StringBuilder_toString(var$2);
 };
 function jur_DotQuantifierSet() {
@@ -38403,7 +38569,7 @@ jur_DotQuantifierSet_findBackLineTerminator = ($this, $from, $i, $testString) =>
     return $i;
 },
 jur_DotQuantifierSet_getName = $this => {
-    return $rt_s(1165);
+    return $rt_s(1166);
 };
 function jt_DecimalFormat() {
     let a = this; jt_NumberFormat.call(a);
@@ -39061,7 +39227,7 @@ jt_DecimalFormat_applyRounding0 = ($this, $mantissa, $mantissaLength, $exponent,
             case 5:
                 if (Long_eq(Long_rem($mantissa, $rounding), Long_ZERO))
                     break a;
-                $rt_throw(jl_ArithmeticException__init_($rt_s(1166)));
+                $rt_throw(jl_ArithmeticException__init_($rt_s(1167)));
             case 6:
                 var$6 = Long_rem($mantissa, $rounding);
                 var$7 = Long_div($rounding, Long_fromInt(2));
@@ -39126,7 +39292,7 @@ jt_DecimalFormat_applyRounding = ($this, $mantissa, $mantissaLength, $exponent) 
             case 5:
                 if (!($mantissa.$remainder($rounding)).$equals1(jm_BigInteger_ZERO))
                     break a;
-                $rt_throw(jl_ArithmeticException__init_($rt_s(1166)));
+                $rt_throw(jl_ArithmeticException__init_($rt_s(1167)));
             case 6:
                 if (($mantissa.$remainder($rounding)).$equals1($signedRounding.$divide0(jm_BigInteger_valueOf(Long_fromInt(2))))) {
                     $mantissa = ($mantissa.$divide0($rounding)).$multiply1($rounding);
@@ -39250,7 +39416,7 @@ let iocs_AccelerationData__init_0 = ($this, $linearAccelerationRC, $rotationalAc
     var$10 = jl_String_valueOf($rotationalAccelerationWC);
     var$11 = jl_String_valueOf($rotation);
     var$12 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$12, $rt_s(1167)), var$7), $rt_s(1168)), var$8), $rt_s(1169)), var$9), $rt_s(1170)), var$10), $rt_s(1171)), var$11);
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$12, $rt_s(1168)), var$7), $rt_s(1169)), var$8), $rt_s(1170)), var$9), $rt_s(1171)), var$10), $rt_s(1172)), var$11);
     jl_IllegalArgumentException__init_(var$6, jl_StringBuilder_toString(var$12));
     $rt_throw(var$6);
 },
@@ -39426,7 +39592,7 @@ ju_Arrays_toString0 = $a => {
     if ($a === null)
         return $rt_s(38);
     $sb = jl_StringBuilder__init_();
-    $sb.$append1($rt_s(958));
+    $sb.$append1($rt_s(959));
     $i = 0;
     while (true) {
         var$4 = $a.data;
@@ -39437,7 +39603,7 @@ ju_Arrays_toString0 = $a => {
         $sb.$append(var$4[$i]);
         $i = $i + 1 | 0;
     }
-    $sb.$append1($rt_s(1172));
+    $sb.$append1($rt_s(1173));
     return $sb.$toString();
 },
 ju_Arrays_toString = $a => {
@@ -39445,7 +39611,7 @@ ju_Arrays_toString = $a => {
     if ($a === null)
         return $rt_s(38);
     $sb = jl_StringBuilder__init_();
-    $sb.$append1($rt_s(958));
+    $sb.$append1($rt_s(959));
     $i = 0;
     while (true) {
         var$4 = $a.data;
@@ -39456,7 +39622,7 @@ ju_Arrays_toString = $a => {
         $sb.$append4(var$4[$i]);
         $i = $i + 1 | 0;
     }
-    $sb.$append1($rt_s(1172));
+    $sb.$append1($rt_s(1173));
     return $sb.$toString();
 },
 ju_Arrays_fill3 = ($a, $fromIndex, $toIndex, $val) => {
@@ -39757,7 +39923,7 @@ function iocu_PercentageOfLengthUnit() {
     a.$referenceLength = 0.0;
 }
 let iocu_PercentageOfLengthUnit__init_ = ($this, $rocket) => {
-    iocu_GeneralUnit__init_0($this, 0.01, $rt_s(1173));
+    iocu_GeneralUnit__init_0($this, 0.01, $rt_s(1174));
     iocu_ModID_$callClinit();
     $this.$rocketModId0 = iocu_ModID_INVALID;
     $this.$configurationModId0 = iocu_ModID_INVALID;
@@ -40185,7 +40351,7 @@ jm_BigDecimal_toString = $this => {
         if (Long_ge($exponent, Long_ZERO))
             $result.$insert17($end - $this.$scale0 | 0, 46);
         else {
-            $result.$insert18($begin - 1 | 0, $rt_s(1174));
+            $result.$insert18($begin - 1 | 0, $rt_s(1175));
             $result.$insert19($begin + 1 | 0, jm_BigDecimal_CH_ZEROS, 0, ( -Long_lo($exponent) | 0) - 1 | 0);
         }
     } else {
@@ -40290,10 +40456,10 @@ jm_BigDecimal_aproxPrecision = $this => {
 jm_BigDecimal_toIntScale = $longScale => {
     jm_BigDecimal_$callClinit();
     if (Long_lt($longScale, Long_fromInt(-2147483648)))
-        $rt_throw(jl_ArithmeticException__init_($rt_s(1175)));
+        $rt_throw(jl_ArithmeticException__init_($rt_s(1176)));
     if (Long_le($longScale, Long_fromInt(2147483647)))
         return Long_lo($longScale);
-    $rt_throw(jl_ArithmeticException__init_($rt_s(1176)));
+    $rt_throw(jl_ArithmeticException__init_($rt_s(1177)));
 },
 jm_BigDecimal_zeroScaledBy = $longScale => {
     let var$2;
@@ -41044,7 +41210,7 @@ jur_CICharSet_getName = $this => {
     let var$1, var$2;
     var$1 = $this.$ch3;
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(var$2, $rt_s(1177)), var$1);
+    jl_StringBuilder_append1(jl_StringBuilder_append(var$2, $rt_s(1178)), var$1);
     return jl_StringBuilder_toString(var$2);
 };
 function jur_SupplCharSet() {
@@ -41123,7 +41289,7 @@ jur_SupplCharSet_getName = $this => {
     var$1 = $this.$high0;
     var$2 = $this.$low0;
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append0(var$3, var$1), var$2);
+    jl_StringBuilder_append1(jl_StringBuilder_append1(var$3, var$1), var$2);
     return jl_StringBuilder_toString(var$3);
 },
 jur_SupplCharSet_getCodePoint = $this => {
@@ -41236,9 +41402,9 @@ iocr_ReferenceType_$values = () => {
     return var$1;
 },
 iocr_ReferenceType__clinit_ = () => {
-    iocr_ReferenceType_NOSECONE = iocr_ReferenceType$1__init_0($rt_s(1178), 0);
-    iocr_ReferenceType_MAXIMUM = iocr_ReferenceType$2__init_($rt_s(1179), 1);
-    iocr_ReferenceType_CUSTOM = iocr_ReferenceType$3__init_($rt_s(1152), 2);
+    iocr_ReferenceType_NOSECONE = iocr_ReferenceType$1__init_0($rt_s(1179), 0);
+    iocr_ReferenceType_MAXIMUM = iocr_ReferenceType$2__init_($rt_s(1180), 1);
+    iocr_ReferenceType_CUSTOM = iocr_ReferenceType$3__init_($rt_s(1153), 2);
     iocr_ReferenceType_$VALUES = iocr_ReferenceType_$values();
 },
 iocr_ReferenceType$3 = $rt_classWithoutFields(iocr_ReferenceType),
@@ -41276,7 +41442,7 @@ iocl_Warning$EventAfterLanding_equals = ($this, $o) => {
 iocl_Warning$EventAfterLanding_getMessageDescription = $this => {
     let $msg, var$2, var$3;
     iocl_Warning_$callClinit();
-    $msg = iocl_Warning_trans.$get1($rt_s(1180));
+    $msg = iocl_Warning_trans.$get1($rt_s(1181));
     if (null === $this.$event)
         return $msg;
     var$2 = jl_String_valueOf($this.$event.$getType0());
@@ -41413,7 +41579,7 @@ jur_UEOLSet_hasConsumed = ($this, $matchResult) => {
     return $res;
 },
 jur_UEOLSet_getName = $this => {
-    return $rt_s(1122);
+    return $rt_s(1123);
 };
 function jur_UCICharSet() {
     jur_LeafSet.call(this);
@@ -41435,7 +41601,7 @@ jur_UCICharSet_getName = $this => {
     let var$1, var$2;
     var$1 = $this.$ch4;
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(var$2, $rt_s(844)), var$1);
+    jl_StringBuilder_append1(jl_StringBuilder_append(var$2, $rt_s(844)), var$1);
     return jl_StringBuilder_toString(var$2);
 };
 function ju_FormatFlagsConversionMismatchException() {
@@ -41446,7 +41612,7 @@ function ju_FormatFlagsConversionMismatchException() {
 let ju_FormatFlagsConversionMismatchException__init_ = ($this, $flags, $conversion) => {
     let var$3;
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1181)), $flags), $rt_s(1182)), $conversion);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1182)), $flags), $rt_s(1183)), $conversion);
     ju_IllegalFormatException__init_($this, jl_StringBuilder_toString(var$3));
     $this.$flags3 = $flags;
     $this.$conversion0 = $conversion;
@@ -41629,10 +41795,215 @@ h_GoldenMain_main = $args => {
     h_GoldenMain_normalizedShroudSeparationScenarios();
     h_GoldenMain_experimentalSupersonicBaseScenarios();
     h_GoldenMain_experimentalSweepScenarios();
+    h_GoldenMain_inlinePodBaseScenarios();
+    h_GoldenMain_inlinePodBaseAfterEditScenario();
+},
+h_GoldenMain_inlinePodBaseScenarios = () => {
+    let $nose, $tail, $canTail, $mount, $shoulder, var$6, var$7, $flushCan, var$9, var$10, $insetCan, $tailPod, $canTailPod, $shapes, var$15, var$16, var$17, var$18, $models, $machs, var$21, var$22, $shape, var$24, $tree, $model, $rocket, var$28, $values, $i, var$31, $mach, $sweep, var$34;
+    $nose = $rt_s(1184);
+    $tail = h_GoldenMain_inlinePodTransition(0.1, 0.05, 0.04);
+    $canTail = h_GoldenMain_inlinePodTransition(0.1, 0.055, 0.04);
+    $mount = $rt_s(1185);
+    $shoulder = h_GoldenMain_inlinePodTransition(0.03, 0.05, 0.055);
+    var$6 = h_GoldenMain_inlinePodTube(0.2, 0.055, $rt_s(13));
+    var$7 = jl_StringBuilder__init_();
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$7, $shoulder), 44), var$6);
+    var$6 = jl_StringBuilder_toString(var$7);
+    $flushCan = h_GoldenMain_inlinePod($rt_s(1186), 0.0, $rt_s(1187), var$6);
+    var$9 = h_GoldenMain_inlinePodTube(0.2, 0.055, $mount);
+    var$10 = jl_StringBuilder__init_();
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$10, $shoulder), 44), var$9);
+    var$10 = jl_StringBuilder_toString(var$10);
+    $insetCan = h_GoldenMain_inlinePod($rt_s(1186), (-0.1), $rt_s(1187), var$10);
+    $tailPod = h_GoldenMain_inlinePod($rt_s(1188), 1.0, $rt_s(1189), $tail);
+    $canTailPod = h_GoldenMain_inlinePod($rt_s(1188), 1.0, $rt_s(1189), $canTail);
+    $shapes = $rt_createArray($rt_arraycls(jl_String), 7);
+    var$15 = $shapes.data;
+    var$16 = $rt_createArray(jl_String, 3);
+    var$17 = var$16.data;
+    var$17[0] = $rt_s(1190);
+    var$17[1] = h_GoldenMain_inlinePodTube(1.0, 0.05, $tailPod);
+    var$17[2] = $rt_s(13);
+    var$15[0] = var$16;
+    var$16 = $rt_createArray(jl_String, 3);
+    var$17 = var$16.data;
+    var$17[0] = $rt_s(1191);
+    var$17[1] = h_GoldenMain_inlinePodTube(1.0, 0.05, $flushCan);
+    var$17[2] = $rt_s(13);
+    var$15[1] = var$16;
+    var$16 = $rt_createArray(jl_String, 3);
+    var$17 = var$16.data;
+    var$17[0] = $rt_s(1192);
+    var$6 = h_GoldenMain_inlinePodTube(1.0, 0.05, $flushCan);
+    var$10 = jl_StringBuilder__init_();
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$10, var$6), 44), $canTail);
+    var$17[1] = jl_StringBuilder_toString(var$10);
+    var$17[2] = $rt_s(13);
+    var$15[2] = var$16;
+    var$16 = $rt_createArray(jl_String, 3);
+    var$17 = var$16.data;
+    var$17[0] = $rt_s(1193);
+    var$17[1] = h_GoldenMain_inlinePodTube(1.0, 0.05, $insetCan);
+    var$17[2] = $rt_s(13);
+    var$15[3] = var$16;
+    var$16 = $rt_createArray(jl_String, 3);
+    var$17 = var$16.data;
+    var$17[0] = $rt_s(1194);
+    var$17[1] = h_GoldenMain_inlinePodTube(1.0, 0.05, $tailPod);
+    var$17[2] = h_GoldenMain_inlinePodTube(0.5, 0.05, $rt_s(13));
+    var$15[4] = var$16;
+    var$16 = $rt_createArray(jl_String, 3);
+    var$17 = var$16.data;
+    var$17[0] = $rt_s(1195);
+    var$10 = jl_StringBuilder__init_();
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$10, $flushCan), 44), $canTailPod);
+    var$10 = jl_StringBuilder_toString(var$10);
+    var$17[1] = h_GoldenMain_inlinePodTube(1.0, 0.05, var$10);
+    var$17[2] = h_GoldenMain_inlinePodTube(0.5, 0.055, $rt_s(13));
+    var$15[5] = var$16;
+    var$16 = $rt_createArray(jl_String, 3);
+    var$17 = var$16.data;
+    var$17[0] = $rt_s(1196);
+    var$10 = h_GoldenMain_inlinePodTube(1.0, 0.05, $flushCan);
+    var$6 = h_GoldenMain_inlinePodTube(0.3, 0.055, $rt_s(13));
+    var$18 = jl_StringBuilder__init_();
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$18, var$10), 44), var$6);
+    var$17[1] = jl_StringBuilder_toString(var$18);
+    var$17[2] = $rt_s(13);
+    var$15[6] = var$16;
+    $models = $rt_createArray(jl_String, 3);
+    var$16 = $models.data;
+    var$16[0] = $rt_s(1197);
+    var$16[1] = $rt_s(1198);
+    var$16[2] = $rt_s(1199);
+    $machs = $rt_createDoubleArray(3);
+    var$17 = $machs.data;
+    var$17[0] = 0.3;
+    var$17[1] = 0.9;
+    var$17[2] = 2.0;
+    var$21 = var$15.length;
+    var$22 = 0;
+    while (var$22 < var$21) {
+        $shape = var$15[var$22];
+        var$24 = $shape.data;
+        var$18 = var$24[1];
+        var$10 = jl_StringBuilder__init_();
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$10, $rt_s(1200)), $nose), 44), var$18), $rt_s(1002));
+        $tree = jl_StringBuilder_toString(var$10);
+        if (!jl_String_isEmpty(var$24[2])) {
+            var$10 = var$24[2];
+            var$6 = jl_StringBuilder__init_();
+            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $tree), $rt_s(1201)), var$10), $rt_s(1002));
+            $tree = jl_StringBuilder_toString(var$6);
+        }
+        $model = 0;
+        while ($model < var$16.length) {
+            var$10 = jl_StringBuilder__init_();
+            jl_StringBuilder_append(jl_StringBuilder_append(var$10, $tree), $rt_s(1002));
+            $rocket = a_OrkEngine_buildRocket(jl_StringBuilder_toString(var$10));
+            a_OrkEngine_setRogersModifiedBarrowman($rocket, $model != 1 ? 0 : 1);
+            a_OrkEngine_setSupersonicAero($rocket, $model != 2 ? 0 : 1);
+            var$28 = var$17.length;
+            $values = $rt_createDoubleArray(2 * var$28 | 0);
+            $i = 0;
+            while ($i < var$28) {
+                var$31 = $values.data;
+                $mach = var$17[$i];
+                var$10 = jl_StringBuilder__init_();
+                jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$10, $rt_s(1202)), $mach), $rt_s(1203)), $mach), $rt_s(1204));
+                $sweep = a_JsonLite_parseObject(a_OrkEngine_getDragSweep($rocket, jl_StringBuilder_toString(var$10)));
+                var$34 = 2 * $i | 0;
+                var$31[var$34] = (((h_GoldenMain_asMap($sweep.$get($rt_s(1205)))).$get($rt_s(1206))).$get0(0)).$doubleValue();
+                var$31[var$34 + 1 | 0] = (((h_GoldenMain_asMap($sweep.$get($rt_s(1207)))).$get($rt_s(1206))).$get0(0)).$doubleValue();
+                $i = $i + 1 | 0;
+            }
+            var$18 = var$24[0];
+            var$7 = var$16[$model];
+            var$10 = jl_StringBuilder__init_();
+            jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$10, $rt_s(1208)), var$18), 46), var$7);
+            h_GoldenMain_line(jl_StringBuilder_toString(var$10), $values);
+            a_OrkEngine_releaseRocket($rocket);
+            $model = $model + 1 | 0;
+        }
+        var$22 = var$22 + 1 | 0;
+    }
+},
+h_GoldenMain_inlinePodTube = ($length, $radius, $children) => {
+    let var$4;
+    var$4 = jl_StringBuilder__init_();
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$4, $rt_s(1209)), $length), $rt_s(1210)), $radius), $rt_s(1211)), $children), $rt_s(1002));
+    return jl_StringBuilder_toString(var$4);
+},
+h_GoldenMain_inlinePodBaseAfterEditScenario = () => {
+    let $tail, $hostTube, var$3, $handle, $rocket, $configuration, $host, $pod, $calculator, $conditions, $mach, $covered, $exposed, $expected, var$15, $$je;
+    $tail = h_GoldenMain_inlinePodTransition(0.1, 0.05, 0.04);
+    $hostTube = h_GoldenMain_inlinePodTube(1.0, 0.05, h_GoldenMain_inlinePod($rt_s(1188), 1.0, $rt_s(1189), $tail));
+    var$3 = jl_StringBuilder__init_();
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1212)), $hostTube), $rt_s(1002));
+    $handle = a_OrkEngine_buildRocket(jl_StringBuilder_toString(var$3));
+    a: {
+        b: {
+            try {
+                $rocket = a_OrkEngine_getRocketForTesting($handle);
+                $configuration = $rocket.$getSelectedConfiguration();
+                $host = iocr_RocketComponent_getChild(iocr_RocketComponent_getChild($rocket, 0), 0);
+                $pod = iocr_RocketComponent_getChild($host, 0);
+                $calculator = ioca_BarrowmanCalculator__init_();
+                $conditions = ioca_FlightConditions__init_($configuration);
+                $mach = 0.3;
+                $conditions.$setMach($mach);
+                $conditions.$setAOA(0.0);
+                var$3 = $calculator.$getForceAnalysis($configuration, $conditions, iocl_WarningSet__init_());
+                $covered = (var$3.$get($host)).$getBaseCD();
+                $pod.$setAxialOffset0(1.25);
+                var$3 = $calculator.$getForceAnalysis($configuration, $conditions, iocl_WarningSet__init_());
+                $exposed = (var$3.$get($host)).$getBaseCD();
+                $expected = ioca_BarrowmanCalculator_calculateBaseCD0($mach);
+                if (!(jl_Math_abs($covered) <= 1.0E-12))
+                    break b;
+                if (!(jl_Math_abs($exposed - $expected) <= 1.0E-12))
+                    break b;
+                h_GoldenMain_line($rt_s(1213), $rt_createDoubleArrayFromData([$covered, $exposed]));
+            } catch ($$e) {
+                $$je = $rt_wrapException($$e);
+                var$3 = $$je;
+                break a;
+
+            }
+            a_OrkEngine_releaseRocket($handle);
+            return;
+        }
+        try {
+            var$15 = new jl_AssertionError;
+            var$3 = jl_StringBuilder__init_();
+            jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, $rt_s(1214)), $covered), $rt_s(1215)), $exposed);
+            jl_AssertionError__init_0(var$15, jl_StringBuilder_toString(var$3));
+            $rt_throw(var$15);
+        } catch ($$e) {
+            $$je = $rt_wrapException($$e);
+            var$3 = $$je;
+            break a;
+
+        }
+    }
+    a_OrkEngine_releaseRocket($handle);
+    $rt_throw(var$3);
+},
+h_GoldenMain_inlinePodTransition = ($length, $foreRadius, $aftRadius) => {
+    let var$4;
+    var$4 = jl_StringBuilder__init_();
+    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$4, $rt_s(1216)), $length), $rt_s(1217)), $foreRadius), $rt_s(1218)), $aftRadius), $rt_s(1219));
+    return jl_StringBuilder_toString(var$4);
+},
+h_GoldenMain_inlinePod = ($method, $offset, $radiusMethod, $children) => {
+    let var$5;
+    var$5 = jl_StringBuilder__init_();
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1220)), $radiusMethod), $rt_s(1221)), $method), $rt_s(1222)), $offset), $rt_s(1223)), $children), $rt_s(1002));
+    return jl_StringBuilder_toString(var$5);
 },
 h_GoldenMain_experimentalSupersonicBaseScenarios = () => {
     let $tube, $machs, var$3, $floor, var$5, $models, var$7, $model, $reference, $configuration, $conditions, var$12, var$13, $calc, $byDefault, $off, $on, $cloned, $rocket, $byDefault_0, $off_0, $on_0, $restored, $i, $expected, var$26, var$27, var$28, var$29, var$30, var$31, var$32, var$33;
-    $tube = $rt_s(1183);
+    $tube = $rt_s(1224);
     $machs = $rt_createDoubleArray(8);
     var$3 = $machs.data;
     var$3[0] = 1.29;
@@ -41655,10 +42026,10 @@ h_GoldenMain_experimentalSupersonicBaseScenarios = () => {
     var$5[7] = 0.0;
     $models = $rt_createArray(jl_String, 4);
     var$7 = $models.data;
-    var$7[0] = $rt_s(1184);
-    var$7[1] = $rt_s(1185);
-    var$7[2] = $rt_s(1186);
-    var$7[3] = $rt_s(1187);
+    var$7[0] = $rt_s(1197);
+    var$7[1] = $rt_s(1198);
+    var$7[2] = $rt_s(1199);
+    var$7[3] = $rt_s(1225);
     $model = 0;
     a: while (true) {
         if ($model >= var$7.length) {
@@ -41687,12 +42058,12 @@ h_GoldenMain_experimentalSupersonicBaseScenarios = () => {
                     if ($cloned !== $on)
                         break b;
                     if ($byDefault !== $on)
-                        $rt_throw(jl_AssertionError__init_1($rt_s(1188)));
+                        $rt_throw(jl_AssertionError__init_1($rt_s(1226)));
                     var$13 = var$13 + 1 | 0;
                 }
                 return;
             }
-            $rt_throw(jl_AssertionError__init_1($rt_s(1189)));
+            $rt_throw(jl_AssertionError__init_1($rt_s(1227)));
         }
         $rocket = a_OrkEngine_buildRocket($tube);
         a_OrkEngine_setRogersModifiedBarrowman($rocket, $model != 1 ? 0 : 1);
@@ -41724,11 +42095,11 @@ h_GoldenMain_experimentalSupersonicBaseScenarios = () => {
         }
         var$29 = var$7[$model];
         var$30 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$30, $rt_s(1190)), var$29);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$30, $rt_s(1228)), var$29);
         h_GoldenMain_line(jl_StringBuilder_toString(var$30), $off_0);
         var$29 = var$7[$model];
         var$30 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$30, $rt_s(1191)), var$29);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$30, $rt_s(1229)), var$29);
         h_GoldenMain_line(jl_StringBuilder_toString(var$30), $on_0);
         $model = $model + 1 | 0;
     }
@@ -41737,7 +42108,7 @@ h_GoldenMain_experimentalSupersonicBaseScenarios = () => {
     var$31 = var$3[$i];
     var$32 = var$26[$i];
     var$33 = jl_StringBuilder__init_();
-    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$33, $rt_s(1192)), var$30), $rt_s(1193)), var$31), $rt_s(1194)), $expected), $rt_s(1195)), var$32);
+    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$33, $rt_s(1230)), var$30), $rt_s(1231)), var$31), $rt_s(1232)), $expected), $rt_s(1233)), var$32);
     jl_AssertionError__init_0(var$29, jl_StringBuilder_toString(var$33));
     $rt_throw(var$29);
 },
@@ -41746,8 +42117,8 @@ h_GoldenMain_supersonicBaseSamples = ($rocket, $machs) => {
     var$3 = $machs.data;
     $samples = a_OrkEngine_getForceSamples($rocket, $machs, 0.0, 0.0, 0.0, 0.0);
     var$5 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1196)), $samples), 125);
-    $rows = (a_JsonLite_parseObject(jl_StringBuilder_toString(var$5))).$get($rt_s(1197));
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1234)), $samples), 125);
+    $rows = (a_JsonLite_parseObject(jl_StringBuilder_toString(var$5))).$get($rt_s(1235));
     $base = $rt_createDoubleArray(var$3.length);
     $i = 0;
     while (true) {
@@ -41763,25 +42134,25 @@ h_GoldenMain_experimentalSweepScenarios = () => {
     let $a53, $arcas, $rectangle, $delta45, $delta60, $freeform, $machs, $fins, var$9, $names, var$11, $a53Rocket, $i, $fin, $rocket, $stage, $body, $conditions, $calc, var$20, var$21, var$22, $supersonic;
     $a53 = iocr_TrapezoidFinSet__init_(4, 0.01905, 0.009525, 0.009525, 0.003175);
     $a53.$setThickness(5.715E-4);
-    $a53.$setAirfoilSection($rt_s(1136));
+    $a53.$setAirfoilSection($rt_s(1137));
     $a53.$setAirfoilLeDiamond(0.0048006);
     $arcas = iocr_TrapezoidFinSet__init_(4, 0.085852, 0.054991, 0.030861, 0.0534162);
     $arcas.$setThickness(0.0031242);
-    $arcas.$setAirfoilSection($rt_s(1134));
+    $arcas.$setAirfoilSection($rt_s(1135));
     $arcas.$setAirfoilLeDiamond(0.0377521);
     $arcas.$setAirfoilTeDiamond(0.0326695);
     $rectangle = iocr_TrapezoidFinSet__init_(3, 0.08, 0.08, 0.0, 0.05);
-    $rectangle.$setAirfoilSection($rt_s(1138));
+    $rectangle.$setAirfoilSection($rt_s(1139));
     $delta45 = iocr_TrapezoidFinSet__init_(3, 0.08, 0.03, 0.05, 0.05);
-    $delta45.$setAirfoilSection($rt_s(1137));
+    $delta45.$setAirfoilSection($rt_s(1138));
     $delta60 = iocr_TrapezoidFinSet__init_(3, 0.08, 0.03, 0.05 * jl_Math_sqrt(3.0), 0.05);
-    $delta60.$setAirfoilSection($rt_s(1135));
+    $delta60.$setAirfoilSection($rt_s(1136));
     $delta60.$setAirfoilLeDiamond(0.01);
     $delta60.$setAirfoilTeDiamond(0.02);
     $freeform = iocr_FreeformFinSet__init_();
     $freeform.$setPoints0($rt_wrapArray(iocu_Coordinate, [iocu_Coordinate__init_1(0.0, 0.0), iocu_Coordinate__init_1(0.0, 0.06), iocu_Coordinate__init_1(0.1425, 0.06), iocu_Coordinate__init_1(0.1125, 0.035), iocu_Coordinate__init_1(0.06, 0.0)]));
     if ($freeform.$isOutlineRefused())
-        $rt_throw(jl_AssertionError__init_1($rt_s(1198)));
+        $rt_throw(jl_AssertionError__init_1($rt_s(1236)));
     $machs = $rt_createDoubleArrayFromData([1.05, 1.1, 1.3, 1.5, 1.95, 2.5, 3.0, 3.3]);
     $fins = $rt_createArray(iocr_FinSet, 6);
     var$9 = $fins.data;
@@ -41793,12 +42164,12 @@ h_GoldenMain_experimentalSweepScenarios = () => {
     var$9[5] = $freeform;
     $names = $rt_createArray(jl_String, 6);
     var$11 = $names.data;
-    var$11[0] = $rt_s(1199);
-    var$11[1] = $rt_s(1200);
-    var$11[2] = $rt_s(1201);
-    var$11[3] = $rt_s(1202);
-    var$11[4] = $rt_s(1203);
-    var$11[5] = $rt_s(1204);
+    var$11[0] = $rt_s(1237);
+    var$11[1] = $rt_s(1238);
+    var$11[2] = $rt_s(1239);
+    var$11[3] = $rt_s(1240);
+    var$11[4] = $rt_s(1241);
+    var$11[5] = $rt_s(1242);
     $a53Rocket = null;
     $i = 0;
     while ($i < var$9.length) {
@@ -41836,17 +42207,17 @@ h_GoldenMain_sweepFactorRows = ($calc, $conditions, $fixture, $machs, $supersoni
     let var$7, var$8, $tag, $options, var$11, $rectangle, $warnings, $singleSwitch, $setting, var$16, $waveOn, $sectionOn, $active, var$20, var$21, $values, $previous, $differs, $i, $mach, $value, $legacy, var$29, var$30, var$31;
     $calc.$setSupersonicAero($supersonic);
     $calc.$setRogersKbf($supersonic ? 0 : 1);
-    var$7 = !$supersonic ? $rt_s(1205) : $rt_s(1206);
+    var$7 = !$supersonic ? $rt_s(1243) : $rt_s(1244);
     var$8 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1207)), $fixture), var$7);
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1245)), $fixture), var$7);
     $tag = jl_StringBuilder_toString(var$8);
     $options = $rt_createArray(jl_String, 4);
     var$11 = $options.data;
-    var$11[0] = $rt_s(1208);
-    var$11[1] = $rt_s(1209);
-    var$11[2] = $rt_s(1210);
-    var$11[3] = $rt_s(1211);
-    $rectangle = jl_String_equals($fixture, $rt_s(1201));
+    var$11[0] = $rt_s(1246);
+    var$11[1] = $rt_s(1247);
+    var$11[2] = $rt_s(1248);
+    var$11[3] = $rt_s(1249);
+    $rectangle = jl_String_equals($fixture, $rt_s(1239));
     $warnings = iocl_WarningSet__init_();
     $singleSwitch = null;
     $setting = 0;
@@ -41885,7 +42256,7 @@ h_GoldenMain_sweepFactorRows = ($calc, $conditions, $fixture, $machs, $supersoni
                     var$8 = new jl_AssertionError;
                     var$29 = var$11[$setting];
                     var$7 = jl_StringBuilder__init_();
-                    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $tag), var$29), $rt_s(1212));
+                    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $tag), var$29), $rt_s(1250));
                     jl_AssertionError__init_0(var$8, jl_StringBuilder_toString(var$7));
                     $rt_throw(var$8);
                 }
@@ -41900,7 +42271,7 @@ h_GoldenMain_sweepFactorRows = ($calc, $conditions, $fixture, $machs, $supersoni
                 var$8 = new jl_AssertionError;
                 var$29 = var$11[$setting];
                 var$7 = jl_StringBuilder__init_();
-                jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $tag), var$29), $rt_s(1213));
+                jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $tag), var$29), $rt_s(1251));
                 jl_AssertionError__init_0(var$8, jl_StringBuilder_toString(var$7));
                 $rt_throw(var$8);
             }
@@ -41910,7 +42281,7 @@ h_GoldenMain_sweepFactorRows = ($calc, $conditions, $fixture, $machs, $supersoni
                     var$8 = new jl_AssertionError;
                     var$29 = var$11[$setting];
                     var$7 = jl_StringBuilder__init_();
-                    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $tag), var$29), $rt_s(1214));
+                    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $tag), var$29), $rt_s(1252));
                     jl_AssertionError__init_0(var$8, jl_StringBuilder_toString(var$7));
                     $rt_throw(var$8);
                 }
@@ -41920,7 +42291,7 @@ h_GoldenMain_sweepFactorRows = ($calc, $conditions, $fixture, $machs, $supersoni
             if ($setting == 3 && !ju_Arrays_equals0($values, var$16)) {
                 var$8 = new jl_AssertionError;
                 var$29 = jl_StringBuilder__init_();
-                jl_StringBuilder_append(jl_StringBuilder_append(var$29, $tag), $rt_s(1215));
+                jl_StringBuilder_append(jl_StringBuilder_append(var$29, $tag), $rt_s(1253));
                 jl_AssertionError__init_0(var$8, jl_StringBuilder_toString(var$29));
                 $rt_throw(var$8);
             }
@@ -41935,22 +42306,22 @@ h_GoldenMain_sweepFactorRows = ($calc, $conditions, $fixture, $machs, $supersoni
     var$8 = new jl_AssertionError;
     var$29 = var$11[$setting];
     var$7 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $tag), var$29), $rt_s(1216)), $mach), $rt_s(9)), $value), $rt_s(1217)), $legacy), $rt_s(1218)), $previous), 41);
+    jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $tag), var$29), $rt_s(1254)), $mach), $rt_s(9)), $value), $rt_s(1255)), $legacy), $rt_s(1256)), $previous), 41);
     jl_AssertionError__init_0(var$8, jl_StringBuilder_toString(var$7));
     $rt_throw(var$8);
 },
 h_GoldenMain_sweepBridgeAndCloneChecks = $reference => {
     let $tree, $config, $conditions, var$5, var$6, var$7, $model, $kbf, $supersonic, $hybrid, $handle, $calc, $warnings, $byDefault, var$16, $bridgeDefault, $off, $bridgeOff, $bothOn, var$21, var$22, var$23, var$24, var$25, $wave, $changed, var$28, $on, $clone, $bridgeOn;
-    $tree = $rt_s(1219);
+    $tree = $rt_s(1257);
     $config = $reference.$getSelectedConfiguration();
     $conditions = ioca_FlightConditions__init_($config);
     $conditions.$setMach(1.95);
     $conditions.$setAOA(0.0);
     var$5 = $rt_createArray(jl_String, 4).data;
-    var$5[0] = $rt_s(1184);
-    var$5[1] = $rt_s(1185);
-    var$5[2] = $rt_s(1186);
-    var$5[3] = $rt_s(1187);
+    var$5[0] = $rt_s(1197);
+    var$5[1] = $rt_s(1198);
+    var$5[2] = $rt_s(1199);
+    var$5[3] = $rt_s(1225);
     var$6 = var$5.length;
     var$7 = 0;
     a: {
@@ -41958,9 +42329,9 @@ h_GoldenMain_sweepBridgeAndCloneChecks = $reference => {
             c: {
                 while (var$7 < var$6) {
                     $model = var$5[var$7];
-                    $kbf = jl_String_equals($model, $rt_s(1185));
-                    $supersonic = jl_String_equals($model, $rt_s(1186));
-                    $hybrid = jl_String_equals($model, $rt_s(1187));
+                    $kbf = jl_String_equals($model, $rt_s(1198));
+                    $supersonic = jl_String_equals($model, $rt_s(1199));
+                    $hybrid = jl_String_equals($model, $rt_s(1225));
                     $handle = a_OrkEngine_buildRocket($tree);
                     a_OrkEngine_setRogersModifiedBarrowman($handle, $kbf);
                     a_OrkEngine_setSupersonicAero($handle, $supersonic);
@@ -41991,11 +42362,11 @@ h_GoldenMain_sweepBridgeAndCloneChecks = $reference => {
                     if ($byDefault !== $bothOn) {
                         var$21 = new jl_AssertionError;
                         var$22 = jl_StringBuilder__init_();
-                        jl_StringBuilder_append(jl_StringBuilder_append(var$22, $rt_s(1220)), $model);
+                        jl_StringBuilder_append(jl_StringBuilder_append(var$22, $rt_s(1258)), $model);
                         jl_AssertionError__init_0(var$21, jl_StringBuilder_toString(var$22));
                         $rt_throw(var$21);
                     }
-                    if (jl_String_equals($model, $rt_s(1184))) {
+                    if (jl_String_equals($model, $rt_s(1197))) {
                         if ($byDefault !== $off)
                             break c;
                         if (!jl_String_equals($bridgeDefault, $bridgeOff))
@@ -42047,63 +42418,63 @@ h_GoldenMain_sweepBridgeAndCloneChecks = $reference => {
                 }
                 return;
             }
-            $rt_throw(jl_AssertionError__init_1($rt_s(1221)));
+            $rt_throw(jl_AssertionError__init_1($rt_s(1259)));
         }
         var$21 = new jl_AssertionError;
         var$22 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$22, $rt_s(1222)), $model);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$22, $rt_s(1260)), $model);
         jl_AssertionError__init_0(var$21, jl_StringBuilder_toString(var$22));
         $rt_throw(var$21);
     }
     var$21 = new jl_AssertionError;
     var$22 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append3(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$22, $rt_s(1223)), $model), $rt_s(1224)), $wave), 41);
+    jl_StringBuilder_append1(jl_StringBuilder_append3(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$22, $rt_s(1261)), $model), $rt_s(1262)), $wave), 41);
     jl_AssertionError__init_0(var$21, jl_StringBuilder_toString(var$22));
     $rt_throw(var$21);
 },
 h_GoldenMain_normalizedShroudSeparationScenarios = () => {
     let $carrier, $fins, var$3, $r, $result, $branches, $branch, $b, $separation, var$10, $event, $e, $s, $times, $found, $i, $cd, var$18, $body, $area, $altitudeHere, var$22;
-    $carrier = $rt_s(1225);
-    $fins = $rt_s(1226);
+    $carrier = $rt_s(1263);
+    $fins = $rt_s(1264);
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1227)), $fins), 44), $carrier), $rt_s(1228)), $fins), 44), $carrier), $rt_s(1229));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1265)), $fins), 44), $carrier), $rt_s(1266)), $fins), 44), $carrier), $rt_s(1267));
     $r = a_OrkEngine_buildRocket(jl_StringBuilder_toString(var$3));
-    a_OrkEngine_setMotorById($r, $rt_s(1230), $rt_s(1231), 0.024, 0.1, $rt_createDoubleArrayFromData([0.0, 0.05, 1.0, 1.2]), $rt_createDoubleArrayFromData([0.0, 30.0, 30.0, 0.0]), $rt_createDoubleArrayFromData([0.1, 0.099, 0.075, 0.07]), 0.05, 1000.0);
-    $result = a_JsonLite_parseObject(a_OrkEngine_simulateJson($r, $rt_s(1232)));
-    $branches = $result.$get($rt_s(1233));
+    a_OrkEngine_setMotorById($r, $rt_s(1268), $rt_s(1269), 0.024, 0.1, $rt_createDoubleArrayFromData([0.0, 0.05, 1.0, 1.2]), $rt_createDoubleArrayFromData([0.0, 30.0, 30.0, 0.0]), $rt_createDoubleArrayFromData([0.1, 0.099, 0.075, 0.07]), 0.05, 1000.0);
+    $result = a_JsonLite_parseObject(a_OrkEngine_simulateJson($r, $rt_s(1270)));
+    $branches = $result.$get($rt_s(1271));
     if ($branches !== null && $branches.$size() == 2) {
         var$3 = $branches.$iterator();
         while (var$3.$hasNext()) {
             $branch = var$3.$next();
             $b = h_GoldenMain_asMap($branch);
             $separation = NaN;
-            var$10 = ($b.$get($rt_s(1234))).$iterator();
+            var$10 = ($b.$get($rt_s(1272))).$iterator();
             while (var$10.$hasNext()) {
                 $event = var$10.$next();
                 $e = h_GoldenMain_asMap($event);
-                if (jl_String_equals($rt_s(892), $e.$get($rt_s(929))))
-                    $separation = a_JsonLite_dbl($e, $rt_s(1102), NaN);
+                if (jl_String_equals($rt_s(892), $e.$get($rt_s(930))))
+                    $separation = a_JsonLite_dbl($e, $rt_s(1103), NaN);
             }
             if (!(isFinite($separation) ? 1 : 0))
-                $rt_throw(jl_IllegalStateException__init_($rt_s(1235)));
-            $s = h_GoldenMain_asMap($b.$get($rt_s(1016)));
-            $times = $s.$get($rt_s(1102));
+                $rt_throw(jl_IllegalStateException__init_($rt_s(1273)));
+            $s = h_GoldenMain_asMap($b.$get($rt_s(1017)));
+            $times = $s.$get($rt_s(1103));
             $found = 0;
             $i = 0;
             a: {
                 while ($i < $times.$size()) {
                     if (!(($times.$get0($i)).$doubleValue() <= $separation + 1.0E-6)) {
-                        $cd = ($s.$get($rt_s(1236))).$get0($i);
+                        $cd = ($s.$get($rt_s(1274))).$get0($i);
                         if ($cd instanceof jl_Double) {
-                            var$18 = (($s.$get($rt_s(1237))).$get0($i)).$doubleValue();
-                            var$18 = var$18 + (($s.$get($rt_s(1238))).$get0($i)).$doubleValue();
-                            $body = var$18 + (($s.$get($rt_s(1239))).$get0($i)).$doubleValue();
-                            $area = ($cd.$doubleValue() - $body) * (($s.$get($rt_s(1240))).$get0($i)).$doubleValue();
+                            var$18 = (($s.$get($rt_s(1275))).$get0($i)).$doubleValue();
+                            var$18 = var$18 + (($s.$get($rt_s(1276))).$get0($i)).$doubleValue();
+                            $body = var$18 + (($s.$get($rt_s(1277))).$get0($i)).$doubleValue();
+                            $area = ($cd.$doubleValue() - $body) * (($s.$get($rt_s(1278))).$get0($i)).$doubleValue();
                             if ((isFinite($area) ? 1 : 0) && !($area <= 0.0)) {
-                                $altitudeHere = (($s.$get($rt_s(1045))).$get0($i)).$doubleValue();
-                                var$10 = jl_String_valueOf($b.$get($rt_s(926)));
+                                $altitudeHere = (($s.$get($rt_s(1046))).$get0($i)).$doubleValue();
+                                var$10 = jl_String_valueOf($b.$get($rt_s(927)));
                                 var$22 = jl_StringBuilder__init_();
-                                jl_StringBuilder_append(jl_StringBuilder_append(var$22, $rt_s(1241)), var$10);
+                                jl_StringBuilder_append(jl_StringBuilder_append(var$22, $rt_s(1279)), var$10);
                                 h_GoldenMain_line(jl_StringBuilder_toString(var$22), $rt_createDoubleArrayFromData([$altitudeHere, $separation, $area]));
                                 $found = 1;
                                 break a;
@@ -42114,24 +42485,24 @@ h_GoldenMain_normalizedShroudSeparationScenarios = () => {
                 }
             }
             if (!$found)
-                $rt_throw(jl_IllegalStateException__init_($rt_s(1242)));
+                $rt_throw(jl_IllegalStateException__init_($rt_s(1280)));
         }
         return;
     }
-    $rt_throw(jl_IllegalStateException__init_($rt_s(1243)));
+    $rt_throw(jl_IllegalStateException__init_($rt_s(1281)));
 },
 h_GoldenMain_overrideReferenceAreaScenarios = () => {
     let $head, $tail, $keys, var$4, $totals, $last, var$7, var$8, $key, var$10, $machs, $i, var$13, var$14;
-    $head = $rt_s(1244);
-    $tail = $rt_s(1245);
+    $head = $rt_s(1282);
+    $tail = $rt_s(1283);
     $keys = $rt_createArray(jl_String, 6);
     var$4 = $keys.data;
     var$4[0] = $rt_s(13);
-    var$4[1] = $rt_s(1246);
-    var$4[2] = $rt_s(1247);
-    var$4[3] = $rt_s(1248);
-    var$4[4] = $rt_s(1249);
-    var$4[5] = $rt_s(1250);
+    var$4[1] = $rt_s(1284);
+    var$4[2] = $rt_s(1285);
+    var$4[3] = $rt_s(1286);
+    var$4[4] = $rt_s(1287);
+    var$4[5] = $rt_s(1288);
     $totals = ju_ArrayList__init_();
     $last = 0;
     var$7 = var$4.length;
@@ -42141,14 +42512,14 @@ h_GoldenMain_overrideReferenceAreaScenarios = () => {
         var$10 = jl_StringBuilder__init_();
         jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$10, $head), $key), $tail);
         $last = a_OrkEngine_buildRocket(jl_StringBuilder_toString(var$10));
-        $totals.$add(h_GoldenMain_sweepTotals($last, $rt_s(1251), $rt_s(1252)));
+        $totals.$add(h_GoldenMain_sweepTotals($last, $rt_s(1289), $rt_s(1290)));
         var$8 = var$8 + 1 | 0;
     }
-    $machs = h_GoldenMain_sweepMachs($last, $rt_s(1251));
+    $machs = h_GoldenMain_sweepMachs($last, $rt_s(1289));
     $i = 0;
     while ($i < $machs.$size()) {
         var$10 = jl_StringBuilder__init_();
-        jl_StringBuilder_append2(jl_StringBuilder_append(var$10, $rt_s(1253)), $i);
+        jl_StringBuilder_append2(jl_StringBuilder_append(var$10, $rt_s(1291)), $i);
         var$13 = jl_StringBuilder_toString(var$10);
         var$4 = $rt_createDoubleArray(7);
         var$14 = var$4.data;
@@ -42179,7 +42550,7 @@ h_GoldenMain_tumbleReleaseScenarios = () => {
         if ($sample >= var$5.length) {
             $tau = iocs_SimulationStatus$TumbleDetector_timeConstant(10.0);
             $fallback = iocs_SimulationStatus$TumbleDetector_timeConstant(NaN);
-            h_GoldenMain_line($rt_s(1254), $rt_createDoubleArrayFromData([$tau, $fallback]));
+            h_GoldenMain_line($rt_s(1292), $rt_createDoubleArrayFromData([$tau, $fallback]));
             $detector = iocs_SimulationStatus$TumbleDetector__init_();
             iocs_SimulationStatus$TumbleDetector_update($detector, 0.0, 1, 2.0943951023931953, 20.0, 1.225, 10.0);
             $crossing = NaN;
@@ -42199,7 +42570,7 @@ h_GoldenMain_tumbleReleaseScenarios = () => {
             if ($t > $tau * jl_Math_log(2.0) && $t <= $tau * jl_Math_log(2.0) + 0.01) {
                 var$5 = $rt_createDoubleArray(1);
                 var$5.data[0] = $t;
-                h_GoldenMain_line($rt_s(1255), var$5);
+                h_GoldenMain_line($rt_s(1293), var$5);
                 $gust = h_GoldenMain$T4DepartureListener__init_(0);
                 $gustData = h_GoldenMain_t2Flight($gust, 1);
                 $gb = $gustData.$getBranch(0);
@@ -42214,7 +42585,7 @@ h_GoldenMain_tumbleReleaseScenarios = () => {
                         $warnings = $warnings + 1 | 0;
                 }
                 if (!$tumbles && !h_GoldenMain_t2Aborted($gb) && $warnings && $gust.$observed.data[0]) {
-                    h_GoldenMain_line($rt_s(1256), $rt_createDoubleArrayFromData([$tumbles, $warnings, $gustData.$getMaxAltitude()]));
+                    h_GoldenMain_line($rt_s(1294), $rt_createDoubleArrayFromData([$tumbles, $warnings, $gustData.$getMaxAltitude()]));
                     $departure = h_GoldenMain$T4DepartureListener__init_(1);
                     $db = (h_GoldenMain_t2Flight($departure, 0)).$getBranch(0);
                     $tumble = h_GoldenMain_t2EventTime($db, iocs_FlightEvent$Type_TUMBLE);
@@ -42237,14 +42608,14 @@ h_GoldenMain_tumbleReleaseScenarios = () => {
                         var$26[2] = h_GoldenMain_t2Count($db, var$27);
                         var$27 = iocs_FlightEvent$Type_GROUND_HIT;
                         var$26[3] = h_GoldenMain_t2Count($db, var$27);
-                        h_GoldenMain_line($rt_s(1257), var$5);
+                        h_GoldenMain_line($rt_s(1295), var$5);
                         return;
                     }
-                    $rt_throw(jl_IllegalStateException__init_($rt_s(1258)));
+                    $rt_throw(jl_IllegalStateException__init_($rt_s(1296)));
                 }
-                $rt_throw(jl_IllegalStateException__init_($rt_s(1259)));
+                $rt_throw(jl_IllegalStateException__init_($rt_s(1297)));
             }
-            $rt_throw(jl_IllegalStateException__init_($rt_s(1260)));
+            $rt_throw(jl_IllegalStateException__init_($rt_s(1298)));
         }
         $found = 0;
         $i = 0;
@@ -42255,7 +42626,7 @@ h_GoldenMain_tumbleReleaseScenarios = () => {
                 $omega = (($b.$get9(iocs_FlightDataType_TYPE_NATURAL_FREQUENCY)).$get0($i)).$doubleValue();
                 if ($time >= $rail + var$5[$sample] && (isFinite($omega) ? 1 : 0) && $omega > 1.0) {
                     var$18 = jl_StringBuilder__init_();
-                    jl_StringBuilder_append2(jl_StringBuilder_append(var$18, $rt_s(1261)), $sample);
+                    jl_StringBuilder_append2(jl_StringBuilder_append(var$18, $rt_s(1299)), $sample);
                     h_GoldenMain_line(jl_StringBuilder_toString(var$18), $rt_createDoubleArrayFromData([$time, $omega]));
                     $found = 1;
                     break b;
@@ -42267,7 +42638,7 @@ h_GoldenMain_tumbleReleaseScenarios = () => {
             break;
         $sample = $sample + 1 | 0;
     }
-    $rt_throw(jl_IllegalStateException__init_($rt_s(1262)));
+    $rt_throw(jl_IllegalStateException__init_($rt_s(1300)));
 },
 h_GoldenMain_t2Count = ($b, $type) => {
     let $n, var$4, $e;
@@ -42291,7 +42662,7 @@ h_GoldenMain_eventThrustScenarios = () => {
     $aborted = h_GoldenMain_t2Aborted($cb);
     if (!$aborted && (isFinite($tumble) ? 1 : 0) && (isFinite($ground) ? 1 : 0) && $high.$counts.$tumblingAtGround) {
         h_GoldenMain_t2CheckEventTimes($high.$counts);
-        h_GoldenMain_line($rt_s(1263), $rt_createDoubleArrayFromData([$tumble, $coast.$getMaxAltitude(), !$aborted ? 0.0 : 1.0, $ground]));
+        h_GoldenMain_line($rt_s(1301), $rt_createDoubleArrayFromData([$tumble, $coast.$getMaxAltitude(), !$aborted ? 0.0 : 1.0, $ground]));
         $low = h_GoldenMain$T2EventListener__init_(0.75, 0.0);
         $powered = h_GoldenMain_t2Flight($low, 0);
         $pb = $powered.$getBranch(0);
@@ -42307,7 +42678,7 @@ h_GoldenMain_eventThrustScenarios = () => {
             }
         }
         if (!$thrustAbort)
-            $rt_throw(jl_IllegalStateException__init_($rt_s(1264)));
+            $rt_throw(jl_IllegalStateException__init_($rt_s(1302)));
         h_GoldenMain_t2CheckEventTimes($low.$counts);
         var$14 = $rt_createDoubleArray(2);
         var$15 = !$thrustAbort ? 0.0 : 1.0;
@@ -42315,10 +42686,10 @@ h_GoldenMain_eventThrustScenarios = () => {
         var$16[0] = var$15;
         var$11 = iocs_FlightEvent$Type_SIM_ABORT;
         var$16[1] = h_GoldenMain_t2EventTime($pb, var$11);
-        h_GoldenMain_line($rt_s(1265), var$14);
+        h_GoldenMain_line($rt_s(1303), var$14);
         return;
     }
-    $rt_throw(jl_IllegalStateException__init_($rt_s(1266)));
+    $rt_throw(jl_IllegalStateException__init_($rt_s(1304)));
 },
 h_GoldenMain_stallAngleScenarios = () => {
     let $rocket, $classic, $kbf, $supersonic, $hybrid, $calculators, var$7, var$8, $angles, $i, var$11, $fc, $poison, $data, $warnings, $tumbles, var$17, $w, $b, $e, var$21, $maxAOA, $aoa;
@@ -42345,10 +42716,10 @@ h_GoldenMain_stallAngleScenarios = () => {
         $fc.$setAOA(0.5235987755982988);
         var$7[$i].$getAerodynamicForces($rocket.$getSelectedConfiguration(), $fc, iocl_WarningSet__init_());
         var$11[$i] = var$7[$i].$getStallAngle();
-        h_GoldenMain_cgNear($rt_s(1267), 0.30543261909900765, var$11[$i]);
+        h_GoldenMain_cgNear($rt_s(1305), 0.30543261909900765, var$11[$i]);
         $i = $i + 1 | 0;
     }
-    h_GoldenMain_line($rt_s(1268), $angles);
+    h_GoldenMain_line($rt_s(1306), $angles);
     $poison = h_GoldenMain$T2PoisonListener__init_0();
     $data = h_GoldenMain_t2Flight($poison, 1);
     $warnings = 0;
@@ -42377,10 +42748,10 @@ h_GoldenMain_stallAngleScenarios = () => {
             $maxAOA = jl_Math_max($maxAOA, $aoa);
     }
     if ($poison.$counts.$poisoned && !($maxAOA >= 0.30543261909900765) && !$warnings && !$tumbles && !h_GoldenMain_t2Aborted($b)) {
-        h_GoldenMain_line($rt_s(1269), $rt_createDoubleArrayFromData([$warnings, $tumbles, $data.$getMaxAltitude()]));
+        h_GoldenMain_line($rt_s(1307), $rt_createDoubleArrayFromData([$warnings, $tumbles, $data.$getMaxAltitude()]));
         return;
     }
-    $rt_throw(jl_IllegalStateException__init_($rt_s(1270)));
+    $rt_throw(jl_IllegalStateException__init_($rt_s(1308)));
 },
 h_GoldenMain_t2CheckEventTimes = $c => {
     let var$2, var$3, var$4, var$5, var$6;
@@ -42391,7 +42762,7 @@ h_GoldenMain_t2CheckEventTimes = $c => {
     var$4 = $c.$eventTime;
     var$5 = $c.$statusTime;
     var$6 = jl_StringBuilder__init_();
-    jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append(var$6, $rt_s(1271)), var$3), 47), var$4), 47), var$5);
+    jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append(var$6, $rt_s(1309)), var$3), 47), var$4), 47), var$5);
     jl_IllegalStateException__init_0(var$2, jl_StringBuilder_toString(var$6));
     $rt_throw(var$2);
 },
@@ -42431,7 +42802,7 @@ h_GoldenMain_t2Flight = ($listener, $recovery) => {
     }
     var$5.$setDeployEvent(var$8);
     (($chute.$getDeploymentConfigurations()).$getDefault()).$setDeployDelay(0.0);
-    $fcid = h_GoldenMain_regressionConfiguration($rocket, $rt_s(1272));
+    $fcid = h_GoldenMain_regressionConfiguration($rocket, $rt_s(1310));
     h_GoldenMain_regressionMotor($mount, $fcid, 0, !$recovery ? Infinity : 1.0);
     $c = iocs_SimulationConditions__init_();
     $c.$setSimulation(iocd_Simulation__init_($rocket, $fcid));
@@ -42469,7 +42840,7 @@ h_GoldenMain_t2Flight = ($listener, $recovery) => {
         }
         return var$5;
     }
-    $rt_throw(jl_IllegalStateException__init_3($rt_s(1273), $e));
+    $rt_throw(jl_IllegalStateException__init_3($rt_s(1311), $e));
 },
 h_GoldenMain_zeroSliceScenarios = () => {
     let $rocket, $body, $pod, $nose, $tail, var$6, var$7, $mass, $fcid, $mount, $data;
@@ -42495,15 +42866,15 @@ h_GoldenMain_zeroSliceScenarios = () => {
     var$7[2] = $tail.$getComponentMass();
     var$7[3] = $tail.$getLongitudinalUnitInertia();
     var$7[4] = $tail.$getRotationalUnitInertia();
-    h_GoldenMain_line($rt_s(1274), var$6);
+    h_GoldenMain_line($rt_s(1312), var$6);
     $mass = iocm_MassCalculator_calculateStructure($rocket.$getSelectedConfiguration());
     var$6 = $rt_createDoubleArray(3);
     var$7 = var$6.data;
     var$7[0] = $mass.$getMass();
     var$7[1] = ($mass.$getCM()).$x;
     var$7[2] = $mass.$getIyy();
-    h_GoldenMain_line($rt_s(1275), var$6);
-    $fcid = h_GoldenMain_regressionConfiguration($rocket, $rt_s(1276));
+    h_GoldenMain_line($rt_s(1313), var$6);
+    $fcid = h_GoldenMain_regressionConfiguration($rocket, $rt_s(1314));
     $mount = iocr_RocketComponent_getChild($body, 1);
     h_GoldenMain_regressionMotor($mount, $fcid, 0, 5.0);
     $data = h_GoldenMain_regressionFlight($rocket, $fcid, 12641);
@@ -42512,7 +42883,7 @@ h_GoldenMain_zeroSliceScenarios = () => {
     var$7[0] = $data.$getMaxAltitude();
     var$7[1] = $data.$getTimeToApogee();
     var$7[2] = $data.$getBranchCount();
-    h_GoldenMain_line($rt_s(1277), var$6);
+    h_GoldenMain_line($rt_s(1315), var$6);
 },
 h_GoldenMain_assemblyEjectionScenarios = () => {
     let $rocket, $body, $coreMount, $fcid, $pod, $nose, $podBody, $podMount, $podChute, $data, $times, $sources, var$13, $event, var$15, $row, $i, var$18, $duplicate, $duplicateBody, $first, $duplicateId, $duplicateData, $deployments;
@@ -42522,11 +42893,11 @@ h_GoldenMain_assemblyEjectionScenarios = () => {
     iocrp_AxialMethod_$callClinit();
     $coreMount.$setAxialMethod(iocrp_AxialMethod_BOTTOM);
     $coreMount.$setAxialOffset0(0.0);
-    iocr_RocketComponent_setName(iocr_RocketComponent_getChild($body, 2), $rt_s(1278));
-    $fcid = h_GoldenMain_regressionConfiguration($rocket, $rt_s(1279));
+    iocr_RocketComponent_setName(iocr_RocketComponent_getChild($body, 2), $rt_s(1316));
+    $fcid = h_GoldenMain_regressionConfiguration($rocket, $rt_s(1317));
     h_GoldenMain_regressionMotor($coreMount, $fcid, 0, 3.0);
     $pod = iocr_PodSet__init_();
-    iocr_RocketComponent_setName($pod, $rt_s(1280));
+    iocr_RocketComponent_setName($pod, $rt_s(1318));
     $pod.$setInstanceCount(1);
     iocr_RocketComponent_addChild($body, $pod);
     $pod.$setAxialMethod(iocrp_AxialMethod_BOTTOM);
@@ -42544,12 +42915,12 @@ h_GoldenMain_assemblyEjectionScenarios = () => {
     $podMount = h_GoldenMain_regressionMount($podBody, 1);
     h_GoldenMain_regressionMotor($podMount, $fcid, 1, 2.0);
     $podChute = iocr_Parachute__init_();
-    iocr_RocketComponent_setName($podChute, $rt_s(1281));
+    iocr_RocketComponent_setName($podChute, $rt_s(1319));
     $podChute.$setDiameter(0.08);
     iocr_RocketComponent_addChild($podBody, $podChute);
     $data = h_GoldenMain_regressionFlight($rocket, $fcid, 8338);
     $times = ju_ArrayList__init_();
-    $sources = jl_StringBuilder__init_0($rt_s(1282));
+    $sources = jl_StringBuilder__init_0($rt_s(1320));
     var$13 = (($data.$getBranch(0)).$getEvents()).$iterator();
     while (var$13.$hasNext()) {
         $event = var$13.$next();
@@ -42570,13 +42941,13 @@ h_GoldenMain_assemblyEjectionScenarios = () => {
         var$18[$i] = ($times.$get0($i)).$doubleValue();
         $i = $i + 1 | 0;
     }
-    h_GoldenMain_line($rt_s(1283), $row);
+    h_GoldenMain_line($rt_s(1321), $row);
     $duplicate = h_GoldenMain_buildReferenceRocket();
     $duplicateBody = iocr_RocketComponent_getChild($duplicate.$getStage0(0), 1);
     $first = iocr_RocketComponent_getChild($duplicateBody, 1);
     $first.$setAxialMethod(iocrp_AxialMethod_BOTTOM);
     $first.$setAxialOffset0(0.0);
-    $duplicateId = h_GoldenMain_regressionConfiguration($duplicate, $rt_s(1279));
+    $duplicateId = h_GoldenMain_regressionConfiguration($duplicate, $rt_s(1317));
     h_GoldenMain_regressionMotor($first, $duplicateId, 0, 1.0);
     h_GoldenMain_regressionMotor(h_GoldenMain_regressionMount($duplicateBody, 0), $duplicateId, 0, 1.0);
     $duplicateData = h_GoldenMain_regressionFlight($duplicate, $duplicateId, 8338);
@@ -42591,19 +42962,19 @@ h_GoldenMain_assemblyEjectionScenarios = () => {
     }
     var$18 = $rt_createDoubleArray(1);
     var$18.data[0] = $deployments;
-    h_GoldenMain_line($rt_s(1284), var$18);
+    h_GoldenMain_line($rt_s(1322), var$18);
 },
 h_GoldenMain_regressionConfiguration = ($rocket, $suffix) => {
     let $fcid, var$4;
     $fcid = new iocr_FlightConfigurationId;
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(1285)), $suffix), $rt_s(1286));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(1323)), $suffix), $rt_s(1324));
     iocr_FlightConfigurationId__init_0($fcid, jl_StringBuilder_toString(var$4));
     $rocket.$createFlightConfiguration($fcid);
     $rocket.$setSelectedConfiguration($fcid);
     return $fcid;
-},
-h_GoldenMain_regressionMount = ($body, $small) => {
+};
+let h_GoldenMain_regressionMount = ($body, $small) => {
     let $mount;
     $mount = iocr_InnerTube__init_();
     iocr_RingComponent_setLength($mount, !$small ? 0.07 : 0.045);
@@ -42633,13 +43004,13 @@ h_GoldenMain_regressionMotor = ($mount, $fcid, $small, $delay) => {
     }
     var$12 = iocm_ThrustCurveMotor$Builder__init_();
     var$12 = var$12.$setManufacturer(iocm_Manufacturer_getManufacturer($rt_s(744)));
-    var$12 = (var$12.$setDesignation(!$small ? $rt_s(1287) : $rt_s(1280))).$setCommonName(!$small ? $rt_s(1287) : $rt_s(1280));
+    var$12 = (var$12.$setDesignation(!$small ? $rt_s(1325) : $rt_s(1318))).$setCommonName(!$small ? $rt_s(1325) : $rt_s(1318));
     iocm_Motor$Type_$callClinit();
     var$13 = iocm_Motor$Type_SINGLE;
     var$12 = (var$12.$setMotorType(var$13)).$setStandardDelays($rt_createDoubleArrayFromData([0.0, 1.0, 2.0, 3.0, 5.0]));
     var$12 = (var$12.$setDiameter0(!$small ? 0.018 : 0.013)).$setLength1(!$small ? 0.07 : 0.045);
     var$12 = ((var$12.$setTimePoints($times)).$setThrustPoints($thrusts)).$setCGPoints($cg);
-    $motor = (var$12.$setDigest(!$small ? $rt_s(1288) : $rt_s(1289))).$build();
+    $motor = (var$12.$setDigest(!$small ? $rt_s(1326) : $rt_s(1327))).$build();
     $mc = iocm_MotorConfiguration__init_0($mount, $fcid);
     $mc.$setMotor($motor);
     $mc.$setEjectionDelay($delay);
@@ -42696,54 +43067,54 @@ h_GoldenMain_regressionFlight = ($rocket, $fcid, $seed) => {
         }
         return var$4;
     }
-    $rt_throw(jl_IllegalStateException__init_3($rt_s(1290), $e));
+    $rt_throw(jl_IllegalStateException__init_3($rt_s(1328), $e));
 },
 h_GoldenMain_geodeticScenarios = () => {
     let $reference, $pad, $methods, var$4, var$5, $rows, $k, $m, $r, var$10, var$11, var$12, $options, $parsed, $summary, $series, $x, $y, var$19, var$20, var$21, $i, var$23, var$24;
-    $reference = $rt_s(1291);
-    $pad = $rt_s(1292);
+    $reference = $rt_s(1329);
+    $pad = $rt_s(1330);
     $methods = $rt_createArray(jl_String, 4);
     var$4 = $methods.data;
     var$4[0] = null;
-    var$4[1] = $rt_s(1035);
-    var$4[2] = $rt_s(1036);
-    var$4[3] = $rt_s(1037);
+    var$4[1] = $rt_s(1036);
+    var$4[2] = $rt_s(1037);
+    var$4[3] = $rt_s(1038);
     var$5 = var$4.length;
     $rows = $rt_createArray($rt_arraycls($rt_doublecls), var$5);
     $k = 0;
     while ($k < var$5) {
         $m = var$4[$k];
         $r = a_OrkEngine_buildRocket($reference);
-        a_OrkEngine_setMotorById($r, $rt_s(1230), $rt_s(1287), 0.018, 0.07, $rt_createDoubleArrayFromData([0.0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0]), $rt_createDoubleArrayFromData([0.0, 12.0, 6.0, 5.1, 4.9, 4.8, 4.5, 0.0]), $rt_createDoubleArrayFromData([0.024, 0.0231, 0.0215, 0.0202, 0.0174, 0.0147, 0.0133, 0.0132]), 0.035, 7.0);
+        a_OrkEngine_setMotorById($r, $rt_s(1268), $rt_s(1325), 0.018, 0.07, $rt_createDoubleArrayFromData([0.0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0]), $rt_createDoubleArrayFromData([0.0, 12.0, 6.0, 5.1, 4.9, 4.8, 4.5, 0.0]), $rt_createDoubleArrayFromData([0.024, 0.0231, 0.0215, 0.0202, 0.0174, 0.0147, 0.0133, 0.0132]), 0.035, 7.0);
         if ($m === null)
             var$10 = $rt_s(13);
         else {
             var$11 = jl_StringBuilder__init_();
-            jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$11, $rt_s(1293)), $m), 34);
+            jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$11, $rt_s(1331)), $m), 34);
             var$10 = jl_StringBuilder_toString(var$11);
         }
         var$12 = $rows.data;
         var$11 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(var$11, 123), $pad), var$10), 125);
+        jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(var$11, 123), $pad), var$10), 125);
         $options = jl_StringBuilder_toString(var$11);
         $parsed = a_JsonLite_parseObject(a_OrkEngine_simulateJson($r, $options));
-        $summary = a_JsonLite_obj($parsed, $rt_s(1017));
-        $series = a_JsonLite_obj($parsed, $rt_s(1016));
-        $x = h_GoldenMain_lastSample($series, $rt_s(1294));
-        $y = h_GoldenMain_lastSample($series, $rt_s(1295));
+        $summary = a_JsonLite_obj($parsed, $rt_s(1018));
+        $series = a_JsonLite_obj($parsed, $rt_s(1017));
+        $x = h_GoldenMain_lastSample($series, $rt_s(1332));
+        $y = h_GoldenMain_lastSample($series, $rt_s(1333));
         var$19 = $rt_createDoubleArray(5);
         var$20 = var$19.data;
-        var$20[0] = a_JsonLite_dbl($summary, $rt_s(1060), NaN);
-        var$20[1] = a_JsonLite_dbl($summary, $rt_s(1065), NaN);
+        var$20[0] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
+        var$20[1] = a_JsonLite_dbl($summary, $rt_s(1066), NaN);
         var$21 = $x * $x + $y * $y;
         var$20[2] = jl_Math_sqrt(var$21);
-        var$20[3] = h_GoldenMain_lastSample($series, $rt_s(1296));
-        var$20[4] = h_GoldenMain_lastSample($series, $rt_s(1297));
+        var$20[3] = h_GoldenMain_lastSample($series, $rt_s(1334));
+        var$20[4] = h_GoldenMain_lastSample($series, $rt_s(1335));
         var$12[$k] = var$19;
         if ($m === null)
-            $m = $rt_s(1298);
+            $m = $rt_s(1336);
         var$11 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$11, $rt_s(1299)), $m);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$11, $rt_s(1337)), $m);
         h_GoldenMain_line(jl_StringBuilder_toString(var$11), var$12[$k]);
         $k = $k + 1 | 0;
     }
@@ -42752,10 +43123,10 @@ h_GoldenMain_geodeticScenarios = () => {
         var$4 = $rows.data;
         if ($i >= var$4[0].data.length) {
             if (!jl_Double_compare(var$4[2].data[2], var$4[1].data[2]))
-                $rt_throw(jl_IllegalStateException__init_($rt_s(1300)));
+                $rt_throw(jl_IllegalStateException__init_($rt_s(1338)));
             if (jl_Double_compare(var$4[3].data[4], var$4[1].data[4]))
                 return;
-            $rt_throw(jl_IllegalStateException__init_($rt_s(1301)));
+            $rt_throw(jl_IllegalStateException__init_($rt_s(1339)));
         }
         if (jl_Double_compare(var$4[0].data[$i], var$4[1].data[$i]))
             break;
@@ -42765,7 +43136,7 @@ h_GoldenMain_geodeticScenarios = () => {
     var$21 = var$4[0].data[$i];
     var$23 = var$4[1].data[$i];
     var$24 = jl_StringBuilder__init_();
-    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$24, $rt_s(1302)), $i), $rt_s(9)), var$21), $rt_s(1303)), var$23);
+    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$24, $rt_s(1340)), $i), $rt_s(9)), var$21), $rt_s(1341)), var$23);
     jl_IllegalStateException__init_0(var$11, jl_StringBuilder_toString(var$24));
     $rt_throw(var$11);
 },
@@ -42777,89 +43148,89 @@ h_GoldenMain_lastSample = ($series, $key) => {
         return !($v instanceof jl_Number) ? NaN : $v.$doubleValue();
     }
     return NaN;
-};
-let h_GoldenMain_podsOnlyNozzleScenarios = () => {
+},
+h_GoldenMain_podsOnlyNozzleScenarios = () => {
     let $r, var$2, $parsed, $off, $on, var$6, var$7;
-    $r = a_OrkEngine_buildRocket($rt_s(1304));
+    $r = a_OrkEngine_buildRocket($rt_s(1342));
     a_OrkEngine_setRogersModifiedBarrowman($r, 1);
-    var$2 = a_OrkEngine_getDragSweep($r, $rt_s(1305));
+    var$2 = a_OrkEngine_getDragSweep($r, $rt_s(1343));
     $parsed = a_JsonLite_parseObject(var$2);
-    $off = h_GoldenMain_asMap($parsed.$get($rt_s(1306)));
-    $on = h_GoldenMain_asMap($parsed.$get($rt_s(1307)));
+    $off = h_GoldenMain_asMap($parsed.$get($rt_s(1205)));
+    $on = h_GoldenMain_asMap($parsed.$get($rt_s(1207)));
     var$6 = $rt_createDoubleArray(2);
     var$7 = var$6.data;
-    var$7[0] = (($off.$get($rt_s(1308))).$get0(0)).$doubleValue();
-    var$7[1] = (($on.$get($rt_s(1308))).$get0(0)).$doubleValue();
-    h_GoldenMain_line($rt_s(1309), var$6);
-    $r = a_OrkEngine_buildRocket($rt_s(1310));
+    var$7[0] = (($off.$get($rt_s(1206))).$get0(0)).$doubleValue();
+    var$7[1] = (($on.$get($rt_s(1206))).$get0(0)).$doubleValue();
+    h_GoldenMain_line($rt_s(1344), var$6);
+    $r = a_OrkEngine_buildRocket($rt_s(1345));
     a_OrkEngine_setRogersModifiedBarrowman($r, 1);
-    var$2 = a_OrkEngine_getDragSweep($r, $rt_s(1305));
+    var$2 = a_OrkEngine_getDragSweep($r, $rt_s(1343));
     $parsed = a_JsonLite_parseObject(var$2);
-    $off = h_GoldenMain_asMap($parsed.$get($rt_s(1306)));
-    $on = h_GoldenMain_asMap($parsed.$get($rt_s(1307)));
+    $off = h_GoldenMain_asMap($parsed.$get($rt_s(1205)));
+    $on = h_GoldenMain_asMap($parsed.$get($rt_s(1207)));
     var$6 = $rt_createDoubleArray(2);
     var$7 = var$6.data;
-    var$7[0] = (($off.$get($rt_s(1308))).$get0(0)).$doubleValue();
-    var$7[1] = (($on.$get($rt_s(1308))).$get0(0)).$doubleValue();
-    h_GoldenMain_line($rt_s(1311), var$6);
-    $r = a_OrkEngine_buildRocket($rt_s(1312));
+    var$7[0] = (($off.$get($rt_s(1206))).$get0(0)).$doubleValue();
+    var$7[1] = (($on.$get($rt_s(1206))).$get0(0)).$doubleValue();
+    h_GoldenMain_line($rt_s(1346), var$6);
+    $r = a_OrkEngine_buildRocket($rt_s(1347));
     a_OrkEngine_setRogersModifiedBarrowman($r, 1);
-    var$2 = a_OrkEngine_getDragSweep($r, $rt_s(1305));
+    var$2 = a_OrkEngine_getDragSweep($r, $rt_s(1343));
     $parsed = a_JsonLite_parseObject(var$2);
-    $off = h_GoldenMain_asMap($parsed.$get($rt_s(1306)));
-    $on = h_GoldenMain_asMap($parsed.$get($rt_s(1307)));
+    $off = h_GoldenMain_asMap($parsed.$get($rt_s(1205)));
+    $on = h_GoldenMain_asMap($parsed.$get($rt_s(1207)));
     var$6 = $rt_createDoubleArray(2);
     var$7 = var$6.data;
-    var$7[0] = (($off.$get($rt_s(1308))).$get0(0)).$doubleValue();
-    var$7[1] = (($on.$get($rt_s(1308))).$get0(0)).$doubleValue();
-    h_GoldenMain_line($rt_s(1313), var$6);
-    $r = a_OrkEngine_buildRocket($rt_s(1304));
+    var$7[0] = (($off.$get($rt_s(1206))).$get0(0)).$doubleValue();
+    var$7[1] = (($on.$get($rt_s(1206))).$get0(0)).$doubleValue();
+    h_GoldenMain_line($rt_s(1348), var$6);
+    $r = a_OrkEngine_buildRocket($rt_s(1342));
     a_OrkEngine_setRogersModifiedBarrowman($r, 1);
-    a_OrkEngine_setMotorById($r, $rt_s(1314), $rt_s(1315), 0.012, 0.06, $rt_createDoubleArrayFromData([0.0, 0.001, 1.999, 2.0]), $rt_createDoubleArrayFromData([0.0, 8.0, 8.0, 0.0]), $rt_createDoubleArrayFromData([0.1, 0.0999, 0.0501, 0.05]), 0.03, 5.0);
-    var$2 = a_OrkEngine_getDragSweep($r, $rt_s(1305));
+    a_OrkEngine_setMotorById($r, $rt_s(1349), $rt_s(1350), 0.012, 0.06, $rt_createDoubleArrayFromData([0.0, 0.001, 1.999, 2.0]), $rt_createDoubleArrayFromData([0.0, 8.0, 8.0, 0.0]), $rt_createDoubleArrayFromData([0.1, 0.0999, 0.0501, 0.05]), 0.03, 5.0);
+    var$2 = a_OrkEngine_getDragSweep($r, $rt_s(1343));
     $parsed = a_JsonLite_parseObject(var$2);
-    $off = h_GoldenMain_asMap($parsed.$get($rt_s(1306)));
-    $on = h_GoldenMain_asMap($parsed.$get($rt_s(1307)));
+    $off = h_GoldenMain_asMap($parsed.$get($rt_s(1205)));
+    $on = h_GoldenMain_asMap($parsed.$get($rt_s(1207)));
     var$6 = $rt_createDoubleArray(2);
     var$7 = var$6.data;
-    var$7[0] = (($off.$get($rt_s(1308))).$get0(0)).$doubleValue();
-    var$7[1] = (($on.$get($rt_s(1308))).$get0(0)).$doubleValue();
-    h_GoldenMain_line($rt_s(1316), var$6);
+    var$7[0] = (($off.$get($rt_s(1206))).$get0(0)).$doubleValue();
+    var$7[1] = (($on.$get($rt_s(1206))).$get0(0)).$doubleValue();
+    h_GoldenMain_line($rt_s(1351), var$6);
 },
 h_GoldenMain_windLevelScenarios = () => {
     let $reference, $pad, $halfPi, $cases, var$5, var$6, var$7, var$8, var$9, var$10, $c, $r, var$13, $parsed, $summary, var$16;
-    $reference = $rt_s(1291);
-    $pad = $rt_s(1317);
+    $reference = $rt_s(1329);
+    $pad = $rt_s(1352);
     $halfPi = jl_Double_toString(1.5707963267948966);
     $cases = $rt_createArray($rt_arraycls(jl_String), 5);
     var$5 = $cases.data;
-    var$5[0] = $rt_wrapArray(jl_String, [$rt_s(1318), $rt_s(1319)]);
+    var$5[0] = $rt_wrapArray(jl_String, [$rt_s(1353), $rt_s(1354)]);
     var$6 = $rt_createArray(jl_String, 2);
     var$7 = var$6.data;
-    var$7[0] = $rt_s(1320);
+    var$7[0] = $rt_s(1355);
     var$8 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1321)), $halfPi), $rt_s(1322));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1356)), $halfPi), $rt_s(1357));
     var$7[1] = jl_StringBuilder_toString(var$8);
     var$5[1] = var$6;
     var$6 = $rt_createArray(jl_String, 2);
     var$7 = var$6.data;
-    var$7[0] = $rt_s(1323);
+    var$7[0] = $rt_s(1358);
     var$8 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1324)), $halfPi), $rt_s(1325));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1359)), $halfPi), $rt_s(1360));
     var$7[1] = jl_StringBuilder_toString(var$8);
     var$5[2] = var$6;
     var$6 = $rt_createArray(jl_String, 2);
     var$7 = var$6.data;
-    var$7[0] = $rt_s(1326);
+    var$7[0] = $rt_s(1361);
     var$8 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1327)), $halfPi), $rt_s(1328)), $halfPi), $rt_s(1329));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1362)), $halfPi), $rt_s(1363)), $halfPi), $rt_s(1364));
     var$7[1] = jl_StringBuilder_toString(var$8);
     var$5[3] = var$6;
     var$6 = $rt_createArray(jl_String, 2);
     var$7 = var$6.data;
-    var$7[0] = $rt_s(1330);
+    var$7[0] = $rt_s(1365);
     var$8 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1327)), $halfPi), $rt_s(1328)), $halfPi), $rt_s(1331));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1362)), $halfPi), $rt_s(1363)), $halfPi), $rt_s(1366));
     var$7[1] = jl_StringBuilder_toString(var$8);
     var$5[4] = var$6;
     var$9 = var$5.length;
@@ -42868,33 +43239,33 @@ h_GoldenMain_windLevelScenarios = () => {
         $c = var$5[var$10];
         var$6 = $c.data;
         $r = a_OrkEngine_buildRocket($reference);
-        a_OrkEngine_setMotorById($r, $rt_s(1230), $rt_s(1287), 0.018, 0.07, $rt_createDoubleArrayFromData([0.0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0]), $rt_createDoubleArrayFromData([0.0, 12.0, 6.0, 5.1, 4.9, 4.8, 4.5, 0.0]), $rt_createDoubleArrayFromData([0.024, 0.0231, 0.0215, 0.0202, 0.0174, 0.0147, 0.0133, 0.0132]), 0.035, 5.0);
+        a_OrkEngine_setMotorById($r, $rt_s(1268), $rt_s(1325), 0.018, 0.07, $rt_createDoubleArrayFromData([0.0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0]), $rt_createDoubleArrayFromData([0.0, 12.0, 6.0, 5.1, 4.9, 4.8, 4.5, 0.0]), $rt_createDoubleArrayFromData([0.024, 0.0231, 0.0215, 0.0202, 0.0174, 0.0147, 0.0133, 0.0132]), 0.035, 5.0);
         var$13 = var$6[1];
         var$8 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(var$8, 123), $pad), 44), var$13), 125);
+        jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(var$8, 123), $pad), 44), var$13), 125);
         var$8 = jl_StringBuilder_toString(var$8);
         var$8 = a_OrkEngine_simulateJson($r, var$8);
         $parsed = a_JsonLite_parseObject(var$8);
-        $summary = a_JsonLite_obj($parsed, $rt_s(1017));
+        $summary = a_JsonLite_obj($parsed, $rt_s(1018));
         var$8 = var$6[0];
         var$16 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$16, $rt_s(1332)), var$8);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$16, $rt_s(1367)), var$8);
         var$16 = jl_StringBuilder_toString(var$16);
         var$6 = $rt_createDoubleArray(4);
         var$7 = var$6.data;
-        var$7[0] = a_JsonLite_dbl($summary, $rt_s(1060), NaN);
-        var$7[1] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
-        var$7[2] = a_JsonLite_dbl($summary, $rt_s(1064), NaN);
-        var$7[3] = h_GoldenMain_driftAtApogee(a_JsonLite_obj($parsed, $rt_s(1016)));
+        var$7[0] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
+        var$7[1] = a_JsonLite_dbl($summary, $rt_s(1062), NaN);
+        var$7[2] = a_JsonLite_dbl($summary, $rt_s(1065), NaN);
+        var$7[3] = h_GoldenMain_driftAtApogee(a_JsonLite_obj($parsed, $rt_s(1017)));
         h_GoldenMain_line(var$16, var$6);
         var$10 = var$10 + 1 | 0;
     }
 },
 h_GoldenMain_driftAtApogee = $series => {
     let $alt, $px, $py, $top, $i, $x, $y;
-    $alt = $series.$get($rt_s(1045));
-    $px = $series.$get($rt_s(1294));
-    $py = $series.$get($rt_s(1295));
+    $alt = $series.$get($rt_s(1046));
+    $px = $series.$get($rt_s(1332));
+    $py = $series.$get($rt_s(1333));
     if ($alt !== null && $px !== null && $py !== null && !$alt.$isEmpty()) {
         $top = 0;
         $i = 1;
@@ -42913,10 +43284,10 @@ h_GoldenMain_podNozzleBaseDragScenarios = () => {
     let $statics, var$2, var$3, var$4, $c, var$6, $r, var$8, $parsed, $machs, $off, $on, $i, var$14, var$15, var$16, var$17, $flights, var$19, $podMotors, $summary;
     $statics = $rt_createArray($rt_arraycls(jl_String), 4);
     var$2 = $statics.data;
-    var$2[0] = $rt_wrapArray(jl_String, [$rt_s(1333), $rt_s(120), $rt_s(120), $rt_s(120)]);
-    var$2[1] = $rt_wrapArray(jl_String, [$rt_s(1334), $rt_s(121), $rt_s(120), $rt_s(120)]);
-    var$2[2] = $rt_wrapArray(jl_String, [$rt_s(1335), $rt_s(120), $rt_s(121), $rt_s(120)]);
-    var$2[3] = $rt_wrapArray(jl_String, [$rt_s(1336), $rt_s(121), $rt_s(120), $rt_s(121)]);
+    var$2[0] = $rt_wrapArray(jl_String, [$rt_s(1368), $rt_s(120), $rt_s(120), $rt_s(120)]);
+    var$2[1] = $rt_wrapArray(jl_String, [$rt_s(1369), $rt_s(121), $rt_s(120), $rt_s(120)]);
+    var$2[2] = $rt_wrapArray(jl_String, [$rt_s(1370), $rt_s(120), $rt_s(121), $rt_s(120)]);
+    var$2[3] = $rt_wrapArray(jl_String, [$rt_s(1371), $rt_s(121), $rt_s(120), $rt_s(121)]);
     var$3 = var$2.length;
     var$4 = 0;
     while (var$4 < var$3) {
@@ -42927,24 +43298,24 @@ h_GoldenMain_podNozzleBaseDragScenarios = () => {
             a_OrkEngine_setRogersModifiedBarrowman($r, 1);
         else
             a_OrkEngine_setSupersonicAero($r, 1);
-        var$8 = a_OrkEngine_getDragSweep($r, $rt_s(1337));
+        var$8 = a_OrkEngine_getDragSweep($r, $rt_s(1372));
         $parsed = a_JsonLite_parseObject(var$8);
-        $machs = $parsed.$get($rt_s(1338));
-        $off = h_GoldenMain_asMap($parsed.$get($rt_s(1306)));
-        $on = h_GoldenMain_asMap($parsed.$get($rt_s(1307)));
+        $machs = $parsed.$get($rt_s(1373));
+        $off = h_GoldenMain_asMap($parsed.$get($rt_s(1205)));
+        $on = h_GoldenMain_asMap($parsed.$get($rt_s(1207)));
         $i = 0;
         while ($i < $machs.$size()) {
             var$14 = var$6[0];
             var$8 = jl_StringBuilder__init_();
-            jl_StringBuilder_append2(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1339)), var$14), 46), $i);
+            jl_StringBuilder_append2(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1374)), var$14), 46), $i);
             var$15 = jl_StringBuilder_toString(var$8);
             var$16 = $rt_createDoubleArray(5);
             var$17 = var$16.data;
             var$17[0] = ($machs.$get0($i)).$doubleValue();
-            var$17[1] = (($off.$get($rt_s(1308))).$get0($i)).$doubleValue();
-            var$17[2] = (($on.$get($rt_s(1308))).$get0($i)).$doubleValue();
-            var$17[3] = (($off.$get($rt_s(1252))).$get0($i)).$doubleValue();
-            var$17[4] = (($on.$get($rt_s(1252))).$get0($i)).$doubleValue();
+            var$17[1] = (($off.$get($rt_s(1206))).$get0($i)).$doubleValue();
+            var$17[2] = (($on.$get($rt_s(1206))).$get0($i)).$doubleValue();
+            var$17[3] = (($off.$get($rt_s(1290))).$get0($i)).$doubleValue();
+            var$17[4] = (($on.$get($rt_s(1290))).$get0($i)).$doubleValue();
             h_GoldenMain_line(var$15, var$16);
             $i = $i + 1 | 0;
         }
@@ -42952,9 +43323,9 @@ h_GoldenMain_podNozzleBaseDragScenarios = () => {
     }
     $flights = $rt_createArray($rt_arraycls(jl_String), 3);
     var$6 = $flights.data;
-    var$6[0] = $rt_wrapArray(jl_String, [$rt_s(1340), $rt_s(121), $rt_s(120), $rt_s(1341)]);
-    var$6[1] = $rt_wrapArray(jl_String, [$rt_s(1342), $rt_s(120), $rt_s(120), $rt_s(1341)]);
-    var$6[2] = $rt_wrapArray(jl_String, [$rt_s(1343), $rt_s(121), $rt_s(121), $rt_s(1344)]);
+    var$6[0] = $rt_wrapArray(jl_String, [$rt_s(1375), $rt_s(121), $rt_s(120), $rt_s(1376)]);
+    var$6[1] = $rt_wrapArray(jl_String, [$rt_s(1377), $rt_s(120), $rt_s(120), $rt_s(1376)]);
+    var$6[2] = $rt_wrapArray(jl_String, [$rt_s(1378), $rt_s(121), $rt_s(121), $rt_s(1379)]);
     var$4 = var$6.length;
     var$19 = 0;
     while (var$19 < var$4) {
@@ -42962,39 +43333,39 @@ h_GoldenMain_podNozzleBaseDragScenarios = () => {
         var$16 = $c.data;
         $podMotors = jl_String_equals($rt_s(121), var$16[2]);
         $r = a_OrkEngine_buildRocket(h_GoldenMain_podNozzleJson(1, 0, jl_Double_parseDouble(var$16[3]), $podMotors));
-        a_OrkEngine_setMotorById($r, $rt_s(1345), $rt_s(1346), 0.024, 0.1, $rt_createDoubleArrayFromData([0.0, 0.001, 1.999, 2.0]), $rt_createDoubleArrayFromData([0.0, 16.0, 16.0, 0.0]), $rt_createDoubleArrayFromData([0.1, 0.0999, 0.0501, 0.05]), 0.05, 6.0);
+        a_OrkEngine_setMotorById($r, $rt_s(1380), $rt_s(1381), 0.024, 0.1, $rt_createDoubleArrayFromData([0.0, 0.001, 1.999, 2.0]), $rt_createDoubleArrayFromData([0.0, 16.0, 16.0, 0.0]), $rt_createDoubleArrayFromData([0.1, 0.0999, 0.0501, 0.05]), 0.05, 6.0);
         if ($podMotors)
-            a_OrkEngine_setMotorById($r, $rt_s(1347), $rt_s(1315), 0.018, 0.07, $rt_createDoubleArrayFromData([0.0, 0.001, 1.999, 2.0]), $rt_createDoubleArrayFromData([0.0, 8.0, 8.0, 0.0]), $rt_createDoubleArrayFromData([0.04, 0.0399, 0.0201, 0.02]), 0.035, 6.0);
+            a_OrkEngine_setMotorById($r, $rt_s(1382), $rt_s(1350), 0.018, 0.07, $rt_createDoubleArrayFromData([0.0, 0.001, 1.999, 2.0]), $rt_createDoubleArrayFromData([0.0, 8.0, 8.0, 0.0]), $rt_createDoubleArrayFromData([0.04, 0.0399, 0.0201, 0.02]), 0.035, 6.0);
         if (jl_String_equals($rt_s(121), var$16[1]))
             a_OrkEngine_setRogersModifiedBarrowman($r, 1);
-        var$8 = a_OrkEngine_simulateJson($r, $rt_s(1348));
+        var$8 = a_OrkEngine_simulateJson($r, $rt_s(1383));
         var$8 = a_JsonLite_parseObject(var$8);
-        var$8 = var$8.$get($rt_s(1017));
+        var$8 = var$8.$get($rt_s(1018));
         $summary = h_GoldenMain_asMap(var$8);
         var$8 = var$16[0];
         var$15 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$15, $rt_s(1349)), var$8);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$15, $rt_s(1384)), var$8);
         var$15 = jl_StringBuilder_toString(var$15);
         var$16 = $rt_createDoubleArray(3);
         var$2 = var$16.data;
-        var$2[0] = a_JsonLite_dbl($summary, $rt_s(1060), NaN);
-        var$2[1] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
-        var$2[2] = a_JsonLite_dbl($summary, $rt_s(1064), NaN);
+        var$2[0] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
+        var$2[1] = a_JsonLite_dbl($summary, $rt_s(1062), NaN);
+        var$2[2] = a_JsonLite_dbl($summary, $rt_s(1065), NaN);
         h_GoldenMain_line(var$15, var$16);
         var$19 = var$19 + 1 | 0;
     }
 },
 h_GoldenMain_podNozzleJson = ($pods, $step, $nozzle, $podMotors) => {
     let var$5, var$6, $podSet, $forward;
-    var$5 = !$podMotors ? $rt_s(13) : $rt_s(1350);
+    var$5 = !$podMotors ? $rt_s(13) : $rt_s(1385);
     var$6 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1351)), var$5), $rt_s(1352));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1386)), var$5), $rt_s(1387));
     $podSet = jl_StringBuilder_toString(var$6);
-    $forward = !$step ? $rt_s(1353) : $rt_s(1354);
+    $forward = !$step ? $rt_s(1388) : $rt_s(1389);
     if (!$pods)
         $podSet = $rt_s(13);
     var$5 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$5, $rt_s(1355)), $nozzle), $rt_s(1356)), $forward), $rt_s(1357)), $podSet), $rt_s(1229));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$5, $rt_s(1390)), $nozzle), $rt_s(1391)), $forward), $rt_s(1392)), $podSet), $rt_s(1267));
     var$5 = jl_StringBuilder_toString(var$5);
     return var$5;
 },
@@ -43002,9 +43373,9 @@ h_GoldenMain_freeformRefusalScenarios = () => {
     let $cases, var$2, var$3, var$4, $c, var$6, var$7, var$8, $json, $tag, $r, $e, var$13, var$14, $$je;
     $cases = $rt_createArray($rt_arraycls(jl_String), 3);
     var$2 = $cases.data;
-    var$2[0] = $rt_wrapArray(jl_String, [$rt_s(1358), $rt_s(1359)]);
-    var$2[1] = $rt_wrapArray(jl_String, [$rt_s(1360), $rt_s(1361)]);
-    var$2[2] = $rt_wrapArray(jl_String, [$rt_s(1362), $rt_s(1363)]);
+    var$2[0] = $rt_wrapArray(jl_String, [$rt_s(1393), $rt_s(1394)]);
+    var$2[1] = $rt_wrapArray(jl_String, [$rt_s(1395), $rt_s(1396)]);
+    var$2[2] = $rt_wrapArray(jl_String, [$rt_s(1397), $rt_s(1398)]);
     var$3 = var$2.length;
     var$4 = 0;
     while (var$4 < var$3) {
@@ -43012,11 +43383,11 @@ h_GoldenMain_freeformRefusalScenarios = () => {
         var$6 = $c.data;
         var$7 = var$6[1];
         var$8 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1364)), var$7), $rt_s(1365));
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1399)), var$7), $rt_s(1400));
         $json = jl_StringBuilder_toString(var$8);
         var$7 = var$6[0];
         var$8 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1366)), var$7);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1401)), var$7);
         $tag = jl_StringBuilder_toString(var$8);
         a: {
             b: {
@@ -43032,14 +43403,14 @@ h_GoldenMain_freeformRefusalScenarios = () => {
                     }
                 }
                 var$7 = jl_StringBuilder__init_();
-                jl_StringBuilder_append(jl_StringBuilder_append(var$7, $tag), $rt_s(1367));
+                jl_StringBuilder_append(jl_StringBuilder_append(var$7, $tag), $rt_s(1402));
                 h_GoldenMain_lineStaticInfo(jl_StringBuilder_toString(var$7), a_OrkEngine_getStaticInfo($r));
                 break a;
             }
             var$13 = jl_System_out();
             var$14 = $e.$getMessage();
             var$7 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $tag), $rt_s(1368)), var$14);
+            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $tag), $rt_s(1403)), var$14);
             var$13.$println0(jl_StringBuilder_toString(var$7));
         }
         var$4 = var$4 + 1 | 0;
@@ -43047,51 +43418,51 @@ h_GoldenMain_freeformRefusalScenarios = () => {
 },
 h_GoldenMain_offAxisInertiaScenarios = () => {
     let var$1, var$2, var$3, $split, $cases, var$6, var$7, var$8, var$9, var$10, $c, var$12, $json, $r, var$15, var$16, var$17, $id, $summary, $info;
-    var$1 = h_GoldenMain_mountJson($rt_s(1369), $rt_s(1370));
-    var$2 = h_GoldenMain_mountJson($rt_s(1371), $rt_s(1372));
+    var$1 = h_GoldenMain_mountJson($rt_s(1404), $rt_s(1405));
+    var$2 = h_GoldenMain_mountJson($rt_s(1406), $rt_s(1407));
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, var$1), 44), var$2);
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$3, var$1), 44), var$2);
     $split = jl_StringBuilder_toString(var$3);
     $cases = $rt_createArray($rt_arraycls(jl_String), 7);
     var$6 = $cases.data;
     var$7 = $rt_createArray(jl_String, 3);
     var$8 = var$7.data;
-    var$8[0] = $rt_s(1373);
-    var$1 = h_GoldenMain_mountJson($rt_s(1369), $rt_s(1374));
-    var$2 = h_GoldenMain_mountJson($rt_s(1371), $rt_s(1374));
+    var$8[0] = $rt_s(1408);
+    var$1 = h_GoldenMain_mountJson($rt_s(1404), $rt_s(1409));
+    var$2 = h_GoldenMain_mountJson($rt_s(1406), $rt_s(1409));
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, var$1), 44), var$2);
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$3, var$1), 44), var$2);
     var$8[1] = jl_StringBuilder_toString(var$3);
     var$8[2] = $rt_s(338);
     var$6[0] = var$7;
-    var$6[1] = $rt_wrapArray(jl_String, [$rt_s(1375), $split, $rt_s(338)]);
+    var$6[1] = $rt_wrapArray(jl_String, [$rt_s(1410), $split, $rt_s(338)]);
     var$7 = $rt_createArray(jl_String, 3);
     var$8 = var$7.data;
     var$8[0] = $rt_s(665);
-    var$8[1] = h_GoldenMain_mountJson($rt_s(1369), $rt_s(1376));
+    var$8[1] = h_GoldenMain_mountJson($rt_s(1404), $rt_s(1411));
     var$8[2] = $rt_s(338);
     var$6[2] = var$7;
     var$7 = $rt_createArray(jl_String, 3);
     var$8 = var$7.data;
     var$8[0] = $rt_s(664);
-    var$8[1] = h_GoldenMain_mountJson($rt_s(1369), $rt_s(1370));
+    var$8[1] = h_GoldenMain_mountJson($rt_s(1404), $rt_s(1405));
     var$8[2] = $rt_s(338);
     var$6[3] = var$7;
     var$7 = $rt_createArray(jl_String, 3);
     var$8 = var$7.data;
-    var$8[0] = $rt_s(1377);
-    var$8[1] = h_GoldenMain_mountJson($rt_s(1369), $rt_s(1378));
+    var$8[0] = $rt_s(1412);
+    var$8[1] = h_GoldenMain_mountJson($rt_s(1404), $rt_s(1413));
     var$8[2] = $rt_s(338);
     var$6[4] = var$7;
     var$7 = $rt_createArray(jl_String, 3);
     var$8 = var$7.data;
-    var$8[0] = $rt_s(1379);
-    var$8[1] = h_GoldenMain_mountJson($rt_s(1369), $rt_s(1380));
+    var$8[0] = $rt_s(1414);
+    var$8[1] = h_GoldenMain_mountJson($rt_s(1404), $rt_s(1415));
     var$8[2] = $rt_s(338);
     var$6[5] = var$7;
     var$7 = $rt_createArray(jl_String, 3);
     var$8 = var$7.data;
-    var$8[0] = $rt_s(1381);
+    var$8[0] = $rt_s(1416);
     var$8[1] = $split;
     var$8[2] = jl_Double_toString(0.008726646259971648);
     var$6[6] = var$7;
@@ -43103,37 +43474,37 @@ h_GoldenMain_offAxisInertiaScenarios = () => {
         var$2 = var$12[2];
         var$1 = var$12[1];
         var$3 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1382)), var$2), $rt_s(1383)), var$1), $rt_s(1384));
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1417)), var$2), $rt_s(1418)), var$1), $rt_s(1419));
         $json = jl_StringBuilder_toString(var$3);
         $r = a_OrkEngine_buildRocket($json);
-        if (!jl_String_contains(var$12[1], $rt_s(1385))) {
+        if (!jl_String_contains(var$12[1], $rt_s(1420))) {
             var$7 = $rt_createArray(jl_String, 1);
-            var$7.data[0] = $rt_s(1369);
+            var$7.data[0] = $rt_s(1404);
         } else
-            var$7 = $rt_wrapArray(jl_String, [$rt_s(1369), $rt_s(1371)]);
+            var$7 = $rt_wrapArray(jl_String, [$rt_s(1404), $rt_s(1406)]);
         var$15 = var$7.data;
         var$16 = var$15.length;
         var$17 = 0;
         while (var$17 < var$16) {
             $id = var$15[var$17];
-            a_OrkEngine_setMotorById($r, $id, $rt_s(1386), 0.029, 0.2, $rt_createDoubleArrayFromData([0.0, 0.05, 1.9, 2.0]), $rt_createDoubleArrayFromData([0.0, 160.0, 160.0, 0.0]), $rt_createDoubleArrayFromData([0.35, 0.345, 0.155, 0.15]), 0.1, 8.0);
+            a_OrkEngine_setMotorById($r, $id, $rt_s(1421), 0.029, 0.2, $rt_createDoubleArrayFromData([0.0, 0.05, 1.9, 2.0]), $rt_createDoubleArrayFromData([0.0, 160.0, 160.0, 0.0]), $rt_createDoubleArrayFromData([0.35, 0.345, 0.155, 0.15]), 0.1, 8.0);
             var$17 = var$17 + 1 | 0;
         }
-        if (jl_String_endsWith(var$12[0], $rt_s(1387))) {
-            var$2 = a_OrkEngine_simulateJson($r, $rt_s(1388));
+        if (jl_String_endsWith(var$12[0], $rt_s(1422))) {
+            var$2 = a_OrkEngine_simulateJson($r, $rt_s(1423));
             var$2 = a_JsonLite_parseObject(var$2);
-            var$2 = var$2.$get($rt_s(1017));
+            var$2 = var$2.$get($rt_s(1018));
             $summary = h_GoldenMain_asMap(var$2);
             var$2 = var$12[0];
             var$1 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(var$1, $rt_s(1389)), var$2);
-            h_GoldenMain_line(jl_StringBuilder_toString(var$1), $rt_createDoubleArrayFromData([a_JsonLite_dbl($summary, $rt_s(1060), NaN), a_JsonLite_dbl($summary, $rt_s(1061), NaN), a_JsonLite_dbl($summary, $rt_s(1064), NaN)]));
+            jl_StringBuilder_append(jl_StringBuilder_append(var$1, $rt_s(1424)), var$2);
+            h_GoldenMain_line(jl_StringBuilder_toString(var$1), $rt_createDoubleArrayFromData([a_JsonLite_dbl($summary, $rt_s(1061), NaN), a_JsonLite_dbl($summary, $rt_s(1062), NaN), a_JsonLite_dbl($summary, $rt_s(1065), NaN)]));
         } else {
             $info = a_JsonLite_parseObject(a_OrkEngine_getStaticInfo($r));
             var$2 = var$12[0];
             var$1 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(var$1, $rt_s(1390)), var$2);
-            h_GoldenMain_line(jl_StringBuilder_toString(var$1), $rt_createDoubleArrayFromData([a_JsonLite_dbl($info, $rt_s(966), NaN), a_JsonLite_dbl($info, $rt_s(967), NaN), a_JsonLite_dbl($info, $rt_s(973), NaN), a_JsonLite_dbl($info, $rt_s(969), NaN), a_JsonLite_dbl($info, $rt_s(970), NaN), a_JsonLite_dbl($info, $rt_s(971), NaN), a_JsonLite_dbl($info, $rt_s(972), NaN)]));
+            jl_StringBuilder_append(jl_StringBuilder_append(var$1, $rt_s(1425)), var$2);
+            h_GoldenMain_line(jl_StringBuilder_toString(var$1), $rt_createDoubleArrayFromData([a_JsonLite_dbl($info, $rt_s(967), NaN), a_JsonLite_dbl($info, $rt_s(968), NaN), a_JsonLite_dbl($info, $rt_s(974), NaN), a_JsonLite_dbl($info, $rt_s(970), NaN), a_JsonLite_dbl($info, $rt_s(971), NaN), a_JsonLite_dbl($info, $rt_s(972), NaN), a_JsonLite_dbl($info, $rt_s(973), NaN)]));
         }
         var$10 = var$10 + 1 | 0;
     }
@@ -43141,7 +43512,7 @@ h_GoldenMain_offAxisInertiaScenarios = () => {
 h_GoldenMain_mountJson = ($id, $extra) => {
     let var$3;
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1391)), $id), $rt_s(1392)), $extra), $rt_s(1393));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1426)), $id), $rt_s(1427)), $extra), $rt_s(1428));
     return jl_StringBuilder_toString(var$3);
 },
 h_GoldenMain_parallelPressureThrustScenarios = () => {
@@ -43149,31 +43520,31 @@ h_GoldenMain_parallelPressureThrustScenarios = () => {
     $n = 1;
     while ($n <= 3) {
         var$2 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$2, $rt_s(1394)), $n), $rt_s(1395));
+        jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$2, $rt_s(1429)), $n), $rt_s(1430));
         $json = jl_StringBuilder_toString(var$2);
         $r = a_OrkEngine_buildRocket($json);
-        a_OrkEngine_setMotorById($r, $rt_s(1396), $rt_s(1397), 0.029, 0.2, $rt_createDoubleArrayFromData([0.0, 0.001, 3.999, 4.0]), $rt_createDoubleArrayFromData([0.0, 32.0, 32.0, 0.0]), $rt_createDoubleArrayFromData([0.35, 0.3499, 0.1501, 0.15]), 0.1, 8.0);
+        a_OrkEngine_setMotorById($r, $rt_s(1431), $rt_s(1432), 0.029, 0.2, $rt_createDoubleArrayFromData([0.0, 0.001, 3.999, 4.0]), $rt_createDoubleArrayFromData([0.0, 32.0, 32.0, 0.0]), $rt_createDoubleArrayFromData([0.35, 0.3499, 0.1501, 0.15]), 0.1, 8.0);
         a_OrkEngine_setRogersModifiedBarrowman($r, 1);
-        $result = a_OrkEngine_simulateJson($r, $rt_s(1398));
+        $result = a_OrkEngine_simulateJson($r, $rt_s(1433));
         $parsed = a_JsonLite_parseObject($result);
-        $summary = h_GoldenMain_asMap($parsed.$get($rt_s(1017)));
+        $summary = h_GoldenMain_asMap($parsed.$get($rt_s(1018)));
         var$2 = jl_StringBuilder__init_();
-        jl_StringBuilder_append2(jl_StringBuilder_append(var$2, $rt_s(1399)), $n);
+        jl_StringBuilder_append2(jl_StringBuilder_append(var$2, $rt_s(1434)), $n);
         var$2 = jl_StringBuilder_toString(var$2);
         var$8 = $rt_createDoubleArray(2);
         var$9 = var$8.data;
-        var$9[0] = a_JsonLite_dbl($summary, $rt_s(1060), NaN);
-        var$9[1] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
+        var$9[0] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
+        var$9[1] = a_JsonLite_dbl($summary, $rt_s(1062), NaN);
         h_GoldenMain_line(var$2, var$8);
-        $series = a_JsonLite_obj($parsed, $rt_s(1016));
-        $time = $series.$get($rt_s(1102));
+        $series = a_JsonLite_obj($parsed, $rt_s(1017));
+        $time = $series.$get($rt_s(1103));
         $pressure = $series.$get($rt_s(728));
         $thrust = $series.$get($rt_s(101));
         $i = 5;
         while ($i <= 20) {
             if ($time !== null && $pressure !== null && $thrust !== null && $i < $thrust.$size()) {
                 var$2 = jl_StringBuilder__init_();
-                jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$2, $rt_s(1399)), $n), $rt_s(1400)), $i);
+                jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$2, $rt_s(1434)), $n), $rt_s(1435)), $i);
                 h_GoldenMain_line(jl_StringBuilder_toString(var$2), $rt_createDoubleArrayFromData([($time.$get0($i)).$doubleValue(), ($pressure.$get0($i)).$doubleValue(), ($thrust.$get0($i)).$doubleValue()]));
             }
             $i = $i + 5 | 0;
@@ -43183,47 +43554,47 @@ h_GoldenMain_parallelPressureThrustScenarios = () => {
 },
 h_GoldenMain_pressureThrustScenarios = () => {
     let $json, $cases, var$3, var$4, var$5, $c, var$7, $r, $result, $parsed, $summary, var$12, var$13, var$14, var$15, $series, $thrust, $altitude, $i, var$20, $p300, $area, var$23;
-    $json = $rt_s(1401);
+    $json = $rt_s(1436);
     $cases = $rt_createArray($rt_arraycls(jl_String), 5);
     var$3 = $cases.data;
-    var$3[0] = $rt_wrapArray(jl_String, [$rt_s(1184), $rt_s(1402), $rt_s(120), $rt_s(120), $rt_s(1348)]);
-    var$3[1] = $rt_wrapArray(jl_String, [$rt_s(1185), $rt_s(1402), $rt_s(121), $rt_s(120), $rt_s(1348)]);
-    var$3[2] = $rt_wrapArray(jl_String, [$rt_s(1403), $rt_s(1402), $rt_s(120), $rt_s(121), $rt_s(1348)]);
-    var$3[3] = $rt_wrapArray(jl_String, [$rt_s(1404), $rt_s(338), $rt_s(121), $rt_s(120), $rt_s(1348)]);
-    var$3[4] = $rt_wrapArray(jl_String, [$rt_s(1405), $rt_s(1402), $rt_s(121), $rt_s(120), $rt_s(1406)]);
+    var$3[0] = $rt_wrapArray(jl_String, [$rt_s(1197), $rt_s(1437), $rt_s(120), $rt_s(120), $rt_s(1383)]);
+    var$3[1] = $rt_wrapArray(jl_String, [$rt_s(1198), $rt_s(1437), $rt_s(121), $rt_s(120), $rt_s(1383)]);
+    var$3[2] = $rt_wrapArray(jl_String, [$rt_s(1438), $rt_s(1437), $rt_s(120), $rt_s(121), $rt_s(1383)]);
+    var$3[3] = $rt_wrapArray(jl_String, [$rt_s(1439), $rt_s(338), $rt_s(121), $rt_s(120), $rt_s(1383)]);
+    var$3[4] = $rt_wrapArray(jl_String, [$rt_s(1440), $rt_s(1437), $rt_s(121), $rt_s(120), $rt_s(1441)]);
     var$4 = var$3.length;
     var$5 = 0;
     while (var$5 < var$4) {
         $c = var$3[var$5];
         var$7 = $c.data;
-        $r = a_OrkEngine_buildRocket(jl_String_replace($json, $rt_s(1407), var$7[1]));
-        a_OrkEngine_setMotorById($r, $rt_s(1408), $rt_s(1287), 0.018, 0.07, $rt_createDoubleArrayFromData([0.0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0]), $rt_createDoubleArrayFromData([0.0, 12.0, 6.0, 5.1, 4.9, 4.8, 4.5, 0.0]), $rt_createDoubleArrayFromData([0.024, 0.0231, 0.0215, 0.0202, 0.0174, 0.0147, 0.0133, 0.0132]), 0.035, 5.0);
+        $r = a_OrkEngine_buildRocket(jl_String_replace($json, $rt_s(1442), var$7[1]));
+        a_OrkEngine_setMotorById($r, $rt_s(1443), $rt_s(1325), 0.018, 0.07, $rt_createDoubleArrayFromData([0.0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0]), $rt_createDoubleArrayFromData([0.0, 12.0, 6.0, 5.1, 4.9, 4.8, 4.5, 0.0]), $rt_createDoubleArrayFromData([0.024, 0.0231, 0.0215, 0.0202, 0.0174, 0.0147, 0.0133, 0.0132]), 0.035, 5.0);
         if (jl_String_equals($rt_s(121), var$7[2]))
             a_OrkEngine_setRogersModifiedBarrowman($r, 1);
         if (jl_String_equals($rt_s(121), var$7[3]))
             a_OrkEngine_setSupersonicAero($r, 1);
         $result = a_OrkEngine_simulateJson($r, var$7[4]);
         $parsed = a_JsonLite_parseObject($result);
-        $summary = h_GoldenMain_asMap($parsed.$get($rt_s(1017)));
+        $summary = h_GoldenMain_asMap($parsed.$get($rt_s(1018)));
         var$12 = var$7[0];
         var$13 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$13, $rt_s(1409)), var$12);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$13, $rt_s(1444)), var$12);
         var$13 = jl_StringBuilder_toString(var$13);
         var$14 = $rt_createDoubleArray(3);
         var$15 = var$14.data;
-        var$15[0] = a_JsonLite_dbl($summary, $rt_s(1060), NaN);
-        var$15[1] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
-        var$15[2] = a_JsonLite_dbl($summary, $rt_s(1064), NaN);
+        var$15[0] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
+        var$15[1] = a_JsonLite_dbl($summary, $rt_s(1062), NaN);
+        var$15[2] = a_JsonLite_dbl($summary, $rt_s(1065), NaN);
         h_GoldenMain_line(var$13, var$14);
-        $series = a_JsonLite_obj($parsed, $rt_s(1016));
+        $series = a_JsonLite_obj($parsed, $rt_s(1017));
         $thrust = $series.$get($rt_s(101));
-        $altitude = $series.$get($rt_s(1045));
+        $altitude = $series.$get($rt_s(1046));
         $i = 0;
         while ($i <= 20) {
             if ($thrust !== null && $altitude !== null && $i < $thrust.$size()) {
                 var$13 = var$7[0];
                 var$20 = jl_StringBuilder__init_();
-                jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$20, $rt_s(1409)), var$13), $rt_s(1400)), $i);
+                jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$20, $rt_s(1444)), var$13), $rt_s(1435)), $i);
                 h_GoldenMain_line(jl_StringBuilder_toString(var$20), $rt_createDoubleArrayFromData([($altitude.$get0($i)).$doubleValue(), ($thrust.$get0($i)).$doubleValue()]));
             }
             $i = $i + 5 | 0;
@@ -43239,36 +43610,36 @@ h_GoldenMain_pressureThrustScenarios = () => {
     var$15[1] = var$23;
     var$15[2] = $area;
     var$15[3] = $area * var$23;
-    h_GoldenMain_line($rt_s(1410), var$14);
+    h_GoldenMain_line($rt_s(1445), var$14);
 },
 h_GoldenMain_bodyRatioOverrideScenarios = () => {
     let $fins, $json, $tail, $button, var$5, $withBase, $noBase, $scalar, $bodyOnly, $wbTotal, $nbTotal, $scTotal, $boTotal, $boBase, $machs, $i, var$17, var$18, var$19;
-    $fins = $rt_s(1411);
-    $json = $rt_s(1412);
-    $tail = $rt_s(1229);
-    $button = $rt_s(1413);
+    $fins = $rt_s(1446);
+    $json = $rt_s(1447);
+    $tail = $rt_s(1267);
+    $button = $rt_s(1448);
     var$5 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $json), $fins), 44), $button), $rt_s(1414)), $tail);
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $json), $fins), 44), $button), $rt_s(1449)), $tail);
     $withBase = a_OrkEngine_buildRocket(jl_StringBuilder_toString(var$5));
     var$5 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $json), $fins), 44), $button), $rt_s(1415)), $tail);
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $json), $fins), 44), $button), $rt_s(1450)), $tail);
     $noBase = a_OrkEngine_buildRocket(jl_StringBuilder_toString(var$5));
     var$5 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $json), $fins), 44), $button), $rt_s(1416)), $tail);
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $json), $fins), 44), $button), $rt_s(1451)), $tail);
     $scalar = a_OrkEngine_buildRocket(jl_StringBuilder_toString(var$5));
     var$5 = jl_StringBuilder__init_();
     jl_StringBuilder_append(jl_StringBuilder_append(var$5, $json), $tail);
     $bodyOnly = a_OrkEngine_buildRocket(jl_StringBuilder_toString(var$5));
-    $wbTotal = h_GoldenMain_sweepTotals($withBase, $rt_s(1251), $rt_s(1252));
-    $nbTotal = h_GoldenMain_sweepTotals($noBase, $rt_s(1251), $rt_s(1252));
-    $scTotal = h_GoldenMain_sweepTotals($scalar, $rt_s(1251), $rt_s(1252));
-    $boTotal = h_GoldenMain_sweepTotals($bodyOnly, $rt_s(1251), $rt_s(1252));
-    $boBase = h_GoldenMain_sweepTotals($bodyOnly, $rt_s(1251), $rt_s(1308));
-    $machs = h_GoldenMain_sweepMachs($withBase, $rt_s(1251));
+    $wbTotal = h_GoldenMain_sweepTotals($withBase, $rt_s(1289), $rt_s(1290));
+    $nbTotal = h_GoldenMain_sweepTotals($noBase, $rt_s(1289), $rt_s(1290));
+    $scTotal = h_GoldenMain_sweepTotals($scalar, $rt_s(1289), $rt_s(1290));
+    $boTotal = h_GoldenMain_sweepTotals($bodyOnly, $rt_s(1289), $rt_s(1290));
+    $boBase = h_GoldenMain_sweepTotals($bodyOnly, $rt_s(1289), $rt_s(1206));
+    $machs = h_GoldenMain_sweepMachs($withBase, $rt_s(1289));
     $i = 0;
     while ($i < $machs.$size()) {
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append2(jl_StringBuilder_append(var$5, $rt_s(1417)), $i);
+        jl_StringBuilder_append2(jl_StringBuilder_append(var$5, $rt_s(1452)), $i);
         var$17 = jl_StringBuilder_toString(var$5);
         var$18 = $rt_createDoubleArray(6);
         var$19 = var$18.data;
@@ -43285,75 +43656,75 @@ h_GoldenMain_bodyRatioOverrideScenarios = () => {
 h_GoldenMain_sweepTotals = ($handle, $opts, $series) => {
     let $parsed;
     $parsed = a_JsonLite_parseObject(a_OrkEngine_getDragSweep($handle, $opts));
-    return (h_GoldenMain_asMap($parsed.$get($rt_s(1306)))).$get($series);
+    return (h_GoldenMain_asMap($parsed.$get($rt_s(1205)))).$get($series);
 },
 h_GoldenMain_sweepMachs = ($handle, $opts) => {
     let var$3;
-    var$3 = (a_JsonLite_parseObject(a_OrkEngine_getDragSweep($handle, $opts))).$get($rt_s(1338));
+    var$3 = (a_JsonLite_parseObject(a_OrkEngine_getDragSweep($handle, $opts))).$get($rt_s(1373));
     return var$3;
 },
 h_GoldenMain_lineInstanceScenarios = () => {
-    h_GoldenMain_lineInstanceCase($rt_s(1418), $rt_s(13));
-    h_GoldenMain_lineInstanceCase($rt_s(1419), $rt_s(1420));
-    h_GoldenMain_lineInstanceCase($rt_s(1421), $rt_s(1422));
-    h_GoldenMain_lineInstanceCase($rt_s(1423), $rt_s(1424));
-    h_GoldenMain_lineInstanceCase($rt_s(1425), $rt_s(1426));
-    h_GoldenMain_lineInstanceCase($rt_s(1427), $rt_s(1428));
+    h_GoldenMain_lineInstanceCase($rt_s(1453), $rt_s(13));
+    h_GoldenMain_lineInstanceCase($rt_s(1454), $rt_s(1455));
+    h_GoldenMain_lineInstanceCase($rt_s(1456), $rt_s(1457));
+    h_GoldenMain_lineInstanceCase($rt_s(1458), $rt_s(1459));
+    h_GoldenMain_lineInstanceCase($rt_s(1460), $rt_s(1461));
+    h_GoldenMain_lineInstanceCase($rt_s(1462), $rt_s(1463));
 },
 h_GoldenMain_lineInstanceCase = ($name, $extra) => {
     let var$3, $r, $info, var$6, var$7, var$8;
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1429)), $extra), $rt_s(1430));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1464)), $extra), $rt_s(1465));
     $r = a_OrkEngine_buildRocket(jl_StringBuilder_toString(var$3));
     $info = a_JsonLite_parseObject(a_OrkEngine_getStaticInfo($r));
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1431)), $name);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1466)), $name);
     var$6 = jl_StringBuilder_toString(var$3);
     var$7 = $rt_createDoubleArray(4);
     var$8 = var$7.data;
-    var$8[0] = a_JsonLite_dbl($info, $rt_s(967), NaN);
-    var$8[1] = a_JsonLite_dbl($info, $rt_s(968), NaN);
-    var$8[2] = a_JsonLite_dbl($info, $rt_s(974), NaN);
-    var$8[3] = a_JsonLite_dbl($info, $rt_s(972), NaN);
+    var$8[0] = a_JsonLite_dbl($info, $rt_s(968), NaN);
+    var$8[1] = a_JsonLite_dbl($info, $rt_s(969), NaN);
+    var$8[2] = a_JsonLite_dbl($info, $rt_s(975), NaN);
+    var$8[3] = a_JsonLite_dbl($info, $rt_s(973), NaN);
     h_GoldenMain_line(var$6, var$7);
 },
 h_GoldenMain_massOverrideScenarios = () => {
-    h_GoldenMain_massOverrideCase($rt_s(1432), 0.0227, 1, 0);
-    h_GoldenMain_massOverrideCase($rt_s(1433), 0.0454, 1, 0);
-    h_GoldenMain_massOverrideCase($rt_s(1434), 0.1135, 1, 0);
-    h_GoldenMain_massOverrideCase($rt_s(1435), 0.0454, 0, 0);
-    h_GoldenMain_massOverrideCase($rt_s(1436), 0.0454, 1, 1);
+    h_GoldenMain_massOverrideCase($rt_s(1467), 0.0227, 1, 0);
+    h_GoldenMain_massOverrideCase($rt_s(1468), 0.0454, 1, 0);
+    h_GoldenMain_massOverrideCase($rt_s(1469), 0.1135, 1, 0);
+    h_GoldenMain_massOverrideCase($rt_s(1470), 0.0454, 0, 0);
+    h_GoldenMain_massOverrideCase($rt_s(1471), 0.0454, 1, 1);
 },
 h_GoldenMain_massOverrideCase = ($name, $overrideMass, $subcomponents, $offAxis) => {
     let var$5, var$6, $over, $finned, $lower, $sustainer, $r, $info, var$13, var$14;
-    var$5 = !$subcomponents ? $rt_s(13) : $rt_s(1437);
+    var$5 = !$subcomponents ? $rt_s(13) : $rt_s(1472);
     var$6 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$6, $rt_s(1438)), $overrideMass), var$5);
+    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$6, $rt_s(1473)), $overrideMass), var$5);
     $over = jl_StringBuilder_toString(var$6);
-    $finned = $rt_s(1439);
+    $finned = $rt_s(1474);
     if ($offAxis) {
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1440)), $over), $rt_s(1441));
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1475)), $over), $rt_s(1476));
         $lower = jl_StringBuilder_toString(var$5);
     } else {
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1442)), $over), $rt_s(1356)), $finned), $rt_s(1001));
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1477)), $over), $rt_s(1391)), $finned), $rt_s(1002));
         $lower = jl_StringBuilder_toString(var$5);
     }
-    $sustainer = $rt_s(1443);
+    $sustainer = $rt_s(1478);
     var$5 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1444)), $sustainer), 44), $lower), $rt_s(1001));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1479)), $sustainer), 44), $lower), $rt_s(1002));
     $r = a_OrkEngine_buildRocket(jl_StringBuilder_toString(var$5));
     $info = a_JsonLite_parseObject(a_OrkEngine_getStaticInfo($r));
     var$5 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1445)), $name);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1480)), $name);
     var$6 = jl_StringBuilder_toString(var$5);
     var$13 = $rt_createDoubleArray(4);
     var$14 = var$13.data;
-    var$14[0] = a_JsonLite_dbl($info, $rt_s(967), NaN);
-    var$14[1] = a_JsonLite_dbl($info, $rt_s(968), NaN);
-    var$14[2] = a_JsonLite_dbl($info, $rt_s(971), NaN);
-    var$14[3] = a_JsonLite_dbl($info, $rt_s(972), NaN);
+    var$14[0] = a_JsonLite_dbl($info, $rt_s(968), NaN);
+    var$14[1] = a_JsonLite_dbl($info, $rt_s(969), NaN);
+    var$14[2] = a_JsonLite_dbl($info, $rt_s(972), NaN);
+    var$14[3] = a_JsonLite_dbl($info, $rt_s(973), NaN);
     h_GoldenMain_line(var$6, var$13);
 },
 h_GoldenMain_supersonicAeroScenarios = () => {
@@ -43383,7 +43754,7 @@ h_GoldenMain_supersonicAeroScenarios = () => {
         $cOn.$setAOA(jl_Math_toRadians(2.0));
         $cpOn = $on.$getCP0($config, $cOn, $w);
         var$15 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(var$15, $rt_s(1446)), $mach);
+        jl_StringBuilder_append0(jl_StringBuilder_append(var$15, $rt_s(1481)), $mach);
         var$15 = jl_StringBuilder_toString(var$15);
         var$16 = $rt_createDoubleArray(4);
         var$17 = var$16.data;
@@ -43394,7 +43765,7 @@ h_GoldenMain_supersonicAeroScenarios = () => {
         h_GoldenMain_line(var$15, var$16);
         $fOn = $on.$getAerodynamicForces($config, $cOn, $w);
         var$15 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(var$15, $rt_s(1447)), $mach);
+        jl_StringBuilder_append0(jl_StringBuilder_append(var$15, $rt_s(1482)), $mach);
         var$15 = jl_StringBuilder_toString(var$15);
         var$16 = $rt_createDoubleArray(4);
         var$17 = var$16.data;
@@ -43468,17 +43839,17 @@ h_GoldenMain_transitionScenarios = () => {
             }
             var$18 = $v.data;
             if (var$18[0] !== var$18[1])
-                $rt_throw(jl_AssertionError__init_1($rt_s(1448)));
+                $rt_throw(jl_AssertionError__init_1($rt_s(1483)));
             var$12 = $rt_compare($polished, 1);
             if (!var$12) {
                 if (var$18[2] === var$18[3])
-                    $rt_throw(jl_AssertionError__init_1($rt_s(1449)));
+                    $rt_throw(jl_AssertionError__init_1($rt_s(1484)));
                 if (var$18[4] === var$18[5])
-                    $rt_throw(jl_AssertionError__init_1($rt_s(1450)));
+                    $rt_throw(jl_AssertionError__init_1($rt_s(1485)));
             }
-            var$13 = var$12 ? $rt_s(1451) : $rt_s(1452);
+            var$13 = var$12 ? $rt_s(1486) : $rt_s(1487);
             var$15 = jl_StringBuilder__init_();
-            jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$15, $rt_s(1453)), var$13), $mach);
+            jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$15, $rt_s(1488)), var$13), $mach);
             h_GoldenMain_line(jl_StringBuilder_toString(var$15), $rt_createDoubleArrayFromData([var$18[0], var$18[1], var$18[2], var$18[3], var$18[4], var$18[5]]));
             var$5 = var$5 + 1 | 0;
         }
@@ -43501,7 +43872,7 @@ h_GoldenMain_modelBoundaryScenarios = () => {
             iocr_FinSet$CrossSection_$callClinit();
             $fins.$setCrossSection(iocr_FinSet$CrossSection_SQUARE);
             if ($section == 1)
-                $fins.$setAirfoilSection($rt_s(1134));
+                $fins.$setAirfoilSection($rt_s(1135));
             $config = $rocket.$getSelectedConfiguration();
             $calc = ioca_BarrowmanCalculator__init_();
             $calc.$setRogersKbf($model != 1 ? 0 : 1);
@@ -43527,7 +43898,7 @@ h_GoldenMain_modelBoundaryScenarios = () => {
     var$13[3] = var$15[3];
     var$13[4] = var$15[4];
     var$13[5] = var$15[5];
-    h_GoldenMain_line($rt_s(1454), var$16);
+    h_GoldenMain_line($rt_s(1489), var$16);
     $b = $rt_createDoubleArray(6);
     var$12 = 0;
     $model = 0;
@@ -43565,7 +43936,7 @@ h_GoldenMain_modelBoundaryScenarios = () => {
     var$15[3] = var$16[3];
     var$15[4] = var$16[4];
     var$15[5] = var$16[5];
-    h_GoldenMain_line($rt_s(1455), var$13);
+    h_GoldenMain_line($rt_s(1490), var$13);
 },
 h_GoldenMain_junctionSubsonicScenarios = () => {
     let $rocket, $config, $w, var$4, var$5, var$6, $mach, $off, $cOff, $fOff, $on, $cOn, $fOn, var$14, var$15, var$16;
@@ -43592,7 +43963,7 @@ h_GoldenMain_junctionSubsonicScenarios = () => {
         $cOn.$setAOA(0.0);
         $fOn = $on.$getAerodynamicForces($config, $cOn, $w);
         var$14 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(var$14, $rt_s(1456)), $mach);
+        jl_StringBuilder_append0(jl_StringBuilder_append(var$14, $rt_s(1491)), $mach);
         var$14 = jl_StringBuilder_toString(var$14);
         var$15 = $rt_createDoubleArray(4);
         var$16 = var$15.data;
@@ -43606,48 +43977,48 @@ h_GoldenMain_junctionSubsonicScenarios = () => {
 },
 h_GoldenMain_phase6AeroScenarios = () => {
     let $tmpl, $idx, $opts, $section, $airfoil;
-    $tmpl = $rt_s(1457);
+    $tmpl = $rt_s(1492);
     $idx = $rt_createIntArrayFromData([0, 2, 4, 5, 9]);
-    $opts = $rt_s(1458);
-    $section = a_OrkEngine_buildRocket(jl_String_replace($tmpl, $rt_s(1459), $rt_s(1460)));
+    $opts = $rt_s(1493);
+    $section = a_OrkEngine_buildRocket(jl_String_replace($tmpl, $rt_s(1494), $rt_s(1495)));
     a_OrkEngine_setSupersonicAero($section, 1);
-    h_GoldenMain_emitSweep($rt_s(1461), $section, $opts, $idx);
-    $airfoil = a_OrkEngine_buildRocket(jl_String_replace($tmpl, $rt_s(1459), $rt_s(1462)));
+    h_GoldenMain_emitSweep($rt_s(1496), $section, $opts, $idx);
+    $airfoil = a_OrkEngine_buildRocket(jl_String_replace($tmpl, $rt_s(1494), $rt_s(1497)));
     a_OrkEngine_setSupersonicAero($airfoil, 1);
-    h_GoldenMain_emitSweep($rt_s(1463), $airfoil, $opts, $idx);
+    h_GoldenMain_emitSweep($rt_s(1498), $airfoil, $opts, $idx);
 },
 h_GoldenMain_phase5AeroScenarios = () => {
     let $boattail, $bt, $stubOgive, $finTmpl, $swept, $unswept;
-    $boattail = $rt_s(1464);
+    $boattail = $rt_s(1499);
     $bt = a_OrkEngine_buildRocket($boattail);
     a_OrkEngine_setSupersonicAero($bt, 1);
-    h_GoldenMain_emitSweep($rt_s(1465), $bt, $rt_s(1466), $rt_createIntArrayFromData([0, 2, 4, 11, 21]));
-    $stubOgive = a_OrkEngine_buildRocket($rt_s(1467));
+    h_GoldenMain_emitSweep($rt_s(1500), $bt, $rt_s(1501), $rt_createIntArrayFromData([0, 2, 4, 11, 21]));
+    $stubOgive = a_OrkEngine_buildRocket($rt_s(1502));
     a_OrkEngine_setRogersModifiedBarrowman($stubOgive, 1);
-    h_GoldenMain_emitSweep($rt_s(1468), $stubOgive, $rt_s(1469), $rt_createIntArrayFromData([0, 6, 8, 12]));
-    $finTmpl = $rt_s(1470);
-    $swept = a_OrkEngine_buildRocket(jl_String_replace($finTmpl, $rt_s(1471), $rt_s(1472)));
+    h_GoldenMain_emitSweep($rt_s(1503), $stubOgive, $rt_s(1504), $rt_createIntArrayFromData([0, 6, 8, 12]));
+    $finTmpl = $rt_s(1505);
+    $swept = a_OrkEngine_buildRocket(jl_String_replace($finTmpl, $rt_s(1506), $rt_s(1507)));
     a_OrkEngine_setSupersonicAero($swept, 1);
-    h_GoldenMain_emitSweep($rt_s(1473), $swept, $rt_s(1474), $rt_createIntArrayFromData([0, 1, 2, 4, 7]));
-    $unswept = a_OrkEngine_buildRocket(jl_String_replace($finTmpl, $rt_s(1471), $rt_s(338)));
+    h_GoldenMain_emitSweep($rt_s(1508), $swept, $rt_s(1509), $rt_createIntArrayFromData([0, 1, 2, 4, 7]));
+    $unswept = a_OrkEngine_buildRocket(jl_String_replace($finTmpl, $rt_s(1506), $rt_s(338)));
     a_OrkEngine_setSupersonicAero($unswept, 1);
-    h_GoldenMain_emitSweep($rt_s(1475), $unswept, $rt_s(1474), $rt_createIntArrayFromData([0, 1, 2, 4, 7]));
+    h_GoldenMain_emitSweep($rt_s(1510), $unswept, $rt_s(1509), $rt_createIntArrayFromData([0, 1, 2, 4, 7]));
 },
 h_GoldenMain_emitSweep = ($tag, $rocket, $opts, $indices) => {
     let var$5, $parsed, $machs, $off, $total, $press, $base, var$12, var$13, $i, var$15, var$16, var$17;
     var$5 = $indices.data;
     $parsed = a_JsonLite_parseObject(a_OrkEngine_getDragSweep($rocket, $opts));
-    $machs = $parsed.$get($rt_s(1338));
-    $off = h_GoldenMain_asMap($parsed.$get($rt_s(1306)));
-    $total = $off.$get($rt_s(1252));
-    $press = $off.$get($rt_s(1014));
-    $base = $off.$get($rt_s(1308));
+    $machs = $parsed.$get($rt_s(1373));
+    $off = h_GoldenMain_asMap($parsed.$get($rt_s(1205)));
+    $total = $off.$get($rt_s(1290));
+    $press = $off.$get($rt_s(1015));
+    $base = $off.$get($rt_s(1206));
     var$12 = var$5.length;
     var$13 = 0;
     while (var$13 < var$12) {
         $i = var$5[var$13];
         var$15 = jl_StringBuilder__init_();
-        jl_StringBuilder_append2(jl_StringBuilder_append0(jl_StringBuilder_append(var$15, $tag), 46), $i);
+        jl_StringBuilder_append2(jl_StringBuilder_append1(jl_StringBuilder_append(var$15, $tag), 46), $i);
         var$15 = jl_StringBuilder_toString(var$15);
         var$16 = $rt_createDoubleArray(4);
         var$17 = var$16.data;
@@ -43661,25 +44032,25 @@ h_GoldenMain_emitSweep = ($tag, $rocket, $opts, $indices) => {
 },
 h_GoldenMain_airfoilSectionScenarios = () => {
     let $base, $variants, var$3, var$4, var$5, $v, var$7, $r, $sweep, $parsed, $off, $total, $press, var$14, var$15, var$16, var$17;
-    $base = $rt_s(1476);
+    $base = $rt_s(1511);
     $variants = $rt_createArray($rt_arraycls(jl_String), 2);
     var$3 = $variants.data;
-    var$3[0] = $rt_wrapArray(jl_String, [$rt_s(1477), $rt_s(1478)]);
-    var$3[1] = $rt_wrapArray(jl_String, [$rt_s(1479), $rt_s(1480)]);
+    var$3[0] = $rt_wrapArray(jl_String, [$rt_s(1512), $rt_s(1513)]);
+    var$3[1] = $rt_wrapArray(jl_String, [$rt_s(1514), $rt_s(1515)]);
     var$4 = var$3.length;
     var$5 = 0;
     while (var$5 < var$4) {
         $v = var$3[var$5];
         var$7 = $v.data;
-        $r = a_OrkEngine_buildRocket(jl_String_replace($base, $rt_s(1459), var$7[1]));
-        $sweep = a_OrkEngine_getDragSweep($r, $rt_s(1481));
+        $r = a_OrkEngine_buildRocket(jl_String_replace($base, $rt_s(1494), var$7[1]));
+        $sweep = a_OrkEngine_getDragSweep($r, $rt_s(1516));
         $parsed = a_JsonLite_parseObject($sweep);
-        $off = h_GoldenMain_asMap($parsed.$get($rt_s(1306)));
-        $total = $off.$get($rt_s(1252));
-        $press = $off.$get($rt_s(1014));
+        $off = h_GoldenMain_asMap($parsed.$get($rt_s(1205)));
+        $total = $off.$get($rt_s(1290));
+        $press = $off.$get($rt_s(1015));
         var$14 = var$7[0];
         var$15 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$15, $rt_s(1482)), var$14);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$15, $rt_s(1517)), var$14);
         var$16 = jl_StringBuilder_toString(var$15);
         var$7 = $rt_createDoubleArray(4);
         var$17 = var$7.data;
@@ -43693,19 +44064,19 @@ h_GoldenMain_airfoilSectionScenarios = () => {
 },
 h_GoldenMain_minDiameterScenarios = () => {
     let $json, $r, $result, $parsed, $summary, var$6, var$7;
-    $json = $rt_s(1483);
+    $json = $rt_s(1518);
     $r = a_OrkEngine_buildRocket($json);
-    a_OrkEngine_setMotorById($r, $rt_s(1408), $rt_s(1287), 0.018, 0.07, $rt_createDoubleArrayFromData([0.0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0]), $rt_createDoubleArrayFromData([0.0, 12.0, 6.0, 5.1, 4.9, 4.8, 4.5, 0.0]), $rt_createDoubleArrayFromData([0.024, 0.0231, 0.0215, 0.0202, 0.0174, 0.0147, 0.0133, 0.0132]), 0.035, 5.0);
-    h_GoldenMain_lineStaticInfo($rt_s(1484), a_OrkEngine_getStaticInfo($r));
-    $result = a_OrkEngine_simulateJson($r, $rt_s(1348));
+    a_OrkEngine_setMotorById($r, $rt_s(1443), $rt_s(1325), 0.018, 0.07, $rt_createDoubleArrayFromData([0.0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0]), $rt_createDoubleArrayFromData([0.0, 12.0, 6.0, 5.1, 4.9, 4.8, 4.5, 0.0]), $rt_createDoubleArrayFromData([0.024, 0.0231, 0.0215, 0.0202, 0.0174, 0.0147, 0.0133, 0.0132]), 0.035, 5.0);
+    h_GoldenMain_lineStaticInfo($rt_s(1519), a_OrkEngine_getStaticInfo($r));
+    $result = a_OrkEngine_simulateJson($r, $rt_s(1383));
     $parsed = a_JsonLite_parseObject($result);
-    $summary = h_GoldenMain_asMap($parsed.$get($rt_s(1017)));
+    $summary = h_GoldenMain_asMap($parsed.$get($rt_s(1018)));
     var$6 = $rt_createDoubleArray(3);
     var$7 = var$6.data;
-    var$7[0] = a_JsonLite_dbl($summary, $rt_s(1060), NaN);
-    var$7[1] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
-    var$7[2] = a_JsonLite_dbl($summary, $rt_s(1064), NaN);
-    h_GoldenMain_line($rt_s(1485), var$6);
+    var$7[0] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
+    var$7[1] = a_JsonLite_dbl($summary, $rt_s(1062), NaN);
+    var$7[2] = a_JsonLite_dbl($summary, $rt_s(1065), NaN);
+    h_GoldenMain_line($rt_s(1520), var$6);
 },
 h_GoldenMain_rogersKbfScenarios = () => {
     let $rocket, $config, $w, $machs, var$5, var$6, var$7, $mach, $off, $cOff, $cpOff, $on, $cOn, $cpOn, var$15, var$16, var$17;
@@ -43732,7 +44103,7 @@ h_GoldenMain_rogersKbfScenarios = () => {
         $cOn.$setAOA(jl_Math_toRadians(2.0));
         $cpOn = $on.$getCP0($config, $cOn, $w);
         var$15 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(var$15, $rt_s(1486)), $mach);
+        jl_StringBuilder_append0(jl_StringBuilder_append(var$15, $rt_s(1521)), $mach);
         var$15 = jl_StringBuilder_toString(var$15);
         var$16 = $rt_createDoubleArray(4);
         var$17 = var$16.data;
@@ -43746,21 +44117,21 @@ h_GoldenMain_rogersKbfScenarios = () => {
 },
 h_GoldenMain_dragSweepScenarios = () => {
     let $json, $r, $sweep, $parsed, $machs, $off, $on, $offTotal, $onTotal, $offBase, $onBase, $i, var$13, var$14, var$15, var$16, $comps, var$18;
-    $json = $rt_s(1487);
+    $json = $rt_s(1522);
     $r = a_OrkEngine_buildRocket($json);
-    $sweep = a_OrkEngine_getDragSweep($r, $rt_s(1337));
+    $sweep = a_OrkEngine_getDragSweep($r, $rt_s(1372));
     $parsed = a_JsonLite_parseObject($sweep);
-    $machs = $parsed.$get($rt_s(1338));
-    $off = h_GoldenMain_asMap($parsed.$get($rt_s(1306)));
-    $on = h_GoldenMain_asMap($parsed.$get($rt_s(1307)));
-    $offTotal = $off.$get($rt_s(1252));
-    $onTotal = $on.$get($rt_s(1252));
-    $offBase = $off.$get($rt_s(1308));
-    $onBase = $on.$get($rt_s(1308));
+    $machs = $parsed.$get($rt_s(1373));
+    $off = h_GoldenMain_asMap($parsed.$get($rt_s(1205)));
+    $on = h_GoldenMain_asMap($parsed.$get($rt_s(1207)));
+    $offTotal = $off.$get($rt_s(1290));
+    $onTotal = $on.$get($rt_s(1290));
+    $offBase = $off.$get($rt_s(1206));
+    $onBase = $on.$get($rt_s(1206));
     $i = 0;
     while ($i < $machs.$size()) {
         var$13 = jl_StringBuilder__init_();
-        jl_StringBuilder_append2(jl_StringBuilder_append(var$13, $rt_s(1488)), $i);
+        jl_StringBuilder_append2(jl_StringBuilder_append(var$13, $rt_s(1523)), $i);
         var$14 = jl_StringBuilder_toString(var$13);
         var$15 = $rt_createDoubleArray(5);
         var$16 = var$15.data;
@@ -43772,11 +44143,11 @@ h_GoldenMain_dragSweepScenarios = () => {
         h_GoldenMain_line(var$14, var$15);
         $i = $i + 1 | 0;
     }
-    $comps = $parsed.$get($rt_s(927));
+    $comps = $parsed.$get($rt_s(928));
     var$13 = jl_System_out();
     var$18 = $comps.$size();
     var$14 = jl_StringBuilder__init_();
-    jl_StringBuilder_append2(jl_StringBuilder_append(var$14, $rt_s(1489)), var$18);
+    jl_StringBuilder_append2(jl_StringBuilder_append(var$14, $rt_s(1524)), var$18);
     var$13.$println0(jl_StringBuilder_toString(var$14));
 },
 h_GoldenMain_nozzleBaseDragScenarios = () => {
@@ -43808,7 +44179,7 @@ h_GoldenMain_nozzleBaseDragScenarios = () => {
         $on.$setThrustingStages($thrusting);
         $fOn = $calc.$getAerodynamicForces($config, $on, $w);
         var$16 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(var$16, $rt_s(1490)), $mach);
+        jl_StringBuilder_append0(jl_StringBuilder_append(var$16, $rt_s(1525)), $mach);
         var$16 = jl_StringBuilder_toString(var$16);
         var$17 = $rt_createDoubleArray(4);
         var$18 = var$17.data;
@@ -43822,7 +44193,7 @@ h_GoldenMain_nozzleBaseDragScenarios = () => {
 },
 h_GoldenMain_podScenarios = () => {
     let $podJson, $r, $rocket, $pod, var$5, $comp, $offs, var$8, var$9, $geom, var$11, $i, var$13, $podStruct, $r1, $s1, $boosterJson, $rb, $times, $thrusts, $masses, $result, $parsed, $branchesObj, $names, $branches, $b, $summary;
-    $podJson = $rt_s(1491);
+    $podJson = $rt_s(1526);
     $r = a_OrkEngine_buildRocket($podJson);
     $rocket = h_GoldenMain_getRocketFromInfo($r);
     $pod = null;
@@ -43846,76 +44217,76 @@ h_GoldenMain_podScenarios = () => {
         var$11[3 + var$13 | 0] = var$8[$i].$z;
         $i = $i + 1 | 0;
     }
-    h_GoldenMain_line($rt_s(1492), $geom);
-    h_GoldenMain_lineStaticInfo($rt_s(1493), a_OrkEngine_getStaticInfo($r));
-    h_GoldenMain_lineComponentInfo($rt_s(1494), a_OrkEngine_getComponentInfo($r, $rt_s(1495)));
+    h_GoldenMain_line($rt_s(1527), $geom);
+    h_GoldenMain_lineStaticInfo($rt_s(1528), a_OrkEngine_getStaticInfo($r));
+    h_GoldenMain_lineComponentInfo($rt_s(1529), a_OrkEngine_getComponentInfo($r, $rt_s(1530)));
     $podStruct = iocm_MassCalculator_calculateStructure($rocket.$getSelectedConfiguration());
-    h_GoldenMain_line($rt_s(1496), $rt_createDoubleArrayFromData([$podStruct.$getMass(), ($podStruct.$getCM()).$x, ($podStruct.$getCM()).$y, ($podStruct.$getCM()).$z, $podStruct.$getIxx(), $podStruct.$getIyy(), $podStruct.$getIzz(), $podStruct.$getLongitudinalInertia(), $podStruct.$getRotationalInertia()]));
-    $r1 = a_OrkEngine_buildRocket(jl_String_replace($podJson, $rt_s(1497), $rt_s(1498)));
+    h_GoldenMain_line($rt_s(1531), $rt_createDoubleArrayFromData([$podStruct.$getMass(), ($podStruct.$getCM()).$x, ($podStruct.$getCM()).$y, ($podStruct.$getCM()).$z, $podStruct.$getIxx(), $podStruct.$getIyy(), $podStruct.$getIzz(), $podStruct.$getLongitudinalInertia(), $podStruct.$getRotationalInertia()]));
+    $r1 = a_OrkEngine_buildRocket(jl_String_replace($podJson, $rt_s(1532), $rt_s(1533)));
     var$5 = (h_GoldenMain_getRocketFromInfo($r1)).$getSelectedConfiguration();
     $s1 = iocm_MassCalculator_calculateStructure(var$5);
-    h_GoldenMain_line($rt_s(1499), $rt_createDoubleArrayFromData([$s1.$getMass(), ($s1.$getCM()).$x, ($s1.$getCM()).$y, ($s1.$getCM()).$z, $s1.$getIxx(), $s1.$getIyy(), $s1.$getIzz()]));
-    $boosterJson = $rt_s(1500);
+    h_GoldenMain_line($rt_s(1534), $rt_createDoubleArrayFromData([$s1.$getMass(), ($s1.$getCM()).$x, ($s1.$getCM()).$y, ($s1.$getCM()).$z, $s1.$getIxx(), $s1.$getIyy(), $s1.$getIzz()]));
+    $boosterJson = $rt_s(1535);
     $rb = a_OrkEngine_buildRocket($boosterJson);
     $times = $rt_createDoubleArrayFromData([0.0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0]);
     $thrusts = $rt_createDoubleArrayFromData([0.0, 12.0, 6.0, 5.1, 4.9, 4.8, 4.5, 0.0]);
     $masses = $rt_createDoubleArrayFromData([0.024, 0.0231, 0.0215, 0.0202, 0.0174, 0.0147, 0.0133, 0.0132]);
-    a_OrkEngine_setMotorById($rb, $rt_s(1345), $rt_s(1287), 0.018, 0.07, $times, $thrusts, $masses, 0.035, 5.0);
-    a_OrkEngine_setMotorById($rb, $rt_s(1396), $rt_s(1287), 0.018, 0.07, $times, $thrusts, $masses, 0.035, 0.0);
-    h_GoldenMain_lineStaticInfo($rt_s(1501), a_OrkEngine_getStaticInfo($rb));
-    $result = a_OrkEngine_simulateJson($rb, $rt_s(1502));
+    a_OrkEngine_setMotorById($rb, $rt_s(1380), $rt_s(1325), 0.018, 0.07, $times, $thrusts, $masses, 0.035, 5.0);
+    a_OrkEngine_setMotorById($rb, $rt_s(1431), $rt_s(1325), 0.018, 0.07, $times, $thrusts, $masses, 0.035, 0.0);
+    h_GoldenMain_lineStaticInfo($rt_s(1536), a_OrkEngine_getStaticInfo($rb));
+    $result = a_OrkEngine_simulateJson($rb, $rt_s(1537));
     $parsed = a_JsonLite_parseObject($result);
-    $branchesObj = $parsed.$get($rt_s(1233));
-    $names = jl_StringBuilder__init_0($rt_s(1503));
+    $branchesObj = $parsed.$get($rt_s(1271));
+    $names = jl_StringBuilder__init_0($rt_s(1538));
     if (!$rt_isInstance($branchesObj, ju_List))
-        $names.$append1($rt_s(1504));
+        $names.$append1($rt_s(1539));
     else {
         $branches = $branchesObj;
         $names.$append3($branches.$size());
         var$5 = $branches.$iterator();
         while (var$5.$hasNext()) {
             $b = var$5.$next();
-            ($names.$append0(124)).$append((h_GoldenMain_asMap($b)).$get($rt_s(926)));
+            ($names.$append0(124)).$append((h_GoldenMain_asMap($b)).$get($rt_s(927)));
         }
     }
     (jl_System_out()).$println($names);
-    $summary = h_GoldenMain_asMap($parsed.$get($rt_s(1017)));
+    $summary = h_GoldenMain_asMap($parsed.$get($rt_s(1018)));
     var$8 = $rt_createDoubleArray(3);
     var$11 = var$8.data;
-    var$11[0] = a_JsonLite_dbl($summary, $rt_s(1060), NaN);
-    var$11[1] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
-    var$11[2] = a_JsonLite_dbl($summary, $rt_s(1064), NaN);
-    h_GoldenMain_line($rt_s(1505), var$8);
+    var$11[0] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
+    var$11[1] = a_JsonLite_dbl($summary, $rt_s(1062), NaN);
+    var$11[2] = a_JsonLite_dbl($summary, $rt_s(1065), NaN);
+    h_GoldenMain_line($rt_s(1540), var$8);
 },
 h_GoldenMain_stagingScenarios = () => {
-    h_GoldenMain_runStagingScenario($rt_s(1506), null, 0.0, 0);
-    h_GoldenMain_runStagingScenario($rt_s(1507), $rt_s(945), 1.0, 1);
+    h_GoldenMain_runStagingScenario($rt_s(1541), null, 0.0, 0);
+    h_GoldenMain_runStagingScenario($rt_s(1542), $rt_s(946), 1.0, 1);
 },
 h_GoldenMain_runStagingScenario = ($name, $sustainerIgnition, $ignitionDelay, $boosterChute) => {
     let $sustainer, var$6, var$7, var$8, $booster, $r, $times, $thrusts, $masses, $result, $parsed, $branchesObj, $branches, $names, var$19, $b, $i, $evs, $e, $ev, $src, $series, $alt, $maxAlt, $v, $sepTime;
-    $sustainer = $rt_s(1508);
-    var$6 = $sustainerIgnition !== null ? $rt_s(945) : $rt_s(940);
-    var$7 = !$boosterChute ? $rt_s(13) : $rt_s(1509);
+    $sustainer = $rt_s(1543);
+    var$6 = $sustainerIgnition !== null ? $rt_s(946) : $rt_s(941);
+    var$7 = !$boosterChute ? $rt_s(13) : $rt_s(1544);
     var$8 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1510)), var$6), $rt_s(1511)), var$7), $rt_s(1512));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1545)), var$6), $rt_s(1546)), var$7), $rt_s(1547));
     $booster = jl_StringBuilder_toString(var$8);
     var$7 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1513)), $sustainer), 44), $booster), $rt_s(1001));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1548)), $sustainer), 44), $booster), $rt_s(1002));
     $r = a_OrkEngine_buildRocket(jl_StringBuilder_toString(var$7));
     $times = $rt_createDoubleArrayFromData([0.0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0]);
     $thrusts = $rt_createDoubleArrayFromData([0.0, 12.0, 6.0, 5.1, 4.9, 4.8, 4.5, 0.0]);
     $masses = $rt_createDoubleArrayFromData([0.024, 0.0231, 0.0215, 0.0202, 0.0174, 0.0147, 0.0133, 0.0132]);
-    a_OrkEngine_setMotorById($r, $rt_s(1514), $rt_s(1287), 0.018, 0.07, $times, $thrusts, $masses, 0.035, 5.0);
-    a_OrkEngine_setMotorById($r, $rt_s(1396), $rt_s(1287), 0.018, 0.07, $times, $thrusts, $masses, 0.035, 0.0);
+    a_OrkEngine_setMotorById($r, $rt_s(1549), $rt_s(1325), 0.018, 0.07, $times, $thrusts, $masses, 0.035, 5.0);
+    a_OrkEngine_setMotorById($r, $rt_s(1431), $rt_s(1325), 0.018, 0.07, $times, $thrusts, $masses, 0.035, 0.0);
     if ($sustainerIgnition !== null)
-        a_OrkEngine_setMotorIgnitionById($r, $rt_s(1514), $sustainerIgnition, $ignitionDelay);
-    $result = a_OrkEngine_simulateJson($r, $rt_s(1348));
+        a_OrkEngine_setMotorIgnitionById($r, $rt_s(1549), $sustainerIgnition, $ignitionDelay);
+    $result = a_OrkEngine_simulateJson($r, $rt_s(1383));
     $parsed = a_JsonLite_parseObject($result);
-    $branchesObj = $parsed.$get($rt_s(1233));
+    $branchesObj = $parsed.$get($rt_s(1271));
     if (!$rt_isInstance($branchesObj, ju_List)) {
         var$6 = jl_System_out();
         var$7 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1515)), $name), $rt_s(1516));
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1550)), $name), $rt_s(1551));
         var$6.$println0(jl_StringBuilder_toString(var$7));
         return;
     }
@@ -43923,12 +44294,12 @@ h_GoldenMain_runStagingScenario = ($name, $sustainerIgnition, $ignitionDelay, $b
     $names = new jl_StringBuilder;
     var$19 = $branches.$size();
     var$6 = jl_StringBuilder__init_();
-    jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1515)), $name), $rt_s(1517)), var$19);
+    jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1550)), $name), $rt_s(1552)), var$19);
     jl_StringBuilder__init_2($names, jl_StringBuilder_toString(var$6));
     var$6 = $branches.$iterator();
     while (var$6.$hasNext()) {
         $b = var$6.$next();
-        ($names.$append0(124)).$append((h_GoldenMain_asMap($b)).$get($rt_s(926)));
+        ($names.$append0(124)).$append((h_GoldenMain_asMap($b)).$get($rt_s(927)));
     }
     (jl_System_out()).$println($names);
     $i = 0;
@@ -43936,20 +44307,20 @@ h_GoldenMain_runStagingScenario = ($name, $sustainerIgnition, $ignitionDelay, $b
         $b = h_GoldenMain_asMap($branches.$get0($i));
         $evs = new jl_StringBuilder;
         var$6 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1515)), $name), $rt_s(1518)), $i), $rt_s(1519));
+        jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1550)), $name), $rt_s(1553)), $i), $rt_s(1554));
         jl_StringBuilder__init_2($evs, jl_StringBuilder_toString(var$6));
-        var$6 = ($b.$get($rt_s(1234))).$iterator();
+        var$6 = ($b.$get($rt_s(1272))).$iterator();
         while (var$6.$hasNext()) {
             $e = var$6.$next();
             $ev = h_GoldenMain_asMap($e);
-            ($evs.$append0(124)).$append($ev.$get($rt_s(929)));
-            $src = $ev.$get($rt_s(1520));
+            ($evs.$append0(124)).$append($ev.$get($rt_s(930)));
+            $src = $ev.$get($rt_s(1555));
             if ($src !== null)
                 ($evs.$append0(64)).$append($src);
         }
         (jl_System_out()).$println($evs);
-        $series = h_GoldenMain_asMap($b.$get($rt_s(1016)));
-        $alt = $series.$get($rt_s(1045));
+        $series = h_GoldenMain_asMap($b.$get($rt_s(1017)));
+        $alt = $series.$get($rt_s(1046));
         $maxAlt = 0.0;
         var$6 = $alt.$iterator();
         while (var$6.$hasNext()) {
@@ -43961,19 +44332,19 @@ h_GoldenMain_runStagingScenario = ($name, $sustainerIgnition, $ignitionDelay, $b
             }
         }
         $sepTime = NaN;
-        var$6 = ($b.$get($rt_s(1234))).$iterator();
+        var$6 = ($b.$get($rt_s(1272))).$iterator();
         a: {
             while (var$6.$hasNext()) {
                 $e = var$6.$next();
                 $ev = h_GoldenMain_asMap($e);
-                if (jl_String_equals($rt_s(892), $ev.$get($rt_s(929)))) {
-                    $sepTime = a_JsonLite_dbl($ev, $rt_s(1102), NaN);
+                if (jl_String_equals($rt_s(892), $ev.$get($rt_s(930)))) {
+                    $sepTime = a_JsonLite_dbl($ev, $rt_s(1103), NaN);
                     break a;
                 }
             }
         }
         var$6 = jl_StringBuilder__init_();
-        jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1521)), $name), $rt_s(1518)), $i);
+        jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1556)), $name), $rt_s(1553)), $i);
         h_GoldenMain_line(jl_StringBuilder_toString(var$6), $rt_createDoubleArrayFromData([$maxAlt, $sepTime]));
         $i = $i + 1 | 0;
     }
@@ -43987,16 +44358,16 @@ h_GoldenMain_clusterScenarios = () => {
     var$3 = 0;
     while (var$3 < var$2) {
         $pattern = var$1[var$3];
-        $name = $pattern !== null ? $rt_s(1377) : $rt_s(664);
+        $name = $pattern !== null ? $rt_s(1412) : $rt_s(664);
         if ($pattern === null)
             $clusterAttrs = $rt_s(13);
         else {
             var$7 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1522)), $pattern), $rt_s(1523));
+            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1557)), $pattern), $rt_s(1558));
             $clusterAttrs = jl_StringBuilder_toString(var$7);
         }
         var$7 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1524)), $clusterAttrs), $rt_s(1525));
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1559)), $clusterAttrs), $rt_s(1560));
         $json = jl_StringBuilder_toString(var$7);
         $r = a_OrkEngine_buildRocket($json);
         $rocket = h_GoldenMain_getRocketFromInfo($r);
@@ -44021,25 +44392,25 @@ h_GoldenMain_clusterScenarios = () => {
             $i = $i + 1 | 0;
         }
         var$7 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1526)), $name), $rt_s(1527));
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1561)), $name), $rt_s(1562));
         h_GoldenMain_line(jl_StringBuilder_toString(var$7), $geom);
-        a_OrkEngine_setMotorById($r, $rt_s(1230), $rt_s(1287), 0.018, 0.07, $rt_createDoubleArrayFromData([0.0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0]), $rt_createDoubleArrayFromData([0.0, 12.0, 6.0, 5.1, 4.9, 4.8, 4.5, 0.0]), $rt_createDoubleArrayFromData([0.024, 0.0231, 0.0215, 0.0202, 0.0174, 0.0147, 0.0133, 0.0132]), 0.035, 4.0);
+        a_OrkEngine_setMotorById($r, $rt_s(1268), $rt_s(1325), 0.018, 0.07, $rt_createDoubleArrayFromData([0.0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0]), $rt_createDoubleArrayFromData([0.0, 12.0, 6.0, 5.1, 4.9, 4.8, 4.5, 0.0]), $rt_createDoubleArrayFromData([0.024, 0.0231, 0.0215, 0.0202, 0.0174, 0.0147, 0.0133, 0.0132]), 0.035, 4.0);
         var$7 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1526)), $name), $rt_s(1367));
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1561)), $name), $rt_s(1402));
         h_GoldenMain_lineStaticInfo(jl_StringBuilder_toString(var$7), a_OrkEngine_getStaticInfo($r));
-        $result = a_OrkEngine_simulateJson($r, $rt_s(1348));
+        $result = a_OrkEngine_simulateJson($r, $rt_s(1383));
         $parsed = a_JsonLite_parseObject($result);
-        $summary = h_GoldenMain_asMap($parsed.$get($rt_s(1017)));
+        $summary = h_GoldenMain_asMap($parsed.$get($rt_s(1018)));
         var$7 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1528)), $name);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1563)), $name);
         var$7 = jl_StringBuilder_toString(var$7);
         var$18 = $rt_createDoubleArray(5);
         var$15 = var$18.data;
-        var$15[0] = a_JsonLite_dbl($summary, $rt_s(1060), NaN);
-        var$15[1] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
-        var$15[2] = a_JsonLite_dbl($summary, $rt_s(1062), NaN);
-        var$15[3] = a_JsonLite_dbl($summary, $rt_s(1064), NaN);
-        var$15[4] = a_JsonLite_dbl($summary, $rt_s(1065), NaN);
+        var$15[0] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
+        var$15[1] = a_JsonLite_dbl($summary, $rt_s(1062), NaN);
+        var$15[2] = a_JsonLite_dbl($summary, $rt_s(1063), NaN);
+        var$15[3] = a_JsonLite_dbl($summary, $rt_s(1065), NaN);
+        var$15[4] = a_JsonLite_dbl($summary, $rt_s(1066), NaN);
         h_GoldenMain_line(var$7, var$18);
         var$3 = var$3 + 1 | 0;
     }
@@ -44047,13 +44418,13 @@ h_GoldenMain_clusterScenarios = () => {
 h_GoldenMain_dualDeployScenarios = () => {
     let $rocket, $r, $result, $parsed, $events, $sources, $times, var$8, $e, $ev, $t, $i;
     a: {
-        $rocket = $rt_s(1529);
+        $rocket = $rt_s(1564);
         $r = a_OrkEngine_buildRocket($rocket);
-        a_OrkEngine_setMotorById($r, $rt_s(1230), $rt_s(1287), 0.018, 0.07, $rt_createDoubleArrayFromData([0.0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0]), $rt_createDoubleArrayFromData([0.0, 12.0, 6.0, 5.1, 4.9, 4.8, 4.5, 0.0]), $rt_createDoubleArrayFromData([0.024, 0.0231, 0.0215, 0.0202, 0.0174, 0.0147, 0.0133, 0.0132]), 0.035, 5.0);
-        $result = a_OrkEngine_simulateJson($r, $rt_s(1348));
+        a_OrkEngine_setMotorById($r, $rt_s(1268), $rt_s(1325), 0.018, 0.07, $rt_createDoubleArrayFromData([0.0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0]), $rt_createDoubleArrayFromData([0.0, 12.0, 6.0, 5.1, 4.9, 4.8, 4.5, 0.0]), $rt_createDoubleArrayFromData([0.024, 0.0231, 0.0215, 0.0202, 0.0174, 0.0147, 0.0133, 0.0132]), 0.035, 5.0);
+        $result = a_OrkEngine_simulateJson($r, $rt_s(1383));
         $parsed = a_JsonLite_parseObject($result);
-        $events = $parsed.$get($rt_s(1234));
-        $sources = jl_StringBuilder__init_0($rt_s(1530));
+        $events = $parsed.$get($rt_s(1272));
+        $sources = jl_StringBuilder__init_0($rt_s(1565));
         $times = ju_ArrayList__init_();
         if ($rt_isInstance($events, ju_List)) {
             var$8 = $events.$iterator();
@@ -44064,9 +44435,9 @@ h_GoldenMain_dualDeployScenarios = () => {
                 if (!$rt_isInstance($e, ju_Map))
                     continue;
                 $ev = h_GoldenMain_asMap($e);
-                if (jl_String_equals($rt_s(895), $ev.$get($rt_s(929)))) {
-                    ($sources.$append0(124)).$append($ev.$get($rt_s(1520)));
-                    $times.$add(jl_Double_valueOf(a_JsonLite_dbl($ev, $rt_s(1102), NaN)));
+                if (jl_String_equals($rt_s(895), $ev.$get($rt_s(930)))) {
+                    ($sources.$append0(124)).$append($ev.$get($rt_s(1555)));
+                    $times.$add(jl_Double_valueOf(a_JsonLite_dbl($ev, $rt_s(1103), NaN)));
                 }
             }
         }
@@ -44078,7 +44449,7 @@ h_GoldenMain_dualDeployScenarios = () => {
         $t.data[$i] = ($times.$get0($i)).$doubleValue();
         $i = $i + 1 | 0;
     }
-    h_GoldenMain_line($rt_s(1531), $t);
+    h_GoldenMain_line($rt_s(1566), $t);
 },
 h_GoldenMain_asMap = $o => {
     return $o;
@@ -44086,15 +44457,15 @@ h_GoldenMain_asMap = $o => {
 h_GoldenMain_finVariantScenarios = () => {
     let var$1, var$2, var$3, $cs, var$5, $json, $r, $config, $calc, $cond, $w, $f, var$13, var$14, $fin, $fr, $freeform, $r2;
     var$1 = $rt_createArray(jl_String, 3).data;
-    var$1[0] = $rt_s(1532);
-    var$1[1] = $rt_s(1533);
-    var$1[2] = $rt_s(1534);
+    var$1[0] = $rt_s(1567);
+    var$1[1] = $rt_s(1568);
+    var$1[2] = $rt_s(1569);
     var$2 = var$1.length;
     var$3 = 0;
     while (var$3 < var$2) {
         $cs = var$1[var$3];
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1535)), $cs), $rt_s(1536));
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1570)), $cs), $rt_s(1571));
         $json = jl_StringBuilder_toString(var$5);
         $r = a_OrkEngine_buildRocket($json);
         $config = (h_GoldenMain_getRocketFromInfo($r)).$getSelectedConfiguration();
@@ -44105,7 +44476,7 @@ h_GoldenMain_finVariantScenarios = () => {
         $w = iocl_WarningSet__init_();
         $f = $calc.$getAerodynamicForces($config, $cond, $w);
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1537)), $cs);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1572)), $cs);
         var$5 = jl_StringBuilder_toString(var$5);
         var$13 = $rt_createDoubleArray(3);
         var$14 = var$13.data;
@@ -44116,21 +44487,21 @@ h_GoldenMain_finVariantScenarios = () => {
         var$3 = var$3 + 1 | 0;
     }
     var$1 = $rt_createArray(jl_String, 9).data;
-    var$1[0] = $rt_s(1538);
-    var$1[1] = $rt_s(1539);
-    var$1[2] = $rt_s(1540);
-    var$1[3] = $rt_s(1541);
-    var$1[4] = $rt_s(1542);
-    var$1[5] = $rt_s(1543);
-    var$1[6] = $rt_s(1544);
-    var$1[7] = $rt_s(1545);
-    var$1[8] = $rt_s(1546);
+    var$1[0] = $rt_s(1573);
+    var$1[1] = $rt_s(1574);
+    var$1[2] = $rt_s(1575);
+    var$1[3] = $rt_s(1576);
+    var$1[4] = $rt_s(1577);
+    var$1[5] = $rt_s(1578);
+    var$1[6] = $rt_s(1579);
+    var$1[7] = $rt_s(1580);
+    var$1[8] = $rt_s(1581);
     var$2 = var$1.length;
     var$3 = 0;
     while (var$3 < var$2) {
         $fin = var$1[var$3];
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1547)), $fin), $rt_s(1548)), $fin), $rt_s(1549)), $fin), $rt_s(1536));
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1582)), $fin), $rt_s(1583)), $fin), $rt_s(1584)), $fin), $rt_s(1571));
         $json = jl_StringBuilder_toString(var$5);
         $r = a_OrkEngine_buildRocket($json);
         $config = (h_GoldenMain_getRocketFromInfo($r)).$getSelectedConfiguration();
@@ -44141,7 +44512,7 @@ h_GoldenMain_finVariantScenarios = () => {
         $w = iocl_WarningSet__init_();
         $f = $calc.$getAerodynamicForces($config, $cond, $w);
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1550)), $fin);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1585)), $fin);
         var$5 = jl_StringBuilder_toString(var$5);
         var$13 = $rt_createDoubleArray(2);
         var$14 = var$13.data;
@@ -44158,51 +44529,51 @@ h_GoldenMain_finVariantScenarios = () => {
     while (var$3 < var$2) {
         $fr = var$1[var$3];
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$5, $rt_s(1551)), $fr), $rt_s(1552));
+        jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$5, $rt_s(1586)), $fr), $rt_s(1587));
         $json = jl_StringBuilder_toString(var$5);
         $r = a_OrkEngine_buildRocket($json);
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$5, $rt_s(1553)), $fr), $rt_s(1367));
+        jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$5, $rt_s(1588)), $fr), $rt_s(1402));
         h_GoldenMain_lineStaticInfo(jl_StringBuilder_toString(var$5), a_OrkEngine_getStaticInfo($r));
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$5, $rt_s(1553)), $fr), $rt_s(1554));
-        h_GoldenMain_lineComponentInfo(jl_StringBuilder_toString(var$5), a_OrkEngine_getComponentInfo($r, $rt_s(1555)));
+        jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$5, $rt_s(1588)), $fr), $rt_s(1589));
+        h_GoldenMain_lineComponentInfo(jl_StringBuilder_toString(var$5), a_OrkEngine_getComponentInfo($r, $rt_s(1590)));
         var$3 = var$3 + 1 | 0;
     }
-    $freeform = $rt_s(1556);
+    $freeform = $rt_s(1591);
     $r2 = a_OrkEngine_buildRocket($freeform);
-    h_GoldenMain_lineStaticInfo($rt_s(1557), a_OrkEngine_getStaticInfo($r2));
+    h_GoldenMain_lineStaticInfo($rt_s(1592), a_OrkEngine_getStaticInfo($r2));
     h_GoldenMain_finTabScenarios();
 },
 h_GoldenMain_finTabScenarios = () => {
     let $noTab, $rPlain, $withTab, $rTab, $clamped, $rClamp, $ffTab, $rFf;
-    $noTab = $rt_s(1558);
+    $noTab = $rt_s(1593);
     $rPlain = a_OrkEngine_buildRocket($noTab);
-    h_GoldenMain_lineStaticInfo($rt_s(1559), a_OrkEngine_getStaticInfo($rPlain));
-    h_GoldenMain_lineComponentInfo($rt_s(1560), a_OrkEngine_getComponentInfo($rPlain, $rt_s(1561)));
-    $withTab = jl_String_replace($noTab, $rt_s(1562), $rt_s(1563));
+    h_GoldenMain_lineStaticInfo($rt_s(1594), a_OrkEngine_getStaticInfo($rPlain));
+    h_GoldenMain_lineComponentInfo($rt_s(1595), a_OrkEngine_getComponentInfo($rPlain, $rt_s(1596)));
+    $withTab = jl_String_replace($noTab, $rt_s(1597), $rt_s(1598));
     $rTab = a_OrkEngine_buildRocket($withTab);
-    h_GoldenMain_lineStaticInfo($rt_s(1564), a_OrkEngine_getStaticInfo($rTab));
-    h_GoldenMain_lineComponentInfo($rt_s(1565), a_OrkEngine_getComponentInfo($rTab, $rt_s(1561)));
-    h_GoldenMain_lineComponentInfo($rt_s(1566), a_OrkEngine_getComponentInfo($rTab, $rt_s(1408)));
-    $clamped = jl_String_replace($noTab, $rt_s(1562), $rt_s(1567));
+    h_GoldenMain_lineStaticInfo($rt_s(1599), a_OrkEngine_getStaticInfo($rTab));
+    h_GoldenMain_lineComponentInfo($rt_s(1600), a_OrkEngine_getComponentInfo($rTab, $rt_s(1596)));
+    h_GoldenMain_lineComponentInfo($rt_s(1601), a_OrkEngine_getComponentInfo($rTab, $rt_s(1443)));
+    $clamped = jl_String_replace($noTab, $rt_s(1597), $rt_s(1602));
     $rClamp = a_OrkEngine_buildRocket($clamped);
-    h_GoldenMain_lineComponentInfo($rt_s(1568), a_OrkEngine_getComponentInfo($rClamp, $rt_s(1561)));
-    $ffTab = $rt_s(1569);
+    h_GoldenMain_lineComponentInfo($rt_s(1603), a_OrkEngine_getComponentInfo($rClamp, $rt_s(1596)));
+    $ffTab = $rt_s(1604);
     $rFf = a_OrkEngine_buildRocket($ffTab);
-    h_GoldenMain_lineStaticInfo($rt_s(1570), a_OrkEngine_getStaticInfo($rFf));
-    h_GoldenMain_lineComponentInfo($rt_s(1571), a_OrkEngine_getComponentInfo($rFf, $rt_s(1555)));
+    h_GoldenMain_lineStaticInfo($rt_s(1605), a_OrkEngine_getStaticInfo($rFf));
+    h_GoldenMain_lineComponentInfo($rt_s(1606), a_OrkEngine_getComponentInfo($rFf, $rt_s(1590)));
 },
 h_GoldenMain_lineComponentInfo = ($tag, $json) => {
     let $info, var$4, var$5;
     $info = a_JsonLite_parseObject($json);
     var$4 = $rt_createDoubleArray(5);
     var$5 = var$4.data;
-    var$5[0] = a_JsonLite_dbl($info, $rt_s(964), NaN);
-    var$5[1] = a_JsonLite_dbl($info, $rt_s(966), NaN);
-    var$5[2] = a_JsonLite_dbl($info, $rt_s(984), NaN);
-    var$5[3] = a_JsonLite_dbl($info, $rt_s(985), NaN);
-    var$5[4] = a_JsonLite_dbl($info, $rt_s(986), NaN);
+    var$5[0] = a_JsonLite_dbl($info, $rt_s(965), NaN);
+    var$5[1] = a_JsonLite_dbl($info, $rt_s(967), NaN);
+    var$5[2] = a_JsonLite_dbl($info, $rt_s(985), NaN);
+    var$5[3] = a_JsonLite_dbl($info, $rt_s(986), NaN);
+    var$5[4] = a_JsonLite_dbl($info, $rt_s(987), NaN);
     h_GoldenMain_line($tag, var$4);
 },
 h_GoldenMain_getRocketFromInfo = $handle => {
@@ -44210,41 +44581,41 @@ h_GoldenMain_getRocketFromInfo = $handle => {
 },
 h_GoldenMain_conditionsScenarios = () => {
     let $reference, $r, $result, $parsed, $summary, var$6, var$7, $series, $keys, var$10, $sizes, $i, $arr, var$14;
-    $reference = $rt_s(1291);
+    $reference = $rt_s(1329);
     $r = a_OrkEngine_buildRocket($reference);
-    a_OrkEngine_setMotorById($r, $rt_s(1230), $rt_s(1287), 0.018, 0.07, $rt_createDoubleArrayFromData([0.0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0]), $rt_createDoubleArrayFromData([0.0, 12.0, 6.0, 5.1, 4.9, 4.8, 4.5, 0.0]), $rt_createDoubleArrayFromData([0.024, 0.0231, 0.0215, 0.0202, 0.0174, 0.0147, 0.0133, 0.0132]), 0.035, 5.0);
-    $result = a_OrkEngine_simulateJson($r, $rt_s(1572));
+    a_OrkEngine_setMotorById($r, $rt_s(1268), $rt_s(1325), 0.018, 0.07, $rt_createDoubleArrayFromData([0.0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0]), $rt_createDoubleArrayFromData([0.0, 12.0, 6.0, 5.1, 4.9, 4.8, 4.5, 0.0]), $rt_createDoubleArrayFromData([0.024, 0.0231, 0.0215, 0.0202, 0.0174, 0.0147, 0.0133, 0.0132]), 0.035, 5.0);
+    $result = a_OrkEngine_simulateJson($r, $rt_s(1607));
     $parsed = a_JsonLite_parseObject($result);
-    $summary = a_JsonLite_obj($parsed, $rt_s(1017));
+    $summary = a_JsonLite_obj($parsed, $rt_s(1018));
     var$6 = $rt_createDoubleArray(4);
     var$7 = var$6.data;
-    var$7[0] = a_JsonLite_dbl($summary, $rt_s(1060), NaN);
-    var$7[1] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
-    var$7[2] = a_JsonLite_dbl($summary, $rt_s(1064), NaN);
-    var$7[3] = a_JsonLite_dbl($summary, $rt_s(1066), NaN);
-    h_GoldenMain_line($rt_s(1573), var$6);
+    var$7[0] = a_JsonLite_dbl($summary, $rt_s(1061), NaN);
+    var$7[1] = a_JsonLite_dbl($summary, $rt_s(1062), NaN);
+    var$7[2] = a_JsonLite_dbl($summary, $rt_s(1065), NaN);
+    var$7[3] = a_JsonLite_dbl($summary, $rt_s(1067), NaN);
+    h_GoldenMain_line($rt_s(1608), var$6);
     var$6 = $rt_createDoubleArray(4);
     var$7 = var$6.data;
-    var$7[0] = a_JsonLite_dbl($summary, $rt_s(1063), NaN);
-    var$7[1] = a_JsonLite_dbl($summary, $rt_s(1067), NaN);
-    var$7[2] = a_JsonLite_dbl($summary, $rt_s(1068), NaN);
-    var$7[3] = a_JsonLite_dbl($summary, $rt_s(1069), NaN);
-    h_GoldenMain_line($rt_s(1574), var$6);
-    $series = a_JsonLite_obj($parsed, $rt_s(1016));
+    var$7[0] = a_JsonLite_dbl($summary, $rt_s(1064), NaN);
+    var$7[1] = a_JsonLite_dbl($summary, $rt_s(1068), NaN);
+    var$7[2] = a_JsonLite_dbl($summary, $rt_s(1069), NaN);
+    var$7[3] = a_JsonLite_dbl($summary, $rt_s(1070), NaN);
+    h_GoldenMain_line($rt_s(1609), var$6);
+    $series = a_JsonLite_obj($parsed, $rt_s(1017));
     $keys = $rt_createArray(jl_String, 12);
     var$6 = $keys.data;
-    var$6[0] = $rt_s(1102);
-    var$6[1] = $rt_s(1045);
-    var$6[2] = $rt_s(1085);
-    var$6[3] = $rt_s(1103);
-    var$6[4] = $rt_s(966);
+    var$6[0] = $rt_s(1103);
+    var$6[1] = $rt_s(1046);
+    var$6[2] = $rt_s(1086);
+    var$6[3] = $rt_s(1104);
+    var$6[4] = $rt_s(967);
     var$6[5] = $rt_s(101);
-    var$6[6] = $rt_s(1104);
-    var$6[7] = $rt_s(1105);
-    var$6[8] = $rt_s(1106);
-    var$6[9] = $rt_s(1107);
-    var$6[10] = $rt_s(1108);
-    var$6[11] = $rt_s(1109);
+    var$6[6] = $rt_s(1105);
+    var$6[7] = $rt_s(1106);
+    var$6[8] = $rt_s(1107);
+    var$6[9] = $rt_s(1108);
+    var$6[10] = $rt_s(1109);
+    var$6[11] = $rt_s(1110);
     var$10 = var$6.length;
     $sizes = $rt_createDoubleArray(var$10);
     $i = 0;
@@ -44254,32 +44625,32 @@ h_GoldenMain_conditionsScenarios = () => {
         $sizes.data[$i] = var$14;
         $i = $i + 1 | 0;
     }
-    h_GoldenMain_line($rt_s(1575), $sizes);
+    h_GoldenMain_line($rt_s(1610), $sizes);
 },
 h_GoldenMain_treeApiScenarios = () => {
     let $reference, $r1, var$3, $extended, $r2;
-    $reference = $rt_s(1291);
+    $reference = $rt_s(1329);
     $r1 = a_OrkEngine_buildRocket($reference);
     var$3 = $rt_createDoubleArray(1);
     var$3.data[0] = 1.0;
-    h_GoldenMain_line($rt_s(1576), var$3);
-    h_GoldenMain_lineStaticInfo($rt_s(1577), a_OrkEngine_getStaticInfo($r1));
-    $extended = $rt_s(1578);
+    h_GoldenMain_line($rt_s(1611), var$3);
+    h_GoldenMain_lineStaticInfo($rt_s(1612), a_OrkEngine_getStaticInfo($r1));
+    $extended = $rt_s(1613);
     $r2 = a_OrkEngine_buildRocket($extended);
-    h_GoldenMain_lineStaticInfo($rt_s(1579), a_OrkEngine_getStaticInfo($r2));
+    h_GoldenMain_lineStaticInfo($rt_s(1614), a_OrkEngine_getStaticInfo($r2));
 },
 h_GoldenMain_lineStaticInfo = ($tag, $json) => {
     let $info, var$4, var$5;
     $info = a_JsonLite_parseObject($json);
     var$4 = $rt_createDoubleArray(7);
     var$5 = var$4.data;
-    var$5[0] = a_JsonLite_dbl($info, $rt_s(964), NaN);
-    var$5[1] = a_JsonLite_dbl($info, $rt_s(966), NaN);
-    var$5[2] = a_JsonLite_dbl($info, $rt_s(973), NaN);
-    var$5[3] = a_JsonLite_dbl($info, $rt_s(974), NaN);
-    var$5[4] = a_JsonLite_dbl($info, $rt_s(975), NaN);
-    var$5[5] = a_JsonLite_dbl($info, $rt_s(976), NaN);
-    var$5[6] = a_JsonLite_dbl($info, $rt_s(981), NaN);
+    var$5[0] = a_JsonLite_dbl($info, $rt_s(965), NaN);
+    var$5[1] = a_JsonLite_dbl($info, $rt_s(967), NaN);
+    var$5[2] = a_JsonLite_dbl($info, $rt_s(974), NaN);
+    var$5[3] = a_JsonLite_dbl($info, $rt_s(975), NaN);
+    var$5[4] = a_JsonLite_dbl($info, $rt_s(976), NaN);
+    var$5[5] = a_JsonLite_dbl($info, $rt_s(977), NaN);
+    var$5[6] = a_JsonLite_dbl($info, $rt_s(982), NaN);
     h_GoldenMain_line($tag, var$4);
 },
 h_GoldenMain_randomScenarios = () => {
@@ -44291,18 +44662,18 @@ h_GoldenMain_randomScenarios = () => {
     var$3[1] = $r.$nextDouble();
     var$3[2] = $r.$nextGaussian();
     var$3[3] = $r.$nextGaussian();
-    h_GoldenMain_line($rt_s(1580), var$2);
+    h_GoldenMain_line($rt_s(1615), var$2);
 },
 h_GoldenMain_flightScenarios = () => {
     let $rocket, $fcid, var$3, var$4, var$5, var$6, $motor, $mount, $c, $mc, $conditions, $wind, $engine, $data, $branch, $ev, var$17, var$18, var$19, $t, $alt, $vel, $acc, $i, $e, $$je;
     $rocket = h_GoldenMain_buildReferenceRocket();
-    $fcid = iocr_FlightConfigurationId__init_4($rt_s(1581));
+    $fcid = iocr_FlightConfigurationId__init_4($rt_s(1616));
     $rocket.$createFlightConfiguration($fcid);
     $rocket.$setSelectedConfiguration($fcid);
     var$3 = iocm_ThrustCurveMotor$Builder__init_();
     var$3 = var$3.$setManufacturer(iocm_Manufacturer_getManufacturer($rt_s(744)));
-    var$3 = var$3.$setDesignation($rt_s(1287));
-    var$3 = var$3.$setCommonName($rt_s(1287));
+    var$3 = var$3.$setDesignation($rt_s(1325));
+    var$3 = var$3.$setCommonName($rt_s(1325));
     iocm_Motor$Type_$callClinit();
     var$4 = iocm_Motor$Type_SINGLE;
     var$3 = var$3.$setMotorType(var$4);
@@ -44325,7 +44696,7 @@ h_GoldenMain_flightScenarios = () => {
     var$6[6] = iocu_Coordinate__init_(0.035, 0.0, 0.0, 0.0133);
     var$6[7] = iocu_Coordinate__init_(0.035, 0.0, 0.0, 0.0132);
     var$3 = var$3.$setCGPoints(var$5);
-    var$3 = var$3.$setDigest($rt_s(1582));
+    var$3 = var$3.$setDigest($rt_s(1617));
     $motor = var$3.$build();
     $mount = null;
     var$3 = (($rocket.$getSelectedConfiguration()).$getAllComponents()).$iterator();
@@ -44363,14 +44734,14 @@ h_GoldenMain_flightScenarios = () => {
             $engine = iocs_BasicEventSimulationEngine__init_();
             $engine.$simulate($conditions);
             $data = $engine.$getFlightData();
-            h_GoldenMain_line($rt_s(1583), $rt_createDoubleArrayFromData([$data.$getMaxAltitude(), $data.$getMaxVelocity(), $data.$getMaxAcceleration(), $data.$getTimeToApogee(), $data.$getFlightTime(), $data.$getGroundHitVelocity(), $data.$getBranchCount()]));
+            h_GoldenMain_line($rt_s(1618), $rt_createDoubleArrayFromData([$data.$getMaxAltitude(), $data.$getMaxVelocity(), $data.$getMaxAcceleration(), $data.$getTimeToApogee(), $data.$getFlightTime(), $data.$getGroundHitVelocity(), $data.$getBranchCount()]));
             $branch = $data.$getBranch(0);
             var$3 = ($branch.$getEvents()).$iterator();
             while (var$3.$hasNext()) {
                 $ev = var$3.$next();
                 var$4 = jl_Enum_name($ev.$getType0());
                 var$17 = jl_StringBuilder__init_();
-                jl_StringBuilder_append(jl_StringBuilder_append(var$17, $rt_s(1584)), var$4);
+                jl_StringBuilder_append(jl_StringBuilder_append(var$17, $rt_s(1619)), var$4);
                 var$4 = jl_StringBuilder_toString(var$17);
                 var$5 = $rt_createDoubleArray(1);
                 var$5.data[0] = $ev.$getTime();
@@ -44380,7 +44751,7 @@ h_GoldenMain_flightScenarios = () => {
                     var$17 = jl_Enum_name($ev.$getType0());
                     var$18 = jl_String_valueOf($ev.$getData());
                     var$19 = jl_StringBuilder__init_();
-                    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$19, $rt_s(1585)), var$17), 124), var$18);
+                    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$19, $rt_s(1620)), var$17), 124), var$18);
                     var$4.$println0(jl_StringBuilder_toString(var$19));
                 }
             }
@@ -44392,14 +44763,14 @@ h_GoldenMain_flightScenarios = () => {
                 $acc = $branch.$get9(iocs_FlightDataType_TYPE_ACCELERATION_TOTAL);
                 var$5 = $rt_createDoubleArray(1);
                 var$5.data[0] = $t.$size();
-                h_GoldenMain_line($rt_s(1586), var$5);
+                h_GoldenMain_line($rt_s(1621), var$5);
                 if ($alt !== null && $vel !== null && $acc !== null) {
                     $i = 0;
                     while (true) {
                         if ($i >= $t.$size())
                             break b;
                         var$3 = jl_StringBuilder__init_();
-                        jl_StringBuilder_append2(jl_StringBuilder_append(var$3, $rt_s(1587)), $i);
+                        jl_StringBuilder_append2(jl_StringBuilder_append(var$3, $rt_s(1622)), $i);
                         h_GoldenMain_line(jl_StringBuilder_toString(var$3), $rt_createDoubleArrayFromData([($t.$get0($i)).$doubleValue(), ($alt.$get0($i)).$doubleValue(), ($vel.$get0($i)).$doubleValue(), ($acc.$get0($i)).$doubleValue()]));
                         $i = $i + 25 | 0;
                     }
@@ -44412,11 +44783,11 @@ h_GoldenMain_flightScenarios = () => {
                 $e = $$je;
                 var$5 = $rt_createDoubleArray(1);
                 var$5.data[0] = (-1.0);
-                h_GoldenMain_line($rt_s(1588), var$5);
+                h_GoldenMain_line($rt_s(1623), var$5);
                 var$3 = jl_System_out();
                 var$4 = jl_String_valueOf($e);
                 var$17 = jl_StringBuilder__init_();
-                jl_StringBuilder_append(jl_StringBuilder_append(var$17, $rt_s(1589)), var$4);
+                jl_StringBuilder_append(jl_StringBuilder_append(var$17, $rt_s(1624)), var$4);
                 var$3.$println0(jl_StringBuilder_toString(var$17));
                 break a;
             } else {
@@ -44467,7 +44838,7 @@ h_GoldenMain_aeroScenarios = () => {
             var$19[1] = $aoaDeg;
             var$19[2] = $cp.$x;
             var$19[3] = $cp.$weight0;
-            h_GoldenMain_line($rt_s(1590), var$18);
+            h_GoldenMain_line($rt_s(1625), var$18);
             var$18 = $rt_createDoubleArray(9);
             var$19 = var$18.data;
             var$19[0] = $mach;
@@ -44479,14 +44850,14 @@ h_GoldenMain_aeroScenarios = () => {
             var$19[6] = $forces.$getPressureCD();
             var$19[7] = $forces.$getBaseCD();
             var$19[8] = $forces.$getFrictionCD();
-            h_GoldenMain_line($rt_s(1591), var$18);
+            h_GoldenMain_line($rt_s(1626), var$18);
             var$13 = var$13 + 1 | 0;
         }
         var$10 = var$10 + 1 | 0;
     }
     var$18 = $rt_createDoubleArray(1);
     var$18.data[0] = $warnings.$size();
-    h_GoldenMain_line($rt_s(1592), var$18);
+    h_GoldenMain_line($rt_s(1627), var$18);
     var$10 = 0;
     while (var$10 < var$9) {
         $m = var$6[var$10];
@@ -44495,11 +44866,11 @@ h_GoldenMain_aeroScenarios = () => {
         var$19[0] = $m;
         var$19[1] = ioca_BarrowmanCalculator_calculateStagnationCD($m);
         var$19[2] = ioca_BarrowmanCalculator_calculateBaseCD0($m);
-        h_GoldenMain_line($rt_s(1593), var$18);
+        h_GoldenMain_line($rt_s(1628), var$18);
         var$10 = var$10 + 1 | 0;
     }
-},
-h_GoldenMain_buildReferenceRocket = () => {
+};
+let h_GoldenMain_buildReferenceRocket = () => {
     let $rocket, $stage, $nose, $body, $fins, $mount, $chute;
     $rocket = iocr_Rocket__init_();
     $stage = iocr_AxialStage__init_();
@@ -44511,7 +44882,7 @@ h_GoldenMain_buildReferenceRocket = () => {
     iocr_RocketComponent_addChild($stage, $nose);
     $body = iocr_BodyTube__init_(0.3, 0.012, 3.0E-4);
     iocm_Material$Type_$callClinit();
-    $body.$setMaterial(iocm_Material_newMaterial(iocm_Material$Type_BULK, $rt_s(1594), 950.0, 0));
+    $body.$setMaterial(iocm_Material_newMaterial(iocm_Material$Type_BULK, $rt_s(1629), 950.0, 0));
     iocr_RocketComponent_addChild($stage, $body);
     $fins = iocr_TrapezoidFinSet__init_(3, 0.05, 0.03, 0.02, 0.03);
     $fins.$setThickness(0.003);
@@ -44539,7 +44910,7 @@ h_GoldenMain_massScenarios = () => {
         $instBox = !$rt_isInstance($c, iocr_BoxBounded) ? (-1.0) : (($c.$getInstanceBoundingBox()).$span()).$x;
         var$8 = $bi + 1 | 0;
         var$9 = jl_StringBuilder__init_();
-        jl_StringBuilder_append2(jl_StringBuilder_append(var$9, $rt_s(1595)), $bi);
+        jl_StringBuilder_append2(jl_StringBuilder_append(var$9, $rt_s(1630)), $bi);
         h_GoldenMain_line(jl_StringBuilder_toString(var$9), $rt_createDoubleArrayFromData([$boundsSize, $instBox]));
         $bi = var$8;
     }
@@ -44551,14 +44922,14 @@ h_GoldenMain_massScenarios = () => {
     var$11[3] = ($config.$getActiveStages()).$size();
     var$11[4] = $config.$getStageCount();
     var$11[5] = ($config.$getActiveInstances()).$size();
-    h_GoldenMain_line($rt_s(1596), var$10);
+    h_GoldenMain_line($rt_s(1631), var$10);
     $ci = 0;
     var$4 = ($config.$getAllComponents()).$iterator();
     while (var$4.$hasNext()) {
         $c = var$4.$next();
         var$13 = $ci + 1 | 0;
         var$9 = jl_StringBuilder__init_();
-        jl_StringBuilder_append2(jl_StringBuilder_append(var$9, $rt_s(1597)), $ci);
+        jl_StringBuilder_append2(jl_StringBuilder_append(var$9, $rt_s(1632)), $ci);
         var$9 = jl_StringBuilder_toString(var$9);
         var$10 = $rt_createDoubleArray(2);
         var$11 = var$10.data;
@@ -44580,7 +44951,7 @@ h_GoldenMain_massScenarios = () => {
         $sortedCounts.data[$i] = ($ctxCounts.$get0($i)).$intValue();
         $i = $i + 1 | 0;
     }
-    h_GoldenMain_line($rt_s(1598), $sortedCounts);
+    h_GoldenMain_line($rt_s(1633), $sortedCounts);
     $finProbe = null;
     var$4 = ($config.$getAllComponents()).$iterator();
     while (var$4.$hasNext()) {
@@ -44594,12 +44965,12 @@ h_GoldenMain_massScenarios = () => {
     var$11[1] = $finProbe.$getInstanceCount();
     var$11[2] = ($finProbe.$getInstanceAngles()).data.length;
     var$11[3] = ($finProbe.$getInstanceOffsets()).data.length;
-    h_GoldenMain_line($rt_s(1599), var$10);
+    h_GoldenMain_line($rt_s(1634), var$10);
     var$10 = $rt_createDoubleArray(2);
     var$11 = var$10.data;
     var$11[0] = $finProbe.$getInstanceCount();
     var$11[1] = ($finProbe.$getInstanceAngles()).data.length;
-    h_GoldenMain_line($rt_s(1600), var$10);
+    h_GoldenMain_line($rt_s(1635), var$10);
     $im = iocr_InstanceMap__init_();
     iocu_Transformation_$callClinit();
     $im.$emplace($finProbe, 0, iocu_Transformation_IDENTITY);
@@ -44609,18 +44980,18 @@ h_GoldenMain_massScenarios = () => {
     var$11 = var$10.data;
     var$11[0] = $im.$count($finProbe);
     var$11[1] = $im.$size();
-    h_GoldenMain_line($rt_s(1601), var$10);
+    h_GoldenMain_line($rt_s(1636), var$10);
     var$10 = $rt_createDoubleArray(1);
     var$10.data[0] = ($config.$getActiveInstances()).$count($finProbe);
-    h_GoldenMain_line($rt_s(1602), var$10);
+    h_GoldenMain_line($rt_s(1637), var$10);
     $finProbe.$setFinCount(4);
     var$10 = $rt_createDoubleArray(1);
     var$10.data[0] = ($config.$getActiveInstances()).$count($finProbe);
-    h_GoldenMain_line($rt_s(1603), var$10);
+    h_GoldenMain_line($rt_s(1638), var$10);
     $finProbe.$setFinCount(3);
     var$10 = $rt_createDoubleArray(1);
     var$10.data[0] = ($config.$getActiveInstances()).$count($finProbe);
-    h_GoldenMain_line($rt_s(1604), var$10);
+    h_GoldenMain_line($rt_s(1639), var$10);
     $structure = iocm_MassCalculator_calculateStructure($config);
     var$10 = $rt_createDoubleArray(9);
     var$11 = var$10.data;
@@ -44633,7 +45004,7 @@ h_GoldenMain_massScenarios = () => {
     var$11[6] = $structure.$getIzz();
     var$11[7] = $structure.$getLongitudinalInertia();
     var$11[8] = $structure.$getRotationalInertia();
-    h_GoldenMain_line($rt_s(1605), var$10);
+    h_GoldenMain_line($rt_s(1640), var$10);
     $burnout = iocm_MassCalculator_calculateBurnout($config);
     var$10 = $rt_createDoubleArray(6);
     var$11 = var$10.data;
@@ -44643,10 +45014,10 @@ h_GoldenMain_massScenarios = () => {
     var$11[3] = ($burnout.$getCM()).$z;
     var$11[4] = $burnout.$getLongitudinalInertia();
     var$11[5] = $burnout.$getRotationalInertia();
-    h_GoldenMain_line($rt_s(1606), var$10);
+    h_GoldenMain_line($rt_s(1641), var$10);
     var$10 = $rt_createDoubleArray(1);
     var$10.data[0] = $rocket.$getLength();
-    h_GoldenMain_line($rt_s(1607), var$10);
+    h_GoldenMain_line($rt_s(1642), var$10);
 },
 h_GoldenMain_atmosphereScenarios = () => {
     let $std, $alts, var$3, var$4, var$5, $alt, $c, var$8, var$9, $corrected, $correctedSite, $d, $site;
@@ -44686,7 +45057,7 @@ h_GoldenMain_atmosphereScenarios = () => {
         var$9[3] = $c.$getDensity();
         var$9[4] = $c.$getMachSpeed();
         var$9[5] = $c.$getKinematicViscosity();
-        h_GoldenMain_line($rt_s(1608), var$8);
+        h_GoldenMain_line($rt_s(1643), var$8);
         var$5 = var$5 + 1 | 0;
     }
     $corrected = iocma_ExtendedISAModel__init_2(1);
@@ -44711,14 +45082,14 @@ h_GoldenMain_atmosphereScenarios = () => {
         var$9[1] = $c.$getTemperature();
         var$9[2] = $c.$getPressure();
         var$9[3] = $c.$getDensity();
-        h_GoldenMain_line($rt_s(1609), var$8);
+        h_GoldenMain_line($rt_s(1644), var$8);
         var$8 = $rt_createDoubleArray(4);
         var$9 = var$8.data;
         var$9[0] = $alt;
         var$9[1] = $d.$getTemperature();
         var$9[2] = $d.$getPressure();
         var$9[3] = $d.$getDensity();
-        h_GoldenMain_line($rt_s(1610), var$8);
+        h_GoldenMain_line($rt_s(1645), var$8);
         var$5 = var$5 + 1 | 0;
     }
     $site = iocma_ExtendedISAModel__init_6(1400.0, 285.15, 86000.0);
@@ -44740,7 +45111,7 @@ h_GoldenMain_atmosphereScenarios = () => {
         var$9[1] = $c.$getTemperature();
         var$9[2] = $c.$getPressure();
         var$9[3] = $c.$getDensity();
-        h_GoldenMain_line($rt_s(1611), var$8);
+        h_GoldenMain_line($rt_s(1646), var$8);
         var$5 = var$5 + 1 | 0;
     }
 },
@@ -44782,7 +45153,7 @@ h_GoldenMain_quaternionScenarios = () => {
             var$15[6] = $r.$x;
             var$15[7] = $r.$y;
             var$15[8] = $r.$z;
-            h_GoldenMain_line($rt_s(1612), var$14);
+            h_GoldenMain_line($rt_s(1647), var$14);
             var$11 = var$11 + 1 | 0;
         }
         var$6 = var$6 + 1 | 0;
@@ -44800,8 +45171,8 @@ h_GoldenMain_line = ($tag, $values) => {
         var$6 = var$6 + 1 | 0;
     }
     (jl_System_out()).$println($sb);
-};
-let h_GoldenMain_forceConsistentCpScenarios = () => {
+},
+h_GoldenMain_forceConsistentCpScenarios = () => {
     let $rocket, $config, $kbf, $warnings, $fc, var$6, var$7, var$8, $deg, $cp, var$11, var$12, $total, $hybrid;
     $rocket = h_GoldenMain_buildReferenceRocket();
     $config = $rocket.$getSelectedConfiguration();
@@ -44826,7 +45197,7 @@ let h_GoldenMain_forceConsistentCpScenarios = () => {
         var$12[0] = $deg;
         var$12[1] = $cp.$x;
         var$12[2] = $cp.$weight0;
-        h_GoldenMain_line($rt_s(1613), var$11);
+        h_GoldenMain_line($rt_s(1648), var$11);
         var$8 = var$8 + 1 | 0;
     }
     $fc.$setPitchRate(0.7);
@@ -44838,22 +45209,22 @@ let h_GoldenMain_forceConsistentCpScenarios = () => {
     var$12[0] = ($total.$getCP()).$x;
     var$12[1] = $total.$getCN();
     var$12[2] = $total.$getCm();
-    h_GoldenMain_line($rt_s(1614), var$11);
+    h_GoldenMain_line($rt_s(1649), var$11);
     $fc.$setPitchRate(0.0);
     $fc.$setYawRate(0.0);
     $fc.$setRollRate(0.0);
     var$11 = $rt_createDoubleArray(1);
     var$11.data[0] = ((($kbf.$getForceAnalysis($config, $fc, $warnings)).$get($rocket)).$getCP()).$x;
-    h_GoldenMain_line($rt_s(1615), var$11);
+    h_GoldenMain_line($rt_s(1650), var$11);
     $fc.$setMach(1.0);
     $hybrid = ioca_BarrowmanCalculator_hybrid(0.8, 1.2);
     var$11 = $rt_createDoubleArray(1);
     var$11.data[0] = ($hybrid.$getCP0($config, $fc, $warnings)).$x;
-    h_GoldenMain_line($rt_s(1616), var$11);
+    h_GoldenMain_line($rt_s(1651), var$11);
     $fc.$setMach(0.3);
     var$11 = $rt_createDoubleArray(1);
     var$11.data[0] = ($kbf.$getWorstCP($config, $fc, $warnings)).$x;
-    h_GoldenMain_line($rt_s(1617), var$11);
+    h_GoldenMain_line($rt_s(1652), var$11);
 },
 h_GoldenMain_trueCgRollScenarios = () => {
     let $bodyMass, $bodyOwn, $dryMass, $dryY, $dryRoll, var$6, var$7, $handle, $rocket, $config, $dry, var$12, var$13, var$14, $time, $motorMass, $motors, $together, $added, var$20, var$21, var$22, $expected, var$24, var$25, $a, $b, $sum, $moved, $massiveParent, $over, $json, $id, $scaled, var$35, $angle, var$37, $pod, $nested, $distance2, var$41, $staged, $stages, $all, $surviving, $finHandle, $finRocket, $fin, $finCM, $finRoll, $finBody;
@@ -44862,18 +45233,18 @@ h_GoldenMain_trueCgRollScenarios = () => {
     $dryMass = 0.321594786851496;
     $dryY = 8.938444886428008E-4;
     $dryRoll = 7.416170429560178E-4;
-    var$6 = h_GoldenMain_cgCylinder($rt_s(1618), 0.03, $rt_s(13));
+    var$6 = h_GoldenMain_cgCylinder($rt_s(1653), 0.03, $rt_s(13));
     var$7 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1619)), var$6), $rt_s(1001));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1212)), var$6), $rt_s(1002));
     $handle = a_OrkEngine_buildRocket(jl_StringBuilder_toString(var$7));
-    a_OrkEngine_setMotorById($handle, $rt_s(1618), $rt_s(1620), 0.029, 0.2, $rt_createDoubleArrayFromData([0.0, 0.05, 1.9, 2.0]), $rt_createDoubleArrayFromData([0.0, 160.0, 160.0, 0.0]), $rt_createDoubleArrayFromData([0.35, 0.345, 0.155, 0.15]), 0.1, 8.0);
+    a_OrkEngine_setMotorById($handle, $rt_s(1653), $rt_s(1654), 0.029, 0.2, $rt_createDoubleArrayFromData([0.0, 0.05, 1.9, 2.0]), $rt_createDoubleArrayFromData([0.0, 160.0, 160.0, 0.0]), $rt_createDoubleArrayFromData([0.35, 0.345, 0.155, 0.15]), 0.1, 8.0);
     $rocket = h_GoldenMain_getRocketFromInfo($handle);
     $config = $rocket.$getSelectedConfiguration();
     $dry = iocm_MassCalculator_calculateStructure($config);
-    h_GoldenMain_cgNear($rt_s(1621), $dryMass, $dry.$getMass());
-    h_GoldenMain_cgNear($rt_s(1622), $dryY, $dry.$cm.$y);
-    h_GoldenMain_cgNear($rt_s(1623), $dryRoll, $dry.$getIxx());
-    h_GoldenMain_cgNear($rt_s(1624), 0.0, $dry.$transverseCM0.$y);
+    h_GoldenMain_cgNear($rt_s(1655), $dryMass, $dry.$getMass());
+    h_GoldenMain_cgNear($rt_s(1656), $dryY, $dry.$cm.$y);
+    h_GoldenMain_cgNear($rt_s(1657), $dryRoll, $dry.$getIxx());
+    h_GoldenMain_cgNear($rt_s(1658), 0.0, $dry.$transverseCM0.$y);
     var$12 = $rt_createDoubleArray(3).data;
     var$12[0] = 0.0;
     var$12[1] = 1.0;
@@ -44891,15 +45262,15 @@ h_GoldenMain_trueCgRollScenarios = () => {
         var$21 = $dryRoll + var$20;
         var$22 = $dryMass * $motorMass / ($dryMass + $motorMass);
         $expected = var$21 + var$22 * jl_Math_pow(0.029106155511357198, 2.0);
-        h_GoldenMain_cgNear($rt_s(1625), $motorMass, $motors.$getMass());
-        h_GoldenMain_cgNear($rt_s(1626), 0.03, $motors.$cm.$y);
-        h_GoldenMain_cgNear($rt_s(1627), var$20, $motors.$Ixx);
-        h_GoldenMain_cgNear($rt_s(1628), $expected, $together.$Ixx);
-        h_GoldenMain_cgNear($rt_s(1629), $together.$Ixx, $added.$Ixx);
-        h_GoldenMain_cgNear($rt_s(1630), $together.$Iyy, $added.$Iyy);
-        h_GoldenMain_cgNear($rt_s(1631), $added.$Ixx, $added.$getRotationalInertia());
+        h_GoldenMain_cgNear($rt_s(1659), $motorMass, $motors.$getMass());
+        h_GoldenMain_cgNear($rt_s(1660), 0.03, $motors.$cm.$y);
+        h_GoldenMain_cgNear($rt_s(1661), var$20, $motors.$Ixx);
+        h_GoldenMain_cgNear($rt_s(1662), $expected, $together.$Ixx);
+        h_GoldenMain_cgNear($rt_s(1663), $together.$Ixx, $added.$Ixx);
+        h_GoldenMain_cgNear($rt_s(1664), $together.$Iyy, $added.$Iyy);
+        h_GoldenMain_cgNear($rt_s(1665), $added.$Ixx, $added.$getRotationalInertia());
         var$6 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(var$6, $rt_s(1632)), $time);
+        jl_StringBuilder_append0(jl_StringBuilder_append(var$6, $rt_s(1666)), $time);
         var$7 = jl_StringBuilder_toString(var$6);
         var$24 = $rt_createDoubleArray(5);
         var$25 = var$24.data;
@@ -44914,20 +45285,20 @@ h_GoldenMain_trueCgRollScenarios = () => {
     iocm_MassCalculation$Type_$callClinit();
     var$20 = (iocm_MassCalculator_calculate(iocm_MassCalculation$Type_LAUNCH, $config, 2.0)).$Ixx;
     var$21 = (iocm_MassCalculator_calculateBurnout($config)).$Ixx;
-    h_GoldenMain_cgNear($rt_s(1633), var$20, var$21);
+    h_GoldenMain_cgNear($rt_s(1667), var$20, var$21);
     $a = iocm_RigidBody__init_(iocu_Coordinate__init_(1.0, 2.0, 3.0, 2.0), iocu_Coordinate__init_(1.0, 0.0, 0.0, 2.0), 4.0, 5.0, 6.0);
     $b = iocm_RigidBody__init_(iocu_Coordinate__init_(3.0, (-1.0), 1.0, 3.0), iocu_Coordinate__init_(3.0, 0.0, 0.0, 3.0), 7.0, 8.0, 9.0);
     $sum = $a.$add5($b);
-    h_GoldenMain_cgNear($rt_s(1634), 26.6, $sum.$Ixx);
-    h_GoldenMain_cgNear($rt_s(1635), 17.8, $sum.$Iyy);
-    h_GoldenMain_cgNear($rt_s(1636), 19.8, $sum.$Izz);
+    h_GoldenMain_cgNear($rt_s(1668), 26.6, $sum.$Ixx);
+    h_GoldenMain_cgNear($rt_s(1669), 17.8, $sum.$Iyy);
+    h_GoldenMain_cgNear($rt_s(1670), 19.8, $sum.$Izz);
     $moved = $a.$translateInertia(iocu_Coordinate__init_0(0.0, 1.0, 2.0));
-    h_GoldenMain_cgNear($rt_s(1637), 2.0, $moved.$getMass());
-    h_GoldenMain_cgNear($rt_s(1638), 14.0, $moved.$Ixx);
-    h_GoldenMain_cgNear($rt_s(1639), 13.0, $moved.$Iyy);
-    h_GoldenMain_cgNear($rt_s(1640), 1.0, $moved.$transverseCM0.$y);
-    h_GoldenMain_cgNear($rt_s(1641), $a.$Ixx, ($a.$add5(iocm_RigidBody_EMPTY)).$Ixx);
-    h_GoldenMain_cgNear($rt_s(1642), 2.0, ($a.$rebase0(iocu_Coordinate__init_(0.0, 0.0, 0.0, 99.0))).$getMass());
+    h_GoldenMain_cgNear($rt_s(1671), 2.0, $moved.$getMass());
+    h_GoldenMain_cgNear($rt_s(1672), 14.0, $moved.$Ixx);
+    h_GoldenMain_cgNear($rt_s(1673), 13.0, $moved.$Iyy);
+    h_GoldenMain_cgNear($rt_s(1674), 1.0, $moved.$transverseCM0.$y);
+    h_GoldenMain_cgNear($rt_s(1675), $a.$Ixx, ($a.$add5(iocm_RigidBody_EMPTY)).$Ixx);
+    h_GoldenMain_cgNear($rt_s(1676), 2.0, ($a.$rebase0(iocu_Coordinate__init_(0.0, 0.0, 0.0, 99.0))).$getMass());
     var$12 = $rt_createDoubleArray(5);
     var$24 = var$12.data;
     var$24[0] = $sum.$Ixx;
@@ -44935,7 +45306,7 @@ h_GoldenMain_trueCgRollScenarios = () => {
     var$24[2] = $sum.$Izz;
     var$24[3] = $moved.$Ixx;
     var$24[4] = $moved.$getMass();
-    h_GoldenMain_line($rt_s(1643), var$12);
+    h_GoldenMain_line($rt_s(1677), var$12);
     var$12 = $rt_createBooleanArray(2).data;
     var$12[0] = 0;
     var$12[1] = 1;
@@ -44944,23 +45315,23 @@ h_GoldenMain_trueCgRollScenarios = () => {
     while (var$14 < var$13) {
         $massiveParent = var$12[var$14];
         var$6 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$6, $rt_s(1438)), 0.643189573702992), $rt_s(1437));
+        jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$6, $rt_s(1473)), 0.643189573702992), $rt_s(1472));
         $over = jl_StringBuilder_toString(var$6);
-        $json = h_GoldenMain_cgCylinder($rt_s(1618), 0.03, !$massiveParent ? $rt_s(13) : $over);
+        $json = h_GoldenMain_cgCylinder($rt_s(1653), 0.03, !$massiveParent ? $rt_s(13) : $over);
         if (!$massiveParent) {
             var$6 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1644)), $over), $rt_s(1356)), $json), $rt_s(1001));
+            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1678)), $over), $rt_s(1391)), $json), $rt_s(1002));
             $json = jl_StringBuilder_toString(var$6);
         }
         var$6 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1619)), $json), $rt_s(1001));
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1212)), $json), $rt_s(1002));
         $id = a_OrkEngine_buildRocket(jl_StringBuilder_toString(var$6));
         $scaled = iocm_MassCalculator_calculateStructure((h_GoldenMain_getRocketFromInfo($id)).$getSelectedConfiguration());
-        h_GoldenMain_cgNear($rt_s(1645), 0.0014832340859120357, $scaled.$Ixx);
-        h_GoldenMain_cgNear($rt_s(1646), $dryY, $scaled.$cm.$y);
-        h_GoldenMain_cgNear($rt_s(1647), 2.0 * $dry.$Iyy, $scaled.$Iyy);
+        h_GoldenMain_cgNear($rt_s(1679), 0.0014832340859120357, $scaled.$Ixx);
+        h_GoldenMain_cgNear($rt_s(1680), $dryY, $scaled.$cm.$y);
+        h_GoldenMain_cgNear($rt_s(1681), 2.0 * $dry.$Iyy, $scaled.$Iyy);
         var$6 = jl_StringBuilder__init_();
-        jl_StringBuilder_append3(jl_StringBuilder_append(var$6, $rt_s(1648)), $massiveParent);
+        jl_StringBuilder_append3(jl_StringBuilder_append(var$6, $rt_s(1682)), $massiveParent);
         var$7 = jl_StringBuilder_toString(var$6);
         var$24 = $rt_createDoubleArray(4);
         var$25 = var$24.data;
@@ -44979,22 +45350,22 @@ h_GoldenMain_trueCgRollScenarios = () => {
     var$35 = 0;
     while (var$35 < var$14) {
         $angle = var$12[var$35];
-        var$37 = h_GoldenMain_mountJson($rt_s(1618), $rt_s(1649));
+        var$37 = h_GoldenMain_mountJson($rt_s(1653), $rt_s(1683));
         var$6 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$6, $rt_s(1650)), $angle), $rt_s(1651)), var$37), $rt_s(1512));
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$6, $rt_s(1684)), $angle), $rt_s(1685)), var$37), $rt_s(1547));
         $pod = jl_StringBuilder_toString(var$6);
         var$6 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1652)), $pod), $rt_s(1512));
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1686)), $pod), $rt_s(1547));
         $id = a_OrkEngine_buildRocket(jl_StringBuilder_toString(var$6));
-        a_OrkEngine_setMotorById($id, $rt_s(1618), $rt_s(1620), 0.029, 0.2, $rt_createDoubleArrayFromData([0.0, 1.0, 2.0]), $rt_createDoubleArrayFromData([0.0, 160.0, 0.0]), $rt_createDoubleArrayFromData([0.35, 0.25, 0.15]), 0.1, 8.0);
+        a_OrkEngine_setMotorById($id, $rt_s(1653), $rt_s(1654), 0.029, 0.2, $rt_createDoubleArrayFromData([0.0, 1.0, 2.0]), $rt_createDoubleArrayFromData([0.0, 160.0, 0.0]), $rt_createDoubleArrayFromData([0.35, 0.25, 0.15]), 0.1, 8.0);
         $nested = iocm_MassCalculator_calculateLaunch((h_GoldenMain_getRocketFromInfo($id)).$getSelectedConfiguration());
         $distance2 = 0.0068000000000000005 + 0.0032 * jl_Math_cos(0.4);
         $expected = $bodyOwn + 2.0 * (3.902272962267604E-5 + 0.35958185759344885 * $distance2);
-        h_GoldenMain_cgNear($rt_s(1653), $expected, $nested.$Ixx);
-        h_GoldenMain_cgNear($rt_s(1654), 0.0, $nested.$cm.$y);
-        h_GoldenMain_cgNear($rt_s(1655), 0.0, $nested.$cm.$z);
+        h_GoldenMain_cgNear($rt_s(1687), $expected, $nested.$Ixx);
+        h_GoldenMain_cgNear($rt_s(1688), 0.0, $nested.$cm.$y);
+        h_GoldenMain_cgNear($rt_s(1689), 0.0, $nested.$cm.$z);
         var$6 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(var$6, $rt_s(1656)), $angle);
+        jl_StringBuilder_append0(jl_StringBuilder_append(var$6, $rt_s(1690)), $angle);
         var$6 = jl_StringBuilder_toString(var$6);
         var$24 = $rt_createDoubleArray(3);
         var$25 = var$24.data;
@@ -45004,48 +45375,48 @@ h_GoldenMain_trueCgRollScenarios = () => {
         h_GoldenMain_line(var$6, var$24);
         var$35 = var$35 + 1 | 0;
     }
-    var$41 = h_GoldenMain_cgCylinder($rt_s(1657), 0.03, $rt_s(13));
-    var$37 = h_GoldenMain_cgCylinder($rt_s(1658), (-0.03), $rt_s(13));
+    var$41 = h_GoldenMain_cgCylinder($rt_s(1691), 0.03, $rt_s(13));
+    var$37 = h_GoldenMain_cgCylinder($rt_s(1692), (-0.03), $rt_s(13));
     var$6 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1659)), var$41), $rt_s(1660)), var$37), $rt_s(1512));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1693)), var$41), $rt_s(1694)), var$37), $rt_s(1547));
     var$6 = jl_StringBuilder_toString(var$6);
     $staged = a_OrkEngine_buildRocket(var$6);
     $stages = (h_GoldenMain_getRocketFromInfo($staged)).$getSelectedConfiguration();
     $all = iocm_MassCalculator_calculateStructure($stages);
-    h_GoldenMain_cgNear($rt_s(1661), 0.0014837479673480876, $all.$Ixx);
+    h_GoldenMain_cgNear($rt_s(1695), 0.0014837479673480876, $all.$Ixx);
     $stages.$setOnlyStage(0);
     $surviving = iocm_MassCalculator_calculateStructure($stages);
-    h_GoldenMain_cgNear($rt_s(1662), $dryRoll, $surviving.$Ixx);
-    h_GoldenMain_cgNear($rt_s(1663), $dryY, $surviving.$cm.$y);
+    h_GoldenMain_cgNear($rt_s(1696), $dryRoll, $surviving.$Ixx);
+    h_GoldenMain_cgNear($rt_s(1697), $dryY, $surviving.$cm.$y);
     var$12 = $rt_createDoubleArray(3);
     var$24 = var$12.data;
     var$24[0] = $all.$Ixx;
     var$24[1] = $surviving.$Ixx;
     var$24[2] = $surviving.$cm.$y;
-    h_GoldenMain_line($rt_s(1664), var$12);
-    $finHandle = a_OrkEngine_buildRocket($rt_s(1665));
+    h_GoldenMain_line($rt_s(1698), var$12);
+    $finHandle = a_OrkEngine_buildRocket($rt_s(1699));
     $finRocket = h_GoldenMain_getRocketFromInfo($finHandle);
     $fin = iocr_RocketComponent_getChild(iocr_RocketComponent_getChild(iocr_RocketComponent_getChild($finRocket, 0), 0), 0);
     $finCM = $fin.$getComponentCG();
     $finRoll = $bodyOwn + $fin.$getRotationalUnitInertia() * $finCM.$weight0 + $bodyMass * $finCM.$weight0 / ($bodyMass + $finCM.$weight0) * ($finCM.$y * $finCM.$y + $finCM.$z * $finCM.$z);
     $finBody = iocm_MassCalculator_calculateStructure($finRocket.$getSelectedConfiguration());
-    h_GoldenMain_cgNear($rt_s(1666), $finRoll, $finBody.$Ixx);
+    h_GoldenMain_cgNear($rt_s(1700), $finRoll, $finBody.$Ixx);
     var$12 = $rt_createDoubleArray(3);
     var$24 = var$12.data;
     var$24[0] = $finBody.$Ixx;
     var$24[1] = $finBody.$cm.$y;
     var$24[2] = $finBody.$cm.$z;
-    h_GoldenMain_line($rt_s(1667), var$12);
+    h_GoldenMain_line($rt_s(1701), var$12);
 },
 h_GoldenMain_cgCylinder = ($id, $offset, $extra) => {
     let var$4, var$5, var$6, var$7;
     var$4 = jl_Math_abs($offset);
     var$5 = !($offset < 0.0) ? 0.0 : 3.141592653589793;
     var$6 = jl_StringBuilder__init_();
-    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$6, $rt_s(1668)), var$4), $rt_s(1669)), var$5);
+    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$6, $rt_s(1702)), var$4), $rt_s(1703)), var$5);
     var$6 = h_GoldenMain_mountJson($id, jl_StringBuilder_toString(var$6));
     var$7 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1670)), $extra), $rt_s(1356)), var$6), $rt_s(1001));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$7, $rt_s(1704)), $extra), $rt_s(1391)), var$6), $rt_s(1002));
     var$6 = jl_StringBuilder_toString(var$7);
     return var$6;
 },
@@ -45055,7 +45426,7 @@ h_GoldenMain_cgNear = ($label, $expected, $actual) => {
         return;
     var$4 = new jl_IllegalStateException;
     var$5 = jl_StringBuilder__init_();
-    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $label), $rt_s(9)), $actual), $rt_s(1303)), $expected);
+    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $label), $rt_s(9)), $actual), $rt_s(1341)), $expected);
     jl_IllegalStateException__init_0(var$4, jl_StringBuilder_toString(var$5));
     $rt_throw(var$4);
 },
@@ -45072,11 +45443,11 @@ h_GoldenMain_zeroTorqueRollControl = () => {
         b: {
             while (var$4 < var$3) {
                 $offset = var$2[var$4];
-                $cylinder = jl_String_replace(h_GoldenMain_cgCylinder($rt_s(1618), $offset, $rt_s(13)), $rt_s(1671), $rt_s(1672));
+                $cylinder = jl_String_replace(h_GoldenMain_cgCylinder($rt_s(1653), $offset, $rt_s(13)), $rt_s(1705), $rt_s(1706));
                 var$8 = jl_StringBuilder__init_();
-                jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1673)), $cylinder), $rt_s(1001));
+                jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1707)), $cylinder), $rt_s(1002));
                 $handle = a_OrkEngine_buildRocket(jl_StringBuilder_toString(var$8));
-                a_OrkEngine_setMotorById($handle, $rt_s(1618), $rt_s(1620), 0.029, 0.2, $rt_createDoubleArrayFromData([0.0, 0.05, 1.9, 2.0]), $rt_createDoubleArrayFromData([0.0, 160.0, 160.0, 0.0]), $rt_createDoubleArrayFromData([0.35, 0.345, 0.155, 0.15]), 0.1, 8.0);
+                a_OrkEngine_setMotorById($handle, $rt_s(1653), $rt_s(1654), 0.029, 0.2, $rt_createDoubleArrayFromData([0.0, 0.05, 1.9, 2.0]), $rt_createDoubleArrayFromData([0.0, 160.0, 160.0, 0.0]), $rt_createDoubleArrayFromData([0.35, 0.345, 0.155, 0.15]), 0.1, 8.0);
                 $rocket = h_GoldenMain_getRocketFromInfo($handle);
                 $conditions = iocs_SimulationConditions__init_();
                 $conditions.$setSimulation(iocd_Simulation__init_($rocket, ($rocket.$getSelectedConfiguration()).$getId()));
@@ -45108,7 +45479,7 @@ h_GoldenMain_zeroTorqueRollControl = () => {
                     while (var$16.$hasNext()) {
                         $rate = (var$16.$next()).$doubleValue();
                         if (isFinite($rate) ? 1 : 0)
-                            h_GoldenMain_cgNear($rt_s(1674), 0.0, $rate);
+                            h_GoldenMain_cgNear($rt_s(1708), 0.0, $rate);
                     }
                     if ($data.$getMaxAltitude() <= 10.0)
                         break b;
@@ -45122,12 +45493,12 @@ h_GoldenMain_zeroTorqueRollControl = () => {
                     else {
                         $i = 0;
                         while ($i < var$19.length) {
-                            h_GoldenMain_cgNear($rt_s(1675), var$5.data[$i], var$19[$i]);
+                            h_GoldenMain_cgNear($rt_s(1709), var$5.data[$i], var$19[$i]);
                             $i = $i + 1 | 0;
                         }
                     }
                     var$8 = jl_StringBuilder__init_();
-                    jl_StringBuilder_append1(jl_StringBuilder_append(var$8, $rt_s(1676)), $offset);
+                    jl_StringBuilder_append0(jl_StringBuilder_append(var$8, $rt_s(1710)), $offset);
                     h_GoldenMain_line(jl_StringBuilder_toString(var$8), $values);
                 } catch ($$e) {
                     $$je = $rt_wrapException($$e);
@@ -45143,7 +45514,7 @@ h_GoldenMain_zeroTorqueRollControl = () => {
             return;
         }
         try {
-            $rt_throw(jl_IllegalStateException__init_($rt_s(1677)));
+            $rt_throw(jl_IllegalStateException__init_($rt_s(1711)));
         } catch ($$e) {
             $$je = $rt_wrapException($$e);
             if ($$je instanceof iocse_SimulationException) {
@@ -45154,7 +45525,7 @@ h_GoldenMain_zeroTorqueRollControl = () => {
             }
         }
     }
-    $rt_throw(jl_IllegalStateException__init_3($rt_s(1678), $e));
+    $rt_throw(jl_IllegalStateException__init_3($rt_s(1712), $e));
 },
 jur_FSet$PossessiveFSet = $rt_classWithoutFields(jur_AbstractSet),
 jur_FSet$PossessiveFSet__init_ = $this => {
@@ -45169,10 +45540,86 @@ jur_FSet$PossessiveFSet_matches = ($this, $stringIndex, $testString, $matchResul
     return $stringIndex;
 },
 jur_FSet$PossessiveFSet_getName = $this => {
-    return $rt_s(1679);
+    return $rt_s(1713);
 },
 jur_FSet$PossessiveFSet_hasConsumed = ($this, $mr) => {
     return 0;
+};
+function ioca_BarrowmanCalculator$InlinePodBaseIndex() {
+    let a = this; jl_Object.call(a);
+    a.$stations = null;
+    a.$byComponent = null;
+    a.$podStages = null;
+    a.$inlinePods = null;
+}
+let ioca_BarrowmanCalculator$InlinePodBaseIndex_EMPTY = null,
+ioca_BarrowmanCalculator$InlinePodBaseIndex_$callClinit = () => {
+    ioca_BarrowmanCalculator$InlinePodBaseIndex_$callClinit = $rt_eraseClinit(ioca_BarrowmanCalculator$InlinePodBaseIndex);
+    ioca_BarrowmanCalculator$InlinePodBaseIndex__clinit_();
+},
+ioca_BarrowmanCalculator$InlinePodBaseIndex__init_0 = $this => {
+    ioca_BarrowmanCalculator$InlinePodBaseIndex_$callClinit();
+    jl_Object__init_($this);
+    $this.$stations = ju_ArrayList__init_();
+    $this.$byComponent = ju_HashMap__init_();
+    $this.$podStages = ju_HashSet__init_();
+    $this.$inlinePods = ju_HashSet__init_();
+},
+ioca_BarrowmanCalculator$InlinePodBaseIndex__init_ = () => {
+    let var_0 = new ioca_BarrowmanCalculator$InlinePodBaseIndex();
+    ioca_BarrowmanCalculator$InlinePodBaseIndex__init_0(var_0);
+    return var_0;
+},
+ioca_BarrowmanCalculator$InlinePodBaseIndex_addLine = ($this, $line, $stage, $inPod) => {
+    let var$4, $child, $component, $hostsPod, $station, var$9, $attachment;
+    var$4 = (iocr_RocketComponent_getChildren($line)).$iterator();
+    while (var$4.$hasNext()) {
+        $child = var$4.$next();
+        if (!($child instanceof iocr_SymmetricComponent))
+            continue;
+        $component = $child;
+        $hostsPod = ioca_BarrowmanCalculator_hostsInlinePod($component);
+        $station = ioca_BarrowmanCalculator$BaseStation__init_0($component, $stage, $inPod, $hostsPod, $this.$stations.$size());
+        $this.$stations.$add($station);
+        $this.$byComponent.$put($component, $station);
+        if ($inPod)
+            $this.$podStages.$add($stage);
+        a: {
+            if ($hostsPod) {
+                var$9 = (iocr_RocketComponent_getChildren($component)).$iterator();
+                while (true) {
+                    if (!var$9.$hasNext())
+                        break a;
+                    $attachment = var$9.$next();
+                    if (ioca_BarrowmanCalculator_isInlinePod($attachment)) {
+                        $this.$inlinePods.$add($attachment);
+                        ioca_BarrowmanCalculator$InlinePodBaseIndex_addLine($this, $attachment, $stage, 1);
+                    }
+                }
+            }
+        }
+    }
+},
+ioca_BarrowmanCalculator$InlinePodBaseIndex_usesGeometricCover = ($this, $station, $configuration) => {
+    let var$3, $pod, var$5;
+    if ($station === null)
+        return 0;
+    if (!$station.$inPod && !$station.$hostsPod) {
+        var$3 = $this.$stations.$iterator();
+        while (var$3.$hasNext()) {
+            $pod = var$3.$next();
+            if ($pod.$inPod && $station.$xAft >= $pod.$xFore - 1.0E-6 && $station.$xAft <= $pod.$xAft + 1.0E-6) {
+                var$5 = $pod.$component0;
+                if ($configuration.$isComponentActive(var$5))
+                    return 1;
+            }
+        }
+        return 0;
+    }
+    return 1;
+},
+ioca_BarrowmanCalculator$InlinePodBaseIndex__clinit_ = () => {
+    ioca_BarrowmanCalculator$InlinePodBaseIndex_EMPTY = ioca_BarrowmanCalculator$InlinePodBaseIndex__init_();
 },
 jur_PosCompositeGroupQuantifierSet = $rt_classWithoutFields(jur_CompositeGroupQuantifierSet),
 jur_PosCompositeGroupQuantifierSet__init_ = ($this, $quant, $innerSet, $next, $type, $setCounter) => {
@@ -45270,7 +45717,7 @@ iocu_GeodeticComputationStrategy_getName = $this => {
     ju_Locale_$callClinit();
     var$3 = jl_String_toLowerCase0(var$2, ju_Locale_ENGLISH);
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$2, var$3), $rt_s(1680));
+    jl_StringBuilder_append(jl_StringBuilder_append(var$2, var$3), $rt_s(1714));
     return var$1.$get1(jl_StringBuilder_toString(var$2));
 },
 iocu_GeodeticComputationStrategy_toString = $this => {
@@ -45347,9 +45794,9 @@ iocu_GeodeticComputationStrategy_$values = () => {
     return var$1;
 },
 iocu_GeodeticComputationStrategy__clinit_ = () => {
-    iocu_GeodeticComputationStrategy_FLAT = iocu_GeodeticComputationStrategy$1__init_($rt_s(1681), 0);
-    iocu_GeodeticComputationStrategy_SPHERICAL = iocu_GeodeticComputationStrategy$2__init_($rt_s(1682), 1);
-    iocu_GeodeticComputationStrategy_WGS84 = iocu_GeodeticComputationStrategy$3__init_0($rt_s(1683), 2);
+    iocu_GeodeticComputationStrategy_FLAT = iocu_GeodeticComputationStrategy$1__init_($rt_s(1715), 0);
+    iocu_GeodeticComputationStrategy_SPHERICAL = iocu_GeodeticComputationStrategy$2__init_($rt_s(1716), 1);
+    iocu_GeodeticComputationStrategy_WGS84 = iocu_GeodeticComputationStrategy$3__init_0($rt_s(1717), 2);
     iocu_GeodeticComputationStrategy_$VALUES = iocu_GeodeticComputationStrategy_$values();
     iocu_GeodeticComputationStrategy_trans = iocs_Application_getTranslator();
 },
@@ -45383,7 +45830,7 @@ iocu_GeodeticComputationStrategy$2_addCoordinate = ($this, $location, $delta) =>
     var$14 = jl_String_valueOf($location);
     var$15 = jl_String_valueOf($delta);
     var$16 = jl_StringBuilder__init_();
-    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$16, $rt_s(1684)), var$14), $rt_s(1685)), var$15), $rt_s(1686)), $newLat), $rt_s(1687)), $newLon);
+    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$16, $rt_s(1718)), var$14), $rt_s(1719)), var$15), $rt_s(1720)), $newLat), $rt_s(1721)), $newLon);
     iocu_BugException__init_(var$13, jl_StringBuilder_toString(var$16));
     $rt_throw(var$13);
 },
@@ -45464,7 +45911,7 @@ function ju_IllegalFormatPrecisionException() {
 let ju_IllegalFormatPrecisionException__init_ = ($this, $precision) => {
     let var$2;
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append2(jl_StringBuilder_append(var$2, $rt_s(1688)), $precision);
+    jl_StringBuilder_append2(jl_StringBuilder_append(var$2, $rt_s(1722)), $precision);
     ju_IllegalFormatException__init_($this, jl_StringBuilder_toString(var$2));
     $this.$precision2 = $precision;
 },
@@ -45972,7 +46419,7 @@ ioca_AerodynamicForces_clone = $this => {
         }
         return var$1;
     }
-    $rt_throw(iocu_BugException__init_0($rt_s(1689)));
+    $rt_throw(iocu_BugException__init_0($rt_s(1723)));
 },
 ioca_AerodynamicForces_equals = ($this, $obj) => {
     let $other, var$3;
@@ -46025,65 +46472,65 @@ ioca_AerodynamicForces_hashCode = $this => {
 },
 ioca_AerodynamicForces_toString = $this => {
     let $text, var$2, var$3, var$4;
-    $text = $rt_s(1690);
+    $text = $rt_s(1724);
     if ($this.$getComponent() !== null) {
         var$2 = jl_String_valueOf($this.$getComponent());
         var$3 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $text), $rt_s(1691)), var$2), 44);
+        jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $text), $rt_s(1725)), var$2), 44);
         $text = jl_StringBuilder_toString(var$3);
     }
     if ($this.$getCP() !== null) {
         var$2 = jl_String_valueOf($this.$getCP());
         var$3 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $text), $rt_s(1692)), var$2), 44);
+        jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, $text), $rt_s(1726)), var$2), 44);
         $text = jl_StringBuilder_toString(var$3);
     }
     if (!(isNaN($this.$getCN()) ? 1 : 0)) {
         var$4 = $this.$getCN();
         var$2 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$2, $text), $rt_s(1693)), var$4), 44);
+        jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$2, $text), $rt_s(1727)), var$4), 44);
         $text = jl_StringBuilder_toString(var$2);
     }
     if (!(isNaN($this.$getCm()) ? 1 : 0)) {
         var$4 = $this.$getCm();
         var$2 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$2, $text), $rt_s(1694)), var$4), 44);
+        jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$2, $text), $rt_s(1728)), var$4), 44);
         $text = jl_StringBuilder_toString(var$2);
     }
     if (!(isNaN($this.$getCside()) ? 1 : 0)) {
         var$4 = $this.$getCside();
         var$2 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$2, $text), $rt_s(1695)), var$4), 44);
+        jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$2, $text), $rt_s(1729)), var$4), 44);
         $text = jl_StringBuilder_toString(var$2);
     }
     if (!(isNaN($this.$getCyaw()) ? 1 : 0)) {
         var$4 = $this.$getCyaw();
         var$2 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$2, $text), $rt_s(1696)), var$4), 44);
+        jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$2, $text), $rt_s(1730)), var$4), 44);
         $text = jl_StringBuilder_toString(var$2);
     }
     if (!(isNaN($this.$getCroll()) ? 1 : 0)) {
         var$4 = $this.$getCroll();
         var$2 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$2, $text), $rt_s(1697)), var$4), 44);
+        jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$2, $text), $rt_s(1731)), var$4), 44);
         $text = jl_StringBuilder_toString(var$2);
     }
     if (!(isNaN($this.$getCDaxial()) ? 1 : 0)) {
         var$4 = $this.$getCDaxial();
         var$2 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$2, $text), $rt_s(1698)), var$4), 44);
+        jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$2, $text), $rt_s(1732)), var$4), 44);
         $text = jl_StringBuilder_toString(var$2);
     }
     if (!(isNaN($this.$getCD()) ? 1 : 0)) {
         var$4 = $this.$getCD();
         var$2 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$2, $text), $rt_s(1699)), var$4), 44);
+        jl_StringBuilder_append1(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$2, $text), $rt_s(1733)), var$4), 44);
         $text = jl_StringBuilder_toString(var$2);
     }
     if (jl_String_charAt($text, jl_String_length($text) - 1 | 0) == 44)
         $text = jl_String_substring($text, 0, jl_String_length($text) - 1 | 0);
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(var$2, $text), 93);
+    jl_StringBuilder_append1(jl_StringBuilder_append(var$2, $text), 93);
     var$2 = jl_StringBuilder_toString(var$2);
     return var$2;
 },
@@ -46194,7 +46641,7 @@ jt_DecimalFormatParser_parse = ($this, $string) => {
     if ($this.$index == jl_String_length($string)) {
         var$2 = new jl_IllegalArgumentException;
         var$3 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1700)), $string);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1734)), $string);
         jl_IllegalArgumentException__init_(var$2, jl_StringBuilder_toString(var$3));
         $rt_throw(var$2);
     }
@@ -46210,7 +46657,7 @@ jt_DecimalFormatParser_parse = ($this, $string) => {
             var$2 = new jl_IllegalArgumentException;
             var$5 = $this.$index;
             var$3 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$3, $rt_s(1701)), var$5), $rt_s(1702)), $string);
+            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$3, $rt_s(1735)), var$5), $rt_s(1736)), $string);
             jl_IllegalArgumentException__init_(var$2, jl_StringBuilder_toString(var$3));
             $rt_throw(var$2);
         }
@@ -46260,7 +46707,7 @@ jt_DecimalFormatParser_parseText = ($this, $suffix, $end) => {
                             var$7 = $this.$index;
                             var$8 = $this.$string0;
                             var$9 = jl_StringBuilder__init_();
-                            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$9, $rt_s(1703)), var$7), $rt_s(1702)), var$8);
+                            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$9, $rt_s(1737)), var$7), $rt_s(1736)), var$8);
                             jl_IllegalArgumentException__init_(var$6, jl_StringBuilder_toString(var$9));
                             $rt_throw(var$6);
                         case 37:
@@ -46280,7 +46727,7 @@ jt_DecimalFormatParser_parseText = ($this, $suffix, $end) => {
                                 var$7 = $this.$index;
                                 var$8 = $this.$string0;
                                 var$9 = jl_StringBuilder__init_();
-                                jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$9, $rt_s(1704)), var$7), $rt_s(1705)), var$8);
+                                jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$9, $rt_s(1738)), var$7), $rt_s(1739)), var$8);
                                 jl_IllegalArgumentException__init_(var$6, jl_StringBuilder_toString(var$9));
                                 $rt_throw(var$6);
                             }
@@ -46330,7 +46777,7 @@ jt_DecimalFormatParser_parseText = ($this, $suffix, $end) => {
             var$7 = $this.$index;
             var$8 = $this.$string0;
             var$9 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$9, $rt_s(1703)), var$7), $rt_s(1702)), var$8);
+            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$9, $rt_s(1737)), var$7), $rt_s(1736)), var$8);
             jl_IllegalArgumentException__init_(var$6, jl_StringBuilder_toString(var$9));
             $rt_throw(var$6);
         }
@@ -46339,7 +46786,7 @@ jt_DecimalFormatParser_parseText = ($this, $suffix, $end) => {
             var$7 = $this.$index;
             var$8 = $this.$string0;
             var$9 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$9, $rt_s(1703)), var$7), $rt_s(1702)), var$8);
+            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$9, $rt_s(1737)), var$7), $rt_s(1736)), var$8);
             jl_IllegalArgumentException__init_(var$6, jl_StringBuilder_toString(var$9));
             $rt_throw(var$6);
         }
@@ -46395,7 +46842,7 @@ jt_DecimalFormatParser_parseIntegerPart = ($this, $apply) => {
                     var$8 = $this.$index;
                     var$9 = $this.$string0;
                     var$10 = jl_StringBuilder__init_();
-                    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$10, $rt_s(1706)), var$8), $rt_s(1702)), var$9);
+                    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$10, $rt_s(1740)), var$8), $rt_s(1736)), var$9);
                     jl_IllegalArgumentException__init_(var$7, jl_StringBuilder_toString(var$10));
                     $rt_throw(var$7);
                 }
@@ -46409,7 +46856,7 @@ jt_DecimalFormatParser_parseIntegerPart = ($this, $apply) => {
         var$8 = $this.$index;
         var$9 = $this.$string0;
         var$10 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$10, $rt_s(1707)), var$8), $rt_s(1702)), var$9);
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$10, $rt_s(1741)), var$8), $rt_s(1736)), var$9);
         jl_IllegalArgumentException__init_(var$7, jl_StringBuilder_toString(var$10));
         $rt_throw(var$7);
     }
@@ -46418,7 +46865,7 @@ jt_DecimalFormatParser_parseIntegerPart = ($this, $apply) => {
         var$8 = $this.$index;
         var$9 = $this.$string0;
         var$10 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$10, $rt_s(1708)), var$8), $rt_s(1702)), var$9);
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$10, $rt_s(1742)), var$8), $rt_s(1736)), var$9);
         jl_IllegalArgumentException__init_(var$7, jl_StringBuilder_toString(var$10));
         $rt_throw(var$7);
     }
@@ -46427,7 +46874,7 @@ jt_DecimalFormatParser_parseIntegerPart = ($this, $apply) => {
         var$8 = $this.$index;
         var$9 = $this.$string0;
         var$10 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$10, $rt_s(1709)), var$8), $rt_s(1702)), var$9);
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$10, $rt_s(1743)), var$8), $rt_s(1736)), var$9);
         jl_IllegalArgumentException__init_(var$7, jl_StringBuilder_toString(var$10));
         $rt_throw(var$7);
     }
@@ -46456,7 +46903,7 @@ jt_DecimalFormatParser_parseFractionalPart = ($this, $apply) => {
                         var$6 = $this.$index;
                         var$7 = $this.$string0;
                         var$8 = jl_StringBuilder__init_();
-                        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$8, $rt_s(1710)), var$6), $rt_s(1702)), var$7);
+                        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$8, $rt_s(1744)), var$6), $rt_s(1736)), var$7);
                         jl_IllegalArgumentException__init_(var$5, jl_StringBuilder_toString(var$8));
                         $rt_throw(var$5);
                     case 46:
@@ -46464,7 +46911,7 @@ jt_DecimalFormatParser_parseFractionalPart = ($this, $apply) => {
                         var$6 = $this.$index;
                         var$7 = $this.$string0;
                         var$8 = jl_StringBuilder__init_();
-                        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$8, $rt_s(1711)), var$6), $rt_s(1702)), var$7);
+                        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$8, $rt_s(1745)), var$6), $rt_s(1736)), var$7);
                         jl_IllegalArgumentException__init_(var$5, jl_StringBuilder_toString(var$8));
                         $rt_throw(var$5);
                     case 48:
@@ -46485,7 +46932,7 @@ jt_DecimalFormatParser_parseFractionalPart = ($this, $apply) => {
         var$6 = $this.$index;
         var$7 = $this.$string0;
         var$8 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$8, $rt_s(1712)), var$6), $rt_s(1702)), var$7);
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$8, $rt_s(1746)), var$6), $rt_s(1736)), var$7);
         jl_IllegalArgumentException__init_(var$5, jl_StringBuilder_toString(var$8));
         $rt_throw(var$5);
     }
@@ -46520,7 +46967,7 @@ jt_DecimalFormatParser_parseExponent = ($this, $apply) => {
         var$4 = $this.$index;
         var$5 = $this.$string0;
         var$6 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$6, $rt_s(1713)), var$4), $rt_s(1702)), var$5);
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$6, $rt_s(1747)), var$4), $rt_s(1736)), var$5);
         jl_IllegalArgumentException__init_(var$3, jl_StringBuilder_toString(var$6));
         $rt_throw(var$3);
     }
@@ -46533,7 +46980,7 @@ jt_DecimalFormatParser_parseExponent = ($this, $apply) => {
     var$4 = $this.$index;
     var$5 = $this.$string0;
     var$6 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$6, $rt_s(1714)), var$4), $rt_s(1702)), var$5);
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$6, $rt_s(1748)), var$4), $rt_s(1736)), var$5);
     jl_IllegalArgumentException__init_(var$3, jl_StringBuilder_toString(var$6));
     $rt_throw(var$3);
 },
@@ -46564,7 +47011,7 @@ iocu_GeodeticComputationStrategy$3_addCoordinate = ($this, $location, $delta) =>
     var$11 = jl_String_valueOf($location);
     var$12 = jl_String_valueOf($delta);
     var$13 = jl_StringBuilder__init_();
-    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$13, $rt_s(1684)), var$11), $rt_s(1685)), var$12), $rt_s(1686)), $newLat), $rt_s(1687)), $newLon);
+    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$13, $rt_s(1718)), var$11), $rt_s(1719)), var$12), $rt_s(1720)), $newLat), $rt_s(1721)), $newLon);
     iocu_BugException__init_(var$10, jl_StringBuilder_toString(var$13));
     $rt_throw(var$10);
 },
@@ -46633,7 +47080,7 @@ jur_Pattern_toString = $this => {
 },
 jur_Pattern_compile0 = ($pattern, $flags) => {
     if ($pattern === null)
-        $rt_throw(jl_NullPointerException__init_($rt_s(1715)));
+        $rt_throw(jl_NullPointerException__init_($rt_s(1749)));
     if ($flags && ($flags | 255) != 255)
         $rt_throw(jl_IllegalArgumentException__init_0($rt_s(13)));
     jur_AbstractSet_$callClinit();
@@ -47424,17 +47871,17 @@ jur_Pattern_matches = ($regex, $input) => {
 },
 jur_Pattern_quote = $s => {
     let $sb, $apos, var$4, $apos_0;
-    $sb = (jl_StringBuilder__init_()).$append1($rt_s(1716));
+    $sb = (jl_StringBuilder__init_()).$append1($rt_s(1750));
     $apos = 0;
     while (true) {
-        var$4 = jl_String_indexOf0($s, $rt_s(1717), $apos);
+        var$4 = jl_String_indexOf0($s, $rt_s(1751), $apos);
         if (var$4 < 0)
             break;
         $apos_0 = var$4 + 2 | 0;
-        ($sb.$append1(jl_String_substring($s, $apos, $apos_0))).$append1($rt_s(1718));
+        ($sb.$append1(jl_String_substring($s, $apos, $apos_0))).$append1($rt_s(1752));
         $apos = $apos_0;
     }
-    return (($sb.$append1(jl_String_substring0($s, $apos))).$append1($rt_s(1717))).$toString();
+    return (($sb.$append1(jl_String_substring0($s, $apos))).$append1($rt_s(1751))).$toString();
 },
 jur_Pattern_namedGroups = $this => {
     return $this.$namedGroups0;
@@ -47517,7 +47964,7 @@ a_JsonLite_parse = $json => {
     var$4 = new jl_IllegalArgumentException;
     var$5 = $p.$pos;
     var$6 = jl_StringBuilder__init_();
-    jl_StringBuilder_append2(jl_StringBuilder_append(var$6, $rt_s(1719)), var$5);
+    jl_StringBuilder_append2(jl_StringBuilder_append(var$6, $rt_s(1753)), var$5);
     jl_IllegalArgumentException__init_(var$4, jl_StringBuilder_toString(var$6));
     $rt_throw(var$4);
 },
@@ -47526,7 +47973,7 @@ a_JsonLite_parseObject = $json => {
     $v = a_JsonLite_parse($json);
     if ($rt_isInstance($v, ju_Map))
         return $v;
-    $rt_throw(jl_IllegalArgumentException__init_0($rt_s(1720)));
+    $rt_throw(jl_IllegalArgumentException__init_0($rt_s(1754)));
 },
 a_JsonLite_value = $this => {
     let $c;
@@ -47575,7 +48022,7 @@ a_JsonLite_object = $this => {
         if ($c == 125)
             break;
         if ($c != 44)
-            $rt_throw(a_JsonLite_err($this, $rt_s(1721)));
+            $rt_throw(a_JsonLite_err($this, $rt_s(1755)));
     }
     return $map;
 },
@@ -47596,7 +48043,7 @@ a_JsonLite_array = $this => {
         if ($c == 93)
             break;
         if ($c != 44)
-            $rt_throw(a_JsonLite_err($this, $rt_s(1722)));
+            $rt_throw(a_JsonLite_err($this, $rt_s(1756)));
     }
     return $list;
 },
@@ -47642,7 +48089,7 @@ a_JsonLite_string = $this => {
                         $this.$pos = $this.$pos + 4 | 0;
                         break a;
                     default:
-                        $rt_throw(a_JsonLite_err($this, $rt_s(1723)));
+                        $rt_throw(a_JsonLite_err($this, $rt_s(1757)));
                 }
                 $sb.$append0(34);
             }
@@ -47652,11 +48099,11 @@ a_JsonLite_string = $this => {
 a_JsonLite_number = $this => {
     let $start;
     $start = $this.$pos;
-    while ($this.$pos < jl_String_length($this.$src) && jl_String_indexOf1($rt_s(1724), jl_String_charAt($this.$src, $this.$pos)) >= 0) {
+    while ($this.$pos < jl_String_length($this.$src) && jl_String_indexOf1($rt_s(1758), jl_String_charAt($this.$src, $this.$pos)) >= 0) {
         $this.$pos = $this.$pos + 1 | 0;
     }
     if ($start == $this.$pos)
-        $rt_throw(a_JsonLite_err($this, $rt_s(1725)));
+        $rt_throw(a_JsonLite_err($this, $rt_s(1759)));
     return jl_Double_valueOf0(jl_String_substring($this.$src, $start, $this.$pos));
 },
 a_JsonLite_ws = $this => {
@@ -47666,13 +48113,13 @@ a_JsonLite_ws = $this => {
 },
 a_JsonLite_peek = $this => {
     if ($this.$pos >= jl_String_length($this.$src))
-        $rt_throw(a_JsonLite_err($this, $rt_s(1726)));
+        $rt_throw(a_JsonLite_err($this, $rt_s(1760)));
     return jl_String_charAt($this.$src, $this.$pos);
 },
 a_JsonLite_next = $this => {
     let var$1, var$2;
     if ($this.$pos >= jl_String_length($this.$src))
-        $rt_throw(a_JsonLite_err($this, $rt_s(1727)));
+        $rt_throw(a_JsonLite_err($this, $rt_s(1761)));
     var$1 = $this.$src;
     var$2 = $this.$pos;
     $this.$pos = var$2 + 1 | 0;
@@ -47683,7 +48130,7 @@ a_JsonLite_consume = ($this, $c) => {
     if (a_JsonLite_next($this) == $c)
         return;
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append0(jl_StringBuilder_append0(var$2, 39), $c), 39);
+    jl_StringBuilder_append1(jl_StringBuilder_append1(jl_StringBuilder_append1(var$2, 39), $c), 39);
     $rt_throw(a_JsonLite_err($this, jl_StringBuilder_toString(var$2)));
 },
 a_JsonLite_expect = ($this, $word) => {
@@ -47696,7 +48143,7 @@ a_JsonLite_err = ($this, $expected) => {
     var$2 = new jl_IllegalArgumentException;
     var$3 = $this.$pos;
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(1728)), $expected), $rt_s(1729)), var$3);
+    jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(1762)), $expected), $rt_s(1763)), var$3);
     jl_IllegalArgumentException__init_(var$2, jl_StringBuilder_toString(var$4));
     return var$2;
 },
@@ -47742,7 +48189,7 @@ a_JsonLite_obj = ($m, $key) => {
 };
 function iocr_InsideColorComponentHandler() {
     let a = this; jl_Object.call(a);
-    a.$component1 = null;
+    a.$component2 = null;
     a.$insideAppearance = null;
     a.$separateInsideOutside = 0;
     a.$edgesSameAsInside = 0;
@@ -47752,7 +48199,7 @@ let iocr_InsideColorComponentHandler__init_0 = ($this, $component) => {
     $this.$insideAppearance = null;
     $this.$separateInsideOutside = 0;
     $this.$edgesSameAsInside = 0;
-    $this.$component1 = $component;
+    $this.$component2 = $component;
 },
 iocr_InsideColorComponentHandler__init_ = var_0 => {
     let var_1 = new iocr_InsideColorComponentHandler();
@@ -47882,7 +48329,7 @@ iocs_FlightDataType_getType = ($s, $symbol, $u) => {
                 var$6 = iocs_FlightDataType_log;
                 var$7 = $type.$getName();
                 var$8 = jl_StringBuilder__init_();
-                jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1730)), var$7), $rt_s(1731)), $s), $rt_s(1732));
+                jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$8, $rt_s(1764)), var$7), $rt_s(1765)), $s), $rt_s(1766));
                 var$6.$info(jl_StringBuilder_toString(var$8));
             } else {
                 $oldPriority = $type.$priority0;
@@ -47892,7 +48339,7 @@ iocs_FlightDataType_getType = ($s, $symbol, $u) => {
                 var$8 = ($type.$getUnitGroup()).$toString();
                 var$9 = $u.$toString();
                 var$10 = jl_StringBuilder__init_();
-                jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$10, $rt_s(1733)), var$7), $rt_s(1734)), var$8), $rt_s(123)), var$9), $rt_s(1732));
+                jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$10, $rt_s(1767)), var$7), $rt_s(1768)), var$8), $rt_s(123)), var$9), $rt_s(1766));
                 var$7 = jl_StringBuilder_toString(var$10);
                 var$6.$info(var$7);
             }
@@ -47900,7 +48347,7 @@ iocs_FlightDataType_getType = ($s, $symbol, $u) => {
         if ($u === null) {
             iocu_UnitGroup_$callClinit();
             $u = iocu_UnitGroup_UNITS_NONE;
-            iocs_FlightDataType_log.$error2($rt_s(1735));
+            iocs_FlightDataType_log.$error2($rt_s(1769));
         }
         var$6 = iocs_FlightDataType_newType0($s, $symbol, $u, $oldPriority);
         return var$6;
@@ -47939,9 +48386,9 @@ iocs_FlightDataType__init_ = ($this, $typeName, $symbol, $units, $group, $priori
     iocs_FlightDataType_$callClinit();
     jl_Object__init_($this);
     if ($typeName === null)
-        $rt_throw(jl_IllegalArgumentException__init_0($rt_s(1736)));
+        $rt_throw(jl_IllegalArgumentException__init_0($rt_s(1770)));
     if ($units === null)
-        $rt_throw(jl_IllegalArgumentException__init_0($rt_s(1737)));
+        $rt_throw(jl_IllegalArgumentException__init_0($rt_s(1771)));
     $this.$name2 = $typeName;
     $this.$symbol = $symbol;
     $this.$units0 = $units;
@@ -47994,167 +48441,167 @@ iocs_FlightDataType__clinit_ = () => {
     iocs_FlightDataType_trans = iocs_Application_getTranslator();
     iocs_FlightDataType_log = os_LoggerFactory_getLogger($rt_cls(iocs_FlightDataType));
     iocs_FlightDataType_EXISTING_TYPES = ju_HashMap__init_();
-    var$1 = iocs_FlightDataType_trans.$get1($rt_s(1738));
+    var$1 = iocs_FlightDataType_trans.$get1($rt_s(1772));
     iocu_UnitGroup_$callClinit();
     var$2 = iocu_UnitGroup_UNITS_LONG_TIME;
     iocs_FlightDataTypeGroup_$callClinit();
-    iocs_FlightDataType_TYPE_TIME = iocs_FlightDataType_newType(var$1, $rt_s(1739), var$2, iocs_FlightDataTypeGroup_TIME, 0);
-    iocs_FlightDataType_TYPE_ALTITUDE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1740)), $rt_s(1741), iocu_UnitGroup_UNITS_DISTANCE, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 0);
-    iocs_FlightDataType_TYPE_ALTITUDE_ABOVE_SEA = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1742)), $rt_s(1743), iocu_UnitGroup_UNITS_DISTANCE, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 1);
-    iocs_FlightDataType_TYPE_VELOCITY_Z = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1744)), $rt_s(1745), iocu_UnitGroup_UNITS_VELOCITY, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 2);
-    iocs_FlightDataType_TYPE_VELOCITY_TOTAL = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1746)), $rt_s(1747), iocu_UnitGroup_UNITS_VELOCITY, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 3);
-    iocs_FlightDataType_TYPE_ACCELERATION_Z = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1748)), $rt_s(1749), iocu_UnitGroup_UNITS_ACCELERATION, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 4);
+    iocs_FlightDataType_TYPE_TIME = iocs_FlightDataType_newType(var$1, $rt_s(1773), var$2, iocs_FlightDataTypeGroup_TIME, 0);
+    iocs_FlightDataType_TYPE_ALTITUDE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1774)), $rt_s(1775), iocu_UnitGroup_UNITS_DISTANCE, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 0);
+    iocs_FlightDataType_TYPE_ALTITUDE_ABOVE_SEA = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1776)), $rt_s(1777), iocu_UnitGroup_UNITS_DISTANCE, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 1);
+    iocs_FlightDataType_TYPE_VELOCITY_Z = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1778)), $rt_s(1779), iocu_UnitGroup_UNITS_VELOCITY, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 2);
+    iocs_FlightDataType_TYPE_VELOCITY_TOTAL = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1780)), $rt_s(1781), iocu_UnitGroup_UNITS_VELOCITY, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 3);
+    iocs_FlightDataType_TYPE_ACCELERATION_Z = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1782)), $rt_s(1783), iocu_UnitGroup_UNITS_ACCELERATION, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 4);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1750));
+    var$2 = var$2.$get1($rt_s(1784));
     var$1 = iocu_UnitGroup_UNITS_ACCELERATION;
     var$3 = iocs_FlightDataTypeGroup_POSITION_AND_MOTION;
-    iocs_FlightDataType_TYPE_ACCELERATION_TOTAL = iocs_FlightDataType_newType(var$2, $rt_s(1751), var$1, var$3, 5);
-    iocs_FlightDataType_TYPE_POSITION_X = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1752)), $rt_s(1294), iocu_UnitGroup_UNITS_DISTANCE, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 10);
-    iocs_FlightDataType_TYPE_POSITION_Y = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1753)), $rt_s(1295), iocu_UnitGroup_UNITS_DISTANCE, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 11);
-    iocs_FlightDataType_TYPE_POSITION_XY = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1754)), $rt_s(1755), iocu_UnitGroup_UNITS_DISTANCE, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 12);
-    var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1756));
-    var$1 = iocu_UnitGroup_UNITS_ANGLE;
-    var$3 = iocs_FlightDataTypeGroup_POSITION_AND_MOTION;
-    iocs_FlightDataType_TYPE_POSITION_DIRECTION = iocs_FlightDataType_newType(var$2, $rt_s(1757), var$1, var$3, 13);
-    iocs_FlightDataType_TYPE_VELOCITY_XY = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1758)), $rt_s(1759), iocu_UnitGroup_UNITS_VELOCITY, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 14);
-    iocs_FlightDataType_TYPE_ACCELERATION_XY = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1760)), $rt_s(1761), iocu_UnitGroup_UNITS_ACCELERATION, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 15);
-    iocs_FlightDataType_TYPE_LATITUDE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1762)), $rt_s(1296), iocu_UnitGroup_UNITS_LATITUDE, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 16);
-    iocs_FlightDataType_TYPE_LONGITUDE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1763)), $rt_s(1297), iocu_UnitGroup_UNITS_LONGITUDE, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 17);
-    iocs_FlightDataType_TYPE_AOA = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1764)), $rt_s(1765), iocu_UnitGroup_UNITS_ANGLE, iocs_FlightDataTypeGroup_ORIENTATION, 0);
-    iocs_FlightDataType_TYPE_ROLL_RATE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1766)), $rt_s(1767), iocu_UnitGroup_UNITS_ROLL, iocs_FlightDataTypeGroup_ORIENTATION, 1);
-    iocs_FlightDataType_TYPE_PITCH_RATE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1768)), $rt_s(1769), iocu_UnitGroup_UNITS_ROLL, iocs_FlightDataTypeGroup_ORIENTATION, 2);
-    iocs_FlightDataType_TYPE_YAW_RATE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1770)), $rt_s(1771), iocu_UnitGroup_UNITS_ROLL, iocs_FlightDataTypeGroup_ORIENTATION, 3);
-    var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1772));
-    var$1 = iocu_UnitGroup_UNITS_ANGLE;
-    var$3 = iocs_FlightDataTypeGroup_ORIENTATION;
-    iocs_FlightDataType_TYPE_ORIENTATION_THETA = iocs_FlightDataType_newType(var$2, $rt_s(1773), var$1, var$3, 4);
-    iocs_FlightDataType_TYPE_ORIENTATION_PHI = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1774)), $rt_s(1775), iocu_UnitGroup_UNITS_ANGLE, iocs_FlightDataTypeGroup_ORIENTATION, 5);
-    iocs_FlightDataType_TYPE_MASS = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1776)), $rt_s(1618), iocu_UnitGroup_UNITS_MASS, iocs_FlightDataTypeGroup_MASS_AND_INERTIA, 0);
-    iocs_FlightDataType_TYPE_MOTOR_MASS = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1777)), $rt_s(1778), iocu_UnitGroup_UNITS_MASS, iocs_FlightDataTypeGroup_MASS_AND_INERTIA, 1);
-    var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1779));
-    var$1 = iocu_UnitGroup_UNITS_INERTIA;
-    var$3 = iocs_FlightDataTypeGroup_MASS_AND_INERTIA;
-    iocs_FlightDataType_TYPE_LONGITUDINAL_INERTIA = iocs_FlightDataType_newType(var$2, $rt_s(1780), var$1, var$3, 2);
-    var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1781));
-    var$1 = iocu_UnitGroup_UNITS_INERTIA;
-    var$3 = iocs_FlightDataTypeGroup_MASS_AND_INERTIA;
-    iocs_FlightDataType_TYPE_ROTATIONAL_INERTIA = iocs_FlightDataType_newType(var$2, $rt_s(1782), var$1, var$3, 3);
-    iocs_FlightDataType_TYPE_GRAVITY = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1783)), $rt_s(1784), iocu_UnitGroup_UNITS_ACCELERATION, iocs_FlightDataTypeGroup_MASS_AND_INERTIA, 4);
-    iocs_FlightDataType_TYPE_CP_LOCATION = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1785)), $rt_s(1786), iocu_UnitGroup_UNITS_LENGTH, iocs_FlightDataTypeGroup_STABILITY, 0);
-    iocs_FlightDataType_TYPE_CG_LOCATION = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1787)), $rt_s(1788), iocu_UnitGroup_UNITS_LENGTH, iocs_FlightDataTypeGroup_STABILITY, 1);
-    iocs_FlightDataType_TYPE_STABILITY = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1789)), $rt_s(174), iocu_UnitGroup_UNITS_COEFFICIENT, iocs_FlightDataTypeGroup_STABILITY, 2);
+    iocs_FlightDataType_TYPE_ACCELERATION_TOTAL = iocs_FlightDataType_newType(var$2, $rt_s(1785), var$1, var$3, 5);
+    iocs_FlightDataType_TYPE_POSITION_X = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1786)), $rt_s(1332), iocu_UnitGroup_UNITS_DISTANCE, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 10);
+    iocs_FlightDataType_TYPE_POSITION_Y = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1787)), $rt_s(1333), iocu_UnitGroup_UNITS_DISTANCE, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 11);
+    iocs_FlightDataType_TYPE_POSITION_XY = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1788)), $rt_s(1789), iocu_UnitGroup_UNITS_DISTANCE, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 12);
     var$2 = iocs_FlightDataType_trans;
     var$2 = var$2.$get1($rt_s(1790));
+    var$1 = iocu_UnitGroup_UNITS_ANGLE;
+    var$3 = iocs_FlightDataTypeGroup_POSITION_AND_MOTION;
+    iocs_FlightDataType_TYPE_POSITION_DIRECTION = iocs_FlightDataType_newType(var$2, $rt_s(1791), var$1, var$3, 13);
+    iocs_FlightDataType_TYPE_VELOCITY_XY = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1792)), $rt_s(1793), iocu_UnitGroup_UNITS_VELOCITY, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 14);
+    iocs_FlightDataType_TYPE_ACCELERATION_XY = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1794)), $rt_s(1795), iocu_UnitGroup_UNITS_ACCELERATION, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 15);
+    iocs_FlightDataType_TYPE_LATITUDE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1796)), $rt_s(1334), iocu_UnitGroup_UNITS_LATITUDE, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 16);
+    iocs_FlightDataType_TYPE_LONGITUDE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1797)), $rt_s(1335), iocu_UnitGroup_UNITS_LONGITUDE, iocs_FlightDataTypeGroup_POSITION_AND_MOTION, 17);
+    iocs_FlightDataType_TYPE_AOA = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1798)), $rt_s(1799), iocu_UnitGroup_UNITS_ANGLE, iocs_FlightDataTypeGroup_ORIENTATION, 0);
+    iocs_FlightDataType_TYPE_ROLL_RATE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1800)), $rt_s(1801), iocu_UnitGroup_UNITS_ROLL, iocs_FlightDataTypeGroup_ORIENTATION, 1);
+    iocs_FlightDataType_TYPE_PITCH_RATE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1802)), $rt_s(1803), iocu_UnitGroup_UNITS_ROLL, iocs_FlightDataTypeGroup_ORIENTATION, 2);
+    iocs_FlightDataType_TYPE_YAW_RATE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1804)), $rt_s(1805), iocu_UnitGroup_UNITS_ROLL, iocs_FlightDataTypeGroup_ORIENTATION, 3);
+    var$2 = iocs_FlightDataType_trans;
+    var$2 = var$2.$get1($rt_s(1806));
+    var$1 = iocu_UnitGroup_UNITS_ANGLE;
+    var$3 = iocs_FlightDataTypeGroup_ORIENTATION;
+    iocs_FlightDataType_TYPE_ORIENTATION_THETA = iocs_FlightDataType_newType(var$2, $rt_s(1807), var$1, var$3, 4);
+    iocs_FlightDataType_TYPE_ORIENTATION_PHI = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1808)), $rt_s(1809), iocu_UnitGroup_UNITS_ANGLE, iocs_FlightDataTypeGroup_ORIENTATION, 5);
+    iocs_FlightDataType_TYPE_MASS = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1810)), $rt_s(1653), iocu_UnitGroup_UNITS_MASS, iocs_FlightDataTypeGroup_MASS_AND_INERTIA, 0);
+    iocs_FlightDataType_TYPE_MOTOR_MASS = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1811)), $rt_s(1812), iocu_UnitGroup_UNITS_MASS, iocs_FlightDataTypeGroup_MASS_AND_INERTIA, 1);
+    var$2 = iocs_FlightDataType_trans;
+    var$2 = var$2.$get1($rt_s(1813));
+    var$1 = iocu_UnitGroup_UNITS_INERTIA;
+    var$3 = iocs_FlightDataTypeGroup_MASS_AND_INERTIA;
+    iocs_FlightDataType_TYPE_LONGITUDINAL_INERTIA = iocs_FlightDataType_newType(var$2, $rt_s(1814), var$1, var$3, 2);
+    var$2 = iocs_FlightDataType_trans;
+    var$2 = var$2.$get1($rt_s(1815));
+    var$1 = iocu_UnitGroup_UNITS_INERTIA;
+    var$3 = iocs_FlightDataTypeGroup_MASS_AND_INERTIA;
+    iocs_FlightDataType_TYPE_ROTATIONAL_INERTIA = iocs_FlightDataType_newType(var$2, $rt_s(1816), var$1, var$3, 3);
+    iocs_FlightDataType_TYPE_GRAVITY = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1817)), $rt_s(1818), iocu_UnitGroup_UNITS_ACCELERATION, iocs_FlightDataTypeGroup_MASS_AND_INERTIA, 4);
+    iocs_FlightDataType_TYPE_CP_LOCATION = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1819)), $rt_s(1820), iocu_UnitGroup_UNITS_LENGTH, iocs_FlightDataTypeGroup_STABILITY, 0);
+    iocs_FlightDataType_TYPE_CG_LOCATION = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1821)), $rt_s(1822), iocu_UnitGroup_UNITS_LENGTH, iocs_FlightDataTypeGroup_STABILITY, 1);
+    iocs_FlightDataType_TYPE_STABILITY = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1823)), $rt_s(174), iocu_UnitGroup_UNITS_COEFFICIENT, iocs_FlightDataTypeGroup_STABILITY, 2);
+    var$2 = iocs_FlightDataType_trans;
+    var$2 = var$2.$get1($rt_s(1824));
     var$1 = iocu_UnitGroup_UNITS_ROLL;
     var$3 = iocs_FlightDataTypeGroup_STABILITY;
-    iocs_FlightDataType_TYPE_NATURAL_FREQUENCY = iocs_FlightDataType_newType(var$2, $rt_s(1791), var$1, var$3, 4);
+    iocs_FlightDataType_TYPE_NATURAL_FREQUENCY = iocs_FlightDataType_newType(var$2, $rt_s(1825), var$1, var$3, 4);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1792));
+    var$2 = var$2.$get1($rt_s(1826));
     var$1 = iocu_UnitGroup_UNITS_COEFFICIENT;
     var$3 = iocs_FlightDataTypeGroup_STABILITY;
-    iocs_FlightDataType_TYPE_NORMAL_FORCE_SLOPE = iocs_FlightDataType_newType(var$2, $rt_s(1793), var$1, var$3, 5);
+    iocs_FlightDataType_TYPE_NORMAL_FORCE_SLOPE = iocs_FlightDataType_newType(var$2, $rt_s(1827), var$1, var$3, 5);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1794));
+    var$2 = var$2.$get1($rt_s(1828));
     var$1 = iocu_UnitGroup_UNITS_NONE;
     var$3 = iocs_FlightDataTypeGroup_STABILITY;
-    iocs_FlightDataType_TYPE_CORRECTIVE_MOMENT_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1795), var$1, var$3, 6);
-    iocs_FlightDataType_TYPE_MACH_NUMBER = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1796)), $rt_s(1797), iocu_UnitGroup_UNITS_COEFFICIENT, iocs_FlightDataTypeGroup_CHARACTERISTIC_NUMBERS, 0);
-    iocs_FlightDataType_TYPE_REYNOLDS_NUMBER = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1798)), $rt_s(1799), iocu_UnitGroup_UNITS_COEFFICIENT, iocs_FlightDataTypeGroup_CHARACTERISTIC_NUMBERS, 1);
-    iocs_FlightDataType_TYPE_THRUST_FORCE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1800)), $rt_s(1801), iocu_UnitGroup_UNITS_FORCE, iocs_FlightDataTypeGroup_THRUST_AND_DRAG, 0);
+    iocs_FlightDataType_TYPE_CORRECTIVE_MOMENT_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1829), var$1, var$3, 6);
+    iocs_FlightDataType_TYPE_MACH_NUMBER = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1830)), $rt_s(1831), iocu_UnitGroup_UNITS_COEFFICIENT, iocs_FlightDataTypeGroup_CHARACTERISTIC_NUMBERS, 0);
+    iocs_FlightDataType_TYPE_REYNOLDS_NUMBER = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1832)), $rt_s(1833), iocu_UnitGroup_UNITS_COEFFICIENT, iocs_FlightDataTypeGroup_CHARACTERISTIC_NUMBERS, 1);
+    iocs_FlightDataType_TYPE_THRUST_FORCE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1834)), $rt_s(1835), iocu_UnitGroup_UNITS_FORCE, iocs_FlightDataTypeGroup_THRUST_AND_DRAG, 0);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1802));
+    var$2 = var$2.$get1($rt_s(1836));
     var$1 = iocu_UnitGroup_UNITS_COEFFICIENT;
     var$3 = iocs_FlightDataTypeGroup_THRUST_AND_DRAG;
-    iocs_FlightDataType_TYPE_THRUST_WEIGHT_RATIO = iocs_FlightDataType_newType(var$2, $rt_s(1803), var$1, var$3, 1);
-    iocs_FlightDataType_TYPE_DRAG_FORCE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1804)), $rt_s(1805), iocu_UnitGroup_UNITS_FORCE, iocs_FlightDataTypeGroup_THRUST_AND_DRAG, 2);
-    iocs_FlightDataType_TYPE_DRAG_COEFF = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1806)), $rt_s(1236), iocu_UnitGroup_UNITS_COEFFICIENT, iocs_FlightDataTypeGroup_THRUST_AND_DRAG, 3);
+    iocs_FlightDataType_TYPE_THRUST_WEIGHT_RATIO = iocs_FlightDataType_newType(var$2, $rt_s(1837), var$1, var$3, 1);
+    iocs_FlightDataType_TYPE_DRAG_FORCE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1838)), $rt_s(1839), iocu_UnitGroup_UNITS_FORCE, iocs_FlightDataTypeGroup_THRUST_AND_DRAG, 2);
+    iocs_FlightDataType_TYPE_DRAG_COEFF = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1840)), $rt_s(1274), iocu_UnitGroup_UNITS_COEFFICIENT, iocs_FlightDataTypeGroup_THRUST_AND_DRAG, 3);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1807));
+    var$2 = var$2.$get1($rt_s(1841));
     var$1 = iocu_UnitGroup_UNITS_COEFFICIENT;
     var$3 = iocs_FlightDataTypeGroup_THRUST_AND_DRAG;
-    iocs_FlightDataType_TYPE_FRICTION_DRAG_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1237), var$1, var$3, 4);
+    iocs_FlightDataType_TYPE_FRICTION_DRAG_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1275), var$1, var$3, 4);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1808));
+    var$2 = var$2.$get1($rt_s(1842));
     var$1 = iocu_UnitGroup_UNITS_COEFFICIENT;
     var$3 = iocs_FlightDataTypeGroup_THRUST_AND_DRAG;
-    iocs_FlightDataType_TYPE_PRESSURE_DRAG_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1238), var$1, var$3, 5);
-    iocs_FlightDataType_TYPE_BASE_DRAG_COEFF = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1809)), $rt_s(1239), iocu_UnitGroup_UNITS_COEFFICIENT, iocs_FlightDataTypeGroup_THRUST_AND_DRAG, 6);
+    iocs_FlightDataType_TYPE_PRESSURE_DRAG_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1276), var$1, var$3, 5);
+    iocs_FlightDataType_TYPE_BASE_DRAG_COEFF = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1843)), $rt_s(1277), iocu_UnitGroup_UNITS_COEFFICIENT, iocs_FlightDataTypeGroup_THRUST_AND_DRAG, 6);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1810));
+    var$2 = var$2.$get1($rt_s(1844));
     var$1 = iocu_UnitGroup_UNITS_COEFFICIENT;
     var$3 = iocs_FlightDataTypeGroup_THRUST_AND_DRAG;
-    iocs_FlightDataType_TYPE_AXIAL_DRAG_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1811), var$1, var$3, 7);
+    iocs_FlightDataType_TYPE_AXIAL_DRAG_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1845), var$1, var$3, 7);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1812));
+    var$2 = var$2.$get1($rt_s(1846));
     var$1 = iocu_UnitGroup_UNITS_COEFFICIENT;
     var$3 = iocs_FlightDataTypeGroup_COEFFICIENTS;
     iocs_FlightDataType_TYPE_NORMAL_FORCE_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(299), var$1, var$3, 0);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1813));
+    var$2 = var$2.$get1($rt_s(1847));
     var$1 = iocu_UnitGroup_UNITS_COEFFICIENT;
     var$3 = iocs_FlightDataTypeGroup_COEFFICIENTS;
-    iocs_FlightDataType_TYPE_PITCH_MOMENT_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1814), var$1, var$3, 1);
+    iocs_FlightDataType_TYPE_PITCH_MOMENT_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1848), var$1, var$3, 1);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1815));
+    var$2 = var$2.$get1($rt_s(1849));
     var$1 = iocu_UnitGroup_UNITS_COEFFICIENT;
     var$3 = iocs_FlightDataTypeGroup_COEFFICIENTS;
-    iocs_FlightDataType_TYPE_YAW_MOMENT_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1816), var$1, var$3, 2);
+    iocs_FlightDataType_TYPE_YAW_MOMENT_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1850), var$1, var$3, 2);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1817));
+    var$2 = var$2.$get1($rt_s(1851));
     var$1 = iocu_UnitGroup_UNITS_COEFFICIENT;
     var$3 = iocs_FlightDataTypeGroup_COEFFICIENTS;
-    iocs_FlightDataType_TYPE_SIDE_FORCE_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1818), var$1, var$3, 3);
+    iocs_FlightDataType_TYPE_SIDE_FORCE_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1852), var$1, var$3, 3);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1819));
+    var$2 = var$2.$get1($rt_s(1853));
     var$1 = iocu_UnitGroup_UNITS_COEFFICIENT;
     var$3 = iocs_FlightDataTypeGroup_COEFFICIENTS;
-    iocs_FlightDataType_TYPE_ROLL_MOMENT_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1820), var$1, var$3, 4);
+    iocs_FlightDataType_TYPE_ROLL_MOMENT_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1854), var$1, var$3, 4);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1821));
+    var$2 = var$2.$get1($rt_s(1855));
     var$1 = iocu_UnitGroup_UNITS_COEFFICIENT;
     var$3 = iocs_FlightDataTypeGroup_COEFFICIENTS;
-    iocs_FlightDataType_TYPE_ROLL_FORCING_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1822), var$1, var$3, 5);
+    iocs_FlightDataType_TYPE_ROLL_FORCING_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1856), var$1, var$3, 5);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1823));
+    var$2 = var$2.$get1($rt_s(1857));
     var$1 = iocu_UnitGroup_UNITS_COEFFICIENT;
     var$3 = iocs_FlightDataTypeGroup_COEFFICIENTS;
-    iocs_FlightDataType_TYPE_ROLL_DAMPING_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1824), var$1, var$3, 6);
+    iocs_FlightDataType_TYPE_ROLL_DAMPING_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1858), var$1, var$3, 6);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1825));
+    var$2 = var$2.$get1($rt_s(1859));
     var$1 = iocu_UnitGroup_UNITS_COEFFICIENT;
     var$3 = iocs_FlightDataTypeGroup_COEFFICIENTS;
-    iocs_FlightDataType_TYPE_PITCH_DAMPING_MOMENT_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1826), var$1, var$3, 7);
+    iocs_FlightDataType_TYPE_PITCH_DAMPING_MOMENT_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1860), var$1, var$3, 7);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1827));
+    var$2 = var$2.$get1($rt_s(1861));
     var$1 = iocu_UnitGroup_UNITS_COEFFICIENT;
     var$3 = iocs_FlightDataTypeGroup_COEFFICIENTS;
-    iocs_FlightDataType_TYPE_YAW_DAMPING_MOMENT_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1828), var$1, var$3, 8);
+    iocs_FlightDataType_TYPE_YAW_DAMPING_MOMENT_COEFF = iocs_FlightDataType_newType(var$2, $rt_s(1862), var$1, var$3, 8);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1829));
+    var$2 = var$2.$get1($rt_s(1863));
     var$1 = iocu_UnitGroup_UNITS_ACCELERATION;
-    iocs_FlightDataType_TYPE_CORIOLIS_ACCELERATION = iocs_FlightDataType_newType0(var$2, $rt_s(1830), var$1, 99);
+    iocs_FlightDataType_TYPE_CORIOLIS_ACCELERATION = iocs_FlightDataType_newType0(var$2, $rt_s(1864), var$1, 99);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1831));
+    var$2 = var$2.$get1($rt_s(1865));
     var$1 = iocu_UnitGroup_UNITS_LENGTH;
     var$3 = iocs_FlightDataTypeGroup_REFERENCE_VALUES;
-    iocs_FlightDataType_TYPE_REFERENCE_LENGTH = iocs_FlightDataType_newType(var$2, $rt_s(1832), var$1, var$3, 0);
-    iocs_FlightDataType_TYPE_REFERENCE_AREA = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1833)), $rt_s(1240), iocu_UnitGroup_UNITS_AREA, iocs_FlightDataTypeGroup_REFERENCE_VALUES, 1);
-    iocs_FlightDataType_TYPE_WIND_VELOCITY = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1834)), $rt_s(1835), iocu_UnitGroup_UNITS_VELOCITY, iocs_FlightDataTypeGroup_ATMOSPHERIC_CONDITIONS, 0);
-    iocs_FlightDataType_TYPE_WIND_DIRECTION = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1836)), $rt_s(1837), iocu_UnitGroup_UNITS_ANGLE, iocs_FlightDataTypeGroup_ATMOSPHERIC_CONDITIONS, 1);
-    iocs_FlightDataType_TYPE_AIR_TEMPERATURE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1838)), $rt_s(1839), iocu_UnitGroup_UNITS_TEMPERATURE, iocs_FlightDataTypeGroup_ATMOSPHERIC_CONDITIONS, 2);
-    iocs_FlightDataType_TYPE_AIR_PRESSURE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1840)), $rt_s(728), iocu_UnitGroup_UNITS_PRESSURE, iocs_FlightDataTypeGroup_ATMOSPHERIC_CONDITIONS, 3);
-    iocs_FlightDataType_TYPE_AIR_DENSITY = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1841)), $rt_s(1842), iocu_UnitGroup_UNITS_DENSITY_BULK, iocs_FlightDataTypeGroup_ATMOSPHERIC_CONDITIONS, 4);
-    iocs_FlightDataType_TYPE_SPEED_OF_SOUND = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1843)), $rt_s(1844), iocu_UnitGroup_UNITS_VELOCITY, iocs_FlightDataTypeGroup_ATMOSPHERIC_CONDITIONS, 5);
-    iocs_FlightDataType_TYPE_TIME_STEP = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1845)), $rt_s(1846), iocu_UnitGroup_UNITS_TIME_STEP, iocs_FlightDataTypeGroup_SIMULATION_INFORMATION, 0);
+    iocs_FlightDataType_TYPE_REFERENCE_LENGTH = iocs_FlightDataType_newType(var$2, $rt_s(1866), var$1, var$3, 0);
+    iocs_FlightDataType_TYPE_REFERENCE_AREA = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1867)), $rt_s(1278), iocu_UnitGroup_UNITS_AREA, iocs_FlightDataTypeGroup_REFERENCE_VALUES, 1);
+    iocs_FlightDataType_TYPE_WIND_VELOCITY = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1868)), $rt_s(1869), iocu_UnitGroup_UNITS_VELOCITY, iocs_FlightDataTypeGroup_ATMOSPHERIC_CONDITIONS, 0);
+    iocs_FlightDataType_TYPE_WIND_DIRECTION = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1870)), $rt_s(1871), iocu_UnitGroup_UNITS_ANGLE, iocs_FlightDataTypeGroup_ATMOSPHERIC_CONDITIONS, 1);
+    iocs_FlightDataType_TYPE_AIR_TEMPERATURE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1872)), $rt_s(1873), iocu_UnitGroup_UNITS_TEMPERATURE, iocs_FlightDataTypeGroup_ATMOSPHERIC_CONDITIONS, 2);
+    iocs_FlightDataType_TYPE_AIR_PRESSURE = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1874)), $rt_s(728), iocu_UnitGroup_UNITS_PRESSURE, iocs_FlightDataTypeGroup_ATMOSPHERIC_CONDITIONS, 3);
+    iocs_FlightDataType_TYPE_AIR_DENSITY = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1875)), $rt_s(1876), iocu_UnitGroup_UNITS_DENSITY_BULK, iocs_FlightDataTypeGroup_ATMOSPHERIC_CONDITIONS, 4);
+    iocs_FlightDataType_TYPE_SPEED_OF_SOUND = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1877)), $rt_s(1878), iocu_UnitGroup_UNITS_VELOCITY, iocs_FlightDataTypeGroup_ATMOSPHERIC_CONDITIONS, 5);
+    iocs_FlightDataType_TYPE_TIME_STEP = iocs_FlightDataType_newType(iocs_FlightDataType_trans.$get1($rt_s(1879)), $rt_s(1880), iocu_UnitGroup_UNITS_TIME_STEP, iocs_FlightDataTypeGroup_SIMULATION_INFORMATION, 0);
     var$2 = iocs_FlightDataType_trans;
-    var$2 = var$2.$get1($rt_s(1847));
+    var$2 = var$2.$get1($rt_s(1881));
     var$1 = iocu_UnitGroup_UNITS_SHORT_TIME;
     var$3 = iocs_FlightDataTypeGroup_SIMULATION_INFORMATION;
-    iocs_FlightDataType_TYPE_COMPUTATION_TIME = iocs_FlightDataType_newType(var$2, $rt_s(1848), var$1, var$3, 1);
+    iocs_FlightDataType_TYPE_COMPUTATION_TIME = iocs_FlightDataType_newType(var$2, $rt_s(1882), var$1, var$3, 1);
     var$4 = $rt_createArray(iocs_FlightDataType, 62);
     var$5 = var$4.data;
     var$5[0] = iocs_FlightDataType_TYPE_TIME;
@@ -48297,7 +48744,7 @@ iocs_Application$1_handleErrorCondition0 = ($this, $message) => {
     let var$2, var$3;
     var$2 = jl_System_err();
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1849)), $message);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$3, $rt_s(1883)), $message);
     var$2.$println0(jl_StringBuilder_toString(var$3));
 },
 iocs_Application$1_handleErrorCondition1 = ($this, $message, $exception) => {
@@ -48305,7 +48752,7 @@ iocs_Application$1_handleErrorCondition1 = ($this, $message, $exception) => {
     var$3 = jl_System_err();
     var$4 = jl_String_valueOf($exception);
     var$5 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1849)), $message), $rt_s(9)), var$4);
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1883)), $message), $rt_s(9)), var$4);
     var$3.$println0(jl_StringBuilder_toString(var$5));
 },
 iocs_Application$1_handleErrorCondition = ($this, $exception) => {
@@ -48313,7 +48760,7 @@ iocs_Application$1_handleErrorCondition = ($this, $exception) => {
     var$2 = jl_System_err();
     var$3 = jl_String_valueOf($exception);
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(1849)), var$3);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(1883)), var$3);
     var$2.$println0(jl_StringBuilder_toString(var$4));
 };
 function iocs_Application$2() {
@@ -48336,7 +48783,7 @@ iocs_Application$2_getInstance = ($this, $type) => {
     var$2 = new jl_IllegalArgumentException;
     var$3 = jl_Class_getName($type);
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(1850)), var$3);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(1884)), var$3);
     jl_IllegalArgumentException__init_(var$2, jl_StringBuilder_toString(var$4));
     $rt_throw(var$2);
 };
@@ -48427,7 +48874,7 @@ iocr_RecoveryDevice_setMaterial = ($this, $mat) => {
         var$2 = new jl_IllegalArgumentException;
         var$4 = jl_String_valueOf($mat);
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1851)), var$4);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1885)), var$4);
         jl_IllegalArgumentException__init_(var$2, jl_StringBuilder_toString(var$5));
         $rt_throw(var$2);
     }
@@ -48522,7 +48969,7 @@ iocr_Streamer_getComponentCD = ($this, $mach) => {
 },
 iocr_Streamer_getComponentName = $this => {
     iocr_Streamer_$callClinit();
-    return iocr_Streamer_trans.$get1($rt_s(1852));
+    return iocr_Streamer_trans.$get1($rt_s(1886));
 },
 iocr_Streamer_isCompatible = ($this, $type) => {
     return 0;
@@ -48578,7 +49025,7 @@ iocs_BasicEventSimulationEngine_simulate = ($this, $simulationConditions) => {
                     $branchName = iocr_RocketComponent_getName($topStage);
                 else {
                     iocs_BasicEventSimulationEngine_$callClinit();
-                    $branchName = iocs_BasicEventSimulationEngine_trans.$get1($rt_s(1853));
+                    $branchName = iocs_BasicEventSimulationEngine_trans.$get1($rt_s(1887));
                 }
                 $initialBranch = new iocs_FlightDataBranch;
                 var$7 = $rt_createArray(iocs_FlightDataType, 1);
@@ -48620,7 +49067,7 @@ iocs_BasicEventSimulationEngine_simulate = ($this, $simulationConditions) => {
                         var$9 = iocs_BasicEventSimulationEngine_log;
                         var$10 = ($this.$currentStatus.$getFlightDataBranch()).$getName();
                         var$12 = jl_StringBuilder__init_();
-                        jl_StringBuilder_append(jl_StringBuilder_append(var$12, $rt_s(1854)), var$10);
+                        jl_StringBuilder_append(jl_StringBuilder_append(var$12, $rt_s(1888)), var$10);
                         var$9.$info(jl_StringBuilder_toString(var$12));
                         iocs_BasicEventSimulationEngine_simulateLoop($this, $simulationConditions);
                         $dataBranch.$immute();
@@ -48632,7 +49079,7 @@ iocs_BasicEventSimulationEngine_simulate = ($this, $simulationConditions) => {
                         var$8[1] = jl_Double_valueOf(var$12.$getSimulationTime());
                         var$12 = iocs_FlightDataType_TYPE_TIME;
                         var$8[2] = jl_Double_valueOf($dataBranch.$getLast(var$12));
-                        var$9.$info(jl_String_format($rt_s(1855), var$7));
+                        var$9.$info(jl_String_format($rt_s(1889), var$7));
                         if (!$dataBranch.$getLength0()) {
                             var$9 = $this.$flightData.$getWarningSet();
                             iocl_Warning_$callClinit();
@@ -48650,7 +49097,7 @@ iocs_BasicEventSimulationEngine_simulate = ($this, $simulationConditions) => {
                     var$9 = iocs_BasicEventSimulationEngine_log;
                     var$10 = jl_String_valueOf($this.$flightData.$getWarningSet());
                     var$12 = jl_StringBuilder__init_();
-                    jl_StringBuilder_append(jl_StringBuilder_append(var$12, $rt_s(1856)), var$10);
+                    jl_StringBuilder_append(jl_StringBuilder_append(var$12, $rt_s(1890)), var$10);
                     var$9.$info(jl_StringBuilder_toString(var$12));
                 }
             } catch ($$e) {
@@ -48709,7 +49156,7 @@ iocs_BasicEventSimulationEngine_simulateLoop = ($this, $simulationConditions) =>
                         var$9 = $this.$currentStatus;
                         var$10 = var$9.$getSimulationTime();
                         var$11 = jl_StringBuilder__init_();
-                        jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$11, $rt_s(1857)), var$10), $rt_s(1858)), $oldAlt);
+                        jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$11, $rt_s(1891)), var$10), $rt_s(1892)), $oldAlt);
                         var$9 = jl_StringBuilder_toString(var$11);
                         var$8.$trace(var$9);
                         $this.$currentStepper.$step($this.$currentStatus, $maxStepTime);
@@ -48848,19 +49295,19 @@ iocs_BasicEventSimulationEngine_handleEvents = ($this, $simulationConditions) =>
     var$3 = iocs_BasicEventSimulationEngine_log;
     var$4 = ($this.$currentStatus.$getFlightDataBranch()).$getName();
     var$5 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1859)), var$4);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1893)), var$4);
     var$3.$trace(jl_StringBuilder_toString(var$5));
     $event = iocs_BasicEventSimulationEngine_nextEvent($this);
     while ($event !== null) {
         var$3 = iocs_BasicEventSimulationEngine_log;
         var$4 = $event.$toString();
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1860)), var$4);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1894)), var$4);
         var$3.$trace(jl_StringBuilder_toString(var$5));
         var$3 = iocs_BasicEventSimulationEngine_log;
         var$4 = ($this.$currentStatus.$getEventQueue()).$toString();
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1861)), var$4);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1895)), var$4);
         var$3.$trace(jl_StringBuilder_toString(var$5));
         var$3 = ($this.$currentStatus.$getActiveMotors()).$iterator();
         while (var$3.$hasNext()) {
@@ -48872,7 +49319,7 @@ iocs_BasicEventSimulationEngine_handleEvents = ($this, $simulationConditions) =>
                 var$4 = iocs_BasicEventSimulationEngine_log;
                 var$5 = $state.$toDescription();
                 var$11 = jl_StringBuilder__init_();
-                jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$11, $rt_s(1862)), var$5), $rt_s(1863)), $ignitionTime);
+                jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$11, $rt_s(1896)), var$5), $rt_s(1897)), $ignitionTime);
                 var$4.$info(jl_StringBuilder_toString(var$11));
                 var$4 = $this.$currentStatus;
                 var$5 = new iocs_FlightEvent;
@@ -48925,7 +49372,7 @@ iocs_BasicEventSimulationEngine_handleEvents = ($this, $simulationConditions) =>
                     var$3 = iocs_BasicEventSimulationEngine_log;
                     var$4 = jl_String_valueOf($event);
                     var$5 = jl_StringBuilder__init_();
-                    jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1864)), var$4);
+                    jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1898)), var$4);
                     var$3.$trace(jl_StringBuilder_toString(var$5));
                     iocs_BasicEventSimulationEngine$1_$callClinit();
                     switch (iocs_BasicEventSimulationEngine$1_$SwitchMap$info$openrocket$core$simulation$FlightEvent$Type.data[jl_Enum_ordinal($event.$getType0())]) {
@@ -48940,7 +49387,7 @@ iocs_BasicEventSimulationEngine_handleEvents = ($this, $simulationConditions) =>
                                 var$5 = $this.$currentStatus;
                                 var$19 = var$5.$getSimulationTime();
                                 var$5 = jl_StringBuilder__init_();
-                                jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1865)), var$4), $rt_s(1866)), var$19);
+                                jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1899)), var$4), $rt_s(1900)), var$19);
                                 var$4 = jl_StringBuilder_toString(var$5);
                                 var$3.$info(var$4);
                                 break a;
@@ -48950,7 +49397,7 @@ iocs_BasicEventSimulationEngine_handleEvents = ($this, $simulationConditions) =>
                             var$5 = $this.$currentStatus;
                             var$19 = var$5.$getSimulationTime();
                             var$5 = jl_StringBuilder__init_();
-                            jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1867)), var$4), $rt_s(1868)), var$19);
+                            jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1901)), var$4), $rt_s(1902)), var$19);
                             var$4 = jl_StringBuilder_toString(var$5);
                             var$3.$info(var$4);
                             $motorState.$ignite($event.$getTime());
@@ -49001,7 +49448,7 @@ iocs_BasicEventSimulationEngine_handleEvents = ($this, $simulationConditions) =>
                             var$24 = $stage.$getStageNumber();
                             var$5 = iocr_RocketComponent_getName($stage);
                             var$11 = jl_StringBuilder__init_();
-                            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$11, $rt_s(1869)), var$4), $rt_s(1870)), var$19), $rt_s(1871)), var$24), $rt_s(9)), var$5);
+                            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$11, $rt_s(1903)), var$4), $rt_s(1904)), var$19), $rt_s(1905)), var$24), $rt_s(9)), var$5);
                             var$3.$debug(jl_StringBuilder_toString(var$11));
                             $delay = $motorState.$getEjectionDelay();
                             if ($motorState.$hasEjectionCharge()) {
@@ -49024,10 +49471,10 @@ iocs_BasicEventSimulationEngine_handleEvents = ($this, $simulationConditions) =>
                             $stageNumber = $boosterStage.$getStageNumber();
                             var$3 = iocs_BasicEventSimulationEngine_log;
                             var$4 = jl_StringBuilder__init_();
-                            jl_StringBuilder_append2(jl_StringBuilder_append(var$4, $rt_s(1872)), $stageNumber);
+                            jl_StringBuilder_append2(jl_StringBuilder_append(var$4, $rt_s(1906)), $stageNumber);
                             var$3.$debug(jl_StringBuilder_toString(var$4));
                             if (!($this.$currentStatus.$getConfiguration()).$isStageActive($stageNumber - 1 | 0)) {
-                                iocs_BasicEventSimulationEngine_log.$debug($rt_s(1873));
+                                iocs_BasicEventSimulationEngine_log.$debug($rt_s(1907));
                                 break b;
                             }
                             ($this.$currentStatus.$getFlightDataBranch()).$addEvent($event);
@@ -49066,7 +49513,7 @@ iocs_BasicEventSimulationEngine_handleEvents = ($this, $simulationConditions) =>
                             var$5 = $this.$currentStatus;
                             var$35[1] = (var$5.$getFlightDataBranch()).$getName();
                             var$35[2] = ($boosterStatus.$getFlightDataBranch()).$getName();
-                            var$3.$info(jl_String_format($rt_s(1874), var$23));
+                            var$3.$info(jl_String_format($rt_s(1908), var$23));
                             break b;
                         case 8:
                             $this.$currentStatus.$setApogeeReached(1);
@@ -49122,7 +49569,7 @@ iocs_BasicEventSimulationEngine_handleEvents = ($this, $simulationConditions) =>
                             var$3 = iocs_BasicEventSimulationEngine_log;
                             var$24 = ($this.$currentStatus.$getDeployedRecoveryDevices()).$size();
                             var$4 = jl_StringBuilder__init_();
-                            jl_StringBuilder_append2(jl_StringBuilder_append(var$4, $rt_s(1875)), var$24);
+                            jl_StringBuilder_append2(jl_StringBuilder_append(var$4, $rt_s(1909)), var$24);
                             var$3.$debug(jl_StringBuilder_toString(var$4));
                             break b;
                         case 10:
@@ -49174,7 +49621,7 @@ iocs_BasicEventSimulationEngine_handleEvents = ($this, $simulationConditions) =>
     }
     if ($this.$currentStatus.$getSimulationTime() >= $simulationConditions.$getMaxSimulationTime()) {
         $ret = 0;
-        iocs_BasicEventSimulationEngine_log.$error2($rt_s(1876));
+        iocs_BasicEventSimulationEngine_log.$error2($rt_s(1910));
         var$4 = $this.$currentStatus.$getFlightDataBranch();
         var$5 = new iocs_FlightEvent;
         iocs_FlightEvent$Type_$callClinit();
@@ -49251,11 +49698,11 @@ iocs_BasicEventSimulationEngine_checkNaN = $this => {
     var$7 = $this.$currentStatus;
     var$11 = var$7.$getEffectiveLaunchRodLength();
     var$7 = jl_StringBuilder__init_();
-    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$7, $rt_s(1877)), var$3), $rt_s(1878)), var$6), $rt_s(1879)), var$8), $rt_s(1880)), var$9), $rt_s(1881)), var$10), $rt_s(1882)), var$11);
+    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$7, $rt_s(1911)), var$3), $rt_s(1912)), var$6), $rt_s(1913)), var$8), $rt_s(1914)), var$9), $rt_s(1915)), var$10), $rt_s(1916)), var$11);
     var$6 = jl_StringBuilder_toString(var$7);
     var$5.$error2(var$6);
     var$5 = new iocse_SimulationCalculationException;
-    var$6 = iocs_BasicEventSimulationEngine_trans.$get1($rt_s(1883));
+    var$6 = iocs_BasicEventSimulationEngine_trans.$get1($rt_s(1917));
     var$7 = $this.$currentStatus;
     iocse_SimulationCalculationException__init_(var$5, var$6, var$7.$getFlightDataBranch());
     $rt_throw(var$5);
@@ -49278,7 +49725,7 @@ iocs_BasicEventSimulationEngine_computeCoastTime = $this => {
                 break a;
             } else if ($$je instanceof jl_Exception) {
                 $e = $$je;
-                iocs_BasicEventSimulationEngine_log.$warn1($rt_s(1884), $e);
+                iocs_BasicEventSimulationEngine_log.$warn1($rt_s(1918), $e);
                 return null;
             } else {
                 throw $$e;
@@ -49474,7 +49921,7 @@ iocr_TubeFinSet_getComponentVolume = $this => {
 },
 iocr_TubeFinSet_getComponentName = $this => {
     iocr_TubeFinSet_$callClinit();
-    return iocr_TubeFinSet_trans.$get1($rt_s(1885));
+    return iocr_TubeFinSet_trans.$get1($rt_s(1919));
 },
 iocr_TubeFinSet_getComponentCG = $this => {
     let $mass, $halflength;
@@ -49641,7 +50088,7 @@ iocr_TubeFinSet__clinit_ = () => {
 function a_OrkEngine$RocketCtx() {
     let a = this; jl_Object.call(a);
     a.$rocket0 = null;
-    a.$stage = null;
+    a.$stage0 = null;
     a.$fcid1 = null;
     a.$ids = null;
     a.$rogersKbf2 = 0;
@@ -49665,7 +50112,7 @@ let a_OrkEngine$RocketCtx__init_0 = ($this, $rocket, $stage, $fcid) => {
     $this.$hybridLow = 0.8;
     $this.$hybridHigh = 1.2;
     $this.$rocket0 = $rocket;
-    $this.$stage = $stage;
+    $this.$stage0 = $stage;
     $this.$fcid1 = $fcid;
 },
 a_OrkEngine$RocketCtx__init_ = (var_0, var_1, var_2) => {
@@ -49719,14 +50166,14 @@ iocr_MassComponent$MassComponentType_$values = () => {
     return var$1;
 },
 iocr_MassComponent$MassComponentType__clinit_ = () => {
-    iocr_MassComponent$MassComponentType_MASSCOMPONENT = iocr_MassComponent$MassComponentType__init_($rt_s(1886), 0, (iocs_Application_getTranslator()).$get1($rt_s(1887)));
-    iocr_MassComponent$MassComponentType_ALTIMETER = iocr_MassComponent$MassComponentType__init_($rt_s(1888), 1, (iocs_Application_getTranslator()).$get1($rt_s(1889)));
-    iocr_MassComponent$MassComponentType_FLIGHTCOMPUTER = iocr_MassComponent$MassComponentType__init_($rt_s(1890), 2, (iocs_Application_getTranslator()).$get1($rt_s(1891)));
-    iocr_MassComponent$MassComponentType_DEPLOYMENTCHARGE = iocr_MassComponent$MassComponentType__init_($rt_s(1892), 3, (iocs_Application_getTranslator()).$get1($rt_s(1893)));
-    iocr_MassComponent$MassComponentType_TRACKER = iocr_MassComponent$MassComponentType__init_($rt_s(1894), 4, (iocs_Application_getTranslator()).$get1($rt_s(1895)));
-    iocr_MassComponent$MassComponentType_PAYLOAD = iocr_MassComponent$MassComponentType__init_($rt_s(1896), 5, (iocs_Application_getTranslator()).$get1($rt_s(1897)));
-    iocr_MassComponent$MassComponentType_RECOVERYHARDWARE = iocr_MassComponent$MassComponentType__init_($rt_s(1898), 6, (iocs_Application_getTranslator()).$get1($rt_s(1899)));
-    iocr_MassComponent$MassComponentType_BATTERY = iocr_MassComponent$MassComponentType__init_($rt_s(1900), 7, (iocs_Application_getTranslator()).$get1($rt_s(1901)));
+    iocr_MassComponent$MassComponentType_MASSCOMPONENT = iocr_MassComponent$MassComponentType__init_($rt_s(1920), 0, (iocs_Application_getTranslator()).$get1($rt_s(1921)));
+    iocr_MassComponent$MassComponentType_ALTIMETER = iocr_MassComponent$MassComponentType__init_($rt_s(1922), 1, (iocs_Application_getTranslator()).$get1($rt_s(1923)));
+    iocr_MassComponent$MassComponentType_FLIGHTCOMPUTER = iocr_MassComponent$MassComponentType__init_($rt_s(1924), 2, (iocs_Application_getTranslator()).$get1($rt_s(1925)));
+    iocr_MassComponent$MassComponentType_DEPLOYMENTCHARGE = iocr_MassComponent$MassComponentType__init_($rt_s(1926), 3, (iocs_Application_getTranslator()).$get1($rt_s(1927)));
+    iocr_MassComponent$MassComponentType_TRACKER = iocr_MassComponent$MassComponentType__init_($rt_s(1928), 4, (iocs_Application_getTranslator()).$get1($rt_s(1929)));
+    iocr_MassComponent$MassComponentType_PAYLOAD = iocr_MassComponent$MassComponentType__init_($rt_s(1930), 5, (iocs_Application_getTranslator()).$get1($rt_s(1931)));
+    iocr_MassComponent$MassComponentType_RECOVERYHARDWARE = iocr_MassComponent$MassComponentType__init_($rt_s(1932), 6, (iocs_Application_getTranslator()).$get1($rt_s(1933)));
+    iocr_MassComponent$MassComponentType_BATTERY = iocr_MassComponent$MassComponentType__init_($rt_s(1934), 7, (iocs_Application_getTranslator()).$get1($rt_s(1935)));
     iocr_MassComponent$MassComponentType_$VALUES = iocr_MassComponent$MassComponentType_$values();
 };
 function ju_Collections$11() {
@@ -49991,7 +50438,7 @@ function otrfm_InMemoryVirtualFileSystem() {
 let otrfm_InMemoryVirtualFileSystem__init_ = $this => {
     jl_Object__init_($this);
     $this.$root2 = otrfm_InMemoryVirtualDirectory__init_0($rt_s(13));
-    $this.$userDir = $rt_s(1902);
+    $this.$userDir = $rt_s(1936);
 },
 otrfm_InMemoryVirtualFileSystem__init_0 = () => {
     let var_0 = new otrfm_InMemoryVirtualFileSystem();
@@ -50187,13 +50634,13 @@ jl_Long_parseLongImpl = ($s, $beginIndex, $endIndex, $radix) => {
                 var$12 = new jl_NumberFormatException;
                 var$13 = jl_String_valueOf($s.$subSequence($beginIndex, $endIndex));
                 var$14 = jl_StringBuilder__init_();
-                jl_StringBuilder_append(jl_StringBuilder_append(var$14, $rt_s(1903)), var$13);
+                jl_StringBuilder_append(jl_StringBuilder_append(var$14, $rt_s(1937)), var$13);
                 jl_NumberFormatException__init_(var$12, jl_StringBuilder_toString(var$14));
                 $rt_throw(var$12);
             }
             var$6 = var$10;
         }
-        $rt_throw(jl_NumberFormatException__init_1($rt_s(1904)));
+        $rt_throw(jl_NumberFormatException__init_1($rt_s(1938)));
     }
     var$13 = new jl_NumberFormatException;
     var$14 = jl_StringBuilder__init_();
@@ -50526,7 +50973,7 @@ iocr_RocketComponent$RocketComponentIterator_next = $this => {
     }
     $i = $this.$iteratorStack.$peek();
     if ($i === null)
-        $rt_throw(ju_NoSuchElementException__init_2($rt_s(1905)));
+        $rt_throw(ju_NoSuchElementException__init_2($rt_s(1939)));
     $c = $i.$next();
     if (!$i.$hasNext())
         $this.$iteratorStack.$pop();
@@ -50537,10 +50984,10 @@ iocr_RocketComponent$RocketComponentIterator_next = $this => {
 },
 iocr_RocketComponent$RocketComponentIterator_checkID = $this => {
     if ($this.$root1 !== null && $this.$root1.$getTreeModID() !== $this.$treeModID)
-        $rt_throw(jl_IllegalStateException__init_($rt_s(1906)));
+        $rt_throw(jl_IllegalStateException__init_($rt_s(1940)));
 },
 iocr_RocketComponent$RocketComponentIterator_remove = $this => {
-    $rt_throw(jl_UnsupportedOperationException__init_1($rt_s(1907)));
+    $rt_throw(jl_UnsupportedOperationException__init_1($rt_s(1941)));
 },
 iocr_RocketComponent$RocketComponentIterator_next0 = $this => {
     return $this.$next5();
@@ -50732,7 +51179,7 @@ iocs_SimulationStatus_launchGuide = ($configuration, $rodLength, $allowance) => 
     let $lugPosition, $buttons, var$6, $c, $lug, $aftLocal, var$10, var$11, var$12, $p, $buttonPosition, $hasLug, $hasRail, $maxX, var$18, $lugLength, $buttonLength;
     iocs_SimulationStatus_$callClinit();
     if (!$allowance)
-        return iocs_SimulationStatus$LaunchGuide__init_($rodLength, $rt_s(1208));
+        return iocs_SimulationStatus$LaunchGuide__init_($rodLength, $rt_s(1246));
     $lugPosition = (-Infinity);
     $buttons = ju_ArrayList__init_();
     var$6 = ($configuration.$getActiveComponents()).$iterator();
@@ -50742,7 +51189,7 @@ iocs_SimulationStatus_launchGuide = ($configuration, $rodLength, $allowance) => 
         if (!$lug) {
             if (!($c instanceof iocr_RailButton))
                 continue;
-            if (jl_String_equals($rt_s(1908), iocr_RocketComponent_getComment($c)))
+            if (jl_String_equals($rt_s(1942), iocr_RocketComponent_getComment($c)))
                 continue;
         }
         $aftLocal = $lug ? $c.$getLength() : $c.$getOuterDiameter() / 2.0;
@@ -50760,12 +51207,12 @@ iocs_SimulationStatus_launchGuide = ($configuration, $rodLength, $allowance) => 
     }
     var$12 = $rt_compare_less($lugPosition, (-Infinity));
     if (!var$12 && $buttons.$isEmpty())
-        return iocs_SimulationStatus$LaunchGuide__init_($rodLength, $rt_s(1418));
+        return iocs_SimulationStatus$LaunchGuide__init_($rodLength, $rt_s(1453));
     $buttonPosition = iocs_SimulationStatus_buttonGuidePosition($buttons);
     $hasLug = !var$12 ? 0 : 1;
     $hasRail = $buttonPosition === (-Infinity) ? 0 : 1;
     if (!$hasLug && !$hasRail)
-        return iocs_SimulationStatus$LaunchGuide__init_(0.0, $rt_s(1909));
+        return iocs_SimulationStatus$LaunchGuide__init_(0.0, $rt_s(1943));
     $maxX = 0.0;
     var$18 = ($configuration.$getBounds()).$iterator();
     while (var$18.$hasNext()) {
@@ -50775,10 +51222,10 @@ iocs_SimulationStatus_launchGuide = ($configuration, $rodLength, $allowance) => 
     $lugLength = jl_Math_max(0.0, $rodLength - jl_Math_max(0.0, $maxX - $lugPosition));
     $buttonLength = jl_Math_max(0.0, $rodLength - jl_Math_max(0.0, $maxX - $buttonPosition));
     if ($hasLug && $hasRail)
-        return !($lugLength <= $buttonLength) ? iocs_SimulationStatus$LaunchGuide__init_($buttonLength, $rt_s(1910)) : iocs_SimulationStatus$LaunchGuide__init_($lugLength, $rt_s(1911));
+        return !($lugLength <= $buttonLength) ? iocs_SimulationStatus$LaunchGuide__init_($buttonLength, $rt_s(1944)) : iocs_SimulationStatus$LaunchGuide__init_($lugLength, $rt_s(1945));
     if (!$hasLug)
-        return iocs_SimulationStatus$LaunchGuide__init_($buttonLength, $rt_s(1912));
-    return iocs_SimulationStatus$LaunchGuide__init_2($lugLength, $rt_s(1913), $buttons.$isEmpty() ? 0 : 1);
+        return iocs_SimulationStatus$LaunchGuide__init_($buttonLength, $rt_s(1946));
+    return iocs_SimulationStatus$LaunchGuide__init_2($lugLength, $rt_s(1947), $buttons.$isEmpty() ? 0 : 1);
 },
 iocs_SimulationStatus_buttonAngle = $p => {
     let $angle;
@@ -51047,7 +51494,7 @@ iocs_SimulationStatus_addWarning = ($this, $warning) => {
     var$2 = iocs_SimulationStatus_log;
     var$3 = jl_String_valueOf($warning);
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(1914)), var$3), 34);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(1948)), var$3), 34);
     var$2.$trace(jl_StringBuilder_toString(var$4));
     if (null === $this.$warnings)
         $this.$setWarnings(iocl_WarningSet__init_());
@@ -51112,7 +51559,7 @@ iocs_SimulationStatus_clone = $this => {
         }
         return $clone;
     }
-    $rt_throw(iocu_BugException__init_1($rt_s(1689), $e));
+    $rt_throw(iocu_BugException__init_1($rt_s(1723), $e));
 },
 iocs_SimulationStatus_getModID = $this => {
     return $this.$modID0;
@@ -51201,7 +51648,7 @@ iocs_SimulationStatus_addEvent = ($this, $event) => {
             var$2 = iocs_SimulationStatus_log;
             var$3 = jl_String_valueOf($event);
             var$4 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(1915)), var$3);
+            jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(1949)), var$3);
             var$2.$trace(jl_StringBuilder_toString(var$4));
         }
         ($this.$getEventQueue()).$add12($event);
@@ -51485,11 +51932,11 @@ jl_StringBuilder_append11 = ($this, $value) => {
     jl_AbstractStringBuilder_append9($this, $value);
     return $this;
 },
-jl_StringBuilder_append1 = ($this, $value) => {
+jl_StringBuilder_append0 = ($this, $value) => {
     jl_AbstractStringBuilder_append6($this, $value);
     return $this;
 },
-jl_StringBuilder_append0 = ($this, $c) => {
+jl_StringBuilder_append1 = ($this, $c) => {
     jl_AbstractStringBuilder_append1($this, $c);
     return $this;
 },
@@ -51825,7 +52272,7 @@ jur_Quantifier_toString = $this => {
     var$1 = $this.$min4;
     var$2 = $this.$max5 == 2147483647 ? $rt_s(13) : jl_Integer_toString($this.$max5);
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append2(jl_StringBuilder_append0(var$3, 123), var$1), 44), var$2), 125);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append2(jl_StringBuilder_append1(var$3, 123), var$1), 44), var$2), 125);
     return jl_StringBuilder_toString(var$3);
 };
 function jur_AbstractCharClass$LazyJavaUpperCase$1() {
@@ -51885,14 +52332,14 @@ iocl_Warning$HighSpeedDeployment_getMessageDescription = $this => {
     let var$1, var$2, var$3;
     if (isNaN($this.$recoverySpeed) ? 1 : 0) {
         iocl_Warning_$callClinit();
-        return iocl_Warning_trans.$get1($rt_s(1916));
+        return iocl_Warning_trans.$get1($rt_s(1950));
     }
     iocl_Warning_$callClinit();
-    var$1 = iocl_Warning_trans.$get1($rt_s(1916));
+    var$1 = iocl_Warning_trans.$get1($rt_s(1950));
     iocu_UnitGroup_$callClinit();
     var$2 = iocu_UnitGroup_UNITS_VELOCITY.$toStringUnit($this.$recoverySpeed);
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, var$1), $rt_s(449)), var$2), 41);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$3, var$1), $rt_s(449)), var$2), 41);
     return jl_StringBuilder_toString(var$3);
 },
 iocl_Warning$HighSpeedDeployment_replaceBy = ($this, $other) => {
@@ -52056,8 +52503,8 @@ iocs_FlightData_calculateInterestingValues = $this => {
         var$18 = $this.$launchRodVelocity;
         var$19 = $this.$optimumDelay;
         var$8 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$8, $rt_s(1917)), var$11), $rt_s(1918)), var$12), $rt_s(1919)),
-        var$13), $rt_s(1920)), var$14), $rt_s(1921)), var$15), $rt_s(1922)), var$16), $rt_s(1923)), var$17), $rt_s(1924)), var$18), $rt_s(1925)), var$19);
+        jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$8, $rt_s(1951)), var$11), $rt_s(1952)), var$12), $rt_s(1953)),
+        var$13), $rt_s(1954)), var$14), $rt_s(1955)), var$15), $rt_s(1956)), var$16), $rt_s(1957)), var$17), $rt_s(1958)), var$18), $rt_s(1959)), var$19);
         var$5.$debug(jl_StringBuilder_toString(var$8));
         return;
     }
@@ -52114,6 +52561,31 @@ iocs_FlightData__clinit_ = () => {
     $data = iocs_FlightData__init_0();
     $data.$immute();
     iocs_FlightData_NaN_DATA = $data;
+};
+function ioca_BarrowmanCalculator$BaseStation() {
+    let a = this; jl_Object.call(a);
+    a.$component0 = null;
+    a.$stage = null;
+    a.$xFore = 0.0;
+    a.$xAft = 0.0;
+    a.$inPod = 0;
+    a.$hostsPod = 0;
+    a.$order = 0;
+}
+let ioca_BarrowmanCalculator$BaseStation__init_ = ($this, $component, $stage, $inPod, $hostsPod, $order) => {
+    jl_Object__init_($this);
+    $this.$component0 = $component;
+    $this.$stage = $stage;
+    $this.$xFore = ($component.$getComponentLocations()).data[0].$x;
+    $this.$xAft = $this.$xFore + $component.$getLength();
+    $this.$inPod = $inPod;
+    $this.$hostsPod = $hostsPod;
+    $this.$order = $order;
+},
+ioca_BarrowmanCalculator$BaseStation__init_0 = (var_0, var_1, var_2, var_3, var_4) => {
+    let var_5 = new ioca_BarrowmanCalculator$BaseStation();
+    ioca_BarrowmanCalculator$BaseStation__init_(var_5, var_0, var_1, var_2, var_3, var_4);
+    return var_5;
 };
 function iocm_CMAnalysisEntry() {
     let a = this; jl_Object.call(a);
@@ -52281,7 +52753,7 @@ iocs_GroundStepper__init_0 = () => {
 },
 iocs_GroundStepper_initialize = ($this, $status) => {
     iocs_GroundStepper_$callClinit();
-    iocs_GroundStepper_log.$trace($rt_s(1926));
+    iocs_GroundStepper_log.$trace($rt_s(1960));
     return $status;
 },
 iocs_GroundStepper_step = ($this, $status, $timeStep) => {
@@ -52291,7 +52763,7 @@ iocs_GroundStepper_step = ($this, $status, $timeStep) => {
     var$4 = jl_String_valueOf($status.$getRocketPosition());
     var$5 = jl_String_valueOf($status.$getRocketVelocity());
     var$6 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1927)), var$4), $rt_s(1928)), var$5);
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(1961)), var$4), $rt_s(1962)), var$5);
     var$3.$trace(jl_StringBuilder_toString(var$6));
     $this.$landedValues($status, $this.$store1);
     $time = $status.$getSimulationTime();
@@ -52336,7 +52808,7 @@ jur_EOISet_hasConsumed = ($this, $matchResult) => {
     return 0;
 },
 jur_EOISet_getName = $this => {
-    return $rt_s(1929);
+    return $rt_s(1963);
 };
 function iocs_MotorClusterState() {
     let a = this; jl_Object.call(a);
@@ -52446,7 +52918,7 @@ iocs_MotorClusterState_toDescription = $this => {
     var$2[0] = ($this.$getMount()).$getDebugName();
     var$2[1] = $this.$motor1.$getDesignation();
     var$2[2] = $this.$currentState.$getName();
-    return jl_String_format($rt_s(1930), var$1);
+    return jl_String_format($rt_s(1964), var$1);
 },
 iocs_MotorClusterState_toString = $this => {
     return $this.$motor1.$getDesignation();
@@ -52682,7 +53154,7 @@ iocu_LongUUID_fromString = $name => {
     if (var$3.length != 5) {
         var$4 = new jl_IllegalArgumentException;
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1931)), $name);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1965)), $name);
         jl_IllegalArgumentException__init_(var$4, jl_StringBuilder_toString(var$5));
         $rt_throw(var$4);
     }
@@ -52711,7 +53183,7 @@ iocu_LongUUID_toString = $this => {
     var$2 = $this.$leastSigBits;
     var$6 = iocu_LongUUID_digits(var$2, 12);
     var$7 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$7, var$1), 45), var$3), 45), var$4), 45), var$5), 45), var$6);
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$7, var$1), 45), var$3), 45), var$4), 45), var$5), 45), var$6);
     var$1 = jl_StringBuilder_toString(var$7);
     return var$1;
 },
@@ -52993,106 +53465,106 @@ a_ComponentFactory = $rt_classWithoutFields(),
 a_ComponentFactory_create = $node => {
     let $type, var$3, $c, var$5, var$6, $shapeParam, $shR, $shL, $shT, $clippedRaw, $fore, $aft, $fShR, $fShL, $fShT, $aShR, $aShL, $aShT, var$20, var$21, $rawPoints, $list, $pts, $i, $row, var$27, var$28, $or, $tubeRot, $clusterName, $cc, var$33, $known, $od, $id, $th, $bh, $fh, $sh, $cd, $chuteSurf, $chuteLine, $streamerSurf, $cordLine, $name, $density, $m, $finish, $fs, $rot, $section, $s, $filletRadius, $filletDensity, $nozzleWeight, $position;
     a: {
-        $type = a_JsonLite_str($node, $rt_s(929), $rt_s(13));
+        $type = a_JsonLite_str($node, $rt_s(930), $rt_s(13));
         var$3 = (-1);
         switch (jl_String_hashCode($type)) {
             case -1862206140:
-                if (!jl_String_equals($type, $rt_s(1932)))
+                if (!jl_String_equals($type, $rt_s(1966)))
                     break a;
                 var$3 = 13;
                 break a;
             case -1724158635:
-                if (!jl_String_equals($type, $rt_s(1933)))
+                if (!jl_String_equals($type, $rt_s(1967)))
                     break a;
                 var$3 = 1;
                 break a;
             case -1345567246:
-                if (!jl_String_equals($type, $rt_s(1934)))
+                if (!jl_String_equals($type, $rt_s(1968)))
                     break a;
                 var$3 = 10;
                 break a;
             case -1009224988:
-                if (!jl_String_equals($type, $rt_s(1935)))
+                if (!jl_String_equals($type, $rt_s(1969)))
                     break a;
                 var$3 = 4;
                 break a;
             case -1000167287:
-                if (!jl_String_equals($type, $rt_s(1936)))
+                if (!jl_String_equals($type, $rt_s(1970)))
                     break a;
                 var$3 = 17;
                 break a;
             case -982898691:
-                if (!jl_String_equals($type, $rt_s(1937)))
+                if (!jl_String_equals($type, $rt_s(1971)))
                     break a;
                 var$3 = 18;
                 break a;
             case -878691333:
-                if (!jl_String_equals($type, $rt_s(1938)))
+                if (!jl_String_equals($type, $rt_s(1972)))
                     break a;
                 var$3 = 6;
                 break a;
             case -675086485:
-                if (!jl_String_equals($type, $rt_s(1939)))
+                if (!jl_String_equals($type, $rt_s(1973)))
                     break a;
                 var$3 = 12;
                 break a;
             case -526994982:
-                if (!jl_String_equals($type, $rt_s(1940)))
+                if (!jl_String_equals($type, $rt_s(1974)))
                     break a;
                 var$3 = 7;
                 break a;
             case 340985262:
-                if (!jl_String_equals($type, $rt_s(1941)))
+                if (!jl_String_equals($type, $rt_s(1975)))
                     break a;
                 var$3 = 8;
                 break a;
             case 390994343:
-                if (!jl_String_equals($type, $rt_s(1942)))
+                if (!jl_String_equals($type, $rt_s(1976)))
                     break a;
                 var$3 = 5;
                 break a;
             case 517423447:
-                if (!jl_String_equals($type, $rt_s(1943)))
+                if (!jl_String_equals($type, $rt_s(1977)))
                     break a;
                 var$3 = 19;
                 break a;
             case 647486237:
-                if (!jl_String_equals($type, $rt_s(1944)))
+                if (!jl_String_equals($type, $rt_s(1978)))
                     break a;
                 var$3 = 9;
                 break a;
             case 1552956790:
-                if (!jl_String_equals($type, $rt_s(1945)))
+                if (!jl_String_equals($type, $rt_s(1979)))
                     break a;
                 var$3 = 0;
                 break a;
             case 1703614246:
-                if (!jl_String_equals($type, $rt_s(1946)))
+                if (!jl_String_equals($type, $rt_s(1980)))
                     break a;
                 var$3 = 2;
                 break a;
             case 1703666571:
-                if (!jl_String_equals($type, $rt_s(1947)))
+                if (!jl_String_equals($type, $rt_s(1981)))
                     break a;
                 var$3 = 11;
                 break a;
             case 1790934061:
-                if (!jl_String_equals($type, $rt_s(1948)))
+                if (!jl_String_equals($type, $rt_s(1982)))
                     break a;
                 var$3 = 15;
                 break a;
             case 1829638464:
-                if (!jl_String_equals($type, $rt_s(1949)))
+                if (!jl_String_equals($type, $rt_s(1983)))
                     break a;
                 var$3 = 16;
                 break a;
             case 1945316161:
-                if (!jl_String_equals($type, $rt_s(1950)))
+                if (!jl_String_equals($type, $rt_s(1984)))
                     break a;
                 var$3 = 14;
                 break a;
             case 1976077407:
-                if (!jl_String_equals($type, $rt_s(1951)))
+                if (!jl_String_equals($type, $rt_s(1985)))
                     break a;
                 var$3 = 3;
                 break a;
@@ -53103,104 +53575,104 @@ a_ComponentFactory_create = $node => {
         switch (var$3) {
             case 0:
                 $c = new iocr_NoseCone;
-                var$5 = a_ComponentFactory_shapeOf(a_JsonLite_str($node, $rt_s(1952), $rt_s(1054)));
-                var$6 = a_JsonLite_dbl($node, $rt_s(964), 0.07);
-                iocr_NoseCone__init_($c, var$5, var$6, a_JsonLite_dbl($node, $rt_s(1953), 0.012));
-                $c.$setThickness(a_JsonLite_dbl($node, $rt_s(1954), 0.002));
-                $shapeParam = a_JsonLite_dbl($node, $rt_s(1955), NaN);
+                var$5 = a_ComponentFactory_shapeOf(a_JsonLite_str($node, $rt_s(1986), $rt_s(1055)));
+                var$6 = a_JsonLite_dbl($node, $rt_s(965), 0.07);
+                iocr_NoseCone__init_($c, var$5, var$6, a_JsonLite_dbl($node, $rt_s(1987), 0.012));
+                $c.$setThickness(a_JsonLite_dbl($node, $rt_s(1988), 0.002));
+                $shapeParam = a_JsonLite_dbl($node, $rt_s(1989), NaN);
                 if (!(isNaN($shapeParam) ? 1 : 0))
                     $c.$setShapeParameter($shapeParam);
-                $c.$setFilled(a_JsonLite_bool($node, $rt_s(1956), 0));
-                $shR = a_JsonLite_dbl($node, $rt_s(1957), NaN);
+                $c.$setFilled(a_JsonLite_bool($node, $rt_s(1990), 0));
+                $shR = a_JsonLite_dbl($node, $rt_s(1991), NaN);
                 if (!(isNaN($shR) ? 1 : 0))
                     $c.$setAftShoulderRadius($shR);
-                $shL = a_JsonLite_dbl($node, $rt_s(1958), NaN);
+                $shL = a_JsonLite_dbl($node, $rt_s(1992), NaN);
                 if (!(isNaN($shL) ? 1 : 0))
                     $c.$setAftShoulderLength($shL);
-                $shT = a_JsonLite_dbl($node, $rt_s(1959), NaN);
+                $shT = a_JsonLite_dbl($node, $rt_s(1993), NaN);
                 if (!(isNaN($shT) ? 1 : 0))
                     $c.$setAftShoulderThickness($shT);
-                $c.$setAftShoulderCapped(a_JsonLite_bool($node, $rt_s(1960), 0));
+                $c.$setAftShoulderCapped(a_JsonLite_bool($node, $rt_s(1994), 0));
                 break b;
             case 1:
                 $c = iocr_Transition__init_0();
-                $c.$setShapeType(a_ComponentFactory_shapeOf(a_JsonLite_str($node, $rt_s(1952), $rt_s(1056))));
-                $shapeParam = a_JsonLite_dbl($node, $rt_s(1955), NaN);
+                $c.$setShapeType(a_ComponentFactory_shapeOf(a_JsonLite_str($node, $rt_s(1986), $rt_s(1057))));
+                $shapeParam = a_JsonLite_dbl($node, $rt_s(1989), NaN);
                 if (!(isNaN($shapeParam) ? 1 : 0))
                     $c.$setShapeParameter($shapeParam);
-                $clippedRaw = $node.$get($rt_s(1961));
+                $clippedRaw = $node.$get($rt_s(1995));
                 if ($clippedRaw instanceof jl_Boolean)
                     $c.$setClipped($clippedRaw.$booleanValue());
-                $c.$setLength(a_JsonLite_dbl($node, $rt_s(964), 0.05));
-                $fore = a_JsonLite_dbl($node, $rt_s(1962), NaN);
+                $c.$setLength(a_JsonLite_dbl($node, $rt_s(965), 0.05));
+                $fore = a_JsonLite_dbl($node, $rt_s(1996), NaN);
                 if (!(isNaN($fore) ? 1 : 0))
                     $c.$setForeRadius($fore);
                 else
                     $c.$setForeRadiusAutomatic(1);
-                $aft = a_JsonLite_dbl($node, $rt_s(1953), NaN);
+                $aft = a_JsonLite_dbl($node, $rt_s(1987), NaN);
                 if (!(isNaN($aft) ? 1 : 0))
                     $c.$setAftRadius($aft);
                 else
                     $c.$setAftRadiusAutomatic(1);
-                $c.$setThickness(a_JsonLite_dbl($node, $rt_s(1954), 0.002));
-                $c.$setFilled(a_JsonLite_bool($node, $rt_s(1956), 0));
-                $fShR = a_JsonLite_dbl($node, $rt_s(1963), NaN);
+                $c.$setThickness(a_JsonLite_dbl($node, $rt_s(1988), 0.002));
+                $c.$setFilled(a_JsonLite_bool($node, $rt_s(1990), 0));
+                $fShR = a_JsonLite_dbl($node, $rt_s(1997), NaN);
                 if (!(isNaN($fShR) ? 1 : 0))
                     $c.$setForeShoulderRadius0($fShR);
-                $fShL = a_JsonLite_dbl($node, $rt_s(1964), NaN);
+                $fShL = a_JsonLite_dbl($node, $rt_s(1998), NaN);
                 if (!(isNaN($fShL) ? 1 : 0))
                     $c.$setForeShoulderLength($fShL);
-                $fShT = a_JsonLite_dbl($node, $rt_s(1965), NaN);
+                $fShT = a_JsonLite_dbl($node, $rt_s(1999), NaN);
                 if (!(isNaN($fShT) ? 1 : 0))
                     $c.$setForeShoulderThickness($fShT);
-                $aShR = a_JsonLite_dbl($node, $rt_s(1966), NaN);
+                $aShR = a_JsonLite_dbl($node, $rt_s(2000), NaN);
                 if (!(isNaN($aShR) ? 1 : 0))
                     $c.$setAftShoulderRadius($aShR);
-                $aShL = a_JsonLite_dbl($node, $rt_s(1967), NaN);
+                $aShL = a_JsonLite_dbl($node, $rt_s(2001), NaN);
                 if (!(isNaN($aShL) ? 1 : 0))
                     $c.$setAftShoulderLength($aShL);
-                $aShT = a_JsonLite_dbl($node, $rt_s(1968), NaN);
+                $aShT = a_JsonLite_dbl($node, $rt_s(2002), NaN);
                 if (!(isNaN($aShT) ? 1 : 0))
                     $c.$setAftShoulderThickness($aShT);
-                $c.$setForeShoulderCapped(a_JsonLite_bool($node, $rt_s(1969), 0));
-                $c.$setAftShoulderCapped(a_JsonLite_bool($node, $rt_s(1970), 0));
+                $c.$setForeShoulderCapped(a_JsonLite_bool($node, $rt_s(2003), 0));
+                $c.$setAftShoulderCapped(a_JsonLite_bool($node, $rt_s(2004), 0));
                 break b;
             case 2:
                 $c = new iocr_BodyTube;
-                var$6 = a_JsonLite_dbl($node, $rt_s(964), 0.3);
-                var$20 = a_JsonLite_dbl($node, $rt_s(1971), 0.012);
-                iocr_BodyTube__init_1($c, var$6, var$20, a_JsonLite_dbl($node, $rt_s(1954), 3.0E-4));
-                $c.$setMotorMount(a_JsonLite_bool($node, $rt_s(1972), 0));
-                $c.$setMotorOverhang(a_JsonLite_dbl($node, $rt_s(1973), 0.0));
+                var$6 = a_JsonLite_dbl($node, $rt_s(965), 0.3);
+                var$20 = a_JsonLite_dbl($node, $rt_s(2005), 0.012);
+                iocr_BodyTube__init_1($c, var$6, var$20, a_JsonLite_dbl($node, $rt_s(1988), 3.0E-4));
+                $c.$setMotorMount(a_JsonLite_bool($node, $rt_s(2006), 0));
+                $c.$setMotorOverhang(a_JsonLite_dbl($node, $rt_s(2007), 0.0));
                 break b;
             case 3:
                 $c = new iocr_TrapezoidFinSet;
-                var$3 = a_JsonLite_dbl($node, $rt_s(1974), 3.0) | 0;
-                var$6 = a_JsonLite_dbl($node, $rt_s(1975), 0.05);
-                var$20 = a_JsonLite_dbl($node, $rt_s(1976), 0.03);
-                var$21 = a_JsonLite_dbl($node, $rt_s(1977), 0.02);
-                iocr_TrapezoidFinSet__init_0($c, var$3, var$6, var$20, var$21, a_JsonLite_dbl($node, $rt_s(1978), 0.03));
-                $c.$setThickness(a_JsonLite_dbl($node, $rt_s(1954), 0.003));
-                $c.$setCantAngle(a_JsonLite_dbl($node, $rt_s(1979), 0.0));
-                $c.$setCrossSection(a_ComponentFactory_crossSectionOf(a_JsonLite_str($node, $rt_s(1980), $rt_s(1532))));
+                var$3 = a_JsonLite_dbl($node, $rt_s(2008), 3.0) | 0;
+                var$6 = a_JsonLite_dbl($node, $rt_s(2009), 0.05);
+                var$20 = a_JsonLite_dbl($node, $rt_s(2010), 0.03);
+                var$21 = a_JsonLite_dbl($node, $rt_s(2011), 0.02);
+                iocr_TrapezoidFinSet__init_0($c, var$3, var$6, var$20, var$21, a_JsonLite_dbl($node, $rt_s(2012), 0.03));
+                $c.$setThickness(a_JsonLite_dbl($node, $rt_s(1988), 0.003));
+                $c.$setCantAngle(a_JsonLite_dbl($node, $rt_s(2013), 0.0));
+                $c.$setCrossSection(a_ComponentFactory_crossSectionOf(a_JsonLite_str($node, $rt_s(2014), $rt_s(1567))));
                 break b;
             case 4:
                 $c = iocr_EllipticalFinSet__init_0();
-                $c.$setFinCount(a_JsonLite_dbl($node, $rt_s(1974), 3.0) | 0);
-                $c.$setLength(a_JsonLite_dbl($node, $rt_s(1975), 0.05));
-                $c.$setHeight(a_JsonLite_dbl($node, $rt_s(1978), 0.03));
-                $c.$setThickness(a_JsonLite_dbl($node, $rt_s(1954), 0.003));
-                $c.$setCantAngle(a_JsonLite_dbl($node, $rt_s(1979), 0.0));
-                $c.$setCrossSection(a_ComponentFactory_crossSectionOf(a_JsonLite_str($node, $rt_s(1980), $rt_s(1532))));
+                $c.$setFinCount(a_JsonLite_dbl($node, $rt_s(2008), 3.0) | 0);
+                $c.$setLength(a_JsonLite_dbl($node, $rt_s(2009), 0.05));
+                $c.$setHeight(a_JsonLite_dbl($node, $rt_s(2012), 0.03));
+                $c.$setThickness(a_JsonLite_dbl($node, $rt_s(1988), 0.003));
+                $c.$setCantAngle(a_JsonLite_dbl($node, $rt_s(2013), 0.0));
+                $c.$setCrossSection(a_ComponentFactory_crossSectionOf(a_JsonLite_str($node, $rt_s(2014), $rt_s(1567))));
                 break b;
             case 5:
                 c: {
                     $c = iocr_FreeformFinSet__init_();
-                    $c.$setFinCount(a_JsonLite_dbl($node, $rt_s(1974), 3.0) | 0);
-                    $c.$setThickness(a_JsonLite_dbl($node, $rt_s(1954), 0.003));
-                    $c.$setCantAngle(a_JsonLite_dbl($node, $rt_s(1979), 0.0));
-                    $c.$setCrossSection(a_ComponentFactory_crossSectionOf(a_JsonLite_str($node, $rt_s(1980), $rt_s(1532))));
-                    $rawPoints = $node.$get($rt_s(1981));
+                    $c.$setFinCount(a_JsonLite_dbl($node, $rt_s(2008), 3.0) | 0);
+                    $c.$setThickness(a_JsonLite_dbl($node, $rt_s(1988), 0.003));
+                    $c.$setCantAngle(a_JsonLite_dbl($node, $rt_s(2013), 0.0));
+                    $c.$setCrossSection(a_ComponentFactory_crossSectionOf(a_JsonLite_str($node, $rt_s(2014), $rt_s(1567))));
+                    $rawPoints = $node.$get($rt_s(2015));
                     if ($rt_isInstance($rawPoints, ju_List)) {
                         $list = $rawPoints;
                         $pts = $rt_createArray(iocu_Coordinate, $list.$size());
@@ -53208,7 +53680,7 @@ a_ComponentFactory_create = $node => {
                         while (true) {
                             if ($i >= $list.$size()) {
                                 if ($pts.data.length < 3)
-                                    $rt_throw(jl_IllegalArgumentException__init_0($rt_s(1982)));
+                                    $rt_throw(jl_IllegalArgumentException__init_0($rt_s(2016)));
                                 a_ComponentFactory_setOutline($c, $pts, $node);
                                 break c;
                             }
@@ -53229,30 +53701,30 @@ a_ComponentFactory_create = $node => {
                             var$27[$i] = var$28;
                             $i = $i + 1 | 0;
                         }
-                        $rt_throw(jl_IllegalArgumentException__init_0($rt_s(1983)));
+                        $rt_throw(jl_IllegalArgumentException__init_0($rt_s(2017)));
                     }
                 }
                 break b;
             case 6:
                 $c = iocr_TubeFinSet__init_0();
-                $c.$setFinCount(a_JsonLite_dbl($node, $rt_s(1974), 6.0) | 0);
-                $c.$setLength(a_JsonLite_dbl($node, $rt_s(964), 0.1));
-                $or = a_JsonLite_dbl($node, $rt_s(1971), NaN);
+                $c.$setFinCount(a_JsonLite_dbl($node, $rt_s(2008), 6.0) | 0);
+                $c.$setLength(a_JsonLite_dbl($node, $rt_s(965), 0.1));
+                $or = a_JsonLite_dbl($node, $rt_s(2005), NaN);
                 if (!(isNaN($or) ? 1 : 0))
                     $c.$setOuterRadius($or);
-                $tubeRot = a_JsonLite_dbl($node, $rt_s(1984), 0.0);
+                $tubeRot = a_JsonLite_dbl($node, $rt_s(2018), 0.0);
                 if ($tubeRot !== 0.0)
                     $c.$setBaseRotation($tubeRot);
                 break b;
             case 7:
                 $c = iocr_InnerTube__init_();
-                iocr_RingComponent_setLength($c, a_JsonLite_dbl($node, $rt_s(964), 0.07));
-                $c.$setOuterRadius(a_JsonLite_dbl($node, $rt_s(1971), 0.0095));
-                $c.$setMotorMount(a_JsonLite_bool($node, $rt_s(1972), 0));
-                $c.$setMotorOverhang(a_JsonLite_dbl($node, $rt_s(1973), 0.0));
-                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(1985), 0.0));
-                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(1986), 0.0));
-                $clusterName = a_JsonLite_str($node, $rt_s(1987), null);
+                iocr_RingComponent_setLength($c, a_JsonLite_dbl($node, $rt_s(965), 0.07));
+                $c.$setOuterRadius(a_JsonLite_dbl($node, $rt_s(2005), 0.0095));
+                $c.$setMotorMount(a_JsonLite_bool($node, $rt_s(2006), 0));
+                $c.$setMotorOverhang(a_JsonLite_dbl($node, $rt_s(2007), 0.0));
+                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(2019), 0.0));
+                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(2020), 0.0));
+                $clusterName = a_JsonLite_str($node, $rt_s(2021), null);
                 if ($clusterName !== null && !jl_String_isEmpty($clusterName)) {
                     $cc = null;
                     iocr_ClusterConfiguration_$callClinit();
@@ -53274,21 +53746,21 @@ a_ComponentFactory_create = $node => {
                     if ($known === null) {
                         var$28 = new jl_IllegalArgumentException;
                         var$5 = jl_StringBuilder__init_();
-                        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(1988)), $clusterName);
+                        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2022)), $clusterName);
                         jl_IllegalArgumentException__init_(var$28, jl_StringBuilder_toString(var$5));
                         $rt_throw(var$28);
                     }
                     $c.$setClusterConfiguration($known);
-                    $c.$setClusterScale(a_JsonLite_dbl($node, $rt_s(1989), 1.0));
-                    $c.$setClusterRotation(a_JsonLite_dbl($node, $rt_s(1990), 0.0));
+                    $c.$setClusterScale(a_JsonLite_dbl($node, $rt_s(2023), 1.0));
+                    $c.$setClusterRotation(a_JsonLite_dbl($node, $rt_s(2024), 0.0));
                 }
                 break b;
             case 8:
                 $c = iocr_TubeCoupler__init_0();
-                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(1985), 0.0));
-                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(1986), 0.0));
-                iocr_RingComponent_setLength($c, a_JsonLite_dbl($node, $rt_s(964), 0.05));
-                $or = a_JsonLite_dbl($node, $rt_s(1971), NaN);
+                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(2019), 0.0));
+                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(2020), 0.0));
+                iocr_RingComponent_setLength($c, a_JsonLite_dbl($node, $rt_s(965), 0.05));
+                $or = a_JsonLite_dbl($node, $rt_s(2005), NaN);
                 if (!(isNaN($or) ? 1 : 0))
                     $c.$setOuterRadius($or);
                 else
@@ -53296,58 +53768,58 @@ a_ComponentFactory_create = $node => {
                 break b;
             case 9:
                 $c = iocr_CenteringRing__init_0();
-                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(1985), 0.0));
-                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(1986), 0.0));
-                iocr_RingComponent_setLength($c, a_JsonLite_dbl($node, $rt_s(964), 0.002));
+                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(2019), 0.0));
+                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(2020), 0.0));
+                iocr_RingComponent_setLength($c, a_JsonLite_dbl($node, $rt_s(965), 0.002));
                 a_ComponentFactory_applyLineInstances($c, $node);
                 break b;
             case 10:
                 $c = iocr_Bulkhead__init_0();
-                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(1985), 0.0));
-                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(1986), 0.0));
-                iocr_RingComponent_setLength($c, a_JsonLite_dbl($node, $rt_s(964), 0.002));
+                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(2019), 0.0));
+                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(2020), 0.0));
+                iocr_RingComponent_setLength($c, a_JsonLite_dbl($node, $rt_s(965), 0.002));
                 a_ComponentFactory_applyLineInstances($c, $node);
-                $or = a_JsonLite_dbl($node, $rt_s(1971), NaN);
+                $or = a_JsonLite_dbl($node, $rt_s(2005), NaN);
                 if (!(isNaN($or) ? 1 : 0))
                     $c.$setOuterRadius($or);
                 break b;
             case 11:
                 $c = iocr_EngineBlock__init_0();
-                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(1985), 0.0));
-                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(1986), 0.0));
-                iocr_RingComponent_setLength($c, a_JsonLite_dbl($node, $rt_s(964), 0.005));
-                $or = a_JsonLite_dbl($node, $rt_s(1971), NaN);
+                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(2019), 0.0));
+                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(2020), 0.0));
+                iocr_RingComponent_setLength($c, a_JsonLite_dbl($node, $rt_s(965), 0.005));
+                $or = a_JsonLite_dbl($node, $rt_s(2005), NaN);
                 if (!(isNaN($or) ? 1 : 0))
                     $c.$setOuterRadius($or);
                 break b;
             case 12:
                 $c = iocr_LaunchLug__init_0();
-                $c.$setLength(a_JsonLite_dbl($node, $rt_s(964), 0.05));
-                $c.$setOuterRadius(a_JsonLite_dbl($node, $rt_s(1971), 0.0022));
-                $c.$setThickness(a_JsonLite_dbl($node, $rt_s(1954), 3.0E-4));
+                $c.$setLength(a_JsonLite_dbl($node, $rt_s(965), 0.05));
+                $c.$setOuterRadius(a_JsonLite_dbl($node, $rt_s(2005), 0.0022));
+                $c.$setThickness(a_JsonLite_dbl($node, $rt_s(1988), 3.0E-4));
                 a_ComponentFactory_applyMountAngle($c, $node);
                 a_ComponentFactory_applyLineInstances($c, $node);
                 break b;
             case 13:
                 $c = iocr_RailButton__init_0();
-                if (!a_JsonLite_bool($node, $rt_s(1991), 1))
-                    iocr_RocketComponent_setComment($c, $rt_s(1908));
-                $od = a_JsonLite_dbl($node, $rt_s(1992), NaN);
+                if (!a_JsonLite_bool($node, $rt_s(2025), 1))
+                    iocr_RocketComponent_setComment($c, $rt_s(1942));
+                $od = a_JsonLite_dbl($node, $rt_s(2026), NaN);
                 if (!(isNaN($od) ? 1 : 0))
                     $c.$setOuterDiameter($od);
-                $id = a_JsonLite_dbl($node, $rt_s(1993), NaN);
+                $id = a_JsonLite_dbl($node, $rt_s(2027), NaN);
                 if (!(isNaN($id) ? 1 : 0))
                     $c.$setInnerDiameter($id);
-                $th = a_JsonLite_dbl($node, $rt_s(1994), NaN);
+                $th = a_JsonLite_dbl($node, $rt_s(2028), NaN);
                 if (!(isNaN($th) ? 1 : 0))
                     $c.$setTotalHeight($th);
-                $bh = a_JsonLite_dbl($node, $rt_s(1995), NaN);
+                $bh = a_JsonLite_dbl($node, $rt_s(2029), NaN);
                 if (!(isNaN($bh) ? 1 : 0))
                     $c.$setBaseHeight($bh);
-                $fh = a_JsonLite_dbl($node, $rt_s(1996), NaN);
+                $fh = a_JsonLite_dbl($node, $rt_s(2030), NaN);
                 if (!(isNaN($fh) ? 1 : 0))
                     $c.$setFlangeHeight($fh);
-                $sh = a_JsonLite_dbl($node, $rt_s(1997), NaN);
+                $sh = a_JsonLite_dbl($node, $rt_s(2031), NaN);
                 if (!(isNaN($sh) ? 1 : 0))
                     $c.$setScrewHeight($sh);
                 a_ComponentFactory_applyMountAngle($c, $node);
@@ -53355,68 +53827,68 @@ a_ComponentFactory_create = $node => {
                 break b;
             case 14:
                 $c = iocr_Parachute__init_();
-                iocr_MassObject_setRadialPosition($c, a_JsonLite_dbl($node, $rt_s(1985), 0.0));
-                iocr_MassObject_setRadialDirection($c, a_JsonLite_dbl($node, $rt_s(1986), 0.0));
-                $c.$setDiameter(a_JsonLite_dbl($node, $rt_s(1998), 0.3));
-                $cd = a_JsonLite_dbl($node, $rt_s(1999), NaN);
+                iocr_MassObject_setRadialPosition($c, a_JsonLite_dbl($node, $rt_s(2019), 0.0));
+                iocr_MassObject_setRadialDirection($c, a_JsonLite_dbl($node, $rt_s(2020), 0.0));
+                $c.$setDiameter(a_JsonLite_dbl($node, $rt_s(2032), 0.3));
+                $cd = a_JsonLite_dbl($node, $rt_s(2033), NaN);
                 if (!(isNaN($cd) ? 1 : 0))
                     $c.$setCD($cd);
-                iocr_Parachute_setLineCount($c, a_JsonLite_dbl($node, $rt_s(2000), 6.0) | 0);
-                iocr_Parachute_setLineLength($c, a_JsonLite_dbl($node, $rt_s(2001), 0.3));
-                $chuteSurf = a_JsonLite_dbl($node, $rt_s(2002), NaN);
+                iocr_Parachute_setLineCount($c, a_JsonLite_dbl($node, $rt_s(2034), 6.0) | 0);
+                iocr_Parachute_setLineLength($c, a_JsonLite_dbl($node, $rt_s(2035), 0.3));
+                $chuteSurf = a_JsonLite_dbl($node, $rt_s(2036), NaN);
                 if (!(isNaN($chuteSurf) ? 1 : 0)) {
                     iocm_Material$Type_$callClinit();
                     var$28 = iocm_Material$Type_SURFACE;
-                    var$5 = a_JsonLite_str($node, $rt_s(2003), $rt_s(951));
+                    var$5 = a_JsonLite_str($node, $rt_s(2037), $rt_s(952));
                     iocr_RecoveryDevice_setMaterial($c, iocm_Material_newMaterial(var$28, var$5, $chuteSurf, 1));
                 }
-                $chuteLine = a_JsonLite_dbl($node, $rt_s(2004), NaN);
+                $chuteLine = a_JsonLite_dbl($node, $rt_s(2038), NaN);
                 if (!(isNaN($chuteLine) ? 1 : 0)) {
                     iocm_Material$Type_$callClinit();
                     var$28 = iocm_Material$Type_LINE;
-                    var$5 = a_JsonLite_str($node, $rt_s(2005), $rt_s(951));
+                    var$5 = a_JsonLite_str($node, $rt_s(2039), $rt_s(952));
                     iocr_Parachute_setLineMaterial($c, iocm_Material_newMaterial(var$28, var$5, $chuteLine, 1));
                 }
                 a_ComponentFactory_applyDeployment($c, $node);
                 break b;
             case 15:
                 $c = iocr_Streamer__init_0();
-                iocr_MassObject_setRadialPosition($c, a_JsonLite_dbl($node, $rt_s(1985), 0.0));
-                iocr_MassObject_setRadialDirection($c, a_JsonLite_dbl($node, $rt_s(1986), 0.0));
-                $c.$setStripLength(a_JsonLite_dbl($node, $rt_s(2006), 0.5));
-                $c.$setStripWidth(a_JsonLite_dbl($node, $rt_s(2007), 0.05));
-                $cd = a_JsonLite_dbl($node, $rt_s(1999), NaN);
+                iocr_MassObject_setRadialPosition($c, a_JsonLite_dbl($node, $rt_s(2019), 0.0));
+                iocr_MassObject_setRadialDirection($c, a_JsonLite_dbl($node, $rt_s(2020), 0.0));
+                $c.$setStripLength(a_JsonLite_dbl($node, $rt_s(2040), 0.5));
+                $c.$setStripWidth(a_JsonLite_dbl($node, $rt_s(2041), 0.05));
+                $cd = a_JsonLite_dbl($node, $rt_s(2033), NaN);
                 if (!(isNaN($cd) ? 1 : 0))
                     $c.$setCD($cd);
-                $streamerSurf = a_JsonLite_dbl($node, $rt_s(2002), NaN);
+                $streamerSurf = a_JsonLite_dbl($node, $rt_s(2036), NaN);
                 if (!(isNaN($streamerSurf) ? 1 : 0)) {
                     iocm_Material$Type_$callClinit();
                     var$28 = iocm_Material$Type_SURFACE;
-                    var$5 = a_JsonLite_str($node, $rt_s(2003), $rt_s(951));
+                    var$5 = a_JsonLite_str($node, $rt_s(2037), $rt_s(952));
                     iocr_RecoveryDevice_setMaterial($c, iocm_Material_newMaterial(var$28, var$5, $streamerSurf, 1));
                 }
                 a_ComponentFactory_applyDeployment($c, $node);
                 break b;
             case 16:
                 $c = iocr_ShockCord__init_0();
-                iocr_MassObject_setRadialPosition($c, a_JsonLite_dbl($node, $rt_s(1985), 0.0));
-                iocr_MassObject_setRadialDirection($c, a_JsonLite_dbl($node, $rt_s(1986), 0.0));
-                $c.$setCordLength(a_JsonLite_dbl($node, $rt_s(2008), 0.3));
-                $cordLine = a_JsonLite_dbl($node, $rt_s(2004), NaN);
+                iocr_MassObject_setRadialPosition($c, a_JsonLite_dbl($node, $rt_s(2019), 0.0));
+                iocr_MassObject_setRadialDirection($c, a_JsonLite_dbl($node, $rt_s(2020), 0.0));
+                $c.$setCordLength(a_JsonLite_dbl($node, $rt_s(2042), 0.3));
+                $cordLine = a_JsonLite_dbl($node, $rt_s(2038), NaN);
                 if (!(isNaN($cordLine) ? 1 : 0)) {
                     iocm_Material$Type_$callClinit();
                     var$28 = iocm_Material$Type_LINE;
-                    var$5 = a_JsonLite_str($node, $rt_s(2005), $rt_s(951));
+                    var$5 = a_JsonLite_str($node, $rt_s(2039), $rt_s(952));
                     $c.$setMaterial(iocm_Material_newMaterial(var$28, var$5, $cordLine, 1));
                 }
                 break b;
             case 17:
                 $c = iocr_MassComponent__init_0();
-                $c.$setComponentMass(a_JsonLite_dbl($node, $rt_s(966), 0.01));
-                $c.$setLength(a_JsonLite_dbl($node, $rt_s(964), 0.02));
-                $c.$setRadius(a_JsonLite_dbl($node, $rt_s(2009), 0.005));
-                iocr_MassObject_setRadialPosition($c, a_JsonLite_dbl($node, $rt_s(1985), 0.0));
-                iocr_MassObject_setRadialDirection($c, a_JsonLite_dbl($node, $rt_s(1986), 0.0));
+                $c.$setComponentMass(a_JsonLite_dbl($node, $rt_s(967), 0.01));
+                $c.$setLength(a_JsonLite_dbl($node, $rt_s(965), 0.02));
+                $c.$setRadius(a_JsonLite_dbl($node, $rt_s(2043), 0.005));
+                iocr_MassObject_setRadialPosition($c, a_JsonLite_dbl($node, $rt_s(2019), 0.0));
+                iocr_MassObject_setRadialDirection($c, a_JsonLite_dbl($node, $rt_s(2020), 0.0));
                 break b;
             case 18:
                 $c = iocr_PodSet__init_();
@@ -53428,66 +53900,66 @@ a_ComponentFactory_create = $node => {
         }
         var$28 = new jl_IllegalArgumentException;
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2010)), $type), 39);
+        jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2044)), $type), 39);
         jl_IllegalArgumentException__init_(var$28, jl_StringBuilder_toString(var$5));
         $rt_throw(var$28);
     }
-    $name = a_JsonLite_str($node, $rt_s(926), null);
+    $name = a_JsonLite_str($node, $rt_s(927), null);
     if ($name !== null)
         iocr_RocketComponent_setName($c, $name);
-    $density = a_JsonLite_dbl($node, $rt_s(2011), NaN);
+    $density = a_JsonLite_dbl($node, $rt_s(2045), NaN);
     if (!(isNaN($density) ? 1 : 0) && $density > 0.0) {
         iocm_Material$Type_$callClinit();
         var$28 = iocm_Material$Type_BULK;
-        var$5 = a_JsonLite_str($node, $rt_s(2012), $rt_s(951));
+        var$5 = a_JsonLite_str($node, $rt_s(2046), $rt_s(952));
         $m = iocm_Material_newMaterial(var$28, var$5, $density, 1);
         if ($c instanceof iocr_ExternalComponent)
             $c.$setMaterial($m);
         else if ($c instanceof iocr_StructuralComponent)
             iocr_StructuralComponent_setMaterial($c, $m);
     }
-    $finish = a_JsonLite_str($node, $rt_s(2013), null);
+    $finish = a_JsonLite_str($node, $rt_s(2047), null);
     if ($finish !== null && $c instanceof iocr_ExternalComponent)
         $c.$setFinish(a_ComponentFactory_finishOf($finish));
     if ($c instanceof iocr_FinSet) {
         $fs = $c;
-        $rot = a_JsonLite_dbl($node, $rt_s(1984), 0.0);
+        $rot = a_JsonLite_dbl($node, $rt_s(2018), 0.0);
         if ($rot !== 0.0)
             $fs.$setBaseRotation($rot);
         e: {
-            $section = a_JsonLite_str($node, $rt_s(2014), null);
+            $section = a_JsonLite_str($node, $rt_s(2048), null);
             if ($section !== null) {
                 f: {
                     $s = jl_String_toLowerCase($section);
                     var$3 = (-1);
                     switch (jl_String_hashCode($s)) {
                         case -1710013588:
-                            if (!jl_String_equals($s, $rt_s(1133)))
+                            if (!jl_String_equals($s, $rt_s(1134)))
                                 break f;
                             var$3 = 5;
                             break f;
                         case -1596024445:
-                            if (!jl_String_equals($s, $rt_s(1134)))
+                            if (!jl_String_equals($s, $rt_s(1135)))
                                 break f;
                             var$3 = 2;
                             break f;
                         case -1359660469:
-                            if (!jl_String_equals($s, $rt_s(1135)))
+                            if (!jl_String_equals($s, $rt_s(1136)))
                                 break f;
                             var$3 = 0;
                             break f;
                         case -444400121:
-                            if (!jl_String_equals($s, $rt_s(1136)))
+                            if (!jl_String_equals($s, $rt_s(1137)))
                                 break f;
                             var$3 = 4;
                             break f;
                         case 3373393:
-                            if (!jl_String_equals($s, $rt_s(1137)))
+                            if (!jl_String_equals($s, $rt_s(1138)))
                                 break f;
                             var$3 = 1;
                             break f;
                         case 635517422:
-                            if (!jl_String_equals($s, $rt_s(1138)))
+                            if (!jl_String_equals($s, $rt_s(1139)))
                                 break f;
                             var$3 = 3;
                             break f;
@@ -53507,81 +53979,81 @@ a_ComponentFactory_create = $node => {
                 }
                 var$28 = new jl_IllegalArgumentException;
                 var$5 = jl_StringBuilder__init_();
-                jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2015)), $section), 39);
+                jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2049)), $section), 39);
                 jl_IllegalArgumentException__init_(var$28, jl_StringBuilder_toString(var$5));
                 $rt_throw(var$28);
             }
         }
-        $fs.$setAirfoilLeDiamond(a_JsonLite_dbl($node, $rt_s(2016), 0.0));
-        $fs.$setAirfoilTeDiamond(a_JsonLite_dbl($node, $rt_s(2017), 0.0));
-        $fs.$setFinLeRadius(a_JsonLite_dbl($node, $rt_s(2018), 0.0));
-        $filletRadius = a_JsonLite_dbl($node, $rt_s(2019), 0.0);
+        $fs.$setAirfoilLeDiamond(a_JsonLite_dbl($node, $rt_s(2050), 0.0));
+        $fs.$setAirfoilTeDiamond(a_JsonLite_dbl($node, $rt_s(2051), 0.0));
+        $fs.$setFinLeRadius(a_JsonLite_dbl($node, $rt_s(2052), 0.0));
+        $filletRadius = a_JsonLite_dbl($node, $rt_s(2053), 0.0);
         if ($filletRadius > 0.0) {
             $fs.$setFilletRadius($filletRadius);
-            $filletDensity = a_JsonLite_dbl($node, $rt_s(2020), NaN);
+            $filletDensity = a_JsonLite_dbl($node, $rt_s(2054), NaN);
             if (!(isNaN($filletDensity) ? 1 : 0) && $filletDensity > 0.0) {
                 iocm_Material$Type_$callClinit();
                 var$28 = iocm_Material$Type_BULK;
-                var$5 = a_JsonLite_str($node, $rt_s(2021), $rt_s(951));
+                var$5 = a_JsonLite_str($node, $rt_s(2055), $rt_s(952));
                 $fs.$setFilletMaterial(iocm_Material_newMaterial(var$28, var$5, $filletDensity, 1));
             }
         }
     }
     a_ComponentFactory_applyOverrides($c, $node);
-    $nozzleWeight = a_JsonLite_dbl($node, $rt_s(2022), NaN);
+    $nozzleWeight = a_JsonLite_dbl($node, $rt_s(2056), NaN);
     if ($rt_isInstance($c, iocr_MotorMount) && (isFinite($nozzleWeight) ? 1 : 0) && $nozzleWeight >= 0.0 && $nozzleWeight <= 1000000.0)
         iocr_RocketComponent_setNozzleExitWeight($c, $nozzleWeight);
-    $position = a_JsonLite_obj($node, $rt_s(2023));
+    $position = a_JsonLite_obj($node, $rt_s(2057));
     if ($position !== null && !($c instanceof iocr_ComponentAssembly)) {
-        $c.$setAxialMethod(a_ComponentFactory_axialMethodOf(a_JsonLite_str($position, $rt_s(2024), $rt_s(2025))));
-        $c.$setAxialOffset0(a_JsonLite_dbl($position, $rt_s(2026), 0.0));
+        $c.$setAxialMethod(a_ComponentFactory_axialMethodOf(a_JsonLite_str($position, $rt_s(2058), $rt_s(1188))));
+        $c.$setAxialOffset0(a_JsonLite_dbl($position, $rt_s(2059), 0.0));
     }
     a_ComponentFactory_applyTypeExtras($c, $node);
     return $c;
 },
 a_ComponentFactory_applyOverrides = ($c, $node) => {
     let $overrideMass, $overrideCGX, $overrideCD, $bodyRatio, $referenceRadius;
-    $overrideMass = a_JsonLite_dbl($node, $rt_s(2027), NaN);
+    $overrideMass = a_JsonLite_dbl($node, $rt_s(2060), NaN);
     if (!(isNaN($overrideMass) ? 1 : 0)) {
         iocr_RocketComponent_setOverrideMass($c, $overrideMass);
         iocr_RocketComponent_setMassOverridden($c, 1);
     }
-    $overrideCGX = a_JsonLite_dbl($node, $rt_s(2028), NaN);
+    $overrideCGX = a_JsonLite_dbl($node, $rt_s(2061), NaN);
     if (!(isNaN($overrideCGX) ? 1 : 0)) {
         iocr_RocketComponent_setOverrideCGX($c, $overrideCGX);
         iocr_RocketComponent_setCGOverridden($c, 1);
     }
-    $overrideCD = a_JsonLite_dbl($node, $rt_s(2029), NaN);
+    $overrideCD = a_JsonLite_dbl($node, $rt_s(2062), NaN);
     if (!(isNaN($overrideCD) ? 1 : 0)) {
         iocr_RocketComponent_setOverrideCD($c, $overrideCD);
         iocr_RocketComponent_setCDOverridden($c, 1);
     }
-    $bodyRatio = a_JsonLite_dbl($node, $rt_s(2030), NaN);
+    $bodyRatio = a_JsonLite_dbl($node, $rt_s(2063), NaN);
     if (!(isNaN($bodyRatio) ? 1 : 0)) {
         iocr_RocketComponent_setOverrideCDBodyRatio($c, $bodyRatio);
-        iocr_RocketComponent_setOverrideCDBodyIncludesBase($c, a_JsonLite_bool($node, $rt_s(2031), 1));
-        iocr_RocketComponent_setOverrideCDBodyNormalized($c, a_JsonLite_bool($node, $rt_s(2032), 0));
+        iocr_RocketComponent_setOverrideCDBodyIncludesBase($c, a_JsonLite_bool($node, $rt_s(2064), 1));
+        iocr_RocketComponent_setOverrideCDBodyNormalized($c, a_JsonLite_bool($node, $rt_s(2065), 0));
     }
-    $referenceRadius = a_JsonLite_dbl($node, $rt_s(2033), NaN);
+    $referenceRadius = a_JsonLite_dbl($node, $rt_s(2066), NaN);
     if ((isFinite($referenceRadius) ? 1 : 0) && $referenceRadius > 0.0)
         iocr_RocketComponent_setOverrideCDReferenceRadius($c, $referenceRadius);
-    if (a_JsonLite_bool($node, $rt_s(2034), 0))
+    if (a_JsonLite_bool($node, $rt_s(2067), 0))
         $c.$setSubcomponentsOverriddenMass(1);
-    if (a_JsonLite_bool($node, $rt_s(2035), 0))
+    if (a_JsonLite_bool($node, $rt_s(2068), 0))
         $c.$setSubcomponentsOverriddenCG(1);
-    if (a_JsonLite_bool($node, $rt_s(2036), 0))
+    if (a_JsonLite_bool($node, $rt_s(2069), 0))
         $c.$setSubcomponentsOverriddenCD(1);
 },
 a_ComponentFactory_applyDeployment = ($device, $node) => {
     let $config, $event, $altitude, $delay;
     $config = ($device.$getDeploymentConfigurations()).$getDefault();
-    $event = a_JsonLite_str($node, $rt_s(2037), null);
+    $event = a_JsonLite_str($node, $rt_s(2070), null);
     if ($event !== null)
         $config.$setDeployEvent(a_ComponentFactory_deployEventOf($event));
-    $altitude = a_JsonLite_dbl($node, $rt_s(2038), NaN);
+    $altitude = a_JsonLite_dbl($node, $rt_s(2071), NaN);
     if (!(isNaN($altitude) ? 1 : 0))
         $config.$setDeployAltitude($altitude);
-    $delay = a_JsonLite_dbl($node, $rt_s(2039), NaN);
+    $delay = a_JsonLite_dbl($node, $rt_s(2072), NaN);
     if (!(isNaN($delay) ? 1 : 0))
         $config.$setDeployDelay($delay);
 },
@@ -53592,27 +54064,27 @@ a_ComponentFactory_deployEventOf = $name => {
         var$3 = (-1);
         switch (jl_String_hashCode(var$2)) {
             case -1792139881:
-                if (!jl_String_equals(var$2, $rt_s(940)))
+                if (!jl_String_equals(var$2, $rt_s(941)))
                     break a;
                 var$3 = 4;
                 break a;
             case -1411096281:
-                if (!jl_String_equals(var$2, $rt_s(942)))
+                if (!jl_String_equals(var$2, $rt_s(943)))
                     break a;
                 var$3 = 1;
                 break a;
             case -1109843021:
-                if (!jl_String_equals(var$2, $rt_s(943)))
+                if (!jl_String_equals(var$2, $rt_s(944)))
                     break a;
                 var$3 = 0;
                 break a;
             case 104712844:
-                if (!jl_String_equals(var$2, $rt_s(944)))
+                if (!jl_String_equals(var$2, $rt_s(945)))
                     break a;
                 var$3 = 3;
                 break a;
             case 2036550306:
-                if (!jl_String_equals(var$2, $rt_s(1045)))
+                if (!jl_String_equals(var$2, $rt_s(1046)))
                     break a;
                 var$3 = 2;
                 break a;
@@ -53650,52 +54122,52 @@ a_ComponentFactory_finishOf = $name => {
         var$3 = (-1);
         switch (jl_String_hashCode(var$2)) {
             case -1249476625:
-                if (!jl_String_equals(var$2, $rt_s(1543)))
+                if (!jl_String_equals(var$2, $rt_s(1578)))
                     break a;
                 var$3 = 4;
                 break a;
             case -1124793468:
-                if (!jl_String_equals(var$2, $rt_s(1539)))
+                if (!jl_String_equals(var$2, $rt_s(1574)))
                     break a;
                 var$3 = 1;
                 break a;
             case -1073910849:
-                if (!jl_String_equals(var$2, $rt_s(1546)))
+                if (!jl_String_equals(var$2, $rt_s(1581)))
                     break a;
                 var$3 = 5;
                 break a;
             case -1039745817:
-                if (!jl_String_equals(var$2, $rt_s(1541)))
+                if (!jl_String_equals(var$2, $rt_s(1576)))
                     break a;
                 var$3 = 8;
                 break a;
             case -898533970:
-                if (!jl_String_equals(var$2, $rt_s(1542)))
+                if (!jl_String_equals(var$2, $rt_s(1577)))
                     break a;
                 var$3 = 3;
                 break a;
             case 108703929:
-                if (!jl_String_equals(var$2, $rt_s(1538)))
+                if (!jl_String_equals(var$2, $rt_s(1573)))
                     break a;
                 var$3 = 0;
                 break a;
             case 547369840:
-                if (!jl_String_equals(var$2, $rt_s(1544)))
+                if (!jl_String_equals(var$2, $rt_s(1579)))
                     break a;
                 var$3 = 6;
                 break a;
             case 852567563:
-                if (!jl_String_equals(var$2, $rt_s(1540)))
+                if (!jl_String_equals(var$2, $rt_s(1575)))
                     break a;
                 var$3 = 2;
                 break a;
             case 1086463900:
-                if (!jl_String_equals(var$2, $rt_s(2040)))
+                if (!jl_String_equals(var$2, $rt_s(2073)))
                     break a;
                 var$3 = 9;
                 break a;
             case 1269398787:
-                if (!jl_String_equals(var$2, $rt_s(1545)))
+                if (!jl_String_equals(var$2, $rt_s(1580)))
                     break a;
                 var$3 = 7;
                 break a;
@@ -53741,7 +54213,7 @@ a_ComponentFactory_finishOf = $name => {
 },
 a_ComponentFactory_attachChildren = ($parent, $node, $idIndex) => {
     let $kids, var$5, $kid, $child, $id;
-    $kids = a_JsonLite_objList($node, $rt_s(933));
+    $kids = a_JsonLite_objList($node, $rt_s(934));
     var$5 = $kids.$iterator();
     while (var$5.$hasNext()) {
         $kid = var$5.$next();
@@ -53754,7 +54226,7 @@ a_ComponentFactory_attachChildren = ($parent, $node, $idIndex) => {
         a_ComponentFactory_applyPostAttachDimensions($child, $kid);
         if ($child instanceof iocr_TubeFinSet)
             a_ComponentFactory_applyTubeFinThickness($child, $kid);
-        $id = a_JsonLite_str($kid, $rt_s(931), null);
+        $id = a_JsonLite_str($kid, $rt_s(932), null);
         if ($id !== null)
             $idIndex.$put($id, $child);
         a_ComponentFactory_attachChildren($child, $kid, $idIndex);
@@ -53762,12 +54234,12 @@ a_ComponentFactory_attachChildren = ($parent, $node, $idIndex) => {
 },
 a_ComponentFactory_applyFinTabs = ($fins, $node) => {
     let $tabHeight, $tabLength;
-    $tabHeight = a_JsonLite_dbl($node, $rt_s(2041), 0.0);
-    $tabLength = a_JsonLite_dbl($node, $rt_s(2042), 0.0);
+    $tabHeight = a_JsonLite_dbl($node, $rt_s(2074), 0.0);
+    $tabLength = a_JsonLite_dbl($node, $rt_s(2075), 0.0);
     if (!($tabHeight <= 0.0) && !($tabLength <= 0.0)) {
-        $fins.$setTabOffsetMethod(a_ComponentFactory_axialMethodOf(a_JsonLite_str($node, $rt_s(2043), $rt_s(2044))));
+        $fins.$setTabOffsetMethod(a_ComponentFactory_axialMethodOf(a_JsonLite_str($node, $rt_s(2076), $rt_s(2077))));
         $fins.$setTabLength0($tabLength);
-        $fins.$setTabOffset(a_JsonLite_dbl($node, $rt_s(2045), 0.0));
+        $fins.$setTabOffset(a_JsonLite_dbl($node, $rt_s(2078), 0.0));
         $fins.$setTabHeight0($tabHeight);
         return;
     }
@@ -53775,26 +54247,26 @@ a_ComponentFactory_applyFinTabs = ($fins, $node) => {
 a_ComponentFactory_applyPostAttachDimensions = ($child, $node) => {
     let var$3, var$4, $ring, $or, $ir;
     a: {
-        var$3 = a_JsonLite_str($node, $rt_s(929), $rt_s(13));
+        var$3 = a_JsonLite_str($node, $rt_s(930), $rt_s(13));
         var$4 = (-1);
         switch (jl_String_hashCode(var$3)) {
             case -526994982:
-                if (!jl_String_equals(var$3, $rt_s(1940)))
+                if (!jl_String_equals(var$3, $rt_s(1974)))
                     break a;
                 var$4 = 0;
                 break a;
             case 340985262:
-                if (!jl_String_equals(var$3, $rt_s(1941)))
+                if (!jl_String_equals(var$3, $rt_s(1975)))
                     break a;
                 var$4 = 1;
                 break a;
             case 647486237:
-                if (!jl_String_equals(var$3, $rt_s(1944)))
+                if (!jl_String_equals(var$3, $rt_s(1978)))
                     break a;
                 var$4 = 3;
                 break a;
             case 1703666571:
-                if (!jl_String_equals(var$3, $rt_s(1947)))
+                if (!jl_String_equals(var$3, $rt_s(1981)))
                     break a;
                 var$4 = 2;
                 break a;
@@ -53806,17 +54278,17 @@ a_ComponentFactory_applyPostAttachDimensions = ($child, $node) => {
             case 0:
                 break;
             case 1:
-                $child.$setThickness(a_JsonLite_dbl($node, $rt_s(1954), 5.0E-4));
+                $child.$setThickness(a_JsonLite_dbl($node, $rt_s(1988), 5.0E-4));
                 break b;
             case 2:
-                $child.$setThickness(a_JsonLite_dbl($node, $rt_s(1954), 9.5E-4));
+                $child.$setThickness(a_JsonLite_dbl($node, $rt_s(1988), 9.5E-4));
                 break b;
             case 3:
                 $ring = $child;
-                $or = a_JsonLite_dbl($node, $rt_s(1971), NaN);
+                $or = a_JsonLite_dbl($node, $rt_s(2005), NaN);
                 if (!(isNaN($or) ? 1 : 0))
                     $ring.$setOuterRadius($or);
-                $ir = a_JsonLite_dbl($node, $rt_s(2046), NaN);
+                $ir = a_JsonLite_dbl($node, $rt_s(2079), NaN);
                 if (isNaN($ir) ? 1 : 0)
                     break b;
                 a_ComponentFactory_setStatedInnerRadius($ring, $ir);
@@ -53824,40 +54296,40 @@ a_ComponentFactory_applyPostAttachDimensions = ($child, $node) => {
             default:
                 break b;
         }
-        $child.$setThickness(a_JsonLite_dbl($node, $rt_s(1954), 5.0E-4));
+        $child.$setThickness(a_JsonLite_dbl($node, $rt_s(1988), 5.0E-4));
     }
 },
 a_ComponentFactory_applyTubeFinThickness = ($fins, $node) => {
     let $thickness;
-    $thickness = a_JsonLite_dbl($node, $rt_s(1954), NaN);
+    $thickness = a_JsonLite_dbl($node, $rt_s(1988), NaN);
     if (!(isNaN($thickness) ? 1 : 0))
         $fins.$setThickness($thickness);
 },
 a_ComponentFactory_applyLineInstances = ($li, $node) => {
     let $count;
-    $count = a_JsonLite_dbl($node, $rt_s(2047), NaN);
+    $count = a_JsonLite_dbl($node, $rt_s(2080), NaN);
     if (isNaN($count) ? 1 : 0)
         return;
     $li.$setInstanceCount(jl_Math_min(64, jl_Math_max0(1, Long_lo((jl_Math_round($count))))));
-    $li.$setInstanceSeparation(a_JsonLite_dbl($node, $rt_s(2048), 0.0));
+    $li.$setInstanceSeparation(a_JsonLite_dbl($node, $rt_s(2081), 0.0));
 },
 a_ComponentFactory_applyMountAngle = ($ap, $node) => {
-    $ap.$setAngleOffset(a_JsonLite_dbl($node, $rt_s(2049), 0.0));
+    $ap.$setAngleOffset(a_JsonLite_dbl($node, $rt_s(2082), 0.0));
 },
 a_ComponentFactory_applyAssembly = ($child, $node) => {
     let $ring, var$4, $position;
     $ring = $child;
-    $ring.$setInstanceCount(a_JsonLite_dbl($node, $rt_s(2047), 2.0) | 0);
-    $ring.$setRadiusMethod(a_ComponentFactory_radiusMethodOf(a_JsonLite_str($node, $rt_s(2050), $rt_s(2051))));
-    $ring.$setRadiusOffset(a_JsonLite_dbl($node, $rt_s(2052), 0.0));
-    $ring.$setAngleOffset(a_JsonLite_dbl($node, $rt_s(2049), 0.0));
+    $ring.$setInstanceCount(a_JsonLite_dbl($node, $rt_s(2080), 2.0) | 0);
+    $ring.$setRadiusMethod(a_ComponentFactory_radiusMethodOf(a_JsonLite_str($node, $rt_s(2083), $rt_s(2084))));
+    $ring.$setRadiusOffset(a_JsonLite_dbl($node, $rt_s(2085), 0.0));
+    $ring.$setAngleOffset(a_JsonLite_dbl($node, $rt_s(2082), 0.0));
     var$4 = $child instanceof iocr_ParallelStage;
     if (var$4)
-        $ring.$setAngleMethod(a_ComponentFactory_angleMethodOf(a_JsonLite_str($node, $rt_s(2053), $rt_s(2051))));
-    $position = a_JsonLite_obj($node, $rt_s(2023));
+        $ring.$setAngleMethod(a_ComponentFactory_angleMethodOf(a_JsonLite_str($node, $rt_s(2086), $rt_s(2084))));
+    $position = a_JsonLite_obj($node, $rt_s(2057));
     if ($position !== null) {
-        $child.$setAxialMethod(a_ComponentFactory_axialMethodOf(a_JsonLite_str($position, $rt_s(2024), $rt_s(2054))));
-        $child.$setAxialOffset0(a_JsonLite_dbl($position, $rt_s(2026), 0.0));
+        $child.$setAxialMethod(a_ComponentFactory_axialMethodOf(a_JsonLite_str($position, $rt_s(2058), $rt_s(1186))));
+        $child.$setAxialOffset0(a_JsonLite_dbl($position, $rt_s(2059), 0.0));
     }
     if (var$4)
         a_OrkEngine_applySeparationConfig($child, $node);
@@ -53869,22 +54341,22 @@ a_ComponentFactory_radiusMethodOf = $name => {
         var$3 = (-1);
         switch (jl_String_hashCode(var$2)) {
             case -1853231955:
-                if (!jl_String_equals(var$2, $rt_s(2055)))
+                if (!jl_String_equals(var$2, $rt_s(2087)))
                     break a;
                 var$3 = 1;
                 break a;
             case -554435892:
-                if (!jl_String_equals(var$2, $rt_s(2051)))
+                if (!jl_String_equals(var$2, $rt_s(2084)))
                     break a;
                 var$3 = 3;
                 break a;
             case 3151468:
-                if (!jl_String_equals(var$2, $rt_s(2056)))
+                if (!jl_String_equals(var$2, $rt_s(1189)))
                     break a;
                 var$3 = 0;
                 break a;
             case 939647441:
-                if (!jl_String_equals(var$2, $rt_s(2057)))
+                if (!jl_String_equals(var$2, $rt_s(1187)))
                     break a;
                 var$3 = 2;
                 break a;
@@ -53919,12 +54391,12 @@ a_ComponentFactory_angleMethodOf = $name => {
         var$3 = (-1);
         switch (jl_String_hashCode(var$2)) {
             case -554435892:
-                if (!jl_String_equals(var$2, $rt_s(2051)))
+                if (!jl_String_equals(var$2, $rt_s(2084)))
                     break a;
                 var$3 = 1;
                 break a;
             case 97445748:
-                if (!jl_String_equals(var$2, $rt_s(2058)))
+                if (!jl_String_equals(var$2, $rt_s(2088)))
                     break a;
                 var$3 = 0;
                 break a;
@@ -53953,32 +54425,32 @@ a_ComponentFactory_shapeOf = $name => {
         var$3 = (-1);
         switch (jl_String_hashCode(var$2)) {
             case 99032304:
-                if (!jl_String_equals(var$2, $rt_s(1053)))
+                if (!jl_String_equals(var$2, $rt_s(1054)))
                     break a;
                 var$3 = 4;
                 break a;
             case 105683968:
-                if (!jl_String_equals(var$2, $rt_s(1054)))
+                if (!jl_String_equals(var$2, $rt_s(1055)))
                     break a;
                 var$3 = 5;
                 break a;
             case 106858757:
-                if (!jl_String_equals(var$2, $rt_s(1055)))
+                if (!jl_String_equals(var$2, $rt_s(1056)))
                     break a;
                 var$3 = 2;
                 break a;
             case 951200583:
-                if (!jl_String_equals(var$2, $rt_s(1056)))
+                if (!jl_String_equals(var$2, $rt_s(1057)))
                     break a;
                 var$3 = 0;
                 break a;
             case 1554829059:
-                if (!jl_String_equals(var$2, $rt_s(1057)))
+                if (!jl_String_equals(var$2, $rt_s(1058)))
                     break a;
                 var$3 = 1;
                 break a;
             case 1944592185:
-                if (!jl_String_equals(var$2, $rt_s(1058)))
+                if (!jl_String_equals(var$2, $rt_s(1059)))
                     break a;
                 var$3 = 3;
                 break a;
@@ -54019,17 +54491,17 @@ a_ComponentFactory_crossSectionOf = $name => {
         var$3 = (-1);
         switch (jl_String_hashCode(var$2)) {
             case -991965194:
-                if (!jl_String_equals(var$2, $rt_s(1534)))
+                if (!jl_String_equals(var$2, $rt_s(1569)))
                     break a;
                 var$3 = 1;
                 break a;
             case -894674659:
-                if (!jl_String_equals(var$2, $rt_s(1532)))
+                if (!jl_String_equals(var$2, $rt_s(1567)))
                     break a;
                 var$3 = 2;
                 break a;
             case 1385468589:
-                if (!jl_String_equals(var$2, $rt_s(1533)))
+                if (!jl_String_equals(var$2, $rt_s(1568)))
                     break a;
                 var$3 = 0;
                 break a;
@@ -54061,22 +54533,22 @@ a_ComponentFactory_axialMethodOf = $name => {
         var$3 = (-1);
         switch (jl_String_hashCode(var$2)) {
             case -1383228885:
-                if (!jl_String_equals(var$2, $rt_s(2054)))
+                if (!jl_String_equals(var$2, $rt_s(1186)))
                     break a;
                 var$3 = 2;
                 break a;
             case -1074341483:
-                if (!jl_String_equals(var$2, $rt_s(2044)))
+                if (!jl_String_equals(var$2, $rt_s(2077)))
                     break a;
                 var$3 = 1;
                 break a;
             case 115029:
-                if (!jl_String_equals(var$2, $rt_s(2025)))
+                if (!jl_String_equals(var$2, $rt_s(1188)))
                     break a;
                 var$3 = 3;
                 break a;
             case 1728122231:
-                if (!jl_String_equals(var$2, $rt_s(2059)))
+                if (!jl_String_equals(var$2, $rt_s(2089)))
                     break a;
                 var$3 = 0;
                 break a;
@@ -54109,43 +54581,43 @@ a_ComponentFactory_setOutline = ($fins, $pts, $node) => {
     $fins.$setPoints0($pts);
     if (!$fins.$isOutlineRefused())
         return;
-    $label = a_JsonLite_str($node, $rt_s(926), null);
+    $label = a_JsonLite_str($node, $rt_s(927), null);
     if ($label === null)
-        $label = a_JsonLite_str($node, $rt_s(931), $rt_s(2060));
+        $label = a_JsonLite_str($node, $rt_s(932), $rt_s(2090));
     var$5 = new jl_IllegalArgumentException;
     var$6 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(2061)), $label), $rt_s(2062));
+    jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(2091)), $label), $rt_s(2092));
     jl_IllegalArgumentException__init_(var$5, jl_StringBuilder_toString(var$6));
     $rt_throw(var$5);
 },
 a_ComponentFactory_applyTypeExtras = ($c, $node) => {
     let var$3, var$4;
     a: {
-        var$3 = a_JsonLite_str($node, $rt_s(929), $rt_s(13));
+        var$3 = a_JsonLite_str($node, $rt_s(930), $rt_s(13));
         var$4 = (-1);
         switch (jl_String_hashCode(var$3)) {
             case 1552956790:
-                if (!jl_String_equals(var$3, $rt_s(1945)))
+                if (!jl_String_equals(var$3, $rt_s(1979)))
                     break a;
                 var$4 = 3;
                 break a;
             case 1703614246:
-                if (!jl_String_equals(var$3, $rt_s(1946)))
+                if (!jl_String_equals(var$3, $rt_s(1980)))
                     break a;
                 var$4 = 4;
                 break a;
             case 1790934061:
-                if (!jl_String_equals(var$3, $rt_s(1948)))
+                if (!jl_String_equals(var$3, $rt_s(1982)))
                     break a;
                 var$4 = 1;
                 break a;
             case 1829638464:
-                if (!jl_String_equals(var$3, $rt_s(1949)))
+                if (!jl_String_equals(var$3, $rt_s(1983)))
                     break a;
                 var$4 = 2;
                 break a;
             case 1945316161:
-                if (!jl_String_equals(var$3, $rt_s(1950)))
+                if (!jl_String_equals(var$3, $rt_s(1984)))
                     break a;
                 var$4 = 0;
                 break a;
@@ -54162,7 +54634,7 @@ a_ComponentFactory_applyTypeExtras = ($c, $node) => {
                 case 3:
                     break c;
                 case 4:
-                    if (!a_JsonLite_bool($node, $rt_s(1956), 0))
+                    if (!a_JsonLite_bool($node, $rt_s(1990), 0))
                         break b;
                     $c.$setFilled(1);
                     break b;
@@ -54172,16 +54644,16 @@ a_ComponentFactory_applyTypeExtras = ($c, $node) => {
             a_ComponentFactory_applyPackedSize($c, $node);
             break b;
         }
-        if (a_JsonLite_bool($node, $rt_s(2063), 0))
+        if (a_JsonLite_bool($node, $rt_s(2093), 0))
             $c.$setFlipped(1, 0);
     }
 },
 a_ComponentFactory_applyPackedSize = ($m, $node) => {
     let $length, $radius;
-    $length = a_JsonLite_dbl($node, $rt_s(2064), NaN);
+    $length = a_JsonLite_dbl($node, $rt_s(2094), NaN);
     if (!(isNaN($length) ? 1 : 0))
         $m.$setLength($length);
-    $radius = a_JsonLite_dbl($node, $rt_s(2065), NaN);
+    $radius = a_JsonLite_dbl($node, $rt_s(2095), NaN);
     if (!(isNaN($radius) ? 1 : 0))
         $m.$setRadius($radius);
 },
@@ -54235,7 +54707,7 @@ a_ActiveLengthListener_record = ($this, $status) => {
 },
 a_ActiveLengthListener__clinit_ = () => {
     iocu_UnitGroup_$callClinit();
-    a_ActiveLengthListener_LENGTH = iocs_FlightDataType_getType($rt_s(2066), $rt_s(1110), iocu_UnitGroup_UNITS_LENGTH);
+    a_ActiveLengthListener_LENGTH = iocs_FlightDataType_getType($rt_s(2096), $rt_s(1111), iocu_UnitGroup_UNITS_LENGTH);
 };
 function ju_IllegalFormatConversionException() {
     let a = this; ju_IllegalFormatException.call(a);
@@ -54246,7 +54718,7 @@ let ju_IllegalFormatConversionException__init_0 = ($this, $conversion, $argument
     let var$3, var$4;
     var$3 = jl_String_valueOf($argumentClass);
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(2067)), var$3), $rt_s(2068)), $conversion), $rt_s(2069));
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(2097)), var$3), $rt_s(2098)), $conversion), $rt_s(2099));
     ju_IllegalFormatException__init_($this, jl_StringBuilder_toString(var$4));
     $this.$conversion = $conversion;
     $this.$argumentClass = $argumentClass;
@@ -54363,7 +54835,7 @@ jl_System_arraycopy = ($src, $srcPos, $dest, $destPos, $length) => {
         }
         $rt_throw(jl_IndexOutOfBoundsException__init_());
     }
-    $rt_throw(jl_NullPointerException__init_($rt_s(2070)));
+    $rt_throw(jl_NullPointerException__init_($rt_s(2100)));
 },
 jl_System_fastArraycopy = ($src, $srcPos, $dest, $destPos, $length) => {
     let var$6;
@@ -54400,22 +54872,22 @@ jl_System_initPropertiesIfNeeded = () => {
     let var$1;
     if (jl_System_properties === null) {
         var$1 = ju_Properties__init_1();
-        var$1.$put($rt_s(2071), $rt_s(2072));
-        var$1.$put($rt_s(2073), $rt_s(2074));
-        var$1.$put($rt_s(2075), !(otrf_VirtualFileSystemProvider_getInstance()).$isWindows() ? $rt_s(1902) : $rt_s(2076));
-        var$1.$put($rt_s(2077), !(otrf_VirtualFileSystemProvider_getInstance()).$isWindows() ? $rt_s(2078) : $rt_s(2079));
-        var$1.$put($rt_s(2080), jl_System_lineSeparator());
-        var$1.$put($rt_s(2081), jl_System_getTempDir());
-        var$1.$put($rt_s(2082), $rt_s(2072));
-        var$1.$put($rt_s(2083), jl_System_getHomeDir());
+        var$1.$put($rt_s(2101), $rt_s(2102));
+        var$1.$put($rt_s(2103), $rt_s(2104));
+        var$1.$put($rt_s(2105), !(otrf_VirtualFileSystemProvider_getInstance()).$isWindows() ? $rt_s(1936) : $rt_s(2106));
+        var$1.$put($rt_s(2107), !(otrf_VirtualFileSystemProvider_getInstance()).$isWindows() ? $rt_s(2108) : $rt_s(2109));
+        var$1.$put($rt_s(2110), jl_System_lineSeparator());
+        var$1.$put($rt_s(2111), jl_System_getTempDir());
+        var$1.$put($rt_s(2112), $rt_s(2102));
+        var$1.$put($rt_s(2113), jl_System_getHomeDir());
         jl_System_properties = ju_Properties__init_2(var$1);
     }
 },
 jl_System_getTempDir = () => {
-    return $rt_s(2084);
+    return $rt_s(2114);
 },
 jl_System_getHomeDir = () => {
-    return $rt_s(1902);
+    return $rt_s(1936);
 },
 jl_System_getProperty = $key => {
     jl_System_initPropertiesIfNeeded();
@@ -54428,7 +54900,7 @@ jl_System_identityHashCode = $x => {
     return $x === null ? 0 : jl_Object_identity($x);
 },
 jl_System_lineSeparator = () => {
-    return $rt_s(1163);
+    return $rt_s(1164);
 };
 function iocs_EventQueue() {
     ju_PriorityQueue.call(this);
@@ -54487,23 +54959,23 @@ jm_Conversion_toDecimalScaledString = ($val, $scale) => {
             case 0:
                 break;
             case 1:
-                return $rt_s(2085);
+                return $rt_s(2115);
             case 2:
-                return $rt_s(2086);
+                return $rt_s(2116);
             case 3:
-                return $rt_s(2087);
+                return $rt_s(2117);
             case 4:
-                return $rt_s(2088);
+                return $rt_s(2118);
             case 5:
-                return $rt_s(2089);
+                return $rt_s(2119);
             case 6:
-                return $rt_s(2090);
+                return $rt_s(2120);
             default:
                 $result1 = jl_StringBuilder__init_();
                 if ($scale >= 0)
-                    $result1.$append1($rt_s(2091));
+                    $result1.$append1($rt_s(2121));
                 else
-                    $result1.$append1($rt_s(2092));
+                    $result1.$append1($rt_s(2122));
                 $result1.$append3( -$scale | 0);
                 return $result1.$toString();
         }
@@ -54658,24 +55130,24 @@ jm_Conversion_toDecimalScaledString0 = ($v, $scale) => {
             case 0:
                 break;
             case 1:
-                return $rt_s(2085);
+                return $rt_s(2115);
             case 2:
-                return $rt_s(2086);
+                return $rt_s(2116);
             case 3:
-                return $rt_s(2087);
+                return $rt_s(2117);
             case 4:
-                return $rt_s(2088);
+                return $rt_s(2118);
             case 5:
-                return $rt_s(2089);
+                return $rt_s(2119);
             case 6:
-                return $rt_s(2090);
+                return $rt_s(2120);
             default:
                 $result1 = jl_StringBuilder__init_();
                 if ($scale >= 0)
-                    $result1.$append1($rt_s(2091));
+                    $result1.$append1($rt_s(2121));
                 else
-                    $result1.$append1($rt_s(2092));
-                $result1.$append1($scale == (-2147483648) ? $rt_s(2093) : jl_Integer_toString( -$scale | 0));
+                    $result1.$append1($rt_s(2122));
+                $result1.$append1($scale == (-2147483648) ? $rt_s(2123) : jl_Integer_toString( -$scale | 0));
                 return $result1.$toString();
         }
         return $rt_s(338);
@@ -54845,7 +55317,7 @@ iocr_MassComponent_setComponentMass = ($this, $mass) => {
 },
 iocr_MassComponent_getComponentName = $this => {
     iocr_MassComponent_$callClinit();
-    return iocr_MassComponent_trans.$get1($rt_s(1887));
+    return iocr_MassComponent_trans.$get1($rt_s(1921));
 },
 iocr_MassComponent_isCompatible = ($this, $type) => {
     return 0;
@@ -54965,7 +55437,7 @@ iocm_MassCalculation_toCMDebug = $this => {
     var$2[1] = jl_Double_valueOf($this.$centerOfMass.$x);
     var$2[2] = jl_Double_valueOf($this.$centerOfMass.$y);
     var$2[3] = jl_Double_valueOf($this.$centerOfMass.$z);
-    return jl_String_format($rt_s(2094), var$1);
+    return jl_String_format($rt_s(2124), var$1);
 },
 iocm_MassCalculation_toString = $this => {
     return $this.$toCMDebug();
@@ -55094,7 +55566,7 @@ iocm_MassCalculation_calculateStructure = $this => {
             $eachChild = $this.$copy2($child, $currentTransform);
             var$19 = $this.$prefix;
             var$20 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(var$20, var$19), $rt_s(2095));
+            jl_StringBuilder_append(jl_StringBuilder_append(var$20, var$19), $rt_s(2125));
             $eachChild.$prefix = jl_StringBuilder_toString(var$20);
             $eachChild.$calculateStructure0();
             $children.$merge1($eachChild);
@@ -55196,7 +55668,7 @@ iocm_MassCalculation_calculateMotors = $this => {
             $eachChild = iocm_MassCalculation_copy($this, $child, $currentTransform, $currentTransverseTransform);
             var$15 = $this.$prefix;
             var$16 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(var$16, var$15), $rt_s(2095));
+            jl_StringBuilder_append(jl_StringBuilder_append(var$16, var$15), $rt_s(2125));
             $eachChild.$prefix = jl_StringBuilder_toString(var$16);
             $eachChild.$calculateMotors();
             $children.$merge1($eachChild);
@@ -55262,7 +55734,7 @@ iocr_InnerTube_getInnerRadius = ($this, $x) => {
 },
 iocr_InnerTube_getComponentName = $this => {
     iocr_InnerTube_$callClinit();
-    return iocr_InnerTube_trans.$get1($rt_s(2096));
+    return iocr_InnerTube_trans.$get1($rt_s(2126));
 },
 iocr_InnerTube_isCompatible = ($this, $type) => {
     return jl_Class_isAssignableFrom($rt_cls(iocr_InternalComponent), $type);
@@ -55303,9 +55775,9 @@ iocr_InnerTube_setInstanceCount = ($this, $newCount) => {
     var$3 = new jl_UnsupportedOperationException;
     var$4 = jl_Class_getSimpleName(jl_Object_getClass($this));
     var$5 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2097)), var$4);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2127)), var$4);
     jl_UnsupportedOperationException__init_0(var$3, jl_StringBuilder_toString(var$5));
-    var$2.$error0($rt_s(2098), var$3);
+    var$2.$error0($rt_s(2128), var$3);
 },
 iocr_InnerTube_isAfter = $this => {
     return 0;
@@ -55382,7 +55854,7 @@ iocr_InnerTube_setMotorConfig = ($this, $newMotorConfig, $fcid) => {
         $this.$motors.$set($fcid, null);
     else {
         if ($this !== $newMotorConfig.$getMount())
-            $rt_throw(iocu_BugException__init_0($rt_s(2099)));
+            $rt_throw(iocu_BugException__init_0($rt_s(2129)));
         $this.$motors.$set($fcid, $newMotorConfig);
     }
     $this.$isActingMount0 = 1;
@@ -55425,9 +55897,9 @@ iocr_InnerTube_copyWithOriginalID = $this => {
     let $copy;
     $copy = iocr_RocketComponent_copyWithOriginalID($this);
     if ($copy === $this)
-        jl_IllegalArgumentException__init_(new jl_IllegalArgumentException, $rt_s(2100));
+        jl_IllegalArgumentException__init_(new jl_IllegalArgumentException, $rt_s(2130));
     if ($copy.$motors === $this.$motors)
-        jl_IllegalArgumentException__init_(new jl_IllegalArgumentException, $rt_s(2101));
+        jl_IllegalArgumentException__init_(new jl_IllegalArgumentException, $rt_s(2131));
     $copy.$motors = iocm_MotorConfigurationSet__init_($this.$motors, $copy);
     return $copy;
 },
@@ -55539,17 +56011,17 @@ iocr_ComponentChangeEvent$TYPE_$values = () => {
     return var$1;
 },
 iocr_ComponentChangeEvent$TYPE__clinit_ = () => {
-    iocr_ComponentChangeEvent$TYPE_ERROR = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2102), 0, (-1), $rt_s(2103));
-    iocr_ComponentChangeEvent$TYPE_NON_FUNCTIONAL = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2104), 1, 1, $rt_s(2105));
-    iocr_ComponentChangeEvent$TYPE_MASS = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2106), 2, 2, $rt_s(2107));
-    iocr_ComponentChangeEvent$TYPE_AERODYNAMIC = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2108), 3, 4, $rt_s(2109));
-    iocr_ComponentChangeEvent$TYPE_TREE = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2110), 4, 8, $rt_s(2110));
-    iocr_ComponentChangeEvent$TYPE_UNDO = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2111), 5, 16, $rt_s(2111));
-    iocr_ComponentChangeEvent$TYPE_MOTOR = iocr_ComponentChangeEvent$TYPE__init_($rt_s(883), 6, 32, $rt_s(2112));
-    iocr_ComponentChangeEvent$TYPE_EVENT = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2113), 7, 64, $rt_s(2114));
-    iocr_ComponentChangeEvent$TYPE_TEXTURE = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2115), 8, 128, $rt_s(2116));
-    iocr_ComponentChangeEvent$TYPE_GRAPHIC = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2117), 9, 256, $rt_s(2118));
-    iocr_ComponentChangeEvent$TYPE_TREE_CHILDREN = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2119), 10, 512, $rt_s(2119));
+    iocr_ComponentChangeEvent$TYPE_ERROR = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2132), 0, (-1), $rt_s(2133));
+    iocr_ComponentChangeEvent$TYPE_NON_FUNCTIONAL = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2134), 1, 1, $rt_s(2135));
+    iocr_ComponentChangeEvent$TYPE_MASS = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2136), 2, 2, $rt_s(2137));
+    iocr_ComponentChangeEvent$TYPE_AERODYNAMIC = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2138), 3, 4, $rt_s(2139));
+    iocr_ComponentChangeEvent$TYPE_TREE = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2140), 4, 8, $rt_s(2140));
+    iocr_ComponentChangeEvent$TYPE_UNDO = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2141), 5, 16, $rt_s(2141));
+    iocr_ComponentChangeEvent$TYPE_MOTOR = iocr_ComponentChangeEvent$TYPE__init_($rt_s(883), 6, 32, $rt_s(2142));
+    iocr_ComponentChangeEvent$TYPE_EVENT = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2143), 7, 64, $rt_s(2144));
+    iocr_ComponentChangeEvent$TYPE_TEXTURE = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2145), 8, 128, $rt_s(2146));
+    iocr_ComponentChangeEvent$TYPE_GRAPHIC = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2147), 9, 256, $rt_s(2148));
+    iocr_ComponentChangeEvent$TYPE_TREE_CHILDREN = iocr_ComponentChangeEvent$TYPE__init_($rt_s(2149), 10, 512, $rt_s(2149));
     iocr_ComponentChangeEvent$TYPE_$VALUES = iocr_ComponentChangeEvent$TYPE_$values();
 };
 function ju_LinkedList$Entry() {
@@ -55811,7 +56283,7 @@ jur_Matcher_toString = $this => {
     var$4 = $this.$matchResult.$getLeftBound();
     var$5 = $this.$matchResult.$getRightBound();
     var$6 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append0(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(2120)), var$3), $rt_s(2121)), var$4), 44), var$5), $rt_s(2122)), var$2), 93);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append1(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(2150)), var$3), $rt_s(2151)), var$4), 44), var$5), $rt_s(2152)), var$2), 93);
     return jl_StringBuilder_toString(var$6);
 },
 jur_DotAllSet = $rt_classWithoutFields(jur_JointSet),
@@ -55843,7 +56315,7 @@ jur_DotAllSet_matches = ($this, $stringIndex, $testString, $matchResult) => {
     return $this.$next6.$matches1(var$5, $testString, $matchResult);
 },
 jur_DotAllSet_getName = $this => {
-    return $rt_s(2123);
+    return $rt_s(2153);
 },
 jur_DotAllSet_setNext = ($this, $next) => {
     $this.$next6 = $next;
@@ -55890,7 +56362,7 @@ jt_FieldPosition_toString = $this => {
     var$4 = $this.$beginIndex;
     var$5 = $this.$endIndex;
     var$6 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, var$1), $rt_s(2124)), var$2), $rt_s(2125)), var$3), $rt_s(2126)), var$4), $rt_s(2127)), var$5), 93);
+    jl_StringBuilder_append1(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, var$1), $rt_s(2154)), var$2), $rt_s(2155)), var$3), $rt_s(2156)), var$4), $rt_s(2157)), var$5), 93);
     return jl_StringBuilder_toString(var$6);
 };
 function iocr_FlightConfiguration() {
@@ -56057,7 +56529,7 @@ iocr_FlightConfiguration__setStageActive = ($this, $stageNumber, $_active, $acti
     iocr_FlightConfiguration_$callClinit();
     var$6 = iocr_FlightConfiguration_log;
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append2(jl_StringBuilder_append(var$4, $rt_s(2128)), $stageNumber);
+    jl_StringBuilder_append2(jl_StringBuilder_append(var$4, $rt_s(2158)), $stageNumber);
     var$6.$error2(jl_StringBuilder_toString(var$4));
 },
 iocr_FlightConfiguration_isStageActive = ($this, $stageNumber) => {
@@ -56372,7 +56844,7 @@ iocr_FlightConfiguration_calculateBounds = $this => {
             var$11 = $contexts.$iterator();
             while (var$11.$hasNext()) {
                 $context = var$11.$next();
-                if ($parsedContexts.$contains($context.$component0))
+                if ($parsedContexts.$contains($context.$component1))
                     continue;
                 $transformedCoords = iocu_ArrayList__init_2($instanceCoordinates);
                 $context.$transform2.$transform1($instanceCoordinates);
@@ -56383,7 +56855,7 @@ iocr_FlightConfiguration_calculateBounds = $this => {
                         $componentBoundsAerodynamic.$update0($tc);
                     $componentBounds.$update0($tc);
                 }
-                $parsedContexts.$add($context.$component0);
+                $parsedContexts.$add($context.$component1);
             }
             $parsedContexts.$clear();
         }
@@ -56490,7 +56962,7 @@ iocr_FlightConfiguration_clone1 = $this => {
 iocr_FlightConfiguration__clinit_ = () => {
     iocr_FlightConfiguration_log = os_LoggerFactory_getLogger($rt_cls(iocr_FlightConfiguration));
     iocr_FlightConfiguration_prefs = iocs_Application_getPreferences();
-    iocr_FlightConfiguration_DEFAULT_CONFIG_NAME = $rt_s(2129);
+    iocr_FlightConfiguration_DEFAULT_CONFIG_NAME = $rt_s(2159);
     iocr_FlightConfiguration_configurationInstanceCount = 0;
 },
 jur_AbstractCharClass$LazyJavaUpperCase = $rt_classWithoutFields(jur_AbstractCharClass$LazyCharClass),
@@ -56515,7 +56987,7 @@ function ju_DuplicateFormatFlagsException() {
 let ju_DuplicateFormatFlagsException__init_ = ($this, $flags) => {
     let var$2;
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$2, $rt_s(2130)), $flags);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$2, $rt_s(2160)), $flags);
     ju_IllegalFormatException__init_($this, jl_StringBuilder_toString(var$2));
     $this.$flags5 = $flags;
 },
@@ -56552,7 +57024,7 @@ jur_HangulDecomposedCharSet_getName = $this => {
     let var$1, var$2;
     var$1 = jur_HangulDecomposedCharSet_getDecomposedChar($this);
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$2, $rt_s(2131)), var$1);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$2, $rt_s(2161)), var$1);
     return jl_StringBuilder_toString(var$2);
 },
 jur_HangulDecomposedCharSet_matches = ($this, $strIndex, $testString, $matchResult) => {
@@ -56654,7 +57126,7 @@ function ju_MissingFormatWidthException() {
 let ju_MissingFormatWidthException__init_0 = ($this, $formatSpecifier) => {
     let var$2;
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$2, $rt_s(2132)), $formatSpecifier);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$2, $rt_s(2162)), $formatSpecifier);
     ju_IllegalFormatException__init_($this, jl_StringBuilder_toString(var$2));
     $this.$formatSpecifier = $formatSpecifier;
 },
@@ -56854,7 +57326,7 @@ iocr_BodyTube_setInnerRadius = ($this, $r) => {
 },
 iocr_BodyTube_getComponentName = $this => {
     iocr_BodyTube_$callClinit();
-    return iocr_BodyTube_trans.$get1($rt_s(2133));
+    return iocr_BodyTube_trans.$get1($rt_s(2163));
 },
 iocr_BodyTube_getRadius = ($this, $x) => {
     return $this.$getOuterRadius();
@@ -56931,7 +57403,7 @@ iocr_BodyTube_setMotorConfig = ($this, $newMotorConfig, $fcid) => {
         $this.$motors1.$set($fcid, null);
     else {
         if ($this !== $newMotorConfig.$getMount())
-            $rt_throw(iocu_BugException__init_0($rt_s(2134)));
+            $rt_throw(iocu_BugException__init_0($rt_s(2164)));
         $this.$motors1.$set($fcid, $newMotorConfig);
     }
     $this.$isActingMount = 1;
@@ -57167,7 +57639,7 @@ iocr_LaunchLug_getComponentCG = $this => {
 },
 iocr_LaunchLug_getComponentName = $this => {
     iocr_LaunchLug_$callClinit();
-    return iocr_LaunchLug_trans.$get1($rt_s(2135));
+    return iocr_LaunchLug_trans.$get1($rt_s(2165));
 },
 iocr_LaunchLug_getLongitudinalUnitInertia = $this => {
     return (3.0 * (iocu_MathUtil_pow2($this.$getOuterRadius()) + iocu_MathUtil_pow2($this.$getInnerRadius())) + iocu_MathUtil_pow2($this.$getLength())) / 12.0;
@@ -57412,7 +57884,7 @@ jm_Multiplication_powerOf10 = $exp => {
         return (jm_Multiplication_bigFivePows.data[1].$pow1($intExp)).$shiftLeft1($intExp);
     $byteArraySize = Long_add(Long_fromInt(1), Long_fromNumber(Long_toNumber($exp) / 2.4082399653118496));
     if (Long_gt($byteArraySize, Long_fromInt(1000000)))
-        $rt_throw(jl_ArithmeticException__init_($rt_s(2136)));
+        $rt_throw(jl_ArithmeticException__init_($rt_s(2166)));
     if (Long_le($exp, Long_fromInt(2147483647)))
         return (jm_Multiplication_bigFivePows.data[1].$pow1($intExp)).$shiftLeft1($intExp);
     $powerOfFive = jm_Multiplication_bigFivePows.data[1].$pow1(2147483647);
@@ -57513,7 +57985,7 @@ jur_WordBoundary_hasConsumed = ($this, $matchResult) => {
     return 0;
 },
 jur_WordBoundary_getName = $this => {
-    return $rt_s(2137);
+    return $rt_s(2167);
 },
 jur_WordBoundary_isSpace = ($this, $ch, $index, $leftBound, $testString) => {
     let var$5;
@@ -57629,9 +58101,9 @@ jl_Double_parseDouble = $string => {
                             $start = $start + 1 | 0;
                         }
                     } else {
-                        if ($c == 73 && ($end - $start | 0) == 8 && jl_String_regionMatches($string, 0, $start, $rt_s(2138), 0, 8))
+                        if ($c == 73 && ($end - $start | 0) == 8 && jl_String_regionMatches($string, 0, $start, $rt_s(2168), 0, 8))
                             return !$negative ? Infinity : (-Infinity);
-                        if ($c == 78 && ($end - $start | 0) == 3 && jl_String_regionMatches($string, 0, $start, $rt_s(2139), 0, 3))
+                        if ($c == 78 && ($end - $start | 0) == 3 && jl_String_regionMatches($string, 0, $start, $rt_s(2169), 0, 3))
                             return NaN;
                         $rt_throw(jl_NumberFormatException__init_0());
                     }
@@ -57775,7 +58247,7 @@ iocl_DebugTranslator_get = ($this, $key) => {
     if ($this.$translator !== null)
         $this.$translator.$get1($key);
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append0(var$2, 91), $key), 93);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append1(var$2, 91), $key), 93);
     return jl_StringBuilder_toString(var$2);
 };
 function iocu_Quaternion() {
@@ -57817,7 +58289,7 @@ iocu_Quaternion__init_0 = ($this, $w, $x, $y, $z) => {
                     var$5 = iocu_Quaternion_log;
                     var$6 = iocu_Quaternion_count;
                     var$7 = jl_StringBuilder__init_();
-                    jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$7, $rt_s(2140)), var$6), $rt_s(519));
+                    jl_StringBuilder_append(jl_StringBuilder_append2(jl_StringBuilder_append(var$7, $rt_s(2170)), var$6), $rt_s(519));
                     var$5.$debug(jl_StringBuilder_toString(var$7));
                 }
                 jl_Object_monitorExitSync($rt_cls(iocu_Quaternion));
@@ -57868,7 +58340,7 @@ iocu_Quaternion_normalize = $this => {
     let $n;
     $n = $this.$norm();
     if ($n < 1.0E-7)
-        $rt_throw(jl_IllegalStateException__init_($rt_s(2141)));
+        $rt_throw(jl_IllegalStateException__init_($rt_s(2171)));
     return iocu_Quaternion__init_($this.$w / $n, $this.$x0 / $n, $this.$y0 / $n, $this.$z0 / $n);
 },
 iocu_Quaternion_normalizeIfNecessary = $this => {
@@ -57893,7 +58365,7 @@ iocu_Quaternion_rotate = ($this, $coord) => {
         var$2 = new jl_AssertionError;
         var$3 = jl_String_valueOf($this);
         var$4 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(2142)), var$3);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(2172)), var$3);
         jl_AssertionError__init_0(var$2, jl_StringBuilder_toString(var$4));
         $rt_throw(var$2);
     }
@@ -57907,7 +58379,7 @@ iocu_Quaternion_rotate = ($this, $coord) => {
         var$3 = jl_String_valueOf($this);
         var$4 = jl_String_valueOf($coord);
         var$10 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$10, $rt_s(2143)), var$9), $rt_s(1702)), var$3), $rt_s(2144)), var$4);
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$10, $rt_s(2173)), var$9), $rt_s(1736)), var$3), $rt_s(2174)), var$4);
         jl_AssertionError__init_0(var$2, jl_StringBuilder_toString(var$10));
         $rt_throw(var$2);
     }
@@ -57923,7 +58395,7 @@ iocu_Quaternion_invRotate = ($this, $coord) => {
         var$2 = new jl_AssertionError;
         var$3 = jl_String_valueOf($this);
         var$4 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(2142)), var$3);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(2172)), var$3);
         jl_AssertionError__init_0(var$2, jl_StringBuilder_toString(var$4));
         $rt_throw(var$2);
     }
@@ -57937,7 +58409,7 @@ iocu_Quaternion_invRotate = ($this, $coord) => {
         var$3 = jl_String_valueOf($this);
         var$4 = jl_String_valueOf($coord);
         var$10 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$10, $rt_s(2143)), var$9), $rt_s(1702)), var$3), $rt_s(2144)), var$4);
+        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$10, $rt_s(2173)), var$9), $rt_s(1736)), var$3), $rt_s(2174)), var$4);
         jl_AssertionError__init_0(var$2, jl_StringBuilder_toString(var$10));
         $rt_throw(var$2);
     }
@@ -57955,13 +58427,13 @@ iocu_Quaternion_toString = $this => {
     var$2[2] = jl_Double_valueOf($this.$y0);
     var$2[3] = jl_Double_valueOf($this.$z0);
     var$2[4] = jl_Double_valueOf($this.$norm());
-    return jl_String_format($rt_s(2145), var$1);
+    return jl_String_format($rt_s(2175), var$1);
 },
 iocu_Quaternion__clinit_ = () => {
     let $str, $diff, var$3, $$je;
     iocu_Quaternion_$assertionsDisabled = jl_Class_desiredAssertionStatus($rt_cls(iocu_Quaternion)) ? 0 : 1;
     iocu_Quaternion_log = os_LoggerFactory_getLogger($rt_cls(iocu_Quaternion));
-    $str = jl_System_getProperty($rt_s(2146));
+    $str = jl_System_getProperty($rt_s(2176));
     $diff = 0;
     if ($str === null) {
         iocu_Quaternion_COUNT_DEBUG = 0;
@@ -58030,7 +58502,7 @@ iocr_Parachute__init_ = () => {
 },
 iocr_Parachute_getComponentName = $this => {
     iocr_Parachute_$callClinit();
-    return iocr_Parachute_trans.$get1($rt_s(2147));
+    return iocr_Parachute_trans.$get1($rt_s(2177));
 },
 iocr_Parachute_setDiameter = ($this, $d) => {
     let var$2, $listener;
@@ -58111,7 +58583,7 @@ iocr_Parachute_setLineMaterial = ($this, $mat) => {
         var$2 = new jl_IllegalArgumentException;
         var$4 = jl_String_valueOf($mat);
         var$5 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2148)), var$4);
+        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2178)), var$4);
         jl_IllegalArgumentException__init_(var$2, jl_StringBuilder_toString(var$5));
         $rt_throw(var$2);
     }
@@ -58607,7 +59079,7 @@ jur_HighSurrogateCharSet_getName = $this => {
     let var$1, var$2;
     var$1 = $this.$high;
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(var$2, var$1);
+    jl_StringBuilder_append1(var$2, var$1);
     return jl_StringBuilder_toString(var$2);
 },
 jur_HighSurrogateCharSet_first = ($this, $set) => {
@@ -58676,7 +59148,7 @@ ju_Formatter$FormatWriter_formatValue = ($this, $specifier) => {
     a: {
         switch ($specifier) {
             case 37:
-                $this.$out0.$append29($rt_s(1173));
+                $this.$out0.$append29($rt_s(1174));
                 break a;
             case 66:
                 break;
@@ -58756,11 +59228,11 @@ ju_Formatter$FormatWriter_formatFloat = ($this, $specifier, $upperCase) => {
     $format.$setMinimumFractionDigits($this.$precision0);
     $format.$setGroupingUsed(!($this.$flags & 64) ? 0 : 1);
     if ($this.$flags & 128) {
-        $format.$setNegativePrefix($rt_s(2149));
-        $format.$setNegativeSuffix($rt_s(2150));
+        $format.$setNegativePrefix($rt_s(2179));
+        $format.$setNegativeSuffix($rt_s(2180));
     }
     if ($this.$flags & 8)
-        $format.$setPositivePrefix($rt_s(2151));
+        $format.$setPositivePrefix($rt_s(2181));
     else if ($this.$flags & 16)
         $format.$setPositivePrefix($rt_s(111));
     $str = jt_Format_format($format, $arg);
@@ -58783,9 +59255,9 @@ ju_Formatter$FormatWriter_predictDecimalSize = ($this, $negative, $format) => {
 },
 ju_Formatter$FormatWriter_verifyFloatFlags = $this => {
     if ($this.$flags & 8 && $this.$flags & 16)
-        $rt_throw(ju_IllegalFormatFlagsException__init_($rt_s(2152)));
+        $rt_throw(ju_IllegalFormatFlagsException__init_($rt_s(2182)));
     if ($this.$flags & 32 && $this.$flags & 1)
-        $rt_throw(ju_IllegalFormatFlagsException__init_($rt_s(2153)));
+        $rt_throw(ju_IllegalFormatFlagsException__init_($rt_s(2183)));
     if ($this.$flags & 1 && $this.$width < 0)
         $rt_throw(ju_MissingFormatWidthException__init_(jl_String_substring($this.$format10, $this.$formatSpecifierStart, $this.$index1)));
 },
@@ -58928,7 +59400,7 @@ ju_Formatter$FormatWriter_formatRadixInt = ($this, $specifier, $radixLog2, $uppe
     }
     $sb = jl_StringBuilder__init_();
     if ($this.$flags & 4) {
-        $prefix = $radixLog2 != 4 ? $rt_s(338) : $rt_s(2154);
+        $prefix = $radixLog2 != 4 ? $rt_s(338) : $rt_s(2184);
         var$8 = jl_StringBuilder__init_();
         jl_StringBuilder_append(jl_StringBuilder_append(var$8, $prefix), $str);
         $str = jl_StringBuilder_toString(var$8);
@@ -58949,9 +59421,9 @@ ju_Formatter$FormatWriter_formatRadixInt = ($this, $specifier, $radixLog2, $uppe
 },
 ju_Formatter$FormatWriter_verifyIntFlags = $this => {
     if ($this.$flags & 8 && $this.$flags & 16)
-        $rt_throw(ju_IllegalFormatFlagsException__init_($rt_s(2152)));
+        $rt_throw(ju_IllegalFormatFlagsException__init_($rt_s(2182)));
     if ($this.$flags & 32 && $this.$flags & 1)
-        $rt_throw(ju_IllegalFormatFlagsException__init_($rt_s(2153)));
+        $rt_throw(ju_IllegalFormatFlagsException__init_($rt_s(2183)));
     if ($this.$precision0 >= 0)
         $rt_throw(ju_IllegalFormatPrecisionException__init_0($this.$precision0));
     if ($this.$flags & 1 && $this.$width < 0)
@@ -58981,7 +59453,7 @@ ju_Formatter$FormatWriter_verifyFlags = ($this, $conversion, $mask) => {
 ju_Formatter$FormatWriter_flagsToString = ($this, $flags) => {
     let $flagIndex;
     $flagIndex = jl_Integer_numberOfTrailingZeros($flags);
-    return jl_String_valueOf0(jl_String_charAt($rt_s(2155), $flagIndex));
+    return jl_String_valueOf0(jl_String_charAt($rt_s(2185), $flagIndex));
 },
 ju_Formatter$FormatWriter_mayBeAppendSpaces = ($this, $str) => {
     let $diff, $sb, $i;
@@ -59288,14 +59760,14 @@ jm_RoundingMode_$values = () => {
     return var$1;
 },
 jm_RoundingMode__clinit_ = () => {
-    jm_RoundingMode_UP = jm_RoundingMode__init_($rt_s(2156), 0, 0);
-    jm_RoundingMode_DOWN = jm_RoundingMode__init_($rt_s(2157), 1, 1);
-    jm_RoundingMode_CEILING = jm_RoundingMode__init_($rt_s(2158), 2, 2);
-    jm_RoundingMode_FLOOR = jm_RoundingMode__init_($rt_s(2159), 3, 3);
-    jm_RoundingMode_HALF_UP = jm_RoundingMode__init_($rt_s(2160), 4, 4);
-    jm_RoundingMode_HALF_DOWN = jm_RoundingMode__init_($rt_s(2161), 5, 5);
-    jm_RoundingMode_HALF_EVEN = jm_RoundingMode__init_($rt_s(2162), 6, 6);
-    jm_RoundingMode_UNNECESSARY = jm_RoundingMode__init_($rt_s(2163), 7, 7);
+    jm_RoundingMode_UP = jm_RoundingMode__init_($rt_s(2186), 0, 0);
+    jm_RoundingMode_DOWN = jm_RoundingMode__init_($rt_s(2187), 1, 1);
+    jm_RoundingMode_CEILING = jm_RoundingMode__init_($rt_s(2188), 2, 2);
+    jm_RoundingMode_FLOOR = jm_RoundingMode__init_($rt_s(2189), 3, 3);
+    jm_RoundingMode_HALF_UP = jm_RoundingMode__init_($rt_s(2190), 4, 4);
+    jm_RoundingMode_HALF_DOWN = jm_RoundingMode__init_($rt_s(2191), 5, 5);
+    jm_RoundingMode_HALF_EVEN = jm_RoundingMode__init_($rt_s(2192), 6, 6);
+    jm_RoundingMode_UNNECESSARY = jm_RoundingMode__init_($rt_s(2193), 7, 7);
     jm_RoundingMode_$VALUES = jm_RoundingMode_$values();
 },
 iocd_Databases = $rt_classWithoutFields(),
@@ -59308,22 +59780,22 @@ iocd_Databases_densityFor = ($type, $name) => {
         var$3 = (-1);
         switch (jl_String_hashCode($name)) {
             case -1445318666:
-                if (!jl_String_equals($name, $rt_s(2164)))
+                if (!jl_String_equals($name, $rt_s(2194)))
                     break a;
                 var$3 = 5;
                 break a;
             case 12050827:
-                if (!jl_String_equals($name, $rt_s(2165)))
+                if (!jl_String_equals($name, $rt_s(2195)))
                     break a;
                 var$3 = 3;
                 break a;
             case 63949563:
-                if (!jl_String_equals($name, $rt_s(2166)))
+                if (!jl_String_equals($name, $rt_s(2196)))
                     break a;
                 var$3 = 2;
                 break a;
             case 127238704:
-                if (!jl_String_equals($name, $rt_s(2167)))
+                if (!jl_String_equals($name, $rt_s(2197)))
                     break a;
                 var$3 = 4;
                 break a;
@@ -59371,7 +59843,7 @@ iocd_Databases_densityFor = ($type, $name) => {
             var$4 = new jl_IllegalArgumentException;
             var$5 = jl_String_valueOf($type);
             var$6 = jl_StringBuilder__init_();
-            jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(2168)), $name), $rt_s(2169)), var$5), 41);
+            jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$6, $rt_s(2198)), $name), $rt_s(2199)), var$5), 41);
             jl_IllegalArgumentException__init_(var$4, jl_StringBuilder_toString(var$6));
             $rt_throw(var$4);
     }
@@ -59444,7 +59916,7 @@ iocma_ExtendedISAModel__init_0 = ($this, $altitude, $temperature, $pressure, $ge
     if ($altitude >= iocma_ExtendedISAModel_STANDARD_LAYERS.data[1]) {
         var$5 = new jl_IllegalArgumentException;
         var$6 = jl_StringBuilder__init_();
-        jl_StringBuilder_append1(jl_StringBuilder_append(var$6, $rt_s(2170)), $altitude);
+        jl_StringBuilder_append0(jl_StringBuilder_append(var$6, $rt_s(2200)), $altitude);
         jl_IllegalArgumentException__init_(var$5, jl_StringBuilder_toString(var$6));
         $rt_throw(var$5);
     }
@@ -59573,7 +60045,7 @@ iocu_Mutable_immute = $this => {
 iocu_Mutable_check = $this => {
     if (!$this.$immutable)
         return;
-    $rt_throw(jl_IllegalStateException__init_($rt_s(2171)));
+    $rt_throw(jl_IllegalStateException__init_($rt_s(2201)));
 };
 function iocm_MotorConfiguration() {
     let a = this; jl_Object.call(a);
@@ -59606,9 +60078,9 @@ iocm_MotorConfiguration__init_ = ($this, $_mount, $_fcid) => {
     iocu_ModID_$callClinit();
     $this.$modID9 = iocu_ModID_INVALID;
     if (null === $_mount)
-        $rt_throw(jl_NullPointerException__init_($rt_s(2172)));
+        $rt_throw(jl_NullPointerException__init_($rt_s(2202)));
     if (null === $_fcid)
-        $rt_throw(jl_NullPointerException__init_($rt_s(2173)));
+        $rt_throw(jl_NullPointerException__init_($rt_s(2203)));
     $this.$mount = $_mount;
     $this.$fcid2 = $_fcid;
     $this.$mid = iocm_MotorConfigurationId__init_0($_mount, $_fcid);
@@ -59866,7 +60338,7 @@ iocs_FlightEvent_toString = $this => {
     var$3 = jl_String_valueOf($this.$source);
     var$4 = jl_String_valueOf($this.$data1);
     var$5 = jl_StringBuilder__init_();
-    jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2174)), var$1), $rt_s(2175)), var$2), $rt_s(2176)), var$3), $rt_s(2177)), var$4), 93);
+    jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2204)), var$1), $rt_s(2205)), var$2), $rt_s(2206)), var$3), $rt_s(2207)), var$4), 93);
     return jl_StringBuilder_toString(var$5);
 },
 iocs_FlightEvent_validate = $this => {
@@ -59875,7 +60347,7 @@ iocs_FlightEvent_validate = $this => {
         var$1 = new jl_IllegalStateException;
         var$2 = jl_Enum_name($this.$type);
         var$3 = jl_StringBuilder__init_();
-        jl_StringBuilder_append(jl_StringBuilder_append(var$3, var$2), $rt_s(2178));
+        jl_StringBuilder_append(jl_StringBuilder_append(var$3, var$2), $rt_s(2208));
         jl_IllegalStateException__init_0(var$1, jl_StringBuilder_toString(var$3));
         $rt_throw(var$1);
     }
@@ -59891,7 +60363,7 @@ iocs_FlightEvent_validate = $this => {
                             var$3 = jl_Class_getSimpleName($rt_cls(iocr_MotorMount));
                             var$4 = jl_Class_getSimpleName(jl_Object_getClass($this.$getSource()));
                             var$5 = jl_StringBuilder__init_();
-                            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, var$2), $rt_s(2179)), var$3), $rt_s(2180)), var$4);
+                            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, var$2), $rt_s(2209)), var$3), $rt_s(2210)), var$4);
                             jl_IllegalStateException__init_0(var$1, jl_StringBuilder_toString(var$5));
                             $rt_throw(var$1);
                         }
@@ -59903,7 +60375,7 @@ iocs_FlightEvent_validate = $this => {
                         var$3 = jl_Enum_name($this.$type);
                         var$2 = jl_Class_getSimpleName($rt_cls(iocs_MotorClusterState));
                         var$4 = jl_StringBuilder__init_();
-                        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, var$3), $rt_s(2179)), var$2), $rt_s(2181));
+                        jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, var$3), $rt_s(2209)), var$2), $rt_s(2211));
                         jl_IllegalStateException__init_0(var$1, jl_StringBuilder_toString(var$4));
                         $rt_throw(var$1);
                     case 2:
@@ -59916,7 +60388,7 @@ iocs_FlightEvent_validate = $this => {
                             var$2 = jl_Enum_name($this.$type);
                             var$3 = jl_String_valueOf($this.$source);
                             var$4 = jl_StringBuilder__init_();
-                            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, var$2), $rt_s(2182)), var$3);
+                            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, var$2), $rt_s(2212)), var$3);
                             jl_IllegalStateException__init_0(var$1, jl_StringBuilder_toString(var$4));
                             $rt_throw(var$1);
                         }
@@ -59925,7 +60397,7 @@ iocs_FlightEvent_validate = $this => {
                         var$1 = new jl_IllegalStateException;
                         var$2 = jl_Enum_name($this.$type);
                         var$3 = jl_StringBuilder__init_();
-                        jl_StringBuilder_append(jl_StringBuilder_append(var$3, var$2), $rt_s(2183));
+                        jl_StringBuilder_append(jl_StringBuilder_append(var$3, var$2), $rt_s(2213));
                         jl_IllegalStateException__init_0(var$1, jl_StringBuilder_toString(var$3));
                         $rt_throw(var$1);
                     case 5:
@@ -59950,7 +60422,7 @@ iocs_FlightEvent_validate = $this => {
                 var$1 = new jl_IllegalStateException;
                 var$2 = jl_Enum_name($this.$type);
                 var$3 = jl_StringBuilder__init_();
-                jl_StringBuilder_append(jl_StringBuilder_append(var$3, var$2), $rt_s(2184));
+                jl_StringBuilder_append(jl_StringBuilder_append(var$3, var$2), $rt_s(2214));
                 jl_IllegalStateException__init_0(var$1, jl_StringBuilder_toString(var$3));
                 $rt_throw(var$1);
             }
@@ -59960,7 +60432,7 @@ iocs_FlightEvent_validate = $this => {
                 var$3 = jl_Class_getSimpleName($rt_cls(iocr_MotorMount));
                 var$4 = jl_Class_getSimpleName(jl_Object_getClass($this.$getSource()));
                 var$5 = jl_StringBuilder__init_();
-                jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, var$2), $rt_s(2179)), var$3), $rt_s(2180)), var$4);
+                jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, var$2), $rt_s(2209)), var$3), $rt_s(2210)), var$4);
                 jl_IllegalStateException__init_0(var$1, jl_StringBuilder_toString(var$5));
                 $rt_throw(var$1);
             }
@@ -59972,7 +60444,7 @@ iocs_FlightEvent_validate = $this => {
             var$2 = jl_Enum_name($this.$type);
             var$3 = jl_Class_getSimpleName($rt_cls(iocs_MotorClusterState));
             var$4 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, var$2), $rt_s(2185)), var$3), $rt_s(2181));
+            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, var$2), $rt_s(2215)), var$3), $rt_s(2211));
             jl_IllegalStateException__init_0(var$1, jl_StringBuilder_toString(var$4));
             $rt_throw(var$1);
         }
@@ -59982,7 +60454,7 @@ iocs_FlightEvent_validate = $this => {
             var$3 = jl_Class_getSimpleName($rt_cls(iocr_AxialStage));
             var$4 = jl_Class_getSimpleName(jl_Object_getClass($this.$getSource()));
             var$5 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, var$2), $rt_s(2179)), var$3), $rt_s(2180)), var$4);
+            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$5, var$2), $rt_s(2209)), var$3), $rt_s(2210)), var$4);
             jl_IllegalStateException__init_0(var$1, jl_StringBuilder_toString(var$5));
             $rt_throw(var$1);
         }
@@ -59991,7 +60463,7 @@ iocs_FlightEvent_validate = $this => {
             var$2 = jl_Enum_name($this.$type);
             var$3 = jl_Class_getSimpleName($rt_cls(iocs_MotorClusterState));
             var$4 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, var$2), $rt_s(2179)), var$3), $rt_s(2181));
+            jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$4, var$2), $rt_s(2209)), var$3), $rt_s(2211));
             jl_IllegalStateException__init_0(var$1, jl_StringBuilder_toString(var$4));
             $rt_throw(var$1);
         }
@@ -60057,18 +60529,18 @@ iocs_FlightDataTypeGroup_compareTo = ($this, var$1) => {
 iocs_FlightDataTypeGroup__clinit_ = () => {
     let var$1, var$2;
     iocs_FlightDataTypeGroup_trans = iocs_Application_getTranslator();
-    iocs_FlightDataTypeGroup_TIME = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2186)), 0);
-    iocs_FlightDataTypeGroup_POSITION_AND_MOTION = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2187)), 10);
-    iocs_FlightDataTypeGroup_ORIENTATION = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2188)), 20);
-    iocs_FlightDataTypeGroup_MASS_AND_INERTIA = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2189)), 30);
-    iocs_FlightDataTypeGroup_STABILITY = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2190)), 40);
-    iocs_FlightDataTypeGroup_THRUST_AND_DRAG = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2191)), 50);
-    iocs_FlightDataTypeGroup_COEFFICIENTS = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2192)), 60);
-    iocs_FlightDataTypeGroup_ATMOSPHERIC_CONDITIONS = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2193)), 70);
-    iocs_FlightDataTypeGroup_CHARACTERISTIC_NUMBERS = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2194)), 80);
-    iocs_FlightDataTypeGroup_REFERENCE_VALUES = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2195)), 90);
-    iocs_FlightDataTypeGroup_SIMULATION_INFORMATION = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2196)), 100);
-    iocs_FlightDataTypeGroup_CUSTOM = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2197)), 200);
+    iocs_FlightDataTypeGroup_TIME = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2216)), 0);
+    iocs_FlightDataTypeGroup_POSITION_AND_MOTION = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2217)), 10);
+    iocs_FlightDataTypeGroup_ORIENTATION = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2218)), 20);
+    iocs_FlightDataTypeGroup_MASS_AND_INERTIA = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2219)), 30);
+    iocs_FlightDataTypeGroup_STABILITY = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2220)), 40);
+    iocs_FlightDataTypeGroup_THRUST_AND_DRAG = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2221)), 50);
+    iocs_FlightDataTypeGroup_COEFFICIENTS = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2222)), 60);
+    iocs_FlightDataTypeGroup_ATMOSPHERIC_CONDITIONS = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2223)), 70);
+    iocs_FlightDataTypeGroup_CHARACTERISTIC_NUMBERS = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2224)), 80);
+    iocs_FlightDataTypeGroup_REFERENCE_VALUES = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2225)), 90);
+    iocs_FlightDataTypeGroup_SIMULATION_INFORMATION = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2226)), 100);
+    iocs_FlightDataTypeGroup_CUSTOM = iocs_FlightDataTypeGroup__init_(iocs_FlightDataTypeGroup_trans.$get1($rt_s(2227)), 200);
     var$1 = $rt_createArray(iocs_FlightDataTypeGroup, 12);
     var$2 = var$1.data;
     var$2[0] = iocs_FlightDataTypeGroup_TIME;
@@ -60117,7 +60589,7 @@ jur_UMultiLineEOLSet_hasConsumed = ($this, $matchResult) => {
     return $res;
 },
 jur_UMultiLineEOLSet_getName = $this => {
-    return $rt_s(2198);
+    return $rt_s(2228);
 };
 function ju_AbstractMap$Values() {
     ju_AbstractCollection.call(this);
@@ -60155,9 +60627,9 @@ iocm_MotorConfigurationId__init_ = ($this, $_mount, $_fcid) => {
     iocm_MotorConfigurationId_$callClinit();
     jl_Object__init_($this);
     if (null === $_mount)
-        $rt_throw(jl_NullPointerException__init_($rt_s(2172)));
+        $rt_throw(jl_NullPointerException__init_($rt_s(2202)));
     if (null === $_fcid)
-        $rt_throw(jl_NullPointerException__init_($rt_s(2173)));
+        $rt_throw(jl_NullPointerException__init_($rt_s(2203)));
     $mountHash = Long_shl(Long_fromInt(($_mount.$getID()).$hashCode()), 32);
     $fcidLower = iocu_LongUUID_getMostSignificantBits($_fcid.$key0);
     $this.$key2 = iocu_LongUUID__init_($mountHash, $fcidLower);
@@ -60188,7 +60660,7 @@ iocm_MotorConfigurationId_toString = $this => {
     return iocu_LongUUID_toString($this.$key2);
 },
 iocm_MotorConfigurationId__clinit_ = () => {
-    iocm_MotorConfigurationId_ERROR_ID_TEXT = $rt_intern($rt_s(2199));
+    iocm_MotorConfigurationId_ERROR_ID_TEXT = $rt_intern($rt_s(2229));
     iocm_MotorConfigurationId_ERROR_KEY = iocu_LongUUID__init_(Long_fromInt(62274413), Long_fromInt(56768908));
 },
 otr_StringInfo = $rt_classWithoutFields(otrr_ReflectionInfo);
@@ -60300,10 +60772,10 @@ iocu_UnitGroup_resetDefaultUnits = () => {
 },
 iocu_UnitGroup_addStabilityUnits = $stabilityUnit => {
     iocu_UnitGroup_$callClinit();
-    $stabilityUnit.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2200)));
-    $stabilityUnit.$addUnit(iocu_GeneralUnit__init_(0.01, $rt_s(2201)));
-    $stabilityUnit.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(1618)));
-    $stabilityUnit.$addUnit(iocu_GeneralUnit__init_(0.0254, $rt_s(2202)));
+    $stabilityUnit.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2230)));
+    $stabilityUnit.$addUnit(iocu_GeneralUnit__init_(0.01, $rt_s(2231)));
+    $stabilityUnit.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(1653)));
+    $stabilityUnit.$addUnit(iocu_GeneralUnit__init_(0.0254, $rt_s(2232)));
     $stabilityUnit.$addUnit(iocu_CaliberUnit__init_0(null));
     $stabilityUnit.$addUnit(iocu_PercentageOfLengthUnit__init_0(null));
 },
@@ -60318,7 +60790,7 @@ let iocu_UnitGroup_setDefaultUnit0 = ($this, $n) => {
     }
     var$2 = new jl_IllegalArgumentException;
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append2(jl_StringBuilder_append(var$3, $rt_s(2203)), $n);
+    jl_StringBuilder_append2(jl_StringBuilder_append(var$3, $rt_s(2233)), $n);
     jl_IllegalArgumentException__init_(var$2, jl_StringBuilder_toString(var$3));
     $rt_throw(var$2);
 },
@@ -60343,7 +60815,7 @@ iocu_UnitGroup_setDefaultUnit = ($this, $name) => {
         if ($i >= $this.$units.$size()) {
             var$3 = new jl_IllegalArgumentException;
             var$4 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(2204)), $name);
+            jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(2234)), $name);
             jl_IllegalArgumentException__init_(var$3, jl_StringBuilder_toString(var$4));
             $rt_throw(var$3);
         }
@@ -60367,7 +60839,7 @@ iocu_UnitGroup_toString = $this => {
     var$1 = jl_Class_getSimpleName(jl_Object_getClass($this));
     var$2 = ($this.$getSIUnit()).$toString();
     var$3 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(var$3, var$1), 58), var$2);
+    jl_StringBuilder_append(jl_StringBuilder_append1(jl_StringBuilder_append(var$3, var$1), 58), var$2);
     return jl_StringBuilder_toString(var$3);
 },
 iocu_UnitGroup_equals = ($this, $o) => {
@@ -60402,61 +60874,61 @@ iocu_UnitGroup__clinit_ = () => {
     iocu_Unit_$callClinit();
     var$1.$addUnit(iocu_Unit_NOUNIT);
     iocu_UnitGroup_UNITS_ENERGY = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_ENERGY.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2205)));
-    iocu_UnitGroup_UNITS_ENERGY.$addUnit(iocu_GeneralUnit__init_(1.0E-7, $rt_s(2206)));
-    iocu_UnitGroup_UNITS_ENERGY.$addUnit(iocu_GeneralUnit__init_(1.055, $rt_s(2207)));
+    iocu_UnitGroup_UNITS_ENERGY.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2235)));
+    iocu_UnitGroup_UNITS_ENERGY.$addUnit(iocu_GeneralUnit__init_(1.0E-7, $rt_s(2236)));
+    iocu_UnitGroup_UNITS_ENERGY.$addUnit(iocu_GeneralUnit__init_(1.055, $rt_s(2237)));
     iocu_UnitGroup_UNITS_ENERGY.$addUnit(iocu_GeneralUnit__init_(4.184, $rt_s(602)));
-    iocu_UnitGroup_UNITS_ENERGY.$addUnit(iocu_GeneralUnit__init_(1.3558179483314, $rt_s(2208)));
+    iocu_UnitGroup_UNITS_ENERGY.$addUnit(iocu_GeneralUnit__init_(1.3558179483314, $rt_s(2238)));
     iocu_UnitGroup_UNITS_POWER = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_POWER.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2209)));
+    iocu_UnitGroup_UNITS_POWER.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2239)));
     iocu_UnitGroup_UNITS_POWER.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(172)));
-    iocu_UnitGroup_UNITS_POWER.$addUnit(iocu_GeneralUnit__init_(1000.0, $rt_s(2210)));
-    iocu_UnitGroup_UNITS_POWER.$addUnit(iocu_GeneralUnit__init_(1.0E-7, $rt_s(2211)));
-    iocu_UnitGroup_UNITS_POWER.$addUnit(iocu_GeneralUnit__init_(745.699872, $rt_s(2212)));
+    iocu_UnitGroup_UNITS_POWER.$addUnit(iocu_GeneralUnit__init_(1000.0, $rt_s(2240)));
+    iocu_UnitGroup_UNITS_POWER.$addUnit(iocu_GeneralUnit__init_(1.0E-7, $rt_s(2241)));
+    iocu_UnitGroup_UNITS_POWER.$addUnit(iocu_GeneralUnit__init_(745.699872, $rt_s(2242)));
     iocu_UnitGroup_UNITS_MOMENTUM = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_MOMENTUM.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2213)));
+    iocu_UnitGroup_UNITS_MOMENTUM.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2243)));
     iocu_UnitGroup_UNITS_VOLTAGE = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_VOLTAGE.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2214)));
-    iocu_UnitGroup_UNITS_VOLTAGE.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2215)));
+    iocu_UnitGroup_UNITS_VOLTAGE.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2244)));
+    iocu_UnitGroup_UNITS_VOLTAGE.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2245)));
     iocu_UnitGroup_UNITS_CURRENT = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_CURRENT.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2216)));
+    iocu_UnitGroup_UNITS_CURRENT.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2246)));
     iocu_UnitGroup_UNITS_CURRENT.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(703)));
     iocu_UnitGroup_UNITS_LENGTH = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_LENGTH.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2200)));
-    iocu_UnitGroup_UNITS_LENGTH.$addUnit(iocu_GeneralUnit__init_(0.01, $rt_s(2201)));
-    iocu_UnitGroup_UNITS_LENGTH.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(1618)));
-    iocu_UnitGroup_UNITS_LENGTH.$addUnit(iocu_InchUnit__init_0(0.0254, $rt_s(2202), 1.0));
-    iocu_UnitGroup_UNITS_LENGTH.$addUnit(iocu_FractionalUnit__init_0(0.0254, $rt_s(2217), $rt_s(2202), 64, 0.0625, 0.0078125));
-    iocu_UnitGroup_UNITS_LENGTH.$addUnit(iocu_GeneralUnit__init_(0.3048, $rt_s(2218)));
+    iocu_UnitGroup_UNITS_LENGTH.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2230)));
+    iocu_UnitGroup_UNITS_LENGTH.$addUnit(iocu_GeneralUnit__init_(0.01, $rt_s(2231)));
+    iocu_UnitGroup_UNITS_LENGTH.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(1653)));
+    iocu_UnitGroup_UNITS_LENGTH.$addUnit(iocu_InchUnit__init_0(0.0254, $rt_s(2232), 1.0));
+    iocu_UnitGroup_UNITS_LENGTH.$addUnit(iocu_FractionalUnit__init_0(0.0254, $rt_s(2247), $rt_s(2232), 64, 0.0625, 0.0078125));
+    iocu_UnitGroup_UNITS_LENGTH.$addUnit(iocu_GeneralUnit__init_(0.3048, $rt_s(2248)));
     iocu_UnitGroup_UNITS_MOTOR_DIMENSIONS = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_MOTOR_DIMENSIONS.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2200)));
-    iocu_UnitGroup_UNITS_MOTOR_DIMENSIONS.$addUnit(iocu_GeneralUnit__init_(0.01, $rt_s(2201)));
-    iocu_UnitGroup_UNITS_MOTOR_DIMENSIONS.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(1618)));
-    iocu_UnitGroup_UNITS_MOTOR_DIMENSIONS.$addUnit(iocu_GeneralUnit__init_(0.0254, $rt_s(2202)));
+    iocu_UnitGroup_UNITS_MOTOR_DIMENSIONS.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2230)));
+    iocu_UnitGroup_UNITS_MOTOR_DIMENSIONS.$addUnit(iocu_GeneralUnit__init_(0.01, $rt_s(2231)));
+    iocu_UnitGroup_UNITS_MOTOR_DIMENSIONS.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(1653)));
+    iocu_UnitGroup_UNITS_MOTOR_DIMENSIONS.$addUnit(iocu_GeneralUnit__init_(0.0254, $rt_s(2232)));
     iocu_UnitGroup_UNITS_DISTANCE = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_DISTANCE.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(1618)));
-    iocu_UnitGroup_UNITS_DISTANCE.$addUnit(iocu_GeneralUnit__init_(1000.0, $rt_s(2219)));
-    iocu_UnitGroup_UNITS_DISTANCE.$addUnit(iocu_GeneralUnit__init_(0.3048, $rt_s(2218)));
-    iocu_UnitGroup_UNITS_DISTANCE.$addUnit(iocu_GeneralUnit__init_(0.9144, $rt_s(2220)));
-    iocu_UnitGroup_UNITS_DISTANCE.$addUnit(iocu_GeneralUnit__init_(1609.344, $rt_s(2221)));
-    iocu_UnitGroup_UNITS_DISTANCE.$addUnit(iocu_GeneralUnit__init_(1852.0, $rt_s(2222)));
+    iocu_UnitGroup_UNITS_DISTANCE.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(1653)));
+    iocu_UnitGroup_UNITS_DISTANCE.$addUnit(iocu_GeneralUnit__init_(1000.0, $rt_s(2249)));
+    iocu_UnitGroup_UNITS_DISTANCE.$addUnit(iocu_GeneralUnit__init_(0.3048, $rt_s(2248)));
+    iocu_UnitGroup_UNITS_DISTANCE.$addUnit(iocu_GeneralUnit__init_(0.9144, $rt_s(2250)));
+    iocu_UnitGroup_UNITS_DISTANCE.$addUnit(iocu_GeneralUnit__init_(1609.344, $rt_s(2251)));
+    iocu_UnitGroup_UNITS_DISTANCE.$addUnit(iocu_GeneralUnit__init_(1852.0, $rt_s(2252)));
     iocu_UnitGroup_UNITS_ALL_LENGTHS = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2200)));
-    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(0.01, $rt_s(2201)));
-    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(1618)));
-    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(1000.0, $rt_s(2219)));
-    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(0.0254, $rt_s(2202)));
-    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_FractionalUnit__init_0(0.0254, $rt_s(2217), $rt_s(2202), 64, 0.0625, 0.0078125));
-    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(0.3048, $rt_s(2218)));
-    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(0.9144, $rt_s(2220)));
-    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(1609.344, $rt_s(2221)));
-    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(1852.0, $rt_s(2222)));
+    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2230)));
+    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(0.01, $rt_s(2231)));
+    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(1653)));
+    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(1000.0, $rt_s(2249)));
+    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(0.0254, $rt_s(2232)));
+    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_FractionalUnit__init_0(0.0254, $rt_s(2247), $rt_s(2232), 64, 0.0625, 0.0078125));
+    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(0.3048, $rt_s(2248)));
+    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(0.9144, $rt_s(2250)));
+    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(1609.344, $rt_s(2251)));
+    iocu_UnitGroup_UNITS_ALL_LENGTHS.$addUnit(iocu_GeneralUnit__init_(1852.0, $rt_s(2252)));
     iocu_UnitGroup_UNITS_AREA = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_AREA.$addUnit(iocu_GeneralUnit__init_(iocu_MathUtil_pow2(0.001), $rt_s(2223)));
-    iocu_UnitGroup_UNITS_AREA.$addUnit(iocu_GeneralUnit__init_(iocu_MathUtil_pow2(0.01), $rt_s(2224)));
-    iocu_UnitGroup_UNITS_AREA.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2225)));
-    iocu_UnitGroup_UNITS_AREA.$addUnit(iocu_GeneralUnit__init_(iocu_MathUtil_pow2(0.0254), $rt_s(2226)));
-    iocu_UnitGroup_UNITS_AREA.$addUnit(iocu_GeneralUnit__init_(iocu_MathUtil_pow2(0.3048), $rt_s(2227)));
+    iocu_UnitGroup_UNITS_AREA.$addUnit(iocu_GeneralUnit__init_(iocu_MathUtil_pow2(0.001), $rt_s(2253)));
+    iocu_UnitGroup_UNITS_AREA.$addUnit(iocu_GeneralUnit__init_(iocu_MathUtil_pow2(0.01), $rt_s(2254)));
+    iocu_UnitGroup_UNITS_AREA.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2255)));
+    iocu_UnitGroup_UNITS_AREA.$addUnit(iocu_GeneralUnit__init_(iocu_MathUtil_pow2(0.0254), $rt_s(2256)));
+    iocu_UnitGroup_UNITS_AREA.$addUnit(iocu_GeneralUnit__init_(iocu_MathUtil_pow2(0.3048), $rt_s(2257)));
     iocu_UnitGroup_UNITS_SHAPE_PARAMETER = iocu_UnitGroup__init_();
     iocu_UnitGroup_UNITS_SHAPE_PARAMETER.$addUnit(iocu_GeneralUnit__init_5(1.0, $rt_s(339), 1, 10, 0.1));
     iocu_UnitGroup_UNITS_STABILITY = iocu_UnitGroup__init_();
@@ -60466,205 +60938,205 @@ iocu_UnitGroup__clinit_ = () => {
     iocu_UnitGroup_UNITS_STABILITY_CALIBERS = iocu_UnitGroup__init_();
     iocu_UnitGroup_UNITS_STABILITY_CALIBERS.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(602)));
     iocu_UnitGroup_UNITS_VELOCITY = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_VELOCITY.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2228)));
-    iocu_UnitGroup_UNITS_VELOCITY.$addUnit(iocu_GeneralUnit__init_(0.2777777777777778, $rt_s(2229)));
-    iocu_UnitGroup_UNITS_VELOCITY.$addUnit(iocu_GeneralUnit__init_(0.3048, $rt_s(2230)));
-    iocu_UnitGroup_UNITS_VELOCITY.$addUnit(iocu_GeneralUnit__init_(0.44704, $rt_s(2231)));
-    iocu_UnitGroup_UNITS_VELOCITY.$addUnit(iocu_GeneralUnit__init_(0.51444445, $rt_s(2232)));
+    iocu_UnitGroup_UNITS_VELOCITY.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2258)));
+    iocu_UnitGroup_UNITS_VELOCITY.$addUnit(iocu_GeneralUnit__init_(0.2777777777777778, $rt_s(2259)));
+    iocu_UnitGroup_UNITS_VELOCITY.$addUnit(iocu_GeneralUnit__init_(0.3048, $rt_s(2260)));
+    iocu_UnitGroup_UNITS_VELOCITY.$addUnit(iocu_GeneralUnit__init_(0.44704, $rt_s(2261)));
+    iocu_UnitGroup_UNITS_VELOCITY.$addUnit(iocu_GeneralUnit__init_(0.51444445, $rt_s(2262)));
     iocu_UnitGroup_UNITS_WINDSPEED = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_WINDSPEED.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2228)));
-    iocu_UnitGroup_UNITS_WINDSPEED.$addUnit(iocu_GeneralUnit__init_(0.2777777777777778, $rt_s(2229)));
-    iocu_UnitGroup_UNITS_WINDSPEED.$addUnit(iocu_GeneralUnit__init_(0.3048, $rt_s(2230)));
-    iocu_UnitGroup_UNITS_WINDSPEED.$addUnit(iocu_GeneralUnit__init_(0.44704, $rt_s(2231)));
-    iocu_UnitGroup_UNITS_WINDSPEED.$addUnit(iocu_GeneralUnit__init_(0.51444445, $rt_s(2232)));
+    iocu_UnitGroup_UNITS_WINDSPEED.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2258)));
+    iocu_UnitGroup_UNITS_WINDSPEED.$addUnit(iocu_GeneralUnit__init_(0.2777777777777778, $rt_s(2259)));
+    iocu_UnitGroup_UNITS_WINDSPEED.$addUnit(iocu_GeneralUnit__init_(0.3048, $rt_s(2260)));
+    iocu_UnitGroup_UNITS_WINDSPEED.$addUnit(iocu_GeneralUnit__init_(0.44704, $rt_s(2261)));
+    iocu_UnitGroup_UNITS_WINDSPEED.$addUnit(iocu_GeneralUnit__init_(0.51444445, $rt_s(2262)));
     iocu_UnitGroup_UNITS_LATITUDE = iocu_UnitGroup__init_();
     var$2 = iocu_UnitGroup_UNITS_LATITUDE;
     var$3 = new iocu_FixedPrecisionUnit;
-    var$1 = iocu_UnitGroup_trans.$get1($rt_s(2233));
+    var$1 = iocu_UnitGroup_trans.$get1($rt_s(2263));
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(2234)), var$1);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(2264)), var$1);
     iocu_FixedPrecisionUnit__init_0(var$3, jl_StringBuilder_toString(var$4), 1.0E-5, 1.0, 0);
     var$2.$addUnit(var$3);
     var$1 = iocu_UnitGroup_UNITS_LATITUDE;
     var$2 = new iocu_FixedPrecisionUnit;
-    var$3 = iocu_UnitGroup_trans.$get1($rt_s(2235));
+    var$3 = iocu_UnitGroup_trans.$get1($rt_s(2265));
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(2234)), var$3);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(2264)), var$3);
     iocu_FixedPrecisionUnit__init_0(var$2, jl_StringBuilder_toString(var$4), 1.0E-5, (-1.0), 0);
     var$1.$addUnit(var$2);
     iocu_UnitGroup_UNITS_LONGITUDE = iocu_UnitGroup__init_();
     var$1 = iocu_UnitGroup_UNITS_LONGITUDE;
     var$2 = new iocu_FixedPrecisionUnit;
-    var$3 = iocu_UnitGroup_trans.$get1($rt_s(2236));
+    var$3 = iocu_UnitGroup_trans.$get1($rt_s(2266));
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(2234)), var$3);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(2264)), var$3);
     iocu_FixedPrecisionUnit__init_0(var$2, jl_StringBuilder_toString(var$4), 1.0E-5, 1.0, 0);
     var$1.$addUnit(var$2);
     var$1 = iocu_UnitGroup_UNITS_LONGITUDE;
     var$2 = new iocu_FixedPrecisionUnit;
-    var$3 = iocu_UnitGroup_trans.$get1($rt_s(2237));
+    var$3 = iocu_UnitGroup_trans.$get1($rt_s(2267));
     var$4 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(2234)), var$3);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$4, $rt_s(2264)), var$3);
     iocu_FixedPrecisionUnit__init_0(var$2, jl_StringBuilder_toString(var$4), 1.0E-5, (-1.0), 0);
     var$1.$addUnit(var$2);
     iocu_UnitGroup_UNITS_ACCELERATION = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_ACCELERATION.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2238)));
-    iocu_UnitGroup_UNITS_ACCELERATION.$addUnit(iocu_GeneralUnit__init_(0.3048, $rt_s(2239)));
-    iocu_UnitGroup_UNITS_ACCELERATION.$addUnit(iocu_GeneralUnit__init_(9.80665, $rt_s(2240)));
+    iocu_UnitGroup_UNITS_ACCELERATION.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2268)));
+    iocu_UnitGroup_UNITS_ACCELERATION.$addUnit(iocu_GeneralUnit__init_(0.3048, $rt_s(2269)));
+    iocu_UnitGroup_UNITS_ACCELERATION.$addUnit(iocu_GeneralUnit__init_(9.80665, $rt_s(2270)));
     iocu_UnitGroup_UNITS_MASS = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_MASS.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(1784)));
-    iocu_UnitGroup_UNITS_MASS.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2241)));
-    iocu_UnitGroup_UNITS_MASS.$addUnit(iocu_GeneralUnit__init_(0.0283495231, $rt_s(2242)));
-    iocu_UnitGroup_UNITS_MASS.$addUnit(iocu_GeneralUnit__init_(0.45359237, $rt_s(2243)));
+    iocu_UnitGroup_UNITS_MASS.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(1818)));
+    iocu_UnitGroup_UNITS_MASS.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2271)));
+    iocu_UnitGroup_UNITS_MASS.$addUnit(iocu_GeneralUnit__init_(0.0283495231, $rt_s(2272)));
+    iocu_UnitGroup_UNITS_MASS.$addUnit(iocu_GeneralUnit__init_(0.45359237, $rt_s(2273)));
     iocu_UnitGroup_UNITS_INERTIA = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_INERTIA.$addUnit(iocu_GeneralUnit__init_(1.0E-4, $rt_s(2244)));
-    iocu_UnitGroup_UNITS_INERTIA.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2245)));
-    iocu_UnitGroup_UNITS_INERTIA.$addUnit(iocu_GeneralUnit__init_(1.82899783E-5, $rt_s(2246)));
-    iocu_UnitGroup_UNITS_INERTIA.$addUnit(iocu_GeneralUnit__init_(2.92639653E-4, $rt_s(2247)));
-    iocu_UnitGroup_UNITS_INERTIA.$addUnit(iocu_GeneralUnit__init_(0.0421401101, $rt_s(2248)));
-    iocu_UnitGroup_UNITS_INERTIA.$addUnit(iocu_GeneralUnit__init_(1.35581795, $rt_s(2249)));
+    iocu_UnitGroup_UNITS_INERTIA.$addUnit(iocu_GeneralUnit__init_(1.0E-4, $rt_s(2274)));
+    iocu_UnitGroup_UNITS_INERTIA.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2275)));
+    iocu_UnitGroup_UNITS_INERTIA.$addUnit(iocu_GeneralUnit__init_(1.82899783E-5, $rt_s(2276)));
+    iocu_UnitGroup_UNITS_INERTIA.$addUnit(iocu_GeneralUnit__init_(2.92639653E-4, $rt_s(2277)));
+    iocu_UnitGroup_UNITS_INERTIA.$addUnit(iocu_GeneralUnit__init_(0.0421401101, $rt_s(2278)));
+    iocu_UnitGroup_UNITS_INERTIA.$addUnit(iocu_GeneralUnit__init_(1.35581795, $rt_s(2279)));
     iocu_UnitGroup_UNITS_ANGLE = iocu_UnitGroup__init_();
     iocu_UnitGroup_UNITS_ANGLE.$addUnit(iocu_DegreeUnit__init_0());
-    iocu_UnitGroup_UNITS_ANGLE.$addUnit(iocu_FixedPrecisionUnit__init_1($rt_s(2250), 0.01));
-    iocu_UnitGroup_UNITS_ANGLE.$addUnit(iocu_GeneralUnit__init_(2.9088820866613954E-4, $rt_s(2251)));
+    iocu_UnitGroup_UNITS_ANGLE.$addUnit(iocu_FixedPrecisionUnit__init_1($rt_s(2280), 0.01));
+    iocu_UnitGroup_UNITS_ANGLE.$addUnit(iocu_GeneralUnit__init_(2.9088820866613954E-4, $rt_s(2281)));
     iocu_UnitGroup_UNITS_DENSITY_BULK = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_DENSITY_BULK.$addUnit(iocu_GeneralUnit__init_(1000.0, $rt_s(2252)));
-    iocu_UnitGroup_UNITS_DENSITY_BULK.$addUnit(iocu_GeneralUnit__init_(1000999.0, $rt_s(2253)));
-    iocu_UnitGroup_UNITS_DENSITY_BULK.$addUnit(iocu_GeneralUnit__init_(1000.0, $rt_s(2254)));
-    iocu_UnitGroup_UNITS_DENSITY_BULK.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2255)));
-    iocu_UnitGroup_UNITS_DENSITY_BULK.$addUnit(iocu_GeneralUnit__init_(1729.99404, $rt_s(2256)));
-    iocu_UnitGroup_UNITS_DENSITY_BULK.$addUnit(iocu_GeneralUnit__init_(16.0184634, $rt_s(2257)));
+    iocu_UnitGroup_UNITS_DENSITY_BULK.$addUnit(iocu_GeneralUnit__init_(1000.0, $rt_s(2282)));
+    iocu_UnitGroup_UNITS_DENSITY_BULK.$addUnit(iocu_GeneralUnit__init_(1000999.0, $rt_s(2283)));
+    iocu_UnitGroup_UNITS_DENSITY_BULK.$addUnit(iocu_GeneralUnit__init_(1000.0, $rt_s(2284)));
+    iocu_UnitGroup_UNITS_DENSITY_BULK.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2285)));
+    iocu_UnitGroup_UNITS_DENSITY_BULK.$addUnit(iocu_GeneralUnit__init_(1729.99404, $rt_s(2286)));
+    iocu_UnitGroup_UNITS_DENSITY_BULK.$addUnit(iocu_GeneralUnit__init_(16.0184634, $rt_s(2287)));
     iocu_UnitGroup_UNITS_DENSITY_SURFACE = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_DENSITY_SURFACE.$addUnit(iocu_GeneralUnit__init_(10.0, $rt_s(2258)));
-    iocu_UnitGroup_UNITS_DENSITY_SURFACE.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2259)));
-    iocu_UnitGroup_UNITS_DENSITY_SURFACE.$addUnit(iocu_GeneralUnit__init_(10000.0, $rt_s(2260)));
-    iocu_UnitGroup_UNITS_DENSITY_SURFACE.$addUnit(iocu_GeneralUnit__init_(100.0, $rt_s(2261)));
-    iocu_UnitGroup_UNITS_DENSITY_SURFACE.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2262)));
-    iocu_UnitGroup_UNITS_DENSITY_SURFACE.$addUnit(iocu_GeneralUnit__init_(43.9418487, $rt_s(2263)));
-    iocu_UnitGroup_UNITS_DENSITY_SURFACE.$addUnit(iocu_GeneralUnit__init_(0.305151727, $rt_s(2264)));
-    iocu_UnitGroup_UNITS_DENSITY_SURFACE.$addUnit(iocu_GeneralUnit__init_(4.88242764, $rt_s(2265)));
+    iocu_UnitGroup_UNITS_DENSITY_SURFACE.$addUnit(iocu_GeneralUnit__init_(10.0, $rt_s(2288)));
+    iocu_UnitGroup_UNITS_DENSITY_SURFACE.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2289)));
+    iocu_UnitGroup_UNITS_DENSITY_SURFACE.$addUnit(iocu_GeneralUnit__init_(10000.0, $rt_s(2290)));
+    iocu_UnitGroup_UNITS_DENSITY_SURFACE.$addUnit(iocu_GeneralUnit__init_(100.0, $rt_s(2291)));
+    iocu_UnitGroup_UNITS_DENSITY_SURFACE.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2292)));
+    iocu_UnitGroup_UNITS_DENSITY_SURFACE.$addUnit(iocu_GeneralUnit__init_(43.9418487, $rt_s(2293)));
+    iocu_UnitGroup_UNITS_DENSITY_SURFACE.$addUnit(iocu_GeneralUnit__init_(0.305151727, $rt_s(2294)));
+    iocu_UnitGroup_UNITS_DENSITY_SURFACE.$addUnit(iocu_GeneralUnit__init_(4.88242764, $rt_s(2295)));
     iocu_UnitGroup_UNITS_DENSITY_LINE = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_DENSITY_LINE.$addUnit(iocu_GeneralUnit__init_(0.1, $rt_s(2266)));
-    iocu_UnitGroup_UNITS_DENSITY_LINE.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2267)));
-    iocu_UnitGroup_UNITS_DENSITY_LINE.$addUnit(iocu_GeneralUnit__init_(100.0, $rt_s(2268)));
-    iocu_UnitGroup_UNITS_DENSITY_LINE.$addUnit(iocu_GeneralUnit__init_(10.0, $rt_s(2269)));
-    iocu_UnitGroup_UNITS_DENSITY_LINE.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2270)));
-    iocu_UnitGroup_UNITS_DENSITY_LINE.$addUnit(iocu_GeneralUnit__init_(0.0930102465, $rt_s(2271)));
+    iocu_UnitGroup_UNITS_DENSITY_LINE.$addUnit(iocu_GeneralUnit__init_(0.1, $rt_s(2296)));
+    iocu_UnitGroup_UNITS_DENSITY_LINE.$addUnit(iocu_GeneralUnit__init_(0.001, $rt_s(2297)));
+    iocu_UnitGroup_UNITS_DENSITY_LINE.$addUnit(iocu_GeneralUnit__init_(100.0, $rt_s(2298)));
+    iocu_UnitGroup_UNITS_DENSITY_LINE.$addUnit(iocu_GeneralUnit__init_(10.0, $rt_s(2299)));
+    iocu_UnitGroup_UNITS_DENSITY_LINE.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2300)));
+    iocu_UnitGroup_UNITS_DENSITY_LINE.$addUnit(iocu_GeneralUnit__init_(0.0930102465, $rt_s(2301)));
     iocu_UnitGroup_UNITS_FORCE = iocu_UnitGroup__init_();
     iocu_UnitGroup_UNITS_FORCE.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(310)));
-    iocu_UnitGroup_UNITS_FORCE.$addUnit(iocu_GeneralUnit__init_(4.44822162, $rt_s(2272)));
-    iocu_UnitGroup_UNITS_FORCE.$addUnit(iocu_GeneralUnit__init_(9.80665, $rt_s(2273)));
+    iocu_UnitGroup_UNITS_FORCE.$addUnit(iocu_GeneralUnit__init_(4.44822162, $rt_s(2302)));
+    iocu_UnitGroup_UNITS_FORCE.$addUnit(iocu_GeneralUnit__init_(9.80665, $rt_s(2303)));
     iocu_UnitGroup_UNITS_IMPULSE = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_IMPULSE.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2274)));
-    iocu_UnitGroup_UNITS_IMPULSE.$addUnit(iocu_GeneralUnit__init_(4.44822162, $rt_s(2275)));
+    iocu_UnitGroup_UNITS_IMPULSE.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2304)));
+    iocu_UnitGroup_UNITS_IMPULSE.$addUnit(iocu_GeneralUnit__init_(4.44822162, $rt_s(2305)));
     iocu_UnitGroup_UNITS_TIME_STEP = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_TIME_STEP.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(2276), 1.0, 0.001));
+    iocu_UnitGroup_UNITS_TIME_STEP.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(2306), 1.0, 0.001));
     iocu_UnitGroup_UNITS_TIME_STEP.$addUnit(iocu_FixedPrecisionUnit__init_1($rt_s(173), 0.01));
     iocu_UnitGroup_UNITS_SHORT_TIME = iocu_UnitGroup__init_();
     iocu_UnitGroup_UNITS_SHORT_TIME.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(173)));
     iocu_UnitGroup_UNITS_LONG_TIME = iocu_UnitGroup__init_();
     iocu_UnitGroup_UNITS_LONG_TIME.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(173)));
-    iocu_UnitGroup_UNITS_LONG_TIME.$addUnit(iocu_GeneralUnit__init_(60.0, $rt_s(2277)));
+    iocu_UnitGroup_UNITS_LONG_TIME.$addUnit(iocu_GeneralUnit__init_(60.0, $rt_s(2307)));
     iocu_UnitGroup_UNITS_ROLL = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_ROLL.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2278)));
-    iocu_UnitGroup_UNITS_ROLL.$addUnit(iocu_GeneralUnit__init_(0.017453292519943295, $rt_s(2279)));
-    iocu_UnitGroup_UNITS_ROLL.$addUnit(iocu_GeneralUnit__init_(6.283185307179586, $rt_s(2280)));
-    iocu_UnitGroup_UNITS_ROLL.$addUnit(iocu_GeneralUnit__init_(0.10471975511965977, $rt_s(2281)));
+    iocu_UnitGroup_UNITS_ROLL.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2308)));
+    iocu_UnitGroup_UNITS_ROLL.$addUnit(iocu_GeneralUnit__init_(0.017453292519943295, $rt_s(2309)));
+    iocu_UnitGroup_UNITS_ROLL.$addUnit(iocu_GeneralUnit__init_(6.283185307179586, $rt_s(2310)));
+    iocu_UnitGroup_UNITS_ROLL.$addUnit(iocu_GeneralUnit__init_(0.10471975511965977, $rt_s(2311)));
     iocu_UnitGroup_UNITS_TEMPERATURE = iocu_UnitGroup__init_();
     iocu_UnitGroup_UNITS_TEMPERATURE.$addUnit(iocu_FixedPrecisionUnit__init_1($rt_s(765), 0.01));
-    iocu_UnitGroup_UNITS_TEMPERATURE.$addUnit(iocu_TemperatureUnit__init_0(1.0, 273.15, 0.01, $rt_s(2282)));
-    iocu_UnitGroup_UNITS_TEMPERATURE.$addUnit(iocu_TemperatureUnit__init_0(0.5555555555555556, 459.67, 0.01, $rt_s(2283)));
+    iocu_UnitGroup_UNITS_TEMPERATURE.$addUnit(iocu_TemperatureUnit__init_0(1.0, 273.15, 0.01, $rt_s(2312)));
+    iocu_UnitGroup_UNITS_TEMPERATURE.$addUnit(iocu_TemperatureUnit__init_0(0.5555555555555556, 459.67, 0.01, $rt_s(2313)));
     iocu_UnitGroup_UNITS_PRESSURE = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_PRESSURE.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(2284), 0.01, 100.0));
-    iocu_UnitGroup_UNITS_PRESSURE.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(2285), 0.001, 100000.0));
-    iocu_UnitGroup_UNITS_PRESSURE.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(2286), 0.001, 101325.0));
-    iocu_UnitGroup_UNITS_PRESSURE.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(2287), 0.01, 133.32236842105263));
-    iocu_UnitGroup_UNITS_PRESSURE.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(2288), 0.01, 3386.389));
-    iocu_UnitGroup_UNITS_PRESSURE.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(2289), 0.01, 6894.75729));
-    iocu_UnitGroup_UNITS_PRESSURE.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2290)));
+    iocu_UnitGroup_UNITS_PRESSURE.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(2314), 0.01, 100.0));
+    iocu_UnitGroup_UNITS_PRESSURE.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(2315), 0.001, 100000.0));
+    iocu_UnitGroup_UNITS_PRESSURE.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(2316), 0.001, 101325.0));
+    iocu_UnitGroup_UNITS_PRESSURE.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(2317), 0.01, 133.32236842105263));
+    iocu_UnitGroup_UNITS_PRESSURE.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(2318), 0.01, 3386.389));
+    iocu_UnitGroup_UNITS_PRESSURE.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(2319), 0.01, 6894.75729));
+    iocu_UnitGroup_UNITS_PRESSURE.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2320)));
     iocu_UnitGroup_UNITS_RELATIVE = iocu_UnitGroup__init_();
     iocu_UnitGroup_UNITS_RELATIVE.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(339), 0.01, 1.0));
-    iocu_UnitGroup_UNITS_RELATIVE.$addUnit(iocu_GeneralUnit__init_(0.01, $rt_s(1173)));
-    iocu_UnitGroup_UNITS_RELATIVE.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(2291), 1.0, 0.001));
+    iocu_UnitGroup_UNITS_RELATIVE.$addUnit(iocu_GeneralUnit__init_(0.01, $rt_s(1174)));
+    iocu_UnitGroup_UNITS_RELATIVE.$addUnit(iocu_FixedPrecisionUnit__init_($rt_s(2321), 1.0, 0.001));
     iocu_UnitGroup_UNITS_ROUGHNESS = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_ROUGHNESS.$addUnit(iocu_GeneralUnit__init_(1.0E-6, $rt_s(2292)));
-    iocu_UnitGroup_UNITS_ROUGHNESS.$addUnit(iocu_GeneralUnit__init_(2.54E-5, $rt_s(2293)));
-    iocu_UnitGroup_UNITS_ROUGHNESS.$addUnit(iocu_GeneralUnit__init_(0.0254, $rt_s(2202)));
-    iocu_UnitGroup_UNITS_ROUGHNESS.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(1618)));
+    iocu_UnitGroup_UNITS_ROUGHNESS.$addUnit(iocu_GeneralUnit__init_(1.0E-6, $rt_s(2322)));
+    iocu_UnitGroup_UNITS_ROUGHNESS.$addUnit(iocu_GeneralUnit__init_(2.54E-5, $rt_s(2323)));
+    iocu_UnitGroup_UNITS_ROUGHNESS.$addUnit(iocu_GeneralUnit__init_(0.0254, $rt_s(2232)));
+    iocu_UnitGroup_UNITS_ROUGHNESS.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(1653)));
     iocu_UnitGroup_UNITS_COEFFICIENT = iocu_UnitGroup__init_();
     iocu_UnitGroup_UNITS_COEFFICIENT.$addUnit(iocu_FixedPrecisionUnit__init_1($rt_s(339), 0.001));
     iocu_UnitGroup_UNITS_SCALING = iocu_UnitGroup__init_();
     iocu_UnitGroup_UNITS_SCALING.$addUnit(iocu_FixedPrecisionUnit__init_1($rt_s(339), 0.1));
     iocu_UnitGroup_UNITS_STROKE_WIDTH = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_STROKE_WIDTH.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2200)));
-    iocu_UnitGroup_UNITS_STROKE_WIDTH.$addUnit(iocu_GeneralUnit__init_(0.1, $rt_s(2292)));
-    iocu_UnitGroup_UNITS_STROKE_WIDTH.$addUnit(iocu_GeneralUnit__init_(0.0254, $rt_s(2293)));
+    iocu_UnitGroup_UNITS_STROKE_WIDTH.$addUnit(iocu_GeneralUnit__init_(1.0, $rt_s(2230)));
+    iocu_UnitGroup_UNITS_STROKE_WIDTH.$addUnit(iocu_GeneralUnit__init_(0.1, $rt_s(2322)));
+    iocu_UnitGroup_UNITS_STROKE_WIDTH.$addUnit(iocu_GeneralUnit__init_(0.0254, $rt_s(2323)));
     iocu_UnitGroup_UNITS_FREQUENCY = iocu_UnitGroup__init_();
-    iocu_UnitGroup_UNITS_FREQUENCY.$addUnit(iocu_FrequencyUnit__init_(0.001, $rt_s(2294)));
-    iocu_UnitGroup_UNITS_FREQUENCY.$addUnit(iocu_FrequencyUnit__init_(1.0, $rt_s(2295)));
-    iocu_UnitGroup_UNITS_FREQUENCY.$addUnit(iocu_FrequencyUnit__init_(1000.0, $rt_s(2296)));
+    iocu_UnitGroup_UNITS_FREQUENCY.$addUnit(iocu_FrequencyUnit__init_(0.001, $rt_s(2324)));
+    iocu_UnitGroup_UNITS_FREQUENCY.$addUnit(iocu_FrequencyUnit__init_(1.0, $rt_s(2325)));
+    iocu_UnitGroup_UNITS_FREQUENCY.$addUnit(iocu_FrequencyUnit__init_(1000.0, $rt_s(2326)));
     iocu_UnitGroup_resetDefaultUnits();
     $map = ju_HashMap__init_();
-    $map.$put($rt_s(2297), iocu_UnitGroup_UNITS_NONE);
-    $map.$put($rt_s(2298), iocu_UnitGroup_UNITS_LENGTH);
-    $map.$put($rt_s(2299), iocu_UnitGroup_UNITS_ALL_LENGTHS);
-    $map.$put($rt_s(2300), iocu_UnitGroup_UNITS_MOTOR_DIMENSIONS);
-    $map.$put($rt_s(2301), iocu_UnitGroup_UNITS_DISTANCE);
-    $map.$put($rt_s(2302), iocu_UnitGroup_UNITS_VELOCITY);
-    $map.$put($rt_s(2303), iocu_UnitGroup_UNITS_ACCELERATION);
-    $map.$put($rt_s(2304), iocu_UnitGroup_UNITS_AREA);
-    $map.$put($rt_s(2305), iocu_UnitGroup_UNITS_STABILITY);
-    $map.$put($rt_s(2306), iocu_UnitGroup_UNITS_SECONDARY_STABILITY);
-    $map.$put($rt_s(2106), iocu_UnitGroup_UNITS_MASS);
-    $map.$put($rt_s(2307), iocu_UnitGroup_UNITS_INERTIA);
-    $map.$put($rt_s(2308), iocu_UnitGroup_UNITS_ANGLE);
-    $map.$put($rt_s(2309), iocu_UnitGroup_UNITS_DENSITY_BULK);
-    $map.$put($rt_s(2310), iocu_UnitGroup_UNITS_DENSITY_SURFACE);
-    $map.$put($rt_s(2311), iocu_UnitGroup_UNITS_DENSITY_LINE);
-    $map.$put($rt_s(2312), iocu_UnitGroup_UNITS_FORCE);
-    $map.$put($rt_s(2313), iocu_UnitGroup_UNITS_IMPULSE);
-    $map.$put($rt_s(2314), iocu_UnitGroup_UNITS_TIME_STEP);
-    $map.$put($rt_s(2315), iocu_UnitGroup_UNITS_SHORT_TIME);
-    $map.$put($rt_s(2316), iocu_UnitGroup_UNITS_LONG_TIME);
-    $map.$put($rt_s(2317), iocu_UnitGroup_UNITS_ROLL);
-    $map.$put($rt_s(2318), iocu_UnitGroup_UNITS_TEMPERATURE);
-    $map.$put($rt_s(2319), iocu_UnitGroup_UNITS_PRESSURE);
+    $map.$put($rt_s(2327), iocu_UnitGroup_UNITS_NONE);
+    $map.$put($rt_s(2328), iocu_UnitGroup_UNITS_LENGTH);
+    $map.$put($rt_s(2329), iocu_UnitGroup_UNITS_ALL_LENGTHS);
+    $map.$put($rt_s(2330), iocu_UnitGroup_UNITS_MOTOR_DIMENSIONS);
+    $map.$put($rt_s(2331), iocu_UnitGroup_UNITS_DISTANCE);
+    $map.$put($rt_s(2332), iocu_UnitGroup_UNITS_VELOCITY);
+    $map.$put($rt_s(2333), iocu_UnitGroup_UNITS_ACCELERATION);
+    $map.$put($rt_s(2334), iocu_UnitGroup_UNITS_AREA);
+    $map.$put($rt_s(2335), iocu_UnitGroup_UNITS_STABILITY);
+    $map.$put($rt_s(2336), iocu_UnitGroup_UNITS_SECONDARY_STABILITY);
+    $map.$put($rt_s(2136), iocu_UnitGroup_UNITS_MASS);
+    $map.$put($rt_s(2337), iocu_UnitGroup_UNITS_INERTIA);
+    $map.$put($rt_s(2338), iocu_UnitGroup_UNITS_ANGLE);
+    $map.$put($rt_s(2339), iocu_UnitGroup_UNITS_DENSITY_BULK);
+    $map.$put($rt_s(2340), iocu_UnitGroup_UNITS_DENSITY_SURFACE);
+    $map.$put($rt_s(2341), iocu_UnitGroup_UNITS_DENSITY_LINE);
+    $map.$put($rt_s(2342), iocu_UnitGroup_UNITS_FORCE);
+    $map.$put($rt_s(2343), iocu_UnitGroup_UNITS_IMPULSE);
+    $map.$put($rt_s(2344), iocu_UnitGroup_UNITS_TIME_STEP);
+    $map.$put($rt_s(2345), iocu_UnitGroup_UNITS_SHORT_TIME);
+    $map.$put($rt_s(2346), iocu_UnitGroup_UNITS_LONG_TIME);
+    $map.$put($rt_s(2347), iocu_UnitGroup_UNITS_ROLL);
+    $map.$put($rt_s(2348), iocu_UnitGroup_UNITS_TEMPERATURE);
+    $map.$put($rt_s(2349), iocu_UnitGroup_UNITS_PRESSURE);
     $map.$put($rt_s(652), iocu_UnitGroup_UNITS_RELATIVE);
-    $map.$put($rt_s(2320), iocu_UnitGroup_UNITS_ROUGHNESS);
-    $map.$put($rt_s(2321), iocu_UnitGroup_UNITS_COEFFICIENT);
-    $map.$put($rt_s(2322), iocu_UnitGroup_UNITS_SCALING);
-    $map.$put($rt_s(2323), iocu_UnitGroup_UNITS_STROKE_WIDTH);
-    $map.$put($rt_s(2324), iocu_UnitGroup_UNITS_VOLTAGE);
-    $map.$put($rt_s(2325), iocu_UnitGroup_UNITS_CURRENT);
-    $map.$put($rt_s(2326), iocu_UnitGroup_UNITS_ENERGY);
+    $map.$put($rt_s(2350), iocu_UnitGroup_UNITS_ROUGHNESS);
+    $map.$put($rt_s(2351), iocu_UnitGroup_UNITS_COEFFICIENT);
+    $map.$put($rt_s(2352), iocu_UnitGroup_UNITS_SCALING);
+    $map.$put($rt_s(2353), iocu_UnitGroup_UNITS_STROKE_WIDTH);
+    $map.$put($rt_s(2354), iocu_UnitGroup_UNITS_VOLTAGE);
+    $map.$put($rt_s(2355), iocu_UnitGroup_UNITS_CURRENT);
+    $map.$put($rt_s(2356), iocu_UnitGroup_UNITS_ENERGY);
     $map.$put($rt_s(481), iocu_UnitGroup_UNITS_POWER);
-    $map.$put($rt_s(2327), iocu_UnitGroup_UNITS_MOMENTUM);
-    $map.$put($rt_s(2328), iocu_UnitGroup_UNITS_FREQUENCY);
-    $map.$put($rt_s(2329), iocu_UnitGroup_UNITS_WINDSPEED);
-    $map.$put($rt_s(2330), iocu_UnitGroup_UNITS_LATITUDE);
-    $map.$put($rt_s(2331), iocu_UnitGroup_UNITS_LONGITUDE);
+    $map.$put($rt_s(2357), iocu_UnitGroup_UNITS_MOMENTUM);
+    $map.$put($rt_s(2358), iocu_UnitGroup_UNITS_FREQUENCY);
+    $map.$put($rt_s(2359), iocu_UnitGroup_UNITS_WINDSPEED);
+    $map.$put($rt_s(2360), iocu_UnitGroup_UNITS_LATITUDE);
+    $map.$put($rt_s(2361), iocu_UnitGroup_UNITS_LONGITUDE);
     iocu_UnitGroup_UNITS = ju_Collections_unmodifiableMap($map);
     $simap = ju_HashMap__init_();
-    $simap.$put($rt_s(1618), iocu_UnitGroup_UNITS_ALL_LENGTHS);
-    $simap.$put($rt_s(2332), iocu_UnitGroup_UNITS_AREA);
-    $simap.$put($rt_s(2228), iocu_UnitGroup_UNITS_VELOCITY);
-    $simap.$put($rt_s(2333), iocu_UnitGroup_UNITS_ACCELERATION);
-    $simap.$put($rt_s(2241), iocu_UnitGroup_UNITS_MASS);
-    $simap.$put($rt_s(2334), iocu_UnitGroup_UNITS_INERTIA);
-    $simap.$put($rt_s(2335), iocu_UnitGroup_UNITS_DENSITY_BULK);
+    $simap.$put($rt_s(1653), iocu_UnitGroup_UNITS_ALL_LENGTHS);
+    $simap.$put($rt_s(2362), iocu_UnitGroup_UNITS_AREA);
+    $simap.$put($rt_s(2258), iocu_UnitGroup_UNITS_VELOCITY);
+    $simap.$put($rt_s(2363), iocu_UnitGroup_UNITS_ACCELERATION);
+    $simap.$put($rt_s(2271), iocu_UnitGroup_UNITS_MASS);
+    $simap.$put($rt_s(2364), iocu_UnitGroup_UNITS_INERTIA);
+    $simap.$put($rt_s(2365), iocu_UnitGroup_UNITS_DENSITY_BULK);
     $simap.$put($rt_s(310), iocu_UnitGroup_UNITS_FORCE);
-    $simap.$put($rt_s(2274), iocu_UnitGroup_UNITS_IMPULSE);
+    $simap.$put($rt_s(2304), iocu_UnitGroup_UNITS_IMPULSE);
     $simap.$put($rt_s(173), iocu_UnitGroup_UNITS_LONG_TIME);
-    $simap.$put($rt_s(2290), iocu_UnitGroup_UNITS_PRESSURE);
-    $simap.$put($rt_s(2215), iocu_UnitGroup_UNITS_VOLTAGE);
+    $simap.$put($rt_s(2320), iocu_UnitGroup_UNITS_PRESSURE);
+    $simap.$put($rt_s(2245), iocu_UnitGroup_UNITS_VOLTAGE);
     $simap.$put($rt_s(703), iocu_UnitGroup_UNITS_CURRENT);
-    $simap.$put($rt_s(2205), iocu_UnitGroup_UNITS_ENERGY);
+    $simap.$put($rt_s(2235), iocu_UnitGroup_UNITS_ENERGY);
     $simap.$put($rt_s(172), iocu_UnitGroup_UNITS_POWER);
-    $simap.$put($rt_s(2336), iocu_UnitGroup_UNITS_MOMENTUM);
-    $simap.$put($rt_s(2295), iocu_UnitGroup_UNITS_FREQUENCY);
+    $simap.$put($rt_s(2366), iocu_UnitGroup_UNITS_MOMENTUM);
+    $simap.$put($rt_s(2325), iocu_UnitGroup_UNITS_FREQUENCY);
     $simap.$put($rt_s(765), iocu_UnitGroup_UNITS_TEMPERATURE);
     iocu_UnitGroup_SIUNITS = ju_Collections_unmodifiableMap($simap);
-    iocu_UnitGroup_STRING_PATTERN = jur_Pattern_compile($rt_s(2337));
+    iocu_UnitGroup_STRING_PATTERN = jur_Pattern_compile($rt_s(2367));
 },
 jur_AbstractCharClass$LazySpecialsBlock = $rt_classWithoutFields(jur_AbstractCharClass$LazyCharClass),
 jur_AbstractCharClass$LazySpecialsBlock__init_ = $this => {
@@ -60703,7 +61175,7 @@ iocr_EngineBlock_setOuterRadiusAutomatic = ($this, $auto) => {
 },
 iocr_EngineBlock_getComponentName = $this => {
     iocr_EngineBlock_$callClinit();
-    return iocr_EngineBlock_trans.$get1($rt_s(2338));
+    return iocr_EngineBlock_trans.$get1($rt_s(2368));
 },
 iocr_EngineBlock_isCompatible = ($this, $type) => {
     return 0;
@@ -60718,7 +61190,7 @@ function ju_IllegalFormatFlagsException() {
 let ju_IllegalFormatFlagsException__init_0 = ($this, $flags) => {
     let var$2;
     var$2 = jl_StringBuilder__init_();
-    jl_StringBuilder_append(jl_StringBuilder_append(var$2, $rt_s(2339)), $flags);
+    jl_StringBuilder_append(jl_StringBuilder_append(var$2, $rt_s(2369)), $flags);
     ju_IllegalFormatException__init_($this, jl_StringBuilder_toString(var$2));
     $this.$flags4 = $flags;
 },
@@ -60752,7 +61224,7 @@ iocr_InstanceMap_toString = $this => {
     let $buffer, $outerIndex, var$3, $entry, $key, $contexts, var$7, var$8, $innerIndex, var$10, $ctxt;
     $buffer = jl_StringBuffer__init_();
     $outerIndex = 0;
-    $buffer.$append17($rt_s(2340));
+    $buffer.$append17($rt_s(2370));
     var$3 = ($this.$entrySet()).$iterator();
     while (var$3.$hasNext()) {
         $entry = var$3.$next();
@@ -60762,7 +61234,7 @@ iocr_InstanceMap_toString = $this => {
         var$8 = var$7.data;
         var$8[0] = jl_Integer_valueOf($outerIndex);
         var$8[1] = iocr_RocketComponent_getName($key);
-        $buffer.$append17(jl_String_format($rt_s(2341), var$7));
+        $buffer.$append17(jl_String_format($rt_s(2371), var$7));
         $outerIndex = $outerIndex + 1 | 0;
         $innerIndex = 0;
         var$10 = $contexts.$iterator();
@@ -60773,7 +61245,7 @@ iocr_InstanceMap_toString = $this => {
             var$7[0] = jl_Integer_valueOf($innerIndex);
             var$7[1] = jl_Integer_valueOf($ctxt.$instanceNumber);
             var$7[2] = iocu_Coordinate_toPreciseString($ctxt.$getLocation());
-            $buffer.$append17(jl_String_format($rt_s(2342), var$8));
+            $buffer.$append17(jl_String_format($rt_s(2372), var$8));
             $innerIndex = $innerIndex + 1 | 0;
         }
     }
@@ -60791,7 +61263,7 @@ iocm_DesignationComparator_$callClinit = () => {
 iocm_DesignationComparator__init_ = $this => {
     iocm_DesignationComparator_$callClinit();
     jl_Object__init_($this);
-    $this.$pattern2 = jur_Pattern_compile($rt_s(2343));
+    $this.$pattern2 = jur_Pattern_compile($rt_s(2373));
 },
 iocm_DesignationComparator__init_0 = () => {
     let var_0 = new iocm_DesignationComparator();
@@ -60814,9 +61286,9 @@ iocm_DesignationComparator_compare = ($this, $o1, $o2) => {
             $sub2 = jur_Matcher_group($m2, 2);
             if (!($sub1 === null && $sub2 === null)) {
                 if ($sub1 === null)
-                    $sub1 = $rt_s(2344);
+                    $sub1 = $rt_s(2374);
                 if ($sub2 === null)
-                    $sub2 = $rt_s(2344);
+                    $sub2 = $rt_s(2374);
                 iocm_DesignationComparator_$callClinit();
                 $value =  -iocm_DesignationComparator_COLLATOR.$compare1($sub1, $sub2) | 0;
                 if ($value)
@@ -60875,7 +61347,7 @@ jur_AbstractCharClass$LazyCharClass, "AbstractCharClass$LazyCharClass", 2, jl_Ob
 jur_AbstractCharClass$LazyBlank, "AbstractCharClass$LazyBlank", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyBlank__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyBlank_computeValue)],
 jur_AbstractCharClass$LazyCntrl, "AbstractCharClass$LazyCntrl", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyCntrl__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyCntrl_computeValue)],
 ju_Iterator, 0, jl_Object, [], 1537, 0, 0, 0,
-ju_AbstractMap$Values$1, "AbstractMap$Values$1", 1, jl_Object, [ju_Iterator], 0, [ju_AbstractMap$Values,0,0], 0, ["$_init_198", $rt_wrapFunction2(ju_AbstractMap$Values$1__init_), "$hasNext", $rt_wrapFunction0(ju_AbstractMap$Values$1_hasNext), "$next", $rt_wrapFunction0(ju_AbstractMap$Values$1_next), "$remove0", $rt_wrapFunction0(ju_AbstractMap$Values$1_remove)],
+ju_AbstractMap$Values$1, "AbstractMap$Values$1", 1, jl_Object, [ju_Iterator], 0, [ju_AbstractMap$Values,0,0], 0, ["$_init_199", $rt_wrapFunction2(ju_AbstractMap$Values$1__init_), "$hasNext", $rt_wrapFunction0(ju_AbstractMap$Values$1_hasNext), "$next", $rt_wrapFunction0(ju_AbstractMap$Values$1_next), "$remove0", $rt_wrapFunction0(ju_AbstractMap$Values$1_remove)],
 iocu_UnitValue, 0, jl_Object, [], 1537, 0, 0, 0,
 iocs_Application, 0, jl_Object, [], 17, 0, () => iocs_Application_$callClinit(), 0,
 jl_Iterable, 0, jl_Object, [], 1537, 0, 0, 0,
@@ -60887,7 +61359,7 @@ ju_AbstractSet, "AbstractSet", 1, ju_AbstractCollection, [ju_Set], 1025, [0,0,0]
 juc_ConcurrentHashMap$HashMapEntrySet, "ConcurrentHashMap$HashMapEntrySet", 3, ju_AbstractSet, [], 0, [juc_ConcurrentHashMap,0,0], 0, ["$_init_4", $rt_wrapFunction1(juc_ConcurrentHashMap$HashMapEntrySet__init_), "$size", $rt_wrapFunction0(juc_ConcurrentHashMap$HashMapEntrySet_size), "$clear", $rt_wrapFunction0(juc_ConcurrentHashMap$HashMapEntrySet_clear), "$contains", $rt_wrapFunction1(juc_ConcurrentHashMap$HashMapEntrySet_contains), "$iterator", $rt_wrapFunction0(juc_ConcurrentHashMap$HashMapEntrySet_iterator)],
 iocr_FlightConfigurableParameterSet, "FlightConfigurableParameterSet", 48, jl_Object, [jl_Iterable], 1, [0,0,0], 0, ["$_init_6", $rt_wrapFunction1(iocr_FlightConfigurableParameterSet__init_), "$_init_138", $rt_wrapFunction1(iocr_FlightConfigurableParameterSet__init_2), "$getDefault", $rt_wrapFunction0(iocr_FlightConfigurableParameterSet_getDefault), "$setDefault0", $rt_wrapFunction1(iocr_FlightConfigurableParameterSet_setDefault), "$containsId", $rt_wrapFunction1(iocr_FlightConfigurableParameterSet_containsId),
 "$iterator", $rt_wrapFunction0(iocr_FlightConfigurableParameterSet_iterator), "$get6", $rt_wrapFunction1(iocr_FlightConfigurableParameterSet_get), "$getIds", $rt_wrapFunction0(iocr_FlightConfigurableParameterSet_getIds), "$set", $rt_wrapFunction2(iocr_FlightConfigurableParameterSet_set), "$isDefault", $rt_wrapFunction1(iocr_FlightConfigurableParameterSet_isDefault), "$update", $rt_wrapFunction0(iocr_FlightConfigurableParameterSet_update)],
-iocm_MotorConfigurationSet, "MotorConfigurationSet", 34, iocr_FlightConfigurableParameterSet, [], 1, [0,0,0], () => iocm_MotorConfigurationSet_$callClinit(), ["$_init_182", $rt_wrapFunction1(iocm_MotorConfigurationSet__init_0), "$_init_183", $rt_wrapFunction2(iocm_MotorConfigurationSet__init_2), "$setDefault", $rt_wrapFunction1(iocm_MotorConfigurationSet_setDefault0), "$setDefault0", $rt_wrapFunction1(iocm_MotorConfigurationSet_setDefault)],
+iocm_MotorConfigurationSet, "MotorConfigurationSet", 34, iocr_FlightConfigurableParameterSet, [], 1, [0,0,0], () => iocm_MotorConfigurationSet_$callClinit(), ["$_init_183", $rt_wrapFunction1(iocm_MotorConfigurationSet__init_0), "$_init_184", $rt_wrapFunction2(iocm_MotorConfigurationSet__init_2), "$setDefault", $rt_wrapFunction1(iocm_MotorConfigurationSet_setDefault0), "$setDefault0", $rt_wrapFunction1(iocm_MotorConfigurationSet_setDefault)],
 ji_Serializable, 0, jl_Object, [], 1537, 0, 0, 0,
 jl_Number, "Number", 8, jl_Object, [ji_Serializable], 1025, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jl_Number__init_)],
 jl_Comparable, 0, jl_Object, [], 1537, 0, 0, 0,
@@ -60933,7 +61405,7 @@ ju_TemplateCollections, 0, jl_Object, [], 17, 0, 0, 0,
 jur_AbstractSet, "AbstractSet", 2, jl_Object, [], 1024, [0,0,0], () => jur_AbstractSet_$callClinit(), ["$_init_0", $rt_wrapFunction0(jur_AbstractSet__init_), "$_init_18", $rt_wrapFunction1(jur_AbstractSet__init_0), "$find", $rt_wrapFunction3(jur_AbstractSet_find), "$findBack", $rt_wrapFunction4(jur_AbstractSet_findBack), "$setType", $rt_wrapFunction1(jur_AbstractSet_setType), "$getType1", $rt_wrapFunction0(jur_AbstractSet_getType), "$getQualifiedName", $rt_wrapFunction0(jur_AbstractSet_getQualifiedName), "$toString",
 $rt_wrapFunction0(jur_AbstractSet_toString), "$getNext", $rt_wrapFunction0(jur_AbstractSet_getNext), "$setNext", $rt_wrapFunction1(jur_AbstractSet_setNext), "$first", $rt_wrapFunction1(jur_AbstractSet_first), "$processBackRefReplacement", $rt_wrapFunction0(jur_AbstractSet_processBackRefReplacement), "$processSecondPass", $rt_wrapFunction0(jur_AbstractSet_processSecondPass)],
 jur_LeafSet, "LeafSet", 2, jur_AbstractSet, [], 1024, [0,0,0], 0, ["$_init_18", $rt_wrapFunction1(jur_LeafSet__init_0), "$_init_0", $rt_wrapFunction0(jur_LeafSet__init_), "$matches1", $rt_wrapFunction3(jur_LeafSet_matches), "$charCount", $rt_wrapFunction0(jur_LeafSet_charCount), "$hasConsumed", $rt_wrapFunction1(jur_LeafSet_hasConsumed)],
-jur_CISequenceSet, "CISequenceSet", 2, jur_LeafSet, [], 0, [0,0,0], 0, ["$_init_153", $rt_wrapFunction1(jur_CISequenceSet__init_), "$accepts", $rt_wrapFunction2(jur_CISequenceSet_accepts), "$getName", $rt_wrapFunction0(jur_CISequenceSet_getName)],
+jur_CISequenceSet, "CISequenceSet", 2, jur_LeafSet, [], 0, [0,0,0], 0, ["$_init_154", $rt_wrapFunction1(jur_CISequenceSet__init_), "$accepts", $rt_wrapFunction2(jur_CISequenceSet_accepts), "$getName", $rt_wrapFunction0(jur_CISequenceSet_getName)],
 iocs_FlightEvent$1, 0, jl_Object, [], 32768, 0, () => iocs_FlightEvent$1_$callClinit(), 0,
 jl_CharSequence, 0, jl_Object, [], 1537, 0, 0, 0,
 iocu_Monitorable, 0, jl_Object, [], 1537, 0, 0, 0,
@@ -60966,7 +61438,7 @@ iocmw_PinkNoiseWindModel, "PinkNoiseWindModel", 33, jl_Object, [iocmw_WindModel]
 "$equals1", $rt_wrapFunction1(iocmw_PinkNoiseWindModel_equals), "$hashCode", $rt_wrapFunction0(iocmw_PinkNoiseWindModel_hashCode), "$addChangeListener", $rt_wrapFunction1(iocmw_PinkNoiseWindModel_addChangeListener), "$fireChangeEvent", $rt_wrapFunction0(iocmw_PinkNoiseWindModel_fireChangeEvent)],
 iocl_Message, "Message", 51, jl_Object, [jl_Cloneable], 1025, [0,0,0], () => iocl_Message_$callClinit(), ["$_init_0", $rt_wrapFunction0(iocl_Message__init_), "$toString", $rt_wrapFunction0(iocl_Message_toString), "$replaceContents", $rt_wrapFunction1(iocl_Message_replaceContents), "$getID", $rt_wrapFunction0(iocl_Message_getID), "$getSources", $rt_wrapFunction0(iocl_Message_getSources), "$setSources", $rt_wrapFunction1(iocl_Message_setSources), "$getPriority", $rt_wrapFunction0(iocl_Message_getPriority), "$setPriority",
 $rt_wrapFunction1(iocl_Message_setPriority), "$equals1", $rt_wrapFunction1(iocl_Message_equals), "$sourcesEqual", $rt_wrapFunction2(iocl_Message_sourcesEqual), "$hashCode", $rt_wrapFunction0(iocl_Message_hashCode), "$clone0", $rt_wrapFunction0(iocl_Message_clone)],
-iocl_SimulationAbort, "SimulationAbort", 51, iocl_Message, [], 1, [0,0,0], () => iocl_SimulationAbort_$callClinit(), ["$getMessageDescription", $rt_wrapFunction0(iocl_SimulationAbort_getMessageDescription), "$replaceBy", $rt_wrapFunction1(iocl_SimulationAbort_replaceBy), "$_init_175", $rt_wrapFunction1(iocl_SimulationAbort__init_), "$getCause", $rt_wrapFunction0(iocl_SimulationAbort_getCause)],
+iocl_SimulationAbort, "SimulationAbort", 51, iocl_Message, [], 1, [0,0,0], () => iocl_SimulationAbort_$callClinit(), ["$getMessageDescription", $rt_wrapFunction0(iocl_SimulationAbort_getMessageDescription), "$replaceBy", $rt_wrapFunction1(iocl_SimulationAbort_replaceBy), "$_init_176", $rt_wrapFunction1(iocl_SimulationAbort__init_), "$getCause", $rt_wrapFunction0(iocl_SimulationAbort_getCause)],
 iocs_SimulationStepper, 0, jl_Object, [], 1537, 0, 0, 0,
 iocs_AbstractSimulationStepper, "AbstractSimulationStepper", 38, jl_Object, [iocs_SimulationStepper], 1025, [0,0,0], () => iocs_AbstractSimulationStepper_$callClinit(), ["$_init_0", $rt_wrapFunction0(iocs_AbstractSimulationStepper__init_), "$calculateFlightConditions", $rt_wrapFunction2(iocs_AbstractSimulationStepper_calculateFlightConditions), "$modelAtmosphericConditions", $rt_wrapFunction1(iocs_AbstractSimulationStepper_modelAtmosphericConditions), "$modelWindVelocity", $rt_wrapFunction1(iocs_AbstractSimulationStepper_modelWindVelocity),
 "$modelGravity", $rt_wrapFunction1(iocs_AbstractSimulationStepper_modelGravity), "$calculateStructureMass", $rt_wrapFunction1(iocs_AbstractSimulationStepper_calculateStructureMass), "$calculateMotorMass", $rt_wrapFunction1(iocs_AbstractSimulationStepper_calculateMotorMass), "$checkNaN", $rt_wrapFunction2(iocs_AbstractSimulationStepper_checkNaN), "$checkNaN0", $rt_wrapFunction2(iocs_AbstractSimulationStepper_checkNaN0), "$landedValues", $rt_wrapFunction2(iocs_AbstractSimulationStepper_landedValues)],
@@ -60980,7 +61452,7 @@ jur_FSet, "FSet", 2, jur_AbstractSet, [], 0, [0,0,0], () => jur_FSet_$callClinit
 jur_BehindFSet, "BehindFSet", 2, jur_FSet, [], 0, [0,0,0], 0, ["$_init_8", $rt_wrapFunction1(jur_BehindFSet__init_), "$matches1", $rt_wrapFunction3(jur_BehindFSet_matches), "$getName", $rt_wrapFunction0(jur_BehindFSet_getName)],
 iocs_DataBranch, "DataBranch", 38, jl_Object, [iocu_Monitorable], 1025, [0,0,0], 0, ["$_init_30", $rt_wrapFunction2(iocs_DataBranch__init_), "$_init_", $rt_wrapFunction1(iocs_DataBranch__init_0), "$addType", $rt_wrapFunction1(iocs_DataBranch_addType), "$addPoint", $rt_wrapFunction0(iocs_DataBranch_addPoint), "$setValue", $rt_wrapFunction2(iocs_DataBranch_setValue), "$get9", $rt_wrapFunction1(iocs_DataBranch_get), "$getValuesCopy", $rt_wrapFunction1(iocs_DataBranch_getValuesCopy), "$getByIndex", $rt_wrapFunction2(iocs_DataBranch_getByIndex),
 "$getLast", $rt_wrapFunction1(iocs_DataBranch_getLast), "$getMaximum", $rt_wrapFunction1(iocs_DataBranch_getMaximum), "$getLength0", $rt_wrapFunction0(iocs_DataBranch_getLength), "$getTypes", $rt_wrapFunction0(iocs_DataBranch_getTypes), "$getName", $rt_wrapFunction0(iocs_DataBranch_getName), "$immute", $rt_wrapFunction0(iocs_DataBranch_immute)],
-iocs_FlightDataBranch, "FlightDataBranch", 38, iocs_DataBranch, [], 1, [0,0,0], 0, ["$_init_164", $rt_wrapFunction2(iocs_FlightDataBranch__init_), "$_init_167", $rt_wrapFunction3(iocs_FlightDataBranch__init_0), "$setTimeToOptimumAltitude", $rt_wrapFunction1(iocs_FlightDataBranch_setTimeToOptimumAltitude), "$setOptimumAltitude", $rt_wrapFunction1(iocs_FlightDataBranch_setOptimumAltitude), "$getOptimumDelay", $rt_wrapFunction0(iocs_FlightDataBranch_getOptimumDelay), "$addEvent", $rt_wrapFunction1(iocs_FlightDataBranch_addEvent),
+iocs_FlightDataBranch, "FlightDataBranch", 38, iocs_DataBranch, [], 1, [0,0,0], 0, ["$_init_165", $rt_wrapFunction2(iocs_FlightDataBranch__init_), "$_init_168", $rt_wrapFunction3(iocs_FlightDataBranch__init_0), "$setTimeToOptimumAltitude", $rt_wrapFunction1(iocs_FlightDataBranch_setTimeToOptimumAltitude), "$setOptimumAltitude", $rt_wrapFunction1(iocs_FlightDataBranch_setOptimumAltitude), "$getOptimumDelay", $rt_wrapFunction0(iocs_FlightDataBranch_getOptimumDelay), "$addEvent", $rt_wrapFunction1(iocs_FlightDataBranch_addEvent),
 "$getEvents", $rt_wrapFunction0(iocs_FlightDataBranch_getEvents), "$getFirstEvent", $rt_wrapFunction1(iocs_FlightDataBranch_getFirstEvent), "$getLastEvent", $rt_wrapFunction1(iocs_FlightDataBranch_getLastEvent)],
 otrfm_AbstractInMemoryVirtualFile, "AbstractInMemoryVirtualFile", 22, jl_Object, [], 1025, [0,0,0], 0, ["$_init_", $rt_wrapFunction1(otrfm_AbstractInMemoryVirtualFile__init_)],
 jur_JointSet, "JointSet", 2, jur_AbstractSet, [], 0, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_JointSet__init_), "$_init_52", $rt_wrapFunction2(jur_JointSet__init_0), "$matches1", $rt_wrapFunction3(jur_JointSet_matches), "$setNext", $rt_wrapFunction1(jur_JointSet_setNext), "$getName", $rt_wrapFunction0(jur_JointSet_getName), "$first", $rt_wrapFunction1(jur_JointSet_first), "$hasConsumed", $rt_wrapFunction1(jur_JointSet_hasConsumed), "$processSecondPass", $rt_wrapFunction0(jur_JointSet_processSecondPass)],
@@ -61021,13 +61493,13 @@ iocr_StageSeparationConfiguration$SeparationEvent, "StageSeparationConfiguration
 jur_SpecialToken, "SpecialToken", 2, jl_Object, [], 1024, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_SpecialToken__init_)],
 jur_AbstractCharClass, "AbstractCharClass", 2, jur_SpecialToken, [], 1024, [0,0,0], () => jur_AbstractCharClass_$callClinit(), ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass__init_), "$getBits", $rt_wrapFunction0(jur_AbstractCharClass_getBits), "$getLowHighSurrogates", $rt_wrapFunction0(jur_AbstractCharClass_getLowHighSurrogates), "$hasLowHighSurrogates", $rt_wrapFunction0(jur_AbstractCharClass_hasLowHighSurrogates), "$mayContainSupplCodepoints", $rt_wrapFunction0(jur_AbstractCharClass_mayContainSupplCodepoints),
 "$getInstance", $rt_wrapFunction0(jur_AbstractCharClass_getInstance), "$getSurrogates", $rt_wrapFunction0(jur_AbstractCharClass_getSurrogates), "$getWithoutSurrogates", $rt_wrapFunction0(jur_AbstractCharClass_getWithoutSurrogates), "$hasUCI", $rt_wrapFunction0(jur_AbstractCharClass_hasUCI), "$setNegative", $rt_wrapFunction1(jur_AbstractCharClass_setNegative), "$isNegative", $rt_wrapFunction0(jur_AbstractCharClass_isNegative)],
-jur_AbstractCharClass$LazyJavaUnicodeIdentifierPart$1, "AbstractCharClass$LazyJavaUnicodeIdentifierPart$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaUnicodeIdentifierPart,0,0], 0, ["$_init_150", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaUnicodeIdentifierPart$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaUnicodeIdentifierPart$1_contains)],
+jur_AbstractCharClass$LazyJavaUnicodeIdentifierPart$1, "AbstractCharClass$LazyJavaUnicodeIdentifierPart$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaUnicodeIdentifierPart,0,0], 0, ["$_init_151", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaUnicodeIdentifierPart$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaUnicodeIdentifierPart$1_contains)],
 jur_AbstractCharClass$PredefinedCharacterClasses, "AbstractCharClass$PredefinedCharacterClasses", 2, jl_Object, [], 16, [jur_AbstractCharClass,0,0], () => jur_AbstractCharClass$PredefinedCharacterClasses_$callClinit(), ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$PredefinedCharacterClasses__init_), "$getObject", $rt_wrapFunction1(jur_AbstractCharClass$PredefinedCharacterClasses_getObject)],
 ju_SequencedCollection, 0, jl_Object, [ju_Collection], 1537, 0, 0, 0]);
 $rt_metadata([ju_LinkedHashMapValues, "LinkedHashMapValues", 1, ju_AbstractCollection, [ju_SequencedCollection], 0, [0,0,0], 0, ["$_init_36", $rt_wrapFunction2(ju_LinkedHashMapValues__init_), "$size", $rt_wrapFunction0(ju_LinkedHashMapValues_size), "$clear", $rt_wrapFunction0(ju_LinkedHashMapValues_clear), "$iterator", $rt_wrapFunction0(ju_LinkedHashMapValues_iterator)],
 iocu_Unit, "Unit", 44, jl_Object, [], 1025, [0,0,0], () => iocu_Unit_$callClinit(), ["$_init_49", $rt_wrapFunction2(iocu_Unit__init_), "$toUnit", $rt_wrapFunction1(iocu_Unit_toUnit), "$getUnit", $rt_wrapFunction0(iocu_Unit_getUnit), "$hasSpace", $rt_wrapFunction0(iocu_Unit_hasSpace), "$toString", $rt_wrapFunction0(iocu_Unit_toString), "$toString2", $rt_wrapFunction1(iocu_Unit_toString0), "$roundForDecimalFormat", $rt_wrapFunction1(iocu_Unit_roundForDecimalFormat), "$toStringUnit", $rt_wrapFunction1(iocu_Unit_toStringUnit),
 "$equals1", $rt_wrapFunction1(iocu_Unit_equals), "$hashCode", $rt_wrapFunction0(iocu_Unit_hashCode)],
-iocu_FractionalUnit, "FractionalUnit", 44, iocu_Unit, [], 1, [0,0,0], () => iocu_FractionalUnit_$callClinit(), ["$_init_200", function(var_1, var_2, var_3, var_4, var_5, var_6) { iocu_FractionalUnit__init_(this, var_1, var_2, var_3, var_4, var_5, var_6); }, "$round", $rt_wrapFunction1(iocu_FractionalUnit_round), "$toString2", $rt_wrapFunction1(iocu_FractionalUnit_toString), "$toStringUnit", $rt_wrapFunction1(iocu_FractionalUnit_toStringUnit)],
+iocu_FractionalUnit, "FractionalUnit", 44, iocu_Unit, [], 1, [0,0,0], () => iocu_FractionalUnit_$callClinit(), ["$_init_201", function(var_1, var_2, var_3, var_4, var_5, var_6) { iocu_FractionalUnit__init_(this, var_1, var_2, var_3, var_4, var_5, var_6); }, "$round", $rt_wrapFunction1(iocu_FractionalUnit_round), "$toString2", $rt_wrapFunction1(iocu_FractionalUnit_toString), "$toStringUnit", $rt_wrapFunction1(iocu_FractionalUnit_toStringUnit)],
 jur_AbstractCharClass$LazyDigit, "AbstractCharClass$LazyDigit", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyDigit__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyDigit_computeValue)],
 jur_AbstractCharClass$LazyJavaLetter, "AbstractCharClass$LazyJavaLetter", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaLetter__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaLetter_computeValue)],
 iocr_FlightConfigurableParameter, 0, jl_Object, [], 1537, 0, 0, 0,
@@ -61061,7 +61533,7 @@ iocu_Group, 0, jl_Object, [], 1537, 0, 0, 0,
 iocsl_SimulationListenerHelper, "SimulationListenerHelper", 40, jl_Object, [], 1, [0,0,0], () => iocsl_SimulationListenerHelper_$callClinit(), 0,
 jur_AbstractCharClass$LazyJavaDigit, "AbstractCharClass$LazyJavaDigit", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaDigit__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaDigit_computeValue)],
 h_GoldenMain$T2EventListener, "GoldenMain$T2EventListener", 25, h_GoldenMain$T2MainListener, [], 16, [h_GoldenMain,0,"T2EventListener"], 0, ["$_init_24", $rt_wrapFunction2(h_GoldenMain$T2EventListener__init_0), "$postStep", $rt_wrapFunction1(h_GoldenMain$T2EventListener_postStep), "$handleFlightEvent", $rt_wrapFunction2(h_GoldenMain$T2EventListener_handleFlightEvent)],
-iocs_SimulationStatus$TumbleDetector, "SimulationStatus$TumbleDetector", 38, jl_Object, [], 17, [iocs_SimulationStatus,0,"TumbleDetector"], 0, ["$_init_0", $rt_wrapFunction0(iocs_SimulationStatus$TumbleDetector__init_2), "$_init_173", $rt_wrapFunction1(iocs_SimulationStatus$TumbleDetector__init_0), "$update3", function(var_1, var_2, var_3, var_4, var_5, var_6) { return iocs_SimulationStatus$TumbleDetector_update(this, var_1, var_2, var_3, var_4, var_5, var_6); }, "$isTumbling", $rt_wrapFunction0(iocs_SimulationStatus$TumbleDetector_isTumbling)],
+iocs_SimulationStatus$TumbleDetector, "SimulationStatus$TumbleDetector", 38, jl_Object, [], 17, [iocs_SimulationStatus,0,"TumbleDetector"], 0, ["$_init_0", $rt_wrapFunction0(iocs_SimulationStatus$TumbleDetector__init_2), "$_init_174", $rt_wrapFunction1(iocs_SimulationStatus$TumbleDetector__init_0), "$update3", function(var_1, var_2, var_3, var_4, var_5, var_6) { return iocs_SimulationStatus$TumbleDetector_update(this, var_1, var_2, var_3, var_4, var_5, var_6); }, "$isTumbling", $rt_wrapFunction0(iocs_SimulationStatus$TumbleDetector_isTumbling)],
 otji_JS, 0, jl_Object, [], 17, 0, 0, 0,
 jur_AbstractCharClass$LazyJavaUnicodeIdentifierStart$1, "AbstractCharClass$LazyJavaUnicodeIdentifierStart$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaUnicodeIdentifierStart,0,0], 0, ["$_init_94", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaUnicodeIdentifierStart$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaUnicodeIdentifierStart$1_contains)],
 iocr_ExternalComponent, "ExternalComponent", 48, iocr_RocketComponent, [], 1025, [0,0,0], 0, ["$_init_16", $rt_wrapFunction1(iocr_ExternalComponent__init_), "$getComponentMass", $rt_wrapFunction0(iocr_ExternalComponent_getComponentMass), "$isAerodynamic", $rt_wrapFunction0(iocr_ExternalComponent_isAerodynamic), "$isMassive", $rt_wrapFunction0(iocr_ExternalComponent_isMassive), "$getMaterial", $rt_wrapFunction0(iocr_ExternalComponent_getMaterial), "$setMaterial", $rt_wrapFunction1(iocr_ExternalComponent_setMaterial),
@@ -61074,11 +61546,11 @@ iocr_RailButton, "RailButton", 48, iocr_ExternalComponent, [iocrp_AnglePositiona
 $rt_wrapFunction1(iocr_RailButton_setScrewHeight), "$setInnerDiameter", $rt_wrapFunction1(iocr_RailButton_setInnerDiameter), "$setOuterDiameter", $rt_wrapFunction1(iocr_RailButton_setOuterDiameter), "$setAngleMethod", $rt_wrapFunction1(iocr_RailButton_setAngleMethod), "$setAngleOffset", $rt_wrapFunction1(iocr_RailButton_setAngleOffset), "$setAxialMethod", $rt_wrapFunction1(iocr_RailButton_setAxialMethod), "$getInstanceBoundingBox", $rt_wrapFunction0(iocr_RailButton_getInstanceBoundingBox), "$getInstanceOffsets",
 $rt_wrapFunction0(iocr_RailButton_getInstanceOffsets), "$componentChanged", $rt_wrapFunction1(iocr_RailButton_componentChanged), "$getComponentVolume", $rt_wrapFunction0(iocr_RailButton_getComponentVolume), "$setInstanceSeparation", $rt_wrapFunction1(iocr_RailButton_setInstanceSeparation), "$setInstanceCount", $rt_wrapFunction1(iocr_RailButton_setInstanceCount), "$getInstanceCount", $rt_wrapFunction0(iocr_RailButton_getInstanceCount), "$getComponentBounds", $rt_wrapFunction0(iocr_RailButton_getComponentBounds),
 "$getComponentCG", $rt_wrapFunction0(iocr_RailButton_getComponentCG), "$getComponentName", $rt_wrapFunction0(iocr_RailButton_getComponentName), "$getLongitudinalUnitInertia", $rt_wrapFunction0(iocr_RailButton_getLongitudinalUnitInertia), "$getRotationalUnitInertia", $rt_wrapFunction0(iocr_RailButton_getRotationalUnitInertia), "$isCompatible", $rt_wrapFunction1(iocr_RailButton_isCompatible)],
-ju_Hashtable$HashIterator, "Hashtable$HashIterator", 1, jl_Object, [ju_Iterator], 0, [ju_Hashtable,0,0], 0, ["$_init_176", $rt_wrapFunction2(ju_Hashtable$HashIterator__init_), "$hasNext", $rt_wrapFunction0(ju_Hashtable$HashIterator_hasNext), "$next", $rt_wrapFunction0(ju_Hashtable$HashIterator_next), "$remove0", $rt_wrapFunction0(ju_Hashtable$HashIterator_remove)],
+ju_Hashtable$HashIterator, "Hashtable$HashIterator", 1, jl_Object, [ju_Iterator], 0, [ju_Hashtable,0,0], 0, ["$_init_177", $rt_wrapFunction2(ju_Hashtable$HashIterator__init_), "$hasNext", $rt_wrapFunction0(ju_Hashtable$HashIterator_hasNext), "$next", $rt_wrapFunction0(ju_Hashtable$HashIterator_next), "$remove0", $rt_wrapFunction0(ju_Hashtable$HashIterator_remove)],
 otciu_UnicodeHelper, 0, jl_Object, [], 17, 0, 0, 0,
 otp_PlatformRunnable, 0, jl_Object, [], 1537, 0, 0, 0,
 jl_Object$monitorEnterWait$lambda$_6_0, "Object$monitorEnterWait$lambda$_6_0", 8, jl_Object, [otp_PlatformRunnable], 1, [0,0,0], 0, ["$_init_1", $rt_wrapFunction4(jl_Object$monitorEnterWait$lambda$_6_0__init_), "$run", $rt_wrapFunction0(jl_Object$monitorEnterWait$lambda$_6_0_run)],
-ju_TreeMap$EntryIterator, "TreeMap$EntryIterator", 1, jl_Object, [ju_Iterator], 0, [ju_TreeMap,0,0], 0, ["$_init_177", function(var_1, var_2, var_3, var_4, var_5, var_6) { ju_TreeMap$EntryIterator__init_(this, var_1, var_2, var_3, var_4, var_5, var_6); }, "$hasNext", $rt_wrapFunction0(ju_TreeMap$EntryIterator_hasNext), "$next0", $rt_wrapFunction0(ju_TreeMap$EntryIterator_next0), "$remove0", $rt_wrapFunction0(ju_TreeMap$EntryIterator_remove), "$next", $rt_wrapFunction0(ju_TreeMap$EntryIterator_next)],
+ju_TreeMap$EntryIterator, "TreeMap$EntryIterator", 1, jl_Object, [ju_Iterator], 0, [ju_TreeMap,0,0], 0, ["$_init_178", function(var_1, var_2, var_3, var_4, var_5, var_6) { ju_TreeMap$EntryIterator__init_(this, var_1, var_2, var_3, var_4, var_5, var_6); }, "$hasNext", $rt_wrapFunction0(ju_TreeMap$EntryIterator_hasNext), "$next0", $rt_wrapFunction0(ju_TreeMap$EntryIterator_next0), "$remove0", $rt_wrapFunction0(ju_TreeMap$EntryIterator_remove), "$next", $rt_wrapFunction0(ju_TreeMap$EntryIterator_next)],
 iocu_BoundingBox, "BoundingBox", 46, jl_Object, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(iocu_BoundingBox__init_0), "$_init_62", $rt_wrapFunction2(iocu_BoundingBox__init_1), "$clear", $rt_wrapFunction0(iocu_BoundingBox_clear), "$clone15", $rt_wrapFunction0(iocu_BoundingBox_clone), "$isEmpty", $rt_wrapFunction0(iocu_BoundingBox_isEmpty), "$transform0", $rt_wrapFunction1(iocu_BoundingBox_transform), "$update0", $rt_wrapFunction1(iocu_BoundingBox_update1), "$update1", $rt_wrapFunction1(iocu_BoundingBox_update),
 "$update4", $rt_wrapFunction1(iocu_BoundingBox_update0), "$span", $rt_wrapFunction0(iocu_BoundingBox_span), "$toCollection", $rt_wrapFunction0(iocu_BoundingBox_toCollection), "$toString", $rt_wrapFunction0(iocu_BoundingBox_toString), "$equals1", $rt_wrapFunction1(iocu_BoundingBox_equals)],
 jur_AbstractCharClass$LazyAlnum, "AbstractCharClass$LazyAlnum", 2, jur_AbstractCharClass$LazyAlpha, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyAlnum__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyAlnum_computeValue)],
@@ -61100,7 +61572,7 @@ iocr_RadiusRingComponent, "RadiusRingComponent", 48, iocr_RingComponent, [iocr_C
 $rt_wrapFunction1(iocr_RadiusRingComponent_setThickness), "$setInstanceSeparation", $rt_wrapFunction1(iocr_RadiusRingComponent_setInstanceSeparation), "$setInstanceCount", $rt_wrapFunction1(iocr_RadiusRingComponent_setInstanceCount), "$getInstanceOffsets", $rt_wrapFunction0(iocr_RadiusRingComponent_getInstanceOffsets), "$getInstanceCount", $rt_wrapFunction0(iocr_RadiusRingComponent_getInstanceCount)],
 iocr_Bulkhead, "Bulkhead", 48, iocr_RadiusRingComponent, [], 1, [0,0,0], () => iocr_Bulkhead_$callClinit(), ["$_init_0", $rt_wrapFunction0(iocr_Bulkhead__init_), "$getInnerRadius", $rt_wrapFunction0(iocr_Bulkhead_getInnerRadius), "$setInnerRadius", $rt_wrapFunction1(iocr_Bulkhead_setInnerRadius), "$setOuterRadiusAutomatic", $rt_wrapFunction1(iocr_Bulkhead_setOuterRadiusAutomatic), "$getComponentName", $rt_wrapFunction0(iocr_Bulkhead_getComponentName), "$isCompatible", $rt_wrapFunction1(iocr_Bulkhead_isCompatible)],
 jur_MatchResult, 0, jl_Object, [], 1537, 0, 0, 0,
-jur_MatchResultImpl, "MatchResultImpl", 2, jl_Object, [jur_MatchResult], 0, [0,0,0], 0, ["$_init_186", function(var_1, var_2, var_3, var_4, var_5, var_6, var_7) { jur_MatchResultImpl__init_(this, var_1, var_2, var_3, var_4, var_5, var_6, var_7); }, "$setConsumed", $rt_wrapFunction2(jur_MatchResultImpl_setConsumed), "$getConsumed", $rt_wrapFunction1(jur_MatchResultImpl_getConsumed), "$end0", $rt_wrapFunction0(jur_MatchResultImpl_end0), "$end", $rt_wrapFunction1(jur_MatchResultImpl_end), "$setStart", $rt_wrapFunction2(jur_MatchResultImpl_setStart),
+jur_MatchResultImpl, "MatchResultImpl", 2, jl_Object, [jur_MatchResult], 0, [0,0,0], 0, ["$_init_187", function(var_1, var_2, var_3, var_4, var_5, var_6, var_7) { jur_MatchResultImpl__init_(this, var_1, var_2, var_3, var_4, var_5, var_6, var_7); }, "$setConsumed", $rt_wrapFunction2(jur_MatchResultImpl_setConsumed), "$getConsumed", $rt_wrapFunction1(jur_MatchResultImpl_getConsumed), "$end0", $rt_wrapFunction0(jur_MatchResultImpl_end0), "$end", $rt_wrapFunction1(jur_MatchResultImpl_end), "$setStart", $rt_wrapFunction2(jur_MatchResultImpl_setStart),
 "$setEnd", $rt_wrapFunction2(jur_MatchResultImpl_setEnd), "$getStart", $rt_wrapFunction1(jur_MatchResultImpl_getStart), "$getEnd", $rt_wrapFunction1(jur_MatchResultImpl_getEnd), "$group", $rt_wrapFunction1(jur_MatchResultImpl_group), "$getGroupNoCheck", $rt_wrapFunction1(jur_MatchResultImpl_getGroupNoCheck), "$start0", $rt_wrapFunction0(jur_MatchResultImpl_start0), "$start", $rt_wrapFunction1(jur_MatchResultImpl_start), "$finalizeMatch", $rt_wrapFunction0(jur_MatchResultImpl_finalizeMatch), "$getEnterCounter",
 $rt_wrapFunction1(jur_MatchResultImpl_getEnterCounter), "$setEnterCounter", $rt_wrapFunction2(jur_MatchResultImpl_setEnterCounter), "$setValid", $rt_wrapFunction0(jur_MatchResultImpl_setValid), "$isValid", $rt_wrapFunction0(jur_MatchResultImpl_isValid), "$reset0", $rt_wrapFunction3(jur_MatchResultImpl_reset0), "$reset", $rt_wrapFunction0(jur_MatchResultImpl_reset), "$setStartIndex", $rt_wrapFunction1(jur_MatchResultImpl_setStartIndex), "$getLeftBound", $rt_wrapFunction0(jur_MatchResultImpl_getLeftBound), "$getRightBound",
 $rt_wrapFunction0(jur_MatchResultImpl_getRightBound), "$setMode", $rt_wrapFunction1(jur_MatchResultImpl_setMode), "$mode", $rt_wrapFunction0(jur_MatchResultImpl_mode), "$useAnchoringBounds", $rt_wrapFunction1(jur_MatchResultImpl_useAnchoringBounds), "$hasAnchoringBounds", $rt_wrapFunction0(jur_MatchResultImpl_hasAnchoringBounds), "$hasTransparentBounds", $rt_wrapFunction0(jur_MatchResultImpl_hasTransparentBounds), "$getPreviousMatchEnd", $rt_wrapFunction0(jur_MatchResultImpl_getPreviousMatchEnd)],
@@ -61110,7 +61582,7 @@ jur_AbstractCharClass$LazyJavaJavaIdentifierPart$1, "AbstractCharClass$LazyJavaJ
 ju_IdentityHashMap$AbstractMapIterator, "IdentityHashMap$AbstractMapIterator", 1, jl_Object, [], 0, [ju_IdentityHashMap,0,0], 0, ["$_init_67", $rt_wrapFunction1(ju_IdentityHashMap$AbstractMapIterator__init_), "$hasNext", $rt_wrapFunction0(ju_IdentityHashMap$AbstractMapIterator_hasNext), "$checkConcurrentMod", $rt_wrapFunction0(ju_IdentityHashMap$AbstractMapIterator_checkConcurrentMod), "$makeNext", $rt_wrapFunction0(ju_IdentityHashMap$AbstractMapIterator_makeNext), "$remove0", $rt_wrapFunction0(ju_IdentityHashMap$AbstractMapIterator_remove)],
 ju_IdentityHashMap$EntryIterator, "IdentityHashMap$EntryIterator", 1, ju_IdentityHashMap$AbstractMapIterator, [ju_Iterator], 0, [ju_IdentityHashMap,0,0], 0, ["$_init_67", $rt_wrapFunction1(ju_IdentityHashMap$EntryIterator__init_), "$next0", $rt_wrapFunction0(ju_IdentityHashMap$EntryIterator_next), "$next", $rt_wrapFunction0(ju_IdentityHashMap$EntryIterator_next0)],
 iocu_GeneralUnit, "GeneralUnit", 44, iocu_Unit, [], 1, [0,0,0], () => iocu_GeneralUnit_$callClinit(), ["$_init_49", $rt_wrapFunction2(iocu_GeneralUnit__init_0), "$_init_48", $rt_wrapFunction3(iocu_GeneralUnit__init_3), "$_init_68", $rt_wrapFunction4(iocu_GeneralUnit__init_1), "$_init_69", function(var_1, var_2, var_3, var_4, var_5) { iocu_GeneralUnit__init_2(this, var_1, var_2, var_3, var_4, var_5); }],
-iocu_InchUnit, "InchUnit", 44, iocu_GeneralUnit, [], 1, [0,0,0], 0, ["$_init_199", $rt_wrapFunction3(iocu_InchUnit__init_), "$roundForDecimalFormat", $rt_wrapFunction1(iocu_InchUnit_roundForDecimalFormat)],
+iocu_InchUnit, "InchUnit", 44, iocu_GeneralUnit, [], 1, [0,0,0], 0, ["$_init_200", $rt_wrapFunction3(iocu_InchUnit__init_), "$roundForDecimalFormat", $rt_wrapFunction1(iocu_InchUnit_roundForDecimalFormat)],
 jnc_Charset, 0, jl_Object, [jl_Comparable], 1025, 0, 0, 0,
 iocl_MessagePriority, "MessagePriority", 51, jl_Enum, [], 65553, [0,0,0], () => iocl_MessagePriority_$callClinit(), ["$getExportLabel", $rt_wrapFunction0(iocl_MessagePriority_getExportLabel)],
 jur_DecomposedCharSet, "DecomposedCharSet", 2, jur_JointSet, [], 0, [0,0,0], 0, ["$_init_139", $rt_wrapFunction2(jur_DecomposedCharSet__init_), "$setNext", $rt_wrapFunction1(jur_DecomposedCharSet_setNext), "$matches1", $rt_wrapFunction3(jur_DecomposedCharSet_matches), "$getName", $rt_wrapFunction0(jur_DecomposedCharSet_getName), "$codePointAt", $rt_wrapFunction3(jur_DecomposedCharSet_codePointAt), "$first", $rt_wrapFunction1(jur_DecomposedCharSet_first), "$hasConsumed", $rt_wrapFunction1(jur_DecomposedCharSet_hasConsumed)],
@@ -61148,7 +61620,7 @@ iocr_TrapezoidFinSet, "TrapezoidFinSet", 48, iocr_FinSet, [], 1, [0,0,0], () => 
 ju_IllegalFormatCodePointException, "IllegalFormatCodePointException", 1, ju_IllegalFormatException, [], 1, [0,0,0], 0, ["$_init_8", $rt_wrapFunction1(ju_IllegalFormatCodePointException__init_)],
 iocu_FrequencyUnit, "FrequencyUnit", 44, iocu_GeneralUnit, [], 1, [0,0,0], 0, ["$_init_49", $rt_wrapFunction2(iocu_FrequencyUnit__init_0), "$toUnit", $rt_wrapFunction1(iocu_FrequencyUnit_toUnit)],
 jur_LeafQuantifierSet, "LeafQuantifierSet", 2, jur_QuantifierSet, [], 0, [0,0,0], 0, ["$_init_72", $rt_wrapFunction3(jur_LeafQuantifierSet__init_), "$matches1", $rt_wrapFunction3(jur_LeafQuantifierSet_matches), "$getName", $rt_wrapFunction0(jur_LeafQuantifierSet_getName)],
-jur_UnifiedQuantifierSet, "UnifiedQuantifierSet", 2, jur_LeafQuantifierSet, [], 0, [0,0,0], 0, ["$_init_156", $rt_wrapFunction1(jur_UnifiedQuantifierSet__init_), "$matches1", $rt_wrapFunction3(jur_UnifiedQuantifierSet_matches), "$find", $rt_wrapFunction3(jur_UnifiedQuantifierSet_find)],
+jur_UnifiedQuantifierSet, "UnifiedQuantifierSet", 2, jur_LeafQuantifierSet, [], 0, [0,0,0], 0, ["$_init_157", $rt_wrapFunction1(jur_UnifiedQuantifierSet__init_), "$matches1", $rt_wrapFunction3(jur_UnifiedQuantifierSet_matches), "$find", $rt_wrapFunction3(jur_UnifiedQuantifierSet_find)],
 jlr_Type, 0, jl_Object, [], 1537, 0, 0, 0,
 jl_Class, "Class", 8, jl_Object, [jlr_GenericDeclaration, jlr_Type], 17, [0,0,0], 0, ["$toString", $rt_wrapFunction0(jl_Class_toString), "$getClassInfo", $rt_wrapFunction0(jl_Class_getClassInfo), "$isInstance", $rt_wrapFunction1(jl_Class_isInstance), "$isAssignableFrom", $rt_wrapFunction1(jl_Class_isAssignableFrom), "$getName", $rt_wrapFunction0(jl_Class_getName), "$getSimpleName", $rt_wrapFunction0(jl_Class_getSimpleName), "$isPrimitive", $rt_wrapFunction0(jl_Class_isPrimitive), "$isInterface", $rt_wrapFunction0(jl_Class_isInterface),
 "$getComponentType", $rt_wrapFunction0(jl_Class_getComponentType), "$desiredAssertionStatus", $rt_wrapFunction0(jl_Class_desiredAssertionStatus), "$getSuperclass", $rt_wrapFunction0(jl_Class_getSuperclass), "$getEnclosingClass", $rt_wrapFunction0(jl_Class_getEnclosingClass)],
@@ -61162,7 +61634,7 @@ iocr_Transition$Shape$4, "Transition$Shape$4", 48, iocr_Transition$Shape, [], 65
 jl_Float, 0, jl_Number, [jl_Comparable], 1, 0, 0, 0,
 iocr_Transition$Shape$3, "Transition$Shape$3", 48, iocr_Transition$Shape, [], 65552, [iocr_Transition$Shape,0,0], () => iocr_Transition$Shape$3_$callClinit(), ["$getRadius1", $rt_wrapFunction4(iocr_Transition$Shape$3_getRadius)],
 iocr_Transition$Shape$2, "Transition$Shape$2", 48, iocr_Transition$Shape, [], 65552, [iocr_Transition$Shape,0,0], () => iocr_Transition$Shape$2_$callClinit(), ["$defaultParameter", $rt_wrapFunction0(iocr_Transition$Shape$2_defaultParameter), "$getRadius1", $rt_wrapFunction4(iocr_Transition$Shape$2_getRadius)],
-jur_CharSet, "CharSet", 2, jur_LeafSet, [], 0, [0,0,0], 0, ["$_init_155", $rt_wrapFunction1(jur_CharSet__init_0), "$charCount", $rt_wrapFunction0(jur_CharSet_charCount), "$accepts", $rt_wrapFunction2(jur_CharSet_accepts), "$find", $rt_wrapFunction3(jur_CharSet_find), "$findBack", $rt_wrapFunction4(jur_CharSet_findBack), "$getName", $rt_wrapFunction0(jur_CharSet_getName), "$getChar", $rt_wrapFunction0(jur_CharSet_getChar), "$first", $rt_wrapFunction1(jur_CharSet_first)],
+jur_CharSet, "CharSet", 2, jur_LeafSet, [], 0, [0,0,0], 0, ["$_init_156", $rt_wrapFunction1(jur_CharSet__init_0), "$charCount", $rt_wrapFunction0(jur_CharSet_charCount), "$accepts", $rt_wrapFunction2(jur_CharSet_accepts), "$find", $rt_wrapFunction3(jur_CharSet_find), "$findBack", $rt_wrapFunction4(jur_CharSet_findBack), "$getName", $rt_wrapFunction0(jur_CharSet_getName), "$getChar", $rt_wrapFunction0(jur_CharSet_getChar), "$first", $rt_wrapFunction1(jur_CharSet_first)],
 iocr_Transition$Shape$1, "Transition$Shape$1", 48, iocr_Transition$Shape, [], 65552, [iocr_Transition$Shape,0,0], () => iocr_Transition$Shape$1_$callClinit(), ["$getRadius1", $rt_wrapFunction4(iocr_Transition$Shape$1_getRadius)],
 iocr_Transition$Shape$6, "Transition$Shape$6", 48, iocr_Transition$Shape, [], 65552, [iocr_Transition$Shape,0,0], () => iocr_Transition$Shape$6_$callClinit(), ["$maxParameter", $rt_wrapFunction0(iocr_Transition$Shape$6_maxParameter), "$getRadius1", $rt_wrapFunction4(iocr_Transition$Shape$6_getRadius)],
 ju_ListIterator, 0, jl_Object, [ju_Iterator], 1537, 0, 0, 0,
@@ -61203,9 +61675,9 @@ $rt_wrapFunction0(iocu_Coordinate_toString), "$toPreciseString", $rt_wrapFunctio
 iocu_PinkNoise, "PinkNoise", 46, jl_Object, [], 1, [0,0,0], 0, ["$_init_22", $rt_wrapFunction3(iocu_PinkNoise__init_), "$nextValue", $rt_wrapFunction0(iocu_PinkNoise_nextValue)],
 ju_LinkedHashMapIterator, "LinkedHashMapIterator", 1, jl_Object, [], 0, [0,0,0], 0, ["$_init_36", $rt_wrapFunction2(ju_LinkedHashMapIterator__init_), "$hasNext", $rt_wrapFunction0(ju_LinkedHashMapIterator_hasNext), "$checkConcurrentMod", $rt_wrapFunction0(ju_LinkedHashMapIterator_checkConcurrentMod), "$makeNext", $rt_wrapFunction0(ju_LinkedHashMapIterator_makeNext), "$remove0", $rt_wrapFunction0(ju_LinkedHashMapIterator_remove)],
 iocr_DesignType, "DesignType", 48, jl_Enum, [], 65553, [0,0,0], () => iocr_DesignType_$callClinit(), 0,
-jur_AbstractCharClass$LazyJavaISOControl$1, "AbstractCharClass$LazyJavaISOControl$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaISOControl,0,0], 0, ["$_init_192", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaISOControl$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaISOControl$1_contains)],
+jur_AbstractCharClass$LazyJavaISOControl$1, "AbstractCharClass$LazyJavaISOControl$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaISOControl,0,0], 0, ["$_init_193", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaISOControl$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaISOControl$1_contains)],
 jur_AtomicFSet, "AtomicFSet", 2, jur_FSet, [], 0, [0,0,0], 0, ["$_init_8", $rt_wrapFunction1(jur_AtomicFSet__init_), "$matches1", $rt_wrapFunction3(jur_AtomicFSet_matches), "$getIndex", $rt_wrapFunction0(jur_AtomicFSet_getIndex), "$getName", $rt_wrapFunction0(jur_AtomicFSet_getName), "$hasConsumed", $rt_wrapFunction1(jur_AtomicFSet_hasConsumed)],
-jur_LowSurrogateCharSet, "LowSurrogateCharSet", 2, jur_JointSet, [], 0, [0,0,0], 0, ["$_init_155", $rt_wrapFunction1(jur_LowSurrogateCharSet__init_), "$setNext", $rt_wrapFunction1(jur_LowSurrogateCharSet_setNext), "$matches1", $rt_wrapFunction3(jur_LowSurrogateCharSet_matches), "$find", $rt_wrapFunction3(jur_LowSurrogateCharSet_find), "$findBack", $rt_wrapFunction4(jur_LowSurrogateCharSet_findBack), "$getName", $rt_wrapFunction0(jur_LowSurrogateCharSet_getName), "$first", $rt_wrapFunction1(jur_LowSurrogateCharSet_first),
+jur_LowSurrogateCharSet, "LowSurrogateCharSet", 2, jur_JointSet, [], 0, [0,0,0], 0, ["$_init_156", $rt_wrapFunction1(jur_LowSurrogateCharSet__init_), "$setNext", $rt_wrapFunction1(jur_LowSurrogateCharSet_setNext), "$matches1", $rt_wrapFunction3(jur_LowSurrogateCharSet_matches), "$find", $rt_wrapFunction3(jur_LowSurrogateCharSet_find), "$findBack", $rt_wrapFunction4(jur_LowSurrogateCharSet_findBack), "$getName", $rt_wrapFunction0(jur_LowSurrogateCharSet_getName), "$first", $rt_wrapFunction1(jur_LowSurrogateCharSet_first),
 "$hasConsumed", $rt_wrapFunction1(jur_LowSurrogateCharSet_hasConsumed)],
 jl_AssertionError, "AssertionError", 8, jl_Error, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jl_AssertionError__init_3), "$_init_9", $rt_wrapFunction2(jl_AssertionError__init_2), "$_init_2", $rt_wrapFunction1(jl_AssertionError__init_0)],
 jt_Format, "Format", 7, jl_Object, [ji_Serializable, jl_Cloneable], 1025, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jt_Format__init_), "$format9", $rt_wrapFunction1(jt_Format_format)],
@@ -61230,7 +61702,7 @@ ju_Dictionary, "Dictionary", 1, jl_Object, [], 1025, [0,0,0], 0, ["$_init_0", $r
 ju_Hashtable, "Hashtable", 1, ju_Dictionary, [ju_Map, jl_Cloneable, ji_Serializable], 1, [0,0,0], () => ju_Hashtable_$callClinit(), ["$getOrDefault", $rt_wrapFunction2(ju_Map_getOrDefault), "$putIfAbsent", $rt_wrapFunction2(ju_Map_putIfAbsent), "$computeIfAbsent", $rt_wrapFunction2(ju_Map_computeIfAbsent), "$_init_0", $rt_wrapFunction0(ju_Hashtable__init_), "$_init_8", $rt_wrapFunction1(ju_Hashtable__init_0), "$clear", $rt_wrapFunction0(ju_Hashtable_clear), "$containsKey", $rt_wrapFunction1(ju_Hashtable_containsKey),
 "$entrySet", $rt_wrapFunction0(ju_Hashtable_entrySet), "$equals1", $rt_wrapFunction1(ju_Hashtable_equals), "$get", $rt_wrapFunction1(ju_Hashtable_get), "$getEntry0", $rt_wrapFunction1(ju_Hashtable_getEntry), "$hashCode", $rt_wrapFunction0(ju_Hashtable_hashCode), "$isEmpty", $rt_wrapFunction0(ju_Hashtable_isEmpty), "$keySet", $rt_wrapFunction0(ju_Hashtable_keySet), "$put", $rt_wrapFunction2(ju_Hashtable_put), "$putAll", $rt_wrapFunction1(ju_Hashtable_putAll), "$rehash", $rt_wrapFunction0(ju_Hashtable_rehash),
 "$remove2", $rt_wrapFunction1(ju_Hashtable_remove), "$size", $rt_wrapFunction0(ju_Hashtable_size), "$toString", $rt_wrapFunction0(ju_Hashtable_toString), "$values", $rt_wrapFunction0(ju_Hashtable_values)],
-ju_Properties, "Properties", 1, ju_Hashtable, [], 1, [0,0,0], 0, ["$getOrDefault", $rt_wrapFunction2(ju_Map_getOrDefault), "$putIfAbsent", $rt_wrapFunction2(ju_Map_putIfAbsent), "$computeIfAbsent", $rt_wrapFunction2(ju_Map_computeIfAbsent), "$_init_0", $rt_wrapFunction0(ju_Properties__init_0), "$_init_181", $rt_wrapFunction1(ju_Properties__init_), "$getProperty", $rt_wrapFunction1(ju_Properties_getProperty)],
+ju_Properties, "Properties", 1, ju_Hashtable, [], 1, [0,0,0], 0, ["$getOrDefault", $rt_wrapFunction2(ju_Map_getOrDefault), "$putIfAbsent", $rt_wrapFunction2(ju_Map_putIfAbsent), "$computeIfAbsent", $rt_wrapFunction2(ju_Map_computeIfAbsent), "$_init_0", $rt_wrapFunction0(ju_Properties__init_0), "$_init_182", $rt_wrapFunction1(ju_Properties__init_), "$getProperty", $rt_wrapFunction1(ju_Properties_getProperty)],
 jt_DecimalFormat$TextField, "DecimalFormat$TextField", 7, jl_Object, [jt_DecimalFormat$FormatField], 0, [jt_DecimalFormat,0,0], 0, ["$_init_", $rt_wrapFunction1(jt_DecimalFormat$TextField__init_0), "$render", $rt_wrapFunction2(jt_DecimalFormat$TextField_render), "$equals1", $rt_wrapFunction1(jt_DecimalFormat$TextField_equals), "$hashCode", $rt_wrapFunction0(jt_DecimalFormat$TextField_hashCode)],
 juf_Function, 0, jl_Object, [], 1537, 0, 0, 0,
 iocs_AbstractSimulationStepper$applyThrustState$lambda$_3_0, "AbstractSimulationStepper$applyThrustState$lambda$_3_0", 38, jl_Object, [juf_Function], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(iocs_AbstractSimulationStepper$applyThrustState$lambda$_3_0__init_), "$apply", $rt_wrapFunction1(iocs_AbstractSimulationStepper$applyThrustState$lambda$_3_0_apply0), "$apply0", $rt_wrapFunction1(iocs_AbstractSimulationStepper$applyThrustState$lambda$_3_0_apply)],
@@ -61286,7 +61758,7 @@ iocma_InterpolatingAtmosphericModel, "InterpolatingAtmosphericModel", 31, jl_Obj
 ju_IdentityHashMap$ValueIterator, "IdentityHashMap$ValueIterator", 1, ju_IdentityHashMap$AbstractMapIterator, [ju_Iterator], 0, [ju_IdentityHashMap,0,0], 0, ["$_init_67", $rt_wrapFunction1(ju_IdentityHashMap$ValueIterator__init_), "$next", $rt_wrapFunction0(ju_IdentityHashMap$ValueIterator_next)],
 otci_CharFlow, "CharFlow", 14, jl_Object, [], 1, [0,0,0], 0, ["$_init_59", $rt_wrapFunction1(otci_CharFlow__init_0)],
 jur_RangeSet, "RangeSet", 2, jur_LeafSet, [], 0, [0,0,0], 0, ["$_init_118", $rt_wrapFunction1(jur_RangeSet__init_), "$accepts", $rt_wrapFunction2(jur_RangeSet_accepts), "$getName", $rt_wrapFunction0(jur_RangeSet_getName), "$first", $rt_wrapFunction1(jur_RangeSet_first), "$getChars", $rt_wrapFunction0(jur_RangeSet_getChars)],
-jur_CharClass, "CharClass", 2, jur_AbstractCharClass, [], 0, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_CharClass__init_1), "$_init_95", $rt_wrapFunction2(jur_CharClass__init_0), "$_init_159", $rt_wrapFunction3(jur_CharClass__init_2), "$add0", $rt_wrapFunction1(jur_CharClass_add), "$add18", $rt_wrapFunction1(jur_CharClass_add1), "$add1", $rt_wrapFunction2(jur_CharClass_add0), "$union", $rt_wrapFunction1(jur_CharClass_union), "$intersection", $rt_wrapFunction1(jur_CharClass_intersection), "$contains0", $rt_wrapFunction1(jur_CharClass_contains),
+jur_CharClass, "CharClass", 2, jur_AbstractCharClass, [], 0, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_CharClass__init_1), "$_init_95", $rt_wrapFunction2(jur_CharClass__init_0), "$_init_160", $rt_wrapFunction3(jur_CharClass__init_2), "$add0", $rt_wrapFunction1(jur_CharClass_add), "$add18", $rt_wrapFunction1(jur_CharClass_add1), "$add1", $rt_wrapFunction2(jur_CharClass_add0), "$union", $rt_wrapFunction1(jur_CharClass_union), "$intersection", $rt_wrapFunction1(jur_CharClass_intersection), "$contains0", $rt_wrapFunction1(jur_CharClass_contains),
 "$getBits", $rt_wrapFunction0(jur_CharClass_getBits), "$getLowHighSurrogates", $rt_wrapFunction0(jur_CharClass_getLowHighSurrogates), "$getInstance", $rt_wrapFunction0(jur_CharClass_getInstance), "$toString", $rt_wrapFunction0(jur_CharClass_toString), "$hasUCI", $rt_wrapFunction0(jur_CharClass_hasUCI)],
 iocr_CenteringRing, "CenteringRing", 48, iocr_RadiusRingComponent, [], 1, [0,0,0], () => iocr_CenteringRing_$callClinit(), ["$_init_0", $rt_wrapFunction0(iocr_CenteringRing__init_), "$getInnerRadius", $rt_wrapFunction0(iocr_CenteringRing_getInnerRadius), "$setOuterRadiusAutomatic", $rt_wrapFunction1(iocr_CenteringRing_setOuterRadiusAutomatic), "$setInnerRadiusAutomatic", $rt_wrapFunction1(iocr_CenteringRing_setInnerRadiusAutomatic), "$getComponentName", $rt_wrapFunction0(iocr_CenteringRing_getComponentName),
 "$isCompatible", $rt_wrapFunction1(iocr_CenteringRing_isCompatible)],
@@ -61308,7 +61780,7 @@ iocu_LinearInterpolator, "LinearInterpolator", 46, jl_Object, [jl_Cloneable], 1,
 juc_MapEntry, "MapEntry", 3, jl_Object, [ju_Map$Entry, jl_Cloneable], 0, [0,0,0], 0, ["$_init_85", $rt_wrapFunction2(juc_MapEntry__init_), "$equals1", $rt_wrapFunction1(juc_MapEntry_equals), "$getKey", $rt_wrapFunction0(juc_MapEntry_getKey), "$getValue", $rt_wrapFunction0(juc_MapEntry_getValue), "$hashCode", $rt_wrapFunction0(juc_MapEntry_hashCode), "$setValue0", $rt_wrapFunction1(juc_MapEntry_setValue), "$toString", $rt_wrapFunction0(juc_MapEntry_toString)],
 juc_ConcurrentHashMap$HashEntry, "ConcurrentHashMap$HashEntry", 3, juc_MapEntry, [], 0, [juc_ConcurrentHashMap,0,0], 0, ["$_init_35", $rt_wrapFunction2(juc_ConcurrentHashMap$HashEntry__init_)],
 ju_PriorityQueue$1, "PriorityQueue$1", 1, jl_Object, [ju_Iterator], 0, [ju_PriorityQueue,0,0], 0, ["$_init_143", $rt_wrapFunction1(ju_PriorityQueue$1__init_), "$hasNext", $rt_wrapFunction0(ju_PriorityQueue$1_hasNext), "$next", $rt_wrapFunction0(ju_PriorityQueue$1_next), "$remove0", $rt_wrapFunction0(ju_PriorityQueue$1_remove)],
-jm_BigInteger, "BigInteger", 6, jl_Number, [jl_Comparable, ji_Serializable], 1, [0,0,0], () => jm_BigInteger_$callClinit(), ["$_init_45", $rt_wrapFunction2(jm_BigInteger__init_3), "$_init_84", $rt_wrapFunction3(jm_BigInteger__init_4), "$_init_101", $rt_wrapFunction2(jm_BigInteger__init_2), "$_init_189", $rt_wrapFunction2(jm_BigInteger__init_5), "$abs2", $rt_wrapFunction0(jm_BigInteger_abs), "$negate", $rt_wrapFunction0(jm_BigInteger_negate), "$add16", $rt_wrapFunction1(jm_BigInteger_add), "$subtract2", $rt_wrapFunction1(jm_BigInteger_subtract),
+jm_BigInteger, "BigInteger", 6, jl_Number, [jl_Comparable, ji_Serializable], 1, [0,0,0], () => jm_BigInteger_$callClinit(), ["$_init_45", $rt_wrapFunction2(jm_BigInteger__init_3), "$_init_84", $rt_wrapFunction3(jm_BigInteger__init_4), "$_init_101", $rt_wrapFunction2(jm_BigInteger__init_2), "$_init_190", $rt_wrapFunction2(jm_BigInteger__init_5), "$abs2", $rt_wrapFunction0(jm_BigInteger_abs), "$negate", $rt_wrapFunction0(jm_BigInteger_negate), "$add16", $rt_wrapFunction1(jm_BigInteger_add), "$subtract2", $rt_wrapFunction1(jm_BigInteger_subtract),
 "$signum0", $rt_wrapFunction0(jm_BigInteger_signum), "$shiftRight1", $rt_wrapFunction1(jm_BigInteger_shiftRight), "$shiftLeft1", $rt_wrapFunction1(jm_BigInteger_shiftLeft), "$shiftLeftOneBit1", $rt_wrapFunction0(jm_BigInteger_shiftLeftOneBit), "$bitLength2", $rt_wrapFunction0(jm_BigInteger_bitLength), "$testBit", $rt_wrapFunction1(jm_BigInteger_testBit), "$getLowestSetBit", $rt_wrapFunction0(jm_BigInteger_getLowestSetBit), "$intValue", $rt_wrapFunction0(jm_BigInteger_intValue), "$longValue", $rt_wrapFunction0(jm_BigInteger_longValue),
 "$doubleValue", $rt_wrapFunction0(jm_BigInteger_doubleValue), "$compareTo3", $rt_wrapFunction1(jm_BigInteger_compareTo), "$hashCode", $rt_wrapFunction0(jm_BigInteger_hashCode), "$equals1", $rt_wrapFunction1(jm_BigInteger_equals), "$equalsArrays", $rt_wrapFunction1(jm_BigInteger_equalsArrays), "$toString", $rt_wrapFunction0(jm_BigInteger_toString), "$multiply1", $rt_wrapFunction1(jm_BigInteger_multiply), "$pow1", $rt_wrapFunction1(jm_BigInteger_pow), "$divideAndRemainder", $rt_wrapFunction1(jm_BigInteger_divideAndRemainder),
 "$divide0", $rt_wrapFunction1(jm_BigInteger_divide), "$remainder", $rt_wrapFunction1(jm_BigInteger_remainder), "$cutOffLeadingZeroes", $rt_wrapFunction0(jm_BigInteger_cutOffLeadingZeroes), "$isOne", $rt_wrapFunction0(jm_BigInteger_isOne), "$getFirstNonzeroDigit", $rt_wrapFunction0(jm_BigInteger_getFirstNonzeroDigit), "$compareTo2", $rt_wrapFunction1(jm_BigInteger_compareTo0)],
@@ -61331,9 +61803,9 @@ iocs_AbstractEulerStepper, "AbstractEulerStepper", 38, iocs_AbstractSimulationSt
 iocr_ComponentAssembly, "ComponentAssembly", 48, iocr_RocketComponent, [iocrp_AxialPositionable, iocr_BoxBounded], 1025, [0,0,0], () => iocr_ComponentAssembly_$callClinit(), ["$_init_0", $rt_wrapFunction0(iocr_ComponentAssembly__init_), "$_init_16", $rt_wrapFunction1(iocr_ComponentAssembly__init_0), "$getComponentBounds", $rt_wrapFunction0(iocr_ComponentAssembly_getComponentBounds), "$getComponentCG", $rt_wrapFunction0(iocr_ComponentAssembly_getComponentCG), "$getComponentMass", $rt_wrapFunction0(iocr_ComponentAssembly_getComponentMass),
 "$getInstanceBoundingBox", $rt_wrapFunction0(iocr_ComponentAssembly_getInstanceBoundingBox), "$getLongitudinalUnitInertia", $rt_wrapFunction0(iocr_ComponentAssembly_getLongitudinalUnitInertia), "$getRotationalUnitInertia", $rt_wrapFunction0(iocr_ComponentAssembly_getRotationalUnitInertia), "$getBoundingRadius", $rt_wrapFunction0(iocr_ComponentAssembly_getBoundingRadius), "$isAerodynamic", $rt_wrapFunction0(iocr_ComponentAssembly_isAerodynamic), "$isMassive", $rt_wrapFunction0(iocr_ComponentAssembly_isMassive),
 "$setAxialOffset0", $rt_wrapFunction1(iocr_ComponentAssembly_setAxialOffset), "$setAxialMethod", $rt_wrapFunction1(iocr_ComponentAssembly_setAxialMethod), "$update", $rt_wrapFunction0(iocr_ComponentAssembly_update), "$updateBounds", $rt_wrapFunction0(iocr_ComponentAssembly_updateBounds), "$updateChildSequence", $rt_wrapFunction0(iocr_ComponentAssembly_updateChildSequence)],
-jur_UCISequenceSet, "UCISequenceSet", 2, jur_LeafSet, [], 0, [0,0,0], 0, ["$_init_153", $rt_wrapFunction1(jur_UCISequenceSet__init_), "$accepts", $rt_wrapFunction2(jur_UCISequenceSet_accepts), "$getName", $rt_wrapFunction0(jur_UCISequenceSet_getName)],
-jur_AbstractCharClass$LazyJavaDefined$1, "AbstractCharClass$LazyJavaDefined$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaDefined,0,0], 0, ["$_init_151", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaDefined$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaDefined$1_contains)],
-jur_CompositeRangeSet, "CompositeRangeSet", 2, jur_JointSet, [], 0, [0,0,0], 0, ["$_init_160", $rt_wrapFunction2(jur_CompositeRangeSet__init_0), "$matches1", $rt_wrapFunction3(jur_CompositeRangeSet_matches), "$setNext", $rt_wrapFunction1(jur_CompositeRangeSet_setNext), "$getName", $rt_wrapFunction0(jur_CompositeRangeSet_getName), "$hasConsumed", $rt_wrapFunction1(jur_CompositeRangeSet_hasConsumed), "$first", $rt_wrapFunction1(jur_CompositeRangeSet_first)],
+jur_UCISequenceSet, "UCISequenceSet", 2, jur_LeafSet, [], 0, [0,0,0], 0, ["$_init_154", $rt_wrapFunction1(jur_UCISequenceSet__init_), "$accepts", $rt_wrapFunction2(jur_UCISequenceSet_accepts), "$getName", $rt_wrapFunction0(jur_UCISequenceSet_getName)],
+jur_AbstractCharClass$LazyJavaDefined$1, "AbstractCharClass$LazyJavaDefined$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaDefined,0,0], 0, ["$_init_152", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaDefined$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaDefined$1_contains)],
+jur_CompositeRangeSet, "CompositeRangeSet", 2, jur_JointSet, [], 0, [0,0,0], 0, ["$_init_161", $rt_wrapFunction2(jur_CompositeRangeSet__init_0), "$matches1", $rt_wrapFunction3(jur_CompositeRangeSet_matches), "$setNext", $rt_wrapFunction1(jur_CompositeRangeSet_setNext), "$getName", $rt_wrapFunction0(jur_CompositeRangeSet_getName), "$hasConsumed", $rt_wrapFunction1(jur_CompositeRangeSet_hasConsumed), "$first", $rt_wrapFunction1(jur_CompositeRangeSet_first)],
 iocs_DataBranch$DoubleColumn, "DataBranch$DoubleColumn", 38, ju_AbstractList, [ju_RandomAccess], 17, [iocs_DataBranch,0,"DoubleColumn"], 0, ["$sort4", $rt_wrapFunction1(ju_List_sort), "$_init_0", $rt_wrapFunction0(iocs_DataBranch$DoubleColumn__init_0), "$size", $rt_wrapFunction0(iocs_DataBranch$DoubleColumn_size), "$getDouble", $rt_wrapFunction1(iocs_DataBranch$DoubleColumn_getDouble), "$setDouble", $rt_wrapFunction2(iocs_DataBranch$DoubleColumn_setDouble), "$addDouble", $rt_wrapFunction1(iocs_DataBranch$DoubleColumn_addDouble),
 "$get4", $rt_wrapFunction1(iocs_DataBranch$DoubleColumn_get), "$set2", $rt_wrapFunction2(iocs_DataBranch$DoubleColumn_set), "$add8", $rt_wrapFunction1(iocs_DataBranch$DoubleColumn_add), "$set3", $rt_wrapFunction2(iocs_DataBranch$DoubleColumn_set0), "$get0", $rt_wrapFunction1(iocs_DataBranch$DoubleColumn_get0), "$add", $rt_wrapFunction1(iocs_DataBranch$DoubleColumn_add0)],
 ju_Hashtable$Entry, "Hashtable$Entry", 1, ju_MapEntry, [], 0, [ju_Hashtable,0,0], 0, ["$_init_85", $rt_wrapFunction2(ju_Hashtable$Entry__init_), "$setValue0", $rt_wrapFunction1(ju_Hashtable$Entry_setValue), "$getKeyHash", $rt_wrapFunction0(ju_Hashtable$Entry_getKeyHash), "$equalsKey", $rt_wrapFunction2(ju_Hashtable$Entry_equalsKey), "$toString", $rt_wrapFunction0(ju_Hashtable$Entry_toString)],
@@ -61401,7 +61873,7 @@ otji_JSWrapper, 0, jl_Object, [], 17, 0, 0, 0,
 ju_IdentityHashMap$1, "IdentityHashMap$1", 1, ju_AbstractSet, [], 0, [ju_IdentityHashMap,0,0], 0, ["$_init_67", $rt_wrapFunction1(ju_IdentityHashMap$1__init_), "$contains", $rt_wrapFunction1(ju_IdentityHashMap$1_contains), "$size", $rt_wrapFunction0(ju_IdentityHashMap$1_size), "$clear", $rt_wrapFunction0(ju_IdentityHashMap$1_clear), "$iterator", $rt_wrapFunction0(ju_IdentityHashMap$1_iterator)],
 ju_IdentityHashMap$2, "IdentityHashMap$2", 1, ju_AbstractCollection, [], 0, [ju_IdentityHashMap,0,0], 0, ["$_init_67", $rt_wrapFunction1(ju_IdentityHashMap$2__init_), "$size", $rt_wrapFunction0(ju_IdentityHashMap$2_size), "$clear", $rt_wrapFunction0(ju_IdentityHashMap$2_clear), "$iterator", $rt_wrapFunction0(ju_IdentityHashMap$2_iterator)],
 juc_ConcurrentMap, 0, jl_Object, [ju_Map], 1537, 0, 0, ["$getOrDefault", $rt_wrapFunction2(ju_Map_getOrDefault), "$putIfAbsent", $rt_wrapFunction2(ju_Map_putIfAbsent), "$computeIfAbsent", $rt_wrapFunction2(ju_Map_computeIfAbsent)],
-jur_MultiLineSOLSet, "MultiLineSOLSet", 2, jur_AbstractSet, [], 0, [0,0,0], 0, ["$_init_158", $rt_wrapFunction1(jur_MultiLineSOLSet__init_), "$matches1", $rt_wrapFunction3(jur_MultiLineSOLSet_matches), "$hasConsumed", $rt_wrapFunction1(jur_MultiLineSOLSet_hasConsumed), "$getName", $rt_wrapFunction0(jur_MultiLineSOLSet_getName)],
+jur_MultiLineSOLSet, "MultiLineSOLSet", 2, jur_AbstractSet, [], 0, [0,0,0], 0, ["$_init_159", $rt_wrapFunction1(jur_MultiLineSOLSet__init_), "$matches1", $rt_wrapFunction3(jur_MultiLineSOLSet_matches), "$hasConsumed", $rt_wrapFunction1(jur_MultiLineSOLSet_hasConsumed), "$getName", $rt_wrapFunction0(jur_MultiLineSOLSet_getName)],
 iocu_Groupable, 0, jl_Object, [], 1537, 0, 0, 0,
 ju_Comparator$comparingDouble$lambda$_16_0, "Comparator$comparingDouble$lambda$_16_0", 1, jl_Object, [ju_Comparator], 1, [0,0,0], 0, ["$_init_28", $rt_wrapFunction1(ju_Comparator$comparingDouble$lambda$_16_0__init_), "$compare2", $rt_wrapFunction2(ju_Comparator$comparingDouble$lambda$_16_0_compare)],
 iocr_SymmetricComponent, "SymmetricComponent", 48, iocr_BodyComponent, [iocr_BoxBounded, iocr_RadialParent], 1025, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(iocr_SymmetricComponent__init_), "$getInstanceBoundingBox", $rt_wrapFunction0(iocr_SymmetricComponent_getInstanceBoundingBox), "$getMaxRadius", $rt_wrapFunction0(iocr_SymmetricComponent_getMaxRadius), "$getThickness", $rt_wrapFunction0(iocr_SymmetricComponent_getThickness), "$setThickness0", $rt_wrapFunction2(iocr_SymmetricComponent_setThickness0), "$setThickness",
@@ -61421,13 +61893,13 @@ iocr_NoseCone, "NoseCone", 48, iocr_Transition, [iocr_InsideColorComponent], 1, 
 "$getInsideColorComponentHandler", $rt_wrapFunction0(iocr_NoseCone_getInsideColorComponentHandler), "$setInsideColorComponentHandler", $rt_wrapFunction1(iocr_NoseCone_setInsideColorComponentHandler)],
 jur_AbstractCharClass$LazyLower, "AbstractCharClass$LazyLower", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyLower__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyLower_computeValue)],
 ju_AbstractList$TListIteratorImpl, "AbstractList$TListIteratorImpl", 1, jl_Object, [ju_ListIterator], 0, [ju_AbstractList,0,0], 0, ["$_init_66", $rt_wrapFunction4(ju_AbstractList$TListIteratorImpl__init_), "$hasNext", $rt_wrapFunction0(ju_AbstractList$TListIteratorImpl_hasNext), "$next", $rt_wrapFunction0(ju_AbstractList$TListIteratorImpl_next), "$remove0", $rt_wrapFunction0(ju_AbstractList$TListIteratorImpl_remove), "$set4", $rt_wrapFunction1(ju_AbstractList$TListIteratorImpl_set), "$add17", $rt_wrapFunction1(ju_AbstractList$TListIteratorImpl_add)],
-ju_AbstractMap$SimpleImmutableEntry, "AbstractMap$SimpleImmutableEntry", 1, jl_Object, [ju_Map$Entry, ji_Serializable], 1, [ju_AbstractMap,0,0], 0, ["$_init_85", $rt_wrapFunction2(ju_AbstractMap$SimpleImmutableEntry__init_), "$_init_162", $rt_wrapFunction1(ju_AbstractMap$SimpleImmutableEntry__init_0), "$getValue", $rt_wrapFunction0(ju_AbstractMap$SimpleImmutableEntry_getValue), "$setValue0", $rt_wrapFunction1(ju_AbstractMap$SimpleImmutableEntry_setValue), "$getKey", $rt_wrapFunction0(ju_AbstractMap$SimpleImmutableEntry_getKey),
+ju_AbstractMap$SimpleImmutableEntry, "AbstractMap$SimpleImmutableEntry", 1, jl_Object, [ju_Map$Entry, ji_Serializable], 1, [ju_AbstractMap,0,0], 0, ["$_init_85", $rt_wrapFunction2(ju_AbstractMap$SimpleImmutableEntry__init_), "$_init_163", $rt_wrapFunction1(ju_AbstractMap$SimpleImmutableEntry__init_0), "$getValue", $rt_wrapFunction0(ju_AbstractMap$SimpleImmutableEntry_getValue), "$setValue0", $rt_wrapFunction1(ju_AbstractMap$SimpleImmutableEntry_setValue), "$getKey", $rt_wrapFunction0(ju_AbstractMap$SimpleImmutableEntry_getKey),
 "$equals1", $rt_wrapFunction1(ju_AbstractMap$SimpleImmutableEntry_equals), "$hashCode", $rt_wrapFunction0(ju_AbstractMap$SimpleImmutableEntry_hashCode), "$toString", $rt_wrapFunction0(ju_AbstractMap$SimpleImmutableEntry_toString)],
 jur_AbstractCharClass$LazyJavaTitleCase, "AbstractCharClass$LazyJavaTitleCase", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaTitleCase__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaTitleCase_computeValue)],
 jur_PreviousMatch, "PreviousMatch", 2, jur_AbstractSet, [], 0, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_PreviousMatch__init_), "$matches1", $rt_wrapFunction3(jur_PreviousMatch_matches), "$hasConsumed", $rt_wrapFunction1(jur_PreviousMatch_hasConsumed), "$getName", $rt_wrapFunction0(jur_PreviousMatch_getName)],
 juf_DoubleSupplier, 0, jl_Object, [], 1537, 0, 0, 0,
 jur_NonCapFSet, "NonCapFSet", 2, jur_FSet, [], 0, [0,0,0], 0, ["$_init_8", $rt_wrapFunction1(jur_NonCapFSet__init_), "$matches1", $rt_wrapFunction3(jur_NonCapFSet_matches), "$getName", $rt_wrapFunction0(jur_NonCapFSet_getName), "$hasConsumed", $rt_wrapFunction1(jur_NonCapFSet_hasConsumed)],
-iocr_FlightConfiguration$StageFlags, "FlightConfiguration$StageFlags", 48, jl_Object, [jl_Cloneable], 0, [iocr_FlightConfiguration,0,"StageFlags"], 0, ["$_init_187", $rt_wrapFunction4(iocr_FlightConfiguration$StageFlags__init_0)],
+iocr_FlightConfiguration$StageFlags, "FlightConfiguration$StageFlags", 48, jl_Object, [jl_Cloneable], 0, [iocr_FlightConfiguration,0,"StageFlags"], 0, ["$_init_188", $rt_wrapFunction4(iocr_FlightConfiguration$StageFlags__init_0)],
 iocm_RigidBody, "RigidBody", 47, jl_Object, [], 1, [0,0,0], () => iocm_RigidBody_$callClinit(), ["$_init_115", $rt_wrapFunction4(iocm_RigidBody__init_1), "$_init_114", function(var_1, var_2, var_3, var_4, var_5) { iocm_RigidBody__init_0(this, var_1, var_2, var_3, var_4, var_5); }, "$add5", $rt_wrapFunction1(iocm_RigidBody_add), "$getCenterOfMass", $rt_wrapFunction0(iocm_RigidBody_getCenterOfMass), "$getCM", $rt_wrapFunction0(iocm_RigidBody_getCM), "$getIyy", $rt_wrapFunction0(iocm_RigidBody_getIyy), "$getIxx",
 $rt_wrapFunction0(iocm_RigidBody_getIxx), "$getIzz", $rt_wrapFunction0(iocm_RigidBody_getIzz), "$getLongitudinalInertia", $rt_wrapFunction0(iocm_RigidBody_getLongitudinalInertia), "$getMass", $rt_wrapFunction0(iocm_RigidBody_getMass), "$getRotationalInertia", $rt_wrapFunction0(iocm_RigidBody_getRotationalInertia), "$hashCode", $rt_wrapFunction0(iocm_RigidBody_hashCode), "$equals1", $rt_wrapFunction1(iocm_RigidBody_equals), "$rebase0", $rt_wrapFunction1(iocm_RigidBody_rebase), "$rebase", $rt_wrapFunction2(iocm_RigidBody_rebase0),
 "$toString", $rt_wrapFunction0(iocm_RigidBody_toString), "$toCMString", $rt_wrapFunction0(iocm_RigidBody_toCMString), "$toMOIString", $rt_wrapFunction0(iocm_RigidBody_toMOIString), "$translateInertia", $rt_wrapFunction1(iocm_RigidBody_translateInertia)],
@@ -61437,9 +61909,9 @@ iocl_Warning$Other, "Warning$Other", 51, iocl_Warning, [], 1, [iocl_Warning,0,"O
 ju_AbstractQueue, "AbstractQueue", 1, ju_AbstractCollection, [ju_Queue], 1025, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(ju_AbstractQueue__init_), "$add", $rt_wrapFunction1(ju_AbstractQueue_add), "$remove", $rt_wrapFunction0(ju_AbstractQueue_remove), "$addAll", $rt_wrapFunction1(ju_AbstractQueue_addAll)],
 jur_AbstractCharClass$LazyRange, "AbstractCharClass$LazyRange", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_45", $rt_wrapFunction2(jur_AbstractCharClass$LazyRange__init_0), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyRange_computeValue)],
 jur_AltQuantifierSet, "AltQuantifierSet", 2, jur_LeafQuantifierSet, [], 0, [0,0,0], 0, ["$_init_72", $rt_wrapFunction3(jur_AltQuantifierSet__init_), "$matches1", $rt_wrapFunction3(jur_AltQuantifierSet_matches), "$setNext", $rt_wrapFunction1(jur_AltQuantifierSet_setNext)],
-jur_AbstractCharClass$LazyJavaLowerCase$1, "AbstractCharClass$LazyJavaLowerCase$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaLowerCase,0,0], 0, ["$_init_171", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaLowerCase$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaLowerCase$1_contains)],
-iocu_FixedPrecisionUnit, "FixedPrecisionUnit", 44, iocu_Unit, [], 1, [0,0,0], 0, ["$_init_201", $rt_wrapFunction2(iocu_FixedPrecisionUnit__init_3), "$_init_116", $rt_wrapFunction3(iocu_FixedPrecisionUnit__init_2), "$_init_117", $rt_wrapFunction4(iocu_FixedPrecisionUnit__init_0), "$toString2", $rt_wrapFunction1(iocu_FixedPrecisionUnit_toString)],
-iocu_TemperatureUnit, "TemperatureUnit", 44, iocu_FixedPrecisionUnit, [], 1, [0,0,0], 0, ["$_init_202", $rt_wrapFunction4(iocu_TemperatureUnit__init_), "$hasSpace", $rt_wrapFunction0(iocu_TemperatureUnit_hasSpace), "$toUnit", $rt_wrapFunction1(iocu_TemperatureUnit_toUnit)],
+jur_AbstractCharClass$LazyJavaLowerCase$1, "AbstractCharClass$LazyJavaLowerCase$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaLowerCase,0,0], 0, ["$_init_172", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaLowerCase$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaLowerCase$1_contains)],
+iocu_FixedPrecisionUnit, "FixedPrecisionUnit", 44, iocu_Unit, [], 1, [0,0,0], 0, ["$_init_202", $rt_wrapFunction2(iocu_FixedPrecisionUnit__init_3), "$_init_116", $rt_wrapFunction3(iocu_FixedPrecisionUnit__init_2), "$_init_117", $rt_wrapFunction4(iocu_FixedPrecisionUnit__init_0), "$toString2", $rt_wrapFunction1(iocu_FixedPrecisionUnit_toString)],
+iocu_TemperatureUnit, "TemperatureUnit", 44, iocu_FixedPrecisionUnit, [], 1, [0,0,0], 0, ["$_init_203", $rt_wrapFunction4(iocu_TemperatureUnit__init_), "$hasSpace", $rt_wrapFunction0(iocu_TemperatureUnit_hasSpace), "$toUnit", $rt_wrapFunction1(iocu_TemperatureUnit_toUnit)],
 iocs_ThrustState$1, "ThrustState$1", 38, iocs_ThrustState, [], 65552, [iocs_ThrustState,0,0], 0, 0,
 iocs_ThrustState$2, "ThrustState$2", 38, iocs_ThrustState, [], 65552, [iocs_ThrustState,0,0], 0, ["$isThrusting", $rt_wrapFunction0(iocs_ThrustState$2_isThrusting)],
 jl_Object$monitorExit$lambda$_8_1, "Object$monitorExit$lambda$_8_1", 8, jl_Object, [otp_PlatformRunnable], 1, [0,0,0], 0, ["$_init_2", $rt_wrapFunction1(jl_Object$monitorExit$lambda$_8_1__init_), "$run", $rt_wrapFunction0(jl_Object$monitorExit$lambda$_8_1_run)],
@@ -61467,7 +61939,7 @@ jm_Elementary, 0, jl_Object, [], 0, 0, 0, 0,
 iocmg_GravityModel, 0, jl_Object, [iocu_Monitorable], 1537, 0, 0, 0,
 iocmg_WGSGravityModel, "WGSGravityModel", 32, jl_Object, [iocmg_GravityModel], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(iocmg_WGSGravityModel__init_0), "$getGravity", $rt_wrapFunction1(iocmg_WGSGravityModel_getGravity)],
 iocp_ApplicationPreferences, "ApplicationPreferences", 35, jl_Object, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(iocp_ApplicationPreferences__init_), "$getDefaultMach", $rt_wrapFunction0(iocp_ApplicationPreferences_getDefaultMach), "$getDefaultFlightConfigName", $rt_wrapFunction0(iocp_ApplicationPreferences_getDefaultFlightConfigName), "$getAverageWindModel", $rt_wrapFunction0(iocp_ApplicationPreferences_getAverageWindModel), "$getDefaultComponentMaterial", $rt_wrapFunction2(iocp_ApplicationPreferences_getDefaultComponentMaterial)],
-ju_LinkedList$SequentialListIterator, "LinkedList$SequentialListIterator", 1, jl_Object, [ju_ListIterator], 0, [ju_LinkedList,0,0], 0, ["$_init_180", $rt_wrapFunction4(ju_LinkedList$SequentialListIterator__init_0), "$hasNext", $rt_wrapFunction0(ju_LinkedList$SequentialListIterator_hasNext), "$next", $rt_wrapFunction0(ju_LinkedList$SequentialListIterator_next), "$remove0", $rt_wrapFunction0(ju_LinkedList$SequentialListIterator_remove), "$hasPrevious", $rt_wrapFunction0(ju_LinkedList$SequentialListIterator_hasPrevious),
+ju_LinkedList$SequentialListIterator, "LinkedList$SequentialListIterator", 1, jl_Object, [ju_ListIterator], 0, [ju_LinkedList,0,0], 0, ["$_init_181", $rt_wrapFunction4(ju_LinkedList$SequentialListIterator__init_0), "$hasNext", $rt_wrapFunction0(ju_LinkedList$SequentialListIterator_hasNext), "$next", $rt_wrapFunction0(ju_LinkedList$SequentialListIterator_next), "$remove0", $rt_wrapFunction0(ju_LinkedList$SequentialListIterator_remove), "$hasPrevious", $rt_wrapFunction0(ju_LinkedList$SequentialListIterator_hasPrevious),
 "$set4", $rt_wrapFunction1(ju_LinkedList$SequentialListIterator_set), "$add17", $rt_wrapFunction1(ju_LinkedList$SequentialListIterator_add)],
 iocm_MassCalculation$Type, "MassCalculation$Type", 47, jl_Enum, [], 65553, [iocm_MassCalculation,0,"Type"], () => iocm_MassCalculation$Type_$callClinit(), 0,
 iocs_FlightEvent$Type, "FlightEvent$Type", 38, jl_Enum, [], 65553, [iocs_FlightEvent,0,"Type"], () => iocs_FlightEvent$Type_$callClinit(), ["$toString", $rt_wrapFunction0(iocs_FlightEvent$Type_toString)],
@@ -61547,7 +62019,7 @@ iocu_Inertia, 0, jl_Object, [], 17, 0, 0, 0,
 ju_PriorityQueue, "PriorityQueue", 1, ju_AbstractQueue, [ji_Serializable], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(ju_PriorityQueue__init_0), "$_init_8", $rt_wrapFunction1(ju_PriorityQueue__init_1), "$_init_142", $rt_wrapFunction2(ju_PriorityQueue__init_), "$offer", $rt_wrapFunction1(ju_PriorityQueue_offer), "$poll", $rt_wrapFunction0(ju_PriorityQueue_poll), "$peek", $rt_wrapFunction0(ju_PriorityQueue_peek), "$size", $rt_wrapFunction0(ju_PriorityQueue_size), "$iterator", $rt_wrapFunction0(ju_PriorityQueue_iterator),
 "$clear", $rt_wrapFunction0(ju_PriorityQueue_clear)],
 otcit_DoubleAnalyzer$Result, "DoubleAnalyzer$Result", 17, jl_Object, [], 1, [otcit_DoubleAnalyzer,0,"Result"], 0, ["$_init_0", $rt_wrapFunction0(otcit_DoubleAnalyzer$Result__init_0)],
-iocr_InstanceContext, "InstanceContext", 48, jl_Object, [], 1, [0,0,0], 0, ["$equals1", $rt_wrapFunction1(iocr_InstanceContext_equals), "$hashCode", $rt_wrapFunction0(iocr_InstanceContext_hashCode), "$_init_203", $rt_wrapFunction3(iocr_InstanceContext__init_), "$toString", $rt_wrapFunction0(iocr_InstanceContext_toString), "$getLocation", $rt_wrapFunction0(iocr_InstanceContext_getLocation)],
+iocr_InstanceContext, "InstanceContext", 48, jl_Object, [], 1, [0,0,0], 0, ["$equals1", $rt_wrapFunction1(iocr_InstanceContext_equals), "$hashCode", $rt_wrapFunction0(iocr_InstanceContext_hashCode), "$_init_204", $rt_wrapFunction3(iocr_InstanceContext__init_), "$toString", $rt_wrapFunction0(iocr_InstanceContext_toString), "$getLocation", $rt_wrapFunction0(iocr_InstanceContext_getLocation)],
 iocr_ParallelStage, "ParallelStage", 48, iocr_AxialStage, [iocr_FlightConfigurableComponent, iocr_RingInstanceable], 1, [0,0,0], () => iocr_ParallelStage_$callClinit(), ["$_init_0", $rt_wrapFunction0(iocr_ParallelStage__init_), "$getComponentName", $rt_wrapFunction0(iocr_ParallelStage_getComponentName), "$getComponentBounds", $rt_wrapFunction0(iocr_ParallelStage_getComponentBounds), "$isCompatible", $rt_wrapFunction1(iocr_ParallelStage_isCompatible), "$copyWithOriginalID", $rt_wrapFunction0(iocr_ParallelStage_copyWithOriginalID),
 "$getAngleOffset", $rt_wrapFunction0(iocr_ParallelStage_getAngleOffset), "$getInstanceCount", $rt_wrapFunction0(iocr_ParallelStage_getInstanceCount), "$isAfter", $rt_wrapFunction0(iocr_ParallelStage_isAfter), "$isLaunchStage", $rt_wrapFunction1(iocr_ParallelStage_isLaunchStage), "$setInstanceCount", $rt_wrapFunction1(iocr_ParallelStage_setInstanceCount), "$getRadiusOffset", $rt_wrapFunction0(iocr_ParallelStage_getRadiusOffset), "$getInstanceAngles", $rt_wrapFunction0(iocr_ParallelStage_getInstanceAngles), "$getInstanceAngleIncrement",
 $rt_wrapFunction0(iocr_ParallelStage_getInstanceAngleIncrement), "$getInstanceOffsets", $rt_wrapFunction0(iocr_ParallelStage_getInstanceOffsets), "$setAxialMethod", $rt_wrapFunction1(iocr_ParallelStage_setAxialMethod), "$setRadiusOffset", $rt_wrapFunction1(iocr_ParallelStage_setRadiusOffset), "$setAngleOffset", $rt_wrapFunction1(iocr_ParallelStage_setAngleOffset), "$setRadius0", $rt_wrapFunction2(iocr_ParallelStage_setRadius), "$setAngleMethod", $rt_wrapFunction1(iocr_ParallelStage_setAngleMethod), "$getRadiusMethod",
@@ -61562,7 +62034,7 @@ $rt_wrapFunction0(iocm_ThrustCurveMotor_getDesignation), "$getDiameter", $rt_wra
 $rt_wrapFunction1(iocm_ThrustCurveMotor_interpolateCenterOfMassAtIndex), "$getBurnTimeEstimate", $rt_wrapFunction0(iocm_ThrustCurveMotor_getBurnTimeEstimate), "$compareTo6", $rt_wrapFunction1(iocm_ThrustCurveMotor_compareTo), "$compareTo2", $rt_wrapFunction1(iocm_ThrustCurveMotor_compareTo0)],
 ju_Objects, 0, jl_Object, [], 17, 0, 0, 0,
 iocm_Material$Line, "Material$Line", 45, iocm_Material, [], 1, [iocm_Material,0,"Line"], 0, ["$_init_131", function(var_1, var_2, var_3, var_4, var_5) { iocm_Material$Line__init_(this, var_1, var_2, var_3, var_4, var_5); }, "$getType", $rt_wrapFunction0(iocm_Material$Line_getType), "$compareTo2", $rt_wrapFunction1(iocm_Material$Line_compareTo)],
-jur_SequenceSet, "SequenceSet", 2, jur_LeafSet, [], 0, [0,0,0], 0, ["$_init_153", $rt_wrapFunction1(jur_SequenceSet__init_), "$accepts", $rt_wrapFunction2(jur_SequenceSet_accepts), "$find", $rt_wrapFunction3(jur_SequenceSet_find), "$findBack", $rt_wrapFunction4(jur_SequenceSet_findBack), "$getName", $rt_wrapFunction0(jur_SequenceSet_getName), "$first", $rt_wrapFunction1(jur_SequenceSet_first), "$indexOf3", $rt_wrapFunction3(jur_SequenceSet_indexOf), "$lastIndexOf1", $rt_wrapFunction3(jur_SequenceSet_lastIndexOf),
+jur_SequenceSet, "SequenceSet", 2, jur_LeafSet, [], 0, [0,0,0], 0, ["$_init_154", $rt_wrapFunction1(jur_SequenceSet__init_), "$accepts", $rt_wrapFunction2(jur_SequenceSet_accepts), "$find", $rt_wrapFunction3(jur_SequenceSet_find), "$findBack", $rt_wrapFunction4(jur_SequenceSet_findBack), "$getName", $rt_wrapFunction0(jur_SequenceSet_getName), "$first", $rt_wrapFunction1(jur_SequenceSet_first), "$indexOf3", $rt_wrapFunction3(jur_SequenceSet_indexOf), "$lastIndexOf1", $rt_wrapFunction3(jur_SequenceSet_lastIndexOf),
 "$startsWith1", $rt_wrapFunction2(jur_SequenceSet_startsWith)],
 jur_AltGroupQuantifierSet, "AltGroupQuantifierSet", 2, jur_GroupQuantifierSet, [], 0, [0,0,0], 0, ["$_init_37", $rt_wrapFunction3(jur_AltGroupQuantifierSet__init_), "$matches1", $rt_wrapFunction3(jur_AltGroupQuantifierSet_matches), "$setNext", $rt_wrapFunction1(jur_AltGroupQuantifierSet_setNext)],
 jur_UCIRangeSet, "UCIRangeSet", 2, jur_LeafSet, [], 0, [0,0,0], 0, ["$_init_118", $rt_wrapFunction1(jur_UCIRangeSet__init_0), "$accepts", $rt_wrapFunction2(jur_UCIRangeSet_accepts), "$getName", $rt_wrapFunction0(jur_UCIRangeSet_getName)],
@@ -61574,7 +62046,7 @@ jl_Boolean, "Boolean", 8, jl_Object, [ji_Serializable, jl_Comparable], 1, [0,0,0
 ju_NoSuchElementException, "NoSuchElementException", 1, jl_RuntimeException, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(ju_NoSuchElementException__init_1), "$_init_", $rt_wrapFunction1(ju_NoSuchElementException__init_0)],
 jt_DecimalFormat$Constants, 0, jl_Object, [], 0, 0, () => jt_DecimalFormat$Constants_$callClinit(), 0,
 jur_BackReferenceSet, "BackReferenceSet", 2, jur_CIBackReferenceSet, [], 0, [0,0,0], 0, ["$_init_45", $rt_wrapFunction2(jur_BackReferenceSet__init_), "$matches1", $rt_wrapFunction3(jur_BackReferenceSet_matches), "$find", $rt_wrapFunction3(jur_BackReferenceSet_find), "$findBack", $rt_wrapFunction4(jur_BackReferenceSet_findBack), "$first", $rt_wrapFunction1(jur_BackReferenceSet_first), "$getName", $rt_wrapFunction0(jur_BackReferenceSet_getName)],
-jur_DotQuantifierSet, "DotQuantifierSet", 2, jur_QuantifierSet, [], 0, [0,0,0], 0, ["$_init_157", $rt_wrapFunction4(jur_DotQuantifierSet__init_), "$matches1", $rt_wrapFunction3(jur_DotQuantifierSet_matches), "$find", $rt_wrapFunction3(jur_DotQuantifierSet_find), "$getName", $rt_wrapFunction0(jur_DotQuantifierSet_getName)],
+jur_DotQuantifierSet, "DotQuantifierSet", 2, jur_QuantifierSet, [], 0, [0,0,0], 0, ["$_init_158", $rt_wrapFunction4(jur_DotQuantifierSet__init_), "$matches1", $rt_wrapFunction3(jur_DotQuantifierSet_matches), "$find", $rt_wrapFunction3(jur_DotQuantifierSet_find), "$getName", $rt_wrapFunction0(jur_DotQuantifierSet_getName)],
 jt_DecimalFormat, "DecimalFormat", 7, jt_NumberFormat, [], 1, [0,0,0], () => jt_DecimalFormat_$callClinit(), ["$_init_0", $rt_wrapFunction0(jt_DecimalFormat__init_3), "$_init_", $rt_wrapFunction1(jt_DecimalFormat__init_1), "$_init_82", $rt_wrapFunction2(jt_DecimalFormat__init_0), "$applyPattern", $rt_wrapFunction1(jt_DecimalFormat_applyPattern), "$setDecimalFormatSymbols", $rt_wrapFunction1(jt_DecimalFormat_setDecimalFormatSymbols), "$setPositivePrefix", $rt_wrapFunction1(jt_DecimalFormat_setPositivePrefix),
 "$setNegativePrefix", $rt_wrapFunction1(jt_DecimalFormat_setNegativePrefix), "$setNegativeSuffix", $rt_wrapFunction1(jt_DecimalFormat_setNegativeSuffix), "$setMultiplier", $rt_wrapFunction1(jt_DecimalFormat_setMultiplier), "$getGroupingSize", $rt_wrapFunction0(jt_DecimalFormat_getGroupingSize), "$setGroupingSize", $rt_wrapFunction1(jt_DecimalFormat_setGroupingSize), "$isDecimalSeparatorAlwaysShown", $rt_wrapFunction0(jt_DecimalFormat_isDecimalSeparatorAlwaysShown), "$setDecimalSeparatorAlwaysShown", $rt_wrapFunction1(jt_DecimalFormat_setDecimalSeparatorAlwaysShown),
 "$equals1", $rt_wrapFunction1(jt_DecimalFormat_equals), "$hashCode", $rt_wrapFunction0(jt_DecimalFormat_hashCode), "$format1", $rt_wrapFunction3(jt_DecimalFormat_format3), "$format3", $rt_wrapFunction3(jt_DecimalFormat_format2), "$format2", $rt_wrapFunction3(jt_DecimalFormat_format0)],
@@ -61585,7 +62057,7 @@ otes_TeaVMLoggerFactory, "TeaVMLoggerFactory", 19, jl_Object, [os_ILoggerFactory
 iocp_ApplicationPreferences$1, 0, jl_Object, [], 32768, 0, () => iocp_ApplicationPreferences$1_$callClinit(), 0,
 ju_HashMap$ValueIterator, "HashMap$ValueIterator", 1, ju_HashMap$AbstractMapIterator, [ju_Iterator], 0, [ju_HashMap,0,0], 0, ["$_init_34", $rt_wrapFunction1(ju_HashMap$ValueIterator__init_), "$next", $rt_wrapFunction0(ju_HashMap$ValueIterator_next)],
 a_OrkEngine$register$lambda$_3_0, "OrkEngine$register$lambda$_3_0", 26, jl_Object, [juf_Function], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(a_OrkEngine$register$lambda$_3_0__init_), "$apply", $rt_wrapFunction1(a_OrkEngine$register$lambda$_3_0_apply0), "$apply2", $rt_wrapFunction1(a_OrkEngine$register$lambda$_3_0_apply)],
-jur_AbstractCharClass$LazyJavaJavaIdentifierStart$1, "AbstractCharClass$LazyJavaJavaIdentifierStart$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaJavaIdentifierStart,0,0], 0, ["$_init_170", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaJavaIdentifierStart$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaJavaIdentifierStart$1_contains)],
+jur_AbstractCharClass$LazyJavaJavaIdentifierStart$1, "AbstractCharClass$LazyJavaJavaIdentifierStart$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaJavaIdentifierStart,0,0], 0, ["$_init_171", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaJavaIdentifierStart$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaJavaIdentifierStart$1_contains)],
 ju_Arrays, 0, jl_Object, [], 1, 0, 0, 0,
 iocm_Material$Surface, "Material$Surface", 45, iocm_Material, [], 1, [iocm_Material,0,"Surface"], 0, ["$_init_131", function(var_1, var_2, var_3, var_4, var_5) { iocm_Material$Surface__init_(this, var_1, var_2, var_3, var_4, var_5); }, "$getType", $rt_wrapFunction0(iocm_Material$Surface_getType), "$compareTo2", $rt_wrapFunction1(iocm_Material$Surface_compareTo)],
 iocu_PercentageOfLengthUnit, "PercentageOfLengthUnit", 44, iocu_GeneralUnit, [], 1, [0,0,0], 0, ["$_init_106", $rt_wrapFunction1(iocu_PercentageOfLengthUnit__init_), "$toUnit", $rt_wrapFunction1(iocu_PercentageOfLengthUnit_toUnit)],
@@ -61599,10 +62071,10 @@ $rt_metadata([jur_CharClass$5, "CharClass$5", 2, jur_AbstractCharClass, [], 0, [
 jur_CharClass$6, "CharClass$6", 2, jur_AbstractCharClass, [], 0, [jur_CharClass,0,0], 0, ["$_init_97", $rt_wrapFunction2(jur_CharClass$6__init_), "$contains0", $rt_wrapFunction1(jur_CharClass$6_contains)],
 jm_BigDecimal, "BigDecimal", 6, jl_Number, [jl_Comparable, ji_Serializable], 1, [0,0,0], () => jm_BigDecimal_$callClinit(), ["$_init_145", $rt_wrapFunction1(jm_BigDecimal__init_3), "$_init_146", $rt_wrapFunction2(jm_BigDecimal__init_0), "$multiply3", $rt_wrapFunction1(jm_BigDecimal_multiply), "$signum0", $rt_wrapFunction0(jm_BigDecimal_signum), "$scale", $rt_wrapFunction0(jm_BigDecimal_scale), "$precision", $rt_wrapFunction0(jm_BigDecimal_precision), "$unscaledValue", $rt_wrapFunction0(jm_BigDecimal_unscaledValue),
 "$compareTo8", $rt_wrapFunction1(jm_BigDecimal_compareTo), "$equals1", $rt_wrapFunction1(jm_BigDecimal_equals), "$hashCode", $rt_wrapFunction0(jm_BigDecimal_hashCode), "$toString", $rt_wrapFunction0(jm_BigDecimal_toString), "$toBigInteger", $rt_wrapFunction0(jm_BigDecimal_toBigInteger), "$longValue", $rt_wrapFunction0(jm_BigDecimal_longValue), "$intValue", $rt_wrapFunction0(jm_BigDecimal_intValue), "$doubleValue", $rt_wrapFunction0(jm_BigDecimal_doubleValue), "$compareTo2", $rt_wrapFunction1(jm_BigDecimal_compareTo0)],
-jur_DotSet, "DotSet", 2, jur_JointSet, [], 16, [0,0,0], 0, ["$_init_158", $rt_wrapFunction1(jur_DotSet__init_), "$matches1", $rt_wrapFunction3(jur_DotSet_matches), "$getName", $rt_wrapFunction0(jur_DotSet_getName), "$setNext", $rt_wrapFunction1(jur_DotSet_setNext), "$getType1", $rt_wrapFunction0(jur_DotSet_getType), "$hasConsumed", $rt_wrapFunction1(jur_DotSet_hasConsumed)],
+jur_DotSet, "DotSet", 2, jur_JointSet, [], 16, [0,0,0], 0, ["$_init_159", $rt_wrapFunction1(jur_DotSet__init_), "$matches1", $rt_wrapFunction3(jur_DotSet_matches), "$getName", $rt_wrapFunction0(jur_DotSet_getName), "$setNext", $rt_wrapFunction1(jur_DotSet_setNext), "$getType1", $rt_wrapFunction0(jur_DotSet_getType), "$hasConsumed", $rt_wrapFunction1(jur_DotSet_hasConsumed)],
 jur_CharClass$9, "CharClass$9", 2, jur_AbstractCharClass, [], 0, [jur_CharClass,0,0], 0, ["$_init_99", $rt_wrapFunction3(jur_CharClass$9__init_), "$contains0", $rt_wrapFunction1(jur_CharClass$9_contains)],
 jl_Character, 0, jl_Object, [jl_Comparable], 1, 0, () => jl_Character_$callClinit(), 0,
-jur_CICharSet, "CICharSet", 2, jur_LeafSet, [], 0, [0,0,0], 0, ["$_init_155", $rt_wrapFunction1(jur_CICharSet__init_), "$accepts", $rt_wrapFunction2(jur_CICharSet_accepts), "$getName", $rt_wrapFunction0(jur_CICharSet_getName)],
+jur_CICharSet, "CICharSet", 2, jur_LeafSet, [], 0, [0,0,0], 0, ["$_init_156", $rt_wrapFunction1(jur_CICharSet__init_), "$accepts", $rt_wrapFunction2(jur_CICharSet_accepts), "$getName", $rt_wrapFunction0(jur_CICharSet_getName)],
 jur_SupplCharSet, "SupplCharSet", 2, jur_LeafSet, [], 0, [0,0,0], 0, ["$_init_8", $rt_wrapFunction1(jur_SupplCharSet__init_), "$accepts", $rt_wrapFunction2(jur_SupplCharSet_accepts), "$find", $rt_wrapFunction3(jur_SupplCharSet_find), "$findBack", $rt_wrapFunction4(jur_SupplCharSet_findBack), "$getName", $rt_wrapFunction0(jur_SupplCharSet_getName), "$getCodePoint", $rt_wrapFunction0(jur_SupplCharSet_getCodePoint), "$first", $rt_wrapFunction1(jur_SupplCharSet_first)],
 otjc_JSNumber, 0, jl_Object, [otj_JSObject], 1025, 0, 0, 0,
 iocs_BasicTumbleStepper, "BasicTumbleStepper", 38, iocs_AbstractEulerStepper, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(iocs_BasicTumbleStepper__init_), "$computeCD", $rt_wrapFunction1(iocs_BasicTumbleStepper_computeCD)],
@@ -61610,14 +62082,14 @@ jl_StrictMath, 0, jl_Object, [], 17, 0, 0, 0,
 juc_ConcurrentHashMap$ValueIterator, "ConcurrentHashMap$ValueIterator", 3, juc_ConcurrentHashMap$AbstractMapIterator, [ju_Iterator], 0, [juc_ConcurrentHashMap,0,0], 0, ["$_init_4", $rt_wrapFunction1(juc_ConcurrentHashMap$ValueIterator__init_), "$next", $rt_wrapFunction0(juc_ConcurrentHashMap$ValueIterator_next)],
 iocr_ReferenceType, "ReferenceType", 48, jl_Enum, [], 66561, [0,0,0], () => iocr_ReferenceType_$callClinit(), 0,
 iocr_ReferenceType$3, "ReferenceType$3", 48, iocr_ReferenceType, [], 65552, [iocr_ReferenceType,0,0], 0, ["$getReferenceLength0", $rt_wrapFunction1(iocr_ReferenceType$3_getReferenceLength)],
-iocl_Warning$EventAfterLanding, "Warning$EventAfterLanding", 51, iocl_Warning, [], 1, [iocl_Warning,0,"EventAfterLanding"], 0, ["$_init_169", $rt_wrapFunction1(iocl_Warning$EventAfterLanding__init_), "$equals1", $rt_wrapFunction1(iocl_Warning$EventAfterLanding_equals), "$getMessageDescription", $rt_wrapFunction0(iocl_Warning$EventAfterLanding_getMessageDescription), "$replaceBy", $rt_wrapFunction1(iocl_Warning$EventAfterLanding_replaceBy), "$clone0", $rt_wrapFunction0(iocl_Warning$EventAfterLanding_clone)],
-jur_AbstractCharClass$LazyJavaMirrored$1, "AbstractCharClass$LazyJavaMirrored$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaMirrored,0,0], 0, ["$_init_191", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaMirrored$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaMirrored$1_contains)],
+iocl_Warning$EventAfterLanding, "Warning$EventAfterLanding", 51, iocl_Warning, [], 1, [iocl_Warning,0,"EventAfterLanding"], 0, ["$_init_170", $rt_wrapFunction1(iocl_Warning$EventAfterLanding__init_), "$equals1", $rt_wrapFunction1(iocl_Warning$EventAfterLanding_equals), "$getMessageDescription", $rt_wrapFunction0(iocl_Warning$EventAfterLanding_getMessageDescription), "$replaceBy", $rt_wrapFunction1(iocl_Warning$EventAfterLanding_replaceBy), "$clone0", $rt_wrapFunction0(iocl_Warning$EventAfterLanding_clone)],
+jur_AbstractCharClass$LazyJavaMirrored$1, "AbstractCharClass$LazyJavaMirrored$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaMirrored,0,0], 0, ["$_init_192", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaMirrored$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaMirrored$1_contains)],
 iocr_ReferenceType$1, "ReferenceType$1", 48, iocr_ReferenceType, [], 65552, [iocr_ReferenceType,0,0], 0, ["$getReferenceLength0", $rt_wrapFunction1(iocr_ReferenceType$1_getReferenceLength)],
 iocr_ReferenceType$2, "ReferenceType$2", 48, iocr_ReferenceType, [], 65552, [iocr_ReferenceType,0,0], 0, ["$getReferenceLength0", $rt_wrapFunction1(iocr_ReferenceType$2_getReferenceLength)],
 ju_AbstractMap$KeySet, "AbstractMap$KeySet", 1, ju_AbstractSet, [], 0, [ju_AbstractMap,0,0], 0, ["$iterator", $rt_wrapFunction0(ju_AbstractMap$KeySet_iterator), "$size", $rt_wrapFunction0(ju_AbstractMap$KeySet_size)],
 jur_UEOLSet, "UEOLSet", 2, jur_AbstractSet, [], 16, [0,0,0], 0, ["$_init_8", $rt_wrapFunction1(jur_UEOLSet__init_), "$matches1", $rt_wrapFunction3(jur_UEOLSet_matches), "$hasConsumed", $rt_wrapFunction1(jur_UEOLSet_hasConsumed), "$getName", $rt_wrapFunction0(jur_UEOLSet_getName)],
-jur_UCICharSet, "UCICharSet", 2, jur_LeafSet, [], 0, [0,0,0], 0, ["$_init_155", $rt_wrapFunction1(jur_UCICharSet__init_), "$accepts", $rt_wrapFunction2(jur_UCICharSet_accepts), "$getName", $rt_wrapFunction0(jur_UCICharSet_getName)],
-ju_FormatFlagsConversionMismatchException, "FormatFlagsConversionMismatchException", 1, ju_IllegalFormatException, [], 1, [0,0,0], 0, ["$_init_194", $rt_wrapFunction2(ju_FormatFlagsConversionMismatchException__init_)],
+jur_UCICharSet, "UCICharSet", 2, jur_LeafSet, [], 0, [0,0,0], 0, ["$_init_156", $rt_wrapFunction1(jur_UCICharSet__init_), "$accepts", $rt_wrapFunction2(jur_UCICharSet_accepts), "$getName", $rt_wrapFunction0(jur_UCICharSet_getName)],
+ju_FormatFlagsConversionMismatchException, "FormatFlagsConversionMismatchException", 1, ju_IllegalFormatException, [], 1, [0,0,0], 0, ["$_init_195", $rt_wrapFunction2(ju_FormatFlagsConversionMismatchException__init_)],
 jur_CompositeGroupQuantifierSet, "CompositeGroupQuantifierSet", 2, jur_GroupQuantifierSet, [], 0, [0,0,0], 0, ["$_init_149", function(var_1, var_2, var_3, var_4, var_5) { jur_CompositeGroupQuantifierSet__init_(this, var_1, var_2, var_3, var_4, var_5); }, "$matches1", $rt_wrapFunction3(jur_CompositeGroupQuantifierSet_matches), "$getName", $rt_wrapFunction0(jur_CompositeGroupQuantifierSet_getName)],
 jur_RelCompositeGroupQuantifierSet, "RelCompositeGroupQuantifierSet", 2, jur_CompositeGroupQuantifierSet, [], 0, [0,0,0], 0, ["$_init_149", function(var_1, var_2, var_3, var_4, var_5) { jur_RelCompositeGroupQuantifierSet__init_(this, var_1, var_2, var_3, var_4, var_5); }, "$matches1", $rt_wrapFunction3(jur_RelCompositeGroupQuantifierSet_matches)],
 jl_IllegalMonitorStateException, "IllegalMonitorStateException", 8, jl_RuntimeException, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jl_IllegalMonitorStateException__init_0)],
@@ -61627,6 +62099,7 @@ iocs_DataType, 0, jl_Object, [iocu_UnitValue], 1537, 0, 0, 0,
 ju_IdentityHashMap$KeyIterator, "IdentityHashMap$KeyIterator", 1, ju_IdentityHashMap$AbstractMapIterator, [ju_Iterator], 0, [ju_IdentityHashMap,0,0], 0, ["$_init_67", $rt_wrapFunction1(ju_IdentityHashMap$KeyIterator__init_), "$next", $rt_wrapFunction0(ju_IdentityHashMap$KeyIterator_next)],
 h_GoldenMain, 0, jl_Object, [], 17, 0, 0, 0,
 jur_FSet$PossessiveFSet, "FSet$PossessiveFSet", 2, jur_AbstractSet, [], 0, [jur_FSet,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_FSet$PossessiveFSet__init_), "$matches1", $rt_wrapFunction3(jur_FSet$PossessiveFSet_matches), "$getName", $rt_wrapFunction0(jur_FSet$PossessiveFSet_getName), "$hasConsumed", $rt_wrapFunction1(jur_FSet$PossessiveFSet_hasConsumed)],
+ioca_BarrowmanCalculator$InlinePodBaseIndex, "BarrowmanCalculator$InlinePodBaseIndex", 36, jl_Object, [], 16, [ioca_BarrowmanCalculator,0,"InlinePodBaseIndex"], () => ioca_BarrowmanCalculator$InlinePodBaseIndex_$callClinit(), ["$addLine", $rt_wrapFunction3(ioca_BarrowmanCalculator$InlinePodBaseIndex_addLine), "$usesGeometricCover", $rt_wrapFunction2(ioca_BarrowmanCalculator$InlinePodBaseIndex_usesGeometricCover)],
 jur_PosCompositeGroupQuantifierSet, "PosCompositeGroupQuantifierSet", 2, jur_CompositeGroupQuantifierSet, [], 0, [0,0,0], 0, ["$_init_149", function(var_1, var_2, var_3, var_4, var_5) { jur_PosCompositeGroupQuantifierSet__init_(this, var_1, var_2, var_3, var_4, var_5); }, "$matches1", $rt_wrapFunction3(jur_PosCompositeGroupQuantifierSet_matches)],
 ju_AbstractMap$KeySet$1, "AbstractMap$KeySet$1", 1, jl_Object, [ju_Iterator], 0, [ju_AbstractMap$KeySet,0,0], 0, ["$_init_148", $rt_wrapFunction2(ju_AbstractMap$KeySet$1__init_), "$hasNext", $rt_wrapFunction0(ju_AbstractMap$KeySet$1_hasNext), "$next", $rt_wrapFunction0(ju_AbstractMap$KeySet$1_next), "$remove0", $rt_wrapFunction0(ju_AbstractMap$KeySet$1_remove)],
 jur_AbstractCharClass$LazyJavaDigit$1, "AbstractCharClass$LazyJavaDigit$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaDigit,0,0], 0, ["$_init_57", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaDigit$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaDigit$1_contains)],
@@ -61649,9 +62122,9 @@ ioca_AerodynamicForces, "AerodynamicForces", 36, jl_Object, [jl_Cloneable, iocu_
 "$getBaseCD", $rt_wrapFunction0(ioca_AerodynamicForces_getBaseCD), "$setFrictionCD", $rt_wrapFunction1(ioca_AerodynamicForces_setFrictionCD), "$getFrictionCD", $rt_wrapFunction0(ioca_AerodynamicForces_getFrictionCD), "$setOverrideCD", $rt_wrapFunction1(ioca_AerodynamicForces_setOverrideCD), "$getOverrideCD", $rt_wrapFunction0(ioca_AerodynamicForces_getOverrideCD), "$setPitchDampingMoment", $rt_wrapFunction1(ioca_AerodynamicForces_setPitchDampingMoment), "$getPitchDampingMoment", $rt_wrapFunction0(ioca_AerodynamicForces_getPitchDampingMoment),
 "$setYawDampingMoment", $rt_wrapFunction1(ioca_AerodynamicForces_setYawDampingMoment), "$getYawDampingMoment", $rt_wrapFunction0(ioca_AerodynamicForces_getYawDampingMoment), "$zero", $rt_wrapFunction0(ioca_AerodynamicForces_zero), "$clone8", $rt_wrapFunction0(ioca_AerodynamicForces_clone), "$equals1", $rt_wrapFunction1(ioca_AerodynamicForces_equals), "$hashCode", $rt_wrapFunction0(ioca_AerodynamicForces_hashCode), "$toString", $rt_wrapFunction0(ioca_AerodynamicForces_toString), "$merge", $rt_wrapFunction1(ioca_AerodynamicForces_merge)],
 ju_AbstractSequentialList, "AbstractSequentialList", 1, ju_AbstractList, [], 1025, [0,0,0], 0, ["$sort4", $rt_wrapFunction1(ju_List_sort), "$_init_0", $rt_wrapFunction0(ju_AbstractSequentialList__init_), "$get0", $rt_wrapFunction1(ju_AbstractSequentialList_get), "$set3", $rt_wrapFunction2(ju_AbstractSequentialList_set), "$add3", $rt_wrapFunction2(ju_AbstractSequentialList_add), "$remove3", $rt_wrapFunction1(ju_AbstractSequentialList_remove), "$iterator", $rt_wrapFunction0(ju_AbstractSequentialList_iterator)],
-jur_AbstractCharClass$LazyJavaDefined, "AbstractCharClass$LazyJavaDefined", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaDefined__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaDefined_computeValue)],
-jt_DecimalFormatParser, "DecimalFormatParser", 7, jl_Object, [], 0, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jt_DecimalFormatParser__init_), "$parse", $rt_wrapFunction1(jt_DecimalFormatParser_parse), "$apply1", $rt_wrapFunction1(jt_DecimalFormatParser_apply), "$parseText", $rt_wrapFunction2(jt_DecimalFormatParser_parseText)]]);
-$rt_metadata([iocr_ComponentChangeListener, 0, jl_Object, [ju_EventListener], 1537, 0, 0, 0,
+jur_AbstractCharClass$LazyJavaDefined, "AbstractCharClass$LazyJavaDefined", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaDefined__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaDefined_computeValue)]]);
+$rt_metadata([jt_DecimalFormatParser, "DecimalFormatParser", 7, jl_Object, [], 0, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jt_DecimalFormatParser__init_), "$parse", $rt_wrapFunction1(jt_DecimalFormatParser_parse), "$apply1", $rt_wrapFunction1(jt_DecimalFormatParser_apply), "$parseText", $rt_wrapFunction2(jt_DecimalFormatParser_parseText)],
+iocr_ComponentChangeListener, 0, jl_Object, [ju_EventListener], 1537, 0, 0, 0,
 iocu_GeodeticComputationStrategy$3, "GeodeticComputationStrategy$3", 46, iocu_GeodeticComputationStrategy, [], 65552, [iocu_GeodeticComputationStrategy,0,0], 0, ["$addCoordinate", $rt_wrapFunction2(iocu_GeodeticComputationStrategy$3_addCoordinate), "$getCoriolisAcceleration", $rt_wrapFunction2(iocu_GeodeticComputationStrategy$3_getCoriolisAcceleration)],
 jur_Pattern, "Pattern", 2, jl_Object, [ji_Serializable], 17, [0,0,0], 0, ["$matcher", $rt_wrapFunction1(jur_Pattern_matcher), "$split0", $rt_wrapFunction2(jur_Pattern_split0), "$split", $rt_wrapFunction1(jur_Pattern_split), "$pattern", $rt_wrapFunction0(jur_Pattern_pattern), "$toString", $rt_wrapFunction0(jur_Pattern_toString), "$namedGroups", $rt_wrapFunction0(jur_Pattern_namedGroups), "$groupCount", $rt_wrapFunction0(jur_Pattern_groupCount), "$compCount", $rt_wrapFunction0(jur_Pattern_compCount), "$consCount",
 $rt_wrapFunction0(jur_Pattern_consCount)],
@@ -61692,7 +62165,7 @@ iocm_Material$1, 0, jl_Object, [], 32768, 0, () => iocm_Material$1_$callClinit()
 jur_UCIDecomposedCharSet, "UCIDecomposedCharSet", 2, jur_DecomposedCharSet, [], 0, [0,0,0], 0, ["$_init_139", $rt_wrapFunction2(jur_UCIDecomposedCharSet__init_)],
 ju_Hashtable$5$iterator$lambda$_4_0, "Hashtable$5$iterator$lambda$_4_0", 1, jl_Object, [ju_MapEntry$Type], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(ju_Hashtable$5$iterator$lambda$_4_0__init_), "$get2", $rt_wrapFunction1(ju_Hashtable$5$iterator$lambda$_4_0_get)],
 otrfm_InMemoryVirtualFileSystem, "InMemoryVirtualFileSystem", 22, jl_Object, [otrf_VirtualFileSystem], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(otrfm_InMemoryVirtualFileSystem__init_), "$isWindows", $rt_wrapFunction0(otrfm_InMemoryVirtualFileSystem_isWindows)],
-jur_AbstractCharClass$LazyJavaWhitespace$1, "AbstractCharClass$LazyJavaWhitespace$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaWhitespace,0,0], 0, ["$_init_190", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaWhitespace$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaWhitespace$1_contains)],
+jur_AbstractCharClass$LazyJavaWhitespace$1, "AbstractCharClass$LazyJavaWhitespace$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaWhitespace,0,0], 0, ["$_init_191", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaWhitespace$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaWhitespace$1_contains)],
 jur_AbstractCharClass$LazyJavaJavaIdentifierStart, "AbstractCharClass$LazyJavaJavaIdentifierStart", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaJavaIdentifierStart__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaJavaIdentifierStart_computeValue)],
 iocmw_MultiLevelPinkNoiseWindModel$LevelWindModel, "MultiLevelPinkNoiseWindModel$LevelWindModel", 33, jl_Object, [jl_Cloneable, iocu_ChangeSource], 1, [iocmw_MultiLevelPinkNoiseWindModel,0,"LevelWindModel"], 0, ["$_init_91", $rt_wrapFunction2(iocmw_MultiLevelPinkNoiseWindModel$LevelWindModel__init_0), "$equals1", $rt_wrapFunction1(iocmw_MultiLevelPinkNoiseWindModel$LevelWindModel_equals), "$hashCode", $rt_wrapFunction0(iocmw_MultiLevelPinkNoiseWindModel$LevelWindModel_hashCode), "$addChangeListener", $rt_wrapFunction1(iocmw_MultiLevelPinkNoiseWindModel$LevelWindModel_addChangeListener)],
 iocr_StageSeparationConfiguration$SeparationEvent$7, "StageSeparationConfiguration$SeparationEvent$7", 48, iocr_StageSeparationConfiguration$SeparationEvent, [], 65552, [iocr_StageSeparationConfiguration$SeparationEvent,0,0], 0, ["$isSeparationEvent", $rt_wrapFunction3(iocr_StageSeparationConfiguration$SeparationEvent$7_isSeparationEvent)],
@@ -61709,12 +62182,12 @@ jl_ArithmeticException, "ArithmeticException", 8, jl_RuntimeException, [], 1, [0
 iocr_StageSeparationConfiguration$SeparationEvent$4, "StageSeparationConfiguration$SeparationEvent$4", 48, iocr_StageSeparationConfiguration$SeparationEvent, [], 65552, [iocr_StageSeparationConfiguration$SeparationEvent,0,0], 0, ["$isSeparationEvent", $rt_wrapFunction3(iocr_StageSeparationConfiguration$SeparationEvent$4_isSeparationEvent)],
 iocr_StageSeparationConfiguration$SeparationEvent$1, "StageSeparationConfiguration$SeparationEvent$1", 48, iocr_StageSeparationConfiguration$SeparationEvent, [], 65552, [iocr_StageSeparationConfiguration$SeparationEvent,0,0], 0, ["$isSeparationEvent", $rt_wrapFunction3(iocr_StageSeparationConfiguration$SeparationEvent$1_isSeparationEvent)],
 iocr_RocketComponent$RocketComponentIterator, "RocketComponent$RocketComponentIterator", 48, jl_Object, [ju_Iterator], 0, [iocr_RocketComponent,0,"RocketComponentIterator"], 0, ["$_init_14", $rt_wrapFunction2(iocr_RocketComponent$RocketComponentIterator__init_), "$hasNext", $rt_wrapFunction0(iocr_RocketComponent$RocketComponentIterator_hasNext), "$next5", $rt_wrapFunction0(iocr_RocketComponent$RocketComponentIterator_next), "$remove0", $rt_wrapFunction0(iocr_RocketComponent$RocketComponentIterator_remove), "$next",
-$rt_wrapFunction0(iocr_RocketComponent$RocketComponentIterator_next0)],
-jur_AbstractCharClass$LazyJavaLowerCase, "AbstractCharClass$LazyJavaLowerCase", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaLowerCase__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaLowerCase_computeValue)]]);
-$rt_metadata([jur_AbstractCharClass$LazyJavaLetterOrDigit$1, "AbstractCharClass$LazyJavaLetterOrDigit$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaLetterOrDigit,0,0], 0, ["$_init_93", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaLetterOrDigit$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaLetterOrDigit$1_contains)],
+$rt_wrapFunction0(iocr_RocketComponent$RocketComponentIterator_next0)]]);
+$rt_metadata([jur_AbstractCharClass$LazyJavaLowerCase, "AbstractCharClass$LazyJavaLowerCase", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaLowerCase__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaLowerCase_computeValue)],
+jur_AbstractCharClass$LazyJavaLetterOrDigit$1, "AbstractCharClass$LazyJavaLetterOrDigit$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaLetterOrDigit,0,0], 0, ["$_init_93", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaLetterOrDigit$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaLetterOrDigit$1_contains)],
 jur_CharClass$18, "CharClass$18", 2, jur_AbstractCharClass, [], 0, [jur_CharClass,0,0], 0, ["$_init_100", $rt_wrapFunction2(jur_CharClass$18__init_), "$contains0", $rt_wrapFunction1(jur_CharClass$18_contains), "$toString", $rt_wrapFunction0(jur_CharClass$18_toString)],
 jur_PossessiveGroupQuantifierSet, "PossessiveGroupQuantifierSet", 2, jur_GroupQuantifierSet, [], 0, [0,0,0], 0, ["$_init_37", $rt_wrapFunction3(jur_PossessiveGroupQuantifierSet__init_), "$matches1", $rt_wrapFunction3(jur_PossessiveGroupQuantifierSet_matches)],
-iocs_SimulationStatus, "SimulationStatus", 38, jl_Object, [jl_Cloneable, iocu_Monitorable], 1, [0,0,0], () => iocs_SimulationStatus_$callClinit(), ["$_init_163", $rt_wrapFunction2(iocs_SimulationStatus__init_1), "$_init_26", $rt_wrapFunction1(iocs_SimulationStatus__init_0), "$setSimulationTime", $rt_wrapFunction1(iocs_SimulationStatus_setSimulationTime), "$getSimulationTime", $rt_wrapFunction0(iocs_SimulationStatus_getSimulationTime), "$getActiveMotors", $rt_wrapFunction0(iocs_SimulationStatus_getActiveMotors),
+iocs_SimulationStatus, "SimulationStatus", 38, jl_Object, [jl_Cloneable, iocu_Monitorable], 1, [0,0,0], () => iocs_SimulationStatus_$callClinit(), ["$_init_164", $rt_wrapFunction2(iocs_SimulationStatus__init_1), "$_init_26", $rt_wrapFunction1(iocs_SimulationStatus__init_0), "$setSimulationTime", $rt_wrapFunction1(iocs_SimulationStatus_setSimulationTime), "$getSimulationTime", $rt_wrapFunction0(iocs_SimulationStatus_getSimulationTime), "$getActiveMotors", $rt_wrapFunction0(iocs_SimulationStatus_getActiveMotors),
 "$getConfiguration", $rt_wrapFunction0(iocs_SimulationStatus_getConfiguration), "$setFlightDataBranch", $rt_wrapFunction1(iocs_SimulationStatus_setFlightDataBranch), "$getFlightDataBranch", $rt_wrapFunction0(iocs_SimulationStatus_getFlightDataBranch), "$setRocketPosition", $rt_wrapFunction1(iocs_SimulationStatus_setRocketPosition), "$getRocketPosition", $rt_wrapFunction0(iocs_SimulationStatus_getRocketPosition), "$setRocketWorldPosition", $rt_wrapFunction1(iocs_SimulationStatus_setRocketWorldPosition), "$getRocketWorldPosition",
 $rt_wrapFunction0(iocs_SimulationStatus_getRocketWorldPosition), "$setRocketVelocity", $rt_wrapFunction1(iocs_SimulationStatus_setRocketVelocity), "$getRocketVelocity", $rt_wrapFunction0(iocs_SimulationStatus_getRocketVelocity), "$getRocketOrientationQuaternion", $rt_wrapFunction0(iocs_SimulationStatus_getRocketOrientationQuaternion), "$setRocketOrientationQuaternion", $rt_wrapFunction1(iocs_SimulationStatus_setRocketOrientationQuaternion), "$getRocketRotationVelocity", $rt_wrapFunction0(iocs_SimulationStatus_getRocketRotationVelocity),
 "$setRocketRotationVelocity", $rt_wrapFunction1(iocs_SimulationStatus_setRocketRotationVelocity), "$setEffectiveLaunchRodLength", $rt_wrapFunction1(iocs_SimulationStatus_setEffectiveLaunchRodLength), "$getEffectiveLaunchRodLength", $rt_wrapFunction0(iocs_SimulationStatus_getEffectiveLaunchRodLength), "$getSimulationStartWallTime", $rt_wrapFunction0(iocs_SimulationStatus_getSimulationStartWallTime), "$setMotorIgnited", $rt_wrapFunction1(iocs_SimulationStatus_setMotorIgnited), "$isMotorIgnited", $rt_wrapFunction0(iocs_SimulationStatus_isMotorIgnited),
@@ -61733,8 +62206,8 @@ iocu_Rotation2D, "Rotation2D", 46, jl_Object, [], 1, [0,0,0], () => iocu_Rotatio
 jur_CharClass$15, "CharClass$15", 2, jur_AbstractCharClass, [], 0, [jur_CharClass,0,0], 0, ["$_init_99", $rt_wrapFunction3(jur_CharClass$15__init_), "$contains0", $rt_wrapFunction1(jur_CharClass$15_contains)],
 h_GoldenMain$T2PoisonListener, "GoldenMain$T2PoisonListener", 25, h_GoldenMain$T2MainListener, [], 16, [h_GoldenMain,0,"T2PoisonListener"], 0, ["$postStep", $rt_wrapFunction1(h_GoldenMain$T2PoisonListener_postStep)],
 jur_CharClass$14, "CharClass$14", 2, jur_AbstractCharClass, [], 0, [jur_CharClass,0,0], 0, ["$_init_99", $rt_wrapFunction3(jur_CharClass$14__init_), "$contains0", $rt_wrapFunction1(jur_CharClass$14_contains)],
-jl_StringBuilder, "StringBuilder", 8, jl_AbstractStringBuilder, [jl_Appendable], 1, [0,0,0], 0, ["$_init_8", $rt_wrapFunction1(jl_StringBuilder__init_3), "$_init_0", $rt_wrapFunction0(jl_StringBuilder__init_4), "$_init_", $rt_wrapFunction1(jl_StringBuilder__init_2), "$append", $rt_wrapFunction1(jl_StringBuilder_append), "$append1", $rt_wrapFunction1(jl_StringBuilder_append4), "$append3", $rt_wrapFunction1(jl_StringBuilder_append2), "$append20", $rt_wrapFunction1(jl_StringBuilder_append11), "$append4", $rt_wrapFunction1(jl_StringBuilder_append1),
-"$append0", $rt_wrapFunction1(jl_StringBuilder_append0), "$append26", $rt_wrapFunction3(jl_StringBuilder_append5), "$append14", $rt_wrapFunction1(jl_StringBuilder_append12), "$append27", $rt_wrapFunction3(jl_StringBuilder_append9), "$append28", $rt_wrapFunction1(jl_StringBuilder_append8), "$append18", $rt_wrapFunction1(jl_StringBuilder_append3), "$insert24", $rt_wrapFunction2(jl_StringBuilder_insert5), "$insert23", $rt_wrapFunction2(jl_StringBuilder_insert0), "$insert20", $rt_wrapFunction4(jl_StringBuilder_insert10),
+jl_StringBuilder, "StringBuilder", 8, jl_AbstractStringBuilder, [jl_Appendable], 1, [0,0,0], 0, ["$_init_8", $rt_wrapFunction1(jl_StringBuilder__init_3), "$_init_0", $rt_wrapFunction0(jl_StringBuilder__init_4), "$_init_", $rt_wrapFunction1(jl_StringBuilder__init_2), "$append", $rt_wrapFunction1(jl_StringBuilder_append), "$append1", $rt_wrapFunction1(jl_StringBuilder_append4), "$append3", $rt_wrapFunction1(jl_StringBuilder_append2), "$append20", $rt_wrapFunction1(jl_StringBuilder_append11), "$append4", $rt_wrapFunction1(jl_StringBuilder_append0),
+"$append0", $rt_wrapFunction1(jl_StringBuilder_append1), "$append26", $rt_wrapFunction3(jl_StringBuilder_append5), "$append14", $rt_wrapFunction1(jl_StringBuilder_append12), "$append27", $rt_wrapFunction3(jl_StringBuilder_append9), "$append28", $rt_wrapFunction1(jl_StringBuilder_append8), "$append18", $rt_wrapFunction1(jl_StringBuilder_append3), "$insert24", $rt_wrapFunction2(jl_StringBuilder_insert5), "$insert23", $rt_wrapFunction2(jl_StringBuilder_insert0), "$insert20", $rt_wrapFunction4(jl_StringBuilder_insert10),
 "$insert19", $rt_wrapFunction4(jl_StringBuilder_insert13), "$insert22", $rt_wrapFunction2(jl_StringBuilder_insert14), "$insert21", $rt_wrapFunction2(jl_StringBuilder_insert11), "$insert17", $rt_wrapFunction2(jl_StringBuilder_insert2), "$delete", $rt_wrapFunction2(jl_StringBuilder_delete), "$deleteCharAt", $rt_wrapFunction1(jl_StringBuilder_deleteCharAt), "$insert18", $rt_wrapFunction2(jl_StringBuilder_insert7), "$substring", $rt_wrapFunction2(jl_StringBuilder_substring), "$setLength0", $rt_wrapFunction1(jl_StringBuilder_setLength),
 "$subSequence", $rt_wrapFunction2(jl_StringBuilder_subSequence), "$insert8", $rt_wrapFunction4(jl_StringBuilder_insert6), "$append6", $rt_wrapFunction3(jl_StringBuilder_append7), "$insert7", $rt_wrapFunction4(jl_StringBuilder_insert12), "$append5", $rt_wrapFunction3(jl_StringBuilder_append6), "$isEmpty", $rt_wrapFunction0(jl_StringBuilder_isEmpty), "$charAt", $rt_wrapFunction1(jl_StringBuilder_charAt), "$length", $rt_wrapFunction0(jl_StringBuilder_length), "$toString", $rt_wrapFunction0(jl_StringBuilder_toString),
 "$ensureCapacity", $rt_wrapFunction1(jl_StringBuilder_ensureCapacity), "$insert6", $rt_wrapFunction2(jl_StringBuilder_insert1), "$insert", $rt_wrapFunction2(jl_StringBuilder_insert9), "$insert5", $rt_wrapFunction2(jl_StringBuilder_insert8), "$insert4", $rt_wrapFunction2(jl_StringBuilder_insert3), "$insert2", $rt_wrapFunction2(jl_StringBuilder_insert), "$insert0", $rt_wrapFunction2(jl_StringBuilder_insert4), "$append29", $rt_wrapFunction1(jl_StringBuilder_append10)],
@@ -61750,12 +62223,13 @@ ju_Hashtable$5, "Hashtable$5", 1, ju_AbstractCollection, [], 0, [ju_Hashtable,0,
 jl_IncompatibleClassChangeError, "IncompatibleClassChangeError", 8, jl_LinkageError, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jl_IncompatibleClassChangeError__init_)],
 jur_AbstractCharClass$LazyASCII, "AbstractCharClass$LazyASCII", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyASCII__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyASCII_computeValue)],
 jur_Quantifier, "Quantifier", 2, jur_SpecialToken, [jl_Cloneable], 0, [0,0,0], 0, ["$_init_45", $rt_wrapFunction2(jur_Quantifier__init_), "$min1", $rt_wrapFunction0(jur_Quantifier_min), "$max2", $rt_wrapFunction0(jur_Quantifier_max), "$toString", $rt_wrapFunction0(jur_Quantifier_toString)],
-jur_AbstractCharClass$LazyJavaUpperCase$1, "AbstractCharClass$LazyJavaUpperCase$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaUpperCase,0,0], 0, ["$_init_188", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaUpperCase$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaUpperCase$1_contains)],
+jur_AbstractCharClass$LazyJavaUpperCase$1, "AbstractCharClass$LazyJavaUpperCase$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaUpperCase,0,0], 0, ["$_init_189", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaUpperCase$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaUpperCase$1_contains)],
 iocab_ComponentAssemblyCalc, "ComponentAssemblyCalc", 37, iocab_RocketComponentCalc, [], 1, [0,0,0], 0, ["$_init_10", $rt_wrapFunction1(iocab_ComponentAssemblyCalc__init_), "$calculateNonaxialForces", $rt_wrapFunction4(iocab_ComponentAssemblyCalc_calculateNonaxialForces), "$calculateFrictionCD0", $rt_wrapFunction3(iocab_ComponentAssemblyCalc_calculateFrictionCD), "$calculatePressureCD0", $rt_wrapFunction4(iocab_ComponentAssemblyCalc_calculatePressureCD)],
-iocl_Warning$HighSpeedDeployment, "Warning$HighSpeedDeployment", 51, iocl_Warning, [], 1, [iocl_Warning,0,"HighSpeedDeployment"], 0, ["$_init_168", $rt_wrapFunction2(iocl_Warning$HighSpeedDeployment__init_), "$getSpeed", $rt_wrapFunction0(iocl_Warning$HighSpeedDeployment_getSpeed), "$getMessageDescription", $rt_wrapFunction0(iocl_Warning$HighSpeedDeployment_getMessageDescription), "$replaceBy", $rt_wrapFunction1(iocl_Warning$HighSpeedDeployment_replaceBy), "$clone0", $rt_wrapFunction0(iocl_Warning$HighSpeedDeployment_clone)],
+iocl_Warning$HighSpeedDeployment, "Warning$HighSpeedDeployment", 51, iocl_Warning, [], 1, [iocl_Warning,0,"HighSpeedDeployment"], 0, ["$_init_169", $rt_wrapFunction2(iocl_Warning$HighSpeedDeployment__init_), "$getSpeed", $rt_wrapFunction0(iocl_Warning$HighSpeedDeployment_getSpeed), "$getMessageDescription", $rt_wrapFunction0(iocl_Warning$HighSpeedDeployment_getMessageDescription), "$replaceBy", $rt_wrapFunction1(iocl_Warning$HighSpeedDeployment_replaceBy), "$clone0", $rt_wrapFunction0(iocl_Warning$HighSpeedDeployment_clone)],
 iocs_FlightData, "FlightData", 38, jl_Object, [], 1, [0,0,0], () => iocs_FlightData_$callClinit(), ["$_init_0", $rt_wrapFunction0(iocs_FlightData__init_), "$getWarningSet", $rt_wrapFunction0(iocs_FlightData_getWarningSet), "$addBranch", $rt_wrapFunction1(iocs_FlightData_addBranch), "$getBranchCount", $rt_wrapFunction0(iocs_FlightData_getBranchCount), "$getBranch", $rt_wrapFunction1(iocs_FlightData_getBranch), "$getMaxAltitude", $rt_wrapFunction0(iocs_FlightData_getMaxAltitude), "$getMaxVelocity", $rt_wrapFunction0(iocs_FlightData_getMaxVelocity),
 "$getMaxAcceleration", $rt_wrapFunction0(iocs_FlightData_getMaxAcceleration), "$getMaxMachNumber", $rt_wrapFunction0(iocs_FlightData_getMaxMachNumber), "$getTimeToApogee", $rt_wrapFunction0(iocs_FlightData_getTimeToApogee), "$getFlightTime", $rt_wrapFunction0(iocs_FlightData_getFlightTime), "$getGroundHitVelocity", $rt_wrapFunction0(iocs_FlightData_getGroundHitVelocity), "$getLaunchRodVelocity", $rt_wrapFunction0(iocs_FlightData_getLaunchRodVelocity), "$getDeploymentVelocity", $rt_wrapFunction0(iocs_FlightData_getDeploymentVelocity),
 "$getOptimumDelay", $rt_wrapFunction0(iocs_FlightData_getOptimumDelay), "$calculateInterestingValues", $rt_wrapFunction0(iocs_FlightData_calculateInterestingValues), "$immute", $rt_wrapFunction0(iocs_FlightData_immute)],
+ioca_BarrowmanCalculator$BaseStation, "BarrowmanCalculator$BaseStation", 36, jl_Object, [], 16, [ioca_BarrowmanCalculator,0,"BaseStation"], 0, ["$_init_150", function(var_1, var_2, var_3, var_4, var_5) { ioca_BarrowmanCalculator$BaseStation__init_(this, var_1, var_2, var_3, var_4, var_5); }],
 iocm_CMAnalysisEntry, "CMAnalysisEntry", 47, jl_Object, [], 1, [0,0,0], 0, ["$_init_2", $rt_wrapFunction1(iocm_CMAnalysisEntry__init_0), "$updateEachMass", $rt_wrapFunction1(iocm_CMAnalysisEntry_updateEachMass), "$updateAverageCM", $rt_wrapFunction1(iocm_CMAnalysisEntry_updateAverageCM)],
 otpp_ResourceAccessor, 0, jl_Object, [], 16, 0, 0, 0,
 jur_AbstractCharClass$LazyJavaIdentifierIgnorable$1, "AbstractCharClass$LazyJavaIdentifierIgnorable$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaIdentifierIgnorable,0,0], 0, ["$_init_129", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaIdentifierIgnorable$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaIdentifierIgnorable$1_contains)],
@@ -61764,7 +62238,7 @@ ju_TreeMap$TreeNode, "TreeMap$TreeNode", 1, ju_AbstractMap$SimpleEntry, [], 0, [
 "$down", $rt_wrapFunction1(ju_TreeMap$TreeNode_down)],
 iocs_GroundStepper, "GroundStepper", 38, iocs_AbstractSimulationStepper, [], 1, [0,0,0], () => iocs_GroundStepper_$callClinit(), ["$_init_0", $rt_wrapFunction0(iocs_GroundStepper__init_), "$initialize", $rt_wrapFunction1(iocs_GroundStepper_initialize), "$step", $rt_wrapFunction2(iocs_GroundStepper_step)],
 jur_EOISet, "EOISet", 2, jur_AbstractSet, [], 0, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_EOISet__init_), "$matches1", $rt_wrapFunction3(jur_EOISet_matches), "$hasConsumed", $rt_wrapFunction1(jur_EOISet_hasConsumed), "$getName", $rt_wrapFunction0(jur_EOISet_getName)],
-iocs_MotorClusterState, "MotorClusterState", 38, jl_Object, [], 1, [0,0,0], 0, ["$_init_174", $rt_wrapFunction1(iocs_MotorClusterState__init_), "$getIgnitionTime", $rt_wrapFunction0(iocs_MotorClusterState_getIgnitionTime), "$getIgnitionEvent", $rt_wrapFunction0(iocs_MotorClusterState_getIgnitionEvent), "$ignite", $rt_wrapFunction1(iocs_MotorClusterState_ignite), "$burnOut", $rt_wrapFunction1(iocs_MotorClusterState_burnOut), "$expend", $rt_wrapFunction1(iocs_MotorClusterState_expend), "$getBurnTime", $rt_wrapFunction0(iocs_MotorClusterState_getBurnTime),
+iocs_MotorClusterState, "MotorClusterState", 38, jl_Object, [], 1, [0,0,0], 0, ["$_init_175", $rt_wrapFunction1(iocs_MotorClusterState__init_), "$getIgnitionTime", $rt_wrapFunction0(iocs_MotorClusterState_getIgnitionTime), "$getIgnitionEvent", $rt_wrapFunction0(iocs_MotorClusterState_getIgnitionEvent), "$ignite", $rt_wrapFunction1(iocs_MotorClusterState_ignite), "$burnOut", $rt_wrapFunction1(iocs_MotorClusterState_burnOut), "$expend", $rt_wrapFunction1(iocs_MotorClusterState_expend), "$getBurnTime", $rt_wrapFunction0(iocs_MotorClusterState_getBurnTime),
 "$getEjectionDelay", $rt_wrapFunction0(iocs_MotorClusterState_getEjectionDelay), "$getID0", $rt_wrapFunction0(iocs_MotorClusterState_getID), "$getMount", $rt_wrapFunction0(iocs_MotorClusterState_getMount), "$getMotor", $rt_wrapFunction0(iocs_MotorClusterState_getMotor), "$getMotorTime", $rt_wrapFunction1(iocs_MotorClusterState_getMotorTime), "$getThrust", $rt_wrapFunction1(iocs_MotorClusterState_getThrust), "$isPlugged", $rt_wrapFunction0(iocs_MotorClusterState_isPlugged), "$hasEjectionCharge", $rt_wrapFunction0(iocs_MotorClusterState_hasEjectionCharge),
 "$reset", $rt_wrapFunction0(iocs_MotorClusterState_reset), "$testForIgnition", $rt_wrapFunction2(iocs_MotorClusterState_testForIgnition), "$toDescription", $rt_wrapFunction0(iocs_MotorClusterState_toDescription), "$toString", $rt_wrapFunction0(iocs_MotorClusterState_toString)],
 ju_TreeMap$EntrySet, "TreeMap$EntrySet", 1, ju_AbstractSet, [ju_SequencedSet], 0, [ju_TreeMap,0,0], 0, ["$_init_56", function(var_1, var_2, var_3, var_4, var_5, var_6, var_7, var_8) { ju_TreeMap$EntrySet__init_(this, var_1, var_2, var_3, var_4, var_5, var_6, var_7, var_8); }, "$isEmpty", $rt_wrapFunction0(ju_TreeMap$EntrySet_isEmpty), "$size", $rt_wrapFunction0(ju_TreeMap$EntrySet_size), "$iterator", $rt_wrapFunction0(ju_TreeMap$EntrySet_iterator), "$contains", $rt_wrapFunction1(ju_TreeMap$EntrySet_contains)],
@@ -61772,17 +62246,17 @@ iocrp_AxialMethod$5, "AxialMethod$5", 49, iocrp_AxialMethod, [], 65552, [iocrp_A
 iocrp_AxialMethod$4, "AxialMethod$4", 49, iocrp_AxialMethod, [], 65552, [iocrp_AxialMethod,0,0], 0, ["$getAsPosition", $rt_wrapFunction3(iocrp_AxialMethod$4_getAsPosition), "$getAsOffset", $rt_wrapFunction3(iocrp_AxialMethod$4_getAsOffset)],
 iocrp_AxialMethod$3, "AxialMethod$3", 49, iocrp_AxialMethod, [], 65552, [iocrp_AxialMethod,0,0], 0, ["$getAsPosition", $rt_wrapFunction3(iocrp_AxialMethod$3_getAsPosition), "$getAsOffset", $rt_wrapFunction3(iocrp_AxialMethod$3_getAsOffset)],
 iocrp_AxialMethod$2, "AxialMethod$2", 49, iocrp_AxialMethod, [], 65552, [iocrp_AxialMethod,0,0], 0, ["$getAsPosition", $rt_wrapFunction3(iocrp_AxialMethod$2_getAsPosition), "$getAsOffset", $rt_wrapFunction3(iocrp_AxialMethod$2_getAsOffset)],
-iocu_LongUUID, "LongUUID", 46, jl_Object, [jl_Comparable], 17, [0,0,0], () => iocu_LongUUID_$callClinit(), ["$_init_178", $rt_wrapFunction2(iocu_LongUUID__init_0), "$getMostSignificantBits", $rt_wrapFunction0(iocu_LongUUID_getMostSignificantBits), "$toString", $rt_wrapFunction0(iocu_LongUUID_toString), "$hashCode", $rt_wrapFunction0(iocu_LongUUID_hashCode), "$equals1", $rt_wrapFunction1(iocu_LongUUID_equals), "$compareTo11", $rt_wrapFunction1(iocu_LongUUID_compareTo), "$compareTo2", $rt_wrapFunction1(iocu_LongUUID_compareTo0)],
+iocu_LongUUID, "LongUUID", 46, jl_Object, [jl_Comparable], 17, [0,0,0], () => iocu_LongUUID_$callClinit(), ["$_init_179", $rt_wrapFunction2(iocu_LongUUID__init_0), "$getMostSignificantBits", $rt_wrapFunction0(iocu_LongUUID_getMostSignificantBits), "$toString", $rt_wrapFunction0(iocu_LongUUID_toString), "$hashCode", $rt_wrapFunction0(iocu_LongUUID_hashCode), "$equals1", $rt_wrapFunction1(iocu_LongUUID_equals), "$compareTo11", $rt_wrapFunction1(iocu_LongUUID_compareTo), "$compareTo2", $rt_wrapFunction1(iocu_LongUUID_compareTo0)],
 iocrp_AxialMethod$1, "AxialMethod$1", 49, iocrp_AxialMethod, [], 65552, [iocrp_AxialMethod,0,0], 0, ["$getAsPosition", $rt_wrapFunction3(iocrp_AxialMethod$1_getAsPosition), "$getAsOffset", $rt_wrapFunction3(iocrp_AxialMethod$1_getAsOffset)],
-iocr_FlightConfigurationId, "FlightConfigurationId", 48, jl_Object, [jl_Comparable], 17, [0,0,0], () => iocr_FlightConfigurationId_$callClinit(), ["$_init_0", $rt_wrapFunction0(iocr_FlightConfigurationId__init_2), "$_init_", $rt_wrapFunction1(iocr_FlightConfigurationId__init_0), "$_init_179", $rt_wrapFunction1(iocr_FlightConfigurationId__init_1), "$equals1", $rt_wrapFunction1(iocr_FlightConfigurationId_equals), "$hashCode", $rt_wrapFunction0(iocr_FlightConfigurationId_hashCode), "$hasError", $rt_wrapFunction0(iocr_FlightConfigurationId_hasError),
+iocr_FlightConfigurationId, "FlightConfigurationId", 48, jl_Object, [jl_Comparable], 17, [0,0,0], () => iocr_FlightConfigurationId_$callClinit(), ["$_init_0", $rt_wrapFunction0(iocr_FlightConfigurationId__init_2), "$_init_", $rt_wrapFunction1(iocr_FlightConfigurationId__init_0), "$_init_180", $rt_wrapFunction1(iocr_FlightConfigurationId__init_1), "$equals1", $rt_wrapFunction1(iocr_FlightConfigurationId_equals), "$hashCode", $rt_wrapFunction0(iocr_FlightConfigurationId_hashCode), "$hasError", $rt_wrapFunction0(iocr_FlightConfigurationId_hasError),
 "$isValid", $rt_wrapFunction0(iocr_FlightConfigurationId_isValid), "$toString", $rt_wrapFunction0(iocr_FlightConfigurationId_toString), "$compareTo12", $rt_wrapFunction1(iocr_FlightConfigurationId_compareTo), "$compareTo2", $rt_wrapFunction1(iocr_FlightConfigurationId_compareTo0)],
 ju_LinkedList, "LinkedList", 1, ju_AbstractSequentialList, [ju_Deque, jl_Cloneable], 1, [0,0,0], 0, ["$sort4", $rt_wrapFunction1(ju_List_sort), "$_init_0", $rt_wrapFunction0(ju_LinkedList__init_0), "$size", $rt_wrapFunction0(ju_LinkedList_size), "$clear", $rt_wrapFunction0(ju_LinkedList_clear), "$listIterator0", $rt_wrapFunction0(ju_LinkedList_listIterator), "$listIterator", $rt_wrapFunction1(ju_LinkedList_listIterator0), "$offer", $rt_wrapFunction1(ju_LinkedList_offer), "$remove", $rt_wrapFunction0(ju_LinkedList_remove),
-"$poll", $rt_wrapFunction0(ju_LinkedList_poll), "$peek", $rt_wrapFunction0(ju_LinkedList_peek), "$addFirst", $rt_wrapFunction1(ju_LinkedList_addFirst), "$addLast", $rt_wrapFunction1(ju_LinkedList_addLast), "$removeFirst", $rt_wrapFunction0(ju_LinkedList_removeFirst), "$push", $rt_wrapFunction1(ju_LinkedList_push), "$pop", $rt_wrapFunction0(ju_LinkedList_pop)],
-otcic_JSStderrPrintStream, "JSStderrPrintStream", 15, otcic_JsConsolePrintStream, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(otcic_JSStderrPrintStream__init_), "$print", $rt_wrapFunction1(otcic_JSStderrPrintStream_print)],
-a_ComponentFactory, 0, jl_Object, [], 16, 0, 0, 0]);
-$rt_metadata([oti_AsyncCallback, 0, jl_Object, [], 1537, 0, 0, 0,
+"$poll", $rt_wrapFunction0(ju_LinkedList_poll), "$peek", $rt_wrapFunction0(ju_LinkedList_peek), "$addFirst", $rt_wrapFunction1(ju_LinkedList_addFirst), "$addLast", $rt_wrapFunction1(ju_LinkedList_addLast), "$removeFirst", $rt_wrapFunction0(ju_LinkedList_removeFirst), "$push", $rt_wrapFunction1(ju_LinkedList_push), "$pop", $rt_wrapFunction0(ju_LinkedList_pop)]]);
+$rt_metadata([otcic_JSStderrPrintStream, "JSStderrPrintStream", 15, otcic_JsConsolePrintStream, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(otcic_JSStderrPrintStream__init_), "$print", $rt_wrapFunction1(otcic_JSStderrPrintStream_print)],
+a_ComponentFactory, 0, jl_Object, [], 16, 0, 0, 0,
+oti_AsyncCallback, 0, jl_Object, [], 1537, 0, 0, 0,
 a_ActiveLengthListener, "ActiveLengthListener", 26, iocsl_AbstractSimulationListener, [], 16, [0,0,0], () => a_ActiveLengthListener_$callClinit(), ["$_init_0", $rt_wrapFunction0(a_ActiveLengthListener__init_), "$isSystemListener", $rt_wrapFunction0(a_ActiveLengthListener_isSystemListener), "$preStep", $rt_wrapFunction1(a_ActiveLengthListener_preStep), "$postStep", $rt_wrapFunction1(a_ActiveLengthListener_postStep), "$postFlightConditions", $rt_wrapFunction2(a_ActiveLengthListener_postFlightConditions)],
-ju_IllegalFormatConversionException, "IllegalFormatConversionException", 1, ju_IllegalFormatException, [], 1, [0,0,0], 0, ["$_init_193", $rt_wrapFunction2(ju_IllegalFormatConversionException__init_0)],
+ju_IllegalFormatConversionException, "IllegalFormatConversionException", 1, ju_IllegalFormatException, [], 1, [0,0,0], 0, ["$_init_194", $rt_wrapFunction2(ju_IllegalFormatConversionException__init_0)],
 jt_DecimalFormat$PercentField, "DecimalFormat$PercentField", 7, jl_Object, [jt_DecimalFormat$FormatField], 0, [jt_DecimalFormat,0,0], 0, ["$_init_0", $rt_wrapFunction0(jt_DecimalFormat$PercentField__init_), "$render", $rt_wrapFunction2(jt_DecimalFormat$PercentField_render), "$equals1", $rt_wrapFunction1(jt_DecimalFormat$PercentField_equals), "$hashCode", $rt_wrapFunction0(jt_DecimalFormat$PercentField_hashCode)],
 iocu_MonitorableSet$MonitorableIterator, "MonitorableSet$MonitorableIterator", 46, jl_Object, [ju_Iterator], 0, [iocu_MonitorableSet,0,"MonitorableIterator"], 0, ["$_init_103", $rt_wrapFunction2(iocu_MonitorableSet$MonitorableIterator__init_), "$hasNext", $rt_wrapFunction0(iocu_MonitorableSet$MonitorableIterator_hasNext), "$next", $rt_wrapFunction0(iocu_MonitorableSet$MonitorableIterator_next), "$remove0", $rt_wrapFunction0(iocu_MonitorableSet$MonitorableIterator_remove)],
 jl_System, 0, jl_Object, [], 17, 0, 0, 0,
@@ -61801,7 +62275,7 @@ h_GoldenMain$SweepProbe, "GoldenMain$SweepProbe", 25, iocab_FinSetCalc, [], 16, 
 iocr_ComponentChangeEvent$TYPE, "ComponentChangeEvent$TYPE", 48, jl_Enum, [], 65553, [iocr_ComponentChangeEvent,0,"TYPE"], () => iocr_ComponentChangeEvent$TYPE_$callClinit(), ["$matches0", $rt_wrapFunction1(iocr_ComponentChangeEvent$TYPE_matches)],
 ju_LinkedList$Entry, "LinkedList$Entry", 1, jl_Object, [], 0, [ju_LinkedList,0,0], 0, ["$_init_0", $rt_wrapFunction0(ju_LinkedList$Entry__init_0)],
 jur_Matcher, "Matcher", 2, jl_Object, [jur_MatchResult], 17, [0,0,0], 0, ["$appendReplacement", $rt_wrapFunction2(jur_Matcher_appendReplacement), "$reset1", $rt_wrapFunction0(jur_Matcher_reset), "$appendTail", $rt_wrapFunction1(jur_Matcher_appendTail), "$replaceAll", $rt_wrapFunction1(jur_Matcher_replaceAll), "$group", $rt_wrapFunction1(jur_Matcher_group), "$find1", $rt_wrapFunction1(jur_Matcher_find0), "$find0", $rt_wrapFunction0(jur_Matcher_find), "$start", $rt_wrapFunction1(jur_Matcher_start0), "$end", $rt_wrapFunction1(jur_Matcher_end0),
-"$matches3", $rt_wrapFunction0(jur_Matcher_matches), "$start0", $rt_wrapFunction0(jur_Matcher_start), "$end0", $rt_wrapFunction0(jur_Matcher_end), "$hasTransparentBounds", $rt_wrapFunction0(jur_Matcher_hasTransparentBounds), "$_init_152", $rt_wrapFunction2(jur_Matcher__init_), "$toString", $rt_wrapFunction0(jur_Matcher_toString)],
+"$matches3", $rt_wrapFunction0(jur_Matcher_matches), "$start0", $rt_wrapFunction0(jur_Matcher_start), "$end0", $rt_wrapFunction0(jur_Matcher_end), "$hasTransparentBounds", $rt_wrapFunction0(jur_Matcher_hasTransparentBounds), "$_init_153", $rt_wrapFunction2(jur_Matcher__init_), "$toString", $rt_wrapFunction0(jur_Matcher_toString)],
 jur_DotAllSet, "DotAllSet", 2, jur_JointSet, [], 0, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_DotAllSet__init_), "$matches1", $rt_wrapFunction3(jur_DotAllSet_matches), "$getName", $rt_wrapFunction0(jur_DotAllSet_getName), "$setNext", $rt_wrapFunction1(jur_DotAllSet_setNext), "$getType1", $rt_wrapFunction0(jur_DotAllSet_getType), "$hasConsumed", $rt_wrapFunction1(jur_DotAllSet_hasConsumed)],
 jt_FieldPosition, "FieldPosition", 7, jl_Object, [], 1, [0,0,0], 0, ["$_init_8", $rt_wrapFunction1(jt_FieldPosition__init_0), "$equals1", $rt_wrapFunction1(jt_FieldPosition_equals), "$hashCode", $rt_wrapFunction0(jt_FieldPosition_hashCode), "$toString", $rt_wrapFunction0(jt_FieldPosition_toString)],
 iocr_FlightConfiguration, "FlightConfiguration", 48, jl_Object, [iocr_FlightConfigurableParameter, iocu_Monitorable], 1, [0,0,0], () => iocr_FlightConfiguration_$callClinit(), ["$_init_106", $rt_wrapFunction1(iocr_FlightConfiguration__init_1), "$_init_105", $rt_wrapFunction2(iocr_FlightConfiguration__init_), "$getRocket", $rt_wrapFunction0(iocr_FlightConfiguration_getRocket), "$setAllStages", $rt_wrapFunction0(iocr_FlightConfiguration_setAllStages), "$copyStages", $rt_wrapFunction1(iocr_FlightConfiguration_copyStages),
@@ -61813,7 +62287,7 @@ $rt_wrapFunction0(iocr_FlightConfiguration_getReferenceArea), "$invalidateStageB
 "$getCachedStructureMass", $rt_wrapFunction0(iocr_FlightConfiguration_getCachedStructureMass), "$setCachedStructureMass", $rt_wrapFunction1(iocr_FlightConfiguration_setCachedStructureMass), "$getModID", $rt_wrapFunction0(iocr_FlightConfiguration_getModID), "$setName", $rt_wrapFunction1(iocr_FlightConfiguration_setName), "$equals1", $rt_wrapFunction1(iocr_FlightConfiguration_equals), "$hashCode", $rt_wrapFunction0(iocr_FlightConfiguration_hashCode), "$clone0", $rt_wrapFunction0(iocr_FlightConfiguration_clone1)],
 jur_AbstractCharClass$LazyJavaUpperCase, "AbstractCharClass$LazyJavaUpperCase", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaUpperCase__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaUpperCase_computeValue)],
 ju_DuplicateFormatFlagsException, "DuplicateFormatFlagsException", 1, ju_IllegalFormatException, [], 1, [0,0,0], 0, ["$_init_", $rt_wrapFunction1(ju_DuplicateFormatFlagsException__init_)],
-jur_HangulDecomposedCharSet, "HangulDecomposedCharSet", 2, jur_JointSet, [], 0, [0,0,0], 0, ["$_init_154", $rt_wrapFunction2(jur_HangulDecomposedCharSet__init_), "$setNext", $rt_wrapFunction1(jur_HangulDecomposedCharSet_setNext), "$getName", $rt_wrapFunction0(jur_HangulDecomposedCharSet_getName), "$matches1", $rt_wrapFunction3(jur_HangulDecomposedCharSet_matches), "$first", $rt_wrapFunction1(jur_HangulDecomposedCharSet_first), "$hasConsumed", $rt_wrapFunction1(jur_HangulDecomposedCharSet_hasConsumed)],
+jur_HangulDecomposedCharSet, "HangulDecomposedCharSet", 2, jur_JointSet, [], 0, [0,0,0], 0, ["$_init_155", $rt_wrapFunction2(jur_HangulDecomposedCharSet__init_), "$setNext", $rt_wrapFunction1(jur_HangulDecomposedCharSet_setNext), "$getName", $rt_wrapFunction0(jur_HangulDecomposedCharSet_getName), "$matches1", $rt_wrapFunction3(jur_HangulDecomposedCharSet_matches), "$first", $rt_wrapFunction1(jur_HangulDecomposedCharSet_first), "$hasConsumed", $rt_wrapFunction1(jur_HangulDecomposedCharSet_hasConsumed)],
 otes_TeaVMLoggerFactorySubstitution, 0, jl_Object, [], 17, 0, () => otes_TeaVMLoggerFactorySubstitution_$callClinit(), 0,
 ju_MissingFormatWidthException, "MissingFormatWidthException", 1, ju_IllegalFormatException, [], 1, [0,0,0], 0, ["$_init_", $rt_wrapFunction1(ju_MissingFormatWidthException__init_0)],
 ju_ArrayDeque$1, "ArrayDeque$1", 1, jl_Object, [ju_Iterator], 0, [ju_ArrayDeque,0,0], 0, ["$_init_87", $rt_wrapFunction1(ju_ArrayDeque$1__init_), "$hasNext", $rt_wrapFunction0(ju_ArrayDeque$1_hasNext), "$next", $rt_wrapFunction0(ju_ArrayDeque$1_next), "$remove0", $rt_wrapFunction0(ju_ArrayDeque$1_remove)],
@@ -61842,22 +62316,22 @@ ioca_BarrowmanCalculator$HybridCalculator, "BarrowmanCalculator$HybridCalculator
 "$setExperimentalSweepWave", $rt_wrapFunction1(ioca_BarrowmanCalculator$HybridCalculator_setExperimentalSweepWave), "$setExperimentalKbfSectionSweep", $rt_wrapFunction1(ioca_BarrowmanCalculator$HybridCalculator_setExperimentalKbfSectionSweep), "$getCP0", $rt_wrapFunction3(ioca_BarrowmanCalculator$HybridCalculator_getCP), "$getForceAnalysis", $rt_wrapFunction3(ioca_BarrowmanCalculator$HybridCalculator_getForceAnalysis), "$getAerodynamicForces", $rt_wrapFunction3(ioca_BarrowmanCalculator$HybridCalculator_getAerodynamicForces)],
 jur_ReluctantAltQuantifierSet, "ReluctantAltQuantifierSet", 2, jur_AltQuantifierSet, [], 0, [0,0,0], 0, ["$_init_72", $rt_wrapFunction3(jur_ReluctantAltQuantifierSet__init_), "$matches1", $rt_wrapFunction3(jur_ReluctantAltQuantifierSet_matches)],
 jur_AbstractCharClass$LazyJavaWhitespace, "AbstractCharClass$LazyJavaWhitespace", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaWhitespace__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaWhitespace_computeValue)],
-jur_Matcher$1, "Matcher$1", 2, jl_Object, [], 0, [jur_Matcher,0,0], 0, ["$_init_185", $rt_wrapFunction2(jur_Matcher$1__init_), "$toString", $rt_wrapFunction0(jur_Matcher$1_toString)],
+jur_Matcher$1, "Matcher$1", 2, jl_Object, [], 0, [jur_Matcher,0,0], 0, ["$_init_186", $rt_wrapFunction2(jur_Matcher$1__init_), "$toString", $rt_wrapFunction0(jur_Matcher$1_toString)],
 jl_UnsupportedOperationException, "UnsupportedOperationException", 8, jl_RuntimeException, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jl_UnsupportedOperationException__init_2), "$_init_", $rt_wrapFunction1(jl_UnsupportedOperationException__init_0)],
 iocu_StringUtils, 0, jl_Object, [], 1, 0, 0, 0,
 jl_NumberFormatException, "NumberFormatException", 8, jl_IllegalArgumentException, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jl_NumberFormatException__init_2), "$_init_", $rt_wrapFunction1(jl_NumberFormatException__init_)],
 jur_AbstractCharClass$LazyJavaMirrored, "AbstractCharClass$LazyJavaMirrored", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaMirrored__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaMirrored_computeValue)],
-iocs_SimulationStatus$LaunchGuide, "SimulationStatus$LaunchGuide", 38, jl_Object, [], 17, [iocs_SimulationStatus,0,"LaunchGuide"], 0, ["$_init_49", $rt_wrapFunction2(iocs_SimulationStatus$LaunchGuide__init_1), "$_init_172", $rt_wrapFunction3(iocs_SimulationStatus$LaunchGuide__init_0)],
+iocs_SimulationStatus$LaunchGuide, "SimulationStatus$LaunchGuide", 38, jl_Object, [], 17, [iocs_SimulationStatus,0,"LaunchGuide"], 0, ["$_init_49", $rt_wrapFunction2(iocs_SimulationStatus$LaunchGuide__init_1), "$_init_173", $rt_wrapFunction3(iocs_SimulationStatus$LaunchGuide__init_0)],
 jur_AbstractCharClass$LazyJavaISOControl, "AbstractCharClass$LazyJavaISOControl", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaISOControl__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaISOControl_computeValue)],
 iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_0, "FinSetCalc$countOverlappingFinsSweep$lambda$_38_0", 37, jl_Object, [ju_Comparator], 1, [0,0,0], 0, ["$_init_140", $rt_wrapFunction1(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_0__init_), "$compare2", $rt_wrapFunction2(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_0_compare0), "$compare5", $rt_wrapFunction2(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_0_compare)],
 iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_1, "FinSetCalc$countOverlappingFinsSweep$lambda$_38_1", 37, jl_Object, [ju_Comparator], 1, [0,0,0], 0, ["$_init_140", $rt_wrapFunction1(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_1__init_), "$compare2", $rt_wrapFunction2(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_1_compare0), "$compare5", $rt_wrapFunction2(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_1_compare)],
-jur_HighSurrogateCharSet, "HighSurrogateCharSet", 2, jur_JointSet, [], 0, [0,0,0], 0, ["$_init_155", $rt_wrapFunction1(jur_HighSurrogateCharSet__init_), "$setNext", $rt_wrapFunction1(jur_HighSurrogateCharSet_setNext), "$matches1", $rt_wrapFunction3(jur_HighSurrogateCharSet_matches), "$find", $rt_wrapFunction3(jur_HighSurrogateCharSet_find), "$findBack", $rt_wrapFunction4(jur_HighSurrogateCharSet_findBack), "$getName", $rt_wrapFunction0(jur_HighSurrogateCharSet_getName), "$first", $rt_wrapFunction1(jur_HighSurrogateCharSet_first),
-"$hasConsumed", $rt_wrapFunction1(jur_HighSurrogateCharSet_hasConsumed)],
-ju_Formatter$FormatWriter, "Formatter$FormatWriter", 1, jl_Object, [], 0, [ju_Formatter,0,0], 0, ["$_init_89", function(var_1, var_2, var_3, var_4, var_5) { ju_Formatter$FormatWriter__init_(this, var_1, var_2, var_3, var_4, var_5); }, "$write", $rt_wrapFunction0(ju_Formatter$FormatWriter_write)],
-iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_2, "FinSetCalc$countOverlappingFinsSweep$lambda$_38_2", 37, jl_Object, [ju_Comparator], 1, [0,0,0], 0, ["$_init_140", $rt_wrapFunction1(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_2__init_), "$compare2", $rt_wrapFunction2(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_2_compare0), "$compare5", $rt_wrapFunction2(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_2_compare)]]);
-$rt_metadata([os_LoggerFactory, 0, jl_Object, [], 17, 0, () => os_LoggerFactory_$callClinit(), 0,
-otpp_AsyncCallbackWrapper, "AsyncCallbackWrapper", 24, jl_Object, [oti_AsyncCallback], 0, [0,0,0], 0, ["$_init_195", $rt_wrapFunction1(otpp_AsyncCallbackWrapper__init_), "$complete", $rt_wrapFunction1(otpp_AsyncCallbackWrapper_complete), "$error3", $rt_wrapFunction1(otpp_AsyncCallbackWrapper_error)],
-ju_Hashtable$HashEnumIterator, "Hashtable$HashEnumIterator", 1, ju_Hashtable$HashIterator, [ju_Enumeration], 0, [ju_Hashtable,0,0], 0, ["$_init_176", $rt_wrapFunction2(ju_Hashtable$HashEnumIterator__init_), "$hasMoreElements", $rt_wrapFunction0(ju_Hashtable$HashEnumIterator_hasMoreElements), "$hasNext", $rt_wrapFunction0(ju_Hashtable$HashEnumIterator_hasNext), "$next", $rt_wrapFunction0(ju_Hashtable$HashEnumIterator_next), "$nextElement", $rt_wrapFunction0(ju_Hashtable$HashEnumIterator_nextElement), "$remove0",
+jur_HighSurrogateCharSet, "HighSurrogateCharSet", 2, jur_JointSet, [], 0, [0,0,0], 0, ["$_init_156", $rt_wrapFunction1(jur_HighSurrogateCharSet__init_), "$setNext", $rt_wrapFunction1(jur_HighSurrogateCharSet_setNext), "$matches1", $rt_wrapFunction3(jur_HighSurrogateCharSet_matches), "$find", $rt_wrapFunction3(jur_HighSurrogateCharSet_find), "$findBack", $rt_wrapFunction4(jur_HighSurrogateCharSet_findBack), "$getName", $rt_wrapFunction0(jur_HighSurrogateCharSet_getName), "$first", $rt_wrapFunction1(jur_HighSurrogateCharSet_first),
+"$hasConsumed", $rt_wrapFunction1(jur_HighSurrogateCharSet_hasConsumed)]]);
+$rt_metadata([ju_Formatter$FormatWriter, "Formatter$FormatWriter", 1, jl_Object, [], 0, [ju_Formatter,0,0], 0, ["$_init_89", function(var_1, var_2, var_3, var_4, var_5) { ju_Formatter$FormatWriter__init_(this, var_1, var_2, var_3, var_4, var_5); }, "$write", $rt_wrapFunction0(ju_Formatter$FormatWriter_write)],
+iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_2, "FinSetCalc$countOverlappingFinsSweep$lambda$_38_2", 37, jl_Object, [ju_Comparator], 1, [0,0,0], 0, ["$_init_140", $rt_wrapFunction1(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_2__init_), "$compare2", $rt_wrapFunction2(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_2_compare0), "$compare5", $rt_wrapFunction2(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_2_compare)],
+os_LoggerFactory, 0, jl_Object, [], 17, 0, () => os_LoggerFactory_$callClinit(), 0,
+otpp_AsyncCallbackWrapper, "AsyncCallbackWrapper", 24, jl_Object, [oti_AsyncCallback], 0, [0,0,0], 0, ["$_init_196", $rt_wrapFunction1(otpp_AsyncCallbackWrapper__init_), "$complete", $rt_wrapFunction1(otpp_AsyncCallbackWrapper_complete), "$error3", $rt_wrapFunction1(otpp_AsyncCallbackWrapper_error)],
+ju_Hashtable$HashEnumIterator, "Hashtable$HashEnumIterator", 1, ju_Hashtable$HashIterator, [ju_Enumeration], 0, [ju_Hashtable,0,0], 0, ["$_init_177", $rt_wrapFunction2(ju_Hashtable$HashEnumIterator__init_), "$hasMoreElements", $rt_wrapFunction0(ju_Hashtable$HashEnumIterator_hasMoreElements), "$hasNext", $rt_wrapFunction0(ju_Hashtable$HashEnumIterator_hasNext), "$next", $rt_wrapFunction0(ju_Hashtable$HashEnumIterator_next), "$nextElement", $rt_wrapFunction0(ju_Hashtable$HashEnumIterator_nextElement), "$remove0",
 $rt_wrapFunction0(ju_Hashtable$HashEnumIterator_remove)],
 jm_RoundingMode, "RoundingMode", 6, jl_Enum, [], 65553, [0,0,0], () => jm_RoundingMode_$callClinit(), 0,
 iocd_Databases, 0, jl_Object, [], 17, 0, 0, 0,
@@ -61869,7 +62343,7 @@ iocm_MotorConfiguration, "MotorConfiguration", 34, jl_Object, [iocr_FlightConfig
 "$getIgnitionEvent", $rt_wrapFunction0(iocm_MotorConfiguration_getIgnitionEvent), "$setIgnitionEvent", $rt_wrapFunction1(iocm_MotorConfiguration_setIgnitionEvent), "$getUnitLongitudinalInertia", $rt_wrapFunction0(iocm_MotorConfiguration_getUnitLongitudinalInertia), "$getUnitRotationalInertia", $rt_wrapFunction0(iocm_MotorConfiguration_getUnitRotationalInertia), "$isEmpty", $rt_wrapFunction0(iocm_MotorConfiguration_isEmpty), "$equals1", $rt_wrapFunction1(iocm_MotorConfiguration_equals), "$hashCode", $rt_wrapFunction0(iocm_MotorConfiguration_hashCode),
 "$clone16", $rt_wrapFunction0(iocm_MotorConfiguration_clone0), "$copyFrom0", $rt_wrapFunction1(iocm_MotorConfiguration_copyFrom), "$update", $rt_wrapFunction0(iocm_MotorConfiguration_update), "$clone0", $rt_wrapFunction0(iocm_MotorConfiguration_clone)],
 ju_Random$nextGaussian$lambda$_8_0, "Random$nextGaussian$lambda$_8_0", 1, jl_Object, [juf_DoubleSupplier], 1, [0,0,0], 0, ["$_init_108", $rt_wrapFunction1(ju_Random$nextGaussian$lambda$_8_0__init_), "$getAsDouble", $rt_wrapFunction0(ju_Random$nextGaussian$lambda$_8_0_getAsDouble)],
-iocs_FlightEvent, "FlightEvent", 38, jl_Object, [jl_Comparable], 1, [0,0,0], () => iocs_FlightEvent_$callClinit(), ["$_init_58", $rt_wrapFunction2(iocs_FlightEvent__init_), "$_init_165", $rt_wrapFunction3(iocs_FlightEvent__init_1), "$_init_166", $rt_wrapFunction4(iocs_FlightEvent__init_0), "$_init_197", function(var_1, var_2, var_3, var_4, var_5) { iocs_FlightEvent__init_2(this, var_1, var_2, var_3, var_4, var_5); }, "$getType0", $rt_wrapFunction0(iocs_FlightEvent_getType), "$getTime", $rt_wrapFunction0(iocs_FlightEvent_getTime),
+iocs_FlightEvent, "FlightEvent", 38, jl_Object, [jl_Comparable], 1, [0,0,0], () => iocs_FlightEvent_$callClinit(), ["$_init_58", $rt_wrapFunction2(iocs_FlightEvent__init_), "$_init_166", $rt_wrapFunction3(iocs_FlightEvent__init_1), "$_init_167", $rt_wrapFunction4(iocs_FlightEvent__init_0), "$_init_198", function(var_1, var_2, var_3, var_4, var_5) { iocs_FlightEvent__init_2(this, var_1, var_2, var_3, var_4, var_5); }, "$getType0", $rt_wrapFunction0(iocs_FlightEvent_getType), "$getTime", $rt_wrapFunction0(iocs_FlightEvent_getTime),
 "$getSource", $rt_wrapFunction0(iocs_FlightEvent_getSource), "$getData", $rt_wrapFunction0(iocs_FlightEvent_getData), "$compareTo14", $rt_wrapFunction1(iocs_FlightEvent_compareTo), "$toString", $rt_wrapFunction0(iocs_FlightEvent_toString), "$validate", $rt_wrapFunction0(iocs_FlightEvent_validate), "$compareTo2", $rt_wrapFunction1(iocs_FlightEvent_compareTo0)],
 iocs_FlightDataTypeGroup, "FlightDataTypeGroup", 38, jl_Object, [jl_Comparable, iocu_Group], 1, [0,0,0], () => iocs_FlightDataTypeGroup_$callClinit(), ["$getName", $rt_wrapFunction0(iocs_FlightDataTypeGroup_getName), "$toString", $rt_wrapFunction0(iocs_FlightDataTypeGroup_toString), "$equals1", $rt_wrapFunction1(iocs_FlightDataTypeGroup_equals), "$compareTo9", $rt_wrapFunction1(iocs_FlightDataTypeGroup_compareTo0), "$compareTo2", $rt_wrapFunction1(iocs_FlightDataTypeGroup_compareTo)],
 jur_UMultiLineEOLSet, "UMultiLineEOLSet", 2, jur_AbstractSet, [], 0, [0,0,0], 0, ["$_init_8", $rt_wrapFunction1(jur_UMultiLineEOLSet__init_), "$matches1", $rt_wrapFunction3(jur_UMultiLineEOLSet_matches), "$hasConsumed", $rt_wrapFunction1(jur_UMultiLineEOLSet_hasConsumed), "$getName", $rt_wrapFunction0(jur_UMultiLineEOLSet_getName)],
@@ -61926,18 +62400,20 @@ $rt_stringPool(["Can\'t enter monitor from another thread synchronously", "(this
 " expected ", "^", "setShapeType called with null argument", "Transition.Transition", "NoseCone.NoseCone", "PreviousMatch", "NonCapFSet", "  attempted to initialize an InertiaMatrix with a negative inertia value.", " // ", "CoM: %.8fg @[%.8f,%.8f,%.8f]", "MOI: [ %.8f, %.8f, %.8f]", "UCI ", "%.", ".", "UCI range:", "PodSet.PodSet", "found a pod positioned via: AFTER, but is not on the centerline?!: ", "  is ", "Hybrid band requires finite 0 <= low < high", "Could not find a CalculationObject for aerodynamic Component!: ",
 "No forces for ", "Suitable constructor for component ", " not found", "MaterialGroup.Metals", "Metals", "MaterialGroup.Woods", "Woods", "MaterialGroup.Plastics", "Plastics", "MaterialGroup.Fabrics", "Fabrics", "MaterialGroup.PaperProducts", "PaperProducts", "MaterialGroup.Foams", "Foams", "MaterialGroup.Composites", "Composites", "MaterialGroup.Fibers", "Fibers", "MaterialGroup.ThreadsLines", "ThreadsLines", "MaterialGroup.Other", "Other", "MaterialGroup.Custom", "Custom", "Ripstop nylon", "Cardboard", "Unknown material type: ",
 "Elastic cord (round 2 mm, 1/16 in)", "STRUCTURE", "MOTOR", "FlightEvent.Type.LAUNCH", "FlightEvent.Type.IGNITION", "LIFTOFF", "FlightEvent.Type.LIFTOFF", "LAUNCHROD", "FlightEvent.Type.LAUNCHROD", "FlightEvent.Type.BURNOUT", "FlightEvent.Type.EJECTION_CHARGE", "STAGE_SEPARATION", "FlightEvent.Type.STAGE_SEPARATION", "FlightEvent.Type.APOGEE", "RECOVERY_DEVICE_DEPLOYMENT", "FlightEvent.Type.RECOVERY_DEVICE_DEPLOYMENT", "GROUND_HIT", "FlightEvent.Type.GROUND_HIT", "SIMULATION_END", "FlightEvent.Type.SIMULATION_END",
-"FlightEvent.Type.ALTITUDE", "TUMBLE", "FlightEvent.Type.TUMBLE", "SIM_WARN", "FlightEvent.Type.SIM_WARN", "SIM_ABORT", "FlightEvent.Type.SIM_ABORT", "EXCEPTION", "FlightEvent.Type.EXCEPTION", "RocketComponent.Position.Method.Angle.RELATIVE", "FIXED", "RocketComponent.Position.Method.Angle.FIXED", "MIRROR_XY", "RocketComponent.Position.Method.Angle.MIRROR_XY", "ar ", ", cnaconst ", "body radius ", ", ref area ", "<SOL>", "Expected a rocket handle: ", "{\"structureScanSteps\":", ",\"geometryChecks\":", ",\"siblingScanSteps\":",
-",\"messageScanSteps\":", ",\"stageScanSteps\":", "name", "components", "stage", "type", "Staged rocket has no stages", "id", "Top level mixes stage and component nodes â€” with stages, EVERY top-level node must be a stage", "children", "nozzleExitDiameter", "separationEvent", "separationDelay", "separationAltitude", "_", "upperignition", "ejection", "ignition", "apogee", "launch", "never", "burnout", "altitudeascending", "altitudedescending", "Unknown separation event: ", "Component id \'", "\' is not a motor mount",
-"custom", "api-", "No motor loaded on mount \'", "\' â€” call setMotorById first", "automatic", "ejectioncharge", "Unknown ignition event: ", "[", "{\"cp\":", ",\"worstCP\":", ",\"cpByTheta\":[", "],\"stallMargin\":", "{", "length", "lengthAerodynamic", "mass", "massEmpty", "cgEmpty", "rotationalInertia", "longitudinalInertia", "rotationalInertiaEmpty", "longitudinalInertiaEmpty", "cg", "cp", "cna", "stabilityCalibers", "cpWorst", "cnaWorst", "stabilityCalibersWorst", "refDiameter", "warnings", "\"warningTexts\":[",
-"Unknown component id: \'", "sectionMass", "cgX", "positionX", "machMin", "machMax", "machStep", "aoaDeg", "machAlt", "{\"machs\":", ",\"hasNozzle\":", ",\"cp\":", ",\"cna\":", ",\"powerOff\":", ",\"powerOn\":", ",\"components\":[", "{\"name\":\"", "\",\"cd\":", "]}", "{\"total\":", ",\"friction\":", ",\"pressure\":", ",\"base\":", "{\"rodLength\":", ",\"rodAngle\":", ",\"windAverage\":", ",\"windStdDeviation\":", ",\"launchAltitude\":", ",\"timeStep\":", "launchAltitude", "temperature", "pressure", "timeStep",
-"series", "summary", "full", "Unknown series mode: ", "rodLength", "rodAngle", "rodDirection", "launchLatitude", "launchLongitude", "randomSeed", "maxTime", "delayProbe", "guideAllowance", "{\"effectiveLaunchRodLength\":", ",\"launchGuideReason\":\"", "\",\"launchGuideIgnoredButtons\":", "{\"error\":\"", "\"}", "geodeticMethod", "spherical", "flat", "wgs84", "geodeticMethod must be \"flat\", \"spherical\" or \"wgs84\", not ", "windLevels", "windLevels: every level must be an object {altitude, speed, direction, standardDeviation}",
+"FlightEvent.Type.ALTITUDE", "TUMBLE", "FlightEvent.Type.TUMBLE", "SIM_WARN", "FlightEvent.Type.SIM_WARN", "SIM_ABORT", "FlightEvent.Type.SIM_ABORT", "EXCEPTION", "FlightEvent.Type.EXCEPTION", "RocketComponent.Position.Method.Angle.RELATIVE", "FIXED", "RocketComponent.Position.Method.Angle.FIXED", "MIRROR_XY", "RocketComponent.Position.Method.Angle.MIRROR_XY", "ar ", ", cnaconst ", "body radius ", ", ref area ", "<SOL>", "Expected a rocket handle: ", "{\"structureScanSteps\":", ",\"geometryChecks\":", ",\"inlinePodBaseCovers\":",
+",\"siblingScanSteps\":", ",\"messageScanSteps\":", ",\"stageScanSteps\":", "name", "components", "stage", "type", "Staged rocket has no stages", "id", "Top level mixes stage and component nodes â€” with stages, EVERY top-level node must be a stage", "children", "nozzleExitDiameter", "separationEvent", "separationDelay", "separationAltitude", "_", "upperignition", "ejection", "ignition", "apogee", "launch", "never", "burnout", "altitudeascending", "altitudedescending", "Unknown separation event: ", "Component id \'",
+"\' is not a motor mount", "custom", "api-", "No motor loaded on mount \'", "\' â€” call setMotorById first", "automatic", "ejectioncharge", "Unknown ignition event: ", "[", "{\"cp\":", ",\"worstCP\":", ",\"cpByTheta\":[", "],\"stallMargin\":", "{", "length", "lengthAerodynamic", "mass", "massEmpty", "cgEmpty", "rotationalInertia", "longitudinalInertia", "rotationalInertiaEmpty", "longitudinalInertiaEmpty", "cg", "cp", "cna", "stabilityCalibers", "cpWorst", "cnaWorst", "stabilityCalibersWorst", "refDiameter",
+"warnings", "\"warningTexts\":[", "Unknown component id: \'", "sectionMass", "cgX", "positionX", "machMin", "machMax", "machStep", "aoaDeg", "machAlt", "{\"machs\":", ",\"hasNozzle\":", ",\"cp\":", ",\"cna\":", ",\"powerOff\":", ",\"powerOn\":", ",\"components\":[", "{\"name\":\"", "\",\"cd\":", "]}", "{\"total\":", ",\"friction\":", ",\"pressure\":", ",\"base\":", "{\"rodLength\":", ",\"rodAngle\":", ",\"windAverage\":", ",\"windStdDeviation\":", ",\"launchAltitude\":", ",\"timeStep\":", "launchAltitude", "temperature",
+"pressure", "timeStep", "series", "summary", "full", "Unknown series mode: ", "rodLength", "rodAngle", "rodDirection", "launchLatitude", "launchLongitude", "randomSeed", "maxTime", "delayProbe", "guideAllowance", "{\"effectiveLaunchRodLength\":", ",\"launchGuideReason\":\"", "\",\"launchGuideIgnoredButtons\":", "{\"error\":\"", "\"}", "geodeticMethod", "spherical", "flat", "wgs84", "geodeticMethod must be \"flat\", \"spherical\" or \"wgs84\", not ", "windLevels", "windLevels: every level must be an object {altitude, speed, direction, standardDeviation}",
 "windAltitudeReference", "MSL", "AGL", "windAltitudeReference must be \"MSL\" or \"AGL\", not \"", "altitude", "speed", "direction", "standardDeviation", "windLevels[", "]: altitude, speed and direction must be finite numbers (standardDeviation too, when given)", "windAverage", "windStdDeviation", "haack", "ogive", "power", "conical", "ellipsoid", "parabolic", "{\"summary\":{", "maxAltitude", "maxVelocity", "maxAcceleration", "maxMachNumber", "timeToApogee", "flightTime", "groundHitVelocity", "launchRodVelocity",
 "deploymentVelocity", "optimumDelay", "},\"warnings\":", ",\"warningTexts\":", ",\"events\":", ",\"series\":", ",\"branches\":[", "\",\"events\":", ",\"delayProbe\":{\"version\":1,\"branches\":[", "{\"id\":\"branch-", "\",\"name\":\"", "\",\"mountIds\":[", ",\"parentId\":\"branch-", "separationTime", "{\"key\":\"", "\",\"message\":\"", "\",\"priority\":\"", "velocity", "angle", ",\"quantity\":{\"kind\":\"", "\",\"value\":", ",\"sources\":[", ",\"id\":\"", "LargeAOA", "HighSpeedDeployment", "EventAfterLanding",
 "MissingMotor", "[Warning.", "{\"type\":\"", "\",\"time\":", ",\"sourceId\":\"", ",\"motorMountId\":\"", ",\"source\":\"", ",\"cause\":\"", "time", "acceleration", "drag", "mach", "stability", "cpLocation", "cgLocation", "aoa", "activeLength", "\":[", "\":", "\\n", "\\r", "\\\"", "\\\\", "\\u00", "\\t", "stale engine handle ", ": released or reset after it was built - rebuild the rocket", "Unknown handle: ", "<EOL>", "Name capturing group should start with letter", "Is", "In", "BUG: ", "EllipticalFinSet.Ellipticalfinset",
 "main", "UCI back reference: ", "<DotAllQuant>", "Stage.Stage", "Unsupported fin profile: ", "singlewedge", "doublewedge", "hexagonal", "hexbluntbase", "naca", "biconvex", "Unknown fin airfoil section: ", "fin set without parent component", "Counted ", " parallel fins, when component itself has ", ", fin points=", "Manufacturer name clash between manufacturers ", " and ", " name ", "BULK", "Databases.materials.types.Bulk", "Databases.materials.types.Surface", "LINE", "Databases.materials.types.Line", "CUSTOM",
 "Databases.materials.types.Custom", "Context for %s #%d", "BoosterSet.BoosterSet", "°", "0.#", "Could not compute burn start time, maxThrust=", " limit=", " thrust=", "Could not compute burn end time, maxThrust=", "sequence: ", "\n", "back reference: ", "<DotQuant>", "Can\'t avoid rounding", "Parameter is null:  linearAccelerationRC=", " linearAccelerationWC=", " rotationalAccelerationRC=", " rotationalAccelerationWC=", " rotation=", "]", "%", "0.", "Overflow", "Underflow", "CI ", "NOSECONE", "MAXIMUM", "Warning.EVENT_AFTER_LANDING",
-"Illegal format flags ", " for conversion ", "{\"components\":[{\"type\":\"bodytube\",\"length\":0.4,\"outerRadius\":0.025,\"thickness\":0.002}]}", "classic", "kbf", "supersonic", "hybrid", "C1 is not on by default", "C1 clone did not preserve base drag", "supersonicbase.off.", "supersonicbase.on.", "C1 ", " Mach ", ": expected ", ", got ", "{\"rows\":", "rows", "Sweep freeform fixture was refused", "a53d02", "arcas", "rectangle", "delta45", "delta60", "freeform", ".kbf.", ".supersonic.", "sweep.", "off", "wave",
-"section", "both", " did not reach exactly one", " did not change the sweep factor", " did not keep the Mach 1.2 beta floor", "both switches produced a different factor than the active switch alone", " at Mach ", " (legacy ", ", prior ", "{\"components\":[{\"type\":\"bodytube\",\"length\":0.4,\"outerRadius\":0.003175,\"thickness\":0.002,\"children\":[{\"type\":\"trapezoidfinset\",\"finCount\":4,\"rootChord\":0.01905,\"tipChord\":0.009525,\"sweep\":0.009525,\"height\":0.003175,\"thickness\":0.0005715,\"crossSection\":\"airfoil\",\"airfoilSection\":\"hexbluntbase\",\"airfoilLeDiamond\":0.0048006}]}]}",
+"Illegal format flags ", " for conversion ", "{\"type\":\"nosecone\",\"length\":0.3,\"aftRadius\":0.05,\"thickness\":0.002}", "{\"type\":\"innertube\",\"length\":0.07,\"outerRadius\":0.0095,\"thickness\":0.0005,\"motorMount\":true}", "bottom", "coaxial", "top", "free", "boat-tail", "flush-can", "can-and-tail", "inset-can", "recessed-tail", "can-and-recessed-tail", "can-and-aft-tube", "classic", "kbf", "supersonic", "{\"components\":[{\"type\":\"stage\",\"nozzleExitDiameter\":0.06,\"children\":[", ",{\"type\":\"stage\",\"children\":[",
+"{\"machMin\":", ",\"machMax\":", ",\"machStep\":1}", "powerOff", "base", "powerOn", "inlinepodbase.", "{\"type\":\"bodytube\",\"length\":", ",\"outerRadius\":", ",\"thickness\":0.002,\"children\":[", "{\"components\":[", "inlinepodbase.after-axial-edit", "Edited pod must expose the host base: ", " -> ", "{\"type\":\"transition\",\"shape\":\"conical\",\"length\":", ",\"foreRadius\":", ",\"aftRadius\":", ",\"thickness\":0.002}", "{\"type\":\"podset\",\"instanceCount\":1,\"radiusMethod\":\"", "\",\"radiusOffset\":0,\"position\":{\"method\":\"",
+"\",\"offset\":", "},\"children\":[", "{\"components\":[{\"type\":\"bodytube\",\"length\":0.4,\"outerRadius\":0.025,\"thickness\":0.002}]}", "hybrid", "C1 is not on by default", "C1 clone did not preserve base drag", "supersonicbase.off.", "supersonicbase.on.", "C1 ", " Mach ", ": expected ", ", got ", "{\"rows\":", "rows", "Sweep freeform fixture was refused", "a53d02", "arcas", "rectangle", "delta45", "delta60", "freeform", ".kbf.", ".supersonic.", "sweep.", "off", "wave", "section", "both", " did not reach exactly one",
+" did not change the sweep factor", " did not keep the Mach 1.2 beta floor", "both switches produced a different factor than the active switch alone", " at Mach ", " (legacy ", ", prior ", "{\"components\":[{\"type\":\"bodytube\",\"length\":0.4,\"outerRadius\":0.003175,\"thickness\":0.002,\"children\":[{\"type\":\"trapezoidfinset\",\"finCount\":4,\"rootChord\":0.01905,\"tipChord\":0.009525,\"sweep\":0.009525,\"height\":0.003175,\"thickness\":0.0005715,\"crossSection\":\"airfoil\",\"airfoilSection\":\"hexbluntbase\",\"airfoilLeDiamond\":0.0048006}]}]}",
 "Sweep switches are not on by default in ", "Sweep switches moved Classic", "Sweep switch-off did not restore ", "Sweep flag routing/clone failure in ", " (wave=", "{\"type\":\"railbutton\",\"launchGuide\":false,\"overrideMass\":0,\"overrideCD\":0.03,\"overrideCDBodyRatio\":0.08,\"overrideCDBodyIncludesBase\":true,\"overrideCDBodyNormalized\":true,\"overrideCDReferenceRadius\":0.05}", "{\"type\":\"trapezoidfinset\",\"finCount\":3,\"rootChord\":0.1,\"tipChord\":0.05,\"sweep\":0.03,\"height\":0.06,\"thickness\":0.002,\"crossSection\":\"rounded\",\"overrideCD\":0,\"position\":{\"method\":\"bottom\",\"offset\":0}}",
 "{\"components\":[{\"type\":\"stage\",\"name\":\"Sustainer\",\"children\":[{\"type\":\"nosecone\",\"length\":0.15,\"aftRadius\":0.025,\"overrideMass\":0.1},{\"type\":\"bodytube\",\"length\":0.4,\"outerRadius\":0.025,\"thickness\":0.0005,\"density\":950,\"children\":[", "]}]},{\"type\":\"stage\",\"name\":\"Booster\",\"separationEvent\":\"burnout\",\"children\":[{\"type\":\"bodytube\",\"id\":\"mount\",\"motorMount\":true,\"length\":0.2,\"outerRadius\":0.05,\"thickness\":0.0005,\"density\":950,\"children\":[",
 "]}]}]}", "mount", "Synthetic shroud", "{\"series\":\"full\",\"randomSeed\":7,\"windAverage\":0,\"windStdDeviation\":0}", "branches", "events", "shroud: no separation event", "Cd", "Cdf", "Cdp", "Cdb", "Ar", "flight.shroud.", "shroud: no post-separation drag row", "shroud: missing branches", "{\"components\":[{\"type\":\"stage\",\"children\":[{\"type\":\"nosecone\",\"length\":0.15,\"aftRadius\":0.025,\"thickness\":0.002},{\"type\":\"bodytube\",\"length\":0.5,\"outerRadius\":0.025,\"thickness\":0.001,\"children\":[{\"type\":\"railbutton\",\"outerDiameter\":0.014,\"overrideMass\":0,\"launchGuide\":false,\"overrideCD\":0.03",
@@ -61947,7 +62423,7 @@ $rt_stringPool(["Can\'t enter monitor from another thread synchronously", "(this
 "{\"name\":\"Ref\",\"components\":[{\"type\":\"nosecone\",\"length\":0.07,\"aftRadius\":0.012,\"thickness\":0.002,\"shape\":\"ogive\"},{\"type\":\"bodytube\",\"length\":0.30,\"outerRadius\":0.012,\"thickness\":0.0003,\"density\":950,\"children\":[  {\"type\":\"trapezoidfinset\",\"finCount\":3,\"rootChord\":0.05,\"tipChord\":0.03,\"sweep\":0.02,\"height\":0.03,\"thickness\":0.003},  {\"type\":\"innertube\",\"id\":\"mount\",\"length\":0.07,\"outerRadius\":0.0095,\"thickness\":0.0005,\"motorMount\":true},  {\"type\":\"parachute\",\"diameter\":0.30}]}]}",
 "\"rodLength\":1.2,\"rodAngle\":0.087,\"launchAltitude\":1400,\"temperature\":303.15,\"pressure\":86000,\"randomSeed\":7,\"windAverage\":3.0,\"windStdDeviation\":0,\"series\":\"full\"", ",\"geodeticMethod\":\"", "Px", "Py", "φ", "λ", "absent", "flight.geodetic.", "geodetic: flat landed where spherical did - the method never reached the flight", "geodetic: wgs84 reported spherical\'s longitude - the method never reached the flight", "geodetic: absent and spherical differ in column ", " != ", "{\"name\":\"PodsOnly\",\"components\":[{\"type\":\"stage\",\"nozzleExitDiameter\":0.02,\"children\":[{\"type\":\"nosecone\",\"length\":0.15,\"aftRadius\":0.03,\"thickness\":0.001},{\"type\":\"bodytube\",\"length\":0.6,\"outerRadius\":0.03,\"thickness\":0.001,\"children\":[{\"type\":\"podset\",\"instanceCount\":2,\"children\":[{\"type\":\"nosecone\",\"length\":0.06,\"aftRadius\":0.01,\"thickness\":0.001},{\"type\":\"bodytube\",\"length\":0.2,\"outerRadius\":0.01,\"thickness\":0.001,\"children\":[{\"type\":\"innertube\",\"id\":\"pm0\",\"motorMount\":true,\"length\":0.1,\"outerRadius\":0."
 + "008,\"thickness\":0.001}]}]},{\"type\":\"podset\",\"instanceCount\":2,\"children\":[{\"type\":\"nosecone\",\"length\":0.06,\"aftRadius\":0.015,\"thickness\":0.001},{\"type\":\"bodytube\",\"length\":0.2,\"outerRadius\":0.015,\"thickness\":0.001,\"children\":[{\"type\":\"innertube\",\"id\":\"pm1\",\"motorMount\":true,\"length\":0.1,\"outerRadius\":0.008,\"thickness\":0.001}]}]}]},{\"type\":\"transition\",\"length\":0.1,\"foreRadius\":0.03,\"aftRadius\":0,\"shape\":\"conical\",\"thickness\":0.001}]}]}", "{\"machMin\":0.3,\"machMax\":0.3,\"machStep\":1}",
-"powerOff", "powerOn", "base", "podsonly.point", "{\"name\":\"PodsOnly\",\"components\":[{\"type\":\"stage\",\"nozzleExitDiameter\":0.02,\"children\":[{\"type\":\"nosecone\",\"length\":0.15,\"aftRadius\":0.03,\"thickness\":0.001},{\"type\":\"bodytube\",\"length\":0.6,\"outerRadius\":0.03,\"thickness\":0.001,\"children\":[{\"type\":\"podset\",\"instanceCount\":2,\"children\":[{\"type\":\"nosecone\",\"length\":0.06,\"aftRadius\":0.01,\"thickness\":0.001},{\"type\":\"bodytube\",\"length\":0.2,\"outerRadius\":0.01,\"thickness\":0.001,\"children\":[{\"type\":\"innertube\",\"id\":\"pm0\",\"motorMount\":true,\"length\":0.1,\"outerRadius\":0."
+"podsonly.point", "{\"name\":\"PodsOnly\",\"components\":[{\"type\":\"stage\",\"nozzleExitDiameter\":0.02,\"children\":[{\"type\":\"nosecone\",\"length\":0.15,\"aftRadius\":0.03,\"thickness\":0.001},{\"type\":\"bodytube\",\"length\":0.6,\"outerRadius\":0.03,\"thickness\":0.001,\"children\":[{\"type\":\"podset\",\"instanceCount\":2,\"children\":[{\"type\":\"nosecone\",\"length\":0.06,\"aftRadius\":0.01,\"thickness\":0.001},{\"type\":\"bodytube\",\"length\":0.2,\"outerRadius\":0.01,\"thickness\":0.001,\"children\":[{\"type\":\"innertube\",\"id\":\"pm0\",\"motorMount\":true,\"length\":0.1,\"outerRadius\":0."
 + "008,\"thickness\":0.001}]}]},{\"type\":\"podset\",\"instanceCount\":2,\"children\":[{\"type\":\"nosecone\",\"length\":0.06,\"aftRadius\":0.015,\"thickness\":0.001},{\"type\":\"bodytube\",\"length\":0.2,\"outerRadius\":0.015,\"thickness\":0.001,\"children\":[{\"type\":\"innertube\",\"id\":\"pm1\",\"motorMount\":true,\"length\":0.1,\"outerRadius\":0.008,\"thickness\":0.001}]}]}]},{\"type\":\"transition\",\"length\":0.1,\"foreRadius\":0.03,\"aftRadius\":0.003,\"shape\":\"conical\",\"thickness\":0.001}]}]}",
 "podsonly.small", "{\"name\":\"PodsOnly\",\"components\":[{\"type\":\"stage\",\"nozzleExitDiameter\":0.1,\"children\":[{\"type\":\"nosecone\",\"length\":0.15,\"aftRadius\":0.03,\"thickness\":0.001},{\"type\":\"bodytube\",\"length\":0.6,\"outerRadius\":0.03,\"thickness\":0.001,\"children\":[{\"type\":\"podset\",\"instanceCount\":2,\"children\":[{\"type\":\"nosecone\",\"length\":0.06,\"aftRadius\":0.01,\"thickness\":0.001},{\"type\":\"bodytube\",\"length\":0.2,\"outerRadius\":0.01,\"thickness\":0.001,\"children\":[{\"type\":\"innertube\",\"id\":\"pm0\",\"motorMount\":true,\"length\":0.1,\"outerRadius\":0.0"
 + "08,\"thickness\":0.001}]}]},{\"type\":\"podset\",\"instanceCount\":2,\"children\":[{\"type\":\"nosecone\",\"length\":0.06,\"aftRadius\":0.015,\"thickness\":0.001},{\"type\":\"bodytube\",\"length\":0.2,\"outerRadius\":0.015,\"thickness\":0.001,\"children\":[{\"type\":\"innertube\",\"id\":\"pm1\",\"motorMount\":true,\"length\":0.1,\"outerRadius\":0.008,\"thickness\":0.001}]}]}]},{\"type\":\"transition\",\"length\":0.1,\"foreRadius\":0.03,\"aftRadius\":0,\"shape\":\"conical\",\"thickness\":0.001}]}]}", "podsonly.capped",
@@ -61987,35 +62463,35 @@ $rt_stringPool(["Can\'t enter monitor from another thread synchronously", "(this
 + ":0.0005,\"motorMount\":true,   \"position\":{\"method\":\"bottom\",\"offset\":0},\"children\":[    {\"type\":\"engineblock\",\"length\":0.005,\"thickness\":0.001,\"position\":{\"method\":\"top\",\"offset\":0}}  ]},  {\"type\":\"centeringring\",\"length\":0.002,\"position\":{\"method\":\"bottom\",\"offset\":-0.01}},  {\"type\":\"centeringring\",\"length\":0.002,\"position\":{\"method\":\"bottom\",\"offset\":-0.07}},  {\"type\":\"streamer\",\"stripLength\":0.6,\"stripWidth\":0.05,\"position\":{\"method\":\"top\",\"offset\":0.02}},  {\"type\":\"shockcord\",\"cordLength\":0.4,\"position\":"
 + "{\"method\":\"top\",\"offset\":0.01}},  {\"type\":\"masscomponent\",\"mass\":0.015,\"length\":0.02,\"radius\":0.006,\"position\":{\"method\":\"top\",\"offset\":0.05}}]},{\"type\":\"transition\",\"length\":0.04,\"foreRadius\":0.0125,\"aftRadius\":0.009,\"thickness\":0.001,\"shape\":\"conical\",\"density\":680}]}", "tree.info.ext", "random.seeded42", "00000001-0001-4001-8001-000000000001", "harness-c6", "flight.summary", "flight.event.", "flight.eventdata|", "flight.rows", "flight.sample.", "flight.exception",
 "EXCEPTION: ", "aero.cp", "aero.forces", "aero.warnings", "aero.staticCD", "Kraft phenolic", "comp.bounds.", "tree.counts", "comp.mass.", "tree.ctx.sorted", "fins.instances", "fins.virtual", "im.count", "fins.ctx.before", "fins.ctx.after4", "fins.ctx.after3", "mass.structure", "mass.burnout", "rocket.length", "isa.std", "isa.geopotential", "isa.geopotential.site1400", "isa.site1400", "quat.rot", "aero.forcecp.kbf", "aero.forcecp.rates", "aero.forcecp.analysis", "aero.forcecp.hybrid", "aero.forcecp.worst", "m",
-"{\"components\":[", "CG29", "dry mass", "dry centroid", "dry roll", "legacy reference", "current motor mass", "motor centroid", "motor own roll", "combined roll", "structure plus motors", "transverse composition", "aliases", "inertia.truecg.time.", "burnout wrapper", "body composition roll", "body composition pitch", "body composition yaw", "translated mass", "translated roll", "translated pitch", "translated reference", "empty composition", "rebase preserves body mass", "inertia.truecg.rigidbody", "{\"type\":\"stage\"",
-"scaled roll", "scaled centroid", "scaled transverse", "inertia.truecg.override.", ",\"radialPosition\":0.02,\"radialDirection\":0.4", "{\"type\":\"podset\",\"instanceCount\":2,\"radiusMethod\":\"free\",\"radiusOffset\":0.08,\"angleOffset\":", ",\"children\":[{\"type\":\"bodytube\",\"length\":0.3,\"outerRadius\":0.04,\"thickness\":0,\"children\":[", "{\"components\":[{\"type\":\"bodytube\",\"length\":0.9,\"outerRadius\":0.049,\"thickness\":0.0012,\"density\":950,\"children\":[", "nested roll", "nested centroid y",
-"nested centroid z", "inertia.truecg.nested.", "upper", "lower", "{\"components\":[{\"type\":\"stage\",\"children\":[", "]},{\"type\":\"stage\",\"children\":[", "balanced stages", "surviving stage", "surviving centroid", "inertia.truecg.staging", "{\"components\":[{\"type\":\"bodytube\",\"length\":0.9,\"outerRadius\":0.049,\"thickness\":0.0012,\"density\":950,\"children\":[{\"type\":\"freeformfinset\",\"finCount\":1,\"thickness\":0.003,\"crossSection\":\"rounded\",\"points\":[[0,0],[0.07,0.09],[0.14,0.09],[0.14,0]]}]}]}",
-"single fin", "inertia.truecg.singlefin", ",\"radialPosition\":", ",\"radialDirection\":", "{\"type\":\"bodytube\",\"length\":0.9,\"outerRadius\":0.049,\"thickness\":0.0012,\"density\":950", "\"children\":[", "\"children\":[{\"type\":\"freeformfinset\",\"finCount\":4,\"thickness\":0.003,\"crossSection\":\"rounded\",\"points\":[[0,0],[0.07,0.09],[0.14,0.09],[0.14,0]]},", "{\"components\":[{\"type\":\"nosecone\",\"length\":0.25,\"aftRadius\":0.049,\"thickness\":0.002},", "zero torque roll", "zero torque trajectory",
-"flight.truecg.zerotorque.", "control never left the rail", "zero torque control failed", "posFSet", ".name", "FLAT", "SPHERICAL", "WGS84", "addCoordinate resulted in NaN location:  location=", " delta=", " newLat=", " newLon=", "Illegal precision: ", "CloneNotSupportedException?!?", "AerodynamicForces[", "component:", "cp:", "CN:", "Cm:", "Cside:", "Cyaw:", "Croll:", "CDaxial:", "CD:", "Positive number pattern not found in ", "Expected \';\' at ", " in ", "Prefix contains special character at ", "Quote opened at ",
-" was not closed in ", "Two group separators at ", "Unexpected \'#\' at non-optional digit part at ", "Pattern does not specify integer digits at ", "Group separator at the end of number at ", "Group separator found at fractional part at ", "Unexpected second decimal separator at ", "Unexpected \'0\' at optional digit part at ", "Unexpected char at exponent at ", "Pattern does not specify exponent digits at ", "Patter is null", "\\Q", "\\E", "\\\\E\\Q", "Trailing content at ", "Expected a JSON object", "\',\' or \'}\'",
-"\',\' or \']\'", "escape", "+-0123456789.eE", "number", "value", "more input", "JSON: expected ", " at ", "Name of type ", ", has changed to ", ". Removing old version.", "Unitgroup of type ", ", has changed from ", "Made a new flightdatatype, but did not know what units to use.", "typeName is null", "units is null", "FlightDataType.TYPE_TIME", "t", "FlightDataType.TYPE_ALTITUDE", "h", "FlightDataType.TYPE_ALTITUDE_ABOVE_SEA", "ha", "FlightDataType.TYPE_VELOCITY_Z", "Vz", "FlightDataType.TYPE_VELOCITY_TOTAL",
-"Vt", "FlightDataType.TYPE_ACCELERATION_Z", "Az", "FlightDataType.TYPE_ACCELERATION_TOTAL", "At", "FlightDataType.TYPE_POSITION_X", "FlightDataType.TYPE_POSITION_Y", "FlightDataType.TYPE_POSITION_XY", "Pl", "FlightDataType.TYPE_POSITION_DIRECTION", "θl", "FlightDataType.TYPE_VELOCITY_XY", "Vl", "FlightDataType.TYPE_ACCELERATION_XY", "Al", "FlightDataType.TYPE_LATITUDE", "FlightDataType.TYPE_LONGITUDE", "FlightDataType.TYPE_AOA", "α", "FlightDataType.TYPE_ROLL_RATE", "dΦ", "FlightDataType.TYPE_PITCH_RATE", "dθ",
-"FlightDataType.TYPE_YAW_RATE", "dΨ", "FlightDataType.TYPE_ORIENTATION_THETA", "Θ", "FlightDataType.TYPE_ORIENTATION_PHI", "Φ", "FlightDataType.TYPE_MASS", "FlightDataType.TYPE_MOTOR_MASS", "mp", "FlightDataType.TYPE_LONGITUDINAL_INERTIA", "Il", "FlightDataType.TYPE_ROTATIONAL_INERTIA", "Ir", "FlightDataType.TYPE_GRAVITY", "g", "FlightDataType.TYPE_CP_LOCATION", "Cp", "FlightDataType.TYPE_CG_LOCATION", "Cg", "FlightDataType.TYPE_STABILITY", "FlightDataType.TYPE_NATURAL_FREQUENCY", "ωn", "FlightDataType.TYPE_NORMAL_FORCE_SLOPE",
-"CNα", "FlightDataType.TYPE_CORRECTIVE_MOMENT_COEFF", "Ccm", "FlightDataType.TYPE_MACH_NUMBER", "M", "FlightDataType.TYPE_REYNOLDS_NUMBER", "R", "FlightDataType.TYPE_THRUST_FORCE", "Ft", "FlightDataType.TYPE_THRUST_WEIGHT_RATIO", "Twr", "FlightDataType.TYPE_DRAG_FORCE", "Fd", "FlightDataType.TYPE_DRAG_COEFF", "FlightDataType.TYPE_FRICTION_DRAG_COEFF", "FlightDataType.TYPE_PRESSURE_DRAG_COEFF", "FlightDataType.TYPE_BASE_DRAG_COEFF", "FlightDataType.TYPE_AXIAL_DRAG_COEFF", "Cda", "FlightDataType.TYPE_NORMAL_FORCE_COEFF",
-"FlightDataType.TYPE_PITCH_MOMENT_COEFF", "Cθ", "FlightDataType.TYPE_YAW_MOMENT_COEFF", "CτΨ", "FlightDataType.TYPE_SIDE_FORCE_COEFF", "Cτs", "FlightDataType.TYPE_ROLL_MOMENT_COEFF", "CτΦ", "FlightDataType.TYPE_ROLL_FORCING_COEFF", "CfΦ", "FlightDataType.TYPE_ROLL_DAMPING_COEFF", "CζΦ", "FlightDataType.TYPE_PITCH_DAMPING_MOMENT_COEFF", "Cζθ", "FlightDataType.TYPE_YAW_DAMPING_MOMENT_COEFF", "CζΨ", "FlightDataType.TYPE_CORIOLIS_ACCELERATION", "Ac", "FlightDataType.TYPE_REFERENCE_LENGTH", "Lr", "FlightDataType.TYPE_REFERENCE_AREA",
-"FlightDataType.TYPE_WIND_VELOCITY", "Vw", "FlightDataType.TYPE_WIND_DIRECTION", "θw", "FlightDataType.TYPE_AIR_TEMPERATURE", "T", "FlightDataType.TYPE_AIR_PRESSURE", "FlightDataType.TYPE_AIR_DENSITY", "ρ", "FlightDataType.TYPE_SPEED_OF_SOUND", "Vs", "FlightDataType.TYPE_TIME_STEP", "dt", "FlightDataType.TYPE_COMPUTATION_TIME", "tc", "ERROR: ", "Shim injector has no binding for: ", "Attempted to set non-surface material ", "Streamer.Streamer", "BasicEventSimulationEngine.nullBranchName", ">>Starting simulation of branch: ",
-"<<Finished simulating branch: %s    curTime:%s    finTime:%s", "Warnings at the end of simulation:  ", "Taking simulation step at t=", " altitude ", "HandleEvents: current branch = ", "Obtained event from queue:  ", "Remaining EventQueue = ", "Queueing Ignition Event for: ", " @: ", "Handling event ", "Ignoring motor ", " ignition event @", "  Igniting motor: ", " @", " detected Motor Burnout for motor ", "@ ", "  on stage ", "separating at stage ", "upper stage is not active; not performing separation", "==>> @ %s; from Branch: %s ---- Branching: %s ---- \n",
-"deployed recovery devices: ", "Simulation hit max time (1200.0s): aborting.", "Simulation resulted in NaN value: simulationTime=", " rocketPosition=", " rocketVelocity=", " rocketOrientationQuaternion=", " rocketRotationVelocity=", " effectiveLaunchRodLength=", "BasicEventSimulationEngine.error.NaNResult", "Exception computing coast time: ", "TubeFinSet.TubeFinSet", "MASSCOMPONENT", "MassComponent.MassComponent", "ALTIMETER", "MassComponent.Altimeter", "FLIGHTCOMPUTER", "MassComponent.FlightComputer", "DEPLOYMENTCHARGE",
-"MassComponent.DeploymentCharge", "TRACKER", "MassComponent.Tracker", "PAYLOAD", "MassComponent.Payload", "RECOVERYHARDWARE", "MassComponent.RecoveryHardware", "BATTERY", "MassComponent.Battery", "/", "The value is too big for long type: ", "The value is too big for long type", "No further elements in RocketComponent iterator", "Rocket modified while being iterated", "remove() not supported by RocketComponent iterator", "mmrsim:not-a-launch-guide", "single-button", "mixed-buttons", "mixed-lug", "buttons", "lug",
-"Add warning: \"", "Adding event to queue:  ", "Warning.RECOVERY_HIGH_SPEED", "Computed flight values: maxAltitude=", " maxVelocity=", " maxAcceleration=", " maxMachNumber=", " timeToApogee=", " flightTime=", " groundHitVelocity=", " launchRodVelocity=", " optimumDelay=", "initializing GroundStepper", "step:  position=", ", velocity=", "EOI", "%32s / %4s - %s", "Invalid UUID string: ", "railbutton", "transition", "bulkhead", "ellipticalfinset", "masscomponent", "podset", "tubefinset", "launchlug", "innertube",
-"tubecoupler", "freeformfinset", "parallelstage", "centeringring", "nosecone", "bodytube", "engineblock", "streamer", "shockcord", "parachute", "trapezoidfinset", "shape", "aftRadius", "thickness", "shapeParameter", "filled", "shoulderRadius", "shoulderLength", "shoulderThickness", "shoulderCapped", "clipped", "foreRadius", "foreShoulderRadius", "foreShoulderLength", "foreShoulderThickness", "aftShoulderRadius", "aftShoulderLength", "aftShoulderThickness", "foreShoulderCapped", "aftShoulderCapped", "outerRadius",
-"motorMount", "motorOverhang", "finCount", "rootChord", "tipChord", "sweep", "height", "cant", "crossSection", "points", "freeformfinset needs at least 3 points", "freeformfinset points must be [[x,y],...] numbers", "rotation", "radialPosition", "radialDirection", "cluster", "Unknown cluster configuration: ", "clusterScale", "clusterRotation", "launchGuide", "outerDiameter", "innerDiameter", "totalHeight", "baseHeight", "flangeHeight", "screwHeight", "diameter", "cd", "lineCount", "lineLength", "surfaceDensity",
-"surfaceMaterialName", "lineDensity", "lineMaterialName", "stripLength", "stripWidth", "cordLength", "radius", "Unknown component type: \'", "density", "materialName", "finish", "airfoilSection", "Unknown airfoilSection \'", "airfoilLeDiamond", "airfoilTeDiamond", "finLeRadius", "filletRadius", "filletDensity", "filletMaterialName", "nozzleExitWeight", "position", "method", "top", "offset", "overrideMass", "overrideCGX", "overrideCD", "overrideCDBodyRatio", "overrideCDBodyIncludesBase", "overrideCDBodyNormalized",
-"overrideCDReferenceRadius", "overrideSubcomponentsMass", "overrideSubcomponentsCG", "overrideSubcomponentsCD", "deployEvent", "deployAltitude", "deployDelay", "regular", "tabHeight", "tabLength", "tabOffsetMethod", "middle", "tabOffset", "innerRadius", "instanceCount", "instanceSeparation", "angleOffset", "radiusMethod", "relative", "radiusOffset", "angleMethod", "bottom", "surface", "free", "coaxial", "fixed", "absolute", "freeform fins", "Fin set \"", "\": its outline crosses or touches itself, so it cannot be simulated. Redraw it in the fin editor.",
-"flipped", "packedLength", "packedRadius", "Active aerodynamic length", "Can\'t format argument of ", " using ", " conversion", "Either src or dest is null", "java.version", "21", "os.name", "TeaVM", "file.separator", "\\", "path.separator", ":", ";", "line.separator", "java.io.tmpdir", "java.vm.version", "user.home", "/tmp", "0.0", "0.00", "0.000", "0.0000", "0.00000", "0.000000", "0E", "0E+", "2147483648", "cm= %.6fg@[%.6f,%.6f,%.6f]", "....", "InnerTube.InnerTube", "InnerTube.setInstanceCount(..) on an",
-"Programmer Error:  cannot set the instance count of an InnerTube directly.  Please set setClusterConfiguration(ClusterConfiguration) instead.", " attempt to add a MotorConfig to a second mount!", " copyWithOriginalID should return a different instance! ", " copyWithOriginalID should produce different motorSet instances! ", "ERROR", "Error", "NON_FUNCTIONAL", "nonFunctional", "MASS", "Mass", "AERODYNAMIC", "Aerodynamic", "TREE", "UNDO", "Motor", "EVENT", "Event", "TEXTURE", "Texture", "GRAPHIC", "Configuration",
-"TREE_CHILDREN", "Regex[pattern=", " region=", " lastmatch=", "DotAll", "[attribute=", ", field=", ", beginIndex=", ", endIndex=", "error: attempt to retrieve via a bad stage number: ", "[{motors}]", "Duplicate format flags: ", "decomposed Hangul syllable:", "Missing format with for specifier ", "BodyTube.BodyTube", " attempt to add a MotorConfig to a second mount! ", "LaunchLug.Launchlug", "power of ten too big", "WordBoundary", "Infinity", "NaN", "Quaternion instantiated ", "attempting to normalize zero-quaternion",
-"Quaternion not unit length: ", "Should be zero: ", " c=", "Quaternion[%f,%f,%f,%f,norm=%f]", "openrocket.debug.quaternioncount", "Parachute.Parachute", "Attempted to set non-line material ", "(", ")", "+", "+ ", "0-", "0x", "--#+ 0,(<", "UP", "DOWN", "CEILING", "FLOOR", "HALF_UP", "HALF_DOWN", "HALF_EVEN", "UNNECESSARY", "Polystyrene", "Plywood (birch)", "Balsa", "Fiberglass", "Shim Databases: unknown material \'", "\' (", "Too high first altitude: ", "Object has been made immutable at null", "Provided MotorMount was null",
-"Provided FlightConfigurationId was null", "FlightEvent[type=", ",time=", ",source=", ",data=", " event has a NaN time!", " events should have ", " type data payloads, instead of", " type data payloads", " event requires null source component; was ", " events require Warning objects", " events require SimulationAbort objects", "events should have ", "FlightDataTypeGroup.GROUP_TIME", "FlightDataTypeGroup.GROUP_POSITION_AND_MOTION", "FlightDataTypeGroup.GROUP_ORIENTATION", "FlightDataTypeGroup.GROUP_MASS_AND_INERTIA",
-"FlightDataTypeGroup.GROUP_STABILITY", "FlightDataTypeGroup.GROUP_THRUST_AND_DRAG", "FlightDataTypeGroup.GROUP_COEFFICIENTS", "FlightDataTypeGroup.GROUP_ATMOSPHERIC_CONDITIONS", "FlightDataTypeGroup.GROUP_CHARACTERISTIC_NUMBERS", "FlightDataTypeGroup.GROUP_REFERENCE_VALUES", "FlightDataTypeGroup.GROUP_SIMULATION_INFORMATION", "FlightDataTypeGroup.GROUP_CUSTOM", "<Unix MultiLine $>", "MotorInstance Error Id", "mm", "cm", "in", "index out of range: ", "name=", "J", "erg", "BTU", "ft·lbf", "mW", "kW", "ergs", "hp",
-"kg·m/s", "mV", "V", "mA", "in/64", "ft", "km", "yd", "mi", "nmi", "mm²", "cm²", "m²", "in²", "ft²", "m/s", "km/h", "ft/s", "mph", "kt", "CompassRose.lbl.north", "° ", "CompassRose.lbl.south", "CompassRose.lbl.east", "CompassRose.lbl.west", "m/s²", "ft/s²", "G", "kg", "oz", "lb", "kg·cm²", "kg·m²", "oz·in²", "lb·in²", "lb·ft²", "lbf·ft·s²", "rad", "arcmin", "g/cm³", "kg/cm³", "kg/dm³", "kg/m³", "oz/in³", "lb/ft³", "g/cm²", "g/m²", "kg/cm²", "kg/dm²", "kg/m²", "oz/in²", "oz/ft²", "lb/ft²", "g/cm", "g/m", "kg/cm",
-"kg/dm", "kg/m", "oz/ft", "lbf", "kgf", "Ns", "lbf·s", "ms", "min", "rad/s", "°/s", "r/s", "rpm", "°C", "°F", "mbar", "bar", "atm", "mmHg", "inHg", "psi", "Pa", "‰", "µm", "mil", "mHz", "Hz", "kHz", "NONE", "LENGTH", "ALL_LENGTHS", "MOTOR_DIMENSIONS", "DISTANCE", "VELOCITY", "ACCELERATION", "AREA", "STABILITY", "SECONDARY_STABILITY", "INERTIA", "ANGLE", "DENSITY_BULK", "DENSITY_SURFACE", "DENSITY_LINE", "FORCE", "IMPULSE", "TIME_STEP", "SHORT_TIME", "FLIGHT_TIME", "ROLL", "TEMPERATURE", "PRESSURE", "ROUGHNESS",
-"COEFFICIENT", "SCALING", "STROKE_WIDTH", "VOLTAGE", "CURRENT", "ENERGY", "MOMENTUM", "FREQUENCY", "WINDSPEED", "LATITUDE", "LONGITUDE", "m^2", "m/s^2", "kg m^2", "kg/m^3", "kg m/s", "^\\s*([0-9.,-]+)(.*?)$", "EngineBlock.EngineBlock", "Illegal format flags: ", ">> Printing InstanceMap:\n", "....[% 2d]:[%s]\n", "........[@% 2d][% 2d]  %s\n", "^([0-9]+-?|1/([1-8]))?([a-zA-Z])([0-9,]+)(.*?)$", "1"]);
+"CG29", "dry mass", "dry centroid", "dry roll", "legacy reference", "current motor mass", "motor centroid", "motor own roll", "combined roll", "structure plus motors", "transverse composition", "aliases", "inertia.truecg.time.", "burnout wrapper", "body composition roll", "body composition pitch", "body composition yaw", "translated mass", "translated roll", "translated pitch", "translated reference", "empty composition", "rebase preserves body mass", "inertia.truecg.rigidbody", "{\"type\":\"stage\"", "scaled roll",
+"scaled centroid", "scaled transverse", "inertia.truecg.override.", ",\"radialPosition\":0.02,\"radialDirection\":0.4", "{\"type\":\"podset\",\"instanceCount\":2,\"radiusMethod\":\"free\",\"radiusOffset\":0.08,\"angleOffset\":", ",\"children\":[{\"type\":\"bodytube\",\"length\":0.3,\"outerRadius\":0.04,\"thickness\":0,\"children\":[", "{\"components\":[{\"type\":\"bodytube\",\"length\":0.9,\"outerRadius\":0.049,\"thickness\":0.0012,\"density\":950,\"children\":[", "nested roll", "nested centroid y", "nested centroid z",
+"inertia.truecg.nested.", "upper", "lower", "{\"components\":[{\"type\":\"stage\",\"children\":[", "]},{\"type\":\"stage\",\"children\":[", "balanced stages", "surviving stage", "surviving centroid", "inertia.truecg.staging", "{\"components\":[{\"type\":\"bodytube\",\"length\":0.9,\"outerRadius\":0.049,\"thickness\":0.0012,\"density\":950,\"children\":[{\"type\":\"freeformfinset\",\"finCount\":1,\"thickness\":0.003,\"crossSection\":\"rounded\",\"points\":[[0,0],[0.07,0.09],[0.14,0.09],[0.14,0]]}]}]}", "single fin",
+"inertia.truecg.singlefin", ",\"radialPosition\":", ",\"radialDirection\":", "{\"type\":\"bodytube\",\"length\":0.9,\"outerRadius\":0.049,\"thickness\":0.0012,\"density\":950", "\"children\":[", "\"children\":[{\"type\":\"freeformfinset\",\"finCount\":4,\"thickness\":0.003,\"crossSection\":\"rounded\",\"points\":[[0,0],[0.07,0.09],[0.14,0.09],[0.14,0]]},", "{\"components\":[{\"type\":\"nosecone\",\"length\":0.25,\"aftRadius\":0.049,\"thickness\":0.002},", "zero torque roll", "zero torque trajectory", "flight.truecg.zerotorque.",
+"control never left the rail", "zero torque control failed", "posFSet", ".name", "FLAT", "SPHERICAL", "WGS84", "addCoordinate resulted in NaN location:  location=", " delta=", " newLat=", " newLon=", "Illegal precision: ", "CloneNotSupportedException?!?", "AerodynamicForces[", "component:", "cp:", "CN:", "Cm:", "Cside:", "Cyaw:", "Croll:", "CDaxial:", "CD:", "Positive number pattern not found in ", "Expected \';\' at ", " in ", "Prefix contains special character at ", "Quote opened at ", " was not closed in ",
+"Two group separators at ", "Unexpected \'#\' at non-optional digit part at ", "Pattern does not specify integer digits at ", "Group separator at the end of number at ", "Group separator found at fractional part at ", "Unexpected second decimal separator at ", "Unexpected \'0\' at optional digit part at ", "Unexpected char at exponent at ", "Pattern does not specify exponent digits at ", "Patter is null", "\\Q", "\\E", "\\\\E\\Q", "Trailing content at ", "Expected a JSON object", "\',\' or \'}\'", "\',\' or \']\'",
+"escape", "+-0123456789.eE", "number", "value", "more input", "JSON: expected ", " at ", "Name of type ", ", has changed to ", ". Removing old version.", "Unitgroup of type ", ", has changed from ", "Made a new flightdatatype, but did not know what units to use.", "typeName is null", "units is null", "FlightDataType.TYPE_TIME", "t", "FlightDataType.TYPE_ALTITUDE", "h", "FlightDataType.TYPE_ALTITUDE_ABOVE_SEA", "ha", "FlightDataType.TYPE_VELOCITY_Z", "Vz", "FlightDataType.TYPE_VELOCITY_TOTAL", "Vt", "FlightDataType.TYPE_ACCELERATION_Z",
+"Az", "FlightDataType.TYPE_ACCELERATION_TOTAL", "At", "FlightDataType.TYPE_POSITION_X", "FlightDataType.TYPE_POSITION_Y", "FlightDataType.TYPE_POSITION_XY", "Pl", "FlightDataType.TYPE_POSITION_DIRECTION", "θl", "FlightDataType.TYPE_VELOCITY_XY", "Vl", "FlightDataType.TYPE_ACCELERATION_XY", "Al", "FlightDataType.TYPE_LATITUDE", "FlightDataType.TYPE_LONGITUDE", "FlightDataType.TYPE_AOA", "α", "FlightDataType.TYPE_ROLL_RATE", "dΦ", "FlightDataType.TYPE_PITCH_RATE", "dθ", "FlightDataType.TYPE_YAW_RATE", "dΨ", "FlightDataType.TYPE_ORIENTATION_THETA",
+"Θ", "FlightDataType.TYPE_ORIENTATION_PHI", "Φ", "FlightDataType.TYPE_MASS", "FlightDataType.TYPE_MOTOR_MASS", "mp", "FlightDataType.TYPE_LONGITUDINAL_INERTIA", "Il", "FlightDataType.TYPE_ROTATIONAL_INERTIA", "Ir", "FlightDataType.TYPE_GRAVITY", "g", "FlightDataType.TYPE_CP_LOCATION", "Cp", "FlightDataType.TYPE_CG_LOCATION", "Cg", "FlightDataType.TYPE_STABILITY", "FlightDataType.TYPE_NATURAL_FREQUENCY", "ωn", "FlightDataType.TYPE_NORMAL_FORCE_SLOPE", "CNα", "FlightDataType.TYPE_CORRECTIVE_MOMENT_COEFF", "Ccm",
+"FlightDataType.TYPE_MACH_NUMBER", "M", "FlightDataType.TYPE_REYNOLDS_NUMBER", "R", "FlightDataType.TYPE_THRUST_FORCE", "Ft", "FlightDataType.TYPE_THRUST_WEIGHT_RATIO", "Twr", "FlightDataType.TYPE_DRAG_FORCE", "Fd", "FlightDataType.TYPE_DRAG_COEFF", "FlightDataType.TYPE_FRICTION_DRAG_COEFF", "FlightDataType.TYPE_PRESSURE_DRAG_COEFF", "FlightDataType.TYPE_BASE_DRAG_COEFF", "FlightDataType.TYPE_AXIAL_DRAG_COEFF", "Cda", "FlightDataType.TYPE_NORMAL_FORCE_COEFF", "FlightDataType.TYPE_PITCH_MOMENT_COEFF", "Cθ", "FlightDataType.TYPE_YAW_MOMENT_COEFF",
+"CτΨ", "FlightDataType.TYPE_SIDE_FORCE_COEFF", "Cτs", "FlightDataType.TYPE_ROLL_MOMENT_COEFF", "CτΦ", "FlightDataType.TYPE_ROLL_FORCING_COEFF", "CfΦ", "FlightDataType.TYPE_ROLL_DAMPING_COEFF", "CζΦ", "FlightDataType.TYPE_PITCH_DAMPING_MOMENT_COEFF", "Cζθ", "FlightDataType.TYPE_YAW_DAMPING_MOMENT_COEFF", "CζΨ", "FlightDataType.TYPE_CORIOLIS_ACCELERATION", "Ac", "FlightDataType.TYPE_REFERENCE_LENGTH", "Lr", "FlightDataType.TYPE_REFERENCE_AREA", "FlightDataType.TYPE_WIND_VELOCITY", "Vw", "FlightDataType.TYPE_WIND_DIRECTION",
+"θw", "FlightDataType.TYPE_AIR_TEMPERATURE", "T", "FlightDataType.TYPE_AIR_PRESSURE", "FlightDataType.TYPE_AIR_DENSITY", "ρ", "FlightDataType.TYPE_SPEED_OF_SOUND", "Vs", "FlightDataType.TYPE_TIME_STEP", "dt", "FlightDataType.TYPE_COMPUTATION_TIME", "tc", "ERROR: ", "Shim injector has no binding for: ", "Attempted to set non-surface material ", "Streamer.Streamer", "BasicEventSimulationEngine.nullBranchName", ">>Starting simulation of branch: ", "<<Finished simulating branch: %s    curTime:%s    finTime:%s",
+"Warnings at the end of simulation:  ", "Taking simulation step at t=", " altitude ", "HandleEvents: current branch = ", "Obtained event from queue:  ", "Remaining EventQueue = ", "Queueing Ignition Event for: ", " @: ", "Handling event ", "Ignoring motor ", " ignition event @", "  Igniting motor: ", " @", " detected Motor Burnout for motor ", "@ ", "  on stage ", "separating at stage ", "upper stage is not active; not performing separation", "==>> @ %s; from Branch: %s ---- Branching: %s ---- \n", "deployed recovery devices: ",
+"Simulation hit max time (1200.0s): aborting.", "Simulation resulted in NaN value: simulationTime=", " rocketPosition=", " rocketVelocity=", " rocketOrientationQuaternion=", " rocketRotationVelocity=", " effectiveLaunchRodLength=", "BasicEventSimulationEngine.error.NaNResult", "Exception computing coast time: ", "TubeFinSet.TubeFinSet", "MASSCOMPONENT", "MassComponent.MassComponent", "ALTIMETER", "MassComponent.Altimeter", "FLIGHTCOMPUTER", "MassComponent.FlightComputer", "DEPLOYMENTCHARGE", "MassComponent.DeploymentCharge",
+"TRACKER", "MassComponent.Tracker", "PAYLOAD", "MassComponent.Payload", "RECOVERYHARDWARE", "MassComponent.RecoveryHardware", "BATTERY", "MassComponent.Battery", "/", "The value is too big for long type: ", "The value is too big for long type", "No further elements in RocketComponent iterator", "Rocket modified while being iterated", "remove() not supported by RocketComponent iterator", "mmrsim:not-a-launch-guide", "single-button", "mixed-buttons", "mixed-lug", "buttons", "lug", "Add warning: \"", "Adding event to queue:  ",
+"Warning.RECOVERY_HIGH_SPEED", "Computed flight values: maxAltitude=", " maxVelocity=", " maxAcceleration=", " maxMachNumber=", " timeToApogee=", " flightTime=", " groundHitVelocity=", " launchRodVelocity=", " optimumDelay=", "initializing GroundStepper", "step:  position=", ", velocity=", "EOI", "%32s / %4s - %s", "Invalid UUID string: ", "railbutton", "transition", "bulkhead", "ellipticalfinset", "masscomponent", "podset", "tubefinset", "launchlug", "innertube", "tubecoupler", "freeformfinset", "parallelstage",
+"centeringring", "nosecone", "bodytube", "engineblock", "streamer", "shockcord", "parachute", "trapezoidfinset", "shape", "aftRadius", "thickness", "shapeParameter", "filled", "shoulderRadius", "shoulderLength", "shoulderThickness", "shoulderCapped", "clipped", "foreRadius", "foreShoulderRadius", "foreShoulderLength", "foreShoulderThickness", "aftShoulderRadius", "aftShoulderLength", "aftShoulderThickness", "foreShoulderCapped", "aftShoulderCapped", "outerRadius", "motorMount", "motorOverhang", "finCount", "rootChord",
+"tipChord", "sweep", "height", "cant", "crossSection", "points", "freeformfinset needs at least 3 points", "freeformfinset points must be [[x,y],...] numbers", "rotation", "radialPosition", "radialDirection", "cluster", "Unknown cluster configuration: ", "clusterScale", "clusterRotation", "launchGuide", "outerDiameter", "innerDiameter", "totalHeight", "baseHeight", "flangeHeight", "screwHeight", "diameter", "cd", "lineCount", "lineLength", "surfaceDensity", "surfaceMaterialName", "lineDensity", "lineMaterialName",
+"stripLength", "stripWidth", "cordLength", "radius", "Unknown component type: \'", "density", "materialName", "finish", "airfoilSection", "Unknown airfoilSection \'", "airfoilLeDiamond", "airfoilTeDiamond", "finLeRadius", "filletRadius", "filletDensity", "filletMaterialName", "nozzleExitWeight", "position", "method", "offset", "overrideMass", "overrideCGX", "overrideCD", "overrideCDBodyRatio", "overrideCDBodyIncludesBase", "overrideCDBodyNormalized", "overrideCDReferenceRadius", "overrideSubcomponentsMass",
+"overrideSubcomponentsCG", "overrideSubcomponentsCD", "deployEvent", "deployAltitude", "deployDelay", "regular", "tabHeight", "tabLength", "tabOffsetMethod", "middle", "tabOffset", "innerRadius", "instanceCount", "instanceSeparation", "angleOffset", "radiusMethod", "relative", "radiusOffset", "angleMethod", "surface", "fixed", "absolute", "freeform fins", "Fin set \"", "\": its outline crosses or touches itself, so it cannot be simulated. Redraw it in the fin editor.", "flipped", "packedLength", "packedRadius",
+"Active aerodynamic length", "Can\'t format argument of ", " using ", " conversion", "Either src or dest is null", "java.version", "21", "os.name", "TeaVM", "file.separator", "\\", "path.separator", ":", ";", "line.separator", "java.io.tmpdir", "java.vm.version", "user.home", "/tmp", "0.0", "0.00", "0.000", "0.0000", "0.00000", "0.000000", "0E", "0E+", "2147483648", "cm= %.6fg@[%.6f,%.6f,%.6f]", "....", "InnerTube.InnerTube", "InnerTube.setInstanceCount(..) on an", "Programmer Error:  cannot set the instance count of an InnerTube directly.  Please set setClusterConfiguration(ClusterConfiguration) instead.",
+" attempt to add a MotorConfig to a second mount!", " copyWithOriginalID should return a different instance! ", " copyWithOriginalID should produce different motorSet instances! ", "ERROR", "Error", "NON_FUNCTIONAL", "nonFunctional", "MASS", "Mass", "AERODYNAMIC", "Aerodynamic", "TREE", "UNDO", "Motor", "EVENT", "Event", "TEXTURE", "Texture", "GRAPHIC", "Configuration", "TREE_CHILDREN", "Regex[pattern=", " region=", " lastmatch=", "DotAll", "[attribute=", ", field=", ", beginIndex=", ", endIndex=", "error: attempt to retrieve via a bad stage number: ",
+"[{motors}]", "Duplicate format flags: ", "decomposed Hangul syllable:", "Missing format with for specifier ", "BodyTube.BodyTube", " attempt to add a MotorConfig to a second mount! ", "LaunchLug.Launchlug", "power of ten too big", "WordBoundary", "Infinity", "NaN", "Quaternion instantiated ", "attempting to normalize zero-quaternion", "Quaternion not unit length: ", "Should be zero: ", " c=", "Quaternion[%f,%f,%f,%f,norm=%f]", "openrocket.debug.quaternioncount", "Parachute.Parachute", "Attempted to set non-line material ",
+"(", ")", "+", "+ ", "0-", "0x", "--#+ 0,(<", "UP", "DOWN", "CEILING", "FLOOR", "HALF_UP", "HALF_DOWN", "HALF_EVEN", "UNNECESSARY", "Polystyrene", "Plywood (birch)", "Balsa", "Fiberglass", "Shim Databases: unknown material \'", "\' (", "Too high first altitude: ", "Object has been made immutable at null", "Provided MotorMount was null", "Provided FlightConfigurationId was null", "FlightEvent[type=", ",time=", ",source=", ",data=", " event has a NaN time!", " events should have ", " type data payloads, instead of",
+" type data payloads", " event requires null source component; was ", " events require Warning objects", " events require SimulationAbort objects", "events should have ", "FlightDataTypeGroup.GROUP_TIME", "FlightDataTypeGroup.GROUP_POSITION_AND_MOTION", "FlightDataTypeGroup.GROUP_ORIENTATION", "FlightDataTypeGroup.GROUP_MASS_AND_INERTIA", "FlightDataTypeGroup.GROUP_STABILITY", "FlightDataTypeGroup.GROUP_THRUST_AND_DRAG", "FlightDataTypeGroup.GROUP_COEFFICIENTS", "FlightDataTypeGroup.GROUP_ATMOSPHERIC_CONDITIONS",
+"FlightDataTypeGroup.GROUP_CHARACTERISTIC_NUMBERS", "FlightDataTypeGroup.GROUP_REFERENCE_VALUES", "FlightDataTypeGroup.GROUP_SIMULATION_INFORMATION", "FlightDataTypeGroup.GROUP_CUSTOM", "<Unix MultiLine $>", "MotorInstance Error Id", "mm", "cm", "in", "index out of range: ", "name=", "J", "erg", "BTU", "ft·lbf", "mW", "kW", "ergs", "hp", "kg·m/s", "mV", "V", "mA", "in/64", "ft", "km", "yd", "mi", "nmi", "mm²", "cm²", "m²", "in²", "ft²", "m/s", "km/h", "ft/s", "mph", "kt", "CompassRose.lbl.north", "° ", "CompassRose.lbl.south",
+"CompassRose.lbl.east", "CompassRose.lbl.west", "m/s²", "ft/s²", "G", "kg", "oz", "lb", "kg·cm²", "kg·m²", "oz·in²", "lb·in²", "lb·ft²", "lbf·ft·s²", "rad", "arcmin", "g/cm³", "kg/cm³", "kg/dm³", "kg/m³", "oz/in³", "lb/ft³", "g/cm²", "g/m²", "kg/cm²", "kg/dm²", "kg/m²", "oz/in²", "oz/ft²", "lb/ft²", "g/cm", "g/m", "kg/cm", "kg/dm", "kg/m", "oz/ft", "lbf", "kgf", "Ns", "lbf·s", "ms", "min", "rad/s", "°/s", "r/s", "rpm", "°C", "°F", "mbar", "bar", "atm", "mmHg", "inHg", "psi", "Pa", "‰", "µm", "mil", "mHz", "Hz",
+"kHz", "NONE", "LENGTH", "ALL_LENGTHS", "MOTOR_DIMENSIONS", "DISTANCE", "VELOCITY", "ACCELERATION", "AREA", "STABILITY", "SECONDARY_STABILITY", "INERTIA", "ANGLE", "DENSITY_BULK", "DENSITY_SURFACE", "DENSITY_LINE", "FORCE", "IMPULSE", "TIME_STEP", "SHORT_TIME", "FLIGHT_TIME", "ROLL", "TEMPERATURE", "PRESSURE", "ROUGHNESS", "COEFFICIENT", "SCALING", "STROKE_WIDTH", "VOLTAGE", "CURRENT", "ENERGY", "MOMENTUM", "FREQUENCY", "WINDSPEED", "LATITUDE", "LONGITUDE", "m^2", "m/s^2", "kg m^2", "kg/m^3", "kg m/s", "^\\s*([0-9.,-]+)(.*?)$",
+"EngineBlock.EngineBlock", "Illegal format flags: ", ">> Printing InstanceMap:\n", "....[% 2d]:[%s]\n", "........[@% 2d][% 2d]  %s\n", "^([0-9]+-?|1/([1-8]))?([a-zA-Z])([0-9,]+)(.*?)$", "1"]);
 jl_String.prototype.toString = function() {
     return $rt_ustr(this);
 };

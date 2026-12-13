@@ -1,5 +1,49 @@
 # Patch ledger
 
+## In-line pod base exposure (Tier 0 row 193(a), 2026-12-13)
+
+- **Why:** the topological next-component search can miss a pod's aft
+  continuation and charge a covered end face on the host or pod. With a
+  100 mm body and an 80 mm aft transition at Mach 0.3, the previous Classic
+  artifact charged the same transition 0.084288 in either form and charged
+  the host 0.131700 only when the transition was in an in-line pod.
+- **Change:** `BarrowmanCalculator` indexes fore/aft stations of serial stage
+  bodies and their in-line pod bodies. At the affected bases it uses the largest
+  active cover from a body beginning, spanning or ending at that station. The
+  station tolerance is 1 µm. A stage's aftmost centerline base owns its nozzle
+  credit when its line includes an in-line pod. A mount inside an in-line pod
+  resolves through that pod, and nozzle capacity uses the same base-cover helper.
+- **Round 2 review fixes:** a part beginning at the base station covers it only
+  if it extends aft of that station. Co-terminating parts, including zero-length
+  disks, use the larger effective aft radius and then traversal order to pick
+  one exposed base. A disk's effective radius is the larger of its fore and aft
+  radii for both cover and nozzle-credit ownership. The pods-only credit walk
+  passes through indexed pods only. The base pass refreshes the station index
+  on aerodynamic modification without invalidating the calculator map.
+- **Scope, structurally:** one copy, with the COAXIAL radius method or FREE
+  with a zero radius offset under `MathUtil.equals`. Only pod members, their
+  direct hosts and bases at an active pod member's station interval use
+  geometric cover. Parallel stages and off-axis pod lines are outside the
+  centerline index. The empty index keeps the original next-component
+  calculation. Activity is read on each evaluation so separation can expose
+  the same cached geometry. The counter records geometric evaluations only.
+- **Who moves:** models including Classic can change base CD for in-line pod
+  bodies such as a boat tail or a fin can. The powered models can also move
+  where that stage's single nozzle credit lands. Covered wetted area, pressure
+  drag, body lift, pitch damping and the fin afterbody walk are outside this fix.
+- **Round 1 oracle and artifact (Claude, laptop):** carve passed (1 copied,
+  258 verified unchanged, 40 patched). `goldenJvm` went from 526 to 547 rows,
+  with the first 526 byte-identical. `difftest.mjs` passed on all 547 lines
+  (388 bit-identical, 159 within the stated JS ULP tolerance). Engine tests
+  passed 427/427. The rebuilt artifact contained six `inlinePodBaseCovers`
+  matches. In the upstream reproduction at Classic Mach 0.3, design B matched
+  design A after the fix (base CD 0.084288, host body-tube base CD 0).
+- **Round 2 oracle and artifact (Claude after rebuild):** carve ok (1 copied, 258 verified,
+  40 patched); goldenJvm 526 rows before -> 548 after, the first 526 byte-identical and the
+  21 round 1 rows unchanged; the new reused-calculator row reads 0.0 before the pod move and
+  0.1317 after it; difftest.mjs ok on 548 lines (389 bit-identical, 159 within the stated JS
+  ULP tolerance); engine tests 430/430; artifact grep 6; upstream repro unchanged (B = A).
+
 ## Supersonic shared base coefficient C1 — SHIPPED v0.235, on by default (fix/aero235)
 
 - **v0.235 (Eric, 2026-12-11: "ship all three", Tier 0 row 181's gate):** on by

@@ -245,11 +245,29 @@ describe('ordered physics revision history', () => {
   });
 });
 
-describe('K6 recovery radial placement revision', () => {
-  it('stamps new runs with the latest ring-instance revision', () => {
-    expect(PHYSICS_REVISION).toBe('radius-ring-instances-v10');
+describe('in-line pod base drag provenance', () => {
+  it('stamps new runs and flags older Classic runs with a one-copy coaxial or free zero-offset pod', () => {
+    const id = 'inline-pod-base-drag-v11';
+    expect(PHYSICS_REVISION).toBe(id);
+    const old = { physicsRevision: 'radius-ring-instances-v10' };
+    for (const instanceCount of [undefined, 1, 2]) {
+      for (const radiusMethod of [undefined, 'coaxial', 'free', 'relative', 'surface']) {
+        for (const radiusOffset of [undefined, 0, 0.025]) {
+          const pod: ComponentNode = { type: 'podset', instanceCount, radiusMethod, radiusOffset,
+            children: [{ type: 'bodytube' }] };
+          const tree = treeWith({ type: 'bodytube', children: [pod] });
+          const cur = { ...classicModel, physicsRevisions: physicsRevisionsFor(tree) };
+          const affected = instanceCount === 1 && (radiusMethod === 'coaxial'
+            || (radiusMethod === 'free' && (radiusOffset ?? 0) === 0));
+          expect(physicsRevisionsMissed(old, cur).map(r => r.id)).toEqual(affected ? [id] : []);
+          expect(physicsRevisionsMissed({ physicsRevision: id }, cur)).toEqual([]);
+        }
+      }
+    }
   });
+});
 
+describe('K6 recovery radial placement revision', () => {
   it.each((['parachute', 'streamer', 'shockcord'] as const).flatMap(type =>
     [0, Math.PI / 2].map(radialDirection => ({ type, radialDirection }))))(
     'flags v5 runs with offset $type at $radialDirection radians regardless of fin cant', ({ type, radialDirection }) => {

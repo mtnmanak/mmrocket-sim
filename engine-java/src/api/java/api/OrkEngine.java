@@ -155,7 +155,8 @@ public final class OrkEngine {
      * "messageScanSteps":w,"stageScanSteps":t}. structureScanSteps is how
      * many child-list entries RocketComponent's structure check and
      * getChildPosition scanned; geometryChecks is how many times
-     * BarrowmanCalculator.checkGeometry ran; siblingScanSteps is how many
+     * BarrowmanCalculator.checkGeometry ran; inlinePodBaseCovers counts
+     * geometric base-cover evaluations; siblingScanSteps is how many
      * siblings the fin-interference count and a centering ring's automatic
      * inner radius visited; messageScanSteps is how many stored warnings a new
      * one was compared against; stageScanSteps is how many stage numbers and
@@ -168,11 +169,13 @@ public final class OrkEngine {
     public static String takeWorkCounters() {
         String json = "{\"structureScanSteps\":" + RocketComponent.structureScanSteps
                 + ",\"geometryChecks\":" + BarrowmanCalculator.geometryCheckCalls
+                + ",\"inlinePodBaseCovers\":" + BarrowmanCalculator.inlinePodBaseCovers
                 + ",\"siblingScanSteps\":" + RocketComponent.siblingScanSteps
                 + ",\"messageScanSteps\":" + info.openrocket.core.logging.MessageSet.messageScanSteps
                 + ",\"stageScanSteps\":" + info.openrocket.core.rocketcomponent.Rocket.stageScanSteps + "}";
         RocketComponent.structureScanSteps = 0;
         BarrowmanCalculator.geometryCheckCalls = 0;
+        BarrowmanCalculator.inlinePodBaseCovers = 0;
         RocketComponent.siblingScanSteps = 0;
         info.openrocket.core.logging.MessageSet.messageScanSteps = 0;
         info.openrocket.core.rocketcomponent.Rocket.stageScanSteps = 0;

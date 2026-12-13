@@ -7,7 +7,7 @@ import { PREFERRED_OPENING_SPEED_MS, MAX_CAUTION_OPENING_SPEED_MS } from './reco
 import type { RecordedFlightOverride } from './flightOverrideSummary.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { stageMotorInfo as motorInfoOf } from './flightPipeline.js';
-import { flownRecoveryDevices, hasIgnitionSourceStage, kernelStageIdByNode, motorMounts, mountMotorCount, stageRecoveryById, stages, type FlownRecoveryDevice } from '../tree/treeModel.js';
+import { flownInstanceCount, flownRecoveryDevices, hasIgnitionSourceStage, kernelStageIdByNode, motorMounts, mountMotorCount, stageRecoveryById, stages, type FlownRecoveryDevice } from '../tree/treeModel.js';
 import { lineInstanceCount } from '../tree/counts.js';
 import { numOrNull, num } from '../tree/nodeNum.js';
 // Reports and live alerts share the Mach policy (audit 2026-10-11, S7a-7).
@@ -1560,6 +1560,15 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
   { id: 'radius-ring-instances-v10', description: 'repeated ring and bulkhead mass',
     affects: n => (n.type === 'centeringring' || n.type === 'bulkhead') && lineInstanceCount(n) > 1
       && !(num(n, 'instanceSeparation', 0) === 0 && numOrNull(n, 'overrideMass') !== null) },
+  { id: 'inline-pod-base-drag-v11', description: 'in-line pod base drag',
+    affectsTree: tree => {
+      const visit = (n: ComponentNode): boolean =>
+        (n.type === 'podset' && flownInstanceCount(n) === 1
+          && (n['radiusMethod'] === 'coaxial'
+            || (n['radiusMethod'] === 'free' && num(n, 'radiusOffset', 0) === 0)))
+        || (n.children ?? []).some(visit);
+      return tree.components.some(visit);
+    } },
 ];
 export const PHYSICS_REVISION = PHYSICS_REVISIONS[PHYSICS_REVISIONS.length - 1]!.id;
 

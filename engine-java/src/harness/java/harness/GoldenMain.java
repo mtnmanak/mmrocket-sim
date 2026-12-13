@@ -17,6 +17,7 @@ import info.openrocket.core.rocketcomponent.FreeformFinSet;
 import info.openrocket.core.rocketcomponent.InnerTube;
 import info.openrocket.core.rocketcomponent.NoseCone;
 import info.openrocket.core.rocketcomponent.Parachute;
+import info.openrocket.core.rocketcomponent.PodSet;
 import info.openrocket.core.rocketcomponent.Rocket;
 import info.openrocket.core.rocketcomponent.Transition;
 import info.openrocket.core.rocketcomponent.TrapezoidFinSet;
@@ -74,6 +75,102 @@ public final class GoldenMain {
         normalizedShroudSeparationScenarios();
         experimentalSupersonicBaseScenarios();
         experimentalSweepScenarios();
+        inlinePodBaseScenarios();
+        inlinePodBaseAfterEditScenario();
+    }
+
+    // Keep these rows after the existing golden prefix.
+    private static void inlinePodBaseScenarios() {
+        String nose = "{\"type\":\"nosecone\",\"length\":0.3,\"aftRadius\":0.05,\"thickness\":0.002}";
+        String tail = inlinePodTransition(0.1, 0.05, 0.04);
+        String canTail = inlinePodTransition(0.1, 0.055, 0.04);
+        String mount = "{\"type\":\"innertube\",\"length\":0.07,\"outerRadius\":0.0095,"
+                + "\"thickness\":0.0005,\"motorMount\":true}";
+        String shoulder = inlinePodTransition(0.03, 0.05, 0.055);
+        String flushCan = inlinePod("bottom", 0, "coaxial",
+                shoulder + "," + inlinePodTube(0.2, 0.055, ""));
+        String insetCan = inlinePod("bottom", -0.1, "coaxial",
+                shoulder + "," + inlinePodTube(0.2, 0.055, mount));
+        String tailPod = inlinePod("top", 1, "free", tail);
+        String canTailPod = inlinePod("top", 1, "free", canTail);
+        String[][] shapes = {
+                {"boat-tail", inlinePodTube(1, 0.05, tailPod), ""},
+                {"flush-can", inlinePodTube(1, 0.05, flushCan), ""},
+                {"can-and-tail", inlinePodTube(1, 0.05, flushCan) + "," + canTail, ""},
+                {"inset-can", inlinePodTube(1, 0.05, insetCan), ""},
+                {"recessed-tail", inlinePodTube(1, 0.05, tailPod), inlinePodTube(0.5, 0.05, "")},
+                {"can-and-recessed-tail", inlinePodTube(1, 0.05, flushCan + "," + canTailPod),
+                        inlinePodTube(0.5, 0.055, "")},
+                {"can-and-aft-tube", inlinePodTube(1, 0.05, flushCan) + "," + inlinePodTube(0.3, 0.055, ""), ""},
+        };
+        String[] models = {"classic", "kbf", "supersonic"};
+        double[] machs = {0.3, 0.9, 2.0};
+        for (String[] shape : shapes) {
+            String tree = "{\"components\":[{\"type\":\"stage\",\"nozzleExitDiameter\":0.06,\"children\":["
+                    + nose + "," + shape[1] + "]}";
+            if (!shape[2].isEmpty()) tree += ",{\"type\":\"stage\",\"children\":[" + shape[2] + "]}";
+            for (int model = 0; model < models.length; model++) {
+                int rocket = api.OrkEngine.buildRocket(tree + "]}");
+                api.OrkEngine.setRogersModifiedBarrowman(rocket, model == 1);
+                api.OrkEngine.setSupersonicAero(rocket, model == 2);
+                double[] values = new double[2 * machs.length];
+                for (int i = 0; i < machs.length; i++) {
+                    double mach = machs[i];
+                    java.util.Map<String, Object> sweep = api.JsonLite.parseObject(api.OrkEngine.getDragSweep(
+                            rocket, "{\"machMin\":" + mach + ",\"machMax\":" + mach + ",\"machStep\":1}"));
+                    values[2 * i] = ((Number) ((java.util.List<?>) asMap(sweep.get("powerOff")).get("base")).get(0)).doubleValue();
+                    values[2 * i + 1] = ((Number) ((java.util.List<?>) asMap(sweep.get("powerOn")).get("base")).get(0)).doubleValue();
+                }
+                line("inlinepodbase." + shape[0] + "." + models[model], values);
+                api.OrkEngine.releaseRocket(rocket);
+            }
+        }
+    }
+
+    private static String inlinePodTube(double length, double radius, String children) {
+        return "{\"type\":\"bodytube\",\"length\":" + length + ",\"outerRadius\":" + radius
+                + ",\"thickness\":0.002,\"children\":[" + children + "]}";
+    }
+
+    private static void inlinePodBaseAfterEditScenario() {
+        String tail = inlinePodTransition(0.1, 0.05, 0.04);
+        String hostTube = inlinePodTube(1, 0.05, inlinePod("top", 1, "free", tail));
+        int handle = api.OrkEngine.buildRocket("{\"components\":[" + hostTube + "]}");
+        try {
+            Rocket rocket = api.OrkEngine.getRocketForTesting(handle);
+            FlightConfiguration configuration = rocket.getSelectedConfiguration();
+            BodyTube host = (BodyTube) rocket.getChild(0).getChild(0);
+            PodSet pod = (PodSet) host.getChild(0);
+            BarrowmanCalculator calculator = new BarrowmanCalculator();
+            FlightConditions conditions = new FlightConditions(configuration);
+            double mach = 0.3;
+            conditions.setMach(mach);
+            conditions.setAOA(0);
+
+            double covered = calculator.getForceAnalysis(configuration, conditions, new WarningSet())
+                    .get(host).getBaseCD();
+            pod.setAxialOffset(1.25);
+            double exposed = calculator.getForceAnalysis(configuration, conditions, new WarningSet())
+                    .get(host).getBaseCD();
+            double expected = BarrowmanCalculator.calculateBaseCD(mach);
+            if (!(Math.abs(covered) <= 1e-12 && Math.abs(exposed - expected) <= 1e-12)) {
+                throw new AssertionError("Edited pod must expose the host base: " + covered + " -> " + exposed);
+            }
+            line("inlinepodbase.after-axial-edit", covered, exposed);
+        } finally {
+            api.OrkEngine.releaseRocket(handle);
+        }
+    }
+
+    private static String inlinePodTransition(double length, double foreRadius, double aftRadius) {
+        return "{\"type\":\"transition\",\"shape\":\"conical\",\"length\":" + length + ",\"foreRadius\":" + foreRadius
+                + ",\"aftRadius\":" + aftRadius + ",\"thickness\":0.002}";
+    }
+
+    private static String inlinePod(String method, double offset, String radiusMethod, String children) {
+        return "{\"type\":\"podset\",\"instanceCount\":1,\"radiusMethod\":\"" + radiusMethod
+                + "\",\"radiusOffset\":0,\"position\":{\"method\":\"" + method + "\",\"offset\":" + offset
+                + "},\"children\":[" + children + "]}";
     }
 
     // Research C1 rows are appended so the original default-off prefix can be compared byte for byte.
