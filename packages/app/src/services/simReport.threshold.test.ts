@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FlightResult, StaticInfo } from '@online-openrocket/engine';
 import { DEFAULT_CONDITIONS } from '../components/LaunchPanel.js';
-import { buildSimRun } from './simReport.js';
+import { buildSimRun, commentsOf, runHasCaution, type SimRun } from './simReport.js';
+import { AERO_NAME } from '../prefs/aeroChoice.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
 
 // A changed policy must reach both the condition and the report wording.
@@ -117,6 +118,157 @@ describe('U: report notification units', () => {
       launch: DEFAULT_CONDITIONS, rocketName: 'Units', execMs: 0 });
     expect(run.comments).toContain(`Rod-exit speed ${speed} < ${guidance} guidance.`);
     expect(run.comments).toContain(`${landing} landing target`);
+  });
+});
+
+function fastResult(peak = 2.01, margin = 0.75): FlightResult {
+  const result = fakeResult();
+  result.summary.maxMachNumber = peak;
+  result.series.mach[2] = 2;
+  result.series.mach[3] = peak;
+  result.series.stability[2] = margin;
+  return result;
+}
+
+function barrowmanRun(result: FlightResult, aeroModel: SimRun['aeroModel'], rogersKbf: boolean, stabilityFloorCal?: number) {
+  const run = buildSimRun({ result, info: stabilityFloorCal === undefined ? info : { ...info, stabilityFloorCal },
+    motor, launch: DEFAULT_CONDITIONS, rocketName: 'Fast flight', execMs: 0, aeroModel, rogersKbf });
+  return { run, note: commentsOf(run).find(c => c.text.includes('Above about Mach 2')) };
+}
+
+describe('193(b): supersonic margin advice', () => {
+  const cases = [false, true].flatMap(rogersKbf => [2, 2.01].flatMap(peak =>
+    [0.75, 1.25].flatMap(margin => [false, true].map(tumble => ({ rogersKbf, peak, margin, tumble })))));
+  it.each(cases)('Kbf=$rogersKbf at Mach $peak, margin $margin cal, tumble=$tumble', ({ rogersKbf, peak, margin, tumble }) => {
+    const result = fastResult(peak, margin);
+    if (tumble) result.events.splice(3, 0, { type: 'TUMBLE', time: 2 });
+    const { run, note } = barrowmanRun(result, 'classic', rogersKbf);
+    if (peak === 2) {
+      expect(note).toBeUndefined();
+      expect(run.comments).toContain('supersonic CP travel is not modeled');
+      return;
+    }
+
+    expect(run.comments).not.toContain('supersonic CP travel is not modeled');
+    expect(note?.text).toContain(`the ${AERO_NAME[rogersKbf ? 'kbf' : 'eb']} model`);
+    expect(note?.text).toContain('Supersonic model (Preferences → Aerodynamics)');
+    const caution = tumble || margin < 1;
+    expect(note?.level).toBe(caution ? 'caution' : 'info');
+    expect(runHasCaution(run)).toBe(caution);
+    if (tumble) expect(note?.text).toMatch(/^The simulated rocket lost stability at Mach 2\.01/);
+    else if (caution) expect(note?.text).toMatch(/^Stability margin fell to 0\.75 cal at Mach 2\.00/);
+    else expect(note?.text).toContain('(lowest 1.25 cal, at Mach 2.00)');
+  });
+
+  it.each(['supersonic', 'auto-supersonic', 'hybrid', undefined] as const)('omits the fast margin note for stamp %s', stamp => {
+    const { note, run } = barrowmanRun(fastResult(), stamp, true);
+    expect(note).toBeUndefined();
+    // An unstamped run keeps the Mach-0.9 note it carried before the Mach-2 note existed.
+    if (stamp === undefined) expect(run.comments).toContain('supersonic CP travel is not modeled');
+    else expect(run.comments).not.toContain('supersonic CP travel is not modeled');
+  });
+
+  it.each([undefined, 0.75, 0.8] as const)('compares 0.75 cal with the report floor %s', floor => {
+    const { note } = barrowmanRun(fastResult(), 'classic', true, floor);
+    expect(note?.level).toBe(floor === 0.75 ? 'info' : 'caution');
+  });
+
+  it.each(['APOGEE', 'RECOVERY_DEVICE_DEPLOYMENT', 'TUMBLE', 'SIM_ABORT'] as const)(
+    'stops before %s, and ignores values before guide exit and below Mach 2', type => {
+      const result = fastResult(2.01, 1.25);
+      result.events.splice(3, 0, { type, time: 1.75 });
+      result.series.mach[0] = 2;
+      result.series.stability[0] = -3;
+      result.series.mach[1] = 1.99;
+      result.series.stability[1] = -2;
+      // A below-threshold tumble between the two recorded samples. The next
+      // sample is ineligible even though the summary reached Mach 2.01.
+      if (type === 'TUMBLE') {
+        result.series.mach[3] = 1.98;
+        result.series.mach[4] = 2.01;
+      }
+      result.series.stability[3] = -1;
+      const { note } = barrowmanRun(result, 'classic', true);
+      expect(note).toMatchObject({ level: 'info', text: expect.stringContaining('(lowest 1.25 cal, at Mach 2.00)') });
+    },
+  );
+
+  it('counts a tumble at Mach 2.00, even if it aborted under thrust and the last margin was above the floor', () => {
+    const result = fastResult(2.01, 1.25);
+    result.events.splice(3, 0, { type: 'SIM_ABORT', time: 1, cause: 'TUMBLE_UNDER_THRUST' });
+    const { note } = barrowmanRun(result, 'classic', true);
+    expect(note).toMatchObject({ level: 'caution', text: expect.stringContaining('lost stability at Mach 2.00') });
+  });
+
+  it('reads the tumble Mach from the last finite sample when the abort point carries no Mach (kernel TUMBLE_UNDER_THRUST)', () => {
+    const result = fastResult(2.45, 1.25);
+    const keep = 5;
+    for (const key of Object.keys(result.series) as (keyof FlightResult['series'])[]) {
+      (result.series[key] as unknown[]).length = keep;
+    }
+    result.series.time[4] = 2.5;
+    result.series.mach[3] = 2.45;
+    (result.series.mach as (number | null)[])[4] = null;
+    (result.series.stability as (number | null)[])[4] = null;
+    result.events = [
+      { type: 'LAUNCH', time: 0 }, { type: 'LAUNCHROD', time: 0.15 },
+      { type: 'SIM_ABORT', time: 2.5, cause: 'TUMBLE_UNDER_THRUST' },
+    ];
+    const { note } = barrowmanRun(result, 'classic', false);
+    expect(note).toMatchObject({ level: 'caution', text: expect.stringContaining('lost stability at Mach 2.45') });
+  });
+
+  it('ends the margin window at a tumble below Mach 2, so a later supersonic sample does not count', () => {
+    const result = fastResult(2.01, 1.25);
+    result.series.mach[2] = 1.9;
+    result.series.mach[3] = 2.01;
+    result.series.stability[3] = -1;
+    result.events.splice(2, 0, { type: 'TUMBLE', time: 1.5 });
+    const { note } = barrowmanRun(result, 'classic', true);
+    expect(note?.level).toBe('info');
+    expect(note?.text).not.toContain('fell to');
+    expect(note?.text).not.toContain('lost stability');
+  });
+
+  it('excludes a sample that sits exactly on the stopping event', () => {
+    const result = fastResult(2.01, 1.25);
+    result.series.stability[3] = -1;
+    result.events.splice(2, 0, { type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 2 });
+    const { note } = barrowmanRun(result, 'classic', true);
+    expect(note).toMatchObject({ level: 'info', text: expect.stringContaining('(lowest 1.25 cal, at Mach 2.00)') });
+  });
+
+  it('leaves the margin unquantified when the flight has no guide-exit event', () => {
+    const result = fastResult(2.01, 0.75);
+    result.events = result.events.filter(e => e.type !== 'LAUNCHROD');
+    const { note } = barrowmanRun(result, 'classic', true);
+    expect(note?.level).toBe('info');
+    expect(note?.text).not.toContain('fell to');
+  });
+
+  it('uses the lowest eligible sample even when a later eligible sample is higher', () => {
+    const result = fastResult(2.5, 1.25);
+    result.series.mach[1] = 2.2;
+    result.series.stability[2] = 0.5;
+    const { note } = barrowmanRun(result, 'classic', true);
+    expect(note).toMatchObject({ level: 'caution', text: expect.stringContaining('fell to 0.50 cal at Mach 2.00') });
+  });
+
+  it('does not treat a supersonic tumble after apogee as the ascent outcome', () => {
+    const result = fastResult(2.01, 1.25);
+    result.events.splice(5, 0, { type: 'TUMBLE', time: 6.9 });
+    result.series.mach[4] = 2.01;
+    result.series.mach[5] = 2;
+    const { note } = barrowmanRun(result, 'classic', true);
+    expect(note).toMatchObject({ level: 'info', text: expect.stringContaining('(lowest 1.25 cal, at Mach 2.00)') });
+  });
+
+  it('leaves the margin unquantified when the Mach window has no finite margin sample', () => {
+    const result = fastResult(2.01, NaN);
+    result.series.stability[3] = NaN;
+    const { note } = barrowmanRun(result, 'classic', false);
+    expect(note).toMatchObject({ level: 'info', text: expect.stringContaining('can make the predicted stability margin too low') });
+    expect(note?.text).not.toMatch(/lowest|NaN/);
   });
 });
 

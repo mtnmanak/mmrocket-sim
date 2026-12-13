@@ -57,7 +57,7 @@ import { ComponentTree } from './components/ComponentTree.js';
 import { FlightCharts } from './components/FlightCharts.js';
 import { DragPanel } from './components/DragPanel.js';
 import { kernelSimOptions, hasLaunchGuides, LaunchPanel, PANEL_TIME_STEP_FLOOR_S, type LaunchConditions } from './components/LaunchPanel.js';
-import { MACH_AUTO_THRESHOLD } from './services/machProbe.js';
+import { MACH_AUTO_THRESHOLD, MACH_BARROWMAN_MARGIN_THRESHOLD } from './services/machProbe.js';
 import { NoticeBar, type Notice, type NoticeSeverity } from './components/NoticeBar.js';
 import { MeasuredMassBox } from './components/MeasuredMassBox.js';
 import { MotorPadMass } from './components/MotorPadMass.js';
@@ -4637,6 +4637,7 @@ export function App() {
   // The Results column's classic-model Mach warning, read by its always-mounted region.
   const machWarning = !inspectedSummary && !!shownResult && lastRun?.aeroModel === 'classic'
     && shownResult.summary.maxMachNumber > MACH_AUTO_THRESHOLD;
+  const fastBarrowmanAlert = machWarning && shownResult.summary.maxMachNumber > MACH_BARROWMAN_MARGIN_THRESHOLD;
 
   // Vitals strip: apogee of the most recent flight (fresh sim or reopened run).
   const lastApogee = shownResult?.summary.maxAltitude ?? lastRun?.maxAltitude ?? null;
@@ -6449,8 +6450,11 @@ export function App() {
           {machWarning && shownResult && (
             <div className="file-note file-note-warn">
               ⚠ This flight reaches <strong>Mach {shownResult.summary.maxMachNumber.toFixed(2)}</strong> on
-              the classic aero model, which is approximate past ~Mach {MACH_AUTO_THRESHOLD} — supersonic CP travel
-              (the stability hazard on fast flights) is not modeled. A wind-tunnel-validated
+              the {fastBarrowmanAlert ? aeroModelLabel('classic', lastRun?.rogersKbf) : 'classic aero'} model,
+              which is approximate past ~Mach {MACH_AUTO_THRESHOLD}{fastBarrowmanAlert
+                ? ". Above about Mach 2 it places the centre of pressure too far forward: the stability margin it shows there is lower than the rocket's real margin, and a simulated flight can tumble when the real rocket would not."
+                : ' — supersonic CP travel (the stability hazard on fast flights) is not modeled.'}{' '}
+              A wind-tunnel-validated
               supersonic model is available. Note: a model applies to the <strong>entire
               flight</strong>, subsonic portions included, so stability and apogee will shift when
               it changes.{' '}

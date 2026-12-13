@@ -350,22 +350,30 @@ describe('App results column — regions toggled to sr-only while empty', () => 
     expect(indicator?.getAttribute('title')).toBe('Auto aero selected the supersonic model. Stability, drag analysis and flights use that model.');
   }, 30_000);
 
-  it('the classic-model Mach warning lands in the region that was already there', async () => {
+  it.each([
+    { choice: 'eb', peak: MACH_AUTO_THRESHOLD + 0.3, model: 'classic aero', fast: false },
+    { choice: 'eb', peak: 2, model: 'classic aero', fast: false },
+    { choice: 'eb', peak: 2.01, model: 'Classic Extended Barrowman', fast: true },
+    { choice: 'kbf', peak: 2.01, model: 'Rogers Modified Barrowman (Kbf)', fast: true },
+  ])('the Mach $peak warning for $choice lands in the region that was already there', async ({ choice, peak, model, fast }) => {
     await mountApp();
     const aero = host.querySelector<HTMLSelectElement>('.vitals-aero-select')!;
-    await act(async () => { aero.value = 'eb'; aero.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => { aero.value = choice; aero.dispatchEvent(new Event('change', { bubbles: true })); });
     const real = vi.mocked(flyLaunch).getMockImplementation()!;
     vi.mocked(flyLaunch).mockImplementationOnce(async (...args) => {
       const flight = await real(...args);
       return { ...flight, result: { ...flight.result,
-        summary: { ...flight.result.summary, maxMachNumber: MACH_AUTO_THRESHOLD + 0.3 } } };
+        summary: { ...flight.result.summary, maxMachNumber: peak } } };
     });
     await openTab('Results');
     const region = emptyRegion('.results-column > .mach-warn-alert');
     // In the column's flex gap, so it is out of the flow while empty.
     expect(region.classList.contains('sr-only')).toBe(true);
     await act(async () => { button('Launch').click(); });
-    await waitFor(() => (region.textContent ?? '').includes('on the classic aero model'), 'the Mach warning');
+    await waitFor(() => (region.textContent ?? '').includes(`on the ${model} model`), 'the Mach warning');
+    expect(region.textContent?.includes('supersonic CP travel')).toBe(!fast);
+    expect(region.textContent?.includes('places the centre of pressure too far forward')).toBe(fast);
+    expect(region.querySelector('button')?.textContent).toContain('Try Auto & re-fly (this session)');
     expect(host.querySelector('.results-column > .mach-warn-alert')).toBe(region);
     expect(region.classList.contains('sr-only')).toBe(false);
     expect(region.querySelector('.file-note.file-note-warn')).not.toBeNull();

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { probeFlight, testMotor, testResolution } from './autoDelay.testSupport.js';
 import { addRun, loadRuns } from './simStore.js';
+import { aeroModelFor } from './flightPipeline.js';
 import { motorDataKeyOf, type SimRun, buildSimRun } from './simReport.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { FlightResult, IgnitionEvent, MotorSpec, OrkRocket, RocketTree } from '@online-openrocket/engine';
@@ -199,6 +200,25 @@ it('S7a-b4 keeps the Auto Mach probe inside the reported time limit', async () =
   expect(limits[0]).toBe(1);
   expect(result.usedSupersonic).toBe(false);
 });
+
+it.each([{ probeMach: 2.5, flightsBeforeUpgrade: 1 }, { probeMach: 0.8, flightsBeforeUpgrade: 2 }])(
+  '193(b) stamps an Auto flight with probe Mach $probeMach and flight Mach 2.2 as auto-supersonic',
+  async ({ probeMach, flightsBeforeUpgrade }) => {
+    const { handle, calls } = recordingHandle();
+    const simulate = handle.simulate;
+    handle.simulate = options => {
+      const result = simulate(options);
+      result.summary.maxMachNumber = options?.delayProbe === false ? 2.2 : probeMach;
+      return result;
+    };
+    const out = await flyLaunch(handle, { ...staged(false), aeroMode: 'auto' });
+    const upgrade = calls.findIndex(([type, enabled]) => type === 'supersonic' && enabled === true);
+    expect(upgrade).toBeGreaterThanOrEqual(0);
+    expect(calls.slice(0, upgrade).filter(([type]) => type === 'simulate')).toHaveLength(flightsBeforeUpgrade);
+    expect(aeroModelFor('auto', out.usedSupersonic)).toBe('auto-supersonic');
+    expect(out.result.summary.maxMachNumber).toBe(2.2);
+  },
+);
 
 it.each(['constructor', 'toString', '__proto__'])('names a refused Auto mount %s without an inherited label', async id => {
   const { handle } = recordingHandle();

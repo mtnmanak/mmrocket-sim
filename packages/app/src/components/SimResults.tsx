@@ -10,7 +10,7 @@ import { MountDelayReport } from './MountDelayReport.js';
 import { railNeededLine } from '../services/railNeeded.js';
 import { FlightLoadStats } from './FlightLoadStats.js';
 import { LOAD_WINDOW } from '../services/flightLoads.js';
-import { MACH_AUTO_THRESHOLD } from '../services/machProbe.js';
+import { MACH_AUTO_THRESHOLD, MACH_BARROWMAN_MARGIN_THRESHOLD } from '../services/machProbe.js';
 import { PAD_GUST_SETTING_LABEL, windProfileSummary } from '../services/windProfile.js';
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
@@ -261,6 +261,8 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
           {run.aeroModel === 'classic' && Number.isFinite(run.maxMach) && run.maxMach > MACH_AUTO_THRESHOLD && (
             <span className="chart-model-limit simdet-model-limit">
               {' '}— classic aero model, approximate past Mach {MACH_AUTO_THRESHOLD} (flown to Mach {run.maxMach.toFixed(2)})
+              {run.maxMach > MACH_BARROWMAN_MARGIN_THRESHOLD
+                ? '; shows less stability margin than the rocket has above about Mach 2' : ''}
             </span>
           )}
         </h2>

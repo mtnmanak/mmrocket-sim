@@ -26,7 +26,7 @@ import { planConfigSwitch, planImport, resolveImportMotors } from './importApply
 import { DEFAULT_CONDITIONS, flownMaxFlightTimeS, kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { loadCatalogueMotor } from './motorMatch.js';
 import { importOrk } from './orkFile.js';
-import { buildSimRun, formatFlightChartLabel, formatRunLabel, runStabilityState, type DesignMatchKey, type FreshSimRun } from './simReport.js';
+import { buildSimRun, commentsOf, formatFlightChartLabel, formatRunLabel, runStabilityState, type DesignMatchKey, type FreshSimRun } from './simReport.js';
 import { comparable } from './simulate.testSupport.js';
 import { flyBuiltDesign, type BuiltLaunchInput } from './simulateDesign.js';
 import { statedWeightTextFor } from './unitText.js';
@@ -839,6 +839,44 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     const { built, out } = await bothWays(blank(tree, { [core]: c6, 'pod-mmt': refused }), CLASSIC);
     expect(built.motorFailures.map((f) => f.mountId)).toEqual(['pod-mmt']);
     expect(out.run.delayResolution?.mounts.map((m) => m.mountId)).toEqual([core]);
+  }, 30000);
+
+  it('193(b) changes only report comments and their levels when the fast-flight margin falls', async () => {
+    const tree = defaultTree();
+    const mountId = motorMounts(tree)[0]!.id!;
+    const motor = (await loadCatalogueMotor('AeroTech', 'F67', 6))!;
+    const state = blank(tree, { [mountId]: motor });
+    const { out } = await bothWays(state, CLASSIC);
+    const { d, built, provenance } = prepare(state, CLASSIC);
+    const input = { built, tree, derived: { ...d, primaryMountId: d.primaryMountId! }, launch: state.launch,
+      aero: CLASSIC, activeConfigId: null, savedConfigs: [], flightOverrides: [], provenance, onSupersonicUpgrade: () => {} };
+
+    const reports = [];
+    for (const margin of [1.25, 0.5]) {
+      const flight = structuredClone(out.flight);
+      const { summary, series, events } = flight.result;
+      const guideExit = events.find(e => e.type === 'LAUNCHROD')!.time;
+      const apogee = events.find(e => e.type === 'APOGEE')!.time;
+      const i = series.time.findIndex(t => t > guideExit && t < apogee);
+      expect(i).toBeGreaterThanOrEqual(0);
+      summary.maxMachNumber = 2.5;
+      series.mach[i] = 2.5;
+      series.stability[i] = margin;
+      const expectedFlight = structuredClone(flight);
+      vi.mocked(flyLaunch).mockResolvedValueOnce(flight);
+      const launched = await flyBuiltDesign(input);
+      expect(launched.flight).toStrictEqual(expectedFlight);
+      reports.push(launched.run);
+    }
+
+    const [info, caution] = reports;
+    expect(commentsOf(info!).find(note => note.text.includes('Above about Mach 2'))?.level).toBe('info');
+    expect(commentsOf(caution!).find(note => note.text.includes('Above about Mach 2'))?.level).toBe('caution');
+    const { comments: _info, commentLevels: _infoLevels, ...infoFields } = comparable(info!);
+    const { comments: _caution, commentLevels: _cautionLevels, ...cautionFields } = comparable(caution!);
+    expect(cautionFields).toStrictEqual(infoFields);
+    const table = runsToTable([caution!]);
+    expect(table.rows[0]![table.headers.indexOf('Comments')]).toContain('Stability margin fell to 0.50 cal at Mach 2.50.');
   }, 30000);
 
   it('Auto aero with Auto delay: the probe upgrades it, and the delay is re-solved in the same budget', async () => {
