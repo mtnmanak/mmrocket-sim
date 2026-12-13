@@ -371,8 +371,19 @@ describe('App results column — regions toggled to sr-only while empty', () => 
     expect(region.classList.contains('sr-only')).toBe(true);
     await act(async () => { button('Launch').click(); });
     await waitFor(() => (region.textContent ?? '').includes(`on the ${model} model`), 'the Mach warning');
-    expect(region.textContent?.includes('supersonic CP travel')).toBe(!fast);
-    expect(region.textContent?.includes('places the centre of pressure too far forward')).toBe(fast);
+    const text = region.textContent!;
+    const transonic = text.indexOf('Near Mach 1 it can show too much stability margin');
+    const mach2 = text.indexOf('Above about Mach 2');
+    expect(text).toContain('approximate past ~Mach 0.9');
+    expect(transonic).toBeGreaterThanOrEqual(0);
+    if (fast) {
+      expect(mach2).toBeGreaterThan(transonic);
+      expect(text).toContain('every rocket measured');
+      expect(text).toContain('Real rockets also lose stability margin');
+    } else {
+      expect(mach2).toBe(-1);
+    }
+    expect(text).toContain('entire flight');
     expect(region.querySelector('button')?.textContent).toContain('Try Auto & re-fly (this session)');
     expect(host.querySelector('.results-column > .mach-warn-alert')).toBe(region);
     expect(region.classList.contains('sr-only')).toBe(false);

@@ -1055,7 +1055,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // 193(b) adds the Mach 2 boundary to the classic-model alert (App) and the CP chart hint
     // (DragPanel). simReport.threshold covers peaks 2.00 and 2.01 for both stamps; App.liveRegions
     // and DragPanel tests cover the two surfaces. The flight and its numbers are unchanged.
-    'App.tsx': reviewedCensus.app['App.tsx'] - 2 + 1,
+    // Round 2 shares the measured Mach 2 comparison with the flight report.
+    'App.tsx': reviewedCensus.app['App.tsx'] - 2 + 1 - 1,
     'components/DragPanel.tsx': reviewedCensus.app['components/DragPanel.tsx'] + 1,
     'components/DesignConfirms.tsx': reviewedCensus.app['components/DesignConfirms.tsx'] + 1,
     // S7d-2 displays the existing altitude comparison on Fly. App.weather
@@ -1140,7 +1141,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // the warning and caution copy in simReport.test and buildDesign.test.
     // 193(b) adds the Mach 2 margin note: the strict Mach 2 peak, the Mach 2 sample window, the
     // report floor and the tumble Mach (simReport.threshold covers each boundary).
-    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13 + 4, // round 3: boundary-aware wording and saved-verdict reconciliation
+    // Round 2 adds a counted literal for the measured Mach 2 ranges without adding a threshold.
+    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13 + 4 + 1, // round 3: boundary-aware wording and saved-verdict reconciliation
     // W2E S7c-3: remove the receipt-only approximate-equality check. The floor
     // now uses the same strict comparison as the kernel path. laneJ5 verifies
     // the selected site's snapshot, kernel settings and both host receipts.

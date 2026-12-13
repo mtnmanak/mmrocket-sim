@@ -1870,6 +1870,16 @@ function inFlightDeployTime(events: FlightEvent[]): number | null {
     && (ground === undefined || e.time < ground))?.time ?? null;
 }
 
+export const BARROWMAN_TRANSONIC_MARGIN_NOTE =
+  'Near Mach 1 it can show too much stability margin, as it did in tests on two sounding-rocket configurations.';
+
+export function barrowmanMach2Evidence(model: string): string {
+  return `Above about Mach 2 the ${model} model placed the centre of pressure too far forward on every rocket measured `
+    + '(four slender, tail-finned configurations). Between Mach 2 and 2.4, Kbf showed 0.4–2.4 calibers less margin than measured. '
+    + 'Classic showed 0.9–4.3 calibers less. The largest errors were on long bodies with small fins. '
+    + 'Real rockets also lose stability margin as Mach rises in this range.';
+}
+
 /** Main-flight samples before apogee, recovery, tumbling or abort. */
 function fastBarrowmanMarginNote(
   result: FlightResult, guideExit: number | null, deploy: number | null, floorCal: number, model: string,
@@ -1879,7 +1889,7 @@ function fastBarrowmanMarginNote(
   const tumble = eventTime(result, 'TUMBLE') ?? (abort?.cause === 'TUMBLE_UNDER_THRUST' ? abort.time : null);
   const end = Math.min(eventTime(result, 'APOGEE') ?? Infinity, deploy ?? Infinity,
     tumble ?? Infinity, abort?.time ?? Infinity);
-  const limit = `Above about Mach 2 the ${model} model places the centre of pressure too far forward`;
+  const evidence = barrowmanMach2Evidence(model);
   const alternative = `the ${AERO_NAME.supersonic} model (Preferences → Aerodynamics)`;
 
   if (guideExit !== null && tumble !== null && tumble >= guideExit && tumble === end) {
@@ -1899,8 +1909,8 @@ function fastBarrowmanMarginNote(
     }
     if (mach !== null && mach >= MACH_BARROWMAN_MARGIN_THRESHOLD) {
       return { level: 'caution', text: `The simulated rocket lost stability at Mach ${mach.toFixed(2)}. `
-        + limit + ', so a simulated flight can tumble when the real rocket would not. '
-        + 'This does not show the rocket is stable either. '
+        + `${evidence} A simulated flight can tumble even when the real rocket flies straight. `
+        + 'Verify the rocket’s stability before flight. '
         + `Fly it on ${alternative} and compare the two before trusting this apogee.` };
     }
   }
@@ -1916,18 +1926,17 @@ function fastBarrowmanMarginNote(
   }
 
   if (!lowest) {
-    return { level: 'info', text: limit + '. That can make the predicted stability margin too low. '
+    return { level: 'info', text: `${evidence} `
       + `To compare, fly it on ${alternative}.` };
   }
   const { margin, mach } = lowest;
   const reading = `${margin.toFixed(2)} cal at Mach ${mach.toFixed(2)}`;
   if (margin < floorCal) {
-    return { level: 'caution', text: `Stability margin fell to ${reading}. ` + limit
-      + ', so it shows less margin there than the rocket really has. The low figure may come from the model and not from the rocket. '
-      + `It does not show the rocket is stable either. Fly it on ${alternative} and compare before changing the design.` };
+    return { level: 'caution', text: `Stability margin fell to ${reading}. ${evidence} `
+      + `Verify the rocket’s stability before flight. Fly it on ${alternative} and compare before changing the design.` };
   }
-  return { level: 'info', text: limit + '. The stability margin shown for that part of this flight '
-    + `(lowest ${margin.toFixed(2)} cal, at Mach ${mach.toFixed(2)}) is lower than the rocket's real margin. `
+  return { level: 'info', text: `${evidence} The simulated stability margin above about Mach 2 `
+    + `(lowest ${margin.toFixed(2)} cal, at Mach ${mach.toFixed(2)}) may be too low. `
     + `To compare, fly it on ${alternative}.` };
 }
 
@@ -2860,21 +2869,18 @@ export function buildSimRun(input: {
       && t.startsWith('Possible base-drag model:') ? t.replace(` ${BASE_DRAG_MARGIN_NOTE}`, '') : t;
     say(formatWarningText(text, units), tier === 'danger' ? 'warning' : tier === 'caution' ? 'caution' : 'info');
   }
-  // Supersonic flight on the classic model: the flyer should know a validated
-  // model exists — and that switching changes the model for the WHOLE flight.
-  // The Mach-2 note needs the stamp (it names Classic or Kbf); an unstamped run
-  // keeps the older Mach-0.9 note below, as it did before the Mach-2 note existed.
-  if (aeroModel !== undefined && summary.maxMachNumber > MACH_BARROWMAN_MARGIN_THRESHOLD) {
-    if (aeroModel === 'classic') {
-      const note = fastBarrowmanMarginNote(result, tRodExit, tDeploy, floorCal, aeroModelLabel(aeroModel, rogersKbf));
-      say(note.text, note.level);
-    }
-  } else if ((aeroModel ?? 'classic') === 'classic' && summary.maxMachNumber > MACH_AUTO_THRESHOLD) {
+  // Unstamped runs retain the Mach-0.9 note. The Mach-2 note names the model
+  // from the run stamp and follows the transonic note on fast flights.
+  if ((aeroModel ?? 'classic') === 'classic' && summary.maxMachNumber > MACH_AUTO_THRESHOLD) {
     say(
       `Flight reaches Mach ${summary.maxMachNumber.toFixed(2)} on the classic aero model, `
-      + `which is approximate past ~Mach ${MACH_AUTO_THRESHOLD} (supersonic CP travel is not modeled). `
+      + `which is approximate past ~Mach ${MACH_AUTO_THRESHOLD}. ${BARROWMAN_TRANSONIC_MARGIN_NOTE} `
       + 'Preferences → Aerodynamics offers a validated supersonic model — switching '
       + 'changes the model for the entire flight, so expect stability and apogee to shift.');
+  }
+  if (aeroModel === 'classic' && summary.maxMachNumber > MACH_BARROWMAN_MARGIN_THRESHOLD) {
+    const note = fastBarrowmanMarginNote(result, tRodExit, tDeploy, floorCal, aeroModelLabel(aeroModel, rogersKbf));
+    say(note.text, note.level);
   }
   // THE FLOWN THRUST IS NOT THE PUBLISHED CURVE (2026-09-08). Said only when
   // the design actually carried a nozzle AND the model admits the term, which

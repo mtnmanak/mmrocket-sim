@@ -262,7 +262,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
             <span className="chart-model-limit simdet-model-limit">
               {' '}— classic aero model, approximate past Mach {MACH_AUTO_THRESHOLD} (flown to Mach {run.maxMach.toFixed(2)})
               {run.maxMach > MACH_BARROWMAN_MARGIN_THRESHOLD
-                ? '; shows less stability margin than the rocket has above about Mach 2' : ''}
+                ? '; may show too little stability margin above about Mach 2' : ''}
             </span>
           )}
         </h2>

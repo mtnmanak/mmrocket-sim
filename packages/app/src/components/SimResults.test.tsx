@@ -570,7 +570,7 @@ it.each([
     data: { maxAltitude: 123, aeroModel, rogersKbf, maxMach } }] })[0]!;
   render(<SimRunDetails run={imported} />);
   expect(host.querySelector('.panel-head h2')!.textContent!.includes(
-    '; shows less stability margin than the rocket has above about Mach 2',
+    '; may show too little stability margin above about Mach 2',
   )).toBe(show);
 });
 
