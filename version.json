@@ -1,5 +1,5 @@
 {
-  "version": "0.239",
+  "version": "0.240",
   "released": "2026-12-13",
-  "note": "RASAero launch-site pressure read as RASAero means it, and consistent names for custom motor settings."
+  "note": "Base drag behind in-line pods, RASAero fin cans as part of the airframe, stability notes on fast flights, OpenRocket 22.02 diameters, and one surface finish for a whole rocket or stage."
 }

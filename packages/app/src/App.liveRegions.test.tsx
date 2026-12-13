@@ -379,7 +379,7 @@ describe('App results column — regions toggled to sr-only while empty', () => 
     if (fast) {
       expect(mach2).toBeGreaterThan(transonic);
       expect(text).toContain('every rocket measured');
-      expect(text).toContain('Real rockets also lose stability margin');
+      expect(text).toContain('Measured rockets also tend to lose stability margin');
     } else {
       expect(mach2).toBe(-1);
     }

@@ -1885,8 +1885,8 @@ export const BARROWMAN_TRANSONIC_MARGIN_NOTE =
 export function barrowmanMach2Evidence(model: string): string {
   return `Above about Mach 2 the ${model} model placed the centre of pressure too far forward on every rocket measured `
     + '(four slender, tail-finned configurations). Between Mach 2 and 2.4, Kbf showed 0.4–2.4 calibers less margin than measured. '
-    + 'Classic showed 0.9–4.3 calibers less. The largest errors were on long bodies with small fins. '
-    + 'Real rockets also lose stability margin as Mach rises in this range.';
+    + 'Classic showed 0.8–4.3 calibers less. The largest errors were on long bodies with small fins. '
+    + 'Measured rockets also tend to lose stability margin as Mach rises in this range.';
 }
 
 /** Main-flight samples before apogee, recovery, tumbling or abort. */

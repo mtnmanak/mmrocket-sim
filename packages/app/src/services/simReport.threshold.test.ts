@@ -157,8 +157,8 @@ describe('193(b): supersonic margin advice', () => {
     expect(note?.text).toContain(`the ${AERO_NAME[rogersKbf ? 'kbf' : 'eb']} model`);
     expect(note?.text).toContain('every rocket measured (four slender, tail-finned configurations)');
     expect(note?.text).toContain('Kbf showed 0.4–2.4 calibers less margin than measured');
-    expect(note?.text).toContain('Classic showed 0.9–4.3 calibers less');
-    expect(note?.text).toContain('Real rockets also lose stability margin');
+    expect(note?.text).toContain('Classic showed 0.8–4.3 calibers less');
+    expect(note?.text).toContain('Measured rockets also tend to lose stability margin');
     expect(note?.text).toContain('Supersonic model (Preferences → Aerodynamics)');
     const caution = tumble || margin < 1;
     expect(note?.level).toBe(caution ? 'caution' : 'info');
