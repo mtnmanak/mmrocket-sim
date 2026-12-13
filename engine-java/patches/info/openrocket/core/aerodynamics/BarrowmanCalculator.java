@@ -68,6 +68,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	
 	private Map<RocketComponent, RocketComponentCalc> calcMap = null;
 	private InlinePodBaseIndex inlinePodBaseIndex = null;
+	private ModID inlinePodBaseModID = null;
 
 	private double cacheDiameter = -1;
 	private double cacheLength = -1;
@@ -1449,6 +1450,12 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		
 		if (calcMap == null)
 			buildCalcMap(configuration);
+
+		// Force analysis can reuse calcMap across an edit without calling checkCache.
+		Rocket rocket = configuration.getRocket();
+		if (inlinePodBaseModID != rocket.getAerodynamicModID()) {
+			rebuildInlinePodBaseIndex(rocket);
+		}
 		
 		base = effectiveBaseCD(conditions.getMach());
 		total = 0;
@@ -1591,6 +1598,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		final List<BaseStation> stations = new ArrayList<>();
 		final Map<SymmetricComponent, BaseStation> byComponent = new HashMap<>();
 		final Set<AxialStage> podStages = new HashSet<>();
+		final Set<PodSet> inlinePods = new HashSet<>();
 
 		void addLine(RocketComponent line, AxialStage stage, boolean inPod) {
 			for (RocketComponent child : line.getChildren()) {
@@ -1602,7 +1610,10 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 				if (inPod) podStages.add(stage);
 				if (hostsPod) {
 					for (RocketComponent attachment : component.getChildren()) {
-						if (isInlinePod(attachment)) addLine(attachment, stage, true);
+						if (isInlinePod(attachment)) {
+							inlinePods.add((PodSet) attachment);
+							addLine(attachment, stage, true);
+						}
 					}
 				}
 			}
@@ -1657,6 +1668,16 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		return InlinePodBaseIndex.EMPTY;
 	}
 
+	private void rebuildInlinePodBaseIndex(Rocket rocket) {
+		inlinePodBaseIndex = buildInlinePodBaseIndex(rocket);
+		inlinePodBaseModID = rocket.getAerodynamicModID();
+	}
+
+	private static double effectiveAftRadius(SymmetricComponent component) {
+		return component.getLength() == 0 ? Math.max(component.getForeRadius(), component.getAftRadius())
+				: component.getAftRadius();
+	}
+
 	/** Base exposure for an in-line pod airframe, shared by drag and nozzle capacity. */
 	private static double baseCoverRadius(SymmetricComponent s, double aftRadius,
 			FlightConfiguration configuration, InlinePodBaseIndex index) {
@@ -1679,13 +1700,13 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		double after = station.xAft + BASE_STATION_TOL;
 		for (BaseStation other : index.stations) {
 			if (other == station || !configuration.isComponentActive(other.component)) continue;
-			if (Math.abs(other.xFore - station.xAft) <= BASE_STATION_TOL
-					&& (other.xAft > after || other.order > station.order)) {
+			if (Math.abs(other.xFore - station.xAft) <= BASE_STATION_TOL && other.xAft > after) {
 				cover = Math.max(cover, other.component.getForeRadius());
 			} else if (other.xFore < before && other.xAft > after) {
 				cover = Math.max(cover, other.component.getRadius(station.xAft - other.xFore));
-			} else if (other.xFore < before && Math.abs(other.xAft - station.xAft) <= BASE_STATION_TOL) {
-				double radius = other.component.getAftRadius();
+			} else if (Math.abs(other.xAft - station.xAft) <= BASE_STATION_TOL) {
+				// Co-terminating bodies, including disks, have one winner.
+				double radius = effectiveAftRadius(other.component);
 				if (radius > aftRadius || (radius == aftRadius && other.order < station.order)) {
 					cover = Math.max(cover, radius);
 				}
@@ -1724,7 +1745,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		Map<SymmetricComponent, Double> bases = new LinkedHashMap<>();
 		for (RocketComponent mount : mounts) {
 			RocketComponent line = mount.getParent();
-			while (line != null && line != stage && (!(line instanceof PodSet) || isInlinePod(line))
+			while (line != null && line != stage && (!(line instanceof PodSet) || index.inlinePods.contains(line))
 					&& !(line instanceof AxialStage)) {
 				line = line.getParent();
 			}
@@ -1763,7 +1784,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	/** Same cover and zero-length rules as calculateBaseCD's exposed base. */
 	private static double exposedNozzleBaseArea(SymmetricComponent s, FlightConfiguration configuration,
 			InlinePodBaseIndex index) {
-		double aft = s.getLength() == 0 ? Math.max(s.getForeRadius(), s.getAftRadius()) : s.getAftRadius();
+		double aft = effectiveAftRadius(s);
 		double fore = baseCoverRadius(s, aft, configuration, index);
 		return aft > fore ? Math.PI * (pow2(aft) - pow2(fore)) : 0.0;
 	}
@@ -1794,7 +1815,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			double first = aftmost - BASE_STATION_TOL;
 			for (BaseStation station : index.stations) {
 				if (station.stage != stage || station.xAft < first) continue;
-				double radius = station.component.getAftRadius();
+				double radius = effectiveAftRadius(station.component);
 				if (radius > largestRadius) {
 					base = station;
 					largestRadius = radius;
@@ -2101,6 +2122,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		
 		calcMap = null;
 		inlinePodBaseIndex = null;
+		inlinePodBaseModID = null;
 		bodyReferenceProbe = null;
 		fullBodyReference = Double.NaN;
 		normalizedBodyScales.clear();
@@ -2111,7 +2133,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	
 	private void buildCalcMap(FlightConfiguration configuration) {
 		calcMap = new HashMap<>();
-		inlinePodBaseIndex = buildInlinePodBaseIndex(configuration.getRocket());
+		rebuildInlinePodBaseIndex(configuration.getRocket());
 
 		// PERF PATCH (2026-10-11, patches/LEDGER.md): the fin sets under one
 		// parent are placed once for all of them, not once per fin set

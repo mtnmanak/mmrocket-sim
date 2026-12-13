@@ -13,6 +13,13 @@
   station tolerance is 1 µm. A stage's aftmost centerline base owns its nozzle
   credit when its line includes an in-line pod. A mount inside an in-line pod
   resolves through that pod, and nozzle capacity uses the same base-cover helper.
+- **Round 2 review fixes:** a part beginning at the base station covers it only
+  if it extends aft of that station. Co-terminating parts, including zero-length
+  disks, use the larger effective aft radius and then traversal order to pick
+  one exposed base. A disk's effective radius is the larger of its fore and aft
+  radii for both cover and nozzle-credit ownership. The pods-only credit walk
+  passes through indexed pods only. The base pass refreshes the station index
+  on aerodynamic modification without invalidating the calculator map.
 - **Scope, structurally:** one copy, with the COAXIAL radius method or FREE
   with a zero radius offset under `MathUtil.equals`. Only pod members, their
   direct hosts and bases at an active pod member's station interval use
@@ -24,13 +31,18 @@
   bodies such as a boat tail or a fin can. The powered models can also move
   where that stage's single nozzle credit lands. Covered wetted area, pressure
   drag, body lift, pitch damping and the fin afterbody walk are outside this fix.
-- **Oracle and artifact:** the shipped TeaVM artifact emits 526 golden rows.
-  `inlinePodBaseScenarios()` appends 21 rows (seven shapes by three models), so
-  the expected JVM counts are 526 before and 547 after. Both JVM counts and
-  the byte-identical prefix check are pending. Gradle could not create its
-  wrapper lock directory in the delegate sandbox. The same blocker left the
-  old artifact in place, with zero `inlinePodBaseCovers` matches. Verify a
-  positive match and run the differential check after rebuilding.
+- **Round 1 oracle and artifact (Claude, laptop):** carve passed (1 copied,
+  258 verified unchanged, 40 patched). `goldenJvm` went from 526 to 547 rows,
+  with the first 526 byte-identical. `difftest.mjs` passed on all 547 lines
+  (388 bit-identical, 159 within the stated JS ULP tolerance). Engine tests
+  passed 427/427. The rebuilt artifact contained six `inlinePodBaseCovers`
+  matches. In the upstream reproduction at Classic Mach 0.3, design B matched
+  design A after the fix (base CD 0.084288, host body-tube base CD 0).
+- **Round 2 oracle and artifact (Claude after rebuild):** carve ok (1 copied, 258 verified,
+  40 patched); goldenJvm 526 rows before -> 548 after, the first 526 byte-identical and the
+  21 round 1 rows unchanged; the new reused-calculator row reads 0.0 before the pod move and
+  0.1317 after it; difftest.mjs ok on 548 lines (389 bit-identical, 159 within the stated JS
+  ULP tolerance); engine tests 430/430; artifact grep 6; upstream repro unchanged (B = A).
 
 ## Supersonic shared base coefficient C1 — SHIPPED v0.235, on by default (fix/aero235)
 

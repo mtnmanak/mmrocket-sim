@@ -103,6 +103,49 @@ describe('in-line pod base exposure', () => {
     expect(takeKernelWorkCounters().inlinePodBaseCovers).toBe(0);
   });
 
+  it('charges one base when an equal-radius phantom tube ends with its host', () => {
+    const phantom = pod({ method: 'top', offset: HOST }, [tube(0)], 'coaxial');
+    const mach = 0.3;
+    const tree = single(tube(HOST, HOST_R, [phantom]));
+    const drag = sweep(tree, 'classic', mach);
+    expect(Math.abs(drag.powerOff.base[0]! - subsonicBase(mach))).toBeLessThanOrEqual(1e-12);
+  });
+
+  it('credits the zero-length transition that owns the stage base', () => {
+    const diskRadius = 0.06;
+    const nozzleExitDiameter = 0.04;
+    const mach = 0.3;
+    const disk = pod({ method: 'top', offset: HOST }, [transition(0, diskRadius, 0.03)], 'coaxial');
+    const tree = { components: [
+      { ...stage([nose(), tube(HOST, HOST_R, [disk])]), nozzleExitDiameter },
+    ] };
+    const drag = sweep(tree, 'kbf', mach);
+    const base = subsonicBase(mach);
+    const expectedCredit = base * (nozzleExitDiameter / 2 / diskRadius) ** 2;
+    expect(Math.abs(drag.powerOff.base[0]! - base)).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(drag.powerOff.base[0]! - drag.powerOn.base[0]! - expectedCredit))
+      .toBeLessThanOrEqual(1e-12);
+  });
+
+  it('keeps nozzle credit on the motor pod within each parallel-stage instance', () => {
+    const mach = 0.3;
+    const podRadius = 0.015;
+    const mount: ComponentNode = { type: 'innertube', length: 0.07, outerRadius: 0.0095,
+      thickness: 0.0005, motorMount: true };
+    const motorPod = pod({ method: 'top', offset: 0.5 }, [tube(0.1, podRadius, [mount])], 'coaxial');
+    const booster: ComponentNode = {
+      type: 'parallelstage', instanceCount: 2, radiusMethod: 'relative', radiusOffset: 0,
+      position: { method: 'bottom', offset: 0 }, nozzleExitDiameter: 0.04,
+      children: [{ ...tube(0.5, 0.025, [motorPod]), overrideCD: 0 }],
+    };
+    takeKernelWorkCounters();
+    const drag = sweep(single(tube(HOST, HOST_R, [booster])), 'kbf', mach);
+    const expectedCredit = 2 * subsonicBase(mach) * (podRadius / HOST_R) ** 2;
+    expect(takeKernelWorkCounters().inlinePodBaseCovers).toBe(0);
+    expect(Math.abs(drag.powerOff.base[0]! - drag.powerOn.base[0]! - expectedCredit))
+      .toBeLessThanOrEqual(1e-12);
+  });
+
   it('applies the Kbf nozzle exit once at the exposed aftmost base', () => {
     const nozzleExitDiameter = 0.06;
     const mount: ComponentNode = { type: 'innertube', length: 0.07, outerRadius: 0.0095,

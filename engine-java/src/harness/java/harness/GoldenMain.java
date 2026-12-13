@@ -17,6 +17,7 @@ import info.openrocket.core.rocketcomponent.FreeformFinSet;
 import info.openrocket.core.rocketcomponent.InnerTube;
 import info.openrocket.core.rocketcomponent.NoseCone;
 import info.openrocket.core.rocketcomponent.Parachute;
+import info.openrocket.core.rocketcomponent.PodSet;
 import info.openrocket.core.rocketcomponent.Rocket;
 import info.openrocket.core.rocketcomponent.Transition;
 import info.openrocket.core.rocketcomponent.TrapezoidFinSet;
@@ -75,6 +76,7 @@ public final class GoldenMain {
         experimentalSupersonicBaseScenarios();
         experimentalSweepScenarios();
         inlinePodBaseScenarios();
+        inlinePodBaseAfterEditScenario();
     }
 
     // Keep these rows after the existing golden prefix.
@@ -128,6 +130,36 @@ public final class GoldenMain {
     private static String inlinePodTube(double length, double radius, String children) {
         return "{\"type\":\"bodytube\",\"length\":" + length + ",\"outerRadius\":" + radius
                 + ",\"thickness\":0.002,\"children\":[" + children + "]}";
+    }
+
+    private static void inlinePodBaseAfterEditScenario() {
+        String tail = inlinePodTransition(0.1, 0.05, 0.04);
+        String hostTube = inlinePodTube(1, 0.05, inlinePod("top", 1, "free", tail));
+        int handle = api.OrkEngine.buildRocket("{\"components\":[" + hostTube + "]}");
+        try {
+            Rocket rocket = api.OrkEngine.getRocketForTesting(handle);
+            FlightConfiguration configuration = rocket.getSelectedConfiguration();
+            BodyTube host = (BodyTube) rocket.getChild(0).getChild(0);
+            PodSet pod = (PodSet) host.getChild(0);
+            BarrowmanCalculator calculator = new BarrowmanCalculator();
+            FlightConditions conditions = new FlightConditions(configuration);
+            double mach = 0.3;
+            conditions.setMach(mach);
+            conditions.setAOA(0);
+
+            double covered = calculator.getForceAnalysis(configuration, conditions, new WarningSet())
+                    .get(host).getBaseCD();
+            pod.setAxialOffset(1.25);
+            double exposed = calculator.getForceAnalysis(configuration, conditions, new WarningSet())
+                    .get(host).getBaseCD();
+            double expected = BarrowmanCalculator.calculateBaseCD(mach);
+            if (!(Math.abs(covered) <= 1e-12 && Math.abs(exposed - expected) <= 1e-12)) {
+                throw new AssertionError("Edited pod must expose the host base: " + covered + " -> " + exposed);
+            }
+            line("inlinepodbase.after-axial-edit", covered, exposed);
+        } finally {
+            api.OrkEngine.releaseRocket(handle);
+        }
     }
 
     private static String inlinePodTransition(double length, double foreRadius, double aftRadius) {
