@@ -71,7 +71,7 @@ import { pluggedMotorPickAdvice, zeroDelayRecoveryAdvice } from './services/flig
 import { openModalCount, useMenuPopup } from './components/useDialog.js';
 import { handoffFocus, handoffFocusAfterCommit } from './components/useFocusHandoff.js';
 import { NumField } from './components/NumField.js';
-import { PropertyPanel } from './components/PropertyPanel.js';
+import { PropertyPanel, ScopedSurfaceFinish } from './components/PropertyPanel.js';
 import { PreflightAudit } from './components/PreflightAudit.js';
 import { SimHistory, SimRunDetails, type SimHistoryHandle } from './components/SimResults.js';
 import { FlightDataBundleDialog, type FlightDataBundleSource } from './components/FlightDataBundleDialog.js';
@@ -179,7 +179,7 @@ import { hasIgnitionSourceStage,
   addChild, addStage, nozzleStages, nozzleEditableStageIds, applyStageNozzles, autoDelayBox, cloneSubtree, duplicateNode, findNode,
   hasParallelStage, motorMountPaths, motorMounts, moveNode,
   isPristineDefault, mountCountNote, mountMotorCount, mountName, nameOr, removeNode, stageIndexOf, stages,
-  suppressingAncestor, updateAllNodes, updateNode,
+  suppressingAncestor, updateAllNodes, updateNode, updateSubtreeNodes,
  } from './tree/treeModel.js';
 import { num, numOpt, numOrNull } from './tree/nodeNum.js';
 import {
@@ -4506,6 +4506,9 @@ export function App() {
     () => (selectedId ? findNode(tree, selectedId) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tree.components deliberately: a rename must not re-run this
     [tree.components, selectedId]);
+  const applySurfaceFinish = (rootId: string | null, finish: string) => {
+    commitTreeStep(updateSubtreeNodes(treeRef.current, rootId, { finish }));
+  };
   // Per-component static info (mass covers ALL fins of a set, per OpenRocket).
   const selectedInfo = useMemo(() => {
     if (!built || !selectedNode?.id) return null;
@@ -5688,7 +5691,7 @@ export function App() {
               treeElementRef={treeElementRef}
               tree={tree}
               selectedId={selectedId}
-              onSelect={(id) => setSelectedId(id || null)}
+              onSelect={setSelectedId}
               onMove={(id, dir) => setTree(moveNode(tree, id, dir))}
               onDelete={(id) => {
                 // Never delete the last stage — an empty top level breaks the
@@ -5981,6 +5984,7 @@ export function App() {
               completeLoadout={completeLoadout}
               onPatch={(patch) => setTree(updateNode(tree, selectedNode.id!, patch))}
               onPatchAll={(patch) => setTree(updateAllNodes(tree, patch))}
+              onApplyFinish={(finish) => applySurfaceFinish(selectedNode.id!, finish)}
               onAutoAlignFins={(parentId) => {
                 const res = autoAlignFinSets(tree, prefs.units, parentId);
                 if (res.caution) {
@@ -5993,6 +5997,11 @@ export function App() {
                 }
               }}
             />
+          ) : selectedId === '' ? (
+            <div className="panel">
+              <h2>Rocket</h2>
+              <ScopedSurfaceFinish nodes={tree.components} onChange={(finish) => applySurfaceFinish(null, finish)} />
+            </div>
           ) : (
             <div className="panel placeholder empty-state">
               <Icon name="wrench" size={22} />

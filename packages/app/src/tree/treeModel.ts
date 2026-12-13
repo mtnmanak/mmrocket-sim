@@ -29,7 +29,7 @@ import { OrkRocket } from '@online-openrocket/engine';
 import { recordCurrentPlacement } from '../services/legacyPositionCheck.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { axialLength, positionOf, resolveAbsolutePositions } from './position.js';
-import { defaultParams, DISPLAY_NAME, FIELDS, type EditorComponentType } from './schema.js';
+import { defaultParams, DISPLAY_NAME, FIELDS, FINISH, type EditorComponentType } from './schema.js';
 import { shroudEnds, surfaceBumpFrontalArea } from './shroud.js';
 import { clusterCount } from './cluster.js';
 import { num, numOpt, numOrNull } from './nodeNum.js';
@@ -2148,16 +2148,50 @@ export function duplicateNode(tree: RocketTree, id: string): { tree: RocketTree;
   return { tree: { ...tree, components: walk(tree.components) }, newId };
 }
 
-/** Applies a patch to EVERY node that carries the patched fields. */
-export function updateAllNodes(tree: RocketTree, patch: Partial<ComponentNode>): RocketTree {
+function hasField(node: ComponentNode, key: string): boolean {
+  return FIELDS[node.type]?.some((field) => field.key === key) ?? false;
+}
+
+/** Effective finishes in this scope, using the kernel's Regular paint fallback. */
+export function surfaceFinishes(nodes: readonly ComponentNode[]): Set<string> {
+  const finishes = new Set<string>();
+  const visit = (node: ComponentNode) => {
+    if (hasField(node, FINISH.key)) {
+      const stored = node[FINISH.key];
+      const finish = typeof stored === 'string' ? stored.toLowerCase() : FINISH.dflt;
+      finishes.add(FINISH.options.some(([value]) => value === finish) ? finish : FINISH.dflt);
+    }
+    node.children?.forEach(visit);
+  };
+  nodes.forEach(visit);
+  return finishes;
+}
+
+/**
+ * Applies a patch to every node in the subtree rooted at rootId that carries the patched fields.
+ * A null rootId scopes the patch to the whole rocket.
+ */
+export function updateSubtreeNodes(tree: RocketTree, rootId: string | null, patch: Partial<ComponentNode>): RocketTree {
   const keys = Object.keys(patch);
-  const walk = (nodes: ComponentNode[]): ComponentNode[] =>
-    nodes.map((n) => {
-      const applicable = keys.every((k) => FIELDS[n.type]?.some((f) => f.key === k));
-      const next = applicable ? ({ ...n, ...patch } as ComponentNode) : n;
-      return next.children ? ({ ...next, children: walk(next.children) } as ComponentNode) : next;
+  const walk = (nodes: ComponentNode[], inScope: boolean): ComponentNode[] => {
+    let changed = false;
+    const result = nodes.map((node) => {
+      const scoped = inScope || node.id === rootId;
+      const next = scoped && keys.every((key) => hasField(node, key)) ? { ...node, ...patch } : node;
+      const children = next.children && walk(next.children, scoped);
+      const updated = children !== next.children ? { ...next, children } : next;
+      changed ||= updated !== node;
+      return updated;
     });
-  return { ...tree, components: walk(tree.components) };
+    return changed ? result : nodes;
+  };
+  const components = walk(tree.components, rootId === null);
+  return components === tree.components ? tree : { ...tree, components };
+}
+
+/** Applies a patch to every node that carries the patched fields. */
+export function updateAllNodes(tree: RocketTree, patch: Partial<ComponentNode>): RocketTree {
+  return updateSubtreeNodes(tree, null, patch);
 }
 
 /**

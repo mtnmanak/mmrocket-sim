@@ -6,6 +6,7 @@ import type { ComponentInfo, ComponentNode, RocketTree } from '@online-openrocke
 import { PropertyPanel } from './PropertyPanel.js';
 import { PrefsProvider, usePrefs } from '../prefs/PrefsContext.js';
 import { exportOrk, importOrk } from '../services/orkFile.js';
+import { updateSubtreeNodes } from '../tree/treeModel.js';
 
 /**
  * The property panel's numeric inputs, driven through the real panel — the
@@ -346,6 +347,7 @@ describe('PropertyPanel — every field label names its own control', () => {
     expect(label.querySelector('button'), 'no button lives inside the label').toBeNull();
     // The button itself still does its job.
     const allBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('→ all'))!;
+    expect(allBtn.title).toBe('Apply this finish to every part in the rocket');
     click(allBtn);
     expect(all).toEqual([{ finish: 'smooth' }]);
   });
@@ -366,6 +368,26 @@ describe('PropertyPanel — every field label names its own control', () => {
     // The DOM's own resolution agrees: the label's control is the typed box.
     expect(labelStarting('Length').control).toBe(inputNamed('Length (mm)'));
   });
+});
+
+it('round-trips a scoped ORK edit as per-part finishes only', () => {
+  const a = tube('A', { finish: 'rough' });
+  const b = tube('B', { finish: 'smooth' });
+  const outside: ComponentNode = { type: 'stage', id: 's2', children: [tube('C', { finish: 'mirror' })] };
+  const before = treeOf(a, b);
+  before.components.push(outside);
+  const tree = updateSubtreeNodes(before, 's1', { finish: 'finishpolished' });
+  const expected = treeOf({ ...a, finish: 'finishpolished' }, { ...b, finish: 'finishpolished' });
+  expected.components.push(outside);
+  expect(tree).toEqual(expected);
+
+  const xml = exportOrk({ name: 'R', tree });
+  expect(xml.match(/<finish>/g)).toHaveLength(3);
+  const reopened = importOrk(xml).tree;
+  expect(reopened).not.toHaveProperty('finish');
+  expect(reopened.components.map((stage) => stage['finish'])).toEqual([undefined, undefined]);
+  expect(reopened.components.flatMap((stage) => stage.children ?? []).map((part) => [part.name, part['finish']]))
+    .toEqual([['A', 'finishpolished'], ['B', 'finishpolished'], ['C', 'mirror']]);
 });
 
 describe('PropertyPanel — a "default:" or "auto:" figure in metres', () => {

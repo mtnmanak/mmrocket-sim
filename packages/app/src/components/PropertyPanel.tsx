@@ -23,12 +23,12 @@ import { FinPointsEditor, type FinPoint } from './FinPointsEditor.js';
 import { NumField } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
 import {
-  applyFieldLimit, blankValue, DISPLAY_NAME, FIELDS, MAX_BULK_DENSITY, MAX_RECOVERY_DENSITY, POSITIONABLE, type FieldDef,
+  applyFieldLimit, blankValue, DISPLAY_NAME, FIELDS, FINISH, MAX_BULK_DENSITY, MAX_RECOVERY_DENSITY, POSITIONABLE, type FieldDef,
 } from '../tree/schema.js';
 import {
   bodyDragReference, fairingCd, fairingDeliveredCd, fairingFrontalArea, findParent,
   mountName, nameOr, protuberanceCd, protuberanceClass, protuberanceDeliveredCd,
-  protuberanceExplicitCd, protuberanceFrontalArea, suppressingAncestor, updateNode,
+  protuberanceExplicitCd, protuberanceFrontalArea, suppressingAncestor, surfaceFinishes, updateNode,
 } from '../tree/treeModel.js';
 import { anchorStarts, axialLength, offsetForStart, positionOf, snapStart, startFromPosition } from '../tree/position.js';
 import { effectiveRailButtonHeights, filletMaterialPatch, numericFieldRules, RAIL_BUTTON_DIMENSIONS, railButtonCoupledBounds, railButtonDimensionEdit } from '../tree/numericFieldRules.js';
@@ -738,7 +738,31 @@ const COLOR_PRESETS = [
 // context updates (such as units) still reach the menu through React.memo.
 const MemoTubeWrapMenu = memo(TubeWrapMenu);
 
-export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = true, flight, onPatch, onPatchAll, onAutoAlignFins }: {
+export function ScopedSurfaceFinish({ nodes, onChange }: {
+  nodes: readonly ComponentNode[];
+  onChange: (finish: string) => void;
+}) {
+  const id = useId();
+  const finishes = surfaceFinishes(nodes);
+  const empty = finishes.size === 0;
+  const mixed = finishes.size > 1;
+  const value = mixed ? '' : finishes.values().next().value ?? '';
+  return (
+    <div className="field">
+      <label htmlFor={id}>Surface finish (all parts)</label>
+      <select id={id} aria-describedby={`${id}-hint`} value={value} disabled={empty}
+        onChange={(e) => onChange(e.currentTarget.value)}>
+        {(empty || mixed) && <option value="" disabled>{mixed ? 'Mixed' : '—'}</option>}
+        {FINISH.options.map(([finish, label]) => <option key={finish} value={finish}>{label}</option>)}
+      </select>
+      <p id={`${id}-hint`} className="hint">{empty
+        ? 'There are no parts with a surface finish here.'
+        : 'Sets skin-friction roughness for every part with a surface finish here. New parts inherit the finish of the part they follow when it has one.'}</p>
+    </div>
+  );
+}
+
+export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = true, flight, onPatch, onPatchAll, onApplyFinish, onAutoAlignFins }: {
   tree: RocketTree;
   node: ComponentNode;
   /**
@@ -761,6 +785,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   onPatch: (patch: Partial<ComponentNode>) => void;
   /** Applies a patch to every component carrying those fields (bulk finish). */
   onPatchAll?: (patch: Partial<ComponentNode>) => void;
+  onApplyFinish?: (finish: string) => void;
   /** Rotates overlapping sibling fin sets apart (tree/finAlign.ts). */
   onAutoAlignFins?: (parentId: string) => void;
 }) {
@@ -1478,6 +1503,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           onChange={(e) => onPatch({ comment: e.target.value || undefined })} />
         <p className="hint">Saved with this part in .ork. Comments do not affect a flight.</p>
       </div>
+      {CONTAINER_TYPES.has(node.type) && onApplyFinish && <ScopedSurfaceFinish nodes={[node]} onChange={onApplyFinish} />}
       {KIND_FOR_TYPE[node.type] && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
         <button className="file-btn" style={{ flex: '1 1 230px' }}
@@ -1906,8 +1932,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                     {selectLabel}
                     {' '}
                     <button className="finish-all-btn"
-                      title="Apply this finish to every component"
-                      onClick={() => onPatchAll({ finish: node['finish'] ?? 'normal' })}>
+                      title="Apply this finish to every part in the rocket"
+                      onClick={() => onPatchAll({ finish: node['finish'] ?? FINISH.dflt })}>
                       → all
                     </button>
                   </div>

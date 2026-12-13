@@ -198,7 +198,7 @@ const FINISHES: [string, string][] = [
   ['mirror', 'Mirror surface (0 µm)'],
 ];
 
-const FINISH: FieldDef = { key: 'finish', label: 'Surface finish', unit: 'none', options: FINISHES, dflt: 'normal' };
+export const FINISH = { key: 'finish', label: 'Surface finish', unit: 'none', options: FINISHES, dflt: 'normal' } satisfies FieldDef;
 
 export const DEPLOY_EVENTS: [string, string][] = [
   ['ejection', 'Motor ejection charge'],
