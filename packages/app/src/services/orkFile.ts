@@ -568,8 +568,9 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     }
     return value;
   };
+  const inferredDiameter = (radius: number): string => noticeQuantity('length', 2 * radius, units);
   const autoInferred: { name: string; radius: number }[] = [];
-  const autoReplaced = new Map<number, string[]>();
+  const autoReplaced = new Map<string, string[]>();
   // Carries the radius each name ACTUALLY got, not just the name: the fallback
   // is 25 mm for a centreline component and 5 mm for a mass object (see
   // autoDim below), and the note has to state the number this reader used.
@@ -617,11 +618,12 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       else {
         const key = tag === 'packedradius' && el.tagName === 'masscomponent' ? 'radius' : AUTO_RADIUS_FIELDS[tag];
         const used = boundedDimension(el, key, r);
-        if (used !== boundedDimension(el, key, last)) {
+        if (!noticeEqual(used, boundedDimension(el, key, last))) {
           const side = el.tagName === 'transition' ? (tag === 'foreradius' ? ' (front)' : ' (rear)') : '';
-          const names = autoReplaced.get(used) ?? [];
+          const diameter = inferredDiameter(used);
+          const names = autoReplaced.get(diameter) ?? [];
           names.push(`${label}${side}`);
-          autoReplaced.set(used, names);
+          autoReplaced.set(diameter, names);
         }
       }
       return r;
@@ -1698,7 +1700,6 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       ? `${uniq.slice(0, 4).join(', ')} and ${uniq.length - 4} more`
       : uniq.join(', ');
   };
-  const inferredDiameter = (radius: number): string => noticeQuantity('length', 2 * radius, units);
   if (autoInferred.length > 0) {
     const k = autoInferred.length;
     const dias = [...new Set(autoInferred.map((a) => inferredDiameter(a.radius)))].join(' / ');
@@ -1710,11 +1711,11 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       + 'Worth a check against your build.');
   }
   if (autoReplaced.size > 0) {
-    const sizes = [...autoReplaced].map(([radius, names]) => {
+    const sizes = [...autoReplaced].map(([diameter, names]) => {
       const counts = new Map<string, number>();
       for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
       const parts = [...counts].map(([name, count]) => `${noteField(name)}${count > 1 ? ` (${count} parts)` : ''}`);
-      return `${inferredDiameter(radius)} for ${parts.join(', ')}`;
+      return `${diameter} for ${parts.join(', ')}`;
     });
     notes.push(`This OpenRocket 22.02 file stored manual diameters for some automatic parts. `
       + `The app used the neighbouring part or cavity to set ${sizes.join(' and ')}.`);

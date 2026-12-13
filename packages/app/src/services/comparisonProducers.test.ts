@@ -1263,7 +1263,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // and Show-off round trips cover values between four-decimal degree steps.
     // Round 7b adds two fingerprint-only XML tags for the resolved curve and
     // EX nozzle source. The census matches markup, with no new notice or threshold.
-    'services/orkFile.ts': 537,
+    // A22 reuses noticeEqual for the 22.02 replacement note. The packed-radius
+    // regressions in orkFile.test cover arithmetic residue and changed diameters.
+    'services/orkFile.ts': 538,
     // The canonicalizer has two markup literals (closing the XML declaration
     // and emitting a start tag). Motor inputs now serialize in orkFile above.
     'services/designFingerprint.ts': 2,
