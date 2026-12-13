@@ -6,26 +6,64 @@ import type { MotorSpec } from '@online-openrocket/engine';
 import { MotorBrowser } from './MotorBrowser.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { displayDesignation, hasMassData, MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from '../services/motorDb.js';
-import { knownNoPublishedCurve } from '../services/thrustcurve.js';
+import { PREFERRED_CURVE_FILES, isPreferredFlightCurve } from '../services/curveCuration.mjs';
+import { bundledFiles, knownNoPublishedCurve, motorCurveFiles } from '../services/thrustcurve.js';
 import { screenEntry } from '../services/catalogueOverlay.js';
 import { CURATED_CHECK_SINCE } from '../services/catalogueClient.js';
 
 vi.mock('../data/motors.json', async importOriginal => {
   const real = await importOriginal<{ default: { generated: string } }>();
-  return { default: { generated: real.default.generated, count: 1, motors: [{
+  const { PREFERRED_CURVE_FILES, isPreferredFlightCurve } = await import('../services/curveCuration.mjs');
+  const shipped = {
     motorId: 'closure-shipped-no-mass', designation: 'ClosureShipped', commonName: 'E20',
     manufacturerAbbrev: 'AT', diameter: 29, length: 100, avgThrustN: 20, maxThrustN: 40,
     totImpulseNs: 40, burnTimeS: 2, type: 'SU',
     impulseClass: 'E', availability: 'regular', delays: '5',
-  }] } };
+  };
+  const preferred = PREFERRED_CURVE_FILES.find(f => isPreferredFlightCurve(f.motorId, f.simfileId))!;
+  const curated = { ...shipped, motorId: preferred.motorId, designation: 'CuratedMass', commonName: 'CuratedMass' };
+  return { default: { generated: real.default.generated, count: 2, motors: [shipped, curated] } };
 });
 
 vi.mock('../data/motorCurves.json', async () => {
   const { MOTOR_DB_DATE } = await import('../services/motorDb.js');
-  return { default: { catalogueGenerated: MOTOR_DB_DATE, complete: true, curves: {} } };
+  const { PREFERRED_CURVE_FILES, isPreferredFlightCurve } = await import('../services/curveCuration.mjs');
+  const { motorId, simfileId } = PREFERRED_CURVE_FILES.find(f => isPreferredFlightCurve(f.motorId, f.simfileId))!;
+  const certified = { simfileId: 'massless-certified', source: 'cert', format: 'RASP', samples: [[0, 0], [1, 40], [2, 0]] };
+  const curated = { ...certified, simfileId, source: 'user', masses: { totalWeightG: 100, propWeightG: 50 } };
+  return { default: { catalogueGenerated: MOTOR_DB_DATE, complete: true, curves: { [motorId]: [certified, curated] } } };
 });
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+it('unlocks the preview and loads using the same curated file weights', async () => {
+  const { motorId, simfileId } = PREFERRED_CURVE_FILES.find(f => isPreferredFlightCurve(f.motorId, f.simfileId))!;
+  const motor = MOTOR_DB.find(m => m.motorId === motorId)!;
+  expect(hasMassData(motor)).toBe(false);
+  await bundledFiles(motorId);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const selected: MotorSpec[] = [];
+  try {
+    await act(async () => root.render(<PrefsProvider><MotorBrowser mountDiameterMm={motor.diameter} maxMotorLengthM={null}
+      onClose={() => {}} onSelect={(_label, spec) => selected.push(spec)} /></PrefsProvider>));
+    const row = [...host.querySelectorAll<HTMLTableRowElement>('tbody tr')].find(r => r.textContent?.includes(motor.designation))!;
+    expect(row).toBeDefined();
+    expect(row.getAttribute('aria-disabled')).toBeNull();
+    await act(async () => row.click());
+    const load = [...host.querySelectorAll<HTMLButtonElement>('.motor-load-row button')].find(b => b.textContent?.includes('Load'))!;
+    await act(async () => load.click());
+    expect(selected).toHaveLength(1);
+    expect(motorCurveFiles(selected[0]!)?.flown.simfileId).toBe(simfileId);
+    expect(selected[0]!.masses[0]).toBeCloseTo(0.1, 12);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    localStorage.clear();
+  }
+});
+
 it.each(['overlay', 'shipped'])('loads network masses for a %s motor absent from the complete bundle after a catalogue check', async source => {
   let motor = { ...MOTOR_DB[0]!, motorId: 'closure-new-motor', designation: 'ClosureNew', availability: 'regular' as const };
   if (source === 'shipped') {

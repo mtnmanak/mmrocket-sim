@@ -5,10 +5,10 @@ import { TEST_KEY, TEST_KEYS, testEnv } from './auth.testSupport.js';
 import { reservedBodyBytes } from './body.js';
 
 const ctx = { waitUntil: (_p: Promise<unknown>) => {} };
-const request = (route = '/describe', auth: string | null = `Bearer ${TEST_KEY}`) => {
+const request = (route = '/describe', auth: string | null = `Bearer ${TEST_KEY}`, filename = 'test.ork') => {
   const headers = new Headers();
   if (auth !== null) headers.set('Authorization', auth);
-  return new Request(`http://local${route}?filename=test.ork`, { method: 'POST', body: 'x', headers });
+  return new Request(`http://local${route}?filename=${filename}`, { method: 'POST', body: 'x', headers });
 };
 afterEach(() => { vi.restoreAllMocks(); expect(reservedBodyBytes()).toBe(0); });
 
@@ -60,29 +60,42 @@ it.each([undefined, { limit: async () => ({ success: false }) }])('refuses a mis
   expect(read).not.toHaveBeenCalled();
 });
 it('shares three admission slots across routes and retains them after abort until work settles', async () => {
-  // Authentication may take longer than the former admission polling window.
+  // Authentication may take longer than the former admission polling window. The aborted request
+  // finishes authenticating only after the other two have been admitted (a gate, not a timer), and
+  // each request's work is settled by name, never by arrival order (API-FLAKE-1: CI runners admitted
+  // the three in another order, the test settled another request's work and then waited forever).
+  let openGate!: () => void;
+  const othersAdmitted = new Promise<void>(resolve => { openGate = resolve; });
   const digest = crypto.subtle.digest.bind(crypto.subtle);
+  let digests = 0;
   vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (...args) => {
+    const first = ++digests === 1;
     await new Promise(resolve => setTimeout(resolve, 2000));
+    if (first) await othersAdmitted;
     return digest(...args);
   });
-  const reject: ((e: Error) => void)[] = [];
+  const reject = new Map<string, (e: Error) => void>();
+  const admitted: string[] = [];
   let cleaning = false;
-  const work = () => new Promise<never>((_, no) => {
+  const work = (_data: unknown, filename: string) => new Promise<never>((_, no) => {
+    admitted.push(filename);
+    if (admitted.includes('fly.ork') && admitted.includes('describe.ork')) openGate();
     if (cleaning) no(new Error('Test cleanup.'));
-    else reject.push(no);
+    else reject.set(filename, no);
   });
-  vi.spyOn(headless, 'describeFile').mockImplementation(work);
-  vi.spyOn(headless, 'simulateFile').mockImplementation(work);
+  vi.spyOn(headless, 'describeFile').mockImplementation(work as typeof headless.describeFile);
+  vi.spyOn(headless, 'simulateFile').mockImplementation(work as typeof headless.simulateFile);
   const pending: Promise<unknown>[] = [];
   const runtime = { waitUntil(p: Promise<unknown>) { pending.push(p); } };
   const controller = new AbortController();
-  const active = [worker.fetch(new Request(request(), { signal: controller.signal }), testEnv, runtime),
-    worker.fetch(request('/experimental/fly'), testEnv, runtime), worker.fetch(request(), testEnv, runtime)];
+  const active = [worker.fetch(new Request(request('/describe', undefined, 'aborted.ork'), { signal: controller.signal }), testEnv, runtime),
+    worker.fetch(request('/experimental/fly', undefined, 'fly.ork'), testEnv, runtime),
+    worker.fetch(request('/describe', undefined, 'describe.ork'), testEnv, runtime)];
   try {
     await vi.waitFor(() => { expect(pending, 'Three requests must reach admission.').toHaveLength(3); }, { timeout: 10000, interval: 5 });
+    expect(admitted.at(-1), 'The aborted request must be admitted last.').toBe('aborted.ork');
     controller.abort();
-    const fourth = worker.fetch(request('/experimental/fly'), testEnv, runtime);
+    const fourth = worker.fetch(request('/experimental/fly', undefined, 'fourth.ork'), testEnv, runtime);
     active.push(fourth);
     let refused: Response | undefined;
     void fourth.then(response => { refused = response; });
@@ -90,15 +103,16 @@ it('shares three admission slots across routes and retains them after abort unti
     expect(refused!.status).toBe(503);
     expect(refused!.headers.get('retry-after')).toBe('5');
     expect(await refused!.json()).toMatchObject({ error: { code: 'KERNEL_BUSY' } });
-    expect(reject).toHaveLength(3);
-    reject[0]!(new Error('Finished after client disconnect.'));
+    expect([...reject.keys()].sort()).toEqual(['aborted.ork', 'describe.ork', 'fly.ork']);
+    reject.get('aborted.ork')!(new Error('Finished after client disconnect.'));
     expect((await active[0]!).status).toBe(500);
-    const later = worker.fetch(request(), testEnv, runtime);
+    const later = worker.fetch(request('/describe', undefined, 'later.ork'), testEnv, runtime);
     active.push(later);
-    await vi.waitFor(() => { expect(reject, 'A settled slot must admit the later request.').toHaveLength(4); }, { timeout: 10000, interval: 5 });
+    await vi.waitFor(() => { expect(reject.has('later.ork'), 'A settled slot must admit the later request.').toBe(true); }, { timeout: 10000, interval: 5 });
   } finally {
     cleaning = true;
-    for (const no of reject) no(new Error('Test cleanup.'));
+    openGate();
+    for (const no of reject.values()) no(new Error('Test cleanup.'));
     await Promise.all(active);
     await Promise.all(pending);
   }

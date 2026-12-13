@@ -570,7 +570,7 @@ it('bundled and cached curves load byte for byte while the breaker is open', asy
   const baseline = JSON.stringify(await tc.fetchMotorSpec(bundled, 5));
   // Readable fixture captured from the pre-traffic client; no kernel floats.
   expect(JSON.parse(baseline)).toEqual(C6_SPEC);
-  localStorage.setItem('tc:samples:v7:cached', JSON.stringify({ samples, masses: null, curveEvidence: 2 }));
+  localStorage.setItem('tc:samples:v8:cached', JSON.stringify({ samples, masses: null, curveEvidence: 2 }));
   const cached = JSON.stringify(await tc.fetchMotorSpec({ ...motor, motorId: 'cached' }, 5));
   expect(fetcher).not.toHaveBeenCalled();
   await miss(tc.fetchMotorSpec(motor, 5));
@@ -583,11 +583,11 @@ it.each([null, { totalWeightG: 2000, propWeightG: 1000 }])('flies legacy cached 
   const fetcher = vi.fn(async () => response({}, 503));
   vi.stubGlobal('fetch', fetcher);
   await miss(tc.fetchMotorSpec(motor, 5));
-  localStorage.setItem('tc:samples:v7:legacy', JSON.stringify({ samples, masses }));
+  localStorage.setItem('tc:samples:v8:legacy', JSON.stringify({ samples, masses }));
   const spec = await tc.fetchMotorSpec({ ...motor, motorId: 'legacy' }, 5);
   expect(spec.times.length).toBeGreaterThan(1);
   expect(tc.cachedCurveFallbackNote(spec)).toMatch(/current curve could not be loaded.*used catalogue weights/i);
-  expect(localStorage.getItem('tc:samples:v7:legacy')).not.toBeNull();
+  expect(localStorage.getItem('tc:samples:v8:legacy')).not.toBeNull();
   expect(fetcher).toHaveBeenCalledOnce();
 });
 
@@ -599,7 +599,7 @@ it('keeps legacy cached masses while the breaker is open, and flies the bundle o
   const fetcher = vi.fn(async () => response({}, 503));
   vi.stubGlobal('fetch', fetcher);
   await miss(tc.fetchMotorSpec(motor, 5));
-  const key = 'tc:samples:v7:' + bundled.motorId;
+  const key = 'tc:samples:v8:' + bundled.motorId;
   localStorage.setItem(key, JSON.stringify({ samples, masses: { totalWeightG: 2000, propWeightG: 1000 } }));
   expect(await tc.fetchMotorSpec(bundled, 5)).toStrictEqual(shipped);
   expect(localStorage.getItem(key)).not.toBeNull();
@@ -617,7 +617,10 @@ it('documents no thrustcurve.org requests for known missing curves and the reloa
   expect(guide.indexOf('The app ships every thrust curve')).toBeLessThan(guide.indexOf('Three filter rows'));
   expect(guide).toContain('the app stops asking for a while and says so');
   expect(guide).toContain('loaded, opened in a design or flown in **Batch simulate**');
-  expect(guide.match(/a newer catalogue can supply a curve the app did not ship, from the curated catalogue rather than thrustcurve\.org/gi)).toHaveLength(2);
+  expect(guide).toMatch(/a newer catalogue can supply a curve the app did not ship, from the curated catalogue rather than thrustcurve\.org/i);
+  const offline = guide.split('\n').find(line => line.startsWith('**The {{CURVE_MISSING}} catalogued motors'));
+  expect(offline).toContain('A newer curated catalogue can supply a usable curve the app did not ship.');
+  expect(offline).toContain('picking a shipped motor with no bundled curve checks its curves file');
   expect(guide).toContain('unless every candidate already has a cached curve');
 });
 

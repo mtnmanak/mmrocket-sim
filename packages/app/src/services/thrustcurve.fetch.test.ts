@@ -45,7 +45,140 @@ const GOOD_SAMPLES: TcSample[] = [
   { time: 2.5, thrust: 0 },
 ];
 
-const CACHE_KEY = `tc:samples:v7:${QUEST_C6.motorId}`;
+const CACHE_KEY = `tc:samples:v8:${QUEST_C6.motorId}`;
+
+it('flies a curated preferred live file by ID, without a preferred flag', async () => {
+  const { PREFERRED_CURVE_FILES, isPreferredFlightCurve } = await import('./curveCuration.mjs');
+  const { motorId, simfileId } = PREFERRED_CURVE_FILES.find(f => isPreferredFlightCurve(f.motorId, f.simfileId))!;
+  const motor = { ...QUEST_C6, motorId };
+  vi.doMock('../data/motorCurves.json', () => ({ default: { complete: false, curves: {} } }));
+  try {
+    const tc = await freshModule();
+    const preferred = { simfileId, source: 'user', samples: GOOD_SAMPLES };
+    const certified = { simfileId: 'live-certified', source: 'cert', samples: GOOD_SAMPLES };
+    stubDownload([certified, preferred], motorId);
+    const spec = await tc.fetchMotorSpec(motor, 5);
+    expect(tc.motorCurveFiles(spec)).toMatchObject({ origin: 'download', flown: { simfileId }, usual: { simfileId } });
+  } finally {
+    vi.doUnmock('../data/motorCurves.json');
+  }
+});
+
+const alternateDigest = 'b'.repeat(32);
+const correctedDigest = 'c'.repeat(32);
+const cacheMotor = { ...QUEST_C6, motorId: 'test:curated-cache', designation: 'Fixture', totImpulseNs: 0, burnTimeS: 1 };
+const peakSamples = (thrust: number): TcSample[] => [{ time: 0, thrust: 0 }, { time: 0.5, thrust }, { time: 1, thrust: 0 }];
+const curated = { simfileId: 'cache-correction', source: 'user', format: 'RASP', samples: peakSamples(35), digests: [correctedDigest] };
+const certified = { simfileId: 'cache-cert', source: 'cert', format: 'RockSim', samples: peakSamples(40), digests: [alternateDigest] };
+const usualKey = 'tc:samples:v8:' + cacheMotor.motorId;
+
+async function curatedCacheClient() {
+  vi.doMock('../data/motorCurves.json', () => { throw new Error('bundle chunk unavailable'); });
+  vi.doMock('./curveCuration.mjs', async importOriginal => {
+    const real = await importOriginal<typeof import('./curveCuration.mjs')>();
+    const correction = { motorId: cacheMotor.motorId, simfileId: curated.simfileId };
+    return { ...real, ...real.makeCurveFlightRules([correction], [], []) };
+  });
+  onTestFinished(() => { vi.doUnmock('../data/motorCurves.json'); vi.doUnmock('./curveCuration.mjs'); vi.resetModules(); });
+  vi.resetModules();
+  return import('./thrustcurve.js');
+}
+
+it.each(['offline', 'failed'] as const)('flies the cached correction and reports an unverified alternate digest (%s)', async fallback => {
+  const tc = await curatedCacheClient();
+  const fetcher = stubDownload([certified, curated], cacheMotor.motorId);
+  const plain = await tc.fetchMotorSpec(cacheMotor, 5);
+  const options = { digest: alternateDigest };
+  const online = await tc.fetchMotorSpec(cacheMotor, 5, undefined, options);
+  expect(tc.motorCurveFiles(online)).toMatchObject({ origin: 'download', flown: certified, usual: curated, digest: { named: 'flown' } });
+  expect(online.thrusts).not.toEqual(plain.thrusts);
+  expect(Object.keys(localStorage)).toEqual([usualKey]);
+
+  const onlineStatus = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(fallback !== 'offline');
+  onTestFinished(() => onlineStatus.mockRestore());
+  fetcher.mockRejectedValue(new TypeError('Failed to fetch'));
+  const reopened = await tc.fetchMotorSpec(cacheMotor, 5, undefined, options);
+  const read = tc.motorCurveFiles(reopened)!;
+  expect(reopened.thrusts).toEqual(plain.thrusts);
+  expect(read).toMatchObject({ origin: 'cache', cacheFallback: fallback, flown: { samples: curated.samples },
+    digest: { value: alternateDigest, named: 'unknown' } });
+  expect(read.files).toEqual([read.usual]);
+  expect(read.flown).toBe(read.usual);
+  const { digestCurveNote } = await import('./digestCurveNote.js');
+  const ref = { designation: cacheMotor.designation, manufacturer: cacheMotor.manufacturerAbbrev,
+    diameter: cacheMotor.diameter / 1000, length: cacheMotor.length / 1000, delay: 5, digest: alternateDigest };
+  const note = await digestCurveNote(ref, cacheMotor, undefined, read);
+  expect(note).toMatch(/could not be checked.*cached curve/s);
+  expect(note?.includes('while offline')).toBe(fallback === 'offline');
+  expect(fetcher).toHaveBeenCalledTimes(fallback === 'offline' ? 2 : 3);
+
+  if (fallback === 'offline') {
+    onlineStatus.mockReturnValue(true);
+    stubDownload([certified, curated], cacheMotor.motorId);
+    const reconnected = await tc.fetchMotorSpec(cacheMotor, 5, undefined, options);
+    expect(reconnected.thrusts).toEqual(online.thrusts);
+    expect(tc.motorCurveFiles(reconnected)).toMatchObject({ origin: 'download', digest: { named: 'flown' } });
+  }
+});
+
+it('keeps only digests that select the cached correction in the regular ranking', async () => {
+  const tc = await curatedCacheClient();
+  const fetcher = stubDownload([certified, { ...curated, digests: [alternateDigest, correctedDigest] }], cacheMotor.motorId);
+  await tc.curveFiles(cacheMotor);
+  expect(JSON.parse(localStorage.getItem(usualKey)!)).toEqual({
+    samples: curated.samples, masses: null, curveEvidence: 2, t: expect.any(Number), origin: 'download',
+    downloadIdentityChecked: true, source: expect.any(String), digests: [correctedDigest],
+    motorDigests: [alternateDigest, correctedDigest], motorDigestsSource: expect.any(String),
+  });
+  expect(await tc.curveFiles(cacheMotor, { digest: correctedDigest })).toMatchObject({
+    origin: 'cache', flown: { samples: curated.samples }, digest: { named: 'flown' },
+  });
+  expect(await tc.curveFiles(cacheMotor, { digest: alternateDigest })).toMatchObject({
+    origin: 'download', flown: certified, digest: { named: 'flown' },
+  });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it.each([false, true])('caches a digest that selects the usual correction and reopens offline (incomplete: %s)', async incomplete => {
+  const tc = await curatedCacheClient();
+  const unreadable = { simfileId: 'unreadable', samples: peakSamples(42), format: undefined };
+  const fetcher = stubDownload([certified, curated, ...(incomplete ? [unreadable] : [])], cacheMotor.motorId);
+  const options = { digest: correctedDigest };
+
+  expect(await tc.curveFiles(cacheMotor, options)).toMatchObject({
+    origin: 'download', flown: curated, usual: curated, digest: { named: 'flown' },
+  });
+  const stored = localStorage.getItem(usualKey);
+  expect(stored).not.toBeNull();
+  const record = JSON.parse(stored!);
+  expect(record).toMatchObject({ samples: curated.samples, digests: [correctedDigest] });
+  expect(record.motorDigests).toEqual(incomplete ? undefined : [alternateDigest, correctedDigest]);
+
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  onTestFinished(() => online.mockRestore());
+  fetcher.mockRejectedValue(new TypeError('Failed to fetch'));
+  expect(await tc.curveFiles(cacheMotor, options)).toMatchObject({
+    origin: 'cache', flown: { samples: curated.samples }, digest: { named: 'flown' },
+  });
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])('leaves a complete cache entry intact when a digest selects another file (incomplete: %s)', async incomplete => {
+  const tc = await curatedCacheClient();
+  stubDownload([certified, curated], cacheMotor.motorId);
+  await tc.curveFiles(cacheMotor);
+  const original = localStorage.getItem(usualKey);
+  expect(JSON.parse(original!)).toMatchObject({ motorDigests: [alternateDigest, correctedDigest] });
+
+  const freshCorrection = { ...curated, samples: peakSamples(36) };
+  const unreadable = { simfileId: 'unreadable', samples: peakSamples(42), format: undefined };
+  const fetcher = stubDownload([certified, freshCorrection, ...(incomplete ? [unreadable] : [])], cacheMotor.motorId);
+  expect(await tc.curveFiles(cacheMotor, { digest: alternateDigest })).toMatchObject({
+    origin: 'download', flown: certified, usual: freshCorrection, digest: { named: 'flown' },
+  });
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(localStorage.getItem(usualKey)).toBe(original);
+});
 
 it.each(['batch', 'network', 'backoff'])('r2 warns to save before a missing curve chunk reload (%s)', async mode => {
   const failure = async (promise: Promise<unknown>): Promise<Error> => {
@@ -684,7 +817,7 @@ describe('"no curve exists" is said only when thrustcurve.org says so', () => {
     vi.stubGlobal('fetch', offlineSpy);
     const offline = (await failure(tc.fetchMotorSpec(noCurve, 5))).message;
     const guide = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'user-guide.md'), 'utf8');
-    const paragraph = guide.split('\n').find((l) => l.includes('with no bundled curve are the one gap')) ?? '';
+    const paragraph = guide.split('\n').find((l) => l.startsWith('**The {{CURVE_MISSING}} catalogued motors with no bundled curve')) ?? '';
     expect(paragraph).not.toBe('');
     expect(online).toBe(offline);
     expect(online.toLowerCase()).toContain('no sample data');
@@ -806,7 +939,7 @@ describe('the download has a deadline, and honours a caller cancelling it', () =
 });
 
 describe('the curve cache is bounded and sweeps its retired generations', () => {
-  it('frees the v1 to v6 keys a prefix bump left unreachable, and nothing else',
+  it('frees the v1 to v7 keys a prefix bump left unreachable, and nothing else',
     async () => {
       const tc = await freshModule();
       // The generations: `tc:samples:` (through v0.060),
@@ -816,15 +949,16 @@ describe('the curve cache is bounded and sweeps its retired generations', () => 
       // reason v3 is dead rather than merely old), `tc:samples:v5:` (v0.116 to
       // 2026-10-01, the impulse-agreement term — same rule, so v4 is dead too),
       // `tc:samples:v6:` (that term measured on the curve flown, audit
-      // 2026-09-30 — so v5 is dead too) and `tc:samples:v7:` (the last word
-      // is the file, never its place in the list — so v6 is dead too).
+      // 2026-09-30 — so v5 is dead too), `tc:samples:v7:` (the last word is
+      // the file's identity), and v8 starting with curated corrections.
       localStorage.setItem('tc:samples:deadv1', JSON.stringify({ samples: GOOD_SAMPLES }));
       localStorage.setItem('tc:samples:v2:deadv2', JSON.stringify({ samples: GOOD_SAMPLES }));
       localStorage.setItem('tc:samples:v3:deadv3', JSON.stringify({ samples: GOOD_SAMPLES }));
       localStorage.setItem('tc:samples:v4:deadv4', JSON.stringify({ samples: GOOD_SAMPLES }));
       localStorage.setItem('tc:samples:v5:deadv5', JSON.stringify({ samples: GOOD_SAMPLES }));
       localStorage.setItem('tc:samples:v6:deadv6', JSON.stringify({ samples: GOOD_SAMPLES }));
-      localStorage.setItem('tc:samples:v7:keepme', JSON.stringify({ samples: GOOD_SAMPLES }));
+      localStorage.setItem('tc:samples:v7:deadv7', JSON.stringify({ samples: GOOD_SAMPLES }));
+      localStorage.setItem('tc:samples:v8:keepme', JSON.stringify({ samples: GOOD_SAMPLES }));
       // Neighbours in the same ~5 MB pool. The prefix match must not touch them.
       localStorage.setItem('online-openrocket.session', '{"tree":{}}');
       localStorage.setItem('tc:othersfeature:1', 'x');
@@ -838,40 +972,39 @@ describe('the curve cache is bounded and sweeps its retired generations', () => 
       expect(localStorage.getItem('tc:samples:v4:deadv4')).toBeNull();
       expect(localStorage.getItem('tc:samples:v5:deadv5')).toBeNull();
       expect(localStorage.getItem('tc:samples:v6:deadv6')).toBeNull();
-      expect(localStorage.getItem('tc:samples:v7:keepme')).not.toBeNull();
+      expect(localStorage.getItem('tc:samples:v7:deadv7')).toBeNull();
+      expect(localStorage.getItem('tc:samples:v8:keepme')).not.toBeNull();
       expect(localStorage.getItem('online-openrocket.session')).toBe('{"tree":{}}');
       expect(localStorage.getItem('tc:othersfeature:1')).toBe('x');
     });
 
-  it('never flies an entry an older picker chose: a v5 or v6 entry is not read', async () => {
-    // Either would outrank the network for as long as it lived (the cache is
+  it.each(['v5', 'v6', 'v7'])('never flies an entry an older picker chose: a %s entry is not read', async generation => {
+    // A current entry would outrank the network for as long as it lived (the cache is
     // keyed by motor, not by the rule that chose it).
-    for (const generation of ['v5', 'v6']) {
-      const tc = await freshModule();
-      const STALE: TcSample[] = [{ time: 0, thrust: 0 }, { time: 1, thrust: 30 }, { time: 2, thrust: 0 }];
-      localStorage.setItem(`tc:samples:${generation}:${QUEST_C6.motorId}`,
-        JSON.stringify({ samples: STALE, masses: null }));
-      const spy = stubDownload([{ format: 'RASP', samples: GOOD_SAMPLES }]);
-      const spec = await tc.fetchMotorSpec(QUEST_C6, 5);
-      expect(spy, generation).toHaveBeenCalledOnce();
-      expect(spec.thrusts, generation).toEqual(GOOD_SAMPLES.map((s) => s.thrust));
-      localStorage.clear();
-    }
+    const tc = await freshModule();
+    const stale: TcSample[] = [{ time: 0, thrust: 0 }, { time: 1, thrust: 30 }, { time: 2, thrust: 0 }];
+    const key = `tc:samples:${generation}:${QUEST_C6.motorId}`;
+    localStorage.setItem(key, JSON.stringify({ samples: stale, masses: null, curveEvidence: 2 }));
+    const spy = stubDownload([{ format: 'RASP', samples: GOOD_SAMPLES }]);
+    const spec = await tc.fetchMotorSpec(QUEST_C6, 5);
+    expect(spy).toHaveBeenCalledOnce();
+    expect(spec.thrusts).toEqual(GOOD_SAMPLES.map(s => s.thrust));
+    expect(localStorage.getItem(key)).toBeNull();
   });
 
   const liveCount = (): number => {
     let n = 0;
     for (let i = 0; i < localStorage.length; i++) {
-      if (localStorage.key(i)?.startsWith('tc:samples:v7:')) n++;
+      if (localStorage.key(i)?.startsWith('tc:samples:v8:')) n++;
     }
     return n;
   };
 
-  it('caps the live generation, evicting the oldest entries first', async () => {
+  it.each([300, 301])('caps the live generation with %s existing entries, evicting the oldest first', async count => {
     const tc = await freshModule();
-    // One over the 300 cap. Stamps ascend with the index, so entry 0 is oldest.
-    for (let i = 0; i < 301; i++) {
-      localStorage.setItem(`tc:samples:v7:seed${i}`,
+    // Stamps ascend with the index, so entry 0 is oldest.
+    for (let i = 0; i < count; i++) {
+      localStorage.setItem(`tc:samples:v8:seed${i}`,
         JSON.stringify({ samples: GOOD_SAMPLES, masses: null, t: 1_000 + i }));
     }
     stubDownload([{ format: 'RASP', samples: GOOD_SAMPLES }]);
@@ -879,17 +1012,32 @@ describe('the curve cache is bounded and sweeps its retired generations', () => 
 
     // Pruned back to the 240 low-water mark, plus the entry just written.
     expect(liveCount()).toBe(241);
-    expect(localStorage.getItem('tc:samples:v7:seed0')).toBeNull();
-    expect(localStorage.getItem('tc:samples:v7:seed60')).toBeNull();
-    expect(localStorage.getItem('tc:samples:v7:seed61')).not.toBeNull();
-    expect(localStorage.getItem('tc:samples:v7:seed300')).not.toBeNull();
+    expect(localStorage.getItem('tc:samples:v8:seed0')).toBeNull();
+    expect(localStorage.getItem(`tc:samples:v8:seed${count - 241}`)).toBeNull();
+    expect(localStorage.getItem(`tc:samples:v8:seed${count - 240}`)).not.toBeNull();
+    expect(localStorage.getItem(`tc:samples:v8:seed${count - 1}`)).not.toBeNull();
     expect(localStorage.getItem(CACHE_KEY)).not.toBeNull();
+  });
+
+  it('overwrites an existing key at exactly 300 keys without eviction', async () => {
+    const tc = await freshModule();
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ samples: GOOD_SAMPLES, masses: null, t: 0 }));
+    for (let i = 0; i < 299; i++) {
+      localStorage.setItem(`tc:samples:v8:seed${i}`, JSON.stringify({ t: i + 1 }));
+    }
+    expect(liveCount()).toBe(300);
+    const fetcher = stubDownload([{ format: 'RASP', samples: GOOD_SAMPLES }]);
+    await tc.fetchMotorSpec(QUEST_C6, 5);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(liveCount()).toBe(300);
+    expect(localStorage.getItem('tc:samples:v8:seed0')).not.toBeNull();
+    expect(JSON.parse(localStorage.getItem(CACHE_KEY)!)).toMatchObject({ curveEvidence: 2 });
   });
 
   it('leaves the cache alone while it is under the cap', async () => {
     const tc = await freshModule();
     for (let i = 0; i < 50; i++) {
-      localStorage.setItem(`tc:samples:v7:seed${i}`,
+      localStorage.setItem(`tc:samples:v8:seed${i}`,
         JSON.stringify({ samples: GOOD_SAMPLES, masses: null, t: 1_000 + i }));
     }
     stubDownload([{ format: 'RASP', samples: GOOD_SAMPLES }]);
@@ -930,7 +1078,7 @@ describe('the curve cache is bounded and sweeps its retired generations', () => 
       clear: (): void => map.clear(),
     });
     for (let i = 0; i < 200; i++) {
-      localStorage.setItem(`tc:samples:v7:seed${i}`,
+      localStorage.setItem(`tc:samples:v8:seed${i}`,
         JSON.stringify({ samples: GOOD_SAMPLES, masses: null, t: 1_000 + i }));
     }
 
@@ -981,11 +1129,11 @@ describe('cached masses are validated before they override the catalog', () => {
     expect(motor).toBeDefined();
     const shipped = await tc.fetchMotorSpec(motor!, 5, undefined, { bundleOnly: true });
     const entry = JSON.stringify({ samples: GOOD_SAMPLES, masses: { totalWeightG: 2000, propWeightG: 1000 } });
-    localStorage.setItem(`tc:samples:v7:${motor!.motorId}`, entry);
+    localStorage.setItem(`tc:samples:v8:${motor!.motorId}`, entry);
     const spy = stubDownload([]);
     expect(await tc.fetchMotorSpec(motor!, 5)).toStrictEqual(shipped);
     expect(spy).not.toHaveBeenCalled();
-    expect(localStorage.getItem(`tc:samples:v7:${motor!.motorId}`)).toBe(entry);
+    expect(localStorage.getItem(`tc:samples:v8:${motor!.motorId}`)).toBe(entry);
   });
 
   it('the cache still stands in for a bundle chunk that will not load, in requireCurveBundle too', async () => {
@@ -994,7 +1142,7 @@ describe('cached masses are validated before they override the catalog', () => {
     try {
       const tc = await import('./thrustcurve.js');
       const bundledC6: TcMotor = { ...QUEST_C6, motorId: '5f4294d20002310000000016' };
-      localStorage.setItem(`tc:samples:v7:${bundledC6.motorId}`, JSON.stringify({ samples: GOOD_SAMPLES, masses: null, curveEvidence: 2 }));
+      localStorage.setItem(`tc:samples:v8:${bundledC6.motorId}`, JSON.stringify({ samples: GOOD_SAMPLES, masses: null, curveEvidence: 2 }));
       const spy = vi.fn(async () => { throw new TypeError('Failed to fetch'); });
       vi.stubGlobal('fetch', spy);
       expect(Math.max(...(await tc.fetchMotorSpec(bundledC6, 5)).thrusts)).toBe(11.75);
@@ -1015,7 +1163,7 @@ describe('cached masses are validated before they override the catalog', () => {
       const tc = await import('./thrustcurve.js');
       const { MOTOR_DB } = await import('./motorDb.js');
       const motor = MOTOR_DB[0]!;
-      localStorage.setItem(`tc:samples:v7:${motor.motorId}`, JSON.stringify({ samples: GOOD_SAMPLES, massParser: 1 }));
+      localStorage.setItem(`tc:samples:v8:${motor.motorId}`, JSON.stringify({ samples: GOOD_SAMPLES, massParser: 1 }));
       await expect(tc.requireCurveBundle([motor])).resolves.toBe(true);
       online.mockReturnValue(false);
       await expect(tc.requireCurveBundle([motor])).resolves.toBe(true);
@@ -1101,7 +1249,7 @@ describe('fetchMotorSpec, bundle only', () => {
     const plain = await tc.fetchMotorSpec(motor, 5, undefined, { bundleOnly: true });
     // A valid cached entry for the same motor, 10 % hotter: the app's path flies it.
     const hot = plain.times.map((time, i) => ({ time, thrust: plain.thrusts[i]! * 1.1 }));
-    const key = `tc:samples:v7:${motor.motorId}`;
+    const key = `tc:samples:v8:${motor.motorId}`;
     localStorage.setItem(key, JSON.stringify({ samples: hot, masses: null, massParser: 1, t: 1 }));
     localStorage.setItem('tc:samples:v6:retired', '{}');
     // Since audit S5-3 the app's path flies the bundle over that entry too.
@@ -1345,5 +1493,32 @@ describe('lane C sample and bundle guards', () => {
   it.each(['constructor', 'toString', '__proto__'])('S1c-g4 treats prototype key %s as absent from the bundle', async id => {
     const tc = await freshModule();
     expect(await tc.bundleHasCurve(id)).toBe(false);
+  });
+});
+
+describe('CAT-7: a withheld thrustcurve.org file never flies from a live download', () => {
+  const QUARANTINED = '692f10f500b9e000020f7816';
+  const SPIKE: TcSample[] = [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 99 }, { time: 2.5, thrust: 0 }];
+
+  it('the ruled quarantine holds RATT K600TR-P\'s file (owner ruling, 11 Dec 2026)', async () => {
+    const { QUARANTINED_CURVE_FILES, isQuarantinedCurveFile } = await import('./curveCuration.mjs');
+    expect(QUARANTINED_CURVE_FILES).toContainEqual(expect.objectContaining(
+      { motorId: '5f4294d2000231000000038c', simfileId: QUARANTINED }));
+    expect(isQuarantinedCurveFile(QUARANTINED.toUpperCase())).toBe(true);
+  });
+
+  it('flies the other published file when the reply also carries the withheld one', async () => {
+    const tc = await freshModule();
+    stubDownload([{ simfileId: QUARANTINED, samples: SPIKE }, { simfileId: '5f4294d20002e9000000ffff', samples: GOOD_SAMPLES }]);
+    const spec = await tc.fetchMotorSpec(QUEST_C6, 3);
+    expect(Math.max(...spec.thrusts)).toBeCloseTo(11.75, 9);
+  });
+
+  it('refuses with the withholding message when the withheld file is the only one', async () => {
+    const tc = await freshModule();
+    stubDownload([{ simfileId: QUARANTINED, samples: SPIKE }]);
+    const error = await tc.fetchMotorSpec(QUEST_C6, 3).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(tc.QuarantinedCurveError);
+    expect(localStorage.getItem(CACHE_KEY)).toBeNull();
   });
 });

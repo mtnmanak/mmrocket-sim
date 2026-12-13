@@ -1,8 +1,25 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { HELD_PREFERRED_CURVE_FILES, PREFERRED_CURVE_FILES, isPreferredFlightCurve, makeCurveFlightRules } from './curveCuration.mjs';
 import { MOTOR_DB, findDbMotor } from './motorDb.js';
 import {
-  bundledSimFiles, fetchMotorSpec, headerMasses, pickSampleFile, type TcMotor, type TcSimFile,
+  bundledSimFiles, curveFiles, fetchMotorSpec, headerMasses, pickSampleFile, type TcMotor, type TcSimFile,
 } from './thrustcurve.js';
+
+const corrected = { motorId: 'curation-fixture', simfileId: 'corrected-curve' };
+const withheld = { motorId: 'curation-fixture', simfileId: 'withheld-curve' };
+
+async function syntheticPicker() {
+  vi.resetModules();
+  vi.doMock(import('./curveCuration.mjs'), async importOriginal => {
+    const curation = await importOriginal();
+    return { ...curation, ...curation.makeCurveFlightRules([corrected, withheld], [], [withheld]) };
+  });
+  onTestFinished(() => {
+    vi.doUnmock('./curveCuration.mjs');
+    vi.resetModules();
+  });
+  return import('./thrustcurve.js');
+}
 
 /**
  * The shipped thrust-curve bundle (src/data/motorCurves.json) and the file
@@ -82,6 +99,77 @@ describe('the shipped curve bundle', () => {
 
   it('returns [] for a motor it does not know, and never throws', async () => {
     expect(await bundledSimFiles('no-such-motor')).toEqual([]);
+  });
+
+  it('changes the bundled usual pick exactly where a usable approved correction outranks the old pick', async () => {
+    const changed = new Set<string>();
+    const expectedChanges = new Set<string>();
+    for (const motor of MOTOR_DB) {
+      const files = await bundledSimFiles(motor.motorId);
+      const oldPick = pickSampleFile(files, motor, { preferCurated: false });
+      if (!oldPick) continue;
+      const preferredIds = new Set(PREFERRED_CURVE_FILES
+        .filter(f => f.motorId === motor.motorId && !HELD_PREFERRED_CURVE_FILES.some(held =>
+          held.motorId === f.motorId && held.simfileId === f.simfileId)).map(f => f.simfileId));
+      const preferred = pickSampleFile(files.filter(f => preferredIds.has(f.simfileId ?? '')), motor, { preferCurated: false });
+      const { flown } = await curveFiles(motor, { bundleOnly: true });
+      expect(flown.simfileId, `${motor.manufacturerAbbrev} ${motor.designation}`).toBe((preferred ?? oldPick).simfileId);
+      if (flown.simfileId !== oldPick.simfileId) changed.add(motor.motorId);
+      if (preferred && preferred.simfileId !== oldPick.simfileId) expectedChanges.add(motor.motorId);
+    }
+    expect(changed).toEqual(expectedChanges);
+    console.info(`Curated preference changed ${changed.size} shipped motor picks`);
+  });
+
+  it.each([
+    ['Contrail K234-BG', '5f4294d2000231000000012e', '6ab557e084e29c0002a6603b'],
+    ['Cesaroni 2486K510-P', '5f4294d20002310000000143', '5f4294d20002e90000000123'],
+  ])('keeps the production flight hold for %s', (name, motorId, simfileId) => {
+    expect(HELD_PREFERRED_CURVE_FILES).toEqual(expect.arrayContaining([
+      expect.objectContaining({ motorId, simfileId, reason: expect.stringContaining(name) }),
+    ]));
+    const motor = { ...ESTES_A8, motorId };
+    const correction = { simfileId, source: 'user', samples: ramp(0.73, 9.73) };
+    const usual = { source: 'cert', samples: ramp(0.73, 9.73) };
+    expect(isPreferredFlightCurve(motorId, simfileId)).toBe(false);
+    expect(pickSampleFile([correction, usual], motor)).toBe(usual);
+  });
+
+  it.for(HELD_PREFERRED_CURVE_FILES)('checks the shipped held motor $motorId when available', async ({ motorId, simfileId }, { skip }) => {
+    const motor = MOTOR_DB.find(m => m.motorId === motorId);
+    const files = await bundledSimFiles(motorId);
+    if (!motor || !pickSampleFile(files.filter(f => f.simfileId === simfileId), motor, { preferCurated: false })) {
+      console.info(`Skipping shipped hold check for ${motorId}: the motor row or its usable held file is missing.`);
+      skip();
+      return;
+    }
+    const read = await curveFiles(motor, { bundleOnly: true });
+    expect(isPreferredFlightCurve(motorId, simfileId)).toBe(false);
+    expect(read.usual).toBe(pickSampleFile(read.files, motor, { preferCurated: false }));
+  });
+
+  it('falls back to the old ranking when the curated file has unusable samples', async () => {
+    const picker = await syntheticPicker();
+    const { motorId, simfileId } = corrected;
+    const motor = { ...ESTES_A8, motorId };
+    const preferred = { simfileId, samples: ramp(0.73, 9.73) };
+    const fallback = { source: 'cert', samples: ramp(0.73, 9.73) };
+    expect(picker.pickSampleFile([preferred, fallback], motor)).toBe(preferred);
+    expect(picker.pickSampleFile([{ ...preferred, samples: preferred.samples.slice(0, 1) }, fallback], motor)).toBe(fallback);
+  });
+
+  it('excludes a quarantined file from the usual pick and from a digest pin', async () => {
+    const picker = await syntheticPicker();
+    const rules = await import('./curveCuration.mjs');
+    const { motorId, simfileId } = withheld;
+    const digest = 'b'.repeat(32);
+    const motor = { ...ESTES_A8, motorId };
+    const file = { simfileId, source: 'cert', samples: ramp(0.73, 9.73), digests: [digest] };
+    const other = { source: 'user', samples: ramp(0.73, 9.73) };
+    expect(makeCurveFlightRules([withheld], [], []).isPreferredFlightCurve(motorId, simfileId)).toBe(true);
+    expect(rules.isPreferredFlightCurve(motorId, simfileId)).toBe(false);
+    expect(picker.pickSampleFile([file, other], motor)).toBe(other);
+    expect(picker.pickDigestFile([file, other], digest, motor)).toBeNull();
   });
 
   it('expands to the same shape a live download has, masses included', async () => {

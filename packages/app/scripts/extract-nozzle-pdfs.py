@@ -41,7 +41,10 @@ Each further argument is an instruction sheet to read, as a path under the set's
 `Instructions` folder; build-nozzle-db.mjs passes the ones it transcribes a
 nozzle line from (INSTRUCTION_SHEET_NOZZLES), and no other is read.
 """
+from datetime import datetime, timezone
+import calendar
 import email
+import email.utils
 import glob
 import html
 import json
@@ -151,18 +154,25 @@ def page_text(doc):
 # ------------------------------------------------------------- store pages
 
 def mhtml_text(path):
-    """The visible text of a saved .mhtml page (quoted-printable is decoded by email)."""
+    """Visible text and the recorded UTC capture date of a saved store page."""
     msg = email.message_from_bytes(open(path, 'rb').read())
+    try:
+        captured = email.utils.parsedate_to_datetime(msg.get('Date', ''))
+        if captured.tzinfo is None:
+            captured = datetime.fromtimestamp(calendar.timegm(captured.timetuple()), timezone.utc)
+        read_on = captured.astimezone(timezone.utc).date().isoformat()
+    except (ValueError, OverflowError, OSError):
+        read_on = None
     body = None
     for part in msg.walk():
         if part.get_content_type() == 'text/html':
             body = part.get_payload(decode=True).decode('utf-8', 'replace')
             break
     if body is None:
-        return ''
+        return '', read_on
     text = re.sub(r'(?is)<(script|style)[^>]*>.*?</\1>', ' ', body)
     text = re.sub(r'(?s)<[^>]+>', ' ', text)
-    return re.sub(r'\s+', ' ', html.unescape(text)).strip()
+    return re.sub(r'\s+', ' ', html.unescape(text)).strip(), read_on
 
 
 # The product's OWN summary, cut off before "Related Products" — the related
@@ -427,12 +437,13 @@ def main(root, instruction_files=()):
 
     noz_root = os.path.join(root, 'Nozzles')
     for path in sorted(glob.glob(os.path.join(noz_root, '*.mhtml'))):
-        text = mhtml_text(path)
+        text, read_on = mhtml_text(path)
         code = PRODUCT_CODE.search(text)
         summary = SUMMARY.search(text)
         out['specPages'].append({
             'file': 'Nozzles/' + os.path.basename(path),
             'productCode': code.group(1) if code else None,
+            'readOn': read_on,
             'title': os.path.basename(path)[:-6].replace('_', '"'),
             'summary': summary.group(1).strip() if summary else None,
         })

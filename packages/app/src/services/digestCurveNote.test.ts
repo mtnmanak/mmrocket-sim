@@ -5,12 +5,13 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MotorSpec } from '@online-openrocket/engine';
 import { digestCurveNote } from './digestCurveNote.js';
+import { isPreferredFlightCurve, PREFERRED_CURVE_FILES } from './curveCuration.mjs';
 import { MOTOR_DB } from './motorDb.js';
 import { matchImportedMotor } from './motorMatch.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { simulateFile } from './simulateFile.js';
 import {
-  bundledSimFiles, fileImpulseNs, flownCurve, pickSampleFile, type TcMotor, type TcSimFile,
+  bundledSimFiles, fileDigests, fileImpulseNs, fliesTheSame, flownCurve, motorCurveFiles, pickSampleFile, type TcMotor, type TcSimFile,
 } from './thrustcurve.js';
 
 /**
@@ -173,4 +174,59 @@ describe('opening a desktop design whose digest names no bundled file', () => {
     expect(out.importNote.text).toContain(sentence);
     expect(fetchSpy).not.toHaveBeenCalled();
   }, 60_000);
+});
+
+it('flies an imported digest pin and names the curated file it would otherwise fly', async ({ onTestFinished }) => {
+  const fixture = { motorId: 'digest-note-fixture', simfileId: 'note-correction', pinnedId: 'note-cert', digest: hex('a') };
+  vi.resetModules();
+  vi.doMock('./curveCuration.mjs', async importOriginal => {
+    const real = await importOriginal<typeof import('./curveCuration.mjs')>();
+    return { ...real, ...real.makeCurveFlightRules([fixture], [], []) };
+  });
+  vi.doMock('../data/motorCurves.json', () => ({ default: { curves: { [fixture.motorId]: [
+    { simfileId: fixture.pinnedId, source: 'cert', format: 'RockSim', digests: [fixture.digest], samples: [[0, 0], [0.5, 40], [1, 0]] },
+    { simfileId: fixture.simfileId, source: 'user', format: 'RASP', digests: [hex('b')], samples: [[0, 0], [0.5, 35], [1, 0]] },
+  ] } } }));
+  onTestFinished(() => { vi.doUnmock('./curveCuration.mjs'); vi.doUnmock('../data/motorCurves.json'); vi.resetModules(); });
+  const { matchImportedMotor: matchFixture } = await import('./motorMatch.js');
+  const { motorCurveFiles: fixtureCurveFiles } = await import('./thrustcurve.js');
+  const motor = { motorId: fixture.motorId, designation: 'G10', commonName: 'G10', manufacturerAbbrev: 'Fixture',
+    diameter: 29, length: 100, type: 'SU', impulseClass: 'G', availability: 'regular', delays: '0',
+    avgThrustN: 20, totImpulseNs: 0, burnTimeS: 1, totalWeightG: 100, propWeightG: 50 };
+  const ref: OrkMotorRef = { designation: motor.designation, manufacturer: motor.manufacturerAbbrev,
+    diameter: motor.diameter / 1000, length: motor.length / 1000, delay: 0, digest: fixture.digest };
+  const result = await matchFixture(ref, { catalogue: [motor] });
+  expect(result.motor?.meta.orkDigest).toBe(fixture.digest);
+  expect(fixtureCurveFiles(result.motor!.spec)).toMatchObject({
+    flown: { simfileId: fixture.pinnedId }, usual: { simfileId: fixture.simfileId },
+  });
+  expect(result.openNote).toContain(NAMED_DIFFERENT);
+  expect(result.openNote).toContain(`/simfiles/${fixture.pinnedId}/`);
+  expect(result.openNote).toContain(`/simfiles/${fixture.simfileId}/`);
+  expect(fetchSpy).not.toHaveBeenCalled();
+});
+
+it('checks a shipped digest pin that differs from its curated usual pick when available', async ({ skip }) => {
+  const candidates = new Set(PREFERRED_CURVE_FILES.filter(f => isPreferredFlightCurve(f.motorId, f.simfileId)).map(f => f.motorId));
+  for (const motor of MOTOR_DB) {
+    if (!candidates.has(motor.motorId)) continue;
+    const files = await bundledSimFiles(motor.motorId);
+    const curated = pickSampleFile(files, motor);
+    const oldPick = pickSampleFile(files, motor, { preferCurated: false });
+    if (!curated || !oldPick || fliesTheSame(curated, oldPick)) continue;
+    const digest = fileDigests(oldPick).find(d => !fileDigests(curated).includes(d));
+    if (!digest) continue;
+    const ref: OrkMotorRef = { designation: motor.designation, manufacturer: motor.manufacturerAbbrev,
+      diameter: motor.diameter / 1000, length: motor.length / 1000, delay: 0, digest };
+    const result = await matchImportedMotor(ref);
+    expect(result.motor?.meta.orkDigest).toBe(digest);
+    expect(motorCurveFiles(result.motor!.spec)).toMatchObject({ flown: { simfileId: oldPick.simfileId }, usual: { simfileId: curated.simfileId } });
+    expect(result.openNote).toContain(NAMED_DIFFERENT);
+    expect(result.openNote).toContain(`/simfiles/${oldPick.simfileId}/`);
+    expect(result.openNote).toContain(`/simfiles/${curated.simfileId}/`);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    return;
+  }
+  console.info('Skipping shipped import-note check: no approved usual pick has different flown samples and a different digest from the old pick.');
+  skip();
 });

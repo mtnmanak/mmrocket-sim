@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import bundle from '../data/motorCurves.json';
+import { isPreferredFlightCurve, PREFERRED_CURVE_FILES, QUARANTINED_CURVE_FILES } from './curveCuration.mjs';
 import type { BatchSweepInput } from './batchSweep.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { delayPolicy } from './motorDelayPolicy.js';
+import { INITIAL_UNITS } from '../prefs/units.js';
 
 beforeEach(() => { vi.resetModules(); localStorage.clear(); });
 afterEach(() => { vi.unstubAllGlobals(); vi.doUnmock('../data/motorCurves.json'); localStorage.clear(); });
@@ -26,8 +28,39 @@ async function setup() {
   const sweep = () => runBatchSweep(input, { signal: new AbortController().signal }, {
     yieldToUi: async () => {}, nozzleFor: async () => null,
   });
-  return { input, sweep, MOTOR_DB };
+  return { input, sweep, MOTOR_DB, OrkRocket };
 }
+
+it('Batch flies the same curated samples that Load returns', async () => {
+  const { motorId, simfileId } = PREFERRED_CURVE_FILES.find(f => isPreferredFlightCurve(f.motorId, f.simfileId))!;
+  const usual = [[0, 0], [0.1, 18], [0.5, 12], [1, 0]];
+  const curated = [[0, 0], [0.1, 20], [0.5, 12], [1, 0]];
+  vi.doMock('../data/motorCurves.json', () => ({ default: { complete: true, curves: { [motorId]: [
+    { simfileId: 'batch-certified-fixture', source: 'cert', format: 'RASP', samples: usual },
+    { simfileId, source: 'user', format: 'RASP', samples: curated },
+  ] } } }));
+  const { input, sweep, OrkRocket } = await setup();
+  const candidate = { motorId, designation: 'D12', commonName: 'D12', manufacturerAbbrev: 'Fixture', impulseClass: 'D',
+    type: 'SU' as const, diameter: 18, length: 70, avgThrustN: 12, maxThrustN: 20, totImpulseNs: 10, burnTimeS: 1,
+    totalWeightG: 25, propWeightG: 12, delays: '5', availability: 'regular' };
+  const { loadMotorForMount } = await import('./motorLoad.js');
+  input.candidates = [candidate];
+  input.splits = [];
+  const loaded = await loadMotorForMount(candidate, 5, { units: INITIAL_UNITS });
+  expect(Array.from(loaded.spec.thrusts)).toEqual(curated.map(([, thrust]) => thrust));
+  const installed = vi.spyOn(OrkRocket.prototype, 'setMotorById');
+  try {
+    const { rows } = await sweep();
+    expect(rows[0]?.run, rows[0]?.error).toBeDefined();
+    expect(installed).toHaveBeenCalled();
+    for (const [, spec] of installed.mock.calls) {
+      expect(spec.times).toEqual(loaded.spec.times);
+      expect(spec.thrusts).toEqual(loaded.spec.thrusts);
+    }
+  } finally {
+    installed.mockRestore();
+  }
+});
 
 it('a Batch over every known no-curve catalogue motor makes zero requests, including mixed combinations', async () => {
   const { input, sweep, MOTOR_DB } = await setup();
@@ -51,15 +84,24 @@ it('a Batch over every known no-curve catalogue motor makes zero requests, inclu
   }
   expect(actualCounts).toEqual(expectedCounts);
   expect(new Set(out.rows.map(row => row.key)).size).toBe(out.rows.length);
-  expect(out.rows.every((r) => !r.run && r.error?.startsWith('No sample data available for '))).toBe(true);
+  const withheld = new Set(QUARANTINED_CURVE_FILES.map(file => file.motorId));
+  const quarantined = out.rows.filter(row => withheld.has(row.entry.motorId));
+  expect(quarantined.length).toBeGreaterThan(0);
+  for (const row of quarantined) {
+    expect(row.run).toBeUndefined();
+    expect(row.error).toMatch(/withheld.*another motor's data/);
+  }
+  expect(out.rows.filter(row => !withheld.has(row.entry.motorId))
+    .every(row => !row.run && row.error?.startsWith('No sample data available for '))).toBe(true);
   expect(fetcher).not.toHaveBeenCalled();
   const { splitClusterTree } = await import('../tree/treeModel.js');
   // Keep real catalogue-miss IDs but control their policies. The mixed pass
   // includes two delays of the same motor and the other manufacturer's motor.
+  const ordinary = input.candidates.filter(motor => !withheld.has(motor.motorId));
   input.candidates = [
-    { ...labelMotor('TestA', 'Fixture A', input.candidates[0]!.motorId),
+    { ...labelMotor('TestA', 'Fixture A', ordinary[0]!.motorId),
       delayAdjustable: false, delays: '3,5' },
-    { ...labelMotor('TestB', 'Fixture B', input.candidates[1]!.motorId),
+    { ...labelMotor('TestB', 'Fixture B', ordinary[1]!.motorId),
       delayAdjustable: false, delays: '4' },
   ];
   input.splits = [splitClusterTree(input.tree, input.target.id)!];
@@ -96,7 +138,7 @@ it('a failed bundle still lets Batch fly candidates with cached curves without r
   input.candidates = [candidate];
   input.splits = [];
   const samples = [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 10 }, { time: 1, thrust: 8 }, { time: 1.3, thrust: 0 }];
-  localStorage.setItem(`tc:samples:v7:${candidate.motorId}`, JSON.stringify({ samples, masses: null, curveEvidence: 2 }));
+  localStorage.setItem(`tc:samples:v8:${candidate.motorId}`, JSON.stringify({ samples, masses: null, curveEvidence: 2 }));
   const fetcher = vi.fn(async () => { throw new Error('unexpected download'); });
   vi.stubGlobal('fetch', fetcher);
   const out = await sweep();
@@ -106,7 +148,7 @@ it('a failed bundle still lets Batch fly candidates with cached curves without r
 
   // Batch can use legacy cached samples even online, without refreshing.
   const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
-  localStorage.setItem(`tc:samples:v7:${candidate.motorId}`, JSON.stringify({ samples, masses: null }));
+  localStorage.setItem(`tc:samples:v8:${candidate.motorId}`, JSON.stringify({ samples, masses: null }));
   try {
     const legacy = await sweep();
     expect(legacy.rows.map(row => row.run?.delayS)).toEqual([3, 5, 7]);
@@ -119,13 +161,13 @@ it('a failed bundle still lets Batch fly candidates with cached curves without r
     }
   } finally { online.mockRestore(); }
   expect(fetcher).not.toHaveBeenCalled();
-  localStorage.setItem(`tc:samples:v7:${candidate.motorId}`, JSON.stringify({ samples, masses: null, curveEvidence: 2 }));
+  localStorage.setItem(`tc:samples:v8:${candidate.motorId}`, JSON.stringify({ samples, masses: null, curveEvidence: 2 }));
   // One uncached candidate must still stop the whole run before downloading.
   input.candidates = [...input.candidates, { ...candidate, motorId: 'uncached' }];
   await expect(sweep()).rejects.toThrow(/Save this tab’s design.*before reloading.*Reload the app and run again/);
   expect(fetcher).not.toHaveBeenCalled();
   // A corrupt cache must not bypass that refusal either.
-  localStorage.setItem('tc:samples:v7:uncached', '{"samples":[{"time":"bad","thrust":1}]}');
+  localStorage.setItem('tc:samples:v8:uncached', '{"samples":[{"time":"bad","thrust":1}]}');
   await expect(sweep()).rejects.toThrow(/Save this tab’s design.*before reloading.*Reload the app and run again/);
   expect(fetcher).not.toHaveBeenCalled();
 });

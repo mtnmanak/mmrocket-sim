@@ -507,6 +507,7 @@ describe('pickSampleFile — the guide states its order', () => {
     expect(rest).not.toBe('');
     // One phrase per term of the sort at the end of pickSampleFile, best first.
     for (const term of [
+      'curated corrected file', // curated preference
       'time points all run forward', // sound
       'burn time agrees', // agrees
       'total impulse is within 3 %', // impulseAgrees
@@ -521,6 +522,35 @@ describe('pickSampleFile — the guide states its order', () => {
       expect(at, term).toBeGreaterThanOrEqual(0);
       rest = rest.slice(at + term.length);
     }
+  });
+
+  // Closure review of row 187, round 7 (Codex LOW): the three passages that
+  // restate the flight order must keep the regular-ranking fallback, so a
+  // reader never takes "an approved corrected file" for the only choice.
+  it.each([
+    ['Why it stays an assumption', '**Why it stays an assumption.**'],
+    ['the thrustcurve.org glossary entry', '**thrustcurve.org** —'],
+    ['the NAR / TRA / TMT abbreviation', '| `NAR`, `TRA`, `TMT` |'],
+  ])('%s keeps the saved digest, approved correction and regular-ranking order', (_name, start) => {
+    const guide = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'user-guide.md'), 'utf8');
+    const passage = guide.split('\n').find(line => line.startsWith(start)) ?? '';
+    expect(passage).not.toBe('');
+    let rest = passage;
+    for (const term of ['digest', 'approved correction', 'regular ranking']) {
+      const at = rest.indexOf(term);
+      expect(at, term).toBeGreaterThanOrEqual(0);
+      rest = rest.slice(at + term.length);
+    }
+  });
+
+  it('explains the offline limit for a saved digest and how to reopen with its own curve', () => {
+    const guide = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'user-guide.md'), 'utf8');
+    const paragraph = guide.split('\n').find(line => line.startsWith('The app ships every thrust curve'));
+    // v0.237 claim check: the bundle answers first, offline too, so the cache
+    // stand-in applies only after the bundled curves fail to load.
+    expect(paragraph).toMatch(/bundled curves answer first, offline too.*digest names a bundled file flies that file/);
+    expect(paragraph).toMatch(/bundled curves fail to load and you open such a design offline or the curve sources fail.*approved corrected curve from the cache.*saved digest/);
+    expect(paragraph).toMatch(/saved desktop OR thrust curve could not be checked.*cached curve.*total impulse.*Reopen the design once the bundled curves load.*fly its own bundled file/);
   });
 });
 

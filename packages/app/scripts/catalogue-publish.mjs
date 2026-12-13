@@ -32,6 +32,7 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { hasSimFileIdentity } from './simfile-identity.mjs';
 import { curveFileIdentity, curveFileMultiset, diffCurveFiles } from './curve-file-diff.mjs';
 import { projectNozzleRow } from '../src/services/nozzleProjection.mjs';
+import { hasCurveCurationMetadata, isQuarantinedCurveFile, QUARANTINED_CURVE_FILES } from '../src/services/curveCuration.mjs';
 import { DEFAULT_MAX_JSON_BYTES, getBytesCapped } from '../src/services/net.ts';
 
 const THRUSTCURVE_SOURCE = 'thrustcurve.org API v1, curated by MMRocket Sim (github.com/mtnmanak/mmrocket-sim)';
@@ -103,8 +104,37 @@ export function contentHash(bytes) {
   return hash(JSON.stringify(canonical(content)));
 }
 
-/** Attach only public nozzle data to the full catalogue before planning. */
-export function joinCatalogueNozzles(motorsBytes, nozzles) {
+// At 2×, two Cesaroni motors with concordant certified burn time and impulse
+// also qualify. At 3× only the clear peak outlier, Contrail I747-HP, qualifies.
+const CURVE_PEAK_RATIO = 3;
+
+function dataConflicts(row, files) {
+  const { avgThrustN, maxThrustN } = row;
+  const conflicts = [];
+  if (Number.isFinite(avgThrustN) && Number.isFinite(maxThrustN) && avgThrustN > maxThrustN) {
+    conflicts.push({ code: 'AVG_ABOVE_MAX', text: `The record lists ${avgThrustN} N average thrust and ${maxThrustN} N maximum thrust.` });
+  }
+  if (Number.isFinite(maxThrustN) && maxThrustN > 0) {
+    const peaks = [];
+    for (const { simfileId, samples } of files) {
+      if (!Array.isArray(samples)) continue;
+      const peak = samples.reduce((max, point) => Number.isFinite(point?.[1]) ? Math.max(max, point[1]) : max, 0);
+      if (peak > CURVE_PEAK_RATIO * maxThrustN) {
+        peaks.push({ code: 'CURVE_PEAK_ABOVE_MAX', ...(simfileId === undefined ? {} : { simfileId }),
+          text: `The curve peaks at ${peak} N against the record's ${maxThrustN} N maximum thrust.` });
+      }
+    }
+    conflicts.push(...peaks.sort((a, b) => (a.simfileId ?? '').localeCompare(b.simfileId ?? '') || a.text.localeCompare(b.text)));
+  }
+  for (const { motorId, simfileId, reason } of QUARANTINED_CURVE_FILES) {
+    if (row.motorId === motorId) conflicts.push({ code: 'CURVE_QUARANTINED', simfileId,
+      text: `Withheld simulator file ${simfileId} because ${reason}.` });
+  }
+  return conflicts;
+}
+
+/** Attach public nozzle data and known record/curve conflicts before planning. */
+export function joinCatalogueNozzles(motorsBytes, nozzles, curvesBytes) {
   checkSnapshotSize('motors', motorsBytes);
   const motors = JSON.parse(Buffer.from(motorsBytes).toString('utf8'));
   if (!Array.isArray(motors?.motors)) throw new Error('Invalid catalogue motor list');
@@ -123,16 +153,19 @@ export function joinCatalogueNozzles(motorsBytes, nozzles) {
     const { motorId, ...nozzle } = projectNozzleRow(row);
     byId.set(motorId, nozzle);
   }
+  const curves = curvesBytes === undefined ? {} : JSON.parse(Buffer.from(curvesBytes).toString('utf8'))?.curves;
   let count = 0;
   const rows = motors.motors.map(row => {
     const nozzle = byId.get(row.motorId);
-    if (!nozzle) return row;
-    count++;
-    return { ...row, nozzle };
+    const files = curves && Object.hasOwn(curves, row.motorId) ? curves[row.motorId] : undefined;
+    const conflicts = dataConflicts(row, Array.isArray(files)
+      ? files.filter(file => hasSimFileIdentity(file) && !isQuarantinedCurveFile(file.simfileId)) : []);
+    if (nozzle) count++;
+    return { ...row, ...(nozzle ? { nozzle } : {}), ...(conflicts.length ? { dataConflicts: conflicts } : {}) };
   });
   return { motorsBytes: Buffer.from(JSON.stringify({ ...motors,
     source: `${motors.source ?? THRUSTCURVE_SOURCE}; ${NOZZLE_SOURCE}`,
-    ...(Array.isArray(motors.fields) ? { fields: [...motors.fields, 'nozzle'] } : {}),
+    ...(Array.isArray(motors.fields) ? { fields: [...motors.fields, 'nozzle', 'dataConflicts'] } : {}),
     nozzleData: { generated, catalogueGenerated, source, rule, count }, motors: rows,
   })), unusedNozzleRows };
 }
@@ -209,8 +242,11 @@ export function planPublication({ motorsBytes, curvesBytes, previousManifest, pr
       + 'For a partial recovery baseline, confirm withdrawal first. Run again WITHOUT --allow-partial before publishing '
       + 'to produce a complete bundle with fetch-motor-curves.mjs; then create a new publication plan.');
   }
-  if (!Object.values(curves.curves).every(files => files.every(hasSimFileIdentity))) {
+  if (!Object.values(curves.curves).every(files => files.every(file => hasSimFileIdentity(file) && hasCurveCurationMetadata(file)))) {
     throw new Error('Invalid simulator-file metadata in curve bundle.');
+  }
+  if (Object.values(curves.curves).some(files => files.some(file => isQuarantinedCurveFile(file.simfileId)))) {
+    throw new Error('Quarantined simulator file in curve bundle. Recurate before publishing.');
   }
   if (motors.motors.some(m => m.delayAdjustable !== undefined && typeof m.delayAdjustable !== 'boolean')) {
     throw new Error('Invalid catalogue delayAdjustable. Expected a boolean when supplied.');
@@ -718,7 +754,7 @@ export async function main(argv = process.argv.slice(2), { env = process.env, st
       if (source.error || source.status !== 0) throw new Error(`Cannot read committed nozzle snapshot at ${commit}:${NOZZLE_PATH}`);
       let nozzles;
       try { nozzles = JSON.parse(source.stdout); } catch { throw new Error('Invalid JSON in committed nozzle snapshot'); }
-      const { motorsBytes, unusedNozzleRows } = joinCatalogueNozzles(rawMotorsBytes, nozzles);
+      const { motorsBytes, unusedNozzleRows } = joinCatalogueNozzles(rawMotorsBytes, nozzles, curvesBytes);
       const previousBytes = {}, unavailable = [];
       if (previousManifest) {
         const current = previousManifest.snapshots.find((s) => s.id === previousManifest.current);

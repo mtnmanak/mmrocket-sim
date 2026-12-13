@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -127,7 +127,7 @@ const assembly = (file, lomRows, extra = {}) => ({
   ...extra,
 });
 const specPage = (code, summary) => ({
-  file: `Nozzles/${code}.mhtml`, productCode: code, title: `Nozzle ${code}`, summary,
+  file: `Nozzles/${code}.mhtml`, productCode: code, title: `Nozzle ${code}`, summary, readOn: '2026-09-08',
 });
 /** A nozzle drawing that prints AeroTech's dash-number rule. */
 const drawing = (part, dashRows = []) => ({
@@ -170,11 +170,10 @@ const CATALOGUE = () => ({
 });
 const aerotechOf = (db) => db.motors.filter((m) => m.manufacturerAbbrev === 'AeroTech');
 const lokiOf = (db) => db.motors.filter((m) => m.manufacturerAbbrev === 'Loki');
-const SEPT_13 = Date.UTC(2026, 8, 13, 12);
 
 /** The full composition on the synthetic set, without the shipped tables that name real motors. */
 const build = async (over = {}) => (await builder()).buildNozzleDb({
-  raw: RAW(), motorsDb: CATALOGUE(), mtimeMs: () => SEPT_13,
+  raw: RAW(), motorsDb: CATALOGUE(),
   lokiSheets: [], lokiReloadList: [], observations: [], measured: [], sheetJoins: [], instructionRows: [], storePages: [],
   ...over,
 });
@@ -601,8 +600,8 @@ describe('a store page read live', () => {
 
   it('dates the file by the day a live page was read, when that is the newest source', async () => {
     const { db } = await build({ raw: liveRaw(), motorsDb: { generated: '2026-09-30', motors: [i99] }, storePages: [PAGE] });
-    expect(db.generated).toBe('2026-10-01'); // every document's mtime is 13 September
-    expect((await build({ raw: liveRaw(), motorsDb: { generated: '2026-09-30', motors: [i99] } })).db.generated).toBe('2026-09-13');
+    expect(db.generated).toBe('2026-10-01');
+    expect((await build({ raw: liveRaw(), motorsDb: { generated: '2026-09-30', motors: [i99] } })).db.generated).toBe('2026-09-08');
   });
 
   it('refuses a live page a saved one now covers, or one that states no exit', async () => {
@@ -906,6 +905,8 @@ describe("the join from a drawing's name to the catalogue", () => {
       expect(() => run({ ...entry, ruledInference: { ...entry.ruledInference, [field]: '' } }), field)
         .toThrow(/documented owner ruling/);
     }
+    expect(() => run({ ...entry, ruledInference: { ...entry.ruledInference, date: '2026-02-30' } }))
+      .toThrow(/N1925W-PS\.pdf.*ruled inference.*YYYY-MM-DD/);
     expect(() => run({ ...entry, evidence: [] })).toThrow(/documented owner ruling/);
     expect(() => run(entry, [motor], { ...raw, assemblies: [{ ...raw.assemblies[0], designationFromFile: 'N1924W-PS' }] }))
       .toThrow(/equal to the file designation/);
@@ -1248,6 +1249,8 @@ describe('buildNozzleDb, the whole composition', () => {
       appliesTo: [{ motorId: 'loki-n5500', designation: 'N5500LW' }] };
     const { db } = await build({ measured: [fills] });
     expect(db.generated).toBe(measuredBy.measuredOn);
+    const later = await build({ measured: [{ ...fills, measuredOn: '2026-12-10' }] });
+    expect(later.db.generated).toBe('2026-12-10');
     expect(db.measured).toEqual([fills]);
     expect(db.motors.map((m) => `${m.manufacturer} ${m.designation}`))
       .toEqual(['AeroTech K1100T-L', 'AeroTech M1000W-L', 'Loki H90-LR', 'Loki N5500LW']);
@@ -1303,29 +1306,151 @@ describe('buildNozzleDb, the whole composition', () => {
       .rejects.toThrow(/no published row/i);
   });
 
-  it('dates the file by its NEWEST source document, a Loki sheet included, past one it cannot read', async () => {
-    const JULY_2 = Date.UTC(2026, 6, 2, 12);
-    // Later than the in-code Loki Tech Info date (2026-09-13), so only the sheet's mtime can give it.
-    const SEPT_20 = Date.UTC(2026, 8, 20, 12);
-    const asked = [];
-    const { db } = await build({
-      lokiSheets: [{ file: 'synthetic.pdf', rows: [['H90', 16, 0.250]] }],
-      mtimeMs: ({ root, file }) => {
-        asked.push(`${root}:${file}`);
-        if (file === 'Nozzles/01650.mhtml') throw new Error('moved'); // skipped, not fatal
-        return root === 'loki' ? SEPT_20 : JULY_2;
-      },
-    });
-    expect(db.generated).toBe('2026-09-20');
-    expect(asked).toContain('loki:synthetic.pdf');
-    expect(asked).toContain(`rcs:Motor Assembly Drawings/${M_SHEET}`);
-    expect(asked).toContain('rcs:Nozzles/01650.mhtml');
+  it('uses a recorded date for a contributing alternative and ignores unused pages and Tripoli comparisons', async () => {
+    const raw = RAW();
+    const baseline = (await build({ raw })).db;
+    expect(baseline.generated).toBe('2026-09-13');
+    const unusedPage = { ...specPage('01999', '0.137" diameter throat 0.289" diameter exit'),
+      url: 'https://example.invalid/nozzle', readOn: '2026-12-29' };
+    raw.certNozzles.push({ file: 'Cert Docs/comparison.pdf', designation: 'K1100T', testDate: '2026-12-30', revisions: [
+      { mentionsNozzle: true, isoDate: '2026-12-30' },
+    ] });
+    expect((await build({ raw, storePages: [unusedPage] })).db.generated).toBe(baseline.generated);
+    expect((await build({ raw, storePages: [{ ...unusedPage, readOn: undefined }] })).db.generated).toBe(baseline.generated);
+    raw.specPages.find(page => page.productCode === '01650').readOn = '2026-10-10';
+    const alternate = (await build({ raw, storePages: [unusedPage] })).db;
+    expect(alternate.generated).toBe('2026-10-10');
+    expect(alternate.motors).toEqual(baseline.motors);
+    raw.assemblies[0].revisions.push({ mentionsNozzle: true, isoDate: '2026-10-20' });
+    expect((await build({ raw })).db.generated).toBe('2026-10-20');
   });
 
-  it('ignores a non-finite document time instead of refusing the build', async () => {
-    const { db } = await build({ mtimeMs: () => Number.NaN });
-    expect(db.generated).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  it.each([undefined, '2026-02-30', 'Dec 15, 2026', '12/15/2026'])(
+    'refuses a contributing saved page with capture date %s', async readOn => {
+      const raw = RAW();
+      raw.specPages[0].readOn = readOn;
+      const { BuildRefused } = await builder();
+      const result = build({ raw });
+      await expect(result).rejects.toBeInstanceOf(BuildRefused);
+      await expect(result).rejects.toThrow(/01670\.mhtml.*YYYY-MM-DD/);
+    },
+  );
+
+  it.each([undefined, '2026-02-30'])('refuses the live page supplying an exit with readOn %s', async readOn => {
+    const raw = RAW();
+    const [page] = raw.specPages.splice(0, 1);
+    const live = { ...page, url: 'https://example.invalid/01670', readOn };
+    await expect(build({ raw, storePages: [live] })).rejects.toThrow(/example\.invalid\/01670.*YYYY-MM-DD/);
   });
+
+  it.each(['assemblies', 'nozzleDrawings'])('refuses an impossible extracted revision date on %s', async set => {
+    const raw = RAW();
+    raw[set][0].revisions = [{ mentionsNozzle: false, date: '2/30/26', isoDate: '2026-02-30' }];
+    const { BuildRefused } = await builder();
+    const result = build({ raw });
+    await expect(result).rejects.toBeInstanceOf(BuildRefused);
+    await expect(result).rejects.toThrow('revision');
+    await expect(result).rejects.toThrow(raw[set][0].file);
+  });
+
+  it('refuses a recorded measurement on a nonexistent calendar day', async () => {
+    const reading = {
+      manufacturer: 'Loki', partNo: 'fixture', exitDiameterIn: 1.2, measuredBy: 'fixture', measuredOn: '2026-02-30',
+      appliesTo: [{ motorId: 'loki-n5500', designation: 'N5500LW' }],
+    };
+    await expect(build({ measured: [reading] })).rejects.toThrow(/fixture.*measuredOn.*YYYY-MM-DD/);
+  });
+
+  it('leaves generated alone when an unused part shares a published throat', async () => {
+    const raw = RAW();
+    raw.assemblies[1].lomRows[1].desc = 'NOZZLE (54MM) (.675" DT DRILLED)';
+    const baseline = (await build({ raw })).db;
+    raw.specPages.push({ ...specPage('01659', '0.455" diameter throat 1.250" diameter exit'), readOn: '2026-12-10' });
+    raw.assemblies.push(assembly('RMS-54-1706 High Power/K1100T-S Assembly (Original Nozzle).pdf',
+      [{ part: '01659', desc: 'NOZZLE (54MM) (.615" DT DRILLED)' }]));
+    const { db } = await build({ raw });
+    const motor = db.motors.find(m => m.motorId === 'at-k1100');
+    expect(motor.throatVariants).toEqual([0.615, 0.675]);
+    expect(motor.alternatives.map(row => row.nozzlePartNo)).toEqual(['01650']);
+    expect(db.generated).toBe(baseline.generated);
+  });
+
+  it('leaves generated alone for a later revision on an unused exitless row', async () => {
+    const raw = RAW();
+    raw.assemblies.push(assembly('RMS-54-1706 High Power/K1100T-S Assembly.pdf',
+      [{ part: '01659', desc: 'NOZZLE (54MM) (.615" DT DRILLED)' }],
+      { revisions: [{ mentionsNozzle: true, isoDate: '2026-12-10' }] }));
+    const { db } = await build({ raw });
+    expect(db.generated).toBe('2026-09-13');
+  });
+
+  it('requires and counts the source date of a published throat variant from a same-exit drawing', async () => {
+    const raw = RAW();
+    const page = { ...specPage('01659', '0.700" diameter throat 1.250" diameter exit'), readOn: undefined };
+    raw.specPages.push(page);
+    raw.assemblies.push(assembly('RMS-54-1706 High Power/K1100T-S Assembly (Original Nozzle).pdf',
+      [{ part: '01659', desc: 'NOZZLE (54MM)' }]));
+    await expect(build({ raw })).rejects.toThrow(/01659\.mhtml.*YYYY-MM-DD/);
+
+    page.readOn = '2026-12-20';
+    const { db } = await build({ raw });
+    const motor = db.motors.find(m => m.motorId === 'at-k1100');
+    expect(motor.nozzlePartNo).toBe('01670-3');
+    expect(motor.alternatives.map(row => row.nozzlePartNo)).toEqual(['01650']);
+    expect(motor.throatVariants).toEqual([0.615, 0.7]);
+    expect(db.generated).toBe('2026-12-20');
+  });
+
+  it('counts the sheet date for a throat variant on an exitless drawing', async () => {
+    const raw = RAW();
+    raw.assemblies.push(assembly('RMS-54-1706 High Power/K1100T-S Assembly.pdf',
+      [{ part: '01659', desc: 'NOZZLE (54MM) (.700" DT DRILLED)' }],
+      { revisions: [{ mentionsNozzle: true, isoDate: '2026-12-20' }] }));
+    const { db } = await build({ raw });
+    expect(db.motors.find(m => m.motorId === 'at-k1100').throatVariants).toEqual([0.615, 0.7]);
+    expect(db.generated).toBe('2026-12-20');
+  });
+
+  it('allows an undated exit source when only the throat from its drawing is published', async () => {
+    const raw = RAW();
+    raw.specPages.push({ ...specPage('01659', '1.250" diameter exit'), readOn: undefined });
+    raw.assemblies.push(assembly('RMS-54-1706 High Power/K1100T-S Assembly (Original Nozzle).pdf',
+      [{ part: '01659', desc: 'NOZZLE (54MM) (.700" DT DRILLED)' }]));
+    const { db } = await build({ raw });
+    const motor = db.motors.find(m => m.motorId === 'at-k1100');
+    expect(motor.throatVariants).toEqual([0.615, 0.7]);
+    expect(motor.alternatives.map(row => row.nozzlePartNo)).toEqual(['01650']);
+    expect(db.generated).toBe('2026-09-13');
+  });
+
+  it('requires and counts the mould exit date when a cut-short note quotes its figure', async () => {
+    const raw = RAW();
+    raw.assemblies[2].lomRows[1].desc = 'NOZZLE (98MM) (1.219" DT DRILLED) CUT TO 1.395" LONG';
+    raw.specPages[2].readOn = undefined;
+    await expect(build({ raw })).rejects.toThrow(/01880\.mhtml.*YYYY-MM-DD/);
+
+    raw.specPages[2].readOn = '2026-12-10';
+    const { db } = await build({ raw });
+    const motor = db.motors.find(m => m.motorId === 'at-m1000');
+    expect(motor.exitSource).toBe('none');
+    expect(motor.exitDiameterIn).toBeUndefined();
+    expect(motor.confidenceNote).toContain('exit of 1.75 in');
+    expect(db.generated).toBe('2026-12-10');
+  });
+
+  it('uses the surviving base exit date when a later mould exit is contradicted', async () => {
+    const raw = RAW();
+    raw.assemblies[0].lomRows[1].desc = 'NOZZLE (54MM) (.615" DT DRILLED)';
+    raw.specPages[0].readOn = '2026-10-01';
+    raw.specPages.push({ ...specPage('01670-3', '1.500" diameter exit'), readOn: '2026-12-10' });
+    raw.nozzleDrawings.push({ ...drawing('01670-3'), titleThroatIn: '0.734' });
+    const { db } = await build({ raw });
+    expect(db.motors.find(m => m.motorId === 'at-k1100')).toMatchObject({
+      exitSource: 'base-spec-page', exitDiameterIn: 1.25,
+    });
+    expect(db.generated).toBe('2026-10-01');
+  });
+
 
   it('counts the Loki reload list reading when it contributes to a row', async () => {
     const lokiReloadList = [{ commonName: 'H90', nozzleNo: 19, quote: 'Requires a #19 nozzle.' }];
@@ -1370,6 +1495,23 @@ describe('main', () => {
     expect(extract).not.toHaveBeenCalled();
     expect(existsSync(outPath)).toBe(false);
     expect(errors[0]).toBe(`No RCS document set at ${join(dir, 'no-such-folder')}.`);
+  });
+
+  it('publishes the same recorded date after changing a source document mtime', async () => {
+    const fixture = join(dir, 'Motor Assembly Drawings', M_SHEET);
+    mkdirSync(dirname(fixture), { recursive: true });
+    writeFileSync(fixture, 'same document');
+    const raw = RAW();
+    const source = () => build({ raw, mtimeMs: ({ file }) =>
+      file.endsWith(M_SHEET) ? statSync(fixture).mtimeMs : Number.NaN });
+    const early = new Date('2026-09-08T12:00:00Z');
+    const late = new Date('2026-12-31T12:00:00Z');
+    utimesSync(fixture, early, early);
+    const before = (await source()).db.generated;
+    utimesSync(fixture, late, late);
+    const after = (await source()).db.generated;
+    expect(statSync(fixture).mtimeMs).toBe(late.getTime());
+    expect(after).toBe(before);
   });
 
   it('keeps source flags and legacy environment overrides ahead of the reference resolver', async () => {

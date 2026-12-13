@@ -394,7 +394,7 @@ describe('simulateFile reads the shipped data only', () => {
     const primary = records[0]!;
     const db = findDbMotor(primary.spec.designation, primary.spec.diameter * 1000, undefined, primary.meta.manufacturer);
     expect(db, 'the catalogue row the file’s motor loaded from').toBeDefined();
-    const key = `tc:samples:v7:${db!.motorId}`;
+    const key = `tc:samples:v8:${db!.motorId}`;
     const hot = primary.spec.times.map((time, i) => ({ time, thrust: primary.spec.thrusts[i]! * 1.1 }));
     localStorage.setItem(key, JSON.stringify({ samples: hot, masses: null, massParser: 1, t: 1 }));
     const again = await simulateImported(cloneParsed(parsed));
@@ -554,7 +554,7 @@ it('keeps preferred mass units in network-allowed motor refusal notes through bo
     totalWeightG: 100, propWeightG: 200 };
   setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length + 1,
     added: [row], changed: [], removed: [], rejected: [] });
-  localStorage.setItem('tc:samples:v7:unit-refusal', JSON.stringify({ samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }, { time: 2, thrust: 0 }], masses: null, curveEvidence: 2, t: Date.now() }));
+  localStorage.setItem('tc:samples:v8:unit-refusal', JSON.stringify({ samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }, { time: 2, thrust: 0 }], masses: null, curveEvidence: 2, t: Date.now() }));
   const imported = importOrk(buffer('reference.ork'));
   for (const ref of Object.values(imported.motors)) Object.assign(ref, {
     designation: row.designation, manufacturer: row.manufacturerAbbrev, diameter: row.diameter / 1000, length: row.length / 1000, digest: undefined,

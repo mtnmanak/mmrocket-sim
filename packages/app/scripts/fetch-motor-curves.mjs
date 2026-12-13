@@ -72,6 +72,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { digestMotorFile, hasSingleMotorHeader, motorHeaderMasses } from './motor-digest.mjs';
 import { sampleListProblem } from './motor-samples.mjs';
 import { hasSimFileIdentity } from './simfile-identity.mjs';
+import { hasCurveCurationMetadata, isQuarantinedCurveFile, PREFERRED_CURVE_FILES, simfileCreatedDate } from '../src/services/curveCuration.mjs';
 import { RETRYABLE_STATUSES, ThrustcurveChallengeError, ThrustcurveUnavailableError, thrustcurveFetch } from './thrustcurve-client.mjs';
 
 const API = 'https://www.thrustcurve.org/api/v1';
@@ -82,6 +83,26 @@ const OUT = join(HERE, '..', 'src', 'data', 'motorCurves.json');
 /** thrustcurve.org accepts a list of motorIds per download; keep batches polite. */
 export const BATCH = 50;
 const PAUSE_MS = 250;
+const preferredOwners = new Map(PREFERRED_CURVE_FILES.map(({ simfileId, motorId }) => [simfileId, motorId]));
+
+/** Reapply local metadata and withholding after the upstream checks have run. */
+export function curateCurveBundle(bundle) {
+  for (const [motorId, files] of Object.entries(bundle.curves)) {
+    const retained = files.filter(file => !isQuarantinedCurveFile(file.simfileId));
+    for (const file of retained) {
+      const fileCreated = simfileCreatedDate(file.simfileId);
+      if (fileCreated === undefined) delete file.fileCreated;
+      else file.fileCreated = fileCreated;
+      if (preferredOwners.get(file.simfileId) === motorId) file.preferred = true;
+      else delete file.preferred;
+    }
+    if (retained.length) bundle.curves[motorId] = retained;
+    else delete bundle.curves[motorId];
+  }
+  bundle.motors = Object.keys(bundle.curves).length;
+  bundle.files = Object.values(bundle.curves).reduce((count, files) => count + files.length, 0);
+  return bundle;
+}
 
 /**
  * The two masses in a RASP or RockSim header, parsed by the same helper as
@@ -178,10 +199,10 @@ function applyDigests(bundle, curves) {
   let added = 0, changed = 0, missing = 0;
   for (const [motorId, files] of Object.entries(bundle.curves)) {
     for (const file of files) {
-      const { digests: _old, ...held } = file;
+      const { digests: _old, fileCreated: _created, preferred: _preferred, ...held } = file;
       const compact = fresh.get(motorId)?.get(file.simfileId);
       if (!compact) { missing++; delete file.digests; continue; }
-      const { digests, ...rest } = compact;
+      const { digests, fileCreated: _freshCreated, preferred: _freshPreferred, ...rest } = compact;
       if (!isDeepStrictEqual(rest, held)) { changed++; delete file.digests; continue; }
       if (digests) { file.digests = digests; added++; } else delete file.digests;
     }
@@ -197,7 +218,8 @@ function applyDigests(bundle, curves) {
  * test can stand in for the network and the courtesy pause.
  */
 /** Did `previous` (a bundle, or null) hold at least one curve for this motor? */
-const hadCurves = (previous, id) => Object.hasOwn(previous.curves, id) && previous.curves[id].length > 0;
+const hadCurves = (previous, id) => Object.hasOwn(previous.curves, id)
+  && previous.curves[id].some(file => !isQuarantinedCurveFile(file.simfileId));
 const MALFORMED_HELD_IDENTITY = 'download.json returned malformed simulator-file identity for a previously held curve';
 
 function malformedHeldIdentity(previous, file) {
@@ -272,10 +294,9 @@ export async function downloadRawFiles(ids, {
 }
 
 /**
- * Own listed but unusable files answer "no usable curve" with a warning.
+ * A previously curved motor needs at least one usable, non-quarantined file.
  * A malformed identity that could name a held curve leaves its status indeterminate.
- * Missing answers for previously curved motors still fail. A mislabelled batch
- * retries unanswered motors once individually before classifying the failure.
+ * A mislabelled batch retries unanswered motors once individually.
  * Foreign files are never counted or kept.
  */
 export async function fetchCurves(motors, {
@@ -288,12 +309,17 @@ export async function fetchCurves(motors, {
   let files = 0, points = 0;
   const failed = [];
   let indeterminate = false;
+  const needsCurve = m => previous && hadCurves(previous, m.motorId);
+  const noUsableFile = 'download.json returned no usable file for a motor that had curves';
   const compactResults = (m, own) => {
     try {
       if (own.some(file => malformedHeldIdentity(previous, file))) throw new Error(MALFORMED_HELD_IDENTITY);
       const usable = own.map(f => [f, compactFile(f)]).filter(([, c]) => c);
       indexSimFiles(usable.map(([, c]) => c));
-      if (!usable.length) log(`  WARNING ${m.manufacturerAbbrev} ${m.designation}: no usable curve; check simulator-file metadata and samples\n`);
+      if (!usable.length) {
+        if (needsCurve(m)) failed.push(`${m.manufacturerAbbrev} ${m.designation}: ${noUsableFile}`);
+        else log(`  WARNING ${m.manufacturerAbbrev} ${m.designation}: no usable curve; check simulator-file metadata and samples\n`);
+      }
       return usable;
     } catch (error) {
       indeterminate = true;
@@ -303,7 +329,7 @@ export async function fetchCurves(motors, {
   };
   for (let i = 0; i < motors.length; i += BATCH) {
     const batch = motors.slice(i, i + BATCH);
-    let body;
+    let listed;
     let stopRequests = false;
     try {
       const res = await fetchImpl(`${API}/download.json`, {
@@ -319,8 +345,7 @@ export async function fetchCurves(motors, {
         await res.body?.cancel().catch(() => {});
         throw new Error(`HTTP ${res.status}`);
       }
-      body = await res.json();
-      downloadResults(body);
+      listed = downloadResults(await res.json());
     } catch (err) {
       stopRequests ||= stopsDownloads(err);
       const skipped = stopRequests ? motors.slice(i) : batch;
@@ -332,9 +357,10 @@ export async function fetchCurves(motors, {
     }
     // Only files for the motors this batch asked for count, or are kept (audit S2-2).
     const asked = new Set(batch.map((m) => m.motorId));
+    const foreign = listed.some(f => !asked.has(f.motorId));
     const answered = new Map();
-    for (const f of body.results) {
-      if (!asked.has(f.motorId)) continue;
+    for (const f of listed) {
+      if (!asked.has(f.motorId) || isQuarantinedCurveFile(f.simfileId)) continue;
       if (!answered.has(f.motorId)) answered.set(f.motorId, []);
       answered.get(f.motorId).push(f);
     }
@@ -342,7 +368,6 @@ export async function fetchCurves(motors, {
     for (const m of batch) {
       if (answered.has(m.motorId)) usable.push(...compactResults(m, answered.get(m.motorId)));
     }
-    const foreign = body.results.some(f => !asked.has(f.motorId));
     const unanswered = batch.filter(m => !answered.has(m.motorId));
     for (const m of unanswered) {
       if (foreign) {
@@ -358,16 +383,16 @@ export async function fetchCurves(motors, {
             await res.body?.cancel().catch(() => {});
             throw new Error(`HTTP ${res.status}`);
           }
-          const listed = downloadResults(await res.json());
-          if (!listed.length) {
+          const retryFiles = downloadResults(await res.json());
+          if (!retryFiles.length) {
             // An empty answer is not a withdrawal of curves the last bundle had (ci-3 / owner Q2): fail, as a clean batch does.
-            if (previous && hadCurves(previous, m.motorId)) throw new Error('individual retry returned no files for a motor that had curves');
+            if (needsCurve(m)) throw new Error('individual retry returned no files for a motor that had curves');
             log(`  WARNING ${m.manufacturerAbbrev} ${m.designation}: no published curve; individual retry returned no files\n`);
             continue;
           }
-          const own = listed.filter(f => f.motorId === m.motorId);
+          const own = retryFiles.filter(f => f.motorId === m.motorId);
           if (!own.length) throw new Error('download.json returned no usable file for the requested motor after individual retry');
-          usable.push(...compactResults(m, own));
+          usable.push(...compactResults(m, own.filter(f => !isQuarantinedCurveFile(f.simfileId))));
         } catch (err) {
           stopRequests ||= stopsDownloads(err);
           failed.push(`${m.manufacturerAbbrev} ${m.designation}: ${err.message}`);
@@ -379,8 +404,8 @@ export async function fetchCurves(motors, {
         } finally {
           await sleep(PAUSE_MS);
         }
-      } else if (previous && hadCurves(previous, m.motorId)) {
-        failed.push(`${m.manufacturerAbbrev} ${m.designation}: download.json returned no usable file for a motor that had curves`);
+      } else if (needsCurve(m)) {
+        failed.push(`${m.manufacturerAbbrev} ${m.designation}: ${noUsableFile}`);
       }
     }
     for (const [f, compact] of usable) {
@@ -397,7 +422,7 @@ export async function fetchCurves(motors, {
 
 /** motorCurves.json itself; `today` is an ISO date. */
 export function curvesDocument({ curves, files, failed = [] }, catalogueGenerated, today) {
-  return {
+  return curateCurveBundle({
     generated: today,
     source: 'thrustcurve.org API v1 download.json (data: both), every simulator file per motor',
     catalogueGenerated,
@@ -405,7 +430,7 @@ export function curvesDocument({ curves, files, failed = [] }, catalogueGenerate
     motors: Object.keys(curves).length,
     files,
     curves,
-  };
+  });
 }
 
 /**
@@ -492,6 +517,59 @@ export async function addDigestsMain({ outPath = OUT, fetchImpl = thrustcurveFet
   return 0;
 }
 
+function validateRecuration(bundle) {
+  const plainObject = value => value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype;
+  if (!plainObject(bundle) || bundle.complete !== true) throw new Error('expected a bundle with complete: true');
+  for (const field of ['generated', 'catalogueGenerated']) {
+    const date = bundle[field];
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)
+      || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
+      throw new Error(`${field} must be a real UTC date (YYYY-MM-DD)`);
+    }
+  }
+  if (!plainObject(bundle.curves)) throw new Error('curves must be an object of motor IDs');
+  for (const [motorId, files] of Object.entries(bundle.curves)) {
+    if (!Array.isArray(files)) throw new Error(`curves.${motorId} must be an array`);
+    for (const [index, file] of files.entries()) {
+      const where = `curves.${motorId}[${index}]`;
+      if (!plainObject(file) || !hasSimFileIdentity(file)) throw new Error(`${where} has invalid simulator-file identity`);
+      if (!Array.isArray(file.samples) || !file.samples.every(pair => Array.isArray(pair) && pair.length === 2)) {
+        throw new Error(`${where} has invalid samples (expected time and thrust pairs)`);
+      }
+      const problem = sampleListProblem(file.samples.map(([time, thrust]) => ({ time, thrust })));
+      if (problem !== null) throw new Error(`${where} has invalid samples: ${problem}`);
+      const { masses, digests } = file;
+      if (masses !== undefined && !(plainObject(masses) && Object.values(masses).every(Number.isFinite))) {
+        throw new Error(`${where} has invalid masses (expected an object of finite numbers)`);
+      }
+      if (digests !== undefined && !(Array.isArray(digests) && digests.length > 0
+        && digests.every(digest => typeof digest === 'string' && /^[0-9a-f]{32}$/.test(digest)))) {
+        throw new Error(`${where} has invalid digests (expected a nonempty array of lowercase desktop digests)`);
+      }
+      if (!hasCurveCurationMetadata(file)) throw new Error(`${where} has invalid fileCreated or preferred metadata`);
+    }
+    indexSimFiles(files);
+  }
+}
+
+export function recurate(outPath = OUT) {
+  let before, bundle;
+  try {
+    before = readFileSync(outPath, 'utf8');
+    bundle = JSON.parse(before);
+    validateRecuration(bundle);
+  } catch (error) {
+    console.error(`Cannot recurate ${outPath}: ${error.message}. Nothing was written.`);
+    return 1;
+  }
+  const oldFiles = bundle.files;
+  const after = JSON.stringify(curateCurveBundle(bundle));
+  if (before !== after) atomicWriteFileSync(outPath, after);
+  console.log(`${oldFiles} -> ${bundle.files} files, ${Buffer.byteLength(before)} -> ${Buffer.byteLength(after)} bytes`);
+  return 0;
+}
+
 if (isMain(import.meta.url)) {
-  process.exitCode = process.argv.includes('--add-digests') ? await addDigestsMain() : await main();
+  if (process.argv.includes('--recurate')) process.exitCode = recurate();
+  else process.exitCode = process.argv.includes('--add-digests') ? await addDigestsMain() : await main();
 }

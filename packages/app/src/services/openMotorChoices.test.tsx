@@ -697,7 +697,7 @@ describe('ask at open choices', () => {
 it('keeps selected units when an open-motor choice refuses invalid curve masses', async () => {
   const { state, groups } = await fixture();
   const row = { ...MOTOR_DB[0]!, motorId: 'unit-choice-refusal', totalWeightG: 100, propWeightG: 200 };
-  const key = 'tc:samples:v7:unit-choice-refusal';
+  const key = 'tc:samples:v8:unit-choice-refusal';
   localStorage.setItem(key, JSON.stringify({ samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }, { time: 2, thrust: 0 }], masses: null, curveEvidence: 2, t: Date.now() }));
   try {
     await expect(applyOpenMotorChoices(state, 'a', [offerCatalogueRow(groups[0]!, row)], { [groups[0]!.key]: { kind: 'catalogue', motor: row } }, undefined, IMPERIAL_UNITS))
