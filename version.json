@@ -1,5 +1,5 @@
 {
-  "version": "0.237",
+  "version": "0.238",
   "released": "2026-12-12",
-  "note": "Approved corrected curve files for 25 motors."
+  "note": "Design identity in the run table, and closer angles and diameters in saved files."
 }

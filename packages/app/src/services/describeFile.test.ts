@@ -1377,7 +1377,7 @@ describe('describeFile: the motor-independent fragment', () => {
 
     // Prime the verified cache with the same source samples and header masses.
     // An editor open consults this cache when the shipped chunk cannot load.
-    const cacheKey = `tc:samples:v7:${read.motorId}`;
+    const cacheKey = `tc:samples:v8:${read.motorId}`;
     localStorage.setItem(cacheKey, JSON.stringify({ curveEvidence: 2, t: Date.now(),
       samples: read.usual.samples, masses: thrustcurve.headerMasses(read.usual), digests: [defaultDigest] }));
     vi.resetModules();
