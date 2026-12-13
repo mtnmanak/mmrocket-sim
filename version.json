@@ -1,5 +1,5 @@
 {
-  "version": "0.238",
-  "released": "2026-12-12",
-  "note": "Design identity in the run table, and closer angles and diameters in saved files."
+  "version": "0.239",
+  "released": "2026-12-13",
+  "note": "RASAero launch-site pressure read as RASAero means it, and consistent names for custom motor settings."
 }
