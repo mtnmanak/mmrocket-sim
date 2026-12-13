@@ -1,4 +1,5 @@
 import { noteField, noteText } from './noteField.js';
+import { nameIncludesMotorDelay } from './designationText.js';
 import { flownLoadoutText, runMotorName, hasLegacyLaunchPeers, launchMountCountsMatch, validBatchMounts } from './batchLoadout.js';
 import { NO_LIFTOFF_ABORT_DETAIL } from './guideExitValues.js';
 import { noticeEqual, INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
@@ -1187,6 +1188,7 @@ export function formatFlightChartLabel(run: SimRun): string {
     || (validBatchMounts(run.batchMounts) && run.batchMounts.filter(m => m.motor !== null).length > 1);
   if (run.motorDisplayName === undefined || run.motorConfig?.startsWith('mixed') || multipleMounts
     || hasLegacyLaunchPeers(run) || run.batchLoadoutUnavailable) return title;
+  if (nameIncludesMotorDelay(runMotorName(run), run.delayS)) return title;
   const delay = run.delayS === Infinity ? 'Plugged' : Number.isFinite(run.delayS) ? `${run.delayS} s delay` : '';
   return delay ? `${title} · ${delay}` : title;
 }
@@ -2328,6 +2330,7 @@ export function buildSimRun(input: {
   displayMountName?: (name: string) => string;
   advisoryMountNames?: Record<string, string>;
   advisoryMotors?: readonly (readonly [string, MountMotor])[];
+  fitMotorNames?: ReadonlyMap<string, string>;
   motorCatalogue?: MotorDbEntry[];
   delayResolution?: DelayResolution;
   /** SimRun.refusedMountIds: stamped only when the build refused a mount. */
@@ -2659,8 +2662,8 @@ export function buildSimRun(input: {
   const optimumDelayS = primaryDelay?.rawOptimum != null ? primaryDelay.rawOptimum
     : !onMainCarrier(input.primaryMountId ?? '') ? null
     : input.delayResolution ? fixedOptimum(input.primaryMountId ?? '') : summary.optimumDelay ?? null;
-  // Fixed delays are flown unchanged; attach only advice established for this
-  // mount on the main carrier. Detached or ambiguous burnouts stay unavailable.
+  // Attach advice for fixed delays established on the main carrier.
+  // A factory-plugged mount has no charge timing to recommend.
   const catalogueIds = new Map(input.advisoryMotors?.map(([id, mm]) => [id, catalogueMotorId(mm.meta.motorId)]));
   const delayResolution = input.delayResolution ? {
     ...input.delayResolution,
@@ -2670,7 +2673,7 @@ export function buildSimRun(input: {
       const m = path ? { ...record, ...path, ...(motorId ? { motorId } : {}),
         ...(input.advisoryTree ? { count: mountMotorCount(input.advisoryTree, record.mountId) } : {}),
       } : record;
-      if (m.mode === 'auto' || m.rawOptimum !== null) return m;
+      if (m.mode === 'auto' || m.pluggedOnly || m.rawOptimum !== null) return m;
       const rawOptimum = fixedOptimum(m.mountId);
       const assigned = m.constraint ? input.advisoryMotors?.find(([id]) => id === m.mountId)?.[1] : undefined;
       const entry = assigned ? mountedDelayEntry(assigned, input.motorCatalogue) : meta?.delayPolicyMotor;
@@ -2984,11 +2987,17 @@ export function buildSimRun(input: {
 
   const maxFlightTimeS = flownMaxFlightTimeS({ maxFlightTimeS: input.maxFlightTimeS ?? launch.maxFlightTimeS });
   const stopWarnings = abortWarnings(result, maxFlightTimeS);
+  const advisoryMotors = (input.advisoryMotors ?? []).filter(([id]) => !input.refusedMountIds?.includes(id));
+  const fitMotorNames = input.fitMotorNames;
+  const fitMotors = fitMotorNames ? advisoryMotors.map(([id, mm]) => {
+    const label = fitMotorNames.get(id);
+    return [id, label === undefined ? mm : { ...mm, label }] as const;
+  }) : advisoryMotors;
   const fitWarnings = input.advisoryTree ? motorFitWarnings(input.advisoryTree,
-    (input.advisoryMotors ?? []).filter(([id]) => !input.refusedMountIds?.includes(id)), units, input.displayMountName,
+    fitMotors, units, input.displayMountName,
     { names: input.advisoryMountNames }) : [];
   const thrustWarnings = input.advisoryTree ? asymmetricThrustWarnings(input.advisoryTree,
-    (input.advisoryMotors ?? []).filter(([id]) => !input.refusedMountIds?.includes(id)), result, input.advisoryMountNames) : [];
+    advisoryMotors, result, input.advisoryMountNames) : [];
   const mountPath = input.mountPaths?.get(input.launchMountId ?? input.primaryMountId ?? '')?.mountPath;
   const motorId = catalogueMotorId(meta?.motorId);
   return {

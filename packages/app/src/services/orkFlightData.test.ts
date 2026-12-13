@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { testResolution } from './autoDelay.testSupport.js';
+import { testMotor, testResolution } from './autoDelay.testSupport.js';
 import { delayMountsOf, solveAutoDelays } from './autoDelaySolver.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { mountMotorFromDb } from './motorMatch.js';
@@ -18,6 +18,10 @@ import { RUN_SUMMARY_COLUMNS, summaryCell } from './runSummaryColumns.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
 import { exportRkt, importRkt } from './rocksimFile.js';
 import { exportConfigs } from './exportAssembly.js';
+import { MOTOR_DB } from './motorDb.js';
+import { restoreMotorLabels } from './motorLabels.js';
+import { withAuto } from './mountDelayEdits.js';
+import { simulateDesign } from './simulateDesign.js';
 
 /**
  * SIX INDEPENDENT REFUSAL RULES, none of which had a test until this function
@@ -86,6 +90,80 @@ const base = (over: Partial<FlightDataForExportInput> = {}): FlightDataForExport
 
 const ids = (over: Partial<FlightDataForExportInput> = {}) =>
   Object.keys(flightDataForExport(base(over)));
+
+it.each(['ork', 'rkt'] as const)('exports a restored Quest D5-P Auto flight at its recorded 5 s in .%s', async format => {
+  const row = MOTOR_DB.find(m => m.manufacturerAbbrev === 'Quest' && m.designation === 'D5-P')!;
+  const { spec, ignition } = testMotor(true, 0);
+  // The pre-classification receipt came from an unconstrained Auto mount.
+  const old: MountMotor = {
+    label: 'D5-P (auto delay)', spec: { ...spec, designation: row.designation, diameter: row.diameter / 1000,
+      length: row.length / 1000, cgX: row.length / 2000,
+      times: [0, 0.1, 0.4, 1.4, 1.5], thrusts: [0, 26, 14, 11, 0], masses: [0.038, 0.036, 0.031, 0.015, 0.013] },
+    meta: { label: 'D5-P (auto delay)', motorId: row.motorId, manufacturer: 'Quest',
+      availableDelays: [Infinity], autoDelay: true },
+    ignition,
+  };
+  const receipt = testResolution([['m1', testMotor()]], [5]);
+  receipt.mounts[0]!.motorIdentity = row.motorId;
+  receipt.mounts[0]!.exception = 'plugged-on-charge';
+  const motors = restoreMotorLabels({ m1: old });
+  const config = { ...CONFIG, motors };
+  const tree = { components: [{ type: 'stage' as const, id: 's', children: [
+    { type: 'nosecone' as const, id: 'nose', length: 0.15, aftRadius: 0.02, thickness: 0.002, shape: 'ogive' },
+    { type: 'bodytube' as const, id: 'm1', motorMount: true, length: 0.6, outerRadius: 0.02, thickness: 0.001,
+      children: [{ type: 'trapezoidfinset' as const, id: 'fins', finCount: 3, rootChord: 0.08, tipChord: 0.04,
+        sweep: 0.04, height: 0.05, thickness: 0.003 }] },
+  ] }] };
+  const model = { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false } as const;
+  const { run: launchRun } = await simulateDesign({ tree, mountMotors: motors, launch: DEFAULT_CONDITIONS,
+    savedConfigs: [config], activeConfigId: 'c1', measured: { massKg: null, cgM: null },
+  }, { aero: model, publishedExit: () => null, yieldToUi: () => Promise.resolve() });
+  expect(launchRun.optimumDelayS).toBeGreaterThan(0);
+  const assigned: [string, MountMotor][] = [['m1', motors.m1!]];
+  const run = { ...launchRun, id: 'historical', delayS: 5, delayResolution: receipt, maxAltitude: RUN.maxAltitude };
+  const input = base({ tree, assigned, runs: [run], savedConfigs: [config], motorSetKeyOf, model,
+    designKey: launchRun.designKey, conditionsKey: launchRun.conditionsKey });
+  const write = (state: FlightDataForExportInput) => {
+    const flown = flownAutoDelays(state);
+    const configs = exportConfigs(state.savedConfigs, tree, () => [], flown);
+    const design = { name: 'Restored Quest', tree, launch: DEFAULT_CONDITIONS, configs,
+      motors: configs[0]!.motors, activeConfigId: 'c1', flightData: flightDataForExport(state, flown) };
+    return { xml: format === 'ork' ? exportOrk(design) : exportRkt(design), motor: design.motors.m1 };
+  };
+
+  const { xml, motor } = write(input);
+  const finiteTag = format === 'ork' ? '<delay>5</delay>' : '<EjectionDelay>5</EjectionDelay>';
+  const pluggedTag = format === 'ork' ? '<delay>none</delay>' : '<EjectionDelay>-2</EjectionDelay>';
+  expect(xml).toContain(finiteTag);
+  expect(motor).toMatchObject({ autoDelay: true, autoDelayFrom: 'flown' });
+  if (format === 'ork') {
+    expect(xml).toContain('<simulation status="uptodate">');
+    expect(importOrk(xml).storedSimulations?.[0]?.data.maxAltitude).toBe(run.maxAltitude);
+  }
+  expect(write({ ...input, conditionsKey: 'edited' }).xml).toContain(pluggedTag);
+  const fresh = withAuto(motors.m1!, true);
+  expect(fresh.meta.autoDelay).toBe(false);
+  expect(fresh.spec.ejectionDelay).toBe(Infinity);
+  const freshInput = { ...input, assigned: [['m1', fresh]] as [string, MountMotor][],
+    savedConfigs: [{ ...config, motors: { m1: fresh } }] };
+  expect(write(freshInput).xml).toContain(pluggedTag);
+  expect(flightDataForExport(freshInput)).toEqual({});
+
+  const afterLaunch = { ...input, runs: [launchRun, ...input.runs] };
+  const afterXml = write(afterLaunch).xml;
+  expect(afterXml).toContain(pluggedTag);
+  expect(afterXml).not.toContain(finiteTag);
+  expect(flightDataForExport(afterLaunch).c1?.runId).toBe(launchRun.id);
+  if (format === 'ork') {
+    expect(afterXml).toContain('<simulation status="uptodate">');
+    expect(importOrk(afterXml).storedSimulations?.[0]?.data).toMatchObject({
+      runId: launchRun.id, maxAltitude: launchRun.maxAltitude,
+    });
+  }
+  expect(launchRun.delayResolution?.mounts[0]).toMatchObject({
+    flownDelay: 'plugged', pluggedOnly: true, rawOptimum: null, recommendedDelay: null,
+  });
+});
 
 it('S1a-1 preserves a live unresolved motor reference and omits the partial app flight', () => {
   const tree = { components: [{ type: 'stage' as const, children: ['m1', 'm2'].map(id => ({

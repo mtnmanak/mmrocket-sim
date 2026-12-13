@@ -1,7 +1,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { namedDelayChoices, flownMotorLabel, legacyMotorLabel, motorLabel, MOTOR_DB, type MotorDbEntry } from './motorDb.js';
-import { adjustableDelayRange, delayConstraint, delayPolicy, documentedDmsModel, isCustomAdjustableDelay, legacyRktDefaultDelay, policyDelayOptions, recommendedMotorDelay } from './motorDelayPolicy.js';
+import { adjustableDelayRange, delayConstraint, delayPolicy, documentedDmsModel, isCustomAdjustableDelay, isSoldDelay, legacyRktDefaultDelay, policyDelayOptions, recommendedMotorDelay } from './motorDelayPolicy.js';
 import { loadoutMotorNames } from './motorLabels.js';
 import { defaultDelay } from './thrustcurve.js';
 import { AEROTECH_DELAY_POLICY, AEROTECH_RMS_SHIPPED_DELAYS, VERIFIED_FIXED_DELAY_SUFFIXES } from '../../scripts/aerotech-delay-policy.mjs';
@@ -95,11 +95,11 @@ describe('motor delay policy and purchased names', () => {
     const rms = row('F24W-7A', 'AeroTech', { type: 'reload', delayAdjustable: false, delays: '4,10,7,P' });
     expect(delayPolicy(rms).kind).toBe('adjustable');
     expect(delayConstraint(rms)).toEqual({ kind: 'adjustable', shippedDelay: 10, minimumDelay: 4 });
-    expect(motorLabel(rms, 8, {}, [rms])).toBe('F24W-8');
+    expect(motorLabel(rms, 8, {}, [rms])).toBe('F24W');
     expect(recommendedMotorDelay(3, delayConstraint(rms))).toBe(4);
   });
 
-  it('keeps unknown and spelling-unverified loaded labels exactly as before', () => {
+  it('keeps unknown and spelling-unverified loaded labels outside known custom settings', () => {
     const rows = [
       row('D5-P', 'Quest', { delayAdjustable: false, delays: 'P' }),
       row('D5', 'Quest', { delayAdjustable: false, delays: '4,6' }),
@@ -109,12 +109,18 @@ describe('motor delay policy and purchased names', () => {
       row('G100-PVC', 'Contrail', { type: 'hybrid', delayAdjustable: false }),
       row('F25W', 'EX', { delayAdjustable: true }),
     ];
-    expect(rows.map(m => delayPolicy(m).kind)).toEqual(['unknown', 'fixed', 'fixed', 'unknown', 'unknown', 'unknown', 'unknown']);
+    expect(rows.map(m => delayPolicy(m).kind)).toEqual(['fixed', 'fixed', 'fixed', 'unknown', 'unknown', 'unknown', 'unknown']);
     expect(delayPolicy(row('G100-PVC', 'Contrail', { type: 'hybrid', delayAdjustable: true })).kind).toBe('adjustable');
     for (const motor of rows) {
       for (const delay of [NaN, 0, 5, 6.5, Infinity]) {
         for (const autoDelay of [false, true]) {
-          expect(motorLabel(motor, delay, { autoDelay }, rows)).toBe(legacyMotorLabel(motor, delay, { autoDelay }, rows));
+          const policy = delayPolicy(motor);
+          const label = motorLabel(motor, delay, { autoDelay }, rows);
+          if (autoDelay && policy.plugged && policy.soldDelays.length === 0 && policy.kind === 'fixed') {
+            expect(label).toBe('D5-P');
+          } else if (!autoDelay && policy.kind === 'fixed' && !Number.isNaN(delay) && !isSoldDelay(policy, delay)) {
+            expect(label).toContain(`(Custom simulation, ${delay === Infinity ? 'plugged' : `${delay} s`})`);
+          } else expect(label).toBe(legacyMotorLabel(motor, delay, { autoDelay }, rows));
         }
       }
     }
@@ -318,16 +324,19 @@ for (const motor of MOTOR_DB) {
   group.set(motor.motorId, stripLegacyDelay(motor.designation));
   preLaneGroups.set(key, group);
 }
-function preLaneLabel(motor: MotorDbEntry, delay: number, auto: boolean): string {
+function preLaneBase(motor: MotorDbEntry): string {
   const maker = motor.manufacturerAbbrev;
   const clash = maker && maker !== 'EX' && new Set(preLaneGroups.get(preLaneKey(motor))?.values()).size > 1;
-  const base = stripLegacyDelay(clash ? motor.designation : preLaneDesignation(motor.designation, maker));
+  return stripLegacyDelay(clash ? motor.designation : preLaneDesignation(motor.designation, maker));
+}
+function preLaneLabel(motor: MotorDbEntry, delay: number, auto: boolean): string {
+  const base = preLaneBase(motor);
   if (!auto && delay !== Infinity && !Number.isFinite(delay)) return `${base} (unknown delay)`;
   if (!auto && delay === Infinity && base.endsWith('-PS')) return base;
   return auto ? `${base} (auto delay)` : `${base}-${Number.isFinite(delay) ? delay : 'P'}`;
 }
 
-it('agrees byte for byte with v0.232 for every shipped motor without verified spelling', () => {
+it('keeps legacy spelling for shipped motors without verified names and qualifies custom settings', () => {
   const unverified = MOTOR_DB.filter(motor => {
     const kind = delayPolicy(motor).kind;
     if (kind === 'adjustable') return !documentedDmsModel(motor);
@@ -342,11 +351,20 @@ it('agrees byte for byte with v0.232 for every shipped motor without verified sp
     for (const delay of [0, 4, 6.5, 12, Infinity, NaN]) {
       for (const auto of [false, true]) {
         const label = motorLabel(motor, delay, { autoDelay: auto }, MOTOR_DB);
-        if (!auto && isCustomAdjustableDelay(delayConstraint(motor), delay)) {
+        const policy = delayPolicy(motor);
+        if (auto && policy.kind === 'fixed' && policy.plugged && policy.soldDelays.length === 0) {
+          expect(label, motor.designation).toBe(preLaneLabel(motor, Infinity, false));
+        } else if (!auto && policy.kind === 'fixed' && !Number.isNaN(delay) && !isSoldDelay(policy, delay)) {
+          expect(label, motor.designation).toContain(`(Custom simulation, ${delay === Infinity ? 'plugged' : `${delay} s`})`);
+        } else if (!auto && policy.kind === 'adjustable' && delay === Infinity && !policy.plugged) {
+          expect(label, motor.designation).toBe(`${preLaneBase(motor)} (Custom simulation, plugged)`);
+        } else if (!auto && isCustomAdjustableDelay(delayConstraint(motor), delay)) {
           expect(label, motor.designation).toContain(`Custom (simulation), ${delay} s`);
+        } else if (!auto && policy.kind === 'adjustable' && !Number.isNaN(delay)) {
+          expect(label, motor.designation).toBe(preLaneBase(motor));
         } else expect(label, motor.designation).toBe(preLaneLabel(motor, delay, auto));
       }
     }
   }
-  expect(motorLabel(row('381I224-15A', 'Cesaroni', { delayAdjustable: true }), 12, {}, [])).toBe('I224-12');
+  expect(motorLabel(row('381I224-15A', 'Cesaroni', { delayAdjustable: true }), 12, {}, [])).toBe('I224');
 });

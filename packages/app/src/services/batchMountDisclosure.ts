@@ -4,7 +4,8 @@ import { hasIgnitionSourceStage, findNode, motorMounts, mountsIn, mountMotorCoun
 import { knownUnlitIgnition } from './ignitionEvent.js';
 import { mountBore } from '../tree/scaleRocket.js';
 import { CLUSTER_OPTIONS, clusterCount } from '../tree/cluster.js';
-import { boundedLoadoutMotorNames, motorLabelEntry } from './motorLabels.js';
+import { mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
+import { delayPolicy, fixedPluggedOnly } from './motorDelayPolicy.js';
 import { overrideFor } from './flightState.js';
 import { noteText } from './noteField.js';
 import type { BatchMountOption } from './batchSweep.js';
@@ -76,10 +77,11 @@ export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMou
     const spec = overrideFor(motors, m.id);
     if (!spec) return [];
     const meta = overrideFor(metadata, m.id)?.meta;
-    const entry = motorLabelEntry({ spec, meta: { ...meta, label: '', motorId: overrideFor(ids, m.id) } });
-    return [{ ...entry, flownDelay: meta?.autoDelay ? NaN : spec.ejectionDelay }];
+    const entry = mountedDelayEntry({ spec, meta: { ...meta, label: '', motorId: overrideFor(ids, m.id) ?? meta?.motorId } });
+    const delay = meta?.autoDelay ? fixedPluggedOnly(delayPolicy(entry)) ? Infinity : NaN : spec.ejectionDelay;
+    return [{ ...entry, flownDelay: delay }];
   });
-  const motorNames = boundedLoadoutMotorNames(entries);
+  const motorNames = recordedLoadoutMotorNames(entries);
   const ignitionSuffix = (id: string) => {
     const tuple = batchTargetIgnition(tree, ignitions, id);
     if (knownUnlitIgnition(tuple.event, !hasIgnitionSourceStage(tree, id))) return ' (never ignites)';

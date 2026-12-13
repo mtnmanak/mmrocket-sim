@@ -5,7 +5,7 @@ import { noteText } from './noteField.js';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { mountName } from '../tree/treeModel.js';
 
-/** Frozen purchase name, with the recorded designation for older runs. */
+/** Frozen motor label, with the recorded designation for older runs. */
 export function runMotorName(run: Pick<SimRun, 'motor' | 'motorDisplayName'>): string {
   return typeof run.motorDisplayName === 'string' && run.motorDisplayName.trim() ? run.motorDisplayName : run.motor;
 }

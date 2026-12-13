@@ -33,6 +33,11 @@ import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
 
 const committed = () => readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n');
 
+it('describes the simulation-only setting displayed for Launch and Batch results', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('**Saved simulations** shows'));
+  expect(paragraph).toContain('Launch and Batch both label a simulation-only setting, for example **F25W (Custom simulation, 7 s)**.');
+});
+
 it('describes both keyboard focus destinations for Show all', () => {
   const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('After you activate **Show all**'));
   expect(paragraph).toContain('the selected tree row, or the rocket row if no component is selected');

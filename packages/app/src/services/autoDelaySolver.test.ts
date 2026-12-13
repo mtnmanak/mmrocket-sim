@@ -224,6 +224,23 @@ describe('per-mount recovery-free fixed point', () => {
     expect(validDelayResolution({ ...r, mounts: [{ ...r.mounts[0], pluggedOnly: false }] })).toBe(false);
   });
 
+  it.each([
+    ['AeroTech', 'H128W', '4,6,8,10', true],
+    ['AeroTech', 'H128W', '4,6,8,10,P', false],
+    ['Acme', 'F20', '', true],
+  ] as const)('validates an adjustable custom plug receipt for %s %s with listed delays %j', async (maker, designation, delays, custom) => {
+    const row = { ...labelMotor(designation, maker, 'adjustable-plug-receipt'), type: 'reload', delays,
+      delayAdjustable: maker !== 'AeroTech' };
+    const { spec, ignition } = testMotor(false, Infinity);
+    const motor = mountMotorFromDb(row, { ...spec, designation }, Infinity, ignition);
+    const mounts = delayMountsOf([['a', motor]]);
+    const receipt = await solveAutoDelays({ mounts, budget: { probes: 0 }, probe: () => { throw new Error('unexpected probe'); } });
+    expect(receipt.mounts[0]).toMatchObject({ mode: 'plugged', flownDelay: 'plugged' });
+    expect(receipt.mounts[0]!.customDelay).toBe(custom ? true : undefined);
+    expect(resolutionMatches(JSON.parse(JSON.stringify(receipt)), mounts)).toBe(true);
+    expect(validDelayResolution({ ...receipt, mounts: [{ ...receipt.mounts[0], mode: 'manual' }] })).toBe(false);
+  });
+
   it('replays a historical Auto charge at its recorded setting for a now checked plugged-only motor', async () => {
     const assigned = [['a', policyMotor('HP-I65W', 'P', true, Infinity)]] as const;
     const [current] = delayMountsOf(assigned);

@@ -426,8 +426,7 @@ it('N007 App Launch freezes personal limits in the selected imperial units', asy
 }, 30_000);
 
 it.each([
-  ['D5', 'Quest', '4,6', 6, 'D5-P (Custom simulation, plugged)'],
-  ['D5-P', 'Quest', 'P', 6, 'D5-P'],
+  ['D5', 'Quest', '4,6', 6, 'D5 (Custom simulation, plugged)'],
   ['E15W', 'AeroTech', '4,6,7,8,10', 10, 'E15-PW'],
 ] as const)('shows the plugged mount label for %s and explains a changed default on unplugging', async (designation, maker, delays, initial, label) => {
   await mountApp();
@@ -447,12 +446,28 @@ it.each([
   await act(async () => { plugged!.click(); });
   const loaded = card.querySelector<HTMLSelectElement>('select[id$="-motor"]');
   expect(loaded?.selectedOptions[0]?.textContent?.trim() ?? card.textContent).toContain(label);
-  if (designation === 'D5-P') expect(card.textContent).not.toContain('D5-P (Custom simulation, plugged)');
+  if (designation === 'D5') expect(loaded?.selectedOptions[0]?.textContent?.trim()).toBe(`${label} (from database)`);
   if (designation === 'E15W') {
     await act(async () => { plugged!.click(); });
     expect(card.querySelector<HTMLSelectElement>('select[aria-label^="Ejection delay"]')!.value).toBe('7');
     expect(card.textContent).toContain('uses 7 s, the longest verified delay sold');
   }
+}, 30_000);
+
+it('restores a custom plugged mount card label from saved policy when the catalogue row is unavailable', async () => {
+  await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  await unmountAll();
+  const session = storedSession()!;
+  const [mountId, starter] = Object.entries(session.mountMotors!)[0]!;
+  const row = { ...labelMotor('D5', 'Quest', 'unavailable-quest-d5'), delays: '4,6', delayAdjustable: false };
+  const loaded = mountMotorFromDb(row, { ...starter.spec, designation: row.designation, ejectionDelay: Infinity }, Infinity, starter.ignition);
+  session.mountMotors![mountId] = { ...loaded, label: 'D5-P', meta: { ...loaded.meta, label: 'D5-P' } };
+  localStorage.setItem(SESSION_KEY, JSON.stringify(session, (_key, value) => value === Infinity ? 'Infinity' : value));
+  const host = await mountApp();
+  await act(async () => { button(host, 'Motors & Configuration').click(); });
+  expect(host.querySelector<HTMLSelectElement>('.mount-card select[id$="-motor"]')?.selectedOptions[0]?.textContent?.trim())
+    .toBe('D5 (Custom simulation, plugged) (from database)');
 }, 30_000);
 
 it('N003 mount-card status stays mounted across fixed zero and Auto delay edits', async () => {

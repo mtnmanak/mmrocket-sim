@@ -4,6 +4,7 @@ import type { IgnitionEvent, MotorSpec, RocketTree } from '@online-openrocket/en
 import type { MotorMeta } from '../services/simReport.js';
 import type { OrkDeployOverride, OrkMotorRef, OrkSeparationOverride } from '../services/orkFile.js';
 import { cleanNoteControls, noteText } from '../services/noteField.js';
+import { configuredMountMotorLabel } from '../services/motorLabels.js';
 
 /** Complete parameter objects, not field patches (FC-SPEC decision 1). SI: m and s. */
 export interface DeploymentTuple {
@@ -219,12 +220,13 @@ export function installedMotorLabel(label: string, count: number): string {
  * Both belong in the label, or a configuration whose only motor is unmatched
  * would read as "No motors".
  */
-export function savedConfigLabel(c: SavedConfig, tree?: RocketTree): string {
+export function savedConfigLabel(c: SavedConfig, tree?: RocketTree,
+  labelFor: (motor: MountMotor, id: string) => string = configuredMountMotorLabel): string {
   if (c.name) return c.name;
   const count = (id: string) => tree ? mountMotorCount(tree, id) : 1;
   const refs = Object.entries(c.unmatchedRefs ?? {});
   const labels = [
-    ...Object.entries(c.motors).map(([id, m]) => installedMotorLabel(m.label, count(id))),
+    ...Object.entries(c.motors).map(([id, m]) => installedMotorLabel(labelFor(m, id), count(id))),
     ...(refs.length ? refs.map(([id, ref]) => {
       const name = cleanNoteControls(ref.designation ?? '').trim();
       const copies = count(id);

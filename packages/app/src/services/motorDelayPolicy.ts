@@ -119,6 +119,15 @@ export function isCustomAdjustableDelay(constraint: DelayConstraint | undefined,
     : delay < (constraint.minimumDelay ?? 0) || delay > constraint.shippedDelay;
 }
 
+/** A known policy can restrict plugs even when its finite range is unavailable. */
+export function isCustomMotorDelay(policy: DelayPolicy | undefined, constraint: DelayConstraint | undefined, delay: number): boolean {
+  if (!Number.isFinite(delay) && delay !== Infinity) return false;
+  if (policy?.kind === 'fixed') return !isSoldDelay(policy, delay);
+  if (constraint?.kind === 'fixed') return !constraint.soldDelays.includes(delay);
+  if (delay === Infinity) return policy?.kind === 'adjustable' && !policy.plugged;
+  return isCustomAdjustableDelay(constraint, delay);
+}
+
 /** Only finite settings can take part in the ballistic target calculation. */
 export function delayConstraint(motor: DelayPolicyMotor): DelayConstraint | undefined {
   const policy = delayPolicy(motor);
@@ -229,7 +238,7 @@ export function delayPolicy(motor: DelayPolicyMotor, legacyRktDefaults = false):
     }
   } else if (motor.delayAdjustable === true) {
     return { kind: 'adjustable', ...listed, source: 'ThrustCurve' };
-  } else if (motor.type === 'SU' && listed.soldDelays.length) {
+  } else if (motor.type === 'SU' && options.length) {
     return { kind: 'fixed', ...listed, source: 'ThrustCurve' };
   }
   return { kind: 'unknown', ...listed };

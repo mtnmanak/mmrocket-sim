@@ -351,13 +351,16 @@ function describedMotors(r: SimRun, input: FlightDataForExportInput, evidence: '
   // Unknown ignition events are refused in every configuration by the shared
   // expected-vector rule.
   const refused = active ? input.refusedMountIds : r.refusedMountIds;
-  if (!resolutionMatchesPolicy(resolution, expectedDelayMountsOf(cfgMotors, refused, input.tree))) return null;
+  // A restored Auto selection can still export the charge it verifiably flew.
+  if (!resolutionMatchesPolicy(resolution, expectedDelayMountsOf(cfgMotors, refused, input.tree),
+    { allowLegacyAuto: true })) return null;
   return { motors: cfgMotors, resolution };
 }
 
 /** One complete qualifying run supplies every Auto delay in a configuration. */
 export function flownAutoDelays(input: FlightDataForExportInput): Record<string, Record<string, number>> {
   const out = lookupTable<Record<string, number>>({});
+  const matched = new Set<string>();
   for (const r of input.runs) {
     // Create/Delete can change ownership without changing the working set.
     // Reuse only Auto evidence, through all the same match guards; never
@@ -367,9 +370,11 @@ export function flownAutoDelays(input: FlightDataForExportInput): Record<string,
     else if (r.flightConfigId && input.activeConfigId === null
         && !input.savedConfigs.some(c => c.id === r.flightConfigId)) keys.push('');
     for (const key of keys) {
-      if (key in out) continue;
+      if (matched.has(key)) continue;
       const described = describedMotors({ ...r, flightConfigId: key || undefined }, input, 'delay');
       if (!described) continue;
+      // A newer verified plugged flight supersedes a historical Auto charge.
+      matched.add(key);
       const autos = described.resolution.mounts.filter((m) => m.mode === 'auto');
       if (autos.length) out[key] = lookupTable(Object.fromEntries(autos.map((m) => [m.mountId, readDelay(m.flownDelay)])));
     }
@@ -391,7 +396,7 @@ export function flightDataForExport(
     // result of a configuration with it. So for a configuration with a
     // refused motor the file names the delays its Auto flew (flownAutoDelays)
     // and carries no flight data.
-    if (!resolutionMatchesPolicy(resolution, delayMountsOf(motors, undefined, input.tree))) continue;
+    if (!resolutionMatchesPolicy(resolution, delayMountsOf(motors, undefined, input.tree), { allowLegacyAuto: true })) continue;
     if (!motors.every(([id, mm]) => {
       const { delay: named } = orkMotorDelay(mm, ownEntry(ownEntry(autoDelays, r.flightConfigId!), id),
         input.tree && { tree: input.tree, mountId: id });

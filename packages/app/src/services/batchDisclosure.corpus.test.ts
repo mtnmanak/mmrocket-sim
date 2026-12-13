@@ -76,19 +76,33 @@ it.skipIf(!file || !m1780 || !k1499)('discloses the owner’s four separate moun
   console.log('Owner Goblin batch (SI):', out.rows.map(row => ({ motor: row.label,
     altitudeM: row.run?.maxAltitude, launchMassKg: row.run?.launchMass, flownDelayS: row.run?.delayS })));
   const others = mounts.filter(m => m.id !== target.id);
+  // The owner file records 0 s on all three kept K1499Ns. Tier 0 row 180 names
+  // settings outside the sold policy as Custom simulation. K1499N is sold plugged only.
+  expect(assignedMountMotors[target.id]!.spec.ejectionDelay).toBe(Infinity);
+  expect(others.map(m => assignedMountMotors[m.id]!.spec.ejectionDelay)).toEqual([0, 0, 0]);
+  const kept = `K1499N (Custom simulation, 0 s) in ${others.map(m => m.label).join(', ')}`;
   for (const row of out.rows) {
     expect(row.error).toBeUndefined();
     const run = row.run!;
     const text = runConfigurationLabel(run);
     // Tier 0 row 182 gives the newly flown plugged candidate its purchase name.
     const candidateName = delayPolicy(row.entry).pluggedName ?? row.entry.designation;
-    expect(text).toBe(`Batch \u00b7 ${candidateName} in ${target.label}; ${baseline.designation} in ${others.map(m => m.label).join(', ')}`);
-    const expectedTail = [target.label, `${baseline.designation} in ${others.map(m => m.label).join(', ')}`];
+    expect(text).toBe(`Batch \u00b7 ${candidateName} in ${target.label}; ${kept}`);
+    const expectedTail = [target.label, kept];
     const table = runsToTable([run]);
     expect(['Batch candidate mount', 'Batch other mounts'].map(header => table.rows[0]?.[table.headers.indexOf(header)]))
       .toEqual(expectedTail);
-    expect(runsToCsv([run])).toContain(`,"${expectedTail[1]}"`);
+    const [headers, values] = runsToCsv([run]).split(/\r?\n/).map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
+    expect(values![headers!.indexOf('Batch other mounts')]).toBe(`"${kept}"`);
   }
+  const launch = await simulateDesign({ tree, mountMotors: assignedMountMotors, launch: DEFAULT_CONDITIONS,
+    measured: { massKg: null, cgM: null }, savedConfigs: [], activeConfigId: null },
+  { aero: { aeroMode: 'auto', effectiveKbf: true, autoSupersonic: false }, yieldToUi: async () => {} });
+  expect(launch.run.launchAllUnlit).not.toBe(true);
+  const keptName = 'K1499N (Custom simulation, 0 s)';
+  expect(launch.run.boosterMotors).toEqual([keptName, keptName, keptName]);
+  const table = runsToTable([launch.run]);
+  expect(table.rows[0]![table.headers.indexOf('Other motors')]).toBe([keptName, keptName, keptName].join('; '));
 }, 120_000);
 
 it.skipIf(!corpus || !existsSync(corpus))('124/125 measures target-set eligibility across the tester corpus without altering saved rows', async () => {

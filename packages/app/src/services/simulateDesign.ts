@@ -1,6 +1,6 @@
 import { noteField, noteText } from './noteField.js';
 import { configurationMotorLabel, flownMotorLabel, type MotorDbEntry } from './motorDb.js';
-import { boundedLoadoutMotorNames, labelCatalogue, mountedDelayEntry } from './motorLabels.js';
+import { labelCatalogue, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
 import { installedMounts } from './flightRunner.js';
 import { hasNoMotorsFiredAbort, knownUnlitIgnition } from './ignitionEvent.js';
 import { recordFlightOverrides, type RecordedFlightOverride } from './flightOverrideSummary.js';
@@ -204,17 +204,17 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     const delay = mountDelays.get(id);
     return { ...(delayEntries.get(id) ?? mountedDelayEntry(mm, catalogue)), flownDelay: delay === 'plugged' ? Infinity : delay ?? NaN };
   });
-  const installedNames = boundedLoadoutMotorNames(purchasedEntries, catalogue);
-  const purchaseNames = new Map(installed.map(([id], i) => {
+  const installedNames = recordedLoadoutMotorNames(purchasedEntries, catalogue);
+  const fitMotorNames = new Map(installed.map(([id, mm], i) => {
     const entry = purchasedEntries[i]!;
-    return [id, flownMotorLabel(entry, entry.flownDelay, catalogue)] as const;
+    return [id, flownMotorLabel(entry, entry.flownDelay, catalogue) ?? mm.label] as const;
   }));
-  const motorDisplayName = purchaseNames.get(reportedId);
-  // DLY-r8: an unnamed configuration's label keeps a setting the motor is not sold with.
+  // Use the flown setting for display. The purchase name is evidence for fit advisories.
   const configNames = new Map(installed.map(([id], i) => {
     const entry = purchasedEntries[i]!;
     return [id, configurationMotorLabel(entry, entry.flownDelay, catalogue)] as const;
   }));
+  const motorDisplayName = configNames.get(reportedId);
   const frozenMounts = installedNames ? installed.map(([id, mm], i) => ({
     mountId: id, mountName: mountNames[id]!, role: id === reportedId ? 'candidate' as const : 'kept' as const,
     motor: installedNames[i]!, count: mountMotorCount(tree, id),
@@ -225,17 +225,14 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   // naming rule, and the reason it is not simply the stage's name, lives
   // with the function in services/flightPipeline.ts.
   const named = ([id, mm]: readonly [string, MountMotor]) => {
-    const label = purchaseNames.get(id);
+    const label = configNames.get(id);
     return [id, label === undefined ? mm : { ...mm, label }] as const;
   };
   const flownFiring = firing.map(named);
   const branchMotors = stageMotorInfo(tree, flownFiring, stageList);
   const flightConfig = configName === undefined ? (assigned.length ? 'working settings' : 'none')
-    : configName || noteText(savedConfigLabel({ ...activeConfig!, name: null, motors: Object.fromEntries(firing.map(([id, mm]) => {
-      const label = configNames.get(id);
-      return [id, label === undefined ? mm : { ...mm, label }] as const;
-    })),
-      unmatched: undefined, unmatchedRefs: undefined }, tree));
+    : configName || noteText(savedConfigLabel({ ...activeConfig!, name: null, motors: Object.fromEntries(firing),
+      unmatched: undefined, unmatchedRefs: undefined }, tree, (motor, id) => configNames.get(id) ?? motor.label));
   // The configuration identity and override tuples were captured before flight.
   const run = buildSimRun({
     maxFlightTimeS: flownMaxFlightTimeS(launch),
@@ -244,6 +241,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     advisoryLimits,
     advisoryTree: tree,
     advisoryMotors: installed.map(named),
+    fitMotorNames,
     motorCatalogue: catalogue,
     ...(input.mountName ? { displayMountName: input.mountName, advisoryMountNames: mountNames } : {}),
     result: res,

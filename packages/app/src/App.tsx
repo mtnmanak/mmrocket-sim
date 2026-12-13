@@ -109,7 +109,7 @@ import { CHUNK_LOAD_GUIDANCE } from './services/lazyLoadFailure.js';
 import { PanelBoundary } from './components/PanelBoundary.js';
 import { designationForMotorIdentity, mountedDelayEntry, mountedMotorName, motorTooltip, restoreConfigLabels, restoreMotorLabels } from './services/motorLabels.js';
 import { recordedPrimaryMountId } from './services/batchLoadout.js';
-import { MOTOR_DB_DATE, getCatalogue, getCatalogueOverlay, subscribeCatalogue, type CatalogueChange, classLabel, diameterClass, flownMotorLabel, namedDelayChoices } from './services/motorDb.js';
+import { MOTOR_DB_DATE, getCatalogue, getCatalogueOverlay, subscribeCatalogue, type CatalogueChange, classLabel, diameterClass, namedDelayChoices } from './services/motorDb.js';
 import { useCatalogue } from './components/useCatalogue.js';
 import { loadCatalogueMotor, matchImportedMotor } from './services/motorMatch.js';
 import { changedMotorsInDesign, designChangeLine, restoreCatalogueChanges, restoreCatalogueOverlay } from './services/catalogueOverlay.js';
@@ -123,7 +123,7 @@ import { noticeQuantity, fmtSi, INITIAL_UNITS } from './prefs/units.js';
 import type { FlownAutoDelays } from './services/orkExportMotors.js';
 import { withAuto, withDelay, withPlugged } from './services/mountDelayEdits.js';
 import { delayMountsOf, validDelayResolution, resolutionMatchesPolicy } from './services/autoDelaySolver.js';
-import { adjustableDelayRange, delayConstraint, delayPolicy, fixedPluggedOnly, isCustomAdjustableDelay, isSoldDelay, policyDelayOptions, revisedFixedDefault } from './services/motorDelayPolicy.js';
+import { adjustableDelayRange, delayConstraint, delayPolicy, fixedPluggedOnly, isCustomAdjustableDelay, policyDelayOptions, revisedFixedDefault } from './services/motorDelayPolicy.js';
 import { FixedMotorDelayPicker } from './components/FixedMotorDelayPicker.js';
 import { autoDelayCardText } from './components/MountDelayReport.js';
 import { installedMounts, reflyRun } from './services/flightRunner.js';
@@ -6141,9 +6141,6 @@ export function App() {
               const customAdjustment = mm && !mm.meta.autoDelay && isCustomAdjustableDelay(adjustment, mm.spec.ejectionDelay);
               const onlyPlugged = policy && fixedPluggedOnly(policy);
               const legacyPluggedAuto = onlyPlugged && mm?.meta.autoDelay === true;
-              const customUnverifiedPlug = mm && delayEntry && policy?.kind === 'fixed' && !mm.meta.autoDelay
-                && mm.spec.ejectionDelay === Infinity && !isSoldDelay(policy, Infinity)
-                && flownMotorLabel(delayEntry, Infinity) === undefined;
               const revisedDefault = delayEntry ? revisedFixedDefault(delayEntry) : undefined;
               // Edit the raw mount record so an active ignition override stays scoped to its configuration.
               const setEjectionDelay = (value: number) => setMountMotors(prev => ({ ...prev, [m.id!]: withDelay(prev[m.id!]!, value) }));
@@ -6201,7 +6198,7 @@ export function App() {
                     boreAssumed={!!mNode && hasAssumedMotorBore(mNode)}
                     fileMotorIds={Array.isArray(mNode?.['fileMotorIds']) ? mNode['fileMotorIds'].filter((id): id is string => typeof id === 'string') : undefined}
                     maxMotorLengthM={motorLengthLimit(mNode)}
-                    selectedLabel={mm ? `${mm.label}${customUnverifiedPlug ? ' (Custom simulation, plugged)' : ''}` : ''}
+                    selectedLabel={mm?.label ?? ''}
                     beginSelection={label => beginMotorChoice(m.id!, label)}
                     onSelect={(label, spec, meta) => {
                       assignMotor(m.id!, label, spec, meta);
