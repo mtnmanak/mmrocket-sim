@@ -3366,7 +3366,7 @@ describe('152 identical-tube mirror reduction', () => {
     // UUID-dependent motor iteration makes their floats unsuitable as a golden.
     const invalid = { ...inp, assignedIgnitions: { ring1: { event: 'never' as const, delay: 0 } }, skipMirrors: true };
     expect((await sweep(invalid, deps)).rows).toHaveLength(full.rows.length);
-  }, 120_000);
+  }, 300_000); // The six-tube Auto case takes ~47 s locally and passed 120 s on a loaded CI shard (API deploy 49115611846).
 });
 
 it('r2 replaces refused secondary targets in matching and mixed ring flights', async () => {
