@@ -1807,6 +1807,8 @@ For ordinary part fields in `.ork` and `.rkt`, repeated numbers are read in file
 
 An automatic outer radius on a catalogue-linked `.ork` tube coupler or engine block stays automatic, fitting the parent bore rather than taking the catalogue diameter. Saving keeps that automatic setting.
 
+When an OpenRocket 22.02 `.ork` stores a number for an automatic diameter, the app uses the neighbouring part or cavity when it can and lists each changed diameter in the import note.
+
 For an imported EX motor selected in the browser, `.ork` saves leave the motor type unspecified unless the original matching `.ork` supplied it. This lets desktop OpenRocket match the installed original `.eng` or `.rse` without a guessed single-use type excluding a reload motor.
 
 The app reads and writes several formats. What survives a round-trip depends on how much each format can represent:

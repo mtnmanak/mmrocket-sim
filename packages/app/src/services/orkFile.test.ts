@@ -3031,6 +3031,124 @@ describe('.ork automatic radii (bare `auto`, OpenRocket 15.03)', () => {
     expect(r.notes.some((n) => n.includes('automatic diameter'))).toBe(false);
   });
 
+  const legacyRadiusDesign = (creator: string | null, parts: string) =>
+    `<openrocket version="1.8"${creator === null ? '' : ` creator="${creator}"`}><rocket>
+      <name>Automatic Size</name><subcomponents><stage><name>S</name><subcomponents>
+        ${parts}
+      </subcomponents></stage></subcomponents></rocket></openrocket>`;
+  const radiusReplacement = (notes: readonly string[]) => notes.find(note => note.includes('stored manual diameters'));
+
+  it.each(['OpenRocket 23.09', 'OpenRocket 24.12'])('uses the stored automatic radius to size a packed object (%s)', creator => {
+    const r = importOrk(legacyRadiusDesign(creator, `
+      <bodytube><radius>auto 0.0508</radius><thickness>0.002</thickness><subcomponents>
+        <masscomponent><name>Payload</name><packedradius>auto</packedradius></masscomponent>
+      </subcomponents></bodytube>`));
+    expect(by(flatten(r.tree.components), 'Payload')['radius']).toBeCloseTo(0.0488, 12);
+  });
+
+  it.each([
+    ['OpenRocket 22.02', true], ['OpenRocket 22.02.1', true], ['OpenRocket 22.02.beta.01', true],
+    ['OpenRocket 23.09', false], ['OpenRocket 15.03', false],
+    ['OpenRocket 22.020', false], ['MMRocket Sim', false], [null, false],
+  ] as const)('sizes a chain of numbered automatic tubes according to its creator (%s)', (creator, legacy) => {
+    const r = importOrk(legacyRadiusDesign(creator, `
+      <nosecone><name>Nose</name><aftradius>0.013868</aftradius><aftradius>auto unreadable</aftradius></nosecone>
+      <bodytube><name>Front Tube</name><radius>auto 0.025</radius></bodytube>
+      <bodytube><name>Rear Tube</name><radius>auto 0.025</radius><radius>auto unreadable</radius></bodytube>
+      <bodytube><name>Explicit</name><radius>0.019</radius></bodytube>`));
+    const parts = flatten(r.tree.components);
+    expect(by(parts, 'Front Tube')['outerRadius']).toBe(legacy ? 0.013868 : 0.025);
+    expect(by(parts, 'Rear Tube')['outerRadius']).toBe(legacy ? 0.013868 : 0.025);
+    expect(by(parts, 'Explicit')['outerRadius']).toBe(0.019);
+    const note = radiusReplacement(r.notes);
+    if (legacy) expect(note).toContain('27.736 mm (1.092 in) for Front Tube, Rear Tube');
+    else expect(note).toBeUndefined();
+  });
+
+  it('resolves a 22.02 transition at both ends and the base of a nose and tail cone', () => {
+    const r = importOrk(legacyRadiusDesign('OpenRocket 22.02', `
+      <nosecone><name>Nose</name><aftradius>auto 0.025</aftradius></nosecone>
+      <bodytube><name>Forward</name><radius>0.02</radius></bodytube>
+      <transition><name>Reducer</name><foreradius>auto 0.025</foreradius><aftradius>auto 0.025</aftradius></transition>
+      <bodytube><name>Rear</name><radius>0.015</radius></bodytube>
+      <bodytube><name>Matching</name><radius>auto 0.015</radius></bodytube>
+      <nosecone><name>Tail</name><isflipped>true</isflipped><aftradius>auto 0.025</aftradius></nosecone>`));
+    const parts = flatten(r.tree.components);
+    expect(by(parts, 'Nose')['aftRadius']).toBe(0.02);
+    expect(by(parts, 'Reducer')).toMatchObject({ foreRadius: 0.02, aftRadius: 0.015 });
+    expect(by(parts, 'Matching')['outerRadius']).toBe(0.015);
+    expect(by(parts, 'Tail')['aftRadius']).toBe(0.015);
+    const note = radiusReplacement(r.notes);
+    expect(note).toContain('40 mm (1.575 in) for Nose, Reducer (front)');
+    expect(note).toContain('30 mm (1.181 in) for Reducer (rear), Tail');
+    expect(note).not.toContain('Matching');
+  });
+
+  it('uses the corrected 22.02 host bore for all packed automatic radii', () => {
+    const r = importOrk(legacyRadiusDesign('OpenRocket 22.02', `
+      <nosecone><aftradius>0.015</aftradius></nosecone>
+      <bodytube><name>Bay</name><radius>auto 0.025</radius><thickness>0.002</thickness><subcomponents>
+        <masscomponent><name>Payload</name><packedradius>auto 0.01</packedradius></masscomponent>
+        <parachute><name>Chute</name><packedradius>auto 0.01</packedradius></parachute>
+        <streamer><name>Streamer</name><packedradius>auto 0.01</packedradius></streamer>
+        <shockcord><name>Cord</name><packedradius>auto 0.01</packedradius></shockcord>
+      </subcomponents></bodytube>`));
+    const parts = flatten(r.tree.components);
+    expect(by(parts, 'Payload')['radius']).toBeCloseTo(0.013, 12);
+    for (const name of ['Chute', 'Streamer', 'Cord']) {
+      expect(by(parts, name)['packedRadius']).toBeCloseTo(0.013, 12);
+    }
+    expect(radiusReplacement(r.notes)).toContain('26 mm (1.024 in) for Payload, Chute, Streamer, Cord');
+  });
+
+  it('omits a 22.02 replacement note when the stored packed radius equals the bore', () => {
+    const r = importOrk(legacyRadiusDesign('OpenRocket 22.02', `
+      <bodytube><name>Bay</name><radius>0.03</radius><thickness>0.002</thickness><subcomponents>
+        <parachute><name>Chute</name><packedradius>auto 0.028</packedradius></parachute>
+      </subcomponents></bodytube>`));
+    expect(by(flatten(r.tree.components), 'Chute')['packedRadius']).toBeCloseTo(0.028, 12);
+    expect(radiusReplacement(r.notes)).toBeUndefined();
+  });
+
+  it('groups 22.02 replacements that display the same diameter', () => {
+    const r = importOrk(legacyRadiusDesign('OpenRocket 22.02', `
+      <bodytube><name>Bay</name><radius>0.03</radius><thickness>0.002</thickness><subcomponents>
+        <parachute><name>Chute</name><packedradius>auto 0.01</packedradius></parachute>
+      </subcomponents></bodytube>
+      <bodytube><radius>0.028</radius></bodytube>
+      <bodytube><name>Tube</name><radius>auto 0.025</radius></bodytube>`));
+    expect(radiusReplacement(r.notes)).toContain('56 mm (2.205 in) for Chute, Tube.');
+  });
+
+  it.each([
+    ['nosecone', '<aftradius>auto 0.04</aftradius>'],
+    ['transition', '<foreradius>auto 0.04</foreradius><aftradius>auto 0.02</aftradius>'],
+  ])('uses the stored 22.02 fallback of an unresolvable %s to size a packed object', (host, radii) => {
+    const r = importOrk(legacyRadiusDesign('OpenRocket 22.02', `
+      <${host}>${radii}<subcomponents>
+        <masscomponent><name>Payload</name><packedradius>auto</packedradius></masscomponent>
+      </subcomponents></${host}>`));
+    expect(by(flatten(r.tree.components), 'Payload')['radius']).toBeCloseTo(0.04, 12);
+  });
+
+  it('keeps each stored 22.02 radius when the neighbour or cavity cannot supply one', () => {
+    const r = importOrk(legacyRadiusDesign('OpenRocket 22.02', `
+      <masscomponent><name>Unhosted</name><packedradius>auto 0.008</packedradius></masscomponent>
+      <bodytube><name>Bay</name><radius>auto 0.03</radius><thickness>0.002</thickness><subcomponents>
+        <masscomponent><name>Payload</name><packedradius>auto</packedradius></masscomponent>
+      </subcomponents></bodytube>
+      <bodytube><name>Solid</name><radius>auto 0.02</radius><thickness>filled</thickness><subcomponents>
+        <parachute><name>Chute</name><packedradius>auto 0.009</packedradius></parachute>
+      </subcomponents></bodytube>`));
+    const parts = flatten(r.tree.components);
+    expect(by(parts, 'Bay')['outerRadius']).toBe(0.03);
+    expect(by(parts, 'Solid')['outerRadius']).toBe(0.02);
+    expect(by(parts, 'Payload')['radius']).toBeCloseTo(0.028, 12);
+    expect(by(parts, 'Unhosted')['radius']).toBe(0.008);
+    expect(by(parts, 'Chute')['packedRadius']).toBe(0.009);
+    expect(radiusReplacement(r.notes)).toBeUndefined();
+  });
+
   it('falls back to OpenRocket own 25 mm when there is nothing to infer from', () => {
     // Every centreline component automatic and no stated radius anywhere:
     // SymmetricComponent.DEFAULT_RADIUS is what the desktop shows. Say so

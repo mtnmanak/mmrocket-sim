@@ -1276,7 +1276,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // EX nozzle source. The census matches markup, with no new notice or threshold.
     // The two RASAero part markers add two XML reads and two writes.
     // Scope exemption for format syntax. rasaeroFile.test covers their round trip.
-    'services/orkFile.ts': 541,
+    // A22 reuses noticeEqual for the 22.02 replacement note. The packed-radius
+    // regressions in orkFile.test cover arithmetic residue and changed diameters.
+    // Combined with the two RASAero part markers above (+4 from 537): 537 + 4 + 1.
+    'services/orkFile.ts': 542,
     // The canonicalizer has two markup literals (closing the XML declaration
     // and emitting a start tag). Motor inputs now serialize in orkFile above.
     'services/designFingerprint.ts': 2,
