@@ -10,6 +10,9 @@ import {
   type LaunchConditions,
 } from './LaunchPanel.js';
 import { densityAltitudeM, isaPressurePa, isaTemperatureK, type AtmosphereModel } from '../services/atmosphere.js';
+import { importedLaunch } from '../services/importApply.js';
+import { importCdx1 } from '../services/rasaeroFile.js';
+import pressureFixture from '../services/__fixtures__/vb38-dragstudy02.CDX1?raw';
 import { fmtSi } from '../prefs/units.js';
 import { applyProposal, undoApply, type WeatherSnapshot } from '../services/weatherSnapshot.js';
 
@@ -574,6 +577,35 @@ describe('the pad-pressure caution', () => {
     // it gets the right one automatically.
     expect(t).toMatch(/Clear the field/);
     expect(t).toMatch(/See Launch Conditions in the Guide/);
+  });
+
+  it.each(['Station pressure', 'Site altitude'])('keeps the CDX1 conversion until an edit to %s', field => {
+    const xml = pressureFixture
+      .replace('<Altitude>700</Altitude>', '<Altitude>3900</Altitude>')
+      .replace('<Pressure>29.92</Pressure>', '<Pressure>31.5</Pressure>');
+    const source = importCdx1(xml).launch!;
+    const initial = importedLaunch(DEFAULT_CONDITIONS, source);
+    expect(initial.pressureHPa).toBeCloseTo(924.708, 2);
+    let current = initial;
+    function ImportedConditions() {
+      const [value, setValue] = useState(initial);
+      return <LaunchPanel value={value} onChange={next => { current = next; setValue(next); }}
+        onLaunch={() => {}} simulating={false} canLaunch />;
+    }
+    act(() => root.render(<PrefsProvider><ImportedConditions /></PrefsProvider>));
+    const caution = () => host.querySelector('[data-caution="pad-pressure"]');
+    const step = (label: string) => act(() => {
+      launchBox(label)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    });
+    expect(caution()).toBeNull();
+    step('Temperature');
+    expect(caution()).toBeNull();
+    expect(current.cdx1PressureConversion).toEqual(initial.cdx1PressureConversion);
+    step(field);
+    expect(caution()?.textContent).toContain('Clear the field');
+    expect(current.cdx1PressureConversion).toBeUndefined();
+    // Another file's station reading carries its own provenance, even at the same numeric value.
+    expect(importedLaunch(initial, { pressureHPa: initial.pressureHPa }).cdx1PressureConversion).toBeUndefined();
   });
 
   it('fires with the temperature blank too — there is no second issue to outrank', () => {

@@ -132,6 +132,10 @@ export function importedLaunch(
   const next = fromFile
     ? { ...prev, ...fromFile, timeStepS: fromFile.timeStepS }
     : { ...prev, timeStepS: undefined };
+  if (fromFile && !fromFile.cdx1PressureConversion
+    && ('pressureHPa' in fromFile || 'launchAltitudeM' in fromFile)) {
+    delete next.cdx1PressureConversion;
+  }
   // Older files must open with guide allowance on, even after an off design.
   if (fromFile?.launchGuideAllowance == null) delete next.launchGuideAllowance;
   if (fromFile?.geodeticMethod == null) delete next.geodeticMethod;

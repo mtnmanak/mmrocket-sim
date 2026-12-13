@@ -1698,6 +1698,7 @@ export function shortHash(s: string): string {
 export function conditionsKeyOf(launch: LaunchConditions): string {
   const l = { ...launch } as unknown as Record<string, unknown>;
   delete l['windProfileSource'];
+  delete l['cdx1PressureConversion'];
   if (launch.windLevels?.length) {
     l['windLevels'] = JSON.stringify(launch.windLevels.map((v) =>
       [v.altitude, v.speed, v.direction, v.standardDeviation ?? 0]));

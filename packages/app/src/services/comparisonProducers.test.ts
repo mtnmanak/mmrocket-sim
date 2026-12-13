@@ -1238,7 +1238,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // deriving a value from the atmosphere. rasaeroFile.test covers the text.
     // W4M S13a-14-2 checks whether an override mass remains. The .CDX1
     // save regression checks retained weight and the omitted engine together.
-    'services/rasaeroFile.ts': 289,
+    // Row 191 removes the altimeter caution and discloses the ISA conversion.
+    // rasaeroFile.test covers the sea-level and station bands, the supported
+    // envelope, user units and the export disclosure for out-of-band values.
+    'services/rasaeroFile.ts': 285,
     // W1G r2 adds a RASAero hardware child selector for the explicit clock-angle
     // marker. The .ork round-trip test covers absent and stated zero angles.
     // S7b-b3 adds the editor's existing 1 s maximum to import and restore.

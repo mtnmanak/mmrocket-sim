@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { INITIAL_UNITS, noticeEqual } from '../prefs/units.js';
+import { referenceRoots } from '../../../../scripts/reference-docs.mjs';
+import { IMPERIAL_UNITS, INITIAL_UNITS, noticeEqual, noticeQuantity } from '../prefs/units.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { applyStageNozzles, protuberanceFrontalArea } from '../tree/treeModel.js';
@@ -1283,6 +1284,8 @@ describe('RASAero export', () => {
     };
     const xml = exportCdx1({ ...design, launch });
     expect(xml).toMatch(/<Altitude>3933(\.\d+)?<\/Altitude>/); // FEET
+    const statedInHg = Number(/<Pressure>([^<]+)<\/Pressure>/.exec(xml)?.[1]);
+    expect(statedInHg * 33.8639).toBeCloseTo(850 * 101325 / isaPressurePa(launch.launchAltitudeM), 2);
     expect(xml).toMatch(/<RodLength>12(\.\d+)?<\/RodLength>/); // FEET
     expect(xml).toMatch(/<Temperature>80(\.\d+)?<\/Temperature>/); // °F
     expect(xml).toMatch(/<WindSpeed>10(\.\d+)?<\/WindSpeed>/); // mph
@@ -1301,6 +1304,71 @@ describe('RASAero export', () => {
       expect(back.launch?.pressureHPa).toBeCloseTo(pressureHPa, 2);
       expect(back.noteTiers?.some(n => n.kind === 'I25.pressure')).not.toBe(true);
     });
+
+  it('round-trips the 28–31 inHg equivalents across sites from 0 to 3,000 m', () => {
+    for (const altitudeM of [...Array.from({ length: 11 }, (_, i) => i * 300), 500, 500.000001, 500.00002]) {
+      for (const inHg of [28, 28.00002, 28.25, 29, 30, 30.99998, 31]) {
+        const pressureHPa = inHg * 33.8639 * isaPressurePa(altitudeM) / 101325;
+        const launch = { ...DEFAULT_CONDITIONS, launchAltitudeM: altitudeM, pressureHPa };
+        const notes: string[] = [];
+        const xml = exportCdx1({ ...design, launch, notes });
+        const opened = importCdx1(xml);
+        const reopened = importCdx1(exportCdx1({ ...design, launch: opened.launch }));
+        // Normal four-decimal inHg precision can move the first reading by 0.0017 hPa.
+        const context = `${inHg} inHg at ${altitudeM} m`;
+        expect(Math.abs(opened.launch!.pressureHPa! - pressureHPa), context).toBeLessThanOrEqual(0.0017);
+        expect(reopened.launch?.pressureHPa, context).toBeCloseTo(opened.launch!.pressureHPa!, 8);
+        expect(notes.join(' '), context).not.toContain('normal CDX1 altimeter band');
+      }
+    }
+  });
+
+  it.each([[920, 300], [900, 500]])('keeps %s hPa at %s m through open–save–open', (pressureHPa, launchAltitudeM) => {
+    const notes: string[] = [];
+    const xml = exportCdx1({ ...design, launch: { ...DEFAULT_CONDITIONS, pressureHPa, launchAltitudeM }, notes });
+    const opened = importCdx1(xml);
+    expect(opened.launch?.pressureHPa).toBeCloseTo(pressureHPa, 2);
+    expect(importCdx1(exportCdx1({ ...design, launch: opened.launch })).launch?.pressureHPa).toBeCloseTo(pressureHPa, 2);
+    expect(notes.join(' ')).not.toContain('Station pressure');
+  });
+
+  it('discloses an out-of-band export that the app cannot convert back to station pressure', () => {
+    const launch = { ...DEFAULT_CONDITIONS, launchAltitudeM: 1200, pressureHPa: 1100 };
+    const notes: string[] = [];
+    const xml = exportCdx1({ ...design, launch, notes });
+    const statedInHg = Number(/<Pressure>([^<]+)<\/Pressure>/.exec(xml)?.[1]);
+    expect(statedInHg * 33.8639).toBeCloseTo(1100 * 101325 / isaPressurePa(1200), 2);
+    const standard = noticeQuantity('pressure', isaPressurePa(1200), INITIAL_UNITS);
+    expect(notes).toContainEqual(expect.stringContaining(
+      `leaves Station pressure blank and flies the standard site pressure (${standard})`,
+    ));
+    expect(importCdx1(xml).launch?.pressureHPa).toBeNull();
+  });
+
+  it('names the station reading that comes back from a below-band equivalent', () => {
+    const launch = { ...DEFAULT_CONDITIONS, launchAltitudeM: 500, pressureHPa: 890 };
+    const notes: string[] = [];
+    const xml = exportCdx1({ ...design, launch, notes });
+    const reopenedHPa = importCdx1(xml).launch!.pressureHPa!;
+    expect(reopenedHPa).toBeCloseTo(890 * 101325 / isaPressurePa(500), 2);
+    expect(notes).toContainEqual(expect.stringContaining(
+      `sets Station pressure to ${noticeQuantity('pressure', reopenedHPa * 100, INITIAL_UNITS)}.`,
+    ));
+  });
+
+  it('keeps extra pressure digits when rounding at a positive altitude would cross 28 inHg', () => {
+    const altitudeM = 500;
+    const inHg = 27.99998;
+    const pressureHPa = inHg * 33.8639 * isaPressurePa(altitudeM) / 101325;
+    const notes: string[] = [];
+    const xml = exportCdx1({ ...design, launch: { ...DEFAULT_CONDITIONS, launchAltitudeM: altitudeM, pressureHPa }, notes });
+    expect(Number(/<Pressure>([^<]+)<\/Pressure>/.exec(xml)?.[1])).toBeCloseTo(inHg, 8);
+    const reopened = importCdx1(xml);
+    expect(reopened.launch?.pressureHPa).toBeCloseTo(inHg * 33.8639, 8);
+    expect(notes).toContainEqual(expect.stringContaining(
+      `sets Station pressure to ${noticeQuantity('pressure', reopened.launch!.pressureHPa! * 100, INITIAL_UNITS)}.`,
+    ));
+  });
 
   // …and a save says what it cannot carry, only when that loses a flight.
   it('says a Rod aim was not saved — only when the tilted rod is aimed off the wind', () => {
@@ -1324,9 +1392,9 @@ describe('RASAero export', () => {
     const xml = exportCdx1({ ...design, launch: { temperatureC: null, pressureHPa: null } });
     expect(xml).toContain('<Pressure>0</Pressure>'); // RASAero's own "unset"
     expect(xml).toContain('<Temperature>59</Temperature>'); // no unset in the format
-    // No launch at all keeps the historical constants.
+    // No launch at all leaves pressure unset as well.
     const bare = exportCdx1(design);
-    expect(bare).toContain('<Pressure>29.92</Pressure>');
+    expect(bare).toContain('<Pressure>0</Pressure>');
     expect(bare).toContain('<Temperature>59</Temperature>');
     expect(bare).toContain('<RodLength>10</RodLength>');
   });
@@ -2905,50 +2973,26 @@ describe('RASAero import — nozzle exit diameter, per simulation with the Desig
 /**
  * THE PAD'S OWN PRESSURE (2026-09-08).
  *
- * The kernel reads launch-site temperature and pressure as a PAIR: give it a
- * temperature and leave the pressure blank and it flies sea-level 101,325 Pa at
- * the pad, however high the site (`OrkEngine.simulateJson`, ll. 919-926;
- * mechanism and measurements in services/atmosphere.ts). RASAero writes a
- * temperature into every file and a station pressure into fewer than half, so
- * an import is exactly where that pair arrives without anyone typing it — and
- * the import note is the only warning its owner gets.
- *
- * Three branches, one line each, and all silent below 600 m. The third — a
- * pressure stated with no readable temperature — was added 2026-09-08 from
- * review, when `padPressureIssue` grew it and only the live panel caution had
- * a branch for it.
+ * RASAero II Users Manual p. 80 specifies sea-level pressure. The Launch
+ * panel and the kernel use the corresponding reading at the pad.
  */
 describe('RASAero import — the pad pressure note', () => {
   const padNote = (xmlOrFixture: string): string | undefined =>
     importCdx1(xmlOrFixture).notes.find((n) => n.startsWith('Launch site:'));
 
   /** A minimal design with nothing but the launch site worth reading. */
-  const withSite = (altitudeFt: number, pressureInHg: number, temperatureF: number | null): string =>
+  const withSite = (altitudeFt: number | string | null, pressureInHg: number, temperatureF: number | null): string =>
     `<?xml version="1.0"?><RASAeroDocument><FileVersion>2</FileVersion><RocketDesign>
       <NoseCone><PartType>NoseCone</PartType><Length>4.5</Length><Diameter>0.736</Diameter>
         <Shape>Tangent Ogive</Shape></NoseCone>
       <BodyTube><PartType>BodyTube</PartType><Length>18.25</Length><Diameter>0.736</Diameter></BodyTube>
     </RocketDesign><LaunchSite>
-      <Altitude>${altitudeFt}</Altitude>
+      ${altitudeFt === null ? '' : `<Altitude>${altitudeFt}</Altitude>`}
       <Pressure>${pressureInHg}</Pressure>
       ${temperatureF === null ? '' : `<Temperature>${temperatureF}</Temperature>`}
       <RodAngle>0</RodAngle><RodLength>10</RodLength><WindSpeed>0</WindSpeed>
     </LaunchSite></RASAeroDocument>`;
 
-  /**
-   * NARROWED 2026-09-08b, with the behaviour it described.
-   *
-   * These first assertions used to be about the 24-of-33 corpus files that
-   * state a temperature and no pressure. That is no longer a defect to warn
-   * about: `kernelSimOptions` fills the blank pressure from the site altitude,
-   * so those files now import AND fly correctly, and a note would be the app
-   * apologising for its own default.
-   *
-   * The branch that survives is the file carrying a wrong number — an altimeter
-   * setting where a station pressure belongs. That is the file's own error, the
-   * import is the only place its owner hears about it, and clearing the field
-   * is now a complete fix rather than half of a "type both" instruction.
-   */
   it('says nothing about a file that states a temperature and no pressure', () => {
     // ARCAS-Long: 3,933 ft, <Pressure>0</Pressure>, 80 °F. Formerly the
     // headline case of the note; now correct input.
@@ -2963,52 +3007,83 @@ describe('RASAero import — the pad pressure note', () => {
     expect(padNote(withSite(8800, 0, null))).toBeUndefined();
   });
 
-  it('says nothing about a pressure with no readable temperature beside it', () => {
-    // The former mirror branch. A good station pressure is a good station
-    // pressure whatever the temperature field holds — the blank one is filled
-    // from the site altitude now.
-    expect(padNote(withSite(8800, 21.5, null))).toBeUndefined();
+  // Explicit file pressure is reduced at every elevation, independently of temperature.
+  it.each([[3900, 30, 90, false], [8800, 29.92, null, false], [700, 29.92, 74, true], [1000, 28.25, null, true]] as const)(
+    'flies the reduced pressure at %s ft and discloses both readings once', (altitude, inHg, temperature, overlap) => {
+      const r = importCdx1(withSite(altitude, inHg, temperature), { units: IMPERIAL_UNITS });
+      const stationPa = inHg * 3386.39 * isaPressurePa(altitude / 3.28084) / 101325;
+      expect(r.launch?.pressureHPa).toBeCloseTo(stationPa / 100, 8);
+      expect(kernelSimOptions({ ...DEFAULT_CONDITIONS, ...r.launch }).pressure).toBeCloseTo(stationPa, 6);
+      const stated = noticeQuantity('pressure', inHg * 3386.39, IMPERIAL_UNITS);
+      const flown = noticeQuantity('pressure', stationPa, IMPERIAL_UNITS);
+      const site = noticeQuantity('altitude', altitude / 3.28084, IMPERIAL_UNITS);
+      const interpretation = overlap ? ', which could also be a station reading here. The app reads it as sea-level pressure.' : '.';
+      expect(r.notes.filter(n => n.startsWith('Launch site:'))).toEqual([
+        `Launch site: RASAero stores sea-level pressure. The file states ${stated}${interpretation} At a site altitude of ${site}, the app flies ${flown} at the pad.`,
+      ]);
+      expect(r.noteTiers?.some(n => n.kind === 'I25.pressure')).not.toBe(true);
+    });
+
+  it.each([null, 'unreadable', -100])('uses zero for the pressure reduction when altitude is %s', altitude => {
+    const r = importCdx1(withSite(altitude, 30.05, null));
+    expect(r.launch?.pressureHPa).toBeCloseTo(30.05 * 33.8639, 8);
+    expect(r.notes.filter(n => n.startsWith('Launch site:'))).toEqual([
+      expect.stringMatching(/RASAero stores sea-level pressure.*30\.05 inHg.*(?:no usable site altitude|site altitude of 0).*at the pad/),
+    ]);
   });
 
-  it('fires on a stated ALTIMETER SETTING at a high site', () => {
-    // Wildman2Stage's own launch site: <Pressure>30</Pressure> at 3,900 ft,
-    // where a barometer reads about 25.94 in-Hg.
-    const note = padNote(withSite(3900, 30, 90))!;
-    expect(note).toBeDefined();
-    expect(note).toMatch(/this file's pressure, 1015\.92 mbar \(30 inHg\), is about sea-level pressure/);
-    expect(note).toMatch(/the pad is at 1188\.7 m \(3900 ft\) where a barometer reads about 878\.362 mbar \(25\.938 inHg\)/);
-    expect(note).toMatch(/altimeter setting rather than the pressure at the pad/);
-    // The fix it offers is the blank field, not a barometer reading.
-    expect(note).toMatch(/Clear the field under Launch conditions/);
-    // Exactly one line, whatever else the import had to say.
-    expect(importCdx1(withSite(3900, 30, 90)).notes.filter((n) => n.startsWith('Launch site:')))
-      .toHaveLength(1);
+  // These three inputs are plausible station readings for their sites, below the sea-level band.
+  it.each([[3900, 25.9], [5400, 24.5333], [8800, 21.5]])(
+    'keeps and discloses a plausible station reading at %s ft', (altitude, inHg) => {
+      const r = importCdx1(withSite(altitude, inHg, null));
+      expect(r.launch?.pressureHPa).toBeCloseTo(inHg * 33.8639, 8);
+      expect(r.notes.filter(n => n.startsWith('Launch site:'))).toEqual([
+        expect.stringMatching(/RASAero stores sea-level pressure.*keeps it as a station reading and flies it at the pad/),
+      ]);
+      const xml = exportCdx1({ name: r.name, tree: r.tree, launch: r.launch });
+      expect(importCdx1(xml).launch?.pressureHPa).toBeCloseTo(inHg * 33.8639, 2);
+    });
+
+  it.each([[3900, 18], [32808, 30.05], [32809, 30.05], [150000, 30.05]])(
+    'leaves pressure blank when neither interpretation yields a supported reading (%s ft)', (altitude, inHg) => {
+      const r = importCdx1(withSite(altitude, inHg, 80));
+      expect(r.launch?.pressureHPa).toBeNull();
+      expect(r.noteTiers).toContainEqual(expect.objectContaining({
+        kind: 'I25.pressure', text: expect.stringMatching(/pressure reading was ignored.*standard pressure for the site altitude/),
+      }));
+      if (altitude > 32808) expect(r.launch?.launchAltitudeM).toBe(10000);
+    });
+
+  it('applies the closed sea-level and station bands at 3,900 ft', () => {
+    const pressureAt = (hPa: number) => importCdx1(withSite(3900, hPa / 33.8639, null)).launch?.pressureHPa;
+    const seaLevelMin = 28 * 33.8639;
+    const standard = isaPressurePa(3900 / 3.28084) / 100;
+    const stationMin = standard * 0.95;
+    const stationMax = standard * 1.05;
+    expect(pressureAt(seaLevelMin)).toBeCloseTo(seaLevelMin * standard / 1013.25, 8);
+    expect(pressureAt(seaLevelMin - 0.001)).toBeNull();
+    expect(pressureAt(stationMin)).toBeCloseTo(stationMin, 8);
+    expect(pressureAt(stationMin - 0.001)).toBeNull();
+    expect(pressureAt(stationMax)).toBeCloseTo(stationMax, 8);
+    expect(pressureAt(stationMax + 0.001)).toBeNull();
   });
 
-  it('fires on an altimeter setting with no temperature beside it too', () => {
-    expect(padNote(withSite(8800, 29.92, null))).toMatch(/altimeter setting/);
+  it('prefers the sea-level reading at 31 inHg and the station reading just above it at 100 ft', () => {
+    const altitudeM = 100 / 3.28084;
+    const onEdge = importCdx1(withSite(100, 31, null));
+    expect(onEdge.launch?.pressureHPa).toBeCloseTo(31 * 33.8639 * isaPressurePa(altitudeM) / 101325, 8);
+    expect(onEdge.notes.join(' ')).toContain('could also be a station reading');
+    const aboveEdge = importCdx1(withSite(100, 31.00001, null));
+    expect(aboveEdge.launch?.pressureHPa).toBeCloseTo(31.00001 * 33.8639, 8);
+    expect(aboveEdge.notes.join(' ')).toContain('keeps it as a station reading');
   });
 
-  it('says nothing when a plausible station pressure is stated at a high site', () => {
-    // SS Wild Bash: 25.94 in-Hg at 3,904 ft. StratoSpear: 24.5333 at 5,400 ft.
-    // Both testers typed the real reading; the note would be an insult.
-    expect(padNote(withSite(3904, 25.94, 45))).toBeUndefined();
-    expect(padNote(withSite(5400, 24.5333, 40))).toBeUndefined();
-  });
-
-  it('says nothing at a low site, stated pressure or not', () => {
-    expect(padNote(fixture('vb38-dragstudy02.CDX1'))).toBeUndefined(); // 700 ft altitude, 29.92 inHg pressure
-    expect(padNote(fixture('LEM-M2B Scratch.CDX1'))).toBeUndefined(); // 10 ft altitude, 29.91 inHg pressure
-    expect(padNote(fixture('RMA53D02 - 2.CDX1'))).toBeUndefined(); // sea level, no pressure
-    expect(padNote(withSite(400, 0, 74))).toBeUndefined(); // no pressure, but only 122 m up
-  });
-
-  it('quotes the standing pressure for the 8,800 ft site the finding is stated at', () => {
-    // G record 2023's launch site is 8,800 ft, where a barometer reads 730 mbar
-    // against the 1013 the flight used to use. The file itself states
-    // <Pressure>0</Pressure> and is now silent, so the number is asserted
-    // through the branch that still speaks.
-    expect(padNote(withSite(8800, 29.92, 55))).toMatch(/about 729\.882 mbar \(21\.553 inHg\)/);
+  const blister = referenceRoots().map(root => join(dirname(root), 'RASAero II Examples', 'Blister.CDX1')).find(existsSync);
+  it.skipIf(!blister)('converts the 30.05 inHg stated in the Blister example at 2,400 ft', () => {
+    const r = importCdx1(readFileSync(blister!, 'utf8'));
+    expect(r.launch?.launchAltitudeM).toBeCloseTo(731.52, 2);
+    // Independent rounded reading from the pressure probe. Half the last digit is 0.0005 inHg.
+    expect(r.launch!.pressureHPa! / 33.8639).toBeCloseTo(27.534, 3);
   });
 
   /**
@@ -3024,7 +3099,7 @@ describe('RASAero import — the pad pressure note', () => {
     const note = padNote(withSite(3900, 1013.25, 80))!;
     expect(note).toMatch(/this file's pressure, 34312\.6 mbar \(1013\.25 inHg\), is outside the 300 mbar \(8\.859 inHg\) to 1100 mbar \(32\.483 inHg\)/);
     expect(note).toMatch(/sea level is 29\.92 in it, not 1013\.25/);
-    // One line: the altimeter-setting note has nothing left to fire on.
+    // Rejected pressure produces a single caution.
     expect(r.notes.filter((n) => n.startsWith('Launch site:'))).toHaveLength(1);
     // And what flies is the site's standard day, not 34 atmospheres.
     const o = kernelSimOptions({ ...DEFAULT_CONDITIONS, ...r.launch });
@@ -3041,11 +3116,18 @@ describe('RASAero import — the pad pressure note', () => {
     expect(o.temperature).toBeUndefined();
   });
 
-  it('keeps a value on the envelope’s edge — the envelope is the field’s, closed', () => {
+  it('accepts a sea-level value on the supported upper edge through save and reopen', () => {
     const r = importCdx1(withSite(3900, 1100 / 33.8639, 140));
-    expect(r.launch!.pressureHPa).toBeCloseTo(1100, 9);
+    expect(r.launch!.pressureHPa).toBeCloseTo(1100 * isaPressurePa(3900 / 3.28084) / 101325, 9);
     expect(r.launch!.temperatureC).toBeCloseTo(60, 9);
     expect(r.notes.some((n) => /is outside the/.test(n))).toBe(false);
+    const notes: string[] = [];
+    const xml = exportCdx1({ name: r.name, tree: r.tree, launch: r.launch, notes });
+    expect(Number(/<Pressure>([^<]+)<\/Pressure>/.exec(xml)?.[1])).toBeCloseTo(1100 / 33.8639, 8);
+    expect(importCdx1(xml).launch?.pressureHPa).toBeCloseTo(r.launch!.pressureHPa!, 8);
+    expect(notes).toContainEqual(expect.stringContaining(
+      `sets Station pressure to ${noticeQuantity('pressure', r.launch!.pressureHPa! * 100, INITIAL_UNITS)}.`,
+    ));
   });
 });
 

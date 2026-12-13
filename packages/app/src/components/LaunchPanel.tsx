@@ -208,11 +208,10 @@ export function LaunchField({
         // committed the field's own -60 C floor, and a typed value IS flown.
         autoValue={autoStored !== undefined ? toUi(autoStored) : undefined}
         onCommit={(ui) => {
-          if (ui === null) {
-            if (nullable) onChange({ ...value, [field]: null });
-            return;
-          }
-          onChange(editProfileSurface(value, { ...value, [field]: fromUi(ui) }));
+          if (ui === null && !nullable) return;
+          const next = { ...value, [field]: ui === null ? null : fromUi(ui) };
+          if (field === 'pressureHPa' || field === 'launchAltitudeM') delete next.cdx1PressureConversion;
+          onChange(ui === null ? next : editProfileSurface(value, next));
         }}
       />
       {(field === 'latitudeDeg' || field === 'longitudeDeg') && (
@@ -469,6 +468,10 @@ function DensityAltitudeReadout({ value, atmosphereModel }: { value: LaunchCondi
  */
 function PadPressureCaution({ value, atmosphereModel }: { value: LaunchConditions; atmosphereModel: AtmosphereModel }) {
   const { prefs } = usePrefs();
+  const converted = value.cdx1PressureConversion;
+  if (converted && converted.pressureHPa === value.pressureHPa && converted.launchAltitudeM === value.launchAltitudeM) {
+    return <div role="status" />;
+  }
   const issue = padPressureIssue(value, atmosphereModel);
   if (!issue) return <div role="status" />;
   // The site the flight flies (`padAir` clamps the stored one into its range),

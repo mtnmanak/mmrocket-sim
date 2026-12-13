@@ -63,6 +63,8 @@ export interface LaunchConditions extends WindProfileConditions {
    * `PAD_PRESSURE_HPA_RANGE` = the ISA standard for the SITE altitude.
    */
   pressureHPa: number | null;
+  /** The pad reading and altitude used by the CDX1 sea-level conversion. */
+  cdx1PressureConversion?: { pressureHPa: number; launchAltitudeM: number };
   latitudeDeg: number;
   /**
    * Launch-site longitude (°, east positive; weather build, step 3). Absent
