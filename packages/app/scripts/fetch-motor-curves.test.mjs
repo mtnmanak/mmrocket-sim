@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileDigests as appFileDigests, headerMasses as appHeaderMasses, isSampleList } from '../src/services/thrustcurve.ts';
+import { usableMotorMasses } from '../src/services/motorMass.ts';
 import { BATCH, addDigests, addDigestsMain, compactFile, curvesDocument, downloadRawFiles, fetchCurves, headerMasses, main, rawDigests, recurate } from './fetch-motor-curves.mjs';
 import { hasCurveCurationMetadata, PREFERRED_CURVE_FILES, QUARANTINED_CURVE_FILES } from '../src/services/curveCuration.mjs';
 import { digestMotorFile, hasSingleMotorHeader } from './motor-digest.mjs';
@@ -153,6 +154,55 @@ it('recurates offline, preserving record evidence and becoming byte-idempotent',
 });
 
 const heldForRecuration = compactFile(countedFile({ motorId: 'm1', simfileId: 'held' }));
+
+it('refuses to recurate the shipped Klima B2 file with only its loaded mass', () => {
+  const { curves } = JSON.parse(readFileSync(new URL('../src/data/motorCurves.json', import.meta.url)));
+  const motorId = '5f7695bd9503a10004898855';
+  expect(curves[motorId]).toHaveLength(1);
+  const [file] = curves[motorId];
+  expect(file.simfileId).toBe('5f8c7be563ef420004f3dfcc');
+  delete file.masses.propWeightG;
+
+  const dir = mkdtempSync(join(tmpdir(), 'recurate-'));
+  const path = join(dir, 'motorCurves.json');
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const before = JSON.stringify({
+      complete: true, generated: '2026-12-11', catalogueGenerated: '2026-12-10', motors: 1, files: 1,
+      curves: { [motorId]: [file] },
+    }, null, 2);
+    writeFileSync(path, before);
+    expect(recurate(path)).toBe(1);
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(/5f8c7be563ef420004f3dfcc.*masses/));
+    expect(readFileSync(path, 'utf8')).toBe(before);
+  } finally {
+    error.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  [89, 42], [89, 89], [89, 89 + 5e-10], [89, 89 + 2e-9], [1e18, 1e18 + 1024],
+  [1e18 + 1024, 42], [89, 90], [89, 0], [89, -1], [0, 0], [undefined, 42], [null, 42],
+])('recurates masses %s g loaded and %s g propellant only when the runtime accepts them', (totalWeightG, propWeightG) => {
+  const dir = mkdtempSync(join(tmpdir(), 'recurate-'));
+  const path = join(dir, 'motorCurves.json');
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const before = JSON.stringify({
+      complete: true, generated: '2026-12-11', catalogueGenerated: '2026-12-10', motors: 1, files: 1,
+      curves: { m1: [{ ...heldForRecuration, masses: { totalWeightG, propWeightG } }] },
+    });
+    writeFileSync(path, before);
+    const usable = usableMotorMasses(totalWeightG, propWeightG);
+    expect(recurate(path)).toBe(usable ? 0 : 1);
+    if (!usable) expect(readFileSync(path, 'utf8')).toBe(before);
+  } finally {
+    error.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it.each([
   [{ curves: [] }, /curves.*object/],
   [{ curves: null }, /curves.*object/],

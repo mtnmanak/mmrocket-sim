@@ -1343,14 +1343,81 @@ describe('buildNozzleDb, the whole composition', () => {
     await expect(build({ raw, storePages: [live] })).rejects.toThrow(/example\.invalid\/01670.*YYYY-MM-DD/);
   });
 
-  it.each(['assemblies', 'nozzleDrawings'])('refuses an impossible extracted revision date on %s', async set => {
+  it.each([null, '2003-02-29'])('ignores an invalid non-nozzle revision date %s on contributing documents', async isoDate => {
     const raw = RAW();
-    raw[set][0].revisions = [{ mentionsNozzle: false, date: '2/30/26', isoDate: '2026-02-30' }];
+    const invalid = { mentionsNozzle: false, letter: 'B', isoDate };
+    const dated = { mentionsNozzle: true, letter: 'A', isoDate: '2026-10-01' };
+    raw.assemblies[0].revisions = [dated, invalid];
+    raw.nozzleDrawings[0].revisions = [invalid];
+    expect((await build({ raw })).db.generated).toBe('2026-10-01');
+  });
+
+  it.each(['unmatched assembly', 'unused exitless sibling', 'unused nozzle drawing'])(
+    'ignores an invalid nozzle revision on an %s', async source => {
+      const raw = RAW();
+      const revisions = [{ mentionsNozzle: true, letter: 'B', isoDate: '2003-02-29' }];
+      switch (source) {
+        case 'unmatched assembly':
+          raw.assemblies.push(assembly('RMS-54-1706 High Power/J999T Assembly.pdf',
+            [{ part: '01999', desc: 'NOZZLE (54MM) (.615" DT DRILLED)' }], { revisions }));
+          break;
+        case 'unused exitless sibling':
+          raw.assemblies.push(assembly('RMS-54-1706 High Power/K1100T-S Assembly.pdf',
+            [{ part: '01999', desc: 'NOZZLE (54MM) (.615" DT DRILLED)' }], { revisions }));
+          break;
+        default:
+          raw.nozzleDrawings.push({ ...drawing('01999'), titleExitIn: '1.25', revisions });
+      }
+      expect((await build({ raw })).db.generated).toBe('2026-09-13');
+    },
+  );
+
+  it.each(['assemblies', 'nozzleDrawings'])('refuses an invalid nozzle revision on contributing %s', async set => {
+    const raw = RAW();
+    if (set === 'nozzleDrawings') raw[set][0] = { ...drawing('01670-3'), titleExitIn: '1.25' };
+    raw[set][0].revisions = [
+      { mentionsNozzle: true, letter: 'A', isoDate: '2026-10-01' },
+      { mentionsNozzle: true, letter: 'B', isoDate: null },
+    ];
     const { BuildRefused } = await builder();
     const result = build({ raw });
     await expect(result).rejects.toBeInstanceOf(BuildRefused);
-    await expect(result).rejects.toThrow('revision');
+    await expect(result).rejects.toThrow('revision B');
     await expect(result).rejects.toThrow(raw[set][0].file);
+  });
+
+  it('refuses a deduplicated contender with a revision that could change the published rationale', async () => {
+    const raw = RAW();
+    raw.assemblies[0].revisions = [{ mentionsNozzle: true, isoDate: '2026-12-10' }];
+    raw.assemblies[1].revisions = [{ mentionsNozzle: true, isoDate: '2026-10-01' }];
+    expect((await build({ raw })).db.motors.find(m => m.motorId === 'at-k1100').exitPickedBy).toBe('dated-revision');
+
+    const revisions = [
+      { mentionsNozzle: true, letter: 'A', isoDate: '2026-12-10' },
+      { mentionsNozzle: true, letter: 'B', isoDate: '2026-11-30' },
+    ];
+    raw.assemblies.push(assembly('RMS-54-1706 High Power/K1100T-S Assembly (Original Nozzle).pdf',
+      [{ part: '01650', desc: 'NOZZLE (54MM) (.615" DT DRILLED)' }], { revisions }));
+    const tied = (await build({ raw })).db.motors.find(m => m.motorId === 'at-k1100');
+    expect(tied).toMatchObject({ exitDiameterIn: 1.25, exitPickedBy: 'sheet-label' });
+    expect(tied.alternatives.map(row => row.assemblyDrawing)).toEqual([OLD_SHEET]);
+
+    revisions[1].isoDate = '2026-12-20';
+    const newer = (await build({ raw })).db.motors.find(m => m.motorId === 'at-k1100');
+    expect(newer).toMatchObject({ exitDiameterIn: 0.812, exitPickedBy: 'dated-revision' });
+
+    revisions[1].isoDate = null;
+    await expect(build({ raw })).rejects.toThrow(/K1100T-S Assembly \(Original Nozzle\)\.pdf revision B.*YYYY-MM-DD/);
+  });
+
+  it.each([null, '2026-02-29'])('refuses a deduplicated contender with no valid revision date (%s)', async isoDate => {
+    const raw = RAW();
+    raw.assemblies[0].revisions = [{ mentionsNozzle: true, isoDate: '2004-08-19' }];
+    const revisions = [{ mentionsNozzle: true, letter: 'D', isoDate }];
+    raw.assemblies.push(assembly('RMS-54-1706 High Power/K1100T-S Assembly.pdf',
+      [{ part: '01650', desc: 'NOZZLE (54MM) (.615" DT DRILLED)' }], { revisions }));
+
+    await expect(build({ raw })).rejects.toThrow(/K1100T-S Assembly\.pdf revision D.*YYYY-MM-DD/);
   });
 
   it('refuses a recorded measurement on a nonexistent calendar day', async () => {
@@ -1411,6 +1478,49 @@ describe('buildNozzleDb, the whole composition', () => {
     expect(db.generated).toBe('2026-12-20');
   });
 
+  it('counts the unmatched assembly that supplies a published throat variant', async () => {
+    const raw = RAW();
+    raw.specPages.push(specPage('01659', '1.250" diameter exit'));
+    raw.assemblies.push(assembly('RMS-54-1706 High Power/K1100T-S Assembly (Original Nozzle).pdf',
+      [{ part: '01659', desc: 'NOZZLE (54MM)' }]));
+    const revisions = [{ mentionsNozzle: true, letter: 'B', isoDate: '2026-12-28' }];
+    const source = assembly('RMS-54-1706 High Power/J999T Assembly.pdf',
+      [{ part: '01659', desc: 'NOZZLE (54MM) (.700" DT DRILLED)' }], { revisions });
+    raw.assemblies.push(source);
+
+    const { db } = await build({ raw });
+    const motor = db.motors.find(m => m.motorId === 'at-k1100');
+    expect(motor.nozzlePartNo).toBe('01670-3');
+    expect(motor.alternatives.map(row => row.nozzlePartNo)).toEqual(['01650']);
+    expect(motor.throatVariants).toEqual([0.615, 0.7]);
+    expect(db.generated).toBe('2026-12-28');
+
+    revisions[0].isoDate = null;
+    await expect(build({ raw })).rejects.toThrow(/J999T Assembly\.pdf revision B.*YYYY-MM-DD/);
+  });
+
+  it.each(['2026-12-28', null])('checks all assemblies agreeing on an inherited throat with revision date %s', async isoDate => {
+    const raw = RAW();
+    raw.specPages.push(specPage('01659', '1.250" diameter exit'));
+    const nozzle = [{ part: '01659', desc: 'NOZZLE (54MM) (.700" DT DRILLED)' }];
+    const older = assembly('RMS-54-1706 High Power/J998T Assembly.pdf', nozzle);
+    const later = assembly('RMS-54-1706 High Power/J999T Assembly.pdf', nozzle,
+      { revisions: [{ mentionsNozzle: true, letter: 'B', isoDate }] });
+    raw.assemblies.push(assembly('RMS-54-1706 High Power/K1100T-S Assembly (Original Nozzle).pdf',
+      [{ part: '01659', desc: 'NOZZLE (54MM)' }]));
+
+    for (const sources of [[older, later], [later, older]]) {
+      const result = build({ raw: { ...raw, assemblies: [...raw.assemblies, ...sources] } });
+      if (isoDate === null) {
+        await expect(result).rejects.toThrow(/J999T Assembly\.pdf revision B.*YYYY-MM-DD/);
+      } else {
+        const { db } = await result;
+        expect(db.motors.find(m => m.motorId === 'at-k1100').throatVariants).toEqual([0.615, 0.7]);
+        expect(db.generated).toBe(isoDate);
+      }
+    }
+  });
+
   it('allows an undated exit source when only the throat from its drawing is published', async () => {
     const raw = RAW();
     raw.specPages.push({ ...specPage('01659', '1.250" diameter exit'), readOn: undefined });
@@ -1436,6 +1546,48 @@ describe('buildNozzleDb, the whole composition', () => {
     expect(motor.exitDiameterIn).toBeUndefined();
     expect(motor.confidenceNote).toContain('exit of 1.75 in');
     expect(db.generated).toBe('2026-12-10');
+  });
+
+  it.each([false, true])('dates the cut-short note from the quoted exit with a base drawing dash rule of %s', async statesDashNumberRule => {
+    const raw = RAW();
+    raw.specPages[2].readOn = '2026-10-01';
+    raw.nozzleDrawings[1] = {
+      ...drawing('01880'), statesDashNumberRule,
+      revisions: [{ mentionsNozzle: true, isoDate: '2026-12-20' }],
+    };
+
+    const fullBell = (await build({ raw })).db;
+    expect(fullBell.motors.find(m => m.motorId === 'at-m1000').exitConfidence).toBe(statesDashNumberRule ? 'high' : 'medium');
+    expect(fullBell.generated).toBe(statesDashNumberRule ? '2026-12-20' : '2026-10-01');
+
+    raw.assemblies[2].lomRows[1].desc = 'NOZZLE (98MM) (1.219" DT DRILLED) CUT TO 1.395" LONG';
+    const { db } = await build({ raw });
+    const motor = db.motors.find(m => m.motorId === 'at-m1000');
+    expect(motor.exitSource).toBe('none');
+    expect(motor.exitDiameterIn).toBeUndefined();
+    expect(motor.confidenceNote).toContain('exit of 1.75 in');
+    expect(db.generated).toBe('2026-10-01');
+  });
+
+  it('dates a bored-through exit without the base drawing dash rule', async () => {
+    const raw = RAW();
+    raw.specPages[2].readOn = '2026-10-01';
+    raw.assemblies[2].lomRows[1].desc = 'NOZZLE (98MM) (1.800" DT SPADED)';
+    const baseDrawing = {
+      ...drawing('01880'), statesDashNumberRule: false,
+      revisions: [{ mentionsNozzle: true, isoDate: '2026-12-20' }],
+    };
+    raw.nozzleDrawings[1] = baseDrawing;
+    const withoutRule = (await build({ raw })).db;
+    const motor = withoutRule.motors.find(m => m.motorId === 'at-m1000');
+    expect(motor).toMatchObject({ exitSource: 'throat-bored-through', exitDiameterIn: 1.8, exitConfidence: 'medium' });
+    expect(motor.confidenceNote).toContain('1.75 in moulded exit');
+    expect(withoutRule.generated).toBe('2026-10-01');
+
+    baseDrawing.statesDashNumberRule = true;
+    const withRule = (await build({ raw })).db;
+    expect(withRule.motors.find(m => m.motorId === 'at-m1000')).toEqual(motor);
+    expect(withRule.generated).toBe('2026-10-01');
   });
 
   it('uses the surviving base exit date when a later mould exit is contradicted', async () => {

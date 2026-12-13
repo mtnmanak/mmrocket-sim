@@ -105,15 +105,19 @@ export class BuildRefused extends Error {
   }
 }
 
+function isSourceDate(date) {
+  return typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+    && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+}
+
 function requireSourceDate(source, date) {
-  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)
-    || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
+  if (!isSourceDate(date)) {
     throw new BuildRefused([`${source}: expected a real UTC calendar date (YYYY-MM-DD), got ${JSON.stringify(date) ?? 'no date'}.`]);
   }
   return date;
 }
 
-const documentDate = doc => ({ source: doc.file, date: doc.readOn });
+const documentDate = doc => doc.dateEvidence ?? { source: doc.file, date: doc.readOn };
 
 // ------------------------------------------------------- reading a spec page
 
@@ -211,7 +215,8 @@ const DASH_NUMBERS_WITH_OWN_EXIT = {
  * `docs` is the run's two indexes by part number, `specByPart` and
  * `drawingByPart`, which aerotechDrawingRows builds from the extractor output.
  */
-function resolvePart(partNo, descriptions, { specByPart, drawingByPart }) {
+function resolvePart(partNo, assemblies, { specByPart, drawingByPart }) {
+  const descriptions = assemblies.map(({ row }) => row.desc);
   const key = partNo.toUpperCase();
   const base = basePartNo(key);
   const exact = specByPart.get(key);
@@ -284,7 +289,14 @@ function resolvePart(partNo, descriptions, { specByPart, drawingByPart }) {
   // fit this part actually say, the base drawing's dash-number table, and only
   // then the base part's own throat (right for the base part itself, and a
   // stated nominal for anything else).
-  const stated = [...new Set(descriptions.map(throatFromDescription).filter((v) => v !== undefined))];
+  const statedThroats = new Map();
+  for (const { asm, row } of assemblies) {
+    const throat = throatFromDescription(row.desc);
+    if (throat === undefined) continue;
+    if (!statedThroats.has(throat)) statedThroats.set(throat, []);
+    statedThroats.get(throat).push(asm);
+  }
+  const stated = [...statedThroats.keys()];
   if (exact?.throatIn !== undefined) {
     out.throatDiameterIn = exact.throatIn; out.throatSource = 'spec-page';
   } else if (drawing?.titleThroatIn !== undefined) {
@@ -325,17 +337,21 @@ function resolvePart(partNo, descriptions, { specByPart, drawingByPart }) {
     'spec-page': exact ? [documentDate(exact)] : [],
     'drawing-title': drawing ? [documentDate(drawing)] : [],
     'drawing-dash-table': baseDrawing ? [documentDate(baseDrawing)] : [],
-    'base-spec-page': [baseSpec, baseDrawing].filter(Boolean).map(documentDate),
+    'base-spec-page': baseSpec ? [documentDate(baseSpec)] : [],
     medusa: [exact?.multi ? exact : baseSpec].filter(Boolean).map(documentDate),
   };
   const throatDates = {
     'spec-page': exitDates['spec-page'],
     'drawing-title': exitDates['drawing-title'],
+    'assembly-description': out.throatSource === 'assembly-description'
+      ? statedThroats.get(out.throatDiameterIn).map(asm => nozzleDocumentDates(asm).sourceDate) : [],
     'drawing-dash-table': exitDates['drawing-dash-table'],
     'base-spec-page': baseSpec ? [documentDate(baseSpec)] : [],
   };
   partSourceDates.set(out, {
     exit: exitDates[exitSource] ?? [],
+    exitConfidence: exitSource === 'base-spec-page' && baseDrawing?.statesDashNumberRule
+      ? [documentDate(baseDrawing)] : [],
     throat: throatDates[out.throatSource] ?? [],
   });
 
@@ -689,13 +705,12 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
 
   const drawingByPart = new Map();
   for (const d of raw.nozzleDrawings) {
-    const revision = nozzleRevisionDate(d);
     const { partNo, fromFilename } = drawingPart(d);
     if (!partNo) continue;
     // The 01800-3 title block states 1.750" EXIT / .734" THROAT.
     const rec = {
       file: d.file,
-      readOn: revision ?? RCS_DOWNLOAD_DATE,
+      dateEvidence: nozzleDocumentDates(d).sourceDate,
       partNo,
       partFromFilename: fromFilename,
       statesDashNumberRule: d.statesDashNumberRule,
@@ -714,8 +729,8 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
   }
   const docs = { specByPart, drawingByPart };
 
-  /** Every distinct nozzle part number, with the descriptions it was seen under. */
-  const partDescriptions = new Map();
+  /** Every distinct nozzle part number, with the assembly rows that name it. */
+  const assembliesByPart = new Map();
   const perDrawing = [];
   const unresolved = [];
 
@@ -763,14 +778,15 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
     // Stripped here rather than in the extractor, which stays deliberately dumb.
     row.desc = row.desc.replace(/^REV\.\s*'[A-Z]'\s*/i, '');
     const part = row.part.toUpperCase();
-    if (!partDescriptions.has(part)) partDescriptions.set(part, []);
-    partDescriptions.get(part).push(row.desc);
-    perDrawing.push({ asm, folder, row, part });
+    const entry = { asm, folder, row, part };
+    if (!assembliesByPart.has(part)) assembliesByPart.set(part, []);
+    assembliesByPart.get(part).push(entry);
+    perDrawing.push(entry);
   }
 
   const parts = new Map();
-  for (const [part, descs] of partDescriptions) {
-    parts.set(part, Object.assign(resolvePart(part, descs, docs), { usedByDrawings: descs.length }));
+  for (const [part, assemblies] of assembliesByPart) {
+    parts.set(part, Object.assign(resolvePart(part, assemblies, docs), { usedByDrawings: assemblies.length }));
   }
   // Nozzles AeroTech publish that no drawing in this set puts on a motor — the
   // Quest Q-JET inserts, the Enerjet spares, the 54 mm hybrid nozzle, the small
@@ -822,6 +838,7 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
     const partDates = partSourceDates.get(p);
     let throatDates = statedThroat === undefined ? partDates.throat : [];
     let exitDates = partDates.exit;
+    let exitConfidenceDates = partDates.exitConfidence;
     const noteDates = [];
     let exitIn = p.exitDiameterIn;
     let exitSource = p.exitSource;
@@ -931,6 +948,7 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
       const basePart = parts.get(p.basePartNo ?? '');
       const baseExit = basePart?.exitDiameterIn;
       exitDates = baseExit === undefined ? [] : partSourceDates.get(basePart).exit;
+      exitConfidenceDates = [];
       if (baseExit !== undefined) noteDates.push(...partDates.throat);
       contradicted.push(`${asm.designationFromFile} (${part}): sheet drills ${throatIn} in, part moulds `
         + `${p.throatDiameterIn} in — exit ${exitIn} in dropped${baseExit !== undefined ? `, base ${baseExit} in used` : ''}`);
@@ -999,6 +1017,7 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
       exitIn = throatEquivIn;
       exitSource = 'throat-bored-through';
       exitConfidence = 'medium';
+      exitConfidenceDates = [];
     }
 
     const rec = {
@@ -1083,7 +1102,11 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
       },
     };
     if (join?.ruledInference) noteDates.push({ source: `${asm.file} ruled inference`, date: join.ruledInference.date });
-    drawingSourceDates.set(rec, { throat: throatDates, exit: exitIn === undefined ? [] : exitDates, notes: noteDates });
+    drawingSourceDates.set(rec, {
+      throat: throatDates,
+      exit: exitIn === undefined ? [] : [...exitDates, ...exitConfidenceDates],
+      notes: noteDates,
+    });
     rows.push(rec);
     if (!found) unmatched.push({ file: asm.file, designation: asm.designationFromFile });
   }
@@ -1168,13 +1191,24 @@ const label = (file) => {
  * sheets carry one. Where no sheet in a group has one, the filename label and
  * then the majority decide exactly as before.
  */
-function nozzleRevisionDate(asm) {
-  let newest = null;
-  for (const revision of asm.revisions ?? []) {
-    const date = requireSourceDate(`${asm.file} revision ${revision.letter ?? ''}`.trimEnd(), revision.isoDate);
-    if (revision.mentionsNozzle && (newest === null || date > newest)) newest = date;
+function nozzleDocumentDates(doc) {
+  let revisionDate = '';
+  let invalidRevision;
+  for (const revision of doc.revisions ?? []) {
+    if (!revision.mentionsNozzle) continue;
+    const date = revision.isoDate;
+    if (isSourceDate(date)) {
+      if (date > revisionDate) revisionDate = date;
+    } else {
+      invalidRevision ??= { source: `${doc.file} revision ${revision.letter ?? ''}`.trimEnd(), date };
+    }
   }
-  return newest;
+  // Rank on valid revision dates. Carry malformed nozzle revisions through to
+  // the final date check, where only evidence behind published motor rows counts.
+  return {
+    revisionDate, invalidRevision,
+    sourceDate: invalidRevision ?? { source: doc.file, date: revisionDate || RCS_DOWNLOAD_DATE },
+  };
 }
 
 const documentKey = (family, file) => `${family ?? 'reloadable'}\u0000${file}`;
@@ -1185,9 +1219,11 @@ const documentKey = (family, file) => `${family ?? 'reloadable'}\u0000${file}`;
  * dated revision blocks.
  */
 export function oneRowPerMotor(rows, assemblies) {
-  const revisionByFile = new Map(assemblies.map((a) => [documentKey(a.docFamily, a.file), nozzleRevisionDate(a)]));
-  const revDate = (row) => revisionByFile.get(documentKey(row.docFamily, row.provenance.assemblyDrawing)) ?? '';
-  const sheetDate = row => ({ source: row.provenance.assemblyDrawing, date: revDate(row) || RCS_DOWNLOAD_DATE });
+  const datesByFile = new Map(assemblies.map(a => [documentKey(a.docFamily, a.file), nozzleDocumentDates(a)]));
+  const documentDates = row => datesByFile.get(documentKey(row.docFamily, row.provenance.assemblyDrawing));
+  const revDate = row => documentDates(row)?.revisionDate ?? '';
+  const sheetDate = row => documentDates(row)?.sourceDate
+    ?? { source: row.provenance.assemblyDrawing, date: RCS_DOWNLOAD_DATE };
   const rowDates = row => {
     const { throat = [], exit = [], notes = [] } = drawingSourceDates.get(row) ?? {};
     return [sheetDate(row), ...throat, ...exit, ...notes];
@@ -1252,6 +1288,13 @@ export function oneRowPerMotor(rows, assemblies) {
     const out = { ...pick, provenance: { ...prov, assemblyDrawings: drawings } };
     // Dates follow the selected figures, their alternatives and published notes.
     const dates = rowDates(pick);
+    // Every sibling with the same exit availability can win on its revision,
+    // including sheets that will be omitted from the deduplicated alternatives.
+    for (const row of group) {
+      if (row === pick || (row.exitDiameterM === undefined) !== (pick.exitDiameterM === undefined)) continue;
+      const invalidRevision = documentDates(row)?.invalidRevision;
+      if (invalidRevision) dates.push(invalidRevision);
+    }
     const publishedThroats = [pick.throatDiameterIn];
 
     // 0.002 in is below the +/- .005 the drawings themselves specify, so two

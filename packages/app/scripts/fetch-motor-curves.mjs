@@ -517,6 +517,16 @@ export async function addDigestsMain({ outPath = OUT, fetchImpl = thrustcurveFet
   return 0;
 }
 
+// Native Node cannot resolve motorMass.ts's TypeScript dependencies through their
+// .js specifiers. The recuration tests pin this mirror to usableMotorMasses.
+function usableMotorMasses(totalWeightG, propWeightG) {
+  if (!Number.isFinite(totalWeightG) || !Number.isFinite(propWeightG) || totalWeightG <= 0 || propWeightG <= 0) return false;
+  const totalKg = totalWeightG / 1000;
+  const propellantKg = propWeightG / 1000;
+  const toleranceKg = Math.max(1e-12, 8 * Number.EPSILON * Math.max(totalKg, propellantKg));
+  return totalKg <= 1e15 && (propWeightG <= totalWeightG || Math.abs(propellantKg - totalKg) <= toleranceKg);
+}
+
 function validateRecuration(bundle) {
   const plainObject = value => value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype;
   if (!plainObject(bundle) || bundle.complete !== true) throw new Error('expected a bundle with complete: true');
@@ -539,8 +549,9 @@ function validateRecuration(bundle) {
       const problem = sampleListProblem(file.samples.map(([time, thrust]) => ({ time, thrust })));
       if (problem !== null) throw new Error(`${where} has invalid samples: ${problem}`);
       const { masses, digests } = file;
-      if (masses !== undefined && !(plainObject(masses) && Object.values(masses).every(Number.isFinite))) {
-        throw new Error(`${where} has invalid masses (expected an object of finite numbers)`);
+      if (masses !== undefined && !(plainObject(masses) && Object.values(masses).every(Number.isFinite)
+        && usableMotorMasses(masses.totalWeightG, masses.propWeightG))) {
+        throw new Error(`${where} (${file.simfileId}) has invalid masses (expected a usable loaded and propellant mass pair in grams)`);
       }
       if (digests !== undefined && !(Array.isArray(digests) && digests.length > 0
         && digests.every(digest => typeof digest === 'string' && /^[0-9a-f]{32}$/.test(digest)))) {
