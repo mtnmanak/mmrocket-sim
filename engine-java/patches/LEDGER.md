@@ -1,5 +1,37 @@
 # Patch ledger
 
+## In-line pod base exposure (Tier 0 row 193(a), 2026-12-13)
+
+- **Why:** the topological next-component search can miss a pod's aft
+  continuation and charge a covered end face on the host or pod. With a
+  100 mm body and an 80 mm aft transition at Mach 0.3, the previous Classic
+  artifact charged the same transition 0.084288 in either form and charged
+  the host 0.131700 only when the transition was in an in-line pod.
+- **Change:** `BarrowmanCalculator` indexes fore/aft stations of serial stage
+  bodies and their in-line pod bodies. At the affected bases it uses the largest
+  active cover from a body beginning, spanning or ending at that station. The
+  station tolerance is 1 µm. A stage's aftmost centerline base owns its nozzle
+  credit when its line includes an in-line pod. A mount inside an in-line pod
+  resolves through that pod, and nozzle capacity uses the same base-cover helper.
+- **Scope, structurally:** one copy, with the COAXIAL radius method or FREE
+  with a zero radius offset under `MathUtil.equals`. Only pod members, their
+  direct hosts and bases at an active pod member's station interval use
+  geometric cover. Parallel stages and off-axis pod lines are outside the
+  centerline index. The empty index keeps the original next-component
+  calculation. Activity is read on each evaluation so separation can expose
+  the same cached geometry. The counter records geometric evaluations only.
+- **Who moves:** models including Classic can change base CD for in-line pod
+  bodies such as a boat tail or a fin can. The powered models can also move
+  where that stage's single nozzle credit lands. Covered wetted area, pressure
+  drag, body lift, pitch damping and the fin afterbody walk are outside this fix.
+- **Oracle and artifact:** the shipped TeaVM artifact emits 526 golden rows.
+  `inlinePodBaseScenarios()` appends 21 rows (seven shapes by three models), so
+  the expected JVM counts are 526 before and 547 after. Both JVM counts and
+  the byte-identical prefix check are pending. Gradle could not create its
+  wrapper lock directory in the delegate sandbox. The same blocker left the
+  old artifact in place, with zero `inlinePodBaseCovers` matches. Verify a
+  positive match and run the differential check after rebuilding.
+
 ## Supersonic shared base coefficient C1 — SHIPPED v0.235, on by default (fix/aero235)
 
 - **v0.235 (Eric, 2026-12-11: "ship all three", Tier 0 row 181's gate):** on by

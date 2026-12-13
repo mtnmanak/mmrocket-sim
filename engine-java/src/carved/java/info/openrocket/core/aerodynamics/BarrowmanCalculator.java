@@ -18,6 +18,7 @@ import info.openrocket.core.aerodynamics.barrowman.SymmetricComponentCalc;
 import info.openrocket.core.aerodynamics.barrowman.TubeFinSetCalc;
 import info.openrocket.core.aerodynamics.barrowman.RocketComponentCalc;
 import info.openrocket.core.rocketcomponent.position.AxialMethod;
+import info.openrocket.core.rocketcomponent.position.RadiusMethod;
 import info.openrocket.core.rocketcomponent.ComponentAssembly;
 import info.openrocket.core.rocketcomponent.ExternalComponent;
 import info.openrocket.core.rocketcomponent.ExternalComponent.Finish;
@@ -43,11 +44,13 @@ import info.openrocket.core.util.Reflection;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
 
 /**
  * An aerodynamic calculator that uses the extended Barrowman method to
@@ -64,6 +67,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	private static final String BARROWMAN_SUFFIX = "Calc";
 	
 	private Map<RocketComponent, RocketComponentCalc> calcMap = null;
+	private InlinePodBaseIndex inlinePodBaseIndex = null;
 
 	private double cacheDiameter = -1;
 	private double cacheLength = -1;
@@ -871,6 +875,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	 * sweep. Counting only; nothing reads it inside the kernel.
 	 */
 	public static int geometryCheckCalls = 0;
+	public static int inlinePodBaseCovers = 0;
 
 	@Override
 	public void checkGeometry(FlightConfiguration configuration, final RocketComponent treeRoot, WarningSet warnings) {
@@ -1476,14 +1481,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 
 			int instanceCount = entry.getValue().size();
 
-			// get forward radius of next component
-			final SymmetricComponent nextComponent = s.getNextSymmetricComponent();
-			double nextRadius;
-			if ((nextComponent != null) && configuration.isComponentActive(nextComponent)) {
-				nextRadius = nextComponent.getForeRadius();
-			} else {
-				nextRadius = 0.0;
-			}
+			double nextRadius = baseCoverRadius(s, aftRadius, configuration, inlinePodBaseIndex);
 
 			// if fore radius of next component is less than my aft radius, set my
 			// base CD
@@ -1532,12 +1530,12 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 					if (podCredits == null) podCredits = new HashMap<>();
 					if (!podCredits.containsKey(stage)) {
 						podCredits.put(stage, podsOnlyNozzleCredits(configuration, stage, imap,
-								conditions.getStageBurningShare(stage.getStageNumber())));
+								conditions.getStageBurningShare(stage.getStageNumber()), inlinePodBaseIndex));
 					}
 					Map<SymmetricComponent, Double> credits = podCredits.get(stage);
 					if (credits != null) {
 						area = Math.max(0.0, area - credits.getOrDefault(s, 0.0));
-					} else if (isStageAftBase(s, stage)) {
+					} else if (isStageAftBase(s, stage, inlinePodBaseIndex)) {
 						double nozzleArea = Math.PI * pow2(nozzleDia / 2.0);
 						double share = conditions.getStageBurningShare(stage.getStageNumber());
 						if (share != 1.0) nozzleArea *= share;
@@ -1564,6 +1562,138 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		return total;
 	}
 
+	// Same station tolerance as FinSetCalc's afterbody walk (metres).
+	private static final double BASE_STATION_TOL = 1e-6;
+
+	private static final class BaseStation {
+		final SymmetricComponent component;
+		final AxialStage stage;
+		final double xFore;
+		final double xAft;
+		final boolean inPod;
+		final boolean hostsPod;
+		final int order;
+
+		BaseStation(SymmetricComponent component, AxialStage stage, boolean inPod, boolean hostsPod, int order) {
+			this.component = component;
+			this.stage = stage;
+			this.xFore = component.getComponentLocations()[0].x;
+			this.xAft = xFore + component.getLength();
+			this.inPod = inPod;
+			this.hostsPod = hostsPod;
+			this.order = order;
+		}
+	}
+
+	private static final class InlinePodBaseIndex {
+		static final InlinePodBaseIndex EMPTY = new InlinePodBaseIndex();
+
+		final List<BaseStation> stations = new ArrayList<>();
+		final Map<SymmetricComponent, BaseStation> byComponent = new HashMap<>();
+		final Set<AxialStage> podStages = new HashSet<>();
+
+		void addLine(RocketComponent line, AxialStage stage, boolean inPod) {
+			for (RocketComponent child : line.getChildren()) {
+				if (!(child instanceof SymmetricComponent component)) continue;
+				boolean hostsPod = hostsInlinePod(component);
+				BaseStation station = new BaseStation(component, stage, inPod, hostsPod, stations.size());
+				stations.add(station);
+				byComponent.put(component, station);
+				if (inPod) podStages.add(stage);
+				if (hostsPod) {
+					for (RocketComponent attachment : component.getChildren()) {
+						if (isInlinePod(attachment)) addLine(attachment, stage, true);
+					}
+				}
+			}
+		}
+
+		boolean usesGeometricCover(BaseStation station, FlightConfiguration configuration) {
+			if (station == null) return false;
+			if (station.inPod || station.hostsPod) return true;
+			for (BaseStation pod : stations) {
+				if (pod.inPod && station.xAft >= pod.xFore - BASE_STATION_TOL
+						&& station.xAft <= pod.xAft + BASE_STATION_TOL
+						&& configuration.isComponentActive(pod.component)) return true;
+			}
+			return false;
+		}
+	}
+
+	private static boolean isInlinePod(RocketComponent component) {
+		if (!(component instanceof PodSet pod) || pod.getInstanceCount() != 1) return false;
+		// RELATIVE and SURFACE add the body's radius. Resolving it here can
+		// also recurse through the body's automatic radii.
+		RadiusMethod method = pod.getRadiusMethod();
+		return method == RadiusMethod.COAXIAL
+				|| (method == RadiusMethod.FREE && MathUtil.equals(pod.getRadiusOffset(), 0));
+	}
+
+	private static boolean hostsInlinePod(SymmetricComponent component) {
+		for (RocketComponent attachment : component.getChildren()) {
+			if (!isInlinePod(attachment)) continue;
+			for (RocketComponent child : attachment.getChildren()) {
+				if (child instanceof SymmetricComponent) return true;
+			}
+		}
+		return false;
+	}
+
+	private static InlinePodBaseIndex buildInlinePodBaseIndex(Rocket rocket) {
+		for (RocketComponent child : rocket.getChildren()) {
+			if (!(child instanceof AxialStage) || child instanceof ParallelStage) continue;
+			for (RocketComponent body : child.getChildren()) {
+				if (body instanceof SymmetricComponent component && hostsInlinePod(component)) {
+					InlinePodBaseIndex index = new InlinePodBaseIndex();
+					for (RocketComponent line : rocket.getChildren()) {
+						if (line instanceof AxialStage stage && !(stage instanceof ParallelStage)) {
+							index.addLine(stage, stage, false);
+						}
+					}
+					return index;
+				}
+			}
+		}
+		return InlinePodBaseIndex.EMPTY;
+	}
+
+	/** Base exposure for an in-line pod airframe, shared by drag and nozzle capacity. */
+	private static double baseCoverRadius(SymmetricComponent s, double aftRadius,
+			FlightConfiguration configuration, InlinePodBaseIndex index) {
+		BaseStation station = index == InlinePodBaseIndex.EMPTY ? null : index.byComponent.get(s);
+		if (!index.usesGeometricCover(station, configuration)) {
+			// get forward radius of next component
+			final SymmetricComponent nextComponent = s.getNextSymmetricComponent();
+			double nextRadius;
+			if ((nextComponent != null) && configuration.isComponentActive(nextComponent)) {
+				nextRadius = nextComponent.getForeRadius();
+			} else {
+				nextRadius = 0.0;
+			}
+			return nextRadius;
+		}
+
+		inlinePodBaseCovers++;
+		double cover = 0.0;
+		double before = station.xAft - BASE_STATION_TOL;
+		double after = station.xAft + BASE_STATION_TOL;
+		for (BaseStation other : index.stations) {
+			if (other == station || !configuration.isComponentActive(other.component)) continue;
+			if (Math.abs(other.xFore - station.xAft) <= BASE_STATION_TOL
+					&& (other.xAft > after || other.order > station.order)) {
+				cover = Math.max(cover, other.component.getForeRadius());
+			} else if (other.xFore < before && other.xAft > after) {
+				cover = Math.max(cover, other.component.getRadius(station.xAft - other.xFore));
+			} else if (other.xFore < before && Math.abs(other.xAft - station.xAft) <= BASE_STATION_TOL) {
+				double radius = other.component.getAftRadius();
+				if (radius > aftRadius || (radius == aftRadius && other.order < station.order)) {
+					cover = Math.max(cover, radius);
+				}
+			}
+		}
+		return cover;
+	}
+
 	/**
 	 * PATCH (2026-09-30): one exit budget per stage instance on pods-only loadouts.
 	 * Loaded mounts decide ownership. With none loaded in this stage, the static
@@ -1576,7 +1706,8 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	 * instance multiply gives min(Ae,S) per stage instance, not per pod.
 	 */
 	private static Map<SymmetricComponent, Double> podsOnlyNozzleCredits(
-			FlightConfiguration configuration, AxialStage stage, InstanceMap imap, double burningShare) {
+			FlightConfiguration configuration, AxialStage stage, InstanceMap imap, double burningShare,
+			InlinePodBaseIndex index) {
 		List<RocketComponent> mounts = new ArrayList<>();
 		List<RocketComponent> declaredMounts = new ArrayList<>();
 		for (RocketComponent c : imap.keySet()) {
@@ -1593,7 +1724,8 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		Map<SymmetricComponent, Double> bases = new LinkedHashMap<>();
 		for (RocketComponent mount : mounts) {
 			RocketComponent line = mount.getParent();
-			while (line != null && line != stage && !(line instanceof PodSet) && !(line instanceof AxialStage)) {
+			while (line != null && line != stage && (!(line instanceof PodSet) || isInlinePod(line))
+					&& !(line instanceof AxialStage)) {
 				line = line.getParent();
 			}
 			if (!(line instanceof PodSet)) return null;
@@ -1601,7 +1733,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 				RocketComponent child = line.getChild(i);
 				if (child instanceof SymmetricComponent) {
 					SymmetricComponent base = (SymmetricComponent) child;
-					if (imap.containsKey(base)) bases.put(base, exposedNozzleBaseArea(base, configuration));
+					if (imap.containsKey(base)) bases.put(base, exposedNozzleBaseArea(base, configuration, index));
 					break;
 				}
 			}
@@ -1628,11 +1760,11 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		return null;
 	}
 
-	/** Same active-next and zero-length rules as calculateBaseCD's exposed base. */
-	private static double exposedNozzleBaseArea(SymmetricComponent s, FlightConfiguration configuration) {
+	/** Same cover and zero-length rules as calculateBaseCD's exposed base. */
+	private static double exposedNozzleBaseArea(SymmetricComponent s, FlightConfiguration configuration,
+			InlinePodBaseIndex index) {
 		double aft = s.getLength() == 0 ? Math.max(s.getForeRadius(), s.getAftRadius()) : s.getAftRadius();
-		SymmetricComponent next = s.getNextSymmetricComponent();
-		double fore = next != null && configuration.isComponentActive(next) ? next.getForeRadius() : 0.0;
+		double fore = baseCoverRadius(s, aft, configuration, index);
 		return aft > fore ? Math.PI * (pow2(aft) - pow2(fore)) : 0.0;
 	}
 
@@ -1642,21 +1774,34 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	 * motors exhaust through, i.e. the one base that may take the power-on
 	 * nozzle-exit credit in {@link #calculateBaseCD}.
 	 * <p>
-	 * That is the LAST body component of the stage's own line - a direct child of
-	 * the stage. A pod's components are children of their PodSet, so they never
-	 * qualify, although their getStage() is the enclosing stage; an earlier
-	 * component of the stage's line never qualifies either, so a step-down part way
-	 * along the airframe keeps its whole base. The stage's children are its body
-	 * line in axial order (AxialStage and ParallelStage accept BodyComponents only)
-	 * - the same child order getNextSymmetricComponent reads to decide that a base
-	 * exists at all. If that last component is not a base (a sustainer whose next
-	 * component is an equally wide interstage), the stage gets no credit anywhere.
+	 * For a stage with in-line pods, this is the member of the centerline
+	 * with the aftmost station, using aft radius and traversal order for ties.
+	 * Otherwise it is the last symmetric child of the stage. If the selected
+	 * member has no exposed base, the stage gets no credit anywhere.
 	 * <p>
 	 * Called only once the model gate, the nozzle and the thrusting flag have all
 	 * passed, so the flags-off path and every design without a nozzle execute
 	 * nothing new.
 	 */
-	private static boolean isStageAftBase(SymmetricComponent s, AxialStage stage) {
+	private static boolean isStageAftBase(SymmetricComponent s, AxialStage stage, InlinePodBaseIndex index) {
+		if (index != InlinePodBaseIndex.EMPTY && index.podStages.contains(stage)) {
+			double aftmost = Double.NEGATIVE_INFINITY;
+			for (BaseStation station : index.stations) {
+				if (station.stage == stage) aftmost = Math.max(aftmost, station.xAft);
+			}
+			BaseStation base = null;
+			double largestRadius = Double.NEGATIVE_INFINITY;
+			double first = aftmost - BASE_STATION_TOL;
+			for (BaseStation station : index.stations) {
+				if (station.stage != stage || station.xAft < first) continue;
+				double radius = station.component.getAftRadius();
+				if (radius > largestRadius) {
+					base = station;
+					largestRadius = radius;
+				}
+			}
+			return base != null && base.component == s;
+		}
 		if (s.getParent() != stage) {
 			return false;
 		}
@@ -1955,6 +2100,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		super.voidAerodynamicCache();
 		
 		calcMap = null;
+		inlinePodBaseIndex = null;
 		bodyReferenceProbe = null;
 		fullBodyReference = Double.NaN;
 		normalizedBodyScales.clear();
@@ -1965,6 +2111,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	
 	private void buildCalcMap(FlightConfiguration configuration) {
 		calcMap = new HashMap<>();
+		inlinePodBaseIndex = buildInlinePodBaseIndex(configuration.getRocket());
 
 		// PERF PATCH (2026-10-11, patches/LEDGER.md): the fin sets under one
 		// parent are placed once for all of them, not once per fin set
