@@ -4916,7 +4916,10 @@ describe('only a full-fidelity save clears the unsaved-work guard', () => {
     // setTimeout only: the link's decode must still finish, the preview must not run.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     host = await mountApp();
-    for (let i = 0; i < 100 && !document.querySelector('[role="dialog"][aria-label="Open design from link"]'); i++) {
+    // Bounded by real time, not a turn count: only setTimeout is faked, and on a loaded CI shard the link's decode
+    // needed more than 100 setImmediate turns (v0.239 branch CI). Date.now is not faked here.
+    for (const t0 = Date.now(); Date.now() - t0 < 15_000
+      && !document.querySelector('[role="dialog"][aria-label="Open design from link"]');) {
       await act(async () => { await new Promise(r => setImmediate(r)); });
     }
     expect(document.querySelector('[role="dialog"][aria-label="Open design from link"]')).not.toBeNull();

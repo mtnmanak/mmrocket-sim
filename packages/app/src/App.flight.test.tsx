@@ -90,7 +90,10 @@ async function settle(ms = 0): Promise<void> {
   await act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 }
 
-async function waitFor(pred: () => boolean, what: string, timeoutMs = 8000): Promise<void> {
+// 20 s, not 8: these waits cover real-kernel flights, which take 1-2 s locally but ran past 8 s on a loaded CI
+// shard (v0.239: the pod-motor re-fly test timed out on its FIRST save in two of four CI runs, never locally).
+// A wait that is met early costs nothing; the per-test timeouts still bound a real hang.
+async function waitFor(pred: () => boolean, what: string, timeoutMs = 20_000): Promise<void> {
   const t0 = Date.now();
   while (!pred()) {
     if (Date.now() - t0 > timeoutMs) throw new Error(`timed out waiting for ${what}`);
@@ -343,7 +346,7 @@ describe('a design whose pod motor the kernel refused', () => {
       created.mockRestore();
       revoked.mockRestore();
     }
-  }, 30000);
+  }, 60_000); // three real-kernel flights: room for a slow CI shard (v0.239)
 });
 
 /**
