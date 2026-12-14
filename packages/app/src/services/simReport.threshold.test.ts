@@ -155,7 +155,7 @@ describe('193(b): supersonic margin advice', () => {
 
     expect(comments[transonic + 1]).toEqual(note);
     expect(note?.text).toContain(`the ${AERO_NAME[rogersKbf ? 'kbf' : 'eb']} model`);
-    expect(note?.text).toContain('placed the centre of pressure too far forward on four of the five rockets measured');
+    expect(note?.text).toContain('placed the centre of pressure too far forward on four of the five configurations measured');
     expect(note?.text).toContain('Kbf showed 0.4–2.4 calibers less margin than measured on those four');
     expect(note?.text).toContain('Classic 0.8–4.3 calibers less');
     // The fifth rocket (AEDC-TR-76-58 Modified Basic Finner) reverses Kbf's sign; Classic stays close.
@@ -285,7 +285,7 @@ describe('193(b): supersonic margin advice', () => {
     const result = fastResult(2.01, NaN);
     result.series.stability[3] = NaN;
     const { note } = barrowmanRun(result, 'classic', false);
-    expect(note).toMatchObject({ level: 'info', text: expect.stringContaining('four of the five rockets measured') });
+    expect(note).toMatchObject({ level: 'info', text: expect.stringContaining('four of the five configurations measured') });
     expect(note?.text).not.toMatch(/lowest|NaN/);
   });
 });

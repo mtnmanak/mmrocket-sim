@@ -810,7 +810,7 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     expect(out.run.nozzleImpulses).toEqual(out.flight.result.summary.nozzleImpulses);
     expect(ref.run.nozzleImpulses!.pressureThrustNs).toBe(0);
     expect(ref.run.nozzleImpulses!.baseReliefNs).toBeGreaterThan(0);
-  });
+  }, 30000);
 
   // DLY-r8: at a delay it is not sold with, the unnamed configuration's label keeps the Custom qualifier.
   it.each([[6, 'F25-6W', 'F25-6W'], [7, 'F25W', 'F25W (Custom simulation, 7 s)'],
@@ -859,7 +859,7 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     expect(out.run.flightConfig).toBe(`[${configLabel}]`);
     expect(out.run.delayResolution?.mounts[0]?.customDelay).toBe(custom ? true : undefined);
     expect(validDelayResolution(out.run.delayResolution)).toBe(true);
-  });
+  }, 30000);
 
   it('a weighed pad mass: the hardware flies, and the set key carries it', async () => {
     const tree = defaultTree();

@@ -1,5 +1,5 @@
 {
-  "version": "0.240",
-  "released": "2026-12-13",
-  "note": "Base drag behind in-line pods, RASAero fin cans as part of the airframe, stability notes on fast flights, OpenRocket 22.02 diameters, and one surface finish for a whole rocket or stage."
+  "version": "0.241",
+  "released": "2026-12-14",
+  "note": "What a barometric altimeter would read, the flown curve on every run, thrust timing for late-lit motors, smooth paint for new parts, RASAero’s own paint values, and a corrected Mach 2 stability note."
 }

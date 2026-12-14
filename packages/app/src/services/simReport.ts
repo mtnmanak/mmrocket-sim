@@ -1964,7 +1964,7 @@ export function barrowmanMach2Evidence(model: string): string {
   const fifth = model === AERO_NAME.kbf
     ? 'Kbf showed 0.2–0.5 caliber more margin than measured and the Supersonic model 0.4–0.8 more. '
     : 'Classic was within about 0.4 caliber of the measurement and the Supersonic model showed 0.4–0.8 caliber more margin than measured. ';
-  return `Above about Mach 2 the ${model} model placed the centre of pressure too far forward on four of the five rockets measured. `
+  return `Above about Mach 2 the ${model} model placed the centre of pressure too far forward on four of the five configurations measured. `
     + 'Between Mach 2 and 2.4, Kbf showed 0.4–2.4 calibers less margin than measured on those four and Classic 0.8–4.3 calibers less. '
     + `On the fifth, a long body with small swept fins, at Mach 2 to 2.5 ${fifth}`
     + 'Measured rockets also tend to lose stability margin as Mach rises in this range.';
