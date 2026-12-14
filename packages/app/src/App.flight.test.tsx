@@ -146,6 +146,16 @@ async function launch(host: HTMLElement): Promise<void> {
   });
 }
 
+/** CI-FLAKE-2 (14 Dec 2026): Launch is disabled while the configuration loads (App canLaunch); on a loaded CI shard
+ * a click can land before that, does nothing, and the save never comes. Click only once Launch is enabled, and say
+ * what the button showed if it never is. */
+async function launchWhenReady(host: HTMLElement): Promise<void> {
+  const find = () => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Launch');
+  await waitFor(() => !!find() && !find()!.disabled,
+    `Launch to be enabled (found: ${!!find()}, disabled: ${find()?.disabled}; notice: ${document.querySelector('.notice-bar')?.textContent ?? 'none'})`);
+  await launch(host);
+}
+
 /** The Saved simulations panel, opened. */
 async function openHistory(host: HTMLElement): Promise<HTMLElement> {
   const panel = [...host.querySelectorAll('h2')]
@@ -314,7 +324,7 @@ describe('a design whose pod motor the kernel refused', () => {
       // The build refused the pod's motor, and says so — else nothing below is tested.
       expect(document.querySelector('.notice-bar')?.textContent).toContain('ends at a negative mass');
 
-      await launch(host);
+      await launchWhenReady(host);
       await waitFor(() => runs() === 1, 'the flight to be saved');
       await settle(0);
       // 1. The flight-data download re-flies the flight on screen.
@@ -326,7 +336,7 @@ describe('a design whose pod motor the kernel refused', () => {
 
       // 2. A second flight, so the first is a stored run with no plots in memory:
       // its 📈 Charts is offered, and re-flies it.
-      await launch(host);
+      await launchWhenReady(host);
       await waitFor(() => runs() === 2, 'the second flight to be saved');
       await settle(0);
       await openHistory(host);
