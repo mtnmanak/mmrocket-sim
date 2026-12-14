@@ -1152,7 +1152,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // K1 adds three noticeNumber calls that print the kernel's nozzle impulses (pressure thrust in N·s
     // and percent, base relief in N·s). Scope exemption: display formatting, no comparison or threshold.
     // simReport.test covers the line and its gates (terms not evaluated, each switch off, both off).
-    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13 + 4 + 1 + 3, // round 3: boundary-aware wording and saved-verdict reconciliation
+    // Round-2 decision 8 (14 Dec): the Mach 2 evidence gains one model-specific sentence per variant (Kbf more margin
+    // than measured on the fifth rocket; Classic within 0.4 caliber), each with a measured comparison and no
+    // threshold. simReport.threshold covers both variants.
+    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13 + 4 + 1 + 3 + 2, // round 3: boundary-aware wording and saved-verdict reconciliation
     // W2E S7c-3: remove the receipt-only approximate-equality check. The floor
     // now uses the same strict comparison as the kernel path. laneJ5 verifies
     // the selected site's snapshot, kernel settings and both host receipts.

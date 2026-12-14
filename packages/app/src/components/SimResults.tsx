@@ -292,14 +292,14 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
           {' · '}{BAROMETRIC_ALTITUDE_LABEL} <strong>{altitude(run.barometricApogeeM)}</strong>
         </p>
       )}
-      {impulseBand !== undefined && <p className="comp-stats" role="status">
+      <div role="status">{impulseBand !== undefined && <p className="comp-stats">
         Impulse band{' '}
         {impulseBand === 'pending' ? 'calculating…' : impulseBand === null ? 'unavailable' : <>
           ({impulseBand.percentages.map(p => `±${p}%`).join(' / ')}) ·
           {' '}Lower thrust <strong>{altitude(impulseBand.lowerThrustApogeeM)}</strong> ·
           {' '}Higher thrust <strong>{altitude(impulseBand.higherThrustApogeeM)}</strong>
         </>}
-      </p>}
+      </p>}</div>
       {Array.isArray(run.flownCurves) && run.flownCurves.map((curve, i) => (
         <p className="comp-stats" key={i}>
           Flown curve for {noteText(curve.motor)} ({noteText(curve.mount)}){' '}
