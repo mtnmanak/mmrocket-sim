@@ -6,8 +6,10 @@
   zero pressure drag at every Mach, and the Supersonic model's transonic boat-tail
   plateau is too strong at Mach 1.05-1.2. Three handbooks put the base behind a
   boat tail on the cube of the diameter ratio where the kernel uses the square
-  (NSWC TR 81-156 eq. 18, C_AB = -C_PAB(M,1)(R_B/R_ref)^3, valid "at higher
-  supersonic Mach numbers"; R-100 p. 11; Hoerner eq. 35). Decision 12 (Eric,
+  (NSWC TR 81-156 eq. 18, C_AB = -C_PAB(M,1)(R_B/R_ref)^3; R-100 p. 11;
+  Hoerner eq. 35). NSWC's own caveat, whole (p. 14, PDF p. 27): eq. 18 "is
+  approximately valid at higher supersonic Mach numbers and invalid at other
+  Mach numbers except for very small boattail angles". Decision 12 (Eric,
   14 Dec 2026): build each candidate alone and score it; neither ships without
   his ruling; Classic is not changed.
 - **Change.** `boatTailCandidate` = OFF | A | B on `BarrowmanCalculator`.

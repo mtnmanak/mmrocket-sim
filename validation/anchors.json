@@ -4573,7 +4573,7 @@
     "refAreaScale": 1,
     "maxMach": 1.25,
     "aoaDeg": 0,
-    "_provenance": "NACA RM L51F29 (Katz and Stoney 1951); library copy research-library/aero/reports/NACA-RM-L51F29_Katz-Stoney_1951_base-pressure-parabolic-bodies.pdf, Fig. 7 (PDF p20), M = 1.2 panel, model 1 (afterbody 3.624 D). THE ROW 18 HOLDOUT: named in the report and the C18 brief before the candidates were built; not used to choose either candidate's form or blend. TWO BLIND READS (C18 lane by eye at 260 dpi, C_p,b = 0; agy gemini-4-neon-high on the same renders, C_p,b = 0); adopted mean C_p,b = 0. They agree within 0.002 on all five models. Base drag on A_max = -C_p,b x 0.1909. Tolerance = 0.1909 x hypot(stated C_p,b error +/-0.0083 at M 1.2, interpolated from +/-0.010 at 1.1 and +/-0.005 at 1.4; reading +/-0.003). The base orifice was near the nozzle rim (models 1, 2) or in the blast tube (3, 5), measured in coasting flight. INFORMATIONAL (holdout; the second reader is a model, not a person, and the read was not reconciled by a third).",
+    "_provenance": "NACA RM L51F29 (Katz and Stoney 1951); library copy research-library/aero/reports/NACA-RM-L51F29_Katz-Stoney_1951_base-pressure-parabolic-bodies.pdf, Fig. 7 (PDF p20), M = 1.2 panel, model 1 (afterbody 3.624 D). THE ROW 18 HOLDOUT: named in the report and the C18 brief before the candidates were built; not used to choose either candidate's form or blend. TWO BLIND READS (C18 lane by eye at 260 dpi, C_p,b = 0; agy gemini-4-neon-high on the same renders, C_p,b = 0); adopted mean C_p,b = 0. They agree within 0.002 on all five models. Base drag on A_max = -C_p,b x 0.1909. Tolerance = 0.1909 x hypot(stated C_p,b error +/-0.0127 at M 1.2, interpolated from +/-0.015 at 1.1 and +/-0.008 at 1.4; reading +/-0.003) = 0.00248 (the report's error table, p. 5, PDF p6, C_p,b column; corrected 2026-12-14 from +/-0.00169, which used the C_p,b' column, +/-0.010 and +/-0.005). The base orifice was near the nozzle rim (models 1, 2) or in the blast tube (3, 5), measured in coasting flight. INFORMATIONAL (holdout; the second reader is a model, not a person, and the read was not reconciled by a third).",
     "series": [
       {
         "id": "cd-base-fig7-m12",
@@ -4584,7 +4584,7 @@
           [
             1.2,
             0,
-            0.00169
+            0.00248
           ]
         ]
       }
@@ -4595,7 +4595,7 @@
     "refAreaScale": 1,
     "maxMach": 1.25,
     "aoaDeg": 0,
-    "_provenance": "NACA RM L51F29 (Katz and Stoney 1951); library copy research-library/aero/reports/NACA-RM-L51F29_Katz-Stoney_1951_base-pressure-parabolic-bodies.pdf, Fig. 7 (PDF p20), M = 1.2 panel, model 2 (afterbody 5.346 D). THE ROW 18 HOLDOUT: named in the report and the C18 brief before the candidates were built; not used to choose either candidate's form or blend. TWO BLIND READS (C18 lane by eye at 260 dpi, C_p,b = -0.019; agy gemini-4-neon-high on the same renders, C_p,b = -0.018); adopted mean C_p,b = -0.0185. They agree within 0.002 on all five models. Base drag on A_max = -C_p,b x 0.1909. Tolerance = 0.1909 x hypot(stated C_p,b error +/-0.0083 at M 1.2, interpolated from +/-0.010 at 1.1 and +/-0.005 at 1.4; reading +/-0.003). The base orifice was near the nozzle rim (models 1, 2) or in the blast tube (3, 5), measured in coasting flight. INFORMATIONAL (holdout; the second reader is a model, not a person, and the read was not reconciled by a third).",
+    "_provenance": "NACA RM L51F29 (Katz and Stoney 1951); library copy research-library/aero/reports/NACA-RM-L51F29_Katz-Stoney_1951_base-pressure-parabolic-bodies.pdf, Fig. 7 (PDF p20), M = 1.2 panel, model 2 (afterbody 5.346 D). THE ROW 18 HOLDOUT: named in the report and the C18 brief before the candidates were built; not used to choose either candidate's form or blend. TWO BLIND READS (C18 lane by eye at 260 dpi, C_p,b = -0.019; agy gemini-4-neon-high on the same renders, C_p,b = -0.018); adopted mean C_p,b = -0.0185. They agree within 0.002 on all five models. Base drag on A_max = -C_p,b x 0.1909. Tolerance = 0.1909 x hypot(stated C_p,b error +/-0.0127 at M 1.2, interpolated from +/-0.015 at 1.1 and +/-0.008 at 1.4; reading +/-0.003) = 0.00248 (the report's error table, p. 5, PDF p6, C_p,b column; corrected 2026-12-14 from +/-0.00169, which used the C_p,b' column, +/-0.010 and +/-0.005). The base orifice was near the nozzle rim (models 1, 2) or in the blast tube (3, 5), measured in coasting flight. INFORMATIONAL (holdout; the second reader is a model, not a person, and the read was not reconciled by a third).",
     "series": [
       {
         "id": "cd-base-fig7-m12",
@@ -4606,7 +4606,7 @@
           [
             1.2,
             0.00353,
-            0.00169
+            0.00248
           ]
         ]
       }
@@ -4617,7 +4617,7 @@
     "refAreaScale": 1,
     "maxMach": 1.25,
     "aoaDeg": 0,
-    "_provenance": "NACA RM L51F29 (Katz and Stoney 1951); library copy research-library/aero/reports/NACA-RM-L51F29_Katz-Stoney_1951_base-pressure-parabolic-bodies.pdf, Fig. 7 (PDF p20), M = 1.2 panel, model 3 (afterbody 7.112 D). THE ROW 18 HOLDOUT: named in the report and the C18 brief before the candidates were built; not used to choose either candidate's form or blend. TWO BLIND READS (C18 lane by eye at 260 dpi, C_p,b = -0.038; agy gemini-4-neon-high on the same renders, C_p,b = -0.038); adopted mean C_p,b = -0.038. They agree within 0.002 on all five models. Base drag on A_max = -C_p,b x 0.1909. Tolerance = 0.1909 x hypot(stated C_p,b error +/-0.0083 at M 1.2, interpolated from +/-0.010 at 1.1 and +/-0.005 at 1.4; reading +/-0.003). The base orifice was near the nozzle rim (models 1, 2) or in the blast tube (3, 5), measured in coasting flight. INFORMATIONAL (holdout; the second reader is a model, not a person, and the read was not reconciled by a third).",
+    "_provenance": "NACA RM L51F29 (Katz and Stoney 1951); library copy research-library/aero/reports/NACA-RM-L51F29_Katz-Stoney_1951_base-pressure-parabolic-bodies.pdf, Fig. 7 (PDF p20), M = 1.2 panel, model 3 (afterbody 7.112 D). THE ROW 18 HOLDOUT: named in the report and the C18 brief before the candidates were built; not used to choose either candidate's form or blend. TWO BLIND READS (C18 lane by eye at 260 dpi, C_p,b = -0.038; agy gemini-4-neon-high on the same renders, C_p,b = -0.038); adopted mean C_p,b = -0.038. They agree within 0.002 on all five models. Base drag on A_max = -C_p,b x 0.1909. Tolerance = 0.1909 x hypot(stated C_p,b error +/-0.0127 at M 1.2, interpolated from +/-0.015 at 1.1 and +/-0.008 at 1.4; reading +/-0.003) = 0.00248 (the report's error table, p. 5, PDF p6, C_p,b column; corrected 2026-12-14 from +/-0.00169, which used the C_p,b' column, +/-0.010 and +/-0.005). The base orifice was near the nozzle rim (models 1, 2) or in the blast tube (3, 5), measured in coasting flight. INFORMATIONAL (holdout; the second reader is a model, not a person, and the read was not reconciled by a third).",
     "series": [
       {
         "id": "cd-base-fig7-m12",
@@ -4628,7 +4628,7 @@
           [
             1.2,
             0.00725,
-            0.00169
+            0.00248
           ]
         ]
       }
@@ -4639,7 +4639,7 @@
     "refAreaScale": 1,
     "maxMach": 1.25,
     "aoaDeg": 0,
-    "_provenance": "NACA RM L51F29 (Katz and Stoney 1951); library copy research-library/aero/reports/NACA-RM-L51F29_Katz-Stoney_1951_base-pressure-parabolic-bodies.pdf, Fig. 7 (PDF p20), M = 1.2 panel, model 4 (afterbody 7.5 D). THE ROW 18 HOLDOUT: named in the report and the C18 brief before the candidates were built; not used to choose either candidate's form or blend. TWO BLIND READS (C18 lane by eye at 260 dpi, C_p,b = -0.059; agy gemini-4-neon-high on the same renders, C_p,b = -0.058); adopted mean C_p,b = -0.058499999999999996. They agree within 0.002 on all five models. Base drag on A_max = -C_p,b x 0.1909. Tolerance = 0.1909 x hypot(stated C_p,b error +/-0.0083 at M 1.2, interpolated from +/-0.010 at 1.1 and +/-0.005 at 1.4; reading +/-0.003). The base orifice was near the nozzle rim (models 1, 2) or in the blast tube (3, 5), measured in coasting flight. INFORMATIONAL (holdout; the second reader is a model, not a person, and the read was not reconciled by a third).",
+    "_provenance": "NACA RM L51F29 (Katz and Stoney 1951); library copy research-library/aero/reports/NACA-RM-L51F29_Katz-Stoney_1951_base-pressure-parabolic-bodies.pdf, Fig. 7 (PDF p20), M = 1.2 panel, model 4 (afterbody 7.5 D). THE ROW 18 HOLDOUT: named in the report and the C18 brief before the candidates were built; not used to choose either candidate's form or blend. TWO BLIND READS (C18 lane by eye at 260 dpi, C_p,b = -0.059; agy gemini-4-neon-high on the same renders, C_p,b = -0.058); adopted mean C_p,b = -0.058499999999999996. They agree within 0.002 on all five models. Base drag on A_max = -C_p,b x 0.1909. Tolerance = 0.1909 x hypot(stated C_p,b error +/-0.0127 at M 1.2, interpolated from +/-0.015 at 1.1 and +/-0.008 at 1.4; reading +/-0.003) = 0.00248 (the report's error table, p. 5, PDF p6, C_p,b column; corrected 2026-12-14 from +/-0.00169, which used the C_p,b' column, +/-0.010 and +/-0.005). The base orifice was near the nozzle rim (models 1, 2) or in the blast tube (3, 5), measured in coasting flight. INFORMATIONAL (holdout; the second reader is a model, not a person, and the read was not reconciled by a third).",
     "series": [
       {
         "id": "cd-base-fig7-m12",
@@ -4650,7 +4650,7 @@
           [
             1.2,
             0.01117,
-            0.00169
+            0.00248
           ]
         ]
       }
@@ -4661,7 +4661,7 @@
     "refAreaScale": 1,
     "maxMach": 1.25,
     "aoaDeg": 0,
-    "_provenance": "NACA RM L51F29 (Katz and Stoney 1951); library copy research-library/aero/reports/NACA-RM-L51F29_Katz-Stoney_1951_base-pressure-parabolic-bodies.pdf, Fig. 7 (PDF p20), M = 1.2 panel, model 5 (afterbody 9.8 D). THE ROW 18 HOLDOUT: named in the report and the C18 brief before the candidates were built; not used to choose either candidate's form or blend. TWO BLIND READS (C18 lane by eye at 260 dpi, C_p,b = -0.094; agy gemini-4-neon-high on the same renders, C_p,b = -0.096); adopted mean C_p,b = -0.095. They agree within 0.002 on all five models. Base drag on A_max = -C_p,b x 0.1909. Tolerance = 0.1909 x hypot(stated C_p,b error +/-0.0083 at M 1.2, interpolated from +/-0.010 at 1.1 and +/-0.005 at 1.4; reading +/-0.003). The base orifice was near the nozzle rim (models 1, 2) or in the blast tube (3, 5), measured in coasting flight. INFORMATIONAL (holdout; the second reader is a model, not a person, and the read was not reconciled by a third).",
+    "_provenance": "NACA RM L51F29 (Katz and Stoney 1951); library copy research-library/aero/reports/NACA-RM-L51F29_Katz-Stoney_1951_base-pressure-parabolic-bodies.pdf, Fig. 7 (PDF p20), M = 1.2 panel, model 5 (afterbody 9.8 D). THE ROW 18 HOLDOUT: named in the report and the C18 brief before the candidates were built; not used to choose either candidate's form or blend. TWO BLIND READS (C18 lane by eye at 260 dpi, C_p,b = -0.094; agy gemini-4-neon-high on the same renders, C_p,b = -0.096); adopted mean C_p,b = -0.095. They agree within 0.002 on all five models. Base drag on A_max = -C_p,b x 0.1909. Tolerance = 0.1909 x hypot(stated C_p,b error +/-0.0127 at M 1.2, interpolated from +/-0.015 at 1.1 and +/-0.008 at 1.4; reading +/-0.003) = 0.00248 (the report's error table, p. 5, PDF p6, C_p,b column; corrected 2026-12-14 from +/-0.00169, which used the C_p,b' column, +/-0.010 and +/-0.005). The base orifice was near the nozzle rim (models 1, 2) or in the blast tube (3, 5), measured in coasting flight. INFORMATIONAL (holdout; the second reader is a model, not a person, and the read was not reconciled by a third).",
     "series": [
       {
         "id": "cd-base-fig7-m12",
@@ -4672,7 +4672,7 @@
           [
             1.2,
             0.01813,
-            0.00169
+            0.00248
           ]
         ]
       }

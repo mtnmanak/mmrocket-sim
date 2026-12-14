@@ -296,6 +296,8 @@ ignores both. Every cell added for them is informational (`gate: false`), so the
   (jet on) is not entered: both candidates are power-off terms.
 - `l51f29-model<n>-holdout` (5): the row 18 holdout, RM L51F29 Fig. 7 base drag at Mach 1.2, two blind reads
   (the lane by eye; agy, a model) within 0.002 in C_p,b, adopted mean, not reconciled by a third reader.
+  Tolerance +/-0.00248 = 0.1909 x hypot(+/-0.0127, reading +/-0.003): the report's C_p,b error is +/-0.015 at
+  Mach 1.1 and +/-0.008 at 1.4 (p. 5). The first entry's +/-0.010 / +/-0.005 (+/-0.00169) was the C_p,b' column.
 
 New quantities: `cdBase` (exposed base drag at the exact Mach), `cdTailPressure` and `cdTail` (the last component's
 pressure drag, as the fixture's pressure minus the same fixture without it, without and with the base; exact Mach).
