@@ -1047,7 +1047,12 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W4H S2-b5 shares the generic CSV hint across panels and comparisons,
     // removing a duplicate "above". The diagnostic tests pin the derived-series
     // disclosures. Plot calculations and export columns are the same.
-    'components/FlightCharts.tsx': reviewedCensus.app['components/FlightCharts.tsx'] - 1,
+    // Round-2 decision 17 (14 Dec): a canted design's roll-rate charts carry "Rough estimate for canted
+    // fins" in the title and one sentence in the diagnostics explanation. Scope exemption: a copy gate on
+    // nonzero fin cant (hasRollForcing) and a chart-key membership test, no measurement threshold.
+    // flightChartModel.test and FlightCharts.diagnostics.test cover canted, uncanted and other charts.
+    'components/FlightCharts.tsx': reviewedCensus.app['components/FlightCharts.tsx'] - 1 + 1,
+    'flightChartModel.ts': reviewedCensus.app['flightChartModel.ts'] + 1,
     // W3A S2-1 asks again when the outgoing design has "changed". This is
     // an edit check, with no measurement threshold. App.save covers it.
     // W3-r9 moves the late edit's replacement wording to the shared dialog.

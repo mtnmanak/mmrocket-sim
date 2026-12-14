@@ -310,6 +310,28 @@ export function withRollPitchRatio(series: FlightSeries): FlightSeries {
 
 export const ROLL_PITCH_BAND = [0.85, 1.15] as const;
 
+/** Chart keys whose curve is the simulated roll rate, or built from it. */
+const ROLL_RATE_CHART_KEYS: readonly string[] = ['dΦ', 'rollPitchRatio'];
+
+/**
+ * Round-2 decision 17 (Eric, 14 Dec 2026): a canted design's roll-rate charts say the roll
+ * rate is a rough estimate, and keep saying so after the row-13 damping change. Measured on
+ * the Basic Finner (AEDC-TR-76-58, DREV-TM-9703): steady roll rate 0.50 of measured at Mach
+ * 0.22 in every model, and 2.0 to 2.35 times measured above Mach 1.8 in Supersonic.
+ */
+export const CANTED_ROLL_RATE_LIMIT = 'Rough estimate for canted fins';
+/** The same limit as a sentence, for the Stability diagnostics explanation. */
+export const CANTED_ROLL_RATE_NOTE = 'With canted fins the roll rate is a rough estimate: checked against '
+  + 'wind-tunnel and free-flight data, the simulated roll rate can be off by a factor of two or more.';
+
+/**
+ * The model limit a chart's title carries (D7 section 5, R27: the limit rides in the title),
+ * or null when the chart is not a roll-rate chart or the design has no canted fin.
+ */
+export function cantedRollRateLimit(keys: readonly string[], cantedFins: boolean): string | null {
+  return cantedFins && keys.some(key => ROLL_RATE_CHART_KEYS.includes(key)) ? CANTED_ROLL_RATE_LIMIT : null;
+}
+
 /** Integrate straight segments, never bridge a missing sample or extrapolate.
  * Exact unity samples (including a plateau's first sample) count once per run. */
 export function rollPitchResonance(series: FlightSeries, events: FlightEvent[]): {

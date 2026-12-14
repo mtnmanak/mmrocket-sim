@@ -4,6 +4,7 @@ import { noteField, noteText } from './services/noteField.js';
 import { motorLinkParams, type MotorLinkParams } from './services/motorLink.js';
 import { planMotorLink, motorLinkMayReplace, motorLinkLoadFailure, type LinkNote } from './services/motorLinkOpen.js';
 import { linkResultCurrent } from './services/motorLinkFlight.js';
+import { hasRollForcing } from './services/revisionInertia.js';
 import { useMotorLinkFlight } from './hooks/useMotorLinkFlight.js';
 import { catalogueCheckSettled } from './services/catalogueAutoCheck.js';
 import { loadMotorForMount } from './services/motorLoad.js';
@@ -6591,6 +6592,8 @@ export function App() {
                   atmosphere={barometricRunAtmosphere(lastRun)}
                   flightName={formatFlightChartLabel(lastRun)}
                   designName={tree.name}
+                  /* Decision 17: a canted design's roll-rate charts say the roll rate is a rough estimate. */
+                  cantedFins={hasRollForcing(tree)}
                   /* The two downloads re-fly the design AS IT STANDS, so they
                      refuse where the 📈 Charts button already does. The
                      aerodynamics model is excluded on purpose —

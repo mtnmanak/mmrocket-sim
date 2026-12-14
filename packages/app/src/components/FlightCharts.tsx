@@ -5,7 +5,7 @@ import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { boosterBranches, type FlightResult, type FlightSeries } from '@online-openrocket/engine';
 import { usePrefs } from '../prefs/PrefsContext.js';
-import { flightChartCatalogs, PRESETS, STABILITY_DIAGNOSTIC_KEYS, STABILITY_DIAGNOSTIC_PANELS, usableSeries, withStabilityDiagnostics, withStabilityPercent, withRollPitchRatio, rollPitchResonance, type ComparisonPreset, type SeriesDef } from '../flightChartModel.js';
+import { flightChartCatalogs, PRESETS, STABILITY_DIAGNOSTIC_KEYS, STABILITY_DIAGNOSTIC_PANELS, usableSeries, withStabilityDiagnostics, withStabilityPercent, withRollPitchRatio, rollPitchResonance, cantedRollRateLimit, CANTED_ROLL_RATE_NOTE, type ComparisonPreset, type SeriesDef } from '../flightChartModel.js';
 import { GlossaryHelp } from './GlossaryHelp.js';
 import { stabilityTerms } from '../tree/glossaryTerms.js';
 import { ComparisonChart } from './ComparisonChart.js';
@@ -77,8 +77,10 @@ export function GestureHints() {
   );
 }
 
-function Panel({ result, def, flightName, plots, expanded, onToggleExpand, onZoomChange, csvNote, emphasis, selectedEvents }: {
+function Panel({ result, def, flightName, plots, expanded, onToggleExpand, onZoomChange, csvNote, emphasis, selectedEvents, modelLimit }: {
   selectedEvents: readonly string[];
+  /** A model limitation carried in the chart's title (decision 17: canted roll-rate charts). */
+  modelLimit?: string | null;
   emphasis: keyof FlightSeries | null;
   result: FlightResult;
   def: SeriesDef;
@@ -220,6 +222,7 @@ function Panel({ result, def, flightName, plots, expanded, onToggleExpand, onZoo
             ? <> <UnitChip quantity={def.quantity} /></>
             : def.unit ? ` (${def.unit})` : ''}
           {' — '}{flightName}
+          {modelLimit && <span className="chart-model-limit"> — {modelLimit}</span>}
         </h3>
         <PlotImage container={ref} title={`${def.title}${def.unit ? ` (${def.unit})` : ''} over Time (s) — ${flightName}`}
           captions={eventCaptions(result.events, selectedEvents)}
@@ -237,8 +240,13 @@ function Panel({ result, def, flightName, plots, expanded, onToggleExpand, onZoo
   );
 }
 
-export function FlightCharts({ result, flightName, onFullSeries, designName, staleReason, flightRunning, headingRef, atmosphere }: {
+export function FlightCharts({ result, flightName, onFullSeries, designName, staleReason, flightRunning, headingRef, atmosphere, cantedFins = false }: {
   result: FlightResult;
+  /**
+   * The design has a fin set with nonzero cant (revisionInertia's hasRollForcing). Its roll-rate
+   * charts then carry the decision-17 rough-estimate label.
+   */
+  cantedFins?: boolean;
   atmosphere?: BarometricAtmosphere;
   headingRef?: React.Ref<HTMLHeadingElement>;
   /** Saved run label, shared with the launch report; never the edited design. */
@@ -547,7 +555,8 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
           couple: a small asymmetry such as a slightly misaligned fin can keep pushing the pitch swing in step with itself,
           and angle of attack can grow (roll–pitch resonance). This is a diagnostic with no pass/fail. The model includes
           configured fin cant and tiny random pitch and yaw moment disturbances, but does not model individual fins&apos;
-          build misalignment, so its charts may not show that growth. {resonanceWindow}: {resonance.sampled
+          build misalignment, so its charts may not show that growth. {cantedFins
+            ? <>{CANTED_ROLL_RATE_NOTE} </> : null}{resonanceWindow}: {resonance.sampled
             ? <>roll rate {resonance.crossings.length
               ? <>reached or crossed ωn {resonance.crossings.length} {resonance.crossings.length === 1 ? 'time' : 'times'} (at {resonance.crossings.slice(0, 5).map(t => `${t.toFixed(2)} s`).join(', ')}{resonance.crossings.length > 5 ? ` and ${resonance.crossings.length - 5} more` : ''})</>
               : 'neither reached nor crossed ωn'}{resonance.secondsInBand > 0
@@ -693,6 +702,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
             selectedEvents={selectedEvents}
             emphasis={emphasis}
             csvNote={chartCsvNote([String(d.key)])}
+            modelLimit={cantedRollRateLimit([String(d.key)], cantedFins)}
             expanded={expandedKeys.has(d.key)} onToggleExpand={() => toggleExpand(d.key)}
             onZoomChange={(z, pct) => { setZoomed(z); setZoomPct(pct); }} />
         ))}

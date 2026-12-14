@@ -403,3 +403,22 @@ it.each(['X', 'Y'])('names download absence for a ratio on custom %s in the char
   expect(canvas?.getAttribute('aria-label')).toContain('This display ratio is not in flight-data downloads');
   expect(canvas?.getAttribute('aria-label')).not.toContain('download above holds every timestep');
 });
+
+it('labels the roll-rate chart a rough estimate on a canted design only (decision 17)', () => {
+  const limitOf = (title: string) => [...host.querySelectorAll('.charts-grid > .chart-panel h3')]
+    .find(h => h.textContent?.startsWith(title))?.querySelector('.chart-model-limit')?.textContent ?? null;
+  const flight = result();
+  flight.events.push({ type: 'APOGEE', time: 2 });
+  act(() => root.render(<PrefsProvider><FlightCharts result={flight} flightName="Starter" cantedFins /></PrefsProvider>));
+  act(() => button('Stability diagnostics').click());
+  expect(limitOf('Roll rate ÷ pitch natural frequency')).toBe(' — Rough estimate for canted fins');
+  // Only the roll-rate chart carries it.
+  expect(limitOf('Pitch natural frequency')).toBeNull();
+  expect(limitOf('Stability margin (cal)')).toBeNull();
+  expect(note()!.textContent).toContain('With canted fins the roll rate is a rough estimate');
+  expect(note()!.textContent).toContain('off by a factor of two or more');
+
+  act(() => root.render(<PrefsProvider><FlightCharts result={flight} flightName="Starter" cantedFins={false} /></PrefsProvider>));
+  expect(limitOf('Roll rate ÷ pitch natural frequency')).toBeNull();
+  expect(note()!.textContent).not.toContain('rough estimate');
+});

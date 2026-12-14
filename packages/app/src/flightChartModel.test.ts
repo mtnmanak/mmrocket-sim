@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FlightSeries } from '@online-openrocket/engine';
-import { PRESETS, arbitraryCatalog, comparisonMembers, convertedValues, phaseData, phaseRuns, seriesCatalog, usableSeries, withStabilityPercent } from './flightChartModel.js';
+import { CANTED_ROLL_RATE_LIMIT, cantedRollRateLimit, PRESETS, arbitraryCatalog, comparisonMembers, convertedValues, phaseData, phaseRuns, seriesCatalog, usableSeries, withStabilityPercent } from './flightChartModel.js';
 import { stabilityPercent } from './services/simReport.js';
 import { METRIC_UNITS, IMPERIAL_UNITS } from './prefs/units.js';
 import { LIGHT_PALETTE } from './chartTheme.js';
@@ -177,4 +177,15 @@ it('keeps undefined CP and stability missing in individual and comparison charts
   const missing = { ...input, time: [1], cpLocation: [null], stability: [null], cgLocation: [0.8] } as unknown as FlightSeries;
   expect(usableSeries(missing, ['cpLocation'])).toBe(false);
   expect(usableSeries(missing, ['stability', 'cpLocation', 'cgLocation'])).toBe(false);
+});
+
+describe('decision 17: the canted roll-rate label', () => {
+  it('names the roll-rate charts only, and only on a canted design', () => {
+    expect(cantedRollRateLimit(['rollPitchRatio'], true)).toBe(CANTED_ROLL_RATE_LIMIT);
+    expect(cantedRollRateLimit(['dΦ'], true)).toBe(CANTED_ROLL_RATE_LIMIT);
+    expect(cantedRollRateLimit(['time', 'altitude', 'dΦ'], true)).toBe(CANTED_ROLL_RATE_LIMIT);
+    expect(cantedRollRateLimit(['rollPitchRatio'], false)).toBeNull();
+    expect(cantedRollRateLimit(['ωn', 'altitude', 'dθ'], true)).toBeNull();
+    expect(CANTED_ROLL_RATE_LIMIT).toBe('Rough estimate for canted fins');
+  });
 });
