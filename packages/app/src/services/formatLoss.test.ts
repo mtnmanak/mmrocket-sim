@@ -226,10 +226,26 @@ describe('lossy fix regressions', () => {
     expect(line('cdx1', d, 'reopens on ejection with 0 s delay because this stage has no exported engine')).toBe(true);
   });
   it('V4 compares implicit normal external finishes', () => {
-    const d = input(); d.tree.components[0]!.children!.unshift({ type: 'nosecone', finish: 'mirror' });
-    expect(line('cdx1', d, 'Surface finish')).toBe(true);
-    d.tree.components[0]!.children![0]!.finish = 'normal';
-    expect(line('cdx1', d, 'Surface finish')).toBe(false);
+    const d = input();
+    const parts = d.tree.components[0]!.children!;
+    const nose: ComponentNode = { type: 'nosecone', name: 'Nose', length: 0.08, aftRadius: 0.03, finish: 'mirror' };
+    const tube = parts[0]!;
+    tube.name = 'Airframe';
+    parts.unshift(nose);
+    const surfaceLoss = () => checkFormatLoss('cdx1', d).losses.find(text => text.startsWith('Surface finish'));
+    const mixed = surfaceLoss();
+    expect(mixed).toContain('Rough Camouflage Paint');
+    expect(mixed).toContain('Nose');
+    expect(mixed).toContain('Airframe');
+    tube.finish = 'normal';
+    expect(surfaceLoss()).toBe(mixed);
+
+    nose.finish = 'normal';
+    // Uniform Regular paint: no wetted-area vote to explain, but both parts still reopen at 30.48 um.
+    expect(surfaceLoss()).toBe(mixed!.replace(' (selected by exterior wetted area)', ''));
+    nose.surfaceRoughness = 30.48e-6;
+    tube.surfaceRoughness = 30.48e-6;
+    expect(surfaceLoss()).toBeUndefined();
   });
   // The writers now write what a blank part flies (review of v0.174, B1;
   // rocksimFile.test.ts and rasaeroFile.test.ts round-trip every part type),
@@ -286,6 +302,17 @@ const input = (node?: ComponentNode): FormatLossInput => ({
     { type: 'bodytube', id: 'b', length: 0.5, outerRadius: 0.03, children: node ? [node] : [] },
   ] }] }, launch: { ...DEFAULT_CONDITIONS }, motors: {}, configs: [], activeConfigId: null,
   measured: { massKg: null, cgM: null }, flightData: {},
+});
+
+it('reports a single RockSim loss for a custom surface with an unsupported fallback preset', () => {
+  const data = input();
+  const body = data.tree.components[0]!.children![0]!;
+  body.name = 'Custom airframe';
+  body.finish = 'optimum';
+  body.surfaceRoughness = 6.35e-6;
+  const { losses } = checkFormatLoss('rkt', data);
+  const finishLosses = losses.filter(line => /surface finish/i.test(line) && line.includes('Custom airframe'));
+  expect(finishLosses).toEqual([expect.stringMatching(/nearest RockSim surface finish preset in place of custom roughness/)]);
 });
 
 it.each(['', '  '])('S7b-g4 r2 names cleared components in loss previews (%j)', name => {
@@ -401,12 +428,19 @@ const cases: [LossyFormat, string, ComponentNode, ComponentNode][] = [
   ['cdx1', 'Nose and transition shoulders', { type: 'nosecone', shoulderLength: 0.01 }, { type: 'nosecone' }],
   ['cdx1', 'Motor mounts', { type: 'bodytube', motorMount: true }, { type: 'bodytube' }],
   ['cdx1', 'Individual mass', { type: 'bodytube', overrideMass: 0 }, { type: 'bodytube' }],
-  ['cdx1', 'Surface finish', { type: 'trapezoidfinset', finish: 'polished' }, { type: 'trapezoidfinset' }],
   ['rkt', 'Stage mass includes-motor', { type: 'parallelstage', overrideIncludesMotor: 'M1297' }, { type: 'parallelstage' }],
   ['cdx1', 'Nose shape parameter', { type: 'nosecone', shape: 'ogive', shapeParameter: 0.5 }, { type: 'nosecone' }],
   ['cdx1', 'Freeform fins', { type: 'freeformfinset', points: [[0, 0], [0.02, 0.03], [0.04, 0.03], [0.05, 0]] }, { type: 'trapezoidfinset' }],
 ];
 describe('design-specific format losses', () => {
+  it('cdx1 reports a surface finish loss when the fin differs from the exactly carried global finish', () => {
+    const fin: ComponentNode = { type: 'trapezoidfinset', finish: 'polished' };
+    const d = input(fin);
+    d.tree.components[0]!.children![0]!.finish = 'mirror';
+    expect(line('cdx1', d, 'Surface finish')).toBe(true);
+    fin.finish = 'mirror';
+    expect(line('cdx1', d, 'Surface finish')).toBe(false);
+  });
   it.each([
     ['parachute', 'lineDensity'], ['parachute', 'surfaceDensity'],
     ['streamer', 'surfaceDensity'], ['shockcord', 'lineDensity'],

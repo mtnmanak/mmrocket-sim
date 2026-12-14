@@ -87,6 +87,18 @@ describe('PropertyPanel — a blank that flies one known value', () => {
     expect(patches.at(-1)!['cant']).toBeCloseTo(-0.5 * Math.PI / 180, 9);
   });
 
+  it.each([['smooth', 20], [undefined, 60]] as const)(
+    'steps a blank custom roughness from %s at %s µm', (finish, micrometres) => {
+      show({ ...makeNode('bodytube'), finish });
+      const roughness = inputStarting('Custom roughness');
+      expect(roughness.value).toBe('');
+      spin(roughness, 0);
+      expect(patches.at(-1)?.['surfaceRoughness']).toBeCloseTo((micrometres + 1) * 1e-6, 12);
+      spin(roughness, 1);
+      expect(patches.at(-1)?.['surfaceRoughness']).toBeCloseTo((micrometres - 1) * 1e-6, 12);
+    },
+  );
+
   it("a new parachute's blank line count shows the 6 lines the kernel flies, and steps from them", () => {
     // ComponentFactory: p.setLineCount((int) dbl(node, "lineCount", 6)). Before
     // the audit ▴ seeded from 0 and committed ONE line; after it, nothing.

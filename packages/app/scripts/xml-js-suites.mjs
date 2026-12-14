@@ -160,6 +160,8 @@ export const XML_JS_SUITES = [
   'src/services/rasaeroFile.auditN6.test.ts',
   // M3: stage figures, finishes, lugs and excluded-booster cautions use both parsers.
   'src/services/rasaeroFile.M3.test.ts',
+  // U2: exercise the ORK finish attribute and native RASAero paint values with both parsers.
+  'src/services/surfaceRoughness.test.ts',
   'src/services/rasaeroFile.audit.test.ts',
   'src/services/rasaeroStatedFigures.test.ts',
   'src/services/recoveryMass.test.ts',

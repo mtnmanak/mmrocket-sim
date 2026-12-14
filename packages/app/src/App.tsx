@@ -4537,7 +4537,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tree.components deliberately: a rename must not re-run this
     [tree.components, selectedId]);
   const applySurfaceFinish = (rootId: string | null, finish: string) => {
-    commitTreeStep(updateSubtreeNodes(treeRef.current, rootId, { finish }));
+    commitTreeStep(updateSubtreeNodes(treeRef.current, rootId, { finish, surfaceRoughness: undefined }));
   };
   // Per-component static info (mass covers ALL fins of a set, per OpenRocket).
   const selectedInfo = useMemo(() => {
@@ -5757,7 +5757,7 @@ export function App() {
                 if (findNode(treeRef.current, copy.id!)) setSelectedId(copy.id!);
               }}
               onAdd={(parentId, type: ComponentType) => {
-                // services/addComponent.ts: inherited diameter/material/finish,
+                // services/addComponent.ts: inherited diameter and material,
                 // interleaved fin sets, and a new rail button as an auto-placed
                 // pair — ONE tree write, so one Ctrl+Z removes the new part.
                 // A rail button's pair is placed on the design it lands in,
@@ -6014,7 +6014,11 @@ export function App() {
               rocketInfo={built?.info ?? null}
               completeLoadout={completeLoadout}
               onPatch={(patch) => setTree(updateNode(tree, selectedNode.id!, patch))}
-              onPatchAll={(patch) => setTree(updateAllNodes(tree, patch))}
+              onPatchAll={(patch) => {
+                const notes: string[] = [];
+                setTree(updateAllNodes(tree, patch, notes));
+                if (notes.length) setFileNote(notes.join('\n'), 'warn', true, 'caution');
+              }}
               onApplyFinish={(finish) => applySurfaceFinish(selectedNode.id!, finish)}
               onAutoAlignFins={(parentId) => {
                 const res = autoAlignFinSets(tree, prefs.units, parentId);

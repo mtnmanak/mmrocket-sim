@@ -102,6 +102,113 @@ describe('OrkRocket (real OpenRocket kernel via TeaVM)', () => {
     expect(result.summary.maxAltitude).toBeCloseTo(330.750387647950, 5);
   });
 
+  it.each(['classic', 'kbf', 'hybrid', 'supersonic'] as const)('flies typed roughness in %s', model => {
+    const measure = (surfaceRoughness?: number) => {
+      const rocket = OrkRocket.buildTree({
+        components: [
+          { type: 'nosecone', length: 0.07, aftRadius: 0.012, thickness: 0.002, shape: 'ogive' },
+          {
+            type: 'bodytube', length: 0.3, outerRadius: 0.012, thickness: 0.0003, density: 950,
+            finish: 'normal', surfaceRoughness,
+            children: [
+              { type: 'freeformfinset', finCount: 3, points: [[0, 0], [0.02, 0.03], [0.05, 0.03], [0.05, 0]],
+                thickness: 0.003, crossSection: 'rounded', position: { method: 'bottom', offset: 0 } },
+              { type: 'innertube', id: 'mount', length: 0.07, outerRadius: 0.0095, thickness: 0.0005, motorMount: true },
+            ],
+          },
+        ],
+      });
+      try {
+        rocket.setRogersModifiedBarrowman(model === 'kbf');
+        rocket.setHybridAero(model === 'hybrid');
+        rocket.setSupersonicAero(model === 'supersonic');
+        rocket.setMotorById('mount', C6_MOTOR);
+        const drag = rocket.dragSweep({ machMin: 0.8, machMax: 0.8, machStep: 1 }).powerOff.friction[0]!;
+        const flight = rocket.simulate({ randomSeed: 7 });
+        expect(flight.events.some(event => event.type === 'APOGEE')).toBe(true);
+        return { drag, apogee: flight.summary.maxAltitude };
+      } finally {
+        rocket.release();
+      }
+    };
+    const smooth = measure(0);
+    const normal = measure();
+    const same = measure(60e-6);
+    const rough = measure(400e-6);
+    expect(smooth.drag).toBeLessThan(normal.drag);
+    expect(normal.drag).toBeCloseTo(same.drag, 12);
+    expect(rough.drag).toBeGreaterThan(normal.drag);
+    expect(rough.apogee).toBeLessThan(normal.apogee);
+    expect(normal.apogee).toBeCloseTo(same.apogee, 8);
+  });
+
+  it.each([0, 400e-6])('keeps the following fin set on its preset after a tube with %s m custom roughness', roughness => {
+    const finDrag = (tubeRoughness?: number, finRoughness?: number) => {
+      const rocket = OrkRocket.buildTree({ components: [{
+        type: 'bodytube', length: 0.5, outerRadius: 0.025, thickness: 0.001,
+        finish: 'normal', surfaceRoughness: tubeRoughness,
+        children: [{ type: 'freeformfinset', name: 'Trailing fins', finCount: 3, finish: 'normal',
+          surfaceRoughness: finRoughness, crossSection: 'rounded', thickness: 0.003,
+          points: [[0, 0], [0.02, 0.03], [0.08, 0.03], [0.08, 0]] }],
+      }] });
+      try {
+        return rocket.dragSweep({ machMin: 0.9, machMax: 0.9, machStep: 1 })
+          .components.find(part => part.name === 'Trailing fins')!.cd[0]!;
+      } finally {
+        rocket.release();
+      }
+    };
+    const preset = finDrag();
+    expect(finDrag(roughness)).toBeCloseTo(preset, 12);
+    expect(Math.abs(finDrag(roughness, roughness) - preset)).toBeGreaterThan(1e-6);
+  });
+
+  it.each([
+    ['launchlug', 18_000e-6],
+    ['launchlug', 251e-6],
+    ['tubefinset', 251e-6],
+    ['bodytube', 1e305],
+  ] as const)('rejects %s roughness %s m at the bridge and flies the named preset instead', (type, roughness) => {
+    const measure = (value?: number) => {
+      const part: ComponentNode = { type, name: 'Roughness test part', length: 0.05, outerRadius: 0.003,
+        thickness: 0.0005, finish: 'smooth', ...(value === undefined ? {} : { surfaceRoughness: value }) };
+      const rocket = OrkRocket.buildTree({ components: [{
+        type: 'bodytube', length: 0.5, outerRadius: 0.025, thickness: 0.001,
+        children: type === 'bodytube' ? [] : [part],
+        ...(type === 'bodytube' ? { name: part.name, finish: part.finish, surfaceRoughness: value } : {}),
+      }] });
+      try {
+        return {
+          drag: rocket.dragSweep({ machMin: 0.3, machMax: 0.3, machStep: 1 }).powerOff,
+          warnings: rocket.staticInfo().warningTexts,
+        };
+      } finally {
+        rocket.release();
+      }
+    };
+    const preset = measure();
+    const rejected = measure(roughness);
+    expect(rejected.drag).toEqual(preset.drag);
+    expect(rejected.warnings).toContainEqual(expect.stringMatching(/Roughness test part.*invalid custom surface roughness .* m.*preset/));
+    expect(preset.warnings.join(' ')).not.toContain('invalid custom surface roughness');
+  });
+
+  it('uses custom roughness for flow through a launch lug', () => {
+    const pressure = (surfaceRoughness: number) => {
+      const rocket = OrkRocket.buildTree({ components: [{
+        type: 'bodytube', length: 0.3, outerRadius: 0.012, thickness: 0.0005,
+        children: [{ type: 'launchlug', length: 0.05, outerRadius: 0.003,
+          thickness: 0.0005, surfaceRoughness }],
+      }] });
+      try {
+        return rocket.dragSweep({ machMin: 0.3, machMax: 0.3, machStep: 1 }).powerOff.pressure[0]!;
+      } finally {
+        rocket.release();
+      }
+    };
+    expect(pressure(100e-6)).toBeGreaterThan(pressure(0));
+  });
+
   it('flies a minimum-diameter rocket: the body tube IS the motor mount', () => {
     // No inner tube — the motor loads directly in the airframe (kernel
     // BodyTube implements MotorMount). Mirrors the mindia golden scenario.

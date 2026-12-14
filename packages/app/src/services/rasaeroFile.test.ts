@@ -2982,7 +2982,10 @@ describe('RASAero surface finish is desktop’s map (audit rows 3/41)', () => {
     ] as const;
     for (const [finish, surface] of desktopExport) {
       const tree = importCdx1(withSurface('Smooth Paint')).tree;
-      for (const part of flatten(tree.components)) part.finish = finish;
+      for (const part of flatten(tree.components)) {
+        part.finish = finish;
+        delete part.surfaceRoughness;
+      }
       expect(exportCdx1({ name: 'Finish', tree }), finish).toContain(`<Surface>${surface}</Surface>`);
     }
     const optimumM = 5e-6;

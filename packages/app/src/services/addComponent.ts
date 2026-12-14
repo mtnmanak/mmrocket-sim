@@ -28,7 +28,7 @@ export type MeasureDesign = (tree: RocketTree) => DesignMeasure | null;
  * Ctrl+Z removes it whole. Moved out of App.tsx's `onAdd` so the rules can be
  * tested without the app:
  *
- *  - a new part inherits diameter, material and finish from the part it follows
+ *  - a new part inherits diameter and material from the part it follows
  *    (the previous sibling, else the parent) — `inheritDefaults`;
  *  - a second fin-type set on a tube defaults BETWEEN the existing set's fins
  *    (2026-08-05d — tube fins + straight fins interleave);

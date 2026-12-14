@@ -92,6 +92,24 @@ public abstract class ExternalComponent extends RocketComponent {
 	protected Material material = null;
 
 	protected Finish finish = Finish.NORMAL;
+	private double customSurfaceRoughness = Double.NaN;
+
+	/** Aerodynamic roughness in metres, or the preset when there is no override. */
+	public double getSurfaceRoughness() {
+		return hasCustomSurfaceRoughness() ? customSurfaceRoughness : finish.getRoughnessSize();
+	}
+
+	public boolean hasCustomSurfaceRoughness() {
+		return !Double.isNaN(customSurfaceRoughness);
+	}
+
+	public void setCustomSurfaceRoughness(double roughness) {
+		if (!Double.isFinite(roughness) || roughness < 0 || customSurfaceRoughness == roughness) {
+			return;
+		}
+		customSurfaceRoughness = roughness;
+		fireComponentChangeEvent(ComponentChangeEvent.AERODYNAMIC_CHANGE);
+	}
 
 	/**
 	 * Constructor that sets the relative position of the component.
@@ -221,6 +239,7 @@ public abstract class ExternalComponent extends RocketComponent {
 	protected List<RocketComponent> copyFrom(RocketComponent c) {
 		ExternalComponent src = (ExternalComponent) c;
 		this.finish = src.finish;
+		this.customSurfaceRoughness = src.customSurfaceRoughness;
 		this.material = src.material;
 		return super.copyFrom(c);
 	}

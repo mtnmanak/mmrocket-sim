@@ -236,6 +236,7 @@ public final class OrkEngine {
         }
 
         Map<String, RocketComponent> ids = new HashMap<>();
+        WarningSet buildWarnings = new WarningSet();
         AxialStage firstStage = null;
         if (staged) {
             for (Object o : topLevel) {
@@ -264,7 +265,7 @@ public final class OrkEngine {
                 // stage". The factory applies these for components it
                 // builds; the stage is built here, so it needs the call too.
                 ComponentFactory.applyOverrides(stage, stageNode);
-                ComponentFactory.attachChildren(stage, stageNode, ids);
+                buildWarnings.addAll(ComponentFactory.attachChildren(stage, stageNode, ids));
             }
             if (firstStage == null) {
                 throw new IllegalArgumentException("Staged rocket has no stages");
@@ -280,11 +281,12 @@ public final class OrkEngine {
 
         RocketCtx ctx = new RocketCtx(rocket, firstStage, fcid);
         ctx.ids.putAll(ids);
+        ctx.buildWarnings.addAll(buildWarnings);
         if (!staged) {
             // The root node's "components" behave like children of the stage.
             Map<String, Object> stageNode = new java.util.LinkedHashMap<>();
             stageNode.put("children", tree.get("components"));
-            ComponentFactory.attachChildren(firstStage, stageNode, ctx.ids);
+            ctx.buildWarnings.addAll(ComponentFactory.attachChildren(firstStage, stageNode, ctx.ids));
         }
 
         rocket.enableEvents();
@@ -690,7 +692,7 @@ public final class OrkEngine {
         FlightConditions conditions = new FlightConditions(ctx.rocket.getSelectedConfiguration());
         conditions.setMach(0.3);
         conditions.setAOA(0);
-        WarningSet warnings = new WarningSet();
+        WarningSet warnings = ctx.buildWarnings.clone();
         Coordinate cp = calc.getCP(ctx.rocket.getSelectedConfiguration(), conditions, warnings);
 
         double refDiameter = conditions.getRefLength(); // refLength IS the reference diameter
@@ -1311,6 +1313,7 @@ public final class OrkEngine {
         final AxialStage stage;
         final FlightConfigurationId fcid;
         final Map<String, RocketComponent> ids = new HashMap<>();
+        final WarningSet buildWarnings = new WarningSet();
         /** Opt-in Rogers Modified Barrowman body-fin interference (feature #3). */
         boolean rogersKbf = false;
         /** Opt-in supersonic aerodynamics (feature #1 Phase 1). */
@@ -1367,10 +1370,16 @@ public final class OrkEngine {
         num(sb, "launchRodVelocity", data.getLaunchRodVelocity()).append(',');
         num(sb, "deploymentVelocity", data.getDeploymentVelocity()).append(',');
         num(sb, "optimumDelay", data.getOptimumDelay());
+        WarningSet warnings = data.getWarningSet();
+        if (!ctx.buildWarnings.isEmpty()) {
+            warnings = new WarningSet();
+            warnings.addAll(data.getWarningSet());
+            warnings.addAll(ctx.buildWarnings);
+        }
         sb.append("},\"warnings\":");
-        appendWarnings(sb, data.getWarningSet(), ctx);
+        appendWarnings(sb, warnings, ctx);
         sb.append(",\"warningTexts\":");
-        appendWarningTexts(sb, data.getWarningSet());
+        appendWarningTexts(sb, warnings);
         sb.append(",\"events\":");
         appendEvents(sb, data.getBranch(0), ctx);
         sb.append(",\"series\":");

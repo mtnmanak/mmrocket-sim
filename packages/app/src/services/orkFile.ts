@@ -1,4 +1,4 @@
-import { canonicalEnum, ENUM_LIMITS, FIELDS, MAX_DIMENSION_M, MAX_STATED_MASS_KG } from '../tree/schema.js';
+import { canonicalEnum, ENUM_LIMITS, FIELDS, MAX_DIMENSION_M, MAX_STATED_MASS_KG, nearestFinish, supportsCustomSurfaceRoughness, surfaceFinishPresetLabel, surfaceRoughnessOf } from '../tree/schema.js';
 import { recoverAssumedBores } from './assumedBore.js';
 import { noteField } from './noteField.js';
 import { boundedWarningEvidence, readableWarning, restoredWarnings, storedWarnings, validStoredWarnings, storedWarningLimitNote } from './storedWarnings.js';
@@ -1097,8 +1097,16 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       if (material && material.density > 0) node.density = material.density;
       if (zeroBulkMaterial(el)) zeroDensityParts.push(node);
       if (material?.name) node['materialName'] = material.name;
-      const fin = text(el, ':scope > finish');
+      let finishElement: XmlElement | undefined;
+      const fin = scalarText(el, ':scope > finish', notes, null, field => { finishElement = field; });
       if (fin && fin !== 'normal') node['finish'] = fin;
+      const rawRoughness = finishElement?.getAttribute('mmr-roughness-m');
+      if (rawRoughness != null) {
+        // The tree sanitizer checks the range after reading the part's dimensions.
+        const roughness = parseDecimal(rawRoughness);
+        if (supportsCustomSurfaceRoughness(type) && Number.isFinite(roughness)) node.surfaceRoughness = roughness;
+        else cautionNote(notes, 'I04.enum', `“${noteField(nameOr(node, node.type))}”: invalid custom surface roughness “${noteField(rawRoughness)}” m — using the ${surfaceFinishPresetLabel(node)} preset instead.`);
+      }
       readOverrides(el, node, notes);
       if (withPosition) {
         const pos = readPosition(el, notes);
@@ -3317,10 +3325,18 @@ export function exportOrk({
       + `${escapeXml(matName)}</filletmaterial>`);
   };
 
-  const finishXml = (depth: number, node: ComponentNode) => {
+  let notedCustomRoughness = false;
+  const finishXml = (depth: number, node: ComponentNode, parent?: ComponentNode) => {
     // finish (like shape/crosssection/cluster below) is file-sourced free
     // text on import — escape it or a crafted file breaks the re-export.
-    emit(depth, `<finish>${escapeXml(String(node['finish'] ?? 'normal'))}</finish>`);
+    const roughness = surfaceRoughnessOf(node, parent);
+    const finish = roughness === undefined ? String(node['finish'] ?? 'normal') : nearestFinish(roughness);
+    const attribute = roughness === undefined ? '' : ` mmr-roughness-m="${roughness}"`;
+    emit(depth, `<finish${attribute}>${escapeXml(finish)}</finish>`);
+    if (roughness !== undefined && !notedCustomRoughness) {
+      notes?.push('The app keeps custom surface roughness in .ork. OpenRocket desktop reads the nearest surface finish preset for each custom part.');
+      notedCustomRoughness = true;
+    }
   };
 
   // Fin tabs — written like the desktop's FinSetSaver: only when both depth
@@ -3725,7 +3741,7 @@ export function exportOrk({
         emit(depth + 1, '<angleoffset method="fixed">0.0</angleoffset>');
         emit(depth + 1, angleXml(node, 'rotation', 'rotation'));
         position(depth + 1, node, 'bottom');
-        finishXml(depth + 1, node);
+        finishXml(depth + 1, node, parent);
         material(depth + 1, node);
         emit(depth + 1, `<radius>${numOpt(node, 'outerRadius') ?? 'auto'}</radius>`);
         emit(depth + 1, `<length>${n(node, 'length', 0.1)}</length>`);
@@ -4943,18 +4959,20 @@ const EXACT_SCALAR_ENUMS = new Set(['clusterconfiguration', 'fairingshape', 'fai
   'dragclass', 'rasaerohardware', 'rasaeropart', 'referencetype', 'type']);
 
 /** All importer text reads use the same replay as numeric and atomic setters. */
-function scalarText(el: XmlElement, selector: string, notes?: string[], fallback: string | null = null): string | null {
+function scalarText(el: XmlElement, selector: string, notes?: string[], fallback: string | null = null,
+  onValid?: (field: XmlElement) => void): string | null {
   const tag = selector.split('>').at(-1)!.trim();
   const key = SCALAR_ENUM_KEYS[tag];
   const values = SCALAR_ENUMS[tag] ?? (key ? ENUM_LIMITS[el.tagName]?.[key]?.values
     ?? FIELDS[el.tagName as ComponentType]?.find(f => f.key === key)?.options?.map(([v]) => v) : undefined);
-  return replayXml<string | null>(el, selector, fallback, raw => {
+  return replayXml<string | null>(el, selector, fallback, (raw, field) => {
     const t = raw.trim();
     if (BOOLEAN_TAGS.has(tag)) return /^(true|false)$/i.test(t) ? t.toLowerCase() : undefined;
-    if (!values) return t;
-    const known = CANONICAL_SCALAR_ENUMS.has(tag) ? canonicalEnum(values, t)
+    const known = !values ? t : CANONICAL_SCALAR_ENUMS.has(tag) ? canonicalEnum(values, t)
       : values.find(v => v === (EXACT_SCALAR_ENUMS.has(tag) ? t : t.toLowerCase()));
-    return known == null ? undefined : tag === 'deployevent' ? t : known;
+    if (known == null) return undefined;
+    onValid?.(field);
+    return tag === 'deployevent' ? t : known;
   }, (field, previous) => {
     if (!notes) return;
     const raw = field.textContent?.trim() ?? '';

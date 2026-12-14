@@ -18,6 +18,14 @@ it('S4b-b2 retains oversized source data instead of scanning or converting it', 
   expect(result.notes.join(' ')).toMatch(/5,000.*kept/i);
 });
 
+it('preserves an explicit source finish and leaves an absent finish absent', () => {
+  const source = freeform({ finish: 'rough', surfaceRoughness: 101e-6 });
+  const converted = shroudToFairing(source);
+  expect(converted.finish).toBe('rough');
+  expect(converted).not.toHaveProperty('surfaceRoughness');
+  expect(shroudToFairing(freeform({}))).not.toHaveProperty('finish');
+});
+
 it('r2 P4 names cleared shrouds in conversion notes', () => {
   const result = convertShrouds(wrap([freeform({ id: 'blank', name: '' })]), ['blank']);
   expect(result.notes[0]).toContain('“Camera shroud”');

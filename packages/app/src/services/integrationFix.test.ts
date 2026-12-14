@@ -31,12 +31,22 @@ it('bounds the file-format note filename before quoting it', async () => {
 it('round trips BodyTube, Transition, BoatTail in station order', () => {
   const r = importCdx1('<RASAeroDocument><RocketDesign><BodyTube><Length>20</Length><Diameter>3</Diameter></BodyTube><Transition><Length>3</Length><RearDiameter>2</RearDiameter></Transition><BoatTail><Length>2</Length><RearDiameter>1</RearDiameter></BoatTail><Booster><Length>10</Length><Diameter>2</Diameter><Location>23</Location></Booster></RocketDesign></RASAeroDocument>');
   const saved = exportCdx1({ name: r.name, tree: r.tree, motors: r.motors });
+  expect(saved).toContain('<Surface>Rough Camouflage Paint</Surface>');
   expect(saved.indexOf('</Transition>')).toBeLessThan(saved.indexOf('<BoatTail>'));
   const reopened = importCdx1(saved);
   const geometry = (d: typeof r) => JSON.parse(JSON.stringify(d.tree.components, (key, value: unknown) => key === 'id' ? undefined : value));
   expect(r.tree.components.every(stage => stage.nozzleExitDiameter === undefined)).toBe(true);
-  // The motor-free export states 0; r3 preserves that explicit OFF on reimport.
-  const expected = { ...r, tree: { ...r.tree, components: r.tree.components.map(stage => ({ ...stage, nozzleExitDiameter: 0 })) } };
+  // The export supplies the unstated surface and writes an explicit OFF for the nozzle.
+  const components = structuredClone(r.tree.components);
+  for (const stage of components) stage.nozzleExitDiameter = 0;
+  const [sustainer, booster] = components;
+  const [tube, transition] = sustainer!.children!;
+  const boatTail = tube!.children![0]!.children![0]!;
+  for (const part of [tube!, transition!, boatTail, booster!.children![0]!]) {
+    expect(part.surfaceRoughness).toBeUndefined();
+    part.surfaceRoughness = 30.48e-6;
+  }
+  const expected = { ...r, tree: { ...r.tree, components } };
   expect(geometry(reopened)).toEqual(geometry(expected));
 });
 it('treats pre-rename preset links as app-owned', () => {

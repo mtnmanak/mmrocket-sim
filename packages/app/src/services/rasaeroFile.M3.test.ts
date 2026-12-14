@@ -78,12 +78,17 @@ describe('M3 RASAero regressions', () => {
     expect(cdx1SurfaceFinish(t).note).toContain('Rough lug');
   });
 
-  it('Smooth Paint opens as Optimum and saves as RASAero\'s nearer Sheet Metal', () => {
+  it('round trips RASAero Smooth Paint at its exact 6.35 µm roughness', () => {
     const imported = importCdx1('<RASAeroDocument><RocketDesign><Surface>Smooth Paint</Surface><BodyTube><Length>20</Length><Diameter>3</Diameter></BodyTube></RocketDesign></RASAeroDocument>');
+    expect(all(imported.tree.components).find(n => n.type === 'bodytube')).toMatchObject({
+      finish: 'optimum', surfaceRoughness: 6.35e-6,
+    });
     const xml = exportCdx1({ name: 'Paint', tree: imported.tree });
-    expect(xml).toContain('<Surface>Sheet Metal</Surface>');
+    expect(xml).toContain('<Surface>Smooth Paint</Surface>');
     const back = importCdx1(xml);
-    expect.soft(all(back.tree.components).find(n => n.type === 'bodytube')!.finish).toBe('optimum');
+    expect.soft(all(back.tree.components).find(n => n.type === 'bodytube')).toMatchObject({
+      finish: 'optimum', surfaceRoughness: 6.35e-6,
+    });
     expect.soft(cdx1SurfaceFinish(imported.tree).note).toBeNull();
     expect.soft(cdx1SurfaceFinish(back.tree).note).toBeNull();
   });

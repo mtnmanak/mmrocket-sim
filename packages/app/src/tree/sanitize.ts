@@ -13,7 +13,7 @@ import { clusterCount } from './cluster.js';
 import { ventLimit } from './canopyVent.js';
 import { RAIL_BUTTON_COUPLED_FIELDS, railButtonCoupledBounds, railButtonDimensionEdit } from './numericFieldRules.js';
 import {
-  applyFieldLimit, canonicalEnum, DISPLAY_NAME, ENUM_LIMITS, FIELDS, fieldLimit, MAX_DIMENSION_M, MAX_EXPANDED_INSTANCES, SEPARATION_EVENT_VALUES,
+  applyFieldLimit, canonicalEnum, DISPLAY_NAME, ENUM_LIMITS, FIELDS, fieldLimit, MAX_DIMENSION_M, MAX_EXPANDED_INSTANCES, SEPARATION_EVENT_VALUES, surfaceFinishPresetLabel, surfaceRoughnessLabel, surfaceRoughnessOf,
   type EnumLimit, type FieldDef, type FieldLimit, type LimitKind,
 } from './schema.js';
 
@@ -180,7 +180,7 @@ function silentLimit(node: ComponentNode, key: string, raw: number, fixed: numbe
  * One node's repairs, and the repaired node (the same object when nothing
  * changed). Children are NOT visited here — `sanitizeTree` walks them.
  */
-function sanitizeOwn(n: ComponentNode, found: Finding[], units: UnitSelection = INITIAL_UNITS): ComponentNode {
+function sanitizeOwn(n: ComponentNode, found: Finding[], units: UnitSelection, parent?: ComponentNode): ComponentNode {
   let next: ComponentNode | null = null;
   const edit = (): ComponentNode => (next ??= { ...n });
   if (n[ORK_PRESET_IMPORT_STATE] !== undefined && !presetImportState(n)) {
@@ -308,6 +308,11 @@ function sanitizeOwn(n: ComponentNode, found: Finding[], units: UnitSelection = 
   if (n.type === 'railbutton') {
     limitRailButton(next ?? n, (key, fixed) => { edit()[key] = fixed; }, f => found.push(f), units);
   }
+  if (n.surfaceRoughness !== undefined && surfaceRoughnessOf(next ?? n, parent) === undefined) {
+    delete edit().surfaceRoughness;
+    found.push({ problem: `${partName(n)}: invalid custom surface roughness ${noteField(surfaceRoughnessLabel(n.surfaceRoughness))}`,
+      repair: `using the ${surfaceFinishPresetLabel(n)} preset instead` });
+  }
   return next ?? n;
 }
 
@@ -328,10 +333,10 @@ function limitRailButton(
   }
 }
 
-function walk(nodes: ComponentNode[], found: Finding[], units: UnitSelection): ComponentNode[] | null {
+function walk(nodes: ComponentNode[], found: Finding[], units: UnitSelection, parent?: ComponentNode): ComponentNode[] | null {
   let out: ComponentNode[] | null = null;
   nodes.forEach((n, i) => {
-    let fixed = sanitizeOwn(n, found, units);
+    let fixed = sanitizeOwn(n, found, units, parent);
     if (n.name !== undefined && typeof n.name !== 'string') {
       fixed = { ...fixed };
       delete fixed.name;
@@ -346,7 +351,7 @@ function walk(nodes: ComponentNode[], found: Finding[], units: UnitSelection): C
     if (n.type === 'freeformfinset' && n['points'] == null) {
       fixed = { ...fixed, points: KERNEL_DEFAULT_FIN_POINTS.map(([x, y]) => [x, y]) };
     }
-    const kids = n.children ? walk(n.children, found, units) : null;
+    const kids = n.children ? walk(n.children, found, units, fixed) : null;
     if (kids) fixed = { ...fixed, children: kids };
     if (fixed !== n) (out ??= nodes.slice())[i] = fixed;
   });
@@ -600,9 +605,9 @@ export function oversizedFinProblems(tree: RocketTree): string[] {
 export function treeProblems(tree: RocketTree, units: UnitSelection = INITIAL_UNITS): string[] {
   const found: Finding[] = [];
   const outlines: string[] = [];
-  const visit = (nodes: ComponentNode[]) => {
+  const visit = (nodes: ComponentNode[], parent?: ComponentNode) => {
     for (const n of nodes) {
-      sanitizeOwn(n, found, units);
+      sanitizeOwn(n, found, units, parent);
       // Only a STATED outline: a freeform set with no points flies the
       // kernel's own default planform, which is not a problem.
       if (n.type === 'freeformfinset' && Array.isArray(n['points'])) {
@@ -612,7 +617,7 @@ export function treeProblems(tree: RocketTree, units: UnitSelection = INITIAL_UN
           ? finCoordinateProblem(points, units) : finOutlineProblem(points, units);
         if (why) outlines.push(`${partName(n)}: ${why.replace(/\.$/, '')}`);
       }
-      visit(n.children ?? []);
+      visit(n.children ?? [], n);
     }
   };
   visit(tree.components);

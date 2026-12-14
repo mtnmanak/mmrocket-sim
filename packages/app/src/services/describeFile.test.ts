@@ -16,7 +16,7 @@ import { addExMotors, exToMotorSpec, flightIdentity, loadExMotors, parseEng, par
 import { applyStageNozzles, defaultTree, makeNode } from '../tree/treeModel.js';
 import { runBatchSweep } from './batchSweep.js';
 import { useNozzleFollow } from '../hooks/useNozzleFollow.js';
-import { DEFAULT_CONDITIONS } from './launchConditions.js';
+import { DEFAULT_CONDITIONS, kernelSimOptions } from './launchConditions.js';
 import type { DesignSnapshot } from './dirtyState.js';
 import type { FlightTree, MountMotor, SavedConfig } from '../model/design.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
@@ -96,6 +96,21 @@ function twoMountDesign() {
   const second = { ...first, id: 'second-mount', radialPosition: 0.005 };
   body.children!.push(second);
   return { tree, first: first.id!, second: second.id };
+}
+
+/** Direct Classic flight with both motors and the second ignition stated explicitly. */
+function twoMountApogee(snapshot: DesignSnapshot, motor: MountMotor, delay: number): number {
+  const [first, second] = motorMounts(snapshot.tree);
+  const rocket = OrkRocket.buildTree(engineTree(snapshot.tree));
+  try {
+    rocket.setRogersModifiedBarrowman(false);
+    rocket.setMotorById(first!.id!, motor.spec);
+    rocket.setMotorById(second!.id!, motor.spec);
+    rocket.setMotorIgnitionById(second!.id!, 'automatic', delay);
+    return rocket.simulate(kernelSimOptions(snapshot.launch, { aeroMode: 'classic', effectiveKbf: false })).summary.maxAltitude;
+  } finally {
+    rocket.release();
+  }
 }
 
 const savedOrk = (snapshot: DesignSnapshot) => {
@@ -1881,12 +1896,12 @@ describe('describeFile: the motor-independent fragment', () => {
       const run = result.rows[0]!.run!;
       expect(run.batchMounts?.map(mount => mount.role).sort()).toEqual(['candidate', 'kept']);
       expect(run.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
+      expect(run.maxAltitude).toBeCloseTo(twoMountApogee(snapshot, motor, delay), 1);
       return run;
     };
     const immediate = await sweep(0);
     const delayed = await sweep(1);
-    expect(immediate.maxAltitude).toBeCloseTo(438.96, 1);
-    expect(delayed.maxAltitude).toBeCloseTo(452.64, 1);
+    expect(delayed.maxAltitude - immediate.maxAltitude).toBeGreaterThan(0.1);
     expect(immediate.designFingerprint).not.toBe(delayed.designFingerprint);
   }, 15000);
 
@@ -1905,12 +1920,13 @@ describe('describeFile: the motor-independent fragment', () => {
       expect(snapshot.mountMotors[empty]).toBeUndefined();
       expect(snapshot.savedConfigs[0]?.ignitions?.[empty]).toEqual(override);
       expect((snapshot.tree as FlightTree).ignitionDefaults?.[empty]).toEqual({ event: 'automatic', delay });
-      return sweepUnderNone(snapshot, motor, true);
+      const run = await sweepUnderNone(snapshot, motor, true);
+      expect(run.maxAltitude).toBeCloseTo(twoMountApogee(snapshot, motor, delay), 1);
+      return run;
     };
     const immediate = await sweep(0);
     const delayed = await sweep(1);
-    expect(immediate.maxAltitude).toBeCloseTo(438.96, 1);
-    expect(delayed.maxAltitude).toBeCloseTo(452.64, 1);
+    expect(delayed.maxAltitude - immediate.maxAltitude).toBeGreaterThan(0.1);
     expect(immediate.designFingerprint).not.toBe(delayed.designFingerprint);
   }, 15000);
 

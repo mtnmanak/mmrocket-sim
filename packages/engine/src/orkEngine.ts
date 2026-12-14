@@ -366,6 +366,8 @@ export interface ComponentPosition {
  * e.g. as motor mounts.
  */
 export interface ComponentNode {
+  /** Optional per-part aerodynamic surface roughness (m). */
+  surfaceRoughness?: number;
   type: ComponentType;
   id?: string;
   name?: string;

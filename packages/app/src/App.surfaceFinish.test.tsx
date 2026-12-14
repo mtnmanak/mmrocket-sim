@@ -190,3 +190,93 @@ it('opens Rocket properties from the keyboard and applies that finish across sta
     expect(finishSelect().value).toBe('smooth');
   }
 });
+
+function enterRoughness(value: string): HTMLInputElement {
+  const input = finishLabel('Custom roughness (µm)').control as HTMLInputElement;
+  act(() => {
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  return input;
+}
+
+it('clears custom roughness when choosing a part preset or clearing the field', async () => {
+  await mount(design());
+  selectRow('Core tube');
+  let input = enterRoughness('12');
+  act(() => input.blur());
+  choose(finishSelect('Surface finish'), 'mirror');
+  expect(finishSelect('Surface finish').value).toBe('mirror');
+  expect(input.value).toBe('');
+
+  input = enterRoughness('12');
+  expect(finishSelect('Surface finish').value).toBe('custom');
+  enterRoughness('');
+  act(() => input.blur());
+  expect(finishSelect('Surface finish').value).toBe('optimum');
+  expect(input.value).toBe('');
+});
+
+it('copies custom roughness to eligible parts and just the appearance preset to a fairing', async () => {
+  const tree = design();
+  const core = findNode(tree, 'Core tube')!;
+  core.children!.push({ type: 'fairing', id: 'fairing', name: 'Camera shroud', length: 0.04, height: 0.012, thickness: 0.01 });
+  await mount(tree);
+  selectRow('Core tube');
+  const input = enterRoughness('19');
+  act(() => input.blur());
+  const all = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === '→ all')!;
+  act(() => all.click());
+  selectRow('Lower tube');
+  expect(finishSelect('Surface finish').value).toBe('custom');
+  expect((finishLabel('Custom roughness (µm)').control as HTMLInputElement).value).toBe('19');
+  selectRow('Lower');
+  expect(finishSelect().selectedOptions[0]?.textContent).toBe('Custom');
+  selectRow('Camera shroud');
+  expect(finishSelect('Surface finish').value).toBe('smooth');
+  expect(host.querySelector('[aria-label="Custom roughness (µm)"]')).toBeNull();
+});
+
+it('reports the requested and flown roughness when input exceeds the supported range', async () => {
+  const tree = design();
+  findNode(tree, 'Core tube')!.children!.push({ type: 'launchlug', id: 'lug', name: '5 mm lug',
+    outerRadius: 0.003, thickness: 0.0005 });
+  await mount(tree);
+  selectRow('Core tube');
+  let input = enterRoughness('1e305');
+  expect(host.textContent).toContain('Entered 1e+305 µm. The app uses 500 µm instead.');
+  act(() => input.blur());
+  expect(input.value).toBe('500');
+
+  selectRow('5 mm lug');
+  input = enterRoughness('18000');
+  expect(host.textContent).toContain('Entered 18000 µm. The app uses 250 µm instead.');
+  act(() => input.blur());
+  expect(input.value).toBe('250');
+
+  input = enterRoughness('-1');
+  expect(host.textContent).toContain('Entered -1 µm. The app uses 0 µm instead.');
+  act(() => input.blur());
+  expect(input.value).toBe('0');
+});
+
+it('edits a custom part roughness and replaces it when a scope preset is chosen', async () => {
+  await mount(design());
+  selectRow('Core tube');
+  expect(finishSelect('Surface finish').getAttribute('aria-describedby')).toBeTruthy();
+  expect(host.textContent).toContain('mass-production aircraft paint at 20 µm');
+  const input = finishLabel('Custom roughness (µm)').control as HTMLInputElement;
+  act(() => input.focus());
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '8.5');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(finishSelect('Surface finish').value).toBe('custom');
+  act(() => input.blur());
+  selectRow('Upper');
+  choose(finishSelect(), 'optimum');
+  selectRow('Core tube');
+  expect(finishSelect('Surface finish').value).toBe('optimum');
+  expect((finishLabel('Custom roughness (µm)').control as HTMLInputElement).value).toBe('');
+});

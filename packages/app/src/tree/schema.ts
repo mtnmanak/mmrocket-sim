@@ -2,9 +2,10 @@ import type { ComponentNode, ComponentType } from '@online-openrocket/engine';
 import { CANOPY_DIAMETER_FALLBACK } from './canopyVent.js';
 import { CLUSTER_OPTIONS } from './cluster.js';
 import { lookupTable } from '../services/xmlUtil.js';
-import { num } from './nodeNum.js';
+import { num, numOpt } from './nodeNum.js';
 import { TUBE_HOLE_DEFAULTS } from './tubeHoles.js';
-import { kernelDefault } from './kernelDefaults.js';
+import { kernelDefault, kernelNum } from './kernelDefaults.js';
+import { tubeFinRadius } from './tubefins.js';
 
 /**
  * Editor schema: display names, containment rules, default nodes, and the
@@ -186,17 +187,88 @@ const AIRFOIL_SECTIONS: [string, string][] = [
 ];
 
 /** Desktop's surface-finish presets (surface roughness drives skin-friction drag). */
-const FINISHES: [string, string][] = [
-  ['rough', 'Rough (500 µm)'],
-  ['roughunfinished', 'Rough unfinished (250 µm)'],
-  ['unfinished', 'Unfinished (150 µm)'],
-  ['normal', 'Regular paint (60 µm)'],
-  ['smooth', 'Smooth paint (20 µm)'],
-  ['optimum', 'Optimum paint (5 µm)'],
-  ['polished', 'Aircraft sheet-metal (2 µm)'],
-  ['finishpolished', 'Polished (0.5 µm)'],
-  ['mirror', 'Mirror surface (0 µm)'],
-];
+const FINISH_PRESETS = [
+  ['rough', 'Rough', 500],
+  ['roughunfinished', 'Rough unfinished', 250],
+  ['unfinished', 'Unfinished', 150],
+  ['normal', 'Regular paint', 60],
+  ['smooth', 'Smooth paint', 20],
+  ['optimum', 'Optimum paint', 5],
+  ['polished', 'Aircraft sheet-metal', 2],
+  ['finishpolished', 'Polished', 0.5],
+  ['mirror', 'Mirror surface', 0],
+] as const;
+
+const FINISHES: [string, string][] = FINISH_PRESETS.map(([id, name, um]) => [id, `${name} (${um} µm)`]);
+
+export const METRES_PER_MICROMETRE = 1e-6;
+
+export const SURFACE_FINISH_HELP = 'DATCOM Table 5 lists paint at 6 to 30 µm. Hoerner lists mass-production aircraft paint at 20 µm. '
+  + 'None of the sourced tables lists Regular paint at 60 µm. A 20 µm finish is hydraulically smooth only up to about 100 m/s on a 1 m rocket at sea level.';
+
+export function hasSurfaceFinish(type: EditorComponentType): boolean {
+  return Object.hasOwn(FIELDS, type) && FIELDS[type].includes(FINISH);
+}
+
+export function supportsCustomSurfaceRoughness(type: EditorComponentType): boolean {
+  return type !== 'fairing' && hasSurfaceFinish(type);
+}
+
+// Keep custom external friction within the kernel's existing preset envelope.
+const MAX_SURFACE_ROUGHNESS_M = 500e-6;
+const MAX_TUBE_RELATIVE_ROUGHNESS = 0.05;
+
+export function customSurfaceRoughnessLimit(node: ComponentNode, parent?: ComponentNode): number {
+  let innerRadius = 0;
+  if (node.type === 'launchlug') {
+    innerRadius = kernelNum(node, 'outerRadius') - kernelNum(node, 'thickness');
+  } else if (node.type === 'tubefinset') {
+    const wall = numOpt(node, 'thickness');
+    if (wall !== undefined) {
+      const radius = tubeFinRadius(node, parent?.type === 'bodytube' ? kernelNum(parent, 'outerRadius') : 0);
+      innerRadius = radius - wall;
+    }
+  }
+  // TubeCalc only evaluates an open bore above this area (MathUtil.EPSILON).
+  return innerRadius > 0 && Math.PI * innerRadius ** 2 > 1e-8
+    ? Math.min(MAX_SURFACE_ROUGHNESS_M, MAX_TUBE_RELATIVE_ROUGHNESS * (2 * innerRadius))
+    : MAX_SURFACE_ROUGHNESS_M;
+}
+
+export function surfaceRoughnessOf(node: ComponentNode, parent?: ComponentNode): number | undefined {
+  const value = node.surfaceRoughness;
+  return supportsCustomSurfaceRoughness(node.type) && typeof value === 'number'
+    && value >= 0 && value <= customSurfaceRoughnessLimit(node, parent) ? value : undefined;
+}
+
+export function surfaceFinishPresetLabel(node: ComponentNode): string {
+  const finish = String(node['finish']).toLowerCase();
+  return FINISHES.find(([id]) => id === finish)?.[1] ?? FINISHES.find(([id]) => id === FINISH.dflt)![1];
+}
+
+export function surfaceRoughnessLabel(metres: unknown): string {
+  if (typeof metres !== 'number') return String(metres);
+  const micrometres = metres / METRES_PER_MICROMETRE;
+  return Number.isFinite(micrometres) ? `${Number(micrometres.toPrecision(12))} µm` : `${metres} m`;
+}
+
+export function presetSurfaceRoughness(finish: string): number {
+  return (FINISH_PRESETS.find(([id]) => id === finish)?.[2] ?? 60) * METRES_PER_MICROMETRE;
+}
+
+export function nearestFinish(roughnessM: number, allowed?: readonly string[]): string {
+  let closest: string = FINISH.dflt;
+  let distance = Infinity;
+  for (const [id, , um] of FINISH_PRESETS) {
+    if (allowed && !allowed.includes(id)) continue;
+    const next = Math.abs(roughnessM - um * METRES_PER_MICROMETRE);
+    if (next < distance) {
+      closest = id;
+      distance = next;
+    }
+  }
+  return closest;
+}
 
 export const FINISH = { key: 'finish', label: 'Surface finish', unit: 'none', options: FINISHES, dflt: 'normal' } satisfies FieldDef;
 
@@ -1016,6 +1088,7 @@ export const FIELDS = lookupTable<FieldDef[]>({
     radMM('outerRadius', 'Outer radius', 0.2, 10),
     lenMM('thickness', 'Wall thickness', 0.1, 2),
     MOUNT_ANGLE,
+    FINISH,
   ],
   railbutton: [
     // All six geometry fields are optional: a button saved before v0.103 has

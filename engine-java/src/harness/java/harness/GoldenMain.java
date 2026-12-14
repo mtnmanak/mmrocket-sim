@@ -77,6 +77,29 @@ public final class GoldenMain {
         experimentalSweepScenarios();
         inlinePodBaseScenarios();
         inlinePodBaseAfterEditScenario();
+        customSurfaceRoughnessScenario();
+    }
+
+    // Append these rows so the existing golden prefix can be compared byte-for-byte.
+    private static void customSurfaceRoughnessScenario() {
+        String nose = "{\"type\":\"nosecone\",\"length\":0.3,\"aftRadius\":0.05,\"thickness\":0.002}";
+        String tube = "{\"type\":\"bodytube\",\"length\":1,\"outerRadius\":0.05,\"thickness\":0.002";
+        String[] inputs = {"", ",\"surfaceRoughness\":0", ",\"surfaceRoughness\":0.00006", ",\"surfaceRoughness\":0.0004"};
+        for (boolean kbf : new boolean[] {false, true}) {
+            double[] friction = new double[inputs.length];
+            for (int i = 0; i < inputs.length; i++) {
+                int rocket = api.OrkEngine.buildRocket("{\"components\":[" + nose + "," + tube + inputs[i] + "}]}");
+                api.OrkEngine.setRogersModifiedBarrowman(rocket, kbf);
+                java.util.Map<String, Object> sweep = api.JsonLite.parseObject(api.OrkEngine.getDragSweep(
+                        rocket, "{\"machMin\":0.8,\"machMax\":0.8,\"machStep\":1}"));
+                friction[i] = ((Number) ((java.util.List<?>) asMap(sweep.get("powerOff")).get("friction")).get(0)).doubleValue();
+                api.OrkEngine.releaseRocket(rocket);
+            }
+            if (!(friction[1] < friction[0] && friction[0] == friction[2] && friction[2] < friction[3])) {
+                throw new AssertionError("Custom surface roughness did not set skin-friction drag");
+            }
+            line("customroughness." + (kbf ? "kbf" : "classic"), friction);
+        }
     }
 
     // Keep these rows after the existing golden prefix.

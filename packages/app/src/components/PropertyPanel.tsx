@@ -23,7 +23,8 @@ import { FinPointsEditor, type FinPoint } from './FinPointsEditor.js';
 import { NumField } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
 import {
-  applyFieldLimit, blankValue, DISPLAY_NAME, FIELDS, FINISH, MAX_BULK_DENSITY, MAX_RECOVERY_DENSITY, POSITIONABLE, type FieldDef,
+  applyFieldLimit, blankValue, customSurfaceRoughnessLimit, DISPLAY_NAME, FIELDS, FINISH, MAX_BULK_DENSITY, MAX_RECOVERY_DENSITY, METRES_PER_MICROMETRE, nearestFinish,
+  POSITIONABLE, presetSurfaceRoughness, supportsCustomSurfaceRoughness, SURFACE_FINISH_HELP, surfaceRoughnessOf, type FieldDef,
 } from '../tree/schema.js';
 import {
   bodyDragReference, fairingCd, fairingDeliveredCd, fairingFrontalArea, findParent,
@@ -747,17 +748,19 @@ export function ScopedSurfaceFinish({ nodes, onChange }: {
   const empty = finishes.size === 0;
   const mixed = finishes.size > 1;
   const value = mixed ? '' : finishes.values().next().value ?? '';
+  const custom = value !== '' && Number.isFinite(Number(value));
   return (
     <div className="field">
       <label htmlFor={id}>Surface finish (all parts)</label>
       <select id={id} aria-describedby={`${id}-hint`} value={value} disabled={empty}
         onChange={(e) => onChange(e.currentTarget.value)}>
         {(empty || mixed) && <option value="" disabled>{mixed ? 'Mixed' : '—'}</option>}
+        {custom && <option value={value} disabled>Custom</option>}
         {FINISH.options.map(([finish, label]) => <option key={finish} value={finish}>{label}</option>)}
       </select>
       <p id={`${id}-hint`} className="hint">{empty
         ? 'There are no parts with a surface finish here.'
-        : 'Sets skin-friction roughness for every part with a surface finish here. New parts inherit the finish of the part they follow when it has one.'}</p>
+        : `Sets skin-friction roughness for every part with a surface finish here. Choosing a preset replaces any custom values. ${SURFACE_FINISH_HELP}`}</p>
     </div>
   );
 }
@@ -800,6 +803,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
    */
   const uid = useId();
   const idFor = (key: string) => `${uid}-${key}`;
+  const [roughnessNotice, setRoughnessNotice] = useState('');
+  useEffect(() => { setRoughnessNotice(''); }, [node.id]);
   const [showPresets, setShowPresets] = useState(false);
   const [saveMyPart, setSaveMyPart] = useState(false);
   const [savedPartNote, setSavedPartNote] = useState<string | null>(null);
@@ -1921,19 +1926,23 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           if (f.options) {
             const selectLabel = <div className="field-label-help"><label htmlFor={idFor(f.key)}>{f.label}</label>{definition(f.key, f.label)}</div>;
             const sdiff = diffFor(f.key);
+            const isFinish = f.key === FINISH.key;
+            const roughnessParent = parent === 'stage' ? undefined : parent ?? undefined;
+            const roughness = isFinish ? surfaceRoughnessOf(node, roughnessParent) : undefined;
+            const maxRoughness = isFinish ? customSurfaceRoughnessLimit(node, roughnessParent) : 0;
             return (
               <Fragment key={f.key}>
               <div className="field">
                 {/* "→ all" sits BESIDE the label. Inside it, the button was the
                     label's control, and a click on the words "Surface finish"
                     rewrote the finish of every component (audit 2026-09-22). */}
-                {f.key === 'finish' && onPatchAll ? (
+                {isFinish && onPatchAll ? (
                   <div>
                     {selectLabel}
                     {' '}
                     <button className="finish-all-btn"
                       title="Apply this finish to every part in the rocket"
-                      onClick={() => onPatchAll({ finish: node['finish'] ?? FINISH.dflt })}>
+                      onClick={() => onPatchAll({ finish: node['finish'] ?? FINISH.dflt, surfaceRoughness: roughness })}>
                       → all
                     </button>
                   </div>
@@ -1941,6 +1950,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                 <select
                   id={idFor(f.key)}
                   aria-label={f.label}
+                  aria-describedby={isFinish ? idFor('finish-help') : undefined}
                   // An unset select shows what the READERS fall back to, never
                   // options[0]. Those two disagreed until v0.088: unset finish
                   // means the engine's 'normal' (regular paint) but showed
@@ -1955,23 +1965,44 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   // whatever `shroudEnds` migrates it to — which is the same
                   // function the drawing, the physics and the writer use. The
                   // resolver exists so there is still exactly one declaration.
-                  value={String(RESOLVE_SELECT[f.key]?.(node) ?? node[f.key] ?? f.dflt ?? f.options[0]![0])}
+                  value={roughness !== undefined ? 'custom' : String(RESOLVE_SELECT[f.key]?.(node) ?? node[f.key] ?? f.dflt ?? f.options[0]![0])}
                   onChange={(e) => onPatch(f.key === 'shape'
                     ? { shape: e.target.value, shapeParameter: undefined }
                     // Before the lazy catalogue arrives (or if it fails), keep the existing total.
                     : f.key === 'cluster' && node.type === 'innertube'
                       ? limitPatch(node, clusterCountPatch(node, e.target.value, catalogue))
-                      : { [f.key]: e.target.value })}
+                      : isFinish ? { finish: e.target.value, surfaceRoughness: undefined } : { [f.key]: e.target.value })}
                 >
                   {f.key === 'radiusMethod' && restoredRadial && (
                     <option value={String(node['radiusMethod'])} disabled>
                       {node['radiusMethod'] === 'surface' ? 'Touching parent surface (restored)' : 'On parent centerline (restored)'}
                     </option>
                   )}
+                  {roughness !== undefined && <option value="custom" disabled>Custom</option>}
                   {f.options.map(([v, l]) => (
                     <option key={v} value={v}>{l}</option>
                   ))}
                 </select>
+                {isFinish && <p className="hint" id={idFor('finish-help')}>{SURFACE_FINISH_HELP}</p>}
+                {isFinish && supportsCustomSurfaceRoughness(node.type) && <div>
+                  <label htmlFor={idFor('surfaceRoughness')}>Custom roughness (µm)</label>
+                  <NumField id={idFor('surfaceRoughness')} value={roughness === undefined ? undefined : roughness / METRES_PER_MICROMETRE}
+                    ariaLabel="Custom roughness (µm)" nullable min={0} max={maxRoughness / METRES_PER_MICROMETRE}
+                    step={1} placeholder="Use preset" clampToBounds
+                    describedBy={idFor('roughness-limit')}
+                    autoValue={presetSurfaceRoughness(String(node['finish'] ?? FINISH.dflt)) / METRES_PER_MICROMETRE}
+                    onClamp={(requested, flown) => setRoughnessNotice(`Entered ${requested} µm. The app uses ${Number(flown.toPrecision(12))} µm instead.`)}
+                    onCommit={(value) => {
+                      setRoughnessNotice('');
+                      if (value === null) onPatch({ surfaceRoughness: undefined });
+                      else {
+                        const surfaceRoughness = Math.min(maxRoughness, value * METRES_PER_MICROMETRE);
+                        onPatch({ surfaceRoughness, finish: nearestFinish(surfaceRoughness) });
+                      }
+                    }} />
+                  <span id={idFor('roughness-limit')} className="hint">Range 0 to {Number((maxRoughness / METRES_PER_MICROMETRE).toPrecision(12))} µm.</span>
+                  <div role="status">{roughness !== undefined && roughnessNotice && <Note as="p" tier="caution">{roughnessNotice}</Note>}</div>
+                </div>}
                 {sdiff && typeof sdiff.want === 'string' && (() => {
                   // A catalogue shape comes with its default parameter, as a
                   // pick does: its "use" sets both (catalogueDifferences).

@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 
 import info.openrocket.core.material.Material;
+import info.openrocket.core.logging.WarningSet;
 import info.openrocket.core.rocketcomponent.BodyTube;
 import info.openrocket.core.rocketcomponent.Bulkhead;
 import info.openrocket.core.rocketcomponent.CenteringRing;
@@ -27,6 +28,7 @@ import info.openrocket.core.rocketcomponent.Streamer;
 import info.openrocket.core.rocketcomponent.StructuralComponent;
 import info.openrocket.core.rocketcomponent.Transition;
 import info.openrocket.core.rocketcomponent.TrapezoidFinSet;
+import info.openrocket.core.rocketcomponent.Tube;
 import info.openrocket.core.rocketcomponent.TubeCoupler;
 import info.openrocket.core.rocketcomponent.TubeFinSet;
 import info.openrocket.core.rocketcomponent.AxialStage;
@@ -38,6 +40,7 @@ import info.openrocket.core.rocketcomponent.position.AngleMethod;
 import info.openrocket.core.rocketcomponent.position.AxialMethod;
 import info.openrocket.core.rocketcomponent.position.RadiusMethod;
 import info.openrocket.core.util.Coordinate;
+import info.openrocket.core.util.MathUtil;
 
 import static api.JsonLite.bool;
 import static api.JsonLite.dbl;
@@ -556,9 +559,12 @@ final class ComponentFactory {
                 ((StructuralComponent) c).setMaterial(m);
             }
         }
-        String finish = str(node, "finish", null);
-        if (finish != null && c instanceof ExternalComponent) {
-            ((ExternalComponent) c).setFinish(finishOf(finish));
+        if (c instanceof ExternalComponent) {
+            ExternalComponent external = (ExternalComponent) c;
+            String finish = str(node, "finish", null);
+            if (finish != null) {
+                external.setFinish(finishOf(finish));
+            }
         }
         // RASAero feature #4: fin airfoil cross-sections + LE bluntness radius.
         // Absent keys keep the classic 3-value crossSection behavior.
@@ -752,9 +758,43 @@ final class ComponentFactory {
         }
     }
 
+    /** Custom external friction stays within the existing Finish coefficient envelope. */
+    private static final double MAX_SURFACE_ROUGHNESS_M = 500e-6;
+    private static final double MAX_TUBE_RELATIVE_ROUGHNESS = 0.05;
+
+    private static void applySurfaceRoughness(RocketComponent child, Map<String, Object> node, WarningSet warnings) {
+        if (!(child instanceof ExternalComponent) || !node.containsKey("surfaceRoughness")) {
+            return;
+        }
+        ExternalComponent external = (ExternalComponent) child;
+        double roughness = dbl(node, "surfaceRoughness", Double.NaN);
+        double max = MAX_SURFACE_ROUGHNESS_M;
+        if (child instanceof LaunchLug || child instanceof TubeFinSet) {
+            // TubeCalc uses the attached bore and skips areas at or below EPSILON.
+            // Swamee-Jain's turbulent pipe correlation is bounded at epsilon/D = 0.05.
+            double radius = ((Tube) child).getInnerRadius();
+            if (Math.PI * MathUtil.pow2(radius) > MathUtil.EPSILON) {
+                max = Math.min(max, MAX_TUBE_RELATIVE_ROUGHNESS * (2 * radius));
+            }
+        }
+        if (roughness >= 0 && roughness <= max) {
+            external.setCustomSurfaceRoughness(roughness);
+        } else {
+            warnings.add(child.getName() + ": invalid custom surface roughness " + node.get("surfaceRoughness")
+                    + " m. Using the surface finish preset (" + external.getFinish().getRoughnessSize() + " m) instead.");
+        }
+    }
+
     /** Builds and attaches the node's children recursively. */
-    static void attachChildren(RocketComponent parent, Map<String, Object> node,
+    static WarningSet attachChildren(RocketComponent parent, Map<String, Object> node,
             Map<String, RocketComponent> idIndex) {
+        WarningSet warnings = new WarningSet();
+        attachChildren(parent, node, idIndex, warnings);
+        return warnings;
+    }
+
+    private static void attachChildren(RocketComponent parent, Map<String, Object> node,
+            Map<String, RocketComponent> idIndex, WarningSet warnings) {
         List<Map<String, Object>> kids = JsonLite.objList(node, "children");
         for (Map<String, Object> kid : kids) {
             RocketComponent child = create(kid);
@@ -795,7 +835,8 @@ final class ComponentFactory {
             if (id != null) {
                 idIndex.put(id, child);
             }
-            attachChildren(child, kid, idIndex);
+            applySurfaceRoughness(child, kid, warnings);
+            attachChildren(child, kid, idIndex, warnings);
         }
     }
 
