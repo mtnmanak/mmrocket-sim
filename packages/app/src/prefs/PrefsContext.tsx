@@ -55,7 +55,7 @@ function load(lastUnits = DEFAULT_PREFS.units, event?: StorageEvent): Preference
     const rawParsed: unknown = JSON.parse(raw);
     if (!rawParsed || typeof rawParsed !== 'object' || Array.isArray(rawParsed)) return DEFAULT_PREFS;
     const parsed = rawParsed as Partial<Preferences>;
-    for (const key of ['stickyWorkspaceBar', 'compactWorkspaceBar', 'walls2d', 'grid2d', 'rulerReversed2d', 'rogersKbf', 'daylight', 'tourOff', 'rulers2d', 'themeExplicit', 'supersonicAero'] as const) {
+    for (const key of ['stickyWorkspaceBar', 'compactWorkspaceBar', 'walls2d', 'grid2d', 'rulerReversed2d', 'rogersKbf', 'daylight', 'tourOff', 'rulers2d', 'themeExplicit', 'supersonicAero', 'impulseBand'] as const) {
       if (typeof parsed[key] !== 'boolean') delete parsed[key];
     }
     if (!parsed.themeExplicit) delete parsed.theme;

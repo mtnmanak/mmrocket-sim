@@ -129,6 +129,7 @@ it('keeps only digests that select the cached correction in the regular ranking'
     samples: curated.samples, masses: null, curveEvidence: 2, t: expect.any(Number), origin: 'download',
     downloadIdentityChecked: true, source: expect.any(String), digests: [correctedDigest],
     motorDigests: [alternateDigest, correctedDigest], motorDigestsSource: expect.any(String),
+    fileInfo: { simfileId: curated.simfileId, source: curated.source, format: curated.format },
   });
   expect(await tc.curveFiles(cacheMotor, { digest: correctedDigest })).toMatchObject({
     origin: 'cache', flown: { samples: curated.samples }, digest: { named: 'flown' },
@@ -1270,7 +1271,9 @@ describe('fetchMotorSpec, bundle only', () => {
     const spy = stubDownload([]);
     expect(await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { bundleOnly: true }).catch((e: unknown) => e)).toBeInstanceOf(tc.OfflineCurveError);
     // Positive control: the app's path flies the entry.
-    expect(Math.max(...(await tc.fetchMotorSpec(QUEST_C6, 5)).thrusts)).toBe(11.75);
+    const cached = await tc.fetchMotorSpec(QUEST_C6, 5);
+    expect(Math.max(...cached.thrusts)).toBe(11.75);
+    expect(cached.curveSource).toEqual({ origin: 'cache' });
     expect(spy).not.toHaveBeenCalled();
   });
 

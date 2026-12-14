@@ -1379,7 +1379,8 @@ describe('describeFile: the motor-independent fragment', () => {
     // An editor open consults this cache when the shipped chunk cannot load.
     const cacheKey = `tc:samples:v8:${read.motorId}`;
     localStorage.setItem(cacheKey, JSON.stringify({ curveEvidence: 2, t: Date.now(),
-      samples: read.usual.samples, masses: thrustcurve.headerMasses(read.usual), digests: [defaultDigest] }));
+      samples: read.usual.samples, masses: thrustcurve.headerMasses(read.usual), digests: [defaultDigest],
+      fileInfo: { simfileId: read.usual.simfileId, format: read.usual.format, source: read.usual.source } }));
     vi.resetModules();
     vi.doMock('../data/motorCurves.json', () => { throw new Error('Bundled curve load failed'); });
     try {
@@ -1389,7 +1390,12 @@ describe('describeFile: the motor-independent fragment', () => {
         catalogue: MOTOR_DB, exMotors: [], fetchSpec: (row, delay, digest) => cacheReader.fetchMotorSpec(row, delay, undefined, { digest }),
       }) })).snapshot;
       expect(cacheReader.motorCurveFiles(motorOf(warm).spec)).toMatchObject({ origin: 'cache', digest: { named: 'flown' } });
-      expect(motorOf(warm).spec).toEqual(motor.spec);
+      const warmSpec = motorOf(warm).spec as thrustcurve.RepairedMotorSpec;
+      expect(flightIdentity(warmSpec)).toBe(flightIdentity(motor.spec));
+      expect(warmSpec.ejectionDelay).toBe(motor.spec.ejectionDelay);
+      expect(warmSpec.curveSource).toEqual({
+        origin: 'cache', file: { simfileId: read.usual.simfileId, format: read.usual.format, source: read.usual.source },
+      });
       expect(await fingerprintOf(warm)).toBe(original);
     } finally {
       vi.doUnmock('../data/motorCurves.json');
@@ -1406,7 +1412,7 @@ describe('describeFile: the motor-independent fragment', () => {
     for (const digest of read.files.flatMap(thrustcurve.fileDigests)) {
       if (thrustcurve.pickDigestFile(read.files, digest, row) === read.usual) continue;
       const other = await thrustcurve.fetchMotorSpec(row, Infinity, undefined, { bundleOnly: true, digest });
-      if (JSON.stringify(other) === JSON.stringify(spec)) equivalents.push(digest);
+      if (flightIdentity(other) === flightIdentity(spec) && other.ejectionDelay === spec.ejectionDelay) equivalents.push(digest);
     }
     expect(equivalents.length).toBeGreaterThan(0);
     const xml = referenceXml().replace(/<motor configid="[^"]+">[\s\S]*?<\/motor>/, motor => motor
@@ -1419,7 +1425,10 @@ describe('describeFile: the motor-independent fragment', () => {
     const [b] = Object.values(picked.mountMotors);
     expect(a?.spec.designation).toBe('J1799N');
     expect(b?.meta.orkDigest).toBe(equivalents[0]);
-    expect(b?.spec).toEqual(a?.spec);
+    expect(flightIdentity(b!.spec)).toBe(flightIdentity(a!.spec));
+    expect(b?.spec.ejectionDelay).toBe(a?.spec.ejectionDelay);
+    expect((b!.spec as thrustcurve.RepairedMotorSpec).curveSource?.file?.simfileId)
+      .not.toBe((a!.spec as thrustcurve.RepairedMotorSpec).curveSource?.file?.simfileId);
     expect(await fingerprintOf(picked)).toBe(await fingerprintOf(plain));
   });
 

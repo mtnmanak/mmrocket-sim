@@ -542,6 +542,9 @@ describe('the site-temperature field', () => {
     expect(described, 'aria-describedby on the temperature input').toBeTruthy();
     const target = host.querySelector(`#${CSS.escape(described!)}`);
     expect(target?.textContent ?? '').toMatch(/^Filled in from your Site altitude/);
+    for (const word of ['shaded air', 'board sensor', 'midday', 'dawn', 'Lapse rate in the Guide glossary']) {
+      expect(target?.textContent).toContain(word);
+    }
     expect(target?.className).toContain('sr-only');
   });
 });

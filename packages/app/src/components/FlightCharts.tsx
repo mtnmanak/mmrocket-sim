@@ -20,6 +20,7 @@ import { formatReadout, tooltipPlugin } from '../chartTooltip.js';
 import { chartSummary, nameChartCanvas } from '../chartSummary.js';
 import { UnitChip } from './UnitChip.js';
 import { flightDataCsv } from '../services/flightDataCsv.js';
+import type { BarometricAtmosphere } from '../services/barometricAltitude.js';
 import { exportLayoutLabels, FULL_EXPORT_LABEL } from '../services/flightExportLayouts.js';
 import { flightXlsx } from '../services/flightXlsx.js';
 import { CSV_BOM, downloadBlob, stampedName } from '../services/fileName.js';
@@ -236,8 +237,9 @@ function Panel({ result, def, flightName, plots, expanded, onToggleExpand, onZoo
   );
 }
 
-export function FlightCharts({ result, flightName, onFullSeries, designName, staleReason, flightRunning, headingRef }: {
+export function FlightCharts({ result, flightName, onFullSeries, designName, staleReason, flightRunning, headingRef, atmosphere }: {
   result: FlightResult;
+  atmosphere?: BarometricAtmosphere;
   headingRef?: React.Ref<HTMLHeadingElement>;
   /** Saved run label, shared with the launch report; never the edited design. */
   flightName: string;
@@ -411,8 +413,8 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
     try {
       const full = await onFullSeries();
       const blob = kind === 'csv'
-        ? new Blob([CSV_BOM, flightDataCsv(full, prefs.units, exportLayout)], { type: 'text/csv;charset=utf-8' })
-        : new Blob([flightXlsx(full, prefs.units, exportLayout) as BlobPart], { type: XLSX_MIME });
+        ? new Blob([CSV_BOM, flightDataCsv(full, prefs.units, exportLayout, atmosphere)], { type: 'text/csv;charset=utf-8' })
+        : new Blob([flightXlsx(full, prefs.units, exportLayout, atmosphere) as BlobPart], { type: XLSX_MIME });
       await downloadBlob(blob, stampedName(designName, 'flight-data', kind), 'File', receiveFallback);
     } catch (e) {
       if (mounted.current && currentResult.current === result) setExportError(e instanceof Error ? e.message : String(e));

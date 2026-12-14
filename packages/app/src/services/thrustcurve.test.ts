@@ -685,7 +685,7 @@ J1026 38 625.5 P 0.616 1.172 Loki
    */
   it('AeroTech E16W: no impulse note — the curve flown IS the certified 37.67 N·s', async () => {
     const { MOTOR_DB } = await import('./motorDb.js');
-    const { fetchMotorSpec, isImpulseNote } = await import('./thrustcurve.js');
+    const { fetchMotorSpec, isImpulseNote, motorCurveFiles } = await import('./thrustcurve.js');
     const e16w = MOTOR_DB.find((x) => x.manufacturerAbbrev === 'AeroTech' && x.designation === 'E16W')!;
     const spec = await fetchMotorSpec(e16w, 4);
     expect(fileImpulseNs({ samples: spec.times.map((time, i) => ({ time, thrust: spec.thrusts[i]! })) }))
@@ -693,6 +693,12 @@ J1026 38 625.5 P 0.616 1.172 Loki
     // The raw file starts at 0.132 s and 32.22 N, so it integrates 2.1 N·s short:
     // "−5.6 % … expect apogee to read low" for a motor that flies exactly right.
     expect(spec.curveRepairs?.filter(isImpulseNote) ?? []).toEqual([]);
+    expect(spec.catalogueImpulseNs).toBe(e16w.totImpulseNs);
+    const read = motorCurveFiles(spec)!;
+    expect(read.flown.simfileId).toBeTruthy();
+    expect(JSON.parse(JSON.stringify(spec)).curveSource).toEqual({
+      origin: 'bundle', file: { simfileId: read.flown.simfileId, source: read.flown.source, format: read.flown.format },
+    });
   });
 
   it('AeroTech J570W: says it flies 6.2 % over its certification, which the raw file hid', async () => {

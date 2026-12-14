@@ -951,6 +951,8 @@ export function defaultDelay(motor: TcMotor): number | null {
  * same approximation OpenRocket applies to RASP data without CG info).
  */
 export type RepairedMotorSpec = MotorSpec & {
+  curveSource?: { origin: CurveOrigin; file?: CurveFileInfo; cachedFrom?: CachedCurveOrigin };
+  catalogueImpulseNs?: number;
   /** The quarantine ruling in effect when an affected catalogue curve was loaded. */
   curveQuarantineVersion?: string;
   /** Source metadata captured with an EX curve, independent of later library edits. */
@@ -1159,8 +1161,11 @@ function isCurrentCurveCache(entry: unknown): entry is { samples: TcSample[]; ma
 /** Where a cached curve came from: the curated snapshot's curves file, or a thrustcurve.org download. */
 export type CachedCurveOrigin = 'snapshot' | 'download';
 
+type CurveFileInfo = Pick<TcSimFile, 'simfileId' | 'format' | 'source'>;
+
 /** A cache entry as read: the curve, its checked masses, and whichever tags it carries (see the comment above). */
 interface CachedCurve {
+  fileInfo?: CurveFileInfo;
   samples: TcSample[];
   masses: TcHeaderMasses | null;
   verifiedEvidence: boolean;
@@ -1318,6 +1323,7 @@ function writeCurveCache(
     .filter(digest => !flyableDigests.has(digest));
   const entry = JSON.stringify({
     samples: file.samples, masses: headerMasses(file), curveEvidence: CURVE_EVIDENCE_VERSION, t: Date.now(), origin, source,
+    fileInfo: { simfileId: file.simfileId, format: file.format, source: file.source },
     ...(origin === 'download' ? { downloadIdentityChecked: true } : {}),
     ...(quarantineVersion ? { quarantineVersion } : {}),
     ...(digests.length ? { digests } : {}),
@@ -1391,8 +1397,16 @@ function readCurveCache(motorId: string): CachedCurve | null {
     const motorDigests = digestList(tags['motorDigests']);
     const unusableDigests = digestList(tags['unusableDigests']);
     const motorDigestsSource = typeof tags['motorDigestsSource'] === 'string' ? tags['motorDigestsSource'] : undefined;
+    const rawInfo = plainObject(tags['fileInfo']) ? tags['fileInfo'] : {};
+    const { simfileId, format, source: fileSource } = rawInfo;
+    const fileInfo = {
+      ...(typeof simfileId === 'string' && simfileId ? { simfileId } : {}),
+      ...(typeof format === 'string' && format ? { format } : {}),
+      ...(typeof fileSource === 'string' && fileSource ? { source: fileSource } : {}),
+    };
     return {
       samples: parsed.samples, masses, verifiedEvidence: true,
+      ...(Object.keys(fileInfo).length > 0 ? { fileInfo } : {}),
       ...(origin ? { origin } : {}), ...(digests ? { digests } : {}), ...(motorDigests ? { motorDigests } : {}),
       ...(motorDigestsSource ? { motorDigestsSource } : {}),
       ...(unusableDigests ? { unusableDigests } : {}),
@@ -1441,6 +1455,8 @@ export interface CurveFiles {
   digest?: { value: string; named: NamedCurve };
   /** For origin 'cache': what wrote the entry, when the entry says (v0.196 entries do not). */
   cachedFrom?: CachedCurveOrigin;
+  /** File label from the cache, independent of the samples and digest evidence. */
+  cachedFileInfo?: CurveFileInfo;
   /**
    * The cache flew IN PLACE of a file the digest may name, because the
    * snapshot's curves file or thrustcurve.org could not be asked ('offline':
@@ -1577,6 +1593,7 @@ export async function curveFiles(
       ...(entry.digests ? { digests: entry.digests } : {}) };
     return remember({ motorId, origin: 'cache', files: [file], flown: file, usual: file,
       ...(digest ? { digest: { value: digest, named } } : {}),
+      ...(entry.fileInfo ? { cachedFileInfo: entry.fileInfo } : {}),
       ...(entry.origin ? { cachedFrom: entry.origin } : {}), ...(fallback ? { cacheFallback: fallback } : {}) });
   };
   if (cacheOnly) {
@@ -1868,7 +1885,14 @@ export async function fetchMotorSpec(
     } : {}),
   } : spec;
   const quarantineVersion = curveQuarantineVersion(motor.motorId);
-  const loaded = quarantineVersion ? { ...result, curveQuarantineVersion: quarantineVersion } : result;
+  const file = read.origin === 'cache' ? read.cachedFileInfo
+    : { simfileId: flown.simfileId, format: flown.format, source: flown.source };
+  const loaded = {
+    ...result,
+    curveSource: { origin: read.origin, ...(file ? { file } : {}), ...(read.cachedFrom ? { cachedFrom: read.cachedFrom } : {}) },
+    ...(Number.isFinite(motor.totImpulseNs) && motor.totImpulseNs > 0 ? { catalogueImpulseNs: motor.totImpulseNs } : {}),
+    ...(quarantineVersion ? { curveQuarantineVersion: quarantineVersion } : {}),
+  };
   specCurveReads.set(loaded, read);
   return loaded;
 }

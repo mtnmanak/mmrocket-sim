@@ -13,14 +13,14 @@ import { equivalentExitDiameterM, stageMotors } from './nozzleFollow.js';
 import { withFlownNozzles, withFlownNozzleWeights } from './flownNozzles.js';
 import { num, numOpt, numOrNull } from '../tree/nodeNum.js';
 import { noteField, noteText } from './noteField.js';
-import { nozzleForMountedEx, nozzleForMotorId } from './nozzleDb.js';
+import { nozzleDbFailed, nozzleForMountedEx, nozzleForMotorId } from './nozzleDb.js';
 import { configurationMotorLabel, displayDesignation, displayMotorManufacturer, fitsMount, flownMotorLabel, legacyMotorLabel, motorLabel, isHighPower, type MotorDbEntry } from './motorDb.js';
 import { labelCatalogue, loadoutMotorNames, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
 import { keptBatchMotorLabels, mountLoadoutText, namedBatchMounts, validBatchMounts } from './batchLoadout.js';
 import { delayPolicy, policyDelayOptions } from './motorDelayPolicy.js';
 import { defaultDelay, fetchMotorSpec, requireCurveBundle, type TcMotor } from './thrustcurve.js';
 import { motorIdentity, shiftMotorMass } from './hardwareMass.js';
-import { buildSimRun, type BatchMountRecord, type MotorMeta, type RunMountPath, type SimRun } from './simReport.js';
+import { buildSimRun, pressureThrustActive, type BatchMountRecord, type MotorMeta, type RunMountPath, type SimRun } from './simReport.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
 import { aeroModelFor, rogersKbfFor, type AeroMode } from './flightPipeline.js';
@@ -28,7 +28,8 @@ import type { MountMotor } from '../model/design.js';
 import { overrideFor } from './flightState.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import type { DelayResolution } from './autoDelaySolver.js';
-import { flyLaunch, writeMountMotor } from './flightRunner.js';
+import { flyLaunch, installedMounts, writeMountMotor } from './flightRunner.js';
+import { firingMotors, flownCurveReports } from './flownCurves.js';
 import { flownMaxFlightTimeS, kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { NON_PHYSICAL_COMPONENT_KEYS, physicsKeyOf, provenanceKeyOf } from './designDerivation.js';
 import { CATALOGUE_LINK_KEYS } from './presets.js';
@@ -693,6 +694,7 @@ export interface BatchSweepInput {
   assignedIgnitions: Record<string, { event: IgnitionEvent; delay: number }>;
   assignedAutoDelays?: Record<string, boolean>;
   refusedMountIds?: readonly string[];
+  measuredDryMassKg?: number | null;
   weighed?: BatchWeighed;
   /** Hardware already in assignedMotors, including an accepted legacy weighing. Provenance only. */
   retainedHardware?: Pick<BatchWeighed, 'mountId' | 'deltaKg'>;
@@ -1081,6 +1083,22 @@ async function runOwnedBatchSweep(
     return validBatchMounts(labelled) ? labelled : undefined;
   };
 
+  const reportExitLookups = new Map<string, Promise<number | null | undefined>>();
+  const reportExitFor = (id: string, firing: ReturnType<typeof firingMotors>): Promise<number | null | undefined> => {
+    if (id.startsWith('ex:') && !deps.nozzleFor) {
+      return Promise.resolve(nozzleForMountedEx(id, firing.map(([, motor]) => motor))?.exitDiameterM ?? null);
+    }
+    let lookup = reportExitLookups.get(id);
+    if (!lookup) {
+      lookup = Promise.resolve().then(() => nozzleFor(id)).then(
+        row => !deps.nozzleFor && nozzleDbFailed() ? undefined : row?.exitDiameterM ?? null,
+        () => undefined,
+      );
+      reportExitLookups.set(id, lookup);
+    }
+    return lookup;
+  };
+
   /**
    * ONE FLIGHT, for either pass: the model choice, the Mach backstop and the
    * delay rule. `legs` is the target mount's motor for a single-motor row, or
@@ -1156,13 +1174,14 @@ async function runOwnedBatchSweep(
       if (mm.meta.autoDelay && soldDelays?.length && soldDelays.every(d => !Number.isFinite(d))) pluggedLegs.add(id);
     }
     const adviseFixedDelays = new Set(litLegs.filter(l => delaySearch.advises.has(l.entry)).map(l => l.mountId));
+    const mountNames = Object.fromEntries([...mounts.map((m) => [m.id, m.label]),
+      ...motorMounts(probeTree).filter(m => !mounts.some(original => original.id === m.id))
+        .map(m => [m.id, displayNames.get(m.id!) ?? mountName(m)])]);
     const flight = await flyLaunch(rocket, {
       assigned, tree: probeTree, adviseFixedDelays,
       candidateDelayEntries: new Map(legs.map(l => [l.mountId, l.entry])),
       refusedMountIds: [...refused], hardware: undefined, primaryMountId: legs[0]!.mountId,
-      mountNames: Object.fromEntries([...mounts.map((m) => [m.id, m.label]),
-        ...motorMounts(probeTree).filter(m => !mounts.some(original => original.id === m.id))
-          .map(m => [m.id, displayNames.get(m.id!) ?? mountName(m)])]),
+      mountNames,
       simOptions: simOpts, aeroMode, supersonic: model === 'supersonic',
       supersonicSimOptions: supersonicSimOpts,
       isOnLaunchStage: (id) => isOnLaunchStage(probeTree, id),
@@ -1174,21 +1193,37 @@ async function runOwnedBatchSweep(
     const bestSoldDelayMounts = flight.delayResolution.mounts.filter(m => adviseFixedDelays.has(m.mountId)
       && m.recommendedDelay !== null && m.recommendedDelay === m.flownDelay).map(m => m.mountName);
     const optimumForPlugged = flight.delayResolution.mounts.some(m => m.exception === 'plugged-on-charge');
+    const flownModel = { aeroModel: aeroModelFor(aeroMode, flight.usedSupersonic), rogersKbf: rogersKbfFor(kbf, flight.usedSupersonic) };
+    const firing = firingMotors(flight.result, probeTree, installedMounts(assigned, [...refused]));
+    const ids = new Set(firing.flatMap(([, motor]) => {
+      const id = motor.meta.exMotorId ?? motor.meta.motorId;
+      return id ? [id] : [];
+    }));
+    const reportExits = new Map(pressureThrustActive(flownModel)
+      ? await Promise.all([...ids].map(async id => [id, await reportExitFor(id, firing)] as const)) : []);
+    const retainedWeighing = retainedHardware && !targetIds.includes(retainedHardware.mountId)
+      && flight.delayResolution.mounts.some(m => m.mountId === retainedHardware.mountId) ? retainedHardware : undefined;
     return {
       res: flight.result, execMs: flight.execMs, flownDelay: flight.flownDelayS,
       delayResolution: flight.delayResolution, primaryMountId: legs[0]!.mountId,
       bestSoldDelayMounts, optimumForPlugged, autoDelay: (autoDelay || !!legs[0]?.noListedDelay)
         && assigned.find(([id]) => id === legs[0]!.mountId)?.[1].meta.autoDelay === true,
-      aeroModel: aeroModelFor(aeroMode, flight.usedSupersonic),
-      rogersKbf: rogersKbfFor(kbf, flight.usedSupersonic),
+      ...flownModel,
+      firing, mountNames, reportExits,
       // Provenance keys catalogue curves; hardware has its own motor-set term.
       assigned: assigned.map(([id, mm]): [string, MountMotor] => [id,
         !legs.some((l) => l.mountId === id) ? { ...mm, ...overrideFor(input.assignedMountMotors, id), ignition: mm.ignition } : mm,
       ]),
-      otherHardwareDeltaKg: retainedHardware && !targetIds.includes(retainedHardware.mountId)
-        && flight.delayResolution.mounts.some((m) => m.mountId === retainedHardware.mountId)
-        ? retainedHardware.deltaKg : 0,
+      retainedWeighing,
     };
+  };
+
+  const curveReportsFor = (flight: Awaited<ReturnType<typeof flyLegs>>, batchMounts: BatchMountRecord[] | undefined,
+    candidateEntries: ReadonlyMap<string, BatchCandidate>) => {
+    const resolved = motorAdvisoriesFor(flight.firing, flight.delayResolution.mounts, candidateEntries).advisoryMotors;
+    const recordedNames = new Map(batchMounts?.map(mount => [mount.mountId, mount.motor]));
+    const named = resolved.map(([id, motor]) => [id, { ...motor, label: recordedNames.get(id) ?? motor.label }] as const);
+    return flownCurveReports(named, flight.mountNames, catalogue, id => flight.reportExits.get(id));
   };
 
   const n = candidates.length;
@@ -1271,6 +1306,8 @@ async function runOwnedBatchSweep(
           },
           noListedDelay: listsNoDelay(entry),
         })), tree);
+      const appliedWeighed = weighed && targetIds.includes(weighed.mountId) && isWeighedCandidate(entry, weighed);
+      const carriedWeighing = appliedWeighed && f.delayResolution.mounts.some(mount => mount.mountId === weighed.mountId);
       const provenance = provenanceKeyOf({
         physicsKey: physicsKeyOf((kbf ? keyTree : await classicKeyTree(tree, f.assigned, entry.motorId === loadedIdOnTarget)).components),
         tree: withFlownNozzleWeights(keyTree, weights),
@@ -1278,7 +1315,7 @@ async function runOwnedBatchSweep(
         assigned: f.assigned.map(([id, mm]) => [id, targetIds.includes(id) ? {
           ...mm, spec: f.optimumForPlugged && mm.meta.autoDelay ? { ...spec, ejectionDelay: provisionalDelay(entry) } : spec,
         } : mm]),
-        hardwareDeltaKg: weighed && targetIds.includes(weighed.mountId) && isWeighedCandidate(entry, weighed) ? weighed.deltaKg : f.otherHardwareDeltaKg,
+        hardwareDeltaKg: appliedWeighed ? weighed.deltaKg : f.retainedWeighing?.deltaKg ?? 0,
         launch,
         aero,
       });
@@ -1286,6 +1323,8 @@ async function runOwnedBatchSweep(
       const batchMounts = batchMountsFor(tree, candidateEntries, f.delayResolution.mounts, designMountNames, f.res);
       const motorDisplayName = batchFlownName(entry, f.flownDelay, catalogue);
       const run = buildSimRun({
+        flownCurves: curveReportsFor(f, batchMounts, candidateEntries),
+        ...(input.measuredDryMassKg === null ? { unweighed: carriedWeighing || f.retainedWeighing ? 'airframe' : 'pad' } : {}),
         motorDisplayName,
         maxFlightTimeS: flownMaxFlightTimeS(launch),
         units,
@@ -1488,7 +1527,7 @@ async function runOwnedBatchSweep(
                 ...(f.optimumForPlugged && mm.meta.autoDelay ? { ejectionDelay: provisionalDelay(entries[leg]!) } : {}) },
             } : mm];
           }),
-          hardwareDeltaKg: appliedWeighed ? weighed!.deltaKg : f.otherHardwareDeltaKg,
+          hardwareDeltaKg: appliedWeighed ? weighed!.deltaKg : f.retainedWeighing?.deltaKg ?? 0,
           launch,
           aero,
         });
@@ -1496,6 +1535,8 @@ async function runOwnedBatchSweep(
         const batchMounts = batchMountsFor(split.tree, candidateEntries,
           f.delayResolution.mounts, splitMountNames, f.res, split.mountGroups ? undefined : target.id);
         const run = buildSimRun({
+          flownCurves: curveReportsFor(f, batchMounts, candidateEntries),
+          ...(input.measuredDryMassKg === null ? { unweighed: appliedWeighed || f.retainedWeighing ? 'airframe' : 'pad' } : {}),
           maxFlightTimeS: flownMaxFlightTimeS(launch),
           units, advisoryLimits,
           weatherSnapshot,

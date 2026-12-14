@@ -501,6 +501,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
         ...(effectiveSkipMirrors ? { skipMirrors: true } : {}),
         ...(allMatching ? { targetMountIds: targetIds } : {}),
         configuration: configurationForMount?.(allMatching ? undefined : sel.id, allMatching ? targetIds : undefined),
+        measuredDryMassKg: design.measured.massKg,
         assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays, refusedMountIds, weighed, retainedHardware,
         model: batchModel, autoDelay: criteria.autoDelay, launch, weatherSnapshot, rocketName,
       }, { signal: ctrl.signal, onProgress: setProgress, onRows: setRows, designFingerprint });

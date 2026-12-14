@@ -1071,7 +1071,14 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // STAB1 consolidates stability comparisons and draws the shared verdict.
     // SimResults and stabilityWording tests cover the displayed states.
     // 193(b) adds the Mach 2 suffix to the report title hint; SimResults.test covers 2.00 and above.
-    'components/SimResults.tsx': reviewedCensus.app['components/SimResults.tsx'] - 2 + 1,
+    // U1 names the measured apogee sensitivity in the unweighed line. The
+    // temperature help compares times of day. Neither adds a physical test.
+    // SimResults and flyBuiltDesign tests cover both weighing disclosures.
+    'components/LaunchPanel.tsx': reviewedCensus.app['components/LaunchPanel.tsx'] + 1,
+    'components/SimResults.tsx': reviewedCensus.app['components/SimResults.tsx'] - 2 + 1 + 1,
+    // The appended barometric cell converts to the selected altitude unit.
+    // simStore tests cover a recorded zero and an unavailable measurement.
+    'services/simStore.ts': reviewedCensus.app['services/simStore.ts'] + 1,
     'components/StatTiles.tsx': reviewedCensus.app['components/StatTiles.tsx'] - 4,
     // W4J S3c-8 counts four CSS child selectors, with no physical comparison.
     // useDialog.test and BatchSimulate.sweep.test cover the focus boundaries.

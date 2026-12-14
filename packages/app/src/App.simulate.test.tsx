@@ -15,6 +15,7 @@ import { padMassSetKey } from './services/configSync.js';
 import { applyDesignNameFallback } from './services/designFile.js';
 import { deriveLaunchInputs, type AeroState, type DesignState } from './services/designDerivation.js';
 import { flightDesignFingerprint } from './services/designFingerprint.js';
+import { exToMotorSpec, parseEng } from './services/exMotors.js';
 import { catalogueMotorMass, LEGACY_PAD_MASS_KEY } from './services/hardwareMass.js';
 import { importMark, type ImportedDesign } from './services/importApply.js';
 import { DEFAULT_CONDITIONS } from './services/launchConditions.js';
@@ -31,6 +32,7 @@ import { comparable, idFree } from './services/simulate.testSupport.js';
 import type { FreshSimRun } from './services/simReport.js';
 import type { MountMotor } from './model/design.js';
 import { flyBuiltDesign, simulateDesign, type SimulateDesignResult } from './services/simulateDesign.js';
+import * as impulseBand from './services/impulseBand.js';
 import { withFlownNozzles } from './services/flownNozzles.js';
 import { stageMotors } from './services/nozzleFollow.js';
 import { publishedExitSync } from './services/nozzleDb.js';
@@ -891,6 +893,105 @@ async function fileCase(bytes: Uint8Array, name: string, aero: AeroState,
 }
 
 const fixture = (name: string) => new Uint8Array(readFileSync(join(FIXTURES, name)));
+
+it.each([false, true])('only probes the opted-in impulse band after showing the main result (%s)', async enabled => {
+  prefs(CLASSIC);
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, ...(enabled ? { impulseBand: true } : {}) }));
+  const host = await mountApp();
+  await waitFor(starterStored, 'the starter motor to land');
+  let mainWasVisible = false;
+  const probe = vi.spyOn(impulseBand, 'flyImpulseBand').mockImplementation(() => {
+    mainWasVisible = host.textContent?.includes('Geometric apogee') === true
+      && host.textContent?.includes('Impulse band calculating…') === true && runs() === 1;
+    return { percentages: [10], lowerThrustApogeeM: 100, higherThrustApogeeM: 200 };
+  });
+  try {
+    await launch(host);
+    await waitFor(() => host.textContent?.includes('A barometric altimeter would read') === true, 'the main report');
+    if (enabled) await waitFor(() => probe.mock.calls.length > 0, 'the impulse band');
+    await settle(50);
+    expect(probe).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    expect(mainWasVisible).toBe(enabled);
+    expect(host.textContent?.includes('Higher thrust')).toBe(enabled);
+    expect(runs()).toBe(1);
+    const out = await vi.mocked(flyBuiltDesign).mock.results.at(-1)!.value;
+    expect(writtenRuns()[0]?.maxAltitude).toBe(out.run.maxAltitude);
+  } finally {
+    probe.mockRestore();
+  }
+}, 60000);
+
+it.each(['new design', 'launch conditions'])('clears the pending impulse band after changing %s', async change => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, impulseBand: true }));
+  const host = await mountApp();
+  await waitFor(starterStored, 'the starter motor to land');
+  const probe = vi.spyOn(impulseBand, 'flyImpulseBand');
+  const frame = vi.spyOn(globalThis, 'requestAnimationFrame');
+  let paint: FrameRequestCallback | undefined;
+  const fly = vi.mocked(flyBuiltDesign);
+  const original = fly.getMockImplementation()!;
+  fly.mockImplementationOnce(async input => {
+    const out = await original(input);
+    frame.mockImplementationOnce(callback => { paint = callback; return 0; });
+    return out;
+  });
+  const click = async (label: string) => act(async () => {
+    [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === label)!.click();
+  });
+  try {
+    await launch(host);
+    await waitFor(() => !!paint && !!host.textContent?.includes('Impulse band calculating…'), 'the pending comparison');
+    if (change === 'new design') {
+      await click('Design');
+      await click('✕ New');
+      await click('Discard & start new');
+    } else {
+      await click('Motors & Configuration');
+      const altitude = [...host.querySelectorAll('label')].find(label => label.textContent?.startsWith('Site altitude'))?.control;
+      expect(altitude).toBeInstanceOf(HTMLInputElement);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(altitude, '10');
+        altitude!.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+    await click('Results');
+    const history = [...host.querySelectorAll('.panel')].find(panel => panel.querySelector('h2')?.textContent?.startsWith('Saved simulations'))!;
+    await act(async () => [...history.querySelectorAll('button')].find(b => b.textContent === 'Show')!.click());
+    await act(async () => host.querySelector<HTMLElement>('.motor-row')!.click());
+    expect(host.textContent).toContain('A barometric altimeter would read');
+    expect(host.textContent).not.toContain('Impulse band calculating…');
+    await act(async () => { paint!(performance.now()); });
+    await settle(30);
+    expect(probe).not.toHaveBeenCalled();
+    expect(runs()).toBe(1);
+  } finally {
+    probe.mockRestore();
+    frame.mockRestore();
+  }
+}, 60000);
+
+it('reports a known missing imported exit even when the catalogue nozzle download failed', async () => {
+  prefs(CLASSIC);
+  const tree = defaultTree();
+  const ex = parseEng('C6 18 70 5 0.010 0.025 EX\n0 0\n0.1 12\n0.3 6\n1.8 5\n2 0')[0]!;
+  const mm: MountMotor = { label: 'C6-5', spec: exToMotorSpec(ex, 5),
+    meta: { label: 'C6-5', exMotorId: ex.motorId }, ignition: { event: 'automatic', delay: 0 } };
+  const state: DesignState = { tree, mountMotors: { [motorMounts(tree)[0]!.id!]: mm }, launch: DEFAULT_CONDITIONS,
+    measured: { massKg: null, cgM: null }, activeConfigId: null, savedConfigs: [] };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ ...state, savedAt: 1, appVersion: APP_VERSION }));
+  const failed = vi.spyOn(nozzleDb, 'nozzleDbFailed').mockReturnValue(true);
+  try {
+    const host = await mountApp();
+    await waitFor(() => [...host.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Launch' && !b.disabled), 'Launch enabled');
+    await launch(host);
+    await waitFor(() => runs() === 1, 'the imported motor flight');
+    expect(writtenRuns()[0]?.flownCurves).toEqual([expect.objectContaining({ source: 'Imported .eng curve', missingPublishedExit: true })]);
+    const headless = await simulateDesign(state, { aero: CLASSIC });
+    expect(headless.run.flownCurves).toEqual([expect.objectContaining({ source: 'Imported .eng curve', missingPublishedExit: true })]);
+  } finally {
+    failed.mockRestore();
+  }
+}, 60000);
 
 it('N032 header apogee and flight announcement follow Altitude with independent horizontal units', async () => {
   prefs(CLASSIC);

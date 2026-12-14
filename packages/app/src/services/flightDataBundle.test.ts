@@ -17,6 +17,7 @@ import { exportConfigs } from './exportAssembly.js';
 import { loadRuns, runsToCsv, runsToTable } from './simStore.js';
 import { FlightDataBundleDialog } from '../components/FlightDataBundleDialog.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
+import { isaPressurePa } from './atmosphere.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -33,6 +34,34 @@ const input = () => ({ design: { name: 'Test', tree: defaultTree(),
 const filesOf = (x = input()) => unzipSync(buildFlightDataBundle(x).bytes);
 
 describe('flight-data bundle', () => {
+  it('appends the barometric column to both CSVs and records the apogee in run.json', () => {
+    const result = { summary: {}, events: [], series: { time: [0, 1], altitude: [0, 100],
+      P: [isaPressurePa(1100), isaPressurePa(1190)] } } as unknown as FlightResult;
+    const files = unzipSync(buildFlightDataBundle({ ...input(), run: { ...run, barometricApogeeM: 90 }, result }).bytes);
+    const series = strFromU8(files['flight-data.csv']!).split('\n');
+    expect(series[0]?.split(',').at(-1)).toBe('A barometric altimeter would read (m)');
+    expect(Number(series[2]?.split(',').at(-1))).toBeCloseTo(90, 7);
+    const rows = strFromU8(files['run.csv']!).split('\n');
+    expect(rows[0]?.split(',').at(-1)).toBe('A barometric altimeter would read (m)');
+    expect(rows[1]?.split(',').at(-1)).toBe('90');
+    expect(JSON.parse(strFromU8(files['run.json']!)).barometricApogeeM).toBe(90);
+  });
+
+  it('uses the recorded run atmosphere for the series after the design conditions change', () => {
+    const p0 = isaPressurePa(1000, { effectiveKbf: true });
+    const p1 = isaPressurePa(1500, { effectiveKbf: true });
+    const result = { summary: {}, events: [], series: { time: [0, 1], altitude: [0, 79],
+      P: [p0, p0 + (p1 - p0) * 79 / 500] } } as unknown as FlightResult;
+    const recorded = { ...run, rogersKbf: true, barometricApogeeM: 79,
+      exportContext: runExportContext({ ...DEFAULT_CONDITIONS, launchAltitudeM: 1000 }) };
+    const x = input();
+    const files = unzipSync(buildFlightDataBundle({ ...x, design: { ...x.design,
+      launch: { ...x.design.launch, launchAltitudeM: 2000, temperatureC: 40 } }, run: recorded, result }).bytes);
+    const [header, , peak] = strFromU8(files['flight-data.csv']!).split('\n').map(line => line.split(','));
+    const index = header!.indexOf('A barometric altimeter would read (m)');
+    expect(Number(peak?.[index])).toBeCloseTo(79, 6);
+  });
+
   it('exports the recorded fingerprint and shares the recorded weather place only with bundle consent', () => {
     const x = input();
     const weather: WeatherSnapshot = {
@@ -53,11 +82,14 @@ describe('flight-data bundle', () => {
       expect(JSON.parse(strFromU8(files['run.json']!)).designFingerprint).toBe(designFingerprint);
       expect(strFromU8(files['design.ork']!)).toContain(editedDesign.name);
     }
-    expect(strFromU8(withLocation['run.csv']!)).toMatch(/,Recorded town$/);
-    expect(strFromU8(withoutLocation['run.csv']!)).toMatch(new RegExp(designFingerprint + ',$'));
+    expect(strFromU8(withLocation['run.csv']!)).toMatch(/,Recorded town,$/);
+    expect(strFromU8(withoutLocation['run.csv']!)).toMatch(new RegExp(designFingerprint + ',,$'));
     expect(Object.values(withoutLocation).map(file => strFromU8(file)).join('')).not.toContain('Recorded town');
-    expect(runsToCsv([selected])).toMatch(new RegExp(designFingerprint + ',$'));
-    expect(runsToTable([selected]).rows[0]!.at(-1)).toBe('');
+    expect(runsToCsv([selected])).toMatch(new RegExp(designFingerprint + ',,$'));
+    const table = runsToTable([selected]);
+    const weatherColumn = table.headers.indexOf('Weather place');
+    expect(weatherColumn).toBeGreaterThanOrEqual(0);
+    expect(table.rows[0]![weatherColumn]).toBe('');
     expect(strFromU8(filesOf({ ...x, includeCoordinates: true })['run.csv']!)).toMatch(/,,,,,$/);
   });
 

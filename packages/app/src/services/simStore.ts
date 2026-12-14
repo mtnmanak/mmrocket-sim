@@ -4,6 +4,8 @@ import { validRunExportContext } from './runExportContext.js';
 import type { DesignMatchKey } from './simReport.js';
 import { restoredWarnings, storedWarnings } from './storedWarnings.js';
 import { csvCell } from './csvUtil.js';
+import { BAROMETRIC_ALTITUDE_LABEL } from './barometricAltitude.js';
+import { validFlownCurveReport } from './flownCurves.js';
 import { deploymentVerdict, openingVerdict, descentVerdict, formatRunStability, incompleteFlightWarning, reconcileRunStability, runStabilityState, runStoppedEarly, SAFETY, type SimRun } from './simReport.js';
 import { flownMaxFlightTimeS, MAX_FLIGHT_TIME_S_RANGE } from './launchConditions.js';
 import { isAeroModel } from './aeroProvenance.js';
@@ -126,6 +128,10 @@ export function loadRuns(): SimRun[] {
     const runIds = new Set(list.map(r => r.id));
     for (const r of list) {
       reconcileRunStability(r);
+      if (!Number.isFinite(r.barometricApogeeM)) delete r.barometricApogeeM;
+      if (Array.isArray(r.flownCurves)) r.flownCurves = r.flownCurves.filter(validFlownCurveReport);
+      else delete r.flownCurves;
+      if (r.unweighed !== 'airframe' && r.unweighed !== 'pad') delete r.unweighed;
       if (!Array.isArray(r.launchGuideDesignValues)
         || !r.launchGuideDesignValues.every(key => key === 'cg' || key === 'cp' || key === 'stability')) {
         delete r.launchGuideDesignValues;
@@ -859,9 +865,18 @@ function flag(v: boolean | null): string {
 export function runsToCsv(runs: SimRun[], units?: UnitSelection, railThreshold: number = SAFETY.minRodExitVelocity,
   provenance: DesignMatchKey | null = null, { includeWeatherPlace = false } = {}): string {
   const cols = buildColumns(units, railThreshold, provenance, false, includeWeatherPlace);
+  cols.push(barometricRunColumn(units));
   const header = cols.map(([label]) => csvCell(label)).join(',');
   const rows = runs.map((r) => cols.map(([, f]) => csvCell(f(r))).join(','));
   return [header, ...rows].join('\n');
+}
+
+function barometricRunColumn(units?: UnitSelection): [string, (run: SimRun) => number | string] {
+  const unit = units?.altitude ?? 'm';
+  return [`${BAROMETRIC_ALTITUDE_LABEL} (${unit})`, run => {
+    const height = run.barometricApogeeM;
+    return height == null || !Number.isFinite(height) ? '' : Number(siToUi('altitude', unit, height).toPrecision(6));
+  }];
 }
 
 /**
@@ -884,5 +899,8 @@ export function runsToTable(runs: SimRun[], units?: UnitSelection, railThreshold
       rows.forEach((row, i) => row.push(values[i]!));
     }
   }
+  const [label, value] = barometricRunColumn(units);
+  headers.push(label);
+  rows.forEach((row, i) => row.push(value(runs[i]!)));
   return { headers, rows };
 }

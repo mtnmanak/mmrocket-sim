@@ -2856,6 +2856,36 @@ function separateRing(n = 4) {
   return { tree, mounts, target: mounts[0]!, targetMountIds: mounts.map(m => m.id) };
 }
 
+it.each([null, 0.2])('records the resolved curves and per-row weighing for single and mixed batches (dry mass %s)', async measuredDryMassKg => {
+  const setup = separateRing();
+  setup.tree.components[0]!.nozzleExitDiameter = 0.014;
+  const candidates = [entry('a', 'Acme', 'E20', '3-5-7'), entry('b', 'Acme', 'E22', '3-5-7')];
+  const loaded = loadedMotor('a', 'E20');
+  const split = batchRingSplits(setup.tree, setup.mounts).halves!;
+  const { rows } = await sweep(input(setup.tree, { ...setup, candidates, splits: [split], autoDelay: true, model: 'kbf',
+    measuredDryMassKg, assignedMountMotors: { ring0: loaded }, assignedMotorIds: { ring0: 'a' },
+    assignedMotors: { ring0: loaded.spec }, weighed: { mountId: 'ring0', identity: 'Acme/E20', name: 'E20', pinned: false,
+      deltaKg: 0.01, perMotorShiftKg: 0.01 },
+  }), { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles({ a: 0.01 }) });
+  expect(rows.filter(row => row.combo)).toHaveLength(2);
+  expect(rows.filter(row => !row.combo)).toHaveLength(2);
+  const weighedRows = rows.filter(row => row.run?.batchMounts?.find(mount => mount.mountId === 'ring0')?.motor?.includes('E20'));
+  expect(weighedRows.map(row => row.combo)).toEqual([false, true]);
+  for (const row of rows) {
+    expect(row.error).toBeUndefined();
+    const run = row.run!;
+    expect(run.delayResolution?.mounts.some(mount => mount.mode === 'auto')).toBe(true);
+    const recorded = run.batchMounts!.flatMap(mount => mount.motor === null ? [] : [mount.motor]);
+    expect(recorded).toHaveLength(4);
+    expect(run.flownCurves?.map(report => report.motor).sort()).toEqual(recorded.sort());
+    for (const report of run.flownCurves!) {
+      expect(report.motor).not.toContain('auto delay');
+      expect(report.missingPublishedExit).toBe(report.motor.includes('E22') ? true : undefined);
+    }
+    expect(run.unweighed).toBe(measuredDryMassKg !== null ? undefined : weighedRows.includes(row) ? 'airframe' : 'pad');
+  }
+}, 60_000);
+
 describe('DP1 per-lit-group delay-probe counts', () => {
   const cases = [
     { deployEvent: 'apogee', delays: '', expected: 2 },

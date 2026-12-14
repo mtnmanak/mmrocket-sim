@@ -42,6 +42,8 @@ import { branchLandings, flightLimitAdvice, groundWindAdvice, peakAirspeed, plug
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { cachedCurveFallbackNote } from './thrustcurve.js';
 import { BASE_DRAG_MARGIN_NOTE } from './baseDragImportNotes.js';
+import { barometricApogee } from './barometricAltitude.js';
+import type { FlownCurveReport } from './flownCurves.js';
 
 /** The catalogue ID comes from loaded metadata, never a delay identity or an EX library ID. */
 function catalogueMotorId(id: string | undefined): string | undefined {
@@ -660,6 +662,11 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
 
   // Results (SI)
   maxAltitude: number;
+  /** Pad-zeroed pressure altitude at geometric apogee (m). */
+  barometricApogeeM?: number;
+  /** One curve per firing mount, with impulse for one motor. */
+  flownCurves?: FlownCurveReport[];
+  unweighed?: 'airframe' | 'pad';
   maxVelocity: number;
   maxMach: number;
   maxAcceleration: number;
@@ -2403,6 +2410,8 @@ export function extractMaxRollRate(series: FlightSeries): number | null {
 }
 
 export function buildSimRun(input: {
+  flownCurves?: FlownCurveReport[];
+  unweighed?: SimRun['unweighed'];
   weatherSnapshot?: WeatherSnapshot | null;
   units?: UnitSelection;
   advisoryLimits?: FlightAdvisories;
@@ -2471,8 +2480,10 @@ export function buildSimRun(input: {
   nozzleStages?: string[];
 }): FreshSimRun {
   const { result, info, motor, meta, launch, rocketName, execMs, stageMotorInfo, boosterMotors, aeroModel, rogersKbf, motorConfig, flightConfig, flightConfigId, designKey, motorSetKey, flownRecovery, nozzleStages, recoveryStages } = input;
-  const da = densityAltitudeM(launch, { ...(aeroModel ? { aeroMode: aeroModel } : {}), effectiveKbf: rogersKbf === true });
+  const atmosphere = { aeroMode: aeroModel, effectiveKbf: rogersKbf };
+  const da = densityAltitudeM(launch, atmosphere);
   const { summary, series } = result;
+  const barometricApogeeM = barometricApogee(result, { launch, model: atmosphere });
   const keepWarning = input.advisoryTree ? shroudWarningFilter(input.advisoryTree) : () => true;
   const advisoryLimits = normalizeFlightAdvisories(input.advisoryLimits);
   const maxAirspeedMs = peakAirspeed(series).value;
@@ -3106,6 +3117,9 @@ export function buildSimRun(input: {
     ...(delayResolution ? { delayResolution } : {}),
     ...(input.refusedMountIds?.length ? { refusedMountIds: [...input.refusedMountIds] } : {}),
     maxAltitude: summary.maxAltitude,
+    ...(barometricApogeeM === null ? {} : { barometricApogeeM }),
+    ...(input.flownCurves === undefined ? {} : { flownCurves: input.flownCurves }),
+    ...(input.unweighed ? { unweighed: input.unweighed } : {}),
     ...(advisoryLimits ? { advisoryLimits: { ...advisoryLimits }, maxAirspeedMs } : {}),
     maxVelocity: summary.maxVelocity,
     maxMach: summary.maxMachNumber,

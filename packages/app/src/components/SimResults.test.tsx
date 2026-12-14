@@ -22,6 +22,30 @@ import type { FlightResult, StaticInfo } from '@online-openrocket/engine';
 import * as fileName from '../services/fileName.js';
 import * as xlsx from '../services/xlsx.js';
 
+it('shows the flown curve, missing exit and unweighed mass alongside the altimeter comparison', () => {
+  render(<SimRunDetails run={{ ...run(), maxAltitude: 100, barometricApogeeM: 93, unweighed: 'pad',
+    flownCurves: [{ mount: 'Centre mount', motor: 'C6', impulseNs: 9.6, catalogueImpulseNs: 10, catalogueRatio: 0.96,
+      source: 'App’s ThrustCurve bundle · file 42', missingPublishedExit: true }] }} />);
+  expect(host.textContent).toContain('Geometric apogee');
+  expect(host.textContent).toContain('A barometric altimeter would read');
+  expect(host.querySelector('[title*="layered International Standard Atmosphere"]')?.getAttribute('title')).toContain('NAR altitude contests');
+  expect(host.textContent).toContain('Flown curve for C6 (Centre mount) 9.60 N·s · 96.0% of catalogue total (10.00 N·s)');
+  expect(host.textContent).toContain('App’s ThrustCurve bundle · file 42');
+  expect(host.textContent).toContain('No published nozzle exit');
+  expect(host.textContent).toContain('Unweighed pad mass');
+});
+
+it('keeps unavailable curve facts and an unavailable band explicit', () => {
+  render(<SimRunDetails run={{ ...run(), unweighed: 'airframe',
+    flownCurves: [{ mount: 'Centre mount', motor: 'C6', impulseNs: 9.6, catalogueImpulseNs: null, catalogueRatio: null,
+      source: 'Imported .eng curve' }] }} impulseBand={null} />);
+  expect(host.textContent).toContain('catalogue total unavailable');
+  expect(host.textContent).toContain('This flight used a weighed pad mass.');
+  expect(host.textContent).toContain('Impulse band unavailable');
+  expect(host.textContent).not.toContain('No published nozzle exit');
+  expect(host.textContent).not.toContain('A barometric altimeter would read');
+});
+
 it.each(['csv', 'xlsx'].flatMap(format => [false, true].map(rejected => [format, rejected] as const)))('r3 keeps run-table %s download failures local and permits a retry (promise %s)', async (format, rejected) => {
   const download = vi.spyOn(fileName, 'downloadBlob').mockImplementationOnce(() => {
     if (rejected) return Promise.reject(new Error('blocked object URL'));

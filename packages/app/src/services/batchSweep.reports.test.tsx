@@ -61,7 +61,7 @@ it('Round 6 preserves each colliding EX motor name from sweep through both repor
   expect(runConfigurationLabel(run)).toBe(label);
   const tabular = runsToTable([run]);
   expect(tabular.rows[0]?.[tabular.headers.indexOf('Flight config')]).toBe(label);
-  expect(tabular.headers.slice(79)).toEqual(['Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK', 'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place']);
+  expect(tabular.headers.slice(79)).toEqual(['Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK', 'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place', 'A barometric altimeter would read (m)']);
   expect(tabular.rows[0]?.slice(79, 81)).toEqual(['Mount A', 'EX K500 (2) in Mount B']);
   expect(runsToCsv([run])).toContain('Mount A,EX K500 (2) in Mount B');
   expect(run.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);

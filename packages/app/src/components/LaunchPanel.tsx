@@ -316,7 +316,9 @@ export const siteTemperatureHelp = (units: UnitSelection = INITIAL_UNITS): strin
   'Filled in from your Site altitude — the greyed number is what a blank field flies (the ISA '
   + `standard, ${noticeQuantity('temperature', 288.15, units, { parenthesized: true, grouped: true })} at sea level falling to ${noticeQuantity('temperature', 281.65, units, { parenthesized: true, grouped: true })} at ${noticeQuantity('altitude', 1000, units, { parenthesized: true, grouped: true })}), and it follows the altitude when `
   + 'you change it. Type a value only to try a specific day’s air: a hot pad thins it and '
-  + 'raises the speed of sound, which moves both apogee and the Mach numbers.';
+  + 'raises the speed of sound, which moves both apogee and the Mach numbers. Measure shaded air temperature. '
+  + 'An altimeter’s board sensor measures its own temperature, and air at the pad can be much warmer at midday '
+  + 'than at dawn. See Lapse rate in the Guide glossary.';
 
 /**
  * Help for the density-altitude readout. Exported for the tests, which assert

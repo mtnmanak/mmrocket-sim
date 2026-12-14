@@ -3,6 +3,8 @@ import { siToUi, UNITS, type Quantity, type UnitSelection } from '../prefs/units
 import type { FlightExportLayout } from './flightExportLayouts.js';
 import { csvCell, spreadsheetSafeCsvText } from './csvUtil.js';
 import { withLoadSeries } from './flightLoads.js';
+import { BAROMETRIC_ALTITUDE_KEY, BAROMETRIC_ALTITUDE_LABEL, barometricAltitudeSeries, barometricPadAltitude,
+  barometricReader, type BarometricAtmosphere } from './barometricAltitude.js';
 
 /**
  * Per-timestep flight-data export: every series the kernel recorded, one row
@@ -121,9 +123,11 @@ const SYMBOL_SPEC: Record<string, ColSpec> = {
 };
 
 const FRIENDLY_KEYS = new Set(FRIENDLY.map(([k]) => k));
+const BAROMETRIC_COLUMN: ColSpec = { name: BAROMETRIC_ALTITUDE_LABEL, si: 'm', quantity: 'altitude' };
 
 export function exportColumnCatalog() {
-  return [...FRIENDLY, ...Object.entries(SYMBOL_SPEC)].filter(([key]) => key !== 'tc').map(([key, spec]) => ({
+  const columns: [string, ColSpec][] = [...FRIENDLY, ...Object.entries(SYMBOL_SPEC), [BAROMETRIC_ALTITUDE_KEY, BAROMETRIC_COLUMN]];
+  return columns.filter(([key]) => key !== 'tc').map(([key, spec]) => ({
     key, ...spec, units: spec.quantity ? UNITS[spec.quantity].map(u => u.symbol) : [spec.si],
   }));
 }
@@ -147,6 +151,13 @@ function valuesFor(spec: ColSpec, units: UnitSelection | undefined, values: (num
   return values.map((v) => (v == null || !Number.isFinite(v) ? v : siToUi(q, symbol, v)));
 }
 
+function barometricColumn(series: FlightSeries, prefix: string, units: UnitSelection | undefined, pad: number,
+  read: ReturnType<typeof barometricReader>): Column[] {
+  if (!series['P']?.length || !Number.isFinite(pad)) return [];
+  return [{ header: prefix + headerFor(BAROMETRIC_COLUMN, units),
+    values: valuesFor(BAROMETRIC_COLUMN, units, barometricAltitudeSeries(series, pad, read)) }];
+}
+
 /**
  * Columns for one branch's series: the friendly dozen first (time leading),
  * then every symbol-keyed extra the branch carries — minus the duplicates —
@@ -155,7 +166,8 @@ function valuesFor(spec: ColSpec, units: UnitSelection | undefined, values: (num
  * carry no symbol keys at all).
  */
 export function seriesColumns(series: FlightSeries, prefix = '', units?: UnitSelection,
-  layout?: FlightExportLayout, events: FlightEvent[] = []): Column[] {
+  layout?: FlightExportLayout, events: FlightEvent[] = [], pad = barometricPadAltitude(series), appendBarometric = true,
+  read = barometricReader()): Column[] {
   if (layout) {
     // N038: filter by branch-local event times, then apply the SAME indices to
     // every column. A missing boundary has no samples, never a guessed phase.
@@ -170,9 +182,11 @@ export function seriesColumns(series: FlightSeries, prefix = '', units?: UnitSel
       const spec = catalog.get(c.key);
       if (!spec || !spec.units.includes(c.unit)) throw new Error(`Unsupported export column or unit: ${c.key} (${c.unit})`);
       const selection = spec.quantity ? { ...units, [spec.quantity]: c.unit } as UnitSelection : undefined;
-      const values = indices.map(i => series[c.key]?.[i] ?? null);
+      const isBarometric = c.key === BAROMETRIC_ALTITUDE_KEY;
+      const samples = isBarometric ? barometricAltitudeSeries(series, pad, read) : series[c.key];
+      const values = indices.map(i => samples?.[i] ?? null);
       return {
-        header: prefix + (FRIENDLY_KEYS.has(c.key) ? '' : `${c.key} — `) + headerFor(spec, selection),
+        header: prefix + (isBarometric || FRIENDLY_KEYS.has(c.key) ? '' : `${c.key} — `) + headerFor(spec, selection),
         values: valuesFor(spec, selection, values),
       };
     });
@@ -194,6 +208,7 @@ export function seriesColumns(series: FlightSeries, prefix = '', units?: UnitSel
       values: spec ? valuesFor(spec, units, values) : values,
     });
   }
+  if (appendBarometric) cols.push(...barometricColumn(series, prefix, units, pad, read));
   return cols;
 }
 
@@ -207,11 +222,18 @@ export function seriesColumns(series: FlightSeries, prefix = '', units?: UnitSel
  * the longest branch; shorter branches leave trailing cells empty.
  * NaN samples (kernel: undefined at that step) become empty cells.
  */
-export function flightDataCsv(result: FlightResult, units?: UnitSelection, layout?: FlightExportLayout): string {
+export function flightDataCsv(result: FlightResult, units?: UnitSelection, layout?: FlightExportLayout, atmosphere?: BarometricAtmosphere): string {
   result = withLoadSeries(result);
-  const cols = seriesColumns(result.series, '', units, layout, result.events);
-  for (const b of exportFlightBranches(result).slice(1)) {
-    cols.push(...seriesColumns(b.series, `${b.name} — `, units, layout, b.events));
+  const read = barometricReader(atmosphere);
+  const pad = barometricPadAltitude(result.series, read);
+  const branches = exportFlightBranches(result).slice(1);
+  const cols = seriesColumns(result.series, '', units, layout, result.events, pad, false, read);
+  for (const b of branches) {
+    cols.push(...seriesColumns(b.series, `${b.name} — `, units, layout, b.events, pad, false, read));
+  }
+  if (!layout) {
+    cols.push(...barometricColumn(result.series, '', units, pad, read));
+    for (const b of branches) cols.push(...barometricColumn(b.series, `${b.name} — `, units, pad, read));
   }
   const rowCount = Math.max(0, ...cols.map((c) => c.values.length));
   const lines = [cols.map((c) => csvCell(c.header)).join(',')];

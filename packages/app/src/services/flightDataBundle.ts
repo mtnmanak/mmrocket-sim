@@ -5,6 +5,7 @@ import { exportOrk, type OrkTreeExportInput } from './orkFile.js';
 import { reconcileRunStability, type SimRun } from './simReport.js';
 import { runsToCsv } from './simStore.js';
 import { flightDataCsv } from './flightDataCsv.js';
+import { barometricRunAtmosphere } from './barometricAltitude.js';
 import { CSV_BOM, stampedName } from './fileName.js';
 import { validRunExportContext } from './runExportContext.js';
 import { WEATHER_CREDIT, weatherUsesGeoNames, windProfileUsesGeoNames } from './weatherSnapshot.js';
@@ -110,7 +111,8 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
     if (n !== null && (!Number.isFinite(n) || n < 0)) throw new Error('Measured values must be zero or greater, or left blank.');
   }
   json('measurements.json', input.measurements);
-  if (result) files['flight-data.csv'] = strToU8(CSV_BOM + flightDataCsv(clean(result)));
+  if (result) files['flight-data.csv'] = strToU8(CSV_BOM + flightDataCsv(clean(result), undefined, undefined,
+    barometricRunAtmosphere({ ...run, exportContext: context ?? undefined })));
   if (attachment) files[attachmentPath(attachment.name)] = attachment.bytes;
   json('manifest.json', {
     format: 'mmrocket-flight-data-bundle', schemaVersion: 1,
@@ -140,6 +142,8 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
         temperatureC: 'degrees Celsius', pressureHPa: 'hPa',
         launchStaticMarginCal: 'calibers (body diameters)', launchStaticMarginPct: '%',
         stabilityFloorCal: 'calibers (body diameters)',
+        'flownCurves[].impulseNs': 'N·s per motor', 'flownCurves[].catalogueImpulseNs': 'N·s per motor',
+        'flownCurves[].catalogueRatio': 'dimensionless, flown impulse divided by catalogue total',
         maxMach: 'dimensionless', thrustToWeightAtRod: 'dimensionless', cd: 'dimensionless', cdNominal: 'dimensionless',
         'windLevels[].altitude': 'm above launch', 'windLevels[].speed': 'm/s',
         'windLevels[].standardDeviation': 'm/s', 'windLevels[].direction': 'rad relative to surface wind',
