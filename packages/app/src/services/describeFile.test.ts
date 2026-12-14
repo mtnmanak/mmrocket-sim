@@ -241,10 +241,13 @@ describe('describeFile: dry statics on the shipped data, no flight', () => {
     expect(out.notes.analysis.slice(out.analysisWarningCount).join(' ')).toContain('Fixture drag failure');
   });
   it.each(readdirSync(join(repoRoot(), 'packages', 'app', 'src', 'services', '__fixtures__'))
-    .filter(name => /\.(ork|rkt|cdx1)$/i.test(name)).sort())('%s: separate aero model and Kbf fields', async file => {
+    .filter(name => /\.(ork|rkt|cdx1)$/i.test(name)).sort())('%s: aero provenance and mount multiplicity', async file => {
     const out = await describeFile(bytes(file), file);
     expect(out.analysis.aeroModel).toBe('classic');
     expect(out.analysis.rogersKbf).toBe(true);
+    for (const { count, placement } of out.mounts) {
+      expect(placement.motorsPerTube * placement.podCopies * placement.strapOnCopies * placement.enclosingClusterCopies).toBe(count);
+    }
     const imported = await openHeadlessDesign(bytes(file), file, { network: 'forbid' });
     const plan = await planHeadlessImport(imported, { network: 'forbid' });
     const source = plan.snapshot;
@@ -475,6 +478,14 @@ describe('describeFile: mounts', () => {
     }
   }, 60_000);
 
+  it.each([
+    ['', null, null], ['<measuredmass>0.23</measuredmass>', 0.23, null], ['<measuredcg>0.12</measuredcg>', null, 0.12],
+  ] as const)('returns independent measured figures from %s', async (tags, measuredMassKg, measuredCgM) => {
+    const xml = referenceXml().replace(/(<rocket(?:\s[^>]*)?>)/, `$1${tags}`);
+    const out = await describeFile(ork(xml), 'measured.ork');
+    expect(out.analysis).toMatchObject({ measuredMassKg, measuredCgM });
+  });
+
   it('multiplies by pod instances, keeps stage order, and fits a case airframe to its outside', async () => {
     const tube = (id: string, extra: Record<string, unknown>) => ({ type: 'innertube', id, name: id, length: 0.08, outerRadius: 0.0095,
       thickness: 0.0005, motorMount: true, position: { method: 'bottom', offset: 0 }, ...extra }) as ComponentNode;
@@ -552,6 +563,9 @@ describe('describeFile: mounts', () => {
     // Instance counts and the cluster are this test's own inputs: 2 strap-ons × a 4-motor cluster.
     expect(out.mounts.map(m => [m.name, m.stageIndex, m.stageName, m.count]))
       .toEqual([['Core', 0, 'Core stage', 1], ['Strap-on mount', 0, 'Core stage', 8]]);
+    expect(out.mounts[1]!.placement).toEqual({
+      inPod: false, inStrapOn: true, motorsPerTube: 4, podCopies: 1, strapOnCopies: 2, enclosingClusterCopies: 1,
+    });
     expect(out.stages).toMatchObject([
       { kind: 'stage', stageIndex: 0, name: 'Core stage', count: 1, massIncludesStrapOns: false },
       { kind: 'strapOn', stageIndex: 0, name: 'Strap-ons', count: 2, massIncludesStrapOns: false },
@@ -562,6 +576,38 @@ describe('describeFile: mounts', () => {
     close(out.mounts[1]!.aftM, coreNoseLength + coreBodyLength + strapMountOffset);
     expect(out.stages[1]!.dryMassKg!).toBeGreaterThan(0);
     expectStageReconstruction(out);
+  }, 60_000);
+
+  it('keeps a pod recovery device on its booster and separates all nested mount factors', async () => {
+    const tree = { components: [{ type: 'stage', id: 'core', children: [
+      { type: 'bodytube', length: 0.8, outerRadius: 0.05, children: [
+        { type: 'parallelstage', id: 'strap', instanceCount: 2, children: [
+          { type: 'bodytube', length: 0.4, outerRadius: 0.035, children: [
+            { type: 'podset', id: 'pods', instanceCount: 3, children: [
+              { type: 'bodytube', length: 0.3, outerRadius: 0.025, children: [
+                { type: 'parachute', id: 'chute', name: 'Pod chute', diameter: 0.3, deployEvent: 'apogee', deployAltitude: 250 },
+                { type: 'streamer', name: 'Ribbon', stripLength: 0.5, stripWidth: 0.025, deployEvent: 'apogee', deployAltitude: 250 },
+                { type: 'innertube', length: 0.2, outerRadius: 0.011, cluster: 'double', children: [
+                  { type: 'innertube', id: 'nested', motorMount: true, length: 0.08, outerRadius: 0.005, cluster: '3-ring' },
+                ] },
+              ] },
+            ] },
+          ] },
+        ] },
+      ] },
+    ] }] as ComponentNode[] };
+    const configs = [{ id: 'selected', isDefault: true, name: 'Selected', motors: {},
+      deployments: { chute: { deployEvent: 'altitude', deployAltitude: 125, deployDelay: 0 } },
+    }];
+    const out = await describeFile(ork(exportOrk({ name: 'Nested mount', tree, configs })), 'nested.ork');
+    expect(out.mounts).toHaveLength(1);
+    expect(out.mounts[0]).toMatchObject({ count: 36, placement: {
+      inPod: true, inStrapOn: true, motorsPerTube: 3, podCopies: 3, strapOnCopies: 2, enclosingClusterCopies: 2,
+    } });
+    expect(out.stages.map(s => s.recovery)).toEqual([[], [
+      { kind: 'parachute', name: 'Pod chute', diameterM: 0.3, deployEvent: 'altitude', deployAltitudeM: 125 },
+      { kind: 'streamer', name: 'Ribbon', stripLengthM: 0.5, stripWidthM: 0.025, deployEvent: 'apogee', deployAltitudeM: null },
+    ]]);
   }, 60_000);
 });
 

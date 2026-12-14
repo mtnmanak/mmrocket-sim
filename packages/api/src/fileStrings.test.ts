@@ -351,19 +351,21 @@ describe('file-derived names and notes are safe at the API edge', () => {
     expect(points(out.mounts[0]!.stageName)).toBeLessThanOrEqual(200);
   });
 
-  it('RKT r4 /describe projects real mount and stage shaping names once from raw input', async () => {
+  it('RKT r4 /describe projects real mount, stage and recovery shaping names once from raw input', async () => {
     const xml = reference().replace('<name>Inner Tube</name>', `<name>${cutShapingName}</name>`)
+      .replace(/(<parachute>\s*<name>)[^<]*/, `$1${cutShapingName}`)
       .replace(/(<stage>\s*<name>)Sustainer/, `$1${cutShapingName}`);
     const projection = vi.spyOn(fileStrings, 'warningName');
     try {
       const response = await post('/describe', 'shaping-names.ork', ork(xml));
       expect(response.status).toBe(200);
-      const out = await response.json() as { mounts: { name: string; stageName: string }[]; stages: { name: string }[] };
+      const out = await response.json() as { mounts: { name: string; stageName: string }[];
+        stages: { name: string; recovery: { name: string }[] }[] };
       const mount = out.mounts[0]!;
-      // Once per field from the raw name: the mount, its stage name, and the stages list's name.
-      expect(projection.mock.calls).toEqual([[cutShapingName], [cutShapingName], [cutShapingName]]);
+      expect(projection.mock.calls).toEqual(Array.from({ length: 4 }, () => [cutShapingName]));
       expect(mount.name).toBe(mount.stageName);
       expect(out.stages[0]!.name).toBe(mount.stageName);
+      expect(out.stages[0]!.recovery[0]?.name).toBe(mount.name);
       expect(mount.name).toBe(warningName(cutShapingName));
       expect(mount.name).toContain('\u200d');
       expect(mount.name).not.toContain('[U+200D]');

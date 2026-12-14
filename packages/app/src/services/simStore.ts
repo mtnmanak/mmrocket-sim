@@ -1,7 +1,7 @@
 import { recordedConfiguration, runConfigurationLabel, runOverrideText, runStatus } from './runConfiguration.js';
 import { validDelayResolution } from './autoDelaySolver.js';
 import { validRunExportContext } from './runExportContext.js';
-import type { DesignMatchKey } from './simReport.js';
+import type { DesignMatchKey, RunGroupDelay } from './simReport.js';
 import { restoredWarnings, storedWarnings } from './storedWarnings.js';
 import { csvCell } from './csvUtil.js';
 import { BAROMETRIC_ALTITUDE_LABEL } from './barometricAltitude.js';
@@ -14,7 +14,8 @@ import { createWarningMergeBudget, mergeImportedWarnings, mergeStoredWarnings, s
 import { warningKeysCell } from './simWarnings.js';
 import { INITIAL_UNITS, noticeQuantity, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { normalizeFlightAdvisories } from '../prefs/flightAdvisories.js';
-import { PAD_GUST_SETTING_LABEL, validWindLevels, validWindProfileSource } from './windProfile.js';
+import { DISPLAY_NAME } from '../tree/schema.js';
+import { PAD_GUST_SETTING_LABEL, relativeWindDirection, validWindLevels, validWindProfileSource } from './windProfile.js';
 import { batchLoadoutText, batchOtherMountsText, candidateDelayText, completeFlightMotorCount, flownLoadoutText, keptBatchMotorLabels,
   launchMountCountsMatch, motorCountScope, mountLoadoutText, namedBatchMounts, oversizedBatchMounts, reportedLaunchMotor,
   runMotorName, SAME_MOTOR_CONFIG_LABEL, validBatchMounts, validBatchTargetMountIds } from './batchLoadout.js';
@@ -90,6 +91,43 @@ const ARRAY_FIELDS = ['deployments', 'branches', 'boosterMotors', 'simWarnings']
 
 function positiveInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+export function validRunAppVersion(value: unknown): value is string {
+  return typeof value === 'string' && /^\d+\.\d+(?:\.\d+)?$/.test(value);
+}
+
+const MOUNT_PATH = /^mp1:stage\[(?:0|[1-9]\d*)\](?:\/[a-z]+\[(?:0|[1-9]\d*)\])*\/(?:bodytube|innertube)\[(?:0|[1-9]\d*)\]$/;
+
+function validMotorMountPath(path: string): boolean {
+  return MOUNT_PATH.test(path) && path.slice('mp1:'.length).split('/').every(segment =>
+    Object.hasOwn(DISPLAY_NAME, segment.slice(0, segment.indexOf('['))));
+}
+
+export function recordedGroupDelays(run: SimRun): RunGroupDelay[] | undefined {
+  if (run.batch !== true || typeof run.motorConfig !== 'string' || !/^mixed \d+\+\d+(?:\+\d+)?$/.test(run.motorConfig)) return;
+  const value: unknown = run.groupDelays;
+  // The supported Batch splits have two or three groups.
+  if (!Array.isArray(value) || value.length < 2 || value.length > 3) return;
+  const result: RunGroupDelay[] = [];
+  for (const [index, entry] of value.entries()) {
+    if (!entry || typeof entry !== 'object') return;
+    const { group, mounts } = entry as RunGroupDelay;
+    if (group !== index + 1 || !Array.isArray(mounts) || !mounts.length || oversizedBatchMounts(mounts)) return;
+    const paths = new Set<string>();
+    const projected: RunGroupDelay['mounts'] = [];
+    for (const mount of mounts) {
+      if (!mount || typeof mount !== 'object') return;
+      const { mountPath, delayS, ignited } = mount;
+      if (typeof mountPath !== 'string' || !validMotorMountPath(mountPath) || paths.has(mountPath)) return;
+      if (ignited !== undefined && typeof ignited !== 'boolean') return;
+      if (ignited === false ? delayS !== null : delayS !== 'plugged' && !(typeof delayS === 'number' && Number.isFinite(delayS) && delayS >= 0)) return;
+      paths.add(mountPath);
+      projected.push({ mountPath, delayS, ...(ignited === undefined ? {} : { ignited }) });
+    }
+    result.push({ group, mounts: projected });
+  }
+  return result;
 }
 
 export function loadRuns(): SimRun[] {
@@ -173,6 +211,10 @@ export function loadRuns(): SimRun[] {
       if (r.maxFlightTimeS !== undefined && (!Number.isFinite(r.maxFlightTimeS)
         || r.maxFlightTimeS < MAX_FLIGHT_TIME_S_RANGE[0] || r.maxFlightTimeS > MAX_FLIGHT_TIME_S_RANGE[1])) delete r.maxFlightTimeS;
       if (r.exportContext !== undefined && !validRunExportContext(r.exportContext)) delete r.exportContext;
+      if (!validRunAppVersion(r.appVersion)) delete r.appVersion;
+      const groupDelays = recordedGroupDelays(r);
+      if (groupDelays) r.groupDelays = groupDelays;
+      else delete r.groupDelays;
       if (r.completeMotorCount !== true) delete r.completeMotorCount;
       if (r.batchLoadoutUnavailable !== true) delete r.batchLoadoutUnavailable;
       if (r.batch === true && oversizedBatchMounts(r.batchMounts)) r.batchLoadoutUnavailable = true;
@@ -865,7 +907,7 @@ function flag(v: boolean | null): string {
 export function runsToCsv(runs: SimRun[], units?: UnitSelection, railThreshold: number = SAFETY.minRodExitVelocity,
   provenance: DesignMatchKey | null = null, { includeWeatherPlace = false } = {}): string {
   const cols = buildColumns(units, railThreshold, provenance, false, includeWeatherPlace);
-  cols.push(barometricRunColumn(units));
+  cols.push(...trailingRunColumns(units));
   const header = cols.map(([label]) => csvCell(label)).join(',');
   const rows = runs.map((r) => cols.map(([, f]) => csvCell(f(r))).join(','));
   return [header, ...rows].join('\n');
@@ -877,6 +919,42 @@ function barometricRunColumn(units?: UnitSelection): [string, (run: SimRun) => n
     const height = run.barometricApogeeM;
     return height == null || !Number.isFinite(height) ? '' : Number(siToUi('altitude', unit, height).toPrecision(6));
   }];
+}
+
+function trailingRunColumns(units?: UnitSelection): [string, (run: SimRun) => number | string][] {
+  return [
+    barometricRunColumn(units),
+    ['Launch guide length (m)', run => validRunExportContext(run.exportContext) ? run.exportContext.launch.launchRodLengthM : ''],
+    ['Wind profile', windProfileCell],
+    ['App version', run => validRunAppVersion(run.appVersion) ? run.appVersion : ''],
+    ['Group delays (s)', run => {
+      const delays = recordedGroupDelays(run);
+      return delays ? JSON.stringify(delays) : '';
+    }],
+  ];
+}
+
+function windProfileCell(run: SimRun): string {
+  if (!validRunExportContext(run.exportContext)) return '';
+  const { windLevels, windAverage, windStdDev } = run.exportContext.launch;
+  if (!windLevels?.length) return `wind ${windAverage.toFixed(2)} m/s, gust σ ${windStdDev.toFixed(2)} m/s`;
+  const sorted = [...windLevels].sort((a, b) => a.altitude - b.altitude);
+  const levels = sorted.map(({ altitude, speed, direction, standardDeviation }) => {
+    const degrees = relativeWindDirection(direction) * (180 / Math.PI);
+    return `${altitude.toFixed(1)} m: ${speed.toFixed(2)} m/s @ ${degrees.toFixed(1)} deg, gust σ ${(standardDeviation ?? 0).toFixed(2)} m/s`;
+  });
+  const separator = '; ';
+  const cell = 'layers: ' + levels.join(separator);
+  const excelCellLimit = 32_767;
+  let end = cell.length;
+  let omitted = 0;
+  let suffix = '';
+  while (end + suffix.length > excelCellLimit) {
+    omitted++;
+    end -= levels[levels.length - omitted]!.length + separator.length;
+    suffix = `… (${omitted} more levels: see launch-and-weather.json)`;
+  }
+  return cell.slice(0, end) + suffix;
 }
 
 /**
@@ -899,8 +977,9 @@ export function runsToTable(runs: SimRun[], units?: UnitSelection, railThreshold
       rows.forEach((row, i) => row.push(values[i]!));
     }
   }
-  const [label, value] = barometricRunColumn(units);
-  headers.push(label);
-  rows.forEach((row, i) => row.push(value(runs[i]!)));
+  for (const [label, value] of trailingRunColumns(units)) {
+    headers.push(label);
+    rows.forEach((row, i) => row.push(value(runs[i]!)));
+  }
   return { headers, rows };
 }

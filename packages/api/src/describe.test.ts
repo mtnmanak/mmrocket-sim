@@ -83,6 +83,7 @@ const singleMountBody = (overhang: number) => {
   return orkOf(reference.replace(/<overhang>[^<]*<\/overhang>/,
     overhang === 0 ? '' : `<overhang>${overhang}</overhang>`));
 };
+
 async function expectSingleMount(out: Described, body: Uint8Array, overhang: number) {
   const { tree } = await openHeadlessDesign(body, 'mount.ork', { network: 'forbid' });
   const expected = await withKernel(() => {
@@ -374,6 +375,39 @@ describe('V1 POST /describe in real workerd', () => {
     if (shape === 'no fins') expect(analysis.cpM).not.toBeNull();
   });
 
+  it('returns independently nullable measurements and bounded recovery names in v1 JSON', async () => {
+    const configId = '116b8f2f-5041-41c3-bf0a-3da96312912b';
+    const name = 'Main “chute”';
+    const xml = `<openrocket version="1.10"><rocket><name>Recovery test</name>
+      <motorconfiguration configid="${configId}" default="true"><name>Main</name></motorconfiguration>
+      <subcomponents><stage><name>Upper</name><subcomponents><bodytube><length>0.3</length><radius>0.025</radius>
+      <motormount/><subcomponents><parachute><name>${name}</name><diameter>0.4</diameter>
+      <deployevent>apogee</deployevent><deployaltitude>200</deployaltitude>
+      <deploymentconfiguration configid="${configId}"><deployevent>altitude</deployevent><deployaltitude>125</deployaltitude></deploymentconfiguration>
+      </parachute></subcomponents></bodytube></subcomponents></stage>
+      <stage><name>Lower</name><subcomponents><bodytube><length>0.15</length><radius>0.025</radius>
+      <subcomponents><streamer><name>Ribbon</name><striplength>0.5</striplength><stripwidth>0.03</stripwidth>
+      <deployevent>apogee</deployevent><deployaltitude>99</deployaltitude></streamer></subcomponents>
+      </bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`;
+    const send = (measured: string) => described(normal!, 'recovery.ork', orkOf(xml.replace('<rocket>', `<rocket>${measured}`)));
+    const absent = await send('');
+    const massOnly = await send('<measuredmass>0.23</measuredmass>');
+    const cgOnly = await send('<measuredcg>0.12</measuredcg>');
+    expect(absent.analysis).toMatchObject({ measuredMassKg: null, measuredCgM: null });
+    expect(massOnly.analysis).toMatchObject({ measuredMassKg: 0.23, measuredCgM: null });
+    expect(cgOnly.analysis).toMatchObject({ measuredMassKg: null, measuredCgM: 0.12 });
+    close(massOnly.analysis.dryMassKg, absent.analysis.dryMassKg);
+    close(cgOnly.analysis.dryCgM, absent.analysis.dryCgM);
+    expect(massOnly.api).toBe('1');
+    expect(massOnly.stages.map(stage => stage.recovery)).toEqual([
+      [{ kind: 'parachute', name: warningName(name), diameterM: 0.4, deployEvent: 'altitude', deployAltitudeM: 125 }],
+      [{ kind: 'streamer', name: 'Ribbon', stripLengthM: 0.5, stripWidthM: 0.03, deployEvent: 'apogee', deployAltitudeM: null }],
+    ]);
+    expect(massOnly.mounts[0]).toMatchObject({ count: 1, placement: {
+      inPod: false, inStrapOn: false, motorsPerTube: 1, podCopies: 1, strapOnCopies: 1, enclosingClusterCopies: 1,
+    } });
+  }, 60_000);
+
   it('projects the stage name in the entry and its mount using the same warning rule', async () => {
     const raw = 'Upper “shell”';
     const xml = strFromU8(unzipSync(bytesOf('reference.ork'))['rocket.ork']!)
@@ -417,7 +451,7 @@ describe('V1 POST /describe in real workerd', () => {
     expect(out.analysis).toMatchObject({ aeroModel: 'classic', rogersKbf: true });
     expect(out.fragment).toMatch(/^#d=1\.[A-Za-z0-9_-]+(?:&delay=(?:P|\d{1,3}(?:\.\d{1,2})?))?$/);
     expect(Object.keys(out.mounts[0]!).sort()).toEqual([
-      'aftM', 'boreAssumed', 'count', 'diameterM', 'key', 'maxMotorLengthM', 'motorOverhangM', 'mountPath', 'name', 'stageIndex', 'stageName',
+      'aftM', 'boreAssumed', 'count', 'diameterM', 'key', 'maxMotorLengthM', 'motorOverhangM', 'mountPath', 'name', 'placement', 'stageIndex', 'stageName',
     ]);
     expect(out.stages.length).toBeGreaterThan(0);
     for (const mount of out.mounts) {

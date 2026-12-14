@@ -18,6 +18,7 @@ import { loadRuns, runsToCsv, runsToTable } from './simStore.js';
 import { FlightDataBundleDialog } from '../components/FlightDataBundleDialog.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { isaPressurePa } from './atmosphere.js';
+import { tableToXlsx } from './xlsx.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -34,17 +35,107 @@ const input = () => ({ design: { name: 'Test', tree: defaultTree(),
 const filesOf = (x = input()) => unzipSync(buildFlightDataBundle(x).bytes);
 
 describe('flight-data bundle', () => {
-  it('appends the barometric column to both CSVs and records the apogee in run.json', () => {
+  it('keeps the barometric columns and appends the recorded run metadata to the run table and JSON', () => {
     const result = { summary: {}, events: [], series: { time: [0, 1], altitude: [0, 100],
       P: [isaPressurePa(1100), isaPressurePa(1190)] } } as unknown as FlightResult;
-    const files = unzipSync(buildFlightDataBundle({ ...input(), run: { ...run, barometricApogeeM: 90 }, result }).bytes);
-    const series = strFromU8(files['flight-data.csv']!).split('\n');
+    const legacy = unzipSync(buildFlightDataBundle({ ...input(), result }).bytes);
+    const series = strFromU8(legacy['flight-data.csv']!).split('\n');
     expect(series[0]?.split(',').at(-1)).toBe('A barometric altimeter would read (m)');
     expect(Number(series[2]?.split(',').at(-1))).toBeCloseTo(90, 7);
-    const rows = strFromU8(files['run.csv']!).split('\n');
-    expect(rows[0]?.split(',').at(-1)).toBe('A barometric altimeter would read (m)');
-    expect(rows[1]?.split(',').at(-1)).toBe('90');
-    expect(JSON.parse(strFromU8(files['run.json']!)).barometricApogeeM).toBe(90);
+    const groupDelays: SimRun['groupDelays'] = [
+      { group: 1, mounts: [{ mountPath: 'mp1:stage[0]/bodytube[0]', delayS: 0 }] },
+      { group: 2, mounts: [{ mountPath: 'mp1:stage[0]/bodytube[1]', delayS: 'plugged' }] },
+    ];
+    const exportContext = runExportContext({ ...DEFAULT_CONDITIONS, launchAltitudeM: 1100,
+      launchRodLengthM: 2.5, windAverage: 3, windStdDev: 0.5 });
+    const rawGroups = groupDelays.map(group => ({ ...group, extraGroup: true,
+      mounts: group.mounts.map(mount => ({ ...mount, extraMount: true })) }));
+    const files = unzipSync(buildFlightDataBundle({ ...input(), run: {
+      ...run, barometricApogeeM: 90, exportContext, appVersion: '0.123', batch: true, motorConfig: 'mixed 2+2', groupDelays: rawGroups,
+    } }).bytes);
+    const [header, row] = strFromU8(files['run.csv']!).split('\n');
+    expect(header?.split(',').slice(-5)).toEqual([
+      'A barometric altimeter would read (m)', 'Launch guide length (m)', 'Wind profile', 'App version', 'Group delays (s)',
+    ]);
+    expect(row?.endsWith(`,90,2.5,"wind 3.00 m/s, gust σ 0.50 m/s",0.123,"${JSON.stringify(groupDelays).replaceAll('"', '""')}"`)).toBe(true);
+    const exportedRun = JSON.parse(strFromU8(files['run.json']!));
+    expect(exportedRun).toMatchObject({ barometricApogeeM: 90, appVersion: '0.123',
+      exportContext: { launch: { launchRodLengthM: 2.5, windAverage: 3, windStdDev: 0.5 } },
+    });
+    expect(exportedRun.groupDelays).toEqual(groupDelays);
+    const manifest = JSON.parse(strFromU8(files['manifest.json']!));
+    expect(manifest.appVersionAtRun).toBe('0.123');
+    expect(manifest.jsonUnits.fields).toMatchObject({
+      'exportContext.launch.launchRodLengthM': 'm', 'exportContext.launch.windAverage': 'm/s',
+      'exportContext.launch.windStdDev': 'm/s', appVersion: 'version string',
+      'groupDelays[].group': 'one-based group index',
+      'groupDelays[].mounts[].delayS': 's from burnout, "plugged" for no charge, or null if the motor did not ignite',
+    });
+  });
+
+  it.each(['launchRodLengthM', 'windAverage', 'windStdDev'] as const)('omits a context with negative %s from every bundle export', key => {
+    const exportContext = runExportContext({ ...DEFAULT_CONDITIONS, [key]: -1 });
+    const files = filesOf({ ...input(), run: { ...run, exportContext, appVersion: '0.123' } });
+    expect(JSON.parse(strFromU8(files['run.json']!))).not.toHaveProperty('exportContext');
+    expect(JSON.parse(strFromU8(files['launch-and-weather.json']!))).toBeNull();
+    expect(strFromU8(files['run.csv']!).split('\n')[1]).toMatch(/,,,0\.123,$/);
+    expect(JSON.parse(strFromU8(files['manifest.json']!))).toMatchObject({ appVersionAtRun: '0.123', launchAndWeather: 'not recorded' });
+  });
+
+  it.each([undefined, 'invalid'])('uses the context version when the run version is %s', appVersion => {
+    const exportContext = { ...runExportContext(DEFAULT_CONDITIONS), appVersion: '0.123' };
+    const files = filesOf({ ...input(), run: { ...run, appVersion, exportContext } });
+    expect(JSON.parse(strFromU8(files['manifest.json']!)).appVersionAtRun).toBe('0.123');
+    expect(JSON.parse(strFromU8(files['run.json']!))).not.toHaveProperty('appVersion');
+    expect(strFromU8(files['run.csv']!).split('\n')[1]).toMatch(/,,$/);
+  });
+
+  it('leaves the manifest version unknown for a malformed context version and keeps its weather receipt', () => {
+    const weather: WeatherSnapshot = {
+      v: 1, provider: 'open-meteo', endpoint: 'forecast', model: 'best_match',
+      place: { label: 'Pad', latitudeDeg: 40, longitudeDeg: -119, method: 'coordinates' },
+      grid: { latitudeDeg: 40, longitudeDeg: -119 }, demElevationM: null, forAltitudeM: 0,
+      timezone: 'UTC', validUnix: 1700000000, retrievedAt: '2023-11-14T22:13:20Z',
+      fetched: { temperatureC: 20, pressureHPa: null, windSpeedMs: null, windGustMs: null, windFromDeg: null },
+      applied: { temperatureC: 20 }, before: {},
+    };
+    const exportContext = { ...runExportContext({ ...DEFAULT_CONDITIONS, temperatureC: 20 }, weather), appVersion: 'not-a-version' };
+    const files = filesOf({ ...input(), includeCoordinates: true, run: { ...run, appVersion: 'invalid', exportContext } });
+    expect(JSON.parse(strFromU8(files['manifest.json']!))).toMatchObject({ appVersionAtRun: null, launchAndWeather: 'recorded with selected run' });
+    expect(JSON.parse(strFromU8(files['launch-and-weather.json']!))).toMatchObject({ launch: exportContext.launch, weather });
+  });
+
+  it.each([
+    { scale: 1, truncated: false },
+    { scale: 1e100, truncated: true },
+  ])('fits a 500-level wind profile in both CSV and XLSX (truncated: $truncated)', ({ scale, truncated }) => {
+    const windLevels = Array.from({ length: 500 }, (_, index) => ({
+      altitude: (index * 100 + 0.12345678912345) * scale,
+      speed: 12.3456789123456 * scale, direction: -1.23456789123456,
+      standardDeviation: 1.23456789123456 * scale,
+    }));
+    const exportContext = runExportContext({ ...DEFAULT_CONDITIONS, windLevels });
+    const selected = { ...run, exportContext };
+    const files = filesOf({ ...input(), run: selected });
+    const table = runsToTable([selected]);
+    const xlsx = unzipSync(tableToXlsx(table.headers, table.rows));
+    const sheet = new DOMParser().parseFromString(strFromU8(xlsx['xl/worksheets/sheet1.xml']!), 'application/xml');
+    const header = [...sheet.querySelectorAll('row[r="1"] c')].find(cell => cell.textContent === 'Wind profile');
+    const windRef = header!.getAttribute('r')!.replace(/1$/, '2');
+    const xlsxWind = sheet.querySelector(`c[r="${windRef}"]`)!.textContent!;
+    const csvWind = strFromU8(files['run.csv']!).split('\n')[1]?.match(/,"([^"]*)",,$/)?.[1];
+    expect(xlsxWind.length).toBeLessThanOrEqual(32_767);
+    expect(csvWind).toBe(xlsxWind);
+    const displayedLevels = xlsxWind.split('; ').length;
+    if (truncated) {
+      expect(displayedLevels).toBeLessThan(500);
+      expect(xlsxWind.endsWith(` m/s… (${500 - displayedLevels} more levels: see launch-and-weather.json)`)).toBe(true);
+    } else {
+      expect(displayedLevels).toBe(500);
+      expect(xlsxWind.startsWith('layers: 0.1 m: 12.35 m/s @ -70.7 deg, gust σ 1.23 m/s; ')).toBe(true);
+      expect(xlsxWind.endsWith('49900.1 m: 12.35 m/s @ -70.7 deg, gust σ 1.23 m/s')).toBe(true);
+    }
+    expect(JSON.parse(strFromU8(files['launch-and-weather.json']!)).launch.windLevels).toEqual(windLevels);
   });
 
   it('uses the recorded run atmosphere for the series after the design conditions change', () => {
@@ -82,10 +173,10 @@ describe('flight-data bundle', () => {
       expect(JSON.parse(strFromU8(files['run.json']!)).designFingerprint).toBe(designFingerprint);
       expect(strFromU8(files['design.ork']!)).toContain(editedDesign.name);
     }
-    expect(strFromU8(withLocation['run.csv']!)).toMatch(/,Recorded town,$/);
-    expect(strFromU8(withoutLocation['run.csv']!)).toMatch(new RegExp(designFingerprint + ',,$'));
+    expect(strFromU8(withLocation['run.csv']!)).toContain(',Recorded town,,');
+    expect(strFromU8(withoutLocation['run.csv']!)).toContain(designFingerprint + ',,,');
     expect(Object.values(withoutLocation).map(file => strFromU8(file)).join('')).not.toContain('Recorded town');
-    expect(runsToCsv([selected])).toMatch(new RegExp(designFingerprint + ',,$'));
+    expect(runsToCsv([selected])).toContain(designFingerprint + ',,,');
     const table = runsToTable([selected]);
     const weatherColumn = table.headers.indexOf('Weather place');
     expect(weatherColumn).toBeGreaterThanOrEqual(0);
