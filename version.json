@@ -1,5 +1,5 @@
 {
-  "version": "0.241",
+  "version": "0.242",
   "released": "2026-12-14",
-  "note": "What a barometric altimeter would read, the flown curve on every run, thrust timing for late-lit motors, smooth paint for new parts, RASAero’s own paint values, and a corrected Mach 2 stability note."
+  "note": "Security updates to three dependencies; no flight, design or file changes."
 }
